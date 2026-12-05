@@ -9,24 +9,44 @@ function intersect(range: TickRange, start: number, end: number): TickRange | un
 }
 
 function cropMedia(payload: MediaPayload, start: number, end: number, oldDuration: number) {
-  const source = payload.sourceRange;
   const playback = payload.playback;
   // 定格按源帧寻址，循环使用原始循环区间；只有线性播放能直接裁剪源区间。
-  if (!source || playback?.mode === 'freeze' || playback?.loop) return;
+  if (playback?.mode === 'freeze' || playback?.loop) return;
   const speed = playback?.speed ?? 1;
+  const origin = payload.implicitPlaybackOrigin;
+  const explicitRange = origin ? undefined : payload.sourceRange;
+  const from = explicitRange ? start : Math.max(0, (origin?.offsetTicks ?? 0) + start);
+  const to = from + (end - start);
+  const duration = explicitRange ? oldDuration : Math.max(origin?.durationTicks ?? oldDuration, to);
+  const source = explicitRange ?? {
+    startTick: 0,
+    endTick: Math.max(1, Math.round(duration * speed)),
+  };
+  if (!explicitRange)
+    payload.implicitPlaybackOrigin = { durationTicks: duration, offsetTicks: from };
   // 两段从同一源入点计算切点，避免分数倍速各自舍入导致漏掉或重复一个 Tick。
   const sourceAt = (localTick: number) => {
-    if (localTick === oldDuration) return playback?.reverse ? source.startTick : source.endTick;
+    if (localTick === duration) return playback?.reverse ? source.startTick : source.endTick;
     const offset = Math.round(localTick * speed);
     return playback?.reverse ? source.endTick - offset : source.startTick + offset;
   };
-  payload.sourceRange = playback?.reverse
-    ? { startTick: sourceAt(end), endTick: sourceAt(start) }
-    : { startTick: sourceAt(start), endTick: sourceAt(end) };
+  const first = playback?.reverse ? sourceAt(to) : sourceAt(from);
+  const last = playback?.reverse ? sourceAt(from) : sourceAt(to);
+  // 慢放的短段可能全落在同一源 Tick；保留该样本对应的非空区间。
+  if (first === last && !explicitRange) {
+    const offset = Math.min(source.endTick - 1, Math.floor(from * speed));
+    const sample = playback?.reverse ? source.endTick - 1 - offset : offset;
+    payload.sourceRange = { startTick: sample, endTick: sample + 1 };
+  } else payload.sourceRange = { startTick: first, endTick: last };
 }
 
 /** 裁剪给定窗口。旁白音频和自定义组件没有源起点字段，此处只调整可表达的局部时间。 */
-export function cropClipWindow(clip: Clip, oldRange: TickRange, nextRange: TickRange): void {
+export function cropClipWindow(
+  work: ProjectedWork,
+  clip: Clip,
+  oldRange: TickRange,
+  nextRange: TickRange,
+): void {
   const start = nextRange.startTick - oldRange.startTick;
   const end = nextRange.endTick - oldRange.startTick;
   clip.cues = clip.cues
@@ -38,9 +58,11 @@ export function cropClipWindow(clip: Clip, oldRange: TickRange, nextRange: TickR
         const range = intersect(word, start, end);
         return range ? [{ ...word, ...range }] : [];
       });
-    } else if (payload.kind === 'media')
-      cropMedia(payload, start, end, oldRange.endTick - oldRange.startTick);
-    else if (payload.kind === 'primitive_scene') {
+    } else if (payload.kind === 'media') {
+      const asset = work.assets.find((item) => item.id === payload.assetId);
+      if (asset?.kind !== 'image' && asset?.kind !== 'font')
+        cropMedia(payload, start, end, oldRange.endTick - oldRange.startTick);
+    } else if (payload.kind === 'primitive_scene') {
       payload.actions = payload.actions.flatMap((action) => {
         if ('anchor' in action.timing) return [action];
         const at = action.timing.atTick;

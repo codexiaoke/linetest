@@ -150,3 +150,15 @@ it('明确区分创作者命令与智能体提案', () => {
   }
   expect(WorkCommandSchema.safeParse({ ...move, arbitrary: true }).success).toBe(false);
 });
+
+it.each([
+  { locked: true, elementIds: [] },
+  { locked: false, elementIds: ['code'] },
+])('智能体新增片段时不能预设置定稿锁 %o', (locks) => {
+  const command = { type: 'add_clip', trackId: 'voice', clip: { ...clip, locks } };
+  expect(WorkCommandSchema.safeParse(command).success).toBe(true);
+  expect(ProposedCommandSchema.safeParse(command).success).toBe(false);
+  expect(EditProposalSchema.safeParse({ summary: '新增', commands: [command] }).success).toBe(
+    false,
+  );
+});

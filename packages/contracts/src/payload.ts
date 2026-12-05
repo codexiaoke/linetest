@@ -9,23 +9,41 @@ import { FrameIndexSchema, TickRangeSchema } from './time.js';
 import { PrimitiveSceneSchema } from './scene.js';
 
 /** 媒体只引用指纹表；取段、变速与定格均保留原件，定格按源帧索引寻址。 */
-export const MediaPayloadSchema = z.strictObject({
-  kind: z.literal('media'),
-  assetId: IdSchema,
-  stream: z.enum(['visual', 'audio']).default('visual'),
-  sourceRange: TickRangeSchema.optional(),
-  playback: z
-    .discriminatedUnion('mode', [
-      z.strictObject({
-        mode: z.literal('play'),
-        speed: z.number().positive(),
-        reverse: z.boolean(),
-        loop: z.boolean(),
-      }),
-      z.strictObject({ mode: z.literal('freeze'), sourceFrame: FrameIndexSchema }),
-    ])
-    .optional(),
-});
+export const MediaPayloadSchema = z
+  .strictObject({
+    kind: z.literal('media'),
+    assetId: IdSchema,
+    stream: z.enum(['visual', 'audio']).default('visual'),
+    sourceRange: TickRangeSchema.optional(),
+    // 缺省取段的线性媒体经裁切后仍沿用初次播放的原点。
+    // 整数源区间无法单独表示分数倍速的余量，倒放末端也可能要到探测素材后才确定。
+    implicitPlaybackOrigin: z
+      .strictObject({
+        durationTicks: z.int().positive(),
+        offsetTicks: z.int().nonnegative(),
+      })
+      .refine((origin) => origin.offsetTicks < origin.durationTicks, '裁切入点必须位于原播放窗口内')
+      .optional(),
+    playback: z
+      .discriminatedUnion('mode', [
+        z.strictObject({
+          mode: z.literal('play'),
+          speed: z.number().positive(),
+          reverse: z.boolean(),
+          loop: z.boolean(),
+        }),
+        z.strictObject({ mode: z.literal('freeze'), sourceFrame: FrameIndexSchema }),
+      ])
+      .optional(),
+  })
+  .refine(
+    (payload) =>
+      !payload.implicitPlaybackOrigin ||
+      (payload.sourceRange !== undefined &&
+        payload.playback?.mode !== 'freeze' &&
+        !payload.playback?.loop),
+    '只有已经裁切的线性媒体可以保留原播放窗口',
+  );
 /** 自定义组件可经提案暂存，已保存作品另行拒绝任何暂存路径。 */
 export const CustomSceneSchema = z.strictObject({
   kind: z.literal('custom_scene'),

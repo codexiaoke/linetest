@@ -63,6 +63,7 @@ it('完整领域命令通过同一公开入口执行，目标和输入保持独�
     durationTicks: 0,
     kind: 'cut',
   };
+  edit({ type: 'move_clip', clipId: 'a', trackId: 'm', startTick: 20 });
   edit({ type: 'add_transition', transition: tr });
   edit({ type: 'update_transition', transition: { ...tr, kind: 'fade', durationTicks: 12 } });
   expect(doc.transitions[0]).toMatchObject({ kind: 'fade', durationTicks: 12 });
@@ -281,5 +282,79 @@ it('分数倍速切点的两个源区间共享同一整数边界', () => {
   });
   expect(getClip(split, 'tail').takes[0]?.payload).toMatchObject({
     sourceRange: { startTick: 13, endTick: 50 },
+  });
+});
+
+it.each(['video', 'audio', 'image', 'font'] as const)(
+  '缺省源区间的 %s 切分与裁头按素材类型保留源相位',
+  (kind) => {
+    const registered = executeWorkCommand(work(track('m', 'main')), {
+      type: 'register_asset',
+      asset: { ...asset, kind },
+    });
+    const take = clip('source', 10, {
+      kind: 'media',
+      assetId: asset.id,
+      stream: kind === 'audio' ? 'audio' : 'visual',
+    });
+    const doc = executeWorkCommand(registered, { type: 'add_clip', trackId: 'm', clip: take });
+    const split = executeWorkCommand(doc, {
+      type: 'split_clip',
+      clipId: 'source',
+      atTick: 39,
+      newClipId: 'right',
+    });
+    const trimmed = executeWorkCommand(doc, {
+      type: 'trim_clip',
+      clipId: 'source',
+      range: { startTick: 39, endTick: 110 },
+    });
+    for (const payload of [
+      getClip(split, 'right').takes[0]?.payload,
+      getClip(trimmed, 'source').takes[0]?.payload,
+    ]) {
+      if (kind === 'image' || kind === 'font') expect(payload).not.toHaveProperty('sourceRange');
+      else expect(payload).toMatchObject({ sourceRange: { startTick: 29, endTick: 100 } });
+    }
+  },
+);
+
+it.each([false, true])('缺省源区间半速切分及再次裁头，保留初次播放原点（倒放 %s）', (reverse) => {
+  const registered = executeWorkCommand(work(track('m', 'main')), {
+    type: 'register_asset',
+    asset,
+  });
+  const doc = executeWorkCommand(registered, {
+    type: 'add_clip',
+    trackId: 'm',
+    clip: clip('v', 10, {
+      kind: 'media',
+      assetId: asset.id,
+      stream: 'visual',
+      playback: { mode: 'play', speed: 0.5, reverse, loop: false },
+    }),
+  });
+  const split = executeWorkCommand(doc, {
+    type: 'split_clip',
+    clipId: 'v',
+    atTick: 39,
+    newClipId: 'right',
+  });
+  expect(getClip(split, 'right').takes[0]?.payload).toMatchObject({
+    sourceRange: reverse ? { startTick: 0, endTick: 35 } : { startTick: 15, endTick: 50 },
+    implicitPlaybackOrigin: { durationTicks: 100, offsetTicks: 29 },
+  });
+  expect(getClip(split, 'v').takes[0]?.payload).toMatchObject({
+    sourceRange: reverse ? { startTick: 35, endTick: 50 } : { startTick: 0, endTick: 15 },
+    implicitPlaybackOrigin: { durationTicks: 100, offsetTicks: 0 },
+  });
+  const trimmed = executeWorkCommand(split, {
+    type: 'trim_clip',
+    clipId: 'right',
+    range: { startTick: 45, endTick: 46 },
+  });
+  expect(getClip(trimmed, 'right').takes[0]?.payload).toMatchObject({
+    sourceRange: reverse ? { startTick: 32, endTick: 33 } : { startTick: 17, endTick: 18 },
+    implicitPlaybackOrigin: { durationTicks: 100, offsetTicks: 35 },
   });
 });

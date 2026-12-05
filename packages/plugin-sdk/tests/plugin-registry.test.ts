@@ -150,3 +150,32 @@ it('注册冲突不留下部分工具，包括内置工具和停用插件保留�
   registry.register({ ...pack, tools: [tool('new')] });
   expect(registry.listAgentTools()).toHaveLength(1);
 });
+
+it.each(['停用', '卸载并同名重装', '取消'])(
+  '异步输出校验期间%s，旧调用不能交付结果',
+  async (change) => {
+    const registry = new PluginRegistry();
+    const controller = new AbortController();
+    registry.register({
+      ...source,
+      tools: [
+        {
+          ...tool('search'),
+          outputSchema: outputSchema.refine(async () => {
+            if (change === '停用') registry.disable(source.id);
+            if (change === '卸载并同名重装') {
+              await registry.uninstall(source.id);
+              registry.register(source);
+            }
+            if (change === '取消') controller.abort(new Error('取消'));
+            return true;
+          }),
+        },
+      ],
+    });
+    const [definition] = registry.listAgentTools();
+    if (!definition) throw Error('缺少测试工具');
+    const result = definition.invoke({ text: '测试' }, { signal: controller.signal });
+    await expect(result).rejects.toThrow(/停用|卸载|取消/);
+  },
+);

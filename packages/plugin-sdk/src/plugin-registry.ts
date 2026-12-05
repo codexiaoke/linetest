@@ -76,7 +76,10 @@ export class PluginRegistry {
         checkActive();
         const result = await execute(parsed, signal);
         checkActive();
-        return outputSchema.parseAsync(result);
+        const output = await outputSchema.parseAsync(result);
+        // 异步校验期间宿主仍可取消、停用或以同名新实例替换插件。
+        checkActive();
+        return output;
       },
     });
   }

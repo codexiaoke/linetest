@@ -1,5 +1,5 @@
 import { Graph, layout, type GraphLabel, type NodeLabel, type EdgeLabel } from '@dagrejs/dagre';
-import { codeToKeyedTokens, syncTokenKeys, type KeyedTokensInfo } from '@shikijs/magic-move/core';
+import { codeToKeyedTokens, type KeyedTokensInfo } from '@shikijs/magic-move/core';
 import katex from 'katex';
 import rough from 'roughjs/bundled/rough.cjs.js';
 import { getStroke } from 'perfect-freehand';
@@ -40,6 +40,39 @@ function positionTokens(info: KeyedTokensInfo): CodeToken[] {
   }
   return positioned;
 }
+/** 相同前后缀先继承键，中段按同文 Token 的出现次序一对一消费。
+ * 移动的标识符也能找回旧键；匹配只取决于两步分词，不使用挂钟超时。
+ */
+function inheritTokenKeys(previous: KeyedTokensInfo, current: KeyedTokensInfo): void {
+  const from = previous.tokens,
+    to = current.tokens;
+  let head = 0,
+    oldEnd = from.length,
+    newEnd = to.length;
+  function match(oldIndex: number, newIndex: number) {
+    const old = from[oldIndex],
+      next = to[newIndex];
+    if (!old || !next || old.content !== next.content) return false;
+    next.key = old.key;
+    return true;
+  }
+  while (match(head, head)) head++;
+  while (oldEnd > head && newEnd > head && match(oldEnd - 1, newEnd - 1)) {
+    oldEnd--;
+    newEnd--;
+  }
+  const keys = new Map<string, string[]>();
+  // 倒序入栈，使重复的同文 Token 总是先取原来靠前的一项。
+  for (const token of from.slice(head, oldEnd).reverse()) {
+    const matches = keys.get(token.content);
+    if (matches) matches.push(token.key);
+    else keys.set(token.content, [token.key]);
+  }
+  for (const token of to.slice(head, newEnd)) {
+    const key = keys.get(token.content)?.pop();
+    if (key !== undefined) token.key = key;
+  }
+}
 async function prepareCode(
   object: Extract<SceneObject, { kind: 'code_stepper' }>,
 ): Promise<CodeStep[]> {
@@ -48,10 +81,15 @@ async function prepareCode(
   let previous: KeyedTokensInfo | undefined;
   let previousPositions = new Map<string, number>();
   return object.steps.map((code, index) => {
-    const raw = codeToKeyedTokens(highlighter, code, { lang, theme: 'github-light' });
+    // TextMate 默认还有限时分词；0 关闭截断，冷准备不随 CPU 负载变化。
+    const current = codeToKeyedTokens(highlighter, code, {
+      lang,
+      theme: 'github-light',
+      tokenizeTimeLimit: 0,
+    });
     // 同样的源代码可能在后续步骤重新出现，只有配对成功才继承旧键。
-    for (const token of raw.tokens) token.key = index + '-' + token.key;
-    const current = previous ? syncTokenKeys(previous, raw).to : raw;
+    for (const token of current.tokens) token.key = index + '-' + token.key;
+    if (previous) inheritTokenKeys(previous, current);
     const tokens = positionTokens(current);
     const pairs = tokens.flatMap((token, to) => {
       const from = previousPositions.get(token.key);

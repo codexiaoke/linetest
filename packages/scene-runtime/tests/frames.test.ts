@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   evalFrame,
   prepareWorkScenes,
@@ -90,7 +90,11 @@ describe('公共成片入口', () => {
     expect(
       before.layers[0]?.elements.find((e) => e.id === 'matrix')?.actions.map((a) => a.kind),
     ).not.toContain('highlight');
-    expect(inspectFrameLayout(frame).filter((i) => i.kind === 'overlap')).toEqual([]);
+    const overlaps = inspectFrameLayout(frame)
+      .filter((i) => i.kind === 'overlap')
+      .map((i) => i.elementIds);
+    expect(overlaps).toContainEqual(['code', 'graph']);
+    expect(overlaps).not.toContainEqual(['code', 'continuation']);
   });
   it('竖版重排，局部变换继承基础值，同一快照可切回横版', async () => {
     const w = compositeWork(),
@@ -247,4 +251,85 @@ it('矩阵内单格文字超框也报告截断', async () => {
   expect(inspectFrameLayout(evalFrame(p, 0, wide))).toEqual([
     expect.objectContaining({ kind: 'text_truncated', elementIds: ['cells'] }),
   ]);
+});
+
+it('代码步进冷准备无需读取配对挂钟，重复标识符和跨行移动的配对唯一且稳定', async () => {
+  const original = 'let alpha = beta;\nlet gamma = beta;';
+  const moved = 'let gamma = beta;\nconst extra = 4;\nlet alpha = beta;';
+  const w = workFor(
+    track(
+      'main',
+      clip('code', {
+        kind: 'primitive_scene',
+        objects: [
+          {
+            kind: 'code_stepper',
+            id: 'ts',
+            language: 'typescript',
+            steps: [original, moved, original],
+          },
+        ],
+        actions: [],
+      }),
+    ),
+  );
+  const timeline = timelineFor(w);
+  const first = await prepareWorkScenes(w, timeline);
+  let time = 0;
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => (time += 2000));
+  let second;
+  try {
+    second = await prepareWorkScenes(w, timeline);
+  } finally {
+    clock.mockRestore();
+  }
+  expect(second).toStrictEqual(first);
+  const legacy = JSON.parse(JSON.stringify({ ...first, version: 1, clips: [] }));
+  expect(await prepareWorkScenes(w, timeline, { cache: legacy })).toStrictEqual(first);
+  expect(renderFrameToHtml(evalFrame(second, 14, wide))).toBe(
+    renderFrameToHtml(evalFrame(first, 14, wide)),
+  );
+  const scene = first.clips[0]?.payload;
+  const code = scene?.kind === 'primitive_scene' && scene.objects[0];
+  if (!code || code.kind !== 'code_stepper') throw Error('缺少代码');
+  for (const [index, step] of code.keyedSteps.entries()) {
+    expect(new Set(step.tokens.map((token) => token.key)).size).toBe(step.tokens.length);
+    if (!index) continue;
+    const previous = code.keyedSteps[index - 1];
+    const texts = step.pairs.map(({ from, to }) => {
+      const token = step.tokens[to];
+      expect(token?.key).toBe(previous?.tokens[from]?.key);
+      return token?.text;
+    });
+    expect(texts).toEqual(expect.arrayContaining(['alpha', 'gamma']));
+    expect(texts.filter((text) => text?.includes('beta'))).toHaveLength(2);
+  }
+});
+
+it('纯文本代码步进无需语法分词，配对阶段不读取挂钟', async () => {
+  const w = workFor(
+    track(
+      'main',
+      clip('code', {
+        kind: 'primitive_scene',
+        objects: [
+          {
+            kind: 'code_stepper',
+            id: 'plain',
+            language: 'text',
+            steps: ['first\nsecond', 'second\nfirst'],
+          },
+        ],
+        actions: [],
+      }),
+    ),
+  );
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => {
+    throw Error('配对读取挂钟');
+  });
+  try {
+    await prepareWorkScenes(w, timelineFor(w));
+  } finally {
+    clock.mockRestore();
+  }
 });

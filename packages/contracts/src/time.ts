@@ -6,11 +6,16 @@ export const TICKS_PER_SECOND = 60_000;
 export const TickSchema = z.int();
 /** 从零开始的绝对帧号。 */
 export const FrameIndexSchema = z.int().nonnegative();
-/** 每秒帧数用正整数比值存储，保留广播帧率的精度。 */
-export const RationalFpsSchema = z.strictObject({
-  numerator: z.int().positive(),
-  denominator: z.int().positive(),
-});
+/** 每帧至少占一个整数 Tick；直接比较有理数，避免上界附近的浮点误差。 */
+export const RationalFpsSchema = z
+  .strictObject({
+    numerator: z.int().positive(),
+    denominator: z.int().positive(),
+  })
+  .refine(
+    (fps) => BigInt(fps.numerator) <= BigInt(TICKS_PER_SECOND) * BigInt(fps.denominator),
+    '帧率不能超过每秒六万帧',
+  );
 /** 作品及导出可选的常用有理数帧率。 */
 export const FPS_PRESETS = [
   { numerator: 24, denominator: 1 },

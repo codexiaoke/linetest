@@ -203,3 +203,39 @@ it('带空格、括号和中文标点的源文件名可随作品归档', () => {
     }).success,
   ).toBe(true);
 });
+
+it('有理数帧率至多每 Tick 一帧，未约分的比值也按实际帧率校验', () => {
+  for (const denominator of [1, 2, 150_119_987_579]) {
+    const numerator = TICKS_PER_SECOND * denominator;
+    expect(RationalFpsSchema.safeParse({ numerator, denominator }).success).toBe(true);
+    expect(RationalFpsSchema.safeParse({ numerator: numerator + 1, denominator }).success).toBe(
+      false,
+    );
+  }
+});
+
+it('作品只接受同轨不同片段之间的转场', () => {
+  const track = { id: 'main', kind: 'main', title: '', clips: [clip] };
+  const next = { ...clip, id: 'next' };
+  const transition = {
+    id: 'cut',
+    kind: 'cut',
+    durationTicks: 0,
+    fromClipId: clip.id,
+    toClipId: next.id,
+  };
+  const input = { ...work, tracks: [{ ...track, clips: [clip, next] }], transitions: [transition] };
+  expect(ProjectedWorkSchema.safeParse(input).success).toBe(true);
+  expect(
+    ProjectedWorkSchema.safeParse({
+      ...input,
+      tracks: [track, { ...track, id: 'overlay', clips: [next] }],
+    }).success,
+  ).toBe(false);
+  expect(
+    ProjectedWorkSchema.safeParse({
+      ...input,
+      transitions: [{ ...transition, toClipId: clip.id }],
+    }).success,
+  ).toBe(false);
+});

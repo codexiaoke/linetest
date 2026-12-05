@@ -210,3 +210,87 @@ it('静态图片复用源帧零，可只提供图片尺寸', async () => {
   expect(m?.sourceFrame).toBe(0);
   expect(m?.imageBox).toEqual({ x: 420, y: 0, width: 1080, height: 1080 });
 });
+
+it('主轨和叠加轨的可见前景重叠，报告两个元素', async () => {
+  const foreground = (id: string) =>
+    clip(id, {
+      kind: 'primitive_scene',
+      objects: [{ kind: 'terminal_box', id, lines: ['前景'] }],
+      actions: [],
+    });
+  const w = workFor(track('main', foreground('主标题')), track('overlay', foreground('叠加标题')));
+  const frame = evalFrame(await prepareWorkScenes(w, timelineFor(w)), 0, wide);
+  expect(inspectFrameLayout(frame).filter((i) => i.kind === 'overlap')).toEqual([
+    expect.objectContaining({ elementIds: ['主标题', '叠加标题'] }),
+  ]);
+});
+
+it.each([false, true])('缺省源区间的视频切分后逐帧保持半速播放相位（倒放 %s）', async (reverse) => {
+  // 每 Tick 一帧让半源 Tick 的取整误差可见，源比片段更长时倒放仍从探测到的末端寻址。
+  const fps = { numerator: 60000, denominator: 1 };
+  const payload: MediaPayload = {
+    kind: 'media',
+    assetId: 'video',
+    stream: 'visual',
+    playback: { mode: 'play', speed: 0.5, reverse, loop: false },
+  };
+  const original = workFor(track('main', clip('v', payload, 10, 110)));
+  original.fps = fps;
+  // 与领域命令回归使用同一切点和落盘契约，两包只消费 contracts 中的媒体描述。
+  const right = clip(
+    'right',
+    {
+      ...payload,
+      sourceRange: reverse ? { startTick: 0, endTick: 35 } : { startTick: 15, endTick: 50 },
+      implicitPlaybackOrigin: { durationTicks: 100, offsetTicks: 29 },
+    },
+    39,
+    110,
+  );
+  const left = clip(
+    'v',
+    {
+      ...payload,
+      sourceRange: reverse ? { startTick: 35, endTick: 50 } : { startTick: 0, endTick: 15 },
+      implicitPlaybackOrigin: { durationTicks: 100, offsetTicks: 0 },
+    },
+    10,
+    39,
+  );
+  const split = { ...original, tracks: [track('main', left, right)] };
+  for (const durationTicks of [undefined, 13, 91]) {
+    const options =
+      durationTicks === undefined
+        ? {}
+        : { mediaSources: { video: { ...source, fps, durationTicks } } };
+    const before = await prepareWorkScenes(original, timelineFor(original), options);
+    const after = await prepareWorkScenes(split, timelineFor(split), options);
+    for (let frame = 10; frame < 110; frame++) {
+      const expected = evalFrame(before, frame, wide).layers[0]?.media?.sourceFrame;
+      expect(expected).toBeTypeOf('number');
+      expect(evalFrame(after, frame, wide).layers[0]?.media?.sourceFrame).toBe(expected);
+    }
+  }
+});
+
+it('同帧连续两处转场各自豁免两端，首尾镜头仍须检查遮挡', async () => {
+  const shot = (id: string, start: number) =>
+    clip(
+      id,
+      {
+        kind: 'primitive_scene',
+        objects: [{ id, kind: 'terminal_box', lines: [id], morphId: '同一元素' }],
+        actions: [],
+      },
+      start,
+      60000,
+    );
+  const w = workFor(track('main', shot('a', 0), shot('b', 10000), shot('c', 15000)));
+  w.transitions = [
+    { id: 'ab', fromClipId: 'a', toClipId: 'b', kind: 'semantic_morph', durationTicks: 30000 },
+    { id: 'bc', fromClipId: 'b', toClipId: 'c', kind: 'fade', durationTicks: 30000 },
+  ];
+  const frame = evalFrame(await prepareWorkScenes(w, timelineFor(w)), 10, wide);
+  const overlaps = inspectFrameLayout(frame).filter((issue) => issue.kind === 'overlap');
+  expect(overlaps.map((issue) => issue.elementIds)).toEqual([['a', 'c']]);
+});

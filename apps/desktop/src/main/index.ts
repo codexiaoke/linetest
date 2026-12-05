@@ -7,6 +7,8 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { fileURLToPath } from 'node:url';
+import { exportWorkToMp4 } from './media-exporter.js';
+import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
 import { WorkbenchHostController } from './workbench-controller.js';
 
 const renderer = new URL('../renderer/renderer/index.html', import.meta.url);
@@ -14,6 +16,7 @@ let controller: WorkbenchHostController | undefined;
 let cleaned = false;
 let quitting = false;
 const windows = new Set<BrowserWindow>();
+const exportsInProgress = new Set<Promise<string>>();
 function authorize(event: IpcMainInvokeEvent) {
   const window = BrowserWindow.fromWebContents(event.sender);
   if (
@@ -35,10 +38,14 @@ async function openWorkbench() {
     },
   });
   windows.add(window);
-  window.on('closed', () => windows.delete(window));
+  window.on('closed', () => {
+    windows.delete(window);
+    // 隐藏的成片窗口不应阻止最后一个工作台关闭时退出。
+    if (!windows.size && !quitting) app.quit();
+  });
   await window.loadFile(fileURLToPath(renderer));
 }
-// 程序退出前等待 ACP 进程组、工具套接字及 SQLite 连接回收，再放行第二次退出。
+// 先由队列取消离屏任务，再等待编码子进程退出与临时文件清理，最后放行第二次退出。
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', (event) => {
   if (cleaned || !controller) return;
@@ -51,6 +58,10 @@ app.on('before-quit', (event) => {
   nativeTheme.off('updated', host.broadcast);
   void host
     .close()
+    .finally(async () => {
+      destroyOffscreenWindows();
+      await Promise.allSettled(exportsInProgress);
+    })
     .then(() => {
       cleaned = true;
       app.quit();
@@ -64,6 +75,12 @@ app
   .whenReady()
   .then(async () => {
     const host = new WorkbenchHostController({
+      frames: new OffscreenFrameInspector(),
+      exportWork: (...args) => {
+        const job = exportWorkToMp4(...args);
+        exportsInProgress.add(job);
+        return job.finally(() => exportsInProgress.delete(job));
+      },
       systemTheme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
       chooseDirectory: async () => {
         const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });

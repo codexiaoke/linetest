@@ -2,9 +2,24 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+    />
     <title>Linetest 成片画布</title>
+    <style>
+      html,
+      body,
+      #scene {
+        margin: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+      }
+    </style>
   </head>
   <body>
     <main id="scene"></main>
+    <script type="module" src="./index.ts"></script>
   </body>
 </html>

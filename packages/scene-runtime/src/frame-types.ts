@@ -1,0 +1,203 @@
+import type {
+  AspectRatio,
+  AssetRecord,
+  ClipPayload,
+  FrameIndex,
+  NormalizedRect,
+  PrimitiveObject,
+  RationalFps,
+  SemanticAction,
+  TrackKind,
+  Transform,
+  TransitionSpec,
+  VideoToolOutput,
+  WorkbenchSnapshot,
+  WorkVisualTheme,
+} from '@linetest/contracts';
+
+/** 使用工作台已经校验的作品投影；只读视图同时接受主进程的可变输入。 */
+export type ProjectedWork = Extract<WorkbenchSnapshot['view'], { status: 'preview' }>['work'];
+export type SceneTimeline = Extract<WorkbenchSnapshot['view'], { status: 'preview' }>['timeline'];
+export type SceneClip = ProjectedWork['tracks'][number]['clips'][number];
+export type SceneObject = Extract<
+  SceneClip['takes'][number]['payload'],
+  { kind: 'primitive_scene' }
+>['objects'][number];
+export type SceneAction = Extract<
+  SceneClip['takes'][number]['payload'],
+  { kind: 'primitive_scene' }
+>['actions'][number];
+/** 成片视口以实际输出像素指定，横竖版独立求值。 */
+export interface FrameViewport {
+  readonly aspectRatio: AspectRatio;
+  readonly widthPx: number;
+  readonly heightPx: number;
+}
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+/** 坐标和宽高使用所在画布的像素单位。 */
+export interface Box extends Point {
+  readonly width: number;
+  readonly height: number;
+}
+/** 媒体探测值由宿主提供，时长为源刻度；缺少探测数据时使用作品帧率和画幅。 */
+export interface MediaSource {
+  readonly widthPx: number;
+  readonly heightPx: number;
+  readonly fps?: Readonly<RationalFps>;
+  readonly durationTicks?: number;
+}
+export interface CodeToken {
+  readonly key: string;
+  readonly text: string;
+  readonly row: number;
+  readonly columnEm: number;
+  readonly accent: boolean;
+}
+export interface CodeStep {
+  readonly tokens: readonly CodeToken[];
+  readonly pairs: readonly { readonly from: number; readonly to: number }[];
+}
+export interface GraphGeometry {
+  readonly width: number;
+  readonly height: number;
+  readonly nodes: readonly (Box & { readonly id: string; readonly label: string })[];
+  readonly edges: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly points: readonly Point[];
+  }[];
+}
+export interface Formula {
+  readonly html: string;
+  readonly widthEm: number;
+  readonly heightEm: number;
+}
+export type PreparedObject =
+  | (Extract<SceneObject, { kind: 'code_stepper' }> & { readonly keyedSteps: readonly CodeStep[] })
+  | (Extract<SceneObject, { kind: 'diagram_graph' }> & { readonly graph: GraphGeometry })
+  | (Extract<SceneObject, { kind: 'math_formula' }> & { readonly formula: Formula })
+  | Exclude<SceneObject, { kind: 'code_stepper' | 'diagram_graph' | 'math_formula' }>;
+export interface TimedAction {
+  readonly action: SceneAction;
+  readonly startTick: number;
+}
+export interface TimedEffect {
+  readonly effect: SceneClip['effects'][number];
+  readonly startTick: number;
+  readonly endTick: number;
+  readonly paths: readonly string[];
+}
+type Payload = SceneClip['takes'][number]['payload'];
+export type PreparedPayload =
+  | Exclude<Payload, { kind: 'primitive_scene' | 'media' }>
+  | (Extract<Payload, { kind: 'media' }> & { readonly assetKind: AssetRecord['kind'] })
+  | {
+      readonly kind: 'primitive_scene';
+      readonly objects: readonly PreparedObject[];
+      readonly actions: readonly TimedAction[];
+    };
+export interface PreparedClip {
+  readonly id: string;
+  readonly trackId: string;
+  readonly trackKind: TrackKind;
+  readonly timing: SceneTimeline['clips'][number];
+  readonly title: string;
+  readonly cues: SceneClip['cues'];
+  readonly transform?: SceneClip['transform'];
+  readonly aspectOverrides: SceneClip['aspectOverrides'];
+  readonly payload: PreparedPayload;
+  readonly effects: readonly TimedEffect[];
+}
+/** 可写入 JSON 缓存的固化值；所有深层成员在准备返回前都会冻结。 */
+export interface PreparedWorkScenes {
+  readonly version: 1;
+  readonly cacheKey: string;
+  readonly fps: Readonly<RationalFps>;
+  readonly theme: Readonly<WorkVisualTheme>;
+  readonly aspectRatio: AspectRatio;
+  readonly clips: readonly PreparedClip[];
+  readonly transitions: readonly Readonly<TransitionSpec>[];
+  readonly mediaSources: Readonly<Record<string, MediaSource>>;
+}
+/** 缓存必须来自此运行时先前产生的可信快照；输入内容或媒体探测值变化即失效。 */
+export interface PrepareOptions {
+  readonly cache?: PreparedWorkScenes;
+  readonly mediaSources?: Readonly<Record<string, MediaSource>>;
+}
+/** 点击坐标位于源窗口的归一化空间，tick 从素材起点计数。非媒体场景使用片段相对刻度。 */
+export type MediaClicks = Readonly<Record<string, readonly (Point & { readonly tick: number })[]>>;
+export type Ink = keyof Pick<WorkVisualTheme, 'foreground' | 'accent' | 'background'>;
+export interface TextPart {
+  kind: 'text';
+  box: Box;
+  text: string;
+  fontPx: number;
+  ink: Ink;
+  opacity: number;
+  key?: string;
+  clipBox?: Box;
+}
+export type Part =
+  | TextPart
+  | { kind: 'rect'; box: Box; ink: Ink; opacity: number }
+  | { kind: 'path'; d: string; ink: Ink; progress: number; strokePx: number; opacity: number }
+  | { kind: 'formula'; box: Box; fontPx: number; html: string; opacity: number };
+export interface FrameElement {
+  id: string;
+  kind: PrimitiveObject['kind'] | 'subtitle' | 'custom_scene';
+  morphId?: string;
+  morph?: { stageBox: Box; rotationDegrees: number };
+  box: Box;
+  width: number;
+  height: number;
+  opacity: number;
+  parts: Part[];
+  actions: { id: string; kind: SemanticAction['kind']; progress: number }[];
+}
+export type FrameEffect = { id: string; targetElementId?: string } & (
+  | { kind: 'zoom'; scale: number; center: Point }
+  | { kind: 'focus'; box: Box; dim: number }
+  | { kind: 'privacy'; box: Box; mode: 'blur' | 'mask' }
+  | { kind: 'annotation'; box: Box; paths: readonly string[]; progress: number }
+  | { kind: 'cursor'; point: Point; ripples: readonly { point: Point; progress: number }[] }
+);
+/** 为宿主解码器指定源帧，imageBox 是完整未裁素材在画布上的位置。 */
+export interface FrameMedia {
+  assetId: string;
+  sourceFrame: FrameIndex;
+  sourceTick: number;
+  fit: Transform['fit'];
+  crop: NormalizedRect;
+  imageBox: Box;
+  visibleBox: Box;
+  backgroundBox: Box;
+}
+export interface FrameLayer {
+  clipId: string;
+  trackId: string;
+  trackKind: TrackKind;
+  kind: ClipPayload['kind'];
+  box: Box;
+  rotationDegrees: number;
+  opacity: number;
+  blendMode: Transform['blendMode'];
+  offsetX: number;
+  wipe: number;
+  transitionId?: string;
+  elements: FrameElement[];
+  effects: FrameEffect[];
+  media?: FrameMedia;
+}
+/** 抽帧结果含渲染与检查共用的几何数据，切换工作台主题无需重新求值。 */
+export interface EvaluatedFrame {
+  frameIndex: FrameIndex;
+  tick: number;
+  viewport: FrameViewport;
+  theme: Readonly<WorkVisualTheme>;
+  layers: FrameLayer[];
+}
+/** 与帧质检工具返回的单条问题使用同一契约。 */
+export type LayoutIssue = VideoToolOutput<'inspect_frames'>['frames'][number]['issues'][number];

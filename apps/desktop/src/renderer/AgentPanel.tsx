@@ -8,6 +8,7 @@ import { AiChat02Icon, ArrowUpRight01Icon } from '@hugeicons/core-free-icons';
 import { activeTake, command, type ClipView, type Send } from './workbench-model';
 import { ConfigSelect, ChatCard } from './ChatCards';
 import { Icon } from './Controls';
+import { AgentSelect } from './AgentSelect';
 import s from './Workbench.module.css';
 function sourceText(src: ProvenanceSpec['source']) {
   switch (src.kind) {
@@ -137,6 +138,7 @@ export function AgentPanel({
         <span className={s.connection} data-status={connection.status}>
           {state}
         </span>
+        <AgentSelect preferred={snapshot.preferredAgent} send={send} />
       </header>
       {configOptions.length > 0 && (
         <div className={s.config}>

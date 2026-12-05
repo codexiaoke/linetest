@@ -6,7 +6,9 @@ import { writeFileAtomic } from './atomic-fs.js';
 
 /** 全局凭据只保存在本机，只有文件缺失可以回退默认值，损坏配置必须显式报错。 */
 export class AppConfigStore {
-  constructor(readonly configDir = join(homedir(), '.linetest')) {}
+  constructor(
+    readonly configDir = process.env.LINETEST_CONFIG_DIR?.trim() || join(homedir(), '.linetest'),
+  ) {}
   get path() {
     return join(this.configDir, 'config.json');
   }

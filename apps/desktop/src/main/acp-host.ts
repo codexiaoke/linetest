@@ -1,5 +1,5 @@
 import { readFileSync, existsSync, unlinkSync } from 'node:fs';
-import { relative, sep } from 'node:path';
+import { basename, relative, sep } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
@@ -8,6 +8,7 @@ import {
   PROTOCOL_VERSION,
   type ClientConnection,
   type ContentBlock,
+  type NewSessionRequest,
   type RequestPermissionRequest,
   type SessionConfigOption,
 } from '@agentclientprotocol/sdk';
@@ -21,7 +22,8 @@ import { AcpInteractions } from './acp-interactions.js';
 import { SessionLog } from './session-log.js';
 import { ToolBridgeServer } from './tool-bridge-server.js';
 import { createFileAtomic } from './atomic-fs.js';
-import { launchAgent, terminateAgent } from './agent-process.js';
+import { agentSearchDirs, resolveAgent, launchAgent, terminateAgent } from './agent-process.js';
+import { preparePiSession } from './pi-session.js';
 
 interface HostOptions {
   directory: string;
@@ -37,6 +39,7 @@ export class AcpHostManager {
   readonly interactions: AcpInteractions;
   private readonly lifetime = new AbortController();
   private bridge?: ToolBridgeServer;
+  private listening?: Promise<void>;
   private child?: Awaited<ReturnType<typeof launchAgent>>;
   private connection?: ClientConnection;
   private sessionId?: string;
@@ -163,10 +166,27 @@ export class AcpHostManager {
     const { host } = this;
     host.log.connect({ status: 'connecting' });
     try {
-      this.bridge = new ToolBridgeServer(host.tool);
-      await this.bridge.listen();
+      const dirs = await agentSearchDirs();
       this.lifetime.signal.throwIfAborted();
-      const child = await launchAgent(host.directory, host.preferredAgent, this.lifetime.signal);
+      const agent = resolveAgent(host.preferredAgent, dirs);
+      this.bridge = new ToolBridgeServer(host.tool);
+      await (this.listening = this.bridge.listen());
+      this.lifetime.signal.throwIfAborted();
+      const mcp = {
+        name: 'linetest',
+        command: process.execPath,
+        args: [host.bridgeEntry ?? fileURLToPath(new URL('./acp-bridge.js', import.meta.url))],
+        env: [
+          { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
+          { name: 'LINETEST_SOCKET', value: this.bridge.address },
+          { name: 'LINETEST_TOKEN', value: this.bridge.token },
+        ],
+      };
+      const isPi =
+        agent.id === 'pi' || /^pi-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
+      const cwd = isPi ? this.bridge.directory : host.directory;
+      const env = isPi ? preparePiSession(cwd, dirs, mcp) : {};
+      const child = launchAgent(cwd, agent, dirs, env);
       this.child = child;
       child.stderr.resume();
       child.on('error', (error) => this.connection?.close(error));
@@ -196,27 +216,8 @@ export class AcpHostManager {
       );
       if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error('ACP 协议版本不兼容');
       this.images = init.agentCapabilities?.promptCapabilities?.image ?? false;
-      const session = await connection.agent.request(
-        'session/new',
-        {
-          cwd: host.directory,
-          mcpServers: [
-            {
-              name: 'linetest',
-              command: process.execPath,
-              args: [
-                host.bridgeEntry ?? fileURLToPath(new URL('./acp-bridge.js', import.meta.url)),
-              ],
-              env: [
-                { name: 'ELECTRON_RUN_AS_NODE', value: '1' },
-                { name: 'LINETEST_SOCKET', value: this.bridge.address },
-                { name: 'LINETEST_TOKEN', value: this.bridge.token },
-              ],
-            },
-          ],
-        },
-        timeout,
-      );
+      const sessionRequest: NewSessionRequest = { cwd, mcpServers: [mcp] };
+      const session = await connection.agent.request('session/new', sessionRequest, timeout);
       this.lifetime.signal.throwIfAborted();
       this.sessionId = session.sessionId;
       this.configs(session.configOptions ?? []);
@@ -290,7 +291,13 @@ export class AcpHostManager {
       this.interactions.close();
     } finally {
       this.connection?.close();
-      await Promise.all([this.child && terminateAgent(this.child), this.bridge?.close()]);
+      // 切换可能发生在套接字监听尚未完成时；等绑定结算后再释放同一私有目录。
+      await this.listening?.catch(() => {});
+      try {
+        if (this.child) await terminateAgent(this.child);
+      } finally {
+        await this.bridge?.close();
+      }
       for (const id of this.nativeWrites.keys()) this.finishNative(id);
     }
     this.host.log.configure([]);

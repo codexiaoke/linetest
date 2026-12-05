@@ -26,6 +26,8 @@ const proposedCard = z.strictObject({
 /** 随包 stdio 工具桥的八个固定工具。读取返回结构化结果，任何提案均只返回宿主生成的修改卡。 */
 export const VideoToolSchemas = {
   get_work_outline: {
+    description:
+      '先读取作品大纲，取得轨道、片段 ID、定稿状态及时间范围（60,000 ticks/s）。再用 inspect_clip 或 inspect_frames 核对目标，最后用 propose_* 提交待审修改卡。',
     input: z.strictObject({}),
     output: z.strictObject({
       workId: IdSchema,
@@ -48,6 +50,8 @@ export const VideoToolSchemas = {
     }),
   },
   inspect_clip: {
+    description:
+      '按大纲中的片段 ID 读取候选、当前画面、定稿锁及录制点击事件。片段范围和点击时刻均以 tick 表示（60,000 ticks/s）。',
     input: z.strictObject({ clipId: IdSchema }),
     output: z.strictObject({
       clip: ClipSchema,
@@ -61,12 +65,15 @@ export const VideoToolSchemas = {
     }),
   },
   query_provenance: {
+    description: '按片段 ID 或来源查询出处绑定，核对有哪些镜头引用了指定代码、数据或素材。',
     input: z.strictObject({ clipId: IdSchema.optional(), source: IdSchema.optional() }),
     output: z.strictObject({
       matches: z.array(z.strictObject({ clipId: IdSchema, provenance: ProvenanceSpecSchema })),
     }),
   },
   inspect_frames: {
+    description:
+      '按画幅和从零开始的整数帧号抽取 PNG，返回每帧的布局问题，供提案前检查。frameIndices 填帧号，时间轴使用 60,000 ticks/s。',
     input: z.strictObject({
       frameIndices: z.array(FrameIndexSchema).min(1),
       aspectRatio: AspectRatioSchema,
@@ -83,12 +90,20 @@ export const VideoToolSchemas = {
         .min(1),
     }),
   },
-  propose_timeline_edit: { input: EditProposalSchema, output: proposedCard },
+  propose_timeline_edit: {
+    description:
+      '检查大纲、片段或画面后，按语义 ID 提交一组剪辑命令（60,000 ticks/s）。宿主生成待审修改卡，用户接受后才生效，定稿锁会阻挡提案。',
+    input: EditProposalSchema,
+    output: proposedCard,
+  },
   propose_primitive_scene: {
+    description: '为已有片段提议新的视觉原语候选，提交对象与动作。宿主生成待审修改卡。',
     input: z.strictObject({ ...takeProposal, scene: PrimitiveSceneSchema }),
     output: proposedCard,
   },
   propose_effect: {
+    description:
+      '为片段提议特效或为相邻片段提议转场，时间范围和时长以 tick 表示（60,000 ticks/s），结果进入待审修改卡。',
     input: z.strictObject({
       summary: IdSchema,
       edit: z.discriminatedUnion('kind', [
@@ -99,6 +114,8 @@ export const VideoToolSchemas = {
     output: proposedCard,
   },
   propose_narration: {
+    description:
+      '为已有片段提议新的旁白候选，提交文本和词级时间信息（60,000 ticks/s），由用户审阅修改卡。',
     input: z.strictObject({ ...takeProposal, narration: NarrationPayloadSchema }),
     output: proposedCard,
   },

@@ -15,11 +15,12 @@ const callSchema = z.strictObject({
 /** 每个会话只允许一条已认证连接；断线后凭同一密钥重连，会话关闭后密钥失效。 */
 export class ToolBridgeServer {
   readonly token = randomBytes(32).toString('hex');
-  private readonly directory =
-    process.platform === 'win32' ? undefined : mkdtempSync(join(tmpdir(), 'lt-'));
-  readonly address = this.directory
-    ? join(this.directory, 'bridge.sock')
-    : '\\\\.\\pipe\\linetest-' + randomUUID();
+  /** 会话独占的 0700 目录也承载 Pi 的受控工作目录；与套接字一起回收。 */
+  readonly directory = mkdtempSync(join(tmpdir(), 'lt-'));
+  readonly address =
+    process.platform === 'win32'
+      ? '\\\\.\\pipe\\linetest-' + randomUUID()
+      : join(this.directory, 'bridge.sock');
   private readonly clients = new Set<Socket>();
   private active: Socket | undefined;
   private closed = false;
@@ -101,10 +102,13 @@ export class ToolBridgeServer {
   async close() {
     this.closed = true;
     for (const socket of this.clients) socket.destroy();
-    if (this.server.listening)
-      await new Promise<void>((resolve, reject) =>
-        this.server.close((error) => (error ? reject(error) : resolve())),
-      );
-    if (this.directory) rmSync(this.directory, { recursive: true, force: true });
+    try {
+      if (this.server.listening)
+        await new Promise<void>((resolve, reject) =>
+          this.server.close((error) => (error ? reject(error) : resolve())),
+        );
+    } finally {
+      rmSync(this.directory, { recursive: true, force: true });
+    }
   }
 }

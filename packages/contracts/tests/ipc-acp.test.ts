@@ -44,6 +44,33 @@ it('画布多模态选区必须引用片段并限制在可见画幅内', () => {
     false,
   );
 });
+it('快照兼容缺省通道，切换请求接受预设、自定义启动命令或自动探测', () => {
+  expect(WorkbenchSnapshotSchema.parse(emptySnapshot).preferredAgent).toBeNull();
+  const preferredAgent = { id: 'custom', command: '/local/test agent.js', args: ['a b', '--rpc'] };
+  for (const preferred of [null, preferredAgent]) {
+    const request = { type: 'set_preferred_agent', preferredAgent: preferred };
+    expect(DesktopRequestSchema.parse(request)).toEqual(request);
+    expect(
+      WorkbenchSnapshotSchema.parse({ ...emptySnapshot, preferredAgent: preferred }).preferredAgent,
+    ).toEqual(preferred);
+  }
+  expect(
+    DesktopRequestSchema.parse({
+      type: 'set_preferred_agent',
+      preferredAgent: { id: 'pi', command: 'pi-acp' },
+    }),
+  ).toMatchObject({ preferredAgent: { args: [] } });
+  for (const bad of [
+    undefined,
+    { id: 'pi', command: ' ' },
+    { ...preferredAgent, args: 'test' },
+    { ...preferredAgent, plugins: {} },
+  ])
+    expect(
+      DesktopRequestSchema.safeParse({ type: 'set_preferred_agent', preferredAgent: bad }).success,
+    ).toBe(false);
+  expect(WorkbenchSnapshotSchema.safeParse({ ...emptySnapshot, plugins: {} }).success).toBe(false);
+});
 it('同一对话容纳文本、思考与四种内联交互', () => {
   const options = [{ id: 'once', label: '仅本次' }];
   const permission = {

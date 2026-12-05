@@ -49,7 +49,11 @@ async function serve() {
     for (const [name, schemas] of Object.entries(VideoToolSchemas)) {
       server.registerTool(
         name,
-        { inputSchema: schemas.input, outputSchema: schemas.output },
+        {
+          description: schemas.description,
+          inputSchema: schemas.input,
+          outputSchema: schemas.output,
+        },
         async (input: unknown) => {
           const id = randomUUID();
           const output = await new Promise<unknown>((resolve, reject) => {
@@ -61,10 +65,21 @@ async function serve() {
             structuredContent,
             content:
               'frames' in structuredContent
-                ? structuredContent.frames.map((frame) => ({
-                    type: 'image' as const,
-                    ...frame.image,
-                  }))
+                ? [
+                    ...structuredContent.frames.map((frame) => ({
+                      type: 'image' as const,
+                      ...frame.image,
+                    })),
+                    {
+                      type: 'text' as const,
+                      text: JSON.stringify({
+                        frames: structuredContent.frames.map(({ frameIndex, issues }) => ({
+                          frameIndex,
+                          issues,
+                        })),
+                      }),
+                    },
+                  ]
                 : [{ type: 'text' as const, text: JSON.stringify(structuredContent) }],
           };
         },

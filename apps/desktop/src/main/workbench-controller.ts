@@ -47,7 +47,7 @@ interface OpenWork {
   queue: JobQueue;
   snapshots: WorkSnapshotEntry[];
 }
-/** 固定 IPC 请求的装配根。只串行切换作品，人工确认和工具请求能在提示挂起期间继续执行。 */
+/** 作品与智能体切换共用生命周期队列，人工确认和工具请求能在提示挂起期间继续执行。 */
 export class WorkbenchHostController {
   private current: OpenWork | undefined;
   private readonly config: AppConfigStore;
@@ -68,6 +68,7 @@ export class WorkbenchHostController {
       redoCount: editor?.redoCount ?? 0,
       snapshots: opened?.snapshots ?? [],
       jobs: editor?.repo.index.jobs() ?? [],
+      preferredAgent: this.preferences.preferredAgent,
       session: editor?.log.state ?? {
         connection: { status: 'disconnected' },
         messages: [],
@@ -193,6 +194,22 @@ export class WorkbenchHostController {
     if (this.closed) throw new Error('工作台已关闭');
     if (req.type === 'create_work' || req.type === 'open_work')
       return this.sequence(() => this.open(req));
+    if (req.type === 'set_preferred_agent')
+      return this.sequence(async () => {
+        const current = this.current;
+        await current?.acp.close();
+        try {
+          this.writeConfig({ ...this.preferences, preferredAgent: req.preferredAgent });
+        } finally {
+          // 偏好落盘失败时仍可按旧偏好重连；作品、消息和待审卡继续使用原编辑器。
+          if (current) {
+            current.acp = this.makeHost(current.editor, current.queue);
+            if (current.editor.log.state.connection.status === 'failed')
+              current.editor.log.connect({ status: 'disconnected' });
+          }
+          this.broadcast();
+        }
+      });
     await this.lifecycle;
     if (this.closed) throw new Error('工作台已关闭');
     if (req.type === 'set_ui_theme') {

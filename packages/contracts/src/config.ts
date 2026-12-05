@@ -4,6 +4,14 @@ import { AspectRatioSchema, RationalFpsSchema } from './time.js';
 
 /** 全局外观偏好，系统选项由主进程解析为当前实际主题。 */
 export const UiThemeSchema = z.enum(['dark', 'light', 'system']);
+/** 本机 ACP 适配器的标识、可执行文件和独立参数，可单独发送到工作台。 */
+export const PreferredAgentSchema = z.strictObject({
+  id: IdSchema,
+  command: IdSchema,
+  args: z.array(z.string()).default([]),
+});
+/** 已填充参数列表的 ACP 启动偏好。 */
+export type PreferredAgent = z.infer<typeof PreferredAgentSchema>;
 /** 导出分辨率、帧率与画幅，与界面外观无关。 */
 export const ExportPresetSchema = z.strictObject({
   aspectRatio: AspectRatioSchema,
@@ -16,10 +24,7 @@ export const ExportPresetSchema = z.strictObject({
 export const AppConfigSchema = z.strictObject({
   uiTheme: UiThemeSchema.default('dark'),
   recentWorks: z.array(z.strictObject({ path: IdSchema, title: IdSchema })).default([]),
-  preferredAgent: z
-    .strictObject({ id: IdSchema, command: IdSchema, args: z.array(z.string()).default([]) })
-    .nullable()
-    .default(null),
+  preferredAgent: PreferredAgentSchema.nullable().default(null),
   plugins: z
     .record(
       IdSchema,

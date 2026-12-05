@@ -22,7 +22,7 @@ Linetest 本身作为 **ACP（Agent Client Protocol）客户端宿主** 运行�
 
 1. **单一标准 ACP 通道**
    - 直接采用官方 `@agentclientprotocol/sdk` 建立 `stdio` 上的 NDJSON 连接，启动时完成 `initialize` 握手，读取 `agentCapabilities`（识别是否支持 `image` 视觉输入、会话恢复方式 `loadSession / resume` 及动态配置项）。
-   - 兼容官方 ACP Registry 清单。针对 macOS 桌面应用双击启动时缺失用户终端 `PATH`（如 Homebrew、nvm、pnpm、bun 目录）的问题，主进程通过 `shell-path` 异步合并用户的登录 Shell `PATH` 后再探测与拉起子进程。
+   - 右侧「智能体通道」可自动探测 Codex、Pi、Claude、OpenCode 或 Gemini，也可指定命令与逐行参数。主进程合并当前与登录 Shell 的 `PATH`、本机安装目录，支持直接运行 JS 入口。切换通道时先回收旧会话，保留作品与待审卡，下次发送消息时启动新会话。
    - 若本机已安装对应 CLI 本体但缺少轻量 ACP 适配器，可在应用自有数据目录内按需准备，不污染用户全局环境。
 
 2. **多模态上下文输入（指哪改哪）**
@@ -35,6 +35,7 @@ ACP 标准协议负责会话生命周期、流式消息、文件/终端代理与
 
 - **固定采用内置 `stdio` 桥接**：并非所有 ACP 智能体均支持 HTTP 模式的工具端点（部分智能体遇到未声明支持的传输类型会直接拒绝建立会话），而 `stdio` 是所有合规 ACP 智能体必须支持的基础传输。
 - **零配置无感运行**：Linetest 利用 Electron 自带运行时（`ELECTRON_RUN_AS_NODE=1`，打包保留 `RunAsNode` Fuse）启动基于 `@modelcontextprotocol/server` 的随包极薄桥接入口，携带当前作品会话的一次性短时令牌，经本地 Unix Domain Socket / Named Pipe 连回 Electron 主进程。
+- **Pi 适配器**忽略 `session/new.mcpServers`。宿主为其指定独占临时工作目录，在其中写入 `.pi/mcp.json` 与启动脚本。脚本信任此私有目录，关闭内置文件工具和扩展发现，仅加载 Pi 的内置 MCP 支持并指定八个 Linetest 工具。作品内的 `.pi` 不参与启动，会话关闭或握手失败均回收私有目录。
 - **暴露的三类视频语义工具**：
   1. **只读感知类**：读取作品大纲与时间轴摘要、读取指定片段详情与点击事件记录、查询代码/数据出处绑定。
   2. **视觉自检类（Visual Critic）**：触发后台离屏渲染指定关键帧，返回硬性排版检查结果（文字截断、元素重叠、安全区溢出、竖屏最小字号检查）及渲染出的真实帧图片，供智能体在提交给用户前自行复查修正。
@@ -145,6 +146,7 @@ linetest/
 ### 4.3 本地 `config.json` 全局配置（免系统钥匙串）
 - 软件全局偏好（如暗黑/白天界面主题）、已启用插件配置及用户自备的服务接口参数，统一保存在用户全局配置目录的本地可读配置文件 `~/.linetest/config.json` 中（权限 `0600`，采用临时文件 + 原子 `rename` 写入），**不使用系统钥匙串**，彻底避免授权密码弹窗。
 - **作品与全局配置物理分离**：`config.json` 不进入任何视频作品目录，分享作品绝不泄露个人配置；同时 ACP 宿主路径白名单严格禁止智能体读取作品目录外的 `~/.linetest/config.json`，外部请求统一由主进程 `PluginHost` 代发。
+- 可用 `LINETEST_CONFIG_DIR` 指定独立的 Linetest 配置目录，同时保留本机智能体登录环境。工作台快照只暴露启动通道所需的标识、命令和参数。
 
 ---
 

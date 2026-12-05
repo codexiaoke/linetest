@@ -67,6 +67,13 @@ export class AcpPolicy {
       return stat.isDirectory() || (stat.isFile() && stat.nlink === 1) ? 'allow' : 'deny';
     }
     if (!within(this.root, target)) return 'deny';
+    // 宿主管理的清单、索引与 Pi 配置不能通过工具权限卡取得写入或执行许可。
+    if (
+      target === join(this.root, 'linetest.json') ||
+      within(join(this.root, '.linetest'), target) ||
+      within(join(this.root, '.pi'), target)
+    )
+      return 'deny';
     if (action === 'write') {
       const name = relative(this.root, target).split(sep).join('/');
       if (
@@ -78,7 +85,7 @@ export class AcpPolicy {
       const stat = lstatSync(target, { throwIfNoEntry: false });
       return !stat || (stat.isFile() && stat.nlink === 1) ? 'allow' : 'deny';
     }
-    return target === workPath(this.root, 'linetest.json') ? 'deny' : 'ask';
+    return 'ask';
   }
   decide(
     action: 'read' | 'write' | 'execute' | 'sensitive',

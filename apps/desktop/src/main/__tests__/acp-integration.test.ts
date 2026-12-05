@@ -1,5 +1,6 @@
 import {
   mkdtempSync,
+  mkdirSync,
   writeFileSync,
   readFileSync,
   realpathSync,
@@ -7,18 +8,18 @@ import {
   existsSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { it, expect, vi } from 'vitest';
-import { type WorkbenchSnapshot } from '@linetest/contracts';
+import { VideoToolSchemas, type WorkbenchSnapshot } from '@linetest/contracts';
 import { AppConfigStore } from '../config-store.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 
-// 合成智能体经真实 ACP stdio 收发，按 session/new 给定的命令启动 MCP 子进程。
+// 常规适配器接受 session/new 的清单；合成 Pi 只从私有 cwd 加载 MCP，并实际执行包装器。
 const agentScript = String.raw`
-import { spawn } from 'node:child_process';
-import { writeFileSync } from 'node:fs';
+import { spawn, execFileSync } from 'node:child_process';
+import { writeFileSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
@@ -48,8 +49,22 @@ const app = agent()
   })
   .onRequest('session/new', async ({ params }) => {
     cwd = params.cwd;
-    const spec = params.mcpServers[0];
-    const env = Object.fromEntries(spec.env.map((e) => [e.name, e.value]));
+    const wrapper = process.env.PI_ACP_PI_COMMAND;
+    let spec = params.mcpServers[0];
+    let env, pi;
+    if (wrapper) {
+      const config = JSON.parse(readFileSync(join(cwd, '.pi/mcp.json'), 'utf8'));
+      spec = config.mcpServers.linetest;
+      env = spec.env;
+      const args = JSON.parse(execFileSync(wrapper, ['--mode', 'rpc'], {
+        encoding: 'utf8', shell: process.platform === 'win32',
+      }));
+      pi = { args, wrapper, mode: statSync(wrapper).mode & 0o777,
+        exposure: spec.exposure, other: config.mcpServers.other, cwd, processCwd: process.cwd(),
+        directoryMode: statSync(cwd).mode & 0o777 };
+    } else {
+      env = Object.fromEntries(spec.env.map((e) => [e.name, e.value]));
+    }
     bridge = spawn(spec.command, spec.args, {
       cwd,
       env: { ...process.env, ...env },
@@ -84,15 +99,18 @@ const app = agent()
       JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n',
     );
     const list = await request('tools/list', {});
+    if (list.tools.some((t) => !t.description)) throw Error('缺少视频工具说明');
     writeFileSync(
-      join(cwd, 'connection.json'),
+      process.env.LINETEST_TEST_CONNECTION || join(cwd, 'connection.json'),
       JSON.stringify({
         pid: process.pid,
         bridge: bridge.pid,
         socket: env.LINETEST_SOCKET,
         tools: list.tools.map((t) => t.name),
+        pi,
       }),
     );
+    if (process.argv.includes('--fail-session')) throw Error('合成握手失败');
     return { sessionId, configOptions: [option] };
   })
   .onRequest('session/set_config_option', ({ params }) => ({
@@ -100,6 +118,11 @@ const app = agent()
   }))
   .onRequest('session/prompt', async ({ params, client }) => {
     const text = params.prompt[0].text;
+    if (text === '读取私有会话作品') {
+      const outline = await request('tools/call', { name: 'get_work_outline', arguments: {} });
+      if (JSON.parse(outline.content[0].text).title !== '合成工程') throw Error('未连接到当前作品');
+      return { stopReason: 'end_turn' };
+    }
     if (text === '检查工具') {
       async function call(name, args) {
         const result = await request('tools/call', { name, arguments: args });
@@ -115,6 +138,8 @@ const app = agent()
       const frames = await call('inspect_frames', { frameIndices: [0], aspectRatio: '16:9' });
       if (
         frames.content[0]?.type !== 'image' ||
+        JSON.stringify(JSON.parse(frames.content.find((b) => b.type === 'text').text)) !==
+          JSON.stringify({frames: [{frameIndex: 0, issues: []}]}) ||
         frames.structuredContent.frames[0].frameIndex !== 0
       )
         throw Error('抽帧响应无效');
@@ -399,13 +424,102 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
         true,
       ),
     );
-    await host.close();
+    // 从已挂起的旧适配器切换；新适配器采用没有可执行位的 JS 文件，命令文件名可用于识别 Pi。
+    const bin = join(root, "pi tools 'local'");
+    mkdirSync(bin);
+    const fakePi = 'console.log(JSON.stringify(process.argv.slice(2)))';
+    if (process.platform === 'win32') {
+      writeFileSync(join(bin, 'pi.cjs'), fakePi);
+      writeFileSync(join(bin, 'pi.cmd'), '@node "%~dp0pi.cjs" %*');
+    } else {
+      writeFileSync(join(bin, 'pi'), '#!/usr/bin/env node\n' + fakePi, { mode: 0o700 });
+    }
+    vi.stubEnv('PATH', bin + delimiter + process.env.PATH);
+    vi.stubEnv('PI_CODING_AGENT_DIR', join(root, 'pi-profile'));
+    mkdirSync(join(root, 'pi-profile'));
+    writeFileSync(
+      join(root, 'pi-profile/mcp.json'),
+      JSON.stringify({ mcpServers: { other: { command: 'unused' } } }),
+    );
+    const capture = join(root, 'pi-connection.json');
+    vi.stubEnv('LINETEST_TEST_CONNECTION', capture);
+    const piScript = join(bin, 'pi-acp.mjs');
+    writeFileSync(piScript, readFileSync(script), { mode: 0o600 });
+    const preferredAgent = { id: 'local', command: piScript, args: [] };
+    await send({ type: 'set_preferred_agent', preferredAgent });
     await last;
     await vi.waitFor(() => {
       expect(() => process.kill(connection.pid, 0)).toThrow();
       expect(() => process.kill(connection.bridge, 0)).toThrow();
     });
     expect(existsSync(connection.socket)).toBe(false);
+    expect(host.getSnapshot().preferredAgent).toEqual(preferredAgent);
+    expect(config.read().preferredAgent).toEqual(preferredAgent);
+    expect(host.getSnapshot().session).toMatchObject({
+      connection: { status: 'disconnected' },
+      configOptions: [],
+    });
+    await send({ type: 'send_prompt', text: '读取私有会话作品' });
+    expect(host.getSnapshot().session.connection.status).toBe('ready');
+    const readPi = () =>
+      JSON.parse(readFileSync(capture, 'utf8')) as {
+        pid: number;
+        bridge: number;
+        pi: {
+          cwd: string;
+          processCwd: string;
+          wrapper: string;
+          mode: number;
+          directoryMode: number;
+          exposure: string;
+          args: string[];
+          other: object;
+        };
+      };
+    const connected = readPi();
+    expect(realpathSync(connected.pi.cwd)).toBe(realpathSync(connected.pi.processCwd));
+    expect(realpathSync(connected.pi.cwd)).not.toBe(directory);
+    expect(connected.pi).toMatchObject({ exposure: 'direct', other: { enabled: false } });
+    expect(connected.pi.args).toEqual([
+      '--approve',
+      '--no-builtin-tools',
+      '--no-extensions',
+      '-e',
+      'builtin:mcp',
+      '--tools',
+      Object.keys(VideoToolSchemas)
+        .map((name) => 'mcp__linetest__' + name)
+        .join(','),
+      '--mode',
+      'rpc',
+    ]);
+    if (process.platform !== 'win32') {
+      expect(connected.pi.mode).toBe(0o700);
+      expect(connected.pi.directoryMode).toBe(0o700);
+    }
+    expect(existsSync(join(directory, '.pi'))).toBe(false);
+    // 原作品已有配置时，切换、握手失败与关闭都不能触碰其原始字节。
+    mkdirSync(join(directory, '.pi'));
+    const original = '{  "mcpServers": { "original": { "command": "unused" } } }\n';
+    writeFileSync(join(directory, '.pi/mcp.json'), original);
+    await send({
+      type: 'set_preferred_agent',
+      preferredAgent: { id: 'pi', command: script, args: ['--fail-session'] },
+    });
+    expect(existsSync(connected.pi.cwd)).toBe(false);
+    expect(existsSync(connected.pi.wrapper)).toBe(false);
+    await expect(send({ type: 'send_prompt', text: '握手失败' })).rejects.toThrow();
+    const failed = readPi();
+    expect(failed.pi.cwd).not.toBe(connected.pi.cwd);
+    expect(existsSync(failed.pi.cwd)).toBe(false);
+    for (const { pid, bridge } of [connected, failed]) {
+      await vi.waitFor(() => {
+        expect(() => process.kill(pid, 0)).toThrow();
+        expect(() => process.kill(bridge, 0)).toThrow();
+      });
+    }
+    await host.close();
+    expect(readFileSync(join(directory, '.pi/mcp.json'), 'utf8')).toBe(original);
     active = new WorkbenchHostController({ config, bridgeEntry });
     host = active;
     await send({ type: 'open_work', directory });
@@ -422,6 +536,7 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     expect(view.status === 'base' && view.work.aspectRatio).toBe('9:16');
   } finally {
     await host?.close();
+    vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   }
 }, 40000);

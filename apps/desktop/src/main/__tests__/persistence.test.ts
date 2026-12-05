@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, it, expect } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest';
 import { ClipSchema, EditProposalSchema, type WorkDocument } from '@linetest/contracts';
 import { AppConfigStore } from '../config-store.js';
 import { writeFileAtomic } from '../atomic-fs.js';
@@ -29,6 +29,18 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 describe('磁盘边界', () => {
+  it('LINETEST_CONFIG_DIR 仅重定位应用偏好，显式目录优先', () => {
+    vi.stubEnv('LINETEST_CONFIG_DIR', '  ' + join(root, 'isolated') + ' ');
+    try {
+      const store = new AppConfigStore();
+      expect(store.path).toBe(join(root, 'isolated/config.json'));
+      store.write({ ...store.read(), preferredAgent: { id: 'pi', command: 'pi-acp', args: [] } });
+      expect(new AppConfigStore().read().preferredAgent?.id).toBe('pi');
+      expect(new AppConfigStore(root).read().preferredAgent).toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it('成功和失败的原子替换都清理同目录临时文件', () => {
     const path = join(root, 'test');
     writeFileAtomic(path, '旧');
@@ -77,6 +89,14 @@ describe('磁盘边界', () => {
     expect(policy.decide('read', 'missing')).toBe('deny');
     expect(policy.decide('write')).toBe('deny');
     expect(policy.decide('execute')).toBe('ask');
+    for (const path of ['.pi', '.pi/mcp.json', '.linetest/index.sqlite', 'linetest.json']) {
+      expect(() => policy.file('write', path)).toThrow();
+      expect(
+        policy.permission({ toolCallId: 'pi-config', kind: 'edit', locations: [{ path }] })
+          .decision,
+      ).toBe('deny');
+      expect(policy.decide('sensitive', path)).toBe('deny');
+    }
     symlinkSync(join(src, 'source.ts'), join(work, 'scenes/.staging/alias.ts'));
     symlinkSync(join(root, 'missing'), join(work, 'scenes/.staging/dangling.ts'));
     expect(policy.decide('write', 'scenes/.staging/alias.ts')).toBe('deny');

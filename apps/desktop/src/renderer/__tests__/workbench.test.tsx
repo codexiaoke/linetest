@@ -4,6 +4,7 @@ import { evalFrame, prepareWorkScenes, renderFrameToHtml } from '@linetest/scene
 import { Workbench, WorkbenchRoot } from '../Workbench';
 import { Dialog, ErrorContext } from '../Controls';
 import { AgentPanel } from '../AgentPanel';
+import { customAgentRequest } from '../AgentSelect';
 import { sceneDocument, frameImage } from '../scene-preview';
 import { viewport } from '../workbench-model';
 import { fixture } from './fixture';
@@ -23,6 +24,50 @@ function markup(status: 'empty' | 'base' | 'preview', theme: 'dark' | 'light' = 
   );
 }
 describe('从只读快照渲染剪辑台', () => {
+  it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令仍单独标记', () => {
+    const base = fixture('base');
+    for (const [preferredAgent, value] of [
+      [null, 'auto'],
+      [{ id: 'pi', command: 'pi-acp', args: [] }, 'pi'],
+      [{ id: 'pi', command: '/local/custom', args: [] }, 'current'],
+      [{ id: 'codex', command: 'codex-acp', args: ['--test'] }, 'current'],
+    ] as const) {
+      const html = renderToStaticMarkup(
+        <AgentPanel
+          snapshot={{ ...base, preferredAgent }}
+          send={send}
+          clip={undefined}
+          selection={undefined}
+          clearSelection={() => {}}
+          frame={0}
+        />,
+      );
+      expect(html).toContain('aria-label="智能体通道"');
+      expect(html).toContain('value="' + value + '" selected=""');
+      for (const label of [
+        '自动探测',
+        'Codex ACP (codex-acp)',
+        'Pi ACP (pi-acp)',
+        'Claude ACP',
+        'OpenCode ACP',
+        'Gemini ACP',
+        '自定义命令…',
+      ])
+        expect(html).toContain(label);
+    }
+    const form = new FormData();
+    form.set('id', ' local ');
+    form.set('command', '/custom bin/adapter.mjs');
+    form.set('args', '--file\n/a b');
+    expect(customAgentRequest(form)).toEqual({
+      type: 'set_preferred_agent',
+      preferredAgent: {
+        id: 'local',
+        command: '/custom bin/adapter.mjs',
+        args: ['--file', '/a b'],
+      },
+    });
+  });
   it('模态操作失败后，错误条与关闭按钮都位于可交互的对话框内', () => {
     const html = renderToStaticMarkup(
       <ErrorContext.Provider value={{ message: '导出编码器尚未接通', dismiss: () => {} }}>

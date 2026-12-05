@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AcpSessionSchema, CanvasSelectionContextSchema } from './acp.js';
 import { WorkCommandSchema } from './commands.js';
-import { ExportPresetSchema, UiThemeSchema } from './config.js';
+import { ExportPresetSchema, PreferredAgentSchema, UiThemeSchema } from './config.js';
 import { IdSchema } from './fields.js';
 import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema } from './time.js';
 import { ProjectedWorkSchema, WorkDocumentSchema } from './work.js';
@@ -79,6 +79,7 @@ export const WorkbenchSnapshotSchema = z
     undoCount: z.int().nonnegative(),
     redoCount: z.int().nonnegative(),
     session: AcpSessionSchema,
+    preferredAgent: PreferredAgentSchema.nullable().default(null),
     jobs: z.array(JobRecordSchema),
     uiTheme: z.enum(['dark', 'light']),
   })
@@ -138,6 +139,10 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('set_session_config'), id: IdSchema, value: IdSchema }),
   z.strictObject({ type: z.literal('set_ui_theme'), uiTheme: UiThemeSchema }),
+  z.strictObject({
+    type: z.literal('set_preferred_agent'),
+    preferredAgent: PreferredAgentSchema.nullable(),
+  }),
 ]);
 /** 窄桥可发送的用户请求。 */
 export type DesktopRequest = z.infer<typeof DesktopRequestSchema>;

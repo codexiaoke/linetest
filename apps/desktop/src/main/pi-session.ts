@@ -1,0 +1,75 @@
+import type { McpServerStdio } from '@agentclientprotocol/sdk';
+import { mkdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { z } from 'zod';
+import { VideoToolSchemas } from '@linetest/contracts';
+import { resolveExecutable } from './agent-process.js';
+import { writeFileAtomic } from './atomic-fs.js';
+
+function disabledGlobalServers() {
+  // Pi 会在启动时连接全局 MCP。仅取名称生成本次禁用项，不复制用户的命令、环境或凭据。
+  const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
+  try {
+    const raw = readFileSync(join(dir, 'mcp.json'), 'utf8').replace(/^\uFEFF/, '');
+    const { mcpServers } = z
+      .object({ mcpServers: z.record(z.string(), z.unknown()).optional() })
+      .parse(JSON.parse(raw));
+    return Object.fromEntries(
+      Object.keys(mcpServers ?? {}).map((name) => [name, { enabled: false }]),
+    );
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return {};
+    throw new Error('无法读取 Pi 的全局 MCP 配置', { cause: error });
+  }
+}
+
+/** Pi 忽略 session/new 的 MCP 清单。只信任宿主创建的空目录，与用户作品和其中的扩展彻底隔离。 */
+export function preparePiSession(directory: string, dirs: string[], bridge: McpServerStdio) {
+  const pi = resolveExecutable('pi', dirs);
+  if (!pi) throw new Error('未找到 Pi 可执行文件');
+  mkdirSync(join(directory, '.pi'), { mode: 0o700 });
+  writeFileAtomic(
+    join(directory, '.pi', 'mcp.json'),
+    JSON.stringify({
+      autoEnableCodemode: false,
+      mcpServers: {
+        ...disabledGlobalServers(),
+        linetest: {
+          command: bridge.command,
+          args: bridge.args,
+          exposure: 'direct',
+          env: Object.fromEntries(bridge.env.map(({ name, value }) => [name, value])),
+        },
+      },
+    }),
+  );
+  // --no-extensions 也会关闭内置 MCP。只重新加载 builtin:mcp，并限定模型的完整工具清单。
+  const tools = Object.keys(VideoToolSchemas)
+    .map((name) => 'mcp__linetest__' + name)
+    .join(',');
+  const argv = [
+    pi.command,
+    ...pi.prefix,
+    '--approve',
+    '--no-builtin-tools',
+    '--no-extensions',
+    '-e',
+    'builtin:mcp',
+    '--tools',
+    tools,
+  ];
+  const windows = process.platform === 'win32';
+  const wrapper = join(directory, windows ? 'pi.cmd' : 'pi');
+  const quote = (arg: string) =>
+    windows ? '"' + arg.replaceAll('%', '%%') + '"' : "'" + arg.replaceAll("'", "'\\''") + "'";
+  const command = argv.map(quote).join(' ');
+  writeFileAtomic(
+    wrapper,
+    windows
+      ? '@echo off\r\nsetlocal DisableDelayedExpansion\r\n' + command + ' %*\r\n'
+      : '#!/bin/sh\nexec ' + command + ' "$@"\n',
+    { mode: 0o700 },
+  );
+  return { PI_ACP_PI_COMMAND: wrapper, ...(pi.prefix.length ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
+}

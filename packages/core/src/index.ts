@@ -1,2 +1,11 @@
-/** 领域内核共享的整数时间单位，后续时间轴求值沿用契约定义。 */
 export { TICKS_PER_SECOND, type TickRange } from '@linetest/contracts';
+export * from './time-math.js';
+export { resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
+export {
+  executeProjectedCommand,
+  executeWorkCommand,
+  type CommandOptions,
+} from './command-executor.js';
+export { WorkHistoryEngine } from './history-engine.js';
+export * from './modification-cards.js';
+export * from './source-reconcile.js';

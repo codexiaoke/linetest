@@ -1,0 +1,200 @@
+import { expect, it } from 'vitest';
+import { EditProposalSchema, WorkDocumentSchema, type EditProposal } from '@linetest/contracts';
+import {
+  acceptModificationCard,
+  createModificationCard,
+  evaluateProposalLocks,
+  executeWorkCommand,
+  previewModificationCard,
+  reconcilePendingCards,
+  rejectModificationCard,
+  tuneModificationCard,
+  WorkHistoryEngine,
+} from '../src/index.js';
+import { clip, getClip, track, work } from './fixtures.js';
+
+const doc = work(track('m', 'main', clip('a'), clip('b', 100), clip('c', 200)));
+function move(clipId: string, startTick: number): EditProposal {
+  return EditProposalSchema.parse({
+    summary: '调整入点',
+    commands: [{ type: 'move_clip', clipId, trackId: 'm', startTick }],
+    tunableParams: [
+      {
+        id: 'start',
+        label: '入点',
+        kind: 'slider',
+        commandIndex: 0,
+        fieldPath: ['startTick'],
+        min: 0,
+        max: 900,
+        step: 1,
+        value: startTick,
+      },
+    ],
+  });
+}
+
+it('三张独立卡乱序接受与拒绝；调参仅更新指定卡的投影，接受多命令卡可整体撤销', () => {
+  const a = createModificationCard(doc, 'one', move('a', 12));
+  const b = createModificationCard(doc, 'two', move('b', 120));
+  const c = createModificationCard(doc, 'three', move('c', 240));
+  const tuned = tuneModificationCard(doc, a, 'start', 42);
+  expect(tuned.tunableParams[0]?.value).toBe(42);
+  expect(getClip(previewModificationCard(doc, tuned).work, 'a').range.startTick).toBe(42);
+  expect(previewModificationCard(doc, tuned).timeline.clips[0]?.range.startTick).toBe(42);
+  expect(getClip(doc, 'a').range.startTick).toBe(0);
+  expect(a.tunableParams[0]?.value).toBe(12);
+  expect(() => tuneModificationCard(doc, a, 'start', 901)).toThrow();
+  const second = acceptModificationCard(doc, c);
+  const rejected = rejectModificationCard(b);
+  expect(rejected.status).toBe('rejected');
+  expect(() => acceptModificationCard(second, rejected)).toThrow();
+  const last = acceptModificationCard(second, tuned);
+  expect(last.tracks[0]?.clips.map((item) => item.range.startTick)).toEqual([42, 100, 240]);
+  const combined = createModificationCard(doc, 'batch', {
+    ...move('a', 12),
+    commands: [...a.commands, ...b.commands],
+  });
+  const edited = new WorkHistoryEngine(doc).acceptCard(combined);
+  expect(edited.undoStack).toHaveLength(1);
+  expect(edited.undo().baseWork).toEqual(doc);
+  expect(() => acceptModificationCard(doc, { ...combined, status: 'accepted' })).toThrow();
+});
+
+it('嵌套绑定校验布尔值、枚举和命令本身，拒绝错误绑定及越界值', () => {
+  const p = EditProposalSchema.parse({
+    summary: '光标',
+    commands: [
+      {
+        type: 'add_effect',
+        clipId: 'a',
+        effect: {
+          id: 'fx',
+          kind: 'cursor',
+          range: { startTick: 0, endTick: 30 },
+          smoothing: 0.5,
+          showClicks: true,
+        },
+      },
+    ],
+    tunableParams: [
+      {
+        id: 'show',
+        label: '点击',
+        kind: 'toggle',
+        commandIndex: 0,
+        fieldPath: ['effect', 'showClicks'],
+        value: true,
+      },
+      {
+        id: 'target',
+        label: '目标',
+        kind: 'enum',
+        commandIndex: 0,
+        fieldPath: ['clipId'],
+        value: 'a',
+        options: ['a', 'b'],
+      },
+    ],
+  });
+  const original = createModificationCard(doc, 'fx', p);
+  const tuned = tuneModificationCard(
+    doc,
+    tuneModificationCard(doc, original, 'show', false),
+    'target',
+    'b',
+  );
+  expect(getClip(previewModificationCard(doc, tuned).work, 'b').effects[0]).toMatchObject({
+    showClicks: false,
+  });
+  expect(getClip(doc, 'b').effects).toHaveLength(0);
+  expect(() => tuneModificationCard(doc, original, 'show', 'false')).toThrow();
+  expect(() => tuneModificationCard(doc, original, 'target', 'c')).toThrow();
+  expect(() => createModificationCard(doc, 'bad', move('missing', 300))).toThrow();
+});
+
+it('暂存候选在投影中可用，接受需完整且合法的正式路径映射', () => {
+  const path = 'scenes/.staging/take.tsx';
+  const card = createModificationCard(
+    doc,
+    'stage',
+    EditProposalSchema.parse({
+      summary: '候选',
+      stagingScenePaths: [path],
+      commands: [
+        {
+          type: 'add_take',
+          clipId: 'a',
+          take: {
+            id: 'staged',
+            label: '试映',
+            payload: { kind: 'custom_scene', path, props: { caption: path } },
+          },
+        },
+        { type: 'switch_take', clipId: 'a', takeId: 'staged' },
+      ],
+    }),
+  );
+  const preview = previewModificationCard(doc, card);
+  expect(getClip(preview.work, 'a').activeTakeId).toBe('staged');
+  expect(WorkDocumentSchema.safeParse(preview.work).success).toBe(false);
+  for (const dest of [path, 'scenes/../x.ts', '/tmp/x.ts']) {
+    expect(() => acceptModificationCard(doc, card, { [path]: dest })).toThrow();
+  }
+  expect(() => acceptModificationCard(doc, card)).toThrow();
+  const accepted = acceptModificationCard(doc, card, { [path]: 'scenes/take.tsx' });
+  expect(getClip(accepted, 'a').takes.at(-1)?.payload).toMatchObject({
+    path: 'scenes/take.tsx',
+    props: { caption: path },
+  });
+  expect(getClip(preview.work, 'a').takes.at(-1)?.payload).toMatchObject({ path });
+  expect(getClip(doc, 'a').takes).toHaveLength(1);
+});
+
+it('中途加锁后旧卡不能接受或试看，解锁恢复且不复活终态卡', () => {
+  const proposal = move('a', 60);
+  const card = createModificationCard(doc, 'lock', proposal);
+  const rejected = rejectModificationCard(createModificationCard(doc, 'no', move('b', 160)));
+  const locked = executeWorkCommand(doc, { type: 'lock_clip', clipId: 'a' });
+  expect(evaluateProposalLocks(locked, proposal)).toEqual([{ clipId: 'a', commandIndex: 0 }]);
+  expect(createModificationCard(locked, 'new', proposal).status).toBe('blocked_by_lock');
+  expect(() => acceptModificationCard(locked, card)).toThrow(/定稿/);
+  expect(() => previewModificationCard(locked, card)).toThrow(/定稿/);
+  const reconciled = reconcilePendingCards(locked, [card, rejected]);
+  expect(reconciled.map((c) => c.status)).toEqual(['blocked_by_lock', 'rejected']);
+  expect(reconcilePendingCards(doc, reconciled).map((c) => c.status)).toEqual([
+    'pending',
+    'rejected',
+  ]);
+});
+
+it('同卡前一条移动改变后继切点时，标红针对锁定叠加层的间接改绑', () => {
+  const overlay = clip('label');
+  overlay.anchor = { targetClipId: 'a', cueId: 'second', offsetTicks: 0 };
+  const original = work(track('m', 'main', clip('a')), track('o', 'overlay', overlay));
+  const proposal = EditProposalSchema.parse({
+    summary: '移动再切开',
+    commands: [
+      { type: 'move_clip', clipId: 'a', trackId: 'm', startTick: 100 },
+      { type: 'split_clip', clipId: 'a', atTick: 150, newClipId: 'right' },
+    ],
+  });
+  const card = createModificationCard(original, 'split', proposal);
+  const locked = executeWorkCommand(original, { type: 'lock_clip', clipId: 'label' });
+  expect(evaluateProposalLocks(locked, proposal)).toEqual([{ commandIndex: 1, clipId: 'label' }]);
+  expect(createModificationCard(locked, 'split', proposal).status).toBe('blocked_by_lock');
+  expect(reconcilePendingCards(locked, [card])[0]?.status).toBe('blocked_by_lock');
+});
+
+it('定稿冲突与失效引用分别处理，有锁也会校验卡内后续命令', () => {
+  const locked = executeWorkCommand(doc, { type: 'lock_clip', clipId: 'a' });
+  const proposal = EditProposalSchema.parse({
+    summary: '两步',
+    commands: [
+      { type: 'move_clip', clipId: 'a', trackId: 'm', startTick: 10 },
+      { type: 'move_clip', clipId: 'missing', trackId: 'm', startTick: 20 },
+    ],
+  });
+  expect(() => createModificationCard(locked, 'invalid', proposal)).toThrow(/找不到片段/);
+  expect(getClip(locked, 'a').range.startTick).toBe(0);
+});

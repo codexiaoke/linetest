@@ -29,8 +29,10 @@ export async function videoTool(
     p: { summary: string; clipId: string; takeId: string; label: string },
     payload: ClipPayload,
   ) {
+    // 提案同时挂载新候选并切换为采用态，保证试看和接受立即可见，旧候选仍保留在片段中供对比回退。
     return propose(p.summary, [
       { type: 'add_take', clipId: p.clipId, take: { id: p.takeId, label: p.label, payload } },
+      { type: 'switch_take', clipId: p.clipId, takeId: p.takeId },
     ]);
   }
   switch (name) {

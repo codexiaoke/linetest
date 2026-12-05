@@ -1,5 +1,5 @@
 import { readFileSync, existsSync, unlinkSync } from 'node:fs';
-import { basename, relative, sep } from 'node:path';
+import { basename, dirname, relative, sep } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
@@ -22,8 +22,24 @@ import { AcpInteractions } from './acp-interactions.js';
 import { SessionLog } from './session-log.js';
 import { ToolBridgeServer } from './tool-bridge-server.js';
 import { createFileAtomic } from './atomic-fs.js';
-import { agentSearchDirs, resolveAgent, launchAgent, terminateAgent } from './agent-process.js';
+import {
+  agentSearchDirs,
+  resolveAgent,
+  resolveCodexCli,
+  launchAgent,
+  terminateAgent,
+} from './agent-process.js';
 import { preparePiSession } from './pi-session.js';
+
+/** 展开 ACP JSON-RPC RequestError 中的服务端详情，避免界面仅显示笼统的 Internal error。 */
+function formatAcpError(error: unknown, fallback: string): Error {
+  if (!(error instanceof Error)) return new Error(fallback);
+  if ('data' in error && error.data !== undefined && error.data !== null) {
+    const detail = typeof error.data === 'string' ? error.data : JSON.stringify(error.data);
+    if (detail && !error.message.includes(detail)) return new Error(`${error.message}: ${detail}`);
+  }
+  return error;
+}
 
 interface HostOptions {
   directory: string;
@@ -184,8 +200,16 @@ export class AcpHostManager {
       };
       const isPi =
         agent.id === 'pi' || /^pi-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
+      const isCodex =
+        agent.id === 'codex' || /^codex-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
+      const codexCli =
+        isCodex && !process.env.CODEX_PATH ? resolveCodexCli(dirs, dirname(agent.file)) : undefined;
       const cwd = isPi ? this.bridge.directory : host.directory;
-      const env = isPi ? preparePiSession(cwd, dirs, mcp) : {};
+      const env = isPi
+        ? preparePiSession(cwd, dirs, mcp)
+        : codexCli
+          ? { CODEX_PATH: codexCli }
+          : {};
       const child = launchAgent(cwd, agent, dirs, env);
       this.child = child;
       child.stderr.resume();
@@ -223,8 +247,9 @@ export class AcpHostManager {
       this.configs(session.configOptions ?? []);
       host.log.connect({ status: 'ready', sessionId: session.sessionId });
     } catch (e) {
-      await this.close(e instanceof Error ? e : new Error('ACP 握手失败'));
-      throw e;
+      const err = formatAcpError(e, 'ACP 握手失败');
+      await this.close(err);
+      throw err;
     }
   }
   async prompt(text: string, selection?: CanvasSelectionContext) {
@@ -247,7 +272,11 @@ export class AcpHostManager {
         }
       }
       this.host.log.add('user', { kind: 'text', text });
-      await connection.agent.request('session/prompt', { sessionId, prompt });
+      try {
+        await connection.agent.request('session/prompt', { sessionId, prompt });
+      } catch (e) {
+        throw formatAcpError(e, '智能体请求失败');
+      }
     } finally {
       try {
         if (!this.lifetime.signal.aborted)

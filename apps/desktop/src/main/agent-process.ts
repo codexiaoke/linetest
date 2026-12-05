@@ -49,6 +49,14 @@ export function resolveExecutable(command: string, dirs: string[]) {
     }
   }
 }
+/** 为外部 codex-acp 解析可用的本机 codex CLI 路径（跳过缺失平台可选二进制的残缺垫片）。 */
+export function resolveCodexCli(dirs: string[], skipDir?: string) {
+  for (const dir of dirs) {
+    if (skipDir && dir === skipDir) continue;
+    const found = resolveExecutable('codex', [dir]);
+    if (found) return found.file;
+  }
+}
 /** 首选命令解析失败时明确报错；只有自动模式才继续尝试其它智能体。 */
 export function resolveAgent(preferred: PreferredAgent | null, dirs: string[]) {
   for (const candidate of preferred ? [preferred] : AGENT_PRESETS) {

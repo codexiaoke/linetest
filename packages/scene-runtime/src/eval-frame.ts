@@ -1,0 +1,146 @@
+import type { FrameIndex } from '@linetest/contracts';
+import type {
+  EvaluatedFrame,
+  FrameLayer,
+  FrameViewport,
+  MediaClicks,
+  PreparedClip,
+  PreparedWorkScenes,
+} from './frame-types.js';
+import { evaluateEffects } from './effects.js';
+import { clamp } from './math-sampling.js';
+import { clipLayout, evaluateMedia, frameTick } from './media.js';
+import { evaluatePrimitives } from './primitives/index.js';
+import { textPart } from './primitives/parts.js';
+import { evaluateSubtitle } from './subtitles.js';
+import { applyTransition, transitionAt } from './transitions.js';
+
+function evaluateLayer(
+  work: PreparedWorkScenes,
+  clip: PreparedClip,
+  tick: number,
+  view: FrameViewport,
+  clicks: MediaClicks,
+  subtitleRow: number,
+): FrameLayer | undefined {
+  const { payload, trackKind } = clip;
+  if (trackKind === 'audio') return;
+  const { box, transform } = clipLayout(clip, view);
+  const layer: FrameLayer = {
+    clipId: clip.id,
+    trackId: clip.trackId,
+    trackKind,
+    kind: payload.kind,
+    box,
+    rotationDegrees: transform.rotationDegrees,
+    opacity: transform.opacity,
+    blendMode: transform.blendMode,
+    offsetX: 0,
+    wipe: 1,
+    elements: [],
+    effects: [],
+  };
+  if (trackKind === 'voice' || trackKind === 'cue') {
+    layer.elements = evaluateSubtitle(clip, tick, box, view, subtitleRow);
+    if (!layer.elements.length) return;
+  } else if (payload.kind === 'primitive_scene') {
+    const phase = clamp(
+      (tick - clip.timing.range.startTick) /
+        (clip.timing.range.endTick - clip.timing.range.startTick),
+    );
+    layer.elements = evaluatePrimitives(payload.objects, payload.actions, tick, phase, box, view);
+  } else if (payload.kind === 'media') {
+    const media = evaluateMedia(work, clip, tick, box, transform);
+    if (!media) return;
+    layer.media = media;
+  } else if (payload.kind === 'custom_scene') {
+    const font = Math.min(box.width, box.height) * 0.04;
+    layer.elements = [
+      {
+        id: clip.id,
+        kind: 'custom_scene',
+        box,
+        width: box.width,
+        height: box.height,
+        opacity: 1,
+        actions: [],
+        parts: [textPart('自定义画面尚未接入', font, font, font)],
+      },
+    ];
+  } else {
+    return;
+  }
+  layer.effects = evaluateEffects(clip, layer, tick, clicks);
+  return layer;
+}
+
+/** 以绝对帧号、固化快照、视口与点击表同步求值，无播放状态。
+ * 动作参数按原语读取：step 的 to/index 是零基步骤，fill/highlight 可用 row、column 或 index 选格，
+ * connect 使用 edgeId，图节点使用 nodeId，enqueue 用 itemId/index 选项并可用 operation: remove 出队。
+ * count 在 from/to 之间取整，compare 在卡片中并列标题与正文，decompose 将组成部分向外展开。
+ * 返回的文字、图形位置使用输出像素。非法帧号或视口尺寸抛出 RangeError。
+ */
+export function evalFrame(
+  prepared: PreparedWorkScenes,
+  frameIndex: FrameIndex,
+  viewport: FrameViewport,
+  mediaClicks: MediaClicks = {},
+): EvaluatedFrame {
+  if (!Number.isSafeInteger(frameIndex) || frameIndex < 0)
+    throw new RangeError('帧号必须是非负安全整数');
+  if (![viewport.widthPx, viewport.heightPx].every((n) => Number.isSafeInteger(n) && n > 0))
+    throw new RangeError('视口尺寸必须是正整数像素');
+  const tick = frameTick(frameIndex, prepared.fps);
+  if (!Number.isSafeInteger(tick)) throw new RangeError('帧号超出安全刻度范围');
+  const clips = new Map(prepared.clips.map((c) => [c.id, c]));
+  const active = new Set(
+    prepared.clips
+      .filter((c) => frameIndex >= c.timing.startFrame && frameIndex < c.timing.endFrame)
+      .map((c) => c.id),
+  );
+  const transitions = prepared.transitions.flatMap((spec) => {
+    const from = clips.get(spec.fromClipId),
+      to = clips.get(spec.toClipId);
+    if (
+      from &&
+      to &&
+      from.trackId === to.trackId &&
+      to.timing.range.startTick >= from.timing.range.startTick &&
+      to.timing.range.startTick < from.timing.range.endTick &&
+      tick >= to.timing.range.startTick
+    ) {
+      const duration = spec.kind === 'cut' ? 0 : spec.durationTicks;
+      if (tick >= Math.min(to.timing.range.startTick + duration, to.timing.range.endTick))
+        active.delete(from.id);
+    }
+    const t = transitionAt(spec, from, to, tick);
+    if (!t) return [];
+    active.add(t.from.id);
+    active.add(t.to.id);
+    return [t];
+  });
+  const layers: FrameLayer[] = [];
+  let subtitleRow = 0;
+  for (const clip of prepared.clips) {
+    if (!active.has(clip.id)) continue;
+    const sample = clamp(tick, clip.timing.range.startTick, clip.timing.range.endTick - 1);
+    const layer = evaluateLayer(prepared, clip, sample, viewport, mediaClicks, subtitleRow);
+    if (!layer) continue;
+    if (layer.trackKind === 'cue' || layer.trackKind === 'voice') subtitleRow++;
+    layers.push(layer);
+  }
+  // 同轨转场的来镜覆盖去镜，作品轨道按语义依次叠放，稳定排序保留同类轨的作者顺序。
+  const order = { main: 0, overlay: 1, cue: 2, voice: 2, audio: 3 };
+  layers.sort((a, b) => order[a.trackKind] - order[b.trackKind]);
+  for (const t of transitions) {
+    const from = layers.find((l) => l.clipId === t.from.id),
+      to = layers.find((l) => l.clipId === t.to.id);
+    if (!from || !to) continue;
+    if (layers.indexOf(to) < layers.indexOf(from)) {
+      layers.splice(layers.indexOf(to), 1);
+      layers.splice(layers.indexOf(from) + 1, 0, to);
+    }
+    applyTransition(t, from, to, viewport.widthPx);
+  }
+  return { frameIndex, tick, viewport: { ...viewport }, theme: prepared.theme, layers };
+}

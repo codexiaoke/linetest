@@ -1,0 +1,154 @@
+import type {
+  Box,
+  EvaluatedFrame,
+  FrameElement,
+  FrameLayer,
+  FrameViewport,
+  LayoutIssue,
+  Point,
+} from './frame-types.js';
+import { center, intersection, safeArea } from './geometry.js';
+import { toStage, rotateAround, camera } from './placement.js';
+import { clamp } from './math-sampling.js';
+
+const EPSILON = 1e-7;
+function corners(b: Box): Point[] {
+  return [
+    { x: b.x, y: b.y },
+    { x: b.x + b.width, y: b.y },
+    { x: b.x + b.width, y: b.y + b.height },
+    { x: b.x, y: b.y + b.height },
+  ];
+}
+function extent(poly: Point[]): Box {
+  const xs = poly.map((p) => p.x),
+    ys = poly.map((p) => p.y);
+  const x = Math.min(...xs),
+    y = Math.min(...ys);
+  return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+}
+function contains(b: Box, p: Point) {
+  return (
+    p.x >= b.x - EPSILON &&
+    p.y >= b.y - EPSILON &&
+    p.x <= b.x + b.width + EPSILON &&
+    p.y <= b.y + b.height + EPSILON
+  );
+}
+// 擦除中的不可见部分不参与碰撞，但完全越出画幅的对象仍应报告安全区问题。
+function wipePolygon(poly: Point[], right: number): Point[] {
+  const out: Point[] = [];
+  for (const [i, b] of poly.entries()) {
+    const a = poly.at(i - 1);
+    if (!a) continue;
+    if (a.x <= right !== b.x <= right)
+      out.push({ x: right, y: a.y + ((b.y - a.y) * (right - a.x)) / (b.x - a.x) });
+    if (b.x <= right) out.push(b);
+  }
+  return out;
+}
+function overlaps(a: Point[], b: Point[]): boolean {
+  // 分离轴检验避免将旋转矩形外接框的空角误判为重叠。
+  for (const polygon of [a, b]) {
+    for (const [i, p] of polygon.entries()) {
+      const q = polygon.at(i - 1);
+      if (!q || (p.x === q.x && p.y === q.y)) continue;
+      const projectCorner = (v: Point) => v.x * (q.y - p.y) + v.y * (p.x - q.x);
+      const x = a.map(projectCorner),
+        y = b.map(projectCorner);
+      if (Math.min(...x) >= Math.max(...y) - EPSILON || Math.min(...y) >= Math.max(...x) - EPSILON)
+        return false;
+    }
+  }
+  return true;
+}
+function issue(
+  kind: LayoutIssue['kind'],
+  elementIds: string[],
+  message: string,
+  box: Box,
+  view: FrameViewport,
+): LayoutIssue {
+  const visible = intersection(box, { x: 0, y: 0, width: view.widthPx, height: view.heightPx });
+  if (!visible) return { kind, elementIds, message };
+  const x = clamp(visible.x / view.widthPx),
+    y = clamp(visible.y / view.heightPx);
+  const width = Math.min(1 - x, visible.width / view.widthPx),
+    height = Math.min(1 - y, visible.height / view.heightPx);
+  return {
+    kind,
+    elementIds,
+    message,
+    ...(width > 0 && height > 0 ? { region: { x, y, width, height } } : {}),
+  };
+}
+function textProblems(element: FrameElement, layer: FrameLayer, view: FrameViewport) {
+  const parts = element.parts.filter(
+    (p) => (p.kind === 'text' || p.kind === 'formula') && p.opacity > 0,
+  );
+  const zoom = camera(layer.effects).scale;
+  const scale =
+    zoom * Math.min(element.box.height / element.height, element.box.width / element.width);
+  const minFont =
+    Math.min(view.widthPx, view.heightPx) * (view.aspectRatio === '9:16' ? 0.032 : 0.018);
+  const local = { x: 0, y: 0, width: element.width, height: element.height };
+  let small = false,
+    truncated = false;
+  for (const p of parts) {
+    if (p.kind !== 'text' && p.kind !== 'formula') continue;
+    if (p.kind === 'text' && !p.text.trim()) continue;
+    small ||= p.fontPx * scale < minFont - EPSILON;
+    truncated ||= corners(p.box).some(
+      (c) => !contains(local, c) || (p.kind === 'text' && p.clipBox && !contains(p.clipBox, c)),
+    );
+  }
+  return { small, truncated };
+}
+/** 使用与渲染一致的像素框、字宽和变换检查。背景素材允许铺满画布，同轨语义对象才检测互相遮挡。 */
+export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
+  const issues: LayoutIssue[] = [];
+  const safe = safeArea(frame.viewport);
+  const seen: { layer: FrameLayer; element: FrameElement; poly: Point[]; box: Box }[] = [];
+  for (const layer of frame.layers) {
+    if (layer.opacity <= 0 || layer.wipe <= 0) continue;
+    for (const element of layer.elements) {
+      if (element.opacity <= 0) continue;
+      let poly = corners(element.box).map((p) =>
+        toStage(rotateAround(p, center(element.box), element.morph?.rotationDegrees ?? 0), layer),
+      );
+      if (layer.wipe < 1) poly = wipePolygon(poly, frame.viewport.widthPx * layer.wipe);
+      if (poly.length < 3) continue;
+      const box = extent(poly);
+      const report = (kind: LayoutIssue['kind'], message: string) =>
+        issues.push(issue(kind, [element.id], message, box, frame.viewport));
+      if (poly.some((p) => !contains(safe, p)))
+        report('outside_safe_area', '元素进入画幅边缘或平台控件预留区');
+      const { small, truncated } = textProblems(element, layer, frame.viewport);
+      if (truncated) report('text_truncated', '文字超出元素的可绘制区域');
+      if (small) report('font_too_small', '当前画幅下的有效字号过小');
+      for (const other of seen) {
+        if (
+          layer.trackId !== other.layer.trackId ||
+          (layer === other.layer && (element.morph || other.element.morph)) ||
+          (layer !== other.layer &&
+            layer.transitionId &&
+            layer.transitionId === other.layer.transitionId)
+        )
+          continue;
+        const shared = intersection(box, other.box);
+        if (shared && overlaps(poly, other.poly))
+          issues.push(
+            issue(
+              'overlap',
+              [other.element.id, element.id],
+              '同轨语义元素相互遮挡',
+              shared,
+              frame.viewport,
+            ),
+          );
+      }
+      seen.push({ layer, element, poly, box });
+    }
+  }
+  return issues;
+}

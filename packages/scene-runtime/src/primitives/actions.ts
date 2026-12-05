@@ -1,0 +1,61 @@
+import type { SceneAction, TimedAction } from '../frame-types.js';
+import { clamp, mix, sampleEase } from '../math-sampling.js';
+
+export interface ActionSample {
+  action: SceneAction;
+  progress: number;
+  started: boolean;
+}
+export function sampleActions(actions: readonly TimedAction[], tick: number): ActionSample[] {
+  return actions.map(({ action, startTick }) => {
+    const elapsed = tick - startTick;
+    return {
+      action,
+      started: elapsed >= 0,
+      progress:
+        elapsed < 0
+          ? 0
+          : sampleEase('smooth', action.durationTicks ? elapsed / action.durationTicks : 1),
+    };
+  });
+}
+export function numeric(sample: ActionSample, key: string, fallback: number) {
+  const value = sample.action.params[key];
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+}
+export function latest(samples: readonly ActionSample[], kind: SceneAction['kind']) {
+  return samples.findLast((s) => s.started && s.action.kind === kind);
+}
+export function matches(
+  sample: ActionSample,
+  id: string,
+  index: number,
+  row?: number,
+  column?: number,
+): boolean {
+  const p = sample.action.params;
+  return (
+    [p.itemId, p.nodeId, p.edgeId].every((value) => typeof value !== 'string' || value === id) &&
+    (typeof p.index !== 'number' || p.index === index) &&
+    (typeof p.row !== 'number' || p.row === row) &&
+    (typeof p.column !== 'number' || p.column === column)
+  );
+}
+/** step.to / index 指向从零开始的步骤，省略时逐次前进；无显式动作时按片段长度均匀推进。 */
+export function stepPosition(
+  samples: readonly ActionSample[],
+  last: number,
+  phase: number,
+): number {
+  const steps = samples.filter((s) => s.action.kind === 'step');
+  if (!steps.length) return clamp(phase * (last + 1), 0, last);
+  let position = 0,
+    previous = 0;
+  for (const step of steps) {
+    if (!step.started) break;
+    const next = clamp(numeric(step, 'to', numeric(step, 'index', previous + 1)), 0, last);
+    position = mix(position, next, step.progress);
+    previous = next;
+  }
+  return position;
+}

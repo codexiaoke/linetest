@@ -1,0 +1,220 @@
+.timeline {
+  grid-area: timeline;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-panel);
+  border-top: 1px solid var(--ui-border);
+}
+.timeline header,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  padding: 0.45rem 0.8rem;
+}
+.timeline header {
+  justify-content: space-between;
+}
+.timeline header label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.75rem;
+}
+.timeline header input {
+  width: 5rem;
+}
+.actions {
+  border-block: 1px solid var(--ui-line);
+  padding-block: 0.25rem;
+}
+.actions select {
+  max-width: 11rem;
+}
+.scroller {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--ui-background);
+}
+.sheet {
+  display: flex;
+  min-height: 100%;
+  position: relative;
+}
+.labels {
+  position: sticky;
+  left: 0;
+  z-index: 4;
+  background: var(--ui-panel);
+  border-right: 1px solid var(--ui-border);
+  flex: 0 0 6rem;
+}
+.labels small,
+.labels strong {
+  display: flex;
+  align-items: center;
+  padding-inline: 0.65rem;
+  border-bottom: 1px solid var(--ui-line);
+}
+.labels small,
+.ruler {
+  height: 1.65rem;
+}
+.labels strong,
+.lane {
+  height: 2.05rem;
+}
+.labels strong {
+  font-size: 0.72rem;
+  gap: 0.4rem;
+}
+.labels strong:before {
+  content: '';
+  width: 3px;
+  height: 0.8rem;
+  background: var(--track);
+}
+.timeline [data-kind='main'] {
+  --track: var(--ui-accent);
+}
+.timeline [data-kind='overlay'] {
+  --track: var(--ui-overlay);
+}
+.timeline [data-kind='cue'] {
+  --track: var(--ui-warning);
+}
+.timeline [data-kind='voice'] {
+  --track: var(--ui-success);
+}
+.timeline [data-kind='audio'] {
+  --track: var(--ui-audio);
+}
+.surface {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+}
+.ruler {
+  position: relative;
+  overflow: hidden;
+  cursor: crosshair;
+  touch-action: none;
+  background: var(--ui-panel);
+}
+.ruler small {
+  position: absolute;
+  bottom: 0;
+  border-left: 1px solid var(--ui-border);
+  padding: 0 3px;
+  font:
+    10px ui-monospace,
+    monospace;
+  color: var(--ui-muted);
+}
+.lane {
+  position: relative;
+  border-bottom: 1px solid var(--ui-line);
+  background: repeating-linear-gradient(
+    to right,
+    transparent 0,
+    transparent calc(10% - 1px),
+    var(--ui-line) 10%
+  );
+}
+.strip {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 1px solid var(--track);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--track) 22%, var(--ui-panel));
+  overflow: hidden;
+  padding-inline: 0.55rem;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+.strip b {
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.strip small,
+.strip em {
+  flex: none;
+  color: var(--ui-muted);
+  font: 10px system-ui;
+}
+.strip[data-selected='true'] {
+  outline: 2px solid var(--ui-text);
+  outline-offset: -2px;
+  z-index: 1;
+}
+.strip i {
+  position: absolute;
+  bottom: 0;
+  height: 4px;
+  border-left: 2px solid var(--track);
+}
+.edge {
+  position: absolute;
+  width: 7px;
+  inset-block: 0;
+  cursor: ew-resize;
+  z-index: 1;
+}
+.edge[data-edge='left'] {
+  left: 0;
+}
+.edge[data-edge='right'] {
+  right: 0;
+}
+.head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 2px solid var(--ui-playhead);
+  pointer-events: none;
+  z-index: 3;
+}
+.head button {
+  pointer-events: auto;
+  touch-action: none;
+  position: absolute;
+  left: -6px;
+  top: 0;
+  width: 11px;
+  height: 13px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--ui-playhead);
+  clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
+  cursor: ew-resize;
+}
+.transition {
+  position: absolute;
+  bottom: -1px;
+  font-size: 9px;
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  border-radius: 5px;
+  padding-inline: 4px;
+  z-index: 2;
+  pointer-events: none;
+}
+.timeline footer {
+  padding: 0.15rem 0.65rem;
+  text-align: right;
+  color: var(--ui-muted);
+  border-top: 1px solid var(--ui-line);
+}

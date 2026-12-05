@@ -11,6 +11,15 @@
   --ui-success: #75d69a;
   --ui-warning: #f3c563;
   --ui-danger: #ff939c;
+  --ui-line: #303944;
+  --ui-monitor: #10141a;
+  --ui-tint: #233d45;
+  --ui-on-accent: #09262d;
+  --ui-accent-hover: #91e0ec;
+  --ui-overlay: #c5aded;
+  --ui-audio: #a4b6fc;
+  --ui-playhead: #ff7181;
+  --ui-backdrop: #070c16aa;
   --ui-shadow: 0 3px 14px #00000060;
 }
 #workbench[data-theme='light'],
@@ -26,6 +35,15 @@
   --ui-success: #17683b;
   --ui-warning: #805200;
   --ui-danger: #aa2735;
+  --ui-line: #d7dfe8;
+  --ui-monitor: #e4e9ef;
+  --ui-tint: #e0f2f5;
+  --ui-on-accent: #ffffff;
+  --ui-accent-hover: #005c70;
+  --ui-overlay: #7551a6;
+  --ui-audio: #4a60aa;
+  --ui-playhead: #bf3044;
+  --ui-backdrop: #22364b55;
   --ui-shadow: 0 3px 14px #1b354520;
 }
 /* 成片预览容器使用独立文档（iframe），与离屏页一样不加载本表。

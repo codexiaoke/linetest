@@ -21,9 +21,13 @@ export class SessionLog {
       connection: { status: 'disconnected' },
     };
   }
-  add(role: ChatMessage['role'], item: ChatItem) {
+  add(
+    role: ChatMessage['role'],
+    item: ChatItem,
+    persist = (message: ChatMessage) => this.db.saveMessage(message),
+  ) {
     const message = ChatMessageSchema.parse({ id: randomUUID(), role, items: [item] });
-    this.db.saveMessage(message);
+    persist(message);
     this.state.messages.push(message);
     this.changed();
     return message.id;

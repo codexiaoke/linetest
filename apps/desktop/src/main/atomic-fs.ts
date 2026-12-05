@@ -15,9 +15,12 @@ import { dirname, join } from 'node:path';
 export function writeFileAtomic(
   filePath: string,
   content: string | Uint8Array,
-  options: { mode?: number } = {},
+  options: { mode?: number; beforeRename?: () => void } = {},
 ): void {
-  commitFile(filePath, content, options.mode ?? 0o600, renameSync);
+  commitFile(filePath, content, options.mode ?? 0o600, (source, target) => {
+    options.beforeRename?.();
+    renameSync(source, target);
+  });
 }
 /** 首次创建时独占目标名，可并发重试且不会覆盖既有清单或待审文件。 */
 export function createFileAtomic(filePath: string, content: string) {

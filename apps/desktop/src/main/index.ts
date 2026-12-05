@@ -37,6 +37,8 @@ async function openWorkbench() {
       preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)),
     },
   });
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   windows.add(window);
   window.on('closed', () => {
     windows.delete(window);
@@ -71,39 +73,55 @@ app.on('before-quit', (event) => {
       app.exit(1);
     });
 });
-app
-  .whenReady()
-  .then(async () => {
-    const host = new WorkbenchHostController({
-      frames: new OffscreenFrameInspector(),
-      exportWork: (...args) => {
-        const job = exportWorkToMp4(...args);
-        exportsInProgress.add(job);
-        return job.finally(() => exportsInProgress.delete(job));
-      },
-      systemTheme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
-      chooseDirectory: async () => {
-        const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
-        return result.canceled ? undefined : result.filePaths[0];
-      },
-    });
-    controller = host;
-    host.subscribe((snapshot) => {
-      for (const window of windows)
-        if (!window.isDestroyed()) window.webContents.send('workbench:changed', snapshot);
-    });
-    nativeTheme.on('updated', host.broadcast);
-    ipcMain.handle('workbench:snapshot', (event) => {
-      authorize(event);
-      return host.getSnapshot();
-    });
-    ipcMain.handle('workbench:dispatch', (event, raw: unknown) => {
-      authorize(event);
-      return host.dispatch(raw);
-    });
-    await openWorkbench();
-  })
-  .catch((e) => {
-    console.error(e);
-    app.exit(1);
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    const window = [...windows].find((item) => !item.isDestroyed());
+    if (!window) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
   });
+  app
+    .whenReady()
+    .then(async () => {
+      const host = new WorkbenchHostController({
+        frames: new OffscreenFrameInspector(),
+        exportWork: (...args) => {
+          const job = exportWorkToMp4(...args);
+          exportsInProgress.add(job);
+          return job.finally(() => exportsInProgress.delete(job));
+        },
+        systemTheme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
+        chooseDirectory: async () => {
+          const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+          return result.canceled ? undefined : result.filePaths[0];
+        },
+      });
+      controller = host;
+      host.subscribe((snapshot) => {
+        for (const window of windows)
+          if (
+            !window.isDestroyed() &&
+            !window.webContents.isDestroyed() &&
+            window.webContents.mainFrame.url === renderer.href
+          )
+            window.webContents.send('workbench:changed', snapshot);
+      });
+      nativeTheme.on('updated', host.broadcast);
+      ipcMain.handle('workbench:snapshot', (event) => {
+        authorize(event);
+        return host.getSnapshot();
+      });
+      ipcMain.handle('workbench:dispatch', (event, raw: unknown) => {
+        authorize(event);
+        return host.dispatch(raw);
+      });
+      await openWorkbench();
+    })
+    .catch((e) => {
+      console.error(e);
+      app.exit(1);
+    });
+}

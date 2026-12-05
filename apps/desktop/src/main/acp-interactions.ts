@@ -10,6 +10,7 @@ import {
 import {
   ClarificationCardSchema,
   type ClarificationCard,
+  type ChatMessage,
   type PermissionCard,
 } from '@linetest/contracts';
 import type { SessionLog } from './session-log.js';
@@ -107,27 +108,19 @@ export class AcpInteractions {
       this.permissions.set(card.requestId, (option) => {
         if (option !== null && !card.options.some((o) => o.id === option))
           throw new Error('无效权限选项');
-        const message = this.log.state.messages.find((m) =>
-          m.items.some((i) => i.kind === 'permission' && i.requestId === card.requestId),
-        );
-        if (!message) throw new Error('权限卡不存在');
-        this.log.replace({
-          ...message,
-          items: [
-            {
-              ...card,
-              response:
-                option === null
-                  ? { status: 'cancelled' }
-                  : { status: 'answered', optionId: option },
-            },
-          ],
-        });
-        this.permissions.delete(card.requestId);
-        signal.removeEventListener('abort', cancel);
-        resolve({
-          outcome:
-            option === null ? { outcome: 'cancelled' } : { outcome: 'selected', optionId: option },
+        const response =
+          option === null
+            ? { status: 'cancelled' as const }
+            : { status: 'answered' as const, optionId: option };
+        this.settle({ ...card, response }, option === null, () => {
+          this.permissions.delete(card.requestId);
+          signal.removeEventListener('abort', cancel);
+          resolve({
+            outcome:
+              option === null
+                ? { outcome: 'cancelled' }
+                : { outcome: 'selected', optionId: option },
+          });
         });
       });
       try {
@@ -147,17 +140,15 @@ export class AcpInteractions {
       const cancel = () => this.forms.get(card.requestId)?.(null);
       this.forms.set(card.requestId, (answers) => {
         if (answers) checkAnswers(card, answers);
-        const message = this.log.state.messages.find((m) =>
-          m.items.some((i) => i.kind === 'clarification' && i.requestId === card.requestId),
+        this.settle(
+          { ...card, status: answers ? 'answered' : 'cancelled' },
+          answers === null,
+          () => {
+            this.forms.delete(card.requestId);
+            signal.removeEventListener('abort', cancel);
+            resolve(answers ? { action: 'accept', content: answers } : { action: 'cancel' });
+          },
         );
-        if (!message) throw new Error('澄清卡不存在');
-        this.log.replace({
-          ...message,
-          items: [{ ...card, status: answers ? 'answered' : 'cancelled' }],
-        });
-        this.forms.delete(card.requestId);
-        signal.removeEventListener('abort', cancel);
-        resolve(answers ? { action: 'accept', content: answers } : { action: 'cancel' });
       });
       try {
         this.log.add('agent', card);
@@ -169,6 +160,25 @@ export class AcpInteractions {
       signal.addEventListener('abort', cancel, { once: true });
       if (signal.aborted) cancel();
     });
+  }
+  /** 用户回答持久化后才交给智能体；取消即使落盘失败也必须释放监听并结算 RPC。 */
+  private settle(card: PermissionCard | ClarificationCard, cancelled: boolean, finish: () => void) {
+    const matches = (item: ChatMessage['items'][number]) =>
+      item.kind === card.kind && item.requestId === card.requestId;
+    try {
+      const message = this.log.state.messages.find((m) => m.items.some(matches));
+      if (!message) throw new Error('待答卡不存在');
+      this.log.replace({
+        ...message,
+        items: message.items.map((item) => (matches(item) ? card : item)),
+      });
+    } catch (error) {
+      if (!cancelled) throw error;
+      console.error('取消请求时保存卡状态失败', error);
+    } finally {
+      if (cancelled) finish();
+    }
+    if (!cancelled) finish();
   }
   respondPermission(id: string, option: string | null) {
     const respond = this.permissions.get(id);

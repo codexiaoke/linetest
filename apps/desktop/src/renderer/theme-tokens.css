@@ -1,0 +1,36 @@
+#workbench,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --ui-background: #11151b;
+  --ui-panel: #1c222b;
+  --ui-raised: #28313d;
+  --ui-border: #454f5e;
+  --ui-text: #f0f4fa;
+  --ui-muted: #b1bccb;
+  --ui-accent: #67d5e7;
+  --ui-success: #75d69a;
+  --ui-warning: #f3c563;
+  --ui-danger: #ff939c;
+  --ui-shadow: 0 3px 14px #00000060;
+}
+#workbench[data-theme='light'],
+[data-theme='light'] {
+  color-scheme: light;
+  --ui-background: #f5f7fa;
+  --ui-panel: #ffffff;
+  --ui-raised: #edf1f6;
+  --ui-border: #b7c1cd;
+  --ui-text: #172332;
+  --ui-muted: #4a586a;
+  --ui-accent: #006f85;
+  --ui-success: #17683b;
+  --ui-warning: #805200;
+  --ui-danger: #aa2735;
+  --ui-shadow: 0 3px 14px #1b354520;
+}
+/* 成片预览容器使用独立文档（iframe），与离屏页一样不加载本表。
+   容器重置系统配色，内部背景、字体和原语色板由作品 visualTheme 提供。 */
+iframe[data-scene-canvas] {
+  color-scheme: normal;
+  border: 0;
+}

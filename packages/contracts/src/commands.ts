@@ -1,0 +1,176 @@
+import { z } from 'zod';
+import { IdSchema, haveUniqueIds, StagingScenePathSchema } from './fields.js';
+import { ClipSchema, TakeSchema, WorkAnnotationSchema } from './work.js';
+import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
+import { EffectSpecSchema, TransformSchema, TransitionSpecSchema } from './composition.js';
+import { AnchorSpecSchema, PrimitiveObjectSchema } from './scene.js';
+import { AspectRatioSchema, TickSchema } from './time.js';
+
+const clipTarget = { clipId: IdSchema };
+const takeTarget = { ...clipTarget, takeId: IdSchema };
+const lockTarget = { ...clipTarget, elementId: IdSchema.optional() };
+const editCommands = [
+  z.strictObject({ type: z.literal('add_clip'), trackId: IdSchema, clip: ClipSchema }),
+  z.strictObject({ type: z.literal('remove_clip'), ...clipTarget }),
+  z.strictObject({
+    type: z.literal('move_clip'),
+    ...clipTarget,
+    trackId: IdSchema,
+    startTick: TickSchema.nonnegative(),
+  }),
+  z.strictObject({
+    type: z.literal('split_clip'),
+    ...clipTarget,
+    atTick: TickSchema.positive(),
+    newClipId: IdSchema,
+  }),
+  z.strictObject({ type: z.literal('add_take'), ...clipTarget, take: TakeSchema }),
+  z.strictObject({ type: z.literal('switch_take'), ...takeTarget }),
+  z.strictObject({ type: z.literal('remove_take'), ...takeTarget }),
+  z.strictObject({
+    type: z.literal('set_anchor'),
+    ...clipTarget,
+    anchor: AnchorSpecSchema.nullable(),
+  }),
+  z.strictObject({
+    type: z.literal('set_transform'),
+    ...clipTarget,
+    aspectRatio: AspectRatioSchema,
+    transform: TransformSchema,
+  }),
+  z.strictObject({ type: z.literal('add_effect'), ...clipTarget, effect: EffectSpecSchema }),
+  z.strictObject({ type: z.literal('update_effect'), ...clipTarget, effect: EffectSpecSchema }),
+  z.strictObject({ type: z.literal('remove_effect'), ...clipTarget, effectId: IdSchema }),
+  z.strictObject({ type: z.literal('add_transition'), transition: TransitionSpecSchema }),
+  z.strictObject({ type: z.literal('update_transition'), transition: TransitionSpecSchema }),
+  z.strictObject({ type: z.literal('remove_transition'), transitionId: IdSchema }),
+  z.strictObject({
+    type: z.literal('update_primitive'),
+    ...takeTarget,
+    object: PrimitiveObjectSchema,
+  }),
+  z.strictObject({ type: z.literal('add_annotation'), annotation: WorkAnnotationSchema }),
+  z.strictObject({ type: z.literal('update_annotation'), annotation: WorkAnnotationSchema }),
+] as const;
+/** 提案只含可供审阅的编辑动作。新片段同样不能替智能体声明素材已经授权。 */
+export const ProposedCommandSchema = z
+  .discriminatedUnion('type', editCommands)
+  .refine(
+    (cmd) =>
+      cmd.type !== 'add_clip' ||
+      cmd.clip.provenance.every((entry) => entry.licenseStatus === 'unconfirmed'),
+    '智能体不得指定素材授权状态',
+  );
+/** 创作者命令包含定稿、解锁、素材授权维护；不向智能体工具暴露这些分支。 */
+export const WorkCommandSchema = z.discriminatedUnion('type', [
+  ...editCommands,
+  z.strictObject({ type: z.literal('lock_clip'), ...lockTarget }),
+  z.strictObject({ type: z.literal('unlock_clip'), ...lockTarget }),
+  z.strictObject({ type: z.literal('register_asset'), asset: AssetRecordSchema }),
+  z.strictObject({ type: z.literal('update_asset'), asset: AssetRecordSchema }),
+  z.strictObject({
+    type: z.literal('set_provenance'),
+    ...clipTarget,
+    provenance: ProvenanceSpecSchema,
+  }),
+]);
+/** 主进程可执行的完整领域命令；执行时还需在当前作品上检查引用与锁。 */
+export type WorkCommand = z.infer<typeof WorkCommandSchema>;
+/** 智能体工具可以提出的命令。 */
+export type ProposedCommand = z.infer<typeof ProposedCommandSchema>;
+
+const binding = {
+  id: IdSchema,
+  label: IdSchema,
+  commandIndex: z.int().nonnegative(),
+  fieldPath: z
+    .array(
+      z.union([
+        IdSchema.refine((key) => !['__proto__', 'prototype', 'constructor'].includes(key)),
+        z.int().nonnegative(),
+      ]),
+    )
+    .min(1),
+};
+/** 卡内控件绑定本卡某个命令字段；枚举与滑块的当前值必须在可选范围内。 */
+export const TunableParamSchema = z.discriminatedUnion('kind', [
+  z
+    .strictObject({
+      ...binding,
+      kind: z.literal('slider'),
+      min: z.number(),
+      max: z.number(),
+      step: z.number().positive(),
+      value: z.number(),
+    })
+    .refine((p) => p.min < p.max && p.min <= p.value && p.value <= p.max, '滑块当前值超出范围'),
+  z
+    .strictObject({
+      ...binding,
+      kind: z.literal('enum'),
+      options: z
+        .array(IdSchema)
+        .min(1)
+        .refine((a) => new Set(a).size === a.length),
+      value: IdSchema,
+    })
+    .refine((p) => p.options.includes(p.value), '当前值不在可选项中'),
+  z.strictObject({ ...binding, kind: z.literal('toggle'), value: z.boolean() }),
+]);
+/** 控件以命令序号与字段路径定位，读取时仅访问对象自身字段。 */
+function readField(root: unknown, path: readonly (string | number)[]): unknown {
+  let field = root;
+  for (const key of path) {
+    if (field === null || typeof field !== 'object' || !Object.hasOwn(field, key)) return undefined;
+    field = (field as Record<string, unknown>)[key];
+  }
+  return field;
+}
+
+/** 所有提案及卡片共享的输入校验，确保控件值、命令和待转正文件清单一致。 */
+export const EditProposalSchema = z
+  .strictObject({
+    summary: z.string().min(1),
+    commands: z.array(ProposedCommandSchema).min(1),
+    tunableParams: z.array(TunableParamSchema).refine(haveUniqueIds).default([]),
+    stagingScenePaths: z.array(StagingScenePathSchema).default([]),
+  })
+  .superRefine((proposal, ctx) => {
+    for (const [index, param] of proposal.tunableParams.entries()) {
+      if (readField(proposal.commands[param.commandIndex], param.fieldPath) !== param.value)
+        ctx.addIssue({
+          code: 'custom',
+          path: ['tunableParams', index],
+          message: '控件必须绑定本卡已有命令字段并保留当前值',
+        });
+    }
+    const expected = new Set<string>();
+    for (const cmd of proposal.commands) {
+      if (cmd.type !== 'add_clip' && cmd.type !== 'add_take') continue;
+      const takes = cmd.type === 'add_clip' ? cmd.clip.takes : [cmd.take];
+      for (const { payload } of takes) {
+        if (payload.kind === 'custom_scene' && payload.path.startsWith('scenes/.staging/'))
+          expected.add(payload.path);
+      }
+    }
+    if (
+      proposal.stagingScenePaths.length !== expected.size ||
+      !proposal.stagingScenePaths.every((path) => expected.delete(path))
+    )
+      ctx.addIssue({
+        code: 'custom',
+        path: ['stagingScenePaths'],
+        message: '暂存清单必须与候选引用的文件一致',
+      });
+  });
+/** 卡号和审阅状态由宿主赋值，遇到锁时保存被拦截状态以便右栏展示。 */
+export const ModificationCardSchema = EditProposalSchema.safeExtend({
+  cardId: IdSchema,
+  status: z.enum(['pending', 'blocked_by_lock', 'accepted', 'rejected']),
+});
+/** 只影响本卡内存投影的可调控件。 */
+export type TunableParam = z.infer<typeof TunableParamSchema>;
+/** 待宿主校验与分配身份的提案。 */
+export type EditProposal = z.infer<typeof EditProposalSchema>;
+/** 独立接受、拒绝或受锁阻挡的修改卡。 */
+export type ModificationCard = z.infer<typeof ModificationCardSchema>;

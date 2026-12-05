@@ -1,0 +1,45 @@
+import { z } from 'zod';
+import { IdSchema } from './fields.js';
+import { AspectRatioSchema, RationalFpsSchema } from './time.js';
+
+/** 全局外观偏好，系统选项由主进程解析为当前实际主题。 */
+export const UiThemeSchema = z.enum(['dark', 'light', 'system']);
+/** 导出分辨率、帧率与画幅，与界面外观无关。 */
+export const ExportPresetSchema = z.strictObject({
+  aspectRatio: AspectRatioSchema,
+  heightPx: z.int().positive(),
+  widthPx: z.int().positive(),
+  fps: RationalFpsSchema,
+  format: z.literal('mp4'),
+});
+/** 仅保存在本机配置文件；插件参数可含凭据，禁止进入作品和工作台快照。 */
+export const AppConfigSchema = z.strictObject({
+  uiTheme: UiThemeSchema.default('dark'),
+  recentWorks: z.array(z.strictObject({ path: IdSchema, title: IdSchema })).default([]),
+  preferredAgent: z
+    .strictObject({ id: IdSchema, command: IdSchema, args: z.array(z.string()).default([]) })
+    .nullable()
+    .default(null),
+  plugins: z
+    .record(
+      IdSchema,
+      z.strictObject({
+        enabled: z.boolean(),
+        settings: z.record(z.string(), z.json()).default({}),
+      }),
+    )
+    .default({}),
+  defaultExportPreset: ExportPresetSchema.default((): ExportPreset => ({
+    aspectRatio: '16:9',
+    widthPx: 1920,
+    heightPx: 1080,
+    fps: { numerator: 30, denominator: 1 },
+    format: 'mp4',
+  })),
+});
+/** 应用偏好经过校验及默认值填充后的表示。 */
+export type AppConfig = z.infer<typeof AppConfigSchema>;
+/** 工作台界面外观偏好。 */
+export type UiTheme = z.infer<typeof UiThemeSchema>;
+/** 成片编码任务的默认设置。 */
+export type ExportPreset = z.infer<typeof ExportPresetSchema>;

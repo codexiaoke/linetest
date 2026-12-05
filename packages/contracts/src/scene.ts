@@ -1,0 +1,104 @@
+import { z } from 'zod';
+import { haveUniqueIds, IdSchema } from './fields.js';
+import { TickSchema } from './time.js';
+
+/** 动作、特效或片段挂靠到具名节点或旁白词，负偏移表示提前进入。 */
+export const AnchorSpecSchema = z.strictObject({
+  targetClipId: IdSchema,
+  cueId: IdSchema,
+  offsetTicks: TickSchema,
+});
+/** 稳定的词或节点引用。 */
+export type AnchorSpec = z.infer<typeof AnchorSpecSchema>;
+
+const element = { id: IdSchema, label: z.string().optional() };
+const node = z.strictObject({ id: IdSchema, label: z.string() });
+const edge = z.strictObject({
+  id: IdSchema,
+  from: IdSchema,
+  to: IdSchema,
+  label: z.string().optional(),
+});
+
+/** 原语按种类验证可持久化参数；布局、分词与逐帧状态留给画面运行时。 */
+export const PrimitiveObjectSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    ...element,
+    kind: z.literal('code_stepper'),
+    language: IdSchema,
+    steps: z.array(z.string()).min(1),
+  }),
+  z.strictObject({ ...element, kind: z.literal('terminal_box'), lines: z.array(z.string()) }),
+  z
+    .strictObject({
+      ...element,
+      kind: z.literal('diagram_graph'),
+      nodes: z.array(node).refine(haveUniqueIds),
+      edges: z.array(edge).refine(haveUniqueIds),
+    })
+    .refine((graph) => {
+      const ids = new Set(graph.nodes.map((n) => n.id));
+      return graph.edges.every((e) => ids.has(e.from) && ids.has(e.to));
+    }, '连线端点必须引用本图节点'),
+  z.strictObject({
+    ...element,
+    kind: z.literal('matrix_grid'),
+    cells: z.array(z.array(z.union([z.string(), z.number()]))),
+  }),
+  z.strictObject({
+    ...element,
+    kind: z.literal('queue_track'),
+    items: z.array(node).refine(haveUniqueIds),
+  }),
+  z.strictObject({
+    ...element,
+    kind: z.literal('callout_card'),
+    title: z.string(),
+    body: z.string(),
+  }),
+  z.strictObject({ ...element, kind: z.literal('math_formula'), latex: z.string() }),
+]);
+/** 一个带语义 ID 的技术图形或文字组件。 */
+export type PrimitiveObject = z.infer<typeof PrimitiveObjectSchema>;
+
+/** 定时动作的起点可以是本片段内的刻度，也可以是跨片段语义锚点。 */
+export const ActionTimingSchema = z.union([
+  z.strictObject({ atTick: TickSchema.nonnegative() }),
+  z.strictObject({ anchor: AnchorSpecSchema }),
+]);
+/** 语义动作作用于稳定元素 ID，允许以词或节点驱动。 */
+export const SemanticActionSchema = z.strictObject({
+  id: IdSchema,
+  targetId: IdSchema,
+  kind: z.enum([
+    'enqueue',
+    'fill',
+    'highlight',
+    'connect',
+    'compare',
+    'step',
+    'count',
+    'decompose',
+  ]),
+  timing: ActionTimingSchema,
+  durationTicks: TickSchema.nonnegative(),
+  params: z.record(z.string(), z.json()).default({}),
+});
+/** 内置原语候选完整描述，同一场景内动作必须能找到目标元素。 */
+export const PrimitiveSceneSchema = z
+  .strictObject({
+    kind: z.literal('primitive_scene'),
+    objects: z.array(PrimitiveObjectSchema).refine(haveUniqueIds),
+    actions: z.array(SemanticActionSchema).refine(haveUniqueIds),
+  })
+  .refine((scene) => {
+    const ids = new Set(scene.objects.map((obj) => obj.id));
+    return scene.actions.every((action) => ids.has(action.targetId));
+  }, '动作目标必须引用本场景元素');
+/** 待准备的场景描述，可序列化为作品 JSON。 */
+export type PrimitiveScene = z.infer<typeof PrimitiveSceneSchema>;
+/** 原语的具名动作及起止时机。 */
+export type SemanticAction = z.infer<typeof SemanticActionSchema>;
+
+/** 动作的相对刻度或语义锚点。 */
+export type ActionTiming = z.infer<typeof ActionTimingSchema>;

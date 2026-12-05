@@ -1,0 +1,184 @@
+import { expect, expectTypeOf, it } from 'vitest';
+import {
+  AppConfigSchema,
+  CanvasSelectionContextSchema,
+  ChatMessageSchema,
+  DesktopRequestSchema,
+  JobRecordSchema,
+  VideoToolSchemas,
+  WorkbenchSnapshotSchema,
+  type WorkbenchSnapshot,
+} from '../src/index.js';
+import { card, clip, emptySnapshot, move, narration, work } from './fixtures.js';
+
+it('空配置填充暗黑主题及本机默认设置，接受跟随系统', () => {
+  expect(AppConfigSchema.parse({})).toMatchObject({
+    uiTheme: 'dark',
+    recentWorks: [],
+    plugins: {},
+    preferredAgent: null,
+  });
+  expect(
+    AppConfigSchema.parse({
+      uiTheme: 'system',
+      plugins: { tts: { enabled: true, settings: { voice: 'sample' } } },
+    }).uiTheme,
+  ).toBe('system');
+  expect(AppConfigSchema.safeParse({ uiTheme: 'night' }).success).toBe(false);
+});
+it('画布多模态选区必须引用片段并限制在可见画幅内', () => {
+  const selection = {
+    frameIndex: 10,
+    aspectRatio: '9:16',
+    clipId: 'intro',
+    elementId: 'f',
+    region: { x: 0.1, y: 0.2, width: 0.4, height: 0.6 },
+    image: { mimeType: 'image/png', data: 'iVBORw0KGgo=' },
+  };
+  expect(CanvasSelectionContextSchema.parse(selection)).toEqual(selection);
+  expect(
+    CanvasSelectionContextSchema.safeParse({ ...selection, region: { ...selection.region, x: 1 } })
+      .success,
+  ).toBe(false);
+  expect(CanvasSelectionContextSchema.safeParse({ ...selection, clipId: undefined }).success).toBe(
+    false,
+  );
+});
+it('同一对话容纳文本、思考与四种内联交互', () => {
+  const options = [{ id: 'once', label: '仅本次' }];
+  const permission = {
+    kind: 'permission',
+    requestId: 'p',
+    description: '访问样例',
+    options,
+    response: { status: 'answered', optionId: 'once' },
+  };
+  const message = {
+    id: 'reply',
+    role: 'agent',
+    items: [
+      { kind: 'text', text: '选择镜头' },
+      { kind: 'thought', text: '核对时序' },
+      { kind: 'modification', card },
+      permission,
+      {
+        kind: 'clarification',
+        requestId: 'q',
+        prompt: '选版',
+        fields: [{ kind: 'multiple_choice', id: 'takes', label: '版本', required: true, options }],
+        status: 'pending',
+      },
+      { kind: 'session_config', id: 'mode', label: '执行模式', options, value: 'once' },
+    ],
+  };
+  expect(ChatMessageSchema.parse(message).items).toHaveLength(6);
+  expect(
+    ChatMessageSchema.safeParse({
+      ...message,
+      items: [{ ...permission, response: { status: 'answered', optionId: 'missing' } }],
+    }).success,
+  ).toBe(false);
+});
+it('工具桥校验四个只读工具的输入与结果', () => {
+  const outline = VideoToolSchemas.get_work_outline;
+  expect(outline.input.parse({})).toEqual({});
+  expect(outline.output.parse({ workId: 'lesson', title: '课程', tracks: [] }).tracks).toEqual([]);
+  expect(VideoToolSchemas.inspect_clip.input.parse({ clipId: 'intro' }).clipId).toBe('intro');
+  expect(
+    VideoToolSchemas.inspect_clip.output.parse({ clip, clicks: [{ tick: 100, x: 0, y: 1 }] })
+      .clicks,
+  ).toHaveLength(1);
+  expect(VideoToolSchemas.query_provenance.input.parse({ source: 'src.ts' }).source).toBe('src.ts');
+  expect(VideoToolSchemas.query_provenance.output.parse({ matches: [] }).matches).toEqual([]);
+  const frames = VideoToolSchemas.inspect_frames;
+  expect(frames.input.safeParse({ aspectRatio: '16:9', frameIndices: [0, 5] }).success).toBe(true);
+  expect(frames.input.safeParse({ aspectRatio: '16:9', frameIndices: [-1] }).success).toBe(false);
+  expect(
+    frames.output.safeParse({
+      frames: [
+        { frameIndex: 0, image: { mimeType: 'image/png', data: 'iVBORw0KGgo=' }, issues: [] },
+      ],
+    }).success,
+  ).toBe(true);
+  expect(frames.output.safeParse({ frames: [{ frameIndex: 0, issues: [] }] }).success).toBe(false);
+});
+it('四种提案输入按领域区分，输出只能是待审或受锁阻挡的卡', () => {
+  const take = { summary: '再试一版', clipId: 'intro', takeId: 'b', label: '新候选' };
+  const proposals = [
+    [VideoToolSchemas.propose_timeline_edit, { summary: '移动', commands: [move] }],
+    [
+      VideoToolSchemas.propose_primitive_scene,
+      { ...take, scene: { kind: 'primitive_scene', objects: [], actions: [] } },
+    ],
+    [
+      VideoToolSchemas.propose_effect,
+      {
+        summary: '降低音量',
+        edit: {
+          kind: 'effect',
+          clipId: 'intro',
+          effect: { id: 'vol', kind: 'gain', gainDb: -4, range: { startTick: 0, endTick: 600 } },
+        },
+      },
+    ],
+    [VideoToolSchemas.propose_narration, { ...take, narration }],
+  ] as const;
+  for (const [tool, input] of proposals) {
+    expect(tool.input.safeParse(input).success).toBe(true);
+    expect(tool.output.safeParse({ card }).success).toBe(true);
+    expect(tool.output.safeParse({ card: { ...card, status: 'accepted' } }).success).toBe(false);
+  }
+});
+it('快照区分空态、正式作品与修改卡投影，嵌套数组在类型和运行时均只读', () => {
+  expect(WorkbenchSnapshotSchema.parse(emptySnapshot).uiTheme).toBe('dark');
+  const timeline = {
+    clips: [
+      { clipId: 'intro', trackId: 'voiceover', range: clip.range, startFrame: 1, endFrame: 3 },
+    ],
+    unresolved: [],
+  };
+  const base = { status: 'base', work, timeline };
+  const snapshot = WorkbenchSnapshotSchema.parse({ ...emptySnapshot, view: base });
+  expectTypeOf(snapshot).toEqualTypeOf<WorkbenchSnapshot>();
+  if (snapshot.view.status !== 'base') throw new Error('缺少作品');
+  expectTypeOf(snapshot.view.work.assets).toMatchTypeOf<readonly unknown[]>();
+  expect(Object.isFrozen(snapshot.view.work.tracks)).toBe(true);
+  expect(Object.isFrozen(snapshot.view.work.tracks[0]?.clips[0])).toBe(true);
+  expect(Object.isFrozen(work.tracks)).toBe(false);
+  expect(
+    WorkbenchSnapshotSchema.safeParse({
+      ...emptySnapshot,
+      view: { ...base, status: 'preview', cardId: 'p' },
+    }).success,
+  ).toBe(true);
+  expect(
+    WorkbenchSnapshotSchema.safeParse({ ...emptySnapshot, view: { ...base, status: 'preview' } })
+      .success,
+  ).toBe(false);
+  expect(WorkbenchSnapshotSchema.safeParse({ ...emptySnapshot, uiTheme: 'system' }).success).toBe(
+    false,
+  );
+  expect(WorkbenchSnapshotSchema.safeParse({ ...emptySnapshot, undoCount: -1 }).success).toBe(
+    false,
+  );
+});
+it('后台进度与 IPC 请求拒绝非法状态', () => {
+  const job = { id: 'export', kind: 'export', title: '导出竖版', snapshotId: 'version' };
+  expect(
+    JobRecordSchema.safeParse({ ...job, state: { status: 'running', progress: 1.5 } }).success,
+  ).toBe(false);
+  expect(
+    JobRecordSchema.parse({ ...job, state: { status: 'failed', message: '编码器退出' } }).state
+      .status,
+  ).toBe('failed');
+  expect(DesktopRequestSchema.safeParse({ type: 'command', command: move }).success).toBe(true);
+  expect(DesktopRequestSchema.safeParse({ type: 'send_raw_ipc', channel: 'fs' }).success).toBe(
+    false,
+  );
+});
+
+it('修改一个配置的默认导出帧率不影响其他配置', () => {
+  const first = AppConfigSchema.parse({});
+  first.defaultExportPreset.fps.numerator = 60;
+  expect(AppConfigSchema.parse({}).defaultExportPreset.fps.numerator).toBe(30);
+});

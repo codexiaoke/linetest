@@ -1,0 +1,15 @@
+/* 工作台主题限定在页面容器内，成片使用独立文档。 */
+.workbench {
+  box-sizing: border-box;
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  font:
+    1rem system-ui,
+    sans-serif;
+  background: var(--ui-background);
+  color: var(--ui-text);
+}
+:global(body) {
+  margin: 0;
+}

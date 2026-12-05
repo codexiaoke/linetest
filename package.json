@@ -1,0 +1,30 @@
+{
+  "name": "linetest",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.3",
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "scripts": {
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc -b",
+    "check:boundaries": "node scripts/check-boundaries.ts",
+    "test": "vitest run",
+    "build": "tsc -b && pnpm --filter @linetest/desktop build",
+    "check:local": "node scripts/check-local.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "prettier": "3.10.2",
+    "typescript-eslint": "8.74.0",
+    "vite": "8.4.1",
+    "vitest": "5.1.2",
+    "@types/node": "24.10.1",
+    "typescript": "5.9.3"
+  }
+}

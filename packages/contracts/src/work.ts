@@ -1,0 +1,148 @@
+import { z } from 'zod';
+import { haveUniqueIds, IdSchema, NormalizedRectSchema } from './fields.js';
+import {
+  AspectOverridesSchema,
+  ClipLocksSchema,
+  EffectSpecSchema,
+  TransformSchema,
+  TransitionSpecSchema,
+} from './composition.js';
+import { ClipPayloadSchema } from './payload.js';
+import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
+import { AnchorSpecSchema } from './scene.js';
+import { AspectRatioSchema, RationalFpsSchema, TickRangeSchema, TickSchema } from './time.js';
+
+const color = z.string().regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i);
+
+/** 成片仅使用作品自身提供的色板与字体，预览窗和离屏窗口读取同一份值。 */
+export const WorkVisualThemeSchema = z.strictObject({
+  background: color,
+  foreground: color,
+  accent: color,
+  fontFamily: IdSchema,
+});
+/** 候选以稳定 ID 寻址，切换版本不改变片段时间或所在轨道。 */
+export const TakeSchema = z.strictObject({
+  id: IdSchema,
+  label: IdSchema,
+  payload: ClipPayloadSchema,
+});
+/** 片段内部保留全部候选与采用指针；候选、节点与特效在各自作用域内唯一。 */
+export const ClipSchema = z
+  .strictObject({
+    id: IdSchema,
+    title: z.string(),
+    range: TickRangeSchema,
+    anchor: AnchorSpecSchema.optional(),
+    cues: z
+      .array(z.strictObject({ id: IdSchema, label: IdSchema, atTick: TickSchema.nonnegative() }))
+      .refine(haveUniqueIds)
+      .default([]),
+    transform: TransformSchema.optional(),
+    aspectOverrides: AspectOverridesSchema.default({}),
+    takes: z.array(TakeSchema).min(1).refine(haveUniqueIds),
+    activeTakeId: IdSchema,
+    effects: z.array(EffectSpecSchema).refine(haveUniqueIds).default([]),
+    locks: ClipLocksSchema.default(() => ({ locked: false, elementIds: [] })),
+    provenance: z.array(ProvenanceSpecSchema).refine(haveUniqueIds).default([]),
+  })
+  .refine((clip) => clip.takes.some((take) => take.id === clip.activeTakeId), {
+    path: ['activeTakeId'],
+    message: '采用的候选必须存在',
+  });
+/** 轨道以内容语义分类，同一种类可有多条。 */
+export const TrackKindSchema = z.enum(['main', 'overlay', 'cue', 'voice', 'audio']);
+/** 轨道拥有其片段，片段移动时由命令修改归属。 */
+export const TrackSchema = z.strictObject({
+  id: IdSchema,
+  kind: TrackKindSchema,
+  title: z.string(),
+  clips: z.array(ClipSchema),
+});
+/** 创作者可在某个时刻圈记待办，可选关联片段和画面区域。 */
+export const WorkAnnotationSchema = z.strictObject({
+  id: IdSchema,
+  atTick: TickSchema.nonnegative(),
+  clipId: IdSchema.optional(),
+  region: NormalizedRectSchema.optional(),
+  text: z.string().min(1),
+  status: z.enum(['open', 'resolved']),
+});
+/** 已解析的版本一作品内容，内存投影可包含本卡尚未转正的候选。 */
+export const ProjectedWorkSchema = z
+  .strictObject({
+    schemaVersion: z.literal(1),
+    metadata: z.strictObject({
+      id: IdSchema,
+      title: IdSchema,
+      description: z.string().optional(),
+      createdAt: z.iso.datetime().optional(),
+      updatedAt: z.iso.datetime().optional(),
+    }),
+    aspectRatio: AspectRatioSchema,
+    fps: RationalFpsSchema,
+    visualTheme: WorkVisualThemeSchema,
+    tracks: z.array(TrackSchema).refine(haveUniqueIds),
+    transitions: z.array(TransitionSpecSchema).refine(haveUniqueIds),
+    annotations: z.array(WorkAnnotationSchema).refine(haveUniqueIds),
+    assets: z.array(AssetRecordSchema).refine(haveUniqueIds),
+  })
+  .superRefine((work, ctx) => {
+    const clips = work.tracks.flatMap((track) => track.clips);
+    if (!haveUniqueIds(clips))
+      ctx.addIssue({ code: 'custom', path: ['tracks'], message: '片段 ID 必须全片唯一' });
+    const clipIds = new Set(clips.map((clip) => clip.id));
+    const assets = new Set(work.assets.map((asset) => asset.id));
+    if (new Set(work.assets.map((asset) => asset.sha256)).size !== work.assets.length)
+      ctx.addIssue({ code: 'custom', path: ['assets'], message: '重复的素材指纹' });
+    for (const transition of work.transitions) {
+      if (
+        !clipIds.has(transition.fromClipId) ||
+        !clipIds.has(transition.toClipId) ||
+        (transition.soundAssetId !== undefined && !assets.has(transition.soundAssetId))
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['transitions'],
+          message: '转场引用的片段或音效未登记',
+        });
+    }
+    for (const clip of clips) {
+      for (const take of clip.takes) {
+        const payload = take.payload;
+        if (
+          (payload.kind === 'media' || payload.kind === 'narration') &&
+          payload.assetId !== undefined &&
+          !assets.has(payload.assetId)
+        )
+          ctx.addIssue({ code: 'custom', path: ['assets'], message: '候选引用了未登记素材' });
+      }
+    }
+  });
+/** 版本一磁盘事实源要求所有候选均已转正，包括当前未采用的备选。 */
+export const WorkDocumentSchema = ProjectedWorkSchema.refine(
+  (work) =>
+    work.tracks.every((track) =>
+      track.clips.every((clip) =>
+        clip.takes.every(
+          ({ payload }) =>
+            payload.kind !== 'custom_scene' || !payload.path.startsWith('scenes/.staging/'),
+        ),
+      ),
+    ),
+  { path: ['tracks'], message: '作品不能保存尚未转正的候选文件' },
+);
+/** 作品成片主题，与全局 UI 主题独立。 */
+export type WorkVisualTheme = z.infer<typeof WorkVisualThemeSchema>;
+/** 片段的一种可选实现。 */
+export type Take = z.infer<typeof TakeSchema>;
+/** 已校验候选引用的时间轴片段。 */
+export type Clip = z.infer<typeof ClipSchema>;
+/** 轨道语义分类。 */
+export type TrackKind = z.infer<typeof TrackKindSchema>;
+/** 作品中的一条轨道。 */
+export type Track = z.infer<typeof TrackSchema>;
+/** 可标记完成的创作者批注。 */
+export type WorkAnnotation = z.infer<typeof WorkAnnotationSchema>;
+/** 通过磁盘边界校验的作品清单。 */
+export type WorkDocument = z.infer<typeof WorkDocumentSchema>;

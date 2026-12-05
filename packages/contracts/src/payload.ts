@@ -1,0 +1,74 @@
+import { z } from 'zod';
+import {
+  haveUniqueIds,
+  IdSchema,
+  PublishedScenePathSchema,
+  StagingScenePathSchema,
+} from './fields.js';
+import { FrameIndexSchema, TickRangeSchema } from './time.js';
+import { PrimitiveSceneSchema } from './scene.js';
+
+/** 媒体只引用指纹表；取段、变速与定格均保留原件，定格按源帧索引寻址。 */
+export const MediaPayloadSchema = z.strictObject({
+  kind: z.literal('media'),
+  assetId: IdSchema,
+  stream: z.enum(['visual', 'audio']).default('visual'),
+  sourceRange: TickRangeSchema.optional(),
+  playback: z
+    .discriminatedUnion('mode', [
+      z.strictObject({
+        mode: z.literal('play'),
+        speed: z.number().positive(),
+        reverse: z.boolean(),
+        loop: z.boolean(),
+      }),
+      z.strictObject({ mode: z.literal('freeze'), sourceFrame: FrameIndexSchema }),
+    ])
+    .optional(),
+});
+/** 自定义组件可经提案暂存，已保存作品另行拒绝任何暂存路径。 */
+export const CustomSceneSchema = z.strictObject({
+  kind: z.literal('custom_scene'),
+  path: z.union([PublishedScenePathSchema, StagingScenePathSchema]),
+  props: z.record(z.string(), z.json()).default({}),
+});
+/** 开始及结束刻度相对于本句音频起点；词 ID 供画面跨版本挂靠。 */
+export const NarrationWordSchema = TickRangeSchema.safeExtend({
+  id: IdSchema,
+  text: z.string().min(1),
+});
+/** 每个候选保留自身的文本、音频与单调词表，空表用于尚未对齐的旁白。 */
+export const NarrationPayloadSchema = z.strictObject({
+  kind: z.literal('narration'),
+  text: z.string(),
+  assetId: IdSchema.optional(),
+  words: z
+    .array(NarrationWordSchema)
+    .refine(haveUniqueIds)
+    .refine(
+      (words) =>
+        words.every(
+          (word, index) => index === 0 || (words[index - 1]?.endTick ?? 0) <= word.startTick,
+        ),
+      '旁白词必须按时间排序且不能重叠',
+    ),
+});
+/** 媒体、原语、自定义组件与旁白共享候选的时间轴身份。 */
+export const ClipPayloadSchema = z.discriminatedUnion('kind', [
+  MediaPayloadSchema,
+  PrimitiveSceneSchema,
+  CustomSceneSchema,
+  NarrationPayloadSchema,
+]);
+/** 语义候选负载，不含准备缓存或 DOM 对象。 */
+export type ClipPayload = z.infer<typeof ClipPayloadSchema>;
+/** 词级旁白与可选关联音频。 */
+export type NarrationPayload = z.infer<typeof NarrationPayloadSchema>;
+/** 带稳定语义 ID 的单词时间。 */
+export type NarrationWord = z.infer<typeof NarrationWordSchema>;
+
+/** 带取段与时间映射的原始素材引用。 */
+export type MediaPayload = z.infer<typeof MediaPayloadSchema>;
+
+/** 在作品正式或暂存目录中寻址的纯帧组件。 */
+export type CustomScene = z.infer<typeof CustomSceneSchema>;

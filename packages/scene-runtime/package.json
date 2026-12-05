@@ -1,0 +1,29 @@
+{
+  "name": "@linetest/scene-runtime",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "development": "./src/index.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@linetest/contracts": "workspace:*",
+    "shiki": "4.6.0",
+    "@shikijs/magic-move": "4.6.0",
+    "@dagrejs/dagre": "3.1.4",
+    "popmotion": "11.0.5",
+    "d3-ease": "3.0.2",
+    "flubber": "0.4.2",
+    "katex": "0.19.1",
+    "roughjs": "4.6.6",
+    "perfect-freehand": "1.2.3"
+  },
+  "devDependencies": {
+    "@types/d3-ease": "3.0.2",
+    "@types/flubber": "0.4.0"
+  }
+}

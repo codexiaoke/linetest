@@ -1,0 +1,150 @@
+import { expect, it } from 'vitest';
+import {
+  EditProposalSchema,
+  ModificationCardSchema,
+  ProposedCommandSchema,
+  TunableParamSchema,
+  WorkCommandSchema,
+} from '../src/index.js';
+import { asset, card, clip, move, staged } from './fixtures.js';
+
+const target = { clipId: 'intro' };
+const effect = { kind: 'gain', id: 'mute', range: { startTick: 0, endTick: 600 }, gainDb: -4 };
+const transition = {
+  id: 'fade',
+  kind: 'fade',
+  fromClipId: 'intro',
+  toClipId: 'outro',
+  durationTicks: 60,
+};
+const annotation = { id: 'note', atTick: 300, text: '确认', status: 'open' };
+const stagedTake = { id: 'b', label: '候选', payload: staged };
+it.each([
+  { type: 'add_clip', trackId: 'voice', clip },
+  { type: 'remove_clip', ...target },
+  move,
+  { type: 'split_clip', ...target, atTick: 200, newClipId: 'tail' },
+  { type: 'add_take', ...target, take: stagedTake },
+  { type: 'switch_take', ...target, takeId: 'b' },
+  { type: 'remove_take', ...target, takeId: 'b' },
+  { type: 'set_anchor', ...target, anchor: null },
+  {
+    type: 'set_transform',
+    ...target,
+    aspectRatio: '9:16',
+    transform: {
+      x: 0,
+      y: 0,
+      width: 1,
+      height: 1,
+      rotationDegrees: 0,
+      opacity: 1,
+      blendMode: 'normal',
+      fit: 'cover',
+    },
+  },
+  { type: 'add_effect', ...target, effect },
+  { type: 'update_effect', ...target, effect },
+  { type: 'remove_effect', ...target, effectId: 'mute' },
+  { type: 'add_transition', transition },
+  { type: 'update_transition', transition },
+  { type: 'remove_transition', transitionId: 'fade' },
+  {
+    type: 'update_primitive',
+    ...target,
+    takeId: 'b',
+    object: { id: 'f', kind: 'math_formula', latex: '2x' },
+  },
+  { type: 'add_annotation', annotation },
+  { type: 'update_annotation', annotation },
+  { type: 'lock_clip', ...target },
+  { type: 'unlock_clip', ...target, elementId: 'f' },
+  { type: 'register_asset', asset },
+  { type: 'update_asset', asset },
+  {
+    type: 'set_provenance',
+    ...target,
+    provenance: { id: 'src', source: { kind: 'asset', assetId: 'voice' }, licenseStatus: 'owned' },
+  },
+])('按命令类型解析 $type', (command) =>
+  expect(WorkCommandSchema.parse(command).type).toBe(command.type),
+);
+
+it.each(['pending', 'blocked_by_lock', 'accepted', 'rejected'])('修改卡支持审阅状态 %s', (status) =>
+  expect(ModificationCardSchema.parse({ ...card, status }).status).toBe(status),
+);
+it('滑块、枚举与开关绑定到实际命令字段', () => {
+  const base = { id: 'p', label: '试听', commandIndex: 0 };
+  const param = { ...base, kind: 'toggle', fieldPath: ['effect', 'showClicks'], value: true };
+  const mode = {
+    ...base,
+    id: 'kind',
+    kind: 'enum',
+    fieldPath: ['effect', 'kind'],
+    options: ['cursor'],
+    value: 'cursor',
+  };
+  const command = {
+    type: 'add_effect',
+    ...target,
+    effect: {
+      kind: 'cursor',
+      id: 'cursor',
+      range: { startTick: 0, endTick: 20 },
+      smoothing: 0.5,
+      showClicks: true,
+    },
+  };
+  expect(
+    ModificationCardSchema.parse({ ...card, commands: [command], tunableParams: [param, mode] })
+      .tunableParams,
+  ).toHaveLength(2);
+  expect(TunableParamSchema.safeParse({ ...mode, value: 'other' }).success).toBe(false);
+  for (const patch of [
+    { value: 1000 },
+    { value: 400 },
+    { commandIndex: 1 },
+    { fieldPath: ['missing'] },
+    { fieldPath: ['__proto__'] },
+  ]) {
+    expect(
+      ModificationCardSchema.safeParse({
+        ...card,
+        tunableParams: [{ ...card.tunableParams[0], ...patch }],
+      }).success,
+    ).toBe(false);
+  }
+});
+it('暂存清单和提案命令必须一一对应', () => {
+  const proposal = {
+    summary: '加入备选',
+    commands: [{ type: 'add_take', ...target, take: stagedTake }],
+    stagingScenePaths: [staged.path],
+  };
+  expect(EditProposalSchema.parse(proposal).commands).toHaveLength(1);
+  for (const paths of [
+    [],
+    [staged.path, staged.path],
+    ['scenes/.staging/unrelated.tsx'],
+    ['scenes/chosen.tsx'],
+  ]) {
+    expect(EditProposalSchema.safeParse({ ...proposal, stagingScenePaths: paths }).success).toBe(
+      false,
+    );
+  }
+  expect(EditProposalSchema.safeParse({ ...proposal, status: 'accepted' }).success).toBe(false);
+  expect(ModificationCardSchema.safeParse({ ...card, commands: [] }).success).toBe(false);
+});
+it('明确区分创作者命令与智能体提案', () => {
+  for (const command of [
+    { type: 'unlock_clip', ...target },
+    { type: 'update_asset', asset },
+  ]) {
+    expect(WorkCommandSchema.safeParse(command).success).toBe(true);
+    expect(ProposedCommandSchema.safeParse(command).success).toBe(false);
+    expect(
+      ModificationCardSchema.safeParse({ ...card, commands: [command], tunableParams: [] }).success,
+    ).toBe(false);
+  }
+  expect(WorkCommandSchema.safeParse({ ...move, arbitrary: true }).success).toBe(false);
+});

@@ -4,7 +4,8 @@
 
 ## 当前状态
 
-- 产品规格、技术架构、作品目录规范与代码规范已定稿；代码仓库待按确认批次初始化。
+- **第 1 阶段端到端 MVP 已落地并通过本地全量门禁与 Electron 整机验收**：`packages/contracts`、`packages/core`、`packages/plugin-sdk`、`packages/scene-runtime` 与 `apps/desktop`（主进程持久化与作品独占锁、ACP 宿主与内置 `stdio` MCP 八工具桥、暗黑/明亮双主题三栏剪辑台、右侧全高内联交互面板、离屏抽帧与逐帧确定性 MP4 导出）均已交付。
+- **待第 2 阶段推进**：`native/mac-capture`（macOS `ScreenCaptureKit` 原生单窗口录制）、第三方生成模型/素材源插件实例接入、`custom_scene` 导出期编译打包与多集课程视图。
 
 ## 工作准则
 

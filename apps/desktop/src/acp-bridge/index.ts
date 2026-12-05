@@ -1,3 +1,84 @@
-// 工具桥尚未接入会话，提前退出以免调用方将空进程误判为已就绪的服务。
-process.stderr.write('Linetest 作品工具桥尚未接通\n');
-process.exitCode = 1;
+import { randomUUID } from 'node:crypto';
+import { createConnection } from 'node:net';
+import { McpServer } from '@modelcontextprotocol/server';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
+import { VideoToolSchemas } from '@linetest/contracts';
+import { z } from 'zod';
+import { receiveLines } from './socket-lines.js';
+
+async function serve() {
+  const address = process.env.LINETEST_SOCKET,
+    token = process.env.LINETEST_TOKEN;
+  if (!address || !token) throw new Error('缺少宿主会话');
+  delete process.env.LINETEST_TOKEN;
+  const socket = createConnection(address);
+  const server = new McpServer({ name: 'linetest', version: '1.0.0' });
+  const pending = new Map<
+    string,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
+  const ready = new Promise<void>((resolve, reject) => {
+    socket.once('connect', () => socket.write(JSON.stringify({ token }) + '\n'));
+    socket.on('error', reject);
+    socket.once('close', () => {
+      const error = new Error('宿主工具连接已关闭');
+      reject(error);
+      for (const task of pending.values()) task.reject(error);
+      pending.clear();
+      void server.close().catch((e) => console.error(e));
+    });
+    receiveLines(socket, (value) => {
+      if (z.strictObject({ ready: z.literal(true) }).safeParse(value).success) {
+        resolve();
+        return;
+      }
+      const reply = z
+        .union([
+          z.strictObject({ id: z.string(), output: z.unknown() }),
+          z.strictObject({ id: z.string(), error: z.string() }),
+        ])
+        .parse(value);
+      const task = pending.get(reply.id);
+      pending.delete(reply.id);
+      if ('error' in reply) task?.reject(new Error(reply.error));
+      else task?.resolve(reply.output);
+    });
+  });
+  try {
+    await ready;
+    for (const [name, schemas] of Object.entries(VideoToolSchemas)) {
+      server.registerTool(
+        name,
+        { inputSchema: schemas.input, outputSchema: schemas.output },
+        async (input: unknown) => {
+          const id = randomUUID();
+          const output = await new Promise<unknown>((resolve, reject) => {
+            pending.set(id, { resolve, reject });
+            socket.write(JSON.stringify({ id, name, input: schemas.input.parse(input) }) + '\n');
+          });
+          const structuredContent = schemas.output.parse(output);
+          return {
+            structuredContent,
+            content:
+              'frames' in structuredContent
+                ? structuredContent.frames.map((frame) => ({
+                    type: 'image' as const,
+                    ...frame.image,
+                  }))
+                : [{ type: 'text' as const, text: JSON.stringify(structuredContent) }],
+          };
+        },
+      );
+    }
+    server.server.onclose = () => socket.destroy();
+    await server.connect(new StdioServerTransport());
+  } catch (error) {
+    socket.destroy();
+    throw error;
+  }
+}
+// stdout 专用于 MCP NDJSON，宿主关闭或上游 stdin 结束时双向释放资源。
+serve().catch((error: unknown) => {
+  console.error(error);
+  process.exitCode = 1;
+});

@@ -14,7 +14,7 @@ import { AcpPolicy } from './acp-policy.js';
 import { AppConfigStore } from './config-store.js';
 import { JobQueue } from './job-queue.js';
 import {
-  basicDomain,
+  coreDomain,
   unavailableFrames,
   type FrameInspectorPort,
   type WorkDomainPort,
@@ -140,7 +140,7 @@ export class WorkbenchHostController {
     )
       return;
     await this.detach();
-    const domain = this.options.domain ?? basicDomain;
+    const domain = this.options.domain ?? coreDomain;
     const repo =
       req.type === 'create_work'
         ? WorkRepository.create(directory, domain.create(req.title, req.aspectRatio ?? '16:9'))

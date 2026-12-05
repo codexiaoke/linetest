@@ -388,7 +388,10 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     await send({ type: 'send_prompt', text: '检查工具' });
     expect(
       items().filter((i) => i.kind === 'modification' && i.card.status === 'blocked_by_lock'),
-    ).toHaveLength(4);
+    ).toHaveLength(3);
+    expect(
+      items().find((i) => i.kind === 'modification' && i.card.cardId === timeline.cardId),
+    ).toMatchObject({ card: { status: 'pending' } });
     await send({ type: 'command', command: { type: 'unlock_clip', clipId } });
     const last = send({ type: 'send_prompt', text: '挂起' }).catch(() => {});
     await vi.waitFor(() =>

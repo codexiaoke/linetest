@@ -71,7 +71,7 @@ function protectedElements(work: ProjectedWork, clip: Clip, command: WorkCommand
 
 /** 间接改写的转场端点、批注旧归属也属于命令的修改范围。 */
 export function commandLockConflicts(work: ProjectedWork, command: WorkCommand): LockConflict[] {
-  if (command.type === 'unlock_clip') return [];
+  if (command.type === 'lock_clip' || command.type === 'unlock_clip') return [];
   const targets = new Set<string>();
   if ('clipId' in command) targets.add(command.clipId);
   const transitionEnds = (transition?: TransitionSpec) => {

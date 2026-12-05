@@ -213,6 +213,8 @@ it('整段锁拦截转场与批注的旧归属；元素锁拦截原语、特效�
     annotation: { id: 'note', clipId: 'b', status: 'open', text: 'x', atTick: 1 },
   });
   doc = executeWorkCommand(doc, { type: 'lock_clip', clipId: 'b' });
+  doc = executeWorkCommand(doc, { type: 'lock_clip', clipId: 'b', elementId: 'extra' });
+  expect(getClip(doc, 'b').locks).toEqual({ locked: true, elementIds: ['extra'] });
   for (const cmd of [
     { type: 'update_transition', transition: { ...tr, toClipId: 'c' } },
     { type: 'remove_transition', transitionId: 't' },

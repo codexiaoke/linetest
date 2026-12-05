@@ -14,14 +14,31 @@ import {
   type WorkCommand,
   type WorkDocument,
 } from '@linetest/contracts';
+import {
+  createModificationCard,
+  executeProjectedCommand,
+  resolveTimeline,
+  tuneModificationCard,
+  type CommandOptions,
+  type ProjectedWork,
+} from '@linetest/core';
 
 /** 内核端口同步执行，不得就地修改入参。传入正式作品，返回新作品或单卡投影；锁冲突须在每次提案和审阅时重算。 */
 export interface WorkDomainPort {
   create(title: string, aspectRatio: AspectRatio): WorkDocument;
-  resolve(work: WorkDocument): ResolvedTimeline;
-  apply(work: WorkDocument, commands: readonly WorkCommand[]): WorkDocument;
+  resolve(work: ProjectedWork): ResolvedTimeline;
+  apply(
+    work: ProjectedWork,
+    commands: readonly WorkCommand[],
+    options?: CommandOptions,
+  ): ProjectedWork;
   propose(work: WorkDocument, proposal: EditProposal): ModificationCard;
-  tune(card: ModificationCard, paramId: string, value: string | number | boolean): ModificationCard;
+  tune(
+    work: WorkDocument,
+    card: ModificationCard,
+    paramId: string,
+    value: string | number | boolean,
+  ): ModificationCard;
 }
 /** 离屏抽帧只使用作品画幅与显式帧号。宿主超时或取消时实现须停止并释放窗口。 */
 export interface FrameInspectorPort {
@@ -38,7 +55,47 @@ export const unavailableFrames: FrameInspectorPort = {
   },
 };
 
-function applyBasic(work: WorkDocument, commands: readonly WorkCommand[]) {
+function createEmptyWork(title: string, aspectRatio: AspectRatio): WorkDocument {
+  return WorkDocumentSchema.parse({
+    schemaVersion: 1,
+    metadata: { id: randomUUID(), title, createdAt: new Date().toISOString() },
+    aspectRatio,
+    fps: { numerator: 30, denominator: 1 },
+    visualTheme: {
+      background: '#101215',
+      foreground: '#ffffff',
+      accent: '#65bcff',
+      fontFamily: 'sans-serif',
+    },
+    tracks: [
+      ['main', '主画面'],
+      ['overlay', '叠加层'],
+      ['cue', '台词与节点'],
+      ['voice', '人声'],
+      ['audio', '音效与音乐'],
+    ].map(([kind, trackTitle]) => ({ id: kind, kind, title: trackTitle, clips: [] })),
+    annotations: [],
+    assets: [],
+    transitions: [],
+  });
+}
+
+/** 正式作品内核适配器，接入完整的语义锚点解析、25 条命令、修改卡调参与定稿锁核验。 */
+export const coreDomain: WorkDomainPort = {
+  create: createEmptyWork,
+  resolve: resolveTimeline,
+  apply(work, commands, options) {
+    return commands.reduce((draft, cmd) => executeProjectedCommand(draft, cmd, options), work);
+  },
+  propose(work, proposal) {
+    return createModificationCard(work, randomUUID(), proposal);
+  },
+  tune(work, card, paramId, value) {
+    return tuneModificationCard(work, card, paramId, value);
+  },
+};
+
+function applyBasic(work: ProjectedWork, commands: readonly WorkCommand[]) {
   const next = structuredClone(work);
   for (const cmd of commands) {
     if (cmd.type !== 'lock_clip' && cmd.type !== 'unlock_clip' && touchesLock(next, cmd))
@@ -102,7 +159,7 @@ function applyBasic(work: WorkDocument, commands: readonly WorkCommand[]) {
   }
   return ProjectedWorkSchema.parse(next);
 }
-function touchesLock(work: WorkDocument, cmd: WorkCommand) {
+function touchesLock(work: ProjectedWork, cmd: WorkCommand) {
   const ids = new Set<string>();
   if ('clipId' in cmd) ids.add(cmd.clipId);
   if ('transition' in cmd) {
@@ -118,32 +175,9 @@ function touchesLock(work: WorkDocument, cmd: WorkCommand) {
     ),
   );
 }
-/** 独立宿主使用的有限基础适配器。锚点及复杂剪辑须注入完整内核，绝不将未执行的命令当作成功。 */
+/** 仅供隔离单测使用的极简桩适配器；生产控制器默认装配 coreDomain。 */
 export const basicDomain: WorkDomainPort = {
-  create(title, aspectRatio) {
-    return WorkDocumentSchema.parse({
-      schemaVersion: 1,
-      metadata: { id: randomUUID(), title, createdAt: new Date().toISOString() },
-      aspectRatio,
-      fps: { numerator: 30, denominator: 1 },
-      visualTheme: {
-        background: '#101215',
-        foreground: '#ffffff',
-        accent: '#65bcff',
-        fontFamily: 'sans-serif',
-      },
-      tracks: [
-        ['main', '主画面'],
-        ['overlay', '叠加层'],
-        ['cue', '台词与节点'],
-        ['voice', '人声'],
-        ['audio', '音效与音乐'],
-      ].map(([kind, title]) => ({ id: kind, kind, title, clips: [] })),
-      annotations: [],
-      assets: [],
-      transitions: [],
-    });
-  },
+  create: createEmptyWork,
   resolve(work) {
     const toFrame = (tick: number) => {
       const denominator = BigInt(TICKS_PER_SECOND) * BigInt(work.fps.denominator);
@@ -176,7 +210,7 @@ export const basicDomain: WorkDomainPort = {
       status: blocked ? 'blocked_by_lock' : 'pending',
     });
   },
-  tune(card, paramId, value) {
+  tune(_work, card, paramId, value) {
     const next = structuredClone(card);
     const param = next.tunableParams.find((p) => p.id === paramId);
     if (!param) throw new Error('控件不存在');

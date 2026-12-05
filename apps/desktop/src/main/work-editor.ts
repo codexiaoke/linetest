@@ -44,7 +44,7 @@ export class WorkEditor {
     const base = this.repo.work;
     if (this.previewId) {
       const card = this.log.card(this.previewId).card;
-      const work = this.domain.apply(base, card.commands);
+      const work = this.domain.apply(base, card.commands, { source: 'agent' });
       return {
         status: 'preview',
         cardId: card.cardId,
@@ -159,7 +159,9 @@ export class WorkEditor {
     this.changed();
   }
   command(command: WorkCommand) {
-    this.edit(this.domain.apply(this.repo.work, [command]));
+    this.edit(
+      WorkDocumentSchema.parse(this.domain.apply(this.repo.work, [command], { source: 'creator' })),
+    );
   }
   history(action: 'undo' | 'redo') {
     const from = action === 'undo' ? this.undoStack : this.redoStack,
@@ -175,7 +177,7 @@ export class WorkEditor {
   tune(id: string, param: string, value: string | number | boolean) {
     const { message, card } = this.log.card(id);
     if (!['pending', 'blocked_by_lock'].includes(card.status)) throw new Error('修改卡已审阅');
-    const tuned = this.domain.tune(card, param, value);
+    const tuned = this.domain.tune(this.repo.work, card, param, value);
     // 文件归属是宿主审批的边界，调参不得转移候选文件所有权。
     if (JSON.stringify(tuned.stagingScenePaths) !== JSON.stringify(card.stagingScenePaths))
       throw new Error('调参不能更换暂存候选');
@@ -198,7 +200,7 @@ export class WorkEditor {
     }
     if (this.domain.propose(this.repo.work, proposalOf(card)).status !== 'pending')
       throw new Error('定稿锁阻挡了修改');
-    const next = this.domain.apply(this.repo.work, card.commands);
+    const next = this.domain.apply(this.repo.work, card.commands, { source: 'agent' });
     this.domain.resolve(next);
     if (action === 'preview') {
       this.previewId = id;

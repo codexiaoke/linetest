@@ -1,0 +1,262 @@
+import { readFile } from 'node:fs/promises';
+import { statSync } from 'node:fs';
+import { extname, isAbsolute, relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  VideoToolSchemas,
+  type VideoToolInput,
+  type VideoToolOutput,
+  type WorkDocument,
+} from '@linetest/contracts';
+import { resolveTimeline } from '@linetest/core';
+import {
+  evalFrame,
+  inspectFrameLayout,
+  prepareWorkScenes,
+  renderFrameToHtml,
+  type FrameViewport,
+  type MediaClicks,
+  type MediaFrameImages,
+} from '@linetest/scene-runtime';
+import type { OffscreenControls } from '../offscreen/protocol.js';
+import { workPath } from './acp-policy.js';
+import type { FrameInspectorPort } from './ports.js';
+
+type CallPage = <K extends keyof OffscreenControls>(
+  method: K,
+  ...args: Parameters<OffscreenControls[K]>
+) => Promise<Awaited<ReturnType<OffscreenControls[K]>>>;
+
+/** 一个任务独占一个固定视口；销毁须同步且可重复。注入光栅化器时无需加载 Electron。 */
+export interface FrameRasterizer {
+  capture(html: string): Promise<Buffer>;
+  callPage?: CallPage;
+  dispose(): void;
+}
+/** 创建窗口后即可返回，资源加载由 capture / callPage 等待，以便取消加载中的窗口。 */
+export type RasterizerFactory = (
+  viewport: FrameViewport,
+  signal: AbortSignal,
+) => FrameRasterizer | Promise<FrameRasterizer>;
+
+const windows = new Set<Electron.BrowserWindow>();
+/** 程序退出时主动销毁仍在加载或等待合成的隐藏窗口。 */
+export function destroyOffscreenWindows() {
+  for (const window of windows) if (!window.isDestroyed()) window.destroy();
+}
+
+const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }, signal) => {
+  const { BrowserWindow } = await import('electron');
+  signal.throwIfAborted();
+  const window = new BrowserWindow({
+    show: false,
+    frame: false,
+    useContentSize: true,
+    enableLargerThanScreen: true,
+    width: widthPx,
+    height: heightPx,
+    webPreferences: {
+      offscreen: true,
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      backgroundThrottling: false,
+    },
+  });
+  windows.add(window);
+  window.once('closed', () => windows.delete(window));
+  const ready = window.loadFile(
+    fileURLToPath(new URL('../renderer/offscreen/index.html', import.meta.url)),
+  );
+  // 初始化即可能取消，加载被销毁窗口的拒绝仍由实际调用方取得。
+  ready.catch(() => {});
+  const callPage: CallPage = async (method, ...args) => {
+    await ready;
+    signal.throwIfAborted();
+    return window.webContents.executeJavaScript(
+      'window.__linetestOffscreen.' + method + '(...' + JSON.stringify(args) + ')',
+    );
+  };
+  return {
+    callPage,
+    async capture(html) {
+      await callPage('renderSceneHtml', html, widthPx, heightPx);
+      const image = await window.webContents.capturePage(undefined, { stayHidden: true });
+      const size = image.getSize();
+      if (size.width !== widthPx || size.height !== heightPx || image.isEmpty())
+        throw new Error('离屏截图为空或像素尺寸错误');
+      return image.toPNG({ scaleFactor: 1 });
+    },
+    dispose() {
+      if (!window.isDestroyed()) window.destroy();
+    },
+  };
+};
+
+/** 取消立即销毁窗口并唤醒等待方，包括页面脚本因窗口消失而无法结算的情况。 */
+export async function withRasterizer<T>(
+  viewport: FrameViewport,
+  signal: AbortSignal,
+  render: (rasterizer: FrameRasterizer) => Promise<T>,
+  factory: RasterizerFactory = createElectronRasterizer,
+): Promise<T> {
+  signal.throwIfAborted();
+  const rasterizer = await factory(viewport, signal);
+  let disposed = false;
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    rasterizer.dispose();
+  }
+  let unsubscribe = () => {};
+  try {
+    signal.throwIfAborted();
+    const cancelled = new Promise<never>((_, reject) => {
+      const abort = () => {
+        dispose();
+        reject(signal.reason);
+      };
+      signal.addEventListener('abort', abort, { once: true });
+      unsubscribe = () => signal.removeEventListener('abort', abort);
+    });
+    return await Promise.race([cancelled, render(rasterizer)]);
+  } finally {
+    unsubscribe();
+    dispose();
+  }
+}
+
+const imageTypes = new Map([
+  ['.png', 'png'],
+  ['.jpg', 'jpeg'],
+  ['.jpeg', 'jpeg'],
+  ['.webp', 'webp'],
+]);
+const clickSchema = VideoToolSchemas.inspect_clip.output.shape.clicks;
+
+async function loadFrameAssets(
+  work: WorkDocument,
+  directory: string | undefined,
+  signal: AbortSignal,
+) {
+  const images: Record<string, MediaFrameImages[string]> = Object.create(null);
+  const clicks: Record<string, MediaClicks[string]> = Object.create(null);
+  if (!directory) return { clicks, images };
+  const activeAssets = new Set(
+    work.tracks.flatMap((track) =>
+      track.clips.flatMap((clip) => {
+        const payload = clip.takes.find((take) => take.id === clip.activeTakeId)?.payload;
+        return payload?.kind === 'media' ? [payload.assetId] : [];
+      }),
+    ),
+  );
+  for (const asset of work.assets) {
+    if (!activeAssets.has(asset.id)) continue;
+    const path =
+      asset.location.kind === 'external'
+        ? relative(directory, asset.location.path).split(sep).join('/')
+        : asset.location.path;
+    // 外部登记不等于 ACP 文件权限；仅接收真实位于作品中的文件。
+    if (isAbsolute(path) || path === '..' || path.startsWith('../')) continue;
+    const mime = imageTypes.get(extname(path).toLowerCase());
+    if (asset.kind === 'image' && mime) {
+      const file = workPath(directory, path);
+      const stat = statSync(file);
+      if (!stat.isFile() || stat.nlink !== 1) throw new Error('图片必须是作品内的独立文件');
+      images[asset.id] = {
+        0:
+          'data:image/' + mime + ';base64,' + (await readFile(file, { signal })).toString('base64'),
+      };
+    }
+    if (!path.startsWith('assets/captures/')) continue;
+    const file = workPath(
+      directory,
+      path.slice(0, path.length - extname(path).length) + '.events.json',
+    );
+    const stat = statSync(file, { throwIfNoEntry: false });
+    if (!stat) continue;
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error('点击轨迹必须是作品内的独立文件');
+    const events: unknown = JSON.parse(await readFile(file, { encoding: 'utf8', signal }));
+    clicks[asset.id] = clickSchema.parse(
+      Array.isArray(events)
+        ? events
+        : events && typeof events === 'object'
+          ? Reflect.get(events, 'clicks')
+          : undefined,
+    );
+  }
+  return { clicks, images };
+}
+
+/** 质检与导出共享一次准备结果。导出者传入预设帧率的作品投影，所有片段和锚点一同换算。 */
+export async function prepareOffscreenFrames(
+  work: WorkDocument,
+  viewport: FrameViewport,
+  signal: AbortSignal,
+  directory?: string,
+) {
+  signal.throwIfAborted();
+  const timeline = resolveTimeline(work);
+  const { images, clicks } = await loadFrameAssets(work, directory, signal);
+  const prepared = await prepareWorkScenes(work, timeline);
+  return {
+    prepared,
+    totalFrames: timeline.clips.reduce((end, clip) => Math.max(end, clip.endFrame), 1),
+    at(frameIndex: number, purpose: 'inspect' | 'export') {
+      signal.throwIfAborted();
+      const frame = evalFrame(prepared, frameIndex, viewport, clicks);
+      // 质检可展示运行时的素材空态；成片不能把待解码提示当成已采用的镜头交付。
+      if (purpose === 'export') {
+        for (const layer of frame.layers) {
+          if (layer.kind === 'custom_scene')
+            throw new Error('自定义画面尚未接入导出：' + layer.clipId);
+          if (layer.media && !images[layer.media.assetId]?.[layer.media.sourceFrame])
+            throw new Error('缺少可渲染的素材帧：' + layer.media.assetId);
+        }
+      }
+      // 像素已按真实帧号求值。独占页面只显示一帧，固定 SVG 内部命名空间的时间元数据，
+      // 使相同图层生成完全相同的 HTML；质检仍取得真实帧号和刻度。
+      const html = renderFrameToHtml({ ...frame, frameIndex: 0, tick: 0 }, images);
+      return { frame, html };
+    },
+  };
+}
+
+/** 逐个抽取请求顺序中的真实 PNG，与同一次求值的排版检查一并返回。 */
+export class OffscreenFrameInspector implements FrameInspectorPort {
+  constructor(private readonly factory?: RasterizerFactory) {}
+  async inspect(
+    work: WorkDocument,
+    input: VideoToolInput<'inspect_frames'>,
+    signal: AbortSignal,
+    workDirectory?: string,
+  ) {
+    const aspectRatio = input.aspectRatio ?? work.aspectRatio;
+    const portrait = aspectRatio === '9:16';
+    const viewport = {
+      aspectRatio,
+      widthPx: portrait ? 1080 : 1920,
+      heightPx: portrait ? 1920 : 1080,
+    };
+    const scenes = await prepareOffscreenFrames(work, viewport, signal, workDirectory);
+    return withRasterizer(
+      viewport,
+      signal,
+      async (rasterizer) => {
+        const frames: VideoToolOutput<'inspect_frames'>['frames'] = [];
+        for (const frameIndex of input.frameIndices) {
+          const { frame, html } = scenes.at(frameIndex, 'inspect');
+          const issues = inspectFrameLayout(frame);
+          const png = await rasterizer.capture(html);
+          frames.push({
+            frameIndex,
+            image: { mimeType: 'image/png', data: png.toString('base64') },
+            issues,
+          });
+        }
+        return { frames };
+      },
+      this.factory,
+    );
+  }
+}

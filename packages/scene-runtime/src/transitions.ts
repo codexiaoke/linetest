@@ -79,7 +79,10 @@ export function applyTransition(
   width: number,
 ) {
   const p = t.progress;
-  from.transitionId = to.transitionId = t.spec.id;
+  for (const layer of [from, to]) {
+    if (layer.transitionId) (layer.precedingTransitionIds ??= []).push(layer.transitionId);
+    layer.transitionId = t.spec.id;
+  }
   switch (t.spec.kind) {
     case 'fade':
       from.opacity *= 1 - p;

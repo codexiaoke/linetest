@@ -91,15 +91,14 @@ export function evaluateMedia(
     : undefined;
   const fps = source?.fps ?? work.fps;
   const playback = payload.playback;
-  const start = payload.sourceRange?.startTick ?? 0;
-  const end =
-    payload.sourceRange?.endTick ??
-    source?.durationTicks ??
-    start +
-      Math.ceil(
-        (timing.range.endTick - timing.range.startTick) *
-          (playback?.mode === 'play' ? playback.speed : 1),
-      );
+  // 缺省取段在播放时才能拿到探测时长；裁切后仍以原来的时长、原点求值并只取整一次。
+  const linear = playback?.mode !== 'freeze' && !playback?.loop;
+  const origin = linear ? payload.implicitPlaybackOrigin : undefined;
+  const range = origin ? undefined : payload.sourceRange;
+  const start = range?.startTick ?? 0;
+  const duration = origin?.durationTicks ?? timing.range.endTick - timing.range.startTick;
+  const speed = playback?.mode === 'play' ? playback.speed : 1;
+  const end = range?.endTick ?? source?.durationTicks ?? Math.max(1, Math.ceil(duration * speed));
   const length = end - start;
   let sourceTick: number, sourceFrame: number;
   if (payload.assetKind === 'image') {
@@ -109,7 +108,8 @@ export function evaluateMedia(
     sourceFrame = playback.sourceFrame;
     sourceTick = frameTick(sourceFrame, fps);
   } else {
-    const elapsed = Math.floor(Math.max(0, tick - timing.range.startTick) * (playback?.speed ?? 1));
+    const localTick = Math.max(0, tick - timing.range.startTick) + (origin?.offsetTicks ?? 0);
+    const elapsed = Math.floor(localTick * speed);
     const offset = playback?.loop ? elapsed % length : clamp(elapsed, 0, length - 1);
     sourceTick = playback?.reverse ? end - 1 - offset : start + offset;
     sourceFrame = sourceFrameAt(sourceTick, fps);

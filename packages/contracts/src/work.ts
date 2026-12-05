@@ -91,20 +91,28 @@ export const ProjectedWorkSchema = z
     const clips = work.tracks.flatMap((track) => track.clips);
     if (!haveUniqueIds(clips))
       ctx.addIssue({ code: 'custom', path: ['tracks'], message: '片段 ID 必须全片唯一' });
-    const clipIds = new Set(clips.map((clip) => clip.id));
+    const trackByClip = new Map(
+      work.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, track.id] as const)),
+    );
     const assets = new Set(work.assets.map((asset) => asset.id));
     if (new Set(work.assets.map((asset) => asset.sha256)).size !== work.assets.length)
       ctx.addIssue({ code: 'custom', path: ['assets'], message: '重复的素材指纹' });
     for (const transition of work.transitions) {
       if (
-        !clipIds.has(transition.fromClipId) ||
-        !clipIds.has(transition.toClipId) ||
+        !trackByClip.has(transition.fromClipId) ||
+        !trackByClip.has(transition.toClipId) ||
         (transition.soundAssetId !== undefined && !assets.has(transition.soundAssetId))
       )
         ctx.addIssue({
           code: 'custom',
           path: ['transitions'],
           message: '转场引用的片段或音效未登记',
+        });
+      else if (trackByClip.get(transition.fromClipId) !== trackByClip.get(transition.toClipId))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['transitions'],
+          message: '转场两端必须位于同一轨道',
         });
     }
     for (const clip of clips) {

@@ -1,4 +1,6 @@
 import type { Clip, EffectSpec, TransitionSpec, WorkCommand } from '@linetest/contracts';
+import { applyCommandToCopy } from './command-draft.js';
+import { changedLockTimings } from './lock-timing.js';
 import { splitAnchorMoves, visibleRange } from './clip-window.js';
 import type { ProjectedWork } from './timeline-resolver.js';
 
@@ -69,8 +71,12 @@ function protectedElements(work: ProjectedWork, clip: Clip, command: WorkCommand
   }
 }
 
-/** 间接改写的转场端点、批注旧归属也属于命令的修改范围。 */
-export function commandLockConflicts(work: ProjectedWork, command: WorkCommand): LockConflict[] {
+/** 直接编辑按原作品的锁拦截；有效草稿还须检查转场清理、补位与跨片段挂靠引发的级联变化。 */
+export function commandLockConflicts(
+  work: ProjectedWork,
+  command: WorkCommand,
+  draft?: ProjectedWork | null,
+): LockConflict[] {
   if (command.type === 'lock_clip' || command.type === 'unlock_clip') return [];
   const targets = new Set<string>();
   if ('clipId' in command) targets.add(command.clipId);
@@ -80,7 +86,11 @@ export function commandLockConflicts(work: ProjectedWork, command: WorkCommand):
       targets.add(transition.toClipId);
     }
   };
-  const conflicts: LockConflict[] = [];
+  // 同一把锁可能同时被直接编辑、转场清理和级联移动命中。
+  const conflicts = new Map<string, LockConflict>();
+  function report(conflict: LockConflict) {
+    conflicts.set(JSON.stringify([conflict.clipId, conflict.elementId]), conflict);
+  }
   switch (command.type) {
     case 'split_clip':
       work.transitions.filter((t) => t.fromClipId === command.clipId).forEach(transitionEnds);
@@ -89,7 +99,7 @@ export function commandLockConflicts(work: ProjectedWork, command: WorkCommand):
         if (owner.id !== command.clipId && !owner.locks.locked) {
           for (const id of owner.locks.elementIds) {
             if (id === elementId || id === targetElementId)
-              conflicts.push({ clipId: owner.id, elementId: id });
+              report({ clipId: owner.id, elementId: id });
           }
         }
       }
@@ -102,7 +112,15 @@ export function commandLockConflicts(work: ProjectedWork, command: WorkCommand):
     case 'remove_transition':
       transitionEnds(work.transitions.find((t) => t.id === command.transitionId));
       break;
+    case 'move_clip':
     case 'remove_clip':
+      if (
+        command.type === 'move_clip' &&
+        work.tracks
+          .find((t) => t.id === command.trackId)
+          ?.clips.some((c) => c.id === command.clipId)
+      )
+        break;
       work.transitions
         .filter((t) => t.fromClipId === command.clipId || t.toClipId === command.clipId)
         .forEach(transitionEnds);
@@ -118,14 +136,17 @@ export function commandLockConflicts(work: ProjectedWork, command: WorkCommand):
   for (const track of work.tracks) {
     for (const clip of track.clips) {
       if (!targets.has(clip.id)) continue;
-      if (clip.locks.locked) conflicts.push({ clipId: clip.id });
+      if (clip.locks.locked) report({ clipId: clip.id });
       else if (clip.locks.elementIds.length && 'clipId' in command && clip.id === command.clipId) {
         const affected = new Set(protectedElements(work, clip, command));
         for (const elementId of clip.locks.elementIds) {
-          if (affected.has(elementId)) conflicts.push({ clipId: clip.id, elementId });
+          if (affected.has(elementId)) report({ clipId: clip.id, elementId });
         }
       }
     }
   }
-  return conflicts;
+  // 传入已试算的草稿避免重复执行；null 表示旧卡的编辑目标已经失效。
+  const next = draft === undefined ? applyCommandToCopy(work, command) : draft;
+  if (next) for (const conflict of changedLockTimings(work, next)) report(conflict);
+  return [...conflicts.values()];
 }

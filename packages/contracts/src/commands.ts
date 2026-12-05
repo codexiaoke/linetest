@@ -58,7 +58,7 @@ const editCommands = [
   z.strictObject({ type: z.literal('add_annotation'), annotation: WorkAnnotationSchema }),
   z.strictObject({ type: z.literal('update_annotation'), annotation: WorkAnnotationSchema }),
 ] as const;
-/** 提案只含可供审阅的编辑动作。新片段同样不能替智能体声明素材已经授权。 */
+/** 提案只含可供审阅的编辑动作。新增片段的锁与素材授权状态也由创作者掌控。 */
 export const ProposedCommandSchema = z
   .discriminatedUnion('type', editCommands)
   .refine(
@@ -66,6 +66,11 @@ export const ProposedCommandSchema = z
       cmd.type !== 'add_clip' ||
       cmd.clip.provenance.every((entry) => entry.licenseStatus === 'unconfirmed'),
     '智能体不得指定素材授权状态',
+  )
+  .refine(
+    (cmd) =>
+      cmd.type !== 'add_clip' || (!cmd.clip.locks.locked && cmd.clip.locks.elementIds.length === 0),
+    '智能体不能设置定稿锁',
   );
 /** 创作者命令包含定稿、解锁、素材授权维护；不向智能体工具暴露这些分支。 */
 export const WorkCommandSchema = z.discriminatedUnion('type', [

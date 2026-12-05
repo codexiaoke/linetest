@@ -15,6 +15,13 @@ function placeClip(work: ProjectedWork, clip: Clip, range: TickRange): void {
   clip.range = range;
 }
 
+function removeClipTransitions(work: ProjectedWork, clipId: string): void {
+  work.transitions = work.transitions.filter(
+    (t) => t.fromClipId !== clipId && t.toClipId !== clipId,
+  );
+}
+
+/** 原轨转场只连接同轨镜头；片段离轨时释放两侧关联。 */
 export function moveClip(
   work: ProjectedWork,
   clip: Clip,
@@ -24,6 +31,7 @@ export function moveClip(
 ): void {
   placeClip(work, clip, moveRange(clip.range, startTick));
   if (from !== to) {
+    removeClipTransitions(work, clip.id);
     from.clips.splice(from.clips.indexOf(clip), 1);
     to.clips.push(clip);
   }
@@ -33,9 +41,7 @@ export function moveClip(
 export function removeClip(work: ProjectedWork, clip: Clip, track: Track): void {
   const ranges = track.kind === 'main' ? resolveClipRanges(work).ranges : undefined;
   track.clips.splice(track.clips.indexOf(clip), 1);
-  work.transitions = work.transitions.filter(
-    (t) => t.fromClipId !== clip.id && t.toClipId !== clip.id,
-  );
+  removeClipTransitions(work, clip.id);
   for (const note of work.annotations) if (note.clipId === clip.id) delete note.clipId;
   const removed = ranges?.get(clip.id);
   if (!ranges || !removed) return;
@@ -86,7 +92,7 @@ export function splitClip(
     if (note.clipId === clip.id && note.atTick >= atTick) note.clipId = id;
   const right = ClipSchema.parse(clip);
   right.id = id;
-  cropClipWindow(right, range, { startTick: atTick, endTick: range.endTick });
-  cropClipWindow(clip, range, { startTick: range.startTick, endTick: atTick });
+  cropClipWindow(work, right, range, { startTick: atTick, endTick: range.endTick });
+  cropClipWindow(work, clip, range, { startTick: range.startTick, endTick: atTick });
   track.clips.splice(track.clips.indexOf(clip) + 1, 0, right);
 }

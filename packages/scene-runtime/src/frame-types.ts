@@ -113,7 +113,7 @@ export interface PreparedClip {
 }
 /** 可写入 JSON 缓存的固化值；所有深层成员在准备返回前都会冻结。 */
 export interface PreparedWorkScenes {
-  readonly version: 1;
+  readonly version: 2;
   readonly cacheKey: string;
   readonly fps: Readonly<RationalFps>;
   readonly theme: Readonly<WorkVisualTheme>;
@@ -187,6 +187,8 @@ export interface FrameLayer {
   offsetX: number;
   wipe: number;
   transitionId?: string;
+  /** 同帧参与多处转场时保留先前的配对，最后一处仍由 transitionId 给出。 */
+  precedingTransitionIds?: string[];
   elements: FrameElement[];
   effects: FrameEffect[];
   media?: FrameMedia;

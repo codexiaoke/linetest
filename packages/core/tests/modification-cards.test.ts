@@ -181,7 +181,10 @@ it('同卡前一条移动改变后继切点时，标红针对锁定叠加层的�
   });
   const card = createModificationCard(original, 'split', proposal);
   const locked = executeWorkCommand(original, { type: 'lock_clip', clipId: 'label' });
-  expect(evaluateProposalLocks(locked, proposal)).toEqual([{ commandIndex: 1, clipId: 'label' }]);
+  expect(evaluateProposalLocks(locked, proposal)).toEqual([
+    { commandIndex: 0, clipId: 'label' },
+    { commandIndex: 1, clipId: 'label' },
+  ]);
   expect(createModificationCard(locked, 'split', proposal).status).toBe('blocked_by_lock');
   expect(reconcilePendingCards(locked, [card])[0]?.status).toBe('blocked_by_lock');
 });

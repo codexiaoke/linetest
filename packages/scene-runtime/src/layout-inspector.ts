@@ -104,13 +104,22 @@ function textProblems(element: FrameElement, layer: FrameLayer, view: FrameViewp
   }
   return { small, truncated };
 }
-/** 使用与渲染一致的像素框、字宽和变换检查。背景素材允许铺满画布，同轨语义对象才检测互相遮挡。 */
+/** 使用与渲染一致的像素框、字宽和变换检查。所有轨道的可见前景都参与遮挡检查，背景素材不属于前景元素。 */
 export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
   const issues: LayoutIssue[] = [];
   const safe = safeArea(frame.viewport);
-  const seen: { layer: FrameLayer; element: FrameElement; poly: Point[]; box: Box }[] = [];
+  const seen: {
+    layer: FrameLayer;
+    element: FrameElement;
+    poly: Point[];
+    box: Box;
+    transitionIds: string[];
+  }[] = [];
   for (const layer of frame.layers) {
     if (layer.opacity <= 0 || layer.wipe <= 0) continue;
+    const transitionIds = layer.transitionId
+      ? [...(layer.precedingTransitionIds ?? []), layer.transitionId]
+      : [];
     for (const element of layer.elements) {
       if (element.opacity <= 0) continue;
       let poly = corners(element.box).map((p) =>
@@ -128,11 +137,9 @@ export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
       if (small) report('font_too_small', '当前画幅下的有效字号过小');
       for (const other of seen) {
         if (
-          layer.trackId !== other.layer.trackId ||
-          (layer === other.layer && (element.morph || other.element.morph)) ||
-          (layer !== other.layer &&
-            layer.transitionId &&
-            layer.transitionId === other.layer.transitionId)
+          // 配对变形位于同一转场的去镜与来镜；各镜头内部仍须逐对检查。
+          layer !== other.layer &&
+          transitionIds.some((id) => other.transitionIds.includes(id))
         )
           continue;
         const shared = intersection(box, other.box);
@@ -141,13 +148,13 @@ export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
             issue(
               'overlap',
               [other.element.id, element.id],
-              '同轨语义元素相互遮挡',
+              '可见前景元素相互遮挡',
               shared,
               frame.viewport,
             ),
           );
       }
-      seen.push({ layer, element, poly, box });
+      seen.push({ layer, element, poly, box, transitionIds });
     }
   }
   return issues;

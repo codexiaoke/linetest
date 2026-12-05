@@ -117,7 +117,7 @@ export async function prepareWorkScenes(
   const cacheKey = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(
     '',
   );
-  if (options.cache?.version === 1 && options.cache.cacheKey === cacheKey)
+  if (options.cache?.version === 2 && options.cache.cacheKey === cacheKey)
     return freeze(options.cache);
   // 此处解析的是上面从已校验的契约输入生成的 JSON；同时隔离调用方引用和未设值的可选字段。
   const input: typeof request = JSON.parse(json);
@@ -143,7 +143,7 @@ export async function prepareWorkScenes(
     entries.map((entry) => prepareClip(entry, byId, input.work.visualTheme, assetKinds)),
   );
   return freeze({
-    version: 1,
+    version: 2,
     cacheKey,
     fps: input.work.fps,
     theme: input.work.visualTheme,

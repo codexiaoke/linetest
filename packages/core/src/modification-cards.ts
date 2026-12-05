@@ -1,6 +1,7 @@
 import {
   EditProposalSchema,
   ModificationCardSchema,
+  ProposedCommandSchema,
   PublishedScenePathSchema,
   TunableParamSchema,
   WorkDocumentSchema,
@@ -11,7 +12,8 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import { commandLockConflicts, type LockConflict } from './command-locks.js';
-import { executeProjectedCommand, simulateProposalStep } from './command-executor.js';
+import { executeProjectedCommand } from './command-executor.js';
+import { applyCommandToCopy } from './command-draft.js';
 import { resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
 
 /** 每处冲突关联本卡的命令序号，供审阅界面准确标红。 */
@@ -24,17 +26,16 @@ function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTar
   const conflicts: ProposalLockConflict[] = [];
   let draft = work;
   for (const [commandIndex, command] of proposal.commands.entries()) {
-    const locks = commandLockConflicts(draft, command);
-    if (locks.length) {
-      conflicts.push(...locks.map((conflict) => ({ commandIndex, ...conflict })));
-    }
-    if (!validateTargets && commandIndex === proposal.commands.length - 1) continue;
+    let next: ProjectedWork | null = null;
     try {
-      draft = simulateProposalStep(draft, command);
+      next = applyCommandToCopy(draft, ProposedCommandSchema.parse(command));
     } catch (cause) {
-      // 复核旧卡时，目标可能已被其他编辑移除；失效引用不是定稿冲突，在执行时拒绝。
+      // 复核旧卡时目标可能已移除。保留直接定稿冲突，后续命令仍从最近一次有效草稿复核。
       if (validateTargets) throw cause;
     }
+    const locks = commandLockConflicts(draft, command, next);
+    conflicts.push(...locks.map((conflict) => ({ commandIndex, ...conflict })));
+    if (next) draft = next;
   }
   return conflicts;
 }

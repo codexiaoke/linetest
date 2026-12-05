@@ -1,0 +1,164 @@
+import {
+  mkdtempSync,
+  mkdirSync,
+  statSync,
+  writeFileSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  renameSync,
+  symlinkSync,
+  realpathSync,
+  existsSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it, expect } from 'vitest';
+import { ClipSchema, type WorkDocument } from '@linetest/contracts';
+import { AppConfigStore } from '../config-store.js';
+import { writeFileAtomic } from '../atomic-fs.js';
+import { AcpPolicy } from '../acp-policy.js';
+import { WorkRepository, discardStagedScenes, promoteStagedScenes } from '../work-repository.js';
+import { basicDomain } from '../ports.js';
+
+let root: string;
+beforeEach(() => {
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-store-')));
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+describe('磁盘边界', () => {
+  it('成功和失败的原子替换都清理同目录临时文件', () => {
+    const path = join(root, 'test');
+    writeFileAtomic(path, '旧');
+    writeFileAtomic(path, '新');
+    expect(readFileSync(path, 'utf8')).toBe('新');
+    mkdirSync(join(root, 'folder'));
+    expect(() => writeFileAtomic(join(root, 'folder'), '无效')).toThrow();
+    expect(readdirSync(root).sort()).toEqual(['folder', 'test']);
+  });
+  it('配置缺失采用暗色，持久化 0600，损坏的 JSON 与 Schema 均报错', () => {
+    const store = new AppConfigStore(root),
+      cfg = store.read();
+    expect(cfg.uiTheme).toBe('dark');
+    store.write({ ...cfg, uiTheme: 'system' });
+    expect(store.resolveTheme(store.read().uiTheme, () => 'light')).toBe('light');
+    if (process.platform !== 'win32') expect(statSync(store.path).mode & 0o777).toBe(0o600);
+    writeFileSync(store.path, '{');
+    expect(() => store.read()).toThrow();
+    writeFileSync(store.path, '{"uiTheme":"invalid"}');
+    expect(() => store.read()).toThrow();
+  });
+  it('校验真实路径、已授权读目录、隐藏配置、缺失路径、悬空链接和借道暂存目录的写入', () => {
+    const work = join(root, 'work'),
+      src = join(root, 'src');
+    mkdirSync(join(work, 'scenes/.staging'), { recursive: true });
+    mkdirSync(src);
+    const config = join(src, 'config.json');
+    writeFileSync(config, '{}');
+    writeFileSync(join(src, 'source.ts'), '');
+    writeFileSync(join(work, 'linetest.json'), '{}');
+    const policy = new AcpPolicy(work, [src], config);
+    expect(policy.decide('read', join(src, 'source.ts'))).toBe('allow');
+    expect(policy.decide('read', config)).toBe('deny');
+    expect(policy.decide('write', join(src, 'source.ts'))).toBe('deny');
+    expect(policy.decide('write', 'scenes/.staging/demo.tsx')).toBe('allow');
+    for (const path of [
+      'linetest.json',
+      'scenes/.staging/../bad.ts',
+      'scenes/ok.ts',
+      'scenes/.staging/foo.js',
+      '~/test',
+      'a\0b',
+      'scenes/.staging/nested/file.ts',
+    ])
+      expect(policy.decide('write', path)).toBe('deny');
+    expect(policy.decide('read', 'missing')).toBe('deny');
+    expect(policy.decide('write')).toBe('deny');
+    expect(policy.decide('execute')).toBe('ask');
+    symlinkSync(join(src, 'source.ts'), join(work, 'scenes/.staging/alias.ts'));
+    symlinkSync(join(root, 'missing'), join(work, 'scenes/.staging/dangling.ts'));
+    expect(policy.decide('write', 'scenes/.staging/alias.ts')).toBe('deny');
+    expect(policy.decide('write', 'scenes/.staging/dangling.ts')).toBe('deny');
+    renameSync(join(work, 'scenes/.staging'), join(work, 'scenes/old'));
+    symlinkSync(src, join(work, 'scenes/.staging'), 'dir');
+    expect(policy.decide('write', 'scenes/.staging/new.ts')).toBe('deny');
+  });
+  it('仓库校验正式清单，转正时防重名覆盖、多文件回滚，删除索引后自动重建出处和素材引用', () => {
+    const directory = join(root, 'work');
+    const work: WorkDocument = basicDomain.create('合成作品', '16:9');
+    const track = work.tracks[0];
+    if (!track) throw new Error('缺主轨');
+    work.assets.push({
+      id: 'img',
+      sha256: 'a'.repeat(64),
+      kind: 'image',
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/image.png' },
+    });
+    track.clips.push(
+      ClipSchema.parse({
+        id: 'clip',
+        title: '合成片段',
+        range: { startTick: 0, endTick: 60000 },
+        takes: [{ id: 'a', label: '初始', payload: { kind: 'media', assetId: 'img' } }],
+        activeTakeId: 'a',
+        provenance: [
+          {
+            id: 'src',
+            source: { kind: 'code', file: 'demo/main.ts', startLine: 1, endLine: 2 },
+            licenseStatus: 'unconfirmed',
+          },
+        ],
+      }),
+    );
+    const repo = WorkRepository.create(directory, work);
+    const stage = 'scenes/.staging/a.tsx',
+      other = 'scenes/.staging/b.ts';
+    try {
+      const snap = repo.saveSnapshot('第一版');
+      repo.work.metadata.title = '新版本';
+      repo.save(repo.work);
+      expect(
+        JSON.parse(readFileSync(join(directory, 'linetest.json'), 'utf8')).metadata.title,
+      ).toBe('新版本');
+      expect(repo.listSnapshots()).toEqual([snap]);
+      repo.save(repo.readSnapshot(snap.id));
+      expect(repo.work.metadata.title).toBe('合成作品');
+      expect(() => repo.readSnapshot('../outside')).toThrow();
+      const dirty = structuredClone(work);
+      dirty.tracks[0]?.clips[0]?.takes.push({
+        id: 'b',
+        label: '备选',
+        payload: { kind: 'custom_scene', path: stage, props: {} },
+      });
+      expect(() => repo.save(dirty)).toThrow();
+      expect(readFileSync(join(directory, 'linetest.json'), 'utf8')).not.toContain('.staging');
+      writeFileAtomic(join(directory, stage), '候选');
+      writeFileAtomic(join(directory, other), '另一个');
+      writeFileAtomic(join(directory, 'scenes/b.ts'), '正式');
+      expect(() => promoteStagedScenes(directory, [stage, other])).toThrow();
+      expect(existsSync(join(directory, stage))).toBe(true);
+      expect(existsSync(join(directory, 'scenes/a.tsx'))).toBe(false);
+      expect(promoteStagedScenes(directory, [stage]).get(stage)).toBe('scenes/a.tsx');
+      expect(readFileSync(join(directory, 'scenes/a.tsx'), 'utf8')).toBe('候选');
+      discardStagedScenes(directory, [other]);
+      expect(existsSync(join(directory, other))).toBe(false);
+    } finally {
+      repo.close();
+    }
+    rmSync(join(directory, '.linetest/index.sqlite'));
+    const reopened = WorkRepository.open(directory);
+    try {
+      expect(
+        reopened.index.queryProvenance({ source: 'main.ts' }).matches.map((m) => m.clipId),
+      ).toEqual(['clip']);
+      expect(
+        reopened.index.queryProvenance({ clipId: 'clip', source: 'demo/main.ts' }).matches,
+      ).toHaveLength(1);
+      expect(reopened.index.assetReferences('img')).toEqual(['clip']);
+      expect(reopened.work).toEqual(work);
+    } finally {
+      reopened.close();
+    }
+  });
+});

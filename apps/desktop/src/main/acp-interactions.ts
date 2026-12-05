@@ -1,0 +1,187 @@
+import { randomUUID } from 'node:crypto';
+import {
+  CreateElicitationRequest,
+  ElicitationPropertySchema,
+  MultiSelectItems,
+  type CreateElicitationResponse,
+  type RequestPermissionRequest,
+  type RequestPermissionResponse,
+} from '@agentclientprotocol/sdk';
+import {
+  ClarificationCardSchema,
+  type ClarificationCard,
+  type PermissionCard,
+} from '@linetest/contracts';
+import type { SessionLog } from './session-log.js';
+
+type Answers = Record<string, string | string[]>;
+function fieldOptions(
+  list: readonly string[] | null | undefined,
+  titled: readonly { const: string; title: string }[] | null | undefined,
+) {
+  return (
+    titled?.map((o) => ({ id: o.const, label: o.title })) ?? list?.map((id) => ({ id, label: id }))
+  );
+}
+function formCard(request: CreateElicitationRequest): ClarificationCard {
+  if (!CreateElicitationRequest.isForm(request)) throw new Error('仅支持表单澄清');
+  const schema = request.requestedSchema;
+  const fields = Object.entries(schema.properties ?? {}).map(([id, field]) => {
+    const base = {
+      id,
+      label: typeof field.title === 'string' ? field.title : id,
+      required: schema.required?.includes(id) ?? false,
+    };
+    if (ElicitationPropertySchema.isString(field)) {
+      const options = fieldOptions(field.enum, field.oneOf);
+      return options ? { ...base, kind: 'single_choice', options } : { ...base, kind: 'text' };
+    }
+    if (ElicitationPropertySchema.isArray(field)) {
+      const items = field.items;
+      const options = fieldOptions(
+        MultiSelectItems.isString(items) ? items.enum : undefined,
+        MultiSelectItems.isTitled(items) ? items.anyOf : undefined,
+      );
+      if (options) return { ...base, kind: 'multiple_choice', options };
+    }
+    throw new Error('澄清字段类型尚未接通');
+  });
+  return ClarificationCardSchema.parse({
+    kind: 'clarification',
+    requestId: randomUUID(),
+    prompt: request.message,
+    fields,
+    status: 'pending',
+  });
+}
+function checkAnswers(card: ClarificationCard, answers: Answers) {
+  if (Object.keys(answers).some((k) => !card.fields.some((f) => f.id === k)))
+    throw new Error('未知澄清字段');
+  for (const field of card.fields) {
+    const value = Object.hasOwn(answers, field.id) ? answers[field.id] : undefined;
+    if (value === undefined && !field.required) continue;
+    if (value === undefined || (field.required && value.length === 0))
+      throw new Error('缺少必填回答');
+    if (field.kind === 'text' && typeof value === 'string') continue;
+    if (field.kind === 'single_choice' && field.options.some((o) => o.id === value)) continue;
+    if (
+      field.kind === 'multiple_choice' &&
+      Array.isArray(value) &&
+      value.every((v) => field.options.some((o) => o.id === v))
+    )
+      continue;
+    throw new Error('回答与表单不匹配');
+  }
+}
+/** 仅内存中挂起本次连接的 RPC；用户回答或会话终止时同步保存卡状态并结算对应请求。 */
+export class AcpInteractions {
+  private readonly permissions = new Map<string, (option: string | null) => void>();
+  private readonly forms = new Map<string, (answers: Answers | null) => void>();
+  constructor(private readonly log: SessionLog) {}
+  permission(
+    request: RequestPermissionRequest,
+    signal: AbortSignal,
+  ): Promise<RequestPermissionResponse> {
+    const call = request.toolCall;
+    const input = call.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {};
+    const details = [call.title || call.kind || '请求权限'];
+    const command: unknown = Reflect.get(input, 'command'),
+      args: unknown = Reflect.get(input, 'args');
+    if (typeof command === 'string')
+      details.push(
+        [
+          command,
+          ...(Array.isArray(args) ? args.filter((arg) => typeof arg === 'string') : []),
+        ].join(' '),
+      );
+    for (const location of call.locations ?? []) details.push(location.path);
+    const card: PermissionCard = {
+      kind: 'permission',
+      requestId: randomUUID(),
+      description: details.join('\n'),
+      options: request.options.map((o) => ({ id: o.optionId, label: o.name })),
+      response: { status: 'pending' },
+    };
+    return new Promise((resolve, reject) => {
+      const cancel = () => this.permissions.get(card.requestId)?.(null);
+      this.permissions.set(card.requestId, (option) => {
+        if (option !== null && !card.options.some((o) => o.id === option))
+          throw new Error('无效权限选项');
+        const message = this.log.state.messages.find((m) =>
+          m.items.some((i) => i.kind === 'permission' && i.requestId === card.requestId),
+        );
+        if (!message) throw new Error('权限卡不存在');
+        this.log.replace({
+          ...message,
+          items: [
+            {
+              ...card,
+              response:
+                option === null
+                  ? { status: 'cancelled' }
+                  : { status: 'answered', optionId: option },
+            },
+          ],
+        });
+        this.permissions.delete(card.requestId);
+        signal.removeEventListener('abort', cancel);
+        resolve({
+          outcome:
+            option === null ? { outcome: 'cancelled' } : { outcome: 'selected', optionId: option },
+        });
+      });
+      try {
+        this.log.add('agent', card);
+      } catch (e) {
+        this.permissions.delete(card.requestId);
+        reject(e);
+        return;
+      }
+      signal.addEventListener('abort', cancel, { once: true });
+      if (signal.aborted) cancel();
+    });
+  }
+  clarify(req: CreateElicitationRequest, signal: AbortSignal): Promise<CreateElicitationResponse> {
+    const card = formCard(req);
+    return new Promise((resolve, reject) => {
+      const cancel = () => this.forms.get(card.requestId)?.(null);
+      this.forms.set(card.requestId, (answers) => {
+        if (answers) checkAnswers(card, answers);
+        const message = this.log.state.messages.find((m) =>
+          m.items.some((i) => i.kind === 'clarification' && i.requestId === card.requestId),
+        );
+        if (!message) throw new Error('澄清卡不存在');
+        this.log.replace({
+          ...message,
+          items: [{ ...card, status: answers ? 'answered' : 'cancelled' }],
+        });
+        this.forms.delete(card.requestId);
+        signal.removeEventListener('abort', cancel);
+        resolve(answers ? { action: 'accept', content: answers } : { action: 'cancel' });
+      });
+      try {
+        this.log.add('agent', card);
+      } catch (e) {
+        this.forms.delete(card.requestId);
+        reject(e);
+        return;
+      }
+      signal.addEventListener('abort', cancel, { once: true });
+      if (signal.aborted) cancel();
+    });
+  }
+  respondPermission(id: string, option: string | null) {
+    const respond = this.permissions.get(id);
+    if (!respond) throw new Error('权限请求已失效');
+    respond(option);
+  }
+  respondClarification(id: string, answers: Answers | null) {
+    const respond = this.forms.get(id);
+    if (!respond) throw new Error('澄清请求已失效');
+    respond(answers);
+  }
+  close() {
+    for (const respond of this.permissions.values()) respond(null);
+    for (const respond of this.forms.values()) respond(null);
+  }
+}

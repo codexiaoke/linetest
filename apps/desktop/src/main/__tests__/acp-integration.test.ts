@@ -1,0 +1,424 @@
+import {
+  mkdtempSync,
+  writeFileSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  existsSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
+import { it, expect, vi } from 'vitest';
+import { type WorkbenchSnapshot } from '@linetest/contracts';
+import { AppConfigStore } from '../config-store.js';
+import { WorkbenchHostController } from '../workbench-controller.js';
+
+// 合成智能体经真实 ACP stdio 收发，按 session/new 给定的命令启动 MCP 子进程。
+const agentScript = String.raw`
+import { spawn } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import { createInterface } from 'node:readline';
+import { agent, ndJsonStream, PROTOCOL_VERSION } from 'ACP_SDK';
+let bridge,
+  request,
+  cwd,
+  count = 0;
+const sessionId = 'synthetic-session';
+const option = {
+  id: 'model',
+  name: '模型',
+  type: 'select',
+  options: [
+    { value: 'a', name: 'A' },
+    { value: 'b', name: 'B' },
+  ],
+  currentValue: 'a',
+};
+const app = agent()
+  .onRequest('initialize', ({ params }) => {
+    if (!params.clientCapabilities?.fs?.writeTextFile) throw Error('宿主未声明文件代理');
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      agentCapabilities: { promptCapabilities: { image: true } },
+    };
+  })
+  .onRequest('session/new', async ({ params }) => {
+    cwd = params.cwd;
+    const spec = params.mcpServers[0];
+    const env = Object.fromEntries(spec.env.map((e) => [e.name, e.value]));
+    bridge = spawn(spec.command, spec.args, {
+      cwd,
+      env: { ...process.env, ...env },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    const pending = new Map();
+    const lines = createInterface({ input: bridge.stdout });
+    lines.on('line', (line) => {
+      const message = JSON.parse(line),
+        task = pending.get(message.id);
+      if (!task) return;
+      pending.delete(message.id);
+      if (message.error) task.reject(Error(message.error.message));
+      else task.resolve(message.result);
+    });
+    bridge.on('close', () => {
+      for (const t of pending.values()) t.reject(Error('桥接进程提前关闭'));
+      pending.clear();
+    });
+    request = (method, params) =>
+      new Promise((resolve, reject) => {
+        const id = ++count;
+        pending.set(id, { resolve, reject });
+        bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      });
+    await request('initialize', {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'synthetic', version: '1' },
+    });
+    bridge.stdin.write(
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n',
+    );
+    const list = await request('tools/list', {});
+    writeFileSync(
+      join(cwd, 'connection.json'),
+      JSON.stringify({
+        pid: process.pid,
+        bridge: bridge.pid,
+        socket: env.LINETEST_SOCKET,
+        tools: list.tools.map((t) => t.name),
+      }),
+    );
+    return { sessionId, configOptions: [option] };
+  })
+  .onRequest('session/set_config_option', ({ params }) => ({
+    configOptions: [{ ...option, currentValue: params.value }],
+  }))
+  .onRequest('session/prompt', async ({ params, client }) => {
+    const text = params.prompt[0].text;
+    if (text === '检查工具') {
+      async function call(name, args) {
+        const result = await request('tools/call', { name, arguments: args });
+        if (result.isError) throw Error(name + ' ' + JSON.stringify(result.content));
+        return result;
+      }
+      const outline = (await call('get_work_outline', {})).structuredContent;
+      const clipId = outline.tracks.find((t) => t.kind === 'main').clips[0].id;
+      const clip = (await call('inspect_clip', { clipId })).structuredContent.clip;
+      if (!clip.locks.locked) throw Error('片段定稿状态不一致');
+      const provenance = (await call('query_provenance', { clipId })).structuredContent;
+      if (provenance.matches.length) throw Error('意外的出处记录');
+      const frames = await call('inspect_frames', { frameIndices: [0], aspectRatio: '16:9' });
+      if (
+        frames.content[0]?.type !== 'image' ||
+        frames.structuredContent.frames[0].frameIndex !== 0
+      )
+        throw Error('抽帧响应无效');
+      const take = { clipId, takeId: 'new', label: '备选' };
+      const proposals = [
+        [
+          'propose_primitive_scene',
+          {
+            ...take,
+            summary: '原语',
+            scene: { kind: 'primitive_scene', objects: [], actions: [] },
+          },
+        ],
+        [
+          'propose_effect',
+          {
+            summary: '音量',
+            edit: {
+              kind: 'effect',
+              clipId,
+              effect: {
+                kind: 'gain',
+                id: 'gain',
+                gainDb: -2,
+                range: { startTick: 0, endTick: 100 },
+              },
+            },
+          },
+        ],
+        [
+          'propose_narration',
+          { ...take, summary: '旁白', narration: { kind: 'narration', text: '测试', words: [] } },
+        ],
+      ];
+      for (const [name, args] of proposals) {
+        const result = await call(name, args);
+        if (result.structuredContent.card.status !== 'blocked_by_lock')
+          throw Error('应保留受锁阻挡的修改卡');
+      }
+      return { stopReason: 'end_turn' };
+    }
+    if (text === '挂起') {
+      await client.request('session/request_permission', {
+        sessionId,
+        toolCall: { toolCallId: 'last', kind: 'execute', title: '等待关闭' },
+        options: [{ kind: 'allow_once', name: '同意', optionId: 'yes' }],
+      });
+      return { stopReason: 'end_turn' };
+    }
+    if (
+      !params.prompt.some((b) => b.type === 'image' && b.mimeType === 'image/png') ||
+      !params.prompt.some((b) => b.type === 'text' && b.text.includes('frameIndex'))
+    )
+      throw Error('缺少多模态选区');
+    const update = async (sessionUpdate, text) =>
+      client.notify('session/update', {
+        sessionId,
+        update: { sessionUpdate, content: { type: 'text', text } },
+      });
+    await update('agent_thought_chunk', '考虑');
+    await update('agent_message_chunk', '正在');
+    await update('agent_message_chunk', '提案');
+    const result = await request('tools/call', {
+      name: 'propose_timeline_edit',
+      arguments: {
+        summary: '改竖屏',
+        commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
+      },
+    });
+    if (result.isError || result.structuredContent?.card.status !== 'pending')
+      throw Error('未生成待审卡 ' + JSON.stringify(result.content));
+    const denied = await client.request('session/request_permission', {
+      sessionId,
+      toolCall: {
+        toolCallId: 'manifest',
+        kind: 'edit',
+        locations: [{ path: join(cwd, 'linetest.json') }],
+      },
+      options: [
+        { kind: 'allow_once', name: '允许', optionId: 'allow' },
+        { kind: 'reject_once', name: '拒绝', optionId: 'deny' },
+      ],
+    });
+    if (denied.outcome.optionId !== 'deny') throw Error('清单写入未拦截');
+    await client.request('fs/write_text_file', {
+      sessionId,
+      path: join(cwd, 'scenes/.staging/one.tsx'),
+      content: 'export const frame = 1;',
+    });
+    const path = join(cwd, 'scenes/.staging/two.tsx');
+    const granted = await client.request('session/request_permission', {
+      sessionId,
+      toolCall: { toolCallId: 'native-scene', kind: 'edit', locations: [{ path }] },
+      options: [{ kind: 'allow_once', name: '允许', optionId: 'allow' }],
+    });
+    if (granted.outcome.optionId !== 'allow') throw Error('新候选未放行');
+    writeFileSync(path, 'export const frame=2;');
+    await client.notify('session/update', {
+      sessionId,
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'native-scene',
+        status: 'completed',
+      },
+    });
+    const choice = await client.request('session/request_permission', {
+      sessionId,
+      toolCall: { toolCallId: 'exec', kind: 'execute', title: '运行合成任务' },
+      options: [{ kind: 'allow_once', name: '允许一次', optionId: 'allow' }],
+    });
+    if (choice.outcome.optionId !== 'allow') throw Error('用户选择没有回传');
+    const answers = await client.request('elicitation/create', {
+      sessionId,
+      mode: 'form',
+      message: '选择画幅',
+      requestedSchema: {
+        type: 'object',
+        properties: { size: { type: 'string', enum: ['横', '竖'] } },
+        required: ['size'],
+      },
+    });
+    if (answers.content?.size !== '竖') throw Error('澄清回答没有回传');
+    await update('agent_message_chunk', '已收到回答');
+    return { stopReason: 'end_turn' };
+  });
+app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));
+`;
+
+it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡审阅后回收进程树及套接字', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-acp-')));
+  const directory = join(root, 'work'),
+    bridgeEntry = join(root, 'bridge', 'bridge.mjs'),
+    script = join(root, 'agent.mjs');
+  const config = new AppConfigStore(join(root, 'config'));
+  let host: WorkbenchHostController | undefined;
+  try {
+    // 独立打包当前桥入口到临时目录，直跑 Vitest 同样会覆盖真实入口，无需预先生成桌面产物。
+    await build({
+      configFile: false,
+      logLevel: 'error',
+      resolve: { conditions: ['development', 'node', 'import'] },
+      build: {
+        ssr: fileURLToPath(new URL('../../acp-bridge/index.ts', import.meta.url)),
+        outDir: join(root, 'bridge'),
+        rolldownOptions: {
+          output: { entryFileNames: 'bridge.mjs' },
+          plugins: [
+            {
+              name: 'test-package-resolution',
+              resolveId(id) {
+                if (
+                  [
+                    '@modelcontextprotocol/server',
+                    '@modelcontextprotocol/server/stdio',
+                    'zod',
+                  ].includes(id)
+                )
+                  return { id: fileURLToPath(import.meta.resolve(id)), external: true };
+              },
+            },
+          ],
+        },
+      },
+      ssr: { noExternal: true, resolve: { conditions: ['development', 'node', 'import'] } },
+    });
+    writeFileSync(
+      script,
+      agentScript.replace('ACP_SDK', import.meta.resolve('@agentclientprotocol/sdk')),
+    );
+    config.write({
+      ...config.read(),
+      preferredAgent: { id: 'synthetic', command: process.execPath, args: [script] },
+    });
+    const image = {
+      mimeType: 'image/png' as const,
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSyoAAAAASUVORK5CYII=',
+    };
+    let active = new WorkbenchHostController({
+      config,
+      bridgeEntry,
+      frames: {
+        async inspect(_work, input) {
+          return {
+            frames: input.frameIndices.map((frameIndex) => ({ frameIndex, image, issues: [] })),
+          };
+        },
+      },
+    });
+    host = active;
+    const send = (req: unknown) => active.dispatch(req);
+    const items = () => active.getSnapshot().session.messages.flatMap((m) => m.items);
+    await send({ type: 'create_work', directory, title: '合成工程' });
+    let latest: WorkbenchSnapshot | undefined;
+    host.subscribe((s) => {
+      latest = s;
+    });
+    let finished = false;
+    const prompt = send({
+      type: 'send_prompt',
+      text: '合成提案',
+      selection: {
+        frameIndex: 0,
+        aspectRatio: '16:9',
+        image,
+      },
+    }).then(() => {
+      finished = true;
+    });
+    // RPC 出错时立刻报告实际原因，避免被等卡超时掩盖。
+    await Promise.race([
+      prompt,
+      vi.waitFor(() => expect(items().some((i) => i.kind === 'permission')).toBe(true), {
+        timeout: 20000,
+      }),
+    ]);
+    const permission = items().find((i) => i.kind === 'permission');
+    if (permission?.kind !== 'permission') throw Error('缺少权限卡');
+    expect(finished).toBe(false);
+    expect(items()).toContainEqual({ kind: 'text', text: '正在提案' });
+    expect(items()).toContainEqual({ kind: 'thought', text: '考虑' });
+    expect(Object.isFrozen(latest?.session.messages)).toBe(true);
+    const connection = JSON.parse(readFileSync(join(directory, 'connection.json'), 'utf8')) as {
+      pid: number;
+      bridge: number;
+      socket: string;
+      tools: string[];
+    };
+    expect(connection.tools).toHaveLength(8);
+    await expect(
+      send({ type: 'permission_response', requestId: permission.requestId, optionId: 'invalid' }),
+    ).rejects.toThrow();
+    await send({ type: 'permission_response', requestId: permission.requestId, optionId: 'allow' });
+    await Promise.race([
+      prompt,
+      vi.waitFor(() => expect(items().some((i) => i.kind === 'clarification')).toBe(true)),
+    ]);
+    const form = items().find((i) => i.kind === 'clarification');
+    if (!form || form.kind !== 'clarification') throw Error('缺少澄清卡');
+    await expect(
+      send({
+        type: 'clarification_response',
+        requestId: form.requestId,
+        answers: { size: '无效' },
+      }),
+    ).rejects.toThrow();
+    await send({
+      type: 'clarification_response',
+      requestId: form.requestId,
+      answers: { size: '竖' },
+    });
+    await prompt;
+    await send({ type: 'set_session_config', id: 'model', value: 'b' });
+    expect(host.getSnapshot().session.configOptions[0]?.value).toBe('b');
+    const cards = items().flatMap((i) => (i.kind === 'modification' ? [i.card] : []));
+    const [timeline, one, two] = cards;
+    if (!timeline || !one || !two) throw Error('缺少修改卡');
+    expect(cards.map((c) => c.status)).toEqual(['pending', 'pending', 'pending']);
+    const before = readFileSync(join(directory, 'linetest.json'), 'utf8');
+    await send({ type: 'review_card', action: 'preview', cardId: one.cardId });
+    expect(host.getSnapshot().view.status).toBe('preview');
+    expect(readFileSync(join(directory, 'linetest.json'), 'utf8')).toBe(before);
+    await send({ type: 'review_card', action: 'reject', cardId: two.cardId });
+    expect(existsSync(join(directory, 'scenes/.staging/two.tsx'))).toBe(false);
+    await send({ type: 'review_card', action: 'accept', cardId: one.cardId });
+    expect(existsSync(join(directory, 'scenes/one.tsx'))).toBe(true);
+    expect(readFileSync(join(directory, 'linetest.json'), 'utf8')).toContain('scenes/one.tsx');
+    const current = host.getSnapshot().view;
+    const clipId = current.status === 'base' && current.work.tracks[0]?.clips[0]?.id;
+    if (!clipId) throw Error('缺少已转正片段');
+    await send({ type: 'command', command: { type: 'lock_clip', clipId } });
+    await send({ type: 'send_prompt', text: '检查工具' });
+    expect(
+      items().filter((i) => i.kind === 'modification' && i.card.status === 'blocked_by_lock'),
+    ).toHaveLength(4);
+    await send({ type: 'command', command: { type: 'unlock_clip', clipId } });
+    const last = send({ type: 'send_prompt', text: '挂起' }).catch(() => {});
+    await vi.waitFor(() =>
+      expect(items().some((i) => i.kind === 'permission' && i.response.status === 'pending')).toBe(
+        true,
+      ),
+    );
+    await host.close();
+    await last;
+    await vi.waitFor(() => {
+      expect(() => process.kill(connection.pid, 0)).toThrow();
+      expect(() => process.kill(connection.bridge, 0)).toThrow();
+    });
+    expect(existsSync(connection.socket)).toBe(false);
+    active = new WorkbenchHostController({ config, bridgeEntry });
+    host = active;
+    await send({ type: 'open_work', directory });
+    expect(
+      items()
+        .filter((i) => i.kind === 'modification')
+        .map((i) => i.card.status),
+    ).toEqual(['pending', 'accepted', 'rejected', 'pending', 'pending', 'pending']);
+    expect(items().some((i) => i.kind === 'permission' && i.response.status === 'cancelled')).toBe(
+      true,
+    );
+    await send({ type: 'review_card', action: 'accept', cardId: timeline.cardId });
+    const view = host.getSnapshot().view;
+    expect(view.status === 'base' && view.work.aspectRatio).toBe('9:16');
+  } finally {
+    await host?.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 40000);

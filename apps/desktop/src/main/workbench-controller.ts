@@ -1,0 +1,248 @@
+import { realpathSync } from 'node:fs';
+import {
+  DesktopRequestSchema,
+  WorkbenchSnapshotSchema,
+  type AppConfig,
+  type DesktopRequest,
+  type ExportPreset,
+  type WorkbenchSnapshot,
+  type WorkDocument,
+  type WorkSnapshotEntry,
+} from '@linetest/contracts';
+import { AcpHostManager } from './acp-host.js';
+import { AcpPolicy } from './acp-policy.js';
+import { AppConfigStore } from './config-store.js';
+import { JobQueue } from './job-queue.js';
+import {
+  basicDomain,
+  unavailableFrames,
+  type FrameInspectorPort,
+  type WorkDomainPort,
+} from './ports.js';
+import { SessionLog } from './session-log.js';
+import { videoTool } from './video-tools.js';
+import { WorkEditor } from './work-editor.js';
+import { WorkRepository } from './work-repository.js';
+
+interface HostOptions {
+  config?: AppConfigStore;
+  systemTheme?: () => 'dark' | 'light';
+  domain?: WorkDomainPort;
+  frames?: FrameInspectorPort;
+  chooseDirectory?: () => Promise<string | undefined>;
+  authorizedSources?: (workDir: string) => readonly string[];
+  bridgeEntry?: string;
+  exportWork?: (
+    work: WorkDocument,
+    preset: ExportPreset,
+    path: string | undefined,
+    signal: AbortSignal,
+    progress: (fraction: number) => void,
+  ) => Promise<string>;
+}
+interface OpenWork {
+  editor: WorkEditor;
+  acp: AcpHostManager;
+  queue: JobQueue;
+  snapshots: WorkSnapshotEntry[];
+}
+/** 固定 IPC 请求的装配根。只串行切换作品，人工确认和工具请求能在提示挂起期间继续执行。 */
+export class WorkbenchHostController {
+  private current: OpenWork | undefined;
+  private readonly config: AppConfigStore;
+  private preferences: AppConfig;
+  private readonly listeners = new Set<(snapshot: WorkbenchSnapshot) => void>();
+  private lifecycle: Promise<void> = Promise.resolve();
+  private closed = false;
+  constructor(private readonly options: HostOptions = {}) {
+    this.config = options.config ?? new AppConfigStore();
+    this.preferences = this.config.read();
+  }
+  getSnapshot(): WorkbenchSnapshot {
+    const opened = this.current,
+      editor = opened?.editor;
+    return WorkbenchSnapshotSchema.parse({
+      view: editor?.view() ?? { status: 'empty' },
+      undoCount: editor?.undoCount ?? 0,
+      redoCount: editor?.redoCount ?? 0,
+      snapshots: opened?.snapshots ?? [],
+      jobs: editor?.repo.index.jobs() ?? [],
+      session: editor?.log.state ?? {
+        connection: { status: 'disconnected' },
+        messages: [],
+        configOptions: [],
+      },
+      uiTheme: this.config.resolveTheme(
+        this.preferences.uiTheme,
+        this.options.systemTheme ?? (() => 'dark'),
+      ),
+    });
+  }
+  subscribe(listener: (s: WorkbenchSnapshot) => void) {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+  broadcast = () => {
+    if (!this.listeners.size) return;
+    const value = this.getSnapshot();
+    for (const listener of this.listeners) {
+      try {
+        listener(value);
+      } catch (e) {
+        console.error('快照广播失败', e);
+      }
+    }
+  };
+  private writeConfig(config: AppConfig) {
+    this.config.write(config);
+    this.preferences = config;
+  }
+  private makeHost(editor: WorkEditor, queue: JobQueue) {
+    const directory = editor.repo.directory;
+    return new AcpHostManager({
+      directory,
+      preferredAgent: this.preferences.preferredAgent,
+      log: editor.log,
+      policy: new AcpPolicy(
+        directory,
+        this.options.authorizedSources?.(directory),
+        this.config.path,
+      ),
+      ...(this.options.bridgeEntry ? { bridgeEntry: this.options.bridgeEntry } : {}),
+      tool: (name, input) => {
+        if (this.current?.editor !== editor) throw new Error('作品已关闭');
+        return videoTool(editor, queue, this.options.frames ?? unavailableFrames, name, input);
+      },
+      staged: (path, selection) => editor.staged(path, selection?.clipId),
+    });
+  }
+  private async detach() {
+    const current = this.current;
+    this.current = undefined;
+    if (!current) return;
+    try {
+      current.queue.close();
+      await current.acp.close();
+    } finally {
+      current.editor.repo.close();
+      this.broadcast();
+    }
+  }
+  private async open(req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>) {
+    const directory = req.directory ?? (await this.options.chooseDirectory?.());
+    if (!directory) return;
+    if (
+      req.type === 'open_work' &&
+      this.current?.editor.repo.directory === realpathSync.native(directory) &&
+      !this.current.editor.repo.requiresReopen
+    )
+      return;
+    await this.detach();
+    const domain = this.options.domain ?? basicDomain;
+    const repo =
+      req.type === 'create_work'
+        ? WorkRepository.create(directory, domain.create(req.title, req.aspectRatio ?? '16:9'))
+        : WorkRepository.open(directory);
+    try {
+      const editor = new WorkEditor(
+        repo,
+        new SessionLog(repo.index, this.broadcast),
+        domain,
+        this.broadcast,
+      );
+      const queue = new JobQueue();
+      queue.subscribe((job) => {
+        repo.index.saveJob(job);
+        this.broadcast();
+      });
+      const acp = this.makeHost(editor, queue);
+      const snapshots = repo.listSnapshots();
+      editor.view();
+      this.writeConfig({
+        ...this.preferences,
+        recentWorks: [
+          { path: repo.directory, title: repo.work.metadata.title },
+          ...this.preferences.recentWorks.filter((r) => r.path !== repo.directory),
+        ],
+      });
+      this.current = { editor, acp, queue, snapshots };
+      this.broadcast();
+    } catch (e) {
+      this.current = undefined;
+      repo.close();
+      throw e;
+    }
+  }
+  private sequence(action: () => Promise<void>) {
+    const result = this.lifecycle.then(action);
+    this.lifecycle = result.catch(() => {});
+    return result;
+  }
+  async dispatch(raw: unknown) {
+    const req = DesktopRequestSchema.parse(raw);
+    if (this.closed) throw new Error('工作台已关闭');
+    if (req.type === 'create_work' || req.type === 'open_work')
+      return this.sequence(() => this.open(req));
+    await this.lifecycle;
+    if (this.closed) throw new Error('工作台已关闭');
+    if (req.type === 'set_ui_theme') {
+      this.writeConfig({ ...this.preferences, uiTheme: req.uiTheme });
+      this.broadcast();
+      return;
+    }
+    const current = this.current;
+    if (!current) throw new Error('请先打开作品');
+    if (current.editor.repo.requiresReopen) throw new Error('请重新打开作品完成索引恢复');
+    const { editor, queue } = current,
+      repo = editor.repo;
+    switch (req.type) {
+      case 'command':
+        return editor.command(req.command);
+      case 'undo':
+      case 'redo':
+        return editor.history(req.type);
+      case 'create_snapshot':
+        current.snapshots.unshift(repo.saveSnapshot(req.label));
+        this.broadcast();
+        return;
+      case 'restore_snapshot':
+        return editor.edit(repo.readSnapshot(req.snapshotId));
+      case 'review_card':
+        return editor.review(req.cardId, req.action);
+      case 'tune_card':
+        return editor.tune(req.cardId, req.paramId, req.value);
+      case 'cancel_job':
+        return queue.cancel(req.jobId);
+      case 'start_export': {
+        const run = this.options.exportWork;
+        if (!run) throw new Error('导出编码器尚未接通');
+        const snapshot = repo.saveSnapshot('导出 ' + repo.work.metadata.title);
+        current.snapshots.unshift(snapshot);
+        const work = repo.work,
+          preset = req.preset ?? this.preferences.defaultExportPreset;
+        queue.enqueue(
+          { title: '导出 ' + work.metadata.title, kind: 'export', snapshotId: snapshot.id },
+          (signal, progress) => run(work, preset, req.outputPath, signal, progress),
+          (path) => path,
+        );
+        return;
+      }
+      case 'send_prompt':
+        if (editor.log.state.connection.status === 'failed')
+          current.acp = this.makeHost(editor, queue);
+        return current.acp.prompt(req.text, req.selection);
+      case 'permission_response':
+        return current.acp.respondPermission(req.requestId, req.optionId);
+      case 'clarification_response':
+        return current.acp.interactions.respondClarification(req.requestId, req.answers);
+      case 'set_session_config':
+        return current.acp.configure(req.id, req.value);
+    }
+  }
+  close() {
+    this.closed = true;
+    return this.sequence(() => this.detach());
+  }
+}

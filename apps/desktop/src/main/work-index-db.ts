@@ -1,0 +1,190 @@
+import { DatabaseSync } from 'node:sqlite';
+import { basename } from 'node:path';
+import { lstatSync } from 'node:fs';
+import {
+  ChatMessageSchema,
+  JobRecordSchema,
+  ProvenanceSpecSchema,
+  type ChatMessage,
+  type JobRecord,
+  type WorkDocument,
+  type VideoToolInput,
+  type VideoToolOutput,
+} from '@linetest/contracts';
+import { workPath } from './acp-policy.js';
+
+function decode(value: unknown): unknown {
+  if (typeof value !== 'string') throw new Error('索引记录损坏');
+  return JSON.parse(value);
+}
+
+/** 一个打开的作品独占一个同步连接。清单为事实源，每次打开均可修复丢失或过期的派生索引。 */
+export class WorkIndexDb {
+  private readonly db: DatabaseSync;
+  constructor(directory: string, work: WorkDocument) {
+    const path = workPath(directory, '.linetest/index.sqlite');
+    for (const suffix of ['', '-journal', '-wal', '-shm']) {
+      const file = workPath(directory, '.linetest/index.sqlite' + suffix);
+      const stat = lstatSync(file, { throwIfNoEntry: false });
+      if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('索引文件不安全');
+    }
+    this.db = new DatabaseSync(path);
+    try {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS provenance(clip_id TEXT NOT NULL, source TEXT, filename TEXT, entry TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS by_clip ON provenance(clip_id);
+        CREATE INDEX IF NOT EXISTS by_source ON provenance(source);
+        CREATE INDEX IF NOT EXISTS by_filename ON provenance(filename);
+        CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE, location TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS asset_refs(asset_id TEXT NOT NULL, clip_id TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS by_asset ON asset_refs(asset_id);
+        CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, entry TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS review_intent(id INTEGER PRIMARY KEY CHECK(id=1), entry TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, entry TEXT NOT NULL);
+      `);
+      this.syncWork(work);
+      this.transaction(() => {
+        for (const job of this.jobs()) {
+          if (job.state.status === 'queued' || job.state.status === 'running')
+            this.saveJob({ ...job, state: { status: 'failed', message: '上次运行已中断' } });
+        }
+        for (const message of this.messages()) {
+          let changed = false;
+          for (const item of message.items) {
+            if (item.kind === 'permission' && item.response.status === 'pending') {
+              item.response = { status: 'cancelled' };
+              changed = true;
+            }
+            if (item.kind === 'clarification' && item.status === 'pending') {
+              item.status = 'cancelled';
+              changed = true;
+            }
+          }
+          if (changed) this.saveMessage(message);
+        }
+      });
+    } catch (error) {
+      this.close();
+      throw error;
+    }
+  }
+  /** 同步事务内不跨 await；派生表和调用者提供的消息更新要么一起可见，要么一起回滚。 */
+  transaction<T>(run: () => T): T {
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = run();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+  syncWork(work: WorkDocument, commit?: () => void) {
+    this.transaction(() => {
+      this.db.exec('DELETE FROM provenance; DELETE FROM assets; DELETE FROM asset_refs');
+      const asset = this.db.prepare('INSERT INTO assets VALUES (?,?,?)');
+      for (const record of work.assets) asset.run(record.id, record.sha256, record.location.path);
+      const ref = this.db.prepare('INSERT INTO asset_refs VALUES (?,?)');
+      const provenance = this.db.prepare('INSERT INTO provenance VALUES (?,?,?,?)');
+      for (const { clips } of work.tracks)
+        for (const clip of clips) {
+          for (const { payload } of clip.takes) {
+            if ((payload.kind === 'media' || payload.kind === 'narration') && payload.assetId)
+              ref.run(payload.assetId, clip.id);
+          }
+          for (const entry of clip.provenance) {
+            const source = entry.source;
+            const name =
+              'file' in source
+                ? source.file
+                : source.kind === 'asset'
+                  ? source.assetId
+                  : source.origin;
+            if (source.kind === 'asset') ref.run(source.assetId, clip.id);
+            provenance.run(
+              clip.id,
+              name,
+              basename(name.replaceAll('\\', '/')),
+              JSON.stringify(entry),
+            );
+          }
+        }
+      for (const transition of work.transitions)
+        if (transition.soundAssetId) {
+          ref.run(transition.soundAssetId, transition.fromClipId);
+          ref.run(transition.soundAssetId, transition.toClipId);
+        }
+      commit?.();
+    });
+  }
+  queryProvenance({
+    clipId,
+    source,
+  }: VideoToolInput<'query_provenance'>): VideoToolOutput<'query_provenance'> {
+    const clauses: string[] = [];
+    const args: string[] = [];
+    if (clipId !== undefined) {
+      clauses.push('clip_id = ?');
+      args.push(clipId);
+    }
+    if (source !== undefined) {
+      clauses.push('(source = ? OR filename = ?)');
+      args.push(source, source);
+    }
+    const where = clauses.length ? ' WHERE ' + clauses.join(' AND ') : '';
+    const rows = this.db
+      .prepare('SELECT clip_id,entry FROM provenance' + where + ' ORDER BY rowid')
+      .all(...args);
+    return {
+      matches: rows.map((r) => ({
+        clipId: String(r.clip_id),
+        provenance: ProvenanceSpecSchema.parse(decode(r.entry)),
+      })),
+    };
+  }
+  assetReferences(assetId: string): string[] {
+    return this.db
+      .prepare('SELECT DISTINCT clip_id FROM asset_refs WHERE asset_id = ?')
+      .all(assetId)
+      .map((r) => String(r.clip_id));
+  }
+  messages(): ChatMessage[] {
+    return this.db
+      .prepare('SELECT entry FROM messages ORDER BY rowid')
+      .all()
+      .map((r) => ChatMessageSchema.parse(decode(r.entry)));
+  }
+  saveMessage(message: ChatMessage) {
+    this.db
+      .prepare(
+        'INSERT INTO messages VALUES (?,?) ON CONFLICT(id) DO UPDATE SET entry=excluded.entry',
+      )
+      .run(message.id, JSON.stringify(ChatMessageSchema.parse(message)));
+  }
+  /** 同一宿主至多有一条跨文件审阅记录，已有未完成记录时禁止覆盖。 */
+  beginReview(intent: unknown) {
+    this.db.prepare('INSERT INTO review_intent(id,entry) VALUES (1,?)').run(JSON.stringify(intent));
+  }
+  reviewIntent(): unknown {
+    const row = this.db.prepare('SELECT entry FROM review_intent WHERE id=1').get();
+    return row ? decode(row.entry) : undefined;
+  }
+  clearReviewIntent() {
+    this.db.exec('DELETE FROM review_intent');
+  }
+  jobs(): JobRecord[] {
+    return this.db
+      .prepare('SELECT entry FROM jobs ORDER BY rowid')
+      .all()
+      .map((r) => JobRecordSchema.parse(decode(r.entry)));
+  }
+  saveJob(job: JobRecord) {
+    this.db
+      .prepare('INSERT INTO jobs VALUES (?,?) ON CONFLICT(id) DO UPDATE SET entry=excluded.entry')
+      .run(job.id, JSON.stringify(JobRecordSchema.parse(job)));
+  }
+  close() {
+    this.db.close();
+  }
+}

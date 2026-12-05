@@ -112,9 +112,16 @@ export class WorkbenchHostController {
         this.config.path,
       ),
       ...(this.options.bridgeEntry ? { bridgeEntry: this.options.bridgeEntry } : {}),
-      tool: (name, input) => {
+      tool: (name, input, signal) => {
         if (this.current?.editor !== editor) throw new Error('作品已关闭');
-        return videoTool(editor, queue, this.options.frames ?? unavailableFrames, name, input);
+        return videoTool(
+          editor,
+          queue,
+          this.options.frames ?? unavailableFrames,
+          name,
+          input,
+          signal,
+        );
       },
       staged: (path, selection) => editor.staged(path, selection?.clipId),
     });
@@ -195,7 +202,7 @@ export class WorkbenchHostController {
     }
     const current = this.current;
     if (!current) throw new Error('请先打开作品');
-    if (current.editor.repo.requiresReopen) throw new Error('请重新打开作品完成索引恢复');
+    if (current.editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
     const { editor, queue } = current,
       repo = editor.repo;
     switch (req.type) {

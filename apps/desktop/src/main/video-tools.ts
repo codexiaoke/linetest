@@ -18,7 +18,9 @@ export async function videoTool(
   inspector: FrameInspectorPort,
   name: VideoToolName,
   input: unknown,
+  request: AbortSignal,
 ) {
+  request.throwIfAborted();
   const work = editor.repo.work;
   function propose(summary: string, commands: unknown[]) {
     return { card: editor.propose(EditProposalSchema.parse({ summary, commands })) };
@@ -82,11 +84,20 @@ export async function videoTool(
       return editor.repo.index.queryProvenance(VideoToolSchemas[name].input.parse(input));
     case 'inspect_frames': {
       const args = VideoToolSchemas[name].input.parse(input);
-      return queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) =>
+      const job = queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) =>
         VideoToolSchemas[name].output.parse(
           await inspector.inspect(work, args, signal, editor.repo.directory),
         ),
-      ).result;
+      );
+      // 断线时撤出排队任务，运行中的离屏检查沿同一个队列取消入口释放资源。
+      const cancel = () => queue.cancel(job.id);
+      request.addEventListener('abort', cancel, { once: true });
+      try {
+        if (request.aborted) cancel();
+        return await job.result;
+      } finally {
+        request.removeEventListener('abort', cancel);
+      }
     }
     case 'propose_timeline_edit':
       return { card: editor.propose(VideoToolSchemas[name].input.parse(input)) };

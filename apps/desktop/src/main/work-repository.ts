@@ -1,11 +1,12 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
 import { z } from 'zod';
 import {
   StagingScenePathSchema,
   WorkDocumentSchema,
   ChatMessageSchema,
   type ChatMessage,
+  type ModificationCard,
   WorkSnapshotEntrySchema,
   type WorkDocument,
   type WorkSnapshotEntry,
@@ -13,13 +14,24 @@ import {
 import { writeFileAtomic, createFileAtomic } from './atomic-fs.js';
 import {
   stagedIdentity,
+  publishedName,
   linkCandidates,
   settleCandidates,
-  publishedName,
+  promotionSchema,
+  frozenSceneSchema,
+  fileIdentitySchema,
+  freezeScenes,
+  verifyScene,
+  readReviewedSource,
+  hasPublishedScenes,
+  matchesFile,
+  removeSnapshots,
+  sha256,
   discardFiles,
   SceneFileIdentitySchema,
 } from './scene-files.js';
 import { workPath } from './acp-policy.js';
+import { acquireWorkLock } from './work-lock.js';
 import { WorkIndexDb } from './work-index-db.js';
 
 const snapshotSchema = z.strictObject({ entry: WorkSnapshotEntrySchema, work: WorkDocumentSchema });
@@ -29,79 +41,128 @@ const directories = [
   'assets/generated',
   'snapshots',
   'exports',
-  '.linetest',
 ];
 function prepareDirectories(root: string) {
   for (const name of directories) mkdirSync(workPath(root, name), { recursive: true });
 }
-/** 同卷独占链接使每个目标原子出现；失败时只撤销本批创建的正式名字。 */
-export function promoteStagedScenes(workDir: string, names: readonly string[]) {
-  const files = names.map((name) => stagedIdentity(workDir, name));
-  try {
-    linkCandidates(workDir, files);
-  } catch (error) {
-    settleCandidates(workDir, files, false);
-    throw error;
-  }
-  settleCandidates(workDir, files, true);
-  return new Map(files.map((file) => [file.name, publishedName(file.name)]));
-}
-/** 清理时允许已不存在的暂存项；先校验整批身份，防止操作一半才发现路径越界。 */
-export function discardStagedScenes(workDir: string, names: readonly string[]) {
-  discardFiles(workDir, existingCandidates(workDir, names));
-}
-function existingCandidates(directory: string, names: readonly string[]) {
-  return names
-    .filter((name) => existsSync(workPath(directory, StagingScenePathSchema.parse(name))))
-    .map((name) => stagedIdentity(directory, name));
-}
 const reviewIntentSchema = z.strictObject({
-  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  digest: z.hash('sha256'),
+  previousDigest: z.hash('sha256').optional(),
+  previousManifest: fileIdentitySchema.optional(),
+  cardId: z.string().optional(),
   messages: z.array(ChatMessageSchema),
-  promote: z.array(SceneFileIdentitySchema),
-  discard: z.array(SceneFileIdentitySchema),
+  promote: z.array(promotionSchema),
+  discard: z.array(z.union([frozenSceneSchema, SceneFileIdentitySchema])),
 });
-function digest(work: WorkDocument) {
-  return createHash('sha256').update(JSON.stringify(work)).digest('hex');
-}
-/** 持有打开作品的磁盘入口及唯一索引，close 由工作台切换作品或退出时调用。 */
+/** 持有作品的唯一写锁与索引连接，先取得锁再读取清单或恢复审阅。 */
 export class WorkRepository {
-  readonly index: WorkIndexDb;
   requiresReopen = false;
+  private closed = false;
   private constructor(
     readonly directory: string,
     public work: WorkDocument,
-  ) {
-    this.index = new WorkIndexDb(directory, work);
-    try {
-      this.recoverReview();
-    } catch (error) {
-      this.index.close();
-      throw error;
-    }
-  }
+    readonly index: WorkIndexDb,
+    private readonly lock: ReturnType<typeof acquireWorkLock>,
+    private manifestDigest: string,
+  ) {}
   static create(directory: string, value: WorkDocument) {
     const work = WorkDocumentSchema.parse(value);
     mkdirSync(directory, { recursive: true });
     const root = realpathSync.native(directory);
-    if (
-      existsSync(workPath(root, 'linetest.json')) ||
-      existsSync(workPath(root, '.linetest/index.sqlite'))
-    )
+    if (existsSync(workPath(root, 'linetest.json')))
       throw new Error('目录已有作品，请使用打开作品');
-    prepareDirectories(root);
-    createFileAtomic(workPath(root, 'linetest.json'), JSON.stringify(work, null, 2));
-    return new WorkRepository(root, work);
+    return this.load(root, work);
   }
   static open(directory: string) {
     const root = realpathSync.native(directory);
-    const work = WorkDocumentSchema.parse(
-      JSON.parse(readFileSync(workPath(root, 'linetest.json'), 'utf8')),
-    );
-    prepareDirectories(root);
-    return new WorkRepository(root, work);
+    if (!existsSync(workPath(root, 'linetest.json'))) throw new Error('目录缺少作品清单');
+    return this.load(root);
   }
-  /** 清单决定恢复方向：落盘前中断撤销链接，落盘后中断补齐卡状态与暂存清理。 */
+  private static load(root: string, initial?: WorkDocument) {
+    mkdirSync(workPath(root, '.linetest'), { recursive: true });
+    const index = new WorkIndexDb(root);
+    let acquired: ReturnType<typeof acquireWorkLock> | undefined;
+    try {
+      const lock = index.transaction(() => {
+        acquired = acquireWorkLock(root);
+        return acquired;
+      });
+      const path = workPath(root, 'linetest.json');
+      // 创建在写清单前中断可能只留下空索引；取得写锁后可重试，有作品数据的目录仍拒绝覆盖。
+      if (initial && (existsSync(path) || index.hasTables()))
+        throw new Error('目录已有作品，请使用打开作品');
+      const bytes = initial ? Buffer.from(JSON.stringify(initial, null, 2)) : readFileSync(path);
+      const work = initial ?? WorkDocumentSchema.parse(JSON.parse(bytes.toString('utf8')));
+      prepareDirectories(root);
+      if (initial) createFileAtomic(path, bytes.toString('utf8'));
+      index.initialize(work);
+      const repo = new WorkRepository(root, work, index, lock, sha256(bytes));
+      repo.recoverReview();
+      return repo;
+    } catch (error) {
+      try {
+        acquired?.release();
+      } finally {
+        index.close();
+      }
+      throw error;
+    }
+  }
+  /** 固化副本在制卡成功前写好，卡与对应指纹在同一个 SQLite 事务内出现。 */
+  saveProposal(card: ModificationCard, message: ChatMessage) {
+    this.lock.assertOwned();
+    if (!card.stagingScenePaths.length) return this.index.saveMessage(message);
+    const files = freezeScenes(this.directory, card.cardId, card.stagingScenePaths);
+    try {
+      this.index.transaction(() => {
+        this.index.saveStagedSnapshots(card.cardId, files);
+        this.index.saveMessage(message);
+      });
+    } catch (error) {
+      removeSnapshots(this.directory, files);
+      throw error;
+    }
+  }
+  private recordedScenes(card: ModificationCard) {
+    const stored = this.index.stagedSnapshots(card.cardId);
+    if (stored === undefined) return;
+    const files = z.array(frozenSceneSchema).parse(stored);
+    if (
+      files.length !== card.stagingScenePaths.length ||
+      files.some(
+        (file, i) =>
+          file.name !== card.stagingScenePaths[i] ||
+          file.key !== sha256(JSON.stringify([card.cardId, file.name])),
+      )
+    )
+      throw new Error('修改卡与固化候选不匹配');
+    return files;
+  }
+  /** 旧版待审卡首次校验时建立基准；此后重开、试看、接受均核对同一摘要。 */
+  verifyCard(card: ModificationCard) {
+    if (!card.stagingScenePaths.length) return [];
+    this.lock.assertOwned();
+    let files = this.recordedScenes(card);
+    if (!files) {
+      files = freezeScenes(this.directory, card.cardId, card.stagingScenePaths);
+      try {
+        this.index.saveStagedSnapshots(card.cardId, files);
+      } catch (error) {
+        removeSnapshots(this.directory, files);
+        throw error;
+      }
+    }
+    return files.map((file) => verifyScene(this.directory, file));
+  }
+  private discardedScenes(card: ModificationCard) {
+    return (
+      this.recordedScenes(card) ??
+      card.stagingScenePaths
+        .filter((name) => existsSync(workPath(this.directory, StagingScenePathSchema.parse(name))))
+        .map((name) => stagedIdentity(this.directory, name))
+    );
+  }
+  /** 清单原子替换为提交点；新旧字节相同时用原 inode 区分，部分正式链接仍可回滚。 */
   private recoverReview(syncIndex = false) {
     const pending = this.index.reviewIntent();
     if (!pending) {
@@ -109,39 +170,85 @@ export class WorkRepository {
       return;
     }
     const review = reviewIntentSchema.parse(pending);
-    const committed = review.digest === digest(this.work);
+    let committed: boolean;
+    if (review.previousDigest && review.previousManifest) {
+      if (this.manifestDigest !== review.previousDigest && this.manifestDigest !== review.digest)
+        throw new Error('审阅恢复时发现作品清单已被外部更改');
+      committed =
+        this.manifestDigest === review.digest &&
+        (review.digest !== review.previousDigest ||
+          !matchesFile(workPath(this.directory, 'linetest.json'), review.previousManifest));
+    } else {
+      // 旧日志只记录规范 JSON 摘要和链接身份，必须同时核对这两项证据。
+      committed = review.digest === sha256(JSON.stringify(this.work));
+      if (committed && !hasPublishedScenes(this.directory, review.promote)) {
+        // 若清单已引用待转正目标，缺失正式文件是损坏；不可按未提交静默清除日志。
+        const names = new Set(review.promote.map((file) => publishedName(file.name)));
+        committed = this.work.tracks.some((track) =>
+          track.clips.some((clip) =>
+            clip.takes.some(
+              ({ payload }) => payload.kind === 'custom_scene' && names.has(payload.path),
+            ),
+          ),
+        );
+      }
+    }
     settleCandidates(this.directory, review.promote, committed);
-    if (committed) discardFiles(this.directory, review.discard);
+    if (committed) {
+      discardFiles(this.directory, review.discard);
+      removeSnapshots(this.directory, [...review.promote, ...review.discard]);
+    }
     const finish = () => {
-      if (committed) for (const m of review.messages) this.index.saveMessage(m);
+      if (committed) {
+        for (const m of review.messages) this.index.saveMessage(m);
+        if (review.cardId) this.index.clearStagedSnapshots(review.cardId);
+      }
       this.index.clearReviewIntent();
     };
     if (syncIndex) this.index.syncWork(this.work, finish);
     else this.index.transaction(finish);
   }
-  save(
-    value: WorkDocument,
-    messages: ChatMessage[] = [],
-    promote: readonly string[] = [],
-    discard: readonly string[] = [],
-  ) {
-    const next = WorkDocumentSchema.parse(value),
-      manifest = workPath(this.directory, 'linetest.json');
-    if (this.requiresReopen) throw new Error('请重新打开作品完成索引恢复');
-    const files = promote.map((name) => stagedIdentity(this.directory, name));
-    const review = messages.length || files.length || discard.length;
-    if (review)
+  private checkManifest() {
+    this.lock.assertOwned();
+    const path = workPath(this.directory, 'linetest.json');
+    if (
+      !lstatSync(path, { throwIfNoEntry: false })?.isFile() ||
+      sha256(readFileSync(path)) !== this.manifestDigest
+    ) {
+      this.requiresReopen = true;
+      throw new Error('作品清单已被外部修改，已停止保存，请重新打开作品');
+    }
+    return path;
+  }
+  save(value: WorkDocument, messages: ChatMessage[] = [], card?: ModificationCard) {
+    const next = WorkDocumentSchema.parse(value);
+    if (this.closed || this.requiresReopen) throw new Error('请重新打开作品');
+    const manifest = this.checkManifest();
+    const bytes = JSON.stringify(next, null, 2);
+    const digest = sha256(bytes);
+    const files = card?.status === 'accepted' ? this.verifyCard(card) : [];
+    const review = messages.length > 0 || !!card;
+    if (review) {
+      const stat = lstatSync(manifest, { bigint: true });
       this.index.beginReview({
-        digest: digest(next),
+        previousDigest: this.manifestDigest,
+        previousManifest: { device: String(stat.dev), inode: String(stat.ino) },
+        digest,
+        cardId: card?.cardId,
         messages,
         promote: files,
-        discard: existingCandidates(this.directory, discard),
+        discard: card?.status === 'rejected' ? this.discardedScenes(card) : [],
       });
-
+    }
     try {
       linkCandidates(this.directory, files);
-      // 文件刷新在事务外完成，SQLite 只同步派生表与已确认的卡状态。
-      writeFileAtomic(manifest, JSON.stringify(next, null, 2));
+      // 临时文件刷新后、原子替换前再次核对磁盘原始字节，发现外部编辑则撤销正式链接。
+      writeFileAtomic(manifest, bytes, {
+        beforeRename: () => {
+          for (const file of files) readReviewedSource(this.directory, file);
+          this.checkManifest();
+        },
+      });
     } catch (error) {
       if (review) {
         try {
@@ -157,6 +264,7 @@ export class WorkRepository {
       throw error;
     }
     this.work = next;
+    this.manifestDigest = digest;
     try {
       this.recoverReview(true);
     } catch (error) {
@@ -165,6 +273,7 @@ export class WorkRepository {
     }
   }
   saveSnapshot(label: string): WorkSnapshotEntry {
+    this.lock.assertOwned();
     const entry = WorkSnapshotEntrySchema.parse({
       id: randomUUID(),
       label,
@@ -201,6 +310,12 @@ export class WorkRepository {
     return this.snapshot(id).work;
   }
   close() {
-    this.index.close();
+    if (this.closed) return;
+    this.closed = true;
+    try {
+      this.index.close();
+    } finally {
+      this.lock.release();
+    }
   }
 }

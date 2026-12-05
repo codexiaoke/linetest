@@ -14,11 +14,13 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it, expect } from 'vitest';
-import { ClipSchema, type WorkDocument } from '@linetest/contracts';
+import { ClipSchema, EditProposalSchema, type WorkDocument } from '@linetest/contracts';
 import { AppConfigStore } from '../config-store.js';
 import { writeFileAtomic } from '../atomic-fs.js';
 import { AcpPolicy } from '../acp-policy.js';
-import { WorkRepository, discardStagedScenes, promoteStagedScenes } from '../work-repository.js';
+import { WorkRepository } from '../work-repository.js';
+import { WorkEditor } from '../work-editor.js';
+import { SessionLog } from '../session-log.js';
 import { basicDomain } from '../ports.js';
 
 let root: string;
@@ -136,13 +138,33 @@ describe('磁盘边界', () => {
       writeFileAtomic(join(directory, stage), '候选');
       writeFileAtomic(join(directory, other), '另一个');
       writeFileAtomic(join(directory, 'scenes/b.ts'), '正式');
-      expect(() => promoteStagedScenes(directory, [stage, other])).toThrow();
+      const editor = new WorkEditor(
+        repo,
+        new SessionLog(repo.index, () => {}),
+        basicDomain,
+        () => {},
+      );
+      const names = [stage, other];
+      const card = editor.propose(
+        EditProposalSchema.parse({
+          summary: '两个候选',
+          stagingScenePaths: names,
+          commands: names.map((path) => ({
+            type: 'add_take',
+            clipId: 'clip',
+            take: { id: path, label: path, payload: { kind: 'custom_scene', path, props: {} } },
+          })),
+        }),
+      );
+      expect(() => editor.review(card.cardId, 'accept')).toThrow();
       expect(existsSync(join(directory, stage))).toBe(true);
       expect(existsSync(join(directory, 'scenes/a.tsx'))).toBe(false);
-      expect(promoteStagedScenes(directory, [stage]).get(stage)).toBe('scenes/a.tsx');
+      expect(readFileSync(join(directory, 'scenes/b.ts'), 'utf8')).toBe('正式');
+      rmSync(join(directory, 'scenes/b.ts'));
+      editor.review(card.cardId, 'accept');
       expect(readFileSync(join(directory, 'scenes/a.tsx'), 'utf8')).toBe('候选');
-      discardStagedScenes(directory, [other]);
       expect(existsSync(join(directory, other))).toBe(false);
+      editor.history('undo');
     } finally {
       repo.close();
     }

@@ -21,16 +21,21 @@ function decode(value: unknown): unknown {
 /** 一个打开的作品独占一个同步连接。清单为事实源，每次打开均可修复丢失或过期的派生索引。 */
 export class WorkIndexDb {
   private readonly db: DatabaseSync;
-  constructor(directory: string, work: WorkDocument) {
+  constructor(directory: string) {
     const path = workPath(directory, '.linetest/index.sqlite');
     for (const suffix of ['', '-journal', '-wal', '-shm']) {
       const file = workPath(directory, '.linetest/index.sqlite' + suffix);
       const stat = lstatSync(file, { throwIfNoEntry: false });
       if (stat && (!stat.isFile() || stat.nlink !== 1)) throw new Error('索引文件不安全');
     }
-    this.db = new DatabaseSync(path);
-    try {
-      this.db.exec(`
+    this.db = new DatabaseSync(path, { timeout: 5000 });
+  }
+  hasTables() {
+    return !!this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' LIMIT 1").get();
+  }
+  /** 取得作品写锁后再建立派生表、恢复中断任务。 */
+  initialize(work: WorkDocument) {
+    this.db.exec(`
         CREATE TABLE IF NOT EXISTS provenance(clip_id TEXT NOT NULL, source TEXT, filename TEXT, entry TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS by_clip ON provenance(clip_id);
         CREATE INDEX IF NOT EXISTS by_source ON provenance(source);
@@ -39,34 +44,31 @@ export class WorkIndexDb {
         CREATE TABLE IF NOT EXISTS asset_refs(asset_id TEXT NOT NULL, clip_id TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS by_asset ON asset_refs(asset_id);
         CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, entry TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS staged_snapshots(card_id TEXT PRIMARY KEY, entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS review_intent(id INTEGER PRIMARY KEY CHECK(id=1), entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, entry TEXT NOT NULL);
       `);
-      this.syncWork(work);
-      this.transaction(() => {
-        for (const job of this.jobs()) {
-          if (job.state.status === 'queued' || job.state.status === 'running')
-            this.saveJob({ ...job, state: { status: 'failed', message: '上次运行已中断' } });
-        }
-        for (const message of this.messages()) {
-          let changed = false;
-          for (const item of message.items) {
-            if (item.kind === 'permission' && item.response.status === 'pending') {
-              item.response = { status: 'cancelled' };
-              changed = true;
-            }
-            if (item.kind === 'clarification' && item.status === 'pending') {
-              item.status = 'cancelled';
-              changed = true;
-            }
+    this.syncWork(work);
+    this.transaction(() => {
+      for (const job of this.jobs()) {
+        if (job.state.status === 'queued' || job.state.status === 'running')
+          this.saveJob({ ...job, state: { status: 'failed', message: '上次运行已中断' } });
+      }
+      for (const message of this.messages()) {
+        let changed = false;
+        for (const item of message.items) {
+          if (item.kind === 'permission' && item.response.status === 'pending') {
+            item.response = { status: 'cancelled' };
+            changed = true;
           }
-          if (changed) this.saveMessage(message);
+          if (item.kind === 'clarification' && item.status === 'pending') {
+            item.status = 'cancelled';
+            changed = true;
+          }
         }
-      });
-    } catch (error) {
-      this.close();
-      throw error;
-    }
+        if (changed) this.saveMessage(message);
+      }
+    });
   }
   /** 同步事务内不跨 await；派生表和调用者提供的消息更新要么一起可见，要么一起回滚。 */
   transaction<T>(run: () => T): T {
@@ -161,6 +163,17 @@ export class WorkIndexDb {
         'INSERT INTO messages VALUES (?,?) ON CONFLICT(id) DO UPDATE SET entry=excluded.entry',
       )
       .run(message.id, JSON.stringify(ChatMessageSchema.parse(message)));
+  }
+  /** 制卡时记录原件身份和字节指纹，重开后只有旧版卡允许首次补录。 */
+  stagedSnapshots(cardId: string): unknown {
+    const row = this.db.prepare('SELECT entry FROM staged_snapshots WHERE card_id=?').get(cardId);
+    return row ? decode(row.entry) : undefined;
+  }
+  saveStagedSnapshots(cardId: string, files: unknown) {
+    this.db.prepare('INSERT INTO staged_snapshots VALUES (?,?)').run(cardId, JSON.stringify(files));
+  }
+  clearStagedSnapshots(cardId: string) {
+    this.db.prepare('DELETE FROM staged_snapshots WHERE card_id=?').run(cardId);
   }
   /** 同一宿主至多有一条跨文件审阅记录，已有未完成记录时禁止覆盖。 */
   beginReview(intent: unknown) {

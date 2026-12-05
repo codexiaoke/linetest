@@ -29,7 +29,7 @@ interface HostOptions {
   log: SessionLog;
   policy: AcpPolicy;
   bridgeEntry?: string;
-  tool: (name: VideoToolName, input: unknown) => Promise<unknown>;
+  tool: (name: VideoToolName, input: unknown, signal: AbortSignal) => Promise<unknown>;
   staged: (path: string, selection: CanvasSelectionContext | undefined) => void;
 }
 /** 单个作品会话的生命周期。首次提示才启动；关闭及握手失败共用回收路径，挂起的人工确认随连接取消。 */

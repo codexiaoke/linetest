@@ -10,7 +10,7 @@ import {
   type WorkCommand,
   type WorkDocument,
 } from '@linetest/contracts';
-import { stagedIdentity, publishedName } from './scene-files.js';
+import { publishedName } from './scene-files.js';
 import type { WorkDomainPort } from './ports.js';
 import { SessionLog } from './session-log.js';
 import { WorkRepository } from './work-repository.js';
@@ -63,7 +63,6 @@ export class WorkEditor {
   propose(value: EditProposal) {
     const input = EditProposalSchema.parse(value);
     for (const path of input.stagingScenePaths) {
-      stagedIdentity(this.repo.directory, path);
       if (
         this.log.state.messages.some((m) =>
           m.items.some(
@@ -79,7 +78,9 @@ export class WorkEditor {
     const card = ModificationCardSchema.parse(this.domain.propose(this.repo.work, input));
     if (card.status !== 'pending' && card.status !== 'blocked_by_lock')
       throw new Error('内核返回了无效审阅状态');
-    this.log.add('agent', { kind: 'modification', card });
+    this.log.add('agent', { kind: 'modification', card }, (message) =>
+      this.repo.saveProposal(card, message),
+    );
     return card;
   }
   staged(path: string, clipId?: string) {
@@ -139,12 +140,7 @@ export class WorkEditor {
       });
       if (dirty) updates.push({ ...message, items });
     }
-    this.repo.save(
-      next,
-      updates,
-      reviewed?.status === 'accepted' ? reviewed.stagingScenePaths : [],
-      reviewed?.status === 'rejected' ? reviewed.stagingScenePaths : [],
-    );
+    this.repo.save(next, updates, reviewed);
     for (const message of updates) {
       const i = this.log.state.messages.findIndex((m) => m.id === message.id);
       this.log.state.messages[i] = message;
@@ -203,6 +199,7 @@ export class WorkEditor {
     const next = this.domain.apply(this.repo.work, card.commands, { source: 'agent' });
     this.domain.resolve(next);
     if (action === 'preview') {
+      this.repo.verifyCard(card);
       this.previewId = id;
       this.changed();
       return;

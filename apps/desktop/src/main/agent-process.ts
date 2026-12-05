@@ -51,25 +51,38 @@ export async function launchAgent(
 export async function terminateAgent(child: ChildProcess) {
   const pid = child.pid;
   if (!pid) return;
+  const hasExited = () => child.exitCode !== null || child.signalCode !== null;
   if (process.platform === 'win32') {
-    if (child.exitCode === null && child.signalCode === null)
+    if (hasExited()) return;
+    try {
       await promisify(execFile)('taskkill.exe', ['/PID', String(pid), '/T', '/F'], {
         timeout: 5000,
       });
+    } catch (error) {
+      // taskkill 找不到 PID 时返回 128；权限、超时或启动错误仍须报告。
+      if (hasExited() && error instanceof Error && 'code' in error && error.code === 128) return;
+      throw error;
+    }
     return;
   }
   const kill = (signal: NodeJS.Signals) => {
     try {
       process.kill(-pid, signal);
     } catch (e) {
-      if (!(e instanceof Error && 'code' in e && e.code === 'ESRCH')) throw e;
+      // BSD 可对已回收组长的终态进程组返回 EPERM；活进程的权限错误仍须报告。
+      if (!(
+        e instanceof Error &&
+        'code' in e &&
+        (e.code === 'ESRCH' || (e.code === 'EPERM' && hasExited()))
+      ))
+        throw e;
     }
   };
+  kill('SIGTERM');
   const exited = new Promise<void>((resolve) => {
-    if (child.exitCode !== null || child.signalCode !== null) resolve();
+    if (hasExited()) resolve();
     else child.once('exit', () => resolve());
   });
-  kill('SIGTERM');
   let timer: NodeJS.Timeout | undefined;
   try {
     await Promise.race([

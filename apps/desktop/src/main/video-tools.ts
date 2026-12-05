@@ -83,7 +83,9 @@ export async function videoTool(
     case 'inspect_frames': {
       const args = VideoToolSchemas[name].input.parse(input);
       return queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) =>
-        VideoToolSchemas[name].output.parse(await inspector.inspect(work, args, signal)),
+        VideoToolSchemas[name].output.parse(
+          await inspector.inspect(work, args, signal, editor.repo.directory),
+        ),
       ).result;
     }
     case 'propose_timeline_edit':

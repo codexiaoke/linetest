@@ -46,6 +46,7 @@ export interface FrameInspectorPort {
     work: WorkDocument,
     input: VideoToolInput<'inspect_frames'>,
     signal: AbortSignal,
+    workDirectory?: string,
   ): Promise<VideoToolOutput<'inspect_frames'>>;
 }
 /** 未装配离屏渲染器时明确返回失败，避免伪造帧图。 */

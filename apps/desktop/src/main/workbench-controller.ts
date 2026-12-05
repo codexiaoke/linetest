@@ -38,6 +38,7 @@ interface HostOptions {
     path: string | undefined,
     signal: AbortSignal,
     progress: (fraction: number) => void,
+    workDirectory: string,
   ) => Promise<string>;
 }
 interface OpenWork {
@@ -224,7 +225,7 @@ export class WorkbenchHostController {
           preset = req.preset ?? this.preferences.defaultExportPreset;
         queue.enqueue(
           { title: '导出 ' + work.metadata.title, kind: 'export', snapshotId: snapshot.id },
-          (signal, progress) => run(work, preset, req.outputPath, signal, progress),
+          (signal, progress) => run(work, preset, req.outputPath, signal, progress, repo.directory),
           (path) => path,
         );
         return;

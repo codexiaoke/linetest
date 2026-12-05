@@ -1,0 +1,146 @@
+.preview {
+  grid-area: preview;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  background: var(--ui-panel);
+}
+.tools,
+.transport,
+.candidate header {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+  padding: 0.35rem 0.65rem;
+}
+.pane {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--ui-monitor);
+  overflow: hidden;
+  padding: 1.65rem 0.85rem 0.35rem;
+}
+.fit {
+  display: grid;
+  place-items: center;
+  margin-bottom: 1rem;
+  z-index: 3;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  position: relative;
+}
+.stage {
+  position: relative;
+  flex: none;
+  isolation: isolate;
+  --moveable-color: var(--ui-accent);
+}
+.stage iframe {
+  position: absolute;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  transform-origin: top left;
+}
+.stage :global(.moveable-control-box) {
+  --moveable-color: var(--ui-accent);
+}
+.stage :global(.moveable-control) {
+  border-color: var(--ui-panel);
+}
+.hitLayer,
+.hit,
+.issue,
+.selector,
+.selector i {
+  position: absolute;
+}
+.hitLayer {
+  cursor: pointer;
+  touch-action: none;
+}
+.hit {
+  cursor: crosshair;
+}
+.selector {
+  inset: 0;
+  touch-action: none;
+  cursor: crosshair;
+}
+.selector i {
+  border: 1px solid var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 18%, transparent);
+}
+.issue {
+  border: 1px dashed var(--ui-warning);
+  pointer-events: none;
+}
+.inspection {
+  color: var(--ui-muted);
+  font-size: 0.7rem;
+  padding: 0.3rem 0;
+  z-index: 2;
+  max-height: 35%;
+  overflow: auto;
+}
+.inspection b {
+  color: var(--ui-warning);
+}
+.transport {
+  border-top: 1px solid var(--ui-line);
+  justify-content: space-between;
+}
+.clock {
+  display: grid;
+  gap: 1px;
+  font-family: ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.clock strong {
+  font-weight: 500;
+  color: var(--ui-accent);
+}
+.clock small {
+  font-size: 10px;
+  color: var(--ui-muted);
+}
+.transport button {
+  padding: 0.3rem;
+  min-height: 1.65rem;
+}
+.comparison {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  gap: 1px;
+  background: var(--ui-border);
+}
+.candidate {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--ui-panel);
+}
+.candidate header select {
+  min-width: 0;
+  flex: 1;
+}
+.candidate > div:last-child {
+  padding: 0.3rem;
+}
+
+.pane .stage :global(.moveable-control-box) :global(.moveable-rotation) {
+  height: 18px;
+}
+.stage :global(.moveable-rotation-control) {
+  background: var(--ui-panel);
+}

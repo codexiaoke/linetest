@@ -1,10 +1,19 @@
 import { z } from 'zod';
 import { AcpSessionSchema, CanvasSelectionContextSchema } from './acp.js';
 import { WorkCommandSchema } from './commands.js';
-import { UiThemeSchema } from './config.js';
+import { ExportPresetSchema, UiThemeSchema } from './config.js';
 import { IdSchema } from './fields.js';
-import { FrameIndexSchema, TickRangeSchema } from './time.js';
+import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema } from './time.js';
 import { ProjectedWorkSchema, WorkDocumentSchema } from './work.js';
+
+/** 命名的整片历史版本快照摘要，供界面查看与回退。 */
+export const WorkSnapshotEntrySchema = z.strictObject({
+  id: IdSchema,
+  label: IdSchema,
+  createdAt: z.iso.datetime(),
+});
+/** 单条历史作品快照摘要。 */
+export type WorkSnapshotEntry = z.infer<typeof WorkSnapshotEntrySchema>;
 
 /** 后台任务按状态携带进度、结果或失败原因；导出任务保留对应作品快照身份。 */
 export const JobRecordSchema = z.strictObject({
@@ -54,16 +63,19 @@ export const WorkbenchSnapshotSchema = z
       z.strictObject({ status: z.literal('empty') }),
       z.strictObject({
         status: z.literal('base'),
+        workDirectory: IdSchema.optional(),
         work: WorkDocumentSchema,
         timeline: ResolvedTimelineSchema,
       }),
       z.strictObject({
         status: z.literal('preview'),
         cardId: IdSchema,
+        workDirectory: IdSchema.optional(),
         work: ProjectedWorkSchema,
         timeline: ResolvedTimelineSchema,
       }),
     ]),
+    snapshots: z.array(WorkSnapshotEntrySchema).default([]),
     undoCount: z.int().nonnegative(),
     redoCount: z.int().nonnegative(),
     session: AcpSessionSchema,
@@ -80,6 +92,21 @@ export type JobRecord = z.infer<typeof JobRecordSchema>;
 
 /** 渲染进程通过固定结构化请求发起用户操作；卡审阅与直接编辑拥有不同的命令入口。 */
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
+  z.strictObject({
+    type: z.literal('create_work'),
+    directory: IdSchema,
+    title: IdSchema,
+    aspectRatio: AspectRatioSchema.optional(),
+  }),
+  z.strictObject({ type: z.literal('open_work'), directory: IdSchema.optional() }),
+  z.strictObject({ type: z.literal('create_snapshot'), label: IdSchema }),
+  z.strictObject({ type: z.literal('restore_snapshot'), snapshotId: IdSchema }),
+  z.strictObject({
+    type: z.literal('start_export'),
+    preset: ExportPresetSchema.optional(),
+    outputPath: IdSchema.optional(),
+  }),
+  z.strictObject({ type: z.literal('cancel_job'), jobId: IdSchema }),
   z.strictObject({ type: z.literal('command'), command: WorkCommandSchema }),
   z.strictObject({ type: z.literal('undo') }),
   z.strictObject({ type: z.literal('redo') }),

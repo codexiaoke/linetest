@@ -11,7 +11,7 @@ export const AnchorSpecSchema = z.strictObject({
 /** 稳定的词或节点引用。 */
 export type AnchorSpec = z.infer<typeof AnchorSpecSchema>;
 
-const element = { id: IdSchema, label: z.string().optional() };
+const element = { id: IdSchema, label: z.string().optional(), morphId: IdSchema.optional() };
 const node = z.strictObject({ id: IdSchema, label: z.string() });
 const edge = z.strictObject({
   id: IdSchema,

@@ -172,6 +172,22 @@ it('后台进度与 IPC 请求拒绝非法状态', () => {
       .status,
   ).toBe('failed');
   expect(DesktopRequestSchema.safeParse({ type: 'command', command: move }).success).toBe(true);
+  expect(
+    DesktopRequestSchema.safeParse({
+      type: 'create_work',
+      directory: '/tmp/synthetic-work',
+      title: '缓存原理',
+      aspectRatio: '16:9',
+    }).success,
+  ).toBe(true);
+  expect(DesktopRequestSchema.safeParse({ type: 'open_work' }).success).toBe(true);
+  expect(DesktopRequestSchema.safeParse({ type: 'create_snapshot', label: '初剪版' }).success).toBe(
+    true,
+  );
+  expect(DesktopRequestSchema.safeParse({ type: 'start_export' }).success).toBe(true);
+  expect(DesktopRequestSchema.safeParse({ type: 'cancel_job', jobId: 'export' }).success).toBe(
+    true,
+  );
   expect(DesktopRequestSchema.safeParse({ type: 'send_raw_ipc', channel: 'fs' }).success).toBe(
     false,
   );

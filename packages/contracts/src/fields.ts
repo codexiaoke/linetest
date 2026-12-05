@@ -54,3 +54,5 @@ export const WorkAssetPathSchema = z
       path.slice('assets/'.length).split('/').every(isPortableSegment),
     '归档素材路径不合法',
   );
+/** 画面内的归一化比例矩形。 */
+export type NormalizedRect = z.infer<typeof NormalizedRectSchema>;

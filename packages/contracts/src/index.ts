@@ -1,8 +1,11 @@
 export * from './time.js';
 export {
+  IdSchema,
   NormalizedRectSchema,
   PublishedScenePathSchema,
   StagingScenePathSchema,
+  WorkAssetPathSchema,
+  type NormalizedRect,
 } from './fields.js';
 export * from './scene.js';
 export * from './payload.js';

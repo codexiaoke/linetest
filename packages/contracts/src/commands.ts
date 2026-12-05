@@ -4,7 +4,7 @@ import { ClipSchema, TakeSchema, WorkAnnotationSchema } from './work.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
 import { EffectSpecSchema, TransformSchema, TransitionSpecSchema } from './composition.js';
 import { AnchorSpecSchema, PrimitiveObjectSchema } from './scene.js';
-import { AspectRatioSchema, TickSchema } from './time.js';
+import { AspectRatioSchema, TickRangeSchema, TickSchema } from './time.js';
 
 const clipTarget = { clipId: IdSchema };
 const takeTarget = { ...clipTarget, takeId: IdSchema };
@@ -19,11 +19,17 @@ const editCommands = [
     startTick: TickSchema.nonnegative(),
   }),
   z.strictObject({
+    type: z.literal('trim_clip'),
+    ...clipTarget,
+    range: TickRangeSchema,
+  }),
+  z.strictObject({
     type: z.literal('split_clip'),
     ...clipTarget,
     atTick: TickSchema.positive(),
     newClipId: IdSchema,
   }),
+  z.strictObject({ type: z.literal('set_aspect_ratio'), aspectRatio: AspectRatioSchema }),
   z.strictObject({ type: z.literal('add_take'), ...clipTarget, take: TakeSchema }),
   z.strictObject({ type: z.literal('switch_take'), ...takeTarget }),
   z.strictObject({ type: z.literal('remove_take'), ...takeTarget }),

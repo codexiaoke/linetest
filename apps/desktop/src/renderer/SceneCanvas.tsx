@@ -207,6 +207,7 @@ export function SceneCanvas({
       <div ref={fit} className={s.fit}>
         <div className={s.stage} style={{ width: v.widthPx * scale, height: v.heightPx * scale }}>
           <iframe
+            key={scene?.cacheKey ?? 'empty'}
             title="成片预览"
             data-scene-canvas=""
             sandbox=""

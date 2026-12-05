@@ -5,7 +5,7 @@ import {
   type ProjectedWork,
 } from '@linetest/scene-runtime';
 import type { WorkView } from './workbench-model';
-/** 只交付与当前投影相匹配的准备结果。切换作品、候选或卸载时使未完成的版本失效。 */
+/** 同一作品异步重算画面期间保留上一帧已就绪缓存，避免试看或调参切换瞬间闪白及取消中的 iframe 导航竞态。 */
 export function usePreparedScenes(
   work: ProjectedWork,
   timeline: WorkView['timeline'],
@@ -33,5 +33,5 @@ export function usePreparedScenes(
       version.current = current + 1;
     };
   }, [work, timeline, report]);
-  return result?.work === work && result.timeline === timeline ? result : undefined;
+  return result?.work.metadata.id === work.metadata.id ? result : undefined;
 }

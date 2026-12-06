@@ -1,5 +1,5 @@
-import { Button, DropdownMenu, Icon, Select, Slider } from '../../shared/ui';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { Button, DropdownMenu, Icon, isShortcutReserved, Select, Slider } from '../../shared/ui';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useDrag } from '@use-gesture/react';
 import { Cancel01Icon, MagnetIcon, PlusSignIcon, TimelineIcon } from '@hugeicons/core-free-icons';
 import {
@@ -38,6 +38,12 @@ import { TimeRuler } from './TimeRuler';
 import { attachAnchor, splitAt } from './timeline-snap';
 
 const ADD_TRACK_KINDS: readonly TrackKind[] = ['overlay', 'voice', 'audio', 'main', 'cue'];
+const MIN_ZOOM = 1;
+const MAX_ZOOM = 16;
+
+function clampZoom(value: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
+}
 
 interface Props {
   view: WorkView;
@@ -132,7 +138,62 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
     return map;
   }, [view.work.tracks]);
 
+  const scroller = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
+  const pendingScroll = useRef<number | null>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+
+  useLayoutEffect(() => {
+    if (pendingScroll.current !== null && scroller.current) {
+      scroller.current.scrollLeft = pendingScroll.current;
+      pendingScroll.current = null;
+    }
+  }, [zoom]);
+
+  // 时间轴区域支持 ⌘/Ctrl/Option + 滚轮与触控板双指捏合缩放，以指针所在时间点为锚点保持不漂移。
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey || e.altKey)) return;
+      e.preventDefault();
+      const prev = zoomRef.current;
+      const factor = Math.exp(-e.deltaY * 0.004);
+      const next = clampZoom(prev * factor);
+      if (next === prev) return;
+      const surfaceEl = surface.current;
+      const rect = el.getBoundingClientRect();
+      const labelWidth = surfaceEl ? surfaceEl.offsetLeft : 0;
+      const pointerInTrack = Math.max(0, e.clientX - rect.left - labelWidth);
+      const ratio = (el.scrollLeft + pointerInTrack) / Math.max(1, el.scrollWidth - labelWidth);
+      const nextTrackWidth = Math.max(1, el.clientWidth * next - labelWidth);
+      pendingScroll.current = Math.max(0, ratio * nextTrackWidth - pointerInTrack);
+      setZoom(next);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  // ⌘/Ctrl + +/-/0 快捷缩放时间轴。
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || isShortcutReserved(e)) return;
+      if (e.key === '=' || e.key === '+') {
+        e.preventDefault();
+        setZoom((z) => clampZoom(z * 1.25));
+      } else if (e.key === '-') {
+        e.preventDefault();
+        setZoom((z) => clampZoom(z / 1.25));
+      } else if (e.key === '0') {
+        e.preventDefault();
+        setZoom(MIN_ZOOM);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const scrub = useDrag(
     ({ xy: [x] }) => {
       const box = surface.current?.getBoundingClientRect();
@@ -520,15 +581,15 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
           <span>缩放</span>
           <Slider
             aria-label="时间轴缩放"
-            min={1}
-            max={8}
+            min={MIN_ZOOM}
+            max={MAX_ZOOM}
             step={0.25}
             value={zoom}
             onChange={setZoom}
           />
         </div>
       </header>
-      <div className={s.scroller}>
+      <div ref={scroller} className={s.scroller}>
         <div className={s.sheet} style={{ width: zoom * 100 + '%' }}>
           <div className={s.labels}>
             <div className={s.labelHead}>
@@ -544,9 +605,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                 />
               )}
             </div>
-            <div className={s.newTrackLabel} data-kind="overlay" aria-hidden="true">
-              + 叠加
-            </div>
+            <div className={s.topDropSpacer} aria-hidden="true" />
             {displayTracks.map((track) => {
               const idx = trackOrdinal.get(track.id) ?? 1;
               const showIndex = (kindTotals.get(track.kind) ?? 1) > 1;
@@ -576,14 +635,11 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                 </div>
               );
             })}
-            <div className={s.newTrackLabel} data-kind="audio" aria-hidden="true">
-              + 音频
-            </div>
           </div>
-          <div ref={surface} className={s.surface}>
+          <div ref={surface} className={s.surface} data-timeline-surface="">
             <TimeRuler span={span} zoom={zoom} drag={scrub()} />
             <div
-              className={s.newTrackZone}
+              className={s.topDropZone}
               data-new-track-drop="overlay"
               data-kind="overlay"
               data-drop-active={dropPreview?.trackId === '__new_overlay__' || undefined}
@@ -605,7 +661,6 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
               }
               onDrop={(e) => handleLaneDrop(e, '__new_overlay__')}
             >
-              <span>拖入或向上拖至此自动新建叠加轨</span>
               {dropPreview?.trackId === '__new_overlay__' && (
                 <div
                   className={s.dropGhost}
@@ -705,7 +760,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
               );
             })}
             <div
-              className={s.newTrackZone}
+              className={s.bottomDropZone}
               data-new-track-drop="audio"
               data-kind="audio"
               data-drop-active={dropPreview?.trackId === '__new_audio__' || undefined}
@@ -727,7 +782,6 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
               }
               onDrop={(e) => handleLaneDrop(e, '__new_audio__')}
             >
-              <span>拖入或向下拖至此自动新建音频轨</span>
               {dropPreview?.trackId === '__new_audio__' && (
                 <div
                   className={s.dropGhost}

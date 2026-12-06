@@ -104,13 +104,17 @@ export function ClipStrip({
           ? document.elementFromPoint(x, y)
           : null;
       const newTrackZone = hitEl?.closest<HTMLElement>('[data-new-track-drop]');
+      const hoveredTrackId = hitEl?.closest<HTMLElement>('[data-track]')?.dataset.track;
+      const surfaceRoot = hitEl?.closest<HTMLElement>('[data-timeline-surface]');
+      const firstLane = surfaceRoot?.querySelector<HTMLElement>('[data-track]');
+      const draggedAboveTop =
+        !hoveredTrackId && firstLane != null && y < firstLane.getBoundingClientRect().top;
       const zoneKind =
-        newTrackZone?.dataset.newTrackDrop === 'overlay'
+        newTrackZone?.dataset.newTrackDrop === 'overlay' || draggedAboveTop
           ? 'overlay'
           : newTrackZone
             ? 'audio'
             : undefined;
-      const hoveredTrackId = hitEl?.closest<HTMLElement>('[data-track]')?.dataset.track;
       const targetTrackId =
         gesture.mode === 'move' ? (hoveredTrackId ?? timing.trackId) : timing.trackId;
       const occupied = rangesForTrack ? rangesForTrack(targetTrackId, clip.id) : [];

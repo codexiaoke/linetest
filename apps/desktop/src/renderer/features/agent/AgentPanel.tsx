@@ -52,7 +52,7 @@ function ConversationPanel({
     if (el && follow.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
   return (
-    <aside className={s.agent} aria-label="ACP 智能体">
+    <aside id="agent-sidebar" className={s.agent} aria-label="ACP 智能体">
       <header className={ui.panelHead}>
         <h2>
           <Icon icon={AiChat02Icon} />

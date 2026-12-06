@@ -100,6 +100,12 @@ export function SceneViewport({
   const svg = result?.svg ?? '',
     issues = result?.issues ?? [];
   useLayoutEffect(() => onIssueCount(issues.length), [onIssueCount, issues.length]);
+  const inspectionStatus =
+    preparation?.scene === null || (result && 'error' in result)
+      ? '当前帧无法检查'
+      : !scene
+        ? '正在准备画面'
+        : undefined;
   const canMove =
     interactive && editable && !boxing && clip && !clip.locks.locked && target && scene;
   const ctx = { frameIndex: frame, aspectRatio: v.aspectRatio };
@@ -206,23 +212,14 @@ export function SceneViewport({
           )}
         </div>
       </div>
-      {inspect && (
+      {inspect && (issues.length > 0 || inspectionStatus) && (
         <aside className={s.inspection} aria-label="排版检查明细">
-          {issues.length ? (
-            issues.map((issue, i) => (
-              <p key={i}>
-                {issue.elementIds.join('、')} · {issue.message}
-              </p>
-            ))
-          ) : (
-            <p>
-              {preparation?.scene === null || (result && 'error' in result)
-                ? '当前帧无法检查'
-                : scene
-                  ? '当前帧未发现排版问题'
-                  : '正在准备画面'}
+          {issues.map((issue, i) => (
+            <p key={i}>
+              {issue.elementIds.join('、')} · {issue.message}
             </p>
-          )}
+          ))}
+          {inspectionStatus && <p>{inspectionStatus}</p>}
         </aside>
       )}
     </div>

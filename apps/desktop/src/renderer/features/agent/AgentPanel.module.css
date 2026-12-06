@@ -23,7 +23,7 @@
   font-size: 12px;
 }
 .agent h2 svg {
-  color: var(--ui-accent);
+  color: var(--ui-muted);
 }
 .agent header > button[role='combobox'] {
   margin-left: auto;
@@ -59,7 +59,6 @@
 }
 .agentEmpty > svg {
   margin-bottom: 5px;
-  color: var(--ui-accent);
 }
 .agentEmpty h3 {
   color: var(--ui-text);

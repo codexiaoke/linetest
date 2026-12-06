@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { Activity, useState, useCallback, useRef } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import { AgentPanel } from '../../features/agent';
 import { ResourcePanel } from '../../features/resources';
@@ -58,16 +58,27 @@ export function WorkbenchPage({
   }
   const tick = frameTick(frame, view.work.fps);
   return (
-    <div className={s.editor}>
+    <div
+      className={s.editor}
+      data-resources-collapsed={position.resourcesCollapsed}
+      data-agent-collapsed={position.agentCollapsed}
+    >
       <TopToolbar
         openSettings={openSettings}
         snapshot={snapshot}
         view={view}
         send={send}
-        prompter={position.prompterOpen}
-        togglePrompter={() => update({ prompterOpen: !position.prompterOpen })}
+        session={session}
       />
-      <ResourcePanel view={view} clip={clip} tick={tick} select={select} send={send} />
+      <ResourcePanel
+        view={view}
+        clip={clip}
+        tick={tick}
+        select={select}
+        send={send}
+        collapsed={position.resourcesCollapsed ?? false}
+        onToggleCollapse={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}
+      />
       <PreviewMonitor
         view={view}
         clip={clip}
@@ -90,15 +101,17 @@ export function WorkbenchPage({
         select={select}
         send={send}
       />
-      <AgentPanel
-        snapshot={snapshot}
-        send={send}
-        clip={clip}
-        selection={selection}
-        capturing={capturing}
-        clearSelection={clearSelection}
-        frame={frame}
-      />
+      <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
+        <AgentPanel
+          snapshot={snapshot}
+          send={send}
+          clip={clip}
+          selection={selection}
+          capturing={capturing}
+          clearSelection={clearSelection}
+          frame={frame}
+        />
+      </Activity>
     </div>
   );
 }

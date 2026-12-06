@@ -43,3 +43,14 @@
   border-top: 1px solid var(--ui-line);
   font-size: 11px;
 }
+.panels {
+  display: flex;
+  gap: 2px;
+  margin-left: 3px;
+  padding-left: 6px;
+  border-left: 1px solid var(--ui-line);
+}
+.panels button[aria-expanded='true'] {
+  color: var(--ui-text);
+  background: var(--ui-raised);
+}

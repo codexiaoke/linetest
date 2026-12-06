@@ -1,7 +1,7 @@
 import { Button, Icon, Select, Slider } from '../../shared/ui';
 import { useMemo, useRef, useState } from 'react';
 import { useDrag } from '@use-gesture/react';
-import { TimelineIcon } from '@hugeicons/core-free-icons';
+import { MagnetIcon, TimelineIcon } from '@hugeicons/core-free-icons';
 import { TICKS_PER_SECOND } from '@linetest/contracts';
 import {
   command,
@@ -18,6 +18,14 @@ import { ClipStrip, type TimelinePoint } from './ClipStrip';
 import { TimeRuler } from './TimeRuler';
 import { attachAnchor, splitAt } from './timeline-snap';
 
+const TRACK_LABELS = {
+  main: '主画',
+  overlay: '叠加',
+  cue: '提示',
+  voice: '旁白',
+  audio: '音频',
+} as const;
+
 interface Props {
   view: WorkView;
   clip: ClipView | undefined;
@@ -29,6 +37,7 @@ interface Props {
 /** 五种语义轨共用同一整数刻度标尺，横向缩放只影响显示比例。 */
 export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
   const [zoom, setZoom] = useState(1),
+    [snapEnabled, setSnapEnabled] = useState(true),
     [anchorKey, setAnchorKey] = useState('');
   const span = Math.max(10 * TICKS_PER_SECOND, ...view.timeline.clips.map((c) => c.range.endTick));
   const timings = useMemo(
@@ -37,18 +46,19 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
   );
   const points = useMemo<TimelinePoint[]>(
     () =>
-      view.work.tracks.flatMap((t) =>
+      view.work.tracks.flatMap((t, trackIndex) =>
         t.clips.flatMap((c) => {
           const time = timings.get(c.id);
           if (!time) return [];
           return [
-            { owner: c.id, tick: time.range.startTick },
-            { owner: c.id, tick: time.range.endTick },
+            { owner: c.id, trackIndex, tick: time.range.startTick },
+            { owner: c.id, trackIndex, tick: time.range.endTick },
             ...markers(c).map((m) => ({
               owner: c.id,
+              trackIndex,
               tick: time.range.startTick + m.tick,
               cue: m.id,
-              label: c.title + ' · ' + m.text,
+              label: (c.title || c.id) + ' · ' + m.text,
             })),
           ];
         }),
@@ -124,6 +134,15 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
           </div>
         )}
         <div className={s.zoom}>
+          <Button
+            size="xs"
+            aria-pressed={snapEnabled}
+            title="吸附到片段边缘和词节点"
+            onClick={() => setSnapEnabled(!snapEnabled)}
+          >
+            <Icon icon={MagnetIcon} size={14} />
+            吸附
+          </Button>
           <span>缩放</span>
           <Slider
             aria-label="时间轴缩放"
@@ -140,14 +159,14 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
           <div className={s.labels}>
             <small>轨道</small>
             {view.work.tracks.map((track) => (
-              <strong key={track.id} data-kind={track.kind}>
-                {track.title}
+              <strong key={track.id} data-kind={track.kind} title={track.title}>
+                {TRACK_LABELS[track.kind]}
               </strong>
             ))}
           </div>
           <div ref={surface} className={s.surface}>
             <TimeRuler span={span} zoom={zoom} drag={scrub()} />
-            {view.work.tracks.map((track) => (
+            {view.work.tracks.map((track, trackIndex) => (
               <div className={s.lane} key={track.id} data-track={track.id} data-kind={track.kind}>
                 {track.clips.map((c) => {
                   const t = timings.get(c.id);
@@ -159,6 +178,9 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                         timing={t}
                         duration={span}
                         points={points}
+                        trackIndex={trackIndex}
+                        snapEnabled={snapEnabled}
+                        anchorLost={view.timeline.unresolved.some((u) => u.clipId === c.id)}
                         editable={view.status === 'base'}
                         selected={c.id === clip?.id}
                         select={select}

@@ -1,35 +1,71 @@
-.strip {
+.strip[data-size] {
   position: absolute;
+  z-index: 2;
   top: 3px;
-  bottom: 3px;
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  border: 1px solid color-mix(in srgb, var(--track) 35%, var(--ui-line));
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--track) 15%, var(--ui-panel));
+  height: calc(100% - 6px);
+  justify-content: flex-start;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--track) 30%, var(--ui-line));
+  border-left: 3px solid var(--track);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--track) 14%, var(--ui-panel));
+  color: var(--ui-text);
   overflow: hidden;
-  padding-inline: 0.55rem;
+  padding-inline: 6px;
   user-select: none;
   touch-action: none;
   cursor: grab;
 }
+.strip[data-size]:hover:enabled,
+.strip[data-size][aria-pressed='true'] {
+  background: color-mix(in srgb, var(--track) 23%, var(--ui-panel));
+  color: var(--ui-text);
+}
+.strip[aria-pressed='true'] {
+  outline: 1px solid var(--track);
+  outline-offset: -1px;
+  z-index: 3;
+}
 .strip b {
-  font-size: 0.72rem;
-  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 580;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .strip small,
-.strip em {
+.takes {
   flex: none;
+  font: 10px/1.4 var(--ui-mono);
   color: var(--ui-muted);
-  font: 10px system-ui;
 }
-.strip[data-selected='true'] {
-  outline: 1px solid var(--track);
-  outline-offset: -1px;
+.takes {
+  margin-left: auto;
+  padding-inline: 4px;
+  border-radius: 3px;
+  background: var(--ui-panel);
+  color: var(--track);
+}
+.anchor,
+.lock {
+  display: inline-flex;
+  color: var(--track);
+}
+.anchor[data-lost='true'] {
+  color: var(--ui-warning);
+}
+.connector {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: calc(100% + 1px);
+  overflow: visible;
+  pointer-events: none;
+  stroke: var(--track);
+  fill: var(--ui-panel);
   z-index: 1;
+}
+.connector line {
+  transform: translateX(2px);
 }
 .strip i {
   position: absolute;

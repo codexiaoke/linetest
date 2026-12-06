@@ -1,16 +1,16 @@
 #workbench,
 [data-theme='dark'] {
   color-scheme: dark;
-  --ui-monitor: #07090d;
-  --ui-background: #0b0e14;
-  --ui-panel: #10141d;
-  --ui-raised: #161c28;
-  --ui-hover: #1d2536;
-  --ui-line: rgba(255, 255, 255, 0.07);
+  --ui-monitor: #09090b;
+  --ui-background: #121214;
+  --ui-panel: #18181b;
+  --ui-raised: #222226;
+  --ui-hover: #2b2b30;
+  --ui-line: rgba(255, 255, 255, 0.065);
   --ui-border: rgba(255, 255, 255, 0.11);
   --ui-accent-border: rgba(56, 189, 248, 0.45);
-  --ui-text: #eef2f8;
-  --ui-muted: #8b97ab;
+  --ui-text: #f2f2f4;
+  --ui-muted: #8e8e96;
   --ui-accent: #38bdf8;
   --ui-accent-hover: #7dd3fc;
   --ui-tint: rgba(56, 189, 248, 0.12);
@@ -18,10 +18,11 @@
   --ui-success: #60dba9;
   --ui-warning: #f5be65;
   --ui-danger: #ff919b;
+  --ui-main-track: #96a9b9;
   --ui-overlay: #ba9af1;
   --ui-audio: #9eaefd;
   --ui-playhead: #ff687d;
-  --ui-backdrop: rgba(4, 7, 13, 0.68);
+  --ui-backdrop: rgba(9, 9, 11, 0.68);
   --ui-shadow: 0 14px 46px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.23);
   --ui-mono: ui-monospace, 'SFMono-Regular', monospace;
   --ui-titlebar-inset: 0px;
@@ -32,16 +33,16 @@
 #workbench[data-theme='light'],
 [data-theme='light'] {
   color-scheme: light;
-  --ui-monitor: #e6ebf2;
-  --ui-background: #f3f5f8;
+  --ui-monitor: #dedee1;
+  --ui-background: #f4f4f5;
   --ui-panel: #ffffff;
-  --ui-raised: #eaeff5;
-  --ui-hover: #e0e8f0;
-  --ui-line: rgba(15, 23, 42, 0.09);
-  --ui-border: rgba(15, 23, 42, 0.16);
+  --ui-raised: #ececef;
+  --ui-hover: #e4e4e7;
+  --ui-line: rgba(15, 23, 42, 0.08);
+  --ui-border: rgba(24, 24, 27, 0.16);
   --ui-accent-border: rgba(2, 132, 199, 0.46);
-  --ui-text: #152539;
-  --ui-muted: #526177;
+  --ui-text: #202023;
+  --ui-muted: #64646d;
   --ui-accent: #0284c7;
   --ui-accent-hover: #03699e;
   --ui-tint: rgba(2, 132, 199, 0.1);
@@ -49,11 +50,12 @@
   --ui-success: #166b47;
   --ui-warning: #865700;
   --ui-danger: #b2354a;
+  --ui-main-track: #536a7d;
   --ui-overlay: #7855ab;
   --ui-audio: #5264aa;
   --ui-playhead: #c6304a;
-  --ui-backdrop: rgba(28, 42, 62, 0.35);
-  --ui-shadow: 0 14px 46px rgba(25, 42, 66, 0.13), 0 2px 8px rgba(25, 42, 66, 0.08);
+  --ui-backdrop: rgba(24, 24, 27, 0.35);
+  --ui-shadow: 0 14px 46px rgba(24, 24, 27, 0.13), 0 2px 8px rgba(24, 24, 27, 0.08);
 }
 /* 嵌入文档不加载工作台样式，浏览器也不对画面强制套用界面配色。 */
 iframe[data-scene-canvas] {

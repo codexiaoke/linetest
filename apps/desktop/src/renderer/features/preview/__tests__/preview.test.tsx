@@ -62,7 +62,22 @@ it('工作台切换主题时，成片文档逐字节一致', async () => {
     const document = markup.match(/<iframe[^>]*srcDoc="([^"]*)"/i)?.[1];
     expect(document).toBeDefined();
     expect(markup).toContain('sandbox=""');
-    expect(markup).toContain('>F1</small>');
+    const transport = markup.match(
+      /<footer[^>]*aria-label="预览走带条"[^>]*>([\s\S]*?)<\/footer>/,
+    )?.[1];
+    for (const text of [
+      '>F1</small>',
+      '1920×1080',
+      '跳至片头',
+      '上一帧',
+      '播放',
+      '下一帧',
+      '跳至片尾',
+      '框选提问',
+      '排版检查',
+    ])
+      expect(transport).toContain(text);
+    expect(markup).not.toContain('<header');
     expect(markup).not.toContain('Tick ');
     expect(markup).not.toContain('排版检查明细');
     expect(markup).not.toContain('A/B 对比');

@@ -1,5 +1,6 @@
 .preview {
   grid-area: preview;
+  container-type: inline-size;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -16,13 +17,11 @@
   gap: 4px;
 }
 .tools {
-  height: 32px;
-  flex: none;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--ui-line);
+  justify-self: end;
+  gap: 1px;
 }
-.tools > span:first-child {
-  margin-right: auto;
+.tools button:not([aria-pressed='true']) {
+  color: var(--ui-muted);
 }
 .candidate header {
   padding: 3px 6px;
@@ -113,7 +112,7 @@
   flex: none;
   height: 38px;
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   padding: 0 8px;
   border-top: 1px solid var(--ui-line);
 }
@@ -129,6 +128,15 @@
 }
 .clock small {
   font-size: 10px;
+}
+.resolution {
+  padding-left: 6px;
+  border-left: 1px solid var(--ui-border);
+}
+@container (max-width: 620px) {
+  .tools button > span:not([data-tone]) {
+    display: none;
+  }
 }
 .transportButtons {
   gap: 2px;

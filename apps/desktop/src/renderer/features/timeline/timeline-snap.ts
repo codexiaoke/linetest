@@ -12,15 +12,21 @@ export function gestureCommand(
 ): WorkCommand {
   const { startTick, endTick } = timing.range;
   const proposed = (mode === 'right' ? endTick : startTick) + Math.round(deltaTicks);
-  const nearest = targets.reduce<number | undefined>(
-    (best, t) =>
-      Math.abs(t - proposed) <= tolerance &&
-      (best === undefined || Math.abs(t - proposed) < Math.abs(best - proposed))
-        ? t
-        : best,
-    undefined,
-  );
-  const value = Math.max(0, nearest ?? proposed);
+  // 整段移动时同时比较入点和出点；修剪只吸附正在拖动的一侧。
+  const length = endTick - startTick;
+  let nearest = proposed;
+  let distance = Infinity;
+  for (const target of targets) {
+    const candidates = mode === 'move' ? [target, target - length] : [target];
+    for (const candidate of candidates) {
+      const delta = Math.abs(candidate - proposed);
+      if (candidate >= 0 && delta <= tolerance && delta < distance) {
+        nearest = candidate;
+        distance = delta;
+      }
+    }
+  }
+  const value = Math.max(0, nearest);
   if (mode === 'move')
     return { type: 'move_clip', clipId: timing.clipId, trackId, startTick: value };
   // 修剪只保留原窗口内的内容，避免扩展已裁掉的词、效果或源帧。

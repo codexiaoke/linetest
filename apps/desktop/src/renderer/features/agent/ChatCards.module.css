@@ -13,7 +13,7 @@
   line-height: 1.65;
 }
 .message[data-role='user'] .messageText {
-  background: var(--ui-tint);
+  background: var(--ui-raised);
   border-radius: 8px 8px 2px 8px;
   padding: 7px 9px;
 }

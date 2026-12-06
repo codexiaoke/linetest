@@ -34,3 +34,14 @@ it('切分和挂靠保留目标片段和语义锚点', () => {
     command: { clipId: 'sample', anchor: { targetClipId: 'voice', cueId: 'word' } },
   });
 });
+
+it('出点靠近词节点时吸附，关闭吸附后相同位移保留原始刻度', () => {
+  expect(gestureCommand('move', timing, 1998, [182000], 3)).toMatchObject({ startTick: 62000 });
+  expect(gestureCommand('move', timing, 1998, [], 3)).toMatchObject({ startTick: 61998 });
+  expect(gestureCommand('right', timing, -1998, [178000], 3)).toMatchObject({
+    range: { endTick: 178000 },
+  });
+  expect(gestureCommand('right', timing, -1998, [], 3)).toMatchObject({
+    range: { endTick: 178002 },
+  });
+});

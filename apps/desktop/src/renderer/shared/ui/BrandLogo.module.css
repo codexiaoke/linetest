@@ -12,10 +12,10 @@
   height: 24px;
   display: grid;
   place-items: center;
-  color: var(--ui-accent);
+  color: var(--ui-text);
   border-radius: 6px;
-  border: 1px solid var(--ui-accent-border);
-  background: var(--ui-tint);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-raised);
 }
 .brandMark svg {
   width: 16px;

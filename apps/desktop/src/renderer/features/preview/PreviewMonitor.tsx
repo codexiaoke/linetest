@@ -94,36 +94,6 @@ export function PreviewMonitor({
   }
   return (
     <section className={s.preview} aria-label="成片监看">
-      <header className={s.tools}>
-        <Badge>
-          {v.widthPx} × {v.heightPx}
-        </Badge>
-        <Button
-          size="xs"
-          aria-pressed={mode === 'box'}
-          onClick={() => {
-            transport.seek(transport.frame);
-            setMode(mode === 'box' ? 'normal' : 'box');
-          }}
-        >
-          <Icon icon={CursorRectangleSelection01Icon} size={13} />
-          框选提问
-        </Button>
-        <Button size="xs" aria-pressed={inspect} onClick={() => setInspect(!inspect)}>
-          <Icon icon={CheckListIcon} size={13} />
-          排版检查
-          {issueCount > 0 && <Badge tone="warning">{issueCount}</Badge>}
-        </Button>
-        {clip && clip.takes.length >= 2 && (
-          <Button
-            size="xs"
-            aria-pressed={Boolean(compare)}
-            onClick={() => setMode(compare ? 'normal' : 'compare')}
-          >
-            A/B 对比
-          </Button>
-        )}
-      </header>
       {compare && first && second ? (
         <div className={s.comparison}>
           {(['A', 'B'] as const).map((slot, i) => (
@@ -170,10 +140,13 @@ export function PreviewMonitor({
           pause={() => transport.seek(transport.frame)}
         />
       )}
-      <footer className={s.transport}>
+      <footer className={s.transport} role="group" aria-label="预览走带条">
         <div className={s.clock}>
           <strong>{timecode(tick).slice(0, -1)}</strong>
           <small>F{transport.frame}</small>
+          <small className={s.resolution}>
+            {v.widthPx}×{v.heightPx}
+          </small>
         </div>
         <div className={s.transportButtons}>
           {[
@@ -221,6 +194,44 @@ export function PreviewMonitor({
               <Icon icon={b.icon} />
             </Button>
           ))}
+        </div>
+        <div className={s.tools}>
+          <Button
+            size="xs"
+            aria-label="框选提问"
+            title="框选提问"
+            aria-pressed={mode === 'box'}
+            onClick={() => {
+              transport.seek(transport.frame);
+              setMode(mode === 'box' ? 'normal' : 'box');
+            }}
+          >
+            <Icon icon={CursorRectangleSelection01Icon} size={13} />
+            <span>框选提问</span>
+          </Button>
+          <Button
+            size="xs"
+            aria-label="排版检查"
+            aria-description={issueCount ? issueCount + ' 个排版问题' : undefined}
+            title="排版检查"
+            aria-pressed={inspect}
+            onClick={() => setInspect(!inspect)}
+          >
+            <Icon icon={CheckListIcon} size={13} />
+            <span>排版检查</span>
+            {issueCount > 0 && <Badge tone="warning">{issueCount}</Badge>}
+          </Button>
+          {clip && clip.takes.length >= 2 && (
+            <Button
+              size="xs"
+              aria-label="A/B 对比"
+              title="A/B 对比"
+              aria-pressed={Boolean(compare)}
+              onClick={() => setMode(compare ? 'normal' : 'compare')}
+            >
+              A/B<span>对比</span>
+            </Button>
+          )}
         </div>
       </footer>
       {obj && clip && view.status === 'base' && (

@@ -1,17 +1,18 @@
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
+import type { EditorPosition } from '../../../shared/state';
 import { WorkbenchPage } from '../WorkbenchPage';
 import { Dialog, ErrorContext } from '../../../shared/ui';
 
-function markup(status: 'base' | 'preview') {
+function markup(status: 'base' | 'preview', layout: Partial<EditorPosition> = {}) {
   const snapshot = fixture(status);
   if (snapshot.view.status === 'empty') throw Error('缺少作品');
   return renderToStaticMarkup(
     <WorkbenchPage
       view={snapshot.view}
       snapshot={snapshot}
-      session={{ position: { frame: 0, prompterOpen: false }, update: () => {} }}
+      session={{ position: { frame: 0, prompterOpen: false, ...layout }, update: () => {} }}
       send={async () => true}
       report={(e) => {
         throw e;
@@ -51,6 +52,9 @@ it.each(['base', 'preview'] as const)('%s 状态展示三栏、五轨与所有�
   ])
     expect(html).toContain(label);
   expect(html).toContain('aria-label="更多"');
+  expect(html).toMatch(
+    /<button[^>]*aria-pressed="true"[^>]*title="吸附到片段边缘和词节点"[^>]*>[\s\S]*?吸附<\/button>[\s\S]*?aria-label="时间轴缩放"/,
+  );
   expect(html).not.toContain('aria-label="片段操作"');
   expect(html).not.toContain('ticks/s');
   expect(html.match(/data-track="/g)).toHaveLength(5);
@@ -59,3 +63,26 @@ it.each(['base', 'preview'] as const)('%s 状态展示三栏、五轨与所有�
   expect(blocked).toMatch(/<button[^>]*disabled=""[^>]*>接受<\/button>/);
   expect(html.includes('正在试看修改卡')).toBe(status === 'preview');
 });
+
+it.each([
+  [false, false],
+  [true, false],
+  [false, true],
+  [true, true],
+])(
+  '资源抽屉收起 %s、智能体收起 %s 时，顶栏与实际面板状态一致',
+  (resourcesCollapsed, agentCollapsed) => {
+    const html = markup('base', { resourcesCollapsed, agentCollapsed });
+    for (const [label, open] of [
+      ['切换资源面板', !resourcesCollapsed],
+      ['切换智能体侧栏', !agentCollapsed],
+    ] as const)
+      expect(html).toMatch(
+        new RegExp('aria-label="' + label + '"[^>]*aria-expanded="' + open + '"'),
+      );
+    expect(/id="resource-drawer"[^>]*hidden/.test(html)).toBe(resourcesCollapsed);
+    for (const name of ['大纲', '原语', '素材'])
+      expect(html).toContain('aria-label="' + name + '"');
+    expect(html.includes('aria-label="ACP 智能体"')).toBe(!agentCollapsed);
+  },
+);

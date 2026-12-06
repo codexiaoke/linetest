@@ -42,6 +42,10 @@
   color: var(--ui-muted);
   font-size: 11px;
 }
+.zoom > span {
+  border-left: 1px solid var(--ui-border);
+  padding-left: 8px;
+}
 .zoom [role='slider'] {
   width: 80px;
 }
@@ -62,7 +66,7 @@
   z-index: 4;
   background: var(--ui-panel);
   border-right: 1px solid var(--ui-border);
-  flex: 0 0 6rem;
+  flex: 0 0 4rem;
 }
 .labels small,
 .labels strong {
@@ -85,12 +89,13 @@
 }
 .labels strong:before {
   content: '';
-  width: 3px;
-  height: 0.8rem;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
   background: var(--track);
 }
 .timeline [data-kind='main'] {
-  --track: var(--ui-accent);
+  --track: var(--ui-main-track);
 }
 .timeline [data-kind='overlay'] {
   --track: var(--ui-overlay);
@@ -141,9 +146,8 @@
   top: 0;
   bottom: 0;
   border-left: 1px solid var(--ui-playhead);
-  filter: drop-shadow(0 0 2px var(--ui-playhead));
   pointer-events: none;
-  z-index: 3;
+  z-index: 4;
 }
 .head button {
   pointer-events: auto;
@@ -163,12 +167,13 @@
 }
 .transition {
   position: absolute;
-  bottom: -1px;
+  bottom: 0;
   font-size: 9px;
+  line-height: 10px;
   background: var(--ui-raised);
   color: var(--ui-text);
   border-radius: 5px;
   padding-inline: 4px;
-  z-index: 2;
+  z-index: 3;
   pointer-events: none;
 }

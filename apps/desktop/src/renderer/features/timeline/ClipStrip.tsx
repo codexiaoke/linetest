@@ -1,13 +1,15 @@
 import { useState, useRef } from 'react';
-import { LockIcon } from '@hugeicons/core-free-icons';
-import { Icon } from '../../shared/ui';
+import { Link04Icon, LockIcon } from '@hugeicons/core-free-icons';
+import { Button, Icon } from '../../shared/ui';
 import { useDrag } from '@use-gesture/react';
-import type { TickRange } from '@linetest/contracts';
+import { TICKS_PER_SECOND, type TickRange } from '@linetest/contracts';
 import { type ClipView, type Timing, type Send, command, markers } from '../../shared/model';
 import { gestureCommand, type GestureMode } from './timeline-snap';
 import s from './ClipStrip.module.css';
+/** 切点与词节点共用绝对刻度；轨道序号用于连回当前呈现顺序中的目标。 */
 export interface TimelinePoint {
   owner: string;
+  trackIndex: number;
   tick: number;
   cue?: string;
   label?: string;
@@ -17,16 +19,23 @@ interface StripProps {
   timing: Timing;
   duration: number;
   points: readonly TimelinePoint[];
+  trackIndex: number;
+  snapEnabled: boolean;
+  anchorLost: boolean;
   selected: boolean;
   editable: boolean;
   select: (id: string, frame?: number) => void;
   send: Send;
 }
+/** 拖动只更新临时片段外观，指针释放后才向宿主提交移动或修剪命令。 */
 export function ClipStrip({
   clip,
   timing,
   duration,
   points,
+  trackIndex,
+  snapEnabled,
+  anchorLost,
   selected,
   editable,
   select,
@@ -44,13 +53,13 @@ export function ClipStrip({
         start.current = {
           mode,
           width: el.parentElement?.getBoundingClientRect().width ?? 0,
-          targets: points.filter((p) => p.owner !== clip.id).map((p) => p.tick),
+          targets: snapEnabled ? points.filter((p) => p.owner !== clip.id).map((p) => p.tick) : [],
         };
       }
       const gesture = start.current;
       if (!gesture?.width) return;
       if (last && tap) {
-        select(clip.id, timing.startFrame);
+        setDraft(null);
         start.current = null;
         return;
       }
@@ -95,42 +104,65 @@ export function ClipStrip({
     { filterTaps: true, threshold: 0, pointer: { keys: false } },
   );
   const range = draft ?? timing.range;
+  const durationTicks = range.endTick - range.startTick;
+  const anchor = clip.anchor;
+  const target =
+    anchor && points.find((p) => p.owner === anchor.targetClipId && p.cue === anchor.cueId);
+  const anchorLabel =
+    anchor &&
+    (anchorLost ? '锚点失联 · ' : '挂靠 · ') +
+      (target?.label ?? anchor.targetClipId + ' / ' + anchor.cueId);
+  const locked = clip.locks.locked || clip.locks.elementIds.length > 0;
+  const left = (100 * range.startTick) / duration + '%';
   return (
-    <div
-      {...bind()}
-      className={s.strip}
-      data-selected={selected}
-      style={{
-        left: (100 * range.startTick) / duration + '%',
-        width: (100 * (range.endTick - range.startTick)) / duration + '%',
-      }}
-      role="button"
-      tabIndex={0}
-      aria-label={clip.title || clip.id}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') {
-          e.preventDefault();
-          select(clip.id, timing.startFrame);
-        }
-      }}
-    >
-      <span className={s.edge} data-edge="left" />
-      <b>
-        {(clip.locks.locked || clip.locks.elementIds.length > 0) && (
-          <Icon icon={LockIcon} size={11} />
+    <>
+      {target && !anchorLost && (
+        <svg className={s.connector} aria-hidden="true">
+          <line
+            x1={left}
+            y1={target.trackIndex < trackIndex ? '8%' : '92%'}
+            x2={(100 * target.tick) / duration + '%'}
+            y2={(target.trackIndex - trackIndex) * 100 + 92 + '%'}
+          />
+          <circle
+            cx={(100 * target.tick) / duration + '%'}
+            cy={(target.trackIndex - trackIndex) * 100 + 92 + '%'}
+            r="2.5"
+          />
+        </svg>
+      )}
+      <Button
+        {...bind()}
+        className={s.strip}
+        aria-pressed={selected}
+        aria-description={anchorLabel}
+        style={{ left, width: (100 * durationTicks) / duration + '%' }}
+        aria-label={clip.title || clip.id}
+        onClick={() => select(clip.id, timing.startFrame)}
+      >
+        <span className={s.edge} data-edge="left" />
+        {anchorLabel && (
+          <span className={s.anchor} data-lost={anchorLost} title={anchorLabel}>
+            <Icon icon={Link04Icon} size={12} />
+          </span>
         )}
-        {clip.title || clip.id}
-      </b>
-      <small>{clip.takes.length} 版</small>
-      {clip.anchor && <em>↳ {clip.anchor.cueId}</em>}
-      {markers(clip).map((m, i) => (
-        <i
-          key={i}
-          title={m.text}
-          style={{ left: (100 * m.tick) / (timing.range.endTick - timing.range.startTick) + '%' }}
-        />
-      ))}
-      <span className={s.edge} data-edge="right" />
-    </div>
+        {locked && (
+          <span className={s.lock} title={clip.locks.locked ? '片段已定稿' : '元素已定稿'}>
+            <Icon icon={LockIcon} size={11} />
+          </span>
+        )}
+        <b>{clip.title || clip.id}</b>
+        <small>{(durationTicks / TICKS_PER_SECOND).toFixed(1)}s</small>
+        {clip.takes.length > 1 && <span className={s.takes}>{clip.takes.length}版</span>}
+        {markers(clip).map((m, i) => (
+          <i
+            key={i}
+            title={m.text}
+            style={{ left: (100 * m.tick) / (timing.range.endTick - timing.range.startTick) + '%' }}
+          />
+        ))}
+        <span className={s.edge} data-edge="right" />
+      </Button>
+    </>
   );
 }

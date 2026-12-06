@@ -12,6 +12,8 @@ import { useEffect, useState } from 'react';
 import {
   FolderOpenIcon,
   PlusSignIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
   Undo02Icon,
   Redo02Icon,
   ArrowUpRight01Icon,
@@ -24,6 +26,7 @@ import {
 import type { AspectRatio, WorkbenchSnapshot } from '@linetest/contracts';
 import { command, type Send, type WorkView } from '../../shared/model';
 
+import type { EditorSession } from '../../shared/state';
 import s from './TopToolbar.module.css';
 import { JobsDrawer } from './JobsDrawer';
 import { ExportDialog } from './ExportDialog';
@@ -34,15 +37,13 @@ export function TopToolbar({
   snapshot,
   view,
   send,
-  prompter,
-  togglePrompter,
+  session: { position, update },
   openSettings,
 }: {
   snapshot: WorkbenchSnapshot;
   view: WorkView;
   send: Send;
-  prompter: boolean;
-  togglePrompter: () => void;
+  session: EditorSession;
   openSettings: () => void;
 }) {
   const [panel, setPanel] = useState<'create' | 'history' | 'jobs' | 'export' | null>(null);
@@ -111,6 +112,28 @@ export function TopToolbar({
               void send(command({ type: 'set_aspect_ratio', aspectRatio }))
             }
           />
+          <div className={s.panels} role="group" aria-label="面板布局">
+            <Button
+              iconOnly
+              aria-label="切换资源面板"
+              title="切换资源面板"
+              aria-expanded={!position.resourcesCollapsed}
+              aria-controls="resource-drawer"
+              onClick={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}
+            >
+              <Icon icon={PanelLeftIcon} />
+            </Button>
+            <Button
+              iconOnly
+              aria-label="切换智能体侧栏"
+              title="切换智能体侧栏"
+              aria-expanded={!position.agentCollapsed}
+              aria-controls="agent-sidebar"
+              onClick={() => update({ agentCollapsed: !position.agentCollapsed })}
+            >
+              <Icon icon={PanelRightIcon} />
+            </Button>
+          </div>
           <DropdownMenu
             label="更多"
             items={[
@@ -129,9 +152,9 @@ export function TopToolbar({
               {
                 label: '提词器',
                 icon: TextAlignLeftIcon,
-                checked: prompter,
-                detail: prompter ? '开' : '关',
-                run: togglePrompter,
+                checked: position.prompterOpen,
+                detail: position.prompterOpen ? '开' : '关',
+                run: () => update({ prompterOpen: !position.prompterOpen }),
               },
               {
                 label: '后台任务',

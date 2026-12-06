@@ -140,6 +140,12 @@ if (!app.requestSingleInstanceLock()) {
         return host.dispatch(raw);
       });
       await openWorkbench();
+      const initialWork = process.env['LINETEST_OPEN_WORK']?.trim();
+      if (initialWork) {
+        await host
+          .dispatch({ type: 'open_work', directory: initialWork })
+          .catch((e) => console.error('启动打开指定作品失败', e));
+      }
     })
     .catch((e) => {
       console.error(e);

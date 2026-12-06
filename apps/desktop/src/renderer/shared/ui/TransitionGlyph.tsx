@@ -1,0 +1,88 @@
+import type { ReactNode } from 'react';
+import type { TransitionSpec } from '@linetest/contracts';
+
+/** 时间轴接缝与拖放预览共用的紧凑转场矢量图标，与左侧转场库六类示意图一一对应。 */
+export function TransitionGlyph({ kind }: { kind: TransitionSpec['kind'] }) {
+  return (
+    <svg
+      viewBox="0 0 22 14"
+      width={16}
+      height={11}
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {GLYPHS[kind]}
+    </svg>
+  );
+}
+
+const GLYPHS: Record<TransitionSpec['kind'], ReactNode> = {
+  fade: (
+    <>
+      <rect x="2" y="2.5" width="10" height="9" rx="2" fill="currentColor" fillOpacity=".18" />
+      <rect
+        x="10"
+        y="2.5"
+        width="10"
+        height="9"
+        rx="2"
+        fill="currentColor"
+        fillOpacity=".28"
+        strokeDasharray="2.2 1.6"
+      />
+    </>
+  ),
+  cut: (
+    <>
+      <rect x="2" y="2.5" width="7" height="9" rx="1.6" fill="currentColor" fillOpacity=".16" />
+      <rect x="13" y="2.5" width="7" height="9" rx="1.6" fill="currentColor" fillOpacity=".28" />
+      <path d="M11 1.5v11" strokeWidth="1.7" />
+    </>
+  ),
+  push: (
+    <>
+      <rect x="2" y="3" width="7.5" height="8" rx="1.5" opacity=".55" />
+      <rect x="12.5" y="3" width="7.5" height="8" rx="1.5" fill="currentColor" fillOpacity=".24" />
+      <path d="M8 7h6.5m-2.3-2.2L14.5 7l-2.3 2.2" strokeWidth="1.6" />
+    </>
+  ),
+  slide: (
+    <>
+      <rect x="2" y="3" width="11.5" height="8" rx="1.5" opacity=".45" />
+      <rect x="8.5" y="3" width="11.5" height="8" rx="1.5" fill="var(--ui-panel)" />
+      <rect
+        x="8.5"
+        y="3"
+        width="11.5"
+        height="8"
+        rx="1.5"
+        fill="currentColor"
+        fillOpacity=".22"
+        stroke="none"
+      />
+      <path d="M11.5 7h5.5m-2-2 2 2-2 2" strokeWidth="1.5" />
+    </>
+  ),
+  wipe: (
+    <>
+      <rect x="2.5" y="2.5" width="17" height="9" rx="2" opacity=".5" />
+      <path
+        d="M11 2.5h6.5a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H11v-9z"
+        fill="currentColor"
+        fillOpacity=".26"
+      />
+      <path d="M11 1.5v11M8.2 7H11" strokeWidth="1.6" />
+    </>
+  ),
+  semantic_morph: (
+    <>
+      <rect x="2" y="3.5" width="6.5" height="7" rx="1.5" fill="currentColor" fillOpacity=".2" />
+      <circle cx="16.5" cy="7" r="3.5" fill="currentColor" fillOpacity=".26" />
+      <path d="M9.5 7h3m-1.4-1.6L12.5 7l-1.4 1.6" strokeWidth="1.4" />
+    </>
+  ),
+};

@@ -15,4 +15,5 @@ export { SegmentedControl } from './SegmentedControl';
 export { Select } from './Select';
 export { Slider } from './Slider';
 export { Switch } from './Switch';
+export { TransitionGlyph } from './TransitionGlyph';
 export { isShortcutReserved } from './keyboard';

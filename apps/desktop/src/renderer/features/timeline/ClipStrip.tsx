@@ -43,6 +43,8 @@ interface StripProps {
   selected: boolean;
   multiSelected?: boolean;
   groupDeltaTicks?: number | null;
+  hasIncomingTransition?: boolean;
+  hasOutgoingTransition?: boolean;
   editable: boolean;
   select: (id: string, frame?: number) => void;
   onSelectClip?: (id: string, frame: number, event: React.MouseEvent) => void;
@@ -67,6 +69,8 @@ export function ClipStrip({
   selected,
   multiSelected = false,
   groupDeltaTicks = null,
+  hasIncomingTransition = false,
+  hasOutgoingTransition = false,
   editable,
   select,
   onSelectClip,
@@ -228,6 +232,8 @@ export function ClipStrip({
         aria-pressed={selected}
         aria-description={anchorLabel}
         data-drop-target={dropHighlight || undefined}
+        data-in-transition={hasIncomingTransition || undefined}
+        data-out-transition={hasOutgoingTransition || undefined}
         style={{ left, width: (100 * durationTicks) / duration + '%' }}
         aria-label={clip.title || clip.id}
         onClick={(e) => {

@@ -127,6 +127,10 @@ it('转场徽标跨骑在前后两段交界正中并可交互替换或删除', (
     />,
   );
   expect(html).toContain('data-transition-id="tr-1"');
+  expect(html).toContain('data-transition-kind="push"');
   expect(html).toContain('aria-label="转场：推进"');
+  expect(html).toContain('<span>推进</span>');
   expect(html).toContain('style="left:40%"');
+  expect(html).toContain('data-in-transition="true"');
+  expect(html).toContain('data-out-transition="true"');
 });

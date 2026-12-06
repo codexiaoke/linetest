@@ -6,21 +6,17 @@ import {
   isShortcutReserved,
   Select,
   Slider,
+  TransitionGlyph,
 } from '../../shared/ui';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useDrag } from '@use-gesture/react';
-import {
-  BlendIcon,
-  Cancel01Icon,
-  MagnetIcon,
-  PlusSignIcon,
-  TimelineIcon,
-} from '@hugeicons/core-free-icons';
+import { Cancel01Icon, MagnetIcon, PlusSignIcon, TimelineIcon } from '@hugeicons/core-free-icons';
 import {
   createMediaClip,
   TICKS_PER_SECOND,
   type EffectSpec,
   type TrackKind,
+  type TransitionSpec,
   type WorkCommand,
 } from '@linetest/contracts';
 import {
@@ -91,7 +87,7 @@ interface TransitionDropPreview {
   fromClipId: string;
   toClipId: string;
   seamTick: number;
-  label: string;
+  kind: TransitionSpec['kind'];
 }
 
 interface MarqueeRect {
@@ -140,6 +136,15 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
     () => new Map(view.work.assets.map((asset) => [asset.id, asset])),
     [view.work.assets],
   );
+  const transitionEdges = useMemo(() => {
+    const incoming = new Set<string>();
+    const outgoing = new Set<string>();
+    for (const t of view.work.transitions) {
+      incoming.add(t.toClipId);
+      outgoing.add(t.fromClipId);
+    }
+    return { incoming, outgoing };
+  }, [view.work.transitions]);
 
   // 有效多选集合：过滤已删除片段，单选时自动与主选中片段对齐。
   const selectedIds = useMemo(() => {
@@ -1183,7 +1188,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                         fromClipId: seam.from.clipId,
                         toClipId: seam.to.clipId,
                         seamTick: seam.seamTick,
-                        label: TRANSITIONS[active.transitionKind],
+                        kind: active.transitionKind,
                       });
                       return;
                     }
@@ -1216,6 +1221,9 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                         ? assets.get(clipPayload.assetId)
                         : undefined;
                     const isSelected = selectedIds.has(c.id);
+                    const hasRoom =
+                      t !== undefined &&
+                      ((t.range.endTick - t.range.startTick) / span) * zoom >= 0.09;
                     return (
                       t && (
                         <ClipStrip
@@ -1232,6 +1240,8 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                           selected={isSelected}
                           multiSelected={isMulti && isSelected}
                           groupDeltaTicks={isSelected ? groupDeltaTicks : null}
+                          hasIncomingTransition={hasRoom && transitionEdges.incoming.has(c.id)}
+                          hasOutgoingTransition={hasRoom && transitionEdges.outgoing.has(c.id)}
                           select={select}
                           onSelectClip={handleSelectClip}
                           onContextMenuClip={handleContextMenuClip}
@@ -1257,10 +1267,11 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                     <div
                       className={s.transitionDropGhost}
                       data-transition-drop=""
+                      data-transition-kind={seamPreview.kind}
                       style={{ left: (100 * seamPreview.seamTick) / span + '%' }}
                     >
-                      <Icon icon={BlendIcon} size={12} />
-                      <span>{seamPreview.label}</span>
+                      <TransitionGlyph kind={seamPreview.kind} />
+                      <span>{TRANSITIONS[seamPreview.kind]}</span>
                     </div>
                   )}
                   {view.work.transitions.map((t) => {
@@ -1284,16 +1295,17 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                     return (
                       <Button
                         key={t.id}
-                        iconOnly
                         className={s.transition}
                         data-transition-id={t.id}
+                        data-transition-kind={t.kind}
                         aria-label={'转场：' + TRANSITIONS[t.kind]}
                         title={'转场：' + TRANSITIONS[t.kind] + '（点击替换或删除）'}
                         style={{ left: (100 * seamTick) / span + '%' }}
                         onClick={openTransitionMenu}
                         onContextMenu={openTransitionMenu}
                       >
-                        <Icon icon={BlendIcon} size={12} />
+                        <TransitionGlyph kind={t.kind} />
+                        <span>{TRANSITIONS[t.kind]}</span>
                       </Button>
                     );
                   })}

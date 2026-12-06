@@ -232,41 +232,64 @@
   clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
   cursor: ew-resize;
 }
-.lane .transition {
-  position: absolute;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  border: 1px solid var(--ui-accent-border);
-  background: var(--ui-panel);
-  color: var(--ui-accent);
-  box-shadow: var(--ui-hud-shadow);
-  z-index: 4;
-}
-.lane .transition:hover:enabled {
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
-  border-color: var(--ui-accent);
-}
+.lane .transition,
 .transitionDropGhost {
+  --ink: var(--ui-accent);
   position: absolute;
   top: 50%;
   transform: translate(-50%, -50%);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 6px;
-  border: 1.5px solid var(--ui-accent);
-  background: var(--ui-panel);
-  color: var(--ui-accent);
-  box-shadow: var(--ui-hud-shadow);
+  height: 20px;
+  padding: 0 7px 0 5px;
+  border-radius: 999px;
   font-size: 10px;
   font-weight: 600;
+  line-height: 1;
   white-space: nowrap;
+  box-shadow: var(--ui-hud-shadow);
+}
+.lane .transition[data-transition-kind='push'],
+.transitionDropGhost[data-transition-kind='push'] {
+  --ink: var(--ui-warning);
+}
+.lane .transition[data-transition-kind='slide'],
+.transitionDropGhost[data-transition-kind='slide'] {
+  --ink: var(--ui-audio);
+}
+.lane .transition[data-transition-kind='wipe'],
+.transitionDropGhost[data-transition-kind='wipe'] {
+  --ink: var(--ui-overlay);
+}
+.lane .transition[data-transition-kind='semantic_morph'],
+.transitionDropGhost[data-transition-kind='semantic_morph'] {
+  --ink: var(--ui-success);
+}
+.lane .transition {
+  width: auto;
+  border: 1px solid color-mix(in srgb, var(--ink) 55%, var(--ui-border));
+  background: color-mix(in srgb, var(--ink) 14%, var(--ui-panel));
+  color: var(--ui-text);
+  z-index: 4;
+}
+.lane .transition svg,
+.transitionDropGhost svg {
+  color: var(--ink);
+  flex-shrink: 0;
+}
+.lane .transition:hover:enabled {
+  background: var(--ink);
+  color: var(--ui-on-accent);
+  border-color: var(--ink);
+}
+.lane .transition:hover:enabled svg {
+  color: var(--ui-on-accent);
+}
+.transitionDropGhost {
+  border: 1.5px solid var(--ink);
+  background: color-mix(in srgb, var(--ink) 20%, var(--ui-panel));
+  color: var(--ui-text);
   pointer-events: none;
   z-index: 5;
 }

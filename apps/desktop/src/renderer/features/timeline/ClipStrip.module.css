@@ -16,6 +16,12 @@
   touch-action: none;
   cursor: grab;
 }
+.strip[data-in-transition='true'] {
+  padding-left: 34px;
+}
+.strip[data-out-transition='true'] {
+  padding-right: 34px;
+}
 .strip[data-size]:hover:enabled,
 .strip[data-size][aria-pressed='true'] {
   background: color-mix(in srgb, var(--track) 23%, var(--ui-panel));

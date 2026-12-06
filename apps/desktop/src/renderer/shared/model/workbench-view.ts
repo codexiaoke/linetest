@@ -19,6 +19,10 @@ export type Send = (request: DesktopRequest) => Promise<boolean>;
 export function command(command: WorkCommand): DesktopRequest {
   return { type: 'command', command };
 }
+/** 整批命令在主进程原子校验并形成单步撤销记录。 */
+export function commands(list: WorkCommand[]): DesktopRequest {
+  return { type: 'commands', commands: list };
+}
 export function activeTake(clip: ClipView) {
   return clip.takes.find((t) => t.id === clip.activeTakeId);
 }

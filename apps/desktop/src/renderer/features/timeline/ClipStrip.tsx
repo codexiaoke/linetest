@@ -42,8 +42,13 @@ interface StripProps {
   snapEnabled: boolean;
   anchorLost: boolean;
   selected: boolean;
+  multiSelected?: boolean;
+  groupDeltaTicks?: number | null;
   editable: boolean;
   select: (id: string, frame?: number) => void;
+  onSelectClip?: (id: string, frame: number, event: React.MouseEvent) => void;
+  onContextMenuClip?: (clip: ClipView, event: React.MouseEvent) => void;
+  onGroupDrag?: (deltaTicks: number, done: boolean) => void;
   send: Send;
   rangesForTrack?: (trackId: string, excludeClipId: string) => readonly TickRange[];
   onDropEffect?: (clip: ClipView, kind: EffectSpec['kind']) => void;
@@ -51,7 +56,7 @@ interface StripProps {
   onMoveToNewTrack?: (clip: ClipView, startTick: number, zone: 'overlay' | 'audio') => void;
 }
 
-/** 拖动只更新临时片段外观，指针释放后才向宿主提交移动或修剪命令，并自动避让同轨片段。 */
+/** 拖动只更新临时片段外观，指针释放后才向宿主提交移动或修剪命令，支持多选整体平移与防重叠。 */
 export function ClipStrip({
   clip,
   audioAsset,
@@ -62,8 +67,13 @@ export function ClipStrip({
   snapEnabled,
   anchorLost,
   selected,
+  multiSelected = false,
+  groupDeltaTicks = null,
   editable,
   select,
+  onSelectClip,
+  onContextMenuClip,
+  onGroupDrag,
   send,
   rangesForTrack,
   onDropEffect,
@@ -96,7 +106,19 @@ export function ClipStrip({
       }
       if (!editable || clip.locks.locked || canceled) {
         setDraft(null);
+        if (multiSelected && onGroupDrag) onGroupDrag(0, true);
         if (last) start.current = null;
+        return;
+      }
+      // 多选状态下整段拖动交由时间轴统一整体平移，保持各片段相对时距。
+      if (gesture.mode === 'move' && multiSelected && onGroupDrag) {
+        const deltaTicks = (dx * duration) / gesture.width;
+        if (last) {
+          start.current = null;
+          onGroupDrag(deltaTicks, true);
+        } else {
+          onGroupDrag(deltaTicks, false);
+        }
         return;
       }
       const hitEl =
@@ -136,7 +158,7 @@ export function ClipStrip({
                 endTick: cmd.startTick + timing.range.endTick - timing.range.startTick,
               }
             : timing.range;
-      // 拖动中只画片段的临时位置；释放时提交一次绝对刻度，拖到底部新建轨区则自动开辟新轨。
+      // 拖动中只画片段的临时位置；释放时提交一次绝对刻度，拖入顶/底隐形区则自动开辟新轨。
       if (last) {
         start.current = null;
         setDraft(null);
@@ -155,7 +177,16 @@ export function ClipStrip({
     },
     { filterTaps: true, threshold: 0, pointer: { keys: false } },
   );
-  const range = draft ?? timing.range;
+  const groupRange =
+    selected && groupDeltaTicks !== null && !clip.locks.locked
+      ? {
+          startTick: Math.max(0, Math.round(timing.range.startTick + groupDeltaTicks)),
+          endTick:
+            Math.max(0, Math.round(timing.range.startTick + groupDeltaTicks)) +
+            (timing.range.endTick - timing.range.startTick),
+        }
+      : null;
+  const range = draft ?? groupRange ?? timing.range;
   const durationTicks = range.endTick - range.startTick;
   const payload = activeTake(clip)?.payload;
   const source = payload?.kind === 'media' ? payload.sourceRange : undefined;
@@ -196,12 +227,22 @@ export function ClipStrip({
       <Button
         {...bind()}
         className={s.strip}
+        data-clip-id={clip.id}
         aria-pressed={selected}
         aria-description={anchorLabel}
         data-drop-target={dropHighlight || undefined}
         style={{ left, width: (100 * durationTicks) / duration + '%' }}
         aria-label={clip.title || clip.id}
-        onClick={() => select(clip.id, timing.startFrame)}
+        onClick={(e) => {
+          if (onSelectClip) onSelectClip(clip.id, timing.startFrame, e);
+          else select(clip.id, timing.startFrame);
+        }}
+        onContextMenu={(e) => {
+          if (!onContextMenuClip) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onContextMenuClip(clip, e);
+        }}
         onDragOver={(e) => {
           if (!editable || clip.locks.locked) return;
           const active = peekActiveTimelineDrag();

@@ -175,6 +175,8 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('cancel_job'), jobId: IdSchema }),
   z.strictObject({ type: z.literal('command'), command: WorkCommandSchema }),
+  // 多选批量编辑与自动建轨插片共享原子提交，一次撤销即可整组回退。
+  z.strictObject({ type: z.literal('commands'), commands: z.array(WorkCommandSchema).min(1) }),
   z.strictObject({ type: z.literal('undo') }),
   z.strictObject({ type: z.literal('redo') }),
   z.strictObject({

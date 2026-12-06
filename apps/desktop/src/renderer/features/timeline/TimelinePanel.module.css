@@ -244,3 +244,40 @@
   z-index: 3;
   pointer-events: none;
 }
+.marquee {
+  position: absolute;
+  border: 1px solid var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 16%, transparent);
+  border-radius: 3px;
+  pointer-events: none;
+  z-index: 5;
+}
+.contextMenu {
+  position: fixed;
+  z-index: 40;
+  min-width: 184px;
+  padding: 5px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.contextItem {
+  width: 100%;
+  justify-content: space-between;
+  padding: 0 8px;
+  height: 28px;
+  font-size: 12px;
+}
+.contextItem kbd {
+  font: 10px/1 var(--ui-mono);
+  color: var(--ui-muted);
+}
+.contextDivider {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--ui-line);
+}

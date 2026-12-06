@@ -1,5 +1,5 @@
 import type { TickRange, TrackKind, WorkCommand } from '@linetest/contracts';
-import { command, type Send, type WorkView } from './workbench-view';
+import { command, commands, type Send, type WorkView } from './workbench-view';
 
 export const TRACK_KIND_TITLES: Record<TrackKind, string> = {
   main: '主画',
@@ -151,7 +151,7 @@ export function planClipInsertion(
   return { trackId: created.id, startTick: targetTick, createTrack: created };
 }
 
-/** 原子化执行无重叠插片：如需自动建轨则先下发 add_track 再下发 add_clip。 */
+/** 原子化执行无重叠插片：如需自动建轨则与插片合并为单步撤销提交。 */
 export async function insertClipNonOverlapping(
   view: WorkView,
   send: Send,
@@ -162,23 +162,28 @@ export async function insertClipNonOverlapping(
   preferredTrackId?: string,
 ): Promise<boolean> {
   const plan = planClipInsertion(view, preferredKind, startTick, durationTicks, preferredTrackId);
+  const addClipCmd: WorkCommand = {
+    type: 'add_clip',
+    trackId: plan.trackId,
+    clip: buildClip(plan.startTick),
+  };
   if (plan.createTrack) {
-    const created = await send(
-      command({
-        type: 'add_track',
-        track: {
-          id: plan.createTrack.id,
-          kind: plan.createTrack.kind,
-          title: plan.createTrack.title,
+    return send(
+      commands([
+        {
+          type: 'add_track',
+          track: {
+            id: plan.createTrack.id,
+            kind: plan.createTrack.kind,
+            title: plan.createTrack.title,
+          },
+          index: plan.createTrack.index,
         },
-        index: plan.createTrack.index,
-      }),
+        addClipCmd,
+      ]),
     );
-    if (!created) return false;
   }
-  return send(
-    command({ type: 'add_clip', trackId: plan.trackId, clip: buildClip(plan.startTick) }),
-  );
+  return send(command(addClipCmd));
 }
 
 /** 检测当前时间轴中存在同轨重叠的片段列表，供一键整理历史重叠使用。 */

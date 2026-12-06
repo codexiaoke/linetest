@@ -1,4 +1,4 @@
-import { BrowserWindow, globalShortcut, screen, type WebPreferences } from 'electron';
+import { app, BrowserWindow, globalShortcut, screen, type WebPreferences } from 'electron';
 import type { CaptureState, DesktopRequest } from '@linetest/contracts';
 
 const shortcuts = [
@@ -51,7 +51,11 @@ export class CaptureHud {
       });
       this.window = hud;
       hud.setAlwaysOnTop(true, 'floating');
-      hud.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      // 保留常规应用身份，防止 macOS 自动隐藏 Dock 图标与 ⌘Tab 入口。
+      hud.setVisibleOnAllWorkspaces(true, {
+        visibleOnFullScreen: true,
+        skipTransformProcessType: true,
+      });
       hud.setContentProtection(true);
       hud.webContents.on('will-navigate', (event) => event.preventDefault());
       hud.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -97,8 +101,13 @@ export class CaptureHud {
     const main = this.owner;
     if (!main || main.isDestroyed()) return;
     if (main.isMinimized()) main.restore();
+    if (process.platform === 'darwin') {
+      app.setActivationPolicy?.('regular');
+      void app.dock?.show();
+    }
     main.show();
     main.focus();
+    if (process.platform === 'darwin') app.focus?.({ steal: true });
   }
   close() {
     // 先撤销窗口身份，再销毁窗口；已在途的 loadURL 和 IPC 不能复用旧身份。

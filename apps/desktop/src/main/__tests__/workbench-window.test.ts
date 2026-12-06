@@ -7,6 +7,9 @@ async function start(primary: boolean) {
     requestSingleInstanceLock: () => primary,
     quit: vi.fn(),
     whenReady: vi.fn(async () => {}),
+    setActivationPolicy: vi.fn(),
+    focus: vi.fn(),
+    dock: { show: vi.fn(async () => {}) },
   });
   const makeContents = () =>
     Object.assign(new EventEmitter(), {
@@ -125,9 +128,19 @@ it('工作台入口拒绝页面导航与新窗口，只向存活的工作台主�
   contents.mainFrame.url = 'about:blank';
   broadcast(snapshot);
   expect(contents.send).toHaveBeenCalledOnce();
+  expect(focus).toHaveBeenCalledOnce();
+  if (process.platform === 'darwin') {
+    expect(app.setActivationPolicy).toHaveBeenCalledWith('regular');
+    expect(app.dock.show).toHaveBeenCalledOnce();
+    expect(app.focus).toHaveBeenCalledWith({ steal: true });
+  }
+  focus.mockClear();
   app.emit('second-instance');
   expect(restore).toHaveBeenCalledOnce();
   expect(focus).toHaveBeenCalledOnce();
+  app.emit('activate');
+  expect(restore).toHaveBeenCalledTimes(2);
+  expect(focus).toHaveBeenCalledTimes(2);
 });
 
 it('第二个实例直接退出，工作台不会开始初始化', async () => {
@@ -205,7 +218,10 @@ it.each(['idle', 'before-quit'])(
     });
     expect(hud.setContentProtection).toHaveBeenCalledWith(true);
     expect(hud.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating');
-    expect(hud.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, { visibleOnFullScreen: true });
+    expect(hud.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
     expect(hud.showInactive).toHaveBeenCalledOnce();
     expect(main.hide).toHaveBeenCalledOnce();
     app.emit('window-all-closed');
@@ -240,6 +256,8 @@ it.each(['idle', 'before-quit'])(
       [{ type: 'retake_capture' }],
       [{ type: 'cancel_capture' }],
     ]);
+    main.show.mockClear();
+    main.focus.mockClear();
     if (exit === 'idle') broadcast({ capture: { status: 'idle' } });
     else app.emit('before-quit', { preventDefault() {} });
     expect(unregister.mock.calls.flat()).toEqual(keys);

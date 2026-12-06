@@ -57,6 +57,18 @@ function authorize(event: IpcMainInvokeEvent) {
   )
     throw new Error('拒绝非工作台窗口的请求');
 }
+/** 保持 macOS 常规应用激活策略并将工作台置前，避免窗口被其他应用遮挡且丢失 Dock 入口。 */
+function activateWorkbench(window: BrowserWindow, restoreMinimized = false) {
+  if (window.isDestroyed()) return;
+  if (restoreMinimized && window.isMinimized()) window.restore();
+  if (process.platform === 'darwin') {
+    app.setActivationPolicy?.('regular');
+    void app.dock?.show();
+  }
+  window.show();
+  window.focus();
+  if (process.platform === 'darwin') app.focus?.({ steal: true });
+}
 async function openWorkbench() {
   const isMac = process.platform === 'darwin';
   const window = new BrowserWindow({
@@ -84,6 +96,7 @@ async function openWorkbench() {
   });
   if (rendererEntry.isDev) await window.loadURL(renderer.href);
   else await window.loadFile(fileURLToPath(renderer));
+  activateWorkbench(window);
 }
 // 先由队列取消离屏任务，再等待编码子进程退出与临时文件清理，最后放行第二次退出。
 app.on('window-all-closed', () => {
@@ -120,14 +133,13 @@ app.on('before-quit', (event) => {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
+  const focusExistingWorkbench = () => {
     if (hud.window) return hud.window.showInactive();
     const window = [...windows].find((item) => !item.isDestroyed());
-    if (!window) return;
-    if (window.isMinimized()) window.restore();
-    window.show();
-    window.focus();
-  });
+    if (window) activateWorkbench(window, true);
+  };
+  app.on('second-instance', focusExistingWorkbench);
+  app.on('activate', focusExistingWorkbench);
   app
     .whenReady()
     .then(async () => {

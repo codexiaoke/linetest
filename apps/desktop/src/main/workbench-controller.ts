@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import {
   DesktopRequestSchema,
+  IdSchema,
   WorkbenchSnapshotSchema,
   type AppConfig,
   type DesktopRequest,
@@ -11,6 +12,9 @@ import {
 } from '@linetest/contracts';
 import { AcpHostManager } from './acp-host.js';
 import { AcpPolicy } from './acp-policy.js';
+import { ingestAsset, readAssetBytes } from './asset-ingest.js';
+import { generateNarration, type TtsSynthesizer } from './tts-service.js';
+import { exportSubtitles } from './subtitle-exporter.js';
 import { AppConfigStore } from './config-store.js';
 import { JobQueue } from './job-queue.js';
 import {
@@ -30,6 +34,8 @@ interface HostOptions {
   domain?: WorkDomainPort;
   frames?: FrameInspectorPort;
   chooseDirectory?: () => Promise<string | undefined>;
+  chooseAssetFile?: () => Promise<string | undefined>;
+  ttsSynthesizer?: TtsSynthesizer;
   authorizedSources?: (workDir: string) => readonly string[];
   bridgeEntry?: string;
   exportWork?: (
@@ -190,12 +196,43 @@ export class WorkbenchHostController {
     this.lifecycle = result.catch(() => {});
     return result;
   }
+  /** 此通道仅由已授权的工作台主帧调用，传入值只能在当前正式清单中按 ID 命中。 */
+  async readAsset(raw: unknown) {
+    const id = IdSchema.parse(raw);
+    await this.lifecycle;
+    const repo = this.current?.editor.repo;
+    if (!repo || this.closed) throw new Error('请先打开作品');
+    const asset = repo.work.assets.find((item) => item.id === id);
+    if (!asset) throw new Error('素材未登记');
+    const { mimeType, bytes } = await readAssetBytes(repo.directory, asset);
+    if (
+      this.closed ||
+      this.current?.editor.repo !== repo ||
+      !repo.work.assets.some((a) => a.id === id && a.sha256 === asset.sha256)
+    )
+      throw new Error('读取期间作品或素材登记已变更');
+    return { mimeType, bytes: new Uint8Array(bytes) };
+  }
   async dispatch(raw: unknown) {
     const req = DesktopRequestSchema.parse(raw);
     if (this.closed) throw new Error('工作台已关闭');
     if (req.type === 'create_work' || req.type === 'open_work')
       return this.sequence(() => this.open(req));
     if (req.type === 'close_work') return this.sequence(() => this.detach());
+    // 等待选择器、媒体探测或系统配音时持有当前作品的生命周期，切换作品须等操作收尾。
+    if (req.type === 'import_asset' || req.type === 'generate_tts')
+      return this.sequence(async () => {
+        const editor = this.current?.editor;
+        if (!editor) throw new Error('请先打开作品');
+        if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+        if (req.type === 'generate_tts')
+          return generateNarration(editor, req.clipId, req.voice, this.options.ttsSynthesizer);
+        if (!req.filePath && !this.options.chooseAssetFile)
+          throw new Error('素材文件选择器尚未接通');
+        const path = req.filePath ?? (await this.options.chooseAssetFile?.());
+        if (path)
+          editor.command(await ingestAsset(editor.repo.directory, editor.repo.work, path, req));
+      });
     if (req.type === 'set_preferred_agent')
       return this.sequence(async () => {
         const current = this.current;
@@ -250,6 +287,9 @@ export class WorkbenchHostController {
         return editor.tune(req.cardId, req.paramId, req.value);
       case 'cancel_job':
         return queue.cancel(req.jobId);
+      case 'export_subtitles':
+        exportSubtitles(repo.work, repo.directory, req.format, req.outputPath);
+        return;
       case 'start_export': {
         const run = this.options.exportWork;
         if (!run) throw new Error('导出编码器尚未接通');

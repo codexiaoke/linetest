@@ -1,9 +1,13 @@
+import type { VoiceWindow } from '@linetest/contracts';
+
 /** 音频与画面共用绝对作品时钟。取段和增益区间均已由宿主解析为秒。 */
 export interface AudioMixClip {
   startSeconds: number;
   durationSeconds: number;
   sourceStartSeconds: number;
   sourceDurationSeconds: number;
+  /** 仅背景音携带已合并的人声绝对区间，裁切或晚入场仍从相同的包络位置播放。 */
+  duckWindows?: VoiceWindow[];
   gains: { startSeconds: number; endSeconds: number; gainDb: number }[];
 }
 

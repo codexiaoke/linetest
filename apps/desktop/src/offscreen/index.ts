@@ -8,6 +8,7 @@ import {
   Output,
   Quality,
 } from 'mediabunny';
+import { NARRATION_DUCKING } from '@linetest/contracts';
 import type { OffscreenControls } from './protocol.js';
 
 declare global {
@@ -126,6 +127,21 @@ async function createAudioMix(durationSeconds: number, format: Mp4OutputFormat) 
         const level = context.createGain();
         level.gain.setValueAtTime(10 ** (gain.gainDb / 20), clip.startSeconds + gain.startSeconds);
         level.gain.setValueAtTime(1, clip.startSeconds + gain.endSeconds);
+        node.connect(level);
+        node = level;
+      }
+      if (clip.duckWindows?.length) {
+        const level = context.createGain();
+        const floor = 10 ** (NARRATION_DUCKING.gainDb / 20);
+        for (const { startSeconds, endSeconds } of clip.duckWindows) {
+          level.gain.setValueAtTime(1, startSeconds);
+          level.gain.linearRampToValueAtTime(
+            floor,
+            Math.min(startSeconds + NARRATION_DUCKING.attackSeconds, endSeconds),
+          );
+          level.gain.setValueAtTime(floor, endSeconds);
+          level.gain.linearRampToValueAtTime(1, endSeconds + NARRATION_DUCKING.releaseSeconds);
+        }
         node.connect(level);
         node = level;
       }

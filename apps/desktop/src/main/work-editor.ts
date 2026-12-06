@@ -154,10 +154,14 @@ export class WorkEditor {
     this.redoStack = [];
     this.changed();
   }
-  command(command: WorkCommand) {
-    this.edit(
-      WorkDocumentSchema.parse(this.domain.apply(this.repo.work, [command], { source: 'creator' })),
-    );
+  /** 整批命令先通过内核与定稿锁检查，再确保资源已归档，最后一次提交清单与撤销记录。 */
+  command(command: WorkCommand | WorkCommand[], ensureAssets?: () => void) {
+    const commands = Array.isArray(command) ? command : [command];
+    const next = commands.length
+      ? WorkDocumentSchema.parse(this.domain.apply(this.repo.work, commands, { source: 'creator' }))
+      : undefined;
+    ensureAssets?.();
+    if (next) this.edit(next);
   }
   history(action: 'undo' | 'redo') {
     const from = action === 'undo' ? this.undoStack : this.redoStack,

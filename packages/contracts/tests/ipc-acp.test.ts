@@ -1,6 +1,7 @@
 import { expect, expectTypeOf, it } from 'vitest';
 import {
   AppConfigSchema,
+  narrationDuckWindows,
   CanvasSelectionContextSchema,
   ChatMessageSchema,
   DesktopRequestSchema,
@@ -224,4 +225,39 @@ it('修改一个配置的默认导出帧率不影响其他配置', () => {
   const first = AppConfigSchema.parse({});
   first.defaultExportPreset.fps.numerator = 60;
   expect(AppConfigSchema.parse({}).defaultExportPreset.fps.numerator).toBe(30);
+});
+
+it('素材、配音和字幕请求封闭校验，字幕缺省为 SRT', () => {
+  for (const request of [
+    { type: 'import_asset' },
+    { type: 'import_asset', filePath: '/tmp/画面.png', insertAtTick: 0, trackId: 'overlay' },
+    { type: 'generate_tts', clipId: 'v', voice: 'Tingting' },
+    { type: 'export_subtitles', format: 'vtt', outputPath: '字幕.vtt' },
+  ])
+    expect(DesktopRequestSchema.parse(request)).toEqual(request);
+  expect(DesktopRequestSchema.parse({ type: 'export_subtitles' })).toEqual({
+    type: 'export_subtitles',
+    format: 'srt',
+  });
+  for (const request of [
+    { type: 'import_asset', insertAtTick: -1 },
+    { type: 'import_asset', path: '?' },
+    { type: 'generate_tts', clipId: ' ' },
+    { type: 'export_subtitles', format: 'txt' },
+  ])
+    expect(DesktopRequestSchema.safeParse(request).success).toBe(false);
+});
+
+it('重叠人声和短停顿只压低一次背景乐，长停顿后可重新起音', () => {
+  expect(
+    narrationDuckWindows([
+      { startSeconds: 2, endSeconds: 3 },
+      { startSeconds: 0.5, endSeconds: 1 },
+      { startSeconds: 0, endSeconds: 0.6 },
+      { startSeconds: 1.1, endSeconds: 1.2 },
+    ]),
+  ).toEqual([
+    { startSeconds: 0, endSeconds: 1.2 },
+    { startSeconds: 2, endSeconds: 3 },
+  ]);
 });

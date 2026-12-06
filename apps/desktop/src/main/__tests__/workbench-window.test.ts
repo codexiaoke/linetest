@@ -17,7 +17,15 @@ async function start(primary: boolean) {
   const focus = vi.fn();
   const restore = vi.fn();
   const subscribe = vi.fn<(broadcast: (snapshot: object) => void) => void>();
+  const windows = new Map<unknown, BrowserWindow>();
   class BrowserWindow extends EventEmitter {
+    constructor() {
+      super();
+      windows.set(contents, this);
+    }
+    static fromWebContents(sender: unknown) {
+      return windows.get(sender);
+    }
     webContents = contents;
     loadFile(path: string) {
       contents.mainFrame.url = pathToFileURL(path).href;
@@ -32,21 +40,27 @@ async function start(primary: boolean) {
     restore = restore;
     show = vi.fn();
   }
+  const readAsset = vi.fn();
+  const handle =
+    vi.fn<(channel: string, fn: (event: unknown, value?: unknown) => unknown) => void>();
+  const removeHandler = vi.fn();
   vi.doMock('electron', () => ({
     app,
     BrowserWindow,
     nativeTheme: new EventEmitter(),
     dialog: {},
-    ipcMain: { handle: vi.fn() },
+    ipcMain: { handle, removeHandler },
   }));
   vi.doMock('../workbench-controller.js', () => ({
     WorkbenchHostController: class {
       subscribe = subscribe;
+      readAsset = readAsset;
+      close = async () => {};
       broadcast = vi.fn();
     },
   }));
   await import('../index.js');
-  return { app, contents, focus, restore, subscribe };
+  return { app, contents, focus, restore, subscribe, readAsset, handle, removeHandler };
 }
 afterEach(() => {
   vi.doUnmock('electron');
@@ -82,4 +96,24 @@ it('第二个实例直接退出，工作台不会开始初始化', async () => {
   expect(app.quit).toHaveBeenCalledOnce();
   expect(app.whenReady).not.toHaveBeenCalled();
   expect(subscribe).not.toHaveBeenCalled();
+});
+
+it('媒体窄桥在调用宿主前核对发送窗口与主帧，退出时注销处理器', async () => {
+  const { app, contents, handle, readAsset, removeHandler } = await start(true);
+  const bridge = handle.mock.calls.find(([name]) => name === 'workbench:asset')?.[1];
+  if (!bridge) throw Error('缺少媒体桥');
+  for (const event of [
+    { sender: {}, senderFrame: contents.mainFrame },
+    { sender: contents, senderFrame: { ...contents.mainFrame } },
+  ])
+    expect(() => bridge(event, 'asset')).toThrow('拒绝');
+  expect(readAsset).not.toHaveBeenCalled();
+  bridge({ sender: contents, senderFrame: contents.mainFrame }, 'asset');
+  expect(readAsset).toHaveBeenCalledExactlyOnceWith('asset');
+  contents.mainFrame.url = 'about:blank';
+  expect(() => bridge({ sender: contents, senderFrame: contents.mainFrame }, 'asset')).toThrow(
+    '拒绝',
+  );
+  app.emit('before-quit', { preventDefault() {} });
+  expect(removeHandler).toHaveBeenCalledWith('workbench:asset');
 });

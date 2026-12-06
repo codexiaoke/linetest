@@ -1,11 +1,17 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
+  AssetBinarySchema,
+  IdSchema,
   DesktopRequestSchema,
   WorkbenchSnapshotSchema,
   type DesktopBridgeApi,
 } from '@linetest/contracts';
 
 const bridge: DesktopBridgeApi = {
+  async readAsset(assetId) {
+    const raw: unknown = await ipcRenderer.invoke('workbench:asset', IdSchema.parse(assetId));
+    return AssetBinarySchema.parse(raw);
+  },
   async getSnapshot() {
     const value: unknown = await ipcRenderer.invoke('workbench:snapshot');
     return WorkbenchSnapshotSchema.parse(value);

@@ -7,6 +7,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { fileURLToPath } from 'node:url';
+import { MEDIA_EXTENSIONS } from './asset-ingest.js';
 import { exportWorkToMp4 } from './media-exporter.js';
 import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
 import { WorkbenchHostController } from './workbench-controller.js';
@@ -86,6 +87,7 @@ app.on('before-quit', (event) => {
   const host = controller;
   ipcMain.removeHandler('workbench:snapshot');
   ipcMain.removeHandler('workbench:dispatch');
+  ipcMain.removeHandler('workbench:asset');
   nativeTheme.off('updated', host.broadcast);
   void host
     .close()
@@ -123,6 +125,13 @@ if (!app.requestSingleInstanceLock()) {
           return job.finally(() => exportsInProgress.delete(job));
         },
         systemTheme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
+        chooseAssetFile: async () => {
+          const result = await dialog.showOpenDialog({
+            properties: ['openFile'],
+            filters: [{ name: '图片、视频与音频', extensions: MEDIA_EXTENSIONS }],
+          });
+          return result.canceled ? undefined : result.filePaths[0];
+        },
         chooseDirectory: async () => {
           const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
           return result.canceled ? undefined : result.filePaths[0];
@@ -142,6 +151,10 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('workbench:snapshot', (event) => {
         authorize(event);
         return host.getSnapshot();
+      });
+      ipcMain.handle('workbench:asset', (event, raw: unknown) => {
+        authorize(event);
+        return host.readAsset(raw);
       });
       ipcMain.handle('workbench:dispatch', (event, raw: unknown) => {
         authorize(event);

@@ -18,6 +18,7 @@ import { WorkRepository } from '../work-repository.js';
 import { basicDomain } from '../ports.js';
 import { SessionLog } from '../session-log.js';
 import { WorkEditor } from '../work-editor.js';
+import { withMediaWork, voiceClip, tone, currentWork } from './media-fixtures.js';
 import { stagedIdentity } from '../scene-files.js';
 
 it('主进程请求可切换系统外观、撤销重做、重开快照并保存实际导出任务结果', async () => {
@@ -185,4 +186,39 @@ it('快照持续暴露最近作品列表，关闭作品回首页保留列表，�
     await host.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it('配音等待中切换作品，完成后提交到原作品，新作品不暴露旧素材', async () => {
+  let finish: ((value: Uint8Array) => void) | undefined;
+  const ttsSynthesizer = vi.fn(
+    () =>
+      new Promise<Uint8Array>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  await withMediaWork(
+    async (host, directory, root) => {
+      await host.dispatch({
+        type: 'command',
+        command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试。') },
+      });
+      const generation = host.dispatch({ type: 'generate_tts', clipId: 'v' });
+      await vi.waitFor(() => expect(ttsSynthesizer).toHaveBeenCalledOnce());
+      const switching = host.dispatch({
+        type: 'create_work',
+        directory: join(root, 'other'),
+        title: '新作品',
+      });
+      finish?.(tone());
+      await Promise.all([generation, switching]);
+      expect(currentWork(host).assets).toEqual([]);
+      await host.dispatch({ type: 'open_work', directory });
+      const asset = currentWork(host).assets[0];
+      if (!asset) throw Error('原作品缺少素材');
+      await expect(host.readAsset(asset.id)).resolves.toMatchObject({ mimeType: 'audio/wav' });
+      await host.dispatch({ type: 'close_work' });
+      await expect(host.readAsset(asset.id)).rejects.toThrow('打开作品');
+    },
+    { ttsSynthesizer },
+  );
 });

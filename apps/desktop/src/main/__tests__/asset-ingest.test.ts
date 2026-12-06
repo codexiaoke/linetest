@@ -1,0 +1,162 @@
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, it, vi } from 'vitest';
+import { mediaMime } from '../asset-ingest.js';
+import { currentWork, tone, withMediaWork } from './media-fixtures.js';
+
+it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一次撤销与重做', async () => {
+  let file: string | undefined;
+  const chooseAssetFile = vi.fn(async () => file);
+  await withMediaWork(
+    async (host, directory, root) => {
+      await host.dispatch({ type: 'import_asset' });
+      expect(host.getSnapshot().undoCount).toBe(0);
+      file = join(root, '图.PNG');
+      const bytes = Buffer.from(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQMHAAAAEEAJGibWOuAAAAAElFTkSuQmCC',
+        'base64',
+      );
+      writeFileSync(file, bytes);
+      await host.dispatch({ type: 'import_asset', insertAtTick: 300 });
+      const work = currentWork(host);
+      const asset = work.assets[0];
+      if (!asset) throw Error('缺少素材');
+      expect(asset).toMatchObject({
+        kind: 'image',
+        licenseStatus: 'unconfirmed',
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        location: { kind: 'external', path: file },
+      });
+      const image = work.tracks.find((t) => t.kind === 'overlay')?.clips[0];
+      expect(image).toMatchObject({
+        range: { startTick: 300, endTick: 240300 },
+        takes: [{ payload: { assetId: asset.id } }],
+      });
+      expect(await host.readAsset(asset.id)).toEqual({
+        mimeType: 'image/png',
+        bytes: new Uint8Array(bytes),
+      });
+      expect(readdirSync(join(directory, 'assets')).sort()).toEqual(['captures', 'generated']);
+      const duplicate = join(root, 'duplicate.png');
+      writeFileSync(duplicate, bytes);
+      await host.dispatch({ type: 'import_asset', filePath: duplicate });
+      expect(host.getSnapshot().undoCount).toBe(1);
+      await host.dispatch({ type: 'undo' });
+      expect(currentWork(host).assets).toEqual([]);
+      await expect(host.readAsset(asset.id)).rejects.toThrow('未登记');
+      await host.dispatch({ type: 'redo' });
+      expect(currentWork(host)).toEqual(work);
+      expect(JSON.parse(readFileSync(join(directory, 'linetest.json'), 'utf8'))).toEqual(work);
+      writeFileSync(file, '外部文件已更换');
+      await expect(host.readAsset(asset.id)).rejects.toThrow('指纹不符');
+      expect(chooseAssetFile).toHaveBeenCalledTimes(2);
+      await host.dispatch({
+        type: 'import_asset',
+        filePath: duplicate,
+        insertAtTick: 42,
+        trackId: 'main',
+      });
+      expect(currentWork(host).assets).toMatchObject([
+        { id: asset.id, location: { kind: 'external', path: duplicate } },
+      ]);
+      expect((await host.readAsset(asset.id)).bytes).toEqual(new Uint8Array(bytes));
+      expect(
+        currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[0]?.takes[0]?.payload,
+      ).toMatchObject({ assetId: asset.id });
+    },
+    { chooseAssetFile },
+  );
+});
+
+it('作品内 WAV 的 PCM 采样帧精确落音轨，未登记 ID、非法输入、缺失及越界归档均拒绝', async () => {
+  await withMediaWork(async (host, directory, root) => {
+    const path = join(directory, 'assets/声音.wav');
+    const bytes = tone(8001);
+    writeFileSync(path, bytes);
+    await expect(
+      host.dispatch({ type: 'import_asset', filePath: path, insertAtTick: 0, trackId: 'missing' }),
+    ).rejects.toThrow('轨道');
+    expect(currentWork(host).assets).toEqual([]);
+    await host.dispatch({ type: 'import_asset', filePath: path, insertAtTick: 600 });
+    const work = currentWork(host),
+      asset = work.assets[0];
+    if (!asset) throw Error('缺少素材');
+    expect(asset).toMatchObject({
+      durationTicks: 60008,
+      location: { kind: 'archived', path: 'assets/声音.wav' },
+    });
+    expect(work.tracks.find((t) => t.kind === 'audio')?.clips[0]).toMatchObject({
+      range: { startTick: 600, endTick: 60608 },
+      takes: [{ payload: { stream: 'audio', assetId: asset.id } }],
+    });
+    expect(await host.readAsset(asset.id)).toEqual({
+      mimeType: 'audio/wav',
+      bytes: new Uint8Array(bytes),
+    });
+    await expect(host.readAsset(path)).rejects.toThrow('未登记');
+    await expect(host.readAsset('  ')).rejects.toThrow();
+    await expect(host.readAsset({ path })).rejects.toThrow();
+    unlinkSync(path);
+    await expect(host.readAsset(asset.id)).rejects.toThrow('不存在');
+    const outside = join(root, 'outside.wav');
+    writeFileSync(outside, bytes);
+    symlinkSync(outside, path);
+    await expect(host.readAsset(asset.id)).rejects.toThrow('越界');
+  });
+});
+
+it('无法探测的视频仍以四秒落主轨，素材桥使用对应容器的 MIME', async () => {
+  await withMediaWork(async (host, _directory, root) => {
+    const path = join(root, 'movie.mov');
+    writeFileSync(path, 'synthetic');
+    await host.dispatch({ type: 'import_asset', filePath: path, insertAtTick: 0 });
+    const work = currentWork(host);
+    expect(work.tracks.find((t) => t.kind === 'main')?.clips[0]?.range).toEqual({
+      startTick: 0,
+      endTick: 240000,
+    });
+    expect(work.assets[0]?.durationTicks).toBeUndefined();
+    for (const [ext, mime] of Object.entries({
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      webp: 'image/webp',
+      mp4: 'video/mp4',
+      mov: 'video/quicktime',
+      webm: 'video/webm',
+      mp3: 'audio/mpeg',
+      m4a: 'audio/mp4',
+      aac: 'audio/aac',
+      ogg: 'audio/ogg',
+    }))
+      expect(mediaMime('a.' + ext)).toBe(mime);
+  });
+});
+
+it.each([true, false])('ffprobe 只有许可证合规后才可探测容器，合规=%s', async (allowed) => {
+  await withMediaWork(async (host, _directory, root) => {
+    const path = join(root, 'input.webm'),
+      probe = join(root, 'ffprobe'),
+      called = join(root, 'called');
+    writeFileSync(path, '合成测试容器');
+    writeFileSync(
+      probe,
+      `#!${process.execPath}
+if (process.argv.includes('-version')) console.log('ffprobe version test\\nconfiguration: ${allowed ? '--disable-gpl' : '--enable-gpl'}');
+else { require('node:fs').writeFileSync(${JSON.stringify(called)},'ok'); console.log('1.125'); }
+`,
+      { mode: 0o700 },
+    );
+    vi.stubEnv('PATH', root);
+    try {
+      await host.dispatch({ type: 'import_asset', filePath: path, insertAtTick: 0 });
+      const work = currentWork(host);
+      expect(work.tracks.find((t) => t.kind === 'main')?.clips[0]?.range.endTick).toBe(
+        allowed ? 67500 : 240000,
+      );
+      expect(readdirSync(root).includes('called')).toBe(allowed);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});

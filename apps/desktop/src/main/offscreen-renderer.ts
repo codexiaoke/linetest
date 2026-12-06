@@ -19,6 +19,7 @@ import {
   type MediaFrameImages,
 } from '@linetest/scene-runtime';
 import type { OffscreenControls } from '../offscreen/protocol.js';
+import { mediaMime, readAssetBytes } from './asset-ingest.js';
 import { workPath } from './acp-policy.js';
 import type { FrameInspectorPort } from './ports.js';
 
@@ -134,18 +135,13 @@ export async function withRasterizer<T>(
   }
 }
 
-const imageTypes = new Map([
-  ['.png', 'png'],
-  ['.jpg', 'jpeg'],
-  ['.jpeg', 'jpeg'],
-  ['.webp', 'webp'],
-]);
 const clickSchema = VideoToolSchemas.inspect_clip.output.shape.clicks;
 
 async function loadFrameAssets(
   work: WorkDocument,
   directory: string | undefined,
   signal: AbortSignal,
+  allowExternal = false,
 ) {
   const images: Record<string, MediaFrameImages[string]> = Object.create(null);
   const clicks: Record<string, MediaClicks[string]> = Object.create(null);
@@ -164,19 +160,23 @@ async function loadFrameAssets(
       asset.location.kind === 'external'
         ? relative(directory, asset.location.path).split(sep).join('/')
         : asset.location.path;
-    // 外部登记不等于 ACP 文件权限；仅接收真实位于作品中的文件。
-    if (isAbsolute(path) || path === '..' || path.startsWith('../')) continue;
-    const mime = imageTypes.get(extname(path).toLowerCase());
-    if (asset.kind === 'image' && mime) {
-      const file = workPath(directory, path);
-      const stat = statSync(file);
-      if (!stat.isFile() || stat.nlink !== 1) throw new Error('图片必须是作品内的独立文件');
-      images[asset.id] = {
-        0:
-          'data:image/' + mime + ';base64,' + (await readFile(file, { signal })).toString('base64'),
-      };
+    // 导出可读取创作者登记的图片；ACP 只读取作品内独立文件，旁车点击轨迹永不外查。
+    const outside = isAbsolute(path) || path === '..' || path.startsWith('../');
+    if (outside && !allowExternal) continue;
+    const mime = mediaMime(path);
+    if (asset.kind === 'image' && mime?.startsWith('image/')) {
+      let bytes: Buffer;
+      if (allowExternal && asset.location.kind === 'external') {
+        bytes = (await readAssetBytes(directory, asset, signal)).bytes;
+      } else {
+        const file = workPath(directory, path);
+        const stat = statSync(file);
+        if (!stat.isFile() || stat.nlink !== 1) throw new Error('图片必须是作品内的独立文件');
+        bytes = await readFile(file, { signal });
+      }
+      images[asset.id] = { 0: 'data:' + mime + ';base64,' + bytes.toString('base64') };
     }
-    if (!path.startsWith('assets/captures/')) continue;
+    if (outside || !path.startsWith('assets/captures/')) continue;
     const file = workPath(
       directory,
       path.slice(0, path.length - extname(path).length) + '.events.json',
@@ -202,10 +202,11 @@ export async function prepareOffscreenFrames(
   viewport: FrameViewport,
   signal: AbortSignal,
   directory?: string,
+  allowExternal = false,
 ) {
   signal.throwIfAborted();
   const timeline = resolveTimeline(work);
-  const { images, clicks } = await loadFrameAssets(work, directory, signal);
+  const { images, clicks } = await loadFrameAssets(work, directory, signal, allowExternal);
   const prepared = await prepareWorkScenes(work, timeline);
   return {
     prepared,

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   existsSync,
   mkdirSync,
@@ -251,6 +252,12 @@ function makeWork(directory: string) {
       ],
     },
   ];
+  work.tracks.push({
+    id: 'music',
+    kind: 'audio',
+    title: '背景音乐',
+    clips: [clip('music', { kind: 'media', stream: 'audio', assetId: 'tone' }, 0, 10010)],
+  });
   writeFileSync(join(directory, 'linetest.json'), JSON.stringify(WorkDocumentSchema.parse(work)));
 }
 
@@ -315,6 +322,11 @@ it('start_export 以预设的分数帧率写全四帧，静止图层只捕获两
     const filter = result.args[result.args.indexOf('-filter_complex') + 1];
     expect(filter).toContain('volume=-6dB');
     expect(filter).toContain('adelay=4004S:all=1');
+    expect(filter?.match(/aformat=channel_layouts=stereo/g)).toHaveLength(2);
+    expect(filter?.match(/aeval=/g)).toHaveLength(1);
+    expect(filter).toContain('val(ch)*(1-' + (1 - 10 ** (-10 / 20)));
+    expect(filter).toContain('clip((t-(' + 5005 / 60000 + '))/0.04,0,1)');
+    expect(filter).toContain('clip((t-(' + 10010 / 60000 + '))/0.16,0,1)');
     expect(result.args.at(-1)).toContain('/.' + basename(state.outputPath) + '.');
     expect(result.args.at(-1)).toMatch(/\.tmp\.mp4$/);
     expect(readdirSync(join(directory, 'exports'))).toEqual([basename(state.outputPath)]);
@@ -398,4 +410,31 @@ it('采用的视频没有源帧时，导出拒绝把质检空态写进成片', a
   expect(capture).not.toHaveBeenCalled();
   expect(existsSync(path)).toBe(false);
   expect(readdirSync(root).some((name) => name.endsWith('.tmp.mp4'))).toBe(false);
+});
+
+it('外部登记图片只在用户主动导出时送入离屏页，ACP 质检不读取外部字节', async () => {
+  const root = temporary(),
+    outside = join(temporary(), 'frame.png');
+  writeFileSync(outside, png);
+  const work = coreDomain.create('外部图', '16:9');
+  work.assets.push({
+    id: 'image',
+    kind: 'image',
+    licenseStatus: 'unconfirmed',
+    sha256: createHash('sha256').update(png).digest('hex'),
+    location: { kind: 'external', path: outside },
+  });
+  work.tracks[0]?.clips.push(clip('pic', { kind: 'media', assetId: 'image' }, 0, 6000));
+  const signal = new AbortController().signal;
+  const capture = vi.fn<(html: string) => Promise<Buffer>>(async () => png);
+  const factory = () => ({ capture, dispose() {} });
+  const inspector = new OffscreenFrameInspector(factory);
+  await inspector.inspect(work, { frameIndices: [0], aspectRatio: '16:9' }, signal, root);
+  expect(capture.mock.calls[0]?.[0]).not.toContain(png.toString('base64'));
+  capture.mockClear();
+  await exportWorkToMp4(work, preset, join(root, 'out.mp4'), signal, () => {}, root, {
+    ffmpegPath: fakeFfmpeg(root, false),
+    rasterizer: factory,
+  });
+  expect(capture.mock.calls[0]?.[0]).toContain('data:image/png;base64,' + png.toString('base64'));
 });

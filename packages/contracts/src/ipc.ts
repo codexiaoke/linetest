@@ -8,7 +8,7 @@ import {
   UiThemeSchema,
 } from './config.js';
 import { IdSchema } from './fields.js';
-import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema } from './time.js';
+import { AspectRatioSchema, FrameIndexSchema, TickSchema, TickRangeSchema } from './time.js';
 import { ProjectedWorkSchema, WorkDocumentSchema } from './work.js';
 
 /** 命名的整片历史版本快照摘要，供界面查看与回退。 */
@@ -97,6 +97,24 @@ export type ResolvedTimeline = z.infer<typeof ResolvedTimelineSchema>;
 /** 一项可观察的后台任务。 */
 export type JobRecord = z.infer<typeof JobRecordSchema>;
 
+/** 媒体窄桥只传输登记素材的二进制内容及其受支持的类型。 */
+export const AssetBinarySchema = z.strictObject({
+  mimeType: z.enum([
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+    'video/mp4',
+    'video/quicktime',
+    'video/webm',
+    'audio/wav',
+    'audio/mpeg',
+    'audio/mp4',
+    'audio/aac',
+    'audio/ogg',
+  ]),
+  bytes: z.instanceof(Uint8Array),
+});
+
 /** 渲染进程通过固定结构化请求发起用户操作；卡审阅与直接编辑拥有不同的命令入口。 */
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
@@ -113,6 +131,22 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('start_export'),
     preset: ExportPresetSchema.optional(),
+    outputPath: IdSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('import_asset'),
+    filePath: IdSchema.optional(),
+    insertAtTick: TickSchema.nonnegative().optional(),
+    trackId: IdSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('generate_tts'),
+    clipId: IdSchema,
+    voice: IdSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('export_subtitles'),
+    format: z.enum(['srt', 'vtt']).default('srt'),
     outputPath: IdSchema.optional(),
   }),
   z.strictObject({ type: z.literal('cancel_job'), jobId: IdSchema }),
@@ -153,9 +187,13 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   }),
 ]);
 /** 窄桥可发送的用户请求。 */
-export type DesktopRequest = z.infer<typeof DesktopRequestSchema>;
+export type DesktopRequest =
+  | z.infer<typeof DesktopRequestSchema>
+  | Extract<z.input<typeof DesktopRequestSchema>, { type: 'export_subtitles' }>;
 /** 预加载层只暴露结构化请求与只读订阅；调用方卸载时须调用订阅返回的清理函数。 */
 export interface DesktopBridgeApi {
+  /** 只按当前作品登记 ID 读取，失效引用或不可读的文件会被拒绝。 */
+  readAsset?(assetId: string): Promise<{ mimeType: string; bytes: Uint8Array }>;
   getSnapshot(): Promise<WorkbenchSnapshot>;
   dispatch(request: DesktopRequest): Promise<void>;
   subscribeSnapshot(listener: (snapshot: WorkbenchSnapshot) => void): () => void;

@@ -17,3 +17,4 @@ export * from './acp.js';
 export * from './tools.js';
 export * from './config.js';
 export * from './ipc.js';
+export * from './audio-mix.js';

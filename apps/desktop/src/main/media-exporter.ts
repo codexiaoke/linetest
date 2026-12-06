@@ -15,9 +15,17 @@ import { readFile } from 'node:fs/promises';
 import { basename, delimiter, dirname, extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import { shellPath } from 'shell-path';
-import { TICKS_PER_SECOND, type ExportPreset, type WorkDocument } from '@linetest/contracts';
+import {
+  NARRATION_DUCKING,
+  narrationDuckWindows,
+  TICKS_PER_SECOND,
+  type ExportPreset,
+  type WorkDocument,
+} from '@linetest/contracts';
 import type { PreparedWorkScenes } from '@linetest/scene-runtime';
 import type { AudioMixClip } from '../offscreen/protocol.js';
+import { safeExportTitle } from './export-path.js';
+import { verifyFfmpegLicenseBanner } from './ffmpeg-license.js';
 import { workPath } from './acp-policy.js';
 import {
   prepareOffscreenFrames,
@@ -26,15 +34,9 @@ import {
   type RasterizerFactory,
 } from './offscreen-renderer.js';
 
-const run = promisify(execFile);
+export { verifyFfmpegLicenseBanner } from './ffmpeg-license.js';
 
-/** 只有可辨认的配置横幅能放行；含 GPL 或 nonfree 的构建在启动任何编解码进程前即拒绝。 */
-export function verifyFfmpegLicenseBanner(versionText: string): void {
-  if (/--enable-(?:gpl|nonfree)\b/i.test(versionText))
-    throw new Error('FFmpeg 许可证不合规：请使用未启用 GPL / nonfree 的 LGPL 构建');
-  if (!/^ffmpeg version\s/im.test(versionText) || !/^\s*configuration:/im.test(versionText))
-    throw new Error('无法确认 FFmpeg 的构建配置及许可证');
-}
+const run = promisify(execFile);
 
 async function findFfmpeg(explicitPath: string | undefined, signal: AbortSignal) {
   const command = explicitPath ?? process.env.LINETEST_FFMPEG_PATH ?? 'ffmpeg';
@@ -74,7 +76,7 @@ function audioInputs(
   prepared: PreparedWorkScenes,
   directory: string,
 ): AudioInput[] {
-  const inputs: AudioInput[] = [];
+  const inputs: (AudioInput & { trackKind: 'voice' | 'audio' })[] = [];
   for (const clip of prepared.clips) {
     if (clip.trackKind !== 'voice' && clip.trackKind !== 'audio') continue;
     const p = clip.payload;
@@ -99,14 +101,19 @@ function audioInputs(
     const { startTick, endTick } = clip.timing.range;
     const durationSeconds = (endTick - startTick) / TICKS_PER_SECOND;
     const range = p.kind === 'media' ? p.sourceRange : undefined;
+    const sourceStart = range?.startTick ?? 0;
+    const sourceEnd = Math.min(
+      range?.endTick ?? sourceStart + endTick - startTick,
+      asset.durationTicks ?? Infinity,
+    );
+    if (sourceEnd <= sourceStart) continue;
     inputs.push({
+      trackKind: clip.trackKind,
       path,
       startSeconds: startTick / TICKS_PER_SECOND,
       durationSeconds,
-      sourceStartSeconds: (range?.startTick ?? 0) / TICKS_PER_SECOND,
-      sourceDurationSeconds: range
-        ? (range.endTick - range.startTick) / TICKS_PER_SECOND
-        : durationSeconds,
+      sourceStartSeconds: sourceStart / TICKS_PER_SECOND,
+      sourceDurationSeconds: (sourceEnd - sourceStart) / TICKS_PER_SECOND,
       gains: clip.effects.flatMap((effect) => {
         const start = Math.max(startTick, effect.startTick),
           end = Math.min(endTick, effect.endTick);
@@ -122,7 +129,26 @@ function audioInputs(
       }),
     });
   }
-  return inputs;
+  const windows = narrationDuckWindows(
+    inputs
+      .filter((i) => i.trackKind === 'voice')
+      .map((i) => ({
+        startSeconds: i.startSeconds,
+        endSeconds: i.startSeconds + Math.min(i.durationSeconds, i.sourceDurationSeconds),
+      })),
+  );
+  return inputs.map(({ trackKind, ...clip }) =>
+    trackKind === 'voice'
+      ? clip
+      : {
+          ...clip,
+          duckWindows: windows.filter(
+            (w) =>
+              w.startSeconds < clip.startSeconds + clip.durationSeconds &&
+              w.endSeconds + NARRATION_DUCKING.releaseSeconds > clip.startSeconds,
+          ),
+        },
+  );
 }
 
 function audioArgs(inputs: AudioInput[]) {
@@ -135,9 +161,19 @@ function audioArgs(inputs: AudioInput[]) {
         Math.min(clip.durationSeconds, clip.sourceDurationSeconds),
       'asetpts=PTS-STARTPTS',
       'aresample=48000',
+      // amix 默认沿用第一路布局；先归一为双声道，避免单声道旁白把立体声音乐折叠。
+      'aformat=channel_layouts=stereo',
       ...clip.gains.map(
         (g) => `volume=${g.gainDb}dB:enable='gte(t,${g.startSeconds})*lt(t,${g.endSeconds})'`,
       ),
+      // aeval 按采样计算线性振幅，两路编码器在相同的时间点到达相同的增益。
+      ...(clip.duckWindows ?? []).map((window) => {
+        const start = window.startSeconds - clip.startSeconds;
+        const end = window.endSeconds - clip.startSeconds;
+        const attack = Math.min(NARRATION_DUCKING.attackSeconds, end - start);
+        const depth = 1 - 10 ** (NARRATION_DUCKING.gainDb / 20);
+        return `aeval='val(ch)*(1-${depth}*clip((t-(${start}))/${attack},0,1)*(1-clip((t-(${end}))/${NARRATION_DUCKING.releaseSeconds},0,1)))':c=same`;
+      }),
       'adelay=' + Math.round(clip.startSeconds * 48_000) + 'S:all=1',
     ];
     return `[${i + 1}:a:0]${chain.join(',')}[a${i}]`;
@@ -358,8 +394,7 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
 
 let lastTimestamp = 0;
 function defaultOutputPath(directory: string, workTitle: string) {
-  const title =
-    [...workTitle.replace(/[^\p{L}\p{N} _-]/gu, '_').trim()].slice(0, 40).join('') || '作品';
+  const title = safeExportTitle(workTitle);
   // 同一毫秒内可发起多个后台任务，默认文件名也要保留各次导出的结果。
   let path: string;
   do {
@@ -390,6 +425,7 @@ export async function exportWorkToMp4(
     preset,
     signal,
     workDirectory,
+    true,
   );
   const audio = audioInputs(work, scenes.prepared, workDirectory);
   signal.throwIfAborted();

@@ -23,7 +23,7 @@ export function writeFileAtomic(
   });
 }
 /** 首次创建时独占目标名，可并发重试且不会覆盖既有清单或待审文件。 */
-export function createFileAtomic(filePath: string, content: string) {
+export function createFileAtomic(filePath: string, content: string | Uint8Array) {
   commitFile(filePath, content, 0o600, linkSync);
 }
 function commitFile(

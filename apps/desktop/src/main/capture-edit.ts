@@ -84,6 +84,7 @@ export function insertCapture(
     { type: 'register_asset', asset },
     { type: 'add_clip', trackId: track.id, clip },
   ]);
+  return clip.id;
 }
 
 // seek 与播放求值都从绝对源刻度换算。旧片段可能仍以初次播放窗口保存取段偏移。

@@ -4,10 +4,11 @@
 
 ```sh
 .build/release/mac-capture list-windows --exclude-pid "$$"
+.build/release/mac-capture focus-window --window-id 123 --pid 456
 .build/release/mac-capture record --window-id 123 --output /tmp/demo.mp4 --events /tmp/demo.events.json --fps 30
 ```
 
-`list-windows` 输出窗口数组。录制要求两个尚未存在的输出文件。工具通过 ScreenCaptureKit 捕获单个窗口，去除原生指针和阴影。首帧写入后 stdout 输出一行 `{"event":"ready"}`。输入一行 `stop`、关闭控制管道或发送 `SIGINT` / `SIGTERM` 均可停止。MP4 完成封装且事件文件原子落盘后才输出 `{"event":"completed"}` 并以 0 退出。错误原因写入 stderr。
+`list-windows` 输出窗口数组和所属进程 PID。`focus-window` 激活目标应用，省略 PID 时按窗口 ID 查找。已授权辅助功能且能匹配窗口时，会再将该窗口置前。录制要求两个尚未存在的输出文件。工具通过 ScreenCaptureKit 捕获单个窗口，去除原生指针和阴影。首帧写入后 stdout 输出一行 `{"event":"ready"}`。输入一行 `stop`、关闭控制管道或发送 `SIGINT` / `SIGTERM` 均可停止。MP4 完成封装且事件文件原子落盘后才输出 `{"event":"completed"}` 并以 0 退出。错误原因写入 stderr。
 
 旁车采用 v1 格式，首个已写入的视频帧为零点，每秒 60,000 刻度。左键点击只保留属于目标窗口的归一化坐标。两次画面变化或点击之间，连续至少 2.5 秒的静止时间可供裁剪。录制中的窗口尺寸变化按固定输出尺寸缩放。
 

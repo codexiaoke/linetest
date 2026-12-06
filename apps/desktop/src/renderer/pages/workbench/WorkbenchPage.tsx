@@ -1,4 +1,4 @@
-import { Activity, useState, useCallback, useRef } from 'react';
+import { Activity, useState, useCallback, useRef, useEffect, useEffectEvent } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import { AgentPanel } from '../../features/agent';
 import { ResourcePanel } from '../../features/resources';
@@ -46,6 +46,17 @@ export function WorkbenchPage({
     update({ selectedClipId: id });
     if (frame !== undefined) monitor.current?.seek(frame);
   }
+  const previousCapture = useRef(snapshot.lastCapturedClipId);
+  const selectCaptured = useEffectEvent((id: string) => {
+    const timing = view.timeline.clips.find((item) => item.clipId === id);
+    if (timing) select(id, timing.startFrame);
+  });
+  // 只响应本次入轨回执；取消、重拍、撤销或切回设置页均保留创作者自己的选区。
+  useEffect(() => {
+    const id = snapshot.lastCapturedClipId;
+    if (id && id !== previousCapture.current) selectCaptured(id);
+    previousCapture.current = id;
+  }, [snapshot.lastCapturedClipId]);
   async function attach(ctx: CanvasSelectionContext, svg: string) {
     const version = ++capture.current;
     setSelection(ctx);

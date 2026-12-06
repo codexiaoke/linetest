@@ -24,6 +24,7 @@
   --ui-playhead: #ff687d;
   --ui-backdrop: rgba(9, 9, 11, 0.68);
   --ui-shadow: 0 14px 46px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.23);
+  --ui-hud-shadow: 0 3px 9px rgba(0, 0, 0, 0.32);
   --ui-mono: ui-monospace, 'SFMono-Regular', monospace;
   --ui-titlebar-inset: 0px;
 }
@@ -55,6 +56,7 @@
   --ui-audio: #5264aa;
   --ui-playhead: #c6304a;
   --ui-backdrop: rgba(24, 24, 27, 0.35);
+  --ui-hud-shadow: 0 3px 9px rgba(24, 24, 27, 0.19);
   --ui-shadow: 0 14px 46px rgba(24, 24, 27, 0.13), 0 2px 8px rgba(24, 24, 27, 0.08);
 }
 /* 嵌入文档不加载工作台样式，浏览器也不对画面强制套用界面配色。 */

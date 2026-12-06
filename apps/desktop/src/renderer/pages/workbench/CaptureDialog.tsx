@@ -5,13 +5,13 @@ import { Badge, Button, Dialog, Icon, Switch, TextField } from '../../shared/ui'
 import { useCaptureWindows } from './useCaptureWindows';
 import s from './CaptureDialog.module.css';
 
-/** 两个偏好属于当前桌面会话，宿主在完成入轨时才创建对应特效。 */
+/** 光标与推近偏好随开拍请求登记，同一镜的重拍沿用。 */
 export interface CaptureOptions {
   autoCursor: boolean;
   autoZoom: boolean;
 }
 
-/** 仅允许录制列表里当前可见且已选中的窗口；首帧确认前保留弹窗。 */
+/** 仅允许录制列表里当前可见且已选中的窗口；宿主接受开拍请求后关闭弹窗。 */
 export function CaptureDialog({
   tick,
   send,
@@ -28,6 +28,7 @@ export function CaptureDialog({
   const { list, refresh } = useCaptureWindows();
   const [query, setQuery] = useState('');
   const [id, setId] = useState<number>();
+  const [countdown, setCountdown] = useState(true);
   const [starting, setStarting] = useState(false);
   const search = query.trim().toLocaleLowerCase();
   const windows =
@@ -44,6 +45,9 @@ export function CaptureDialog({
           type: 'start_capture',
           windowId: selected.windowId,
           windowTitle: selected.title.trim() || selected.appName.trim() || '未命名窗口',
+          pid: selected.pid,
+          countdownSeconds: countdown ? 3 : 0,
+          ...options,
           insertAtTick: tick,
         })
       )
@@ -109,6 +113,15 @@ export function CaptureDialog({
         ))}
       </div>
       <div className={s.options}>
+        <div>
+          <span>开录前 3 秒倒计时</span>
+          <Switch
+            aria-label="开录前 3 秒倒计时"
+            checked={countdown}
+            disabled={starting}
+            onChange={setCountdown}
+          />
+        </div>
         {(
           [
             ['autoCursor', '自动重绘平滑光标与点击波纹'],

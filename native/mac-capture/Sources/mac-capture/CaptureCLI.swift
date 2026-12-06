@@ -9,6 +9,7 @@ struct CaptureFailure: LocalizedError {
 
 struct WindowRow: Encodable {
   let windowId: CGWindowID
+  let pid: pid_t?
   let appName: String
   let title: String
   let width: Int
@@ -53,14 +54,17 @@ struct CaptureArguments {
   let values: [String: String]
 
   init(_ arguments: [String]) throws {
-    guard let command = arguments.first, ["list-windows", "record"].contains(command) else {
+    guard let command = arguments.first, ["list-windows", "focus-window", "record"].contains(command) else {
       throw CaptureFailure(
-        "用法：mac-capture list-windows 或 record --window-id ID --output 文件 --events 文件 [--fps 30] [--exclude-pid PID]"
+        "用法：mac-capture list-windows、focus-window --window-id ID [--pid PID] 或 record --window-id ID --output 文件 --events 文件 [--fps 30] [--exclude-pid PID]"
       )
     }
-    let allowed =
-      command == "record"
-      ? ["--window-id", "--output", "--events", "--fps", "--exclude-pid"] : ["--exclude-pid"]
+    let allowed: [String]
+    switch command {
+    case "record": allowed = ["--window-id", "--output", "--events", "--fps", "--exclude-pid"]
+    case "focus-window": allowed = ["--window-id", "--pid"]
+    default: allowed = ["--exclude-pid"]
+    }
     var options: [String: String] = [:]
     var args = arguments.dropFirst().makeIterator()
     while let key = args.next() {
@@ -70,8 +74,8 @@ struct CaptureArguments {
       }
       options[key] = value
     }
-    if let raw = options["--exclude-pid"] {
-      guard let parsed = pid_t(raw), parsed > 0 else { throw CaptureFailure("宿主 PID 无效") }
+    if let raw = options["--exclude-pid"] ?? options["--pid"] {
+      guard let parsed = pid_t(raw), parsed > 0 else { throw CaptureFailure("进程 PID 无效") }
       pid = parsed
     } else {
       pid = nil
@@ -113,13 +117,20 @@ enum CaptureCLI {
       try emit(
         windows.map {
           WindowRow(
-            windowId: $0.windowID, appName: $0.owningApplication?.applicationName ?? "",
+            windowId: $0.windowID, pid: $0.owningApplication?.processID,
+            appName: $0.owningApplication?.applicationName ?? "",
             title: $0.title ?? "", width: Int($0.frame.width), height: Int($0.frame.height))
         })
       return
     }
-    guard let id = UInt32(args.values["--window-id"] ?? ""), id > 0,
-      let output = args.values["--output"], let events = args.values["--events"],
+    guard let id = UInt32(args.values["--window-id"] ?? ""), id > 0 else {
+      throw CaptureFailure("目标窗口 ID 无效")
+    }
+    if args.command == "focus-window" {
+      try await focusWindow(id: id, pid: args.pid)
+      return
+    }
+    guard let output = args.values["--output"], let events = args.values["--events"],
       let fps = Int(args.values["--fps"] ?? "30"), (1...120).contains(fps)
     else {
       throw CaptureFailure("录制需要有效窗口 ID、MP4 与事件文件路径，帧率范围为 1 至 120。")

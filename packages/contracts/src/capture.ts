@@ -2,9 +2,10 @@ import { z } from 'zod';
 import { IdSchema } from './fields.js';
 import { TickRangeSchema, TickSchema } from './time.js';
 
-/** 原生窗口枚举只向工作台公开标识、标题与以点为单位的尺寸。 */
+/** 原生窗口枚举只向工作台公开标识、所属进程、标题与以点为单位的尺寸。 */
 export const CaptureWindowSchema = z.strictObject({
   windowId: z.int().positive(),
+  pid: z.int().positive().optional(),
   appName: z.string(),
   title: z.string(),
   width: z.int().positive(),
@@ -24,13 +25,23 @@ export const CaptureEventsSchema = z.strictObject({
   clicks: z.array(CaptureClickSchema),
   idleSpans: z.array(TickRangeSchema).default([]),
 });
-/** 仅在原生工具确认首帧后发布录制状态；开始时间供工作台显示计时。 */
+const captureTarget = {
+  windowId: z.int().positive(),
+  windowTitle: IdSchema,
+  autoCursor: z.boolean(),
+  autoZoom: z.boolean(),
+};
+/** 倒计时归零后等待首帧，原生工具确认后才开始显示录制时长。 */
 export const CaptureStateSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('idle') }),
   z.strictObject({
+    status: z.literal('countdown'),
+    ...captureTarget,
+    remainingSeconds: z.int().min(0).max(5),
+  }),
+  z.strictObject({
     status: z.literal('recording'),
-    windowId: z.int().positive(),
-    windowTitle: IdSchema,
+    ...captureTarget,
     startedAtMs: z.int().nonnegative(),
   }),
 ]);

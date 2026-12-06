@@ -7,6 +7,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import { fileURLToPath } from 'node:url';
+import { CaptureHud } from './capture-hud.js';
 import { MEDIA_EXTENSIONS } from './asset-ingest.js';
 import { exportWorkToMp4 } from './media-exporter.js';
 import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
@@ -29,18 +30,30 @@ function resolveRendererEntry(): { url: URL; isDev: boolean } {
 
 const rendererEntry = resolveRendererEntry();
 const renderer = rendererEntry.url;
+const preferences = {
+  sandbox: true,
+  contextIsolation: true,
+  nodeIntegration: false,
+  preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)),
+};
+const hud = new CaptureHud(new URL('?mode=capture-hud', renderer), preferences);
 let controller: WorkbenchHostController | undefined;
 let cleaned = false;
 let quitting = false;
 const windows = new Set<BrowserWindow>();
 const exportsInProgress = new Set<Promise<string>>();
+// 窗口身份与对应入口成对校验，悬浮窗和工作台不得互用对方的 URL。
+function trustedUrl(window: BrowserWindow) {
+  if (windows.has(window)) return renderer.href;
+  if (hud.window === window) return hud.url.href;
+}
 function authorize(event: IpcMainInvokeEvent) {
   const window = BrowserWindow.fromWebContents(event.sender);
   if (
     !window ||
-    !windows.has(window) ||
+    window.isDestroyed() ||
     event.senderFrame !== event.sender.mainFrame ||
-    event.senderFrame.url !== renderer.href
+    event.senderFrame.url !== trustedUrl(window)
   )
     throw new Error('拒绝非工作台窗口的请求');
 }
@@ -59,12 +72,7 @@ async function openWorkbench() {
           trafficLightPosition: { x: 14, y: 15 },
         }
       : {}),
-    webPreferences: {
-      sandbox: true,
-      contextIsolation: true,
-      nodeIntegration: false,
-      preload: fileURLToPath(new URL('../preload/index.cjs', import.meta.url)),
-    },
+    webPreferences: preferences,
   });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -78,12 +86,15 @@ async function openWorkbench() {
   else await window.loadFile(fileURLToPath(renderer));
 }
 // 先由队列取消离屏任务，再等待编码子进程退出与临时文件清理，最后放行第二次退出。
-app.on('window-all-closed', () => app.quit());
+app.on('window-all-closed', () => {
+  if (!windows.size && !quitting) app.quit();
+});
 app.on('before-quit', (event) => {
   if (cleaned || !controller) return;
   event.preventDefault();
   if (quitting) return;
   quitting = true;
+  hud.close();
   const host = controller;
   ipcMain.removeHandler('workbench:snapshot');
   ipcMain.removeHandler('workbench:dispatch');
@@ -110,6 +121,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
+    if (hud.window) return hud.window.showInactive();
     const window = [...windows].find((item) => !item.isDestroyed());
     if (!window) return;
     if (window.isMinimized()) window.restore();
@@ -141,11 +153,14 @@ if (!app.requestSingleInstanceLock()) {
       });
       controller = host;
       host.subscribe((snapshot) => {
-        for (const window of windows)
+        if (quitting) return;
+        hud.update(snapshot.capture, windows.values().next().value, (req) => host.dispatch(req));
+        const subscribers = hud.window ? [...windows, hud.window] : windows;
+        for (const window of subscribers)
           if (
             !window.isDestroyed() &&
             !window.webContents.isDestroyed() &&
-            window.webContents.mainFrame.url === renderer.href
+            window.webContents.mainFrame.url === trustedUrl(window)
           )
             window.webContents.send('workbench:changed', snapshot);
       });

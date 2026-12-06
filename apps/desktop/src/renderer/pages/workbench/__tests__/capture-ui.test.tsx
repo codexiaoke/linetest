@@ -28,6 +28,7 @@ it('窗口列表展示标题、应用和尺寸，两个特效开关反映当前�
   const html = dialog();
   for (const text of ['搜索窗口', '刷新窗口', '节点编辑器', '画图工具', '1280 × 720', '开始录制'])
     expect(html).toContain(text);
+  expect(html).toMatch(/aria-label="开录前 3 秒倒计时" aria-checked="true"/);
   expect(html).toMatch(/aria-label="自动重绘平滑光标与点击波纹" aria-checked="true"/);
   expect(html).toMatch(/aria-label="点击位置自动镜头推近" aria-checked="false"/);
   const changed = dialog({ autoCursor: false, autoZoom: true });
@@ -59,6 +60,7 @@ it('录制状态显示计时与播放头对应的旁白，离开句尾即清空�
     windowId: 7,
     windowTitle: '节点编辑器',
     startedAtMs: 10000,
+    ...options,
   } as const;
   const toolbar = (tick: number, capture: typeof snapshot.capture) =>
     renderToStaticMarkup(

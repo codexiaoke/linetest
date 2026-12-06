@@ -11,6 +11,7 @@ import {
   CaptureBridge,
   CaptureBridgeContext,
 } from '../shared/state';
+import { CaptureHudPage } from '../pages/capture-hud';
 import { AppRouter } from './AppRouter';
 import { primitives as ui } from '../shared/styles';
 import s from './DesktopApp.module.css';
@@ -18,9 +19,11 @@ import s from './DesktopApp.module.css';
 export function WorkbenchRoot({
   snapshot,
   children,
+  hud = false,
 }: {
   snapshot: WorkbenchSnapshot | undefined;
   children: React.ReactNode;
+  hud?: boolean;
 }) {
   const isMac =
     typeof navigator !== 'undefined' &&
@@ -28,7 +31,7 @@ export function WorkbenchRoot({
   return (
     <main
       id="workbench"
-      className={ui.workbench}
+      className={hud ? ui.workbench + ' ' + s.hud : ui.workbench}
       data-theme={snapshot?.uiTheme ?? 'dark'}
       data-macos={isMac ? 'true' : undefined}
     >
@@ -39,6 +42,9 @@ export function WorkbenchRoot({
 /** 固定预加载桥的 React 入口，所有请求的异常收敛到可关闭的错误条。 */
 export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
   const { snapshot, send, error, setError, report } = useWorkSnapshot(bridge);
+  const hud =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('mode') === 'capture-hud';
   const key = workKey(snapshot?.view);
   const session = useEditorSession(key);
   const assets = snapshot?.view.status !== 'empty' ? snapshot?.view.work.assets : undefined;
@@ -55,15 +61,17 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
     <ErrorContext.Provider value={{ message: error, dismiss: () => setError('') }}>
       <CaptureBridgeContext.Provider value={capture}>
         <AssetReaderContext.Provider value={cache}>
-          <WorkbenchRoot snapshot={snapshot}>
-            {snapshot ? (
-              <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
-            ) : (
-              <div className={s.loading}>
-                {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
-                <Button onClick={() => window.location.reload()}>重新载入</Button>
-              </div>
-            )}
+          <WorkbenchRoot snapshot={snapshot} hud={hud}>
+            {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
+            {!hud &&
+              (snapshot ? (
+                <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
+              ) : (
+                <div className={s.loading}>
+                  {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
+                  <Button onClick={() => window.location.reload()}>重新载入</Button>
+                </div>
+              ))}
             <ErrorBanner />
           </WorkbenchRoot>
         </AssetReaderContext.Provider>

@@ -78,6 +78,9 @@ export class WorkbenchHostController {
     return WorkbenchSnapshotSchema.parse({
       view: editor?.view() ?? { status: 'empty' },
       capture: opened?.capture.state,
+      captureInsertAtTick: opened?.capture.insertAtTick,
+      lastCapturedClipId: opened?.capture.lastClipId,
+      captureError: opened?.capture.failure?.message,
       undoCount: editor?.undoCount ?? 0,
       redoCount: editor?.redoCount ?? 0,
       snapshots: opened?.snapshots ?? [],
@@ -322,7 +325,9 @@ export class WorkbenchHostController {
       repo = editor.repo;
     switch (req.type) {
       case 'start_capture':
-        return current.capture.start(req.windowId, req.windowTitle, req.insertAtTick);
+        return current.capture.start(req);
+      case 'retake_capture':
+        return current.capture.retake();
       case 'stop_capture':
         return current.capture.stop(req.autoCursor, req.autoZoom);
       case 'command':

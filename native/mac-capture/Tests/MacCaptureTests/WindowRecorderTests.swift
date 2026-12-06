@@ -4,6 +4,16 @@ import XCTest
 @testable import mac_capture
 
 final class WindowRecorderTests: XCTestCase {
+  func testFocusArgumentsAllowOptionalTargetPID() throws {
+    let lookup = try CaptureArguments(["focus-window", "--window-id", "12"])
+    XCTAssertNil(lookup.pid)
+    XCTAssertEqual(lookup.values["--window-id"], "12")
+    let explicit = try CaptureArguments(["focus-window", "--window-id", "12", "--pid", "34"])
+    XCTAssertEqual(explicit.pid, 34)
+    XCTAssertThrowsError(try CaptureArguments(["focus-window", "--pid", "0"]))
+    XCTAssertThrowsError(try CaptureArguments(["focus-window", "--output", "/tmp/unused"]))
+  }
+
   func testCompositorRedrawComparesVisibleLumaAndChroma() throws {
     func syntheticFrame() throws -> CVPixelBuffer {
       var pixel: CVPixelBuffer?

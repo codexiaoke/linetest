@@ -25,6 +25,7 @@ export interface CaptureProcess {
 /** 真实工具和离线测试共用同一生命周期。窗口枚举随工作台退出中止。 */
 export interface CaptureRunner {
   list(signal: AbortSignal): Promise<CaptureWindow[]>;
+  focusWindow(windowId: number, pid: number | undefined, signal: AbortSignal): Promise<void>;
   start(target: CaptureTarget): CaptureProcess;
 }
 
@@ -54,6 +55,11 @@ export const nativeCaptureRunner: CaptureRunner = {
       killSignal: 'SIGKILL',
     });
     return CaptureWindowSchema.array().parse(JSON.parse(stdout));
+  },
+  async focusWindow(windowId, pid, signal) {
+    const args = ['focus-window', '--window-id', String(windowId)];
+    if (pid !== undefined) args.push('--pid', String(pid));
+    await run(binary(), args, { signal, timeout: 3000, killSignal: 'SIGKILL' });
   },
   start({ windowId, output, events }) {
     const child = spawn(

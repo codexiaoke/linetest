@@ -1,0 +1,1 @@
+export { CaptureHudPage } from './CaptureHudPage';

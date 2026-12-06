@@ -82,6 +82,10 @@ export const WorkbenchSnapshotSchema = z
       }),
     ]),
     capture: CaptureStateSchema.default({ status: 'idle' }),
+    // 悬浮窗以开拍时的播放头定位提词。入轨结果供工作台精确选中刚保存的片段。
+    captureInsertAtTick: TickSchema.nonnegative().optional(),
+    lastCapturedClipId: IdSchema.optional(),
+    captureError: z.string().optional(),
     snapshots: z.array(WorkSnapshotEntrySchema).default([]),
     recentWorks: z.array(RecentWorkEntrySchema).default([]),
     undoCount: z.int().nonnegative(),
@@ -130,15 +134,20 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('start_capture'),
     windowId: z.int().positive(),
+    pid: z.int().positive().optional(),
+    countdownSeconds: z.int().min(0).max(5).default(3),
+    autoCursor: z.boolean().default(true),
+    autoZoom: z.boolean().default(false),
     windowTitle: IdSchema,
     insertAtTick: TickSchema.nonnegative().optional(),
   }),
   z.strictObject({
     type: z.literal('stop_capture'),
-    autoCursor: z.boolean().default(true),
-    autoZoom: z.boolean().default(false),
+    autoCursor: z.boolean().optional(),
+    autoZoom: z.boolean().optional(),
   }),
   z.strictObject({ type: z.literal('cancel_capture') }),
+  z.strictObject({ type: z.literal('retake_capture') }),
   z.strictObject({ type: z.literal('trim_capture_idles'), clipId: IdSchema }),
   z.strictObject({ type: z.literal('remove_recent_work'), path: IdSchema }),
   z.strictObject({ type: z.literal('create_snapshot'), label: IdSchema }),
@@ -204,7 +213,7 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
 /** 窄桥可发送的用户请求。 */
 export type DesktopRequest =
   | z.infer<typeof DesktopRequestSchema>
-  | Extract<z.input<typeof DesktopRequestSchema>, { type: 'export_subtitles' | 'stop_capture' }>;
+  | Extract<z.input<typeof DesktopRequestSchema>, { type: 'export_subtitles' | 'start_capture' }>;
 /** 预加载层只暴露结构化请求与只读订阅；调用方卸载时须调用订阅返回的清理函数。 */
 export interface DesktopBridgeApi {
   /** 枚举可单独采集的窗口，权限错误原样传回。 */

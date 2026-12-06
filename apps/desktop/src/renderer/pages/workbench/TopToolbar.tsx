@@ -26,11 +26,10 @@ import {
 } from '@hugeicons/core-free-icons';
 import type { AspectRatio, WorkbenchSnapshot } from '@linetest/contracts';
 import { command, type Send, type WorkView } from '../../shared/model';
-
 import type { EditorSession } from '../../shared/state';
 import s from './TopToolbar.module.css';
 import { CaptureDialog } from './CaptureDialog';
-import { RecordingBar } from './RecordingBar';
+import { RecordingBar } from '../../features/capture';
 import { JobsDrawer } from './JobsDrawer';
 import { ExportDialog } from './ExportDialog';
 import { SnapshotHistoryDialog } from './SnapshotHistoryDialog';
@@ -56,7 +55,9 @@ export function TopToolbar({
   );
   const base = view.status === 'base';
   const options = { autoCursor: position.autoCursor ?? true, autoZoom: position.autoZoom ?? false };
-  const recording = snapshot.capture.status === 'recording' ? snapshot.capture : undefined;
+  const recording = snapshot.capture.status !== 'idle' ? snapshot.capture : undefined;
+  const captureTick = snapshot.captureInsertAtTick ?? tick;
+  const labels = { idle: '拍演示', countdown: '开录倒计时', recording: '录制中' };
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -152,7 +153,7 @@ export function TopToolbar({
             }
           >
             <Icon icon={RecordIcon} size={14} />
-            {recording ? '录制中' : '拍演示'}
+            {labels[snapshot.capture.status]}
           </Button>
           <DropdownMenu
             label="更多"
@@ -207,9 +208,7 @@ export function TopToolbar({
           </Button>
         </div>
       </div>
-      {recording && (
-        <RecordingBar recording={recording} options={options} send={send} tick={tick} view={view} />
-      )}
+      {recording && <RecordingBar capture={recording} send={send} tick={captureTick} view={view} />}
       {panel === 'capture' && !recording && base && (
         <CaptureDialog options={options} update={update} send={send} tick={tick} close={close} />
       )}

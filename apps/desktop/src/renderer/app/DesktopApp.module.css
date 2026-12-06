@@ -1,3 +1,8 @@
 .loading {
   padding: 2rem;
 }
+
+:global(#workbench).hud {
+  background: transparent;
+  overflow: hidden;
+}

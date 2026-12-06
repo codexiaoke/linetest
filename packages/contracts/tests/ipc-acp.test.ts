@@ -17,18 +17,24 @@ import { card, clip, emptySnapshot, move, narration, work } from './fixtures.js'
 
 it('采集窄桥默认值兼容已有快照，窗口、坐标和等待区间拒绝非法输入', () => {
   expect(WorkbenchSnapshotSchema.parse(emptySnapshot).capture).toEqual({ status: 'idle' });
-  expect(DesktopRequestSchema.parse({ type: 'stop_capture' })).toEqual({
-    type: 'stop_capture',
+  const start = { type: 'start_capture', windowId: 2, windowTitle: 'A', insertAtTick: 0 };
+  expect(DesktopRequestSchema.parse(start)).toEqual({
+    ...start,
+    countdownSeconds: 3,
     autoCursor: true,
     autoZoom: false,
   });
   for (const request of [
-    { type: 'start_capture', windowId: 2, windowTitle: 'A', insertAtTick: 0 },
+    { type: 'stop_capture' },
+    { type: 'retake_capture' },
     { type: 'cancel_capture' },
     { type: 'trim_capture_idles', clipId: 'a' },
   ])
     expect(DesktopRequestSchema.parse(request)).toEqual(request);
   for (const request of [
+    { ...start, countdownSeconds: 6 },
+    { ...start, countdownSeconds: -1 },
+    { ...start, pid: 0 },
     { type: 'start_capture', windowId: 0, windowTitle: 'A' },
     { type: 'stop_capture', path: '/tmp/private' },
     { type: 'trim_capture_idles', clipId: ' ' },

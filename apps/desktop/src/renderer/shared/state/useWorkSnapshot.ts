@@ -58,7 +58,18 @@ export function useWorkSnapshot(bridge: DesktopBridgeApi) {
     (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
     [],
   );
-  useEffect(() => subscribeWorkbench(bridge, setSnapshot, report), [bridge, report]);
+  useEffect(() => {
+    let lastFailure: string | undefined;
+    return subscribeWorkbench(
+      bridge,
+      (next) => {
+        if (next.captureError && next.captureError !== lastFailure) report(next.captureError);
+        lastFailure = next.captureError;
+        setSnapshot(next);
+      },
+      report,
+    );
+  }, [bridge, report]);
   const send = useCallback(
     async (request: DesktopRequest) => {
       try {

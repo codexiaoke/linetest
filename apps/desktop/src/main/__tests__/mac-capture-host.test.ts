@@ -18,7 +18,7 @@ import {
 } from '../mac-capture-runner.js';
 import { currentWork, withMediaWork } from './media-fixtures.js';
 
-const start = { type: 'start_capture', windowId: 12, windowTitle: '示例窗口' };
+const start = { type: 'start_capture', countdownSeconds: 0, windowId: 12, windowTitle: '示例窗口' };
 const stop = { type: 'stop_capture', autoZoom: true };
 const events: CaptureEvents = {
   schemaVersion: 1,
@@ -67,6 +67,7 @@ function synthetic(
   let target: CaptureTarget;
   const runner: CaptureRunner = {
     list: async () => [],
+    focusWindow: vi.fn(async () => {}),
     start(paths) {
       target = paths;
       writeFileSync(paths.output, '临时画面');
@@ -375,6 +376,7 @@ it.runIf(process.platform === 'darwin')(
         const row = { windowId: 12, appName: '测试', title: '测试窗口', width: 1280, height: 800 };
         const script = `#!/usr/bin/env node
 const fs = require('node:fs'), a = process.argv, value = k => a[a.indexOf(k)+1];
+if (a[2] === 'focus-window') process.exit(value('--window-id') === '12' && value('--pid') === '271' ? 0 : 3);
 if (Number(value('--exclude-pid')) !== process.ppid) process.exit(2);
 if (a[2] === 'list-windows') console.log(JSON.stringify([${JSON.stringify(row)}]));
 else {
@@ -390,7 +392,7 @@ else {
         writeFileSync(bin, script, { mode: 0o700 });
         vi.stubEnv('LINETEST_MAC_CAPTURE_BIN', bin);
         expect(await host.listCaptureWindows()).toEqual([row]);
-        await host.dispatch(start);
+        await host.dispatch({ ...start, pid: 271 });
         await host.dispatch(stop);
         expect(host.getSnapshot().undoCount).toBe(1);
         writeFileSync(bin, script.replace('"width":1280', '"width":0'));
@@ -402,3 +404,130 @@ else {
     );
   },
 );
+
+it('默认倒数三秒才开录，倒计时与录制中重拍都沿用目标和入轨选项', async () => {
+  vi.useFakeTimers();
+  const first = synthetic(),
+    second = synthetic();
+  const startProcess = vi
+    .fn()
+    .mockImplementationOnce(first.runner.start)
+    .mockImplementationOnce(second.runner.start);
+  const runner = { ...first.runner, start: startProcess };
+  await withMediaWork(
+    async (host, dir) => {
+      await host.dispatch({
+        type: 'start_capture',
+        windowId: 12,
+        windowTitle: '节点编辑器',
+        pid: 321,
+        insertAtTick: 240,
+        autoCursor: false,
+        autoZoom: true,
+      });
+      const expectCount = (remainingSeconds: number) =>
+        expect(host.getSnapshot().capture).toMatchObject({ status: 'countdown', remainingSeconds });
+      expectCount(3);
+      await vi.advanceTimersByTimeAsync(1000);
+      expectCount(2);
+      await host.dispatch({ type: 'retake_capture' });
+      expectCount(3);
+      await vi.advanceTimersByTimeAsync(2000);
+      expectCount(1);
+      expect(startProcess).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(host.getSnapshot().capture).toMatchObject({
+        status: 'recording',
+        autoCursor: false,
+        autoZoom: true,
+      });
+      const changes: string[] = [];
+      host.subscribe((s) => changes.push(s.capture.status));
+      await host.dispatch({ type: 'retake_capture' });
+      expect(changes).not.toContain('idle');
+      expectCount(3);
+      expect(existsSync(first.paths().output)).toBe(false);
+      expect(existsSync(first.paths().events)).toBe(false);
+      expect(host.getSnapshot().undoCount).toBe(0);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(runner.focusWindow).toHaveBeenCalledTimes(3);
+      expect(runner.focusWindow).toHaveBeenCalledWith(12, 321, expect.any(AbortSignal));
+      await host.dispatch({ type: 'stop_capture' });
+      expect(readdirSync(join(dir, 'assets/captures'))).toHaveLength(2);
+      const saved = currentWork(host).tracks[0]?.clips[0];
+      expect(host.getSnapshot()).toMatchObject({ lastCapturedClipId: saved?.id, undoCount: 1 });
+      expect(saved?.range.startTick).toBe(240);
+      expect(saved?.effects.map((e) => e.kind)).toEqual(['zoom', 'zoom']);
+    },
+    { captureRunner: runner },
+  );
+});
+
+it.each(['cancel_capture', 'stop_capture', 'close_work'])(
+  '倒计时中 %s 会释放定时器且不创建临时文件',
+  async (type) => {
+    vi.useFakeTimers();
+    const f = synthetic();
+    const runner = { ...f.runner, start: vi.fn(f.runner.start) };
+    await withMediaWork(
+      async (host, dir) => {
+        await host.dispatch({ ...start, countdownSeconds: 3 });
+        await vi.advanceTimersByTimeAsync(1000);
+        await host.dispatch({ type });
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(host.getSnapshot().capture).toEqual({ status: 'idle' });
+        expect(runner.start).not.toHaveBeenCalled();
+        expect(readdirSync(join(dir, 'assets/captures'))).toEqual([]);
+      },
+      { captureRunner: runner },
+    );
+  },
+);
+
+it('置前失败仍可不倒数开录，停止覆盖项只改变指定特效', async () => {
+  const f = synthetic(),
+    focusWindow = vi.fn(async () => {
+      throw new Error('无法激活');
+    });
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    await withMediaWork(
+      async (host) => {
+        await host.dispatch({ ...start, pid: 123, autoZoom: true });
+        expect(focusWindow).toHaveBeenCalledWith(12, 123, expect.any(AbortSignal));
+        expect(host.getSnapshot().capture.status).toBe('recording');
+        await host.dispatch({ type: 'stop_capture', autoCursor: false });
+        expect(currentWork(host).tracks[0]?.clips[0]?.effects.map((e) => e.kind)).toEqual([
+          'zoom',
+          'zoom',
+        ]);
+      },
+      { captureRunner: { ...f.runner, focusWindow } },
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('目标置前命令未完成时照常递减，取消后迟到的回执不会录制', async () => {
+  vi.useFakeTimers();
+  const focused = gate(),
+    f = synthetic();
+  const runner = { ...f.runner, start: vi.fn(f.runner.start), focusWindow: () => focused.promise };
+  await withMediaWork(
+    async (host) => {
+      await host.dispatch({ ...start, countdownSeconds: 2 });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(host.getSnapshot().capture).toMatchObject({
+        status: 'countdown',
+        remainingSeconds: 1,
+      });
+      await host.dispatch({ type: 'cancel_capture' });
+      focused.accept();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(runner.start).not.toHaveBeenCalled();
+      expect(host.getSnapshot().capture).toEqual({ status: 'idle' });
+    },
+    { captureRunner: runner },
+  );
+});

@@ -8,25 +8,36 @@ async function start(primary: boolean) {
     quit: vi.fn(),
     whenReady: vi.fn(async () => {}),
   });
-  const contents = Object.assign(new EventEmitter(), {
-    setWindowOpenHandler: vi.fn<(handler: () => { action: string }) => void>(),
-    mainFrame: { url: '' },
-    isDestroyed: vi.fn(() => false),
-    send: vi.fn(),
-  });
+  const makeContents = () =>
+    Object.assign(new EventEmitter(), {
+      setWindowOpenHandler: vi.fn<(handler: () => { action: string }) => void>(),
+      mainFrame: { url: '' },
+      isDestroyed: vi.fn(() => false),
+      send: vi.fn(),
+    });
+  const contents = makeContents();
   const focus = vi.fn();
   const restore = vi.fn();
   const subscribe = vi.fn<(broadcast: (snapshot: object) => void) => void>();
   const windows = new Map<unknown, BrowserWindow>();
   class BrowserWindow extends EventEmitter {
-    constructor() {
+    constructor(readonly options: object) {
       super();
-      windows.set(contents, this);
+      windows.set(this.webContents, this);
     }
     static fromWebContents(sender: unknown) {
       return windows.get(sender);
     }
-    webContents = contents;
+    webContents = windows.size ? makeContents() : contents;
+    hide = vi.fn();
+    showInactive = vi.fn();
+    setAlwaysOnTop = vi.fn();
+    setVisibleOnAllWorkspaces = vi.fn();
+    setContentProtection = vi.fn();
+    destroy = vi.fn(() => this.emit('closed'));
+    async loadURL(url: string) {
+      this.webContents.mainFrame.url = url;
+    }
     loadFile(path: string) {
       contents.mainFrame.url = pathToFileURL(path).href;
     }
@@ -46,16 +57,24 @@ async function start(primary: boolean) {
   const handle =
     vi.fn<(channel: string, fn: (event: unknown, value?: unknown) => unknown) => void>();
   const removeHandler = vi.fn();
+  const register = vi.fn<(key: string, run: () => void) => boolean>(() => true);
+  const unregister = vi.fn();
+  const dispatch = vi.fn(async () => {});
+  const getSnapshot = vi.fn();
   vi.doMock('electron', () => ({
     app,
     BrowserWindow,
     nativeTheme: new EventEmitter(),
     dialog: {},
+    globalShortcut: { register, unregister },
+    screen: { getPrimaryDisplay: () => ({ workArea: { x: 10, y: 20, width: 1000, height: 800 } }) },
     ipcMain: { handle, removeHandler },
   }));
   vi.doMock('../workbench-controller.js', () => ({
     WorkbenchHostController: class {
       subscribe = subscribe;
+      dispatch = dispatch;
+      getSnapshot = getSnapshot;
       readAsset = readAsset;
       listCaptureWindows = listCaptureWindows;
       readCaptureEvents = readCaptureEvents;
@@ -75,6 +94,11 @@ async function start(primary: boolean) {
     readCaptureEvents,
     handle,
     removeHandler,
+    windows,
+    register,
+    unregister,
+    dispatch,
+    getSnapshot,
   };
 }
 afterEach(() => {
@@ -92,7 +116,7 @@ it('工作台入口拒绝页面导航与新窗口，只向存活的工作台主�
   expect(contents.setWindowOpenHandler.mock.calls[0]?.[0]()).toEqual({ action: 'deny' });
   const broadcast = subscribe.mock.calls[0]?.[0];
   if (!broadcast) throw new Error('工作台尚未订阅快照');
-  const snapshot = {};
+  const snapshot = { capture: { status: 'idle' } };
   broadcast(snapshot);
   expect(contents.send).toHaveBeenCalledWith('workbench:changed', snapshot);
   contents.isDestroyed.mockReturnValue(true);
@@ -155,4 +179,93 @@ it('媒体窄桥在调用宿主前核对发送窗口与主帧，退出时注销�
   );
   app.emit('before-quit', { preventDefault() {} });
   expect(removeHandler).toHaveBeenCalledWith('workbench:asset');
+});
+
+it.each(['idle', 'before-quit'])(
+  '拍摄中仅授权独立悬浮窗及其精确入口，%s 时回收窗口、快捷键并聚焦主窗',
+  async (exit) => {
+    const { app, subscribe, windows, handle, register, unregister, dispatch, getSnapshot } =
+      await start(true);
+    const main = [...windows.values()][0];
+    const broadcast = subscribe.mock.calls[0]?.[0];
+    const snapshot = handle.mock.calls.find(([name]) => name === 'workbench:snapshot')?.[1];
+    if (!main || !broadcast || !snapshot) throw Error('缺少工作台入口');
+    broadcast({ capture: { status: 'countdown' } });
+    await Promise.resolve();
+    const hud = [...windows.values()][1];
+    if (!hud) throw Error('缺少悬浮窗');
+    expect(hud.options).toMatchObject({
+      x: 230,
+      y: 686,
+      width: 560,
+      height: 112,
+      show: false,
+      transparent: true,
+      frame: false,
+    });
+    expect(hud.setContentProtection).toHaveBeenCalledWith(true);
+    expect(hud.setAlwaysOnTop).toHaveBeenCalledWith(true, 'floating');
+    expect(hud.setVisibleOnAllWorkspaces).toHaveBeenCalledWith(true, { visibleOnFullScreen: true });
+    expect(hud.showInactive).toHaveBeenCalledOnce();
+    expect(main.hide).toHaveBeenCalledOnce();
+    app.emit('window-all-closed');
+    expect(app.quit).not.toHaveBeenCalled();
+    const contents = hud.webContents,
+      url = contents.mainFrame.url;
+    expect(url).toBe(main.webContents.mainFrame.url + '?mode=capture-hud');
+    const event = { sender: contents, senderFrame: contents.mainFrame };
+    snapshot(event);
+    expect(getSnapshot).toHaveBeenCalledOnce();
+    expect(() => snapshot({ sender: contents, senderFrame: { ...contents.mainFrame } })).toThrow(
+      '拒绝',
+    );
+    contents.mainFrame.url = main.webContents.mainFrame.url;
+    expect(() => snapshot(event)).toThrow('拒绝');
+    contents.send.mockClear();
+    broadcast({ capture: { status: 'recording' } });
+    expect(contents.send).not.toHaveBeenCalled();
+    contents.mainFrame.url = url;
+    broadcast({ capture: { status: 'recording' } });
+    expect(contents.send).toHaveBeenCalledOnce();
+    expect(windows.size).toBe(2);
+    const keys = [
+      'CommandOrControl+Shift+.',
+      'CommandOrControl+Shift+R',
+      'CommandOrControl+Shift+Escape',
+    ];
+    expect(register.mock.calls.map(([key]) => key)).toEqual(keys);
+    for (const [, action] of register.mock.calls) action();
+    expect(dispatch.mock.calls).toEqual([
+      [{ type: 'stop_capture' }],
+      [{ type: 'retake_capture' }],
+      [{ type: 'cancel_capture' }],
+    ]);
+    if (exit === 'idle') broadcast({ capture: { status: 'idle' } });
+    else app.emit('before-quit', { preventDefault() {} });
+    expect(unregister.mock.calls.flat()).toEqual(keys);
+    expect(hud.destroy).toHaveBeenCalledOnce();
+    expect(main.restore).toHaveBeenCalledOnce();
+    expect(main.show).toHaveBeenCalledOnce();
+    expect(main.focus).toHaveBeenCalledOnce();
+    expect(() => snapshot(event)).toThrow('拒绝');
+  },
+);
+
+it('已有应用占用部分按键时仍可开拍，结束时只注销已注册的快捷键', async () => {
+  const { subscribe, register, unregister, windows } = await start(true);
+  register.mockReturnValueOnce(false).mockImplementationOnce(() => {
+    throw Error('无法注册');
+  });
+  const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  try {
+    const broadcast = subscribe.mock.calls[0]?.[0];
+    if (!broadcast) throw Error('缺少快照订阅');
+    broadcast({ capture: { status: 'recording' } });
+    await Promise.resolve();
+    expect([...windows.values()][1]?.showInactive).toHaveBeenCalledOnce();
+    broadcast({ capture: { status: 'idle' } });
+    expect(unregister).toHaveBeenCalledExactlyOnceWith('CommandOrControl+Shift+Escape');
+  } finally {
+    warning.mockRestore();
+  }
 });

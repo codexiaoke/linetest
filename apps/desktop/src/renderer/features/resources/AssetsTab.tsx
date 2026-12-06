@@ -1,18 +1,12 @@
-import { useState } from 'react';
-import { createMediaClip, mediaTrackKind } from '@linetest/contracts';
-import { RecordIcon } from '@hugeicons/core-free-icons';
+import { useContext, useEffect, useState } from 'react';
+import { createMediaClip, mediaTrackKind, type AssetRecord } from '@linetest/contracts';
+import { Add01Icon, Film02Icon, Image02Icon, RecordIcon } from '@hugeicons/core-free-icons';
 import { command, timecode } from '../../shared/model';
-import { Badge, Button, Icon, SegmentedControl } from '../../shared/ui';
-import { primitives as ui } from '../../shared/styles';
+import { AssetReaderContext } from '../../shared/state';
+import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import type { ResourcePanelProps } from './ResourcePanel';
 import s from './AssetsTab.module.css';
 
-const LICENSES = {
-  unconfirmed: '待确认',
-  owned: '自有',
-  licensed: '已授权',
-  restricted: '受限',
-} as const;
 const MEDIA_TYPES = {
   video: '视频',
   image: '图片',
@@ -23,16 +17,78 @@ const MEDIA_TYPES = {
 
 type AssetFilter = 'all' | 'video' | 'image';
 
-/** 素材抽屉聚焦视觉素材与录屏；音频归入音频面板，出处与授权维护归入批注审校。 */
+/** 读取缓存中的原始字节并展示静态图片或视频首帧缩略图；卸载或切换指纹时及时释放对象地址。 */
+function AssetThumbnail({ asset }: { asset: AssetRecord }) {
+  const cache = useContext(AssetReaderContext);
+  const [url, setUrl] = useState<string>();
+  const supported = asset.kind === 'image' || asset.kind === 'video';
+  useEffect(() => {
+    if (!cache || !supported || typeof URL === 'undefined' || !('createObjectURL' in URL)) return;
+    let active = true;
+    let created: string | undefined;
+    void cache
+      .get(asset)
+      .blob()
+      .then((blob) => {
+        if (!active) return;
+        created = URL.createObjectURL(blob);
+        setUrl(created);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [cache, asset, supported]);
+
+  if (url && asset.kind === 'image') return <img className={s.media} src={url} alt="" />;
+  if (url && asset.kind === 'video') {
+    return (
+      <video
+        className={s.media}
+        src={url + '#t=0.1'}
+        muted
+        playsInline
+        preload="metadata"
+        aria-hidden="true"
+      />
+    );
+  }
+  return (
+    <span className={s.placeholder} aria-hidden="true">
+      <Icon icon={asset.kind === 'video' ? Film02Icon : Image02Icon} size={20} />
+    </span>
+  );
+}
+
+/** 素材抽屉以双列缩略图网格展示视觉素材与录屏；音频归入音频面板，授权与出处归入批注审校。 */
 export function AssetsTab({ view, send, tick, onOpenCapture }: ResourcePanelProps) {
   const [filter, setFilter] = useState<AssetFilter>('all');
   const editable = view.status === 'base';
+
+  // 反查时间轴片段标题，录屏优先显示可读窗口名而非随机哈希文件名。
+  const clipTitles = new Map<string, string>();
+  for (const track of view.work.tracks) {
+    for (const clip of track.clips) {
+      for (const take of clip.takes) {
+        if (
+          take.payload.kind === 'media' &&
+          clip.title.trim() &&
+          !clipTitles.has(take.payload.assetId)
+        ) {
+          clipTitles.set(take.payload.assetId, clip.title.trim());
+        }
+      }
+    }
+  }
+
   const visualAssets = view.work.assets.filter((asset) => asset.kind !== 'audio');
   const visible = visualAssets.filter((asset) => {
     if (filter === 'video') return asset.kind === 'video';
     if (filter === 'image') return asset.kind === 'image' || asset.kind === 'image_sequence';
     return true;
   });
+
   return (
     <>
       <div className={s.toolbar}>
@@ -62,61 +118,75 @@ export function AssetsTab({ view, send, tick, onOpenCapture }: ResourcePanelProp
           ]}
         />
       </div>
-      {!visible.length && (
-        <p className={s.empty}>
-          {visualAssets.length
-            ? '该分类下暂无素材'
-            : '暂无视频或图片素材，可导入本地文件或点击「拍演示」录制窗口'}
-        </p>
+      {!visible.length ? (
+        <div className={s.emptyBox}>
+          <span className={s.emptyIcon}>
+            <Icon icon={filter === 'image' ? Image02Icon : Film02Icon} size={18} />
+          </span>
+          <p>
+            {visualAssets.length
+              ? '该分类下暂无素材'
+              : '暂无视频或图片素材，可导入本地文件或点击「拍演示」'}
+          </p>
+        </div>
+      ) : (
+        <div className={s.grid}>
+          {visible.map((asset) => {
+            const fileName = asset.location.path.split(/[\\/]/).at(-1) || asset.id;
+            const capture =
+              asset.kind === 'video' &&
+              asset.location.kind === 'archived' &&
+              asset.location.path.startsWith('assets/captures/');
+            const title = (capture ? clipTitles.get(asset.id) : undefined) ?? fileName;
+            const kind = mediaTrackKind(asset.kind);
+            const track = view.work.tracks.find((t) => t.kind === kind);
+            return (
+              <article className={s.tile} key={asset.id}>
+                <div className={s.thumb}>
+                  <AssetThumbnail asset={asset} />
+                  <span className={s.kindTag} data-capture={capture || undefined}>
+                    {capture ? '录屏' : MEDIA_TYPES[asset.kind]}
+                  </span>
+                  {asset.durationTicks !== undefined && (
+                    <span className={s.duration}>{timecode(asset.durationTicks)}</span>
+                  )}
+                  <Button
+                    iconOnly
+                    className={s.insertBtn}
+                    aria-label={'插入时间轴：' + title}
+                    title="插入时间轴"
+                    disabled={!editable || !track}
+                    onClick={() =>
+                      track &&
+                      void send(
+                        command({
+                          type: 'add_clip',
+                          trackId: track.id,
+                          clip: createMediaClip(
+                            asset,
+                            title,
+                            tick,
+                            crypto.randomUUID(),
+                            crypto.randomUUID(),
+                          ),
+                        }),
+                      )
+                    }
+                  >
+                    <Icon icon={Add01Icon} size={13} />
+                  </Button>
+                </div>
+                <div className={s.caption}>
+                  <strong title={title + ' · ' + asset.location.path}>{title}</strong>
+                  {asset.licenseStatus === 'unconfirmed' && (
+                    <span className={s.licenseDot} title="授权待确认" aria-label="授权待确认" />
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
       )}
-      {visible.map((asset) => {
-        const name = asset.location.path.split(/[\\/]/).at(-1) || asset.id;
-        const capture =
-          asset.kind === 'video' &&
-          asset.location.kind === 'archived' &&
-          asset.location.path.startsWith('assets/captures/');
-        const kind = mediaTrackKind(asset.kind);
-        const track = view.work.tracks.find((t) => t.kind === kind);
-        return (
-          <article className={ui.card} key={asset.id}>
-            <div className={s.identity}>
-              <Badge tone={capture ? 'accent' : 'default'}>
-                {capture ? '录屏' : MEDIA_TYPES[asset.kind]}
-              </Badge>
-              <strong title={asset.location.path}>{name}</strong>
-            </div>
-            <div className={s.meta}>
-              {asset.durationTicks !== undefined && <Badge>{timecode(asset.durationTicks)}</Badge>}
-              <Badge tone={asset.licenseStatus === 'unconfirmed' ? 'warning' : 'default'}>
-                {LICENSES[asset.licenseStatus]}
-              </Badge>
-            </div>
-            <Button
-              size="xs"
-              variant="subtle"
-              disabled={!editable || !track}
-              onClick={() =>
-                track &&
-                void send(
-                  command({
-                    type: 'add_clip',
-                    trackId: track.id,
-                    clip: createMediaClip(
-                      asset,
-                      name,
-                      tick,
-                      crypto.randomUUID(),
-                      crypto.randomUUID(),
-                    ),
-                  }),
-                )
-              }
-            >
-              插入时间轴
-            </Button>
-          </article>
-        );
-      })}
     </>
   );
 }

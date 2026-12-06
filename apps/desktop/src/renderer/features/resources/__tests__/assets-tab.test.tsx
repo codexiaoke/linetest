@@ -62,3 +62,43 @@ it.each([
     }),
   });
 });
+
+it('录屏素材优先显示关联片段可读标题，而非随机哈希文件名', () => {
+  const props = resourceProps();
+  const captureAsset = {
+    id: 'cap-1',
+    kind: 'video',
+    sha256: 'c'.repeat(64),
+    location: { kind: 'archived', path: 'assets/captures/cap-7d3e9c2ecd5d4.mp4' },
+    licenseStatus: 'owned',
+    durationTicks: 150000,
+  } as const;
+  const mainTrack = props.view.work.tracks[0];
+  const baseClip = mainTrack?.clips[0];
+  if (!mainTrack || !baseClip) throw Error('缺少主轨片段');
+  const captureClip = {
+    ...baseClip,
+    id: 'cap-clip',
+    title: 'Claude Agent',
+    takes: [
+      {
+        id: 't1',
+        label: 'A',
+        payload: { kind: 'media', assetId: 'cap-1', stream: 'visual' },
+      },
+    ],
+    activeTakeId: 't1',
+  } as const;
+  const view = {
+    ...props.view,
+    work: {
+      ...props.view.work,
+      assets: [captureAsset],
+      tracks: [{ ...mainTrack, clips: [captureClip] }, ...props.view.work.tracks.slice(1)],
+    },
+  };
+  const { html } = renderActions(<AssetsTab {...props} view={view} />);
+  expect(html).toContain('录屏');
+  expect(html).toContain('>Claude Agent</strong>');
+  expect(html).not.toContain('>cap-7d3e9c2ecd5d4.mp4</strong>');
+});

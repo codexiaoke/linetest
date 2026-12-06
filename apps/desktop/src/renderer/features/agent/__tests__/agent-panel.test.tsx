@@ -31,6 +31,21 @@ it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令
     );
     expect(html).not.toContain('aria-label="选中片段快捷条"');
   }
+  const detectedHtml = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={{
+        ...base,
+        preferredAgent: null,
+        detectedAgents: [{ id: 'gemini', command: 'gemini', args: ['--acp'] }],
+      }}
+      send={send}
+      clip={undefined}
+      selection={undefined}
+      clearSelection={() => {}}
+      frame={0}
+    />,
+  );
+  expect(detectedHtml).toContain('自动探测 · Gemini');
   const form = new FormData();
   form.set('id', ' local ');
   form.set('command', '/custom bin/adapter.mjs');

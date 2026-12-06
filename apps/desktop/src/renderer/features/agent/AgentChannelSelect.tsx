@@ -5,13 +5,34 @@ import { AGENT_PRESETS, type DesktopRequest, type WorkbenchSnapshot } from '@lin
 import type { Send } from '../../shared/model';
 import { primitives as s } from '../../shared/styles';
 
-const labels: Record<string, string> = {
+const LABELS: Record<string, string> = {
   codex: 'Codex ACP (codex-acp)',
   pi: 'Pi ACP (pi-acp)',
   claude: 'Claude ACP',
   opencode: 'OpenCode ACP',
   gemini: 'Gemini ACP',
 };
+
+const SHORT_LABELS: Record<string, string> = {
+  codex: 'Codex',
+  pi: 'Pi',
+  claude: 'Claude',
+  opencode: 'OpenCode',
+  gemini: 'Gemini',
+};
+
+type AgentLike = NonNullable<WorkbenchSnapshot['preferredAgent']>;
+
+function sameAgent(a: AgentLike, b: AgentLike | null | undefined): boolean {
+  return (
+    Boolean(b) &&
+    a.id === b?.id &&
+    a.command === b.command &&
+    a.args.length === b.args.length &&
+    a.args.every((arg, i) => arg === b.args[i])
+  );
+}
+
 /** 参数每行一个，含空格的路径整体传递给启动器。 */
 export function customAgentRequest(fields: FormData): DesktopRequest {
   const args = String(fields.get('args') ?? '');
@@ -25,24 +46,27 @@ export function customAgentRequest(fields: FormData): DesktopRequest {
   };
 }
 
-/** 选中项来自已持久化的宿主快照；仅在打开自定义命令对话框时保留表单草稿。 */
+/** 优先只列出本机探测到的已安装 ACP 适配器；未探测到时保留完整预设清单与自定义入口。 */
 export function AgentChannelSelect({
   preferred,
+  detected = [],
   send,
 }: {
   preferred: WorkbenchSnapshot['preferredAgent'];
+  detected?: WorkbenchSnapshot['detectedAgents'];
   send: Send;
 }) {
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const preset = AGENT_PRESETS.find(
-    (agent) =>
-      agent.id === preferred?.id &&
-      agent.command === preferred.command &&
-      agent.args.length === preferred.args.length &&
-      agent.args.every((arg, i) => arg === preferred.args[i]),
-  );
+
+  const visiblePresets = detected.length > 0 ? detected : AGENT_PRESETS;
+  const preset = visiblePresets.find((agent) => sameAgent(agent, preferred));
   const current = preset?.id ?? (preferred ? 'current' : 'auto');
+  const firstDetected = detected[0];
+  const autoLabel = firstDetected
+    ? '自动探测 · ' + (SHORT_LABELS[firstDetected.id] ?? firstDetected.id)
+    : '自动探测';
+
   return (
     <>
       <Select
@@ -50,10 +74,10 @@ export function AgentChannelSelect({
         value={current}
         disabled={saving}
         options={[
-          { value: 'auto', label: '自动探测' },
-          ...AGENT_PRESETS.map((agent) => ({
+          { value: 'auto', label: autoLabel },
+          ...visiblePresets.map((agent) => ({
             value: agent.id,
-            label: labels[agent.id] ?? agent.id,
+            label: LABELS[agent.id] ?? agent.id,
           })),
           ...(current === 'current'
             ? [{ value: 'current', label: preferred?.id + '（自定义）' }]
@@ -68,9 +92,12 @@ export function AgentChannelSelect({
           if (id === current) return;
           setSaving(true);
           try {
+            const picked = visiblePresets.find((agent) => agent.id === id);
             await send({
               type: 'set_preferred_agent',
-              preferredAgent: AGENT_PRESETS.find((agent) => agent.id === id) ?? null,
+              preferredAgent: picked
+                ? { id: picked.id, command: picked.command, args: [...picked.args] }
+                : null,
             });
           } finally {
             setSaving(false);

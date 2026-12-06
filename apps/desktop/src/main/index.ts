@@ -12,6 +12,7 @@ import { MEDIA_EXTENSIONS } from './asset-ingest.js';
 import { exportWorkToMp4 } from './media-exporter.js';
 import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
 import { WorkbenchHostController } from './workbench-controller.js';
+import { agentSearchDirs, detectInstalledAgents } from './agent-process.js';
 
 /** 仅在未打包开发模式且环境变量指向本机 Vite 服务时加载热更新入口，否则锁定打包后的本地文件。 */
 function resolveRendererEntry(): { url: URL; isDev: boolean } {
@@ -164,6 +165,7 @@ if (!app.requestSingleInstanceLock()) {
           });
           return result.canceled ? undefined : result.filePaths[0];
         },
+        detectAgents: async () => detectInstalledAgents(await agentSearchDirs()),
       });
       controller = host;
       host.subscribe((snapshot) => {

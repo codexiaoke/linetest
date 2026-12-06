@@ -56,6 +56,10 @@ export function resolveCodexCli(dirs: string[], skipDir?: string) {
     if (found) return found.file;
   }
 }
+/** 探测本机已安装的预设 ACP 适配器，按优先级返回实际可执行的通道列表。 */
+export function detectInstalledAgents(dirs: string[]): PreferredAgent[] {
+  return AGENT_PRESETS.filter((candidate) => Boolean(resolveExecutable(candidate.command, dirs)));
+}
 /** 首选命令解析失败时明确报错；只有自动模式才继续尝试其它智能体。 */
 export function resolveAgent(preferred: PreferredAgent | null, dirs: string[]) {
   for (const candidate of preferred ? [preferred] : AGENT_PRESETS) {

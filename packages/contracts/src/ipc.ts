@@ -92,6 +92,7 @@ export const WorkbenchSnapshotSchema = z
     redoCount: z.int().nonnegative(),
     session: AcpSessionSchema,
     preferredAgent: PreferredAgentSchema.nullable().default(null),
+    detectedAgents: z.array(PreferredAgentSchema).default([]),
     jobs: z.array(JobRecordSchema),
     uiTheme: z.enum(['dark', 'light']),
   })

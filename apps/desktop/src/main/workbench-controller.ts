@@ -1,11 +1,13 @@
 import { realpathSync } from 'node:fs';
 import {
+  AGENT_PRESETS,
   DesktopRequestSchema,
   IdSchema,
   WorkbenchSnapshotSchema,
   type AppConfig,
   type DesktopRequest,
   type ExportPreset,
+  type PreferredAgent,
   type WorkbenchSnapshot,
   type WorkDocument,
   type WorkSnapshotEntry,
@@ -40,6 +42,7 @@ interface HostOptions {
   frames?: FrameInspectorPort;
   chooseDirectory?: () => Promise<string | undefined>;
   chooseAssetFile?: () => Promise<string | undefined>;
+  detectAgents?: () => Promise<readonly PreferredAgent[]>;
   ttsSynthesizer?: TtsSynthesizer;
   authorizedSources?: (workDir: string) => readonly string[];
   bridgeEntry?: string;
@@ -64,6 +67,7 @@ export class WorkbenchHostController {
   private current: OpenWork | undefined;
   private readonly config: AppConfigStore;
   private preferences: AppConfig;
+  private detectedAgents: readonly PreferredAgent[] = [];
   private readonly listeners = new Set<(snapshot: WorkbenchSnapshot) => void>();
   private lifecycle: Promise<void> = Promise.resolve();
   private closed = false;
@@ -71,6 +75,31 @@ export class WorkbenchHostController {
   constructor(private readonly options: HostOptions = {}) {
     this.config = options.config ?? new AppConfigStore();
     this.preferences = this.config.read();
+    if (options.detectAgents) {
+      void options
+        .detectAgents()
+        .then((found) => {
+          if (this.closed) return;
+          this.detectedAgents = found;
+          const pref = this.preferences.preferredAgent;
+          const isStalePreset =
+            pref !== null &&
+            AGENT_PRESETS.some(
+              (p) =>
+                p.id === pref.id &&
+                p.command === pref.command &&
+                p.args.length === pref.args.length &&
+                p.args.every((a, i) => a === pref.args[i]),
+            ) &&
+            !found.some((f) => f.id === pref.id && f.command === pref.command);
+          if (isStalePreset && found.length > 0) {
+            // 上次选中的预设通道在本机不存在时，自动回落为按本机已装通道探测。
+            this.writeConfig({ ...this.preferences, preferredAgent: null });
+          }
+          this.broadcast();
+        })
+        .catch(() => {});
+    }
   }
   getSnapshot(): WorkbenchSnapshot {
     const opened = this.current,
@@ -87,6 +116,7 @@ export class WorkbenchHostController {
       recentWorks: this.preferences.recentWorks,
       jobs: editor?.repo.index.jobs() ?? [],
       preferredAgent: this.preferences.preferredAgent,
+      detectedAgents: this.detectedAgents,
       session: editor?.log.state ?? {
         connection: { status: 'disconnected' },
         messages: [],

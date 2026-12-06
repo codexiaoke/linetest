@@ -1,7 +1,13 @@
 import { Badge, Button, Icon, TextArea } from '../../shared/ui';
 import { useEffect, useRef, useState } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
-import { AiChat02Icon, ArrowUpRight01Icon, Shield01Icon } from '@hugeicons/core-free-icons';
+import {
+  AiChat02Icon,
+  Cancel01Icon,
+  Copy01Icon,
+  Shield01Icon,
+  Tick02Icon,
+} from '@hugeicons/core-free-icons';
 import type { ClipView, Send } from '../../shared/model';
 import { ConfigSelect, ChatItemView } from './ChatItemView';
 import { AgentChannelSelect } from './AgentChannelSelect';
@@ -9,13 +15,20 @@ import { SelectedClipQuickBar } from './SelectedClipQuickBar';
 
 import s from './AgentPanel.module.css';
 import cards from './ChatCards.module.css';
-import { primitives as ui } from '../../shared/styles';
+
 const CONNECTION_LABELS = {
   disconnected: '未连接',
   connecting: '连接中',
   ready: '已连接',
   failed: '连接失败',
 };
+
+const QUICK_PROMPTS = [
+  '查看当前作品大纲，给出节奏优化建议',
+  '检查当前帧排版是否有越界或遮挡',
+  '为当前选中片段补充更自然的过渡与运镜',
+] as const;
+
 interface Props {
   snapshot: WorkbenchSnapshot;
   send: Send;
@@ -25,7 +38,31 @@ interface Props {
   capturing?: boolean;
   frame: number;
 }
-/** ACP 消息、权限及连接状态来自宿主；仅保留尚未提交的输入和本次请求的在途状态。 */
+
+function CopyMessageButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <Button
+      size="xs"
+      className={cards.copyBtn}
+      aria-label="复制回复内容"
+      title="复制"
+      onClick={() => {
+        void navigator.clipboard?.writeText(text).then(() => setCopied(true));
+      }}
+    >
+      <Icon icon={copied ? Tick02Icon : Copy01Icon} size={12} />
+      {copied ? '已复制' : '复制'}
+    </Button>
+  );
+}
+
+/** 参考 T3 Code 聊天面板布局：极简顶栏、无噪点消息流、底部圆角悬浮输入卡与内嵌通道/发送区。 */
 function ConversationPanel({
   snapshot,
   send,
@@ -47,34 +84,53 @@ function ConversationPanel({
     view = snapshot.view;
   const state =
     sending && connection.status === 'ready' ? '生成中' : CONNECTION_LABELS[connection.status];
+
   useEffect(() => {
     const el = list.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [messages]);
+  }, [messages, sending]);
+
+  const canSend = !sending && !capturing && Boolean(draft.trim()) && view.status !== 'empty';
+
+  async function submitPrompt(rawText: string) {
+    const text = rawText.trim();
+    if (!text || sending || capturing || view.status === 'empty') return;
+    setSending(true);
+    follow.current = true;
+    try {
+      const ctx = latestSelection.current;
+      if (await send({ type: 'send_prompt', text, ...(ctx ? { selection: ctx } : {}) })) {
+        setDraft('');
+        if (ctx) clearSelection();
+      }
+    } finally {
+      setSending(false);
+    }
+  }
+
   return (
     <aside id="agent-sidebar" className={s.agent} aria-label="ACP 智能体">
-      <header className={ui.panelHead}>
-        <h2>
-          <Icon icon={AiChat02Icon} />
-          ACP 智能体
-        </h2>
-        <AgentChannelSelect preferred={snapshot.preferredAgent} send={send} />
-        <span
-          className={s.connection}
-          role="status"
-          aria-label={state}
-          title={state}
-          data-status={connection.status}
-        />
-      </header>
-      {configOptions.length > 0 && (
-        <div className={s.config}>
-          {configOptions.map((c) => (
-            <ConfigSelect key={c.id} config={c} send={send} />
-          ))}
+      <header className={s.header}>
+        <div className={s.headerTitle}>
+          <Icon icon={AiChat02Icon} size={15} />
+          <h2>ACP 智能体</h2>
+          <span
+            className={s.connection}
+            role="status"
+            aria-label={state}
+            title={state}
+            data-status={
+              sending && connection.status === 'ready' ? 'connecting' : connection.status
+            }
+          />
         </div>
-      )}
-      {connection.status === 'failed' && <p className={ui.danger}>{connection.message}</p>}
+        <div className={s.headerMeta}>
+          <span className={s.statusLabel}>
+            {connection.status === 'ready' && connection.agentId ? connection.agentId : state}
+          </span>
+        </div>
+      </header>
+
       <div
         ref={list}
         className={s.messages}
@@ -83,99 +139,190 @@ function ConversationPanel({
           follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
         }}
       >
-        {!messages.length && (
-          <div className={s.agentEmpty}>
-            <Icon icon={AiChat02Icon} size={27} />
+        {!messages.length && !sending ? (
+          <div className={s.emptyHero}>
+            <span className={s.emptyMark} aria-hidden="true">
+              <Icon icon={AiChat02Icon} size={22} />
+            </span>
             <h3>开始对话</h3>
             <p>
               {view.status === 'empty'
                 ? '打开或新建作品后即可对话。'
                 : '描述想改的镜头，或框选画面提问。'}
             </p>
+            {view.status !== 'empty' && (
+              <div className={s.suggestions}>
+                {QUICK_PROMPTS.map((text) => (
+                  <Button
+                    key={text}
+                    size="xs"
+                    variant="subtle"
+                    className={s.suggestionChip}
+                    onClick={() => setDraft(text)}
+                  >
+                    {text}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className={s.timeline}>
+            {messages.map((m) => {
+              const copyText =
+                m.role === 'agent'
+                  ? m.items
+                      .flatMap((it) => (it.kind === 'text' ? [it.text] : []))
+                      .join('\n\n')
+                      .trim()
+                  : '';
+              return (
+                <section key={m.id} className={cards.message} data-role={m.role}>
+                  <div className={cards.messageBody}>
+                    {m.items.map((item, i) => (
+                      <ChatItemView
+                        key={
+                          'requestId' in item
+                            ? item.requestId
+                            : item.kind === 'modification'
+                              ? item.card.cardId
+                              : i
+                        }
+                        item={item}
+                        previewId={view.status === 'preview' ? view.cardId : undefined}
+                        send={send}
+                      />
+                    ))}
+                  </div>
+                  {copyText && (
+                    <div className={cards.assistantFoot}>
+                      <CopyMessageButton text={copyText} />
+                    </div>
+                  )}
+                </section>
+              );
+            })}
+            {sending && (
+              <div className={s.workingRow} role="status">
+                <span className={s.workingDot} aria-hidden="true" />
+                <span>
+                  {connection.status === 'ready' ? '思考与生成中…' : '正在连接本地 ACP 通道…'}
+                </span>
+              </div>
+            )}
           </div>
         )}
-        {messages.map((m) => (
-          <section key={m.id} className={cards.message} data-role={m.role}>
-            <small>{{ user: '你', agent: '智能体', system: '系统' }[m.role]}</small>
-            {m.items.map((item, i) => (
-              <ChatItemView
-                key={
-                  'requestId' in item
-                    ? item.requestId
-                    : item.kind === 'modification'
-                      ? item.card.cardId
-                      : i
-                }
-                item={item}
-                previewId={view.status === 'preview' ? view.cardId : undefined}
-                send={send}
-              />
-            ))}
-          </section>
-        ))}
       </div>
-      <div className={s.composer}>
-        {clip && <SelectedClipQuickBar clip={clip} send={send} editable={view.status === 'base'} />}
-        <form
-          className={s.prompt}
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (sending || capturing || !draft.trim() || view.status === 'empty') return;
-            const context =
-              selection ??
-              (clip
-                ? { clipId: clip.id, aspectRatio: view.work.aspectRatio, frameIndex: frame }
-                : undefined);
-            setSending(true);
-            const ok = await send({
-              type: 'send_prompt',
-              text: draft.trim(),
-              ...(context ? { selection: context } : {}),
-            });
-            setSending(false);
-            if (ok) {
-              setDraft('');
-              if (latestSelection.current === selection) clearSelection();
-            }
-          }}
-        >
-          {selection && (
-            <Button
-              type="button"
-              className={s.chip}
-              aria-label="移除画布上下文"
-              onClick={clearSelection}
-            >
-              {selection.region ? '画布选区' : (selection.elementId ?? '片段')} · 帧{' '}
-              {selection.frameIndex}
-              {capturing ? ' · 正在截图' : selection.image ? ' · 含截图' : ' · 仅选区信息'} ×
-            </Button>
-          )}
-          <TextArea
-            aria-label="智能体指令"
-            placeholder="输入指令…"
-            value={draft}
-            disabled={sending || view.status === 'empty'}
-            onChange={(e) => setDraft(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
-          />
-          <div className={s.sendLine}>
-            <small title="按住 Command 或 Ctrl 再按回车发送">⌘ / Ctrl ↵</small>
-            <Button
-              type="submit"
-              variant="primary"
-              disabled={sending || capturing || !draft.trim() || view.status === 'empty'}
-            >
-              {sending ? '生成中' : '发送'}
-              <Icon icon={ArrowUpRight01Icon} />
-            </Button>
+
+      <div className={s.composerDock}>
+        {connection.status === 'failed' && (
+          <div className={s.errorBanner} role="alert">
+            {connection.message}
           </div>
-        </form>
+        )}
+
+        <div className={s.composerShell}>
+          {clip && (
+            <SelectedClipQuickBar clip={clip} send={send} editable={view.status === 'base'} />
+          )}
+
+          <form
+            className={s.composerCard}
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submitPrompt(draft);
+            }}
+          >
+            {selection && (
+              <div className={s.attachmentStrip}>
+                <div className={s.contextChip}>
+                  {selection.image && (
+                    <img
+                      src={'data:' + selection.image.mimeType + ';base64,' + selection.image.data}
+                      alt="画布选区截图"
+                      className={s.contextThumb}
+                    />
+                  )}
+                  <span className={s.contextLabel}>
+                    画布选区 · F{selection.frameIndex ?? frame} · {selection.aspectRatio}
+                  </span>
+                  <Button
+                    iconOnly
+                    className={s.contextClose}
+                    aria-label="移除画布上下文"
+                    title="移除画布上下文"
+                    onClick={clearSelection}
+                  >
+                    <Icon icon={Cancel01Icon} size={11} />
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            <TextArea
+              className={s.composerInput}
+              aria-label="智能体指令"
+              placeholder={
+                view.status === 'empty'
+                  ? '打开或新建作品后即可提问…'
+                  : '描述想改的镜头，或框选画面提问…'
+              }
+              value={draft}
+              disabled={sending || view.status === 'empty'}
+              onChange={(e) => setDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.nativeEvent.isComposing) return;
+                if (
+                  (e.key === 'Enter' && !e.shiftKey) ||
+                  ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
+                ) {
+                  e.preventDefault();
+                  e.currentTarget.form?.requestSubmit();
+                }
+              }}
+            />
+
+            <div className={s.composerFooter}>
+              <div className={s.footerControls}>
+                <div className={s.channelPill}>
+                  <AgentChannelSelect
+                    preferred={snapshot.preferredAgent}
+                    detected={snapshot.detectedAgents}
+                    send={send}
+                  />
+                </div>
+                {configOptions.map((c) => (
+                  <ConfigSelect key={c.id} config={c} send={send} />
+                ))}
+              </div>
+
+              <div className={s.footerActions}>
+                <Button
+                  type="submit"
+                  className={s.sendCircle}
+                  aria-label={sending ? '生成中' : '发送'}
+                  title={sending ? '生成中…' : '发送 (Enter)'}
+                  disabled={!canSend}
+                  data-busy={sending || undefined}
+                >
+                  {sending ? (
+                    <span className={s.spinner} aria-hidden="true" />
+                  ) : (
+                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                      <path
+                        d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  )}
+                </Button>
+              </div>
+            </div>
+          </form>
+        </div>
       </div>
     </aside>
   );
@@ -188,15 +335,20 @@ export function AgentPanel(
   if (!('mode' in props)) return <ConversationPanel {...props} />;
   const { snapshot, send } = props;
   const { connection } = snapshot.session;
+  const detected = snapshot.detectedAgents;
   return (
     <div className={s.settingsStack}>
       <div className={s.settingsCard}>
         <div className={s.settingsRow}>
           <div className={s.settingsCopy}>
             <strong>默认 ACP 通道</strong>
-            <small>选择自动探测本机已安装的智能体适配器，或指定固定通道。</small>
+            <small>
+              {detected.length > 0
+                ? '已在本机检测到 ' + detected.map((a) => a.command).join('、') + '，默认直接选用。'
+                : '自动探测本机已安装的智能体适配器，或指定自定义命令。'}
+            </small>
           </div>
-          <AgentChannelSelect preferred={snapshot.preferredAgent} send={send} />
+          <AgentChannelSelect preferred={snapshot.preferredAgent} detected={detected} send={send} />
         </div>
       </div>
 

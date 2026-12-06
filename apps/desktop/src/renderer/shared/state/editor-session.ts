@@ -6,6 +6,8 @@ export interface EditorPosition {
   frame: number;
   selectedClipId?: string;
   prompterOpen: boolean;
+  autoCursor?: boolean;
+  autoZoom?: boolean;
   resourcesCollapsed?: boolean;
   agentCollapsed?: boolean;
 }
@@ -18,7 +20,11 @@ export function workKey(view: WorkbenchSnapshot['view'] | undefined) {
 /** 身份改变时在渲染子树前复位，路由历史仍由原有的内存路由持有。 */
 export function useEditorSession(key: string) {
   const [saved, setSaved] = useState({ key, position: INITIAL });
-  if (saved.key !== key) setSaved({ key, position: INITIAL });
+  if (saved.key !== key) {
+    // 录制偏好跟随窗口会话；播放头、选区和布局跟随作品。
+    const { autoCursor = true, autoZoom = false } = saved.position;
+    setSaved({ key, position: { ...INITIAL, autoCursor, autoZoom } });
+  }
   const update = useCallback(
     (patch: Partial<EditorPosition>) => {
       setSaved((current) =>

@@ -2,7 +2,9 @@ import * as media from '../useMediaFrames';
 import { expect, it, vi, afterEach } from 'vitest';
 import * as preparation from '../usePreparedScenes';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fixture } from '../../../shared/testing';
+import { CandidateCompareView } from '../CandidateCompareView';
+import { CaptureBridge, CaptureBridgeContext } from '../../../shared/state';
+import { captureFixture, fixture } from '../../../shared/testing';
 import { DesktopRequestSchema } from '@linetest/contracts';
 import { evalFrame, prepareWorkScenes, renderFrameToHtml } from '@linetest/scene-runtime';
 import { currentTransform, frameImage, normalizedPoint, regionBetween } from '../scene-document';
@@ -158,4 +160,70 @@ it('监看画布把已解码的图片传给成片 SVG，保持沙箱隔离', asy
   expect(waiting).toContain('data-scene-canvas=""');
   expect(waiting).not.toContain('素材帧待解码');
   expect(waiting).not.toContain(image);
+});
+
+it('录制旁车驱动普通预览和候选画布，两者的光标路径和波纹均与同帧运行时结果一致', async () => {
+  const { asset, clip, events, view } = captureFixture();
+  const bridge = new CaptureBridge({ readCaptureEvents: async () => events }, vi.fn());
+  await bridge.readCaptureEvents(asset);
+  const scene = await prepareWorkScenes(view.work, view.timeline);
+  vi.spyOn(preparation, 'usePreparedScenes').mockReturnValue({
+    scene,
+    work: view.work,
+    timeline: view.timeline,
+  });
+  const frame = 3,
+    size = { widthPx: 640, heightPx: 480 };
+  vi.spyOn(media, 'useMediaFrames').mockReturnValue({
+    pending: false,
+    frames: {},
+    sizes: { [asset.id]: size },
+  });
+  const expected = renderFrameToHtml(
+    evalFrame(
+      {
+        ...scene,
+        mediaSources: { [asset.id]: { ...size, durationTicks: asset.durationTicks ?? 0 } },
+      },
+      frame,
+      viewport(view.work.aspectRatio),
+      { [asset.id]: events.clicks },
+    ),
+  );
+  const shapes = expected.match(
+    /<circle [^>]+\/><path transform="translate\([^"]+" d="M0 0 L0.19 1 [^>]+\/>/,
+  );
+  if (!shapes) throw Error('运行时帧缺少点击波纹与矢量光标');
+  const encoded = shapes[0]
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+  const props = { view, frame, send: vi.fn(), report: vi.fn() };
+  for (const canvas of [
+    <PreviewMonitor
+      {...props}
+      clip={clip}
+      frameCount={96}
+      setFrame={vi.fn()}
+      pick={vi.fn()}
+      attach={vi.fn()}
+      prompter={false}
+      closePrompter={vi.fn()}
+    />,
+    <CandidateCompareView
+      {...props}
+      clip={clip}
+      takeId={clip.activeTakeId}
+      slot="B"
+      change={vi.fn()}
+      playing={false}
+      inspect={false}
+      onIssueCount={vi.fn()}
+    />,
+  ]) {
+    const html = renderToStaticMarkup(
+      <CaptureBridgeContext.Provider value={bridge}>{canvas}</CaptureBridgeContext.Provider>,
+    );
+    expect(html).toContain(encoded);
+  }
 });

@@ -1,0 +1,75 @@
+.search,
+.options > div,
+.footer,
+.windows .window {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.search input {
+  flex: 1;
+  min-width: 0;
+}
+.search button {
+  flex-shrink: 0;
+}
+.windows {
+  overflow-y: auto;
+  max-height: min(36vh, 18rem);
+  padding: 3px;
+  background: var(--ui-background);
+  border: 1px solid var(--ui-line);
+  border-radius: 7px;
+}
+.windows p {
+  padding: 18px 8px;
+  text-align: center;
+  color: var(--ui-muted);
+  overflow-wrap: anywhere;
+}
+.windows [role='alert'] {
+  color: var(--ui-danger);
+}
+.windows .window {
+  width: 100%;
+  height: auto;
+  min-height: 46px;
+  padding: 6px 8px;
+  text-align: left;
+}
+.window[aria-pressed='true'] {
+  border-color: var(--ui-accent-border);
+}
+.icon {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  border-radius: 5px;
+  background: var(--ui-raised);
+}
+.identity {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.identity strong,
+.identity small {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.options {
+  border-block: 1px solid var(--ui-line);
+  padding-block: 7px;
+}
+.options > div {
+  justify-content: space-between;
+  min-height: 29px;
+  font-size: 12px;
+}
+.footer {
+  justify-content: flex-end;
+}

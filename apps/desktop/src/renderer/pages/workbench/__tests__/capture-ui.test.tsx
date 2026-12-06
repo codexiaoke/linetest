@@ -1,0 +1,79 @@
+import { afterEach, expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { fixture } from '../../../shared/testing';
+import { CaptureDialog } from '../CaptureDialog';
+import { TopToolbar } from '../TopToolbar';
+import * as catalog from '../useCaptureWindows';
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+const options = { autoCursor: true, autoZoom: false };
+function dialog(value = options) {
+  return renderToStaticMarkup(
+    <CaptureDialog tick={3000} options={value} send={vi.fn()} close={vi.fn()} update={vi.fn()} />,
+  );
+}
+it('窗口列表展示标题、应用和尺寸，两个特效开关反映当前会话选择', () => {
+  vi.spyOn(catalog, 'useCaptureWindows').mockReturnValue({
+    list: {
+      status: 'ready',
+      windows: [
+        { windowId: 7, title: '节点编辑器', appName: '画图工具', width: 1280, height: 720 },
+      ],
+    },
+    refresh: vi.fn(),
+  });
+  const html = dialog();
+  for (const text of ['搜索窗口', '刷新窗口', '节点编辑器', '画图工具', '1280 × 720', '开始录制'])
+    expect(html).toContain(text);
+  expect(html).toMatch(/aria-label="自动重绘平滑光标与点击波纹" aria-checked="true"/);
+  expect(html).toMatch(/aria-label="点击位置自动镜头推近" aria-checked="false"/);
+  const changed = dialog({ autoCursor: false, autoZoom: true });
+  expect(changed).toMatch(/aria-label="自动重绘平滑光标与点击波纹" aria-checked="false"/);
+  expect(changed).toMatch(/aria-label="点击位置自动镜头推近" aria-checked="true"/);
+});
+it('权限失败时在对话框内保留后端错误和重试入口', () => {
+  vi.spyOn(catalog, 'useCaptureWindows').mockReturnValue({
+    list: { status: 'error', message: '请授予屏幕录制权限' },
+    refresh: vi.fn(),
+  });
+  expect(dialog()).toMatch(/role="dialog"[\s\S]*重试[\s\S]*role="alert">请授予屏幕录制权限/);
+});
+it('录制状态显示计时与播放头对应的旁白，离开句尾即清空，空闲时隐藏整条', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(75000);
+  const snapshot = fixture('base');
+  const view = snapshot.view;
+  if (view.status === 'empty') throw Error('缺少合成作品');
+  const original = view.work.tracks[0]?.clips[0];
+  if (!original) throw Error('缺少合成片段');
+  const clip = { ...original, activeTakeId: 'take-b' };
+  const work = {
+    ...view.work,
+    tracks: [{ id: 'voice', kind: 'voice', title: '旁白', clips: [clip] }] as const,
+  };
+  const recording = {
+    status: 'recording',
+    windowId: 7,
+    windowTitle: '节点编辑器',
+    startedAtMs: 10000,
+  } as const;
+  const toolbar = (tick: number, capture: typeof snapshot.capture) =>
+    renderToStaticMarkup(
+      <TopToolbar
+        view={{ ...view, work }}
+        snapshot={{ ...snapshot, capture }}
+        tick={tick}
+        send={vi.fn()}
+        openSettings={vi.fn()}
+        session={{ position: { frame: 0, prompterOpen: false }, update: vi.fn() }}
+      />,
+    );
+  const html = toolbar(1, recording);
+  for (const text of ['录制中', '节点编辑器', '01:05', '完成并入轨', '取消', '备用旁白'])
+    expect(html).toContain(text);
+  expect(toolbar(clip.range.endTick, recording)).not.toContain('备用旁白');
+  expect(toolbar(1, { status: 'idle' })).not.toContain('录制控制');
+});

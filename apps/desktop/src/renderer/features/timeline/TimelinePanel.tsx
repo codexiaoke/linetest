@@ -14,6 +14,7 @@ import {
   type WorkView,
 } from '../../shared/model';
 
+import { useCaptureEvents } from '../../shared/state';
 import s from './TimelinePanel.module.css';
 import { ClipStrip, type TimelinePoint } from './ClipStrip';
 import { TimeRuler } from './TimeRuler';
@@ -49,6 +50,11 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
     () => new Map(view.work.assets.map((asset) => [asset.id, asset])),
     [view.work.assets],
   );
+  const payload = clip && activeTake(clip)?.payload;
+  const asset = payload?.kind === 'media' ? assets.get(payload.assetId) : undefined;
+  const selectedAssets = useMemo(() => (asset ? [asset] : []), [asset]);
+  const events = useCaptureEvents(selectedAssets);
+  const idleCount = asset ? events.get(asset.id)?.idleSpans.length : 0;
   const points = useMemo<TimelinePoint[]>(
     () =>
       view.work.tracks.flatMap((t, trackIndex) =>
@@ -101,6 +107,15 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
             >
               切分
             </Button>
+            {Boolean(idleCount) && (
+              <Button
+                size="xs"
+                disabled={!editable || clip.locks.elementIds.length > 0}
+                onClick={() => void send({ type: 'trim_capture_idles', clipId: clip.id })}
+              >
+                裁剪等待 ({idleCount})
+              </Button>
+            )}
             <Select
               aria-label="词锚点"
               disabled={!editable || !anchors.length}

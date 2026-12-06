@@ -16,6 +16,7 @@ import {
   PanelRightIcon,
   Undo02Icon,
   Redo02Icon,
+  RecordIcon,
   ArrowUpRight01Icon,
   Home01Icon,
   Settings02Icon,
@@ -28,6 +29,8 @@ import { command, type Send, type WorkView } from '../../shared/model';
 
 import type { EditorSession } from '../../shared/state';
 import s from './TopToolbar.module.css';
+import { CaptureDialog } from './CaptureDialog';
+import { RecordingBar } from './RecordingBar';
 import { JobsDrawer } from './JobsDrawer';
 import { ExportDialog } from './ExportDialog';
 import { SnapshotHistoryDialog } from './SnapshotHistoryDialog';
@@ -48,8 +51,12 @@ export function TopToolbar({
   session: EditorSession;
   openSettings: () => void;
 }) {
-  const [panel, setPanel] = useState<'create' | 'history' | 'jobs' | 'export' | null>(null);
+  const [panel, setPanel] = useState<'create' | 'history' | 'jobs' | 'export' | 'capture' | null>(
+    null,
+  );
   const base = view.status === 'base';
+  const options = { autoCursor: position.autoCursor ?? true, autoZoom: position.autoZoom ?? false };
+  const recording = snapshot.capture.status === 'recording' ? snapshot.capture : undefined;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -136,6 +143,17 @@ export function TopToolbar({
               <Icon icon={PanelRightIcon} />
             </Button>
           </div>
+          <Button
+            variant={recording ? 'danger' : 'ghost'}
+            disabled={!recording && !base}
+            aria-controls={recording ? 'recording-bar' : undefined}
+            onClick={() =>
+              recording ? document.getElementById('recording-bar')?.focus() : setPanel('capture')
+            }
+          >
+            <Icon icon={RecordIcon} size={14} />
+            {recording ? '录制中' : '拍演示'}
+          </Button>
           <DropdownMenu
             label="更多"
             items={[
@@ -189,6 +207,12 @@ export function TopToolbar({
           </Button>
         </div>
       </div>
+      {recording && (
+        <RecordingBar recording={recording} options={options} send={send} tick={tick} view={view} />
+      )}
+      {panel === 'capture' && !recording && base && (
+        <CaptureDialog options={options} update={update} send={send} tick={tick} close={close} />
+      )}
       {view.status === 'preview' && (
         <div className={s.previewBanner}>
           <strong>正在试看修改卡</strong>

@@ -7,8 +7,10 @@ import {
   type PreparedWorkScenes,
   type ProjectedWork,
   type MediaSource,
+  type MediaClicks,
 } from '@linetest/scene-runtime';
 import type { Transform } from '@linetest/contracts';
+import { useCaptureEvents } from '../../shared/state';
 import { useMediaFrames } from './useMediaFrames';
 
 /** 先按作品时钟确定要取的源帧，解码后用素材原始宽高完成布局与质检。 */
@@ -53,14 +55,25 @@ export function useSceneFrame(
           });
     return { ...scene, clips, mediaSources };
   }, [scene, work.assets, v, draft, clipId]);
+  const assets = useMemo(() => {
+    const active = new Set(
+      scene?.clips.flatMap(({ payload }) => (payload.kind === 'media' ? [payload.assetId] : [])),
+    );
+    return work.assets.filter((asset) => active.has(asset.id));
+  }, [scene, work.assets]);
+  const events = useCaptureEvents(assets);
+  const clicks: MediaClicks = useMemo(
+    () => Object.fromEntries(Array.from(events, ([id, event]) => [id, event.clicks])),
+    [events],
+  );
   const initial = useMemo(() => {
     if (!prepared) return;
     try {
-      return { evaluated: evalFrame(prepared, frame, v) };
+      return { evaluated: evalFrame(prepared, frame, v, clicks) };
     } catch (error) {
       return { error };
     }
-  }, [prepared, frame, v]);
+  }, [prepared, frame, v, clicks]);
   const media = useMediaFrames(work, initial?.evaluated, report);
   const result = useMemo(() => {
     if (!prepared || !initial?.evaluated) return initial;
@@ -76,6 +89,7 @@ export function useSceneFrame(
             { ...prepared, mediaSources: { ...prepared.mediaSources, ...sources } },
             frame,
             v,
+            clicks,
           )
         : initial.evaluated;
       return {
@@ -86,7 +100,7 @@ export function useSceneFrame(
     } catch (error) {
       return { error };
     }
-  }, [prepared, initial, media, frame, v]);
+  }, [prepared, initial, media, frame, v, clicks]);
   useEffect(() => {
     if (result && 'error' in result) report(result.error);
   }, [result, report]);

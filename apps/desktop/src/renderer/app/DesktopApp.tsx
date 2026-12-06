@@ -8,6 +8,8 @@ import {
   workKey,
   AssetReaderContext,
   AssetCache,
+  CaptureBridge,
+  CaptureBridgeContext,
 } from '../shared/state';
 import { AppRouter } from './AppRouter';
 import { primitives as ui } from '../shared/styles';
@@ -44,22 +46,28 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
     () => (key && bridge.readAsset ? new AssetCache(bridge.readAsset) : undefined),
     [bridge, key],
   );
+  const capture = useMemo(
+    () => (key ? new CaptureBridge(bridge, report) : undefined),
+    [key, bridge, report],
+  );
   useLayoutEffect(() => cache?.retain(assets ?? []), [cache, assets]);
   return (
     <ErrorContext.Provider value={{ message: error, dismiss: () => setError('') }}>
-      <AssetReaderContext.Provider value={cache}>
-        <WorkbenchRoot snapshot={snapshot}>
-          {snapshot ? (
-            <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
-          ) : (
-            <div className={s.loading}>
-              {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
-              <Button onClick={() => window.location.reload()}>重新载入</Button>
-            </div>
-          )}
-          <ErrorBanner />
-        </WorkbenchRoot>
-      </AssetReaderContext.Provider>
+      <CaptureBridgeContext.Provider value={capture}>
+        <AssetReaderContext.Provider value={cache}>
+          <WorkbenchRoot snapshot={snapshot}>
+            {snapshot ? (
+              <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
+            ) : (
+              <div className={s.loading}>
+                {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
+                <Button onClick={() => window.location.reload()}>重新载入</Button>
+              </div>
+            )}
+            <ErrorBanner />
+          </WorkbenchRoot>
+        </AssetReaderContext.Provider>
+      </CaptureBridgeContext.Provider>
     </ErrorContext.Provider>
   );
 }

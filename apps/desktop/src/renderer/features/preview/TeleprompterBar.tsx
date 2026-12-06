@@ -40,7 +40,6 @@ export function TeleprompterBar({
           </p>
         ))}
       </div>
-      <small>原生单窗口录制（ScreenCaptureKit）将在第 2 阶段接通</small>
     </aside>
   );
 }

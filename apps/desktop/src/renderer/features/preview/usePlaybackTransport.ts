@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
-import type { WorkView } from '../../shared/model/workbench-view';
-import { isShortcutReserved } from '../../shared/ui/keyboard';
+import type { WorkView } from '../../shared/model';
+import { isShortcutReserved } from '../../shared/ui';
 
 /** 播放头为视图状态。每次回调都按起播时间和有理帧率换算，掉帧不会产生累计漂移。 */
 export function usePlaybackTransport(

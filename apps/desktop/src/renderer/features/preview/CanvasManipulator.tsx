@@ -1,7 +1,7 @@
 import { useLayoutEffect, useEffect, useRef } from 'react';
 import Moveable from 'react-moveable';
 import type { Transform } from '@linetest/contracts';
-import { type Send, type ClipView, setTransform } from '../../shared/model/workbench-view';
+import { type Send, type ClipView, setTransform } from '../../shared/model';
 import type { FrameViewport, EvaluatedFrame } from '@linetest/scene-runtime';
 import { currentTransform } from './scene-document';
 

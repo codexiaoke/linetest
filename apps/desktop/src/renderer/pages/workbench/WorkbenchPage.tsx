@@ -5,8 +5,8 @@ import { ResourcePanel } from '../../features/resources';
 import { TimelinePanel } from '../../features/timeline';
 import { PreviewMonitor, frameImage } from '../../features/preview';
 import { TopToolbar } from './TopToolbar';
-import { type Send, type WorkView, viewport, frameTick } from '../../shared/model/workbench-view';
-import type { EditorSession } from '../../shared/state/editor-session';
+import { type Send, type WorkView, viewport, frameTick } from '../../shared/model';
+import type { EditorSession } from '../../shared/state';
 import s from './WorkbenchPage.module.css';
 
 /** 三栏共享同一编辑位置；临时画布选区及截图仅属于当前挂载的作品。 */

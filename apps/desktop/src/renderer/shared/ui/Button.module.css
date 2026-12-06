@@ -1,0 +1,62 @@
+.button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 26px;
+  min-width: 0;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--ui-text);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.button svg {
+  flex-shrink: 0;
+}
+.button[data-size='xs'] {
+  height: 22px;
+  padding-inline: 5px;
+  font-size: 11px;
+}
+.button[data-size='md'] {
+  height: 32px;
+  padding-inline: 12px;
+}
+.button[data-icon-only] {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  flex: none;
+  color: var(--ui-muted);
+}
+.button[data-variant='subtle'] {
+  background: var(--ui-raised);
+  border-color: var(--ui-line);
+}
+.button:hover:enabled {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+.button[aria-pressed='true'] {
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+}
+.button[data-variant='danger'] {
+  color: var(--ui-danger);
+}
+.button[data-variant='primary'] {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  font-weight: 650;
+}
+.button[data-variant='primary']:hover:enabled {
+  background: var(--ui-accent-hover);
+  color: var(--ui-on-accent);
+}

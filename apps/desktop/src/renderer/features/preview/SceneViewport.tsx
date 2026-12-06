@@ -9,12 +9,7 @@ import {
   type ProjectedWork,
 } from '@linetest/scene-runtime';
 import type { CanvasSelectionContext, Transform } from '@linetest/contracts';
-import {
-  viewport,
-  type ClipView,
-  type Send,
-  type WorkView,
-} from '../../shared/model/workbench-view';
+import { viewport, type ClipView, type Send, type WorkView } from '../../shared/model';
 import { sceneDocument } from './scene-document';
 import { usePreparedScenes } from './usePreparedScenes';
 import s from './PreviewMonitor.module.css';
@@ -28,6 +23,7 @@ interface Props {
   editable: boolean;
   interactive: boolean;
   inspect: boolean;
+  onIssueCount: (count: number) => void;
   boxing: boolean;
   send: Send;
   report: (e: unknown) => void;
@@ -45,6 +41,7 @@ export function SceneViewport({
   editable,
   interactive,
   inspect,
+  onIssueCount,
   boxing,
   send,
   report,
@@ -102,6 +99,7 @@ export function SceneViewport({
   }, [result, report]);
   const svg = result?.svg ?? '',
     issues = result?.issues ?? [];
+  useLayoutEffect(() => onIssueCount(issues.length), [onIssueCount, issues.length]);
   const canMove =
     interactive && editable && !boxing && clip && !clip.locks.locked && target && scene;
   const ctx = { frameIndex: frame, aspectRatio: v.aspectRatio };
@@ -208,26 +206,25 @@ export function SceneViewport({
           )}
         </div>
       </div>
-      <details className={s.inspection}>
-        <summary>
-          排版问题 <b>{result?.issues ? issues.length : '…'}</b>
-        </summary>
-        {issues.length ? (
-          issues.map((issue, i) => (
-            <p key={i}>
-              {issue.elementIds.join('、')} · {issue.message}
+      {inspect && (
+        <aside className={s.inspection} aria-label="排版检查明细">
+          {issues.length ? (
+            issues.map((issue, i) => (
+              <p key={i}>
+                {issue.elementIds.join('、')} · {issue.message}
+              </p>
+            ))
+          ) : (
+            <p>
+              {preparation?.scene === null || (result && 'error' in result)
+                ? '当前帧无法检查'
+                : scene
+                  ? '当前帧未发现排版问题'
+                  : '正在准备画面'}
             </p>
-          ))
-        ) : (
-          <p>
-            {preparation?.scene === null || (result && 'error' in result)
-              ? '当前帧无法检查'
-              : scene
-                ? '当前帧未发现排版问题'
-                : '正在准备画面'}
-          </p>
-        )}
-      </details>
+          )}
+        </aside>
+      )}
     </div>
   );
 }

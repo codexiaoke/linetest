@@ -1,11 +1,11 @@
 import { expect, it, vi, afterEach } from 'vitest';
 import * as preparation from '../usePreparedScenes';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fixture } from '../../../shared/testing/fixture';
+import { fixture } from '../../../shared/testing';
 import { DesktopRequestSchema } from '@linetest/contracts';
 import { evalFrame, prepareWorkScenes, renderFrameToHtml } from '@linetest/scene-runtime';
 import { currentTransform, frameImage, normalizedPoint, regionBetween } from '../scene-document';
-import { viewport, setTransform } from '../../../shared/model/workbench-view';
+import { viewport, setTransform } from '../../../shared/model';
 import { PreviewMonitor } from '../PreviewMonitor';
 
 afterEach(() => vi.restoreAllMocks());
@@ -62,6 +62,10 @@ it('工作台切换主题时，成片文档逐字节一致', async () => {
     const document = markup.match(/<iframe[^>]*srcDoc="([^"]*)"/i)?.[1];
     expect(document).toBeDefined();
     expect(markup).toContain('sandbox=""');
+    expect(markup).toContain('>F1</small>');
+    expect(markup).not.toContain('Tick ');
+    expect(markup).not.toContain('排版检查明细');
+    expect(markup).not.toContain('A/B 对比');
     const svg = renderFrameToHtml(evalFrame(scene, 1, viewport(view.work.aspectRatio)));
     expect(await frameImage(svg, viewport(view.work.aspectRatio))).toBeUndefined();
     if (!document) throw Error('未生成成片文档');

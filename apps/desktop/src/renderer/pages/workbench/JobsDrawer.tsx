@@ -1,7 +1,8 @@
+import { Badge, Button, Dialog, FieldLabel, ProgressBar } from '../../shared/ui';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
-import type { Send } from '../../shared/model/workbench-view';
-import { Dialog } from '../../shared/ui';
-import s from '../../shared/styles/primitives.module.css';
+import type { Send } from '../../shared/model';
+
+import { primitives as s } from '../../shared/styles';
 export function JobsDrawer({
   snapshot,
   send,
@@ -25,19 +26,19 @@ export function JobsDrawer({
         {snapshot.jobs.map((job) => (
           <article key={job.id} className={s.card}>
             <strong>{job.title}</strong>
-            <span className={s.badge}>{names[job.state.status]}</span>
+            <Badge>{names[job.state.status]}</Badge>
             {job.state.status === 'running' && (
-              <label>
+              <FieldLabel>
                 进度 {Math.round(job.state.progress * 100)}%
-                <progress max={1} value={job.state.progress} />
-              </label>
+                <ProgressBar label={job.title} value={job.state.progress} />
+              </FieldLabel>
             )}
             {job.state.status === 'completed' && <p>{job.state.outputPath}</p>}
             {job.state.status === 'failed' && <p role="alert">{job.state.message}</p>}
             {['queued', 'running'].includes(job.state.status) && (
-              <button onClick={() => void send({ type: 'cancel_job', jobId: job.id })}>
+              <Button onClick={() => void send({ type: 'cancel_job', jobId: job.id })}>
                 取消任务
-              </button>
+              </Button>
             )}
           </article>
         ))}

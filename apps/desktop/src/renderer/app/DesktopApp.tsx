@@ -1,9 +1,9 @@
+import { Button, ErrorBanner, ErrorContext } from '../shared/ui';
 import type { WorkbenchSnapshot, DesktopBridgeApi } from '@linetest/contracts';
-import { ErrorBanner, ErrorContext } from '../shared/ui';
-import { useWorkSnapshot } from '../shared/state/useWorkSnapshot';
-import { useEditorSession, workKey } from '../shared/state/editor-session';
+
+import { useWorkSnapshot, useEditorSession, workKey } from '../shared/state';
 import { AppRouter } from './AppRouter';
-import ui from '../shared/styles/primitives.module.css';
+import { primitives as ui } from '../shared/styles';
 import s from './DesktopApp.module.css';
 /** React 管理工作台根节点的实际主题；场景 iframe 仅接收 scene-runtime 的独立文档。 */
 export function WorkbenchRoot({
@@ -31,7 +31,7 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
         ) : (
           <div className={s.loading}>
             {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
-            <button onClick={() => window.location.reload()}>重新载入</button>
+            <Button onClick={() => window.location.reload()}>重新载入</Button>
           </div>
         )}
         <ErrorBanner />

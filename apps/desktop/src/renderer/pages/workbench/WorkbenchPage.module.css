@@ -1,7 +1,7 @@
 .editor {
   display: grid;
-  grid-template-columns: clamp(11rem, 20vw, 18rem) minmax(0, 1fr) clamp(15rem, 24vw, 24rem);
-  grid-template-rows: auto minmax(10rem, 1fr) minmax(12rem, 37%);
+  grid-template-columns: clamp(10.75rem, 17vw, 14rem) minmax(0, 1fr) clamp(16rem, 25vw, 23rem);
+  grid-template-rows: auto minmax(10rem, 1fr) clamp(13rem, 29vh, 19rem);
   grid-template-areas: 'toolbar toolbar agent' 'resources preview agent' 'timeline timeline agent';
   height: 100%;
   min-height: 34rem;

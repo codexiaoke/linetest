@@ -1,5 +1,6 @@
+import { Button } from '../../shared/ui';
 import { useEffect, useRef } from 'react';
-import { activeTake, type WorkView } from '../../shared/model/workbench-view';
+import { activeTake, type WorkView } from '../../shared/model';
 import s from './PreviewMonitor.module.css';
 /** 按实际人声轨的解析时间定位台词，播放跨句时自动滚动。 */
 export function TeleprompterBar({
@@ -32,9 +33,9 @@ export function TeleprompterBar({
     <aside className={s.prompter}>
       <header>
         <h3>旁白提词器</h3>
-        <button onClick={close} aria-label="关闭提词器">
+        <Button onClick={close} aria-label="关闭提词器">
           ×
-        </button>
+        </Button>
       </header>
       <div>
         {!lines.length && <p>人声轨暂无旁白</p>}

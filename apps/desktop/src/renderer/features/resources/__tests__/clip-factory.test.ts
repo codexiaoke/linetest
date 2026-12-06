@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { DesktopRequestSchema, type EffectSpec } from '@linetest/contracts';
 import { addClip, addEffect, CLIP_NAMES, EFFECT_NAMES, type ClipKind } from '../clip-factory';
-import { command, TRANSITIONS } from '../../../shared/model/workbench-view';
+import { command, TRANSITIONS } from '../../../shared/model';
 it.each(Object.keys(CLIP_NAMES) as ClipKind[])('%s 默认片段通过宿主契约', (kind) => {
   const cmd = addClip(kind, kind === 'narration' ? 'voice' : 'main', 0, 'sample');
   expect(DesktopRequestSchema.parse(command(cmd))).toEqual(command(cmd));

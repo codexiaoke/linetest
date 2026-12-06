@@ -4,7 +4,7 @@ import {
   type PreparedWorkScenes,
   type ProjectedWork,
 } from '@linetest/scene-runtime';
-import type { WorkView } from '../../shared/model/workbench-view';
+import type { WorkView } from '../../shared/model';
 /** 同一作品异步重算画面期间保留上一帧已就绪缓存，避免试看或调参切换瞬间闪白及取消中的 iframe 导航竞态。 */
 export function usePreparedScenes(
   work: ProjectedWork,

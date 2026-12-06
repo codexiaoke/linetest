@@ -7,8 +7,9 @@
 }
 .workbench {
   height: 100dvh;
-  background: var(--ui-background);
+  overflow: auto;
   color: var(--ui-text);
+  background: var(--ui-background);
   font:
     13px/1.5 'Instrument Sans',
     -apple-system,
@@ -16,72 +17,39 @@
     'PingFang SC',
     'Microsoft YaHei',
     sans-serif;
-  overflow: auto;
 }
-.workbench :is(h1, h2, h3, h4, p) {
+.workbench ::-webkit-scrollbar,
+.workbench::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.workbench ::-webkit-scrollbar-thumb,
+.workbench::-webkit-scrollbar-thumb {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ui-muted) 32%, transparent);
+}
+.workbench ::-webkit-scrollbar-track,
+.workbench ::-webkit-scrollbar-corner {
+  background: transparent;
+}
+.workbench :where(h1, h2, h3, h4, p) {
   margin: 0;
 }
-.workbench h2 {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: 0.88rem;
-  font-weight: 650;
-  letter-spacing: 0.02em;
-}
-.workbench h3,
-.workbench h4 {
-  font-size: 0.82rem;
+.workbench :where(h2, h3, h4) {
+  font-size: 13px;
+  font-weight: 620;
 }
 .workbench small {
-  font-size: 0.72rem;
+  font-size: 11px;
   color: var(--ui-muted);
 }
-.workbench :is(button, select, input, textarea) {
-  color: var(--ui-text);
-  background: var(--ui-raised);
-  border: 1px solid var(--ui-border);
-  border-radius: 5px;
-  font: inherit;
-  line-height: 1.4;
-  min-width: 0;
-  accent-color: var(--ui-accent);
-}
-.workbench :is(button, select) {
-  min-height: 1.8rem;
-  padding: 0.24rem 0.48rem;
-  font-size: 0.75rem;
-}
-.workbench button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.32rem;
-  cursor: pointer;
-}
-.workbench button:hover:not(:disabled),
-.workbench button[aria-pressed='true'] {
-  background: var(--ui-tint);
-  border-color: var(--ui-accent);
-  color: var(--ui-accent);
-}
-.workbench :disabled {
-  opacity: 0.48;
-  cursor: default;
-}
-.workbench :focus-visible {
+.workbench :where(:focus-visible) {
   outline: 2px solid var(--ui-accent);
   outline-offset: 2px;
 }
-.workbench textarea,
-.workbench input:not([type='checkbox'], [type='range']) {
-  padding: 0.4rem 0.55rem;
-}
-.workbench textarea {
-  resize: vertical;
-}
-.workbench summary {
-  cursor: pointer;
+.workbench :disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 .workbench fieldset {
   border: 0;
@@ -89,20 +57,9 @@
   min-inline-size: 0;
   margin: 0;
 }
-.workbench .primary {
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
-  border-color: var(--ui-accent);
-  font-weight: 650;
-}
-.workbench .primary:hover:not(:disabled) {
-  background: var(--ui-accent-hover);
-  color: var(--ui-on-accent);
-}
 .workbench code,
-.mono,
-.badge {
-  font-family: ui-monospace, 'SFMono-Regular', monospace;
+.mono {
+  font-family: var(--ui-mono);
   font-variant-numeric: tabular-nums;
 }
 .row,
@@ -110,86 +67,55 @@
 .card header {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 6px;
 }
 .row {
   flex-wrap: wrap;
 }
 .panelHead {
   justify-content: space-between;
-  padding: 0.55rem 0.75rem;
+  padding: 0 10px;
   border-bottom: 1px solid var(--ui-line);
   flex-shrink: 0;
-}
-.panelHead h2 svg {
-  color: var(--ui-accent);
 }
 .list {
   overflow: auto;
   min-height: 0;
 }
-.badge {
-  font-size: 0.7rem;
-  white-space: normal;
-}
 .card {
   border: 1px solid var(--ui-border);
-  border-radius: 7px;
-  background: var(--ui-background);
-  padding: 0.6rem;
+  border-radius: 8px;
+  background: var(--ui-panel);
+  padding: 9px;
   overflow-wrap: anywhere;
+  margin: 5px 0;
 }
 .card header {
   justify-content: space-between;
 }
-.card {
-  margin: 0.35rem 0;
-}
 .card > * + * {
-  margin-top: 0.45rem;
+  margin-top: 5px;
 }
-.card summary {
-  color: var(--ui-muted);
-  font-size: 0.75rem;
+.form,
+.fieldGroup {
+  display: grid;
+  gap: 10px;
 }
+.fieldGroup,
 .form label {
   display: grid;
-  gap: 0.25rem;
+  gap: 4px;
 }
-.form {
-  display: grid;
-  gap: 0.65rem;
-}
-.form .check {
-  display: flex;
-  align-items: center;
-}
-.form input[type='range'],
-.form textarea,
-.form select,
-.form input:not([type='checkbox']) {
-  width: 100%;
-}
-.form :is(label, legend) {
-  font-size: 0.77rem;
-  color: var(--ui-muted);
-}
-.card progress {
-  width: 100%;
-  accent-color: var(--ui-accent);
-}
-.badge {
-  display: inline-flex;
-  padding: 0.1rem 0.3rem;
-  border: 1px solid var(--ui-line);
-  border-radius: 4px;
+.form :is(label, legend),
+.fieldGroup > span {
+  font-size: 12px;
   color: var(--ui-muted);
 }
 .danger {
   color: var(--ui-danger);
 }
 .warning {
-  background: color-mix(in srgb, var(--ui-warning) 14%, var(--ui-panel));
+  background: color-mix(in srgb, var(--ui-warning) 12%, var(--ui-panel));
   color: var(--ui-warning);
-  padding: 0.4rem 0.7rem;
+  padding: 5px 9px;
 }

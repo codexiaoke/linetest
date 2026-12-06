@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fixture } from '../../../shared/testing/fixture';
+import { fixture } from '../../../shared/testing';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import { SettingsPage } from '../SettingsPage';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
@@ -19,7 +19,7 @@ function markup(tab: string, snapshot: WorkbenchSnapshot = fixture('empty')) {
 }
 it.each([
   ['appearance', ['工作台外观', '跟随系统', '成片配色']],
-  ['agent', ['智能体通道', '自定义命令', '未连接']],
+  ['agent', ['智能体通道', 'role="combobox"', '自动探测', '未连接']],
   ['export', ['H.264 MP4', '⌘/Ctrl+Z', '⌘/Ctrl+Shift+Z', 'Space', '← / →']],
   ['plugins', ['尚未开放安装', '素材源', '生成模型', '语音对齐', '视觉原语包']],
 ] as const)('%s 分区显示可用设置或规划说明', (tab, items) => {

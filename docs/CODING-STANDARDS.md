@@ -62,6 +62,8 @@
 - **严格类型**：保持 `strict: true`、`noUncheckedIndexedAccess: true`、`exactOptionalPropertyTypes: true`。**严禁使用裸 `any`、`as unknown as T`、非空断言 `!` 或 `@ts-ignore`**。磁盘 JSON、IPC 入参、ACP 消息与插件输出一律按 `unknown` 接收并经 `zod` 校验后转为领域类型。
 - **互斥状态建模**：使用可区分联合类型（Discriminated Union，如 `{ status: 'idle' } | { status: 'running'; jobId: string }`）表达状态机，禁止用多个松散布尔值拼凑状态。
 - **异步生命周期**：所有 Promise 必须被等待、返回或交由带错误收敛的任务队列托管；严禁无错误处理的悬空调用或无限轮询。
+- **渲染层控件**统一通过 `shared/ui/index.ts` 使用自研组件。按钮、输入框及多行文本域使用统一外观。选择、分段、滑块、开关、多选、进度、折叠与模态交互使用对应组件，保留键盘操作、可访问名称、禁用状态与焦点恢复。模态操作失败时在弹窗内显示错误。
+  - ESLint 禁止原生 `select / option / optgroup / progress / meter / details / summary / dialog` 和 `type="range|checkbox|radio|color|date"` 输入。业务层（`app / pages / features`）禁止直接写 `input / textarea`，一律由 `TextField / TextArea` 提供文本编辑语义。
 - **工作台双主题（暗黑科技风 / 白天明亮风）与成片样式隔离**：
   - 工作台界面默认采用**暗黑科技风（`dark`）**，同时完整支持**白天明亮风（`light`）**及跟随系统切换，通过根容器 `data-theme="dark" | "light"` 切换语义化 CSS 变量 Token（背景层级、边框、主次文本、强调色、语义状态色、阴影）。
   - 工作台组件样式统一使用 `*.module.css` 引用语义 CSS 变量，**严禁在组件中硬编码十六进制或 RGB 颜色值**；明暗两套主题均须保证文本对比度清晰、高密度控件层次分明。

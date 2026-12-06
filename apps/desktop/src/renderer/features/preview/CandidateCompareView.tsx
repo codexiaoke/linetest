@@ -1,13 +1,9 @@
+import { Button, Select } from '../../shared/ui';
 import { useMemo } from 'react';
-import {
-  command,
-  type ClipView,
-  type Send,
-  type WorkView,
-} from '../../shared/model/workbench-view';
+import { command, type ClipView, type Send, type WorkView } from '../../shared/model';
 import { SceneViewport } from './SceneViewport';
 import s from './PreviewMonitor.module.css';
-import ui from '../../shared/styles/primitives.module.css';
+import { primitives as ui } from '../../shared/styles';
 export function CandidateCompareView({
   view,
   clip,
@@ -18,6 +14,7 @@ export function CandidateCompareView({
   report,
   send,
   inspect,
+  onIssueCount,
 }: {
   view: WorkView;
   frame: number;
@@ -28,6 +25,7 @@ export function CandidateCompareView({
   slot: 'A' | 'B';
   change: (id: string) => void;
   inspect: boolean;
+  onIssueCount: (count: number) => void;
 }) {
   // 对比仅替换用于准备画面的候选指针，两个窗口共享宿主时间轴和同一个绝对帧号。
   const work = useMemo(
@@ -45,13 +43,12 @@ export function CandidateCompareView({
     <div className={s.candidate}>
       <header>
         <b>{slot}</b>
-        <select aria-label={'候选 ' + slot} value={takeId} onChange={(e) => change(e.target.value)}>
-          {clip.takes.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.label}
-            </option>
-          ))}
-        </select>
+        <Select
+          aria-label={'候选 ' + slot}
+          value={takeId}
+          onChange={change}
+          options={clip.takes.map((t) => ({ value: t.id, label: t.label }))}
+        />
       </header>
       <SceneViewport
         work={work}
@@ -60,6 +57,7 @@ export function CandidateCompareView({
         clip={undefined}
         editable={false}
         interactive={false}
+        onIssueCount={onIssueCount}
         inspect={inspect}
         boxing={false}
         send={send}
@@ -70,18 +68,18 @@ export function CandidateCompareView({
         pause={() => {}}
       />
       <div className={ui.row}>
-        <button
+        <Button
           disabled={locked || clip.activeTakeId === takeId}
           onClick={() => void send(command({ type: 'switch_take', clipId: clip.id, takeId }))}
         >
           {clip.activeTakeId === takeId ? '已采用' : '采用候选'}
-        </button>
-        <button
+        </Button>
+        <Button
           disabled={locked || clip.takes.length < 2}
           onClick={() => void send(command({ type: 'remove_take', clipId: clip.id, takeId }))}
         >
           移除候选
-        </button>
+        </Button>
       </div>
     </div>
   );

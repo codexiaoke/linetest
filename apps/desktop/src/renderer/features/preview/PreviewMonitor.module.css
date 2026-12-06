@@ -9,12 +9,23 @@
 }
 .tools,
 .transport,
-.candidate header {
+.candidate header,
+.transportButtons {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
-  flex-wrap: wrap;
-  padding: 0.35rem 0.65rem;
+  gap: 4px;
+}
+.tools {
+  height: 32px;
+  flex: none;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.tools > span:first-child {
+  margin-right: auto;
+}
+.candidate header {
+  padding: 3px 6px;
 }
 .pane {
   position: relative;
@@ -25,12 +36,11 @@
   min-width: 0;
   background: var(--ui-monitor);
   overflow: hidden;
-  padding: 1.65rem 0.85rem 0.35rem;
+  padding: 6px;
 }
 .fit {
   display: grid;
   place-items: center;
-  margin-bottom: 1rem;
   z-index: 3;
   flex: 1;
   min-height: 0;
@@ -84,37 +94,48 @@
   pointer-events: none;
 }
 .inspection {
+  position: absolute;
+  z-index: 5;
+  right: 7px;
+  top: 7px;
+  background: var(--ui-panel);
   color: var(--ui-muted);
-  font-size: 0.7rem;
-  padding: 0.3rem 0;
-  z-index: 2;
-  max-height: 35%;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  box-shadow: var(--ui-shadow);
+  padding: 7px 10px;
+  font-size: 11px;
+  max-width: 90%;
+  max-height: 45%;
   overflow: auto;
 }
-.inspection b {
-  color: var(--ui-warning);
-}
 .transport {
+  flex: none;
+  height: 38px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  padding: 0 8px;
   border-top: 1px solid var(--ui-line);
-  justify-content: space-between;
 }
 .clock {
-  display: grid;
-  gap: 1px;
-  font-family: ui-monospace, monospace;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font: 12px var(--ui-mono);
   font-variant-numeric: tabular-nums;
 }
 .clock strong {
-  font-weight: 500;
-  color: var(--ui-accent);
+  font-weight: 550;
 }
 .clock small {
   font-size: 10px;
-  color: var(--ui-muted);
 }
-.transport button {
-  padding: 0.3rem;
-  min-height: 1.65rem;
+.transportButtons {
+  gap: 2px;
+}
+.transportButtons button[data-transport='play'] {
+  color: var(--ui-accent);
+  background: var(--ui-tint);
 }
 .comparison {
   display: flex;
@@ -130,7 +151,7 @@
   flex-direction: column;
   background: var(--ui-panel);
 }
-.candidate header select {
+.candidate header [role='combobox'] {
   min-width: 0;
   flex: 1;
 }

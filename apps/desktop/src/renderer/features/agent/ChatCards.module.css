@@ -1,30 +1,52 @@
 .message {
-  margin-bottom: 1rem;
+  margin: 0 0 14px;
 }
 .message > small {
   display: block;
-  margin-bottom: 0.2rem;
-  font-weight: 650;
+  margin: 0 0 3px;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+.messageText {
+  white-space: pre-wrap;
+  font-size: 12px;
+  line-height: 1.65;
 }
 .message[data-role='user'] .messageText {
   background: var(--ui-tint);
-  border-radius: 8px;
-  padding: 0.5rem;
+  border-radius: 8px 8px 2px 8px;
+  padding: 7px 9px;
 }
-.messageText,
-.thought p {
-  white-space: pre-wrap;
+.message article,
+.message form {
+  background: var(--ui-background);
 }
-.thought {
-  margin: 0.35rem 0;
-
-  color: var(--ui-muted);
-  font-size: 0.75rem;
+.message h4 {
+  font-size: 12px;
 }
-
 .modification[data-status='blocked_by_lock'] {
-  border-color: var(--ui-danger);
+  border-color: color-mix(in srgb, var(--ui-danger) 36%, var(--ui-line));
 }
-.modification[data-status='blocked_by_lock'] header > span {
-  color: var(--ui-danger);
+
+.params {
+  display: grid;
+  gap: 6px;
+}
+.param {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+  align-items: center;
+  gap: 2px 8px;
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+.param > output {
+  justify-self: end;
+  font: 11px var(--ui-mono);
+}
+.param > [role='slider'] {
+  grid-column: 1/-1;
+}
+.param > [role='switch'] {
+  justify-self: end;
 }

@@ -1,8 +1,9 @@
+import { Button, Dialog, FieldLabel, Select, TextArea, TextField } from '../../shared/ui';
 import { useState } from 'react';
 import { AGENT_PRESETS, type DesktopRequest, type WorkbenchSnapshot } from '@linetest/contracts';
-import { Dialog } from '../../shared/ui';
-import type { Send } from '../../shared/model/workbench-view';
-import s from '../../shared/styles/primitives.module.css';
+
+import type { Send } from '../../shared/model';
+import { primitives as s } from '../../shared/styles';
 
 const labels: Record<string, string> = {
   codex: 'Codex ACP (codex-acp)',
@@ -44,17 +45,27 @@ export function AgentChannelSelect({
   const current = preset?.id ?? (preferred ? 'current' : 'auto');
   return (
     <>
-      <select
+      <Select
         aria-label="智能体通道"
-        title="智能体通道"
         value={current}
         disabled={saving}
-        onChange={async (event) => {
-          const id = event.target.value;
+        options={[
+          { value: 'auto', label: '自动探测' },
+          ...AGENT_PRESETS.map((agent) => ({
+            value: agent.id,
+            label: labels[agent.id] ?? agent.id,
+          })),
+          ...(current === 'current'
+            ? [{ value: 'current', label: preferred?.id + '（自定义）' }]
+            : []),
+          { value: 'custom', label: '自定义命令…' },
+        ]}
+        onChange={async (id) => {
           if (id === 'custom') {
             setEditing(true);
             return;
           }
+          if (id === current) return;
           setSaving(true);
           try {
             await send({
@@ -65,16 +76,7 @@ export function AgentChannelSelect({
             setSaving(false);
           }
         }}
-      >
-        <option value="auto">自动探测</option>
-        {AGENT_PRESETS.map((agent) => (
-          <option key={agent.id} value={agent.id}>
-            {labels[agent.id]}
-          </option>
-        ))}
-        {current === 'current' && <option value="current">{preferred?.id}（自定义）</option>}
-        <option value="custom">自定义命令…</option>
-      </select>
+      />
       {editing && (
         <Dialog title="自定义智能体命令" close={() => setEditing(false)}>
           <form
@@ -91,21 +93,26 @@ export function AgentChannelSelect({
               }
             }}
           >
-            <label>
+            <FieldLabel>
               智能体标识
-              <input name="id" defaultValue={preferred?.id} required pattern=".*\S.*" />
-            </label>
-            <label>
+              <TextField name="id" defaultValue={preferred?.id} required pattern=".*\S.*" />
+            </FieldLabel>
+            <FieldLabel>
               启动命令
-              <input name="command" defaultValue={preferred?.command} required pattern=".*\S.*" />
-            </label>
-            <label>
+              <TextField
+                name="command"
+                defaultValue={preferred?.command}
+                required
+                pattern=".*\S.*"
+              />
+            </FieldLabel>
+            <FieldLabel>
               启动参数（每行一个）
-              <textarea name="args" defaultValue={preferred?.args.join('\n')} />
-            </label>
-            <button className={s.primary} disabled={saving}>
+              <TextArea name="args" defaultValue={preferred?.args.join('\n')} />
+            </FieldLabel>
+            <Button type="submit" variant="primary" disabled={saving}>
               保存
-            </button>
+            </Button>
           </form>
         </Dialog>
       )}

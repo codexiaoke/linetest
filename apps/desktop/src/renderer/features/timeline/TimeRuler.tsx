@@ -1,6 +1,6 @@
 import type { HTMLAttributes } from 'react';
 import { TICKS_PER_SECOND } from '@linetest/contracts';
-import { timecode } from '../../shared/model/workbench-view';
+import { timecode } from '../../shared/model';
 import s from './TimelinePanel.module.css';
 
 /** 标尺刻度按整数秒分档，拖动和播放头使用同一张轨道表面的坐标。 */

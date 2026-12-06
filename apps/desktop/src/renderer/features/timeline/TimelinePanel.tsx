@@ -1,3 +1,4 @@
+import { Button, Icon, Select, Slider } from '../../shared/ui';
 import { useMemo, useRef, useState } from 'react';
 import { useDrag } from '@use-gesture/react';
 import { TimelineIcon } from '@hugeicons/core-free-icons';
@@ -10,10 +11,9 @@ import {
   type ClipView,
   type Send,
   type WorkView,
-} from '../../shared/model/workbench-view';
-import { Icon } from '../../shared/ui';
+} from '../../shared/model';
+
 import s from './TimelinePanel.module.css';
-import ui from '../../shared/styles/primitives.module.css';
 import { ClipStrip, type TimelinePoint } from './ClipStrip';
 import { TimeRuler } from './TimeRuler';
 import { attachAnchor, splitAt } from './timeline-snap';
@@ -79,60 +79,62 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
           <Icon icon={TimelineIcon} />
           时间轴
         </h2>
-        <label>
-          缩放
-          <input
-            type="range"
+        {clip && (
+          <div className={s.actions} role="group" aria-label="片段操作">
+            <Button
+              disabled={!editable || !range || tick <= range.startTick || tick >= range.endTick}
+              onClick={() => clip && void send(splitAt(clip.id, tick, crypto.randomUUID()))}
+            >
+              切分
+            </Button>
+            <Select
+              aria-label="词锚点"
+              disabled={!editable || !anchors.length}
+              value={
+                selectedAnchor
+                  ? JSON.stringify([selectedAnchor.targetClipId, selectedAnchor.cueId])
+                  : ''
+              }
+              onChange={setAnchorKey}
+              options={
+                anchors.length
+                  ? anchors.map((a) => ({
+                      value: JSON.stringify([a.targetClipId, a.cueId]),
+                      label: a.label,
+                    }))
+                  : [{ value: '', label: '暂无词锚点' }]
+              }
+            />
+            <Button
+              disabled={!editable || !selectedAnchor}
+              onClick={() =>
+                clip &&
+                selectedAnchor &&
+                void send(attachAnchor(clip.id, selectedAnchor.targetClipId, selectedAnchor.cueId))
+              }
+            >
+              挂靠
+            </Button>
+            <Button
+              disabled={!editable}
+              onClick={() => clip && void send(command({ type: 'remove_clip', clipId: clip.id }))}
+            >
+              删除
+            </Button>
+          </div>
+        )}
+        <div className={s.zoom}>
+          <span>缩放</span>
+          <Slider
             aria-label="时间轴缩放"
             min={1}
             max={8}
             step={0.25}
             value={zoom}
-            onChange={(e) => setZoom(e.target.valueAsNumber)}
+            onChange={setZoom}
           />
-        </label>
+        </div>
       </header>
-      <div className={s.actions}>
-        <button
-          disabled={!editable || !range || tick <= range.startTick || tick >= range.endTick}
-          onClick={() => clip && void send(splitAt(clip.id, tick, crypto.randomUUID()))}
-        >
-          在播放头切分
-        </button>
-        <select
-          aria-label="词或节点"
-          disabled={!editable || !anchors.length}
-          value={
-            selectedAnchor
-              ? JSON.stringify([selectedAnchor.targetClipId, selectedAnchor.cueId])
-              : ''
-          }
-          onChange={(e) => setAnchorKey(e.target.value)}
-        >
-          {!anchors.length && <option value="">暂无词锚点</option>}
-          {anchors.map((a, i) => (
-            <option key={i} value={JSON.stringify([a.targetClipId, a.cueId])}>
-              {a.label}
-            </option>
-          ))}
-        </select>
-        <button
-          disabled={!editable || !selectedAnchor}
-          onClick={() =>
-            clip &&
-            selectedAnchor &&
-            void send(attachAnchor(clip.id, selectedAnchor.targetClipId, selectedAnchor.cueId))
-          }
-        >
-          挂靠词锚点
-        </button>
-        <button
-          disabled={!editable}
-          onClick={() => clip && void send(command({ type: 'remove_clip', clipId: clip.id }))}
-        >
-          删除片段
-        </button>
-      </div>
       <div className={s.scroller}>
         <div className={s.sheet} style={{ width: zoom * 100 + '%' }}>
           <div className={s.labels}>
@@ -182,12 +184,11 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
               </div>
             ))}
             <div className={s.head} style={{ left: (100 * tick) / span + '%' }}>
-              <button {...scrub()} aria-label="拖动播放头" />
+              <Button {...scrub()} aria-label="拖动播放头" />
             </div>
           </div>
         </div>
       </div>
-      <footer className={ui.mono}>60,000 ticks/s</footer>
     </section>
   );
 }

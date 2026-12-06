@@ -1,7 +1,8 @@
+import { Button, FieldLabel, Select, TextArea } from '../../shared/ui';
 import type { LicenseStatus } from '@linetest/contracts';
-import { command, timecode } from '../../shared/model/workbench-view';
+import { command, timecode } from '../../shared/model';
 import type { ResourcePanelProps } from './ResourcePanel';
-import ui from '../../shared/styles/primitives.module.css';
+import { primitives as ui } from '../../shared/styles';
 export function AssetsNotesTab({ view, clip, send, tick }: ResourcePanelProps) {
   const licenses: Record<LicenseStatus, string> = {
     unconfirmed: '待确认',
@@ -16,26 +17,23 @@ export function AssetsNotesTab({ view, clip, send, tick }: ResourcePanelProps) {
       {view.work.assets.map((a) => (
         <article className={ui.card} key={a.id}>
           <p>{a.location.path}</p>
-          <label>
+          <FieldLabel>
             授权状态
-            <select
+            <Select
+              aria-label="授权状态"
               value={a.licenseStatus}
-              onChange={(e) =>
+              disabled={view.status === 'preview'}
+              options={Object.entries(licenses).map(([value, label]) => ({ value, label }))}
+              onChange={(value) =>
                 void send(
                   command({
                     type: 'update_asset',
-                    asset: { ...a, licenseStatus: e.target.value as LicenseStatus },
+                    asset: { ...a, licenseStatus: value as LicenseStatus },
                   }),
                 )
               }
-            >
-              {Object.entries(licenses).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
+            />
+          </FieldLabel>
         </article>
       ))}
       <h3>创作者批注</h3>
@@ -63,14 +61,14 @@ export function AssetsNotesTab({ view, clip, send, tick }: ResourcePanelProps) {
             f.reset();
         }}
       >
-        <textarea name="note" required aria-label="批注内容" placeholder="在当前播放头添加批注…" />
-        <button>添加批注 · {timecode(tick)}</button>
+        <TextArea name="note" required aria-label="批注内容" placeholder="在当前播放头添加批注…" />
+        <Button type="submit">添加批注 · {timecode(tick)}</Button>
       </form>
       {view.work.annotations.map((a) => (
         <article key={a.id} className={ui.card}>
           <span className={ui.mono}>{timecode(a.atTick)}</span>
           <p>{a.text}</p>
-          <button
+          <Button
             onClick={() =>
               void send(
                 command({
@@ -81,7 +79,7 @@ export function AssetsNotesTab({ view, clip, send, tick }: ResourcePanelProps) {
             }
           >
             {a.status === 'open' ? '标为已解决' : '重新打开'}
-          </button>
+          </Button>
         </article>
       ))}
     </fieldset>

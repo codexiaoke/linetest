@@ -1,9 +1,8 @@
+import { SegmentedControl } from '../../shared/ui';
 import { useState } from 'react';
-import { Layers01Icon } from '@hugeicons/core-free-icons';
-import { Icon } from '../../shared/ui';
-import type { WorkView, ClipView, Send } from '../../shared/model/workbench-view';
+
+import type { WorkView, ClipView, Send } from '../../shared/model';
 import s from './ResourcePanel.module.css';
-import ui from '../../shared/styles/primitives.module.css';
 import { PrimitivesTab } from './PrimitivesTab';
 import { OutlineTab } from './OutlineTab';
 import { AssetsNotesTab } from './AssetsNotesTab';
@@ -19,23 +18,18 @@ export function ResourcePanel(props: ResourcePanelProps) {
   const [tab, setTab] = useState('大纲');
   return (
     <section className={s.resources} aria-label="资源与大纲">
-      <header className={ui.panelHead}>
-        <h2>
-          <Icon icon={Layers01Icon} />
-          资源与大纲
-        </h2>
+      <header className={s.tabs}>
+        <SegmentedControl
+          label="资源类别"
+          value={tab}
+          onChange={setTab}
+          options={['大纲', '原语', '素材'].map((value) => ({ value, label: value }))}
+        />
       </header>
-      <nav className={s.tabs} aria-label="资源类别">
-        {['大纲', '原语与效果', '素材与批注'].map((t) => (
-          <button key={t} aria-pressed={t === tab} onClick={() => setTab(t)}>
-            {t}
-          </button>
-        ))}
-      </nav>
       <div className={s.resourceBody}>
         {tab === '大纲' ? (
           <OutlineTab {...props} />
-        ) : tab === '原语与效果' ? (
+        ) : tab === '原语' ? (
           <PrimitivesTab {...props} />
         ) : (
           <AssetsNotesTab {...props} />

@@ -1,7 +1,8 @@
+import { Button, Dialog, FieldLabel, Select, TextField } from '../../shared/ui';
 import { FPS_PRESETS } from '@linetest/contracts';
-import { type WorkView, type Send, viewport } from '../../shared/model/workbench-view';
-import { Dialog } from '../../shared/ui';
-import s from '../../shared/styles/primitives.module.css';
+import { type WorkView, type Send, viewport } from '../../shared/model';
+
+import { primitives as s } from '../../shared/styles';
 export function ExportDialog({
   view,
   send,
@@ -46,32 +47,37 @@ export function ExportDialog({
             done();
         }}
       >
-        <label>
+        <FieldLabel>
           分辨率
-          <select name="scale">
-            {[1, 2].map((k) => (
-              <option key={k} value={k}>
-                {v.widthPx * k} × {v.heightPx * k}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
+          <Select
+            aria-label="分辨率"
+            name="scale"
+            defaultValue="1"
+            options={[1, 2].map((k) => ({
+              value: String(k),
+              label: v.widthPx * k + ' × ' + v.heightPx * k,
+            }))}
+          />
+        </FieldLabel>
+        <FieldLabel>
           帧率
-          <select name="fps">
-            {fps.map((f, i) => (
-              <option key={i} value={i}>
-                {f.numerator}
-                {f.denominator !== 1 ? '/' + f.denominator : ''} fps
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
+          <Select
+            aria-label="帧率"
+            name="fps"
+            defaultValue="0"
+            options={fps.map((f, i) => ({
+              value: String(i),
+              label: f.numerator + (f.denominator !== 1 ? '/' + f.denominator : '') + ' fps',
+            }))}
+          />
+        </FieldLabel>
+        <FieldLabel>
           输出路径（可选）
-          <input name="output" placeholder="使用默认导出位置" />
-        </label>
-        <button className={s.primary}>开始导出</button>
+          <TextField name="output" placeholder="使用默认导出位置" />
+        </FieldLabel>
+        <Button type="submit" variant="primary">
+          开始导出
+        </Button>
       </form>
     </Dialog>
   );

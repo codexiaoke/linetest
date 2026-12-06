@@ -1,0 +1,14 @@
+.menu {
+  min-width: max(168px, var(--trigger-width));
+}
+.menu svg {
+  color: var(--ui-muted);
+}
+.line {
+  height: 1px;
+  margin: 4px 3px;
+  background: var(--ui-line);
+}
+.detail {
+  margin-left: auto;
+}

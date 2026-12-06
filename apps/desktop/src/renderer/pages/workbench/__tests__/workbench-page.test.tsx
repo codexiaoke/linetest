@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fixture } from '../../../shared/testing/fixture';
+import { fixture } from '../../../shared/testing';
 import { WorkbenchPage } from '../WorkbenchPage';
 import { Dialog, ErrorContext } from '../../../shared/ui';
 
@@ -29,7 +29,7 @@ it('模态操作失败后，错误条与关闭按钮都位于可交互的对话�
     </ErrorContext.Provider>,
   );
   expect(html).toMatch(
-    /<dialog[\s\S]*role="alert"[\s\S]*导出编码器尚未接通[\s\S]*关闭错误提示[\s\S]*<\/dialog>/,
+    /<section role="dialog" aria-modal="true"[^>]*>[\s\S]*role="alert"[\s\S]*导出编码器尚未接通[\s\S]*关闭错误提示[\s\S]*<\/section>/,
   );
 });
 it.each(['base', 'preview'] as const)('%s 状态展示三栏、五轨与所有内联交互', (status) => {
@@ -50,6 +50,9 @@ it.each(['base', 'preview'] as const)('%s 状态展示三栏、五轨与所有�
     '选择讲解方式',
   ])
     expect(html).toContain(label);
+  expect(html).toContain('aria-label="更多"');
+  expect(html).not.toContain('aria-label="片段操作"');
+  expect(html).not.toContain('ticks/s');
   expect(html.match(/data-track="/g)).toHaveLength(5);
   expect(html).toMatch(/<iframe[^>]+data-scene-canvas=""[^>]+sandbox=""/);
   const blocked = html.match(/<article[^>]+data-status="blocked_by_lock"[\s\S]*?<\/article>/)?.[0];

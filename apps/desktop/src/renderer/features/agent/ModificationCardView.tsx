@@ -1,6 +1,7 @@
-import type { Send } from '../../shared/model/workbench-view';
+import { Badge, Button, Disclosure, Select, Slider, Switch } from '../../shared/ui';
+import type { Send } from '../../shared/model';
 import { tuneCard, type Card } from './card-responses';
-import s from '../../shared/styles/primitives.module.css';
+import { primitives as s } from '../../shared/styles';
 import cards from './ChatCards.module.css';
 const STATUS = {
   pending: '待审阅',
@@ -27,57 +28,61 @@ export function ModificationCardView({
     <article className={[s.card, cards.modification].join(' ')} data-status={card.status}>
       <header>
         <h4>修改卡</h4>
-        <span className={s.badge}>{STATUS[card.status]}</span>
+        <Badge tone={blocked ? 'danger' : pending ? 'warning' : 'default'}>
+          {STATUS[card.status]}
+        </Badge>
       </header>
       <p>{card.summary}</p>
       {blocked && <p className={s.danger}>请先解锁涉及的片段或元素，再接受修改。</p>}
-      <details>
-        <summary>涉及命令 · {card.commands.length}</summary>
+      <Disclosure title={'涉及命令 · ' + card.commands.length}>
         {card.commands.map((c, i) => (
           <div key={i}>
             <code>{c.type}</code> {'clipId' in c ? c.clipId : ''}
           </div>
         ))}
-      </details>
+      </Disclosure>
       {card.stagingScenePaths.map((path) => (
         <code key={path}>{path}</code>
       ))}
-      <fieldset disabled={!pending && !blocked} className={s.form}>
+      <fieldset disabled={!pending && !blocked} className={cards.params}>
         {card.tunableParams.map((p) => (
-          <label key={p.id}>
-            {p.label}
+          <div key={p.id} className={cards.param}>
+            <span>{p.label}</span>
             {p.kind === 'slider' ? (
               <>
                 <output>{p.value}</output>
-                <input
+                <Slider
                   aria-label={p.label}
-                  type="range"
                   min={p.min}
                   max={p.max}
                   step={p.step}
                   value={p.value}
-                  onChange={(e) => tune(p.id, e.target.valueAsNumber)}
+                  disabled={!pending && !blocked}
+                  onChange={(v) => tune(p.id, v)}
                 />
               </>
             ) : p.kind === 'toggle' ? (
-              <input
-                type="checkbox"
+              <Switch
+                aria-label={p.label}
                 checked={p.value}
-                onChange={(e) => tune(p.id, e.target.checked)}
+                disabled={!pending && !blocked}
+                onChange={(v) => tune(p.id, v)}
               />
             ) : (
-              <select value={p.value} onChange={(e) => tune(p.id, e.target.value)}>
-                {p.options.map((o) => (
-                  <option key={o}>{o}</option>
-                ))}
-              </select>
+              <Select
+                aria-label={p.label}
+                value={p.value}
+                disabled={!pending && !blocked}
+                options={p.options.map((value) => ({ value, label: value }))}
+                onChange={(v) => tune(p.id, v)}
+              />
             )}
-          </label>
+          </div>
         ))}
       </fieldset>
       {(pending || blocked) && (
         <div className={s.row}>
-          <button
+          <Button
             disabled={blocked}
             onClick={() =>
               void send({
@@ -88,23 +93,23 @@ export function ModificationCardView({
             }
           >
             {preview ? '退出试看' : '试看'}
-          </button>
-          <button
-            className={s.primary}
+          </Button>
+          <Button
+            variant="primary"
             disabled={blocked}
             onClick={() =>
               void send({ type: 'review_card', cardId: card.cardId, action: 'accept' })
             }
           >
             接受
-          </button>
-          <button
+          </Button>
+          <Button
             onClick={() =>
               void send({ type: 'review_card', cardId: card.cardId, action: 'reject' })
             }
           >
             拒绝
-          </button>
+          </Button>
         </div>
       )}
     </article>

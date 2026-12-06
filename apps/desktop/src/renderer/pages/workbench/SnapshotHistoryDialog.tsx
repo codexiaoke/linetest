@@ -1,7 +1,8 @@
+import { Button, Dialog, TextField } from '../../shared/ui';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
-import type { Send } from '../../shared/model/workbench-view';
-import { Dialog } from '../../shared/ui';
-import s from '../../shared/styles/primitives.module.css';
+import type { Send } from '../../shared/model';
+
+import { primitives as s } from '../../shared/styles';
 export function SnapshotHistoryDialog({
   snapshot,
   send,
@@ -28,20 +29,22 @@ export function SnapshotHistoryDialog({
             f.reset();
         }}
       >
-        <input name="label" required aria-label="快照名称" placeholder="快照名称" />
-        <button disabled={!base}>保存快照</button>
+        <TextField name="label" required aria-label="快照名称" placeholder="快照名称" />
+        <Button type="submit" disabled={!base}>
+          保存快照
+        </Button>
       </form>
       {!snapshot.snapshots.length && <p>暂无历史快照</p>}
       {snapshot.snapshots.map((item) => (
         <article key={item.id} className={s.card}>
           <strong>{item.label}</strong>
           <small>{new Date(item.createdAt).toLocaleString()}</small>
-          <button
+          <Button
             disabled={!base}
             onClick={() => void send({ type: 'restore_snapshot', snapshotId: item.id })}
           >
             恢复快照
-          </button>
+          </Button>
         </article>
       ))}
     </Dialog>

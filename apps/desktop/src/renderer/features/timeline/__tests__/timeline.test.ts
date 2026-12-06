@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { DesktopRequestSchema } from '@linetest/contracts';
-import { command } from '../../../shared/model/workbench-view';
+import { command } from '../../../shared/model';
 import { gestureCommand, splitAt, attachAnchor } from '../timeline-snap';
 const timing = {
   clipId: 'sample',

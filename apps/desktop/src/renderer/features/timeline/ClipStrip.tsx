@@ -1,13 +1,9 @@
 import { useState, useRef } from 'react';
+import { LockIcon } from '@hugeicons/core-free-icons';
+import { Icon } from '../../shared/ui';
 import { useDrag } from '@use-gesture/react';
 import type { TickRange } from '@linetest/contracts';
-import {
-  type ClipView,
-  type Timing,
-  type Send,
-  command,
-  markers,
-} from '../../shared/model/workbench-view';
+import { type ClipView, type Timing, type Send, command, markers } from '../../shared/model';
 import { gestureCommand, type GestureMode } from './timeline-snap';
 import s from './ClipStrip.module.css';
 export interface TimelinePoint {
@@ -120,7 +116,9 @@ export function ClipStrip({
     >
       <span className={s.edge} data-edge="left" />
       <b>
-        {clip.locks.locked || clip.locks.elementIds.length ? '🔒 ' : ''}
+        {(clip.locks.locked || clip.locks.elementIds.length > 0) && (
+          <Icon icon={LockIcon} size={11} />
+        )}
         {clip.title || clip.id}
       </b>
       <small>{clip.takes.length} 版</small>

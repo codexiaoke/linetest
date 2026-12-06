@@ -1,7 +1,8 @@
+import { Button, Disclosure, FieldLabel, Select } from '../../shared/ui';
 import type { ProvenanceSpec } from '@linetest/contracts';
-import { type ClipView, type Send, command, activeTake } from '../../shared/model/workbench-view';
+import { type ClipView, type Send, command, activeTake } from '../../shared/model';
 import s from './AgentPanel.module.css';
-import ui from '../../shared/styles/primitives.module.css';
+import { primitives as ui } from '../../shared/styles';
 function sourceText(src: ProvenanceSpec['source']) {
   switch (src.kind) {
     case 'code':
@@ -29,10 +30,10 @@ export function SelectedClipQuickBar({
       ...(payload?.kind === 'primitive_scene' ? payload.objects.map((o) => o.id) : []),
     ]);
   return (
-    <div className={s.clipBar} aria-label="选中片段快捷条">
+    <div className={s.clipBar} role="group" aria-label="选中片段快捷条">
       <header>
         <strong>{clip.title || clip.id}</strong>
-        <button
+        <Button
           disabled={!editable}
           onClick={() =>
             void send(
@@ -41,35 +42,29 @@ export function SelectedClipQuickBar({
           }
         >
           {clip.locks.locked ? '解锁片段' : '锁定片段'}
-        </button>
+        </Button>
       </header>
-      <label className={ui.row}>
+      <FieldLabel className={ui.row}>
         采用候选
-        <select
+        <Select
           aria-label="采用候选"
           value={clip.activeTakeId}
           disabled={!editable || clip.locks.locked}
-          onChange={(e) =>
-            void send(command({ type: 'switch_take', clipId: clip.id, takeId: e.target.value }))
+          options={clip.takes.map((t) => ({ value: t.id, label: t.label }))}
+          onChange={(takeId) =>
+            void send(command({ type: 'switch_take', clipId: clip.id, takeId }))
           }
-        >
-          {clip.takes.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      <details>
-        <summary>
-          出处 {clip.provenance.length} · 元素锁 {clip.locks.elementIds.length}
-        </summary>
+        />
+      </FieldLabel>
+      <Disclosure
+        title={'出处 ' + clip.provenance.length + ' · 元素锁 ' + clip.locks.elementIds.length}
+      >
         {!clip.provenance.length && <small>暂无出处记录</small>}
         {clip.provenance.map((p) => (
           <p key={p.id}>{sourceText(p.source)}</p>
         ))}
         {Array.from(ids, (id) => (
-          <button
+          <Button
             key={id}
             disabled={!editable}
             onClick={() =>
@@ -83,9 +78,9 @@ export function SelectedClipQuickBar({
             }
           >
             {clip.locks.elementIds.includes(id) ? '解锁' : '锁定'}元素 · {id}
-          </button>
+          </Button>
         ))}
-      </details>
+      </Disclosure>
     </div>
   );
 }

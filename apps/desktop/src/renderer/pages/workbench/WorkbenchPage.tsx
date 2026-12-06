@@ -75,6 +75,7 @@ export function WorkbenchPage({
         clip={clip}
         tick={tick}
         select={select}
+        seek={(value) => monitor.current?.seek(value)}
         send={send}
         collapsed={position.resourcesCollapsed ?? false}
         onToggleCollapse={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}

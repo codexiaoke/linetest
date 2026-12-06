@@ -1,6 +1,6 @@
 import { Button } from '../../shared/ui';
-import { useEffect, useRef } from 'react';
-import { activeTake, type WorkView } from '../../shared/model';
+import { useEffect, useMemo, useRef } from 'react';
+import { narrationLines, type WorkView } from '../../shared/model';
 import s from './PreviewMonitor.module.css';
 /** 按实际人声轨的解析时间定位台词，播放跨句时自动滚动。 */
 export function TeleprompterBar({
@@ -12,19 +12,10 @@ export function TeleprompterBar({
   tick: number;
   close: () => void;
 }) {
-  const lines = view.work.tracks
-    .filter((t) => t.kind === 'voice')
-    .flatMap((t) =>
-      t.clips.flatMap((c) => {
-        const p = activeTake(c)?.payload;
-        const timing = view.timeline.clips.find((v) => v.clipId === c.id);
-        return p?.kind === 'narration' && timing
-          ? [{ id: c.id, text: p.text, range: timing.range }]
-          : [];
-      }),
-    )
-    .sort((a, b) => a.range.startTick - b.range.startTick);
-  const current = lines.find((l) => l.range.startTick <= tick && tick < l.range.endTick)?.id;
+  const lines = useMemo(() => narrationLines(view), [view]);
+  const current = lines.find(
+    ({ timing: { range } }) => range.startTick <= tick && tick < range.endTick,
+  )?.clip.id;
   const ref = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     ref.current?.scrollIntoView({ block: 'nearest' });
@@ -39,9 +30,13 @@ export function TeleprompterBar({
       </header>
       <div>
         {!lines.length && <p>人声轨暂无旁白</p>}
-        {lines.map((l) => (
-          <p ref={l.id === current ? ref : undefined} data-current={l.id === current} key={l.id}>
-            {l.text}
+        {lines.map(({ clip, payload }) => (
+          <p
+            ref={clip.id === current ? ref : undefined}
+            data-current={clip.id === current}
+            key={clip.id}
+          >
+            {payload.text}
           </p>
         ))}
       </div>

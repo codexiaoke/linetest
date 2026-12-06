@@ -1,0 +1,84 @@
+.library,
+.shortcuts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.library .primitive {
+  --ink: var(--ui-accent);
+  display: grid;
+  grid-template-rows: 36px auto;
+  gap: 0;
+  height: auto;
+  padding: 0;
+  justify-content: stretch;
+  overflow: hidden;
+  text-align: left;
+  border: 1px solid var(--ui-border);
+  border-radius: 6px;
+  background: var(--ui-background);
+}
+.primitive[data-kind='terminal_box'],
+.primitive[data-kind='narration'] {
+  --ink: var(--ui-success);
+}
+.primitive[data-kind='callout_card'],
+.primitive[data-kind='math_formula'] {
+  --ink: var(--ui-overlay);
+}
+.primitive[data-kind='queue_track'] {
+  --ink: var(--ui-warning);
+}
+.primitive[data-kind='matrix_grid'] {
+  --ink: var(--ui-audio);
+}
+.primitive:hover:enabled,
+.primitive:focus-visible {
+  border-color: var(--ink);
+}
+.sample {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: var(--ink);
+  background: linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--ink) 12%, var(--ui-panel)),
+    var(--ui-panel)
+  );
+}
+.sample svg {
+  width: 100%;
+  height: 32px;
+}
+.label {
+  padding: 5px 7px;
+  border-top: 1px solid var(--ui-line);
+  font-size: 11px;
+  font-weight: 550;
+}
+.shortcuts {
+  gap: 4px;
+}
+.shortcuts button {
+  justify-content: flex-start;
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line);
+}
+.shortcuts button svg {
+  color: var(--ui-muted);
+}
+.hint {
+  margin-top: 5px;
+}
+
+.transitionHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 12px 0 4px;
+}
+.transitionHeading h3 {
+  margin: 0;
+}

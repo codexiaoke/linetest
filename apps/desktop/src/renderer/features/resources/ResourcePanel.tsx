@@ -1,7 +1,8 @@
 import { Button, Icon } from '../../shared/ui';
 import { useRef, useState } from 'react';
 import {
-  ListViewIcon,
+  FileScriptIcon,
+  StickyNote01Icon,
   Layers01Icon,
   Image02Icon,
   PanelLeftCloseIcon,
@@ -9,21 +10,24 @@ import {
 
 import type { WorkView, ClipView, Send } from '../../shared/model';
 import s from './ResourcePanel.module.css';
-import { PrimitivesTab } from './PrimitivesTab';
-import { OutlineTab } from './OutlineTab';
-import { AssetsNotesTab } from './AssetsNotesTab';
+import { ComponentsTab } from './ComponentsTab';
+import { ScriptTab } from './ScriptTab';
+import { AssetsTab } from './AssetsTab';
+import { NotesTab } from './NotesTab';
 /** 各资源分组共享当前作品投影、播放头和宿主命令入口。 */
 export interface ResourcePanelProps {
   view: WorkView;
   clip: ClipView | undefined;
   send: Send;
   tick: number;
+  seek: (frame: number) => void;
   select: (id: string, frame: number) => void;
 }
 const GROUPS = [
-  { name: '大纲', icon: ListViewIcon },
-  { name: '原语', icon: Layers01Icon },
-  { name: '素材', icon: Image02Icon },
+  { name: '组件', icon: Layers01Icon, Panel: ComponentsTab },
+  { name: '脚本', icon: FileScriptIcon, Panel: ScriptTab },
+  { name: '素材', icon: Image02Icon, Panel: AssetsTab },
+  { name: '批注', icon: StickyNote01Icon, Panel: NotesTab },
 ] as const;
 
 /** 抽屉收起时保留当前分组和表单草稿，图标轨始终可用于切换分组。 */
@@ -32,32 +36,32 @@ export function ResourcePanel({
   onToggleCollapse,
   ...props
 }: ResourcePanelProps & { collapsed: boolean; onToggleCollapse: () => void }) {
-  const [tab, setTab] = useState<(typeof GROUPS)[number]['name']>('大纲');
+  const [tab, setTab] = useState<(typeof GROUPS)[number]>(GROUPS[0]);
   const activeButton = useRef<HTMLButtonElement>(null);
   return (
     <section className={s.resources} aria-label="资源与大纲">
       <div className={s.rail} role="group" aria-label="资源类别">
-        {GROUPS.map(({ name, icon }) => (
+        {GROUPS.map((group) => (
           <Button
-            key={name}
-            ref={name === tab ? activeButton : undefined}
+            key={group.name}
+            ref={group === tab ? activeButton : undefined}
             iconOnly
-            title={name}
-            aria-label={name}
-            aria-pressed={name === tab && !collapsed}
+            title={group.name}
+            aria-label={group.name}
+            aria-pressed={group === tab && !collapsed}
             aria-controls="resource-drawer"
             onClick={() => {
-              if (collapsed || tab === name) onToggleCollapse();
-              setTab(name);
+              if (collapsed || tab === group) onToggleCollapse();
+              setTab(group);
             }}
           >
-            <Icon icon={icon} size={17} />
+            <Icon icon={group.icon} size={17} />
           </Button>
         ))}
       </div>
       <div id="resource-drawer" className={s.drawer} hidden={collapsed}>
         <header>
-          <h2>{tab}</h2>
+          <h2>{tab.name}</h2>
           <Button
             iconOnly
             aria-label="收起资源面板"
@@ -71,9 +75,7 @@ export function ResourcePanel({
           </Button>
         </header>
         <div className={s.resourceBody}>
-          {tab === '大纲' && <OutlineTab {...props} />}
-          {tab === '原语' && <PrimitivesTab {...props} />}
-          {tab === '素材' && <AssetsNotesTab {...props} />}
+          <tab.Panel {...props} />
         </div>
       </div>
     </section>

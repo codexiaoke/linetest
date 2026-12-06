@@ -1,0 +1,34 @@
+.form {
+  display: grid;
+  gap: 5px;
+  padding: 4px 0 9px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.formActions,
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.formActions span,
+.actions .time {
+  font: 10px/1.5 var(--ui-mono);
+  color: var(--ui-muted);
+}
+.note {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--ui-line);
+}
+.actions .time {
+  color: var(--ui-accent);
+  padding: 0;
+}
+.note p {
+  overflow-wrap: anywhere;
+  margin-top: 4px;
+  color: var(--ui-text);
+}
+.note[data-resolved='true'] p {
+  color: var(--ui-muted);
+}

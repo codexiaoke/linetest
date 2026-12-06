@@ -1,0 +1,158 @@
+import { useMemo } from 'react';
+import { AnchorIcon } from '@hugeicons/core-free-icons';
+import type { NarrationWord } from '@linetest/contracts';
+import { activeTake, command, narrationLines, timecode, type WorkView } from '../../shared/model';
+import { Badge, Button, Icon } from '../../shared/ui';
+import { primitives as ui } from '../../shared/styles';
+import { addClip, CLIP_NAMES, insertionTrack } from './clip-factory';
+import type { ResourcePanelProps } from './ResourcePanel';
+import s from './ScriptTab.module.css';
+
+function scriptLines(view: WorkView) {
+  const timings = new Map(view.timeline.clips.map((t) => [t.clipId, t]));
+  const unresolved = new Set(view.timeline.unresolved.map((u) => u.clipId));
+  const visuals = view.work.tracks
+    .flatMap((track) => {
+      if (track.kind !== 'main' && track.kind !== 'overlay') return [];
+      return track.clips.flatMap((clip) => {
+        const timing = timings.get(clip.id);
+        const payload = activeTake(clip)?.payload;
+        const object =
+          payload?.kind === 'primitive_scene' && payload.objects.length === 1 && payload.objects[0];
+        const label = object ? CLIP_NAMES[object.kind] : clip.title || clip.id;
+        return timing ? [{ kind: track.kind, clip, label, timing }] : [];
+      });
+    })
+    .sort((a, b) => a.timing.range.startTick - b.timing.range.startTick);
+  return narrationLines(view).map((line) => {
+    const { startTick, endTick } = line.timing.range;
+    const links = visuals.flatMap(({ kind, clip, label, timing }) => {
+      if (kind === 'main' && timing.range.startTick < endTick && timing.range.endTick > startTick)
+        return [{ clip, label, timing, word: '' }];
+      const anchor = clip.anchor;
+      if (kind !== 'overlay' || anchor?.targetClipId !== line.clip.id || unresolved.has(clip.id))
+        return [];
+      // 宿主先解析具名节点；同 ID 的词不能被误认为该叠加层的挂靠目标。
+      if (line.clip.cues.some((cue) => cue.id === anchor.cueId)) return [];
+      const word = line.payload.words.find((w) => w.id === anchor.cueId);
+      return word ? [{ clip, label, timing, word: word.text }] : [];
+    });
+    return { ...line, links };
+  });
+}
+
+/** 保留未标时的字词和标点；重复词依次匹配。对齐稿与原文不同时，另示当前口播词。 */
+function SpokenText({
+  text,
+  words,
+  localTick,
+}: {
+  text: string;
+  words: readonly NarrationWord[];
+  localTick: number;
+}) {
+  if (localTick < 0) return text;
+  const current = words.findIndex(
+    (word) => word.startTick <= localTick && localTick < word.endTick,
+  );
+  const word = words[current];
+  if (!word) return text;
+  let cursor = 0;
+  for (const previous of words.slice(0, current)) {
+    const offset = text.indexOf(previous.text, cursor);
+    if (offset !== -1) cursor = offset + previous.text.length;
+  }
+  const offset = text.indexOf(word.text, cursor);
+  if (offset === -1)
+    return (
+      <>
+        {text}
+        <small className={s.alternateWord}>
+          当前词 <mark>{word.text}</mark>
+        </small>
+      </>
+    );
+  return (
+    <>
+      {text.slice(0, offset)}
+      <mark>{word.text}</mark>
+      {text.slice(offset + word.text.length)}
+    </>
+  );
+}
+
+/** 以旁白为叙事顺序，关联画面均跳到宿主解析的实际入帧。 */
+export function ScriptTab({ view, tick, select, send }: ResourcePanelProps) {
+  const lines = useMemo(() => scriptLines(view), [view]);
+  const voice = insertionTrack('narration', view.work.tracks);
+  return (
+    <>
+      {!lines.length && (
+        <div className={s.empty}>
+          <p>暂无旁白台词</p>
+          <Button
+            variant="subtle"
+            disabled={view.status !== 'base' || !voice}
+            onClick={() =>
+              voice && void send(command(addClip('narration', voice.id, tick, crypto.randomUUID())))
+            }
+          >
+            添加首句旁白
+          </Button>
+        </div>
+      )}
+      {lines.map(({ clip, payload, timing, links }) => {
+        const current = timing.range.startTick <= tick && tick < timing.range.endTick;
+        return (
+          <article key={clip.id} className={s.line} aria-current={current ? 'time' : undefined}>
+            <Button
+              className={s.sentence}
+              title={clip.title || clip.id}
+              onClick={() => select(clip.id, timing.startFrame)}
+            >
+              <span className={s.stamp}>{timecode(timing.range.startTick)}</span>
+              <span>
+                <SpokenText
+                  text={payload.text}
+                  words={payload.words}
+                  localTick={current ? tick - timing.range.startTick : -1}
+                />
+              </span>
+            </Button>
+            {links.length > 0 && (
+              <div className={s.links}>
+                {links.map(({ clip: visual, label, timing: visualTime, word }) => (
+                  <Button
+                    key={visual.id}
+                    title={visual.title || visual.id}
+                    onClick={() => select(visual.id, visualTime.startFrame)}
+                  >
+                    <Badge tone={word ? 'accent' : 'default'}>
+                      {word && (
+                        <>
+                          <Icon icon={AnchorIcon} size={11} />
+                          {word} ·{' '}
+                        </>
+                      )}
+                      {label}
+                    </Badge>
+                  </Button>
+                ))}
+              </div>
+            )}
+          </article>
+        );
+      })}
+      {view.timeline.unresolved.length > 0 && (
+        <div className={ui.warning}>
+          <strong>语义锚点失联</strong>
+          {view.timeline.unresolved.map((u) => (
+            <p key={u.clipId}>
+              {u.clipId} → {u.targetClipId} / {u.cueId}
+            </p>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}

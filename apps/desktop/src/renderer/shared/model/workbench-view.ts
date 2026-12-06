@@ -3,6 +3,7 @@ import {
   type DesktopRequest,
   type AspectRatio,
   type Transform,
+  type ProvenanceSpec,
   type RationalFps,
   type WorkbenchSnapshot,
   type WorkCommand,
@@ -60,8 +61,22 @@ export const TRANSITIONS = {
   wipe: '擦除',
   push: '推进',
   semantic_morph: '语义变形',
-  slide: '滑入',
+  slide: '滑动',
 } as const;
 export function setTransform(clipId: string, aspectRatio: AspectRatio, transform: Transform) {
   return command({ type: 'set_transform', clipId, aspectRatio, transform });
+}
+
+/** 将片段出处格式化为可定位的文件、行号或来源。 */
+export function sourceText(src: ProvenanceSpec['source']) {
+  switch (src.kind) {
+    case 'code':
+      return src.file + ' · L' + src.startLine + '–' + src.endLine;
+    case 'data':
+      return [src.file, src.sheet, src.range].filter(Boolean).join(' · ');
+    case 'asset':
+      return [src.assetId, src.origin].filter(Boolean).join(' · ');
+    case 'screenshot':
+      return src.origin;
+  }
 }

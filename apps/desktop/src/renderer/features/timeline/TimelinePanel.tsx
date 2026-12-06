@@ -85,9 +85,8 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
   return (
     <section className={s.timeline} aria-label="多轨语义时间轴">
       <header>
-        <h2>
+        <h2 title="时间轴" aria-label="时间轴">
           <Icon icon={TimelineIcon} />
-          时间轴
         </h2>
         {clip && (
           <div className={s.actions} role="group" aria-label="片段操作">

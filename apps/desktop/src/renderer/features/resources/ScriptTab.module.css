@@ -1,0 +1,75 @@
+.line {
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  background: var(--ui-background);
+  margin: 4px 0 8px;
+  padding: 8px;
+}
+.line[aria-current='time'] {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-tint);
+}
+.line .sentence {
+  width: 100%;
+  height: auto;
+  display: grid;
+  justify-items: start;
+  justify-content: start;
+  padding: 0;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.line .sentence:hover:enabled {
+  background: transparent;
+  color: var(--ui-accent-hover);
+}
+.stamp {
+  color: var(--ui-muted);
+  font: 10px/1.4 var(--ui-mono);
+}
+.line[aria-current='time'] .stamp {
+  color: var(--ui-accent);
+}
+.sentence mark {
+  padding: 0 1px;
+  color: var(--ui-on-accent);
+  background: var(--ui-accent);
+  border-radius: 3px;
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.links button {
+  padding: 0;
+  height: auto;
+  max-width: 100%;
+}
+.links button > span {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.links svg {
+  vertical-align: -1px;
+  margin-right: 3px;
+}
+.links button:hover > span {
+  border-color: var(--ui-accent-border);
+}
+.empty {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding-block: 8px;
+}
+
+.alternateWord {
+  display: block;
+}

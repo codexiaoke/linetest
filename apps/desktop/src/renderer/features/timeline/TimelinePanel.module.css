@@ -23,7 +23,7 @@
 }
 .timeline h2 {
   font-size: 12px;
-  margin-right: 6px;
+  flex: none;
 }
 .timeline h2 svg {
   color: var(--ui-muted);
@@ -34,7 +34,8 @@
   border-left: 1px solid var(--ui-line);
 }
 .actions [role='combobox'] {
-  max-width: 10rem;
+  max-width: clamp(12rem, 24vw, 24rem);
+  min-width: 0;
 }
 .zoom {
   margin-left: auto;

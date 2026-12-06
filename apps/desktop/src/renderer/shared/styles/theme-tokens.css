@@ -28,7 +28,7 @@
   --ui-titlebar-inset: 0px;
 }
 #workbench[data-macos='true'] {
-  --ui-titlebar-inset: 78px;
+  --ui-titlebar-inset: 84px;
 }
 #workbench[data-theme='light'],
 [data-theme='light'] {

@@ -1,20 +1,7 @@
 import { Button, Disclosure, FieldLabel, Select } from '../../shared/ui';
-import type { ProvenanceSpec } from '@linetest/contracts';
-import { type ClipView, type Send, command, activeTake } from '../../shared/model';
+import { type ClipView, type Send, command, activeTake, sourceText } from '../../shared/model';
 import s from './AgentPanel.module.css';
 import { primitives as ui } from '../../shared/styles';
-function sourceText(src: ProvenanceSpec['source']) {
-  switch (src.kind) {
-    case 'code':
-      return src.file + ' · L' + src.startLine + '–' + src.endLine;
-    case 'data':
-      return [src.file, src.sheet, src.range].filter(Boolean).join(' · ');
-    case 'asset':
-      return [src.assetId, src.origin].filter(Boolean).join(' · ');
-    case 'screenshot':
-      return src.origin;
-  }
-}
 export function SelectedClipQuickBar({
   clip,
   send,

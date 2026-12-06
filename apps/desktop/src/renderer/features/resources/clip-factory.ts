@@ -4,15 +4,15 @@ import {
   type EffectSpec,
   type WorkCommand,
 } from '@linetest/contracts';
-import type { ClipView } from '../../shared/model';
+import type { ClipView, TrackView } from '../../shared/model';
 export const CLIP_NAMES = {
   code_stepper: '代码步进',
   terminal_box: '终端',
   diagram_graph: '关系图',
-  matrix_grid: '矩阵',
-  queue_track: '队列',
   callout_card: '说明卡',
   math_formula: '公式',
+  queue_track: '队列',
+  matrix_grid: '矩阵',
   narration: '旁白',
 } as const;
 export const EFFECT_NAMES = {
@@ -24,6 +24,15 @@ export const EFFECT_NAMES = {
   gain: '增益',
 } as const;
 export type ClipKind = keyof typeof CLIP_NAMES;
+/** 说明与公式优先叠在主画面上，旁白只进入人声轨；同类轨道取作品中的第一条。 */
+export function insertionTrack(kind: ClipKind, tracks: readonly TrackView[]) {
+  if (kind === 'narration') return tracks.find((track) => track.kind === 'voice');
+  if (kind === 'callout_card' || kind === 'math_formula') {
+    const overlay = tracks.find((track) => track.kind === 'overlay');
+    if (overlay) return overlay;
+  }
+  return tracks.find((track) => track.kind === 'main');
+}
 function primitive(kind: PrimitiveObject['kind'], id: string): PrimitiveObject {
   switch (kind) {
     case 'code_stepper':

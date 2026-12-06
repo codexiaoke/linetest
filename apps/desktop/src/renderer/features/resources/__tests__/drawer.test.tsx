@@ -33,7 +33,10 @@ describe('资源图标轨', () => {
         />,
       );
     }
-    expect(draw().html).toContain('<h2>组件</h2>');
+    const initialHtml = draw().html;
+    expect(initialHtml).toContain('<h2>组件</h2>');
+    for (const group of ['组件', '脚本', '素材', '批注'])
+      expect(initialHtml).toContain('>' + group + '</span>');
     for (const group of ['脚本', '素材', '批注', '组件']) {
       draw().click(group);
       const { html } = draw();

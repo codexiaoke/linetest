@@ -31,7 +31,7 @@ const GROUPS = [
   { name: '批注', icon: StickyNote01Icon, Panel: NotesTab },
 ] as const;
 
-/** 抽屉收起时保留当前分组和表单草稿，图标轨始终可用于切换分组。 */
+/** 抽屉收起时保留当前分组和表单草稿，左侧导航轨始终以图标加文字切换分组。 */
 export function ResourcePanel({
   collapsed,
   onToggleCollapse,
@@ -48,8 +48,7 @@ export function ResourcePanel({
           <Button
             key={group.name}
             ref={group === tab ? activeButton : undefined}
-            iconOnly
-            title={group.name}
+            className={s.railButton}
             aria-label={group.name}
             aria-pressed={group === tab && !collapsed}
             aria-controls="resource-drawer"
@@ -58,7 +57,8 @@ export function ResourcePanel({
               setTab(group);
             }}
           >
-            <Icon icon={group.icon} size={17} />
+            <Icon icon={group.icon} size={18} />
+            <span className={s.railLabel}>{group.name}</span>
           </Button>
         ))}
       </div>

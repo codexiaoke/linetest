@@ -1,8 +1,8 @@
 .editor {
   display: grid;
-  --resource-width: clamp(13.5rem, 19vw, 17.5rem);
+  --resource-width: clamp(14.75rem, 20.5vw, 18.75rem);
   --agent-width: clamp(16rem, 25vw, 23rem);
-  --rail-width: 40px;
+  --rail-width: 58px;
   grid-template-columns: var(--resource-width) minmax(0, 1fr) var(--agent-width);
   grid-template-rows: auto minmax(10rem, 1fr) clamp(13rem, 29vh, 19rem);
   grid-template-areas: 'toolbar toolbar agent' 'resources preview agent' 'timeline timeline agent';

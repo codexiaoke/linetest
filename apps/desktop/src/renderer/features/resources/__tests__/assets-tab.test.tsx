@@ -17,51 +17,54 @@ it('空素材库可从播放头导入并触发拍演示', () => {
 });
 
 it.each([
-  ['image', 'overlay'],
-  ['video', 'main'],
-] as const)('登记的 %s 素材按真实时长插入 %s 轨，音频不混入视觉素材抽屉', (kind, trackId) => {
-  const props = resourceProps();
-  const asset = {
-    id: 'original',
-    kind,
-    sha256: 'a'.repeat(64),
-    location: { kind: 'archived', path: 'assets/media' },
-    licenseStatus: 'owned',
-    durationTicks: 120000,
-  } as const;
-  const audio = {
-    id: 'bgm',
-    kind: 'audio',
-    sha256: 'b'.repeat(64),
-    location: { kind: 'archived', path: 'assets/bgm.wav' },
-    licenseStatus: 'owned',
-    durationTicks: 120000,
-  } as const;
-  const view = { ...props.view, work: { ...props.view.work, assets: [asset, audio] } };
-  const { html, click } = renderActions(<AssetsTab {...props} view={view} />);
-  expect(html).toContain('00:02.000');
-  expect(html).not.toContain('bgm.wav');
-  click('插入时间轴');
-  expect(props.send).toHaveBeenCalledWith({
-    type: 'command',
-    command: expect.objectContaining({
-      type: 'add_clip',
-      trackId,
-      clip: expect.objectContaining({
-        range: { startTick: 90000, endTick: 210000 },
-        takes: [
-          expect.objectContaining({
-            payload: {
-              kind: 'media',
-              assetId: 'original',
-              stream: 'visual',
-            },
-          }),
-        ],
+  ['image', 'overlay', 90000],
+  ['video', 'main', 240000],
+] as const)(
+  '登记的 %s 素材按真实时长防重叠插入 %s 轨，音频不混入视觉素材抽屉',
+  (kind, trackId, expectedStart) => {
+    const props = resourceProps();
+    const asset = {
+      id: 'original',
+      kind,
+      sha256: 'a'.repeat(64),
+      location: { kind: 'archived', path: 'assets/media' },
+      licenseStatus: 'owned',
+      durationTicks: 120000,
+    } as const;
+    const audio = {
+      id: 'bgm',
+      kind: 'audio',
+      sha256: 'b'.repeat(64),
+      location: { kind: 'archived', path: 'assets/bgm.wav' },
+      licenseStatus: 'owned',
+      durationTicks: 120000,
+    } as const;
+    const view = { ...props.view, work: { ...props.view.work, assets: [asset, audio] } };
+    const { html, click } = renderActions(<AssetsTab {...props} view={view} />);
+    expect(html).toContain('00:02.000');
+    expect(html).not.toContain('bgm.wav');
+    click('插入时间轴');
+    expect(props.send).toHaveBeenCalledWith({
+      type: 'command',
+      command: expect.objectContaining({
+        type: 'add_clip',
+        trackId,
+        clip: expect.objectContaining({
+          range: { startTick: expectedStart, endTick: expectedStart + 120000 },
+          takes: [
+            expect.objectContaining({
+              payload: {
+                kind: 'media',
+                assetId: 'original',
+                stream: 'visual',
+              },
+            }),
+          ],
+        }),
       }),
-    }),
-  });
-});
+    });
+  },
+);
 
 it('录屏素材优先显示关联片段可读标题，而非随机哈希文件名', () => {
   const props = resourceProps();

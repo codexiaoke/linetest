@@ -67,33 +67,100 @@
   z-index: 4;
   background: var(--ui-panel);
   border-right: 1px solid var(--ui-border);
-  flex: 0 0 4rem;
+  flex: 0 0 5.4rem;
 }
-.labels small,
-.labels strong {
+.labelHead {
   display: flex;
   align-items: center;
-  padding-inline: 0.65rem;
+  justify-content: space-between;
+  height: 1.65rem;
+  padding: 0 0.35rem 0 0.6rem;
   border-bottom: 1px solid var(--ui-line);
 }
-.labels small,
+.labelHead small {
+  color: var(--ui-muted);
+  font-size: 11px;
+}
 .ruler {
   height: 1.65rem;
 }
-.labels strong,
+.trackHeader,
 .lane {
   height: 2.05rem;
 }
-.labels strong {
-  font-size: 0.72rem;
-  gap: 0.4rem;
+.trackHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0.25rem 0 0.6rem;
+  border-bottom: 1px solid var(--ui-line);
 }
-.labels strong:before {
+.trackHeader strong {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.72rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.trackHeader strong:before {
   content: '';
+  flex: none;
   width: 6px;
   height: 6px;
   border-radius: 50%;
   background: var(--track);
+}
+.trackHeader .removeTrackBtn {
+  width: 18px;
+  height: 18px;
+  opacity: 0;
+  color: var(--ui-muted);
+}
+.trackHeader:hover .removeTrackBtn,
+.trackHeader .removeTrackBtn:focus-visible {
+  opacity: 1;
+}
+.newTrackLabel,
+.newTrackZone {
+  height: 1.85rem;
+}
+.newTrackLabel {
+  display: flex;
+  align-items: center;
+  padding-inline: 0.6rem;
+  font-size: 10px;
+  color: var(--ui-muted);
+}
+.newTrackZone {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-inline: 10px;
+  border-bottom: 1px dashed var(--ui-line);
+  color: var(--ui-muted);
+  font-size: 10.5px;
+}
+.newTrackZone span {
+  pointer-events: none;
+  opacity: 0.65;
+}
+.lane[data-drop-active='true'],
+.newTrackZone[data-drop-active='true'] {
+  background: var(--ui-tint);
+  border-color: var(--ui-accent-border);
+}
+.dropGhost {
+  position: absolute;
+  top: 3px;
+  height: calc(100% - 6px);
+  border-radius: 5px;
+  border: 1.5px dashed var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 22%, transparent);
+  pointer-events: none;
+  z-index: 4;
 }
 .timeline [data-kind='main'] {
   --track: var(--ui-main-track);

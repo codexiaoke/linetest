@@ -10,6 +10,7 @@ export function CanvasManipulator({
   clip,
   layer,
   target,
+  isSubtitle = false,
   size,
   v,
   scale,
@@ -20,6 +21,7 @@ export function CanvasManipulator({
   clip: ClipView;
   layer: EvaluatedFrame['layers'][number];
   target: HTMLDivElement;
+  isSubtitle?: boolean;
   size: { w: number; h: number };
   v: FrameViewport;
   scale: number;
@@ -66,7 +68,7 @@ export function CanvasManipulator({
       ref={movable}
       target={target}
       draggable
-      resizable
+      resizable={!isSubtitle}
       rotatable
       rotationPosition={size.w - v.widthPx * scale > size.h - v.heightPx * scale ? 'right' : 'top'}
       origin={false}

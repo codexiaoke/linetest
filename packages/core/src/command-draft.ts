@@ -89,6 +89,23 @@ function applyCommand(work: ProjectedWork, cmd: WorkCommand): void {
     case 'add_clip':
       requireItem(work.tracks, cmd.trackId).clips.push(cmd.clip);
       return;
+    case 'add_track': {
+      if (work.tracks.some((item) => item.id === cmd.track.id))
+        throw new Error('轨道标识已存在：' + cmd.track.id);
+      const next = { ...cmd.track, clips: [] };
+      const at =
+        cmd.index === undefined ? work.tracks.length : Math.min(cmd.index, work.tracks.length);
+      work.tracks.splice(at, 0, next);
+      return;
+    }
+    case 'remove_track': {
+      const track = requireItem(work.tracks, cmd.trackId);
+      if (track.clips.length > 0) throw new Error('只能删除空轨道');
+      if (track.kind === 'main' && work.tracks.filter((item) => item.kind === 'main').length <= 1)
+        throw new Error('作品必须保留至少一条主画轨');
+      work.tracks.splice(work.tracks.indexOf(track), 1);
+      return;
+    }
     case 'set_aspect_ratio':
       work.aspectRatio = cmd.aspectRatio;
       return;

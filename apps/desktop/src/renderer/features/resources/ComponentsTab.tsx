@@ -1,6 +1,12 @@
+import { TICKS_PER_SECOND } from '@linetest/contracts';
 import { Button } from '../../shared/ui';
-import { command } from '../../shared/model';
-import { addClip, CLIP_NAMES, insertionTrack, type ClipKind } from './clip-factory';
+import {
+  buildElementClip,
+  clearActiveTimelineDrag,
+  insertClipNonOverlapping,
+  writeTimelineDrag,
+} from '../../shared/model';
+import { CLIP_NAMES, insertionTrack, type ClipKind } from './clip-factory';
 import { PrimitivePreviewIcon } from './PrimitivePreviewIcon';
 import type { ResourcePanelProps } from './ResourcePanel';
 import s from './ComponentsTab.module.css';
@@ -11,8 +17,11 @@ const ELEMENT_GROUPS: readonly { title: string; kinds: readonly ClipKind[] }[] =
   { title: '标注与文字', kinds: ['callout_card', 'math_formula', 'narration'] },
 ];
 
-/** 元素库仅放置画面讲解原语与字幕卡片；点击在播放头按类别自动落轨。 */
+const DEFAULT_ELEMENT_DURATION = 4 * TICKS_PER_SECOND;
+
+/** 元素库仅放置画面讲解原语与字幕卡片；支持点击自动防重叠落轨，也支持直接拖入时间轴。 */
 export function ComponentsTab({ view, tick, send }: ResourcePanelProps) {
+  const editable = view.status === 'base';
   return (
     <>
       {ELEMENT_GROUPS.map((group) => (
@@ -24,20 +33,40 @@ export function ComponentsTab({ view, tick, send }: ResourcePanelProps) {
               const tip =
                 kind === 'narration'
                   ? track
-                    ? '插入纯文字字幕到' + track.title + '（可按需生成配音）'
+                    ? '点击或拖入时间轴添加纯文字字幕（可按需配音）'
                     : '缺少适用轨道'
                   : track
-                    ? '插入到' + track.title
+                    ? '点击或拖入时间轴添加到' + track.title
                     : '缺少适用轨道';
               return (
                 <Button
                   key={kind}
                   className={s.primitive}
                   data-kind={kind}
-                  disabled={view.status !== 'base' || !track}
+                  draggable={editable && Boolean(track)}
+                  disabled={!editable || !track}
                   title={tip}
+                  onDragStart={(e) => {
+                    if (!editable || !track) return;
+                    writeTimelineDrag(e.dataTransfer, {
+                      kind: 'primitive',
+                      clipKind: kind,
+                      preferredTrackKind: track.kind,
+                      durationTicks: DEFAULT_ELEMENT_DURATION,
+                    });
+                  }}
+                  onDragEnd={() => clearActiveTimelineDrag()}
                   onClick={() =>
-                    track && void send(command(addClip(kind, track.id, tick, crypto.randomUUID())))
+                    track &&
+                    void insertClipNonOverlapping(
+                      view,
+                      send,
+                      track.kind,
+                      tick,
+                      DEFAULT_ELEMENT_DURATION,
+                      (resolvedStart) => buildElementClip(kind, resolvedStart, crypto.randomUUID()),
+                      track.id,
+                    )
                   }
                 >
                   <span className={s.sample}>

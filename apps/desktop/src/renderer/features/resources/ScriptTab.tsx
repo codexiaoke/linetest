@@ -1,10 +1,18 @@
 import { useMemo, useState } from 'react';
 import { AnchorIcon } from '@hugeicons/core-free-icons';
-import type { NarrationWord } from '@linetest/contracts';
-import { activeTake, command, narrationLines, timecode, type WorkView } from '../../shared/model';
+import { TICKS_PER_SECOND, type NarrationWord } from '@linetest/contracts';
+import {
+  activeTake,
+  buildElementClip,
+  command,
+  insertClipNonOverlapping,
+  narrationLines,
+  timecode,
+  type WorkView,
+} from '../../shared/model';
 import { Badge, Button, Icon } from '../../shared/ui';
 import { primitives as ui } from '../../shared/styles';
-import { addClip, CLIP_NAMES, insertionTrack } from './clip-factory';
+import { CLIP_NAMES, insertionTrack } from './clip-factory';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { NarrationEditor } from './NarrationEditor';
 import type { useNarrationTasks } from './useNarrationTasks';
@@ -99,6 +107,17 @@ export function ScriptTab({
     ({ clip, payload }) => !clip.locks.locked && payload.text.trim() && !payload.assetId,
   );
   const busy = Boolean(progress);
+  const insertSubtitle = () =>
+    voice &&
+    void insertClipNonOverlapping(
+      view,
+      send,
+      'voice',
+      tick,
+      4 * TICKS_PER_SECOND,
+      (resolvedStart) => buildElementClip('narration', resolvedStart, crypto.randomUUID()),
+      voice.id,
+    );
   return (
     <>
       <div className={s.actions}>
@@ -107,9 +126,7 @@ export function ScriptTab({
           variant="primary"
           title="在播放头插入纯文字字幕（可不配音）"
           disabled={!editable || !voice}
-          onClick={() =>
-            voice && void send(command(addClip('narration', voice.id, tick, crypto.randomUUID())))
-          }
+          onClick={insertSubtitle}
         >
           新建字幕
         </Button>
@@ -139,9 +156,7 @@ export function ScriptTab({
           <Button
             variant="subtle"
             disabled={view.status !== 'base' || !voice}
-            onClick={() =>
-              voice && void send(command(addClip('narration', voice.id, tick, crypto.randomUUID())))
-            }
+            onClick={insertSubtitle}
           >
             添加首条字幕
           </Button>

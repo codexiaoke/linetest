@@ -45,3 +45,16 @@ it('出点靠近词节点时吸附，关闭吸附后相同位移保留原始刻�
     range: { endTick: 178002 },
   });
 });
+
+it('传入目标轨道已占区间时，移动自动避让且修剪不穿透邻居', () => {
+  const occupied = [
+    { startTick: 0, endTick: 60000 },
+    { startTick: 180000, endTick: 300000 },
+  ];
+  expect(gestureCommand('move', timing, 150000, [], 0, 'main', occupied)).toMatchObject({
+    startTick: 300000,
+  });
+  expect(
+    gestureCommand('left', timing, -50000, [], 0, 'main', [{ startTick: 0, endTick: 60000 }]),
+  ).toMatchObject({ range: { startTick: 60000, endTick: 180000 } });
+});

@@ -1,4 +1,9 @@
-import { command, TRANSITIONS } from '../../shared/model';
+import {
+  clearActiveTimelineDrag,
+  command,
+  TRANSITIONS,
+  writeTimelineDrag,
+} from '../../shared/model';
 import { Button } from '../../shared/ui';
 import { TransitionPreviewIcon } from './PrimitivePreviewIcon';
 import type { ResourcePanelProps } from './ResourcePanel';
@@ -12,8 +17,9 @@ const TRANSITION_GROUPS: readonly { title: string; kinds: readonly TransitionKin
   { title: '语义衔接', kinds: ['semantic_morph'] },
 ];
 
-/** 转场作用于当前选中片段与同轨紧邻下一片段的交界处。 */
+/** 转场作用于当前选中片段与同轨紧邻下一片段的交界处，支持点击或直接拖到接缝片段上。 */
 export function TransitionsTab({ view, clip, send }: ResourcePanelProps) {
+  const base = view.status === 'base';
   const timing = view.timeline.clips.find((c) => c.clipId === clip?.id);
   const sameTrack =
     timing &&
@@ -29,8 +35,12 @@ export function TransitionsTab({ view, clip, send }: ResourcePanelProps) {
       .find((t) => t.id === adjacent.trackId)
       ?.clips.find((c) => c.id === adjacent.clipId);
   const locked = Boolean(clip?.locks.locked || nextClip?.locks.locked);
-  const ready = view.status === 'base' && Boolean(timing && adjacent && !locked);
-  const tip = ready ? undefined : locked ? '相邻片段已锁定' : '请选中同轨相邻的前一个片段';
+  const ready = base && Boolean(timing && adjacent && !locked);
+  const tip = ready
+    ? '点击或拖到相邻片段上添加转场'
+    : locked
+      ? '相邻片段已锁定'
+      : '请选中同轨相邻前一片段，或直接拖到片段上';
   function add(kind: TransitionKind) {
     if (!timing || !adjacent) return;
     void send(
@@ -60,19 +70,32 @@ export function TransitionsTab({ view, clip, send }: ResourcePanelProps) {
           <h3>{group.title}</h3>
           <div className={s.library}>
             {group.kinds.map((kind) => (
-              <Button
+              <div
                 key={kind}
-                className={s.primitive}
-                data-kind={kind}
-                disabled={!ready}
-                title={tip}
-                onClick={() => add(kind)}
+                className={s.dragHost}
+                draggable={base}
+                onDragStart={(e) => {
+                  if (!base) return;
+                  writeTimelineDrag(e.dataTransfer, {
+                    kind: 'transition',
+                    transitionKind: kind,
+                  });
+                }}
+                onDragEnd={() => clearActiveTimelineDrag()}
               >
-                <span className={s.sample}>
-                  <TransitionPreviewIcon kind={kind} />
-                </span>
-                <span className={s.label}>{TRANSITIONS[kind]}</span>
-              </Button>
+                <Button
+                  className={s.primitive}
+                  data-kind={kind}
+                  disabled={!ready}
+                  title={tip}
+                  onClick={() => add(kind)}
+                >
+                  <span className={s.sample}>
+                    <TransitionPreviewIcon kind={kind} />
+                  </span>
+                  <span className={s.label}>{TRANSITIONS[kind]}</span>
+                </Button>
+              </div>
             ))}
           </div>
         </div>

@@ -26,6 +26,12 @@
   outline-offset: -1px;
   z-index: 3;
 }
+.strip[data-drop-target='true'] {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -1px;
+  background: var(--ui-tint);
+  z-index: 4;
+}
 .strip b {
   font-size: 11px;
   font-weight: 580;

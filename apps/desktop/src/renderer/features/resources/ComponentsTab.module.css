@@ -15,8 +15,14 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
+.dragHost {
+  display: grid;
+  min-width: 0;
+  cursor: grab;
+}
 .library .primitive {
   --ink: var(--ui-accent);
+  width: 100%;
   display: grid;
   grid-template-rows: 38px auto;
   gap: 0;

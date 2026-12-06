@@ -15,15 +15,15 @@ it('元素库按三组展示八张带 SVG 的卡片，点击在播放头自动�
   );
   expect(cards).toHaveLength(8);
   for (const [, , body] of cards) expect(body).toContain('<svg');
-  for (const [name, trackId] of [
-    ['字幕', 'voice'],
-    ['公式', 'overlay'],
-    ['说明卡', 'overlay'],
-    ['代码步进', 'main'],
-    ['矩阵', 'main'],
-    ['队列', 'main'],
-    ['关系图', 'main'],
-    ['终端', 'main'],
+  for (const [name, trackId, startTick] of [
+    ['字幕', 'voice', 90000],
+    ['公式', 'overlay', 90000],
+    ['说明卡', 'overlay', 90000],
+    ['代码步进', 'main', 240000],
+    ['矩阵', 'main', 240000],
+    ['队列', 'main', 240000],
+    ['关系图', 'main', 240000],
+    ['终端', 'main', 240000],
   ] as const) {
     click(name);
     expect(props.send).toHaveBeenLastCalledWith({
@@ -33,7 +33,7 @@ it('元素库按三组展示八张带 SVG 的卡片，点击在播放头自动�
         trackId,
         clip: expect.objectContaining({
           title: name,
-          range: { startTick: 90000, endTick: 330000 },
+          range: { startTick, endTick: startTick + 240000 },
         }),
       }),
     });

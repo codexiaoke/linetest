@@ -2,18 +2,28 @@ import { useState, useRef, useMemo } from 'react';
 import { Link04Icon, LockIcon } from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../shared/ui';
 import { useDrag } from '@use-gesture/react';
-import { TICKS_PER_SECOND, type AssetRecord, type TickRange } from '@linetest/contracts';
+import {
+  TICKS_PER_SECOND,
+  type AssetRecord,
+  type EffectSpec,
+  type TickRange,
+} from '@linetest/contracts';
 import {
   type ClipView,
   type Timing,
   type Send,
+  type TRANSITIONS,
   activeTake,
+  clearActiveTimelineDrag,
   command,
   markers,
+  peekActiveTimelineDrag,
+  readTimelineDrag,
 } from '../../shared/model';
 import { gestureCommand, type GestureMode } from './timeline-snap';
 import { useClipWaveform } from './useClipWaveform';
 import s from './ClipStrip.module.css';
+
 /** 切点与词节点共用绝对刻度；轨道序号用于连回当前呈现顺序中的目标。 */
 export interface TimelinePoint {
   owner: string;
@@ -35,8 +45,13 @@ interface StripProps {
   editable: boolean;
   select: (id: string, frame?: number) => void;
   send: Send;
+  rangesForTrack?: (trackId: string, excludeClipId: string) => readonly TickRange[];
+  onDropEffect?: (clip: ClipView, kind: EffectSpec['kind']) => void;
+  onDropTransition?: (clip: ClipView, kind: keyof typeof TRANSITIONS) => void;
+  onMoveToNewTrack?: (clip: ClipView, startTick: number) => void;
 }
-/** 拖动只更新临时片段外观，指针释放后才向宿主提交移动或修剪命令。 */
+
+/** 拖动只更新临时片段外观，指针释放后才向宿主提交移动或修剪命令，并自动避让同轨片段。 */
 export function ClipStrip({
   clip,
   audioAsset,
@@ -50,9 +65,14 @@ export function ClipStrip({
   editable,
   select,
   send,
+  rangesForTrack,
+  onDropEffect,
+  onDropTransition,
+  onMoveToNewTrack,
 }: StripProps) {
   const peaks = useClipWaveform(audioAsset);
   const [draft, setDraft] = useState<TickRange | null>(null);
+  const [dropHighlight, setDropHighlight] = useState(false);
   const start = useRef<{ mode: GestureMode; width: number; targets: number[] } | null>(null);
   const bind = useDrag(
     ({ event, first, last, canceled, movement: [dx], xy: [x, y], tap }) => {
@@ -79,16 +99,23 @@ export function ClipStrip({
         if (last) start.current = null;
         return;
       }
-      const trackId = last
-        ? document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-track]')?.dataset.track
-        : undefined;
+      const hitEl =
+        typeof document !== 'undefined' && 'elementFromPoint' in document
+          ? document.elementFromPoint(x, y)
+          : null;
+      const newTrackZone = hitEl?.closest<HTMLElement>('[data-new-track-drop]');
+      const hoveredTrackId = hitEl?.closest<HTMLElement>('[data-track]')?.dataset.track;
+      const targetTrackId =
+        gesture.mode === 'move' ? (hoveredTrackId ?? timing.trackId) : timing.trackId;
+      const occupied = rangesForTrack ? rangesForTrack(targetTrackId, clip.id) : [];
       const cmd = gestureCommand(
         gesture.mode,
         timing,
         (dx * duration) / gesture.width,
         gesture.targets,
         (7 * duration) / gesture.width,
-        trackId ?? timing.trackId,
+        targetTrackId,
+        occupied,
       );
       const range =
         cmd.type === 'trim_clip'
@@ -99,13 +126,17 @@ export function ClipStrip({
                 endTick: cmd.startTick + timing.range.endTick - timing.range.startTick,
               }
             : timing.range;
-      // 拖动中只画片段的临时位置；释放时提交一次绝对刻度，取消手势则丢弃草稿。
+      // 拖动中只画片段的临时位置；释放时提交一次绝对刻度，拖到底部新建轨区则自动开辟新轨。
       if (last) {
         start.current = null;
         setDraft(null);
         select(clip.id);
+        if (gesture.mode === 'move' && newTrackZone && onMoveToNewTrack) {
+          onMoveToNewTrack(clip, range.startTick);
+          return;
+        }
         if (
-          (trackId && trackId !== timing.trackId) ||
+          (hoveredTrackId && hoveredTrackId !== timing.trackId) ||
           range.startTick !== timing.range.startTick ||
           range.endTick !== timing.range.endTick
         )
@@ -157,9 +188,36 @@ export function ClipStrip({
         className={s.strip}
         aria-pressed={selected}
         aria-description={anchorLabel}
+        data-drop-target={dropHighlight || undefined}
         style={{ left, width: (100 * durationTicks) / duration + '%' }}
         aria-label={clip.title || clip.id}
         onClick={() => select(clip.id, timing.startFrame)}
+        onDragOver={(e) => {
+          if (!editable || clip.locks.locked) return;
+          const active = peekActiveTimelineDrag();
+          if (active?.kind !== 'effect' && active?.kind !== 'transition') return;
+          e.preventDefault();
+          e.stopPropagation();
+          e.dataTransfer.dropEffect = 'copy';
+          if (!dropHighlight) setDropHighlight(true);
+        }}
+        onDragLeave={() => setDropHighlight(false)}
+        onDrop={(e) => {
+          setDropHighlight(false);
+          if (!editable || clip.locks.locked) return;
+          const dropped = readTimelineDrag(e.dataTransfer);
+          if (dropped?.kind === 'effect' && onDropEffect) {
+            e.preventDefault();
+            e.stopPropagation();
+            clearActiveTimelineDrag();
+            onDropEffect(clip, dropped.effectKind);
+          } else if (dropped?.kind === 'transition' && onDropTransition) {
+            e.preventDefault();
+            e.stopPropagation();
+            clearActiveTimelineDrag();
+            onDropTransition(clip, dropped.transitionKind);
+          }
+        }}
       >
         {waveformPath && sourceEnd > sourceStart && (
           <svg

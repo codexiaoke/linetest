@@ -1,7 +1,13 @@
 import { useState } from 'react';
-import { createMediaClip, mediaTrackKind } from '@linetest/contracts';
+import { createMediaClip, mediaTrackKind, TICKS_PER_SECOND } from '@linetest/contracts';
 import { Add01Icon, AudioWave01Icon, PlusSignIcon } from '@hugeicons/core-free-icons';
-import { command, timecode } from '../../shared/model';
+import {
+  clearActiveTimelineDrag,
+  command,
+  insertClipNonOverlapping,
+  timecode,
+  writeTimelineDrag,
+} from '../../shared/model';
 import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import { addEffect, EFFECT_NAMES } from './clip-factory';
 import { EffectPreviewIcon } from './PrimitivePreviewIcon';
@@ -11,7 +17,7 @@ import cardStyles from './ComponentsTab.module.css';
 
 type AudioCategory = 'music' | 'voice';
 
-/** 音频抽屉区分背景音乐/音效与人声配音，以紧凑单行音轨展示并集中提供音量增益。 */
+/** 音频抽屉区分背景音乐/音效与人声配音，支持一键防重叠入轨、拖拽入轨及音量增益。 */
 export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
   const [category, setCategory] = useState<AudioCategory>('music');
   const editable = view.status === 'base';
@@ -89,8 +95,25 @@ export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
               const fileName = asset.location.path.split(/[\\/]/).at(-1) || asset.id;
               const title =
                 category === 'voice' ? (voiceLabels.get(asset.id) ?? fileName) : fileName;
+              const durationTicks = asset.durationTicks ?? 4 * TICKS_PER_SECOND;
               return (
-                <div className={s.trackRow} key={asset.id} data-category={category}>
+                <div
+                  className={s.trackRow}
+                  key={asset.id}
+                  data-category={category}
+                  draggable={editable && Boolean(audioTrack)}
+                  onDragStart={(e) => {
+                    if (!editable || !audioTrack) return;
+                    writeTimelineDrag(e.dataTransfer, {
+                      kind: 'asset',
+                      assetId: asset.id,
+                      title,
+                      preferredTrackKind: 'audio',
+                      durationTicks,
+                    });
+                  }}
+                  onDragEnd={() => clearActiveTimelineDrag()}
+                >
                   <span className={s.trackGlyph} aria-hidden="true">
                     <Icon icon={AudioWave01Icon} size={15} />
                   </span>
@@ -108,18 +131,21 @@ export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
                     disabled={!editable || !audioTrack}
                     onClick={() =>
                       audioTrack &&
-                      void send(
-                        command({
-                          type: 'add_clip',
-                          trackId: audioTrack.id,
-                          clip: createMediaClip(
+                      void insertClipNonOverlapping(
+                        view,
+                        send,
+                        'audio',
+                        tick,
+                        durationTicks,
+                        (resolvedStart) =>
+                          createMediaClip(
                             asset,
                             title,
-                            tick,
+                            resolvedStart,
                             crypto.randomUUID(),
                             crypto.randomUUID(),
                           ),
-                        }),
+                        audioTrack.id,
                       )
                     }
                   >
@@ -138,10 +164,20 @@ export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
           <Button
             className={cardStyles.primitive}
             data-kind="gain"
+            draggable={editable}
             disabled={!clipEditable}
             title={
-              clipEditable ? undefined : clip?.locks.locked ? '当前片段已锁定' : '请先选中片段'
+              clipEditable
+                ? '点击或拖到时间轴片段上叠加增益'
+                : clip?.locks.locked
+                  ? '当前片段已锁定'
+                  : '请先选中片段，或直接拖到时间轴片段上'
             }
+            onDragStart={(e) => {
+              if (!editable) return;
+              writeTimelineDrag(e.dataTransfer, { kind: 'effect', effectKind: 'gain' });
+            }}
+            onDragEnd={() => clearActiveTimelineDrag()}
             onClick={() => clip && void send(command(addEffect('gain', clip, crypto.randomUUID())))}
           >
             <span className={cardStyles.sample}>

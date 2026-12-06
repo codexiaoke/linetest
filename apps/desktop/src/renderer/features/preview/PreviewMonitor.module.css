@@ -76,6 +76,13 @@
   cursor: pointer;
   touch-action: none;
 }
+.hitLayer[data-passthrough='true'] {
+  pointer-events: none;
+}
+.hitLayer[data-passthrough='true'] .hit {
+  pointer-events: auto;
+  cursor: grab;
+}
 .hit {
   cursor: crosshair;
 }

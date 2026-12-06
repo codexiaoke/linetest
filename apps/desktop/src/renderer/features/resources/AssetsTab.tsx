@@ -1,7 +1,17 @@
 import { useContext, useEffect, useState } from 'react';
-import { createMediaClip, mediaTrackKind, type AssetRecord } from '@linetest/contracts';
+import {
+  createMediaClip,
+  mediaTrackKind,
+  TICKS_PER_SECOND,
+  type AssetRecord,
+} from '@linetest/contracts';
 import { Add01Icon, Film02Icon, Image02Icon, RecordIcon } from '@hugeicons/core-free-icons';
-import { command, timecode } from '../../shared/model';
+import {
+  clearActiveTimelineDrag,
+  insertClipNonOverlapping,
+  timecode,
+  writeTimelineDrag,
+} from '../../shared/model';
 import { AssetReaderContext } from '../../shared/state';
 import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import type { ResourcePanelProps } from './ResourcePanel';
@@ -140,8 +150,24 @@ export function AssetsTab({ view, send, tick, onOpenCapture }: ResourcePanelProp
             const title = (capture ? clipTitles.get(asset.id) : undefined) ?? fileName;
             const kind = mediaTrackKind(asset.kind);
             const track = view.work.tracks.find((t) => t.kind === kind);
+            const durationTicks = asset.durationTicks ?? 4 * TICKS_PER_SECOND;
             return (
-              <article className={s.tile} key={asset.id}>
+              <article
+                className={s.tile}
+                key={asset.id}
+                draggable={editable && Boolean(track && kind)}
+                onDragStart={(e) => {
+                  if (!editable || !track || !kind) return;
+                  writeTimelineDrag(e.dataTransfer, {
+                    kind: 'asset',
+                    assetId: asset.id,
+                    title,
+                    preferredTrackKind: kind,
+                    durationTicks,
+                  });
+                }}
+                onDragEnd={() => clearActiveTimelineDrag()}
+              >
                 <div className={s.thumb}>
                   <AssetThumbnail asset={asset} />
                   <span className={s.kindTag} data-capture={capture || undefined}>
@@ -155,21 +181,25 @@ export function AssetsTab({ view, send, tick, onOpenCapture }: ResourcePanelProp
                     className={s.insertBtn}
                     aria-label={'插入时间轴：' + title}
                     title="插入时间轴"
-                    disabled={!editable || !track}
+                    disabled={!editable || !track || !kind}
                     onClick={() =>
                       track &&
-                      void send(
-                        command({
-                          type: 'add_clip',
-                          trackId: track.id,
-                          clip: createMediaClip(
+                      kind &&
+                      void insertClipNonOverlapping(
+                        view,
+                        send,
+                        kind,
+                        tick,
+                        durationTicks,
+                        (resolvedStart) =>
+                          createMediaClip(
                             asset,
                             title,
-                            tick,
+                            resolvedStart,
                             crypto.randomUUID(),
                             crypto.randomUUID(),
                           ),
-                        }),
+                        track.id,
                       )
                     }
                   >

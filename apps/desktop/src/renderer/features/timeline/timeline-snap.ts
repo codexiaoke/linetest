@@ -1,7 +1,12 @@
-import type { WorkCommand } from '@linetest/contracts';
-import { command, type Timing } from '../../shared/model';
+import type { TickRange, WorkCommand } from '@linetest/contracts';
+import {
+  clampTrimRange,
+  command,
+  resolveNonOverlappingStart,
+  type Timing,
+} from '../../shared/model';
 export type GestureMode = 'move' | 'left' | 'right';
-/** 根据解析后的绝对区间计算手势终点，词或切点只在吸附半径内生效。 */
+/** 根据解析后的绝对区间计算手势终点，词或切点只在吸附半径内生效，并在目标轨道自动防重叠。 */
 export function gestureCommand(
   mode: GestureMode,
   timing: Timing,
@@ -9,6 +14,7 @@ export function gestureCommand(
   targets: readonly number[],
   tolerance: number,
   trackId = timing.trackId,
+  occupiedRanges: readonly TickRange[] = [],
 ): WorkCommand {
   const { startTick, endTick } = timing.range;
   const proposed = (mode === 'right' ? endTick : startTick) + Math.round(deltaTicks);
@@ -27,13 +33,20 @@ export function gestureCommand(
     }
   }
   const value = Math.max(0, nearest);
-  if (mode === 'move')
-    return { type: 'move_clip', clipId: timing.clipId, trackId, startTick: value };
-  // 修剪只保留原窗口内的内容，避免扩展已裁掉的词、效果或源帧。
-  const range =
+  if (mode === 'move') {
+    const resolved = occupiedRanges.length
+      ? resolveNonOverlappingStart(occupiedRanges, value, length)
+      : value;
+    return { type: 'move_clip', clipId: timing.clipId, trackId, startTick: resolved };
+  }
+  // 修剪只保留原窗口内的内容，同时限制不穿透同轨相邻片段。
+  const baseRange =
     mode === 'left'
       ? { startTick: Math.min(endTick - 1, Math.max(startTick, value)), endTick }
       : { startTick, endTick: Math.max(startTick + 1, Math.min(endTick, value)) };
+  const range = occupiedRanges.length
+    ? clampTrimRange(occupiedRanges, mode, timing.range, baseRange)
+    : baseRange;
   return { type: 'trim_clip', clipId: timing.clipId, range };
 }
 

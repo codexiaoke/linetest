@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { IdSchema, haveUniqueIds, StagingScenePathSchema } from './fields.js';
-import { ClipSchema, TakeSchema, WorkAnnotationSchema } from './work.js';
+import { ClipSchema, TakeSchema, TrackKindSchema, WorkAnnotationSchema } from './work.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
 import { EffectSpecSchema, TransformSchema, TransitionSpecSchema } from './composition.js';
 import { AnchorSpecSchema, PrimitiveObjectSchema } from './scene.js';
@@ -84,6 +84,17 @@ export const WorkCommandSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('lock_clip'), ...lockTarget }),
   z.strictObject({ type: z.literal('unlock_clip'), ...lockTarget }),
+  // 创作者可自由新增轨道或删除空轨道（至少保留一条主画轨），支持无限扩展多轨排布。
+  z.strictObject({
+    type: z.literal('add_track'),
+    track: z.strictObject({
+      id: IdSchema,
+      kind: TrackKindSchema,
+      title: z.string().trim().min(1),
+    }),
+    index: z.int().nonnegative().optional(),
+  }),
+  z.strictObject({ type: z.literal('remove_track'), trackId: IdSchema }),
   z.strictObject({ type: z.literal('register_asset'), asset: AssetRecordSchema }),
   z.strictObject({ type: z.literal('update_asset'), asset: AssetRecordSchema }),
   z.strictObject({

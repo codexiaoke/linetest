@@ -103,11 +103,17 @@ export function SceneViewport({
               .map((l) => {
                 const p = l.box;
                 const right = (l.wipe * v.widthPx - (p.x + l.offsetX)) / p.width;
+                const isSubtitle = l.kind === 'narration' || l.trackKind === 'cue';
+                const visibleElements = l.elements.filter((e) => e.opacity > 0);
+                // 字幕及非主画的无背景图层透传空白区域点击，避免全屏外框遮挡底层元素。
+                const passthrough =
+                  isSubtitle || (l.trackKind !== 'main' && !l.media && visibleElements.length > 0);
                 return (
                   <div
                     key={l.clipId}
-                    ref={l.clipId === clipId ? setTarget : undefined}
+                    ref={l.clipId === clipId && !isSubtitle ? setTarget : undefined}
                     className={s.hitLayer}
+                    data-passthrough={passthrough || undefined}
                     style={{
                       ...boxStyle({
                         x: (p.x + l.offsetX) / v.widthPx,
@@ -134,16 +140,17 @@ export function SceneViewport({
                         );
                     }}
                   >
-                    {l.elements
-                      .filter((e) => e.opacity > 0)
-                      .map((e) => (
-                        <div
-                          key={e.id}
-                          className={s.hit}
-                          data-element={e.id}
-                          style={elementStyle(e, l)}
-                        />
-                      ))}
+                    {visibleElements.map((e, index) => (
+                      <div
+                        key={e.id}
+                        ref={
+                          l.clipId === clipId && isSubtitle && index === 0 ? setTarget : undefined
+                        }
+                        className={s.hit}
+                        data-element={e.id}
+                        style={elementStyle(e, l)}
+                      />
+                    ))}
                   </div>
                 );
               })}
@@ -153,6 +160,7 @@ export function SceneViewport({
               clip={clip}
               target={target}
               layer={layer}
+              isSubtitle={layer.kind === 'narration' || layer.trackKind === 'cue'}
               size={size}
               v={v}
               scale={scale}

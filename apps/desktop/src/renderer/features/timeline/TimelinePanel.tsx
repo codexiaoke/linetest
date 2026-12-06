@@ -1,16 +1,33 @@
-import { Button, Icon, Select, Slider } from '../../shared/ui';
-import { useMemo, useRef, useState } from 'react';
+import { Button, DropdownMenu, Icon, Select, Slider } from '../../shared/ui';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useDrag } from '@use-gesture/react';
-import { MagnetIcon, TimelineIcon } from '@hugeicons/core-free-icons';
-import { TICKS_PER_SECOND } from '@linetest/contracts';
+import { Cancel01Icon, MagnetIcon, PlusSignIcon, TimelineIcon } from '@hugeicons/core-free-icons';
+import {
+  createMediaClip,
+  TICKS_PER_SECOND,
+  type EffectSpec,
+  type TrackKind,
+} from '@linetest/contracts';
 import {
   activeTake,
+  buildAddEffectCommand,
+  buildElementClip,
+  clearActiveTimelineDrag,
   command,
+  findTrackOverlaps,
+  insertClipNonOverlapping,
   markers,
+  nextTrackMeta,
+  peekActiveTimelineDrag,
+  readTimelineDrag,
+  resolveNonOverlappingStart,
   tickFrame,
+  TRACK_KIND_TITLES,
+  trackRanges,
   TRANSITIONS,
   type ClipView,
   type Send,
+  type TimelineDragPayload,
   type WorkView,
 } from '../../shared/model';
 
@@ -20,13 +37,7 @@ import { ClipStrip, type TimelinePoint } from './ClipStrip';
 import { TimeRuler } from './TimeRuler';
 import { attachAnchor, splitAt } from './timeline-snap';
 
-const TRACK_LABELS = {
-  main: '主画',
-  overlay: '叠加',
-  cue: '提示',
-  voice: '旁白',
-  audio: '音频',
-} as const;
+const ADD_TRACK_KINDS: readonly TrackKind[] = ['overlay', 'voice', 'audio', 'main', 'cue'];
 
 interface Props {
   view: WorkView;
@@ -36,11 +47,19 @@ interface Props {
   select: (id: string, frame?: number) => void;
   send: Send;
 }
-/** 五种语义轨共用同一整数刻度标尺，横向缩放只影响显示比例。 */
+
+interface DropPreview {
+  trackId: string;
+  startTick: number;
+  durationTicks: number;
+}
+
+/** 无限可扩展语义轨道共用同一整数刻度标尺，支持拖放落轨、自动建轨与同轨防重叠。 */
 export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
   const [zoom, setZoom] = useState(1),
     [snapEnabled, setSnapEnabled] = useState(true),
-    [anchorKey, setAnchorKey] = useState('');
+    [anchorKey, setAnchorKey] = useState(''),
+    [dropPreview, setDropPreview] = useState<DropPreview | null>(null);
   const span = Math.max(10 * TICKS_PER_SECOND, ...view.timeline.clips.map((c) => c.range.endTick));
   const timings = useMemo(
     () => new Map(view.timeline.clips.map((c) => [c.clipId, c])),
@@ -83,8 +102,17 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
   );
   const selectedAnchor =
     anchors.find((a) => JSON.stringify([a.targetClipId, a.cueId]) === anchorKey) ?? anchors[0];
-  const editable = view.status === 'base' && clip && !clip.locks.locked,
+  const baseEditable = view.status === 'base';
+  const editable = baseEditable && clip && !clip.locks.locked,
     range = clip && timings.get(clip.id)?.range;
+  const overlaps = useMemo(() => findTrackOverlaps(view), [view]);
+  const mainTrackCount = view.work.tracks.filter((t) => t.kind === 'main').length;
+  const kindTotals = useMemo(() => {
+    const map = new Map<TrackKind, number>();
+    for (const t of view.work.tracks) map.set(t.kind, (map.get(t.kind) ?? 0) + 1);
+    return map;
+  }, [view.work.tracks]);
+
   const surface = useRef<HTMLDivElement>(null);
   const scrub = useDrag(
     ({ xy: [x] }) => {
@@ -93,6 +121,293 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
     },
     { pointer: { keys: false } },
   );
+
+  const rangesForTrack = useCallback(
+    (trackId: string, excludeClipId: string) => trackRanges(view, trackId, excludeClipId),
+    [view],
+  );
+
+  const clientXToTick = useCallback(
+    (clientX: number, durationTicks: number): number => {
+      const box = surface.current?.getBoundingClientRect();
+      if (!box?.width) return tick;
+      const raw = Math.max(0, Math.round(((clientX - box.left) * span) / box.width));
+      if (!snapEnabled) return raw;
+      const tolerance = (7 * span) / box.width;
+      const snapTargets = [tick, ...points.map((p) => p.tick)];
+      let best = raw;
+      let dist = Infinity;
+      for (const target of snapTargets) {
+        for (const candidate of [target, target - durationTicks]) {
+          const delta = Math.abs(candidate - raw);
+          if (candidate >= 0 && delta <= tolerance && delta < dist) {
+            best = candidate;
+            dist = delta;
+          }
+        }
+      }
+      return Math.max(0, best);
+    },
+    [points, snapEnabled, span, tick],
+  );
+
+  const handleAddTrack = useCallback(
+    (kind: TrackKind) => {
+      if (!baseEditable) return;
+      const meta = nextTrackMeta(
+        view.work.tracks,
+        kind,
+        'track-' + crypto.randomUUID().slice(0, 8),
+      );
+      void send(
+        command({
+          type: 'add_track',
+          track: { id: meta.id, kind: meta.kind, title: meta.title },
+          index: meta.index,
+        }),
+      );
+    },
+    [baseEditable, send, view.work.tracks],
+  );
+
+  const buildClipFromDrop = useCallback(
+    (dropped: TimelineDragPayload, startTick: number) => {
+      if (dropped.kind === 'primitive') {
+        return buildElementClip(dropped.clipKind, startTick, crypto.randomUUID());
+      }
+      if (dropped.kind === 'asset') {
+        const record = assets.get(dropped.assetId);
+        if (!record) return undefined;
+        return createMediaClip(
+          record,
+          dropped.title,
+          startTick,
+          crypto.randomUUID(),
+          crypto.randomUUID(),
+        );
+      }
+      return undefined;
+    },
+    [assets],
+  );
+
+  const handleLaneDrop = useCallback(
+    (e: React.DragEvent, targetTrackId: string | '__new__') => {
+      setDropPreview(null);
+      if (!baseEditable) return;
+      const dropped = readTimelineDrag(e.dataTransfer);
+      if (!dropped || (dropped.kind !== 'asset' && dropped.kind !== 'primitive')) return;
+      e.preventDefault();
+      clearActiveTimelineDrag();
+      const dropTick = clientXToTick(e.clientX, dropped.durationTicks);
+      if (targetTrackId === '__new__') {
+        const meta = nextTrackMeta(
+          view.work.tracks,
+          dropped.preferredTrackKind,
+          'track-' + crypto.randomUUID().slice(0, 8),
+        );
+        const createdClip = buildClipFromDrop(dropped, dropTick);
+        if (!createdClip) return;
+        void (async () => {
+          const ok = await send(
+            command({
+              type: 'add_track',
+              track: { id: meta.id, kind: meta.kind, title: meta.title },
+              index: meta.index,
+            }),
+          );
+          if (ok) {
+            await send(command({ type: 'add_clip', trackId: meta.id, clip: createdClip }));
+            select(createdClip.id, tickFrame(dropTick, view.work.fps));
+          }
+        })();
+        return;
+      }
+      const targetTrack = view.work.tracks.find((t) => t.id === targetTrackId);
+      const preferredKind = targetTrack?.kind ?? dropped.preferredTrackKind;
+      void insertClipNonOverlapping(
+        view,
+        send,
+        preferredKind,
+        dropTick,
+        dropped.durationTicks,
+        (resolvedStart) => {
+          const built = buildClipFromDrop(dropped, resolvedStart);
+          if (!built) throw new Error('拖拽素材已不存在');
+          return built;
+        },
+        targetTrackId,
+      );
+    },
+    [baseEditable, buildClipFromDrop, clientXToTick, select, send, view],
+  );
+
+  const handleDropEffect = useCallback(
+    (targetClip: ClipView, kind: EffectSpec['kind']) => {
+      if (!baseEditable || targetClip.locks.locked) return;
+      select(targetClip.id);
+      void send(command(buildAddEffectCommand(kind, targetClip, crypto.randomUUID())));
+    },
+    [baseEditable, select, send],
+  );
+
+  const handleDropTransition = useCallback(
+    (targetClip: ClipView, kind: keyof typeof TRANSITIONS) => {
+      if (!baseEditable || targetClip.locks.locked) return;
+      const from = timings.get(targetClip.id);
+      if (!from) return;
+      const sameTrack = view.timeline.clips
+        .filter((c) => c.trackId === from.trackId)
+        .sort((a, b) => a.range.startTick - b.range.startTick);
+      const next = sameTrack[sameTrack.indexOf(from) + 1];
+      if (!next || next.range.startTick > from.range.endTick) return;
+      const nextClip = view.work.tracks
+        .find((t) => t.id === next.trackId)
+        ?.clips.find((c) => c.id === next.clipId);
+      if (nextClip?.locks.locked) return;
+      select(targetClip.id);
+      void send(
+        command({
+          type: 'add_transition',
+          transition: {
+            id: crypto.randomUUID(),
+            kind,
+            fromClipId: from.clipId,
+            toClipId: next.clipId,
+            durationTicks:
+              kind === 'cut'
+                ? 0
+                : Math.min(
+                    30000,
+                    from.range.endTick - from.range.startTick,
+                    next.range.endTick - next.range.startTick,
+                  ),
+          },
+        }),
+      );
+    },
+    [baseEditable, select, send, timings, view.timeline.clips, view.work.tracks],
+  );
+
+  const handleMoveToNewTrack = useCallback(
+    (movedClip: ClipView, startTick: number) => {
+      if (!baseEditable || movedClip.locks.locked) return;
+      const originTrack = view.work.tracks.find((t) => t.clips.some((c) => c.id === movedClip.id));
+      if (!originTrack) return;
+      const kind = originTrack.kind === 'main' ? 'overlay' : originTrack.kind;
+      const meta = nextTrackMeta(
+        view.work.tracks,
+        kind,
+        'track-' + crypto.randomUUID().slice(0, 8),
+      );
+      void (async () => {
+        const ok = await send(
+          command({
+            type: 'add_track',
+            track: { id: meta.id, kind: meta.kind, title: meta.title },
+            index: meta.index,
+          }),
+        );
+        if (ok) {
+          await send(
+            command({
+              type: 'move_clip',
+              clipId: movedClip.id,
+              trackId: meta.id,
+              startTick,
+            }),
+          );
+        }
+      })();
+    },
+    [baseEditable, send, view.work.tracks],
+  );
+
+  /** 一键整理历史遗留的同轨重叠片段：主画轨顺延避让，其他轨自动分流到空闲或新建同类轨。 */
+  const handleResolveOverlaps = useCallback(async () => {
+    if (!baseEditable || !overlaps.length) return;
+    const occupiedByTrack = new Map<string, { startTick: number; endTick: number }[]>();
+    const trackList = view.work.tracks.map((t) => ({ id: t.id, kind: t.kind, title: t.title }));
+    for (const track of view.work.tracks) {
+      occupiedByTrack.set(track.id, []);
+    }
+    for (const track of view.work.tracks) {
+      const items = view.timeline.clips
+        .filter((c) => c.trackId === track.id)
+        .sort((a, b) => a.range.startTick - b.range.startTick || a.range.endTick - b.range.endTick);
+      for (const item of items) {
+        const list = occupiedByTrack.get(track.id) ?? [];
+        const duration = item.range.endTick - item.range.startTick;
+        const collides = list.some(
+          (r) => item.range.startTick < r.endTick && r.startTick < item.range.endTick,
+        );
+        if (!collides) {
+          list.push(item.range);
+          continue;
+        }
+        const rawClip = track.clips.find((c) => c.id === item.clipId);
+        if (!rawClip || rawClip.locks.locked) {
+          list.push(item.range);
+          continue;
+        }
+        if (track.kind === 'main') {
+          const nextStart = resolveNonOverlappingStart(list, item.range.startTick, duration);
+          await send(
+            command({
+              type: 'move_clip',
+              clipId: item.clipId,
+              trackId: track.id,
+              startTick: nextStart,
+            }),
+          );
+          list.push({ startTick: nextStart, endTick: nextStart + duration });
+          continue;
+        }
+        let targetId: string | undefined;
+        for (const candidate of trackList) {
+          if (candidate.kind !== track.kind || candidate.id === track.id) continue;
+          const candidateRanges = occupiedByTrack.get(candidate.id) ?? [];
+          if (
+            !candidateRanges.some(
+              (r) => item.range.startTick < r.endTick && r.startTick < item.range.endTick,
+            )
+          ) {
+            targetId = candidate.id;
+            break;
+          }
+        }
+        if (!targetId) {
+          const id = 'track-' + crypto.randomUUID().slice(0, 8);
+          const count = trackList.filter((t) => t.kind === track.kind).length + 1;
+          const title = TRACK_KIND_TITLES[track.kind] + ' ' + count;
+          const lastIdx = trackList.map((t) => t.kind).lastIndexOf(track.kind);
+          const insertIdx = lastIdx >= 0 ? lastIdx + 1 : trackList.length;
+          const ok = await send(
+            command({
+              type: 'add_track',
+              track: { id, kind: track.kind, title },
+              index: insertIdx,
+            }),
+          );
+          if (!ok) continue;
+          trackList.splice(insertIdx, 0, { id, kind: track.kind, title });
+          occupiedByTrack.set(id, []);
+          targetId = id;
+        }
+        await send(
+          command({
+            type: 'move_clip',
+            clipId: item.clipId,
+            trackId: targetId,
+            startTick: item.range.startTick,
+          }),
+        );
+        occupiedByTrack.get(targetId)?.push(item.range);
+      }
+    }
+  }, [baseEditable, overlaps.length, send, view.timeline.clips, view.work.tracks]);
+
+  const kindCursor = new Map<TrackKind, number>();
   return (
     <section className={s.timeline} aria-label="多轨语义时间轴">
       <header>
@@ -153,6 +468,16 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
           </div>
         )}
         <div className={s.zoom}>
+          {overlaps.length > 0 && baseEditable && (
+            <Button
+              size="xs"
+              variant="subtle"
+              title="将同轨重叠的片段自动错开或分流至新轨道"
+              onClick={() => void handleResolveOverlaps()}
+            >
+              整理重叠 ({overlaps.length})
+            </Button>
+          )}
           <Button
             size="xs"
             aria-pressed={snapEnabled}
@@ -176,62 +501,174 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
       <div className={s.scroller}>
         <div className={s.sheet} style={{ width: zoom * 100 + '%' }}>
           <div className={s.labels}>
-            <small>轨道</small>
-            {view.work.tracks.map((track) => (
-              <strong key={track.id} data-kind={track.kind} title={track.title}>
-                {TRACK_LABELS[track.kind]}
-              </strong>
-            ))}
+            <div className={s.labelHead}>
+              <small>轨道</small>
+              {baseEditable && (
+                <DropdownMenu
+                  label="新增轨道"
+                  items={ADD_TRACK_KINDS.map((kind) => ({
+                    label: '新增' + TRACK_KIND_TITLES[kind] + '轨',
+                    icon: PlusSignIcon,
+                    run: () => handleAddTrack(kind),
+                  }))}
+                />
+              )}
+            </div>
+            {view.work.tracks.map((track) => {
+              const idx = (kindCursor.get(track.kind) ?? 0) + 1;
+              kindCursor.set(track.kind, idx);
+              const showIndex = (kindTotals.get(track.kind) ?? 1) > 1;
+              const canRemove =
+                baseEditable &&
+                track.clips.length === 0 &&
+                (track.kind !== 'main' || mainTrackCount > 1);
+              return (
+                <div className={s.trackHeader} key={track.id} data-kind={track.kind}>
+                  <strong title={track.title}>
+                    {TRACK_KIND_TITLES[track.kind]}
+                    {showIndex ? ' ' + idx : ''}
+                  </strong>
+                  {canRemove && (
+                    <Button
+                      iconOnly
+                      className={s.removeTrackBtn}
+                      aria-label={'删除空轨道：' + track.title}
+                      title="删除空轨道"
+                      onClick={() =>
+                        void send(command({ type: 'remove_track', trackId: track.id }))
+                      }
+                    >
+                      <Icon icon={Cancel01Icon} size={11} />
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+            <div className={s.newTrackLabel} aria-hidden="true">
+              + 新轨
+            </div>
           </div>
           <div ref={surface} className={s.surface}>
             <TimeRuler span={span} zoom={zoom} drag={scrub()} />
-            {view.work.tracks.map((track, trackIndex) => (
-              <div className={s.lane} key={track.id} data-track={track.id} data-kind={track.kind}>
-                {track.clips.map((c) => {
-                  const t = timings.get(c.id);
-                  const payload = activeTake(c)?.payload;
-                  const asset =
-                    (track.kind === 'audio' || track.kind === 'voice') &&
-                    (payload?.kind === 'media' || payload?.kind === 'narration') &&
-                    payload.assetId
-                      ? assets.get(payload.assetId)
-                      : undefined;
-                  return (
-                    t && (
-                      <ClipStrip
-                        key={c.id}
-                        clip={c}
-                        audioAsset={asset}
-                        timing={t}
-                        duration={span}
-                        points={points}
-                        trackIndex={trackIndex}
-                        snapEnabled={snapEnabled}
-                        anchorLost={view.timeline.unresolved.some((u) => u.clipId === c.id)}
-                        editable={view.status === 'base'}
-                        selected={c.id === clip?.id}
-                        select={select}
-                        send={send}
-                      />
-                    )
-                  );
-                })}
-                {view.work.transitions.map((t) => {
-                  const to = timings.get(t.toClipId);
-                  return (
-                    to?.trackId === track.id && (
-                      <span
-                        key={t.id}
-                        className={s.transition}
-                        style={{ left: (100 * to.range.startTick) / span + '%' }}
-                      >
-                        {TRANSITIONS[t.kind]}
-                      </span>
-                    )
-                  );
-                })}
-              </div>
-            ))}
+            {view.work.tracks.map((track, trackIndex) => {
+              const preview = dropPreview?.trackId === track.id ? dropPreview : undefined;
+              return (
+                <div
+                  className={s.lane}
+                  key={track.id}
+                  data-track={track.id}
+                  data-kind={track.kind}
+                  data-drop-active={Boolean(preview) || undefined}
+                  onDragOver={(e) => {
+                    if (!baseEditable) return;
+                    const active = peekActiveTimelineDrag();
+                    if (!active || (active.kind !== 'asset' && active.kind !== 'primitive')) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'copy';
+                    const startTick = clientXToTick(e.clientX, active.durationTicks);
+                    setDropPreview({
+                      trackId: track.id,
+                      startTick,
+                      durationTicks: active.durationTicks,
+                    });
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDropPreview((cur) => (cur?.trackId === track.id ? null : cur));
+                    }
+                  }}
+                  onDrop={(e) => handleLaneDrop(e, track.id)}
+                >
+                  {track.clips.map((c) => {
+                    const t = timings.get(c.id);
+                    const clipPayload = activeTake(c)?.payload;
+                    const clipAsset =
+                      (track.kind === 'audio' || track.kind === 'voice') &&
+                      (clipPayload?.kind === 'media' || clipPayload?.kind === 'narration') &&
+                      clipPayload.assetId
+                        ? assets.get(clipPayload.assetId)
+                        : undefined;
+                    return (
+                      t && (
+                        <ClipStrip
+                          key={c.id}
+                          clip={c}
+                          audioAsset={clipAsset}
+                          timing={t}
+                          duration={span}
+                          points={points}
+                          trackIndex={trackIndex}
+                          snapEnabled={snapEnabled}
+                          anchorLost={view.timeline.unresolved.some((u) => u.clipId === c.id)}
+                          editable={baseEditable}
+                          selected={c.id === clip?.id}
+                          select={select}
+                          send={send}
+                          rangesForTrack={rangesForTrack}
+                          onDropEffect={handleDropEffect}
+                          onDropTransition={handleDropTransition}
+                          onMoveToNewTrack={handleMoveToNewTrack}
+                        />
+                      )
+                    );
+                  })}
+                  {preview && (
+                    <div
+                      className={s.dropGhost}
+                      style={{
+                        left: (100 * preview.startTick) / span + '%',
+                        width: (100 * preview.durationTicks) / span + '%',
+                      }}
+                    />
+                  )}
+                  {view.work.transitions.map((t) => {
+                    const to = timings.get(t.toClipId);
+                    return (
+                      to?.trackId === track.id && (
+                        <span
+                          key={t.id}
+                          className={s.transition}
+                          style={{ left: (100 * to.range.startTick) / span + '%' }}
+                        >
+                          {TRANSITIONS[t.kind]}
+                        </span>
+                      )
+                    );
+                  })}
+                </div>
+              );
+            })}
+            <div
+              className={s.newTrackZone}
+              data-new-track-drop=""
+              data-drop-active={dropPreview?.trackId === '__new__' || undefined}
+              onDragOver={(e) => {
+                if (!baseEditable) return;
+                const active = peekActiveTimelineDrag();
+                if (!active || (active.kind !== 'asset' && active.kind !== 'primitive')) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+                const startTick = clientXToTick(e.clientX, active.durationTicks);
+                setDropPreview({
+                  trackId: '__new__',
+                  startTick,
+                  durationTicks: active.durationTicks,
+                });
+              }}
+              onDragLeave={() => setDropPreview((cur) => (cur?.trackId === '__new__' ? null : cur))}
+              onDrop={(e) => handleLaneDrop(e, '__new__')}
+            >
+              <span>拖入素材、元素或片段至此自动新建轨道</span>
+              {dropPreview?.trackId === '__new__' && (
+                <div
+                  className={s.dropGhost}
+                  style={{
+                    left: (100 * dropPreview.startTick) / span + '%',
+                    width: (100 * dropPreview.durationTicks) / span + '%',
+                  }}
+                />
+              )}
+            </div>
             <div className={s.head} style={{ left: (100 * tick) / span + '%' }}>
               <Button {...scrub()} aria-label="拖动播放头" />
             </div>

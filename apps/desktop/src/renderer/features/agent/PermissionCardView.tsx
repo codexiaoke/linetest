@@ -1,6 +1,7 @@
-import type { Send } from '../../shared/model/workbench-view';
+import { Button } from '../../shared/ui';
+import type { Send } from '../../shared/model';
 import { permissionResponse, type Permission } from './card-responses';
-import s from '../../shared/styles/primitives.module.css';
+import { primitives as s } from '../../shared/styles';
 import cards from './ChatCards.module.css';
 export function PermissionCardView({ item, send }: { item: Permission; send: Send }) {
   return (
@@ -10,11 +11,11 @@ export function PermissionCardView({ item, send }: { item: Permission; send: Sen
       {item.response.status === 'pending' ? (
         <div className={s.row}>
           {item.options.map((o) => (
-            <button key={o.id} onClick={() => void send(permissionResponse(item, o.id))}>
+            <Button key={o.id} onClick={() => void send(permissionResponse(item, o.id))}>
               {o.label}
-            </button>
+            </Button>
           ))}
-          <button onClick={() => void send(permissionResponse(item, null))}>拒绝权限</button>
+          <Button onClick={() => void send(permissionResponse(item, null))}>拒绝权限</Button>
         </div>
       ) : (
         <small>

@@ -1,7 +1,8 @@
+import { Button, Checkbox, FieldLabel, Select, TextField } from '../../shared/ui';
 import { useState } from 'react';
-import type { Send } from '../../shared/model/workbench-view';
+import type { Send } from '../../shared/model';
 import { clarificationResponse, type Question } from './card-responses';
-import s from '../../shared/styles/primitives.module.css';
+import { primitives as s } from '../../shared/styles';
 export function ClarificationCardView({ item, send }: { item: Question; send: Send }) {
   const [validation, setValidation] = useState('');
   const pending = item.status === 'pending';
@@ -33,39 +34,40 @@ export function ClarificationCardView({ item, send }: { item: Question; send: Se
                       {f.required ? ' *' : ''}
                     </legend>
                     {f.options.map((o) => (
-                      <label className={s.check} key={o.id}>
-                        <input type="checkbox" name={f.id} value={o.id} />
-                        {o.label}
-                      </label>
+                      <Checkbox key={o.id} name={f.id} value={o.id} label={o.label} />
                     ))}
                   </fieldset>
                 ) : (
-                  <label>
+                  <FieldLabel>
                     {f.label}
                     {f.required ? ' *' : ''}
                     {f.kind === 'text' ? (
-                      <input name={f.id} required={f.required} />
+                      <TextField name={f.id} required={f.required} />
                     ) : (
-                      <select name={f.id} required={f.required} defaultValue="">
-                        <option value="">请选择</option>
-                        {f.options.map((o) => (
-                          <option key={o.id} value={o.id}>
-                            {o.label}
-                          </option>
-                        ))}
-                      </select>
+                      <Select
+                        aria-label={f.label}
+                        name={f.id}
+                        defaultValue=""
+                        required={f.required}
+                        options={[
+                          { value: '', label: '请选择' },
+                          ...f.options.map((o) => ({ value: o.id, label: o.label })),
+                        ]}
+                      />
                     )}
-                  </label>
+                  </FieldLabel>
                 )}
               </div>
             ))}
           </fieldset>
           {validation && <p role="alert">{validation}</p>}
           <div className={s.row}>
-            <button className={s.primary}>提交回答</button>
-            <button type="button" onClick={() => void send(clarificationResponse(item, null))}>
+            <Button type="submit" variant="primary">
+              提交回答
+            </Button>
+            <Button type="button" onClick={() => void send(clarificationResponse(item, null))}>
               取消
-            </button>
+            </Button>
           </div>
         </>
       ) : (

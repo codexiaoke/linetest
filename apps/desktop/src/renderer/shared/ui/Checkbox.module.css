@@ -1,0 +1,26 @@
+.checkbox {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.checkbox span {
+  width: 14px;
+  height: 14px;
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-background);
+}
+.checkbox[aria-checked='true'] span {
+  color: var(--ui-on-accent);
+  background: var(--ui-accent);
+}

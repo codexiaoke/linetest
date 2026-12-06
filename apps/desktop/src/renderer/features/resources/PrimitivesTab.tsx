@@ -1,10 +1,11 @@
+import { Button, FieldLabel, Select } from '../../shared/ui';
 import { useState } from 'react';
 import type { TransitionSpec } from '@linetest/contracts';
-import { command, TRANSITIONS } from '../../shared/model/workbench-view';
+import { command, TRANSITIONS } from '../../shared/model';
 import { addClip, addEffect, CLIP_NAMES, EFFECT_NAMES, type ClipKind } from './clip-factory';
 import type { ResourcePanelProps } from './ResourcePanel';
 import s from './ResourcePanel.module.css';
-import ui from '../../shared/styles/primitives.module.css';
+import { primitives as ui } from '../../shared/styles';
 export function PrimitivesTab({ view, clip, send, tick }: ResourcePanelProps) {
   const visual = view.work.tracks.filter((t) => t.kind === 'main' || t.kind === 'overlay');
   const [trackId, setTrackId] = useState(visual[0]?.id ?? '');
@@ -51,45 +52,52 @@ export function PrimitivesTab({ view, clip, send, tick }: ResourcePanelProps) {
   return (
     <fieldset disabled={view.status === 'preview'}>
       <h3>添加片段</h3>
-      <label className={ui.row}>
+      <FieldLabel className={ui.row}>
         画面轨道
-        <select value={chosen?.id ?? ''} onChange={(e) => setTrackId(e.target.value)}>
-          {visual.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.title}
-            </option>
-          ))}
-        </select>
-      </label>
+        <Select
+          aria-label="画面轨道"
+          value={chosen?.id ?? ''}
+          disabled={view.status === 'preview' || !visual.length}
+          onChange={setTrackId}
+          options={visual.map((t) => ({ value: t.id, label: t.title }))}
+        />
+      </FieldLabel>
       <div className={s.libraryGrid}>
         {(Object.keys(CLIP_NAMES) as ClipKind[]).map((k) => (
-          <button key={k} disabled={k === 'narration' ? !voice : !chosen} onClick={() => insert(k)}>
+          <Button key={k} disabled={k === 'narration' ? !voice : !chosen} onClick={() => insert(k)}>
             <span>+</span>
             {CLIP_NAMES[k]}
-          </button>
+          </Button>
         ))}
       </div>
-      <h3>片段特效</h3>
-      <div className={s.libraryGrid}>
-        {(Object.keys(EFFECT_NAMES) as (keyof typeof EFFECT_NAMES)[]).map((k) => (
-          <button
-            key={k}
-            disabled={!clip || clip.locks.locked}
-            onClick={() => clip && void send(command(addEffect(k, clip, crypto.randomUUID())))}
-          >
-            {EFFECT_NAMES[k]}
-          </button>
-        ))}
-      </div>
-      <h3>转至下一片段</h3>
-      {clip && !adjacent && <small>需要同轨相接或重叠的下一片段</small>}
-      <div className={s.libraryGrid}>
-        {(Object.keys(TRANSITIONS) as TransitionSpec['kind'][]).map((k) => (
-          <button key={k} disabled={!adjacent || clip?.locks.locked} onClick={() => transition(k)}>
-            {TRANSITIONS[k]}
-          </button>
-        ))}
-      </div>
+      {clip && (
+        <>
+          <h3>片段特效</h3>
+          <div className={s.libraryGrid}>
+            {(Object.keys(EFFECT_NAMES) as (keyof typeof EFFECT_NAMES)[]).map((k) => (
+              <Button
+                key={k}
+                disabled={clip.locks.locked}
+                onClick={() => void send(command(addEffect(k, clip, crypto.randomUUID())))}
+              >
+                {EFFECT_NAMES[k]}
+              </Button>
+            ))}
+          </div>
+          <h3>转至下一片段</h3>
+          {adjacent ? (
+            <div className={s.libraryGrid}>
+              {(Object.keys(TRANSITIONS) as TransitionSpec['kind'][]).map((k) => (
+                <Button key={k} disabled={clip.locks.locked} onClick={() => transition(k)}>
+                  {TRANSITIONS[k]}
+                </Button>
+              ))}
+            </div>
+          ) : (
+            <small>需要同轨相接或重叠的下一片段</small>
+          )}
+        </>
+      )}
     </fieldset>
   );
 }

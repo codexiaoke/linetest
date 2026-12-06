@@ -1,7 +1,8 @@
+import { Button, SegmentedControl, ThemeSwitcher } from '../../shared/ui';
 import { Navigate, useParams, useNavigate } from 'react-router';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
-import type { Send } from '../../shared/model/workbench-view';
-import { ThemeSwitcher } from '../../shared/ui';
+import type { Send } from '../../shared/model';
+
 import { AgentPanel } from '../../features/agent';
 import s from './SettingsPage.module.css';
 
@@ -35,20 +36,18 @@ export function SettingsPage({
     <section className={s.settings} aria-label="设置">
       <header>
         <h1>设置</h1>
-        <button onClick={onBack}>
+        <Button variant="subtle" onClick={onBack}>
           {snapshot.view.status === 'empty' ? '返回首页' : '返回工作台'}
-        </button>
+        </Button>
       </header>
       <nav aria-label="设置分区">
-        {sections.map(([id, label]) => (
-          <button
-            key={id}
-            aria-current={id === tab ? 'page' : undefined}
-            onClick={() => void navigate('../' + id, { relative: 'path' })}
-          >
-            {label}
-          </button>
-        ))}
+        <SegmentedControl
+          vertical
+          label="设置页面"
+          value={current[0]}
+          options={sections.map(([value, label]) => ({ value, label }))}
+          onChange={(id) => void navigate('../' + id, { relative: 'path' })}
+        />
       </nav>
       <section className={s.content} aria-labelledby="settings-section">
         <h2 id="settings-section">{current[1]}</h2>

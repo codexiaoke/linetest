@@ -1,5 +1,5 @@
 import type { WorkCommand } from '@linetest/contracts';
-import { command, type Timing } from '../../shared/model/workbench-view';
+import { command, type Timing } from '../../shared/model';
 export type GestureMode = 'move' | 'left' | 'right';
 /** 根据解析后的绝对区间计算手势终点，词或切点只在吸附半径内生效。 */
 export function gestureCommand(

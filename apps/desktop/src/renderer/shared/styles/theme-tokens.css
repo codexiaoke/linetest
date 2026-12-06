@@ -1,53 +1,57 @@
 #workbench,
 [data-theme='dark'] {
   color-scheme: dark;
-  --ui-background: #11151b;
-  --ui-panel: #1c222b;
-  --ui-raised: #28313d;
-  --ui-border: #454f5e;
-  --ui-text: #f0f4fa;
-  --ui-muted: #b1bccb;
-  --ui-accent: #67d5e7;
-  --ui-success: #75d69a;
-  --ui-warning: #f3c563;
-  --ui-danger: #ff939c;
-  --ui-line: #303944;
-  --ui-monitor: #10141a;
-  --ui-tint: #233d45;
-  --ui-on-accent: #09262d;
-  --ui-accent-hover: #91e0ec;
-  --ui-overlay: #c5aded;
-  --ui-audio: #a4b6fc;
-  --ui-playhead: #ff7181;
-  --ui-backdrop: #070c16aa;
-  --ui-shadow: 0 3px 14px #00000060;
+  --ui-monitor: #07090d;
+  --ui-background: #0b0e14;
+  --ui-panel: #10141d;
+  --ui-raised: #161c28;
+  --ui-hover: #1d2536;
+  --ui-line: rgba(255, 255, 255, 0.07);
+  --ui-border: rgba(255, 255, 255, 0.11);
+  --ui-accent-border: rgba(56, 189, 248, 0.45);
+  --ui-text: #eef2f8;
+  --ui-muted: #8b97ab;
+  --ui-accent: #38bdf8;
+  --ui-accent-hover: #7dd3fc;
+  --ui-tint: rgba(56, 189, 248, 0.12);
+  --ui-on-accent: #061926;
+  --ui-success: #60dba9;
+  --ui-warning: #f5be65;
+  --ui-danger: #ff919b;
+  --ui-overlay: #ba9af1;
+  --ui-audio: #9eaefd;
+  --ui-playhead: #ff687d;
+  --ui-backdrop: rgba(4, 7, 13, 0.68);
+  --ui-shadow: 0 14px 46px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.23);
+  --ui-mono: ui-monospace, 'SFMono-Regular', monospace;
 }
 #workbench[data-theme='light'],
 [data-theme='light'] {
   color-scheme: light;
-  --ui-background: #f5f7fa;
+  --ui-monitor: #e6ebf2;
+  --ui-background: #f3f5f8;
   --ui-panel: #ffffff;
-  --ui-raised: #edf1f6;
-  --ui-border: #b7c1cd;
-  --ui-text: #172332;
-  --ui-muted: #4a586a;
-  --ui-accent: #006f85;
-  --ui-success: #17683b;
-  --ui-warning: #805200;
-  --ui-danger: #aa2735;
-  --ui-line: #d7dfe8;
-  --ui-monitor: #e4e9ef;
-  --ui-tint: #e0f2f5;
+  --ui-raised: #eaeff5;
+  --ui-hover: #e0e8f0;
+  --ui-line: rgba(15, 23, 42, 0.09);
+  --ui-border: rgba(15, 23, 42, 0.16);
+  --ui-accent-border: rgba(2, 132, 199, 0.46);
+  --ui-text: #152539;
+  --ui-muted: #526177;
+  --ui-accent: #0284c7;
+  --ui-accent-hover: #03699e;
+  --ui-tint: rgba(2, 132, 199, 0.1);
   --ui-on-accent: #ffffff;
-  --ui-accent-hover: #005c70;
-  --ui-overlay: #7551a6;
-  --ui-audio: #4a60aa;
-  --ui-playhead: #bf3044;
-  --ui-backdrop: #22364b55;
-  --ui-shadow: 0 3px 14px #1b354520;
+  --ui-success: #166b47;
+  --ui-warning: #865700;
+  --ui-danger: #b2354a;
+  --ui-overlay: #7855ab;
+  --ui-audio: #5264aa;
+  --ui-playhead: #c6304a;
+  --ui-backdrop: rgba(28, 42, 62, 0.35);
+  --ui-shadow: 0 14px 46px rgba(25, 42, 66, 0.13), 0 2px 8px rgba(25, 42, 66, 0.08);
 }
-/* 成片预览容器使用独立文档（iframe），与离屏页一样不加载本表。
-   容器重置系统配色，内部背景、字体和原语色板由作品 visualTheme 提供。 */
+/* 嵌入文档不加载工作台样式，浏览器也不对画面强制套用界面配色。 */
 iframe[data-scene-canvas] {
   color-scheme: normal;
   border: 0;

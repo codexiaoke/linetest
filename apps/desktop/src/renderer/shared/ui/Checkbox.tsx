@@ -1,0 +1,34 @@
+import { useState } from 'react';
+import { Tick02Icon } from '@hugeicons/core-free-icons';
+import { Icon } from './Icon';
+import s from './Checkbox.module.css';
+/** 多选表单只提交勾选项；同名选项可由 FormData.getAll 读取。 */
+export function Checkbox({
+  name,
+  value,
+  label,
+  disabled,
+}: {
+  name: string;
+  value: string;
+  label: string;
+  disabled?: boolean;
+}) {
+  const [checked, setChecked] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={checked}
+        disabled={disabled}
+        onClick={() => setChecked(!checked)}
+        className={s.checkbox}
+      >
+        <span>{checked && <Icon icon={Tick02Icon} size={11} />}</span>
+        {label}
+      </button>
+      {checked && <input type="hidden" name={name} value={value} disabled={disabled} />}
+    </>
+  );
+}

@@ -1,7 +1,9 @@
-import { timecode } from '../../shared/model/workbench-view';
+import { LockIcon } from '@hugeicons/core-free-icons';
+import { Button, Icon } from '../../shared/ui';
+import { timecode } from '../../shared/model';
 import type { ResourcePanelProps } from './ResourcePanel';
 import s from './ResourcePanel.module.css';
-import ui from '../../shared/styles/primitives.module.css';
+import { primitives as ui } from '../../shared/styles';
 export function OutlineTab({ view, clip, select }: ResourcePanelProps) {
   return (
     <>
@@ -24,22 +26,24 @@ export function OutlineTab({ view, clip, select }: ResourcePanelProps) {
           {track.clips.map((c) => {
             const t = view.timeline.clips.find((i) => i.clipId === c.id);
             return (
-              <button
+              <Button
                 key={c.id}
+                title={t ? '帧 [' + t.startFrame + ', ' + t.endFrame + ')' : undefined}
                 aria-pressed={clip?.id === c.id}
                 onClick={() => select(c.id, t?.startFrame ?? 0)}
               >
                 <strong>
-                  {c.locks.locked || c.locks.elementIds.length ? '🔒 ' : ''}
+                  {(c.locks.locked || c.locks.elementIds.length > 0) && (
+                    <Icon icon={LockIcon} size={11} />
+                  )}
                   {c.title || c.id}
                 </strong>
                 {t && (
                   <small>
                     {timecode(t.range.startTick)} – {timecode(t.range.endTick)}
-                    <br />帧 [{t.startFrame}, {t.endFrame})
                   </small>
                 )}
-              </button>
+              </Button>
             );
           })}
         </section>

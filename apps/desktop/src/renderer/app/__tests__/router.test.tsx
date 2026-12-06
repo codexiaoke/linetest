@@ -1,8 +1,8 @@
 import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fixture } from '../../shared/testing/fixture';
+import { fixture } from '../../shared/testing';
 import { AppRouter } from '../AppRouter';
-import { workKey, type EditorPosition } from '../../shared/state/editor-session';
+import { workKey, type EditorPosition } from '../../shared/state';
 import { WorkbenchRoot } from '../DesktopApp';
 
 // SSR 不运行导航副作用。保留真实路由匹配和相对地址解析，记录 Navigate 的目标与替换语义。
@@ -48,10 +48,11 @@ it('空态提供目录、标题、画幅和打开入口', () => {
     'name="directory"',
     'name="title"',
     '9:16',
-    '智能体',
+    '已有作品',
   ])
     expect(html).toContain(text);
   expect(html).not.toContain('data-scene-canvas');
+  expect(html).not.toContain('aria-label="ACP 智能体"');
 });
 
 it.each([
@@ -80,7 +81,7 @@ it.each(['dark', 'light'] as const)('工作台根节点应用 %s，剪辑台可�
   const html = markup('base', '/workbench', theme);
   expect(html).toMatch(new RegExp('id="workbench"[^>]*data-theme="' + theme + '"'));
   expect(html).toContain('成片监看');
-  expect(html).toContain('>设置</button>');
+  expect(html).toContain('aria-label="设置"');
 });
 
 it('从设置返回工作台时重新挂载选中片段、绝对帧与提词器', () => {
@@ -89,8 +90,10 @@ it('从设置返回工作台时重新挂载选中片段、绝对帧与提词器'
     selectedClipId: 'intro',
     prompterOpen: true,
   });
-  expect(html).toContain('Frame 17 · Tick');
+  expect(html).toContain('>F17</small>');
   expect(html).toContain('aria-label="选中片段快捷条"');
+  expect(html).toContain('aria-label="片段操作"');
+  expect(html).toContain('A/B 对比');
   expect(html).toContain('aria-label="关闭提词器"');
 });
 it('同一作品的基础与试看快照共用身份，换目录、换作品或关闭都会切断编辑会话', () => {

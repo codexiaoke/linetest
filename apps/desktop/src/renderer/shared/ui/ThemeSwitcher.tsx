@@ -1,6 +1,9 @@
 import type { UiTheme, WorkbenchSnapshot } from '@linetest/contracts';
+import { Sun03Icon, Moon02Icon, ComputerIcon } from '@hugeicons/core-free-icons';
 import type { Send } from '../model/workbench-view';
-/** 系统偏好由宿主持久化。快照仅返回生效主题，因此选择器单独展示当前外观。 */
+import { SegmentedControl } from './SegmentedControl';
+import { Icon } from './Icon';
+/** 快照仅提供生效外观；高亮实际明暗，始终允许重新选择系统偏好。 */
 export function ThemeSwitcher({
   theme,
   send,
@@ -9,19 +12,39 @@ export function ThemeSwitcher({
   send: Send;
 }) {
   return (
-    <select
-      aria-label="工作台外观"
-      value=""
-      onChange={(e) => {
-        void send({ type: 'set_ui_theme', uiTheme: e.target.value as UiTheme });
-      }}
-    >
-      <option value="" disabled>
-        外观 · {theme === 'dark' ? '暗黑' : '明亮'}
-      </option>
-      <option value="dark">暗黑</option>
-      <option value="light">明亮</option>
-      <option value="system">跟随系统</option>
-    </select>
+    <SegmentedControl<UiTheme>
+      label="工作台外观"
+      value={theme}
+      options={[
+        {
+          value: 'dark',
+          label: (
+            <>
+              <Icon icon={Moon02Icon} size={13} />
+              暗黑
+            </>
+          ),
+        },
+        {
+          value: 'light',
+          label: (
+            <>
+              <Icon icon={Sun03Icon} size={13} />
+              明亮
+            </>
+          ),
+        },
+        {
+          value: 'system',
+          label: (
+            <>
+              <Icon icon={ComputerIcon} size={13} />
+              跟随系统
+            </>
+          ),
+        },
+      ]}
+      onChange={(uiTheme) => void send({ type: 'set_ui_theme', uiTheme })}
+    />
   );
 }

@@ -1,0 +1,22 @@
+.disclosure > button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
+  padding: 3px 0;
+  color: var(--ui-muted);
+  font: inherit;
+  font-size: 11px;
+  background: transparent;
+  cursor: pointer;
+}
+.disclosure > button:hover {
+  color: var(--ui-text);
+}
+.disclosure button[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+.disclosure > div {
+  margin: 3px 0;
+}

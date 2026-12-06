@@ -1,119 +1,147 @@
-.sendLine,
-.clipBar header {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
 .agent {
+  grid-area: agent;
   display: flex;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
   background: var(--ui-panel);
-}
-.messages {
-  overflow: auto;
-  min-height: 0;
-}
-.agentEmpty p {
-  color: var(--ui-muted);
-  font-size: 0.77rem;
-}
-.agent {
-  grid-area: agent;
-  border-left: 1px solid var(--ui-border);
+  border-left: 1px solid var(--ui-line);
 }
 .agent > header {
-  min-height: 3.15rem;
-  flex-wrap: wrap;
+  height: 42px;
+  gap: 6px;
 }
-.agent > header select {
-  width: 100%;
+.agent h2 {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 5px;
+  font-size: 12px;
 }
-.connection,
-.chip {
-  font-size: 0.7rem;
-  white-space: normal;
+.agent h2 svg {
+  color: var(--ui-accent);
 }
-.connection:before {
-  content: '';
+.agent header > button[role='combobox'] {
+  margin-left: auto;
+  min-width: 0;
+}
+.connection {
   display: inline-block;
-  width: 0.45rem;
-  height: 0.45rem;
-  margin-right: 0.35rem;
+  flex: none;
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--ui-muted);
 }
-.connection[data-status='ready']:before {
+.connection[data-status='ready'] {
   background: var(--ui-success);
 }
-.connection[data-status='connecting']:before {
+.connection[data-status='connecting'] {
   background: var(--ui-warning);
 }
-.connection[data-status='failed']:before {
+.connection[data-status='failed'] {
   background: var(--ui-danger);
 }
 .messages {
   flex: 1;
-  padding: 0.85rem;
+  min-height: 0;
+  overflow: auto;
   overflow-wrap: anywhere;
+  padding: 11px;
 }
 .agentEmpty {
   color: var(--ui-muted);
-  padding: 1.1rem 0.05rem;
+  padding: 24px 4px;
 }
-.agentEmpty svg {
-  margin-bottom: 0.45rem;
+.agentEmpty > svg {
+  margin-bottom: 5px;
   color: var(--ui-accent);
 }
 .agentEmpty h3 {
-  margin-bottom: 0.2rem;
   color: var(--ui-text);
 }
-.composer {
-  padding: 0.65rem;
-  border-top: 1px solid var(--ui-line);
-  max-height: 55%;
-  overflow: auto;
-}
-.prompt,
-.clipBar {
-  border: 1px solid var(--ui-border);
-  border-radius: 7px;
-  background: var(--ui-background);
-  padding: 0.6rem;
-  overflow-wrap: anywhere;
-}
-.prompt textarea {
-  display: block;
-  border: 0;
-  width: 100%;
-  min-height: 3rem;
-  background: transparent;
-}
-.sendLine,
-.clipBar header {
-  justify-content: space-between;
-}
-.clipBar {
-  margin: 0.35rem 0;
-
-  border-left: 3px solid var(--ui-accent);
-}
-.clipBar > * {
-  margin-top: 0.45rem;
-}
-.clipBar summary {
-  color: var(--ui-muted);
-  font-size: 0.75rem;
+.agentEmpty p {
+  font-size: 12px;
 }
 .config {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.4rem;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--ui-line);
 }
-.config label {
-  display: grid;
-  gap: 0.25rem;
+.composer {
+  padding: 7px;
+  max-height: 52%;
+  overflow: auto;
+}
+.prompt {
+  border-radius: 9px;
+  background: var(--ui-background);
+  border: 1px solid var(--ui-border);
+  padding: 7px;
+  box-shadow: 0 3px 12px var(--ui-line);
+}
+.prompt:focus-within {
+  border-color: var(--ui-accent-border);
+}
+.prompt textarea {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  border: 0;
+  padding: 3px 4px;
+  background: transparent;
+  resize: vertical;
+}
+.prompt textarea:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+.sendLine,
+.clipBar header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.sendLine small {
+  font: 10px var(--ui-mono);
+}
+.clipBar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 3px 7px;
+  padding: 4px 6px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+  background: var(--ui-tint);
+  border: 1px solid var(--ui-line);
+  font-size: 11px;
+}
+.clipBar header {
+  min-width: 0;
+  max-width: 100%;
+}
+.clipBar header strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.clipBar button {
+  font-size: 11px;
+}
+.clipBar label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+.chip {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--ui-accent);
 }

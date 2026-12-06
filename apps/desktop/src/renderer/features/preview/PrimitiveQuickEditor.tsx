@@ -1,7 +1,8 @@
+import { Button, Dialog, FieldLabel, TextArea } from '../../shared/ui';
 import { PrimitiveObjectSchema, type PrimitiveObject } from '@linetest/contracts';
-import { Dialog } from '../../shared/ui';
-import { command, type ClipView, type Send } from '../../shared/model/workbench-view';
-import s from '../../shared/styles/primitives.module.css';
+
+import { command, type ClipView, type Send } from '../../shared/model';
+import { primitives as s } from '../../shared/styles';
 type Obj = Extract<
   ClipView['takes'][number]['payload'],
   { kind: 'primitive_scene' }
@@ -96,12 +97,14 @@ export function PrimitiveQuickEditor({
         }}
       >
         {fields(obj).map(([label, value], i) => (
-          <label key={i}>
+          <FieldLabel key={i}>
             {label}
-            <textarea name="value" defaultValue={value} />
-          </label>
+            <TextArea name="value" defaultValue={value} />
+          </FieldLabel>
         ))}
-        <button className={s.primary}>保存文字</button>
+        <Button type="submit" variant="primary">
+          保存文字
+        </Button>
       </form>
     </Dialog>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fixture } from '../../../shared/testing/fixture';
+import { fixture } from '../../../shared/testing';
 import { WelcomePage } from '../WelcomePage';
 
 describe('首页已有作品列表', () => {
@@ -10,6 +10,8 @@ describe('首页已有作品列表', () => {
       <WelcomePage snapshot={empty} send={async () => true} openSettings={() => {}} />,
     );
     expect(emptyHtml).toContain('已有作品');
+    expect(emptyHtml).not.toContain('智能体指令');
+    expect(emptyHtml).toContain('aria-label="新建作品画幅"');
     expect(emptyHtml).toContain('暂无最近打开的作品');
 
     const populated = {

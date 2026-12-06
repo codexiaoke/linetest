@@ -1,5 +1,6 @@
+import { Disclosure, FieldLabel, Select } from '../../shared/ui';
 import type { ChatItemViewModel } from './card-responses';
-import type { Send } from '../../shared/model/workbench-view';
+import type { Send } from '../../shared/model';
 import s from './ChatCards.module.css';
 import { ClarificationCardView } from './ClarificationCardView';
 import { ModificationCardView } from './ModificationCardView';
@@ -9,21 +10,15 @@ type SessionConfigView = Extract<ChatItemViewModel, { kind: 'session_config' }>;
 /** 展示会话下发的标签，原样回传对应的选项 ID。 */
 export function ConfigSelect({ config, send }: { config: SessionConfigView; send: Send }) {
   return (
-    <label>
+    <FieldLabel>
       {config.label}
-      <select
+      <Select
+        aria-label={config.label}
         value={config.value}
-        onChange={(e) =>
-          void send({ type: 'set_session_config', id: config.id, value: e.target.value })
-        }
-      >
-        {config.options.map((o) => (
-          <option value={o.id} key={o.id}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </label>
+        options={config.options.map((o) => ({ value: o.id, label: o.label }))}
+        onChange={(value) => void send({ type: 'set_session_config', id: config.id, value })}
+      />
+    </FieldLabel>
   );
 }
 /** 各卡按宿主状态启用操作；调参只触发 tune_card，接受操作由宿主单独处理。 */
@@ -41,10 +36,9 @@ export function ChatItemView({
       return <p className={s.messageText}>{item.text}</p>;
     case 'thought':
       return (
-        <details className={s.thought}>
-          <summary>思考过程</summary>
+        <Disclosure title="思考过程">
           <p>{item.text}</p>
-        </details>
+        </Disclosure>
       );
     case 'session_config':
       return <ConfigSelect config={item} send={send} />;

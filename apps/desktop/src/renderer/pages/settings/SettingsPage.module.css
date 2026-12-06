@@ -1,35 +1,38 @@
 .settings {
-  max-width: 60rem;
-  margin: 0 auto;
-  padding: clamp(1rem, 4vw, 3.5rem);
+  width: min(100%, 940px);
+  margin: auto;
+  padding: clamp(20px, 5vw, 60px);
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
 }
 .settings > header {
+  grid-column: 1/-1;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--ui-line);
+  padding-bottom: 17px;
 }
-.settings nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  border-bottom: 1px solid var(--ui-border);
-  padding-bottom: 1rem;
-}
-.settings nav [aria-current='page'] {
-  background: var(--ui-tint);
-  color: var(--ui-accent);
-  border-color: var(--ui-accent);
+.settings h1 {
+  font-size: 27px;
+  letter-spacing: -0.05em;
 }
 .content {
   display: grid;
+  align-content: start;
   justify-items: start;
-  gap: 1rem;
-  margin-top: 1.25rem;
-  padding: clamp(1rem, 3vw, 2rem);
+  gap: 14px;
+  min-height: 250px;
+  padding: 24px;
   background: var(--ui-panel);
   border: 1px solid var(--ui-border);
-  border-radius: 8px;
+  border-radius: 10px;
+}
+.content h2 {
+  font-size: 17px;
+  margin-bottom: 4px;
 }
 .content p {
   color: var(--ui-muted);
@@ -38,12 +41,29 @@
 .content ul {
   margin: 0;
 }
+.content dl {
+  width: 100%;
+}
 .content dl > div {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  gap: 2rem;
-  padding: 0.3rem 0;
+  border-bottom: 1px solid var(--ui-line);
+  padding: 6px 0;
 }
-.content dd {
-  margin: 0;
+.content kbd {
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  padding: 2px 5px;
+  font: 11px var(--ui-mono);
+}
+@media (max-width: 620px) {
+  .settings {
+    grid-template-columns: 115px minmax(0, 1fr);
+    gap: 10px;
+  }
+  .content {
+    padding: 14px;
+  }
 }

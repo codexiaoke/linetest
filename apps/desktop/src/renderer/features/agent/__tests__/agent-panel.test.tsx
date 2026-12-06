@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fixture } from '../../../shared/testing/fixture';
+import { fixture } from '../../../shared/testing';
 import { DesktopRequestSchema } from '@linetest/contracts';
 import { AgentPanel } from '../AgentPanel';
 import { customAgentRequest } from '../AgentChannelSelect';
@@ -25,17 +25,11 @@ it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令
       />,
     );
     expect(html).toContain('aria-label="智能体通道"');
-    expect(html).toContain('value="' + value + '" selected=""');
-    for (const label of [
-      '自动探测',
-      'Codex ACP (codex-acp)',
-      'Pi ACP (pi-acp)',
-      'Claude ACP',
-      'OpenCode ACP',
-      'Gemini ACP',
-      '自定义命令…',
-    ])
-      expect(html).toContain(label);
+    expect(html).toContain('data-value="' + value + '"');
+    expect(html).toContain(
+      value === 'auto' ? '自动探测' : value === 'pi' ? 'Pi ACP (pi-acp)' : '（自定义）',
+    );
+    expect(html).not.toContain('aria-label="选中片段快捷条"');
   }
   const form = new FormData();
   form.set('id', ' local ');
@@ -71,7 +65,7 @@ it('选中片段时显示候选、代码行范围、元素锁与画布上下文'
   for (const text of [
     '选中片段快捷条',
     '锁定片段',
-    '候选 B',
+    '候选 A',
     '解锁元素',
     'demo.ts',
     'L2–4',

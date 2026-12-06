@@ -1,48 +1,52 @@
-.dialog header {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-
-  justify-content: space-between;
-}
-.dialog > * + * {
-  margin-top: 0.45rem;
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: var(--ui-backdrop);
+  backdrop-filter: blur(5px);
 }
 .dialog,
 .error {
   background: var(--ui-panel);
   color: var(--ui-text);
   border: 1px solid var(--ui-border);
-  border-radius: 10px;
+  border-radius: 11px;
   box-shadow: var(--ui-shadow);
 }
 .dialog {
-  width: min(29rem, 90vw);
+  width: min(28rem, 90vw);
   max-height: 85vh;
-  padding: 1.3rem;
+  padding: 18px;
+  overflow: auto;
 }
-.dialog::backdrop {
-  background: var(--ui-backdrop);
+.dialog header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.dialog > * + * {
+  margin-top: 12px;
 }
 .error {
   position: fixed;
   inset: auto 1rem 1rem;
   margin: 0 auto;
   max-width: 50rem;
-  padding: 0.7rem;
+  padding: 8px 12px;
   border-color: var(--ui-danger);
-
   z-index: 10;
   display: flex;
   align-items: center;
-  gap: 0.6rem;
+  gap: 8px;
 }
-:global(#workbench):has(dialog[open]) > .error {
+:global(#workbench):has(.overlay) > .error {
   display: none;
 }
 .dialog .error {
   position: static;
-  margin: 0.65rem 0;
   box-shadow: none;
 }
 .error strong {

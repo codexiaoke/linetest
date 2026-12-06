@@ -7,8 +7,8 @@ import {
   type MemoryRouterProps,
 } from 'react-router';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
-import type { Send } from '../shared/model/workbench-view';
-import { workKey, type EditorSession } from '../shared/state/editor-session';
+import type { Send } from '../shared/model';
+import { workKey, type EditorSession } from '../shared/state';
 import { ROUTES, defaultPath } from './routes';
 import { WorkbenchPage } from '../pages/workbench';
 import { WelcomePage } from '../pages/welcome';

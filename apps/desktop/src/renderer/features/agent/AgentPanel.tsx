@@ -1,14 +1,15 @@
+import { Button, Icon, TextArea } from '../../shared/ui';
 import { useEffect, useRef, useState } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import { AiChat02Icon, ArrowUpRight01Icon } from '@hugeicons/core-free-icons';
-import type { ClipView, Send } from '../../shared/model/workbench-view';
+import type { ClipView, Send } from '../../shared/model';
 import { ConfigSelect, ChatItemView } from './ChatItemView';
 import { AgentChannelSelect } from './AgentChannelSelect';
 import { SelectedClipQuickBar } from './SelectedClipQuickBar';
-import { Icon } from '../../shared/ui';
+
 import s from './AgentPanel.module.css';
 import cards from './ChatCards.module.css';
-import ui from '../../shared/styles/primitives.module.css';
+import { primitives as ui } from '../../shared/styles';
 const CONNECTION_LABELS = {
   disconnected: '未连接',
   connecting: '连接中',
@@ -55,12 +56,16 @@ function ConversationPanel({
       <header className={ui.panelHead}>
         <h2>
           <Icon icon={AiChat02Icon} />
-          智能体
+          ACP 智能体
         </h2>
-        <span className={s.connection} data-status={connection.status}>
-          {state}
-        </span>
         <AgentChannelSelect preferred={snapshot.preferredAgent} send={send} />
+        <span
+          className={s.connection}
+          role="status"
+          aria-label={state}
+          title={state}
+          data-status={connection.status}
+        />
       </header>
       {configOptions.length > 0 && (
         <div className={s.config}>
@@ -135,7 +140,7 @@ function ConversationPanel({
           }}
         >
           {selection && (
-            <button
+            <Button
               type="button"
               className={s.chip}
               aria-label="移除画布上下文"
@@ -144,9 +149,9 @@ function ConversationPanel({
               {selection.region ? '画布选区' : (selection.elementId ?? '片段')} · 帧{' '}
               {selection.frameIndex}
               {capturing ? ' · 正在截图' : selection.image ? ' · 含截图' : ' · 仅选区信息'} ×
-            </button>
+            </Button>
           )}
-          <textarea
+          <TextArea
             aria-label="智能体指令"
             placeholder="输入指令…"
             value={draft}
@@ -160,14 +165,15 @@ function ConversationPanel({
             }}
           />
           <div className={s.sendLine}>
-            <small>ACP</small>
-            <button
-              className={ui.primary}
+            <small title="按住 Command 或 Ctrl 再按回车发送">⌘ / Ctrl ↵</small>
+            <Button
+              type="submit"
+              variant="primary"
               disabled={sending || capturing || !draft.trim() || view.status === 'empty'}
             >
               {sending ? '生成中' : '发送'}
               <Icon icon={ArrowUpRight01Icon} />
-            </button>
+            </Button>
           </div>
         </form>
       </div>

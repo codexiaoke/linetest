@@ -5,9 +5,9 @@
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  border: 1px solid var(--track);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--track) 22%, var(--ui-panel));
+  border: 1px solid color-mix(in srgb, var(--track) 35%, var(--ui-line));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--track) 15%, var(--ui-panel));
   overflow: hidden;
   padding-inline: 0.55rem;
   user-select: none;
@@ -27,8 +27,8 @@
   font: 10px system-ui;
 }
 .strip[data-selected='true'] {
-  outline: 2px solid var(--ui-text);
-  outline-offset: -2px;
+  outline: 1px solid var(--track);
+  outline-offset: -1px;
   z-index: 1;
 }
 .strip i {

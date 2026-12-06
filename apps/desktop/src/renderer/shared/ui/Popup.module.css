@@ -1,0 +1,42 @@
+.popup {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  padding: 4px;
+  width: max-content;
+  min-width: var(--trigger-width);
+  max-width: calc(100vw - 8px);
+  overflow: auto;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  box-shadow: var(--ui-shadow);
+}
+.item {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.item[data-active='true'],
+.item:focus-visible,
+.item:hover:not([aria-disabled='true']) {
+  background: var(--ui-hover);
+  outline: 0;
+}
+.item[aria-disabled='true'] {
+  opacity: 0.45;
+  cursor: default;
+}

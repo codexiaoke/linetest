@@ -1,0 +1,13 @@
+.trigger {
+  max-width: 100%;
+  justify-content: space-between;
+  gap: 6px;
+}
+.trigger > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.check {
+  margin-left: auto;
+  color: var(--ui-accent);
+}

@@ -1,0 +1,25 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  width: fit-content;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: 10px/1.5 var(--ui-mono);
+  color: var(--ui-muted);
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line);
+  white-space: nowrap;
+}
+.badge[data-tone='accent'] {
+  color: var(--ui-accent);
+}
+.badge[data-tone='warning'] {
+  color: var(--ui-warning);
+}
+.badge[data-tone='danger'] {
+  color: var(--ui-danger);
+}
+.badge[data-tone='success'] {
+  color: var(--ui-success);
+}

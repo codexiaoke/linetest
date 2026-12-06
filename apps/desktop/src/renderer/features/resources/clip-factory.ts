@@ -4,7 +4,7 @@ import {
   type EffectSpec,
   type WorkCommand,
 } from '@linetest/contracts';
-import type { ClipView } from '../../shared/model/workbench-view';
+import type { ClipView } from '../../shared/model';
 export const CLIP_NAMES = {
   code_stepper: '代码步进',
   terminal_box: '终端',

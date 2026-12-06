@@ -1,3 +1,4 @@
+import { Badge, Button, Icon } from '../../shared/ui';
 import { useImperativeHandle, useState, type Ref } from 'react';
 import {
   PlayIcon,
@@ -6,7 +7,8 @@ import {
   NextIcon,
   ArrowLeft01Icon,
   ArrowRight01Icon,
-  ComputerVideoIcon,
+  CheckListIcon,
+  CursorRectangleSelection01Icon,
 } from '@hugeicons/core-free-icons';
 import type { CanvasSelectionContext } from '@linetest/contracts';
 import {
@@ -17,15 +19,14 @@ import {
   type ClipView,
   type Send,
   type WorkView,
-} from '../../shared/model/workbench-view';
+} from '../../shared/model';
 import { usePlaybackTransport } from './usePlaybackTransport';
 import { CandidateCompareView } from './CandidateCompareView';
-import { Icon } from '../../shared/ui';
+
 import { SceneViewport } from './SceneViewport';
 import { PrimitiveQuickEditor } from './PrimitiveQuickEditor';
 import { TeleprompterBar } from './TeleprompterBar';
 import s from './PreviewMonitor.module.css';
-import ui from '../../shared/styles/primitives.module.css';
 interface Props {
   view: WorkView;
   clip: ClipView | undefined;
@@ -63,7 +64,11 @@ export function PreviewMonitor({
     [editing, setEditing] = useState<{ clipId: string; takeId: string; elementId: string } | null>(
       null,
     );
+  const [normalIssues, setNormalIssues] = useState(0),
+    [leftIssues, setLeftIssues] = useState(0),
+    [rightIssues, setRightIssues] = useState(0);
   const compare = mode === 'compare' && clip && clip.takes.length > 1;
+  const issueCount = compare ? leftIssues + rightIssues : normalIssues;
   const first = clip?.takes.find((t) => t.id === pair[0])?.id ?? clip?.activeTakeId;
   const second =
     clip?.takes.find((t) => t.id === pair[1] && t.id !== first)?.id ??
@@ -89,36 +94,36 @@ export function PreviewMonitor({
   }
   return (
     <section className={s.preview} aria-label="成片监看">
-      <header className={ui.panelHead}>
-        <h2>
-          <Icon icon={ComputerVideoIcon} />
-          成片预览
-        </h2>
-        <small>
+      <header className={s.tools}>
+        <Badge>
           {v.widthPx} × {v.heightPx}
-        </small>
-      </header>
-      <div className={s.tools}>
-        <button aria-pressed={inspect} onClick={() => setInspect(!inspect)}>
-          排版检查
-        </button>
-        <button
+        </Badge>
+        <Button
+          size="xs"
           aria-pressed={mode === 'box'}
           onClick={() => {
             transport.seek(transport.frame);
             setMode(mode === 'box' ? 'normal' : 'box');
           }}
         >
+          <Icon icon={CursorRectangleSelection01Icon} size={13} />
           框选提问
-        </button>
-        <button
-          disabled={!clip || clip.takes.length < 2}
-          aria-pressed={Boolean(compare)}
-          onClick={() => setMode(compare ? 'normal' : 'compare')}
-        >
-          A/B 对比
-        </button>
-      </div>
+        </Button>
+        <Button size="xs" aria-pressed={inspect} onClick={() => setInspect(!inspect)}>
+          <Icon icon={CheckListIcon} size={13} />
+          排版检查
+          {issueCount > 0 && <Badge tone="warning">{issueCount}</Badge>}
+        </Button>
+        {clip && clip.takes.length >= 2 && (
+          <Button
+            size="xs"
+            aria-pressed={Boolean(compare)}
+            onClick={() => setMode(compare ? 'normal' : 'compare')}
+          >
+            A/B 对比
+          </Button>
+        )}
+      </header>
       {compare && first && second ? (
         <div className={s.comparison}>
           {(['A', 'B'] as const).map((slot, i) => (
@@ -138,6 +143,7 @@ export function PreviewMonitor({
               frame={transport.frame}
               send={send}
               report={report}
+              onIssueCount={i === 0 ? setLeftIssues : setRightIssues}
               inspect={inspect}
             />
           ))}
@@ -149,6 +155,7 @@ export function PreviewMonitor({
           frame={transport.frame}
           clip={clip}
           editable={view.status === 'base'}
+          onIssueCount={setNormalIssues}
           interactive
           inspect={inspect}
           boxing={mode === 'box'}
@@ -165,12 +172,10 @@ export function PreviewMonitor({
       )}
       <footer className={s.transport}>
         <div className={s.clock}>
-          <strong>{timecode(tick)}</strong>
-          <small>
-            Frame {transport.frame} · Tick {tick}
-          </small>
+          <strong>{timecode(tick).slice(0, -1)}</strong>
+          <small>F{transport.frame}</small>
         </div>
-        <div className={ui.row}>
+        <div className={s.transportButtons}>
           {[
             {
               label: '跳至片头',
@@ -203,7 +208,10 @@ export function PreviewMonitor({
               disabled: transport.frame === transport.last,
             },
           ].map((b) => (
-            <button
+            <Button
+              iconOnly
+              aria-pressed={b.act === transport.toggle ? transport.playing : undefined}
+              data-transport={b.act === transport.toggle ? 'play' : undefined}
               key={b.label}
               aria-label={b.label}
               title={b.label}
@@ -211,7 +219,7 @@ export function PreviewMonitor({
               onClick={b.act}
             >
               <Icon icon={b.icon} />
-            </button>
+            </Button>
           ))}
         </div>
       </footer>

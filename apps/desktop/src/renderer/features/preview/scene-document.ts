@@ -1,5 +1,5 @@
 import type { CanvasSelectionContext, NormalizedRect, Transform } from '@linetest/contracts';
-import type { ClipView } from '../../shared/model/workbench-view';
+import type { ClipView } from '../../shared/model';
 import type { FrameViewport } from '@linetest/scene-runtime';
 
 /** 独立文档只接收画面运行时产生的 SVG；工作台令牌、字体与系统主题均不进入成片。 */

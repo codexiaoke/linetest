@@ -1,23 +1,152 @@
-import { Button, SegmentedControl, ThemeSwitcher } from '../../shared/ui';
+import { Badge, Button, Icon, ThemeSwitcher } from '../../shared/ui';
 import { Navigate, useParams, useNavigate } from 'react-router';
-import type { WorkbenchSnapshot } from '@linetest/contracts';
+import type { UiTheme, WorkbenchSnapshot } from '@linetest/contracts';
+import {
+  AiChat02Icon,
+  ArrowLeft01Icon,
+  CheckmarkCircle02Icon,
+  ComputerIcon,
+  Film01Icon,
+  Image02Icon,
+  KeyboardIcon,
+  Layers01Icon,
+  Mic01Icon,
+  Moon02Icon,
+  PaintBoardIcon,
+  PuzzleIcon,
+  SparklesIcon,
+  Sun03Icon,
+} from '@hugeicons/core-free-icons';
 import type { Send } from '../../shared/model';
 
 import { AgentPanel } from '../../features/agent';
 import s from './SettingsPage.module.css';
 
-const sections = [
-  ['appearance', '外观主题'],
-  ['agent', '智能体通道'],
-  ['export', '导出与快捷键'],
-  ['plugins', '扩展插件'],
+const SECTIONS = [
+  {
+    id: 'appearance',
+    label: '外观主题',
+    subtitle: '调整工作台明暗风格，与成片画面配色严格隔离。',
+    icon: PaintBoardIcon,
+  },
+  {
+    id: 'agent',
+    label: '智能体通道',
+    subtitle: '配置本机 ACP 智能体适配器并查看当前会话状态。',
+    icon: AiChat02Icon,
+  },
+  {
+    id: 'export',
+    label: '导出与快捷键',
+    subtitle: '查看本地逐帧导出规格与工作台常用键盘快捷键。',
+    icon: KeyboardIcon,
+  },
+  {
+    id: 'plugins',
+    label: '扩展插件',
+    subtitle: '查看后续阶段开放的本地插件扩展槽位。',
+    icon: PuzzleIcon,
+  },
 ] as const;
-const shortcuts = [
-  ['⌘/Ctrl+Z', '撤销'],
-  ['⌘/Ctrl+Shift+Z', '重做'],
-  ['Space', '播放或暂停'],
-  ['← / →', '上一帧或下一帧'],
+
+const THEME_CARDS: readonly {
+  value: UiTheme;
+  label: string;
+  desc: string;
+  icon: typeof Moon02Icon;
+}[] = [
+  { value: 'dark', label: '暗黑科技', desc: '深色剪辑台，长时间监看更聚焦', icon: Moon02Icon },
+  { value: 'light', label: '白天明亮', desc: '清爽高对比，明亮办公环境更清晰', icon: Sun03Icon },
+  { value: 'system', label: '跟随系统', desc: '随 macOS 外观自动切换明暗主题', icon: ComputerIcon },
 ];
+
+const EXPORT_SPECS = [
+  { label: '视频封装', value: 'H.264 MP4' },
+  { label: '支持画幅', value: '16:9 / 9:16' },
+  { label: '字幕文件', value: '.srt / .vtt' },
+  { label: '自动闪避', value: '旁白出现 −10 dB' },
+] as const;
+
+const SHORTCUT_GROUPS: readonly {
+  title: string;
+  items: readonly [string, string][];
+}[] = [
+  {
+    title: '播放与走带',
+    items: [
+      ['Space', '播放或暂停'],
+      ['← / →', '上一帧或下一帧'],
+    ],
+  },
+  {
+    title: '时间轴剪辑',
+    items: [
+      ['⌘/Ctrl+Z', '撤销'],
+      ['⌘/Ctrl+Shift+Z', '重做'],
+      ['⌘/Ctrl+B', '在播放头处切分片段'],
+      ['⌘/Ctrl+C / V', '复制 / 粘贴至播放头'],
+      ['⌘/Ctrl+D', '创建已选片段副本'],
+      ['⌘/Ctrl+A', '全选时间轴片段'],
+      ['Delete / ⌫', '删除已选未锁定片段'],
+    ],
+  },
+  {
+    title: '视图与工程',
+    items: [
+      ['⌘/Option + 滚轮', '围绕指针缩放时间轴'],
+      ['⌘/Ctrl + = / - / 0', '放大 / 缩小 / 重置时间轴缩放'],
+      ['⌘/Ctrl+N', '新建作品（首页）'],
+      ['⌘/Ctrl+O', '打开已有作品目录（首页）'],
+    ],
+  },
+];
+
+const PLUGIN_SLOTS = [
+  {
+    name: '素材源',
+    desc: '接入外部图库、图标库与本地媒体索引检索。',
+    icon: Image02Icon,
+  },
+  {
+    name: '生成模型',
+    desc: '接入第三方文生图、文生视频与背景音乐生成能力。',
+    icon: SparklesIcon,
+  },
+  {
+    name: '语音对齐',
+    desc: '接入云端或本机 TTS 与词级时间戳强制对齐引擎。',
+    icon: Mic01Icon,
+  },
+  {
+    name: '视觉原语包',
+    desc: '扩展可逐帧确定性渲染的图表、动画与交互组件。',
+    icon: Layers01Icon,
+  },
+] as const;
+
+function ThemeMiniPreview({ mode }: { mode: 'dark' | 'light' }) {
+  return (
+    <div className={s.miniApp} data-theme={mode} aria-hidden="true">
+      <div className={s.miniTop}>
+        <i />
+        <i />
+        <i />
+      </div>
+      <div className={s.miniBody}>
+        <div className={s.miniRail} />
+        <div className={s.miniMain}>
+          <div className={s.miniCanvas} />
+          <div className={s.miniTimeline}>
+            <span />
+            <span />
+          </div>
+        </div>
+        <div className={s.miniSide} />
+      </div>
+    </div>
+  );
+}
+
 /** 分区直接映射内存路径，偏好写入均经固定宿主命令。 */
 export function SettingsPage({
   snapshot,
@@ -30,63 +159,181 @@ export function SettingsPage({
 }) {
   const { tab } = useParams();
   const navigate = useNavigate();
-  const current = sections.find(([id]) => id === tab);
+  const current = SECTIONS.find((item) => item.id === tab);
   if (!current) return <Navigate to="../appearance" relative="path" replace />;
+
   return (
     <section className={s.settings} aria-label="设置">
-      <header>
-        <h1>设置</h1>
-        <Button variant="subtle" onClick={onBack}>
-          {snapshot.view.status === 'empty' ? '返回首页' : '返回工作台'}
-        </Button>
-      </header>
-      <nav aria-label="设置分区">
-        <SegmentedControl
-          vertical
-          label="设置页面"
-          value={current[0]}
-          options={sections.map(([value, label]) => ({ value, label }))}
-          onChange={(id) => void navigate('../' + id, { relative: 'path' })}
-        />
-      </nav>
-      <section className={s.content} aria-labelledby="settings-section">
-        <h2 id="settings-section">{current[1]}</h2>
-        {tab === 'appearance' && (
-          <>
-            <ThemeSwitcher theme={snapshot.uiTheme} send={send} />
-            <p>外观只影响工作台。预览和导出的成片配色由作品主题决定。</p>
-          </>
-        )}
-        {tab === 'agent' && <AgentPanel mode="settings" snapshot={snapshot} send={send} />}
-        {tab === 'export' && (
-          <>
-            <p>在工作台选择「导出 MP4」，按选定的画幅、分辨率和帧率逐帧渲染，编码为 H.264 MP4。</p>
-            <h3>工作台快捷键</h3>
-            <dl>
-              {shortcuts.map(([key, action]) => (
-                <div key={key}>
-                  <dt>{action}</dt>
-                  <dd>
-                    <kbd>{key}</kbd>
-                  </dd>
+      <aside className={s.sidebar}>
+        <div className={s.sidebarTop}>
+          <Button variant="subtle" size="sm" className={s.backBtn} onClick={onBack}>
+            <Icon icon={ArrowLeft01Icon} size={14} />
+            {snapshot.view.status === 'empty' ? '返回首页' : '返回工作台'}
+          </Button>
+        </div>
+        <nav className={s.nav} aria-label="设置分区">
+          <span className={s.navGroup}>偏好设置</span>
+          {SECTIONS.map((item) => {
+            const active = item.id === current.id;
+            return (
+              <Button
+                key={item.id}
+                className={s.navItem}
+                aria-current={active ? 'page' : undefined}
+                data-active={active || undefined}
+                onClick={() => void navigate('../' + item.id, { relative: 'path' })}
+              >
+                <Icon icon={item.icon} size={15} />
+                <span>{item.label}</span>
+              </Button>
+            );
+          })}
+        </nav>
+        <footer className={s.sidebarFoot}>
+          <Icon icon={Film01Icon} size={13} />
+          <span>Linetest · 本地工作台</span>
+        </footer>
+      </aside>
+
+      <div className={s.main}>
+        <div className={s.dragStrip} aria-hidden="true" />
+        <div className={s.scroll}>
+          <div className={s.content} aria-labelledby="settings-section">
+            <header className={s.sectionHead}>
+              <h2 id="settings-section">{current.label}</h2>
+              <p>{current.subtitle}</p>
+            </header>
+
+            {tab === 'appearance' && (
+              <div className={s.stack}>
+                <div className={s.themeGrid} role="group" aria-label="主题预览选择">
+                  {THEME_CARDS.map((card) => {
+                    const active = card.value !== 'system' && snapshot.uiTheme === card.value;
+                    return (
+                      <Button
+                        key={card.value}
+                        className={s.themeCard}
+                        data-active={active || undefined}
+                        onClick={() => void send({ type: 'set_ui_theme', uiTheme: card.value })}
+                      >
+                        <div className={s.themeThumb}>
+                          {card.value === 'system' ? (
+                            <div className={s.splitThumb}>
+                              <div className={s.splitHalf}>
+                                <ThemeMiniPreview mode="dark" />
+                              </div>
+                              <div className={s.splitHalf}>
+                                <ThemeMiniPreview mode="light" />
+                              </div>
+                            </div>
+                          ) : (
+                            <ThemeMiniPreview mode={card.value} />
+                          )}
+                        </div>
+                        <div className={s.themeMeta}>
+                          <div className={s.themeTitleRow}>
+                            <Icon icon={card.icon} size={13} />
+                            <strong>{card.label}</strong>
+                            {active && (
+                              <span className={s.activeMark} aria-hidden="true">
+                                <Icon icon={CheckmarkCircle02Icon} size={14} />
+                              </span>
+                            )}
+                          </div>
+                          <small>{card.desc}</small>
+                        </div>
+                      </Button>
+                    );
+                  })}
                 </div>
-              ))}
-            </dl>
-          </>
-        )}
-        {tab === 'plugins' && (
-          <>
-            <p>
-              第 2 阶段计划通过 <code>@linetest/plugin-sdk</code> 接入以下扩展，目前尚未开放安装。
-            </p>
-            <ul>
-              {['素材源', '生成模型', '语音对齐', '视觉原语包'].map((slot) => (
-                <li key={slot}>{slot}</li>
-              ))}
-            </ul>
-          </>
-        )}
-      </section>
+
+                <div className={s.card}>
+                  <div className={s.row}>
+                    <div className={s.rowCopy}>
+                      <strong>工作台界面模式</strong>
+                      <small>外观只影响工作台。预览和导出的成片配色由作品主题决定。</small>
+                    </div>
+                    <ThemeSwitcher theme={snapshot.uiTheme} send={send} />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {tab === 'agent' && <AgentPanel mode="settings" snapshot={snapshot} send={send} />}
+
+            {tab === 'export' && (
+              <div className={s.stack}>
+                <div className={s.card}>
+                  <div className={s.cardHead}>
+                    <strong>本地确定性导出</strong>
+                    <Badge tone="accent">逐帧渲染</Badge>
+                  </div>
+                  <p className={s.cardDesc}>
+                    在工作台选择「导出 MP4」，按选定的画幅、分辨率和帧率逐帧渲染，编码为 H.264 MP4。
+                  </p>
+                  <div className={s.specGrid}>
+                    {EXPORT_SPECS.map((spec) => (
+                      <div key={spec.label} className={s.specItem}>
+                        <span>{spec.label}</span>
+                        <strong>{spec.value}</strong>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className={s.shortcutStack}>
+                  <h3 className={s.groupHeading}>工作台快捷键</h3>
+                  {SHORTCUT_GROUPS.map((group) => (
+                    <div key={group.title} className={s.card}>
+                      <strong className={s.subTitle}>{group.title}</strong>
+                      <dl className={s.shortcutList}>
+                        {group.items.map(([key, action]) => (
+                          <div key={key}>
+                            <dt>{action}</dt>
+                            <dd>
+                              <kbd>{key}</kbd>
+                            </dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {tab === 'plugins' && (
+              <div className={s.stack}>
+                <div className={s.card}>
+                  <div className={s.cardHead}>
+                    <strong>插件体系规划</strong>
+                    <Badge>第 2 阶段</Badge>
+                  </div>
+                  <p className={s.cardDesc}>
+                    第 2 阶段计划通过 <code>@linetest/plugin-sdk</code>{' '}
+                    接入以下扩展，目前尚未开放安装。
+                  </p>
+                </div>
+
+                <ul className={s.pluginGrid}>
+                  {PLUGIN_SLOTS.map((slot) => (
+                    <li key={slot.name} className={s.pluginCard}>
+                      <div className={s.pluginHead}>
+                        <span className={s.pluginIcon}>
+                          <Icon icon={slot.icon} size={16} />
+                        </span>
+                        <strong>{slot.name}</strong>
+                        <Badge>待开放</Badge>
+                      </div>
+                      <p>{slot.desc}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
     </section>
   );
 }

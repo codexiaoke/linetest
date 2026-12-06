@@ -1,7 +1,7 @@
-import { Button, Icon, TextArea } from '../../shared/ui';
+import { Badge, Button, Icon, TextArea } from '../../shared/ui';
 import { useEffect, useRef, useState } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
-import { AiChat02Icon, ArrowUpRight01Icon } from '@hugeicons/core-free-icons';
+import { AiChat02Icon, ArrowUpRight01Icon, Shield01Icon } from '@hugeicons/core-free-icons';
 import type { ClipView, Send } from '../../shared/model';
 import { ConfigSelect, ChatItemView } from './ChatItemView';
 import { AgentChannelSelect } from './AgentChannelSelect';
@@ -189,16 +189,59 @@ export function AgentPanel(
   const { snapshot, send } = props;
   const { connection } = snapshot.session;
   return (
-    <>
-      <AgentChannelSelect preferred={snapshot.preferredAgent} send={send} />
-      <p data-status={connection.status}>连接状态 · {CONNECTION_LABELS[connection.status]}</p>
-      {connection.status === 'ready' && (
-        <>
-          <p>活跃通道 · {connection.agentId ?? '宿主未提供'}</p>
-          <p>会话 · {connection.sessionId}</p>
-        </>
-      )}
-      {connection.status === 'failed' && <p role="alert">{connection.message}</p>}
-    </>
+    <div className={s.settingsStack}>
+      <div className={s.settingsCard}>
+        <div className={s.settingsRow}>
+          <div className={s.settingsCopy}>
+            <strong>默认 ACP 通道</strong>
+            <small>选择自动探测本机已安装的智能体适配器，或指定固定通道。</small>
+          </div>
+          <AgentChannelSelect preferred={snapshot.preferredAgent} send={send} />
+        </div>
+      </div>
+
+      <div className={s.settingsCard}>
+        <div className={s.settingsRow}>
+          <div className={s.settingsCopy}>
+            <strong>运行状态</strong>
+            <small>打开作品并发送首条消息时由主进程自动建立本地 ACP 会话。</small>
+          </div>
+          <span className={s.statusPill} data-status={connection.status}>
+            <i aria-hidden="true" />
+            连接状态 · {CONNECTION_LABELS[connection.status]}
+          </span>
+        </div>
+        {connection.status === 'ready' && (
+          <div className={s.settingsMeta}>
+            <div>
+              <span>活跃通道</span>
+              <code>活跃通道 · {connection.agentId ?? '宿主未提供'}</code>
+            </div>
+            <div>
+              <span>会话标识</span>
+              <code>会话 · {connection.sessionId}</code>
+            </div>
+          </div>
+        )}
+        {connection.status === 'failed' && (
+          <p className={s.settingsAlert} role="alert">
+            {connection.message}
+          </p>
+        )}
+      </div>
+
+      <div className={s.settingsCard}>
+        <div className={s.settingsCardHead}>
+          <Icon icon={Shield01Icon} size={15} />
+          <strong>本地安全边界</strong>
+          <Badge>只读工具桥</Badge>
+        </div>
+        <ul className={s.guardList}>
+          <li>仅限访问当前打开的作品目录，不可读写全局配置或外部路径</li>
+          <li>一切时间轴与画面修改须经宿主校验并生成修改卡，用户确认后生效</li>
+          <li>已定稿锁定的片段与元素受硬性保护，智能体无法越权解锁</li>
+        </ul>
+      </div>
+    </div>
   );
 }

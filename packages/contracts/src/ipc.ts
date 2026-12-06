@@ -125,7 +125,7 @@ export const AssetBinarySchema = z.strictObject({
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('create_work'),
-    directory: IdSchema,
+    directory: IdSchema.optional(),
     title: IdSchema,
     aspectRatio: AspectRatioSchema.optional(),
   }),

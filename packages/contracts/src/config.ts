@@ -16,6 +16,8 @@ export type PreferredAgent = z.infer<typeof PreferredAgentSchema>;
 export const RecentWorkEntrySchema = z.strictObject({
   path: IdSchema,
   title: IdSchema,
+  aspectRatio: AspectRatioSchema.optional(),
+  updatedAt: z.string().min(1).optional(),
 });
 /** 单条最近作品记录。 */
 export type RecentWorkEntry = z.infer<typeof RecentWorkEntrySchema>;

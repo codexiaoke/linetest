@@ -5,10 +5,13 @@ import { FieldLabel, TextField } from './Field';
 import { Button } from './Button';
 import { SegmentedControl } from './SegmentedControl';
 import s from '../styles/primitives.module.css';
-/** 首页和工具栏共用表单草稿，宿主创建成功后才关闭窗口。 */
+
+/** 首页与工具栏共用的新建作品表单；留空目录时自动呼出系统目录选择器。 */
 export function CreateWorkForm({ send, done }: { send: Send; done?: () => void }) {
   const [creating, setCreating] = useState(false),
+    [directory, setDirectory] = useState(''),
     [aspect, setAspect] = useState<AspectRatio>('16:9');
+  const trimmedDir = directory.trim();
   return (
     <form
       className={s.form}
@@ -17,12 +20,13 @@ export function CreateWorkForm({ send, done }: { send: Send; done?: () => void }
         if (creating) return;
         setCreating(true);
         const fields = new FormData(e.currentTarget);
+        const title = String(fields.get('title')).trim();
         try {
           if (
             await send({
               type: 'create_work',
-              title: String(fields.get('title')).trim(),
-              directory: String(fields.get('directory')).trim(),
+              title,
+              ...(trimmedDir ? { directory: trimmedDir } : {}),
               aspectRatio: aspect,
             })
           )
@@ -34,14 +38,10 @@ export function CreateWorkForm({ send, done }: { send: Send; done?: () => void }
     >
       <FieldLabel>
         作品标题
-        <TextField name="title" required placeholder="输入作品名称" />
-      </FieldLabel>
-      <FieldLabel>
-        作品目录
-        <TextField name="directory" required placeholder="输入本机目录的完整路径" />
+        <TextField name="title" required autoFocus placeholder="例如：二分查找交互讲解" />
       </FieldLabel>
       <div className={s.fieldGroup}>
-        <span>画幅</span>
+        <span>成片画幅</span>
         <SegmentedControl
           label="新建作品画幅"
           value={aspect}
@@ -52,8 +52,17 @@ export function CreateWorkForm({ send, done }: { send: Send; done?: () => void }
           ]}
         />
       </div>
+      <FieldLabel>
+        保存位置（可选）
+        <TextField
+          name="directory"
+          value={directory}
+          onChange={(e) => setDirectory(e.target.value)}
+          placeholder="留空将在创建时弹出系统目录选择，也可直接填写路径"
+        />
+      </FieldLabel>
       <Button type="submit" variant="primary" size="md" disabled={creating}>
-        {creating ? '正在创建…' : '创建作品'}
+        {creating ? '正在创建…' : trimmedDir ? '创建作品' : '选择目录并创建'}
       </Button>
     </form>
   );

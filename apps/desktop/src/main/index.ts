@@ -159,7 +159,9 @@ if (!app.requestSingleInstanceLock()) {
           return result.canceled ? undefined : result.filePaths[0];
         },
         chooseDirectory: async () => {
-          const result = await dialog.showOpenDialog({ properties: ['openDirectory'] });
+          const result = await dialog.showOpenDialog({
+            properties: ['openDirectory', 'createDirectory'],
+          });
           return result.canceled ? undefined : result.filePaths[0];
         },
       });

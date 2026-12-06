@@ -172,16 +172,20 @@ it('快照持续暴露最近作品列表，关闭作品回首页保留列表，�
     expect(host.getSnapshot().recentWorks).toEqual([]);
     await host.dispatch({ type: 'create_work', title: '第一部作品', directory: first });
     await host.dispatch({ type: 'create_work', title: '第二部作品', directory: second });
-    expect(host.getSnapshot().recentWorks).toEqual([
-      { path: second, title: '第二部作品' },
-      { path: first, title: '第一部作品' },
+    expect(host.getSnapshot().recentWorks).toMatchObject([
+      { path: second, title: '第二部作品', aspectRatio: '16:9' },
+      { path: first, title: '第一部作品', aspectRatio: '16:9' },
     ]);
     await host.dispatch({ type: 'close_work' });
     expect(host.getSnapshot().view.status).toBe('empty');
     expect(host.getSnapshot().recentWorks).toHaveLength(2);
     await host.dispatch({ type: 'remove_recent_work', path: first });
-    expect(host.getSnapshot().recentWorks).toEqual([{ path: second, title: '第二部作品' }]);
-    expect(config.read().recentWorks).toEqual([{ path: second, title: '第二部作品' }]);
+    expect(host.getSnapshot().recentWorks).toMatchObject([
+      { path: second, title: '第二部作品', aspectRatio: '16:9' },
+    ]);
+    expect(config.read().recentWorks).toMatchObject([
+      { path: second, title: '第二部作品', aspectRatio: '16:9' },
+    ]);
   } finally {
     await host.close();
     rmSync(root, { recursive: true, force: true });

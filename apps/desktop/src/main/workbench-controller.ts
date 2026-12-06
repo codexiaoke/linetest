@@ -194,7 +194,12 @@ export class WorkbenchHostController {
       this.writeConfig({
         ...this.preferences,
         recentWorks: [
-          { path: repo.directory, title: repo.work.metadata.title },
+          {
+            path: repo.directory,
+            title: repo.work.metadata.title,
+            aspectRatio: repo.work.aspectRatio,
+            updatedAt: new Date().toISOString(),
+          },
           ...this.preferences.recentWorks.filter((r) => r.path !== repo.directory),
         ].slice(0, 20),
       });

@@ -40,17 +40,11 @@ function markup(
     </WorkbenchRoot>,
   );
 }
-it('空态提供目录、标题、画幅和打开入口', () => {
+it('空态首页提供新建作品弹窗入口、打开已有作品与最近作品空态', () => {
   const html = markup('empty');
-  for (const text of [
-    '打开已有作品目录',
-    '新建作品',
-    'name="directory"',
-    'name="title"',
-    '9:16',
-    '已有作品',
-  ])
+  for (const text of ['打开已有作品目录', '新建作品', '已有作品', '暂无最近打开的作品', '⌘N', '⌘O'])
     expect(html).toContain(text);
+  expect(html).not.toContain('name="directory"');
   expect(html).not.toContain('data-scene-canvas');
   expect(html).not.toContain('aria-label="ACP 智能体"');
 });

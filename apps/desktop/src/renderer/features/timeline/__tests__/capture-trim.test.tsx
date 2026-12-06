@@ -80,3 +80,53 @@ it('时间轴按剪辑堆叠顺序将叠加轨排在主画轨上方，并提供�
   expect(voiceLane).toBeLessThan(audioLane);
   expect(audioLane).toBeLessThan(bottomDrop);
 });
+
+it('转场徽标跨骑在前后两段交界正中并可交互替换或删除', () => {
+  const { view } = captureFixture();
+  const first = view.work.tracks[0]?.clips[0];
+  if (!first) throw Error('缺少首片段');
+  const second = { ...first, id: 'second', range: { startTick: 240000, endTick: 480000 } };
+  const html = renderToStaticMarkup(
+    <TimelinePanel
+      view={{
+        ...view,
+        work: {
+          ...view.work,
+          tracks: view.work.tracks.map((t) =>
+            t.id === 'main' ? { ...t, clips: [first, second] } : t,
+          ),
+          transitions: [
+            {
+              id: 'tr-1',
+              kind: 'push',
+              fromClipId: first.id,
+              toClipId: second.id,
+              durationTicks: 30000,
+            },
+          ],
+        },
+        timeline: {
+          clips: [
+            { clipId: first.id, trackId: 'main', range: first.range, startFrame: 0, endFrame: 96 },
+            {
+              clipId: second.id,
+              trackId: 'main',
+              range: second.range,
+              startFrame: 96,
+              endFrame: 192,
+            },
+          ],
+          unresolved: [],
+        },
+      }}
+      clip={undefined}
+      tick={0}
+      select={vi.fn()}
+      seek={vi.fn()}
+      send={vi.fn()}
+    />,
+  );
+  expect(html).toContain('data-transition-id="tr-1"');
+  expect(html).toContain('aria-label="转场：推进"');
+  expect(html).toContain('style="left:40%"');
+});

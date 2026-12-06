@@ -12,7 +12,6 @@ import {
   type ClipView,
   type Timing,
   type Send,
-  type TRANSITIONS,
   activeTake,
   clearActiveTimelineDrag,
   command,
@@ -52,7 +51,6 @@ interface StripProps {
   send: Send;
   rangesForTrack?: (trackId: string, excludeClipId: string) => readonly TickRange[];
   onDropEffect?: (clip: ClipView, kind: EffectSpec['kind']) => void;
-  onDropTransition?: (clip: ClipView, kind: keyof typeof TRANSITIONS) => void;
   onMoveToNewTrack?: (clip: ClipView, startTick: number, zone: 'overlay' | 'audio') => void;
 }
 
@@ -77,7 +75,6 @@ export function ClipStrip({
   send,
   rangesForTrack,
   onDropEffect,
-  onDropTransition,
   onMoveToNewTrack,
 }: StripProps) {
   const peaks = useClipWaveform(audioAsset);
@@ -246,7 +243,8 @@ export function ClipStrip({
         onDragOver={(e) => {
           if (!editable || clip.locks.locked) return;
           const active = peekActiveTimelineDrag();
-          if (active?.kind !== 'effect' && active?.kind !== 'transition') return;
+          // 仅片段特效直接命中单片；转场透传给父轨道按最近接缝居中吸附。
+          if (active?.kind !== 'effect') return;
           e.preventDefault();
           e.stopPropagation();
           e.dataTransfer.dropEffect = 'copy';
@@ -262,11 +260,6 @@ export function ClipStrip({
             e.stopPropagation();
             clearActiveTimelineDrag();
             onDropEffect(clip, dropped.effectKind);
-          } else if (dropped?.kind === 'transition' && onDropTransition) {
-            e.preventDefault();
-            e.stopPropagation();
-            clearActiveTimelineDrag();
-            onDropTransition(clip, dropped.transitionKind);
           }
         }}
       >

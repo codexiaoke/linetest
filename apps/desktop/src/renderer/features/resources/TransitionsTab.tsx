@@ -43,25 +43,24 @@ export function TransitionsTab({ view, clip, send }: ResourcePanelProps) {
       : '请选中同轨相邻前一片段，或直接拖到片段上';
   function add(kind: TransitionKind) {
     if (!timing || !adjacent) return;
-    void send(
-      command({
-        type: 'add_transition',
-        transition: {
-          id: crypto.randomUUID(),
-          kind,
-          fromClipId: timing.clipId,
-          toClipId: adjacent.clipId,
-          durationTicks:
-            kind === 'cut'
-              ? 0
-              : Math.min(
-                  30000,
-                  timing.range.endTick - timing.range.startTick,
-                  adjacent.range.endTick - adjacent.range.startTick,
-                ),
-        },
-      }),
+    const existing = view.work.transitions.find(
+      (t) => t.fromClipId === timing.clipId && t.toClipId === adjacent.clipId,
     );
+    const transition = {
+      id: existing?.id ?? crypto.randomUUID(),
+      kind,
+      fromClipId: timing.clipId,
+      toClipId: adjacent.clipId,
+      durationTicks:
+        kind === 'cut'
+          ? 0
+          : Math.min(
+              30000,
+              timing.range.endTick - timing.range.startTick,
+              adjacent.range.endTick - adjacent.range.startTick,
+            ),
+    };
+    void send(command({ type: existing ? 'update_transition' : 'add_transition', transition }));
   }
   return (
     <>

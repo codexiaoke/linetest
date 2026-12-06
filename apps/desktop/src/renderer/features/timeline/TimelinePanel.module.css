@@ -232,17 +232,43 @@
   clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
   cursor: ew-resize;
 }
-.transition {
+.lane .transition {
   position: absolute;
-  bottom: 0;
-  font-size: 9px;
-  line-height: 10px;
-  background: var(--ui-raised);
-  color: var(--ui-text);
-  border-radius: 5px;
-  padding-inline: 4px;
-  z-index: 3;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1px solid var(--ui-accent-border);
+  background: var(--ui-panel);
+  color: var(--ui-accent);
+  box-shadow: var(--ui-hud-shadow);
+  z-index: 4;
+}
+.lane .transition:hover:enabled {
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  border-color: var(--ui-accent);
+}
+.transitionDropGhost {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1.5px solid var(--ui-accent);
+  background: var(--ui-panel);
+  color: var(--ui-accent);
+  box-shadow: var(--ui-hud-shadow);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
   pointer-events: none;
+  z-index: 5;
 }
 .marquee {
   position: absolute;

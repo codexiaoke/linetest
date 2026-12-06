@@ -9,7 +9,13 @@ import {
 } from '../../shared/ui';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useDrag } from '@use-gesture/react';
-import { Cancel01Icon, MagnetIcon, PlusSignIcon, TimelineIcon } from '@hugeicons/core-free-icons';
+import {
+  BlendIcon,
+  Cancel01Icon,
+  MagnetIcon,
+  PlusSignIcon,
+  TimelineIcon,
+} from '@hugeicons/core-free-icons';
 import {
   createMediaClip,
   TICKS_PER_SECOND,
@@ -80,6 +86,14 @@ interface DropPreview {
   durationTicks: number;
 }
 
+interface TransitionDropPreview {
+  trackId: string;
+  fromClipId: string;
+  toClipId: string;
+  seamTick: number;
+  label: string;
+}
+
 interface MarqueeRect {
   left: number;
   top: number;
@@ -93,11 +107,22 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
     [snapEnabled, setSnapEnabled] = useState(true),
     [anchorKey, setAnchorKey] = useState(''),
     [dropPreview, setDropPreview] = useState<DropPreview | null>(null),
+    [transitionPreview, setTransitionPreview] = useState<TransitionDropPreview | null>(null),
     [multiIds, setMultiIds] = useState<readonly string[]>([]),
     [groupDeltaTicks, setGroupDeltaTicks] = useState<number | null>(null),
     [marquee, setMarquee] = useState<MarqueeRect | null>(null),
     [clipboard, setClipboard] = useState<readonly CopiedClip[]>([]),
-    [contextMenu, setContextMenu] = useState<{ x: number; y: number; clip: ClipView } | null>(null);
+    [contextMenu, setContextMenu] = useState<
+      | { kind: 'clip'; x: number; y: number; clip: ClipView }
+      | {
+          kind: 'transition';
+          x: number;
+          y: number;
+          transitionId: string;
+          currentKind: keyof typeof TRANSITIONS;
+        }
+      | null
+    >(null);
 
   const span = Math.max(10 * TICKS_PER_SECOND, ...view.timeline.clips.map((c) => c.range.endTick));
   const timings = useMemo(
@@ -556,12 +581,85 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
     [assets],
   );
 
+  /** 计算指定轨道上所有可放转场的相邻片段接缝，并找出离当前鼠标 X 最近的未锁定接缝。 */
+  const nearestTrackSeam = useCallback(
+    (trackId: string, clientX: number) => {
+      const box = surface.current?.getBoundingClientRect();
+      if (!box?.width) return undefined;
+      const mouseTick = Math.max(0, Math.round(((clientX - box.left) * span) / box.width));
+      const sameTrack = view.timeline.clips
+        .filter((c) => c.trackId === trackId)
+        .sort((a, b) => a.range.startTick - b.range.startTick);
+      const track = view.work.tracks.find((t) => t.id === trackId);
+      if (!track || sameTrack.length < 2) return undefined;
+      let best:
+        | { from: (typeof sameTrack)[number]; to: (typeof sameTrack)[number]; seamTick: number }
+        | undefined;
+      let bestDist = Infinity;
+      for (let i = 0; i < sameTrack.length - 1; i++) {
+        const from = sameTrack[i];
+        const to = sameTrack[i + 1];
+        if (!from || !to || to.range.startTick > from.range.endTick) continue;
+        const fromClip = track.clips.find((c) => c.id === from.clipId);
+        const toClip = track.clips.find((c) => c.id === to.clipId);
+        if (!fromClip || !toClip || fromClip.locks.locked || toClip.locks.locked) continue;
+        const seamTick = Math.round((from.range.endTick + to.range.startTick) / 2);
+        const dist = Math.abs(seamTick - mouseTick);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = { from, to, seamTick };
+        }
+      }
+      return best;
+    },
+    [span, view.timeline.clips, view.work.tracks],
+  );
+
+  const applyTransitionToSeam = useCallback(
+    (fromClipId: string, toClipId: string, kind: keyof typeof TRANSITIONS) => {
+      if (!baseEditable) return;
+      const from = timings.get(fromClipId);
+      const to = timings.get(toClipId);
+      if (!from || !to) return;
+      const existing = view.work.transitions.find(
+        (t) => t.fromClipId === fromClipId && t.toClipId === toClipId,
+      );
+      const transition = {
+        id: existing?.id ?? crypto.randomUUID(),
+        kind,
+        fromClipId,
+        toClipId,
+        durationTicks:
+          kind === 'cut'
+            ? 0
+            : Math.min(
+                30000,
+                from.range.endTick - from.range.startTick,
+                to.range.endTick - to.range.startTick,
+              ),
+      };
+      void send(command({ type: existing ? 'update_transition' : 'add_transition', transition }));
+    },
+    [baseEditable, send, timings, view.work.transitions],
+  );
+
   const handleLaneDrop = useCallback(
     (e: React.DragEvent, targetTrackId: string | '__new_overlay__' | '__new_audio__') => {
       setDropPreview(null);
+      setTransitionPreview(null);
       if (!baseEditable) return;
       const dropped = readTimelineDrag(e.dataTransfer);
-      if (!dropped || (dropped.kind !== 'asset' && dropped.kind !== 'primitive')) return;
+      if (!dropped) return;
+      if (dropped.kind === 'transition') {
+        if (targetTrackId === '__new_overlay__' || targetTrackId === '__new_audio__') return;
+        const seam = nearestTrackSeam(targetTrackId, e.clientX);
+        if (!seam) return;
+        e.preventDefault();
+        clearActiveTimelineDrag();
+        applyTransitionToSeam(seam.from.clipId, seam.to.clipId, dropped.transitionKind);
+        return;
+      }
+      if (dropped.kind !== 'asset' && dropped.kind !== 'primitive') return;
       e.preventDefault();
       clearActiveTimelineDrag();
       const dropTick = clientXToTick(e.clientX, dropped.durationTicks);
@@ -607,7 +705,17 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
         targetTrackId,
       );
     },
-    [baseEditable, buildClipFromDrop, clientXToTick, runBatch, select, send, view],
+    [
+      applyTransitionToSeam,
+      baseEditable,
+      buildClipFromDrop,
+      clientXToTick,
+      nearestTrackSeam,
+      runBatch,
+      select,
+      send,
+      view,
+    ],
   );
 
   const handleDropEffect = useCallback(
@@ -617,44 +725,6 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
       void send(command(buildAddEffectCommand(kind, targetClip, crypto.randomUUID())));
     },
     [baseEditable, select, send],
-  );
-
-  const handleDropTransition = useCallback(
-    (targetClip: ClipView, kind: keyof typeof TRANSITIONS) => {
-      if (!baseEditable || targetClip.locks.locked) return;
-      const from = timings.get(targetClip.id);
-      if (!from) return;
-      const sameTrack = view.timeline.clips
-        .filter((c) => c.trackId === from.trackId)
-        .sort((a, b) => a.range.startTick - b.range.startTick);
-      const next = sameTrack[sameTrack.indexOf(from) + 1];
-      if (!next || next.range.startTick > from.range.endTick) return;
-      const nextClip = view.work.tracks
-        .find((t) => t.id === next.trackId)
-        ?.clips.find((c) => c.id === next.clipId);
-      if (nextClip?.locks.locked) return;
-      select(targetClip.id);
-      void send(
-        command({
-          type: 'add_transition',
-          transition: {
-            id: crypto.randomUUID(),
-            kind,
-            fromClipId: from.clipId,
-            toClipId: next.clipId,
-            durationTicks:
-              kind === 'cut'
-                ? 0
-                : Math.min(
-                    30000,
-                    from.range.endTick - from.range.startTick,
-                    next.range.endTick - next.range.startTick,
-                  ),
-          },
-        }),
-      );
-    },
-    [baseEditable, select, send, timings, view.timeline.clips, view.work.tracks],
   );
 
   const handleMoveToNewTrack = useCallback(
@@ -774,13 +844,33 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
         setMultiIds([]);
         select(targetClip.id);
       }
-      setContextMenu({ x: e.clientX, y: e.clientY, clip: targetClip });
+      setContextMenu({ kind: 'clip', x: e.clientX, y: e.clientY, clip: targetClip });
     },
     [select, selectedIds],
   );
 
   const contextActions = useMemo<ContextMenuAction[]>(() => {
     if (!contextMenu) return [];
+    if (contextMenu.kind === 'transition') {
+      const existing = view.work.transitions.find((t) => t.id === contextMenu.transitionId);
+      if (!existing) return [];
+      return [
+        ...(Object.keys(TRANSITIONS) as (keyof typeof TRANSITIONS)[])
+          .filter((kind) => kind !== existing.kind)
+          .map((kind) => ({
+            label: '替换为：' + TRANSITIONS[kind],
+            disabled: !baseEditable,
+            run: () => applyTransitionToSeam(existing.fromClipId, existing.toClipId, kind),
+          })),
+        {
+          label: '删除转场（' + TRANSITIONS[existing.kind] + '）',
+          danger: true,
+          separatorBefore: true,
+          disabled: !baseEditable,
+          run: () => void send(command({ type: 'remove_transition', transitionId: existing.id })),
+        },
+      ];
+    }
     const targetRange = timings.get(contextMenu.clip.id)?.range;
     const canSplit =
       baseEditable &&
@@ -830,6 +920,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
     ];
   }, [
     allSelectedLocked,
+    applyTransitionToSeam,
     baseEditable,
     clipboard.length,
     contextMenu,
@@ -844,6 +935,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
     tick,
     timings,
     unlockedSelectedCount,
+    view.work.transitions,
   ]);
 
   return (
@@ -1067,6 +1159,8 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
             </div>
             {displayTracks.map((track, trackIndex) => {
               const preview = dropPreview?.trackId === track.id ? dropPreview : undefined;
+              const seamPreview =
+                transitionPreview?.trackId === track.id ? transitionPreview : undefined;
               return (
                 <div
                   className={s.lane}
@@ -1077,9 +1171,26 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                   onDragOver={(e) => {
                     if (!baseEditable) return;
                     const active = peekActiveTimelineDrag();
-                    if (!active || (active.kind !== 'asset' && active.kind !== 'primitive')) return;
+                    if (!active) return;
+                    if (active.kind === 'transition') {
+                      const seam = nearestTrackSeam(track.id, e.clientX);
+                      if (!seam) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'copy';
+                      setDropPreview(null);
+                      setTransitionPreview({
+                        trackId: track.id,
+                        fromClipId: seam.from.clipId,
+                        toClipId: seam.to.clipId,
+                        seamTick: seam.seamTick,
+                        label: TRANSITIONS[active.transitionKind],
+                      });
+                      return;
+                    }
+                    if (active.kind !== 'asset' && active.kind !== 'primitive') return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'copy';
+                    setTransitionPreview(null);
                     const startTick = clientXToTick(e.clientX, active.durationTicks);
                     setDropPreview({
                       trackId: track.id,
@@ -1090,6 +1201,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                   onDragLeave={(e) => {
                     if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
                       setDropPreview((cur) => (cur?.trackId === track.id ? null : cur));
+                      setTransitionPreview((cur) => (cur?.trackId === track.id ? null : cur));
                     }
                   }}
                   onDrop={(e) => handleLaneDrop(e, track.id)}
@@ -1127,7 +1239,6 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                           send={send}
                           rangesForTrack={rangesForTrack}
                           onDropEffect={handleDropEffect}
-                          onDropTransition={handleDropTransition}
                           onMoveToNewTrack={handleMoveToNewTrack}
                         />
                       )
@@ -1142,18 +1253,48 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                       }}
                     />
                   )}
+                  {seamPreview && (
+                    <div
+                      className={s.transitionDropGhost}
+                      data-transition-drop=""
+                      style={{ left: (100 * seamPreview.seamTick) / span + '%' }}
+                    >
+                      <Icon icon={BlendIcon} size={12} />
+                      <span>{seamPreview.label}</span>
+                    </div>
+                  )}
                   {view.work.transitions.map((t) => {
+                    const from = timings.get(t.fromClipId);
                     const to = timings.get(t.toClipId);
+                    if (to?.trackId !== track.id) return null;
+                    const seamTick = from
+                      ? Math.round((from.range.endTick + to.range.startTick) / 2)
+                      : to.range.startTick;
+                    const openTransitionMenu = (e: React.MouseEvent) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setContextMenu({
+                        kind: 'transition',
+                        x: e.clientX,
+                        y: e.clientY,
+                        transitionId: t.id,
+                        currentKind: t.kind,
+                      });
+                    };
                     return (
-                      to?.trackId === track.id && (
-                        <span
-                          key={t.id}
-                          className={s.transition}
-                          style={{ left: (100 * to.range.startTick) / span + '%' }}
-                        >
-                          {TRANSITIONS[t.kind]}
-                        </span>
-                      )
+                      <Button
+                        key={t.id}
+                        iconOnly
+                        className={s.transition}
+                        data-transition-id={t.id}
+                        aria-label={'转场：' + TRANSITIONS[t.kind]}
+                        title={'转场：' + TRANSITIONS[t.kind] + '（点击替换或删除）'}
+                        style={{ left: (100 * seamTick) / span + '%' }}
+                        onClick={openTransitionMenu}
+                        onContextMenu={openTransitionMenu}
+                      >
+                        <Icon icon={BlendIcon} size={12} />
+                      </Button>
                     );
                   })}
                 </div>

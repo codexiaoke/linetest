@@ -115,3 +115,39 @@ it('重叠增益相加，人声起音与释放使用线性振幅，中途起播�
     expect(scheduleClip(music, t)?.duck[0]?.value).toBeCloseTo((1 + floor) / 2);
   expect(scheduleClip(music, 1.25)?.gains[0]?.value).toBeCloseTo(10 ** (-9 / 20));
 });
+
+it('旁白或音频轨上若误放非音频素材（如无声录屏），跳过音频调度避免解码报错', async () => {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw Error('缺少作品');
+  const videoAsset: AssetRecord = {
+    id: 'silent-capture',
+    sha256: 'b'.repeat(64),
+    kind: 'video',
+    location: { kind: 'archived', path: 'assets/captures/silent.mp4' },
+    licenseStatus: 'owned',
+    durationTicks: 180000,
+  };
+  const clip = ClipSchema.parse({
+    id: 'misplaced-video',
+    title: 'tmp',
+    range: { startTick: 0, endTick: 120000 },
+    activeTakeId: 'a',
+    takes: [
+      {
+        id: 'a',
+        label: '录屏',
+        payload: { kind: 'media', stream: 'visual', assetId: videoAsset.id },
+      },
+    ],
+  });
+  const tracks = [{ id: 'voice', kind: 'voice', title: '旁白', clips: [clip] }] as const;
+  const timeline = {
+    clips: [{ clipId: clip.id, trackId: 'voice', range: clip.range, startFrame: 0, endFrame: 48 }],
+    unresolved: [],
+  };
+  const scheduled = audioIntervals(
+    await prepareWorkScenes({ ...view.work, assets: [videoAsset], tracks }, timeline),
+    [videoAsset],
+  );
+  expect(scheduled).toEqual([]);
+});

@@ -1214,12 +1214,13 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                   {track.clips.map((c) => {
                     const t = timings.get(c.id);
                     const clipPayload = activeTake(c)?.payload;
-                    const clipAsset =
+                    const rawAsset =
                       (track.kind === 'audio' || track.kind === 'voice') &&
                       (clipPayload?.kind === 'media' || clipPayload?.kind === 'narration') &&
                       clipPayload.assetId
                         ? assets.get(clipPayload.assetId)
                         : undefined;
+                    const clipAsset = rawAsset?.kind === 'audio' ? rawAsset : undefined;
                     const isSelected = selectedIds.has(c.id);
                     const hasRoom =
                       t !== undefined &&

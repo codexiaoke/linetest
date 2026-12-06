@@ -83,6 +83,8 @@ function audioInputs(
     if ((p.kind !== 'media' && p.kind !== 'narration') || !p.assetId) continue;
     const asset = work.assets.find((entry) => entry.id === p.assetId);
     if (!asset) throw new Error('音频素材未登记：' + p.assetId);
+    // 音轨上若误放非音频素材（如无声录屏或图片），不送入音频混音滤镜图。
+    if (asset.kind !== 'audio') continue;
     const path =
       asset.location.kind === 'archived'
         ? workPath(directory, asset.location.path)

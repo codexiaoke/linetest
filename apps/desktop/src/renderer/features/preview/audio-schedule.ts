@@ -20,6 +20,8 @@ export function audioIntervals(scene: PreparedWorkScenes, assets: readonly Asset
     if ((payload.kind !== 'media' && payload.kind !== 'narration') || !payload.assetId) return [];
     const asset = registered.get(payload.assetId);
     if (!asset) throw Error('音频素材未登记：' + payload.assetId);
+    // 旁白/音频轨上若误放了视频或图片（例如无声录屏），跳过音频解码以免触发 Unable to decode audio data。
+    if (asset.kind !== 'audio') return [];
     const playback = payload.kind === 'media' && payload.playback;
     if (
       playback &&

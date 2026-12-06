@@ -1,0 +1,30 @@
+.message {
+  margin-bottom: 1rem;
+}
+.message > small {
+  display: block;
+  margin-bottom: 0.2rem;
+  font-weight: 650;
+}
+.message[data-role='user'] .messageText {
+  background: var(--ui-tint);
+  border-radius: 8px;
+  padding: 0.5rem;
+}
+.messageText,
+.thought p {
+  white-space: pre-wrap;
+}
+.thought {
+  margin: 0.35rem 0;
+
+  color: var(--ui-muted);
+  font-size: 0.75rem;
+}
+
+.modification[data-status='blocked_by_lock'] {
+  border-color: var(--ui-danger);
+}
+.modification[data-status='blocked_by_lock'] header > span {
+  color: var(--ui-danger);
+}

@@ -1,0 +1,52 @@
+.strip {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  border: 1px solid var(--track);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--track) 22%, var(--ui-panel));
+  overflow: hidden;
+  padding-inline: 0.55rem;
+  user-select: none;
+  touch-action: none;
+  cursor: grab;
+}
+.strip b {
+  font-size: 0.72rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.strip small,
+.strip em {
+  flex: none;
+  color: var(--ui-muted);
+  font: 10px system-ui;
+}
+.strip[data-selected='true'] {
+  outline: 2px solid var(--ui-text);
+  outline-offset: -2px;
+  z-index: 1;
+}
+.strip i {
+  position: absolute;
+  bottom: 0;
+  height: 4px;
+  border-left: 2px solid var(--track);
+}
+.edge {
+  position: absolute;
+  width: 7px;
+  inset-block: 0;
+  cursor: ew-resize;
+  z-index: 1;
+}
+.edge[data-edge='left'] {
+  left: 0;
+}
+.edge[data-edge='right'] {
+  right: 0;
+}

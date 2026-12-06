@@ -245,7 +245,7 @@ export class AcpHostManager {
       this.lifetime.signal.throwIfAborted();
       this.sessionId = session.sessionId;
       this.configs(session.configOptions ?? []);
-      host.log.connect({ status: 'ready', sessionId: session.sessionId });
+      host.log.connect({ status: 'ready', sessionId: session.sessionId, agentId: agent.id });
     } catch (e) {
       const err = formatAcpError(e, 'ACP 握手失败');
       await this.close(err);

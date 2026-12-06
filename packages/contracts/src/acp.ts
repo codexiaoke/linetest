@@ -107,7 +107,12 @@ export const AcpSessionSchema = z.strictObject({
   connection: z.discriminatedUnion('status', [
     z.strictObject({ status: z.literal('disconnected') }),
     z.strictObject({ status: z.literal('connecting') }),
-    z.strictObject({ status: z.literal('ready'), sessionId: IdSchema }),
+    z.strictObject({
+      status: z.literal('ready'),
+      sessionId: IdSchema,
+      /** 实际握手通道。旧快照可缺省，自动模式不能从启动偏好推断此值。 */
+      agentId: IdSchema.optional(),
+    }),
     z.strictObject({ status: z.literal('failed'), message: IdSchema }),
   ]),
   messages: z.array(ChatMessageSchema),

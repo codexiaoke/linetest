@@ -1,0 +1,119 @@
+.sendLine,
+.clipBar header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.agent {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--ui-panel);
+}
+.messages {
+  overflow: auto;
+  min-height: 0;
+}
+.agentEmpty p {
+  color: var(--ui-muted);
+  font-size: 0.77rem;
+}
+.agent {
+  grid-area: agent;
+  border-left: 1px solid var(--ui-border);
+}
+.agent > header {
+  min-height: 3.15rem;
+  flex-wrap: wrap;
+}
+.agent > header select {
+  width: 100%;
+}
+.connection,
+.chip {
+  font-size: 0.7rem;
+  white-space: normal;
+}
+.connection:before {
+  content: '';
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-right: 0.35rem;
+  border-radius: 50%;
+  background: var(--ui-muted);
+}
+.connection[data-status='ready']:before {
+  background: var(--ui-success);
+}
+.connection[data-status='connecting']:before {
+  background: var(--ui-warning);
+}
+.connection[data-status='failed']:before {
+  background: var(--ui-danger);
+}
+.messages {
+  flex: 1;
+  padding: 0.85rem;
+  overflow-wrap: anywhere;
+}
+.agentEmpty {
+  color: var(--ui-muted);
+  padding: 1.1rem 0.05rem;
+}
+.agentEmpty svg {
+  margin-bottom: 0.45rem;
+  color: var(--ui-accent);
+}
+.agentEmpty h3 {
+  margin-bottom: 0.2rem;
+  color: var(--ui-text);
+}
+.composer {
+  padding: 0.65rem;
+  border-top: 1px solid var(--ui-line);
+  max-height: 55%;
+  overflow: auto;
+}
+.prompt,
+.clipBar {
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  background: var(--ui-background);
+  padding: 0.6rem;
+  overflow-wrap: anywhere;
+}
+.prompt textarea {
+  display: block;
+  border: 0;
+  width: 100%;
+  min-height: 3rem;
+  background: transparent;
+}
+.sendLine,
+.clipBar header {
+  justify-content: space-between;
+}
+.clipBar {
+  margin: 0.35rem 0;
+
+  border-left: 3px solid var(--ui-accent);
+}
+.clipBar > * {
+  margin-top: 0.45rem;
+}
+.clipBar summary {
+  color: var(--ui-muted);
+  font-size: 0.75rem;
+}
+.config {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.4rem;
+}
+.config label {
+  display: grid;
+  gap: 0.25rem;
+}

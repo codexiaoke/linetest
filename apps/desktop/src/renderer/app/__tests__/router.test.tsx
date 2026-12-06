@@ -1,0 +1,108 @@
+import { expect, it, vi } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { fixture } from '../../shared/testing/fixture';
+import { AppRouter } from '../AppRouter';
+import { workKey, type EditorPosition } from '../../shared/state/editor-session';
+import { WorkbenchRoot } from '../DesktopApp';
+
+// SSR 不运行导航副作用。保留真实路由匹配和相对地址解析，记录 Navigate 的目标与替换语义。
+vi.mock('react-router', async (importOriginal) => {
+  const router = await importOriginal<typeof import('react-router')>();
+  return {
+    ...router,
+    Navigate: (props: import('react-router').NavigateProps) => {
+      const path = router.useResolvedPath(
+        props.to,
+        props.relative ? { relative: props.relative } : {},
+      );
+      return <output data-replace={props.replace}>{path.pathname}</output>;
+    },
+  };
+});
+function markup(
+  status: 'empty' | 'base' | 'preview',
+  path?: string,
+  theme: 'dark' | 'light' = 'dark',
+  position: EditorPosition = { frame: 0, prompterOpen: false },
+) {
+  const snapshot = fixture(status, theme);
+  return renderToStaticMarkup(
+    <WorkbenchRoot snapshot={snapshot}>
+      <AppRouter
+        snapshot={snapshot}
+        initialEntries={path ? [path] : undefined}
+        session={{ position, update: () => {} }}
+        send={async () => true}
+        report={(e) => {
+          throw e;
+        }}
+      />
+    </WorkbenchRoot>,
+  );
+}
+it('空态提供目录、标题、画幅和打开入口', () => {
+  const html = markup('empty');
+  for (const text of [
+    '打开已有作品目录',
+    '新建作品',
+    'name="directory"',
+    'name="title"',
+    '9:16',
+    '智能体',
+  ])
+    expect(html).toContain(text);
+  expect(html).not.toContain('data-scene-canvas');
+});
+
+it.each([
+  ['empty', '/workbench', '/welcome'],
+  ['base', '/welcome', '/workbench'],
+  ['preview', '/welcome', '/workbench'],
+  ['empty', '/other', '/welcome'],
+  ['base', '/other', '/workbench'],
+  ['empty', '/settings', '/settings/appearance'],
+  ['base', '/settings/missing', '/settings/appearance'],
+] as const)('%s 访问 %s 时替换为 %s', (status, path, destination) => {
+  expect(markup(status, path)).toContain(
+    '<output data-replace="true">' + destination + '</output>',
+  );
+});
+it.each([
+  ['empty', '返回首页'],
+  ['base', '返回工作台'],
+  ['preview', '返回工作台'],
+] as const)('设置页保留 %s 并给出对应返回入口', (status, label) => {
+  const html = markup(status, '/settings/plugins');
+  expect(html).toContain('视觉原语包');
+  expect(html).toContain(label);
+});
+it.each(['dark', 'light'] as const)('工作台根节点应用 %s，剪辑台可进入设置', (theme) => {
+  const html = markup('base', '/workbench', theme);
+  expect(html).toMatch(new RegExp('id="workbench"[^>]*data-theme="' + theme + '"'));
+  expect(html).toContain('成片监看');
+  expect(html).toContain('>设置</button>');
+});
+
+it('从设置返回工作台时重新挂载选中片段、绝对帧与提词器', () => {
+  const html = markup('base', '/workbench', 'light', {
+    frame: 17,
+    selectedClipId: 'intro',
+    prompterOpen: true,
+  });
+  expect(html).toContain('Frame 17 · Tick');
+  expect(html).toContain('aria-label="选中片段快捷条"');
+  expect(html).toContain('aria-label="关闭提词器"');
+});
+it('同一作品的基础与试看快照共用身份，换目录、换作品或关闭都会切断编辑会话', () => {
+  const view = fixture('base').view;
+  if (view.status === 'empty') throw Error('缺少作品');
+  expect(workKey(fixture('preview', 'light').view)).toBe(workKey(view));
+  expect(workKey({ ...view, workDirectory: '/synthetic/copy' })).not.toBe(workKey(view));
+  expect(
+    workKey({
+      ...view,
+      work: { ...view.work, metadata: { ...view.work.metadata, id: 'replacement' } },
+    }),
+  ).not.toBe(workKey(view));
+  expect(workKey(fixture('empty').view)).not.toBe(workKey(view));
+});

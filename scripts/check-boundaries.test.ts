@@ -37,7 +37,7 @@ it('放行纯领域、公开子路径、合规渲染入口及桌面主进程系�
   write('packages/scene-runtime/src/graph.ts', "import dagre from '@dagrejs/dagre';");
   write('packages/contracts/src/file.ts', "import { z } from 'zod'; // import from 'electron'");
   write(
-    'apps/desktop/src/renderer/Page.tsx',
+    'apps/desktop/src/renderer/pages/example/Page.tsx',
     "import '@linetest/scene-runtime'; import React from 'react';",
   );
   write(
@@ -65,16 +65,79 @@ it.each([
   ['packages/core/src/test.ts', "export { tick } from '../../contracts/src/time';"],
   ['packages/core/src/test.ts', "import '../node_modules/@linetest/contracts/dist/time.js';"],
   ['scripts/illegal.ts', "import '../packages/core/src/index.ts';"],
-  ['apps/desktop/src/renderer/App.tsx', "import '@linetest/plugin-sdk';"],
-  ['apps/desktop/src/renderer/App.tsx', "import '@linetest/core';"],
-  ['apps/desktop/src/renderer/App.tsx', "import fs from 'node:fs';"],
-  ['apps/desktop/src/renderer/App.tsx', "import 'electron';"],
-  ['apps/desktop/src/renderer/App.tsx', "export * from '../main/index.js';"],
-  ['apps/desktop/src/renderer/Page.tsx', "import('../acp-bridge/socket.js');"],
+  ['apps/desktop/src/renderer/app/App.tsx', "import '@linetest/plugin-sdk';"],
+  ['apps/desktop/src/renderer/app/App.tsx', "import '@linetest/core';"],
+  ['apps/desktop/src/renderer/app/App.tsx', "import fs from 'node:fs';"],
+  ['apps/desktop/src/renderer/app/App.tsx', "import 'electron';"],
+  ['apps/desktop/src/renderer/app/App.tsx', "export * from '../../main/index.js';"],
+  ['apps/desktop/src/renderer/pages/example/Page.tsx', "import('../../../acp-bridge/socket.js');"],
   ['apps/desktop/src/offscreen/render.ts', "import { api } from '../preload/index.js';"],
 ])('定位违规来源 %s %s', (file, source) => {
   write(file, '// 合成的门禁反例\n' + source);
   const errors = checkBoundaries(root);
   expect(errors).toHaveLength(1);
   expect(errors[0]).toContain(file + ':2');
+});
+
+const renderer = 'apps/desktop/src/renderer/';
+it('入口、页内引用、功能桶、共享夹具与样式遵守分层', () => {
+  for (const [file, source] of [
+    ['index.ts', "import './app/DesktopApp'; import './shared/styles/theme.css'"],
+    [
+      'app/routes.ts',
+      "import './guards'; import '../shared/ui'; export * from '../pages/workbench/index.tsx'",
+    ],
+    [
+      'app/__tests__/router.test.ts',
+      "import '../../pages/settings'; import '../../shared/testing/fixture'",
+    ],
+    [
+      'pages/edit/Edit.tsx',
+      "import './Toolbar'; import '../../shared/ui'; import '../../features/preview'; import '../../features/timeline/index.js'",
+    ],
+    [
+      'features/preview/View.tsx',
+      "import './stage/Canvas'; import './View.module.css'; import '../../shared/model/scene'",
+    ],
+    ['features/preview/View.module.css', '@import "../../shared/styles/tokens.css";'],
+    ['shared/ui/Dialog.tsx', "import '../styles/primitives.module.css'; import './ErrorBanner'"],
+  ] as const)
+    write(renderer + file, source);
+  expect(checkBoundaries(root)).toEqual([]);
+});
+it.each([
+  'loose.ts',
+  'misc/index.tsx',
+  'renderer/Flat.tsx',
+  'renderer/extra/loose.ts',
+  'renderer/features/Loose.tsx',
+  'renderer/pages/Loose.tsx',
+])('拒绝无导入的游离源码 %s', (file) => {
+  write('apps/desktop/src/' + file, 'export {};');
+  expect(checkBoundaries(root)).toHaveLength(1);
+});
+it.each([
+  ['index.ts', "import './features/preview'"],
+  ['index.ts', "import './pages/settings'"],
+  ['shared/ui/Dialog.tsx', "import '../../features/agent'"],
+  ['shared/model/work.ts', "import '../../pages/edit'"],
+  ['shared/ui/Dialog.tsx', "import '../../app/routes'"],
+  ['features/preview/View.tsx', "import '../agent'"],
+  ['features/preview/View.tsx', "import '../../pages/edit'"],
+  ['features/preview/View.tsx', "import '../../app/routes'"],
+  ['pages/edit/Edit.tsx', "import '../welcome'"],
+  ['pages/edit/Edit.tsx', "import '../../app/routes'"],
+  ['pages/edit/Edit.tsx', "import '../../features/agent/Card'"],
+  ['pages/edit/Edit.tsx', "import '../../features/agent/Card.module.css'"],
+  ['app/Main.tsx', "import '../features/preview'"],
+  ['app/Main.tsx', "import '../pages/edit/page.css'"],
+  ['app/Main.tsx', "import '../../offscreen/protocol'"],
+  ['features/preview/View.module.css', '@import url("../agent/Card.css");'],
+  [
+    'shared/ui/Dialog.module.css',
+    '.box { composes: card from "../../features/agent/Card.module.css"; }',
+  ],
+])('拒绝越层导入 %s %s', (file, source) => {
+  write(renderer + file, source);
+  expect(checkBoundaries(root)).toHaveLength(1);
 });

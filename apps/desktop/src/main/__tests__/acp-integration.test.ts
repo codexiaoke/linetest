@@ -460,7 +460,10 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
       configOptions: [],
     });
     await send({ type: 'send_prompt', text: '读取私有会话作品' });
-    expect(host.getSnapshot().session.connection.status).toBe('ready');
+    expect(host.getSnapshot().session.connection).toMatchObject({
+      status: 'ready',
+      agentId: preferredAgent.id,
+    });
     const readPi = () =>
       JSON.parse(readFileSync(capture, 'utf8')) as {
         pid: number;

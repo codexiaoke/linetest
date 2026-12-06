@@ -31,6 +31,8 @@ function loadPackages(root: string): WorkspacePackage[] {
       }),
   );
 }
+const DESKTOP_AREAS = new Set(['main', 'preload', 'acp-bridge', 'renderer', 'offscreen']);
+const RENDERER_LAYERS = new Set(['app', 'pages', 'features', 'shared']);
 const ignored = new Set([
   '.git',
   'node_modules',
@@ -44,13 +46,43 @@ function* sourceFiles(directory: string): Generator<string> {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
     if (entry.isDirectory() && !ignored.has(entry.name)) yield* sourceFiles(path);
-    if (entry.isFile() && /\.[cm]?tsx?$/.test(entry.name)) yield path;
+    if (entry.isFile() && (/\.[cm]?tsx?$/.test(entry.name) || entry.name.endsWith('.css')))
+      yield path;
   }
 }
 
 function isWithin(directory: string, file: string): boolean {
   const path = relative(directory, file);
   return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
+}
+// 先检查文件归属，即使一个源码没有任何导入，也不能游离在进程或页面之外。
+function placementViolation(desktopSrc: string, file: string) {
+  if (!isWithin(desktopSrc, file)) return;
+  const [area, layer, ...inside] = relative(desktopSrc, file).split(sep);
+  if (!area || !DESKTOP_AREAS.has(area) || !layer) return '桌面源码必须归属对应进程目录';
+  if (area !== 'renderer') return;
+  if (layer === 'index.ts' && !inside.length) return;
+  if (!RENDERER_LAYERS.has(layer) || !inside.length) return '渲染层根目录仅允许 index.ts 入口';
+  if ((layer === 'pages' || layer === 'features') && inside.length < 2)
+    return '页面和功能源码必须归属具体领域';
+}
+
+// 同层按第一级领域目录判断归属，跨层的相对路径只认目标桶入口。
+function rendererImportViolation(root: string, file: string, target: string) {
+  if (!isWithin(root, target)) return '渲染层不能引用目录外的本地文件';
+  const [layer, domain] = relative(root, file).split(sep);
+  const [toLayer, toDomain, ...inside] = relative(root, target).split(sep);
+  const publicEntry =
+    toDomain &&
+    (inside.length === 0 ||
+      (inside.length === 1 && /^index(?:\.(?:tsx?|js))?$/.test(inside[0] ?? '')));
+  if (toLayer === 'shared') return;
+  if (layer === 'index.ts' && toLayer === 'app') return;
+  if (layer === 'app' && (toLayer === 'app' || (toLayer === 'pages' && publicEntry))) return;
+  if (layer === 'pages' && toLayer === 'features' && publicEntry) return;
+  if ((layer === 'pages' || layer === 'features') && layer === toLayer && domain === toDomain)
+    return;
+  return '渲染层依赖方向或领域公开入口违规';
 }
 // 测试同样检查包间方向，仅额外放行测试运行器；渲染进程和离屏页共用浏览器边界。
 function importViolation(
@@ -78,6 +110,8 @@ function importViolation(
       )
     )
       return '渲染进程不能访问宿主文件';
+    if (desktop && isWithin(join(desktop.directory, 'src/renderer'), file))
+      return rendererImportViolation(join(desktop.directory, 'src/renderer'), file, destination);
     return;
   }
   const packageName = specifier
@@ -121,11 +155,35 @@ function importSpecifier(node: ts.Node): ts.Node | undefined {
     return node.arguments[0];
 }
 
+function cssImportSpecifiers(source: string) {
+  const tokens =
+    /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^\s;)]+))|(?:composes\s*:|@value\s+)[^;{}]*?\sfrom\s+(?:"([^"]+)"|'([^']+)')/gi;
+  return Array.from(source.matchAll(tokens)).flatMap((match) => {
+    const path = match.slice(1).find((value) => value !== undefined);
+    return path ? [{ path, line: source.slice(0, match.index).split('\n').length }] : [];
+  });
+}
+
 /** 从工作区根目录扫描实际语法树，报告文件、行与违规模块；不会执行被检查的代码。 */
 export function checkBoundaries(root: string): string[] {
   const packages = loadPackages(root);
   const violations: string[] = [];
+  const desktop = packages.find((pkg) => pkg.name === '@linetest/desktop');
   for (const file of sourceFiles(root)) {
+    if (desktop) {
+      const reason = placementViolation(join(desktop.directory, 'src'), file);
+      if (reason) violations.push(relative(root, file) + ':1 — ' + reason);
+    }
+    if (file.endsWith('.css')) {
+      if (desktop && isWithin(join(desktop.directory, 'src/renderer'), file)) {
+        for (const { path, line } of cssImportSpecifiers(readFileSync(file, 'utf8'))) {
+          const reason = importViolation(file, path, packages);
+          if (reason)
+            violations.push(relative(root, file) + ':' + line + ' ' + path + ' — ' + reason);
+        }
+      }
+      continue;
+    }
     const source = ts.createSourceFile(
       file,
       readFileSync(file, 'utf8'),

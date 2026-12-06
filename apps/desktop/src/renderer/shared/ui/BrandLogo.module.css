@@ -1,0 +1,18 @@
+.brand {
+  display: inline-flex;
+  gap: 0.48rem;
+  align-items: center;
+  letter-spacing: -0.04em;
+  font-weight: 720;
+  font-size: 1.1rem;
+  white-space: nowrap;
+}
+.brandMark {
+  width: 1.85rem;
+  height: 1.85rem;
+  border-radius: 7px;
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  display: grid;
+  place-items: center;
+}

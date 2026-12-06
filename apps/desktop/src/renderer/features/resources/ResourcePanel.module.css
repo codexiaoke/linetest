@@ -1,0 +1,67 @@
+.resources {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--ui-panel);
+
+  grid-area: resources;
+  border-right: 1px solid var(--ui-border);
+}
+.tabs {
+  display: flex;
+  gap: 2px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--ui-line);
+  padding: 0.3rem;
+}
+.tabs button {
+  background: transparent;
+  border-color: transparent;
+  font-size: 0.69rem;
+  padding: 0.2rem 0.3rem;
+}
+.resourceBody {
+  overflow: auto;
+  min-height: 0;
+
+  padding: 0.5rem 0.65rem;
+}
+.resourceBody h3 {
+  margin: 0.6rem 0 0.4rem;
+}
+.resourceBody p {
+  color: var(--ui-muted);
+  font-size: 0.77rem;
+}
+.trackOutline {
+  padding-bottom: 0.25rem;
+  border-bottom: 1px solid var(--ui-line);
+}
+.trackOutline h3 {
+  display: flex;
+  justify-content: space-between;
+}
+.trackOutline button {
+  width: 100%;
+  display: grid;
+  gap: 0.2rem;
+  text-align: left;
+  justify-content: start;
+  margin-bottom: 0.3rem;
+}
+.trackOutline small {
+  font-size: 0.65rem;
+}
+.libraryGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.28rem;
+  margin: 0.4rem 0 0.7rem;
+}
+.libraryGrid button {
+  justify-content: flex-start;
+}
+.libraryGrid span {
+  color: var(--ui-accent);
+}

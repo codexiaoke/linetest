@@ -21,6 +21,13 @@ export const WorkVisualThemeSchema = z.strictObject({
   accent: color,
   fontFamily: IdSchema,
 });
+/** 新作品的初始成片色板，与工作台外观独立。 */
+export const DEFAULT_WORK_VISUAL_THEME = {
+  background: '#101215',
+  foreground: '#ffffff',
+  accent: '#65bcff',
+  fontFamily: 'sans-serif',
+} as const satisfies WorkVisualTheme;
 /** 候选以稳定 ID 寻址，切换版本不改变片段时间或所在轨道。 */
 export const TakeSchema = z.strictObject({
   id: IdSchema,

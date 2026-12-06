@@ -4,8 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, delimiter, extname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { shellPath } from 'shell-path';
-import type { PreferredAgent } from '@linetest/contracts';
-import { AGENT_PRESETS } from '../agent-presets.js';
+import { AGENT_PRESETS, type PreferredAgent } from '@linetest/contracts';
 
 /** GUI 启动时继承的 PATH 可能很短；保留显式优先级并补齐登录环境和常用安装目录。 */
 export async function agentSearchDirs() {

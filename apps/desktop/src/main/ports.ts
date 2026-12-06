@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  DEFAULT_WORK_VISUAL_THEME,
   EditProposalSchema,
   ModificationCardSchema,
   ProjectedWorkSchema,
@@ -62,12 +63,7 @@ function createEmptyWork(title: string, aspectRatio: AspectRatio): WorkDocument 
     metadata: { id: randomUUID(), title, createdAt: new Date().toISOString() },
     aspectRatio,
     fps: { numerator: 30, denominator: 1 },
-    visualTheme: {
-      background: '#101215',
-      foreground: '#ffffff',
-      accent: '#65bcff',
-      fontFamily: 'sans-serif',
-    },
+    visualTheme: DEFAULT_WORK_VISUAL_THEME,
     tracks: [
       ['main', '主画面'],
       ['overlay', '叠加层'],

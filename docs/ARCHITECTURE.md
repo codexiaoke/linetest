@@ -97,6 +97,10 @@ linetest/
     └── mac-capture/            # macOS 单窗口纯净采集工具（Swift + ScreenCaptureKit）
 ```
 
+主窗口以 `renderer/index.ts` 挂载 React。应用层 `app/` 使用 React Router 的 `MemoryRouter`，欢迎页、工作台和四个设置分区的切换均保留主帧文件 URL，IPC 继续按原入口鉴权。打开或关闭作品时，快照只重定向欢迎页与工作台。设置页根据最新快照决定返回目的地。播放头、选中片段和提词器开关按作品目录与作品 ID 保存于当前窗口，换作品时复位。
+
+页面放在 `pages/`，按公开入口组合 `features/` 中的资源、预览、时间轴和智能体面板。不同功能域独立，只依赖本域或 `shared/` 的视图模型、快照订阅、样式和控件。应用层只经页面公开入口组装路由。源码和样式的引用方向由 `scripts/check-boundaries.ts` 检查。
+
 ### 2.2 单向依赖铁律
 
 - `contracts` 不依赖任何内部包；

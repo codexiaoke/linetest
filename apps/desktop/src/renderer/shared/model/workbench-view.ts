@@ -1,0 +1,67 @@
+import {
+  TICKS_PER_SECOND,
+  type DesktopRequest,
+  type AspectRatio,
+  type Transform,
+  type RationalFps,
+  type WorkbenchSnapshot,
+  type WorkCommand,
+} from '@linetest/contracts';
+
+/** 已打开作品的只读投影，正式与试看共享渲染入口。 */
+export type WorkView = Exclude<WorkbenchSnapshot['view'], { status: 'empty' }>;
+export type TrackView = WorkView['work']['tracks'][number];
+export type ClipView = TrackView['clips'][number];
+export type Timing = WorkView['timeline']['clips'][number];
+/** 请求由宿主执行，失败提示由入口统一展示；结果供表单决定是否清空草稿。 */
+export type Send = (request: DesktopRequest) => Promise<boolean>;
+export function command(command: WorkCommand): DesktopRequest {
+  return { type: 'command', command };
+}
+export function activeTake(clip: ClipView) {
+  return clip.takes.find((t) => t.id === clip.activeTakeId);
+}
+export function frameTick(frame: number, fps: RationalFps) {
+  const n = BigInt(fps.numerator);
+  return Number((BigInt(frame) * BigInt(TICKS_PER_SECOND) * BigInt(fps.denominator) + n - 1n) / n);
+}
+export function tickFrame(tick: number, fps: RationalFps) {
+  return Number(
+    (BigInt(Math.max(0, Math.round(tick))) * BigInt(fps.numerator)) /
+      (BigInt(TICKS_PER_SECOND) * BigInt(fps.denominator)),
+  );
+}
+export function timecode(tick: number) {
+  const ms = Math.floor((tick * 1000) / TICKS_PER_SECOND);
+  return (
+    String(Math.floor(ms / 60000)).padStart(2, '0') +
+    ':' +
+    String(Math.floor(ms / 1000) % 60).padStart(2, '0') +
+    '.' +
+    String(ms % 1000).padStart(3, '0')
+  );
+}
+export function viewport(aspectRatio: WorkView['work']['aspectRatio']) {
+  const portrait = aspectRatio === '9:16';
+  return { aspectRatio, widthPx: portrait ? 1080 : 1920, heightPx: portrait ? 1920 : 1080 };
+}
+export function markers(clip: ClipView) {
+  const payload = activeTake(clip)?.payload;
+  return [
+    ...clip.cues.map((c) => ({ id: c.id, text: c.label, tick: c.atTick })),
+    ...(payload?.kind === 'narration'
+      ? payload.words.map((w) => ({ id: w.id, text: w.text, tick: w.startTick }))
+      : []),
+  ];
+}
+export const TRANSITIONS = {
+  cut: '硬切',
+  fade: '叠化',
+  wipe: '擦除',
+  push: '推进',
+  semantic_morph: '语义变形',
+  slide: '滑入',
+} as const;
+export function setTransform(clipId: string, aspectRatio: AspectRatio, transform: Transform) {
+  return command({ type: 'set_transform', clipId, aspectRatio, transform });
+}

@@ -1,0 +1,30 @@
+import { useState, useCallback } from 'react';
+import type { WorkbenchSnapshot } from '@linetest/contracts';
+
+/** 跨设置页保存的编辑位置。作品数据与修改卡始终以宿主快照为准。 */
+export interface EditorPosition {
+  frame: number;
+  selectedClipId?: string;
+  prompterOpen: boolean;
+}
+const INITIAL: EditorPosition = { frame: 0, prompterOpen: false };
+export function workKey(view: WorkbenchSnapshot['view'] | undefined) {
+  return view && view.status !== 'empty'
+    ? JSON.stringify([view.workDirectory, view.work.metadata.id])
+    : '';
+}
+/** 身份改变时在渲染子树前复位，路由历史仍由原有的内存路由持有。 */
+export function useEditorSession(key: string) {
+  const [saved, setSaved] = useState({ key, position: INITIAL });
+  if (saved.key !== key) setSaved({ key, position: INITIAL });
+  const update = useCallback(
+    (patch: Partial<EditorPosition>) => {
+      setSaved((current) =>
+        current.key === key ? { key, position: { ...current.position, ...patch } } : current,
+      );
+    },
+    [key],
+  );
+  return { position: saved.position, update };
+}
+export type EditorSession = ReturnType<typeof useEditorSession>;

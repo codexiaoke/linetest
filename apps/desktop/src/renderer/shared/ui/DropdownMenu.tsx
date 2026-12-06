@@ -54,57 +54,78 @@ export function DropdownMenu({ label, items }: { label: string; items: readonly 
         <Icon icon={MoreHorizontalIcon} />
       </Button>
       {open && (
-        <div
-          ref={panel}
-          id={id}
-          role="menu"
-          aria-label={label}
-          className={popup.popup + ' ' + s.menu}
-          popover="manual"
-          onKeyDown={(e) => {
-            if (e.key === 'Escape') {
+        <>
+          <div
+            className={popup.backdrop}
+            data-popup-backdrop=""
+            aria-hidden="true"
+            onPointerDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
-              close();
-              return;
-            }
-            if (e.key === 'Tab') {
-              close();
-              return;
-            }
-            const buttons = Array.from(e.currentTarget.querySelectorAll('button'));
-            const index = buttons.findIndex((b) => b === document.activeElement);
-            const next = nextOptionIndex(e.key, index, buttons.length, 'vertical', true);
-            if (next === undefined) return;
-            e.preventDefault();
-            buttons[next]?.focus();
-          }}
-        >
-          {items.map((item) => (
-            <div key={item.label}>
-              {item.groupStart && <div role="separator" className={s.line} />}
-              <button
-                type="button"
-                className={popup.item}
-                tabIndex={-1}
-                role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
-                aria-checked={item.checked}
-                onClick={() => {
-                  close();
-                  item.run();
-                }}
-              >
-                <Icon icon={item.icon} size={15} />
-                {item.label}
-                {item.detail && (
-                  <span className={s.detail}>
-                    <Badge>{item.detail}</Badge>
-                  </span>
-                )}
-              </button>
-            </div>
-          ))}
-        </div>
+              setOpen(false);
+            }}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+            }}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          />
+          <div
+            ref={panel}
+            id={id}
+            role="menu"
+            aria-label={label}
+            className={popup.popup + ' ' + s.menu}
+            popover="manual"
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+                return;
+              }
+              if (e.key === 'Tab') {
+                close();
+                return;
+              }
+              const buttons = Array.from(e.currentTarget.querySelectorAll('button'));
+              const index = buttons.findIndex((b) => b === document.activeElement);
+              const next = nextOptionIndex(e.key, index, buttons.length, 'vertical', true);
+              if (next === undefined) return;
+              e.preventDefault();
+              buttons[next]?.focus();
+            }}
+          >
+            {items.map((item) => (
+              <div key={item.label}>
+                {item.groupStart && <div role="separator" className={s.line} />}
+                <button
+                  type="button"
+                  className={popup.item}
+                  tabIndex={-1}
+                  role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+                  aria-checked={item.checked}
+                  onClick={() => {
+                    close();
+                    item.run();
+                  }}
+                >
+                  <Icon icon={item.icon} size={15} />
+                  {item.label}
+                  {item.detail && (
+                    <span className={s.detail}>
+                      <Badge>{item.detail}</Badge>
+                    </span>
+                  )}
+                </button>
+              </div>
+            ))}
+          </div>
+        </>
       )}
     </>
   );

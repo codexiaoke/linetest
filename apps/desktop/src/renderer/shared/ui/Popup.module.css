@@ -1,3 +1,10 @@
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  background: transparent;
+  -webkit-app-region: no-drag;
+}
 .popup {
   position: fixed;
   inset: auto;
@@ -12,6 +19,7 @@
   border: 1px solid var(--ui-border);
   border-radius: 8px;
   box-shadow: var(--ui-shadow);
+  -webkit-app-region: no-drag;
 }
 .item {
   appearance: none;

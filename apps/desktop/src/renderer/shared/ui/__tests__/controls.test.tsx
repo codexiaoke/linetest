@@ -32,6 +32,7 @@ it('选择器分别标记当前值、禁用项及表单提交值', () => {
   expect(html).toMatch(/role="combobox"[^>]*aria-label="画幅"[^>]*aria-expanded="true"/);
   expect(html).toMatch(/type="hidden"[^>]*value="portrait"/);
   expect(html).toContain('role="listbox"');
+  expect(html).toContain('data-popup-backdrop=""');
   expect(html).toMatch(/role="option"[^>]*aria-disabled="true"[^>]*>停用/);
   expect(html).toMatch(/role="option"[^>]*aria-selected="true"[^>]*>竖屏/);
 });
@@ -49,6 +50,7 @@ it('更多菜单在展开后提供可识别的动作、分组和开关状态', (
   expanded();
   const html = render(menu);
   for (const text of [
+    'data-popup-backdrop=""',
     'role="menu"',
     'role="menuitem"',
     'role="menuitemcheckbox"',

@@ -13,7 +13,17 @@
   padding: 0 10px 0 calc(var(--ui-titlebar-inset) + 8px);
   -webkit-app-region: drag;
 }
-.topline :is(button, a, input, [role='combobox'], [role='radiogroup']) {
+.topline
+  :is(
+    button,
+    a,
+    input,
+    [role='combobox'],
+    [role='radiogroup'],
+    [role='menu'],
+    [role='listbox'],
+    [popover]
+  ) {
   -webkit-app-region: no-drag;
 }
 .left,

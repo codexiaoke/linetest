@@ -109,39 +109,60 @@ export function Select({
       </Button>
       {name && <input type="hidden" name={name} value={selected} disabled={disabled} />}
       {opened && (
-        <div
-          ref={panel}
-          id={id}
-          role="listbox"
-          aria-label={label}
-          popover="manual"
-          className={popup.popup}
-          // 嵌入字段标签时，选项点击不能再由 label 转发给刚收起的触发器。
-          onClick={(e) => e.preventDefault()}
-        >
-          {options.map((o) => (
-            <div
-              role="option"
-              key={o.value}
-              id={o.disabled ? undefined : id + '-' + enabled.indexOf(o)}
-              aria-selected={o.value === selected}
-              aria-disabled={o.disabled}
-              data-active={!o.disabled && o.value === active}
-              data-value={o.value}
-              className={popup.item}
-              onPointerMove={() => !o.disabled && setActive(o.value)}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => choose(o)}
-            >
-              {o.label}
-              {o.value === selected && (
-                <span className={s.check}>
-                  <Icon icon={Tick02Icon} size={13} />
-                </span>
-              )}
-            </div>
-          ))}
-        </div>
+        <>
+          <div
+            className={popup.backdrop}
+            data-popup-backdrop=""
+            aria-hidden="true"
+            onPointerDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+            }}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setOpen(false);
+            }}
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          />
+          <div
+            ref={panel}
+            id={id}
+            role="listbox"
+            aria-label={label}
+            popover="manual"
+            className={popup.popup}
+            // 嵌入字段标签时，选项点击不能再由 label 转发给刚收起的触发器。
+            onClick={(e) => e.preventDefault()}
+          >
+            {options.map((o) => (
+              <div
+                role="option"
+                key={o.value}
+                id={o.disabled ? undefined : id + '-' + enabled.indexOf(o)}
+                aria-selected={o.value === selected}
+                aria-disabled={o.disabled}
+                data-active={!o.disabled && o.value === active}
+                data-value={o.value}
+                className={popup.item}
+                onPointerMove={() => !o.disabled && setActive(o.value)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => choose(o)}
+              >
+                {o.label}
+                {o.value === selected && (
+                  <span className={s.check}>
+                    <Icon icon={Tick02Icon} size={13} />
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        </>
       )}
     </>
   );

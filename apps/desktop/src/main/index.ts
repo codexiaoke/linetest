@@ -44,12 +44,20 @@ function authorize(event: IpcMainInvokeEvent) {
     throw new Error('拒绝非工作台窗口的请求');
 }
 async function openWorkbench() {
+  const isMac = process.platform === 'darwin';
   const window = new BrowserWindow({
     title: 'Linetest',
     width: 1440,
     height: 900,
     minWidth: 1080,
     minHeight: 680,
+    backgroundColor: '#0b0e14',
+    ...(isMac
+      ? {
+          titleBarStyle: 'hiddenInset',
+          trafficLightPosition: { x: 14, y: 15 },
+        }
+      : {}),
     webPreferences: {
       sandbox: true,
       contextIsolation: true,

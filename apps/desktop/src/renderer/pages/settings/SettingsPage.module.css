@@ -1,7 +1,7 @@
 .settings {
   width: min(100%, 940px);
   margin: auto;
-  padding: clamp(20px, 5vw, 60px);
+  padding: max(46px, clamp(20px, 5vw, 60px)) clamp(20px, 5vw, 60px) clamp(20px, 5vw, 60px);
   display: grid;
   grid-template-columns: 150px minmax(0, 1fr);
   gap: 24px;
@@ -14,6 +14,10 @@
   justify-content: space-between;
   border-bottom: 1px solid var(--ui-line);
   padding-bottom: 17px;
+  -webkit-app-region: drag;
+}
+.settings > header :is(button, a, input, [role='combobox'], [role='radiogroup']) {
+  -webkit-app-region: no-drag;
 }
 .settings h1 {
   font-size: 27px;

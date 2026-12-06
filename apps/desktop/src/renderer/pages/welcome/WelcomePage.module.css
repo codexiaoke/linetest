@@ -1,7 +1,7 @@
 .welcome {
   min-height: 100%;
   display: grid;
-  grid-template-rows: 50px 1fr;
+  grid-template-rows: 42px 1fr;
   background:
     radial-gradient(ellipse at 18% 34%, var(--ui-tint), transparent 52%), var(--ui-background);
 }
@@ -9,9 +9,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 clamp(16px, 4vw, 56px);
+  padding: 0 clamp(14px, 3vw, 32px) 0 calc(var(--ui-titlebar-inset) + 14px);
   border-bottom: 1px solid var(--ui-line);
   background: var(--ui-panel);
+  -webkit-app-region: drag;
+}
+.welcome > header :is(button, a, input, [role='combobox'], [role='radiogroup']) {
+  -webkit-app-region: no-drag;
 }
 .actions {
   display: flex;

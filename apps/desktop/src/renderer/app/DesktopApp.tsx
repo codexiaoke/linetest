@@ -13,8 +13,16 @@ export function WorkbenchRoot({
   snapshot: WorkbenchSnapshot | undefined;
   children: React.ReactNode;
 }) {
+  const isMac =
+    typeof navigator !== 'undefined' &&
+    /Macintosh|MacIntel/i.test(navigator.userAgent + ' ' + navigator.platform);
   return (
-    <main id="workbench" className={ui.workbench} data-theme={snapshot?.uiTheme ?? 'dark'}>
+    <main
+      id="workbench"
+      className={ui.workbench}
+      data-theme={snapshot?.uiTheme ?? 'dark'}
+      data-macos={isMac ? 'true' : undefined}
+    >
       {children}
     </main>
   );

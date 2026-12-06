@@ -10,6 +10,10 @@
 .agent > header {
   height: 42px;
   gap: 6px;
+  -webkit-app-region: drag;
+}
+.agent > header :is(button, a, input, [role='combobox'], [role='radiogroup']) {
+  -webkit-app-region: no-drag;
 }
 .agent h2 {
   display: flex;

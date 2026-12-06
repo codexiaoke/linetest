@@ -25,6 +25,11 @@
 | 测试文件 | `*.test.ts` / `*.test.tsx` |
 
 - 默认使用具名导出（Named Export），跨包访问**只允许通过目标包 `package.json` 声明的公开 `exports`**，严禁使用相对路径（如 `../../core/src/...`）穿透包内部文件。`index.ts` 只做公开导出聚合，不写业务逻辑。
+- **桌面端渲染层（`apps/desktop/src/renderer/`）四层目录约定**（由 `scripts/check-boundaries.ts` 静态门禁强制校验，含 CSS `@import` / `composes`）：
+  - 根目录仅允许入口 `index.html` 与 `index.ts`，禁止平铺组件或游离文件；桌面端 `apps/desktop/src/` 根下同样禁止脱离 `main / preload / acp-bridge / renderer / offscreen` 五大进程目录的游离源码。
+  - 严格遵守 `app/ -> pages/<page>/index.ts -> features/<domain>/index.ts -> shared/` 单向依赖：`shared/` 不反向依赖上层；各 `features/<domain>/` 之间互相零依赖；`pages/` 与 `app/` 引用下层模块时只允许经公开桶入口 `index.ts`，禁止穿透内部实现文件或内部样式。
+  - 页面切换统一使用 `react-router` 的 `MemoryRouter`，严禁使用会改动主帧 `window.location` 的 `BrowserRouter` 或 `HashRouter`。
+  - 渲染层单测就近放置在对应领域的 `__tests__/` 下；全局色值仅允许定义在 `shared/styles/theme-tokens.css`，其余 `.tsx` / `.module.css` 零硬编码色值，单文件原则控制在 250 行以内。
 
 ## 3. 中文注释规范
 

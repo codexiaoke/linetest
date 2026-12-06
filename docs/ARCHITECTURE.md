@@ -231,7 +231,7 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 |---|---|---|
 | **运行时与包管理** | Node 24 LTS + `pnpm@10` Workspace + TypeScript 5.9 (`strict`) | 与 Electron 内置 Node 对齐，免原生编译直接使用 `node:sqlite` |
 | **桌面外壳与构建** | Electron 45+ + `electron-vite` + `electron-builder` | 主进程、工具桥、Preload、主界面与离屏窗口统一构建 |
-| **界面、主题与图标** | React 19 + CSS Modules + 语义化双主题 CSS 变量（`dark` 暗黑科技风 / `light` 白天明亮风）+ Hugeicons 图标库 | 自包含零外部本地库依赖；界面主题与视频成片主题严格隔离 |
+| **界面、主题与图标** | React 19 + `react-router`（`MemoryRouter`）+ CSS Modules + 语义化双主题 CSS 变量（`dark` 暗黑科技风 / `light` 白天明亮风）+ Hugeicons 图标库 | 内存路由不改动主帧文件 URL；界面主题与视频成片主题严格隔离 |
 | **质量门禁** | `vitest` + `eslint` (`typescript-eslint`) + `prettier` + `scripts/check-boundaries.ts` | 统一通过 `pnpm check:local` 纯本地一键执行 |
 
 ### 7.2 直接复用的成熟开源库（商业友好协议）
@@ -239,6 +239,7 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 | 子领域 | 采用方案 | 协议 | 职责与集成防坑规范 |
 |---|---|---|---|
 | **ACP 与工具桥** | `@agentclientprotocol/sdk` + `@modelcontextprotocol/server` (v2) + `zod` + `shell-path` | Apache-2.0 / MIT | 标准 ACP 宿主、内置 `stdio` 工具桥参数校验与 JSON Schema 转换、异步补齐 macOS `PATH` |
+| **桌面端内存路由** | `react-router` | MIT | 仅使用 `MemoryRouter` 管理欢迎页、工作台与设置分区，绝不触碰主帧 `file://` URL，保持 IPC 来源鉴权不变 |
 | **预览画布控制框** | `react-moveable` | MIT | 图层拖拽、八向缩放、旋转控制柄与对齐吸附线；松手一次性提交结构化 Command |
 | **时间轴手势** | `@use-gesture/react`（轨道变多时按需加 `@tanstack/react-virtual`） | MIT | 负责拖拽生命周期与取消边界，多轨语义时间轴视图自研 |
 | **代码块平滑演进** | `shiki` + `@shikijs/magic-move/core` | MIT | 仅在准备阶段调用 `/core` 生成跨步 Token 配对表并固化保存（规避默认挂钟超时差异），按帧位移由 `scene-runtime` 求值 |

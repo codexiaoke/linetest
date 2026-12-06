@@ -1,5 +1,4 @@
 import {
-  BrandLogo,
   Button,
   CreateWorkForm,
   Dialog,
@@ -54,19 +53,13 @@ export function TopToolbar({
   captureOpen?: boolean;
   onCaptureOpenChange?: (open: boolean) => void;
 }) {
-  const [panel, setPanel] = useState<'create' | 'history' | 'jobs' | 'export' | 'capture' | null>(
-    null,
-  );
-  const showCapture = captureOpen || panel === 'capture';
-  const openCapture = () => {
-    if (onCaptureOpenChange) onCaptureOpenChange(true);
-    else setPanel('capture');
-  };
+  const [panel, setPanel] = useState<'create' | 'history' | 'jobs' | 'export' | null>(null);
+  const showCapture = Boolean(captureOpen);
   const base = view.status === 'base';
   const options = { autoCursor: position.autoCursor ?? true, autoZoom: position.autoZoom ?? false };
   const recording = snapshot.capture.status !== 'idle' ? snapshot.capture : undefined;
   const captureTick = snapshot.captureInsertAtTick ?? tick;
-  const labels = { idle: '拍演示', countdown: '开录倒计时', recording: '录制中' };
+  const recordingLabel = snapshot.capture.status === 'countdown' ? '开录倒计时' : '录制中';
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -91,37 +84,52 @@ export function TopToolbar({
   return (
     <header className={s.toolbar}>
       <div className={s.topline}>
-        <Button
-          iconOnly
-          aria-label="首页"
-          title="返回首页查看已有作品"
-          onClick={() => void send({ type: 'close_work' })}
-        >
-          <Icon icon={Home01Icon} />
-        </Button>
-        <BrandLogo />
-        <strong className={s.project} title={view.workDirectory}>
-          {view.work.metadata.title}
-        </strong>
-        <Button
-          iconOnly
-          title="撤销"
-          aria-label="撤销"
-          disabled={!base || !snapshot.undoCount}
-          onClick={() => void send({ type: 'undo' })}
-        >
-          <Icon icon={Undo02Icon} />
-        </Button>
-        <Button
-          iconOnly
-          title="重做"
-          aria-label="重做"
-          disabled={!base || !snapshot.redoCount}
-          onClick={() => void send({ type: 'redo' })}
-        >
-          <Icon icon={Redo02Icon} />
-        </Button>
-        <div className={s.tools}>
+        <div className={s.left}>
+          <Button
+            iconOnly
+            aria-label="首页"
+            title="返回首页查看已有作品"
+            onClick={() => void send({ type: 'close_work' })}
+          >
+            <Icon icon={Home01Icon} />
+          </Button>
+          <Button
+            iconOnly
+            className={s.panelToggle}
+            aria-label="切换资源面板"
+            title="切换左侧资源面板"
+            aria-expanded={!position.resourcesCollapsed}
+            aria-controls="resource-drawer"
+            onClick={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}
+          >
+            <Icon icon={PanelLeftIcon} />
+          </Button>
+          <span className={s.divider} aria-hidden="true" />
+          <div className={s.history} role="group" aria-label="编辑历史">
+            <Button
+              iconOnly
+              title="撤销 (⌘Z)"
+              aria-label="撤销"
+              disabled={!base || !snapshot.undoCount}
+              onClick={() => void send({ type: 'undo' })}
+            >
+              <Icon icon={Undo02Icon} />
+            </Button>
+            <Button
+              iconOnly
+              title="重做 (⇧⌘Z)"
+              aria-label="重做"
+              disabled={!base || !snapshot.redoCount}
+              onClick={() => void send({ type: 'redo' })}
+            >
+              <Icon icon={Redo02Icon} />
+            </Button>
+          </div>
+        </div>
+        <div className={s.center}>
+          <strong className={s.project} title={view.workDirectory}>
+            {view.work.metadata.title}
+          </strong>
           <SegmentedControl<AspectRatio>
             label="成片画幅"
             value={view.work.aspectRatio}
@@ -134,39 +142,8 @@ export function TopToolbar({
               void send(command({ type: 'set_aspect_ratio', aspectRatio }))
             }
           />
-          <div className={s.panels} role="group" aria-label="面板布局">
-            <Button
-              iconOnly
-              aria-label="切换资源面板"
-              title="切换资源面板"
-              aria-expanded={!position.resourcesCollapsed}
-              aria-controls="resource-drawer"
-              onClick={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}
-            >
-              <Icon icon={PanelLeftIcon} />
-            </Button>
-            <Button
-              iconOnly
-              aria-label="切换智能体侧栏"
-              title="切换智能体侧栏"
-              aria-expanded={!position.agentCollapsed}
-              aria-controls="agent-sidebar"
-              onClick={() => update({ agentCollapsed: !position.agentCollapsed })}
-            >
-              <Icon icon={PanelRightIcon} />
-            </Button>
-          </div>
-          <Button
-            variant={recording ? 'danger' : 'ghost'}
-            disabled={!recording && !base}
-            aria-controls={recording ? 'recording-bar' : undefined}
-            onClick={() =>
-              recording ? document.getElementById('recording-bar')?.focus() : openCapture()
-            }
-          >
-            <Icon icon={RecordIcon} size={14} />
-            {labels[snapshot.capture.status]}
-          </Button>
+        </div>
+        <div className={s.right}>
           <DropdownMenu
             label="更多"
             items={[
@@ -214,6 +191,29 @@ export function TopToolbar({
           <Button iconOnly aria-label="设置" title="设置" onClick={openSettings}>
             <Icon icon={Settings02Icon} />
           </Button>
+          <Button
+            iconOnly
+            className={s.panelToggle}
+            aria-label="切换智能体侧栏"
+            title="切换右侧智能体侧栏"
+            aria-expanded={!position.agentCollapsed}
+            aria-controls="agent-sidebar"
+            onClick={() => update({ agentCollapsed: !position.agentCollapsed })}
+          >
+            <Icon icon={PanelRightIcon} />
+          </Button>
+          <span className={s.divider} aria-hidden="true" />
+          {recording && (
+            <Button
+              size="xs"
+              variant="danger"
+              aria-controls="recording-bar"
+              onClick={() => document.getElementById('recording-bar')?.focus()}
+            >
+              <Icon icon={RecordIcon} size={13} />
+              {recordingLabel}
+            </Button>
+          )}
           <Button variant="primary" disabled={!base} onClick={() => setPanel('export')}>
             导出 MP4
             <Icon icon={ArrowUpRight01Icon} size={13} />

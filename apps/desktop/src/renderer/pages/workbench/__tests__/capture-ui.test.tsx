@@ -77,5 +77,11 @@ it('录制状态显示计时与播放头对应的旁白，离开句尾即清空�
   for (const text of ['录制中', '节点编辑器', '01:05', '完成并入轨', '取消', '备用旁白'])
     expect(html).toContain(text);
   expect(toolbar(clip.range.endTick, recording)).not.toContain('备用旁白');
-  expect(toolbar(1, { status: 'idle' })).not.toContain('录制控制');
+  const idle = toolbar(1, { status: 'idle' });
+  expect(idle).not.toContain('录制控制');
+  expect(idle).not.toContain('Linetest');
+  expect(idle).not.toContain('拍演示');
+  expect(idle).toMatch(
+    /aria-label="首页"[\s\S]*aria-label="切换资源面板"[\s\S]*aria-label="撤销"[\s\S]*aria-label="成片画幅"[\s\S]*aria-label="更多"[\s\S]*aria-label="设置"[\s\S]*aria-label="切换智能体侧栏"[\s\S]*导出 MP4/,
+  );
 });

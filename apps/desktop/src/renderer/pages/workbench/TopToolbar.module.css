@@ -4,35 +4,65 @@
   background: var(--ui-panel);
   border-bottom: 1px solid var(--ui-line);
 }
-.topline,
-.tools,
-.previewBanner {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
 .topline {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
   height: 41px;
-  padding: 0 9px 0 calc(var(--ui-titlebar-inset) + 9px);
+  padding: 0 10px 0 calc(var(--ui-titlebar-inset) + 8px);
   -webkit-app-region: drag;
 }
 .topline :is(button, a, input, [role='combobox'], [role='radiogroup']) {
   -webkit-app-region: no-drag;
 }
+.left,
+.center,
+.right,
+.history,
+.previewBanner {
+  display: flex;
+  align-items: center;
+}
+.left {
+  justify-self: start;
+  gap: 2px;
+  min-width: 0;
+}
+.history {
+  gap: 2px;
+}
+.center {
+  justify-self: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.right {
+  justify-self: end;
+  gap: 3px;
+  min-width: 0;
+}
+.divider {
+  width: 1px;
+  height: 14px;
+  margin: 0 4px;
+  background: var(--ui-border);
+  flex: none;
+}
 .project {
   min-width: 0;
   max-width: 24ch;
-  margin: 0 4px;
-  padding-left: 10px;
-  border-left: 1px solid var(--ui-border);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
   font-weight: 580;
+  color: var(--ui-text);
 }
-.tools {
-  margin-left: auto;
+.panelToggle[aria-expanded='true'] {
+  color: var(--ui-text);
+  background: var(--ui-raised);
 }
 .previewBanner {
   min-height: 28px;
@@ -42,15 +72,4 @@
   color: var(--ui-warning);
   border-top: 1px solid var(--ui-line);
   font-size: 11px;
-}
-.panels {
-  display: flex;
-  gap: 2px;
-  margin-left: 3px;
-  padding-left: 6px;
-  border-left: 1px solid var(--ui-line);
-}
-.panels button[aria-expanded='true'] {
-  color: var(--ui-text);
-  background: var(--ui-raised);
 }

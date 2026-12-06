@@ -48,7 +48,15 @@ function evaluateLayer(
       (tick - clip.timing.range.startTick) /
         (clip.timing.range.endTick - clip.timing.range.startTick),
     );
-    layer.elements = evaluatePrimitives(payload.objects, payload.actions, tick, phase, box, view);
+    layer.elements = evaluatePrimitives(
+      payload.objects,
+      payload.actions,
+      tick,
+      phase,
+      box,
+      view,
+      work.theme,
+    );
   } else if (payload.kind === 'media') {
     const media = evaluateMedia(work, clip, tick, box, transform);
     if (!media) return;

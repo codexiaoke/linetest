@@ -110,14 +110,14 @@ export async function prepareWorkScenes(
   timeline: SceneTimeline,
   options: PrepareOptions = {},
 ): Promise<PreparedWorkScenes> {
-  const request = { work, timeline, mediaSources: options.mediaSources ?? {} };
+  const request = { version: 3 as const, work, timeline, mediaSources: options.mediaSources ?? {} };
   const json = JSON.stringify(request);
   const bytes = new TextEncoder().encode(json);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   const cacheKey = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join(
     '',
   );
-  if (options.cache?.version === 2 && options.cache.cacheKey === cacheKey)
+  if (options.cache?.version === request.version && options.cache.cacheKey === cacheKey)
     return freeze(options.cache);
   // 此处解析的是上面从已校验的契约输入生成的 JSON；同时隔离调用方引用和未设值的可选字段。
   const input: typeof request = JSON.parse(json);
@@ -143,7 +143,7 @@ export async function prepareWorkScenes(
     entries.map((entry) => prepareClip(entry, byId, input.work.visualTheme, assetKinds)),
   );
   return freeze({
-    version: 2,
+    version: input.version,
     cacheKey,
     fps: input.work.fps,
     theme: input.work.visualTheme,

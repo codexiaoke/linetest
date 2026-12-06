@@ -97,14 +97,14 @@ function textProblems(element: FrameElement, layer: FrameLayer, view: FrameViewp
   for (const p of parts) {
     if (p.kind !== 'text' && p.kind !== 'formula') continue;
     if (p.kind === 'text' && !p.text.trim()) continue;
-    small ||= p.fontPx * scale < minFont - EPSILON;
+    if (p.kind === 'formula' || !p.chrome) small ||= p.fontPx * scale < minFont - EPSILON;
     truncated ||= corners(p.box).some(
       (c) => !contains(local, c) || (p.kind === 'text' && p.clipBox && !contains(p.clipBox, c)),
     );
   }
   return { small, truncated };
 }
-/** 使用与渲染一致的像素框、字宽和变换检查。所有轨道的可见前景都参与遮挡检查，背景素材不属于前景元素。 */
+/** 使用与渲染一致的逻辑行框和像素变换检查。所有轨道的可见前景都参与遮挡检查，背景素材不属于前景元素。 */
 export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
   const issues: LayoutIssue[] = [];
   const safe = safeArea(frame.viewport);

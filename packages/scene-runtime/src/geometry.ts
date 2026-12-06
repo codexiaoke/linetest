@@ -1,13 +1,24 @@
 import type { Box, FrameViewport, Point } from './frame-types.js';
 import { mix } from './math-sampling.js';
 
-/** 与 SVG textLength 使用同一字宽模型，字形可由作品字体替换，换行和对齐不随系统测量漂移。 */
-export function textEm(text: string): number {
+// 常见无衬线字体的 ASCII 字宽（千分之一 em），无本机字体度量时也能给比例文字预留自然宽度。
+const SANS_ADVANCES = [
+  278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
+  556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
+  611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
+  667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
+  222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+];
+/** 返回确定性的排版估宽（em）。绘制时保留作品字体的真实字形，质检使用同一逻辑框。 */
+export function textEm(text: string, family: 'sans' | 'mono' = 'sans'): number {
   let em = 0;
   for (const char of text) {
     if (/\p{Mark}/u.test(char) || char === '\u200d') continue;
-    if (char === '\t') em += 2.4;
-    else em += (char.codePointAt(0) ?? 0) >= 0x2e80 ? 1 : 0.6;
+    const code = char.codePointAt(0) ?? 0;
+    if (char === '\t') em += family === 'mono' ? 2.4 : 1.112;
+    else if (code >= 0x2e80) em += 1;
+    else if (family === 'mono') em += 0.6;
+    else em += (SANS_ADVANCES[code - 32] ?? 600) / 1000;
   }
   return em;
 }

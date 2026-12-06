@@ -6,6 +6,7 @@ import type {
   FrameLayer,
   FrameMedia,
   Part,
+  TextPart,
 } from './frame-types.js';
 import { center, intersection } from './geometry.js';
 import { hashStableSeed } from './math-sampling.js';
@@ -22,35 +23,97 @@ const escape = (v: string) =>
 const attrs = (b: Box) => `x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}"`;
 const rect = (b: Box, extra: string) => `<rect ${attrs(b)} ${extra}/>`;
 // 引号、控制符和 CSS 元字符转义后只作为一个字体家族名使用。
-const fontName = (value: string) =>
-  "'" +
-  Array.from(value, (ch) =>
-    /[\p{L}\p{N} _-]/u.test(ch) ? ch : '\\' + ch.codePointAt(0)?.toString(16) + ' ',
-  ).join('') +
-  "'";
+function fontName(value: string): string {
+  if (
+    /^(sans-serif|serif|monospace|system-ui|ui-monospace|ui-serif|ui-sans-serif|cursive|fantasy|math|emoji|fangsong)$/i.test(
+      value,
+    )
+  )
+    return value;
+  return (
+    "'" +
+    Array.from(value, (ch) =>
+      /[\p{L}\p{N} _-]/u.test(ch) ? ch : '\\' + ch.codePointAt(0)?.toString(16) + ' ',
+    ).join('') +
+    "'"
+  );
+}
 
-function renderPart(p: Part, theme: Theme, id: string): string {
+const FONT_STACKS = {
+  mono: "ui-monospace, 'JetBrains Mono', 'SFMono-Regular', monospace",
+  sans: 'system-ui, sans-serif',
+};
+function renderText(p: TextPart, theme: Theme, glyphs: string): string {
+  const anchor = p.textAnchor ?? 'start';
+  let x = p.box.x;
+  if (anchor === 'middle') x += p.box.width / 2;
+  if (anchor === 'end') x += p.box.width;
+  const family = p.fontFamily ? ` font-family="${FONT_STACKS[p.fontFamily]}"` : '';
+  const weight = p.fontWeight ? ` font-weight="${p.fontWeight}"` : '';
+  // 中央基线对齐整个行框，为中英文的上伸和下行字形同时预留空间。
+  return `<text x="${x}" y="${p.box.y + p.box.height / 2}" dominant-baseline="central" text-anchor="${anchor}" font-size="${p.fontPx}"${family}${weight} fill="${escape(p.colorHex ?? theme[p.ink])}" opacity="${p.opacity}" xml:space="preserve">${glyphs}</text>`;
+}
+function renderPart(p: Part, theme: Theme, id: string, arrowId: string): string {
   if (p.opacity <= 0) return '';
   switch (p.kind) {
-    case 'rect':
-      return rect(p.box, `fill="${theme[p.ink]}" opacity="${p.opacity}"`);
+    case 'rect': {
+      const radius = p.rx === undefined ? '' : ` rx="${p.rx}"`;
+      const stroke = p.stroke
+        ? ` stroke="${theme[p.stroke]}" stroke-opacity="${p.strokeOpacity ?? p.opacity}" stroke-width="${p.strokeWidth ?? 1}"`
+        : '';
+      return rect(
+        p.box,
+        `fill="${escape(p.fillHex ?? theme[p.ink])}" fill-opacity="${p.opacity}"${radius}${stroke}`,
+      );
+    }
     case 'text': {
       if (!p.text) return '';
-      const text = `<text x="${p.box.x}" y="${p.box.y + p.fontPx}" font-size="${p.fontPx}" textLength="${p.box.width}" lengthAdjust="spacingAndGlyphs" fill="${theme[p.ink]}" opacity="${p.opacity}" xml:space="preserve">${escape(p.text)}</text>`;
+      const text = renderText(p, theme, escape(p.text.replaceAll('\t', '    ')));
       return p.clipBox ? clipTo(id, p.clipBox, text) : text;
     }
-    case 'path':
-      return `<path d="${escape(p.d)}" fill="none" stroke="${theme[p.ink]}" stroke-width="${p.strokePx}" opacity="${p.opacity}" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="${1 - p.progress}"/>`;
+    case 'path': {
+      const cap = p.strokeLinecap ? ' stroke-linecap="round"' : '';
+      const marker = p.arrowEnd && p.progress >= 1 ? ` marker-end="url(#${arrowId})"` : '';
+      const path = `<path d="${escape(p.d)}" fill="none" stroke="${theme[p.ink]}" stroke-width="${p.strokePx}"${cap}${marker} opacity="${p.opacity}"`;
+      const reveal = `pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="${1 - p.progress}"`;
+      if (!p.dashed) return `${path} ${reveal}/>`;
+      const dashed = `${path} stroke-dasharray="${3 * p.strokePx} ${2 * p.strokePx}"/>`;
+      if (p.progress >= 1) return dashed;
+      return `<defs><mask id="${id}" maskUnits="userSpaceOnUse"><path d="${escape(p.d)}" fill="none" stroke="white" stroke-width="${p.strokePx * 2}" ${reveal}/></mask></defs><g mask="url(#${id})">${dashed}</g>`;
+    }
     case 'formula':
-      return `<foreignObject ${attrs(p.box)} overflow="visible" opacity="${p.opacity}"><div xmlns="http://www.w3.org/1999/xhtml" style="white-space:nowrap;font-size:${p.fontPx}px;color:${theme.foreground}">${p.html}</div></foreignObject>`;
+      return `<foreignObject ${attrs(p.box)} overflow="visible" opacity="${p.opacity}"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;white-space:nowrap;font-size:${p.fontPx}px;color:${theme.foreground}">${p.html}</div></foreignObject>`;
   }
 }
-function renderElement(e: FrameElement, theme: Theme, id: string): string {
+function renderElement(e: FrameElement, theme: Theme, id: string, arrowId: string): string {
   const c = center(e.box);
   const rotation = e.morph?.rotationDegrees ?? 0;
   const rotate = rotation ? ` transform="rotate(${rotation} ${c.x} ${c.y})"` : '';
-  return `<svg${rotate} data-element-id="${escape(e.id)}" ${attrs(e.box)} viewBox="0 0 ${e.width} ${e.height}" preserveAspectRatio="none" opacity="${e.opacity}" overflow="hidden">${e.parts.map((p, i) => renderPart(p, theme, id + 'p' + i)).join('')}</svg>`;
+  let content: string;
+  if (e.kind === 'subtitle') {
+    // 单行字幕的逐词色块由 SVG 连续排字，连字和字距都使用作品字体自身的度量。
+    const runs = e.parts.filter((p) => p.kind === 'text');
+    const band = e.parts.filter((p) => p.kind !== 'text');
+    content = band.map((p, i) => renderPart(p, theme, id + 'p' + i, arrowId)).join('');
+    const first = runs[0];
+    if (first) {
+      const spans = runs
+        .map(
+          (p) => `<tspan fill="${theme[p.ink]}">${escape(p.text.replaceAll('\t', '    '))}</tspan>`,
+        )
+        .join('');
+      content += renderText(
+        { ...first, textAnchor: 'middle', box: { ...first.box, x: 0, width: e.width } },
+        theme,
+        spans,
+      );
+    }
+  } else {
+    content = e.parts.map((p, i) => renderPart(p, theme, id + 'p' + i, arrowId)).join('');
+  }
+  return `<svg${rotate} data-element-id="${escape(e.id)}" ${attrs(e.box)} viewBox="0 0 ${e.width} ${e.height}" preserveAspectRatio="none" opacity="${e.opacity}" overflow="hidden">${content}</svg>`;
 }
+
 function clipTo(id: string, b: Box, content: string) {
   return `<defs><clipPath id="${id}">${rect(b, '')}</clipPath></defs><g clip-path="url(#${id})">${content}</g>`;
 }
@@ -155,13 +218,15 @@ function renderLayer(
   frame: EvaluatedFrame,
   id: string,
   images: MediaFrameImages,
+  prefix: string,
 ): string {
-  let content = layer.elements.map((e, i) => renderElement(e, frame.theme, id + 'o' + i)).join('');
+  let content = layer.elements
+    .map((e, i) => renderElement(e, frame.theme, id + 'o' + i, prefix + 'arrow'))
+    .join('');
   if (layer.media)
     content = renderMedia(layer.media, layer.box, frame.theme, id + 'm', images) + content;
   // 主镜头拥有自己的底色，滑入或擦除时会盖住上一镜；叠加轨保留透明区域。
-  if (layer.trackKind === 'main')
-    content = rect(layer.box, `fill="${frame.theme.background}"`) + content;
+  if (layer.trackKind === 'main') content = backdrop(layer.box, frame.theme, prefix) + content;
   for (const [index, effect] of layer.effects.entries())
     content = composite(effect, content, layer, frame.theme, id + 'e' + index);
   const c = center(layer.box);
@@ -173,6 +238,17 @@ function renderLayer(
       content,
     );
   return `<g data-clip-id="${escape(layer.clipId)}" opacity="${layer.opacity}" style="mix-blend-mode:${layer.blendMode}">${content}</g>`;
+}
+/** 主轨与根画布共用作品底板；标记和纹理均在当前独立 SVG 内解析。 */
+function backdrop(box: Box, theme: Theme, prefix: string) {
+  return (
+    rect(box, `fill="${theme.background}"`) +
+    rect(box, `fill="url(#${prefix}glow)"`) +
+    rect(box, `fill="url(#${prefix}dots)"`)
+  );
+}
+function frameDefs(theme: Theme, prefix: string, unit: number) {
+  return `<defs><radialGradient id="${prefix}glow" cx="0.48" cy="0" r="0.86"><stop offset="0" stop-color="${theme.accent}" stop-opacity="0.10"/><stop offset="1" stop-color="${theme.accent}" stop-opacity="0"/></radialGradient><pattern id="${prefix}dots" width="${24 * unit}" height="${24 * unit}" patternUnits="userSpaceOnUse"><circle cx="${12 * unit}" cy="${12 * unit}" r="${unit}" fill="${theme.foreground}" opacity="0.06"/></pattern><marker id="${prefix}arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0.8 0.8L7.2 4L0.8 7.2L2.2 4Z" fill="context-stroke"/></marker></defs>`;
 }
 /** 输出独立 SVG 片段。素材只接受已解码的内嵌帧，缺帧保留可定位的占位；公式与选取属性来自可信求值结果。 */
 export function renderFrameToHtml(
@@ -188,7 +264,7 @@ export function renderFrameToHtml(
   // 快照对照可能在同一文档中显示相同帧号的两个不同画面，SVG 引用按求值内容区分。
   const prefix = 'lt' + hashStableSeed(JSON.stringify(frame)).toString(36) + 'l';
   const layers = frame.layers
-    .map((l, i) => renderLayer(l, frame, prefix + i, mediaFrames))
+    .map((l, i) => renderLayer(l, frame, prefix + i, mediaFrames, prefix))
     .join('');
-  return `<svg class="linetest-frame" xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="all:initial;display:block;isolation:isolate;overflow:hidden;background-color:${theme.background.slice(0, 7)};width:${w}px;height:${h}px;color:${theme.foreground};font-family:${escape(fontName(theme.fontFamily))}">${css}${rect({ x: 0, y: 0, width: w, height: h }, `fill="${theme.background}"`)}${layers}</svg>`;
+  return `<svg class="linetest-frame" xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="all:initial;display:block;isolation:isolate;overflow:hidden;background-color:${theme.background.slice(0, 7)};width:${w}px;height:${h}px;color:${theme.foreground};font-family:${escape(fontName(theme.fontFamily))},sans-serif">${css}${frameDefs(theme, prefix, Math.min(w, h) / 1080)}${backdrop({ x: 0, y: 0, width: w, height: h }, theme, prefix)}${layers}</svg>`;
 }

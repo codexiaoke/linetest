@@ -1,5 +1,6 @@
 import type {
   Box,
+  EvaluatedFrame,
   FrameElement,
   FrameViewport,
   Part,
@@ -7,7 +8,7 @@ import type {
   TimedAction,
 } from '../frame-types.js';
 import { relativeBox, safeArea } from '../geometry.js';
-import { clamp, mix } from '../math-sampling.js';
+import { mix } from '../math-sampling.js';
 import {
   latest,
   matches,
@@ -16,8 +17,9 @@ import {
   stepPosition,
   type ActionSample,
 } from './actions.js';
-import { codeParts, graphParts } from './code-graph.js';
-import { panel, textPart } from './parts.js';
+import { graphParts } from './graph.js';
+import { windowParts } from './windows.js';
+import { centeredLabel, panel, textPart } from './parts.js';
 
 /** 按作品画幅的安全区域排列对象，竖版单列，横版根据对象数分列。几何值同时供 SVG 和质检消费。 */
 function objectBox(layer: Box, viewport: FrameViewport, count: number, index: number): Box {
@@ -47,6 +49,7 @@ function matrixParts(
   font: number,
   pad: number,
   samples: ActionSample[],
+  unit: number,
 ): Part[] {
   const cols = Math.max(1, ...object.cells.map((r) => r.length));
   const w = (box.width - 2 * pad) / cols,
@@ -59,18 +62,17 @@ function matrixParts(
           (s) => s.started && s.action.kind === kind && matches(s, '', r * cols + c, r, c),
         )?.progress ?? 0;
       const fontPx = Math.min(font, h * 0.55);
+      const glow = hit('highlight'),
+        rx = 8 * unit;
       return [
-        panel(cell, 'foreground', 0.09 + 0.18 * hit('highlight')),
-        panel({ ...cell, width: cell.width * hit('fill') }, 'accent', 0.65),
-        textPart(
-          String(value),
-          cell.x + fontPx * 0.2,
-          cell.y + (cell.height - 1.25 * fontPx) / 2,
-          fontPx,
-          hit('highlight') ? 'accent' : 'foreground',
-          1,
-          cell,
-        ),
+        panel(cell, glow ? 'accent' : 'foreground', 0.06 + 0.16 * glow, {
+          rx,
+          stroke: glow ? 'accent' : 'foreground',
+          strokeOpacity: 0.22 + 0.72 * glow,
+          strokeWidth: unit,
+        }),
+        panel({ ...cell, width: cell.width * hit('fill') }, 'accent', 0.28, { rx }),
+        centeredLabel(String(value), cell, fontPx),
       ];
     }),
   );
@@ -82,6 +84,7 @@ function queueParts(
   font: number,
   pad: number,
   samples: ActionSample[],
+  unit: number,
 ): Part[] {
   const actions = samples.filter((s) => s.action.kind === 'enqueue');
   const total = Math.max(1, object.items.length),
@@ -109,17 +112,18 @@ function queueParts(
       width: w * 0.92,
       height: box.height * 0.3,
     };
+    const glow =
+      samples.findLast(
+        (s) => s.started && s.action.kind === 'highlight' && matches(s, item.id, index),
+      )?.progress ?? 0;
     return [
-      panel(cell, 'accent', 0.28 * visible),
-      textPart(
-        item.label,
-        cell.x + font * 0.25,
-        cell.y + (cell.height - font * 1.25) / 2,
-        font,
-        'foreground',
-        visible,
-        cell,
-      ),
+      panel(cell, glow ? 'accent' : 'foreground', (0.07 + 0.2 * glow) * visible, {
+        rx: 8 * unit,
+        stroke: glow ? 'accent' : 'foreground',
+        strokeWidth: unit,
+        strokeOpacity: (0.24 + 0.72 * glow) * visible,
+      }),
+      centeredLabel(item.label, cell, font, 'foreground', visible),
     ];
   });
 }
@@ -131,62 +135,91 @@ function content(
   pad: number,
   phase: number,
   samples: ActionSample[],
+  unit: number,
+  surface: string,
 ): Part[] {
+  const highlight = latest(samples, 'highlight')?.progress ?? 0;
+  const card = () =>
+    panel(box, 'background', 1, {
+      rx: 14 * unit,
+      fillHex: surface,
+      stroke: highlight ? 'accent' : 'foreground',
+      strokeWidth: unit,
+      strokeOpacity: 0.2 + 0.75 * highlight,
+    });
   switch (object.kind) {
     case 'code_stepper':
-      return codeParts(
-        object.keyedSteps,
-        stepPosition(samples, object.keyedSteps.length - 1, phase),
-        font,
-        pad,
-      );
-    case 'diagram_graph':
-      return graphParts(object.graph, box, font, samples);
     case 'terminal_box': {
-      const count = 1 + stepPosition(samples, Math.max(0, object.lines.length - 1), phase);
-      return object.lines.flatMap((line, i) =>
-        i < count
-          ? [textPart(line, pad, pad + i * font * 1.35, font, 'foreground', clamp(count - i))]
-          : [],
+      const steps = object.kind === 'code_stepper' ? object.keyedSteps.length : object.lines.length;
+      return windowParts(
+        object,
+        box,
+        font,
+        unit,
+        stepPosition(samples, Math.max(0, steps - 1), phase),
+        surface,
+        highlight,
       );
     }
+    case 'diagram_graph':
+      return graphParts(object.graph, box, font, unit, samples, surface);
     case 'matrix_grid':
-      return matrixParts(object, box, font, pad, samples);
+      return matrixParts(object, box, font, pad, samples, unit);
     case 'queue_track':
-      return queueParts(object, box, font, pad, samples);
+      return queueParts(object, box, font, pad, samples, unit);
     case 'callout_card': {
       const compare = latest(samples, 'compare')?.progress ?? 0;
       const split = latest(samples, 'decompose')?.progress ?? 0;
-      const x = pad + box.width * 0.45 * compare;
+      const inset = pad * 1.45;
+      const x = inset + box.width * 0.45 * compare;
       return [
-        textPart(object.title, pad, pad, font * 1.2, 'accent'),
+        card(),
+        panel(
+          {
+            x: pad * 0.45,
+            y: inset,
+            width: 4 * unit,
+            height: Math.min(box.height - 2 * inset, font * 1.55),
+          },
+          'accent',
+          1,
+          { rx: 2 * unit },
+        ),
+        textPart(object.title, inset, inset, font * 1.15, 'foreground', 1, { fontWeight: 700 }),
         ...object.body
           .split('\n')
           .map((line, i) =>
             textPart(
               line,
               x,
-              pad + mix(2 * font, 0, compare) + i * font * 1.3 + split * font,
+              inset + mix(1.95 * font, 0, compare) + i * font * 1.5 + split * font,
               font,
             ),
           ),
       ];
     }
-    case 'math_formula':
+    case 'math_formula': {
+      const width = object.formula.widthEm * font,
+        height = object.formula.heightEm * font;
+      const band = { x: box.width * 0.12, y: unit, width: box.width * 0.76, height: 2 * unit };
       return [
+        card(),
+        panel({ ...band, height: 5 * unit }, 'accent', 0.07, { rx: 2.5 * unit }),
+        panel(band, 'accent', 0.36, { rx: unit }),
         {
           kind: 'formula',
           html: object.formula.html,
           fontPx: font,
           box: {
-            x: pad,
-            y: pad,
-            width: object.formula.widthEm * font,
-            height: object.formula.heightEm * font,
+            x: (box.width - width) / 2,
+            y: (box.height - height) / 2,
+            width,
+            height,
           },
           opacity: 1,
         },
       ];
+    }
   }
 }
 
@@ -197,7 +230,20 @@ export function evaluatePrimitives(
   phase: number,
   layer: Box,
   viewport: FrameViewport,
+  theme: EvaluatedFrame['theme'],
 ): FrameElement[] {
+  // 边框与装饰以 1080 短边画幅为基准，720p 预览与 4K 导出保持相同相对尺度。
+  const unit = Math.min(viewport.widthPx, viewport.heightPx) / 1080;
+  const surface =
+    '#' +
+    [1, 3, 5]
+      .map((offset) => {
+        const channel = (hex: string) => parseInt(hex.slice(offset, offset + 2), 16);
+        return Math.round(mix(channel(theme.background), channel(theme.foreground), 0.055))
+          .toString(16)
+          .padStart(2, '0');
+      })
+      .join('');
   return objects.map((object, index) => {
     const box = objectBox(layer, viewport, objects.length, index);
     const samples = sampleActions(
@@ -210,12 +256,8 @@ export function evaluatePrimitives(
       box.width * 0.12,
     );
     const pad = font * 0.55;
-    const highlight = latest(samples, 'highlight')?.progress ?? 0;
     const local = { x: 0, y: 0, width: box.width, height: box.height };
-    const parts: Part[] = [panel(local, 'foreground', 0.07)];
-    if (highlight && object.kind !== 'matrix_grid' && object.kind !== 'diagram_graph')
-      parts.push(panel(local, 'accent', highlight * 0.24));
-    parts.push(...content(object, local, font, pad, phase, samples));
+    const parts = content(object, local, font, pad, phase, samples, unit, surface);
     const count = latest(samples, 'count');
     if (count)
       parts.push(

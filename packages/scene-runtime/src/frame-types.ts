@@ -55,8 +55,11 @@ export interface CodeToken {
   readonly row: number;
   readonly columnEm: number;
   readonly accent: boolean;
+  /** 准备时由作品底色选定的 Shiki 语法色。 */
+  readonly color?: string;
 }
 export interface CodeStep {
+  readonly lineCount: number;
   readonly tokens: readonly CodeToken[];
   readonly pairs: readonly { readonly from: number; readonly to: number }[];
 }
@@ -67,6 +70,9 @@ export interface GraphGeometry {
   readonly edges: readonly {
     readonly id: string;
     readonly label: string;
+    readonly from: string;
+    readonly to: string;
+    readonly labelCenter?: Point;
     readonly points: readonly Point[];
   }[];
 }
@@ -76,7 +82,12 @@ export interface Formula {
   readonly heightEm: number;
 }
 export type PreparedObject =
-  | (Extract<SceneObject, { kind: 'code_stepper' }> & { readonly keyedSteps: readonly CodeStep[] })
+  | (Extract<SceneObject, { kind: 'code_stepper' }> & {
+      readonly keyedSteps: readonly CodeStep[];
+      readonly editorBackground: string;
+      readonly maxLineCount: number;
+      readonly maxLineEm: number;
+    })
   | (Extract<SceneObject, { kind: 'diagram_graph' }> & { readonly graph: GraphGeometry })
   | (Extract<SceneObject, { kind: 'math_formula' }> & { readonly formula: Formula })
   | Exclude<SceneObject, { kind: 'code_stepper' | 'diagram_graph' | 'math_formula' }>;
@@ -113,7 +124,7 @@ export interface PreparedClip {
 }
 /** 可写入 JSON 缓存的固化值；所有深层成员在准备返回前都会冻结。 */
 export interface PreparedWorkScenes {
-  readonly version: 2;
+  readonly version: 3;
   readonly cacheKey: string;
   readonly fps: Readonly<RationalFps>;
   readonly theme: Readonly<WorkVisualTheme>;
@@ -139,11 +150,38 @@ export interface TextPart {
   opacity: number;
   key?: string;
   clipBox?: Box;
+  fontFamily?: 'mono' | 'sans';
+  fontWeight?: number;
+  colorHex?: string;
+  textAnchor?: 'start' | 'middle' | 'end';
+  /** 窗口栏和行号允许使用辅助字号，超框仍参与质检。 */
+  chrome?: boolean;
+}
+export interface RectPart {
+  kind: 'rect';
+  box: Box;
+  ink: Ink;
+  opacity: number;
+  rx?: number;
+  stroke?: Ink;
+  strokeOpacity?: number;
+  strokeWidth?: number;
+  fillHex?: string;
 }
 export type Part =
   | TextPart
-  | { kind: 'rect'; box: Box; ink: Ink; opacity: number }
-  | { kind: 'path'; d: string; ink: Ink; progress: number; strokePx: number; opacity: number }
+  | RectPart
+  | {
+      kind: 'path';
+      d: string;
+      ink: Ink;
+      progress: number;
+      strokePx: number;
+      opacity: number;
+      arrowEnd?: boolean;
+      strokeLinecap?: 'round';
+      dashed?: boolean;
+    }
   | { kind: 'formula'; box: Box; fontPx: number; html: string; opacity: number };
 export interface FrameElement {
   id: string;

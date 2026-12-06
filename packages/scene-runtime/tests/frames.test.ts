@@ -284,8 +284,10 @@ it('代码步进冷准备无需读取配对挂钟，重复标识符和跨行移�
     clock.mockRestore();
   }
   expect(second).toStrictEqual(first);
-  const legacy = JSON.parse(JSON.stringify({ ...first, version: 1, clips: [] }));
-  expect(await prepareWorkScenes(w, timeline, { cache: legacy })).toStrictEqual(first);
+  for (const version of [1, 2]) {
+    const legacy = JSON.parse(JSON.stringify({ ...first, version, clips: [] }));
+    expect(await prepareWorkScenes(w, timeline, { cache: legacy })).toStrictEqual(first);
+  }
   expect(renderFrameToHtml(evalFrame(second, 14, wide))).toBe(
     renderFrameToHtml(evalFrame(first, 14, wide)),
   );

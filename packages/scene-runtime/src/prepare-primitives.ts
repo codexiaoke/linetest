@@ -6,7 +6,6 @@ import { getStroke } from 'perfect-freehand';
 import { bundledLanguages, getSingletonHighlighter, type BundledLanguage } from 'shiki';
 import type { EffectSpec, WorkVisualTheme } from '@linetest/contracts';
 import type {
-  CodeStep,
   CodeToken,
   GraphGeometry,
   Point,
@@ -19,26 +18,30 @@ import { hashStableSeed } from './math-sampling.js';
 function isBundled(lang: string): lang is BundledLanguage {
   return Object.hasOwn(bundledLanguages, lang);
 }
-function positionTokens(info: KeyedTokensInfo): CodeToken[] {
+function positionTokens(info: KeyedTokensInfo) {
   let row = 0,
     columnEm = 0;
-  const positioned: CodeToken[] = [];
+  let maxLineEm = 0;
+  const tokens: CodeToken[] = [];
   for (const token of info.tokens) {
     if (token.content === '\n') {
       row++;
       columnEm = 0;
       continue;
     }
-    positioned.push({
+    tokens.push({
       key: token.key,
       text: token.content,
       row,
       columnEm,
       accent: !!token.color && token.color.toLowerCase() !== info.fg?.toLowerCase(),
+      ...(token.color ? { color: token.color } : {}),
     });
-    columnEm += textEm(token.content);
+    columnEm += textEm(token.content, 'mono');
+    maxLineEm = Math.max(maxLineEm, columnEm);
   }
-  return positioned;
+  // Magic Move 在每个源行（包括末尾空行）后面发出一个换行 token。
+  return { tokens, lineCount: Math.max(1, row), maxLineEm };
 }
 /** 相同前后缀先继承键，中段按同文 Token 的出现次序一对一消费。
  * 移动的标识符也能找回旧键；匹配只取决于两步分词，不使用挂钟超时。
@@ -75,43 +78,66 @@ function inheritTokenKeys(previous: KeyedTokensInfo, current: KeyedTokensInfo): 
 }
 async function prepareCode(
   object: Extract<SceneObject, { kind: 'code_stepper' }>,
-): Promise<CodeStep[]> {
+  theme: Readonly<WorkVisualTheme>,
+): Promise<Extract<PreparedObject, { kind: 'code_stepper' }>> {
+  // 成片底色为 sRGB，按线性相对亮度选择对比度更高的一套语法色。
+  const linear = (offset: number) => {
+    const channel = parseInt(theme.background.slice(offset, offset + 2), 16) / 255;
+    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  };
+  const luminance = 0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5);
+  const themeName = luminance < 0.179 ? 'github-dark-default' : 'github-light-default';
   const lang = isBundled(object.language) ? object.language : 'text';
-  const highlighter = await getSingletonHighlighter({ langs: [lang], themes: ['github-light'] });
+  const highlighter = await getSingletonHighlighter({ langs: [lang], themes: [themeName] });
   let previous: KeyedTokensInfo | undefined;
   let previousPositions = new Map<string, number>();
-  return object.steps.map((code, index) => {
+  let maxLineCount = 1,
+    maxLineEm = 0;
+  const keyedSteps = object.steps.map((code, index) => {
     // TextMate 默认还有限时分词；0 关闭截断，冷准备不随 CPU 负载变化。
     const current = codeToKeyedTokens(highlighter, code, {
       lang,
-      theme: 'github-light',
+      theme: themeName,
       tokenizeTimeLimit: 0,
     });
     // 同样的源代码可能在后续步骤重新出现，只有配对成功才继承旧键。
     for (const token of current.tokens) token.key = index + '-' + token.key;
     if (previous) inheritTokenKeys(previous, current);
-    const tokens = positionTokens(current);
+    const { tokens, lineCount, maxLineEm: stepWidth } = positionTokens(current);
     const pairs = tokens.flatMap((token, to) => {
       const from = previousPositions.get(token.key);
       return from === undefined ? [] : [{ from, to }];
     });
     previous = current;
     previousPositions = new Map(tokens.map((t, i) => [t.key, i]));
-    return { tokens, pairs };
+    maxLineCount = Math.max(maxLineCount, lineCount);
+    maxLineEm = Math.max(maxLineEm, stepWidth);
+    return { tokens, pairs, lineCount };
   });
+  return {
+    ...object,
+    keyedSteps,
+    editorBackground: highlighter.getTheme(themeName).bg,
+    maxLineCount,
+    maxLineEm,
+  };
 }
 
 function prepareGraph(object: Extract<SceneObject, { kind: 'diagram_graph' }>): GraphGeometry {
   const graph = new Graph<GraphLabel, NodeLabel, EdgeLabel>({ multigraph: true });
-  graph.setGraph({ rankdir: 'LR', ranksep: 40, nodesep: 20 });
+  graph.setGraph({ rankdir: 'LR', ranksep: 58, nodesep: 26 });
   const key = (id: string) => 'n:' + id;
   for (const node of object.nodes)
-    graph.setNode(key(node.id), { width: Math.max(48, textEm(node.label) * 18 + 24), height: 40 });
+    graph.setNode(key(node.id), { width: Math.max(68, textEm(node.label) * 18 + 32), height: 44 });
   for (const edge of object.edges)
     graph.setEdge(
       key(edge.from),
       key(edge.to),
-      { width: textEm(edge.label ?? '') * 16, height: edge.label ? 20 : 0 },
+      {
+        width: edge.label ? textEm(edge.label) * 16 + 16 : 0,
+        height: edge.label ? 24 : 0,
+        labelpos: 'c',
+      },
       edge.id,
     );
   if (!object.nodes.length) return { width: 0, height: 0, nodes: [], edges: [] };
@@ -124,11 +150,15 @@ function prepareGraph(object: Extract<SceneObject, { kind: 'diagram_graph' }>): 
       // Dagre 的节点 x/y 是中心；保持这一语义，抽帧时才转换到图层坐标。
       return { ...node, x, y, width, height };
     }),
-    edges: object.edges.map((edge) => ({
-      id: edge.id,
-      label: edge.label ?? '',
-      points: graph.edge(key(edge.from), key(edge.to), edge.id).points ?? [],
-    })),
+    edges: object.edges.map((edge) => {
+      const { points, x, y } = graph.edge(key(edge.from), key(edge.to), edge.id);
+      return {
+        ...edge,
+        label: edge.label ?? '',
+        points: points ?? [],
+        ...(x !== undefined && y !== undefined ? { labelCenter: { x, y } } : {}),
+      };
+    }),
   };
 }
 
@@ -138,7 +168,7 @@ export async function prepareObject(
 ): Promise<PreparedObject> {
   switch (object.kind) {
     case 'code_stepper':
-      return { ...object, keyedSteps: await prepareCode(object) };
+      return prepareCode(object, theme);
     case 'diagram_graph':
       return { ...object, graph: prepareGraph(object) };
     case 'math_formula': {

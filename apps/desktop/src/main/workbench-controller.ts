@@ -67,6 +67,7 @@ export class WorkbenchHostController {
       undoCount: editor?.undoCount ?? 0,
       redoCount: editor?.redoCount ?? 0,
       snapshots: opened?.snapshots ?? [],
+      recentWorks: this.preferences.recentWorks,
       jobs: editor?.repo.index.jobs() ?? [],
       preferredAgent: this.preferences.preferredAgent,
       session: editor?.log.state ?? {
@@ -174,7 +175,7 @@ export class WorkbenchHostController {
         recentWorks: [
           { path: repo.directory, title: repo.work.metadata.title },
           ...this.preferences.recentWorks.filter((r) => r.path !== repo.directory),
-        ],
+        ].slice(0, 20),
       });
       this.current = { editor, acp, queue, snapshots };
       this.broadcast();
@@ -194,6 +195,7 @@ export class WorkbenchHostController {
     if (this.closed) throw new Error('工作台已关闭');
     if (req.type === 'create_work' || req.type === 'open_work')
       return this.sequence(() => this.open(req));
+    if (req.type === 'close_work') return this.sequence(() => this.detach());
     if (req.type === 'set_preferred_agent')
       return this.sequence(async () => {
         const current = this.current;
@@ -214,6 +216,14 @@ export class WorkbenchHostController {
     if (this.closed) throw new Error('工作台已关闭');
     if (req.type === 'set_ui_theme') {
       this.writeConfig({ ...this.preferences, uiTheme: req.uiTheme });
+      this.broadcast();
+      return;
+    }
+    if (req.type === 'remove_recent_work') {
+      this.writeConfig({
+        ...this.preferences,
+        recentWorks: this.preferences.recentWorks.filter((r) => r.path !== req.path),
+      });
       this.broadcast();
       return;
     }

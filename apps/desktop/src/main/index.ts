@@ -11,7 +11,23 @@ import { exportWorkToMp4 } from './media-exporter.js';
 import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
 import { WorkbenchHostController } from './workbench-controller.js';
 
-const renderer = new URL('../renderer/renderer/index.html', import.meta.url);
+/** 仅在未打包开发模式且环境变量指向本机 Vite 服务时加载热更新入口，否则锁定打包后的本地文件。 */
+function resolveRendererEntry(): { url: URL; isDev: boolean } {
+  const base = !app.isPackaged ? process.env['ELECTRON_RENDERER_URL'] : undefined;
+  if (base) {
+    const url = new URL('renderer/index.html', base.endsWith('/') ? base : base + '/');
+    if (
+      url.protocol === 'http:' &&
+      (url.hostname === 'localhost' || url.hostname === '127.0.0.1')
+    ) {
+      return { url, isDev: true };
+    }
+  }
+  return { url: new URL('../renderer/renderer/index.html', import.meta.url), isDev: false };
+}
+
+const rendererEntry = resolveRendererEntry();
+const renderer = rendererEntry.url;
 let controller: WorkbenchHostController | undefined;
 let cleaned = false;
 let quitting = false;
@@ -30,6 +46,10 @@ function authorize(event: IpcMainInvokeEvent) {
 async function openWorkbench() {
   const window = new BrowserWindow({
     title: 'Linetest',
+    width: 1440,
+    height: 900,
+    minWidth: 1080,
+    minHeight: 680,
     webPreferences: {
       sandbox: true,
       contextIsolation: true,
@@ -45,7 +65,8 @@ async function openWorkbench() {
     // 隐藏的成片窗口不应阻止最后一个工作台关闭时退出。
     if (!windows.size && !quitting) app.quit();
   });
-  await window.loadFile(fileURLToPath(renderer));
+  if (rendererEntry.isDev) await window.loadURL(renderer.href);
+  else await window.loadFile(fileURLToPath(renderer));
 }
 // 先由队列取消离屏任务，再等待编码子进程退出与临时文件清理，最后放行第二次退出。
 app.on('window-all-closed', () => app.quit());

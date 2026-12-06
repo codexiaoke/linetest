@@ -12,6 +12,13 @@ export const PreferredAgentSchema = z.strictObject({
 });
 /** 已填充参数列表的 ACP 启动偏好。 */
 export type PreferredAgent = z.infer<typeof PreferredAgentSchema>;
+/** 首页展示的最近打开或创建过的作品摘要。 */
+export const RecentWorkEntrySchema = z.strictObject({
+  path: IdSchema,
+  title: IdSchema,
+});
+/** 单条最近作品记录。 */
+export type RecentWorkEntry = z.infer<typeof RecentWorkEntrySchema>;
 /** 主进程按此顺序自动探测；工作台选择同一预设后持久化完全相同的命令与参数。 */
 export const AGENT_PRESETS = [
   { id: 'codex', command: 'codex-acp', args: [] },
@@ -32,7 +39,7 @@ export const ExportPresetSchema = z.strictObject({
 /** 仅保存在本机配置文件；插件参数可含凭据，禁止进入作品和工作台快照。 */
 export const AppConfigSchema = z.strictObject({
   uiTheme: UiThemeSchema.default('dark'),
-  recentWorks: z.array(z.strictObject({ path: IdSchema, title: IdSchema })).default([]),
+  recentWorks: z.array(RecentWorkEntrySchema).default([]),
   preferredAgent: PreferredAgentSchema.nullable().default(null),
   plugins: z
     .record(

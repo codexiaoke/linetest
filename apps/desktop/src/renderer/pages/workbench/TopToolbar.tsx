@@ -60,6 +60,9 @@ export function TopToolbar({
           <strong>{view.work.metadata.title}</strong>
           <small>{view.workDirectory ?? '作品目录未提供'}</small>
         </div>
+        <button title="返回首页查看已有作品" onClick={() => void send({ type: 'close_work' })}>
+          首页
+        </button>
         <ThemeSwitcher theme={snapshot.uiTheme} send={send} />
         <button onClick={openSettings}>设置</button>
       </div>

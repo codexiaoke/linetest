@@ -1,7 +1,12 @@
 import { z } from 'zod';
 import { AcpSessionSchema, CanvasSelectionContextSchema } from './acp.js';
 import { WorkCommandSchema } from './commands.js';
-import { ExportPresetSchema, PreferredAgentSchema, UiThemeSchema } from './config.js';
+import {
+  ExportPresetSchema,
+  PreferredAgentSchema,
+  RecentWorkEntrySchema,
+  UiThemeSchema,
+} from './config.js';
 import { IdSchema } from './fields.js';
 import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema } from './time.js';
 import { ProjectedWorkSchema, WorkDocumentSchema } from './work.js';
@@ -76,6 +81,7 @@ export const WorkbenchSnapshotSchema = z
       }),
     ]),
     snapshots: z.array(WorkSnapshotEntrySchema).default([]),
+    recentWorks: z.array(RecentWorkEntrySchema).default([]),
     undoCount: z.int().nonnegative(),
     redoCount: z.int().nonnegative(),
     session: AcpSessionSchema,
@@ -100,6 +106,8 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     aspectRatio: AspectRatioSchema.optional(),
   }),
   z.strictObject({ type: z.literal('open_work'), directory: IdSchema.optional() }),
+  z.strictObject({ type: z.literal('close_work') }),
+  z.strictObject({ type: z.literal('remove_recent_work'), path: IdSchema }),
   z.strictObject({ type: z.literal('create_snapshot'), label: IdSchema }),
   z.strictObject({ type: z.literal('restore_snapshot'), snapshotId: IdSchema }),
   z.strictObject({

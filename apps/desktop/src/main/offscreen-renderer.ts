@@ -46,7 +46,7 @@ export function destroyOffscreenWindows() {
 }
 
 const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }, signal) => {
-  const { BrowserWindow } = await import('electron');
+  const { app, BrowserWindow } = await import('electron');
   signal.throwIfAborted();
   const window = new BrowserWindow({
     show: false,
@@ -65,9 +65,17 @@ const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }
   });
   windows.add(window);
   window.once('closed', () => windows.delete(window));
-  const ready = window.loadFile(
-    fileURLToPath(new URL('../renderer/offscreen/index.html', import.meta.url)),
-  );
+  const devBase = !app.isPackaged ? process.env['ELECTRON_RENDERER_URL'] : undefined;
+  const devUrl = devBase
+    ? new URL('offscreen/index.html', devBase.endsWith('/') ? devBase : devBase + '/')
+    : undefined;
+  const useDevUrl =
+    devUrl &&
+    devUrl.protocol === 'http:' &&
+    (devUrl.hostname === 'localhost' || devUrl.hostname === '127.0.0.1');
+  const ready = useDevUrl
+    ? window.loadURL(devUrl.href)
+    : window.loadFile(fileURLToPath(new URL('../renderer/offscreen/index.html', import.meta.url)));
   // 初始化即可能取消，加载被销毁窗口的拒绝仍由实际调用方取得。
   ready.catch(() => {});
   const callPage: CallPage = async (method, ...args) => {

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { IdSchema, NormalizedRectSchema } from './fields.js';
+import { CaptureClickSchema } from './capture.js';
 import { FrameImageSchema } from './acp.js';
 import { EditProposalSchema, ModificationCardSchema } from './commands.js';
 import { ClipSchema, TrackKindSchema } from './work.js';
@@ -7,7 +8,7 @@ import { NarrationPayloadSchema } from './payload.js';
 import { PrimitiveSceneSchema } from './scene.js';
 import { EffectSpecSchema, TransitionSpecSchema } from './composition.js';
 import { ProvenanceSpecSchema } from './provenance.js';
-import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema, TickSchema } from './time.js';
+import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema } from './time.js';
 
 const takeProposal = { summary: IdSchema, clipId: IdSchema, takeId: IdSchema, label: IdSchema };
 const layoutIssue = z.strictObject({
@@ -55,13 +56,7 @@ export const VideoToolSchemas = {
     input: z.strictObject({ clipId: IdSchema }),
     output: z.strictObject({
       clip: ClipSchema,
-      clicks: z.array(
-        z.strictObject({
-          tick: TickSchema.nonnegative(),
-          x: z.number().min(0).max(1),
-          y: z.number().min(0).max(1),
-        }),
-      ),
+      clicks: z.array(CaptureClickSchema),
     }),
   },
   query_provenance: {

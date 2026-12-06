@@ -16,6 +16,7 @@ export * from './commands.js';
 export * from './acp.js';
 export * from './tools.js';
 export * from './config.js';
+export * from './capture.js';
 export * from './ipc.js';
 export * from './audio-mix.js';
 export * from './media-clip.js';

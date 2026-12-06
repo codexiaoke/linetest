@@ -1,13 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
-import { extname, isAbsolute, relative, sep } from 'node:path';
+import { isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import {
-  VideoToolSchemas,
-  type VideoToolInput,
-  type VideoToolOutput,
-  type WorkDocument,
-} from '@linetest/contracts';
+import type { VideoToolInput, VideoToolOutput, WorkDocument } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
 import {
   evalFrame,
@@ -20,6 +15,7 @@ import {
 } from '@linetest/scene-runtime';
 import type { OffscreenControls } from '../offscreen/protocol.js';
 import { mediaMime, readAssetBytes } from './asset-ingest.js';
+import { captureEventsForPath } from './capture-events.js';
 import { workPath } from './acp-policy.js';
 import type { FrameInspectorPort } from './ports.js';
 
@@ -135,8 +131,6 @@ export async function withRasterizer<T>(
   }
 }
 
-const clickSchema = VideoToolSchemas.inspect_clip.output.shape.clicks;
-
 async function loadFrameAssets(
   work: WorkDocument,
   directory: string | undefined,
@@ -177,21 +171,7 @@ async function loadFrameAssets(
       images[asset.id] = { 0: 'data:' + mime + ';base64,' + bytes.toString('base64') };
     }
     if (outside || !path.startsWith('assets/captures/')) continue;
-    const file = workPath(
-      directory,
-      path.slice(0, path.length - extname(path).length) + '.events.json',
-    );
-    const stat = statSync(file, { throwIfNoEntry: false });
-    if (!stat) continue;
-    if (!stat.isFile() || stat.nlink !== 1) throw new Error('点击轨迹必须是作品内的独立文件');
-    const events: unknown = JSON.parse(await readFile(file, { encoding: 'utf8', signal }));
-    clicks[asset.id] = clickSchema.parse(
-      Array.isArray(events)
-        ? events
-        : events && typeof events === 'object'
-          ? Reflect.get(events, 'clicks')
-          : undefined,
-    );
+    clicks[asset.id] = (await captureEventsForPath(directory, path, { signal })).clicks;
   }
   return { clicks, images };
 }

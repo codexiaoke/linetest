@@ -27,8 +27,13 @@ import { SessionLog } from './session-log.js';
 import { videoTool } from './video-tools.js';
 import { WorkEditor } from './work-editor.js';
 import { WorkRepository } from './work-repository.js';
+import { MacCaptureHost } from './mac-capture-host.js';
+import { nativeCaptureRunner, type CaptureRunner } from './mac-capture-runner.js';
+import { registeredCaptureEvents } from './capture-events.js';
+import { trimCaptureIdles } from './capture-edit.js';
 
 interface HostOptions {
+  captureRunner?: CaptureRunner;
   config?: AppConfigStore;
   systemTheme?: () => 'dark' | 'light';
   domain?: WorkDomainPort;
@@ -48,6 +53,7 @@ interface HostOptions {
   ) => Promise<string>;
 }
 interface OpenWork {
+  capture: MacCaptureHost;
   editor: WorkEditor;
   acp: AcpHostManager;
   queue: JobQueue;
@@ -61,6 +67,7 @@ export class WorkbenchHostController {
   private readonly listeners = new Set<(snapshot: WorkbenchSnapshot) => void>();
   private lifecycle: Promise<void> = Promise.resolve();
   private closed = false;
+  private readonly shutdown = new AbortController();
   constructor(private readonly options: HostOptions = {}) {
     this.config = options.config ?? new AppConfigStore();
     this.preferences = this.config.read();
@@ -70,6 +77,7 @@ export class WorkbenchHostController {
       editor = opened?.editor;
     return WorkbenchSnapshotSchema.parse({
       view: editor?.view() ?? { status: 'empty' },
+      capture: opened?.capture.state,
       undoCount: editor?.undoCount ?? 0,
       redoCount: editor?.redoCount ?? 0,
       snapshots: opened?.snapshots ?? [],
@@ -140,7 +148,11 @@ export class WorkbenchHostController {
     if (!current) return;
     try {
       current.queue.close();
-      await current.acp.close();
+      try {
+        await current.capture.cancel();
+      } finally {
+        await current.acp.close();
+      }
     } finally {
       current.editor.repo.close();
       this.broadcast();
@@ -183,7 +195,12 @@ export class WorkbenchHostController {
           ...this.preferences.recentWorks.filter((r) => r.path !== repo.directory),
         ].slice(0, 20),
       });
-      this.current = { editor, acp, queue, snapshots };
+      const capture = new MacCaptureHost(
+        editor,
+        this.options.captureRunner ?? nativeCaptureRunner,
+        this.broadcast,
+      );
+      this.current = { editor, acp, queue, snapshots, capture };
       this.broadcast();
     } catch (e) {
       this.current = undefined;
@@ -213,6 +230,34 @@ export class WorkbenchHostController {
       throw new Error('读取期间作品或素材登记已变更');
     return { mimeType, bytes: new Uint8Array(bytes) };
   }
+  /** 系统只读枚举随工作台退出取消；路径绝不由 renderer 提供。 */
+  async listCaptureWindows() {
+    this.shutdown.signal.throwIfAborted();
+    return (this.options.captureRunner ?? nativeCaptureRunner).list(this.shutdown.signal);
+  }
+  /** 对当前正式作品按 ID 查找，缺少旁车时返回空事件文档。 */
+  async readCaptureEvents(raw: unknown) {
+    const id = IdSchema.parse(raw);
+    await this.lifecycle;
+    const repo = this.current?.editor.repo;
+    if (!repo || this.closed) throw new Error('请先打开作品');
+    const asset = repo.work.assets.find((a) => a.id === id);
+    if (!asset) throw new Error('素材未登记');
+    const events = await registeredCaptureEvents(repo.directory, asset);
+    if (
+      this.closed ||
+      this.current?.editor.repo !== repo ||
+      !repo.work.assets.some(
+        (a) =>
+          a.id === id &&
+          a.sha256 === asset.sha256 &&
+          a.location.path === asset.location.path &&
+          a.location.kind === asset.location.kind,
+      )
+    )
+      throw new Error('读取期间作品或素材登记已变更');
+    return events;
+  }
   async dispatch(raw: unknown) {
     const req = DesktopRequestSchema.parse(raw);
     if (this.closed) throw new Error('工作台已关闭');
@@ -220,11 +265,16 @@ export class WorkbenchHostController {
       return this.sequence(() => this.open(req));
     if (req.type === 'close_work') return this.sequence(() => this.detach());
     // 等待选择器、媒体探测或系统配音时持有当前作品的生命周期，切换作品须等操作收尾。
-    if (req.type === 'import_asset' || req.type === 'generate_tts')
+    if (
+      req.type === 'import_asset' ||
+      req.type === 'generate_tts' ||
+      req.type === 'trim_capture_idles'
+    )
       return this.sequence(async () => {
         const editor = this.current?.editor;
         if (!editor) throw new Error('请先打开作品');
         if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+        if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
         if (req.type === 'generate_tts')
           return generateNarration(editor, req.clipId, req.voice, this.options.ttsSynthesizer);
         if (!req.filePath && !this.options.chooseAssetFile)
@@ -266,10 +316,15 @@ export class WorkbenchHostController {
     }
     const current = this.current;
     if (!current) throw new Error('请先打开作品');
+    if (req.type === 'cancel_capture') return current.capture.cancel();
     if (current.editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
     const { editor, queue } = current,
       repo = editor.repo;
     switch (req.type) {
+      case 'start_capture':
+        return current.capture.start(req.windowId, req.windowTitle, req.insertAtTick);
+      case 'stop_capture':
+        return current.capture.stop(req.autoCursor, req.autoZoom);
       case 'command':
         return editor.command(req.command);
       case 'undo':
@@ -318,6 +373,7 @@ export class WorkbenchHostController {
   }
   close() {
     this.closed = true;
+    this.shutdown.abort();
     return this.sequence(() => this.detach());
   }
 }

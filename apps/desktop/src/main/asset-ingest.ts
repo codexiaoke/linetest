@@ -110,7 +110,8 @@ async function probeDuration(path: string) {
   return undefined;
 }
 
-async function fileDigest(path: string) {
+/** 对已由调用方定位的普通媒体流式计算 SHA-256，避免整段视频驻留内存。 */
+export async function fileDigest(path: string) {
   const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
     if (!(await file.stat()).isFile()) throw new Error('只能导入普通文件');

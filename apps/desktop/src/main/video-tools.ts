@@ -1,12 +1,10 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { extname } from 'node:path';
 import {
   EditProposalSchema,
   VideoToolSchemas,
   type VideoToolName,
   type ClipPayload,
 } from '@linetest/contracts';
-import { workPath } from './acp-policy.js';
+import { captureEventsForPath } from './capture-events.js';
 import type { FrameInspectorPort } from './ports.js';
 import type { JobQueue } from './job-queue.js';
 import type { WorkEditor } from './work-editor.js';
@@ -61,25 +59,14 @@ export async function videoTool(
       const active = clip.takes.find((t) => t.id === clip.activeTakeId)?.payload;
       const asset =
         active?.kind === 'media' ? work.assets.find((a) => a.id === active.assetId) : undefined;
-      let clicks: unknown = [];
-      if (
-        asset?.location.kind === 'archived' &&
-        asset.location.path.startsWith('assets/captures/')
-      ) {
-        const path = asset.location.path;
-        const file = workPath(
-          editor.repo.directory,
-          path.slice(0, path.length - extname(path).length) + '.events.json',
-        );
-        if (existsSync(file)) {
-          const events: unknown = JSON.parse(readFileSync(file, 'utf8'));
-          clicks = Array.isArray(events)
-            ? events
-            : events && typeof events === 'object'
-              ? Reflect.get(events, 'clicks')
-              : undefined;
-        }
-      }
+      const clicks =
+        asset?.location.kind === 'archived'
+          ? (
+              await captureEventsForPath(editor.repo.directory, asset.location.path, {
+                signal: request,
+              })
+            ).clicks
+          : [];
       return VideoToolSchemas.inspect_clip.output.parse({ clip, clicks });
     }
     case 'query_provenance':

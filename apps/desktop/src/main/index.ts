@@ -88,6 +88,8 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:snapshot');
   ipcMain.removeHandler('workbench:dispatch');
   ipcMain.removeHandler('workbench:asset');
+  ipcMain.removeHandler('workbench:capture-windows');
+  ipcMain.removeHandler('workbench:capture-events');
   nativeTheme.off('updated', host.broadcast);
   void host
     .close()
@@ -155,6 +157,14 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('workbench:asset', (event, raw: unknown) => {
         authorize(event);
         return host.readAsset(raw);
+      });
+      ipcMain.handle('workbench:capture-windows', (event) => {
+        authorize(event);
+        return host.listCaptureWindows();
+      });
+      ipcMain.handle('workbench:capture-events', (event, raw: unknown) => {
+        authorize(event);
+        return host.readCaptureEvents(raw);
       });
       ipcMain.handle('workbench:dispatch', (event, raw: unknown) => {
         authorize(event);

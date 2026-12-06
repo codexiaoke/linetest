@@ -3,6 +3,7 @@ dist/
 out/
 coverage/
 .DS_Store
+native/mac-capture/.build/
 *.tsbuildinfo
 .vite/
 test-results/

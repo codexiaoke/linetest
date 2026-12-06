@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   AssetBinarySchema,
+  CaptureEventsSchema,
+  CaptureWindowSchema,
   IdSchema,
   DesktopRequestSchema,
   WorkbenchSnapshotSchema,
@@ -8,6 +10,17 @@ import {
 } from '@linetest/contracts';
 
 const bridge: DesktopBridgeApi = {
+  async listCaptureWindows() {
+    const raw: unknown = await ipcRenderer.invoke('workbench:capture-windows');
+    return CaptureWindowSchema.array().parse(raw);
+  },
+  async readCaptureEvents(assetId) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:capture-events',
+      IdSchema.parse(assetId),
+    );
+    return CaptureEventsSchema.parse(raw);
+  },
   async readAsset(assetId) {
     const raw: unknown = await ipcRenderer.invoke('workbench:asset', IdSchema.parse(assetId));
     return AssetBinarySchema.parse(raw);

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { AcpSessionSchema, CanvasSelectionContextSchema } from './acp.js';
+import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
 import { WorkCommandSchema } from './commands.js';
 import {
   ExportPresetSchema,
@@ -80,6 +81,7 @@ export const WorkbenchSnapshotSchema = z
         timeline: ResolvedTimelineSchema,
       }),
     ]),
+    capture: CaptureStateSchema.default({ status: 'idle' }),
     snapshots: z.array(WorkSnapshotEntrySchema).default([]),
     recentWorks: z.array(RecentWorkEntrySchema).default([]),
     undoCount: z.int().nonnegative(),
@@ -125,6 +127,19 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('open_work'), directory: IdSchema.optional() }),
   z.strictObject({ type: z.literal('close_work') }),
+  z.strictObject({
+    type: z.literal('start_capture'),
+    windowId: z.int().positive(),
+    windowTitle: IdSchema,
+    insertAtTick: TickSchema.nonnegative().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('stop_capture'),
+    autoCursor: z.boolean().default(true),
+    autoZoom: z.boolean().default(false),
+  }),
+  z.strictObject({ type: z.literal('cancel_capture') }),
+  z.strictObject({ type: z.literal('trim_capture_idles'), clipId: IdSchema }),
   z.strictObject({ type: z.literal('remove_recent_work'), path: IdSchema }),
   z.strictObject({ type: z.literal('create_snapshot'), label: IdSchema }),
   z.strictObject({ type: z.literal('restore_snapshot'), snapshotId: IdSchema }),
@@ -189,9 +204,13 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
 /** 窄桥可发送的用户请求。 */
 export type DesktopRequest =
   | z.infer<typeof DesktopRequestSchema>
-  | Extract<z.input<typeof DesktopRequestSchema>, { type: 'export_subtitles' }>;
+  | Extract<z.input<typeof DesktopRequestSchema>, { type: 'export_subtitles' | 'stop_capture' }>;
 /** 预加载层只暴露结构化请求与只读订阅；调用方卸载时须调用订阅返回的清理函数。 */
 export interface DesktopBridgeApi {
+  /** 枚举可单独采集的窗口，权限错误原样传回。 */
+  listCaptureWindows?(): Promise<CaptureWindow[]>;
+  /** 仅凭登记素材 ID 读取当前作品内的点击和静止区间。 */
+  readCaptureEvents?(assetId: string): Promise<CaptureEvents>;
   /** 只按当前作品登记 ID 读取，失效引用或不可读的文件会被拒绝。 */
   readAsset?(assetId: string): Promise<{ mimeType: string; bytes: Uint8Array }>;
   getSnapshot(): Promise<WorkbenchSnapshot>;

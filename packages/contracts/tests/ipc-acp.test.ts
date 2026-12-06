@@ -1,6 +1,9 @@
 import { expect, expectTypeOf, it } from 'vitest';
 import {
   AppConfigSchema,
+  CaptureEventsSchema,
+  CaptureWindowSchema,
+  CaptureStateSchema,
   narrationDuckWindows,
   CanvasSelectionContextSchema,
   ChatMessageSchema,
@@ -11,6 +14,43 @@ import {
   type WorkbenchSnapshot,
 } from '../src/index.js';
 import { card, clip, emptySnapshot, move, narration, work } from './fixtures.js';
+
+it('采集窄桥默认值兼容已有快照，窗口、坐标和等待区间拒绝非法输入', () => {
+  expect(WorkbenchSnapshotSchema.parse(emptySnapshot).capture).toEqual({ status: 'idle' });
+  expect(DesktopRequestSchema.parse({ type: 'stop_capture' })).toEqual({
+    type: 'stop_capture',
+    autoCursor: true,
+    autoZoom: false,
+  });
+  for (const request of [
+    { type: 'start_capture', windowId: 2, windowTitle: 'A', insertAtTick: 0 },
+    { type: 'cancel_capture' },
+    { type: 'trim_capture_idles', clipId: 'a' },
+  ])
+    expect(DesktopRequestSchema.parse(request)).toEqual(request);
+  for (const request of [
+    { type: 'start_capture', windowId: 0, windowTitle: 'A' },
+    { type: 'stop_capture', path: '/tmp/private' },
+    { type: 'trim_capture_idles', clipId: ' ' },
+  ])
+    expect(DesktopRequestSchema.safeParse(request).success).toBe(false);
+  expect(CaptureEventsSchema.parse({ clicks: [] })).toEqual({
+    schemaVersion: 1,
+    clicks: [],
+    idleSpans: [],
+  });
+  for (const doc of [
+    { schemaVersion: 2, clicks: [] },
+    { clicks: [{ tick: 0, x: 2, y: 1 }] },
+    { clicks: [], idleSpans: [{ startTick: 1, endTick: 1 }] },
+  ])
+    expect(CaptureEventsSchema.safeParse(doc).success).toBe(false);
+  expect(CaptureStateSchema.safeParse({ status: 'recording', windowId: 1 }).success).toBe(false);
+  expect(
+    CaptureWindowSchema.safeParse({ windowId: 1, title: '', appName: 'App', width: 0, height: 1 })
+      .success,
+  ).toBe(false);
+});
 
 it('空配置填充暗黑主题及本机默认设置，接受跟随系统', () => {
   expect(AppConfigSchema.parse({})).toMatchObject({

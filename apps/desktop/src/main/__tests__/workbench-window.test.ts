@@ -40,7 +40,9 @@ async function start(primary: boolean) {
     restore = restore;
     show = vi.fn();
   }
-  const readAsset = vi.fn();
+  const readAsset = vi.fn(),
+    listCaptureWindows = vi.fn(),
+    readCaptureEvents = vi.fn();
   const handle =
     vi.fn<(channel: string, fn: (event: unknown, value?: unknown) => unknown) => void>();
   const removeHandler = vi.fn();
@@ -55,12 +57,25 @@ async function start(primary: boolean) {
     WorkbenchHostController: class {
       subscribe = subscribe;
       readAsset = readAsset;
+      listCaptureWindows = listCaptureWindows;
+      readCaptureEvents = readCaptureEvents;
       close = async () => {};
       broadcast = vi.fn();
     },
   }));
   await import('../index.js');
-  return { app, contents, focus, restore, subscribe, readAsset, handle, removeHandler };
+  return {
+    app,
+    contents,
+    focus,
+    restore,
+    subscribe,
+    readAsset,
+    listCaptureWindows,
+    readCaptureEvents,
+    handle,
+    removeHandler,
+  };
 }
 afterEach(() => {
   vi.doUnmock('electron');
@@ -97,6 +112,30 @@ it('第二个实例直接退出，工作台不会开始初始化', async () => {
   expect(app.whenReady).not.toHaveBeenCalled();
   expect(subscribe).not.toHaveBeenCalled();
 });
+
+it.each(['workbench:capture-windows', 'workbench:capture-events'])(
+  '%s 只接收工作台主帧，退出时同步注销',
+  async (channel) => {
+    const { app, contents, handle, listCaptureWindows, readCaptureEvents, removeHandler } =
+      await start(true);
+    const invoke = handle.mock.calls.find(([name]) => name === channel)?.[1];
+    if (!invoke) throw Error('缺少采集桥');
+    expect(() => invoke({ sender: {}, senderFrame: contents.mainFrame }, 'id')).toThrow('拒绝');
+    expect(() =>
+      invoke({ sender: contents, senderFrame: { ...contents.mainFrame } }, 'id'),
+    ).toThrow('拒绝');
+    invoke({ sender: contents, senderFrame: contents.mainFrame }, 'id');
+    if (channel === 'workbench:capture-windows')
+      expect(listCaptureWindows).toHaveBeenCalledExactlyOnceWith();
+    else expect(readCaptureEvents).toHaveBeenCalledExactlyOnceWith('id');
+    contents.mainFrame.url = 'about:blank';
+    expect(() => invoke({ sender: contents, senderFrame: contents.mainFrame }, 'id')).toThrow(
+      '拒绝',
+    );
+    app.emit('before-quit', { preventDefault() {} });
+    expect(removeHandler).toHaveBeenCalledWith(channel);
+  },
+);
 
 it('媒体窄桥在调用宿主前核对发送窗口与主帧，退出时注销处理器', async () => {
   const { app, contents, handle, readAsset, removeHandler } = await start(true);

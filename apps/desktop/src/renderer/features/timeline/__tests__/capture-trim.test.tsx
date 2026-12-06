@@ -54,3 +54,29 @@ it('仅所选录制片段含等待区间时显示裁剪按钮，片段和元素�
     ),
   ).not.toContain('裁剪等待');
 });
+
+it('时间轴按剪辑堆叠顺序将叠加轨排在主画轨上方，并提供顶部新建叠加轨与底部新建音频轨放置区', () => {
+  const { view } = captureFixture();
+  const html = renderToStaticMarkup(
+    <TimelinePanel
+      view={view}
+      clip={undefined}
+      tick={0}
+      select={vi.fn()}
+      seek={vi.fn()}
+      send={vi.fn()}
+    />,
+  );
+  const topDrop = html.indexOf('data-new-track-drop="overlay"');
+  const overlayLane = html.indexOf('data-track="overlay"');
+  const mainLane = html.indexOf('data-track="main"');
+  const voiceLane = html.indexOf('data-track="voice"');
+  const audioLane = html.indexOf('data-track="audio"');
+  const bottomDrop = html.indexOf('data-new-track-drop="audio"');
+  expect(topDrop).toBeGreaterThan(-1);
+  expect(topDrop).toBeLessThan(overlayLane);
+  expect(overlayLane).toBeLessThan(mainLane);
+  expect(mainLane).toBeLessThan(voiceLane);
+  expect(voiceLane).toBeLessThan(audioLane);
+  expect(audioLane).toBeLessThan(bottomDrop);
+});

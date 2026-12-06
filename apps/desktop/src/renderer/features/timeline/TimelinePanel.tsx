@@ -74,9 +74,28 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
   const selectedAssets = useMemo(() => (asset ? [asset] : []), [asset]);
   const events = useCaptureEvents(selectedAssets);
   const idleCount = asset ? events.get(asset.id)?.idleSpans.length : 0;
+  /** 专业剪辑台视觉堆叠顺序：上方为叠加层（后建的图层越靠上），中间为主画，下方为提示/旁白/音频。 */
+  const displayTracks = useMemo(() => {
+    const overlays = view.work.tracks.filter((t) => t.kind === 'overlay').reverse();
+    const mains = view.work.tracks.filter((t) => t.kind === 'main');
+    const cues = view.work.tracks.filter((t) => t.kind === 'cue');
+    const voices = view.work.tracks.filter((t) => t.kind === 'voice');
+    const audios = view.work.tracks.filter((t) => t.kind === 'audio');
+    return [...overlays, ...mains, ...cues, ...voices, ...audios];
+  }, [view.work.tracks]);
+  const trackOrdinal = useMemo(() => {
+    const counts = new Map<TrackKind, number>();
+    const map = new Map<string, number>();
+    for (const t of view.work.tracks) {
+      const next = (counts.get(t.kind) ?? 0) + 1;
+      counts.set(t.kind, next);
+      map.set(t.id, next);
+    }
+    return map;
+  }, [view.work.tracks]);
   const points = useMemo<TimelinePoint[]>(
     () =>
-      view.work.tracks.flatMap((t, trackIndex) =>
+      displayTracks.flatMap((t, trackIndex) =>
         t.clips.flatMap((c) => {
           const time = timings.get(c.id);
           if (!time) return [];
@@ -93,7 +112,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
           ];
         }),
       ),
-    [view.work.tracks, timings],
+    [displayTracks, timings],
   );
   const anchors = points.flatMap((p) =>
     p.owner !== clip?.id && p.cue && p.label
@@ -192,7 +211,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
   );
 
   const handleLaneDrop = useCallback(
-    (e: React.DragEvent, targetTrackId: string | '__new__') => {
+    (e: React.DragEvent, targetTrackId: string | '__new_overlay__' | '__new_audio__') => {
       setDropPreview(null);
       if (!baseEditable) return;
       const dropped = readTimelineDrag(e.dataTransfer);
@@ -200,10 +219,16 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
       e.preventDefault();
       clearActiveTimelineDrag();
       const dropTick = clientXToTick(e.clientX, dropped.durationTicks);
-      if (targetTrackId === '__new__') {
+      if (targetTrackId === '__new_overlay__' || targetTrackId === '__new_audio__') {
+        const newKind: TrackKind =
+          targetTrackId === '__new_overlay__'
+            ? 'overlay'
+            : dropped.preferredTrackKind === 'voice' || dropped.preferredTrackKind === 'audio'
+              ? dropped.preferredTrackKind
+              : 'audio';
         const meta = nextTrackMeta(
           view.work.tracks,
-          dropped.preferredTrackKind,
+          newKind,
           'track-' + crypto.randomUUID().slice(0, 8),
         );
         const createdClip = buildClipFromDrop(dropped, dropTick);
@@ -290,11 +315,17 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
   );
 
   const handleMoveToNewTrack = useCallback(
-    (movedClip: ClipView, startTick: number) => {
+    (movedClip: ClipView, startTick: number, zone: 'overlay' | 'audio') => {
       if (!baseEditable || movedClip.locks.locked) return;
       const originTrack = view.work.tracks.find((t) => t.clips.some((c) => c.id === movedClip.id));
       if (!originTrack) return;
-      const kind = originTrack.kind === 'main' ? 'overlay' : originTrack.kind;
+      // 向上拖入顶部区域始终新建叠加轨；向下拖入底部区域保留旁白/音频语义（其他类型建音频轨）。
+      const kind: TrackKind =
+        zone === 'overlay'
+          ? 'overlay'
+          : originTrack.kind === 'voice' || originTrack.kind === 'audio'
+            ? originTrack.kind
+            : 'audio';
       const meta = nextTrackMeta(
         view.work.tracks,
         kind,
@@ -407,7 +438,6 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
     }
   }, [baseEditable, overlaps.length, send, view.timeline.clips, view.work.tracks]);
 
-  const kindCursor = new Map<TrackKind, number>();
   return (
     <section className={s.timeline} aria-label="多轨语义时间轴">
       <header>
@@ -514,9 +544,11 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                 />
               )}
             </div>
-            {view.work.tracks.map((track) => {
-              const idx = (kindCursor.get(track.kind) ?? 0) + 1;
-              kindCursor.set(track.kind, idx);
+            <div className={s.newTrackLabel} data-kind="overlay" aria-hidden="true">
+              + 叠加
+            </div>
+            {displayTracks.map((track) => {
+              const idx = trackOrdinal.get(track.id) ?? 1;
               const showIndex = (kindTotals.get(track.kind) ?? 1) > 1;
               const canRemove =
                 baseEditable &&
@@ -544,13 +576,47 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                 </div>
               );
             })}
-            <div className={s.newTrackLabel} aria-hidden="true">
-              + 新轨
+            <div className={s.newTrackLabel} data-kind="audio" aria-hidden="true">
+              + 音频
             </div>
           </div>
           <div ref={surface} className={s.surface}>
             <TimeRuler span={span} zoom={zoom} drag={scrub()} />
-            {view.work.tracks.map((track, trackIndex) => {
+            <div
+              className={s.newTrackZone}
+              data-new-track-drop="overlay"
+              data-kind="overlay"
+              data-drop-active={dropPreview?.trackId === '__new_overlay__' || undefined}
+              onDragOver={(e) => {
+                if (!baseEditable) return;
+                const active = peekActiveTimelineDrag();
+                if (!active || (active.kind !== 'asset' && active.kind !== 'primitive')) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'copy';
+                const startTick = clientXToTick(e.clientX, active.durationTicks);
+                setDropPreview({
+                  trackId: '__new_overlay__',
+                  startTick,
+                  durationTicks: active.durationTicks,
+                });
+              }}
+              onDragLeave={() =>
+                setDropPreview((cur) => (cur?.trackId === '__new_overlay__' ? null : cur))
+              }
+              onDrop={(e) => handleLaneDrop(e, '__new_overlay__')}
+            >
+              <span>拖入或向上拖至此自动新建叠加轨</span>
+              {dropPreview?.trackId === '__new_overlay__' && (
+                <div
+                  className={s.dropGhost}
+                  style={{
+                    left: (100 * dropPreview.startTick) / span + '%',
+                    width: (100 * dropPreview.durationTicks) / span + '%',
+                  }}
+                />
+              )}
+            </div>
+            {displayTracks.map((track, trackIndex) => {
               const preview = dropPreview?.trackId === track.id ? dropPreview : undefined;
               return (
                 <div
@@ -640,8 +706,9 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
             })}
             <div
               className={s.newTrackZone}
-              data-new-track-drop=""
-              data-drop-active={dropPreview?.trackId === '__new__' || undefined}
+              data-new-track-drop="audio"
+              data-kind="audio"
+              data-drop-active={dropPreview?.trackId === '__new_audio__' || undefined}
               onDragOver={(e) => {
                 if (!baseEditable) return;
                 const active = peekActiveTimelineDrag();
@@ -650,16 +717,18 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                 e.dataTransfer.dropEffect = 'copy';
                 const startTick = clientXToTick(e.clientX, active.durationTicks);
                 setDropPreview({
-                  trackId: '__new__',
+                  trackId: '__new_audio__',
                   startTick,
                   durationTicks: active.durationTicks,
                 });
               }}
-              onDragLeave={() => setDropPreview((cur) => (cur?.trackId === '__new__' ? null : cur))}
-              onDrop={(e) => handleLaneDrop(e, '__new__')}
+              onDragLeave={() =>
+                setDropPreview((cur) => (cur?.trackId === '__new_audio__' ? null : cur))
+              }
+              onDrop={(e) => handleLaneDrop(e, '__new_audio__')}
             >
-              <span>拖入素材、元素或片段至此自动新建轨道</span>
-              {dropPreview?.trackId === '__new__' && (
+              <span>拖入或向下拖至此自动新建音频轨</span>
+              {dropPreview?.trackId === '__new_audio__' && (
                 <div
                   className={s.dropGhost}
                   style={{

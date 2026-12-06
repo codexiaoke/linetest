@@ -48,7 +48,7 @@ interface StripProps {
   rangesForTrack?: (trackId: string, excludeClipId: string) => readonly TickRange[];
   onDropEffect?: (clip: ClipView, kind: EffectSpec['kind']) => void;
   onDropTransition?: (clip: ClipView, kind: keyof typeof TRANSITIONS) => void;
-  onMoveToNewTrack?: (clip: ClipView, startTick: number) => void;
+  onMoveToNewTrack?: (clip: ClipView, startTick: number, zone: 'overlay' | 'audio') => void;
 }
 
 /** 拖动只更新临时片段外观，指针释放后才向宿主提交移动或修剪命令，并自动避让同轨片段。 */
@@ -104,6 +104,12 @@ export function ClipStrip({
           ? document.elementFromPoint(x, y)
           : null;
       const newTrackZone = hitEl?.closest<HTMLElement>('[data-new-track-drop]');
+      const zoneKind =
+        newTrackZone?.dataset.newTrackDrop === 'overlay'
+          ? 'overlay'
+          : newTrackZone
+            ? 'audio'
+            : undefined;
       const hoveredTrackId = hitEl?.closest<HTMLElement>('[data-track]')?.dataset.track;
       const targetTrackId =
         gesture.mode === 'move' ? (hoveredTrackId ?? timing.trackId) : timing.trackId;
@@ -131,8 +137,8 @@ export function ClipStrip({
         start.current = null;
         setDraft(null);
         select(clip.id);
-        if (gesture.mode === 'move' && newTrackZone && onMoveToNewTrack) {
-          onMoveToNewTrack(clip, range.startTick);
+        if (gesture.mode === 'move' && zoneKind && onMoveToNewTrack) {
+          onMoveToNewTrack(clip, range.startTick, zoneKind);
           return;
         }
         if (

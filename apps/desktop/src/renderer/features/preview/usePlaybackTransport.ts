@@ -10,7 +10,7 @@ export function usePlaybackTransport(
   setPosition: (frame: number) => void,
 ) {
   const last = Math.max(0, end - 1);
-  const [origin, setOrigin] = useState<number | null>(null);
+  const [origin, setOrigin] = useState<{ frame: number; at: number } | null>(null);
   const seek = useCallback(
     (value: number) => {
       setOrigin(null);
@@ -23,7 +23,7 @@ export function usePlaybackTransport(
     else if (end) {
       const start = frame === last ? 0 : frame;
       setPosition(start);
-      setOrigin(start);
+      setOrigin({ frame: start, at: performance.now() });
     }
   };
   const onKey = useEffectEvent((event: KeyboardEvent) => {
@@ -57,18 +57,19 @@ export function usePlaybackTransport(
   const handle = useRef(0);
   useEffect(() => {
     if (origin === null) return;
-    const start = performance.now();
-    let displayed = origin;
+    const start = origin.at;
+    let displayed = origin.frame;
     const animate = (now: number) => {
       const next =
-        origin + Math.floor((Math.max(0, now - start) * numerator) / (1000 * denominator));
+        origin.frame + Math.floor((Math.max(0, now - start) * numerator) / (1000 * denominator));
       const bounded = Math.min(next, last);
       // 显示器刷新可能快于作品帧率，只在真正换帧时更新跨页会话。
       if (bounded !== displayed) {
         displayed = bounded;
         setPosition(bounded);
       }
-      if (next >= last) {
+      // 末帧仍有一帧的播放时长，声音到作品的右开边界再停止。
+      if (next >= end) {
         setOrigin(null);
         return;
       }
@@ -76,6 +77,6 @@ export function usePlaybackTransport(
     };
     handle.current = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(handle.current);
-  }, [origin, last, numerator, denominator, setPosition]);
-  return { frame, last, end, playing: origin !== null, seek, toggle };
+  }, [origin, end, last, numerator, denominator, setPosition]);
+  return { frame, last, end, origin, playing: origin !== null, seek, toggle };
 }

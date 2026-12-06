@@ -1,3 +1,4 @@
+import * as media from '../useMediaFrames';
 import { expect, it, vi, afterEach } from 'vitest';
 import * as preparation from '../usePreparedScenes';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -71,6 +72,7 @@ it('工作台切换主题时，成片文档逐字节一致', async () => {
       '跳至片头',
       '上一帧',
       '播放',
+      'aria-label="静音"',
       '下一帧',
       '跳至片尾',
       '框选提问',
@@ -89,4 +91,71 @@ it('工作台切换主题时，成片文档逐字节一致', async () => {
   expect(docs[0]).toBe(docs[1]);
   expect(docs[0]).toContain('data-clip-id=&quot;intro&quot;');
   expect(docs[0]).not.toMatch(/--ui-|theme-tokens|data-theme/);
+});
+
+it('监看画布把已解码的图片传给成片 SVG，保持沙箱隔离', async () => {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw Error('缺少作品');
+  const base = view.work.tracks[0]?.clips[0];
+  if (!base) throw Error('缺少片段');
+  const asset = {
+    id: 'poster',
+    kind: 'image',
+    sha256: 'a'.repeat(64),
+    location: { kind: 'archived', path: 'assets/poster.png' },
+    licenseStatus: 'owned',
+  } as const;
+  const clip = {
+    ...base,
+    takes: [
+      {
+        id: base.activeTakeId,
+        label: '画面',
+        payload: { kind: 'media', assetId: asset.id, stream: 'visual' },
+      },
+    ],
+  } as const;
+  const work = {
+    ...view.work,
+    assets: [asset],
+    tracks: [{ id: 'main', kind: 'main', title: '主画', clips: [clip] }],
+  } as const;
+  const scene = await prepareWorkScenes(work, view.timeline);
+  vi.spyOn(preparation, 'usePreparedScenes').mockReturnValue({
+    work,
+    timeline: view.timeline,
+    scene,
+  });
+  const image = 'data:image/png;base64,AQID';
+  vi.spyOn(media, 'useMediaFrames').mockReturnValue({
+    pending: false,
+    frames: { poster: { 0: image } },
+    sizes: { poster: { widthPx: 320, heightPx: 240 } },
+  });
+  const draw = () =>
+    renderToStaticMarkup(
+      <PreviewMonitor
+        view={{ ...view, work }}
+        clip={undefined}
+        frame={1}
+        frameCount={96}
+        setFrame={vi.fn()}
+        send={vi.fn()}
+        report={vi.fn()}
+        pick={vi.fn()}
+        attach={vi.fn()}
+        prompter={false}
+        closePrompter={vi.fn()}
+      />,
+    );
+  const html = draw();
+  expect(html).toContain('href=&quot;' + image + '&quot;');
+  expect(html).toContain('sandbox=""');
+
+  vi.mocked(media.useMediaFrames).mockReturnValue({ pending: true, frames: {}, sizes: {} });
+  // 首帧图片未解码时提前导航占位文档，会让真实 Electron 的无脚本子帧在首次导入时空白。
+  const waiting = draw();
+  expect(waiting).toContain('data-scene-canvas=""');
+  expect(waiting).not.toContain('素材帧待解码');
+  expect(waiting).not.toContain(image);
 });

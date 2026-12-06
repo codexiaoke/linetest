@@ -4,6 +4,7 @@ import { useDrag } from '@use-gesture/react';
 import { MagnetIcon, TimelineIcon } from '@hugeicons/core-free-icons';
 import { TICKS_PER_SECOND } from '@linetest/contracts';
 import {
+  activeTake,
   command,
   markers,
   tickFrame,
@@ -43,6 +44,10 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
   const timings = useMemo(
     () => new Map(view.timeline.clips.map((c) => [c.clipId, c])),
     [view.timeline],
+  );
+  const assets = useMemo(
+    () => new Map(view.work.assets.map((asset) => [asset.id, asset])),
+    [view.work.assets],
   );
   const points = useMemo<TimelinePoint[]>(
     () =>
@@ -169,11 +174,19 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
               <div className={s.lane} key={track.id} data-track={track.id} data-kind={track.kind}>
                 {track.clips.map((c) => {
                   const t = timings.get(c.id);
+                  const payload = activeTake(c)?.payload;
+                  const asset =
+                    (track.kind === 'audio' || track.kind === 'voice') &&
+                    (payload?.kind === 'media' || payload?.kind === 'narration') &&
+                    payload.assetId
+                      ? assets.get(payload.assetId)
+                      : undefined;
                   return (
                     t && (
                       <ClipStrip
                         key={c.id}
                         clip={c}
+                        audioAsset={asset}
                         timing={t}
                         duration={span}
                         points={points}

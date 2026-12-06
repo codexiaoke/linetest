@@ -73,3 +73,16 @@
 .alternateWord {
   display: block;
 }
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.line .actions,
+.edit {
+  margin-top: 6px;
+}
+.edit textarea {
+  width: 100%;
+}

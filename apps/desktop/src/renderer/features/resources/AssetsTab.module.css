@@ -1,0 +1,11 @@
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.identity strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

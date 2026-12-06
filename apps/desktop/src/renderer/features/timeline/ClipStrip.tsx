@@ -1,10 +1,18 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useMemo } from 'react';
 import { Link04Icon, LockIcon } from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../shared/ui';
 import { useDrag } from '@use-gesture/react';
-import { TICKS_PER_SECOND, type TickRange } from '@linetest/contracts';
-import { type ClipView, type Timing, type Send, command, markers } from '../../shared/model';
+import { TICKS_PER_SECOND, type AssetRecord, type TickRange } from '@linetest/contracts';
+import {
+  type ClipView,
+  type Timing,
+  type Send,
+  activeTake,
+  command,
+  markers,
+} from '../../shared/model';
 import { gestureCommand, type GestureMode } from './timeline-snap';
+import { useClipWaveform } from './useClipWaveform';
 import s from './ClipStrip.module.css';
 /** 切点与词节点共用绝对刻度；轨道序号用于连回当前呈现顺序中的目标。 */
 export interface TimelinePoint {
@@ -15,6 +23,7 @@ export interface TimelinePoint {
   label?: string;
 }
 interface StripProps {
+  audioAsset?: AssetRecord | undefined;
   clip: ClipView;
   timing: Timing;
   duration: number;
@@ -30,6 +39,7 @@ interface StripProps {
 /** 拖动只更新临时片段外观，指针释放后才向宿主提交移动或修剪命令。 */
 export function ClipStrip({
   clip,
+  audioAsset,
   timing,
   duration,
   points,
@@ -41,6 +51,7 @@ export function ClipStrip({
   select,
   send,
 }: StripProps) {
+  const peaks = useClipWaveform(audioAsset);
   const [draft, setDraft] = useState<TickRange | null>(null);
   const start = useRef<{ mode: GestureMode; width: number; targets: number[] } | null>(null);
   const bind = useDrag(
@@ -105,6 +116,16 @@ export function ClipStrip({
   );
   const range = draft ?? timing.range;
   const durationTicks = range.endTick - range.startTick;
+  const payload = activeTake(clip)?.payload;
+  const source = payload?.kind === 'media' ? payload.sourceRange : undefined;
+  const fullTicks = audioAsset?.durationTicks ?? durationTicks;
+  const sourceStart = source?.startTick ?? 0;
+  const sourceEnd = Math.min(source?.endTick ?? fullTicks, fullTicks, sourceStart + durationTicks);
+  const waveformWidth = (peaks?.length ?? 0) * 2;
+  const waveformPath = useMemo(
+    () => peaks?.map((v, i) => 'M' + (2 * i + 1) + ' ' + (10 - v * 10) + 'v' + v * 20).join(' '),
+    [peaks],
+  );
   const anchor = clip.anchor;
   const target =
     anchor && points.find((p) => p.owner === anchor.targetClipId && p.cue === anchor.cueId);
@@ -140,6 +161,23 @@ export function ClipStrip({
         aria-label={clip.title || clip.id}
         onClick={() => select(clip.id, timing.startFrame)}
       >
+        {waveformPath && sourceEnd > sourceStart && (
+          <svg
+            aria-hidden="true"
+            data-waveform=""
+            className={s.waveform}
+            style={{ width: (100 * (sourceEnd - sourceStart)) / durationTicks + '%' }}
+            viewBox={[
+              (waveformWidth * sourceStart) / fullTicks,
+              0,
+              (waveformWidth * (sourceEnd - sourceStart)) / fullTicks,
+              20,
+            ].join(' ')}
+            preserveAspectRatio="none"
+          >
+            <path d={waveformPath} vectorEffect="non-scaling-stroke" />
+          </svg>
+        )}
         <span className={s.edge} data-edge="left" />
         {anchorLabel && (
           <span className={s.anchor} data-lost={anchorLost} title={anchorLabel}>

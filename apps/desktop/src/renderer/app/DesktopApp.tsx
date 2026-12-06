@@ -1,7 +1,14 @@
+import { useLayoutEffect, useMemo } from 'react';
 import { Button, ErrorBanner, ErrorContext } from '../shared/ui';
 import type { WorkbenchSnapshot, DesktopBridgeApi } from '@linetest/contracts';
 
-import { useWorkSnapshot, useEditorSession, workKey } from '../shared/state';
+import {
+  useWorkSnapshot,
+  useEditorSession,
+  workKey,
+  AssetReaderContext,
+  AssetCache,
+} from '../shared/state';
 import { AppRouter } from './AppRouter';
 import { primitives as ui } from '../shared/styles';
 import s from './DesktopApp.module.css';
@@ -30,20 +37,29 @@ export function WorkbenchRoot({
 /** 固定预加载桥的 React 入口，所有请求的异常收敛到可关闭的错误条。 */
 export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
   const { snapshot, send, error, setError, report } = useWorkSnapshot(bridge);
-  const session = useEditorSession(workKey(snapshot?.view));
+  const key = workKey(snapshot?.view);
+  const session = useEditorSession(key);
+  const assets = snapshot?.view.status !== 'empty' ? snapshot?.view.work.assets : undefined;
+  const cache = useMemo(
+    () => (key && bridge.readAsset ? new AssetCache(bridge.readAsset) : undefined),
+    [bridge, key],
+  );
+  useLayoutEffect(() => cache?.retain(assets ?? []), [cache, assets]);
   return (
     <ErrorContext.Provider value={{ message: error, dismiss: () => setError('') }}>
-      <WorkbenchRoot snapshot={snapshot}>
-        {snapshot ? (
-          <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
-        ) : (
-          <div className={s.loading}>
-            {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
-            <Button onClick={() => window.location.reload()}>重新载入</Button>
-          </div>
-        )}
-        <ErrorBanner />
-      </WorkbenchRoot>
+      <AssetReaderContext.Provider value={cache}>
+        <WorkbenchRoot snapshot={snapshot}>
+          {snapshot ? (
+            <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
+          ) : (
+            <div className={s.loading}>
+              {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
+              <Button onClick={() => window.location.reload()}>重新载入</Button>
+            </div>
+          )}
+          <ErrorBanner />
+        </WorkbenchRoot>
+      </AssetReaderContext.Provider>
     </ErrorContext.Provider>
   );
 }

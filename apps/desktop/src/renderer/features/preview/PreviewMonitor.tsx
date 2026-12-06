@@ -1,15 +1,6 @@
 import { Badge, Button, Icon } from '../../shared/ui';
 import { useImperativeHandle, useState, type Ref } from 'react';
-import {
-  PlayIcon,
-  PauseIcon,
-  PreviousIcon,
-  NextIcon,
-  ArrowLeft01Icon,
-  ArrowRight01Icon,
-  CheckListIcon,
-  CursorRectangleSelection01Icon,
-} from '@hugeicons/core-free-icons';
+import { CheckListIcon, CursorRectangleSelection01Icon } from '@hugeicons/core-free-icons';
 import type { CanvasSelectionContext } from '@linetest/contracts';
 import {
   activeTake,
@@ -23,6 +14,9 @@ import {
 import { usePlaybackTransport } from './usePlaybackTransport';
 import { CandidateCompareView } from './CandidateCompareView';
 
+import { usePreparedScenes } from './usePreparedScenes';
+import { useAudioPlayback } from './useAudioPlayback';
+import { TransportButtons } from './TransportButtons';
 import { SceneViewport } from './SceneViewport';
 import { PrimitiveQuickEditor } from './PrimitiveQuickEditor';
 import { TeleprompterBar } from './TeleprompterBar';
@@ -57,6 +51,15 @@ export function PreviewMonitor({
   closePrompter,
 }: Props) {
   const transport = usePlaybackTransport(view, frame, frameCount, setFrame);
+  const [muted, setMuted] = useState(false);
+  const preparation = usePreparedScenes(view.work, view.timeline, report);
+  useAudioPlayback(
+    preparation?.work === view.work ? preparation.scene : null,
+    view.work.assets,
+    transport.origin,
+    muted,
+    report,
+  );
   useImperativeHandle(ref, () => ({ seek: transport.seek }), [transport.seek]);
   const [mode, setMode] = useState<'normal' | 'box' | 'compare'>('normal'),
     [inspect, setInspect] = useState(false);
@@ -111,6 +114,7 @@ export function PreviewMonitor({
                 )
               }
               frame={transport.frame}
+              playing={transport.playing}
               send={send}
               report={report}
               onIssueCount={i === 0 ? setLeftIssues : setRightIssues}
@@ -121,8 +125,9 @@ export function PreviewMonitor({
       ) : (
         <SceneViewport
           work={view.work}
-          timeline={view.timeline}
+          preparation={preparation}
           frame={transport.frame}
+          playing={transport.playing}
           clip={clip}
           editable={view.status === 'base'}
           onIssueCount={setNormalIssues}
@@ -148,53 +153,7 @@ export function PreviewMonitor({
             {v.widthPx}×{v.heightPx}
           </small>
         </div>
-        <div className={s.transportButtons}>
-          {[
-            {
-              label: '跳至片头',
-              icon: PreviousIcon,
-              act: () => transport.seek(0),
-              disabled: transport.frame === 0,
-            },
-            {
-              label: '上一帧',
-              icon: ArrowLeft01Icon,
-              act: () => transport.seek(transport.frame - 1),
-              disabled: transport.frame === 0,
-            },
-            {
-              label: transport.playing ? '暂停' : '播放',
-              icon: transport.playing ? PauseIcon : PlayIcon,
-              act: transport.toggle,
-              disabled: !transport.end,
-            },
-            {
-              label: '下一帧',
-              icon: ArrowRight01Icon,
-              act: () => transport.seek(transport.frame + 1),
-              disabled: transport.frame === transport.last,
-            },
-            {
-              label: '跳至片尾',
-              icon: NextIcon,
-              act: () => transport.seek(transport.last),
-              disabled: transport.frame === transport.last,
-            },
-          ].map((b) => (
-            <Button
-              iconOnly
-              aria-pressed={b.act === transport.toggle ? transport.playing : undefined}
-              data-transport={b.act === transport.toggle ? 'play' : undefined}
-              key={b.label}
-              aria-label={b.label}
-              title={b.label}
-              disabled={b.disabled}
-              onClick={b.act}
-            >
-              <Icon icon={b.icon} />
-            </Button>
-          ))}
-        </div>
+        <TransportButtons transport={transport} muted={muted} toggleMute={() => setMuted(!muted)} />
         <div className={s.tools}>
           <Button
             size="xs"

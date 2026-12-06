@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { AnchorIcon } from '@hugeicons/core-free-icons';
 import type { NarrationWord } from '@linetest/contracts';
 import { activeTake, command, narrationLines, timecode, type WorkView } from '../../shared/model';
@@ -6,6 +6,8 @@ import { Badge, Button, Icon } from '../../shared/ui';
 import { primitives as ui } from '../../shared/styles';
 import { addClip, CLIP_NAMES, insertionTrack } from './clip-factory';
 import type { ResourcePanelProps } from './ResourcePanel';
+import { NarrationEditor } from './NarrationEditor';
+import type { useNarrationTasks } from './useNarrationTasks';
 import s from './ScriptTab.module.css';
 
 function scriptLines(view: WorkView) {
@@ -82,11 +84,44 @@ function SpokenText({
 }
 
 /** 以旁白为叙事顺序，关联画面均跳到宿主解析的实际入帧。 */
-export function ScriptTab({ view, tick, select, send }: ResourcePanelProps) {
+export function ScriptTab({
+  view,
+  tick,
+  select,
+  send,
+  tasks: { progress, generate },
+}: ResourcePanelProps & { tasks: ReturnType<typeof useNarrationTasks> }) {
   const lines = useMemo(() => scriptLines(view), [view]);
   const voice = insertionTrack('narration', view.work.tracks);
+  const editable = view.status === 'base';
+  const [editing, setEditing] = useState<{ clipId: string; takeId: string }>();
+  const pending = lines.filter(
+    ({ clip, payload }) => !clip.locks.locked && payload.text.trim() && !payload.assetId,
+  );
+  const busy = Boolean(progress);
   return (
     <>
+      <div className={s.actions}>
+        <Button
+          size="xs"
+          variant="subtle"
+          title="为尚未配音的台词逐句生成音频"
+          disabled={!editable || busy || !pending.length}
+          onClick={() => void generate(pending.map((line) => line.clip.id))}
+        >
+          {progress && progress.total > 1
+            ? '配音中 ' + progress.index + '/' + progress.total
+            : '全部配音'}
+        </Button>
+        <Button
+          size="xs"
+          disabled={!editable || busy || !lines.some((l) => l.payload.text.trim())}
+          title="导出到作品目录 (.srt)"
+          onClick={() => void send({ type: 'export_subtitles', format: 'srt' })}
+        >
+          导出字幕
+        </Button>
+      </div>
       {!lines.length && (
         <div className={s.empty}>
           <p>暂无旁白台词</p>
@@ -119,6 +154,33 @@ export function ScriptTab({ view, tick, select, send }: ResourcePanelProps) {
                 />
               </span>
             </Button>
+            <div className={s.actions}>
+              {payload.assetId && <Badge tone="success">已配音</Badge>}
+              <Button
+                size="xs"
+                disabled={!editable || clip.locks.locked || busy || !payload.text.trim()}
+                onClick={() => void generate([clip.id])}
+              >
+                {progress?.id === clip.id ? '配音中…' : payload.assetId ? '重配' : '配音'}
+              </Button>
+              <Button
+                size="xs"
+                disabled={!editable || clip.locks.locked || busy}
+                onClick={() => setEditing({ clipId: clip.id, takeId: clip.activeTakeId })}
+              >
+                改词
+              </Button>
+            </div>
+            {editable && editing?.clipId === clip.id && editing.takeId === clip.activeTakeId && (
+              <NarrationEditor
+                key={clip.activeTakeId}
+                clip={clip}
+                text={payload.text}
+                send={send}
+                close={() => setEditing(undefined)}
+                disabled={busy || clip.locks.locked}
+              />
+            )}
             {links.length > 0 && (
               <div className={s.links}>
                 {links.map(({ clip: visual, label, timing: visualTime, word }) => (

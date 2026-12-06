@@ -64,6 +64,7 @@ export function WorkbenchPage({
       data-agent-collapsed={position.agentCollapsed}
     >
       <TopToolbar
+        tick={tick}
         openSettings={openSettings}
         snapshot={snapshot}
         view={view}

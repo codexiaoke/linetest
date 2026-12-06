@@ -1,6 +1,7 @@
 import { Button, Select } from '../../shared/ui';
 import { useMemo } from 'react';
 import { command, type ClipView, type Send, type WorkView } from '../../shared/model';
+import { usePreparedScenes } from './usePreparedScenes';
 import { SceneViewport } from './SceneViewport';
 import s from './PreviewMonitor.module.css';
 import { primitives as ui } from '../../shared/styles';
@@ -10,6 +11,7 @@ export function CandidateCompareView({
   takeId,
   slot,
   change,
+  playing,
   frame,
   report,
   send,
@@ -18,6 +20,7 @@ export function CandidateCompareView({
 }: {
   view: WorkView;
   frame: number;
+  playing: boolean;
   report: (e: unknown) => void;
   send: Send;
   clip: ClipView;
@@ -38,6 +41,7 @@ export function CandidateCompareView({
     }),
     [view.work, clip.id, takeId],
   );
+  const preparation = usePreparedScenes(work, view.timeline, report);
   const locked = view.status !== 'base' || clip.locks.locked;
   return (
     <div className={s.candidate}>
@@ -52,8 +56,9 @@ export function CandidateCompareView({
       </header>
       <SceneViewport
         work={work}
-        timeline={view.timeline}
+        preparation={preparation}
         frame={frame}
+        playing={playing}
         clip={undefined}
         editable={false}
         interactive={false}

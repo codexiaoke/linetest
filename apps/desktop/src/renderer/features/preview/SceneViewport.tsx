@@ -1,24 +1,21 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CanvasManipulator } from './CanvasManipulator';
 import { RegionBoxSelector } from './RegionBoxSelector';
 import { boxStyle, elementStyle } from './canvas-layout';
-import {
-  evalFrame,
-  inspectFrameLayout,
-  renderFrameToHtml,
-  type ProjectedWork,
-} from '@linetest/scene-runtime';
+import type { ProjectedWork } from '@linetest/scene-runtime';
 import type { CanvasSelectionContext, Transform } from '@linetest/contracts';
-import { viewport, type ClipView, type Send, type WorkView } from '../../shared/model';
+import { viewport, type ClipView, type Send } from '../../shared/model';
+import { useSceneFrame } from './useSceneFrame';
 import { sceneDocument } from './scene-document';
-import { usePreparedScenes } from './usePreparedScenes';
+import type { usePreparedScenes } from './usePreparedScenes';
 import s from './PreviewMonitor.module.css';
 
 type Attach = (ctx: CanvasSelectionContext, svg: string) => void;
 interface Props {
   work: ProjectedWork;
-  timeline: WorkView['timeline'];
+  preparation: ReturnType<typeof usePreparedScenes>;
   frame: number;
+  playing: boolean;
   clip: ClipView | undefined;
   editable: boolean;
   interactive: boolean;
@@ -35,8 +32,9 @@ interface Props {
 /** 成片始终在无脚本的沙箱 iframe 内按实际输出像素渲染，宿主命中区域和质检框位于另一个文档。 */
 export function SceneViewport({
   work,
-  timeline,
+  preparation,
   frame,
+  playing,
   clip,
   editable,
   interactive,
@@ -50,9 +48,7 @@ export function SceneViewport({
   edit,
   pause,
 }: Props) {
-  const preparation = usePreparedScenes(work, timeline, report),
-    scene = preparation?.scene,
-    v = useMemo(() => viewport(work.aspectRatio), [work.aspectRatio]);
+  const v = useMemo(() => viewport(work.aspectRatio), [work.aspectRatio]);
   const fit = useRef<HTMLDivElement>(null),
     [size, setSize] = useState({ w: 0, h: 0 });
   useLayoutEffect(() => {
@@ -68,48 +64,23 @@ export function SceneViewport({
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
   const [draft, setDraft] = useState<Transform | null>(null);
   const clipId = clip?.id;
-  const result = useMemo(() => {
-    if (!scene) return;
-    try {
-      const prepared =
-        draft && clipId
-          ? {
-              ...scene,
-              clips: scene.clips.map((c) =>
-                c.id !== clipId
-                  ? c
-                  : v.aspectRatio === '9:16'
-                    ? { ...c, aspectOverrides: { ...c.aspectOverrides, '9:16': draft } }
-                    : { ...c, transform: draft },
-              ),
-            }
-          : scene;
-      const evaluated = evalFrame(prepared, frame, v);
-      return {
-        evaluated,
-        svg: renderFrameToHtml(evaluated),
-        issues: inspectFrameLayout(evaluated),
-      };
-    } catch (e) {
-      return { error: e };
-    }
-  }, [scene, draft, clipId, frame, v]);
-  useEffect(() => {
-    if (result && 'error' in result) report(result.error);
-  }, [result, report]);
-  const svg = result?.svg ?? '',
-    issues = result?.issues ?? [];
+  const { svg, issues, evaluated, failed, scene } = useSceneFrame(
+    work,
+    preparation?.scene,
+    frame,
+    playing,
+    v,
+    draft,
+    clipId,
+    report,
+  );
   useLayoutEffect(() => onIssueCount(issues.length), [onIssueCount, issues.length]);
   const inspectionStatus =
-    preparation?.scene === null || (result && 'error' in result)
-      ? '当前帧无法检查'
-      : !scene
-        ? '正在准备画面'
-        : undefined;
+    preparation?.scene === null || failed ? '当前帧无法检查' : !scene ? '正在准备画面' : undefined;
   const canMove =
     interactive && editable && !boxing && clip && !clip.locks.locked && target && scene;
-  const ctx = { frameIndex: frame, aspectRatio: v.aspectRatio };
-  const layer = result?.evaluated?.layers.find((l) => l.clipId === clipId);
+  const ctx = { frameIndex: evaluated?.frameIndex ?? frame, aspectRatio: v.aspectRatio };
+  const layer = evaluated?.layers.find((l) => l.clipId === clipId);
   return (
     <div className={s.pane}>
       <div ref={fit} className={s.fit}>
@@ -127,7 +98,7 @@ export function SceneViewport({
           />
           {interactive &&
             !boxing &&
-            result?.evaluated?.layers
+            evaluated?.layers
               .filter((l) => l.opacity > 0 && l.wipe > 0)
               .map((l) => {
                 const p = l.box;

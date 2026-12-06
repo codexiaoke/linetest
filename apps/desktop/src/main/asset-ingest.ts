@@ -5,7 +5,8 @@ import { open } from 'node:fs/promises';
 import { basename, extname, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import {
-  ClipSchema,
+  createMediaClip,
+  mediaTrackKind,
   TICKS_PER_SECOND,
   WorkAssetPathSchema,
   type AssetRecord,
@@ -165,45 +166,18 @@ export async function ingestAsset(
     commands.push({ type: existing ? 'update_asset' : 'register_asset', asset });
   }
   if (request.insertAtTick === undefined) return commands;
-  const trackKind = { image: 'overlay', audio: 'audio', video: 'main' }[mediaKind];
+  const trackKind = mediaTrackKind(mediaKind);
   const track = work.tracks.find((t) =>
     request.trackId ? t.id === request.trackId : t.kind === trackKind,
   );
   if (!track) throw new Error('找不到目标轨道');
-  const title = basename(file);
-  const takeId = randomUUID();
-  const clip = ClipSchema.parse({
-    id: randomUUID(),
-    title,
-    activeTakeId: takeId,
-    range: {
-      startTick: request.insertAtTick,
-      endTick: request.insertAtTick + (durationTicks ?? 4 * TICKS_PER_SECOND),
-    },
-    takes: [
-      {
-        id: takeId,
-        label: title,
-        payload: {
-          kind: 'media',
-          assetId: asset.id,
-          stream: asset.kind === 'audio' ? 'audio' : 'visual',
-        },
-      },
-    ],
-    ...(asset.kind === 'image' && {
-      transform: {
-        x: 0.1,
-        y: 0.1,
-        width: 0.8,
-        height: 0.8,
-        rotationDegrees: 0,
-        opacity: 1,
-        blendMode: 'normal',
-        fit: 'contain',
-      },
-    }),
-  });
+  const clip = createMediaClip(
+    { ...asset, durationTicks },
+    basename(file),
+    request.insertAtTick,
+    randomUUID(),
+    randomUUID(),
+  );
   commands.push({ type: 'add_clip', trackId: track.id, clip });
   return commands;
 }

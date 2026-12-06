@@ -11,6 +11,7 @@ import {
 import type { WorkView, ClipView, Send } from '../../shared/model';
 import s from './ResourcePanel.module.css';
 import { ComponentsTab } from './ComponentsTab';
+import { useNarrationTasks } from './useNarrationTasks';
 import { ScriptTab } from './ScriptTab';
 import { AssetsTab } from './AssetsTab';
 import { NotesTab } from './NotesTab';
@@ -37,6 +38,8 @@ export function ResourcePanel({
   ...props
 }: ResourcePanelProps & { collapsed: boolean; onToggleCollapse: () => void }) {
   const [tab, setTab] = useState<(typeof GROUPS)[number]>(GROUPS[0]);
+  // 配音归属于当前作品，切换抽屉不会打断已经开始的逐句任务。
+  const tasks = useNarrationTasks(props.send, props.view.status === 'base');
   const activeButton = useRef<HTMLButtonElement>(null);
   return (
     <section className={s.resources} aria-label="资源与大纲">
@@ -75,7 +78,7 @@ export function ResourcePanel({
           </Button>
         </header>
         <div className={s.resourceBody}>
-          <tab.Panel {...props} />
+          <tab.Panel {...props} tasks={tasks} />
         </div>
       </div>
     </section>

@@ -5,3 +5,4 @@ export {
   type EditorSession,
 } from './editor-session';
 export { useWorkSnapshot } from './useWorkSnapshot';
+export { AssetReaderContext, AssetCache, type AssetContent } from './asset-cache';

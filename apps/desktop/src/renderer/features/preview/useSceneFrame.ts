@@ -1,0 +1,113 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  evalFrame,
+  inspectFrameLayout,
+  renderFrameToHtml,
+  type FrameViewport,
+  type PreparedWorkScenes,
+  type ProjectedWork,
+  type MediaSource,
+} from '@linetest/scene-runtime';
+import type { Transform } from '@linetest/contracts';
+import { useMediaFrames } from './useMediaFrames';
+
+/** 先按作品时钟确定要取的源帧，解码后用素材原始宽高完成布局与质检。 */
+export function useSceneFrame(
+  work: ProjectedWork,
+  scene: PreparedWorkScenes | null | undefined,
+  playhead: number,
+  playing: boolean,
+  v: FrameViewport,
+  draft: Transform | null,
+  clipId: string | undefined,
+  report: (e: unknown) => void,
+) {
+  const [sampleFrame, setSampleFrame] = useState(playhead);
+  const hasVideo = useMemo(
+    () => scene?.clips.some((c) => c.payload.kind === 'media' && c.payload.assetKind === 'video'),
+    [scene],
+  );
+  const sampling = playing && hasVideo;
+  const frame = sampling ? sampleFrame : playhead;
+  const prepared = useMemo(() => {
+    if (!scene) return;
+    const mediaSources: Record<string, MediaSource> = Object.assign(
+      Object.create(null),
+      scene.mediaSources,
+    );
+    for (const asset of work.assets)
+      if (asset.durationTicks !== undefined && !mediaSources[asset.id])
+        mediaSources[asset.id] = {
+          widthPx: v.widthPx,
+          heightPx: v.heightPx,
+          durationTicks: asset.durationTicks,
+        };
+    const clips =
+      !draft || !clipId
+        ? scene.clips
+        : scene.clips.map((c) => {
+            if (c.id !== clipId) return c;
+            return v.aspectRatio === '9:16'
+              ? { ...c, aspectOverrides: { ...c.aspectOverrides, '9:16': draft } }
+              : { ...c, transform: draft };
+          });
+    return { ...scene, clips, mediaSources };
+  }, [scene, work.assets, v, draft, clipId]);
+  const initial = useMemo(() => {
+    if (!prepared) return;
+    try {
+      return { evaluated: evalFrame(prepared, frame, v) };
+    } catch (error) {
+      return { error };
+    }
+  }, [prepared, frame, v]);
+  const media = useMediaFrames(work, initial?.evaluated, report);
+  const result = useMemo(() => {
+    if (!prepared || !initial?.evaluated) return initial;
+    try {
+      const sources = Object.fromEntries(
+        Object.entries(media.sizes).map(([id, size]) => [
+          id,
+          { ...prepared.mediaSources[id], ...size },
+        ]),
+      );
+      const evaluated = Object.keys(sources).length
+        ? evalFrame(
+            { ...prepared, mediaSources: { ...prepared.mediaSources, ...sources } },
+            frame,
+            v,
+          )
+        : initial.evaluated;
+      return {
+        evaluated,
+        svg: renderFrameToHtml(evaluated, media.frames),
+        issues: inspectFrameLayout(evaluated),
+      };
+    } catch (error) {
+      return { error };
+    }
+  }, [prepared, initial, media, frame, v]);
+  useEffect(() => {
+    if (result && 'error' in result) report(result.error);
+  }, [result, report]);
+  // 视频 seek 期间保留同一场景最后一张完整画面，避免每次走带先导航到占位文档再导航到 JPEG。
+  const rendered = result && 'svg' in result ? result : undefined;
+  const previous = useRef<
+    { scene: typeof scene; rendered: NonNullable<typeof rendered> } | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    if (!media.pending) previous.current = rendered ? { scene, rendered } : undefined;
+    // 解码慢于时间轴时先完成在途帧，再取最新播放头。手动跳帧则立即取消旧取帧。
+    if (hasVideo && (!sampling || !media.pending)) setSampleFrame(playhead);
+  }, [media.pending, scene, rendered, hasVideo, sampling, playhead]);
+  const last = previous.current;
+  // 新场景首帧也等待真实媒体就绪后再切换 iframe 的 key，避免先挂载占位文档导致漏绘。
+  const displayed = media.pending ? last?.rendered : rendered;
+  return {
+    svg: displayed?.svg ?? '',
+    scene: media.pending ? last?.scene : scene,
+    issues: displayed?.issues ?? [],
+    evaluated: displayed?.evaluated,
+    failed: Boolean(result && 'error' in result),
+  };
+}

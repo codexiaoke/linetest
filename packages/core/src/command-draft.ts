@@ -19,6 +19,21 @@ function applyClipEdit(work: ProjectedWork, cmd: ClipEdit) {
     case 'add_take':
       clip.takes.push(cmd.take);
       return;
+    case 'edit_take': {
+      const take = requireItem(clip.takes, cmd.takeId);
+      if (take.payload.kind !== 'narration') throw new Error('改词需要旁白候选');
+      if (cmd.text === take.payload.text) return;
+      // 保留按原顺序仍能在新稿中匹配的词 ID，重配时可继续挂靠；旧录音随改词失效。
+      let cursor = 0;
+      const words = take.payload.words.filter((word) => {
+        const index = cmd.text.indexOf(word.text, cursor);
+        if (index < 0) return false;
+        cursor = index + word.text.length;
+        return true;
+      });
+      take.payload = { kind: 'narration', text: cmd.text, words };
+      return;
+    }
     case 'switch_take':
       clip.activeTakeId = requireItem(clip.takes, cmd.takeId).id;
       return;

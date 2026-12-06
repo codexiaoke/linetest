@@ -1,7 +1,14 @@
 import { expect, it } from 'vitest';
-import { ScriptTab } from '../ScriptTab';
+import type { ResourcePanelProps } from '../ResourcePanel';
+import { useNarrationTasks } from '../useNarrationTasks';
+import { ScriptTab as ScriptPanel } from '../ScriptTab';
 import { addClip } from '../clip-factory';
 import { renderActions, resourceProps } from './resource-fixture';
+
+function ScriptTab(props: ResourcePanelProps) {
+  const tasks = useNarrationTasks(props.send, props.view.status === 'base');
+  return <ScriptPanel {...props} tasks={tasks} />;
+}
 
 function scriptProps() {
   const props = resourceProps();
@@ -80,4 +87,39 @@ it('空作品可在播放头添加首句旁白', () => {
   expect(props.send.mock.calls[0]?.[0]).toMatchObject({
     command: { type: 'add_clip', trackId: 'voice', clip: { range: { startTick: 90000 } } },
   });
+});
+
+it('逐句及全部配音通过同一入口，全部配音按时间顺序等待上一句', async () => {
+  const props = scriptProps();
+  props.send.mockResolvedValue(true);
+  const draw = () => renderActions(<ScriptTab {...props} />);
+  draw().click('配音');
+  expect(props.send).toHaveBeenLastCalledWith({ type: 'generate_tts', clipId: 'first' });
+  props.send.mockClear();
+  const { click } = draw();
+  click('全部配音');
+  click('配音');
+  expect(props.send).toHaveBeenCalledTimes(1);
+  await Promise.resolve();
+  expect(props.send.mock.calls.map(([r]) => r)).toEqual([
+    { type: 'generate_tts', clipId: 'first' },
+    { type: 'generate_tts', clipId: 'second' },
+  ]);
+  draw().click('导出字幕');
+  expect(props.send).toHaveBeenLastCalledWith({ type: 'export_subtitles', format: 'srt' });
+});
+it('已配音的候选显示状态和重配动作；无旁白时批量工具禁用', () => {
+  const props = scriptProps();
+  const clip = props.view.work.tracks[0].clips[0];
+  const payload = clip.takes[0]?.payload;
+  if (payload?.kind !== 'narration') throw Error('缺少测试旁白');
+  payload.assetId = 'voice-file';
+  const { html, click } = renderActions(<ScriptTab {...props} />);
+  expect(html).toContain('已配音');
+  expect(html).toContain('改词');
+  click('重配');
+  expect(props.send).toHaveBeenCalledWith({ type: 'generate_tts', clipId: 'second' });
+  const empty = renderActions(<ScriptTab {...resourceProps()} />);
+  expect(() => empty.click('全部配音')).toThrow();
+  expect(() => empty.click('导出字幕')).toThrow();
 });

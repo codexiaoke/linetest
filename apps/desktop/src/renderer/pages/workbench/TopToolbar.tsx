@@ -39,7 +39,9 @@ export function TopToolbar({
   send,
   session: { position, update },
   openSettings,
+  tick,
 }: {
+  tick: number;
   snapshot: WorkbenchSnapshot;
   view: WorkView;
   send: Send;
@@ -142,6 +144,20 @@ export function TopToolbar({
                 icon: FolderOpenIcon,
                 run: () => void send({ type: 'open_work' }),
               },
+              ...(base
+                ? [
+                    {
+                      label: '导入素材…',
+                      icon: PlusSignIcon,
+                      run: () => void send({ type: 'import_asset', insertAtTick: tick }),
+                    },
+                    ...(['srt', 'vtt'] as const).map((format) => ({
+                      label: '导出字幕 (.' + format + ')',
+                      icon: TextAlignLeftIcon,
+                      run: () => void send({ type: 'export_subtitles', format }),
+                    })),
+                  ]
+                : []),
               { label: '新建作品', icon: PlusSignIcon, run: () => setPanel('create') },
               {
                 label: '历史快照',

@@ -86,3 +86,16 @@
 .edge[data-edge='right'] {
   right: 0;
 }
+.waveform {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: -1;
+  pointer-events: none;
+  color: var(--ui-accent);
+  opacity: 0.32;
+  stroke: currentColor;
+  stroke-width: 1.15;
+  fill: none;
+}

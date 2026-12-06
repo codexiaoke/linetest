@@ -57,16 +57,14 @@ it('叠加轨缺失时退回主画面，字幕缺轨和试看均禁用插入', (
   ).toThrow();
 });
 
-it('特效抽屉未选片段时展示引导，选中可编辑片段可叠加五种视觉特效', () => {
+it('特效抽屉按分组展示五种视觉特效，未选片段或锁定片段时禁用', () => {
   const props = resourceProps();
   const idle = renderActions(<EffectsTab {...props} />);
-  expect(idle.html).toContain('请先在时间轴选中一个片段');
   expect(() => idle.click('镜头放大')).toThrow();
 
   const clip = props.view.work.tracks[0]?.clips[0];
   if (!clip) throw Error('缺少主画面');
   const active = renderActions(<EffectsTab {...props} clip={clip} />);
-  expect(active.html).toContain('当前片段');
   const cards = Array.from(
     active.html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
@@ -80,13 +78,12 @@ it('特效抽屉未选片段时展示引导，选中可编辑片段可叠加五�
   expect(() => renderActions(<EffectsTab {...props} clip={locked} />).click('镜头放大')).toThrow();
 });
 
-it('转场抽屉含接缝示意图引导，同轨相接时可添加六种转场', () => {
+it('转场抽屉同轨相接时可添加六种转场，无相邻片段时禁用', () => {
   const props = resourceProps();
   const clip = props.view.work.tracks[0]?.clips[0];
   const timing = props.view.timeline.clips[0];
   if (!clip || !timing) throw Error('缺少主画面');
   const unready = renderActions(<TransitionsTab {...props} clip={clip} />);
-  expect(unready.html).toContain('如何添加转场');
   expect(() => unready.click('叠化')).toThrow();
 
   const next = addClip('terminal_box', 'main', timing.range.endTick, 'next').clip;
@@ -102,7 +99,6 @@ it('转场抽屉含接缝示意图引导，同轨相接时可添加六种转场'
     timeline: { ...props.view.timeline, clips: [nextTime, timing] },
   };
   const ready = renderActions(<TransitionsTab {...props} view={view} clip={clip} />);
-  expect(ready.html).toContain('当前接缝');
   for (const name of ['叠化', '硬切', '推进', '滑动', '擦除', '语义变形']) {
     ready.click(name);
     expect(props.send.mock.calls.at(-1)?.[0]).toMatchObject({
@@ -111,11 +107,11 @@ it('转场抽屉含接缝示意图引导，同轨相接时可添加六种转场'
   }
 });
 
-it('音频抽屉管理音频素材导入、入轨和音量增益特效', () => {
+it('音频抽屉默认分离音乐音效与 TTS 配音，紧凑列表可一键入轨并叠加增益', () => {
   const props = resourceProps();
   const clip = props.view.work.tracks[0]?.clips[0];
   if (!clip) throw Error('缺少片段');
-  const asset = {
+  const bgm = {
     id: 'bgm',
     kind: 'audio',
     sha256: 'a'.repeat(64),
@@ -123,9 +119,18 @@ it('音频抽屉管理音频素材导入、入轨和音量增益特效', () => {
     licenseStatus: 'owned',
     durationTicks: 120000,
   } as const;
-  const view = { ...props.view, work: { ...props.view.work, assets: [asset] } };
+  const tts = {
+    id: 'tts',
+    kind: 'audio',
+    sha256: 'b'.repeat(64),
+    location: { kind: 'archived', path: 'assets/generated/tts-abcdef.wav' },
+    licenseStatus: 'owned',
+    durationTicks: 60000,
+  } as const;
+  const view = { ...props.view, work: { ...props.view.work, assets: [bgm, tts] } };
   const { html, click } = renderActions(<AudioTab {...props} view={view} clip={clip} />);
   expect(html).toContain('bgm.wav');
+  expect(html).not.toContain('tts-abcdef.wav');
   expect(html).toContain('00:02.000');
   click('导入音频');
   expect(props.send).toHaveBeenLastCalledWith({ type: 'import_asset', insertAtTick: props.tick });

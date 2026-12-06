@@ -53,41 +53,6 @@ export function TransitionPreviewIcon({ kind }: { kind: keyof typeof TRANSITIONS
   );
 }
 
-/** 转场引导卡顶部的接缝示意图，直观说明需在两个相邻片段交界处生效。 */
-export function TransitionGuideIllustration() {
-  return (
-    <svg
-      viewBox="0 0 180 46"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="10" y="10" width="74" height="26" rx="5" fill="currentColor" fillOpacity=".1" />
-      <rect x="96" y="10" width="74" height="26" rx="5" fill="currentColor" fillOpacity=".16" />
-      <path d="M22 20h26m-26 6h18m90-6h26m-26 6h16" opacity=".45" />
-      <rect
-        x="79"
-        y="12"
-        width="22"
-        height="22"
-        rx="6"
-        fill="var(--ui-panel)"
-        stroke="var(--ui-accent)"
-        strokeWidth="1.6"
-      />
-      <path
-        d="M85 18l5 5-5 5v-10zm10 0-5 5 5 5v-10z"
-        fill="var(--ui-accent)"
-        stroke="var(--ui-accent)"
-        strokeWidth="1.1"
-      />
-    </svg>
-  );
-}
-
 const PREVIEWS = {
   code_stepper: (
     <>

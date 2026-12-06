@@ -1,90 +1,147 @@
+import { useState } from 'react';
 import { createMediaClip, mediaTrackKind } from '@linetest/contracts';
+import { Add01Icon, AudioWave01Icon, PlusSignIcon } from '@hugeicons/core-free-icons';
 import { command, timecode } from '../../shared/model';
-import { Badge, Button } from '../../shared/ui';
-import { primitives as ui } from '../../shared/styles';
+import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import { addEffect, EFFECT_NAMES } from './clip-factory';
 import { EffectPreviewIcon } from './PrimitivePreviewIcon';
 import type { ResourcePanelProps } from './ResourcePanel';
-import assetStyles from './AssetsTab.module.css';
+import s from './AudioTab.module.css';
 import cardStyles from './ComponentsTab.module.css';
 
-/** 音频抽屉集中管理背景音乐/音效素材、音量增益特效与自动闪避说明。 */
+type AudioCategory = 'music' | 'voice';
+
+/** 音频抽屉区分背景音乐/音效与人声配音，以紧凑单行音轨展示并集中提供音量增益。 */
 export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
+  const [category, setCategory] = useState<AudioCategory>('music');
   const editable = view.status === 'base';
-  const audioAssets = view.work.assets.filter((asset) => asset.kind === 'audio');
   const audioTrack = view.work.tracks.find((t) => t.kind === mediaTrackKind('audio'));
   const clipEditable = editable && Boolean(clip) && !clip?.locks.locked;
+
+  // 反查每份配音资产对应的台词正文，避免在列表中直接裸露哈希文件名。
+  const voiceLabels = new Map<string, string>();
+  for (const track of view.work.tracks) {
+    for (const item of track.clips) {
+      for (const take of item.takes) {
+        if (
+          take.payload.kind === 'narration' &&
+          take.payload.assetId &&
+          !voiceLabels.has(take.payload.assetId)
+        ) {
+          voiceLabels.set(take.payload.assetId, take.payload.text.trim() || item.title || item.id);
+        }
+      }
+    }
+  }
+
+  const audioAssets = view.work.assets.filter((asset) => asset.kind === 'audio');
+  const isVoiceAsset = (id: string, path: string) =>
+    voiceLabels.has(id) || /(?:^|\/)tts-[^/]+\.wav$/i.test(path);
+  const musicAssets = audioAssets.filter((a) => !isVoiceAsset(a.id, a.location.path));
+  const voiceAssets = audioAssets.filter((a) => isVoiceAsset(a.id, a.location.path));
+  const visible = category === 'music' ? musicAssets : voiceAssets;
+
   return (
     <>
-      <div className={assetStyles.toolbar}>
+      <div className={s.headerBar}>
+        <SegmentedControl
+          label="筛选音频类别"
+          value={category}
+          onChange={setCategory}
+          options={[
+            {
+              value: 'music',
+              label: musicAssets.length ? '音乐音效 (' + musicAssets.length + ')' : '音乐音效',
+            },
+            {
+              value: 'voice',
+              label: voiceAssets.length ? '人声配音 (' + voiceAssets.length + ')' : '人声配音',
+            },
+          ]}
+        />
         <Button
+          size="xs"
           variant="primary"
           disabled={!editable}
+          title="导入背景音乐或音效"
           onClick={() => void send({ type: 'import_asset', insertAtTick: tick })}
         >
+          <Icon icon={PlusSignIcon} size={12} />
           导入音频
         </Button>
       </div>
+
       <div className={cardStyles.section}>
-        <h3>背景音乐与音效</h3>
-        {!audioAssets.length && (
-          <p className={assetStyles.empty}>
-            暂无已登记音频，导入背景音乐或音效后可在此一键插入音频轨。
-          </p>
+        {!visible.length ? (
+          <div className={s.emptyBox}>
+            <span className={s.emptyIcon}>
+              <Icon icon={AudioWave01Icon} size={18} />
+            </span>
+            <p>
+              {category === 'music'
+                ? '暂无背景音乐或音效，点击上方「导入音频」添加'
+                : '暂无已生成的配音音频，可在「字幕」中按需生成'}
+            </p>
+          </div>
+        ) : (
+          <div className={s.trackList}>
+            {visible.map((asset) => {
+              const fileName = asset.location.path.split(/[\\/]/).at(-1) || asset.id;
+              const title =
+                category === 'voice' ? (voiceLabels.get(asset.id) ?? fileName) : fileName;
+              return (
+                <div className={s.trackRow} key={asset.id} data-category={category}>
+                  <span className={s.trackGlyph} aria-hidden="true">
+                    <Icon icon={AudioWave01Icon} size={15} />
+                  </span>
+                  <div className={s.trackInfo}>
+                    <strong title={title}>{title}</strong>
+                    <span className={s.trackMeta}>
+                      {asset.durationTicks !== undefined ? timecode(asset.durationTicks) : '音频'}
+                    </span>
+                  </div>
+                  <Button
+                    iconOnly
+                    className={s.insertBtn}
+                    aria-label={'插入时间轴：' + title}
+                    title="插入时间轴"
+                    disabled={!editable || !audioTrack}
+                    onClick={() =>
+                      audioTrack &&
+                      void send(
+                        command({
+                          type: 'add_clip',
+                          trackId: audioTrack.id,
+                          clip: createMediaClip(
+                            asset,
+                            title,
+                            tick,
+                            crypto.randomUUID(),
+                            crypto.randomUUID(),
+                          ),
+                        }),
+                      )
+                    }
+                  >
+                    <Icon icon={Add01Icon} size={14} />
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
         )}
-        {audioAssets.map((asset) => {
-          const name = asset.location.path.split(/[\\/]/).at(-1) || asset.id;
-          return (
-            <article className={ui.card} key={asset.id}>
-              <div className={assetStyles.identity}>
-                <Badge>音频</Badge>
-                <strong title={asset.location.path}>{name}</strong>
-              </div>
-              {asset.durationTicks !== undefined && <Badge>{timecode(asset.durationTicks)}</Badge>}
-              <Button
-                size="xs"
-                variant="subtle"
-                disabled={!editable || !audioTrack}
-                onClick={() =>
-                  audioTrack &&
-                  void send(
-                    command({
-                      type: 'add_clip',
-                      trackId: audioTrack.id,
-                      clip: createMediaClip(
-                        asset,
-                        name,
-                        tick,
-                        crypto.randomUUID(),
-                        crypto.randomUUID(),
-                      ),
-                    }),
-                  )
-                }
-              >
-                插入时间轴
-              </Button>
-            </article>
-          );
-        })}
       </div>
+
       <div className={cardStyles.section}>
         <h3>音频处理</h3>
-        <div className={cardStyles.guideCard} data-ready={clipEditable || undefined}>
-          <strong>
-            {clipEditable && clip
-              ? '当前片段：' + (clip.title || clip.id)
-              : clip?.locks.locked
-                ? '当前片段已锁定'
-                : '选中片段后可叠加音量增益'}
-          </strong>
-          <p>有配音人声出现时，背景音乐会自动闪避 −10 dB，预览与导出保持一致。</p>
-        </div>
         <div className={cardStyles.library}>
           <Button
             className={cardStyles.primitive}
             data-kind="gain"
             disabled={!clipEditable}
+            title={
+              clipEditable ? undefined : clip?.locks.locked ? '当前片段已锁定' : '请先选中片段'
+            }
             onClick={() => clip && void send(command(addEffect('gain', clip, crypto.randomUUID())))}
           >
             <span className={cardStyles.sample}>

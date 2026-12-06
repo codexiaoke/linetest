@@ -13,14 +13,17 @@ export const CLIP_NAMES = {
   math_formula: '公式',
   queue_track: '队列',
   matrix_grid: '矩阵',
-  narration: '旁白',
+  narration: '字幕',
 } as const;
-export const EFFECT_NAMES = {
+export const VISUAL_EFFECT_NAMES = {
   zoom: '镜头放大',
+  focus: '聚光',
   cursor: '光标强调',
   annotation: '手绘圈注',
-  focus: '聚光',
   privacy: '隐私模糊',
+} as const;
+export const EFFECT_NAMES = {
+  ...VISUAL_EFFECT_NAMES,
   gain: '增益',
 } as const;
 export type ClipKind = keyof typeof CLIP_NAMES;

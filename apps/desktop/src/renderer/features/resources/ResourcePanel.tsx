@@ -1,21 +1,28 @@
 import { Button, Icon } from '../../shared/ui';
 import { useRef, useState } from 'react';
 import {
-  FileScriptIcon,
-  StickyNote01Icon,
-  Layers01Icon,
+  AudioWave01Icon,
+  BlendIcon,
+  GeometricShapes01Icon,
   Image02Icon,
   PanelLeftCloseIcon,
+  SparklesIcon,
+  StickyNote01Icon,
+  SubtitleIcon,
 } from '@hugeicons/core-free-icons';
 
 import type { WorkView, ClipView, Send } from '../../shared/model';
 import s from './ResourcePanel.module.css';
-import { ComponentsTab } from './ComponentsTab';
-import { useNarrationTasks } from './useNarrationTasks';
-import { ScriptTab } from './ScriptTab';
 import { AssetsTab } from './AssetsTab';
+import { AudioTab } from './AudioTab';
+import { ComponentsTab } from './ComponentsTab';
+import { EffectsTab } from './EffectsTab';
 import { NotesTab } from './NotesTab';
-/** 各资源分组共享当前作品投影、播放头和宿主命令入口。 */
+import { SubtitlesTab } from './ScriptTab';
+import { TransitionsTab } from './TransitionsTab';
+import { useNarrationTasks } from './useNarrationTasks';
+
+/** 各资源分组共享当前作品投影、播放头、宿主命令与拍演示入口。 */
 export interface ResourcePanelProps {
   view: WorkView;
   clip: ClipView | undefined;
@@ -23,44 +30,64 @@ export interface ResourcePanelProps {
   tick: number;
   seek: (frame: number) => void;
   select: (id: string, frame: number) => void;
+  onOpenCapture?: () => void;
 }
-const GROUPS = [
-  { name: '组件', icon: Layers01Icon, Panel: ComponentsTab },
-  { name: '脚本', icon: FileScriptIcon, Panel: ScriptTab },
+
+const CREATIVE_GROUPS = [
   { name: '素材', icon: Image02Icon, Panel: AssetsTab },
-  { name: '批注', icon: StickyNote01Icon, Panel: NotesTab },
+  { name: '元素', icon: GeometricShapes01Icon, Panel: ComponentsTab },
+  { name: '音频', icon: AudioWave01Icon, Panel: AudioTab },
+  { name: '字幕', icon: SubtitleIcon, Panel: SubtitlesTab },
+  { name: '特效', icon: SparklesIcon, Panel: EffectsTab },
+  { name: '转场', icon: BlendIcon, Panel: TransitionsTab },
 ] as const;
 
-/** 抽屉收起时保留当前分组和表单草稿，左侧导航轨始终以图标加文字切换分组。 */
+const REVIEW_GROUP = { name: '批注', icon: StickyNote01Icon, Panel: NotesTab } as const;
+
+type ResourceGroup = (typeof CREATIVE_GROUPS)[number] | typeof REVIEW_GROUP;
+
+/** 抽屉收起时保留当前分组和表单草稿，左侧导航轨分创作物料（上）与审校批注（底）。 */
 export function ResourcePanel({
   collapsed,
   onToggleCollapse,
   ...props
 }: ResourcePanelProps & { collapsed: boolean; onToggleCollapse: () => void }) {
-  const [tab, setTab] = useState<(typeof GROUPS)[number]>(GROUPS[0]);
+  const [tab, setTab] = useState<ResourceGroup>(CREATIVE_GROUPS[1]);
   // 配音归属于当前作品，切换抽屉不会打断已经开始的逐句任务。
   const tasks = useNarrationTasks(props.send, props.view.status === 'base');
   const activeButton = useRef<HTMLButtonElement>(null);
+  const openNotes = props.view.work.annotations.filter((n) => n.status === 'open').length;
+  const unconfirmedLicenses = props.view.work.assets.filter(
+    (asset) => asset.licenseStatus === 'unconfirmed',
+  ).length;
+  const reviewCount = openNotes + unconfirmedLicenses;
+  const renderRailButton = (group: ResourceGroup, count?: number) => (
+    <Button
+      key={group.name}
+      ref={group === tab ? activeButton : undefined}
+      className={s.railButton}
+      aria-label={group.name}
+      aria-pressed={group === tab && !collapsed}
+      aria-controls="resource-drawer"
+      onClick={() => {
+        if (collapsed || tab === group) onToggleCollapse();
+        setTab(group);
+      }}
+    >
+      <Icon icon={group.icon} size={17} />
+      <span className={s.railLabel}>{group.name}</span>
+      {count !== undefined && count > 0 && (
+        <span className={s.railBadge} aria-hidden="true">
+          {count > 99 ? '99+' : count}
+        </span>
+      )}
+    </Button>
+  );
   return (
     <section className={s.resources} aria-label="资源与大纲">
       <div className={s.rail} role="group" aria-label="资源类别">
-        {GROUPS.map((group) => (
-          <Button
-            key={group.name}
-            ref={group === tab ? activeButton : undefined}
-            className={s.railButton}
-            aria-label={group.name}
-            aria-pressed={group === tab && !collapsed}
-            aria-controls="resource-drawer"
-            onClick={() => {
-              if (collapsed || tab === group) onToggleCollapse();
-              setTab(group);
-            }}
-          >
-            <Icon icon={group.icon} size={18} />
-            <span className={s.railLabel}>{group.name}</span>
-          </Button>
-        ))}
+        <div className={s.railMain}>{CREATIVE_GROUPS.map((group) => renderRailButton(group))}</div>
+        <div className={s.railFooter}>{renderRailButton(REVIEW_GROUP, reviewCount)}</div>
       </div>
       <div id="resource-drawer" className={s.drawer} hidden={collapsed}>
         <header>

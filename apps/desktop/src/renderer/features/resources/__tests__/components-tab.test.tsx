@@ -1,18 +1,22 @@
 import { expect, it } from 'vitest';
 import { ComponentsTab } from '../ComponentsTab';
+import { EffectsTab } from '../EffectsTab';
+import { TransitionsTab } from '../TransitionsTab';
+import { AudioTab } from '../AudioTab';
 import { addClip } from '../clip-factory';
 import { renderActions, resourceProps } from './resource-fixture';
 
-it('八张组件卡均有 SVG，点击在播放头自动选轨', () => {
+it('元素库按三组展示八张带 SVG 的卡片，点击在播放头自动选轨且不包含特效与转场', () => {
   const props = resourceProps();
   const { html, click } = renderActions(<ComponentsTab {...props} />);
+  for (const heading of ['代码与终端', '图解与结构', '标注与文字']) expect(html).toContain(heading);
   const cards = Array.from(
     html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
   expect(cards).toHaveLength(8);
   for (const [, , body] of cards) expect(body).toContain('<svg');
   for (const [name, trackId] of [
-    ['旁白', 'voice'],
+    ['字幕', 'voice'],
     ['公式', 'overlay'],
     ['说明卡', 'overlay'],
     ['代码步进', 'main'],
@@ -34,12 +38,11 @@ it('八张组件卡均有 SVG，点击在播放头自动选轨', () => {
       }),
     });
   }
-  expect(html).toContain('选中时间轴片段后可叠加特效');
-  expect(() => click('镜头放大')).toThrow();
-  expect(html).not.toContain('转至下一片段');
+  expect(html).not.toContain('镜头放大');
+  expect(html).not.toContain('叠化');
 });
 
-it('叠加轨缺失时退回主画面，旁白缺轨和试看均禁用插入', () => {
+it('叠加轨缺失时退回主画面，字幕缺轨和试看均禁用插入', () => {
   const props = resourceProps();
   const view = {
     ...props.view,
@@ -48,17 +51,44 @@ it('叠加轨缺失时退回主画面，旁白缺轨和试看均禁用插入', (
   const { click } = renderActions(<ComponentsTab {...props} view={view} />);
   click('说明卡');
   expect(props.send.mock.calls[0]?.[0]).toMatchObject({ command: { trackId: 'main' } });
-  expect(() => click('旁白')).toThrow();
+  expect(() => click('字幕')).toThrow();
   expect(() =>
     renderActions(<ComponentsTab {...resourceProps('preview')} />).click('代码步进'),
   ).toThrow();
 });
 
-it('可编辑片段可加特效，同轨相接的下一段可加四种快捷转场', () => {
+it('特效抽屉未选片段时展示引导，选中可编辑片段可叠加五种视觉特效', () => {
+  const props = resourceProps();
+  const idle = renderActions(<EffectsTab {...props} />);
+  expect(idle.html).toContain('请先在时间轴选中一个片段');
+  expect(() => idle.click('镜头放大')).toThrow();
+
+  const clip = props.view.work.tracks[0]?.clips[0];
+  if (!clip) throw Error('缺少主画面');
+  const active = renderActions(<EffectsTab {...props} clip={clip} />);
+  expect(active.html).toContain('当前片段');
+  const cards = Array.from(
+    active.html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
+  );
+  expect(cards).toHaveLength(5);
+  for (const [, , body] of cards) expect(body).toContain('<svg');
+  active.click('镜头放大');
+  expect(props.send.mock.calls[0]?.[0]).toMatchObject({
+    command: { type: 'add_effect', clipId: clip.id, effect: { kind: 'zoom' } },
+  });
+  const locked = { ...clip, locks: { ...clip.locks, locked: true } };
+  expect(() => renderActions(<EffectsTab {...props} clip={locked} />).click('镜头放大')).toThrow();
+});
+
+it('转场抽屉含接缝示意图引导，同轨相接时可添加六种转场', () => {
   const props = resourceProps();
   const clip = props.view.work.tracks[0]?.clips[0];
   const timing = props.view.timeline.clips[0];
   if (!clip || !timing) throw Error('缺少主画面');
+  const unready = renderActions(<TransitionsTab {...props} clip={clip} />);
+  expect(unready.html).toContain('如何添加转场');
+  expect(() => unready.click('叠化')).toThrow();
+
   const next = addClip('terminal_box', 'main', timing.range.endTick, 'next').clip;
   const nextTime = { ...timing, range: next.range, clipId: next.id };
   const view = {
@@ -71,19 +101,46 @@ it('可编辑片段可加特效，同轨相接的下一段可加四种快捷转�
     },
     timeline: { ...props.view.timeline, clips: [nextTime, timing] },
   };
-  const { click } = renderActions(<ComponentsTab {...props} view={view} clip={clip} />);
-  click('镜头放大');
-  expect(props.send.mock.calls[0]?.[0]).toMatchObject({
-    command: { type: 'add_effect', clipId: clip.id, effect: { kind: 'zoom' } },
-  });
-  for (const name of ['叠化', '推进', '滑动', '擦除']) {
-    click(name);
+  const ready = renderActions(<TransitionsTab {...props} view={view} clip={clip} />);
+  expect(ready.html).toContain('当前接缝');
+  for (const name of ['叠化', '硬切', '推进', '滑动', '擦除', '语义变形']) {
+    ready.click(name);
     expect(props.send.mock.calls.at(-1)?.[0]).toMatchObject({
       command: { type: 'add_transition', transition: { fromClipId: clip.id, toClipId: next.id } },
     });
   }
-  const locked = { ...clip, locks: { ...clip.locks, locked: true } };
-  expect(() =>
-    renderActions(<ComponentsTab {...props} view={view} clip={locked} />).click('镜头放大'),
-  ).toThrow();
+});
+
+it('音频抽屉管理音频素材导入、入轨和音量增益特效', () => {
+  const props = resourceProps();
+  const clip = props.view.work.tracks[0]?.clips[0];
+  if (!clip) throw Error('缺少片段');
+  const asset = {
+    id: 'bgm',
+    kind: 'audio',
+    sha256: 'a'.repeat(64),
+    location: { kind: 'archived', path: 'assets/bgm.wav' },
+    licenseStatus: 'owned',
+    durationTicks: 120000,
+  } as const;
+  const view = { ...props.view, work: { ...props.view.work, assets: [asset] } };
+  const { html, click } = renderActions(<AudioTab {...props} view={view} clip={clip} />);
+  expect(html).toContain('bgm.wav');
+  expect(html).toContain('00:02.000');
+  click('导入音频');
+  expect(props.send).toHaveBeenLastCalledWith({ type: 'import_asset', insertAtTick: props.tick });
+  click('插入时间轴');
+  expect(props.send).toHaveBeenLastCalledWith({
+    type: 'command',
+    command: expect.objectContaining({ type: 'add_clip', trackId: 'audio' }),
+  });
+  click('增益（−3 dB）');
+  expect(props.send).toHaveBeenLastCalledWith({
+    type: 'command',
+    command: expect.objectContaining({
+      type: 'add_effect',
+      clipId: clip.id,
+      effect: expect.objectContaining({ kind: 'gain' }),
+    }),
+  });
 });

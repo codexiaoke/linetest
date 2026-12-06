@@ -83,7 +83,7 @@ function SpokenText({
   );
 }
 
-/** 以旁白为叙事顺序，关联画面均跳到宿主解析的实际入帧。 */
+/** 字幕面板统一管理纯文字字幕与可选配音，关联画面均跳到宿主解析的实际入帧。 */
 export function ScriptTab({
   view,
   tick,
@@ -104,8 +104,19 @@ export function ScriptTab({
       <div className={s.actions}>
         <Button
           size="xs"
+          variant="primary"
+          title="在播放头插入纯文字字幕（可不配音）"
+          disabled={!editable || !voice}
+          onClick={() =>
+            voice && void send(command(addClip('narration', voice.id, tick, crypto.randomUUID())))
+          }
+        >
+          新建字幕
+        </Button>
+        <Button
+          size="xs"
           variant="subtle"
-          title="为尚未配音的台词逐句生成音频"
+          title="为尚未配音的字幕逐句生成语音"
           disabled={!editable || busy || !pending.length}
           onClick={() => void generate(pending.map((line) => line.clip.id))}
         >
@@ -124,7 +135,7 @@ export function ScriptTab({
       </div>
       {!lines.length && (
         <div className={s.empty}>
-          <p>暂无旁白台词</p>
+          <p>暂无字幕，可先添加纯文字字幕，再按需为任意句子生成配音。</p>
           <Button
             variant="subtle"
             disabled={view.status !== 'base' || !voice}
@@ -132,7 +143,7 @@ export function ScriptTab({
               voice && void send(command(addClip('narration', voice.id, tick, crypto.randomUUID())))
             }
           >
-            添加首句旁白
+            添加首条字幕
           </Button>
         </div>
       )}
@@ -155,14 +166,34 @@ export function ScriptTab({
               </span>
             </Button>
             <div className={s.actions}>
-              {payload.assetId && <Badge tone="success">已配音</Badge>}
+              {payload.assetId ? <Badge tone="success">已配音</Badge> : <Badge>纯字幕</Badge>}
               <Button
                 size="xs"
                 disabled={!editable || clip.locks.locked || busy || !payload.text.trim()}
                 onClick={() => void generate([clip.id])}
               >
-                {progress?.id === clip.id ? '配音中…' : payload.assetId ? '重配' : '配音'}
+                {progress?.id === clip.id ? '配音中…' : payload.assetId ? '重配' : '生成配音'}
               </Button>
+              {payload.assetId && (
+                <Button
+                  size="xs"
+                  title="移除当前句音频，保留文字字幕与词锚"
+                  disabled={!editable || clip.locks.locked || busy}
+                  onClick={() =>
+                    void send(
+                      command({
+                        type: 'edit_take',
+                        clipId: clip.id,
+                        takeId: clip.activeTakeId,
+                        text: payload.text,
+                        clearAudio: true,
+                      }),
+                    )
+                  }
+                >
+                  仅留字幕
+                </Button>
+              )}
               <Button
                 size="xs"
                 disabled={!editable || clip.locks.locked || busy}
@@ -218,3 +249,5 @@ export function ScriptTab({
     </>
   );
 }
+
+export { ScriptTab as SubtitlesTab };

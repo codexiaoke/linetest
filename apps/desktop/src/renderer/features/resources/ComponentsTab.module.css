@@ -1,5 +1,16 @@
-.library,
-.shortcuts {
+.section {
+  margin-bottom: 12px;
+}
+.section:last-child {
+  margin-bottom: 0;
+}
+.section h3 {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-muted);
+}
+.library {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
@@ -7,7 +18,7 @@
 .library .primitive {
   --ink: var(--ui-accent);
   display: grid;
-  grid-template-rows: 36px auto;
+  grid-template-rows: 38px auto;
   gap: 0;
   height: auto;
   padding: 0;
@@ -15,26 +26,39 @@
   overflow: hidden;
   text-align: left;
   border: 1px solid var(--ui-border);
-  border-radius: 6px;
+  border-radius: 7px;
   background: var(--ui-background);
 }
 .primitive[data-kind='terminal_box'],
-.primitive[data-kind='narration'] {
+.primitive[data-kind='narration'],
+.primitive[data-kind='cursor'],
+.primitive[data-kind='semantic_morph'] {
   --ink: var(--ui-success);
 }
 .primitive[data-kind='callout_card'],
-.primitive[data-kind='math_formula'] {
+.primitive[data-kind='math_formula'],
+.primitive[data-kind='annotation'],
+.primitive[data-kind='wipe'] {
   --ink: var(--ui-overlay);
 }
-.primitive[data-kind='queue_track'] {
+.primitive[data-kind='queue_track'],
+.primitive[data-kind='focus'],
+.primitive[data-kind='push'] {
   --ink: var(--ui-warning);
 }
-.primitive[data-kind='matrix_grid'] {
+.primitive[data-kind='matrix_grid'],
+.primitive[data-kind='privacy'],
+.primitive[data-kind='gain'],
+.primitive[data-kind='slide'] {
   --ink: var(--ui-audio);
 }
 .primitive:hover:enabled,
 .primitive:focus-visible {
   border-color: var(--ink);
+}
+.primitive:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 .sample {
   display: grid;
@@ -58,27 +82,32 @@
   font-size: 11px;
   font-weight: 550;
 }
-.shortcuts {
-  gap: 4px;
+.guideCard {
+  display: grid;
+  gap: 6px;
+  margin-bottom: 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ui-accent) 6%, var(--ui-background));
 }
-.shortcuts button {
-  justify-content: flex-start;
-  background: var(--ui-raised);
-  border: 1px solid var(--ui-line);
+.guideCard[data-ready='true'] {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-tint);
 }
-.shortcuts button svg {
+.guideCard svg {
+  width: 100%;
+  height: 44px;
   color: var(--ui-muted);
 }
-.hint {
-  margin-top: 5px;
+.guideCard strong {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ui-text);
 }
-
-.transitionHeading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 12px 0 4px;
-}
-.transitionHeading h3 {
+.guideCard p {
   margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--ui-muted);
 }

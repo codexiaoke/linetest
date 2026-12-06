@@ -1,9 +1,10 @@
-import { createMediaClip, mediaTrackKind, type LicenseStatus } from '@linetest/contracts';
-import { command, sourceText, timecode } from '../../shared/model';
-import { Badge, Button, FieldLabel, Select } from '../../shared/ui';
+import { useState } from 'react';
+import { createMediaClip, mediaTrackKind } from '@linetest/contracts';
+import { RecordIcon } from '@hugeicons/core-free-icons';
+import { command, timecode } from '../../shared/model';
+import { Badge, Button, Icon, SegmentedControl } from '../../shared/ui';
 import { primitives as ui } from '../../shared/styles';
 import type { ResourcePanelProps } from './ResourcePanel';
-
 import s from './AssetsTab.module.css';
 
 const LICENSES = {
@@ -19,53 +20,77 @@ const MEDIA_TYPES = {
   font: '字体',
   image_sequence: '图像序列',
 } as const;
-const LICENSE_OPTIONS = Object.entries(LICENSES).map(([value, label]) => ({ value, label }));
 
-/** 登记素材与片段出处均来自当前作品，授权状态沿用现有宿主命令修改。 */
-export function AssetsTab({ view, send, tick }: ResourcePanelProps) {
-  const clips = view.work.tracks.flatMap((track) =>
-    track.clips.filter((clip) => clip.provenance.length),
-  );
+type AssetFilter = 'all' | 'video' | 'image';
+
+/** 素材抽屉聚焦视觉素材与录屏；音频归入音频面板，出处与授权维护归入批注审校。 */
+export function AssetsTab({ view, send, tick, onOpenCapture }: ResourcePanelProps) {
+  const [filter, setFilter] = useState<AssetFilter>('all');
   const editable = view.status === 'base';
+  const visualAssets = view.work.assets.filter((asset) => asset.kind !== 'audio');
+  const visible = visualAssets.filter((asset) => {
+    if (filter === 'video') return asset.kind === 'video';
+    if (filter === 'image') return asset.kind === 'image' || asset.kind === 'image_sequence';
+    return true;
+  });
   return (
     <>
-      <Button
-        variant="primary"
-        disabled={!editable}
-        onClick={() => void send({ type: 'import_asset', insertAtTick: tick })}
-      >
-        导入素材
-      </Button>
-      {!clips.length && !view.work.assets.length && <p>暂无登记素材或片段出处</p>}
-      {view.work.assets.length > 0 && <h3>登记素材</h3>}
-      {view.work.assets.map((asset) => {
+      <div className={s.toolbar}>
+        <Button
+          variant="primary"
+          disabled={!editable}
+          onClick={() => void send({ type: 'import_asset', insertAtTick: tick })}
+        >
+          导入素材
+        </Button>
+        {onOpenCapture && (
+          <Button variant="subtle" disabled={!editable} onClick={onOpenCapture}>
+            <Icon icon={RecordIcon} size={13} />
+            拍演示
+          </Button>
+        )}
+      </div>
+      <div className={s.filter}>
+        <SegmentedControl
+          label="筛选素材类型"
+          value={filter}
+          onChange={setFilter}
+          options={[
+            { value: 'all', label: '全部' },
+            { value: 'video', label: '录屏与视频' },
+            { value: 'image', label: '图片' },
+          ]}
+        />
+      </div>
+      {!visible.length && (
+        <p className={s.empty}>
+          {visualAssets.length
+            ? '该分类下暂无素材'
+            : '暂无视频或图片素材，可导入本地文件或点击「拍演示」录制窗口'}
+        </p>
+      )}
+      {visible.map((asset) => {
         const name = asset.location.path.split(/[\\/]/).at(-1) || asset.id;
+        const capture =
+          asset.kind === 'video' &&
+          asset.location.kind === 'archived' &&
+          asset.location.path.startsWith('assets/captures/');
         const kind = mediaTrackKind(asset.kind);
         const track = view.work.tracks.find((t) => t.kind === kind);
         return (
           <article className={ui.card} key={asset.id}>
             <div className={s.identity}>
-              <Badge>{MEDIA_TYPES[asset.kind]}</Badge>
+              <Badge tone={capture ? 'accent' : 'default'}>
+                {capture ? '录屏' : MEDIA_TYPES[asset.kind]}
+              </Badge>
               <strong title={asset.location.path}>{name}</strong>
             </div>
-            {asset.durationTicks !== undefined && <Badge>{timecode(asset.durationTicks)}</Badge>}
-            <FieldLabel>
-              授权状态
-              <Select
-                aria-label="授权状态"
-                value={asset.licenseStatus}
-                options={LICENSE_OPTIONS}
-                disabled={view.status !== 'base'}
-                onChange={(value) =>
-                  void send(
-                    command({
-                      type: 'update_asset',
-                      asset: { ...asset, licenseStatus: value as LicenseStatus },
-                    }),
-                  )
-                }
-              />
-            </FieldLabel>
+            <div className={s.meta}>
+              {asset.durationTicks !== undefined && <Badge>{timecode(asset.durationTicks)}</Badge>}
+              <Badge tone={asset.licenseStatus === 'unconfirmed' ? 'warning' : 'default'}>
+                {LICENSES[asset.licenseStatus]}
+              </Badge>
+            </div>
             <Button
               size="xs"
               variant="subtle"
@@ -92,15 +117,6 @@ export function AssetsTab({ view, send, tick }: ResourcePanelProps) {
           </article>
         );
       })}
-      {clips.length > 0 && <h3>片段出处</h3>}
-      {clips.map((clip) => (
-        <article className={ui.card} key={clip.id}>
-          <strong>{clip.title || clip.id}</strong>
-          {clip.provenance.map((p) => (
-            <p key={p.id}>{sourceText(p.source)}</p>
-          ))}
-        </article>
-      ))}
     </>
   );
 }

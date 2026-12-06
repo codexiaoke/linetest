@@ -81,7 +81,7 @@ it.each([
         new RegExp('aria-label="' + label + '"[^>]*aria-expanded="' + open + '"'),
       );
     expect(/id="resource-drawer"[^>]*hidden/.test(html)).toBe(resourcesCollapsed);
-    for (const name of ['组件', '脚本', '素材', '批注'])
+    for (const name of ['素材', '元素', '音频', '字幕', '特效', '转场', '批注'])
       expect(html).toContain('aria-label="' + name + '"');
     expect(html.includes('aria-label="ACP 智能体"')).toBe(!agentCollapsed);
   },

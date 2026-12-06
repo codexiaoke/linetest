@@ -42,6 +42,8 @@ export function TopToolbar({
   session: { position, update },
   openSettings,
   tick,
+  captureOpen,
+  onCaptureOpenChange,
 }: {
   tick: number;
   snapshot: WorkbenchSnapshot;
@@ -49,10 +51,17 @@ export function TopToolbar({
   send: Send;
   session: EditorSession;
   openSettings: () => void;
+  captureOpen?: boolean;
+  onCaptureOpenChange?: (open: boolean) => void;
 }) {
   const [panel, setPanel] = useState<'create' | 'history' | 'jobs' | 'export' | 'capture' | null>(
     null,
   );
+  const showCapture = captureOpen || panel === 'capture';
+  const openCapture = () => {
+    if (onCaptureOpenChange) onCaptureOpenChange(true);
+    else setPanel('capture');
+  };
   const base = view.status === 'base';
   const options = { autoCursor: position.autoCursor ?? true, autoZoom: position.autoZoom ?? false };
   const recording = snapshot.capture.status !== 'idle' ? snapshot.capture : undefined;
@@ -75,7 +84,10 @@ export function TopToolbar({
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [send, base, snapshot.undoCount, snapshot.redoCount]);
-  const close = () => setPanel(null);
+  const close = () => {
+    setPanel(null);
+    onCaptureOpenChange?.(false);
+  };
   return (
     <header className={s.toolbar}>
       <div className={s.topline}>
@@ -149,7 +161,7 @@ export function TopToolbar({
             disabled={!recording && !base}
             aria-controls={recording ? 'recording-bar' : undefined}
             onClick={() =>
-              recording ? document.getElementById('recording-bar')?.focus() : setPanel('capture')
+              recording ? document.getElementById('recording-bar')?.focus() : openCapture()
             }
           >
             <Icon icon={RecordIcon} size={14} />
@@ -209,7 +221,7 @@ export function TopToolbar({
         </div>
       </div>
       {recording && <RecordingBar capture={recording} send={send} tick={captureTick} view={view} />}
-      {panel === 'capture' && !recording && base && (
+      {showCapture && !recording && base && (
         <CaptureDialog options={options} update={update} send={send} tick={tick} close={close} />
       )}
       {view.status === 'preview' && (

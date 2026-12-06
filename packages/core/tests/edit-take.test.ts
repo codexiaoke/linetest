@@ -16,6 +16,18 @@ it('改词仅失效目标候选旧音频和被删词，保留仍匹配的词锚�
     words: [narration.words[1]],
   });
   expect(getClip(doc, 'n').takes[0]?.payload).toMatchObject({ assetId: asset.id });
+  const silent = executeWorkCommand(doc, {
+    type: 'edit_take',
+    clipId: 'n',
+    takeId: 'a',
+    text: narration.text,
+    clearAudio: true,
+  });
+  expect(getClip(silent, 'n').takes[0]?.payload).toEqual({
+    kind: 'narration',
+    text: narration.text,
+    words: narration.words,
+  });
   const locked = executeWorkCommand(doc, { type: 'lock_clip', clipId: 'n' });
   expect(() => executeWorkCommand(locked, cmd)).toThrow(/定稿/);
 });

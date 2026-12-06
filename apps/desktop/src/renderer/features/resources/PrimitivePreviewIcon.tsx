@@ -1,3 +1,5 @@
+import type { EffectSpec } from '@linetest/contracts';
+import type { TRANSITIONS } from '../../shared/model';
 import type { ClipKind } from './clip-factory';
 
 /** 卡片上的矢量示意随工作台主题着色，不使用成片的色板或渲染器。 */
@@ -13,6 +15,75 @@ export function PrimitivePreviewIcon({ kind }: { kind: ClipKind }) {
       aria-hidden="true"
     >
       {PREVIEWS[kind]}
+    </svg>
+  );
+}
+
+/** 片段特效卡片的矢量示意图，按语义展示运镜、标注、遮挡与增益。 */
+export function EffectPreviewIcon({ kind }: { kind: EffectSpec['kind'] }) {
+  return (
+    <svg
+      viewBox="0 0 88 38"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {EFFECT_PREVIEWS[kind]}
+    </svg>
+  );
+}
+
+/** 转场卡片的矢量示意图，表达前后两段画面的衔接方式。 */
+export function TransitionPreviewIcon({ kind }: { kind: keyof typeof TRANSITIONS }) {
+  return (
+    <svg
+      viewBox="0 0 88 38"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {TRANSITION_PREVIEWS[kind]}
+    </svg>
+  );
+}
+
+/** 转场引导卡顶部的接缝示意图，直观说明需在两个相邻片段交界处生效。 */
+export function TransitionGuideIllustration() {
+  return (
+    <svg
+      viewBox="0 0 180 46"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="10" y="10" width="74" height="26" rx="5" fill="currentColor" fillOpacity=".1" />
+      <rect x="96" y="10" width="74" height="26" rx="5" fill="currentColor" fillOpacity=".16" />
+      <path d="M22 20h26m-26 6h18m90-6h26m-26 6h16" opacity=".45" />
+      <rect
+        x="79"
+        y="12"
+        width="22"
+        height="22"
+        rx="6"
+        fill="var(--ui-panel)"
+        stroke="var(--ui-accent)"
+        strokeWidth="1.6"
+      />
+      <path
+        d="M85 18l5 5-5 5v-10zm10 0-5 5 5 5v-10z"
+        fill="var(--ui-accent)"
+        stroke="var(--ui-accent)"
+        strokeWidth="1.1"
+      />
     </svg>
   );
 }
@@ -95,11 +166,147 @@ const PREVIEWS = {
   ),
   narration: (
     <>
-      <path d="M11 19h66" opacity=".3" />
-      <path
-        d="M17 17v4m5-10v16m5-12v8m5-16v24m5-20v16m5-12v8m5-18v28m5-20v12m5-16v20m5-14v8m5-12v16m5-10v4"
-        strokeWidth="2.5"
+      <rect x="16" y="5" width="56" height="28" rx="4" opacity=".55" />
+      <rect
+        x="22"
+        y="22"
+        width="44"
+        height="7"
+        rx="2.5"
+        fill="currentColor"
+        fillOpacity=".22"
+        stroke="none"
       />
+      <path d="M26 25.5h15m5 0h16" strokeWidth="1.9" />
+      <path d="M26 12h12m5 0h8" opacity=".4" />
+    </>
+  ),
+};
+
+const EFFECT_PREVIEWS: Record<EffectSpec['kind'], React.ReactNode> = {
+  zoom: (
+    <>
+      <rect x="18" y="6" width="52" height="26" rx="4" opacity=".35" />
+      <rect
+        x="29"
+        y="11"
+        width="30"
+        height="16"
+        rx="3"
+        fill="currentColor"
+        fillOpacity=".15"
+        strokeDasharray="3 2"
+      />
+      <path d="M22 10l5 4m39-4-5 4M22 28l5-4m39 4-5-4" />
+    </>
+  ),
+  focus: (
+    <>
+      <rect x="18" y="6" width="52" height="26" rx="4" fill="currentColor" fillOpacity=".14" />
+      <circle cx="44" cy="19" r="9" fill="var(--ui-panel)" strokeWidth="1.9" />
+      <circle cx="44" cy="19" r="3.5" fill="currentColor" stroke="none" opacity=".5" />
+    </>
+  ),
+  cursor: (
+    <>
+      <path d="M18 28c10-2 15-15 26-14" strokeDasharray="3 3" opacity=".65" />
+      <circle cx="52" cy="17" r="7.5" opacity=".3" />
+      <circle cx="52" cy="17" r="4" opacity=".6" />
+      <path d="M51 15l9 4-4 1.5-1.5 4.5-3.5-10z" fill="currentColor" fillOpacity=".35" />
+    </>
+  ),
+  annotation: (
+    <>
+      <path d="M23 19h42" opacity=".35" />
+      <ellipse cx="44" cy="19" rx="22" ry="10" strokeDasharray="4 2.5" strokeWidth="1.9" />
+      <path d="M57 11l6-4" />
+    </>
+  ),
+  privacy: (
+    <>
+      <rect x="20" y="6" width="48" height="26" rx="4" opacity=".4" />
+      <g fill="currentColor" stroke="none">
+        {[28, 36, 44, 52].map((x, i) => (
+          <g key={x}>
+            <rect x={x} y="12" width="6" height="6" rx="1" opacity={i % 2 ? 0.45 : 0.2} />
+            <rect x={x} y="20" width="6" height="6" rx="1" opacity={i % 2 ? 0.2 : 0.45} />
+          </g>
+        ))}
+      </g>
+    </>
+  ),
+  gain: (
+    <>
+      <path d="M15 25v-6m6 8V13m6 15V10m6 16V15m6 11v-8" opacity=".45" strokeWidth="2.1" />
+      <path d="M47 26V14m6 14V8m6 20V11m6 15V16m6 9v-5" strokeWidth="2.1" />
+      <path d="M44 7v24" strokeDasharray="2 2.5" opacity=".5" />
+    </>
+  ),
+};
+
+const TRANSITION_PREVIEWS: Record<keyof typeof TRANSITIONS, React.ReactNode> = {
+  fade: (
+    <>
+      <rect x="16" y="8" width="32" height="22" rx="3.5" fill="currentColor" fillOpacity=".14" />
+      <rect
+        x="40"
+        y="8"
+        width="32"
+        height="22"
+        rx="3.5"
+        fill="currentColor"
+        fillOpacity=".24"
+        strokeDasharray="3 2"
+      />
+    </>
+  ),
+  cut: (
+    <>
+      <rect x="16" y="8" width="25" height="22" rx="3" fill="currentColor" fillOpacity=".14" />
+      <rect x="47" y="8" width="25" height="22" rx="3" fill="currentColor" fillOpacity=".24" />
+      <path d="M44 5v28" strokeWidth="2" />
+    </>
+  ),
+  push: (
+    <>
+      <rect x="16" y="9" width="26" height="20" rx="3" opacity=".45" />
+      <rect x="46" y="9" width="26" height="20" rx="3" fill="currentColor" fillOpacity=".2" />
+      <path d="M36 19h16m-4-4 4 4-4 4" strokeWidth="1.9" />
+    </>
+  ),
+  slide: (
+    <>
+      <rect x="16" y="9" width="40" height="20" rx="3" opacity=".4" />
+      <rect x="34" y="9" width="38" height="20" rx="3" fill="var(--ui-panel)" />
+      <rect
+        x="34"
+        y="9"
+        width="38"
+        height="20"
+        rx="3"
+        fill="currentColor"
+        fillOpacity=".2"
+        stroke="none"
+      />
+      <path d="M46 19h14m-4-4 4 4-4 4" />
+    </>
+  ),
+  wipe: (
+    <>
+      <rect x="18" y="8" width="52" height="22" rx="3.5" opacity=".45" />
+      <path
+        d="M44 8h22.5a3.5 3.5 0 0 1 3.5 3.5v15a3.5 3.5 0 0 1-3.5 3.5H44V8z"
+        fill="currentColor"
+        fillOpacity=".22"
+      />
+      <path d="M44 6v26m-5-13 5 0" strokeWidth="1.9" />
+    </>
+  ),
+  semantic_morph: (
+    <>
+      <rect x="17" y="11" width="16" height="16" rx="3" fill="currentColor" fillOpacity=".18" />
+      <circle cx="63" cy="19" r="8" fill="currentColor" fillOpacity=".22" />
+      <path d="M36 19h15m-3-3.5 3.5 3.5-3.5 3.5" strokeDasharray="2.5 2" />
     </>
   ),
 };

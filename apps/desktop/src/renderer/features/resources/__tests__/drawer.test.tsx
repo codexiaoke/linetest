@@ -1,6 +1,5 @@
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { AssetsTab } from '../AssetsTab';
 import { NotesTab } from '../NotesTab';
 import { ResourcePanel } from '../ResourcePanel';
 import { renderActions, resourceProps } from './resource-fixture';
@@ -10,8 +9,8 @@ vi.mock('react', async (importOriginal) => {
   return { ...react, useState: vi.fn(react.useState) };
 });
 
-describe('资源图标轨', () => {
-  it('四个分组可切换，重复点击和顶部按钮可收起，从收起态可切到另一组', () => {
+describe('资源导航轨', () => {
+  it('六大创作分组加底部批注均可切换，重复点击和顶部按钮可收起，从收起态可切到另一组', () => {
     const props = resourceProps();
     let collapsed = false;
     let tab: unknown;
@@ -33,18 +32,18 @@ describe('资源图标轨', () => {
         />,
       );
     }
+    const allGroups = ['素材', '元素', '音频', '字幕', '特效', '转场', '批注'];
     const initialHtml = draw().html;
-    expect(initialHtml).toContain('<h2>组件</h2>');
-    for (const group of ['组件', '脚本', '素材', '批注'])
-      expect(initialHtml).toContain('>' + group + '</span>');
-    for (const group of ['脚本', '素材', '批注', '组件']) {
+    expect(initialHtml).toContain('<h2>元素</h2>');
+    for (const group of allGroups) expect(initialHtml).toContain('>' + group + '</span>');
+    for (const group of ['素材', '音频', '字幕', '特效', '转场', '批注', '元素']) {
       draw().click(group);
       const { html } = draw();
       expect(html).toContain('<h2>' + group + '</h2>');
       expect(html).toContain('aria-label="' + group + '" aria-pressed="true"');
       expect(collapsed).toBe(false);
     }
-    draw().click('组件');
+    draw().click('元素');
     expect(draw().html).toMatch(/id="resource-drawer"[^>]*hidden/);
     draw().click('批注');
     expect(collapsed).toBe(false);
@@ -53,6 +52,7 @@ describe('资源图标轨', () => {
     expect(collapsed).toBe(true);
   });
 });
+
 it('批注按时间排列，跳帧保留片段归属，可切换两种状态', () => {
   const props = resourceProps();
   const notes = [
@@ -79,7 +79,8 @@ it('批注按时间排列，跳帧保留片段归属，可切换两种状态', (
     command: { type: 'update_annotation', annotation: { id: 'late', status: 'open' } },
   });
 });
-it('素材库并列显示类型、路径、授权状态和片段出处', () => {
+
+it('审校切页并列显示素材授权状态和片段出处', () => {
   const props = resourceProps();
   const asset = {
     id: 'image',
@@ -89,11 +90,13 @@ it('素材库并列显示类型、路径、授权状态和片段出处', () => {
     licenseStatus: 'licensed',
   } as const;
   const view = { ...props.view, work: { ...props.view.work, assets: [asset] } };
-  const { html } = renderActions(<AssetsTab {...props} view={view} />);
+  vi.mocked(React.useState).mockImplementationOnce(() => ['audit', vi.fn()]);
+  const { html } = renderActions(<NotesTab {...props} view={view} />);
   for (const text of ['图片', 'assets/diagram.png', '已授权', '片段出处', 'demo.ts · L2–4'])
     expect(html).toContain(text);
   const empty = { ...props.view, work: { ...props.view.work, tracks: [] } };
-  expect(renderActions(<AssetsTab {...props} view={empty} />).html).toContain(
-    '暂无登记素材或片段出处',
+  vi.mocked(React.useState).mockImplementationOnce(() => ['audit', vi.fn()]);
+  expect(renderActions(<NotesTab {...props} view={empty} />).html).toContain(
+    '暂无登记素材授权或片段出处',
   );
 });

@@ -75,8 +75,13 @@ export const ProposedCommandSchema = z
 /** 创作者命令包含定稿、解锁、素材授权维护；不向智能体工具暴露这些分支。 */
 export const WorkCommandSchema = z.discriminatedUnion('type', [
   ...editCommands,
-  // 脚本抽屉按候选身份改词；词锚与旧录音由内核随正文原子更新。
-  z.strictObject({ type: z.literal('edit_take'), ...takeTarget, text: z.string().trim().min(1) }),
+  // 字幕抽屉按候选身份改词或清除配音；词锚与旧录音由内核随正文原子更新。
+  z.strictObject({
+    type: z.literal('edit_take'),
+    ...takeTarget,
+    text: z.string().trim().min(1),
+    clearAudio: z.boolean().optional(),
+  }),
   z.strictObject({ type: z.literal('lock_clip'), ...lockTarget }),
   z.strictObject({ type: z.literal('unlock_clip'), ...lockTarget }),
   z.strictObject({ type: z.literal('register_asset'), asset: AssetRecordSchema }),

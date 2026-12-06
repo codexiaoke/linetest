@@ -27,6 +27,7 @@ export function WorkbenchPage({
 }) {
   const [selection, setSelection] = useState<CanvasSelectionContext>();
   const [capturing, setCapturing] = useState(false);
+  const [captureDialogOpen, setCaptureDialogOpen] = useState(false);
   const capture = useRef(0);
   const monitor = useRef<{ seek: (frame: number) => void }>(null);
   const frameCount = view.timeline.clips.reduce((end, c) => Math.max(end, c.endFrame), 0);
@@ -81,6 +82,8 @@ export function WorkbenchPage({
         view={view}
         send={send}
         session={session}
+        captureOpen={captureDialogOpen}
+        onCaptureOpenChange={setCaptureDialogOpen}
       />
       <ResourcePanel
         view={view}
@@ -89,6 +92,7 @@ export function WorkbenchPage({
         select={select}
         seek={(value) => monitor.current?.seek(value)}
         send={send}
+        onOpenCapture={() => setCaptureDialogOpen(true)}
         collapsed={position.resourcesCollapsed ?? false}
         onToggleCollapse={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}
       />

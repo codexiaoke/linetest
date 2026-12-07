@@ -121,6 +121,30 @@
   outline: 0;
   box-shadow: none;
 }
+.refreshBtn {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--ui-muted);
+  flex: none;
+}
+.refreshBtn:hover:enabled {
+  color: var(--ui-text);
+  background: var(--ui-hover);
+}
+.refreshBtn[data-spinning='true'] svg {
+  animation: pickerSpin 0.8s linear infinite;
+}
+.emptyChannel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+@keyframes pickerSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
 .list {
   flex: 1;
   overflow: auto;

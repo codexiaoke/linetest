@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AcpSessionSchema, CanvasSelectionContextSchema } from './acp.js';
+import { AcpSessionSchema, CanvasSelectionContextSchema, SessionConfigItemSchema } from './acp.js';
 import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
 import { WorkCommandSchema } from './commands.js';
 import {
@@ -93,6 +93,8 @@ export const WorkbenchSnapshotSchema = z
     session: AcpSessionSchema,
     preferredAgent: PreferredAgentSchema.nullable().default(null),
     detectedAgents: z.array(PreferredAgentSchema).default([]),
+    /** 各本机 ACP 通道的本地缓存配置（模型、思考深度与高级选项），供选择器 0ms 瞬切浏览。 */
+    agentConfigs: z.record(z.string(), z.array(SessionConfigItemSchema)).default({}),
     jobs: z.array(JobRecordSchema),
     uiTheme: z.enum(['dark', 'light']),
   })
@@ -206,7 +208,17 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     requestId: IdSchema,
     answers: z.record(IdSchema, z.union([z.string(), z.array(z.string())])).nullable(),
   }),
-  z.strictObject({ type: z.literal('set_session_config'), id: IdSchema, value: IdSchema }),
+  z.strictObject({
+    type: z.literal('set_session_config'),
+    id: IdSchema,
+    value: IdSchema,
+    /** 目标通道与当前活跃通道不同时，原子切换通道并在本地缓存与新会话中同步应用此选项。 */
+    agent: PreferredAgentSchema.optional(),
+  }),
+  z.strictObject({
+    type: z.literal('refresh_agent_catalog'),
+    agent: PreferredAgentSchema.optional(),
+  }),
   z.strictObject({ type: z.literal('set_ui_theme'), uiTheme: UiThemeSchema }),
   z.strictObject({
     type: z.literal('set_preferred_agent'),

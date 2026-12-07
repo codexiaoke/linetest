@@ -289,6 +289,7 @@ function ConversationPanel({
                 <AgentModelPicker
                   preferred={snapshot.preferredAgent}
                   detected={snapshot.detectedAgents}
+                  agentConfigs={snapshot.agentConfigs}
                   activeAgentId={connection.status === 'ready' ? connection.agentId : undefined}
                   connectionStatus={connection.status}
                   configOptions={configOptions}

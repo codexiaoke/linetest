@@ -32,6 +32,7 @@ import {
   terminateAgent,
 } from './agent-process.js';
 import { preparePiSession } from './pi-session.js';
+import { normalizeSessionConfigs } from './agent-catalog-probe.js';
 
 /** 展开 ACP JSON-RPC RequestError 中的服务端详情，避免界面仅显示笼统的 Internal error。 */
 function formatAcpError(error: unknown, fallback: string): Error {
@@ -80,24 +81,7 @@ export class AcpHostManager {
   }
   private configs(options: SessionConfigOption[]) {
     this.options = options;
-    const normalized: SessionConfigItem[] = options.map((option) => {
-      const choices =
-        option.type === 'boolean'
-          ? [
-              { id: 'true', label: '开' },
-              { id: 'false', label: '关' },
-            ]
-          : option.options
-              .flatMap((group) => ('group' in group ? group.options : [group]))
-              .map((o) => ({ id: o.value, label: o.name }));
-      return {
-        kind: 'session_config',
-        id: option.id,
-        label: option.name,
-        value: String(option.currentValue),
-        options: choices,
-      };
-    });
+    const normalized = normalizeSessionConfigs(options);
     this.host.log.configure(normalized);
     if (this.resolvedAgent && normalized.length > 0)
       this.host.onConfigs?.(this.resolvedAgent, normalized);
@@ -191,7 +175,7 @@ export class AcpHostManager {
       const dirs = await agentSearchDirs();
       this.lifetime.signal.throwIfAborted();
       const agent = resolveAgent(host.preferredAgent, dirs);
-      this.resolvedAgent = { id: agent.id, command: agent.command, args: [...agent.args] };
+      this.resolvedAgent = agent.spec;
       this.bridge = new ToolBridgeServer(host.tool);
       await (this.listening = this.bridge.listen());
       this.lifetime.signal.throwIfAborted();

@@ -64,7 +64,14 @@ export function detectInstalledAgents(dirs: string[]): PreferredAgent[] {
 export function resolveAgent(preferred: PreferredAgent | null, dirs: string[]) {
   for (const candidate of preferred ? [preferred] : AGENT_PRESETS) {
     const executable = resolveExecutable(candidate.command, dirs);
-    if (executable) return { ...executable, id: candidate.id, args: candidate.args };
+    if (executable)
+      return {
+        ...executable,
+        id: candidate.id,
+        args: candidate.args,
+        /** 规范化的通道标识与启动命令（未被解析为 node/绝对路径），用于匹配本地配置缓存键。 */
+        spec: { id: candidate.id, command: candidate.command, args: [...candidate.args] },
+      };
   }
   throw new Error('未找到可运行的 ACP 智能体' + (preferred ? '：' + preferred.command : ''));
 }

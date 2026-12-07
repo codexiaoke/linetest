@@ -1,9 +1,10 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { AGENT_PRESETS, type WorkbenchSnapshot } from '@linetest/contracts';
+import { AGENT_PRESETS, agentCacheKey, type WorkbenchSnapshot } from '@linetest/contracts';
 import {
   ArrowDown01Icon,
   ArrowUp01Icon,
   PlusSignIcon,
+  RefreshIcon,
   Search01Icon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
@@ -80,10 +81,19 @@ function isBooleanConfig(config: SessionConfig): boolean {
   );
 }
 
-/** 参考 T3 Code 的统一模型/思考深度选择器：输入栏仅留单胶囊，点击展开三栏浮层。 */
+function toMutableAgent(agent: AgentLike) {
+  return { id: agent.id, command: agent.command, args: [...agent.args] };
+}
+
+/**
+ * 参考 T3 Code 的统一模型/思考深度选择器：
+ * 输入栏仅留单胶囊；点击展开三栏浮层，左侧通道轨直接浏览各通道本机缓存模型，
+ * 点选具体模型或思考深度时原子切换通道并同步配置。
+ */
 export function AgentModelPicker({
   preferred,
   detected = [],
+  agentConfigs = {},
   activeAgentId,
   connectionStatus,
   configOptions,
@@ -91,6 +101,7 @@ export function AgentModelPicker({
 }: {
   preferred: WorkbenchSnapshot['preferredAgent'];
   detected?: WorkbenchSnapshot['detectedAgents'];
+  agentConfigs?: WorkbenchSnapshot['agentConfigs'];
   activeAgentId?: string | undefined;
   connectionStatus?: WorkbenchSnapshot['session']['connection']['status'] | undefined;
   configOptions: readonly SessionConfig[];
@@ -98,24 +109,59 @@ export function AgentModelPicker({
 }) {
   const { open, setOpen, trigger, panel } = usePopup();
   const [query, setQuery] = useState('');
+  const [browsingId, setBrowsingId] = useState<string>('auto');
   const [extrasOpen, setExtrasOpen] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const popupId = useId();
 
   const visiblePresets = detected.length > 0 ? detected : AGENT_PRESETS;
   const matchedPreset = visiblePresets.find((agent) => sameAgent(agent, preferred));
   const current = matchedPreset?.id ?? (preferred ? 'current' : 'auto');
-  const effectiveProviderId =
-    activeAgentId ?? matchedPreset?.id ?? detected[0]?.id ?? preferred?.id ?? 'auto';
+  const effectiveAgent = preferred ?? detected[0] ?? null;
+  const effectiveProviderId = activeAgentId ?? effectiveAgent?.id ?? 'auto';
+
+  // 触发胶囊：优先显示活跃会话配置，未完成握手前直接读取当前通道的本地缓存，保证 0ms 秒显。
+  const triggerConfigs = useMemo(() => {
+    if (configOptions.length > 0) return configOptions;
+    if (!effectiveAgent) return [];
+    return agentConfigs[agentCacheKey(effectiveAgent)] ?? [];
+  }, [configOptions, effectiveAgent, agentConfigs]);
+
+  const { model: activeModel, thinking: activeThinking } = useMemo(
+    () => partitionSessionConfigs(triggerConfigs),
+    [triggerConfigs],
+  );
+  const activeModelLabel = activeModel?.options.find((o) => o.id === activeModel.value)?.label;
+  const activeThinkingLabel = activeThinking?.options.find(
+    (o) => o.id === activeThinking.value,
+  )?.label;
+
+  // 当前在浮层左侧栏中正在浏览的目标通道。
+  const browsedAgent: AgentLike | null = useMemo(() => {
+    if (browsingId === 'auto') return effectiveAgent;
+    if (browsingId === 'current') return preferred;
+    return visiblePresets.find((a) => a.id === browsingId) ?? effectiveAgent;
+  }, [browsingId, effectiveAgent, preferred, visiblePresets]);
+
+  const browsedIsCurrent =
+    browsingId === current ||
+    (browsingId === 'auto' && current === 'auto') ||
+    Boolean(browsedAgent && effectiveAgent && sameAgent(browsedAgent, effectiveAgent));
+
+  const browsedProviderId = browsedAgent?.id ?? effectiveProviderId;
+  const browsedConfigs = useMemo(() => {
+    if (browsedIsCurrent && configOptions.length > 0) return configOptions;
+    if (!browsedAgent) return [];
+    return agentConfigs[agentCacheKey(browsedAgent)] ?? [];
+  }, [browsedIsCurrent, configOptions, browsedAgent, agentConfigs]);
 
   const { model, thinking, extras } = useMemo(
-    () => partitionSessionConfigs(configOptions),
-    [configOptions],
+    () => partitionSessionConfigs(browsedConfigs),
+    [browsedConfigs],
   );
-
   const modelOptionLabel = model?.options.find((o) => o.id === model.value)?.label;
-  const thinkingOptionLabel = thinking?.options.find((o) => o.id === thinking.value)?.label;
 
   const firstDetected = detected[0];
   const autoLabel = firstDetected
@@ -137,38 +183,72 @@ export function AgentModelPicker({
     );
   }, [model, query]);
 
-  // 浮层打开时支持 ⌘1–⌘9 快捷切换列表中的模型，与提示徽标一致。
-  useEffect(() => {
-    if (!open || !model || filteredModels.length === 0) return;
-    const activeModel = model;
-    function onKeyDown(e: KeyboardEvent) {
-      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
-      if (!/^[1-9]$/.test(e.key)) return;
-      const target = filteredModels[Number(e.key) - 1];
-      if (!target) return;
-      e.preventDefault();
-      e.stopPropagation();
-      void send({ type: 'set_session_config', id: activeModel.id, value: target.id });
-      setOpen(false);
-    }
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, model, filteredModels, send, setOpen]);
-
   async function selectChannel(agent: AgentLike | null) {
     if (saving) return;
     setSaving(true);
     try {
       await send({
         type: 'set_preferred_agent',
-        preferredAgent: agent
-          ? { id: agent.id, command: agent.command, args: [...agent.args] }
-          : null,
+        preferredAgent: agent ? toMutableAgent(agent) : null,
       });
     } finally {
       setSaving(false);
     }
   }
+
+  async function applyOption(id: string, value: string, closeAfter = false) {
+    if (saving) return;
+    const target = !browsedIsCurrent && browsedAgent ? toMutableAgent(browsedAgent) : undefined;
+    setSaving(true);
+    try {
+      await send({
+        type: 'set_session_config',
+        id,
+        value,
+        ...(target ? { agent: target } : {}),
+      });
+      if (closeAfter) setOpen(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function refreshBrowsed() {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await send({
+        type: 'refresh_agent_catalog',
+        ...(browsedAgent ? { agent: toMutableAgent(browsedAgent) } : {}),
+      });
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  // 浮层打开时支持 ⌘1–⌘9 快捷切换当前浏览列表中的模型，与提示徽标一致。
+  useEffect(() => {
+    if (!open || !model || filteredModels.length === 0) return;
+    const modelId = model.id;
+    const target = !browsedIsCurrent && browsedAgent ? toMutableAgent(browsedAgent) : undefined;
+    function onKeyDown(e: KeyboardEvent) {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey || e.shiftKey) return;
+      if (!/^[1-9]$/.test(e.key)) return;
+      const chosen = filteredModels[Number(e.key) - 1];
+      if (!chosen) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void send({
+        type: 'set_session_config',
+        id: modelId,
+        value: chosen.id,
+        ...(target ? { agent: target } : {}),
+      });
+      setOpen(false);
+    }
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, model, filteredModels, browsedIsCurrent, browsedAgent, send, setOpen]);
 
   return (
     <>
@@ -182,25 +262,28 @@ export function AgentModelPicker({
         data-value={current}
         disabled={saving}
         title={
-          modelOptionLabel
+          activeModelLabel
             ? (SHORT_LABELS[effectiveProviderId] ?? effectiveProviderId) +
               ' · ' +
-              modelOptionLabel +
-              (thinkingOptionLabel ? ' · ' + thinkingOptionLabel : '')
+              activeModelLabel +
+              (activeThinkingLabel ? ' · ' + activeThinkingLabel : '')
             : channelFallbackLabel
         }
         onClick={() => {
-          setQuery('');
+          if (!open) {
+            setQuery('');
+            setBrowsingId(current);
+          }
           setOpen(!open);
         }}
       >
         <span className={s.triggerGlyph}>
           <ProviderGlyph id={effectiveProviderId} size={14} />
         </span>
-        {modelOptionLabel ? (
+        {activeModelLabel ? (
           <>
-            <span className={s.triggerModel}>{modelOptionLabel}</span>
-            {thinkingOptionLabel && <span className={s.triggerEffort}>{thinkingOptionLabel}</span>}
+            <span className={s.triggerModel}>{activeModelLabel}</span>
+            {activeThinkingLabel && <span className={s.triggerEffort}>{activeThinkingLabel}</span>}
           </>
         ) : (
           <span className={s.triggerModel}>{channelFallbackLabel}</span>
@@ -243,15 +326,18 @@ export function AgentModelPicker({
                 <Button
                   iconOnly
                   className={s.railBtn}
-                  data-active={current === 'auto' || undefined}
+                  data-active={browsingId === 'auto' || undefined}
                   aria-label={autoLabel}
                   title={autoLabel}
-                  onClick={() => void selectChannel(null)}
+                  onClick={() => {
+                    setBrowsingId('auto');
+                    setQuery('');
+                  }}
                 >
                   <ProviderGlyph id="auto" size={16} />
                 </Button>
                 {visiblePresets.map((agent) => {
-                  const active = current === agent.id;
+                  const active = browsingId === agent.id;
                   const title = LABELS[agent.id] ?? agent.id;
                   return (
                     <Button
@@ -261,7 +347,10 @@ export function AgentModelPicker({
                       data-active={active || undefined}
                       aria-label={title}
                       title={title}
-                      onClick={() => void selectChannel(agent)}
+                      onClick={() => {
+                        setBrowsingId(agent.id);
+                        setQuery('');
+                      }}
                     >
                       <ProviderGlyph id={agent.id} size={16} />
                     </Button>
@@ -271,7 +360,7 @@ export function AgentModelPicker({
                 <Button
                   iconOnly
                   className={s.railBtn}
-                  data-active={current === 'current' || undefined}
+                  data-active={browsingId === 'current' || undefined}
                   aria-label="自定义命令…"
                   title="自定义命令…"
                   onClick={() => {
@@ -289,33 +378,45 @@ export function AgentModelPicker({
                   <TextField
                     className={s.searchInput}
                     aria-label="搜索模型"
-                    placeholder={model ? '搜索模型…' : '切换本地通道…'}
+                    placeholder={
+                      model
+                        ? '搜索 ' +
+                          (SHORT_LABELS[browsedProviderId] ?? browsedProviderId) +
+                          ' 模型…'
+                        : '切换本地通道…'
+                    }
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
                   />
+                  {browsedAgent && (
+                    <Button
+                      iconOnly
+                      className={s.refreshBtn}
+                      data-spinning={refreshing || undefined}
+                      disabled={refreshing}
+                      aria-label="刷新模型缓存"
+                      title="刷新该通道的模型缓存"
+                      onClick={() => void refreshBrowsed()}
+                    >
+                      <Icon icon={RefreshIcon} size={12} />
+                    </Button>
+                  )}
                 </div>
 
                 <div className={s.list}>
                   {model ? (
                     filteredModels.length > 0 ? (
                       filteredModels.map((opt, idx) => {
-                        const selected = opt.id === model.value;
+                        const selected = browsedIsCurrent && opt.id === model.value;
                         return (
                           <Button
                             key={opt.id}
                             className={s.rowItem}
                             data-selected={selected || undefined}
-                            onClick={() => {
-                              void send({
-                                type: 'set_session_config',
-                                id: model.id,
-                                value: opt.id,
-                              });
-                              setOpen(false);
-                            }}
+                            onClick={() => void applyOption(model.id, opt.id, true)}
                           >
                             <span className={s.rowGlyph}>
-                              <ProviderGlyph id={effectiveProviderId} size={14} />
+                              <ProviderGlyph id={browsedProviderId} size={14} />
                             </span>
                             <span className={s.rowLabel}>{opt.label}</span>
                             {selected && (
@@ -330,6 +431,36 @@ export function AgentModelPicker({
                     ) : (
                       <p className={s.emptyNote}>没有匹配的模型</p>
                     )
+                  ) : browsedAgent && browsingId !== 'auto' ? (
+                    <div className={s.emptyChannel}>
+                      <Button
+                        className={s.rowItem}
+                        data-selected={browsedIsCurrent || undefined}
+                        onClick={() => {
+                          void selectChannel(browsedAgent);
+                          setOpen(false);
+                        }}
+                      >
+                        <span className={s.rowGlyph}>
+                          <ProviderGlyph id={browsedAgent.id} size={14} />
+                        </span>
+                        <span className={s.rowLabel}>
+                          {browsedIsCurrent
+                            ? '当前通道 · ' + (LABELS[browsedAgent.id] ?? browsedAgent.id)
+                            : '切换为 ' + (LABELS[browsedAgent.id] ?? browsedAgent.id)}
+                        </span>
+                        {browsedIsCurrent && (
+                          <span className={s.check}>
+                            <Icon icon={Tick02Icon} size={13} />
+                          </span>
+                        )}
+                      </Button>
+                      <p className={s.hintNote}>
+                        {refreshing || (browsedIsCurrent && connectionStatus === 'connecting')
+                          ? '正在后台探测该通道的模型列表并写入本地缓存…'
+                          : '暂无该通道的模型缓存，点击右上角刷新或直接切换即可拉取并缓存。'}
+                      </p>
+                    </div>
                   ) : (
                     <>
                       <Button
@@ -385,10 +516,8 @@ export function AgentModelPicker({
                         })}
                       <p className={s.hintNote}>
                         {connectionStatus === 'connecting'
-                          ? '正在后台连接并加载该通道的模型列表…'
-                          : connectionStatus === 'ready'
-                            ? '当前通道未提供可选模型列表。'
-                            : '打开作品后会自动连接并缓存各通道的模型列表。'}
+                          ? '正在后台连接并缓存模型列表…'
+                          : '点击左侧图标可直接浏览对应通道缓存的模型。'}
                       </p>
                     </>
                   )}
@@ -409,13 +538,7 @@ export function AgentModelPicker({
                           key={opt.id}
                           className={s.rowItem}
                           data-selected={selected || undefined}
-                          onClick={() => {
-                            void send({
-                              type: 'set_session_config',
-                              id: thinking.id,
-                              value: opt.id,
-                            });
-                          }}
+                          onClick={() => void applyOption(thinking.id, opt.id)}
                         >
                           <span className={s.rowLabel}>{opt.label}</span>
                           {selected && (
@@ -458,11 +581,7 @@ export function AgentModelPicker({
                             aria-label={cfg.label}
                             checked={cfg.value === 'true'}
                             onChange={(checked) =>
-                              void send({
-                                type: 'set_session_config',
-                                id: cfg.id,
-                                value: checked ? 'true' : 'false',
-                              })
+                              void applyOption(cfg.id, checked ? 'true' : 'false')
                             }
                           />
                         ) : (
@@ -470,9 +589,7 @@ export function AgentModelPicker({
                             aria-label={cfg.label}
                             value={cfg.value}
                             options={cfg.options.map((o) => ({ value: o.id, label: o.label }))}
-                            onChange={(value) =>
-                              void send({ type: 'set_session_config', id: cfg.id, value })
-                            }
+                            onChange={(value) => void applyOption(cfg.id, value)}
                           />
                         )}
                       </div>

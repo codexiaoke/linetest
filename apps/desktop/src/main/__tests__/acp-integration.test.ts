@@ -14,6 +14,7 @@ import { build } from 'vite';
 import { it, expect, vi } from 'vitest';
 import { agentCacheKey, VideoToolSchemas, type WorkbenchSnapshot } from '@linetest/contracts';
 import { AppConfigStore } from '../config-store.js';
+import { AgentCacheStore } from '../agent-cache-store.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 
 // 常规适配器接受 session/new 的清单；合成 Pi 只从私有 cwd 加载 MCP，并实际执行包装器。
@@ -596,19 +597,52 @@ it('开启自动预热时打开作品即后台连接并缓存模型配置，重�
     });
     expect(host.getSnapshot().session.configOptions[0]?.value).toBe('a');
 
-    // 切换模型后，本机配置缓存应同步落盘。
+    // 切换模型后，本机独立目录缓存 agent-cache.json 与快照 agentConfigs 应同步落盘。
     await host.dispatch({ type: 'set_session_config', id: 'model', value: 'b' });
-    expect(config.read().agentConfigCache[agentCacheKey(preferredAgent)]?.[0]?.value).toBe('b');
+    const cacheKey = agentCacheKey(preferredAgent);
+    expect(new AgentCacheStore(config.configDir).read().configs[cacheKey]?.[0]?.value).toBe('b');
+    expect(host.getSnapshot().agentConfigs[cacheKey]?.[0]?.value).toBe('b');
     await host.close();
 
-    // 重新启动宿主并打开作品：即使握手尚未完成，快照已立即带出缓存的 'b'；握手后自动恢复为 'b'。
-    host = new WorkbenchHostController({ config, bridgeEntry, autoConnectAgent: true });
+    // 重新启动宿主并打开作品：0ms 从 agent-cache.json 秒显上次选中的 'b'；握手后自动恢复为 'b'；
+    // 同时后台静默探测其它本机已装通道并写入本地缓存。
+    const secondary = { id: 'pi', command: 'pi-acp', args: [] };
+    const probeAgent = vi.fn(async () => [
+      {
+        kind: 'session_config' as const,
+        id: 'model',
+        label: 'Model',
+        value: 'pi-fast',
+        options: [
+          { id: 'pi-fast', label: 'Pi Fast' },
+          { id: 'pi-pro', label: 'Pi Pro' },
+        ],
+      },
+    ]);
+    host = new WorkbenchHostController({
+      config,
+      bridgeEntry,
+      autoConnectAgent: true,
+      detectAgents: async () => [preferredAgent, secondary],
+      probeAgent,
+    });
     await host.dispatch({ type: 'open_work', directory });
     expect(host.getSnapshot().session.configOptions[0]?.value).toBe('b');
-    await vi.waitFor(() => expect(host?.getSnapshot().session.connection.status).toBe('ready'), {
-      timeout: 20000,
-    });
+    expect(host.getSnapshot().agentConfigs[cacheKey]?.[0]?.value).toBe('b');
+    await vi.waitFor(
+      () => {
+        expect(host?.getSnapshot().session.connection.status).toBe('ready');
+        expect(host?.getSnapshot().agentConfigs[agentCacheKey(secondary)]?.[0]?.value).toBe(
+          'pi-fast',
+        );
+      },
+      { timeout: 20000 },
+    );
     expect(host.getSnapshot().session.configOptions[0]?.value).toBe('b');
+    expect(probeAgent).toHaveBeenCalledTimes(1);
+    expect(
+      new AgentCacheStore(config.configDir).read().configs[agentCacheKey(secondary)]?.[0]?.value,
+    ).toBe('pi-fast');
   } finally {
     await host?.close();
     rmSync(root, { recursive: true, force: true });

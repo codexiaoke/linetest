@@ -20,6 +20,12 @@ import { ingestAsset, readAssetBytes } from './asset-ingest.js';
 import { generateNarration, type TtsSynthesizer } from './tts-service.js';
 import { exportSubtitles } from './subtitle-exporter.js';
 import { AppConfigStore } from './config-store.js';
+import {
+  AgentCacheStore,
+  mergeCachedSelection,
+  type AgentCatalogCache,
+} from './agent-cache-store.js';
+import { probeAgentConfigs } from './agent-catalog-probe.js';
 import { JobQueue } from './job-queue.js';
 import {
   coreDomain,
@@ -47,6 +53,8 @@ interface HostOptions {
   detectAgents?: () => Promise<readonly PreferredAgent[]>;
   /** 打开作品或切换通道后是否自动后台预热 ACP 会话并启用本机配置缓存预填充。 */
   autoConnectAgent?: boolean;
+  /** 可注入测试替身以覆盖后台模型目录探测。 */
+  probeAgent?: (agent: PreferredAgent, signal: AbortSignal) => Promise<SessionConfigItem[]>;
   ttsSynthesizer?: TtsSynthesizer;
   authorizedSources?: (workDir: string) => readonly string[];
   bridgeEntry?: string;
@@ -70,8 +78,11 @@ interface OpenWork {
 export class WorkbenchHostController {
   private current: OpenWork | undefined;
   private readonly config: AppConfigStore;
+  private readonly agentCacheStore: AgentCacheStore;
+  private agentCache: AgentCatalogCache;
   private preferences: AppConfig;
   private detectedAgents: readonly PreferredAgent[] = [];
+  private readonly probingKeys = new Set<string>();
   private readonly listeners = new Set<(snapshot: WorkbenchSnapshot) => void>();
   private lifecycle: Promise<void> = Promise.resolve();
   private closed = false;
@@ -79,12 +90,23 @@ export class WorkbenchHostController {
   constructor(private readonly options: HostOptions = {}) {
     this.config = options.config ?? new AppConfigStore();
     this.preferences = this.config.read();
+    this.agentCacheStore = new AgentCacheStore(this.config.configDir);
+    const diskCache = this.agentCacheStore.read();
+    // 兼容旧版 config.json 中的 agentConfigCache，同时以独立 agent-cache.json 为主缓存。
+    this.agentCache = {
+      ...diskCache,
+      configs: { ...this.preferences.agentConfigCache, ...diskCache.configs },
+    };
+    if (options.autoConnectAgent && this.agentCache.detectedAgents.length > 0) {
+      this.detectedAgents = this.agentCache.detectedAgents;
+    }
     if (options.detectAgents) {
       void options
         .detectAgents()
         .then((found) => {
           if (this.closed) return;
           this.detectedAgents = found;
+          this.writeAgentCache({ ...this.agentCache, detectedAgents: [...found] });
           const pref = this.preferences.preferredAgent;
           const isStalePreset =
             pref !== null &&
@@ -111,6 +133,9 @@ export class WorkbenchHostController {
           } else if (this.current && this.options.autoConnectAgent) {
             this.hydrateAndWarmup(this.current);
           }
+          if (this.options.autoConnectAgent) {
+            void this.probeMissingCatalogs(found);
+          }
           this.broadcast();
         })
         .catch(() => {});
@@ -132,6 +157,7 @@ export class WorkbenchHostController {
       jobs: editor?.repo.index.jobs() ?? [],
       preferredAgent: this.preferences.preferredAgent,
       detectedAgents: this.detectedAgents,
+      agentConfigs: this.agentCache.configs,
       session: editor?.log.state ?? {
         connection: { status: 'disconnected' },
         messages: [],
@@ -164,23 +190,68 @@ export class WorkbenchHostController {
     this.config.write(config);
     this.preferences = config;
   }
+  private writeAgentCache(cache: AgentCatalogCache) {
+    this.agentCache = cache;
+    try {
+      this.agentCacheStore.write(cache);
+    } catch (e) {
+      console.error('写入智能体目录缓存失败', e);
+    }
+  }
   private effectiveAgent(): PreferredAgent | null {
     return this.preferences.preferredAgent ?? this.detectedAgents[0] ?? null;
   }
   private cachedConfigsFor(agent: PreferredAgent): readonly SessionConfigItem[] | undefined {
-    return this.preferences.agentConfigCache[agentCacheKey(agent)];
+    return this.agentCache.configs[agentCacheKey(agent)];
   }
   private saveAgentConfigs(agent: PreferredAgent, options: SessionConfigItem[]) {
     const key = agentCacheKey(agent);
-    const prev = this.preferences.agentConfigCache[key];
-    if (prev && JSON.stringify(prev) === JSON.stringify(options)) return;
+    const prev = this.agentCache.configs[key];
+    const now = new Date().toISOString();
+    const unchanged = prev && JSON.stringify(prev) === JSON.stringify(options);
+    if (unchanged && this.agentCache.updatedAt[key]) return;
+    this.writeAgentCache({
+      ...this.agentCache,
+      configs: { ...this.agentCache.configs, [key]: options },
+      updatedAt: { ...this.agentCache.updatedAt, [key]: now },
+    });
+    if (!unchanged) this.broadcast();
+  }
+  /** 静默探测尚无本地缓存（或已过期）的其它已装通道，写入 agent-cache.json 后立刻回收探测进程。 */
+  private async probeMissingCatalogs(agents: readonly PreferredAgent[], force = false) {
+    const active = this.effectiveAgent();
+    const activeKey = active ? agentCacheKey(active) : undefined;
+    for (const agent of agents) {
+      if (this.closed || this.shutdown.signal.aborted) return;
+      const key = agentCacheKey(agent);
+      if (!force && this.current && key === activeKey) continue;
+      if (!force && !this.agentCacheStore.isStale(this.agentCache, agent)) continue;
+      await this.refreshAgentCatalog(agent);
+    }
+  }
+  private async refreshAgentCatalog(agent: PreferredAgent) {
+    const key = agentCacheKey(agent);
+    if (this.probingKeys.has(key) || this.closed) return;
+    this.probingKeys.add(key);
     try {
-      this.writeConfig({
-        ...this.preferences,
-        agentConfigCache: { ...this.preferences.agentConfigCache, [key]: options },
-      });
-    } catch (e) {
-      console.error('缓存智能体配置失败', e);
+      const probe = this.options.probeAgent ?? probeAgentConfigs;
+      const fresh = await probe(agent, this.shutdown.signal);
+      if (this.closed || !fresh.length) return;
+      const merged = mergeCachedSelection(fresh, this.agentCache.configs[key]);
+      this.saveAgentConfigs(agent, merged);
+      const active = this.effectiveAgent();
+      if (
+        this.current &&
+        active &&
+        agentCacheKey(active) === key &&
+        this.current.editor.log.state.connection.status !== 'ready'
+      ) {
+        this.current.editor.log.configure(merged);
+      }
+    } catch {
+      // 单个通道后台探测失败时保留旧缓存，不影响主工作台与其它通道。
+    } finally {
+      this.probingKeys.delete(key);
     }
   }
   /** 仅在启用自动预热时，先用本机缓存秒显上次模型配置，再在后台建立 ACP 会话。 */
@@ -396,6 +467,17 @@ export class WorkbenchHostController {
       this.broadcast();
       return;
     }
+    if (req.type === 'refresh_agent_catalog') {
+      const targets = req.agent
+        ? [req.agent]
+        : this.detectedAgents.length > 0
+          ? this.detectedAgents
+          : this.preferences.preferredAgent
+            ? [this.preferences.preferredAgent]
+            : [];
+      await this.probeMissingCatalogs(targets, true);
+      return;
+    }
     if (req.type === 'remove_recent_work') {
       this.writeConfig({
         ...this.preferences,
@@ -461,8 +543,29 @@ export class WorkbenchHostController {
         return current.acp.respondPermission(req.requestId, req.optionId);
       case 'clarification_response':
         return current.acp.interactions.respondClarification(req.requestId, req.answers);
-      case 'set_session_config':
+      case 'set_session_config': {
+        const targetAgent = req.agent;
+        const active = this.effectiveAgent();
+        const switching =
+          Boolean(targetAgent) &&
+          (!active || agentCacheKey(targetAgent as PreferredAgent) !== agentCacheKey(active));
+        if (targetAgent && switching) {
+          // 跨通道点选模型时：先乐观更新目标通道缓存，再原子切通道，后台预热会自动应用该模型。
+          const key = agentCacheKey(targetAgent);
+          const cached = this.agentCache.configs[key];
+          if (cached?.length) {
+            const updated = cached.map((item) =>
+              item.id === req.id && item.options.some((o) => o.id === req.value)
+                ? { ...item, value: req.value, options: [...item.options] }
+                : { ...item, options: [...item.options] },
+            );
+            this.saveAgentConfigs(targetAgent, updated);
+          }
+          await this.dispatch({ type: 'set_preferred_agent', preferredAgent: targetAgent });
+          return;
+        }
         return current.acp.configure(req.id, req.value);
+      }
     }
   }
   close() {

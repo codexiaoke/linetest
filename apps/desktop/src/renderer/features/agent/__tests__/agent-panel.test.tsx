@@ -186,10 +186,31 @@ it('会话配置自动归类为模型、思考深度与折叠高级项，输入�
   );
   expect(html).toContain('6.2 Astra');
   expect(html).toContain('Xhigh');
+  expect(html).toContain('<h2 title="Codex">Codex</h2>');
   // 额外配置被收敛进浮层底部抽屉，不再平铺占满输入栏底部。
   expect(html).not.toContain('Auto review');
   expect(html).not.toContain('Review Policy');
   expect(html).toContain('aria-label="新对话"');
+
+  const fallbackHtml = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={{
+        ...base,
+        preferredAgent: null,
+        detectedAgents: [],
+        session: {
+          ...base.session,
+          connection: { status: 'disconnected' },
+        },
+      }}
+      send={send}
+      clip={undefined}
+      selection={undefined}
+      clearSelection={() => {}}
+      frame={0}
+    />,
+  );
+  expect(fallbackHtml).toContain('<h2 title="ACP 智能体">ACP 智能体</h2>');
 
   const busyHtml = renderToStaticMarkup(
     <AgentPanel

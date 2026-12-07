@@ -17,12 +17,26 @@ import { ChatItemView } from './ChatItemView';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AgentChannelSelect } from './AgentChannelSelect';
 import { AgentModelPicker } from './AgentModelPicker';
+import { ProviderGlyph } from './ProviderGlyph';
 import { SelectedClipQuickBar } from './SelectedClipQuickBar';
 import { formatClockTime, groupTimelineBlocks } from './turn-timeline';
 import { WorkLogGroup } from './WorkLogGroup';
 
 import s from './AgentPanel.module.css';
 import cards from './ChatCards.module.css';
+
+const AGENT_DISPLAY_NAMES: Record<string, string> = {
+  codex: 'Codex',
+  pi: 'Pi',
+  claude: 'Claude',
+  opencode: 'OpenCode',
+  gemini: 'Gemini',
+};
+
+function agentDisplayName(agentId: string | undefined): string {
+  if (!agentId) return 'ACP 智能体';
+  return AGENT_DISPLAY_NAMES[agentId] ?? agentId;
+}
 
 const CONNECTION_LABELS = {
   disconnected: '未连接',
@@ -124,6 +138,11 @@ function ConversationPanel({
   const busy = sending || prompting;
   const state =
     busy && connection.status === 'ready' ? '生成中' : CONNECTION_LABELS[connection.status];
+  const headerAgentId =
+    (connection.status === 'ready' ? connection.agentId : undefined) ??
+    snapshot.preferredAgent?.id ??
+    snapshot.detectedAgents?.[0]?.id;
+  const headerAgentName = agentDisplayName(headerAgentId);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const el = list.current;
@@ -207,8 +226,12 @@ function ConversationPanel({
     <aside id="agent-sidebar" className={s.agent} aria-label="ACP 智能体">
       <header className={s.header}>
         <div className={s.headerTitle}>
-          <Icon icon={AiChat02Icon} size={15} />
-          <h2>ACP 智能体</h2>
+          {headerAgentId ? (
+            <ProviderGlyph id={headerAgentId} size={14} />
+          ) : (
+            <Icon icon={AiChat02Icon} size={15} />
+          )}
+          <h2 title={headerAgentName}>{headerAgentName}</h2>
           <span
             className={s.connection}
             role="status"
@@ -247,9 +270,7 @@ function ConversationPanel({
                 <Icon icon={PlusSignIcon} size={13} />
               </Button>
             )}
-          <span className={s.statusLabel}>
-            {connection.status === 'ready' && connection.agentId ? connection.agentId : state}
-          </span>
+          <span className={s.statusLabel}>{state}</span>
           {historyOpen && (
             <div className={s.historyPopover} role="dialog" aria-label="会话列表">
               <div className={s.historyHead}>
@@ -273,7 +294,7 @@ function ConversationPanel({
                   const time = formatClockTime(conv.updatedAt);
                   const meta = [
                     conv.messageCount > 0 ? `${conv.messageCount} 条` : '空对话',
-                    conv.agentId,
+                    conv.agentId ? agentDisplayName(conv.agentId) : undefined,
                     time,
                   ]
                     .filter(Boolean)

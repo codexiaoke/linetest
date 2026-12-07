@@ -109,14 +109,14 @@ export class WorkRepository {
     }
   }
   /** 固化副本在制卡成功前写好，卡与对应指纹在同一个 SQLite 事务内出现。 */
-  saveProposal(card: ModificationCard, message: ChatMessage) {
+  saveProposal(card: ModificationCard, message: ChatMessage, conversationId?: string) {
     this.lock.assertOwned();
-    if (!card.stagingScenePaths.length) return this.index.saveMessage(message);
+    if (!card.stagingScenePaths.length) return this.index.saveMessage(message, conversationId);
     const files = freezeScenes(this.directory, card.cardId, card.stagingScenePaths);
     try {
       this.index.transaction(() => {
         this.index.saveStagedSnapshots(card.cardId, files);
-        this.index.saveMessage(message);
+        this.index.saveMessage(message, conversationId);
       });
     } catch (error) {
       removeSnapshots(this.directory, files);

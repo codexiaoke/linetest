@@ -78,8 +78,8 @@ export class WorkEditor {
     const card = ModificationCardSchema.parse(this.domain.propose(this.repo.work, input));
     if (card.status !== 'pending' && card.status !== 'blocked_by_lock')
       throw new Error('内核返回了无效审阅状态');
-    this.log.add('agent', { kind: 'modification', card }, (message) =>
-      this.repo.saveProposal(card, message),
+    this.log.add('agent', { kind: 'modification', card }, (message, conversationId) =>
+      this.repo.saveProposal(card, message, conversationId),
     );
     return card;
   }

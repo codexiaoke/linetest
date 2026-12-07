@@ -198,6 +198,7 @@ export class AcpHostManager {
   private starting?: Promise<void>;
   private closing?: Promise<void>;
   private prompting = false;
+  private acceptStreamUpdates = false;
   private replayingLoad = false;
   private promptAbort: AbortController | undefined;
   private selection: CanvasSelectionContext | undefined;
@@ -289,6 +290,13 @@ export class AcpHostManager {
           return;
         }
         this.assertSession(params.sessionId);
+        if (u.sessionUpdate === 'config_option_update') {
+          this.configs(u.configOptions);
+          return;
+        }
+        // 仅在活跃 session/prompt 执行期间接收消息、思考、工具与计划流；
+        // 连接/预热/session/new 阶段屏蔽 pi-acp 等适配器发出的启动横幅（如 Skills/Extensions 列表），避免污染对话。
+        if (!this.acceptStreamUpdates) return;
         if (
           (u.sessionUpdate === 'agent_message_chunk' ||
             u.sessionUpdate === 'agent_thought_chunk') &&
@@ -309,7 +317,6 @@ export class AcpHostManager {
           const entries = normalizePlanEntries(u.entries);
           if (entries.length > 0) this.host.log.setPlan(entries);
         }
-        if (u.sessionUpdate === 'config_option_update') this.configs(u.configOptions);
       });
   }
   private async connect() {
@@ -411,7 +418,7 @@ export class AcpHostManager {
         currentOptions = session.configOptions ?? [];
       }
       this.sessionId = sessionId;
-      host.log.saveSession(sessionId, agentKey);
+      host.log.saveSession(sessionId, agentKey, agent.id);
       // 握手成功后自动按本机缓存恢复上次选中的模型与思考深度；过期选项静默跳过。
       const cached = this.resolvedAgent ? host.cachedConfigs?.(this.resolvedAgent) : undefined;
       if (cached?.length && currentOptions.length) {
@@ -483,6 +490,7 @@ export class AcpHostManager {
       }
       this.host.log.startTurn(text);
       let turnOutcome: 'completed' | 'interrupted' | 'failed' = 'completed';
+      this.acceptStreamUpdates = true;
       try {
         await connection.agent.request(
           'session/prompt',
@@ -500,6 +508,7 @@ export class AcpHostManager {
         this.host.log.finishTurn('failed');
         throw formatAcpError(e, '智能体请求失败');
       } finally {
+        this.acceptStreamUpdates = false;
         if (turnOutcome === 'completed') this.host.log.finishTurn('completed');
       }
     } catch (e) {

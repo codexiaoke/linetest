@@ -172,6 +172,7 @@ export class WorkbenchHostController {
         messages: [],
         configOptions: [],
         prompting: false,
+        conversations: [],
       },
       uiTheme: this.config.resolveTheme(
         this.preferences.uiTheme,
@@ -503,6 +504,35 @@ export class WorkbenchHostController {
         await current.acp.close();
         current.editor.log.clearSavedSession();
         if (req.clearHistory) current.editor.log.clearMessages();
+        current.acp = this.makeHost(current.editor, current.queue);
+        this.hydrateAndWarmup(current);
+        this.broadcast();
+      });
+    if (
+      req.type === 'create_conversation' ||
+      req.type === 'select_conversation' ||
+      req.type === 'delete_conversation'
+    )
+      return this.sequence(async () => {
+        const current = this.current;
+        if (!current) throw new Error('请先打开作品');
+        const prevActive = current.editor.log.state.activeConversationId;
+        if (req.type === 'create_conversation') {
+          await current.acp.close();
+          current.editor.log.createConversation();
+        } else if (req.type === 'select_conversation') {
+          if (req.conversationId === prevActive) return;
+          await current.acp.close();
+          current.editor.log.selectConversation(req.conversationId);
+        } else {
+          const deletingActive = req.conversationId === prevActive;
+          if (deletingActive) await current.acp.close();
+          current.editor.log.deleteConversation(req.conversationId);
+          if (!deletingActive) {
+            this.broadcast();
+            return;
+          }
+        }
         current.acp = this.makeHost(current.editor, current.queue);
         this.hydrateAndWarmup(current);
         this.broadcast();

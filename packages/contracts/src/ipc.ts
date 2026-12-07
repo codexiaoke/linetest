@@ -226,6 +226,9 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('reset_session'),
     clearHistory: z.boolean().default(true),
   }),
+  z.strictObject({ type: z.literal('create_conversation') }),
+  z.strictObject({ type: z.literal('select_conversation'), conversationId: IdSchema }),
+  z.strictObject({ type: z.literal('delete_conversation'), conversationId: IdSchema }),
   z.strictObject({
     type: z.literal('configure_plugin'),
     pluginId: IdSchema,

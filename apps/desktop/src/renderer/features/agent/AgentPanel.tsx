@@ -5,7 +5,9 @@ import {
   AiChat02Icon,
   ArrowDown01Icon,
   Cancel01Icon,
+  Clock01Icon,
   Copy01Icon,
+  Delete02Icon,
   PlusSignIcon,
   Shield01Icon,
   Tick02Icon,
@@ -16,7 +18,7 @@ import { ChatMarkdown } from './ChatMarkdown';
 import { AgentChannelSelect } from './AgentChannelSelect';
 import { AgentModelPicker } from './AgentModelPicker';
 import { SelectedClipQuickBar } from './SelectedClipQuickBar';
-import { groupTimelineBlocks } from './turn-timeline';
+import { formatClockTime, groupTimelineBlocks } from './turn-timeline';
 import { WorkLogGroup } from './WorkLogGroup';
 
 import s from './AgentPanel.module.css';
@@ -90,8 +92,35 @@ function ConversationPanel({
     lastScrollTop = useRef(0),
     programmaticScroll = useRef(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
-  const { connection, messages, configOptions, prompting } = snapshot.session,
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const historyMenuRef = useRef<HTMLDivElement>(null);
+  const {
+      connection,
+      messages,
+      configOptions,
+      prompting,
+      conversations = [],
+      activeConversationId,
+    } = snapshot.session,
     view = snapshot.view;
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (historyMenuRef.current && !historyMenuRef.current.contains(event.target as Node)) {
+        setHistoryOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setHistoryOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [historyOpen]);
   const busy = sending || prompting;
   const state =
     busy && connection.status === 'ready' ? '生成中' : CONNECTION_LABELS[connection.status];
@@ -188,21 +217,106 @@ function ConversationPanel({
             data-status={busy && connection.status === 'ready' ? 'connecting' : connection.status}
           />
         </div>
-        <div className={s.headerMeta}>
-          {view.status !== 'empty' && messages.length > 0 && !busy && (
+        <div className={s.headerMeta} ref={historyMenuRef}>
+          {view.status !== 'empty' && conversations.length > 0 && (
             <Button
               iconOnly
               className={s.resetBtn}
-              aria-label="新对话"
-              title="开启新对话（清空历史并重建会话）"
-              onClick={() => void send({ type: 'reset_session', clearHistory: true })}
+              aria-label="历史会话"
+              aria-expanded={historyOpen}
+              title={`历史会话（${conversations.length}）`}
+              disabled={busy}
+              onClick={() => setHistoryOpen((v) => !v)}
             >
-              <Icon icon={PlusSignIcon} size={13} />
+              <Icon icon={Clock01Icon} size={13} />
             </Button>
           )}
+          {view.status !== 'empty' &&
+            !busy &&
+            (messages.length > 0 || conversations.length > 0) && (
+              <Button
+                iconOnly
+                className={s.resetBtn}
+                aria-label="新对话"
+                title="新建对话（保留历史会话）"
+                onClick={() => {
+                  setHistoryOpen(false);
+                  void send({ type: 'create_conversation' });
+                }}
+              >
+                <Icon icon={PlusSignIcon} size={13} />
+              </Button>
+            )}
           <span className={s.statusLabel}>
             {connection.status === 'ready' && connection.agentId ? connection.agentId : state}
           </span>
+          {historyOpen && (
+            <div className={s.historyPopover} role="dialog" aria-label="会话列表">
+              <div className={s.historyHead}>
+                <span>会话管理（{conversations.length}）</span>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  className={s.historyNewBtn}
+                  onClick={() => {
+                    setHistoryOpen(false);
+                    void send({ type: 'create_conversation' });
+                  }}
+                >
+                  <Icon icon={PlusSignIcon} size={11} />
+                  新建
+                </Button>
+              </div>
+              <div className={s.historyList}>
+                {conversations.map((conv) => {
+                  const active = conv.id === activeConversationId;
+                  const time = formatClockTime(conv.updatedAt);
+                  const meta = [
+                    conv.messageCount > 0 ? `${conv.messageCount} 条` : '空对话',
+                    conv.agentId,
+                    time,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <div key={conv.id} className={s.historyRow} data-active={active || undefined}>
+                      <Button
+                        variant="ghost"
+                        className={s.historySelectBtn}
+                        aria-current={active ? 'true' : undefined}
+                        onClick={() => {
+                          setHistoryOpen(false);
+                          if (!active) {
+                            void send({ type: 'select_conversation', conversationId: conv.id });
+                          }
+                        }}
+                      >
+                        <span className={s.historyItemTitle}>{conv.title}</span>
+                        <span className={s.historyItemMeta}>{meta}</span>
+                      </Button>
+                      {active && (
+                        <span className={s.historyCheck} aria-hidden="true">
+                          <Icon icon={Tick02Icon} size={12} />
+                        </span>
+                      )}
+                      <Button
+                        iconOnly
+                        variant="ghost"
+                        className={s.historyDeleteBtn}
+                        aria-label={`删除会话 ${conv.title}`}
+                        title="删除会话"
+                        onClick={() =>
+                          void send({ type: 'delete_conversation', conversationId: conv.id })
+                        }
+                      >
+                        <Icon icon={Delete02Icon} size={12} />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       </header>
 

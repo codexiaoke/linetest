@@ -22,6 +22,7 @@ export interface ToolCallPatch {
   readonly locations?: readonly string[] | undefined;
 }
 
+const DEFAULT_CONVERSATION_TITLE = '新对话';
 const MAX_TOOL_TEXT_CHARS = 8_000;
 const TRUNCATION_PREFIX = '[较早输出已截断]\n\n';
 
@@ -32,7 +33,13 @@ function boundText(value: string | undefined): string | undefined {
   return TRUNCATION_PREFIX + tail;
 }
 
-/** 会话只持有本次连接状态；逐消息持久化后再广播，重开作品从原顺序恢复。 */
+function titleFromPrompt(text: string): string {
+  const single = text.trim().replace(/\s+/g, ' ');
+  if (!single) return DEFAULT_CONVERSATION_TITLE;
+  return single.length > 28 ? single.slice(0, 28) + '…' : single;
+}
+
+/** 会话管理当前作品的多条对话线程；逐消息持久化后再广播，重开作品自动恢复最近会话。 */
 export class SessionLog {
   readonly state: AcpSession;
   private activeTurnId: string | undefined;
@@ -41,18 +48,89 @@ export class SessionLog {
     private readonly db: WorkIndexDb,
     private readonly changed: () => void,
   ) {
+    const conversations = db.listConversations();
+    const activeId = conversations[0]?.id;
     this.state = {
-      messages: db.messages(),
+      messages: activeId ? db.messages(activeId) : [],
       configOptions: [],
       connection: { status: 'disconnected' },
       prompting: false,
+      ...(activeId ? { activeConversationId: activeId } : {}),
+      conversations,
     };
   }
 
-  /** 开启新一轮对话：持久化用户消息并记录本轮 `turnId` 与起始时间戳。 */
+  private refreshConversations() {
+    this.state.conversations = this.db.listConversations();
+  }
+
+  private ensureConversation(titleHint?: string): string {
+    if (this.state.activeConversationId) return this.state.activeConversationId;
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    const title = titleHint ? titleFromPrompt(titleHint) : DEFAULT_CONVERSATION_TITLE;
+    this.db.createConversation(id, title, now);
+    this.state.activeConversationId = id;
+    this.refreshConversations();
+    return id;
+  }
+
+  /** 保留历史对话，新建一条空白对话并切换为当前活跃会话。 */
+  createConversation(): string {
+    this.activeTurnId = undefined;
+    const id = randomUUID();
+    const now = new Date().toISOString();
+    this.db.createConversation(id, DEFAULT_CONVERSATION_TITLE, now);
+    this.state.activeConversationId = id;
+    this.state.messages = [];
+    this.refreshConversations();
+    this.changed();
+    return id;
+  }
+
+  /** 切换到指定历史对话，加载其消息流并更新当前活跃指针。 */
+  selectConversation(conversationId: string) {
+    const exists = this.db.listConversations().some((c) => c.id === conversationId);
+    if (!exists) throw new Error('会话不存在');
+    if (this.state.activeConversationId === conversationId) return;
+    this.activeTurnId = undefined;
+    this.state.activeConversationId = conversationId;
+    this.state.messages = this.db.messages(conversationId);
+    this.refreshConversations();
+    this.changed();
+  }
+
+  /** 删除指定历史对话；若删的是当前会话则自动切到最近一条，无剩余则回到空态。 */
+  deleteConversation(conversationId: string) {
+    this.db.deleteConversation(conversationId);
+    const remaining = this.db.listConversations();
+    this.state.conversations = remaining;
+    if (this.state.activeConversationId === conversationId) {
+      this.activeTurnId = undefined;
+      const next = remaining[0];
+      if (next) {
+        this.state.activeConversationId = next.id;
+        this.state.messages = this.db.messages(next.id);
+      } else {
+        delete this.state.activeConversationId;
+        this.state.messages = [];
+      }
+    }
+    this.changed();
+  }
+
+  /** 开启新一轮对话：持久化用户消息、自动命名新对话并记录本轮 `turnId` 与起始时间戳。 */
   startTurn(text: string): string {
     const turnId = randomUUID();
     const now = new Date().toISOString();
+    const convId = this.ensureConversation(text);
+    const current = this.state.conversations.find((c) => c.id === convId);
+    this.db.updateConversation(convId, {
+      ...(current && current.title === DEFAULT_CONVERSATION_TITLE
+        ? { title: titleFromPrompt(text) }
+        : {}),
+      updatedAt: now,
+    });
     this.activeTurnId = turnId;
     const message = ChatMessageSchema.parse({
       id: randomUUID(),
@@ -61,8 +139,9 @@ export class SessionLog {
       createdAt: now,
       turnId,
     });
-    this.db.saveMessage(message);
+    this.db.saveMessage(message, convId);
     this.state.messages.push(message);
+    this.refreshConversations();
     this.changed();
     return turnId;
   }
@@ -106,9 +185,10 @@ export class SessionLog {
   add(
     role: ChatMessage['role'],
     item: ChatItem,
-    persist = (message: ChatMessage) => this.db.saveMessage(message),
+    persist?: (message: ChatMessage, conversationId: string) => void,
   ) {
     const now = new Date().toISOString();
+    const convId = this.ensureConversation();
     const stampedItem =
       item.kind === 'text' || item.kind === 'thought'
         ? { ...item, createdAt: item.createdAt ?? now }
@@ -121,8 +201,14 @@ export class SessionLog {
       createdAt: now,
       ...(turnId ? { turnId, status: 'running' as const } : {}),
     });
-    persist(message);
+    if (persist) {
+      persist(message, convId);
+    } else {
+      this.db.saveMessage(message, convId);
+    }
+    this.db.updateConversation(convId, { updatedAt: now });
     this.state.messages.push(message);
+    this.refreshConversations();
     this.changed();
     return message.id;
   }
@@ -131,7 +217,7 @@ export class SessionLog {
     const i = this.state.messages.findIndex((m) => m.id === message.id);
     if (i < 0) throw new Error('消息不存在');
     const parsed = ChatMessageSchema.parse(message);
-    this.db.saveMessage(parsed);
+    this.db.saveMessage(parsed, this.state.activeConversationId);
     this.state.messages[i] = parsed;
     this.changed();
   }
@@ -139,6 +225,10 @@ export class SessionLog {
   private currentAgentMessage(): ChatMessage | undefined {
     const last = this.state.messages.at(-1);
     if (!last || last.role !== 'agent') return undefined;
+    // 绝不向已终结的历史回合尾追加流式碎片，彻底隔绝跨回合/空闲横幅污染。
+    if (last.status === 'completed' || last.status === 'interrupted' || last.status === 'failed') {
+      return undefined;
+    }
     if (this.activeTurnId && last.turnId !== this.activeTurnId) return undefined;
     return last;
   }
@@ -174,7 +264,6 @@ export class SessionLog {
     const boundedInput = boundText(patch.inputText);
     const boundedOutput = boundText(patch.outputText);
 
-    // 优先在当前回合（或最近几条智能体消息）里查找已有 toolCallId 原地更新。
     for (let mIdx = this.state.messages.length - 1; mIdx >= 0; mIdx--) {
       const msg = this.state.messages[mIdx];
       if (!msg) continue;
@@ -290,22 +379,47 @@ export class SessionLog {
     this.changed();
   }
 
+  /** 清空当前活跃会话消息（保留其他历史会话）。 */
   clearMessages() {
     this.activeTurnId = undefined;
-    this.db.clearMessages();
+    const convId = this.state.activeConversationId;
+    if (convId) {
+      this.db.clearMessages(convId);
+      this.db.updateConversation(convId, {
+        title: DEFAULT_CONVERSATION_TITLE,
+        updatedAt: new Date().toISOString(),
+      });
+    } else {
+      this.db.clearMessages();
+    }
     this.state.messages = [];
+    this.refreshConversations();
     this.changed();
   }
 
   savedSession() {
+    if (this.state.activeConversationId) {
+      return this.db.conversationSessionMeta(this.state.activeConversationId);
+    }
     return this.db.sessionMeta();
   }
 
-  saveSession(sessionId: string, agentKey: string) {
+  saveSession(sessionId: string, agentKey: string, agentId?: string) {
+    if (this.state.activeConversationId) {
+      this.db.saveConversationSessionMeta(this.state.activeConversationId, {
+        sessionId,
+        agentKey,
+        ...(agentId ? { agentId } : {}),
+      });
+      this.refreshConversations();
+    }
     this.db.saveSessionMeta({ sessionId, agentKey });
   }
 
   clearSavedSession() {
+    if (this.state.activeConversationId) {
+      this.db.clearConversationSessionMeta(this.state.activeConversationId);
+    }
     this.db.clearSessionMeta();
   }
 }

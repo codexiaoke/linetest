@@ -139,7 +139,15 @@ export const ChatMessageSchema = z.strictObject({
   turnId: IdSchema.optional(),
   status: z.enum(['running', 'completed', 'interrupted', 'failed']).optional(),
 });
-/** 右栏保留当前连接状态、会话消息与可切换配置；失败原因可在空态中呈现。 */
+/** 单条可切换的对话会话摘要。 */
+export const SessionSummarySchema = z.strictObject({
+  id: IdSchema,
+  title: z.string(),
+  updatedAt: z.string(),
+  messageCount: z.int().nonnegative(),
+  agentId: IdSchema.optional(),
+});
+/** 右栏保留当前连接状态、会话消息、多会话列表与可切换配置；失败原因可在空态中呈现。 */
 export const AcpSessionSchema = z.strictObject({
   connection: z.discriminatedUnion('status', [
     z.strictObject({ status: z.literal('disconnected') }),
@@ -156,6 +164,10 @@ export const AcpSessionSchema = z.strictObject({
   configOptions: z.array(SessionConfigItemSchema),
   /** 当前是否存在进行中的对话生成回合，供界面展示停止按钮并阻断并发发送。 */
   prompting: z.boolean().default(false),
+  /** 当前激活的本地对话 ID。 */
+  activeConversationId: IdSchema.optional(),
+  /** 当前作品下的历史对话列表（按最近更新时间倒序）。 */
+  conversations: z.array(SessionSummarySchema).default([]),
 });
 /** 发送给主进程的多模态选区。 */
 export type CanvasSelectionContext = z.infer<typeof CanvasSelectionContextSchema>;
@@ -163,6 +175,8 @@ export type CanvasSelectionContext = z.infer<typeof CanvasSelectionContextSchema
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 /** 接收快照时使用的 ACP 会话视图。 */
 export type AcpSession = z.infer<typeof AcpSessionSchema>;
+/** 单条对话会话列表摘要。 */
+export type SessionSummary = z.infer<typeof SessionSummarySchema>;
 
 /** 在消息内按顺序展示的文本、思考、工具调用、计划或交互卡。 */
 export type ChatItem = z.infer<typeof ChatItemSchema>;

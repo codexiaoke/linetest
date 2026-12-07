@@ -5,8 +5,10 @@ import {
   ChatMessageSchema,
   JobRecordSchema,
   ProvenanceSpecSchema,
+  SessionSummarySchema,
   type ChatMessage,
   type JobRecord,
+  type SessionSummary,
   type WorkDocument,
   type VideoToolInput,
   type VideoToolOutput,
@@ -43,19 +45,58 @@ export class WorkIndexDb {
         CREATE TABLE IF NOT EXISTS assets(id TEXT PRIMARY KEY, fingerprint TEXT NOT NULL UNIQUE, location TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS asset_refs(asset_id TEXT NOT NULL, clip_id TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS by_asset ON asset_refs(asset_id);
-        CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, entry TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, entry TEXT NOT NULL, conversation_id TEXT);
+        CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at TEXT NOT NULL, agent_id TEXT, acp_session_id TEXT, acp_agent_key TEXT);
         CREATE TABLE IF NOT EXISTS staged_snapshots(card_id TEXT PRIMARY KEY, entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS review_intent(id INTEGER PRIMARY KEY CHECK(id=1), entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS session_meta(id INTEGER PRIMARY KEY CHECK(id=1), entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, entry TEXT NOT NULL);
       `);
+    // 平滑迁移旧版 messages 表，补充 conversation_id 列并建索引。
+    const msgCols = this.db
+      .prepare('PRAGMA table_info(messages)')
+      .all()
+      .map((r) => String(r.name));
+    if (!msgCols.includes('conversation_id')) {
+      this.db.exec('ALTER TABLE messages ADD COLUMN conversation_id TEXT');
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS by_conversation ON messages(conversation_id)');
     this.syncWork(work);
     this.transaction(() => {
       for (const job of this.jobs()) {
         if (job.state.status === 'queued' || job.state.status === 'running')
           this.saveJob({ ...job, state: { status: 'failed', message: '上次运行已中断' } });
       }
-      for (const message of this.messages()) {
+      // 迁移历史无归属会话的消息到默认会话，零数据丢失。
+      const orphanRows = this.db
+        .prepare('SELECT id, entry FROM messages WHERE conversation_id IS NULL ORDER BY rowid')
+        .all();
+      if (orphanRows.length > 0) {
+        const legacyId = 'conv-legacy';
+        const firstUser = orphanRows
+          .map((r) => ChatMessageSchema.parse(decode(r.entry)))
+          .find((m) => m.role === 'user');
+        const firstText =
+          firstUser?.items
+            .flatMap((it) => (it.kind === 'text' ? [it.text] : []))
+            .join(' ')
+            .trim() ?? '';
+        const title = firstText ? firstText.slice(0, 28) : '历史对话';
+        const now = new Date().toISOString();
+        const prevMeta = this.sessionMeta();
+        this.db
+          .prepare(
+            'INSERT OR IGNORE INTO conversations(id, title, updated_at, agent_id, acp_session_id, acp_agent_key) VALUES (?,?,?,?,?,?)',
+          )
+          .run(legacyId, title, now, null, prevMeta?.sessionId ?? null, prevMeta?.agentKey ?? null);
+        this.db
+          .prepare('UPDATE messages SET conversation_id = ? WHERE conversation_id IS NULL')
+          .run(legacyId);
+      }
+      for (const row of this.db
+        .prepare('SELECT id, entry, conversation_id FROM messages ORDER BY rowid')
+        .all()) {
+        const message = ChatMessageSchema.parse(decode(row.entry));
         let changed = false;
         for (const item of message.items) {
           if (item.kind === 'permission' && item.response.status === 'pending') {
@@ -67,7 +108,11 @@ export class WorkIndexDb {
             changed = true;
           }
         }
-        if (changed) this.saveMessage(message);
+        if (changed)
+          this.saveMessage(
+            message,
+            typeof row.conversation_id === 'string' ? row.conversation_id : undefined,
+          );
       }
     });
   }
@@ -152,21 +197,113 @@ export class WorkIndexDb {
       .all(assetId)
       .map((r) => String(r.clip_id));
   }
-  messages(): ChatMessage[] {
-    return this.db
-      .prepare('SELECT entry FROM messages ORDER BY rowid')
-      .all()
-      .map((r) => ChatMessageSchema.parse(decode(r.entry)));
+  messages(conversationId?: string): ChatMessage[] {
+    const rows = conversationId
+      ? this.db
+          .prepare('SELECT entry FROM messages WHERE conversation_id = ? ORDER BY rowid')
+          .all(conversationId)
+      : this.db.prepare('SELECT entry FROM messages ORDER BY rowid').all();
+    return rows.map((r) => ChatMessageSchema.parse(decode(r.entry)));
   }
-  saveMessage(message: ChatMessage) {
+  saveMessage(message: ChatMessage, conversationId?: string) {
     this.db
       .prepare(
-        'INSERT INTO messages VALUES (?,?) ON CONFLICT(id) DO UPDATE SET entry=excluded.entry',
+        'INSERT INTO messages(id, entry, conversation_id) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET entry=excluded.entry, conversation_id=COALESCE(excluded.conversation_id, messages.conversation_id)',
       )
-      .run(message.id, JSON.stringify(ChatMessageSchema.parse(message)));
+      .run(message.id, JSON.stringify(ChatMessageSchema.parse(message)), conversationId ?? null);
   }
-  clearMessages() {
-    this.db.exec('DELETE FROM messages');
+  clearMessages(conversationId?: string) {
+    if (conversationId) {
+      this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(conversationId);
+    } else {
+      this.db.exec('DELETE FROM messages');
+    }
+  }
+  listConversations(): SessionSummary[] {
+    const rows = this.db
+      .prepare(
+        `SELECT c.id, c.title, c.updated_at, c.agent_id, COUNT(m.id) AS msg_count
+         FROM conversations c
+         LEFT JOIN messages m ON m.conversation_id = c.id
+         GROUP BY c.id
+         ORDER BY c.updated_at DESC, c.rowid DESC`,
+      )
+      .all();
+    return rows.map((r) =>
+      SessionSummarySchema.parse({
+        id: String(r.id),
+        title: String(r.title),
+        updatedAt: String(r.updated_at),
+        messageCount: Number(r.msg_count ?? 0),
+        ...(typeof r.agent_id === 'string' && r.agent_id ? { agentId: r.agent_id } : {}),
+      }),
+    );
+  }
+  createConversation(id: string, title: string, updatedAt: string) {
+    this.db
+      .prepare(
+        'INSERT INTO conversations(id, title, updated_at, agent_id, acp_session_id, acp_agent_key) VALUES (?,?,?,NULL,NULL,NULL)',
+      )
+      .run(id, title, updatedAt);
+  }
+  updateConversation(
+    id: string,
+    patch: { title?: string; updatedAt?: string; agentId?: string | undefined },
+  ) {
+    const row = this.db
+      .prepare('SELECT title, updated_at, agent_id FROM conversations WHERE id = ?')
+      .get(id);
+    if (!row) return;
+    this.db
+      .prepare('UPDATE conversations SET title = ?, updated_at = ?, agent_id = ? WHERE id = ?')
+      .run(
+        patch.title ?? String(row.title),
+        patch.updatedAt ?? String(row.updated_at),
+        patch.agentId !== undefined
+          ? patch.agentId
+          : typeof row.agent_id === 'string'
+            ? row.agent_id
+            : null,
+        id,
+      );
+  }
+  deleteConversation(id: string) {
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id);
+      this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
+    });
+  }
+  conversationSessionMeta(
+    conversationId: string,
+  ): { sessionId: string; agentKey: string } | undefined {
+    const row = this.db
+      .prepare('SELECT acp_session_id, acp_agent_key FROM conversations WHERE id = ?')
+      .get(conversationId);
+    if (
+      row &&
+      typeof row.acp_session_id === 'string' &&
+      row.acp_session_id &&
+      typeof row.acp_agent_key === 'string' &&
+      row.acp_agent_key
+    ) {
+      return { sessionId: row.acp_session_id, agentKey: row.acp_agent_key };
+    }
+    return undefined;
+  }
+  saveConversationSessionMeta(
+    conversationId: string,
+    meta: { sessionId: string; agentKey: string; agentId?: string },
+  ) {
+    this.db
+      .prepare(
+        'UPDATE conversations SET acp_session_id = ?, acp_agent_key = ?, agent_id = COALESCE(?, agent_id) WHERE id = ?',
+      )
+      .run(meta.sessionId, meta.agentKey, meta.agentId ?? null, conversationId);
+  }
+  clearConversationSessionMeta(conversationId: string) {
+    this.db
+      .prepare('UPDATE conversations SET acp_session_id = NULL, acp_agent_key = NULL WHERE id = ?')
+      .run(conversationId);
   }
   sessionMeta(): { sessionId: string; agentKey: string } | undefined {
     const row = this.db.prepare('SELECT entry FROM session_meta WHERE id=1').get();

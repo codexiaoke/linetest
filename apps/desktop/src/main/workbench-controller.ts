@@ -1,6 +1,7 @@
 import { realpathSync } from 'node:fs';
 import {
   AGENT_PRESETS,
+  agentCacheKey,
   DesktopRequestSchema,
   IdSchema,
   WorkbenchSnapshotSchema,
@@ -8,6 +9,7 @@ import {
   type DesktopRequest,
   type ExportPreset,
   type PreferredAgent,
+  type SessionConfigItem,
   type WorkbenchSnapshot,
   type WorkDocument,
   type WorkSnapshotEntry,
@@ -43,6 +45,8 @@ interface HostOptions {
   chooseDirectory?: () => Promise<string | undefined>;
   chooseAssetFile?: () => Promise<string | undefined>;
   detectAgents?: () => Promise<readonly PreferredAgent[]>;
+  /** 打开作品或切换通道后是否自动后台预热 ACP 会话并启用本机配置缓存预填充。 */
+  autoConnectAgent?: boolean;
   ttsSynthesizer?: TtsSynthesizer;
   authorizedSources?: (workDir: string) => readonly string[];
   bridgeEntry?: string;
@@ -95,6 +99,17 @@ export class WorkbenchHostController {
           if (isStalePreset && found.length > 0) {
             // 上次选中的预设通道在本机不存在时，自动回落为按本机已装通道探测。
             this.writeConfig({ ...this.preferences, preferredAgent: null });
+            if (this.current) {
+              const opened = this.current;
+              void this.sequence(async () => {
+                if (this.current !== opened) return;
+                await opened.acp.close();
+                opened.acp = this.makeHost(opened.editor, opened.queue);
+                this.hydrateAndWarmup(opened);
+              });
+            }
+          } else if (this.current && this.options.autoConnectAgent) {
+            this.hydrateAndWarmup(this.current);
           }
           this.broadcast();
         })
@@ -149,6 +164,39 @@ export class WorkbenchHostController {
     this.config.write(config);
     this.preferences = config;
   }
+  private effectiveAgent(): PreferredAgent | null {
+    return this.preferences.preferredAgent ?? this.detectedAgents[0] ?? null;
+  }
+  private cachedConfigsFor(agent: PreferredAgent): readonly SessionConfigItem[] | undefined {
+    return this.preferences.agentConfigCache[agentCacheKey(agent)];
+  }
+  private saveAgentConfigs(agent: PreferredAgent, options: SessionConfigItem[]) {
+    const key = agentCacheKey(agent);
+    const prev = this.preferences.agentConfigCache[key];
+    if (prev && JSON.stringify(prev) === JSON.stringify(options)) return;
+    try {
+      this.writeConfig({
+        ...this.preferences,
+        agentConfigCache: { ...this.preferences.agentConfigCache, [key]: options },
+      });
+    } catch (e) {
+      console.error('缓存智能体配置失败', e);
+    }
+  }
+  /** 仅在启用自动预热时，先用本机缓存秒显上次模型配置，再在后台建立 ACP 会话。 */
+  private hydrateAndWarmup(opened: OpenWork) {
+    if (!this.options.autoConnectAgent) return;
+    if (opened.editor.log.state.configOptions.length === 0) {
+      const target = this.effectiveAgent();
+      const cached = target ? this.cachedConfigsFor(target) : undefined;
+      if (cached?.length) {
+        opened.editor.log.configure(
+          cached.map((item) => ({ ...item, options: [...item.options] })),
+        );
+      }
+    }
+    void opened.acp.warmup();
+  }
   private makeHost(editor: WorkEditor, queue: JobQueue) {
     const directory = editor.repo.directory;
     return new AcpHostManager({
@@ -160,6 +208,8 @@ export class WorkbenchHostController {
         this.options.authorizedSources?.(directory),
         this.config.path,
       ),
+      cachedConfigs: (agent) => this.cachedConfigsFor(agent),
+      onConfigs: (agent, options) => this.saveAgentConfigs(agent, options),
       ...(this.options.bridgeEntry ? { bridgeEntry: this.options.bridgeEntry } : {}),
       tool: (name, input, signal) => {
         if (this.current?.editor !== editor) throw new Error('作品已关闭');
@@ -240,6 +290,7 @@ export class WorkbenchHostController {
       );
       this.current = { editor, acp, queue, snapshots, capture };
       this.broadcast();
+      this.hydrateAndWarmup(this.current);
     } catch (e) {
       this.current = undefined;
       repo.close();
@@ -333,6 +384,7 @@ export class WorkbenchHostController {
             current.acp = this.makeHost(current.editor, current.queue);
             if (current.editor.log.state.connection.status === 'failed')
               current.editor.log.connect({ status: 'disconnected' });
+            this.hydrateAndWarmup(current);
           }
           this.broadcast();
         }

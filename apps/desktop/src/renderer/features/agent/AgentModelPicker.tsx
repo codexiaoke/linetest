@@ -85,12 +85,14 @@ export function AgentModelPicker({
   preferred,
   detected = [],
   activeAgentId,
+  connectionStatus,
   configOptions,
   send,
 }: {
   preferred: WorkbenchSnapshot['preferredAgent'];
   detected?: WorkbenchSnapshot['detectedAgents'];
   activeAgentId?: string | undefined;
+  connectionStatus?: WorkbenchSnapshot['session']['connection']['status'] | undefined;
   configOptions: readonly SessionConfig[];
   send: Send;
 }) {
@@ -381,7 +383,13 @@ export function AgentModelPicker({
                             </Button>
                           );
                         })}
-                      <p className={s.hintNote}>发送首条消息后自动加载该通道的模型与思考深度。</p>
+                      <p className={s.hintNote}>
+                        {connectionStatus === 'connecting'
+                          ? '正在后台连接并加载该通道的模型列表…'
+                          : connectionStatus === 'ready'
+                            ? '当前通道未提供可选模型列表。'
+                            : '打开作品后会自动连接并缓存各通道的模型列表。'}
+                      </p>
                     </>
                   )}
                 </div>

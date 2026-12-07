@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SessionConfigItemSchema } from './acp.js';
 import { IdSchema } from './fields.js';
 import { AspectRatioSchema, RationalFpsSchema } from './time.js';
 
@@ -38,11 +39,22 @@ export const ExportPresetSchema = z.strictObject({
   fps: RationalFpsSchema,
   format: z.literal('mp4'),
 });
+/** 生成 ACP 通道配置缓存键，区分预设与同 ID 自定义命令。 */
+export function agentCacheKey(agent: {
+  readonly id: string;
+  readonly command: string;
+  readonly args: readonly string[];
+}): string {
+  return [agent.id, agent.command, ...agent.args].join('\u0000');
+}
+
 /** 仅保存在本机配置文件；插件参数可含凭据，禁止进入作品和工作台快照。 */
 export const AppConfigSchema = z.strictObject({
   uiTheme: UiThemeSchema.default('dark'),
   recentWorks: z.array(RecentWorkEntrySchema).default([]),
   preferredAgent: PreferredAgentSchema.nullable().default(null),
+  /** 按通道缓存最近一次协商到的模型与思考深度配置，启动时立即可见并自动恢复上次选择。 */
+  agentConfigCache: z.record(z.string(), z.array(SessionConfigItemSchema)).default({}),
   plugins: z
     .record(
       IdSchema,

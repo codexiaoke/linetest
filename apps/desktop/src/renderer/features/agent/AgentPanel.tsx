@@ -290,6 +290,7 @@ function ConversationPanel({
                   preferred={snapshot.preferredAgent}
                   detected={snapshot.detectedAgents}
                   activeAgentId={connection.status === 'ready' ? connection.agentId : undefined}
+                  connectionStatus={connection.status}
                   configOptions={configOptions}
                   send={send}
                 />
@@ -352,7 +353,7 @@ export function AgentPanel(
         <div className={s.settingsRow}>
           <div className={s.settingsCopy}>
             <strong>运行状态</strong>
-            <small>打开作品并发送首条消息时由主进程自动建立本地 ACP 会话。</small>
+            <small>打开作品或切换通道时自动后台预热本地 ACP 会话，并缓存各通道的模型配置。</small>
           </div>
           <span className={s.statusPill} data-status={connection.status}>
             <i aria-hidden="true" />

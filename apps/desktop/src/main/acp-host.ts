@@ -15,6 +15,8 @@ import {
 import {
   type AppConfig,
   type CanvasSelectionContext,
+  type PreferredAgent,
+  type SessionConfigItem,
   type VideoToolName,
 } from '@linetest/contracts';
 import { AcpPolicy } from './acp-policy.js';
@@ -47,10 +49,12 @@ interface HostOptions {
   log: SessionLog;
   policy: AcpPolicy;
   bridgeEntry?: string;
+  cachedConfigs?: (agent: PreferredAgent) => readonly SessionConfigItem[] | undefined;
+  onConfigs?: (agent: PreferredAgent, options: SessionConfigItem[]) => void;
   tool: (name: VideoToolName, input: unknown, signal: AbortSignal) => Promise<unknown>;
   staged: (path: string, selection: CanvasSelectionContext | undefined) => void;
 }
-/** 单个作品会话的生命周期。首次提示才启动；关闭及握手失败共用回收路径，挂起的人工确认随连接取消。 */
+/** 单个作品会话的生命周期。支持后台预热连接或首次交互按需连接；关闭及握手失败共用回收路径。 */
 export class AcpHostManager {
   readonly interactions: AcpInteractions;
   private readonly lifetime = new AbortController();
@@ -59,6 +63,7 @@ export class AcpHostManager {
   private child?: Awaited<ReturnType<typeof launchAgent>>;
   private connection?: ClientConnection;
   private sessionId?: string;
+  private resolvedAgent?: PreferredAgent;
   private images = false;
   private options: SessionConfigOption[] = [];
   private starting?: Promise<void>;
@@ -75,26 +80,27 @@ export class AcpHostManager {
   }
   private configs(options: SessionConfigOption[]) {
     this.options = options;
-    this.host.log.configure(
-      options.map((option) => {
-        const choices =
-          option.type === 'boolean'
-            ? [
-                { id: 'true', label: '开' },
-                { id: 'false', label: '关' },
-              ]
-            : option.options
-                .flatMap((group) => ('group' in group ? group.options : [group]))
-                .map((o) => ({ id: o.value, label: o.name }));
-        return {
-          kind: 'session_config',
-          id: option.id,
-          label: option.name,
-          value: String(option.currentValue),
-          options: choices,
-        };
-      }),
-    );
+    const normalized: SessionConfigItem[] = options.map((option) => {
+      const choices =
+        option.type === 'boolean'
+          ? [
+              { id: 'true', label: '开' },
+              { id: 'false', label: '关' },
+            ]
+          : option.options
+              .flatMap((group) => ('group' in group ? group.options : [group]))
+              .map((o) => ({ id: o.value, label: o.name }));
+      return {
+        kind: 'session_config',
+        id: option.id,
+        label: option.name,
+        value: String(option.currentValue),
+        options: choices,
+      };
+    });
+    this.host.log.configure(normalized);
+    if (this.resolvedAgent && normalized.length > 0)
+      this.host.onConfigs?.(this.resolvedAgent, normalized);
   }
   private permission(req: RequestPermissionRequest, signal: AbortSignal) {
     this.assertSession(req.sessionId);
@@ -185,6 +191,7 @@ export class AcpHostManager {
       const dirs = await agentSearchDirs();
       this.lifetime.signal.throwIfAborted();
       const agent = resolveAgent(host.preferredAgent, dirs);
+      this.resolvedAgent = { id: agent.id, command: agent.command, args: [...agent.args] };
       this.bridge = new ToolBridgeServer(host.tool);
       await (this.listening = this.bridge.listen());
       this.lifetime.signal.throwIfAborted();
@@ -244,13 +251,52 @@ export class AcpHostManager {
       const session = await connection.agent.request('session/new', sessionRequest, timeout);
       this.lifetime.signal.throwIfAborted();
       this.sessionId = session.sessionId;
-      this.configs(session.configOptions ?? []);
+      let currentOptions = session.configOptions ?? [];
+      // 握手成功后自动按本机缓存恢复上次选中的模型与思考深度；过期选项静默跳过。
+      const cached = this.resolvedAgent ? host.cachedConfigs?.(this.resolvedAgent) : undefined;
+      if (cached?.length && currentOptions.length) {
+        for (const prev of cached) {
+          const live = currentOptions.find((o) => o.id === prev.id);
+          if (!live || String(live.currentValue) === prev.value) continue;
+          const allowed =
+            live.type === 'boolean'
+              ? prev.value === 'true' || prev.value === 'false'
+              : live.options
+                  .flatMap((group) => ('group' in group ? group.options : [group]))
+                  .some((o) => o.value === prev.value);
+          if (!allowed) continue;
+          try {
+            const res = await connection.agent.request(
+              'session/set_config_option',
+              live.type === 'boolean'
+                ? {
+                    sessionId: session.sessionId,
+                    configId: live.id,
+                    type: 'boolean',
+                    value: prev.value === 'true',
+                  }
+                : { sessionId: session.sessionId, configId: live.id, value: prev.value },
+              timeout,
+            );
+            this.lifetime.signal.throwIfAborted();
+            currentOptions = res.configOptions;
+          } catch {
+            // 适配器拒绝旧缓存值时保留其当前默认值，不影响正常连接。
+          }
+        }
+      }
+      this.configs(currentOptions);
       host.log.connect({ status: 'ready', sessionId: session.sessionId, agentId: agent.id });
     } catch (e) {
       const err = formatAcpError(e, 'ACP 握手失败');
       await this.close(err);
       throw err;
     }
+  }
+  /** 后台预热会话连接，提前拉取模型与配置，与后续 prompt/configure 共享同一次握手。 */
+  warmup(): Promise<void> {
+    if (this.lifetime.signal.aborted) return Promise.resolve();
+    return (this.starting ??= this.connect()).catch(() => {});
   }
   async prompt(text: string, selection?: CanvasSelectionContext) {
     this.lifetime.signal.throwIfAborted();
@@ -288,6 +334,18 @@ export class AcpHostManager {
     }
   }
   async configure(id: string, value: string) {
+    this.lifetime.signal.throwIfAborted();
+    // 预热尚未完成或界面展示缓存配置时，先等待共享握手完成再提交新值。
+    if (!this.connection || !this.sessionId) {
+      if (
+        this.starting ||
+        this.host.log.state.configOptions
+          .find((o) => o.id === id)
+          ?.options.some((o) => o.id === value)
+      ) {
+        await (this.starting ??= this.connect());
+      }
+    }
     const option = this.options.find((o) => o.id === id);
     if (
       !this.connection ||

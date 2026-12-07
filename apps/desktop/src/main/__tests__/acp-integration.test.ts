@@ -12,7 +12,7 @@ import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { it, expect, vi } from 'vitest';
-import { VideoToolSchemas, type WorkbenchSnapshot } from '@linetest/contracts';
+import { agentCacheKey, VideoToolSchemas, type WorkbenchSnapshot } from '@linetest/contracts';
 import { AppConfigStore } from '../config-store.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 
@@ -540,6 +540,77 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
   } finally {
     await host?.close();
     vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 40000);
+
+it('开启自动预热时打开作品即后台连接并缓存模型配置，重开后秒显并自动恢复上次选择', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-acp-warm-')));
+  const directory = join(root, 'work'),
+    bridgeEntry = join(root, 'bridge', 'bridge.mjs'),
+    script = join(root, 'agent.mjs');
+  const config = new AppConfigStore(join(root, 'config'));
+  let host: WorkbenchHostController | undefined;
+  try {
+    await build({
+      configFile: false,
+      logLevel: 'error',
+      resolve: { conditions: ['development', 'node', 'import'] },
+      build: {
+        ssr: fileURLToPath(new URL('../../acp-bridge/index.ts', import.meta.url)),
+        outDir: join(root, 'bridge'),
+        rolldownOptions: {
+          output: { entryFileNames: 'bridge.mjs' },
+          plugins: [
+            {
+              name: 'test-package-resolution-warm',
+              resolveId(id) {
+                if (
+                  [
+                    '@modelcontextprotocol/server',
+                    '@modelcontextprotocol/server/stdio',
+                    'zod',
+                  ].includes(id)
+                )
+                  return { id: fileURLToPath(import.meta.resolve(id)), external: true };
+              },
+            },
+          ],
+        },
+      },
+      ssr: { noExternal: true, resolve: { conditions: ['development', 'node', 'import'] } },
+    });
+    writeFileSync(
+      script,
+      agentScript.replace('ACP_SDK', import.meta.resolve('@agentclientprotocol/sdk')),
+    );
+    const preferredAgent = { id: 'synthetic', command: process.execPath, args: [script] };
+    config.write({ ...config.read(), preferredAgent });
+
+    host = new WorkbenchHostController({ config, bridgeEntry, autoConnectAgent: true });
+    await host.dispatch({ type: 'create_work', directory, title: '预热缓存工程' });
+
+    // 无需发送任何消息，后台应自动完成握手并拉取模型选项。
+    await vi.waitFor(() => expect(host?.getSnapshot().session.connection.status).toBe('ready'), {
+      timeout: 20000,
+    });
+    expect(host.getSnapshot().session.configOptions[0]?.value).toBe('a');
+
+    // 切换模型后，本机配置缓存应同步落盘。
+    await host.dispatch({ type: 'set_session_config', id: 'model', value: 'b' });
+    expect(config.read().agentConfigCache[agentCacheKey(preferredAgent)]?.[0]?.value).toBe('b');
+    await host.close();
+
+    // 重新启动宿主并打开作品：即使握手尚未完成，快照已立即带出缓存的 'b'；握手后自动恢复为 'b'。
+    host = new WorkbenchHostController({ config, bridgeEntry, autoConnectAgent: true });
+    await host.dispatch({ type: 'open_work', directory });
+    expect(host.getSnapshot().session.configOptions[0]?.value).toBe('b');
+    await vi.waitFor(() => expect(host?.getSnapshot().session.connection.status).toBe('ready'), {
+      timeout: 20000,
+    });
+    expect(host.getSnapshot().session.configOptions[0]?.value).toBe('b');
+  } finally {
+    await host?.close();
     rmSync(root, { recursive: true, force: true });
   }
 }, 40000);

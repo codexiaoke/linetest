@@ -166,6 +166,7 @@ if (!app.requestSingleInstanceLock()) {
           return result.canceled ? undefined : result.filePaths[0];
         },
         detectAgents: async () => detectInstalledAgents(await agentSearchDirs()),
+        autoConnectAgent: true,
       });
       controller = host;
       host.subscribe((snapshot) => {

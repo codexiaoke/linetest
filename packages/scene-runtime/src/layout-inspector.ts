@@ -121,11 +121,20 @@ export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
   }[] = [];
   for (const layer of frame.layers) {
     if (layer.opacity <= 0 || layer.wipe <= 0) continue;
+    const zoomed = camera(layer.effects).scale > 1 + EPSILON;
     const transitionIds = layer.transitionId
       ? [...(layer.precedingTransitionIds ?? []), layer.transitionId]
       : [];
     for (const element of layer.elements) {
       if (element.opacity <= 0) continue;
+      // 主画轨整幅自定义舞台（Three.js / Canvas 2D / SVG 容器）充当画面底板，与背景素材一致，不按前景卡片报安全区或叠层遮挡；
+      // 场景显式上报的子元素（id !== layer.clipId）与叠加轨自定义画面仍参与完整质检。
+      if (
+        layer.trackKind === 'main' &&
+        element.kind === 'custom_scene' &&
+        element.id === layer.clipId
+      )
+        continue;
       let poly = corners(element.box).map((p) =>
         toStage(rotateAround(p, center(element.box), element.morph?.rotationDegrees ?? 0), layer),
       );
@@ -138,7 +147,7 @@ export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
       const box = extent(poly);
       const report = (kind: LayoutIssue['kind'], message: string) =>
         issues.push(issue(kind, [element.id], message, box, frame.viewport));
-      if (poly.some((p) => !contains(safe, p)))
+      if (!zoomed && poly.some((p) => !contains(safe, p)))
         report('outside_safe_area', '元素进入画幅边缘或平台控件预留区');
       const { small, truncated } = textProblems(element, layer, frame.viewport);
       if (truncated) report('text_truncated', '文字超出元素的可绘制区域');

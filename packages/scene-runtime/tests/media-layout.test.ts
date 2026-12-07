@@ -294,3 +294,52 @@ it('同帧连续两处转场各自豁免两端，首尾镜头仍须检查遮挡'
   const overlaps = inspectFrameLayout(frame).filter((issue) => issue.kind === 'overlap');
   expect(overlaps.map((issue) => issue.elementIds)).toEqual([['a', 'c']]);
 });
+
+it('主画轨整幅自定义舞台与镜头推近不误报安全区或底板遮挡', async () => {
+  const stage = clip('stage', {
+    kind: 'custom_scene',
+    path: 'scenes/hero.ts',
+    runtime: 'three',
+    props: {},
+  });
+  const card = clip(
+    'ov',
+    {
+      kind: 'primitive_scene',
+      objects: [{ id: 'card', kind: 'callout_card', title: '标题', body: '说明' }],
+      actions: [],
+    },
+    0,
+    240000,
+    { transform: { ...base, x: 0.06, y: 0.08, width: 0.4, height: 0.24 } },
+  );
+  const sub = clip('sub', { kind: 'narration', text: '3D 舞台叠加前景与字幕', words: [] });
+  const stageWork = workFor(track('main', stage), track('overlay', card), track('voice', sub));
+  const preparedStage = await prepareWorkScenes(stageWork, timelineFor(stageWork));
+  expect(inspectFrameLayout(evalFrame(preparedStage, 30, wide))).toEqual([]);
+
+  const zoomClip = clip(
+    'zoom-shot',
+    {
+      kind: 'primitive_scene',
+      objects: [{ id: 'box', kind: 'callout_card', title: '放大测试', body: '内容' }],
+      actions: [],
+    },
+    0,
+    240000,
+    {
+      effects: [
+        {
+          id: 'z1',
+          kind: 'zoom',
+          range: { startTick: 0, endTick: 240000 },
+          region: { x: 0.25, y: 0.25, width: 0.5, height: 0.5 },
+          scale: 1.3,
+        },
+      ],
+    },
+  );
+  const zoomWork = workFor(track('main', zoomClip));
+  const preparedZoom = await prepareWorkScenes(zoomWork, timelineFor(zoomWork));
+  expect(inspectFrameLayout(evalFrame(preparedZoom, 60, wide))).toEqual([]);
+});

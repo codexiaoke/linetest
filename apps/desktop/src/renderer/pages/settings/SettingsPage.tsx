@@ -1,4 +1,5 @@
-import { Badge, Button, Icon, ThemeSwitcher } from '../../shared/ui';
+import { useState } from 'react';
+import { Badge, Button, FieldLabel, Icon, Switch, TextField, ThemeSwitcher } from '../../shared/ui';
 import { Navigate, useParams, useNavigate } from 'react-router';
 import type { UiTheme, WorkbenchSnapshot } from '@linetest/contracts';
 import {
@@ -44,7 +45,7 @@ const SECTIONS = [
   {
     id: 'plugins',
     label: '扩展插件',
-    subtitle: '查看后续阶段开放的本地插件扩展槽位。',
+    subtitle: '启用并配置本机语音、素材库等插件（配置保存在本地 config.json，不进入作品目录）。',
     icon: PuzzleIcon,
   },
 ] as const;
@@ -101,28 +102,155 @@ const SHORTCUT_GROUPS: readonly {
   },
 ];
 
-const PLUGIN_SLOTS = [
-  {
-    name: '素材源',
-    desc: '接入外部图库、图标库与本地媒体索引检索。',
-    icon: Image02Icon,
-  },
+const FUTURE_PLUGIN_SLOTS = [
   {
     name: '生成模型',
-    desc: '接入第三方文生图、文生视频与背景音乐生成能力。',
+    desc: '接入第三方文生图、文生视频与背景音乐生成能力（尚未开放安装）。',
     icon: SparklesIcon,
   },
   {
-    name: '语音对齐',
-    desc: '接入云端或本机 TTS 与词级时间戳强制对齐引擎。',
-    icon: Mic01Icon,
-  },
-  {
     name: '视觉原语包',
-    desc: '扩展可逐帧确定性渲染的图表、动画与交互组件。',
+    desc: '扩展可逐帧确定性渲染的图表、动画与交互组件（尚未开放安装）。',
     icon: Layers01Icon,
   },
 ] as const;
+
+function PluginConfigCard({
+  plugin,
+  send,
+}: {
+  plugin: WorkbenchSnapshot['plugins'][number];
+  send: Send;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const icon = plugin.kind === 'speech' ? Mic01Icon : Image02Icon;
+  const slotLabel = plugin.kind === 'speech' ? '语音对齐' : '素材源';
+
+  async function submitSettings(form: HTMLFormElement, enabled: boolean) {
+    if (saving) return;
+    const data = new FormData(form);
+    const settings: Record<string, string> = {};
+    for (const [k, v] of data.entries()) {
+      if (typeof v === 'string') settings[k] = v;
+    }
+    setSaving(true);
+    setSavedNotice(false);
+    try {
+      if (
+        await send({
+          type: 'configure_plugin',
+          pluginId: plugin.id,
+          enabled,
+          settings,
+        })
+      ) {
+        setSavedNotice(true);
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className={s.card}>
+      <div className={s.pluginHead}>
+        <span className={s.pluginIcon}>
+          <Icon icon={icon} size={16} />
+        </span>
+        <div className={s.pluginTitleCol}>
+          <strong>{plugin.name}</strong>
+          <small>{slotLabel}</small>
+        </div>
+        <Badge tone={plugin.enabled && plugin.configured ? 'accent' : 'default'}>
+          {plugin.enabled ? (plugin.configured ? '已启用' : '待填参数') : '未启用'}
+        </Badge>
+        <Switch
+          aria-label={'启用 ' + plugin.name}
+          checked={plugin.enabled}
+          disabled={saving}
+          onChange={(checked) => {
+            void send({
+              type: 'configure_plugin',
+              pluginId: plugin.id,
+              enabled: checked,
+              settings: {},
+            });
+          }}
+        />
+      </div>
+      <p className={s.cardDesc}>{plugin.description}</p>
+      {plugin.tools.length > 0 && (
+        <div className={s.toolTags}>
+          <span>已挂载 ACP 工具：</span>
+          {plugin.tools.map((tool) => (
+            <code key={tool}>{tool}</code>
+          ))}
+        </div>
+      )}
+      <form
+        className={s.pluginForm}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submitSettings(e.currentTarget, plugin.enabled);
+        }}
+      >
+        {plugin.id === 'openai_speech' ? (
+          <div className={s.pluginFields}>
+            <FieldLabel>
+              Base URL
+              <TextField
+                name="baseUrl"
+                defaultValue={plugin.publicSettings.baseUrl ?? ''}
+                placeholder="https://api.openai.com/v1"
+              />
+            </FieldLabel>
+            <FieldLabel>
+              API Key（仅存本机 0600 配置）
+              <TextField
+                name="apiKey"
+                type="password"
+                defaultValue=""
+                placeholder={plugin.hasSecret ? '已保存（留空保持不变）' : 'sk-...'}
+              />
+            </FieldLabel>
+            <FieldLabel>
+              TTS 模型
+              <TextField
+                name="ttsModel"
+                defaultValue={plugin.publicSettings.ttsModel ?? ''}
+                placeholder="gpt-4o-mini-tts"
+              />
+            </FieldLabel>
+            <FieldLabel>
+              默认音色
+              <TextField
+                name="voice"
+                defaultValue={plugin.publicSettings.voice ?? ''}
+                placeholder="alloy"
+              />
+            </FieldLabel>
+          </div>
+        ) : (
+          <FieldLabel>
+            本地素材库目录（绝对路径）
+            <TextField
+              name="libraryDir"
+              defaultValue={plugin.publicSettings.libraryDir ?? ''}
+              placeholder="/Users/name/Videos/assets"
+            />
+          </FieldLabel>
+        )}
+        <div className={s.pluginFormFoot}>
+          {savedNotice && <span className={s.savedHint}>已保存至本地 config.json</span>}
+          <Button type="submit" size="sm" variant="primary" disabled={saving}>
+            保存配置
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}
 
 function ThemeMiniPreview({ mode }: { mode: 'dark' | 'light' }) {
   return (
@@ -304,19 +432,40 @@ export function SettingsPage({
 
             {tab === 'plugins' && (
               <div className={s.stack}>
-                <div className={s.card}>
-                  <div className={s.cardHead}>
-                    <strong>插件体系规划</strong>
-                    <Badge>第 2 阶段</Badge>
-                  </div>
-                  <p className={s.cardDesc}>
-                    第 2 阶段计划通过 <code>@linetest/plugin-sdk</code>{' '}
-                    接入以下扩展，目前尚未开放安装。
-                  </p>
-                </div>
+                {(snapshot.plugins.length > 0
+                  ? snapshot.plugins
+                  : [
+                      {
+                        id: 'openai_speech',
+                        name: 'OpenAI 兼容语音（TTS / ASR）',
+                        kind: 'speech' as const,
+                        description:
+                          '接入 OpenAI 或任意兼容服务（如本地 Kokoro / Whisper）生成高品质旁白音频与词级时间戳。',
+                        enabled: false,
+                        configured: false,
+                        publicSettings: {},
+                        hasSecret: false,
+                        tools: [],
+                      },
+                      {
+                        id: 'local_media_library',
+                        name: '本地素材库检索',
+                        kind: 'media_source' as const,
+                        description:
+                          '指定本机常用素材文件夹，自动向右侧 ACP 智能体挂载 search_media_library 只读检索工具。',
+                        enabled: false,
+                        configured: false,
+                        publicSettings: {},
+                        hasSecret: false,
+                        tools: [],
+                      },
+                    ]
+                ).map((plugin) => (
+                  <PluginConfigCard key={plugin.id} plugin={plugin} send={send} />
+                ))}
 
                 <ul className={s.pluginGrid}>
-                  {PLUGIN_SLOTS.map((slot) => (
+                  {FUTURE_PLUGIN_SLOTS.map((slot) => (
                     <li key={slot.name} className={s.pluginCard}>
                       <div className={s.pluginHead}>
                         <span className={s.pluginIcon}>

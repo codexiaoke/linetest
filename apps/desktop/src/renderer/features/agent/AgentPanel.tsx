@@ -5,6 +5,7 @@ import {
   AiChat02Icon,
   Cancel01Icon,
   Copy01Icon,
+  PlusSignIcon,
   Shield01Icon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
@@ -81,21 +82,22 @@ function ConversationPanel({
   }, [selection]);
   const list = useRef<HTMLDivElement>(null),
     follow = useRef(true);
-  const { connection, messages, configOptions } = snapshot.session,
+  const { connection, messages, configOptions, prompting } = snapshot.session,
     view = snapshot.view;
+  const busy = sending || prompting;
   const state =
-    sending && connection.status === 'ready' ? '生成中' : CONNECTION_LABELS[connection.status];
+    busy && connection.status === 'ready' ? '生成中' : CONNECTION_LABELS[connection.status];
 
   useEffect(() => {
     const el = list.current;
     if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [messages, sending]);
+  }, [messages, busy]);
 
-  const canSend = !sending && !capturing && Boolean(draft.trim()) && view.status !== 'empty';
+  const canSend = !busy && !capturing && Boolean(draft.trim()) && view.status !== 'empty';
 
   async function submitPrompt(rawText: string) {
     const text = rawText.trim();
-    if (!text || sending || capturing || view.status === 'empty') return;
+    if (!text || busy || capturing || view.status === 'empty') return;
     setSending(true);
     follow.current = true;
     try {
@@ -120,12 +122,21 @@ function ConversationPanel({
             role="status"
             aria-label={state}
             title={state}
-            data-status={
-              sending && connection.status === 'ready' ? 'connecting' : connection.status
-            }
+            data-status={busy && connection.status === 'ready' ? 'connecting' : connection.status}
           />
         </div>
         <div className={s.headerMeta}>
+          {view.status !== 'empty' && messages.length > 0 && !busy && (
+            <Button
+              iconOnly
+              className={s.resetBtn}
+              aria-label="新对话"
+              title="开启新对话（清空历史并重建会话）"
+              onClick={() => void send({ type: 'reset_session', clearHistory: true })}
+            >
+              <Icon icon={PlusSignIcon} size={13} />
+            </Button>
+          )}
           <span className={s.statusLabel}>
             {connection.status === 'ready' && connection.agentId ? connection.agentId : state}
           </span>
@@ -140,7 +151,7 @@ function ConversationPanel({
           follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
         }}
       >
-        {!messages.length && !sending ? (
+        {!messages.length && !busy ? (
           <div className={s.emptyHero}>
             <span className={s.emptyMark} aria-hidden="true">
               <Icon icon={AiChat02Icon} size={22} />
@@ -204,7 +215,7 @@ function ConversationPanel({
                 </section>
               );
             })}
-            {sending && (
+            {busy && (
               <div className={s.workingRow} role="status">
                 <span className={s.workingDot} aria-hidden="true" />
                 <span>
@@ -270,7 +281,7 @@ function ConversationPanel({
                   : '描述想改的镜头，或框选画面提问…'
               }
               value={draft}
-              disabled={sending || view.status === 'empty'}
+              disabled={busy || view.status === 'empty'}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
@@ -295,17 +306,24 @@ function ConversationPanel({
                   configOptions={configOptions}
                   send={send}
                 />
-                <Button
-                  type="submit"
-                  className={s.sendCircle}
-                  aria-label={sending ? '生成中' : '发送'}
-                  title={sending ? '生成中…' : '发送 (Enter)'}
-                  disabled={!canSend}
-                  data-busy={sending || undefined}
-                >
-                  {sending ? (
-                    <span className={s.spinner} aria-hidden="true" />
-                  ) : (
+                {busy ? (
+                  <Button
+                    type="button"
+                    className={s.stopCircle}
+                    aria-label="停止生成"
+                    title="停止本轮生成"
+                    onClick={() => void send({ type: 'cancel_prompt' })}
+                  >
+                    <span className={s.stopSquare} aria-hidden="true" />
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    className={s.sendCircle}
+                    aria-label="发送"
+                    title="发送 (Enter)"
+                    disabled={!canSend}
+                  >
                     <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
                       <path
                         d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
@@ -315,8 +333,8 @@ function ConversationPanel({
                         strokeLinejoin="round"
                       />
                     </svg>
-                  )}
-                </Button>
+                  </Button>
+                )}
               </div>
             </div>
           </form>

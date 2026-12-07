@@ -189,4 +189,24 @@ it('会话配置自动归类为模型、思考深度与折叠高级项，输入�
   // 额外配置被收敛进浮层底部抽屉，不再平铺占满输入栏底部。
   expect(html).not.toContain('Auto review');
   expect(html).not.toContain('Review Policy');
+  expect(html).toContain('aria-label="新对话"');
+
+  const busyHtml = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={{
+        ...base,
+        session: {
+          ...base.session,
+          connection: { status: 'ready', agentId: 'codex', sessionId: 'sess-1' },
+          prompting: true,
+        },
+      }}
+      send={send}
+      clip={undefined}
+      selection={undefined}
+      clearSelection={() => {}}
+      frame={0}
+    />,
+  );
+  expect(busyHtml).toContain('aria-label="停止生成"');
 });

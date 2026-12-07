@@ -65,6 +65,16 @@
   gap: 6px;
   flex: none;
 }
+.resetBtn {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  color: var(--ui-muted);
+}
+.resetBtn:hover:enabled {
+  color: var(--ui-text);
+  background: var(--ui-hover);
+}
 .statusLabel {
   font: 11px/1 var(--ui-mono);
   color: var(--ui-muted);
@@ -356,6 +366,28 @@
   color: var(--ui-muted);
   opacity: 0.72;
   cursor: default;
+}
+.stopCircle {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ui-danger) 42%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-danger) 14%, var(--ui-panel));
+  color: var(--ui-danger);
+  transition:
+    transform 0.14s ease,
+    background-color 0.14s ease;
+}
+.stopCircle:hover:enabled {
+  background: color-mix(in srgb, var(--ui-danger) 24%, var(--ui-panel));
+  transform: scale(1.05);
+}
+.stopSquare {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: currentColor;
 }
 .spinner {
   width: 13px;

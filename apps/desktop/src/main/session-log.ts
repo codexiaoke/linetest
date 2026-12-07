@@ -19,6 +19,7 @@ export class SessionLog {
       messages: db.messages(),
       configOptions: [],
       connection: { status: 'disconnected' },
+      prompting: false,
     };
   }
   add(
@@ -73,5 +74,24 @@ export class SessionLog {
   configure(options: AcpSession['configOptions']) {
     this.state.configOptions = options;
     this.changed();
+  }
+  setPrompting(prompting: boolean) {
+    if (this.state.prompting === prompting) return;
+    this.state.prompting = prompting;
+    this.changed();
+  }
+  clearMessages() {
+    this.db.clearMessages();
+    this.state.messages = [];
+    this.changed();
+  }
+  savedSession() {
+    return this.db.sessionMeta();
+  }
+  saveSession(sessionId: string, agentKey: string) {
+    this.db.saveSessionMeta({ sessionId, agentKey });
+  }
+  clearSavedSession() {
+    this.db.clearSessionMeta();
   }
 }

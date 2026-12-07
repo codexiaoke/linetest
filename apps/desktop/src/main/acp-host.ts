@@ -13,12 +13,14 @@ import {
   type SessionConfigOption,
 } from '@agentclientprotocol/sdk';
 import {
+  agentCacheKey,
   type AppConfig,
   type CanvasSelectionContext,
   type PreferredAgent,
   type SessionConfigItem,
   type VideoToolName,
 } from '@linetest/contracts';
+import type { AgentToolDefinition } from '@linetest/plugin-sdk';
 import { AcpPolicy } from './acp-policy.js';
 import { AcpInteractions } from './acp-interactions.js';
 import { SessionLog } from './session-log.js';
@@ -52,10 +54,11 @@ interface HostOptions {
   bridgeEntry?: string;
   cachedConfigs?: (agent: PreferredAgent) => readonly SessionConfigItem[] | undefined;
   onConfigs?: (agent: PreferredAgent, options: SessionConfigItem[]) => void;
+  pluginTools?: () => readonly AgentToolDefinition[];
   tool: (name: VideoToolName, input: unknown, signal: AbortSignal) => Promise<unknown>;
   staged: (path: string, selection: CanvasSelectionContext | undefined) => void;
 }
-/** 单个作品会话的生命周期。支持后台预热连接或首次交互按需连接；关闭及握手失败共用回收路径。 */
+/** 单个作品会话的生命周期。支持后台预热连接、单回合停止与会话恢复；关闭及握手失败共用回收路径。 */
 export class AcpHostManager {
   readonly interactions: AcpInteractions;
   private readonly lifetime = new AbortController();
@@ -70,6 +73,7 @@ export class AcpHostManager {
   private starting?: Promise<void>;
   private closing?: Promise<void>;
   private prompting = false;
+  private promptAbort: AbortController | undefined;
   private selection: CanvasSelectionContext | undefined;
   private readonly nativeWrites = new Map<string, string[]>();
   constructor(private readonly host: HostOptions) {
@@ -176,7 +180,7 @@ export class AcpHostManager {
       this.lifetime.signal.throwIfAborted();
       const agent = resolveAgent(host.preferredAgent, dirs);
       this.resolvedAgent = agent.spec;
-      this.bridge = new ToolBridgeServer(host.tool);
+      this.bridge = new ToolBridgeServer(host.tool, host.pluginTools?.() ?? []);
       await (this.listening = this.bridge.listen());
       this.lifetime.signal.throwIfAborted();
       const mcp = {
@@ -232,10 +236,39 @@ export class AcpHostManager {
       if (init.protocolVersion !== PROTOCOL_VERSION) throw new Error('ACP 协议版本不兼容');
       this.images = init.agentCapabilities?.promptCapabilities?.image ?? false;
       const sessionRequest: NewSessionRequest = { cwd, mcpServers: [mcp] };
-      const session = await connection.agent.request('session/new', sessionRequest, timeout);
-      this.lifetime.signal.throwIfAborted();
-      this.sessionId = session.sessionId;
-      let currentOptions = session.configOptions ?? [];
+      const agentKey = agentCacheKey(agent.spec);
+      const saved = host.log.savedSession();
+      let sessionId: string | undefined;
+      let currentOptions: SessionConfigOption[] = [];
+      // 适配器声明支持 loadSession 且上次会话归属同一通道时，优先续接历史上下文；失败自动回退新建。
+      if (init.agentCapabilities?.loadSession && !isPi && saved && saved.agentKey === agentKey) {
+        try {
+          const loaded = await connection.agent.request(
+            'session/load',
+            { sessionId: saved.sessionId, cwd, mcpServers: [mcp] },
+            timeout,
+          );
+          this.lifetime.signal.throwIfAborted();
+          sessionId = saved.sessionId;
+          currentOptions =
+            loaded &&
+            typeof loaded === 'object' &&
+            'configOptions' in loaded &&
+            Array.isArray(loaded.configOptions)
+              ? (loaded.configOptions as SessionConfigOption[])
+              : [];
+        } catch {
+          host.log.clearSavedSession();
+        }
+      }
+      if (!sessionId) {
+        const session = await connection.agent.request('session/new', sessionRequest, timeout);
+        this.lifetime.signal.throwIfAborted();
+        sessionId = session.sessionId;
+        currentOptions = session.configOptions ?? [];
+      }
+      this.sessionId = sessionId;
+      host.log.saveSession(sessionId, agentKey);
       // 握手成功后自动按本机缓存恢复上次选中的模型与思考深度；过期选项静默跳过。
       const cached = this.resolvedAgent ? host.cachedConfigs?.(this.resolvedAgent) : undefined;
       if (cached?.length && currentOptions.length) {
@@ -254,12 +287,12 @@ export class AcpHostManager {
               'session/set_config_option',
               live.type === 'boolean'
                 ? {
-                    sessionId: session.sessionId,
+                    sessionId,
                     configId: live.id,
                     type: 'boolean',
                     value: prev.value === 'true',
                   }
-                : { sessionId: session.sessionId, configId: live.id, value: prev.value },
+                : { sessionId, configId: live.id, value: prev.value },
               timeout,
             );
             this.lifetime.signal.throwIfAborted();
@@ -270,7 +303,7 @@ export class AcpHostManager {
         }
       }
       this.configs(currentOptions);
-      host.log.connect({ status: 'ready', sessionId: session.sessionId, agentId: agent.id });
+      host.log.connect({ status: 'ready', sessionId, agentId: agent.id });
     } catch (e) {
       const err = formatAcpError(e, 'ACP 握手失败');
       await this.close(err);
@@ -287,8 +320,12 @@ export class AcpHostManager {
     if (this.prompting) throw new Error('请等待当前回合结束');
     this.prompting = true;
     this.selection = selection;
+    const turnAbort = new AbortController();
+    this.promptAbort = turnAbort;
+    this.host.log.setPrompting(true);
     try {
       await (this.starting ??= this.connect());
+      turnAbort.signal.throwIfAborted();
       const sessionId = this.sessionId,
         connection = this.connection;
       if (!connection || !sessionId) throw new Error('ACP 尚未连接');
@@ -303,19 +340,48 @@ export class AcpHostManager {
       }
       this.host.log.add('user', { kind: 'text', text });
       try {
-        await connection.agent.request('session/prompt', { sessionId, prompt });
+        await connection.agent.request(
+          'session/prompt',
+          { sessionId, prompt },
+          { cancellationSignal: turnAbort.signal, stopWaitingOnCancel: true },
+        );
       } catch (e) {
+        if (turnAbort.signal.aborted && !this.lifetime.signal.aborted) {
+          this.host.log.add('system', { kind: 'text', text: '已停止本轮生成。' });
+          return;
+        }
         throw formatAcpError(e, '智能体请求失败');
       }
+    } catch (e) {
+      if (turnAbort.signal.aborted && !this.lifetime.signal.aborted) {
+        this.host.log.add('system', { kind: 'text', text: '已停止本轮生成。' });
+        return;
+      }
+      throw e;
     } finally {
       try {
         if (!this.lifetime.signal.aborted)
           for (const id of this.nativeWrites.keys()) this.finishNative(id);
       } finally {
         this.prompting = false;
+        this.promptAbort = undefined;
         this.selection = undefined;
+        this.host.log.setPrompting(false);
       }
     }
+  }
+  /** 停止当前进行中的生成回合：向 ACP 发送标准 session/cancel 通知并解除挂起确认。 */
+  async cancelPrompt(): Promise<void> {
+    if (!this.prompting) return;
+    if (this.connection && this.sessionId) {
+      try {
+        await this.connection.agent.notify('session/cancel', { sessionId: this.sessionId });
+      } catch {
+        // 适配器已关闭或拒绝取消通知时仍需立即解除本地等待。
+      }
+    }
+    this.interactions.close();
+    this.promptAbort?.abort(new Error('用户已取消本轮生成'));
   }
   async configure(id: string, value: string) {
     this.lifetime.signal.throwIfAborted();
@@ -371,6 +437,7 @@ export class AcpHostManager {
       }
       for (const id of this.nativeWrites.keys()) this.finishNative(id);
     }
+    this.host.log.setPrompting(false);
     this.host.log.configure([]);
     this.host.log.connect(
       failure ? { status: 'failed', message: failure.message } : { status: 'disconnected' },

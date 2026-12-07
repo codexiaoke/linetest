@@ -30,6 +30,7 @@ import {
 } from './agent-cache-store.js';
 import { probeAgentConfigs } from './agent-catalog-probe.js';
 import { JobQueue } from './job-queue.js';
+import { PluginHost } from './plugin-host.js';
 import {
   coreDomain,
   unavailableFrames,
@@ -58,6 +59,8 @@ interface HostOptions {
   autoConnectAgent?: boolean;
   /** 可注入测试替身以覆盖后台模型目录探测。 */
   probeAgent?: (agent: PreferredAgent, signal: AbortSignal) => Promise<SessionConfigItem[]>;
+  /** 可注入测试替身以覆盖插件发起的网络请求。 */
+  pluginFetch?: typeof fetch;
   ttsSynthesizer?: TtsSynthesizer;
   authorizedSources?: (workDir: string) => readonly string[];
   bridgeEntry?: string;
@@ -82,6 +85,7 @@ export class WorkbenchHostController {
   private current: OpenWork | undefined;
   private readonly config: AppConfigStore;
   private readonly agentCacheStore: AgentCacheStore;
+  readonly pluginHost: PluginHost;
   private agentCache: AgentCatalogCache;
   private preferences: AppConfig;
   private detectedAgents: readonly PreferredAgent[] = [];
@@ -93,6 +97,7 @@ export class WorkbenchHostController {
   constructor(private readonly options: HostOptions = {}) {
     this.config = options.config ?? new AppConfigStore();
     this.preferences = this.config.read();
+    this.pluginHost = new PluginHost(this.preferences.plugins, options.pluginFetch);
     this.agentCacheStore = new AgentCacheStore(this.config.configDir);
     const diskCache = this.agentCacheStore.read();
     // 兼容旧版 config.json 中的 agentConfigCache，同时以独立 agent-cache.json 为主缓存。
@@ -161,10 +166,12 @@ export class WorkbenchHostController {
       preferredAgent: this.preferences.preferredAgent,
       detectedAgents: this.detectedAgents,
       agentConfigs: this.agentCache.configs,
+      plugins: this.pluginHost.summaries(),
       session: editor?.log.state ?? {
         connection: { status: 'disconnected' },
         messages: [],
         configOptions: [],
+        prompting: false,
       },
       uiTheme: this.config.resolveTheme(
         this.preferences.uiTheme,
@@ -284,6 +291,7 @@ export class WorkbenchHostController {
       ),
       cachedConfigs: (agent) => this.cachedConfigsFor(agent),
       onConfigs: (agent, options) => this.saveAgentConfigs(agent, options),
+      pluginTools: () => this.pluginHost.listAgentTools(),
       ...(this.options.bridgeEntry ? { bridgeEntry: this.options.bridgeEntry } : {}),
       tool: (name, input, signal) => {
         if (this.current?.editor !== editor) throw new Error('作品已关闭');
@@ -470,13 +478,56 @@ export class WorkbenchHostController {
         if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
         if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
         if (req.type === 'generate_tts')
-          return generateNarration(editor, req.clipId, req.voice, this.options.ttsSynthesizer);
+          return generateNarration(
+            editor,
+            req.clipId,
+            req.voice,
+            this.options.ttsSynthesizer ??
+              this.pluginHost.activeSpeechSynthesizer(this.shutdown.signal),
+          );
         if (!req.filePath && !this.options.chooseAssetFile)
           throw new Error('素材文件选择器尚未接通');
         const path = req.filePath ?? (await this.options.chooseAssetFile?.());
         if (path)
           editor.command(await ingestAsset(editor.repo.directory, editor.repo.work, path, req));
       });
+    if (req.type === 'reset_session')
+      return this.sequence(async () => {
+        const current = this.current;
+        if (!current) throw new Error('请先打开作品');
+        await current.acp.close();
+        current.editor.log.clearSavedSession();
+        if (req.clearHistory) current.editor.log.clearMessages();
+        current.acp = this.makeHost(current.editor, current.queue);
+        this.hydrateAndWarmup(current);
+        this.broadcast();
+      });
+    if (req.type === 'configure_plugin')
+      return this.sequence(async () => {
+        const prevTools = this.pluginHost
+          .listAgentTools()
+          .map((t) => t.name)
+          .join(',');
+        const nextPlugins = this.pluginHost.mergeSettings(req.pluginId, req.enabled, req.settings);
+        this.writeConfig({ ...this.preferences, plugins: nextPlugins });
+        this.pluginHost.reload(nextPlugins);
+        const nextTools = this.pluginHost
+          .listAgentTools()
+          .map((t) => t.name)
+          .join(',');
+        // 若插件工具集合变化且已有打开作品，重建会话使新工具即刻挂载到内置 stdio 桥。
+        if (this.current && prevTools !== nextTools) {
+          const opened = this.current;
+          await opened.acp.close();
+          opened.acp = this.makeHost(opened.editor, opened.queue);
+          this.hydrateAndWarmup(opened);
+        }
+        this.broadcast();
+      });
+    if (req.type === 'cancel_prompt') {
+      await this.current?.acp.cancelPrompt();
+      return;
+    }
     if (req.type === 'set_preferred_agent')
       return this.sequence(async () => {
         const current = this.current;

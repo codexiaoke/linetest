@@ -46,6 +46,7 @@ export class WorkIndexDb {
         CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS staged_snapshots(card_id TEXT PRIMARY KEY, entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS review_intent(id INTEGER PRIMARY KEY CHECK(id=1), entry TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS session_meta(id INTEGER PRIMARY KEY CHECK(id=1), entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, entry TEXT NOT NULL);
       `);
     this.syncWork(work);
@@ -163,6 +164,35 @@ export class WorkIndexDb {
         'INSERT INTO messages VALUES (?,?) ON CONFLICT(id) DO UPDATE SET entry=excluded.entry',
       )
       .run(message.id, JSON.stringify(ChatMessageSchema.parse(message)));
+  }
+  clearMessages() {
+    this.db.exec('DELETE FROM messages');
+  }
+  sessionMeta(): { sessionId: string; agentKey: string } | undefined {
+    const row = this.db.prepare('SELECT entry FROM session_meta WHERE id=1').get();
+    if (!row) return undefined;
+    const parsed = decode(row.entry);
+    if (
+      parsed &&
+      typeof parsed === 'object' &&
+      'sessionId' in parsed &&
+      typeof parsed.sessionId === 'string' &&
+      'agentKey' in parsed &&
+      typeof parsed.agentKey === 'string'
+    ) {
+      return { sessionId: parsed.sessionId, agentKey: parsed.agentKey };
+    }
+    return undefined;
+  }
+  saveSessionMeta(meta: { sessionId: string; agentKey: string }) {
+    this.db
+      .prepare(
+        'INSERT INTO session_meta(id,entry) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET entry=excluded.entry',
+      )
+      .run(JSON.stringify(meta));
+  }
+  clearSessionMeta() {
+    this.db.exec('DELETE FROM session_meta');
   }
   /** 制卡时记录原件身份和字节指纹，重开后只有旧版卡允许首次补录。 */
   stagedSnapshots(cardId: string): unknown {

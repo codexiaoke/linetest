@@ -17,7 +17,13 @@ async function serve() {
     string,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
   >();
-  const ready = new Promise<void>((resolve, reject) => {
+  const readySchema = z.strictObject({
+    ready: z.literal(true),
+    extraTools: z
+      .array(z.strictObject({ name: z.string().min(1), description: z.string().min(1) }))
+      .optional(),
+  });
+  const ready = new Promise<{ name: string; description: string }[]>((resolve, reject) => {
     socket.once('connect', () => socket.write(JSON.stringify({ token }) + '\n'));
     socket.on('error', reject);
     socket.once('close', () => {
@@ -28,8 +34,9 @@ async function serve() {
       void server.close().catch((e) => console.error(e));
     });
     receiveLines(socket, (value) => {
-      if (z.strictObject({ ready: z.literal(true) }).safeParse(value).success) {
-        resolve();
+      const readyMsg = readySchema.safeParse(value);
+      if (readyMsg.success) {
+        resolve(readyMsg.data.extraTools ?? []);
         return;
       }
       const reply = z
@@ -45,7 +52,7 @@ async function serve() {
     });
   });
   try {
-    await ready;
+    const extraTools = await ready;
     for (const [name, schemas] of Object.entries(VideoToolSchemas)) {
       server.registerTool(
         name,
@@ -81,6 +88,25 @@ async function serve() {
                     },
                   ]
                 : [{ type: 'text' as const, text: JSON.stringify(structuredContent) }],
+          };
+        },
+      );
+    }
+    for (const tool of extraTools) {
+      server.registerTool(
+        tool.name,
+        {
+          description: tool.description,
+          inputSchema: z.record(z.string(), z.unknown()),
+        },
+        async (input: unknown) => {
+          const id = randomUUID();
+          const output = await new Promise<unknown>((resolve, reject) => {
+            pending.set(id, { resolve, reject });
+            socket.write(JSON.stringify({ id, name: tool.name, input }) + '\n');
+          });
+          return {
+            content: [{ type: 'text' as const, text: JSON.stringify(output) }],
           };
         },
       );

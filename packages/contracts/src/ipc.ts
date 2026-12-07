@@ -68,6 +68,21 @@ function freezeTree(value: unknown): unknown {
   }
   return value;
 }
+/** 暴露给工作台设置页的插件非敏感状态摘要；严禁包含 apiKey 等凭据明文。 */
+export const PluginStatusSummarySchema = z.strictObject({
+  id: IdSchema,
+  name: IdSchema,
+  kind: z.enum(['media_source', 'generative_media', 'speech', 'scene_pack']),
+  description: z.string(),
+  enabled: z.boolean(),
+  configured: z.boolean(),
+  publicSettings: z.record(z.string(), z.string()).default({}),
+  hasSecret: z.boolean().default(false),
+  tools: z.array(IdSchema).default([]),
+});
+/** 单个插件的安全摘要类型。 */
+export type PluginStatusSummary = z.infer<typeof PluginStatusSummarySchema>;
+
 /** 空工作台、正式作品与单卡试看互斥；解析后的时间轴始终对应当前展示的作品。 */
 export const WorkbenchSnapshotSchema = z
   .strictObject({
@@ -101,6 +116,8 @@ export const WorkbenchSnapshotSchema = z
     detectedAgents: z.array(PreferredAgentSchema).default([]),
     /** 各本机 ACP 通道的本地缓存配置（模型、思考深度与高级选项），供选择器 0ms 瞬切浏览。 */
     agentConfigs: z.record(z.string(), z.array(SessionConfigItemSchema)).default({}),
+    /** 主进程 PluginHost 管理的扩展插件非敏感状态与公开配置。 */
+    plugins: z.array(PluginStatusSummarySchema).default([]),
     jobs: z.array(JobRecordSchema),
     uiTheme: z.enum(['dark', 'light']),
   })
@@ -204,6 +221,17 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     text: z.string(),
     selection: CanvasSelectionContextSchema.optional(),
   }),
+  z.strictObject({ type: z.literal('cancel_prompt') }),
+  z.strictObject({
+    type: z.literal('reset_session'),
+    clearHistory: z.boolean().default(true),
+  }),
+  z.strictObject({
+    type: z.literal('configure_plugin'),
+    pluginId: IdSchema,
+    enabled: z.boolean(),
+    settings: z.record(z.string(), z.string()).default({}),
+  }),
   z.strictObject({
     type: z.literal('permission_response'),
     requestId: IdSchema,
@@ -234,7 +262,10 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
 /** 窄桥可发送的用户请求。 */
 export type DesktopRequest =
   | z.infer<typeof DesktopRequestSchema>
-  | Extract<z.input<typeof DesktopRequestSchema>, { type: 'export_subtitles' | 'start_capture' }>;
+  | Extract<
+      z.input<typeof DesktopRequestSchema>,
+      { type: 'export_subtitles' | 'start_capture' | 'reset_session' | 'configure_plugin' }
+    >;
 /** 导出前预检返回的单条阻塞错误或提醒项。 */
 export const ExportPreflightIssueSchema = z.strictObject({
   severity: z.enum(['error', 'warning']),

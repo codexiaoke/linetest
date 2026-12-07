@@ -117,6 +117,8 @@ export const AcpSessionSchema = z.strictObject({
   ]),
   messages: z.array(ChatMessageSchema),
   configOptions: z.array(SessionConfigItemSchema),
+  /** 当前是否存在进行中的对话生成回合，供界面展示停止按钮并阻断并发发送。 */
+  prompting: z.boolean().default(false),
 });
 /** 发送给主进程的多模态选区。 */
 export type CanvasSelectionContext = z.infer<typeof CanvasSelectionContextSchema>;

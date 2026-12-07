@@ -643,6 +643,25 @@ it('开启自动预热时打开作品即后台连接并缓存模型配置，重�
     expect(
       new AgentCacheStore(config.configDir).read().configs[agentCacheKey(secondary)]?.[0]?.value,
     ).toBe('pi-fast');
+
+    // cancel_prompt 可中途打断挂起回合而不产生失败态；reset_session 清空消息并重置会话。
+    const pendingTurn = host.dispatch({ type: 'send_prompt', text: '挂起' });
+    await vi.waitFor(() => expect(host?.getSnapshot().session.prompting).toBe(true), {
+      timeout: 10000,
+    });
+    await host.dispatch({ type: 'cancel_prompt' });
+    await pendingTurn;
+    expect(host.getSnapshot().session.prompting).toBe(false);
+    expect(
+      host
+        .getSnapshot()
+        .session.messages.some((m) =>
+          m.items.some((it) => it.kind === 'text' && it.text.includes('已停止本轮生成')),
+        ),
+    ).toBe(true);
+
+    await host.dispatch({ type: 'reset_session', clearHistory: true });
+    expect(host.getSnapshot().session.messages).toEqual([]);
   } finally {
     await host?.close();
     rmSync(root, { recursive: true, force: true });

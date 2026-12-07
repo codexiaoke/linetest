@@ -5,11 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
+import type { AgentToolDefinition } from '@linetest/plugin-sdk';
 import { receiveLines } from '../acp-bridge/socket-lines.js';
+
+const coreToolNames = new Set<string>(Object.keys(VideoToolSchemas));
 
 const callSchema = z.strictObject({
   id: z.string(),
-  name: z.enum(Object.keys(VideoToolSchemas) as VideoToolName[]),
+  name: z.string().min(1),
   input: z.unknown(),
 });
 /** 每个会话只允许一条已认证连接；断线后凭同一密钥重连，会话关闭后密钥失效。 */
@@ -25,13 +28,21 @@ export class ToolBridgeServer {
   private active: Socket | undefined;
   private closed = false;
   private readonly server = createServer((socket) => this.attach(socket));
+  private readonly extraTools = new Map<string, AgentToolDefinition>();
   constructor(
     private readonly call: (
       name: VideoToolName,
       input: unknown,
       signal: AbortSignal,
     ) => Promise<unknown>,
-  ) {}
+    pluginTools: readonly AgentToolDefinition[] = [],
+  ) {
+    for (const tool of pluginTools) {
+      if (!coreToolNames.has(tool.name) && !tool.requiresConfirmation) {
+        this.extraTools.set(tool.name, tool);
+      }
+    }
+  }
   listen(): Promise<void> {
     return new Promise((resolve, reject) => {
       this.server.once('error', reject);
@@ -69,7 +80,13 @@ export class ToolBridgeServer {
         }
         this.active = socket;
         socket.setTimeout(0);
-        socket.write('{"ready":true}\n');
+        const extraTools = [...this.extraTools.values()].map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+        }));
+        socket.write(
+          JSON.stringify(extraTools.length ? { ready: true, extraTools } : { ready: true }) + '\n',
+        );
         return;
       }
       const { id, name, input } = callSchema.parse(value);
@@ -77,12 +94,20 @@ export class ToolBridgeServer {
       requests.add(request);
       const respond = async () => {
         try {
-          const result = await this.call(
-            name,
-            VideoToolSchemas[name].input.parse(input),
-            request.signal,
-          );
-          const output = VideoToolSchemas[name].output.parse(result);
+          let output: unknown;
+          if (coreToolNames.has(name)) {
+            const toolName = name as VideoToolName;
+            const result = await this.call(
+              toolName,
+              VideoToolSchemas[toolName].input.parse(input),
+              request.signal,
+            );
+            output = VideoToolSchemas[toolName].output.parse(result);
+          } else {
+            const pluginTool = this.extraTools.get(name);
+            if (!pluginTool) throw new Error('未知工具：' + name);
+            output = await pluginTool.invoke(input, { signal: request.signal });
+          }
           if (!socket.destroyed) socket.write(JSON.stringify({ id, output }) + '\n');
         } catch (error) {
           if (!socket.destroyed)

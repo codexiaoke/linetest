@@ -85,4 +85,30 @@ const GLYPHS: Record<TransitionSpec['kind'], ReactNode> = {
       <path d="M9.5 7h3m-1.4-1.6L12.5 7l-1.4 1.6" strokeWidth="1.4" />
     </>
   ),
+  zoom_dissolve: (
+    <>
+      <rect x="2" y="2.5" width="18" height="9" rx="2" opacity=".45" />
+      <rect x="6" y="4.5" width="10" height="5" rx="1.2" fill="currentColor" fillOpacity=".28" />
+    </>
+  ),
+  dip_black: (
+    <>
+      <rect x="2" y="2.5" width="18" height="9" rx="2" opacity=".45" />
+      <rect
+        x="8.5"
+        y="2.5"
+        width="5"
+        height="9"
+        fill="currentColor"
+        fillOpacity=".55"
+        stroke="none"
+      />
+    </>
+  ),
+  dip_white: (
+    <>
+      <rect x="2" y="2.5" width="18" height="9" rx="2" fill="currentColor" fillOpacity=".22" />
+      <rect x="8.5" y="2.5" width="5" height="9" fill="var(--ui-panel)" stroke="currentColor" />
+    </>
+  ),
 };

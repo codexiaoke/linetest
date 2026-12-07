@@ -222,6 +222,19 @@ export function prepareAnnotation(effect: Extract<EffectSpec, { kind: 'annotatio
           ],
           options,
         );
+      case 'highlighter':
+        return generator.rectangle(2, 18, 96, 64, options);
+      case 'brace':
+        return generator.linearPath(
+          [
+            [20, 4],
+            [55, 50],
+            [20, 96],
+          ],
+          options,
+        );
+      case 'stamp':
+        return generator.rectangle(6, 12, 88, 76, options);
     }
   }
   const drawable = draw();

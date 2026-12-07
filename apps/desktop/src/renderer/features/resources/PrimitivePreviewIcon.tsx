@@ -274,4 +274,30 @@ const TRANSITION_PREVIEWS: Record<keyof typeof TRANSITIONS, React.ReactNode> = {
       <path d="M36 19h15m-3-3.5 3.5 3.5-3.5 3.5" strokeDasharray="2.5 2" />
     </>
   ),
+  zoom_dissolve: (
+    <>
+      <rect x="18" y="8" width="52" height="22" rx="3.5" opacity=".4" />
+      <rect x="28" y="12" width="32" height="14" rx="2.5" fill="currentColor" fillOpacity=".24" />
+    </>
+  ),
+  dip_black: (
+    <>
+      <rect x="18" y="8" width="52" height="22" rx="3.5" opacity=".45" />
+      <rect
+        x="37"
+        y="8"
+        width="14"
+        height="22"
+        fill="currentColor"
+        fillOpacity=".5"
+        stroke="none"
+      />
+    </>
+  ),
+  dip_white: (
+    <>
+      <rect x="18" y="8" width="52" height="22" rx="3.5" fill="currentColor" fillOpacity=".2" />
+      <rect x="37" y="8" width="14" height="22" fill="var(--ui-panel)" stroke="currentColor" />
+    </>
+  ),
 };

@@ -1,6 +1,12 @@
 import { z } from 'zod';
 import { IdSchema, haveUniqueIds, StagingScenePathSchema } from './fields.js';
-import { ClipSchema, TakeSchema, TrackKindSchema, WorkAnnotationSchema } from './work.js';
+import {
+  ClipSchema,
+  TakeSchema,
+  TrackKindSchema,
+  WorkAnnotationSchema,
+  WorkVisualThemeSchema,
+} from './work.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
 import { EffectSpecSchema, TransformSchema, TransitionSpecSchema } from './composition.js';
 import { AnchorSpecSchema, PrimitiveObjectSchema } from './scene.js';
@@ -30,6 +36,8 @@ const editCommands = [
     newClipId: IdSchema,
   }),
   z.strictObject({ type: z.literal('set_aspect_ratio'), aspectRatio: AspectRatioSchema }),
+  /** 切换作品成片视觉主题（色板、字体与底板纹理），与工作台软件界面主题严格隔离。 */
+  z.strictObject({ type: z.literal('set_visual_theme'), visualTheme: WorkVisualThemeSchema }),
   z.strictObject({ type: z.literal('add_take'), ...clipTarget, take: TakeSchema }),
   z.strictObject({ type: z.literal('switch_take'), ...takeTarget }),
   z.strictObject({ type: z.literal('remove_take'), ...takeTarget }),

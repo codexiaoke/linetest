@@ -66,6 +66,9 @@ export const TRANSITIONS = {
   push: '推进',
   semantic_morph: '语义变形',
   slide: '滑动',
+  zoom_dissolve: '缩放溶解',
+  dip_black: '黑场过渡',
+  dip_white: '白场过渡',
 } as const;
 export function setTransform(clipId: string, aspectRatio: AspectRatio, transform: Transform) {
   return command({ type: 'set_transform', clipId, aspectRatio, transform });

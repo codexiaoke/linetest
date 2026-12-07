@@ -30,6 +30,12 @@ const effect = {
   anchor: AnchorSpecSchema.optional(),
   targetElementId: IdSchema.optional(),
 };
+const hexColor = z.string().regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i);
+/** 特效进出场缓动曲线名称。 */
+export const EffectEasingSchema = z.enum(['smooth', 'snappy', 'linear']);
+/** 方向性转场（推进、滑入、擦除）的运动方向。 */
+export const TransitionDirectionSchema = z.enum(['left', 'right', 'up', 'down']);
+
 /** 特效按数组顺序叠加，参数随种类校验，时间相对宿主片段。 */
 export const EffectSpecSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -37,18 +43,29 @@ export const EffectSpecSchema = z.discriminatedUnion('kind', [
     kind: z.literal('zoom'),
     region: NormalizedRectSchema,
     scale: z.number().positive(),
+    /** 推近入场占比（0..0.5），缺省采用平滑三段式 In-Hold-Out 包络。 */
+    enterFraction: z.number().min(0).max(0.5).optional(),
+    /** 回拉出场占比（0..0.5），为 0 时保持推近直至片段末尾。 */
+    exitFraction: z.number().min(0).max(0.5).optional(),
+    easing: EffectEasingSchema.optional(),
   }),
   z.strictObject({
     ...effect,
     kind: z.literal('focus'),
     region: NormalizedRectSchema,
     dim: z.number().min(0).max(1),
+    enterFraction: z.number().min(0).max(0.5).optional(),
+    exitFraction: z.number().min(0).max(0.5).optional(),
   }),
   z.strictObject({
     ...effect,
     kind: z.literal('annotation'),
-    shape: z.enum(['circle', 'underline', 'leader']),
+    shape: z.enum(['circle', 'underline', 'leader', 'highlighter', 'brace', 'stamp']),
     region: NormalizedRectSchema,
+    /** 可选标注文字（适用于 stamp 印章、brace 花括号与 leader 指示线）。 */
+    label: z.string().trim().min(1).max(32).optional(),
+    /** 可选覆盖色（例如荧光笔暖黄或印章朱红）；缺省沿用作品成片强调色。 */
+    color: hexColor.optional(),
   }),
   z.strictObject({
     ...effect,
@@ -64,14 +81,26 @@ export const EffectSpecSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ ...effect, kind: z.literal('gain'), gainDb: z.number() }),
 ]);
-/** 相邻镜头以稳定 ID 关联，独立的声音偏移刻度用于声画交错。 */
+/** 相邻镜头以稳定 ID 关联，独立的声音偏移刻度用于声画交错（J-cut / L-cut）。 */
 export const TransitionSpecSchema = z
   .strictObject({
     id: IdSchema,
     fromClipId: IdSchema,
     toClipId: IdSchema,
-    kind: z.enum(['cut', 'fade', 'push', 'slide', 'wipe', 'semantic_morph']),
+    kind: z.enum([
+      'cut',
+      'fade',
+      'push',
+      'slide',
+      'wipe',
+      'semantic_morph',
+      'zoom_dissolve',
+      'dip_black',
+      'dip_white',
+    ]),
     durationTicks: TickSchema.nonnegative(),
+    /** 定向转场方向（适用于 push / slide / wipe，缺省向左/自左向右）。 */
+    direction: TransitionDirectionSchema.optional(),
     audioOffsetTicks: TickSchema.optional(),
     soundAssetId: IdSchema.optional(),
   })
@@ -85,5 +114,9 @@ export type EffectSpec = z.infer<typeof EffectSpecSchema>;
 /** 按语义 ID 连接的转场。 */
 export type TransitionSpec = z.infer<typeof TransitionSpecSchema>;
 
+/** 特效缓动名称。 */
+export type EffectEasing = z.infer<typeof EffectEasingSchema>;
+/** 方向性转场方向。 */
+export type TransitionDirection = z.infer<typeof TransitionDirectionSchema>;
 /** 仅保存在竖屏布局中的变换覆盖。 */
 export type AspectOverrides = z.infer<typeof AspectOverridesSchema>;

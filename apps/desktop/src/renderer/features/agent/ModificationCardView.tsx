@@ -108,6 +108,13 @@ export function describeCommand(
         tone: 'accent',
         target: `切换为 ${cmd.aspectRatio}`,
       };
+    case 'set_visual_theme':
+      return {
+        group: '风格',
+        tag: '风格',
+        tone: 'accent',
+        target: cmd.visualTheme.presetId ?? cmd.visualTheme.background,
+      };
     case 'add_take':
       return {
         group: '新候选',

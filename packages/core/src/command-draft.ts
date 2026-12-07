@@ -109,6 +109,9 @@ function applyCommand(work: ProjectedWork, cmd: WorkCommand): void {
     case 'set_aspect_ratio':
       work.aspectRatio = cmd.aspectRatio;
       return;
+    case 'set_visual_theme':
+      work.visualTheme = cmd.visualTheme;
+      return;
     case 'register_asset':
       work.assets.push(cmd.asset);
       return;

@@ -210,15 +210,29 @@ function renderAnnotation(effect: Extract<FrameEffect, { kind: 'annotation' }>, 
       mark = `<g transform="translate(${w / 2} ${h / 2}) rotate(-8) scale(${scale})" opacity="${clamp(progress * 5)}">${rim(0, border)}${rim(border * 1.8, border * 0.45)}<text text-anchor="middle" y="${font * 0.34}" font-weight="900" font-size="${font}" fill="${ink}">${escape(text)}</text></g>`;
       break;
     }
+    case 'brace': {
+      // 直接在像素坐标系内绘制花括号，避免 preserveAspectRatio="none" 与 non-scaling-stroke 叠加导致 Chromium pathLength 虚线断裂。
+      const x0 = w * 0.02;
+      const x1 = w * 0.98;
+      const cx = w * 0.5;
+      const r = Math.min(w * 0.06, h * 0.16, 18);
+      const yTop = h * 0.52;
+      const yMid = h * 0.64;
+      const yTip = h * 0.78;
+      const strokePx = Math.max(2, Math.min(w, h) * 0.028);
+      const d = `M${x0} ${yTop} Q${x0} ${yMid} ${x0 + r} ${yMid} H${cx - r} Q${cx} ${yMid} ${cx} ${yTip} Q${cx} ${yMid} ${cx + r} ${yMid} H${x1 - r} Q${x1} ${yMid} ${x1} ${yTop}`;
+      mark = `<path d="${d}" fill="none" stroke="${ink}" stroke-width="${strokePx}" stroke-linecap="round" stroke-linejoin="round" ${reveal}/>`;
+      if (label) {
+        const font = Math.max(16, Math.min(h * 0.26, (w * 0.88) / Math.max(1, textEm(label)), 32));
+        mark += `<text x="${cx}" y="${yTip + font * 1.05}" text-anchor="middle" font-size="${font}" font-weight="700" fill="${ink}" opacity="${clamp((progress - 0.15) / 0.35)}">${escape(label)}</text>`;
+      }
+      break;
+    }
     default: {
-      const brace = shape === 'brace';
-      const paths = brace
-        ? ['M2 64 Q2 71 10 71 H42 Q49 71 50 80 Q51 71 58 71 H90 Q98 71 98 64']
-        : effect.paths;
-      mark = `<svg width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none">${paths.map((d) => `<path d="${escape(d)}" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" ${reveal}/>`).join('')}</svg>`;
-      if (label && (brace || shape === 'leader')) {
-        const font = Math.min(h * 0.15, (w * 0.88) / Math.max(1, textEm(label)), 32);
-        mark += `<text x="${w * (brace ? 0.5 : 0.98)}" y="${brace ? h * 0.82 + font : h * 0.12 + font * 1.15}" text-anchor="${brace ? 'middle' : 'end'}" font-size="${font}" font-weight="700" fill="${ink}" opacity="${clamp((progress - 0.45) / 0.55)}">${escape(label)}</text>`;
+      mark = `<svg width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none">${effect.paths.map((d) => `<path d="${escape(d)}" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" ${reveal}/>`).join('')}</svg>`;
+      if (label && shape === 'leader') {
+        const font = Math.max(16, Math.min(h * 0.22, (w * 0.88) / Math.max(1, textEm(label)), 32));
+        mark += `<text x="${w * 0.98}" y="${h * 0.12 + font * 1.15}" text-anchor="end" font-size="${font}" font-weight="700" fill="${ink}" opacity="${clamp((progress - 0.15) / 0.35)}">${escape(label)}</text>`;
       }
     }
   }

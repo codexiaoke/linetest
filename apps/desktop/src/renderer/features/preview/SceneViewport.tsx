@@ -161,7 +161,26 @@ export function SceneViewport({
               .filter((l) => l.opacity > 0 && l.wipe > 0)
               .map((l) => {
                 const p = l.box;
-                const right = (l.wipe * v.widthPx - (p.x + l.offsetX)) / p.width;
+                const wipe = l.wipeRect;
+                const clipPath = wipe
+                  ? (() => {
+                      const left = Math.max(0, (wipe.x - (p.x + l.offsetX)) / p.width);
+                      const top = Math.max(0, (wipe.y - (p.y + l.offsetY)) / p.height);
+                      const right = Math.max(
+                        0,
+                        1 - (wipe.x + wipe.width - (p.x + l.offsetX)) / p.width,
+                      );
+                      const bottom = Math.max(
+                        0,
+                        1 - (wipe.y + wipe.height - (p.y + l.offsetY)) / p.height,
+                      );
+                      return `inset(${top * 100}% ${right * 100}% ${bottom * 100}% ${left * 100}%)`;
+                    })()
+                  : l.wipe < 1
+                    ? 'inset(0 ' +
+                      Math.max(0, (1 - (l.wipe * v.widthPx - (p.x + l.offsetX)) / p.width) * 100) +
+                      '% 0 0)'
+                    : undefined;
                 const isSubtitle = l.kind === 'narration' || l.trackKind === 'cue';
                 const visibleElements = l.elements.filter((e) => e.opacity > 0);
                 // 字幕及非主画的无背景图层透传空白区域点击，避免全屏外框遮挡底层元素。
@@ -177,14 +196,16 @@ export function SceneViewport({
                     style={{
                       ...boxStyle({
                         x: (p.x + l.offsetX) / v.widthPx,
-                        y: p.y / v.heightPx,
+                        y: (p.y + l.offsetY) / v.heightPx,
                         width: p.width / v.widthPx,
                         height: p.height / v.heightPx,
                       }),
-                      transform: 'rotate(' + l.rotationDegrees + 'deg)',
-                      ...(l.wipe < 1
-                        ? { clipPath: 'inset(0 ' + Math.max(0, (1 - right) * 100) + '% 0 0)' }
-                        : {}),
+                      transform:
+                        'rotate(' +
+                        l.rotationDegrees +
+                        'deg)' +
+                        (l.transitionScale !== 1 ? ' scale(' + l.transitionScale + ')' : ''),
+                      ...(clipPath ? { clipPath } : {}),
                     }}
                     onClick={(e) => {
                       const id =

@@ -1,8 +1,11 @@
-import { realpathSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { mkdirSync, realpathSync, unlinkSync } from 'node:fs';
+import { dirname } from 'node:path';
 import {
   AGENT_PRESETS,
   agentCacheKey,
   AspectRatioSchema,
+  ClipSchema,
   DesktopRequestSchema,
   IdSchema,
   WorkbenchSnapshotSchema,
@@ -16,9 +19,15 @@ import {
   type WorkSnapshotEntry,
 } from '@linetest/contracts';
 import { AcpHostManager } from './acp-host.js';
-import { AcpPolicy } from './acp-policy.js';
+import { AcpPolicy, workPath } from './acp-policy.js';
 import { ingestAsset, readAssetBytes } from './asset-ingest.js';
-import { loadCompiledCustomScene, validateCustomScenePath } from './custom-scene-compiler.js';
+import { createFileAtomic } from './atomic-fs.js';
+import { buildSceneTemplate } from './scene-templates.js';
+import {
+  loadCompiledCustomScene,
+  transpileCustomSceneSource,
+  validateCustomScenePath,
+} from './custom-scene-compiler.js';
 import { runExportPreflight } from './export-preflight.js';
 import { generateNarration, type TtsSynthesizer } from './tts-service.js';
 import { exportSubtitles } from './subtitle-exporter.js';
@@ -683,8 +692,59 @@ export class WorkbenchHostController {
       case 'export_subtitles':
         exportSubtitles(repo.work, repo.directory, req.format, req.outputPath);
         return;
-      case 'insert_scene_template':
-        throw new Error('场景模板尚未接入：' + req.templateId);
+      case 'insert_scene_template': {
+        const before = repo.work;
+        const track = before.tracks.find((t) =>
+          req.trackId ? t.id === req.trackId : t.kind === 'main',
+        );
+        if (!track) throw new Error('找不到目标轨道');
+        const { meta, code, defaultProps } = buildSceneTemplate(req.templateId);
+        // 以调用方落点为起点。若轨道已变化，顺延到本轨首个能容纳整段的空位。
+        let startTick = req.startTick;
+        const occupied = editor.domain
+          .resolve(before)
+          .clips.filter((c) => c.trackId === track.id)
+          .sort((a, b) => a.range.startTick - b.range.startTick);
+        for (const { range } of occupied) {
+          if (startTick + meta.durationTicks <= range.startTick) break;
+          startTick = Math.max(startTick, range.endTick);
+        }
+        const id = randomUUID();
+        const relativePath = 'scenes/' + meta.id + '-' + id.slice(0, 13) + '.ts';
+        const fullPath = workPath(repo.directory, relativePath);
+        transpileCustomSceneSource(code, relativePath, meta.runtime);
+        const clip = ClipSchema.parse({
+          id,
+          title: meta.label,
+          range: { startTick, endTick: startTick + meta.durationTicks },
+          activeTakeId: 'original',
+          takes: [
+            {
+              id: 'original',
+              label: meta.label,
+              payload: {
+                kind: 'custom_scene',
+                path: relativePath,
+                runtime: meta.runtime,
+                props: defaultProps,
+              },
+            },
+          ],
+        });
+        let created = false;
+        try {
+          editor.command([{ type: 'add_clip', trackId: track.id, clip }], () => {
+            mkdirSync(dirname(fullPath), { recursive: true });
+            createFileAtomic(fullPath, code);
+            created = true;
+          });
+        } catch (error) {
+          // 清单提交失败时移除本次新文件；提交成功后的撤销保留源码，以供重做。
+          if (created && repo.work === before) unlinkSync(workPath(repo.directory, relativePath));
+          throw error;
+        }
+        return;
+      }
       case 'start_export': {
         const run = this.options.exportWork;
         if (!run) throw new Error('导出编码器尚未接通');

@@ -1,6 +1,6 @@
 # Linetest 内置原语与自定义画面规范
 
-## 一、7 类内置视觉原语（`PrimitiveObject`）
+## 一、12 类内置视觉原语（`PrimitiveObject`）
 
 所有原语均拥有公共字段：`id`（必填，场景内唯一）、`label`（可选标题）、`morphId`（可选，供相邻片段 `semantic_morph` 对应）。
 
@@ -105,6 +105,7 @@
    - 适合放在 `overlay` 叠加轨或单幕结尾做信息锚定。
 
 7. **`math_formula`（数学公式）**
+
    ```json
    {
      "id": "formula-avg",
@@ -113,6 +114,14 @@
      "latex": "E(T) = 0.95 \\times 3 + 0.05 \\times 18 = 3.75\\text{ ms}"
    }
    ```
+
+8. `data_chart` 以 `chartType` 选择横向柱图 `bar`、折线 `line`、散点 `scatter` 或点阵 `waffle`。必填 `title` 和非空 `items`，可填 `unit`。每项含唯一 `id`、`label`、数值 `value`，可填数值 `secondaryValue`、文字 `badge`、布尔 `highlight`。用 `compare` 对齐两组数值的讲解节拍。
+9. `quote_card` 填写 `source` 和引文 `quote`，可填 `author`、`badge`。关键词数组 `highlights` 默认为空，宜选引文原词，在旁白读到时安排 `highlight`。
+10. `compare_table` 的 `columns` 至少含两个列名，`rows` 至少一行。每行含唯一 `id` 和至少两个字符串或数值组成的 `cells`，可填布尔 `highlight`。可填 `title` 和从零开始的非负整数 `highlightColumn`。按列对齐单元格，在讲到差异时安排 `compare`。
+11. `metric_hud` 填写 `title` 和非空 `metrics`。`layout` 可选大数字 `counter`（默认）、指标并列 `kpi_row`、里程碑 `timeline`。每项含唯一 `id`、`label`、数字或字符串 `value`，可填数字 `fromValue`、文字 `unit`、布尔 `accent`。数字变化配 `count`，逐项讲解配 `step`。
+12. `pip_frame` 的 `style` 可选圆框 `circle`、圆角框 `rounded`（默认）、浏览器框 `browser_window`、设备卡 `device_card`。可填 `title`、`subtitle`、`speaker`、`badge`。画中画素材另放媒体片段，在讲者接话或演示开始时安排 `highlight`。
+
+上述动作的 `targetId` 均填写原语对象本身的 `id`。
 
 ---
 

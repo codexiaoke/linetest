@@ -49,7 +49,7 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 - \`locked: true\` 的定稿片段不可修改；如涉及请提醒创作者手动解锁。`,
   },
   primitives: {
-    title: '7 类内置视觉原语与 8 类语义动作模板',
+    title: '12 类内置视觉原语与 8 类语义动作模板',
     markdown: `# 内置视觉原语与语义动作速查
 
 所有原语含公共字段：\`id\`（场景内唯一）、\`label?\`、\`morphId?\`。
@@ -61,7 +61,7 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 
 转场可选硬切 \`cut\`、叠化 \`fade\`、推进 \`push\`、滑入 \`slide\`、擦除 \`wipe\`、语义变形 \`semantic_morph\`、缩放叠化 \`zoom_dissolve\`、过黑 \`dip_black\`、过白 \`dip_white\`。对推进、滑入、擦除可用 \`direction\` 指定 \`left\`、\`right\`、\`up\` 或 \`down\`。
 
-## 7 类原语（\`PrimitiveObject\`）
+## 12 类原语（\`PrimitiveObject\`）
 1. \`code_stepper\`：\`{ id, kind: "code_stepper", label?, language: "ts", steps: ["step1", "step2"] }\`（每步 <=10 行，单行 <=58 字符）
 2. \`terminal_box\`：\`{ id, kind: "terminal_box", label?, lines: ["$ cmd", "output"] }\`（3-7 行最佳）
 3. \`diagram_graph\`：\`{ id, kind: "diagram_graph", label?, nodes: [{ id, label }], edges: [{ id, from, to, label? }] }\`（edges 端点必须在 nodes 中，3-6 节点最佳）
@@ -69,6 +69,14 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 5. \`matrix_grid\`：\`{ id, kind: "matrix_grid", label?, cells: [["列1","列2"], ["值1","值2"]] }\`（<=4 列 × 5 行）
 6. \`callout_card\`：\`{ id, kind: "callout_card", title, body }\`（适合叠加轨重点提示）
 7. \`math_formula\`：\`{ id, kind: "math_formula", label?, latex: "E(T) = 3.75\\\\text{ ms}" }\`
+
+8. \`data_chart\` 以 \`chartType\` 选择横向柱图 \`bar\`、折线 \`line\`、散点 \`scatter\` 或点阵 \`waffle\`。必填 \`title\` 和非空 \`items\`，可填 \`unit\`。每项含唯一 \`id\`、\`label\`、数值 \`value\`，可填数值 \`secondaryValue\`、文字 \`badge\`、布尔 \`highlight\`。用 \`compare\` 对齐两组数值的讲解节拍。
+9. \`quote_card\` 填写 \`source\` 和引文 \`quote\`，可填 \`author\`、\`badge\`。关键词数组 \`highlights\` 默认为空，宜选引文原词，在旁白读到时安排 \`highlight\`。
+10. \`compare_table\` 的 \`columns\` 至少含两个列名，\`rows\` 至少一行。每行含唯一 \`id\` 和至少两个字符串或数值组成的 \`cells\`，可填布尔 \`highlight\`。可填 \`title\` 和从零开始的非负整数 \`highlightColumn\`。按列对齐单元格，在讲到差异时安排 \`compare\`。
+11. \`metric_hud\` 填写 \`title\` 和非空 \`metrics\`。\`layout\` 可选大数字 \`counter\`（默认）、指标并列 \`kpi_row\`、里程碑 \`timeline\`。每项含唯一 \`id\`、\`label\`、数字或字符串 \`value\`，可填数字 \`fromValue\`、文字 \`unit\`、布尔 \`accent\`。数字变化配 \`count\`，逐项讲解配 \`step\`。
+12. \`pip_frame\` 的 \`style\` 可选圆框 \`circle\`、圆角框 \`rounded\`（默认）、浏览器框 \`browser_window\`、设备卡 \`device_card\`。可填 \`title\`、\`subtitle\`、\`speaker\`、\`badge\`。画中画素材另放媒体片段，在讲者接话或演示开始时安排 \`highlight\`。
+
+上述动作的 \`targetId\` 均填写原语对象本身的 \`id\`。
 
 ## 8 类语义动作（\`SemanticAction\`）
 格式：\`{ id, targetId, kind, timing: { atTick } | { anchor: { targetClipId, cueId, offsetTicks } }, durationTicks, params }\`

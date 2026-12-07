@@ -72,6 +72,8 @@ description: 在 Linetest（线拍）中通过内置 MCP 视频工具从零规�
 
 镜头特效与方向转场见原语参考，J-cut / L-cut 的音轨条件与偏移示例见节奏参考。
 
+选原语时，代码、日志、关系、队列、矩阵、结论和公式分别用 `code_stepper`、`terminal_box`、`diagram_graph`、`queue_track`、`matrix_grid`、`callout_card`、`math_formula`。展示数据、引文、对照表、关键指标和画中画外框分别用 `data_chart`、`quote_card`、`compare_table`、`metric_hud`、`pip_frame`。字段、子模式和语义动作搭配见[原语与画面规范](references/primitives-and-scenes.md)。
+
 ### 第 3 步：定制高光画面与 3D 镜头（按需）
 
 - 对需要强视觉记忆点的片头、MG 动效、粒子流光、数据可视化或 3D 空间镜头，调用 `propose_custom_scene` 并按场景选择 `runtime: "svg" | "canvas2d" | "three"`。
@@ -96,5 +98,5 @@ description: 在 Linetest（线拍）中通过内置 MCP 视频工具从零规�
 
 ## 四、进阶参考文档（按需查阅）
 
-- 内置 7 类原语完整参数、8 类语义动作与自定义 `evalFrame` SVG 模板：[references/primitives-and-scenes.md](references/primitives-and-scenes.md)（工具调用：`get_editing_guide({ topic: 'primitives' })` / `'custom_scene'`）
+- 内置 12 类原语完整参数、8 类语义动作与自定义 `evalFrame` SVG 模板：[references/primitives-and-scenes.md](references/primitives-and-scenes.md)（工具调用：`get_editing_guide({ topic: 'primitives' })` / `'custom_scene'`）
 - 旁白节奏公式、TTS 对齐策略、双画幅排版自检与修复清单：[references/pacing-audio-qa.md](references/pacing-audio-qa.md)（工具调用：`get_editing_guide({ topic: 'timing_audio' })` / `'layout_qa'`）

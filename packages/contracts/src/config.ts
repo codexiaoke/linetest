@@ -5,6 +5,21 @@ import { AspectRatioSchema, RationalFpsSchema } from './time.js';
 
 /** 全局外观偏好，系统选项由主进程解析为当前实际主题。 */
 export const UiThemeSchema = z.enum(['dark', 'light', 'system']);
+/**
+ * ACP 智能体权限与修改卡审批档位（任何档位均严守定稿锁与作品目录边界红线）：
+ * - approval_required：修改卡与敏感权限均需手动确认（默认）；
+ * - auto_accept_edits：无定稿锁冲突的修改卡由宿主自动接受落盘（可撤销），命令权限仍需确认；
+ * - auto：自动接受未锁定修改卡并自动放行常规工具权限；
+ * - full_access：除定稿锁与路径红线外全部自动放行，适合端到端自动成片。
+ */
+export const AgentPermissionModeSchema = z.enum([
+  'approval_required',
+  'auto_accept_edits',
+  'auto',
+  'full_access',
+]);
+/** ACP 智能体权限档位类型。 */
+export type AgentPermissionMode = z.infer<typeof AgentPermissionModeSchema>;
 /** 本机 ACP 适配器的标识、可执行文件和独立参数，可单独发送到工作台。 */
 export const PreferredAgentSchema = z.strictObject({
   id: IdSchema,
@@ -51,6 +66,7 @@ export function agentCacheKey(agent: {
 /** 仅保存在本机配置文件；插件参数可含凭据，禁止进入作品和工作台快照。 */
 export const AppConfigSchema = z.strictObject({
   uiTheme: UiThemeSchema.default('dark'),
+  agentPermissionMode: AgentPermissionModeSchema.default('approval_required'),
   recentWorks: z.array(RecentWorkEntrySchema).default([]),
   preferredAgent: PreferredAgentSchema.nullable().default(null),
   /** 按通道缓存最近一次协商到的模型与思考深度配置，启动时立即可见并自动恢复上次选择。 */

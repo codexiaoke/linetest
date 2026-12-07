@@ -164,6 +164,7 @@ export class WorkbenchHostController {
       recentWorks: this.preferences.recentWorks,
       jobs: editor?.repo.index.jobs() ?? [],
       preferredAgent: this.preferences.preferredAgent,
+      agentPermissionMode: this.preferences.agentPermissionMode,
       detectedAgents: this.detectedAgents,
       agentConfigs: this.agentCache.configs,
       plugins: this.pluginHost.summaries(),
@@ -284,6 +285,7 @@ export class WorkbenchHostController {
     return new AcpHostManager({
       directory,
       preferredAgent: this.preferences.preferredAgent,
+      permissionMode: () => this.preferences.agentPermissionMode,
       log: editor.log,
       policy: new AcpPolicy(
         directory,
@@ -373,6 +375,7 @@ export class WorkbenchHostController {
         new SessionLog(repo.index, this.broadcast),
         domain,
         this.broadcast,
+        () => this.preferences.agentPermissionMode !== 'approval_required',
       );
       const queue = new JobQueue();
       queue.subscribe((job) => {
@@ -612,6 +615,11 @@ export class WorkbenchHostController {
     if (this.closed) throw new Error('工作台已关闭');
     if (req.type === 'set_ui_theme') {
       this.writeConfig({ ...this.preferences, uiTheme: req.uiTheme });
+      this.broadcast();
+      return;
+    }
+    if (req.type === 'set_agent_permission_mode') {
+      this.writeConfig({ ...this.preferences, agentPermissionMode: req.mode });
       this.broadcast();
       return;
     }

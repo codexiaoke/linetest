@@ -463,8 +463,8 @@
 .composerFooter {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
+  justify-content: space-between;
+  gap: 6px;
   padding-top: 2px;
 }
 .footerActions {

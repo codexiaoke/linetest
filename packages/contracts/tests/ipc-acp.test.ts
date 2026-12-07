@@ -176,7 +176,7 @@ it('工具桥校验四个只读工具的输入与结果', () => {
   ).toBe(true);
   expect(frames.output.safeParse({ frames: [{ frameIndex: 0, issues: [] }] }).success).toBe(false);
 });
-it('四种提案输入按领域区分，输出只能是待审或受锁阻挡的卡', () => {
+it('四种提案输入按领域区分，输出允许待审、受锁阻挡或按权限自动接受的卡，禁止已拒绝态', () => {
   const take = { summary: '再试一版', clipId: 'intro', takeId: 'b', label: '新候选' };
   const proposals = [
     [VideoToolSchemas.propose_timeline_edit, { summary: '移动', commands: [move] }],
@@ -200,7 +200,8 @@ it('四种提案输入按领域区分，输出只能是待审或受锁阻挡的�
   for (const [tool, input] of proposals) {
     expect(tool.input.safeParse(input).success).toBe(true);
     expect(tool.output.safeParse({ card }).success).toBe(true);
-    expect(tool.output.safeParse({ card: { ...card, status: 'accepted' } }).success).toBe(false);
+    expect(tool.output.safeParse({ card: { ...card, status: 'accepted' } }).success).toBe(true);
+    expect(tool.output.safeParse({ card: { ...card, status: 'rejected' } }).success).toBe(false);
   }
 });
 it('快照区分空态、正式作品与修改卡投影，嵌套数组在类型和运行时均只读', () => {

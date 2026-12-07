@@ -1,0 +1,116 @@
+.trigger {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  gap: 5px;
+  flex: none;
+  max-width: 112px;
+}
+
+.trigger:hover:enabled,
+.trigger[aria-expanded='true'] {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+  border-color: var(--ui-line);
+}
+
+.trigger[data-elevated='true'] {
+  color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--ui-accent) 26%, transparent);
+}
+
+.trigger[data-elevated='true']:hover:enabled {
+  background: color-mix(in srgb, var(--ui-accent) 16%, transparent);
+}
+
+.triggerLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chevron {
+  opacity: 0.65;
+  flex: none;
+}
+
+.popover {
+  width: 268px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-panel);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--ui-background) 78%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.heading {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ui-muted);
+}
+
+.segmentBar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 3px;
+  border-radius: 9px;
+  background: var(--ui-background);
+  border: 1px solid var(--ui-line);
+  gap: 2px;
+}
+
+.segmentBtn {
+  height: 30px;
+  padding: 0;
+  border-radius: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--ui-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.segmentBtn:hover:enabled {
+  color: var(--ui-text);
+  background: var(--ui-hover);
+}
+
+.segmentBtn[aria-checked='true'] {
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ui-background) 45%, transparent);
+}
+
+.segmentBtn[data-mode='full_access'][aria-checked='true'] {
+  color: var(--ui-accent);
+}
+
+.meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.metaTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text);
+}
+
+.metaDesc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--ui-muted);
+}

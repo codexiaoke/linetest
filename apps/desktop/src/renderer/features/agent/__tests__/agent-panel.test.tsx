@@ -316,3 +316,32 @@ it('修改卡聚合分类统计、将命令转译为中文与秒数，并在默�
   expect(html).not.toContain('trim_clip');
   expect(html).not.toContain('<fieldset');
 });
+
+it('输入栏权限选择器按档位展示对应标签与高亮状态', () => {
+  const base = fixture('base');
+  const defaultHtml = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={{ ...base, agentPermissionMode: 'approval_required' }}
+      send={send}
+      clip={undefined}
+      selection={undefined}
+      clearSelection={() => {}}
+      frame={0}
+    />,
+  );
+  expect(defaultHtml).toContain('aria-label="智能体权限：逐项审批"');
+  expect(defaultHtml).not.toContain('data-elevated="true"');
+
+  const fullHtml = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={{ ...base, agentPermissionMode: 'full_access' }}
+      send={send}
+      clip={undefined}
+      selection={undefined}
+      clearSelection={() => {}}
+      frame={0}
+    />,
+  );
+  expect(fullHtml).toContain('aria-label="智能体权限：完全访问"');
+  expect(fullHtml).toContain('data-elevated="true"');
+});

@@ -17,6 +17,7 @@ import {
 } from '@agentclientprotocol/sdk';
 import {
   agentCacheKey,
+  type AgentPermissionMode,
   type AppConfig,
   type CanvasSelectionContext,
   type PlanItem,
@@ -175,6 +176,7 @@ function normalizePlanEntries(entries: readonly PlanEntry[]): PlanItem['entries'
 interface HostOptions {
   directory: string;
   preferredAgent: AppConfig['preferredAgent'];
+  permissionMode?: () => AgentPermissionMode;
   log: SessionLog;
   policy: AcpPolicy;
   bridgeEntry?: string;
@@ -202,6 +204,7 @@ export class AcpHostManager {
   private acceptStreamUpdates = false;
   private replayingLoad = false;
   private primedGuide = false;
+  private lastInformedPermissionMode?: AgentPermissionMode;
   private promptAbort: AbortController | undefined;
   private selection: CanvasSelectionContext | undefined;
   private readonly nativeWrites = new Map<string, string[]>();
@@ -224,7 +227,17 @@ export class AcpHostManager {
     const { decision, staging } = this.host.policy.permission(req.toolCall);
     if (staging.length && req.options.some((option) => option.kind === 'allow_once'))
       this.nativeWrites.set(req.toolCall.toolCallId, staging);
-    if (decision === 'ask') return this.interactions.permission(req, signal);
+    const mode = this.host.permissionMode?.() ?? 'approval_required';
+    // 越界与清单路径仍由 AcpPolicy 硬拒绝（deny）；仅在 auto / full_access 下自动放行可审批项（ask）。
+    if (decision === 'ask') {
+      if (mode === 'auto' || mode === 'full_access') {
+        const allow = req.options.find((o) => o.kind === 'allow_once');
+        if (allow) {
+          return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
+        }
+      }
+      return this.interactions.permission(req, signal);
+    }
     const option = req.options.find(
       (o) => o.kind === (decision === 'allow' ? 'allow_once' : 'reject_once'),
     );
@@ -489,10 +502,19 @@ export class AcpHostManager {
         connection = this.connection;
       if (!connection || !sessionId) throw new Error('ACP 尚未连接');
       const prompt: ContentBlock[] = [{ type: 'text', text }];
+      const mode = this.host.permissionMode?.() ?? 'approval_required';
       if (!this.primedGuide) {
         // 新会话首轮附带精简的 Linetest 导演操作引导，后续轮次不再重复发送；聊天记录仅保留用户原文。
         prompt.push({ type: 'text', text: ACP_DIRECTOR_BOOTSTRAP });
         this.primedGuide = true;
+      }
+      if (mode !== this.lastInformedPermissionMode) {
+        this.lastInformedPermissionMode = mode;
+        const modeHint =
+          mode === 'approval_required'
+            ? '[当前权限档位：逐项审批] 每次提交修改卡后由创作者手动试看并决定接受或拒绝；若后续步骤依赖新建片段 ID，请先等创作者接受。'
+            : '[当前权限档位：自动接受修改卡] 所有无定稿锁冲突的修改卡提交后会自动生效（返回 status: "accepted"），你可以直接连续完成建轨、写画面、合成配音、抽帧质检与导出，无需每步停下等待手动接受；遇定稿锁拦截时仍需告知创作者手动解锁。';
+        prompt.push({ type: 'text', text: modeHint });
       }
       if (selection) {
         const { image, ...context } = selection;

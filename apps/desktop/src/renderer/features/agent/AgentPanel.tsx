@@ -17,6 +17,7 @@ import { ChatItemView } from './ChatItemView';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AgentChannelSelect } from './AgentChannelSelect';
 import { AgentModelPicker } from './AgentModelPicker';
+import { AgentPermissionPicker } from './AgentPermissionPicker';
 import { ProviderGlyph } from './ProviderGlyph';
 import { SelectedClipQuickBar } from './SelectedClipQuickBar';
 import { formatClockTime, groupTimelineBlocks } from './turn-timeline';
@@ -569,6 +570,7 @@ function ConversationPanel({
             />
 
             <div className={s.composerFooter}>
+              <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
               <div className={s.footerActions}>
                 <AgentModelPicker
                   preferred={snapshot.preferredAgent}

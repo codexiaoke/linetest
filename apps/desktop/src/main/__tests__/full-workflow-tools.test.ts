@@ -313,10 +313,11 @@ await conn.closed;
 
     const seen = JSON.parse(readFileSync(receivedPromptsPath, 'utf8')) as { text?: string }[][];
     expect(seen).toHaveLength(2);
-    // 首轮 prompt[0] 仍为用户原文，prompt[1] 附带 Linetest 导演上下文；次轮不再重复注入。
+    // 首轮 prompt[0] 仍为用户原文，prompt[1] 附带 Linetest 导演上下文，prompt[2] 附带权限档位说明；次轮不再重复注入。
     expect(seen[0]?.[0]?.text).toBe('第一句任务');
     expect(seen[0]?.[1]?.text).toContain('[Linetest 工作台导演上下文]');
     expect(seen[0]?.[1]?.text).toContain('get_editing_guide');
+    expect(seen[0]?.[2]?.text).toContain('[当前权限档位：逐项审批]');
     expect(seen[1]).toHaveLength(1);
     expect(seen[1]?.[0]?.text).toBe('第二句追问');
     // 聊天记录中不污染用户气泡。
@@ -344,6 +345,157 @@ await conn.closed;
       expect(wrapperContent).toContain('mcp__linetest__' + toolName);
     }
     expect(wrapperContent).toContain('mcp__linetest__search_media_library');
+  } finally {
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30000);
+
+it('权限档位：完全访问下未锁定修改卡自动接受且可撤销、常规权限自动放行，但定稿锁与清单路径仍硬阻断', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-perm-mode-')));
+  const directory = join(root, 'work');
+  const script = join(root, 'perm-agent.mjs');
+  const resultPath = join(root, 'perm-result.json');
+  writeFileSync(
+    script,
+    `import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import { agent, ndJsonStream, PROTOCOL_VERSION } from ${JSON.stringify(import.meta.resolve('@agentclientprotocol/sdk'))};
+let workCwd = '';
+const h = agent()
+  .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION }))
+  .onRequest('session/new', ({ params }) => {
+    workCwd = params.cwd;
+    return { sessionId: 's-perm', configOptions: [] };
+  })
+  .onRequest('session/prompt', async ({ params }) => {
+    const execRes = await conn.client.request('session/request_permission', {
+      sessionId: params.sessionId,
+      toolCall: { toolCallId: 'exec-1', kind: 'execute', title: '常规命令' },
+      options: [
+        { kind: 'allow_once', name: '允许', optionId: 'allow' },
+        { kind: 'reject_once', name: '拒绝', optionId: 'deny' },
+      ],
+    });
+    const manifestRes = await conn.client.request('session/request_permission', {
+      sessionId: params.sessionId,
+      toolCall: {
+        toolCallId: 'manifest-1',
+        kind: 'edit',
+        locations: [{ path: join(workCwd, 'linetest.json') }],
+      },
+      options: [
+        { kind: 'allow_once', name: '允许', optionId: 'allow' },
+        { kind: 'reject_once', name: '拒绝', optionId: 'deny' },
+      ],
+    });
+    writeFileSync(
+      ${JSON.stringify(resultPath)},
+      JSON.stringify({ exec: execRes.outcome, manifest: manifestRes.outcome }),
+    );
+    return { stopReason: 'end_turn' };
+  });
+const conn = h.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));
+await conn.closed;
+`,
+  );
+  const config = new AppConfigStore(join(root, 'cfg'));
+  config.write({
+    ...config.read(),
+    preferredAgent: { id: 'synthetic', command: process.execPath, args: [script] },
+  });
+  const host = new WorkbenchHostController({ config, autoConnectAgent: true });
+  try {
+    await host.dispatch({ type: 'create_work', directory, title: '权限档位测试' });
+    expect(host.getSnapshot().agentPermissionMode).toBe('approval_required');
+
+    // 切换为完全访问并验证持久化与快照同步。
+    await host.dispatch({ type: 'set_agent_permission_mode', mode: 'full_access' });
+    expect(host.getSnapshot().agentPermissionMode).toBe('full_access');
+    expect(config.read().agentPermissionMode).toBe('full_access');
+
+    await vi.waitFor(() => expect(host.getSnapshot().session.connection.status).toBe('ready'), {
+      timeout: 15000,
+    });
+    // 常规命令自动放行，但直接改写 linetest.json 仍被硬拒绝。
+    await host.dispatch({ type: 'send_prompt', text: '测试权限边界' });
+    const permRes = JSON.parse(readFileSync(resultPath, 'utf8')) as {
+      exec: { optionId?: string };
+      manifest: { optionId?: string };
+    };
+    expect(permRes.exec.optionId).toBe('allow');
+    expect(permRes.manifest.optionId).toBe('deny');
+
+    // 直接验证 WorkEditor 在自动接受开启时：未锁定卡自动 accepted 且可撤销，定稿锁卡仍保持 blocked_by_lock。
+    const repo = WorkRepository.create(
+      join(root, 'work-ed'),
+      coreDomain.create('自动接受', '16:9'),
+    );
+    try {
+      let auto = true;
+      const ed = new WorkEditor(
+        repo,
+        new SessionLog(repo.index, () => {}),
+        coreDomain,
+        () => {},
+        () => auto,
+      );
+      const card = ed.propose({
+        summary: '切竖屏',
+        commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
+        tunableParams: [],
+        stagingScenePaths: [],
+      });
+      expect(card.status).toBe('accepted');
+      expect(repo.work.aspectRatio).toBe('9:16');
+      expect(ed.undoCount).toBe(1);
+      ed.history('undo');
+      expect(repo.work.aspectRatio).toBe('16:9');
+
+      // 锁定片段后，即使处于自动接受模式也绝不自动应用，返回 blocked_by_lock。
+      const mainTrack = repo.work.tracks.find((t) => t.kind === 'main');
+      expect(mainTrack).toBeDefined();
+      if (!mainTrack) throw new Error('缺少主画面轨');
+      ed.command([
+        {
+          type: 'add_clip',
+          trackId: mainTrack.id,
+          clip: {
+            id: 'locked-clip',
+            title: '已定稿镜头',
+            range: { startTick: 0, endTick: 60_000 },
+            takes: [
+              {
+                id: 't1',
+                label: 'v1',
+                payload: { kind: 'primitive_scene', objects: [], actions: [] },
+              },
+            ],
+            activeTakeId: 't1',
+            cues: [],
+            effects: [],
+            locks: { locked: false, elementIds: [] },
+            provenance: [],
+            aspectOverrides: {},
+          },
+        },
+        { type: 'lock_clip', clipId: 'locked-clip' },
+      ]);
+      const blockedCard = ed.propose({
+        summary: '尝试改已锁片段',
+        commands: [{ type: 'remove_clip', clipId: 'locked-clip' }],
+        tunableParams: [],
+        stagingScenePaths: [],
+      });
+      expect(blockedCard.status).toBe('blocked_by_lock');
+      expect(repo.work.tracks.flatMap((t) => t.clips).some((c) => c.id === 'locked-clip')).toBe(
+        true,
+      );
+      auto = false;
+    } finally {
+      repo.close();
+    }
   } finally {
     await host.close();
     rmSync(root, { recursive: true, force: true });

@@ -3,6 +3,7 @@ import { AcpSessionSchema, CanvasSelectionContextSchema, SessionConfigItemSchema
 import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
 import { WorkCommandSchema } from './commands.js';
 import {
+  AgentPermissionModeSchema,
   ExportPresetSchema,
   PreferredAgentSchema,
   RecentWorkEntrySchema,
@@ -113,6 +114,7 @@ export const WorkbenchSnapshotSchema = z
     redoCount: z.int().nonnegative(),
     session: AcpSessionSchema,
     preferredAgent: PreferredAgentSchema.nullable().default(null),
+    agentPermissionMode: AgentPermissionModeSchema.default('approval_required'),
     detectedAgents: z.array(PreferredAgentSchema).default([]),
     /** 各本机 ACP 通道的本地缓存配置（模型、思考深度与高级选项），供选择器 0ms 瞬切浏览。 */
     agentConfigs: z.record(z.string(), z.array(SessionConfigItemSchema)).default({}),
@@ -257,6 +259,10 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     agent: PreferredAgentSchema.optional(),
   }),
   z.strictObject({ type: z.literal('set_ui_theme'), uiTheme: UiThemeSchema }),
+  z.strictObject({
+    type: z.literal('set_agent_permission_mode'),
+    mode: AgentPermissionModeSchema,
+  }),
   z.strictObject({
     type: z.literal('set_preferred_agent'),
     preferredAgent: PreferredAgentSchema.nullable(),

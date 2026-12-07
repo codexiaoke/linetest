@@ -21,8 +21,9 @@ const layoutIssue = z.strictObject({
 });
 const proposedCard = z.strictObject({
   card: ModificationCardSchema.refine(
-    (card) => card.status === 'pending' || card.status === 'blocked_by_lock',
-    '工具只能产生待审或受锁阻挡的卡',
+    (card) =>
+      card.status === 'pending' || card.status === 'blocked_by_lock' || card.status === 'accepted',
+    '工具只能产生待审、受锁阻挡或按创作者权限档位自动接受的卡',
   ),
 });
 

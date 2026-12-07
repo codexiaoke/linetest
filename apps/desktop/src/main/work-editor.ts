@@ -33,6 +33,7 @@ export class WorkEditor {
     readonly log: SessionLog,
     readonly domain: WorkDomainPort,
     private readonly changed: () => void,
+    private readonly shouldAutoAccept: () => boolean = () => false,
   ) {}
   get undoCount() {
     return this.undoStack.length;
@@ -81,6 +82,11 @@ export class WorkEditor {
     this.log.add('agent', { kind: 'modification', card }, (message, conversationId) =>
       this.repo.saveProposal(card, message, conversationId),
     );
+    // 创作者显式开启自动接受档位时，仅对无定稿锁冲突的 pending 修改卡走标准接受流水线（仍保留审计卡与撤销栈）。
+    if (card.status === 'pending' && this.shouldAutoAccept()) {
+      this.review(card.cardId, 'accept');
+      return this.log.card(card.cardId).card;
+    }
     return card;
   }
   staged(path: string, clipId?: string) {

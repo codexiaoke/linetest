@@ -110,7 +110,7 @@ export async function prepareWorkScenes(
   timeline: SceneTimeline,
   options: PrepareOptions = {},
 ): Promise<PreparedWorkScenes> {
-  const request = { version: 3 as const, work, timeline, mediaSources: options.mediaSources ?? {} };
+  const request = { version: 4 as const, work, timeline, mediaSources: options.mediaSources ?? {} };
   const json = JSON.stringify(request);
   const bytes = new TextEncoder().encode(json);
   const digest = await crypto.subtle.digest('SHA-256', bytes);

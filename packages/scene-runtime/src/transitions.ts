@@ -1,5 +1,5 @@
 import type { TransitionSpec } from '@linetest/contracts';
-import type { FrameElement, FrameLayer, PreparedClip } from './frame-types.js';
+import type { FrameElement, FrameLayer, FrameViewport, PreparedClip } from './frame-types.js';
 import { stageBox, fromStageBox, cameraBox } from './placement.js';
 import { mixBox, relativeBox } from './geometry.js';
 import { mix, sampleEase } from './math-sampling.js';
@@ -76,7 +76,7 @@ export function applyTransition(
   t: TransitionFrame,
   from: FrameLayer,
   to: FrameLayer,
-  width: number,
+  { widthPx: width, heightPx: height }: FrameViewport,
 ) {
   const p = t.progress;
   for (const layer of [from, to]) {
@@ -89,15 +89,43 @@ export function applyTransition(
       to.opacity *= p;
       break;
     case 'push':
-      from.offsetX = -p * width;
-      to.offsetX = (1 - p) * width;
+    case 'slide': {
+      const direction = t.spec.direction ?? 'left';
+      const horizontal = direction === 'left' || direction === 'right';
+      const offset = horizontal ? 'offsetX' : 'offsetY';
+      const distance =
+        (horizontal ? width : height) * (direction === 'left' || direction === 'up' ? -1 : 1);
+      if (t.spec.kind === 'push') from[offset] = p * distance;
+      to[offset] = (p - 1) * distance;
       break;
-    case 'slide':
-      to.offsetX = (1 - p) * width;
-      break;
-    case 'wipe':
+    }
+    case 'wipe': {
+      const direction = t.spec.direction ?? 'right';
+      const horizontal = direction === 'left' || direction === 'right';
       to.wipe = p;
+      to.wipeRect = {
+        x: direction === 'left' ? width * (1 - p) : 0,
+        y: direction === 'up' ? height * (1 - p) : 0,
+        width: horizontal ? width * p : width,
+        height: horizontal ? height : height * p,
+      };
       break;
+    }
+    case 'zoom_dissolve':
+      from.transitionScale *= mix(1, 1.08, p);
+      to.transitionScale *= mix(1.06, 1, p);
+      from.opacity *= 1 - p;
+      to.opacity *= p;
+      break;
+    case 'dip_black':
+    case 'dip_white':
+      // 半程处遮罩完全不透明，此时切换底下的镜头。
+      if (p < 0.5) to.opacity = 0;
+      else from.opacity = 0;
+      return {
+        color: t.spec.kind === 'dip_black' ? '#000000' : '#ffffff',
+        opacity: 1 - Math.abs(2 * p - 1),
+      };
     case 'semantic_morph': {
       for (const [a, b] of matchElements(from.elements, to.elements)) {
         const box = mixBox(stageBox(a.box, from), stageBox(b.box, to), p);

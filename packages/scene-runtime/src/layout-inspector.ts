@@ -36,14 +36,17 @@ function contains(b: Box, p: Point) {
   );
 }
 // 擦除中的不可见部分不参与碰撞，但完全越出画幅的对象仍应报告安全区问题。
-function wipePolygon(poly: Point[], right: number): Point[] {
+function clipEdge(poly: Point[], axis: keyof Point, edge: number, keepLower: boolean): Point[] {
+  const inside = (p: Point) => (keepLower ? p[axis] <= edge : p[axis] >= edge);
   const out: Point[] = [];
   for (const [i, b] of poly.entries()) {
     const a = poly.at(i - 1);
     if (!a) continue;
-    if (a.x <= right !== b.x <= right)
-      out.push({ x: right, y: a.y + ((b.y - a.y) * (right - a.x)) / (b.x - a.x) });
-    if (b.x <= right) out.push(b);
+    if (inside(a) !== inside(b)) {
+      const t = (edge - a[axis]) / (b[axis] - a[axis]);
+      out.push({ x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) });
+    }
+    if (inside(b)) out.push(b);
   }
   return out;
 }
@@ -86,7 +89,7 @@ function textProblems(element: FrameElement, layer: FrameLayer, view: FrameViewp
   const parts = element.parts.filter(
     (p) => (p.kind === 'text' || p.kind === 'formula') && p.opacity > 0,
   );
-  const zoom = camera(layer.effects).scale;
+  const zoom = camera(layer.effects).scale * layer.transitionScale;
   const scale =
     zoom * Math.min(element.box.height / element.height, element.box.width / element.width);
   const minFont =
@@ -107,6 +110,7 @@ function textProblems(element: FrameElement, layer: FrameLayer, view: FrameViewp
 /** 使用与渲染一致的逻辑行框和像素变换检查。所有轨道的可见前景都参与遮挡检查，背景素材不属于前景元素。 */
 export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
   const issues: LayoutIssue[] = [];
+  if (frame.dipOverlays?.some((overlay) => overlay.opacity === 1)) return issues;
   const safe = safeArea(frame.viewport);
   const seen: {
     layer: FrameLayer;
@@ -125,7 +129,11 @@ export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
       let poly = corners(element.box).map((p) =>
         toStage(rotateAround(p, center(element.box), element.morph?.rotationDegrees ?? 0), layer),
       );
-      if (layer.wipe < 1) poly = wipePolygon(poly, frame.viewport.widthPx * layer.wipe);
+      const wipe = layer.wipeRect;
+      if (wipe) {
+        poly = clipEdge(clipEdge(poly, 'x', wipe.x, false), 'x', wipe.x + wipe.width, true);
+        poly = clipEdge(clipEdge(poly, 'y', wipe.y, false), 'y', wipe.y + wipe.height, true);
+      }
       if (poly.length < 3) continue;
       const box = extent(poly);
       const report = (kind: LayoutIssue['kind'], message: string) =>

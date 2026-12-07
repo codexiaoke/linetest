@@ -35,27 +35,39 @@ export function cameraBox(b: Box, effects: readonly FrameEffect[]): Box {
 }
 export function toStage(p: Point, l: FrameLayer): Point {
   const cam = camera(l.effects);
+  const c = center(l.box);
   const rotated = rotateAround(
     { x: p.x * cam.scale + cam.x, y: p.y * cam.scale + cam.y },
-    center(l.box),
+    c,
     l.rotationDegrees,
   );
-  return { x: rotated.x + l.offsetX, y: rotated.y };
+  return {
+    x: c.x + (rotated.x - c.x) * l.transitionScale + l.offsetX,
+    y: c.y + (rotated.y - c.y) * l.transitionScale + l.offsetY,
+  };
 }
 function around(c: Point, width: number, height: number): Box {
   return { x: c.x - width / 2, y: c.y - height / 2, width, height };
 }
 export function stageBox(b: Box, l: FrameLayer): Box {
-  const scale = camera(l.effects).scale;
+  const scale = camera(l.effects).scale * l.transitionScale;
   return around(toStage(center(b), l), b.width * scale, b.height * scale);
 }
 export function fromStageBox(b: Box, l: FrameLayer): Box {
   const c = center(b);
-  const raw = rotateAround({ x: c.x - l.offsetX, y: c.y }, center(l.box), -l.rotationDegrees);
+  const pivot = center(l.box);
+  const raw = rotateAround(
+    {
+      x: pivot.x + (c.x - l.offsetX - pivot.x) / l.transitionScale,
+      y: pivot.y + (c.y - l.offsetY - pivot.y) / l.transitionScale,
+    },
+    pivot,
+    -l.rotationDegrees,
+  );
   const cam = camera(l.effects);
   return around(
     { x: (raw.x - cam.x) / cam.scale, y: (raw.y - cam.y) / cam.scale },
-    b.width / cam.scale,
-    b.height / cam.scale,
+    b.width / (cam.scale * l.transitionScale),
+    b.height / (cam.scale * l.transitionScale),
   );
 }

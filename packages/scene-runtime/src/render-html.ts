@@ -9,8 +9,9 @@ import type {
   Part,
   TextPart,
 } from './frame-types.js';
-import { center, intersection } from './geometry.js';
-import { hashStableSeed } from './math-sampling.js';
+import { center, intersection, textEm } from './geometry.js';
+import { isDarkBackground } from './theme.js';
+import { clamp, hashStableSeed, sampleSpring } from './math-sampling.js';
 import { FORMULA_STYLE } from './formula-style.js';
 
 type Theme = EvaluatedFrame['theme'];
@@ -178,6 +179,51 @@ function renderMedia(
   }
   return `<g data-element-id="${escape(media.assetId)}" data-asset-id="${escape(media.assetId)}" data-source-frame="${media.sourceFrame}">${content}</g>`;
 }
+/** 手绘标注复用准备期笔迹；标签和印章按实际像素排字，宽选区不会拉伸字形。 */
+function renderAnnotation(effect: Extract<FrameEffect, { kind: 'annotation' }>, theme: Theme) {
+  const { box, shape, progress, label } = effect;
+  const { width: w, height: h } = box;
+  const ink = escape(effect.color ?? (shape === 'stamp' ? '#dc2626' : theme.accent));
+  const reveal = `pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="${1 - progress}"`;
+  let mark: string;
+  switch (shape) {
+    case 'highlighter':
+      mark = `<rect x="0" y="${0.18 * h}" width="${w * progress}" height="${0.64 * h}" rx="${Math.min(w, h) * 0.06}" fill="${ink}" opacity="0.36"/>`;
+      break;
+    case 'stamp': {
+      const text = (label ?? '重点').toUpperCase();
+      const font = Math.min(h * 0.46, (w * 0.72) / Math.max(1, textEm(text)));
+      const width = Math.min(w * 0.9, font * (textEm(text) + 0.8));
+      const height = font * 1.55;
+      const border = font * 0.07;
+      const scale = 0.64 + 0.36 * sampleSpring(progress * 720, { stiffness: 240, damping: 15 });
+      const rim = (inset: number, stroke: number) =>
+        rect(
+          {
+            x: -width / 2 + inset,
+            y: -height / 2 + inset,
+            width: width - 2 * inset,
+            height: height - 2 * inset,
+          },
+          `rx="${border}" fill="none" stroke="${ink}" stroke-width="${stroke}"`,
+        );
+      mark = `<g transform="translate(${w / 2} ${h / 2}) rotate(-8) scale(${scale})" opacity="${clamp(progress * 5)}">${rim(0, border)}${rim(border * 1.8, border * 0.45)}<text text-anchor="middle" y="${font * 0.34}" font-weight="900" font-size="${font}" fill="${ink}">${escape(text)}</text></g>`;
+      break;
+    }
+    default: {
+      const brace = shape === 'brace';
+      const paths = brace
+        ? ['M2 64 Q2 71 10 71 H42 Q49 71 50 80 Q51 71 58 71 H90 Q98 71 98 64']
+        : effect.paths;
+      mark = `<svg width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none">${paths.map((d) => `<path d="${escape(d)}" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" ${reveal}/>`).join('')}</svg>`;
+      if (label && (brace || shape === 'leader')) {
+        const font = Math.min(h * 0.15, (w * 0.88) / Math.max(1, textEm(label)), 32);
+        mark += `<text x="${w * (brace ? 0.5 : 0.98)}" y="${brace ? h * 0.82 + font : h * 0.12 + font * 1.15}" text-anchor="${brace ? 'middle' : 'end'}" font-size="${font}" font-weight="700" fill="${ink}" opacity="${clamp((progress - 0.45) / 0.55)}">${escape(label)}</text>`;
+      }
+    }
+  }
+  return `<g transform="translate(${box.x} ${box.y})">${mark}</g>`;
+}
 function composite(
   effect: FrameEffect,
   content: string,
@@ -201,18 +247,8 @@ function composite(
         `<path d="${outside}" fill-rule="evenodd" fill="${theme.background.slice(0, 7)}" style="filter:brightness(0)" opacity="${effect.dim}" pointer-events="none"/>`
       );
     }
-    case 'annotation': {
-      const paths = effect.paths
-        .map(
-          (d) =>
-            `<path d="${escape(d)}" fill="none" stroke="${theme.accent}" stroke-width="2" vector-effect="non-scaling-stroke" pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="${1 - effect.progress}"/>`,
-        )
-        .join('');
-      return (
-        content +
-        `<svg ${attrs(effect.box)} viewBox="0 0 100 100" preserveAspectRatio="none">${paths}</svg>`
-      );
-    }
+    case 'annotation':
+      return content + renderAnnotation(effect, theme);
     case 'privacy': {
       if (effect.mode === 'mask')
         return content + rect(effect.box, `fill="${theme.background.slice(0, 7)}"`);
@@ -259,25 +295,56 @@ function renderLayer(
   for (const [index, effect] of layer.effects.entries())
     content = composite(effect, content, layer, frame.theme, id + 'e' + index);
   const c = center(layer.box);
-  content = `<g transform="translate(${layer.offsetX} 0) rotate(${layer.rotationDegrees} ${c.x} ${c.y})">${content}</g>`;
-  if (layer.wipe < 1)
-    content = clipTo(
-      id + 'wipe',
-      { x: 0, y: 0, width: frame.viewport.widthPx * layer.wipe, height: frame.viewport.heightPx },
-      content,
-    );
+  const scale = layer.transitionScale;
+  content = `<g transform="translate(${layer.offsetX} ${layer.offsetY}) matrix(${scale} 0 0 ${scale} ${c.x * (1 - scale)} ${c.y * (1 - scale)}) rotate(${layer.rotationDegrees} ${c.x} ${c.y})">${content}</g>`;
+  if (layer.wipeRect) content = clipTo(id + 'wipe', layer.wipeRect, content);
   return `<g data-clip-id="${escape(layer.clipId)}" opacity="${layer.opacity}" style="mix-blend-mode:${layer.blendMode}">${content}</g>`;
 }
 /** 主轨与根画布共用作品底板；标记和纹理均在当前独立 SVG 内解析。 */
 function backdrop(box: Box, theme: Theme, prefix: string) {
-  return (
-    rect(box, `fill="${theme.background}"`) +
-    rect(box, `fill="url(#${prefix}glow)"`) +
-    rect(box, `fill="url(#${prefix}dots)"`)
-  );
+  const pattern = theme.surfacePattern ?? 'dots';
+  let surface = rect(box, `fill="${theme.background}"`) + rect(box, `fill="url(#${prefix}glow)"`);
+  if (pattern !== 'clean') surface += rect(box, `fill="url(#${prefix}${pattern})"`);
+  if (pattern === 'blueprint') {
+    const arm = Math.min(box.width, box.height) / 160;
+    const marks = [box.x + 4 * arm, box.x + box.width - 4 * arm].flatMap((x) =>
+      [box.y + 4 * arm, box.y + box.height - 4 * arm].map(
+        (y) => `M${x - arm} ${y}h${2 * arm}M${x} ${y - arm}v${2 * arm}`,
+      ),
+    );
+    surface += `<path d="${marks.join(' ')}" fill="none" stroke="${theme.foreground}" stroke-width="${arm / 5}" opacity="0.42"/>`;
+  }
+  return surface;
 }
 function frameDefs(theme: Theme, prefix: string, unit: number) {
-  return `<defs><radialGradient id="${prefix}glow" cx="0.48" cy="0" r="0.86"><stop offset="0" stop-color="${theme.accent}" stop-opacity="0.10"/><stop offset="1" stop-color="${theme.accent}" stop-opacity="0"/></radialGradient><pattern id="${prefix}dots" width="${24 * unit}" height="${24 * unit}" patternUnits="userSpaceOnUse"><circle cx="${12 * unit}" cy="${12 * unit}" r="${unit}" fill="${theme.foreground}" opacity="0.06"/></pattern><marker id="${prefix}arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0.8 0.8L7.2 4L0.8 7.2L2.2 4Z" fill="context-stroke"/></marker></defs>`;
+  const pattern = theme.surfacePattern ?? 'dots';
+  const dark = isDarkBackground(theme.background);
+  const ink = theme.foreground;
+  const glowInk = pattern === 'paper' ? '#dba55c' : theme.accent;
+  const glow = (dark ? 0.12 : 0.075) * (pattern === 'clean' ? 0.35 : 1);
+  let tile = '';
+  let size = 24;
+  switch (pattern) {
+    case 'dots':
+      tile = `<circle cx="12" cy="12" r="1.1" fill="${ink}"/>`;
+      break;
+    case 'grid':
+      size = 28;
+      tile = `<path d="M0 28V0H28" fill="none" stroke="${ink}"/>`;
+      break;
+    case 'paper':
+      size = 18;
+      tile = `<path d="M0 3.5H18 M0 12H18" stroke="${ink}" stroke-width=".55"/><g fill="${ink}"><circle cx="4.1" cy="7" r=".65"/><circle cx="13" cy="16.4" r=".45"/></g>`;
+      break;
+    case 'blueprint':
+      size = 80;
+      tile = `<path d="M0 80V0H80" fill="none" stroke="${ink}" stroke-width="2"/><path d="M20 0V80 M40 0V80 M60 0V80 M0 20H80 M0 40H80 M0 60H80" stroke="${ink}" opacity=".5"/>`;
+      break;
+  }
+  const texture = tile
+    ? `<pattern id="${prefix}${pattern}" patternUnits="userSpaceOnUse" width="${unit * size}" height="${unit * size}" viewBox="0 0 ${size} ${size}"><g opacity="${dark ? 0.13 : 0.095}">${tile}</g></pattern>`
+    : '';
+  return `<defs><radialGradient id="${prefix}glow" cx="0.48" cy="0" r="0.86"><stop offset="0" stop-color="${glowInk}" stop-opacity="${glow}"/><stop offset="1" stop-color="${glowInk}" stop-opacity="0"/></radialGradient>${texture}<marker id="${prefix}arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0.8 0.8L7.2 4L0.8 7.2L2.2 4Z" fill="context-stroke"/></marker></defs>`;
 }
 /** 输出独立 SVG 片段。素材与自定义表面只接受已光栅化的内嵌帧，缺帧保留可定位占位；公式与选取属性来自可信求值结果。 */
 export function renderFrameToHtml(
@@ -296,5 +363,9 @@ export function renderFrameToHtml(
   const layers = frame.layers
     .map((l, i) => renderLayer(l, frame, prefix + i, mediaFrames, surfaceFrames, prefix))
     .join('');
-  return `<svg class="linetest-frame" xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="all:initial;display:block;isolation:isolate;overflow:hidden;background-color:${theme.background.slice(0, 7)};width:${w}px;height:${h}px;color:${theme.foreground};font-family:${escape(fontName(theme.fontFamily))},sans-serif">${css}${frameDefs(theme, prefix, Math.min(w, h) / 1080)}${backdrop({ x: 0, y: 0, width: w, height: h }, theme, prefix)}${layers}</svg>`;
+  const canvas = { x: 0, y: 0, width: w, height: h };
+  const dip = (frame.dipOverlays ?? [])
+    .map(({ color, opacity }) => rect(canvas, `fill="${color}" opacity="${opacity}"`))
+    .join('');
+  return `<svg class="linetest-frame" xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="all:initial;display:block;isolation:isolate;overflow:hidden;background-color:${theme.background.slice(0, 7)};width:${w}px;height:${h}px;color:${theme.foreground};font-family:${escape(fontName(theme.fontFamily))},sans-serif">${css}${frameDefs(theme, prefix, Math.min(w, h) / 1080)}${backdrop(canvas, theme, prefix)}${layers}${dip}</svg>`;
 }

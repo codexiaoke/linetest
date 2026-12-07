@@ -39,6 +39,8 @@ function evaluateLayer(
     opacity: transform.opacity,
     blendMode: transform.blendMode,
     offsetX: 0,
+    offsetY: 0,
+    transitionScale: 1,
     wipe: 1,
     elements: [],
     effects: [],
@@ -234,6 +236,7 @@ export function evalFrame(
   // 同轨转场的来镜覆盖去镜，作品轨道按语义依次叠放，稳定排序保留同类轨的作者顺序。
   const order = { main: 0, overlay: 1, cue: 2, voice: 2, audio: 3 };
   layers.sort((a, b) => order[a.trackKind] - order[b.trackKind]);
+  const dipOverlays: NonNullable<EvaluatedFrame['dipOverlays']> = [];
   for (const t of transitions) {
     const from = layers.find((l) => l.clipId === t.from.id),
       to = layers.find((l) => l.clipId === t.to.id);
@@ -242,7 +245,15 @@ export function evalFrame(
       layers.splice(layers.indexOf(to), 1);
       layers.splice(layers.indexOf(from) + 1, 0, to);
     }
-    applyTransition(t, from, to, viewport.widthPx);
+    const dip = applyTransition(t, from, to, viewport);
+    if (dip) dipOverlays.push(dip);
   }
-  return { frameIndex, tick, viewport: { ...viewport }, theme: prepared.theme, layers };
+  return {
+    frameIndex,
+    tick,
+    viewport: { ...viewport },
+    theme: prepared.theme,
+    layers,
+    ...(dipOverlays.length > 0 && { dipOverlays }),
+  };
 }

@@ -3,6 +3,7 @@ import type {
   AssetRecord,
   ClipPayload,
   FrameIndex,
+  EffectSpec,
   NormalizedRect,
   PrimitiveObject,
   RationalFps,
@@ -124,7 +125,7 @@ export interface PreparedClip {
 }
 /** 可写入 JSON 缓存的固化值；所有深层成员在准备返回前都会冻结。 */
 export interface PreparedWorkScenes {
-  readonly version: 3;
+  readonly version: 4;
   readonly cacheKey: string;
   readonly fps: Readonly<RationalFps>;
   readonly theme: Readonly<WorkVisualTheme>;
@@ -200,7 +201,11 @@ export type FrameEffect = { id: string; targetElementId?: string } & (
   | { kind: 'zoom'; scale: number; center: Point }
   | { kind: 'focus'; box: Box; dim: number }
   | { kind: 'privacy'; box: Box; mode: 'blur' | 'mask' }
-  | { kind: 'annotation'; box: Box; paths: readonly string[]; progress: number }
+  | (Pick<Extract<EffectSpec, { kind: 'annotation' }>, 'kind' | 'shape' | 'label' | 'color'> & {
+      box: Box;
+      paths: readonly string[];
+      progress: number;
+    })
   | { kind: 'cursor'; point: Point; ripples: readonly { point: Point; progress: number }[] }
 );
 /** 为宿主解码器指定源帧，imageBox 是完整未裁素材在画布上的位置。 */
@@ -240,7 +245,12 @@ export interface FrameLayer {
   opacity: number;
   blendMode: Transform['blendMode'];
   offsetX: number;
+  offsetY: number;
   wipe: number;
+  /** 擦除时在最终画布上的可见矩形。 */
+  wipeRect?: Box;
+  /** 围绕镜头中心的转场缩放，独立于镜头内的推近特效。 */
+  transitionScale: number;
   transitionId?: string;
   /** 同帧参与多处转场时保留先前的配对，最后一处仍由 transitionId 给出。 */
   precedingTransitionIds?: string[];
@@ -257,6 +267,8 @@ export interface EvaluatedFrame {
   viewport: FrameViewport;
   theme: Readonly<WorkVisualTheme>;
   layers: FrameLayer[];
+  /** 过黑或过白在所有轨道合成后覆盖整幅画面，同帧遮罩按作品转场顺序叠放。 */
+  dipOverlays?: { color: string; opacity: number }[];
 }
 /** 与帧质检工具返回的单条问题使用同一契约。 */
 export type LayoutIssue = VideoToolOutput<'inspect_frames'>['frames'][number]['issues'][number];

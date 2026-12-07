@@ -1,3 +1,4 @@
+import { isDarkBackground } from './theme.js';
 import { Graph, layout, type GraphLabel, type NodeLabel, type EdgeLabel } from '@dagrejs/dagre';
 import { codeToKeyedTokens, type KeyedTokensInfo } from '@shikijs/magic-move/core';
 import katex from 'katex';
@@ -80,13 +81,9 @@ async function prepareCode(
   object: Extract<SceneObject, { kind: 'code_stepper' }>,
   theme: Readonly<WorkVisualTheme>,
 ): Promise<Extract<PreparedObject, { kind: 'code_stepper' }>> {
-  // 成片底色为 sRGB，按线性相对亮度选择对比度更高的一套语法色。
-  const linear = (offset: number) => {
-    const channel = parseInt(theme.background.slice(offset, offset + 2), 16) / 255;
-    return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
-  };
-  const luminance = 0.2126 * linear(1) + 0.7152 * linear(3) + 0.0722 * linear(5);
-  const themeName = luminance < 0.179 ? 'github-dark-default' : 'github-light-default';
+  const themeName = isDarkBackground(theme.background)
+    ? 'github-dark-default'
+    : 'github-light-default';
   const lang = isBundled(object.language) ? object.language : 'text';
   const highlighter = await getSingletonHighlighter({ langs: [lang], themes: [themeName] });
   let previous: KeyedTokensInfo | undefined;
@@ -204,40 +201,30 @@ export async function prepareObject(
 }
 
 export function prepareAnnotation(effect: Extract<EffectSpec, { kind: 'annotation' }>): string[] {
+  // 荧光笔、花括号和印章按实际选区尺寸绘制，无需缓存手绘路径。
+  const shape = effect.shape;
+  if (shape === 'highlighter' || shape === 'brace' || shape === 'stamp') return [];
   const generator = rough.generator();
   const options = { seed: hashStableSeed(effect.id), fillStyle: 'solid' };
   // 在统一的 100 × 100 坐标内固化笔画，横竖图使用同一组路径。
-  function draw() {
-    switch (effect.shape) {
-      case 'circle':
-        return generator.ellipse(50, 50, 94, 92, options);
-      case 'underline':
-        return generator.line(2, 92, 98, 92, options);
-      case 'leader':
-        return generator.linearPath(
-          [
-            [2, 96],
-            [55, 12],
-            [98, 12],
-          ],
-          options,
-        );
-      case 'highlighter':
-        return generator.rectangle(2, 18, 96, 64, options);
-      case 'brace':
-        return generator.linearPath(
-          [
-            [20, 4],
-            [55, 50],
-            [20, 96],
-          ],
-          options,
-        );
-      case 'stamp':
-        return generator.rectangle(6, 12, 88, 76, options);
-    }
+  let drawable;
+  switch (shape) {
+    case 'circle':
+      drawable = generator.ellipse(50, 50, 94, 92, options);
+      break;
+    case 'underline':
+      drawable = generator.line(2, 92, 98, 92, options);
+      break;
+    case 'leader':
+      drawable = generator.linearPath(
+        [
+          [2, 96],
+          [55, 12],
+          [98, 12],
+        ],
+        options,
+      );
   }
-  const drawable = draw();
   return generator.toPaths(drawable).map((path) => path.d);
 }
 

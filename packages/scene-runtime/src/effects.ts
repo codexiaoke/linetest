@@ -12,6 +12,20 @@ import { clamp, mix, sampleEase } from './math-sampling.js';
 
 import { cameraBox } from './placement.js';
 
+type CameraEffect = Extract<PreparedClip['effects'][number]['effect'], { kind: 'zoom' | 'focus' }>;
+/** 从原始时间进度独立采样入场、保持与回拉；零时长段不参与除法。 */
+function envelope(effect: CameraEffect, time: number) {
+  const enterFraction = effect.enterFraction ?? 0.22;
+  const exitFraction = effect.exitFraction ?? 0.22;
+  const total = Math.max(1, enterFraction + exitFraction);
+  const enter = enterFraction / total;
+  const exit = exitFraction / total;
+  const ease = effect.kind === 'zoom' ? (effect.easing ?? 'smooth') : 'smooth';
+  if (time < enter) return sampleEase(ease, time / enter);
+  if (time > 1 - exit) return 1 - sampleEase(ease, (time - (1 - exit)) / exit);
+  return 1;
+}
+
 type Click = Point & { readonly tick: number };
 /** 两个控制点分别沿前后相邻路段的切线，时间只取本次抽帧所在的源刻度。 */
 function cursorCoordinate(
@@ -48,22 +62,36 @@ export function evaluateEffects(
     if (effect.targetElementId !== undefined && !target) continue;
     const base = cameraBox(target?.box ?? layer.box, effects);
     const common = { id: effect.id, ...(target ? { targetElementId: target.id } : {}) };
-    const progress = sampleEase('smooth', (tick - startTick) / (endTick - startTick));
+    const time = (tick - startTick) / (endTick - startTick);
     const region = 'region' in effect ? relativeBox(base, effect.region) : base;
     switch (effect.kind) {
       case 'zoom':
         effects.push({
           ...common,
           kind: effect.kind,
-          scale: mix(1, effect.scale, progress),
+          scale: mix(1, effect.scale, envelope(effect, time)),
           center: center(region),
         });
         break;
       case 'focus':
-        effects.push({ ...common, kind: effect.kind, box: region, dim: effect.dim });
+        effects.push({
+          ...common,
+          kind: effect.kind,
+          box: region,
+          dim: effect.dim * envelope(effect, time),
+        });
         break;
       case 'annotation':
-        effects.push({ ...common, kind: effect.kind, box: region, paths, progress });
+        effects.push({
+          ...common,
+          kind: effect.kind,
+          box: region,
+          shape: effect.shape,
+          label: effect.label,
+          color: effect.color,
+          paths,
+          progress: sampleEase('smooth', time),
+        });
         break;
       case 'privacy':
         effects.push({ ...common, kind: effect.kind, box: region, mode: effect.mode });

@@ -14,6 +14,12 @@ export interface AudioMixClip {
 /** 每个离屏页只服务一次任务；相同帧省略 PNG 时继续采样已有画布。仅在封装完成后读取成片分块。 */
 export interface OffscreenControls {
   renderSceneHtml(html: string, widthPx: number, heightPx: number): Promise<void>;
+  /** 仅在无外部 FFmpeg 时将视频素材加载进离屏页解码精确源帧。 */
+  loadVideoAsset(assetId: string, mimeType: string, bytesBase64: string): Promise<void>;
+  decodeVideoFrame(
+    assetId: string,
+    seconds: number,
+  ): Promise<{ dataUrl: string; widthPx: number; heightPx: number }>;
   encodeMp4WebCodecs(input: {
     widthPx: number;
     heightPx: number;

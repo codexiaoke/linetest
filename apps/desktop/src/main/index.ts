@@ -113,6 +113,8 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:snapshot');
   ipcMain.removeHandler('workbench:dispatch');
   ipcMain.removeHandler('workbench:asset');
+  ipcMain.removeHandler('workbench:custom-scene');
+  ipcMain.removeHandler('workbench:preflight-export');
   ipcMain.removeHandler('workbench:capture-windows');
   ipcMain.removeHandler('workbench:capture-events');
   nativeTheme.off('updated', host.broadcast);
@@ -189,6 +191,14 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('workbench:asset', (event, raw: unknown) => {
         authorize(event);
         return host.readAsset(raw);
+      });
+      ipcMain.handle('workbench:custom-scene', (event, raw: unknown) => {
+        authorize(event);
+        return host.readCustomScene(raw);
+      });
+      ipcMain.handle('workbench:preflight-export', (event, raw: unknown) => {
+        authorize(event);
+        return host.preflightExport(raw);
       });
       ipcMain.handle('workbench:capture-windows', (event) => {
         authorize(event);

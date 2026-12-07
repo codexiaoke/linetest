@@ -12,9 +12,8 @@ import {
   statSync,
 } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { basename, delimiter, dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { shellPath } from 'shell-path';
 import {
   NARRATION_DUCKING,
   narrationDuckWindows,
@@ -25,7 +24,7 @@ import {
 import type { PreparedWorkScenes } from '@linetest/scene-runtime';
 import type { AudioMixClip } from '../offscreen/protocol.js';
 import { safeExportTitle } from './export-path.js';
-import { verifyFfmpegLicenseBanner } from './ffmpeg-license.js';
+import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import { workPath } from './acp-policy.js';
 import {
   prepareOffscreenFrames,
@@ -38,35 +37,7 @@ export { verifyFfmpegLicenseBanner } from './ffmpeg-license.js';
 
 const run = promisify(execFile);
 
-async function findFfmpeg(explicitPath: string | undefined, signal: AbortSignal) {
-  const command = explicitPath ?? process.env.LINETEST_FFMPEG_PATH ?? 'ffmpeg';
-  async function probe(env: NodeJS.ProcessEnv) {
-    try {
-      const { stdout, stderr } = await run(command, ['-version'], {
-        env,
-        signal,
-        timeout: 10_000,
-        killSignal: 'SIGKILL',
-      });
-      verifyFfmpegLicenseBanner(stdout + '\n' + stderr);
-      return { command, env };
-    } catch (error) {
-      signal.throwIfAborted();
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
-      throw error;
-    }
-  }
-  const found = await probe(process.env);
-  if (found || command !== 'ffmpeg') return found;
-  const loginPath = await shellPath().catch(() => '');
-  signal.throwIfAborted();
-  if (loginPath && loginPath !== process.env.PATH)
-    return probe({
-      ...process.env,
-      PATH: [process.env.PATH, loginPath].filter(Boolean).join(delimiter),
-    });
-}
-type Ffmpeg = NonNullable<Awaited<ReturnType<typeof findFfmpeg>>>;
+type Ffmpeg = VerifiedFfmpeg;
 type Scenes = Awaited<ReturnType<typeof prepareOffscreenFrames>>;
 type AudioInput = AudioMixClip & { path: string };
 
@@ -236,7 +207,7 @@ async function writeFrames(
   let previousHtml: string | undefined, png: Buffer | undefined;
   for (let index = 0; index < scenes.totalFrames; index++) {
     signal.throwIfAborted();
-    const { html } = scenes.at(index, 'export');
+    const { html } = await scenes.at(index, 'export', rasterizer.callPage);
     // Chromium 静止时可能没有新 paint；重复送入同一位图，不能据重绘次数推算时长。
     const changed = html !== previousHtml;
     if (changed || !png) png = await rasterizer.capture(html);
@@ -421,13 +392,14 @@ export async function exportWorkToMp4(
     ? resolve(outputPath)
     : defaultOutputPath(workDirectory, work.metadata.title);
   if (extname(path).toLowerCase() !== '.mp4') throw new Error('成片路径必须以 .mp4 结尾');
-  const ffmpeg = await findFfmpeg(options.ffmpegPath, signal);
+  const ffmpeg = await findVerifiedFfmpeg(options.ffmpegPath, signal);
   const scenes = await prepareOffscreenFrames(
     { ...work, fps: preset.fps },
     preset,
     signal,
     workDirectory,
     true,
+    ffmpeg,
   );
   const audio = audioInputs(work, scenes.prepared, workDirectory);
   signal.throwIfAborted();

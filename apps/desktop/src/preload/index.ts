@@ -1,8 +1,10 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
+  AspectRatioSchema,
   AssetBinarySchema,
   CaptureEventsSchema,
   CaptureWindowSchema,
+  ExportPreflightSchema,
   IdSchema,
   DesktopRequestSchema,
   WorkbenchSnapshotSchema,
@@ -24,6 +26,21 @@ const bridge: DesktopBridgeApi = {
   async readAsset(assetId) {
     const raw: unknown = await ipcRenderer.invoke('workbench:asset', IdSchema.parse(assetId));
     return AssetBinarySchema.parse(raw);
+  },
+  async readCustomScene(scenePath) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:custom-scene',
+      IdSchema.parse(scenePath),
+    );
+    if (typeof raw !== 'string') throw new Error('自定义画面编译结果无效');
+    return raw;
+  },
+  async preflightExport(aspectRatios) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:preflight-export',
+      aspectRatios ? AspectRatioSchema.array().parse(aspectRatios) : undefined,
+    );
+    return ExportPreflightSchema.parse(raw);
   },
   async getSnapshot() {
     const value: unknown = await ipcRenderer.invoke('workbench:snapshot');

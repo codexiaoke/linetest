@@ -7,3 +7,4 @@ export {
 export { useWorkSnapshot } from './useWorkSnapshot';
 export { AssetReaderContext, AssetCache, type AssetContent } from './asset-cache';
 export { CaptureBridge, CaptureBridgeContext, useCaptureEvents } from './capture-bridge';
+export { SceneBridge, SceneBridgeContext, useCustomSceneSources } from './scene-bridge';

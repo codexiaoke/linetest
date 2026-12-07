@@ -2,6 +2,7 @@ import { realpathSync } from 'node:fs';
 import {
   AGENT_PRESETS,
   agentCacheKey,
+  AspectRatioSchema,
   DesktopRequestSchema,
   IdSchema,
   WorkbenchSnapshotSchema,
@@ -17,6 +18,8 @@ import {
 import { AcpHostManager } from './acp-host.js';
 import { AcpPolicy } from './acp-policy.js';
 import { ingestAsset, readAssetBytes } from './asset-ingest.js';
+import { loadCompiledCustomScene, validateCustomScenePath } from './custom-scene-compiler.js';
+import { runExportPreflight } from './export-preflight.js';
 import { generateNarration, type TtsSynthesizer } from './tts-service.js';
 import { exportSubtitles } from './subtitle-exporter.js';
 import { AppConfigStore } from './config-store.js';
@@ -389,6 +392,37 @@ export class WorkbenchHostController {
     )
       throw new Error('读取期间作品或素材登记已变更');
     return { mimeType, bytes: new Uint8Array(bytes) };
+  }
+  /** 仅编译并返回当前正式作品或试看投影中实际引用的自定义画面纯 JS 源码。 */
+  async readCustomScene(raw: unknown): Promise<string> {
+    const scenePath = validateCustomScenePath(IdSchema.parse(raw));
+    await this.lifecycle;
+    const editor = this.current?.editor;
+    if (!editor || this.closed) throw new Error('请先打开作品');
+    const view = editor.view();
+    const referenced = view.work.tracks.some((track) =>
+      track.clips.some((clip) =>
+        clip.takes.some(
+          (take) => take.payload.kind === 'custom_scene' && take.payload.path === scenePath,
+        ),
+      ),
+    );
+    if (!referenced) throw new Error('自定义画面未在当前作品中引用：' + scenePath);
+    return loadCompiledCustomScene(editor.repo.directory, scenePath);
+  }
+  /** 导出前只读预检：检查素材缺失/指纹、授权状态、自定义画面编译与关键帧排版。 */
+  async preflightExport(raw?: unknown) {
+    const aspectRatios =
+      raw === undefined ? undefined : AspectRatioSchema.array().min(1).parse(raw);
+    await this.lifecycle;
+    const repo = this.current?.editor.repo;
+    if (!repo || this.closed) throw new Error('请先打开作品');
+    return runExportPreflight(
+      repo.work,
+      repo.directory,
+      aspectRatios ?? [repo.work.aspectRatio],
+      this.shutdown.signal,
+    );
   }
   /** 系统只读枚举随工作台退出取消；路径绝不由 renderer 提供。 */
   async listCaptureWindows() {

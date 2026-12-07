@@ -187,11 +187,17 @@ function fakeFfmpeg(root: string, waitForCancel: boolean) {
     `#!${process.execPath}
 const fs = require('node:fs');
 const args = process.argv.slice(2);
+const png = Buffer.from(${JSON.stringify(png.toString('base64'))}, 'base64');
 if (args[0] === '-version') {
   fs.writeFileSync(${JSON.stringify(join(root, 'version'))}, 'checked');
   console.log(${JSON.stringify(banner)});
 } else if (args.includes('lavfi')) {
   process.exitCode = 1;
+} else if (args.includes('image2pipe') && args.at(-1) === '-') {
+  // 模拟离屏视频抽帧：按请求的帧数连续输出合法 PNG 字节流。
+  const framesArg = args.indexOf('-frames:v');
+  const count = framesArg >= 0 ? Math.max(1, Number(args[framesArg + 1])) : 1;
+  process.stdout.write(Buffer.concat(Array.from({ length: count }, () => png)));
 } else {
   const temp = args.at(-1);
   fs.writeFileSync(temp, 'partial');
@@ -202,7 +208,6 @@ if (args[0] === '-version') {
   process.stdin.on('end', () => {
     if (${waitForCancel}) { setInterval(() => {}, 1000); return; }
     const bytes = Buffer.concat(chunks);
-    const png = Buffer.from(${JSON.stringify(png.toString('base64'))}, 'base64');
     const frames = bytes.length / png.length;
     for (let i = 0; i < bytes.length; i += png.length) {
       if (!bytes.subarray(i, i + png.length).equals(png)) process.exit(2);
@@ -437,4 +442,111 @@ it('外部登记图片只在用户主动导出时送入离屏页，ACP 质检不
     rasterizer: factory,
   });
   expect(capture.mock.calls[0]?.[0]).toContain('data:image/png;base64,' + png.toString('base64'));
+});
+
+it('录屏/视频素材与 custom_scene 均可经离屏管线真实解码、渲染并完成 MP4 导出', async () => {
+  const root = temporary();
+  mkdirSync(join(root, 'assets/captures'), { recursive: true });
+  mkdirSync(join(root, 'scenes'), { recursive: true });
+  const fakeVideo = Buffer.from('synthetic-mp4-bytes');
+  writeFileSync(join(root, 'assets/captures/rec.mp4'), fakeVideo);
+  writeFileSync(
+    join(root, 'scenes/meter.ts'),
+    `export function renderFrame(ctx: { localFrame: number; width: number }): string {
+      return \`<rect data-scene="meter" x="10" y="10" width="\${ctx.width - 20}" height="40"/><text x="24" y="36">帧-\${ctx.localFrame}</text>\`;
+    }`,
+  );
+  const work = coreDomain.create('视频与自定义', '16:9');
+  work.assets.push({
+    id: 'cap',
+    sha256: createHash('sha256').update(fakeVideo).digest('hex'),
+    kind: 'video',
+    licenseStatus: 'owned',
+    location: { kind: 'archived', path: 'assets/captures/rec.mp4' },
+  });
+  work.tracks[0]?.clips.push(
+    clip('rec', { kind: 'media', assetId: 'cap' }, 0, 5005),
+    clip('meter', { kind: 'custom_scene', path: 'scenes/meter.ts', props: {} }, 5005, 10010),
+  );
+  const capture = vi.fn<(html: string) => Promise<Buffer>>(async () => png);
+  const outPath = join(root, 'mixed.mp4');
+  await exportWorkToMp4(work, preset, outPath, new AbortController().signal, () => {}, root, {
+    ffmpegPath: fakeFfmpeg(root, false),
+    rasterizer: () => ({ capture, dispose() {} }),
+  });
+  expect(existsSync(outPath)).toBe(true);
+  const htmls = capture.mock.calls.map((c) => c[0]);
+  expect(htmls.some((h) => h.includes('data:image/png;base64,' + png.toString('base64')))).toBe(
+    true,
+  );
+  expect(htmls.some((h) => h.includes('data-scene="meter"') && h.includes('帧-0'))).toBe(true);
+});
+
+it('readCustomScene 仅编译作品引用文件；preflightExport 检出缺失素材、未确认授权与非法自定义画面', async () => {
+  const root = temporary(),
+    directory = join(root, 'work');
+  mkdirSync(join(directory, 'scenes'), { recursive: true });
+  writeFileSync(
+    join(directory, 'scenes/good.ts'),
+    `export function renderFrame(ctx: { localFrame: number }): string { return '<text>' + ctx.localFrame + '</text>'; }`,
+  );
+  writeFileSync(
+    join(directory, 'scenes/bad.ts'),
+    `export function renderFrame(): string { return String(Math.random()); }`,
+  );
+  const host = new WorkbenchHostController({ config: new AppConfigStore(join(root, 'cfg')) });
+  try {
+    await host.dispatch({ type: 'create_work', title: '预检', directory });
+    await host.dispatch({
+      type: 'command',
+      command: {
+        type: 'register_asset',
+        asset: {
+          id: 'missing-pic',
+          sha256: '2'.repeat(64),
+          kind: 'image',
+          licenseStatus: 'unconfirmed',
+          location: { kind: 'archived', path: 'assets/missing.png' },
+        },
+      },
+    });
+    await host.dispatch({
+      type: 'command',
+      command: {
+        type: 'add_clip',
+        trackId: 'main',
+        clip: clip('c1', { kind: 'custom_scene', path: 'scenes/good.ts', props: {} }, 0, 30000),
+      },
+    });
+    await host.dispatch({
+      type: 'command',
+      command: {
+        type: 'add_clip',
+        trackId: 'main',
+        clip: clip('c2', { kind: 'media', assetId: 'missing-pic' }, 30000, 60000),
+      },
+    });
+    const compiled = await host.readCustomScene('scenes/good.ts');
+    expect(compiled).toContain('renderFrame');
+    await expect(host.readCustomScene('scenes/bad.ts')).rejects.toThrow('未在当前作品中引用');
+
+    await host.dispatch({
+      type: 'command',
+      command: {
+        type: 'add_clip',
+        trackId: 'main',
+        clip: clip('c3', { kind: 'custom_scene', path: 'scenes/bad.ts', props: {} }, 60000, 90000),
+      },
+    });
+    const report = await host.preflightExport(['16:9', '9:16']);
+    expect(report.ok).toBe(false);
+    expect(report.issues).toContainEqual(
+      expect.objectContaining({ severity: 'error', category: 'missing_asset' }),
+    );
+    expect(report.issues).toContainEqual(
+      expect.objectContaining({ severity: 'error', category: 'custom_scene' }),
+    );
+  } finally {
+    await host.close();
+  }
 });

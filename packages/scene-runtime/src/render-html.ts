@@ -83,6 +83,8 @@ function renderPart(p: Part, theme: Theme, id: string, arrowId: string): string 
     }
     case 'formula':
       return `<foreignObject ${attrs(p.box)} overflow="visible" opacity="${p.opacity}"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;white-space:nowrap;font-size:${p.fontPx}px;color:${theme.foreground}">${p.html}</div></foreignObject>`;
+    case 'svg':
+      return p.opacity < 1 ? `<g opacity="${p.opacity}">${p.markup}</g>` : p.markup;
   }
 }
 function renderElement(e: FrameElement, theme: Theme, id: string, arrowId: string): string {

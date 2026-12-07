@@ -8,6 +8,7 @@ import type {
   PreparedWorkScenes,
 } from './frame-types.js';
 import { evaluateEffects } from './effects.js';
+import { evaluateCustomScene, type CustomSceneSources } from './custom-scene.js';
 import { clamp } from './math-sampling.js';
 import { clipLayout, evaluateMedia, frameTick } from './media.js';
 import { evaluatePrimitives } from './primitives/index.js';
@@ -18,9 +19,11 @@ import { applyTransition, transitionAt } from './transitions.js';
 function evaluateLayer(
   work: PreparedWorkScenes,
   clip: PreparedClip,
+  frameIndex: FrameIndex,
   tick: number,
   view: FrameViewport,
   clicks: MediaClicks,
+  customScenes: CustomSceneSources,
   subtitleRow: number,
 ): FrameLayer | undefined {
   const { payload, trackKind } = clip;
@@ -62,19 +65,66 @@ function evaluateLayer(
     if (!media) return;
     layer.media = media;
   } else if (payload.kind === 'custom_scene') {
-    const font = Math.min(box.width, box.height) * 0.04;
-    layer.elements = [
-      {
-        id: clip.id,
-        kind: 'custom_scene',
-        box,
+    const compiled = Object.hasOwn(customScenes, payload.path)
+      ? customScenes[payload.path]
+      : undefined;
+    if (compiled !== undefined) {
+      const totalFrames = Math.max(1, clip.timing.endFrame - clip.timing.startFrame);
+      const localFrame = clamp(frameIndex - clip.timing.startFrame, 0, totalFrames - 1);
+      const progress = totalFrames <= 1 ? 1 : localFrame / (totalFrames - 1);
+      const evaluated = evaluateCustomScene(compiled, {
+        frameIndex,
+        localFrame,
+        totalFrames,
+        progress,
         width: box.width,
         height: box.height,
-        opacity: 1,
-        actions: [],
-        parts: [textPart('自定义画面尚未接入', font, font, font)],
-      },
-    ];
+        fps: work.fps,
+        theme: work.theme,
+        props: payload.props,
+      });
+      layer.elements = [
+        {
+          id: clip.id,
+          kind: 'custom_scene',
+          box,
+          width: box.width,
+          height: box.height,
+          opacity: 1,
+          actions: [],
+          parts: [{ kind: 'svg', markup: evaluated.svg, opacity: 1 }],
+        },
+        ...(evaluated.elements ?? []).map((item) => ({
+          id: item.id,
+          kind: 'custom_scene' as const,
+          box: {
+            x: box.x + item.box.x,
+            y: box.y + item.box.y,
+            width: item.box.width,
+            height: item.box.height,
+          },
+          width: item.box.width,
+          height: item.box.height,
+          opacity: 1,
+          actions: [],
+          parts: [],
+        })),
+      ];
+    } else {
+      const font = Math.min(box.width, box.height) * 0.04;
+      layer.elements = [
+        {
+          id: clip.id,
+          kind: 'custom_scene',
+          box,
+          width: box.width,
+          height: box.height,
+          opacity: 1,
+          actions: [],
+          parts: [textPart('自定义画面待加载', font, font, font)],
+        },
+      ];
+    }
   } else {
     return;
   }
@@ -93,6 +143,7 @@ export function evalFrame(
   frameIndex: FrameIndex,
   viewport: FrameViewport,
   mediaClicks: MediaClicks = {},
+  customScenes: CustomSceneSources = {},
 ): EvaluatedFrame {
   if (!Number.isSafeInteger(frameIndex) || frameIndex < 0)
     throw new RangeError('帧号必须是非负安全整数');
@@ -132,7 +183,16 @@ export function evalFrame(
   for (const clip of prepared.clips) {
     if (!active.has(clip.id)) continue;
     const sample = clamp(tick, clip.timing.range.startTick, clip.timing.range.endTick - 1);
-    const layer = evaluateLayer(prepared, clip, sample, viewport, mediaClicks, subtitleRow);
+    const layer = evaluateLayer(
+      prepared,
+      clip,
+      frameIndex,
+      sample,
+      viewport,
+      mediaClicks,
+      customScenes,
+      subtitleRow,
+    );
     if (!layer) continue;
     if (layer.trackKind === 'cue' || layer.trackKind === 'voice') subtitleRow++;
     layers.push(layer);

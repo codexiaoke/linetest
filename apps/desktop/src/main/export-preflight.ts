@@ -1,0 +1,188 @@
+import { statSync } from 'node:fs';
+import {
+  ExportPreflightSchema,
+  type AspectRatio,
+  type ExportPreflight,
+  type ExportPreflightIssue,
+  type WorkDocument,
+} from '@linetest/contracts';
+import { resolveTimeline } from '@linetest/core';
+import {
+  evalFrame,
+  inspectFrameLayout,
+  prepareWorkScenes,
+  type CustomSceneSources,
+} from '@linetest/scene-runtime';
+import { workPath } from './acp-policy.js';
+import { fileDigest } from './asset-ingest.js';
+import { loadCompiledCustomScene } from './custom-scene-compiler.js';
+
+/** 收集每个片段需要抽检的代表帧号（首帧与中点帧），控制预检耗时在毫秒级。 */
+function representativeFrames(
+  timeline: ReturnType<typeof resolveTimeline>,
+  maxSamples = 24,
+): number[] {
+  const set = new Set<number>([0]);
+  for (const clip of timeline.clips) {
+    set.add(clip.startFrame);
+    if (clip.endFrame > clip.startFrame + 1) {
+      set.add(Math.floor((clip.startFrame + clip.endFrame) / 2));
+    }
+    if (set.size >= maxSamples) break;
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+/**
+ * 导出前统一预检（FR-12）：
+ * 核对活跃素材文件是否存在及指纹匹配、授权确认状态、自定义画面能否通过沙箱编译，
+ * 以及指定画幅下关键帧的排版溢出/重叠告警。
+ */
+export async function runExportPreflight(
+  work: WorkDocument,
+  directory: string,
+  aspectRatios: readonly AspectRatio[] = [work.aspectRatio],
+  signal?: AbortSignal,
+): Promise<ExportPreflight> {
+  const issues: ExportPreflightIssue[] = [];
+  const activeAssetIds = new Set<string>();
+  const customScenePaths = new Set<string>();
+
+  for (const track of work.tracks) {
+    for (const clip of track.clips) {
+      const payload = clip.takes.find((t) => t.id === clip.activeTakeId)?.payload;
+      if (!payload) continue;
+      if (payload.kind === 'media') activeAssetIds.add(payload.assetId);
+      if (payload.kind === 'narration' && payload.assetId) activeAssetIds.add(payload.assetId);
+      if (payload.kind === 'custom_scene') customScenePaths.add(payload.path);
+    }
+  }
+
+  // 1. 素材存在性、内容指纹与授权状态
+  for (const asset of work.assets) {
+    if (!activeAssetIds.has(asset.id)) continue;
+    signal?.throwIfAborted();
+    let file: string;
+    try {
+      file =
+        asset.location.kind === 'archived'
+          ? workPath(directory, asset.location.path)
+          : asset.location.path;
+    } catch {
+      issues.push({
+        severity: 'error',
+        category: 'missing_asset',
+        targetId: asset.id,
+        message: '素材路径非法或越界：' + asset.location.path,
+      });
+      continue;
+    }
+    const stat = statSync(file, { throwIfNoEntry: false });
+    if (!stat?.isFile()) {
+      issues.push({
+        severity: 'error',
+        category: 'missing_asset',
+        targetId: asset.id,
+        message: '素材文件缺失：' + asset.location.path,
+      });
+      continue;
+    }
+    try {
+      const digest = await fileDigest(file);
+      if (digest !== asset.sha256) {
+        issues.push({
+          severity: 'error',
+          category: 'missing_asset',
+          targetId: asset.id,
+          message: '素材内容已变动（指纹不符）：' + asset.location.path,
+        });
+      }
+    } catch {
+      issues.push({
+        severity: 'error',
+        category: 'missing_asset',
+        targetId: asset.id,
+        message: '无法读取素材文件：' + asset.location.path,
+      });
+    }
+    if (asset.licenseStatus === 'unconfirmed' || asset.licenseStatus === 'restricted') {
+      issues.push({
+        severity: 'warning',
+        category: 'unconfirmed_license',
+        targetId: asset.id,
+        message:
+          (asset.licenseStatus === 'restricted' ? '素材授权受限：' : '素材尚未确认授权：') +
+          asset.location.path,
+      });
+    }
+  }
+
+  // 2. 自定义画面编译与静态安全门禁检查
+  const customScenes: Record<string, string> = Object.create(null);
+  for (const scenePath of customScenePaths) {
+    signal?.throwIfAborted();
+    try {
+      customScenes[scenePath] = loadCompiledCustomScene(directory, scenePath);
+    } catch (error) {
+      issues.push({
+        severity: 'error',
+        category: 'custom_scene',
+        targetId: scenePath,
+        message:
+          '自定义画面校验失败（' +
+          scenePath +
+          '）：' +
+          (error instanceof Error ? error.message : String(error)),
+      });
+    }
+  }
+
+  // 3. 按目标画幅抽检关键帧排版（截断 / 重叠 / 安全区溢出）
+  const ratios = aspectRatios.length > 0 ? [...new Set(aspectRatios)] : [work.aspectRatio];
+  const timeline = resolveTimeline(work);
+  const prepared = await prepareWorkScenes(work, timeline);
+  const sampleFrames = representativeFrames(timeline);
+  const reportedLayout = new Set<string>();
+  for (const aspectRatio of ratios) {
+    const viewport =
+      aspectRatio === '9:16'
+        ? { aspectRatio, widthPx: 1080, heightPx: 1920 }
+        : { aspectRatio, widthPx: 1920, heightPx: 1080 };
+    for (const frameIndex of sampleFrames) {
+      signal?.throwIfAborted();
+      try {
+        const frame = evalFrame(
+          prepared,
+          frameIndex,
+          viewport,
+          {},
+          customScenes as CustomSceneSources,
+        );
+        for (const issue of inspectFrameLayout(frame)) {
+          const dedupeKey = aspectRatio + ':' + issue.kind + ':' + issue.elementIds.join(',');
+          if (reportedLayout.has(dedupeKey)) continue;
+          reportedLayout.add(dedupeKey);
+          issues.push({
+            severity: 'warning',
+            category: 'layout',
+            message: `[${aspectRatio} · F${frameIndex}] ${issue.message}`,
+          });
+        }
+      } catch (error) {
+        issues.push({
+          severity: 'error',
+          category: 'custom_scene',
+          message:
+            `[${aspectRatio} · F${frameIndex}] 画面求值失败：` +
+            (error instanceof Error ? error.message : String(error)),
+        });
+        break;
+      }
+    }
+  }
+
+  return ExportPreflightSchema.parse({
+    ok: !issues.some((i) => i.severity === 'error'),
+    issues,
+  });
+}

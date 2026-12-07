@@ -161,8 +161,71 @@ function currentEncoder() {
   return encoder;
 }
 
+const videoAssets = new Map<string, { video: HTMLVideoElement; url: string }>();
+
+function waitVideoEvent(video: HTMLVideoElement, event: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const done = (error?: unknown) => {
+      clearTimeout(timer);
+      video.removeEventListener(event, onReady);
+      video.removeEventListener('error', onError);
+      if (error) reject(error);
+      else resolve();
+    };
+    const onReady = () => done();
+    const onError = () => done(new Error(video.error?.message || '离屏视频解码失败'));
+    const timer = setTimeout(() => done(new Error('离屏视频解码超时')), 15_000);
+    video.addEventListener(event, onReady);
+    video.addEventListener('error', onError);
+  });
+}
+
+async function loadVideoAsset(assetId: string, mimeType: string, bytesBase64: string) {
+  const existing = videoAssets.get(assetId);
+  if (existing) return;
+  const bytes = Uint8Array.from(atob(bytesBase64), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+  const video = document.createElement('video');
+  video.muted = true;
+  video.preload = 'auto';
+  const loaded = waitVideoEvent(video, 'loadeddata');
+  video.src = url;
+  try {
+    await loaded;
+    videoAssets.set(assetId, { video, url });
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw error;
+  }
+}
+
+async function decodeVideoFrame(assetId: string, seconds: number) {
+  const entry = videoAssets.get(assetId);
+  if (!entry) throw new Error('离屏视频素材尚未加载：' + assetId);
+  const { video } = entry;
+  const maxTime =
+    Number.isFinite(video.duration) && video.duration > 0 ? video.duration - 0.0001 : 0;
+  const target = Math.max(0, Math.min(seconds, maxTime));
+  if (video.seeking || Math.abs(video.currentTime - target) > 0.0001) {
+    const seeked = waitVideoEvent(video, 'seeked');
+    video.currentTime = target;
+    await seeked;
+  }
+  const widthPx = Math.max(1, video.videoWidth);
+  const heightPx = Math.max(1, video.videoHeight);
+  const canvas = document.createElement('canvas');
+  canvas.width = widthPx;
+  canvas.height = heightPx;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('无法创建离屏视频取帧画布');
+  ctx.drawImage(video, 0, 0, widthPx, heightPx);
+  return { dataUrl: canvas.toDataURL('image/png'), widthPx, heightPx };
+}
+
 window.__linetestOffscreen = {
   renderSceneHtml,
+  loadVideoAsset,
+  decodeVideoFrame,
   async encodeMp4WebCodecs(input) {
     encoder = await startEncoding(input);
   },

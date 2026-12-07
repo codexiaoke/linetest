@@ -182,7 +182,8 @@ export type Part =
       strokeLinecap?: 'round';
       dashed?: boolean;
     }
-  | { kind: 'formula'; box: Box; fontPx: number; html: string; opacity: number };
+  | { kind: 'formula'; box: Box; fontPx: number; html: string; opacity: number }
+  | { kind: 'svg'; markup: string; opacity: number };
 export interface FrameElement {
   id: string;
   kind: PrimitiveObject['kind'] | 'subtitle' | 'custom_scene';

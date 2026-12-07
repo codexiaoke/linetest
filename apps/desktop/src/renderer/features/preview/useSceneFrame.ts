@@ -10,7 +10,7 @@ import {
   type MediaClicks,
 } from '@linetest/scene-runtime';
 import type { Transform } from '@linetest/contracts';
-import { useCaptureEvents } from '../../shared/state';
+import { useCaptureEvents, useCustomSceneSources } from '../../shared/state';
 import { useMediaFrames } from './useMediaFrames';
 
 /** 先按作品时钟确定要取的源帧，解码后用素材原始宽高完成布局与质检。 */
@@ -66,14 +66,22 @@ export function useSceneFrame(
     () => Object.fromEntries(Array.from(events, ([id, event]) => [id, event.clicks])),
     [events],
   );
+  const customScenePaths = useMemo(() => {
+    const paths = new Set<string>();
+    for (const clip of scene?.clips ?? []) {
+      if (clip.payload.kind === 'custom_scene') paths.add(clip.payload.path);
+    }
+    return [...paths].sort();
+  }, [scene]);
+  const customScenes = useCustomSceneSources(customScenePaths, report);
   const initial = useMemo(() => {
     if (!prepared) return;
     try {
-      return { evaluated: evalFrame(prepared, frame, v, clicks) };
+      return { evaluated: evalFrame(prepared, frame, v, clicks, customScenes) };
     } catch (error) {
       return { error };
     }
-  }, [prepared, frame, v, clicks]);
+  }, [prepared, frame, v, clicks, customScenes]);
   const media = useMediaFrames(work, initial?.evaluated, report);
   const result = useMemo(() => {
     if (!prepared || !initial?.evaluated) return initial;
@@ -90,6 +98,7 @@ export function useSceneFrame(
             frame,
             v,
             clicks,
+            customScenes,
           )
         : initial.evaluated;
       return {
@@ -100,7 +109,7 @@ export function useSceneFrame(
     } catch (error) {
       return { error };
     }
-  }, [prepared, initial, media, frame, v, clicks]);
+  }, [prepared, initial, media, frame, v, clicks, customScenes]);
   useEffect(() => {
     if (result && 'error' in result) report(result.error);
   }, [result, report]);

@@ -10,6 +10,8 @@ import {
   AssetCache,
   CaptureBridge,
   CaptureBridgeContext,
+  SceneBridge,
+  SceneBridgeContext,
 } from '../shared/state';
 import { CaptureHudPage } from '../pages/capture-hud';
 import { AppRouter } from './AppRouter';
@@ -56,25 +58,28 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
     () => (key ? new CaptureBridge(bridge, report) : undefined),
     [key, bridge, report],
   );
+  const sceneBridge = useMemo(() => (key ? new SceneBridge(bridge) : undefined), [key, bridge]);
   useLayoutEffect(() => cache?.retain(assets ?? []), [cache, assets]);
   return (
     <ErrorContext.Provider value={{ message: error, dismiss: () => setError('') }}>
       <CaptureBridgeContext.Provider value={capture}>
-        <AssetReaderContext.Provider value={cache}>
-          <WorkbenchRoot snapshot={snapshot} hud={hud}>
-            {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
-            {!hud &&
-              (snapshot ? (
-                <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
-              ) : (
-                <div className={s.loading}>
-                  {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
-                  <Button onClick={() => window.location.reload()}>重新载入</Button>
-                </div>
-              ))}
-            <ErrorBanner />
-          </WorkbenchRoot>
-        </AssetReaderContext.Provider>
+        <SceneBridgeContext.Provider value={sceneBridge}>
+          <AssetReaderContext.Provider value={cache}>
+            <WorkbenchRoot snapshot={snapshot} hud={hud}>
+              {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
+              {!hud &&
+                (snapshot ? (
+                  <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
+                ) : (
+                  <div className={s.loading}>
+                    {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
+                    <Button onClick={() => window.location.reload()}>重新载入</Button>
+                  </div>
+                ))}
+              <ErrorBanner />
+            </WorkbenchRoot>
+          </AssetReaderContext.Provider>
+        </SceneBridgeContext.Provider>
       </CaptureBridgeContext.Provider>
     </ErrorContext.Provider>
   );

@@ -10,6 +10,16 @@ export {
   sampleSpring,
   interpolateClosedPath,
 } from './math-sampling.js';
+export {
+  compileCustomScene,
+  evaluateCustomScene,
+  sanitizeCustomSceneSvg,
+  validateCustomSceneCode,
+  type CustomSceneContext,
+  type CustomSceneElementBox,
+  type CustomSceneResult,
+  type CustomSceneSources,
+} from './custom-scene.js';
 export { freehandOutline } from './prepare-primitives.js';
 export type {
   ProjectedWork,

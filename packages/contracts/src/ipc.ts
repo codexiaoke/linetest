@@ -9,7 +9,13 @@ import {
   UiThemeSchema,
 } from './config.js';
 import { IdSchema } from './fields.js';
-import { AspectRatioSchema, FrameIndexSchema, TickSchema, TickRangeSchema } from './time.js';
+import {
+  AspectRatioSchema,
+  FrameIndexSchema,
+  TickSchema,
+  TickRangeSchema,
+  type AspectRatio,
+} from './time.js';
 import { ProjectedWorkSchema, WorkDocumentSchema } from './work.js';
 
 /** 命名的整片历史版本快照摘要，供界面查看与回退。 */
@@ -229,6 +235,23 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
 export type DesktopRequest =
   | z.infer<typeof DesktopRequestSchema>
   | Extract<z.input<typeof DesktopRequestSchema>, { type: 'export_subtitles' | 'start_capture' }>;
+/** 导出前预检返回的单条阻塞错误或提醒项。 */
+export const ExportPreflightIssueSchema = z.strictObject({
+  severity: z.enum(['error', 'warning']),
+  category: z.enum(['missing_asset', 'unconfirmed_license', 'layout', 'custom_scene']),
+  message: z.string(),
+  targetId: IdSchema.optional(),
+});
+/** 导出前统一检查结果；存在 error 时阻止直接提交，warning 仅作显式提醒。 */
+export const ExportPreflightSchema = z.strictObject({
+  ok: z.boolean(),
+  issues: z.array(ExportPreflightIssueSchema),
+});
+/** 导出前预检条目类型。 */
+export type ExportPreflightIssue = z.infer<typeof ExportPreflightIssueSchema>;
+/** 导出前统一预检结果。 */
+export type ExportPreflight = z.infer<typeof ExportPreflightSchema>;
+
 /** 预加载层只暴露结构化请求与只读订阅；调用方卸载时须调用订阅返回的清理函数。 */
 export interface DesktopBridgeApi {
   /** 枚举可单独采集的窗口，权限错误原样传回。 */
@@ -237,6 +260,10 @@ export interface DesktopBridgeApi {
   readCaptureEvents?(assetId: string): Promise<CaptureEvents>;
   /** 只按当前作品登记 ID 读取，失效引用或不可读的文件会被拒绝。 */
   readAsset?(assetId: string): Promise<{ mimeType: string; bytes: Uint8Array }>;
+  /** 读取并编译当前作品引用的自定义画面纯 JS 源码，仅限 `scenes/` 与试看暂存区。 */
+  readCustomScene?(scenePath: string): Promise<string>;
+  /** 导出前执行素材完整性、授权状态、自定义画面与关键帧排版预检。 */
+  preflightExport?(aspectRatios?: AspectRatio[]): Promise<ExportPreflight>;
   getSnapshot(): Promise<WorkbenchSnapshot>;
   dispatch(request: DesktopRequest): Promise<void>;
   subscribeSnapshot(listener: (snapshot: WorkbenchSnapshot) => void): () => void;

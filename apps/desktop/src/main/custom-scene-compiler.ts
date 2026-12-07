@@ -1,0 +1,49 @@
+import { lstatSync, readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+import { extname } from 'node:path';
+import { PublishedScenePathSchema, StagingScenePathSchema } from '@linetest/contracts';
+import { compileCustomScene, validateCustomSceneCode } from '@linetest/scene-runtime';
+import { workPath } from './acp-policy.js';
+
+/** 校验自定义画面路径只位于作品 `scenes/` 或 `scenes/.staging/`，拒绝越界与软链接。 */
+export function validateCustomScenePath(path: string): string {
+  const pub = PublishedScenePathSchema.safeParse(path);
+  if (pub.success) return pub.data;
+  const staged = StagingScenePathSchema.safeParse(path);
+  if (staged.success) return staged.data;
+  throw new Error('自定义画面路径不合法：' + path);
+}
+
+/**
+ * 将作品内的自定义画面源文件（`.ts` / `.tsx` / `.js` / `.mjs`）转译为无类型纯 JS，
+ * 并通过 scene-runtime 静态安全门禁与沙箱编译验证。
+ */
+export function transpileCustomSceneSource(raw: string, path: string): string {
+  const ext = extname(path).toLowerCase();
+  if (ext === '.tsx' || ext === '.jsx') {
+    // 禁止未转译的 React JSX 外部依赖；若源码内不含独立 JSX 语法（纯 SVG 模板串）仍可按 TS 剥离。
+    if (/return\s*\(?\s*<[A-Za-z]/.test(raw)) {
+      throw new Error(
+        '自定义画面请直接返回 SVG 字符串（例如 `return \\`<rect .../>\\``），暂不支持 JSX 语法：' +
+          path,
+      );
+    }
+  }
+  const stripped =
+    ext === '.ts' || ext === '.tsx' ? stripTypeScriptTypes(raw, { mode: 'transform' }) : raw;
+  validateCustomSceneCode(stripped);
+  // 预编译一次，确保缺少入口函数或语法错误在加载/预检阶段即刻暴露。
+  compileCustomScene(stripped);
+  return stripped;
+}
+
+/** 从作品目录读取并编译单个自定义画面文件，拒绝软链接越界与缺失文件。 */
+export function loadCompiledCustomScene(directory: string, relativePath: string): string {
+  const normalized = validateCustomScenePath(relativePath);
+  const full = workPath(directory, normalized);
+  const stat = lstatSync(full, { throwIfNoEntry: false });
+  if (!stat || !stat.isFile() || stat.isSymbolicLink())
+    throw new Error('自定义画面文件不存在或不是独立普通文件：' + normalized);
+  const raw = readFileSync(full, 'utf8');
+  return transpileCustomSceneSource(raw, normalized);
+}

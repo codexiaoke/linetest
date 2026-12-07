@@ -25,7 +25,12 @@ function disabledGlobalServers() {
 }
 
 /** Pi 忽略 session/new 的 MCP 清单。只信任宿主创建的空目录，与用户作品和其中的扩展彻底隔离。 */
-export function preparePiSession(directory: string, dirs: string[], bridge: McpServerStdio) {
+export function preparePiSession(
+  directory: string,
+  dirs: string[],
+  bridge: McpServerStdio,
+  extraToolNames: readonly string[] = [],
+) {
   const pi = resolveExecutable('pi', dirs);
   if (!pi) throw new Error('未找到 Pi 可执行文件');
   mkdirSync(join(directory, '.pi'), { mode: 0o700 });
@@ -44,8 +49,8 @@ export function preparePiSession(directory: string, dirs: string[], bridge: McpS
       },
     }),
   );
-  // --no-extensions 也会关闭内置 MCP。只重新加载 builtin:mcp，并限定模型的完整工具清单。
-  const tools = Object.keys(VideoToolSchemas)
+  // --no-extensions 也会关闭内置 MCP。只重新加载 builtin:mcp，并限定模型的完整工具清单（含启用的插件工具）。
+  const tools = [...new Set([...Object.keys(VideoToolSchemas), ...extraToolNames])]
     .map((name) => 'mcp__linetest__' + name)
     .join(',');
   const argv = [

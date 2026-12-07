@@ -40,6 +40,7 @@ import {
 } from './agent-process.js';
 import { preparePiSession } from './pi-session.js';
 import { normalizeSessionConfigs } from './agent-catalog-probe.js';
+import { ACP_DIRECTOR_BOOTSTRAP } from './editing-guide.js';
 
 /** 展开 ACP JSON-RPC RequestError 中的服务端详情，避免界面仅显示笼统的 Internal error。 */
 function formatAcpError(error: unknown, fallback: string): Error {
@@ -200,6 +201,7 @@ export class AcpHostManager {
   private prompting = false;
   private acceptStreamUpdates = false;
   private replayingLoad = false;
+  private primedGuide = false;
   private promptAbort: AbortController | undefined;
   private selection: CanvasSelectionContext | undefined;
   private readonly nativeWrites = new Map<string, string[]>();
@@ -327,7 +329,8 @@ export class AcpHostManager {
       this.lifetime.signal.throwIfAborted();
       const agent = resolveAgent(host.preferredAgent, dirs);
       this.resolvedAgent = agent.spec;
-      this.bridge = new ToolBridgeServer(host.tool, host.pluginTools?.() ?? []);
+      const pluginTools = host.pluginTools?.() ?? [];
+      this.bridge = new ToolBridgeServer(host.tool, pluginTools);
       await (this.listening = this.bridge.listen());
       this.lifetime.signal.throwIfAborted();
       const mcp = {
@@ -348,7 +351,12 @@ export class AcpHostManager {
         isCodex && !process.env.CODEX_PATH ? resolveCodexCli(dirs, dirname(agent.file)) : undefined;
       const cwd = isPi ? this.bridge.directory : host.directory;
       const env = isPi
-        ? preparePiSession(cwd, dirs, mcp)
+        ? preparePiSession(
+            cwd,
+            dirs,
+            mcp,
+            pluginTools.map((t) => t.name),
+          )
         : codexCli
           ? { CODEX_PATH: codexCli }
           : {};
@@ -398,6 +406,7 @@ export class AcpHostManager {
           );
           this.lifetime.signal.throwIfAborted();
           sessionId = saved.sessionId;
+          this.primedGuide = true;
           currentOptions =
             loaded &&
             typeof loaded === 'object' &&
@@ -480,6 +489,11 @@ export class AcpHostManager {
         connection = this.connection;
       if (!connection || !sessionId) throw new Error('ACP 尚未连接');
       const prompt: ContentBlock[] = [{ type: 'text', text }];
+      if (!this.primedGuide) {
+        // 新会话首轮附带精简的 Linetest 导演操作引导，后续轮次不再重复发送；聊天记录仅保留用户原文。
+        prompt.push({ type: 'text', text: ACP_DIRECTOR_BOOTSTRAP });
+        this.primedGuide = true;
+      }
       if (selection) {
         const { image, ...context } = selection;
         prompt.push({ type: 'text', text: JSON.stringify(context) });

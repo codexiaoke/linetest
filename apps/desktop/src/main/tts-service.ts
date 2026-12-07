@@ -5,9 +5,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
+  EditProposalSchema,
   TICKS_PER_SECOND,
   type AssetRecord,
   type Clip,
+  type ModificationCard,
   type Take,
   type NarrationWord,
   type WorkCommand,
@@ -282,4 +284,129 @@ export async function generateNarration(
     );
   }
   editor.command(commands, ensureArchive);
+}
+
+/**
+ * 供 ACP `synthesize_narration` 工具调用的配音提案入口：
+ * - 若片段已定稿锁死，直接返回受锁阻挡修改卡且不触发外部 TTS；
+ * - 合成 WAV 归档后将新旁白候选与精准时长打包为待审修改卡，创作者点击「试看」即可立刻试听并自动播放。
+ */
+export async function synthesizeNarrationDraft(
+  editor: WorkEditor,
+  clipId: string,
+  options: {
+    summary?: string | undefined;
+    text?: string | undefined;
+    voice?: string | undefined;
+    takeLabel?: string | undefined;
+  } = {},
+  injected?: TtsSynthesizer,
+): Promise<{
+  card: ModificationCard;
+  durationTicks: number;
+  wordCount: number;
+  audioAssetId?: string | undefined;
+}> {
+  const { work, directory } = editor.repo;
+  const clip = work.tracks
+    .filter((t) => t.kind === 'voice')
+    .flatMap((t) => t.clips)
+    .find((c) => c.id === clipId);
+  const take = clip?.takes.find((t) => t.id === clip.activeTakeId);
+  if (!clip || !take || take.payload.kind !== 'narration')
+    throw new Error('请选择人声轨上的旁白片段');
+  const text = normalized(options.text ?? take.payload.text);
+  if (!text) throw new Error('旁白文本为空');
+  const summary = options.summary?.trim() || `为旁白「${clip.title || clip.id}」合成配音`;
+
+  if (clip.locks.locked) {
+    const blockedTakeId = randomUUID();
+    const card = editor.propose(
+      EditProposalSchema.parse({
+        summary,
+        commands: [
+          {
+            type: 'add_take',
+            clipId,
+            take: {
+              id: blockedTakeId,
+              label: options.takeLabel?.trim() || '配音候选',
+              payload: { kind: 'narration', text, words: take.payload.words },
+            },
+          },
+          { type: 'switch_take', clipId, takeId: blockedTakeId },
+        ],
+      }),
+    );
+    return {
+      card,
+      durationTicks: clip.range.endTick - clip.range.startTick,
+      wordCount: take.payload.words.length,
+    };
+  }
+
+  const voice = injected ? options.voice : await systemVoice(options.voice);
+  mkdirSync(workPath(directory, '.linetest/tts-cache'), { recursive: true });
+  const parts = [];
+  for (const sentence of sentences.segment(text)) {
+    const segment = sentence.segment.trim();
+    if (!segment) continue;
+    parts.push(await sentenceAudio(directory, segment, voice, injected ?? synthesizeWithSay));
+  }
+  const first = parts[0];
+  if (!first) throw new Error('旁白文本为空');
+  const bytes = parts.length === 1 ? first.bytes : joinNarrationPcm(parts.map((p) => p.pcm));
+  const old = new Map<string, string[]>();
+  for (const word of take.payload.words) {
+    const ids = old.get(word.text) ?? [];
+    ids.push(word.id);
+    old.set(word.text, ids);
+  }
+  let frames = 0;
+  let durationTicks = 0;
+  const words = parts.flatMap(({ pcm, text: sentenceText }) => {
+    const start = durationTicks;
+    frames += pcm.frames;
+    durationTicks = Math.round((frames * TICKS_PER_SECOND) / pcm.sampleRate);
+    return alignSentence(sentenceText, start, durationTicks, old);
+  });
+  const {
+    asset,
+    commands: archiveCommands,
+    ensureArchive,
+  } = narrationArchive(editor, bytes, cacheKey(text, voice), durationTicks);
+  // 音频资产以不可变内容指纹落盘并登记到资产表（不触碰任何轨道片段），保障修改卡「试看」立刻可发声。
+  if (archiveCommands.length > 0) editor.command(archiveCommands, ensureArchive);
+  else ensureArchive();
+
+  const nextTakeId = randomUUID();
+  const startTick =
+    editor.domain.resolve(editor.repo.work).clips.find((c) => c.clipId === clipId)?.range
+      .startTick ?? clip.range.startTick;
+  const proposalCommands: unknown[] = [
+    {
+      type: 'add_take',
+      clipId,
+      take: {
+        id: nextTakeId,
+        label: options.takeLabel?.trim() || '配音候选',
+        payload: { kind: 'narration', text, words, assetId: asset.id },
+      },
+    },
+    { type: 'switch_take', clipId, takeId: nextTakeId },
+  ];
+  if (clip.range.endTick - clip.range.startTick !== durationTicks) {
+    proposalCommands.push({
+      type: 'trim_clip',
+      clipId,
+      range: { startTick, endTick: startTick + durationTicks },
+    });
+  }
+  const card = editor.propose(EditProposalSchema.parse({ summary, commands: proposalCommands }));
+  return {
+    card,
+    durationTicks,
+    wordCount: words.length,
+    audioAssetId: asset.id,
+  };
 }

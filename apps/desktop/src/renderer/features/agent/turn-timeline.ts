@@ -242,11 +242,30 @@ export function formatToolCallDisplay(item: ToolCallView): {
   const displayInput = unwrapDisplayInput(item.inputText, args);
   const displayOutput = unwrapDisplayOutput(item.outputText);
 
+  if (name === 'get_editing_guide') {
+    const topic = typeof args?.topic === 'string' ? args.topic : 'workflow';
+    return {
+      label: verb(`正在查阅制作规范（${topic}）`, `已查阅制作规范（${topic}）`, '查阅制作规范失败'),
+      icon: 'read',
+      toolKey: 'get_editing_guide',
+      displayInput,
+      displayOutput,
+    };
+  }
   if (name === 'get_work_outline') {
     return {
       label: verb('正在查看作品大纲', '已查看作品大纲', '查看作品大纲失败'),
       icon: 'read',
       toolKey: 'get_work_outline',
+      displayInput,
+      displayOutput,
+    };
+  }
+  if (name === 'list_assets') {
+    return {
+      label: verb('正在读取作品素材与配音状态', '已读取作品素材与配音状态', '读取素材清单失败'),
+      icon: 'read',
+      toolKey: 'list_assets',
       displayInput,
       displayOutput,
     };
@@ -313,11 +332,67 @@ export function formatToolCallDisplay(item: ToolCallView): {
       displayOutput,
     };
   }
+  if (name === 'propose_custom_scene') {
+    const file = typeof args?.fileName === 'string' ? ` ${args.fileName}` : '';
+    return {
+      label: verb(
+        `正在校验并生成自定义画面${file}`,
+        `已提交自定义画面提案${file}`,
+        `自定义画面提案失败${file}`,
+      ),
+      icon: 'propose',
+      toolKey: 'propose_custom_scene',
+      displayInput,
+      displayOutput,
+    };
+  }
   if (name === 'propose_narration') {
     return {
       label: verb('正在生成旁白提案', '已提交旁白提案', '旁白提案失败'),
       icon: 'propose',
       toolKey: 'propose_narration',
+      displayInput,
+      displayOutput,
+    };
+  }
+  if (name === 'synthesize_narration') {
+    const clipId = typeof args?.clipId === 'string' ? ` ${args.clipId}` : '';
+    return {
+      label: verb(
+        `正在合成旁白配音${clipId}`,
+        `已合成旁白配音${clipId}`,
+        `合成旁白配音失败${clipId}`,
+      ),
+      icon: 'propose',
+      toolKey: 'synthesize_narration',
+      displayInput,
+      displayOutput,
+    };
+  }
+  if (name === 'preflight_export') {
+    return {
+      label: verb('正在执行导出预检', '已完成导出预检', '导出预检失败'),
+      icon: 'read',
+      toolKey: 'preflight_export',
+      displayInput,
+      displayOutput,
+    };
+  }
+  if (name === 'export_subtitles') {
+    const fmt = typeof args?.format === 'string' ? args.format.toUpperCase() : 'SRT';
+    return {
+      label: verb(`正在导出 ${fmt} 字幕`, `已导出 ${fmt} 字幕`, `导出 ${fmt} 字幕失败`),
+      icon: 'tool',
+      toolKey: 'export_subtitles',
+      displayInput,
+      displayOutput,
+    };
+  }
+  if (name === 'export_video') {
+    return {
+      label: verb('正在渲染并导出 MP4 成片', '已导出 MP4 成片', '导出 MP4 成片失败'),
+      icon: 'tool',
+      toolKey: 'export_video',
       displayInput,
       displayOutput,
     };
@@ -382,16 +457,26 @@ export function formatToolCallDisplay(item: ToolCallView): {
 export function summarizeToolGroup(tools: readonly ToolWorkEntry[]): string {
   let outlines = 0;
   let clips = 0;
+  let guides = 0;
+  let assets = 0;
+  let preflights = 0;
   let reads = 0;
   let frames = 0;
   let searches = 0;
   let commands = 0;
   let edits = 0;
   let proposes = 0;
+  let voices = 0;
+  let exports = 0;
   let others = 0;
   for (const t of tools) {
     if (t.toolKey === 'get_work_outline') outlines++;
     else if (t.toolKey === 'inspect_clip') clips++;
+    else if (t.toolKey === 'get_editing_guide') guides++;
+    else if (t.toolKey === 'list_assets') assets++;
+    else if (t.toolKey === 'preflight_export') preflights++;
+    else if (t.toolKey === 'synthesize_narration') voices++;
+    else if (t.toolKey === 'export_video' || t.toolKey === 'export_subtitles') exports++;
     else if (t.icon === 'read') reads++;
     else if (t.icon === 'frame') frames++;
     else if (t.icon === 'search') searches++;
@@ -401,7 +486,9 @@ export function summarizeToolGroup(tools: readonly ToolWorkEntry[]): string {
     else others++;
   }
   const parts: string[] = [];
+  if (guides > 0) parts.push(`已查阅规范 ${guides} 次`);
   if (outlines > 0) parts.push(outlines === 1 ? '已查看作品大纲' : `已查看大纲 ${outlines} 次`);
+  if (assets > 0) parts.push('已查看素材清单');
   if (clips > 0) parts.push(`已检查 ${clips} 个片段`);
   if (reads > 0) parts.push(`已读取 ${reads} 个文件`);
   if (frames > 0) parts.push(`已抽帧 ${frames} 次`);
@@ -409,6 +496,9 @@ export function summarizeToolGroup(tools: readonly ToolWorkEntry[]): string {
   if (commands > 0) parts.push(`已运行 ${commands} 条命令`);
   if (edits > 0) parts.push(`已修改 ${edits} 处`);
   if (proposes > 0) parts.push(`已提议 ${proposes} 项修改`);
+  if (voices > 0) parts.push(`已合成 ${voices} 段配音`);
+  if (preflights > 0) parts.push('已完成导出预检');
+  if (exports > 0) parts.push(`已导出 ${exports} 项产物`);
   if (others > 0) parts.push(`已调用 ${others} 个工具`);
   return parts.join('、') || `已执行 ${tools.length} 次工具调用`;
 }

@@ -57,6 +57,16 @@ const editCommands = [
   }),
   z.strictObject({ type: z.literal('add_annotation'), annotation: WorkAnnotationSchema }),
   z.strictObject({ type: z.literal('update_annotation'), annotation: WorkAnnotationSchema }),
+  // 智能体可在修改卡中提议新增轨道（如叠加轨、旁白轨）；删除轨道仍由创作者手动确认。
+  z.strictObject({
+    type: z.literal('add_track'),
+    track: z.strictObject({
+      id: IdSchema,
+      kind: TrackKindSchema,
+      title: z.string().trim().min(1),
+    }),
+    index: z.int().nonnegative().optional(),
+  }),
 ] as const;
 /** 提案只含可供审阅的编辑动作。新增片段的锁与素材授权状态也由创作者掌控。 */
 export const ProposedCommandSchema = z
@@ -84,16 +94,7 @@ export const WorkCommandSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('lock_clip'), ...lockTarget }),
   z.strictObject({ type: z.literal('unlock_clip'), ...lockTarget }),
-  // 创作者可自由新增轨道或删除空轨道（至少保留一条主画轨），支持无限扩展多轨排布。
-  z.strictObject({
-    type: z.literal('add_track'),
-    track: z.strictObject({
-      id: IdSchema,
-      kind: TrackKindSchema,
-      title: z.string().trim().min(1),
-    }),
-    index: z.int().nonnegative().optional(),
-  }),
+  // 创作者可删除空轨道（至少保留一条主画轨），新增轨道已共享在 editCommands 中。
   z.strictObject({ type: z.literal('remove_track'), trackId: IdSchema }),
   z.strictObject({ type: z.literal('register_asset'), asset: AssetRecordSchema }),
   z.strictObject({ type: z.literal('update_asset'), asset: AssetRecordSchema }),

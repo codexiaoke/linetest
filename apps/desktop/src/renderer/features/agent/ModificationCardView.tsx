@@ -214,6 +214,14 @@ export function describeCommand(
         tone: 'accent',
         target: cmd.annotation.text,
       };
+    case 'add_track':
+      return {
+        group: '轨道',
+        tag: '增轨道',
+        tone: 'add',
+        target: cmd.track.title || cmd.track.id,
+        detail: cmd.track.kind,
+      };
   }
 }
 

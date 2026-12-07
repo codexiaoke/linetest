@@ -35,11 +35,13 @@ ACP 标准协议负责会话生命周期、流式消息、文件/终端代理与
 
 - **固定采用内置 `stdio` 桥接**：并非所有 ACP 智能体均支持 HTTP 模式的工具端点（部分智能体遇到未声明支持的传输类型会直接拒绝建立会话），而 `stdio` 是所有合规 ACP 智能体必须支持的基础传输。
 - **零配置无感运行**：Linetest 利用 Electron 自带运行时（`ELECTRON_RUN_AS_NODE=1`，打包保留 `RunAsNode` Fuse）启动基于 `@modelcontextprotocol/server` 的随包极薄桥接入口，携带当前作品会话的一次性短时令牌，经本地 Unix Domain Socket / Named Pipe 连回 Electron 主进程。
-- **Pi 适配器**忽略 `session/new.mcpServers`。宿主为其指定独占临时工作目录，在其中写入 `.pi/mcp.json` 与启动脚本。脚本信任此私有目录，关闭内置文件工具和扩展发现，仅加载 Pi 的内置 MCP 支持并指定八个 Linetest 工具。作品内的 `.pi` 不参与启动，会话关闭或握手失败均回收私有目录。
-- **暴露的三类视频语义工具**：
-  1. **只读感知类**：读取作品大纲与时间轴摘要、读取指定片段详情与点击事件记录、查询代码/数据出处绑定。
-  2. **视觉自检类（Visual Critic）**：触发后台离屏渲染指定关键帧，返回硬性排版检查结果（文字截断、元素重叠、安全区溢出、竖屏最小字号检查）及渲染出的真实帧图片，供智能体在提交给用户前自行复查修正。
-  3. **提案修改类（`propose_*`）**：提交时间轴剪辑、视觉原语编排、转场与镜头特效、配音更新等提案。主进程校验参数合法性与**定稿锁**状态后，不直接改写主作品状态，而是向右侧对话流推送**内联修改卡**。
+- **Pi 适配器**忽略 `session/new.mcpServers`。宿主为其指定独占临时工作目录，在其中写入 `.pi/mcp.json` 与启动脚本。脚本信任此私有目录，关闭内置文件工具和扩展发现，仅加载 Pi 的内置 MCP 支持并放行 Linetest 全量视频工具与当前启用的插件扩展工具。作品内的 `.pi` 不参与启动，会话关闭或握手失败均回收私有目录。
+- **导演技能与首轮引导**：仓库内置标准 Agent 技能包 `skills/linetest-video-director/`（含 `SKILL.md` 与原语/自定义画面/配音质检参考手册）；同时 `AcpHostManager` 在每个新会话首轮自动附带精简导演引导，并开放 `get_editing_guide` 按需渐进查阅，确保所有 ACP 通道零配置掌握全流程。
+- **暴露的四类全流程视频语义工具（15 个固定工具 + 插件工具）**：
+  1. **引导与只读感知类**：`get_editing_guide`（渐进查阅制作规范）、`get_work_outline`（大纲与时间轴摘要）、`list_assets`（已登记资产与可用配音引擎）、`inspect_clip`（片段详情与点击事件）、`query_provenance`（代码/数据出处反查）。
+  2. **视觉自检与预检类（Visual Critic）**：`inspect_frames`（离屏抽取 PNG 帧并返回文字截断、元素重叠、安全区溢出、小字号检查）、`preflight_export`（导出前全量预检）。
+  3. **提案修改与配音类（全部输出待审修改卡）**：`propose_timeline_edit`（含 `add_track` 与片段/候选/构图/转场/特效批量编辑）、`propose_primitive_scene`、`propose_custom_scene`（沙箱编译校验确定性 `evalFrame` SVG 源码并暂存至 `scenes/.staging/`）、`propose_effect`、`propose_narration`、`synthesize_narration`（调用宿主已配好的 TTS 合成真实 WAV、对齐词时间与时长并打包为可试听修改卡）。
+  4. **受限交付类**：`export_subtitles`（导出 SRT/VTT 字幕）与 `export_video`（经预检通过后入主进程 `JobQueue` 逐帧导出 MP4，输出路径严格限定在作品 `exports/` 目录内）。
 
 ### 1.4 安全围栏与自定义画面暂存沙箱
 

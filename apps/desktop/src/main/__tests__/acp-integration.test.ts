@@ -368,7 +368,7 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
       socket: string;
       tools: string[];
     };
-    expect(connection.tools).toHaveLength(8);
+    expect(connection.tools).toHaveLength(Object.keys(VideoToolSchemas).length);
     await expect(
       send({ type: 'permission_response', requestId: permission.requestId, optionId: 'invalid' }),
     ).rejects.toThrow();

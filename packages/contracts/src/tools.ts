@@ -1,14 +1,16 @@
 import { z } from 'zod';
-import { IdSchema, NormalizedRectSchema } from './fields.js';
+import { IdSchema, NormalizedRectSchema, StagingScenePathSchema } from './fields.js';
 import { CaptureClickSchema } from './capture.js';
 import { FrameImageSchema } from './acp.js';
 import { EditProposalSchema, ModificationCardSchema } from './commands.js';
+import { ExportPresetSchema } from './config.js';
+import { ExportPreflightSchema } from './ipc.js';
 import { ClipSchema, TrackKindSchema } from './work.js';
 import { NarrationPayloadSchema } from './payload.js';
 import { PrimitiveSceneSchema } from './scene.js';
 import { EffectSpecSchema, TransitionSpecSchema } from './composition.js';
-import { ProvenanceSpecSchema } from './provenance.js';
-import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema } from './time.js';
+import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
+import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema, TickSchema } from './time.js';
 
 const takeProposal = { summary: IdSchema, clipId: IdSchema, takeId: IdSchema, label: IdSchema };
 const layoutIssue = z.strictObject({
@@ -24,8 +26,40 @@ const proposedCard = z.strictObject({
   ),
 });
 
-/** 随包 stdio 工具桥的八个固定工具。读取返回结构化结果，任何提案均只返回宿主生成的修改卡。 */
+/** 渐进式披露的制作规范主题，供智能体按需读取详细 Schema 与剪辑配方。 */
+export const EditingGuideTopicSchema = z.enum([
+  'workflow',
+  'primitives',
+  'custom_scene',
+  'timing_audio',
+  'layout_qa',
+]);
+export type EditingGuideTopic = z.infer<typeof EditingGuideTopicSchema>;
+
+const safeSceneFileName = z
+  .string()
+  .trim()
+  .regex(/^[a-zA-Z0-9._-]+\.(?:ts|tsx|js|mjs)$/, '文件名仅限安全字符与 .ts/.tsx/.js/.mjs 后缀');
+
+/**
+ * 随包 stdio 工具桥的完整视频创作工具集：
+ * - 读取与引导类返回结构化只读数据；
+ * - 一切时间轴、画面、旁白与配音改动只产出宿主校验后的待审修改卡；
+ * - 导出字幕与导出 MP4 严格限定在作品 exports/ 目录并先经预检门禁。
+ */
 export const VideoToolSchemas = {
+  get_editing_guide: {
+    description:
+      '按主题查阅 Linetest 视频导演与剪辑规范（workflow / primitives / custom_scene / timing_audio / layout_qa），获取准确参数模板与最佳实践。',
+    input: z.strictObject({
+      topic: EditingGuideTopicSchema.default('workflow'),
+    }),
+    output: z.strictObject({
+      topic: EditingGuideTopicSchema,
+      title: z.string(),
+      markdown: z.string(),
+    }),
+  },
   get_work_outline: {
     description:
       '先读取作品大纲，取得轨道、片段 ID、定稿状态及时间范围（60,000 ticks/s）。再用 inspect_clip 或 inspect_frames 核对目标，最后用 propose_* 提交待审修改卡。',
@@ -48,6 +82,19 @@ export const VideoToolSchemas = {
           ),
         }),
       ),
+    }),
+  },
+  list_assets: {
+    description:
+      '列出当前作品已登记的全部视频、图片、音频资产（含 ID、时长、路径与授权状态）以及当前可用的配音引擎状态。',
+    input: z.strictObject({}),
+    output: z.strictObject({
+      assets: z.array(AssetRecordSchema),
+      speechEngine: z.strictObject({
+        provider: z.string(),
+        label: z.string(),
+        configured: z.boolean(),
+      }),
     }),
   },
   inspect_clip: {
@@ -87,7 +134,7 @@ export const VideoToolSchemas = {
   },
   propose_timeline_edit: {
     description:
-      '检查大纲、片段或画面后，按语义 ID 提交一组剪辑命令（60,000 ticks/s）。宿主生成待审修改卡，用户接受后才生效，定稿锁会阻挡提案。',
+      '检查大纲、片段或画面后，按语义 ID 提交一组剪辑命令（60,000 ticks/s，支持增删移裁拆片段、新增轨道、切换画幅/候选、特效与转场等）。宿主生成待审修改卡，用户接受后才生效。',
     input: EditProposalSchema,
     output: proposedCard,
   },
@@ -95,6 +142,27 @@ export const VideoToolSchemas = {
     description: '为已有片段提议新的视觉原语候选，提交对象与动作。宿主生成待审修改卡。',
     input: z.strictObject({ ...takeProposal, scene: PrimitiveSceneSchema }),
     output: proposedCard,
+  },
+  propose_custom_scene: {
+    description:
+      '一步提交确定性自定义画面源码（导出 evalFrame(ctx) 或 renderFrame(ctx)，ctx 含 frameIndex/localFrame/totalFrames/progress/width/height/fps/theme/props，返回纯 SVG 字符串，禁用随机/挂钟/外部 import）。宿主先做沙箱编译校验，写入 scenes/.staging/ 并打包为待审修改卡；可挂为已有片段新候选，或新建主轨/叠加轨片段。',
+    input: z.strictObject({
+      summary: IdSchema,
+      clipId: IdSchema.optional(),
+      trackId: IdSchema.optional(),
+      clipTitle: z.string().trim().min(1).optional(),
+      startTick: TickSchema.nonnegative().optional(),
+      durationTicks: TickSchema.positive().optional(),
+      takeId: IdSchema,
+      label: IdSchema,
+      fileName: safeSceneFileName,
+      code: z.string().min(1),
+      props: z.record(z.string(), z.json()).default({}),
+    }),
+    output: z.strictObject({
+      stagingPath: StagingScenePathSchema,
+      card: proposedCard.shape.card,
+    }),
   },
   propose_effect: {
     description:
@@ -113,6 +181,56 @@ export const VideoToolSchemas = {
       '为已有片段提议新的旁白候选，提交文本和词级时间信息（60,000 ticks/s），由用户审阅修改卡。',
     input: z.strictObject({ ...takeProposal, narration: NarrationPayloadSchema }),
     output: proposedCard,
+  },
+  synthesize_narration: {
+    description:
+      '调用当前已配置的配音服务（本地 MCP TTS / OpenAI TTS / 系统配音）为人声轨旁白片段合成真实 WAV 语音并计算精确词级时间与时长，打包为可试听的待审修改卡（受定稿锁保护）。',
+    input: z.strictObject({
+      summary: IdSchema.optional(),
+      clipId: IdSchema,
+      text: z.string().trim().min(1).optional(),
+      voice: z.string().trim().min(1).optional(),
+      takeLabel: z.string().trim().min(1).optional(),
+    }),
+    output: z.strictObject({
+      card: proposedCard.shape.card,
+      durationTicks: TickSchema.nonnegative(),
+      wordCount: z.int().nonnegative(),
+      audioAssetId: IdSchema.optional(),
+    }),
+  },
+  preflight_export: {
+    description:
+      '执行导出前全量预检（素材文件存在与指纹、授权状态、自定义画面沙箱编译、关键帧排版溢出/重叠告警），建议导出前先调用。',
+    input: z.strictObject({
+      aspectRatios: z.array(AspectRatioSchema).min(1).optional(),
+    }),
+    output: ExportPreflightSchema,
+  },
+  export_subtitles: {
+    description:
+      '将当前作品人声轨旁白导出为标准 SRT 或 WebVTT 字幕文件，默认写入作品 exports/ 目录。',
+    input: z.strictObject({
+      format: z.enum(['srt', 'vtt']).default('srt'),
+      outputPath: z.string().trim().min(1).optional(),
+    }),
+    output: z.strictObject({
+      outputPath: z.string(),
+      format: z.enum(['srt', 'vtt']),
+      cueCount: z.int().nonnegative(),
+    }),
+  },
+  export_video: {
+    description:
+      '先执行导出预检，确认无阻断错误后通过主进程任务队列逐帧确定性渲染并导出 MP4 成片到作品 exports/ 目录。',
+    input: z.strictObject({
+      preset: ExportPresetSchema.optional(),
+      outputPath: z.string().trim().min(1).optional(),
+    }),
+    output: z.strictObject({
+      outputPath: z.string(),
+      preflight: ExportPreflightSchema,
+    }),
   },
 } as const;
 /** 工具名称仅限随当前作品会话注入的清单。 */

@@ -1,0 +1,175 @@
+# Linetest 内置原语与自定义画面规范
+
+## 一、7 类内置视觉原语（`PrimitiveObject`）
+
+所有原语均拥有公共字段：`id`（必填，场景内唯一）、`label`（可选标题）、`morphId`（可选，供相邻片段 `semantic_morph` 对应）。
+
+1. **`code_stepper`（代码步进）**
+
+   ```json
+   {
+     "id": "code-cache",
+     "kind": "code_stepper",
+     "label": "缓存读穿透逻辑",
+     "language": "ts",
+     "steps": [
+       "const hit = await redis.get(key);\nif (hit) return hit;",
+       "const hit = await redis.get(key);\nif (hit) return hit;\nconst row = await db.query(sql);\nawait redis.set(key, row, { ex: 60 });\nreturn row;"
+     ]
+   }
+   ```
+   - 配合 `step` 动作按时刻推进代码步骤；每步建议不超过 10 行、单行不超过 58 字符，避免小字号或截断。
+
+2. **`terminal_box`（终端输出框）**
+
+   ```json
+   {
+     "id": "term-bench",
+     "kind": "terminal_box",
+     "label": "压测结果",
+     "lines": [
+       "$ wrk -t4 -c64 -d10s http://api/order",
+       "Latency P50:  3.1ms (Redis hit)",
+       "Latency P99: 18.4ms (DB fallback)",
+       "Hit Ratio:   95.0%  -> Avg 3.75ms"
+     ]
+   }
+   ```
+   - 配合 `step` / `highlight` 逐行展示与高亮关键指标；行数建议 3–7 行。
+
+3. **`diagram_graph`（架构/关系图）**
+
+   ```json
+   {
+     "id": "arch-flow",
+     "kind": "diagram_graph",
+     "label": "请求链路",
+     "nodes": [
+       { "id": "client", "label": "客户端" },
+       { "id": "gateway", "label": "API 网关" },
+       { "id": "redis", "label": "Redis 缓存" },
+       { "id": "db", "label": "数据库" }
+     ],
+     "edges": [
+       { "id": "e1", "from": "client", "to": "gateway", "label": "HTTPS" },
+       { "id": "e2", "from": "gateway", "to": "redis", "label": "95% 命中" },
+       { "id": "e3", "from": "redis", "to": "db", "label": "5% 回源" }
+     ]
+   }
+   ```
+   - 约束：`edges` 的 `from` 和 `to` 必须全部存在于 `nodes` 中；节点建议 3–6 个，标签简洁（<= 10 字）。
+
+4. **`queue_track`（队列/流水线）**
+
+   ```json
+   {
+     "id": "q-limit",
+     "kind": "queue_track",
+     "label": "令牌桶限流队列",
+     "items": [
+       { "id": "r1", "label": "Req #101" },
+       { "id": "r2", "label": "Req #102" },
+       { "id": "r3", "label": "Req #103" }
+     ]
+   }
+   ```
+   - 配合 `enqueue` / `highlight` 呈现入队与处理。
+
+5. **`matrix_grid`（矩阵/指标对比表）**
+
+   ```json
+   {
+     "id": "cmp-table",
+     "kind": "matrix_grid",
+     "label": "缓存前后延迟对比",
+     "cells": [
+       ["路径", "占比", "平均延迟"],
+       ["命中缓存", "95%", "3.0 ms"],
+       ["回源数据库", "5%", "18.0 ms"],
+       ["综合期望", "100%", "3.75 ms"]
+     ]
+   }
+   ```
+   - 建议最多 4 列 × 5 行，单元格短小精炼。
+
+6. **`callout_card`（重点说明卡）**
+
+   ```json
+   {
+     "id": "note-key",
+     "kind": "callout_card",
+     "title": "核心结论",
+     "body": "95% 缓存命中率即可把平均响应延迟压低近 5 倍。"
+   }
+   ```
+   - 适合放在 `overlay` 叠加轨或单幕结尾做信息锚定。
+
+7. **`math_formula`（数学公式）**
+   ```json
+   {
+     "id": "formula-avg",
+     "kind": "math_formula",
+     "label": "平均延迟期望",
+     "latex": "E(T) = 0.95 \\times 3 + 0.05 \\times 18 = 3.75\\text{ ms}"
+   }
+   ```
+
+---
+
+## 二、8 类语义动作（`SemanticAction`）
+
+每个动作均含：`id`、`targetId`（必须匹配同场景某个对象 `id`）、`kind`、`timing`（`{ "atTick": 60000 }` 或 `{ "anchor": { "targetClipId": "...", "cueId": "...", "offsetTicks": 0 } }`）、`durationTicks`、`params`。
+
+- `step`：推进 `code_stepper` 或 `terminal_box` 步数（`params: { step: 1 }`）
+- `highlight`：高亮指定元素或节点（`params: { target: "redis" }` 或 `{}`）
+- `connect`：点亮关系图连线（`params: { edgeId: "e2" }`）
+- `enqueue`：队列元素依次入队（`params: {}`）
+- `fill` / `compare` / `count` / `decompose`：用于矩阵填充、对比高亮、数值递进与公式拆解。
+
+---
+
+## 三、自定义确定性画面（`propose_custom_scene`）
+
+当内置原语不足以表达特定动态图形（如品牌片头、多层状态机、定制时间线动画）时，调用 `propose_custom_scene` 提交纯 TypeScript/JavaScript 文件。
+
+### 必须遵守的沙箱契约
+
+1. **入口函数**：导出单参数纯函数 `export function evalFrame(ctx: CustomSceneContext): string | { svg: string; elements?: { id: string; box: { x: number; y: number; width: number; height: number } }[] }`（同样支持 `export function renderFrame(ctx)` 或默认导出）。
+2. **禁止项（静态扫描直接拦截）**：
+   - 禁止 `import` / `export ... from` / `require`
+   - 禁止 `Math.random`、`Date`、`performance`、`setTimeout` / `setInterval` / `requestAnimationFrame`
+   - 禁止 `fetch`、`window`、`document`、`globalThis`、`process`、`eval`、`Function`
+   - 禁止在 SVG 内嵌入 `<script>`、`foreignObject` 或 `on*=` 事件属性
+   - 禁止返回 JSX，直接拼接/返回纯 SVG 片段字符串（渲染器会自动包裹在对应视口 `<svg>` 内）
+3. **`ctx` 可用字段**：
+   - `frameIndex`（全片帧号）、`localFrame`（片段内帧号）、`totalFrames`（片段总帧数）、`progress`（`0..1` 确定性进度）
+   - `width`、`height`（横屏 `1920×1080`，竖屏 `1080×1920`，务必按比例布局！）
+   - `fps`（`{ numerator, denominator }`）、`theme`（作品视觉配色：`background`、`surface`、`text`、`muted`、`accent`、`border` 等）、`props`（传入的自定义 JSON 参数）
+4. **排版安全区**：主要内容请留白至少 `8%` 边距，竖屏时自动切换为纵向堆叠布局，确保 `inspect_frames` 零越界。
+
+### 最小可用模板
+
+```ts
+export function evalFrame(ctx: {
+  progress: number;
+  width: number;
+  height: number;
+  theme: { background: string; surface: string; text: string; muted: string; accent: string };
+  props: { title?: string; subtitle?: string };
+}) {
+  const { width, height, progress, theme, props } = ctx;
+  const t = Math.min(1, Math.max(0, progress));
+  const ease = 1 - Math.pow(1 - t, 3);
+  const title = String(props.title ?? '技术流程演示');
+  const subtitle = String(props.subtitle ?? '全链路确定性动画');
+  const barW = Math.round(width * 0.42 * ease);
+  const cx = width / 2;
+  const cy = height / 2;
+  return `
+    <rect x="0" y="0" width="${width}" height="${height}" fill="${theme.background}" />
+    <text x="${cx}" y="${cy - 24}" text-anchor="middle" fill="${theme.text}" font-size="${width < height ? 56 : 64}" font-weight="700">${title}</text>
+    <text x="${cx}" y="${cy + 34}" text-anchor="middle" fill="${theme.muted}" font-size="${width < height ? 28 : 30}">${subtitle}</text>
+    <rect x="${cx - width * 0.21}" y="${cy + 72}" width="${barW}" height="6" rx="3" fill="${theme.accent}" />
+  `;
+}
+```

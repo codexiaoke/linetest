@@ -296,6 +296,7 @@ export class WorkbenchHostController {
       ...(this.options.bridgeEntry ? { bridgeEntry: this.options.bridgeEntry } : {}),
       tool: (name, input, signal) => {
         if (this.current?.editor !== editor) throw new Error('作品已关闭');
+        const current = this.current;
         return videoTool(
           editor,
           queue,
@@ -303,6 +304,33 @@ export class WorkbenchHostController {
           name,
           input,
           signal,
+          {
+            speechEngine: () => {
+              const plugin = this.pluginHost.activeSpeechPlugin();
+              if (plugin) {
+                const label =
+                  this.pluginHost.summaries().find((item) => item.id === plugin.id)?.name ??
+                  plugin.id;
+                return { provider: plugin.id, label, configured: true };
+              }
+              if (this.options.ttsSynthesizer)
+                return { provider: 'injected', label: '自定义测试配音', configured: true };
+              return {
+                provider: 'system',
+                label: process.platform === 'darwin' ? 'macOS 系统语音' : '未配置外部配音服务',
+                configured: process.platform === 'darwin',
+              };
+            },
+            speechSynthesizer: (jobSignal) =>
+              this.options.ttsSynthesizer ?? this.pluginHost.activeSpeechSynthesizer(jobSignal),
+            defaultVoiceKey: () => this.pluginHost.activeSpeechCacheKey(),
+            defaultExportPreset: () => this.preferences.defaultExportPreset,
+            saveExportSnapshot: (label) => {
+              current.snapshots.unshift(editor.repo.saveSnapshot(label));
+              this.broadcast();
+            },
+            ...(this.options.exportWork ? { exportWork: this.options.exportWork } : {}),
+          },
         );
       },
       staged: (path, selection) => editor.staged(path, selection?.clipId),

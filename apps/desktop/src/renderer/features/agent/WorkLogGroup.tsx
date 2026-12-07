@@ -143,7 +143,7 @@ function NonToolEntryRow({
           <span className={s.entryIcon} aria-hidden="true">
             <Icon icon={AiBrain01Icon} size={14} />
           </span>
-          <span className={s.entryLabel}>{expanded ? '思考过程' : entry.preview}</span>
+          <span className={s.entryLabel}>思考过程</span>
           {timeText && <span className={s.entryTime}>{timeText}</span>}
           <span className={s.entryChevron} aria-hidden="true">
             <Icon icon={ArrowRight01Icon} size={12} />

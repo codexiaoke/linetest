@@ -161,4 +161,37 @@ describe('turn-timeline & WorkLogGroup', () => {
     });
     expect(display.displayInput).toContain('"frameIndices"');
   });
+
+  it('思考行收起态统一显示“思考过程”，不泄露思维链首行原文片段', () => {
+    const messages: ChatMessageView[] = [
+      {
+        id: 'u-think',
+        role: 'user',
+        turnId: 't-think',
+        createdAt: '2026-12-07T06:44:00.000Z',
+        items: [{ kind: 'text', text: '把片头缩短到 3 秒' }],
+      },
+      {
+        id: 'a-think',
+        role: 'agent',
+        turnId: 't-think',
+        createdAt: '2026-12-07T06:44:01.000Z',
+        status: 'running',
+        items: [
+          {
+            kind: 'thought',
+            text: 'The user wants:\n1. Trim intro to 3s',
+            createdAt: '2026-12-07T06:44:02.000Z',
+          },
+        ],
+      },
+    ];
+    const blocks = groupTimelineBlocks(messages, true);
+    const turn = blocks[1];
+    expect(turn?.kind).toBe('agent_turn');
+    if (turn?.kind !== 'agent_turn') return;
+    const html = renderToStaticMarkup(<WorkLogGroup turn={turn} />);
+    expect(html).toContain('思考过程');
+    expect(html).not.toContain('The user wants:');
+  });
 });

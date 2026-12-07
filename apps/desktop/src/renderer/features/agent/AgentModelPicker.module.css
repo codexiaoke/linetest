@@ -17,7 +17,9 @@
 }
 .triggerGlyph {
   display: inline-flex;
-  color: var(--ui-accent);
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-text);
   flex: none;
 }
 .triggerModel {
@@ -146,8 +148,14 @@
 }
 .rowGlyph {
   display: inline-flex;
-  color: var(--ui-accent);
+  align-items: center;
+  justify-content: center;
+  color: var(--ui-text);
+  opacity: 0.86;
   flex: none;
+}
+.rowItem[data-selected='true'] .rowGlyph {
+  opacity: 1;
 }
 .rowLabel {
   overflow: hidden;

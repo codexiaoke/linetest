@@ -26,10 +26,10 @@ export const EFFECT_NAMES = {
 } as const;
 export type ClipKind = ElementClipKind;
 
-/** 说明与公式优先叠在主画面上，字幕只进入人声轨；同类轨道取作品中的第一条。 */
+/** 引用、画中画、说明与公式优先叠在主画面上，字幕只进入人声轨；同类轨道取作品中的第一条。 */
 export function insertionTrack(kind: ClipKind, tracks: readonly TrackView[]) {
   if (kind === 'narration') return tracks.find((track) => track.kind === 'voice');
-  if (kind === 'callout_card' || kind === 'math_formula') {
+  if (['quote_card', 'pip_frame', 'callout_card', 'math_formula'].includes(kind)) {
     const overlay = tracks.find((track) => track.kind === 'overlay');
     if (overlay) return overlay;
   }

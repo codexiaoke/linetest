@@ -39,12 +39,15 @@
   border-radius: 7px;
   background: var(--ui-background);
 }
+.primitive[data-kind='data_chart'],
 .primitive[data-kind='terminal_box'],
 .primitive[data-kind='narration'],
 .primitive[data-kind='cursor'],
 .primitive[data-kind='semantic_morph'] {
   --ink: var(--ui-success);
 }
+.primitive[data-kind='quote_card'],
+.primitive[data-kind='three_hero_stage'],
 .primitive[data-kind='callout_card'],
 .primitive[data-kind='math_formula'],
 .primitive[data-kind='annotation'],
@@ -53,12 +56,15 @@
 .primitive[data-kind='wipe'] {
   --ink: var(--ui-overlay);
 }
+.primitive[data-kind='metric_hud'],
 .primitive[data-kind='queue_track'],
 .primitive[data-kind='focus'],
 .primitive[data-kind='highlighter'],
 .primitive[data-kind='push'] {
   --ink: var(--ui-warning);
 }
+.primitive[data-kind='compare_table'],
+.primitive[data-kind='pip_frame'],
 .primitive[data-kind='matrix_grid'],
 .primitive[data-kind='privacy'],
 .primitive[data-kind='gain'],
@@ -103,4 +109,15 @@
   border-top: 1px solid var(--ui-line);
   font-size: 11px;
   font-weight: 550;
+}
+
+.primitive[data-kind='canvas_blueprint_orbit'] {
+  --ink: var(--ui-accent);
+}
+.runtime {
+  display: block;
+  margin-top: 2px;
+  color: var(--ui-muted);
+  font-size: 10px;
+  font-weight: 400;
 }

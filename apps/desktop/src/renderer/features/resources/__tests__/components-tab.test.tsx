@@ -1,3 +1,4 @@
+import { SCENE_TEMPLATE_CATALOG } from '@linetest/contracts';
 import { expect, it } from 'vitest';
 import { ComponentsTab } from '../ComponentsTab';
 import { EffectsTab } from '../EffectsTab';
@@ -7,16 +8,37 @@ import { TRANSITIONS } from '../../../shared/model';
 import { addClip } from '../clip-factory';
 import { renderActions, resourceProps } from './resource-fixture';
 
-it('元素库按三组展示八张带 SVG 的卡片，点击在播放头自动选轨且不包含特效与转场', () => {
+it('元素库按四组展示十五张带 SVG 的卡片，点击在播放头自动选轨且不包含特效与转场', () => {
   const props = resourceProps();
   const { html, click } = renderActions(<ComponentsTab {...props} />);
-  for (const heading of ['代码与终端', '图解与结构', '标注与文字']) expect(html).toContain(heading);
+  const sections = html.split(/<h3>(.*?)<\/h3>/).slice(1);
+  expect(sections.filter((_, i) => i % 2 === 0)).toEqual([
+    '数据与对比',
+    '媒体与引用',
+    '代码与原理',
+    '3D 与动效舞台',
+  ]);
+  expect(
+    sections
+      .filter((_, i) => i % 2 === 1)
+      .map((section) => Array.from(section.matchAll(/data-kind="([^"]+)"/g), (match) => match[1])),
+  ).toEqual([
+    ['data_chart', 'compare_table', 'metric_hud'],
+    ['quote_card', 'pip_frame', 'callout_card', 'narration'],
+    ['code_stepper', 'terminal_box', 'diagram_graph', 'queue_track', 'matrix_grid', 'math_formula'],
+    ['three_hero_stage', 'canvas_blueprint_orbit'],
+  ]);
   const cards = Array.from(
     html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
-  expect(cards).toHaveLength(8);
+  expect(cards).toHaveLength(15);
   for (const [, , body] of cards) expect(body).toContain('<svg');
   for (const [name, trackId, startTick] of [
+    ['数据图表', 'main', 240000],
+    ['对比表', 'main', 240000],
+    ['数据 HUD', 'main', 240000],
+    ['引用卡片', 'overlay', 90000],
+    ['画中画框', 'overlay', 90000],
     ['字幕', 'voice', 90000],
     ['公式', 'overlay', 90000],
     ['说明卡', 'overlay', 90000],
@@ -50,12 +72,46 @@ it('叠加轨缺失时退回主画面，字幕缺轨和试看均禁用插入', (
     work: { ...props.view.work, tracks: props.view.work.tracks.filter((t) => t.kind === 'main') },
   };
   const { click } = renderActions(<ComponentsTab {...props} view={view} />);
-  click('说明卡');
-  expect(props.send.mock.calls[0]?.[0]).toMatchObject({ command: { trackId: 'main' } });
+  for (const name of ['引用卡片', '画中画框', '公式', '说明卡']) {
+    click(name);
+    expect(props.send.mock.lastCall?.[0]).toMatchObject({ command: { trackId: 'main' } });
+  }
   expect(() => click('字幕')).toThrow();
   expect(() =>
     renderActions(<ComponentsTab {...resourceProps('preview')} />).click('代码步进'),
   ).toThrow();
+});
+
+it('舞台模板按各自时长寻找主画轨空位，试看或缺少主画轨时禁用', () => {
+  const props = resourceProps();
+  const first = props.view.timeline.clips[0];
+  if (!first) throw Error('缺少主画面');
+  const view = {
+    ...props.view,
+    timeline: {
+      ...props.view.timeline,
+      clips: [first, { ...first, clipId: 'next', range: { startTick: 480000, endTick: 720000 } }],
+    },
+  };
+  const ready = renderActions(<ComponentsTab {...props} view={view} />);
+  const preview = renderActions(<ComponentsTab {...resourceProps('preview')} />);
+  const empty = renderActions(
+    <ComponentsTab {...props} view={{ ...view, work: { ...view.work, tracks: [] } }} />,
+  );
+  for (const template of SCENE_TEMPLATE_CATALOG) {
+    const runtime = template.runtime === 'three' ? 'Three.js' : 'Canvas 2D';
+    expect(ready.html).toContain('>' + runtime + '</small>');
+    expect(ready.html).toContain(template.label);
+    ready.click(template.description);
+    expect(props.send).toHaveBeenLastCalledWith({
+      type: 'insert_scene_template',
+      templateId: template.id,
+      trackId: first.trackId,
+      startTick: template.runtime === 'three' ? 720000 : 240000,
+    });
+    expect(() => preview.click(template.description)).toThrow();
+    expect(() => empty.click(template.description)).toThrow();
+  }
 });
 
 it('特效抽屉按分组展示八种视觉特效，未选片段或锁定片段时禁用', () => {

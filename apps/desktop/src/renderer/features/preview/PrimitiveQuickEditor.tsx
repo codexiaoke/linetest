@@ -1,5 +1,5 @@
-import { Button, Dialog, FieldLabel, TextArea } from '../../shared/ui';
-import { PrimitiveObjectSchema, type PrimitiveObject } from '@linetest/contracts';
+import { Button, Dialog, FieldLabel, Select, TextArea, TextField } from '../../shared/ui';
+import { PrimitiveObjectSchema } from '@linetest/contracts';
 
 import { command, type ClipView, type Send } from '../../shared/model';
 import { primitives as s } from '../../shared/styles';
@@ -7,121 +7,162 @@ type Obj = Extract<
   ClipView['takes'][number]['payload'],
   { kind: 'primitive_scene' }
 >['objects'][number];
-function fields(obj: Obj): [string, string][] {
+const chartTypes = [
+  { value: 'bar', label: '柱状图' },
+  { value: 'line', label: '折线图' },
+  { value: 'scatter', label: '散点图' },
+  { value: 'waffle', label: '点阵图' },
+];
+const layouts = [
+  { value: 'counter', label: '计数器' },
+  { value: 'kpi_row', label: '指标行' },
+  { value: 'timeline', label: '时间轴' },
+];
+const frameStyles = [
+  { value: 'circle', label: '圆形' },
+  { value: 'rounded', label: '圆角' },
+  { value: 'browser_window', label: '浏览器窗口' },
+  { value: 'device_card', label: '设备卡片' },
+];
+
+function fields(obj: Obj) {
+  function text(name: string, label: string, value = '', multiline = false) {
+    const Field = multiline ? TextArea : TextField;
+    return (
+      <FieldLabel key={name}>
+        {label}
+        <Field name={name} defaultValue={value} />
+      </FieldLabel>
+    );
+  }
+  function select(name: string, label: string, value: string, options: typeof chartTypes) {
+    return (
+      <FieldLabel key={name}>
+        {label}
+        <Select name={name} aria-label={label} defaultValue={value} options={options} />
+      </FieldLabel>
+    );
+  }
   switch (obj.kind) {
     case 'code_stepper':
-      return obj.steps.map((step, i) => ['步骤 ' + (i + 1), step]);
+      return obj.steps.map((step, i) => text(String(i), '步骤 ' + (i + 1), step, true));
     case 'terminal_box':
-      return [['终端内容', obj.lines.join('\n')]];
+      return text('lines', '终端内容', obj.lines.join('\n'), true);
     case 'callout_card':
-      return [
-        ['标题', obj.title],
-        ['正文', obj.body],
-      ];
+      return [text('title', '标题', obj.title, true), text('body', '正文', obj.body, true)];
     case 'math_formula':
-      return [['LaTeX 公式', obj.latex]];
+      return text('latex', 'LaTeX 公式', obj.latex, true);
     case 'matrix_grid':
-      return [['矩阵单元格（JSON 二维数组）', JSON.stringify(obj.cells)]];
+      return text('cells', '矩阵单元格（JSON 二维数组）', JSON.stringify(obj.cells), true);
     case 'queue_track':
-      return obj.items.map((o) => [o.id, o.label]);
+      return obj.items.map((o) => text(o.id, o.id, o.label, true));
     case 'diagram_graph':
-      return obj.nodes.map((o) => [o.id, o.label]);
+      return obj.nodes.map((o) => text(o.id, o.id, o.label, true));
     case 'data_chart':
       return [
-        ['图表标题', obj.title],
-        ['数据项（JSON）', JSON.stringify(obj.items)],
+        select('chartType', '图表类型', obj.chartType, chartTypes),
+        text('title', '图表标题', obj.title),
+        text('unit', '单位', obj.unit),
+        text('items', '数据项（JSON）', JSON.stringify(obj.items), true),
       ];
     case 'quote_card':
       return [
-        ['来源', obj.source],
-        ['引用正文', obj.quote],
-        ['高亮关键词（逗号分隔）', obj.highlights.join(', ')],
+        text('source', '来源', obj.source),
+        text('author', '作者', obj.author),
+        text('badge', '徽章', obj.badge),
+        text('quote', '引用正文', obj.quote, true),
+        text('highlights', '高亮关键词（逗号分隔）', obj.highlights.join(', ')),
       ];
     case 'compare_table':
       return [
-        ['表格标题', obj.title ?? ''],
-        ['列头（JSON）', JSON.stringify(obj.columns)],
-        ['行数据（JSON）', JSON.stringify(obj.rows)],
+        text('title', '表格标题', obj.title),
+        text('highlightColumn', '高亮列号（从 0 开始，可留空）', obj.highlightColumn?.toString()),
+        text('columns', '列头（JSON）', JSON.stringify(obj.columns), true),
+        text('rows', '行数据（JSON）', JSON.stringify(obj.rows), true),
       ];
     case 'metric_hud':
       return [
-        ['HUD 标题', obj.title],
-        ['指标列表（JSON）', JSON.stringify(obj.metrics)],
+        select('layout', '布局', obj.layout, layouts),
+        text('title', 'HUD 标题', obj.title),
+        text('metrics', '指标列表（JSON）', JSON.stringify(obj.metrics), true),
       ];
     case 'pip_frame':
       return [
-        ['窗口标题', obj.title ?? ''],
-        ['副标题', obj.subtitle ?? ''],
-        ['主讲人', obj.speaker ?? ''],
+        select('style', '外观样式', obj.style, frameStyles),
+        text('title', '窗口标题', obj.title),
+        text('subtitle', '副标题', obj.subtitle),
+        text('speaker', '主讲人', obj.speaker),
+        text('badge', '徽章', obj.badge),
       ];
   }
 }
-function changed(obj: Obj, values: string[]): PrimitiveObject {
-  const parsed = PrimitiveObjectSchema.parse(obj);
-  switch (parsed.kind) {
+
+function editedFields(obj: Obj, form: FormData) {
+  const read = (name: string) => String(form.get(name) ?? '');
+  const optional = (name: string) => read(name).trim() || undefined;
+  function json(name: string, label: string): unknown {
+    try {
+      return JSON.parse(read(name));
+    } catch {
+      throw Error(label + '需要有效的 JSON');
+    }
+  }
+  switch (obj.kind) {
     case 'code_stepper':
-      parsed.steps = values;
-      break;
+      return { steps: obj.steps.map((_, i) => read(String(i))) };
     case 'terminal_box':
-      parsed.lines = (values[0] ?? '').split('\n');
-      break;
+      return { lines: read('lines').split('\n') };
     case 'callout_card':
-      [parsed.title, parsed.body] = [values[0] ?? '', values[1] ?? ''];
-      break;
+      return { title: read('title'), body: read('body') };
     case 'math_formula':
-      parsed.latex = values[0] ?? '';
-      break;
+      return { latex: read('latex') };
     case 'matrix_grid':
-      return PrimitiveObjectSchema.parse({ ...parsed, cells: JSON.parse(values[0] ?? '') });
+      return { cells: json('cells', '矩阵单元格') };
     case 'queue_track':
-      parsed.items.forEach((item, i) => {
-        item.label = values[i] ?? item.label;
-      });
-      break;
+      return { items: obj.items.map((item) => ({ ...item, label: read(item.id) })) };
     case 'diagram_graph':
-      parsed.nodes.forEach((node, i) => {
-        node.label = values[i] ?? node.label;
-      });
-      break;
+      return { nodes: obj.nodes.map((node) => ({ ...node, label: read(node.id) })) };
     case 'data_chart':
-      return PrimitiveObjectSchema.parse({
-        ...parsed,
-        title: values[0] ?? parsed.title,
-        items: JSON.parse(values[1] ?? '[]'),
-      });
+      return {
+        title: read('title'),
+        chartType: read('chartType'),
+        unit: optional('unit'),
+        items: json('items', '数据项'),
+      };
     case 'quote_card':
-      return PrimitiveObjectSchema.parse({
-        ...parsed,
-        source: values[0] ?? parsed.source,
-        quote: values[1] ?? parsed.quote,
-        highlights: (values[2] ?? '')
+      return {
+        source: read('source'),
+        author: optional('author'),
+        badge: optional('badge'),
+        quote: read('quote'),
+        highlights: read('highlights')
           .split(/[,，]/)
           .map((s) => s.trim())
           .filter(Boolean),
-      });
-    case 'compare_table':
-      return PrimitiveObjectSchema.parse({
-        ...parsed,
-        title: values[0]?.trim() || undefined,
-        columns: JSON.parse(values[1] ?? '[]'),
-        rows: JSON.parse(values[2] ?? '[]'),
-      });
+      };
+    case 'compare_table': {
+      const column = optional('highlightColumn');
+      if (column && !/^\d+$/.test(column)) throw Error('高亮列号须为非负整数，或留空');
+      return {
+        title: optional('title'),
+        highlightColumn: column === undefined ? undefined : Number(column),
+        columns: json('columns', '列头'),
+        rows: json('rows', '行数据'),
+      };
+    }
     case 'metric_hud':
-      return PrimitiveObjectSchema.parse({
-        ...parsed,
-        title: values[0] ?? parsed.title,
-        metrics: JSON.parse(values[1] ?? '[]'),
-      });
+      return { layout: read('layout'), title: read('title'), metrics: json('metrics', '指标列表') };
     case 'pip_frame':
-      return PrimitiveObjectSchema.parse({
-        ...parsed,
-        title: values[0]?.trim() || undefined,
-        subtitle: values[1]?.trim() || undefined,
-        speaker: values[2]?.trim() || undefined,
-      });
+      return {
+        style: read('style'),
+        title: optional('title'),
+        subtitle: optional('subtitle'),
+        speaker: optional('speaker'),
+        badge: optional('badge'),
+      };
   }
-  return parsed;
 }
+
 /** 仅回写双击的语义对象，保留同一片段内其他原语、动作及候选。 */
 export function PrimitiveQuickEditor({
   obj,
@@ -142,15 +183,18 @@ export function PrimitiveQuickEditor({
         className={s.form}
         onSubmit={async (e) => {
           e.preventDefault();
-          const values = new FormData(e.currentTarget).getAll('value').map(String);
           try {
+            const object = PrimitiveObjectSchema.parse({
+              ...obj,
+              ...editedFields(obj, new FormData(e.currentTarget)),
+            });
             if (
               await send(
                 command({
                   type: 'update_primitive',
                   clipId: clip.id,
                   takeId: clip.activeTakeId,
-                  object: changed(obj, values),
+                  object,
                 }),
               )
             )
@@ -160,14 +204,9 @@ export function PrimitiveQuickEditor({
           }
         }}
       >
-        {fields(obj).map(([label, value], i) => (
-          <FieldLabel key={i}>
-            {label}
-            <TextArea name="value" defaultValue={value} />
-          </FieldLabel>
-        ))}
+        {fields(obj)}
         <Button type="submit" variant="primary">
-          保存文字
+          保存修改
         </Button>
       </form>
     </Dialog>

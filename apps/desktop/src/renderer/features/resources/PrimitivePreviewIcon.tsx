@@ -1,3 +1,4 @@
+import type { SceneTemplateId } from '@linetest/contracts';
 import type { EffectPresetKind, TRANSITIONS } from '../../shared/model';
 import type { ClipKind } from './clip-factory';
 
@@ -14,6 +15,39 @@ export function PrimitivePreviewIcon({ kind }: { kind: ClipKind }) {
       aria-hidden="true"
     >
       {PREVIEWS[kind]}
+    </svg>
+  );
+}
+
+/** 舞台预览以线稿区分立体几何与二维蓝图，颜色继承卡片主题。 */
+export function SceneTemplatePreviewIcon({ kind }: { kind: SceneTemplateId }) {
+  return (
+    <svg
+      viewBox="0 0 88 38"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {kind === 'three_hero_stage' ? (
+        <>
+          <ellipse cx="44" cy="26" rx="31" ry="6" opacity=".4" />
+          <path d="m44 4 13 7v13l-13 8-13-8V11z" fill="currentColor" fillOpacity=".15" />
+          <path d="m31 11 13 8 13-8m-13 8v13" />
+          <path d="M17 24c-8 6 22 13 51 4" strokeWidth="2.3" />
+        </>
+      ) : (
+        <>
+          <path
+            d="M14 8h60M14 19h60M14 30h60M22 3v32M34 3v32M46 3v32M58 3v32M70 3v32"
+            opacity=".22"
+          />
+          <ellipse cx="44" cy="19" rx="25" ry="9" transform="rotate(-17 44 19)" />
+          <circle cx="44" cy="19" r="4" fill="currentColor" fillOpacity=".3" />
+          <circle cx="66" cy="10" r="3" fill="currentColor" />
+        </>
+      )}
     </svg>
   );
 }
@@ -147,7 +181,7 @@ const PREVIEWS = {
   ),
   data_chart: (
     <>
-      <path d="M18 29h52M18 9v20" opacity=".6" />
+      <path d="M18 29h52M18 9v20m6-13 17-9 16 3 10-6" opacity=".6" />
       <rect x="24" y="20" width="8" height="9" rx="1.5" fill="currentColor" fillOpacity=".24" />
       <rect x="38" y="13" width="8" height="16" rx="1.5" fill="currentColor" fillOpacity=".42" />
       <rect x="52" y="16" width="8" height="13" rx="1.5" fill="currentColor" fillOpacity=".24" />
@@ -156,13 +190,13 @@ const PREVIEWS = {
   quote_card: (
     <>
       <rect x="16" y="7" width="56" height="24" rx="4" fill="currentColor" fillOpacity=".08" />
-      <path d="M24 14h24m-24 6h36m-36 5h22" />
+      <path d="M23 20v-4q0-3 4-4m-4 8h4v-4h-4m8 4v-4q0-3 4-4m-4 8h4v-4h-4M41 14h22m-22 5h17m-5 7h10" />
     </>
   ),
   compare_table: (
     <>
       <rect x="16" y="7" width="56" height="24" rx="3" opacity=".55" />
-      <path d="M16 14h56M38 7v24M55 7v24" opacity=".55" />
+      <path d="M16 14h56m-56 8h56M38 7v24M55 7v24" opacity=".55" />
       <rect
         x="55"
         y="14"
@@ -177,12 +211,13 @@ const PREVIEWS = {
   metric_hud: (
     <>
       <rect x="16" y="7" width="56" height="24" rx="4" opacity=".45" />
-      <path d="M24 22h18m8-6h14m-14 6h10" strokeWidth="2.1" />
+      <path d="M22 24l6-7 5 3 9-9m8 3h14m-14 6h10m-10 5h6" strokeWidth="2.1" />
     </>
   ),
   pip_frame: (
     <>
       <rect x="16" y="7" width="56" height="24" rx="4" opacity=".45" />
+      <path d="M21 24l8-9 6 7 4-4 6 6" opacity=".6" />
       <rect x="48" y="11" width="19" height="13" rx="3" fill="currentColor" fillOpacity=".26" />
     </>
   ),

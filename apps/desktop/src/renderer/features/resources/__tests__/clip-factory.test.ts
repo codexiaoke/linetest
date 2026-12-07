@@ -5,9 +5,9 @@ import { command, TRANSITIONS, type EffectPresetKind } from '../../../shared/mod
 it.each(Object.keys(CLIP_NAMES) as ClipKind[])('%s 默认片段通过宿主契约', (kind) => {
   const cmd = addClip(kind, kind === 'narration' ? 'voice' : 'main', 0, 'sample');
   expect(DesktopRequestSchema.parse(command(cmd))).toEqual(command(cmd));
-  expect(cmd.clip.takes[0]?.payload.kind).toBe(
-    kind === 'narration' ? 'narration' : 'primitive_scene',
-  );
+  const payload = cmd.clip.takes[0]?.payload;
+  if (kind === 'narration') expect(payload?.kind).toBe('narration');
+  else expect(payload).toMatchObject({ kind: 'primitive_scene', objects: [{ kind }] });
 });
 it('资源卡特效和九类相邻转场均可进入命令入口', () => {
   const clip = addClip('code_stepper', 'main', 0, 'sample').clip;

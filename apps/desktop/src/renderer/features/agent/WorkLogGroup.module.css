@@ -89,6 +89,14 @@
   min-width: 0;
 }
 
+.commentary {
+  padding: 2px 4px;
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  user-select: text;
+}
+
 .entryBtn {
   display: flex;
   align-items: center;

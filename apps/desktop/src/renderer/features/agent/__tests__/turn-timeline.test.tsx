@@ -132,6 +132,7 @@ describe('turn-timeline & WorkLogGroup', () => {
     if (runningTurn?.kind !== 'agent_turn') return;
     const expandedHtml = renderToStaticMarkup(<WorkLogGroup turn={runningTurn} />);
     expect(expandedHtml).toContain('正在工作');
+    expect(expandedHtml).toContain('我会重新读取当前时间线，核对六段的时长和旁白。');
     expect(expandedHtml).toContain('已查看作品大纲、已检查 2 个片段');
     expect(expandedHtml).toContain('已查看作品大纲');
     expect(expandedHtml).toContain('已检查片段 scene-3-queue');

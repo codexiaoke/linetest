@@ -34,7 +34,8 @@ export interface OffscreenControls {
     hasAudio: boolean;
   }): Promise<void>;
   addAudioClip(clip: AudioMixClip, bytesBase64: string): Promise<void>;
-  addVideoFrame(frameIndex: number, pngBase64?: string): Promise<void>;
+  /** 支持直接传入二进制 PNG 字节（零 base64 往返）或兼容旧调用的 base64 字符串。 */
+  addVideoFrame(frameIndex: number, png?: Uint8Array | string): Promise<void>;
   finishMp4(): Promise<number>;
   readMp4Chunk(offset: number, length: number): string;
 }

@@ -367,18 +367,23 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
           totalFrames: ctx.scenes.totalFrames,
           hasAudio: ctx.audio.length > 0,
         });
-        for (const { path, ...clip } of ctx.audio) {
-          const bytes = await readFile(path, { signal });
-          await call('addAudioClip', clip, bytes.toString('base64'));
-        }
         await writeFrames(
           ctx.scenes,
           rasterizer,
           signal,
           (index, png, changed) =>
-            call('addVideoFrame', index, ...(changed ? [png.toString('base64')] : [])),
+            call(
+              'addVideoFrame',
+              index,
+              ...(changed ? [new Uint8Array(png.buffer, png.byteOffset, png.byteLength)] : []),
+            ),
           ctx.progress,
         );
+        // 音频在全部视频帧送完后再装入 OfflineAudioContext，降低长视频导出期间的峰值内存占用。
+        for (const { path, ...clip } of ctx.audio) {
+          const bytes = await readFile(path, { signal });
+          await call('addAudioClip', clip, bytes.toString('base64'));
+        }
         const size = await call('finishMp4');
         if (!Number.isSafeInteger(size) || size <= 0) throw new Error('离屏编码未产出 MP4');
         // 有界分块跨进程传输，避免大成片超过单条 IPC 消息上限。

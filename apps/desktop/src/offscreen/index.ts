@@ -16,22 +16,58 @@ import type { OffscreenControls } from './protocol.js';
 declare global {
   interface Window {
     __linetestOffscreen: OffscreenControls;
+    __linetestOffscreenBridge?: {
+      onCall(
+        listener: (payload: { id: number; method: string; args: unknown[] }) => void,
+      ): () => void;
+      reply(
+        payload:
+          { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string },
+      ): void;
+    };
   }
 }
 
 const nextPaint = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 
+function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function toArrayBufferView(png: Uint8Array | string): Uint8Array<ArrayBuffer> {
+  if (typeof png === 'string') return base64ToBytes(png);
+  if (
+    png.buffer instanceof ArrayBuffer &&
+    png.byteOffset === 0 &&
+    png.byteLength === png.buffer.byteLength
+  ) {
+    return png as Uint8Array<ArrayBuffer>;
+  }
+  const copy = new Uint8Array(new ArrayBuffer(png.byteLength));
+  copy.set(png);
+  return copy;
+}
+
 async function renderSceneHtml(html: string, widthPx: number, heightPx: number) {
   const scene = document.getElementById('scene');
   if (!scene || innerWidth !== widthPx || innerHeight !== heightPx)
     throw new Error('离屏画布尺寸与成片视口不一致');
+  // 主动卸载上一帧 DOM 与 SVG image 引用，避免长视频抽帧时 Blink 图像缓存不断堆积。
+  scene.replaceChildren();
   scene.innerHTML = html;
-  // SVG image 没有 decode 方法。预解码相同的内嵌资源，再给合成器两次提交机会。
+  // SVG image 没有 decode 方法。预解码相同的内嵌资源后立即清空临时 Image 引用，避免驻留内存缓存。
   await Promise.all(
     [...scene.querySelectorAll('image')].map(async (element) => {
       const image = new Image();
       image.src = element.href.baseVal;
-      await image.decode();
+      try {
+        await image.decode();
+      } finally {
+        image.src = '';
+      }
     }),
   );
   await Promise.all([...scene.querySelectorAll('img')].map((image) => image.decode()));
@@ -70,14 +106,19 @@ async function startEncoding(input: Parameters<OffscreenControls['encodeMp4WebCo
   let nextIndex = 0;
   const seconds = (index: number) => (index * fpsDenominator) / fpsNumerator;
   return {
-    async addVideoFrame(frameIndex: number, pngBase64?: string) {
-      if (frameIndex !== nextIndex || (frameIndex === 0 && !pngBase64))
+    async addVideoFrame(frameIndex: number, png?: Uint8Array | string) {
+      if (frameIndex !== nextIndex || (frameIndex === 0 && !png))
         throw new Error('编码帧序列不完整');
-      if (pngBase64) {
-        const image = new Image();
-        image.src = 'data:image/png;base64,' + pngBase64;
-        await image.decode();
-        drawing.drawImage(image, 0, 0);
+      if (png) {
+        // 使用 createImageBitmap 并在绘制后立即 close() 释放底层 RGBA/GPU 纹理，避免长成片触发内存缓存膨胀。
+        const bitmap = await createImageBitmap(
+          new Blob([toArrayBufferView(png)], { type: 'image/png' }),
+        );
+        try {
+          drawing.drawImage(bitmap, 0, 0);
+        } finally {
+          bitmap.close();
+        }
       }
       await video.add(seconds(frameIndex), seconds(frameIndex + 1) - seconds(frameIndex));
       nextIndex++;
@@ -275,3 +316,29 @@ window.__linetestOffscreen = {
   finishMp4: () => currentEncoder().finishMp4(),
   readMp4Chunk: (...args) => currentEncoder().readMp4Chunk(...args),
 };
+
+// 绑定结构化克隆 IPC 调度器，避免主进程反复通过 executeJavaScript 注入巨型脚本字符串。
+window.__linetestOffscreenBridge?.onCall((payload) => {
+  const bridge = window.__linetestOffscreenBridge;
+  if (!bridge) return;
+  const target = window.__linetestOffscreen as unknown as Record<
+    string,
+    (...args: unknown[]) => unknown
+  >;
+  const fn = target[payload.method];
+  if (typeof fn !== 'function') {
+    bridge.reply({ id: payload.id, ok: false, error: '未知离屏调用方法：' + payload.method });
+    return;
+  }
+  Promise.resolve()
+    .then(() => fn(...payload.args))
+    .then(
+      (value) => bridge.reply({ id: payload.id, ok: true, value }),
+      (error: unknown) =>
+        bridge.reply({
+          id: payload.id,
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        }),
+    );
+});

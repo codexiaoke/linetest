@@ -50,8 +50,9 @@ export function destroyOffscreenWindows() {
 }
 
 const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }, signal) => {
-  const { app, BrowserWindow } = await import('electron');
+  const { app, BrowserWindow, ipcMain } = await import('electron');
   signal.throwIfAborted();
+  const preloadPath = fileURLToPath(new URL('../preload/offscreen.cjs', import.meta.url));
   const window = new BrowserWindow({
     show: false,
     frame: false,
@@ -65,10 +66,43 @@ const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }
       contextIsolation: true,
       nodeIntegration: false,
       backgroundThrottling: false,
+      preload: preloadPath,
     },
   });
   windows.add(window);
-  window.once('closed', () => windows.delete(window));
+  const senderId = window.webContents.id;
+  let nextCallId = 1;
+  const pending = new Map<
+    number,
+    { resolve: (value: unknown) => void; reject: (error: Error) => void }
+  >();
+  const rejectAll = (reason: string) => {
+    for (const entry of pending.values()) entry.reject(new Error(reason));
+    pending.clear();
+  };
+  const onReply = (
+    event: Electron.IpcMainEvent,
+    payload: { id: number; ok: true; value: unknown } | { id: number; ok: false; error: string },
+  ) => {
+    if (event.sender.id !== senderId) return;
+    const entry = pending.get(payload.id);
+    if (!entry) return;
+    pending.delete(payload.id);
+    if (payload.ok) entry.resolve(payload.value);
+    else entry.reject(new Error(payload.error));
+  };
+  ipcMain.on('linetest:offscreen:reply', onReply);
+  const cleanupIpc = (reason: string) => {
+    ipcMain.removeListener('linetest:offscreen:reply', onReply);
+    rejectAll(reason);
+  };
+  window.once('closed', () => {
+    windows.delete(window);
+    cleanupIpc('离屏渲染窗口已关闭');
+  });
+  window.webContents.once('render-process-gone', (_event, details) => {
+    cleanupIpc(`离屏渲染进程异常退出（${details.reason}）`);
+  });
   const devBase = !app.isPackaged ? process.env['ELECTRON_RENDERER_URL'] : undefined;
   const devUrl = devBase
     ? new URL('offscreen/index.html', devBase.endsWith('/') ? devBase : devBase + '/')
@@ -82,12 +116,20 @@ const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }
     : window.loadFile(fileURLToPath(new URL('../renderer/offscreen/index.html', import.meta.url)));
   // 初始化即可能取消，加载被销毁窗口的拒绝仍由实际调用方取得。
   ready.catch(() => {});
-  const callPage: CallPage = async (method, ...args) => {
+  /** 通过结构化克隆 IPC 调用离屏页面方法，避免逐帧 executeJavaScript 导致 V8 脚本缓存无限膨胀。 */
+  const callPage: CallPage = async <K extends keyof OffscreenControls>(
+    method: K,
+    ...args: Parameters<OffscreenControls[K]>
+  ): Promise<Awaited<ReturnType<OffscreenControls[K]>>> => {
     await ready;
     signal.throwIfAborted();
-    return window.webContents.executeJavaScript(
-      'window.__linetestOffscreen.' + method + '(...' + JSON.stringify(args) + ')',
-    );
+    if (window.isDestroyed()) throw new Error('离屏渲染窗口已销毁');
+    const id = nextCallId++;
+    const result = await new Promise<unknown>((resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      window.webContents.send('linetest:offscreen:call', { id, method, args });
+    });
+    return result as Awaited<ReturnType<OffscreenControls[K]>>;
   };
   return {
     callPage,
@@ -100,6 +142,7 @@ const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }
       return image.toPNG({ scaleFactor: 1 });
     },
     dispose() {
+      cleanupIpc('离屏渲染任务已释放');
       if (!window.isDestroyed()) window.destroy();
     },
   };

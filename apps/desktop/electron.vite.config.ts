@@ -16,8 +16,11 @@ export default defineConfig({
     build: {
       externalizeDeps: false,
       rolldownOptions: {
-        input: resolve('src/preload/index.ts'),
-        output: { format: 'cjs', entryFileNames: 'index.cjs' },
+        input: {
+          index: resolve('src/preload/index.ts'),
+          offscreen: resolve('src/preload/offscreen.ts'),
+        },
+        output: { format: 'cjs', entryFileNames: '[name].cjs' },
       },
     },
   },

@@ -21,20 +21,26 @@ export function evaluateSubtitle(
   const runs: { text: string; ink: Ink }[] = [];
   let id = clip.id;
   const payload = clip.payload;
+  const pill = subtitleStyle === 'pill';
   if (payload.kind === 'narration') {
-    let offset = 0;
-    for (const word of payload.words) {
-      const i = payload.text.indexOf(word.text, offset);
-      if (i < 0) continue;
-      if (i > offset) runs.push({ text: payload.text.slice(offset, i), ink: 'foreground' });
-      runs.push({
-        text: word.text,
-        ink: relative >= word.startTick && relative < word.endTick ? 'accent' : 'foreground',
-      });
-      offset = i + word.text.length;
+    if (pill || !payload.words.length) {
+      // 圆角胶囊字幕保持纯白统一字色，不做卡拉 OK 式逐词变色过渡。
+      if (payload.text) runs.push({ text: payload.text, ink: 'foreground' });
+    } else {
+      let offset = 0;
+      for (const word of payload.words) {
+        const i = payload.text.indexOf(word.text, offset);
+        if (i < 0) continue;
+        if (i > offset) runs.push({ text: payload.text.slice(offset, i), ink: 'foreground' });
+        runs.push({
+          text: word.text,
+          ink: relative >= word.startTick && relative < word.endTick ? 'accent' : 'foreground',
+        });
+        offset = i + word.text.length;
+      }
+      if (offset < payload.text.length)
+        runs.push({ text: payload.text.slice(offset), ink: 'foreground' });
     }
-    if (offset < payload.text.length)
-      runs.push({ text: payload.text.slice(offset), ink: 'foreground' });
   } else {
     const cue = clip.cues
       .filter((c) => c.atTick <= relative)
@@ -52,7 +58,6 @@ export function evaluateSubtitle(
     height: safe.height / view.heightPx,
   });
   const totalEm = runs.reduce((w, r) => w + textEm(r.text), 0);
-  const pill = subtitleStyle === 'pill';
   // 竖屏或长台词时按安全区可用宽度自动收小字号，避免单行字幕左右被裁切。
   const baseFont = Math.min(
     Math.min(view.widthPx, view.heightPx) * (pill ? 0.04 : 0.045),

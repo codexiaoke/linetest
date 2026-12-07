@@ -17,6 +17,13 @@ it('全部 8 种内置微音效可确定性合成 48kHz PCM WAV，时长与元�
     expect(first.wav.readUInt32LE(24)).toBe(48_000);
     expect(first.wav.readUInt16LE(34)).toBe(16);
     expect(first.durationTicks).toBe(meta.durationTicks);
+    // 校验柔和峰值电平，避免转场风声或提示音盖过人声旁白。
+    let peak = 0;
+    for (let offset = 44; offset + 2 <= first.wav.length; offset += 2) {
+      peak = Math.max(peak, Math.abs(first.wav.readInt16LE(offset)) / 32767);
+    }
+    expect(peak).toBeGreaterThan(0.03);
+    expect(peak).toBeLessThanOrEqual(meta.id === 'whoosh' || meta.id === 'swoosh' ? 0.18 : 0.32);
   }
 });
 

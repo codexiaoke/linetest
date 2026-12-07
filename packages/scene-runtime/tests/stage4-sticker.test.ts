@@ -160,10 +160,20 @@ it('kanban_board 的 story_card 与 columns 在横竖画幅深浅主题下均零
   }
 });
 
-it('字幕 pill 胶囊模式在浅色主题下仍使用深灰圆角胶囊与亮白文字', async () => {
+it('字幕 pill 胶囊模式在浅色主题下使用深灰圆角胶囊与统一亮白文字，不做逐词变色过渡', async () => {
   const work = workFor(
     track('main', clip('m', { kind: 'primitive_scene', objects: [storyCard], actions: [] })),
-    track('voice', clip('v', { kind: 'narration', text: '只占其中一小部分', words: [] })),
+    track(
+      'voice',
+      clip('v', {
+        kind: 'narration',
+        text: '只占其中一小部分',
+        words: [
+          { id: 'w1', text: '只占', startTick: 0, endTick: 60000 },
+          { id: 'w2', text: '其中一小部分', startTick: 60000, endTick: 120000 },
+        ],
+      }),
+    ),
   );
   work.visualTheme = {
     background: '#f7f3ea',
@@ -181,4 +191,8 @@ it('字幕 pill 胶囊模式在浅色主题下仍使用深灰圆角胶囊与亮�
   expect(svg).toContain('fill="#18181b"');
   expect(svg).toContain('fill="#f8fafc"');
   expect(svg).toMatch(/rx="[1-9]/);
+  // 胶囊字幕中所有文字均保持纯白，不会在朗读中闪烁成强调色。
+  const subLayer = frame.layers.find((l) => l.trackKind === 'voice');
+  const textParts = subLayer?.elements[0]?.parts.filter((p) => p.kind === 'text') ?? [];
+  expect(textParts.every((p) => p.ink === 'foreground' && p.colorHex === '#f8fafc')).toBe(true);
 });

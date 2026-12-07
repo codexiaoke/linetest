@@ -35,7 +35,11 @@ function makeNoise(seed: number): () => number {
   };
 }
 
-/** 根据内置音效预设 ID 确定性合成 16-bit 48kHz PCM WAV，零外部依赖。 */
+/**
+ * 根据内置音效预设 ID 确定性合成 16-bit 48kHz PCM WAV，零外部依赖。
+ * 电平统一按人声旁白配音（约 -16 LUFS）留出安全动态余量：转场气流类（whoosh/swoosh）峰值克制在约 -16 dBFS 以下，
+ * 点缀提示音（pop/ding/check/type/stamp/chime）峰值克制在约 -10 dBFS 以下，避免盖过解说人声。
+ */
 export function synthesizeSfxPreset(sfxId: SfxPresetId) {
   const meta = SFX_PRESET_CATALOG.find((entry) => entry.id === sfxId);
   if (!meta) throw new Error('未知内置音效预设：' + sfxId);
@@ -60,7 +64,7 @@ export function synthesizeSfxPreset(sfxId: SfxPresetId) {
         const freq = 260 + 540 * Math.pow(u, 0.55);
         phase += (2 * Math.PI * freq) / SAMPLE_RATE;
         const env = Math.exp(-t * 24) * Math.sin(Math.min(1, u * 12) * Math.PI * 0.5);
-        sample = (Math.sin(phase) * 0.8 + Math.sin(phase * 2) * 0.2) * env * 0.72;
+        sample = (Math.sin(phase) * 0.8 + Math.sin(phase * 2) * 0.2) * env * 0.24;
         break;
       }
       case 'whoosh': {
@@ -69,7 +73,7 @@ export function synthesizeSfxPreset(sfxId: SfxPresetId) {
         lp += cutoff * (n - lp);
         lp2 += cutoff * 0.7 * (lp - lp2);
         const env = Math.pow(Math.sin(u * Math.PI), 1.6);
-        sample = (lp - lp2 * 0.65) * env * 1.4;
+        sample = (lp - lp2 * 0.65) * env * 0.22;
         break;
       }
       case 'ding': {
@@ -80,25 +84,25 @@ export function synthesizeSfxPreset(sfxId: SfxPresetId) {
             Math.sin(2 * Math.PI * 2093 * t) * 0.28 * shimmer +
             Math.sin(2 * Math.PI * 3139.5 * t) * 0.14 * shimmer) *
           env *
-          0.62;
+          0.22;
         break;
       }
       case 'check': {
-        const first = t < 0.11 ? Math.sin(2 * Math.PI * 659.25 * t) * Math.exp(-t * 24) * 0.55 : 0;
+        const first = t < 0.11 ? Math.sin(2 * Math.PI * 659.25 * t) * Math.exp(-t * 24) * 0.16 : 0;
         const t2 = Math.max(0, t - 0.075);
         const second =
           t >= 0.075
             ? (Math.sin(2 * Math.PI * 987.77 * t2) * 0.7 +
                 Math.sin(2 * Math.PI * 1975.53 * t2) * 0.25) *
               Math.exp(-t2 * 15) *
-              0.65
+              0.18
             : 0;
         sample = first + second;
         break;
       }
       case 'type': {
-        const click = rand() * Math.exp(-t * 140) * 0.5;
-        const body = Math.sin(2 * Math.PI * 1350 * t) * Math.exp(-t * 75) * 0.45;
+        const click = rand() * Math.exp(-t * 140) * 0.16;
+        const body = Math.sin(2 * Math.PI * 1350 * t) * Math.exp(-t * 75) * 0.14;
         sample = click + body;
         break;
       }
@@ -108,14 +112,14 @@ export function synthesizeSfxPreset(sfxId: SfxPresetId) {
         const hp = n - lp;
         const env = Math.pow(Math.sin(u * Math.PI), 1.3);
         const sweep = Math.sin(2 * Math.PI * (620 + 680 * u) * t) * 0.12;
-        sample = (hp * 0.45 + sweep) * env * 0.72;
+        sample = (hp * 0.45 + sweep) * env * 0.18;
         break;
       }
       case 'stamp': {
         const freq = 150 * Math.exp(-t * 18) + 46;
         phase += (2 * Math.PI * freq) / SAMPLE_RATE;
-        const thud = Math.sin(phase) * Math.exp(-t * 20) * 0.85;
-        const snap = rand() * Math.exp(-t * 95) * 0.35;
+        const thud = Math.sin(phase) * Math.exp(-t * 20) * 0.18;
+        const snap = rand() * Math.exp(-t * 95) * 0.08;
         sample = thud + snap;
         break;
       }
@@ -132,7 +136,7 @@ export function synthesizeSfxPreset(sfxId: SfxPresetId) {
             Math.exp(-dt * 4.6);
         }
         phase2 += 1;
-        sample = acc * 0.24 + phase2 * 0;
+        sample = acc * 0.09 + phase2 * 0;
         break;
       }
     }

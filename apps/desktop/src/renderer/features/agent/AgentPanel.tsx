@@ -189,6 +189,7 @@ function ConversationPanel({
                               : i
                         }
                         item={item}
+                        role={m.role}
                         previewId={view.status === 'preview' ? view.cardId : undefined}
                         send={send}
                       />

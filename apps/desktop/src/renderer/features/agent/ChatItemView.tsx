@@ -1,6 +1,7 @@
 import { Disclosure, Select } from '../../shared/ui';
 import type { ChatItemViewModel } from './card-responses';
 import type { Send } from '../../shared/model';
+import { ChatMarkdown } from './ChatMarkdown';
 import s from './ChatCards.module.css';
 import { ClarificationCardView } from './ClarificationCardView';
 import { ModificationCardView } from './ModificationCardView';
@@ -22,24 +23,38 @@ export function ConfigSelect({ config, send }: { config: SessionConfigView; send
   );
 }
 
-/** 各卡按宿主状态启用操作；调参只触发 tune_card，接受操作由宿主单独处理。 */
+/** 各卡按宿主状态启用操作；文本与思考过程按 T3 Code 的 Markdown 排版渲染。 */
 export function ChatItemView({
   item,
+  role = 'agent',
   send,
   previewId,
 }: {
   item: ChatItemViewModel;
+  role?: 'user' | 'agent' | 'system';
   send: Send;
   previewId: string | undefined;
 }) {
   switch (item.kind) {
     case 'text':
-      return <p className={s.messageText}>{item.text}</p>;
+      if (role === 'user') {
+        return (
+          <div className={s.userBubble}>
+            <ChatMarkdown text={item.text} variant="bubble" />
+          </div>
+        );
+      }
+      if (role === 'system') {
+        return <p className={s.messageText}>{item.text}</p>;
+      }
+      return <ChatMarkdown text={item.text} variant="prose" />;
     case 'thought':
       return (
         <div className={s.thoughtBlock}>
           <Disclosure title="思考过程">
-            <p className={s.thoughtText}>{item.text}</p>
+            <div className={s.thoughtContent}>
+              <ChatMarkdown text={item.text} variant="muted" />
+            </div>
           </Disclosure>
         </div>
       );

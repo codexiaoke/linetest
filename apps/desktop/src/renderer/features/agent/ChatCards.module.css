@@ -12,6 +12,13 @@
 .message[data-role='user'] .messageBody {
   align-items: flex-end;
 }
+.userBubble {
+  max-width: 88%;
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line);
+  border-radius: 16px 16px 4px 16px;
+  padding: 8px 12px;
+}
 .messageText {
   margin: 0;
   white-space: pre-wrap;
@@ -19,14 +26,6 @@
   font-size: 13px;
   line-height: 1.62;
   color: var(--ui-text);
-}
-.message[data-role='user'] .messageText {
-  max-width: 88%;
-  background: var(--ui-raised);
-  border: 1px solid var(--ui-line);
-  border-radius: 16px 16px 4px 16px;
-  padding: 8px 12px;
-  line-height: 1.55;
 }
 .message[data-role='system'] .messageText {
   font-size: 11.5px;
@@ -38,14 +37,10 @@
   color: var(--ui-muted);
   font-size: 12px;
 }
-.thoughtText {
-  margin: 4px 0 0;
+.thoughtContent {
+  margin-top: 4px;
   padding-left: 10px;
   border-left: 2px solid var(--ui-border);
-  white-space: pre-wrap;
-  font-size: 12px;
-  line-height: 1.55;
-  color: var(--ui-muted);
 }
 .assistantFoot {
   display: flex;

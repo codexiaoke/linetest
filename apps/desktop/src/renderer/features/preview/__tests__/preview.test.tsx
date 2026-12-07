@@ -3,7 +3,12 @@ import { expect, it, vi, afterEach } from 'vitest';
 import * as preparation from '../usePreparedScenes';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CandidateCompareView } from '../CandidateCompareView';
-import { CaptureBridge, CaptureBridgeContext } from '../../../shared/state';
+import {
+  CaptureBridge,
+  CaptureBridgeContext,
+  SceneBridge,
+  SceneBridgeContext,
+} from '../../../shared/state';
 import { captureFixture, fixture } from '../../../shared/testing';
 import { DesktopRequestSchema } from '@linetest/contracts';
 import { evalFrame, prepareWorkScenes, renderFrameToHtml } from '@linetest/scene-runtime';
@@ -226,4 +231,80 @@ it('录制旁车驱动普通预览和候选画布，两者的光标路径和波�
     );
     expect(html).toContain(encoded);
   }
+});
+
+it('自定义画面未加载完时不提前渲染占位帧；加载完成后同步命中缓存直接出图', async () => {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw Error('缺少作品');
+  const base = view.work.tracks[0]?.clips[0];
+  if (!base) throw Error('缺少片段');
+  const clip = {
+    ...base,
+    takes: [
+      {
+        id: base.activeTakeId,
+        label: '自定义片头',
+        payload: { kind: 'custom_scene' as const, path: 'scenes/hero.ts', props: {} },
+      },
+    ],
+  };
+  const work = {
+    ...view.work,
+    tracks: [{ id: 'main', kind: 'main' as const, title: '主画', clips: [clip] }],
+  };
+  const scene = await prepareWorkScenes(work, view.timeline);
+  vi.spyOn(preparation, 'usePreparedScenes').mockReturnValue({
+    work,
+    timeline: view.timeline,
+    scene,
+  });
+
+  const code = 'export function renderFrame() { return "<text>CUSTOM_HERO_OK</text>"; }';
+  const sceneBridge = new SceneBridge({ readCustomScene: async () => code });
+
+  // 加载前：自定义画面处于 pending，不应把“正在准备画面”或未加载占位 SVG 塞入新 iframe key。
+  const pendingHtml = renderToStaticMarkup(
+    <SceneBridgeContext.Provider value={sceneBridge}>
+      <PreviewMonitor
+        view={{ ...view, work }}
+        clip={clip}
+        frame={0}
+        frameCount={96}
+        setFrame={() => {}}
+        send={async () => true}
+        report={(e) => {
+          throw e;
+        }}
+        pick={() => {}}
+        attach={() => {}}
+        prompter={false}
+        closePrompter={() => {}}
+      />
+    </SceneBridgeContext.Provider>,
+  );
+  expect(pendingHtml).not.toContain('CUSTOM_HERO_OK');
+
+  // 预热缓存后：peekCustomScene 同步命中，首屏渲染即包含真实自定义画面 SVG。
+  await sceneBridge.readCustomScene('scenes/hero.ts');
+  expect(sceneBridge.peekCustomScene('scenes/hero.ts')).toBe(code);
+  const readyHtml = renderToStaticMarkup(
+    <SceneBridgeContext.Provider value={sceneBridge}>
+      <PreviewMonitor
+        view={{ ...view, work }}
+        clip={clip}
+        frame={0}
+        frameCount={96}
+        setFrame={() => {}}
+        send={async () => true}
+        report={(e) => {
+          throw e;
+        }}
+        pick={() => {}}
+        attach={() => {}}
+        prompter={false}
+        closePrompter={() => {}}
+      />
+    </SceneBridgeContext.Provider>,
+  );
+  expect(readyHtml).toContain('CUSTOM_HERO_OK');
 });

@@ -73,15 +73,18 @@ export function useSceneFrame(
     }
     return [...paths].sort();
   }, [scene]);
-  const customScenes = useCustomSceneSources(customScenePaths, report);
+  const { sources: customScenes, pending: customScenesPending } = useCustomSceneSources(
+    customScenePaths,
+    report,
+  );
   const initial = useMemo(() => {
-    if (!prepared) return;
+    if (!prepared || customScenesPending) return;
     try {
       return { evaluated: evalFrame(prepared, frame, v, clicks, customScenes) };
     } catch (error) {
       return { error };
     }
-  }, [prepared, frame, v, clicks, customScenes]);
+  }, [prepared, customScenesPending, frame, v, clicks, customScenes]);
   const media = useMediaFrames(work, initial?.evaluated, report);
   const result = useMemo(() => {
     if (!prepared || !initial?.evaluated) return initial;
@@ -113,22 +116,23 @@ export function useSceneFrame(
   useEffect(() => {
     if (result && 'error' in result) report(result.error);
   }, [result, report]);
-  // 视频 seek 期间保留同一场景最后一张完整画面，避免每次走带先导航到占位文档再导航到 JPEG。
+  // 视频 seek 或自定义画面首次加载期间保留同一场景最后一张完整画面，避免先挂载占位文档引发 iframe 导航竞态黑屏。
+  const waiting = media.pending || customScenesPending;
   const rendered = result && 'svg' in result ? result : undefined;
   const previous = useRef<
     { scene: typeof scene; rendered: NonNullable<typeof rendered> } | undefined
   >(undefined);
   useLayoutEffect(() => {
-    if (!media.pending) previous.current = rendered ? { scene, rendered } : undefined;
+    if (!waiting) previous.current = rendered ? { scene, rendered } : undefined;
     // 解码慢于时间轴时先完成在途帧，再取最新播放头。手动跳帧则立即取消旧取帧。
     if (hasVideo && (!sampling || !media.pending)) setSampleFrame(playhead);
-  }, [media.pending, scene, rendered, hasVideo, sampling, playhead]);
+  }, [waiting, media.pending, scene, rendered, hasVideo, sampling, playhead]);
   const last = previous.current;
-  // 新场景首帧也等待真实媒体就绪后再切换 iframe 的 key，避免先挂载占位文档导致漏绘。
-  const displayed = media.pending ? last?.rendered : rendered;
+  // 新场景首帧等待真实媒体与自定义画面均就绪后再切换 iframe 的 key，避免先挂载占位文档导致漏绘。
+  const displayed = waiting ? last?.rendered : rendered;
   return {
     svg: displayed?.svg ?? '',
-    scene: media.pending ? last?.scene : scene,
+    scene: waiting ? last?.scene : scene,
     issues: displayed?.issues ?? [],
     evaluated: displayed?.evaluated,
     failed: Boolean(result && 'error' in result),

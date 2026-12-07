@@ -83,78 +83,129 @@ export function SceneViewport({
   const layer = evaluated?.layers.find((l) => l.clipId === clipId);
   const iframeKey = scene?.cacheKey ?? 'empty';
   const nextDoc = useMemo(() => sceneDocument(svg), [svg]);
-  const [delivery, setDelivery] = useState(() => ({ key: iframeKey, doc: nextDoc }));
-  const inFlight = useRef(false);
+  // 双缓冲沙箱 iframe：新帧始终写入背后的后台 iframe，待 onLoad 且双 rAF 完成位图解码与合成后再原子翻转 zIndex，彻底消除逐帧换 srcDoc 引发的闪烁。
+  const [buffers, setBuffers] = useState<{
+    key: string;
+    front: 0 | 1;
+    docs: readonly [string, string];
+  }>(() => ({ key: iframeKey, front: 0, docs: [nextDoc, ''] }));
+  const buffersRef = useRef(buffers);
+  buffersRef.current = buffers;
+  const loadingSlot = useRef<0 | 1 | null>(null);
   const queued = useRef<string | null>(null);
   const watchdog = useRef<number | undefined>(undefined);
+  const raf1 = useRef<number | undefined>(undefined);
+  const raf2 = useRef<number | undefined>(undefined);
 
-  const armWatchdog = useCallback((keyForTimer: string) => {
+  const clearTimers = useCallback(() => {
     window.clearTimeout(watchdog.current);
-    watchdog.current = window.setTimeout(() => {
-      inFlight.current = false;
-      const latest = queued.current;
-      queued.current = null;
-      if (latest !== null) {
-        setDelivery((prev) =>
-          prev.key === keyForTimer && prev.doc === latest
-            ? prev
-            : { key: keyForTimer, doc: latest },
-        );
-      }
-    }, 120);
+    if (raf1.current !== undefined) window.cancelAnimationFrame(raf1.current);
+    if (raf2.current !== undefined) window.cancelAnimationFrame(raf2.current);
+    raf1.current = undefined;
+    raf2.current = undefined;
   }, []);
 
-  // 串行化沙箱 iframe 的 srcDoc 导航：在途导航完成前合并最新帧，避免 Chromium 连续取消 about:srcdoc 导致黑屏。
-  useLayoutEffect(() => {
-    if (delivery.key !== iframeKey) {
+  const startBackLoad = useCallback(
+    (keyForLoad: string, doc: string, currentFront: 0 | 1) => {
+      const back: 0 | 1 = currentFront === 0 ? 1 : 0;
+      if (buffersRef.current.key === keyForLoad && buffersRef.current.docs[back] === doc) {
+        clearTimers();
+        loadingSlot.current = null;
+        queued.current = null;
+        setBuffers((prev) => (prev.key === keyForLoad ? { ...prev, front: back } : prev));
+        return;
+      }
+      loadingSlot.current = back;
       queued.current = null;
-      inFlight.current = true;
-      setDelivery({ key: iframeKey, doc: nextDoc });
-      armWatchdog(iframeKey);
+      setBuffers((prev) => {
+        if (prev.key !== keyForLoad) return { key: keyForLoad, front: 0, docs: [doc, ''] };
+        const docs: [string, string] = [prev.docs[0], prev.docs[1]];
+        docs[back] = doc;
+        return { ...prev, docs };
+      });
+      clearTimers();
+      watchdog.current = window.setTimeout(() => {
+        if (loadingSlot.current !== back) return;
+        loadingSlot.current = null;
+        setBuffers((prev) => (prev.key === keyForLoad ? { ...prev, front: back } : prev));
+        const latest = queued.current;
+        queued.current = null;
+        if (latest !== null && latest !== doc) startBackLoad(keyForLoad, latest, back);
+      }, 220);
+    },
+    [clearTimers],
+  );
+
+  useLayoutEffect(() => {
+    const current = buffersRef.current;
+    if (current.key !== iframeKey) {
+      clearTimers();
+      loadingSlot.current = null;
+      queued.current = null;
+      setBuffers({ key: iframeKey, front: 0, docs: [nextDoc, ''] });
       return;
     }
-    if (delivery.doc === nextDoc) return;
-    if (inFlight.current) {
+    if (current.docs[current.front] === nextDoc && loadingSlot.current === null) return;
+    if (loadingSlot.current !== null) {
       queued.current = nextDoc;
       return;
     }
-    inFlight.current = true;
-    queued.current = null;
-    setDelivery({ key: iframeKey, doc: nextDoc });
-    armWatchdog(iframeKey);
-  }, [iframeKey, nextDoc, delivery.key, delivery.doc, armWatchdog]);
+    startBackLoad(iframeKey, nextDoc, current.front);
+  }, [iframeKey, nextDoc, clearTimers, startBackLoad]);
 
-  useEffect(() => () => window.clearTimeout(watchdog.current), []);
+  useEffect(() => clearTimers, [clearTimers]);
 
-  const handleIframeLoad = useCallback(() => {
-    window.clearTimeout(watchdog.current);
-    inFlight.current = false;
-    const latest = queued.current;
-    queued.current = null;
-    if (latest !== null) {
-      inFlight.current = true;
-      setDelivery((prev) => (prev.doc === latest ? prev : { ...prev, doc: latest }));
-      armWatchdog(iframeKey);
-    }
-  }, [armWatchdog, iframeKey]);
+  const handleSlotLoad = useCallback(
+    (slot: 0 | 1) => {
+      if (loadingSlot.current !== slot) return;
+      clearTimers();
+      // 给 Chromium 合成器两次提交机会，确保内嵌 3D / Canvas / 视频位图完全解码后再翻到前景。
+      raf1.current = window.requestAnimationFrame(() => {
+        raf1.current = undefined;
+        raf2.current = window.requestAnimationFrame(() => {
+          raf2.current = undefined;
+          if (loadingSlot.current !== slot) return;
+          loadingSlot.current = null;
+          setBuffers((prev) => (prev.key === iframeKey ? { ...prev, front: slot } : prev));
+          const latest = queued.current;
+          queued.current = null;
+          if (latest !== null && latest !== buffersRef.current.docs[slot]) {
+            startBackLoad(iframeKey, latest, slot);
+          }
+        });
+      });
+    },
+    [clearTimers, iframeKey, startBackLoad],
+  );
 
-  const renderedDoc = delivery.key === iframeKey ? delivery.doc : nextDoc;
+  const activeBuffers =
+    buffers.key === iframeKey
+      ? buffers
+      : { key: iframeKey, front: 0 as const, docs: [nextDoc, ''] };
   return (
     <div className={s.pane}>
       <div ref={fit} className={s.fit}>
         <div className={s.stage} style={{ width: v.widthPx * scale, height: v.heightPx * scale }}>
-          <iframe
-            key={iframeKey}
-            title="成片预览"
-            data-scene-canvas=""
-            sandbox=""
-            tabIndex={-1}
-            width={v.widthPx}
-            height={v.heightPx}
-            style={{ transform: 'scale(' + scale + ')' }}
-            srcDoc={renderedDoc}
-            onLoad={handleIframeLoad}
-          />
+          {([0, 1] as const).map((slot) => {
+            const doc = activeBuffers.docs[slot];
+            const isFront = activeBuffers.front === slot;
+            if (!isFront && !doc) return null;
+            return (
+              <iframe
+                key={`${iframeKey}-${slot}`}
+                title={isFront ? '成片预览' : '成片缓冲'}
+                data-scene-canvas={isFront ? '' : undefined}
+                aria-hidden={!isFront || undefined}
+                sandbox=""
+                tabIndex={-1}
+                width={v.widthPx}
+                height={v.heightPx}
+                style={{ transform: 'scale(' + scale + ')', zIndex: isFront ? 1 : 0 }}
+                srcDoc={doc}
+                onLoad={() => handleSlotLoad(slot)}
+              />
+            );
+          })}
           {interactive &&
             !boxing &&
             evaluated?.layers

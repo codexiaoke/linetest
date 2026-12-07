@@ -333,17 +333,11 @@ export class SurfaceHost {
     });
   }
 
-  private instanceKey(
-    surface: FrameSurface,
-    compiledSource: string,
-    renderW: number,
-    renderH: number,
-  ): string {
+  private instanceKey(surface: FrameSurface, compiledSource: string): string {
     return [
       surface.clipId,
       surface.runtime,
       surface.path,
-      `${renderW}x${renderH}`,
       `${surface.width}x${surface.height}`,
       JSON.stringify(surface.theme),
       JSON.stringify(surface.props),
@@ -388,12 +382,15 @@ export class SurfaceHost {
     renderH: number,
     renderer?: THREE.WebGLRenderer,
   ): Promise<MountedSurface> {
-    const key = this.instanceKey(surface, compiledSource, renderW, renderH);
+    const key = this.instanceKey(surface, compiledSource);
     const existing = this.instances.get(key);
     if (existing) {
-      // 刷新 LRU 顺序。
+      // 刷新 LRU 顺序，并就地同步后处理管线尺寸，避免播放/暂停切换分辨率时重建整个 3D 场景。
       this.instances.delete(key);
       this.instances.set(key, existing);
+      for (const composer of existing.resources.composers) {
+        composer.setSize(renderW, renderH);
+      }
       return existing;
     }
 
@@ -605,8 +602,8 @@ export class SurfaceHost {
         renderer.render(scene, camera);
       }
       const gl = renderer.getContext();
-      if (format === 'png') gl.finish();
-      else gl.flush();
+      // 无论 PNG 导出还是 WebP 实时预览都等待 GPU 管线冲刷完成，防止 Metal/ANGLE 读出未绘制完的闪烁帧。
+      gl.finish();
     }
 
     const { canvas: readout, ctx: readoutCtx } = this.ensureReadout(renderW, renderH);

@@ -72,6 +72,11 @@
 .selector i {
   position: absolute;
 }
+.hitLayer,
+.issue,
+.selector {
+  z-index: 2;
+}
 .hitLayer {
   cursor: pointer;
   touch-action: none;

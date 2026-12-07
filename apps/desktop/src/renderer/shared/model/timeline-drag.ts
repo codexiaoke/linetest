@@ -17,6 +17,11 @@ export const ELEMENT_CLIP_NAMES = {
   math_formula: '公式',
   queue_track: '队列',
   matrix_grid: '矩阵',
+  data_chart: '数据图表',
+  quote_card: '引用卡片',
+  compare_table: '对比表',
+  metric_hud: '数据 HUD',
+  pip_frame: '画中画框',
   narration: '字幕',
 } as const;
 
@@ -125,6 +130,60 @@ function defaultPrimitive(kind: PrimitiveObject['kind'], id: string): PrimitiveO
       return { id, kind, title: '关键步骤', body: '在这里写下要点' };
     case 'math_formula':
       return { id, kind, latex: 'a^2 + b^2 = c^2' };
+    case 'data_chart':
+      return {
+        id,
+        kind,
+        chartType: 'bar',
+        title: '吞吐性能对比',
+        unit: 'tok/s',
+        items: [
+          { id: 'baseline', label: '基线方案', value: 120 },
+          { id: 'optimized', label: '优化方案', value: 210, badge: '×1.75', highlight: true },
+        ],
+      };
+    case 'quote_card':
+      return {
+        id,
+        kind,
+        source: '技术报告',
+        author: '2026 · 精选摘录',
+        quote: '确定性渲染与可编程舞台让同一套脚本在预览与导出间像素一致。',
+        highlights: ['确定性渲染', '像素一致'],
+        badge: 'PAPER',
+      };
+    case 'compare_table':
+      return {
+        id,
+        kind,
+        title: '方案核心指标对比',
+        columns: ['指标', '方案 A', '方案 B'],
+        rows: [
+          { id: 'r1', cells: ['延迟', '42 ms', '18 ms'], highlight: true },
+          { id: 'r2', cells: ['吞吐', '1.2x', '2.1x'] },
+        ],
+        highlightColumn: 2,
+      };
+    case 'metric_hud':
+      return {
+        id,
+        kind,
+        layout: 'counter',
+        title: '推理加速倍率',
+        metrics: [
+          { id: 'm1', label: '端到端吞吐', fromValue: 0, value: 1200, unit: 'tok/s', accent: true },
+        ],
+      };
+    case 'pip_frame':
+      return {
+        id,
+        kind,
+        style: 'rounded',
+        title: '实战演示窗口',
+        subtitle: '主讲人实时解说',
+        speaker: '主讲人',
+        badge: 'LIVE',
+      };
   }
 }
 

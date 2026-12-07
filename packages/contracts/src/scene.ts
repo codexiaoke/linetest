@@ -57,6 +57,85 @@ export const PrimitiveObjectSchema = z.discriminatedUnion('kind', [
     body: z.string(),
   }),
   z.strictObject({ ...element, kind: z.literal('math_formula'), latex: z.string() }),
+  /** 通用数据图表：支持横向柱状图、折线图、散点/前沿图与点阵规模图。 */
+  z.strictObject({
+    ...element,
+    kind: z.literal('data_chart'),
+    chartType: z.enum(['bar', 'line', 'scatter', 'waffle']),
+    title: z.string(),
+    unit: z.string().optional(),
+    items: z
+      .array(
+        z.strictObject({
+          id: IdSchema,
+          label: z.string(),
+          value: z.number(),
+          secondaryValue: z.number().optional(),
+          badge: z.string().optional(),
+          highlight: z.boolean().optional(),
+        }),
+      )
+      .min(1)
+      .refine(haveUniqueIds),
+  }),
+  /** 新闻 / 论文 / 社媒引用卡片，支持指定关键词荧光笔高亮扫过。 */
+  z.strictObject({
+    ...element,
+    kind: z.literal('quote_card'),
+    source: z.string(),
+    author: z.string().optional(),
+    quote: z.string(),
+    highlights: z.array(z.string()).default([]),
+    badge: z.string().optional(),
+  }),
+  /** 分组高亮对比表：支持整行与单列对比聚焦。 */
+  z.strictObject({
+    ...element,
+    kind: z.literal('compare_table'),
+    title: z.string().optional(),
+    columns: z.array(z.string()).min(2),
+    rows: z
+      .array(
+        z.strictObject({
+          id: IdSchema,
+          cells: z.array(z.union([z.string(), z.number()])).min(2),
+          highlight: z.boolean().optional(),
+        }),
+      )
+      .min(1)
+      .refine(haveUniqueIds),
+    highlightColumn: z.int().nonnegative().optional(),
+  }),
+  /** 大数字计数器 / 多指标 KPI 仪表 / 里程碑时间轴 HUD。 */
+  z.strictObject({
+    ...element,
+    kind: z.literal('metric_hud'),
+    layout: z.enum(['counter', 'kpi_row', 'timeline']).default('counter'),
+    title: z.string(),
+    metrics: z
+      .array(
+        z.strictObject({
+          id: IdSchema,
+          label: z.string(),
+          value: z.union([z.number(), z.string()]),
+          fromValue: z.number().optional(),
+          unit: z.string().optional(),
+          accent: z.boolean().optional(),
+        }),
+      )
+      .min(1)
+      .refine(haveUniqueIds),
+  }),
+  /** 画中画口播框 / 浏览器窗口 / 设备展示外框。 */
+  z.strictObject({
+    ...element,
+    kind: z.literal('pip_frame'),
+    style: z.enum(['circle', 'rounded', 'browser_window', 'device_card']).default('rounded'),
+    title: z.string().optional(),
+    subtitle: z.string().optional(),
+    speaker: z.string().optional(),
+    badge: z.string().optional(),
+  }),
 ]);
 /** 一个带语义 ID 的技术图形或文字组件。 */
 export type PrimitiveObject = z.infer<typeof PrimitiveObjectSchema>;

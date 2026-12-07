@@ -683,6 +683,8 @@ export class WorkbenchHostController {
       case 'export_subtitles':
         exportSubtitles(repo.work, repo.directory, req.format, req.outputPath);
         return;
+      case 'insert_scene_template':
+        throw new Error('场景模板尚未接入：' + req.templateId);
       case 'start_export': {
         const run = this.options.exportWork;
         if (!run) throw new Error('导出编码器尚未接通');

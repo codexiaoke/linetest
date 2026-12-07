@@ -84,6 +84,34 @@ export const PluginStatusSummarySchema = z.strictObject({
 /** 单个插件的安全摘要类型。 */
 export type PluginStatusSummary = z.infer<typeof PluginStatusSummarySchema>;
 
+/** 内置可一键插入的确定性代码舞台模板标识（Three.js / Canvas 2D）。 */
+export const SceneTemplateIdSchema = z.enum(['three_hero_stage', 'canvas_blueprint_orbit']);
+export type SceneTemplateId = z.infer<typeof SceneTemplateIdSchema>;
+
+/** 内置 3D / Canvas 2D 舞台模板元数据目录，供左侧元素库展示与主进程生成代码复用。 */
+export const SCENE_TEMPLATE_CATALOG = [
+  {
+    id: 'three_hero_stage',
+    label: '3D 泛光舞台',
+    description: 'Three.js PBR 金属几何体 + 能量光环 + 粒子星河 + UnrealBloom 泛光',
+    runtime: 'three',
+    durationTicks: 300_000,
+  },
+  {
+    id: 'canvas_blueprint_orbit',
+    label: '蓝图粒子动效',
+    description: 'Canvas 2D 工程制图网格 + 3D 线框投影 + 坐标 HUD 与动态标题',
+    runtime: 'canvas2d',
+    durationTicks: 240_000,
+  },
+] as const satisfies readonly {
+  readonly id: SceneTemplateId;
+  readonly label: string;
+  readonly description: string;
+  readonly runtime: 'three' | 'canvas2d';
+  readonly durationTicks: number;
+}[];
+
 /** 空工作台、正式作品与单卡试看互斥；解析后的时间轴始终对应当前展示的作品。 */
 export const WorkbenchSnapshotSchema = z
   .strictObject({
@@ -189,6 +217,13 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('import_asset'),
     filePath: IdSchema.optional(),
     insertAtTick: TickSchema.nonnegative().optional(),
+    trackId: IdSchema.optional(),
+  }),
+  /** 一键写入内置 Three.js / Canvas 2D 舞台模板到作品 scenes/ 并插入时间轴片段。 */
+  z.strictObject({
+    type: z.literal('insert_scene_template'),
+    templateId: SceneTemplateIdSchema,
+    startTick: TickSchema.nonnegative(),
     trackId: IdSchema.optional(),
   }),
   z.strictObject({

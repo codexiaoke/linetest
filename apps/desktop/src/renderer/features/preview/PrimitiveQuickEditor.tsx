@@ -26,6 +26,34 @@ function fields(obj: Obj): [string, string][] {
       return obj.items.map((o) => [o.id, o.label]);
     case 'diagram_graph':
       return obj.nodes.map((o) => [o.id, o.label]);
+    case 'data_chart':
+      return [
+        ['图表标题', obj.title],
+        ['数据项（JSON）', JSON.stringify(obj.items)],
+      ];
+    case 'quote_card':
+      return [
+        ['来源', obj.source],
+        ['引用正文', obj.quote],
+        ['高亮关键词（逗号分隔）', obj.highlights.join(', ')],
+      ];
+    case 'compare_table':
+      return [
+        ['表格标题', obj.title ?? ''],
+        ['列头（JSON）', JSON.stringify(obj.columns)],
+        ['行数据（JSON）', JSON.stringify(obj.rows)],
+      ];
+    case 'metric_hud':
+      return [
+        ['HUD 标题', obj.title],
+        ['指标列表（JSON）', JSON.stringify(obj.metrics)],
+      ];
+    case 'pip_frame':
+      return [
+        ['窗口标题', obj.title ?? ''],
+        ['副标题', obj.subtitle ?? ''],
+        ['主讲人', obj.speaker ?? ''],
+      ];
   }
 }
 function changed(obj: Obj, values: string[]): PrimitiveObject {
@@ -55,6 +83,42 @@ function changed(obj: Obj, values: string[]): PrimitiveObject {
         node.label = values[i] ?? node.label;
       });
       break;
+    case 'data_chart':
+      return PrimitiveObjectSchema.parse({
+        ...parsed,
+        title: values[0] ?? parsed.title,
+        items: JSON.parse(values[1] ?? '[]'),
+      });
+    case 'quote_card':
+      return PrimitiveObjectSchema.parse({
+        ...parsed,
+        source: values[0] ?? parsed.source,
+        quote: values[1] ?? parsed.quote,
+        highlights: (values[2] ?? '')
+          .split(/[,，]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      });
+    case 'compare_table':
+      return PrimitiveObjectSchema.parse({
+        ...parsed,
+        title: values[0]?.trim() || undefined,
+        columns: JSON.parse(values[1] ?? '[]'),
+        rows: JSON.parse(values[2] ?? '[]'),
+      });
+    case 'metric_hud':
+      return PrimitiveObjectSchema.parse({
+        ...parsed,
+        title: values[0] ?? parsed.title,
+        metrics: JSON.parse(values[1] ?? '[]'),
+      });
+    case 'pip_frame':
+      return PrimitiveObjectSchema.parse({
+        ...parsed,
+        title: values[0]?.trim() || undefined,
+        subtitle: values[1]?.trim() || undefined,
+        speaker: values[2]?.trim() || undefined,
+      });
   }
   return parsed;
 }

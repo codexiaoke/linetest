@@ -145,6 +145,47 @@ const PREVIEWS = {
       <path d="M26 12h12m5 0h8" opacity=".4" />
     </>
   ),
+  data_chart: (
+    <>
+      <path d="M18 29h52M18 9v20" opacity=".6" />
+      <rect x="24" y="20" width="8" height="9" rx="1.5" fill="currentColor" fillOpacity=".24" />
+      <rect x="38" y="13" width="8" height="16" rx="1.5" fill="currentColor" fillOpacity=".42" />
+      <rect x="52" y="16" width="8" height="13" rx="1.5" fill="currentColor" fillOpacity=".24" />
+    </>
+  ),
+  quote_card: (
+    <>
+      <rect x="16" y="7" width="56" height="24" rx="4" fill="currentColor" fillOpacity=".08" />
+      <path d="M24 14h24m-24 6h36m-36 5h22" />
+    </>
+  ),
+  compare_table: (
+    <>
+      <rect x="16" y="7" width="56" height="24" rx="3" opacity=".55" />
+      <path d="M16 14h56M38 7v24M55 7v24" opacity=".55" />
+      <rect
+        x="55"
+        y="14"
+        width="17"
+        height="17"
+        fill="currentColor"
+        fillOpacity=".22"
+        stroke="none"
+      />
+    </>
+  ),
+  metric_hud: (
+    <>
+      <rect x="16" y="7" width="56" height="24" rx="4" opacity=".45" />
+      <path d="M24 22h18m8-6h14m-14 6h10" strokeWidth="2.1" />
+    </>
+  ),
+  pip_frame: (
+    <>
+      <rect x="16" y="7" width="56" height="24" rx="4" opacity=".45" />
+      <rect x="48" y="11" width="19" height="13" rx="3" fill="currentColor" fillOpacity=".26" />
+    </>
+  ),
 };
 
 const EFFECT_PREVIEWS: Record<EffectPresetKind, React.ReactNode> = {

@@ -220,6 +220,12 @@ function content(
         },
       ];
     }
+    case 'data_chart':
+    case 'quote_card':
+    case 'compare_table':
+    case 'metric_hud':
+    case 'pip_frame':
+      return [card(), centeredLabel(object.label ?? object.kind, box, font)];
   }
 }
 

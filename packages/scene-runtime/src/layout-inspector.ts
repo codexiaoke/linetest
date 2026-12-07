@@ -121,7 +121,11 @@ export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
   }[] = [];
   for (const layer of frame.layers) {
     if (layer.opacity <= 0 || layer.wipe <= 0) continue;
-    const zoomed = camera(layer.effects).scale > 1 + EPSILON;
+    const inMotion =
+      camera(layer.effects).scale > 1 + EPSILON ||
+      Math.abs(layer.offsetX) > EPSILON ||
+      Math.abs(layer.offsetY) > EPSILON ||
+      Math.abs(layer.transitionScale - 1) > EPSILON;
     const transitionIds = layer.transitionId
       ? [...(layer.precedingTransitionIds ?? []), layer.transitionId]
       : [];
@@ -147,7 +151,7 @@ export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
       const box = extent(poly);
       const report = (kind: LayoutIssue['kind'], message: string) =>
         issues.push(issue(kind, [element.id], message, box, frame.viewport));
-      if (!zoomed && poly.some((p) => !contains(safe, p)))
+      if (!inMotion && poly.some((p) => !contains(safe, p)))
         report('outside_safe_area', '元素进入画幅边缘或平台控件预留区');
       const { small, truncated } = textProblems(element, layer, frame.viewport);
       if (truncated) report('text_truncated', '文字超出元素的可绘制区域');

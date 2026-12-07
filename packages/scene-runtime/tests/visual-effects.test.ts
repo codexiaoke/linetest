@@ -95,7 +95,7 @@ it('入场、回拉分别按配置的占比与线性缓动采样', async () => {
     expect(frame(index).layers[0]?.effects[0]).toMatchObject({ scale: expect.closeTo(scale, 10) });
 });
 it.each(['circle', 'underline', 'leader', 'highlighter', 'brace', 'stamp'] as const)(
-  '%s 支持作品覆盖色并可乱序重复抽帧',
+  '%s 支持作品覆盖色、进场后保持完整并可乱序重复抽帧',
   async (shape) => {
     const frame = await sampleWork(
       effectsWork([
@@ -103,29 +103,40 @@ it.each(['circle', 'underline', 'leader', 'highlighter', 'brace', 'stamp'] as co
       ]),
     );
     const start = renderFrameToHtml(frame(0));
-    const svg = renderFrameToHtml(frame(50));
-    expect(frame(50).layers[0]?.effects[0]).toMatchObject({
+    // 200,000 ticks（100 帧）的标注前 0.6s（18 帧）完成进场绘制，第 9 帧为 50%，第 50 帧已完整保持。
+    const mid = renderFrameToHtml(frame(9));
+    const held = renderFrameToHtml(frame(50));
+    expect(frame(9).layers[0]?.effects[0]).toMatchObject({
       shape,
       progress: 0.5,
       label: 'a<&',
       color: '#099977',
     });
-    expect(svg).toContain('#099977');
+    expect(frame(50).layers[0]?.effects[0]).toMatchObject({
+      shape,
+      progress: 1,
+      label: 'a<&',
+      color: '#099977',
+    });
+    expect(mid).toContain('#099977');
+    expect(held).toContain('#099977');
     if (shape === 'highlighter') {
-      expect(svg).toMatch(/width="480"[^>]+fill="#099977" opacity="0.36"/);
+      expect(mid).toMatch(/width="480"[^>]+fill="#099977" opacity="0.36"/);
+      expect(held).toMatch(/width="960"[^>]+fill="#099977" opacity="0.36"/);
       expect(start).toMatch(/width="0"[^>]+fill="#099977"/);
     } else if (shape === 'stamp') {
-      expect(svg).toContain('rotate(-8) scale(');
+      expect(held).toContain('rotate(-8) scale(');
       expect(start).toContain('scale(0.64)" opacity="0"');
-      expect(svg.match(/stroke="#099977"/g)).toHaveLength(2);
-      expect(svg).toContain('>A&lt;&amp;</text>');
+      expect(held.match(/stroke="#099977"/g)).toHaveLength(2);
+      expect(held).toContain('>A&lt;&amp;</text>');
     } else {
-      expect(svg).toContain('stroke-dashoffset="0.5"');
-      if (shape === 'brace') expect(svg).toMatch(/<path d="M[^"]+Q[^"]+Q/);
-      if (shape === 'brace' || shape === 'leader') expect(svg).toContain('>a&lt;&amp;</text>');
+      expect(held).toContain('stroke-dashoffset="0"');
+      if (shape !== 'leader') expect(mid).toContain('stroke-dashoffset="0.5"');
+      if (shape === 'brace') expect(held).toMatch(/<path d="M[^"]+Q[^"]+Q/);
+      if (shape === 'brace' || shape === 'leader') expect(held).toContain('>a&lt;&amp;</text>');
     }
     frame(98);
-    expect(renderFrameToHtml(frame(50))).toBe(svg);
+    expect(renderFrameToHtml(frame(50))).toBe(held);
   },
 );
 it('印章缺省使用朱红色和重点字样', async () => {

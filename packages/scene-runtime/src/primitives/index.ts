@@ -25,15 +25,29 @@ import { graphParts } from './graph.js';
 import { windowParts } from './windows.js';
 import { centeredLabel, panel, textPart } from './parts.js';
 
-/** 按作品画幅的安全区域排列对象，竖版单列，横版根据对象数分列。几何值同时供 SVG 和质检消费。 */
-function objectBox(layer: Box, viewport: FrameViewport, count: number, index: number): Box {
+/** 按作品画幅的安全区域排列对象，竖版单列，横版根据对象数分列；有字幕轨时为底部字幕预留稳定净空。 */
+function objectBox(
+  layer: Box,
+  viewport: FrameViewport,
+  count: number,
+  index: number,
+  reserveSubtitleBand = false,
+): Box {
   const safe = safeArea(viewport);
-  const inner = relativeBox(layer, {
+  const base = relativeBox(layer, {
     x: safe.x / viewport.widthPx,
     y: safe.y / viewport.heightPx,
     width: safe.width / viewport.widthPx,
     height: safe.height / viewport.heightPx,
   });
+  const subtitleReserve =
+    reserveSubtitleBand && layer.y + layer.height >= safe.y + safe.height - 1
+      ? viewport.heightPx * (viewport.aspectRatio === '9:16' ? 0.065 : 0.095)
+      : 0;
+  const inner =
+    subtitleReserve > 0
+      ? { ...base, height: Math.max(base.height * 0.5, base.height - subtitleReserve) }
+      : base;
   const columns = viewport.aspectRatio === '9:16' ? 1 : Math.ceil(Math.sqrt(count));
   const rows = Math.ceil(count / columns);
   const gap = Math.min(inner.width / columns, inner.height / rows) * 0.06;
@@ -247,6 +261,7 @@ export function evaluatePrimitives(
   layer: Box,
   viewport: FrameViewport,
   theme: EvaluatedFrame['theme'],
+  reserveSubtitleBand = false,
 ): FrameElement[] {
   // 边框与装饰以 1080 短边画幅为基准，720p 预览与 4K 导出保持相同相对尺度。
   const unit = Math.min(viewport.widthPx, viewport.heightPx) / 1080;
@@ -261,7 +276,7 @@ export function evaluatePrimitives(
       })
       .join('');
   return objects.map((object, index) => {
-    const box = objectBox(layer, viewport, objects.length, index);
+    const box = objectBox(layer, viewport, objects.length, index, reserveSubtitleBand);
     const samples = sampleActions(
       actions.filter((a) => a.action.targetId === object.id),
       tick,

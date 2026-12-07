@@ -99,12 +99,12 @@ export function metricParts(
       dot(x, y, radius, ink, 1),
       fittedLabel(
         String(metric.value) + (metric.unit ?? ''),
-        slot(cell, 0.02, 0.22, 0.96, 0.2),
-        font * 1.3,
+        slot(cell, 0.06, 0.22, 0.88, 0.2),
+        font * 1.25,
         ink,
         { weight: 700 },
       ),
-      fittedLabel(metric.label, slot(cell, 0.02, 0.58, 0.96, 0.2), font),
+      fittedLabel(metric.label, slot(cell, 0.06, 0.58, 0.88, 0.2), font * 0.88),
     );
   });
   return parts;

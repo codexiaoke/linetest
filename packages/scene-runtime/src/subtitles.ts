@@ -43,9 +43,12 @@ export function evaluateSubtitle(
     width: safe.width / view.widthPx,
     height: safe.height / view.heightPx,
   });
-  const font = Math.min(Math.min(view.widthPx, view.heightPx) * 0.045, band.height * 0.14);
+  const totalEm = runs.reduce((w, r) => w + textEm(r.text), 0);
+  // 竖屏或长台词时按安全区可用宽度自动收小字号，避免单行字幕左右被裁切。
+  const baseFont = Math.min(Math.min(view.widthPx, view.heightPx) * 0.045, band.height * 0.14);
+  const font = Math.min(baseFont, (band.width * 0.92) / Math.max(1, totalEm * 1.06 + 1));
   const height = font * 1.6;
-  const width = Math.min(band.width, runs.reduce((w, r) => w + textEm(r.text) * font, 0) + font);
+  const width = Math.min(band.width, totalEm * 1.04 * font + font);
   const box = {
     x: band.x + (band.width - width) / 2,
     y: band.y + band.height - (row + 1) * height,

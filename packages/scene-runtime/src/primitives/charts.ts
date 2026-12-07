@@ -81,10 +81,15 @@ function bars(
   const badges = items.some((item) => item.badge);
   items.forEach((item, i) => {
     const row = slot(body, 0, i / n, 1, 1 / n);
-    const bar = slot(row, 0.27, 0.43, badges ? 0.4 : 0.49, 0.14);
+    const bar = slot(row, 0.27, 0.43, badges ? 0.37 : 0.48, 0.14);
     const zero = -min / span,
       value = (item.normalized / span) * progress;
     const ink = item.emphasis ? 'accent' : 'foreground';
+    const valueText = unit
+      ? unit === '%'
+        ? `${item.value}%`
+        : `${item.value} ${unit}`
+      : String(item.value);
     parts.push(
       fittedLabel(item.label, slot(row, 0, 0, 0.26, 1), font, ink, { align: 'start' }),
       panel(bar, 'foreground', 0.08, { rx: font * 0.2 }),
@@ -95,11 +100,13 @@ function bars(
         { rx: font * 0.2 },
       ),
       fittedLabel(
-        String(item.value) + (unit ?? ''),
-        slot(row, badges ? 0.68 : 0.77, 0, badges ? 0.18 : 0.23, 1),
+        valueText,
+        slot(row, badges ? 0.65 : 0.76, 0, badges ? 0.21 : 0.24, 1),
         font,
         ink,
-        { weight: 650 },
+        {
+          weight: 650,
+        },
       ),
     );
     if (item.badge) parts.push(...pill(item.badge, slot(row, 0.87, 0, 0.13, 1), font * 0.78));
@@ -228,11 +235,18 @@ function plotPoints(
     if (hot) parts.push(dot(p.x, p.y, r * 2.25, 'accent', hot * 0.24 * shown));
     parts.push(dot(p.x, p.y, r, hot ? 'accent' : 'foreground', shown));
     const width = Math.min(body.width * 0.24, body.width / n);
+    const labelHeight = body.height * 0.12;
+    // 散点图中位于上半区域的峰值点把标签放在点上方，避免被向下的连线穿过。
+    const scatterAbove = !line && p.y < plot.y + plot.height * 0.38;
     const label = {
       x: clamp(p.x - width / 2, body.x, body.x + body.width - width),
-      y: line ? body.y + 0.83 * body.height : p.y + r * 1.8,
+      y: line
+        ? body.y + 0.83 * body.height
+        : scatterAbove
+          ? Math.max(body.y, p.y - r * 1.8 - labelHeight)
+          : p.y + r * 1.8,
       width,
-      height: body.height * 0.12,
+      height: labelHeight,
     };
     parts.push(fittedLabel(item.label, label, font, hot ? 'accent' : 'foreground'));
     if (line && (hot || item.badge))

@@ -81,7 +81,11 @@ export function evaluateEffects(
           dim: effect.dim * envelope(effect, time),
         });
         break;
-      case 'annotation':
+      case 'annotation': {
+        // 标注在前段轻快绘制/盖章进场（最多 0.6 秒或总时长的 30%），随后保持完整状态便于观众阅读。
+        const duration = Math.max(1, endTick - startTick);
+        const enterTicks = Math.max(1, Math.min(TICKS_PER_SECOND * 0.6, duration * 0.3));
+        const drawProgress = sampleEase('smooth', clamp((tick - startTick) / enterTicks));
         effects.push({
           ...common,
           kind: effect.kind,
@@ -90,9 +94,10 @@ export function evaluateEffects(
           label: effect.label,
           color: effect.color,
           paths,
-          progress: sampleEase('smooth', time),
+          progress: drawProgress,
         });
         break;
+      }
       case 'privacy':
         effects.push({ ...common, kind: effect.kind, box: region, mode: effect.mode });
         break;

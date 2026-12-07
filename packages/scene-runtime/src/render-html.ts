@@ -186,12 +186,30 @@ function renderMedia(
   }
   return `<g data-element-id="${escape(media.assetId)}" data-asset-id="${escape(media.assetId)}" data-source-frame="${media.sourceFrame}">${content}</g>`;
 }
-/** 手绘标注复用准备期笔迹；标签和印章按实际像素排字，宽选区不会拉伸字形。 */
+/** 将 100×100 归一化手绘路径按实际像素缩放并拆分为独立连续子路径，规避 Chromium 下 non-scaling-stroke + pathLength 断裂。 */
+function scaleNormalizedSubpaths(d: string, w: number, h: number): string[] {
+  const sx = w / 100;
+  const sy = h / 100;
+  return d
+    .trim()
+    .split(/(?=M)/)
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+    .map((segment) =>
+      segment.replace(
+        /(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g,
+        (_match, x: string, y: string) => `${Number(x) * sx} ${Number(y) * sy}`,
+      ),
+    );
+}
+/** 手绘标注复用准备期笔迹；所有标注均在像素坐标系绘制，避免宽选区拉伸或虚线断裂。 */
 function renderAnnotation(effect: Extract<FrameEffect, { kind: 'annotation' }>, theme: Theme) {
   const { box, shape, progress, label } = effect;
   const { width: w, height: h } = box;
   const ink = escape(effect.color ?? (shape === 'stamp' ? '#dc2626' : theme.accent));
-  const reveal = `pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="${1 - progress}"`;
+  const strokeReveal = (p: number) =>
+    `pathLength="1" stroke-dasharray="1 1" stroke-dashoffset="${1 - clamp(p)}"`;
+  const reveal = strokeReveal(progress);
   let mark: string;
   switch (shape) {
     case 'highlighter':
@@ -223,23 +241,40 @@ function renderAnnotation(effect: Extract<FrameEffect, { kind: 'annotation' }>, 
       const x1 = w * 0.98;
       const cx = w * 0.5;
       const r = Math.min(w * 0.06, h * 0.16, 18);
-      const yTop = h * 0.52;
-      const yMid = h * 0.64;
-      const yTip = h * 0.78;
-      const strokePx = Math.max(2, Math.min(w, h) * 0.028);
+      const yTop = h * 0.14;
+      const yMid = h * 0.32;
+      const yTip = h * 0.5;
+      const strokePx = Math.max(2.2, Math.min(w, h) * 0.028);
       const d = `M${x0} ${yTop} Q${x0} ${yMid} ${x0 + r} ${yMid} H${cx - r} Q${cx} ${yMid} ${cx} ${yTip} Q${cx} ${yMid} ${cx + r} ${yMid} H${x1 - r} Q${x1} ${yMid} ${x1} ${yTop}`;
       mark = `<path d="${d}" fill="none" stroke="${ink}" stroke-width="${strokePx}" stroke-linecap="round" stroke-linejoin="round" ${reveal}/>`;
       if (label) {
-        const font = Math.max(16, Math.min(h * 0.26, (w * 0.88) / Math.max(1, textEm(label)), 32));
-        mark += `<text x="${cx}" y="${yTip + font * 1.05}" text-anchor="middle" font-size="${font}" font-weight="700" fill="${ink}" opacity="${clamp((progress - 0.15) / 0.35)}">${escape(label)}</text>`;
+        const font = Math.max(16, Math.min(h * 0.28, (w * 0.88) / Math.max(1, textEm(label)), 32));
+        mark += `<text x="${cx}" y="${yTip + font * 1.1}" text-anchor="middle" font-size="${font}" font-weight="700" fill="${ink}" opacity="${clamp((progress - 0.15) / 0.35)}">${escape(label)}</text>`;
       }
       break;
     }
     default: {
-      mark = `<svg width="${w}" height="${h}" viewBox="0 0 100 100" preserveAspectRatio="none">${effect.paths.map((d) => `<path d="${escape(d)}" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round" vector-effect="non-scaling-stroke" ${reveal}/>`).join('')}</svg>`;
+      const strokePx = Math.max(2.2, Math.min(w, h) * 0.022);
+      const subpaths = effect.paths.flatMap((d) => scaleNormalizedSubpaths(d, w, h));
+      // 引出线含斜段与横段两组双笔迹：前半程先绘斜线，后半程接续横线，避免横线悬空。
+      const segProgress = (index: number) => {
+        if (shape === 'leader' && subpaths.length >= 4) {
+          const split = Math.floor(subpaths.length / 2);
+          return index < split ? clamp(progress / 0.58) : clamp((progress - 0.58) / 0.42);
+        }
+        return progress;
+      };
+      mark = subpaths
+        .map((d, index) => {
+          const p = segProgress(index);
+          const vis = p > 0 ? '' : ' opacity="0"';
+          return `<path d="${escape(d)}" fill="none" stroke="${ink}" stroke-width="${strokePx}" stroke-linecap="round" stroke-linejoin="round"${vis} ${strokeReveal(p)}/>`;
+        })
+        .join('');
       if (label && shape === 'leader') {
-        const font = Math.max(16, Math.min(h * 0.22, (w * 0.88) / Math.max(1, textEm(label)), 32));
-        mark += `<text x="${w * 0.98}" y="${h * 0.12 + font * 1.15}" text-anchor="end" font-size="${font}" font-weight="700" fill="${ink}" opacity="${clamp((progress - 0.15) / 0.35)}">${escape(label)}</text>`;
+        // 引出线水平横臂从 55% 延伸到 98%，文字宽度约束在横臂下方 42% 宽内，避免向左穿过斜线。
+        const font = Math.max(14, Math.min(h * 0.22, (w * 0.42) / Math.max(1, textEm(label)), 32));
+        mark += `<text x="${w * 0.98}" y="${h * 0.14 + font * 1.18}" text-anchor="end" font-size="${font}" font-weight="700" fill="${ink}" opacity="${clamp((progress - 0.45) / 0.35)}">${escape(label)}</text>`;
       }
     }
   }

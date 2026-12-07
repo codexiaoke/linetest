@@ -57,6 +57,11 @@ function evaluateLayer(
       (tick - clip.timing.range.startTick) /
         (clip.timing.range.endTick - clip.timing.range.startTick),
     );
+    const reserveSubtitleBand = work.clips.some(
+      (c) =>
+        (c.trackKind === 'voice' || c.trackKind === 'cue') &&
+        ((c.payload.kind === 'narration' && c.payload.text.trim().length > 0) || c.cues.length > 0),
+    );
     layer.elements = evaluatePrimitives(
       payload.objects,
       payload.actions,
@@ -66,6 +71,7 @@ function evaluateLayer(
       box,
       view,
       work.theme,
+      reserveSubtitleBand,
     );
   } else if (payload.kind === 'media') {
     const media = evaluateMedia(work, clip, tick, box, transform);

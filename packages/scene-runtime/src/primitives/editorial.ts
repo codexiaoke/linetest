@@ -43,13 +43,15 @@ export function quoteParts(
 ): Part[] {
   const parts: Part[] = [];
   const header = slot(box, 0.06, 0.05, 0.88, 0.13);
-  const badgeWidth = object.badge ? 0.22 : 0;
+  const badgeWidth = object.badge ? 0.19 : 0;
+  const sourceStart = object.badge ? 0.21 : 0;
+  const sourceEnd = object.author ? 0.58 : 1;
   if (object.badge)
     parts.push(...pill(object.badge, slot(header, 0, 0, badgeWidth, 1), font * 0.76));
   parts.push(
     fittedLabel(
       object.source,
-      slot(header, badgeWidth, 0, (object.author ? 0.57 : 1) - badgeWidth, 1),
+      slot(header, sourceStart, 0, sourceEnd - sourceStart, 1),
       font,
       'foreground',
       { align: 'start', weight: 700 },
@@ -57,7 +59,7 @@ export function quoteParts(
   );
   if (object.author)
     parts.push(
-      fittedLabel(object.author, slot(header, 0.57, 0, 0.43, 1), font, 'foreground', {
+      fittedLabel(object.author, slot(header, 0.6, 0, 0.4, 1), font, 'foreground', {
         align: 'end',
       }),
     );
@@ -100,13 +102,13 @@ export function quoteParts(
         panel(
           {
             x: body.x + textEm(text.slice(0, left - start)) * size,
-            y: y + size * 0.7,
+            y: y + size * 0.22,
             width,
-            height: size * 0.45,
+            height: size * 0.86,
           },
           'accent',
           0.28,
-          { rx: size * 0.08 },
+          { rx: size * 0.12 },
         ),
       );
     }

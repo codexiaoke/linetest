@@ -62,7 +62,7 @@ export function centeredLabel(
   );
 }
 
-/** 在局部布局槽内排一行字，保留完整内容；过密数据仍由质检报告有效字号。 */
+/** 在局部布局槽内排一行字，保留完整内容；粗体预留字宽余量防止裁剪，过密数据仍由质检报告有效字号。 */
 export function fittedLabel(
   value: string,
   slot: Box,
@@ -70,16 +70,18 @@ export function fittedLabel(
   ink: Ink = 'foreground',
   options: { align?: 'start' | 'middle' | 'end'; weight?: number; chrome?: boolean } = {},
 ): TextPart {
+  const weight = options.weight ?? 500;
+  const weightExpand = weight >= 600 ? 1.09 : 1.03;
   const font = Math.min(
     size,
-    (slot.width * 0.94) / Math.max(0.01, textEm(value)),
+    (slot.width * 0.9) / Math.max(0.01, textEm(value) * weightExpand),
     slot.height / 1.35,
   );
   const align = options.align ?? 'middle';
-  const x = slot.x + slot.width * { start: 0.03, middle: 0.5, end: 0.97 }[align];
+  const x = slot.x + slot.width * { start: 0.04, middle: 0.5, end: 0.96 }[align];
   return textPart(value, x, slot.y + (slot.height - font * 1.25) / 2, font, ink, 1, {
     textAnchor: align,
-    fontWeight: options.weight ?? 500,
+    fontWeight: weight,
     clipBox: slot,
     chrome: options.chrome ?? false,
   });

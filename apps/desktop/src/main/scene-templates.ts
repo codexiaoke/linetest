@@ -80,7 +80,7 @@ const blueprint = `export function renderFrame(ctx) {
   }
 
   const angle = progress * Math.PI * 2;
-  const projection = { fov: size * 0.98, distance: 4.6, cx: width / 2, cy: height * 0.46,
+  const projection = { fov: size * 0.88, distance: 4.6, cx: width / 2, cy: height * 0.41,
     rotY: angle * 0.6, rotX: 0.33, rotZ: -0.16 };
   const project = (x, y, z) => motion.project3D(x, y, z, projection);
   const top = project(0, 1.25, 0);

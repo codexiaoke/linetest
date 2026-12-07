@@ -168,6 +168,8 @@ export interface RectPart {
   strokeOpacity?: number;
   strokeWidth?: number;
   fillHex?: string;
+  /** 使用成片主题色在矩形内绘制柔和的对角渐变。 */
+  gradientTo?: Ink;
 }
 export type Part =
   | TextPart

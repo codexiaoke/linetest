@@ -45,6 +45,10 @@ function evaluateLayer(
     elements: [],
     effects: [],
   };
+  const totalFrames = Math.max(1, clip.timing.endFrame - clip.timing.startFrame);
+  const localFrame = clamp(frameIndex - clip.timing.startFrame, 0, totalFrames - 1);
+  // 首末可见帧对应进度两端，单帧场景直接展示完整信息。
+  const progress = totalFrames <= 1 ? 1 : localFrame / (totalFrames - 1);
   if (trackKind === 'voice' || trackKind === 'cue') {
     layer.elements = evaluateSubtitle(clip, tick, box, view, subtitleRow);
     if (!layer.elements.length) return;
@@ -58,6 +62,7 @@ function evaluateLayer(
       payload.actions,
       tick,
       phase,
+      progress,
       box,
       view,
       work.theme,
@@ -68,9 +73,6 @@ function evaluateLayer(
     layer.media = media;
   } else if (payload.kind === 'custom_scene') {
     const runtime = payload.runtime ?? 'svg';
-    const totalFrames = Math.max(1, clip.timing.endFrame - clip.timing.startFrame);
-    const localFrame = clamp(frameIndex - clip.timing.startFrame, 0, totalFrames - 1);
-    const progress = totalFrames <= 1 ? 1 : localFrame / (totalFrames - 1);
     const timeSec =
       work.fps.numerator > 0 ? (localFrame * work.fps.denominator) / work.fps.numerator : 0;
     if (runtime === 'canvas2d' || runtime === 'three') {

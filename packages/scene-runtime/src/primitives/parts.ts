@@ -1,5 +1,5 @@
 import type { Box, Ink, RectPart, TextPart } from '../frame-types.js';
-import { textEm } from '../geometry.js';
+import { relativeBox, textEm } from '../geometry.js';
 
 type TextStyle = Pick<
   TextPart,
@@ -35,7 +35,10 @@ export function panel(
   box: Box,
   ink: Ink,
   opacity: number,
-  style: Pick<RectPart, 'rx' | 'fillHex' | 'stroke' | 'strokeOpacity' | 'strokeWidth'> = {},
+  style: Pick<
+    RectPart,
+    'rx' | 'gradientTo' | 'fillHex' | 'stroke' | 'strokeOpacity' | 'strokeWidth'
+  > = {},
 ): RectPart {
   return { kind: 'rect', box, ink, opacity, ...style };
 }
@@ -57,4 +60,51 @@ export function centeredLabel(
     opacity,
     { textAnchor: 'middle', clipBox: box },
   );
+}
+
+/** 在局部布局槽内排一行字，保留完整内容；过密数据仍由质检报告有效字号。 */
+export function fittedLabel(
+  value: string,
+  slot: Box,
+  size: number,
+  ink: Ink = 'foreground',
+  options: { align?: 'start' | 'middle' | 'end'; weight?: number; chrome?: boolean } = {},
+): TextPart {
+  const font = Math.min(
+    size,
+    (slot.width * 0.94) / Math.max(0.01, textEm(value)),
+    slot.height / 1.35,
+  );
+  const align = options.align ?? 'middle';
+  const x = slot.x + slot.width * { start: 0.03, middle: 0.5, end: 0.97 }[align];
+  return textPart(value, x, slot.y + (slot.height - font * 1.25) / 2, font, ink, 1, {
+    textAnchor: align,
+    fontWeight: options.weight ?? 500,
+    clipBox: slot,
+    chrome: options.chrome ?? false,
+  });
+}
+
+/** 以父框比例划出局部区域，嵌套子框仍使用同一元素坐标。 */
+export function slot(box: Box, x: number, y: number, width: number, height: number): Box {
+  return relativeBox(box, { x, y, width, height });
+}
+
+export function pill(value: string, box: Box, font: number): [RectPart, TextPart] {
+  const width = Math.min(box.width, (textEm(value) + 1.35) * font);
+  const height = Math.min(box.height, font * 1.75);
+  const bounds = {
+    x: box.x + (box.width - width) / 2,
+    y: box.y + (box.height - height) / 2,
+    width,
+    height,
+  };
+  return [
+    panel(bounds, 'accent', 0.14, { rx: height / 2, stroke: 'accent', strokeOpacity: 0.44 }),
+    fittedLabel(value, bounds, font, 'accent', { weight: 700, chrome: true }),
+  ];
+}
+
+export function dot(x: number, y: number, r: number, ink: Ink, opacity: number): RectPart {
+  return panel({ x: x - r, y: y - r, width: 2 * r, height: 2 * r }, ink, opacity, { rx: r });
 }

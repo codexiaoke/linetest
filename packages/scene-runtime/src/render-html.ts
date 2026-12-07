@@ -63,9 +63,16 @@ function renderPart(p: Part, theme: Theme, id: string, arrowId: string): string 
       const stroke = p.stroke
         ? ` stroke="${theme[p.stroke]}" stroke-opacity="${p.strokeOpacity ?? p.opacity}" stroke-width="${p.strokeWidth ?? 1}"`
         : '';
-      return rect(
-        p.box,
-        `fill="${escape(p.fillHex ?? theme[p.ink])}" fill-opacity="${p.opacity}"${radius}${stroke}`,
+      const base = escape(p.fillHex ?? theme[p.ink]);
+      const gradient = p.gradientTo
+        ? `<defs><linearGradient id="${id}" x2="1" y2="1"><stop stop-color="${base}"/><stop offset="1" stop-color="${theme[p.gradientTo]}" stop-opacity=".22"/></linearGradient></defs>`
+        : '';
+      return (
+        gradient +
+        rect(
+          p.box,
+          `fill="${p.gradientTo ? 'url(#' + id + ')' : base}" fill-opacity="${p.opacity}"${radius}${stroke}`,
+        )
       );
     }
     case 'text': {

@@ -17,6 +17,10 @@ import {
   stepPosition,
   type ActionSample,
 } from './actions.js';
+import { chartParts } from './charts.js';
+import { quoteParts, tableParts } from './editorial.js';
+import { metricParts } from './metrics.js';
+import { pipParts } from './pip.js';
 import { graphParts } from './graph.js';
 import { windowParts } from './windows.js';
 import { centeredLabel, panel, textPart } from './parts.js';
@@ -134,18 +138,19 @@ function content(
   font: number,
   pad: number,
   phase: number,
+  progress: number,
   samples: ActionSample[],
   unit: number,
   surface: string,
 ): Part[] {
   const highlight = latest(samples, 'highlight')?.progress ?? 0;
-  const card = () =>
+  const card = (glow = highlight) =>
     panel(box, 'background', 1, {
       rx: 14 * unit,
       fillHex: surface,
-      stroke: highlight ? 'accent' : 'foreground',
+      stroke: glow ? 'accent' : 'foreground',
       strokeWidth: unit,
-      strokeOpacity: 0.2 + 0.75 * highlight,
+      strokeOpacity: 0.2 + 0.75 * glow,
     });
   switch (object.kind) {
     case 'code_stepper':
@@ -221,11 +226,15 @@ function content(
       ];
     }
     case 'data_chart':
+      return [card(0), ...chartParts(object, box, font, progress, samples)];
     case 'quote_card':
+      return [card(0), ...quoteParts(object, box, font, progress, samples)];
     case 'compare_table':
+      return [card(0), ...tableParts(object, box, font, samples)];
     case 'metric_hud':
+      return [card(0), ...metricParts(object, box, font, progress, samples)];
     case 'pip_frame':
-      return [card(), centeredLabel(object.label ?? object.kind, box, font)];
+      return pipParts(object, box, font, phase);
   }
 }
 
@@ -234,6 +243,7 @@ export function evaluatePrimitives(
   actions: readonly TimedAction[],
   tick: number,
   phase: number,
+  progress: number,
   layer: Box,
   viewport: FrameViewport,
   theme: EvaluatedFrame['theme'],
@@ -263,9 +273,9 @@ export function evaluatePrimitives(
     );
     const pad = font * 0.55;
     const local = { x: 0, y: 0, width: box.width, height: box.height };
-    const parts = content(object, local, font, pad, phase, samples, unit, surface);
+    const parts = content(object, local, font, pad, phase, progress, samples, unit, surface);
     const count = latest(samples, 'count');
-    if (count)
+    if (count && object.kind !== 'metric_hud' && object.kind !== 'data_chart')
       parts.push(
         textPart(
           String(

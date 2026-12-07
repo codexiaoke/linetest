@@ -59,3 +59,15 @@ export function stepPosition(
   }
   return position;
 }
+
+/** 声明动作后首个动作开始前保持初态；否则按片段进度平滑采样。 */
+export function revealProgress(
+  samples: readonly ActionSample[],
+  phase: number,
+  ...kinds: SceneAction['kind'][]
+) {
+  const relevant = samples.filter((s) => kinds.includes(s.action.kind));
+  return relevant.length
+    ? (relevant.findLast((s) => s.started)?.progress ?? 0)
+    : sampleEase('smooth', phase);
+}

@@ -195,7 +195,58 @@ function PluginConfigCard({
           void submitSettings(e.currentTarget, plugin.enabled);
         }}
       >
-        {plugin.id === 'openai_speech' ? (
+        {plugin.id === 'mcp_speech' ? (
+          <div className={s.pluginFields}>
+            <FieldLabel>
+              可执行命令（绝对路径或命令名）
+              <TextField
+                name="command"
+                defaultValue={plugin.publicSettings.command ?? ''}
+                placeholder="/path/to/venv/bin/python"
+              />
+            </FieldLabel>
+            <FieldLabel>
+              脚本与参数（空格分隔，含空格请加引号）
+              <TextField
+                name="args"
+                defaultValue={plugin.publicSettings.args ?? ''}
+                placeholder="/path/to/tts_mcp_server.py"
+              />
+            </FieldLabel>
+            <FieldLabel>
+              MCP 工具名
+              <TextField
+                name="toolName"
+                defaultValue={plugin.publicSettings.toolName ?? ''}
+                placeholder="generate_voiceover"
+              />
+            </FieldLabel>
+            <FieldLabel>
+              音频处理（clarity / off）
+              <TextField
+                name="processing"
+                defaultValue={plugin.publicSettings.processing ?? ''}
+                placeholder="clarity"
+              />
+            </FieldLabel>
+            <FieldLabel>
+              朗读语言
+              <TextField
+                name="language"
+                defaultValue={plugin.publicSettings.language ?? ''}
+                placeholder="Chinese"
+              />
+            </FieldLabel>
+            <FieldLabel>
+              随机种子（可选整数，留空随机）
+              <TextField
+                name="seed"
+                defaultValue={plugin.publicSettings.seed ?? ''}
+                placeholder="例如 20261114"
+              />
+            </FieldLabel>
+          </div>
+        ) : plugin.id === 'openai_speech' ? (
           <div className={s.pluginFields}>
             <FieldLabel>
               Base URL

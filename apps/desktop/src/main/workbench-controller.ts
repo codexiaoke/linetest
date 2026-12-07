@@ -477,14 +477,19 @@ export class WorkbenchHostController {
         if (!editor) throw new Error('请先打开作品');
         if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
         if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
-        if (req.type === 'generate_tts')
+        if (req.type === 'generate_tts') {
+          const pluginSynth = this.options.ttsSynthesizer
+            ? undefined
+            : this.pluginHost.activeSpeechSynthesizer(this.shutdown.signal);
+          const voiceKey =
+            req.voice ?? (pluginSynth ? this.pluginHost.activeSpeechCacheKey() : undefined);
           return generateNarration(
             editor,
             req.clipId,
-            req.voice,
-            this.options.ttsSynthesizer ??
-              this.pluginHost.activeSpeechSynthesizer(this.shutdown.signal),
+            voiceKey,
+            this.options.ttsSynthesizer ?? pluginSynth,
           );
+        }
         if (!req.filePath && !this.options.chooseAssetFile)
           throw new Error('素材文件选择器尚未接通');
         const path = req.filePath ?? (await this.options.chooseAssetFile?.());
@@ -656,6 +661,7 @@ export class WorkbenchHostController {
   close() {
     this.closed = true;
     this.shutdown.abort();
+    this.pluginHost.dispose();
     return this.sequence(() => this.detach());
   }
 }

@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { AppConfigStore } from '../config-store.js';
 import {
   LOCAL_MEDIA_LIBRARY_PLUGIN_ID,
+  MCP_SPEECH_PLUGIN_ID,
   OPENAI_SPEECH_PLUGIN_ID,
   PluginHost,
 } from '../plugin-host.js';
@@ -151,6 +152,96 @@ it('经桌面请求 configure_plugin 持久化插件配置，密钥留空保留�
     });
     await host.dispatch({ type: 'generate_tts', clipId: 'v1' });
     expect(pluginFetch).toHaveBeenCalledTimes(1);
+  } finally {
+    await host.close();
+  }
+});
+
+it('本地 stdio MCP 语音插件完成握手、复用长驻进程并驱动 generate_tts 生成配音', async () => {
+  const root = tempDir();
+  const workDir = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'cfg'));
+  const wavBase64 = Buffer.from(tone()).toString('base64');
+  const callLog = join(root, 'mcp-calls.log');
+  const fakeMcpScript = join(root, 'fake-tts-mcp.mjs');
+  writeFileSync(
+    fakeMcpScript,
+    `import { appendFileSync, writeFileSync } from 'node:fs';
+import { createInterface } from 'node:readline';
+const wav = Buffer.from(${JSON.stringify(wavBase64)}, 'base64');
+const rl = createInterface({ input: process.stdin });
+rl.on('line', (line) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'fake-tts', version: '1.0.0' } } }) + '\\n');
+    return;
+  }
+  if (msg.method === 'tools/call') {
+    const args = msg.params.arguments;
+    appendFileSync(${JSON.stringify(callLog)}, process.pid + ':' + msg.params.name + ':' + args.text + '\\n');
+    writeFileSync(args.output_path, wav);
+    process.stdout.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: msg.id,
+      result: {
+        structuredContent: {
+          audio_path: args.output_path,
+          duration_seconds: 0.5,
+          sentences: [{ text: args.text, start: 0, end: 0.5 }],
+        },
+        content: [{ type: 'text', text: JSON.stringify({ audio_path: args.output_path }) }],
+      },
+    }) + '\\n');
+  }
+});
+`,
+    'utf8',
+  );
+
+  const host = new WorkbenchHostController({ config });
+  try {
+    await host.dispatch({
+      type: 'configure_plugin',
+      pluginId: MCP_SPEECH_PLUGIN_ID,
+      enabled: true,
+      settings: {
+        command: process.execPath,
+        args: JSON.stringify(fakeMcpScript),
+        toolName: 'generate_voiceover',
+        processing: 'clarity',
+        language: 'Chinese',
+        seed: '42',
+      },
+    });
+    const mcpSummary = host.getSnapshot().plugins.find((p) => p.id === MCP_SPEECH_PLUGIN_ID);
+    expect(mcpSummary).toMatchObject({
+      enabled: true,
+      configured: true,
+      publicSettings: {
+        command: process.execPath,
+        toolName: 'generate_voiceover',
+        processing: 'clarity',
+        language: 'Chinese',
+        seed: '42',
+      },
+    });
+
+    await host.dispatch({ type: 'create_work', title: 'MCP 配音测试', directory: workDir });
+    await host.dispatch({
+      type: 'command',
+      command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v1', '第一句。第二句。') },
+    });
+    await host.dispatch({ type: 'generate_tts', clipId: 'v1' });
+
+    const { readFileSync } = await import('node:fs');
+    const lines = readFileSync(callLog, 'utf8').trim().split('\n');
+    expect(lines).toHaveLength(2);
+    const pids = new Set(lines.map((l) => l.split(':')[0]));
+    // 两句必须复用同一个长驻 MCP 子进程，避免重复冷加载大模型。
+    expect(pids.size).toBe(1);
+    expect(lines[0]).toContain(':generate_voiceover:第一句。');
+    expect(lines[1]).toContain(':generate_voiceover:第二句。');
   } finally {
     await host.close();
   }

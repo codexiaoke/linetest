@@ -1,8 +1,9 @@
 import { Badge, Button, Icon, TextArea } from '../../shared/ui';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import {
   AiChat02Icon,
+  ArrowDown01Icon,
   Cancel01Icon,
   Copy01Icon,
   PlusSignIcon,
@@ -84,17 +85,76 @@ function ConversationPanel({
     latestSelection.current = selection;
   }, [selection]);
   const list = useRef<HTMLDivElement>(null),
-    follow = useRef(true);
+    timelineRef = useRef<HTMLDivElement>(null),
+    follow = useRef(true),
+    lastScrollTop = useRef(0),
+    programmaticScroll = useRef(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
   const { connection, messages, configOptions, prompting } = snapshot.session,
     view = snapshot.view;
   const busy = sending || prompting;
   const state =
     busy && connection.status === 'ready' ? '生成中' : CONNECTION_LABELS[connection.status];
 
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
+    const el = list.current;
+    if (!el) return;
+    follow.current = true;
+    setShowScrollBottom(false);
+    programmaticScroll.current = true;
+    const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (behavior === 'smooth' && typeof el.scrollTo === 'function') {
+      el.scrollTo({ top: maxTop, behavior: 'smooth' });
+    } else {
+      el.scrollTop = maxTop;
+    }
+    lastScrollTop.current = el.scrollTop;
+    window.requestAnimationFrame(() => {
+      programmaticScroll.current = false;
+    });
+  }, []);
+
+  // 流式输出和消息追加时同步锁底；避免因高度突增被 onScroll 误判为用户上滑。
+  const useSyncEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+  useSyncEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    if (follow.current) {
+      programmaticScroll.current = true;
+      el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+      lastScrollTop.current = el.scrollTop;
+      setShowScrollBottom(false);
+      window.requestAnimationFrame(() => {
+        programmaticScroll.current = false;
+      });
+    } else {
+      const dist = el.scrollHeight - el.clientHeight - el.scrollTop;
+      setShowScrollBottom(dist > 40);
+    }
+  }, [messages, busy]);
+
+  // 监听内容区与视口尺寸变化（如代码块/图片撑高或窗口缩放），处于跟随时始终紧贴底部。
   useEffect(() => {
     const el = list.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
-  }, [messages, busy]);
+    const content = timelineRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (follow.current) {
+        programmaticScroll.current = true;
+        el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+        lastScrollTop.current = el.scrollTop;
+        setShowScrollBottom(false);
+        window.requestAnimationFrame(() => {
+          programmaticScroll.current = false;
+        });
+      } else {
+        setShowScrollBottom(el.scrollHeight - el.clientHeight - el.scrollTop > 40);
+      }
+    });
+    observer.observe(el);
+    if (content) observer.observe(content);
+    return () => observer.disconnect();
+  }, [messages.length]);
 
   const canSend = !busy && !capturing && Boolean(draft.trim()) && view.status !== 'empty';
 
@@ -102,7 +162,7 @@ function ConversationPanel({
     const text = rawText.trim();
     if (!text || busy || capturing || view.status === 'empty') return;
     setSending(true);
-    follow.current = true;
+    scrollToBottom('auto');
     try {
       const ctx = latestSelection.current;
       if (await send({ type: 'send_prompt', text, ...(ctx ? { selection: ctx } : {}) })) {
@@ -146,115 +206,151 @@ function ConversationPanel({
         </div>
       </header>
 
-      <div
-        ref={list}
-        className={s.messages}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 48;
-        }}
-      >
-        {!messages.length && !busy ? (
-          <div className={s.emptyHero}>
-            <span className={s.emptyMark} aria-hidden="true">
-              <Icon icon={AiChat02Icon} size={22} />
-            </span>
-            <h3>开始对话</h3>
-            <p>
-              {view.status === 'empty'
-                ? '打开或新建作品后即可对话。'
-                : '描述想改的镜头，或框选画面提问。'}
-            </p>
-            {view.status !== 'empty' && (
-              <div className={s.suggestions}>
-                {QUICK_PROMPTS.map((text) => (
-                  <Button
-                    key={text}
-                    size="xs"
-                    variant="subtle"
-                    className={s.suggestionChip}
-                    onClick={() => setDraft(text)}
-                  >
-                    {text}
-                  </Button>
-                ))}
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className={s.timeline}>
-            {(() => {
-              const blocks = groupTimelineBlocks(messages, busy);
-              const tailHasLiveWork =
-                busy &&
-                blocks.at(-1)?.kind === 'agent_turn' &&
-                (blocks.at(-1) as Extract<(typeof blocks)[number], { kind: 'agent_turn' }>)
-                  .workEntries.length > 0;
-              return (
-                <>
-                  {blocks.map((block) => {
-                    if (block.kind === 'user') {
-                      return (
-                        <section key={block.id} className={cards.message} data-role="user">
-                          <div className={cards.messageBody}>
-                            <div className={cards.userBubble}>
-                              <ChatMarkdown text={block.text} variant="bubble" />
+      <div className={s.messagesStage}>
+        <div
+          ref={list}
+          className={s.messages}
+          onWheel={(e) => {
+            if (e.deltaY < 0) {
+              follow.current = false;
+              const el = e.currentTarget;
+              setShowScrollBottom(el.scrollHeight - el.clientHeight - el.scrollTop > 40);
+            }
+          }}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const currentTop = el.scrollTop;
+            const distFromBottom = el.scrollHeight - el.clientHeight - currentTop;
+            if (!programmaticScroll.current) {
+              if (distFromBottom <= 32) {
+                follow.current = true;
+                setShowScrollBottom(false);
+              } else if (currentTop < lastScrollTop.current - 2) {
+                follow.current = false;
+                setShowScrollBottom(distFromBottom > 40);
+              } else if (!follow.current) {
+                setShowScrollBottom(distFromBottom > 40);
+              }
+            }
+            lastScrollTop.current = currentTop;
+          }}
+        >
+          {!messages.length && !busy ? (
+            <div className={s.emptyHero}>
+              <span className={s.emptyMark} aria-hidden="true">
+                <Icon icon={AiChat02Icon} size={22} />
+              </span>
+              <h3>开始对话</h3>
+              <p>
+                {view.status === 'empty'
+                  ? '打开或新建作品后即可对话。'
+                  : '描述想改的镜头，或框选画面提问。'}
+              </p>
+              {view.status !== 'empty' && (
+                <div className={s.suggestions}>
+                  {QUICK_PROMPTS.map((text) => (
+                    <Button
+                      key={text}
+                      size="xs"
+                      variant="subtle"
+                      className={s.suggestionChip}
+                      onClick={() => setDraft(text)}
+                    >
+                      {text}
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div ref={timelineRef} className={s.timeline}>
+              {(() => {
+                const blocks = groupTimelineBlocks(messages, busy);
+                const tailHasLiveWork =
+                  busy &&
+                  blocks.at(-1)?.kind === 'agent_turn' &&
+                  (blocks.at(-1) as Extract<(typeof blocks)[number], { kind: 'agent_turn' }>)
+                    .workEntries.length > 0;
+                return (
+                  <>
+                    {blocks.map((block) => {
+                      if (block.kind === 'user') {
+                        return (
+                          <section key={block.id} className={cards.message} data-role="user">
+                            <div className={cards.messageBody}>
+                              <div className={cards.userBubble}>
+                                <ChatMarkdown text={block.text} variant="bubble" />
+                              </div>
                             </div>
-                          </div>
-                        </section>
-                      );
-                    }
-                    if (block.kind === 'system') {
+                          </section>
+                        );
+                      }
+                      if (block.kind === 'system') {
+                        return (
+                          <section key={block.id} className={cards.message} data-role="system">
+                            <div className={cards.messageBody}>
+                              <p className={cards.messageText}>{block.text}</p>
+                            </div>
+                          </section>
+                        );
+                      }
+                      const copyText = block.finalText.trim();
                       return (
-                        <section key={block.id} className={cards.message} data-role="system">
+                        <section key={block.id} className={cards.message} data-role="agent">
                           <div className={cards.messageBody}>
-                            <p className={cards.messageText}>{block.text}</p>
+                            <WorkLogGroup turn={block} />
+                            {copyText && <ChatMarkdown text={block.finalText} variant="prose" />}
+                            {block.cards.map((item, i) => (
+                              <ChatItemView
+                                key={
+                                  'requestId' in item
+                                    ? item.requestId
+                                    : item.kind === 'modification'
+                                      ? item.card.cardId
+                                      : i
+                                }
+                                item={item}
+                                role="agent"
+                                previewId={view.status === 'preview' ? view.cardId : undefined}
+                                send={send}
+                              />
+                            ))}
                           </div>
+                          {copyText && block.status !== 'running' && (
+                            <div className={cards.assistantFoot}>
+                              <CopyMessageButton text={copyText} />
+                            </div>
+                          )}
                         </section>
                       );
-                    }
-                    const copyText = block.finalText.trim();
-                    return (
-                      <section key={block.id} className={cards.message} data-role="agent">
-                        <div className={cards.messageBody}>
-                          <WorkLogGroup turn={block} />
-                          {copyText && <ChatMarkdown text={block.finalText} variant="prose" />}
-                          {block.cards.map((item, i) => (
-                            <ChatItemView
-                              key={
-                                'requestId' in item
-                                  ? item.requestId
-                                  : item.kind === 'modification'
-                                    ? item.card.cardId
-                                    : i
-                              }
-                              item={item}
-                              role="agent"
-                              previewId={view.status === 'preview' ? view.cardId : undefined}
-                              send={send}
-                            />
-                          ))}
-                        </div>
-                        {copyText && block.status !== 'running' && (
-                          <div className={cards.assistantFoot}>
-                            <CopyMessageButton text={copyText} />
-                          </div>
-                        )}
-                      </section>
-                    );
-                  })}
-                  {busy && !tailHasLiveWork && (
-                    <div className={s.workingRow} role="status">
-                      <span className={s.workingDot} aria-hidden="true" />
-                      <span>
-                        {connection.status === 'ready' ? '思考与生成中…' : '正在连接本地 ACP 通道…'}
-                      </span>
-                    </div>
-                  )}
-                </>
-              );
-            })()}
-          </div>
+                    })}
+                    {busy && !tailHasLiveWork && (
+                      <div className={s.workingRow} role="status">
+                        <span className={s.workingDot} aria-hidden="true" />
+                        <span>
+                          {connection.status === 'ready'
+                            ? '思考与生成中…'
+                            : '正在连接本地 ACP 通道…'}
+                        </span>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+          )}
+        </div>
+        {showScrollBottom && (
+          <Button
+            size="xs"
+            variant="subtle"
+            className={s.scrollBottomBtn}
+            aria-label="滚动到底部"
+            onClick={() => scrollToBottom('smooth')}
+          >
+            <Icon icon={ArrowDown01Icon} size={12} />
+            滚动到底部
+          </Button>
         )}
       </div>
 

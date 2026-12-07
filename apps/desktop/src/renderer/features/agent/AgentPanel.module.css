@@ -83,13 +83,40 @@
   background: var(--ui-background);
   border: 1px solid var(--ui-line);
 }
+.messagesStage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
 .messages {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 14px 10px;
+  padding: 16px 14px 18px;
   display: flex;
   flex-direction: column;
+}
+.scrollBottomBtn {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  z-index: 4;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-border);
+  color: var(--ui-text);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--ui-background) 70%, transparent);
+  backdrop-filter: blur(8px);
+}
+.scrollBottomBtn:hover:enabled {
+  background: var(--ui-raised);
+  border-color: var(--ui-accent-border);
+  color: var(--ui-text);
 }
 .timeline {
   display: flex;

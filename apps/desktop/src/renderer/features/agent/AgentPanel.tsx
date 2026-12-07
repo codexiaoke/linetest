@@ -1,5 +1,5 @@
 import { Badge, Button, Icon, TextArea } from '../../shared/ui';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import {
   AiChat02Icon,
@@ -143,6 +143,16 @@ function ConversationPanel({
     snapshot.preferredAgent?.id ??
     snapshot.detectedAgents?.[0]?.id;
   const headerAgentName = agentDisplayName(headerAgentId);
+  const clipTitles = useMemo(() => {
+    const map = new Map<string, string>();
+    if (view.status === 'empty') return map;
+    for (const track of view.work.tracks) {
+      for (const item of track.clips) {
+        if (item.title) map.set(item.id, item.title);
+      }
+    }
+    return map;
+  }, [view]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const el = list.current;
@@ -447,6 +457,7 @@ function ConversationPanel({
                                 item={item}
                                 role="agent"
                                 previewId={view.status === 'preview' ? view.cardId : undefined}
+                                clipTitles={clipTitles}
                                 send={send}
                               />
                             ))}

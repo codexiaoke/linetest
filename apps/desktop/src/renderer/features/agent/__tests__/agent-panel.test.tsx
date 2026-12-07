@@ -5,6 +5,7 @@ import { DesktopRequestSchema } from '@linetest/contracts';
 import { AgentPanel } from '../AgentPanel';
 import { customAgentRequest } from '../AgentChannelSelect';
 import { partitionSessionConfigs } from '../AgentModelPicker';
+import { describeCommand, ModificationCardView } from '../ModificationCardView';
 import { clarificationResponse, permissionResponse, tuneCard } from '../card-responses';
 const send = async () => true;
 it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令仍单独标记', () => {
@@ -230,4 +231,88 @@ it('会话配置自动归类为模型、思考深度与折叠高级项，输入�
     />,
   );
   expect(busyHtml).toContain('aria-label="停止生成"');
+});
+
+it('修改卡聚合分类统计、将命令转译为中文与秒数，并在默认态折叠明细', () => {
+  const titles = new Map([
+    ['scene-1-hero', '01 · 片头总览'],
+    ['scene-2-arch', '02 · 架构流转'],
+  ]);
+  expect(
+    describeCommand(
+      {
+        type: 'trim_clip',
+        clipId: 'scene-1-hero',
+        range: { startTick: 0, endTick: 180_000 },
+      },
+      titles,
+    ),
+  ).toMatchObject({
+    group: '裁切',
+    tag: '裁切',
+    target: '01 · 片头总览',
+    detail: '0.0s–3.0s',
+  });
+  expect(
+    describeCommand(
+      {
+        type: 'add_transition',
+        transition: {
+          id: 'tr-1',
+          fromClipId: 'scene-1-hero',
+          toClipId: 'scene-2-arch',
+          kind: 'fade',
+          durationTicks: 24_000,
+        },
+      },
+      titles,
+    ),
+  ).toMatchObject({
+    group: '转场',
+    tag: '转场',
+    target: '交叉叠化（01 · 片头总览 → 02 · 架构流转）',
+    detail: '0.4s',
+  });
+
+  const html = renderToStaticMarkup(
+    <ModificationCardView
+      card={{
+        cardId: 'card-1',
+        summary: '片头缩短至 3 秒并加入交叉叠化转场',
+        status: 'pending',
+        commands: [
+          {
+            type: 'trim_clip',
+            clipId: 'scene-1-hero',
+            range: { startTick: 0, endTick: 180_000 },
+          },
+          { type: 'move_clip', clipId: 'scene-2-arch', trackId: 'main', startTick: 180_000 },
+          {
+            type: 'add_transition',
+            transition: {
+              id: 'tr-1',
+              fromClipId: 'scene-1-hero',
+              toClipId: 'scene-2-arch',
+              kind: 'fade',
+              durationTicks: 24_000,
+            },
+          },
+        ],
+        stagingScenePaths: [],
+        tunableParams: [],
+      }}
+      previewId="card-1"
+      clipTitles={titles}
+      send={send}
+    />,
+  );
+  expect(html).toContain('正在试看');
+  expect(html).toContain('退出试看');
+  expect(html).toContain('裁切');
+  expect(html).toContain('移动');
+  expect(html).toContain('转场');
+  expect(html).toContain('变更明细 · 3 项');
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).not.toContain('trim_clip');
+  expect(html).not.toContain('<fieldset');
 });

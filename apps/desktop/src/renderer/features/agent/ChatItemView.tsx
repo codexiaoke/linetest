@@ -29,11 +29,13 @@ export function ChatItemView({
   role = 'agent',
   send,
   previewId,
+  clipTitles,
 }: {
   item: ChatItemViewModel;
   role?: 'user' | 'agent' | 'system';
   send: Send;
   previewId: string | undefined;
+  clipTitles?: ReadonlyMap<string, string> | undefined;
 }) {
   switch (item.kind) {
     case 'text':
@@ -81,6 +83,13 @@ export function ChatItemView({
     case 'permission':
       return <PermissionCardView item={item} send={send} />;
     case 'modification':
-      return <ModificationCardView card={item.card} previewId={previewId} send={send} />;
+      return (
+        <ModificationCardView
+          card={item.card}
+          previewId={previewId}
+          send={send}
+          clipTitles={clipTitles}
+        />
+      );
   }
 }

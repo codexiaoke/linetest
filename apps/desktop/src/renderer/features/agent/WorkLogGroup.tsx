@@ -20,7 +20,9 @@ import {
   formatWorkDuration,
   type TimelineBlock,
   type ToolIconCategory,
+  type ToolWorkEntry,
   type WorkLogEntry,
+  type WorkLogSection,
 } from './turn-timeline';
 import s from './WorkLogGroup.module.css';
 
@@ -56,85 +58,17 @@ function LiveElapsedText({ startedAt }: { startedAt: string | undefined }) {
   return <>正在工作 · {formatWorkDuration(elapsed)}</>;
 }
 
-function WorkLogEntryRow({ entry }: { entry: WorkLogEntry }) {
+function ToolCallRow({ entry, timeText }: { entry: ToolWorkEntry; timeText: string | undefined }) {
   const [expanded, setExpanded] = useState(false);
-  const timeText = formatClockTime(entry.createdAt);
-
-  if (entry.kind === 'thought' || entry.kind === 'commentary') {
-    return (
-      <div className={s.entryWrap}>
-        <Button
-          variant="subtle"
-          className={s.entryBtn}
-          aria-expanded={expanded}
-          onClick={() => setExpanded((v) => !v)}
-        >
-          <span className={s.entryIcon} aria-hidden="true">
-            <Icon icon={AiBrain01Icon} size={14} />
-          </span>
-          <span className={s.entryLabel}>{entry.preview}</span>
-          {timeText && <span className={s.entryTime}>{timeText}</span>}
-          <span className={s.entryChevron} aria-hidden="true">
-            <Icon icon={ArrowRight01Icon} size={12} />
-          </span>
-        </Button>
-        {expanded && (
-          <div className={s.details}>
-            <ChatMarkdown text={entry.text} variant="muted" />
-          </div>
-        )}
-      </div>
-    );
-  }
-
-  if (entry.kind === 'plan') {
-    const doneCount = entry.plan.entries.filter((e) => e.status === 'completed').length;
-    return (
-      <div className={s.entryWrap}>
-        <Button
-          variant="subtle"
-          className={s.entryBtn}
-          aria-expanded={expanded}
-          onClick={() => setExpanded((v) => !v)}
-        >
-          <span className={s.entryIcon} aria-hidden="true">
-            <Icon icon={CheckListIcon} size={14} />
-          </span>
-          <span className={s.entryLabel}>
-            执行计划（{doneCount}/{entry.plan.entries.length}）
-          </span>
-          {timeText && <span className={s.entryTime}>{timeText}</span>}
-          <span className={s.entryChevron} aria-hidden="true">
-            <Icon icon={ArrowRight01Icon} size={12} />
-          </span>
-        </Button>
-        {expanded && (
-          <div className={s.details}>
-            <ul className={s.planList}>
-              {entry.plan.entries.map((step, idx) => (
-                <li key={idx} className={s.planItem} data-status={step.status}>
-                  <span className={s.planMark} aria-hidden="true">
-                    {step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '●' : '○'}
-                  </span>
-                  <span>{step.content}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </div>
-    );
-  }
-
   const hasDetail = Boolean(
-    entry.tool.inputText || entry.tool.outputText || entry.tool.locations?.length,
+    entry.displayInput || entry.displayOutput || entry.tool.locations?.length,
   );
   const icon = entry.failed ? AlertCircleIcon : toolCategoryIcon(entry.icon);
 
   return (
     <div className={s.entryWrap}>
       <Button
-        variant="subtle"
+        variant="ghost"
         className={s.entryBtn}
         data-failed={entry.failed || undefined}
         data-active={entry.active || undefined}
@@ -162,16 +96,16 @@ function WorkLogEntryRow({ entry }: { entry: WorkLogEntry }) {
               <pre className={s.toolPre}>{entry.tool.locations.join('\n')}</pre>
             </div>
           )}
-          {entry.tool.inputText && (
+          {entry.displayInput && (
             <div className={s.toolSection}>
               <span className={s.toolSectionLabel}>输入参数</span>
-              <pre className={s.toolPre}>{entry.tool.inputText}</pre>
+              <pre className={s.toolPre}>{entry.displayInput}</pre>
             </div>
           )}
-          {entry.tool.outputText && (
+          {entry.displayOutput && (
             <div className={s.toolSection}>
               <span className={s.toolSectionLabel}>返回结果</span>
-              <pre className={s.toolPre}>{entry.tool.outputText}</pre>
+              <pre className={s.toolPre}>{entry.displayOutput}</pre>
             </div>
           )}
         </div>
@@ -180,14 +114,134 @@ function WorkLogEntryRow({ entry }: { entry: WorkLogEntry }) {
   );
 }
 
+function NonToolEntryRow({
+  entry,
+  timeText,
+}: {
+  entry: Exclude<WorkLogEntry, ToolWorkEntry>;
+  timeText: string | undefined;
+}) {
+  const [expanded, setExpanded] = useState(false);
+
+  if (entry.kind === 'thought' || entry.kind === 'commentary') {
+    return (
+      <div className={s.entryWrap}>
+        <Button
+          variant="ghost"
+          className={s.entryBtn}
+          aria-expanded={expanded}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          <span className={s.entryIcon} aria-hidden="true">
+            <Icon icon={AiBrain01Icon} size={14} />
+          </span>
+          <span className={s.entryLabel}>{entry.preview}</span>
+          {timeText && <span className={s.entryTime}>{timeText}</span>}
+          <span className={s.entryChevron} aria-hidden="true">
+            <Icon icon={ArrowRight01Icon} size={12} />
+          </span>
+        </Button>
+        {expanded && (
+          <div className={s.details}>
+            <ChatMarkdown text={entry.text} variant="muted" />
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const doneCount = entry.plan.entries.filter((e) => e.status === 'completed').length;
+  return (
+    <div className={s.entryWrap}>
+      <Button
+        variant="ghost"
+        className={s.entryBtn}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className={s.entryIcon} aria-hidden="true">
+          <Icon icon={CheckListIcon} size={14} />
+        </span>
+        <span className={s.entryLabel}>
+          执行计划（{doneCount}/{entry.plan.entries.length}）
+        </span>
+        {timeText && <span className={s.entryTime}>{timeText}</span>}
+        <span className={s.entryChevron} aria-hidden="true">
+          <Icon icon={ArrowRight01Icon} size={12} />
+        </span>
+      </Button>
+      {expanded && (
+        <div className={s.details}>
+          <ul className={s.planList}>
+            {entry.plan.entries.map((step, idx) => (
+              <li key={idx} className={s.planItem} data-status={step.status}>
+                <span className={s.planMark} aria-hidden="true">
+                  {step.status === 'completed' ? '✓' : step.status === 'in_progress' ? '●' : '○'}
+                </span>
+                <span>{step.content}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ToolBatchSection({
+  section,
+  headerTime,
+}: {
+  section: Extract<WorkLogSection, { kind: 'tool_group' }>;
+  headerTime: string | undefined;
+}) {
+  const [expanded, setExpanded] = useState(true);
+  if (section.entries.length === 1 && section.entries[0]) {
+    return <ToolCallRow entry={section.entries[0]} timeText={headerTime} />;
+  }
+  let lastChildTime = headerTime;
+  return (
+    <div className={s.toolGroup}>
+      <Button
+        variant="ghost"
+        className={s.entryBtn}
+        data-group-head="true"
+        data-failed={section.hasFailure || undefined}
+        data-active={section.active || undefined}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className={s.entryIcon} aria-hidden="true">
+          <Icon icon={section.hasFailure ? AlertCircleIcon : Wrench01Icon} size={14} />
+        </span>
+        <span className={s.entryLabel}>{section.summary}</span>
+        {headerTime && <span className={s.entryTime}>{headerTime}</span>}
+        <span className={s.entryChevron} aria-hidden="true">
+          <Icon icon={ArrowRight01Icon} size={12} />
+        </span>
+      </Button>
+      {expanded && (
+        <div className={s.toolChildren}>
+          {section.entries.map((entry) => {
+            const t = formatClockTime(entry.createdAt);
+            const showTime = t && t !== lastChildTime ? t : undefined;
+            if (t) lastChildTime = t;
+            return <ToolCallRow key={entry.id} entry={entry} timeText={showTime} />;
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
- * T3 Code 风格可折叠工作日志：
- * - 回合完成后默认折叠为“工作了 X 分 X 秒 v”，点击展开工具汇总行与逐条思考/工具活动行；
- * - 回合进行中实时显示跳秒与最新执行条目，不与最终回答混排。
+ * T3 Code 风格透明分组工作日志：
+ * - 回合完成后默认折叠为“工作了 X 分 X 秒 v”，展开后按“思考/过程说明”与“连续工具组”分层排布；
+ * - 无卡片底色、不重复刷同分钟时间戳，点击任意工具组或明细行可就地展开参数与返回结果。
  */
 export function WorkLogGroup({ turn }: { turn: AgentTurnBlock }) {
   const [userExpanded, setUserExpanded] = useState<boolean | undefined>(undefined);
-  if (turn.workEntries.length === 0) return null;
+  if (turn.workSections.length === 0) return null;
 
   const isRunning = turn.status === 'running';
   const expanded = userExpanded ?? isRunning;
@@ -204,12 +258,13 @@ export function WorkLogGroup({ turn }: { turn: AgentTurnBlock }) {
         : onlyThoughts
           ? '思考过程'
           : `工作过程（${turn.workEntries.length} 步）`;
-  const summaryTime = formatClockTime(turn.completedAt ?? turn.startedAt);
+
+  let lastShownTime: string | undefined;
 
   return (
     <div className={s.group}>
       <Button
-        variant="subtle"
+        variant="ghost"
         className={s.toggleRow}
         aria-expanded={expanded}
         onClick={() => setUserExpanded((prev) => !(prev ?? isRunning))}
@@ -222,19 +277,18 @@ export function WorkLogGroup({ turn }: { turn: AgentTurnBlock }) {
       </Button>
 
       {expanded && (
-        <div className={s.list} role="region" aria-label="工作过程详情">
-          {turn.summaryText && (
-            <div className={s.summaryRow}>
-              <span className={s.entryIcon} aria-hidden="true">
-                <Icon icon={Wrench01Icon} size={14} />
-              </span>
-              <span className={s.entryLabel}>{turn.summaryText}</span>
-              {summaryTime && <span className={s.entryTime}>{summaryTime}</span>}
-            </div>
-          )}
-          {turn.workEntries.map((entry) => (
-            <WorkLogEntryRow key={entry.id} entry={entry} />
-          ))}
+        <div className={s.sections} role="region" aria-label="工作过程详情">
+          {turn.workSections.map((section) => {
+            const rawTime = formatClockTime(
+              section.kind === 'tool_group' ? section.createdAt : section.entry.createdAt,
+            );
+            const showTime = rawTime && rawTime !== lastShownTime ? rawTime : undefined;
+            if (rawTime) lastShownTime = rawTime;
+            if (section.kind === 'tool_group') {
+              return <ToolBatchSection key={section.id} section={section} headerTime={showTime} />;
+            }
+            return <NonToolEntryRow key={section.id} entry={section.entry} timeText={showTime} />;
+          })}
         </div>
       )}
     </div>

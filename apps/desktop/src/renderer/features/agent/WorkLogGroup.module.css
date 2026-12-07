@@ -3,6 +3,7 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  margin-bottom: 4px;
 }
 
 .toggleRow {
@@ -11,10 +12,12 @@
   justify-content: flex-start;
   gap: 5px;
   align-self: flex-start;
-  min-height: 24px;
+  height: auto;
+  min-height: 22px;
   padding: 2px 4px;
+  margin-inline-start: -4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   color: var(--ui-muted);
   font-size: 12px;
@@ -30,7 +33,7 @@
   display: inline-flex;
   align-items: center;
   transition: transform 0.14s ease;
-  opacity: 0.78;
+  opacity: 0.72;
 }
 .toggleRow[aria-expanded='false'] .toggleChevron {
   transform: rotate(-90deg);
@@ -55,24 +58,29 @@
   }
 }
 
-.list {
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 0 6px;
+}
+
+.toolGroup {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  padding: 2px 0 4px;
 }
 
-.summaryRow {
+.toolChildren {
   display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 24px;
-  padding: 2px 4px;
-  color: var(--ui-muted);
-  font-size: 12px;
-  line-height: 1.4;
-  user-select: none;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  margin-inline-start: 9px;
+  padding-inline-start: 10px;
+  border-left: 1px solid color-mix(in srgb, var(--ui-text) 10%, transparent);
 }
 
 .entryWrap {
@@ -88,10 +96,12 @@
   gap: 6px;
   width: 100%;
   min-width: 0;
-  min-height: 24px;
+  height: auto;
+  min-height: 22px;
   padding: 2px 4px;
+  margin-inline: -4px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 5px;
   background: transparent;
   color: var(--ui-muted);
   font-size: 12px;
@@ -103,6 +113,10 @@
 .entryBtn:hover {
   background: color-mix(in srgb, var(--ui-text) 5%, transparent);
   color: var(--ui-text);
+}
+.entryBtn[data-group-head='true'] {
+  color: color-mix(in srgb, var(--ui-text) 72%, var(--ui-muted));
+  font-weight: 480;
 }
 .entryBtn[data-failed='true'] {
   color: var(--ui-danger);
@@ -119,7 +133,7 @@
   height: 16px;
   flex: none;
   color: var(--ui-muted);
-  opacity: 0.85;
+  opacity: 0.78;
 }
 .entryBtn[data-failed='true'] .entryIcon {
   color: var(--ui-danger);
@@ -143,7 +157,7 @@
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--ui-muted);
-  opacity: 0.72;
+  opacity: 0.62;
 }
 
 .entryChevron {
@@ -154,18 +168,21 @@
   height: 14px;
   flex: none;
   color: var(--ui-muted);
-  opacity: 0.58;
+  opacity: 0.48;
   transition: transform 0.14s ease;
+}
+.entryBtn:hover .entryChevron {
+  opacity: 0.85;
 }
 .entryBtn[aria-expanded='true'] .entryChevron {
   transform: rotate(90deg);
-  opacity: 0.9;
+  opacity: 0.85;
 }
 
 .details {
-  margin: 2px 0 6px 22px;
-  padding: 6px 9px;
-  border-left: 2px solid var(--ui-line);
+  margin: 3px 0 6px 20px;
+  padding: 5px 10px;
+  border-left: 1.5px solid var(--ui-line);
   color: var(--ui-muted);
   font-size: 12px;
   max-height: 240px;

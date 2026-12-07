@@ -9,7 +9,7 @@ import {
 import { WorkLogGroup } from '../WorkLogGroup';
 
 describe('turn-timeline & WorkLogGroup', () => {
-  it('将同一回合的思考、过程过渡语和工具调用收入工作日志，只把最终回复与交互卡留在外层', () => {
+  it('解析 Codex MCP 工具信封、过滤 Guardian Review 噪音，并将连续工具聚为无底色可折叠分组', () => {
     const messages: ChatMessageView[] = [
       {
         id: 'u1',
@@ -27,38 +27,73 @@ describe('turn-timeline & WorkLogGroup', () => {
         status: 'completed',
         items: [
           {
-            kind: 'thought',
-            text: '**先读取工程大纲**\n确认六个镜头的分布和时长。',
-            createdAt: '2026-12-07T03:24:02.000Z',
-          },
-          {
             kind: 'text',
-            text: '我先查看当前作品的大纲和分段时长。',
+            text: '我会重新读取当前时间线，核对六段的时长和旁白。',
             createdAt: '2026-12-07T03:24:03.000Z',
           },
           {
             kind: 'tool_call',
-            toolCallId: 'tc-1',
-            title: 'linetest__get_work_outline',
-            name: 'get_work_outline',
-            toolKind: 'read',
+            toolCallId: 'exec-1',
+            title: 'linetest: get_work_outline',
+            toolKind: 'execute',
             status: 'completed',
-            inputText: '{}',
-            outputText: '{"tracks":3}',
+            inputText: JSON.stringify({
+              server: 'linetest',
+              tool: 'get_work_outline',
+              arguments: {},
+            }),
+            outputText: JSON.stringify({
+              result: { content: [{ type: 'text', text: '{"tracks":3}' }] },
+            }),
             startedAt: '2026-12-07T03:24:04.000Z',
             completedAt: '2026-12-07T03:24:05.000Z',
           },
           {
             kind: 'tool_call',
-            toolCallId: 'tc-2',
-            title: 'inspect_clip',
-            name: 'inspect_clip',
-            toolKind: 'read',
+            toolCallId: 'guardian_assessment:1',
+            title: 'Guardian Review',
+            toolKind: 'think',
             status: 'completed',
-            inputText: '{"clipId":"scene-1-hero"}',
-            outputText: '{"title":"01 · 片头总览"}',
+            outputText: 'Status: Approved',
+          },
+          {
+            kind: 'tool_call',
+            toolCallId: 'exec-2',
+            title: 'linetest: inspect_clip',
+            toolKind: 'execute',
+            status: 'completed',
+            inputText: JSON.stringify({
+              server: 'linetest',
+              tool: 'inspect_clip',
+              arguments: { clipId: 'scene-3-queue' },
+            }),
+            outputText: JSON.stringify({
+              result: { content: [{ type: 'text', text: '{"title":"03 · 限流缓冲队列"}' }] },
+            }),
             startedAt: '2026-12-07T03:24:06.000Z',
             completedAt: '2026-12-07T03:24:07.000Z',
+          },
+          {
+            kind: 'tool_call',
+            toolCallId: 'guardian_assessment:2',
+            title: 'Guardian Review',
+            toolKind: 'think',
+            status: 'completed',
+            outputText: 'Status: Approved',
+          },
+          {
+            kind: 'tool_call',
+            toolCallId: 'exec-3',
+            title: 'linetest: inspect_clip',
+            toolKind: 'execute',
+            status: 'completed',
+            inputText: JSON.stringify({
+              server: 'linetest',
+              tool: 'inspect_clip',
+              arguments: { clipId: 'scene-5-bench' },
+            }),
+            startedAt: '2026-12-07T03:24:08.000Z',
+            completedAt: '2026-12-07T03:24:09.000Z',
           },
           {
             kind: 'text',
@@ -76,46 +111,53 @@ describe('turn-timeline & WorkLogGroup', () => {
     if (turn?.kind !== 'agent_turn') return;
 
     expect(turn.finalText).toBe('《一次请求的全链路旅程》全长约 36.2 秒，建议把片头压缩到 3 秒。');
+    // 2 条通过的 Guardian Review 噪音被过滤，只留 1 条过程说明 + 3 条真实工具调用。
     expect(turn.workEntries).toHaveLength(4);
-    expect(turn.workEntries.map((e) => e.kind)).toEqual([
-      'thought',
-      'commentary',
-      'tool_call',
-      'tool_call',
-    ]);
-    expect(turn.summaryText).toBe('已查看 2 项');
+    expect(turn.workSections.map((sec) => sec.kind)).toEqual(['entry', 'tool_group']);
+    expect(turn.summaryText).toBe('已查看作品大纲、已检查 2 个片段');
     expect(turn.elapsedMs).toBe(89_000);
     expect(formatWorkDuration(turn.elapsedMs ?? 0)).toBe('1 分 29 秒');
 
-    // 已完成回合默认折叠为“工作了 1 分 29 秒”。
+    // 已完成回合默认折叠为“工作了 1 分 29 秒”，且不使用带底色的 subtle 按钮。
     const collapsedHtml = renderToStaticMarkup(<WorkLogGroup turn={turn} />);
     expect(collapsedHtml).toContain('工作了 1 分 29 秒');
     expect(collapsedHtml).toContain('aria-expanded="false"');
-    expect(collapsedHtml).not.toContain('已查看作品大纲');
+    expect(collapsedHtml).not.toContain('data-variant="subtle"');
+    expect(collapsedHtml).not.toContain('Guardian Review');
 
-    // 进行中回合自动展开工作日志汇总行、思考首行预览与工具活动行。
+    // 展开态下渲染“过程说明 + 分组工具头（已查看作品大纲、已检查 2 个片段）+ 缩进子项”。
     const runningBlocks = groupTimelineBlocks(messages, true);
     const runningTurn = runningBlocks[1];
     expect(runningTurn?.kind).toBe('agent_turn');
     if (runningTurn?.kind !== 'agent_turn') return;
     const expandedHtml = renderToStaticMarkup(<WorkLogGroup turn={runningTurn} />);
     expect(expandedHtml).toContain('正在工作');
-    expect(expandedHtml).toContain('aria-expanded="true"');
-    expect(expandedHtml).toContain('已查看 2 项');
-    expect(expandedHtml).toContain('先读取工程大纲');
+    expect(expandedHtml).toContain('已查看作品大纲、已检查 2 个片段');
     expect(expandedHtml).toContain('已查看作品大纲');
-    expect(expandedHtml).toContain('已检查片段 scene-1-hero');
+    expect(expandedHtml).toContain('已检查片段 scene-3-queue');
+    expect(expandedHtml).toContain('已检查片段 scene-5-bench');
+    expect(expandedHtml).not.toContain('Guardian Review');
+    expect(expandedHtml).not.toContain('data-variant="subtle"');
   });
 
-  it('兼容工具名称映射与失败高亮状态', () => {
+  it('兼容工具名称映射、MCP 参数解包与失败高亮状态', () => {
     const display = formatToolCallDisplay({
       kind: 'tool_call',
       toolCallId: 'f1',
-      title: 'inspect_frames',
-      name: 'inspect_frames',
+      title: 'linetest: inspect_frames',
+      toolKind: 'execute',
       status: 'failed',
-      inputText: '{"frames":[0,30]}',
+      inputText: JSON.stringify({
+        server: 'linetest',
+        tool: 'inspect_frames',
+        arguments: { frameIndices: [0, 30] },
+      }),
     });
-    expect(display).toEqual({ label: '抽取 2 帧画面失败', icon: 'frame' });
+    expect(display).toMatchObject({
+      label: '抽取 2 帧画面失败',
+      icon: 'frame',
+      toolKey: 'inspect_frames',
+    });
+    expect(display.displayInput).toContain('"frameIndices"');
   });
 });

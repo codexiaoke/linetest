@@ -31,8 +31,11 @@ export type WorkLogEntry =
       readonly id: string;
       readonly kind: 'tool_call';
       readonly tool: ToolCallView;
+      readonly toolKey: string;
       readonly label: string;
       readonly icon: ToolIconCategory;
+      readonly displayInput?: string | undefined;
+      readonly displayOutput?: string | undefined;
       readonly failed: boolean;
       readonly active: boolean;
       readonly createdAt?: string | undefined;
@@ -42,6 +45,25 @@ export type WorkLogEntry =
       readonly kind: 'plan';
       readonly plan: PlanView;
       readonly createdAt?: string | undefined;
+    };
+
+export type ToolWorkEntry = Extract<WorkLogEntry, { kind: 'tool_call' }>;
+
+/** 工作日志内按时间顺序切分的展示分组：思考/计划单列，连续工具调用聚为可折叠分组。 */
+export type WorkLogSection =
+  | {
+      readonly id: string;
+      readonly kind: 'entry';
+      readonly entry: Exclude<WorkLogEntry, ToolWorkEntry>;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'tool_group';
+      readonly summary: string;
+      readonly entries: readonly ToolWorkEntry[];
+      readonly createdAt?: string | undefined;
+      readonly hasFailure: boolean;
+      readonly active: boolean;
     };
 
 export type TimelineBlock =
@@ -61,6 +83,7 @@ export type TimelineBlock =
       readonly id: string;
       readonly kind: 'agent_turn';
       readonly workEntries: readonly WorkLogEntry[];
+      readonly workSections: readonly WorkLogSection[];
       readonly finalText: string;
       readonly cards: readonly InteractiveCardView[];
       readonly startedAt?: string | undefined;
@@ -107,8 +130,9 @@ export function singleLinePreview(text: string, fallback = '思考过程'): stri
 
 function normalizeToolName(raw: string | undefined): string {
   if (!raw) return '';
-  const cleaned = raw.trim().replace(/^[a-z0-9_-]+(?:__|\.|\/)/i, '');
-  return cleaned.toLowerCase();
+  // 兼容 `linetest: inspect_clip`、`linetest__inspect_clip`、`linetest.inspect_clip`、`linetest/inspect_clip`。
+  const cleaned = raw.trim().replace(/^[a-z0-9_-]+(?::\s*|__|\.|\/)/i, '');
+  return cleaned.trim().toLowerCase();
 }
 
 function tryParseJson(raw: string | undefined): Record<string, unknown> | undefined {
@@ -123,78 +147,189 @@ function tryParseJson(raw: string | undefined): Record<string, unknown> | undefi
   }
 }
 
+/** 解包 Codex ACP 对 MCP 工具参数的 `{ server, tool, arguments }` 外层信封。 */
+function unwrapToolArgs(input: Record<string, unknown> | undefined): {
+  wrappedToolName?: string;
+  args: Record<string, unknown> | undefined;
+} {
+  if (!input) return { args: undefined };
+  if (
+    typeof input.tool === 'string' &&
+    input.arguments &&
+    typeof input.arguments === 'object' &&
+    !Array.isArray(input.arguments)
+  ) {
+    return {
+      wrappedToolName: input.tool,
+      args: input.arguments as Record<string, unknown>,
+    };
+  }
+  return { args: input };
+}
+
+/** 解包 Codex ACP 对 MCP 返回值的 `{ result: { content: [{ type: 'text', text }] } }` 外层信封。 */
+function unwrapDisplayOutput(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  const parsed = tryParseJson(raw);
+  const resultObj =
+    parsed?.result && typeof parsed.result === 'object' && !Array.isArray(parsed.result)
+      ? (parsed.result as Record<string, unknown>)
+      : parsed;
+  const content = Array.isArray(resultObj?.content) ? resultObj.content : undefined;
+  if (content) {
+    const texts = content
+      .filter(
+        (item): item is { type: string; text: string } =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          (item as { type?: unknown }).type === 'text' &&
+          typeof (item as { text?: unknown }).text === 'string',
+      )
+      .map((item) => item.text.trim())
+      .filter(Boolean);
+    if (texts.length > 0) {
+      const joined = texts.join('\n');
+      const inner = tryParseJson(joined);
+      return inner ? JSON.stringify(inner, null, 2) : joined;
+    }
+  }
+  return raw;
+}
+
+function unwrapDisplayInput(
+  raw: string | undefined,
+  args: Record<string, unknown> | undefined,
+): string | undefined {
+  if (!raw) return undefined;
+  if (args) {
+    const serialized = JSON.stringify(args, null, 2);
+    return serialized === '{}' ? undefined : serialized;
+  }
+  return raw;
+}
+
+/** 过滤 Codex Auto Review 模式产生的内部安全审核噪音（如通过的 Guardian Review）；拒绝/失败时仍保留提示。 */
+function isInternalNoiseTool(item: ToolCallView): boolean {
+  if (item.status === 'failed') return false;
+  if (item.toolCallId.startsWith('guardian_assessment:')) return true;
+  if (item.title.trim().toLowerCase() === 'guardian review') return true;
+  return false;
+}
+
 function shortPath(path: string): string {
   const parts = path.split('/').filter(Boolean);
   if (parts.length <= 3) return path;
   return parts.slice(-3).join('/');
 }
 
-/** 将 ACP 工具调用格式化为可读中文活动行与语义图标类别。 */
+/** 将 ACP 工具调用格式化为可读中文活动行、归类键与语义图标类别。 */
 export function formatToolCallDisplay(item: ToolCallView): {
   label: string;
   icon: ToolIconCategory;
+  toolKey: string;
+  displayInput?: string | undefined;
+  displayOutput?: string | undefined;
 } {
   const running = item.status === 'pending' || item.status === 'in_progress';
   const failed = item.status === 'failed';
   const verb = (ing: string, done: string, err: string) => (failed ? err : running ? ing : done);
-  const name = normalizeToolName(item.name) || normalizeToolName(item.title);
-  const input = tryParseJson(item.inputText);
+  const rawInputObj = tryParseJson(item.inputText);
+  const { wrappedToolName, args } = unwrapToolArgs(rawInputObj);
+  const name =
+    normalizeToolName(wrappedToolName) ||
+    normalizeToolName(item.name) ||
+    normalizeToolName(item.title);
+  const displayInput = unwrapDisplayInput(item.inputText, args);
+  const displayOutput = unwrapDisplayOutput(item.outputText);
 
   if (name === 'get_work_outline') {
-    return { label: verb('正在查看作品大纲', '已查看作品大纲', '查看作品大纲失败'), icon: 'read' };
+    return {
+      label: verb('正在查看作品大纲', '已查看作品大纲', '查看作品大纲失败'),
+      icon: 'read',
+      toolKey: 'get_work_outline',
+      displayInput,
+      displayOutput,
+    };
   }
   if (name === 'inspect_clip') {
-    const clipId = typeof input?.clipId === 'string' ? input.clipId : '';
+    const clipId = typeof args?.clipId === 'string' ? args.clipId : '';
     const target = clipId ? `片段 ${clipId}` : '片段详情';
     return {
       label: verb(`正在检查${target}`, `已检查${target}`, `检查${target}失败`),
       icon: 'read',
+      toolKey: 'inspect_clip',
+      displayInput,
+      displayOutput,
     };
   }
   if (name === 'inspect_frames') {
-    const frames = Array.isArray(input?.frames) ? input.frames.length : 0;
+    const frames = Array.isArray(args?.frameIndices)
+      ? args.frameIndices.length
+      : Array.isArray(args?.frames)
+        ? args.frames.length
+        : 0;
     const target = frames > 0 ? ` ${frames} 帧画面` : '画面帧';
     return {
       label: verb(`正在抽取${target}`, `已抽取${target}`, `抽取${target}失败`),
       icon: 'frame',
+      toolKey: 'inspect_frames',
+      displayInput,
+      displayOutput,
     };
   }
   if (name === 'query_provenance') {
     return {
       label: verb('正在查询出处绑定', '已查询出处绑定', '查询出处绑定失败'),
       icon: 'search',
+      toolKey: 'query_provenance',
+      displayInput,
+      displayOutput,
     };
   }
   if (name === 'propose_timeline_edit') {
     return {
       label: verb('正在生成时间轴修改提案', '已提交时间轴修改提案', '时间轴修改提案失败'),
       icon: 'propose',
+      toolKey: 'propose_timeline_edit',
+      displayInput,
+      displayOutput,
     };
   }
   if (name === 'propose_effect') {
     return {
       label: verb('正在生成特效与转场提案', '已提交特效与转场提案', '特效与转场提案失败'),
       icon: 'propose',
+      toolKey: 'propose_effect',
+      displayInput,
+      displayOutput,
     };
   }
   if (name === 'propose_primitive_scene') {
     return {
       label: verb('正在生成原理画面提案', '已提交原理画面提案', '原理画面提案失败'),
       icon: 'propose',
+      toolKey: 'propose_primitive_scene',
+      displayInput,
+      displayOutput,
     };
   }
   if (name === 'propose_narration') {
     return {
       label: verb('正在生成旁白提案', '已提交旁白提案', '旁白提案失败'),
       icon: 'propose',
+      toolKey: 'propose_narration',
+      displayInput,
+      displayOutput,
     };
   }
   if (name === 'search_media_library') {
-    const q =
-      typeof input?.query === 'string' && input.query.trim() ? `“${input.query.trim()}”` : '';
+    const q = typeof args?.query === 'string' && args.query.trim() ? `“${args.query.trim()}”` : '';
     return {
-      label: verb(`正在检索本地素材库${q}`, `已检索本地素材库${q}`, `检索素材库失败`),
+      label: verb(`正在检索本地素材库${q}`, `已检索本地素材库${q}`, '检索素材库失败'),
       icon: 'search',
+      toolKey: 'search_media_library',
+      displayInput,
+      displayOutput,
     };
   }
 
@@ -205,62 +340,118 @@ export function formatToolCallDisplay(item: ToolCallView): {
     return {
       label: verb(`正在读取 ${target}`, `已读取 ${target}`, `读取失败 ${target}`),
       icon: 'read',
+      toolKey: 'read',
+      displayInput,
+      displayOutput,
     };
   }
   if (kind === 'execute') {
     const cmd =
-      typeof input?.command === 'string' && input.command.trim()
-        ? input.command.trim()
-        : item.title;
-    return { label: cmd, icon: 'command' };
+      typeof args?.command === 'string' && args.command.trim() ? args.command.trim() : item.title;
+    return { label: cmd, icon: 'command', toolKey: 'command', displayInput, displayOutput };
   }
   if (kind === 'edit' || kind === 'delete' || kind === 'move') {
     const target = loc ? shortPath(loc) : item.title;
     return {
       label: verb(`正在修改 ${target}`, `已修改 ${target}`, `修改失败 ${target}`),
       icon: 'edit',
+      toolKey: 'edit',
+      displayInput,
+      displayOutput,
     };
   }
   if (kind === 'search') {
     return {
       label: verb(`正在搜索 ${item.title}`, `已搜索 ${item.title}`, `搜索失败 ${item.title}`),
       icon: 'search',
+      toolKey: 'search',
+      displayInput,
+      displayOutput,
     };
   }
-  return { label: item.title || item.name || '调用工具', icon: 'tool' };
+  return {
+    label: item.title || item.name || '调用工具',
+    icon: 'tool',
+    toolKey: name || 'tool',
+    displayInput,
+    displayOutput,
+  };
 }
 
-/** 统计当前回合内工具调用概况，作为折叠日志首行汇总（如“已查看 4 项和已运行 2 条命令”）。 */
-export function summarizeWorkEntries(entries: readonly WorkLogEntry[]): string | undefined {
-  const tools = entries.filter(
-    (e): e is Extract<WorkLogEntry, { kind: 'tool_call' }> => e.kind === 'tool_call',
-  );
-  if (tools.length === 0) return undefined;
+/** 将一组工具调用汇总成精准的自然中文概括（如“已查看作品大纲、已检查 6 个片段”）。 */
+export function summarizeToolGroup(tools: readonly ToolWorkEntry[]): string {
+  let outlines = 0;
+  let clips = 0;
   let reads = 0;
-  let commands = 0;
   let frames = 0;
-  let proposes = 0;
-  let edits = 0;
   let searches = 0;
+  let commands = 0;
+  let edits = 0;
+  let proposes = 0;
   let others = 0;
   for (const t of tools) {
-    if (t.icon === 'read') reads++;
-    else if (t.icon === 'command') commands++;
+    if (t.toolKey === 'get_work_outline') outlines++;
+    else if (t.toolKey === 'inspect_clip') clips++;
+    else if (t.icon === 'read') reads++;
     else if (t.icon === 'frame') frames++;
-    else if (t.icon === 'propose') proposes++;
-    else if (t.icon === 'edit') edits++;
     else if (t.icon === 'search') searches++;
+    else if (t.icon === 'command') commands++;
+    else if (t.icon === 'edit') edits++;
+    else if (t.icon === 'propose') proposes++;
     else others++;
   }
   const parts: string[] = [];
-  if (reads > 0) parts.push(`已查看 ${reads} 项`);
+  if (outlines > 0) parts.push(outlines === 1 ? '已查看作品大纲' : `已查看大纲 ${outlines} 次`);
+  if (clips > 0) parts.push(`已检查 ${clips} 个片段`);
+  if (reads > 0) parts.push(`已读取 ${reads} 个文件`);
   if (frames > 0) parts.push(`已抽帧 ${frames} 次`);
   if (searches > 0) parts.push(`已检索 ${searches} 次`);
   if (commands > 0) parts.push(`已运行 ${commands} 条命令`);
   if (edits > 0) parts.push(`已修改 ${edits} 处`);
   if (proposes > 0) parts.push(`已提议 ${proposes} 项修改`);
   if (others > 0) parts.push(`已调用 ${others} 个工具`);
-  return parts.join('、');
+  return parts.join('、') || `已执行 ${tools.length} 次工具调用`;
+}
+
+/** 统计整轮所有工具调用的概括文案。 */
+export function summarizeWorkEntries(entries: readonly WorkLogEntry[]): string | undefined {
+  const tools = entries.filter((e): e is ToolWorkEntry => e.kind === 'tool_call');
+  if (tools.length === 0) return undefined;
+  return summarizeToolGroup(tools);
+}
+
+/** 将工作日志按连续工具调用切分为独立分组，思考/过程说明与工具组清晰分离。 */
+export function buildWorkSections(entries: readonly WorkLogEntry[]): WorkLogSection[] {
+  const sections: WorkLogSection[] = [];
+  let pendingTools: ToolWorkEntry[] = [];
+
+  const flushTools = () => {
+    if (pendingTools.length === 0) return;
+    const batch = pendingTools;
+    pendingTools = [];
+    const first = batch[0];
+    const last = batch[batch.length - 1];
+    sections.push({
+      id: `group:${first?.id ?? 'tools'}`,
+      kind: 'tool_group',
+      summary: batch.length === 1 && first ? first.label : summarizeToolGroup(batch),
+      entries: batch,
+      createdAt: last?.createdAt ?? first?.createdAt,
+      hasFailure: batch.some((t) => t.failed),
+      active: batch.some((t) => t.active),
+    });
+  };
+
+  for (const entry of entries) {
+    if (entry.kind === 'tool_call') {
+      pendingTools.push(entry);
+    } else {
+      flushTools();
+      sections.push({ id: entry.id, kind: 'entry', entry });
+    }
+  }
+  flushTools();
+  return sections;
 }
 
 function computeElapsedMs(startIso?: string, endIso?: string): number | undefined {
@@ -274,6 +465,7 @@ function computeElapsedMs(startIso?: string, endIso?: string): number | undefine
 /**
  * 将平铺的会话消息按回合归组（兼容无 turnId/时间戳的历史消息）：
  * - 已完成回合里，最终回复之前的思考、工具调用与中间过渡句统一收进可折叠工作日志；
+ * - 过滤 Codex 内部自动审核噪音（通过的 Guardian Review）；
  * - 交互卡（修改卡、权限确认、澄清表单）始终保留在工作日志外层可见。
  */
 export function groupTimelineBlocks(
@@ -313,8 +505,6 @@ export function groupTimelineBlocks(
       -1,
     );
 
-    // 正在执行的回合若最后一段文本之后紧跟工具调用，该文本属于过程过渡语，待最终答复到达再外显；
-    // 已结束的回合始终保留最后一段非空文本作为正式回复，它之前的所有过程发言归入工作日志。
     const terminalTextIndex = active && lastToolIndex > lastTextIndex ? -1 : lastTextIndex;
 
     const workEntries: WorkLogEntry[] = [];
@@ -339,13 +529,17 @@ export function groupTimelineBlocks(
           }
           break;
         case 'tool_call': {
+          if (isInternalNoiseTool(item)) break;
           const display = formatToolCallDisplay(item);
           workEntries.push({
             id: `${msgId}:${item.toolCallId}`,
             kind: 'tool_call',
             tool: item,
+            toolKey: display.toolKey,
             label: display.label,
             icon: display.icon,
+            displayInput: display.displayInput,
+            displayOutput: display.displayOutput,
             failed: item.status === 'failed',
             active: item.status === 'pending' || item.status === 'in_progress',
             createdAt: item.completedAt ?? item.startedAt ?? msgTime,
@@ -397,6 +591,7 @@ export function groupTimelineBlocks(
       id: firstMsg?.turnId ?? firstMsg?.id ?? 'turn',
       kind: 'agent_turn',
       workEntries,
+      workSections: buildWorkSections(workEntries),
       finalText,
       cards,
       startedAt,

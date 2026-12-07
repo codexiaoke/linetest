@@ -21,13 +21,19 @@ import { SceneViewport } from './SceneViewport';
 import { PrimitiveQuickEditor } from './PrimitiveQuickEditor';
 import { TeleprompterBar } from './TeleprompterBar';
 import s from './PreviewMonitor.module.css';
+/** 预览监看器对外暴露的走带控制句柄。 */
+export interface PreviewMonitorHandle {
+  seek: (frame: number) => void;
+  playFrom: (frame: number) => void;
+  pause: () => void;
+}
 interface Props {
   view: WorkView;
   clip: ClipView | undefined;
   frame: number;
   frameCount: number;
   setFrame: (value: number) => void;
-  ref?: Ref<{ seek: (frame: number) => void }>;
+  ref?: Ref<PreviewMonitorHandle>;
   send: Send;
   report: (e: unknown) => void;
   pick: (id: string) => void;
@@ -60,7 +66,11 @@ export function PreviewMonitor({
     muted,
     report,
   );
-  useImperativeHandle(ref, () => ({ seek: transport.seek }), [transport.seek]);
+  useImperativeHandle(
+    ref,
+    () => ({ seek: transport.seek, playFrom: transport.playFrom, pause: transport.pause }),
+    [transport.seek, transport.playFrom, transport.pause],
+  );
   const [mode, setMode] = useState<'normal' | 'box' | 'compare'>('normal'),
     [inspect, setInspect] = useState(false);
   const [pair, setPair] = useState<string[]>([]),

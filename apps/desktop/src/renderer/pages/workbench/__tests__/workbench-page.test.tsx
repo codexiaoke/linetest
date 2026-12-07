@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
 import type { EditorPosition } from '../../../shared/state';
-import { WorkbenchPage } from '../WorkbenchPage';
+import { WorkbenchPage, previewStartFrame } from '../WorkbenchPage';
 import { Dialog, ErrorContext } from '../../../shared/ui';
 
 function markup(status: 'base' | 'preview', layout: Partial<EditorPosition> = {}) {
@@ -86,3 +86,62 @@ it.each([
     expect(html.includes('aria-label="ACP 智能体"')).toBe(!agentCollapsed);
   },
 );
+
+it('试看修改卡自动定位起播帧：优先最早改动片段，纯转场定位在接缝前 1 秒', () => {
+  const base = fixture('preview');
+  if (base.view.status !== 'preview') throw Error('缺少试看视图');
+  const firstTiming = base.view.timeline.clips[0];
+  expect(firstTiming).toBeDefined();
+  if (!firstTiming) return;
+  // fixture 默认的试看卡改动第一个片段，应从该片段起播。
+  expect(previewStartFrame(base, base.view, base.view.cardId)).toBe(firstTiming.startFrame);
+
+  // 构造仅添加转场的修改卡：定位到后一段起始帧前 1 秒。
+  const fps = Math.round(base.view.work.fps.numerator / base.view.work.fps.denominator);
+  const laterClip = base.view.timeline.clips.find((c) => c.startFrame > fps);
+  if (laterClip) {
+    const withTransitionCard = {
+      ...base,
+      session: {
+        ...base.session,
+        messages: [
+          ...base.session.messages,
+          {
+            id: 'm-tr',
+            role: 'agent' as const,
+            createdAt: '2026-12-07T06:56:00.000Z',
+            items: [
+              {
+                kind: 'modification' as const,
+                card: {
+                  cardId: 'card-tr-only',
+                  summary: '仅加转场',
+                  status: 'pending' as const,
+                  commands: [
+                    {
+                      type: 'add_transition' as const,
+                      transition: {
+                        id: 'tr-only',
+                        fromClipId: firstTiming.clipId,
+                        toClipId: laterClip.clipId,
+                        kind: 'fade' as const,
+                        durationTicks: 24_000,
+                      },
+                    },
+                  ],
+                  stagingScenePaths: [],
+                  tunableParams: [],
+                },
+              },
+            ],
+          },
+        ],
+      },
+    };
+    expect(previewStartFrame(withTransitionCard, base.view, 'card-tr-only')).toBe(
+      Math.max(0, laterClip.startFrame - fps),
+    );
+  }
+  // 未知卡回退至第 0 帧。
+  expect(previewStartFrame(base, base.view, 'unknown-card')).toBe(0);
+});

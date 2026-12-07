@@ -18,6 +18,19 @@ export function usePlaybackTransport(
     },
     [last, setPosition],
   );
+  /** 跳转到指定帧并立刻开始播放（供试看修改卡等自动起播场景复用）。 */
+  const playFrom = useCallback(
+    (value: number) => {
+      if (!end) return;
+      const start = Math.min(last, Math.max(0, Math.round(value)));
+      setPosition(start);
+      setOrigin({ frame: start, at: performance.now() });
+    },
+    [end, last, setPosition],
+  );
+  const pause = useCallback(() => {
+    setOrigin(null);
+  }, []);
   const toggle = () => {
     if (origin !== null) setOrigin(null);
     else if (end) {
@@ -78,5 +91,5 @@ export function usePlaybackTransport(
     handle.current = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(handle.current);
   }, [origin, end, last, numerator, denominator, setPosition]);
-  return { frame, last, end, origin, playing: origin !== null, seek, toggle };
+  return { frame, last, end, origin, playing: origin !== null, seek, playFrom, pause, toggle };
 }

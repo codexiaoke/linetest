@@ -3,11 +3,66 @@ import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contra
 import { AgentPanel } from '../../features/agent';
 import { ResourcePanel } from '../../features/resources';
 import { TimelinePanel } from '../../features/timeline';
-import { PreviewMonitor, frameImage } from '../../features/preview';
+import { PreviewMonitor, frameImage, type PreviewMonitorHandle } from '../../features/preview';
 import { TopToolbar } from './TopToolbar';
 import { type Send, type WorkView, viewport, frameTick } from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
 import s from './WorkbenchPage.module.css';
+
+/**
+ * 计算试看修改卡时的最佳起播帧：
+ * - 优先定位到被修改片段中最早的起播位置；
+ * - 若卡片仅调整转场，则从转场接缝前约 1 秒起播，方便立刻看清过渡效果；
+ * - 未匹配到具体片段（如整片画幅切换）时回退至片头第 0 帧。
+ */
+export function previewStartFrame(
+  snapshot: WorkbenchSnapshot,
+  view: WorkView,
+  cardId: string,
+): number {
+  let card:
+    | Extract<
+        WorkbenchSnapshot['session']['messages'][number]['items'][number],
+        { kind: 'modification' }
+      >['card']
+    | undefined;
+  for (const msg of snapshot.session.messages) {
+    for (const item of msg.items) {
+      if (item.kind === 'modification' && item.card.cardId === cardId) {
+        card = item.card;
+        break;
+      }
+    }
+    if (card) break;
+  }
+  if (!card) return 0;
+
+  const timingByClip = new Map(view.timeline.clips.map((c) => [c.clipId, c]));
+  const affectedClipStarts: number[] = [];
+  const transitionSeams: number[] = [];
+
+  for (const cmd of card.commands) {
+    if (cmd.type === 'add_clip') {
+      const timing = timingByClip.get(cmd.clip.id);
+      if (timing) affectedClipStarts.push(timing.startFrame);
+    } else if (cmd.type === 'add_transition' || cmd.type === 'update_transition') {
+      const toTiming = timingByClip.get(cmd.transition.toClipId);
+      if (toTiming) transitionSeams.push(toTiming.startFrame);
+    } else if ('clipId' in cmd) {
+      const timing = timingByClip.get(cmd.clipId);
+      if (timing) affectedClipStarts.push(timing.startFrame);
+    }
+  }
+
+  if (affectedClipStarts.length > 0) {
+    return Math.max(0, Math.min(...affectedClipStarts));
+  }
+  if (transitionSeams.length > 0) {
+    const leadFrames = Math.max(1, Math.round(view.work.fps.numerator / view.work.fps.denominator));
+    return Math.max(0, Math.min(...transitionSeams) - leadFrames);
+  }
+  return 0;
+}
 
 /** 三栏共享同一编辑位置；临时画布选区及截图仅属于当前挂载的作品。 */
 export function WorkbenchPage({
@@ -29,7 +84,7 @@ export function WorkbenchPage({
   const [capturing, setCapturing] = useState(false);
   const [captureDialogOpen, setCaptureDialogOpen] = useState(false);
   const capture = useRef(0);
-  const monitor = useRef<{ seek: (frame: number) => void }>(null);
+  const monitor = useRef<PreviewMonitorHandle>(null);
   const frameCount = view.timeline.clips.reduce((end, c) => Math.max(end, c.endFrame), 0);
   const { position, update } = session;
   const setFrame = useCallback((frame: number) => update({ frame }), [update]);
@@ -58,6 +113,22 @@ export function WorkbenchPage({
     if (id && id !== previousCapture.current) selectCaptured(id);
     previousCapture.current = id;
   }, [snapshot.lastCapturedClipId]);
+  const previewCardId = view.status === 'preview' ? view.cardId : undefined;
+  const previousPreviewCard = useRef(previewCardId);
+  const syncPreviewPlayback = useEffectEvent((cardId: string | undefined) => {
+    if (cardId) {
+      monitor.current?.playFrom(previewStartFrame(snapshot, view, cardId));
+    } else {
+      monitor.current?.pause();
+    }
+  });
+  // 进入新修改卡试看时自动定位到受影响起点并开始播放，退出试看或接受/拒绝后自动暂停。
+  useEffect(() => {
+    if (previewCardId !== previousPreviewCard.current) {
+      syncPreviewPlayback(previewCardId);
+    }
+    previousPreviewCard.current = previewCardId;
+  }, [previewCardId]);
   async function attach(ctx: CanvasSelectionContext, svg: string) {
     const version = ++capture.current;
     setSelection(ctx);

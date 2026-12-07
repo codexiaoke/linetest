@@ -114,6 +114,9 @@ function applyBasic(work: ProjectedWork, commands: readonly WorkCommand[]) {
       return clip;
     };
     switch (cmd.type) {
+      case 'set_visual_theme':
+        next.visualTheme = cmd.visualTheme;
+        break;
       case 'set_aspect_ratio':
         next.aspectRatio = cmd.aspectRatio;
         break;

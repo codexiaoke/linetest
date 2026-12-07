@@ -11,7 +11,7 @@ export const ACP_DIRECTOR_BOOTSTRAP = [
   '2. 统一时间单位：时间轴使用整数 60,000 ticks/s（3 秒 = 180000 ticks，0.4 秒 = 24000 ticks）；inspect_frames 使用从 0 开始的整数帧号。',
   '3. 一切改动走修改卡：绝不直接改写 linetest.json 或解锁定稿片段；剪辑用 propose_timeline_edit，原语画面用 propose_primitive_scene，自定义动效/Canvas 2D/Three.js 3D 画面用 propose_custom_scene（支持 runtime: "svg" | "canvas2d" | "three"），配音合成用 synthesize_narration（合成后生成可试听修改卡）。相关联的联动操作打包在同一张修改卡中。',
   '4. 质量与交付：大改画面后调用 inspect_frames 检查排版溢出/遮挡；导出前调用 preflight_export，再按需调用 export_subtitles / export_video。',
-  '5. 如需准确的原语参数模板、自定义画面 evalFrame 写法、配音节奏或质检配方，请调用 get_editing_guide(topic) 按需查阅（workflow / primitives / custom_scene / timing_audio / layout_qa）。',
+  '5. 用 get_editing_guide 按主题查规范：workflow 查成片预设与 set_visual_theme，primitives 查三段式镜头、标注和转场，timing_audio 查配音与 J/L-cut，custom_scene 查自定义画面，layout_qa 查质检。',
 ].join('\n');
 
 interface GuideSection {
@@ -32,6 +32,18 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 5. **视觉自检**：调 \`inspect_frames\` 抽检每幕代表帧（横屏 16:9 / 竖屏 9:16），修复 \`text_truncated\` / \`overlap\` / \`outside_safe_area\` / \`font_too_small\`。
 6. **预检与导出**：调 \`preflight_export\` 确认 \`ok: true\`，再按需调 \`export_subtitles\`（SRT/VTT）与 \`export_video\`（MP4）。
 
+## 选择成片主题
+
+用 \`propose_timeline_edit\` 提议 \`set_visual_theme\`。命令的 \`visualTheme\` 要传所选预设的完整色板、字体、\`presetId\` 与 \`surfacePattern\`。例如工程蓝图命令为 \`{"type":"set_visual_theme","visualTheme":{"presetId":"blueprint","surfacePattern":"blueprint","background":"#0d2542","foreground":"#e0f2fe","accent":"#38bdf8","fontFamily":"sans-serif"}}\`。
+
+| presetId | 用途 | surfacePattern | background / foreground / accent | fontFamily |
+| --- | --- | --- | --- | --- |
+| cyber_dark | 暗底代码演示 | dots | #0b101b / #f8fafc / #38bdf8 | sans-serif |
+| draft_paper | 纸稿科普 | paper | #f7f3ea / #1c1917 / #d97706 | serif |
+| blueprint | 工程拆解 | blueprint | #0d2542 / #e0f2fe / #38bdf8 | sans-serif |
+| review_light | 评测对比 | grid | #f4f6f9 / #0f172a / #10b981 | sans-serif |
+| editorial_warm | 论文精读 | clean | #fafaf7 / #18181b / #6366f1 | sans-serif |
+
 ## 修改卡与锁铁律
 - 联动改动（如缩片头 + 后续整体前移 + 加转场）必须合并到**同一张修改卡**。
 - \`locked: true\` 的定稿片段不可修改；如涉及请提醒创作者手动解锁。`,
@@ -41,6 +53,13 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
     markdown: `# 内置视觉原语与语义动作速查
 
 所有原语含公共字段：\`id\`（场景内唯一）、\`label?\`、\`morphId?\`。
+
+## 镜头特效与转场
+
+通过 \`propose_effect\` 添加特效或转场。对 \`zoom\` 和 \`focus\`，用 \`enterFraction\` 与 \`exitFraction\` 指定入场与退场各占特效时段的比例（各 0–0.5），中间保持。仅 \`zoom\` 可指定 \`easing\` 为 \`smooth\`、\`snappy\` 或 \`linear\`。
+\`annotation\` 的 \`shape\` 可选圈注 \`circle\`、下划线 \`underline\`、引线 \`leader\`、荧光笔 \`highlighter\`、花括号 \`brace\`、印章 \`stamp\`。可用 \`label\` 写 1–32 字短注，用 \`color\` 设置 #RRGGBB 或 #RRGGBBAA 颜色。
+
+转场可选硬切 \`cut\`、叠化 \`fade\`、推进 \`push\`、滑入 \`slide\`、擦除 \`wipe\`、语义变形 \`semantic_morph\`、缩放叠化 \`zoom_dissolve\`、过黑 \`dip_black\`、过白 \`dip_white\`。对推进、滑入、擦除可用 \`direction\` 指定 \`left\`、\`right\`、\`up\` 或 \`down\`。
 
 ## 7 类原语（\`PrimitiveObject\`）
 1. \`code_stepper\`：\`{ id, kind: "code_stepper", label?, language: "ts", steps: ["step1", "step2"] }\`（每步 <=10 行，单行 <=58 字符）
@@ -148,6 +167,10 @@ export function renderFrame(ctx: any, state: any) {
 
 ## 时间换算（1 秒 = 60,000 ticks）
 - \`0.25s = 15000\`（轻快停顿） | \`0.4s = 24000\`（交叉叠化转场） | \`3s = 180000\`（片头） | \`5s = 300000\`（标准单幕） | \`6s = 360000\`（中长镜头）
+
+## 独立声音切点
+
+导出时，把转场的 \`fromClipId\`、\`toClipId\` 指向同一条 \`audio\` 或 \`voice\` 轨上首尾相接、均采用音频素材的两段。用 \`audioOffsetTicks\` 独立于画面转场时长控制声音。负值为 J-cut，例如 -12000 让后镜声音提前 0.2 秒进入，源入点和时间轴起点需有余量。正值为 L-cut，例如 18000 让前镜声音延后 0.3 秒退出，最多延至素材或成片末尾。素材时长未知时，只使用已知取段内的余量。零或省略沿用原切点。画面轨的视频内嵌声流不参与此混音。
 
 ## 旁白与配音规范
 1. 人声轨每条片段放 1-2 句短句（12-28 字），中文语速按约 3.8-4.2 字/秒预估。

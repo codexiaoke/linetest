@@ -58,6 +58,20 @@ description: 在 Linetest（线拍）中通过内置 MCP 视频工具从零规�
 3. **修改卡粒度原则**：相关联的联动操作（如「缩短片头 + 后续片段整体前移 + 补转场」）必须打包在**同一张修改卡**里，避免生成十几张零碎卡片。
 4. 提醒创作者点击修改卡「试看」（自动定位并播放）→「接受」后再进入下一步（因为未接受的修改卡尚未落盘，后续针对新片段 ID 的配音或抽帧需在用户接受后执行）。
 
+#### 选择成片主题
+
+用 `propose_timeline_edit` 提议 `set_visual_theme`。命令的 `visualTheme` 要传所选预设的完整色板、字体、`presetId` 与 `surfacePattern`。例如工程蓝图命令为 `{"type":"set_visual_theme","visualTheme":{"presetId":"blueprint","surfacePattern":"blueprint","background":"#0d2542","foreground":"#e0f2fe","accent":"#38bdf8","fontFamily":"sans-serif"}}`。
+
+| presetId       | 用途         | surfacePattern | background / foreground / accent | fontFamily |
+| -------------- | ------------ | -------------- | -------------------------------- | ---------- |
+| cyber_dark     | 暗底代码演示 | dots           | #0b101b / #f8fafc / #38bdf8      | sans-serif |
+| draft_paper    | 纸稿科普     | paper          | #f7f3ea / #1c1917 / #d97706      | serif      |
+| blueprint      | 工程拆解     | blueprint      | #0d2542 / #e0f2fe / #38bdf8      | sans-serif |
+| review_light   | 评测对比     | grid           | #f4f6f9 / #0f172a / #10b981      | sans-serif |
+| editorial_warm | 论文精读     | clean          | #fafaf7 / #18181b / #6366f1      | sans-serif |
+
+镜头特效与方向转场见原语参考，J-cut / L-cut 的音轨条件与偏移示例见节奏参考。
+
 ### 第 3 步：定制高光画面与 3D 镜头（按需）
 
 - 对需要强视觉记忆点的片头、MG 动效、粒子流光、数据可视化或 3D 空间镜头，调用 `propose_custom_scene` 并按场景选择 `runtime: "svg" | "canvas2d" | "three"`。

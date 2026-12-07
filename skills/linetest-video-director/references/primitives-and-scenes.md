@@ -128,6 +128,13 @@
 
 ---
 
+## 镜头特效与转场
+
+通过 `propose_effect` 添加特效或转场。对 `zoom` 和 `focus`，用 `enterFraction` 与 `exitFraction` 指定入场与退场各占特效时段的比例（各 0–0.5），中间保持。仅 `zoom` 可指定 `easing` 为 `smooth`、`snappy` 或 `linear`。
+`annotation` 的 `shape` 可选圈注 `circle`、下划线 `underline`、引线 `leader`、荧光笔 `highlighter`、花括号 `brace`、印章 `stamp`。可用 `label` 写 1–32 字短注，用 `color` 设置 #RRGGBB 或 #RRGGBBAA 颜色。
+
+转场可选硬切 `cut`、叠化 `fade`、推进 `push`、滑入 `slide`、擦除 `wipe`、语义变形 `semantic_morph`、缩放叠化 `zoom_dissolve`、过黑 `dip_black`、过白 `dip_white`。对推进、滑入、擦除可用 `direction` 指定 `left`、`right`、`up` 或 `down`。
+
 ## 三、自定义确定性画面（`propose_custom_scene`）
 
 当内置原语不足以表达特定动态图形（如品牌片头、多层状态机、定制时间线动画）时，调用 `propose_custom_scene` 提交纯 TypeScript/JavaScript 文件。
@@ -144,7 +151,7 @@
 3. **`ctx` 可用字段**：
    - `frameIndex`（全片帧号）、`localFrame`（片段内帧号）、`totalFrames`（片段总帧数）、`progress`（`0..1` 确定性进度）
    - `width`、`height`（横屏 `1920×1080`，竖屏 `1080×1920`，务必按比例布局！）
-   - `fps`（`{ numerator, denominator }`）、`theme`（作品视觉配色：`background`、`surface`、`text`、`muted`、`accent`、`border` 等）、`props`（传入的自定义 JSON 参数）
+   - `fps`（`{ numerator, denominator }`）、`theme`（作品视觉配色：`background`、`foreground`、`accent` 与 `fontFamily`）、`props`（传入的自定义 JSON 参数）
 4. **排版安全区**：主要内容请留白至少 `8%` 边距，竖屏时自动切换为纵向堆叠布局，确保 `inspect_frames` 零越界。
 
 ### 最小可用模板
@@ -154,7 +161,7 @@ export function evalFrame(ctx: {
   progress: number;
   width: number;
   height: number;
-  theme: { background: string; surface: string; text: string; muted: string; accent: string };
+  theme: { background: string; foreground: string; fontFamily: string; accent: string };
   props: { title?: string; subtitle?: string };
 }) {
   const { width, height, progress, theme, props } = ctx;
@@ -167,8 +174,8 @@ export function evalFrame(ctx: {
   const cy = height / 2;
   return `
     <rect x="0" y="0" width="${width}" height="${height}" fill="${theme.background}" />
-    <text x="${cx}" y="${cy - 24}" text-anchor="middle" fill="${theme.text}" font-size="${width < height ? 56 : 64}" font-weight="700">${title}</text>
-    <text x="${cx}" y="${cy + 34}" text-anchor="middle" fill="${theme.muted}" font-size="${width < height ? 28 : 30}">${subtitle}</text>
+    <text x="${cx}" y="${cy - 24}" text-anchor="middle" fill="${theme.foreground}" font-size="${width < height ? 56 : 64}" font-weight="700">${title}</text>
+    <text x="${cx}" y="${cy + 34}" text-anchor="middle" fill="${theme.foreground}" opacity="0.72" font-size="${width < height ? 28 : 30}">${subtitle}</text>
     <rect x="${cx - width * 0.21}" y="${cy + 72}" width="${barW}" height="6" rx="3" fill="${theme.accent}" />
   `;
 }

@@ -41,27 +41,15 @@ type Ffmpeg = VerifiedFfmpeg;
 type Scenes = Awaited<ReturnType<typeof prepareOffscreenFrames>>;
 type AudioInput = AudioMixClip & { path: string };
 
-/** 两种编码器消费同一套已解析的取段、延迟和增益窗口，缺失的已采用音频必须报错。 */
-function audioInputs(
-  work: WorkDocument,
-  prepared: PreparedWorkScenes,
-  directory: string,
-): AudioInput[] {
-  const inputs: (AudioInput & { trackKind: 'voice' | 'audio' })[] = [];
-  for (const clip of prepared.clips) {
-    if (clip.trackKind !== 'voice' && clip.trackKind !== 'audio') continue;
+/** 两种编码器共用的取段计划。仅混合 voice/audio 轨的音频素材，画面素材的内嵌声流不参与。 */
+export function planAudioInputs(work: WorkDocument, prepared: PreparedWorkScenes) {
+  const clips = prepared.clips.flatMap((clip) => {
+    if (clip.trackKind !== 'voice' && clip.trackKind !== 'audio') return [];
     const p = clip.payload;
-    if ((p.kind !== 'media' && p.kind !== 'narration') || !p.assetId) continue;
+    if ((p.kind !== 'media' && p.kind !== 'narration') || !p.assetId) return [];
     const asset = work.assets.find((entry) => entry.id === p.assetId);
     if (!asset) throw new Error('音频素材未登记：' + p.assetId);
-    // 音轨上若误放非音频素材（如无声录屏或图片），不送入音频混音滤镜图。
-    if (asset.kind !== 'audio') continue;
-    const path =
-      asset.location.kind === 'archived'
-        ? workPath(directory, asset.location.path)
-        : asset.location.path;
-    if (!statSync(path, { throwIfNoEntry: false })?.isFile())
-      throw new Error('音频文件不可用：' + path);
+    if (asset.kind !== 'audio') return [];
     if (
       p.kind === 'media' &&
       p.playback &&
@@ -72,39 +60,72 @@ function audioInputs(
     )
       throw new Error('当前音轨导出仅支持正向原速取段：' + clip.title);
     const { startTick, endTick } = clip.timing.range;
-    const durationSeconds = (endTick - startTick) / TICKS_PER_SECOND;
     const range = p.kind === 'media' ? p.sourceRange : undefined;
     const sourceStart = range?.startTick ?? 0;
     const sourceEnd = Math.min(
       range?.endTick ?? sourceStart + endTick - startTick,
       asset.durationTicks ?? Infinity,
     );
-    if (sourceEnd <= sourceStart) continue;
-    inputs.push({
-      trackKind: clip.trackKind,
-      path,
-      startSeconds: startTick / TICKS_PER_SECOND,
-      durationSeconds,
-      sourceStartSeconds: sourceStart / TICKS_PER_SECOND,
-      sourceDurationSeconds: (sourceEnd - sourceStart) / TICKS_PER_SECOND,
-      gains: clip.effects.flatMap((effect) => {
-        const start = Math.max(startTick, effect.startTick),
-          end = Math.min(endTick, effect.endTick);
-        return effect.effect.kind === 'gain' && start < end
-          ? [
-              {
-                startSeconds: (start - startTick) / TICKS_PER_SECOND,
-                endSeconds: (end - startTick) / TICKS_PER_SECOND,
-                gainDb: effect.effect.gainDb,
-              },
-            ]
-          : [];
-      }),
-    });
+    return [{ clip, asset, startTick, endTick, sourceStart, sourceEnd, lead: 0, tail: 0 }];
+  });
+  const byId = new Map(clips.map((entry) => [entry.clip.id, entry]));
+  const workEnd = prepared.clips.reduce((end, c) => Math.max(end, c.timing.range.endTick), 0);
+  for (const transition of work.transitions) {
+    const offset = transition.audioOffsetTicks;
+    if (!offset) continue;
+    const from = byId.get(transition.fromClipId);
+    const to = byId.get(transition.toClipId);
+    if (
+      !from ||
+      !to ||
+      from.clip.trackId !== to.clip.trackId ||
+      from.endTick !== to.startTick ||
+      from.sourceEnd <= from.sourceStart ||
+      to.sourceEnd <= to.sourceStart
+    )
+      continue;
+    if (offset < 0) {
+      // J-cut：后镜源入点与播放起点同步提前，受源头与时间轴零点限制。
+      to.lead = Math.max(to.lead, Math.min(-offset, to.startTick, to.sourceStart));
+    } else {
+      // L-cut：从前镜画面切点继续读原声，最多延至源尾或成片末尾。
+      // 老素材未登记总时长时，只使用当前已知源区间内的余量。
+      const sourceLimit = from.asset.durationTicks ?? from.sourceEnd;
+      const remaining = sourceLimit - from.sourceStart - (from.endTick - from.startTick);
+      from.tail = Math.max(from.tail, Math.min(offset, remaining, workEnd - from.endTick));
+    }
   }
+  const inputs = clips.map(
+    ({ clip, asset, startTick, endTick, sourceStart, sourceEnd, lead, tail }) => {
+      const audioStart = startTick - lead;
+      const duration = endTick - startTick;
+      const sourceOut = tail > 0 ? Math.max(sourceEnd, sourceStart + duration + tail) : sourceEnd;
+      return {
+        trackKind: clip.trackKind,
+        asset,
+        startSeconds: audioStart / TICKS_PER_SECOND,
+        durationSeconds: (duration + lead + tail) / TICKS_PER_SECOND,
+        sourceStartSeconds: (sourceStart - lead) / TICKS_PER_SECOND,
+        sourceDurationSeconds: Math.max(0, sourceOut - sourceStart + lead) / TICKS_PER_SECOND,
+        gains: clip.effects.flatMap((effect) => {
+          const start = Math.max(startTick, effect.startTick),
+            end = Math.min(endTick, effect.endTick);
+          return effect.effect.kind === 'gain' && start < end
+            ? [
+                {
+                  startSeconds: (start - audioStart) / TICKS_PER_SECOND,
+                  endSeconds: (end - audioStart) / TICKS_PER_SECOND,
+                  gainDb: effect.effect.gainDb,
+                },
+              ]
+            : [];
+        }),
+      };
+    },
+  );
   const windows = narrationDuckWindows(
     inputs
-      .filter((i) => i.trackKind === 'voice')
+      .filter((i) => i.trackKind === 'voice' && i.sourceDurationSeconds > 0)
       .map((i) => ({
         startSeconds: i.startSeconds,
         endSeconds: i.startSeconds + Math.min(i.durationSeconds, i.sourceDurationSeconds),
@@ -122,6 +143,22 @@ function audioInputs(
           ),
         },
   );
+}
+
+function audioInputs(
+  work: WorkDocument,
+  prepared: PreparedWorkScenes,
+  directory: string,
+): AudioInput[] {
+  return planAudioInputs(work, prepared).flatMap(({ asset, ...input }) => {
+    const path =
+      asset.location.kind === 'archived'
+        ? workPath(directory, asset.location.path)
+        : asset.location.path;
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile())
+      throw new Error('音频文件不可用：' + path);
+    return input.sourceDurationSeconds > 0 ? [{ ...input, path }] : [];
+  });
 }
 
 function audioArgs(inputs: AudioInput[]) {

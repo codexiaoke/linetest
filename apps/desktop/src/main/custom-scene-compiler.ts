@@ -1,8 +1,12 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { extname } from 'node:path';
-import { PublishedScenePathSchema, StagingScenePathSchema } from '@linetest/contracts';
-import { compileCustomScene, validateCustomSceneCode } from '@linetest/scene-runtime';
+import {
+  PublishedScenePathSchema,
+  StagingScenePathSchema,
+  type CustomSceneRuntime,
+} from '@linetest/contracts';
+import { compileCustomSceneModule, validateCustomSceneCode } from '@linetest/scene-runtime';
 import { workPath } from './acp-policy.js';
 
 /** 校验自定义画面路径只位于作品 `scenes/` 或 `scenes/.staging/`，拒绝越界与软链接。 */
@@ -16,16 +20,19 @@ export function validateCustomScenePath(path: string): string {
 
 /**
  * 将作品内的自定义画面源文件（`.ts` / `.tsx` / `.js` / `.mjs`）转译为无类型纯 JS，
- * 并通过 scene-runtime 静态安全门禁与沙箱编译验证。
+ * 并按目标运行时（svg / canvas2d / three）通过静态安全门禁与沙箱编译验证。
  */
-export function transpileCustomSceneSource(raw: string, path: string): string {
+export function transpileCustomSceneSource(
+  raw: string,
+  path: string,
+  runtime: CustomSceneRuntime = 'svg',
+): string {
   const ext = extname(path).toLowerCase();
   if (ext === '.tsx' || ext === '.jsx') {
-    // 禁止未转译的 React JSX 外部依赖；若源码内不含独立 JSX 语法（纯 SVG 模板串）仍可按 TS 剥离。
+    // 禁止未转译的 React JSX 外部依赖；纯 SVG 模板串或 Canvas/Three.js 代码仍可按 TS 剥离。
     if (/return\s*\(?\s*<[A-Za-z]/.test(raw)) {
       throw new Error(
-        '自定义画面请直接返回 SVG 字符串（例如 `return \\`<rect .../>\\``），暂不支持 JSX 语法：' +
-          path,
+        '自定义画面暂不支持 JSX 语法，请使用 SVG 模板串、Canvas 2D 或 Three.js 协议：' + path,
       );
     }
   }
@@ -33,17 +40,21 @@ export function transpileCustomSceneSource(raw: string, path: string): string {
     ext === '.ts' || ext === '.tsx' ? stripTypeScriptTypes(raw, { mode: 'transform' }) : raw;
   validateCustomSceneCode(stripped);
   // 预编译一次，确保缺少入口函数或语法错误在加载/预检阶段即刻暴露。
-  compileCustomScene(stripped);
+  compileCustomSceneModule(stripped, runtime);
   return stripped;
 }
 
 /** 从作品目录读取并编译单个自定义画面文件，拒绝软链接越界与缺失文件。 */
-export function loadCompiledCustomScene(directory: string, relativePath: string): string {
+export function loadCompiledCustomScene(
+  directory: string,
+  relativePath: string,
+  runtime: CustomSceneRuntime = 'svg',
+): string {
   const normalized = validateCustomScenePath(relativePath);
   const full = workPath(directory, normalized);
   const stat = lstatSync(full, { throwIfNoEntry: false });
   if (!stat || !stat.isFile() || stat.isSymbolicLink())
     throw new Error('自定义画面文件不存在或不是独立普通文件：' + normalized);
   const raw = readFileSync(full, 'utf8');
-  return transpileCustomSceneSource(raw, normalized);
+  return transpileCustomSceneSource(raw, normalized, runtime);
 }

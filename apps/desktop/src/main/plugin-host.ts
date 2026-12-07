@@ -172,7 +172,7 @@ function createLocalMediaLibraryPlugin(
       z.strictObject({
         id: z.string(),
         title: z.string(),
-        kind: z.enum(['video', 'image', 'audio', 'font', 'image_sequence']),
+        kind: z.enum(['video', 'image', 'audio', 'font', 'image_sequence', 'model_3d']),
       }),
     ),
   });

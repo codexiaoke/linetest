@@ -5,6 +5,7 @@ import type {
   FrameElement,
   FrameLayer,
   FrameMedia,
+  FrameSurface,
   Part,
   TextPart,
 } from './frame-types.js';
@@ -124,6 +125,29 @@ function blur(id: string, content: string, radius: number) {
 }
 /** 宿主可提供已解码的指定源帧，键为素材 ID、源帧号，值为内嵌 PNG、JPEG 或 WebP。 */
 export type MediaFrameImages = Readonly<Record<string, Readonly<Record<number, string>>>>;
+/** 宿主可提供已光栅化的 Canvas 2D / Three.js 表面帧，键为片段 ID，值为内嵌 PNG、JPEG 或 WebP。 */
+export type SurfaceFrameImages = Readonly<Record<string, string>>;
+const DATA_IMAGE_RE = /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/;
+function renderSurface(
+  surface: FrameSurface,
+  box: Box,
+  theme: Theme,
+  surfaceImages: SurfaceFrameImages,
+): string {
+  const bytes = Object.hasOwn(surfaceImages, surface.clipId)
+    ? surfaceImages[surface.clipId]
+    : undefined;
+  let content: string;
+  if (bytes && DATA_IMAGE_RE.test(bytes)) {
+    content = `<image ${attrs(box)} preserveAspectRatio="none" href="${bytes}"/>`;
+  } else {
+    const label = surface.runtime === 'three' ? '3D 画面待渲染' : 'Canvas 画面待渲染';
+    content =
+      rect(box, `fill="${theme.background}"`) +
+      `<text x="${box.x + box.width / 2}" y="${box.y + box.height / 2}" text-anchor="middle" fill="${theme.foreground}" font-size="${Math.min(box.width, box.height) * 0.05}">${label}</text>`;
+  }
+  return `<g data-element-id="${escape(surface.clipId)}" data-surface-runtime="${surface.runtime}">${content}</g>`;
+}
 function renderMedia(
   media: FrameMedia,
   box: Box,
@@ -135,7 +159,7 @@ function renderMedia(
     ? images[media.assetId]?.[media.sourceFrame]
     : undefined;
   let content: string;
-  if (bytes && /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(bytes)) {
+  if (bytes && DATA_IMAGE_RE.test(bytes)) {
     const image = (b: Box) => `<image ${attrs(b)} preserveAspectRatio="none" href="${bytes}"/>`;
     const background =
       media.fit === 'blur_background'
@@ -220,11 +244,14 @@ function renderLayer(
   frame: EvaluatedFrame,
   id: string,
   images: MediaFrameImages,
+  surfaceImages: SurfaceFrameImages,
   prefix: string,
 ): string {
   let content = layer.elements
     .map((e, i) => renderElement(e, frame.theme, id + 'o' + i, prefix + 'arrow'))
     .join('');
+  if (layer.surface)
+    content = renderSurface(layer.surface, layer.box, frame.theme, surfaceImages) + content;
   if (layer.media)
     content = renderMedia(layer.media, layer.box, frame.theme, id + 'm', images) + content;
   // 主镜头拥有自己的底色，滑入或擦除时会盖住上一镜；叠加轨保留透明区域。
@@ -252,10 +279,11 @@ function backdrop(box: Box, theme: Theme, prefix: string) {
 function frameDefs(theme: Theme, prefix: string, unit: number) {
   return `<defs><radialGradient id="${prefix}glow" cx="0.48" cy="0" r="0.86"><stop offset="0" stop-color="${theme.accent}" stop-opacity="0.10"/><stop offset="1" stop-color="${theme.accent}" stop-opacity="0"/></radialGradient><pattern id="${prefix}dots" width="${24 * unit}" height="${24 * unit}" patternUnits="userSpaceOnUse"><circle cx="${12 * unit}" cy="${12 * unit}" r="${unit}" fill="${theme.foreground}" opacity="0.06"/></pattern><marker id="${prefix}arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0.8 0.8L7.2 4L0.8 7.2L2.2 4Z" fill="context-stroke"/></marker></defs>`;
 }
-/** 输出独立 SVG 片段。素材只接受已解码的内嵌帧，缺帧保留可定位的占位；公式与选取属性来自可信求值结果。 */
+/** 输出独立 SVG 片段。素材与自定义表面只接受已光栅化的内嵌帧，缺帧保留可定位占位；公式与选取属性来自可信求值结果。 */
 export function renderFrameToHtml(
   frame: EvaluatedFrame,
   mediaFrames: MediaFrameImages = {},
+  surfaceFrames: SurfaceFrameImages = {},
 ): string {
   const { widthPx: w, heightPx: h } = frame.viewport,
     theme = frame.theme;
@@ -266,7 +294,7 @@ export function renderFrameToHtml(
   // 快照对照可能在同一文档中显示相同帧号的两个不同画面，SVG 引用按求值内容区分。
   const prefix = 'lt' + hashStableSeed(JSON.stringify(frame)).toString(36) + 'l';
   const layers = frame.layers
-    .map((l, i) => renderLayer(l, frame, prefix + i, mediaFrames, prefix))
+    .map((l, i) => renderLayer(l, frame, prefix + i, mediaFrames, surfaceFrames, prefix))
     .join('');
   return `<svg class="linetest-frame" xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="all:initial;display:block;isolation:isolate;overflow:hidden;background-color:${theme.background.slice(0, 7)};width:${w}px;height:${h}px;color:${theme.foreground};font-family:${escape(fontName(theme.fontFamily))},sans-serif">${css}${frameDefs(theme, prefix, Math.min(w, h) / 1080)}${backdrop({ x: 0, y: 0, width: w, height: h }, theme, prefix)}${layers}</svg>`;
 }

@@ -6,7 +6,7 @@ import { EditProposalSchema, ModificationCardSchema } from './commands.js';
 import { ExportPresetSchema } from './config.js';
 import { ExportPreflightSchema } from './ipc.js';
 import { ClipSchema, TrackKindSchema } from './work.js';
-import { NarrationPayloadSchema } from './payload.js';
+import { CustomSceneRuntimeSchema, NarrationPayloadSchema } from './payload.js';
 import { PrimitiveSceneSchema } from './scene.js';
 import { EffectSpecSchema, TransitionSpecSchema } from './composition.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
@@ -146,7 +146,7 @@ export const VideoToolSchemas = {
   },
   propose_custom_scene: {
     description:
-      '一步提交确定性自定义画面源码（导出 evalFrame(ctx) 或 renderFrame(ctx)，ctx 含 frameIndex/localFrame/totalFrames/progress/width/height/fps/theme/props，返回纯 SVG 字符串，禁用随机/挂钟/外部 import）。宿主先做沙箱编译校验，写入 scenes/.staging/ 并打包为待审修改卡；可挂为已有片段新候选，或新建主轨/叠加轨片段。',
+      '一步提交确定性自定义画面源码，支持三种运行时：svg（导出 evalFrame(ctx) 返回 SVG 字符串）、canvas2d（导出 renderFrame(ctx, state) 与可选 setup(env)/dispose(state) 绘制 Canvas 2D）、three（导出 setup(env) + renderFrame(ctx, state) + 可选 dispose(state) 渲染 Three.js 3D 场景）。禁用随机/挂钟/外部 import，内置 ctx.motion 与 env.rand 确定性工具。宿主先做沙箱编译校验，写入 scenes/.staging/ 并打包为待审修改卡；可挂为已有片段新候选，或新建主轨/叠加轨片段。',
     input: z.strictObject({
       summary: IdSchema,
       clipId: IdSchema.optional(),
@@ -157,6 +157,7 @@ export const VideoToolSchemas = {
       takeId: IdSchema,
       label: IdSchema,
       fileName: safeSceneFileName,
+      runtime: CustomSceneRuntimeSchema.default('svg'),
       code: z.string().min(1),
       props: z.record(z.string(), z.json()).default({}),
     }),

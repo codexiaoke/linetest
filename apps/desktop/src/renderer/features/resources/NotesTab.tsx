@@ -18,6 +18,7 @@ const MEDIA_TYPES = {
   audio: '音频',
   font: '字体',
   image_sequence: '图像序列',
+  model_3d: '3D 模型',
 } as const;
 const LICENSE_OPTIONS = Object.entries(LICENSES).map(([value, label]) => ({ value, label }));
 

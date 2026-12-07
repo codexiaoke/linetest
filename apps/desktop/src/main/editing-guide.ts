@@ -9,7 +9,7 @@ export const ACP_DIRECTOR_BOOTSTRAP = [
   '你正在 Linetest 桌面视频剪辑台内协助创作者编辑当前作品，请严格遵守：',
   '1. 先读再改：开工前先调用 get_work_outline（按需调用 list_assets / inspect_clip / inspect_frames）获取真实轨道 ID、片段 ID、时间范围与定稿锁状态。',
   '2. 统一时间单位：时间轴使用整数 60,000 ticks/s（3 秒 = 180000 ticks，0.4 秒 = 24000 ticks）；inspect_frames 使用从 0 开始的整数帧号。',
-  '3. 一切改动走修改卡：绝不直接改写 linetest.json 或解锁定稿片段；剪辑用 propose_timeline_edit，原语画面用 propose_primitive_scene，确定性 SVG 自定义动画用 propose_custom_scene，配音合成用 synthesize_narration（合成后生成可试听修改卡）。相关联的联动操作打包在同一张修改卡中。',
+  '3. 一切改动走修改卡：绝不直接改写 linetest.json 或解锁定稿片段；剪辑用 propose_timeline_edit，原语画面用 propose_primitive_scene，自定义动效/Canvas 2D/Three.js 3D 画面用 propose_custom_scene（支持 runtime: "svg" | "canvas2d" | "three"），配音合成用 synthesize_narration（合成后生成可试听修改卡）。相关联的联动操作打包在同一张修改卡中。',
   '4. 质量与交付：大改画面后调用 inspect_frames 检查排版溢出/遮挡；导出前调用 preflight_export，再按需调用 export_subtitles / export_video。',
   '5. 如需准确的原语参数模板、自定义画面 evalFrame 写法、配音节奏或质检配方，请调用 get_editing_guide(topic) 按需查阅（workflow / primitives / custom_scene / timing_audio / layout_qa）。',
 ].join('\n');
@@ -27,7 +27,7 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 ## 标准 6 步闭环（从空白作品到导出 MP4）
 1. **摸底与规划**：先调 \`get_work_outline\` + \`list_assets\`，确认现有轨道、片段、画幅与可用配音引擎。
 2. **搭建骨架（修改卡）**：用 \`propose_timeline_edit\` 一次性建立所需轨道（\`add_track\`）、主画片段（\`add_clip\`）、旁白片段（\`voice\` 轨 \`narration\`）与克制的转场（如 \`fade\` 24000 ticks = 0.4s）。提示用户先点「试看」再点「接受」。
-3. **高光动效（按需）**：片头或定制流程动画用 \`propose_custom_scene\` 提交确定性 \`evalFrame(ctx)\` / \`renderFrame(ctx)\` SVG 组件，宿主先做沙箱编译校验再出修改卡。
+3. **高光动效与 3D 镜头（按需）**：片头、MG 动效、粒子流光、数据可视化或 3D 空间场景用 \`propose_custom_scene\` 提交确定性代码（\`runtime: "svg" | "canvas2d" | "three"\`），宿主先做沙箱编译与冒烟校验再出修改卡。
 4. **真实配音与节奏对齐**：用户接受骨架后，对人声轨片段调 \`synthesize_narration\` 合成真实 WAV 与词级时间；若音频长于对应主画，再用 \`propose_timeline_edit\` 延长主画并整体顺延后续片段，绝不截断旁白。
 5. **视觉自检**：调 \`inspect_frames\` 抽检每幕代表帧（横屏 16:9 / 竖屏 9:16），修复 \`text_truncated\` / \`overlap\` / \`outside_safe_area\` / \`font_too_small\`。
 6. **预检与导出**：调 \`preflight_export\` 确认 \`ok: true\`，再按需调 \`export_subtitles\`（SRT/VTT）与 \`export_video\`（MP4）。
@@ -57,35 +57,90 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 - \`targetId\` 必须匹配同场景中的某个对象 \`id\`。`,
   },
   custom_scene: {
-    title: '自定义确定性画面（propose_custom_scene）编写规范',
+    title: '自定义确定性画面（SVG / Canvas 2D / Three.js）编写规范',
     markdown: `# 自定义确定性画面规范（propose_custom_scene）
 
-## 沙箱契约
-- 导出函数：\`export function evalFrame(ctx: CustomSceneContext): string | { svg: string; elements?: { id: string; box: { x: number; y: number; width: number; height: number } }[] }\`（也兼容 \`renderFrame(ctx)\` 或默认导出单参数纯函数）
-- 直接返回纯 SVG 内部片段字符串（禁止 JSX、禁止 \`<script>\` / \`foreignObject\` / \`on*=\`）。
-- 严格禁止：\`import\`、\`require\`、\`Math.random\`、\`Date\`、\`performance\`、\`setTimeout\`、\`fetch\`、\`window\`、\`document\`、\`process\`、\`eval\`。
-- \`ctx\` 字段：\`frameIndex\`、\`localFrame\`、\`totalFrames\`、\`progress\`（0..1）、\`width\`、\`height\`（16:9 为 1920×1080，9:16 为 1080×1920）、\`fps\`、\`theme\`（\`background\`/\`surface\`/\`text\`/\`muted\`/\`accent\`）、\`props\`。
+## 三种运行时选择（\`runtime\`）
+- \`svg\`（默认）：矢量排版、图标、信息图、标注 HUD；导出 \`evalFrame(ctx)\` 或 \`renderFrame(ctx)\` 返回纯 SVG 片段。
+- \`canvas2d\`：高精度 MG 动效、粒子/波纹、数据曲线、手绘质感、3D 线框投影（可参考 \`ctx.motion.project3D\`）；导出可选 \`setup(env)\` + \`renderFrame(ctx, state)\` + 可选 \`dispose(state)\`。
+- \`three\`：真实 3D 空间镜头、PBR 光影、粒子星河、3D 地形网格、Bloom 泛光、产品 3D 样机与本地 \`.glb\` 模型加载；导出 \`setup(env)\` + \`renderFrame(ctx, state)\` + 可选 \`dispose(state)\`。
 
-## 最小示例
+## 共同安全与确定性铁律
+- 严格禁止：\`import\`、\`require\`、\`Math.random\`、\`Date\`、\`performance\`、\`setTimeout\`、\`requestAnimationFrame\`、\`fetch\`、\`window\`、\`document\`、\`process\`、\`eval\`。
+- **纯帧求值**：每一帧状态必须直接由 \`ctx.localFrame\` / \`ctx.progress\`（0..1） / \`ctx.timeSec\` 计算，严禁 \`mesh.rotation.y += 0.01\` 累加，确保任意跳帧、倒放与导出像素一致。
+- **内置确定性工具库（\`ctx.motion\` / \`env.motion\`）**：
+  - \`clamp / lerp / smoothstep / remap / segment(p, a, b) / stagger(p, i, n, span) / envelope(p, inEnd, outStart)\`
+  - \`ease(name, t)\`（\`easeOutCubic / easeInOutCubic / easeOutExpo / easeOutBack / easeOutQuart / easeOutElastic / snappy / smooth\`）
+  - \`spring(elapsedMs, { stiffness, damping, mass })\`
+  - \`createRng(seed)\`（替代 \`Math.random\`：\`next / range / int / pick / gaussian\`）、\`noise2D(x, y, seed)\`、\`fbm2D(x, y, octaves, seed)\`
+  - \`hexToRgb / withAlpha / mixHex / project3D(x, y, z, opts)\`
+- **本地素材读取（\`env.assets\` / \`ctx.assets\`，仅 canvas2d / three）**：\`await env.assets.loadImage(assetId)\`、\`await env.assets.loadTexture(assetId)\`、\`await env.assets.loadGltf(assetId)\`（只读作品 \`assets/\` 已登记素材）。
+- \`theme\` 字段：\`background\`、\`foreground\`、\`accent\`、\`fontFamily\`（按 \`ctx.width\` / \`ctx.height\` 自适应布局，留出 >=8% 安全边距）。
+
+## 模板 1：Canvas 2D（\`runtime: "canvas2d"\`）
 \`\`\`ts
-export function evalFrame(ctx: {
-  progress: number; width: number; height: number;
-  theme: { background: string; text: string; muted: string; accent: string };
-  props: { title?: string; subtitle?: string };
-}) {
-  const { width, height, progress, theme, props } = ctx;
-  const ease = 1 - Math.pow(1 - Math.min(1, Math.max(0, progress)), 3);
-  const cx = width / 2, cy = height / 2;
-  const barW = Math.round(width * 0.42 * ease);
-  return \`
-    <rect x="0" y="0" width="\${width}" height="\${height}" fill="\${theme.background}" />
-    <text x="\${cx}" y="\${cy - 20}" text-anchor="middle" fill="\${theme.text}" font-size="60" font-weight="700">\${props.title ?? '技术演示'}</text>
-    <text x="\${cx}" y="\${cy + 34}" text-anchor="middle" fill="\${theme.muted}" font-size="28">\${props.subtitle ?? ''}</text>
-    <rect x="\${cx - width * 0.21}" y="\${cy + 68}" width="\${barW}" height="6" rx="3" fill="\${theme.accent}" />
-  \`;
+export function setup(env: any) {
+  const rng = env.motion.createRng('particles');
+  const dots = Array.from({ length: 64 }, () => ({
+    x: rng.range(-1, 1),
+    y: rng.range(-1, 1),
+    z: rng.range(-1, 1),
+  }));
+  return { dots };
+}
+
+export function renderFrame(ctx: any, state: any) {
+  const { ctx2d, clear, width, height, progress, theme, motion, props } = ctx;
+  clear(theme.background);
+  const rotY = progress * Math.PI * 2;
+  const enter = motion.ease('easeOutExpo', motion.segment(progress, 0, 0.25));
+  ctx2d.fillStyle = motion.withAlpha(theme.accent, 0.85 * enter);
+  for (const p of state.dots) {
+    const pt = motion.project3D(p.x, p.y, p.z, { fov: Math.min(width, height) * 0.5, distance: 3.2, cx: width / 2, cy: height / 2, rotY, rotX: 0.35 });
+    ctx2d.beginPath();
+    ctx2d.arc(pt.x, pt.y, Math.max(2, pt.scale * 0.02), 0, Math.PI * 2);
+    ctx2d.fill();
+  }
+  ctx2d.fillStyle = theme.foreground;
+  ctx2d.font = \`700 \${Math.round(Math.min(width, height) * 0.06)}px \${theme.fontFamily}\`;
+  ctx2d.textAlign = 'center';
+  ctx2d.fillText(String(props.title ?? 'Canvas 2D 动效'), width / 2, height * 0.84);
 }
 \`\`\`
-- 必须按 \`ctx.width\` / \`ctx.height\` 自适应布局，四周留出 >=8% 安全边距。`,
+
+## 模板 2：Three.js 3D 场景 + Bloom（\`runtime: "three"\`）
+\`\`\`ts
+export function setup(env: any) {
+  const { THREE, addons, scene, camera, theme, createComposer } = env;
+  scene.background = new THREE.Color(theme.background);
+  camera.position.set(0, 1.4, 5.2);
+  const light = new THREE.DirectionalLight(0xffffff, 2.2);
+  light.position.set(4, 6, 5);
+  scene.add(light, new THREE.AmbientLight(0xffffff, 0.5));
+  const geo = new addons.RoundedBoxGeometry(1.8, 1.8, 1.8, 6, 0.22);
+  const mat = new THREE.MeshStandardMaterial({
+    color: new THREE.Color(theme.accent),
+    metalness: 0.35,
+    roughness: 0.2,
+    emissive: new THREE.Color(theme.accent),
+    emissiveIntensity: 0.25,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  scene.add(mesh);
+  const composer = createComposer(scene, camera, { bloom: { strength: 0.55, radius: 0.4, threshold: 0.25 } });
+  return { mesh, composer };
+}
+
+export function renderFrame(ctx: any, state: any) {
+  const { camera, progress, motion } = ctx;
+  const enter = motion.ease('easeOutExpo', motion.segment(progress, 0, 0.25));
+  state.mesh.scale.setScalar(0.2 + 0.8 * enter);
+  state.mesh.rotation.set(0.45, progress * Math.PI * 2, 0.15);
+  camera.lookAt(0, 0, 0);
+  state.composer.render();
+}
+\`\`\`
+- \`env.addons\` 提供：\`GLTFLoader\`、\`RoundedBoxGeometry\`、\`EffectComposer\`、\`RenderPass\`、\`UnrealBloomPass\`、\`OutputPass\`；如未用 \`composer\`，可直接调 \`ctx.render()\`（不调用也会自动渲染默认 \`scene/camera\`）。`,
   },
   timing_audio: {
     title: '60,000 ticks/s 节奏换算与 TTS 配音对齐规范',

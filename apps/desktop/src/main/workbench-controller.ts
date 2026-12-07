@@ -440,15 +440,21 @@ export class WorkbenchHostController {
     const editor = this.current?.editor;
     if (!editor || this.closed) throw new Error('请先打开作品');
     const view = editor.view();
-    const referenced = view.work.tracks.some((track) =>
-      track.clips.some((clip) =>
-        clip.takes.some(
-          (take) => take.payload.kind === 'custom_scene' && take.payload.path === scenePath,
-        ),
-      ),
-    );
-    if (!referenced) throw new Error('自定义画面未在当前作品中引用：' + scenePath);
-    return loadCompiledCustomScene(editor.repo.directory, scenePath);
+    let runtime: 'svg' | 'canvas2d' | 'three' | undefined;
+    for (const track of view.work.tracks) {
+      for (const clip of track.clips) {
+        for (const take of clip.takes) {
+          if (take.payload.kind === 'custom_scene' && take.payload.path === scenePath) {
+            runtime = take.payload.runtime ?? 'svg';
+            break;
+          }
+        }
+        if (runtime) break;
+      }
+      if (runtime) break;
+    }
+    if (!runtime) throw new Error('自定义画面未在当前作品中引用：' + scenePath);
+    return loadCompiledCustomScene(editor.repo.directory, scenePath, runtime);
   }
   /** 导出前只读预检：检查素材缺失/指纹、授权状态、自定义画面编译与关键帧排版。 */
   async preflightExport(raw?: unknown) {

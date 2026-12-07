@@ -12,6 +12,7 @@ import {
 import type { Transform } from '@linetest/contracts';
 import { useCaptureEvents, useCustomSceneSources } from '../../shared/state';
 import { useMediaFrames } from './useMediaFrames';
+import { useSurfaceFrames } from './useSurfaceFrames';
 
 /** 先按作品时钟确定要取的源帧，解码后用素材原始宽高完成布局与质检。 */
 export function useSceneFrame(
@@ -25,11 +26,17 @@ export function useSceneFrame(
   report: (e: unknown) => void,
 ) {
   const [sampleFrame, setSampleFrame] = useState(playhead);
-  const hasVideo = useMemo(
-    () => scene?.clips.some((c) => c.payload.kind === 'media' && c.payload.assetKind === 'video'),
+  const hasAsyncFrame = useMemo(
+    () =>
+      scene?.clips.some(
+        (c) =>
+          (c.payload.kind === 'media' && c.payload.assetKind === 'video') ||
+          (c.payload.kind === 'custom_scene' &&
+            (c.payload.runtime === 'canvas2d' || c.payload.runtime === 'three')),
+      ),
     [scene],
   );
-  const sampling = playing && hasVideo;
+  const sampling = playing && hasAsyncFrame;
   const frame = sampling ? sampleFrame : playhead;
   const prepared = useMemo(() => {
     if (!scene) return;
@@ -86,6 +93,7 @@ export function useSceneFrame(
     }
   }, [prepared, customScenesPending, frame, v, clicks, customScenes]);
   const media = useMediaFrames(work, initial?.evaluated, report);
+  const surface = useSurfaceFrames(work, initial?.evaluated, customScenes, playing, report);
   const result = useMemo(() => {
     if (!prepared || !initial?.evaluated) return initial;
     try {
@@ -106,27 +114,28 @@ export function useSceneFrame(
         : initial.evaluated;
       return {
         evaluated,
-        svg: renderFrameToHtml(evaluated, media.frames),
+        svg: renderFrameToHtml(evaluated, media.frames, surface.frames),
         issues: inspectFrameLayout(evaluated),
       };
     } catch (error) {
       return { error };
     }
-  }, [prepared, initial, media, frame, v, clicks, customScenes]);
+  }, [prepared, initial, media, surface, frame, v, clicks, customScenes]);
   useEffect(() => {
     if (result && 'error' in result) report(result.error);
   }, [result, report]);
-  // 视频 seek 或自定义画面首次加载期间保留同一场景最后一张完整画面，避免先挂载占位文档引发 iframe 导航竞态黑屏。
-  const waiting = media.pending || customScenesPending;
+  // 视频 seek、自定义源码或 Canvas 2D / Three.js 首帧渲染期间保留同一场景最后一张完整画面，避免闪空或黑屏。
+  const waiting = media.pending || customScenesPending || surface.pending;
   const rendered = result && 'svg' in result ? result : undefined;
   const previous = useRef<
     { scene: typeof scene; rendered: NonNullable<typeof rendered> } | undefined
   >(undefined);
   useLayoutEffect(() => {
     if (!waiting) previous.current = rendered ? { scene, rendered } : undefined;
-    // 解码慢于时间轴时先完成在途帧，再取最新播放头。手动跳帧则立即取消旧取帧。
-    if (hasVideo && (!sampling || !media.pending)) setSampleFrame(playhead);
-  }, [waiting, media.pending, scene, rendered, hasVideo, sampling, playhead]);
+    // 解码或 3D 渲染慢于时间轴时先完成在途帧，再取最新播放头。手动跳帧则立即取消旧取帧。
+    if (hasAsyncFrame && (!sampling || (!media.pending && !surface.pending)))
+      setSampleFrame(playhead);
+  }, [waiting, media.pending, surface.pending, scene, rendered, hasAsyncFrame, sampling, playhead]);
   const last = previous.current;
   // 新场景首帧等待真实媒体与自定义画面均就绪后再切换 iframe 的 key，避免先挂载占位文档导致漏绘。
   const displayed = waiting ? last?.rendered : rendered;

@@ -187,25 +187,54 @@ export async function videoTool(
     case 'propose_custom_scene': {
       const p = VideoToolSchemas.propose_custom_scene.input.parse(input);
       const stagingPath = nextStagingPath(editor.repo.directory, p.fileName);
-      // 先在内存中执行 TS 转译、静态安全门禁、沙箱编译与首帧试跑，失败直接返回明确错误而不写入垃圾文件。
-      const transpiled = transpileCustomSceneSource(p.code, stagingPath);
-      evaluateCustomScene(transpiled, {
-        frameIndex: 0,
-        localFrame: 0,
-        totalFrames: 90,
-        progress: 0.5,
-        width: work.aspectRatio === '9:16' ? 1080 : 1920,
-        height: work.aspectRatio === '9:16' ? 1920 : 1080,
-        fps: work.fps,
-        theme: work.visualTheme,
-        props: p.props,
-      });
+      const width = work.aspectRatio === '9:16' ? 1080 : 1920;
+      const height = work.aspectRatio === '9:16' ? 1920 : 1080;
+      // 先在内存中执行 TS 转译、静态安全门禁、沙箱编译与试跑，失败直接返回明确错误而不写入垃圾文件。
+      const transpiled = transpileCustomSceneSource(p.code, stagingPath, p.runtime);
+      if (p.runtime === 'svg') {
+        evaluateCustomScene(transpiled, {
+          frameIndex: 0,
+          localFrame: 0,
+          totalFrames: 90,
+          progress: 0.5,
+          width,
+          height,
+          fps: work.fps,
+          theme: work.visualTheme,
+          props: p.props,
+        });
+      } else if (inspector.smokeRenderSurface) {
+        const timeSec =
+          work.fps.numerator > 0 ? (45 * work.fps.denominator) / work.fps.numerator : 0;
+        await inspector.smokeRenderSurface(
+          {
+            clipId: p.clipId ?? 'smoke-preview',
+            path: stagingPath,
+            runtime: p.runtime,
+            frameIndex: 45,
+            localFrame: 45,
+            totalFrames: 90,
+            progress: 0.5,
+            timeSec,
+            width,
+            height,
+            fps: work.fps,
+            theme: work.visualTheme,
+            props: p.props,
+          },
+          transpiled,
+          work,
+          editor.repo.directory,
+          request,
+        );
+      }
       const fullPath = workPath(editor.repo.directory, stagingPath);
       createFileAtomic(fullPath, p.code);
       try {
         const payload: ClipPayload = {
           kind: 'custom_scene',
           path: stagingPath,
+          runtime: p.runtime,
           props: p.props,
         };
         if (p.clipId) {

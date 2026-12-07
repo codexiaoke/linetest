@@ -65,24 +65,28 @@ function evaluateLayer(
     if (!media) return;
     layer.media = media;
   } else if (payload.kind === 'custom_scene') {
-    const compiled = Object.hasOwn(customScenes, payload.path)
-      ? customScenes[payload.path]
-      : undefined;
-    if (compiled !== undefined) {
-      const totalFrames = Math.max(1, clip.timing.endFrame - clip.timing.startFrame);
-      const localFrame = clamp(frameIndex - clip.timing.startFrame, 0, totalFrames - 1);
-      const progress = totalFrames <= 1 ? 1 : localFrame / (totalFrames - 1);
-      const evaluated = evaluateCustomScene(compiled, {
+    const runtime = payload.runtime ?? 'svg';
+    const totalFrames = Math.max(1, clip.timing.endFrame - clip.timing.startFrame);
+    const localFrame = clamp(frameIndex - clip.timing.startFrame, 0, totalFrames - 1);
+    const progress = totalFrames <= 1 ? 1 : localFrame / (totalFrames - 1);
+    const timeSec =
+      work.fps.numerator > 0 ? (localFrame * work.fps.denominator) / work.fps.numerator : 0;
+    if (runtime === 'canvas2d' || runtime === 'three') {
+      layer.surface = {
+        clipId: clip.id,
+        path: payload.path,
+        runtime,
         frameIndex,
         localFrame,
         totalFrames,
         progress,
-        width: box.width,
-        height: box.height,
+        timeSec,
+        width: Math.max(1, Math.round(box.width)),
+        height: Math.max(1, Math.round(box.height)),
         fps: work.fps,
         theme: work.theme,
         props: payload.props,
-      });
+      };
       layer.elements = [
         {
           id: clip.id,
@@ -90,40 +94,70 @@ function evaluateLayer(
           box,
           width: box.width,
           height: box.height,
-          opacity: 1,
-          actions: [],
-          parts: [{ kind: 'svg', markup: evaluated.svg, opacity: 1 }],
-        },
-        ...(evaluated.elements ?? []).map((item) => ({
-          id: item.id,
-          kind: 'custom_scene' as const,
-          box: {
-            x: box.x + item.box.x,
-            y: box.y + item.box.y,
-            width: item.box.width,
-            height: item.box.height,
-          },
-          width: item.box.width,
-          height: item.box.height,
           opacity: 1,
           actions: [],
           parts: [],
-        })),
-      ];
-    } else {
-      const font = Math.min(box.width, box.height) * 0.04;
-      layer.elements = [
-        {
-          id: clip.id,
-          kind: 'custom_scene',
-          box,
-          width: box.width,
-          height: box.height,
-          opacity: 1,
-          actions: [],
-          parts: [textPart('自定义画面待加载', font, font, font)],
         },
       ];
+    } else {
+      const compiled = Object.hasOwn(customScenes, payload.path)
+        ? customScenes[payload.path]
+        : undefined;
+      if (compiled !== undefined) {
+        const evaluated = evaluateCustomScene(compiled, {
+          frameIndex,
+          localFrame,
+          totalFrames,
+          progress,
+          timeSec,
+          width: box.width,
+          height: box.height,
+          fps: work.fps,
+          theme: work.theme,
+          props: payload.props,
+        });
+        layer.elements = [
+          {
+            id: clip.id,
+            kind: 'custom_scene',
+            box,
+            width: box.width,
+            height: box.height,
+            opacity: 1,
+            actions: [],
+            parts: [{ kind: 'svg', markup: evaluated.svg, opacity: 1 }],
+          },
+          ...(evaluated.elements ?? []).map((item) => ({
+            id: item.id,
+            kind: 'custom_scene' as const,
+            box: {
+              x: box.x + item.box.x,
+              y: box.y + item.box.y,
+              width: item.box.width,
+              height: item.box.height,
+            },
+            width: item.box.width,
+            height: item.box.height,
+            opacity: 1,
+            actions: [],
+            parts: [],
+          })),
+        ];
+      } else {
+        const font = Math.min(box.width, box.height) * 0.04;
+        layer.elements = [
+          {
+            id: clip.id,
+            kind: 'custom_scene',
+            box,
+            width: box.width,
+            height: box.height,
+            opacity: 1,
+            actions: [],
+            parts: [textPart('自定义画面待加载', font, font, font)],
+          },
+        ];
+      }
     }
   } else {
     return;

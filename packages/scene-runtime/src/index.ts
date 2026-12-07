@@ -2,7 +2,11 @@
 export { PrimitiveSceneSchema, type PrimitiveScene } from '@linetest/contracts';
 export { prepareWorkScenes } from './prepare.js';
 export { evalFrame } from './eval-frame.js';
-export { renderFrameToHtml, type MediaFrameImages } from './render-html.js';
+export {
+  renderFrameToHtml,
+  type MediaFrameImages,
+  type SurfaceFrameImages,
+} from './render-html.js';
 export { inspectFrameLayout } from './layout-inspector.js';
 export {
   hashStableSeed,
@@ -11,10 +15,26 @@ export {
   interpolateClosedPath,
 } from './math-sampling.js';
 export {
+  MOTION_TOOLKIT,
+  createDeterministicRng,
+  valueNoise2D,
+  fbm2D,
+  hexToRgb,
+  withAlpha,
+  mixHex,
+  project3D,
+  type DeterministicRng,
+  type MotionEaseName,
+  type MotionToolkit,
+  type Project3DOptions,
+} from './motion-toolkit.js';
+export {
   compileCustomScene,
+  compileCustomSceneModule,
   evaluateCustomScene,
   sanitizeCustomSceneSvg,
   validateCustomSceneCode,
+  type CompiledCustomSceneModule,
   type CustomSceneContext,
   type CustomSceneElementBox,
   type CustomSceneResult,
@@ -26,6 +46,7 @@ export type {
   PreparedWorkScenes,
   PrepareOptions,
   FrameViewport,
+  FrameSurface,
   EvaluatedFrame,
   LayoutIssue,
   MediaSource,

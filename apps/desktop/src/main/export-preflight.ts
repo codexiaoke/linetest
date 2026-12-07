@@ -46,7 +46,7 @@ export async function runExportPreflight(
 ): Promise<ExportPreflight> {
   const issues: ExportPreflightIssue[] = [];
   const activeAssetIds = new Set<string>();
-  const customScenePaths = new Set<string>();
+  const customSceneRuntimes = new Map<string, 'svg' | 'canvas2d' | 'three'>();
 
   for (const track of work.tracks) {
     for (const clip of track.clips) {
@@ -54,7 +54,8 @@ export async function runExportPreflight(
       if (!payload) continue;
       if (payload.kind === 'media') activeAssetIds.add(payload.assetId);
       if (payload.kind === 'narration' && payload.assetId) activeAssetIds.add(payload.assetId);
-      if (payload.kind === 'custom_scene') customScenePaths.add(payload.path);
+      if (payload.kind === 'custom_scene')
+        customSceneRuntimes.set(payload.path, payload.runtime ?? 'svg');
     }
   }
 
@@ -119,10 +120,10 @@ export async function runExportPreflight(
 
   // 2. 自定义画面编译与静态安全门禁检查
   const customScenes: Record<string, string> = Object.create(null);
-  for (const scenePath of customScenePaths) {
+  for (const [scenePath, runtime] of customSceneRuntimes) {
     signal?.throwIfAborted();
     try {
-      customScenes[scenePath] = loadCompiledCustomScene(directory, scenePath);
+      customScenes[scenePath] = loadCompiledCustomScene(directory, scenePath, runtime);
     } catch (error) {
       issues.push({
         severity: 'error',

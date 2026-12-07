@@ -214,6 +214,22 @@ export interface FrameMedia {
   visibleBox: Box;
   backgroundBox: Box;
 }
+/** 为浏览器侧 SurfaceHost（Canvas 2D / Three.js）描述单帧求值参数，不携带任何 DOM 或 WebGL 对象。 */
+export interface FrameSurface {
+  readonly clipId: string;
+  readonly path: string;
+  readonly runtime: 'canvas2d' | 'three';
+  readonly frameIndex: FrameIndex;
+  readonly localFrame: number;
+  readonly totalFrames: number;
+  readonly progress: number;
+  readonly timeSec: number;
+  readonly width: number;
+  readonly height: number;
+  readonly fps: Readonly<RationalFps>;
+  readonly theme: Readonly<WorkVisualTheme>;
+  readonly props: Readonly<Record<string, unknown>>;
+}
 export interface FrameLayer {
   clipId: string;
   trackId: string;
@@ -231,6 +247,8 @@ export interface FrameLayer {
   elements: FrameElement[];
   effects: FrameEffect[];
   media?: FrameMedia;
+  /** Canvas 2D 或 Three.js 自定义画面的声明式渲染描述符，由预览与离屏宿主按统一协议光栅化。 */
+  surface?: FrameSurface;
 }
 /** 抽帧结果含渲染与检查共用的几何数据，切换工作台主题无需重新求值。 */
 export interface EvaluatedFrame {

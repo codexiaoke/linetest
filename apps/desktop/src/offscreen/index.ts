@@ -9,6 +9,8 @@ import {
   Quality,
 } from 'mediabunny';
 import { NARRATION_DUCKING } from '@linetest/contracts';
+import type { FrameSurface } from '@linetest/scene-runtime';
+import { SurfaceHost } from '@linetest/scene-runtime/browser';
 import type { OffscreenControls } from './protocol.js';
 
 declare global {
@@ -222,8 +224,47 @@ async function decodeVideoFrame(assetId: string, seconds: number) {
   return { dataUrl: canvas.toDataURL('image/png'), widthPx, heightPx };
 }
 
+const surfaceAssets = new Map<string, { mimeType: string; bytes: Uint8Array }>();
+let surfaceHost: SurfaceHost | undefined;
+
+function ensureSurfaceHost(): SurfaceHost {
+  if (!surfaceHost) {
+    surfaceHost = new SurfaceHost({
+      async readBytes(assetId) {
+        const entry = surfaceAssets.get(assetId);
+        if (!entry) throw new Error('离屏自定义画面素材尚未加载：' + assetId);
+        return entry;
+      },
+    });
+  }
+  return surfaceHost;
+}
+
+async function loadSurfaceAsset(assetId: string, mimeType: string, bytesBase64: string) {
+  if (surfaceAssets.has(assetId)) return;
+  const binary = atob(bytesBase64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  surfaceAssets.set(assetId, { mimeType, bytes });
+}
+
+async function renderSurfaceFrame(surface: FrameSurface, compiledSource: string) {
+  return ensureSurfaceHost().renderFrame(surface, compiledSource, {
+    format: 'png',
+    resolutionScale: 1,
+  });
+}
+
+window.addEventListener('beforeunload', () => {
+  surfaceHost?.dispose();
+  surfaceHost = undefined;
+  surfaceAssets.clear();
+});
+
 window.__linetestOffscreen = {
   renderSceneHtml,
+  loadSurfaceAsset,
+  renderSurfaceFrame,
   loadVideoAsset,
   decodeVideoFrame,
   async encodeMp4WebCodecs(input) {

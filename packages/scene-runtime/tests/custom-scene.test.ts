@@ -1,12 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   compileCustomScene,
+  compileCustomSceneModule,
+  createDeterministicRng,
   evalFrame,
   evaluateCustomScene,
+  fbm2D,
+  mixHex,
+  MOTION_TOOLKIT,
   prepareWorkScenes,
+  project3D,
   renderFrameToHtml,
   sanitizeCustomSceneSvg,
   validateCustomSceneCode,
+  valueNoise2D,
+  withAlpha,
 } from '../src/index.js';
 import { clip, timelineFor, track, workFor } from './fixtures.js';
 
@@ -103,5 +111,84 @@ describe('custom_scene 确定性沙箱与 SVG 净化', () => {
     const html = renderFrameToHtml(frame);
     expect(html).toContain('data-custom="wave"');
     expect(html).toContain('width="40"');
+  });
+
+  it('内置确定性动效标准库（PRNG、噪声、缓动、包络、颜色、3D投影）可复现且有界', () => {
+    const r1 = createDeterministicRng('astra-stars');
+    const r2 = createDeterministicRng('astra-stars');
+    expect(Array.from({ length: 6 }, () => r1.next())).toEqual(
+      Array.from({ length: 6 }, () => r2.next()),
+    );
+    expect(r1.int(3, 7)).toBeGreaterThanOrEqual(3);
+    expect(r1.int(3, 7)).toBeLessThanOrEqual(7);
+    expect(valueNoise2D(1.25, -2.5, 9)).toBe(valueNoise2D(1.25, -2.5, 9));
+    expect(fbm2D(0.4, 0.8, 4, 3)).toBeGreaterThanOrEqual(-1);
+    expect(fbm2D(0.4, 0.8, 4, 3)).toBeLessThanOrEqual(1);
+    expect(MOTION_TOOLKIT.envelope(0, 0.2, 0.8)).toBe(0);
+    expect(MOTION_TOOLKIT.envelope(0.5, 0.2, 0.8)).toBe(1);
+    expect(MOTION_TOOLKIT.envelope(1, 0.2, 0.8)).toBe(0);
+    expect(MOTION_TOOLKIT.stagger(0, 0, 4, 0.4)).toBe(0);
+    expect(MOTION_TOOLKIT.stagger(1, 3, 4, 0.4)).toBe(1);
+    expect(withAlpha('#38bdf8', 0.5)).toBe('rgba(56, 189, 248, 0.5)');
+    expect(mixHex('#000000', '#ffffff', 0.5)).toBe('#808080');
+    const projected = project3D(1, 0, 0, { fov: 500, distance: 5, cx: 960, cy: 540, rotY: 0 });
+    expect(projected.x).toBe(1060);
+    expect(projected.y).toBe(540);
+  });
+
+  it('支持 canvas2d 与 three 运行时模块编译、帧表面描述符求值与内嵌图像合成', async () => {
+    const threeMod = compileCustomSceneModule(
+      `
+      export function setup(env) { return { count: env.totalFrames }; }
+      export function renderFrame(ctx, state) { return state.count + ctx.localFrame; }
+      export function dispose(state) { state.disposed = true; }
+      `,
+      'three',
+    );
+    expect(typeof threeMod.setup).toBe('function');
+    expect(typeof threeMod.renderFrame).toBe('function');
+    expect(typeof threeMod.dispose).toBe('function');
+    expect(() => compileCustomSceneModule('export function setup() {}', 'three')).toThrow(
+      /renderFrame/,
+    );
+
+    const work = workFor(
+      track(
+        'main',
+        clip(
+          'three-1',
+          {
+            kind: 'custom_scene',
+            path: 'scenes/orbit.ts',
+            runtime: 'three',
+            props: { title: 'Orbit' },
+          },
+          0,
+          60_000,
+        ),
+      ),
+    );
+    const prepared = await prepareWorkScenes(work, timelineFor(work));
+    const frame = evalFrame(prepared, 15, { aspectRatio: '16:9', widthPx: 1920, heightPx: 1080 });
+    const layer = frame.layers.find((l) => l.clipId === 'three-1');
+    expect(layer?.surface).toMatchObject({
+      clipId: 'three-1',
+      path: 'scenes/orbit.ts',
+      runtime: 'three',
+      frameIndex: 15,
+      localFrame: 15,
+      totalFrames: 30,
+      width: 1920,
+      height: 1080,
+      timeSec: 0.5,
+    });
+
+    const placeholderHtml = renderFrameToHtml(frame);
+    expect(placeholderHtml).toContain('3D 画面待渲染');
+
+    const fakePng = 'data:image/png;base64,iVBORw0KGgo=';
+    const renderedHtml = renderFrameToHtml(frame, {}, { 'three-1': fakePng });
+    expect(renderedHtml).toContain('data-surface-runtime="three"');
+    expect(renderedHtml).toContain(`href="${fakePng}"`);
   });
 });

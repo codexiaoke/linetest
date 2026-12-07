@@ -10,10 +10,12 @@ import {
   prepareWorkScenes,
   renderFrameToHtml,
   type CustomSceneSources,
+  type FrameSurface,
   type FrameViewport,
   type MediaClicks,
   type MediaFrameImages,
   type MediaSource,
+  type SurfaceFrameImages,
 } from '@linetest/scene-runtime';
 import type { OffscreenControls } from '../offscreen/protocol.js';
 import { mediaMime, readAssetBytes } from './asset-ingest.js';
@@ -147,15 +149,27 @@ async function loadFrameAssets(
   const videoDecoder = new OffscreenVideoDecoder();
   const customScenes: Record<string, string> = Object.create(null);
   const customSceneErrors: Record<string, string> = Object.create(null);
-  if (!directory) return { clicks, images, videoDecoder, customScenes, customSceneErrors };
+  const surfaceAssets: Record<string, { mimeType: string; bytesBase64: string }> =
+    Object.create(null);
+  if (!directory)
+    return { clicks, images, videoDecoder, customScenes, customSceneErrors, surfaceAssets };
+  let hasSurfaceScene = false;
   for (const track of work.tracks) {
     for (const clip of track.clips) {
       const payload = clip.takes.find((take) => take.id === clip.activeTakeId)?.payload;
-      if (payload?.kind === 'custom_scene' && !(payload.path in customScenes)) {
-        try {
-          customScenes[payload.path] = loadCompiledCustomScene(directory, payload.path);
-        } catch (error) {
-          customSceneErrors[payload.path] = error instanceof Error ? error.message : String(error);
+      if (payload?.kind === 'custom_scene') {
+        if (payload.runtime === 'canvas2d' || payload.runtime === 'three') hasSurfaceScene = true;
+        if (!(payload.path in customScenes)) {
+          try {
+            customScenes[payload.path] = loadCompiledCustomScene(
+              directory,
+              payload.path,
+              payload.runtime,
+            );
+          } catch (error) {
+            customSceneErrors[payload.path] =
+              error instanceof Error ? error.message : String(error);
+          }
         }
       }
     }
@@ -169,34 +183,45 @@ async function loadFrameAssets(
     ),
   );
   for (const asset of work.assets) {
-    if (!activeAssets.has(asset.id)) continue;
+    const neededForSurface =
+      hasSurfaceScene && (asset.kind === 'image' || asset.kind === 'model_3d');
+    if (!activeAssets.has(asset.id) && !neededForSurface) continue;
     signal.throwIfAborted();
     const path =
       asset.location.kind === 'external'
         ? relative(directory, asset.location.path).split(sep).join('/')
         : asset.location.path;
-    // 导出可读取创作者登记的图片与视频；ACP 只读取作品内独立文件，旁车点击轨迹永不外查。
+    // 导出可读取创作者登记的图片、3D 模型与视频；ACP 只读取作品内独立文件，旁车点击轨迹永不外查。
     const outside = isAbsolute(path) || path === '..' || path.startsWith('../');
     if (outside && !allowExternal) continue;
     const mime = mediaMime(path);
-    if (asset.kind === 'image' && mime?.startsWith('image/')) {
+    if (
+      (asset.kind === 'image' && mime?.startsWith('image/')) ||
+      (asset.kind === 'model_3d' && mime?.startsWith('model/'))
+    ) {
       let bytes: Buffer;
       if (allowExternal && asset.location.kind === 'external') {
         bytes = (await readAssetBytes(directory, asset, signal)).bytes;
       } else {
         const file = workPath(directory, path);
         const stat = statSync(file);
-        if (!stat.isFile() || stat.nlink !== 1) throw new Error('图片必须是作品内的独立文件');
+        if (!stat.isFile() || stat.nlink !== 1) throw new Error('素材必须是作品内的独立文件');
         bytes = await readFile(file, { signal });
       }
-      images[asset.id] = { 0: 'data:' + mime + ';base64,' + bytes.toString('base64') };
-    } else if (asset.kind === 'video') {
+      const bytesBase64 = bytes.toString('base64');
+      if (asset.kind === 'image' && activeAssets.has(asset.id)) {
+        images[asset.id] = { 0: 'data:' + mime + ';base64,' + bytesBase64 };
+      }
+      if (neededForSurface) {
+        surfaceAssets[asset.id] = { mimeType: mime, bytesBase64 };
+      }
+    } else if (asset.kind === 'video' && activeAssets.has(asset.id)) {
       await videoDecoder.register(asset, directory, allowExternal, signal);
     }
     if (outside || !path.startsWith('assets/captures/')) continue;
     clicks[asset.id] = (await captureEventsForPath(directory, path, { signal })).clicks;
   }
-  return { clicks, images, videoDecoder, customScenes, customSceneErrors };
+  return { clicks, images, videoDecoder, customScenes, customSceneErrors, surfaceAssets };
 }
 
 /** 质检与导出共享一次准备结果。导出者传入预设帧率的作品投影，所有片段和锚点一同换算。 */
@@ -210,13 +235,10 @@ export async function prepareOffscreenFrames(
 ) {
   signal.throwIfAborted();
   const timeline = resolveTimeline(work);
-  const { images, clicks, videoDecoder, customScenes, customSceneErrors } = await loadFrameAssets(
-    work,
-    directory,
-    signal,
-    allowExternal,
-  );
+  const { images, clicks, videoDecoder, customScenes, customSceneErrors, surfaceAssets } =
+    await loadFrameAssets(work, directory, signal, allowExternal);
   const prepared = await prepareWorkScenes(work, timeline);
+  const uploadedSurfaceAssets = new WeakMap<CallPage, Set<string>>();
   return {
     prepared,
     customSceneErrors,
@@ -299,9 +321,50 @@ export async function prepareOffscreenFrames(
             throw new Error('缺少可渲染的素材帧：' + layer.media.assetId);
         }
       }
+      const surfaceImages: Record<string, string> = Object.create(null);
+      for (const layer of frame.layers) {
+        if (!layer.surface) continue;
+        const compiled = Object.hasOwn(customScenes, layer.surface.path)
+          ? customScenes[layer.surface.path]
+          : undefined;
+        if (!compiled) {
+          if (purpose === 'export') {
+            throw new Error(
+              '自定义画面无法导出（' +
+                layer.clipId +
+                '）：' +
+                (customSceneErrors[layer.surface.path] ?? '未找到已编译源码'),
+            );
+          }
+          continue;
+        }
+        if (!callPage) {
+          if (purpose === 'export') {
+            throw new Error(
+              '离屏渲染页不可用，无法导出 Canvas 2D / Three.js 画面：' + layer.clipId,
+            );
+          }
+          continue;
+        }
+        let uploaded = uploadedSurfaceAssets.get(callPage);
+        if (!uploaded) {
+          uploaded = new Set();
+          uploadedSurfaceAssets.set(callPage, uploaded);
+        }
+        for (const [assetId, payload] of Object.entries(surfaceAssets)) {
+          if (uploaded.has(assetId)) continue;
+          await callPage('loadSurfaceAsset', assetId, payload.mimeType, payload.bytesBase64);
+          uploaded.add(assetId);
+        }
+        surfaceImages[layer.clipId] = await callPage('renderSurfaceFrame', layer.surface, compiled);
+      }
       // 像素已按真实帧号求值。独占页面只显示一帧，固定 SVG 内部命名空间的时间元数据，
       // 使相同图层生成完全相同的 HTML；质检仍取得真实帧号和刻度。
-      const html = renderFrameToHtml({ ...frame, frameIndex: 0, tick: 0 }, frameImages);
+      const html = renderFrameToHtml(
+        { ...frame, frameIndex: 0, tick: 0 },
+        frameImages,
+        surfaceImages as SurfaceFrameImages,
+      );
       return { frame, html };
     },
   };
@@ -353,6 +416,61 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
           });
         }
         return { frames };
+      },
+      this.factory,
+    );
+  }
+
+  /** 在隐藏离屏页中对 Canvas 2D / Three.js 源码做真实渲染冒烟（首帧与中点帧），及时拦截运行期错误。 */
+  async smokeRenderSurface(
+    surface: FrameSurface,
+    compiledSource: string,
+    work: WorkDocument,
+    workDirectory: string,
+    signal: AbortSignal,
+  ) {
+    const viewport: FrameViewport = {
+      aspectRatio: surface.height > surface.width ? '9:16' : '16:9',
+      widthPx: surface.width,
+      heightPx: surface.height,
+    };
+    const assets: { id: string; mimeType: string; bytesBase64: string }[] = [];
+    for (const asset of work.assets) {
+      if (asset.kind !== 'image' && asset.kind !== 'model_3d') continue;
+      if (asset.location.kind !== 'archived') continue;
+      signal.throwIfAborted();
+      const mime = mediaMime(asset.location.path);
+      if (!mime) continue;
+      try {
+        const file = workPath(workDirectory, asset.location.path);
+        const stat = statSync(file);
+        if (!stat.isFile() || stat.nlink !== 1) continue;
+        const bytes = await readFile(file, { signal });
+        assets.push({ id: asset.id, mimeType: mime, bytesBase64: bytes.toString('base64') });
+      } catch {
+        // 单个无关素材读取失败不阻断独立自定义画面冒烟。
+      }
+    }
+    await withRasterizer(
+      viewport,
+      signal,
+      async (rasterizer) => {
+        if (!rasterizer.callPage) return;
+        for (const item of assets) {
+          await rasterizer.callPage('loadSurfaceAsset', item.id, item.mimeType, item.bytesBase64);
+        }
+        const firstPng = await rasterizer.callPage(
+          'renderSurfaceFrame',
+          { ...surface, frameIndex: 0, localFrame: 0, progress: 0, timeSec: 0 },
+          compiledSource,
+        );
+        if (!firstPng.startsWith('data:image/')) {
+          throw new Error('自定义画面首帧试跑未返回有效图像');
+        }
+        const midPng = await rasterizer.callPage('renderSurfaceFrame', surface, compiledSource);
+        if (!midPng.startsWith('data:image/')) {
+          throw new Error('自定义画面中段帧试跑未返回有效图像');
+        }
       },
       this.factory,
     );

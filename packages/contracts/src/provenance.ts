@@ -34,7 +34,7 @@ export const AssetRecordSchema = z.strictObject({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   // 已探测的真实媒体时长，老作品及探测降级时允许缺省。
   durationTicks: z.int().positive().optional(),
-  kind: z.enum(['video', 'image', 'audio', 'font', 'image_sequence']),
+  kind: z.enum(['video', 'image', 'audio', 'font', 'image_sequence', 'model_3d']),
   location: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('archived'), path: WorkAssetPathSchema }),
     z.strictObject({

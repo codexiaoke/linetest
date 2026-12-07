@@ -23,6 +23,7 @@ import {
   type CommandOptions,
   type ProjectedWork,
 } from '@linetest/core';
+import type { FrameSurface } from '@linetest/scene-runtime';
 
 /** 内核端口同步执行，不得就地修改入参。传入正式作品，返回新作品或单卡投影；锁冲突须在每次提案和审阅时重算。 */
 export interface WorkDomainPort {
@@ -49,6 +50,14 @@ export interface FrameInspectorPort {
     signal: AbortSignal,
     workDirectory?: string,
   ): Promise<VideoToolOutput<'inspect_frames'>>;
+  /** 可选：在离屏浏览器中对 Canvas 2D / Three.js 暂存脚本做真实单帧冒烟渲染校验。 */
+  smokeRenderSurface?: (
+    surface: FrameSurface,
+    compiledSource: string,
+    work: WorkDocument,
+    workDirectory: string,
+    signal: AbortSignal,
+  ) => Promise<void>;
 }
 /** 未装配离屏渲染器时明确返回失败，避免伪造帧图。 */
 export const unavailableFrames: FrameInspectorPort = {

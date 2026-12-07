@@ -44,10 +44,13 @@ export const MediaPayloadSchema = z
         !payload.playback?.loop),
     '只有已经裁切的线性媒体可以保留原播放窗口',
   );
+/** 自定义画面支持的确定性渲染运行时：纯 SVG、Canvas 2D 与 Three.js (WebGL2)。 */
+export const CustomSceneRuntimeSchema = z.enum(['svg', 'canvas2d', 'three']);
 /** 自定义组件可经提案暂存，已保存作品另行拒绝任何暂存路径。 */
 export const CustomSceneSchema = z.strictObject({
   kind: z.literal('custom_scene'),
   path: z.union([PublishedScenePathSchema, StagingScenePathSchema]),
+  runtime: CustomSceneRuntimeSchema.optional(),
   props: z.record(z.string(), z.json()).default({}),
 });
 /** 开始及结束刻度相对于本句音频起点；词 ID 供画面跨版本挂靠。 */
@@ -88,5 +91,7 @@ export type NarrationWord = z.infer<typeof NarrationWordSchema>;
 /** 带取段与时间映射的原始素材引用。 */
 export type MediaPayload = z.infer<typeof MediaPayloadSchema>;
 
+/** 自定义画面渲染运行时标识。 */
+export type CustomSceneRuntime = z.infer<typeof CustomSceneRuntimeSchema>;
 /** 在作品正式或暂存目录中寻址的纯帧组件。 */
 export type CustomScene = z.infer<typeof CustomSceneSchema>;

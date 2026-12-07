@@ -1,4 +1,5 @@
 import type { VoiceWindow } from '@linetest/contracts';
+import type { FrameSurface } from '@linetest/scene-runtime';
 
 /** 音频与画面共用绝对作品时钟。取段和增益区间均已由宿主解析为秒。 */
 export interface AudioMixClip {
@@ -14,6 +15,10 @@ export interface AudioMixClip {
 /** 每个离屏页只服务一次任务；相同帧省略 PNG 时继续采样已有画布。仅在封装完成后读取成片分块。 */
 export interface OffscreenControls {
   renderSceneHtml(html: string, widthPx: number, heightPx: number): Promise<void>;
+  /** 预先注入作品内已登记的图片或 3D 模型字节，供离屏 Canvas 2D / Three.js 离线读取。 */
+  loadSurfaceAsset(assetId: string, mimeType: string, bytesBase64: string): Promise<void>;
+  /** 在离屏页内复用持久化 SurfaceHost 渲染单帧 Canvas 2D / Three.js 无损 PNG。 */
+  renderSurfaceFrame(surface: FrameSurface, compiledSource: string): Promise<string>;
   /** 仅在无外部 FFmpeg 时将视频素材加载进离屏页解码精确源帧。 */
   loadVideoAsset(assetId: string, mimeType: string, bytesBase64: string): Promise<void>;
   decodeVideoFrame(

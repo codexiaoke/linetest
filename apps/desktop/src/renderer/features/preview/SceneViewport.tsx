@@ -166,7 +166,8 @@ export function SceneViewport({
                 const visibleElements = l.elements.filter((e) => e.opacity > 0);
                 // 字幕及非主画的无背景图层透传空白区域点击，避免全屏外框遮挡底层元素。
                 const passthrough =
-                  isSubtitle || (l.trackKind !== 'main' && !l.media && visibleElements.length > 0);
+                  isSubtitle ||
+                  (l.trackKind !== 'main' && !l.media && !l.surface && visibleElements.length > 0);
                 return (
                   <div
                     key={l.clipId}

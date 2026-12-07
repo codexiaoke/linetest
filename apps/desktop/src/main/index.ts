@@ -157,7 +157,7 @@ if (!app.requestSingleInstanceLock()) {
         chooseAssetFile: async () => {
           const result = await dialog.showOpenDialog({
             properties: ['openFile'],
-            filters: [{ name: '图片、视频与音频', extensions: MEDIA_EXTENSIONS }],
+            filters: [{ name: '图片、视频、音频与 3D 模型', extensions: MEDIA_EXTENSIONS }],
           });
           return result.canceled ? undefined : result.filePaths[0];
         },

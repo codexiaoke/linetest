@@ -32,6 +32,8 @@ const mediaTypes = {
   m4a: 'audio/mp4',
   aac: 'audio/aac',
   ogg: 'audio/ogg',
+  glb: 'model/gltf-binary',
+  gltf: 'model/gltf+json',
 } as const;
 
 /** 导入框、素材登记和只读窄桥共用一组允许的本地媒体格式。 */
@@ -143,11 +145,17 @@ export async function ingestAsset(
   const mime = requireMediaMime(file);
   const sha256 = await fileDigest(file);
   const existing = work.assets.find((asset) => asset.sha256 === sha256);
-  const mediaKind = mime.split('/')[0];
-  if (mediaKind !== 'image' && mediaKind !== 'audio' && mediaKind !== 'video')
-    throw new Error('不支持此媒体类型');
+  const topKind = mime.split('/')[0];
+  const mediaKind: AssetRecord['kind'] | undefined =
+    topKind === 'image' || topKind === 'audio' || topKind === 'video'
+      ? topKind
+      : topKind === 'model'
+        ? 'model_3d'
+        : undefined;
+  if (!mediaKind) throw new Error('不支持此媒体类型');
   const durationTicks =
-    existing?.durationTicks ?? (mediaKind === 'image' ? undefined : await probeDuration(file));
+    existing?.durationTicks ??
+    (mediaKind === 'image' || mediaKind === 'model_3d' ? undefined : await probeDuration(file));
   const commands: WorkCommand[] = [];
   let asset = existing;
   // 正常重复导入保持原登记。若原件已丢失或换成其他内容，用户选中的同指纹文件可恢复所有旧引用。
@@ -168,6 +176,7 @@ export async function ingestAsset(
   }
   if (request.insertAtTick === undefined) return commands;
   const trackKind = mediaTrackKind(mediaKind);
+  if (!trackKind) return commands;
   const track = work.tracks.find((t) =>
     request.trackId ? t.id === request.trackId : t.kind === trackKind,
   );

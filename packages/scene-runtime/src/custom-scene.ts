@@ -1,5 +1,11 @@
-import type { RationalFps, WorkVisualTheme } from '@linetest/contracts';
+import type { CustomSceneRuntime, RationalFps, WorkVisualTheme } from '@linetest/contracts';
 import type { Box } from './frame-types.js';
+import {
+  createDeterministicRng,
+  MOTION_TOOLKIT,
+  type DeterministicRng,
+  type MotionToolkit,
+} from './motion-toolkit.js';
 
 /** 传入自定义画面纯函数的确定性帧上下文，不含挂钟时间、随机数或 DOM 句柄。 */
 export interface CustomSceneContext {
@@ -7,11 +13,21 @@ export interface CustomSceneContext {
   readonly localFrame: number;
   readonly totalFrames: number;
   readonly progress: number;
+  readonly timeSec?: number;
   readonly width: number;
   readonly height: number;
   readonly fps: Readonly<RationalFps>;
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
+  readonly motion?: MotionToolkit;
+  readonly rand?: DeterministicRng;
+}
+
+/** 经词法沙箱编译后的自定义画面模块接口，统一承载 SVG / Canvas 2D / Three.js 三类运行时。 */
+export interface CompiledCustomSceneModule {
+  readonly setup?: (env: unknown) => unknown;
+  readonly renderFrame: (ctx: unknown, state?: unknown) => unknown;
+  readonly dispose?: (state: unknown) => void;
 }
 
 /** 自定义画面可选返回的子元素包围盒，用于排版质检与预览命中区。 */
@@ -205,9 +221,10 @@ const SAFE_MATH = Object.freeze({
 });
 
 type CompiledEvaluator = (ctx: CustomSceneContext) => CustomSceneResult;
+const compiledModuleCache = new Map<string, CompiledCustomSceneModule>();
 const compiledCache = new Map<string, CompiledEvaluator>();
 
-/** 将无外部导入的 ES 模块转写为返回入口纯函数的封闭脚本体。 */
+/** 将无外部导入的 ES 模块转写为返回入口句柄集合（setup / renderFrame / dispose）的封闭脚本体。 */
 function rewriteModuleExports(source: string): string {
   let body = source;
   body = body.replace(
@@ -219,16 +236,24 @@ function rewriteModuleExports(source: string): string {
   return (
     '"use strict";\n' +
     body +
-    '\nreturn (typeof renderFrame === "function" ? renderFrame : typeof evalFrame === "function" ? evalFrame : typeof __defaultExport === "function" ? __defaultExport : undefined);'
+    '\nreturn {\n' +
+    '  setup: typeof setup === "function" ? setup : undefined,\n' +
+    '  renderFrame: typeof renderFrame === "function" ? renderFrame : typeof evalFrame === "function" ? evalFrame : typeof __defaultExport === "function" ? __defaultExport : undefined,\n' +
+    '  dispose: typeof dispose === "function" ? dispose : undefined,\n' +
+    '};'
   );
 }
 
 /**
- * 在受限词法沙箱中编译并缓存已去除 TS 类型的自定义画面模块：
+ * 在受限词法沙箱中编译并缓存已去除 TS 类型的自定义画面模块（支持 svg / canvas2d / three）：
  * 屏蔽所有挂钟、网络、DOM 与全局对象，并用冻结版 SAFE_MATH 阻断随机数。
  */
-export function compileCustomScene(jsSource: string): CompiledEvaluator {
-  const cached = compiledCache.get(jsSource);
+export function compileCustomSceneModule(
+  jsSource: string,
+  runtime: CustomSceneRuntime = 'svg',
+): CompiledCustomSceneModule {
+  const cacheKey = runtime + '\0' + jsSource;
+  const cached = compiledModuleCache.get(cacheKey);
   if (cached) return cached;
   validateCustomSceneCode(jsSource);
   const body = rewriteModuleExports(jsSource);
@@ -257,11 +282,37 @@ export function compileCustomScene(jsSource: string): CompiledEvaluator {
     math: typeof SAFE_MATH,
     ...rest: undefined[]
   ) => unknown;
-  const entry = factory(SAFE_MATH, ...shadowed.slice(1).map(() => undefined));
-  if (typeof entry !== 'function')
-    throw new Error('自定义画面必须导出 renderFrame(ctx)、evalFrame(ctx) 或默认纯函数');
+  const exported = factory(SAFE_MATH, ...shadowed.slice(1).map(() => undefined)) as
+    Partial<CompiledCustomSceneModule> | undefined;
+  if (!exported || typeof exported.renderFrame !== 'function') {
+    throw new Error(
+      runtime === 'svg'
+        ? '自定义画面必须导出 renderFrame(ctx)、evalFrame(ctx) 或默认纯函数'
+        : `自定义 ${runtime} 画面必须导出 renderFrame(ctx, state) 或 evalFrame(ctx, state) 纯函数`,
+    );
+  }
+  const mod: CompiledCustomSceneModule = Object.freeze({
+    ...(exported.setup ? { setup: exported.setup } : {}),
+    renderFrame: exported.renderFrame,
+    ...(exported.dispose ? { dispose: exported.dispose } : {}),
+  });
+  compiledModuleCache.set(cacheKey, mod);
+  if (compiledModuleCache.size > 48) {
+    const oldest = compiledModuleCache.keys().next();
+    if (!oldest.done) compiledModuleCache.delete(oldest.value);
+  }
+  return mod;
+}
+
+/**
+ * 在受限词法沙箱中编译并缓存纯 SVG 自定义画面求值器，保留原有直接调用接口。
+ */
+export function compileCustomScene(jsSource: string): CompiledEvaluator {
+  const cached = compiledCache.get(jsSource);
+  if (cached) return cached;
+  const mod = compileCustomSceneModule(jsSource, 'svg');
   const evaluator: CompiledEvaluator = (ctx) => {
-    const raw = (entry as (c: CustomSceneContext) => unknown)(ctx);
+    const raw = mod.renderFrame(ctx);
     if (typeof raw === 'string') return { svg: sanitizeCustomSceneSvg(raw) };
     if (raw && typeof raw === 'object' && 'svg' in raw && typeof raw.svg === 'string') {
       const elements =
@@ -293,13 +344,19 @@ export function compileCustomScene(jsSource: string): CompiledEvaluator {
   return evaluator;
 }
 
-/** 对已转译的自定义画面模块按帧求值，返回经过净化的 SVG 片段。 */
+/** 对已转译的 SVG 自定义画面模块按帧求值，自动注入确定性 timeSec、motion 与 rand。 */
 export function evaluateCustomScene(jsSource: string, ctx: CustomSceneContext): CustomSceneResult {
+  const timeSec =
+    ctx.timeSec ??
+    (ctx.fps.numerator > 0 ? (ctx.localFrame * ctx.fps.denominator) / ctx.fps.numerator : 0);
   const frozenCtx: CustomSceneContext = Object.freeze({
     ...ctx,
+    timeSec,
     fps: Object.freeze({ ...ctx.fps }),
     theme: Object.freeze({ ...ctx.theme }),
     props: Object.freeze({ ...ctx.props }),
+    motion: ctx.motion ?? MOTION_TOOLKIT,
+    rand: ctx.rand ?? createDeterministicRng('linetest-scene'),
   });
   return compileCustomScene(jsSource)(frozenCtx);
 }

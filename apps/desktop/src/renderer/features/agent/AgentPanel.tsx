@@ -9,8 +9,9 @@ import {
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import type { ClipView, Send } from '../../shared/model';
-import { ConfigSelect, ChatItemView } from './ChatItemView';
+import { ChatItemView } from './ChatItemView';
 import { AgentChannelSelect } from './AgentChannelSelect';
+import { AgentModelPicker } from './AgentModelPicker';
 import { SelectedClipQuickBar } from './SelectedClipQuickBar';
 
 import s from './AgentPanel.module.css';
@@ -284,20 +285,14 @@ function ConversationPanel({
             />
 
             <div className={s.composerFooter}>
-              <div className={s.footerControls}>
-                <div className={s.channelPill}>
-                  <AgentChannelSelect
-                    preferred={snapshot.preferredAgent}
-                    detected={snapshot.detectedAgents}
-                    send={send}
-                  />
-                </div>
-                {configOptions.map((c) => (
-                  <ConfigSelect key={c.id} config={c} send={send} />
-                ))}
-              </div>
-
               <div className={s.footerActions}>
+                <AgentModelPicker
+                  preferred={snapshot.preferredAgent}
+                  detected={snapshot.detectedAgents}
+                  activeAgentId={connection.status === 'ready' ? connection.agentId : undefined}
+                  configOptions={configOptions}
+                  send={send}
+                />
                 <Button
                   type="submit"
                   className={s.sendCircle}

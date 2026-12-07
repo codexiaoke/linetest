@@ -4,6 +4,7 @@ import { fixture } from '../../../shared/testing';
 import { DesktopRequestSchema } from '@linetest/contracts';
 import { AgentPanel } from '../AgentPanel';
 import { customAgentRequest } from '../AgentChannelSelect';
+import { partitionSessionConfigs } from '../AgentModelPicker';
 import { clarificationResponse, permissionResponse, tuneCard } from '../card-responses';
 const send = async () => true;
 it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令仍单独标记', () => {
@@ -112,4 +113,80 @@ it('调参、权限应答与三类表单回答均为合法请求', () => {
     response,
   ];
   for (const req of requests) expect(DesktopRequestSchema.parse(req)).toEqual(req);
+});
+it('会话配置自动归类为模型、思考深度与折叠高级项，输入栏仅保留单胶囊', () => {
+  const configs = [
+    {
+      kind: 'session_config' as const,
+      id: 'model',
+      label: 'Model',
+      value: 'astra-6-2',
+      options: [
+        { id: 'astra-6-2', label: '6.2 Astra' },
+        { id: 'neon-4', label: '4 Neon' },
+      ],
+    },
+    {
+      kind: 'session_config' as const,
+      id: 'reasoning_effort',
+      label: 'Reasoning Effort',
+      value: 'xhigh',
+      options: [
+        { id: 'low', label: 'Low' },
+        { id: 'xhigh', label: 'Xhigh' },
+      ],
+    },
+    {
+      kind: 'session_config' as const,
+      id: 'fast_mode',
+      label: 'Fast Mode',
+      value: 'false',
+      options: [
+        { id: 'true', label: '开' },
+        { id: 'false', label: '关' },
+      ],
+    },
+    {
+      kind: 'session_config' as const,
+      id: 'review_policy',
+      label: 'Review Policy',
+      value: 'auto',
+      options: [{ id: 'auto', label: 'Auto review' }],
+    },
+    {
+      kind: 'session_config' as const,
+      id: 'mode',
+      label: 'Mode',
+      value: 'default',
+      options: [{ id: 'default', label: 'Default' }],
+    },
+  ];
+  const partitioned = partitionSessionConfigs(configs);
+  expect(partitioned.model?.id).toBe('model');
+  expect(partitioned.thinking?.id).toBe('reasoning_effort');
+  expect(partitioned.extras.map((c) => c.id)).toEqual(['fast_mode', 'review_policy', 'mode']);
+
+  const base = fixture('base');
+  const html = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={{
+        ...base,
+        session: {
+          ...base.session,
+          connection: { status: 'ready', agentId: 'codex', sessionId: 'sess-1' },
+          configOptions: configs,
+        },
+      }}
+      send={send}
+      clip={undefined}
+      selection={undefined}
+      clearSelection={() => {}}
+      frame={0}
+    />,
+  );
+  expect(html).toContain('6.2 Astra');
+  expect(html).toContain('Xhigh');
+  // 额外配置被收敛进浮层底部抽屉，不再平铺占满输入栏底部。
+  expect(html).not.toContain('Auto review');
+  expect(html).not.toContain('Review Policy');
 });

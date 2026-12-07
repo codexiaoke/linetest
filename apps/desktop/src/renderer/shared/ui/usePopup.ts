@@ -32,6 +32,9 @@ export function usePopup() {
       popup.style.top = (below < h && above > below ? r.top - h - gap : r.bottom + gap) + 'px';
     }
     position();
+    const observer =
+      typeof ResizeObserver === 'function' ? new ResizeObserver(() => position()) : undefined;
+    observer?.observe(popup);
     const dismiss = () => setOpen(false);
     const outside = (e: Event) => {
       if (e.target instanceof Node && !anchor.contains(e.target) && !popup.contains(e.target))
@@ -52,6 +55,7 @@ export function usePopup() {
     window.addEventListener('resize', position);
     document.addEventListener('scroll', position, true);
     return () => {
+      observer?.disconnect();
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('mousedown', outside, true);
       document.removeEventListener('focusin', outside);

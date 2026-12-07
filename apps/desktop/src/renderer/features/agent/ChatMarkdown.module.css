@@ -234,23 +234,38 @@
   overflow-x: auto;
   border-radius: 8px;
   border: 1px solid var(--ui-border);
+  background: var(--ui-panel);
 }
 .tableWrap table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: 12px;
+  line-height: 1.5;
 }
 .tableWrap th,
 .tableWrap td {
-  padding: 6px 9px;
+  padding: 7px 10px;
   border-bottom: 1px solid var(--ui-line);
   text-align: left;
   vertical-align: top;
 }
 .tableWrap th {
   font-weight: 600;
+  white-space: nowrap;
   background: var(--ui-raised);
   color: var(--ui-text);
+}
+.tableWrap td:first-child {
+  white-space: nowrap;
+  color: var(--ui-text);
+  font-variant-numeric: tabular-nums;
+}
+.tableWrap td:not(:first-child) {
+  min-width: 160px;
+  max-width: 280px;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 .tableWrap tr:last-child td {
   border-bottom: 0;

@@ -359,8 +359,8 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     const permission = items().find((i) => i.kind === 'permission');
     if (permission?.kind !== 'permission') throw Error('缺少权限卡');
     expect(finished).toBe(false);
-    expect(items()).toContainEqual({ kind: 'text', text: '正在提案' });
-    expect(items()).toContainEqual({ kind: 'thought', text: '考虑' });
+    expect(items()).toContainEqual(expect.objectContaining({ kind: 'text', text: '正在提案' }));
+    expect(items()).toContainEqual(expect.objectContaining({ kind: 'thought', text: '考虑' }));
     expect(Object.isFrozen(latest?.session.messages)).toBe(true);
     const connection = JSON.parse(readFileSync(join(directory, 'connection.json'), 'utf8')) as {
       pid: number;

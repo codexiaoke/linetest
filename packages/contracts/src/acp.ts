@@ -87,20 +87,57 @@ export const SessionConfigItemSchema = z
     value: IdSchema,
   })
   .refine((item) => item.options.some((o) => o.id === item.value), '会话配置当前值不在可选项中');
-/** 消息按到达顺序携带增量文本、思考及可内联交互的内容。 */
+/** 工具调用执行状态，覆盖 ACP `tool_call` 与 `tool_call_update` 的完整生命周期。 */
+export const ToolCallStatusSchema = z.enum(['pending', 'in_progress', 'completed', 'failed']);
+/** 工具调用记录：在工作日志中以单行活动项展示，点击可展开输入与输出详情。 */
+export const ToolCallItemSchema = z.strictObject({
+  kind: z.literal('tool_call'),
+  toolCallId: IdSchema,
+  title: z.string(),
+  name: z.string().optional(),
+  toolKind: z.string().optional(),
+  status: ToolCallStatusSchema,
+  inputText: z.string().optional(),
+  outputText: z.string().optional(),
+  locations: z.array(z.string()).optional(),
+  startedAt: z.string().optional(),
+  completedAt: z.string().optional(),
+});
+/** 计划清单单条步骤及其执行状态。 */
+export const PlanEntryItemSchema = z.strictObject({
+  content: z.string(),
+  status: z.enum(['pending', 'in_progress', 'completed', 'cancelled']),
+});
+/** ACP 下发的任务计划快照，随后续 `plan` 更新原地刷新。 */
+export const PlanItemSchema = z.strictObject({
+  kind: z.literal('plan'),
+  entries: z.array(PlanEntryItemSchema),
+  updatedAt: z.string().optional(),
+});
+/** 消息按到达顺序携带增量文本、思考、工具调用、计划及可内联交互的内容。 */
 export const ChatItemSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('text'), text: z.string() }),
-  z.strictObject({ kind: z.literal('thought'), text: z.string() }),
+  z.strictObject({ kind: z.literal('text'), text: z.string(), createdAt: z.string().optional() }),
+  z.strictObject({
+    kind: z.literal('thought'),
+    text: z.string(),
+    createdAt: z.string().optional(),
+  }),
+  ToolCallItemSchema,
+  PlanItemSchema,
   z.strictObject({ kind: z.literal('modification'), card: ModificationCardSchema }),
   PermissionCardSchema,
   ClarificationCardSchema,
   SessionConfigItemSchema,
 ]);
-/** 会话中的一条有序消息，允许尚在流式填充的内容。 */
+/** 会话中的一条有序消息，允许尚在流式填充的内容；可选时间戳与回合标记向后兼容旧库。 */
 export const ChatMessageSchema = z.strictObject({
   id: IdSchema,
   role: z.enum(['user', 'agent', 'system']),
   items: z.array(ChatItemSchema),
+  createdAt: z.string().optional(),
+  completedAt: z.string().optional(),
+  turnId: IdSchema.optional(),
+  status: z.enum(['running', 'completed', 'interrupted', 'failed']).optional(),
 });
 /** 右栏保留当前连接状态、会话消息与可切换配置；失败原因可在空态中呈现。 */
 export const AcpSessionSchema = z.strictObject({
@@ -127,8 +164,12 @@ export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 /** 接收快照时使用的 ACP 会话视图。 */
 export type AcpSession = z.infer<typeof AcpSessionSchema>;
 
-/** 在消息内按顺序展示的文本、思考或交互卡。 */
+/** 在消息内按顺序展示的文本、思考、工具调用、计划或交互卡。 */
 export type ChatItem = z.infer<typeof ChatItemSchema>;
+/** 单次 ACP 工具调用的持久化展示记录。 */
+export type ToolCallItem = z.infer<typeof ToolCallItemSchema>;
+/** ACP 计划清单条目。 */
+export type PlanItem = z.infer<typeof PlanItemSchema>;
 
 /** 挂起的权限请求及其确认状态。 */
 export type PermissionCard = z.infer<typeof PermissionCardSchema>;

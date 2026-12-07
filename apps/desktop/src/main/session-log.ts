@@ -5,12 +5,38 @@ import {
   type ChatItem,
   type ChatMessage,
   type ModificationCard,
+  type PlanItem,
+  type ToolCallItem,
 } from '@linetest/contracts';
 import type { WorkIndexDb } from './work-index-db.js';
+
+/** 增量合并 ACP `tool_call` / `tool_call_update` 的输入补丁。 */
+export interface ToolCallPatch {
+  readonly toolCallId: string;
+  readonly title?: string | undefined;
+  readonly name?: string | undefined;
+  readonly toolKind?: string | undefined;
+  readonly status?: ToolCallItem['status'] | undefined;
+  readonly inputText?: string | undefined;
+  readonly outputText?: string | undefined;
+  readonly locations?: readonly string[] | undefined;
+}
+
+const MAX_TOOL_TEXT_CHARS = 8_000;
+const TRUNCATION_PREFIX = '[较早输出已截断]\n\n';
+
+function boundText(value: string | undefined): string | undefined {
+  if (value === undefined) return undefined;
+  if (value.length <= MAX_TOOL_TEXT_CHARS) return value;
+  const tail = value.slice(-MAX_TOOL_TEXT_CHARS).replace(/^[\uDC00-\uDFFF]/u, '');
+  return TRUNCATION_PREFIX + tail;
+}
 
 /** 会话只持有本次连接状态；逐消息持久化后再广播，重开作品从原顺序恢复。 */
 export class SessionLog {
   readonly state: AcpSession;
+  private activeTurnId: string | undefined;
+
   constructor(
     private readonly db: WorkIndexDb,
     private readonly changed: () => void,
@@ -22,34 +48,213 @@ export class SessionLog {
       prompting: false,
     };
   }
+
+  /** 开启新一轮对话：持久化用户消息并记录本轮 `turnId` 与起始时间戳。 */
+  startTurn(text: string): string {
+    const turnId = randomUUID();
+    const now = new Date().toISOString();
+    this.activeTurnId = turnId;
+    const message = ChatMessageSchema.parse({
+      id: randomUUID(),
+      role: 'user',
+      items: [{ kind: 'text', text, createdAt: now }],
+      createdAt: now,
+      turnId,
+    });
+    this.db.saveMessage(message);
+    this.state.messages.push(message);
+    this.changed();
+    return turnId;
+  }
+
+  /** 结束当前对话回合：固化完成时刻与回合终态，供时间线展示“工作了 X 秒”。 */
+  finishTurn(status: 'completed' | 'interrupted' | 'failed') {
+    const turnId = this.activeTurnId;
+    this.activeTurnId = undefined;
+    if (!turnId) return;
+    const now = new Date().toISOString();
+    for (let i = this.state.messages.length - 1; i >= 0; i--) {
+      const msg = this.state.messages[i];
+      if (!msg || msg.role !== 'agent' || msg.turnId !== turnId) continue;
+      let changedItems = false;
+      const items = msg.items.map((item) => {
+        if (
+          item.kind === 'tool_call' &&
+          (item.status === 'pending' || item.status === 'in_progress')
+        ) {
+          changedItems = true;
+          return {
+            ...item,
+            status: status === 'completed' ? ('completed' as const) : ('failed' as const),
+            completedAt: item.completedAt ?? now,
+          };
+        }
+        return item;
+      });
+      if (msg.completedAt === undefined || msg.status !== status || changedItems) {
+        this.replace({
+          ...msg,
+          items,
+          completedAt: now,
+          status,
+        });
+      }
+      break;
+    }
+  }
+
   add(
     role: ChatMessage['role'],
     item: ChatItem,
     persist = (message: ChatMessage) => this.db.saveMessage(message),
   ) {
-    const message = ChatMessageSchema.parse({ id: randomUUID(), role, items: [item] });
+    const now = new Date().toISOString();
+    const stampedItem =
+      item.kind === 'text' || item.kind === 'thought'
+        ? { ...item, createdAt: item.createdAt ?? now }
+        : item;
+    const turnId = role === 'agent' ? this.activeTurnId : undefined;
+    const message = ChatMessageSchema.parse({
+      id: randomUUID(),
+      role,
+      items: [stampedItem],
+      createdAt: now,
+      ...(turnId ? { turnId, status: 'running' as const } : {}),
+    });
     persist(message);
     this.state.messages.push(message);
     this.changed();
     return message.id;
   }
+
   replace(message: ChatMessage) {
     const i = this.state.messages.findIndex((m) => m.id === message.id);
     if (i < 0) throw new Error('消息不存在');
-    this.db.saveMessage(message);
-    this.state.messages[i] = message;
+    const parsed = ChatMessageSchema.parse(message);
+    this.db.saveMessage(parsed);
+    this.state.messages[i] = parsed;
     this.changed();
   }
-  chunk(kind: 'text' | 'thought', text: string) {
+
+  private currentAgentMessage(): ChatMessage | undefined {
     const last = this.state.messages.at(-1);
+    if (!last || last.role !== 'agent') return undefined;
+    if (this.activeTurnId && last.turnId !== this.activeTurnId) return undefined;
+    return last;
+  }
+
+  chunk(kind: 'text' | 'thought', text: string) {
+    if (!text) return;
+    const now = new Date().toISOString();
+    const last = this.currentAgentMessage();
     const tail = last?.items.at(-1);
-    if (last && last.role === 'agent' && tail?.kind === kind) {
+    if (last && tail?.kind === kind) {
       this.replace({
         ...last,
-        items: [...last.items.slice(0, -1), { kind, text: tail.text + text }],
+        items: [
+          ...last.items.slice(0, -1),
+          { kind, text: tail.text + text, createdAt: tail.createdAt ?? now },
+        ],
       });
-    } else this.add('agent', { kind, text });
+      return;
+    }
+    if (last && this.activeTurnId && last.turnId === this.activeTurnId) {
+      this.replace({
+        ...last,
+        items: [...last.items, { kind, text, createdAt: now }],
+      });
+      return;
+    }
+    this.add('agent', { kind, text, createdAt: now });
   }
+
+  /** 原地创建或合并同 `toolCallId` 的工具调用状态，保留调用先后顺序。 */
+  upsertToolCall(patch: ToolCallPatch) {
+    const now = new Date().toISOString();
+    const boundedInput = boundText(patch.inputText);
+    const boundedOutput = boundText(patch.outputText);
+
+    // 优先在当前回合（或最近几条智能体消息）里查找已有 toolCallId 原地更新。
+    for (let mIdx = this.state.messages.length - 1; mIdx >= 0; mIdx--) {
+      const msg = this.state.messages[mIdx];
+      if (!msg) continue;
+      if (this.activeTurnId && msg.turnId && msg.turnId !== this.activeTurnId) break;
+      if (msg.role !== 'agent') continue;
+      const itemIdx = msg.items.findIndex(
+        (it): it is ToolCallItem => it.kind === 'tool_call' && it.toolCallId === patch.toolCallId,
+      );
+      if (itemIdx >= 0) {
+        const prev = msg.items[itemIdx] as ToolCallItem;
+        const nextStatus = patch.status ?? prev.status;
+        const isTerminal = nextStatus === 'completed' || nextStatus === 'failed';
+        const merged: ToolCallItem = {
+          kind: 'tool_call',
+          toolCallId: prev.toolCallId,
+          title: patch.title?.trim() || prev.title,
+          ...((patch.name ?? prev.name) ? { name: patch.name ?? prev.name } : {}),
+          ...((patch.toolKind ?? prev.toolKind)
+            ? { toolKind: patch.toolKind ?? prev.toolKind }
+            : {}),
+          status: nextStatus,
+          ...((boundedInput ?? prev.inputText)
+            ? { inputText: boundedInput ?? prev.inputText }
+            : {}),
+          ...((boundedOutput ?? prev.outputText)
+            ? { outputText: boundedOutput ?? prev.outputText }
+            : {}),
+          ...((patch.locations?.length ? [...patch.locations] : prev.locations)
+            ? { locations: patch.locations?.length ? [...patch.locations] : prev.locations }
+            : {}),
+          startedAt: prev.startedAt ?? now,
+          ...(isTerminal ? { completedAt: prev.completedAt ?? now } : {}),
+        };
+        const items = [...msg.items];
+        items[itemIdx] = merged;
+        this.replace({ ...msg, items });
+        return;
+      }
+    }
+
+    const status = patch.status ?? 'in_progress';
+    const isTerminal = status === 'completed' || status === 'failed';
+    const created: ToolCallItem = {
+      kind: 'tool_call',
+      toolCallId: patch.toolCallId,
+      title: patch.title?.trim() || patch.name?.trim() || '调用工具',
+      ...(patch.name ? { name: patch.name } : {}),
+      ...(patch.toolKind ? { toolKind: patch.toolKind } : {}),
+      status,
+      ...(boundedInput ? { inputText: boundedInput } : {}),
+      ...(boundedOutput ? { outputText: boundedOutput } : {}),
+      ...(patch.locations?.length ? { locations: [...patch.locations] } : {}),
+      startedAt: now,
+      ...(isTerminal ? { completedAt: now } : {}),
+    };
+    const last = this.currentAgentMessage();
+    if (last && this.activeTurnId && last.turnId === this.activeTurnId) {
+      this.replace({ ...last, items: [...last.items, created] });
+    } else {
+      this.add('agent', created);
+    }
+  }
+
+  /** 原地更新当前回合的 ACP 任务计划条目。 */
+  setPlan(entries: PlanItem['entries']) {
+    const now = new Date().toISOString();
+    const nextPlan: PlanItem = { kind: 'plan', entries: [...entries], updatedAt: now };
+    const last = this.currentAgentMessage();
+    if (last && this.activeTurnId && last.turnId === this.activeTurnId) {
+      const idx = last.items.findIndex((it) => it.kind === 'plan');
+      const items =
+        idx >= 0
+          ? last.items.map((it, i) => (i === idx ? nextPlan : it))
+          : [...last.items, nextPlan];
+      this.replace({ ...last, items });
+      return;
+    }
+    this.add('agent', nextPlan);
+  }
+
   card(id: string) {
     for (const message of this.state.messages)
       for (const item of message.items)
@@ -57,6 +262,7 @@ export class SessionLog {
           return { message, card: item.card };
     throw new Error('修改卡不存在');
   }
+
   withCard(message: ChatMessage, card: ModificationCard): ChatMessage {
     return {
       ...message,
@@ -67,30 +273,38 @@ export class SessionLog {
       ),
     };
   }
+
   connect(connection: AcpSession['connection']) {
     this.state.connection = connection;
     this.changed();
   }
+
   configure(options: AcpSession['configOptions']) {
     this.state.configOptions = options;
     this.changed();
   }
+
   setPrompting(prompting: boolean) {
     if (this.state.prompting === prompting) return;
     this.state.prompting = prompting;
     this.changed();
   }
+
   clearMessages() {
+    this.activeTurnId = undefined;
     this.db.clearMessages();
     this.state.messages = [];
     this.changed();
   }
+
   savedSession() {
     return this.db.sessionMeta();
   }
+
   saveSession(sessionId: string, agentKey: string) {
     this.db.saveSessionMeta({ sessionId, agentKey });
   }
+
   clearSavedSession() {
     this.db.clearSessionMeta();
   }

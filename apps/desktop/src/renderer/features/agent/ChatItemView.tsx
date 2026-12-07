@@ -58,6 +58,22 @@ export function ChatItemView({
           </Disclosure>
         </div>
       );
+    case 'tool_call':
+      return <p className={s.messageText}>{item.title}</p>;
+    case 'plan':
+      return (
+        <div className={s.thoughtBlock}>
+          <Disclosure title={`执行计划（${item.entries.length}）`}>
+            <div className={s.thoughtContent}>
+              {item.entries.map((entry, idx) => (
+                <p key={idx} className={s.messageText}>
+                  {entry.content}
+                </p>
+              ))}
+            </div>
+          </Disclosure>
+        </div>
+      );
     case 'session_config':
       return <ConfigSelect config={item} send={send} />;
     case 'clarification':

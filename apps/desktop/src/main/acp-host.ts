@@ -9,21 +9,26 @@ import {
   type ClientConnection,
   type ContentBlock,
   type NewSessionRequest,
+  type PlanEntry,
   type RequestPermissionRequest,
   type SessionConfigOption,
+  type ToolCallContent,
+  type ToolCallLocation,
 } from '@agentclientprotocol/sdk';
 import {
   agentCacheKey,
   type AppConfig,
   type CanvasSelectionContext,
+  type PlanItem,
   type PreferredAgent,
   type SessionConfigItem,
+  type ToolCallItem,
   type VideoToolName,
 } from '@linetest/contracts';
 import type { AgentToolDefinition } from '@linetest/plugin-sdk';
 import { AcpPolicy } from './acp-policy.js';
 import { AcpInteractions } from './acp-interactions.js';
-import { SessionLog } from './session-log.js';
+import { SessionLog, type ToolCallPatch } from './session-log.js';
 import { ToolBridgeServer } from './tool-bridge-server.js';
 import { createFileAtomic } from './atomic-fs.js';
 import {
@@ -44,6 +49,126 @@ function formatAcpError(error: unknown, fallback: string): Error {
     if (detail && !error.message.includes(detail)) return new Error(`${error.message}: ${detail}`);
   }
   return error;
+}
+
+function normalizeToolStatus(raw: unknown): ToolCallItem['status'] | undefined {
+  switch (raw) {
+    case 'pending':
+      return 'pending';
+    case 'in_progress':
+    case 'inProgress':
+      return 'in_progress';
+    case 'completed':
+      return 'completed';
+    case 'failed':
+    case 'cancelled':
+      return 'failed';
+    default:
+      return undefined;
+  }
+}
+
+function serializeToolValue(value: unknown): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : undefined;
+  }
+  try {
+    const json = JSON.stringify(value, null, 2);
+    return json && json !== '{}' && json !== '[]' ? json : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function extractToolContentText(
+  content: readonly ToolCallContent[] | null | undefined,
+  rawOutput: unknown,
+): string | undefined {
+  const chunks: string[] = [];
+  if (content) {
+    for (const entry of content) {
+      if (entry.type === 'content' && entry.content.type === 'text') {
+        const text = entry.content.text.trim();
+        if (text) chunks.push(text);
+      } else if (entry.type === 'diff' && 'path' in entry && typeof entry.path === 'string') {
+        chunks.push(`修改文件：${entry.path}`);
+      }
+    }
+  }
+  if (chunks.length > 0) return chunks.join('\n');
+  return serializeToolValue(rawOutput);
+}
+
+function extractToolLocations(
+  locations: readonly ToolCallLocation[] | null | undefined,
+  rawInput: unknown,
+): string[] | undefined {
+  const paths = new Set<string>();
+  if (locations) {
+    for (const loc of locations) {
+      const p = loc.path.trim();
+      if (p) paths.add(p);
+    }
+  }
+  if (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)) {
+    const rec = rawInput as Record<string, unknown>;
+    for (const key of ['path', 'filePath', 'file_path']) {
+      const v = rec[key];
+      if (typeof v === 'string' && v.trim()) paths.add(v.trim());
+    }
+  }
+  return paths.size > 0 ? [...paths] : undefined;
+}
+
+function toToolCallPatch(update: {
+  toolCallId: string;
+  title?: string | null | undefined;
+  name?: string | null | undefined;
+  kind?: string | null | undefined;
+  status?: string | null | undefined;
+  rawInput?: unknown;
+  rawOutput?: unknown;
+  content?: readonly ToolCallContent[] | null | undefined;
+  locations?: readonly ToolCallLocation[] | null | undefined;
+}): ToolCallPatch {
+  const title =
+    typeof update.title === 'string' && update.title.trim() ? update.title.trim() : undefined;
+  const name =
+    typeof update.name === 'string' && update.name.trim() ? update.name.trim() : undefined;
+  const toolKind =
+    typeof update.kind === 'string' && update.kind.trim() ? update.kind.trim() : undefined;
+  const status = normalizeToolStatus(update.status);
+  const inputText = serializeToolValue(update.rawInput);
+  const outputText = extractToolContentText(update.content, update.rawOutput);
+  const locations = extractToolLocations(update.locations, update.rawInput);
+  return {
+    toolCallId: update.toolCallId,
+    ...(title ? { title } : {}),
+    ...(name ? { name } : {}),
+    ...(toolKind ? { toolKind } : {}),
+    ...(status ? { status } : {}),
+    ...(inputText ? { inputText } : {}),
+    ...(outputText ? { outputText } : {}),
+    ...(locations ? { locations } : {}),
+  };
+}
+
+function normalizePlanEntries(entries: readonly PlanEntry[]): PlanItem['entries'] {
+  const out: PlanItem['entries'] = [];
+  for (const entry of entries) {
+    const content = entry.content.trim();
+    if (!content) continue;
+    const status: PlanItem['entries'][number]['status'] =
+      entry.status === 'completed'
+        ? 'completed'
+        : entry.status === 'in_progress'
+          ? 'in_progress'
+          : 'pending';
+    out.push({ content, status });
+  }
+  return out;
 }
 
 interface HostOptions {
@@ -73,6 +198,7 @@ export class AcpHostManager {
   private starting?: Promise<void>;
   private closing?: Promise<void>;
   private prompting = false;
+  private replayingLoad = false;
   private promptAbort: AbortController | undefined;
   private selection: CanvasSelectionContext | undefined;
   private readonly nativeWrites = new Map<string, string[]>();
@@ -156,8 +282,13 @@ export class AcpHostManager {
         return {};
       })
       .onNotification('session/update', ({ params }) => {
-        this.assertSession(params.sessionId);
         const u = params.update;
+        // session/load 回放阶段屏蔽历史消息与工具重放，仅同步最新会话配置选项。
+        if (this.replayingLoad) {
+          if (u.sessionUpdate === 'config_option_update') this.configs(u.configOptions);
+          return;
+        }
+        this.assertSession(params.sessionId);
         if (
           (u.sessionUpdate === 'agent_message_chunk' ||
             u.sessionUpdate === 'agent_thought_chunk') &&
@@ -167,9 +298,18 @@ export class AcpHostManager {
             u.sessionUpdate === 'agent_message_chunk' ? 'text' : 'thought',
             u.content.text,
           );
+        if (u.sessionUpdate === 'tool_call') {
+          this.host.log.upsertToolCall(toToolCallPatch(u));
+        }
+        if (u.sessionUpdate === 'tool_call_update') {
+          this.host.log.upsertToolCall(toToolCallPatch(u));
+          if (u.status === 'completed') this.finishNative(u.toolCallId);
+        }
+        if (u.sessionUpdate === 'plan') {
+          const entries = normalizePlanEntries(u.entries);
+          if (entries.length > 0) this.host.log.setPlan(entries);
+        }
         if (u.sessionUpdate === 'config_option_update') this.configs(u.configOptions);
-        if (u.sessionUpdate === 'tool_call_update' && u.status === 'completed')
-          this.finishNative(u.toolCallId);
       });
   }
   private async connect() {
@@ -242,6 +382,7 @@ export class AcpHostManager {
       let currentOptions: SessionConfigOption[] = [];
       // 适配器声明支持 loadSession 且上次会话归属同一通道时，优先续接历史上下文；失败自动回退新建。
       if (init.agentCapabilities?.loadSession && !isPi && saved && saved.agentKey === agentKey) {
+        this.replayingLoad = true;
         try {
           const loaded = await connection.agent.request(
             'session/load',
@@ -259,6 +400,8 @@ export class AcpHostManager {
               : [];
         } catch {
           host.log.clearSavedSession();
+        } finally {
+          this.replayingLoad = false;
         }
       }
       if (!sessionId) {
@@ -338,7 +481,8 @@ export class AcpHostManager {
           prompt.push({ type: 'image', ...image });
         }
       }
-      this.host.log.add('user', { kind: 'text', text });
+      this.host.log.startTurn(text);
+      let turnOutcome: 'completed' | 'interrupted' | 'failed' = 'completed';
       try {
         await connection.agent.request(
           'session/prompt',
@@ -347,10 +491,16 @@ export class AcpHostManager {
         );
       } catch (e) {
         if (turnAbort.signal.aborted && !this.lifetime.signal.aborted) {
+          turnOutcome = 'interrupted';
+          this.host.log.finishTurn('interrupted');
           this.host.log.add('system', { kind: 'text', text: '已停止本轮生成。' });
           return;
         }
+        turnOutcome = 'failed';
+        this.host.log.finishTurn('failed');
         throw formatAcpError(e, '智能体请求失败');
+      } finally {
+        if (turnOutcome === 'completed') this.host.log.finishTurn('completed');
       }
     } catch (e) {
       if (turnAbort.signal.aborted && !this.lifetime.signal.aborted) {

@@ -11,9 +11,12 @@ import {
 } from '@hugeicons/core-free-icons';
 import type { ClipView, Send } from '../../shared/model';
 import { ChatItemView } from './ChatItemView';
+import { ChatMarkdown } from './ChatMarkdown';
 import { AgentChannelSelect } from './AgentChannelSelect';
 import { AgentModelPicker } from './AgentModelPicker';
 import { SelectedClipQuickBar } from './SelectedClipQuickBar';
+import { groupTimelineBlocks } from './turn-timeline';
+import { WorkLogGroup } from './WorkLogGroup';
 
 import s from './AgentPanel.module.css';
 import cards from './ChatCards.module.css';
@@ -180,49 +183,77 @@ function ConversationPanel({
           </div>
         ) : (
           <div className={s.timeline}>
-            {messages.map((m) => {
-              const copyText =
-                m.role === 'agent'
-                  ? m.items
-                      .flatMap((it) => (it.kind === 'text' ? [it.text] : []))
-                      .join('\n\n')
-                      .trim()
-                  : '';
+            {(() => {
+              const blocks = groupTimelineBlocks(messages, busy);
+              const tailHasLiveWork =
+                busy &&
+                blocks.at(-1)?.kind === 'agent_turn' &&
+                (blocks.at(-1) as Extract<(typeof blocks)[number], { kind: 'agent_turn' }>)
+                  .workEntries.length > 0;
               return (
-                <section key={m.id} className={cards.message} data-role={m.role}>
-                  <div className={cards.messageBody}>
-                    {m.items.map((item, i) => (
-                      <ChatItemView
-                        key={
-                          'requestId' in item
-                            ? item.requestId
-                            : item.kind === 'modification'
-                              ? item.card.cardId
-                              : i
-                        }
-                        item={item}
-                        role={m.role}
-                        previewId={view.status === 'preview' ? view.cardId : undefined}
-                        send={send}
-                      />
-                    ))}
-                  </div>
-                  {copyText && (
-                    <div className={cards.assistantFoot}>
-                      <CopyMessageButton text={copyText} />
+                <>
+                  {blocks.map((block) => {
+                    if (block.kind === 'user') {
+                      return (
+                        <section key={block.id} className={cards.message} data-role="user">
+                          <div className={cards.messageBody}>
+                            <div className={cards.userBubble}>
+                              <ChatMarkdown text={block.text} variant="bubble" />
+                            </div>
+                          </div>
+                        </section>
+                      );
+                    }
+                    if (block.kind === 'system') {
+                      return (
+                        <section key={block.id} className={cards.message} data-role="system">
+                          <div className={cards.messageBody}>
+                            <p className={cards.messageText}>{block.text}</p>
+                          </div>
+                        </section>
+                      );
+                    }
+                    const copyText = block.finalText.trim();
+                    return (
+                      <section key={block.id} className={cards.message} data-role="agent">
+                        <div className={cards.messageBody}>
+                          <WorkLogGroup turn={block} />
+                          {copyText && <ChatMarkdown text={block.finalText} variant="prose" />}
+                          {block.cards.map((item, i) => (
+                            <ChatItemView
+                              key={
+                                'requestId' in item
+                                  ? item.requestId
+                                  : item.kind === 'modification'
+                                    ? item.card.cardId
+                                    : i
+                              }
+                              item={item}
+                              role="agent"
+                              previewId={view.status === 'preview' ? view.cardId : undefined}
+                              send={send}
+                            />
+                          ))}
+                        </div>
+                        {copyText && block.status !== 'running' && (
+                          <div className={cards.assistantFoot}>
+                            <CopyMessageButton text={copyText} />
+                          </div>
+                        )}
+                      </section>
+                    );
+                  })}
+                  {busy && !tailHasLiveWork && (
+                    <div className={s.workingRow} role="status">
+                      <span className={s.workingDot} aria-hidden="true" />
+                      <span>
+                        {connection.status === 'ready' ? '思考与生成中…' : '正在连接本地 ACP 通道…'}
+                      </span>
                     </div>
                   )}
-                </section>
+                </>
               );
-            })}
-            {busy && (
-              <div className={s.workingRow} role="status">
-                <span className={s.workingDot} aria-hidden="true" />
-                <span>
-                  {connection.status === 'ready' ? '思考与生成中…' : '正在连接本地 ACP 通道…'}
-                </span>
-              </div>
-            )}
+            })()}
           </div>
         )}
       </div>

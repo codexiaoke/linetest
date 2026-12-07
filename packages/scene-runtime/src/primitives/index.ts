@@ -19,6 +19,8 @@ import {
 } from './actions.js';
 import { chartParts } from './charts.js';
 import { quoteParts, tableParts } from './editorial.js';
+import { kanbanParts } from './kanban.js';
+import { mascotParts } from './mascot.js';
 import { metricParts } from './metrics.js';
 import { pipParts } from './pip.js';
 import { graphParts } from './graph.js';
@@ -249,6 +251,10 @@ function content(
       return [card(0), ...metricParts(object, box, font, progress, samples)];
     case 'pip_frame':
       return pipParts(object, box, font, phase);
+    case 'mascot_badge':
+      return mascotParts(object, box, font, phase, samples);
+    case 'kanban_board':
+      return [card(0), ...kanbanParts(object, box, font, progress, samples)];
   }
 }
 

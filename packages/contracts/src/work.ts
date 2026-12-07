@@ -17,6 +17,9 @@ const color = z.string().regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i);
 /** 成片底板纹理类型，仅作用于视频画面，与软件界面外观严格隔离。 */
 export const WorkSurfacePatternSchema = z.enum(['dots', 'grid', 'paper', 'blueprint', 'clean']);
 
+/** 成片字幕外观风格：经典底条（bar）或紧凑圆角深灰胶囊（pill）。 */
+export const WorkSubtitleStyleSchema = z.enum(['bar', 'pill']);
+
 /** 内置 5 套跨领域成片视觉主题预设标识。 */
 export const VisualThemePresetIdSchema = z.enum([
   'cyber_dark',
@@ -34,6 +37,7 @@ export const WorkVisualThemeSchema = z.strictObject({
   fontFamily: IdSchema,
   presetId: VisualThemePresetIdSchema.optional(),
   surfacePattern: WorkSurfacePatternSchema.optional(),
+  subtitleStyle: WorkSubtitleStyleSchema.optional(),
 });
 
 /** 跨领域内置成片视觉风格预设（暗黑流光、米白纸稿、工程蓝图、评测浅灰、暖白文档）。 */
@@ -238,6 +242,8 @@ export const WorkDocumentSchema = ProjectedWorkSchema.refine(
 );
 /** 成片底板纹理类型。 */
 export type WorkSurfacePattern = z.infer<typeof WorkSurfacePatternSchema>;
+/** 成片字幕外观风格。 */
+export type WorkSubtitleStyle = z.infer<typeof WorkSubtitleStyleSchema>;
 /** 内置成片风格预设 ID。 */
 export type VisualThemePresetId = z.infer<typeof VisualThemePresetIdSchema>;
 /** 作品成片主题，与全局 UI 主题独立。 */

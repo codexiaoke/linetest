@@ -120,3 +120,14 @@
   color: var(--ui-muted);
   line-height: 1.4;
 }
+.subtitleStyleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 8px 4px;
+  border-top: 1px solid var(--ui-line);
+  font-size: 11px;
+  color: var(--ui-muted);
+}

@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { createMediaClip, mediaTrackKind, TICKS_PER_SECOND } from '@linetest/contracts';
+import {
+  createMediaClip,
+  mediaTrackKind,
+  SFX_PRESET_CATALOG,
+  TICKS_PER_SECOND,
+} from '@linetest/contracts';
 import { Add01Icon, AudioWave01Icon, PlusSignIcon } from '@hugeicons/core-free-icons';
 import {
   clearActiveTimelineDrag,
@@ -157,6 +162,44 @@ export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
           </div>
         )}
       </div>
+
+      {category === 'music' && (
+        <div className={cardStyles.section}>
+          <h3>内置微音效</h3>
+          <div className={cardStyles.library}>
+            {SFX_PRESET_CATALOG.map((sfx) => (
+              <Button
+                key={sfx.id}
+                className={cardStyles.primitive}
+                aria-label={sfx.label}
+                data-kind="sfx"
+                data-sfx-id={sfx.id}
+                disabled={!editable}
+                title={sfx.description + '（点击插入当前播放头）'}
+                onClick={() =>
+                  editable &&
+                  void send({
+                    type: 'insert_sfx',
+                    sfxId: sfx.id,
+                    startTick: tick,
+                    ...(audioTrack ? { trackId: audioTrack.id } : {}),
+                  })
+                }
+              >
+                <span className={cardStyles.sample}>
+                  <Icon icon={AudioWave01Icon} size={18} />
+                </span>
+                <span className={cardStyles.label}>
+                  {sfx.label}
+                  <small className={cardStyles.runtime}>
+                    {(sfx.durationTicks / TICKS_PER_SECOND).toFixed(2)}s
+                  </small>
+                </span>
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className={cardStyles.section}>
         <h3>音频处理</h3>

@@ -85,7 +85,12 @@ export const PluginStatusSummarySchema = z.strictObject({
 export type PluginStatusSummary = z.infer<typeof PluginStatusSummarySchema>;
 
 /** 内置可一键插入的确定性代码舞台模板标识（Three.js / Canvas 2D）。 */
-export const SceneTemplateIdSchema = z.enum(['three_hero_stage', 'canvas_blueprint_orbit']);
+export const SceneTemplateIdSchema = z.enum([
+  'three_hero_stage',
+  'canvas_blueprint_orbit',
+  'canvas_corkboard_stage',
+  'canvas_wish_pond_stage',
+]);
 export type SceneTemplateId = z.infer<typeof SceneTemplateIdSchema>;
 
 /** 内置 3D / Canvas 2D 舞台模板元数据目录，供左侧元素库展示与主进程生成代码复用。 */
@@ -104,11 +109,95 @@ export const SCENE_TEMPLATE_CATALOG = [
     runtime: 'canvas2d',
     durationTicks: 240_000,
   },
+  {
+    id: 'canvas_corkboard_stage',
+    label: '软木板天平舞台',
+    description: 'Canvas 2D 暖木射灯软木板 + 物理阻尼木质天平跷跷板，适合取舍对比与故事叙事',
+    runtime: 'canvas2d',
+    durationTicks: 240_000,
+  },
+  {
+    id: 'canvas_wish_pond_stage',
+    label: '星夜许愿池舞台',
+    description: 'Canvas 2D 2.5D 星月夜空 + 暖光路灯 + 喷泉许愿池与图标陈列架，适合开场引入',
+    runtime: 'canvas2d',
+    durationTicks: 240_000,
+  },
 ] as const satisfies readonly {
   readonly id: SceneTemplateId;
   readonly label: string;
   readonly description: string;
   readonly runtime: 'three' | 'canvas2d';
+  readonly durationTicks: number;
+}[];
+
+/** 内置零依赖程序化微音效预设标识。 */
+export const SfxPresetIdSchema = z.enum([
+  'pop',
+  'whoosh',
+  'ding',
+  'check',
+  'type',
+  'swoosh',
+  'stamp',
+  'chime',
+]);
+export type SfxPresetId = z.infer<typeof SfxPresetIdSchema>;
+
+/** 内置程序化微音效目录，统一 16-bit 48kHz PCM WAV 合成与音轨混音导出。 */
+export const SFX_PRESET_CATALOG = [
+  {
+    id: 'pop',
+    label: '弹出气泡',
+    description: '轻快弹性上滑音，适合卡片、贴纸与角色弹入',
+    durationTicks: 10_800,
+  },
+  {
+    id: 'whoosh',
+    label: '切场风声',
+    description: '柔和滤波扫频，适合推拉转场与大卡片滑入',
+    durationTicks: 21_600,
+  },
+  {
+    id: 'ding',
+    label: '灵光叮声',
+    description: '清脆泛音钟声，适合灵感灯泡、重点揭晓与结论点亮',
+    durationTicks: 33_000,
+  },
+  {
+    id: 'check',
+    label: '任务打勾',
+    description: '清亮上行双音，适合待办勾选、通过验收与状态确认',
+    durationTicks: 16_800,
+  },
+  {
+    id: 'type',
+    label: '轻快敲键',
+    description: '短促木质击键声，适合打字机文字与代码步进',
+    durationTicks: 7_200,
+  },
+  {
+    id: 'swoosh',
+    label: '荧光笔扫过',
+    description: '高频柔和擦划声，适合荧光笔高亮、花括号与下划线绘制',
+    durationTicks: 18_000,
+  },
+  {
+    id: 'stamp',
+    label: '印章落印',
+    description: '低频扎实闷击，适合印章盖下与关键结论定锤',
+    durationTicks: 13_200,
+  },
+  {
+    id: 'chime',
+    label: '收尾和弦',
+    description: '温暖大三和弦铃音，适合章节收束与片尾总结',
+    durationTicks: 48_000,
+  },
+] as const satisfies readonly {
+  readonly id: SfxPresetId;
+  readonly label: string;
+  readonly description: string;
   readonly durationTicks: number;
 }[];
 
@@ -223,6 +312,13 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('insert_scene_template'),
     templateId: SceneTemplateIdSchema,
+    startTick: TickSchema.nonnegative(),
+    trackId: IdSchema.optional(),
+  }),
+  /** 合成内置程序化微音效 WAV 归档并插入音轨，支持撤销与混音导出。 */
+  z.strictObject({
+    type: z.literal('insert_sfx'),
+    sfxId: SfxPresetIdSchema,
     startTick: TickSchema.nonnegative(),
     trackId: IdSchema.optional(),
   }),

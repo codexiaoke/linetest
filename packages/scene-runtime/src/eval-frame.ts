@@ -50,7 +50,7 @@ function evaluateLayer(
   // 首末可见帧对应进度两端，单帧场景直接展示完整信息。
   const progress = totalFrames <= 1 ? 1 : localFrame / (totalFrames - 1);
   if (trackKind === 'voice' || trackKind === 'cue') {
-    layer.elements = evaluateSubtitle(clip, tick, box, view, subtitleRow);
+    layer.elements = evaluateSubtitle(clip, tick, box, view, subtitleRow, work.theme.subtitleStyle);
     if (!layer.elements.length) return;
   } else if (payload.kind === 'primitive_scene') {
     const phase = clamp(

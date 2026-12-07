@@ -8,12 +8,13 @@ import { TRANSITIONS } from '../../../shared/model';
 import { addClip } from '../clip-factory';
 import { renderActions, resourceProps } from './resource-fixture';
 
-it('元素库按四组展示十五张带 SVG 的卡片，点击在播放头自动选轨且不包含特效与转场', () => {
+it('元素库按五组展示十九张带 SVG 的卡片，点击在播放头自动选轨且不包含特效与转场', () => {
   const props = resourceProps();
   const { html, click } = renderActions(<ComponentsTab {...props} />);
   const sections = html.split(/<h3>(.*?)<\/h3>/).slice(1);
   expect(sections.filter((_, i) => i % 2 === 0)).toEqual([
     '数据与对比',
+    '贴纸与叙事',
     '媒体与引用',
     '代码与原理',
     '3D 与动效舞台',
@@ -24,19 +25,27 @@ it('元素库按四组展示十五张带 SVG 的卡片，点击在播放头自�
       .map((section) => Array.from(section.matchAll(/data-kind="([^"]+)"/g), (match) => match[1])),
   ).toEqual([
     ['data_chart', 'compare_table', 'metric_hud'],
+    ['mascot_badge', 'kanban_board'],
     ['quote_card', 'pip_frame', 'callout_card', 'narration'],
     ['code_stepper', 'terminal_box', 'diagram_graph', 'queue_track', 'matrix_grid', 'math_formula'],
-    ['three_hero_stage', 'canvas_blueprint_orbit'],
+    [
+      'three_hero_stage',
+      'canvas_blueprint_orbit',
+      'canvas_corkboard_stage',
+      'canvas_wish_pond_stage',
+    ],
   ]);
   const cards = Array.from(
     html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
-  expect(cards).toHaveLength(15);
+  expect(cards).toHaveLength(19);
   for (const [, , body] of cards) expect(body).toContain('<svg');
   for (const [name, trackId, startTick] of [
     ['数据图表', 'main', 240000],
     ['对比表', 'main', 240000],
     ['数据 HUD', 'main', 240000],
+    ['贴纸角色', 'overlay', 90000],
+    ['故事看板', 'main', 240000],
     ['引用卡片', 'overlay', 90000],
     ['画中画框', 'overlay', 90000],
     ['字幕', 'voice', 90000],
@@ -217,5 +226,13 @@ it('音频抽屉默认分离音乐音效与 TTS 配音，紧凑列表可一键�
       clipId: clip.id,
       effect: expect.objectContaining({ kind: 'gain' }),
     }),
+  });
+  expect(html).toContain('内置微音效');
+  click('弹出气泡');
+  expect(props.send).toHaveBeenLastCalledWith({
+    type: 'insert_sfx',
+    sfxId: 'pop',
+    startTick: props.tick,
+    trackId: 'audio',
   });
 });

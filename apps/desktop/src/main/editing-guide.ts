@@ -34,7 +34,7 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 
 ## 选择成片主题
 
-用 \`propose_timeline_edit\` 提议 \`set_visual_theme\`。命令的 \`visualTheme\` 要传所选预设的完整色板、字体、\`presetId\` 与 \`surfacePattern\`。例如工程蓝图命令为 \`{"type":"set_visual_theme","visualTheme":{"presetId":"blueprint","surfacePattern":"blueprint","background":"#0d2542","foreground":"#e0f2fe","accent":"#38bdf8","fontFamily":"sans-serif"}}\`。
+用 \`propose_timeline_edit\` 提议 \`set_visual_theme\`。命令的 \`visualTheme\` 要传所选预设的完整色板、字体、\`presetId\` 与 \`surfacePattern\`，并可选 \`subtitleStyle\`（\`"bar"\` 经典底条或 \`"pill"\` 紧凑圆角深灰胶囊）。例如工程蓝图命令为 \`{"type":"set_visual_theme","visualTheme":{"presetId":"blueprint","surfacePattern":"blueprint","subtitleStyle":"pill","background":"#0d2542","foreground":"#e0f2fe","accent":"#38bdf8","fontFamily":"sans-serif"}}\`。
 
 | presetId | 用途 | surfacePattern | background / foreground / accent | fontFamily |
 | --- | --- | --- | --- | --- |
@@ -61,7 +61,7 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 
 转场可选硬切 \`cut\`、叠化 \`fade\`、推进 \`push\`、滑入 \`slide\`、擦除 \`wipe\`、语义变形 \`semantic_morph\`、缩放叠化 \`zoom_dissolve\`、过黑 \`dip_black\`、过白 \`dip_white\`。对推进、滑入、擦除可用 \`direction\` 指定 \`left\`、\`right\`、\`up\` 或 \`down\`。
 
-## 12 类原语（\`PrimitiveObject\`）
+## 14 类原语（\`PrimitiveObject\`）
 1. \`code_stepper\`：\`{ id, kind: "code_stepper", label?, language: "ts", steps: ["step1", "step2"] }\`（每步 <=10 行，单行 <=58 字符）
 2. \`terminal_box\`：\`{ id, kind: "terminal_box", label?, lines: ["$ cmd", "output"] }\`（3-7 行最佳）
 3. \`diagram_graph\`：\`{ id, kind: "diagram_graph", label?, nodes: [{ id, label }], edges: [{ id, from, to, label? }] }\`（edges 端点必须在 nodes 中，3-6 节点最佳）
@@ -75,6 +75,10 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 10. \`compare_table\` 的 \`columns\` 至少含两个列名，\`rows\` 至少一行。每行含唯一 \`id\` 和至少两个字符串或数值组成的 \`cells\`，可填布尔 \`highlight\`。可填 \`title\` 和从零开始的非负整数 \`highlightColumn\`。按列对齐单元格，在讲到差异时安排 \`compare\`。
 11. \`metric_hud\` 填写 \`title\` 和非空 \`metrics\`。\`layout\` 可选大数字 \`counter\`（默认）、指标并列 \`kpi_row\`、里程碑 \`timeline\`。每项含唯一 \`id\`、\`label\`、数字或字符串 \`value\`，可填数字 \`fromValue\`、文字 \`unit\`、布尔 \`accent\`。数字变化配 \`count\`，逐项讲解配 \`step\`。
 12. \`pip_frame\` 的 \`style\` 可选圆框 \`circle\`、圆角框 \`rounded\`（默认）、浏览器框 \`browser_window\`、设备卡 \`device_card\`。可填 \`title\`、\`subtitle\`、\`speaker\`、\`badge\`。画中画素材另放媒体片段，在讲者接话或演示开始时安排 \`highlight\`。
+13. \`mascot_badge\` 贴纸风讲解角色：\`mood\` 可选 \`happy\` / \`thinking\` / \`confused\` / \`sweat\` / \`idea\` / \`pray\` / \`confident\` / \`surprised\`，\`style\` 可选 \`monocle\`（默认）/ \`classic\` / \`minimal\`，可填 \`name\`、\`speech\`、\`accentColor\`；配合 \`step\`（\`params: { mood }\`）切换表情或 \`highlight\` 触发弹跳。
+14. \`kanban_board\` 通用纸艺故事卡与多栏看板：\`layout\` 可选 \`story_card\`（彩色标签行故事卡）或 \`columns\`（多栏贴纸看板，如 P0/P1/P2），必填 \`title\` 与非空 \`columns\`（每栏含 \`id\`、\`title\`、可选 \`tag\`、\`tone\`: \`accent|warm|cool|muted\` 及非空 \`cards\`），可配合 \`fill\` / \`step\` / \`highlight\` 逐条推进或聚焦。
+
+内置舞台模板（\`insert_scene_template\`）支持 4 套：\`three_hero_stage\`、\`canvas_blueprint_orbit\`、\`canvas_corkboard_stage\`（软木板+物理天平）、\`canvas_wish_pond_stage\`（星夜许愿池+展示架）；内置微音效（\`insert_sfx\`）支持 8 种：\`pop\` / \`whoosh\` / \`ding\` / \`check\` / \`type\` / \`swoosh\` / \`stamp\` / \`chime\`。
 
 上述动作的 \`targetId\` 均填写原语对象本身的 \`id\`。
 

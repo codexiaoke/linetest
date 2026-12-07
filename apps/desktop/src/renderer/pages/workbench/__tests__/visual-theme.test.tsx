@@ -52,4 +52,6 @@ it.each(['base', 'preview'] as const)('成片风格在 %s 状态按宿主快照�
       command: { type: 'set_visual_theme', visualTheme: preset.theme },
     });
   }
+  expect(html).toContain('经典底条');
+  expect(html).toContain('圆角胶囊');
 });

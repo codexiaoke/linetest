@@ -24,6 +24,25 @@ const frameStyles = [
   { value: 'browser_window', label: '浏览器窗口' },
   { value: 'device_card', label: '设备卡片' },
 ];
+const mascotMoods = [
+  { value: 'happy', label: '微笑眨眼' },
+  { value: 'thinking', label: '托腮思考' },
+  { value: 'confused', label: '疑问问号' },
+  { value: 'sweat', label: '冒汗无奈' },
+  { value: 'idea', label: '灵光灯泡' },
+  { value: 'pray', label: '双手合十' },
+  { value: 'confident', label: '自信挑眉' },
+  { value: 'surprised', label: '惊讶张嘴' },
+];
+const mascotStyles = [
+  { value: 'monocle', label: '单边眼镜学者' },
+  { value: 'classic', label: '经典圆脸贴纸' },
+  { value: 'minimal', label: '极简线稿贴纸' },
+];
+const kanbanLayouts = [
+  { value: 'story_card', label: '故事卡片（彩色标签行）' },
+  { value: 'columns', label: '多栏看板（如 P0/P1/P2）' },
+];
 
 function fields(obj: Obj) {
   function text(name: string, label: string, value = '', multiline = false) {
@@ -94,6 +113,21 @@ function fields(obj: Obj) {
         text('speaker', '主讲人', obj.speaker),
         text('badge', '徽章', obj.badge),
       ];
+    case 'mascot_badge':
+      return [
+        select('mood', '表情情绪', obj.mood, mascotMoods),
+        select('style', '贴纸造型', obj.style, mascotStyles),
+        text('name', '底部名牌', obj.name),
+        text('speech', '顶部气泡台词', obj.speech),
+        text('accentColor', '角色强调色（#RRGGBB，可留空）', obj.accentColor),
+      ];
+    case 'kanban_board':
+      return [
+        select('layout', '看板布局', obj.layout, kanbanLayouts),
+        text('title', '看板标题', obj.title),
+        text('badge', '徽章', obj.badge),
+        text('columns', '分栏与卡片（JSON）', JSON.stringify(obj.columns), true),
+      ];
   }
 }
 
@@ -159,6 +193,21 @@ function editedFields(obj: Obj, form: FormData) {
         subtitle: optional('subtitle'),
         speaker: optional('speaker'),
         badge: optional('badge'),
+      };
+    case 'mascot_badge':
+      return {
+        mood: read('mood'),
+        style: read('style'),
+        name: optional('name'),
+        speech: optional('speech'),
+        accentColor: optional('accentColor'),
+      };
+    case 'kanban_board':
+      return {
+        layout: read('layout'),
+        title: read('title'),
+        badge: optional('badge'),
+        columns: json('columns', '分栏与卡片'),
       };
   }
 }

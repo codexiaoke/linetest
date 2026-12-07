@@ -22,6 +22,8 @@ export const ELEMENT_CLIP_NAMES = {
   compare_table: '对比表',
   metric_hud: '数据 HUD',
   pip_frame: '画中画框',
+  mascot_badge: '贴纸角色',
+  kanban_board: '故事看板',
   narration: '字幕',
 } as const;
 
@@ -183,6 +185,46 @@ function defaultPrimitive(kind: PrimitiveObject['kind'], id: string): PrimitiveO
         subtitle: '主讲人实时解说',
         speaker: '主讲人',
         badge: 'LIVE',
+      };
+    case 'mascot_badge':
+      return {
+        id,
+        kind,
+        mood: 'happy',
+        style: 'monocle',
+        name: '讲师贴纸',
+        speech: '先拆清需求，再动手实现',
+      };
+    case 'kanban_board':
+      return {
+        id,
+        kind,
+        layout: 'story_card',
+        title: '结构化故事卡',
+        badge: 'STORY',
+        columns: [
+          {
+            id: 'role',
+            title: '作为',
+            tag: '角色',
+            tone: 'warm',
+            cards: [{ id: 'c1', label: '高频使用工具的核心用户' }],
+          },
+          {
+            id: 'goal',
+            title: '我想要',
+            tag: '功能',
+            tone: 'cool',
+            cards: [{ id: 'c2', label: '按优先级快速筛选关键事项', highlight: true }],
+          },
+          {
+            id: 'value',
+            title: '以便',
+            tag: '价值',
+            tone: 'accent',
+            cards: [{ id: 'c3', label: '把有限精力投入到最高产出上' }],
+          },
+        ],
       };
   }
 }

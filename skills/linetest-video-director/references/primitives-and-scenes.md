@@ -1,6 +1,6 @@
 # Linetest 内置原语与自定义画面规范
 
-## 一、12 类内置视觉原语（`PrimitiveObject`）
+## 一、14 类内置视觉原语（`PrimitiveObject`）
 
 所有原语均拥有公共字段：`id`（必填，场景内唯一）、`label`（可选标题）、`morphId`（可选，供相邻片段 `semantic_morph` 对应）。
 
@@ -120,6 +120,10 @@
 10. `compare_table` 的 `columns` 至少含两个列名，`rows` 至少一行。每行含唯一 `id` 和至少两个字符串或数值组成的 `cells`，可填布尔 `highlight`。可填 `title` 和从零开始的非负整数 `highlightColumn`。按列对齐单元格，在讲到差异时安排 `compare`。
 11. `metric_hud` 填写 `title` 和非空 `metrics`。`layout` 可选大数字 `counter`（默认）、指标并列 `kpi_row`、里程碑 `timeline`。每项含唯一 `id`、`label`、数字或字符串 `value`，可填数字 `fromValue`、文字 `unit`、布尔 `accent`。数字变化配 `count`，逐项讲解配 `step`。
 12. `pip_frame` 的 `style` 可选圆框 `circle`、圆角框 `rounded`（默认）、浏览器框 `browser_window`、设备卡 `device_card`。可填 `title`、`subtitle`、`speaker`、`badge`。画中画素材另放媒体片段，在讲者接话或演示开始时安排 `highlight`。
+13. `mascot_badge` 贴纸风讲解角色：`mood` 可选 `happy`、`thinking`、`confused`、`sweat`、`idea`、`pray`、`confident`、`surprised`，`style` 可选 `monocle`（默认）、`classic`、`minimal`，可填 `name`、`speech`、`accentColor`。配合 `step`（`params: { mood }`）切换情绪或 `highlight` 弹跳。
+14. `kanban_board` 通用纸艺故事卡与多栏看板：`layout` 可选 `story_card`（彩色标签行故事卡）或 `columns`（多栏贴纸看板，如 `P0/P1/P2`），必填 `title` 与非空 `columns`（每栏含 `id`、`title`、可选 `tag`、`tone`: `accent|warm|cool|muted` 及非空 `cards`），配合 `fill` / `step` / `highlight` 逐条推进或聚焦。
+
+> 字幕样式与微音效：`visualTheme.subtitleStyle` 支持 `bar`（经典底条）或 `pill`（紧凑圆角深灰胶囊）；内置舞台模板支持 `three_hero_stage`、`canvas_blueprint_orbit`、`canvas_corkboard_stage`、`canvas_wish_pond_stage`；内置程序化微音效支持 `pop` / `whoosh` / `ding` / `check` / `type` / `swoosh` / `stamp` / `chime`。
 
 上述动作的 `targetId` 均填写原语对象本身的 `id`。
 

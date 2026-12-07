@@ -110,7 +110,8 @@ function renderElement(e: FrameElement, theme: Theme, id: string, arrowId: strin
     if (first) {
       const spans = runs
         .map(
-          (p) => `<tspan fill="${theme[p.ink]}">${escape(p.text.replaceAll('\t', '    '))}</tspan>`,
+          (p) =>
+            `<tspan fill="${escape(p.colorHex ?? theme[p.ink])}">${escape(p.text.replaceAll('\t', '    '))}</tspan>`,
         )
         .join('');
       content += renderText(

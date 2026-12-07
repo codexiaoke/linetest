@@ -37,6 +37,21 @@ export function SceneTemplatePreviewIcon({ kind }: { kind: SceneTemplateId }) {
           <path d="m31 11 13 8 13-8m-13 8v13" />
           <path d="M17 24c-8 6 22 13 51 4" strokeWidth="2.3" />
         </>
+      ) : kind === 'canvas_corkboard_stage' ? (
+        <>
+          <rect x="14" y="6" width="60" height="24" rx="3" opacity=".35" />
+          <path d="M44 14v17M34 31h20" />
+          <path d="M25 18l38-5" strokeWidth="1.9" />
+          <path d="M21 25h8M59 20h8" strokeWidth="1.8" />
+        </>
+      ) : kind === 'canvas_wish_pond_stage' ? (
+        <>
+          <path d="M20 9a5 5 0 1 0 6 6 4 4 0 1 1-6-6Z" fill="currentColor" fillOpacity=".4" />
+          <ellipse cx="42" cy="27" rx="18" ry="5" fill="currentColor" fillOpacity=".18" />
+          <ellipse cx="42" cy="27" rx="10" ry="2.4" opacity=".6" />
+          <rect x="61" y="10" width="15" height="20" rx="2" opacity=".65" />
+          <path d="M64 15h9M64 20h9M64 25h9" opacity=".5" />
+        </>
       ) : (
         <>
           <path
@@ -219,6 +234,23 @@ const PREVIEWS = {
       <rect x="16" y="7" width="56" height="24" rx="4" opacity=".45" />
       <path d="M21 24l8-9 6 7 4-4 6 6" opacity=".6" />
       <rect x="48" y="11" width="19" height="13" rx="3" fill="currentColor" fillOpacity=".26" />
+    </>
+  ),
+  mascot_badge: (
+    <>
+      <circle cx="44" cy="20" r="12" fill="currentColor" fillOpacity=".16" />
+      <circle cx="39.5" cy="18" r="1.4" fill="currentColor" stroke="none" />
+      <circle cx="48.5" cy="18" r="4" />
+      <circle cx="48.5" cy="18" r="1.3" fill="currentColor" stroke="none" />
+      <path d="M40 24q4 3 8 0" />
+    </>
+  ),
+  kanban_board: (
+    <>
+      <rect x="15" y="7" width="17" height="24" rx="3" opacity=".55" />
+      <rect x="35.5" y="7" width="17" height="24" rx="3" fill="currentColor" fillOpacity=".16" />
+      <rect x="56" y="7" width="17" height="24" rx="3" opacity=".55" />
+      <path d="M18 13h11M38.5 13h11M59 13h11" strokeWidth="2.2" />
     </>
   ),
 };

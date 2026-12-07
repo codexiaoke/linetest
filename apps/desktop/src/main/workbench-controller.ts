@@ -5,6 +5,7 @@ import {
   AGENT_PRESETS,
   agentCacheKey,
   AspectRatioSchema,
+  AssetRecordSchema,
   ClipSchema,
   DesktopRequestSchema,
   IdSchema,
@@ -14,6 +15,7 @@ import {
   type ExportPreset,
   type PreferredAgent,
   type SessionConfigItem,
+  type WorkCommand,
   type WorkbenchSnapshot,
   type WorkDocument,
   type WorkSnapshotEntry,
@@ -23,6 +25,7 @@ import { AcpPolicy, workPath } from './acp-policy.js';
 import { ingestAsset, readAssetBytes } from './asset-ingest.js';
 import { createFileAtomic } from './atomic-fs.js';
 import { buildSceneTemplate } from './scene-templates.js';
+import { synthesizeSfxPreset } from './sfx-synth.js';
 import {
   loadCompiledCustomScene,
   transpileCustomSceneSource,
@@ -741,6 +744,82 @@ export class WorkbenchHostController {
         } catch (error) {
           // 清单提交失败时移除本次新文件；提交成功后的撤销保留源码，以供重做。
           if (created && repo.work === before) unlinkSync(workPath(repo.directory, relativePath));
+          throw error;
+        }
+        return;
+      }
+      case 'insert_sfx': {
+        const before = repo.work;
+        const { meta, wav, durationTicks, sha256 } = synthesizeSfxPreset(req.sfxId);
+        const existingTrack = req.trackId
+          ? before.tracks.find((t) => t.id === req.trackId)
+          : before.tracks.find((t) => t.kind === 'audio');
+        if (req.trackId && (!existingTrack || existingTrack.kind !== 'audio')) {
+          throw new Error('找不到目标音频轨道');
+        }
+        const trackId = existingTrack?.id ?? 'track-sfx-' + randomUUID().slice(0, 8);
+        const commands: WorkCommand[] = [];
+        if (!existingTrack) {
+          commands.push({
+            type: 'add_track',
+            track: { id: trackId, kind: 'audio', title: '音效轨' },
+          });
+        }
+        // 相同指纹的内置音效复用已登记素材，避免重复落盘多份一致 WAV。
+        const existingAsset = before.assets.find(
+          (asset) => asset.kind === 'audio' && asset.sha256 === sha256,
+        );
+        const assetId = existingAsset?.id ?? 'sfx-' + meta.id + '-' + sha256.slice(0, 8);
+        const relativePath = 'assets/sfx-' + meta.id + '-' + sha256.slice(0, 8) + '.wav';
+        let needsWrite = false;
+        if (!existingAsset) {
+          const asset = AssetRecordSchema.parse({
+            id: assetId,
+            kind: 'audio',
+            sha256,
+            durationTicks,
+            location: { kind: 'archived', path: relativePath },
+            licenseStatus: 'owned',
+          });
+          commands.push({ type: 'register_asset', asset });
+          needsWrite = true;
+        }
+        let startTick = req.startTick;
+        if (existingTrack) {
+          const occupied = editor.domain
+            .resolve(before)
+            .clips.filter((c) => c.trackId === existingTrack.id)
+            .sort((a, b) => a.range.startTick - b.range.startTick);
+          for (const { range } of occupied) {
+            if (startTick + durationTicks <= range.startTick) break;
+            startTick = Math.max(startTick, range.endTick);
+          }
+        }
+        const clip = ClipSchema.parse({
+          id: randomUUID(),
+          title: '音效 · ' + meta.label,
+          range: { startTick, endTick: startTick + durationTicks },
+          activeTakeId: 'original',
+          takes: [
+            {
+              id: 'original',
+              label: meta.label,
+              payload: { kind: 'media', assetId, stream: 'audio' },
+            },
+          ],
+        });
+        commands.push({ type: 'add_clip', trackId, clip });
+        const fullPath = workPath(repo.directory, relativePath);
+        let written = false;
+        try {
+          editor.command(commands, () => {
+            if (!needsWrite) return;
+            mkdirSync(dirname(fullPath), { recursive: true });
+            createFileAtomic(fullPath, wav);
+            written = true;
+          });
+        } catch (error) {
+          if (written && repo.work === before) unlinkSync(fullPath);
           throw error;
         }
         return;

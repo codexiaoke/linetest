@@ -76,7 +76,13 @@ function VisualThemePicker({ view, send }: { view: WorkView; send: Send }) {
               onClick={() => {
                 setOpen(false);
                 trigger.current?.focus();
-                void send(command({ type: 'set_visual_theme', visualTheme: theme }));
+                const subtitleStyle = view.work.visualTheme.subtitleStyle;
+                void send(
+                  command({
+                    type: 'set_visual_theme',
+                    visualTheme: subtitleStyle ? { ...theme, subtitleStyle } : theme,
+                  }),
+                );
               }}
             >
               <span className={s.swatches} aria-hidden="true">
@@ -91,6 +97,25 @@ function VisualThemePicker({ view, send }: { view: WorkView; send: Send }) {
               {id === selected && <Icon icon={Tick02Icon} size={14} />}
             </Button>
           ))}
+          <div className={s.subtitleStyleRow}>
+            <span>字幕样式</span>
+            <SegmentedControl
+              label="成片字幕样式"
+              value={view.work.visualTheme.subtitleStyle ?? 'bar'}
+              onChange={(subtitleStyle) =>
+                void send(
+                  command({
+                    type: 'set_visual_theme',
+                    visualTheme: { ...view.work.visualTheme, subtitleStyle },
+                  }),
+                )
+              }
+              options={[
+                { value: 'bar', label: '经典底条' },
+                { value: 'pill', label: '圆角胶囊' },
+              ]}
+            />
+          </div>
         </div>
       )}
     </>

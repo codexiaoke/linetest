@@ -14,6 +14,7 @@ import s from './ComponentsTab.module.css';
 
 const ELEMENT_GROUPS: readonly { title: string; kinds: readonly ClipKind[] }[] = [
   { title: '数据与对比', kinds: ['data_chart', 'compare_table', 'metric_hud'] },
+  { title: '贴纸与叙事', kinds: ['mascot_badge', 'kanban_board'] },
   { title: '媒体与引用', kinds: ['quote_card', 'pip_frame', 'callout_card', 'narration'] },
   {
     title: '代码与原理',

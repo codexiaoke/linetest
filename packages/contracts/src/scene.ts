@@ -136,6 +136,51 @@ export const PrimitiveObjectSchema = z.discriminatedUnion('kind', [
     speaker: z.string().optional(),
     badge: z.string().optional(),
   }),
+  /** 贴纸风讲解角色原语：白边贴纸描边 + 8 种情绪 + 3 种造型 + 对话气泡 + 确定性弹跳眨眼动效。 */
+  z.strictObject({
+    ...element,
+    kind: z.literal('mascot_badge'),
+    mood: z
+      .enum(['happy', 'thinking', 'confused', 'sweat', 'idea', 'pray', 'confident', 'surprised'])
+      .default('happy'),
+    style: z.enum(['monocle', 'classic', 'minimal']).default('monocle'),
+    name: z.string().optional(),
+    speech: z.string().optional(),
+    accentColor: z
+      .string()
+      .regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i)
+      .optional(),
+  }),
+  /** 通用纸艺故事卡与多栏优先级看板：支持单卡彩色标签行（story_card）与多栏贴纸看板（columns）。 */
+  z.strictObject({
+    ...element,
+    kind: z.literal('kanban_board'),
+    layout: z.enum(['story_card', 'columns']).default('story_card'),
+    title: z.string(),
+    badge: z.string().optional(),
+    columns: z
+      .array(
+        z.strictObject({
+          id: IdSchema,
+          title: z.string(),
+          tag: z.string().optional(),
+          tone: z.enum(['accent', 'warm', 'cool', 'muted']).default('accent'),
+          cards: z
+            .array(
+              z.strictObject({
+                id: IdSchema,
+                label: z.string(),
+                body: z.string().optional(),
+                highlight: z.boolean().optional(),
+              }),
+            )
+            .min(1)
+            .refine(haveUniqueIds),
+        }),
+      )
+      .min(1)
+      .refine(haveUniqueIds),
+  }),
 ]);
 /** 一个带语义 ID 的技术图形或文字组件。 */
 export type PrimitiveObject = z.infer<typeof PrimitiveObjectSchema>;

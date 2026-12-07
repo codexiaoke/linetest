@@ -48,6 +48,7 @@
 }
 .primitive[data-kind='quote_card'],
 .primitive[data-kind='three_hero_stage'],
+.primitive[data-kind='canvas_wish_pond_stage'],
 .primitive[data-kind='callout_card'],
 .primitive[data-kind='math_formula'],
 .primitive[data-kind='annotation'],
@@ -57,6 +58,8 @@
   --ink: var(--ui-overlay);
 }
 .primitive[data-kind='metric_hud'],
+.primitive[data-kind='mascot_badge'],
+.primitive[data-kind='canvas_corkboard_stage'],
 .primitive[data-kind='queue_track'],
 .primitive[data-kind='focus'],
 .primitive[data-kind='highlighter'],
@@ -64,10 +67,12 @@
   --ink: var(--ui-warning);
 }
 .primitive[data-kind='compare_table'],
+.primitive[data-kind='kanban_board'],
 .primitive[data-kind='pip_frame'],
 .primitive[data-kind='matrix_grid'],
 .primitive[data-kind='privacy'],
 .primitive[data-kind='gain'],
+.primitive[data-kind='sfx'],
 .primitive[data-kind='slide'] {
   --ink: var(--ui-audio);
 }

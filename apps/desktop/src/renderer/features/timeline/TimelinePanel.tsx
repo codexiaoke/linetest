@@ -14,7 +14,6 @@ import { Cancel01Icon, MagnetIcon, PlusSignIcon, TimelineIcon } from '@hugeicons
 import {
   createMediaClip,
   TICKS_PER_SECOND,
-  type EffectSpec,
   type TrackKind,
   type TransitionSpec,
   type WorkCommand,
@@ -37,6 +36,7 @@ import {
   TRACK_KIND_TITLES,
   trackRanges,
   TRANSITIONS,
+  type EffectPresetKind,
   type ClipView,
   type Send,
   type TimelineDragPayload,
@@ -724,7 +724,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
   );
 
   const handleDropEffect = useCallback(
-    (targetClip: ClipView, kind: EffectSpec['kind']) => {
+    (targetClip: ClipView, kind: EffectPresetKind) => {
       if (!baseEditable || targetClip.locks.locked) return;
       select(targetClip.id);
       void send(command(buildAddEffectCommand(kind, targetClip, crypto.randomUUID())));

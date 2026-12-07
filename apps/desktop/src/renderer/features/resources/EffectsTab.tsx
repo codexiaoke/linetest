@@ -9,8 +9,8 @@ type VisualEffectKind = keyof typeof VISUAL_EFFECT_NAMES;
 
 const EFFECT_GROUPS: readonly { title: string; kinds: readonly VisualEffectKind[] }[] = [
   { title: '镜头运镜', kinds: ['zoom', 'focus'] },
-  { title: '演示增强', kinds: ['cursor', 'annotation'] },
-  { title: '隐私保护', kinds: ['privacy'] },
+  { title: '标注高亮', kinds: ['annotation', 'highlighter', 'brace', 'stamp'] },
+  { title: '演示与隐私', kinds: ['cursor', 'privacy'] },
 ];
 
 /** 视觉特效面板按运镜、演示与隐私分组呈现，支持点击选中片段或直接拖放到时间轴片段上。 */
@@ -33,6 +33,7 @@ export function EffectsTab({ view, clip, send }: ResourcePanelProps) {
                 key={kind}
                 className={s.dragHost}
                 draggable={base}
+                title={tip}
                 onDragStart={(e) => {
                   if (!base) return;
                   writeTimelineDrag(e.dataTransfer, { kind: 'effect', effectKind: kind });
@@ -43,7 +44,6 @@ export function EffectsTab({ view, clip, send }: ResourcePanelProps) {
                   className={s.primitive}
                   data-kind={kind}
                   disabled={!editable}
-                  title={tip}
                   onClick={() =>
                     clip && void send(command(addEffect(kind, clip, crypto.randomUUID())))
                   }

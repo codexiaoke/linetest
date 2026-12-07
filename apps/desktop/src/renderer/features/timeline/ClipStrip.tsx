@@ -2,13 +2,9 @@ import { useState, useRef, useMemo } from 'react';
 import { Link04Icon, LockIcon } from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../shared/ui';
 import { useDrag } from '@use-gesture/react';
+import { TICKS_PER_SECOND, type AssetRecord, type TickRange } from '@linetest/contracts';
 import {
-  TICKS_PER_SECOND,
-  type AssetRecord,
-  type EffectSpec,
-  type TickRange,
-} from '@linetest/contracts';
-import {
+  type EffectPresetKind,
   type ClipView,
   type Timing,
   type Send,
@@ -52,7 +48,7 @@ interface StripProps {
   onGroupDrag?: (deltaTicks: number, done: boolean) => void;
   send: Send;
   rangesForTrack?: (trackId: string, excludeClipId: string) => readonly TickRange[];
-  onDropEffect?: (clip: ClipView, kind: EffectSpec['kind']) => void;
+  onDropEffect?: (clip: ClipView, kind: EffectPresetKind) => void;
   onMoveToNewTrack?: (clip: ClipView, startTick: number, zone: 'overlay' | 'audio') => void;
 }
 

@@ -266,6 +266,18 @@
 .transitionDropGhost[data-transition-kind='semantic_morph'] {
   --ink: var(--ui-success);
 }
+.lane .transition[data-transition-kind='zoom_dissolve'],
+.transitionDropGhost[data-transition-kind='zoom_dissolve'] {
+  --ink: var(--ui-overlay);
+}
+.lane .transition[data-transition-kind='dip_black'],
+.transitionDropGhost[data-transition-kind='dip_black'] {
+  --ink: var(--ui-muted);
+}
+.lane .transition[data-transition-kind='dip_white'],
+.transitionDropGhost[data-transition-kind='dip_white'] {
+  --ink: var(--ui-text);
+}
 .lane .transition {
   width: auto;
   border: 1px solid color-mix(in srgb, var(--ink) 55%, var(--ui-border));

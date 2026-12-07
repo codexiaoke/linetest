@@ -22,6 +22,9 @@ export const ELEMENT_CLIP_NAMES = {
 
 export type ElementClipKind = keyof typeof ELEMENT_CLIP_NAMES;
 
+/** 资源卡可以代表同一种标注特效的不同形状，落入片段时再生成正式特效。 */
+export type EffectPresetKind = EffectSpec['kind'] | 'highlighter' | 'brace' | 'stamp';
+
 /** 从左侧资源面板拖向时间轴的结构化载荷。 */
 export type TimelineDragPayload =
   | {
@@ -37,7 +40,7 @@ export type TimelineDragPayload =
       preferredTrackKind: TrackKind;
       durationTicks: number;
     }
-  | { kind: 'effect'; effectKind: EffectSpec['kind'] }
+  | { kind: 'effect'; effectKind: EffectPresetKind }
   | { kind: 'transition'; transitionKind: keyof typeof TRANSITIONS };
 
 let activeDrag: TimelineDragPayload | undefined;
@@ -161,7 +164,7 @@ export function buildElementClip(
 
 /** 构建单片段特效追加命令，供点击或拖拽到片段上复用。 */
 export function buildAddEffectCommand(
-  kind: EffectSpec['kind'],
+  kind: EffectPresetKind,
   clip: ClipView,
   id: string,
 ): WorkCommand {
@@ -170,11 +173,24 @@ export function buildAddEffectCommand(
   function effect(): EffectSpec {
     switch (kind) {
       case 'zoom':
-        return { ...base, kind, region, scale: 1.3 };
+        return { ...base, kind, region, scale: 1.3, enterFraction: 0.22, exitFraction: 0.22 };
       case 'focus':
-        return { ...base, kind, region, dim: 0.5 };
+        return { ...base, kind, region, dim: 0.5, enterFraction: 0.22, exitFraction: 0.22 };
       case 'annotation':
         return { ...base, kind, region, shape: 'circle' };
+      case 'highlighter':
+        return { ...base, kind: 'annotation', region, shape: kind, color: '#facc15' };
+      case 'brace':
+        return { ...base, kind: 'annotation', region, shape: kind, label: '核心区域' };
+      case 'stamp':
+        return {
+          ...base,
+          kind: 'annotation',
+          region,
+          shape: kind,
+          label: '重点',
+          color: '#dc2626',
+        };
       case 'privacy':
         return { ...base, kind, region, mode: 'blur' };
       case 'cursor':

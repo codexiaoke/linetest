@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
-import { DesktopRequestSchema } from '@linetest/contracts';
+import { DesktopRequestSchema, WORK_VISUAL_THEME_PRESETS } from '@linetest/contracts';
 import { AgentPanel } from '../AgentPanel';
 import { customAgentRequest } from '../AgentChannelSelect';
 import { partitionSessionConfigs } from '../AgentModelPicker';
@@ -344,4 +344,47 @@ it('输入栏权限选择器按档位展示对应标签与高亮状态', () => {
   );
   expect(fullHtml).toContain('aria-label="智能体权限：完全访问"');
   expect(fullHtml).toContain('data-elevated="true"');
+});
+
+it('修改卡以中文显示成片风格、标注形状和转场方向', () => {
+  for (const preset of WORK_VISUAL_THEME_PRESETS) {
+    expect(describeCommand({ type: 'set_visual_theme', visualTheme: preset.theme }).target).toBe(
+      '成片风格 · ' + preset.label,
+    );
+  }
+  for (const type of ['add_effect', 'update_effect'] as const) {
+    for (const [shape, label] of [
+      ['highlighter', '荧光笔'],
+      ['brace', '花括号'],
+      ['stamp', '印章'],
+      ['circle', '圈注'],
+    ] as const) {
+      const effect = {
+        kind: 'annotation',
+        id: 'effect',
+        shape,
+        region: { x: 0, y: 0, width: 1, height: 1 },
+        range: { startTick: 0, endTick: 60000 },
+      } as const;
+      expect(describeCommand({ type, clipId: '片头', effect }).target).toBe('片头 · ' + label);
+    }
+  }
+  for (const type of ['add_transition', 'update_transition'] as const) {
+    for (const [kind, label] of [
+      ['zoom_dissolve', '缩放溶解'],
+      ['dip_black', '黑场过渡'],
+      ['dip_white', '白场过渡'],
+      ['push', '向左推移'],
+    ] as const) {
+      const transition = {
+        kind,
+        id: 'seam',
+        fromClipId: 'A',
+        toClipId: 'B',
+        durationTicks: 30000,
+        direction: 'left',
+      } as const;
+      expect(describeCommand({ type, transition }).target).toBe(label + '（A → B）');
+    }
+  }
 });

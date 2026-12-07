@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { TICKS_PER_SECOND } from '@linetest/contracts';
+import { TICKS_PER_SECOND, WORK_VISUAL_THEME_PRESETS } from '@linetest/contracts';
 import {
   AlertCircleIcon,
   ArrowRight01Icon,
@@ -9,7 +9,7 @@ import {
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { Badge, Button, Icon, Select, Slider, Switch } from '../../shared/ui';
-import type { Send } from '../../shared/model';
+import { TRANSITIONS, type Send } from '../../shared/model';
 import { tuneCard, type Card } from './card-responses';
 import m from './ModificationCardView.module.css';
 
@@ -20,19 +20,16 @@ const STATUS_LABELS = {
   rejected: '已拒绝',
 } as const;
 
-const TRANSITION_LABELS: Record<string, string> = {
-  cut: '硬切',
+const TRANSITION_LABELS = {
+  ...TRANSITIONS,
   fade: '交叉叠化',
   push: '推移',
   slide: '滑入',
-  wipe: '擦除',
-  semantic_morph: '语义变形',
 };
 
-const EFFECT_LABELS: Record<string, string> = {
+const EFFECT_LABELS = {
   zoom: '局部缩放',
   focus: '聚光高亮',
-  annotation: '画面标注',
   privacy: '隐私打码',
   cursor: '光标平滑',
   gain: '音量增益',
@@ -110,10 +107,14 @@ export function describeCommand(
       };
     case 'set_visual_theme':
       return {
-        group: '风格',
+        group: '成片风格',
         tag: '风格',
         tone: 'accent',
-        target: cmd.visualTheme.presetId ?? cmd.visualTheme.background,
+        target:
+          '成片风格 · ' +
+          (WORK_VISUAL_THEME_PRESETS.find((p) => p.id === cmd.visualTheme.presetId)?.label ??
+            '自定义配色'),
+        ...(!cmd.visualTheme.presetId && { detail: cmd.visualTheme.background }),
       };
     case 'add_take':
       return {
@@ -153,21 +154,28 @@ export function describeCommand(
         detail: cmd.aspectRatio,
       };
     case 'add_effect':
+    case 'update_effect': {
+      const { effect } = cmd;
+      const label =
+        effect.kind === 'annotation'
+          ? {
+              circle: '圈注',
+              underline: '下划线',
+              leader: '指示线',
+              highlighter: '荧光笔',
+              brace: '花括号',
+              stamp: '印章',
+            }[effect.shape]
+          : EFFECT_LABELS[effect.kind];
+      const adding = cmd.type === 'add_effect';
       return {
         group: '特效',
-        tag: '特效',
-        tone: 'add',
-        target: `${clipName(cmd.clipId)} · ${EFFECT_LABELS[cmd.effect.kind] ?? cmd.effect.kind}`,
-        detail: formatRange(cmd.effect.range.startTick, cmd.effect.range.endTick),
+        tag: adding ? '特效' : '改特效',
+        tone: adding ? 'add' : 'accent',
+        target: `${clipName(cmd.clipId)} · ${label}`,
+        detail: formatRange(effect.range.startTick, effect.range.endTick),
       };
-    case 'update_effect':
-      return {
-        group: '特效',
-        tag: '改特效',
-        tone: 'accent',
-        target: `${clipName(cmd.clipId)} · ${EFFECT_LABELS[cmd.effect.kind] ?? cmd.effect.kind}`,
-        detail: formatRange(cmd.effect.range.startTick, cmd.effect.range.endTick),
-      };
+    }
     case 'remove_effect':
       return {
         group: '特效',
@@ -177,21 +185,21 @@ export function describeCommand(
         detail: cmd.effectId,
       };
     case 'add_transition':
+    case 'update_transition': {
+      const t = cmd.transition;
+      const adding = cmd.type === 'add_transition';
+      const direction =
+        t.direction && ['push', 'slide', 'wipe'].includes(t.kind)
+          ? { left: '向左', right: '向右', up: '向上', down: '向下' }[t.direction]
+          : '';
       return {
         group: '转场',
-        tag: '转场',
-        tone: 'add',
-        target: `${TRANSITION_LABELS[cmd.transition.kind] ?? cmd.transition.kind}（${clipName(cmd.transition.fromClipId)} → ${clipName(cmd.transition.toClipId)}）`,
-        detail: formatSec(cmd.transition.durationTicks),
+        tag: adding ? '转场' : '改转场',
+        tone: adding ? 'add' : 'accent',
+        target: `${direction}${TRANSITION_LABELS[t.kind]}（${clipName(t.fromClipId)} → ${clipName(t.toClipId)}）`,
+        detail: formatSec(t.durationTicks),
       };
-    case 'update_transition':
-      return {
-        group: '转场',
-        tag: '改转场',
-        tone: 'accent',
-        target: `${TRANSITION_LABELS[cmd.transition.kind] ?? cmd.transition.kind}（${clipName(cmd.transition.fromClipId)} → ${clipName(cmd.transition.toClipId)}）`,
-        detail: formatSec(cmd.transition.durationTicks),
-      };
+    }
     case 'remove_transition':
       return {
         group: '转场',

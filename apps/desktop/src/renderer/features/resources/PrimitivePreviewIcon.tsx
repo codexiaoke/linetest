@@ -1,5 +1,4 @@
-import type { EffectSpec } from '@linetest/contracts';
-import type { TRANSITIONS } from '../../shared/model';
+import type { EffectPresetKind, TRANSITIONS } from '../../shared/model';
 import type { ClipKind } from './clip-factory';
 
 /** 卡片上的矢量示意随工作台主题着色，不使用成片的色板或渲染器。 */
@@ -20,7 +19,7 @@ export function PrimitivePreviewIcon({ kind }: { kind: ClipKind }) {
 }
 
 /** 片段特效卡片的矢量示意图，按语义展示运镜、标注、遮挡与增益。 */
-export function EffectPreviewIcon({ kind }: { kind: EffectSpec['kind'] }) {
+export function EffectPreviewIcon({ kind }: { kind: EffectPresetKind }) {
   return (
     <svg
       viewBox="0 0 88 38"
@@ -148,7 +147,7 @@ const PREVIEWS = {
   ),
 };
 
-const EFFECT_PREVIEWS: Record<EffectSpec['kind'], React.ReactNode> = {
+const EFFECT_PREVIEWS: Record<EffectPresetKind, React.ReactNode> = {
   zoom: (
     <>
       <rect x="18" y="6" width="52" height="26" rx="4" opacity=".35" />
@@ -186,6 +185,25 @@ const EFFECT_PREVIEWS: Record<EffectSpec['kind'], React.ReactNode> = {
       <ellipse cx="44" cy="19" rx="22" ry="10" strokeDasharray="4 2.5" strokeWidth="1.9" />
       <path d="M57 11l6-4" />
     </>
+  ),
+  highlighter: (
+    <>
+      <path d="M19 24h39l4-8H23z" fill="currentColor" fillOpacity=".4" stroke="none" />
+      <path d="M22 20h28m7-7 7-9 6 5-7 9-8 3zM58 12l6 5" />
+    </>
+  ),
+  brace: (
+    <>
+      <path d="M32 5q-6 0-6 5v4q0 5-6 5 6 0 6 5v4q0 5 6 5m24-28q6 0 6 5v4q0 5 6 5-6 0-6 5v4q0 5-6 5" />
+      <path d="M35 15h18m-18 7h12" opacity=".55" />
+    </>
+  ),
+  stamp: (
+    <g transform="rotate(-10 44 19)">
+      <rect x="23" y="8" width="42" height="22" rx="3" strokeWidth="2.3" />
+      <rect x="26" y="11" width="36" height="16" rx="1" opacity=".55" />
+      <path d="m34 19 5 4 10-9m4 4h5m-5 4h5" />
+    </g>
   ),
   privacy: (
     <>
@@ -278,6 +296,7 @@ const TRANSITION_PREVIEWS: Record<keyof typeof TRANSITIONS, React.ReactNode> = {
     <>
       <rect x="18" y="8" width="52" height="22" rx="3.5" opacity=".4" />
       <rect x="28" y="12" width="32" height="14" rx="2.5" fill="currentColor" fillOpacity=".24" />
+      <path d="M25 15l-5-5m0 4v-4h4m39 13 5 5m-4 0h4v-4" />
     </>
   ),
   dip_black: (
@@ -292,12 +311,14 @@ const TRANSITION_PREVIEWS: Record<keyof typeof TRANSITIONS, React.ReactNode> = {
         fillOpacity=".5"
         stroke="none"
       />
+      <path d="M23 13l12 10m18 0 12-10" />
     </>
   ),
   dip_white: (
     <>
       <rect x="18" y="8" width="52" height="22" rx="3.5" fill="currentColor" fillOpacity=".2" />
       <rect x="37" y="8" width="14" height="22" fill="var(--ui-panel)" stroke="currentColor" />
+      <path d="M23 25l12-11m18 0 12 11" />
     </>
   ),
 };

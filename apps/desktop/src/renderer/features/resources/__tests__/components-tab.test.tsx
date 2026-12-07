@@ -3,6 +3,7 @@ import { ComponentsTab } from '../ComponentsTab';
 import { EffectsTab } from '../EffectsTab';
 import { TransitionsTab } from '../TransitionsTab';
 import { AudioTab } from '../AudioTab';
+import { TRANSITIONS } from '../../../shared/model';
 import { addClip } from '../clip-factory';
 import { renderActions, resourceProps } from './resource-fixture';
 
@@ -57,7 +58,7 @@ it('叠加轨缺失时退回主画面，字幕缺轨和试看均禁用插入', (
   ).toThrow();
 });
 
-it('特效抽屉按分组展示五种视觉特效，未选片段或锁定片段时禁用', () => {
+it('特效抽屉按分组展示八种视觉特效，未选片段或锁定片段时禁用', () => {
   const props = resourceProps();
   const idle = renderActions(<EffectsTab {...props} />);
   expect(() => idle.click('镜头放大')).toThrow();
@@ -68,17 +69,26 @@ it('特效抽屉按分组展示五种视觉特效，未选片段或锁定片段�
   const cards = Array.from(
     active.html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
-  expect(cards).toHaveLength(5);
+  expect(cards).toHaveLength(8);
   for (const [, , body] of cards) expect(body).toContain('<svg');
-  active.click('镜头放大');
-  expect(props.send.mock.calls[0]?.[0]).toMatchObject({
-    command: { type: 'add_effect', clipId: clip.id, effect: { kind: 'zoom' } },
-  });
+  for (const [label, effect] of [
+    ['镜头放大', { kind: 'zoom', enterFraction: 0.22, exitFraction: 0.22 }],
+    ['聚光', { kind: 'focus', enterFraction: 0.22, exitFraction: 0.22 }],
+    ['手绘圈注', { kind: 'annotation', shape: 'circle' }],
+    ['荧光笔高亮', { kind: 'annotation', shape: 'highlighter', color: '#facc15' }],
+    ['花括号标注', { kind: 'annotation', shape: 'brace', label: '核心区域' }],
+    ['印章标注', { kind: 'annotation', shape: 'stamp', color: '#dc2626', label: '重点' }],
+  ] as const) {
+    active.click(label);
+    expect(props.send.mock.lastCall?.[0]).toMatchObject({
+      command: { type: 'add_effect', clipId: clip.id, effect },
+    });
+  }
   const locked = { ...clip, locks: { ...clip.locks, locked: true } };
   expect(() => renderActions(<EffectsTab {...props} clip={locked} />).click('镜头放大')).toThrow();
 });
 
-it('转场抽屉同轨相接时可添加六种转场，无相邻片段时禁用', () => {
+it('转场抽屉同轨相接时可添加九种转场，无相邻片段时禁用', () => {
   const props = resourceProps();
   const clip = props.view.work.tracks[0]?.clips[0];
   const timing = props.view.timeline.clips[0];
@@ -99,10 +109,14 @@ it('转场抽屉同轨相接时可添加六种转场，无相邻片段时禁用'
     timeline: { ...props.view.timeline, clips: [nextTime, timing] },
   };
   const ready = renderActions(<TransitionsTab {...props} view={view} clip={clip} />);
-  for (const name of ['叠化', '硬切', '推进', '滑动', '擦除', '语义变形']) {
+  expect(Object.keys(TRANSITIONS)).toHaveLength(9);
+  for (const [kind, name] of Object.entries(TRANSITIONS)) {
     ready.click(name);
     expect(props.send.mock.calls.at(-1)?.[0]).toMatchObject({
-      command: { type: 'add_transition', transition: { fromClipId: clip.id, toClipId: next.id } },
+      command: {
+        type: 'add_transition',
+        transition: { kind, fromClipId: clip.id, toClipId: next.id },
+      },
     });
   }
 });

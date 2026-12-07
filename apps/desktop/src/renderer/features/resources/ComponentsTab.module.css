@@ -20,6 +20,10 @@
   min-width: 0;
   cursor: grab;
 }
+/* 点击入口禁用时仍由外层卡片接收拖动，可直接指定其他目标片段。 */
+.dragHost[draggable='true'] .primitive:disabled {
+  pointer-events: none;
+}
 .library .primitive {
   --ink: var(--ui-accent);
   width: 100%;
@@ -44,11 +48,14 @@
 .primitive[data-kind='callout_card'],
 .primitive[data-kind='math_formula'],
 .primitive[data-kind='annotation'],
+.primitive[data-kind='brace'],
+.primitive[data-kind='zoom_dissolve'],
 .primitive[data-kind='wipe'] {
   --ink: var(--ui-overlay);
 }
 .primitive[data-kind='queue_track'],
 .primitive[data-kind='focus'],
+.primitive[data-kind='highlighter'],
 .primitive[data-kind='push'] {
   --ink: var(--ui-warning);
 }
@@ -57,6 +64,15 @@
 .primitive[data-kind='gain'],
 .primitive[data-kind='slide'] {
   --ink: var(--ui-audio);
+}
+.primitive[data-kind='stamp'] {
+  --ink: var(--ui-danger);
+}
+.primitive[data-kind='dip_black'] {
+  --ink: var(--ui-muted);
+}
+.primitive[data-kind='dip_white'] {
+  --ink: var(--ui-text);
 }
 .primitive:hover:enabled,
 .primitive:focus-visible {

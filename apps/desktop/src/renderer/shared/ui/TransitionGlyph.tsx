@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { TransitionSpec } from '@linetest/contracts';
 
-/** 时间轴接缝与拖放预览共用的紧凑转场矢量图标，与左侧转场库六类示意图一一对应。 */
+/** 时间轴接缝与拖放预览共用的紧凑转场矢量图标，与左侧转场库示意图一一对应。 */
 export function TransitionGlyph({ kind }: { kind: TransitionSpec['kind'] }) {
   return (
     <svg
@@ -89,6 +89,7 @@ const GLYPHS: Record<TransitionSpec['kind'], ReactNode> = {
     <>
       <rect x="2" y="2.5" width="18" height="9" rx="2" opacity=".45" />
       <rect x="6" y="4.5" width="10" height="5" rx="1.2" fill="currentColor" fillOpacity=".28" />
+      <path d="M6 5 3 2m13 7 3 3" />
     </>
   ),
   dip_black: (
@@ -103,12 +104,14 @@ const GLYPHS: Record<TransitionSpec['kind'], ReactNode> = {
         fillOpacity=".55"
         stroke="none"
       />
+      <path d="M3 4l5 5m6 0 5-5" />
     </>
   ),
   dip_white: (
     <>
       <rect x="2" y="2.5" width="18" height="9" rx="2" fill="currentColor" fillOpacity=".22" />
       <rect x="8.5" y="2.5" width="5" height="9" fill="var(--ui-panel)" stroke="currentColor" />
+      <path d="M3 10l5-5m6 0 5 5" />
     </>
   ),
 };

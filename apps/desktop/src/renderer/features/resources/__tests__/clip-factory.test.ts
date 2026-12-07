@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
-import { DesktopRequestSchema, type EffectSpec } from '@linetest/contracts';
+import { DesktopRequestSchema } from '@linetest/contracts';
 import { addClip, addEffect, CLIP_NAMES, EFFECT_NAMES, type ClipKind } from '../clip-factory';
-import { command, TRANSITIONS } from '../../../shared/model';
+import { command, TRANSITIONS, type EffectPresetKind } from '../../../shared/model';
 it.each(Object.keys(CLIP_NAMES) as ClipKind[])('%s 默认片段通过宿主契约', (kind) => {
   const cmd = addClip(kind, kind === 'narration' ? 'voice' : 'main', 0, 'sample');
   expect(DesktopRequestSchema.parse(command(cmd))).toEqual(command(cmd));
@@ -9,9 +9,9 @@ it.each(Object.keys(CLIP_NAMES) as ClipKind[])('%s 默认片段通过宿主契�
     kind === 'narration' ? 'narration' : 'primitive_scene',
   );
 });
-it('六类特效和六类相邻转场均可进入命令入口', () => {
+it('资源卡特效和九类相邻转场均可进入命令入口', () => {
   const clip = addClip('code_stepper', 'main', 0, 'sample').clip;
-  for (const kind of Object.keys(EFFECT_NAMES) as EffectSpec['kind'][])
+  for (const kind of Object.keys(EFFECT_NAMES) as EffectPresetKind[])
     expect(DesktopRequestSchema.parse(command(addEffect(kind, clip, 'effect'))).type).toBe(
       'command',
     );

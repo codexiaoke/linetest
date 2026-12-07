@@ -2,11 +2,12 @@ import {
   buildAddEffectCommand,
   buildElementClip,
   ELEMENT_CLIP_NAMES,
+  type EffectPresetKind,
   type ClipView,
   type ElementClipKind,
   type TrackView,
 } from '../../shared/model';
-import type { EffectSpec, WorkCommand } from '@linetest/contracts';
+import type { WorkCommand } from '@linetest/contracts';
 
 export const CLIP_NAMES = ELEMENT_CLIP_NAMES;
 export const VISUAL_EFFECT_NAMES = {
@@ -14,6 +15,9 @@ export const VISUAL_EFFECT_NAMES = {
   focus: '聚光',
   cursor: '光标强调',
   annotation: '手绘圈注',
+  highlighter: '荧光笔高亮',
+  brace: '花括号标注',
+  stamp: '印章标注',
   privacy: '隐私模糊',
 } as const;
 export const EFFECT_NAMES = {
@@ -46,6 +50,6 @@ export function addClip(
   };
 }
 
-export function addEffect(kind: EffectSpec['kind'], clip: ClipView, id: string): WorkCommand {
+export function addEffect(kind: EffectPresetKind, clip: ClipView, id: string): WorkCommand {
   return buildAddEffectCommand(kind, clip, id);
 }

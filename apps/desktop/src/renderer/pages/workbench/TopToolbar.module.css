@@ -83,3 +83,40 @@
   border-top: 1px solid var(--ui-line);
   font-size: 11px;
 }
+
+.themePicker {
+  width: min(340px, calc(100vw - 8px));
+}
+.themePicker p {
+  margin: 5px 8px 7px;
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+.themePicker button {
+  height: auto;
+  white-space: normal;
+  padding: 6px 8px;
+}
+.themePicker button[aria-pressed='true'] {
+  background: var(--ui-raised);
+}
+.swatches {
+  display: flex;
+  flex: none;
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid var(--ui-border);
+}
+.swatches i {
+  width: 8px;
+  height: 18px;
+}
+.presetCopy {
+  flex: 1;
+  display: grid;
+  gap: 2px;
+}
+.presetCopy small {
+  color: var(--ui-muted);
+  line-height: 1.4;
+}

@@ -14,6 +14,7 @@ type TransitionKind = keyof typeof TRANSITIONS;
 const TRANSITION_GROUPS: readonly { title: string; kinds: readonly TransitionKind[] }[] = [
   { title: '基础过渡', kinds: ['fade', 'cut'] },
   { title: '动势切换', kinds: ['push', 'slide', 'wipe'] },
+  { title: '电影感转场', kinds: ['zoom_dissolve', 'dip_black', 'dip_white'] },
   { title: '语义衔接', kinds: ['semantic_morph'] },
 ];
 
@@ -73,6 +74,7 @@ export function TransitionsTab({ view, clip, send }: ResourcePanelProps) {
                 key={kind}
                 className={s.dragHost}
                 draggable={base}
+                title={tip}
                 onDragStart={(e) => {
                   if (!base) return;
                   writeTimelineDrag(e.dataTransfer, {
@@ -86,7 +88,6 @@ export function TransitionsTab({ view, clip, send }: ResourcePanelProps) {
                   className={s.primitive}
                   data-kind={kind}
                   disabled={!ready}
-                  title={tip}
                   onClick={() => add(kind)}
                 >
                   <span className={s.sample}>

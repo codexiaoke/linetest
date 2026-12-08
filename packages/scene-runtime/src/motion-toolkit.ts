@@ -217,6 +217,221 @@ export function project3D(
   return { x: cx + x3 * scale, y: cy - y3 * scale, scale, depth };
 }
 
+/** 标量关键帧节点：按绝对秒数 `at` 定义目标值及进入本段的缓动曲线。 */
+export interface ScalarKeyframe {
+  readonly at: number;
+  readonly value: number;
+  readonly ease?: MotionEaseName;
+}
+
+/** 2D 虚拟相机关键帧：以画幅归一化焦点 `(x, y)`、缩放倍率 `zoom` 与旋转角 `rotate`（弧度）驱动连续运镜。 */
+export interface Camera2DKeyframe {
+  readonly at: number;
+  readonly x?: number;
+  readonly y?: number;
+  readonly zoom?: number;
+  readonly rotate?: number;
+  readonly ease?: MotionEaseName;
+}
+
+/** 当前帧采样的 2D 虚拟相机状态，附带直接应用到 Canvas 2D 上下文的变换方法。 */
+export interface Camera2DState {
+  readonly x: number;
+  readonly y: number;
+  readonly zoom: number;
+  readonly rotate: number;
+  /** 将当前虚拟相机视口应用到 Canvas 2D 上下文（调用方需自行配对 save / restore）。 */
+  apply(
+    ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+    width: number,
+    height: number,
+  ): void;
+}
+
+/** 光标路径关键帧：按秒数描述归一化屏幕坐标与点击触发点。 */
+export interface PointerStep {
+  readonly at: number;
+  readonly x: number;
+  readonly y: number;
+  readonly click?: boolean;
+  readonly ease?: MotionEaseName;
+}
+
+/** 当前帧采样的光标位置与点击反馈状态。 */
+export interface PointerState {
+  readonly x: number;
+  readonly y: number;
+  readonly visible: boolean;
+  /** 点击瞬间按下深度 [0, 1]，用于光标微缩按压反馈。 */
+  readonly pressing: number;
+  /** 点击扩散波纹进度 [0, 1]，0 表示当前无波纹。 */
+  readonly clickRipple: number;
+}
+
+/** 挤压拉伸（Squash & Stretch）物理采样结果，保持视觉体积近似守恒。 */
+export interface SquashStretchState {
+  readonly scaleX: number;
+  readonly scaleY: number;
+  readonly offsetY: number;
+}
+
+function sampleEase(name: MotionEaseName | undefined, progress: number): number {
+  const fn = name && Object.hasOwn(EASE_TABLE, name) ? EASE_TABLE[name] : easeCubicOut;
+  return fn(clamp(progress));
+}
+
+/** 多段标量关键帧确定性插值器，按秒数在相邻关键帧间平滑过渡。 */
+export function sampleKeyframes(timeSec: number, frames: readonly ScalarKeyframe[]): number {
+  const first = frames[0];
+  const last = frames[frames.length - 1];
+  if (!first || !last) return 0;
+  if (frames.length === 1 || timeSec <= first.at) return first.value;
+  if (timeSec >= last.at) return last.value;
+  for (let i = 0; i < frames.length - 1; i++) {
+    const a = frames[i];
+    const b = frames[i + 1];
+    if (a && b && timeSec >= a.at && timeSec <= b.at) {
+      const span = b.at - a.at;
+      const u = span <= 0 ? 1 : (timeSec - a.at) / span;
+      return mix(a.value, b.value, sampleEase(b.ease ?? 'easeInOutCubic', u));
+    }
+  }
+  return last.value;
+}
+
+/** 采样 2D 连续虚拟相机运镜状态，支持平滑平移、推拉缩放与轻微倾斜，避免多幕硬切翻页感。 */
+export function sampleCamera2D(
+  timeSec: number,
+  frames: readonly Camera2DKeyframe[],
+): Camera2DState {
+  const makeState = (x: number, y: number, zoom: number, rotate: number): Camera2DState => ({
+    x,
+    y,
+    zoom,
+    rotate,
+    apply(ctx, width, height) {
+      ctx.translate(width * 0.5, height * 0.5);
+      if (rotate !== 0) ctx.rotate(rotate);
+      ctx.scale(zoom, zoom);
+      ctx.translate(-width * x, -height * y);
+    },
+  });
+  const firstRaw = frames[0];
+  const lastRaw = frames[frames.length - 1];
+  if (!firstRaw || !lastRaw) return makeState(0.5, 0.5, 1, 0);
+  const norm = (k: Camera2DKeyframe) => ({
+    at: k.at,
+    x: k.x ?? 0.5,
+    y: k.y ?? 0.5,
+    zoom: Math.max(0.1, k.zoom ?? 1),
+    rotate: k.rotate ?? 0,
+    ease: k.ease ?? 'easeInOutCubic',
+  });
+  const first = norm(firstRaw);
+  if (frames.length === 1 || timeSec <= first.at) {
+    return makeState(first.x, first.y, first.zoom, first.rotate);
+  }
+  const last = norm(lastRaw);
+  if (timeSec >= last.at) {
+    return makeState(last.x, last.y, last.zoom, last.rotate);
+  }
+  for (let i = 0; i < frames.length - 1; i++) {
+    const rawA = frames[i];
+    const rawB = frames[i + 1];
+    if (!rawA || !rawB) continue;
+    const a = norm(rawA);
+    const b = norm(rawB);
+    if (timeSec >= a.at && timeSec <= b.at) {
+      const span = b.at - a.at;
+      const u = span <= 0 ? 1 : (timeSec - a.at) / span;
+      const e = sampleEase(b.ease, u);
+      return makeState(
+        mix(a.x, b.x, e),
+        mix(a.y, b.y, e),
+        mix(a.zoom, b.zoom, e),
+        mix(a.rotate, b.rotate, e),
+      );
+    }
+  }
+  return makeState(last.x, last.y, last.zoom, last.rotate);
+}
+
+/** 采样迪士尼式弹性挤压拉伸曲线，适合角色从地面弹起、贴纸落地回弹与按钮按压。 */
+export function sampleSquashStretch(
+  timeSec: number,
+  startSec: number,
+  options: {
+    readonly durationSec?: number;
+    readonly squashX?: number;
+    readonly squashY?: number;
+    readonly jumpHeight?: number;
+  } = {},
+): SquashStretchState {
+  const { durationSec = 0.65, squashX = 1.42, squashY = 0.42, jumpHeight = 0.12 } = options;
+  const dt = timeSec - startSec;
+  if (dt <= 0) return { scaleX: squashX, scaleY: squashY, offsetY: 0 };
+  const u = clamp(dt / Math.max(0.05, durationSec));
+  // 前 22% 蓄力扁平 -> 中段纵伸腾空 -> 后段阻尼回弹收敛至 (1, 1)。
+  if (u < 0.22) {
+    const p = u / 0.22;
+    return {
+      scaleX: mix(squashX, squashX * 1.08, Math.sin(p * Math.PI)),
+      scaleY: mix(squashY, squashY * 0.88, Math.sin(p * Math.PI)),
+      offsetY: 0,
+    };
+  }
+  const rest = (u - 0.22) / 0.78;
+  const decay = Math.exp(-rest * 5.2);
+  const osc = Math.sin(rest * Math.PI * 2.6);
+  const scaleY = 1 + decay * osc * 0.34;
+  const scaleX = 1 / Math.max(0.55, scaleY);
+  const arc = rest < 0.55 ? Math.sin((rest / 0.55) * Math.PI) : 0;
+  return { scaleX, scaleY, offsetY: -arc * jumpHeight };
+}
+
+/** 采样确定性鼠标光标轨迹与点击波纹状态，用于软件界面演示中的真实交互演出。 */
+export function samplePointerPath(timeSec: number, steps: readonly PointerStep[]): PointerState {
+  const first = steps[0];
+  const last = steps[steps.length - 1];
+  if (!first || !last) {
+    return { x: 0.5, y: 0.5, visible: false, pressing: 0, clickRipple: 0 };
+  }
+  if (timeSec < first.at) {
+    return { x: first.x, y: first.y, visible: false, pressing: 0, clickRipple: 0 };
+  }
+  let x = first.x;
+  let y = first.y;
+  if (timeSec >= last.at) {
+    x = last.x;
+    y = last.y;
+  } else {
+    for (let i = 0; i < steps.length - 1; i++) {
+      const a = steps[i];
+      const b = steps[i + 1];
+      if (a && b && timeSec >= a.at && timeSec <= b.at) {
+        const span = b.at - a.at;
+        const u = span <= 0 ? 1 : (timeSec - a.at) / span;
+        const e = sampleEase(b.ease ?? 'easeInOutCubic', u);
+        x = mix(a.x, b.x, e);
+        y = mix(a.y, b.y, e);
+        break;
+      }
+    }
+  }
+  // 检索最近一次已触发的点击点，生成 0.14s 按压回弹与 0.42s 涟漪波纹。
+  let pressing = 0;
+  let clickRipple = 0;
+  for (const step of steps) {
+    if (!step.click) continue;
+    const dt = timeSec - step.at;
+    if (dt >= 0 && dt <= 0.42) {
+      if (dt <= 0.14) pressing = Math.max(pressing, Math.sin((dt / 0.14) * Math.PI));
+      clickRipple = Math.max(clickRipple, dt / 0.42);
+    }
+  }
+  return { x, y, visible: true, pressing, clickRipple };
+}
+
 /** 注入所有自定义画面运行时的冻结动效标准库，全部为无副作用纯函数。 */
 export interface MotionToolkit {
   readonly clamp: (value: number, min?: number, max?: number) => number;
@@ -231,6 +446,23 @@ export interface MotionToolkit {
     clamped?: boolean,
   ) => number;
   readonly segment: (progress: number, start: number, end: number) => number;
+  /** 秒级节拍器：返回 `timeSec` 在 `[startSec, startSec + durationSec]` 的缓动进度 [0, 1]。 */
+  readonly beat: (
+    timeSec: number,
+    startSec: number,
+    durationSec: number,
+    easeName?: MotionEaseName,
+  ) => number;
+  /** 秒级弹性出场器：在 `timeSec >= startSec` 后按阻尼弹簧展开，之前稳定为 0。 */
+  readonly springAt: (
+    timeSec: number,
+    startSec: number,
+    options?: { stiffness?: number; damping?: number; mass?: number },
+  ) => number;
+  readonly keyframes: (timeSec: number, frames: readonly ScalarKeyframe[]) => number;
+  readonly camera2d: (timeSec: number, frames: readonly Camera2DKeyframe[]) => Camera2DState;
+  readonly squashStretch: typeof sampleSquashStretch;
+  readonly pointerPath: typeof samplePointerPath;
   readonly stagger: (progress: number, index: number, count: number, span?: number) => number;
   readonly envelope: (progress: number, enterEnd?: number, exitStart?: number) => number;
   readonly ease: (name: MotionEaseName, progress: number) => number;
@@ -277,6 +509,27 @@ export const MOTION_TOOLKIT: MotionToolkit = Object.freeze({
     if (end <= start) return progress >= end ? 1 : 0;
     return clamp((progress - start) / (end - start));
   },
+  beat(
+    timeSec: number,
+    startSec: number,
+    durationSec: number,
+    easeName: MotionEaseName = 'easeOutCubic',
+  ) {
+    if (durationSec <= 0) return timeSec >= startSec ? 1 : 0;
+    return sampleEase(easeName, (timeSec - startSec) / durationSec);
+  },
+  springAt(
+    timeSec: number,
+    startSec: number,
+    options?: { stiffness?: number; damping?: number; mass?: number },
+  ) {
+    if (timeSec < startSec) return 0;
+    return sampleSpring((timeSec - startSec) * 1000, options);
+  },
+  keyframes: sampleKeyframes,
+  camera2d: sampleCamera2D,
+  squashStretch: sampleSquashStretch,
+  pointerPath: samplePointerPath,
   stagger(progress: number, index: number, count: number, span = 0.45) {
     if (count <= 1) return clamp(progress / Math.max(0.01, span));
     const safeSpan = clamp(span, 0.05, 1);

@@ -3,8 +3,8 @@
   align-items: center;
   flex: none;
   width: fit-content;
-  padding: 1px 5px;
-  border-radius: 4px;
+  padding: 1px 6px;
+  border-radius: 999px;
   font: 10px/1.5 var(--ui-mono);
   color: var(--ui-muted);
   background: var(--ui-raised);
@@ -13,6 +13,7 @@
 }
 .badge[data-tone='accent'] {
   color: var(--ui-accent);
+  background: var(--ui-tint);
 }
 .badge[data-tone='warning'] {
   color: var(--ui-warning);

@@ -10,17 +10,17 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 6px 4px;
+  padding: 8px 4px;
   overflow-y: auto;
-  background: var(--ui-background);
-  border-right: 1px solid var(--ui-line);
+  background: color-mix(in srgb, var(--ui-raised) 45%, var(--ui-panel));
+  scrollbar-width: none;
 }
 .railMain,
 .railFooter {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 6px;
   width: 100%;
 }
 .railFooter {
@@ -35,13 +35,13 @@
   width: 48px;
   height: 44px;
   padding: 4px 2px;
-  border-radius: 9px;
+  border-radius: var(--ui-radius-card);
   color: var(--ui-muted);
 }
 .rail .railButton[aria-pressed='true'],
 .rail .railButton[aria-pressed='true']:hover:enabled {
   background: var(--ui-tint);
-  border-color: var(--ui-accent-border);
+  border-color: color-mix(in srgb, var(--ui-accent) 22%, var(--ui-line));
   color: var(--ui-text);
 }
 .rail .railButton[aria-pressed='true'] svg {
@@ -73,15 +73,15 @@
   flex-direction: column;
   min-width: 0;
   flex: 1;
-  border-right: 1px solid var(--ui-line);
+  border-inline-start: 1px solid var(--ui-line);
 }
 .drawer > header {
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex: none;
-  height: 32px;
-  padding: 0 5px 0 10px;
+  height: 38px;
+  padding: 0 7px 0 12px;
   border-bottom: 1px solid var(--ui-line);
 }
 .drawer h2 {
@@ -90,7 +90,13 @@
 .resourceBody {
   overflow: auto;
   min-height: 0;
-  padding: 8px 9px 14px;
+  padding: 10px 10px 16px;
+}
+.resourceBody::-webkit-scrollbar {
+  width: 3px;
+}
+.resourceBody:not(:hover, :focus-within)::-webkit-scrollbar-thumb {
+  background: transparent;
 }
 .resourceBody h3 {
   margin: 14px 0 6px;

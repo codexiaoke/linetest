@@ -1,17 +1,33 @@
 .editor {
   display: grid;
-  --resource-width: clamp(14.75rem, 20.5vw, 18.75rem);
-  --agent-width: clamp(16rem, 25vw, 23rem);
-  --rail-width: 58px;
+  --resource-width: clamp(13.5rem, 19vw, 18rem);
+  --agent-width: clamp(16rem, 24vw, 22rem);
+  --rail-width: 60px;
   grid-template-columns: var(--resource-width) minmax(0, 1fr) var(--agent-width);
-  grid-template-rows: auto minmax(10rem, 1fr) clamp(13rem, 29vh, 19rem);
-  grid-template-areas: 'toolbar toolbar agent' 'resources preview agent' 'timeline timeline agent';
+  grid-template-rows: auto minmax(10rem, 1fr) clamp(13.5rem, 30vh, 20rem);
+  grid-template-areas:
+    'toolbar toolbar agent'
+    'resources preview agent'
+    'timeline timeline agent';
+  gap: 6px;
+  padding: 6px;
   height: 100%;
   min-height: 34rem;
+  background: var(--ui-background);
 }
 .editor[data-resources-collapsed='true'] {
   --resource-width: var(--rail-width);
 }
 .editor[data-agent-collapsed='true'] {
-  --agent-width: 0px;
+  grid-template-columns: var(--resource-width) minmax(0, 1fr);
+  grid-template-areas:
+    'toolbar toolbar'
+    'resources preview'
+    'timeline timeline';
+}
+.editor > :where(section, aside) {
+  overflow: hidden;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  box-shadow: var(--ui-panel-shadow);
 }

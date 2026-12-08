@@ -5,7 +5,6 @@
   display: flex;
   flex-direction: column;
   background: var(--ui-panel);
-  border-top: 1px solid var(--ui-border);
 }
 .timeline header,
 .actions,
@@ -16,9 +15,9 @@
   gap: 5px;
 }
 .timeline header {
-  height: 34px;
+  height: 38px;
   flex: none;
-  padding: 0 9px;
+  padding: 0 11px;
   border-bottom: 1px solid var(--ui-line);
 }
 .timeline h2 {
@@ -66,7 +65,7 @@
   left: 0;
   z-index: 4;
   background: var(--ui-panel);
-  border-right: 1px solid var(--ui-border);
+  border-right: 1px solid var(--ui-line);
   flex: 0 0 5.4rem;
 }
 .labelHead {
@@ -86,7 +85,7 @@
 }
 .trackHeader,
 .lane {
-  height: 2.05rem;
+  height: 2.1875rem;
 }
 .trackHeader {
   display: flex;
@@ -168,7 +167,7 @@
   width: 8rem;
   padding: 6px 8px;
   border: 1px solid var(--ui-border);
-  border-radius: 7px;
+  border-radius: var(--ui-radius-control);
   background: var(--ui-panel);
   color: var(--ui-text);
   box-shadow: var(--ui-hud-shadow);
@@ -193,8 +192,7 @@
 }
 .trackHeader[data-kind='main'],
 .lane[data-kind='main'] {
-  border-top: 1px solid var(--ui-border);
-  border-bottom: 1px solid var(--ui-border);
+  border-block: 1px solid var(--ui-border);
 }
 .lane[data-drop-active='true'],
 .topDropZone[data-drop-active='true'],
@@ -209,7 +207,7 @@
   position: absolute;
   top: 3px;
   height: 1.7rem;
-  border-radius: 5px;
+  border-radius: var(--ui-radius-control);
   border: 1.5px dashed var(--ui-accent);
   background: color-mix(in srgb, var(--ui-accent) 22%, transparent);
   pointer-events: none;
@@ -283,10 +281,13 @@
   min-height: 0;
   padding: 0;
   border: 0;
-  border-radius: 0;
+  border-radius: 2px 2px 0 0;
   background: var(--ui-playhead);
   clip-path: polygon(0 0, 100% 0, 100% 60%, 50% 100%, 0 60%);
   cursor: ew-resize;
+}
+.head button:hover:enabled {
+  background: var(--ui-playhead);
 }
 .lane .transition,
 .transitionDropGhost {
@@ -375,7 +376,7 @@
   min-width: 184px;
   padding: 5px;
   border: 1px solid var(--ui-border);
-  border-radius: 8px;
+  border-radius: var(--ui-radius-card);
   background: var(--ui-panel);
   box-shadow: var(--ui-shadow);
   display: flex;

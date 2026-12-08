@@ -20,13 +20,13 @@
 }
 .workbench ::-webkit-scrollbar,
 .workbench::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
 }
 .workbench ::-webkit-scrollbar-thumb,
 .workbench::-webkit-scrollbar-thumb {
   border-radius: 6px;
-  background: color-mix(in srgb, var(--ui-muted) 32%, transparent);
+  background: color-mix(in srgb, var(--ui-muted) 27%, transparent);
 }
 .workbench ::-webkit-scrollbar-track,
 .workbench ::-webkit-scrollbar-corner {
@@ -84,7 +84,7 @@
 }
 .card {
   border: 1px solid var(--ui-border);
-  border-radius: 8px;
+  border-radius: var(--ui-radius-card);
   background: var(--ui-panel);
   padding: 9px;
   overflow-wrap: anywhere;

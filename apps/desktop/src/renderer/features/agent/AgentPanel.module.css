@@ -4,11 +4,11 @@
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--ui-background);
-  border-left: 1px solid var(--ui-line);
+  background: var(--ui-panel);
 }
 .header {
-  height: 41px;
+  position: relative;
+  height: 38px;
   flex: none;
   display: flex;
   align-items: center;
@@ -60,7 +60,6 @@
   background: var(--ui-danger);
 }
 .headerMeta {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -69,15 +68,15 @@
 .historyPopover {
   position: absolute;
   top: calc(100% + 6px);
-  right: 0;
-  width: 272px;
+  right: 10px;
+  width: min(272px, calc(100% - 20px));
   max-height: 320px;
   display: flex;
   flex-direction: column;
-  border-radius: 10px;
+  border-radius: var(--ui-radius-card);
   border: 1px solid var(--ui-border);
   background: var(--ui-panel);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--ui-background) 78%, transparent);
+  box-shadow: var(--ui-shadow);
   z-index: 20;
   overflow: hidden;
   -webkit-app-region: no-drag;
@@ -109,7 +108,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  border-radius: 7px;
+  border-radius: var(--ui-radius-control);
   padding-inline-end: 2px;
 }
 .historyRow[data-active='true'] {
@@ -171,7 +170,7 @@
 .resetBtn {
   width: 24px;
   height: 24px;
-  border-radius: 6px;
+  border-radius: var(--ui-radius-control);
   color: var(--ui-muted);
 }
 .resetBtn:hover:enabled {
@@ -183,7 +182,7 @@
   color: var(--ui-muted);
   padding: 3px 7px;
   border-radius: 999px;
-  background: var(--ui-background);
+  background: var(--ui-raised);
   border: 1px solid var(--ui-line);
 }
 .messagesStage {
@@ -213,7 +212,7 @@
   background: var(--ui-panel);
   border: 1px solid var(--ui-border);
   color: var(--ui-text);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--ui-background) 70%, transparent);
+  box-shadow: var(--ui-hud-shadow);
   backdrop-filter: blur(8px);
 }
 .scrollBottomBtn:hover:enabled {
@@ -225,6 +224,9 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
+}
+.timeline > [data-role='user'] > div > div {
+  border-radius: 14px 14px 6px 14px;
 }
 .emptyHero {
   margin: auto 0;
@@ -272,7 +274,7 @@
   height: auto;
   padding: 7px 10px;
   justify-content: flex-start;
-  border-radius: 9px;
+  border-radius: 10px;
   font-size: 11.5px;
   color: var(--ui-muted);
   text-align: left;
@@ -304,7 +306,6 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: linear-gradient(to top, var(--ui-background) 78%, transparent);
 }
 .errorBanner {
   padding: 8px 10px;
@@ -322,9 +323,9 @@
 }
 .clipContext {
   padding: 7px 10px;
-  border-radius: 12px;
+  border-radius: var(--ui-radius-card);
   border: 1px solid var(--ui-line);
-  background: var(--ui-panel);
+  background: var(--ui-raised);
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -394,20 +395,21 @@
   margin-top: 4px;
 }
 .composerCard {
-  border-radius: 16px;
+  border-radius: 14px;
   border: 1px solid var(--ui-border);
-  background: var(--ui-panel);
-  box-shadow: var(--ui-hud-shadow);
-  padding: 8px 10px 8px;
+  background: color-mix(in srgb, var(--ui-raised) 60%, var(--ui-panel));
+  box-shadow: var(--ui-panel-shadow);
+  padding: 8px 10px;
   display: flex;
   flex-direction: column;
   gap: 6px;
   transition:
-    border-color 0.14s ease,
-    box-shadow 0.14s ease;
+    border-color var(--ui-transition),
+    box-shadow var(--ui-transition);
 }
 .composerCard:focus-within {
   border-color: var(--ui-accent-border);
+  box-shadow: 0 0 0 2px var(--ui-tint);
 }
 .attachmentStrip {
   display: flex;
@@ -459,6 +461,7 @@
 .composerInput:focus-visible {
   outline: 0;
   box-shadow: none;
+  background: transparent;
 }
 .composerFooter {
   display: flex;
@@ -482,9 +485,9 @@
   background: var(--ui-accent);
   color: var(--ui-on-accent);
   transition:
-    transform 0.14s ease,
-    background-color 0.14s ease,
-    opacity 0.14s ease;
+    transform var(--ui-transition),
+    background-color var(--ui-transition),
+    opacity var(--ui-transition);
 }
 .sendCircle:hover:enabled {
   background: var(--ui-accent-hover);
@@ -506,8 +509,8 @@
   background: color-mix(in srgb, var(--ui-danger) 14%, var(--ui-panel));
   color: var(--ui-danger);
   transition:
-    transform 0.14s ease,
-    background-color 0.14s ease;
+    transform var(--ui-transition),
+    background-color var(--ui-transition);
 }
 .stopCircle:hover:enabled {
   background: color-mix(in srgb, var(--ui-danger) 24%, var(--ui-panel));
@@ -535,7 +538,7 @@
 }
 .settingsCard {
   padding: 16px 18px;
-  border-radius: 10px;
+  border-radius: var(--ui-radius-card);
   border: 1px solid var(--ui-line);
   background: var(--ui-panel);
   display: flex;

@@ -33,9 +33,13 @@
   flex-direction: column;
   min-height: 0;
   min-width: 0;
-  background: var(--ui-monitor);
+  background: radial-gradient(
+    ellipse at 50% 40%,
+    color-mix(in srgb, var(--ui-monitor) 72%, var(--ui-raised)),
+    var(--ui-monitor) 78%
+  );
   overflow: hidden;
-  padding: 6px;
+  padding: clamp(8px, 1.6cqw, 16px);
 }
 .fit {
   display: grid;
@@ -50,6 +54,9 @@
   position: relative;
   flex: none;
   isolation: isolate;
+  box-shadow:
+    0 0 0 1px var(--ui-border),
+    var(--ui-shadow);
   --moveable-color: var(--ui-accent);
 }
 .stage iframe {
@@ -112,7 +119,7 @@
   background: var(--ui-panel);
   color: var(--ui-muted);
   border: 1px solid var(--ui-border);
-  border-radius: 6px;
+  border-radius: var(--ui-radius-control);
   box-shadow: var(--ui-shadow);
   padding: 7px 10px;
   font-size: 11px;
@@ -122,11 +129,12 @@
 }
 .transport {
   flex: none;
-  height: 38px;
+  height: 40px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  padding: 0 8px;
+  padding: 0 10px;
   border-top: 1px solid var(--ui-line);
+  background: var(--ui-panel);
 }
 .portraitTools {
   display: flex;
@@ -191,11 +199,19 @@
   }
 }
 .transportButtons {
-  gap: 2px;
+  gap: 3px;
 }
 .transportButtons button[data-transport='play'] {
-  color: var(--ui-accent);
-  background: var(--ui-tint);
+  width: 30px;
+  height: 30px;
+  margin-inline: 2px;
+  border-radius: 50%;
+  color: var(--ui-on-accent);
+  background: var(--ui-accent);
+}
+.transportButtons button[data-transport='play']:hover:enabled {
+  color: var(--ui-on-accent);
+  background: var(--ui-accent-hover);
 }
 .comparison {
   display: flex;
@@ -237,7 +253,7 @@
   background: var(--ui-panel);
   color: var(--ui-text);
   border: 1px solid var(--ui-border);
-  border-radius: 10px;
+  border-radius: var(--ui-radius-card);
   box-shadow: var(--ui-shadow);
 
   position: absolute;

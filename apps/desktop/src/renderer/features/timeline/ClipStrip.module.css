@@ -6,9 +6,10 @@
   justify-content: flex-start;
   gap: 6px;
   border: 1px solid color-mix(in srgb, var(--track) 30%, var(--ui-line));
-  border-left: 3px solid var(--track);
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--track) 14%, var(--ui-panel));
+  border-left: 2px solid var(--track);
+  border-radius: var(--ui-radius-control);
+  background: color-mix(in srgb, var(--track) 16%, var(--ui-panel));
+  box-shadow: inset 0 1px var(--ui-highlight);
   color: var(--ui-text);
   overflow: hidden;
   padding-inline: 6px;
@@ -28,9 +29,13 @@
   color: var(--ui-text);
 }
 .strip[aria-pressed='true'] {
-  outline: 1px solid var(--track);
-  outline-offset: -1px;
+  outline: 2px solid var(--track);
+  outline-offset: -2px;
   z-index: 3;
+}
+.strip[data-size]:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -2px;
 }
 .strip[data-drop-target='true'] {
   outline: 2px solid var(--ui-accent);

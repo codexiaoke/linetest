@@ -1,15 +1,15 @@
 .toolbar {
   grid-area: toolbar;
   min-width: 0;
-  background: var(--ui-panel);
-  border-bottom: 1px solid var(--ui-line);
+  margin-block-start: -6px;
+  background: var(--ui-background);
 }
 .topline {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  grid-template-columns: minmax(max-content, 1fr) minmax(0, max-content) minmax(max-content, 1fr);
   align-items: center;
   gap: 10px;
-  height: 41px;
+  height: 44px;
   padding: 0 10px 0 calc(var(--ui-titlebar-inset) + 8px);
   -webkit-app-region: drag;
 }
@@ -44,9 +44,18 @@
 }
 .center {
   justify-self: center;
-  gap: 8px;
+  gap: 6px;
   min-width: 0;
   max-width: 100%;
+  padding: 2px 4px 2px 9px;
+  border: 1px solid var(--ui-line);
+  border-radius: 999px;
+  background: var(--ui-panel);
+  box-shadow: var(--ui-panel-shadow);
+}
+.center > [role='group'],
+.center > button:not([aria-haspopup='dialog']) {
+  flex-shrink: 0;
 }
 .right {
   justify-self: end;
@@ -74,13 +83,17 @@
   color: var(--ui-text);
   background: var(--ui-raised);
 }
+.panelToggle[aria-expanded='true']:hover:enabled {
+  background: var(--ui-hover);
+}
 .previewBanner {
   min-height: 28px;
   padding: 2px 10px;
   gap: 7px;
   background: color-mix(in srgb, var(--ui-warning) 10%, var(--ui-panel));
   color: var(--ui-warning);
-  border-top: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
   font-size: 11px;
 }
 

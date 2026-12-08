@@ -5,18 +5,23 @@
   font: inherit;
   font-size: 12px;
   color: var(--ui-text);
-  background: var(--ui-background);
+  background: var(--ui-raised);
   border: 1px solid var(--ui-border);
-  border-radius: 6px;
+  border-radius: var(--ui-radius-control);
   padding: 6px 9px;
+  transition:
+    background-color var(--ui-transition),
+    border-color var(--ui-transition),
+    box-shadow var(--ui-transition);
 }
 .field::placeholder {
   color: var(--ui-muted);
 }
 .field:focus-visible {
-  border-color: var(--ui-accent-border);
+  background: var(--ui-panel);
+  border-color: var(--ui-accent);
   outline: none;
-  box-shadow: 0 0 0 2px var(--ui-tint);
+  box-shadow: 0 0 0 3px var(--ui-tint);
 }
 .area {
   resize: vertical;

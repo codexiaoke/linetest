@@ -1,16 +1,23 @@
 #workbench,
+[data-theme] {
+  --ui-radius-control: 8px;
+  --ui-radius-card: 12px;
+  --ui-radius-dialog: 16px;
+  --ui-transition: 140ms ease;
+}
+#workbench,
 [data-theme='dark'] {
   color-scheme: dark;
-  --ui-monitor: #09090b;
-  --ui-background: #121214;
-  --ui-panel: #18181b;
-  --ui-raised: #222226;
-  --ui-hover: #2b2b30;
-  --ui-line: rgba(255, 255, 255, 0.065);
-  --ui-border: rgba(255, 255, 255, 0.11);
+  --ui-monitor: #050507;
+  --ui-background: #09090c;
+  --ui-panel: #131318;
+  --ui-raised: #1c1c23;
+  --ui-hover: #262630;
+  --ui-line: rgba(255, 255, 255, 0.06);
+  --ui-border: rgba(255, 255, 255, 0.105);
   --ui-accent-border: rgba(56, 189, 248, 0.45);
   --ui-text: #f2f2f4;
-  --ui-muted: #8e8e96;
+  --ui-muted: #9797a2;
   --ui-accent: #38bdf8;
   --ui-accent-hover: #7dd3fc;
   --ui-tint: rgba(56, 189, 248, 0.12);
@@ -18,13 +25,15 @@
   --ui-success: #60dba9;
   --ui-warning: #f5be65;
   --ui-danger: #ff919b;
-  --ui-main-track: #96a9b9;
-  --ui-overlay: #ba9af1;
-  --ui-audio: #9eaefd;
-  --ui-playhead: #ff687d;
+  --ui-main-track: #9bb3c8;
+  --ui-overlay: #c2a5f4;
+  --ui-audio: #9caffa;
+  --ui-playhead: #ff7088;
   --ui-backdrop: rgba(9, 9, 11, 0.68);
   --ui-shadow: 0 14px 46px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.23);
   --ui-hud-shadow: 0 3px 9px rgba(0, 0, 0, 0.32);
+  --ui-panel-shadow: 0 2px 4px rgba(0, 0, 0, 0.25), 0 8px 20px rgba(0, 0, 0, 0.18);
+  --ui-highlight: rgba(255, 255, 255, 0.12);
   --ui-mono: ui-monospace, 'SFMono-Regular', monospace;
   --ui-titlebar-inset: 0px;
 }
@@ -34,19 +43,19 @@
 #workbench[data-theme='light'],
 [data-theme='light'] {
   color-scheme: light;
-  --ui-monitor: #dedee1;
-  --ui-background: #f4f4f5;
+  --ui-monitor: #e3e6ec;
+  --ui-background: #eceef2;
   --ui-panel: #ffffff;
-  --ui-raised: #ececef;
-  --ui-hover: #e4e4e7;
-  --ui-line: rgba(15, 23, 42, 0.08);
-  --ui-border: rgba(24, 24, 27, 0.16);
-  --ui-accent-border: rgba(2, 132, 199, 0.46);
-  --ui-text: #202023;
-  --ui-muted: #64646d;
-  --ui-accent: #0284c7;
-  --ui-accent-hover: #03699e;
-  --ui-tint: rgba(2, 132, 199, 0.1);
+  --ui-raised: #f4f5f8;
+  --ui-hover: #eaecf1;
+  --ui-line: rgba(28, 41, 63, 0.065);
+  --ui-border: rgba(28, 41, 63, 0.13);
+  --ui-accent-border: rgba(3, 117, 184, 0.46);
+  --ui-text: #20232b;
+  --ui-muted: #5e6572;
+  --ui-accent: #0375b8;
+  --ui-accent-hover: #045e95;
+  --ui-tint: rgba(3, 117, 184, 0.1);
   --ui-on-accent: #ffffff;
   --ui-success: #166b47;
   --ui-warning: #865700;
@@ -56,8 +65,16 @@
   --ui-audio: #5264aa;
   --ui-playhead: #c6304a;
   --ui-backdrop: rgba(24, 24, 27, 0.35);
-  --ui-hud-shadow: 0 3px 9px rgba(24, 24, 27, 0.19);
-  --ui-shadow: 0 14px 46px rgba(24, 24, 27, 0.13), 0 2px 8px rgba(24, 24, 27, 0.08);
+  --ui-hud-shadow: 0 3px 9px rgba(28, 41, 63, 0.09);
+  --ui-shadow: 0 14px 46px rgba(28, 41, 63, 0.14), 0 2px 8px rgba(28, 41, 63, 0.06);
+  --ui-panel-shadow: 0 1px 2px rgba(28, 41, 63, 0.045), 0 5px 16px rgba(28, 41, 63, 0.055);
+  --ui-highlight: rgba(255, 255, 255, 0.65);
+}
+@media (prefers-reduced-motion: reduce) {
+  #workbench,
+  [data-theme] {
+    --ui-transition: 0s;
+  }
 }
 /* 嵌入文档不加载工作台样式，浏览器也不对画面强制套用界面配色。 */
 iframe[data-scene-canvas] {

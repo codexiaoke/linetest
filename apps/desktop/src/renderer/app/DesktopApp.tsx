@@ -8,6 +8,8 @@ import {
   workKey,
   AssetReaderContext,
   AssetCache,
+  AudioPreviewBridge,
+  AudioPreviewBridgeContext,
   CaptureBridge,
   CaptureBridgeContext,
   SceneBridge,
@@ -59,28 +61,31 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
     [key, bridge, report],
   );
   const sceneBridge = useMemo(() => (key ? new SceneBridge(bridge) : undefined), [key, bridge]);
+  const audioPreview = useMemo(() => new AudioPreviewBridge(bridge), [bridge]);
   useLayoutEffect(() => cache?.retain(assets ?? []), [cache, assets]);
   return (
     <ErrorContext.Provider value={{ message: error, dismiss: () => setError('') }}>
-      <CaptureBridgeContext.Provider value={capture}>
-        <SceneBridgeContext.Provider value={sceneBridge}>
-          <AssetReaderContext.Provider value={cache}>
-            <WorkbenchRoot snapshot={snapshot} hud={hud}>
-              {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
-              {!hud &&
-                (snapshot ? (
-                  <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
-                ) : (
-                  <div className={s.loading}>
-                    {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
-                    <Button onClick={() => window.location.reload()}>重新载入</Button>
-                  </div>
-                ))}
-              <ErrorBanner />
-            </WorkbenchRoot>
-          </AssetReaderContext.Provider>
-        </SceneBridgeContext.Provider>
-      </CaptureBridgeContext.Provider>
+      <AudioPreviewBridgeContext.Provider value={audioPreview}>
+        <CaptureBridgeContext.Provider value={capture}>
+          <SceneBridgeContext.Provider value={sceneBridge}>
+            <AssetReaderContext.Provider value={cache}>
+              <WorkbenchRoot snapshot={snapshot} hud={hud}>
+                {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
+                {!hud &&
+                  (snapshot ? (
+                    <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
+                  ) : (
+                    <div className={s.loading}>
+                      {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
+                      <Button onClick={() => window.location.reload()}>重新载入</Button>
+                    </div>
+                  ))}
+                <ErrorBanner />
+              </WorkbenchRoot>
+            </AssetReaderContext.Provider>
+          </SceneBridgeContext.Provider>
+        </CaptureBridgeContext.Provider>
+      </AudioPreviewBridgeContext.Provider>
     </ErrorContext.Provider>
   );
 }

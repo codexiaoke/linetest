@@ -550,6 +550,16 @@ export interface DesktopBridgeApi {
   saveCustomSceneSource?(scenePath: string, source: string): Promise<void>;
   /** 导出前执行素材完整性、授权状态、自定义画面与关键帧排版预检。 */
   preflightExport?(aspectRatios?: AspectRatio[]): Promise<ExportPreflight>;
+  /** 试听指定本机语音配置档的一句示例音频，仅返回 WAV 字节，不泄露任何凭据。 */
+  previewSpeechProfile?(
+    profileId: string,
+    sampleText?: string,
+  ): Promise<{ mimeType: 'audio/wav'; bytes: Uint8Array }>;
+  /** 试听内置微音效或氛围底乐预设的确定性 WAV 音频，无需先插入时间轴。 */
+  previewAudioPreset?(
+    kind: 'sfx' | 'bgm',
+    presetId: string,
+  ): Promise<{ mimeType: 'audio/wav'; bytes: Uint8Array }>;
   getSnapshot(): Promise<WorkbenchSnapshot>;
   dispatch(request: DesktopRequest): Promise<void>;
   subscribeSnapshot(listener: (snapshot: WorkbenchSnapshot) => void): () => void;

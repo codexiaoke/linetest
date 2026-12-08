@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../shared/testing';
 import { AppRouter } from '../AppRouter';
 import { workKey, type EditorPosition } from '../../shared/state';
-import { WorkbenchRoot } from '../DesktopApp';
+import { StartupSplash, WorkbenchRoot } from '../DesktopApp';
 
 // SSR 不运行导航副作用。保留真实路由匹配和相对地址解析，记录 Navigate 的目标与替换语义。
 vi.mock('react-router', async (importOriginal) => {
@@ -102,4 +102,25 @@ it('同一作品的基础与试看快照共用身份，换目录、换作品或�
     }),
   ).not.toBe(workKey(view));
   expect(workKey(fixture('empty').view)).not.toBe(workKey(view));
+});
+
+it('启动与刷新过渡画面在正常加载时不闪现生硬重载按钮，报错时展示明确重试入口', () => {
+  const loadingHtml = renderToStaticMarkup(
+    <WorkbenchRoot snapshot={undefined}>
+      <StartupSplash error="" onReload={() => {}} />
+    </WorkbenchRoot>,
+  );
+  expect(loadingHtml).toContain('Linetest');
+  expect(loadingHtml).toContain('正在准备创作空间…');
+  expect(loadingHtml).toContain('data-state="loading"');
+  expect(loadingHtml).not.toContain('重新载入');
+
+  const errorHtml = renderToStaticMarkup(
+    <WorkbenchRoot snapshot={undefined}>
+      <StartupSplash error="IPC 通道已断开" onReload={() => {}} />
+    </WorkbenchRoot>,
+  );
+  expect(errorHtml).toContain('data-state="error"');
+  expect(errorHtml).toContain('无法连接本地工作台');
+  expect(errorHtml).toContain('重新载入');
 });

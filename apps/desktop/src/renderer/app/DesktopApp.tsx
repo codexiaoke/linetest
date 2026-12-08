@@ -1,5 +1,6 @@
-import { useLayoutEffect, useMemo } from 'react';
-import { Button, ErrorBanner, ErrorContext } from '../shared/ui';
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { Film01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
+import { Button, ErrorBanner, ErrorContext, Icon } from '../shared/ui';
 import type { WorkbenchSnapshot, DesktopBridgeApi } from '@linetest/contracts';
 
 import {
@@ -43,6 +44,54 @@ export function WorkbenchRoot({
     </main>
   );
 }
+/** 启动与刷新工作台期间的居中启动画面；正常加载仅显示柔光进度条，超时或报错时再提供重试入口。 */
+export function StartupSplash({ error, onReload }: { error: string; onReload: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (error) return;
+    const timer = setTimeout(() => setSlow(true), 3000);
+    return () => clearTimeout(timer);
+  }, [error]);
+  const failed = Boolean(error);
+  return (
+    <div
+      className={s.splash}
+      role="status"
+      aria-live="polite"
+      data-state={failed ? 'error' : 'loading'}
+    >
+      <div className={s.splashDragStrip} aria-hidden="true" />
+      <div className={s.splashCard}>
+        <div className={s.splashMark} aria-hidden="true">
+          <span className={s.splashGlow} />
+          <span className={s.splashTile}>
+            <Icon icon={Film01Icon} size={26} />
+          </span>
+        </div>
+        <div className={s.splashCopy}>
+          <strong className={s.splashTitle}>Linetest</strong>
+          <p className={s.splashSubtitle}>
+            {failed ? '无法连接本地工作台，请重试载入' : '正在准备创作空间…'}
+          </p>
+        </div>
+        {!failed && (
+          <div className={s.splashBar} aria-hidden="true">
+            <span className={s.splashBarFill} />
+          </div>
+        )}
+        {(failed || slow) && (
+          <div className={s.splashActions}>
+            <Button size="sm" variant={failed ? 'primary' : 'subtle'} onClick={onReload}>
+              <Icon icon={RefreshIcon} size={14} />
+              重新载入
+            </Button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 /** 固定预加载桥的 React 入口，所有请求的异常收敛到可关闭的错误条。 */
 export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
   const { snapshot, send, error, setError, report } = useWorkSnapshot(bridge);
@@ -75,10 +124,7 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
                   (snapshot ? (
                     <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
                   ) : (
-                    <div className={s.loading}>
-                      {error ? '无法读取工作台' : '正在读取工作台…'}{' '}
-                      <Button onClick={() => window.location.reload()}>重新载入</Button>
-                    </div>
+                    <StartupSplash error={error} onReload={() => window.location.reload()} />
                   ))}
                 <ErrorBanner />
               </WorkbenchRoot>

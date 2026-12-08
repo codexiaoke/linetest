@@ -54,6 +54,8 @@ it('语音配置路由显示新建入口、凭据保存范围与空态', () => {
     'config.json',
     '凭据不会进入作品目录',
     '暂无语音配置',
+    '已配置 0 项',
+    '未设默认语音',
     '新建语音配置',
   ])
     expect(html).toContain(expected);
@@ -100,8 +102,17 @@ it('已有配置只展示公开摘要，密码框留空且未连接桥接时禁�
     speechProfiles: [enriched],
     activeSpeechProfileId: profile.id,
   });
-  for (const expected of ['中文讲解', 'public-voice', '默认', '支持词级时间戳', '未连接语音试听'])
+  for (const expected of [
+    '默认语音 · 中文讲解',
+    'public-voice',
+    '当前默认',
+    '配置就绪',
+    'ElevenLabs',
+    '支持词级时间戳',
+    '未连接语音试听',
+  ])
     expect(html).toContain(expected);
+  expect(html).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>试听一句<\/button>/);
   expect(html).not.toContain('synthetic-');
   const form = renderToStaticMarkup(
     <SpeechProfileForm profile={enriched} send={send} close={close} />,
@@ -143,6 +154,9 @@ it('编辑自定义请求时逐项提交请求头，保留空值删除指令和�
   const html = renderToStaticMarkup(
     <SpeechProfileForm profile={profile} send={send} close={close} />,
   );
+  expect(html).toContain('基础信息');
+  expect(html).toContain('服务连接');
+  expect(html).toContain('自定义请求');
   expect(html).toContain('留空值可删除该请求头');
 });
 

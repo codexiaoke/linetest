@@ -4,6 +4,7 @@ import type { WorkbenchSnapshot } from '@linetest/contracts';
 import { Badge, Button, FieldLabel, Icon, Switch, TextField } from '../../shared/ui';
 import type { Send } from '../../shared/model';
 import s from './SettingsPage.module.css';
+import f from './SettingsForms.module.css';
 
 const PLUGIN_KINDS = {
   speech: Mic01Icon,
@@ -31,6 +32,13 @@ export function PluginConfigCard({
     'openai_image_gen',
     'pexels_stock_media',
   ].includes(plugin.id);
+  const statuses = {
+    disabled: { tone: 'default', label: '未启用' },
+    pending: { tone: 'warning', label: '待填参数' },
+    enabled: { tone: 'accent', label: '已启用' },
+  } as const;
+  let status: (typeof statuses)[keyof typeof statuses] = statuses.disabled;
+  if (plugin.enabled) status = plugin.configured ? statuses.enabled : statuses.pending;
   const apiKey = (
     <FieldLabel>
       API Key
@@ -71,15 +79,21 @@ export function PluginConfigCard({
   }
 
   return (
-    <div className={s.card}>
-      <div className={s.pluginHead}>
-        <span className={s.pluginIcon}>
-          <Icon icon={PLUGIN_KINDS[plugin.kind]} size={16} />
-        </span>
-        <strong>{plugin.name}</strong>
-        <Badge tone={plugin.enabled && plugin.configured ? 'accent' : 'default'}>
-          {plugin.enabled ? (plugin.configured ? '已启用' : '待填参数') : '未启用'}
-        </Badge>
+    <article className={s.card}>
+      <div className={f.pluginHead}>
+        <div className={s.headingWithIcon}>
+          <span className={s.iconTile}>
+            <Icon icon={PLUGIN_KINDS[plugin.kind]} size={18} />
+          </span>
+          <div>
+            <div className={s.cardHead}>
+              <strong>{plugin.name}</strong>
+              {plugin.id === 'cosmic_scifi_pack' && <Badge>内置</Badge>}
+              <Badge tone={status.tone}>{status.label}</Badge>
+            </div>
+            {plugin.description && <p className={s.cardDesc}>{plugin.description}</p>}
+          </div>
+        </div>
         {!readOnly && (
           <Switch
             aria-label={'启用 ' + plugin.name}
@@ -96,10 +110,9 @@ export function PluginConfigCard({
           />
         )}
       </div>
-      <p className={s.cardDesc}>{plugin.description}</p>
       {plugin.tools.length > 0 && (
-        <div className={s.toolTags}>
-          <span>已挂载 ACP 工具：</span>
+        <div className={f.toolTags}>
+          <span>ACP 工具</span>
           {plugin.tools.map((tool) => (
             <code key={tool}>{tool}</code>
           ))}
@@ -107,14 +120,14 @@ export function PluginConfigCard({
       )}
       {!readOnly && canConfigure && (
         <form
-          className={s.pluginForm}
+          className={f.pluginForm}
           onSubmit={(e) => {
             e.preventDefault();
             void submitSettings(e.currentTarget, plugin.enabled);
           }}
         >
           {plugin.id === 'mcp_speech' ? (
-            <div className={s.pluginFields}>
+            <div className={f.fieldGrid}>
               <FieldLabel>
                 可执行命令（绝对路径或命令名）
                 <TextField
@@ -165,7 +178,7 @@ export function PluginConfigCard({
               </FieldLabel>
             </div>
           ) : plugin.id === 'openai_speech' ? (
-            <div className={s.pluginFields}>
+            <div className={f.fieldGrid}>
               <FieldLabel>
                 Base URL
                 <TextField
@@ -193,7 +206,7 @@ export function PluginConfigCard({
               </FieldLabel>
             </div>
           ) : plugin.id === 'openai_image_gen' ? (
-            <div className={s.pluginFields}>
+            <div className={f.fieldGrid}>
               <FieldLabel>
                 API Base URL
                 <TextField
@@ -218,7 +231,7 @@ export function PluginConfigCard({
               {apiKey}
             </div>
           ) : plugin.id === 'pexels_stock_media' ? (
-            <div className={s.pluginFields}>
+            <div className={f.fieldGrid}>
               <FieldLabel>
                 API Base URL
                 <TextField
@@ -240,14 +253,18 @@ export function PluginConfigCard({
               />
             </FieldLabel>
           )}
-          <div className={s.pluginFormFoot}>
-            {savedNotice && <span className={s.savedHint}>已保存至本地 config.json</span>}
+          <div className={f.formActions}>
+            {savedNotice && (
+              <span className={f.savedHint} role="status">
+                已保存至本地 config.json
+              </span>
+            )}
             <Button type="submit" size="sm" variant="primary" disabled={saving}>
               保存配置
             </Button>
           </div>
         </form>
       )}
-    </div>
+    </article>
   );
 }

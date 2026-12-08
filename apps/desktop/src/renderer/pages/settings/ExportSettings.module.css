@@ -1,0 +1,66 @@
+.specGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr));
+  gap: 8px;
+}
+.specItem {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 4px;
+  padding: 10px 11px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-raised);
+}
+.specItem span,
+.specItem small {
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+.specItem strong {
+  color: var(--ui-text);
+  font: 600 13px/1.25 var(--ui-mono);
+}
+.pathRow,
+.pathActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.pathRow > input {
+  flex: 1 1 14rem;
+  height: 32px;
+  min-width: 0;
+}
+.shortcutList {
+  margin: 0;
+}
+.shortcutList > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-block: 9px;
+  border-top: 1px solid var(--ui-line);
+  font-size: 12.5px;
+}
+.shortcutList > div:last-child {
+  padding-bottom: 0;
+}
+.shortcutList dd {
+  flex: none;
+  margin: 0;
+  text-align: right;
+}
+.shortcutList kbd {
+  display: inline-block;
+  padding: 2px 7px;
+  border: 1px solid var(--ui-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--ui-raised);
+  box-shadow: 0 1px 1px var(--ui-line);
+  color: var(--ui-text);
+  font: 11px/1.45 var(--ui-mono);
+}

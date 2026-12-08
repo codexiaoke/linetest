@@ -1,23 +1,20 @@
-import { Badge, Button, FieldLabel, Icon, TextField, ThemeSwitcher } from '../../shared/ui';
+import { useState } from 'react';
 import { Navigate, useParams, useNavigate } from 'react-router';
 import type { UiTheme, WorkbenchSnapshot } from '@linetest/contracts';
 import {
   AiChat02Icon,
   ArrowLeft01Icon,
-  CheckmarkCircle02Icon,
-  ComputerIcon,
-  Film01Icon,
   KeyboardIcon,
   Mic01Icon,
-  Moon02Icon,
   PaintBoardIcon,
   PuzzleIcon,
-  Sun03Icon,
 } from '@hugeicons/core-free-icons';
 import type { Send } from '../../shared/model';
-
+import { Button, Icon } from '../../shared/ui';
 import { AgentPanel } from '../../features/agent';
-import { PluginSettings } from './PluginSettings';
+import { AppearanceSettings } from './AppearanceSettings';
+import { ExportSettings } from './ExportSettings';
+import { PluginSettings, settingsPlugins } from './PluginSettings';
 import { SpeechProfileSettings } from './SpeechProfileSettings';
 import s from './SettingsPage.module.css';
 
@@ -25,109 +22,29 @@ const SECTIONS = [
   {
     id: 'appearance',
     label: '外观主题',
-    subtitle: '调整工作台明暗风格，与成片画面配色严格隔离。',
     icon: PaintBoardIcon,
   },
   {
     id: 'agent',
     label: '智能体通道',
-    subtitle: '配置本机 ACP 智能体适配器并查看当前会话状态。',
     icon: AiChat02Icon,
   },
   {
     id: 'export',
     label: '导出与快捷键',
-    subtitle: '查看本地逐帧导出规格与工作台常用键盘快捷键。',
     icon: KeyboardIcon,
   },
   {
     id: 'speech',
     label: '语音配置',
-    subtitle: '语音配置保存在本机 config.json，凭据不会进入作品目录。',
     icon: Mic01Icon,
   },
   {
     id: 'plugins',
     label: '扩展插件',
-    subtitle: '启用并配置本机语音、素材库等插件（配置保存在本地 config.json，不进入作品目录）。',
     icon: PuzzleIcon,
   },
 ] as const;
-
-const THEME_CARDS: readonly {
-  value: UiTheme;
-  label: string;
-  desc: string;
-  icon: typeof Moon02Icon;
-}[] = [
-  { value: 'dark', label: '暗黑科技', desc: '深色剪辑台，长时间监看更聚焦', icon: Moon02Icon },
-  { value: 'light', label: '白天明亮', desc: '清爽高对比，明亮办公环境更清晰', icon: Sun03Icon },
-  { value: 'system', label: '跟随系统', desc: '随 macOS 外观自动切换明暗主题', icon: ComputerIcon },
-];
-
-const EXPORT_SPECS = [
-  { label: '视频封装', value: 'H.264 MP4' },
-  { label: '支持画幅', value: '16:9 / 9:16' },
-  { label: '字幕文件', value: '.srt / .vtt' },
-  { label: '自动闪避', value: '旁白出现 −10 dB' },
-] as const;
-
-const SHORTCUT_GROUPS: readonly {
-  title: string;
-  items: readonly [string, string][];
-}[] = [
-  {
-    title: '播放与走带',
-    items: [
-      ['Space', '播放或暂停'],
-      ['← / →', '上一帧或下一帧'],
-    ],
-  },
-  {
-    title: '时间轴剪辑',
-    items: [
-      ['⌘/Ctrl+Z', '撤销'],
-      ['⌘/Ctrl+Shift+Z', '重做'],
-      ['⌘/Ctrl+B', '在播放头处切分片段'],
-      ['⌘/Ctrl+C / V', '复制 / 粘贴至播放头'],
-      ['⌘/Ctrl+D', '创建已选片段副本'],
-      ['⌘/Ctrl+A', '全选时间轴片段'],
-      ['Delete / ⌫', '删除已选未锁定片段'],
-    ],
-  },
-  {
-    title: '视图与工程',
-    items: [
-      ['⌘/Option + 滚轮', '围绕指针缩放时间轴'],
-      ['⌘/Ctrl + = / - / 0', '放大 / 缩小 / 重置时间轴缩放'],
-      ['⌘/Ctrl+N', '新建作品（首页）'],
-      ['⌘/Ctrl+O', '打开已有作品目录（首页）'],
-    ],
-  },
-];
-
-function ThemeMiniPreview({ mode }: { mode: 'dark' | 'light' }) {
-  return (
-    <div className={s.miniApp} data-theme={mode} aria-hidden="true">
-      <div className={s.miniTop}>
-        <i />
-        <i />
-        <i />
-      </div>
-      <div className={s.miniBody}>
-        <div className={s.miniRail} />
-        <div className={s.miniMain}>
-          <div className={s.miniCanvas} />
-          <div className={s.miniTimeline}>
-            <span />
-            <span />
-          </div>
-        </div>
-        <div className={s.miniSide} />
-      </div>
-    </div>
-  );
-}
 
 /** 分区直接映射内存路径，偏好写入均经固定宿主命令。 */
 export function SettingsPage({
@@ -141,176 +58,79 @@ export function SettingsPage({
 }) {
   const { tab } = useParams();
   const navigate = useNavigate();
+  // 宿主只下发实际生效的明暗外观。本次打开设置后，记录宿主确认过的选择。
+  const [themeChoice, setThemeChoice] = useState<UiTheme>();
+  const [savingTheme, setSavingTheme] = useState(false);
   const current = SECTIONS.find((item) => item.id === tab);
   if (!current) return <Navigate to="../appearance" relative="path" replace />;
+
+  const plugins = settingsPlugins(snapshot.plugins);
+  const enabledPlugins = plugins.filter((plugin) => plugin.enabled).length;
+  const navCounts = { speech: snapshot.speechProfiles.length, plugins: enabledPlugins };
+
+  async function changeTheme(theme: UiTheme) {
+    if (savingTheme) return;
+    setSavingTheme(true);
+    try {
+      if (await send({ type: 'set_ui_theme', uiTheme: theme })) setThemeChoice(theme);
+    } finally {
+      setSavingTheme(false);
+    }
+  }
 
   return (
     <section className={s.settings} aria-label="设置">
       <aside className={s.sidebar}>
         <div className={s.sidebarTop}>
-          <Button variant="subtle" size="sm" className={s.backBtn} onClick={onBack}>
+          <Button className={s.backBtn} onClick={onBack}>
             <Icon icon={ArrowLeft01Icon} size={14} />
             {snapshot.view.status === 'empty' ? '返回首页' : '返回工作台'}
           </Button>
         </div>
         <nav className={s.nav} aria-label="设置分区">
-          <span className={s.navGroup}>偏好设置</span>
+          <span className={s.navGroup}>设置</span>
           {SECTIONS.map((item) => {
-            const active = item.id === current.id;
+            const count = item.id === 'speech' || item.id === 'plugins' ? navCounts[item.id] : 0;
             return (
               <Button
                 key={item.id}
                 className={s.navItem}
-                aria-current={active ? 'page' : undefined}
-                data-active={active || undefined}
+                aria-current={item.id === current.id ? 'page' : undefined}
                 onClick={() => void navigate('../' + item.id, { relative: 'path' })}
               >
-                <Icon icon={item.icon} size={15} />
+                <Icon icon={item.icon} size={17} />
                 <span>{item.label}</span>
+                {count > 0 && (
+                  <span className={s.navCount} aria-hidden="true">
+                    {count}
+                  </span>
+                )}
               </Button>
             );
           })}
         </nav>
-        <footer className={s.sidebarFoot}>
-          <Icon icon={Film01Icon} size={13} />
-          <span>Linetest · 本地工作台</span>
-        </footer>
       </aside>
-
       <div className={s.main}>
         <div className={s.dragStrip} aria-hidden="true" />
-        <div className={s.scroll}>
+        <div key={current.id} className={s.scroll}>
           <div className={s.content} aria-labelledby="settings-section">
             <header className={s.sectionHead}>
               <h2 id="settings-section">{current.label}</h2>
-              <p>{current.subtitle}</p>
             </header>
-
             {tab === 'appearance' && (
-              <div className={s.stack}>
-                <div className={s.themeGrid} role="group" aria-label="主题预览选择">
-                  {THEME_CARDS.map((card) => {
-                    const active = card.value !== 'system' && snapshot.uiTheme === card.value;
-                    return (
-                      <Button
-                        key={card.value}
-                        className={s.themeCard}
-                        data-active={active || undefined}
-                        onClick={() => void send({ type: 'set_ui_theme', uiTheme: card.value })}
-                      >
-                        <div className={s.themeThumb}>
-                          {card.value === 'system' ? (
-                            <div className={s.splitThumb}>
-                              <div className={s.splitHalf}>
-                                <ThemeMiniPreview mode="dark" />
-                              </div>
-                              <div className={s.splitHalf}>
-                                <ThemeMiniPreview mode="light" />
-                              </div>
-                            </div>
-                          ) : (
-                            <ThemeMiniPreview mode={card.value} />
-                          )}
-                        </div>
-                        <div className={s.themeMeta}>
-                          <div className={s.themeTitleRow}>
-                            <Icon icon={card.icon} size={13} />
-                            <strong>{card.label}</strong>
-                            {active && (
-                              <span className={s.activeMark} aria-hidden="true">
-                                <Icon icon={CheckmarkCircle02Icon} size={14} />
-                              </span>
-                            )}
-                          </div>
-                          <small>{card.desc}</small>
-                        </div>
-                      </Button>
-                    );
-                  })}
-                </div>
-
-                <div className={s.card}>
-                  <div className={s.row}>
-                    <div className={s.rowCopy}>
-                      <strong>工作台界面模式</strong>
-                      <small>外观只影响工作台。预览和导出的成片配色由作品主题决定。</small>
-                    </div>
-                    <ThemeSwitcher theme={snapshot.uiTheme} send={send} />
-                  </div>
-                </div>
+              <AppearanceSettings
+                theme={snapshot.uiTheme}
+                choice={themeChoice}
+                saving={savingTheme}
+                onChange={(theme) => void changeTheme(theme)}
+              />
+            )}
+            {tab === 'agent' && (
+              <div className={s.agentHost}>
+                <AgentPanel mode="settings" snapshot={snapshot} send={send} />
               </div>
             )}
-
-            {tab === 'agent' && <AgentPanel mode="settings" snapshot={snapshot} send={send} />}
-
-            {tab === 'export' && (
-              <div className={s.stack}>
-                <div className={s.card}>
-                  <div className={s.cardHead}>
-                    <strong>本地确定性导出</strong>
-                    <Badge tone="accent">逐帧渲染</Badge>
-                  </div>
-                  <p className={s.cardDesc}>
-                    在工作台选择「导出 MP4」，按选定的画幅、分辨率和帧率逐帧渲染，编码为 H.264 MP4。
-                  </p>
-                  <div className={s.specGrid}>
-                    {EXPORT_SPECS.map((spec) => (
-                      <div key={spec.label} className={s.specItem}>
-                        <span>{spec.label}</span>
-                        <strong>{spec.value}</strong>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <form
-                  key={snapshot.ffmpegPath}
-                  className={s.card}
-                  onSubmit={async (event) => {
-                    event.preventDefault();
-                    const value = new FormData(event.currentTarget).get('path');
-                    if (typeof value === 'string' && value.trim())
-                      await send({ type: 'set_ffmpeg_path', path: value.trim() });
-                  }}
-                >
-                  <FieldLabel>
-                    纯 LGPL FFmpeg 路径（可选）
-                    <TextField name="path" defaultValue={snapshot.ffmpegPath ?? ''} />
-                  </FieldLabel>
-                  <div className={s.ffmpegActions}>
-                    <Button type="submit">保存路径</Button>
-                    <Button
-                      onClick={(event) => {
-                        event.currentTarget.form?.reset();
-                        void send({ type: 'set_ffmpeg_path', path: null });
-                      }}
-                    >
-                      清空路径
-                    </Button>
-                  </div>
-                </form>
-
-                <div className={s.shortcutStack}>
-                  <h3 className={s.groupHeading}>工作台快捷键</h3>
-                  {SHORTCUT_GROUPS.map((group) => (
-                    <div key={group.title} className={s.card}>
-                      <strong className={s.subTitle}>{group.title}</strong>
-                      <dl className={s.shortcutList}>
-                        {group.items.map(([key, action]) => (
-                          <div key={key}>
-                            <dt>{action}</dt>
-                            <dd>
-                              <kbd>{key}</kbd>
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
+            {tab === 'export' && <ExportSettings ffmpegPath={snapshot.ffmpegPath} send={send} />}
             {tab === 'speech' && (
               <SpeechProfileSettings
                 profiles={snapshot.speechProfiles}
@@ -318,8 +138,9 @@ export function SettingsPage({
                 send={send}
               />
             )}
-
-            {tab === 'plugins' && <PluginSettings plugins={snapshot.plugins} send={send} />}
+            {tab === 'plugins' && (
+              <PluginSettings plugins={plugins} enabledCount={enabledPlugins} send={send} />
+            )}
           </div>
         </div>
       </div>

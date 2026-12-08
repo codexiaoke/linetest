@@ -1,0 +1,149 @@
+.profileRow,
+.pluginHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+.profileRow {
+  flex-wrap: wrap;
+}
+.profileInfo {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.profileActions,
+.inlineItems,
+.formActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.profileActions {
+  margin-left: auto;
+}
+.readiness {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+.readiness::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-muted);
+}
+.readiness[data-state='ready']::before {
+  background: var(--ui-success);
+}
+.readiness[data-state='incomplete']::before {
+  background: var(--ui-warning);
+}
+.pluginHead {
+  align-items: flex-start;
+}
+.pluginHead > button {
+  flex-shrink: 0;
+  margin-top: 7px;
+}
+.toolTags {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 7px;
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+.toolTags code {
+  padding: 2px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 999px;
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  font: 11px/1.35 var(--ui-mono);
+  overflow-wrap: anywhere;
+}
+.pluginForm {
+  display: grid;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-line);
+}
+.fieldGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+}
+.formActions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+.savedHint {
+  margin-right: auto;
+  color: var(--ui-success);
+  font-size: 11.5px;
+}
+:global([role='dialog']):has(> .speechForm) {
+  width: min(48rem, 92vw);
+}
+.speechForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+.speechForm > .formActions {
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-line);
+}
+.formBody,
+.formSections {
+  display: grid;
+  gap: 10px;
+}
+.formBody {
+  overflow: auto;
+  padding: 4px;
+  scrollbar-gutter: stable;
+}
+.formSections:empty {
+  display: none;
+}
+.formGroup {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-card);
+  background: color-mix(in srgb, var(--ui-raised) 64%, var(--ui-panel));
+}
+.formGroup h3 {
+  margin: 0;
+  color: var(--ui-text);
+}
+.selectField {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 4px;
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+.selectField > button {
+  height: 32px;
+}
+.formError {
+  margin: 0;
+  color: var(--ui-danger);
+}
+@media (max-width: 560px) {
+  .fieldGrid {
+    grid-template-columns: 1fr;
+  }
+}

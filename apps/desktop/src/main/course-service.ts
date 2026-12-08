@@ -26,6 +26,8 @@ interface OpenCourse {
 export class CourseService {
   private current: OpenCourse | undefined;
 
+  constructor(private readonly configPath?: string) {}
+
   get activeEpisodeId() {
     return this.current?.activeEpisodeId ?? null;
   }
@@ -48,7 +50,9 @@ export class CourseService {
       this.closeCourse();
     const previous = this.current;
     const sameDirectory = previous?.repository.directory === repository.directory;
-    const index = sameDirectory ? previous.index : new CourseIndexDb(repository.directory);
+    const index = sameDirectory
+      ? previous.index
+      : new CourseIndexDb(repository.directory, this.configPath);
     const next: OpenCourse = { repository, index, activeEpisodeId: null };
     try {
       index.rebuildFromCourse(

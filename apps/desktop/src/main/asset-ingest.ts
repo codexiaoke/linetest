@@ -1,6 +1,14 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, existsSync, mkdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
+import {
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  realpathSync,
+  statSync,
+  unlinkSync,
+} from 'node:fs';
 import { open } from 'node:fs/promises';
 import { basename, dirname, extname, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
@@ -65,11 +73,23 @@ function registeredMediaPath(directory: string, asset: AssetRecord) {
 
 /** 只从已解析的登记项读取原件，复核指纹，防止文件被替换后传出无关内容。 */
 export async function readAssetBytes(directory: string, asset: AssetRecord, signal?: AbortSignal) {
-  const file = registeredMediaPath(directory, asset);
+  const archived = asset.location.kind === 'archived';
+  const file = archived
+    ? workPath(directory, asset.location.path)
+    : registeredMediaPath(directory, asset);
+  const expected = archived ? lstatSync(file, { bigint: true, throwIfNoEntry: false }) : undefined;
+  if (archived && !expected) throw new Error('素材文件不存在');
+  if (expected && (!expected.isFile() || expected.nlink !== 1n))
+    throw new Error('归档素材必须是独立普通文件');
   const mimeType = requireMediaMime(file);
-  const handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+  const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
+  const handle = await open(file, archived ? flags | (constants.O_NOFOLLOW ?? 0) : flags);
   try {
-    if (!(await handle.stat()).isFile()) throw new Error('素材必须是普通文件');
+    const stat = await handle.stat({ bigint: true });
+    if (!stat.isFile()) throw new Error('素材必须是普通文件');
+    // 在同一描述符上确认归档文件身份和链接数，再读取并复核指纹。
+    if (expected && (stat.nlink !== 1n || stat.dev !== expected.dev || stat.ino !== expected.ino))
+      throw new Error('读取期间归档素材已变化');
     const bytes = await handle.readFile({ signal });
     if (createHash('sha256').update(bytes).digest('hex') !== asset.sha256)
       throw new Error('素材内容与登记指纹不符：' + asset.id);

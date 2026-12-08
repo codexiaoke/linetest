@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { FPS_PRESETS, type AspectRatio, type ExportPreflight } from '@linetest/contracts';
-import { Button, Dialog, FieldLabel, Select, Switch, TextField } from '../../shared/ui';
+import { Button, Checkbox, Dialog, FieldLabel, Select, Switch, TextField } from '../../shared/ui';
 import { type WorkView, type Send, viewport } from '../../shared/model';
 import { SceneBridgeContext } from '../../shared/state';
 import { primitives as s } from '../../shared/styles';
@@ -75,6 +75,7 @@ export function ExportDialog({
   return (
     <Dialog title="导出 MP4" close={close}>
       <form
+        aria-label="导出设置"
         className={s.form}
         onSubmit={async (e) => {
           e.preventDefault();
@@ -83,6 +84,7 @@ export function ExportDialog({
             scale = Number(data.get('scale'));
           const rate = fps[Number(data.get('fps'))] ?? view.work.fps,
             outputPath = String(data.get('output') ?? '').trim();
+          const normalizeLoudness = data.has('normalizeLoudness');
           setSubmitting(true);
           try {
             let ok = true;
@@ -96,6 +98,7 @@ export function ExportDialog({
                   heightPx: target.heightPx * scale,
                   fps: rate,
                   format: 'mp4',
+                  ...(normalizeLoudness && { normalizeLoudness: true, targetLufs: -16 }),
                 },
                 ...(!dualAspect && outputPath ? { outputPath } : {}),
               });
@@ -174,6 +177,7 @@ export function ExportDialog({
             }))}
           />
         </FieldLabel>
+        <Checkbox name="normalizeLoudness" value="yes" label="全片响度统一（-16 LUFS）" />
         <div className={styles.dualOption}>
           <Switch
             aria-label="同时导出横竖双版"

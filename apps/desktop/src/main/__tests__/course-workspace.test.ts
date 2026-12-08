@@ -42,6 +42,9 @@ const updatedStyle = {
 
 beforeEach(() => {
   root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-course-')));
+  vi.stubEnv('HOME', root);
+  vi.stubEnv('USERPROFILE', root);
+  vi.stubEnv('LINETEST_CONFIG_DIR', join(root, 'config'));
   directory = join(root, 'course');
   service = new CourseService();
 });
@@ -165,7 +168,7 @@ describe('课程工作区', () => {
     expect(service.snapshot()).toBeNull();
   });
 
-  it('继承、自愿跳过、提取并同步风格，保留原轨道、定稿锁、素材和现有写锁', () => {
+  it('继承、自愿跳过、提取并同步风格，定稿课节只能在解锁后同步', () => {
     service.createCourse(directory, { title: '课程', styleTemplate: initialStyle });
     const first = service.createEpisode({ title: '继承课程风格' });
     const second = service.createEpisode({ title: '使用默认风格', inheritStyle: false });
@@ -182,6 +185,20 @@ describe('课程工作区', () => {
     withWork(first.id, (repository) => {
       const original = structuredClone(repository.work);
       expect(() => service.applyStyleToEpisode(second.id, repository)).toThrow('目标课节不符');
+      expect(() => service.applyStyleToEpisode(first.id, repository)).toThrow('已定稿片段');
+      expect(repository.work).toEqual(original);
+      const clip = original.tracks[1]?.clips[0];
+      if (!clip) throw new Error('缺少定稿片段');
+      clip.locks.locked = false;
+      repository.save(original);
+    });
+    expect(() => service.applyStyleToEpisode(first.id)).toThrow('已定稿片段');
+    withWork(first.id, (repository) => {
+      const original = structuredClone(repository.work);
+      const clip = original.tracks[1]?.clips[0];
+      if (!clip) throw new Error('缺少定稿片段');
+      clip.locks.elementIds = [];
+      repository.save(original);
       service.applyStyleToEpisode(first.id, repository);
       expect(repository.work).toEqual({ ...original, ...updatedStyle });
       expect(readFileSync(join(repository.directory, 'assets/synthetic.png'), 'utf8')).toBe(
@@ -192,15 +209,32 @@ describe('课程工作区', () => {
     service.applyStyleToEpisode(first.id);
     withWork(first.id, (repository) => {
       expect(repository.work).toMatchObject(updatedStyle);
-      expect(repository.work.tracks[1]?.clips[0]?.locks).toEqual({
-        locked: true,
-        elementIds: ['fixed'],
-      });
+      expect(repository.work.tracks[1]?.clips[0]?.locks).toEqual({ locked: false, elementIds: [] });
     });
     expect(CourseRepository.open(directory).course.styleTemplate).toEqual({
       ...updatedStyle,
       voiceId,
     });
+  });
+
+  it.each(['{', '{}'])('清单内容为 %j 的课节降级，打开和刷新都继续汇总其他课节', (broken) => {
+    service.createCourse(directory, { title: '课程' });
+    const first = service.createEpisode({ title: '损坏' });
+    const second = service.createEpisode({ title: '健康' });
+    addAnchoredExample(second.id, 60_000, [code('example.ts')]);
+    const file = join(service.resolveEpisodeDirectory(first.id), 'linetest.json');
+    const healthy = readFileSync(file);
+    const statuses = [
+      { episodeId: first.id, exists: false, clipCount: 0, durationTicks: 0 },
+      { episodeId: second.id, exists: true, clipCount: 2, durationTicks: 75_000 },
+    ];
+    writeFileSync(file, broken);
+    expect(service.snapshot()?.episodes).toMatchObject(statuses);
+    service.closeCourse();
+    expect(service.openCourse(directory).episodes).toMatchObject(statuses);
+    expect(service.queryProvenance()).toMatchObject([{ episodeId: second.id }]);
+    writeFileSync(file, healthy);
+    expect(service.snapshot()?.episodes[0]?.exists).toBe(true);
   });
 
   it('删除课程缓存后重开，从独立单集清单完整重建出处和汇总', () => {
@@ -295,8 +329,9 @@ describe('课程工作区', () => {
     });
     if (process.platform !== 'win32') {
       rmSync(join(directory, '.linetest-course'), { recursive: true });
-      expect(service.openCourse(directory)).toMatchObject({ staleHits: scan.staleHits });
+      expect(service.openCourse(directory).staleHits).toEqual([]);
       expect(existsSync(join(directory, '.linetest-course/index.sqlite'))).toBe(true);
+      expect(service.scanProvenance().staleHits).toEqual(scan.staleHits);
     }
 
     writeFileSync(external, 'v1');
@@ -312,6 +347,36 @@ describe('课程工作区', () => {
     expect(
       withWork(first.id, (repository) => repository.work.tracks[1]?.clips[0]?.locks.locked),
     ).toBe(true);
+  });
+
+  it('打开缺少索引的课程只核对课程内来源，显式扫描才读取已登记外部来源', () => {
+    service.createCourse(directory, { title: '课程' });
+    const episode = service.createEpisode({ title: '第一节' });
+    const external = join(root, 'external.ts');
+    const local = join(directory, 'shared/local.ts');
+    writeFileSync(external, 'new external');
+    writeFileSync(local, 'new local');
+    const alias = join(directory, 'shared/alias.ts');
+    symlinkSync(external, alias);
+    addAnchoredExample(episode.id, 0, [
+      { ...code(external, digest('old external')), id: 'external' },
+      { ...code(local, digest('old local')), id: 'local' },
+      { ...code(alias, digest('new external')), id: 'alias' },
+    ]);
+    service.closeCourse();
+    rmSync(join(directory, '.linetest-course'), { recursive: true });
+    const opened = service.openCourse(directory);
+    expect(opened.lastScannedAt).toBeUndefined();
+    expect(opened.staleHits).toMatchObject([
+      { provenanceId: 'alias', reason: '无法安全读取源文件' },
+      { provenanceId: 'local', reason: '源文件内容已变化' },
+    ]);
+    expect(service.queryProvenance({ file: external })).toMatchObject([{ stale: false }]);
+    expect(service.scanProvenance().staleHits.map(({ provenanceId }) => provenanceId)).toEqual([
+      'alias',
+      'external',
+      'local',
+    ]);
   });
 
   it('拒绝管理路径穿越、保留目录、软链接与硬链接，登记中的缺失课节可以恢复', () => {
@@ -379,7 +444,11 @@ describe('课程工作区', () => {
     const episode = service.createEpisode({ title: '第一节' });
     const configPath = join(root, 'config.json');
     vi.stubEnv('LINETEST_CONFIG_DIR', root);
-    writeFileSync(configPath, 'no access');
+    service.closeCourse();
+    service.openCourse(directory);
+    const configTarget = join(directory, 'shared/config-target.json');
+    writeFileSync(configTarget, 'no access');
+    symlinkSync(configTarget, configPath);
     const link = join(directory, 'shared/linked.ts');
     symlinkSync(configPath, link);
     const hardlink = join(directory, 'shared/hardlink.ts');
@@ -388,6 +457,7 @@ describe('课程工作区', () => {
     linkSync(outside, hardlink);
     addAnchoredExample(episode.id, 0, [
       { ...code(configPath, digest('no access')), id: 'config' },
+      { ...code(configTarget, digest('no access')), id: 'config-target' },
       { ...code(link, digest('no access')), id: 'link' },
       { ...code(hardlink, digest('outside')), id: 'hardlink' },
       { ...code('../shared/linked.ts', digest('no access')), id: 'traversal' },
@@ -397,6 +467,7 @@ describe('课程工作区', () => {
     expect(staleHits.map(({ provenanceId, reason }) => [provenanceId, reason])).toEqual([
       ['absent', '源文件缺失'],
       ['config', '无法安全读取源文件'],
+      ['config-target', '无法安全读取源文件'],
       ['hardlink', '无法安全读取源文件'],
       ['link', '无法安全读取源文件'],
       ['traversal', '无法安全读取源文件'],

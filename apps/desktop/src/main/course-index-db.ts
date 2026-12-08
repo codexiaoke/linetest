@@ -1,7 +1,17 @@
 import { createHash } from 'node:crypto';
-import { closeSync, lstatSync, mkdirSync, readSync } from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, readSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, posix, resolve, win32 } from 'node:path';
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  posix,
+  relative,
+  resolve,
+  sep,
+  win32,
+} from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   CourseEpisodeStatusSchema,
@@ -67,10 +77,26 @@ function sharedFiles(directory: string, course: CourseDocument) {
   return files;
 }
 
-function observeSource(file: string, configPaths: readonly string[]): SourceObservation {
+function protectedConfigPaths(configPath: string) {
+  const paths = new Set<string>();
+  for (const file of [configPath, join(homedir(), '.linetest/config.json')]) {
+    const path = resolve(file);
+    paths.add(path);
+    try {
+      paths.add(join(canonicalPath(dirname(path)), basename(path)));
+      // 应用可通过软链接加载配置；登记其实际路径也不能取得配置内容。
+      paths.add(realpathSync.native(path));
+    } catch {
+      // 配置尚未创建时仍保留其预期路径。
+    }
+  }
+  return paths;
+}
+
+function observeSource(file: string, configPaths: ReadonlySet<string>): SourceObservation {
   try {
     const path = canonicalPath(file);
-    if (path !== resolve(file) || configPaths.includes(path))
+    if (path !== resolve(file) || configPaths.has(path))
       throw new Error('出处不能通过链接或指向应用配置');
     const fd = openCourseFile(path);
     try {
@@ -106,9 +132,9 @@ function readIndexedWork(manifest: EpisodeManifest) {
   if (manifest.signature === undefined) return;
   try {
     return readCourseEpisodeWork(manifest.path);
-  } catch (error) {
-    // 课节可能在检查和读取之间被移走；损坏或不安全的清单仍报错。
-    if (!isMissing(error)) throw error;
+  } catch {
+    // 单节清单读不到或解析失败时按缺失处理，索引仍能汇总健康课节。
+    return undefined;
   }
 }
 
@@ -134,7 +160,10 @@ export class CourseIndexDb {
   private manifestSignature?: string;
   private closed = false;
 
-  constructor(private readonly directory: string) {
+  constructor(
+    private readonly directory: string,
+    private readonly configPath = new AppConfigStore().path,
+  ) {
     mkdirSync(coursePath(directory, '.linetest-course'), { recursive: true, mode: 0o700 });
     const path = indexPath(directory);
     this.newIndex = fileIdentity(path) === undefined;
@@ -194,12 +223,17 @@ export class CourseIndexDb {
     }
   }
 
-  /** 强制更新派生行；重开时若索引丢失，从现有源文件恢复过期状态。 */
+  /** 强制更新派生行；索引丢失时只自动核对课程内的源文件。 */
   rebuildFromCourse(courseDir: string, course: CourseDocument, restoreScan = false): void {
     this.refresh(courseDir, course, true);
     if (restoreScan && this.newIndex) {
-      const files = this.filesToScan(courseDir, course);
-      if (files.size > 0) this.saveObservations(files);
+      // 先判断原始路径范围，打开课程时不探测外部文件或其祖先。
+      const files = [...this.filesToScan(courseDir, course)].filter((file) => {
+        if (!isAbsolute(file)) return false;
+        const rel = relative(courseDir, file);
+        return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
+      });
+      if (files.length > 0) this.saveObservations(files, false);
     }
   }
 
@@ -371,16 +405,8 @@ export class CourseIndexDb {
     return files;
   }
 
-  private saveObservations(files: ReadonlySet<string>) {
-    const configPaths = [new AppConfigStore().path, join(homedir(), '.linetest/config.json')].map(
-      (path) => {
-        try {
-          return join(canonicalPath(resolve(dirname(path))), basename(path));
-        } catch {
-          return resolve(path);
-        }
-      },
-    );
+  private saveObservations(files: Iterable<string>, recordScan = true) {
+    const configPaths = protectedConfigPaths(this.configPath);
     const observations = [...files].map(
       (file) => [file, observeSource(file, configPaths)] as const,
     );
@@ -390,7 +416,8 @@ export class CourseIndexDb {
       const insert = this.db.prepare('INSERT INTO source_scan VALUES (?,?,?)');
       for (const [file, { sha256, reason }] of observations) insert.run(file, sha256, reason);
       this.applyObservations();
-      this.db.prepare('INSERT OR REPLACE INTO scan_meta VALUES (1,?)').run(scannedAt);
+      if (recordScan)
+        this.db.prepare('INSERT OR REPLACE INTO scan_meta VALUES (1,?)').run(scannedAt);
     });
     return scannedAt;
   }
@@ -424,7 +451,7 @@ export class CourseIndexDb {
       );
   }
 
-  /** 缓存被删除后可重新扫描，恢复实际来源状态与新的扫描时间。 */
+  /** 最近一次显式全课扫描的时间，自动恢复课程内索引时不更新。 */
   lastScannedAt(): string | undefined {
     const row = this.db.prepare('SELECT scanned_at FROM scan_meta WHERE id = 1').get();
     return typeof row?.scanned_at === 'string' ? row.scanned_at : undefined;

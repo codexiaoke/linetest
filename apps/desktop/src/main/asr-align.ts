@@ -200,7 +200,8 @@ function planRoughCut(
     clip.effects.every((effect) => effect.anchor || effect.range.endTick <= durationTicks) &&
     clip.takes.every(
       ({ payload }) =>
-        payload.kind === 'narration' && (payload.words.at(-1)?.endTick ?? 0) <= durationTicks,
+        payload.kind === 'media' ||
+        (payload.kind === 'narration' && (payload.words.at(-1)?.endTick ?? 0) <= durationTicks),
     );
   if (canTrim)
     roughCutCommands.push({
@@ -228,7 +229,7 @@ function touchesLockedContent(work: WorkDocument, commands: ProposedCommand[]) {
   );
 }
 
-/** 校验已登记音频和定稿状态，生成可审阅命令；不修改作品、录音或素材表。 */
+/** 已配音旁白与导入音频都使用已登记录音生成待审命令，原件与采用态由宿主保留。 */
 export async function alignVoiceClipWithAsr(
   work: WorkDocument,
   directory: string,
@@ -238,18 +239,62 @@ export async function alignVoiceClipWithAsr(
 ): Promise<VoiceAlignment> {
   const signal = options.signal ?? new AbortController().signal;
   signal.throwIfAborted();
-  const clip = work.tracks
-    .filter((track) => track.kind === 'voice')
-    .flatMap((track) => track.clips)
-    .find((item) => item.id === clipId);
-  if (!clip) throw new Error('找不到待对齐的旁白片段');
-  if (clip.locks.locked) throw new Error('片段受定稿锁保护，无法对齐或粗剪');
+  const track = work.tracks.find(({ clips }) => clips.some(({ id }) => id === clipId));
+  const clip = track?.clips.find(({ id }) => id === clipId);
+  if (!track || !clip) throw new Error('找不到待对齐的音频片段');
+  if (clip.locks.locked || clip.locks.elementIds.length > 0)
+    throw new Error('片段受定稿锁保护，无法对齐或粗剪');
   const payload = clip.takes.find((take) => take.id === clip.activeTakeId)?.payload;
-  if (payload?.kind !== 'narration' || !payload.assetId) throw new Error('旁白未关联录音素材');
-  const asset = work.assets.find((item) => item.id === payload.assetId);
+  const narration =
+    payload?.kind === 'narration' && track.kind === 'voice'
+      ? payload
+      : payload?.kind === 'media' && payload.stream === 'audio'
+        ? { kind: 'narration' as const, assetId: payload.assetId, text: '', words: [] }
+        : undefined;
+  if (!narration?.assetId) throw new Error('片段未关联录音素材');
+  const asset = work.assets.find((item) => item.id === narration.assetId);
   if (!asset || asset.kind !== 'audio') throw new Error('找不到已登记的旁白音频');
-  const visible = resolveTimeline(work).clips.find((item) => item.clipId === clipId)?.range;
-  if (!visible) throw new Error('旁白片段的时间挂靠无效');
+  const timeline = resolveTimeline(work);
+  const visible = timeline.clips.find((item) => item.clipId === clipId)?.range;
+  if (!visible || timeline.unresolved.some((item) => item.clipId === clipId))
+    throw new Error('音频片段的时间挂靠无效');
+  if (
+    payload?.kind === 'media' &&
+    ((payload.sourceRange &&
+      (payload.sourceRange.startTick !== 0 ||
+        payload.sourceRange.endTick < visible.endTick - visible.startTick)) ||
+      (payload.playback &&
+        (payload.playback.mode !== 'play' ||
+          payload.playback.speed !== 1 ||
+          payload.playback.reverse ||
+          payload.playback.loop)))
+  )
+    throw new Error('请使用从录音起点原速播放的音频片段进行识别');
+  if (
+    track.kind !== 'voice' &&
+    work.transitions.some(
+      ({ fromClipId, toClipId }) => fromClipId === clipId || toClipId === clipId,
+    )
+  )
+    throw new Error('请先移除音频片段的转场，再识别为旁白');
+  const placement: ProposedCommand[] = [];
+  if (track.kind !== 'voice') {
+    // 将原音频转为人声轨片段，保留原候选和片段身份，避免叠播或丢失锚点、批注。
+    const voice = work.tracks.find(
+      (track) =>
+        track.kind === 'voice' &&
+        !timeline.clips.some(
+          ({ trackId, range }) =>
+            trackId === track.id &&
+            range.startTick < visible.endTick &&
+            visible.startTick < range.endTick,
+        ),
+    );
+    const trackId = voice?.id ?? randomUUID();
+    if (!voice)
+      placement.push({ type: 'add_track', track: { id: trackId, kind: 'voice', title: '旁白' } });
+    placement.push({ type: 'move_clip', clipId, trackId, startTick: visible.startTick });
+  }
   const { bytes, mimeType } = await readAssetBytes(directory, asset, signal);
   if (!mimeType.startsWith('audio/')) throw new Error('旁白素材文件不是音频');
   if (!bytes.length) throw new Error('旁白音频文件为空');
@@ -264,8 +309,8 @@ export async function alignVoiceClipWithAsr(
     signal,
   );
   signal.throwIfAborted();
-  const aligned = alignedPayload(clip, payload, words, duration);
-  const commands = takeCommands(clipId, '口播转写', aligned);
+  const aligned = alignedPayload(clip, narration, words, duration);
+  const commands = [...placement, ...takeCommands(clipId, '口播转写', aligned)];
   if (touchesLockedContent(work, commands)) throw new Error('语音对齐会影响定稿锁保护的内容');
   if (!pcm) return { commands, silences: [] };
 
@@ -284,5 +329,8 @@ export async function alignVoiceClipWithAsr(
   const roughCut = cuts.length
     ? planRoughCut(work, clip, visible, aligned, asset, pcm, durationFrames, cuts)
     : {};
+  if (roughCut.roughCutCommands) {
+    roughCut.roughCutCommands = [...placement, ...roughCut.roughCutCommands];
+  }
   return { commands, silences, ...roughCut };
 }

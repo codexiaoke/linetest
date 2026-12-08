@@ -107,6 +107,16 @@ export function ScriptTab({
   tasks: { progress, generate },
 }: ResourcePanelProps & { tasks: ReturnType<typeof useNarrationTasks> }) {
   const lines = useMemo(() => scriptLines(view), [view]);
+  const mediaAudio = useMemo(() => {
+    const timing = new Map(view.timeline.clips.map((item) => [item.clipId, item]));
+    return view.work.tracks.flatMap(({ clips }) =>
+      clips.flatMap((clip) => {
+        const take = activeTake(clip)?.payload;
+        const time = timing.get(clip.id);
+        return take?.kind === 'media' && take.stream === 'audio' && time ? [{ clip, time }] : [];
+      }),
+    );
+  }, [view.timeline, view.work.tracks]);
   const voice = insertionTrack('narration', view.work.tracks);
   const editable = view.status === 'base';
   const [editing, setEditing] = useState<{ clipId: string; takeId: string }>();
@@ -116,6 +126,8 @@ export function ScriptTab({
   const busy = Boolean(progress);
   const canExport = editable && !busy && lines.some((line) => line.payload.text.trim());
   const canPace = editable && !busy && pending.length > 0;
+  const align = (clipId: string) =>
+    void send({ type: 'align_voice_asr', clipId, detectSilences: true });
   const insertSubtitle = () =>
     voice &&
     void insertClipNonOverlapping(
@@ -189,6 +201,23 @@ export function ScriptTab({
           导出字幕
         </Button>
       </form>
+      {mediaAudio.map(({ clip, time }) => (
+        <article key={clip.id} className={s.line}>
+          <Button className={s.sentence} onClick={() => select(clip.id, time.startFrame)}>
+            <span className={s.stamp}>{timecode(time.range.startTick)}</span>
+            <span>{clip.title || '导入音频'}</span>
+          </Button>
+          <div className={s.actions}>
+            <Button
+              size="xs"
+              disabled={!editable || busy || clip.locks.locked || clip.locks.elementIds.length > 0}
+              onClick={() => align(clip.id)}
+            >
+              识别对齐
+            </Button>
+          </div>
+        </article>
+      ))}
       {!lines.length && (
         <div className={s.empty}>
           <p>暂无字幕，可先添加纯文字字幕，再按需为任意句子生成配音。</p>
@@ -235,10 +264,10 @@ export function ScriptTab({
                 <>
                   <Button
                     size="xs"
-                    disabled={!editable || clip.locks.locked || busy}
-                    onClick={() =>
-                      void send({ type: 'align_voice_asr', clipId: clip.id, detectSilences: true })
+                    disabled={
+                      !editable || busy || clip.locks.locked || clip.locks.elementIds.length > 0
                     }
+                    onClick={() => align(clip.id)}
                   >
                     识别对齐
                   </Button>

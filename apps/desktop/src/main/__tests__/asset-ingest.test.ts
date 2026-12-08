@@ -1,8 +1,15 @@
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import {
+  linkSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { mediaMime } from '../asset-ingest.js';
+import { mediaMime, readAssetBytes } from '../asset-ingest.js';
 import { currentWork, tone, withMediaWork } from './media-fixtures.js';
 
 it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一次撤销与重做', async () => {
@@ -67,6 +74,25 @@ it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一�
     },
     { chooseAssetFile },
   );
+});
+
+it('读取归档资产时拒绝指纹匹配的内部软链接与硬链接', async () => {
+  await withMediaWork(async (host, directory) => {
+    const path = join(directory, 'assets/voice.wav');
+    const copy = join(directory, 'assets/copy.wav');
+    const bytes = tone();
+    writeFileSync(path, bytes);
+    await host.dispatch({ type: 'import_asset', filePath: path });
+    const asset = currentWork(host).assets[0];
+    if (!asset) throw new Error('缺少归档素材');
+    await expect(readAssetBytes(directory, asset)).resolves.toMatchObject({ bytes });
+    writeFileSync(copy, bytes);
+    for (const makeLink of [symlinkSync, linkSync]) {
+      unlinkSync(path);
+      makeLink(copy, path);
+      await expect(readAssetBytes(directory, asset)).rejects.toThrow(/链接|独立普通文件/);
+    }
+  });
 });
 
 it('作品内 WAV 的 PCM 采样帧精确落音轨，未登记 ID、非法输入、缺失及越界归档均拒绝', async () => {

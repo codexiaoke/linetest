@@ -113,7 +113,7 @@ interface OpenWork {
 /** 作品与智能体切换共用生命周期队列，人工确认和工具请求能在提示挂起期间继续执行。 */
 export class WorkbenchHostController {
   private current: OpenWork | undefined;
-  private readonly course = new CourseService();
+  private readonly course: CourseService;
   private readonly config: AppConfigStore;
   private readonly agentCacheStore: AgentCacheStore;
   readonly pluginHost: PluginHost;
@@ -127,6 +127,7 @@ export class WorkbenchHostController {
   private readonly shutdown = new AbortController();
   constructor(private readonly options: HostOptions = {}) {
     this.config = options.config ?? new AppConfigStore();
+    this.course = new CourseService(this.config.path);
     this.preferences = this.config.read();
     this.pluginHost = new PluginHost(this.preferences.plugins, options.pluginFetch);
     this.agentCacheStore = new AgentCacheStore(this.config.configDir);
@@ -180,6 +181,15 @@ export class WorkbenchHostController {
         .catch(() => {});
     }
   }
+  private courseSnapshot() {
+    try {
+      return this.course.snapshot();
+    } catch (error) {
+      // 课程是派生视图，索引故障不能让已成功落盘的单节编辑看起来失败。
+      console.error('课程快照刷新失败', error);
+      return null;
+    }
+  }
   getSnapshot(): WorkbenchSnapshot {
     const opened = this.current,
       editor = opened?.editor;
@@ -193,7 +203,7 @@ export class WorkbenchHostController {
       redoCount: editor?.redoCount ?? 0,
       snapshots: opened?.snapshots ?? [],
       recentWorks: this.preferences.recentWorks,
-      course: this.course.snapshot(),
+      course: this.courseSnapshot(),
       recentCourses: this.preferences.recentCourses,
       ffmpegPath: this.preferences.ffmpegPath ?? null,
       portraitWarnings: opened?.portraitWarnings,
@@ -548,8 +558,12 @@ export class WorkbenchHostController {
         if (before !== repo.work) throw new Error('识别期间作品已修改，请重新发起口播对齐');
       };
       check();
+      const transcript = EditProposalSchema.parse({
+        summary: '对齐口播转写',
+        commands: alignment.commands,
+      });
       if (!alignment.roughCutMedia || !alignment.roughCutCommands) {
-        editor.command(alignment.commands);
+        editor.propose(transcript, { requireReview: true });
         if (alignment.roughCutWarning)
           editor.log.add('system', { kind: 'text', text: alignment.roughCutWarning });
         return;
@@ -582,14 +596,14 @@ export class WorkbenchHostController {
                 }
               : command,
           );
-        const edits = [...ingested.commands, ...alignment.commands];
         const proposal = EditProposalSchema.parse({ summary: '去除口播长静音', commands });
         editor.domain.propose(
-          WorkDocumentSchema.parse(editor.domain.apply(before, edits)),
+          WorkDocumentSchema.parse(editor.domain.apply(before, ingested.commands)),
           proposal,
         );
-        // 对齐采用原录音的新词表，实际剪掉停顿的派生版本另行审阅。
-        editor.command(edits);
+        // 只登记供预览使用的派生录音，两种版本的时间轴改动都留在待审卡。
+        editor.command(ingested.commands);
+        editor.propose(transcript, { requireReview: true });
         editor.propose(proposal, { requireReview: true });
       } catch (error) {
         if (!repo.work.assets.some((asset) => asset.location.path === ingested.asset.location.path))
@@ -608,7 +622,12 @@ export class WorkbenchHostController {
     const results = items
       .filter((item) => !req.mediaKind || item.kind === req.mediaKind)
       .slice(0, req.limit ?? 8);
-    const titles = results.map(({ title }) => title.replace(/[\r\n]+/g, ' ').slice(0, 160));
+    const titles = results.map(({ title }) =>
+      this.pluginHost
+        .redactSecrets(title)
+        .replace(/[\r\n]+/g, ' ')
+        .slice(0, 160),
+    );
     current.editor.log.add('system', {
       kind: 'text',
       text: results.length
@@ -625,7 +644,8 @@ export class WorkbenchHostController {
     // 当前生成插件是图片槽位，参数由插件设置提供。
     if ((req.mediaKind && req.mediaKind !== 'image') || Object.keys(req.params ?? {}).length)
       throw new Error('当前生成插件仅支持图片，请在插件设置中配置生成参数');
-    if (req.clipId) {
+    const assertTargetCanGenerate = () => {
+      if (!req.clipId) return;
       const targetTrack = repo.work.tracks.find((track) =>
         track.clips.some((clip) => clip.id === req.clipId),
       );
@@ -633,9 +653,13 @@ export class WorkbenchHostController {
       if (!target) throw new Error('找不到目标片段');
       if (targetTrack?.kind === 'audio' || targetTrack?.kind === 'voice')
         throw new Error('生成图片需要目标画面片段');
-      if (target.locks.locked) throw new Error('目标片段已定稿');
-    }
+      if (target.locks.locked || target.locks.elementIds.length > 0)
+        throw new Error('目标片段已定稿');
+    };
+    assertTargetCanGenerate();
     queue.enqueue({ title: '生成媒体素材', kind: 'generate' }, async (signal) => {
+      // 任务排队期间也可能定稿，真正调用生成插件前以当前作品复核。
+      assertTargetCanGenerate();
       const media = await this.pluginHost.generateMedia(req.pluginId, req.prompt, signal);
       await this.sequence(async () => {
         this.assertOpen(current, signal);

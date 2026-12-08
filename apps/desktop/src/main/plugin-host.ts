@@ -32,9 +32,39 @@ type StoredPlugins = AppConfig['plugins'];
 type Settings = NonNullable<StoredPlugins[string]>['settings'];
 type FetchImpl = typeof fetch;
 
+const REDACTED = '[REDACTED]';
+const SECRET_SETTING = /api[-_]?key|token|secret/i;
+const SECRET_ARGUMENT = /^(?:--(?:api[-_]?key|token|secret)|-k)(?:=(.*))?$/is;
+
 function stringSetting(settings: Settings | undefined, key: string, fallback = '') {
   const value = settings?.[key];
   return typeof value === 'string' ? value.trim() : fallback;
+}
+
+function settingSecrets(value: unknown, sensitive = false): string[] {
+  if (typeof value === 'string') return sensitive && value.trim() ? [value.trim()] : [];
+  if (value && typeof value === 'object')
+    return Object.entries(value).flatMap(([key, child]) =>
+      settingSecrets(child, sensitive || SECRET_SETTING.test(key)),
+    );
+  return [];
+}
+
+function secretPattern(plugins: StoredPlugins) {
+  const secrets = Object.values(plugins).flatMap(({ settings }) => settingSecrets(settings));
+  const args = parseArgsString(stringSetting(plugins[MCP_SPEECH_PLUGIN_ID]?.settings, 'args'));
+  for (const [index, arg] of args.entries()) {
+    const match = SECRET_ARGUMENT.exec(arg);
+    if (!match) continue;
+    const secret = match[1] ?? args[index + 1];
+    if (secret) secrets.push(secret);
+  }
+  if (!secrets.length) return;
+  // 先匹配较长凭据，避免凭据互相包含时只掩盖前缀。替换后的标记也可安全再次处理。
+  const terms = [...new Set([REDACTED, ...secrets])]
+    .sort((a, b) => b.length - a.length)
+    .map((secret) => secret.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return new RegExp(terms.join('|'), 'g');
 }
 
 /** 根据 OpenAI 兼容语音接口构建 SpeechPlugin，支持 TTS 合成与 Whisper 词级对齐。 */
@@ -433,6 +463,7 @@ function createImagePlugin(
 function createPexelsPlugin(
   settings: ReturnType<typeof onlineMediaSettings>,
   fetchImpl: FetchImpl,
+  redactTitle: (text: string) => string,
 ): MediaSourcePlugin {
   async function request(path: string, signal: AbortSignal) {
     const { apiKey, baseUrl } = settings.requireAccess();
@@ -510,7 +541,7 @@ function createPexelsPlugin(
     signal.throwIfAborted();
     const images = photos.photos.map(({ id, alt, src }) => ({
       id: 'image:' + id,
-      title: alt?.trim() || 'Pexels 图片 #' + id,
+      title: redactTitle(alt?.trim() || 'Pexels 图片 #' + id),
       kind: 'image' as const,
       previewUrl: src.medium ?? src.original,
     }));
@@ -585,6 +616,7 @@ export class PluginHost {
   private pexelsPlugin: MediaSourcePlugin | undefined;
   private imagePlugin: GenerativeMediaPlugin | undefined;
   private stored: StoredPlugins = {};
+  private redact = (text: string) => text;
   private readonly fetchImpl: FetchImpl;
 
   constructor(plugins: StoredPlugins = {}, fetchImpl: FetchImpl = globalThis.fetch) {
@@ -594,6 +626,8 @@ export class PluginHost {
 
   reload(plugins: StoredPlugins) {
     this.stored = plugins;
+    const pattern = secretPattern(plugins);
+    this.redact = pattern ? (text) => text.replace(pattern, () => REDACTED) : (text) => text;
     const next = new PluginRegistry();
 
     const mcpCfg = plugins[MCP_SPEECH_PLUGIN_ID];
@@ -636,7 +670,7 @@ export class PluginHost {
 
     const pexelsCfg = plugins[PEXELS_MEDIA_PLUGIN_ID];
     const pexelsConfig = onlineMediaSettings(pexelsCfg?.settings, PEXELS_BASE_URL);
-    const pexels = createPexelsPlugin(pexelsConfig, this.fetchImpl);
+    const pexels = createPexelsPlugin(pexelsConfig, this.fetchImpl, this.redact);
     next.register(pexels, Boolean(pexelsCfg?.enabled && pexelsConfig.configured));
     this.pexelsPlugin = pexelsCfg?.enabled ? pexels : undefined;
 
@@ -685,6 +719,11 @@ export class PluginHost {
     }
     for (const [k, raw] of Object.entries(incoming)) {
       const value = raw.trim();
+      if (pluginId === MCP_SPEECH_PLUGIN_ID && k === 'args' && value.includes(REDACTED)) {
+        // 设置表单回传可见参数时，要保留原凭据。编辑含占位符的参数必须重新填写凭据。
+        if (value === this.publicMcpArgs(stringSetting(prev, 'args'))) continue;
+        throw new Error('修改脚本参数时，请重新输入已隐藏的凭据');
+      }
       if (k === 'apiKey') {
         // 密钥字段留空表示保持原有密钥；如需清除可传入显式占位或禁用插件。
         if (value) merged[k] = value;
@@ -820,6 +859,21 @@ export class PluginHost {
     return words;
   }
 
+  /** 第三方回显进入会话或快照前遮盖当前插件配置中的凭据。 */
+  redactSecrets(text: string): string {
+    return this.redact(text);
+  }
+
+  private publicMcpArgs(raw: string) {
+    const args = parseArgsString(raw);
+    const sanitized = args.map((arg) => this.redactSecrets(arg));
+    if (sanitized.every((arg, index) => arg === args[index])) return this.redactSecrets(raw);
+    // 按实际 argv 脱敏，避免带引号或转义的凭据在原始字符串上漏匹配。
+    return sanitized
+      .map((arg) => (/[\s'"\\]/.test(arg) ? '"' + arg.replace(/["\\]/g, '\\$&') + '"' : arg))
+      .join(' ');
+  }
+
   /** 生成可安全下发给渲染进程的插件状态摘要，严禁包含任何 apiKey 明文。 */
   summaries(): PluginStatusSummary[] {
     const mcpCfg = this.stored[MCP_SPEECH_PLUGIN_ID];
@@ -860,7 +914,7 @@ export class PluginHost {
         configured: Boolean(mcpCommand),
         publicSettings: {
           ...(mcpCommand ? { command: mcpCommand } : {}),
-          ...(mcpArgs ? { args: mcpArgs } : {}),
+          ...(mcpArgs ? { args: this.publicMcpArgs(mcpArgs) } : {}),
           ...(mcpToolName ? { toolName: mcpToolName } : {}),
           ...(mcpProcessing ? { processing: mcpProcessing } : {}),
           ...(mcpLanguage ? { language: mcpLanguage } : {}),
@@ -937,17 +991,12 @@ export class PluginHost {
       },
     ];
     // 公开字段仍可能被手动填上同一份凭据，例如把密钥粘进服务路径。
-    const secrets = Object.values(this.stored).flatMap(({ settings }) =>
-      Object.entries(settings).flatMap(([key, value]) =>
-        /api[-_]?key|token|secret/i.test(key) && typeof value === 'string' && value.trim()
-          ? [value.trim()]
-          : [],
-      ),
-    );
     for (const summary of summaries) {
       summary.publicSettings = Object.fromEntries(
         Object.entries(summary.publicSettings).filter(
-          ([, value]) => !secrets.some((secret) => value.includes(secret)),
+          ([key, value]) =>
+            (summary.id === MCP_SPEECH_PLUGIN_ID && key === 'args') ||
+            this.redactSecrets(value) === value,
         ),
       );
     }

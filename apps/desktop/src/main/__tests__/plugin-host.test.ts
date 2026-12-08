@@ -25,6 +25,29 @@ afterEach(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+it('MCP 公开参数遮盖等号、分隔和引号形式的凭据，回存显示值时沿用原凭据', () => {
+  const args = 'tts.py --api-key="key with spaces" --token=token.+ --api-key next-key -k short-key';
+  const host = new PluginHost({
+    [MCP_SPEECH_PLUGIN_ID]: { enabled: false, settings: { command: 'python', args } },
+    [OPENAI_IMAGE_GEN_PLUGIN_ID]: {
+      enabled: false,
+      settings: { apiKey: 'next-key-suffix', service: { clientSecret: 'nested-secret' } },
+    },
+  });
+  const summary = host.summaries().find(({ id }) => id === MCP_SPEECH_PLUGIN_ID);
+  const visible = summary?.publicSettings.args;
+  expect(visible).toBe(
+    'tts.py --api-key=[REDACTED] --token=[REDACTED] --api-key [REDACTED] -k [REDACTED]',
+  );
+  expect(
+    host.redactSecrets('key with spaces token.+ next-key-suffix next-key short-key nested-secret'),
+  ).toBe(Array.from({ length: 6 }, () => '[REDACTED]').join(' '));
+  if (!visible) throw new Error('缺少脱敏参数');
+  expect(
+    host.mergeSettings(MCP_SPEECH_PLUGIN_ID, false, { args: visible, seed: '10' }),
+  ).toMatchObject({ [MCP_SPEECH_PLUGIN_ID]: { settings: { args, seed: '10' } } });
+});
+
 it('PluginHost 实例化语音与素材库插件，密钥严禁进入快照摘要，且素材检索拦截越界路径', async () => {
   const root = tempDir();
   const library = join(root, 'lib');

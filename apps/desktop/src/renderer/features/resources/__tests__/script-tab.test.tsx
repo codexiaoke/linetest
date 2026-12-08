@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import * as React from 'react';
-import { DesktopRequestSchema } from '@linetest/contracts';
+import { createMediaClip, DesktopRequestSchema, type AssetRecord } from '@linetest/contracts';
 import * as ui from '../../../shared/ui';
 import type { ResourcePanelProps } from '../ResourcePanel';
 import { NarrationEditor } from '../NarrationEditor';
@@ -155,6 +155,42 @@ it('已配音字幕可重配或转为纯字幕，无字幕时批量工具禁用'
   const empty = renderActions(<ScriptTab {...resourceProps()} />);
   expect(() => empty.click('全部配音')).toThrow();
   expect(() => empty.click('静音自动排时')).toThrow();
+});
+
+it('字幕区可点击已导入音频的识别对齐，定稿后禁用', () => {
+  const props = resourceProps();
+  const asset: AssetRecord = {
+    id: 'audio',
+    kind: 'audio',
+    sha256: 'a'.repeat(64),
+    licenseStatus: 'owned',
+    location: { kind: 'archived', path: 'assets/imported.wav' },
+  };
+  const clip = createMediaClip(asset, '导入的口播', 60000, 'imported', 'take');
+  const view = {
+    ...props.view,
+    work: {
+      ...props.view.work,
+      assets: [asset],
+      tracks: [{ id: 'audio', kind: 'audio' as const, title: '音频', clips: [clip] }],
+    },
+    timeline: {
+      clips: [
+        { clipId: clip.id, trackId: 'audio', range: clip.range, startFrame: 30, endFrame: 150 },
+      ],
+      unresolved: [],
+    },
+  };
+  const { html, click } = renderActions(<ScriptTab {...props} view={view} />);
+  expect(html).toContain('导入的口播');
+  click('识别对齐');
+  expect(props.send).toHaveBeenCalledWith({
+    type: 'align_voice_asr',
+    clipId: clip.id,
+    detectSilences: true,
+  });
+  clip.locks.locked = true;
+  expect(() => renderActions(<ScriptTab {...props} view={view} />).click('识别对齐')).toThrow();
 });
 
 it('字幕样式修改只覆盖成片字幕样式，并派发静音排时和双语导出请求', async () => {

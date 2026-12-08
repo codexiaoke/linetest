@@ -279,7 +279,15 @@ export class CourseRepository {
     if (openWork && openWork.directory !== directory) throw new Error('已打开作品与目标课节不符');
     const repository = openWork ?? WorkRepository.open(directory);
     try {
-      const next = { ...repository.work, ...workStyle(this.document.styleTemplate) };
+      const work = repository.work;
+      // 画幅、主题与帧率会影响所有画面，包括定稿元素，因此两条保存路径在这里统一拦截。
+      if (
+        work.tracks.some(({ clips }) =>
+          clips.some(({ locks }) => locks.locked || locks.elementIds.length > 0),
+        )
+      )
+        throw new Error('该课节包含已定稿片段，同步课程风格会改变成片画面，请先手动解锁或另存课节');
+      const next = { ...work, ...workStyle(this.document.styleTemplate) };
       if (openWork && editOpenWork) editOpenWork(next);
       else repository.save(next);
     } finally {

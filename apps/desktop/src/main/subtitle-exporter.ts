@@ -17,25 +17,32 @@ function timecode(ms: number, format: Format) {
   );
 }
 
-/** 导出当前采用的人声候选。绝对 Tick 统一转换为毫秒，极短片段也至少保留一毫秒。 */
+function plainSubtitle(text: string) {
+  return text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .trim()
+    .replace(/\n\s*\n/g, '\n');
+}
+
+/** 导出当前采用的人声候选。仅显式开启双语时附上副行，极短片段也至少保留一毫秒。 */
 export function exportSubtitles(
   work: WorkDocument,
   directory: string,
   format: Format,
   outputPath?: string,
+  options?: { bilingual?: boolean },
 ) {
   const textByClip = new Map<string, string>();
   for (const track of work.tracks.filter((t) => t.kind === 'voice')) {
     for (const clip of track.clips) {
       const payload = clip.takes.find((take) => take.id === clip.activeTakeId)?.payload;
-      if (payload?.kind === 'narration' && payload.text.trim())
-        textByClip.set(
-          clip.id,
-          payload.text
-            .trim()
-            .replace(/\r\n?/g, '\n')
-            .replace(/\n\s*\n/g, '\n'),
-        );
+      if (payload?.kind !== 'narration') continue;
+      const main = plainSubtitle(payload.text);
+      if (!main) continue;
+      const secondary =
+        options?.bilingual === true ? plainSubtitle(payload.secondaryText ?? '') : '';
+      textByClip.set(clip.id, secondary ? main + '\n' + secondary : main);
     }
   }
   const cues = resolveTimeline(work)

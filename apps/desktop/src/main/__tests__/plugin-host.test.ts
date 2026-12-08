@@ -4,9 +4,12 @@ import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AppConfigStore } from '../config-store.js';
 import {
+  COSMIC_SCIFI_PACK_PLUGIN_ID,
   LOCAL_MEDIA_LIBRARY_PLUGIN_ID,
   MCP_SPEECH_PLUGIN_ID,
+  OPENAI_IMAGE_GEN_PLUGIN_ID,
   OPENAI_SPEECH_PLUGIN_ID,
+  PEXELS_MEDIA_PLUGIN_ID,
   PluginHost,
 } from '../plugin-host.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
@@ -83,9 +86,10 @@ it('PluginHost 实例化语音与素材库插件，密钥严禁进入快照摘�
   expect(synth).toBeDefined();
   const audio = await synth?.('测试旁白');
   expect(audio?.byteLength).toBe(wavBytes.byteLength);
-  const words = await host
-    .activeSpeechPlugin()
-    ?.align({ filename: 'test.wav', kind: 'audio', bytes: wavBytes }, new AbortController().signal);
+  const words = await host.alignAudio(
+    { filename: 'test.wav', kind: 'audio', bytes: wavBytes },
+    new AbortController().signal,
+  );
   expect(words).toEqual([
     { id: 'asr-0', text: '你好', startTick: 0, endTick: 24000 },
     { id: 'asr-1', text: '世界', startTick: 27000, endTick: 54000 },
@@ -103,6 +107,287 @@ it('PluginHost 实例化语音与素材库插件，密钥严禁进入快照摘�
 
   const media = host.activeMediaSource();
   await expect(media?.fetch('../outside.png', new AbortController().signal)).rejects.toThrow();
+});
+
+it('OpenAI 兼容图片生成通过确认工具解码 Base64，也支持下载 URL 成品', async () => {
+  const signal = new AbortController().signal;
+  const image = Buffer.from('synthetic PNG bytes');
+  const url = 'https://media.example.test/render.jpg';
+  const fakeFetch = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ data: [{ b64_json: image.toString('base64') }] }))
+    .mockResolvedValueOnce(Response.json({ data: [{ url }] }))
+    .mockResolvedValueOnce(new Response(image, { headers: { 'content-type': 'image/jpeg' } }));
+  const host = new PluginHost(
+    {
+      [OPENAI_IMAGE_GEN_PLUGIN_ID]: {
+        enabled: true,
+        settings: {
+          baseUrl: 'https://images.example.test/v1/',
+          apiKey: 'synthetic-image-credential',
+          token: 'hidden-token',
+          secret: 'hidden-secret',
+        },
+      },
+    },
+    fakeFetch,
+  );
+  const summary = host.summaries().find((entry) => entry.id === OPENAI_IMAGE_GEN_PLUGIN_ID);
+  expect(summary).toMatchObject({
+    enabled: true,
+    configured: true,
+    hasSecret: true,
+    tools: ['generate_image'],
+  });
+  expect(summary?.publicSettings).toEqual({
+    baseUrl: 'https://images.example.test/v1',
+    model: 'gpt-image-1',
+    size: '1536x1024',
+  });
+  expect(JSON.stringify(host.summaries())).not.toMatch(
+    /synthetic-image-credential|hidden-token|hidden-secret/,
+  );
+
+  const tool = host.listAgentTools().find((t) => t.name === 'generate_image');
+  if (!tool) throw new Error('缺少图片生成工具');
+  expect(tool.requiresConfirmation).toBe(true);
+  await expect(tool.invoke({ prompt: '星球' }, { signal })).rejects.toThrow('创作者确认');
+  expect(fakeFetch).not.toHaveBeenCalled();
+  await expect(tool.invoke({ prompt: '星球' }, { signal, confirmed: true })).resolves.toEqual({
+    kind: 'image',
+    filename: 'generated-image.png',
+    bytes: image,
+  });
+  expect(fakeFetch).toHaveBeenNthCalledWith(
+    1,
+    'https://images.example.test/v1/images/generations',
+    {
+      method: 'POST',
+      headers: {
+        authorization: 'Bearer synthetic-image-credential',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ model: 'gpt-image-1', size: '1536x1024', prompt: '星球' }),
+      redirect: 'error',
+      signal,
+    },
+  );
+  await expect(host.generateMedia(OPENAI_IMAGE_GEN_PLUGIN_ID, '星球', signal)).resolves.toEqual({
+    kind: 'image',
+    filename: 'generated-image.jpg',
+    bytes: new Uint8Array(image),
+  });
+  expect(fakeFetch).toHaveBeenNthCalledWith(3, url, { signal });
+  host.reload({});
+  await expect(tool.invoke({ prompt: '星球' }, { signal, confirmed: true })).rejects.toThrow(
+    '停用',
+  );
+});
+
+it('Pexels 查询图片和视频，按稳定标识拉取最高分辨率 MP4 及原图', async () => {
+  const signal = new AbortController().signal;
+  const photo = {
+    id: 61,
+    alt: '日落',
+    src: {
+      original: 'https://cdn.example.test/photo.jpg',
+      medium: 'https://cdn.example.test/medium.jpg',
+    },
+  };
+  const video = { id: 61, image: 'https://cdn.example.test/poster.jpg' };
+  const originalVideo = 'https://cdn.example.test/video.mp4';
+  const fakeFetch = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ photos: [photo] }))
+    .mockResolvedValueOnce(Response.json({ videos: [video] }))
+    .mockResolvedValueOnce(Response.json({ photos: [photo] }))
+    .mockResolvedValueOnce(Response.json({ videos: [video] }))
+    .mockResolvedValueOnce(Response.json(photo))
+    .mockResolvedValueOnce(new Response(new Uint8Array([1, 2])))
+    .mockResolvedValueOnce(
+      Response.json({
+        video_files: [
+          {
+            file_type: 'video/mp4',
+            width: 320,
+            height: 240,
+            link: 'https://cdn.example.test/low.mp4',
+          },
+          { file_type: 'video/mp4', width: 1920, height: 1080, link: originalVideo },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(new Response(new Uint8Array([3, 4])));
+  const host = new PluginHost(
+    {
+      [PEXELS_MEDIA_PLUGIN_ID]: {
+        enabled: true,
+        settings: {
+          baseUrl: 'https://stock.example.test/v1/',
+          apiKey: 'synthetic-stock-credential',
+        },
+      },
+    },
+    fakeFetch,
+  );
+  const items = [
+    { id: 'image:61', title: '日落', kind: 'image', previewUrl: photo.src.medium },
+    { id: 'video:61', title: 'Pexels 视频 #61', kind: 'video', previewUrl: video.image },
+  ];
+  await expect(host.searchMedia(PEXELS_MEDIA_PLUGIN_ID, 'red & blue', signal)).resolves.toEqual(
+    items,
+  );
+  const tool = host.listAgentTools().find((t) => t.name === 'search_stock_media');
+  if (!tool) throw new Error('缺少素材检索工具');
+  expect(tool.requiresConfirmation).toBe(false);
+  await expect(tool.invoke({ query: 'red & blue' }, { signal })).resolves.toEqual({ items });
+  const apiOptions = {
+    headers: { authorization: 'synthetic-stock-credential' },
+    signal,
+    redirect: 'error',
+  };
+  expect(fakeFetch).toHaveBeenNthCalledWith(
+    1,
+    'https://stock.example.test/v1/search?query=red+%26+blue&per_page=25',
+    apiOptions,
+  );
+  expect(fakeFetch).toHaveBeenNthCalledWith(
+    2,
+    'https://stock.example.test/v1/videos/search?query=red+%26+blue&per_page=25',
+    apiOptions,
+  );
+  await expect(host.fetchMedia(PEXELS_MEDIA_PLUGIN_ID, 'image:61', signal)).resolves.toEqual({
+    kind: 'image',
+    filename: 'pexels-photo-61.jpg',
+    bytes: new Uint8Array([1, 2]),
+  });
+  await expect(host.fetchMedia(PEXELS_MEDIA_PLUGIN_ID, 'video:61', signal)).resolves.toEqual({
+    kind: 'video',
+    filename: 'pexels-video-61.mp4',
+    bytes: new Uint8Array([3, 4]),
+  });
+  expect(fakeFetch).toHaveBeenNthCalledWith(
+    5,
+    'https://stock.example.test/v1/photos/61',
+    apiOptions,
+  );
+  expect(fakeFetch).toHaveBeenNthCalledWith(6, photo.src.original, { signal });
+  expect(fakeFetch).toHaveBeenNthCalledWith(
+    7,
+    'https://stock.example.test/v1/videos/videos/61',
+    apiOptions,
+  );
+  expect(fakeFetch).toHaveBeenNthCalledWith(8, originalVideo, { signal });
+  await expect(host.fetchMedia(PEXELS_MEDIA_PLUGIN_ID, '../private', signal)).rejects.toThrow(
+    '素材标识',
+  );
+  expect(fakeFetch).toHaveBeenCalledTimes(8);
+  expect(JSON.stringify(host.summaries())).not.toContain('synthetic-stock-credential');
+});
+
+it('在线插件缺少密钥时显式拒绝，内置原语包只读且无凭据', async () => {
+  const fetchImpl = vi.fn<typeof fetch>();
+  const signal = new AbortController().signal;
+  const host = new PluginHost(
+    {
+      [OPENAI_IMAGE_GEN_PLUGIN_ID]: { enabled: true, settings: {} },
+      [PEXELS_MEDIA_PLUGIN_ID]: {
+        enabled: true,
+        settings: { baseUrl: 'https://stock.example.test?token=never-expose-url-token' },
+      },
+      [COSMIC_SCIFI_PACK_PLUGIN_ID]: {
+        enabled: false,
+        settings: { apiKey: 'never-expose-pack-secret' },
+      },
+    },
+    fetchImpl,
+  );
+  for (const id of [OPENAI_IMAGE_GEN_PLUGIN_ID, PEXELS_MEDIA_PLUGIN_ID])
+    expect(host.summaries().find((entry) => entry.id === id)).toMatchObject({
+      enabled: true,
+      configured: false,
+      hasSecret: false,
+      tools: [],
+    });
+  await expect(host.generateMedia(OPENAI_IMAGE_GEN_PLUGIN_ID, '星球', signal)).rejects.toThrow(
+    'API 密钥',
+  );
+  await expect(host.searchMedia(PEXELS_MEDIA_PLUGIN_ID, '星球', signal)).rejects.toThrow(
+    'API 密钥',
+  );
+  await expect(host.fetchMedia(PEXELS_MEDIA_PLUGIN_ID, 'image:61', signal)).rejects.toThrow(
+    'API 密钥',
+  );
+  expect(fetchImpl).not.toHaveBeenCalled();
+  expect(JSON.stringify(host.summaries())).not.toContain('never-expose');
+  expect(host.summaries().find((entry) => entry.id === COSMIC_SCIFI_PACK_PLUGIN_ID)).toMatchObject({
+    kind: 'scene_pack',
+    enabled: true,
+    configured: true,
+    publicSettings: {},
+    hasSecret: false,
+    tools: [],
+  });
+  expect(() => host.mergeSettings(COSMIC_SCIFI_PACK_PLUGIN_ID, false, {})).toThrow('只读');
+});
+
+it('在线请求保留取消信号，失败响应正文不会带出凭据', async () => {
+  const apiKey = 'synthetic-sensitive-value';
+  const controller = new AbortController();
+  const fetchImpl = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(new Response(apiKey, { status: 401 }))
+    .mockImplementationOnce(async (_url, init) => {
+      expect(init?.signal).toBe(controller.signal);
+      controller.abort(new Error('已取消'));
+      return Response.json({});
+    });
+  const host = new PluginHost(
+    {
+      [OPENAI_IMAGE_GEN_PLUGIN_ID]: { enabled: true, settings: { apiKey } },
+      [PEXELS_MEDIA_PLUGIN_ID]: { enabled: true, settings: { apiKey } },
+    },
+    fetchImpl,
+  );
+  await expect(
+    host.generateMedia(OPENAI_IMAGE_GEN_PLUGIN_ID, '星球', controller.signal),
+  ).rejects.toThrow(/^图片生成失败 \(401\)$/);
+  await expect(host.searchMedia(PEXELS_MEDIA_PLUGIN_ID, '星球', controller.signal)).rejects.toThrow(
+    '已取消',
+  );
+  await expect(
+    host.generateMedia(OPENAI_IMAGE_GEN_PLUGIN_ID, '星球', controller.signal),
+  ).rejects.toThrow('已取消');
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+});
+
+it('在线插件经工作台配置入口保存密钥，更新公开参数时保留原密钥', async () => {
+  const config = new AppConfigStore(join(tempDir(), 'cfg'));
+  const host = new WorkbenchHostController({ config, pluginFetch: vi.fn<typeof fetch>() });
+  try {
+    for (const pluginId of [OPENAI_IMAGE_GEN_PLUGIN_ID, PEXELS_MEDIA_PLUGIN_ID]) {
+      const apiKey = 'synthetic-key-for-' + pluginId;
+      await host.dispatch({
+        type: 'configure_plugin',
+        pluginId,
+        enabled: true,
+        settings: { apiKey },
+      });
+      await host.dispatch({
+        type: 'configure_plugin',
+        pluginId,
+        enabled: true,
+        settings: { apiKey: '', baseUrl: 'https://custom.example.test' },
+      });
+      expect(config.read().plugins[pluginId]?.settings).toMatchObject({
+        apiKey,
+        baseUrl: 'https://custom.example.test',
+      });
+      expect(JSON.stringify(host.getSnapshot())).not.toContain(apiKey);
+    }
+  } finally {
+    await host.close();
+  }
 });
 
 it('经桌面请求 configure_plugin 持久化插件配置，密钥留空保留原值并驱动 generate_tts', async () => {

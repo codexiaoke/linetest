@@ -11,8 +11,10 @@ import {
 import {
   PluginRegistry,
   type AgentToolDefinition,
+  type GenerativeMediaPlugin,
   type MediaSearchItem,
   type MediaSourcePlugin,
+  type PluginMedia,
   type SpeechPlugin,
 } from '@linetest/plugin-sdk';
 import { mediaMime } from './asset-ingest.js';
@@ -22,18 +24,22 @@ import type { TtsSynthesizer } from './tts-service.js';
 export const MCP_SPEECH_PLUGIN_ID = 'mcp_speech';
 export const OPENAI_SPEECH_PLUGIN_ID = 'openai_speech';
 export const LOCAL_MEDIA_LIBRARY_PLUGIN_ID = 'local_media_library';
+export const OPENAI_IMAGE_GEN_PLUGIN_ID = 'openai_image_gen';
+export const PEXELS_MEDIA_PLUGIN_ID = 'pexels_stock_media';
+export const COSMIC_SCIFI_PACK_PLUGIN_ID = 'cosmic_scifi_pack';
 
 type StoredPlugins = AppConfig['plugins'];
+type Settings = NonNullable<StoredPlugins[string]>['settings'];
 type FetchImpl = typeof fetch;
 
-function stringSetting(settings: Record<string, unknown> | undefined, key: string, fallback = '') {
+function stringSetting(settings: Settings | undefined, key: string, fallback = '') {
   const value = settings?.[key];
   return typeof value === 'string' ? value.trim() : fallback;
 }
 
 /** 根据 OpenAI 兼容语音接口构建 SpeechPlugin，支持 TTS 合成与 Whisper 词级对齐。 */
 function createOpenAiSpeechPlugin(
-  rawSettings: Record<string, unknown> | undefined,
+  rawSettings: Settings | undefined,
   fetchImpl: FetchImpl,
 ): SpeechPlugin {
   const baseUrl = (stringSetting(rawSettings, 'baseUrl') || 'https://api.openai.com/v1').replace(
@@ -63,10 +69,7 @@ function createOpenAiSpeechPlugin(
         }),
         signal,
       });
-      if (!response.ok) {
-        const detail = await response.text().catch(() => '');
-        throw new Error(`语音插件合成失败 (${response.status})：${detail.slice(0, 200)}`);
-      }
+      if (!response.ok) throw new Error(`语音插件合成失败 (${response.status})`);
       const bytes = new Uint8Array(await response.arrayBuffer());
       return {
         audio: { filename: 'speech.wav', kind: 'audio', bytes },
@@ -77,7 +80,11 @@ function createOpenAiSpeechPlugin(
       const form = new FormData();
       const copy = new Uint8Array(audio.bytes.byteLength);
       copy.set(audio.bytes);
-      form.append('file', new Blob([copy.buffer], { type: 'audio/wav' }), audio.filename);
+      form.append(
+        'file',
+        new Blob([copy.buffer], { type: mediaMime(audio.filename) }),
+        audio.filename,
+      );
       form.append('model', asrModel);
       form.append('response_format', 'verbose_json');
       form.append('timestamp_granularities[]', 'word');
@@ -89,10 +96,7 @@ function createOpenAiSpeechPlugin(
         body: form,
         signal,
       });
-      if (!response.ok) {
-        const detail = await response.text().catch(() => '');
-        throw new Error(`语音对齐失败 (${response.status})：${detail.slice(0, 200)}`);
-      }
+      if (!response.ok) throw new Error(`语音对齐失败 (${response.status})`);
       const payload = z
         .object({
           words: z
@@ -158,9 +162,7 @@ function scanLocalMedia(root: string, query: string, maxFiles = 120): MediaSearc
 }
 
 /** 本机自定义素材库检索插件：仅在创作者配置的根目录内只读检索并向 ACP 暴露检索工具。 */
-function createLocalMediaLibraryPlugin(
-  rawSettings: Record<string, unknown> | undefined,
-): MediaSourcePlugin {
+function createLocalMediaLibraryPlugin(rawSettings: Settings | undefined): MediaSourcePlugin {
   const libraryDir = stringSetting(rawSettings, 'libraryDir');
   const searchInput = z.strictObject({
     query: z.string().default(''),
@@ -227,15 +229,317 @@ function createLocalMediaLibraryPlugin(
   return plugin;
 }
 
+const IMAGE_BASE_URL = 'https://api.openai.com/v1';
+const PEXELS_BASE_URL = 'https://api.pexels.com';
+const generateImageInput = z.strictObject({ prompt: z.string().trim().min(1) });
+const imageResult = z.strictObject({
+  kind: z.literal('image'),
+  filename: z.string(),
+  bytes: z.custom<Uint8Array>((value) => value instanceof Uint8Array),
+});
+const httpUrl = z.url({ protocol: /^https?$/ }).refine((value) => {
+  const url = URL.parse(value);
+  return url && !url.username && !url.password;
+});
+const stockSearchInput = z.strictObject({
+  query: z.string().trim().min(1),
+  limit: z.int().min(1).max(50).default(20),
+});
+const stockSearchOutput = z.strictObject({
+  items: z.array(
+    z.strictObject({
+      id: z.string(),
+      title: z.string(),
+      kind: z.enum(['image', 'video']),
+      previewUrl: httpUrl,
+    }),
+  ),
+});
+const pexelsPhoto = z.object({
+  id: z.int().positive(),
+  alt: z.string().nullish(),
+  src: z.object({
+    original: httpUrl,
+    medium: httpUrl.optional(),
+  }),
+});
+const pexelsVideo = z.object({
+  id: z.int().positive(),
+  image: httpUrl,
+});
+const pexelsVideoDetails = z.object({
+  video_files: z.array(
+    z.object({
+      file_type: z.string().nullish(),
+      link: httpUrl,
+      width: z.number().nullish(),
+      height: z.number().nullish(),
+    }),
+  ),
+});
+
+/** 服务地址与凭据分字段保存，禁止把 URL 中的认证信息复制到快照。 */
+function publicBaseUrl(value: string) {
+  const parsed = httpUrl.safeParse(value);
+  if (!parsed.success) return undefined;
+  const { search, hash } = new URL(parsed.data);
+  return search || hash ? undefined : parsed.data.replace(/\/+$/, '');
+}
+
+function onlineMediaSettings(settings: Settings | undefined, defaultBaseUrl: string) {
+  const apiKey = stringSetting(settings, 'apiKey');
+  const baseUrl = publicBaseUrl(stringSetting(settings, 'baseUrl') || defaultBaseUrl);
+  return {
+    apiKey,
+    baseUrl,
+    configured: Boolean(apiKey && baseUrl),
+    requireAccess() {
+      if (!apiKey) throw new Error('请先在设置中配置此插件的 API 密钥');
+      if (!baseUrl) throw new Error('插件服务地址须为不含凭据、查询参数及片段的 HTTP(S) URL');
+      return { apiKey, baseUrl };
+    },
+  };
+}
+
+function imageSettings(settings: Settings | undefined) {
+  return {
+    ...onlineMediaSettings(settings, IMAGE_BASE_URL),
+    model: stringSetting(settings, 'model') || 'gpt-image-1',
+    size: stringSetting(settings, 'size') || '1536x1024',
+  };
+}
+
+async function fetchOnline(
+  fetchImpl: FetchImpl,
+  url: string,
+  signal: AbortSignal,
+  label: string,
+  init?: RequestInit,
+) {
+  signal.throwIfAborted();
+  const response = await fetchImpl(url, { ...init, signal });
+  signal.throwIfAborted();
+  // 服务端错误正文可能回显鉴权信息，不经工作台和 ACP 返回。
+  if (!response.ok) throw new Error(`${label}失败 (${response.status})`);
+  return response;
+}
+
+async function downloadMedia(
+  fetchImpl: FetchImpl,
+  rawUrl: string,
+  signal: AbortSignal,
+  kind: 'image' | 'video',
+  name: string,
+  fallback: string,
+): Promise<PluginMedia> {
+  const url = httpUrl.parse(rawUrl);
+  // CDN 请求没有 API 鉴权头；按支持的扩展名交给素材入库入口。
+  const response = await fetchOnline(fetchImpl, url, signal, '媒体下载');
+  const mime = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
+  const extensionByMime = new Map([
+    ['image/png', '.png'],
+    ['image/jpeg', '.jpg'],
+    ['image/webp', '.webp'],
+    ['video/mp4', '.mp4'],
+  ]);
+  const pathExtension = extname(new URL(url).pathname).toLowerCase();
+  const extension =
+    mime && mime !== 'application/octet-stream'
+      ? mime.startsWith(kind + '/') && extensionByMime.get(mime)
+      : mediaMime('media' + pathExtension)?.startsWith(kind + '/')
+        ? pathExtension
+        : fallback;
+  if (!extension) throw new Error('下载的媒体格式不受支持');
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  signal.throwIfAborted();
+  if (!bytes.length) throw new Error('下载的媒体内容为空');
+  return { kind, filename: name + extension, bytes };
+}
+
+/** 图片生成工具通过注册表检查确认，直接生成入口仅供已确认的主进程流程使用。 */
+function createImagePlugin(
+  settings: ReturnType<typeof imageSettings>,
+  fetchImpl: FetchImpl,
+): GenerativeMediaPlugin {
+  async function generate(
+    prompt: string,
+    signal: AbortSignal,
+  ): Promise<z.infer<typeof imageResult>> {
+    signal.throwIfAborted();
+    const { apiKey, baseUrl } = settings.requireAccess();
+    const { model, size } = settings;
+    const response = await fetchOnline(
+      fetchImpl,
+      baseUrl + '/images/generations',
+      signal,
+      '图片生成',
+      {
+        method: 'POST',
+        headers: { authorization: 'Bearer ' + apiKey, 'content-type': 'application/json' },
+        body: JSON.stringify({ model, size, ...generateImageInput.parse({ prompt }) }),
+        redirect: 'error',
+      },
+    );
+    const { data } = z
+      .object({
+        data: z
+          .array(z.object({ b64_json: z.base64().min(1).optional(), url: httpUrl.optional() }))
+          .min(1),
+      })
+      .parse(await response.json());
+    signal.throwIfAborted();
+    const result = data[0];
+    if (result?.b64_json)
+      return {
+        kind: 'image',
+        filename: 'generated-image.png',
+        bytes: Buffer.from(result.b64_json, 'base64'),
+      };
+    if (result?.url) {
+      const image = await downloadMedia(
+        fetchImpl,
+        result.url,
+        signal,
+        'image',
+        'generated-image',
+        '.png',
+      );
+      return { ...image, kind: 'image' };
+    }
+    throw new Error('图片生成接口未返回图片');
+  }
+  return {
+    id: OPENAI_IMAGE_GEN_PLUGIN_ID,
+    kind: 'generative_media',
+    requiresConfirmation: true,
+    tools: [
+      {
+        name: 'generate_image',
+        description: '按提示生成一张图片，须经创作者确认。',
+        inputSchema: generateImageInput,
+        outputSchema: imageResult,
+        requiresConfirmation: true,
+        async execute(input, signal) {
+          const { prompt } = generateImageInput.parse(input);
+          return generate(prompt, signal);
+        },
+      },
+    ],
+    generate,
+  };
+}
+
+/** 图片与视频标识分开命名，下载可在重启后重新查询原件，无需保留检索缓存。 */
+function createPexelsPlugin(
+  settings: ReturnType<typeof onlineMediaSettings>,
+  fetchImpl: FetchImpl,
+): MediaSourcePlugin {
+  async function request(path: string, signal: AbortSignal) {
+    const { apiKey, baseUrl } = settings.requireAccess();
+    const apiBase = baseUrl.endsWith('/v1') ? baseUrl : baseUrl + '/v1';
+    const response = await fetchOnline(fetchImpl, apiBase + path, signal, 'Pexels 请求', {
+      headers: { authorization: apiKey },
+      redirect: 'error',
+    });
+    const value: unknown = await response.json();
+    signal.throwIfAborted();
+    return value;
+  }
+
+  const plugin: MediaSourcePlugin = {
+    id: PEXELS_MEDIA_PLUGIN_ID,
+    kind: 'media_source',
+    tools: [
+      {
+        name: 'search_stock_media',
+        description: '在 Pexels 检索图片和视频，返回素材标识和预览地址。',
+        inputSchema: stockSearchInput,
+        outputSchema: stockSearchOutput,
+        async execute(input, signal) {
+          const { query, limit } = stockSearchInput.parse(input);
+          return { items: (await search(query, signal)).slice(0, limit) };
+        },
+      },
+    ],
+    search,
+    async fetch(id, signal) {
+      signal.throwIfAborted();
+      settings.requireAccess();
+      const match = /^(image|video):([1-9][0-9]*)$/.exec(id);
+      if (!match) throw new Error('无效的 Pexels 素材标识');
+      const [, kind, number] = match;
+      if (kind === 'image') {
+        const photo = pexelsPhoto.parse(await request('/photos/' + number, signal));
+        return downloadMedia(
+          fetchImpl,
+          photo.src.original,
+          signal,
+          'image',
+          'pexels-photo-' + number,
+          '.jpg',
+        );
+      }
+      const video = pexelsVideoDetails.parse(await request('/videos/videos/' + number, signal));
+      const original = video.video_files
+        .filter((file) => file.file_type === 'video/mp4')
+        .sort((a, b) => (b.width ?? 0) * (b.height ?? 0) - (a.width ?? 0) * (a.height ?? 0))[0];
+      if (!original) throw new Error('Pexels 未返回可下载的 MP4 原件');
+      return downloadMedia(
+        fetchImpl,
+        original.link,
+        signal,
+        'video',
+        'pexels-video-' + number,
+        '.mp4',
+      );
+    },
+  };
+  async function search(query: string, signal: AbortSignal) {
+    signal.throwIfAborted();
+    settings.requireAccess();
+    const input = stockSearchInput.parse({ query });
+    const qs = new URLSearchParams({ query: input.query, per_page: '25' });
+    const [photos, videos] = await Promise.all([
+      request('/search?' + qs, signal).then((data) =>
+        z.object({ photos: z.array(pexelsPhoto) }).parse(data),
+      ),
+      request('/videos/search?' + qs, signal).then((data) =>
+        z.object({ videos: z.array(pexelsVideo) }).parse(data),
+      ),
+    ]);
+    signal.throwIfAborted();
+    const images = photos.photos.map(({ id, alt, src }) => ({
+      id: 'image:' + id,
+      title: alt?.trim() || 'Pexels 图片 #' + id,
+      kind: 'image' as const,
+      previewUrl: src.medium ?? src.original,
+    }));
+    const clips = videos.videos.map(({ id, image }) => ({
+      id: 'video:' + id,
+      title: 'Pexels 视频 #' + id,
+      kind: 'video' as const,
+      previewUrl: image,
+    }));
+    // 交错保留两类的相关性排序，限制总条数时也能看到两类结果。
+    const items: z.infer<typeof stockSearchOutput>['items'] = [];
+    for (let i = 0; i < Math.max(images.length, clips.length); i++) {
+      const image = images[i];
+      const clip = clips[i];
+      if (image) items.push(image);
+      if (clip) items.push(clip);
+    }
+    return items;
+  }
+  return plugin;
+}
+
 function parseSeed(raw: string): number | undefined {
   if (!raw) return undefined;
   const n = Number(raw);
   return Number.isSafeInteger(n) ? n : undefined;
 }
 
-function resolveMcpSpeechConfig(
-  rawSettings: Record<string, unknown> | undefined,
-): McpSpeechConfig | undefined {
+function resolveMcpSpeechConfig(rawSettings: Settings | undefined): McpSpeechConfig | undefined {
   const command = stringSetting(rawSettings, 'command');
   if (!command) return undefined;
   const args = parseArgsString(stringSetting(rawSettings, 'args'));
@@ -259,8 +563,9 @@ function createMcpSpeechPlugin(client: McpSpeechClient): SpeechPlugin {
         words: result.words,
       };
     },
-    align() {
-      return Promise.resolve([]);
+    async align(_audio, signal) {
+      signal.throwIfAborted();
+      throw new Error('本地 MCP 语音合成插件不支持词级语音对齐');
     },
   };
 }
@@ -277,6 +582,8 @@ export class PluginHost {
   private mcpSpeechPlugin: SpeechPlugin | undefined;
   private speechPlugin: SpeechPlugin | undefined;
   private mediaPlugin: MediaSourcePlugin | undefined;
+  private pexelsPlugin: MediaSourcePlugin | undefined;
+  private imagePlugin: GenerativeMediaPlugin | undefined;
   private stored: StoredPlugins = {};
   private readonly fetchImpl: FetchImpl;
 
@@ -321,15 +628,39 @@ export class PluginHost {
     next.register(media, Boolean(mediaCfg?.enabled && hasDir));
     this.mediaPlugin = mediaCfg?.enabled && hasDir ? media : undefined;
 
+    const imageCfg = plugins[OPENAI_IMAGE_GEN_PLUGIN_ID];
+    const imageConfig = imageSettings(imageCfg?.settings);
+    const image = createImagePlugin(imageConfig, this.fetchImpl);
+    next.register(image, Boolean(imageCfg?.enabled && imageConfig.configured));
+    this.imagePlugin = imageCfg?.enabled ? image : undefined;
+
+    const pexelsCfg = plugins[PEXELS_MEDIA_PLUGIN_ID];
+    const pexelsConfig = onlineMediaSettings(pexelsCfg?.settings, PEXELS_BASE_URL);
+    const pexels = createPexelsPlugin(pexelsConfig, this.fetchImpl);
+    next.register(pexels, Boolean(pexelsCfg?.enabled && pexelsConfig.configured));
+    this.pexelsPlugin = pexelsCfg?.enabled ? pexels : undefined;
+
+    this.disableAgentTools();
     this.registry = next;
   }
 
-  /** 关闭并清理长驻插件子进程（例如本地 MCP 语音服务）。 */
+  private disableAgentTools() {
+    // 老 ACP 会话可能仍持有上一份工具定义，配置替换后不能再使用旧密钥。
+    for (const id of new Set(this.registry.listAgentTools().map((t) => t.pluginId)))
+      this.registry.disable(id);
+  }
+
+  /** 关闭插件入口并清理长驻插件子进程（例如本地 MCP 语音服务）。 */
   dispose() {
+    this.disableAgentTools();
     this.mcpClient?.dispose();
     this.mcpClient = undefined;
     this.mcpConfigKey = '';
     this.mcpSpeechPlugin = undefined;
+    this.speechPlugin = undefined;
+    this.mediaPlugin = undefined;
+    this.pexelsPlugin = undefined;
+    this.imagePlugin = undefined;
   }
 
   /** 将设置页传入的非空配置与原有持久化配置合并；密钥留空时保留已保存密钥。 */
@@ -338,10 +669,13 @@ export class PluginHost {
     enabled: boolean,
     incoming: Record<string, string>,
   ): StoredPlugins {
+    if (pluginId === COSMIC_SCIFI_PACK_PLUGIN_ID) throw new Error('内置原语包配置为只读');
     if (
       pluginId !== MCP_SPEECH_PLUGIN_ID &&
       pluginId !== OPENAI_SPEECH_PLUGIN_ID &&
-      pluginId !== LOCAL_MEDIA_LIBRARY_PLUGIN_ID
+      pluginId !== LOCAL_MEDIA_LIBRARY_PLUGIN_ID &&
+      pluginId !== OPENAI_IMAGE_GEN_PLUGIN_ID &&
+      pluginId !== PEXELS_MEDIA_PLUGIN_ID
     )
       throw new Error('未知插件标识：' + pluginId);
     const prev = this.stored[pluginId]?.settings ?? {};
@@ -366,9 +700,18 @@ export class PluginHost {
     };
   }
 
-  /** 返回当前已启用的插件工具列表，自动挂载到 ACP 内置 stdio 工具桥。 */
+  /** 返回当前已启用的插件工具，ACP 工具桥按是否支持确认来选择挂载项。 */
   listAgentTools(): readonly AgentToolDefinition[] {
-    return this.registry.listAgentTools();
+    return this.registry.listAgentTools().map((tool) => ({
+      ...tool,
+      invoke: async (input, context) => {
+        const current = this.registry
+          .listAgentTools()
+          .find((entry) => entry.pluginId === tool.pluginId && entry.name === tool.name);
+        if (!current) throw new Error('插件已停用或卸载');
+        return current.invoke(input, context);
+      },
+    }));
   }
 
   /** 返回当前活跃语音插件的缓存隔离键，避免切换配音引擎时误命中旧引擎缓存。 */
@@ -426,6 +769,57 @@ export class PluginHost {
     return this.mediaPlugin;
   }
 
+  private requireMediaSource(pluginId: string): MediaSourcePlugin {
+    const plugin =
+      pluginId === LOCAL_MEDIA_LIBRARY_PLUGIN_ID
+        ? this.mediaPlugin
+        : pluginId === PEXELS_MEDIA_PLUGIN_ID
+          ? this.pexelsPlugin
+          : undefined;
+    if (!plugin) throw new Error('素材源插件未启用或未配置：' + pluginId);
+    return plugin;
+  }
+
+  /** 在指定素材源检索预览项，调用方可随任务取消。 */
+  async searchMedia(pluginId: string, query: string, signal: AbortSignal) {
+    return this.requireMediaSource(pluginId).search(query, signal);
+  }
+
+  /** 按素材源与检索项标识获取原件，字节交给主进程入库。 */
+  async fetchMedia(pluginId: string, id: string, signal: AbortSignal) {
+    return this.requireMediaSource(pluginId).fetch(id, signal);
+  }
+
+  /** 供主进程在获得创作者确认后生成媒体，字节交给入库而非直接写入作品。 */
+  async generateMedia(pluginId: string, prompt: string, signal: AbortSignal) {
+    if (pluginId !== OPENAI_IMAGE_GEN_PLUGIN_ID || !this.imagePlugin)
+      throw new Error('生成式媒体插件未启用：' + pluginId);
+    return this.imagePlugin.generate(prompt, signal);
+  }
+
+  /** 默认使用支持词级对齐的语音插件；独立于配音插件的优先级。 */
+  async alignAudio(audio: PluginMedia, signal: AbortSignal, pluginId = OPENAI_SPEECH_PLUGIN_ID) {
+    signal.throwIfAborted();
+    if (audio.kind !== 'audio') throw new Error('词级对齐需要音频素材');
+    const plugin =
+      pluginId === MCP_SPEECH_PLUGIN_ID
+        ? this.mcpSpeechPlugin
+        : pluginId === OPENAI_SPEECH_PLUGIN_ID
+          ? this.speechPlugin
+          : undefined;
+    if (!plugin) throw new Error('语音对齐插件未启用：' + pluginId);
+    const settings = this.stored[OPENAI_SPEECH_PLUGIN_ID]?.settings;
+    if (
+      plugin.id === OPENAI_SPEECH_PLUGIN_ID &&
+      !stringSetting(settings, 'apiKey') &&
+      !stringSetting(settings, 'baseUrl')
+    )
+      throw new Error('请先在设置中配置语音插件的 API 密钥或自有服务地址');
+    const words = await plugin.align(audio, signal);
+    signal.throwIfAborted();
+    return words;
+  }
+
   /** 生成可安全下发给渲染进程的插件状态摘要，严禁包含任何 apiKey 明文。 */
   summaries(): PluginStatusSummary[] {
     const mcpCfg = this.stored[MCP_SPEECH_PLUGIN_ID];
@@ -441,6 +835,7 @@ export class PluginHost {
     const speechSettings = speechCfg?.settings;
     const hasApiKey = Boolean(stringSetting(speechSettings, 'apiKey'));
     const baseUrl = stringSetting(speechSettings, 'baseUrl');
+    const safeBaseUrl = publicBaseUrl(baseUrl);
     const ttsModel = stringSetting(speechSettings, 'ttsModel');
     const voice = stringSetting(speechSettings, 'voice');
     const asrModel = stringSetting(speechSettings, 'asrModel');
@@ -448,7 +843,13 @@ export class PluginHost {
     const mediaCfg = this.stored[LOCAL_MEDIA_LIBRARY_PLUGIN_ID];
     const libraryDir = stringSetting(mediaCfg?.settings, 'libraryDir');
 
-    return [
+    const imageCfg = this.stored[OPENAI_IMAGE_GEN_PLUGIN_ID];
+    const image = imageSettings(imageCfg?.settings);
+    const pexelsCfg = this.stored[PEXELS_MEDIA_PLUGIN_ID];
+    const pexels = onlineMediaSettings(pexelsCfg?.settings, PEXELS_BASE_URL);
+    const tools = this.registry.listAgentTools();
+
+    const summaries: PluginStatusSummary[] = [
       {
         id: MCP_SPEECH_PLUGIN_ID,
         name: '本地 MCP 语音合成（stdio）',
@@ -477,7 +878,7 @@ export class PluginHost {
         enabled: Boolean(speechCfg?.enabled),
         configured: hasApiKey || Boolean(baseUrl),
         publicSettings: {
-          ...(baseUrl ? { baseUrl } : {}),
+          ...(safeBaseUrl ? { baseUrl: safeBaseUrl } : {}),
           ...(ttsModel ? { ttsModel } : {}),
           ...(voice ? { voice } : {}),
           ...(asrModel ? { asrModel } : {}),
@@ -497,6 +898,59 @@ export class PluginHost {
         hasSecret: false,
         tools: mediaCfg?.enabled && libraryDir ? ['search_media_library'] : [],
       },
+      {
+        id: OPENAI_IMAGE_GEN_PLUGIN_ID,
+        name: 'OpenAI 兼容图片生成',
+        kind: 'generative_media',
+        description: '使用创作者配置的接口生成图片，每次工具调用都需要确认。',
+        enabled: Boolean(imageCfg?.enabled),
+        configured: image.configured,
+        publicSettings: {
+          ...(image.baseUrl && { baseUrl: image.baseUrl }),
+          model: image.model,
+          size: image.size,
+        },
+        hasSecret: Boolean(image.apiKey),
+        tools: tools.filter((t) => t.pluginId === OPENAI_IMAGE_GEN_PLUGIN_ID).map((t) => t.name),
+      },
+      {
+        id: PEXELS_MEDIA_PLUGIN_ID,
+        name: 'Pexels 素材检索',
+        kind: 'media_source',
+        description: '检索 Pexels 图片与视频，挑选后可下载原件。',
+        enabled: Boolean(pexelsCfg?.enabled),
+        configured: pexels.configured,
+        publicSettings: pexels.baseUrl ? { baseUrl: pexels.baseUrl } : {},
+        hasSecret: Boolean(pexels.apiKey),
+        tools: tools.filter((t) => t.pluginId === PEXELS_MEDIA_PLUGIN_ID).map((t) => t.name),
+      },
+      {
+        id: COSMIC_SCIFI_PACK_PLUGIN_ID,
+        name: '宇宙科幻原语包',
+        kind: 'scene_pack',
+        description: '成片运行时内置的宇宙科幻原语包。',
+        enabled: true,
+        configured: true,
+        publicSettings: {},
+        hasSecret: false,
+        tools: [],
+      },
     ];
+    // 公开字段仍可能被手动填上同一份凭据，例如把密钥粘进服务路径。
+    const secrets = Object.values(this.stored).flatMap(({ settings }) =>
+      Object.entries(settings).flatMap(([key, value]) =>
+        /api[-_]?key|token|secret/i.test(key) && typeof value === 'string' && value.trim()
+          ? [value.trim()]
+          : [],
+      ),
+    );
+    for (const summary of summaries) {
+      summary.publicSettings = Object.fromEntries(
+        Object.entries(summary.publicSettings).filter(
+          ([, value]) => !secrets.some((secret) => value.includes(secret)),
+        ),
+      );
+    }
+    return summaries;
   }
 }

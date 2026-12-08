@@ -103,15 +103,17 @@ export function SpeechProfileForm({
               disabled={saving}
             />
           </FieldLabel>
-          <FieldLabel>
-            默认语速（0.5–2.0 倍）
-            <TextField
-              name="speed"
-              inputMode="decimal"
-              defaultValue={profile?.speed ?? 1}
-              disabled={saving}
-            />
-          </FieldLabel>
+          {driver !== 'mcp_speech' && (
+            <FieldLabel>
+              默认语速（0.5–2.0 倍）
+              <TextField
+                name="speed"
+                inputMode="decimal"
+                defaultValue={profile?.speed ?? 1}
+                disabled={saving}
+              />
+            </FieldLabel>
+          )}
         </div>
         <div className={s.speechActions}>
           <Switch aria-label="启用配置" checked={enabled} onChange={setEnabled} disabled={saving} />
@@ -168,7 +170,7 @@ export function SpeechProfileForm({
                   name="headers"
                   rows={3}
                   placeholder={
-                    profile?.hasSecret ? SAVED_SECRET : '例如 Content-Type: application/json'
+                    profile ? '例如 Authorization:' : '例如 Content-Type: application/json'
                   }
                   autoComplete="off"
                   spellCheck={false}
@@ -183,6 +185,7 @@ export function SpeechProfileForm({
                   placeholder="填写新的请求体模板"
                   disabled={saving}
                 />
+                {profile && <small>留空值可删除该请求头，其余已保存的请求头会保留。</small>}
               </FieldLabel>
             </>
           )}

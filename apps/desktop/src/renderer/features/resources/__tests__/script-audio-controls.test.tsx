@@ -1,13 +1,16 @@
 import { expect, it, vi } from 'vitest';
+import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { SpeechProfileSummarySchema } from '@linetest/contracts';
+import { ClipSchema, SpeechProfileSummarySchema } from '@linetest/contracts';
 import * as ui from '../../../shared/ui';
 import { PronunciationDialog } from '../PronunciationDialog';
 import { ScriptTab } from '../ScriptTab';
+import * as wavRecorder from '../wav-recorder';
 import { useNarrationTasks, type NarrationOptions } from '../useNarrationTasks';
 import { renderActions, resourceProps } from './resource-fixture';
 
 vi.mock('react/jsx-dev-runtime', { spy: true });
+vi.mock('react', { spy: true });
 
 const profile = SpeechProfileSummarySchema.parse({
   id: 'voice',
@@ -86,6 +89,145 @@ it('逐句任务将选定参数传给每句，支持完整参数和默认调用'
     { type: 'generate_tts', clipId: 'two', ...options },
     { type: 'generate_tts', clipId: 'three' },
   ]);
+});
+
+it('单句和全部配音默认发送顺延策略，MCP 显示服务端决定语速', () => {
+  const fixture = resourceProps();
+  const { view } = fixture;
+  const track = view.work.tracks.find(({ kind }) => kind === 'voice');
+  if (!track) throw Error('缺少人声轨');
+  const clip = ClipSchema.parse({
+    id: 'pending',
+    title: '一句',
+    activeTakeId: 'voice',
+    range: { startTick: 0, endTick: 60_000 },
+    takes: [
+      { id: 'voice', label: '字幕', payload: { kind: 'narration', text: '一句', words: [] } },
+    ],
+  });
+  const timing = {
+    clipId: clip.id,
+    trackId: track.id,
+    range: clip.range,
+    startFrame: 0,
+    endFrame: 24,
+  };
+  const props = {
+    ...fixture,
+    view: {
+      ...view,
+      work: {
+        ...view.work,
+        tracks: view.work.tracks.map((entry) =>
+          entry === track ? { ...track, clips: [...track.clips, clip] } : entry,
+        ),
+      },
+      timeline: { ...view.timeline, clips: [...view.timeline.clips, timing] },
+    },
+  };
+  const generate = vi.fn();
+  const actions = renderActions(
+    <ScriptTab
+      {...props}
+      tasks={{ progress: undefined, generate }}
+      speechProfiles={[{ ...profile, driver: 'mcp_speech' }]}
+      activeSpeechProfileId={profile.id}
+    />,
+  );
+  expect(actions.html).toContain('语速由本地 MCP 服务决定');
+  actions.click('全部配音');
+  actions.click('生成配音');
+  expect(generate.mock.calls).toEqual([
+    [[clip.id], { retimeStrategy: 'ripple' }],
+    [[clip.id], { retimeStrategy: 'ripple' }],
+  ]);
+});
+
+it.each(['collapse', 'limit'] as const)('录音 %s 时释放麦克风，容量上限自动提交', async (event) => {
+  const props = resourceProps();
+  props.send.mockResolvedValue(true);
+  const stopped = vi.fn();
+  const closed = vi.fn(async () => {});
+  const stream = { getTracks: () => [{ stop: stopped }] };
+  const source = { connect: vi.fn(), disconnect: vi.fn() };
+  const processor = {
+    onaudioprocess: null as
+      ((ev: { inputBuffer: { getChannelData: () => Float32Array } }) => void) | null,
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+  };
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: async () => stream } });
+  vi.stubGlobal(
+    'AudioContext',
+    class {
+      sampleRate = 48_000;
+      destination = {};
+      close = closed;
+      async resume() {}
+      createMediaStreamSource() {
+        return source;
+      }
+      createScriptProcessor() {
+        return processor;
+      }
+    },
+  );
+  const effects: { setup: React.EffectCallback; deps?: React.DependencyList | undefined }[] = [];
+  const layout = vi.mocked(React.useLayoutEffect).mockImplementation((setup, deps) => {
+    effects.push({ setup, deps });
+  });
+  const encode = vi
+    .spyOn(wavRecorder, 'encodeFloat32MonoToWav')
+    .mockReturnValue(new Uint8Array(44));
+  const render = (drawerVisible: boolean) =>
+    renderActions(
+      <ScriptTab
+        {...props}
+        drawerVisible={drawerVisible}
+        tasks={{ progress: undefined, generate: vi.fn() }}
+      />,
+    );
+  try {
+    const visible = render(true);
+    const release = effects
+      .filter(({ deps }) => deps?.length === 1 && deps[0] === false)
+      .map(({ setup }) => setup())
+      .find((cleanup) => typeof cleanup === 'function');
+    visible.click('录制口播');
+    await vi.waitFor(() => expect(processor.onaudioprocess).toBeTypeOf('function'));
+    const feed = processor.onaudioprocess;
+    const samples = new Float32Array(4097);
+    const batch = { inputBuffer: { getChannelData: () => samples } };
+    if (event === 'collapse') {
+      effects.length = 0;
+      const hidden = render(false);
+      expect(() => hidden.click('录制口播')).toThrow('无法点击');
+      expect(effects.some(({ deps }) => deps?.length === 1 && deps[0] === true)).toBe(true);
+      expect(release).toBeTypeOf('function');
+      release?.();
+      feed?.(batch);
+      expect(props.send).not.toHaveBeenCalled();
+    } else {
+      const limit = 48 * 1024 * 1024;
+      for (let bytes = 0; bytes <= limit; bytes += samples.length * 2) feed?.(batch);
+      expect(encode).toHaveBeenCalledOnce();
+      const chunks = encode.mock.calls[0]?.[0] as readonly Float32Array[];
+      expect(chunks.reduce((total, chunk) => total + chunk.length * 2, 0)).toBe(limit);
+      expect(props.send).toHaveBeenCalledExactlyOnceWith({
+        type: 'save_recorded_voice',
+        wavBase64: expect.any(String),
+        startTick: props.tick,
+        autoAlign: true,
+      });
+    }
+    expect(processor.onaudioprocess).toBeNull();
+    expect(stopped).toHaveBeenCalledOnce();
+    expect(closed).toHaveBeenCalledOnce();
+  } finally {
+    encode.mockRestore();
+    layout.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 it('词典显示已有规则、大小写状态和空态，并通过作品命令保存', async () => {

@@ -1,4 +1,5 @@
 import { expect, it, vi } from 'vitest';
+import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import {
@@ -8,9 +9,13 @@ import {
 } from '@linetest/contracts';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
+import { AudioPreviewBridge, AudioPreviewBridgeContext } from '../../../shared/state';
 import { SettingsPage } from '../SettingsPage';
 import { SpeechProfileForm } from '../SpeechProfileForm';
 import { readSpeechProfile } from '../speech-profile-fields';
+import { useSpeechProfilePreview } from '../useSpeechProfilePreview';
+
+vi.mock('react', { spy: true });
 
 const profiles = SpeechProfileSummarySchema.array().parse([
   {
@@ -120,8 +125,94 @@ it('已有配置留空沿用密钥，填写新凭据时才提交，并过滤其�
   expect(retained.profile.accessToken).toBeUndefined();
   form.set('apiKey', 'synthetic-replacement');
   const replaced = readSpeechProfile(form, profile.driver, 'binary_wav', true, profile);
-  expect(replaced.preserveSecret).toBe(false);
+  expect(replaced.preserveSecret).toBe(true);
   expect(replaced.profile.apiKey).toBe('synthetic-replacement');
+});
+
+it('编辑自定义请求时逐项提交请求头，保留空值删除指令和其余配置', () => {
+  const profile = SpeechProfileSummarySchema.parse({ ...profiles[0], driver: 'custom_http' });
+  const form = new FormData();
+  form.set('name', '自定义服务');
+  form.set('headers', 'x-add: new\nAUTHORIZATION:');
+  const request = readSpeechProfile(form, 'custom_http', 'binary_wav', true, profile);
+  expect(request).toMatchObject({
+    preserveSecret: true,
+    profile: { headers: { 'x-add': 'new', authorization: '' } },
+  });
+  expect(request.profile.bodyTemplate).toBeUndefined();
+  const html = renderToStaticMarkup(
+    <SpeechProfileForm profile={profile} send={send} close={close} />,
+  );
+  expect(html).toContain('留空值可删除该请求头');
+});
+
+it('本地 MCP 表单说明语速由服务决定，提交时忽略旧语速', () => {
+  const profile = SpeechProfileSummarySchema.parse({
+    ...profiles[0],
+    driver: 'mcp_speech',
+    speed: 1.4,
+  });
+  const html = renderToStaticMarkup(
+    <SpeechProfileForm profile={profile} send={send} close={close} />,
+  );
+  expect(html).toContain('语速由本地 MCP 服务决定');
+  expect(html).not.toContain('name="speed"');
+  const form = new FormData();
+  form.set('name', '本机');
+  form.set('speed', '1.4');
+  const request = readSpeechProfile(form, 'mcp_speech', 'binary_wav', true, profile);
+  expect(request.profile.speed).toBeUndefined();
+});
+
+it.each(['stop', 'unmount'] as const)('试听 %s 会请求取消且忽略迟到的 WAV', async (action) => {
+  type Wav = { mimeType: 'audio/wav'; bytes: Uint8Array };
+  let resolvePending: ((wav: Wav) => void) | undefined;
+  const pending = new Promise<Wav>((resolve) => {
+    resolvePending = resolve;
+  });
+  const previewSpeechProfile = vi.fn((_: string, sample?: string) =>
+    sample === '\0' ? Promise.reject(new Error('已停止试听')) : pending,
+  );
+  const bridge = new AudioPreviewBridge({ previewSpeechProfile });
+  const decode = vi.fn();
+  const closeContext = vi.fn(async () => {});
+  vi.stubGlobal(
+    'AudioContext',
+    class {
+      close = closeContext;
+      decodeAudioData = decode;
+      async resume() {}
+    },
+  );
+  const effects: React.EffectCallback[] = [];
+  const layout = vi.mocked(React.useLayoutEffect).mockImplementation((setup) => {
+    effects.push(setup);
+  });
+  let preview: ReturnType<typeof useSpeechProfilePreview> | undefined;
+  function Entry() {
+    preview = useSpeechProfilePreview();
+    return null;
+  }
+  try {
+    renderToStaticMarkup(
+      <AudioPreviewBridgeContext value={bridge}>
+        <Entry />
+      </AudioPreviewBridgeContext>,
+    );
+    const cleanup = effects[0]?.();
+    const play = preview?.play('voice');
+    expect(previewSpeechProfile).toHaveBeenCalledWith('voice', undefined);
+    if (action === 'stop') preview?.stop();
+    else cleanup?.();
+    expect(previewSpeechProfile).toHaveBeenLastCalledWith('voice', '\0');
+    expect(closeContext).toHaveBeenCalledOnce();
+    resolvePending?.({ mimeType: 'audio/wav', bytes: new Uint8Array(44) });
+    await play;
+    expect(decode).not.toHaveBeenCalled();
+  } finally {
+    layout.mockRestore();
+    vi.unstubAllGlobals();
+  }
 });
 
 it.each([

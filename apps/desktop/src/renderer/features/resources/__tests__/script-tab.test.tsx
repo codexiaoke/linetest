@@ -106,7 +106,11 @@ it('逐句及全部配音通过同一入口，全部配音按时间顺序等待�
   props.send.mockResolvedValue(true);
   const draw = () => renderActions(<ScriptTab {...props} />);
   draw().click('生成配音');
-  expect(props.send).toHaveBeenLastCalledWith({ type: 'generate_tts', clipId: 'first' });
+  expect(props.send).toHaveBeenLastCalledWith({
+    type: 'generate_tts',
+    clipId: 'first',
+    retimeStrategy: 'ripple',
+  });
   props.send.mockClear();
   const { click } = draw();
   click('全部配音');
@@ -114,8 +118,8 @@ it('逐句及全部配音通过同一入口，全部配音按时间顺序等待�
   expect(props.send).toHaveBeenCalledTimes(1);
   await Promise.resolve();
   expect(props.send.mock.calls.map(([r]) => r)).toEqual([
-    { type: 'generate_tts', clipId: 'first' },
-    { type: 'generate_tts', clipId: 'second' },
+    { type: 'generate_tts', clipId: 'first', retimeStrategy: 'ripple' },
+    { type: 'generate_tts', clipId: 'second', retimeStrategy: 'ripple' },
   ]);
   await draw().submit('字幕导出');
   expect(props.send).toHaveBeenLastCalledWith({
@@ -134,7 +138,11 @@ it('已配音字幕可重配或转为纯字幕，无字幕时批量工具禁用'
   expect(html).toContain('已配音');
   expect(html).toContain('改词');
   click('重配');
-  expect(props.send).toHaveBeenCalledWith({ type: 'generate_tts', clipId: 'second' });
+  expect(props.send).toHaveBeenCalledWith({
+    type: 'generate_tts',
+    clipId: 'second',
+    retimeStrategy: 'ripple',
+  });
   click('识别对齐');
   expect(props.send).toHaveBeenLastCalledWith({
     type: 'align_voice_asr',

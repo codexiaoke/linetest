@@ -72,7 +72,7 @@ export const SPEECH_DRIVERS = {
   },
   mcp_speech: {
     label: '本地 MCP 克隆语音',
-    description: '可配合本地语音扩展插件，或用高级参数连接 MCP 工具。',
+    description: '使用高级参数连接本地 MCP 工具。语速由本地 MCP 服务决定。',
     fields: [],
   },
   system_say: {
@@ -118,17 +118,18 @@ export function isSecretField(field: SpeechProfileField) {
 function readHeaders(text: string) {
   if (!text) return undefined;
   try {
+    const entries = new Headers();
     if (text.startsWith('{')) {
       const raw: unknown = JSON.parse(text);
       const parsed = SpeechProfileSchema.shape.headers.parse(raw);
-      return Object.fromEntries(new Headers(parsed));
-    }
-    const entries = new Headers();
-    for (const line of text.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      const colon = line.indexOf(':');
-      if (colon < 1) throw Error();
-      entries.append(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+      for (const [key, value] of Object.entries(parsed ?? {})) entries.set(key, value);
+    } else {
+      for (const line of text.split(/\r?\n/)) {
+        if (!line.trim()) continue;
+        const colon = line.indexOf(':');
+        if (colon < 1) throw Error();
+        entries.set(line.slice(0, colon).trim(), line.slice(colon + 1).trim());
+      }
     }
     return Object.fromEntries(entries);
   } catch {
@@ -153,7 +154,7 @@ export function readSpeechProfile(
       return value === undefined ? [] : [[key, key === 'sampleRate' ? Number(value) : value]];
     }),
   );
-  const speed = read('speed');
+  const speed = driver === 'mcp_speech' ? undefined : read('speed');
   if (speed !== undefined && !(Number(speed) >= 0.5 && Number(speed) <= 2))
     throw Error('语速须为 0.5 至 2.0 倍。');
   const advanced = driver === 'mcp_speech' ? read('extra') : undefined;
@@ -182,9 +183,8 @@ export function readSpeechProfile(
     ...(extra === undefined ? {} : { extra }),
   });
   if (!profile.success) throw Error('请输入配置名称，并确认采样率为 8000 至 96000 的整数。');
-  const { apiKey, accessToken } = profile.data;
   return {
     profile: profile.data,
-    preserveSecret: Boolean(previous && !apiKey && !accessToken && !headers),
+    preserveSecret: Boolean(previous),
   };
 }

@@ -27,8 +27,10 @@ import {
   type PreferredAgent,
   type PortraitReflowWarning,
   type ProposedCommand,
+  type ResolvedTimeline,
   type SessionConfigItem,
   type SpeechProfile,
+  type TickRange,
   type WorkCommand,
   type WorkbenchSnapshot,
   type WorkDocument,
@@ -52,6 +54,8 @@ import {
 import { runExportPreflight } from './export-preflight.js';
 import { sha256 } from './scene-files.js';
 import {
+  speechProfileEndpointOrigin,
+  summarizeBaseUrl,
   summarizeSpeechProfile,
   synthesizeWithSpeechGateway,
   type SpeechGatewayDependencies,
@@ -60,6 +64,7 @@ import {
   generateNarration,
   isDraftNarrationAsset,
   narrationCommands,
+  retimeNarration,
   withNarrationDrafts,
   type GenerateNarrationOptions,
   type TtsSynthesizer,
@@ -90,7 +95,7 @@ import { registeredCaptureEvents } from './capture-events.js';
 import { trimCaptureIdles } from './capture-edit.js';
 import { CourseService } from './course-service.js';
 import { ensureVideoProxy } from './proxy-manager.js';
-import { narrationPcm } from './wav.js';
+import { cleanNarrationWav } from './wav.js';
 
 const maxRecordingBytes = 50 * 1024 * 1024;
 const defaultSpeechSample = '你好，这是 Linetest 语音配置试听效果。';
@@ -108,51 +113,23 @@ function decodeVoiceWav(value: string) {
     base64Alphabet.indexOf(value.charAt(value.length - padding - 1)) & (padding === 2 ? 15 : 3)
   )
     throw new Error('录音 Base64 填充位无效');
-  const wav = Buffer.from(value, 'base64');
-  if (wav.length < 12 || wav.readUInt32LE(4) + 8 !== wav.length)
-    throw new Error('录音必须是完整的 16 位 PCM WAV');
-  return { wav, durationTicks: narrationPcm(wav).durationTicks };
+  return cleanNarrationWav(Buffer.from(value, 'base64'));
 }
 
 type SpeechExtra = NonNullable<SpeechProfile['extra']>;
 
-function mergeSpeechExtra(
-  previous: SpeechExtra,
-  input: SpeechExtra,
-  credentialsOnly = false,
-): SpeechExtra {
+function mergeSpeechExtra(previous: SpeechExtra, input: SpeechExtra): SpeechExtra {
   const fields = new Map(Object.entries(input));
   for (const [key, old] of Object.entries(previous)) {
     const value = fields.get(key);
     const oldObject = old && typeof old === 'object' && !Array.isArray(old) ? old : undefined;
     if (oldObject && value && typeof value === 'object' && !Array.isArray(value)) {
-      fields.set(key, mergeSpeechExtra(oldObject, value, credentialsOnly));
+      fields.set(key, mergeSpeechExtra(oldObject, value));
     } else if (value === undefined || (typeof value === 'string' && !value.trim())) {
-      if (
-        !credentialsOnly ||
-        /auth|token|secret|password|credential|(?:api|access|private)[_-]?key/i.test(key)
-      ) {
-        fields.set(key, old);
-      } else if (oldObject) {
-        const nested = mergeSpeechExtra(oldObject, {}, true);
-        if (Object.keys(nested).length) fields.set(key, nested);
-      }
+      fields.set(key, old);
     }
   }
   return Object.fromEntries(fields);
-}
-
-function keepSpeechTemplate(previous: string | undefined, input: string | undefined) {
-  if (!input?.trim()) return previous;
-  if (!previous) return input;
-  try {
-    const old = SpeechProfileSchema.shape.extra.parse(JSON.parse(previous));
-    const next = SpeechProfileSchema.shape.extra.parse(JSON.parse(input));
-    if (old && next) return JSON.stringify(mergeSpeechExtra(old, next, true));
-  } catch {
-    // 文本模板也受支持。非空文本视为创作者明确提供的新模板。
-  }
-  return input;
 }
 
 /** 设置页只持有脱敏摘要，编辑时空白凭据保留当前值，非空字段按项替换。 */
@@ -165,15 +142,71 @@ function retainSpeechSecrets(previous: SpeechProfile, input: SpeechProfile): Spe
   );
   for (const [key, value] of Object.entries(input.headers ?? {})) {
     if (value.trim()) headers.set(key.toLowerCase(), [key, value]);
+    else headers.delete(key.toLowerCase());
   }
   return SpeechProfileSchema.parse({
     ...input,
     apiKey: input.apiKey?.trim() ? input.apiKey : previous.apiKey,
     accessToken: input.accessToken?.trim() ? input.accessToken : previous.accessToken,
     headers: headers.size ? Object.fromEntries(headers.values()) : undefined,
-    bodyTemplate: keepSpeechTemplate(previous.bodyTemplate, input.bodyTemplate),
+    bodyTemplate: input.bodyTemplate?.trim() ? input.bodyTemplate : previous.bodyTemplate,
     extra: input.extra ? mergeSpeechExtra(previous.extra ?? {}, input.extra) : previous.extra,
   });
+}
+
+function comparableSpeechUrl(value: string | undefined) {
+  const text = value?.trim();
+  const url = text ? URL.parse(text) : null;
+  if (!url) return text || undefined;
+  url.hash = '';
+  return url.href;
+}
+
+/** 只有同一请求目的地可复用旧凭据；摘要原样回填代表保留原完整地址。 */
+function updateSpeechProfile(previous: SpeechProfile, input: SpeechProfile, preserve: boolean) {
+  if (previous.driver !== input.driver) throw new Error('已有语音配置不能更换服务驱动，请新建配置');
+  const summaryUrl = summarizeBaseUrl(previous.baseUrl);
+  if (summaryUrl !== undefined && input.baseUrl?.trim() === summaryUrl)
+    input = { ...input, baseUrl: previous.baseUrl };
+  const addressChanged =
+    speechProfileEndpointOrigin(previous) !== speechProfileEndpointOrigin(input) ||
+    comparableSpeechUrl(previous.baseUrl) !== comparableSpeechUrl(input.baseUrl) ||
+    (previous.region?.trim().toLowerCase() || undefined) !==
+      (input.region?.trim().toLowerCase() || undefined);
+  if (!addressChanged && preserve) return retainSpeechSecrets(previous, input);
+  const headers = Object.fromEntries(
+    Object.entries(input.headers ?? {}).filter(([, value]) => value.trim()),
+  );
+  if (
+    addressChanged &&
+    preserve &&
+    !input.apiKey?.trim() &&
+    !input.accessToken?.trim() &&
+    !Object.keys(headers).length
+  )
+    throw new Error('修改语音服务地址或区域后请重新填写密钥或请求头');
+  return { ...input, headers: Object.keys(headers).length ? headers : undefined };
+}
+
+/** 优先使用指定轨道；其区间已被占用时换一条同类可用轨道。 */
+function availableAudioTrack(
+  work: WorkDocument,
+  timeline: ResolvedTimeline,
+  kind: 'audio' | 'voice',
+  range: TickRange,
+  preferredId?: string,
+) {
+  const occupied = new Set(
+    timeline.clips
+      .filter(
+        ({ range: other }) => other.startTick < range.endTick && range.startTick < other.endTick,
+      )
+      .map(({ trackId }) => trackId),
+  );
+  return (
+    work.tracks.find(({ id }) => id === preferredId && !occupied.has(id)) ??
+    work.tracks.find(({ id, kind: type }) => type === kind && !occupied.has(id))
+  );
 }
 
 interface HostOptions {
@@ -214,6 +247,7 @@ interface OpenWork {
   queue: JobQueue;
   snapshots: WorkSnapshotEntry[];
   media: AbortController;
+  narration: Promise<void>;
   portraitWarnings: PortraitReflowWarning[];
   pendingSeek?: { id: string; tick: number };
 }
@@ -233,6 +267,7 @@ export class WorkbenchHostController {
   private lifecycle: Promise<void> = Promise.resolve();
   private closed = false;
   private readonly shutdown = new AbortController();
+  private speechPreview: { profileId: string; abort: AbortController } | undefined;
   constructor(private readonly options: HostOptions = {}) {
     this.config = options.config ?? new AppConfigStore();
     this.course = new CourseService(this.config.path);
@@ -627,6 +662,7 @@ export class WorkbenchHostController {
         editor,
         acp,
         queue,
+        narration: Promise.resolve(),
         snapshots,
         capture,
         media: new AbortController(),
@@ -700,23 +736,22 @@ export class WorkbenchHostController {
     const before = repo.work;
     const existing = before.assets.find((asset) => asset.sha256 === digest);
     if (existing && existing.kind !== 'audio') throw new Error('录音指纹与非音频素材冲突');
-    const ownedArchive =
-      existing?.location.kind === 'archived' && existing.licenseStatus === 'owned';
-    const path = workPath(repo.directory, ownedArchive ? existing.location.path : relativePath);
-    const asset: AssetRecord = {
-      ...existing,
-      id: existing?.id ?? randomUUID(),
+    if (
+      existing &&
+      (existing.location.kind !== 'archived' || existing.location.path !== relativePath)
+    )
+      return editor.command(placement(existing.id));
+    const path = workPath(repo.directory, relativePath);
+    const asset: AssetRecord = existing ?? {
+      id: randomUUID(),
       kind: 'audio',
       durationTicks,
       sha256: digest,
       licenseStatus: 'owned',
-      location: ownedArchive ? existing.location : { kind: 'archived', path: relativePath },
+      location: { kind: 'archived', path: relativePath },
     };
-    const commands: WorkCommand[] = [];
-    if (!existing) commands.push({ type: 'register_asset', asset });
-    else if (!ownedArchive || existing.durationTicks !== durationTicks)
-      commands.push({ type: 'update_asset', asset });
-    commands.push(...placement(asset.id));
+    const commands = placement(asset.id);
+    if (!existing) commands.unshift({ type: 'register_asset', asset });
     let created = false;
     try {
       editor.command(commands, () => {
@@ -741,19 +776,16 @@ export class WorkbenchHostController {
     req: Extract<DesktopRequest, { type: 'insert_bgm_preset' }>,
   ) {
     const { work } = editor.repo;
-    const track = work.tracks.find((item) =>
-      req.trackId ? item.id === req.trackId : item.kind === 'audio',
-    );
-    if (req.trackId && track?.kind !== 'audio') throw new Error('找不到目标音频轨道');
-    const trackId = track?.id ?? randomUUID();
+    if (req.trackId && !work.tracks.some(({ id, kind }) => id === req.trackId && kind === 'audio'))
+      throw new Error('找不到目标音频轨道');
     const { wav, durationTicks, sha256: digest } = synthesizeBgmPreset(req.presetId);
     const label = BGM_PRESET_CATALOG.find(({ id }) => id === req.presetId)?.label ?? '背景音乐';
     const loop = req.loopToEnd !== false;
-    const endTick = loop
-      ? editor.domain
-          .resolve(work)
-          .clips.reduce((end, clip) => Math.max(end, clip.range.endTick), durationTicks)
-      : durationTicks;
+    const timeline = editor.domain.resolve(work);
+    const workEndTicks = timeline.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0);
+    const range = { startTick: 0, endTick: (loop && workEndTicks) || durationTicks };
+    const track = availableAudioTrack(work, timeline, 'audio', range, req.trackId);
+    const trackId = track?.id ?? randomUUID();
     this.commitAudio(
       editor,
       wav,
@@ -773,7 +805,7 @@ export class WorkbenchHostController {
           clip: ClipSchema.parse({
             id: randomUUID(),
             title: label,
-            range: { startTick: 0, endTick },
+            range,
             activeTakeId: 'original',
             takes: [
               {
@@ -801,15 +833,15 @@ export class WorkbenchHostController {
     const { work } = editor.repo;
     const { wav, durationTicks } = decodeVoiceWav(req.wavBase64);
     const digest = sha256(wav);
-    const track = work.tracks.find((item) =>
-      req.clipId
-        ? item.clips.some(({ id }) => id === req.clipId)
-        : req.trackId
-          ? item.id === req.trackId
-          : item.kind === 'voice',
+    const requestedTrack = work.tracks.find((item) =>
+      req.clipId ? item.clips.some(({ id }) => id === req.clipId) : item.id === req.trackId,
     );
-    if ((req.trackId || req.clipId) && track?.kind !== 'voice')
+    if ((req.trackId || req.clipId) && requestedTrack?.kind !== 'voice')
       throw new Error('请选择人声轨或旁白片段');
+    const range = { startTick: req.startTick, endTick: req.startTick + durationTicks };
+    const track = req.clipId
+      ? requestedTrack
+      : availableAudioTrack(work, editor.domain.resolve(work), 'voice', range, req.trackId);
     const trackId = track?.id ?? randomUUID();
     const clipId = req.clipId ?? randomUUID();
     this.commitAudio(
@@ -825,9 +857,6 @@ export class WorkbenchHostController {
             throw new Error('旁白已定稿，无法绑定录音');
           const old = clip.takes.find(({ id }) => id === clip.activeTakeId)?.payload;
           if (old?.kind !== 'narration') throw new Error('请选择人声轨上的旁白片段');
-          const range =
-            editor.domain.resolve(work).clips.find((item) => item.clipId === clipId)?.range ??
-            clip.range;
           const take = {
             id: randomUUID(),
             label: '自录口播',
@@ -837,16 +866,9 @@ export class WorkbenchHostController {
               words: old.words.filter(({ endTick }) => endTick <= durationTicks),
             }),
           };
-          const retime: WorkCommand[] =
-            range.endTick - range.startTick === durationTicks
-              ? []
-              : [
-                  {
-                    type: 'trim_clip',
-                    clipId,
-                    range: { startTick: range.startTick, endTick: range.startTick + durationTicks },
-                  },
-                ];
+          const retime = retimeNarration(editor, clip, take, durationTicks, {
+            retimeStrategy: 'ripple',
+          });
           return narrationCommands(clip, take, retime);
         }
         const text = req.text?.trim() || '自录口播';
@@ -863,7 +885,7 @@ export class WorkbenchHostController {
             id: clipId,
             title: text,
             activeTakeId: 'original',
-            range: { startTick: req.startTick, endTick: req.startTick + durationTicks },
+            range,
             takes: [
               {
                 id: 'original',
@@ -1111,17 +1133,31 @@ export class WorkbenchHostController {
   /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节。 */
   async previewSpeechProfile(rawProfileId: unknown, rawSampleText?: unknown) {
     if (this.closed) throw new Error('工作台已关闭');
-    const profile = this.requireSpeechProfile(IdSchema.parse(rawProfileId));
+    const profileId = IdSchema.parse(rawProfileId);
+    // NUL 不是朗读文本，经既有试听入口取消指定配置的请求。
+    if (rawSampleText === '\0') {
+      if (this.speechPreview?.profileId === profileId) this.speechPreview.abort.abort();
+      throw new Error('已停止试听');
+    }
+    const profile = this.requireSpeechProfile(profileId);
     if (rawSampleText !== undefined && typeof rawSampleText !== 'string')
       throw new Error('试听示例必须是文本');
     const text = Array.from(rawSampleText?.trim().slice(0, 400) ?? '')
       .slice(0, 200)
       .join('');
-    const { wav } = await synthesizeWithSpeechGateway(
-      { profile, text: text || defaultSpeechSample, signal: this.shutdown.signal },
-      this.speechGateway(),
-    );
-    return { mimeType: 'audio/wav' as const, bytes: new Uint8Array(wav) };
+    this.speechPreview?.abort.abort();
+    const preview = { profileId, abort: new AbortController() };
+    this.speechPreview = preview;
+    const signal = AbortSignal.any([this.shutdown.signal, preview.abort.signal]);
+    try {
+      const { wav } = await synthesizeWithSpeechGateway(
+        { profile, text: text || defaultSpeechSample, signal },
+        this.speechGateway(),
+      );
+      return { mimeType: 'audio/wav' as const, bytes: new Uint8Array(wav) };
+    } finally {
+      if (this.speechPreview === preview) this.speechPreview = undefined;
+    }
   }
   /** 内置预设在进程内按枚举缓存，调用方只收到独立字节副本。 */
   previewAudioPreset(rawKind: unknown, rawPresetId: unknown) {
@@ -1302,31 +1338,37 @@ export class WorkbenchHostController {
           this.broadcast();
         }
       });
-    // 等待选择器、媒体探测或系统配音时持有当前作品的生命周期，切换作品须等操作收尾。
-    if (
-      req.type === 'import_asset' ||
-      req.type === 'generate_tts' ||
-      req.type === 'trim_capture_idles'
-    )
+    if (req.type === 'generate_tts') {
+      await this.lifecycle;
+      const current = this.current;
+      if (!current || this.closed) throw new Error('请先打开作品');
+      const signal = AbortSignal.any([current.media.signal, this.shutdown.signal]);
+      // 同一作品的配音保持串行，切换作品可独立取消这些请求。
+      const result = current.narration.then(() => {
+        this.assertOpen(current, signal);
+        const { options, synthesizer } = this.narrationOptions(req, signal);
+        return generateNarration(
+          current.editor,
+          req.clipId,
+          {
+            ...options,
+            ...(req.retimeStrategy && { retimeStrategy: req.retimeStrategy }),
+            ...(req.keepPreviousTake !== undefined && { keepPreviousTake: req.keepPreviousTake }),
+          },
+          synthesizer,
+        );
+      });
+      current.narration = result.catch(() => {});
+      return result;
+    }
+    // 等待选择器或媒体探测时持有当前作品的生命周期。
+    if (req.type === 'import_asset' || req.type === 'trim_capture_idles')
       return this.sequence(async () => {
         const current = this.current;
         if (!current) throw new Error('请先打开作品');
         const { editor } = current;
         if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
         if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
-        if (req.type === 'generate_tts') {
-          const { options, synthesizer } = this.narrationOptions(req, this.shutdown.signal);
-          return generateNarration(
-            editor,
-            req.clipId,
-            {
-              ...options,
-              ...(req.retimeStrategy && { retimeStrategy: req.retimeStrategy }),
-              ...(req.keepPreviousTake !== undefined && { keepPreviousTake: req.keepPreviousTake }),
-            },
-            synthesizer,
-          );
-        }
         if (!req.filePath && !this.options.chooseAssetFile)
           throw new Error('素材文件选择器尚未接通');
         const path = req.filePath ?? (await this.options.chooseAssetFile?.());
@@ -1427,8 +1469,9 @@ export class WorkbenchHostController {
     switch (req.type) {
       case 'save_speech_profile': {
         const previous = this.preferences.speechProfiles.find(({ id }) => id === req.profile.id);
-        const profile =
-          previous && req.preserveSecret ? retainSpeechSecrets(previous, req.profile) : req.profile;
+        const profile = previous
+          ? updateSpeechProfile(previous, req.profile, req.preserveSecret === true)
+          : req.profile;
         const speechProfiles = previous
           ? this.preferences.speechProfiles.map((item) => (item.id === profile.id ? profile : item))
           : [...this.preferences.speechProfiles, profile];

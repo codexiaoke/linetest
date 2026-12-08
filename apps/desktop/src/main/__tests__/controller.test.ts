@@ -192,7 +192,7 @@ it('快照持续暴露最近作品列表，关闭作品回首页保留列表，�
   }
 });
 
-it('配音等待中切换作品，完成后提交到原作品，新作品不暴露旧素材', async () => {
+it('配音等待中切换作品，取消旧任务且两部作品都不登记迟到素材', async () => {
   let finish: ((value: Uint8Array) => void) | undefined;
   const ttsSynthesizer = vi.fn(
     () =>
@@ -206,22 +206,22 @@ it('配音等待中切换作品，完成后提交到原作品，新作品不暴�
         type: 'command',
         command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试。') },
       });
-      const generation = host.dispatch({ type: 'generate_tts', clipId: 'v' });
+      const generation = expect(
+        host.dispatch({ type: 'generate_tts', clipId: 'v' }),
+      ).rejects.toThrow('语音合成已取消');
       await vi.waitFor(() => expect(ttsSynthesizer).toHaveBeenCalledOnce());
-      const switching = host.dispatch({
+      await host.dispatch({
         type: 'create_work',
         directory: join(root, 'other'),
         title: '新作品',
       });
+      await generation;
       finish?.(tone());
-      await Promise.all([generation, switching]);
       expect(currentWork(host).assets).toEqual([]);
       await host.dispatch({ type: 'open_work', directory });
-      const asset = currentWork(host).assets[0];
-      if (!asset) throw Error('原作品缺少素材');
-      await expect(host.readAsset(asset.id)).resolves.toMatchObject({ mimeType: 'audio/wav' });
+      expect(currentWork(host).assets).toEqual([]);
       await host.dispatch({ type: 'close_work' });
-      await expect(host.readAsset(asset.id)).rejects.toThrow('打开作品');
+      await expect(host.readAsset('missing')).rejects.toThrow('打开作品');
     },
     { ttsSynthesizer },
   );

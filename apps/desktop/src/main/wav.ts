@@ -3,34 +3,51 @@ import { TICKS_PER_SECOND } from '@linetest/contracts';
 
 /** RIFF 块可带任意扩展及奇数字节填充。扫描头部时跳过样本，避免为大文件分配内存。 */
 function waveInfo(length: number, read: (offset: number, length: number) => Buffer) {
+  if (length < 12) throw new Error('无效的 RIFF/WAVE 文件');
   const header = read(0, 12);
-  if (header.toString('ascii', 0, 4) !== 'RIFF' || header.toString('ascii', 8, 12) !== 'WAVE')
+  if (header.toString('latin1', 0, 4) !== 'RIFF' || header.toString('latin1', 8, 12) !== 'WAVE')
     throw new Error('无效的 RIFF/WAVE 文件');
   const limit = header.readUInt32LE(4) + 8;
-  if (limit > length) throw new Error('WAV 文件不完整');
+  if (limit < 12 || limit > length) throw new Error('WAV 文件不完整');
   let format:
     | { tag: number; channels: number; sampleRate: number; blockAlign: number; bits: number }
     | undefined;
   let data: { offset: number; size: number } | undefined;
-  for (let offset = 12; offset + 8 <= limit;) {
+  for (let offset = 12; offset < limit;) {
+    if (offset + 8 > limit) throw new Error('WAV 数据块不完整');
     const chunk = read(offset, 8);
-    const id = chunk.toString('ascii', 0, 4);
+    const id = chunk.toString('latin1', 0, 4);
     const size = chunk.readUInt32LE(4);
     offset += 8;
-    if (offset + size > limit) throw new Error('WAV 数据块不完整');
-    if (id === 'fmt ' && size >= 16) {
+    const next = offset + size + (size % 2);
+    if (next > limit) throw new Error('WAV 数据块不完整');
+    if (id === 'fmt ') {
+      if (format || size < 16) throw new Error('WAV 格式块无效');
       const fmt = read(offset, Math.min(40, size));
-      const tag = fmt.readUInt16LE(0);
+      let tag = fmt.readUInt16LE(0);
+      if (tag === 0xfffe) {
+        // WAVE_FORMAT_EXTENSIBLE 必须给出标准子格式 GUID，仅低位的格式号不足以识别 PCM。
+        if (
+          fmt.length < 40 ||
+          fmt.readUInt16LE(16) < 22 ||
+          18 + fmt.readUInt16LE(16) > size ||
+          fmt.toString('hex', 26, 40) !== '000000001000800000aa00389b71'
+        )
+          throw new Error('WAV 扩展格式块无效');
+        tag = fmt.readUInt16LE(24);
+      }
       format = {
-        tag: tag === 0xfffe && fmt.length >= 40 ? fmt.readUInt16LE(24) : tag,
+        tag,
         channels: fmt.readUInt16LE(2),
         sampleRate: fmt.readUInt32LE(4),
         blockAlign: fmt.readUInt16LE(12),
         bits: fmt.readUInt16LE(14),
       };
-    } else if (id === 'data') data = { offset, size };
-    if (format && data) break;
-    offset += size + (size % 2);
+    } else if (id === 'data') {
+      if (data) throw new Error('WAV 包含多个样本块');
+      data = { offset, size };
+    }
+    offset = next;
   }
   if (
     !format ||
@@ -82,6 +99,8 @@ export function joinNarrationPcm(parts: ReturnType<typeof narrationPcm>[]) {
   )
     throw new Error('逐句配音的采样率或声道不一致');
   const size = parts.reduce((total, part) => total + part.samples.length, 0);
+  if (size > 0xffffffff - 36 || first.sampleRate * first.blockAlign > 0xffffffff)
+    throw new Error('PCM 格式超出 WAV 容器范围');
   const header = Buffer.alloc(44);
   header.write('RIFF');
   header.writeUInt32LE(36 + size, 4);
@@ -96,4 +115,10 @@ export function joinNarrationPcm(parts: ReturnType<typeof narrationPcm>[]) {
   header.write('data', 36);
   header.writeUInt32LE(size, 40);
   return Buffer.concat([header, ...parts.map((part) => part.samples)]);
+}
+
+/** 只保留 PCM16 的格式和样本，丢弃元数据块及 RIFF 边界外的字节。 */
+export function cleanNarrationWav(bytes: Uint8Array) {
+  const pcm = narrationPcm(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+  return { wav: joinNarrationPcm([pcm]), durationTicks: pcm.durationTicks };
 }

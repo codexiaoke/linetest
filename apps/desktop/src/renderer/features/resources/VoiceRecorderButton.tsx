@@ -9,6 +9,7 @@ type Capture = {
   startTick: number;
   clipId: string | undefined;
   chunks: Float32Array[];
+  pcmBytes: number;
   context: AudioContext;
   stream?: MediaStream;
   source?: MediaStreamAudioSourceNode;
@@ -16,9 +17,13 @@ type Capture = {
 };
 
 type RecorderState =
-  | { status: 'idle' | 'requesting' | 'saving' }
+  | { status: 'idle' | 'requesting' | 'saving'; capped?: boolean }
   | { status: 'recording'; startedMs: number }
   | { status: 'error'; message: string };
+
+// PCM16 单声道每帧两字节，预留 WAV 头和主进程 50 MiB 上限之间的空间。
+const maxPcmBytes = 48 * 1024 * 1024;
+const sampleBytes = 2;
 
 function releaseCapture(capture: Capture) {
   if (capture.processor) {
@@ -87,7 +92,13 @@ export function VoiceRecorderButton({
     let capture: Capture | undefined;
     try {
       const context = new AudioContext();
-      const active: Capture = { startTick: tick, clipId: selectedVoiceClipId, chunks: [], context };
+      const active: Capture = {
+        startTick: tick,
+        clipId: selectedVoiceClipId,
+        chunks: [],
+        pcmBytes: 0,
+        context,
+      };
       current.current = capture = active;
       const request = navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
         // 授权对话框可能在面板关闭后才返回，迟到的流也必须释放所有轨道。
@@ -101,8 +112,12 @@ export function VoiceRecorderButton({
       // 单声道输入由 Web Audio 混合。输出保持静音，避免把麦克风声音送回扬声器。
       active.processor = context.createScriptProcessor(4096, 1, 1);
       active.processor.onaudioprocess = (event) => {
-        if (current.current === active)
-          active.chunks.push(new Float32Array(event.inputBuffer.getChannelData(0)));
+        if (current.current !== active) return;
+        const samples = event.inputBuffer.getChannelData(0);
+        const count = Math.min(samples.length, (maxPcmBytes - active.pcmBytes) / sampleBytes);
+        if (count) active.chunks.push(new Float32Array(samples.subarray(0, count)));
+        active.pcmBytes += count * sampleBytes;
+        if (active.pcmBytes === maxPcmBytes) void stop(active, true);
       };
       active.source.connect(active.processor);
       active.processor.connect(context.destination);
@@ -116,9 +131,8 @@ export function VoiceRecorderButton({
     }
   }
 
-  async function stop() {
-    const capture = current.current;
-    if (!capture || state.status !== 'recording') return;
+  async function stop(capture: Capture | undefined, capped = false) {
+    if (!capture || current.current !== capture) return;
     current.current = undefined;
     releaseCapture(capture);
     if (!capture.chunks.length) {
@@ -126,7 +140,7 @@ export function VoiceRecorderButton({
       return;
     }
     pendingSave.current = capture;
-    setState({ status: 'saving' });
+    setState({ status: 'saving', capped });
     let saved = false;
     try {
       const bytes = encodeFloat32MonoToWav(capture.chunks, capture.context.sampleRate);
@@ -142,7 +156,9 @@ export function VoiceRecorderButton({
     } finally {
       if (pendingSave.current === capture) {
         pendingSave.current = undefined;
-        setState(saved ? { status: 'idle' } : { status: 'error', message: '口播保存失败。' });
+        setState(
+          saved ? { status: 'idle', capped } : { status: 'error', message: '口播保存失败。' },
+        );
       }
     }
   }
@@ -161,7 +177,7 @@ export function VoiceRecorderButton({
           (state.status !== 'recording' && startBlocked)
         }
         variant={state.status === 'recording' ? 'danger' : 'subtle'}
-        onClick={() => void (state.status === 'recording' ? stop() : start())}
+        onClick={() => void (state.status === 'recording' ? stop(current.current) : start())}
       >
         <Icon icon={Mic01Icon} size={13} />
         {state.status === 'recording' && '停止录音 ' + mins + ':' + secs}
@@ -169,6 +185,9 @@ export function VoiceRecorderButton({
         {state.status === 'saving' && '正在保存口播…'}
         {(state.status === 'idle' || state.status === 'error') && '录制口播'}
       </Button>
+      {(state.status === 'saving' || state.status === 'idle') && state.capped && (
+        <span role="status">录音已达到容量上限，已自动停止。</span>
+      )}
       {state.status === 'error' && (
         <span role="alert" className={s.audioError}>
           {state.message}

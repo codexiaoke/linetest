@@ -22,7 +22,7 @@ import {
 } from '../tts-service.js';
 import { WorkEditor } from '../work-editor.js';
 import { WorkRepository } from '../work-repository.js';
-import { narrationPcm } from '../wav.js';
+import { cleanNarrationWav, narrationPcm } from '../wav.js';
 import { currentWork, tone, voiceClip, withMediaWork } from './media-fixtures.js';
 
 it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并一次撤销、重做', async () => {
@@ -124,15 +124,18 @@ it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并�
   );
 });
 
-it('锁定旁白及无效输出在登记前拒绝，可重试；外部同指纹音频沿用原 ID 并归档', async () => {
+it('锁定旁白及无效输出在登记前拒绝，可重试；同指纹外部音频沿用原登记与授权', async () => {
   const wav = tone();
   const synth = vi.fn(async () => wav).mockResolvedValueOnce(Buffer.from('bad'));
   await withMediaWork(
     async (host, directory, root) => {
       const path = join(root, 'sound.wav');
-      writeFileSync(path, wav);
+      writeFileSync(path, cleanNarrationWav(wav).wav);
       await host.dispatch({ type: 'import_asset', filePath: path });
-      const original = currentWork(host).assets[0];
+      const imported = currentWork(host).assets[0];
+      if (!imported) throw Error('缺少外部音频');
+      const original = { ...imported, licenseStatus: 'restricted' as const };
+      await host.dispatch({ type: 'command', command: { type: 'update_asset', asset: original } });
       await host.dispatch({
         type: 'command',
         command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试。') },
@@ -147,14 +150,209 @@ it('锁定旁白及无效输出在登记前拒绝，可重试；外部同指纹�
       expect(readdirSync(join(directory, '.linetest/tts-cache'))).toEqual([]);
       await Promise.all([host.dispatch(request), host.dispatch(request)]);
       expect(synth).toHaveBeenCalledTimes(2);
-      expect(currentWork(host).assets).toMatchObject([
-        { id: original?.id, licenseStatus: 'owned', location: { kind: 'archived' } },
-      ]);
+      expect(currentWork(host).assets).toEqual([original]);
+      expect(
+        readdirSync(join(directory, 'assets')).filter((path) => path.endsWith('.wav')),
+      ).toEqual([]);
       await host.dispatch({ type: 'undo' });
       expect(currentWork(host).assets).toEqual([original]);
     },
     { ttsSynthesizer: synth },
   );
+});
+
+it('接受配音卡保留制卡后人工编辑的候选和超出新时长的原词表', async () => {
+  await withNarrationEditor(async (editor) => {
+    const clip = voiceClip('v', '初稿。');
+    const original = clip.takes[0]?.payload;
+    if (original?.kind !== 'narration') throw Error('缺少旁白');
+    original.words = [{ id: 'draft-word', text: '初稿', startTick: 180_000, endTick: 190_000 }];
+    editor.command({ type: 'add_clip', trackId: 'voice', clip });
+    const { card } = await proposeNarration(
+      editor,
+      clip.id,
+      {
+        keepPreviousTake: false,
+        text: '智能体配音。',
+      },
+      async () => tone(),
+    );
+    expect(card.commands.map(({ type }) => type)).toEqual(['add_take', 'switch_take', 'trim_clip']);
+    editor.command({ type: 'edit_take', clipId: clip.id, takeId: 'a', text: '人工修订过的初稿。' });
+    const manuallyEdited = generatedClip(editor).takes[0];
+    expect(manuallyEdited?.payload).toMatchObject({
+      text: '人工修订过的初稿。',
+      words: original.words,
+    });
+    editor.review(card.cardId, 'preview');
+    expect(editor.view().work.tracks.find(({ id }) => id === 'voice')?.clips[0]?.takes[0]).toEqual(
+      manuallyEdited,
+    );
+    editor.review(card.cardId, 'accept');
+    const accepted = generatedClip(editor);
+    expect(accepted.takes[0]).toEqual(manuallyEdited);
+    expect(accepted.takes.find(({ id }) => id === accepted.activeTakeId)?.payload).toMatchObject({
+      text: '智能体配音。',
+    });
+    expect(accepted.range).toEqual({ startTick: clip.range.startTick, endTick: 90_000 });
+  });
+});
+
+it('历史配音卡含删除旧候选时拒绝应用，仍可拒绝该卡', async () => {
+  await withNarrationEditor(async (editor) => {
+    const clip = voiceClip('v', '当前人工稿。');
+    editor.command({ type: 'add_clip', trackId: 'voice', clip });
+    const { card } = await proposeNarration(editor, clip.id, {}, async () => tone());
+    const { message } = editor.log.card(card.cardId);
+    editor.log.replace(
+      editor.log.withCard(message, {
+        ...card,
+        commands: [...card.commands, { type: 'remove_take', clipId: clip.id, takeId: 'a' }],
+      }),
+    );
+    expect(() => editor.review(card.cardId, 'accept')).toThrow('旧版配音卡');
+    expect(generatedClip(editor)).toEqual(clip);
+    editor.review(card.cardId, 'reject');
+    expect(editor.log.card(card.cardId).card.status).toBe('rejected');
+  });
+});
+
+it('接受配音卡前重新校验同轨范围，拒绝与制卡后插入的旁白重叠', async () => {
+  await withNarrationEditor(async (editor) => {
+    const clip = voiceClip('v', '测试。', 0);
+    clip.range.endTick = 30_000;
+    editor.command({ type: 'add_clip', trackId: 'voice', clip });
+    const { card } = await proposeNarration(editor, clip.id, {}, async () => tone());
+    editor.command({
+      type: 'add_clip',
+      trackId: 'voice',
+      clip: voiceClip('inserted', '后加', 45_000),
+    });
+    expect(() => editor.review(card.cardId, 'accept')).toThrow('同轨片段重叠');
+    expect(generatedClip(editor)).toEqual(clip);
+    expect(editor.repo.work.assets).toEqual([]);
+  });
+});
+
+it('历史待审 WAV 带有 RIFF 边界外字节时禁止试看和接受', async () => {
+  await withNarrationEditor(async (editor) => {
+    const clip = voiceClip('v', '测试。');
+    editor.command({ type: 'add_clip', trackId: 'voice', clip });
+    const { card } = await proposeNarration(editor, clip.id, {}, async () => tone());
+    const dirty = Buffer.concat([cleanNarrationWav(tone()).wav, Buffer.from('old-upstream-token')]);
+    const digest = createHash('sha256').update(dirty).digest('hex');
+    writeFileSync(join(editor.repo.directory, 'assets', `tts-${digest.slice(0, 12)}.wav`), dirty);
+    const { message } = editor.log.card(card.cardId);
+    const commands = card.commands.map((command) =>
+      command.type === 'add_take' && command.take.payload.kind === 'narration'
+        ? {
+            ...command,
+            take: {
+              ...command.take,
+              payload: {
+                ...command.take.payload,
+                assetId: 'tts-draft-' + digest,
+              },
+            },
+          }
+        : command,
+    );
+    editor.log.replace(editor.log.withCard(message, { ...card, commands }));
+    expect(() => editor.review(card.cardId, 'preview')).toThrow('附加数据');
+    expect(() => editor.review(card.cardId, 'accept')).toThrow('附加数据');
+  });
+});
+
+it.each(['ripple', 'compress_gaps'] as const)(
+  '以新词锚排时（%s），即使时长不变也移开被撞的旁白并保护跨轨定稿',
+  async (retimeStrategy) => {
+    await withNarrationEditor(async (editor) => {
+      const target = voiceClip('target', '词', 0);
+      target.range.endTick = 60_000;
+      const payload = target.takes[0]?.payload;
+      if (payload?.kind !== 'narration') throw Error('缺少旁白');
+      payload.words = [{ id: 'word-anchor', text: '词', startTick: 50_000, endTick: 55_000 }];
+      const next = voiceClip('next', '同轨后句', 80_000);
+      next.range.endTick = 110_000;
+      next.anchor = { targetClipId: target.id, cueId: 'word-anchor', offsetTicks: 30_000 };
+      next.cues = [{ id: 'begin', label: '起点', atTick: 0 }];
+      const overlay = voiceClip('locked-overlay', '跨轨标注', 80_000);
+      overlay.anchor = { targetClipId: next.id, cueId: 'begin', offsetTicks: 0 };
+      overlay.locks.locked = true;
+      editor.command([
+        { type: 'add_clip', trackId: 'voice', clip: target },
+        { type: 'add_clip', trackId: 'voice', clip: next },
+        { type: 'add_clip', trackId: 'overlay', clip: overlay },
+      ]);
+      const synth = async () => ({
+        wav: tone(),
+        words: [{ id: 'provided', text: '词', startTick: 12_000, endTick: 50_000 }],
+      });
+      const before = editor.repo.work;
+      await expect(generateNarration(editor, target.id, { retimeStrategy }, synth)).rejects.toThrow(
+        /定稿锁.*locked-overlay/u,
+      );
+      expect(editor.repo.work).toBe(before);
+      editor.command({ type: 'unlock_clip', clipId: overlay.id });
+
+      const { card } = await proposeNarration(editor, target.id, { retimeStrategy }, synth);
+      expect(card.commands.map(({ type }) => type)).toEqual([
+        'add_take',
+        'switch_take',
+        'move_clip',
+      ]);
+      editor.review(card.cardId, 'accept');
+      const range = (id: string) =>
+        editor.view().timeline.clips.find(({ clipId }) => id === clipId)?.range;
+      expect(range(target.id)?.endTick).toBe(60_000);
+      expect(range(next.id)?.startTick).toBe(60_000);
+      expect(range(overlay.id)?.startTick).toBe(60_000);
+    });
+  },
+);
+
+it.each([
+  { id: 'external-id', text: 'unrelated-service-token', startTick: 0, endTick: 100 },
+  { id: 'external-id', text: '朗读', startTick: 0, endTick: 61_000 },
+])('PCM 归档无附加字节，缓存不写入未对齐的词表 %#', async (word) => {
+  await withNarrationEditor(async (editor) => {
+    const clip = voiceClip('v', '朗读');
+    editor.command({ type: 'add_clip', trackId: 'voice', clip });
+    const clean = cleanNarrationWav(tone()).wav;
+    const dirty = Buffer.concat([clean, Buffer.from('trailing-token')]);
+    await generateNarration(editor, clip.id, {}, async () => ({ wav: dirty, words: [word] }));
+    const directory = editor.repo.directory;
+    const cache = join(directory, '.linetest', 'tts-cache');
+    const files = readdirSync(cache);
+    expect(files).toEqual([expect.stringMatching(/\.wav$/u)]);
+    expect(readFileSync(join(cache, files[0] ?? 'missing'))).toEqual(clean);
+    const [asset] = editor.repo.work.assets;
+    if (!asset) throw Error('缺少归档');
+    expect(readFileSync(join(directory, asset.location.path))).toEqual(clean);
+  });
+});
+
+it('MCP 合成缓存忽略配置和请求里的无效语速', async () => {
+  await withNarrationEditor(async (editor) => {
+    const clip = voiceClip('v', '本地朗读。');
+    editor.command({ type: 'add_clip', trackId: 'voice', clip });
+    const profile: SpeechProfile = {
+      id: 'local',
+      name: '本机',
+      driver: 'mcp_speech',
+      enabled: true,
+      extra: { command: 'synthetic' },
+      speed: 1.1,
+    };
+    const mcpSynthesizer = vi.fn(async () => ({ wav: tone() }));
+    await generateNarration(editor, clip.id, { profile, gateway: { mcpSynthesizer } });
+    await generateNarration(editor, clip.id, {
+      profile: { ...profile, speed: 0.7 },
+      speed: 1.5,
+      gateway: { mcpSynthesizer },
+    });
+    expect(mcpSynthesizer).toHaveBeenCalledOnce();
+  });
 });
 
 it.runIf(process.platform === 'darwin')(

@@ -128,8 +128,9 @@ export function ScriptTab({
   send,
   speechProfiles = [],
   activeSpeechProfileId,
+  drawerVisible = true,
   tasks: { progress, generate },
-}: ResourcePanelProps & { tasks: ReturnType<typeof useNarrationTasks> }) {
+}: ResourcePanelProps & { tasks: ReturnType<typeof useNarrationTasks>; drawerVisible?: boolean }) {
   const lines = useMemo(() => scriptLines(view), [view]);
   const mediaAudio = useMemo(() => {
     const timing = new Map(view.timeline.clips.map((item) => [item.clipId, item]));
@@ -143,7 +144,7 @@ export function ScriptTab({
   }, [view.timeline, view.work.tracks]);
   const voice = insertionTrack('narration', view.work.tracks);
   const editable = view.status === 'base';
-  const [options, setOptions] = useState<NarrationOptions>({});
+  const [options, setOptions] = useState<NarrationOptions>({ retimeStrategy: 'ripple' });
   const [dictionaryOpen, setDictionaryOpen] = useState(false);
   const dictionaryButton = useRef<HTMLButtonElement>(null);
   const selectedVoice = lines.find(({ clip }) => clip.id === selectedClip?.id)?.clip;
@@ -152,10 +153,16 @@ export function ScriptTab({
   );
   const explicitProfile = selectableProfiles.find((profile) => profile.id === options.profileId);
   const defaultProfile = selectableProfiles.find((profile) => profile.id === activeSpeechProfileId);
-  const speed = options.speed ?? (explicitProfile ?? defaultProfile)?.speed ?? 1;
+  const activeProfile = explicitProfile ?? defaultProfile;
+  const mcpSpeed = activeProfile?.driver === 'mcp_speech';
+  const speed = options.speed ?? activeProfile?.speed ?? 1;
   const generateFor = (ids: string[]) => {
-    const { profileId, ...parameters } = options;
-    return generate(ids, explicitProfile ? { ...parameters, profileId } : parameters);
+    const { profileId, speed, ...parameters } = options;
+    return generate(ids, {
+      ...parameters,
+      ...(explicitProfile && { profileId }),
+      ...(!mcpSpeed && speed !== undefined && { speed }),
+    });
   };
 
   const onDictionaryShortcut = useEffectEvent((event: KeyboardEvent) => {
@@ -235,19 +242,25 @@ export function ScriptTab({
           />
         </div>
         <div className={s.actions}>
-          <span>语速</span>
-          <div className={s.speedSlider}>
-            <Slider
-              aria-label="配音语速"
-              min={0.5}
-              max={2}
-              step={0.05}
-              value={speed}
-              disabled={!editable || busy}
-              onChange={(speed) => setOptions((previous) => ({ ...previous, speed }))}
-            />
-          </div>
-          <span>{speed.toFixed(2).replace(/0$/, '')}×</span>
+          {mcpSpeed ? (
+            <span>语速由本地 MCP 服务决定</span>
+          ) : (
+            <>
+              <span>语速</span>
+              <div className={s.speedSlider}>
+                <Slider
+                  aria-label="配音语速"
+                  min={0.5}
+                  max={2}
+                  step={0.05}
+                  value={speed}
+                  disabled={!editable || busy}
+                  onChange={(speed) => setOptions((previous) => ({ ...previous, speed }))}
+                />
+              </div>
+              <span>{speed.toFixed(2).replace(/0$/, '')}×</span>
+            </>
+          )}
           <Switch
             aria-label="保留上一版候选"
             checked={options.keepPreviousTake ?? false}
@@ -273,7 +286,7 @@ export function ScriptTab({
             send={send}
             tick={tick}
             selectedVoiceClipId={selectedVoice?.id}
-            disabled={!editable}
+            disabled={!editable || !drawerVisible}
             startBlocked={
               busy || Boolean(selectedVoice?.locks.locked || selectedVoice?.locks.elementIds.length)
             }

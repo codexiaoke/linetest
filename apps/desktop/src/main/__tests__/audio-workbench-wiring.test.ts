@@ -7,6 +7,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createConnection } from 'node:net';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -115,7 +116,7 @@ it('语音配置的落盘、逐项保留和替换凭据、选默认、删除与�
       ...profile(),
       accessToken: 'test-access-token',
       headers: { Authorization: 'Bearer header-secret', 'X-Secret': 'other-header-secret' },
-      baseUrl: 'https://username:password@speech.example.test/v1?token=url-secret',
+      baseUrl: 'https://speech.example.test/private-path/v1?token=url-secret',
       bodyTemplate: '{"input":"{{text}}","apiKey":"body-secret"}',
       extra: { auth: { token: 'extra-secret', endpoint: 'kept' } },
     };
@@ -124,7 +125,12 @@ it('语音配置的落盘、逐项保留和替换凭据、选默认、删除与�
     expect(config.read().speechProfiles).toEqual([first]);
     await host.dispatch({
       type: 'save_speech_profile',
-      profile: { ...profile(), name: '新名称', apiKey: ' ' },
+      profile: {
+        ...profile(),
+        baseUrl: 'https://speech.example.test',
+        name: '新名称',
+        apiKey: ' ',
+      },
       preserveSecret: true,
     });
     expect(config.read().speechProfiles[0]).toMatchObject({
@@ -133,12 +139,14 @@ it('语音配置的落盘、逐项保留和替换凭据、选默认、删除与�
       headers: first.headers,
       bodyTemplate: first.bodyTemplate,
       extra: first.extra,
+      baseUrl: first.baseUrl,
     });
     await host.dispatch({
       type: 'save_speech_profile',
       preserveSecret: true,
       profile: {
         ...profile(),
+        baseUrl: 'https://speech.example.test',
         apiKey: 'replaced-secret',
         accessToken: ' ',
         headers: { authorization: 'Bearer replaced-header', 'x-secret': ' ' },
@@ -149,11 +157,11 @@ it('语音配置的落盘、逐项保留和替换凭据、选默认、删除与�
     expect(config.read().speechProfiles[0]).toMatchObject({
       apiKey: 'replaced-secret',
       accessToken: first.accessToken,
-      headers: { authorization: 'Bearer replaced-header', 'X-Secret': 'other-header-secret' },
-      bodyTemplate: '{"input":"{{voice}}","apiKey":"body-secret"}',
+      headers: { authorization: 'Bearer replaced-header' },
+      bodyTemplate: '{"input":"{{voice}}","apiKey":""}',
       extra: { auth: { token: 'extra-secret', endpoint: 'changed' } },
     });
-    expect(snapshots[0]?.speechProfiles[0]?.baseUrl).toBe('https://speech.example.test/v1');
+    expect(snapshots[0]?.speechProfiles[0]?.baseUrl).toBe('https://speech.example.test');
     const serialized = JSON.stringify(snapshots);
     for (const secret of [
       first.apiKey,
@@ -165,6 +173,7 @@ it('语音配置的落盘、逐项保留和替换凭据、选默认、删除与�
       'replaced-secret',
       'replaced-header',
       'url-secret',
+      'private-path',
     ])
       expect(serialized).not.toContain(secret);
     expect(snapshots.at(-1)?.speechProfiles[0]).toMatchObject({
@@ -182,6 +191,104 @@ it('语音配置的落盘、逐项保留和替换凭据、选默认、删除与�
     await host.dispatch({ type: 'delete_speech_profile', profileId: 'speech-b' });
     expect(host.getSnapshot().activeSpeechProfileId).toBeNull();
     expect(config.read().speechProfiles.map(({ id }) => id)).toEqual([first.id]);
+  });
+});
+
+it.each(['origin', 'path', 'query', 'region'] as const)(
+  '改动 %s 时要求重新提交凭据，并隔离旧地址专用数据',
+  async (change) => {
+    const fetch = fakeSpeech();
+    await withHost(
+      async (host, _directory, config) => {
+        const first: SpeechProfile = {
+          id: 'voice',
+          name: '外部配音',
+          driver: 'custom_http',
+          enabled: true,
+          baseUrl: 'https://old.test/private-route?token=old-query',
+          apiKey: 'old-key',
+          accessToken: 'old-access',
+          headers: { Authorization: 'Bearer old-header', 'X-Keep': 'old-keep' },
+          bodyTemplate: '{"input":"{{text}}","data":"old-body"}',
+          extra: { token: 'old-extra' },
+          region: 'eastus',
+        };
+        await host.dispatch({ type: 'save_speech_profile', profile: first });
+        const baseUrls = {
+          origin: 'https://new.test/private-route',
+          path: 'https://old.test/new-route?token=old-query',
+          query: 'https://old.test/private-route?token=new-query',
+          region: 'https://old.test',
+        };
+        const edited = {
+          id: first.id,
+          name: first.name,
+          driver: first.driver,
+          enabled: true,
+          baseUrl: baseUrls[change],
+          region: change === 'region' ? 'westus' : 'eastus',
+        };
+        const request = { type: 'save_speech_profile', profile: edited, preserveSecret: true };
+        await expect(host.dispatch(request)).rejects.toThrow(
+          '修改语音服务地址或区域后请重新填写密钥或请求头',
+        );
+        expect(config.read().speechProfiles).toEqual([first]);
+        await host.dispatch({
+          ...request,
+          profile: {
+            ...edited,
+            headers: { Authorization: 'Bearer replacement' },
+          },
+        });
+        expect(config.read().speechProfiles).toEqual([
+          {
+            ...edited,
+            baseUrl: change === 'region' ? first.baseUrl : edited.baseUrl,
+            headers: { Authorization: 'Bearer replacement' },
+          },
+        ]);
+        await host.previewSpeechProfile(first.id);
+        const [url, init] = fetch.mock.calls[0] ?? [];
+        expect(String(url)).toBe(change === 'region' ? first.baseUrl : edited.baseUrl);
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer replacement');
+        expect(String(init?.body)).not.toContain('old-body');
+        await expect(
+          host.dispatch({
+            ...request,
+            profile: { ...edited, driver: 'openai_compat' },
+          }),
+        ).rejects.toThrow('不能更换服务驱动');
+      },
+      { speechGateway: { fetch } },
+    );
+  },
+);
+
+it('同一地址下新增普通请求头，保留其他头、凭据和原请求体', async () => {
+  await withHost(async (host, _directory, config) => {
+    const first = {
+      ...profile(),
+      driver: 'custom_http' as const,
+      headers: { Authorization: 'Bearer keep', 'X-Remove': 'previous' },
+      bodyTemplate: '{"input":"{{text}}"}',
+    };
+    await host.dispatch({ type: 'save_speech_profile', profile: first });
+    await host.dispatch({
+      type: 'save_speech_profile',
+      preserveSecret: true,
+      profile: {
+        ...profile(),
+        driver: first.driver,
+        apiKey: ' ',
+        headers: { 'x-remove': '', 'X-Add': 'new' },
+      },
+    });
+    expect(config.read().speechProfiles).toEqual([
+      {
+        ...first,
+        headers: { Authorization: 'Bearer keep', 'X-Add': 'new' },
+      },
+    ]);
   });
 });
 
@@ -402,7 +509,9 @@ it('BGM 自动建音轨、使用已解析片尾、去重归档并一键撤销', 
     });
     const again = opened(host.getSnapshot()).work;
     expect(again.assets).toEqual([asset]);
-    expect(again.tracks.find(({ id }) => id === track.id)?.clips[1]).toMatchObject({
+    expect(
+      again.tracks.find(({ kind, id }) => kind === 'audio' && id !== track.id)?.clips[0],
+    ).toMatchObject({
       range: { startTick: 0, endTick: 960_000 },
       takes: [{ payload: { playback: { loop: false } } }],
     });
@@ -573,6 +682,159 @@ it('配置档与内置音频可以脱离作品试听，返回 WAV 且不暴露�
       expect(() => host.previewAudioPreset('other', 'pop')).toThrow('类型');
       expect(host.getSnapshot().view.status).toBe('empty');
       expect(readFileSync(config.path, 'utf8')).toBe(before);
+    },
+    { speechGateway: { fetch } },
+  );
+});
+
+it('底乐和录音复用受限的外部登记，短片与已占用音轨保持原样', async () => {
+  await withHost(async (host, directory, _config, root) => {
+    await host.dispatch({ type: 'create_work', directory, title: '五秒短片' });
+    await addVoice(host, '五秒', 0, 300_000);
+    await host.dispatch({ type: 'insert_sfx', sfxId: 'pop', startTick: 0, trackId: 'audio' });
+    const music = host.previewAudioPreset('bgm', 'minimal_focus').bytes;
+    const audio = wav(1);
+    for (const [id, bytes] of [
+      ['music', music],
+      ['recording', audio],
+    ] as const) {
+      const path = join(root, id + '.wav');
+      writeFileSync(path, bytes);
+      await host.dispatch({
+        type: 'command',
+        command: {
+          type: 'register_asset',
+          asset: {
+            id,
+            kind: 'audio',
+            sha256: createHash('sha256').update(bytes).digest('hex'),
+            licenseStatus: 'restricted',
+            location: { kind: 'external', path },
+          },
+        },
+      });
+    }
+    const before = opened(host.getSnapshot()).work;
+    await host.dispatch({ type: 'insert_bgm_preset', presetId: 'minimal_focus', trackId: 'audio' });
+    await host.dispatch({
+      type: 'save_recorded_voice',
+      trackId: 'voice',
+      startTick: 0,
+      wavBase64: Buffer.from(audio).toString('base64'),
+    });
+    const { work, timeline } = opened(host.getSnapshot());
+    expect(work.assets).toEqual(before.assets);
+    expect(work.tracks.find(({ id }) => id === 'audio')?.clips).toHaveLength(1);
+    expect(work.tracks.find(({ id }) => id === 'voice')?.clips).toHaveLength(1);
+    const bgm = work.tracks.find(({ kind, id }) => kind === 'audio' && id !== 'audio');
+    expect(bgm?.clips[0]).toMatchObject({
+      range: { startTick: 0, endTick: 300_000 },
+      takes: [{ payload: { assetId: 'music' } }],
+    });
+    const recorded = work.tracks.find(({ kind, id }) => kind === 'voice' && id !== 'voice');
+    expect(recorded?.clips[0]).toMatchObject({
+      range: { startTick: 0, endTick: 60_000 },
+      takes: [{ payload: { assetId: 'recording' } }],
+    });
+    expect(Math.max(...timeline.clips.map(({ range }) => range.endTick))).toBe(300_000);
+    expect(
+      readdirSync(join(directory, 'assets')).filter((path) => /voice-rec-|bgm-/u.test(path)),
+    ).toEqual([]);
+  });
+});
+
+it('绑定长录音会顺延下一句，定稿阻挡时归档与清单均不落盘', async () => {
+  await withHost(async (host, directory) => {
+    await host.dispatch({ type: 'create_work', directory, title: '补录' });
+    await addVoice(host, '开头', 0, 60_000);
+    await addVoice(host, '后句', 90_000, 150_000);
+    await host.dispatch({ type: 'command', command: { type: 'lock_clip', clipId: '后句' } });
+    const request = {
+      type: 'save_recorded_voice',
+      clipId: '开头',
+      startTick: 0,
+      wavBase64: Buffer.from(wav(2)).toString('base64'),
+    };
+    const before = opened(host.getSnapshot()).work;
+    await expect(host.dispatch(request)).rejects.toThrow(/定稿锁.*后句/u);
+    expect(opened(host.getSnapshot()).work).toEqual(before);
+    expect(readdirSync(join(directory, 'assets')).filter((path) => path.endsWith('.wav'))).toEqual(
+      [],
+    );
+    await host.dispatch({ type: 'command', command: { type: 'unlock_clip', clipId: '后句' } });
+    await host.dispatch(request);
+    expect(voice(host, '开头').range.endTick).toBe(120_000);
+    expect(voice(host, '后句').range.startTick).toBe(150_000);
+  });
+});
+
+it('自录口播只归档标准 PCM，合法附加块及尾部数据被剥离，损坏块拒绝归档', async () => {
+  await withHost(async (host, directory) => {
+    await host.dispatch({ type: 'create_work', directory, title: '清理录音' });
+    const clean = Buffer.from(wav(1));
+    const damaged = Buffer.concat([clean, Buffer.from('JUNK\x07\0\0\0x')]);
+    const extra = Buffer.concat([clean, Buffer.from('JUNK\x02\0\0\0ok'), Buffer.from('outside')]);
+    damaged.writeUInt32LE(damaged.length - 8, 4);
+    extra.writeUInt32LE(clean.length + 10 - 8, 4);
+    const save = (value: Buffer) =>
+      host.dispatch({
+        type: 'save_recorded_voice',
+        startTick: 0,
+        wavBase64: value.toString('base64'),
+      });
+    await expect(save(damaged)).rejects.toThrow('数据块不完整');
+    expect(opened(host.getSnapshot()).work.assets).toEqual([]);
+    await save(extra);
+    const [asset] = opened(host.getSnapshot()).work.assets;
+    if (!asset) throw new Error('缺少录音归档');
+    expect(readFileSync(join(directory, asset.location.path))).toEqual(clean);
+  });
+});
+
+it('切换作品取消正在等待 HTTP 响应的配音，旧作品不会写入缓存或清单', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Promise(() => {}));
+  await withHost(
+    async (host, directory, _config, root) => {
+      await host.dispatch({ type: 'create_work', directory, title: '旧作品' });
+      await host.dispatch({ type: 'save_speech_profile', profile: profile() });
+      await addVoice(host, '首句', 0, 60_000);
+      const manifest = join(directory, 'linetest.json');
+      const before = readFileSync(manifest, 'utf8');
+      const generation = host.dispatch({ type: 'generate_tts', clipId: '首句' });
+      const cancelled = expect(generation).rejects.toThrow('已取消');
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      const signal = fetch.mock.calls[0]?.[1]?.signal;
+      await host.dispatch({ type: 'create_work', directory: join(root, 'next'), title: '新作品' });
+      await cancelled;
+      expect(signal?.aborted).toBe(true);
+      expect(opened(host.getSnapshot()).work.metadata.title).toBe('新作品');
+      expect(readFileSync(manifest, 'utf8')).toBe(before);
+      expect(readdirSync(join(directory, '.linetest', 'tts-cache'))).toEqual([]);
+    },
+    { speechGateway: { fetch } },
+  );
+});
+
+it('开始新试听与停止当前试听都会中止对应在途请求', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => new Promise(() => {}));
+  await withHost(
+    async (host) => {
+      for (const id of ['a', 'b'])
+        await host.dispatch({ type: 'save_speech_profile', profile: profile(id) });
+      const first = expect(host.previewSpeechProfile('a')).rejects.toThrow('已取消');
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
+      const firstSignal = fetch.mock.calls[0]?.[1]?.signal;
+      const second = expect(host.previewSpeechProfile('b')).rejects.toThrow('已取消');
+      await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+      const secondSignal = fetch.mock.calls[1]?.[1]?.signal;
+      await first;
+      expect(firstSignal?.aborted).toBe(true);
+      await expect(host.previewSpeechProfile('a', '\0')).rejects.toThrow('已停止试听');
+      expect(secondSignal?.aborted).toBe(false);
+      await expect(host.previewSpeechProfile('b', '\0')).rejects.toThrow('已停止试听');
+      await second;
+      expect(secondSignal?.aborted).toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(2);
     },
     { speechGateway: { fetch } },
   );

@@ -109,7 +109,7 @@ export function ResourcePanel({
           </Button>
         </header>
         <div className={s.resourceBody}>
-          <tab.Panel {...props} tasks={tasks} />
+          <tab.Panel {...props} tasks={tasks} drawerVisible={!collapsed} />
         </div>
       </div>
     </section>

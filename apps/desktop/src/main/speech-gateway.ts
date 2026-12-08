@@ -13,7 +13,7 @@ import {
   type SpeechProfileSummary,
 } from '@linetest/contracts';
 import { McpSpeechClient, parseArgsString, type McpSpeechConfig } from './mcp-speech-client.js';
-import { narrationPcm } from './wav.js';
+import { cleanNarrationWav } from './wav.js';
 
 /** 网关统一返回 16 位 PCM WAV，词时间以本段音频起点为零点。 */
 export type SpeechSynthesisResult = { wav: Uint8Array; words?: NarrationWord[] };
@@ -30,6 +30,7 @@ export type SpeechSynthesisRequest = {
 /** 单测可用内存响应替代网络和本机子进程。 */
 export interface SpeechGatewayDependencies {
   fetch?: typeof fetch;
+  httpTimeoutMs?: number;
   mcpSynthesizer?: (
     text: string,
     config: McpSpeechConfig,
@@ -47,6 +48,16 @@ class SpeechGatewayError extends Error {}
 const redactMarker = '[已隐藏]';
 const unsafePathParts = new Set(['__proto__', 'prototype', 'constructor']);
 const defaultSampleRate = 24_000;
+const maxHttpResponseBytes = 50 * 1024 * 1024;
+const httpBaseUrls = {
+  openai_compat: 'https://api.openai.com/v1',
+  doubao_tts: 'https://openspeech.bytedance.com',
+  minimax_tts: 'https://api.minimax.io/v1',
+  dashscope_cosyvoice: 'https://dashscope.aliyuncs.com',
+  elevenlabs_tts: 'https://api.elevenlabs.io/v1',
+  fish_audio: 'https://api.fish.audio/v1',
+  google_tts: 'https://texttospeech.googleapis.com/v1',
+};
 const run = promisify(execFile);
 const wordSegments = new Intl.Segmenter('zh', { granularity: 'word' });
 
@@ -144,6 +155,32 @@ function textValue(value: unknown): string | undefined {
   return typeof value === 'string' ? value.trim() || undefined : undefined;
 }
 
+function azureBaseUrl(profile: SpeechProfile) {
+  const region = profile.region?.trim();
+  if (textValue(profile.baseUrl)) return profile.baseUrl;
+  if (!region || !/^[a-z\d]+$/i.test(region)) return undefined;
+  return `https://${region}.tts.speech.microsoft.com`;
+}
+
+/** 使用各驱动的真实默认端点计算 HTTP 请求来源，本机驱动没有网络来源。 */
+export function speechProfileEndpointOrigin(profile: SpeechProfile): string | undefined {
+  const { driver } = profile;
+  if (driver === 'system_say' || driver === 'mcp_speech') return undefined;
+  try {
+    if (driver === 'azure_speech') return endpoint(azureBaseUrl(profile)).origin;
+    return endpoint(profile.baseUrl, driver === 'custom_http' ? undefined : httpBaseUrls[driver])
+      .origin;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 供设置页回填和保存匹配使用，只公开 HTTP 来源。 */
+export function summarizeBaseUrl(baseUrl: string | undefined): string | undefined {
+  const url = baseUrl ? URL.parse(baseUrl) : null;
+  return url && ['https:', 'http:'].includes(url.protocol) ? url.origin : undefined;
+}
+
 function profileConfigured(profile: SpeechProfile): boolean {
   if (profile.baseUrl?.trim()) {
     try {
@@ -178,9 +215,6 @@ function profileConfigured(profile: SpeechProfile): boolean {
 export function summarizeSpeechProfile(profile: SpeechProfile): SpeechProfileSummary {
   const clean = (value: string | undefined) =>
     value === undefined ? undefined : redactSecretText(value, profile);
-  const url = profile.baseUrl ? URL.parse(profile.baseUrl) : null;
-  const publicUrl =
-    url && ['https:', 'http:'].includes(url.protocol) ? url.origin + url.pathname : undefined;
   return SpeechProfileSummarySchema.parse({
     id: clean(profile.id),
     name: clean(profile.name)?.slice(0, 80),
@@ -189,7 +223,7 @@ export function summarizeSpeechProfile(profile: SpeechProfile): SpeechProfileSum
     voice: clean(profile.voice),
     model: clean(profile.model),
     speed: profile.speed,
-    baseUrl: clean(publicUrl),
+    baseUrl: summarizeBaseUrl(profile.baseUrl),
     region: clean(profile.region),
     appId: clean(profile.appId),
     resourceId: clean(profile.resourceId),
@@ -243,6 +277,73 @@ export function prepareReadingText(displayText: string, rules?: readonly Pronunc
 
 type RequestOptions = SpeechSynthesisRequest & { voice: string; speed: number };
 
+/** 整个 HTTP 交换共享一个超时，流式累计解压后的字节数，失败或取消时释放上游响应。 */
+function boundedHttp(fetchImpl: typeof fetch, timeoutMs: number): typeof fetch {
+  return async (input, init) => {
+    const upstream = new AbortController();
+    const signal = init?.signal ? AbortSignal.any([init.signal, upstream.signal]) : upstream.signal;
+    const timeout = setTimeout(
+      () => upstream.abort(new SpeechGatewayError('语音服务请求超时')),
+      timeoutMs,
+    );
+    let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
+    const cancel = () => {
+      void reader?.cancel().catch(() => undefined);
+    };
+    let onAbort: (() => void) | undefined;
+    const read = async () => {
+      signal.throwIfAborted();
+      const response = await fetchImpl(input, { ...init, signal });
+      reader = response.body?.getReader();
+      if (signal.aborted) cancel();
+      signal.throwIfAborted();
+      if (!response.ok || !reader) {
+        cancel();
+        return new Response(null, { status: response.status, headers: response.headers });
+      }
+      const tooLarge = () => new SpeechGatewayError('语音服务响应不能超过 50 MiB');
+      if (Number(response.headers.get('content-length')) > maxHttpResponseBytes) throw tooLarge();
+      let body = Buffer.alloc(0);
+      let bytes = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        signal.throwIfAborted();
+        if (done) break;
+        const length = bytes + value.byteLength;
+        if (length > maxHttpResponseBytes) throw tooLarge();
+        // 固定上限也适用于切成大量小块的响应，避免每个块都常驻一个缓冲对象。
+        if (length > body.length) {
+          const expanded = Buffer.allocUnsafe(
+            Math.min(maxHttpResponseBytes, Math.max(64 * 1024, length, body.length * 2)),
+          );
+          body.copy(expanded, 0, 0, bytes);
+          body = expanded;
+        }
+        body.set(value, bytes);
+        bytes = length;
+      }
+      return new Response(body.subarray(0, bytes), {
+        status: response.status,
+        headers: response.headers,
+      });
+    };
+    try {
+      const abort = new Promise<never>((_, reject) => {
+        onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+      });
+      return await Promise.race([read(), abort]);
+    } catch (error) {
+      upstream.abort(error);
+      cancel();
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+      if (onAbort) signal.removeEventListener('abort', onAbort);
+    }
+  };
+}
+
 async function post(
   fetchImpl: typeof fetch,
   url: URL,
@@ -259,7 +360,6 @@ async function post(
     ...(signal ? { signal } : {}),
   });
   if (!response.ok) {
-    await response.body?.cancel();
     throw new SpeechGatewayError(`语音服务请求失败（HTTP ${response.status}）`);
   }
   return response;
@@ -309,7 +409,7 @@ async function openAi(req: RequestOptions, fetchImpl: typeof fetch) {
   const { text, profile, voice, speed, signal } = req;
   const response = await postJson(
     fetchImpl,
-    endpoint(profile.baseUrl, 'https://api.openai.com/v1', '/audio/speech'),
+    endpoint(profile.baseUrl, httpBaseUrls.openai_compat, '/audio/speech'),
     {
       model: profile.model || 'tts-1',
       input: text,
@@ -331,7 +431,7 @@ async function doubao(req: RequestOptions, fetchImpl: typeof fetch) {
     (!profile.resourceId && !profile.apiKey && !profile.baseUrl?.includes('/api/v3/'));
   const url = endpoint(
     profile.baseUrl,
-    'https://openspeech.bytedance.com',
+    httpBaseUrls.doubao_tts,
     legacy ? '/api/v1/tts' : '/api/v3/tts/unidirectional',
   );
   const response = legacy
@@ -423,7 +523,7 @@ function doubaoRecords(wire: string): unknown[] {
 async function minimax(req: RequestOptions, fetchImpl: typeof fetch) {
   const { text, profile, voice, speed, signal } = req;
   const sampleRate = profile.sampleRate ?? 32_000;
-  const url = endpoint(profile.baseUrl, 'https://api.minimax.io/v1', '/t2a_v2');
+  const url = endpoint(profile.baseUrl, httpBaseUrls.minimax_tts, '/t2a_v2');
   if (profile.groupId) url.searchParams.set('GroupId', profile.groupId);
   const response = await postJson(
     fetchImpl,
@@ -450,7 +550,7 @@ async function dashscope(req: RequestOptions, fetchImpl: typeof fetch) {
   const sampleRate = profile.sampleRate ?? defaultSampleRate;
   const url = endpoint(
     profile.baseUrl,
-    'https://dashscope.aliyuncs.com',
+    httpBaseUrls.dashscope_cosyvoice,
     '/api/v1/services/audio/tts/SpeechSynthesizer',
   );
   const response = await postJson(
@@ -500,14 +600,9 @@ function xml(value: string) {
 
 async function azure(req: RequestOptions, fetchImpl: typeof fetch) {
   const { text, profile, voice, speed, signal } = req;
-  const region = profile.region?.trim();
-  if (!profile.baseUrl && !/^[a-z\d]+$/i.test(region ?? ''))
-    throw new SpeechGatewayError('请配置有效的 Azure Speech 区域');
-  const url = endpoint(
-    profile.baseUrl,
-    `https://${region}.tts.speech.microsoft.com`,
-    '/cognitiveservices/v1',
-  );
+  const baseUrl = azureBaseUrl(profile);
+  if (!baseUrl) throw new SpeechGatewayError('请配置有效的 Azure Speech 区域');
+  const url = endpoint(baseUrl, undefined, '/cognitiveservices/v1');
   const language = profile.language || voiceLanguage(voice) || 'zh-CN';
   const name = voice || 'zh-CN-XiaoxiaoNeural';
   const percent = Math.round((speed - 1) * 1000) / 10;
@@ -586,7 +681,7 @@ async function elevenlabs(
   const { text, profile, voice, speed, signal } = req;
   const url = endpoint(
     profile.baseUrl,
-    'https://api.elevenlabs.io/v1',
+    httpBaseUrls.elevenlabs_tts,
     `/text-to-speech/${encodeURIComponent(voice || '21m00Tcm4TlvDq8ikWAM')}/with-timestamps`,
   );
   url.searchParams.set('output_format', 'pcm_24000');
@@ -617,7 +712,7 @@ async function fish(req: RequestOptions, fetchImpl: typeof fetch) {
   const { text, profile, voice, speed, signal } = req;
   const response = await postJson(
     fetchImpl,
-    endpoint(profile.baseUrl, 'https://api.fish.audio/v1', '/tts'),
+    endpoint(profile.baseUrl, httpBaseUrls.fish_audio, '/tts'),
     {
       text,
       reference_id: voice || undefined,
@@ -634,11 +729,7 @@ async function fish(req: RequestOptions, fetchImpl: typeof fetch) {
 async function google(req: RequestOptions, fetchImpl: typeof fetch) {
   const { text, profile, voice, speed, signal } = req;
   const sampleRate = profile.sampleRate ?? defaultSampleRate;
-  const url = endpoint(
-    profile.baseUrl,
-    'https://texttospeech.googleapis.com/v1',
-    '/text:synthesize',
-  );
+  const url = endpoint(profile.baseUrl, httpBaseUrls.google_tts, '/text:synthesize');
   const name = voice || profile.model || 'cmn-CN-Wavenet-A';
   const response = await postJson(
     fetchImpl,
@@ -812,13 +903,14 @@ export async function synthesizeWithSpeechGateway(
   deps: SpeechGatewayDependencies = {},
 ): Promise<SpeechSynthesisResult> {
   const { profile, text, signal } = request;
-  const requestSpeed = request.speed ?? profile.speed;
+  const requestSpeed =
+    profile.driver === 'mcp_speech' ? undefined : (request.speed ?? profile.speed);
   const req: RequestOptions = {
     ...request,
     voice: request.voice ?? profile.voice ?? '',
     speed: requestSpeed ?? 1,
   };
-  const fetchImpl = deps.fetch ?? globalThis.fetch;
+  const fetchImpl = boundedHttp(deps.fetch ?? globalThis.fetch, deps.httpTimeoutMs ?? 60_000);
   try {
     signal?.throwIfAborted();
     if (!text.trim()) throw new SpeechGatewayError('旁白文本为空');
@@ -870,13 +962,12 @@ export async function synthesizeWithSpeechGateway(
         break;
     }
     signal?.throwIfAborted();
-    // 对声称返回 WAV 的服务也验证样本格式，错误载荷不能进入缓存。
+    // 所有驱动共享出口，只允许校验并重建的 PCM 样本进入试听和缓存。
     try {
-      narrationPcm(Buffer.from(result.wav));
+      return { ...result, wav: cleanNarrationWav(result.wav).wav };
     } catch {
       throw new SpeechGatewayError('语音服务没有返回有效的 16 位 PCM WAV');
     }
-    return result;
   } catch (error) {
     const message = signal?.aborted
       ? '语音合成已取消'

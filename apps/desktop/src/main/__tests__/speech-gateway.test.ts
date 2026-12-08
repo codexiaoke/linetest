@@ -5,6 +5,7 @@ import {
   prepareReadingText,
   readJsonPath,
   redactSecretText,
+  speechProfileEndpointOrigin,
   summarizeSpeechProfile,
   synthesizeWithSpeechGateway,
 } from '../speech-gateway.js';
@@ -72,7 +73,7 @@ it('OpenAI 兼容驱动在代理前缀下请求 WAV，使用调用方覆盖的�
   );
   const { url, req, headers, body } = requestAt(fetch);
   expect(url).toBe('https://proxy.example/compatible/v1/audio/speech');
-  expect(req).toMatchObject({ method: 'POST', signal, redirect: 'error' });
+  expect(req).toMatchObject({ method: 'POST', signal: expect.any(AbortSignal), redirect: 'error' });
   expect(headers.get('authorization')).toBe('Bearer mock-openai');
   expect(JSON.parse(body)).toEqual({
     input: '合成测试',
@@ -500,7 +501,7 @@ it('拒绝错误响应、异常中的凭据和取消原因，且无可泄密的�
 it('语音摘要通过严格验证，剥离凭据、请求参数以及 URL 查询信息', () => {
   const setup = profile('elevenlabs_tts', {
     id: 'narrator',
-    baseUrl: 'https://example.test/v1?token=query-secret#private',
+    baseUrl: 'https://EXAMPLE.test:443/private-path/v1?token=query-secret#private',
     voice: 'voice',
     apiKey: 'secret-key',
     accessToken: 'secret-token',
@@ -517,7 +518,7 @@ it('语音摘要通过严格验证，剥离凭据、请求参数以及 URL 查�
     configured: true,
     hasSecret: true,
     supportsTimestamps: true,
-    baseUrl: 'https://example.test/v1',
+    baseUrl: 'https://example.test',
     model: '[已隐藏]',
   });
   expect(JSON.stringify(summary)).not.toMatch(
@@ -531,6 +532,144 @@ it('语音摘要通过严格验证，剥离凭据、请求参数以及 URL 查�
     hasSecret: false,
     supportsTimestamps: false,
   });
+  expect(
+    summarizeSpeechProfile(
+      profile('custom_http', {
+        baseUrl: 'https://name:password@example.test/private',
+      }),
+    ).baseUrl,
+  ).toBe('https://example.test');
+  expect(
+    summarizeSpeechProfile(profile('custom_http', { baseUrl: '无效地址' })).baseUrl,
+  ).toBeUndefined();
+});
+
+it('按驱动默认地址、覆盖地址和 Azure 区域计算凭据所在来源', () => {
+  expect(speechProfileEndpointOrigin(profile('openai_compat'))).toBe('https://api.openai.com');
+  expect(
+    speechProfileEndpointOrigin(
+      profile('custom_http', {
+        baseUrl: 'https://EXAMPLE.test:443/private',
+      }),
+    ),
+  ).toBe('https://example.test');
+  expect(speechProfileEndpointOrigin(profile('azure_speech', { region: ' EastUS ' }))).toBe(
+    'https://eastus.tts.speech.microsoft.com',
+  );
+  expect(
+    speechProfileEndpointOrigin(
+      profile('azure_speech', {
+        region: 'eastus',
+        baseUrl: 'http://proxy.test:8080/azure',
+      }),
+    ),
+  ).toBe('http://proxy.test:8080');
+  expect(speechProfileEndpointOrigin(profile('mcp_speech'))).toBeUndefined();
+});
+
+it.each([
+  'openai_compat',
+  'doubao_tts',
+  'minimax_tts',
+  'dashscope_cosyvoice',
+  'azure_speech',
+  'elevenlabs_tts',
+  'fish_audio',
+  'google_tts',
+  'mcp_speech',
+  'system_say',
+  'custom_http',
+] as const)('%s 清除合法的 RIFF 元数据块及容器外的附加字节', async (driver) => {
+  const riff = Buffer.concat([wav, Buffer.from('JUNK\x03\0\0\0raw\0')]);
+  riff.writeUInt32LE(riff.length - 8, 4);
+  const dirty = Buffer.concat([riff, Buffer.from('trailing-token')]);
+  const response = () => {
+    switch (driver) {
+      case 'minimax_tts':
+        return Response.json({ data: { audio: dirty.toString('hex') } });
+      case 'google_tts':
+        return Response.json({ audioContent: dirty.toString('base64') });
+      case 'elevenlabs_tts':
+        return Response.json({ audio_base64: dirty.toString('base64') });
+      default:
+        return new Response(new Uint8Array(dirty));
+    }
+  };
+  const output = await synthesizeWithSpeechGateway(
+    {
+      text: '朗读',
+      profile: profile(driver, {
+        apiKey: 'synthetic',
+        baseUrl: 'https://speech.test',
+        extra: { command: 'fixture' },
+      }),
+    },
+    {
+      fetch: mockFetch(response()),
+      mcpSynthesizer: async () => ({ wav: dirty }),
+      saySynthesizer: async () => dirty,
+    },
+  );
+  expect(Buffer.from(output.wav)).toEqual(wav);
+});
+
+it.each(['tail', 'JUNK\x03\0\0\0raw', 'JUNK\x08\0\0\0raw\0'])(
+  '扫描完整 RIFF，拒绝 data 块后的损坏尾块 %j',
+  async (tail) => {
+    const corrupt = Buffer.concat([wav, Buffer.from(tail)]);
+    corrupt.writeUInt32LE(corrupt.length - 8, 4);
+    await expect(
+      synthesizeWithSpeechGateway(
+        { text: '朗读', profile: profile('system_say') },
+        { saySynthesizer: async () => corrupt },
+      ),
+    ).rejects.toThrow('有效的 16 位 PCM WAV');
+  },
+);
+
+it('HTTP 超时会取消挂起的请求头和已经开始的响应流', async () => {
+  const request = { text: '朗读', profile: profile('openai_compat', { apiKey: 'test' }) };
+  const noHeaders = vi.fn<typeof fetch>(async () => new Promise(() => {}));
+  await expect(
+    synthesizeWithSpeechGateway(request, { fetch: noHeaders, httpTimeoutMs: 10 }),
+  ).rejects.toThrow('请求超时');
+  expect(requestAt(noHeaders).req?.signal?.aborted).toBe(true);
+
+  const cancel = vi.fn();
+  const stream = new ReadableStream<Uint8Array>({ cancel });
+  const noEnd = mockFetch(new Response(stream));
+  await expect(
+    synthesizeWithSpeechGateway(request, { fetch: noEnd, httpTimeoutMs: 10 }),
+  ).rejects.toThrow('请求超时');
+  expect(cancel).toHaveBeenCalledOnce();
+});
+
+it('DashScope 的二次下载也会阻断无长度声明的超大响应', async () => {
+  const chunk = new Uint8Array(1024 * 1024);
+  const cancel = vi.fn();
+  const pull = vi.fn((stream: ReadableStreamDefaultController<Uint8Array>) =>
+    stream.enqueue(chunk),
+  );
+  const oversized = new Response(new ReadableStream({ pull, cancel }));
+  const fetch = mockFetch(
+    Response.json({ output: { audio: { url: 'https://speech.test/audio.wav' } } }),
+    oversized,
+  );
+  await expect(
+    synthesizeWithSpeechGateway(
+      {
+        text: '朗读',
+        profile: profile('dashscope_cosyvoice', {
+          baseUrl: 'https://speech.test',
+          apiKey: 'test',
+        }),
+      },
+      { fetch },
+    ),
+  ).rejects.toThrow('50 MiB');
+  expect(requestAt(fetch, 1).req?.signal?.aborted).toBe(true);
+  expect(pull.mock.calls.length).toBeLessThan(55);
+  expect(cancel).toHaveBeenCalledOnce();
 });
 
 it('读音词典支持长词优先、大小写规则和字面替换，匹配结果不会再次替换', () => {

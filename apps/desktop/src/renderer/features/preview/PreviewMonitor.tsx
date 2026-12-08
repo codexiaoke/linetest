@@ -1,7 +1,7 @@
 import { Badge, Button, Icon } from '../../shared/ui';
 import { useImperativeHandle, useState, type Ref } from 'react';
 import { CheckListIcon, CursorRectangleSelection01Icon } from '@hugeicons/core-free-icons';
-import type { CanvasSelectionContext } from '@linetest/contracts';
+import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import {
   activeTake,
   frameTick,
@@ -20,6 +20,7 @@ import { TransportButtons } from './TransportButtons';
 import { SceneViewport } from './SceneViewport';
 import { PrimitiveQuickEditor } from './PrimitiveQuickEditor';
 import { TeleprompterBar } from './TeleprompterBar';
+import { PortraitControls } from './PortraitControls';
 import s from './PreviewMonitor.module.css';
 /** 预览监看器对外暴露的走带控制句柄。 */
 export interface PreviewMonitorHandle {
@@ -40,6 +41,7 @@ interface Props {
   attach: (ctx: CanvasSelectionContext, svg: string) => void;
   prompter: boolean;
   closePrompter: () => void;
+  portraitWarnings?: WorkbenchSnapshot['portraitWarnings'];
 }
 /** 单帧、同帧双候选与播放传输栏共用同一播放头，视觉检查只绘制在工作台叠层。 */
 export function PreviewMonitor({
@@ -55,6 +57,7 @@ export function PreviewMonitor({
   attach,
   prompter,
   closePrompter,
+  portraitWarnings = [],
 }: Props) {
   const transport = usePlaybackTransport(view, frame, frameCount, setFrame);
   const [muted, setMuted] = useState(false);
@@ -100,7 +103,7 @@ export function PreviewMonitor({
       p = c && activeTake(c)?.payload;
     if (!c || c.locks.locked || p?.kind !== 'primitive_scene') return;
     const object = p.objects.find((o) => o.id === id) ?? p.objects[0];
-    if (!object || c.locks.elementIds.includes(object.id)) return;
+    if (!object || object.kind === 'pack_widget' || c.locks.elementIds.includes(object.id)) return;
     transport.seek(transport.frame);
     pick(clipId);
     setEditing({ clipId, takeId: c.activeTakeId, elementId: object.id });
@@ -155,6 +158,15 @@ export function PreviewMonitor({
           pause={() => transport.seek(transport.frame)}
         />
       )}
+      <PortraitControls
+        view={view}
+        warnings={portraitWarnings}
+        send={send}
+        locate={(id, startFrame) => {
+          pick(id);
+          transport.seek(startFrame);
+        }}
+      />
       <footer className={s.transport} role="group" aria-label="预览走带条">
         <div className={s.clock}>
           <strong>{timecode(tick).slice(0, -1)}</strong>

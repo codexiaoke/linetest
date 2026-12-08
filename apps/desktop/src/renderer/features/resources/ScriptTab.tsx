@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AnchorIcon } from '@hugeicons/core-free-icons';
-import { TICKS_PER_SECOND, type NarrationWord } from '@linetest/contracts';
+import { TICKS_PER_SECOND, WorkSubtitleStyleSchema, type NarrationWord } from '@linetest/contracts';
 import {
   activeTake,
   buildElementClip,
@@ -10,13 +10,19 @@ import {
   timecode,
   type WorkView,
 } from '../../shared/model';
-import { Badge, Button, Icon } from '../../shared/ui';
+import { Badge, Button, Checkbox, Icon, Select } from '../../shared/ui';
 import { primitives as ui } from '../../shared/styles';
 import { CLIP_NAMES, insertionTrack } from './clip-factory';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { NarrationEditor } from './NarrationEditor';
 import type { useNarrationTasks } from './useNarrationTasks';
 import s from './ScriptTab.module.css';
+
+const SUBTITLE_STYLES = [
+  { value: 'bar', label: '经典底条' },
+  { value: 'pill', label: '紧凑胶囊' },
+  { value: 'cinema', label: '影院高亮' },
+];
 
 function scriptLines(view: WorkView) {
   const timings = new Map(view.timeline.clips.map((t) => [t.clipId, t]));
@@ -108,6 +114,8 @@ export function ScriptTab({
     ({ clip, payload }) => !clip.locks.locked && payload.text.trim() && !payload.assetId,
   );
   const busy = Boolean(progress);
+  const canExport = editable && !busy && lines.some((line) => line.payload.text.trim());
+  const canPace = editable && !busy && pending.length > 0;
   const insertSubtitle = () =>
     voice &&
     void insertClipNonOverlapping(
@@ -121,6 +129,22 @@ export function ScriptTab({
     );
   return (
     <>
+      <Select
+        aria-label="成片字幕风格"
+        options={SUBTITLE_STYLES}
+        value={view.work.visualTheme.subtitleStyle ?? 'bar'}
+        disabled={!editable}
+        onChange={(value) => {
+          const style = WorkSubtitleStyleSchema.safeParse(value);
+          if (!style.success || !editable) return;
+          void send(
+            command({
+              type: 'set_visual_theme',
+              visualTheme: { ...view.work.visualTheme, subtitleStyle: style.data },
+            }),
+          );
+        }}
+      />
       <div className={s.actions}>
         <Button
           size="xs"
@@ -144,13 +168,27 @@ export function ScriptTab({
         </Button>
         <Button
           size="xs"
-          disabled={!editable || busy || !lines.some((l) => l.payload.text.trim())}
-          title="导出到作品目录 (.srt)"
-          onClick={() => void send({ type: 'export_subtitles', format: 'srt' })}
+          disabled={!canPace}
+          onClick={() => void send({ type: 'apply_silent_pacing' })}
         >
-          导出字幕
+          静音自动排时
         </Button>
       </div>
+      <form
+        aria-label="字幕导出"
+        className={s.actions}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!canExport) return;
+          const bilingual = new FormData(event.currentTarget).has('bilingual');
+          void send({ type: 'export_subtitles', format: 'srt', bilingual });
+        }}
+      >
+        <Checkbox name="bilingual" value="yes" label="双语导出" disabled={!canExport} />
+        <Button size="xs" type="submit" disabled={!canExport} title="导出到作品目录 (.srt)">
+          导出字幕
+        </Button>
+      </form>
       {!lines.length && (
         <div className={s.empty}>
           <p>暂无字幕，可先添加纯文字字幕，再按需为任意句子生成配音。</p>
@@ -180,6 +218,9 @@ export function ScriptTab({
                   localTick={current ? tick - timing.range.startTick : -1}
                 />
               </span>
+              {payload.secondaryText && (
+                <span className={s.secondary}>{payload.secondaryText}</span>
+              )}
             </Button>
             <div className={s.actions}>
               {payload.assetId ? <Badge tone="success">已配音</Badge> : <Badge>纯字幕</Badge>}
@@ -191,24 +232,35 @@ export function ScriptTab({
                 {progress?.id === clip.id ? '配音中…' : payload.assetId ? '重配' : '生成配音'}
               </Button>
               {payload.assetId && (
-                <Button
-                  size="xs"
-                  title="移除当前句音频，保留文字字幕与词锚"
-                  disabled={!editable || clip.locks.locked || busy}
-                  onClick={() =>
-                    void send(
-                      command({
-                        type: 'edit_take',
-                        clipId: clip.id,
-                        takeId: clip.activeTakeId,
-                        text: payload.text,
-                        clearAudio: true,
-                      }),
-                    )
-                  }
-                >
-                  仅留字幕
-                </Button>
+                <>
+                  <Button
+                    size="xs"
+                    disabled={!editable || clip.locks.locked || busy}
+                    onClick={() =>
+                      void send({ type: 'align_voice_asr', clipId: clip.id, detectSilences: true })
+                    }
+                  >
+                    识别对齐
+                  </Button>
+                  <Button
+                    size="xs"
+                    title="移除当前句音频，保留文字字幕与词锚"
+                    disabled={!editable || clip.locks.locked || busy}
+                    onClick={() =>
+                      void send(
+                        command({
+                          type: 'edit_take',
+                          clipId: clip.id,
+                          takeId: clip.activeTakeId,
+                          text: payload.text,
+                          clearAudio: true,
+                        }),
+                      )
+                    }
+                  >
+                    仅留字幕
+                  </Button>
+                </>
               )}
               <Button
                 size="xs"
@@ -222,7 +274,7 @@ export function ScriptTab({
               <NarrationEditor
                 key={clip.activeTakeId}
                 clip={clip}
-                text={payload.text}
+                payload={payload}
                 send={send}
                 close={() => setEditing(undefined)}
                 disabled={busy || clip.locks.locked}

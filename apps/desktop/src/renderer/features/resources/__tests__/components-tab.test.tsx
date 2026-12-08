@@ -1,4 +1,4 @@
-import { SCENE_TEMPLATE_CATALOG } from '@linetest/contracts';
+import { DesktopRequestSchema, SCENE_TEMPLATE_CATALOG } from '@linetest/contracts';
 import { expect, it } from 'vitest';
 import { ComponentsTab } from '../ComponentsTab';
 import { EffectsTab } from '../EffectsTab';
@@ -8,7 +8,7 @@ import { TRANSITIONS } from '../../../shared/model';
 import { addClip } from '../clip-factory';
 import { renderActions, resourceProps } from './resource-fixture';
 
-it('元素库按五组展示十九张带 SVG 的卡片，点击在播放头自动选轨且不包含特效与转场', () => {
+it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', () => {
   const props = resourceProps();
   const { html, click } = renderActions(<ComponentsTab {...props} />);
   const sections = html.split(/<h3>(.*?)<\/h3>/).slice(1);
@@ -18,6 +18,7 @@ it('元素库按五组展示十九张带 SVG 的卡片，点击在播放头自�
     '媒体与引用',
     '代码与原理',
     '3D 与动效舞台',
+    '科幻原语',
   ]);
   expect(
     sections
@@ -34,11 +35,12 @@ it('元素库按五组展示十九张带 SVG 的卡片，点击在播放头自�
       'canvas_corkboard_stage',
       'canvas_wish_pond_stage',
     ],
+    ['wire_sphere', 'dial_gauge', 'terrain_peak', 'formula_card'],
   ]);
   const cards = Array.from(
     html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
-  expect(cards).toHaveLength(19);
+  expect(cards).toHaveLength(23);
   for (const [, , body] of cards) expect(body).toContain('<svg');
   for (const [name, trackId, startTick] of [
     ['数据图表', 'main', 240000],
@@ -72,6 +74,41 @@ it('元素库按五组展示十九张带 SVG 的卡片，点击在播放头自�
   }
   expect(html).not.toContain('镜头放大');
   expect(html).not.toContain('叠化');
+});
+
+it('科幻原语按组件 ID 无重叠插入主画轨', () => {
+  const props = resourceProps();
+  const { click, html } = renderActions(<ComponentsTab {...props} />);
+  expect(html).toContain('在线素材与生成');
+  for (const [label, widgetId] of [
+    ['线框球体', 'wire_sphere'],
+    ['刻度仪表', 'dial_gauge'],
+    ['地形山峰', 'terrain_peak'],
+    ['科幻公式卡', 'formula_card'],
+  ] as const) {
+    click(label);
+    expect(DesktopRequestSchema.parse(props.send.mock.lastCall?.[0])).toMatchObject({
+      type: 'command',
+      command: {
+        type: 'add_clip',
+        trackId: 'main',
+        clip: {
+          range: { startTick: 240000, endTick: 480000 },
+          takes: [
+            {
+              payload: {
+                kind: 'primitive_scene',
+                objects: [{ kind: 'pack_widget', packId: 'cosmic_scifi', widgetId }],
+              },
+            },
+          ],
+        },
+      },
+    });
+  }
+  expect(() =>
+    renderActions(<ComponentsTab {...resourceProps('preview')} />).click('线框球体'),
+  ).toThrow();
 });
 
 it('叠加轨缺失时退回主画面，字幕缺轨和试看均禁用插入', () => {

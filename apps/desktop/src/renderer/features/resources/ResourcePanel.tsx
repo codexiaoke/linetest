@@ -11,6 +11,7 @@ import {
   SubtitleIcon,
 } from '@hugeicons/core-free-icons';
 
+import type { WorkbenchSnapshot } from '@linetest/contracts';
 import type { WorkView, ClipView, Send } from '../../shared/model';
 import s from './ResourcePanel.module.css';
 import { AssetsTab } from './AssetsTab';
@@ -31,6 +32,7 @@ export interface ResourcePanelProps {
   seek: (frame: number) => void;
   select: (id: string, frame: number) => void;
   onOpenCapture?: () => void;
+  plugins?: WorkbenchSnapshot['plugins'];
 }
 
 const CREATIVE_GROUPS = [

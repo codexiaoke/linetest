@@ -1,5 +1,11 @@
 import { SCENE_TEMPLATE_CATALOG, TICKS_PER_SECOND } from '@linetest/contracts';
-import { Button } from '../../shared/ui';
+import {
+  DashboardSpeed02Icon,
+  FunctionIcon,
+  MountainIcon,
+  Orbit01Icon,
+} from '@hugeicons/core-free-icons';
+import { Button, Icon } from '../../shared/ui';
 import {
   buildElementClip,
   clearActiveTimelineDrag,
@@ -7,9 +13,10 @@ import {
   writeTimelineDrag,
   planClipInsertion,
 } from '../../shared/model';
-import { CLIP_NAMES, insertionTrack, type ClipKind } from './clip-factory';
+import { buildCosmicWidgetClip, CLIP_NAMES, insertionTrack, type ClipKind } from './clip-factory';
 import { PrimitivePreviewIcon, SceneTemplatePreviewIcon } from './PrimitivePreviewIcon';
 import type { ResourcePanelProps } from './ResourcePanel';
+import { OnlineMediaPanel } from './OnlineMediaPanel';
 import s from './ComponentsTab.module.css';
 
 const ELEMENT_GROUPS: readonly { title: string; kinds: readonly ClipKind[] }[] = [
@@ -30,13 +37,20 @@ const ELEMENT_GROUPS: readonly { title: string; kinds: readonly ClipKind[] }[] =
 ];
 
 const DEFAULT_ELEMENT_DURATION = 4 * TICKS_PER_SECOND;
+const COSMIC_WIDGETS = [
+  { id: 'wire_sphere', label: '线框球体', icon: Orbit01Icon },
+  { id: 'dial_gauge', label: '刻度仪表', icon: DashboardSpeed02Icon },
+  { id: 'terrain_peak', label: '地形山峰', icon: MountainIcon },
+  { id: 'formula_card', label: '科幻公式卡', icon: FunctionIcon },
+] as const;
 
 /** 原语与字幕可点击或拖入时间轴，舞台模板由宿主按主画轨空位插入。 */
-export function ComponentsTab({ view, tick, send }: ResourcePanelProps) {
+export function ComponentsTab({ view, tick, send, plugins }: ResourcePanelProps) {
   const editable = view.status === 'base';
   const main = view.work.tracks.find((track) => track.kind === 'main');
   return (
     <>
+      {editable && <OnlineMediaPanel plugins={plugins} send={send} />}
       {ELEMENT_GROUPS.map((group) => (
         <div key={group.title} className={s.section}>
           <h3>{group.title}</h3>
@@ -128,6 +142,36 @@ export function ComponentsTab({ view, tick, send }: ResourcePanelProps) {
                   {template.runtime === 'three' ? 'Three.js' : 'Canvas 2D'}
                 </small>
               </span>
+            </Button>
+          ))}
+        </div>
+      </div>
+      <div className={s.section}>
+        <h3>科幻原语</h3>
+        <div className={s.library}>
+          {COSMIC_WIDGETS.map((widget) => (
+            <Button
+              key={widget.id}
+              data-kind={widget.id}
+              className={s.primitive}
+              disabled={!editable || !main}
+              onClick={() => {
+                if (!editable || !main) return;
+                void insertClipNonOverlapping(
+                  view,
+                  send,
+                  'main',
+                  tick,
+                  DEFAULT_ELEMENT_DURATION,
+                  (startTick) => buildCosmicWidgetClip(widget, startTick, DEFAULT_ELEMENT_DURATION),
+                  main.id,
+                );
+              }}
+            >
+              <span className={s.sample}>
+                <Icon icon={widget.icon} size={23} />
+              </span>
+              <span className={s.label}>{widget.label}</span>
             </Button>
           ))}
         </div>

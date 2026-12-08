@@ -384,23 +384,6 @@
   color: var(--ui-text);
   font: 11px/1.4 var(--ui-mono);
 }
-.pluginGrid {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-.pluginCard {
-  padding: 15px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-panel);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
 .pluginHead {
   display: flex;
   align-items: center;
@@ -421,28 +404,6 @@
   display: grid;
   place-items: center;
   flex: none;
-}
-.pluginCard p {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--ui-muted);
-}
-.pluginTitleCol {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  margin-right: auto;
-  min-width: 0;
-}
-.pluginTitleCol strong {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ui-text);
-}
-.pluginTitleCol small {
-  font-size: 11px;
-  color: var(--ui-muted);
 }
 .toolTags {
   display: flex;
@@ -487,8 +448,7 @@
     grid-template-columns: 168px minmax(0, 1fr);
   }
   .themeGrid,
-  .specGrid,
-  .pluginGrid {
+  .specGrid {
     grid-template-columns: 1fr;
   }
 }

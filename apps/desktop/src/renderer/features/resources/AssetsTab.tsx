@@ -15,6 +15,7 @@ import {
 import { AssetReaderContext } from '../../shared/state';
 import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import type { ResourcePanelProps } from './ResourcePanel';
+import { OnlineMediaPanel } from './OnlineMediaPanel';
 import s from './AssetsTab.module.css';
 
 const MEDIA_TYPES = {
@@ -73,7 +74,7 @@ function AssetThumbnail({ asset }: { asset: AssetRecord }) {
 }
 
 /** 素材抽屉以双列缩略图网格展示视觉素材与录屏；音频归入音频面板，授权与出处归入批注审校。 */
-export function AssetsTab({ view, send, tick, onOpenCapture }: ResourcePanelProps) {
+export function AssetsTab({ view, send, tick, onOpenCapture, plugins }: ResourcePanelProps) {
   const [filter, setFilter] = useState<AssetFilter>('all');
   const editable = view.status === 'base';
 
@@ -117,6 +118,7 @@ export function AssetsTab({ view, send, tick, onOpenCapture }: ResourcePanelProp
           </Button>
         )}
       </div>
+      {editable && <OnlineMediaPanel plugins={plugins} send={send} />}
       <div className={s.filter}>
         <SegmentedControl
           label="筛选素材类型"

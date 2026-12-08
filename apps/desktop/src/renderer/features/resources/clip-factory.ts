@@ -7,7 +7,7 @@ import {
   type ElementClipKind,
   type TrackView,
 } from '../../shared/model';
-import type { WorkCommand } from '@linetest/contracts';
+import { ClipSchema, type WorkCommand } from '@linetest/contracts';
 
 export const CLIP_NAMES = ELEMENT_CLIP_NAMES;
 export const VISUAL_EFFECT_NAMES = {
@@ -52,4 +52,40 @@ export function addClip(
 
 export function addEffect(kind: EffectPresetKind, clip: ClipView, id: string): WorkCommand {
   return buildAddEffectCommand(kind, clip, id);
+}
+
+/** 科幻原语以运行时内置组件 ID 寻址，默认参数由组件解释。 */
+export function buildCosmicWidgetClip(
+  widget: { id: string; label: string },
+  startTick: number,
+  durationTicks: number,
+) {
+  const id = crypto.randomUUID();
+  const takeId = id + '-a';
+  return ClipSchema.parse({
+    id,
+    title: widget.label,
+    range: { startTick, endTick: startTick + durationTicks },
+    activeTakeId: takeId,
+    takes: [
+      {
+        id: takeId,
+        label: '候选 A',
+        payload: {
+          kind: 'primitive_scene',
+          actions: [],
+          objects: [
+            {
+              kind: 'pack_widget',
+              id: id + '-object',
+              label: widget.label,
+              packId: 'cosmic_scifi',
+              widgetId: widget.id,
+              params: {},
+            },
+          ],
+        },
+      },
+    ],
+  });
 }

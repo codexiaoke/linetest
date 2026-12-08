@@ -1,6 +1,45 @@
 import { expect, it, vi } from 'vitest';
+import { PluginStatusSummarySchema } from '@linetest/contracts';
 import { AssetsTab } from '../AssetsTab';
 import { renderActions, resourceProps } from './resource-fixture';
+
+vi.mock('react/jsx-dev-runtime', { spy: true });
+
+it('素材插件表单按宿主状态展示并派发查询与生成请求', async () => {
+  const props = resourceProps();
+  const common = { description: '', enabled: true, configured: true };
+  const plugins = PluginStatusSummarySchema.array().parse([
+    { ...common, id: 'pexels_stock_media', name: 'Pexels 图库', kind: 'media_source' },
+    { ...common, id: 'openai_image_gen', name: 'OpenAI 图像生成', kind: 'generative_media' },
+    {
+      ...common,
+      id: 'another_search',
+      name: '未配置图库',
+      kind: 'media_source',
+      configured: false,
+    },
+  ]);
+  const { html, submit } = renderActions(<AssetsTab {...props} plugins={plugins} />);
+  expect(html).toContain('在线素材与生成');
+  expect(html).toContain('未配置图库');
+  expect(html).toContain('待配置');
+  expect(html).not.toContain('<form aria-label="未配置图库"');
+  const fields = new FormData();
+  fields.set('input', '  蓝色星云  ');
+  await submit('Pexels 图库', fields);
+  expect(props.send).toHaveBeenLastCalledWith({
+    type: 'invoke_plugin_media_search',
+    pluginId: 'pexels_stock_media',
+    query: '蓝色星云',
+  });
+  await submit('OpenAI 图像生成', fields);
+  expect(props.send).toHaveBeenLastCalledWith({
+    type: 'invoke_plugin_generate_media',
+    pluginId: 'openai_image_gen',
+    prompt: '蓝色星云',
+  });
+  expect(renderActions(<AssetsTab {...props} />).html).toContain('设置 → 扩展插件');
+});
 
 it('空素材库可从播放头导入并触发拍演示', () => {
   const props = resourceProps();

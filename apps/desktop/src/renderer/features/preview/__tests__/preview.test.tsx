@@ -15,8 +15,65 @@ import { evalFrame, prepareWorkScenes, renderFrameToHtml } from '@linetest/scene
 import { currentTransform, frameImage, normalizedPoint, regionBetween } from '../scene-document';
 import { viewport, setTransform } from '../../../shared/model';
 import { PreviewMonitor } from '../PreviewMonitor';
+import * as ui from '../../../shared/ui';
 
 afterEach(() => vi.restoreAllMocks());
+
+it('从竖屏监看派发模糊填边重排，并用提醒定位到对应片段', () => {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw Error('缺少作品');
+  const timing = view.timeline.clips[0];
+  if (!timing) throw Error('缺少片段');
+  const send = vi.fn().mockResolvedValue(true);
+  const pick = vi.fn();
+  const setFrame = vi.fn();
+  const buttons = vi.spyOn(ui, 'Button');
+  const selects = vi.spyOn(ui, 'Select');
+  const props = {
+    view: { ...view, work: { ...view.work, aspectRatio: '9:16' as const } },
+    clip: undefined,
+    frame: 2,
+    frameCount: 96,
+    setFrame,
+    send,
+    report: vi.fn(),
+    pick,
+    attach: vi.fn(),
+    prompter: false,
+    closePrompter: vi.fn(),
+  };
+  const html = renderToStaticMarkup(
+    <PreviewMonitor
+      {...props}
+      portraitWarnings={[
+        { clipId: timing.clipId, reason: 'small_text', message: '字号小于竖屏阅读建议' },
+      ]}
+    />,
+  );
+  expect(html).toContain('竖屏复核提醒');
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).toContain('title="small_text"');
+  expect(html).toContain('字号小于竖屏阅读建议');
+  expect(selects.mock.calls[0]?.[0].options.map((option) => option.value)).toEqual([
+    'blur_background',
+    'contain',
+    'cover',
+  ]);
+  for (const label of ['竖屏自动重排', timing.clipId]) {
+    const button = buttons.mock.calls.find(([button]) => button.children === label)?.[0];
+    if (!button?.onClick || button.disabled) throw Error('按钮不可用：' + label);
+    Reflect.apply(button.onClick, undefined, []);
+  }
+  expect(DesktopRequestSchema.parse(send.mock.lastCall?.[0])).toEqual({
+    type: 'auto_reflow_portrait',
+    defaultFit: 'blur_background',
+  });
+  expect(pick).toHaveBeenCalledWith(timing.clipId);
+  expect(setFrame).toHaveBeenCalledWith(timing.startFrame);
+  expect(renderToStaticMarkup(<PreviewMonitor {...props} view={view} />)).not.toContain(
+    '竖屏自动重排',
+  );
+});
 
 it('竖屏变换只覆盖当前画幅', () => {
   const view = fixture('base').view;

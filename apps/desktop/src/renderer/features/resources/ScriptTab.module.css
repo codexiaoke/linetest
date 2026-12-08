@@ -30,6 +30,10 @@
   color: var(--ui-muted);
   font: 10px/1.4 var(--ui-mono);
 }
+.secondary {
+  color: var(--ui-muted);
+  font-size: 12px;
+}
 .line[aria-current='time'] .stamp {
   color: var(--ui-accent);
 }
@@ -79,9 +83,19 @@
   gap: 4px;
   flex-wrap: wrap;
 }
+.actions + .actions {
+  margin-top: 4px;
+}
 .line .actions,
 .edit {
   margin-top: 6px;
+}
+.edit {
+  display: grid;
+  gap: 6px;
+}
+.edit small {
+  color: var(--ui-muted);
 }
 .edit textarea {
   width: 100%;

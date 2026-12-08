@@ -128,6 +128,46 @@
   padding: 0 8px;
   border-top: 1px solid var(--ui-line);
 }
+.portraitTools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px;
+  border-top: 1px solid var(--ui-line);
+}
+.portraitReview {
+  margin-inline-start: auto;
+}
+.portraitWarnings {
+  position: absolute;
+  z-index: 7;
+  inset-inline-end: 8px;
+  bottom: 72px;
+  width: min(26rem, calc(100% - 16px));
+  max-height: 55%;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 6px 10px;
+  list-style: none;
+  color: var(--ui-text);
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  box-shadow: var(--ui-shadow);
+}
+.portraitWarnings li + li {
+  margin-top: 6px;
+  border-top: 1px solid var(--ui-line);
+}
+.portraitWarnings strong {
+  margin-inline-start: 4px;
+  color: var(--ui-warning);
+}
+.portraitWarnings li div {
+  color: var(--ui-muted);
+}
 .clock {
   display: flex;
   align-items: baseline;

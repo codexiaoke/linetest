@@ -3,6 +3,8 @@ import { IdSchema, NormalizedRectSchema } from './fields.js';
 import { AnchorSpecSchema } from './scene.js';
 import { TickRangeSchema, TickSchema } from './time.js';
 
+/** 画幅和素材比例不同时使用的图层填充方式。 */
+export const TransformFitSchema = z.enum(['contain', 'cover', 'blur_background']);
 /** 位置、宽高按画幅比例表示；允许图层部分出画，裁切框限定在源素材内。 */
 export const TransformSchema = z.strictObject({
   x: z.number(),
@@ -12,12 +14,19 @@ export const TransformSchema = z.strictObject({
   rotationDegrees: z.number(),
   opacity: z.number().min(0).max(1),
   blendMode: z.enum(['normal', 'multiply', 'screen', 'overlay']),
-  fit: z.enum(['contain', 'cover', 'blur_background']),
+  fit: TransformFitSchema,
   crop: NormalizedRectSchema.optional(),
 });
 /** 布局覆盖只存发生变化的参数，竖版不会覆盖横版的基础摆放。 */
 export const AspectOverridesSchema = z.strictObject({
   '9:16': TransformSchema.partial().optional(),
+});
+/** 竖屏自动重排后需要人工复核的片段或元素。 */
+export const PortraitReflowWarningSchema = z.strictObject({
+  clipId: IdSchema,
+  elementId: IdSchema.optional(),
+  reason: z.enum(['overflow', 'small_text', 'cropped_media', 'manual_check']),
+  message: z.string(),
 });
 /** 定稿可保护整段或其中的语义元素，解锁仅限创作者手动操作。 */
 export const ClipLocksSchema = z.strictObject({
@@ -120,3 +129,5 @@ export type EffectEasing = z.infer<typeof EffectEasingSchema>;
 export type TransitionDirection = z.infer<typeof TransitionDirectionSchema>;
 /** 仅保存在竖屏布局中的变换覆盖。 */
 export type AspectOverrides = z.infer<typeof AspectOverridesSchema>;
+/** 竖屏布局自动调整产生的复核提示。 */
+export type PortraitReflowWarning = z.infer<typeof PortraitReflowWarningSchema>;

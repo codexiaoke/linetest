@@ -1,9 +1,10 @@
 import { z } from 'zod';
-import { IdSchema, WorkAssetPathSchema } from './fields.js';
+import { IdSchema, Sha256Schema, WorkAssetPathSchema } from './fields.js';
 
 /** 授权是创作者维护的显式状态，未确认的素材可供预览并在导出前提示。 */
 export const LicenseStatusSchema = z.enum(['unconfirmed', 'owned', 'licensed', 'restricted']);
-const source = z.discriminatedUnion('kind', [
+/** 片段与跨课节索引共用出处定位结构，文件路径本身不授予访问权限。 */
+export const ProvenanceSourceSchema = z.discriminatedUnion('kind', [
   z
     .strictObject({
       kind: z.literal('code'),
@@ -24,14 +25,24 @@ const source = z.discriminatedUnion('kind', [
 /** 来源描述是索引依据，记录文件名本身不授予智能体读取权限。 */
 export const ProvenanceSpecSchema = z.strictObject({
   id: IdSchema,
-  source,
+  source: ProvenanceSourceSchema,
   licenseStatus: LicenseStatusSchema,
   licenseNote: z.string().optional(),
+  /** 绑定时的源文件或片段指纹，扫描时据此标记受影响的片段。 */
+  contentSha256: Sha256Schema.optional(),
+});
+/** 保存受源变更影响的出处和失去挂靠的动作，供创作者逐项核对。 */
+export const ClipReviewFlagSchema = z.strictObject({
+  status: z.enum(['ok', 'needs_review']),
+  reason: z.string(),
+  provenanceIds: z.array(IdSchema),
+  markedAt: z.string(),
+  unanchoredActionIds: z.array(IdSchema).optional(),
 });
 /** 素材按内容指纹去重；外部原件保留绝对路径，归档文件必须位于作品 assets/。 */
 export const AssetRecordSchema = z.strictObject({
   id: IdSchema,
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  sha256: Sha256Schema,
   // 已探测的真实媒体时长，老作品及探测降级时允许缺省。
   durationTicks: z.int().positive().optional(),
   kind: z.enum(['video', 'image', 'audio', 'font', 'image_sequence', 'model_3d']),
@@ -51,6 +62,10 @@ export const AssetRecordSchema = z.strictObject({
 });
 /** 作品保留的出处记录。 */
 export type ProvenanceSpec = z.infer<typeof ProvenanceSpecSchema>;
+/** 片段和课程索引共用的出处定位类型。 */
+export type ProvenanceSource = z.infer<typeof ProvenanceSourceSchema>;
+/** 片段的源变更核对状态。 */
+export type ClipReviewFlag = z.infer<typeof ClipReviewFlagSchema>;
 /** 原始素材的稳定标识、位置与授权状态。 */
 export type AssetRecord = z.infer<typeof AssetRecordSchema>;
 

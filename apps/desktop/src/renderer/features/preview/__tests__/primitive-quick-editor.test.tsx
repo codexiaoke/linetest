@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { isValidElement, type ComponentProps } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { DesktopRequestSchema, type PrimitiveObject } from '@linetest/contracts';
+import { DesktopRequestSchema } from '@linetest/contracts';
 import { buildElementClip, type Send } from '../../../shared/model';
 import * as ui from '../../../shared/ui';
 import { PrimitiveQuickEditor } from '../PrimitiveQuickEditor';
@@ -11,8 +11,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+type BuiltInPrimitiveKind = Exclude<Parameters<typeof buildElementClip>[0], 'narration'>;
+
 // Node 静态渲染保留真实字段与提交回调，表单值由用例提供。
-async function submit(kind: PrimitiveObject['kind'], values: Record<string, string>) {
+async function submit(kind: BuiltInPrimitiveKind, values: Record<string, string>) {
   const clip = buildElementClip(kind, 0, 'clip');
   const payload = clip.takes[0]?.payload;
   const obj = payload?.kind === 'primitive_scene' && payload.objects[0];
@@ -92,7 +94,7 @@ const cases = [
     selected: 'rounded',
   },
 ] satisfies {
-  kind: PrimitiveObject['kind'];
+  kind: BuiltInPrimitiveKind;
   fields: Record<string, string>;
   expected: object;
   selected?: string;

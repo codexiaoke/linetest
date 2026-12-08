@@ -8,7 +8,7 @@ import {
   TransitionSpecSchema,
 } from './composition.js';
 import { ClipPayloadSchema } from './payload.js';
-import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
+import { AssetRecordSchema, ClipReviewFlagSchema, ProvenanceSpecSchema } from './provenance.js';
 import { AnchorSpecSchema } from './scene.js';
 import { AspectRatioSchema, RationalFpsSchema, TickRangeSchema, TickSchema } from './time.js';
 
@@ -17,8 +17,11 @@ const color = z.string().regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i);
 /** 成片底板纹理类型，仅作用于视频画面，与软件界面外观严格隔离。 */
 export const WorkSurfacePatternSchema = z.enum(['dots', 'grid', 'paper', 'blueprint', 'clean']);
 
-/** 成片字幕外观风格：经典底条（bar）或紧凑圆角深灰胶囊（pill）。 */
-export const WorkSubtitleStyleSchema = z.enum(['bar', 'pill']);
+/** 成片字幕可用经典底条、紧凑胶囊或带柔和投影与关键词高亮的影院样式。 */
+export const WorkSubtitleStyleSchema = z.enum(['bar', 'pill', 'cinema']);
+
+/** 静音排时的阅读语速，单位为字/分钟；未配置时调用方使用 220。 */
+export const SilentReadingCpmSchema = z.number().min(60).max(600);
 
 /** 内置 5 套跨领域成片视觉主题预设标识。 */
 export const VisualThemePresetIdSchema = z.enum([
@@ -38,6 +41,8 @@ export const WorkVisualThemeSchema = z.strictObject({
   presetId: VisualThemePresetIdSchema.optional(),
   surfacePattern: WorkSurfacePatternSchema.optional(),
   subtitleStyle: WorkSubtitleStyleSchema.optional(),
+  /** 影院字幕的行内高亮配色，缺省沿用成片强调色。 */
+  subtitleHighlightColor: color.optional(),
 });
 
 /** 跨领域内置成片视觉风格预设（暗黑流光、米白纸稿、工程蓝图、评测浅灰、暖白文档）。 */
@@ -145,6 +150,7 @@ export const ClipSchema = z
     effects: z.array(EffectSpecSchema).refine(haveUniqueIds).default([]),
     locks: ClipLocksSchema.default(() => ({ locked: false, elementIds: [] })),
     provenance: z.array(ProvenanceSpecSchema).refine(haveUniqueIds).default([]),
+    reviewFlag: ClipReviewFlagSchema.optional(),
   })
   .refine((clip) => clip.takes.some((take) => take.id === clip.activeTakeId), {
     path: ['activeTakeId'],
@@ -182,6 +188,7 @@ export const ProjectedWorkSchema = z
     aspectRatio: AspectRatioSchema,
     fps: RationalFpsSchema,
     visualTheme: WorkVisualThemeSchema,
+    silentReadingCpm: SilentReadingCpmSchema.optional(),
     tracks: z.array(TrackSchema).refine(haveUniqueIds),
     transitions: z.array(TransitionSpecSchema).refine(haveUniqueIds),
     annotations: z.array(WorkAnnotationSchema).refine(haveUniqueIds),

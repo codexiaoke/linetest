@@ -46,13 +46,19 @@ export const AGENT_PRESETS = [
   { id: 'gemini', command: 'gemini', args: ['--acp'] },
 ] satisfies PreferredAgent[];
 
-/** 导出分辨率、帧率与画幅，与界面外观无关。 */
+/** 成片的画幅、编码与混音设置，与工作台界面外观无关。 */
 export const ExportPresetSchema = z.strictObject({
   aspectRatio: AspectRatioSchema,
   heightPx: z.int().positive(),
   widthPx: z.int().positive(),
   fps: RationalFpsSchema,
   format: z.literal('mp4'),
+  /** 由调用方显式开启，缺省沿用原混音响度。 */
+  normalizeLoudness: z.boolean().optional(),
+  /** 响度归一化目标，单位为 LUFS；开启归一化且缺省时使用 -16 LUFS。 */
+  targetLufs: z.number().min(-30).max(-6).optional(),
+  /** 缺省优先尝试纯画布直出 VideoFrame，运行时负责检查能否使用。 */
+  preferFastCanvasEncode: z.boolean().optional(),
 });
 /** 生成 ACP 通道配置缓存键，区分预设与同 ID 自定义命令。 */
 export function agentCacheKey(agent: {
@@ -68,6 +74,9 @@ export const AppConfigSchema = z.strictObject({
   uiTheme: UiThemeSchema.default('dark'),
   agentPermissionMode: AgentPermissionModeSchema.default('approval_required'),
   recentWorks: z.array(RecentWorkEntrySchema).default([]),
+  recentCourses: z.array(RecentWorkEntrySchema).default([]),
+  /** 用户显式指定的 FFmpeg 路径，是否为纯 LGPL 构建由宿主检查。 */
+  ffmpegPath: z.string().min(1).optional(),
   preferredAgent: PreferredAgentSchema.nullable().default(null),
   /** 按通道缓存最近一次协商到的模型与思考深度配置，启动时立即可见并自动恢复上次选择。 */
   agentConfigCache: z.record(z.string(), z.array(SessionConfigItemSchema)).default({}),

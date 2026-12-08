@@ -3,6 +3,7 @@ export {
   IdSchema,
   NormalizedRectSchema,
   PublishedScenePathSchema,
+  SafeRelativeDirSchema,
   StagingScenePathSchema,
   WorkAssetPathSchema,
   type NormalizedRect,
@@ -12,6 +13,7 @@ export * from './payload.js';
 export * from './composition.js';
 export * from './provenance.js';
 export * from './work.js';
+export * from './course.js';
 export * from './commands.js';
 export * from './acp.js';
 export * from './tools.js';

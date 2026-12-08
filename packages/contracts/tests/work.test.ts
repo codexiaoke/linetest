@@ -7,6 +7,8 @@ import {
   EffectSpecSchema,
   FPS_PRESETS,
   FrameIndexSchema,
+  NarrationPayloadSchema,
+  PrimitiveObjectSchema,
   PrimitiveSceneSchema,
   ProjectedWorkSchema,
   ProvenanceSpecSchema,
@@ -126,16 +128,83 @@ describe('作品候选与原语', () => {
       }).success,
     ).toBe(false);
   });
+  it('扩展包原语可随场景落盘，参数缺省为空且拒绝函数', () => {
+    const widget = { kind: 'pack_widget', id: 'globe', packId: 'science', widgetId: 'globe' };
+    expect(PrimitiveObjectSchema.parse(widget)).toEqual({ ...widget, params: {} });
+    const object = { ...widget, params: { rings: [1, 2], style: { glow: true } } };
+    const scene = { kind: 'primitive_scene', objects: [object], actions: [] };
+    expect(ClipPayloadSchema.parse(JSON.parse(JSON.stringify(scene)))).toEqual(scene);
+    expect(PrimitiveObjectSchema.safeParse({ ...widget, packId: ' ' }).success).toBe(false);
+    expect(
+      PrimitiveObjectSchema.safeParse({ ...widget, params: { compute: () => 1 } }).success,
+    ).toBe(false);
+  });
 });
 describe('版本一作品清单', () => {
   it('往返作品 JSON 并保留旁白的素材指纹引用', () => {
-    expect(WorkDocumentSchema.parse(JSON.parse(JSON.stringify(work)))).toEqual(work);
+    const legacy = WorkDocumentSchema.parse(JSON.parse(JSON.stringify(work)));
+    expect(legacy).toEqual(work);
+    expect(legacy).not.toHaveProperty('silentReadingCpm');
+    expect(legacy.visualTheme).not.toHaveProperty('subtitleHighlightColor');
+    expect(legacy.tracks[0]?.clips[0]).not.toHaveProperty('reviewFlag');
+    expect(NarrationPayloadSchema.parse(narration)).toEqual(narration);
     expect(WorkDocumentSchema.safeParse({ ...work, assets: [] }).success).toBe(false);
     expect(
       WorkDocumentSchema.safeParse({ ...work, assets: [asset, { ...asset, id: 'again' }] }).success,
     ).toBe(false);
     expect(WorkDocumentSchema.safeParse({ ...work, uiTheme: 'light' }).success).toBe(false);
     expect(WorkDocumentSchema.safeParse({ ...work, schemaVersion: 2 }).success).toBe(false);
+  });
+  it('影院双语字幕与静音阅读语速按可选字段持久化', () => {
+    const payload = {
+      ...narration,
+      text: '**入队**',
+      secondaryText: 'Enqueue',
+      highlights: ['入队'],
+    };
+    const input = {
+      ...work,
+      silentReadingCpm: 220,
+      visualTheme: {
+        ...work.visualTheme,
+        subtitleStyle: 'cinema',
+        subtitleHighlightColor: '#ffc100',
+      },
+      tracks: [
+        {
+          id: 'voice',
+          title: '旁白',
+          kind: 'voice',
+          clips: [{ ...clip, takes: [{ id: 'a', label: '双语', payload }] }],
+        },
+      ],
+    };
+    expect(WorkDocumentSchema.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
+    expect(NarrationPayloadSchema.safeParse({ ...payload, highlights: [''] }).success).toBe(false);
+    expect(WorkDocumentSchema.safeParse({ ...input, silentReadingCpm: 601 }).success).toBe(false);
+  });
+  it('保存源指纹、待核对状态和失去挂靠的动作', () => {
+    const provenance = {
+      id: 'code',
+      source: { kind: 'code', file: 'cache.ts', startLine: 1, endLine: 2 },
+      licenseStatus: 'owned',
+      contentSha256: 'd'.repeat(64),
+    };
+    const reviewFlag = {
+      status: 'needs_review',
+      reason: '源码发生变更',
+      provenanceIds: ['code'],
+      markedAt: '2026-12-08T06:00:00.000Z',
+      unanchoredActionIds: ['explain-cache'],
+    };
+    const input = { ...clip, provenance: [provenance], reviewFlag };
+    expect(ClipSchema.parse(JSON.parse(JSON.stringify(input)))).toEqual(input);
+    expect(
+      ProvenanceSpecSchema.safeParse({ ...provenance, contentSha256: 'A'.repeat(64) }).success,
+    ).toBe(false);
+    expect(
+      ClipSchema.safeParse({ ...input, reviewFlag: { ...reviewFlag, status: 'ignored' } }).success,
+    ).toBe(false);
   });
   it('素材可外部引用，作品内归档路径不能逃逸', () => {
     expect(

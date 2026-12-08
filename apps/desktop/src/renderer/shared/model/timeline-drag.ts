@@ -89,7 +89,10 @@ export function readTimelineDrag(
   return activeDrag;
 }
 
-function defaultPrimitive(kind: PrimitiveObject['kind'], id: string): PrimitiveObject {
+function defaultPrimitive(
+  kind: Exclude<PrimitiveObject['kind'], 'pack_widget'>,
+  id: string,
+): PrimitiveObject {
   switch (kind) {
     case 'code_stepper':
       return {

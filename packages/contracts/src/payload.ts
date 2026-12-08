@@ -62,6 +62,10 @@ export const NarrationWordSchema = TickRangeSchema.safeExtend({
 export const NarrationPayloadSchema = z.strictObject({
   kind: z.literal('narration'),
   text: z.string(),
+  /** 双语字幕的副行，与同一个旁白候选的主行共享时间。 */
+  secondaryText: z.string().optional(),
+  /** 供字幕渲染高亮的关键词，可与正文中的 `**关键词**` 一起使用。 */
+  highlights: z.array(z.string().min(1)).optional(),
   assetId: IdSchema.optional(),
   words: z
     .array(NarrationWordSchema)

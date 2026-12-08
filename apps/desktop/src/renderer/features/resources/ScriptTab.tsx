@@ -29,7 +29,8 @@ function scriptLines(view: WorkView) {
         const payload = activeTake(clip)?.payload;
         const object =
           payload?.kind === 'primitive_scene' && payload.objects.length === 1 && payload.objects[0];
-        const label = object ? CLIP_NAMES[object.kind] : clip.title || clip.id;
+        const label =
+          object && object.kind !== 'pack_widget' ? CLIP_NAMES[object.kind] : clip.title || clip.id;
         return timing ? [{ kind: track.kind, clip, label, timing }] : [];
       });
     })

@@ -255,6 +255,8 @@ function content(
       return mascotParts(object, box, font, phase, samples);
     case 'kanban_board':
       return [card(0), ...kanbanParts(object, box, font, progress, samples)];
+    case 'pack_widget':
+      throw new Error(`尚未接入原语包渲染：${object.packId}/${object.widgetId}`);
   }
 }
 

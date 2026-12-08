@@ -18,6 +18,9 @@ export function haveUniqueIds(items: readonly { id: string }[]): boolean {
   return new Set(items.map((item) => item.id)).size === items.length;
 }
 
+/** 内容指纹采用小写十六进制，便于素材去重与跨作品比较。 */
+export const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/);
+
 // 作品内使用可移植的规范相对路径；宿主读取或移动文件前还须解析真实路径。
 function isPortableSegment(value: string): boolean {
   return (
@@ -29,6 +32,13 @@ function isPortableSegment(value: string): boolean {
     !/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(value)
   );
 }
+/** 课节直接位于课程目录下，只接受单个可移植目录名。 */
+export const SafeRelativeDirSchema = z.string().refine(isPortableSegment, '课节目录名不合法');
+/** 课程内的模板和共享素材路径允许子目录，每段都须通过可移植路径校验。 */
+export const CourseRelativePathSchema = z
+  .string()
+  .refine((path) => path.split('/').every(isPortableSegment), '课程内相对路径不合法');
+
 /** 正式与暂存目录分开解析，禁止绝对路径、隐藏跳转、反斜杠与空路径段。 */
 function scenePath(prefix: string) {
   return z

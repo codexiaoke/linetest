@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { AcpSessionSchema, CanvasSelectionContextSchema, SessionConfigItemSchema } from './acp.js';
 import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
 import { WorkCommandSchema } from './commands.js';
+import { PortraitReflowWarningSchema, TransformFitSchema } from './composition.js';
 import {
   AgentPermissionModeSchema,
   ExportPresetSchema,
@@ -9,7 +10,9 @@ import {
   RecentWorkEntrySchema,
   UiThemeSchema,
 } from './config.js';
-import { IdSchema } from './fields.js';
+import { CourseSnapshotSchema, CourseStyleTemplateSchema } from './course.js';
+import { IdSchema, SafeRelativeDirSchema } from './fields.js';
+import { freezeTree } from './readonly-tree.js';
 import {
   AspectRatioSchema,
   FrameIndexSchema,
@@ -17,7 +20,7 @@ import {
   TickRangeSchema,
   type AspectRatio,
 } from './time.js';
-import { ProjectedWorkSchema, WorkDocumentSchema } from './work.js';
+import { ProjectedWorkSchema, SilentReadingCpmSchema, WorkDocumentSchema } from './work.js';
 
 /** 命名的整片历史版本快照摘要，供界面查看与回退。 */
 export const WorkSnapshotEntrySchema = z.strictObject({
@@ -59,16 +62,6 @@ export const ResolvedTimelineSchema = z.strictObject({
     z.strictObject({ clipId: IdSchema, targetClipId: IdSchema, cueId: IdSchema }),
   ),
 });
-type ReadonlyTree<T> = T extends object ? { readonly [K in keyof T]: ReadonlyTree<T[K]> } : T;
-/** 对解析出的 JSON 副本递归冻结，使嵌套轨道、消息及原语参数也只能读取。 */
-function freezeTree<T>(value: T): ReadonlyTree<T>;
-function freezeTree(value: unknown): unknown {
-  if (value !== null && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const item of Object.values(value)) freezeTree(item);
-    Object.freeze(value);
-  }
-  return value;
-}
 /** 暴露给工作台设置页的插件非敏感状态摘要；严禁包含 apiKey 等凭据明文。 */
 export const PluginStatusSummarySchema = z.strictObject({
   id: IdSchema,
@@ -227,6 +220,11 @@ export const WorkbenchSnapshotSchema = z
     captureError: z.string().optional(),
     snapshots: z.array(WorkSnapshotEntrySchema).default([]),
     recentWorks: z.array(RecentWorkEntrySchema).default([]),
+    /** 课程可单独打开，尚未选课节时工作台仍可展示课程总览。 */
+    course: CourseSnapshotSchema.nullable().default(null),
+    recentCourses: z.array(RecentWorkEntrySchema).default([]),
+    /** 竖屏自动重排留下的待复核条目。 */
+    portraitWarnings: z.array(PortraitReflowWarningSchema).default([]),
     undoCount: z.int().nonnegative(),
     redoCount: z.int().nonnegative(),
     session: AcpSessionSchema,
@@ -276,6 +274,36 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('open_work'), directory: IdSchema.optional() }),
   z.strictObject({ type: z.literal('close_work') }),
+  z.strictObject({
+    type: z.literal('create_course'),
+    directory: IdSchema.optional(),
+    title: IdSchema,
+    description: z.string().optional(),
+    styleTemplate: CourseStyleTemplateSchema.optional(),
+  }),
+  z.strictObject({ type: z.literal('open_course'), directory: IdSchema.optional() }),
+  z.strictObject({ type: z.literal('close_course') }),
+  z.strictObject({
+    type: z.literal('create_course_episode'),
+    title: IdSchema,
+    relativeDir: SafeRelativeDirSchema.optional(),
+    summary: z.string().optional(),
+    inheritStyle: z.boolean().optional(),
+  }),
+  z.strictObject({
+    type: z.literal('open_course_episode'),
+    episodeId: IdSchema,
+    /** 跨集出处跳转在目标课节的时间轴中定位，单位为 Tick。 */
+    seekToTick: TickSchema.nonnegative().optional(),
+  }),
+  /** 缺省课节 ID 时，两种风格操作都以当前课节为目标。 */
+  z.strictObject({ type: z.literal('apply_course_style'), episodeId: IdSchema.optional() }),
+  z.strictObject({ type: z.literal('scan_course_provenance') }),
+  z.strictObject({
+    type: z.literal('save_course_style_template'),
+    episodeId: IdSchema.optional(),
+  }),
+  z.strictObject({ type: z.literal('remove_recent_course'), path: IdSchema }),
   z.strictObject({
     type: z.literal('start_capture'),
     windowId: z.int().positive(),
@@ -328,9 +356,27 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     voice: IdSchema.optional(),
   }),
   z.strictObject({
+    type: z.literal('apply_silent_pacing'),
+    cpm: SilentReadingCpmSchema.optional(),
+  }),
+  /** 从目标片段的已有音频提取词级时间，可同时检测长停顿供粗剪复核。 */
+  z.strictObject({
+    type: z.literal('align_voice_asr'),
+    clipId: IdSchema,
+    pluginId: IdSchema.optional(),
+    detectSilences: z.boolean().optional(),
+  }),
+  z.strictObject({
     type: z.literal('export_subtitles'),
     format: z.enum(['srt', 'vtt']).default('srt'),
     outputPath: IdSchema.optional(),
+    bilingual: z.boolean().optional(),
+  }),
+  /** 缺省 clipIds 时检查全片，只对竖屏布局计算覆盖。 */
+  z.strictObject({
+    type: z.literal('auto_reflow_portrait'),
+    clipIds: z.array(IdSchema).optional(),
+    defaultFit: TransformFitSchema.optional(),
   }),
   z.strictObject({ type: z.literal('cancel_job'), jobId: IdSchema }),
   z.strictObject({ type: z.literal('command'), command: WorkCommandSchema }),
@@ -367,6 +413,22 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     pluginId: IdSchema,
     enabled: z.boolean(),
     settings: z.record(z.string(), z.string()).default({}),
+  }),
+  z.strictObject({
+    type: z.literal('invoke_plugin_media_search'),
+    pluginId: IdSchema,
+    query: z.string().min(1),
+    mediaKind: z.enum(['image', 'video', 'audio']).optional(),
+    limit: z.int().min(1).max(50).optional(),
+  }),
+  /** 生成请求只传参数和可选目标片段，确认、入库和候选审阅由宿主管理。 */
+  z.strictObject({
+    type: z.literal('invoke_plugin_generate_media'),
+    pluginId: IdSchema,
+    prompt: z.string().min(1),
+    mediaKind: z.enum(['image', 'video', 'audio']).optional(),
+    clipId: IdSchema.optional(),
+    params: z.record(z.string(), z.json()).optional(),
   }),
   z.strictObject({
     type: z.literal('permission_response'),

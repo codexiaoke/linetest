@@ -8,7 +8,9 @@ import {
   CanvasSelectionContextSchema,
   ChatMessageSchema,
   DesktopRequestSchema,
+  ExportPresetSchema,
   JobRecordSchema,
+  PluginStatusSummarySchema,
   VideoToolSchemas,
   WorkbenchSnapshotSchema,
   type WorkbenchSnapshot,
@@ -62,6 +64,7 @@ it('空配置填充暗黑主题及本机默认设置，接受跟随系统', () =
   expect(AppConfigSchema.parse({})).toMatchObject({
     uiTheme: 'dark',
     recentWorks: [],
+    recentCourses: [],
     plugins: {},
     preferredAgent: null,
   });
@@ -73,6 +76,50 @@ it('空配置填充暗黑主题及本机默认设置，接受跟随系统', () =
   ).toBe('system');
   expect(AppConfigSchema.safeParse({ uiTheme: 'night' }).success).toBe(false);
 });
+it('导出可配置响度与画布直通，旧预设保留原字段', () => {
+  const preset = AppConfigSchema.parse({}).defaultExportPreset;
+  expect(ExportPresetSchema.parse(preset)).toEqual(preset);
+  expect(preset).not.toHaveProperty('normalizeLoudness');
+  const configured = {
+    ...preset,
+    normalizeLoudness: true,
+    targetLufs: -16,
+    preferFastCanvasEncode: false,
+  };
+  const config = {
+    defaultExportPreset: configured,
+    ffmpegPath: '/tmp/synthetic-ffmpeg',
+    recentCourses: [{ path: '/tmp/synthetic-course', title: '缓存原理' }],
+  };
+  expect(AppConfigSchema.parse(config)).toMatchObject(config);
+  for (const targetLufs of [-31, -5]) {
+    expect(ExportPresetSchema.safeParse({ ...configured, targetLufs }).success).toBe(false);
+  }
+  expect(AppConfigSchema.safeParse({ ffmpegPath: '' }).success).toBe(false);
+});
+
+it.each(['media_source', 'generative_media', 'speech', 'scene_pack'])(
+  '插件摘要支持 %s 槽位且拒绝凭据字段',
+  (kind) => {
+    const plugin = {
+      id: 'plugin',
+      name: '示例',
+      kind,
+      description: '',
+      enabled: true,
+      configured: false,
+    };
+    expect(PluginStatusSummarySchema.parse(plugin)).toEqual({
+      ...plugin,
+      publicSettings: {},
+      hasSecret: false,
+      tools: [],
+    });
+    expect(PluginStatusSummarySchema.safeParse({ ...plugin, apiKey: 'synthetic' }).success).toBe(
+      false,
+    );
+  },
+);
 it('画布多模态选区必须引用片段并限制在可见画幅内', () => {
   const selection = {
     frameIndex: 10,
@@ -279,7 +326,7 @@ it('素材、配音和字幕请求封闭校验，字幕缺省为 SRT', () => {
     { type: 'import_asset' },
     { type: 'import_asset', filePath: '/tmp/画面.png', insertAtTick: 0, trackId: 'overlay' },
     { type: 'generate_tts', clipId: 'v', voice: 'Tingting' },
-    { type: 'export_subtitles', format: 'vtt', outputPath: '字幕.vtt' },
+    { type: 'export_subtitles', format: 'vtt', outputPath: '字幕.vtt', bilingual: true },
   ])
     expect(DesktopRequestSchema.parse(request)).toEqual(request);
   expect(DesktopRequestSchema.parse({ type: 'export_subtitles' })).toEqual({
@@ -291,8 +338,93 @@ it('素材、配音和字幕请求封闭校验，字幕缺省为 SRT', () => {
     { type: 'import_asset', path: '?' },
     { type: 'generate_tts', clipId: ' ' },
     { type: 'export_subtitles', format: 'txt' },
+    { type: 'export_subtitles', bilingual: 'yes' },
   ])
     expect(DesktopRequestSchema.safeParse(request).success).toBe(false);
+});
+
+it('旧工作台快照兼容课程和竖屏提示的默认值，新快照冻结告警', () => {
+  expect(WorkbenchSnapshotSchema.parse(emptySnapshot)).toMatchObject({
+    course: null,
+    recentCourses: [],
+    portraitWarnings: [],
+  });
+  const warning = {
+    clipId: 'intro',
+    elementId: 'code',
+    reason: 'small_text',
+    message: '代码字号偏小',
+  };
+  const snapshot = WorkbenchSnapshotSchema.parse({ ...emptySnapshot, portraitWarnings: [warning] });
+  expect(snapshot.portraitWarnings).toEqual([warning]);
+  expect(Object.isFrozen(snapshot.portraitWarnings[0])).toBe(true);
+  expect(
+    WorkbenchSnapshotSchema.safeParse({
+      ...emptySnapshot,
+      portraitWarnings: [{ ...warning, reason: 'unknown' }],
+    }).success,
+  ).toBe(false);
+});
+
+it.each([
+  {
+    type: 'create_course',
+    directory: '/tmp/synthetic-course',
+    title: '缓存原理',
+    description: '课程简介',
+    styleTemplate: { visualTheme: work.visualTheme, aspectRatio: work.aspectRatio, fps: work.fps },
+  },
+  { type: 'open_course' },
+  { type: 'close_course' },
+  {
+    type: 'create_course_episode',
+    title: '入门',
+    relativeDir: '01-入门',
+    summary: '概念',
+    inheritStyle: false,
+  },
+  { type: 'open_course_episode', episodeId: 'intro', seekToTick: 120_000 },
+  { type: 'apply_course_style' },
+  { type: 'scan_course_provenance' },
+  { type: 'save_course_style_template', episodeId: 'intro' },
+  { type: 'remove_recent_course', path: '/tmp/synthetic-course' },
+  { type: 'apply_silent_pacing', cpm: 220 },
+  { type: 'align_voice_asr', clipId: 'voice', pluginId: 'whisper', detectSilences: true },
+  { type: 'auto_reflow_portrait', clipIds: ['intro'], defaultFit: 'blur_background' },
+  {
+    type: 'invoke_plugin_media_search',
+    pluginId: 'media',
+    query: '缓存',
+    mediaKind: 'image',
+    limit: 20,
+  },
+  {
+    type: 'invoke_plugin_generate_media',
+    pluginId: 'gen',
+    prompt: '缓存示意图',
+    mediaKind: 'image',
+    clipId: 'intro',
+    params: { transparent: true },
+  },
+])('保留 $type 的结构化入参', (request) => {
+  expect(DesktopRequestSchema.parse(request)).toEqual(request);
+});
+
+it.each([
+  { type: 'create_course_episode', title: '入门', relativeDir: '../escape' },
+  { type: 'open_course_episode', episodeId: 'intro', seekToTick: -1 },
+  { type: 'apply_silent_pacing', cpm: 59 },
+  { type: 'align_voice_asr', clipId: 'voice', detectSilences: 'yes' },
+  { type: 'auto_reflow_portrait', defaultFit: 'stretch' },
+  { type: 'invoke_plugin_media_search', pluginId: 'media', query: '缓存', limit: 51 },
+  {
+    type: 'invoke_plugin_generate_media',
+    pluginId: 'gen',
+    prompt: '缓存示意图',
+    mediaKind: 'font',
+  },
+])('拒绝 $type 的非法入参', (request) => {
+  expect(DesktopRequestSchema.safeParse(request).success).toBe(false);
 });
 
 it('重叠人声和短停顿只压低一次背景乐，长停顿后可重新起音', () => {

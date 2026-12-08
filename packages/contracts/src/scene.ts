@@ -20,6 +20,17 @@ const edge = z.strictObject({
   label: z.string().optional(),
 });
 
+/** 扩展包元素以包和组件 ID 寻址，落盘参数仅允许 JSON。 */
+export const PackWidgetSchema = z.strictObject({
+  ...element,
+  kind: z.literal('pack_widget'),
+  packId: IdSchema,
+  widgetId: IdSchema,
+  params: z.record(z.string(), z.json()).default({}),
+});
+/** 交给原语包加载的扩展元素及其已校验参数。 */
+export type PackWidget = z.infer<typeof PackWidgetSchema>;
+
 /** 原语按种类验证可持久化参数；布局、分词与逐帧状态留给画面运行时。 */
 export const PrimitiveObjectSchema = z.discriminatedUnion('kind', [
   z.strictObject({
@@ -181,6 +192,7 @@ export const PrimitiveObjectSchema = z.discriminatedUnion('kind', [
       .min(1)
       .refine(haveUniqueIds),
   }),
+  PackWidgetSchema,
 ]);
 /** 一个带语义 ID 的技术图形或文字组件。 */
 export type PrimitiveObject = z.infer<typeof PrimitiveObjectSchema>;
@@ -208,7 +220,7 @@ export const SemanticActionSchema = z.strictObject({
   durationTicks: TickSchema.nonnegative(),
   params: z.record(z.string(), z.json()).default({}),
 });
-/** 内置原语候选完整描述，同一场景内动作必须能找到目标元素。 */
+/** 内置及扩展原语候选的完整描述，同一场景内动作必须能找到目标元素。 */
 export const PrimitiveSceneSchema = z
   .strictObject({
     kind: z.literal('primitive_scene'),

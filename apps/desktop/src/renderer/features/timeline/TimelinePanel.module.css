@@ -123,6 +123,62 @@
 .trackHeader .removeTrackBtn:focus-visible {
   opacity: 1;
 }
+.trackHeader:is([data-kind='voice'], [data-kind='audio']) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: 12px 16px;
+  align-content: center;
+  column-gap: 2px;
+}
+.trackHeader:is([data-kind='voice'], [data-kind='audio']) .removeTrackBtn {
+  height: 12px;
+}
+.trackMixer {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+}
+.trackMixer > button {
+  flex: 0 0 15px;
+  height: 15px;
+  padding: 0;
+  color: var(--ui-muted);
+  font: 10px/1 var(--ui-mono);
+}
+.trackMixer > button[aria-pressed='true'] {
+  color: var(--ui-accent);
+  border-color: var(--ui-accent-border);
+  background: var(--ui-tint);
+}
+.trackMixer > .trackGain {
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  padding-inline: 2px;
+}
+.trackMixer > .trackGain[data-adjusted='true'] {
+  color: var(--ui-accent);
+}
+.trackGainPopover {
+  inset: auto;
+  position-area: top span-right;
+  position-try-fallbacks: flip-block;
+  margin: 0 0 4px;
+  width: 8rem;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: 7px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  box-shadow: var(--ui-hud-shadow);
+}
+.trackGainReadout {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font: 11px/1.5 var(--ui-mono);
+}
 .topDropSpacer,
 .topDropZone {
   height: 6px;

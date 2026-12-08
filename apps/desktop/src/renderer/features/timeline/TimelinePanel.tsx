@@ -8,7 +8,7 @@ import {
   Slider,
   TransitionGlyph,
 } from '../../shared/ui';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useDrag } from '@use-gesture/react';
 import { Cancel01Icon, MagnetIcon, PlusSignIcon, TimelineIcon } from '@hugeicons/core-free-icons';
 import {
@@ -39,6 +39,7 @@ import {
   type EffectPresetKind,
   type ClipView,
   type Send,
+  type TrackView,
   type TimelineDragPayload,
   type WorkView,
 } from '../../shared/model';
@@ -96,6 +97,89 @@ interface MarqueeRect {
   top: number;
   width: number;
   height: number;
+}
+
+function TrackAudioControls({
+  track,
+  editable,
+  send,
+}: {
+  track: TrackView;
+  editable: boolean;
+  send: Send;
+}) {
+  const gainId = useId();
+  const gainDb = track.gainDb ?? 0;
+  const title = '轨道增益：' + track.title;
+  const gainLabel = (gainDb > 0 ? '+' : '') + gainDb + 'dB';
+  function setGain(gainDb: number) {
+    void send(command({ type: 'set_track_audio', trackId: track.id, gainDb }));
+  }
+
+  return (
+    <div className={s.trackMixer}>
+      <Button
+        size="xs"
+        aria-label={'静音轨道：' + track.title}
+        aria-pressed={Boolean(track.muted)}
+        title="静音"
+        disabled={!editable}
+        onClick={() =>
+          void send(command({ type: 'set_track_audio', trackId: track.id, muted: !track.muted }))
+        }
+      >
+        M
+      </Button>
+      <Button
+        size="xs"
+        aria-label={'独奏轨道：' + track.title}
+        aria-pressed={Boolean(track.solo)}
+        title="独奏"
+        disabled={!editable}
+        onClick={() =>
+          void send(command({ type: 'set_track_audio', trackId: track.id, solo: !track.solo }))
+        }
+      >
+        S
+      </Button>
+      <Button
+        size="xs"
+        className={s.trackGain}
+        data-adjusted={gainDb !== 0}
+        aria-label={title + '（' + gainLabel + '）'}
+        title="调节轨道增益，双击归零"
+        disabled={!editable}
+        popoverTarget={editable ? gainId : undefined}
+        onDoubleClick={() => {
+          if (gainDb !== 0) setGain(0);
+        }}
+      >
+        {gainLabel}
+      </Button>
+      {editable && (
+        <div
+          className={s.trackGainPopover}
+          id={gainId}
+          popover="auto"
+          role="group"
+          aria-label={title}
+        >
+          <div className={s.trackGainReadout}>
+            <span>轨道增益</span>
+            <span>{gainLabel}</span>
+          </div>
+          <Slider
+            aria-label={title}
+            min={-24}
+            max={12}
+            step={0.5}
+            value={Math.max(-24, Math.min(12, gainDb))}
+            onChange={setGain}
+          />
+        </div>
+      )}
+    </div>
+  );
 }
 
 /** 无限可扩展语义时间轴：支持框选与修饰键多选、批量平移/复制/粘贴/删除、右键菜单与缩放手势。 */
@@ -1132,6 +1216,9 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
                     >
                       <Icon icon={Cancel01Icon} size={11} />
                     </Button>
+                  )}
+                  {(track.kind === 'voice' || track.kind === 'audio') && (
+                    <TrackAudioControls track={track} editable={baseEditable} send={send} />
                   )}
                 </div>
               );

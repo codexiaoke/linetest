@@ -14,9 +14,9 @@
 }
 .trackRow {
   display: grid;
-  grid-template-columns: 30px minmax(0, 1fr) 26px;
+  grid-template-columns: minmax(0, 1fr) repeat(2, 24px);
   align-items: center;
-  gap: 8px;
+  gap: 5px;
   padding: 6px 7px;
   border: 1px solid var(--ui-line);
   border-radius: 7px;
@@ -25,6 +25,15 @@
 .trackRow:hover {
   border-color: var(--ui-border);
   background: var(--ui-raised);
+}
+.trackDragBody {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.trackDragBody[draggable='true'] {
+  cursor: grab;
 }
 .trackGlyph {
   display: grid;
@@ -57,15 +66,19 @@
   font: 10px/1.2 var(--ui-mono);
   color: var(--ui-muted);
 }
-.trackRow .insertBtn {
-  width: 26px;
-  height: 26px;
+.trackRow .audioAction,
+.presetCard .audioAction {
+  width: 24px;
+  height: 24px;
   border-radius: 6px;
   color: var(--ui-muted);
   background: var(--ui-panel);
   border: 1px solid var(--ui-line);
 }
-.trackRow .insertBtn:hover:enabled {
+.trackRow .audioAction:hover:enabled,
+.presetCard .audioAction:hover:enabled,
+.audioAction[aria-pressed='true'],
+.audioAction[aria-busy='true'] {
   color: var(--ui-accent);
   border-color: var(--ui-accent-border);
   background: var(--ui-tint);
@@ -93,4 +106,76 @@
   margin: 0;
   font-size: 11px;
   line-height: 1.5;
+}
+
+.presetCard {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 4px;
+  border: 1px solid var(--ui-line);
+  border-radius: 7px;
+  background: var(--ui-background);
+}
+.presetCard .presetInsert {
+  flex: 1;
+  justify-content: space-between;
+  height: auto;
+  min-height: 34px;
+  gap: 3px;
+  padding: 2px 3px;
+  text-align: left;
+}
+.presetName {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.presetName strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  font-weight: 550;
+}
+.presetName small {
+  color: var(--ui-muted);
+  font-size: 10px;
+}
+.mixCard {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-line);
+  border-radius: 7px;
+  background: var(--ui-background);
+  font-size: 11px;
+}
+.mixCard + div {
+  margin-top: 6px;
+}
+.mixSlider,
+.mixToggle {
+  display: grid;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+}
+.mixSlider {
+  grid-template-columns: 4em minmax(0, 1fr) minmax(6em, auto);
+}
+.mixValue {
+  color: var(--ui-muted);
+  font-family: var(--ui-mono);
+  text-align: right;
+  white-space: nowrap;
+}
+.mixToggle {
+  grid-template-columns: 1fr auto;
+}
+.previewError {
+  margin: 0 0 8px;
+  color: var(--ui-danger);
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }

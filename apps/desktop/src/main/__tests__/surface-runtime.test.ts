@@ -36,7 +36,7 @@ describe('Canvas 2D / Three.js 可编程表面全链路（提案、3D 资产入�
     // 1. 导入 .glb 3D 模型到作品 assets/，正确登记为 model_3d 且不误报缺少轨道。
     const glbFile = join(dir, 'assets', 'chip.glb');
     writeFileSync(glbFile, Buffer.from('glTF\x02\x00\x00\x00\x0c\x00\x00\x00'));
-    const ingestCmds = await ingestAsset(dir, repo.work, glbFile, {
+    const { commands: ingestCmds } = await ingestAsset(dir, repo.work, glbFile, {
       type: 'import_asset',
       insertAtTick: 0,
     });

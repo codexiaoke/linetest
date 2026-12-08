@@ -189,7 +189,10 @@ it('字幕样式修改只覆盖成片字幕样式，并派发静音排时和双�
   }
 });
 
-it('只修改双语副文时原子切换候选并保留主文、音频与词锚', async () => {
+it.each([
+  [' New translation ', 'New translation'],
+  [' ', ''],
+])('只修改双语副文时提交原候选编辑（%j）', async (draft, secondaryText) => {
   const { send, view } = scriptProps();
   const clip = view.work.tracks[0].clips[0];
   const payload = clip.takes[0]?.payload;
@@ -201,7 +204,7 @@ it('只修改双语副文时原子切换候选并保留主文、音频与词锚'
   const state = vi.mocked(React.useState);
   try {
     state.mockImplementationOnce(() => [payload.text, vi.fn()]);
-    state.mockImplementationOnce(() => [' New translation ', vi.fn()]);
+    state.mockImplementationOnce(() => [draft, vi.fn()]);
     const { html, submit } = renderActions(
       <NarrationEditor clip={clip} payload={payload} send={send} close={close} disabled={false} />,
     );
@@ -212,10 +215,15 @@ it('只修改双语副文时原子切换候选并保留主文、音频与词锚'
     state.mockClear();
   }
   const request = DesktopRequestSchema.parse(send.mock.lastCall?.[0]);
-  if (request.type !== 'commands') throw Error('缺少原子编辑请求');
-  const [add, adopt] = request.commands;
-  if (add?.type !== 'add_take') throw Error('缺少新候选');
-  expect(add.take.payload).toEqual({ ...payload, secondaryText: 'New translation' });
-  expect(adopt).toEqual({ type: 'switch_take', clipId: clip.id, takeId: add.take.id });
+  expect(request).toEqual({
+    type: 'command',
+    command: {
+      type: 'edit_take',
+      clipId: clip.id,
+      takeId: clip.activeTakeId,
+      text: payload.text,
+      secondaryText,
+    },
+  });
   expect(close).toHaveBeenCalledOnce();
 });

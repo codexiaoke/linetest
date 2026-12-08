@@ -6,7 +6,7 @@ import { TimelinePanel } from '../../features/timeline';
 import { PreviewMonitor, frameImage, type PreviewMonitorHandle } from '../../features/preview';
 import { TopToolbar } from './TopToolbar';
 import { ClipSourceDialog } from './ClipSourceDialog';
-import { type Send, type WorkView, viewport, frameTick } from '../../shared/model';
+import { type Send, type WorkView, viewport, frameTick, tickFrame } from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
 import s from './WorkbenchPage.module.css';
 
@@ -118,6 +118,16 @@ export function WorkbenchPage({
     if (id && id !== previousCapture.current) selectCaptured(id);
     previousCapture.current = id;
   }, [snapshot.lastCapturedClipId]);
+  const seekCourseHit = useEffectEvent((id: string, tick: number) => {
+    if (position.courseSeekId === id) return;
+    monitor.current?.seek(tickFrame(tick, view.work.fps));
+    update({ courseSeekId: id });
+  });
+  const { pendingSeekId, pendingSeekTick } = snapshot;
+  useEffect(() => {
+    if (pendingSeekId && pendingSeekTick !== undefined)
+      seekCourseHit(pendingSeekId, pendingSeekTick);
+  }, [pendingSeekId, pendingSeekTick]);
   const previewCardId = view.status === 'preview' ? view.cardId : undefined;
   const previousPreviewCard = useRef(previewCardId);
   const syncPreviewPlayback = useEffectEvent((cardId: string | undefined) => {
@@ -168,6 +178,7 @@ export function WorkbenchPage({
         select={select}
         seek={(value) => monitor.current?.seek(value)}
         send={send}
+        plugins={snapshot.plugins}
         onOpenCapture={() => setCaptureDialogOpen(true)}
         collapsed={position.resourcesCollapsed ?? false}
         onToggleCollapse={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}
@@ -180,6 +191,7 @@ export function WorkbenchPage({
         frameCount={frameCount}
         setFrame={setFrame}
         send={send}
+        portraitWarnings={snapshot.portraitWarnings}
         report={report}
         pick={select}
         attach={(ctx, svg) => void attach(ctx, svg).catch(report)}

@@ -1,5 +1,6 @@
 import { execFile, spawn } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -31,8 +32,11 @@ export interface CaptureRunner {
 
 function binary() {
   if (process.platform !== 'darwin') throw new Error('单窗口录制需要 macOS 14 或更高版本');
+  const bundled =
+    process.resourcesPath && join(process.resourcesPath, 'native', 'mac-capture', 'mac-capture');
   const file =
     process.env['LINETEST_MAC_CAPTURE_BIN']?.trim() ||
+    (bundled && existsSync(bundled) ? bundled : undefined) ||
     fileURLToPath(
       new URL('../../../../native/mac-capture/.build/release/mac-capture', import.meta.url),
     );

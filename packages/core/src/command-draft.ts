@@ -22,7 +22,13 @@ function applyClipEdit(work: ProjectedWork, cmd: ClipEdit) {
     case 'edit_take': {
       const take = requireItem(clip.takes, cmd.takeId);
       if (take.payload.kind !== 'narration') throw new Error('改词需要旁白候选');
-      if (cmd.text === take.payload.text && (!cmd.clearAudio || !take.payload.assetId)) return;
+      const primaryUnchanged =
+        cmd.text === take.payload.text ||
+        (cmd.secondaryText !== undefined && cmd.text === take.payload.text.trim());
+      // 副文是字幕层编辑，原录音、词锚和历史正文格式原样保留。
+      if (cmd.secondaryText === '') delete take.payload.secondaryText;
+      else if (cmd.secondaryText !== undefined) take.payload.secondaryText = cmd.secondaryText;
+      if (primaryUnchanged && (!cmd.clearAudio || !take.payload.assetId)) return;
       // 保留按原顺序仍能在新稿中匹配的词 ID，重配时可继续挂靠；改词或显式转纯字幕时清除旧录音。
       let cursor = 0;
       const words = take.payload.words.filter((word) => {

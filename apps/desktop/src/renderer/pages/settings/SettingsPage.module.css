@@ -452,3 +452,7 @@
     grid-template-columns: 1fr;
   }
 }
+.ffmpegActions {
+  display: flex;
+  gap: 8px;
+}

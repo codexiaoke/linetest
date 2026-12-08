@@ -1,4 +1,4 @@
-import { Badge, Button, Icon, ThemeSwitcher } from '../../shared/ui';
+import { Badge, Button, FieldLabel, Icon, TextField, ThemeSwitcher } from '../../shared/ui';
 import { Navigate, useParams, useNavigate } from 'react-router';
 import type { UiTheme, WorkbenchSnapshot } from '@linetest/contracts';
 import {
@@ -254,6 +254,33 @@ export function SettingsPage({
                     ))}
                   </div>
                 </div>
+
+                <form
+                  key={snapshot.ffmpegPath}
+                  className={s.card}
+                  onSubmit={async (event) => {
+                    event.preventDefault();
+                    const value = new FormData(event.currentTarget).get('path');
+                    if (typeof value === 'string' && value.trim())
+                      await send({ type: 'set_ffmpeg_path', path: value.trim() });
+                  }}
+                >
+                  <FieldLabel>
+                    纯 LGPL FFmpeg 路径（可选）
+                    <TextField name="path" defaultValue={snapshot.ffmpegPath ?? ''} />
+                  </FieldLabel>
+                  <div className={s.ffmpegActions}>
+                    <Button type="submit">保存路径</Button>
+                    <Button
+                      onClick={(event) => {
+                        event.currentTarget.form?.reset();
+                        void send({ type: 'set_ffmpeg_path', path: null });
+                      }}
+                    >
+                      清空路径
+                    </Button>
+                  </div>
+                </form>
 
                 <div className={s.shortcutStack}>
                   <h3 className={s.groupHeading}>工作台快捷键</h3>

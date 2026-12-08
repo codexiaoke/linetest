@@ -1,0 +1,21 @@
+appId: com.linetest.desktop
+productName: Linetest
+directories:
+  output: dist
+files:
+  - out/**/*
+extraResources:
+  - from: ../../skills/linetest-video-director
+    to: skills/linetest-video-director
+  # Swift 工具可选。缺少 release 可执行文件时仍可打包工作台。
+  - from: ../../native/mac-capture/.build/release/mac-capture
+    to: native/mac-capture/mac-capture
+mac:
+  target: [dmg, dir]
+  # 本机默认跳过签名。发布调用可覆盖 identity，并由环境提供签名及公证凭据。
+  identity: null
+electronFuses:
+  # 内置 stdio MCP 桥在 Electron 的 Node 模式下运行。
+  runAsNode: true
+  # 刷新本机运行所需的 ad-hoc 签名，不使用开发者证书。
+  resetAdHocDarwinSignature: true

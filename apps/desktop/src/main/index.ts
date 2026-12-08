@@ -169,6 +169,14 @@ if (!app.requestSingleInstanceLock()) {
           });
           return result.canceled ? undefined : result.filePaths[0];
         },
+        chooseCourseDirectory: async (action) => {
+          const create = action === 'create_course';
+          const result = await dialog.showOpenDialog({
+            title: create ? '选择新课程的目录' : '打开课程目录',
+            properties: create ? ['openDirectory', 'createDirectory'] : ['openDirectory'],
+          });
+          return result.canceled ? undefined : result.filePaths[0];
+        },
         detectAgents: async () => detectInstalledAgents(await agentSearchDirs()),
         autoConnectAgent: true,
       });

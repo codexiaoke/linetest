@@ -20,19 +20,23 @@ export async function findVerifiedFfmpeg(
   signal?.throwIfAborted();
   const command = preferredPath ?? process.env.LINETEST_FFMPEG_PATH ?? 'ffmpeg';
   async function probe(env: NodeJS.ProcessEnv): Promise<VerifiedFfmpeg | undefined> {
+    const query = run(command, ['-version'], { env, timeout: 10_000, killSignal: 'SIGKILL' });
+    // macOS 上 ENOENT 尚未回调时，Node 的 execFile signal 可能尝试终止未取得 PID 的子进程。
+    const cancel = () => {
+      if (query.child.pid) query.child.kill('SIGKILL');
+    };
+    signal?.addEventListener('abort', cancel, { once: true });
     try {
-      const { stdout, stderr } = await run(command, ['-version'], {
-        env,
-        signal,
-        timeout: 10_000,
-        killSignal: 'SIGKILL',
-      });
+      const { stdout, stderr } = await query;
+      signal?.throwIfAborted();
       verifyFfmpegLicenseBanner(stdout + '\n' + stderr);
       return { command, env };
     } catch (error) {
       signal?.throwIfAborted();
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
       throw error;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
     }
   }
   const found = await probe(process.env);

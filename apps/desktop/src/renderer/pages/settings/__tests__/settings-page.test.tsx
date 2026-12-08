@@ -86,3 +86,11 @@ it('自动探测模式显示宿主握手得到的通道及会话', () => {
   expect(html).toContain('活跃通道 · pi');
   expect(html).toContain('live-session');
 });
+
+it('导出设置回显可选 FFmpeg 路径并提供清空入口', () => {
+  const snapshot = { ...fixture('empty'), ffmpegPath: '/synthetic/bin/ffmpeg' };
+  const html = markup('export', snapshot);
+  expect(html).toContain('纯 LGPL FFmpeg 路径（可选）');
+  expect(html).toContain('value="/synthetic/bin/ffmpeg"');
+  expect(html).toContain('清空路径');
+});

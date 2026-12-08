@@ -223,6 +223,10 @@ export const WorkbenchSnapshotSchema = z
     /** 课程可单独打开，尚未选课节时工作台仍可展示课程总览。 */
     course: CourseSnapshotSchema.nullable().default(null),
     recentCourses: z.array(RecentWorkEntrySchema).default([]),
+    ffmpegPath: z.string().nullable().default(null),
+    // 每次跨课节定位有独立回执，打开设置后返回也不会重复定位。
+    pendingSeekTick: TickSchema.nonnegative().optional(),
+    pendingSeekId: IdSchema.optional(),
     /** 竖屏自动重排留下的待复核条目。 */
     portraitWarnings: z.array(PortraitReflowWarningSchema).default([]),
     undoCount: z.int().nonnegative(),
@@ -304,6 +308,7 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     episodeId: IdSchema.optional(),
   }),
   z.strictObject({ type: z.literal('remove_recent_course'), path: IdSchema }),
+  z.strictObject({ type: z.literal('set_ffmpeg_path'), path: z.string().nullable() }),
   z.strictObject({
     type: z.literal('start_capture'),
     windowId: z.int().positive(),

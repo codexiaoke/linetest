@@ -31,7 +31,7 @@ export function exportSubtitles(
   directory: string,
   format: Format,
   outputPath?: string,
-  options?: { bilingual?: boolean },
+  options?: { bilingual?: boolean | undefined },
 ) {
   const textByClip = new Map<string, string>();
   for (const track of work.tracks.filter((t) => t.kind === 'voice')) {

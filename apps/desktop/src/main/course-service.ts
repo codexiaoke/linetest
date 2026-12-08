@@ -2,6 +2,7 @@ import {
   CourseSnapshotSchema,
   type CourseEpisodeRef,
   type CourseSnapshot,
+  type WorkDocument,
 } from '@linetest/contracts';
 import {
   CourseIndexDb,
@@ -24,6 +25,10 @@ interface OpenCourse {
 /** 主进程持有当前课程的清单、索引连接和课节选择；单集编辑仍归工作台管理。 */
 export class CourseService {
   private current: OpenCourse | undefined;
+
+  get activeEpisodeId() {
+    return this.current?.activeEpisodeId ?? null;
+  }
 
   /** 创建并打开课程，返回可直接交给工作台的快照。 */
   createCourse(directory: string, input: CreateCourseInput): CourseSnapshot {
@@ -85,11 +90,16 @@ export class CourseService {
   }
 
   /** 同步风格时可复用工作台当前持有的单集写锁；缺省目标为当前课节。 */
-  applyStyleToEpisode(episodeId?: string, openWork?: WorkRepository): void {
+  applyStyleToEpisode(
+    episodeId?: string,
+    openWork?: WorkRepository,
+    editOpenWork?: (work: WorkDocument) => void,
+  ): void {
     const current = this.requireCourse();
     current.repository.applyStyleTemplateToEpisode(
       this.targetEpisode(current, episodeId),
       openWork,
+      editOpenWork,
     );
   }
 

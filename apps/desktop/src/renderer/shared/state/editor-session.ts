@@ -4,6 +4,7 @@ import type { WorkbenchSnapshot } from '@linetest/contracts';
 /** 跨设置页保存的编辑位置和面板收起状态。作品数据与修改卡始终以宿主快照为准。 */
 export interface EditorPosition {
   frame: number;
+  courseSeekId?: string;
   selectedClipId?: string;
   prompterOpen: boolean;
   autoCursor?: boolean;

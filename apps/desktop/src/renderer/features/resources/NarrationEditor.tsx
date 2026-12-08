@@ -1,10 +1,9 @@
 import { useState } from 'react';
-import { NarrationPayloadSchema, type WorkCommand } from '@linetest/contracts';
-import { command, commands, type ClipView, type Send } from '../../shared/model';
+import { command, type ClipView, type Send } from '../../shared/model';
 import { Button, FieldLabel, TextArea } from '../../shared/ui';
 import s from './ScriptTab.module.css';
 
-/** 改词沿用宿主的词锚迁移；更新副文用单次撤销可恢复的新候选保留本句音轨。 */
+/** 主文和副文在当前候选一次保存，由宿主处理词锚和录音。 */
 export function NarrationEditor({
   clip,
   payload,
@@ -29,31 +28,13 @@ export function NarrationEditor({
 
   async function save() {
     if (!canSave) return;
-    const edit: Extract<WorkCommand, { type: 'edit_take' }> = {
+    const request = command({
       type: 'edit_take',
       clipId: clip.id,
       takeId: clip.activeTakeId,
       text,
-    };
-    let request = command(edit);
-    if (changedSecondary) {
-      const original = clip.takes.find((take) => take.id === clip.activeTakeId);
-      if (!original) return;
-      const takeId = crypto.randomUUID();
-      const nextPayload = NarrationPayloadSchema.parse(payload);
-      if (secondaryText) nextPayload.secondaryText = secondaryText;
-      else delete nextPayload.secondaryText;
-      const batch: WorkCommand[] = [
-        {
-          type: 'add_take',
-          clipId: clip.id,
-          take: { ...original, id: takeId, label: '双语字幕修订', payload: nextPayload },
-        },
-      ];
-      if (changedText) batch.push({ ...edit, takeId });
-      batch.push({ type: 'switch_take', clipId: clip.id, takeId });
-      request = commands(batch);
-    }
+      ...(changedSecondary && { secondaryText }),
+    });
     setSaving(true);
     try {
       if (await send(request)) close();

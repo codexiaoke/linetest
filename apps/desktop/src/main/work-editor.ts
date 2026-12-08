@@ -61,7 +61,7 @@ export class WorkEditor {
       timeline: this.domain.resolve(base),
     };
   }
-  propose(value: EditProposal) {
+  propose(value: EditProposal, { requireReview = false } = {}) {
     const input = EditProposalSchema.parse(value);
     for (const path of input.stagingScenePaths) {
       if (
@@ -83,7 +83,7 @@ export class WorkEditor {
       this.repo.saveProposal(card, message, conversationId),
     );
     // 创作者显式开启自动接受档位时，仅对无定稿锁冲突的 pending 修改卡走标准接受流水线（仍保留审计卡与撤销栈）。
-    if (card.status === 'pending' && this.shouldAutoAccept()) {
+    if (card.status === 'pending' && !requireReview && this.shouldAutoAccept()) {
       this.review(card.cardId, 'accept');
       return this.log.card(card.cardId).card;
     }

@@ -6,7 +6,9 @@
   "main": "out/main/index.js",
   "scripts": {
     "dev": "node -e \"import('node:child_process').then(({spawn})=>{const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;const p=spawn('electron-vite',['dev'],{stdio:'inherit',env,shell:process.platform==='win32'});for(const s of ['SIGINT','SIGTERM'])process.on(s,()=>p.kill(s));p.on('exit',c=>process.exit(c??0));})\"",
-    "build": "electron-vite build"
+    "build": "electron-vite build",
+    "pack:mac:dir": "pnpm -w typecheck && electron-vite build && electron-builder --mac dir --config electron-builder.yml",
+    "pack:mac:dmg": "pnpm -w typecheck && electron-vite build && electron-builder --mac dmg --config electron-builder.yml"
   },
   "dependencies": {
     "@linetest/contracts": "workspace:*",

@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { constants, realpathSync, statSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { basename, extname, relative, sep } from 'node:path';
+import { basename, dirname, extname, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
 import {
   createMediaClip,
@@ -14,7 +14,9 @@ import {
   type WorkCommand,
   type WorkDocument,
 } from '@linetest/contracts';
+import type { PluginMedia } from '@linetest/plugin-sdk';
 import { workPath } from './acp-policy.js';
+import { createFileAtomic } from './atomic-fs.js';
 import { verifyFfmpegLicenseBanner } from './ffmpeg-license.js';
 import { wavFileDuration } from './wav.js';
 
@@ -140,7 +142,7 @@ export async function ingestAsset(
   work: WorkDocument,
   filePath: string,
   request: Extract<DesktopRequest, { type: 'import_asset' }>,
-): Promise<WorkCommand[]> {
+) {
   const file = realpathSync.native(filePath);
   const mime = requireMediaMime(file);
   const sha256 = await fileDigest(file);
@@ -174,9 +176,9 @@ export async function ingestAsset(
     };
     commands.push({ type: existing ? 'update_asset' : 'register_asset', asset });
   }
-  if (request.insertAtTick === undefined) return commands;
+  if (request.insertAtTick === undefined) return { asset, commands };
   const trackKind = mediaTrackKind(mediaKind);
-  if (!trackKind) return commands;
+  if (!trackKind) return { asset, commands };
   const track = work.tracks.find((t) =>
     request.trackId ? t.id === request.trackId : t.kind === trackKind,
   );
@@ -189,5 +191,45 @@ export async function ingestAsset(
     randomUUID(),
   );
   commands.push({ type: 'add_clip', trackId: track.id, clip });
-  return commands;
+  return { asset, commands };
+}
+
+/** 插件字节用内容指纹归档。登记沿用本地导入规则，文件名不由插件控制。 */
+export async function ingestGeneratedMedia(
+  directory: string,
+  work: WorkDocument,
+  media: PluginMedia,
+  origin?: Pick<AssetRecord, 'licenseStatus' | 'durationTicks'>,
+) {
+  const ext = extname(media.filename).toLowerCase();
+  if (!media.bytes.length || requireMediaMime(media.filename).split('/')[0] !== media.kind)
+    throw new Error('生成素材为空或类型不受支持');
+  const digest = createHash('sha256').update(media.bytes).digest('hex');
+  const file = workPath(directory, 'assets/generated/' + digest + ext);
+  let created = false;
+  const discard = () => {
+    if (created) unlinkSync(workPath(directory, 'assets/generated/' + digest + ext));
+  };
+  try {
+    if (existsSync(file)) {
+      if ((await fileDigest(file)) !== digest) throw new Error('生成素材归档的内容指纹不符');
+    } else {
+      mkdirSync(dirname(file), { recursive: true });
+      createFileAtomic(file, media.bytes);
+      created = true;
+    }
+    const { asset, commands } = await ingestAsset(directory, work, file, { type: 'import_asset' });
+    if (asset.kind !== media.kind) throw new Error('生成素材指纹与已登记类型冲突');
+    const entry = commands[0];
+    if (entry?.type === 'register_asset' && origin) {
+      entry.asset.licenseStatus = origin.licenseStatus;
+      if (origin.durationTicks !== undefined) entry.asset.durationTicks = origin.durationTicks;
+    }
+    // 同指纹已有可用登记时复用原件，清除本次创建的重复副本。
+    if (!entry) discard();
+    return { asset, commands, discard: entry ? discard : undefined };
+  } catch (error) {
+    discard();
+    throw error;
+  }
 }

@@ -98,6 +98,8 @@ export const WorkCommandSchema = z.discriminatedUnion('type', [
     type: z.literal('edit_take'),
     ...takeTarget,
     text: z.string().trim().min(1),
+    // 缺省保留副文，空字符串清除副文。
+    secondaryText: z.string().trim().optional(),
     clearAudio: z.boolean().optional(),
   }),
   z.strictObject({ type: z.literal('lock_clip'), ...lockTarget }),

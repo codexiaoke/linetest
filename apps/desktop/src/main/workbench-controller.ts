@@ -7,23 +7,32 @@ import {
   AspectRatioSchema,
   AssetRecordSchema,
   ClipSchema,
+  createMediaClip,
   DesktopRequestSchema,
+  EditProposalSchema,
   IdSchema,
+  mediaTrackKind,
   PublishedScenePathSchema,
   WorkbenchSnapshotSchema,
+  WorkDocumentSchema,
   type AppConfig,
+  type AssetRecord,
   type DesktopRequest,
   type ExportPreset,
   type PreferredAgent,
+  type PortraitReflowWarning,
+  type ProposedCommand,
   type SessionConfigItem,
   type WorkCommand,
   type WorkbenchSnapshot,
   type WorkDocument,
   type WorkSnapshotEntry,
 } from '@linetest/contracts';
+import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
 import { AcpHostManager } from './acp-host.js';
 import { AcpPolicy, workPath } from './acp-policy.js';
-import { ingestAsset, readAssetBytes } from './asset-ingest.js';
+import { ingestAsset, ingestGeneratedMedia, readAssetBytes } from './asset-ingest.js';
+import { alignVoiceClipWithAsr } from './asr-align.js';
 import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
 import { buildSceneTemplate } from './scene-templates.js';
 import { synthesizeSfxPreset } from './sfx-synth.js';
@@ -59,6 +68,8 @@ import { MacCaptureHost } from './mac-capture-host.js';
 import { nativeCaptureRunner, type CaptureRunner } from './mac-capture-runner.js';
 import { registeredCaptureEvents } from './capture-events.js';
 import { trimCaptureIdles } from './capture-edit.js';
+import { CourseService } from './course-service.js';
+import { ensureVideoProxy } from './proxy-manager.js';
 
 interface HostOptions {
   captureRunner?: CaptureRunner;
@@ -67,6 +78,7 @@ interface HostOptions {
   domain?: WorkDomainPort;
   frames?: FrameInspectorPort;
   chooseDirectory?: () => Promise<string | undefined>;
+  chooseCourseDirectory?: (action: 'create_course' | 'open_course') => Promise<string | undefined>;
   chooseAssetFile?: () => Promise<string | undefined>;
   detectAgents?: () => Promise<readonly PreferredAgent[]>;
   /** 打开作品或切换通道后是否自动后台预热 ACP 会话并启用本机配置缓存预填充。 */
@@ -85,6 +97,7 @@ interface HostOptions {
     signal: AbortSignal,
     progress: (fraction: number) => void,
     workDirectory: string,
+    options: { ffmpegPath: string | null },
   ) => Promise<string>;
 }
 interface OpenWork {
@@ -93,10 +106,14 @@ interface OpenWork {
   acp: AcpHostManager;
   queue: JobQueue;
   snapshots: WorkSnapshotEntry[];
+  media: AbortController;
+  portraitWarnings: PortraitReflowWarning[];
+  pendingSeek?: { id: string; tick: number };
 }
 /** 作品与智能体切换共用生命周期队列，人工确认和工具请求能在提示挂起期间继续执行。 */
 export class WorkbenchHostController {
   private current: OpenWork | undefined;
+  private readonly course = new CourseService();
   private readonly config: AppConfigStore;
   private readonly agentCacheStore: AgentCacheStore;
   readonly pluginHost: PluginHost;
@@ -176,6 +193,12 @@ export class WorkbenchHostController {
       redoCount: editor?.redoCount ?? 0,
       snapshots: opened?.snapshots ?? [],
       recentWorks: this.preferences.recentWorks,
+      course: this.course.snapshot(),
+      recentCourses: this.preferences.recentCourses,
+      ffmpegPath: this.preferences.ffmpegPath ?? null,
+      portraitWarnings: opened?.portraitWarnings,
+      pendingSeekTick: opened?.pendingSeek?.tick,
+      pendingSeekId: opened?.pendingSeek?.id,
       jobs: editor?.repo.index.jobs() ?? [],
       preferredAgent: this.preferences.preferredAgent,
       agentPermissionMode: this.preferences.agentPermissionMode,
@@ -313,6 +336,8 @@ export class WorkbenchHostController {
       tool: (name, input, signal) => {
         if (this.current?.editor !== editor) throw new Error('作品已关闭');
         const current = this.current;
+        const exportWork = this.options.exportWork;
+        const ffmpegPath = this.preferences.ffmpegPath ?? null;
         return videoTool(
           editor,
           queue,
@@ -345,7 +370,9 @@ export class WorkbenchHostController {
               current.snapshots.unshift(editor.repo.saveSnapshot(label));
               this.broadcast();
             },
-            ...(this.options.exportWork ? { exportWork: this.options.exportWork } : {}),
+            ...(exportWork && {
+              exportWork: (...args) => exportWork(...args, { ffmpegPath }),
+            }),
           },
         );
       },
@@ -357,6 +384,7 @@ export class WorkbenchHostController {
     this.current = undefined;
     if (!current) return;
     try {
+      current.media.abort();
       current.queue.close();
       try {
         await current.capture.cancel();
@@ -365,25 +393,40 @@ export class WorkbenchHostController {
       }
     } finally {
       current.editor.repo.close();
-      this.broadcast();
     }
   }
-  private async open(req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>) {
+  private async open(
+    req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>,
+    episode?: { id: string; seekToTick?: number | undefined },
+  ) {
     const directory = req.directory ?? (await this.options.chooseDirectory?.());
     if (!directory) return;
+    const pendingSeek =
+      episode?.seekToTick === undefined
+        ? undefined
+        : { id: randomUUID(), tick: episode.seekToTick };
     if (
       req.type === 'open_work' &&
       this.current?.editor.repo.directory === realpathSync.native(directory) &&
       !this.current.editor.repo.requiresReopen
-    )
+    ) {
+      if (episode) this.course.setActiveEpisode(episode.id);
+      else if (this.course.activeEpisodeId) this.course.setActiveEpisode(null);
+      if (pendingSeek) this.current.pendingSeek = pendingSeek;
+      else delete this.current.pendingSeek;
+      this.broadcast();
       return;
-    await this.detach();
-    const domain = this.options.domain ?? coreDomain;
-    const repo =
-      req.type === 'create_work'
-        ? WorkRepository.create(directory, domain.create(req.title, req.aspectRatio ?? '16:9'))
-        : WorkRepository.open(directory);
+    }
+    if (this.course.activeEpisodeId) this.course.setActiveEpisode(null);
+    let repo: WorkRepository | undefined;
     try {
+      await this.detach();
+      const domain = this.options.domain ?? coreDomain;
+      const repository =
+        req.type === 'create_work'
+          ? WorkRepository.create(directory, domain.create(req.title, req.aspectRatio ?? '16:9'))
+          : WorkRepository.open(directory);
+      repo = repository;
       const editor = new WorkEditor(
         repo,
         new SessionLog(repo.index, this.broadcast),
@@ -393,8 +436,8 @@ export class WorkbenchHostController {
       );
       const queue = new JobQueue();
       queue.subscribe((job) => {
-        repo.index.saveJob(job);
-        this.broadcast();
+        repository.index.saveJob(job);
+        if (this.current?.editor === editor) this.broadcast();
       });
       const acp = this.makeHost(editor, queue);
       const snapshots = repo.listSnapshots();
@@ -408,7 +451,7 @@ export class WorkbenchHostController {
             aspectRatio: repo.work.aspectRatio,
             updatedAt: new Date().toISOString(),
           },
-          ...this.preferences.recentWorks.filter((r) => r.path !== repo.directory),
+          ...this.preferences.recentWorks.filter((r) => r.path !== repository.directory),
         ].slice(0, 20),
       });
       const capture = new MacCaptureHost(
@@ -416,14 +459,240 @@ export class WorkbenchHostController {
         this.options.captureRunner ?? nativeCaptureRunner,
         this.broadcast,
       );
-      this.current = { editor, acp, queue, snapshots, capture };
-      this.broadcast();
+      if (episode) this.course.setActiveEpisode(episode.id);
+      this.current = {
+        editor,
+        acp,
+        queue,
+        snapshots,
+        capture,
+        media: new AbortController(),
+        portraitWarnings: [],
+        ...(pendingSeek && { pendingSeek }),
+      };
       this.hydrateAndWarmup(this.current);
     } catch (e) {
       this.current = undefined;
-      repo.close();
+      if (this.course.activeEpisodeId) this.course.setActiveEpisode(null);
+      repo?.close();
       throw e;
+    } finally {
+      this.broadcast();
     }
+  }
+  /** 目录选择和课节切换与作品写锁共用生命周期队列。 */
+  private async openCourse(
+    req: Extract<DesktopRequest, { type: 'open_course' | 'create_course' }>,
+  ) {
+    const directory = req.directory ?? (await this.options.chooseCourseDirectory?.(req.type));
+    if (!directory) return;
+    const opened =
+      req.type === 'create_course'
+        ? this.course.createCourse(directory, req)
+        : this.course.openCourse(directory);
+    try {
+      await this.detach();
+      this.writeConfig({
+        ...this.preferences,
+        recentCourses: [
+          {
+            path: opened.courseDirectory,
+            title: opened.course.metadata.title,
+            aspectRatio: opened.course.styleTemplate.aspectRatio,
+            updatedAt: new Date().toISOString(),
+          },
+          ...this.preferences.recentCourses.filter((r) => r.path !== opened.courseDirectory),
+        ].slice(0, 20),
+      });
+    } finally {
+      this.broadcast();
+    }
+  }
+  /** 延迟处理后必须仍指向原作品，任务取消、关闭或磁盘异常都禁止落盘。 */
+  private assertOpen(current: OpenWork, signal: AbortSignal) {
+    signal.throwIfAborted();
+    if (this.closed || this.current !== current) throw new Error('原作品已关闭');
+    if (current.editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+  }
+  private prepareVideoProxy(current: OpenWork, asset: AssetRecord) {
+    if (asset.kind === 'video') {
+      void ensureVideoProxy(
+        current.editor.repo.directory,
+        asset,
+        this.preferences.ffmpegPath,
+        current.media.signal,
+      );
+    }
+  }
+  private async alignVoice(
+    current: OpenWork,
+    req: Extract<DesktopRequest, { type: 'align_voice_asr' }>,
+  ) {
+    const { editor, media } = current;
+    const { repo } = editor;
+    const before = repo.work;
+    const signal = AbortSignal.any([media.signal, this.shutdown.signal]);
+    const alignment = await alignVoiceClipWithAsr(
+      before,
+      repo.directory,
+      req.clipId,
+      (audio, signal) => this.pluginHost.alignAudio(audio, signal, req.pluginId),
+      {
+        signal,
+        ...(req.detectSilences === undefined ? {} : { detectSilences: req.detectSilences }),
+      },
+    );
+    await this.sequence(async () => {
+      const check = () => {
+        this.assertOpen(current, signal);
+        if (before !== repo.work) throw new Error('识别期间作品已修改，请重新发起口播对齐');
+      };
+      check();
+      if (!alignment.roughCutMedia || !alignment.roughCutCommands) {
+        editor.command(alignment.commands);
+        if (alignment.roughCutWarning)
+          editor.log.add('system', { kind: 'text', text: alignment.roughCutWarning });
+        return;
+      }
+      const rough = alignment.roughCutMedia;
+      const ingested = await ingestGeneratedMedia(repo.directory, before, rough.media, rough.asset);
+      try {
+        check();
+        // 入库去重可能复用另一个素材 ID，修改卡必须引用实际登记项。
+        const aligned = alignment.commands.find((command) => command.type === 'add_take');
+        const alignedWordEnd =
+          aligned?.take.payload.kind === 'narration'
+            ? (aligned.take.payload.words.at(-1)?.endTick ?? 0)
+            : 0;
+        // 原规划仅检查旧候选；当前新增的完整对齐版本也要保留全部词锚。
+        const commands = alignment.roughCutCommands
+          .filter(
+            (command) =>
+              command.type !== 'trim_clip' ||
+              command.range.endTick - command.range.startTick >= alignedWordEnd,
+          )
+          .map((command) =>
+            command.type === 'add_take' && command.take.payload.kind === 'narration'
+              ? {
+                  ...command,
+                  take: {
+                    ...command.take,
+                    payload: { ...command.take.payload, assetId: ingested.asset.id },
+                  },
+                }
+              : command,
+          );
+        const edits = [...ingested.commands, ...alignment.commands];
+        const proposal = EditProposalSchema.parse({ summary: '去除口播长静音', commands });
+        editor.domain.propose(
+          WorkDocumentSchema.parse(editor.domain.apply(before, edits)),
+          proposal,
+        );
+        // 对齐采用原录音的新词表，实际剪掉停顿的派生版本另行审阅。
+        editor.command(edits);
+        editor.propose(proposal, { requireReview: true });
+      } catch (error) {
+        if (!repo.work.assets.some((asset) => asset.location.path === ingested.asset.location.path))
+          ingested.discard?.();
+        throw error;
+      }
+    });
+  }
+  private async searchMedia(
+    current: OpenWork,
+    req: Extract<DesktopRequest, { type: 'invoke_plugin_media_search' }>,
+  ) {
+    const signal = AbortSignal.any([current.media.signal, this.shutdown.signal]);
+    const items = await this.pluginHost.searchMedia(req.pluginId, req.query, signal);
+    this.assertOpen(current, signal);
+    const results = items
+      .filter((item) => !req.mediaKind || item.kind === req.mediaKind)
+      .slice(0, req.limit ?? 8);
+    const titles = results.map(({ title }) => title.replace(/[\r\n]+/g, ' ').slice(0, 160));
+    current.editor.log.add('system', {
+      kind: 'text',
+      text: results.length
+        ? '素材搜索返回 ' + results.length + ' 项：' + titles.join('、')
+        : '没有找到匹配的素材',
+    });
+  }
+  private generateMedia(
+    current: OpenWork,
+    req: Extract<DesktopRequest, { type: 'invoke_plugin_generate_media' }>,
+  ) {
+    const { editor, queue } = current;
+    const { repo } = editor;
+    // 当前生成插件是图片槽位，参数由插件设置提供。
+    if ((req.mediaKind && req.mediaKind !== 'image') || Object.keys(req.params ?? {}).length)
+      throw new Error('当前生成插件仅支持图片，请在插件设置中配置生成参数');
+    if (req.clipId) {
+      const targetTrack = repo.work.tracks.find((track) =>
+        track.clips.some((clip) => clip.id === req.clipId),
+      );
+      const target = targetTrack?.clips.find((clip) => clip.id === req.clipId);
+      if (!target) throw new Error('找不到目标片段');
+      if (targetTrack?.kind === 'audio' || targetTrack?.kind === 'voice')
+        throw new Error('生成图片需要目标画面片段');
+      if (target.locks.locked) throw new Error('目标片段已定稿');
+    }
+    queue.enqueue({ title: '生成媒体素材', kind: 'generate' }, async (signal) => {
+      const media = await this.pluginHost.generateMedia(req.pluginId, req.prompt, signal);
+      await this.sequence(async () => {
+        this.assertOpen(current, signal);
+        const work = repo.work;
+        const ingested = await ingestGeneratedMedia(repo.directory, work, media);
+        try {
+          this.assertOpen(current, signal);
+          if (repo.work !== work) throw new Error('素材登记期间作品已修改，请重试');
+          const proposal = EditProposalSchema.parse({
+            summary: req.clipId ? '添加生成素材候选' : '将生成素材加入时间轴',
+            commands: this.generatedMediaCommands(editor, ingested.asset, req.clipId),
+          });
+          const withAsset = WorkDocumentSchema.parse(editor.domain.apply(work, ingested.commands));
+          editor.domain.propose(withAsset, proposal);
+          editor.command(ingested.commands);
+          editor.propose(proposal, { requireReview: true });
+          this.prepareVideoProxy(current, ingested.asset);
+        } catch (error) {
+          if (
+            !repo.work.assets.some((asset) => asset.location.path === ingested.asset.location.path)
+          )
+            ingested.discard?.();
+          throw error;
+        }
+      });
+    });
+  }
+  private generatedMediaCommands(
+    editor: WorkEditor,
+    asset: AssetRecord,
+    clipId?: string,
+  ): ProposedCommand[] {
+    const { work } = editor.repo;
+    const trackKind = mediaTrackKind(asset.kind);
+    if (!trackKind) throw new Error('生成素材类型不可入轨');
+    const track = work.tracks.find((item) =>
+      clipId ? item.clips.some((clip) => clip.id === clipId) : item.kind === trackKind,
+    );
+    if (clipId && (!track || track.kind === 'audio' || track.kind === 'voice'))
+      throw new Error('生成图片需要目标画面片段');
+    const startTick = track
+      ? editor.domain
+          .resolve(work)
+          .clips.reduce(
+            (end, clip) => (clip.trackId === track.id ? Math.max(end, clip.range.endTick) : end),
+            0,
+          )
+      : 0;
+    const clip = createMediaClip(asset, '生成素材', startTick, randomUUID(), randomUUID());
+    const take = clip.takes[0];
+    if (clipId && take) return [{ type: 'add_take', clipId, take }];
+    if (track) return [{ type: 'add_clip', trackId: track.id, clip }];
+    const trackId = randomUUID();
+    return [
+      { type: 'add_track', track: { id: trackId, kind: trackKind, title: '生成素材' } },
+      { type: 'add_clip', trackId, clip },
+    ];
   }
   private sequence(action: () => Promise<void>) {
     const result = this.lifecycle.then(action);
@@ -562,7 +831,50 @@ export class WorkbenchHostController {
     if (this.closed) throw new Error('工作台已关闭');
     if (req.type === 'create_work' || req.type === 'open_work')
       return this.sequence(() => this.open(req));
-    if (req.type === 'close_work') return this.sequence(() => this.detach());
+    if (req.type === 'close_work')
+      return this.sequence(async () => {
+        if (this.course.activeEpisodeId) this.course.setActiveEpisode(null);
+        try {
+          await this.detach();
+        } finally {
+          this.broadcast();
+        }
+      });
+    if (req.type === 'create_course' || req.type === 'open_course')
+      return this.sequence(() => this.openCourse(req));
+    if (req.type === 'close_course')
+      return this.sequence(async () => {
+        const hadOpenEpisode = this.course.activeEpisodeId !== null;
+        this.course.closeCourse();
+        try {
+          if (hadOpenEpisode) await this.detach();
+        } finally {
+          this.broadcast();
+        }
+      });
+    if (req.type === 'open_course_episode')
+      return this.sequence(() =>
+        this.open(
+          { type: 'open_work', directory: this.course.resolveEpisodeDirectory(req.episodeId) },
+          { id: req.episodeId, seekToTick: req.seekToTick },
+        ),
+      );
+    if (req.type === 'apply_course_style')
+      return this.sequence(async () => {
+        const episodeId = req.episodeId ?? this.course.activeEpisodeId ?? undefined;
+        const editor = this.current?.editor;
+        if (
+          episodeId &&
+          editor &&
+          this.course.resolveEpisodeDirectory(episodeId) === editor.repo.directory
+        ) {
+          if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+          this.course.applyStyleToEpisode(episodeId, editor.repo, (work) => editor.edit(work));
+        } else {
+          this.course.applyStyleToEpisode(episodeId);
+          this.broadcast();
+        }
+      });
     // 等待选择器、媒体探测或系统配音时持有当前作品的生命周期，切换作品须等操作收尾。
     if (
       req.type === 'import_asset' ||
@@ -570,8 +882,9 @@ export class WorkbenchHostController {
       req.type === 'trim_capture_idles'
     )
       return this.sequence(async () => {
-        const editor = this.current?.editor;
-        if (!editor) throw new Error('请先打开作品');
+        const current = this.current;
+        if (!current) throw new Error('请先打开作品');
+        const { editor } = current;
         if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
         if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
         if (req.type === 'generate_tts') {
@@ -590,8 +903,14 @@ export class WorkbenchHostController {
         if (!req.filePath && !this.options.chooseAssetFile)
           throw new Error('素材文件选择器尚未接通');
         const path = req.filePath ?? (await this.options.chooseAssetFile?.());
-        if (path)
-          editor.command(await ingestAsset(editor.repo.directory, editor.repo.work, path, req));
+        if (path) {
+          const work = editor.repo.work;
+          const { asset, commands } = await ingestAsset(editor.repo.directory, work, path, req);
+          this.assertOpen(current, this.shutdown.signal);
+          if (editor.repo.work !== work) throw new Error('导入期间作品已修改，请重试');
+          editor.command(commands);
+          this.prepareVideoProxy(current, asset);
+        }
       });
     if (req.type === 'reset_session')
       return this.sequence(async () => {
@@ -678,6 +997,38 @@ export class WorkbenchHostController {
       });
     await this.lifecycle;
     if (this.closed) throw new Error('工作台已关闭');
+    switch (req.type) {
+      case 'create_course_episode':
+        this.course.createEpisode(req);
+        this.broadcast();
+        return;
+      case 'save_course_style_template':
+        this.course.saveStyleFromEpisode(req.episodeId);
+        this.broadcast();
+        return;
+      case 'scan_course_provenance':
+        this.course.scanProvenance();
+        this.broadcast();
+        return;
+      case 'remove_recent_course':
+        this.writeConfig({
+          ...this.preferences,
+          recentCourses: this.preferences.recentCourses.filter((r) => r.path !== req.path),
+        });
+        this.broadcast();
+        return;
+      case 'set_ffmpeg_path': {
+        const path = req.path?.trim();
+        if (req.path !== null && (!path || path.includes('\u0000')))
+          throw new Error('请输入有效的 FFmpeg 路径');
+        const next = { ...this.preferences };
+        if (path) next.ffmpegPath = path;
+        else delete next.ffmpegPath;
+        this.writeConfig(next);
+        this.broadcast();
+        return;
+      }
+    }
     if (req.type === 'set_ui_theme') {
       this.writeConfig({ ...this.preferences, uiTheme: req.uiTheme });
       this.broadcast();
@@ -739,9 +1090,35 @@ export class WorkbenchHostController {
         return editor.tune(req.cardId, req.paramId, req.value);
       case 'cancel_job':
         return queue.cancel(req.jobId);
+      case 'apply_silent_pacing':
+        return editor.command(buildSilentPacingCommands(repo.work, req.cpm));
+      case 'align_voice_asr':
+        return this.alignVoice(current, req);
       case 'export_subtitles':
-        exportSubtitles(repo.work, repo.directory, req.format, req.outputPath);
+        exportSubtitles(repo.work, repo.directory, req.format, req.outputPath, {
+          bilingual: req.bilingual,
+        });
         return;
+      case 'auto_reflow_portrait': {
+        const { commands, warnings } = planPortraitReflow(repo.work, {
+          ...(req.clipIds && { clipIds: req.clipIds }),
+          ...(req.defaultFit && { defaultFit: req.defaultFit }),
+        });
+        const previous = current.portraitWarnings;
+        current.portraitWarnings = warnings;
+        try {
+          if (commands.length) editor.command(commands);
+          else this.broadcast();
+        } catch (error) {
+          current.portraitWarnings = previous;
+          throw error;
+        }
+        return;
+      }
+      case 'invoke_plugin_media_search':
+        return this.searchMedia(current, req);
+      case 'invoke_plugin_generate_media':
+        return this.generateMedia(current, req);
       case 'insert_scene_template': {
         const before = repo.work;
         const track = before.tracks.find((t) =>
@@ -878,9 +1255,11 @@ export class WorkbenchHostController {
         current.snapshots.unshift(snapshot);
         const work = repo.work,
           preset = req.preset ?? this.preferences.defaultExportPreset;
+        const ffmpegPath = this.preferences.ffmpegPath ?? null;
         queue.enqueue(
           { title: '导出 ' + work.metadata.title, kind: 'export', snapshotId: snapshot.id },
-          (signal, progress) => run(work, preset, req.outputPath, signal, progress, repo.directory),
+          (signal, progress) =>
+            run(work, preset, req.outputPath, signal, progress, repo.directory, { ffmpegPath }),
           (path) => path,
         );
         return;
@@ -922,6 +1301,13 @@ export class WorkbenchHostController {
     this.closed = true;
     this.shutdown.abort();
     this.pluginHost.dispose();
-    return this.sequence(() => this.detach());
+    return this.sequence(async () => {
+      try {
+        await this.detach();
+      } finally {
+        this.course.closeCourse();
+        this.broadcast();
+      }
+    });
   }
 }

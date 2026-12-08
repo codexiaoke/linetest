@@ -240,6 +240,24 @@ it.skipIf(process.platform === 'win32')(
 );
 
 it.skipIf(process.platform === 'win32')(
+  '进程组先返回 EPERM 且组长随后发出退出事件时，可以完成切换清理',
+  async () => {
+    const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'], {
+      detached: true,
+      stdio: 'pipe',
+    });
+    await once(child, 'spawn');
+    const kill = vi.spyOn(process, 'kill').mockImplementation((_pid, signal) => {
+      if (signal === 'SIGTERM') child.stdin.end();
+      throw Object.assign(new Error('合成 EPERM'), { code: 'EPERM' });
+    });
+    await expect(terminateAgent(child)).resolves.toBeUndefined();
+    expect(child.exitCode).toBe(0);
+    expect(kill).toHaveBeenLastCalledWith(-Number(child.pid), 'SIGKILL');
+  },
+);
+
+it.skipIf(process.platform === 'win32')(
   'SIGTERM 后真实组长退出，后续 SIGKILL 返回 EPERM 仍正常结束',
   async () => {
     const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {

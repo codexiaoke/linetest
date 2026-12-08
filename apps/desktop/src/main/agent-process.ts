@@ -113,6 +113,8 @@ export async function terminateAgent(child: ChildProcess) {
     }
     return;
   }
+  const denied = (error: unknown) =>
+    error instanceof Error && 'code' in error && error.code === 'EPERM';
   const kill = (signal: NodeJS.Signals) => {
     try {
       process.kill(-pid, signal);
@@ -121,27 +123,40 @@ export async function terminateAgent(child: ChildProcess) {
       if (!(
         e instanceof Error &&
         'code' in e &&
-        (e.code === 'ESRCH' || (e.code === 'EPERM' && hasExited()))
+        (e.code === 'ESRCH' || (denied(e) && hasExited()))
       ))
         throw e;
     }
   };
-  kill('SIGTERM');
+  let onExit: (() => void) | undefined;
   const exited = new Promise<void>((resolve) => {
     if (hasExited()) resolve();
-    else child.once('exit', () => resolve());
+    else {
+      onExit = resolve;
+      child.once('exit', onExit);
+    }
   });
   let timer: NodeJS.Timeout | undefined;
   try {
-    await Promise.race([
+    const grace = Promise.race([
       exited,
       new Promise<void>((resolve) => {
         timer = setTimeout(resolve, 500);
       }),
     ]);
+    try {
+      kill('SIGTERM');
+    } catch (error) {
+      // 课节切换时，退出过快的组长可能先让 BSD 返回 EPERM，Node 随后才送达退出事件。
+      if (!denied(error)) throw error;
+      await grace;
+      if (!hasExited()) throw error;
+    }
+    await grace;
     kill('SIGKILL');
     await exited;
   } finally {
     clearTimeout(timer);
+    if (onExit) child.off('exit', onExit);
   }
 }

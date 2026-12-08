@@ -269,13 +269,19 @@ export class CourseRepository {
   }
 
   /** 已打开的课节复用调用方持有的写锁，其他课节借用单集仓库并及时关闭。 */
-  applyStyleTemplateToEpisode(episodeId: string, openWork?: WorkRepository): void {
+  applyStyleTemplateToEpisode(
+    episodeId: string,
+    openWork?: WorkRepository,
+    editOpenWork?: (work: WorkDocument) => void,
+  ): void {
     const directory = this.resolveEpisodeDirectory(episodeId);
     this.episodeManifest(episodeId);
     if (openWork && openWork.directory !== directory) throw new Error('已打开作品与目标课节不符');
     const repository = openWork ?? WorkRepository.open(directory);
     try {
-      repository.save({ ...repository.work, ...workStyle(this.document.styleTemplate) });
+      const next = { ...repository.work, ...workStyle(this.document.styleTemplate) };
+      if (openWork && editOpenWork) editOpenWork(next);
+      else repository.save(next);
     } finally {
       if (!openWork) repository.close();
     }

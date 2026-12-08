@@ -445,15 +445,17 @@ export async function exportWorkToMp4(
   signal: AbortSignal,
   progress: (fraction: number) => void,
   workDirectory: string,
-  options: { ffmpegPath?: string; rasterizer?: RasterizerFactory } = {},
+  options: { ffmpegPath?: string | null; rasterizer?: RasterizerFactory } = {},
 ): Promise<string> {
   signal.throwIfAborted();
   const path = outputPath
     ? resolve(outputPath)
     : defaultOutputPath(workDirectory, work.metadata.title);
   if (extname(path).toLowerCase() !== '.mp4') throw new Error('成片路径必须以 .mp4 结尾');
-  const preferredFfmpeg = options.ffmpegPath ?? new AppConfigStore().read().ffmpegPath;
-  const ffmpeg = await findVerifiedFfmpeg(preferredFfmpeg, signal);
+  // 宿主显式传 null 表示已清空偏好，不再次读取磁盘；旧调用方仍可省略配置。
+  const preferredFfmpeg =
+    options.ffmpegPath === undefined ? new AppConfigStore().read().ffmpegPath : options.ffmpegPath;
+  const ffmpeg = await findVerifiedFfmpeg(preferredFfmpeg ?? undefined, signal);
   const scenes = await prepareOffscreenFrames(
     { ...work, fps: preset.fps },
     preset,

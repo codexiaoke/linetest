@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { NARRATION_DUCKING } from './audio-mix.js';
 import { haveUniqueIds, IdSchema, NormalizedRectSchema } from './fields.js';
 import {
   AspectOverridesSchema,
@@ -10,6 +11,7 @@ import {
 import { ClipPayloadSchema } from './payload.js';
 import { AssetRecordSchema, ClipReviewFlagSchema, ProvenanceSpecSchema } from './provenance.js';
 import { AnchorSpecSchema } from './scene.js';
+import { PronunciationRuleSchema } from './speech.js';
 import { AspectRatioSchema, RationalFpsSchema, TickRangeSchema, TickSchema } from './time.js';
 
 const color = z.string().regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i);
@@ -164,6 +166,15 @@ export const TrackSchema = z.strictObject({
   kind: TrackKindSchema,
   title: z.string(),
   clips: z.array(ClipSchema),
+  /** 音频混音控制，旧轨道缺省时保持可听且为 0 dB。 */
+  muted: z.boolean().optional(),
+  solo: z.boolean().optional(),
+  gainDb: z.number().min(-48).max(12).optional(),
+});
+/** 作品级人声闪避控制，默认启用并按既有强度压低底乐。 */
+export const WorkAudioMixConfigSchema = z.strictObject({
+  duckingEnabled: z.boolean().default(true),
+  duckingGainDb: z.number().min(-24).max(0).default(NARRATION_DUCKING.gainDb),
 });
 /** 创作者可在某个时刻圈记待办，可选关联片段和画面区域。 */
 export const WorkAnnotationSchema = z.strictObject({
@@ -189,6 +200,8 @@ export const ProjectedWorkSchema = z
     fps: RationalFpsSchema,
     visualTheme: WorkVisualThemeSchema,
     silentReadingCpm: SilentReadingCpmSchema.optional(),
+    audioMix: WorkAudioMixConfigSchema.optional(),
+    pronunciationDict: z.array(PronunciationRuleSchema).refine(haveUniqueIds).optional(),
     tracks: z.array(TrackSchema).refine(haveUniqueIds),
     transitions: z.array(TransitionSpecSchema).refine(haveUniqueIds),
     annotations: z.array(WorkAnnotationSchema).refine(haveUniqueIds),
@@ -263,6 +276,8 @@ export type Clip = z.infer<typeof ClipSchema>;
 export type TrackKind = z.infer<typeof TrackKindSchema>;
 /** 作品中的一条轨道。 */
 export type Track = z.infer<typeof TrackSchema>;
+/** 解析后的作品级人声闪避设置，音量以 dB 表示。 */
+export type WorkAudioMixConfig = z.infer<typeof WorkAudioMixConfigSchema>;
 /** 可标记完成的创作者批注。 */
 export type WorkAnnotation = z.infer<typeof WorkAnnotationSchema>;
 /** 通过磁盘边界校验的作品清单。 */

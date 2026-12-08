@@ -14,6 +14,12 @@ import { CourseSnapshotSchema, CourseStyleTemplateSchema } from './course.js';
 import { IdSchema, SafeRelativeDirSchema } from './fields.js';
 import { freezeTree } from './readonly-tree.js';
 import {
+  BgmPresetIdSchema,
+  NarrationRetimeStrategySchema,
+  SpeechProfileSchema,
+  SpeechProfileSummarySchema,
+} from './speech.js';
+import {
   AspectRatioSchema,
   FrameIndexSchema,
   TickSchema,
@@ -239,6 +245,9 @@ export const WorkbenchSnapshotSchema = z
     agentConfigs: z.record(z.string(), z.array(SessionConfigItemSchema)).default({}),
     /** 主进程 PluginHost 管理的扩展插件非敏感状态与公开配置。 */
     plugins: z.array(PluginStatusSummarySchema).default([]),
+    /** 语音配置只以公开摘要跨进程下发。 */
+    speechProfiles: z.array(SpeechProfileSummarySchema).default([]),
+    activeSpeechProfileId: IdSchema.nullable().default(null),
     jobs: z.array(JobRecordSchema),
     uiTheme: z.enum(['dark', 'light']),
   })
@@ -359,6 +368,34 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('generate_tts'),
     clipId: IdSchema,
     voice: IdSchema.optional(),
+    profileId: IdSchema.optional(),
+    speed: SpeechProfileSchema.shape.speed,
+    retimeStrategy: NarrationRetimeStrategySchema.optional(),
+    keepPreviousTake: z.boolean().optional(),
+  }),
+  /** 完整语音配置由设置页单向提交给主进程，凭据由本机配置保存。 */
+  z.strictObject({
+    type: z.literal('save_speech_profile'),
+    profile: SpeechProfileSchema,
+    preserveSecret: z.boolean().optional(),
+  }),
+  z.strictObject({ type: z.literal('delete_speech_profile'), profileId: IdSchema }),
+  z.strictObject({ type: z.literal('set_active_speech_profile'), profileId: IdSchema.nullable() }),
+  z.strictObject({
+    type: z.literal('insert_bgm_preset'),
+    presetId: BgmPresetIdSchema,
+    trackId: IdSchema.optional(),
+    loopToEnd: z.boolean().optional(),
+  }),
+  /** 录音请求携带 WAV 数据和作品绝对起点，素材归档与自动对齐由主进程处理。 */
+  z.strictObject({
+    type: z.literal('save_recorded_voice'),
+    wavBase64: z.string().min(1),
+    startTick: TickSchema.nonnegative(),
+    clipId: IdSchema.optional(),
+    trackId: IdSchema.optional(),
+    text: z.string().optional(),
+    autoAlign: z.boolean().optional(),
   }),
   z.strictObject({
     type: z.literal('apply_silent_pacing'),
@@ -471,7 +508,14 @@ export type DesktopRequest =
   | z.infer<typeof DesktopRequestSchema>
   | Extract<
       z.input<typeof DesktopRequestSchema>,
-      { type: 'export_subtitles' | 'start_capture' | 'reset_session' | 'configure_plugin' }
+      {
+        type:
+          | 'export_subtitles'
+          | 'start_capture'
+          | 'reset_session'
+          | 'configure_plugin'
+          | 'save_speech_profile';
+      }
     >;
 /** 导出前预检返回的单条阻塞错误或提醒项。 */
 export const ExportPreflightIssueSchema = z.strictObject({

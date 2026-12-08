@@ -8,6 +8,7 @@ import { ExportPreflightSchema } from './ipc.js';
 import { ClipSchema, TrackKindSchema } from './work.js';
 import { CustomSceneRuntimeSchema, NarrationPayloadSchema } from './payload.js';
 import { PrimitiveSceneSchema } from './scene.js';
+import { NarrationRetimeStrategySchema, SpeechProfileSchema } from './speech.js';
 import { EffectSpecSchema, TransitionSpecSchema } from './composition.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
 import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema, TickSchema } from './time.js';
@@ -193,6 +194,9 @@ export const VideoToolSchemas = {
       text: z.string().trim().min(1).optional(),
       voice: z.string().trim().min(1).optional(),
       takeLabel: z.string().trim().min(1).optional(),
+      profileId: IdSchema.optional(),
+      speed: SpeechProfileSchema.shape.speed,
+      retimeStrategy: NarrationRetimeStrategySchema.optional(),
     }),
     output: z.strictObject({
       card: proposedCard.shape.card,

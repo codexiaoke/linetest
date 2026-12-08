@@ -146,6 +146,14 @@ function applyCommand(work: ProjectedWork, cmd: WorkCommand): void {
 
 /** 试执行只改隔离草稿；交还完整、有效的下一状态供执行器和修改卡检查定稿锁。 */
 export function applyCommandToCopy(work: ProjectedWork, cmd: WorkCommand) {
+  // 音频编辑暂只开放校验契约，在接通执行前显式拒绝，避免记录空修改。
+  switch (cmd.type) {
+    case 'set_track_audio':
+    case 'set_audio_mix':
+    case 'set_pronunciation_dict':
+    case 'set_media_playback':
+      throw new Error('音频编辑命令尚未接通：' + cmd.type);
+  }
   const draft = ProjectedWorkSchema.parse(work);
   applyCommand(draft, cmd);
   return ProjectedWorkSchema.parse(draft);

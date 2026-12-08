@@ -912,6 +912,13 @@ export class WorkbenchHostController {
         if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
         if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
         if (req.type === 'generate_tts') {
+          if (
+            req.profileId !== undefined ||
+            req.speed !== undefined ||
+            req.retimeStrategy !== undefined ||
+            req.keepPreviousTake !== undefined
+          )
+            throw new Error('配音配置档和排时选项尚未接通');
           const pluginSynth = this.options.ttsSynthesizer
             ? undefined
             : this.pluginHost.activeSpeechSynthesizer(this.shutdown.signal);
@@ -1022,6 +1029,13 @@ export class WorkbenchHostController {
     await this.lifecycle;
     if (this.closed) throw new Error('工作台已关闭');
     switch (req.type) {
+      // 契约先行，接通执行前拒绝新请求，避免设置或素材操作显示成功却未生效。
+      case 'save_speech_profile':
+      case 'delete_speech_profile':
+      case 'set_active_speech_profile':
+      case 'insert_bgm_preset':
+      case 'save_recorded_voice':
+        throw new Error('音频工作台请求尚未接通：' + req.type);
       case 'create_course_episode':
         this.course.createEpisode(req);
         this.broadcast();

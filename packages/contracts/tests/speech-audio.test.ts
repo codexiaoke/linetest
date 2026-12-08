@@ -1,0 +1,343 @@
+import { describe, expect, it } from 'vitest';
+import {
+  AppConfigSchema,
+  BGM_PRESET_CATALOG,
+  BgmPresetIdSchema,
+  CustomHttpResponseModeSchema,
+  DesktopRequestSchema,
+  EffectSpecSchema,
+  NARRATION_DUCKING,
+  ProjectedWorkSchema,
+  PronunciationRuleSchema,
+  ProposedCommandSchema,
+  SpeechDriverKindSchema,
+  SpeechProfileSchema,
+  SpeechProfileSummarySchema,
+  TrackSchema,
+  VideoToolSchemas,
+  WorkAudioMixConfigSchema,
+  WorkbenchSnapshotSchema,
+  WorkCommandSchema,
+  WorkDocumentSchema,
+  effectiveDuckGainDb,
+  type DesktopRequest,
+} from '../src/index.js';
+import { asset, clip, emptySnapshot, work } from './fixtures.js';
+
+const driverKinds = [
+  'openai_compat',
+  'doubao_tts',
+  'minimax_tts',
+  'dashscope_cosyvoice',
+  'azure_speech',
+  'elevenlabs_tts',
+  'fish_audio',
+  'google_tts',
+  'mcp_speech',
+  'system_say',
+  'custom_http',
+] as const;
+const publicProfile = {
+  id: 'speech-http',
+  name: '自定义配音',
+  driver: 'custom_http',
+  voice: 'demo',
+  model: 'demo-model',
+  speed: 1.2,
+  baseUrl: 'https://example.invalid',
+  region: 'demo-region',
+  appId: 'demo-app',
+  resourceId: 'demo-resource',
+  groupId: 'demo-group',
+  emotion: 'calm',
+  language: 'zh-CN',
+  responseMode: 'json_hex',
+  responseAudioPath: 'result.audio',
+  sampleRate: 48_000,
+} as const;
+const privateFields = {
+  apiKey: 'synthetic-key',
+  accessToken: 'synthetic-token',
+  headers: { Authorization: 'synthetic-header' },
+  bodyTemplate: '{"text":"{{text}}"}',
+  extra: { option: [1, null, { key: 'synthetic-value' }] },
+};
+const profile = { ...publicProfile, ...privateFields };
+const summary = {
+  ...publicProfile,
+  enabled: false,
+  configured: true,
+  hasSecret: true,
+  supportsTimestamps: false,
+};
+const rule = { id: 'abbreviation', term: 'SQL', reading: 'S Q L', caseSensitive: false };
+const legacyGain = {
+  id: 'volume',
+  kind: 'gain',
+  range: { startTick: 0, endTick: 6_000 },
+  gainDb: -3,
+};
+const legacyTrack = { id: 'voiceover', title: '旁白', kind: 'voice', clips: [] };
+
+describe('语音配置', () => {
+  it.each(driverKinds)('接受 %s 驱动并启用缺省配置', (driver) => {
+    const minimal = { id: 'speech', name: ' 配音 ', driver };
+    expect(SpeechDriverKindSchema.parse(driver)).toBe(driver);
+    expect(SpeechProfileSchema.parse(minimal)).toEqual({ ...minimal, name: '配音', enabled: true });
+  });
+
+  it('限制驱动、响应编码、配置档名称、语速和采样率', () => {
+    expect(SpeechDriverKindSchema.options).toEqual(driverKinds);
+    expect(CustomHttpResponseModeSchema.options).toEqual([
+      'binary_wav',
+      'pcm_16le',
+      'json_base64',
+      'json_hex',
+    ]);
+    expect(SpeechProfileSchema.parse(profile)).toEqual({ ...profile, enabled: true });
+    expect(SpeechProfileSchema.parse({ ...profile, enabled: false }).enabled).toBe(false);
+    for (const fields of [
+      { driver: 'unsupported' },
+      { responseMode: 'json' },
+      { name: ' ' },
+      { name: '字'.repeat(81) },
+      { speed: 0.49 },
+      { speed: 2.01 },
+      { sampleRate: 7_999 },
+      { sampleRate: 96_001 },
+      { sampleRate: 44_100.5 },
+      { headers: { Authorization: 5 } },
+    ])
+      expect(SpeechProfileSchema.safeParse({ ...profile, ...fields }).success).toBe(false);
+  });
+
+  it('本机完整配置保留凭据，语音配置摘要与工作台快照拒绝每个私有字段', () => {
+    const config = AppConfigSchema.parse({
+      speechProfiles: [profile],
+      activeSpeechProfileId: profile.id,
+    });
+    expect(config.speechProfiles).toEqual([{ ...profile, enabled: true }]);
+    expect(config.activeSpeechProfileId).toBe(profile.id);
+    expect(SpeechProfileSummarySchema.parse(summary)).toEqual(summary);
+    expect(SpeechProfileSummarySchema.safeParse(publicProfile).success).toBe(false);
+
+    const snapshot = WorkbenchSnapshotSchema.parse({
+      ...emptySnapshot,
+      speechProfiles: [summary],
+      activeSpeechProfileId: summary.id,
+    });
+    expect(snapshot.speechProfiles).toEqual([summary]);
+    expect(snapshot.activeSpeechProfileId).toBe(summary.id);
+    expect(Object.isFrozen(snapshot.speechProfiles)).toBe(true);
+    expect(Object.isFrozen(snapshot.speechProfiles[0])).toBe(true);
+    for (const [key, value] of Object.entries(privateFields)) {
+      expect(snapshot.speechProfiles[0]).not.toHaveProperty(key);
+      const leaked = { ...summary, [key]: value };
+      expect(SpeechProfileSummarySchema.safeParse(leaked).success).toBe(false);
+      expect(
+        WorkbenchSnapshotSchema.safeParse({ ...emptySnapshot, speechProfiles: [leaked] }).success,
+      ).toBe(false);
+    }
+  });
+
+  it('术语和读音去除两端空格，并限制长度与额外字段', () => {
+    expect(PronunciationRuleSchema.parse({ ...rule, term: ' SQL ', reading: ' S Q L ' })).toEqual(
+      rule,
+    );
+    expect(
+      PronunciationRuleSchema.parse({ id: 'rule', term: '行', reading: 'háng' }),
+    ).not.toHaveProperty('caseSensitive');
+    for (const fields of [
+      { term: ' ' },
+      { term: '字'.repeat(81) },
+      { reading: '' },
+      { reading: '字'.repeat(121) },
+      { replacement: '多余字段' },
+    ])
+      expect(PronunciationRuleSchema.safeParse({ ...rule, ...fields }).success).toBe(false);
+  });
+});
+
+describe('作品混音', () => {
+  it('四套底乐对应唯一预设 ID，每套循环恰好 960000 刻度', () => {
+    expect(BGM_PRESET_CATALOG.map(({ id }) => id)).toEqual(BgmPresetIdSchema.options);
+    expect(BgmPresetIdSchema.options).toEqual([
+      'cosmic_pad',
+      'tech_pulse',
+      'minimal_focus',
+      'documentary_bass',
+    ]);
+    for (const { id, label, description, durationTicks } of BGM_PRESET_CATALOG) {
+      expect(BgmPresetIdSchema.parse(id)).toBe(id);
+      expect(label.trim()).not.toBe('');
+      expect(description.trim()).not.toBe('');
+      expect(durationTicks).toBe(960_000);
+    }
+  });
+
+  it('轨道接受静音、独奏和增益；增益特效接受非负整数淡入淡出', () => {
+    const track = { ...legacyTrack, muted: true, solo: false, gainDb: -48 };
+    expect(TrackSchema.parse(track)).toEqual(track);
+    expect(TrackSchema.parse({ ...track, gainDb: 12 }).gainDb).toBe(12);
+    for (const fields of [{ gainDb: -49 }, { gainDb: 13 }, { muted: 1 }, { solo: 'true' }])
+      expect(TrackSchema.safeParse({ ...track, ...fields }).success).toBe(false);
+
+    const gain = { ...legacyGain, fadeInTicks: 0, fadeOutTicks: 1_200 };
+    expect(EffectSpecSchema.parse(gain)).toEqual(gain);
+    expect(EffectSpecSchema.parse({ ...legacyGain, gainDb: -60 })).toMatchObject({ gainDb: -60 });
+    for (const fields of [
+      { fadeInTicks: -1 },
+      { fadeOutTicks: 1.5 },
+      { gainDb: Infinity },
+      { gainDb: NaN },
+    ])
+      expect(EffectSpecSchema.safeParse({ ...gain, ...fields }).success).toBe(false);
+  });
+
+  it('磁盘与内存作品使用相同的混音默认值，拒绝重复读音规则 ID', () => {
+    const defaults = { duckingEnabled: true, duckingGainDb: NARRATION_DUCKING.gainDb };
+    expect(WorkAudioMixConfigSchema.parse({})).toEqual(defaults);
+    expect(WorkAudioMixConfigSchema.safeParse({ duckingGainDb: -25 }).success).toBe(false);
+    expect(WorkAudioMixConfigSchema.safeParse({ duckingGainDb: 1 }).success).toBe(false);
+    expect(effectiveDuckGainDb()).toBe(-10);
+    expect(effectiveDuckGainDb(WorkAudioMixConfigSchema.parse({ duckingGainDb: -24 }))).toBe(-24);
+    expect(effectiveDuckGainDb(WorkAudioMixConfigSchema.parse({ duckingEnabled: false }))).toBe(0);
+    const configured = { ...work, audioMix: {}, pronunciationDict: [rule] };
+    for (const schema of [WorkDocumentSchema, ProjectedWorkSchema]) {
+      expect(schema.parse(configured)).toEqual({ ...configured, audioMix: defaults });
+      expect(
+        schema.safeParse({ ...configured, pronunciationDict: [rule, { ...rule, term: '新词' }] })
+          .success,
+      ).toBe(false);
+    }
+  });
+});
+
+it('四条音频编辑命令由创作者使用，并校验与作品相同的字段', () => {
+  const mixing = { type: 'set_audio_mix', audioMix: { duckingEnabled: false, duckingGainDb: -14 } };
+  const trackAudio = { type: 'set_track_audio', trackId: 'voiceover', solo: true, gainDb: 1 };
+  const dictionary = { type: 'set_pronunciation_dict', rules: [rule] };
+  const playback = {
+    type: 'set_media_playback',
+    clipId: 'intro',
+    takeId: 'media',
+    playback: { mode: 'play', speed: 0.75, reverse: false, loop: true },
+  };
+  for (const command of [trackAudio, mixing, dictionary, playback]) {
+    expect(WorkCommandSchema.parse(command)).toEqual(command);
+    expect(DesktopRequestSchema.parse({ type: 'command', command })).toEqual({
+      type: 'command',
+      command,
+    });
+    expect(ProposedCommandSchema.safeParse(command).success).toBe(false);
+  }
+  const reset = { type: playback.type, clipId: playback.clipId, takeId: playback.takeId };
+  expect(WorkCommandSchema.parse(reset)).toEqual(reset);
+  for (const command of [
+    { ...trackAudio, gainDb: 13 },
+    { ...mixing, audioMix: { duckingGainDb: -25 } },
+    { ...dictionary, rules: [rule, rule] },
+    { ...playback, playback: { ...playback.playback, speed: 0 } },
+  ])
+    expect(WorkCommandSchema.safeParse(command).success).toBe(false);
+});
+
+it('桌面窄桥接受语音档管理、背景乐插入和录音，配音支持新选项', () => {
+  const generate = {
+    type: 'generate_tts',
+    clipId: 'intro',
+    voice: 'demo',
+    profileId: profile.id,
+    speed: 0.5,
+    retimeStrategy: 'compress_gaps',
+    keepPreviousTake: true,
+  } as const;
+  const save = {
+    type: 'save_speech_profile',
+    profile,
+    preserveSecret: true,
+  } satisfies DesktopRequest;
+  expect(DesktopRequestSchema.parse(save)).toEqual({
+    ...save,
+    profile: { ...profile, enabled: true },
+  });
+  const bgm = {
+    type: 'insert_bgm_preset',
+    presetId: 'tech_pulse',
+    trackId: 'music',
+    loopToEnd: true,
+  };
+  const recording = {
+    type: 'save_recorded_voice',
+    wavBase64: 'UklGRg==',
+    startTick: 1_200,
+    clipId: 'intro',
+    trackId: 'voiceover',
+    text: '试录',
+    autoAlign: true,
+  };
+  for (const request of [
+    generate,
+    { type: 'delete_speech_profile', profileId: profile.id },
+    { type: 'set_active_speech_profile', profileId: profile.id },
+    { type: 'set_active_speech_profile', profileId: null },
+    bgm,
+    recording,
+  ])
+    expect(DesktopRequestSchema.parse(request)).toEqual(request);
+  for (const request of [
+    { ...generate, profileId: ' ' },
+    { ...generate, speed: 2.01 },
+    { ...generate, retimeStrategy: 'trim' },
+    { ...bgm, presetId: 'unknown' },
+    { ...recording, startTick: -1 },
+    { ...recording, wavBase64: '' },
+  ])
+    expect(DesktopRequestSchema.safeParse(request).success).toBe(false);
+});
+
+it('旧作品、全局配置、快照及两个配音入口仍能解析原字段', () => {
+  const legacyDocument = {
+    schemaVersion: 1,
+    metadata: work.metadata,
+    aspectRatio: work.aspectRatio,
+    fps: work.fps,
+    visualTheme: work.visualTheme,
+    tracks: [{ ...legacyTrack, clips: [{ ...clip, effects: [legacyGain] }] }],
+    transitions: [],
+    annotations: [],
+    assets: [asset],
+  };
+  expect(WorkDocumentSchema.parse(JSON.parse(JSON.stringify(legacyDocument)))).toEqual(
+    legacyDocument,
+  );
+
+  const legacyConfig = {
+    uiTheme: 'system',
+    plugins: { mcp_speech: { enabled: true, settings: { voice: 'demo' } } },
+    ffmpegPath: '/tmp/synthetic-ffmpeg',
+  };
+  expect(AppConfigSchema.parse(JSON.parse(JSON.stringify(legacyConfig)))).toMatchObject({
+    ...legacyConfig,
+    speechProfiles: [],
+    activeSpeechProfileId: null,
+  });
+  expect(WorkbenchSnapshotSchema.parse(emptySnapshot)).toMatchObject({
+    speechProfiles: [],
+    activeSpeechProfileId: null,
+  });
+  const generate = { type: 'generate_tts', clipId: 'intro', voice: 'demo' };
+  expect(DesktopRequestSchema.parse(generate)).toEqual(generate);
+  const acp = VideoToolSchemas.synthesize_narration.input;
+  const legacyAcp = {
+    clipId: 'intro',
+    text: '试录',
+    voice: 'demo',
+    takeLabel: '新版本',
+    summary: '配音',
+  };
+  expect(acp.parse(legacyAcp)).toEqual(legacyAcp);
+  const configuredAcp = { ...legacyAcp, profileId: profile.id, speed: 2, retimeStrategy: 'ripple' };
+  expect(acp.parse(configuredAcp)).toEqual(configuredAcp);
+  expect(acp.safeParse({ ...configuredAcp, speed: 0.49 }).success).toBe(false);
+});

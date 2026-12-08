@@ -4,12 +4,16 @@ import {
   ClipSchema,
   TakeSchema,
   TrackKindSchema,
+  TrackSchema,
   WorkAnnotationSchema,
+  WorkAudioMixConfigSchema,
   WorkVisualThemeSchema,
 } from './work.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
 import { EffectSpecSchema, TransformSchema, TransitionSpecSchema } from './composition.js';
+import { MediaPayloadSchema } from './payload.js';
 import { AnchorSpecSchema, PrimitiveObjectSchema } from './scene.js';
+import { PronunciationRuleSchema } from './speech.js';
 import { AspectRatioSchema, TickRangeSchema, TickSchema } from './time.js';
 
 const clipTarget = { clipId: IdSchema };
@@ -90,7 +94,7 @@ export const ProposedCommandSchema = z
       cmd.type !== 'add_clip' || (!cmd.clip.locks.locked && cmd.clip.locks.elementIds.length === 0),
     '智能体不能设置定稿锁',
   );
-/** 创作者命令包含定稿、解锁、素材授权维护；不向智能体工具暴露这些分支。 */
+/** 创作者命令独享定稿、素材授权维护与音频设置。 */
 export const WorkCommandSchema = z.discriminatedUnion('type', [
   ...editCommands,
   // 字幕抽屉按候选身份改词或清除配音；词锚与旧录音由内核随正文原子更新。
@@ -106,6 +110,23 @@ export const WorkCommandSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('unlock_clip'), ...lockTarget }),
   // 创作者可删除空轨道（至少保留一条主画轨），新增轨道已共享在 editCommands 中。
   z.strictObject({ type: z.literal('remove_track'), trackId: IdSchema }),
+  /** 按轨道 ID 局部更新混音，缺省的控制项由执行方保留。 */
+  z.strictObject({
+    type: z.literal('set_track_audio'),
+    trackId: IdSchema,
+    ...TrackSchema.pick({ muted: true, solo: true, gainDb: true }).shape,
+  }),
+  z.strictObject({ type: z.literal('set_audio_mix'), audioMix: WorkAudioMixConfigSchema }),
+  z.strictObject({
+    type: z.literal('set_pronunciation_dict'),
+    rules: z.array(PronunciationRuleSchema).refine(haveUniqueIds),
+  }),
+  /** 按候选 ID 更新媒体播放方式，缺省时恢复媒体默认播放方式。 */
+  z.strictObject({
+    type: z.literal('set_media_playback'),
+    ...takeTarget,
+    playback: MediaPayloadSchema.shape.playback,
+  }),
   z.strictObject({ type: z.literal('register_asset'), asset: AssetRecordSchema }),
   z.strictObject({ type: z.literal('update_asset'), asset: AssetRecordSchema }),
   z.strictObject({

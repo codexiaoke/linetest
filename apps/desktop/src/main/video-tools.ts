@@ -285,6 +285,8 @@ export async function videoTool(
     }
     case 'synthesize_narration': {
       const p = VideoToolSchemas.synthesize_narration.input.parse(input);
+      if (p.profileId !== undefined || p.speed !== undefined || p.retimeStrategy !== undefined)
+        throw new Error('配音配置档和排时选项尚未接通');
       const job = queue.enqueue(
         { kind: 'generate', title: `合成旁白配音 ${p.clipId}` },
         async (signal) => {

@@ -88,7 +88,14 @@ export const EffectSpecSchema = z.discriminatedUnion('kind', [
     smoothing: z.number().min(0).max(1),
     showClicks: z.boolean(),
   }),
-  z.strictObject({ ...effect, kind: z.literal('gain'), gainDb: z.number() }),
+  z.strictObject({
+    ...effect,
+    kind: z.literal('gain'),
+    // 保留历史作品的有限分贝值范围，淡入淡出时长使用整数刻度。
+    gainDb: z.number(),
+    fadeInTicks: TickSchema.nonnegative().optional(),
+    fadeOutTicks: TickSchema.nonnegative().optional(),
+  }),
 ]);
 /** 相邻镜头以稳定 ID 关联，独立的声音偏移刻度用于声画交错（J-cut / L-cut）。 */
 export const TransitionSpecSchema = z

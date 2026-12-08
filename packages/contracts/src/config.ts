@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { SessionConfigItemSchema } from './acp.js';
 import { IdSchema } from './fields.js';
+import { SpeechProfileSchema } from './speech.js';
 import { AspectRatioSchema, RationalFpsSchema } from './time.js';
 
 /** 全局外观偏好，系统选项由主进程解析为当前实际主题。 */
@@ -69,7 +70,7 @@ export function agentCacheKey(agent: {
   return [agent.id, agent.command, ...agent.args].join('\u0000');
 }
 
-/** 仅保存在本机配置文件；插件参数可含凭据，禁止进入作品和工作台快照。 */
+/** 仅保存在本机配置文件；插件参数和语音配置档可含凭据，禁止进入作品和快照。 */
 export const AppConfigSchema = z.strictObject({
   uiTheme: UiThemeSchema.default('dark'),
   agentPermissionMode: AgentPermissionModeSchema.default('approval_required'),
@@ -89,6 +90,8 @@ export const AppConfigSchema = z.strictObject({
       }),
     )
     .default({}),
+  speechProfiles: z.array(SpeechProfileSchema).default([]),
+  activeSpeechProfileId: IdSchema.nullable().default(null),
   defaultExportPreset: ExportPresetSchema.default((): ExportPreset => ({
     aspectRatio: '16:9',
     widthPx: 1920,

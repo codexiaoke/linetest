@@ -1,3 +1,5 @@
+import type { WorkAudioMixConfig } from './work.js';
+
 /** 人声区间与预览、导出共享同一条绝对作品时钟，单位为秒。 */
 export interface VoiceWindow {
   startSeconds: number;
@@ -10,6 +12,13 @@ export const NARRATION_DUCKING = {
   attackSeconds: 0.04,
   releaseSeconds: 0.16,
 } as const;
+
+/** 返回音乐闪避的目标增益（dB），关闭时使用 0 dB，旧作品沿用既有默认值。 */
+export function effectiveDuckGainDb(audioMix?: WorkAudioMixConfig): number {
+  return audioMix?.duckingEnabled === false
+    ? 0
+    : (audioMix?.duckingGainDb ?? NARRATION_DUCKING.gainDb);
+}
 
 /** 合并重叠发声及短于释放时间的句间停顿，防止多个人声重复衰减同一段背景乐。 */
 export function narrationDuckWindows(voices: readonly VoiceWindow[]): VoiceWindow[] {

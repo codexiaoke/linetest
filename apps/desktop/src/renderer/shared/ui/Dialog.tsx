@@ -9,10 +9,12 @@ import s from './Dialog.module.css';
 export function Dialog({
   title,
   close,
+  size = 'default',
   children,
 }: {
   title: string;
   close: () => void;
+  size?: 'default' | 'wide';
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null),
@@ -67,7 +69,13 @@ export function Dialog({
         if (e.target === e.currentTarget) close();
       }}
     >
-      <section role="dialog" aria-modal="true" aria-labelledby={id} className={s.dialog}>
+      <section
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={id}
+        className={s.dialog}
+        data-size={size}
+      >
         <header>
           <h2 id={id}>{title}</h2>
           <Button iconOnly aria-label="关闭窗口" onClick={close}>

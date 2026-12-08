@@ -35,6 +35,21 @@ const bridge: DesktopBridgeApi = {
     if (typeof raw !== 'string') throw new Error('自定义画面编译结果无效');
     return raw;
   },
+  async readCustomSceneSource(scenePath) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:custom-scene-source',
+      IdSchema.parse(scenePath),
+    );
+    if (typeof raw !== 'string') throw new Error('自定义画面源码读取结果无效');
+    return raw;
+  },
+  async saveCustomSceneSource(scenePath, source) {
+    await ipcRenderer.invoke(
+      'workbench:custom-scene-save',
+      IdSchema.parse(scenePath),
+      String(source),
+    );
+  },
   async preflightExport(aspectRatios) {
     const raw: unknown = await ipcRenderer.invoke(
       'workbench:preflight-export',

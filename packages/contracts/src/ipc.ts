@@ -433,6 +433,10 @@ export interface DesktopBridgeApi {
   readAsset?(assetId: string): Promise<{ mimeType: string; bytes: Uint8Array }>;
   /** 读取并编译当前作品引用的自定义画面纯 JS 源码，仅限 `scenes/` 与试看暂存区。 */
   readCustomScene?(scenePath: string): Promise<string>;
+  /** 读取当前作品引用的自定义画面原始源码文本（保留 TypeScript 注释与格式），供工作台代码弹框查看。 */
+  readCustomSceneSource?(scenePath: string): Promise<string>;
+  /** 校验编译后原子保存当前作品引用的正式自定义画面源码（拒绝 `.staging/` 与定稿锁定片段）。 */
+  saveCustomSceneSource?(scenePath: string, source: string): Promise<void>;
   /** 导出前执行素材完整性、授权状态、自定义画面与关键帧排版预检。 */
   preflightExport?(aspectRatios?: AspectRatio[]): Promise<ExportPreflight>;
   getSnapshot(): Promise<WorkbenchSnapshot>;

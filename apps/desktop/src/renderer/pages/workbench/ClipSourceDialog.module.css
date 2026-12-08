@@ -1,0 +1,120 @@
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  background: var(--ui-background);
+}
+
+.badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-accent-border);
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+  font: 600 11px/1.4 var(--ui-mono);
+}
+
+.path {
+  color: var(--ui-text);
+  font: 500 12px/1.4 var(--ui-mono);
+  word-break: break-all;
+}
+
+.stats {
+  color: var(--ui-muted);
+  font: 500 11px/1.4 var(--ui-mono);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.status {
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-background);
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+
+.status[data-tone='error'] {
+  border-color: var(--ui-danger);
+  color: var(--ui-danger);
+}
+
+.status[data-tone='ok'] {
+  border-color: var(--ui-success);
+  color: var(--ui-success);
+}
+
+.viewer {
+  flex: 1 1 auto;
+  min-height: 18rem;
+  max-height: 62vh;
+  overflow: auto;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+  background: var(--ui-background);
+}
+
+.codeGrid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  min-width: max-content;
+  margin: 0;
+  padding: 12px 0;
+  font: 400 12.5px/1.62 var(--ui-mono);
+  color: var(--ui-text);
+  tab-size: 2;
+}
+
+.lineNum {
+  user-select: none;
+  text-align: right;
+  padding: 0 12px 0 14px;
+  color: var(--ui-muted);
+  border-right: 1px solid var(--ui-line);
+}
+
+.lineText {
+  padding: 0 16px 0 14px;
+  white-space: pre;
+}
+
+.editor {
+  flex: 1 1 auto;
+  min-height: 22rem;
+  max-height: 62vh;
+  width: 100%;
+  resize: none;
+  padding: 12px 14px;
+  border: 1px solid var(--ui-accent-border);
+  border-radius: 9px;
+  background: var(--ui-background);
+  color: var(--ui-text);
+  font: 400 12.5px/1.62 var(--ui-mono);
+  tab-size: 2;
+  outline: none;
+}
+
+.editor:focus {
+  border-color: var(--ui-accent);
+}

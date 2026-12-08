@@ -9,6 +9,7 @@ import {
   ClipSchema,
   DesktopRequestSchema,
   IdSchema,
+  PublishedScenePathSchema,
   WorkbenchSnapshotSchema,
   type AppConfig,
   type DesktopRequest,
@@ -23,11 +24,12 @@ import {
 import { AcpHostManager } from './acp-host.js';
 import { AcpPolicy, workPath } from './acp-policy.js';
 import { ingestAsset, readAssetBytes } from './asset-ingest.js';
-import { createFileAtomic } from './atomic-fs.js';
+import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
 import { buildSceneTemplate } from './scene-templates.js';
 import { synthesizeSfxPreset } from './sfx-synth.js';
 import {
   loadCompiledCustomScene,
+  loadRawCustomScene,
   transpileCustomSceneSource,
   validateCustomScenePath,
 } from './custom-scene-compiler.js';
@@ -467,6 +469,51 @@ export class WorkbenchHostController {
     }
     if (!runtime) throw new Error('自定义画面未在当前作品中引用：' + scenePath);
     return loadCompiledCustomScene(editor.repo.directory, scenePath, runtime);
+  }
+  /** 读取当前作品或试看投影中实际引用的自定义画面原始源码文本（保留注释与 TS 类型）。 */
+  async readCustomSceneSource(raw: unknown): Promise<string> {
+    const scenePath = validateCustomScenePath(IdSchema.parse(raw));
+    await this.lifecycle;
+    const editor = this.current?.editor;
+    if (!editor || this.closed) throw new Error('请先打开作品');
+    const view = editor.view();
+    const referenced = view.work.tracks.some((track) =>
+      track.clips.some((clip) =>
+        clip.takes.some(
+          (take) => take.payload.kind === 'custom_scene' && take.payload.path === scenePath,
+        ),
+      ),
+    );
+    if (!referenced) throw new Error('自定义画面未在当前作品中引用：' + scenePath);
+    return loadRawCustomScene(editor.repo.directory, scenePath);
+  }
+  /** 校验并原子保存当前作品正式引用的自定义画面源码，禁止改写暂存区或已定稿锁定片段。 */
+  async saveCustomSceneSource(rawPath: unknown, rawSource: unknown): Promise<void> {
+    const scenePath = PublishedScenePathSchema.parse(IdSchema.parse(rawPath));
+    if (typeof rawSource !== 'string') throw new Error('自定义画面源码必须是字符串');
+    await this.lifecycle;
+    const editor = this.current?.editor;
+    if (!editor || this.closed) throw new Error('请先打开作品');
+    const work = editor.repo.work;
+    let runtime: 'svg' | 'canvas2d' | 'three' | undefined;
+    for (const track of work.tracks) {
+      for (const clip of track.clips) {
+        const matched = clip.takes.find(
+          (take) => take.payload.kind === 'custom_scene' && take.payload.path === scenePath,
+        );
+        if (!matched) continue;
+        if (clip.locks.locked) throw new Error('引用该画面的片段已定稿锁定，请先解锁再编辑源码');
+        if (!runtime && matched.payload.kind === 'custom_scene') {
+          runtime = matched.payload.runtime ?? 'svg';
+        }
+      }
+    }
+    if (!runtime) throw new Error('自定义画面未在当前正式作品中引用：' + scenePath);
+    // 先完整通过语法转译、静态安全门禁与沙箱编译验证，再经临时文件原子替换落盘。
+    transpileCustomSceneSource(rawSource, scenePath, runtime);
+    const full = workPath(editor.repo.directory, scenePath);
+    writeFileAtomic(full, rawSource);
+    this.broadcast();
   }
   /** 导出前只读预检：检查素材缺失/指纹、授权状态、自定义画面编译与关键帧排版。 */
   async preflightExport(raw?: unknown) {

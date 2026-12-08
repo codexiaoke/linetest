@@ -73,6 +73,7 @@ interface Props {
   tick: number;
   seek: (frame: number) => void;
   select: (id: string, frame?: number) => void;
+  onOpenClipSource?: (clip: ClipView) => void;
   send: Send;
 }
 
@@ -98,7 +99,7 @@ interface MarqueeRect {
 }
 
 /** 无限可扩展语义时间轴：支持框选与修饰键多选、批量平移/复制/粘贴/删除、右键菜单与缩放手势。 */
-export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
+export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource, send }: Props) {
   const [zoom, setZoom] = useState(1),
     [snapEnabled, setSnapEnabled] = useState(true),
     [anchorKey, setAnchorKey] = useState(''),
@@ -884,8 +885,21 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
       tick > targetRange.startTick &&
       tick < targetRange.endTick;
     return [
+      ...(onOpenClipSource
+        ? [
+            {
+              label:
+                activeTake(contextMenu.clip)?.payload.kind === 'custom_scene'
+                  ? '查看 / 编辑源码'
+                  : '查看片段定义',
+              shortcut: '双击',
+              run: () => onOpenClipSource(contextMenu.clip),
+            },
+          ]
+        : []),
       {
         label: '切分（播放头处）',
+        separatorBefore: Boolean(onOpenClipSource),
         shortcut: '⌘B',
         disabled: !canSplit,
         run: () => void send(splitAt(contextMenu.clip.id, tick, crypto.randomUUID())),
@@ -935,6 +949,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
     handlePasteAt,
     handleToggleLockSelected,
     isMulti,
+    onOpenClipSource,
     selectedIds.size,
     send,
     tick,
@@ -1245,6 +1260,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, send }: Props) {
                           hasOutgoingTransition={hasRoom && transitionEdges.outgoing.has(c.id)}
                           select={select}
                           onSelectClip={handleSelectClip}
+                          onDoubleClickClip={onOpenClipSource}
                           onContextMenuClip={handleContextMenuClip}
                           onGroupDrag={handleGroupDrag}
                           send={send}

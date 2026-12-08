@@ -44,6 +44,7 @@ interface StripProps {
   editable: boolean;
   select: (id: string, frame?: number) => void;
   onSelectClip?: (id: string, frame: number, event: React.MouseEvent) => void;
+  onDoubleClickClip?: ((clip: ClipView) => void) | undefined;
   onContextMenuClip?: (clip: ClipView, event: React.MouseEvent) => void;
   onGroupDrag?: (deltaTicks: number, done: boolean) => void;
   send: Send;
@@ -70,6 +71,7 @@ export function ClipStrip({
   editable,
   select,
   onSelectClip,
+  onDoubleClickClip,
   onContextMenuClip,
   onGroupDrag,
   send,
@@ -235,6 +237,12 @@ export function ClipStrip({
         onClick={(e) => {
           if (onSelectClip) onSelectClip(clip.id, timing.startFrame, e);
           else select(clip.id, timing.startFrame);
+        }}
+        onDoubleClick={(e) => {
+          if (!onDoubleClickClip) return;
+          e.preventDefault();
+          e.stopPropagation();
+          onDoubleClickClip(clip);
         }}
         onContextMenu={(e) => {
           if (!onContextMenuClip) return;

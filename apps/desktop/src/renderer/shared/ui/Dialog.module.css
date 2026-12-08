@@ -21,6 +21,13 @@
   padding: 18px;
   overflow: auto;
 }
+.dialog[data-size='wide'] {
+  width: min(64rem, 92vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 .dialog header {
   display: flex;
   align-items: center;

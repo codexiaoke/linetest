@@ -5,6 +5,7 @@ import { ResourcePanel } from '../../features/resources';
 import { TimelinePanel } from '../../features/timeline';
 import { PreviewMonitor, frameImage, type PreviewMonitorHandle } from '../../features/preview';
 import { TopToolbar } from './TopToolbar';
+import { ClipSourceDialog } from './ClipSourceDialog';
 import { type Send, type WorkView, viewport, frameTick } from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
 import s from './WorkbenchPage.module.css';
@@ -83,6 +84,7 @@ export function WorkbenchPage({
   const [selection, setSelection] = useState<CanvasSelectionContext>();
   const [capturing, setCapturing] = useState(false);
   const [captureDialogOpen, setCaptureDialogOpen] = useState(false);
+  const [sourceClipId, setSourceClipId] = useState<string | null>(null);
   const capture = useRef(0);
   const monitor = useRef<PreviewMonitorHandle>(null);
   const frameCount = view.timeline.clips.reduce((end, c) => Math.max(end, c.endFrame), 0);
@@ -92,6 +94,9 @@ export function WorkbenchPage({
   const clip = view.work.tracks
     .flatMap((t) => t.clips)
     .find((c) => c.id === position.selectedClipId);
+  const sourceClip = sourceClipId
+    ? view.work.tracks.flatMap((t) => t.clips).find((c) => c.id === sourceClipId)
+    : undefined;
   const clearSelection = useCallback(() => {
     capture.current++;
     setSelection(undefined);
@@ -187,8 +192,16 @@ export function WorkbenchPage({
         clip={clip}
         seek={(value) => monitor.current?.seek(value)}
         select={select}
+        onOpenClipSource={(target) => setSourceClipId(target.id)}
         send={send}
       />
+      {sourceClip && (
+        <ClipSourceDialog
+          clip={sourceClip}
+          editable={view.status === 'base'}
+          close={() => setSourceClipId(null)}
+        />
+      )}
       <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
         <AgentPanel
           snapshot={snapshot}

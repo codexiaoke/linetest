@@ -44,6 +44,16 @@ export function transpileCustomSceneSource(
   return stripped;
 }
 
+/** 从作品目录读取自定义画面原始源码文本（保留注释与类型标注），拒绝软链接越界与缺失文件。 */
+export function loadRawCustomScene(directory: string, relativePath: string): string {
+  const normalized = validateCustomScenePath(relativePath);
+  const full = workPath(directory, normalized);
+  const stat = lstatSync(full, { throwIfNoEntry: false });
+  if (!stat || !stat.isFile() || stat.isSymbolicLink())
+    throw new Error('自定义画面文件不存在或不是独立普通文件：' + normalized);
+  return readFileSync(full, 'utf8');
+}
+
 /** 从作品目录读取并编译单个自定义画面文件，拒绝软链接越界与缺失文件。 */
 export function loadCompiledCustomScene(
   directory: string,
@@ -51,10 +61,6 @@ export function loadCompiledCustomScene(
   runtime: CustomSceneRuntime = 'svg',
 ): string {
   const normalized = validateCustomScenePath(relativePath);
-  const full = workPath(directory, normalized);
-  const stat = lstatSync(full, { throwIfNoEntry: false });
-  if (!stat || !stat.isFile() || stat.isSymbolicLink())
-    throw new Error('自定义画面文件不存在或不是独立普通文件：' + normalized);
-  const raw = readFileSync(full, 'utf8');
+  const raw = loadRawCustomScene(directory, normalized);
   return transpileCustomSceneSource(raw, normalized, runtime);
 }

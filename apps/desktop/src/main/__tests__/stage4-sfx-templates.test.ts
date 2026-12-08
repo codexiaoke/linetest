@@ -84,3 +84,35 @@ it('insert_sfx 自动建音轨归档 WAV、复用同指纹素材、避让冲突�
     expect(currentWork(host).tracks.find((t) => t.kind === 'audio')).toBeUndefined();
   });
 });
+
+it('readCustomSceneSource 与 saveCustomSceneSource 读写原始源码并拦阻非法语法和定稿锁定', async () => {
+  await withMediaWork(async (host) => {
+    await host.dispatch({
+      type: 'insert_scene_template',
+      templateId: 'canvas_wish_pond_stage',
+      startTick: 0,
+    });
+    const mainTrack = currentWork(host).tracks.find((t) => t.kind === 'main');
+    const clip = mainTrack?.clips[0];
+    const payload = clip?.takes[0]?.payload;
+    if (!clip || payload?.kind !== 'custom_scene') throw new Error('缺少自定义舞台片段');
+
+    const raw = await host.readCustomSceneSource(payload.path);
+    expect(raw).toContain('export function renderFrame');
+
+    const updated = '// 用户手动微调\nexport function renderFrame(ctx) { ctx.clear("#101020"); }\n';
+    await host.saveCustomSceneSource(payload.path, updated);
+    expect(await host.readCustomSceneSource(payload.path)).toBe(updated);
+
+    // 缺少 renderFrame 入口时应拒绝保存并保留原文件内容。
+    await expect(host.saveCustomSceneSource(payload.path, 'const x = 1;')).rejects.toThrow();
+    expect(await host.readCustomSceneSource(payload.path)).toBe(updated);
+
+    // 片段定稿锁定后禁止改写源码。
+    await host.dispatch({
+      type: 'command',
+      command: { type: 'lock_clip', clipId: clip.id },
+    });
+    await expect(host.saveCustomSceneSource(payload.path, updated)).rejects.toThrow('已定稿锁定');
+  });
+});

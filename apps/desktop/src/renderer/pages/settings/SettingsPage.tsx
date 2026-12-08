@@ -8,6 +8,7 @@ import {
   ComputerIcon,
   Film01Icon,
   KeyboardIcon,
+  Mic01Icon,
   Moon02Icon,
   PaintBoardIcon,
   PuzzleIcon,
@@ -17,6 +18,7 @@ import type { Send } from '../../shared/model';
 
 import { AgentPanel } from '../../features/agent';
 import { PluginSettings } from './PluginSettings';
+import { SpeechProfileSettings } from './SpeechProfileSettings';
 import s from './SettingsPage.module.css';
 
 const SECTIONS = [
@@ -37,6 +39,12 @@ const SECTIONS = [
     label: '导出与快捷键',
     subtitle: '查看本地逐帧导出规格与工作台常用键盘快捷键。',
     icon: KeyboardIcon,
+  },
+  {
+    id: 'speech',
+    label: '语音配置',
+    subtitle: '语音配置保存在本机 config.json，凭据不会进入作品目录。',
+    icon: Mic01Icon,
   },
   {
     id: 'plugins',
@@ -301,6 +309,14 @@ export function SettingsPage({
                   ))}
                 </div>
               </div>
+            )}
+
+            {tab === 'speech' && (
+              <SpeechProfileSettings
+                profiles={snapshot.speechProfiles}
+                activeProfileId={snapshot.activeSpeechProfileId}
+                send={send}
+              />
             )}
 
             {tab === 'plugins' && <PluginSettings plugins={snapshot.plugins} send={send} />}

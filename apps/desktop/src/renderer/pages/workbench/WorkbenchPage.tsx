@@ -179,6 +179,8 @@ export function WorkbenchPage({
         seek={(value) => monitor.current?.seek(value)}
         send={send}
         plugins={snapshot.plugins}
+        speechProfiles={snapshot.speechProfiles}
+        activeSpeechProfileId={snapshot.activeSpeechProfileId}
         onOpenCapture={() => setCaptureDialogOpen(true)}
         collapsed={position.resourcesCollapsed ?? false}
         onToggleCollapse={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}

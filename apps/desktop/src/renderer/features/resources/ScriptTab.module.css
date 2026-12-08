@@ -100,3 +100,53 @@
 .edit textarea {
   width: 100%;
 }
+.audioControls {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--ui-line);
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+.audioSelects {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.speedSlider {
+  flex: 1 1 42px;
+  min-width: 32px;
+}
+.audioError {
+  width: 100%;
+  margin: 0;
+  color: var(--ui-danger);
+}
+.dictionary {
+  display: grid;
+  gap: 8px;
+}
+.ruleRow {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 6px;
+  border-bottom: 1px solid var(--ui-line);
+  padding: 4px 0 8px;
+}
+.ruleRow .actions {
+  grid-column: 1 / -1;
+}
+.dictionaryActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.dictionaryActions button:first-child {
+  margin-right: auto;
+}
+.muted {
+  margin: 0;
+  color: var(--ui-muted);
+}

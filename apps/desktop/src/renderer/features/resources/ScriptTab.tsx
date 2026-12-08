@@ -1,6 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { AnchorIcon } from '@hugeicons/core-free-icons';
-import { TICKS_PER_SECOND, WorkSubtitleStyleSchema, type NarrationWord } from '@linetest/contracts';
+import {
+  NarrationRetimeStrategySchema,
+  TICKS_PER_SECOND,
+  WorkSubtitleStyleSchema,
+  type NarrationWord,
+} from '@linetest/contracts';
 import {
   activeTake,
   buildElementClip,
@@ -10,18 +15,34 @@ import {
   timecode,
   type WorkView,
 } from '../../shared/model';
-import { Badge, Button, Checkbox, Icon, Select } from '../../shared/ui';
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Icon,
+  Select,
+  Slider,
+  Switch,
+  isShortcutReserved,
+} from '../../shared/ui';
 import { primitives as ui } from '../../shared/styles';
 import { CLIP_NAMES, insertionTrack } from './clip-factory';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { NarrationEditor } from './NarrationEditor';
-import type { useNarrationTasks } from './useNarrationTasks';
+import { PronunciationDialog } from './PronunciationDialog';
+import { VoiceRecorderButton } from './VoiceRecorderButton';
+import type { NarrationOptions, useNarrationTasks } from './useNarrationTasks';
 import s from './ScriptTab.module.css';
 
 const SUBTITLE_STYLES = [
   { value: 'bar', label: '经典底条' },
   { value: 'pill', label: '紧凑胶囊' },
   { value: 'cinema', label: '影院高亮' },
+];
+
+const RETIME_OPTIONS = [
+  { value: 'ripple', label: '顺延后续' },
+  { value: 'compress_gaps', label: '压缩句间空白' },
 ];
 
 function scriptLines(view: WorkView) {
@@ -101,9 +122,12 @@ function SpokenText({
 /** 字幕面板统一管理纯文字字幕与可选配音，关联画面均跳到宿主解析的实际入帧。 */
 export function ScriptTab({
   view,
+  clip: selectedClip,
   tick,
   select,
   send,
+  speechProfiles = [],
+  activeSpeechProfileId,
   tasks: { progress, generate },
 }: ResourcePanelProps & { tasks: ReturnType<typeof useNarrationTasks> }) {
   const lines = useMemo(() => scriptLines(view), [view]);
@@ -119,6 +143,46 @@ export function ScriptTab({
   }, [view.timeline, view.work.tracks]);
   const voice = insertionTrack('narration', view.work.tracks);
   const editable = view.status === 'base';
+  const [options, setOptions] = useState<NarrationOptions>({});
+  const [dictionaryOpen, setDictionaryOpen] = useState(false);
+  const dictionaryButton = useRef<HTMLButtonElement>(null);
+  const selectedVoice = lines.find(({ clip }) => clip.id === selectedClip?.id)?.clip;
+  const selectableProfiles = speechProfiles.filter(
+    (profile) => profile.enabled && profile.configured,
+  );
+  const explicitProfile = selectableProfiles.find((profile) => profile.id === options.profileId);
+  const defaultProfile = selectableProfiles.find((profile) => profile.id === activeSpeechProfileId);
+  const speed = options.speed ?? (explicitProfile ?? defaultProfile)?.speed ?? 1;
+  const generateFor = (ids: string[]) => {
+    const { profileId, ...parameters } = options;
+    return generate(ids, explicitProfile ? { ...parameters, profileId } : parameters);
+  };
+
+  const onDictionaryShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !editable ||
+      progress ||
+      dictionaryOpen ||
+      !dictionaryButton.current ||
+      dictionaryButton.current.closest('[hidden]') ||
+      event.key.toLowerCase() !== 'n' ||
+      event.repeat ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.altKey ||
+      event.shiftKey ||
+      isShortcutReserved(event)
+    )
+      return;
+    event.preventDefault();
+    setDictionaryOpen(true);
+  });
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => onDictionaryShortcut(event);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   const [editing, setEditing] = useState<{ clipId: string; takeId: string }>();
   const pending = lines.filter(
     ({ clip, payload }) => !clip.locks.locked && payload.text.trim() && !payload.assetId,
@@ -141,6 +205,88 @@ export function ScriptTab({
     );
   return (
     <>
+      <section className={s.audioControls} aria-label="配音参数">
+        <div className={s.audioSelects}>
+          <Select
+            aria-label="语音配置档"
+            value={explicitProfile?.id ?? ''}
+            disabled={!editable || busy}
+            options={[
+              {
+                value: '',
+                label: defaultProfile ? '默认配置 · ' + defaultProfile.name : '默认配置',
+              },
+              ...selectableProfiles.map(({ id, name }) => ({ value: id, label: name })),
+            ]}
+            onChange={(value) =>
+              setOptions((previous) => ({ ...previous, profileId: value || undefined }))
+            }
+          />
+          <Select
+            aria-label="旁白变长排时策略"
+            options={RETIME_OPTIONS}
+            value={options.retimeStrategy ?? 'ripple'}
+            disabled={!editable || busy}
+            onChange={(value) => {
+              const strategy = NarrationRetimeStrategySchema.safeParse(value);
+              if (strategy.success)
+                setOptions((previous) => ({ ...previous, retimeStrategy: strategy.data }));
+            }}
+          />
+        </div>
+        <div className={s.actions}>
+          <span>语速</span>
+          <div className={s.speedSlider}>
+            <Slider
+              aria-label="配音语速"
+              min={0.5}
+              max={2}
+              step={0.05}
+              value={speed}
+              disabled={!editable || busy}
+              onChange={(speed) => setOptions((previous) => ({ ...previous, speed }))}
+            />
+          </div>
+          <span>{speed.toFixed(2).replace(/0$/, '')}×</span>
+          <Switch
+            aria-label="保留上一版候选"
+            checked={options.keepPreviousTake ?? false}
+            disabled={!editable || busy}
+            onChange={(keepPreviousTake) =>
+              setOptions((previous) => ({ ...previous, keepPreviousTake }))
+            }
+          />
+          <span>保留上一版候选</span>
+        </div>
+        <div className={s.actions}>
+          <Button
+            ref={dictionaryButton}
+            size="xs"
+            variant="subtle"
+            aria-keyshortcuts="N"
+            disabled={!editable || busy}
+            onClick={() => setDictionaryOpen(true)}
+          >
+            读音词典 (N)
+          </Button>
+          <VoiceRecorderButton
+            send={send}
+            tick={tick}
+            selectedVoiceClipId={selectedVoice?.id}
+            disabled={!editable}
+            startBlocked={
+              busy || Boolean(selectedVoice?.locks.locked || selectedVoice?.locks.elementIds.length)
+            }
+          />
+        </div>
+      </section>
+      {dictionaryOpen && editable && (
+        <PronunciationDialog
+          rules={view.work.pronunciationDict ?? []}
+          send={send}
+          close={() => setDictionaryOpen(false)}
+        />
+      )}
       <Select
         aria-label="成片字幕风格"
         options={SUBTITLE_STYLES}
@@ -172,7 +318,7 @@ export function ScriptTab({
           variant="subtle"
           title="为尚未配音的字幕逐句生成语音"
           disabled={!editable || busy || !pending.length}
-          onClick={() => void generate(pending.map((line) => line.clip.id))}
+          onClick={() => void generateFor(pending.map((line) => line.clip.id))}
         >
           {progress && progress.total > 1
             ? '配音中 ' + progress.index + '/' + progress.total
@@ -256,7 +402,7 @@ export function ScriptTab({
               <Button
                 size="xs"
                 disabled={!editable || clip.locks.locked || busy || !payload.text.trim()}
-                onClick={() => void generate([clip.id])}
+                onClick={() => void generateFor([clip.id])}
               >
                 {progress?.id === clip.id ? '配音中…' : payload.assetId ? '重配' : '生成配音'}
               </Button>

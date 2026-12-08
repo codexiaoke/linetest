@@ -456,3 +456,22 @@
   display: flex;
   gap: 8px;
 }
+.speechActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.speechActions small,
+.speechDriver {
+  color: var(--ui-muted);
+}
+.speechDriver {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+.speechError {
+  margin: 0;
+  color: var(--ui-danger);
+}

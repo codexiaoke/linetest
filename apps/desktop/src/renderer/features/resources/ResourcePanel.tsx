@@ -33,6 +33,8 @@ export interface ResourcePanelProps {
   select: (id: string, frame: number) => void;
   onOpenCapture?: () => void;
   plugins?: WorkbenchSnapshot['plugins'];
+  speechProfiles?: WorkbenchSnapshot['speechProfiles'];
+  activeSpeechProfileId?: WorkbenchSnapshot['activeSpeechProfileId'];
 }
 
 const CREATIVE_GROUPS = [

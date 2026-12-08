@@ -1,12 +1,17 @@
 import { expect, it } from 'vitest';
+import { CourseSnapshotSchema, type CourseSnapshot } from '@linetest/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
 import type { EditorPosition } from '../../../shared/state';
 import { WorkbenchPage, previewStartFrame } from '../WorkbenchPage';
 import { Dialog, ErrorContext } from '../../../shared/ui';
 
-function markup(status: 'base' | 'preview', layout: Partial<EditorPosition> = {}) {
-  const snapshot = fixture(status);
+function markup(
+  status: 'base' | 'preview',
+  layout: Partial<EditorPosition> = {},
+  course: CourseSnapshot | null = null,
+) {
+  const snapshot = { ...fixture(status), course };
   if (snapshot.view.status === 'empty') throw Error('缺少作品');
   return renderToStaticMarkup(
     <WorkbenchPage
@@ -144,4 +149,43 @@ it('试看修改卡自动定位起播帧：优先最早改动片段，纯转场�
   }
   // 未知卡回退至第 0 帧。
   expect(previewStartFrame(base, base.view, 'unknown-card')).toBe(0);
+});
+
+it('打开课节时课程导航与剪辑台同时显示', () => {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw Error('缺少作品');
+  const timestamp = '2026-12-08T02:00:00.000Z';
+  const course = CourseSnapshotSchema.parse({
+    courseDirectory: '/synthetic/course',
+    course: {
+      schemaVersion: 1,
+      metadata: { id: 'course', title: '缓存原理课', createdAt: timestamp, updatedAt: timestamp },
+      styleTemplate: {
+        visualTheme: view.work.visualTheme,
+        aspectRatio: view.work.aspectRatio,
+        fps: view.work.fps,
+      },
+      episodes: [{ id: 'intro', title: '缓存基础', relativeDir: 'intro', order: 0 }],
+    },
+    activeEpisodeId: 'intro',
+    episodes: [
+      {
+        episodeId: 'intro',
+        title: '缓存基础',
+        relativeDir: 'intro',
+        order: 0,
+        exists: true,
+        durationTicks: 60_000,
+        clipCount: 1,
+        needsReviewCount: 0,
+        unconfirmedLicenseCount: 0,
+      },
+    ],
+  });
+  const html = markup('base', {}, course);
+  expect(html).toContain('aria-label="课程导航"');
+  expect(html).toContain('缓存基础');
+  expect(html).toContain('扫出处');
+  expect(html).toContain('多轨语义时间轴');
+  expect(markup('base')).not.toContain('aria-label="课程导航"');
 });

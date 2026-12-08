@@ -1,0 +1,213 @@
+.course {
+  min-width: 0;
+  padding: 7px 10px 6px;
+  border-top: 1px solid var(--ui-line);
+  background: var(--ui-background);
+}
+.courseHeader,
+.actions,
+.episodeStats,
+.review,
+.scanHeader,
+.library h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.courseHeader,
+.scanHeader {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.courseTitle {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ui-text);
+}
+.actions {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.episodes,
+.recentCourses,
+.hits {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.episodes {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 5px 3px;
+  margin-inline: -3px;
+}
+.episodes > li {
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+}
+.episodes .episode {
+  display: grid;
+  gap: 4px;
+  height: auto;
+  min-height: 42px;
+  width: 100%;
+  padding: 5px 9px;
+  justify-content: stretch;
+  text-align: left;
+  border-color: var(--ui-border);
+  background: var(--ui-panel);
+}
+.episode strong,
+.recentCopy :is(strong, small) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.episode[aria-current='true'] {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-tint);
+}
+.episodes .episode:disabled {
+  color: var(--ui-muted);
+  border-style: dashed;
+  opacity: 1;
+}
+.episodeStats {
+  flex-wrap: wrap;
+  gap: 4px 9px;
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+.timecode {
+  font: 11px/1.4 var(--ui-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-muted);
+}
+.review {
+  gap: 4px;
+  color: var(--ui-danger);
+}
+.review i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ui-danger);
+}
+.license {
+  color: var(--ui-warning);
+}
+.course[data-overview] {
+  padding: clamp(14px, 3vw, 24px);
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--ui-panel);
+}
+.course[data-overview] .courseTitle {
+  font-size: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.course[data-overview] .episodes {
+  display: grid;
+  margin-top: 12px;
+}
+.course[data-overview] .episode {
+  min-height: 52px;
+}
+.description {
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  color: var(--ui-muted);
+}
+.empty {
+  padding: 16px 12px;
+  border: 1px dashed var(--ui-border);
+  border-radius: 8px;
+  text-align: center;
+  color: var(--ui-muted);
+}
+.course .empty {
+  margin-top: 8px;
+}
+.library {
+  display: grid;
+  gap: 12px;
+}
+.recentCourses {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 285px), 1fr));
+  gap: 8px;
+}
+.recentCourses li {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: var(--ui-panel);
+}
+.recentCourses .recentOpen {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  min-height: 44px;
+  justify-content: flex-start;
+  gap: 9px;
+  text-align: left;
+}
+.recentCopy {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 4px;
+}
+.scanHeader p {
+  color: var(--ui-muted);
+}
+.hitGroups {
+  overflow: auto;
+  min-height: 0;
+  padding: 3px;
+}
+.hitGroup + .hitGroup {
+  margin-top: 16px;
+}
+.hitGroup h3 {
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+.hitGroup h3 small {
+  margin-inline-start: 4px;
+}
+.hits {
+  display: grid;
+  gap: 4px;
+}
+.hits .hit {
+  display: grid;
+  grid-template-columns: 10ch minmax(0, 1fr) auto;
+  justify-items: start;
+  gap: 10px;
+  width: 100%;
+  min-height: 42px;
+  height: auto;
+  padding: 7px 9px;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.4;
+  border-color: var(--ui-line);
+  background: var(--ui-background);
+}
+.hitCopy {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}

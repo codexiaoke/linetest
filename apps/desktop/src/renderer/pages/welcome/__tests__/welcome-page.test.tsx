@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_WORK_VISUAL_THEME, CourseSnapshotSchema } from '@linetest/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { CreateWorkForm } from '../../../shared/ui';
 import { fixture } from '../../../shared/testing';
@@ -12,12 +13,16 @@ describe('首页工程库', () => {
     );
     expect(emptyHtml).toContain('新建作品');
     expect(emptyHtml).toContain('打开已有作品');
+    expect(emptyHtml).toContain('新建课程');
+    expect(emptyHtml).toContain('打开课程');
+    expect(emptyHtml).not.toContain('最近课程');
     expect(emptyHtml).toContain('暂无最近打开的作品');
     expect(emptyHtml).not.toContain('智能体指令');
     expect(emptyHtml).not.toContain('aria-label="新建作品画幅"');
 
     const populated = {
       ...empty,
+      recentCourses: [{ path: '/synthetic/course', title: '缓存原理课' }],
       recentWorks: [
         { path: '/synthetic/binary-search', title: '二分查找演示', aspectRatio: '16:9' as const },
         { path: '/synthetic/tcp-handshake', title: 'TCP 三次握手', aspectRatio: '9:16' as const },
@@ -27,6 +32,9 @@ describe('首页工程库', () => {
       <WelcomePage snapshot={populated} send={async () => true} openSettings={() => {}} />,
     );
     for (const text of [
+      '最近课程',
+      '缓存原理课',
+      '从最近课程移除 缓存原理课',
       '二分查找演示',
       '/synthetic/binary-search',
       'TCP 三次握手',
@@ -50,4 +58,34 @@ describe('首页工程库', () => {
     ])
       expect(html).toContain(text);
   });
+});
+
+it('课程已打开但尚无课节时，在欢迎页显示课程总览和首节课入口', () => {
+  const timestamp = '2026-12-08T02:00:00.000Z';
+  const course = CourseSnapshotSchema.parse({
+    courseDirectory: '/synthetic/course',
+    course: {
+      schemaVersion: 1,
+      metadata: { id: 'course', title: '缓存原理课', createdAt: timestamp, updatedAt: timestamp },
+      styleTemplate: {
+        visualTheme: DEFAULT_WORK_VISUAL_THEME,
+        aspectRatio: '16:9',
+        fps: { numerator: 30, denominator: 1 },
+      },
+      episodes: [],
+    },
+    activeEpisodeId: null,
+    episodes: [],
+  });
+  const html = renderToStaticMarkup(
+    <WelcomePage
+      snapshot={{ ...fixture('empty'), course }}
+      send={async () => true}
+      openSettings={() => {}}
+    />,
+  );
+  expect(html).toContain('aria-label="课程总览"');
+  expect(html).toContain('缓存原理课');
+  expect(html).toContain('创建第一节课');
+  expect(html).not.toContain('已有作品');
 });

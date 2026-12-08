@@ -32,6 +32,7 @@ import {
 } from '@linetest/contracts';
 import { command, type Send, type WorkView } from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
+import { CourseEpisodeBar } from '../../features/course';
 import s from './TopToolbar.module.css';
 import popup from '../../shared/ui/Popup.module.css';
 import { usePopup } from '../../shared/ui/usePopup';
@@ -345,6 +346,14 @@ export function TopToolbar({
       {panel === 'jobs' && <JobsDrawer close={close} snapshot={snapshot} send={send} />}
       {panel === 'history' && (
         <SnapshotHistoryDialog close={close} snapshot={snapshot} send={send} />
+      )}
+      {snapshot.course && (
+        <CourseEpisodeBar
+          key={snapshot.course.courseDirectory}
+          course={snapshot.course}
+          send={send}
+          previewing={!base}
+        />
       )}
     </header>
   );

@@ -5,7 +5,7 @@ import {
   PublishedScenePathSchema,
   StagingScenePathSchema,
 } from './fields.js';
-import { FrameIndexSchema, TickRangeSchema } from './time.js';
+import { FrameIndexSchema, TickRangeSchema, TickSchema } from './time.js';
 import { PrimitiveSceneSchema } from './scene.js';
 
 /** 媒体只引用指纹表；取段、变速与定格均保留原件，定格按源帧索引寻址。 */
@@ -15,6 +15,10 @@ export const MediaPayloadSchema = z
     assetId: IdSchema,
     stream: z.enum(['visual', 'audio']).default('visual'),
     sourceRange: TickRangeSchema.optional(),
+    /** 循环片段入点相对源区间起点的相位，旧作品缺省为零。 */
+    loopOffsetTicks: TickSchema.nonnegative().optional(),
+    /** 已按登记周期折去的刻度，解码实际周期不同时用来还原总偏移。 */
+    loopOffsetCarryTicks: TickSchema.positive().optional(),
     // 缺省取段的线性媒体经裁切后仍沿用初次播放的原点。
     // 整数源区间无法单独表示分数倍速的余量，倒放末端也可能要到探测素材后才确定。
     implicitPlaybackOrigin: z
@@ -43,6 +47,19 @@ export const MediaPayloadSchema = z
         payload.playback?.mode !== 'freeze' &&
         !payload.playback?.loop),
     '只有已经裁切的线性媒体可以保留原播放窗口',
+  )
+  .refine(
+    (payload) =>
+      payload.loopOffsetTicks === undefined ||
+      (payload.playback?.mode === 'play' && payload.playback.loop),
+    { path: ['loopOffsetTicks'], message: '只有循环播放可以保留循环相位' },
+  )
+  .refine(
+    ({ loopOffsetTicks, loopOffsetCarryTicks }) =>
+      loopOffsetCarryTicks === undefined ||
+      (loopOffsetTicks !== undefined &&
+        Number.isSafeInteger(loopOffsetTicks + loopOffsetCarryTicks)),
+    { path: ['loopOffsetCarryTicks'], message: '循环相位的累计偏移必须是安全整数刻度' },
   );
 /** 自定义画面支持的确定性渲染运行时：纯 SVG、Canvas 2D 与 Three.js (WebGL2)。 */
 export const CustomSceneRuntimeSchema = z.enum(['svg', 'canvas2d', 'three']);

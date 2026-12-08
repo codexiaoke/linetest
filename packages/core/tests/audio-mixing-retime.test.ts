@@ -1,5 +1,6 @@
 import {
   ProposedCommandSchema,
+  type AssetRecord,
   type NarrationRetimeStrategy,
   type Track,
   type WorkCommand,
@@ -140,6 +141,76 @@ describe('创作者音频命令', () => {
     expect(locked.baseWork).toEqual(
       executeWorkCommand(mixingWork(), { type: 'lock_clip', clipId: 'video' }),
     );
+  });
+});
+
+describe('循环音频裁剪', () => {
+  const loop = { mode: 'play', speed: 1, reverse: false, loop: true } as const;
+  const sourceRange = { startTick: 60_000, endTick: 180_000 };
+
+  it.each([
+    ['显式源区间', sourceRange, 240_000, 60_000, 120_000],
+    ['素材登记时长', undefined, 120_000, 60_000, 120_000],
+    ['待解码源尾', undefined, undefined, 180_000, undefined],
+  ] as const)('%s 在拆分及后续裁剪时保留循环累计相位', (_, range, length, offset, carry) => {
+    const audio: AssetRecord = {
+      ...asset,
+      kind: 'audio',
+      location: { kind: 'archived', path: 'assets/loop.wav' },
+      durationTicks: length,
+    };
+    const bgm = clip('bgm', 30_000, {
+      kind: 'media',
+      assetId: audio.id,
+      stream: 'audio',
+      playback: loop,
+      sourceRange: range,
+    });
+    bgm.range.endTick = 330_000;
+    const initial = {
+      ...work(track('main', 'main')),
+      tracks: [track('main', 'main'), track('bgm', 'audio', bgm)],
+      assets: [audio],
+    };
+    const split = executeWorkCommand(initial, {
+      type: 'split_clip',
+      clipId: 'bgm',
+      newClipId: 'right',
+      atTick: 210_000,
+    });
+    function payload(doc: WorkDocument, id: string) {
+      const value = getClip(doc, id).takes[0]?.payload;
+      if (value?.kind !== 'media') throw Error('缺少音频候选');
+      return value;
+    }
+    expect(payload(split, 'bgm')).not.toHaveProperty('loopOffsetTicks');
+    const right = payload(split, 'right');
+    expect(right.sourceRange).toEqual(range);
+    expect(right.loopOffsetTicks).toBe(offset);
+    expect(right.loopOffsetCarryTicks).toBe(carry);
+    const trimmed = executeWorkCommand(split, {
+      type: 'trim_clip',
+      clipId: 'right',
+      range: { startTick: 270_000, endTick: 300_000 },
+    });
+    expect(payload(trimmed, 'right').loopOffsetTicks).toBe(carry === undefined ? 240_000 : 0);
+    expect(payload(trimmed, 'right').loopOffsetCarryTicks).toBe(
+      carry === undefined ? undefined : 240_000,
+    );
+    for (const playback of [
+      { ...loop, loop: false },
+      { mode: 'freeze', sourceFrame: 0 },
+      undefined,
+    ] as const) {
+      const reset = executeWorkCommand(trimmed, {
+        type: 'set_media_playback',
+        clipId: 'right',
+        takeId: 'a',
+        playback,
+      });
+      expect(payload(reset, 'right')).not.toHaveProperty('loopOffsetTicks');
+      expect(payload(reset, 'right')).not.toHaveProperty('loopOffsetCarryTicks');
+    }
   });
 });
 

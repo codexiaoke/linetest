@@ -14,10 +14,23 @@ import {
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { NARRATION_DUCKING, type ExportPreset, type WorkDocument } from '@linetest/contracts';
+import {
+  effectiveDuckGainDb,
+  NARRATION_DUCKING,
+  TICKS_PER_SECOND,
+  type ExportPreset,
+  type WorkDocument,
+} from '@linetest/contracts';
 import type { PreparedWorkScenes } from '@linetest/scene-runtime';
 import type { AudioMixClip } from '../offscreen/protocol.js';
-import { audioIntervals, gainAmplitude } from '../renderer/features/preview/audio-schedule.js';
+import {
+  AUDIO_MIX_SAMPLE_RATE,
+  audioIntervals,
+  audioSourceSamples,
+  audioTimelineSamples,
+  gainAmplitude,
+  resolveAudioMix,
+} from '../renderer/features/preview/audio-schedule.js';
 import { safeExportTitle } from './export-path.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import { workPath } from './acp-policy.js';
@@ -28,6 +41,7 @@ import {
   type FrameRasterizer,
   type RasterizerFactory,
 } from './offscreen-renderer.js';
+import { wavFileDuration } from './wav.js';
 
 export { verifyFfmpegLicenseBanner } from './ffmpeg-license.js';
 
@@ -35,7 +49,7 @@ const run = promisify(execFile);
 
 type Ffmpeg = VerifiedFfmpeg;
 type Scenes = Awaited<ReturnType<typeof prepareOffscreenFrames>>;
-type AudioInput = { clip: AudioMixClip; path: string; sourceDurationUnknown?: boolean };
+type AudioInput = { clip: AudioMixClip; path: string };
 
 /** 两种编码器都沿用预览的取段、轨道及增益计划，文件路径只由宿主解析。 */
 export function planAudioInputs(work: WorkDocument, prepared: PreparedWorkScenes) {
@@ -44,20 +58,79 @@ export function planAudioInputs(work: WorkDocument, prepared: PreparedWorkScenes
   );
 }
 
-function audioInputs(
+async function decodedVoiceDuration(path: string, ffmpeg: Ffmpeg, signal: AbortSignal) {
+  if (extname(path).toLowerCase() === '.wav') {
+    // 短于 RIFF 头、格式块和数据块最小长度的文件交由正式导出报告解码错误。
+    if (statSync(path).size < 44) return;
+    try {
+      return wavFileDuration(path) / TICKS_PER_SECOND;
+    } catch {
+      // 压缩 WAV 也可导入，交由本次导出的解码器确定末尾。
+    }
+  }
+  const { stdout } = await run(
+    ffmpeg.command,
+    [
+      '-v',
+      'error',
+      '-nostdin',
+      '-progress',
+      'pipe:1',
+      '-stats_period',
+      '3600',
+      '-i',
+      path,
+      '-map',
+      '0:a:0',
+      '-af',
+      `aresample=${AUDIO_MIX_SAMPLE_RATE},asetpts=N/SR/TB`,
+      '-c:a',
+      'pcm_f32le',
+      '-f',
+      'null',
+      '-',
+    ],
+    { env: ffmpeg.env, signal, killSignal: 'SIGKILL' },
+  );
+  // 无输出样本时 FFmpeg 的结束进度报告 N/A。读解码后的样本时钟，避开容器估算时长。
+  const end = [...stdout.matchAll(/^out_time_us=(\d+|N\/A)$/gm)].at(-1)?.[1];
+  if (end === undefined) throw new Error('无法确定人声音频的解码时长：' + path);
+  return end === 'N/A' ? 0 : Number(end) / 1_000_000;
+}
+
+/** 解析宿主文件路径。FFmpeg 导出以实际人声长度重建闪避，离屏端在自己解码后完成同一步骤。 */
+export async function audioInputs(
   work: WorkDocument,
   prepared: PreparedWorkScenes,
   directory: string,
-): AudioInput[] {
-  return planAudioInputs(work, prepared).map(({ asset, ...clip }) => {
-    const path =
-      asset.location.kind === 'archived'
-        ? workPath(directory, asset.location.path)
-        : asset.location.path;
-    if (!statSync(path, { throwIfNoEntry: false })?.isFile())
-      throw new Error('音频文件不可用：' + path);
-    return { clip, path, sourceDurationUnknown: asset.durationTicks === undefined };
+  signal: AbortSignal,
+  ffmpeg?: Ffmpeg,
+): Promise<AudioInput[]> {
+  const entries = audioIntervals(prepared, work.assets, work.tracks, work.audioMix).map(
+    ({ asset, timing }) => {
+      const path =
+        asset.location.kind === 'archived'
+          ? workPath(directory, asset.location.path)
+          : asset.location.path;
+      if (!statSync(path, { throwIfNoEntry: false })?.isFile())
+        throw new Error('音频文件不可用：' + path);
+      return { timing, path };
+    },
+  );
+  const gain = effectiveDuckGainDb(work.audioMix);
+  if (!ffmpeg || !entries.some(({ timing }) => timing.duckWindows))
+    return entries.map(({ timing, path }) => ({ clip: timing, path }));
+  const durations = new Map<string, number | undefined>();
+  for (const { path, timing } of entries) {
+    signal.throwIfAborted();
+    if (timing.voice && !durations.has(path))
+      durations.set(path, await decodedVoiceDuration(path, ffmpeg, signal));
+  }
+  const decoded = entries.map((entry) => {
+    const decodedDuration = durations.get(entry.path);
+    return decodedDuration === undefined ? entry : { ...entry, decodedDuration };
   });
+  return resolveAudioMix(decoded, gain).map(({ timing, path }) => ({ clip: timing, path }));
 }
 
 function normalizationTarget(preset: ExportPreset) {
@@ -67,24 +140,37 @@ function normalizationTarget(preset: ExportPreset) {
 /** 为 FFmpeg 生成限长循环及逐采样混音滤镜。第 0 路输入保留给视频。 */
 export function audioArgs(inputs: AudioInput[], targetLufs: number | undefined) {
   if (!inputs.length) return ['-map', '0:v:0', '-an'];
-  const samples = (seconds: number) => Math.round(seconds * 48_000);
-  const filters = inputs.map(({ clip, sourceDurationUnknown }, i) => {
-    const sourceStart = samples(clip.sourceStartSeconds);
-    const sourceEnd = samples(clip.sourceStartSeconds + clip.sourceDurationSeconds);
-    const duration = samples(clip.durationSeconds);
-    const sourceLength = Math.max(1, sourceEnd - sourceStart);
-    const take = Math.min(duration, sourceLength);
-    // 旧素材可能未登记时长。aloop 遇到较早的 EOF 会按已缓冲的实际源样本重复。
-    const repeat = clip.loop && (duration > sourceLength || sourceDurationUnknown);
+  // swresample 在纯单声道输入时固定使用等功率系数，显式按 Web Audio 扬声器规则上混。
+  // 单声道复制左右，立体声逐通道保留，四声道和 5.1 按同一扬声器矩阵折叠。
+  const stereo = [0, 1].map(
+    (ch) =>
+      `if(eq(nb_in_channels,4),0.5*(val(${ch})+val(${ch + 2})),val(${ch})+if(eq(nb_in_channels,6),sqrt(0.5)*(val(2)+val(${ch + 4})),0))`,
+  );
+  const filters = inputs.map(({ clip }, i) => {
+    const source = audioSourceSamples(clip);
+    const timeline = audioTimelineSamples(clip);
+    const duration = timeline.end - timeline.start;
+    const phase = timeline.phase;
+    // aloop 会把登记上限收紧到实际 EOF。先循环再跳过累计相位，效果等同按实际周期取模。
+    const take = clip.loop
+      ? Math.min(source.length, phase + duration, 2_147_483_647)
+      : Math.min(source.length, duration);
     const trackGainDb = clip.trackGainDb ?? 0;
     const duckGainDb = clip.duckGainDb ?? 0;
     const chain = [
-      'aresample=48000',
-      // amix 默认沿用第一路布局；先归一为双声道，避免单声道旁白把立体声音乐折叠。
-      'aformat=channel_layouts=stereo',
-      'atrim=start_sample=' + sourceStart + ':end_sample=' + (sourceStart + take),
-      'asetpts=PTS-STARTPTS',
-      ...(repeat ? ['aloop=loop=-1:size=' + take, 'atrim=end_sample=' + duration] : []),
+      'aresample=' + AUDIO_MIX_SAMPLE_RATE,
+      'atrim=start_sample=' + source.start + ':end_sample=' + (source.start + take),
+      'asetpts=N/SR/TB',
+      `aeval='${stereo.join('|')}':c=stereo`,
+      // aeval 输出双精度，循环缓冲和后续混音只需 Web Audio 的 32 位浮点样本。
+      'aformat=channel_layouts=stereo:sample_fmts=fltp',
+      ...(clip.loop && take > 0
+        ? [
+            'aloop=loop=-1:size=' + take,
+            'atrim=start_sample=' + phase + ':end_sample=' + (phase + duration),
+            'asetpts=N/SR/TB',
+          ]
+        : []),
       ...(trackGainDb === 0 ? [] : ['volume=' + trackGainDb + 'dB']),
       ...clip.gains.map((gain) => {
         const { startSeconds: start, endSeconds: end, fadeInSeconds, fadeOutSeconds } = gain;
@@ -95,13 +181,14 @@ export function audioArgs(inputs: AudioInput[], targetLufs: number | undefined) 
         return `aeval='val(ch)*if(${active},${gainAmplitude(gain.gainDb)}*min(${attack},${release}),1)':c=same`;
       }),
       ...(duckGainDb === 0 ? [] : (clip.duckWindows ?? [])).map((window) => {
-        const start = window.startSeconds - clip.startSeconds;
-        const end = window.endSeconds - clip.startSeconds;
+        const origin = timeline.start / AUDIO_MIX_SAMPLE_RATE;
+        const start = window.startSeconds - origin;
+        const end = window.endSeconds - origin;
         const attack = Math.min(NARRATION_DUCKING.attackSeconds, end - start);
         const depth = 1 - gainAmplitude(duckGainDb);
         return `aeval='val(ch)*(1-${depth}*clip((t-(${start}))/${attack},0,1)*(1-clip((t-(${end}))/${NARRATION_DUCKING.releaseSeconds},0,1)))':c=same`;
       }),
-      'adelay=' + samples(clip.startSeconds) + 'S:all=1',
+      'adelay=' + timeline.start + 'S:all=1',
     ];
     return `[${i + 1}:a:0]${chain.join(',')}[a${i}]`;
   });
@@ -186,6 +273,7 @@ type ExportContext = {
   scenes: Scenes;
   preset: ExportPreset;
   audio: AudioInput[];
+  duckGainDb: number;
   temp: string;
   signal: AbortSignal;
   progress: (fraction: number) => void;
@@ -294,6 +382,7 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
           fpsDenominator: preset.fps.denominator,
           totalFrames: ctx.scenes.totalFrames,
           hasAudio: ctx.audio.length > 0,
+          duckGainDb: ctx.duckGainDb,
           ...(targetLufs === undefined ? {} : { targetLufs }),
         });
         await writeFrames(
@@ -376,13 +465,22 @@ export async function exportWorkToMp4(
     true,
     ffmpeg,
   );
-  const audio = audioInputs(work, scenes.prepared, workDirectory);
+  const audio = await audioInputs(work, scenes.prepared, workDirectory, signal, ffmpeg);
   signal.throwIfAborted();
   mkdirSync(dirname(path), { recursive: true });
   const temp = join(dirname(path), '.' + basename(path) + '.' + randomUUID() + '.tmp.mp4');
   closeSync(openSync(temp, 'wx', 0o600));
   try {
-    const ctx = { scenes, preset, audio, temp, signal, progress, rasterizer: options.rasterizer };
+    const ctx = {
+      scenes,
+      preset,
+      audio,
+      duckGainDb: effectiveDuckGainDb(work.audioMix),
+      temp,
+      signal,
+      progress,
+      rasterizer: options.rasterizer,
+    };
     if (ffmpeg) await encodeWithFfmpeg(ffmpeg, ctx);
     else await encodeWithWebCodecs(ctx);
     signal.throwIfAborted();

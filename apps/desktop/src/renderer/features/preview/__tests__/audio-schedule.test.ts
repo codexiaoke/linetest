@@ -8,7 +8,7 @@ import {
 } from '@linetest/contracts';
 import { prepareWorkScenes } from '@linetest/scene-runtime';
 import { fixture } from '../../../shared/testing';
-import { audioIntervals, scheduleClip } from '../audio-schedule';
+import { audioIntervals, resolveAudioMix, scheduleClip } from '../audio-schedule';
 
 async function intervals(
   options: {
@@ -17,6 +17,10 @@ async function intervals(
     audioMix?: WorkAudioMixConfig;
     effects?: EffectSpec[];
     playback?: unknown;
+    loopOffsetTicks?: number;
+    loopOffsetCarryTicks?: number;
+    unknownMusicDuration?: boolean;
+    voiceDurationTicks?: number;
   } = {},
 ) {
   const { view } = fixture('base');
@@ -27,7 +31,13 @@ async function intervals(
     kind: 'audio',
     location: { kind: 'archived', path: 'assets/tone.wav' },
     licenseStatus: 'owned',
-    durationTicks: 180000,
+    durationTicks: options.unknownMusicDuration ? undefined : 180000,
+  };
+  const voiceAsset = {
+    ...asset,
+    id: 'speech',
+    location: { kind: 'archived', path: 'assets/speech.wav' } as const,
+    durationTicks: options.voiceDurationTicks,
   };
   const bgm = ClipSchema.parse({
     id: 'music',
@@ -42,8 +52,12 @@ async function intervals(
           kind: 'media',
           stream: 'audio',
           assetId: asset.id,
-          sourceRange: { startTick: 30000, endTick: 210000 },
+          sourceRange: options.unknownMusicDuration
+            ? undefined
+            : { startTick: 30000, endTick: 210000 },
           playback: options.playback,
+          loopOffsetTicks: options.loopOffsetTicks,
+          loopOffsetCarryTicks: options.loopOffsetCarryTicks,
         },
       },
     ],
@@ -65,7 +79,7 @@ async function intervals(
       {
         id: 'a',
         label: '旁白',
-        payload: { kind: 'narration', text: '旁白', words: [], assetId: 'tone' },
+        payload: { kind: 'narration', text: '旁白', words: [], assetId: voiceAsset.id },
       },
     ],
   });
@@ -91,9 +105,10 @@ async function intervals(
     ),
     unresolved: [],
   };
+  const assets = [asset, voiceAsset];
   return audioIntervals(
-    await prepareWorkScenes({ ...view.work, assets: [asset], tracks }, timeline),
-    [asset],
+    await prepareWorkScenes({ ...view.work, assets, tracks }, timeline),
+    assets,
     tracks,
     options.audioMix,
   );
@@ -275,6 +290,69 @@ it('循环取段保持完整片段边界，起播按源区间取模并受实际�
   });
   expect(scheduleClip(music.timing, 4)).toBeUndefined();
 });
+
+it('首播与跳播使用裁剪相位，在短于登记周期的源尾也能正确回绕', async () => {
+  const [music] = await intervals({
+    playback: { mode: 'play', speed: 1, reverse: false, loop: true },
+    loopOffsetTicks: 60_000,
+    loopOffsetCarryTicks: 180_000,
+  });
+  if (!music) throw Error('缺少音乐');
+  expect(music.timing.loopOffsetSeconds).toBe(4);
+  expect(scheduleClip(music.timing, 0, 2)).toMatchObject({ offset: 1.5, duration: 4 });
+  expect(scheduleClip(music.timing, 0.5, 2)).toMatchObject({ offset: 0.5, duration: 3.5 });
+  expect(scheduleClip(music.timing, 2.25, 2)).toMatchObject({ offset: 0.75, duration: 1.75 });
+  expect(scheduleClip(music.timing, 0, 0.5)).toBeUndefined();
+});
+
+it('无源区间和登记时长时，循环周期不随裁剪后的片段长度缩短', async () => {
+  const [music] = await intervals({
+    playback: { mode: 'play', speed: 1, reverse: false, loop: true },
+    unknownMusicDuration: true,
+    loopOffsetTicks: 300_000,
+  });
+  if (!music) throw Error('缺少音乐');
+  expect(scheduleClip(music.timing, 0, 8)).toMatchObject({
+    offset: 5,
+    duration: 4,
+    loop: { start: 0, end: 8 },
+  });
+  expect(scheduleClip(music.timing, 0, 3)).toMatchObject({
+    offset: 2,
+    duration: 4,
+    loop: { start: 0, end: 3 },
+  });
+});
+
+it.each([undefined, 60_000])(
+  '按真实解码发声结束时间闪避，登记时长 %s',
+  async (voiceDurationTicks) => {
+    const candidates = await intervals({
+      ...(voiceDurationTicks === undefined ? {} : { voiceDurationTicks }),
+    });
+    const [music] = resolveAudioMix(
+      candidates.map((entry) => ({
+        ...entry,
+        decodedDuration: entry.timing.voice ? 0.125 : 2,
+      })),
+      -10,
+    );
+    if (!music) throw Error('缺少音乐');
+    expect(music.timing.duckWindows).toEqual([{ startSeconds: 1, endSeconds: 1.125 }]);
+    expect(scheduleClip(music.timing, 1.205)?.duck[0]?.value).toBeCloseTo(
+      (1 + 10 ** (-10 / 20)) / 2,
+    );
+    expect(scheduleClip(music.timing, 1.3)?.duck).toEqual([]);
+    const [withoutDecodedVoice] = resolveAudioMix(
+      candidates.map((entry) => ({
+        ...entry,
+        decodedDuration: entry.timing.voice ? 0 : 2,
+      })),
+      -10,
+    );
+    expect(withoutDecodedVoice?.timing.duckWindows).toBeUndefined();
+  },
+);
 
 it.each([
   { mode: 'freeze', sourceFrame: 0 },

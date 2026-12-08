@@ -11,9 +11,14 @@ import {
 } from 'mediabunny';
 import type { FrameSurface } from '@linetest/scene-runtime';
 import { SurfaceHost } from '@linetest/scene-runtime/browser';
-import { gainAmplitude, scheduleClip } from '../renderer/features/preview/audio-schedule.js';
+import {
+  AUDIO_MIX_SAMPLE_RATE,
+  gainAmplitude,
+  scheduleClip,
+  resolveAudioMix,
+} from '../renderer/features/preview/audio-schedule.js';
 import { normalizeMixedAudio } from './audio-loudness.js';
-import type { OffscreenControls } from './protocol.js';
+import type { AudioMixClip, OffscreenControls } from './protocol.js';
 
 declare global {
   interface Window {
@@ -90,7 +95,8 @@ function isOpaque(canvas: HTMLCanvasElement) {
 }
 
 async function startEncoding(input: Parameters<OffscreenControls['encodeMp4WebCodecs']>[0]) {
-  const { widthPx, heightPx, fpsNumerator, fpsDenominator, totalFrames, targetLufs } = input;
+  const { widthPx, heightPx, fpsNumerator, fpsDenominator, totalFrames, targetLufs, duckGainDb } =
+    input;
   const format = new Mp4OutputFormat();
   const frameRate = fpsNumerator / fpsDenominator;
   const quality = new Quality('high');
@@ -168,7 +174,7 @@ async function startEncoding(input: Parameters<OffscreenControls['encodeMp4WebCo
       if (nextIndex !== totalFrames) throw new Error('成片帧数不完整');
       video.close();
       if (audio) {
-        const mixed = await audio.context.startRendering();
+        const mixed = await audio.render(duckGainDb);
         if (targetLufs !== undefined) normalizeMixedAudio(mixed, targetLufs);
         await audio.track.add(mixed);
         audio.track.close();
@@ -189,7 +195,7 @@ async function startEncoding(input: Parameters<OffscreenControls['encodeMp4WebCo
 }
 
 async function createAudioMix(durationSeconds: number, format: Mp4OutputFormat) {
-  const sampleRate = 48_000;
+  const sampleRate = AUDIO_MIX_SAMPLE_RATE;
   const codec = await getFirstEncodableAudioCodec(format.getSupportedAudioCodecs(), {
     numberOfChannels: 2,
     sampleRate,
@@ -197,42 +203,50 @@ async function createAudioMix(durationSeconds: number, format: Mp4OutputFormat) 
   if (!codec) throw new Error('此环境没有可用的 MP4 音频编码器');
   const context = new OfflineAudioContext(2, Math.ceil(durationSeconds * sampleRate), sampleRate);
   const track = new AudioBufferSource({ codec, quality: new Quality('high') });
+  const clips: { timing: AudioMixClip; buffer: AudioBuffer; decodedDuration: number }[] = [];
   return {
-    context,
     track,
-    async add(...[clip, bytesBase64]: Parameters<OffscreenControls['addAudioClip']>) {
-      const bytes = Uint8Array.from(atob(bytesBase64), (c) => c.charCodeAt(0));
+    async add(clip: AudioMixClip, bytesBase64: string) {
+      const bytes = base64ToBytes(bytesBase64);
       const buffer = await context.decodeAudioData(bytes.buffer);
-      const plan = scheduleClip(clip, clip.startSeconds, buffer.duration);
-      if (!plan) return;
-      const source = context.createBufferSource();
-      source.buffer = buffer;
-      if (plan.loop) {
-        source.loop = true;
-        source.loopStart = plan.loop.start;
-        source.loopEnd = plan.loop.end;
-      }
-      let node: AudioNode = source;
-      const trackGainDb = clip.trackGainDb ?? 0;
-      if (trackGainDb !== 0) {
-        const level = context.createGain();
-        level.gain.value = gainAmplitude(trackGainDb);
-        node.connect(level);
-        node = level;
-      }
-      // 淡变和人声闪避沿用预览的线性振幅包络，串联增益以保留重叠效果。
-      for (const points of [...plan.gains, plan.duck]) {
-        if (!points.length) continue;
-        const level = context.createGain();
-        for (const { time, value, ramp } of points) {
-          if (ramp) level.gain.linearRampToValueAtTime(value, time);
-          else level.gain.setValueAtTime(value, time);
+      clips.push({ timing: clip, buffer, decodedDuration: buffer.duration });
+    },
+    async render(duckGainDb: number) {
+      // 全部音频已解码后再安排底乐，上传顺序不会影响旁白的实际闪避结束点。
+      for (const { timing: clip, buffer } of resolveAudioMix(clips, duckGainDb)) {
+        const plan = scheduleClip(clip, 0, buffer.duration);
+        if (!plan) continue;
+        const source = context.createBufferSource();
+        source.buffer = buffer;
+        if (plan.loop) {
+          source.loop = true;
+          source.loopStart = plan.loop.start;
+          source.loopEnd = plan.loop.end;
         }
-        node.connect(level);
-        node = level;
+        let node: AudioNode = source;
+        const trackGainDb = clip.trackGainDb ?? 0;
+        if (trackGainDb !== 0) {
+          const level = context.createGain();
+          level.gain.value = gainAmplitude(trackGainDb);
+          node.connect(level);
+          node = level;
+        }
+        // 淡变和人声闪避沿用预览的线性振幅包络，串联增益以保留重叠效果。
+        for (const points of [...plan.gains, plan.duck]) {
+          if (!points.length) continue;
+          const level = context.createGain();
+          for (const { time, value, ramp } of points) {
+            if (ramp) level.gain.linearRampToValueAtTime(value, time);
+            else level.gain.setValueAtTime(value, time);
+          }
+          node.connect(level);
+          node = level;
+        }
+        node.connect(context.destination);
+        source.start(plan.start, plan.offset, plan.duration);
       }
-      node.connect(context.destination);
-      source.start(plan.start, plan.offset, plan.duration);
+      clips.length = 0;
+      return context.startRendering();
     },
   };
 }

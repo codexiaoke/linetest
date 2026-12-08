@@ -49,6 +49,10 @@ function applyClipEdit(work: ProjectedWork, cmd: ClipEdit) {
       // 定格和循环直接使用源帧或源区间，只有线性播放可保留裁切前的播放原点。
       if (payload.playback?.mode === 'freeze' || payload.playback?.loop)
         delete payload.implicitPlaybackOrigin;
+      if (payload.playback?.mode !== 'play' || !payload.playback.loop) {
+        delete payload.loopOffsetTicks;
+        delete payload.loopOffsetCarryTicks;
+      }
       return;
     }
     case 'switch_take':

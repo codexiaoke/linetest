@@ -10,6 +10,14 @@ import {
 } from '@linetest/contracts';
 import type { PreparedWorkScenes } from '@linetest/scene-runtime';
 
+/** 三条管线都在 48 kHz 的采样网格上定位源入点、源出点和循环相位。 */
+export const AUDIO_MIX_SAMPLE_RATE = 48_000;
+
+/** 将秒数换算成混音采样索引。未指定源末端时保留 Infinity。 */
+export function audioSamples(seconds: number) {
+  return Math.round(seconds * AUDIO_MIX_SAMPLE_RATE);
+}
+
 /** 增益区间相对于音频起点。淡变以线性振幅计算，多个特效的振幅倍率相乘。 */
 interface GainWindow extends VoiceWindow {
   gainDb: number;
@@ -22,8 +30,11 @@ export interface AudioClipTiming {
   startSeconds: number;
   durationSeconds: number;
   sourceStartSeconds: number;
+  /** 没有显式源区间或登记长度时，无界循环以解码源尾为准。 */
   sourceDurationSeconds: number;
   loop?: boolean;
+  loopOffsetSeconds?: number;
+  voice: boolean;
   trackGainDb?: number;
   duckGainDb?: number;
   duckWindows?: VoiceWindow[];
@@ -71,8 +82,7 @@ export function audioIntervals(
     const source = payload.kind === 'media' ? payload.sourceRange : undefined;
     const sourceStart = source?.startTick ?? 0;
     const { startTick, endTick } = clip.timing.range;
-    const defaultEnd =
-      (loop ? asset.durationTicks : undefined) ?? sourceStart + endTick - startTick;
+    const defaultEnd = loop ? Infinity : sourceStart + endTick - startTick;
     const sourceEnd = Math.min(source?.endTick ?? defaultEnd, asset.durationTicks ?? Infinity);
     if (sourceEnd <= sourceStart) return [];
     return [
@@ -103,6 +113,7 @@ export function audioIntervals(
   const intervals = clips.map((entry) => {
     const { clip, asset, track, loop, startTick, endTick, sourceStart, sourceEnd, lead, tail } =
       entry;
+    const { payload } = clip;
     const audioStart = startTick - lead;
     const duration = endTick - startTick + lead + tail;
     const sourceOut =
@@ -128,42 +139,77 @@ export function audioIntervals(
       sourceStartSeconds: (sourceStart - lead) / TICKS_PER_SECOND,
       sourceDurationSeconds: sourceDuration / TICKS_PER_SECOND,
       ...(loop ? { loop } : {}),
+      ...(loop && payload.kind === 'media' && payload.loopOffsetTicks !== undefined
+        ? {
+            loopOffsetSeconds:
+              (payload.loopOffsetTicks + (payload.loopOffsetCarryTicks ?? 0)) / TICKS_PER_SECOND,
+          }
+        : {}),
+      voice: track.kind === 'voice',
       ...(track.gainDb === undefined ? {} : { trackGainDb: track.gainDb }),
       gains,
     };
-    return {
-      timing,
-      asset,
-      voice: track.kind === 'voice',
-      endSeconds:
-        (audioStart + (loop ? duration : Math.min(duration, sourceDuration))) / TICKS_PER_SECOND,
-    };
+    return { timing, asset };
   });
-  const duckGainDb = effectiveDuckGainDb(audioMix);
+  return resolveAudioMix(intervals, effectiveDuckGainDb(audioMix));
+}
+
+/** 源窗口以解码末端为上限，源入点和窗口长度使用 48 kHz 整数样本。 */
+export function audioSourceSamples(clip: AudioClipTiming, decodedDuration = Infinity) {
+  const start = audioSamples(clip.sourceStartSeconds);
+  const end = audioSamples(
+    Math.min(clip.sourceStartSeconds + clip.sourceDurationSeconds, decodedDuration),
+  );
+  return { start, length: Math.max(0, end - start) };
+}
+
+/** 先换算绝对边界再相减，避免切点落在样本之间时两个片段各自舍入而漏播或重播。 */
+export function audioTimelineSamples(clip: AudioClipTiming) {
+  const start = audioSamples(clip.startSeconds);
+  const end = audioSamples(clip.startSeconds + clip.durationSeconds);
+  const origin = audioSamples(clip.startSeconds - (clip.loopOffsetSeconds ?? 0));
+  return { start, end, phase: start - origin };
+}
+
+/** 用解码源尾收紧各片段的发声结束时间，再重建闪避包络。未探测的素材沿用登记上限。 */
+export function resolveAudioMix<T extends { timing: AudioClipTiming; decodedDuration?: number }>(
+  entries: readonly T[],
+  duckGainDb: number,
+) {
+  const intervals = entries.map((entry) => {
+    const { timing } = entry;
+    const { length } = audioSourceSamples(timing, entry.decodedDuration);
+    const { start, end } = audioTimelineSamples(timing);
+    const endSample = timing.loop && length > 0 ? end : Math.min(end, start + length);
+    return { ...entry, endSeconds: endSample / AUDIO_MIX_SAMPLE_RATE };
+  });
   const windows =
     duckGainDb === 0
       ? []
       : narrationDuckWindows(
           intervals
-            .filter((interval) => interval.voice)
+            .filter(({ timing }) => timing.voice)
             .map(({ timing, endSeconds }) => ({
-              startSeconds: timing.startSeconds,
+              startSeconds: audioSamples(timing.startSeconds) / AUDIO_MIX_SAMPLE_RATE,
               endSeconds,
             })),
         );
-  return intervals.map(({ timing, asset, voice, endSeconds }) => {
-    const duckWindows = voice
+  return intervals.map((entry) => {
+    const timing = { ...entry.timing };
+    delete timing.duckWindows;
+    delete timing.duckGainDb;
+    const duckWindows = timing.voice
       ? []
       : windows.filter(
           (window) =>
-            window.startSeconds < endSeconds &&
+            window.startSeconds < entry.endSeconds &&
             window.endSeconds + NARRATION_DUCKING.releaseSeconds > timing.startSeconds,
         );
     if (duckWindows.length) {
       timing.duckWindows = duckWindows;
       timing.duckGainDb = duckGainDb;
     }
-    return { timing, asset, endSeconds };
+    return { ...entry, timing };
   });
 }
 
@@ -242,37 +288,31 @@ export function scheduleClip(
   playheadSeconds: number,
   bufferDuration = Infinity,
 ) {
-  const start = Math.max(playheadSeconds, clip.startSeconds);
-  const sourceDuration = Math.min(
-    bufferDuration - clip.sourceStartSeconds,
-    clip.sourceDurationSeconds,
-  );
-  const end =
-    clip.startSeconds +
-    (clip.loop ? clip.durationSeconds : Math.min(clip.durationSeconds, sourceDuration));
-  if (sourceDuration <= 0 || start >= end) return;
-  const elapsed = start - clip.startSeconds;
-  let offset = elapsed;
-  if (clip.loop) {
-    offset = elapsed % sourceDuration;
-    // 秒数换算的舍入误差不能把整圈起播误判成上一圈末尾。
-    if (sourceDuration - offset <= Number.EPSILON * Math.max(start, sourceDuration) * 4) offset = 0;
-  }
+  const source = audioSourceSamples(clip, bufferDuration);
+  const timeline = audioTimelineSamples(clip);
+  const first = Math.max(audioSamples(playheadSeconds), timeline.start);
+  const last = clip.loop ? timeline.end : Math.min(timeline.end, timeline.start + source.length);
+  if (source.length <= 0 || first >= last) return;
+  const origin = timeline.start / AUDIO_MIX_SAMPLE_RATE;
+  const start = Math.max(playheadSeconds, first / AUDIO_MIX_SAMPLE_RATE);
+  const end = last / AUDIO_MIX_SAMPLE_RATE;
+  const elapsed = first - timeline.start + timeline.phase;
+  // 裁剪相位与播放头经过的样本数相加，在真正可解码的源区间内取模。
+  const offset = clip.loop ? elapsed % source.length : elapsed;
   const duckDb = clip.duckGainDb ?? 0;
   return {
     start,
-    offset: clip.sourceStartSeconds + offset,
-    duration: end - start,
+    offset: (source.start + offset) / AUDIO_MIX_SAMPLE_RATE,
+    duration: (last - first) / AUDIO_MIX_SAMPLE_RATE,
     loop: clip.loop
-      ? { start: clip.sourceStartSeconds, end: clip.sourceStartSeconds + sourceDuration }
+      ? {
+          start: source.start / AUDIO_MIX_SAMPLE_RATE,
+          end: (source.start + source.length) / AUDIO_MIX_SAMPLE_RATE,
+        }
       : undefined,
     gains: clip.gains
-      .filter(
-        (gain) =>
-          clip.startSeconds + gain.endSeconds > start &&
-          clip.startSeconds + gain.startSeconds < end,
-      )
-      .map((gain) => gainEnvelope(gain, clip.startSeconds, start)),
+      .filter((gain) => origin + gain.endSeconds > start && origin + gain.startSeconds < end)
+      .map((gain) => gainEnvelope(gain, origin, start)),
     duck: duckDb === 0 ? [] : duckEnvelope(clip.duckWindows ?? [], duckDb, start, end),
   };
 }

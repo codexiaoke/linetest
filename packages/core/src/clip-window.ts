@@ -1,4 +1,11 @@
-import type { AnchorSpec, Clip, MediaPayload, TickRange, WorkCommand } from '@linetest/contracts';
+import type {
+  AnchorSpec,
+  AssetRecord,
+  Clip,
+  MediaPayload,
+  TickRange,
+  WorkCommand,
+} from '@linetest/contracts';
 import { cueOffset, resolveClipRanges, type ProjectedWork } from './timeline-resolver.js';
 
 /** 节点、词和特效均使用片段局部 Tick。裁剪交集后将原点平移到新入点。 */
@@ -8,10 +15,28 @@ function intersect(range: TickRange, start: number, end: number): TickRange | un
   return startTick < endTick ? { startTick, endTick } : undefined;
 }
 
-function cropMedia(payload: MediaPayload, start: number, end: number, oldDuration: number) {
+function cropMedia(
+  payload: MediaPayload,
+  start: number,
+  end: number,
+  oldDuration: number,
+  asset: AssetRecord | undefined,
+) {
   const playback = payload.playback;
-  // 定格按源帧寻址，循环使用原始循环区间；只有线性播放能直接裁剪源区间。
-  if (playback?.mode === 'freeze' || playback?.loop) return;
+  if (playback?.mode === 'freeze') return;
+  if (playback?.loop) {
+    // 循环仍读取原始源区间。保留折去的刻度，实际解码周期更短时才能重算切点相位。
+    if (start > 0 && (asset?.kind === 'audio' || payload.stream === 'audio')) {
+      const elapsed = (payload.loopOffsetTicks ?? 0) + (payload.loopOffsetCarryTicks ?? 0) + start;
+      const source = payload.sourceRange;
+      const span = source ? source.endTick - source.startTick : asset?.durationTicks;
+      const offset = span ? elapsed % span : elapsed;
+      payload.loopOffsetTicks = offset;
+      if (offset < elapsed) payload.loopOffsetCarryTicks = elapsed - offset;
+      else delete payload.loopOffsetCarryTicks;
+    }
+    return;
+  }
   const speed = playback?.speed ?? 1;
   const origin = payload.implicitPlaybackOrigin;
   const explicitRange = origin ? undefined : payload.sourceRange;
@@ -61,7 +86,7 @@ export function cropClipWindow(
     } else if (payload.kind === 'media') {
       const asset = work.assets.find((item) => item.id === payload.assetId);
       if (asset?.kind !== 'image' && asset?.kind !== 'font')
-        cropMedia(payload, start, end, oldRange.endTick - oldRange.startTick);
+        cropMedia(payload, start, end, oldRange.endTick - oldRange.startTick, asset);
     } else if (payload.kind === 'primitive_scene') {
       payload.actions = payload.actions.flatMap((action) => {
         if ('anchor' in action.timing) return [action];

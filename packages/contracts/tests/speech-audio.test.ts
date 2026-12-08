@@ -6,6 +6,7 @@ import {
   CustomHttpResponseModeSchema,
   DesktopRequestSchema,
   EffectSpecSchema,
+  MediaPayloadSchema,
   NARRATION_DUCKING,
   ProjectedWorkSchema,
   PronunciationRuleSchema,
@@ -78,6 +79,30 @@ const legacyGain = {
   gainDb: -3,
 };
 const legacyTrack = { id: 'voiceover', title: '旁白', kind: 'voice', clips: [] };
+
+it('循环相位兼容旧媒体，只能随循环播放保存', () => {
+  const media = { kind: 'media', stream: 'audio', assetId: asset.id };
+  const loop = { mode: 'play', speed: 1, reverse: false, loop: true };
+  expect(MediaPayloadSchema.parse(media)).toEqual(media);
+  expect(
+    MediaPayloadSchema.parse({
+      ...media,
+      playback: loop,
+      loopOffsetTicks: 0,
+      loopOffsetCarryTicks: 60_000,
+    }),
+  ).toMatchObject({ loopOffsetTicks: 0, loopOffsetCarryTicks: 60_000 });
+  for (const fields of [
+    { loopOffsetTicks: 0 },
+    { playback: { ...loop, loop: false }, loopOffsetTicks: 0 },
+    { playback: { mode: 'freeze', sourceFrame: 0 }, loopOffsetTicks: 0 },
+    { playback: loop, loopOffsetTicks: -1 },
+    { playback: loop, loopOffsetTicks: 0.5 },
+    { playback: loop, loopOffsetCarryTicks: 60_000 },
+    { playback: loop, loopOffsetTicks: Number.MAX_SAFE_INTEGER, loopOffsetCarryTicks: 1 },
+  ])
+    expect(MediaPayloadSchema.safeParse({ ...media, ...fields }).success).toBe(false);
+});
 
 describe('语音配置', () => {
   it.each(driverKinds)('接受 %s 驱动并启用缺省配置', (driver) => {

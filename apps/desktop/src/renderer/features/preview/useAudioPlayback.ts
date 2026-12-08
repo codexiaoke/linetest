@@ -1,10 +1,17 @@
 import { useContext, useEffect } from 'react';
 import type { PreparedWorkScenes } from '@linetest/scene-runtime';
-import type { AssetRecord, WorkAudioMixConfig } from '@linetest/contracts';
+import {
+  effectiveDuckGainDb,
+  NARRATION_DUCKING,
+  type AssetRecord,
+  type WorkAudioMixConfig,
+} from '@linetest/contracts';
 import { AssetReaderContext } from '../../shared/state';
 import {
+  AUDIO_MIX_SAMPLE_RATE,
   audioIntervals,
   gainAmplitude,
+  resolveAudioMix,
   scheduleClip,
   type AudioTrackControls,
 } from './audio-schedule';
@@ -32,21 +39,50 @@ export function useAudioPlayback(
     }
     async function play() {
       if (!scene || !cache) return;
-      const clips = audioIntervals(scene, assets, tracks, audioMix).filter(
-        (c) => c.endSeconds > position(),
+      const start = position();
+      const duckGainDb = effectiveDuckGainDb(audioMix);
+      const intervals = audioIntervals(scene, assets, tracks, audioMix);
+      // 保留仍影响底乐的整段人声，包括跳播前已结束、但可能参与合并的相邻短句。
+      const earliestVoice = intervals.reduce((earliest, { timing, endSeconds }) => {
+        if (endSeconds <= start) return earliest;
+        const window = timing.duckWindows?.find(
+          (window) => window.endSeconds + NARRATION_DUCKING.releaseSeconds > start,
+        );
+        return Math.min(earliest, window?.startSeconds ?? Infinity);
+      }, Infinity);
+      const clips = intervals.filter(
+        ({ timing, endSeconds }) =>
+          endSeconds > start || (timing.voice && endSeconds > earliestVoice),
       );
       if (!clips.length) return;
-      const audio = new AudioContext();
+      const audio = new AudioContext({ sampleRate: AUDIO_MIX_SAMPLE_RATE });
       context = audio;
+      const decoded = clips.map(({ timing, asset }) => ({
+        timing,
+        buffer: cache.get(asset).audio().catch(failed),
+      }));
       await audio.resume();
       if (closed) return;
+      // 只有会被闪避的底乐等待人声解码，且保留播放头之前尚未释放的尾音。
+      const ducked =
+        earliestVoice !== Infinity &&
+        Promise.all(
+          decoded.map(async (clip) =>
+            clip.timing.voice
+              ? { ...clip, decodedDuration: (await clip.buffer)?.duration ?? 0 }
+              : clip,
+          ),
+        ).then((entries) => resolveAudioMix(entries, duckGainDb));
       await Promise.all(
-        clips
-          .map(async (clip) => {
-            const buffer = await cache.get(clip.asset).audio();
+        decoded
+          .map(async (clip, index) => {
+            const buffer = await clip.buffer;
+            if (!buffer || closed) return;
+            const adjusted = ducked && clip.timing.duckWindows ? (await ducked)[index] : undefined;
             if (closed) return;
+            const timing = adjusted?.timing ?? clip.timing;
             const head = position();
-            const plan = scheduleClip(clip.timing, head, buffer.duration);
+            const plan = scheduleClip(timing, head, buffer.duration);
             if (!plan) return;
             const now = audio.currentTime;
             const source = audio.createBufferSource();
@@ -57,7 +93,7 @@ export function useAudioPlayback(
               source.loopEnd = plan.loop.end;
             }
             const levels: GainNode[] = [];
-            const trackGainDb = clip.timing.trackGainDb ?? 0;
+            const trackGainDb = timing.trackGainDb ?? 0;
             if (trackGainDb !== 0) {
               const level = audio.createGain();
               level.gain.value = gainAmplitude(trackGainDb);

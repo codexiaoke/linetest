@@ -1,7 +1,7 @@
 import type { FrameSurface } from '@linetest/scene-runtime';
 import type { AudioClipTiming } from '../renderer/features/preview/audio-schedule.js';
 
-/** 宿主发送的音频取段、循环与混音参数，与预览使用同一份时间和增益定义。 */
+/** 宿主发送的源窗口、累计循环相位与混音参数，离屏端用解码源尾重算闪避。 */
 export type AudioMixClip = AudioClipTiming;
 
 /** 每个离屏页只服务一次任务；相同帧省略 PNG 时继续采样已有画布。仅在封装完成后读取成片分块。 */
@@ -24,6 +24,8 @@ export interface OffscreenControls {
     fpsDenominator: number;
     totalFrames: number;
     hasAudio: boolean;
+    /** 人声闪避目标增益（dB），0 表示关闭。 */
+    duckGainDb: number;
     /** 仅启用响度归一化时传入目标 LUFS，离屏页对全片混音 PCM 执行近似计算。 */
     targetLufs?: number;
   }): Promise<void>;

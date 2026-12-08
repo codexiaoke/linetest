@@ -31,7 +31,8 @@ function applyClipEdit(work: ProjectedWork, cmd: ClipEdit) {
         cursor = index + word.text.length;
         return true;
       });
-      take.payload = { kind: 'narration', text: cmd.text, words };
+      take.payload = { ...take.payload, text: cmd.text, words };
+      delete take.payload.assetId;
       return;
     }
     case 'switch_take':

@@ -62,3 +62,11 @@ export type {
   MediaSource,
   MediaClicks,
 } from './frame-types.js';
+
+export {
+  DEFAULT_SCENE_PACK_REGISTRY,
+  ScenePackRegistry,
+  type ScenePackDefinition,
+  type ScenePackWidgetContext,
+  type ScenePackWidgetRenderer,
+} from './scene-packs.js';

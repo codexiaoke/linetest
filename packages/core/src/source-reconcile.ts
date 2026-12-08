@@ -2,11 +2,13 @@ import {
   NarrationPayloadSchema,
   WorkDocumentSchema,
   type AnchorSpec,
+  type ClipReviewFlag,
+  type ProvenanceSource,
   type NarrationWord,
   type WorkDocument,
 } from '@linetest/contracts';
 import { clipAnchors } from './clip-window.js';
-import { resolveClipRanges } from './timeline-resolver.js';
+import { cueOffset, resolveClipRanges } from './timeline-resolver.js';
 import { locateClip, requireItem } from './work-lookup.js';
 
 /** 复核项保留原引用，元素和候选 ID 可准确定位失去词锚点的动作或特效。 */
@@ -156,4 +158,115 @@ export function reconcileCodeLines(
     affectedClipIds: [...affected],
     unresolvedAnchors: [],
   };
+}
+
+/** 源扫描报告按片段列出可持久化标记，并保留失效引用的候选身份。 */
+export interface ProvenanceReconcileResult extends SourceReconcileResult {
+  warnings: { clipId: string; reviewFlag: ClipReviewFlag }[];
+}
+
+function sourceKey(source: ProvenanceSource): string {
+  switch (source.kind) {
+    case 'code':
+    case 'data':
+      return source.file;
+    case 'screenshot':
+      return source.origin;
+    case 'asset':
+      return source.assetId;
+  }
+}
+
+/** 以文件路径、截图来源或素材 ID 查询最新指纹；按出处 ID 提供的指纹可覆盖单条绑定。
+ * 指纹仅表明出处变化，失锚以传入作品内已采用的节点与词为准。已知失效的引用仍保留原样。
+ */
+export function reconcileProvenanceChanges(
+  work: WorkDocument,
+  changedFingerprints: ReadonlyMap<string, string>,
+  nowIso: string,
+): ProvenanceReconcileResult {
+  const clips = work.tracks.flatMap(({ clips }) => clips);
+  const byId = new Map(clips.map((clip) => [clip.id, clip]));
+  const changed = new Map<string, string[]>();
+  for (const clip of clips) {
+    const ids = clip.provenance.flatMap(({ id, source, contentSha256 }) => {
+      const latest = changedFingerprints.get(id) ?? changedFingerprints.get(sourceKey(source));
+      return latest !== undefined &&
+        contentSha256 !== undefined &&
+        latest.toLowerCase() !== contentSha256.toLowerCase()
+        ? [id]
+        : [];
+    });
+    if (ids.length) changed.set(clip.id, ids);
+  }
+  if (!changed.size) return { work, affectedClipIds: [], unresolvedAnchors: [], warnings: [] };
+
+  const { invalid } = resolveClipRanges(work);
+  function changedUpstream(id: string): string[] {
+    const visited = new Set<string>();
+    const ids = new Set<string>();
+    let current: string | undefined = id;
+    while (current !== undefined && !visited.has(current)) {
+      visited.add(current);
+      for (const entry of changed.get(current) ?? []) ids.add(entry);
+      current = invalid.has(current) ? byId.get(current)?.anchor?.targetClipId : undefined;
+    }
+    return [...ids];
+  }
+
+  const unresolvedAnchors: SourceReviewAnchor[] = [];
+  const warnings: ProvenanceReconcileResult['warnings'] = [];
+  const flags = new Map<string, ClipReviewFlag>();
+  for (const clip of clips) {
+    const provenanceIds = new Set(changed.get(clip.id));
+    const unanchoredActionIds = new Set<string>();
+    for (const { anchor, elementId, takeId } of clipAnchors(clip)) {
+      const target = byId.get(anchor.targetClipId);
+      if (
+        target &&
+        !invalid.has(target.id) &&
+        cueOffset(target, anchor.cueId) !== undefined &&
+        (anchor !== clip.anchor || !invalid.has(clip.id))
+      )
+        continue;
+      const upstream = changedUpstream(anchor.targetClipId);
+      if (!changed.has(clip.id) && !upstream.length) continue;
+      for (const id of upstream) provenanceIds.add(id);
+      unresolvedAnchors.push({
+        clipId: clip.id,
+        anchor,
+        ...(elementId && { elementId }),
+        ...(takeId && { takeId }),
+      });
+      if (takeId && elementId) unanchoredActionIds.add(elementId);
+    }
+    if (!provenanceIds.size) continue;
+    const previous = clip.reviewFlag?.status === 'needs_review' ? clip.reviewFlag : undefined;
+    const flag: ClipReviewFlag = {
+      status: 'needs_review',
+      reason: '外部来源内容已变更，请核对画面及动作挂靠',
+      provenanceIds: [...new Set([...(previous?.provenanceIds ?? []), ...provenanceIds])],
+      markedAt: nowIso,
+      unanchoredActionIds: [
+        ...new Set([...(previous?.unanchoredActionIds ?? []), ...unanchoredActionIds]),
+      ],
+    };
+    flags.set(clip.id, flag);
+    warnings.push({ clipId: clip.id, reviewFlag: flag });
+  }
+  const updated = {
+    ...work,
+    tracks: work.tracks.map((track) =>
+      track.clips.some(({ id }) => flags.has(id))
+        ? {
+            ...track,
+            clips: track.clips.map((clip) => {
+              const reviewFlag = flags.get(clip.id);
+              return reviewFlag ? { ...clip, reviewFlag } : clip;
+            }),
+          }
+        : track,
+    ),
+  };
+  return { work: updated, affectedClipIds: [...flags.keys()], unresolvedAnchors, warnings };
 }

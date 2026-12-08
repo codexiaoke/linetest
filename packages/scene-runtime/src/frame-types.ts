@@ -155,6 +155,9 @@ export interface TextPart {
   fontWeight?: number;
   colorHex?: string;
   textAnchor?: 'start' | 'middle' | 'end';
+  /** 字幕副行独立居中排字，关键词可使用影院发光效果。 */
+  subtitleLine?: 'secondary';
+  subtitleHighlight?: true;
   /** 窗口栏和行号允许使用辅助字号，超框仍参与质检。 */
   chrome?: boolean;
 }
@@ -190,6 +193,8 @@ export type Part =
 export interface FrameElement {
   id: string;
   kind: PrimitiveObject['kind'] | 'subtitle' | 'custom_scene';
+  /** 影院字幕的渐变和描边由 SVG 合成层绘制。 */
+  subtitleStyle?: 'cinema';
   morphId?: string;
   morph?: { stageBox: Box; rotationDegrees: number };
   box: Box;

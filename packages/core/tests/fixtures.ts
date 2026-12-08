@@ -4,6 +4,7 @@ import {
   type AssetRecord,
   type Clip,
   type ClipPayload,
+  type NarrationPayload,
   type Track,
   type Transform,
   type WorkDocument,
@@ -17,7 +18,7 @@ export const asset: AssetRecord = {
   licenseStatus: 'unconfirmed',
 };
 
-export const narration: ClipPayload = {
+export const narration: NarrationPayload = {
   kind: 'narration',
   text: '甲乙',
   words: [

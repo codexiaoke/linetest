@@ -14,6 +14,7 @@ import { clipLayout, evaluateMedia, frameTick } from './media.js';
 import { evaluatePrimitives } from './primitives/index.js';
 import { textPart } from './primitives/parts.js';
 import { evaluateSubtitle } from './subtitles.js';
+import { DEFAULT_SCENE_PACK_REGISTRY, type ScenePackRegistry } from './scene-packs.js';
 import { applyTransition, transitionAt } from './transitions.js';
 
 function evaluateLayer(
@@ -24,7 +25,9 @@ function evaluateLayer(
   view: FrameViewport,
   clicks: MediaClicks,
   customScenes: CustomSceneSources,
-  subtitleRow: number,
+  subtitleOffset: number,
+  subtitleReserveRatio: number,
+  scenePacks: ScenePackRegistry,
 ): FrameLayer | undefined {
   const { payload, trackKind } = clip;
   if (trackKind === 'audio') return;
@@ -50,17 +53,12 @@ function evaluateLayer(
   // 首末可见帧对应进度两端，单帧场景直接展示完整信息。
   const progress = totalFrames <= 1 ? 1 : localFrame / (totalFrames - 1);
   if (trackKind === 'voice' || trackKind === 'cue') {
-    layer.elements = evaluateSubtitle(clip, tick, box, view, subtitleRow, work.theme.subtitleStyle);
+    layer.elements = evaluateSubtitle(clip, tick, box, view, subtitleOffset, work.theme);
     if (!layer.elements.length) return;
   } else if (payload.kind === 'primitive_scene') {
     const phase = clamp(
       (tick - clip.timing.range.startTick) /
         (clip.timing.range.endTick - clip.timing.range.startTick),
-    );
-    const reserveSubtitleBand = work.clips.some(
-      (c) =>
-        (c.trackKind === 'voice' || c.trackKind === 'cue') &&
-        ((c.payload.kind === 'narration' && c.payload.text.trim().length > 0) || c.cues.length > 0),
     );
     layer.elements = evaluatePrimitives(
       payload.objects,
@@ -71,7 +69,8 @@ function evaluateLayer(
       box,
       view,
       work.theme,
-      reserveSubtitleBand,
+      subtitleReserveRatio,
+      { registry: scenePacks, frame: localFrame },
     );
   } else if (payload.kind === 'media') {
     const media = evaluateMedia(work, clip, tick, box, transform);
@@ -188,6 +187,7 @@ export function evalFrame(
   viewport: FrameViewport,
   mediaClicks: MediaClicks = {},
   customScenes: CustomSceneSources = {},
+  scenePacks: ScenePackRegistry = DEFAULT_SCENE_PACK_REGISTRY,
 ): EvaluatedFrame {
   if (!Number.isSafeInteger(frameIndex) || frameIndex < 0)
     throw new RangeError('帧号必须是非负安全整数');
@@ -222,8 +222,30 @@ export function evalFrame(
     active.add(t.to.id);
     return [t];
   });
+  const captions = prepared.clips.filter(
+    ({ trackKind }) => trackKind === 'voice' || trackKind === 'cue',
+  );
+  const bilingual = captions.some(
+    ({ payload }) =>
+      payload.kind === 'narration' && Boolean(payload.text.trim() && payload.secondaryText?.trim()),
+  );
+  const hasCaption = captions.some(
+    ({ payload, cues }) =>
+      cues.length > 0 ||
+      (payload.kind === 'narration' &&
+        Boolean(payload.text.trim() || payload.secondaryText?.trim())),
+  );
+  const subtitleReserveRatio = hasCaption
+    ? viewport.aspectRatio === '9:16'
+      ? bilingual
+        ? 0.075
+        : 0.065
+      : bilingual
+        ? 0.12
+        : 0.095
+    : 0;
   const layers: FrameLayer[] = [];
-  let subtitleRow = 0;
+  let subtitleOffset = 0;
   for (const clip of prepared.clips) {
     if (!active.has(clip.id)) continue;
     const sample = clamp(tick, clip.timing.range.startTick, clip.timing.range.endTick - 1);
@@ -235,10 +257,17 @@ export function evalFrame(
       viewport,
       mediaClicks,
       customScenes,
-      subtitleRow,
+      subtitleOffset,
+      subtitleReserveRatio,
+      scenePacks,
     );
     if (!layer) continue;
-    if (layer.trackKind === 'cue' || layer.trackKind === 'voice') subtitleRow++;
+    if (layer.trackKind === 'cue' || layer.trackKind === 'voice') {
+      const subtitle = layer.elements[0];
+      if (subtitle)
+        subtitleOffset +=
+          subtitle.height + (prepared.theme.subtitleStyle === 'pill' ? subtitle.height * 0.16 : 0);
+    }
     layers.push(layer);
   }
   // 同轨转场的来镜覆盖去镜，作品轨道按语义依次叠放，稳定排序保留同类轨的作者顺序。

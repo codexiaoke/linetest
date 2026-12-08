@@ -9,6 +9,7 @@ import type {
 } from '../frame-types.js';
 import { relativeBox, safeArea } from '../geometry.js';
 import { mix } from '../math-sampling.js';
+import type { ScenePackRegistry } from '../scene-packs.js';
 import {
   latest,
   matches,
@@ -33,7 +34,7 @@ function objectBox(
   viewport: FrameViewport,
   count: number,
   index: number,
-  reserveSubtitleBand = false,
+  subtitleReserveRatio: number,
 ): Box {
   const safe = safeArea(viewport);
   const base = relativeBox(layer, {
@@ -43,8 +44,8 @@ function objectBox(
     height: safe.height / viewport.heightPx,
   });
   const subtitleReserve =
-    reserveSubtitleBand && layer.y + layer.height >= safe.y + safe.height - 1
-      ? viewport.heightPx * (viewport.aspectRatio === '9:16' ? 0.065 : 0.095)
+    layer.y + layer.height >= safe.y + safe.height - 1
+      ? viewport.heightPx * subtitleReserveRatio
       : 0;
   const inner =
     subtitleReserve > 0
@@ -158,6 +159,7 @@ function content(
   samples: ActionSample[],
   unit: number,
   surface: string,
+  pack: { registry: ScenePackRegistry; frame: number; theme: EvaluatedFrame['theme'] },
 ): Part[] {
   const highlight = latest(samples, 'highlight')?.progress ?? 0;
   const card = (glow = highlight) =>
@@ -255,8 +257,17 @@ function content(
       return mascotParts(object, box, font, phase, samples);
     case 'kanban_board':
       return [card(0), ...kanbanParts(object, box, font, progress, samples)];
-    case 'pack_widget':
-      throw new Error(`尚未接入原语包渲染：${object.packId}/${object.widgetId}`);
+    case 'pack_widget': {
+      const render = pack.registry.resolve(object.packId, object.widgetId);
+      const markup = render(object, {
+        width: box.width,
+        height: box.height,
+        frame: pack.frame,
+        progress,
+        theme: pack.theme,
+      });
+      return [{ kind: 'svg', markup, opacity: 1 }];
+    }
   }
 }
 
@@ -269,7 +280,8 @@ export function evaluatePrimitives(
   layer: Box,
   viewport: FrameViewport,
   theme: EvaluatedFrame['theme'],
-  reserveSubtitleBand = false,
+  subtitleReserveRatio: number,
+  pack: { registry: ScenePackRegistry; frame: number },
 ): FrameElement[] {
   // 边框与装饰以 1080 短边画幅为基准，720p 预览与 4K 导出保持相同相对尺度。
   const unit = Math.min(viewport.widthPx, viewport.heightPx) / 1080;
@@ -284,7 +296,7 @@ export function evaluatePrimitives(
       })
       .join('');
   return objects.map((object, index) => {
-    const box = objectBox(layer, viewport, objects.length, index, reserveSubtitleBand);
+    const box = objectBox(layer, viewport, objects.length, index, subtitleReserveRatio);
     const samples = sampleActions(
       actions.filter((a) => a.action.targetId === object.id),
       tick,
@@ -296,7 +308,10 @@ export function evaluatePrimitives(
     );
     const pad = font * 0.55;
     const local = { x: 0, y: 0, width: box.width, height: box.height };
-    const parts = content(object, local, font, pad, phase, progress, samples, unit, surface);
+    const parts = content(object, local, font, pad, phase, progress, samples, unit, surface, {
+      ...pack,
+      theme,
+    });
     const count = latest(samples, 'count');
     if (count && object.kind !== 'metric_hud' && object.kind !== 'data_chart')
       parts.push(

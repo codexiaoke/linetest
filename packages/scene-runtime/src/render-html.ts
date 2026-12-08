@@ -13,15 +13,9 @@ import { center, intersection, textEm } from './geometry.js';
 import { isDarkBackground } from './theme.js';
 import { clamp, hashStableSeed, sampleSpring } from './math-sampling.js';
 import { FORMULA_STYLE } from './formula-style.js';
+import { escapeMarkup as escape } from './escape-markup.js';
 
 type Theme = EvaluatedFrame['theme'];
-const escape = (v: string) =>
-  v
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
 const attrs = (b: Box) => `x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}"`;
 const rect = (b: Box, extra: string) => `<rect ${attrs(b)} ${extra}/>`;
 // 引号、控制符和 CSS 元字符转义后只作为一个字体家族名使用。
@@ -45,15 +39,18 @@ const FONT_STACKS = {
   mono: "ui-monospace, 'JetBrains Mono', 'SFMono-Regular', monospace",
   sans: 'system-ui, sans-serif',
 };
-function renderText(p: TextPart, theme: Theme, glyphs: string): string {
+function renderText(p: TextPart, theme: Theme, glyphs: string, outline = false): string {
   const anchor = p.textAnchor ?? 'start';
   let x = p.box.x;
   if (anchor === 'middle') x += p.box.width / 2;
   if (anchor === 'end') x += p.box.width;
   const family = p.fontFamily ? ` font-family="${FONT_STACKS[p.fontFamily]}"` : '';
   const weight = p.fontWeight ? ` font-weight="${p.fontWeight}"` : '';
+  const stroke = outline
+    ? ` stroke="#080b12" stroke-width="${p.fontPx * 0.085}" stroke-linejoin="round" paint-order="stroke fill" style="filter:drop-shadow(0 ${p.fontPx * 0.045}px ${p.fontPx * 0.1}px #080b12)"`
+    : '';
   // 中央基线对齐整个行框，为中英文的上伸和下行字形同时预留空间。
-  return `<text x="${x}" y="${p.box.y + p.box.height / 2}" dominant-baseline="central" text-anchor="${anchor}" font-size="${p.fontPx}"${family}${weight} fill="${escape(p.colorHex ?? theme[p.ink])}" opacity="${p.opacity}" xml:space="preserve">${glyphs}</text>`;
+  return `<text x="${x}" y="${p.box.y + p.box.height / 2}" dominant-baseline="central" text-anchor="${anchor}" font-size="${p.fontPx}"${family}${weight}${stroke} fill="${escape(p.colorHex ?? theme[p.ink])}" opacity="${p.opacity}" xml:space="preserve">${glyphs}</text>`;
 }
 function renderPart(p: Part, theme: Theme, id: string, arrowId: string): string {
   if (p.opacity <= 0) return '';
@@ -102,22 +99,33 @@ function renderElement(e: FrameElement, theme: Theme, id: string, arrowId: strin
   const rotate = rotation ? ` transform="rotate(${rotation} ${c.x} ${c.y})"` : '';
   let content: string;
   if (e.kind === 'subtitle') {
-    // 单行字幕的逐词色块由 SVG 连续排字，连字和字距都使用作品字体自身的度量。
+    // 每行通过 SVG 连续排字并独立居中，保留字体自身的连字与字距。
+    const cinema = e.subtitleStyle === 'cinema';
     const runs = e.parts.filter((p) => p.kind === 'text');
     const band = e.parts.filter((p) => p.kind !== 'text');
-    content = band.map((p, i) => renderPart(p, theme, id + 'p' + i, arrowId)).join('');
-    const first = runs[0];
-    if (first) {
-      const spans = runs
-        .map(
-          (p) =>
-            `<tspan fill="${escape(p.colorHex ?? theme[p.ink])}">${escape(p.text.replaceAll('\t', '    '))}</tspan>`,
-        )
+    content = cinema
+      ? `<defs><radialGradient id="${id}shade" cy=".52" r=".48"><stop stop-color="#060910" stop-opacity=".52"/><stop offset="1" stop-color="#060910" stop-opacity="0"/></radialGradient></defs>` +
+        rect({ x: 0, y: 0, width: e.width, height: e.height }, `fill="url(#${id}shade)"`)
+      : band.map((p, i) => renderPart(p, theme, id + 'p' + i, arrowId)).join('');
+    for (const secondary of [false, true]) {
+      const line = runs.filter((p) => (p.subtitleLine === 'secondary') === secondary);
+      const first = line[0];
+      if (!first) continue;
+      const spans = line
+        .map((p) => {
+          const glow =
+            cinema && p.subtitleHighlight
+              ? ` color="${escape(p.colorHex ?? theme.accent)}" style="filter:drop-shadow(0 0 ${p.fontPx * 0.12}px currentColor)"`
+              : '';
+          const soft = secondary && !p.subtitleHighlight ? ' fill-opacity=".86"' : '';
+          return `<tspan fill="${escape(p.colorHex ?? theme[p.ink])}"${glow}${soft}>${escape(p.text.replaceAll('\t', '    '))}</tspan>`;
+        })
         .join('');
       content += renderText(
         { ...first, textAnchor: 'middle', box: { ...first.box, x: 0, width: e.width } },
         theme,
         spans,
+        cinema,
       );
     }
   } else {
@@ -170,14 +178,24 @@ function renderMedia(
   let content: string;
   if (bytes && DATA_IMAGE_RE.test(bytes)) {
     const image = (b: Box) => `<image ${attrs(b)} preserveAspectRatio="none" href="${bytes}"/>`;
-    const background =
-      media.fit === 'blur_background'
-        ? clipTo(
-            id + 'bg',
-            box,
-            blur(id + 'blur', clipTo(id + 'crop', box, image(media.backgroundBox)), 12),
-          )
-        : '';
+    let background = '';
+    if (media.fit === 'blur_background') {
+      const radius = Math.min(box.width, box.height) * (24 / 1080);
+      const c = center(box);
+      const scale = 1 + (radius * 6) / Math.min(box.width, box.height);
+      const expand = (b: Box): Box => ({
+        x: c.x + (b.x - c.x) * scale,
+        y: c.y + (b.y - c.y) * scale,
+        width: b.width * scale,
+        height: b.height * scale,
+      });
+      const covered = clipTo(id + 'crop', expand(box), image(expand(media.backgroundBox)));
+      background = clipTo(
+        id + 'bg',
+        box,
+        `<g style="filter:brightness(.62)">${blur(id + 'blur', covered, radius)}</g>`,
+      );
+    }
     content = background + clipTo(id + 'fg', media.visibleBox, image(media.imageBox));
   } else {
     const b = media.visibleBox;

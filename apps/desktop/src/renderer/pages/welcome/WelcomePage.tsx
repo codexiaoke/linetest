@@ -1,51 +1,219 @@
-import { useMemo, useState } from 'react';
-import { Badge, BrandLogo, Button, Icon, TextField, ThemeSwitcher } from '../../shared/ui';
-import type { AspectRatio, WorkbenchSnapshot } from '@linetest/contracts';
-import { Cancel01Icon, Film01Icon, PlusSignIcon, Settings02Icon } from '@hugeicons/core-free-icons';
-import { CourseEpisodeBar, RecentCourses } from '../../features/course';
+import { useState } from 'react';
+import type { RecentWorkEntry, WorkbenchSnapshot } from '@linetest/contracts';
+import {
+  Cancel01Icon,
+  Film01Icon,
+  Layers01Icon,
+  PlusSignIcon,
+  Search01Icon,
+  Settings02Icon,
+} from '@hugeicons/core-free-icons';
+import { CourseEpisodeBar } from '../../features/course';
 import type { Send } from '../../shared/model';
-
-import { WelcomeLaunch } from './WelcomeLaunch';
+import {
+  BrandLogo,
+  Button,
+  Icon,
+  SegmentedControl,
+  TextField,
+  ThemeSwitcher,
+} from '../../shared/ui';
+import { WelcomeLaunch, type WelcomeDialog } from './WelcomeLaunch';
 import s from './WelcomePage.module.css';
 
-function compactPath(fullPath: string): string {
-  return fullPath.replace(/^\/Users\/[^/]+/, '~');
+type ProjectKind = 'work' | 'course';
+type ProjectFilter = 'all' | ProjectKind;
+type RecentProject = RecentWorkEntry & { kind: ProjectKind; accessedAtMs: number | undefined };
+
+const FILTER_LABELS = { all: '全部', work: '单集作品', course: '系列课程' };
+
+function toRecentProject(entry: RecentWorkEntry, kind: ProjectKind): RecentProject {
+  const timestampMs = Date.parse(entry.updatedAt ?? '');
+  // 旧记录可能没有时间戳，排在有时间的记录之后，并保留宿主提供的顺序。
+  return { ...entry, kind, accessedAtMs: Number.isNaN(timestampMs) ? undefined : timestampMs };
 }
 
-function formatRelativeTime(iso: string | undefined): string | undefined {
-  if (!iso) return undefined;
-  const ts = Date.parse(iso);
-  if (Number.isNaN(ts)) return undefined;
-  const diffMin = Math.floor((Date.now() - ts) / 60000);
-  if (diffMin < 1) return '刚刚';
-  if (diffMin < 60) return diffMin + ' 分钟前';
-  const diffHour = Math.floor(diffMin / 60);
-  if (diffHour < 24) return diffHour + ' 小时前';
-  const diffDay = Math.floor(diffHour / 24);
-  if (diffDay === 1) return '昨天';
-  if (diffDay < 7) return diffDay + ' 天前';
-  const d = new Date(ts);
-  return d.getMonth() + 1 + '月' + d.getDate() + '日';
+function formatRelativeTime(accessedAtMs: number | undefined, now: Date): string | undefined {
+  if (accessedAtMs === undefined) return undefined;
+  const elapsedMinutes = Math.floor((now.getTime() - accessedAtMs) / 60_000);
+  if (elapsedMinutes < 1) return '刚刚';
+
+  const accessed = new Date(accessedAtMs);
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (accessed.toDateString() === yesterday.toDateString()) return '昨天';
+  if (elapsedMinutes < 60) return elapsedMinutes + ' 分钟前';
+  if (elapsedMinutes < 1_440) return Math.floor(elapsedMinutes / 60) + ' 小时前';
+  const elapsedDays = Math.floor(elapsedMinutes / 1_440);
+  if (elapsedDays < 7) return elapsedDays + ' 天前';
+  return accessed.getMonth() + 1 + '月' + accessed.getDate() + '日';
 }
 
-function WorkCoverArt({ aspectRatio }: { aspectRatio: AspectRatio | undefined }) {
-  const portrait = aspectRatio === '9:16';
+function ProjectCard({ item, now, send }: { item: RecentProject; now: Date; send: Send }) {
+  const isCourse = item.kind === 'course';
+  const when = formatRelativeTime(item.accessedAtMs, now);
   return (
-    <div className={s.coverStage} data-portrait={portrait || undefined} aria-hidden="true">
-      <div className={s.stageFrame}>
-        <span className={s.stageBar} />
-        <span className={s.stageBlock} />
-      </div>
-      <div className={s.stageTimeline}>
-        <i />
-        <i />
-        <i />
-      </div>
-    </div>
+    <li className={s.card}>
+      <Button
+        className={s.cardOpen}
+        title={item.path}
+        onClick={() =>
+          void send({ type: isCourse ? 'open_course' : 'open_work', directory: item.path })
+        }
+      >
+        <span className={s.cover} data-kind={item.kind} data-aspect={item.aspectRatio}>
+          <span className={s.coverArt} aria-hidden="true">
+            <span className={s.coverFrame}>
+              <span />
+            </span>
+            <span className={s.coverTrack} />
+          </span>
+          {isCourse || item.aspectRatio ? (
+            <span className={s.coverTag}>{isCourse ? '系列课' : item.aspectRatio}</span>
+          ) : null}
+        </span>
+        <span className={s.cardMeta}>
+          <strong>{item.title}</strong>
+          <span className={s.cardDetails}>
+            <span>{FILTER_LABELS[item.kind]}</span>
+            {when ? <time dateTime={item.updatedAt}>{when}</time> : null}
+          </span>
+        </span>
+      </Button>
+      <Button
+        className={s.remove}
+        iconOnly
+        aria-label={`从最近${isCourse ? '课程' : '作品'}移除 ${item.title}`}
+        title="从最近列表移除（保留磁盘文件）"
+        onClick={() =>
+          void send({
+            type: isCourse ? 'remove_recent_course' : 'remove_recent_work',
+            path: item.path,
+          })
+        }
+      >
+        <Icon icon={Cancel01Icon} size={14} />
+      </Button>
+    </li>
   );
 }
 
-/** 首页工程库同时提供作品与课程入口；课程尚未打开课节时展示总览。 */
+function ProjectGallery({
+  recentWorks,
+  recentCourses,
+  send,
+  openDialog,
+}: Pick<WorkbenchSnapshot, 'recentWorks' | 'recentCourses'> & {
+  send: Send;
+  openDialog: (dialog: WelcomeDialog) => void;
+}) {
+  const [category, setCategory] = useState<ProjectFilter>('all');
+  const [query, setQuery] = useState('');
+  const search = query.trim().toLowerCase();
+  const projects = [
+    ...recentWorks.map((item) => toRecentProject(item, 'work')),
+    ...recentCourses.map((item) => toRecentProject(item, 'course')),
+  ];
+  const visibleProjects = projects
+    .filter(
+      (item) =>
+        (category === 'all' || item.kind === category) &&
+        (!search ||
+          item.title.toLowerCase().includes(search) ||
+          item.path.toLowerCase().includes(search)),
+    )
+    .sort(
+      (a, b) =>
+        (b.accessedAtMs ?? Number.MIN_SAFE_INTEGER) - (a.accessedAtMs ?? Number.MIN_SAFE_INTEGER),
+    );
+
+  const now = new Date();
+  const isCourseFilter = category === 'course';
+  const counts = { all: projects.length, work: recentWorks.length, course: recentCourses.length };
+  return (
+    <section className={s.library} aria-label="最近项目">
+      <div className={s.libraryHead}>
+        <div className={s.filters}>
+          <SegmentedControl<ProjectFilter>
+            label="项目分类"
+            value={category}
+            onChange={setCategory}
+            options={(['all', 'work', 'course'] as const).map((value) => ({
+              value,
+              label: (
+                <>
+                  {FILTER_LABELS[value]} <span>{counts[value]}</span>
+                </>
+              ),
+            }))}
+          />
+        </div>
+        <div className={s.searchBox}>
+          <Icon icon={Search01Icon} size={15} />
+          <TextField
+            type="search"
+            aria-label="搜索最近项目"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索标题或路径"
+          />
+        </div>
+      </div>
+
+      {visibleProjects.length > 0 ? (
+        <ul className={s.grid}>
+          {visibleProjects.map((item) => (
+            <ProjectCard key={item.kind + ':' + item.path} item={item} now={now} send={send} />
+          ))}
+        </ul>
+      ) : (
+        <div className={s.empty}>
+          <span className={s.emptyIcon} aria-hidden="true">
+            <Icon
+              icon={search ? Search01Icon : isCourseFilter ? Layers01Icon : Film01Icon}
+              size={22}
+            />
+          </span>
+          <strong>
+            {search
+              ? '没有匹配的项目'
+              : '暂无最近打开的' + (category === 'all' ? '作品或课程' : FILTER_LABELS[category])}
+          </strong>
+          {search ? (
+            <Button variant="subtle" onClick={() => setQuery('')}>
+              清空搜索
+            </Button>
+          ) : (
+            <Button
+              variant="primary"
+              onClick={() => openDialog(isCourseFilter ? 'course' : '16:9')}
+            >
+              <Icon icon={PlusSignIcon} size={14} />
+              {isCourseFilter ? '新建系列课程' : '开始创作'}
+            </Button>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Send }) {
+  const [dialog, setDialog] = useState<WelcomeDialog>(null);
+  return (
+    <>
+      <WelcomeLaunch send={send} dialog={dialog} onDialogChange={setDialog} />
+      <ProjectGallery
+        recentWorks={snapshot.recentWorks}
+        recentCourses={snapshot.recentCourses}
+        send={send}
+        openDialog={setDialog}
+      />
+    </>
+  );
+}
+
+/** 首页统一展示最近打开的作品与课程，并在课程打开后让位给课节总览。 */
 export function WelcomePage({
   snapshot,
   send,
@@ -55,119 +223,29 @@ export function WelcomePage({
   send: Send;
   openSettings: () => void;
 }) {
-  const [createWork, setCreateWork] = useState(false);
-  const [query, setQuery] = useState('');
-  const course = snapshot.course;
-
-  const filteredWorks = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return snapshot.recentWorks;
-    return snapshot.recentWorks.filter(
-      (item) => item.title.toLowerCase().includes(q) || item.path.toLowerCase().includes(q),
-    );
-  }, [query, snapshot.recentWorks]);
-
   return (
     <div className={s.welcome}>
       <header className={s.header}>
         <BrandLogo />
         <div className={s.headerActions}>
           <ThemeSwitcher theme={snapshot.uiTheme} send={send} />
-          <Button iconOnly aria-label="设置" title="设置" onClick={openSettings}>
-            <Icon icon={Settings02Icon} />
+          <Button className={s.settings} onClick={openSettings}>
+            <Icon icon={Settings02Icon} size={15} />
+            设置
           </Button>
         </div>
       </header>
       <div className={s.scroll}>
         <div className={s.container}>
-          {course ? (
-            <CourseEpisodeBar key={course.courseDirectory} course={course} send={send} overview />
+          {snapshot.course ? (
+            <CourseEpisodeBar
+              key={snapshot.course.courseDirectory}
+              course={snapshot.course}
+              send={send}
+              overview
+            />
           ) : (
-            <>
-              <WelcomeLaunch send={send} createWork={createWork} onCreateWork={setCreateWork} />
-              <RecentCourses courses={snapshot.recentCourses} send={send} />
-              <section className={s.library} aria-label="已有作品">
-                <div className={s.libraryHead}>
-                  <div className={s.libraryTitle}>
-                    <h2>最近作品</h2>
-                    {snapshot.recentWorks.length > 0 && (
-                      <Badge>{snapshot.recentWorks.length}</Badge>
-                    )}
-                  </div>
-                  {snapshot.recentWorks.length > 0 && (
-                    <div className={s.searchBox}>
-                      <TextField
-                        aria-label="搜索最近作品"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        placeholder="搜索作品名或路径…"
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {filteredWorks.length > 0 ? (
-                  <ul className={s.grid}>
-                    {filteredWorks.map((item) => {
-                      const when = formatRelativeTime(item.updatedAt);
-                      return (
-                        <li key={item.path} className={s.card}>
-                          <Button
-                            className={s.cardOpen}
-                            title={item.path}
-                            onClick={() => void send({ type: 'open_work', directory: item.path })}
-                          >
-                            <div className={s.cover}>
-                              <WorkCoverArt aspectRatio={item.aspectRatio} />
-                              {item.aspectRatio && (
-                                <span className={s.ratioTag}>{item.aspectRatio}</span>
-                              )}
-                            </div>
-                            <div className={s.meta}>
-                              <strong className={s.cardTitle}>{item.title}</strong>
-                              <div className={s.cardSub}>
-                                <span className={s.cardPath}>{compactPath(item.path)}</span>
-                                {when && <span className={s.cardTime}>{when}</span>}
-                              </div>
-                            </div>
-                          </Button>
-                          <Button
-                            className={s.remove}
-                            iconOnly
-                            aria-label={'从列表移除 ' + item.title}
-                            title="从最近列表移除（保留磁盘文件）"
-                            onClick={() =>
-                              void send({ type: 'remove_recent_work', path: item.path })
-                            }
-                          >
-                            <Icon icon={Cancel01Icon} size={12} />
-                          </Button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : snapshot.recentWorks.length > 0 ? (
-                  <div className={s.empty}>
-                    <p>没有找到与「{query.trim()}」匹配的作品</p>
-                    <Button variant="subtle" size="sm" onClick={() => setQuery('')}>
-                      清空搜索
-                    </Button>
-                  </div>
-                ) : (
-                  <div className={s.empty}>
-                    <span className={s.emptyIcon} aria-hidden="true">
-                      <Icon icon={Film01Icon} size={22} />
-                    </span>
-                    <strong>暂无最近打开的作品</strong>
-                    <p>新建一部作品或打开已有本地目录，即可进入多轨剪辑台。</p>
-                    <Button variant="primary" size="sm" onClick={() => setCreateWork(true)}>
-                      <Icon icon={PlusSignIcon} size={14} />
-                      新建作品
-                    </Button>
-                  </div>
-                )}
-              </section>
-            </>
+            <WelcomeHome snapshot={snapshot} send={send} />
           )}
         </div>
       </div>

@@ -7,10 +7,18 @@ import { SegmentedControl } from './SegmentedControl';
 import s from '../styles/primitives.module.css';
 
 /** 首页与工具栏共用的新建作品表单；留空目录时自动呼出系统目录选择器。 */
-export function CreateWorkForm({ send, done }: { send: Send; done?: () => void }) {
+export function CreateWorkForm({
+  send,
+  done,
+  defaultAspectRatio = '16:9',
+}: {
+  send: Send;
+  done?: () => void;
+  defaultAspectRatio?: AspectRatio;
+}) {
   const [creating, setCreating] = useState(false),
     [directory, setDirectory] = useState(''),
-    [aspect, setAspect] = useState<AspectRatio>('16:9');
+    [aspect, setAspect] = useState<AspectRatio>(defaultAspectRatio);
   const trimmedDir = directory.trim();
   return (
     <form

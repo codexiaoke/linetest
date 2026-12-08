@@ -19,6 +19,7 @@ import { WorkEditor } from '../work-editor.js';
 import { WorkRepository } from '../work-repository.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 import { preparePiSession } from '../pi-session.js';
+import { withNarrationDrafts } from '../tts-service.js';
 
 function pcmWav(seconds: number, sampleRate = 44_100): Uint8Array {
   const frames = Math.round(seconds * sampleRate);
@@ -44,7 +45,12 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
   const dir = join(root, 'work');
   const repo = WorkRepository.create(dir, coreDomain.create('全流程演示', '16:9'));
   const log = new SessionLog(repo.index, () => {});
-  const editor = new WorkEditor(repo, log, coreDomain, () => {});
+  const editor = new WorkEditor(
+    repo,
+    log,
+    withNarrationDrafts(coreDomain, repo.directory),
+    () => {},
+  );
   const queue = new JobQueue();
   const controller = new AbortController();
   const synthCalls: string[] = [];

@@ -2,14 +2,23 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   AspectRatioSchema,
   AssetBinarySchema,
+  BgmPresetIdSchema,
   CaptureEventsSchema,
   CaptureWindowSchema,
   ExportPreflightSchema,
   IdSchema,
   DesktopRequestSchema,
+  SfxPresetIdSchema,
   WorkbenchSnapshotSchema,
   type DesktopBridgeApi,
 } from '@linetest/contracts';
+
+/** 试听桥只接受非空的 WAV 二进制载荷。 */
+function parseWav(raw: unknown) {
+  const { mimeType, bytes } = AssetBinarySchema.parse(raw);
+  if (mimeType !== 'audio/wav' || bytes.length < 44) throw new Error('试听音频响应无效');
+  return { mimeType, bytes };
+}
 
 const bridge: DesktopBridgeApi = {
   async listCaptureWindows() {
@@ -26,6 +35,23 @@ const bridge: DesktopBridgeApi = {
   async readAsset(assetId) {
     const raw: unknown = await ipcRenderer.invoke('workbench:asset', IdSchema.parse(assetId));
     return AssetBinarySchema.parse(raw);
+  },
+  async previewSpeechProfile(profileId, sampleText) {
+    if (sampleText !== undefined && typeof sampleText !== 'string')
+      throw new Error('试听示例必须是文本');
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:preview-speech-profile',
+      IdSchema.parse(profileId),
+      sampleText,
+    );
+    return parseWav(raw);
+  },
+  async previewAudioPreset(kind, presetId) {
+    if (kind !== 'sfx' && kind !== 'bgm') throw new Error('找不到音频预设类型');
+    const id =
+      kind === 'sfx' ? SfxPresetIdSchema.parse(presetId) : BgmPresetIdSchema.parse(presetId);
+    const raw: unknown = await ipcRenderer.invoke('workbench:preview-audio-preset', kind, id);
+    return parseWav(raw);
   },
   async readCustomScene(scenePath) {
     const raw: unknown = await ipcRenderer.invoke(

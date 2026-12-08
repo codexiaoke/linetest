@@ -14,7 +14,12 @@ import { expect, it, vi } from 'vitest';
 import type { PronunciationRule, SpeechProfile, WorkCommand } from '@linetest/contracts';
 import { coreDomain } from '../ports.js';
 import { SessionLog } from '../session-log.js';
-import { generateNarration, proposeNarration, type TtsSynthesizer } from '../tts-service.js';
+import {
+  generateNarration,
+  proposeNarration,
+  withNarrationDrafts,
+  type TtsSynthesizer,
+} from '../tts-service.js';
 import { WorkEditor } from '../work-editor.js';
 import { WorkRepository } from '../work-repository.js';
 import { narrationPcm } from '../wav.js';
@@ -225,7 +230,14 @@ async function withNarrationEditor(
   const initial = coreDomain.create('配音测试', '16:9');
   const repo = WorkRepository.create(directory, { ...initial, pronunciationDict });
   try {
-    await run(new WorkEditor(repo, new SessionLog(repo.index, () => {}), coreDomain, () => {}));
+    await run(
+      new WorkEditor(
+        repo,
+        new SessionLog(repo.index, () => {}),
+        withNarrationDrafts(coreDomain, repo.directory),
+        () => {},
+      ),
+    );
   } finally {
     repo.close();
     rmSync(directory, { recursive: true, force: true });

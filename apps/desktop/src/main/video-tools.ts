@@ -5,6 +5,7 @@ import {
   EditProposalSchema,
   VideoToolSchemas,
   type ClipPayload,
+  type EditProposal,
   type ExportPreset,
   type VideoToolName,
   type WorkDocument,
@@ -20,7 +21,12 @@ import { runExportPreflight } from './export-preflight.js';
 import type { JobQueue } from './job-queue.js';
 import type { FrameInspectorPort } from './ports.js';
 import { exportSubtitles } from './subtitle-exporter.js';
-import { synthesizeNarrationDraft, type TtsSynthesizer } from './tts-service.js';
+import {
+  isDraftNarrationAsset,
+  synthesizeNarrationDraft,
+  type GenerateNarrationOptions,
+  type TtsSynthesizer,
+} from './tts-service.js';
 import type { WorkEditor } from './work-editor.js';
 
 /** 宿主为视频工具注入的可选系统服务（配音引擎、导出编码器与默认导出预设）。 */
@@ -28,6 +34,14 @@ export interface VideoToolServices {
   speechEngine?: () => { provider: string; label: string; configured: boolean };
   speechSynthesizer?: (signal: AbortSignal) => TtsSynthesizer | undefined;
   defaultVoiceKey?: () => string | undefined;
+  narrationOptions?: (
+    input: {
+      profileId?: string | undefined;
+      voice?: string | undefined;
+      speed?: number | undefined;
+    },
+    signal: AbortSignal,
+  ) => { options: GenerateNarrationOptions; synthesizer?: TtsSynthesizer | undefined };
   defaultExportPreset?: () => ExportPreset;
   saveExportSnapshot?: (label: string) => void;
   exportWork?: (
@@ -79,10 +93,29 @@ export async function videoTool(
 ) {
   request.throwIfAborted();
   const work = editor.repo.work;
+  function proposeEdit(proposal: EditProposal) {
+    // 普通提案只可引用已登记素材；尚未采用的配音只能由专用待审卡带入。
+    for (const command of proposal.commands) {
+      const takes =
+        command.type === 'add_clip'
+          ? command.clip.takes
+          : command.type === 'add_take'
+            ? [command.take]
+            : [];
+      for (const { payload } of takes) {
+        if (
+          payload.kind === 'narration' &&
+          payload.assetId &&
+          isDraftNarrationAsset(payload.assetId) &&
+          !work.assets.some(({ id }) => id === payload.assetId)
+        )
+          throw new Error('请先审阅并接受该录音的配音修改卡');
+      }
+    }
+    return { card: editor.propose(proposal) };
+  }
   function propose(summary: string, commands: unknown[], stagingScenePaths: string[] = []) {
-    return {
-      card: editor.propose(EditProposalSchema.parse({ summary, commands, stagingScenePaths })),
-    };
+    return proposeEdit(EditProposalSchema.parse({ summary, commands, stagingScenePaths }));
   }
   function take(
     p: { summary: string; clipId: string; takeId: string; label: string },
@@ -171,7 +204,7 @@ export async function videoTool(
       }
     }
     case 'propose_timeline_edit':
-      return { card: editor.propose(VideoToolSchemas[name].input.parse(input)) };
+      return proposeEdit(VideoToolSchemas[name].input.parse(input));
     case 'propose_effect': {
       const { summary, edit } = VideoToolSchemas[name].input.parse(input);
       return propose(summary, [
@@ -285,22 +318,27 @@ export async function videoTool(
     }
     case 'synthesize_narration': {
       const p = VideoToolSchemas.synthesize_narration.input.parse(input);
-      if (p.profileId !== undefined || p.speed !== undefined || p.retimeStrategy !== undefined)
-        throw new Error('配音配置档和排时选项尚未接通');
       const job = queue.enqueue(
         { kind: 'generate', title: `合成旁白配音 ${p.clipId}` },
         async (signal) => {
-          const synthesizer = services.speechSynthesizer?.(signal);
-          const voice = p.voice ?? services.defaultVoiceKey?.();
+          if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+          if (p.profileId !== undefined && !services.narrationOptions)
+            throw new Error('找不到指定的语音配置档');
+          const { options, synthesizer } = services.narrationOptions?.(p, signal) ?? {
+            options: { voice: p.voice ?? services.defaultVoiceKey?.(), signal },
+            synthesizer: services.speechSynthesizer?.(signal),
+          };
           return VideoToolSchemas.synthesize_narration.output.parse(
             await synthesizeNarrationDraft(
               editor,
               p.clipId,
               {
+                ...options,
                 summary: p.summary,
                 text: p.text,
-                voice,
                 takeLabel: p.takeLabel,
+                ...(p.speed !== undefined && { speed: p.speed }),
+                ...(p.retimeStrategy && { retimeStrategy: p.retimeStrategy }),
               },
               synthesizer,
             ),

@@ -113,6 +113,8 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:snapshot');
   ipcMain.removeHandler('workbench:dispatch');
   ipcMain.removeHandler('workbench:asset');
+  ipcMain.removeHandler('workbench:preview-speech-profile');
+  ipcMain.removeHandler('workbench:preview-audio-preset');
   ipcMain.removeHandler('workbench:custom-scene');
   ipcMain.removeHandler('workbench:custom-scene-source');
   ipcMain.removeHandler('workbench:custom-scene-save');
@@ -201,6 +203,14 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('workbench:asset', (event, raw: unknown) => {
         authorize(event);
         return host.readAsset(raw);
+      });
+      ipcMain.handle('workbench:preview-speech-profile', (event, id: unknown, text?: unknown) => {
+        authorize(event);
+        return host.previewSpeechProfile(id, text);
+      });
+      ipcMain.handle('workbench:preview-audio-preset', (event, kind: unknown, id: unknown) => {
+        authorize(event);
+        return host.previewAudioPreset(kind, id);
       });
       ipcMain.handle('workbench:custom-scene', (event, raw: unknown) => {
         authorize(event);

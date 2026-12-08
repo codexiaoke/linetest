@@ -1,6 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { DesktopBridgeApi } from '@linetest/contracts';
+import { pcm16ToWav } from '../speech-gateway.js';
 
 async function start(primary: boolean) {
   const app = Object.assign(new EventEmitter(), {
@@ -57,9 +59,18 @@ async function start(primary: boolean) {
   const readAsset = vi.fn(),
     listCaptureWindows = vi.fn(),
     readCaptureEvents = vi.fn();
+  const audio = { mimeType: 'audio/wav', bytes: pcm16ToWav(new Uint8Array(4), 8000) };
+  const previewSpeechProfile = vi.fn(() => audio);
+  const previewAudioPreset = vi.fn(() => audio);
   const handle =
-    vi.fn<(channel: string, fn: (event: unknown, value?: unknown) => unknown) => void>();
+    vi.fn<(channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => void>();
   const removeHandler = vi.fn();
+  const exposeInMainWorld = vi.fn<(name: string, bridge: DesktopBridgeApi) => void>();
+  const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
+    const fn = handle.mock.calls.find(([name]) => name === channel)?.[1];
+    if (!fn) throw Error('缺少 IPC 处理器');
+    return fn({ sender: contents, senderFrame: contents.mainFrame }, ...args);
+  });
   const register = vi.fn<(key: string, run: () => void) => boolean>(() => true);
   const unregister = vi.fn();
   const dispatch = vi.fn(async () => {});
@@ -72,6 +83,8 @@ async function start(primary: boolean) {
     globalShortcut: { register, unregister },
     screen: { getPrimaryDisplay: () => ({ workArea: { x: 10, y: 20, width: 1000, height: 800 } }) },
     ipcMain: { handle, removeHandler },
+    ipcRenderer: { invoke },
+    contextBridge: { exposeInMainWorld },
   }));
   vi.doMock('../workbench-controller.js', () => ({
     WorkbenchHostController: class {
@@ -81,6 +94,8 @@ async function start(primary: boolean) {
       readAsset = readAsset;
       listCaptureWindows = listCaptureWindows;
       readCaptureEvents = readCaptureEvents;
+      previewSpeechProfile = previewSpeechProfile;
+      previewAudioPreset = previewAudioPreset;
       close = async () => {};
       broadcast = vi.fn();
     },
@@ -95,6 +110,11 @@ async function start(primary: boolean) {
     readAsset,
     listCaptureWindows,
     readCaptureEvents,
+    previewSpeechProfile,
+    previewAudioPreset,
+    exposeInMainWorld,
+    invoke,
+    audio,
     handle,
     removeHandler,
     windows,
@@ -108,6 +128,44 @@ afterEach(() => {
   vi.doUnmock('electron');
   vi.doUnmock('../workbench-controller.js');
   vi.resetModules();
+});
+
+it('试听经过工作台主帧鉴权，预加载校验入参与 WAV 响应，退出时注销通道', async () => {
+  const {
+    app,
+    contents,
+    handle,
+    removeHandler,
+    exposeInMainWorld,
+    invoke,
+    audio,
+    previewSpeechProfile,
+    previewAudioPreset,
+  } = await start(true);
+  await import('../../preload/index.js');
+  const bridge = exposeInMainWorld.mock.calls[0]?.[1];
+  if (!bridge?.previewSpeechProfile || !bridge.previewAudioPreset) throw Error('缺少试听桥');
+  const channels = ['workbench:preview-speech-profile', 'workbench:preview-audio-preset'];
+  for (const channel of channels) {
+    const handler = handle.mock.calls.find(([name]) => name === channel)?.[1];
+    if (!handler) throw Error('缺少试听处理器');
+    expect(() => handler({ sender: contents, senderFrame: { ...contents.mainFrame } })).toThrow(
+      '拒绝',
+    );
+  }
+  expect(previewSpeechProfile).not.toHaveBeenCalled();
+  expect(previewAudioPreset).not.toHaveBeenCalled();
+  await expect(bridge.previewSpeechProfile('', '示例')).rejects.toThrow();
+  await expect(bridge.previewAudioPreset('sfx', 'cosmic_pad')).rejects.toThrow();
+  expect(invoke).not.toHaveBeenCalled();
+  await expect(bridge.previewSpeechProfile('speech-test', '示例')).resolves.toEqual(audio);
+  await expect(bridge.previewAudioPreset('bgm', 'cosmic_pad')).resolves.toEqual(audio);
+  expect(previewSpeechProfile).toHaveBeenCalledExactlyOnceWith('speech-test', '示例');
+  expect(previewAudioPreset).toHaveBeenCalledExactlyOnceWith('bgm', 'cosmic_pad');
+  previewAudioPreset.mockReturnValueOnce({ ...audio, mimeType: 'audio/mpeg' });
+  await expect(bridge.previewAudioPreset('sfx', 'pop')).rejects.toThrow('试听音频响应无效');
+  app.emit('before-quit', { preventDefault() {} });
+  for (const channel of channels) expect(removeHandler).toHaveBeenCalledWith(channel);
 });
 
 it('工作台入口拒绝页面导航与新窗口，只向存活的工作台主帧广播，重复启动聚焦现有窗口', async () => {

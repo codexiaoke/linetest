@@ -1,18 +1,23 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, realpathSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
   AGENT_PRESETS,
   agentCacheKey,
   AspectRatioSchema,
   AssetRecordSchema,
+  BGM_PRESET_CATALOG,
+  BgmPresetIdSchema,
   ClipSchema,
   createMediaClip,
   DesktopRequestSchema,
   EditProposalSchema,
   IdSchema,
   mediaTrackKind,
+  NarrationPayloadSchema,
   PublishedScenePathSchema,
+  SfxPresetIdSchema,
+  SpeechProfileSchema,
   WorkbenchSnapshotSchema,
   WorkDocumentSchema,
   type AppConfig,
@@ -23,6 +28,7 @@ import {
   type PortraitReflowWarning,
   type ProposedCommand,
   type SessionConfigItem,
+  type SpeechProfile,
   type WorkCommand,
   type WorkbenchSnapshot,
   type WorkDocument,
@@ -34,6 +40,7 @@ import { AcpPolicy, workPath } from './acp-policy.js';
 import { ingestAsset, ingestGeneratedMedia, readAssetBytes } from './asset-ingest.js';
 import { alignVoiceClipWithAsr } from './asr-align.js';
 import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
+import { synthesizeBgmPreset } from './bgm-synth.js';
 import { buildSceneTemplate } from './scene-templates.js';
 import { synthesizeSfxPreset } from './sfx-synth.js';
 import {
@@ -43,7 +50,20 @@ import {
   validateCustomScenePath,
 } from './custom-scene-compiler.js';
 import { runExportPreflight } from './export-preflight.js';
-import { generateNarration, type TtsSynthesizer } from './tts-service.js';
+import { sha256 } from './scene-files.js';
+import {
+  summarizeSpeechProfile,
+  synthesizeWithSpeechGateway,
+  type SpeechGatewayDependencies,
+} from './speech-gateway.js';
+import {
+  generateNarration,
+  isDraftNarrationAsset,
+  narrationCommands,
+  withNarrationDrafts,
+  type GenerateNarrationOptions,
+  type TtsSynthesizer,
+} from './tts-service.js';
 import { exportSubtitles } from './subtitle-exporter.js';
 import { AppConfigStore } from './config-store.js';
 import {
@@ -53,7 +73,7 @@ import {
 } from './agent-cache-store.js';
 import { probeAgentConfigs } from './agent-catalog-probe.js';
 import { JobQueue } from './job-queue.js';
-import { PluginHost } from './plugin-host.js';
+import { OPENAI_SPEECH_PLUGIN_ID, PluginHost } from './plugin-host.js';
 import {
   coreDomain,
   unavailableFrames,
@@ -70,6 +90,91 @@ import { registeredCaptureEvents } from './capture-events.js';
 import { trimCaptureIdles } from './capture-edit.js';
 import { CourseService } from './course-service.js';
 import { ensureVideoProxy } from './proxy-manager.js';
+import { narrationPcm } from './wav.js';
+
+const maxRecordingBytes = 50 * 1024 * 1024;
+const defaultSpeechSample = '你好，这是 Linetest 语音配置试听效果。';
+const base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** 在分配缓冲前校验编码与精确字节上限；禁止解码器忽略无效字符或多余数据。 */
+function decodeVoiceWav(value: string) {
+  if (value.length > 4 * Math.ceil(maxRecordingBytes / 3)) throw new Error('录音不能超过 50 MiB');
+  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
+  if (value.length % 4 !== 0 || /[^A-Za-z0-9+/]/u.test(value.slice(0, value.length - padding)))
+    throw new Error('录音 Base64 编码无效');
+  if ((value.length / 4) * 3 - padding > maxRecordingBytes) throw new Error('录音不能超过 50 MiB');
+  if (
+    padding &&
+    base64Alphabet.indexOf(value.charAt(value.length - padding - 1)) & (padding === 2 ? 15 : 3)
+  )
+    throw new Error('录音 Base64 填充位无效');
+  const wav = Buffer.from(value, 'base64');
+  if (wav.length < 12 || wav.readUInt32LE(4) + 8 !== wav.length)
+    throw new Error('录音必须是完整的 16 位 PCM WAV');
+  return { wav, durationTicks: narrationPcm(wav).durationTicks };
+}
+
+type SpeechExtra = NonNullable<SpeechProfile['extra']>;
+
+function mergeSpeechExtra(
+  previous: SpeechExtra,
+  input: SpeechExtra,
+  credentialsOnly = false,
+): SpeechExtra {
+  const fields = new Map(Object.entries(input));
+  for (const [key, old] of Object.entries(previous)) {
+    const value = fields.get(key);
+    const oldObject = old && typeof old === 'object' && !Array.isArray(old) ? old : undefined;
+    if (oldObject && value && typeof value === 'object' && !Array.isArray(value)) {
+      fields.set(key, mergeSpeechExtra(oldObject, value, credentialsOnly));
+    } else if (value === undefined || (typeof value === 'string' && !value.trim())) {
+      if (
+        !credentialsOnly ||
+        /auth|token|secret|password|credential|(?:api|access|private)[_-]?key/i.test(key)
+      ) {
+        fields.set(key, old);
+      } else if (oldObject) {
+        const nested = mergeSpeechExtra(oldObject, {}, true);
+        if (Object.keys(nested).length) fields.set(key, nested);
+      }
+    }
+  }
+  return Object.fromEntries(fields);
+}
+
+function keepSpeechTemplate(previous: string | undefined, input: string | undefined) {
+  if (!input?.trim()) return previous;
+  if (!previous) return input;
+  try {
+    const old = SpeechProfileSchema.shape.extra.parse(JSON.parse(previous));
+    const next = SpeechProfileSchema.shape.extra.parse(JSON.parse(input));
+    if (old && next) return JSON.stringify(mergeSpeechExtra(old, next, true));
+  } catch {
+    // 文本模板也受支持。非空文本视为创作者明确提供的新模板。
+  }
+  return input;
+}
+
+/** 设置页只持有脱敏摘要，编辑时空白凭据保留当前值，非空字段按项替换。 */
+function retainSpeechSecrets(previous: SpeechProfile, input: SpeechProfile): SpeechProfile {
+  const headers = new Map(
+    Object.entries(previous.headers ?? {}).map(([key, value]) => [
+      key.toLowerCase(),
+      [key, value] as const,
+    ]),
+  );
+  for (const [key, value] of Object.entries(input.headers ?? {})) {
+    if (value.trim()) headers.set(key.toLowerCase(), [key, value]);
+  }
+  return SpeechProfileSchema.parse({
+    ...input,
+    apiKey: input.apiKey?.trim() ? input.apiKey : previous.apiKey,
+    accessToken: input.accessToken?.trim() ? input.accessToken : previous.accessToken,
+    headers: headers.size ? Object.fromEntries(headers.values()) : undefined,
+    bodyTemplate: keepSpeechTemplate(previous.bodyTemplate, input.bodyTemplate),
+    extra: input.extra ? mergeSpeechExtra(previous.extra ?? {}, input.extra) : previous.extra,
+  });
+}
 
 interface HostOptions {
   captureRunner?: CaptureRunner;
@@ -87,6 +192,8 @@ interface HostOptions {
   probeAgent?: (agent: PreferredAgent, signal: AbortSignal) => Promise<SessionConfigItem[]>;
   /** 可注入测试替身以覆盖插件发起的网络请求。 */
   pluginFetch?: typeof fetch;
+  /** 试听与旁白共用网关，测试可注入网络或本机合成替身。 */
+  speechGateway?: SpeechGatewayDependencies;
   ttsSynthesizer?: TtsSynthesizer;
   authorizedSources?: (workDir: string) => readonly string[];
   bridgeEntry?: string;
@@ -122,6 +229,7 @@ export class WorkbenchHostController {
   private detectedAgents: readonly PreferredAgent[] = [];
   private readonly probingKeys = new Set<string>();
   private readonly listeners = new Set<(snapshot: WorkbenchSnapshot) => void>();
+  private readonly presetAudio = new Map<string, { mimeType: 'audio/wav'; bytes: Uint8Array }>();
   private lifecycle: Promise<void> = Promise.resolve();
   private closed = false;
   private readonly shutdown = new AbortController();
@@ -215,6 +323,8 @@ export class WorkbenchHostController {
       detectedAgents: this.detectedAgents,
       agentConfigs: this.agentCache.configs,
       plugins: this.pluginHost.summaries(),
+      speechProfiles: this.preferences.speechProfiles.map(summarizeSpeechProfile),
+      activeSpeechProfileId: this.preferences.activeSpeechProfileId ?? null,
       session: editor?.log.state ?? {
         connection: { status: 'disconnected' },
         messages: [],
@@ -248,6 +358,47 @@ export class WorkbenchHostController {
   private writeConfig(config: AppConfig) {
     this.config.write(config);
     this.preferences = config;
+  }
+  private requireSpeechProfile(id: string) {
+    const profile = this.preferences.speechProfiles.find((entry) => entry.id === id);
+    if (!profile) throw new Error('找不到指定的语音配置档');
+    return profile;
+  }
+  private activeSpeechProfile() {
+    return this.preferences.speechProfiles.find(
+      ({ id, enabled }) => enabled && id === this.preferences.activeSpeechProfileId,
+    );
+  }
+  private speechGateway(): SpeechGatewayDependencies {
+    return (
+      this.options.speechGateway ??
+      (this.options.pluginFetch ? { fetch: this.options.pluginFetch } : {})
+    );
+  }
+  /** 显式配置优先校验，旧插件和系统语音仍提供无配置档的回退。 */
+  private narrationOptions(
+    {
+      profileId,
+      voice,
+      speed,
+    }: { profileId?: string | undefined; voice?: string | undefined; speed?: number | undefined },
+    signal: AbortSignal,
+  ) {
+    const options: GenerateNarrationOptions = {
+      voice,
+      signal,
+      gateway: this.speechGateway(),
+      ...(speed !== undefined && { speed }),
+    };
+    if (profileId === undefined && this.options.ttsSynthesizer)
+      return { options, synthesizer: this.options.ttsSynthesizer };
+    const profile =
+      profileId === undefined ? this.activeSpeechProfile() : this.requireSpeechProfile(profileId);
+    if (profile && !profile.enabled) throw new Error('指定的语音配置档已停用');
+    if (profile) return { options: { ...options, profile } };
+    const synthesizer = this.pluginHost.activeSpeechSynthesizer(signal);
+    if (synthesizer) options.voice ??= this.pluginHost.activeSpeechCacheKey();
+    return { options, synthesizer };
   }
   private writeAgentCache(cache: AgentCatalogCache) {
     this.agentCache = cache;
@@ -357,24 +508,26 @@ export class WorkbenchHostController {
           signal,
           {
             speechEngine: () => {
-              const plugin = this.pluginHost.activeSpeechPlugin();
-              if (plugin) {
-                const label =
-                  this.pluginHost.summaries().find((item) => item.id === plugin.id)?.name ??
-                  plugin.id;
-                return { provider: plugin.id, label, configured: true };
-              }
               if (this.options.ttsSynthesizer)
                 return { provider: 'injected', label: '自定义测试配音', configured: true };
+              const profile = this.activeSpeechProfile();
+              if (profile) {
+                const { name, driver, configured } = summarizeSpeechProfile(profile);
+                return { provider: driver, label: name, configured };
+              }
+              const plugin = this.pluginHost.activeSpeechPlugin();
+              const status = this.pluginHost
+                .summaries()
+                .find((item) => item.id === plugin?.id && item.enabled && item.configured);
+              if (status) return { provider: status.id, label: status.name, configured: true };
               return {
                 provider: 'system',
                 label: process.platform === 'darwin' ? 'macOS 系统语音' : '未配置外部配音服务',
                 configured: process.platform === 'darwin',
               };
             },
-            speechSynthesizer: (jobSignal) =>
-              this.options.ttsSynthesizer ?? this.pluginHost.activeSpeechSynthesizer(jobSignal),
-            defaultVoiceKey: () => this.pluginHost.activeSpeechCacheKey(),
+            narrationOptions: (input, jobSignal) =>
+              this.narrationOptions(input, AbortSignal.any([jobSignal, current.media.signal])),
             defaultExportPreset: () => this.preferences.defaultExportPreset,
             saveExportSnapshot: (label) => {
               current.snapshots.unshift(editor.repo.saveSnapshot(label));
@@ -440,7 +593,7 @@ export class WorkbenchHostController {
       const editor = new WorkEditor(
         repo,
         new SessionLog(repo.index, this.broadcast),
-        domain,
+        withNarrationDrafts(domain, repo.directory),
         this.broadcast,
         () => this.preferences.agentPermissionMode !== 'approval_required',
       );
@@ -532,6 +685,216 @@ export class WorkbenchHostController {
         this.preferences.ffmpegPath,
         current.media.signal,
       );
+    }
+  }
+  /** 内置音乐和自录口播按指纹复用登记，归档与入轨共用一次提交和撤销。 */
+  private commitAudio(
+    editor: WorkEditor,
+    wav: Uint8Array,
+    digest: string,
+    durationTicks: number,
+    relativePath: string,
+    placement: (assetId: string) => WorkCommand[],
+  ) {
+    const { repo } = editor;
+    const before = repo.work;
+    const existing = before.assets.find((asset) => asset.sha256 === digest);
+    if (existing && existing.kind !== 'audio') throw new Error('录音指纹与非音频素材冲突');
+    const ownedArchive =
+      existing?.location.kind === 'archived' && existing.licenseStatus === 'owned';
+    const path = workPath(repo.directory, ownedArchive ? existing.location.path : relativePath);
+    const asset: AssetRecord = {
+      ...existing,
+      id: existing?.id ?? randomUUID(),
+      kind: 'audio',
+      durationTicks,
+      sha256: digest,
+      licenseStatus: 'owned',
+      location: ownedArchive ? existing.location : { kind: 'archived', path: relativePath },
+    };
+    const commands: WorkCommand[] = [];
+    if (!existing) commands.push({ type: 'register_asset', asset });
+    else if (!ownedArchive || existing.durationTicks !== durationTicks)
+      commands.push({ type: 'update_asset', asset });
+    commands.push(...placement(asset.id));
+    let created = false;
+    try {
+      editor.command(commands, () => {
+        const stat = lstatSync(path, { throwIfNoEntry: false });
+        if (stat) {
+          if (!stat.isFile() || stat.nlink !== 1 || sha256(readFileSync(path)) !== digest)
+            throw new Error('音频归档路径已被其他内容占用：' + asset.location.path);
+          return;
+        }
+        mkdirSync(dirname(path), { recursive: true });
+        createFileAtomic(workPath(repo.directory, asset.location.path), wav);
+        created = true;
+      });
+    } catch (error) {
+      // 清单未提交时回收本次新文件；成功后保留原件，供撤销与重做继续引用。
+      if (created && repo.work === before) unlinkSync(path);
+      throw error;
+    }
+  }
+  private insertBgm(
+    editor: WorkEditor,
+    req: Extract<DesktopRequest, { type: 'insert_bgm_preset' }>,
+  ) {
+    const { work } = editor.repo;
+    const track = work.tracks.find((item) =>
+      req.trackId ? item.id === req.trackId : item.kind === 'audio',
+    );
+    if (req.trackId && track?.kind !== 'audio') throw new Error('找不到目标音频轨道');
+    const trackId = track?.id ?? randomUUID();
+    const { wav, durationTicks, sha256: digest } = synthesizeBgmPreset(req.presetId);
+    const label = BGM_PRESET_CATALOG.find(({ id }) => id === req.presetId)?.label ?? '背景音乐';
+    const loop = req.loopToEnd !== false;
+    const endTick = loop
+      ? editor.domain
+          .resolve(work)
+          .clips.reduce((end, clip) => Math.max(end, clip.range.endTick), durationTicks)
+      : durationTicks;
+    this.commitAudio(
+      editor,
+      wav,
+      digest,
+      durationTicks,
+      `assets/bgm-${req.presetId}-${digest.slice(0, 12)}.wav`,
+      (assetId) => {
+        const commands: WorkCommand[] = [];
+        if (!track)
+          commands.push({
+            type: 'add_track',
+            track: { id: trackId, kind: 'audio', title: '背景音乐' },
+          });
+        commands.push({
+          type: 'add_clip',
+          trackId,
+          clip: ClipSchema.parse({
+            id: randomUUID(),
+            title: label,
+            range: { startTick: 0, endTick },
+            activeTakeId: 'original',
+            takes: [
+              {
+                id: 'original',
+                label,
+                payload: {
+                  kind: 'media',
+                  assetId,
+                  stream: 'audio',
+                  playback: { mode: 'play', speed: 1, reverse: false, loop },
+                },
+              },
+            ],
+          }),
+        });
+        return commands;
+      },
+    );
+  }
+  private async saveRecordedVoice(
+    current: OpenWork,
+    req: Extract<DesktopRequest, { type: 'save_recorded_voice' }>,
+  ) {
+    const { editor } = current;
+    const { work } = editor.repo;
+    const { wav, durationTicks } = decodeVoiceWav(req.wavBase64);
+    const digest = sha256(wav);
+    const track = work.tracks.find((item) =>
+      req.clipId
+        ? item.clips.some(({ id }) => id === req.clipId)
+        : req.trackId
+          ? item.id === req.trackId
+          : item.kind === 'voice',
+    );
+    if ((req.trackId || req.clipId) && track?.kind !== 'voice')
+      throw new Error('请选择人声轨或旁白片段');
+    const trackId = track?.id ?? randomUUID();
+    const clipId = req.clipId ?? randomUUID();
+    this.commitAudio(
+      editor,
+      wav,
+      digest,
+      durationTicks,
+      `assets/voice-rec-${digest.slice(0, 12)}.wav`,
+      (assetId) => {
+        const clip = track?.clips.find(({ id }) => id === req.clipId);
+        if (clip) {
+          if (clip.locks.locked || clip.locks.elementIds.length)
+            throw new Error('旁白已定稿，无法绑定录音');
+          const old = clip.takes.find(({ id }) => id === clip.activeTakeId)?.payload;
+          if (old?.kind !== 'narration') throw new Error('请选择人声轨上的旁白片段');
+          const range =
+            editor.domain.resolve(work).clips.find((item) => item.clipId === clipId)?.range ??
+            clip.range;
+          const take = {
+            id: randomUUID(),
+            label: '自录口播',
+            payload: NarrationPayloadSchema.parse({
+              ...old,
+              assetId,
+              words: old.words.filter(({ endTick }) => endTick <= durationTicks),
+            }),
+          };
+          const retime: WorkCommand[] =
+            range.endTick - range.startTick === durationTicks
+              ? []
+              : [
+                  {
+                    type: 'trim_clip',
+                    clipId,
+                    range: { startTick: range.startTick, endTick: range.startTick + durationTicks },
+                  },
+                ];
+          return narrationCommands(clip, take, retime);
+        }
+        const text = req.text?.trim() || '自录口播';
+        const commands: WorkCommand[] = [];
+        if (!track)
+          commands.push({
+            type: 'add_track',
+            track: { id: trackId, kind: 'voice', title: '人声' },
+          });
+        commands.push({
+          type: 'add_clip',
+          trackId,
+          clip: ClipSchema.parse({
+            id: clipId,
+            title: text,
+            activeTakeId: 'original',
+            range: { startTick: req.startTick, endTick: req.startTick + durationTicks },
+            takes: [
+              {
+                id: 'original',
+                label: '自录口播',
+                payload: { kind: 'narration', text, assetId, words: [] },
+              },
+            ],
+          }),
+        });
+        return commands;
+      },
+    );
+    // 本地 MCP 配音插件没有 ASR；只调用明确启用且已配置的词级转写服务。
+    if (
+      !req.autoAlign ||
+      !this.pluginHost
+        .summaries()
+        .some(
+          ({ id, enabled, configured }) => id === OPENAI_SPEECH_PLUGIN_ID && enabled && configured,
+        )
+    )
+      return;
+    try {
+      await this.alignVoice(current, { type: 'align_voice_asr', clipId, detectSilences: true });
+    } catch {
+      // 录音已经提交，转写失败可以从现有旁白再次发起。
+      if (this.current === current && !this.closed)
+        editor.log.add('system', {
+          kind: 'text',
+          text: '录音已保存，自动语音对齐失败。可选择该片段后重试。',
+        });
     }
   }
   private async alignVoice(
@@ -723,22 +1086,62 @@ export class WorkbenchHostController {
     this.lifecycle = result.catch(() => {});
     return result;
   }
-  /** 此通道仅由已授权的工作台主帧调用，传入值只能在当前正式清单中按 ID 命中。 */
+  /** 正式素材按清单寻址；待审配音仅在工作台正在试看该卡时可读取。 */
   async readAsset(raw: unknown) {
     const id = IdSchema.parse(raw);
     await this.lifecycle;
-    const repo = this.current?.editor.repo;
-    if (!repo || this.closed) throw new Error('请先打开作品');
-    const asset = repo.work.assets.find((item) => item.id === id);
+    const editor = this.current?.editor;
+    if (!editor || this.closed) throw new Error('请先打开作品');
+    const { repo } = editor;
+    const findAsset = () => {
+      const registered = repo.work.assets.find((item) => item.id === id);
+      if (registered || !isDraftNarrationAsset(id)) return registered;
+      const view = editor.view();
+      return view.status === 'preview'
+        ? view.work.assets.find((item) => item.id === id)
+        : undefined;
+    };
+    const asset = findAsset();
     if (!asset) throw new Error('素材未登记');
     const { mimeType, bytes } = await readAssetBytes(repo.directory, asset);
-    if (
-      this.closed ||
-      this.current?.editor.repo !== repo ||
-      !repo.work.assets.some((a) => a.id === id && a.sha256 === asset.sha256)
-    )
+    if (this.closed || this.current?.editor !== editor || findAsset()?.sha256 !== asset.sha256)
       throw new Error('读取期间作品或素材登记已变更');
     return { mimeType, bytes: new Uint8Array(bytes) };
+  }
+  /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节。 */
+  async previewSpeechProfile(rawProfileId: unknown, rawSampleText?: unknown) {
+    if (this.closed) throw new Error('工作台已关闭');
+    const profile = this.requireSpeechProfile(IdSchema.parse(rawProfileId));
+    if (rawSampleText !== undefined && typeof rawSampleText !== 'string')
+      throw new Error('试听示例必须是文本');
+    const text = Array.from(rawSampleText?.trim().slice(0, 400) ?? '')
+      .slice(0, 200)
+      .join('');
+    const { wav } = await synthesizeWithSpeechGateway(
+      { profile, text: text || defaultSpeechSample, signal: this.shutdown.signal },
+      this.speechGateway(),
+    );
+    return { mimeType: 'audio/wav' as const, bytes: new Uint8Array(wav) };
+  }
+  /** 内置预设在进程内按枚举缓存，调用方只收到独立字节副本。 */
+  previewAudioPreset(rawKind: unknown, rawPresetId: unknown) {
+    if (this.closed) throw new Error('工作台已关闭');
+    if (rawKind !== 'sfx' && rawKind !== 'bgm') throw new Error('找不到音频预设类型');
+    const id =
+      rawKind === 'sfx'
+        ? SfxPresetIdSchema.parse(rawPresetId)
+        : BgmPresetIdSchema.parse(rawPresetId);
+    const key = rawKind + ':' + id;
+    let audio = this.presetAudio.get(key);
+    if (!audio) {
+      const { wav } =
+        rawKind === 'sfx'
+          ? synthesizeSfxPreset(SfxPresetIdSchema.parse(id))
+          : synthesizeBgmPreset(BgmPresetIdSchema.parse(id));
+      audio = { mimeType: 'audio/wav', bytes: wav };
+      this.presetAudio.set(key, audio);
+    }
+    return { ...audio, bytes: new Uint8Array(audio.bytes) };
   }
   /** 仅编译并返回当前正式作品或试看投影中实际引用的自定义画面纯 JS 源码。 */
   async readCustomScene(raw: unknown): Promise<string> {
@@ -912,23 +1315,16 @@ export class WorkbenchHostController {
         if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
         if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
         if (req.type === 'generate_tts') {
-          if (
-            req.profileId !== undefined ||
-            req.speed !== undefined ||
-            req.retimeStrategy !== undefined ||
-            req.keepPreviousTake !== undefined
-          )
-            throw new Error('配音配置档和排时选项尚未接通');
-          const pluginSynth = this.options.ttsSynthesizer
-            ? undefined
-            : this.pluginHost.activeSpeechSynthesizer(this.shutdown.signal);
-          const voiceKey =
-            req.voice ?? (pluginSynth ? this.pluginHost.activeSpeechCacheKey() : undefined);
+          const { options, synthesizer } = this.narrationOptions(req, this.shutdown.signal);
           return generateNarration(
             editor,
             req.clipId,
-            voiceKey,
-            this.options.ttsSynthesizer ?? pluginSynth,
+            {
+              ...options,
+              ...(req.retimeStrategy && { retimeStrategy: req.retimeStrategy }),
+              ...(req.keepPreviousTake !== undefined && { keepPreviousTake: req.keepPreviousTake }),
+            },
+            synthesizer,
           );
         }
         if (!req.filePath && !this.options.chooseAssetFile)
@@ -1029,13 +1425,44 @@ export class WorkbenchHostController {
     await this.lifecycle;
     if (this.closed) throw new Error('工作台已关闭');
     switch (req.type) {
-      // 契约先行，接通执行前拒绝新请求，避免设置或素材操作显示成功却未生效。
-      case 'save_speech_profile':
-      case 'delete_speech_profile':
-      case 'set_active_speech_profile':
-      case 'insert_bgm_preset':
-      case 'save_recorded_voice':
-        throw new Error('音频工作台请求尚未接通：' + req.type);
+      case 'save_speech_profile': {
+        const previous = this.preferences.speechProfiles.find(({ id }) => id === req.profile.id);
+        const profile =
+          previous && req.preserveSecret ? retainSpeechSecrets(previous, req.profile) : req.profile;
+        const speechProfiles = previous
+          ? this.preferences.speechProfiles.map((item) => (item.id === profile.id ? profile : item))
+          : [...this.preferences.speechProfiles, profile];
+        // 只有首次新增启用配置时自动选中，保留创作者主动清除默认配置后的选择。
+        const activate =
+          !this.preferences.speechProfiles.length &&
+          profile.enabled &&
+          !this.preferences.activeSpeechProfileId;
+        this.writeConfig({
+          ...this.preferences,
+          speechProfiles,
+          ...(activate && { activeSpeechProfileId: profile.id }),
+        });
+        this.broadcast();
+        return;
+      }
+      case 'delete_speech_profile': {
+        const next = {
+          ...this.preferences,
+          speechProfiles: this.preferences.speechProfiles.filter(({ id }) => id !== req.profileId),
+        };
+        if (next.activeSpeechProfileId === req.profileId) next.activeSpeechProfileId = null;
+        this.writeConfig(next);
+        this.broadcast();
+        return;
+      }
+      case 'set_active_speech_profile': {
+        const next = { ...this.preferences };
+        next.activeSpeechProfileId =
+          req.profileId === null ? null : this.requireSpeechProfile(req.profileId).id;
+        this.writeConfig(next);
+        this.broadcast();
+        return;
+      }
       case 'create_course_episode':
         this.course.createEpisode(req);
         this.broadcast();
@@ -1132,6 +1559,10 @@ export class WorkbenchHostController {
         return editor.command(buildSilentPacingCommands(repo.work, req.cpm));
       case 'align_voice_asr':
         return this.alignVoice(current, req);
+      case 'insert_bgm_preset':
+        return this.insertBgm(editor, req);
+      case 'save_recorded_voice':
+        return this.saveRecordedVoice(current, req);
       case 'export_subtitles':
         exportSubtitles(repo.work, repo.directory, req.format, req.outputPath, {
           bilingual: req.bilingual,

@@ -1,0 +1,381 @@
+import {
+  ProposedCommandSchema,
+  type NarrationRetimeStrategy,
+  type Track,
+  type WorkCommand,
+  type WorkDocument,
+} from '@linetest/contracts';
+import { describe, expect, it } from 'vitest';
+import {
+  applyPronunciationDict,
+  createModificationCard,
+  effectiveTrackGainDb,
+  executeWorkCommand,
+  isTrackAudible,
+  planNarrationRetime,
+  resolveTimeline,
+  stripSubtitleHighlightMarkers,
+  WorkHistoryEngine,
+} from '../src/index.js';
+import { asset, clip, getClip, narration, track, work } from './fixtures.js';
+
+const rule = { id: 'cache', term: 'Cache', reading: '缓存' };
+const playback = { mode: 'play', speed: 1.5, reverse: true, loop: true } as const;
+const trackAudioCommand = {
+  type: 'set_track_audio',
+  trackId: 'voice',
+  muted: true,
+  solo: true,
+  gainDb: -3,
+} as const;
+const mediaCommand = {
+  type: 'set_media_playback',
+  clipId: 'video',
+  takeId: 'media',
+  playback,
+} as const;
+
+function mixingWork(): WorkDocument {
+  const video = clip('video', 0);
+  const base = work(track('main', 'main', video), track('voice', 'voice'));
+  return executeWorkCommand(
+    { ...base, assets: [asset] },
+    {
+      type: 'add_take',
+      clipId: video.id,
+      take: {
+        id: 'media',
+        label: '视频备选',
+        payload: {
+          kind: 'media',
+          assetId: asset.id,
+          stream: 'visual',
+          sourceRange: { startTick: 20, endTick: 120 },
+          implicitPlaybackOrigin: { offsetTicks: 20, durationTicks: 150 },
+        },
+      },
+    },
+  );
+}
+
+describe('创作者音频命令', () => {
+  const cases: [WorkCommand, (work: WorkDocument) => unknown, unknown][] = [
+    [
+      trackAudioCommand,
+      (doc) => doc.tracks.find(({ id }) => id === 'voice'),
+      { ...track('voice', 'voice'), muted: true, solo: true, gainDb: -3 },
+    ],
+    [
+      { type: 'set_audio_mix', audioMix: { duckingEnabled: false, duckingGainDb: -14 } },
+      (doc) => doc.audioMix,
+      { duckingEnabled: false, duckingGainDb: -14 },
+    ],
+    [{ type: 'set_pronunciation_dict', rules: [rule] }, (doc) => doc.pronunciationDict, [rule]],
+    [
+      mediaCommand,
+      (doc) => getClip(doc, 'video').takes.find(({ id }) => id === 'media')?.payload,
+      {
+        kind: 'media',
+        assetId: asset.id,
+        stream: 'visual',
+        sourceRange: { startTick: 20, endTick: 120 },
+        playback,
+      },
+    ],
+  ];
+
+  it.each(cases)('$type 执行后可撤销和重做', (command, readSetting, expected) => {
+    const original = mixingWork();
+    const edited = new WorkHistoryEngine(original).execute(command);
+    const undone = edited.undo();
+    expect(readSetting(edited.baseWork)).toEqual(expected);
+    expect(undone.baseWork).toStrictEqual(original);
+    expect(undone.redo().baseWork).toStrictEqual(edited.baseWork);
+    expect(() => executeWorkCommand(original, command, { source: 'agent' })).toThrow();
+  });
+
+  it('局部混音更新保留缺省和显式 undefined 的字段', () => {
+    const initial = executeWorkCommand(mixingWork(), trackAudioCommand);
+    const next = executeWorkCommand(initial, {
+      type: 'set_track_audio',
+      trackId: 'voice',
+      muted: false,
+      solo: undefined,
+    });
+    expect(next.tracks.find(({ id }) => id === 'voice')).toMatchObject({
+      muted: false,
+      solo: true,
+      gainDb: -3,
+    });
+    expect(() =>
+      executeWorkCommand(next, { type: 'set_track_audio', trackId: 'absent', gainDb: 0 }),
+    ).toThrow(/absent/);
+  });
+
+  it('恢复默认播放时删除播放字段，且只修改指定媒体候选', () => {
+    const edited = executeWorkCommand(mixingWork(), mediaCommand);
+    const reset = executeWorkCommand(edited, {
+      type: 'set_media_playback',
+      clipId: 'video',
+      takeId: 'media',
+    });
+    expect(
+      getClip(reset, 'video').takes.find(({ id }) => id === 'media')?.payload,
+    ).not.toHaveProperty('playback');
+    expect(getClip(reset, 'video').activeTakeId).toBe('a');
+    expect(getClip(reset, 'video').takes[0]?.payload).toEqual(narration);
+    expect(() => executeWorkCommand(reset, { ...mediaCommand, takeId: 'a' })).toThrow(/媒体候选/);
+    expect(() => executeWorkCommand(reset, { ...mediaCommand, takeId: 'absent' })).toThrow(
+      /absent/,
+    );
+  });
+
+  it('定稿锁保护媒体备选的播放设置', () => {
+    const locked = new WorkHistoryEngine(mixingWork()).execute({
+      type: 'lock_clip',
+      clipId: 'video',
+    });
+    expect(() => locked.execute(mediaCommand)).toThrow(/定稿锁 video/);
+    expect(locked.undoStack).toHaveLength(1);
+    expect(locked.baseWork).toEqual(
+      executeWorkCommand(mixingWork(), { type: 'lock_clip', clipId: 'video' }),
+    );
+  });
+});
+
+describe('配音文本', () => {
+  it('只剥离有效的字幕高亮标记', () => {
+    expect(stripSubtitleHighlightMarkers('2 * 3，**甲**、**乙**，****，**没结束')).toBe(
+      '2 * 3，甲、乙，****，**没结束',
+    );
+    expect(stripSubtitleHighlightMarkers('** **\n**换\n行**')).toBe('** **\n**换\n行**');
+  });
+
+  it('按字面与大小写匹配，同一位置长词优先，读音不参与二次替换', () => {
+    const rules = [
+      { id: 'c', term: 'C', reading: '西', caseSensitive: true },
+      { id: 'cpp', term: 'C++', reading: 'C 加加' },
+      { id: 'version', term: 'v1.2', reading: '$&一二', caseSensitive: true },
+      rule,
+      { id: 'cache-later', term: 'CACHE', reading: '后备读音' },
+    ];
+    expect(applyPronunciationDict('C++ c++ C c，v1.2 v1x2 V1.2，cache CACHE', rules)).toBe(
+      'C 加加 C 加加 西 c，$&一二 v1x2 V1.2，缓存 缓存',
+    );
+    expect(applyPronunciationDict('原稿')).toBe('原稿');
+  });
+});
+
+describe('轨道发声与有效增益', () => {
+  const voice = track('voice', 'voice');
+  const music = { ...track('music', 'audio'), gainDb: -8 };
+  const effects = { ...track('effects', 'audio'), gainDb: 3 };
+  const main = { ...track('main', 'main'), solo: true };
+  const cases: [string, Track[], (number | null)[]][] = [
+    ['默认发声，画面轨不参与', [voice, music, effects], [0, -8, 3]],
+    ['单轨静音', [{ ...voice, muted: true }, music, effects], [null, -8, 3]],
+    ['单轨独奏', [voice, { ...music, solo: true }, effects], [null, -8, null]],
+    ['独奏轨自身静音', [voice, { ...music, solo: true, muted: true }, effects], [null, null, null]],
+    ['多轨独奏', [{ ...voice, solo: true }, music, { ...effects, solo: true }], [0, null, 3]],
+    [
+      '独奏中部分静音',
+      [{ ...voice, solo: true }, { ...music, solo: true, muted: true }, effects],
+      [0, null, null],
+    ],
+  ];
+
+  it.each(cases)('%s', (_label, audioTracks, expected) => {
+    const tracks = [...audioTracks, main];
+    const ids = ['voice', 'music', 'effects', 'main', 'absent'];
+    const gains = [...expected, null, null];
+    expect(ids.map((id) => isTrackAudible(tracks, id))).toEqual(gains.map((gain) => gain !== null));
+    expect(ids.map((id) => effectiveTrackGainDb(tracks, id))).toEqual(gains);
+  });
+});
+
+describe('旁白重配排时', () => {
+  const target = clip('target', 100);
+  const second = clip('second', 220);
+  const third = clip('third', 390);
+  const fourth = clip('fourth', 510);
+  const fixed = clip('fixed', 0);
+  const unrelated = clip('music', 240);
+  const original = work(
+    track('voice', 'voice', third, fixed, target, fourth, second),
+    track('music', 'audio', unrelated),
+  );
+
+  function applyRetime(doc: WorkDocument, duration: number, commands: WorkCommand[]) {
+    const resolved = resolveTimeline(doc).clips.find(({ clipId }) => clipId === target.id);
+    if (!resolved) throw new Error('缺少重配目标');
+    const { startTick } = resolved.range;
+    const edits: WorkCommand[] = [
+      ...commands,
+      { type: 'trim_clip', clipId: target.id, range: { startTick, endTick: startTick + duration } },
+    ];
+    const card = createModificationCard(doc, 'retime', {
+      summary: '旁白重配',
+      commands: edits.map((command) => ProposedCommandSchema.parse(command)),
+      tunableParams: [],
+      stagingScenePaths: [],
+    });
+    const history = new WorkHistoryEngine(doc).acceptCard(card);
+    const next = edits.reduce((current, command) => executeWorkCommand(current, command), doc);
+    expect(history.baseWork).toEqual(next);
+    const ranges = resolveTimeline(next)
+      .clips.filter(({ trackId }) => trackId === 'voice')
+      .sort((a, b) => a.range.startTick - b.range.startTick);
+    for (const [index, { range }] of ranges.entries()) {
+      expect(range.startTick).toBeGreaterThanOrEqual(ranges[index - 1]?.range.endTick ?? 0);
+    }
+    return ranges.map(({ clipId, range }) => [clipId, range.startTick]);
+  }
+
+  it('顺延保留每段停顿，仅调整目标同轨的后续片段', () => {
+    const plan = planNarrationRetime(original, target.id, 150, 'ripple');
+    expect(plan.commands.map((command) => command.type)).toEqual([
+      'move_clip',
+      'move_clip',
+      'move_clip',
+    ]);
+    expect(
+      plan.commands.every((command) => command.type === 'move_clip' && command.trackId === 'voice'),
+    ).toBe(true);
+    expect(plan.totalDeltaTicks).toBe(50);
+    expect(plan.blockedByLockedClipIds).toEqual([]);
+    expect(applyRetime(original, 150, plan.commands)).toEqual([
+      ['fixed', 0],
+      ['target', 100],
+      ['second', 270],
+      ['third', 440],
+      ['fourth', 560],
+    ]);
+    expect(original).toEqual(
+      work(
+        track('voice', 'voice', third, fixed, target, fourth, second),
+        track('music', 'audio', unrelated),
+      ),
+    );
+  });
+
+  it('压缩后续停顿，空白充足时后半段不动', () => {
+    const plan = planNarrationRetime(original, target.id, 150, 'compress_gaps');
+    expect(plan.commands).toEqual([
+      { type: 'move_clip', clipId: 'second', trackId: 'voice', startTick: 250 },
+    ]);
+    expect(applyRetime(original, 150, plan.commands)).toEqual([
+      ['fixed', 0],
+      ['target', 100],
+      ['second', 250],
+      ['third', 390],
+      ['fourth', 510],
+    ]);
+  });
+
+  it('空白不够时，只顺延剩余溢出量', () => {
+    const plan = planNarrationRetime(original, target.id, 230, 'compress_gaps');
+    expect(applyRetime(original, 230, plan.commands)).toEqual([
+      ['fixed', 0],
+      ['target', 100],
+      ['second', 330],
+      ['third', 430],
+      ['fourth', 530],
+    ]);
+  });
+
+  it.each(['ripple', 'compress_gaps'] as const)(
+    '%s 遇到必须移动的定稿段时不返回部分命令',
+    (strategy) => {
+      const locked = executeWorkCommand(original, { type: 'lock_clip', clipId: 'third' });
+      expect(planNarrationRetime(locked, target.id, 230, strategy)).toEqual({
+        commands: [],
+        blockedByLockedClipIds: ['third'],
+        totalDeltaTicks: 130,
+      });
+      if (strategy === 'compress_gaps') {
+        const enoughSpace = planNarrationRetime(locked, target.id, 150, strategy);
+        expect(enoughSpace.blockedByLockedClipIds).toEqual([]);
+        expect(applyRetime(locked, 150, enoughSpace.commands).at(-2)).toEqual(['third', 390]);
+      }
+    },
+  );
+
+  it('计算挂靠后的真实入点，继承的位移只应用一次', () => {
+    const anchored = {
+      ...third,
+      range: { startTick: 7, endTick: 107 },
+      anchor: { targetClipId: 'second', cueId: 'first', offsetTicks: 160 },
+    };
+    const doc = work(track('voice', 'voice', anchored, target, second));
+    const ripple = planNarrationRetime(doc, target.id, 150, 'ripple');
+    expect(ripple.commands).toEqual([
+      { type: 'move_clip', clipId: 'second', trackId: 'voice', startTick: 270 },
+    ]);
+    expect(applyRetime(doc, 150, ripple.commands)).toEqual([
+      ['target', 100],
+      ['second', 270],
+      ['third', 440],
+    ]);
+    const compressed = planNarrationRetime(doc, target.id, 150, 'compress_gaps');
+    expect(applyRetime(doc, 150, compressed.commands)).toEqual([
+      ['target', 100],
+      ['second', 250],
+      ['third', 390],
+    ]);
+  });
+
+  it('报告跨轨词锚引发的定稿冲突', () => {
+    const follower = {
+      ...clip('overlay'),
+      anchor: { targetClipId: 'second', cueId: 'first', offsetTicks: 0 },
+    };
+    const doc = work(
+      track('voice', 'voice', target, second),
+      track('overlay', 'overlay', follower),
+    );
+    const locked = executeWorkCommand(doc, { type: 'lock_clip', clipId: 'overlay' });
+    expect(planNarrationRetime(locked, target.id, 150, 'ripple')).toEqual({
+      commands: [],
+      blockedByLockedClipIds: ['overlay'],
+      totalDeltaTicks: 50,
+    });
+  });
+
+  const noMoveCases: [NarrationRetimeStrategy, number][] = [
+    ['ripple', 80],
+    ['compress_gaps', 80],
+    ['ripple', 100],
+    ['ripple', 120],
+  ];
+  it.each(noMoveCases)('%s 在时长为 %i 时保持后续片段位置', (strategy, duration) => {
+    const plan = planNarrationRetime(original, target.id, duration, strategy);
+    expect(plan).toEqual({
+      commands: [],
+      blockedByLockedClipIds: [],
+      totalDeltaTicks: duration - 100,
+    });
+    expect(applyRetime(original, duration, plan.commands)).toEqual([
+      ['fixed', 0],
+      ['target', 100],
+      ['second', 220],
+      ['third', 390],
+      ['fourth', 510],
+    ]);
+  });
+
+  it('拒绝无效目标及非正整数时长，并报告已定稿的旁白目标', () => {
+    expect(() => planNarrationRetime(original, 'absent', 110, 'ripple')).toThrow(/absent/);
+    expect(() => planNarrationRetime(mixingWork(), 'video', 0, 'ripple')).toThrow(/正整数/);
+    expect(() => planNarrationRetime(original, target.id, 1.5, 'ripple')).toThrow(/正整数/);
+    const media = executeWorkCommand(mixingWork(), {
+      type: 'switch_take',
+      clipId: 'video',
+      takeId: 'media',
+    });
+    expect(() => planNarrationRetime(media, 'video', 110, 'ripple')).toThrow(/旁白候选/);
+    const locked = executeWorkCommand(original, { type: 'lock_clip', clipId: target.id });
+    expect(planNarrationRetime(locked, target.id, 80, 'ripple').blockedByLockedClipIds).toEqual([
+      target.id,
+    ]);
+  });
+});

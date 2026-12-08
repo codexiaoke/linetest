@@ -41,6 +41,16 @@ function applyClipEdit(work: ProjectedWork, cmd: ClipEdit) {
       delete take.payload.assetId;
       return;
     }
+    case 'set_media_playback': {
+      const { payload } = requireItem(clip.takes, cmd.takeId);
+      if (payload.kind !== 'media') throw new Error('播放设置需要媒体候选');
+      if (cmd.playback === undefined) delete payload.playback;
+      else payload.playback = cmd.playback;
+      // 定格和循环直接使用源帧或源区间，只有线性播放可保留裁切前的播放原点。
+      if (payload.playback?.mode === 'freeze' || payload.playback?.loop)
+        delete payload.implicitPlaybackOrigin;
+      return;
+    }
     case 'switch_take':
       clip.activeTakeId = requireItem(clip.takes, cmd.takeId).id;
       return;
@@ -113,6 +123,20 @@ function applyCommand(work: ProjectedWork, cmd: WorkCommand): void {
       work.tracks.splice(work.tracks.indexOf(track), 1);
       return;
     }
+    case 'set_track_audio': {
+      const track = requireItem(work.tracks, cmd.trackId);
+      // 历史轨道的缺省值有意义，局部更新不能清除其他混音设置。
+      if (cmd.muted !== undefined) track.muted = cmd.muted;
+      if (cmd.solo !== undefined) track.solo = cmd.solo;
+      if (cmd.gainDb !== undefined) track.gainDb = cmd.gainDb;
+      return;
+    }
+    case 'set_audio_mix':
+      work.audioMix = cmd.audioMix;
+      return;
+    case 'set_pronunciation_dict':
+      work.pronunciationDict = cmd.rules;
+      return;
     case 'set_aspect_ratio':
       work.aspectRatio = cmd.aspectRatio;
       return;
@@ -146,14 +170,6 @@ function applyCommand(work: ProjectedWork, cmd: WorkCommand): void {
 
 /** 试执行只改隔离草稿；交还完整、有效的下一状态供执行器和修改卡检查定稿锁。 */
 export function applyCommandToCopy(work: ProjectedWork, cmd: WorkCommand) {
-  // 音频编辑暂只开放校验契约，在接通执行前显式拒绝，避免记录空修改。
-  switch (cmd.type) {
-    case 'set_track_audio':
-    case 'set_audio_mix':
-    case 'set_pronunciation_dict':
-    case 'set_media_playback':
-      throw new Error('音频编辑命令尚未接通：' + cmd.type);
-  }
   const draft = ProjectedWorkSchema.parse(work);
   applyCommand(draft, cmd);
   return ProjectedWorkSchema.parse(draft);

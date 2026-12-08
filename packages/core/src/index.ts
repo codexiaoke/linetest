@@ -11,3 +11,4 @@ export * from './modification-cards.js';
 export * from './source-reconcile.js';
 export * from './silent-pacing.js';
 export * from './portrait-reflow.js';
+export * from './narration-retime.js';

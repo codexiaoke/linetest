@@ -79,6 +79,7 @@ export function commandLockConflicts(
 ): LockConflict[] {
   if (command.type === 'lock_clip' || command.type === 'unlock_clip') return [];
   const targets = new Set<string>();
+  // 整段定稿保护所有候选，媒体播放设置也按所属片段检查。
   if ('clipId' in command) targets.add(command.clipId);
   const transitionEnds = (transition?: TransitionSpec) => {
     if (transition) {

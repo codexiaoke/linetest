@@ -27,13 +27,19 @@ import {
 } from '../../shared/model';
 import { Button, Icon, SegmentedControl, Slider, Switch } from '../../shared/ui';
 import { addEffect, EFFECT_NAMES } from './clip-factory';
-import { EffectPreviewIcon } from './PrimitivePreviewIcon';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { useAudioPreview } from './useAudioPreview';
 import s from './AudioTab.module.css';
-import cardStyles from './ComponentsTab.module.css';
 
 type AudioCategory = 'music' | 'voice';
+
+const AUDIO_SECTIONS = [
+  { value: 'assets', label: '素材' },
+  { value: 'bgm', label: '底乐' },
+  { value: 'sfx', label: '音效' },
+  { value: 'mix', label: '混音' },
+] as const;
+type AudioSection = (typeof AUDIO_SECTIONS)[number]['value'];
 
 type GainEffect = Extract<ClipView['effects'][number], { kind: 'gain' }>;
 type Preview = ReturnType<typeof useAudioPreview>;
@@ -114,31 +120,12 @@ function PresetSection({
         }));
 
   return (
-    <div className={cardStyles.section}>
+    <>
       <h3>{kind === 'bgm' ? '内置氛围底乐' : '内置微音效'}</h3>
-      <div className={cardStyles.library}>
-        {presets.map((preset) => (
-          <div className={s.presetCard} key={preset.id}>
-            <Button
-              className={s.presetInsert}
-              aria-label={kind === 'sfx' ? preset.label : '插入底乐：' + preset.label}
-              data-kind={kind}
-              data-sfx-id={kind === 'sfx' ? preset.id : undefined}
-              data-bgm-id={kind === 'bgm' ? preset.id : undefined}
-              disabled={!editable}
-              title={preset.description + '（点击插入）'}
-              onClick={() => void send({ ...preset.request, ...(trackId ? { trackId } : {}) })}
-            >
-              <span className={s.presetName}>
-                <strong>{preset.label}</strong>
-                <small>
-                  {kind === 'bgm'
-                    ? preset.durationTicks / TICKS_PER_SECOND + ' 秒循环'
-                    : (preset.durationTicks / TICKS_PER_SECOND).toFixed(2) + 's'}
-                </small>
-              </span>
-              <Icon icon={Add01Icon} size={12} />
-            </Button>
+      <div className={kind === 'bgm' ? s.bgmList : s.sfxGrid}>
+        {presets.map((preset) => {
+          const insert = () => void send({ ...preset.request, ...(trackId ? { trackId } : {}) });
+          const audition = (
             <PreviewButton
               preview={preview}
               itemKey={kind + ':' + preset.id}
@@ -146,10 +133,50 @@ function PresetSection({
               available={preview.canPreviewPreset}
               toggle={() => preview.togglePreset(kind, preset.id)}
             />
-          </div>
-        ))}
+          );
+          const seconds = preset.durationTicks / TICKS_PER_SECOND;
+          return kind === 'bgm' ? (
+            <article className={s.bgmCard} key={preset.id}>
+              <div className={s.bgmTitle}>
+                <strong>{preset.label}</strong>
+                {audition}
+              </div>
+              <p>{preset.description}</p>
+              <div className={s.bgmFooter}>
+                <span className={s.durationBadge}>{seconds}s 循环</span>
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  aria-label={'插入底乐：' + preset.label}
+                  data-kind="bgm"
+                  data-bgm-id={preset.id}
+                  disabled={!editable}
+                  onClick={insert}
+                >
+                  铺满全片
+                </Button>
+              </div>
+            </article>
+          ) : (
+            <div className={s.sfxCard} key={preset.id}>
+              <Button
+                className={s.sfxInsert}
+                data-kind="sfx"
+                data-sfx-id={preset.id}
+                aria-label={preset.label}
+                disabled={!editable}
+                title={preset.description + '（点击插入）'}
+                onClick={insert}
+              >
+                <strong>{preset.label}</strong>
+                <small>{seconds.toFixed(2)}s</small>
+              </Button>
+              {audition}
+            </div>
+          );
+        })}
       </div>
-    </div>
+    </>
   );
 }
 
@@ -249,7 +276,7 @@ function ClipMixControls({
   }
 
   return (
-    <div className={s.mixCard}>
+    <>
       <MixSlider
         label="片段音量"
         min={-24}
@@ -309,7 +336,7 @@ function ClipMixControls({
           />
         </div>
       )}
-    </div>
+    </>
   );
 }
 
@@ -321,35 +348,34 @@ function DuckingControls({ view, send }: Pick<ResourcePanelProps, 'view' | 'send
     (audioMix) => send(command({ type: 'set_audio_mix', audioMix })),
   );
   return (
-    <div className={cardStyles.section}>
-      <h3>自动闪避</h3>
-      <div className={s.mixCard}>
-        <div className={s.mixToggle}>
-          <span>人声自动压低背景乐</span>
-          <Switch
-            aria-label="人声自动压低背景乐"
-            checked={mix.duckingEnabled}
-            disabled={!editable}
-            onChange={(duckingEnabled) => void editMix((value) => ({ ...value, duckingEnabled }))}
-          />
-        </div>
-        <MixSlider
-          label="压低深度"
-          min={-24}
-          max={0}
-          step={1}
-          value={mix.duckingGainDb}
-          display={dbLabel(mix.duckingGainDb)}
+    <section className={s.mixCard} aria-label="背景乐自动闪避">
+      <h3>背景乐自动闪避</h3>
+      <div className={s.mixToggle}>
+        <span>人声自动压低背景乐</span>
+        <Switch
+          aria-label="人声自动压低背景乐"
+          checked={mix.duckingEnabled}
           disabled={!editable}
-          onChange={(duckingGainDb) => void editMix((value) => ({ ...value, duckingGainDb }))}
+          onChange={(duckingEnabled) => void editMix((value) => ({ ...value, duckingEnabled }))}
         />
       </div>
-    </div>
+      <MixSlider
+        label="压低深度"
+        min={-24}
+        max={0}
+        step={1}
+        value={mix.duckingGainDb}
+        display={dbLabel(mix.duckingGainDb)}
+        disabled={!editable}
+        onChange={(duckingGainDb) => void editMix((value) => ({ ...value, duckingGainDb }))}
+      />
+    </section>
   );
 }
 
 /** 音频抽屉管理音乐音效和人声素材的试听、入轨及混音。 */
 export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
+  const [section, setSection] = useState<AudioSection>('assets');
   const [category, setCategory] = useState<AudioCategory>('music');
   const preview = useAudioPreview();
   const editable = view.status === 'base';
@@ -381,43 +407,54 @@ export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
 
   return (
     <>
-      <div className={s.headerBar}>
+      <nav className={s.sectionNav} aria-label="音频抽屉">
         <SegmentedControl
-          label="筛选音频类别"
-          value={category}
+          label="音频分段"
+          value={section}
+          options={AUDIO_SECTIONS}
           onChange={(next) => {
+            if (next === section) return;
             preview.stop();
-            setCategory(next);
+            setSection(next);
           }}
-          options={[
-            {
-              value: 'music',
-              label: musicAssets.length ? '音乐音效 (' + musicAssets.length + ')' : '音乐音效',
-            },
-            {
-              value: 'voice',
-              label: voiceAssets.length ? '人声配音 (' + voiceAssets.length + ')' : '人声配音',
-            },
-          ]}
         />
-        <Button
-          size="xs"
-          variant="primary"
-          disabled={!editable}
-          title="导入背景音乐或音效"
-          onClick={() => void send({ type: 'import_asset', insertAtTick: tick })}
-        >
-          <Icon icon={PlusSignIcon} size={12} />
-          导入音频
-        </Button>
-      </div>
-
+      </nav>
       {preview.error && (
         <p role="alert" className={s.previewError}>
           {preview.error}
         </p>
       )}
-      <div className={cardStyles.section}>
+      <section aria-label="音频素材" hidden={section !== 'assets'}>
+        <div className={s.assetToolbar}>
+          <Button
+            size="xs"
+            variant="primary"
+            disabled={!editable}
+            title="导入音频"
+            onClick={() => void send({ type: 'import_asset', insertAtTick: tick })}
+          >
+            <Icon icon={PlusSignIcon} size={12} />
+            导入音频
+          </Button>
+          <SegmentedControl
+            label="筛选音频类别"
+            value={category}
+            onChange={(next) => {
+              preview.stop();
+              setCategory(next);
+            }}
+            options={[
+              {
+                value: 'music',
+                label: musicAssets.length ? '音乐 (' + musicAssets.length + ')' : '音乐',
+              },
+              {
+                value: 'voice',
+                label: voiceAssets.length ? '人声 (' + voiceAssets.length + ')' : '人声',
+              },
+            ]}
+          />
+        </div>
         {!visible.length ? (
           <div className={s.emptyBox}>
             <span className={s.emptyIcon}>
@@ -425,8 +462,8 @@ export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
             </span>
             <p>
               {category === 'music'
-                ? '暂无背景音乐或音效，点击上方「导入音频」添加'
-                : '暂无已生成的配音音频，可在「字幕」中按需生成'}
+                ? '还没有导入音乐或音效。'
+                : '还没有人声素材，可在「字幕」中生成配音。'}
             </p>
           </div>
         ) : (
@@ -504,36 +541,46 @@ export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
             })}
           </div>
         )}
-      </div>
-
-      {category === 'music' && (
-        <>
-          <PresetSection
-            kind="bgm"
-            editable={editable}
-            preview={preview}
-            tick={tick}
-            trackId={audioTrack?.id}
-            send={send}
-          />
-          <PresetSection
-            kind="sfx"
-            editable={editable}
-            preview={preview}
-            tick={tick}
-            trackId={audioTrack?.id}
-            send={send}
-          />
-        </>
-      )}
-
-      <div className={cardStyles.section}>
-        <h3>片段混音与音量</h3>
-        {clip && <ClipMixControls key={clip.id} clip={clip} editable={clipEditable} send={send} />}
-        <div className={cardStyles.library}>
+      </section>
+      <section aria-label="氛围底乐" hidden={section !== 'bgm'}>
+        <PresetSection
+          kind="bgm"
+          editable={editable}
+          preview={preview}
+          tick={tick}
+          trackId={audioTrack?.id}
+          send={send}
+        />
+      </section>
+      <section aria-label="微音效" hidden={section !== 'sfx'}>
+        <PresetSection
+          kind="sfx"
+          editable={editable}
+          preview={preview}
+          tick={tick}
+          trackId={audioTrack?.id}
+          send={send}
+        />
+      </section>
+      {/* 分段切换保留混音控件的写入队列，避免丢弃滑动中尚未发出的最后一个值。 */}
+      <section aria-label="混音" hidden={section !== 'mix'}>
+        <section className={s.mixCard} aria-label="当前片段混音">
+          <h3>当前片段混音</h3>
+          {clip ? (
+            <ClipMixControls key={clip.id} clip={clip} editable={clipEditable} send={send} />
+          ) : (
+            <p>选中时间轴片段后调节音量、淡入和淡出。</p>
+          )}
           <div
-            className={cardStyles.dragHost}
+            className={s.gainDrag}
             draggable={editable}
+            title={
+              clipEditable
+                ? '点击或拖到时间轴片段上叠加增益'
+                : clip?.locks.locked
+                  ? '当前片段已锁定，可拖到其他片段'
+                  : '请先选中片段，或直接拖到时间轴片段上'
+            }
             onDragStart={(e) => {
               if (!editable) return;
               writeTimelineDrag(e.dataTransfer, { kind: 'effect', effectKind: 'gain' });
@@ -541,29 +588,21 @@ export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
             onDragEnd={() => clearActiveTimelineDrag()}
           >
             <Button
-              className={cardStyles.primitive}
+              size="xs"
+              variant="subtle"
               data-kind="gain"
               disabled={!clipEditable}
-              title={
-                clipEditable
-                  ? '点击或拖到时间轴片段上叠加增益'
-                  : clip?.locks.locked
-                    ? '当前片段已锁定'
-                    : '请先选中片段，或直接拖到时间轴片段上'
-              }
               onClick={() =>
                 clip && void send(command(addEffect('gain', clip, crypto.randomUUID())))
               }
             >
-              <span className={cardStyles.sample}>
-                <EffectPreviewIcon kind="gain" />
-              </span>
-              <span className={cardStyles.label}>{EFFECT_NAMES.gain}（−3 dB）</span>
+              <Icon icon={AudioWave01Icon} size={13} />
+              {EFFECT_NAMES.gain}（−3 dB）
             </Button>
           </div>
-        </div>
-      </div>
-      <DuckingControls view={view} send={send} />
+        </section>
+        <DuckingControls view={view} send={send} />
+      </section>
     </>
   );
 }

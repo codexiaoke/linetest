@@ -1,8 +1,8 @@
 .line {
   border: 1px solid var(--ui-border);
-  border-radius: 7px;
-  background: var(--ui-background);
-  margin: 4px 0 8px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--ui-raised) 48%, var(--ui-panel));
+  margin: 0 0 7px;
   padding: 8px;
 }
 .line[aria-current='time'] {
@@ -14,7 +14,8 @@
   height: auto;
   display: grid;
   justify-items: start;
-  justify-content: start;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
   padding: 0;
   text-align: left;
   white-space: normal;
@@ -24,9 +25,12 @@
 }
 .line .sentence:hover:enabled {
   background: transparent;
-  color: var(--ui-accent-hover);
+  color: var(--ui-accent);
 }
 .stamp {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--ui-background);
   color: var(--ui-muted);
   font: 10px/1.4 var(--ui-mono);
 }
@@ -68,10 +72,10 @@
   border-color: var(--ui-accent-border);
 }
 .empty {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
-  padding-block: 8px;
+  padding: 8px 2px;
+}
+.unresolved {
+  overflow-wrap: anywhere;
 }
 
 .alternateWord {
@@ -82,9 +86,6 @@
   align-items: center;
   gap: 4px;
   flex-wrap: wrap;
-}
-.actions + .actions {
-  margin-top: 4px;
 }
 .line .actions,
 .edit {
@@ -100,23 +101,115 @@
 .edit textarea {
   width: 100%;
 }
-.audioControls {
+.toolbar {
+  container-type: inline-size;
   display: grid;
-  gap: 5px;
+  grid-template-columns: repeat(2, minmax(50px, 1fr)) minmax(0, 1.6fr);
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.toolbar > button[data-size='xs'] {
+  min-height: 26px;
+  height: auto;
+  gap: 3px;
+  padding: 3px 2px;
+  white-space: normal;
+  line-height: 1.2;
+}
+@container (width < 185px) {
+  .toolbar > button svg {
+    display: none;
+  }
+}
+.toolbar > :is([role='alert'], [role='status']) {
+  grid-column: 1 / -1;
+  font-size: 11px;
+}
+.settings {
   margin-bottom: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--ui-line);
+  border: 1px solid var(--ui-line);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--ui-raised) 58%, var(--ui-panel));
+}
+.settings > div > button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) 12px;
+  grid-template-rows: auto;
+  gap: 0;
+  padding: 6px 8px;
+  text-align: left;
+}
+.settings > div > button > svg {
+  grid-area: 1 / 2;
+  align-self: start;
+  margin-top: 2px;
+}
+.settings > div > div {
+  margin: 0;
+}
+.settingsHeader {
+  grid-area: 1 / 1 / 2 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.settingsTitle {
+  padding-right: 16px;
+  color: var(--ui-text);
+  font-size: 11px;
+  font-weight: 620;
+}
+.settingsSummary {
+  display: flex;
+  gap: 5px;
+  color: var(--ui-muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+.settingsSummary > span:first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settingsBody {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border-top: 1px solid var(--ui-line);
   font-size: 11px;
   color: var(--ui-muted);
+}
+.settingsGroup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.settingsGroup + .settingsGroup {
+  padding-top: 8px;
+  border-top: 1px solid var(--ui-line);
+}
+.settingsGroup h4 {
+  color: var(--ui-text);
+  font-size: 11px;
+}
+.settingsGroup .settingsButton {
+  justify-self: start;
 }
 .audioSelects {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 4px;
 }
-.speedSlider {
-  flex: 1 1 42px;
-  min-width: 32px;
+.speedField {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 4em;
+  align-items: center;
+  gap: 8px;
+}
+.speedField > :last-child {
+  text-align: right;
+  font-family: var(--ui-mono);
 }
 .audioError {
   width: 100%;

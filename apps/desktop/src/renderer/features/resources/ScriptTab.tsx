@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useMemo, useState } from 'react';
 import { AnchorIcon } from '@hugeicons/core-free-icons';
 import {
   NarrationRetimeStrategySchema,
@@ -19,6 +19,7 @@ import {
   Badge,
   Button,
   Checkbox,
+  Disclosure,
   Icon,
   Select,
   Slider,
@@ -146,7 +147,6 @@ export function ScriptTab({
   const editable = view.status === 'base';
   const [options, setOptions] = useState<NarrationOptions>({ retimeStrategy: 'ripple' });
   const [dictionaryOpen, setDictionaryOpen] = useState(false);
-  const dictionaryButton = useRef<HTMLButtonElement>(null);
   const selectedVoice = lines.find(({ clip }) => clip.id === selectedClip?.id)?.clip;
   const selectableProfiles = speechProfiles.filter(
     (profile) => profile.enabled && profile.configured,
@@ -156,6 +156,11 @@ export function ScriptTab({
   const activeProfile = explicitProfile ?? defaultProfile;
   const mcpSpeed = activeProfile?.driver === 'mcp_speech';
   const speed = options.speed ?? activeProfile?.speed ?? 1;
+  const speedLabel = speed.toFixed(2).replace(/0$/, '') + '×';
+  const subtitleStyle = view.work.visualTheme.subtitleStyle ?? 'bar';
+  const styleLabel = SUBTITLE_STYLES.find(({ value }) => value === subtitleStyle)?.label;
+  const profileLabel = activeProfile?.name ?? '默认配置';
+  const dictionaryRules = view.work.pronunciationDict ?? [];
   const generateFor = (ids: string[]) => {
     const { profileId, speed, ...parameters } = options;
     return generate(ids, {
@@ -168,10 +173,9 @@ export function ScriptTab({
   const onDictionaryShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (
       !editable ||
+      !drawerVisible ||
       progress ||
       dictionaryOpen ||
-      !dictionaryButton.current ||
-      dictionaryButton.current.closest('[hidden]') ||
       event.key.toLowerCase() !== 'n' ||
       event.repeat ||
       event.metaKey ||
@@ -212,111 +216,7 @@ export function ScriptTab({
     );
   return (
     <>
-      <section className={s.audioControls} aria-label="配音参数">
-        <div className={s.audioSelects}>
-          <Select
-            aria-label="语音配置档"
-            value={explicitProfile?.id ?? ''}
-            disabled={!editable || busy}
-            options={[
-              {
-                value: '',
-                label: defaultProfile ? '默认配置 · ' + defaultProfile.name : '默认配置',
-              },
-              ...selectableProfiles.map(({ id, name }) => ({ value: id, label: name })),
-            ]}
-            onChange={(value) =>
-              setOptions((previous) => ({ ...previous, profileId: value || undefined }))
-            }
-          />
-          <Select
-            aria-label="旁白变长排时策略"
-            options={RETIME_OPTIONS}
-            value={options.retimeStrategy ?? 'ripple'}
-            disabled={!editable || busy}
-            onChange={(value) => {
-              const strategy = NarrationRetimeStrategySchema.safeParse(value);
-              if (strategy.success)
-                setOptions((previous) => ({ ...previous, retimeStrategy: strategy.data }));
-            }}
-          />
-        </div>
-        <div className={s.actions}>
-          {mcpSpeed ? (
-            <span>语速由本地 MCP 服务决定</span>
-          ) : (
-            <>
-              <span>语速</span>
-              <div className={s.speedSlider}>
-                <Slider
-                  aria-label="配音语速"
-                  min={0.5}
-                  max={2}
-                  step={0.05}
-                  value={speed}
-                  disabled={!editable || busy}
-                  onChange={(speed) => setOptions((previous) => ({ ...previous, speed }))}
-                />
-              </div>
-              <span>{speed.toFixed(2).replace(/0$/, '')}×</span>
-            </>
-          )}
-          <Switch
-            aria-label="保留上一版候选"
-            checked={options.keepPreviousTake ?? false}
-            disabled={!editable || busy}
-            onChange={(keepPreviousTake) =>
-              setOptions((previous) => ({ ...previous, keepPreviousTake }))
-            }
-          />
-          <span>保留上一版候选</span>
-        </div>
-        <div className={s.actions}>
-          <Button
-            ref={dictionaryButton}
-            size="xs"
-            variant="subtle"
-            aria-keyshortcuts="N"
-            disabled={!editable || busy}
-            onClick={() => setDictionaryOpen(true)}
-          >
-            读音词典 (N)
-          </Button>
-          <VoiceRecorderButton
-            send={send}
-            tick={tick}
-            selectedVoiceClipId={selectedVoice?.id}
-            disabled={!editable || !drawerVisible}
-            startBlocked={
-              busy || Boolean(selectedVoice?.locks.locked || selectedVoice?.locks.elementIds.length)
-            }
-          />
-        </div>
-      </section>
-      {dictionaryOpen && editable && (
-        <PronunciationDialog
-          rules={view.work.pronunciationDict ?? []}
-          send={send}
-          close={() => setDictionaryOpen(false)}
-        />
-      )}
-      <Select
-        aria-label="成片字幕风格"
-        options={SUBTITLE_STYLES}
-        value={view.work.visualTheme.subtitleStyle ?? 'bar'}
-        disabled={!editable}
-        onChange={(value) => {
-          const style = WorkSubtitleStyleSchema.safeParse(value);
-          if (!style.success || !editable) return;
-          void send(
-            command({
-              type: 'set_visual_theme',
-              visualTheme: { ...view.work.visualTheme, subtitleStyle: style.data },
-            }),
-          );
-        }}
-      />
-      <div className={s.actions}>
+      <div className={s.toolbar} role="group" aria-label="字幕快捷操作">
         <Button
           size="xs"
           variant="primary"
@@ -337,29 +237,159 @@ export function ScriptTab({
             ? '配音中 ' + progress.index + '/' + progress.total
             : '全部配音'}
         </Button>
-        <Button
-          size="xs"
-          disabled={!canPace}
-          onClick={() => void send({ type: 'apply_silent_pacing' })}
-        >
-          静音自动排时
-        </Button>
+        <VoiceRecorderButton
+          send={send}
+          tick={tick}
+          selectedVoiceClipId={selectedVoice?.id}
+          disabled={!editable || !drawerVisible}
+          startBlocked={
+            busy || Boolean(selectedVoice?.locks.locked || selectedVoice?.locks.elementIds.length)
+          }
+        />
       </div>
-      <form
-        aria-label="字幕导出"
-        className={s.actions}
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (!canExport) return;
-          const bilingual = new FormData(event.currentTarget).has('bilingual');
-          void send({ type: 'export_subtitles', format: 'srt', bilingual });
-        }}
-      >
-        <Checkbox name="bilingual" value="yes" label="双语导出" disabled={!canExport} />
-        <Button size="xs" type="submit" disabled={!canExport} title="导出到作品目录 (.srt)">
-          导出字幕
-        </Button>
-      </form>
+      <div className={s.settings}>
+        <Disclosure
+          title={
+            <span className={s.settingsHeader}>
+              <span className={s.settingsTitle}>配音与字幕设置</span>
+              <span className={s.settingsSummary}>
+                <span title={profileLabel}>{profileLabel}</span>
+                <span>{mcpSpeed ? 'MCP 语速' : speedLabel}</span>
+                <span>{styleLabel}</span>
+                <span>词典 {dictionaryRules.length} 条</span>
+              </span>
+            </span>
+          }
+        >
+          <div className={s.settingsBody}>
+            <section aria-label="配音参数" className={s.settingsGroup}>
+              <h4>配音参数</h4>
+              <div className={s.audioSelects}>
+                <Select
+                  aria-label="语音配置档"
+                  value={explicitProfile?.id ?? ''}
+                  disabled={!editable || busy}
+                  options={[
+                    {
+                      value: '',
+                      label: defaultProfile ? '默认配置 · ' + defaultProfile.name : '默认配置',
+                    },
+                    ...selectableProfiles.map(({ id, name }) => ({ value: id, label: name })),
+                  ]}
+                  onChange={(value) =>
+                    setOptions((previous) => ({ ...previous, profileId: value || undefined }))
+                  }
+                />
+                <Select
+                  aria-label="旁白变长排时策略"
+                  options={RETIME_OPTIONS}
+                  value={options.retimeStrategy ?? 'ripple'}
+                  disabled={!editable || busy}
+                  onChange={(value) => {
+                    const strategy = NarrationRetimeStrategySchema.safeParse(value);
+                    if (strategy.success)
+                      setOptions((previous) => ({ ...previous, retimeStrategy: strategy.data }));
+                  }}
+                />
+              </div>
+              {mcpSpeed ? (
+                <span>语速由本地 MCP 服务决定</span>
+              ) : (
+                <div className={s.speedField}>
+                  <span>语速</span>
+                  <Slider
+                    aria-label="配音语速"
+                    min={0.5}
+                    max={2}
+                    step={0.05}
+                    value={speed}
+                    disabled={!editable || busy}
+                    onChange={(speed) => setOptions((previous) => ({ ...previous, speed }))}
+                  />
+                  <span>{speedLabel}</span>
+                </div>
+              )}
+              <div className={s.actions}>
+                <Switch
+                  aria-label="保留上一版候选"
+                  checked={options.keepPreviousTake ?? false}
+                  disabled={!editable || busy}
+                  onChange={(keepPreviousTake) =>
+                    setOptions((previous) => ({ ...previous, keepPreviousTake }))
+                  }
+                />
+                <span>保留上一版候选</span>
+              </div>
+              <Button
+                className={s.settingsButton}
+                size="xs"
+                variant="subtle"
+                aria-keyshortcuts="N"
+                disabled={!editable || busy}
+                onClick={() => setDictionaryOpen(true)}
+              >
+                读音词典 (N)
+              </Button>
+            </section>
+            <section aria-label="字幕样式与工具" className={s.settingsGroup}>
+              <h4>字幕样式与工具</h4>
+              <Select
+                aria-label="成片字幕风格"
+                options={SUBTITLE_STYLES}
+                value={subtitleStyle}
+                disabled={!editable}
+                onChange={(value) => {
+                  const style = WorkSubtitleStyleSchema.safeParse(value);
+                  if (!style.success || !editable) return;
+                  void send(
+                    command({
+                      type: 'set_visual_theme',
+                      visualTheme: { ...view.work.visualTheme, subtitleStyle: style.data },
+                    }),
+                  );
+                }}
+              />
+              <Button
+                className={s.settingsButton}
+                size="xs"
+                variant="subtle"
+                disabled={!canPace}
+                onClick={() => void send({ type: 'apply_silent_pacing' })}
+              >
+                静音自动排时
+              </Button>
+              <form
+                aria-label="字幕导出"
+                className={s.actions}
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!canExport) return;
+                  const bilingual = new FormData(event.currentTarget).has('bilingual');
+                  void send({ type: 'export_subtitles', format: 'srt', bilingual });
+                }}
+              >
+                <Checkbox name="bilingual" value="yes" label="双语导出" disabled={!canExport} />
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  type="submit"
+                  disabled={!canExport}
+                  title="导出到作品目录 (.srt)"
+                >
+                  导出字幕
+                </Button>
+              </form>
+            </section>
+          </div>
+        </Disclosure>
+      </div>
+      {dictionaryOpen && editable && (
+        <PronunciationDialog
+          rules={dictionaryRules}
+          send={send}
+          close={() => setDictionaryOpen(false)}
+        />
+      )}
       {mediaAudio.map(({ clip, time }) => (
         <article key={clip.id} className={s.line}>
           <Button className={s.sentence} onClick={() => select(clip.id, time.startFrame)}>
@@ -377,18 +407,7 @@ export function ScriptTab({
           </div>
         </article>
       ))}
-      {!lines.length && (
-        <div className={s.empty}>
-          <p>暂无字幕，可先添加纯文字字幕，再按需为任意句子生成配音。</p>
-          <Button
-            variant="subtle"
-            disabled={view.status !== 'base' || !voice}
-            onClick={insertSubtitle}
-          >
-            添加首条字幕
-          </Button>
-        </div>
-      )}
+      {!lines.length && <p className={s.empty}>暂无字幕，可在播放头新建字幕。</p>}
       {lines.map(({ clip, payload, timing, links }) => {
         const current = timing.range.startTick <= tick && tick < timing.range.endTick;
         return (
@@ -493,7 +512,7 @@ export function ScriptTab({
         );
       })}
       {view.timeline.unresolved.length > 0 && (
-        <div className={ui.warning}>
+        <div className={ui.warning + ' ' + s.unresolved}>
           <strong>语义锚点失联</strong>
           {view.timeline.unresolved.map((u) => (
             <p key={u.clipId}>

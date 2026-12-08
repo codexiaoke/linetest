@@ -1,11 +1,30 @@
-.headerBar {
-  display: grid;
-  gap: 6px;
-  margin-bottom: 10px;
+.sectionNav {
+  margin-bottom: 8px;
 }
-.headerBar > button {
+.sectionNav > div {
+  display: grid;
   width: 100%;
-  height: 28px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.sectionNav button {
+  min-width: 0;
+  padding-inline: 2px;
+  min-height: 24px;
+}
+.assetToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+.assetToolbar > div {
+  border-radius: 999px;
+}
+.assetToolbar > div button {
+  border-radius: 999px;
+  padding-inline: 5px;
 }
 .trackList {
   display: flex;
@@ -66,8 +85,7 @@
   font: 10px/1.2 var(--ui-mono);
   color: var(--ui-muted);
 }
-.trackRow .audioAction,
-.presetCard .audioAction {
+.audioAction[data-icon-only] {
   width: 24px;
   height: 24px;
   border-radius: 6px;
@@ -75,10 +93,7 @@
   background: var(--ui-panel);
   border: 1px solid var(--ui-line);
 }
-.trackRow .audioAction:hover:enabled,
-.presetCard .audioAction:hover:enabled,
-.audioAction[aria-pressed='true'],
-.audioAction[aria-busy='true'] {
+.audioAction[data-icon-only]:is(:hover:enabled, [aria-pressed='true'], [aria-busy='true']) {
   color: var(--ui-accent);
   border-color: var(--ui-accent-border);
   background: var(--ui-tint);
@@ -108,61 +123,117 @@
   line-height: 1.5;
 }
 
-.presetCard {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 3px;
-  padding: 3px 4px;
-  border: 1px solid var(--ui-line);
-  border-radius: 7px;
-  background: var(--ui-background);
-}
-.presetCard .presetInsert {
-  flex: 1;
-  justify-content: space-between;
-  height: auto;
-  min-height: 34px;
-  gap: 3px;
-  padding: 2px 3px;
-  text-align: left;
-}
-.presetName {
-  min-width: 0;
+.bgmList,
+.sfxGrid {
   display: grid;
-  gap: 3px;
+  gap: 6px;
 }
-.presetName strong {
+.sfxGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.bgmCard,
+.sfxCard,
+.mixCard {
+  min-width: 0;
+  border: 1px solid var(--ui-line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--ui-raised) 48%, var(--ui-panel));
+}
+.bgmCard {
+  display: grid;
+  gap: 5px;
+  padding: 7px 8px;
+}
+.bgmTitle,
+.bgmFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+}
+.bgmTitle strong {
+  color: var(--ui-text);
+  font-size: 12px;
+  font-weight: 620;
+}
+.bgmCard p,
+.mixCard p {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.durationBadge {
+  padding: 2px 5px;
+  border-radius: 999px;
+  color: var(--ui-audio);
+  background: color-mix(in srgb, var(--ui-audio) 13%, var(--ui-panel));
+  font: 10px/1.4 var(--ui-mono);
+  white-space: nowrap;
+}
+.sfxCard {
+  position: relative;
+}
+.sfxCard .sfxInsert {
+  display: grid;
+  justify-items: start;
+  justify-content: stretch;
+  gap: 5px;
+  width: 100%;
+  min-height: 51px;
+  height: 100%;
+  padding: 5px 5px 8px;
+  text-align: left;
+  border-radius: inherit;
+}
+.sfxInsert strong {
+  width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 11px;
   font-weight: 550;
 }
-.presetName small {
+.sfxInsert small {
   color: var(--ui-muted);
-  font-size: 10px;
+  font: 10px/1.2 var(--ui-mono);
+}
+.sfxCard .audioAction {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
 }
 .mixCard {
   display: grid;
-  gap: 4px;
-  padding: 6px 8px;
-  border: 1px solid var(--ui-line);
-  border-radius: 7px;
-  background: var(--ui-background);
+  gap: 5px;
+  padding: 8px;
   font-size: 11px;
 }
-.mixCard + div {
-  margin-top: 6px;
+.mixCard + .mixCard {
+  margin-top: 8px;
+}
+.mixCard h3 {
+  margin: 0;
+  color: var(--ui-text);
+}
+.gainDrag {
+  justify-self: start;
+}
+.gainDrag[draggable='true'],
+.gainDrag[draggable='true'] button:enabled {
+  cursor: grab;
+}
+.gainDrag[draggable='true'] button:disabled {
+  pointer-events: none;
 }
 .mixSlider,
 .mixToggle {
   display: grid;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
   min-height: 22px;
 }
 .mixSlider {
-  grid-template-columns: 4em minmax(0, 1fr) minmax(6em, auto);
+  grid-template-columns: 4em minmax(0, 1fr) auto;
 }
 .mixValue {
   color: var(--ui-muted);
@@ -171,7 +242,7 @@
   white-space: nowrap;
 }
 .mixToggle {
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .previewError {
   margin: 0 0 8px;

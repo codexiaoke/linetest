@@ -22,7 +22,7 @@ const profile = SpeechProfileSummarySchema.parse({
   supportsTimestamps: false,
 });
 
-it('字幕抽屉展示可用配置、排时策略、语速及录音和词典入口', () => {
+it('字幕抽屉首行仅有三个快捷操作，设置默认收起并显示实时摘要', () => {
   const select = vi.spyOn(ui, 'Select');
   try {
     const html = renderToStaticMarkup(
@@ -33,6 +33,16 @@ it('字幕抽屉展示可用配置、排时策略、语速及录音和词典入�
         tasks={{ progress: undefined, generate: vi.fn() }}
       />,
     );
+    const toolbar = html.match(/<div[^>]*aria-label="字幕快捷操作"[^>]*>(.*?)<\/div>/)?.[1];
+    expect(toolbar?.match(/<button\b/g)).toHaveLength(3);
+    for (const action of ['新建字幕', '全部配音', '录制口播']) expect(toolbar).toContain(action);
+    const summary = html.match(
+      /<button[^>]*aria-expanded="false"[^>]*>.*?配音与字幕设置.*?<\/button>/,
+    )?.[0];
+    expect(summary).toContain('aria-controls=');
+    expect(html).toMatch(/<div id="[^"]+" hidden=""><div[^>]*><section aria-label="配音参数"/);
+    for (const text of ['配音与字幕设置', '中文讲解', '1.0×', '经典底条', '词典 0 条'])
+      expect(summary).toContain(text);
     for (const expected of [
       '语音配置档',
       '默认配置 · 中文讲解',
@@ -42,7 +52,10 @@ it('字幕抽屉展示可用配置、排时策略、语速及录音和词典入�
       '1.0×',
       '保留上一版候选',
       '读音词典 (N)',
-      '录制口播',
+      '字幕样式与工具',
+      '静音自动排时',
+      '双语导出',
+      '导出字幕',
     ])
       expect(html).toContain(expected);
     const props = select.mock.calls.map(([field]) => field);
@@ -91,7 +104,7 @@ it('逐句任务将选定参数传给每句，支持完整参数和默认调用'
   ]);
 });
 
-it('单句和全部配音默认发送顺延策略，MCP 显示服务端决定语速', () => {
+function pendingScriptProps() {
   const fixture = resourceProps();
   const { view } = fixture;
   const track = view.work.tracks.find(({ kind }) => kind === 'voice');
@@ -112,7 +125,7 @@ it('单句和全部配音默认发送顺延策略，MCP 显示服务端决定语
     startFrame: 0,
     endFrame: 24,
   };
-  const props = {
+  return {
     ...fixture,
     view: {
       ...view,
@@ -125,6 +138,10 @@ it('单句和全部配音默认发送顺延策略，MCP 显示服务端决定语
       timeline: { ...view.timeline, clips: [...view.timeline.clips, timing] },
     },
   };
+}
+
+it('单句和全部配音默认发送顺延策略，MCP 显示服务端决定语速', () => {
+  const props = pendingScriptProps();
   const generate = vi.fn();
   const actions = renderActions(
     <ScriptTab
@@ -138,9 +155,76 @@ it('单句和全部配音默认发送顺延策略，MCP 显示服务端决定语
   actions.click('全部配音');
   actions.click('生成配音');
   expect(generate.mock.calls).toEqual([
-    [[clip.id], { retimeStrategy: 'ripple' }],
-    [[clip.id], { retimeStrategy: 'ripple' }],
+    [['pending'], { retimeStrategy: 'ripple' }],
+    [['pending'], { retimeStrategy: 'ripple' }],
   ]);
+});
+
+it('设置项更新摘要并对单句和全部配音传入同一组选项', () => {
+  const props = pendingScriptProps();
+  const alternative = { ...profile, id: 'voice-2', name: '叙事旁白', speed: 1.15 };
+  const generate = vi.fn();
+  const selects = vi.spyOn(ui, 'Select');
+  const sliders = vi.spyOn(ui, 'Slider');
+  const switches = vi.spyOn(ui, 'Switch');
+  const openDictionary = vi.fn();
+  let options: NarrationOptions = { retimeStrategy: 'ripple' };
+  function draw() {
+    const state = vi.mocked(React.useState);
+    state.mockImplementationOnce(() => [
+      options,
+      (update: unknown) => {
+        if (typeof update !== 'function') throw Error('配音选项应基于上一版更新');
+        options = (update as (previous: NarrationOptions) => NarrationOptions)(options);
+      },
+    ]);
+    state.mockImplementationOnce(() => [false, openDictionary]);
+    return renderActions(
+      <ScriptTab
+        {...props}
+        speechProfiles={[profile, alternative]}
+        activeSpeechProfileId={profile.id}
+        tasks={{ progress: undefined, generate }}
+      />,
+    );
+  }
+  try {
+    draw().click('读音词典 (N)');
+    expect(openDictionary).toHaveBeenCalledWith(true);
+    selects.mock.calls
+      .find(([field]) => field['aria-label'] === '语音配置档')?.[0]
+      .onChange?.(alternative.id);
+    selects.mock.calls
+      .find(([field]) => field['aria-label'] === '旁白变长排时策略')?.[0]
+      .onChange?.('compress_gaps');
+    const slider = sliders.mock.lastCall?.[0];
+    expect(slider).toMatchObject({ 'aria-label': '配音语速', min: 0.5, max: 2, value: 1 });
+    slider?.onChange(1.25);
+    switches.mock.lastCall?.[0].onChange(true);
+
+    const actions = draw();
+    const summary = actions.html.match(
+      /<button[^>]*aria-expanded="false"[^>]*>.*?配音与字幕设置.*?<\/button>/,
+    )?.[0];
+    expect(summary).toContain('叙事旁白');
+    expect(summary).toContain('1.25×');
+    actions.click('全部配音');
+    actions.click('生成配音');
+    const chosen = {
+      profileId: alternative.id,
+      speed: 1.25,
+      retimeStrategy: 'compress_gaps',
+      keepPreviousTake: true,
+    };
+    expect(generate.mock.calls).toEqual([
+      [['pending'], chosen],
+      [['pending'], chosen],
+    ]);
+  } finally {
+    selects.mockRestore();
+    sliders.mockRestore();
+    switches.mockRestore();
+  }
 });
 
 it.each(['collapse', 'limit'] as const)('录音 %s 时释放麦克风，容量上限自动提交', async (event) => {

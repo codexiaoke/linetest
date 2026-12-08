@@ -95,7 +95,7 @@ it('空作品可在播放头添加首条纯文字字幕', () => {
   const props = resourceProps();
   const { html, click } = renderActions(<ScriptTab {...props} />);
   expect(html).toContain('暂无字幕');
-  click('添加首条字幕');
+  click('新建字幕');
   expect(props.send.mock.calls[0]?.[0]).toMatchObject({
     command: { type: 'add_clip', trackId: 'voice', clip: { range: { startTick: 90000 } } },
   });
@@ -137,6 +137,14 @@ it('已配音字幕可重配或转为纯字幕，无字幕时批量工具禁用'
   const { html, click } = renderActions(<ScriptTab {...props} />);
   expect(html).toContain('已配音');
   expect(html).toContain('改词');
+  const openEditor = vi.fn();
+  // 任务进度、配音选项和词典之后才是当前句编辑器。
+  const state = vi.mocked(React.useState);
+  for (const initial of [undefined, { retimeStrategy: 'ripple' }, false])
+    state.mockImplementationOnce(() => [initial, vi.fn()]);
+  state.mockImplementationOnce(() => [undefined, openEditor]);
+  renderActions(<ScriptTab {...props} />).click('改词');
+  expect(openEditor).toHaveBeenCalledWith({ clipId: 'first', takeId: 'first-a' });
   click('重配');
   expect(props.send).toHaveBeenCalledWith({
     type: 'generate_tts',

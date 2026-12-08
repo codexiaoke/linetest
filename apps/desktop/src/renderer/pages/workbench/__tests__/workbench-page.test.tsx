@@ -151,7 +151,7 @@ it('试看修改卡自动定位起播帧：优先最早改动片段，纯转场�
   expect(previewStartFrame(base, base.view, 'unknown-card')).toBe(0);
 });
 
-it('打开课节时课程导航与剪辑台同时显示', () => {
+it('打开课节时在顶栏展示紧凑课程切换入口而不占用主区域高度', () => {
   const { view } = fixture('base');
   if (view.status === 'empty') throw Error('缺少作品');
   const timestamp = '2026-12-08T02:00:00.000Z';
@@ -183,9 +183,10 @@ it('打开课节时课程导航与剪辑台同时显示', () => {
     ],
   });
   const html = markup('base', {}, course);
-  expect(html).toContain('aria-label="课程导航"');
+  expect(html).toContain('aria-label="切换课节与课程管理"');
+  expect(html).toContain('缓存原理课');
   expect(html).toContain('缓存基础');
-  expect(html).toContain('扫出处');
+  expect(html).not.toContain('aria-label="课程导航"');
   expect(html).toContain('多轨语义时间轴');
-  expect(markup('base')).not.toContain('aria-label="课程导航"');
+  expect(markup('base')).not.toContain('aria-label="切换课节与课程管理"');
 });

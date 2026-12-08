@@ -9,7 +9,7 @@ import {
 } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import * as ui from '../../../shared/ui';
-import { CourseEpisodeBar, CreateCourseDialog, RecentCourses } from '..';
+import { CourseEpisodeBar, CourseSwitcherTrigger, CreateCourseDialog, RecentCourses } from '..';
 import { CourseProvenancePanel } from '../CourseProvenancePanel';
 // 片段保留 Vite 的原始文本加载，同时避开 Vitest 对普通 CSS 模块的替身处理。
 import css from '../CourseWorkspace.module.css#source?raw';
@@ -251,6 +251,32 @@ describe('课程工作区', () => {
     expect(send.mock.calls.map(([request]) => request)).toEqual([
       { type: 'open_course', directory: path },
       { type: 'remove_recent_course', path },
+    ]);
+  });
+
+  it('顶栏课程切换按钮默认仅占单行，展开弹框后可切换课节与操作模板', async () => {
+    const send = sender();
+    const compactHtml = renderToStaticMarkup(
+      <CourseSwitcherTrigger course={course} currentTitle="第一课 基础" send={send} />,
+    );
+    expect(compactHtml).toContain('aria-label="切换课节与课程管理"');
+    expect(compactHtml).toContain('缓存原理 1/3');
+    expect(compactHtml).toContain('第一课 基础');
+    expect(compactHtml).not.toContain('role="dialog"');
+
+    vi.mocked(React.useState).mockImplementationOnce(() => ['manager', vi.fn()]);
+    const { html, click } = renderActions(
+      <CourseSwitcherTrigger course={course} currentTitle="第一课 基础" send={send} />,
+    );
+    expect(html).toContain('role="dialog"');
+    expect(html).toContain('扫出处');
+    await click('02-query');
+    await click('存为课程模板');
+    await click('同步模板');
+    expect(send.mock.calls.map(([request]) => request)).toEqual([
+      { type: 'open_course_episode', episodeId: 'query' },
+      { type: 'save_course_style_template', episodeId: 'intro' },
+      { type: 'apply_course_style', episodeId: 'intro' },
     ]);
   });
 

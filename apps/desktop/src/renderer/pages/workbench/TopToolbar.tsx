@@ -32,7 +32,7 @@ import {
 } from '@linetest/contracts';
 import { command, type Send, type WorkView } from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
-import { CourseEpisodeBar } from '../../features/course';
+import { CourseSwitcherTrigger } from '../../features/course';
 import s from './TopToolbar.module.css';
 import popup from '../../shared/ui/Popup.module.css';
 import { usePopup } from '../../shared/ui/usePopup';
@@ -114,6 +114,7 @@ function VisualThemePicker({ view, send }: { view: WorkView; send: Send }) {
               options={[
                 { value: 'bar', label: '经典底条' },
                 { value: 'pill', label: '圆角胶囊' },
+                { value: 'cinema', label: '影院高亮' },
               ]}
             />
           </div>
@@ -217,9 +218,19 @@ export function TopToolbar({
           </div>
         </div>
         <div className={s.center}>
-          <strong className={s.project} title={view.workDirectory}>
-            {view.work.metadata.title}
-          </strong>
+          {snapshot.course ? (
+            <CourseSwitcherTrigger
+              key={snapshot.course.courseDirectory}
+              course={snapshot.course}
+              currentTitle={view.work.metadata.title}
+              send={send}
+              previewing={!base}
+            />
+          ) : (
+            <strong className={s.project} title={view.workDirectory}>
+              {view.work.metadata.title}
+            </strong>
+          )}
           <SegmentedControl<AspectRatio>
             label="成片画幅"
             value={view.work.aspectRatio}
@@ -346,14 +357,6 @@ export function TopToolbar({
       {panel === 'jobs' && <JobsDrawer close={close} snapshot={snapshot} send={send} />}
       {panel === 'history' && (
         <SnapshotHistoryDialog close={close} snapshot={snapshot} send={send} />
-      )}
-      {snapshot.course && (
-        <CourseEpisodeBar
-          key={snapshot.course.courseDirectory}
-          course={snapshot.course}
-          send={send}
-          previewing={!base}
-        />
       )}
     </header>
   );

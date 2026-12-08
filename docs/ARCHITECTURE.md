@@ -131,8 +131,10 @@ linetest/
    - 外部视频图层在导入时由后台 `ffmpeg` 生成 **720p 短 GOP 代理文件** 并建立帧索引，配合 `mediabunny` + WebCodecs 快速取帧，保证任意拖拽播放头时秒级响应。
 3. **离屏导出与抽帧质检路径（精确优先，绝不采用实时播放录屏）**
    - 主进程驱动 `offscreen` 离屏 Chromium 窗口按 `frame = 0, 1, 2 ... N` **逐帧步进求值**（静止画面未触发新 `paint` 时按工程帧号主动复用上一完整帧，防止静止停顿被截短）；
-   - 外部视频图层此时跳过代理，由后台受控 `ffmpeg` 解码进程从 **原始高清素材** 按显示时间戳索引精确提取对应源帧送入离屏画布，与上层的 HTML / CSS / SVG / Canvas 矢量画面在**同一个 Chromium 合成器**内完成圆角、阴影、混合模式与透明叠加；
-   - 每帧合成像素流经管道送入后台纯 LGPL 构建的 `ffmpeg`（调用系统硬件编码器）输出 4K MP4，最后合入由 `ffmpeg` 完成响度归一化与人声闪避的混音轨。
+   - **纯画布直通极速路径**：当 `preferFastCanvasEncode !== false` 且当前帧为单一全画幅、不透明的 `canvas2d`/`three` 自定义画面（无字幕、叠加层、特效或转场叠层）时，WebCodecs 导出直接消费 `SurfaceHost.withRenderedFrame` 画布生成 `VideoFrame` 编码（跳过每帧 `capturePage()` PNG 往返）；一旦存在透明通道或 DOM/SVG 叠加，自动按帧无缝回退原有截图合成路径；
+   - 外部视频图层在导出时跳过代理，由后台受控纯 LGPL `ffmpeg`（支持通过 `~/.linetest/config.json` 的 `ffmpegPath` 显式配置并经许可证校验）或离屏解码提取原始高清源帧送入同一合成器；
+   - 开启 `normalizeLoudness` 时目标响度默认 `-16 LUFS`（FFmpeg 路径使用标准 EBU R128 `loudnorm`；WebCodecs 离线混音使用分块 RMS 近似积分响度并限幅至 `-1.5 dBFS`）。
+   - 视频代理模块 `proxy-manager.ts` 已在合规纯 LGPL FFmpeg 可用时生成 `.linetest/proxies/` 720p 短 GOP 代理与源帧映射索引；预览侧直接切换消费代理文件留待后续接入。
 
 ---
 
@@ -194,6 +196,9 @@ linetest/
 └── .linetest-course/
     └── index.sqlite          # 跨课节聚合出处索引（源码或数据变更时秒级反查波及哪几集哪几秒）
 ```
+
+- **单集与课程独立原则**：课程清单 `linetest-course.json` 独立于各课节的 `linetest.json` 之外，拆出任意课节目录仍可作为标准单集独立打开；被动打开课程仅自动校验课程内来源，跨课节外部源码/数据文件扫描须由用户显式触发并严格拦截 `~/.linetest/config.json` 及其真实软链接目标；单节清单损坏时按缺失降级展示，不阻断其余健康课节索引与保存；课程风格同步前严格检查定稿锁，拒绝静默覆盖含已定稿片段的课节。
+- **默认行为契约**：静音自动阅读排时默认 `220` 字/分钟；影院字幕（`cinema`）行内 `**关键词**` 与 `highlights` 高亮缺省沿用成片 `accent` 色；双语 `secondaryText` 原地编辑保留原录音与词锚；自录音频导入（`media`）与已配音旁白均可经 `align_voice_asr` 产出待审修改卡（转写与去静音分卡审阅）；第三方插件搜索回显与 `mcp_speech` 公开启动参数进入快照或日志前统一脱敏。
 
 ### 5.3 有理数整数时间刻度与语义锚点求值
 

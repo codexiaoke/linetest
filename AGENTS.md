@@ -4,8 +4,12 @@
 
 ## 当前状态
 
-- **第 1 阶段端到端 MVP 已落地并通过本地全量门禁与 Electron 整机验收**：`packages/contracts`、`packages/core`、`packages/plugin-sdk`、`packages/scene-runtime` 与 `apps/desktop`（主进程持久化与作品独占锁、ACP 宿主与内置 `stdio` MCP 八工具桥、暗黑/明亮双主题三栏剪辑台、右侧全高内联交互面板、离屏抽帧与逐帧确定性 MP4 导出）均已交付。
-- **待第 2 阶段推进**：`native/mac-capture`（macOS `ScreenCaptureKit` 原生单窗口录制）、第三方生成模型/素材源插件实例接入、`custom_scene` 导出期编译打包与多集课程视图。
+- **第 1 阶段与第 2 阶段主体能力均已落地并通过本地全量门禁（82 个测试文件、620 项测试）**：
+  - 核心五包与桌面端：`packages/contracts`、`packages/core`、`packages/plugin-sdk`、`packages/scene-runtime`、`apps/desktop` 与 `native/mac-capture`（macOS `ScreenCaptureKit` 单窗口采集工具）已交付；
+  - 课程工作区（FR-11）：`<course-folder>/linetest-course.json` 零侵入包裹、风格模板继承/提取/同步（尊重定稿锁）、`.linetest-course/index.sqlite` 跨课节出处反查与源变更扫描、欢迎页/工作台课程切换与跨集跳帧定位；
+  - 画面、字幕与竖屏：影院无底框字幕（`cinema`）与 `**关键词**` 行内高亮、双语副文原地编辑与双语 SRT/VTT 导出、静音自动阅读排时（默认 220 字/分钟）、9:16 竖屏自动重排与 `blur_background` 模糊填边、内置 `cosmic_scifi` 扩展原语包及 `pack_widget` 扩展槽；
+  - 导出、插件与打包：纯 `canvas2d`/`three` 离屏画布直出 `VideoFrame` 极速导出通道（回退截图路径无缝兼容）、720p 短 GOP 代理生成模块、全片响度归一化（显式开启，默认 -16 LUFS）、自定义纯 LGPL FFmpeg 路径配置、`openai_image_gen` / `pexels_stock_media` / `cosmic_scifi_pack` 插件、自录口播 ASR 词级对齐与长静音粗剪（统一经待审修改卡）、`electron-builder` macOS 目录包与 DMG 打包配置。
+- **待后续收口**：预览画布直接消费 `.linetest/proxies/` 720p 代理与帧索引、第三方生成/素材/ASR 插件真机密钥联调、纯 LGPL FFmpeg 随包策略，以及 Apple Developer 正式签名与公证。
 
 ## 工作准则
 

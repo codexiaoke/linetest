@@ -79,16 +79,16 @@ function renderActions(element: React.ReactElement) {
   try {
     const html = renderToStaticMarkup(element);
     const props = buttons.mock.calls.map(([button]) => button);
-    function button(name: string) {
-      return props.find(
+    function button(name: string, index = 0) {
+      return props.filter(
         (button) =>
           button.title === name ||
           button['aria-label'] === name ||
           renderToStaticMarkup(<>{button.children}</>).includes(name),
-      );
+      )[index];
     }
-    async function click(name: string) {
-      const selected = button(name);
+    async function click(name: string, index = 0) {
+      const selected = button(name, index);
       if (!selected?.onClick || selected.disabled) throw Error('无法点击：' + name);
       await Reflect.apply(selected.onClick, undefined, []);
     }
@@ -149,16 +149,90 @@ describe('课程工作区', () => {
     ]);
   });
 
+  it('在课程总览汇总现有课节，并按顺序展示可打开的封面与目录缺失状态', async () => {
+    const send = sender();
+    const chooseDialog = vi.fn();
+    const overview = {
+      ...course,
+      course: {
+        ...course.course,
+        metadata: { ...course.course.metadata, description: '从基础到调优' },
+      },
+      activeEpisodeId: null,
+      episodes: [
+        ...course.episodes,
+        {
+          ...episode,
+          episodeId: 'recap',
+          title: '第四课 回顾',
+          relativeDir: '04-recap',
+          order: 3,
+          durationTicks: 0,
+          needsReviewCount: 0,
+          unconfirmedLicenseCount: 0,
+        },
+      ],
+    };
+    vi.mocked(React.useState).mockImplementationOnce(() => [null, chooseDialog]);
+    const { html, button, click } = renderActions(
+      <CourseEpisodeBar course={overview} send={send} overview />,
+    );
+    expect(html).toMatch(/<h1[^>]*>缓存原理<\/h1>/);
+    expect(html).toContain('系列课程');
+    expect(html).toContain('从基础到调优');
+    const summary = html.match(/aria-label="课程统计">(.*?)<\/ul>/)?.[1];
+    for (const value of ['共 4 集', '总时长', '>00:05<', '4 待核对', '2 项授权未确认']) {
+      expect(summary).toContain(value);
+    }
+    expect(html.indexOf('第一课 基础')).toBeLessThan(html.indexOf(episode.title));
+    const query = renderToStaticMarkup(<>{button('02-query')?.children}</>);
+    for (const value of ['第 2 集', '00:02.500', '进入剪辑', '2 待核对', '1 项授权未确认']) {
+      expect(query).toContain(value);
+    }
+    expect(renderToStaticMarkup(<>{button('04-recap')?.children}</>)).toContain('状态正常');
+    const missing = button('03-tune');
+    expect(missing?.disabled).toBe(true);
+    const missingCard = renderToStaticMarkup(<>{missing?.children}</>);
+    expect(missingCard).toContain('第 3 集');
+    expect(missingCard).toContain('目录缺失');
+    expect(missingCard).not.toContain('进入剪辑');
+
+    expect(button('新建课节')?.variant).toBe('primary');
+    expect(button('同步模板')).toBeUndefined();
+    expect(button('存为课程模板')).toBeUndefined();
+    await click('新建课节');
+    await click('扫出处');
+    expect(chooseDialog.mock.calls).toEqual([['episode'], ['provenance']]);
+    vi.mocked(React.useState).mockImplementationOnce(() => ['provenance', vi.fn()]);
+    expect(
+      renderToStaticMarkup(<CourseEpisodeBar course={overview} send={send} overview />),
+    ).toContain('课程出处反查');
+    await click('02-query');
+    await click('返回工程库');
+    await click('关闭课程');
+    expect(send.mock.calls.map(([request]) => request)).toEqual([
+      { type: 'open_course_episode', episodeId: 'query' },
+      { type: 'close_course' },
+      { type: 'close_course' },
+    ]);
+  });
+
   it('从空课程总览创建首节课，并继承课程模板', async () => {
     const send = sender();
     const chooseDialog = vi.fn();
     const empty = { ...course, episodes: [], activeEpisodeId: null };
 
     vi.mocked(React.useState).mockImplementationOnce(() => [null, chooseDialog]);
-    const { html, click } = renderActions(<CourseEpisodeBar course={empty} send={send} overview />);
+    const { html, button, click } = renderActions(
+      <CourseEpisodeBar course={empty} send={send} overview />,
+    );
     expect(html).toContain('暂无课节');
+    expect(html).toContain('共 0 集');
+    expect(html).not.toContain('aria-label="课节列表"');
+    expect(button('创建第一节课', 1)?.variant).toBe('primary');
     await click('创建第一节课');
-    expect(chooseDialog).toHaveBeenCalledWith('episode');
+    await click('创建第一节课', 1);
+    expect(chooseDialog.mock.calls).toEqual([['episode'], ['episode']]);
 
     vi.mocked(React.useState)
       .mockImplementationOnce(() => ['episode', vi.fn()])
@@ -265,11 +339,13 @@ describe('课程工作区', () => {
     expect(compactHtml).not.toContain('role="dialog"');
 
     vi.mocked(React.useState).mockImplementationOnce(() => ['manager', vi.fn()]);
-    const { html, click } = renderActions(
+    const { html, click, button } = renderActions(
       <CourseSwitcherTrigger course={course} currentTitle="第一课 基础" send={send} />,
     );
     expect(html).toContain('role="dialog"');
     expect(html).toContain('扫出处');
+    expect(button('01-intro')?.['aria-current']).toBe('true');
+    expect(button('03-tune')?.disabled).toBe(true);
     await click('02-query');
     await click('存为课程模板');
     await click('同步模板');

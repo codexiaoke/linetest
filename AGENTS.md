@@ -4,12 +4,13 @@
 
 ## 当前状态
 
-- **第 1 阶段与第 2 阶段主体能力均已落地并通过本地全量门禁（82 个测试文件、620 项测试）**：
+- **第 1 阶段、第 2 阶段主体能力及多云语音/音频混音工作台均已落地并通过本地全量门禁**：
   - 核心五包与桌面端：`packages/contracts`、`packages/core`、`packages/plugin-sdk`、`packages/scene-runtime`、`apps/desktop` 与 `native/mac-capture`（macOS `ScreenCaptureKit` 单窗口采集工具）已交付；
-  - 课程工作区（FR-11）：`<course-folder>/linetest-course.json` 零侵入包裹、风格模板继承/提取/同步（尊重定稿锁）、`.linetest-course/index.sqlite` 跨课节出处反查与源变更扫描、欢迎页/工作台课程切换与跨集跳帧定位；
+  - 课程工作区（FR-11）：`<course-folder>/linetest-course.json` 零侵入包裹、风格模板继承/提取/同步（尊重定稿锁）、`.linetest-course/index.sqlite` 跨课节出处反查与源变更扫描、顶栏紧凑课程切换弹框与跨集跳帧定位；
   - 画面、字幕与竖屏：影院无底框字幕（`cinema`）与 `**关键词**` 行内高亮、双语副文原地编辑与双语 SRT/VTT 导出、静音自动阅读排时（默认 220 字/分钟）、9:16 竖屏自动重排与 `blur_background` 模糊填边、内置 `cosmic_scifi` 扩展原语包及 `pack_widget` 扩展槽；
-  - 导出、插件与打包：纯 `canvas2d`/`three` 离屏画布直出 `VideoFrame` 极速导出通道（回退截图路径无缝兼容）、720p 短 GOP 代理生成模块、全片响度归一化（显式开启，默认 -16 LUFS）、自定义纯 LGPL FFmpeg 路径配置、`openai_image_gen` / `pexels_stock_media` / `cosmic_scifi_pack` 插件、自录口播 ASR 词级对齐与长静音粗剪（统一经待审修改卡）、`electron-builder` macOS 目录包与 DMG 打包配置。
-- **待后续收口**：预览画布直接消费 `.linetest/proxies/` 720p 代理与帧索引、第三方生成/素材/ASR 插件真机密钥联调、纯 LGPL FFmpeg 随包策略，以及 Apple Developer 正式签名与公证。
+  - 多云语音网关、口播录音与全链路混音：统一语音合成网关支持 11 种驱动（OpenAI 兼容、豆包、MiniMax、阿里百炼 CosyVoice、Azure、ElevenLabs 含词时间戳、Fish Audio、Google Cloud TTS、本地 MCP、macOS `say` 及自定义 HTTP 4 种响应解码）、多配置档凭据隔离与端点绑定校验、试听只读桥、作品读音词典、`ripple` / `compress_gaps` 旁白排时（尊重跨轨词锚与定稿锁）、工作台麦克风口播录音（48 MiB 安全上限 + 抽屉收起自动释放 + 可选 ASR 对齐）；4 款 16 秒确定性立体声无缝循环底乐预设、音频抽屉在线试听、连续增益/淡入淡出/循环相位保持、音轨静音 `M`/独奏 `S`/轨道增益以及可调/关闭音乐闪避，Web Audio 预览、LGPL FFmpeg 导出与 WebCodecs 离屏导出三条链路声道电平与包络一致；
+  - 导出、插件与打包：纯 `canvas2d`/`three` 离屏画布直出 `VideoFrame` 极速导出通道（回退截图路径无缝兼容）、720p 短 GOP 代理生成模块、全片响度归一化（显式开启，默认 -16 LUFS）、自定义纯 LGPL FFmpeg 路径配置、`openai_image_gen` / `pexels_stock_media` / `cosmic_scifi_pack` 插件、`electron-builder` macOS 目录包与 DMG 打包配置。
+- **待后续收口**：预览画布直接消费 `.linetest/proxies/` 720p 代理与帧索引、第三方多云 TTS/生成/素材/ASR 插件真机密钥联调、Electron 真机麦克风联调、纯 LGPL FFmpeg 随包策略，以及 Apple Developer 正式签名与公证。
 
 ## 工作准则
 

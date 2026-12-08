@@ -65,6 +65,8 @@ export function PreviewMonitor({
   useAudioPlayback(
     preparation?.work === view.work ? preparation.scene : null,
     view.work.assets,
+    view.work.tracks,
+    view.work.audioMix,
     transport.origin,
     muted,
     report,

@@ -14,15 +14,10 @@ import {
 import { readFile } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import {
-  NARRATION_DUCKING,
-  narrationDuckWindows,
-  TICKS_PER_SECOND,
-  type ExportPreset,
-  type WorkDocument,
-} from '@linetest/contracts';
+import { NARRATION_DUCKING, type ExportPreset, type WorkDocument } from '@linetest/contracts';
 import type { PreparedWorkScenes } from '@linetest/scene-runtime';
 import type { AudioMixClip } from '../offscreen/protocol.js';
+import { audioIntervals, gainAmplitude } from '../renderer/features/preview/audio-schedule.js';
 import { safeExportTitle } from './export-path.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import { workPath } from './acp-policy.js';
@@ -40,109 +35,12 @@ const run = promisify(execFile);
 
 type Ffmpeg = VerifiedFfmpeg;
 type Scenes = Awaited<ReturnType<typeof prepareOffscreenFrames>>;
-type AudioInput = AudioMixClip & { path: string };
+type AudioInput = { clip: AudioMixClip; path: string; sourceDurationUnknown?: boolean };
 
-/** 两种编码器共用的取段计划。仅混合 voice/audio 轨的音频素材，画面素材的内嵌声流不参与。 */
+/** 两种编码器都沿用预览的取段、轨道及增益计划，文件路径只由宿主解析。 */
 export function planAudioInputs(work: WorkDocument, prepared: PreparedWorkScenes) {
-  const clips = prepared.clips.flatMap((clip) => {
-    if (clip.trackKind !== 'voice' && clip.trackKind !== 'audio') return [];
-    const p = clip.payload;
-    if ((p.kind !== 'media' && p.kind !== 'narration') || !p.assetId) return [];
-    const asset = work.assets.find((entry) => entry.id === p.assetId);
-    if (!asset) throw new Error('音频素材未登记：' + p.assetId);
-    if (asset.kind !== 'audio') return [];
-    if (
-      p.kind === 'media' &&
-      p.playback &&
-      (p.playback.mode !== 'play' ||
-        p.playback.speed !== 1 ||
-        p.playback.reverse ||
-        p.playback.loop)
-    )
-      throw new Error('当前音轨导出仅支持正向原速取段：' + clip.title);
-    const { startTick, endTick } = clip.timing.range;
-    const range = p.kind === 'media' ? p.sourceRange : undefined;
-    const sourceStart = range?.startTick ?? 0;
-    const sourceEnd = Math.min(
-      range?.endTick ?? sourceStart + endTick - startTick,
-      asset.durationTicks ?? Infinity,
-    );
-    return [{ clip, asset, startTick, endTick, sourceStart, sourceEnd, lead: 0, tail: 0 }];
-  });
-  const byId = new Map(clips.map((entry) => [entry.clip.id, entry]));
-  const workEnd = prepared.clips.reduce((end, c) => Math.max(end, c.timing.range.endTick), 0);
-  for (const transition of work.transitions) {
-    const offset = transition.audioOffsetTicks;
-    if (!offset) continue;
-    const from = byId.get(transition.fromClipId);
-    const to = byId.get(transition.toClipId);
-    if (
-      !from ||
-      !to ||
-      from.clip.trackId !== to.clip.trackId ||
-      from.endTick !== to.startTick ||
-      from.sourceEnd <= from.sourceStart ||
-      to.sourceEnd <= to.sourceStart
-    )
-      continue;
-    if (offset < 0) {
-      // J-cut：后镜源入点与播放起点同步提前，受源头与时间轴零点限制。
-      to.lead = Math.max(to.lead, Math.min(-offset, to.startTick, to.sourceStart));
-    } else {
-      // L-cut：从前镜画面切点继续读原声，最多延至源尾或成片末尾。
-      // 老素材未登记总时长时，只使用当前已知源区间内的余量。
-      const sourceLimit = from.asset.durationTicks ?? from.sourceEnd;
-      const remaining = sourceLimit - from.sourceStart - (from.endTick - from.startTick);
-      from.tail = Math.max(from.tail, Math.min(offset, remaining, workEnd - from.endTick));
-    }
-  }
-  const inputs = clips.map(
-    ({ clip, asset, startTick, endTick, sourceStart, sourceEnd, lead, tail }) => {
-      const audioStart = startTick - lead;
-      const duration = endTick - startTick;
-      const sourceOut = tail > 0 ? Math.max(sourceEnd, sourceStart + duration + tail) : sourceEnd;
-      return {
-        trackKind: clip.trackKind,
-        asset,
-        startSeconds: audioStart / TICKS_PER_SECOND,
-        durationSeconds: (duration + lead + tail) / TICKS_PER_SECOND,
-        sourceStartSeconds: (sourceStart - lead) / TICKS_PER_SECOND,
-        sourceDurationSeconds: Math.max(0, sourceOut - sourceStart + lead) / TICKS_PER_SECOND,
-        gains: clip.effects.flatMap((effect) => {
-          const start = Math.max(startTick, effect.startTick),
-            end = Math.min(endTick, effect.endTick);
-          return effect.effect.kind === 'gain' && start < end
-            ? [
-                {
-                  startSeconds: (start - audioStart) / TICKS_PER_SECOND,
-                  endSeconds: (end - audioStart) / TICKS_PER_SECOND,
-                  gainDb: effect.effect.gainDb,
-                },
-              ]
-            : [];
-        }),
-      };
-    },
-  );
-  const windows = narrationDuckWindows(
-    inputs
-      .filter((i) => i.trackKind === 'voice' && i.sourceDurationSeconds > 0)
-      .map((i) => ({
-        startSeconds: i.startSeconds,
-        endSeconds: i.startSeconds + Math.min(i.durationSeconds, i.sourceDurationSeconds),
-      })),
-  );
-  return inputs.map(({ trackKind, ...clip }) =>
-    trackKind === 'voice'
-      ? clip
-      : {
-          ...clip,
-          duckWindows: windows.filter(
-            (w) =>
-              w.startSeconds < clip.startSeconds + clip.durationSeconds &&
-              w.endSeconds + NARRATION_DUCKING.releaseSeconds > clip.startSeconds,
-          ),
-        },
+  return audioIntervals(prepared, work.assets, work.tracks, work.audioMix).map(
+    ({ timing, asset }) => ({ ...timing, asset }),
   );
 }
 
@@ -151,14 +49,14 @@ function audioInputs(
   prepared: PreparedWorkScenes,
   directory: string,
 ): AudioInput[] {
-  return planAudioInputs(work, prepared).flatMap(({ asset, ...input }) => {
+  return planAudioInputs(work, prepared).map(({ asset, ...clip }) => {
     const path =
       asset.location.kind === 'archived'
         ? workPath(directory, asset.location.path)
         : asset.location.path;
     if (!statSync(path, { throwIfNoEntry: false })?.isFile())
       throw new Error('音频文件不可用：' + path);
-    return input.sourceDurationSeconds > 0 ? [{ ...input, path }] : [];
+    return { clip, path, sourceDurationUnknown: asset.durationTicks === undefined };
   });
 }
 
@@ -166,30 +64,44 @@ function normalizationTarget(preset: ExportPreset) {
   return preset.normalizeLoudness === true ? (preset.targetLufs ?? -16) : undefined;
 }
 
-function audioArgs(inputs: AudioInput[], targetLufs: number | undefined) {
+/** 为 FFmpeg 生成限长循环及逐采样混音滤镜。第 0 路输入保留给视频。 */
+export function audioArgs(inputs: AudioInput[], targetLufs: number | undefined) {
   if (!inputs.length) return ['-map', '0:v:0', '-an'];
-  const filters = inputs.map((clip, i) => {
+  const samples = (seconds: number) => Math.round(seconds * 48_000);
+  const filters = inputs.map(({ clip, sourceDurationUnknown }, i) => {
+    const sourceStart = samples(clip.sourceStartSeconds);
+    const sourceEnd = samples(clip.sourceStartSeconds + clip.sourceDurationSeconds);
+    const duration = samples(clip.durationSeconds);
+    const sourceLength = Math.max(1, sourceEnd - sourceStart);
+    const take = Math.min(duration, sourceLength);
+    // 旧素材可能未登记时长。aloop 遇到较早的 EOF 会按已缓冲的实际源样本重复。
+    const repeat = clip.loop && (duration > sourceLength || sourceDurationUnknown);
+    const trackGainDb = clip.trackGainDb ?? 0;
+    const duckGainDb = clip.duckGainDb ?? 0;
     const chain = [
-      'atrim=start=' +
-        clip.sourceStartSeconds +
-        ':duration=' +
-        Math.min(clip.durationSeconds, clip.sourceDurationSeconds),
-      'asetpts=PTS-STARTPTS',
       'aresample=48000',
       // amix 默认沿用第一路布局；先归一为双声道，避免单声道旁白把立体声音乐折叠。
       'aformat=channel_layouts=stereo',
-      ...clip.gains.map(
-        (g) => `volume=${g.gainDb}dB:enable='gte(t,${g.startSeconds})*lt(t,${g.endSeconds})'`,
-      ),
-      // aeval 按采样计算线性振幅，两路编码器在相同的时间点到达相同的增益。
-      ...(clip.duckWindows ?? []).map((window) => {
+      'atrim=start_sample=' + sourceStart + ':end_sample=' + (sourceStart + take),
+      'asetpts=PTS-STARTPTS',
+      ...(repeat ? ['aloop=loop=-1:size=' + take, 'atrim=end_sample=' + duration] : []),
+      ...(trackGainDb === 0 ? [] : ['volume=' + trackGainDb + 'dB']),
+      ...clip.gains.map((gain) => {
+        const { startSeconds: start, endSeconds: end, fadeInSeconds, fadeOutSeconds } = gain;
+        const attack = fadeInSeconds ? `clip((t-${start})/${fadeInSeconds},0,1)` : '1';
+        const release = fadeOutSeconds ? `clip((${end}-t)/${fadeOutSeconds},0,1)` : '1';
+        // 每个效果窗内从零淡变，窗外保持单位增益；串联后重叠窗逐采样相乘。
+        const active = `gte(t,${start})*lt(t,${end})`;
+        return `aeval='val(ch)*if(${active},${gainAmplitude(gain.gainDb)}*min(${attack},${release}),1)':c=same`;
+      }),
+      ...(duckGainDb === 0 ? [] : (clip.duckWindows ?? [])).map((window) => {
         const start = window.startSeconds - clip.startSeconds;
         const end = window.endSeconds - clip.startSeconds;
         const attack = Math.min(NARRATION_DUCKING.attackSeconds, end - start);
-        const depth = 1 - 10 ** (NARRATION_DUCKING.gainDb / 20);
+        const depth = 1 - gainAmplitude(duckGainDb);
         return `aeval='val(ch)*(1-${depth}*clip((t-(${start}))/${attack},0,1)*(1-clip((t-(${end}))/${NARRATION_DUCKING.releaseSeconds},0,1)))':c=same`;
       }),
-      'adelay=' + Math.round(clip.startSeconds * 48_000) + 'S:all=1',
+      'adelay=' + samples(clip.startSeconds) + 'S:all=1',
     ];
     return `[${i + 1}:a:0]${chain.join(',')}[a${i}]`;
   });
@@ -398,7 +310,7 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
           preset.preferFastCanvasEncode !== false,
         );
         // 音频在全部视频帧送完后再装入 OfflineAudioContext，降低长视频导出期间的峰值内存占用。
-        for (const { path, ...clip } of ctx.audio) {
+        for (const { path, clip } of ctx.audio) {
           const bytes = await readFile(path, { signal });
           await call('addAudioClip', clip, bytes.toString('base64'));
         }

@@ -9,9 +9,9 @@ import {
   VideoSample,
   VideoSampleSource,
 } from 'mediabunny';
-import { NARRATION_DUCKING } from '@linetest/contracts';
 import type { FrameSurface } from '@linetest/scene-runtime';
 import { SurfaceHost } from '@linetest/scene-runtime/browser';
+import { gainAmplitude, scheduleClip } from '../renderer/features/preview/audio-schedule.js';
 import { normalizeMixedAudio } from './audio-loudness.js';
 import type { OffscreenControls } from './protocol.js';
 
@@ -202,37 +202,37 @@ async function createAudioMix(durationSeconds: number, format: Mp4OutputFormat) 
     track,
     async add(...[clip, bytesBase64]: Parameters<OffscreenControls['addAudioClip']>) {
       const bytes = Uint8Array.from(atob(bytesBase64), (c) => c.charCodeAt(0));
+      const buffer = await context.decodeAudioData(bytes.buffer);
+      const plan = scheduleClip(clip, clip.startSeconds, buffer.duration);
+      if (!plan) return;
       const source = context.createBufferSource();
-      source.buffer = await context.decodeAudioData(bytes.buffer);
+      source.buffer = buffer;
+      if (plan.loop) {
+        source.loop = true;
+        source.loopStart = plan.loop.start;
+        source.loopEnd = plan.loop.end;
+      }
       let node: AudioNode = source;
-      for (const gain of clip.gains) {
+      const trackGainDb = clip.trackGainDb ?? 0;
+      if (trackGainDb !== 0) {
         const level = context.createGain();
-        level.gain.setValueAtTime(10 ** (gain.gainDb / 20), clip.startSeconds + gain.startSeconds);
-        level.gain.setValueAtTime(1, clip.startSeconds + gain.endSeconds);
+        level.gain.value = gainAmplitude(trackGainDb);
         node.connect(level);
         node = level;
       }
-      if (clip.duckWindows?.length) {
+      // 淡变和人声闪避沿用预览的线性振幅包络，串联增益以保留重叠效果。
+      for (const points of [...plan.gains, plan.duck]) {
+        if (!points.length) continue;
         const level = context.createGain();
-        const floor = 10 ** (NARRATION_DUCKING.gainDb / 20);
-        for (const { startSeconds, endSeconds } of clip.duckWindows) {
-          level.gain.setValueAtTime(1, startSeconds);
-          level.gain.linearRampToValueAtTime(
-            floor,
-            Math.min(startSeconds + NARRATION_DUCKING.attackSeconds, endSeconds),
-          );
-          level.gain.setValueAtTime(floor, endSeconds);
-          level.gain.linearRampToValueAtTime(1, endSeconds + NARRATION_DUCKING.releaseSeconds);
+        for (const { time, value, ramp } of points) {
+          if (ramp) level.gain.linearRampToValueAtTime(value, time);
+          else level.gain.setValueAtTime(value, time);
         }
         node.connect(level);
         node = level;
       }
       node.connect(context.destination);
-      source.start(
-        clip.startSeconds,
-        clip.sourceStartSeconds,
-        Math.min(clip.sourceDurationSeconds, clip.durationSeconds),
-      );
+      source.start(plan.start, plan.offset, plan.duration);
     },
   };
 }

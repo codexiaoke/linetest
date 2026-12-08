@@ -333,10 +333,10 @@ it('start_export 以预设的分数帧率写全四帧，静止图层只捕获两
     expect(result.args).toContain('mpeg4');
     expect(result.args).toContain(join(directory, 'assets/tone.wav'));
     const filter = result.args[result.args.indexOf('-filter_complex') + 1];
-    expect(filter).toContain('volume=-6dB');
+    expect(filter).toContain(`*if(gte(t,0)*lt(t,${2503 / 60_000}),${10 ** (-6 / 20)}*min(1,1),1)`);
     expect(filter).toContain('adelay=4004S:all=1');
     expect(filter?.match(/aformat=channel_layouts=stereo/g)).toHaveLength(2);
-    expect(filter?.match(/aeval=/g)).toHaveLength(1);
+    expect(filter?.match(/aeval='val\(ch\)\*\(1-/g)).toHaveLength(1);
     expect(filter).toContain('val(ch)*(1-' + (1 - 10 ** (-10 / 20)));
     expect(filter).toContain('clip((t-(' + 5005 / 60000 + '))/0.04,0,1)');
     expect(filter).toContain('clip((t-(' + 10010 / 60000 + '))/0.16,0,1)');

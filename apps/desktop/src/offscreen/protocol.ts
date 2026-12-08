@@ -1,16 +1,8 @@
-import type { VoiceWindow } from '@linetest/contracts';
 import type { FrameSurface } from '@linetest/scene-runtime';
+import type { AudioClipTiming } from '../renderer/features/preview/audio-schedule.js';
 
-/** 音频与画面共用绝对作品时钟。取段和增益区间均已由宿主解析为秒。 */
-export interface AudioMixClip {
-  startSeconds: number;
-  durationSeconds: number;
-  sourceStartSeconds: number;
-  sourceDurationSeconds: number;
-  /** 仅背景音携带已合并的人声绝对区间，裁切或晚入场仍从相同的包络位置播放。 */
-  duckWindows?: VoiceWindow[];
-  gains: { startSeconds: number; endSeconds: number; gainDb: number }[];
-}
+/** 宿主发送的音频取段、循环与混音参数，与预览使用同一份时间和增益定义。 */
+export type AudioMixClip = AudioClipTiming;
 
 /** 每个离屏页只服务一次任务；相同帧省略 PNG 时继续采样已有画布。仅在封装完成后读取成片分块。 */
 export interface OffscreenControls {

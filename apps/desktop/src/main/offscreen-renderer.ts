@@ -10,12 +10,12 @@ import {
   prepareWorkScenes,
   renderFrameToHtml,
   type CustomSceneSources,
+  type EvaluatedFrame,
   type FrameSurface,
   type FrameViewport,
   type MediaClicks,
   type MediaFrameImages,
   type MediaSource,
-  type SurfaceFrameImages,
 } from '@linetest/scene-runtime';
 import type { OffscreenControls } from '../offscreen/protocol.js';
 import { mediaMime, readAssetBytes } from './asset-ingest.js';
@@ -267,6 +267,38 @@ async function loadFrameAssets(
   return { clicks, images, videoDecoder, customScenes, customSceneErrors, surfaceAssets };
 }
 
+function directCanvasSurface(frame: EvaluatedFrame) {
+  const [layer] = frame.layers;
+  if (frame.layers.length !== 1 || frame.dipOverlays?.length || !layer?.surface) return;
+  const { box, surface } = layer;
+  const { widthPx, heightPx } = frame.viewport;
+  // 求值器为表面保留一个空的可选取元素；只有真正绘制的元素才需要 DOM 合成。
+  if (
+    layer.kind !== 'custom_scene' ||
+    layer.elements.some((element) => element.kind !== 'custom_scene' || element.parts.length) ||
+    layer.media ||
+    layer.effects.length ||
+    layer.transitionId ||
+    layer.precedingTransitionIds?.length ||
+    layer.wipeRect ||
+    layer.wipe !== 1 ||
+    layer.transitionScale !== 1 ||
+    layer.offsetX !== 0 ||
+    layer.offsetY !== 0 ||
+    layer.rotationDegrees !== 0 ||
+    layer.opacity !== 1 ||
+    layer.blendMode !== 'normal' ||
+    box.x !== 0 ||
+    box.y !== 0 ||
+    box.width !== widthPx ||
+    box.height !== heightPx ||
+    surface.width !== widthPx ||
+    surface.height !== heightPx
+  )
+    return;
+  return surface;
+}
+
 /** 质检与导出共享一次准备结果。导出者传入预设帧率的作品投影，所有片段和锚点一同换算。 */
 export async function prepareOffscreenFrames(
   work: WorkDocument,
@@ -282,11 +314,27 @@ export async function prepareOffscreenFrames(
     await loadFrameAssets(work, directory, signal, allowExternal);
   const prepared = await prepareWorkScenes(work, timeline);
   const uploadedSurfaceAssets = new WeakMap<CallPage, Set<string>>();
+  async function uploadSurfaceAssets(callPage: CallPage) {
+    let uploaded = uploadedSurfaceAssets.get(callPage);
+    if (!uploaded) {
+      uploaded = new Set();
+      uploadedSurfaceAssets.set(callPage, uploaded);
+    }
+    for (const [assetId, payload] of Object.entries(surfaceAssets)) {
+      if (uploaded.has(assetId)) continue;
+      await callPage('loadSurfaceAsset', assetId, payload.mimeType, payload.bytesBase64);
+      uploaded.add(assetId);
+    }
+  }
   return {
     prepared,
     customSceneErrors,
     totalFrames: timeline.clips.reduce((end, clip) => Math.max(end, clip.endFrame), 1),
     async at(frameIndex: number, purpose: 'inspect' | 'export', callPage?: CallPage) {
+      const evaluated = await this.evaluateAt(frameIndex, purpose, callPage);
+      return { frame: evaluated.frame, html: await evaluated.renderHtml() };
+    },
+    async evaluateAt(frameIndex: number, purpose: 'inspect' | 'export', callPage?: CallPage) {
       signal.throwIfAborted();
       let currentPrepared = prepared;
       const knownSources: Record<string, MediaSource> = Object.assign(
@@ -364,51 +412,55 @@ export async function prepareOffscreenFrames(
             throw new Error('缺少可渲染的素材帧：' + layer.media.assetId);
         }
       }
-      const surfaceImages: Record<string, string> = Object.create(null);
-      for (const layer of frame.layers) {
-        if (!layer.surface) continue;
-        const compiled = Object.hasOwn(customScenes, layer.surface.path)
-          ? customScenes[layer.surface.path]
-          : undefined;
-        if (!compiled) {
-          if (purpose === 'export') {
-            throw new Error(
-              '自定义画面无法导出（' +
-                layer.clipId +
-                '）：' +
-                (customSceneErrors[layer.surface.path] ?? '未找到已编译源码'),
-            );
-          }
-          continue;
-        }
-        if (!callPage) {
-          if (purpose === 'export') {
-            throw new Error(
-              '离屏渲染页不可用，无法导出 Canvas 2D / Three.js 画面：' + layer.clipId,
-            );
-          }
-          continue;
-        }
-        let uploaded = uploadedSurfaceAssets.get(callPage);
-        if (!uploaded) {
-          uploaded = new Set();
-          uploadedSurfaceAssets.set(callPage, uploaded);
-        }
-        for (const [assetId, payload] of Object.entries(surfaceAssets)) {
-          if (uploaded.has(assetId)) continue;
-          await callPage('loadSurfaceAsset', assetId, payload.mimeType, payload.bytesBase64);
-          uploaded.add(assetId);
-        }
-        surfaceImages[layer.clipId] = await callPage('renderSurfaceFrame', layer.surface, compiled);
-      }
       // 像素已按真实帧号求值。独占页面只显示一帧，固定 SVG 内部命名空间的时间元数据，
       // 使相同图层生成完全相同的 HTML；质检仍取得真实帧号和刻度。
-      const html = renderFrameToHtml(
-        { ...frame, frameIndex: 0, tick: 0 },
-        frameImages,
-        surfaceImages as SurfaceFrameImages,
-      );
-      return { frame, html };
+      const svgFrame = { ...frame, frameIndex: 0, tick: 0 };
+      const surfaceImages: Record<string, string> = Object.create(null);
+      return {
+        frame,
+        async encodeSurface() {
+          const surface = directCanvasSurface(frame);
+          if (!surface || !callPage) return false;
+          const compiled = customScenes[surface.path];
+          if (!compiled) throw new Error('未找到已编译源码：' + surface.path);
+          await uploadSurfaceAssets(callPage);
+          const compositingPng = await callPage(
+            'addSurfaceVideoFrame',
+            frameIndex,
+            surface,
+            compiled,
+          );
+          if (compositingPng === undefined) return true;
+          // 复用已求值的表面帧，保留合成器对画布透明像素和作品底板的原有处理。
+          surfaceImages[surface.clipId] = compositingPng;
+          return false;
+        },
+        async renderHtml() {
+          for (const layer of frame.layers) {
+            if (!layer.surface || Object.hasOwn(surfaceImages, layer.clipId)) continue;
+            const compiled = customScenes[layer.surface.path];
+            if (!compiled) {
+              if (purpose === 'export') throw new Error('未找到已编译源码：' + layer.surface.path);
+              continue;
+            }
+            if (!callPage) {
+              if (purpose === 'export') {
+                throw new Error(
+                  '离屏渲染页不可用，无法导出 Canvas 2D / Three.js 画面：' + layer.clipId,
+                );
+              }
+              continue;
+            }
+            await uploadSurfaceAssets(callPage);
+            surfaceImages[layer.clipId] = await callPage(
+              'renderSurfaceFrame',
+              layer.surface,
+              compiled,
+            );
+          }
+          return renderFrameToHtml(svgFrame, frameImages, surfaceImages);
+        },
+      };
     },
   };
 }

@@ -1,16 +1,18 @@
 import {
   AudioBufferSource,
   BufferTarget,
-  CanvasSource,
   getFirstEncodableAudioCodec,
   getFirstEncodableVideoCodec,
   Mp4OutputFormat,
   Output,
   Quality,
+  VideoSample,
+  VideoSampleSource,
 } from 'mediabunny';
 import { NARRATION_DUCKING } from '@linetest/contracts';
 import type { FrameSurface } from '@linetest/scene-runtime';
 import { SurfaceHost } from '@linetest/scene-runtime/browser';
+import { normalizeMixedAudio } from './audio-loudness.js';
 import type { OffscreenControls } from './protocol.js';
 
 declare global {
@@ -77,8 +79,18 @@ async function renderSceneHtml(html: string, widthPx: number, heightPx: number) 
   await nextPaint();
 }
 
+function isOpaque(canvas: HTMLCanvasElement) {
+  const drawing = canvas.getContext('2d');
+  if (!drawing) throw new Error('离屏表面缺少读出画布');
+  const pixels = drawing.getImageData(0, 0, canvas.width, canvas.height).data;
+  for (let alpha = 3; alpha < pixels.length; alpha += 4) {
+    if (pixels[alpha] !== 255) return false;
+  }
+  return true;
+}
+
 async function startEncoding(input: Parameters<OffscreenControls['encodeMp4WebCodecs']>[0]) {
-  const { widthPx, heightPx, fpsNumerator, fpsDenominator, totalFrames } = input;
+  const { widthPx, heightPx, fpsNumerator, fpsDenominator, totalFrames, targetLufs } = input;
   const format = new Mp4OutputFormat();
   const frameRate = fpsNumerator / fpsDenominator;
   const quality = new Quality('high');
@@ -96,7 +108,7 @@ async function startEncoding(input: Parameters<OffscreenControls['encodeMp4WebCo
   canvas.height = heightPx;
   const drawing = canvas.getContext('2d');
   if (!drawing) throw new Error('无法创建逐帧编码画布');
-  const video = new CanvasSource(canvas, { codec, quality });
+  const video = new VideoSampleSource({ codec, quality });
   output.addVideoTrack(video, { frameRate });
   const audio = input.hasAudio ? await createAudioMix(totalFrames / frameRate, format) : undefined;
   if (audio) output.addAudioTrack(audio.track);
@@ -104,11 +116,25 @@ async function startEncoding(input: Parameters<OffscreenControls['encodeMp4WebCo
 
   // 只保留当前已合成画布。绝对帧号决定时间戳，静止帧也必须逐一交给编码器。
   let nextIndex = 0;
+  let canReusePng = false;
   const seconds = (index: number) => (index * fpsDenominator) / fpsNumerator;
+  async function addCanvasFrame(frameIndex: number, source: HTMLCanvasElement) {
+    const timestamp = seconds(frameIndex);
+    // VideoSample 从画布构造 VideoFrame。等待编码器接收后立即关闭样本及其底层 VideoFrame。
+    const sample = new VideoSample(source, {
+      timestamp,
+      duration: seconds(frameIndex + 1) - timestamp,
+    });
+    try {
+      await video.add(sample);
+      nextIndex++;
+    } finally {
+      sample.close();
+    }
+  }
   return {
     async addVideoFrame(frameIndex: number, png?: Uint8Array | string) {
-      if (frameIndex !== nextIndex || (frameIndex === 0 && !png))
-        throw new Error('编码帧序列不完整');
+      if (frameIndex !== nextIndex || (!canReusePng && !png)) throw new Error('编码帧序列不完整');
       if (png) {
         // 使用 createImageBitmap 并在绘制后立即 close() 释放底层 RGBA/GPU 纹理，避免长成片触发内存缓存膨胀。
         const bitmap = await createImageBitmap(
@@ -120,8 +146,19 @@ async function startEncoding(input: Parameters<OffscreenControls['encodeMp4WebCo
           bitmap.close();
         }
       }
-      await video.add(seconds(frameIndex), seconds(frameIndex + 1) - seconds(frameIndex));
-      nextIndex++;
+      await addCanvasFrame(frameIndex, canvas);
+      canReusePng = true;
+    },
+    async addSurfaceVideoFrame(frameIndex: number, surface: FrameSurface, compiledSource: string) {
+      if (frameIndex !== nextIndex || surface.frameIndex !== frameIndex)
+        throw new Error('编码帧序列不完整');
+      return ensureSurfaceHost().withRenderedFrame(surface, compiledSource, async (rendered) => {
+        // 透明像素须由同一 Chromium 合成管线处理，避免底纹和透明度舍入造成像素差异。
+        if (!isOpaque(rendered)) return rendered.toDataURL('image/png');
+        if (canReusePng) document.getElementById('scene')?.replaceChildren();
+        canReusePng = false;
+        await addCanvasFrame(frameIndex, rendered);
+      });
     },
     async addAudioClip(...args: Parameters<OffscreenControls['addAudioClip']>) {
       if (!audio) throw new Error('此导出没有音轨');
@@ -131,7 +168,9 @@ async function startEncoding(input: Parameters<OffscreenControls['encodeMp4WebCo
       if (nextIndex !== totalFrames) throw new Error('成片帧数不完整');
       video.close();
       if (audio) {
-        await audio.track.add(await audio.context.startRendering());
+        const mixed = await audio.context.startRendering();
+        if (targetLufs !== undefined) normalizeMixedAudio(mixed, targetLufs);
+        await audio.track.add(mixed);
         audio.track.close();
       }
       await output.finalize();
@@ -313,6 +352,7 @@ window.__linetestOffscreen = {
   },
   addAudioClip: (...args) => currentEncoder().addAudioClip(...args),
   addVideoFrame: (...args) => currentEncoder().addVideoFrame(...args),
+  addSurfaceVideoFrame: (...args) => currentEncoder().addSurfaceVideoFrame(...args),
   finishMp4: () => currentEncoder().finishMp4(),
   readMp4Chunk: (...args) => currentEncoder().readMp4Chunk(...args),
 };

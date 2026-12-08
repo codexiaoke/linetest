@@ -12,12 +12,13 @@ export interface VerifiedFfmpeg {
   readonly env: NodeJS.ProcessEnv;
 }
 
-/** 定位并校验合规 LGPL 构建的外部 FFmpeg；缺失时返回 undefined，不合规或超时直接抛出。 */
+/** 优先验证配置或调用方指定的 FFmpeg，其次使用环境变量和本机 PATH。缺失返回 undefined，不合规或超时抛出。 */
 export async function findVerifiedFfmpeg(
-  explicitPath: string | undefined,
-  signal: AbortSignal,
+  preferredPath?: string,
+  signal?: AbortSignal,
 ): Promise<VerifiedFfmpeg | undefined> {
-  const command = explicitPath ?? process.env.LINETEST_FFMPEG_PATH ?? 'ffmpeg';
+  signal?.throwIfAborted();
+  const command = preferredPath ?? process.env.LINETEST_FFMPEG_PATH ?? 'ffmpeg';
   async function probe(env: NodeJS.ProcessEnv): Promise<VerifiedFfmpeg | undefined> {
     try {
       const { stdout, stderr } = await run(command, ['-version'], {
@@ -29,7 +30,7 @@ export async function findVerifiedFfmpeg(
       verifyFfmpegLicenseBanner(stdout + '\n' + stderr);
       return { command, env };
     } catch (error) {
-      signal.throwIfAborted();
+      signal?.throwIfAborted();
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return;
       throw error;
     }
@@ -37,7 +38,7 @@ export async function findVerifiedFfmpeg(
   const found = await probe(process.env);
   if (found || command !== 'ffmpeg') return found;
   const loginPath = await shellPath().catch(() => '');
-  signal.throwIfAborted();
+  signal?.throwIfAborted();
   if (loginPath && loginPath !== process.env.PATH)
     return probe({
       ...process.env,

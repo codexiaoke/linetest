@@ -26,6 +26,7 @@ import type { AudioMixClip } from '../offscreen/protocol.js';
 import { safeExportTitle } from './export-path.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import { workPath } from './acp-policy.js';
+import { AppConfigStore } from './config-store.js';
 import {
   prepareOffscreenFrames,
   withRasterizer,
@@ -161,7 +162,11 @@ function audioInputs(
   });
 }
 
-function audioArgs(inputs: AudioInput[]) {
+function normalizationTarget(preset: ExportPreset) {
+  return preset.normalizeLoudness === true ? (preset.targetLufs ?? -16) : undefined;
+}
+
+function audioArgs(inputs: AudioInput[], targetLufs: number | undefined) {
   if (!inputs.length) return ['-map', '0:v:0', '-an'];
   const filters = inputs.map((clip, i) => {
     const chain = [
@@ -189,7 +194,9 @@ function audioArgs(inputs: AudioInput[]) {
     return `[${i + 1}:a:0]${chain.join(',')}[a${i}]`;
   });
   const labels = inputs.map((_, i) => '[a' + i + ']').join('');
-  filters.push(labels + 'amix=inputs=' + inputs.length + ':normalize=0[mix]');
+  const loudness =
+    targetLufs === undefined ? '' : `,loudnorm=I=${targetLufs}:TP=-1.5:LRA=11,aresample=48000`;
+  filters.push(`${labels}amix=inputs=${inputs.length}:normalize=0${loudness}[mix]`);
   return [
     ...inputs.flatMap(({ path }) => ['-i', path]),
     '-filter_complex',
@@ -240,17 +247,25 @@ async function writeFrames(
   signal: AbortSignal,
   write: (frame: number, png: Buffer, changed: boolean) => Promise<void>,
   progress: (fraction: number) => void,
+  preferFastCanvasEncode = false,
 ) {
   let previousHtml: string | undefined, png: Buffer | undefined;
   for (let index = 0; index < scenes.totalFrames; index++) {
     signal.throwIfAborted();
-    const { html } = await scenes.at(index, 'export', rasterizer.callPage);
-    // Chromium 静止时可能没有新 paint；重复送入同一位图，不能据重绘次数推算时长。
-    const changed = html !== previousHtml;
-    if (changed || !png) png = await rasterizer.capture(html);
-    signal.throwIfAborted();
-    await write(index, png, changed);
-    previousHtml = html;
+    const frame = await scenes.evaluateAt(index, 'export', rasterizer.callPage);
+    if (preferFastCanvasEncode && (await frame.encodeSurface())) {
+      // 通用位图复用只覆盖连续的通用静帧；从直通切回时重新提交 PNG。
+      previousHtml = undefined;
+      png = undefined;
+    } else {
+      const html = await frame.renderHtml();
+      // Chromium 静止时可能没有新 paint；重复送入同一位图，不能据重绘次数推算时长。
+      const changed = html !== previousHtml;
+      if (changed || !png) png = await rasterizer.capture(html);
+      signal.throwIfAborted();
+      await write(index, png, changed);
+      previousHtml = html;
+    }
     progress((index + 1) / scenes.totalFrames);
   }
 }
@@ -284,7 +299,7 @@ async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
       preset.fps.numerator + '/' + preset.fps.denominator,
       '-i',
       '-',
-      ...audioArgs(ctx.audio),
+      ...audioArgs(ctx.audio, normalizationTarget(preset)),
       ...video,
       '-pix_fmt',
       'yuv420p',
@@ -359,6 +374,7 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
       async (rasterizer) => {
         const call = rasterizer.callPage;
         if (!call) throw new Error('离屏窗口没有编码接口');
+        const targetLufs = normalizationTarget(preset);
         await call('encodeMp4WebCodecs', {
           widthPx: preset.widthPx,
           heightPx: preset.heightPx,
@@ -366,6 +382,7 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
           fpsDenominator: preset.fps.denominator,
           totalFrames: ctx.scenes.totalFrames,
           hasAudio: ctx.audio.length > 0,
+          ...(targetLufs === undefined ? {} : { targetLufs }),
         });
         await writeFrames(
           ctx.scenes,
@@ -378,6 +395,7 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
               ...(changed ? [new Uint8Array(png.buffer, png.byteOffset, png.byteLength)] : []),
             ),
           ctx.progress,
+          preset.preferFastCanvasEncode !== false,
         );
         // 音频在全部视频帧送完后再装入 OfflineAudioContext，降低长视频导出期间的峰值内存占用。
         for (const { path, ...clip } of ctx.audio) {
@@ -434,7 +452,8 @@ export async function exportWorkToMp4(
     ? resolve(outputPath)
     : defaultOutputPath(workDirectory, work.metadata.title);
   if (extname(path).toLowerCase() !== '.mp4') throw new Error('成片路径必须以 .mp4 结尾');
-  const ffmpeg = await findVerifiedFfmpeg(options.ffmpegPath, signal);
+  const preferredFfmpeg = options.ffmpegPath ?? new AppConfigStore().read().ffmpegPath;
+  const ffmpeg = await findVerifiedFfmpeg(preferredFfmpeg, signal);
   const scenes = await prepareOffscreenFrames(
     { ...work, fps: preset.fps },
     preset,

@@ -212,13 +212,34 @@ export class SurfaceHost {
 
   constructor(private readonly assetLoader?: SurfaceAssetLoader) {}
 
-  /** 串行执行表面渲染，确保同帧多片段转场叠加时共享 WebGL / Canvas 上下文零竞态。 */
+  /** 串行渲染单帧并生成图片，供预览和需要 DOM 合成的离屏逐帧渲染使用。 */
   renderFrame(
     surface: FrameSurface,
     compiledSource: string,
     options: SurfaceRenderOptions = {},
   ): Promise<string> {
-    const task = this.queue.then(() => this.renderFrameInternal(surface, compiledSource, options));
+    return this.withRenderedFrame(
+      surface,
+      compiledSource,
+      (canvas) =>
+        options.format === 'webp'
+          ? canvas.toDataURL('image/webp', options.quality ?? 0.92)
+          : canvas.toDataURL('image/png'),
+      options.resolutionScale,
+    );
+  }
+
+  /** 在渲染队列内消费同一张读出画布。回调应在完成前取走像素，不能保留画布供后续使用。 */
+  withRenderedFrame<T>(
+    surface: FrameSurface,
+    compiledSource: string,
+    consume: (canvas: HTMLCanvasElement) => T | Promise<T>,
+    resolutionScale = 1,
+  ): Promise<T> {
+    const task = this.queue.then(async () => {
+      const canvas = await this.renderFrameInternal(surface, compiledSource, resolutionScale);
+      return consume(canvas);
+    });
     // 吞掉前序错误以免阻塞后续帧的渲染队列，当前调用方仍获得原始拒绝。
     this.queue = task.catch(() => undefined);
     return task;
@@ -503,14 +524,12 @@ export class SurfaceHost {
   private async renderFrameInternal(
     surface: FrameSurface,
     compiledSource: string,
-    options: SurfaceRenderOptions,
-  ): Promise<string> {
+    resolutionScale: number,
+  ): Promise<HTMLCanvasElement> {
     if (this.disposed) throw new Error('SurfaceHost 已被销毁');
-    const scale = Math.max(0.25, Math.min(1, options.resolutionScale ?? 1));
+    const scale = Math.max(0.25, Math.min(1, resolutionScale));
     const renderW = Math.max(1, Math.round(surface.width * scale));
     const renderH = Math.max(1, Math.round(surface.height * scale));
-    const format = options.format ?? 'png';
-    const quality = options.quality ?? 0.92;
     const fps = Object.freeze({ ...surface.fps });
     const theme = Object.freeze({ ...surface.theme });
     const props = Object.freeze({ ...surface.props });
@@ -609,9 +628,7 @@ export class SurfaceHost {
     const { canvas: readout, ctx: readoutCtx } = this.ensureReadout(renderW, renderH);
     readoutCtx.clearRect(0, 0, renderW, renderH);
     readoutCtx.drawImage(backing as CanvasImageSource, 0, 0, renderW, renderH);
-    return format === 'webp'
-      ? readout.toDataURL('image/webp', quality)
-      : readout.toDataURL('image/png');
+    return readout;
   }
 
   /** 释放全部已挂载的自定义画面实例与共享 WebGL 上下文，防止切换作品或导出结束时泄漏显存。 */

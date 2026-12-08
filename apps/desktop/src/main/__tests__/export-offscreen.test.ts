@@ -13,10 +13,17 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { ClipSchema, WorkDocumentSchema, type ExportPreset } from '@linetest/contracts';
+import {
+  AppConfigSchema,
+  ClipSchema,
+  WorkDocumentSchema,
+  type ExportPreset,
+} from '@linetest/contracts';
+import { normalizeMixedAudio } from '../../offscreen/audio-loudness.js';
+import type { OffscreenControls } from '../../offscreen/protocol.js';
 import { AppConfigStore } from '../config-store.js';
 import { exportWorkToMp4, verifyFfmpegLicenseBanner } from '../media-exporter.js';
-import { OffscreenFrameInspector } from '../offscreen-renderer.js';
+import { OffscreenFrameInspector, type FrameRasterizer } from '../offscreen-renderer.js';
 import { coreDomain } from '../ports.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 
@@ -27,6 +34,7 @@ function temporary() {
   return root;
 }
 afterEach(() => {
+  vi.unstubAllEnvs();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -332,6 +340,7 @@ it('start_export 以预设的分数帧率写全四帧，静止图层只捕获两
     expect(filter).toContain('val(ch)*(1-' + (1 - 10 ** (-10 / 20)));
     expect(filter).toContain('clip((t-(' + 5005 / 60000 + '))/0.04,0,1)');
     expect(filter).toContain('clip((t-(' + 10010 / 60000 + '))/0.16,0,1)');
+    expect(filter).not.toContain('loudnorm');
     expect(result.args.at(-1)).toContain('/.' + basename(state.outputPath) + '.');
     expect(result.args.at(-1)).toMatch(/\.tmp\.mp4$/);
     expect(readdirSync(join(directory, 'exports'))).toEqual([basename(state.outputPath)]);
@@ -339,6 +348,270 @@ it('start_export 以预设的分数帧率写全四帧，静止图层只捕获两
   } finally {
     await host.close();
   }
+});
+
+it.each([undefined, -22])('FFmpeg 在整条混音末尾使用响度目标 %s', async (targetLufs) => {
+  const root = temporary();
+  makeWork(root);
+  const work = WorkDocumentSchema.parse(
+    JSON.parse(readFileSync(join(root, 'linetest.json'), 'utf8')),
+  );
+  const config = new AppConfigStore(join(root, 'config'));
+  const ffmpegPath = fakeFfmpeg(root, false);
+  config.write(AppConfigSchema.parse({ ffmpegPath }));
+  vi.stubEnv('LINETEST_CONFIG_DIR', config.configDir);
+  vi.stubEnv('LINETEST_FFMPEG_PATH', join(root, 'unused'));
+  const result = await exportWorkToMp4(
+    work,
+    { ...preset, normalizeLoudness: true, ...(targetLufs === undefined ? {} : { targetLufs }) },
+    join(root, 'out.mp4'),
+    new AbortController().signal,
+    () => {},
+    root,
+    { rasterizer: () => ({ capture: async () => png, dispose() {} }) },
+  );
+  const { args } = JSON.parse(readFileSync(result, 'utf8')) as { args: string[] };
+  const filter = args[args.indexOf('-filter_complex') + 1];
+  expect(filter).toContain(
+    `amix=inputs=2:normalize=0,loudnorm=I=${targetLufs ?? -16}:TP=-1.5:LRA=11,aresample=48000[mix]`,
+  );
+  expect(existsSync(join(root, 'version'))).toBe(true);
+});
+
+function webCodecsRasterizer(transparentFrame?: number) {
+  const capture = vi.fn<(html: string) => Promise<Buffer>>(async () => png);
+  const dispatch = vi.fn<(method: keyof OffscreenControls, ...args: unknown[]) => Promise<unknown>>(
+    async (method, frameIndex) => {
+      if (
+        method === 'renderSurfaceFrame' ||
+        (method === 'addSurfaceVideoFrame' && frameIndex === transparentFrame)
+      )
+        return `data:image/png;base64,${png.toString('base64')}`;
+      if (method === 'finishMp4') return 3;
+      if (method === 'readMp4Chunk') return Buffer.from('mp4').toString('base64');
+    },
+  );
+  const rasterizer = () => ({
+    capture,
+    callPage: dispatch as NonNullable<FrameRasterizer['callPage']>,
+    dispose: vi.fn(),
+  });
+  return { capture, dispatch, rasterizer };
+}
+
+it.each([
+  { preferFastCanvasEncode: undefined, transparentFrame: undefined },
+  { preferFastCanvasEncode: undefined, transparentFrame: 2 },
+  { preferFastCanvasEncode: false, transparentFrame: undefined },
+])(
+  'WebCodecs 依帧选择编码路径，直通偏好 $preferFastCanvasEncode，透明帧 $transparentFrame',
+  async ({ preferFastCanvasEncode, transparentFrame }) => {
+    const root = temporary();
+    mkdirSync(join(root, 'scenes'));
+    writeFileSync(
+      join(root, 'scenes/scene.ts'),
+      'export function renderFrame(ctx) { ctx.clear("#ffffff"); }',
+    );
+    const work = coreDomain.create('画布', '16:9');
+    const surface = {
+      kind: 'custom_scene',
+      runtime: 'canvas2d',
+      path: 'scenes/scene.ts',
+      props: {},
+    };
+    work.tracks[0]?.clips.push(
+      clip('canvas', surface, 0, 12_000, {
+        effects: [
+          {
+            id: 'mask',
+            kind: 'privacy',
+            mode: 'mask',
+            range: { startTick: 8_000, endTick: 10_000 },
+            region: { x: 0, y: 0, width: 0.5, height: 0.5 },
+          },
+        ],
+      }),
+      clip('next', surface, 12_000, 14_000),
+    );
+    work.transitions.push({
+      id: 'dip',
+      kind: 'dip_black',
+      fromClipId: 'canvas',
+      toClipId: 'next',
+      durationTicks: 2_000,
+    });
+    work.tracks.push(
+      {
+        id: 'overlay',
+        title: '标注',
+        kind: 'overlay',
+        clips: [clip('overlay', staticScene, 2_000, 4_000)],
+      },
+      {
+        id: 'subtitle',
+        title: '字幕',
+        kind: 'cue',
+        clips: [clip('caption', { kind: 'narration', text: '字幕回退', words: [] }, 6_000, 8_000)],
+      },
+    );
+    const { capture, dispatch, rasterizer } = webCodecsRasterizer(transparentFrame);
+    const result = await exportWorkToMp4(
+      work,
+      {
+        ...preset,
+        fps: { numerator: 30, denominator: 1 },
+        ...(preferFastCanvasEncode === undefined ? {} : { preferFastCanvasEncode }),
+      },
+      join(root, 'out.mp4'),
+      new AbortController().signal,
+      () => {},
+      root,
+      { ffmpegPath: join(root, 'missing'), rasterizer },
+    );
+    expect(readFileSync(result, 'utf8')).toBe('mp4');
+    const frames = dispatch.mock.calls
+      .filter(([method]) => method === 'addSurfaceVideoFrame' || method === 'addVideoFrame')
+      .map(([method, frameIndex]) => [method, frameIndex]);
+    expect(frames).toEqual(
+      preferFastCanvasEncode === false
+        ? [0, 1, 2, 3, 4, 5, 6].map((index) => ['addVideoFrame', index])
+        : [
+            ['addSurfaceVideoFrame', 0],
+            ['addVideoFrame', 1],
+            ['addSurfaceVideoFrame', 2],
+            ...(transparentFrame === 2 ? [['addVideoFrame', 2]] : []),
+            ['addVideoFrame', 3],
+            ['addVideoFrame', 4],
+            ['addVideoFrame', 5],
+            ['addSurfaceVideoFrame', 6],
+          ],
+    );
+    expect(dispatch.mock.calls.filter(([method]) => method === 'renderSurfaceFrame')).toHaveLength(
+      preferFastCanvasEncode === false ? 8 : 5,
+    );
+    expect(capture.mock.calls.some(([html]) => html.includes('停顿'))).toBe(true);
+    expect(capture.mock.calls.some(([html]) => html.includes('字幕回退'))).toBe(true);
+    if (preferFastCanvasEncode !== false) {
+      expect(capture).toHaveBeenCalledTimes(transparentFrame === 2 ? 5 : 4);
+      expect(dispatch).toHaveBeenCalledWith(
+        'addSurfaceVideoFrame',
+        0,
+        expect.objectContaining({ runtime: 'canvas2d', frameIndex: 0, width: 320, height: 180 }),
+        expect.stringContaining('renderFrame'),
+      );
+      for (const [, , bytes] of dispatch.mock.calls.filter(
+        ([method]) => method === 'addVideoFrame',
+      )) {
+        expect(bytes).toBeInstanceOf(Uint8Array);
+      }
+    }
+  },
+);
+
+it('直通帧前后的相同静帧重新写入 PNG，中间连续静帧仍可复用', async () => {
+  const root = temporary();
+  mkdirSync(join(root, 'scenes'));
+  writeFileSync(
+    join(root, 'scenes/three.ts'),
+    'export function renderFrame(ctx) { ctx.render(); }',
+  );
+  const work = coreDomain.create('画布', '16:9');
+  work.tracks[0]?.clips.push(
+    clip(
+      'three',
+      { kind: 'custom_scene', runtime: 'three', path: 'scenes/three.ts', props: {} },
+      4_000,
+      6_000,
+    ),
+  );
+  // 使用未发声的音轨延长时间轴，令画面 0、1、3 均为空画布。
+  work.tracks.push({
+    id: 'audio',
+    title: '音轨',
+    kind: 'audio',
+    clips: [clip('padding', { kind: 'narration', text: '', words: [] }, 0, 8_000)],
+  });
+  const { capture, dispatch, rasterizer } = webCodecsRasterizer();
+  await exportWorkToMp4(
+    work,
+    { ...preset, fps: { numerator: 30, denominator: 1 } },
+    join(root, 'out.mp4'),
+    new AbortController().signal,
+    () => {},
+    root,
+    { ffmpegPath: join(root, 'missing'), rasterizer },
+  );
+  expect(capture).toHaveBeenCalledTimes(2);
+  expect(capture.mock.calls[0]).toEqual(capture.mock.calls[1]);
+  const frames = dispatch.mock.calls.filter(([method]) => method === 'addVideoFrame');
+  expect(frames).toEqual([
+    ['addVideoFrame', 0, expect.any(Uint8Array)],
+    ['addVideoFrame', 1],
+    ['addVideoFrame', 3, expect.any(Uint8Array)],
+  ]);
+  expect(dispatch).toHaveBeenCalledWith(
+    'addSurfaceVideoFrame',
+    2,
+    expect.objectContaining({ runtime: 'three' }),
+    expect.any(String),
+  );
+});
+
+it.each([
+  [true, undefined, -16],
+  [true, -20, -20],
+  [false, -20, undefined],
+] as const)(
+  'WebCodecs 将响度开关 %s 和预设目标 %s 传至离线混音',
+  async (normalizeLoudness, targetLufs, expected) => {
+    const root = temporary();
+    makeWork(root);
+    const work = WorkDocumentSchema.parse(
+      JSON.parse(readFileSync(join(root, 'linetest.json'), 'utf8')),
+    );
+    const { dispatch, rasterizer } = webCodecsRasterizer();
+    await exportWorkToMp4(
+      work,
+      { ...preset, normalizeLoudness, ...(targetLufs === undefined ? {} : { targetLufs }) },
+      join(root, 'out.mp4'),
+      new AbortController().signal,
+      () => {},
+      root,
+      { ffmpegPath: join(root, 'missing'), rasterizer },
+    );
+    const start = dispatch.mock.calls.find(([method]) => method === 'encodeMp4WebCodecs');
+    expect(start?.[1]).toMatchObject({ hasAudio: true });
+    if (expected === undefined) expect(start?.[1]).not.toHaveProperty('targetLufs');
+    else expect(start?.[1]).toHaveProperty('targetLufs', expected);
+    expect(dispatch.mock.calls.filter(([method]) => method === 'addAudioClip')).toHaveLength(2);
+  },
+);
+
+it('全片 PCM 的 RMS 近似归一化忽略静音块，保持声道比例并限制采样峰值', () => {
+  const normalize = (channels: Float32Array[], targetLufs: number) =>
+    normalizeMixedAudio(
+      {
+        length: channels[0]?.length ?? 0,
+        sampleRate: 100,
+        numberOfChannels: channels.length,
+        getChannelData: (index) => channels[index] ?? new Float32Array(0),
+      },
+      targetLufs,
+    );
+  const left = new Float32Array(80).fill(0.04, 40);
+  const right = new Float32Array(80).fill(0.02, 40);
+  normalize([left, right], -16);
+  const power = (left[40] ?? 0) ** 2 + (right[40] ?? 0) ** 2;
+  expect(10 * Math.log10(power) - 0.691).toBeCloseTo(-16);
+  expect(left[40]).toBeCloseTo((right[40] ?? 0) * 2);
+  expect(left[39]).toBe(0);
+  const impulse = new Float32Array(100).fill(0);
+  impulse[0] = -1.2;
+  normalize([impulse], -6);
+  expect(impulse[0]).toBeCloseTo(-(10 ** (-1.5 / 20)));
+  const silence = new Float32Array(80);
+  normalize([silence], -16);
+  expect(silence.every((sample) => sample === 0)).toBe(true);
 });
 
 it('cancel_job 终止已写入临时文件的子进程，目标从未出现', async () => {

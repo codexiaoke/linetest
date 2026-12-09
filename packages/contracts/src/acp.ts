@@ -3,9 +3,9 @@ import { IdSchema, NormalizedRectSchema } from './fields.js';
 import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema } from './time.js';
 import { ModificationCardSchema } from './commands.js';
 
-/** PNG 内容块直接传输当前帧的 Base64 数据，不接受任意本地文件路径。 */
+/** 帧图像内容块直接传输 Base64 数据（PNG 或 JPEG），不接受任意本地文件路径。 */
 export const FrameImageSchema = z.strictObject({
-  mimeType: z.literal('image/png'),
+  mimeType: z.enum(['image/png', 'image/jpeg']),
   data: z.base64().min(1),
 });
 /** 点选元素、圈选局部或拖选时间后，结构上下文与当前截图可一起进入 ACP prompt。 */

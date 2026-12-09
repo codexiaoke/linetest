@@ -143,7 +143,8 @@ const app = agent()
         frames.content[0]?.type !== 'image' ||
         JSON.stringify(JSON.parse(frames.content.find((b) => b.type === 'text').text)) !==
           JSON.stringify({frames: [{frameIndex: 0, issues: []}]}) ||
-        frames.structuredContent.frames[0].frameIndex !== 0
+        frames.structuredContent.frames[0].frameIndex !== 0 ||
+        'image' in frames.structuredContent.frames[0]
       )
         throw Error('抽帧响应无效');
       const take = { clipId, takeId: 'new', label: '备选' };

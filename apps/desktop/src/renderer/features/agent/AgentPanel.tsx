@@ -482,7 +482,7 @@ function ConversationPanel({
                 return (
                   <section key={block.id} className={cards.message} data-role="agent">
                     <div className={cards.messageBody}>
-                      <WorkLogGroup turn={block} showDirectorStages={block === latestTurn} />
+                      <WorkLogGroup turn={block} />
                       {copyText && <ChatMarkdown text={block.finalText} variant="prose" />}
                       {block.cards.map((item, i) => (
                         <ChatItemView

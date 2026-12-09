@@ -68,27 +68,26 @@ async function serve() {
             pending.set(id, { resolve, reject });
             socket.write(JSON.stringify({ id, name, input: schemas.input.parse(input) }) + '\n');
           });
-          const structuredContent = schemas.output.parse(output);
+          const parsed = schemas.output.parse(output);
+          if ('frames' in parsed) {
+            // structuredContent 与文本块只放紧凑的帧号与排版检查结果，绝不重复塞入 Base64 图像以防上下文膨胀。
+            const summary = {
+              frames: parsed.frames.map(({ frameIndex, issues }) => ({ frameIndex, issues })),
+              ...(parsed.contactSheet ? { contactSheet: true } : {}),
+            };
+            const images = parsed.contactSheet
+              ? [{ type: 'image' as const, ...parsed.contactSheet }]
+              : parsed.frames.flatMap((frame) =>
+                  frame.image ? [{ type: 'image' as const, ...frame.image }] : [],
+                );
+            return {
+              structuredContent: summary,
+              content: [...images, { type: 'text' as const, text: JSON.stringify(summary) }],
+            };
+          }
           return {
-            structuredContent,
-            content:
-              'frames' in structuredContent
-                ? [
-                    ...structuredContent.frames.map((frame) => ({
-                      type: 'image' as const,
-                      ...frame.image,
-                    })),
-                    {
-                      type: 'text' as const,
-                      text: JSON.stringify({
-                        frames: structuredContent.frames.map(({ frameIndex, issues }) => ({
-                          frameIndex,
-                          issues,
-                        })),
-                      }),
-                    },
-                  ]
-                : [{ type: 'text' as const, text: JSON.stringify(structuredContent) }],
+            structuredContent: parsed,
+            content: [{ type: 'text' as const, text: JSON.stringify(parsed) }],
           };
         },
       );

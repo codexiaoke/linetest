@@ -440,7 +440,7 @@ export class ProjectCoverService {
           root,
         );
         const first = result.frames[0];
-        if (!first?.image.data) return null;
+        if (!first?.image?.data) return null;
         const pngBytes = Buffer.from(first.image.data, 'base64');
         const encoded = await encodeThumbnail(pngBytes, AUTO_COVER_MAX_WIDTH, true);
         const fileName = encoded.mimeType === 'image/jpeg' ? 'cover-auto.jpg' : 'cover-auto.png';

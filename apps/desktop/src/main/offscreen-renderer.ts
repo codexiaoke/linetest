@@ -478,7 +478,75 @@ export async function prepareOffscreenFrames(
   };
 }
 
-/** 逐个抽取请求顺序中的真实 PNG，与同一次求值的排版检查一并返回。 */
+const SINGLE_INSPECT_MAX_EDGE = 960;
+const CONTACT_SHEET_MAX_EDGE = 1280;
+
+/** 缩放并压缩离屏抽检图以控制视觉模型上下文体积；非 Electron 单测环境保留原始 PNG。 */
+async function encodeInspectionImage(
+  pngBytes: Buffer,
+  maxEdge: number,
+): Promise<{ mimeType: 'image/png' | 'image/jpeg'; data: string }> {
+  try {
+    const electron = await import('electron');
+    const nativeImage = electron.nativeImage;
+    if (nativeImage && typeof nativeImage.createFromBuffer === 'function') {
+      let image = nativeImage.createFromBuffer(pngBytes);
+      if (!image.isEmpty()) {
+        const { width, height } = image.getSize();
+        const longest = Math.max(width, height);
+        if (longest > maxEdge) {
+          image =
+            width >= height
+              ? image.resize({ width: maxEdge, quality: 'good' })
+              : image.resize({ height: maxEdge, quality: 'good' });
+        }
+        const jpeg = image.toJPEG(84);
+        if (jpeg.length > 0) return { mimeType: 'image/jpeg', data: jpeg.toString('base64') };
+      }
+    }
+  } catch {
+    // 非 Electron 测试环境直接返回原始 PNG。
+  }
+  return { mimeType: 'image/png', data: pngBytes.toString('base64') };
+}
+
+/** 将多帧截图拼成单张带 `#帧号` 角标的 SVG 网格图，复用当前离屏视口一次光栅化输出。 */
+function buildContactSheetHtml(
+  items: readonly { frameIndex: number; dataUrl: string }[],
+  viewport: FrameViewport,
+): string {
+  const { widthPx, heightPx } = viewport;
+  const count = items.length;
+  const cols = count <= 2 ? count : count <= 4 ? 2 : count <= 9 ? 3 : 4;
+  const rows = Math.ceil(count / cols);
+  const pad = 16;
+  const gap = 12;
+  const cellW = Math.floor((widthPx - pad * 2 - gap * (cols - 1)) / cols);
+  const cellH = Math.floor((heightPx - pad * 2 - gap * (rows - 1)) / rows);
+  const badgeFont = Math.max(18, Math.min(28, Math.round(cellH * 0.085)));
+  const badgeH = Math.round(badgeFont * 1.55);
+  const tiles = items
+    .map((item, idx) => {
+      const col = idx % cols;
+      const row = Math.floor(idx / cols);
+      const x = pad + col * (cellW + gap);
+      const y = pad + row * (cellH + gap);
+      const label = `#${item.frameIndex}`;
+      const badgeW = Math.max(badgeH * 1.6, Math.round(label.length * badgeFont * 0.68 + 20));
+      return (
+        `<g transform="translate(${x} ${y})">` +
+        `<rect x="0" y="0" width="${cellW}" height="${cellH}" rx="10" fill="#111622" stroke="#2a3447" stroke-width="2"/>` +
+        `<image href="${item.dataUrl}" x="2" y="2" width="${cellW - 4}" height="${cellH - 4}" preserveAspectRatio="xMidYMid meet"/>` +
+        `<rect x="10" y="10" width="${badgeW}" height="${badgeH}" rx="7" fill="#090d16" fill-opacity="0.88" stroke="#38bdf8" stroke-width="1.5"/>` +
+        `<text x="${10 + badgeW / 2}" y="${10 + badgeH / 2}" dominant-baseline="central" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="${badgeFont}" font-weight="700">${label}</text>` +
+        `</g>`
+      );
+    })
+    .join('');
+  return `<!doctype html><html><body style="margin:0;background:#090d16;overflow:hidden"><svg xmlns="http://www.w3.org/2000/svg" width="${widthPx}" height="${heightPx}" viewBox="0 0 ${widthPx} ${heightPx}"><rect width="${widthPx}" height="${heightPx}" fill="#090d16"/>${tiles}</svg></body></html>`;
+}
+
+/** 逐个抽取请求顺序中的真实画面，多帧自动拼成单张带帧号网格图，与排版检查一并返回。 */
 export class OffscreenFrameInspector implements FrameInspectorPort {
   constructor(private readonly factory?: RasterizerFactory) {}
   async inspect(
@@ -487,7 +555,7 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
     signal: AbortSignal,
     workDirectory?: string,
     stagedSources?: ReadonlyMap<string, string>,
-  ) {
+  ): Promise<VideoToolOutput<'inspect_frames'>> {
     const aspectRatio = input.aspectRatio ?? work.aspectRatio;
     const portrait = aspectRatio === '9:16';
     const viewport = {
@@ -517,18 +585,39 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
       viewport,
       signal,
       async (rasterizer) => {
-        const frames: VideoToolOutput<'inspect_frames'>['frames'] = [];
+        const captured: {
+          frameIndex: number;
+          png: Buffer;
+          issues: VideoToolOutput<'inspect_frames'>['frames'][number]['issues'];
+        }[] = [];
         for (const frameIndex of input.frameIndices) {
           const { frame, html } = await scenes.at(frameIndex, 'inspect', rasterizer.callPage);
           const issues = inspectFrameLayout(frame);
           const png = await rasterizer.capture(html);
-          frames.push({
-            frameIndex,
-            image: { mimeType: 'image/png', data: png.toString('base64') },
-            issues,
-          });
+          captured.push({ frameIndex, png, issues });
         }
-        return { frames };
+        if (captured.length === 1) {
+          const only = captured[0];
+          if (!only) return { frames: [] };
+          const image = await encodeInspectionImage(only.png, SINGLE_INSPECT_MAX_EDGE);
+          return {
+            frames: [{ frameIndex: only.frameIndex, image, issues: only.issues }],
+          };
+        }
+        // 多帧请求合并为单张带 `#帧号` 角标的网格拼图，避免返回多张大图导致模型上下文膨胀。
+        const sheetHtml = buildContactSheetHtml(
+          captured.map(({ frameIndex, png }) => ({
+            frameIndex,
+            dataUrl: 'data:image/png;base64,' + png.toString('base64'),
+          })),
+          viewport,
+        );
+        const sheetPng = await rasterizer.capture(sheetHtml);
+        const contactSheet = await encodeInspectionImage(sheetPng, CONTACT_SHEET_MAX_EDGE);
+        return {
+          frames: captured.map(({ frameIndex, issues }) => ({ frameIndex, issues })),
+          contactSheet,
+        };
       },
       this.factory,
     );

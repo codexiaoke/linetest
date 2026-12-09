@@ -143,7 +143,7 @@ it.each(['16:9', '9:16'] as const)(
     const inspector = new OffscreenFrameInspector(factory);
     const input = { aspectRatio, frameIndices: [3, 0, 3] };
     const signal = new AbortController().signal;
-    const { frames } = await inspector.inspect(work, input, signal, root);
+    const { frames, contactSheet } = await inspector.inspect(work, input, signal, root);
     const [widthPx, heightPx] = aspectRatio === '16:9' ? [1920, 1080] : [1080, 1920];
     expect(factory).toHaveBeenCalledWith({ aspectRatio, widthPx, heightPx }, signal);
     const html = capture.mock.calls[0]?.[0];
@@ -153,11 +153,15 @@ it.each(['16:9', '9:16'] as const)(
     expect(html).toContain('停顿');
     expect(capture.mock.calls[1]?.[0]).not.toContain('停顿');
     expect(capture.mock.calls[2]?.[0]).toBe(html);
+    // 多帧抽检合成为单张带 `#帧号` 角标的网格拼图，不再逐帧重复回传整图。
+    expect(capture.mock.calls[3]?.[0]).toContain('#3');
+    expect(capture.mock.calls[3]?.[0]).toContain('#0');
     expect(frames.map((f) => f.frameIndex)).toEqual(input.frameIndices);
     expect(frames[0]?.issues).toContainEqual(
       expect.objectContaining({ kind: 'outside_safe_area', elementIds: ['note'] }),
     );
-    expect(frames[0]?.image).toEqual({ mimeType: 'image/png', data: png.toString('base64') });
+    expect(frames.every((f) => f.image === undefined)).toBe(true);
+    expect(contactSheet).toEqual({ mimeType: 'image/png', data: png.toString('base64') });
     expect(dispose).toHaveBeenCalledTimes(1);
     rmSync(join(captures, 'frame.events.json'));
     const outside = join(temporary(), 'private.json');

@@ -1789,7 +1789,7 @@ export class WorkbenchHostController {
           repo.directory,
         );
         const first = result.frames[0];
-        if (!first?.image.data) throw new Error('无法渲染当前帧作为封面');
+        if (!first?.image?.data) throw new Error('无法渲染当前帧作为封面');
         this.assertOpen(current, current.media.signal);
         await this.covers.setCustomCoverFromFramePng(
           'work',

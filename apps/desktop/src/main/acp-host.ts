@@ -77,7 +77,26 @@ function serializeToolValue(value: unknown): string | undefined {
     return trimmed ? trimmed : undefined;
   }
   try {
-    const json = JSON.stringify(value, null, 2);
+    // 过滤工具返回对象中的大体积 Base64 图像/音频字段，防止界面日志被截断为无效乱码。
+    const json = JSON.stringify(
+      value,
+      function (key, item: unknown) {
+        if (
+          key === 'data' &&
+          typeof item === 'string' &&
+          item.length > 512 &&
+          this &&
+          typeof this === 'object' &&
+          'mimeType' in this &&
+          typeof (this as { mimeType?: unknown }).mimeType === 'string' &&
+          /^(image|audio)\//i.test((this as { mimeType: string }).mimeType)
+        ) {
+          return `[已省略 ${(this as { mimeType: string }).mimeType} 图像/音频数据，约 ${Math.round((item.length * 3) / 4 / 1024)} KB]`;
+        }
+        return item;
+      },
+      2,
+    );
     return json && json !== '{}' && json !== '[]' ? json : undefined;
   } catch {
     return undefined;

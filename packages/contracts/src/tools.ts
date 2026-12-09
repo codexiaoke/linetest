@@ -198,24 +198,32 @@ export const VideoToolSchemas = {
   },
   inspect_frames: {
     description:
-      '按画幅和从零开始的整数帧号抽取 PNG，返回每帧的布局问题，供提案前检查。frameIndices 填帧号，时间轴使用 60,000 ticks/s。',
+      '按画幅和从零开始的整数帧号抽取画面并返回每帧布局问题，供提案前检查；请求多帧时自动合成为单张带 #帧号 角标的网格拼图以节省上下文。frameIndices 填帧号，时间轴使用 60,000 ticks/s。',
     input: z.strictObject({
       frameIndices: z.array(FrameIndexSchema).min(1),
       aspectRatio: AspectRatioSchema,
       /** 指定待审卡时抽取该卡的内存投影帧，正式作品保持原样。 */
       cardId: IdSchema.optional(),
     }),
-    output: z.strictObject({
-      frames: z
-        .array(
-          z.strictObject({
-            frameIndex: FrameIndexSchema,
-            image: FrameImageSchema,
-            issues: z.array(layoutIssue),
-          }),
-        )
-        .min(1),
-    }),
+    output: z
+      .strictObject({
+        frames: z
+          .array(
+            z.strictObject({
+              frameIndex: FrameIndexSchema,
+              image: FrameImageSchema.optional(),
+              issues: z.array(layoutIssue),
+            }),
+          )
+          .min(1),
+        /** 多帧抽检时合成的单张带 #帧号 网格拼图，避免多张全尺寸截图撑爆模型上下文。 */
+        contactSheet: FrameImageSchema.optional(),
+      })
+      .refine(
+        (value) =>
+          Boolean(value.contactSheet) || value.frames.every((frame) => frame.image !== undefined),
+        '抽帧结果必须包含拼图或逐帧图像',
+      ),
   },
   read_custom_scene_source: {
     description: '读取当前作品 scenes/ 内的正式或暂存自定义画面源码。',

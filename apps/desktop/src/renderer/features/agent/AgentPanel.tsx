@@ -28,7 +28,6 @@ import { SettledModificationsGroup } from './ModificationCardView';
 import { ModificationReviewBar } from './ModificationReviewBar';
 import type { Card } from './card-responses';
 import { ProviderGlyph } from './ProviderGlyph';
-import { SelectedClipQuickBar } from './SelectedClipQuickBar';
 import { formatClockTime, groupTimelineBlocks } from './turn-timeline';
 import { WorkLogGroup } from './WorkLogGroup';
 
@@ -73,7 +72,7 @@ const CONNECTION_LABELS = {
 interface Props {
   snapshot: WorkbenchSnapshot;
   send: Send;
-  clip: ClipView | undefined;
+  clip?: ClipView | undefined;
   selection: CanvasSelectionContext | undefined;
   clearSelection: () => void;
   capturing?: boolean;
@@ -107,7 +106,6 @@ function CopyMessageButton({ text }: { text: string }) {
 function ConversationPanel({
   snapshot,
   send,
-  clip,
   selection,
   clearSelection,
   frame,
@@ -574,10 +572,6 @@ function ConversationPanel({
           />
         )}
         <div className={s.composerShell}>
-          {clip && (
-            <SelectedClipQuickBar clip={clip} send={send} editable={view.status === 'base'} />
-          )}
-
           <form
             className={s.composerCard}
             onSubmit={(e) => {

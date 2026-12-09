@@ -29,12 +29,48 @@
 }
 .actions {
   min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
   padding-left: 8px;
   border-left: 1px solid var(--ui-line);
 }
+.actions::-webkit-scrollbar {
+  display: none;
+}
 .actions [role='combobox'] {
-  max-width: clamp(12rem, 24vw, 24rem);
+  max-width: clamp(8rem, 16vw, 14rem);
   min-width: 0;
+}
+.clipMetaPopup {
+  width: min(21rem, 86vw);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.clipMetaSection {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.clipMetaSection strong {
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+.clipMetaSection p,
+.clipMetaSection small {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ui-text);
+  word-break: break-all;
+}
+.clipMetaSection small {
+  color: var(--ui-muted);
+}
+.elementLockList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 .zoom {
   margin-left: auto;

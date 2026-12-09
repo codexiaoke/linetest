@@ -10,7 +10,15 @@ import {
 } from '../../shared/ui';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useDrag } from '@use-gesture/react';
-import { Cancel01Icon, MagnetIcon, PlusSignIcon, TimelineIcon } from '@hugeicons/core-free-icons';
+import {
+  ArrowDown01Icon,
+  Cancel01Icon,
+  LockIcon,
+  MagnetIcon,
+  PlusSignIcon,
+  SquareUnlock02Icon,
+  TimelineIcon,
+} from '@hugeicons/core-free-icons';
 import {
   createMediaClip,
   TICKS_PER_SECOND,
@@ -32,6 +40,7 @@ import {
   peekActiveTimelineDrag,
   readTimelineDrag,
   resolveNonOverlappingStart,
+  sourceText,
   tickFrame,
   TRACK_KIND_TITLES,
   trackRanges,
@@ -45,6 +54,8 @@ import {
 } from '../../shared/model';
 
 import { useCaptureEvents } from '../../shared/state';
+import popup from '../../shared/ui/Popup.module.css';
+import { usePopup } from '../../shared/ui/usePopup';
 import s from './TimelinePanel.module.css';
 import { ClipStrip, type TimelinePoint } from './ClipStrip';
 import { TimeRuler } from './TimeRuler';
@@ -66,6 +77,88 @@ const MAX_ZOOM = 16;
 
 function clampZoom(value: number): number {
   return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(value * 100) / 100));
+}
+
+/** 选中单个片段时的出处与元素锁轻量浮层，归位时间轴顶栏以免占用 AI 对话面板。 */
+function ClipMetaPopover({
+  clip,
+  send,
+  editable,
+}: {
+  clip: ClipView;
+  send: Send;
+  editable: boolean;
+}) {
+  const { open, setOpen, trigger, panel } = usePopup();
+  const payload = activeTake(clip)?.payload;
+  const elementIds = new Set([
+    ...clip.locks.elementIds,
+    ...(payload?.kind === 'primitive_scene' ? payload.objects.map((o) => o.id) : []),
+  ]);
+  if (!clip.provenance.length && !elementIds.size) return null;
+  return (
+    <>
+      <Button
+        ref={trigger}
+        size="xs"
+        variant="subtle"
+        aria-expanded={open}
+        aria-label="片段出处与元素锁"
+        title="查看出处绑定并管理元素级定稿锁"
+        onClick={() => setOpen(!open)}
+      >
+        出处 {clip.provenance.length} · 锁 {clip.locks.elementIds.length}
+        <Icon icon={ArrowDown01Icon} size={11} />
+      </Button>
+      {open && (
+        <div
+          ref={panel}
+          className={popup.popup + ' ' + s.clipMetaPopup}
+          popover="manual"
+          role="group"
+          aria-label="片段出处与元素锁详情"
+        >
+          <div className={s.clipMetaSection}>
+            <strong>出处绑定</strong>
+            {!clip.provenance.length && <small>暂无出处记录</small>}
+            {clip.provenance.map((item) => (
+              <p key={item.id}>{sourceText(item.source)}</p>
+            ))}
+          </div>
+          {elementIds.size > 0 && (
+            <div className={s.clipMetaSection}>
+              <strong>元素定稿锁</strong>
+              <div className={s.elementLockList}>
+                {Array.from(elementIds, (id) => {
+                  const locked = clip.locks.elementIds.includes(id);
+                  return (
+                    <Button
+                      key={id}
+                      size="xs"
+                      variant="subtle"
+                      disabled={!editable}
+                      onClick={() =>
+                        void send(
+                          command({
+                            type: locked ? 'unlock_clip' : 'lock_clip',
+                            clipId: clip.id,
+                            elementId: id,
+                          }),
+                        )
+                      }
+                    >
+                      <Icon icon={locked ? SquareUnlock02Icon : LockIcon} size={11} />
+                      {locked ? '解锁' : '锁定'}元素 · {id}
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
 }
 
 interface Props {
@@ -1079,6 +1172,35 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
         ) : (
           clip && (
             <div className={s.actions} role="group" aria-label="片段操作">
+              {clip.takes.length > 1 && (
+                <Select
+                  aria-label="采用候选"
+                  value={clip.activeTakeId}
+                  disabled={!baseEditable || clip.locks.locked}
+                  options={clip.takes.map((t) => ({ value: t.id, label: t.label }))}
+                  onChange={(takeId) =>
+                    void send(command({ type: 'switch_take', clipId: clip.id, takeId }))
+                  }
+                />
+              )}
+              <Button
+                size="xs"
+                variant="subtle"
+                disabled={!baseEditable}
+                title={clip.locks.locked ? '解锁片段定稿锁' : '锁定片段防止误改'}
+                onClick={() =>
+                  void send(
+                    command({
+                      type: clip.locks.locked ? 'unlock_clip' : 'lock_clip',
+                      clipId: clip.id,
+                    }),
+                  )
+                }
+              >
+                <Icon icon={clip.locks.locked ? SquareUnlock02Icon : LockIcon} size={11} />
+                {clip.locks.locked ? '解锁片段' : '锁定片段'}
+              </Button>
+              <ClipMetaPopover key={clip.id} clip={clip} send={send} editable={baseEditable} />
               <Button
                 disabled={!editable || !range || tick <= range.startTick || tick >= range.endTick}
                 title="在当前播放头切分 (⌘B)"

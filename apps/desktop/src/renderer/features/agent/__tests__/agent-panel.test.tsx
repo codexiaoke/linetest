@@ -86,7 +86,7 @@ it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令
     },
   });
 });
-it('选中片段时显示候选、代码行范围、元素锁与画布上下文', () => {
+it('选中片段时不在 AI 输入栏上方堆积快捷条，画布选区保留可关闭标签', () => {
   const snapshot = fixture('base');
   if (snapshot.view.status === 'empty') throw Error();
   const html = renderToStaticMarkup(
@@ -104,16 +104,9 @@ it('选中片段时显示候选、代码行范围、元素锁与画布上下文'
       clearSelection={() => {}}
     />,
   );
-  for (const text of [
-    '选中片段快捷条',
-    '锁定片段',
-    '候选 A',
-    '解锁元素',
-    'demo.ts',
-    'L2–4',
-    '移除画布上下文',
-  ])
-    expect(html).toContain(text);
+  expect(html).not.toContain('选中片段快捷条');
+  expect(html).toContain('画布选区 · F10 · 16:9');
+  expect(html).toContain('移除画布上下文');
 });
 it('调参、权限应答与三类表单回答均为合法请求', () => {
   const items = fixture('base').session.messages.flatMap((m) => m.items);

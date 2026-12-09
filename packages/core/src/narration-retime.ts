@@ -1,9 +1,13 @@
-import type {
-  NarrationRetimeStrategy,
-  PronunciationRule,
-  Track,
-  WorkCommand,
-  WorkDocument,
+import {
+  ProposedCommandSchema,
+  type NarrationRetimeStrategy,
+  type PronunciationRule,
+  type ProposedCommand,
+  type ResolvedTimeline,
+  type TickRange,
+  type Track,
+  type WorkCommand,
+  type WorkDocument,
 } from '@linetest/contracts';
 import { applyCommandToCopy } from './command-draft.js';
 import { commandLockConflicts } from './command-locks.js';
@@ -137,4 +141,237 @@ export function planNarrationRetime(
       throw new Error(`旁白重配无法维持片段的挂靠位置 ${id}`);
   }
   return { commands, blockedByLockedClipIds: [], totalDeltaTicks };
+}
+
+/** 批量配音完成后的主画排时提案。 */
+export interface VisualSyncPlan {
+  /** 在已完成旁白排时的作品上依次应用的移动和延长命令。 */
+  commands: ProposedCommand[];
+  /** 拦下整批排时的定稿片段，含跨轨挂靠的定稿元素所在片段。 */
+  blockedByLockedClipIds: string[];
+  /** 实际延长时长的主画片段。 */
+  extendedMainClipIds: string[];
+}
+
+type TimelineClip = ResolvedTimeline['clips'][number];
+type MainPlacement = Pick<TimelineClip, 'clipId' | 'trackId' | 'range'>;
+
+function overlapTicks(a?: TickRange, b?: TickRange) {
+  return a && b
+    ? Math.max(0, Math.min(a.endTick, b.endTick) - Math.max(a.startTick, b.startTick))
+    : 0;
+}
+
+/** 一句旁白只归属一次，优先选含中点的片段，再比较重叠；同分保留时间轴原序。 */
+function findMainOwner(range: TickRange, orderedMain: readonly TimelineClip[]) {
+  const middle = range.startTick + Math.floor((range.endTick - range.startTick) / 2);
+  let best: TimelineClip | undefined;
+  let bestOverlapTicks = 0;
+  let bestContainsMiddle = false;
+  for (const main of orderedMain) {
+    const { startTick, endTick } = main.range;
+    if (startTick >= range.endTick) break;
+    const overlap = overlapTicks(range, main.range);
+    const containsMiddle = startTick <= middle && middle < endTick;
+    if (!overlap || (bestContainsMiddle && !containsMiddle)) continue;
+    if (containsMiddle === bestContainsMiddle && overlap <= bestOverlapTicks) continue;
+    best = main;
+    bestOverlapTicks = overlap;
+    bestContainsMiddle = containsMiddle;
+  }
+  return best;
+}
+
+/** 只延展仍需覆盖的新句尾，按轨保留原主画时长及相邻间距。 */
+function planMainRanges(
+  mainTracks: readonly TimelineClip[][],
+  voicesByMain: ReadonlyMap<string, TimelineClip[]>,
+) {
+  const placements: MainPlacement[] = [];
+  for (const track of mainTracks) {
+    if (!track.some(({ clipId }) => voicesByMain.has(clipId))) continue;
+    let previousOldEndTick = 0;
+    let previousNewEndTick = 0;
+    for (const main of track) {
+      const { startTick: oldStartTick, endTick: oldEndTick } = main.range;
+      const gapTicks = Math.max(0, oldStartTick - previousOldEndTick);
+      const startTick = Math.max(oldStartTick, previousNewEndTick + gapTicks);
+      let endTick = startTick + (oldEndTick - oldStartTick);
+      for (const voice of voicesByMain.get(main.clipId) ?? [])
+        endTick = Math.max(endTick, voice.range.endTick);
+      if (!Number.isSafeInteger(endTick)) throw new Error(`主画顺延超出刻度范围 ${main.clipId}`);
+      placements.push({
+        clipId: main.clipId,
+        trackId: main.trackId,
+        range: { startTick, endTick },
+      });
+      previousOldEndTick = oldEndTick;
+      previousNewEndTick = endTick;
+    }
+  }
+  return placements;
+}
+
+function planMainMoves(
+  work: WorkDocument,
+  placements: readonly MainPlacement[],
+  current: ReturnType<typeof resolveClipRanges>,
+) {
+  const targetStarts = new Map(placements.map(({ clipId, range }) => [clipId, range.startTick]));
+  const anchors = new Map(
+    work.tracks.flatMap(({ clips }) => clips.map(({ id, anchor }) => [id, anchor?.targetClipId])),
+  );
+  const shifts = new Map<string, number>();
+  const offsets = new Map<string, number>();
+  // 解析区间已按挂靠先后排列。只写入扣除继承位移后的差值，避免同一次顺延叠加两次。
+  for (const [clipId, range] of current.ranges) {
+    const parentId = anchors.get(clipId);
+    const inherited = parentId && !current.invalid.has(clipId) ? (shifts.get(parentId) ?? 0) : 0;
+    const target = targetStarts.get(clipId);
+    const shift = target === undefined ? inherited : target - range.startTick;
+    shifts.set(clipId, shift);
+    if (shift !== inherited) offsets.set(clipId, shift - inherited);
+  }
+  return placements.toReversed().flatMap(({ clipId, trackId }) => {
+    const offsetTicks = offsets.get(clipId);
+    return offsetTicks === undefined ? [] : [{ clipId, trackId, offsetTicks }];
+  });
+}
+
+function addsMainOverlap(
+  tracks: readonly TimelineClip[][],
+  current: ReadonlyMap<string, TickRange>,
+  next: ReadonlyMap<string, TickRange>,
+) {
+  return tracks.some((track) =>
+    track.some(({ clipId }) => {
+      const before = current.get(clipId);
+      const after = next.get(clipId);
+      if (before?.startTick === after?.startTick && before?.endTick === after?.endTick)
+        return false;
+      // 旁白挂靠可能已让镜头重叠。允许命令消解旧重叠，但不能新增或加深重叠。
+      return track.some(
+        (other) =>
+          other.clipId !== clipId &&
+          overlapTicks(after, next.get(other.clipId)) >
+            overlapTicks(before, current.get(other.clipId)),
+      );
+    }),
+  );
+}
+
+/**
+ * 为同一作品旁白排时前后的快照规划绝对刻度命令，可按原旁白 ID 限定同步范围。
+ * 只响应后延的句尾。画面保留原有时长与空白，定稿冲突会撤回整批命令。
+ * 刻度越界或挂靠关系无法排出合法时间轴时抛错，输入快照始终不变。
+ */
+export function planVisualSyncToNarration(
+  workBeforeVoiceRetime: WorkDocument,
+  workAfterVoiceRetime: WorkDocument,
+  affectedVoiceClipIds?: readonly string[],
+): VisualSyncPlan {
+  const before = resolveTimeline(workBeforeVoiceRetime).clips;
+  const after = resolveTimeline(workAfterVoiceRetime).clips;
+  const tracksAfter = new Map(workAfterVoiceRetime.tracks.map(({ id, kind }) => [id, kind]));
+  const voicesAfter = new Map(
+    after
+      .filter(({ trackId }) => tracksAfter.get(trackId) === 'voice')
+      .map((clip) => [clip.clipId, clip]),
+  );
+  const affected = affectedVoiceClipIds && new Set(affectedVoiceClipIds);
+  const voiceTracks = new Set(
+    workBeforeVoiceRetime.tracks.filter(({ kind }) => kind === 'voice').map(({ id }) => id),
+  );
+  const mainTracks = workBeforeVoiceRetime.tracks
+    .filter(({ kind }) => kind === 'main')
+    .map(({ id }) => before.filter(({ trackId }) => trackId === id).sort(byStartTick));
+  const orderedMain = mainTracks.flat().sort(byStartTick);
+  const voicesByMain = new Map<string, TimelineClip[]>();
+  for (const voice of before) {
+    if (!voiceTracks.has(voice.trackId) || (affected && !affected.has(voice.clipId))) continue;
+    const updated = voicesAfter.get(voice.clipId);
+    if (!updated || updated.range.endTick <= voice.range.endTick) continue;
+    const owner = findMainOwner(voice.range, orderedMain);
+    if (!owner) continue;
+    const voices = voicesByMain.get(owner.clipId);
+    if (voices) voices.push(updated);
+    else voicesByMain.set(owner.clipId, [updated]);
+  }
+  const placements = planMainRanges(mainTracks, voicesByMain);
+  return applyVisualSyncPlan(workAfterVoiceRetime, mainTracks, placements, voicesByMain);
+}
+
+function byStartTick(a: TimelineClip, b: TimelineClip) {
+  return a.range.startTick - b.range.startTick;
+}
+
+function applyVisualSyncPlan(
+  work: WorkDocument,
+  mainTracks: readonly TimelineClip[][],
+  placements: readonly MainPlacement[],
+  voicesByMain: ReadonlyMap<string, TimelineClip[]>,
+): VisualSyncPlan {
+  const commands: ProposedCommand[] = [];
+  const blockedByLockedClipIds: string[] = [];
+  const extendedMainClipIds: string[] = [];
+  const result = { commands, blockedByLockedClipIds, extendedMainClipIds };
+  if (!placements.length) return result;
+
+  let draft = work;
+  let current = resolveClipRanges(draft);
+  function tryCommand(command: ProposedCommand): boolean {
+    const checked = ProposedCommandSchema.parse(command);
+    const next = applyCommandToCopy(draft, checked);
+    const resolved = resolveClipRanges(next);
+    if (addsMainOverlap(mainTracks, current.ranges, resolved.ranges)) return false;
+    const locks = commandLockConflicts(draft, checked, next);
+    // 连带移动其他轨道的定稿元素也撤回整组提案。
+    if (locks.length) {
+      blockedByLockedClipIds.push(...new Set(locks.map(({ clipId }) => clipId)));
+      return true;
+    }
+    if ([...resolved.invalid].some((id) => !current.invalid.has(id))) return false;
+    commands.push(checked);
+    draft = next;
+    current = resolved;
+    return true;
+  }
+
+  // 优先从右侧腾空后再扩展；挂靠带动的多段移动若会占道，先尝试其他可落位的片段。
+  const moves = planMainMoves(draft, placements, current);
+  while (moves.length) {
+    const moved = moves.findIndex(({ clipId, trackId, offsetTicks }) => {
+      const range = current.ranges.get(clipId);
+      if (!range) throw new Error(`缺少待同步的主画片段 ${clipId}`);
+      const startTick = range.startTick + offsetTicks;
+      if (startTick < 0 || !Number.isSafeInteger(range.endTick + offsetTicks)) return false;
+      return tryCommand({ type: 'move_clip', clipId, trackId, startTick });
+    });
+    if (blockedByLockedClipIds.length) return { ...result, commands: [], extendedMainClipIds: [] };
+    if (moved === -1) throw new Error('主画顺延无法在保留挂靠的同时避开重叠');
+    moves.splice(moved, 1);
+  }
+  for (const { clipId, range } of placements) {
+    const actual = current.ranges.get(clipId);
+    if (actual?.startTick !== range.startTick || actual.endTick > range.endTick)
+      throw new Error(`无法保留主画片段的计划入点或时长 ${clipId}`);
+    if (actual.endTick === range.endTick) continue;
+    if (!tryCommand({ type: 'trim_clip', clipId, range }))
+      throw new Error(`延长主画会引起重叠或使挂靠失效 ${clipId}`);
+    if (blockedByLockedClipIds.length) return { ...result, commands: [], extendedMainClipIds: [] };
+    extendedMainClipIds.push(clipId);
+  }
+  const finalRanges = new Map(
+    resolveTimeline(draft).clips.map(({ clipId, range }) => [clipId, range]),
+  );
+  for (const { clipId, range } of placements) {
+    const final = finalRanges.get(clipId);
+    if (final?.startTick !== range.startTick || final.endTick !== range.endTick)
+      throw new Error(`主画同步结果偏离计划区间 ${clipId}`);
+    for (const voice of voicesByMain.get(clipId) ?? []) {
+      if ((finalRanges.get(voice.clipId)?.endTick ?? voice.range.endTick) > final.endTick)
+        throw new Error(`主画顺延导致挂靠的旁白超出镜头尾点 ${voice.clipId}`);
+    }
+  }
+  return result;
 }

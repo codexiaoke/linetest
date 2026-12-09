@@ -42,15 +42,21 @@
   padding-left: 10px;
   border-left: 2px solid var(--ui-border);
 }
-.assistantFoot {
+.assistantFoot,
+.userFoot {
   display: flex;
   align-items: center;
   gap: 4px;
   opacity: 0;
   transition: opacity 0.12s ease;
 }
+.userFoot {
+  justify-content: flex-end;
+}
 .message[data-role='agent']:hover .assistantFoot,
-.message[data-role='agent']:focus-within .assistantFoot {
+.message[data-role='agent']:focus-within .assistantFoot,
+.message[data-role='user']:hover .userFoot,
+.message[data-role='user']:focus-within .userFoot {
   opacity: 1;
 }
 .copyBtn {

@@ -4,6 +4,7 @@
   color: var(--ui-text);
   word-break: break-word;
   overflow-wrap: anywhere;
+  user-select: text;
 }
 .markdown[data-variant='bubble'] {
   line-height: 1.55;
@@ -149,14 +150,34 @@
   color: var(--ui-text);
 }
 .pathChip {
+  appearance: none;
+  display: inline;
   background: color-mix(in srgb, var(--ui-text) 7%, transparent);
   border: 1px solid var(--ui-line);
   color: color-mix(in srgb, var(--ui-text) 90%, var(--ui-muted));
   font-size: 0.82em;
+  line-height: inherit;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-transition),
+    background-color var(--ui-transition),
+    color var(--ui-transition);
+}
+.pathChip:hover,
+.pathChip:focus-visible {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-tint);
+  color: var(--ui-text);
+  outline: none;
+}
+.pathChip[data-copied='true'] {
+  border-color: var(--ui-accent-border);
+  color: var(--ui-accent);
 }
 .markdown a {
   color: var(--ui-accent);
   text-decoration: none;
+  cursor: pointer;
 }
 .markdown a:hover,
 .markdown a:focus-visible {

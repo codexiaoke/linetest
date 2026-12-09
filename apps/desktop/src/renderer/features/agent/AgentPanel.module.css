@@ -17,10 +17,6 @@
   padding: 0 12px;
   background: var(--ui-panel);
   border-bottom: 1px solid var(--ui-line);
-  -webkit-app-region: drag;
-}
-.header :is(button, a, input, [role='combobox']) {
-  -webkit-app-region: no-drag;
 }
 .headerTitle {
   display: flex;
@@ -184,6 +180,12 @@
   border-radius: 999px;
   background: var(--ui-raised);
   border: 1px solid var(--ui-line);
+}
+.statusAction {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  font: 11px/1 var(--ui-mono);
 }
 .messagesStage {
   position: relative;
@@ -403,6 +405,10 @@
   gap: 8px;
 }
 .errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 8px 10px;
   border-radius: 10px;
   border: 1px solid color-mix(in srgb, var(--ui-danger) 42%, var(--ui-border));

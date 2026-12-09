@@ -97,6 +97,19 @@ it('手动检查按保存的偏好读取 GitHub Releases 和 R2 通用更新源�
   await host.dispatch({ type: 'open_update_download', url: releasePageUrl });
   expect(openExternalUrl.mock.calls).toEqual([[downloadUrl], [downloadUrl], [releasePageUrl]]);
 
+  const docsUrl = 'https://www.nvidia.com/en-us/data-center/a100/';
+  await host.dispatch({ type: 'open_external_url', url: docsUrl });
+  expect(openExternalUrl).toHaveBeenLastCalledWith(docsUrl);
+  for (const unsafeUrl of [
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'https://user:pass@example.test/secret',
+  ]) {
+    await expect(host.dispatch({ type: 'open_external_url', url: unsafeUrl })).rejects.toThrow(
+      '外部链接',
+    );
+  }
+
   const feedUrl = 'https://linetest.r2.example.test/desktop';
   const desktopPrefs = {
     ...host.getSnapshot().desktopPrefs,

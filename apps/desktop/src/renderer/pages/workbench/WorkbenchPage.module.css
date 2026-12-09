@@ -6,7 +6,7 @@
   grid-template-columns: var(--resource-width) minmax(0, 1fr) var(--agent-width);
   grid-template-rows: auto minmax(10rem, 1fr) clamp(13.5rem, 30vh, 20rem);
   grid-template-areas:
-    'toolbar toolbar agent'
+    'toolbar toolbar toolbar'
     'resources preview agent'
     'timeline timeline agent';
   gap: 6px;

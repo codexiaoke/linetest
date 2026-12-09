@@ -8,6 +8,7 @@ import {
   Clock01Icon,
   Copy01Icon,
   Delete02Icon,
+  Edit02Icon,
   PlusSignIcon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
@@ -247,6 +248,19 @@ function ConversationPanel({
   }, [messages.length]);
 
   const canSend = !busy && !capturing && Boolean(draft.trim()) && view.status !== 'empty';
+  const canReconnect =
+    view.status !== 'empty' &&
+    !busy &&
+    (connection.status === 'failed' || connection.status === 'disconnected');
+  const openExternalLink = useCallback(
+    (url: string) => {
+      void send({ type: 'open_external_url', url });
+    },
+    [send],
+  );
+  const reconnectAgent = useCallback(() => {
+    void send({ type: 'reset_session', clearHistory: false });
+  }, [send]);
 
   async function submitPrompt(rawText: string, source: 'draft' | 'shortcut') {
     const fromDraft = source === 'draft';
@@ -318,7 +332,20 @@ function ConversationPanel({
                 <Icon icon={PlusSignIcon} size={13} />
               </Button>
             )}
-          <span className={s.statusLabel}>{state}</span>
+          {canReconnect ? (
+            <Button
+              size="xs"
+              variant="subtle"
+              className={s.statusAction}
+              aria-label={`${state}，点击重新连接`}
+              title="点击重新连接智能体"
+              onClick={reconnectAgent}
+            >
+              {state} · 重连
+            </Button>
+          ) : (
+            <span className={s.statusLabel}>{state}</span>
+          )}
           {historyOpen && (
             <div className={s.historyPopover} role="dialog" aria-label="会话列表">
               <div className={s.historyHead}>
@@ -456,12 +483,35 @@ function ConversationPanel({
             <div ref={timelineRef} className={s.timeline}>
               {blocks.map((block) => {
                 if (block.kind === 'user') {
+                  const userText = displayDirectorPrompt(block.text);
                   return (
                     <section key={block.id} className={cards.message} data-role="user">
                       <div className={cards.messageBody}>
                         <div className={cards.userBubble}>
-                          <ChatMarkdown text={displayDirectorPrompt(block.text)} variant="bubble" />
+                          <ChatMarkdown
+                            text={userText}
+                            variant="bubble"
+                            onOpenLink={openExternalLink}
+                          />
                         </div>
+                      </div>
+                      <div className={cards.userFoot}>
+                        <CopyMessageButton text={userText} />
+                        {view.status !== 'empty' && !busy && (
+                          <Button
+                            size="xs"
+                            className={cards.copyBtn}
+                            aria-label="填入输入框编辑重发"
+                            title="填入输入框继续编辑"
+                            onClick={() => {
+                              setDraft(userText);
+                              composerInput.current?.focus();
+                            }}
+                          >
+                            <Icon icon={Edit02Icon} size={12} />
+                            编辑重发
+                          </Button>
+                        )}
                       </div>
                     </section>
                   );
@@ -491,8 +541,14 @@ function ConversationPanel({
                 return (
                   <section key={block.id} className={cards.message} data-role="agent">
                     <div className={cards.messageBody}>
-                      <WorkLogGroup turn={block} />
-                      {copyText && <ChatMarkdown text={block.finalText} variant="prose" />}
+                      <WorkLogGroup turn={block} onOpenLink={openExternalLink} />
+                      {copyText && (
+                        <ChatMarkdown
+                          text={block.finalText}
+                          variant="prose"
+                          onOpenLink={openExternalLink}
+                        />
+                      )}
                       <SettledModificationsGroup
                         cards={settledModifications}
                         clipTitles={clipTitles}
@@ -551,7 +607,12 @@ function ConversationPanel({
       <div className={s.composerDock}>
         {connection.status === 'failed' && (
           <div className={s.errorBanner} role="alert">
-            {connection.message}
+            <span>{connection.message}</span>
+            {canReconnect && (
+              <Button size="xs" variant="subtle" onClick={reconnectAgent}>
+                重试连接
+              </Button>
+            )}
           </div>
         )}
 

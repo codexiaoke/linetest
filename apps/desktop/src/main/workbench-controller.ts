@@ -17,6 +17,7 @@ import {
   NarrationPayloadSchema,
   ProjectCoverKindSchema,
   PublishedScenePathSchema,
+  SafeExternalUrlSchema,
   SafeHttpsUrlSchema,
   SfxPresetIdSchema,
   SpeechProfileSchema,
@@ -1631,6 +1632,10 @@ export class WorkbenchHostController {
           throw new Error('地址与当前更新的发布链接不一致');
         if (!this.options.openExternalUrl) throw new Error('未配置系统浏览器打开器');
         return this.options.openExternalUrl(SafeHttpsUrlSchema.parse(url));
+      }
+      case 'open_external_url': {
+        if (!this.options.openExternalUrl) throw new Error('未配置系统浏览器打开器');
+        return this.options.openExternalUrl(SafeExternalUrlSchema.parse(req.url));
       }
       case 'reload_director_skills':
         return this.reloadDirectorSkills();

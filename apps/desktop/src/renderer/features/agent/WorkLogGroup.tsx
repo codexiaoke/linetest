@@ -118,16 +118,18 @@ function ToolCallRow({ entry, timeText }: { entry: ToolWorkEntry; timeText: stri
 function NonToolEntryRow({
   entry,
   timeText,
+  onOpenLink,
 }: {
   entry: Exclude<WorkLogEntry, ToolWorkEntry>;
   timeText: string | undefined;
+  onOpenLink?: ((url: string) => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
 
   if (entry.kind === 'commentary') {
     return (
       <div className={s.commentary}>
-        <ChatMarkdown text={entry.text} variant="muted" />
+        <ChatMarkdown text={entry.text} variant="muted" onOpenLink={onOpenLink} />
       </div>
     );
   }
@@ -152,7 +154,7 @@ function NonToolEntryRow({
         </Button>
         {expanded && (
           <div className={s.details}>
-            <ChatMarkdown text={entry.text} variant="muted" />
+            <ChatMarkdown text={entry.text} variant="muted" onOpenLink={onOpenLink} />
           </div>
         )}
       </div>
@@ -251,9 +253,11 @@ function ToolBatchSection({
 export function WorkLogGroup({
   turn,
   showDirectorStages = false,
+  onOpenLink,
 }: {
   turn: AgentTurnBlock;
   showDirectorStages?: boolean;
+  onOpenLink?: ((url: string) => void) | undefined;
 }) {
   const [userExpanded, setUserExpanded] = useState<boolean | undefined>(undefined);
   if (turn.workSections.length === 0) return null;
@@ -303,7 +307,14 @@ export function WorkLogGroup({
             if (section.kind === 'tool_group') {
               return <ToolBatchSection key={section.id} section={section} headerTime={showTime} />;
             }
-            return <NonToolEntryRow key={section.id} entry={section.entry} timeText={showTime} />;
+            return (
+              <NonToolEntryRow
+                key={section.id}
+                entry={section.entry}
+                timeText={showTime}
+                onOpenLink={onOpenLink}
+              />
+            );
           })}
         </div>
       )}

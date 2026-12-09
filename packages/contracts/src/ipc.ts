@@ -10,6 +10,7 @@ import {
   ExportPresetSchema,
   PreferredAgentSchema,
   RecentWorkEntrySchema,
+  SafeExternalUrlSchema,
   SafeHttpsUrlSchema,
   UiThemeSchema,
 } from './config.js';
@@ -597,6 +598,8 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('check_for_updates') }),
   /** 只打开当前可用更新中宿主已校验的地址，省略地址时使用下载链接。 */
   z.strictObject({ type: z.literal('open_update_download'), url: SafeHttpsUrlSchema.optional() }),
+  /** 在系统默认浏览器或邮件客户端中打开外部安全链接（如 AI 回复中的参考资料超链接）。 */
+  z.strictObject({ type: z.literal('open_external_url'), url: SafeExternalUrlSchema }),
   /** 重新读取本机导演技能及主题覆盖。 */
   z.strictObject({ type: z.literal('reload_director_skills') }),
   /** 在系统文件管理器中打开本机导演技能目录。 */

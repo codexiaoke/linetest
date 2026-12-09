@@ -51,7 +51,35 @@ function CodeBlock({ language, code }: { language: string; code: string }) {
   );
 }
 
-function renderInline(nodes: readonly InlineNode[], prefix: string): ReactNode[] {
+function PathChip({ path }: { path: string }) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1400);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  return (
+    <button
+      type="button"
+      className={s.pathChip}
+      data-copied={copied || undefined}
+      title={copied ? '已复制路径' : `点击复制路径：${path}`}
+      onClick={() => {
+        void navigator.clipboard?.writeText(path).then(() => setCopied(true));
+      }}
+    >
+      {copied ? '已复制 · ' + path : path}
+    </button>
+  );
+}
+
+function renderInline(
+  nodes: readonly InlineNode[],
+  prefix: string,
+  onOpenLink?: (url: string) => void,
+): ReactNode[] {
   return nodes.map((node, index) => {
     const key = prefix + '-' + index;
     switch (node.type) {
@@ -66,31 +94,38 @@ function renderInline(nodes: readonly InlineNode[], prefix: string): ReactNode[]
           </code>
         );
       case 'path':
-        return (
-          <code key={key} className={s.pathChip} title={node.path}>
-            {node.path}
-          </code>
-        );
+        return <PathChip key={key} path={node.path} />;
       case 'strong':
-        return <strong key={key}>{renderInline(node.children, key)}</strong>;
+        return <strong key={key}>{renderInline(node.children, key, onOpenLink)}</strong>;
       case 'em':
-        return <em key={key}>{renderInline(node.children, key)}</em>;
+        return <em key={key}>{renderInline(node.children, key, onOpenLink)}</em>;
       case 'del':
-        return <del key={key}>{renderInline(node.children, key)}</del>;
+        return <del key={key}>{renderInline(node.children, key, onOpenLink)}</del>;
       case 'link':
         return (
-          <a key={key} href={node.href} target="_blank" rel="noreferrer noopener">
-            {renderInline(node.children, key)}
+          <a
+            key={key}
+            href={node.href}
+            title={node.href}
+            target="_blank"
+            rel="noreferrer noopener"
+            onClick={(e) => {
+              if (!onOpenLink) return;
+              e.preventDefault();
+              onOpenLink(node.href);
+            }}
+          >
+            {renderInline(node.children, key, onOpenLink)}
           </a>
         );
     }
   });
 }
 
-function renderBlock(block: BlockNode, key: string): ReactNode {
+function renderBlock(block: BlockNode, key: string, onOpenLink?: (url: string) => void): ReactNode {
   switch (block.type) {
     case 'heading': {
-      const children = renderInline(block.children, key);
+      const children = renderInline(block.children, key, onOpenLink);
       if (block.level === 1) return <h1 key={key}>{children}</h1>;
       if (block.level === 2) return <h2 key={key}>{children}</h2>;
       if (block.level === 3) return <h3 key={key}>{children}</h3>;
@@ -99,13 +134,13 @@ function renderBlock(block: BlockNode, key: string): ReactNode {
       return <h6 key={key}>{children}</h6>;
     }
     case 'paragraph':
-      return <p key={key}>{renderInline(block.children, key)}</p>;
+      return <p key={key}>{renderInline(block.children, key, onOpenLink)}</p>;
     case 'code':
       return <CodeBlock key={key} language={block.language} code={block.code} />;
     case 'blockquote':
       return (
         <blockquote key={key}>
-          {block.blocks.map((child, idx) => renderBlock(child, key + '-q-' + idx))}
+          {block.blocks.map((child, idx) => renderBlock(child, key + '-q-' + idx, onOpenLink))}
         </blockquote>
       );
     case 'hr':
@@ -121,7 +156,7 @@ function renderBlock(block: BlockNode, key: string): ReactNode {
                     key={key + '-h-' + ci}
                     style={{ textAlign: block.alignments[ci] ?? undefined }}
                   >
-                    {renderInline(cell, key + '-h-' + ci)}
+                    {renderInline(cell, key + '-h-' + ci, onOpenLink)}
                   </th>
                 ))}
               </tr>
@@ -134,7 +169,7 @@ function renderBlock(block: BlockNode, key: string): ReactNode {
                       key={key + '-c-' + ri + '-' + ci}
                       style={{ textAlign: block.alignments[ci] ?? undefined }}
                     >
-                      {renderInline(cell, key + '-c-' + ri + '-' + ci)}
+                      {renderInline(cell, key + '-c-' + ri + '-' + ci, onOpenLink)}
                     </td>
                   ))}
                 </tr>
@@ -154,8 +189,9 @@ function renderBlock(block: BlockNode, key: string): ReactNode {
               ? renderInline(
                   item.blocks[0]?.type === 'paragraph' ? item.blocks[0].children : [],
                   itemKey,
+                  onOpenLink,
                 )
-              : item.blocks.map((child, ci) => renderBlock(child, itemKey + '-' + ci));
+              : item.blocks.map((child, ci) => renderBlock(child, itemKey + '-' + ci, onOpenLink));
             return (
               <li key={itemKey} className={item.checked !== undefined ? s.taskItem : undefined}>
                 {item.checked !== undefined && (
@@ -177,18 +213,20 @@ function renderBlock(block: BlockNode, key: string): ReactNode {
   }
 }
 
-/** 参考 T3 Code 的 ChatMarkdown 排版：支持标题、嵌套列表、行内代码、路径芯片、围栏代码块与表格。 */
+/** 参考 T3 Code 的 ChatMarkdown 排版：支持标题、嵌套列表、行内代码、可复制路径芯片、可点击外链、围栏代码块与表格。 */
 export function ChatMarkdown({
   text,
   variant = 'prose',
+  onOpenLink,
 }: {
   text: string;
   variant?: 'prose' | 'bubble' | 'muted';
+  onOpenLink?: ((url: string) => void) | undefined;
 }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return (
     <div className={s.markdown} data-variant={variant}>
-      {blocks.map((block, index) => renderBlock(block, 'b-' + index))}
+      {blocks.map((block, index) => renderBlock(block, 'b-' + index, onOpenLink))}
     </div>
   );
 }

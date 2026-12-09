@@ -8,7 +8,7 @@ import {
   type IpcMainInvokeEvent,
 } from 'electron';
 import * as electron from 'electron';
-import { SafeHttpsUrlSchema, type DesktopRequest } from '@linetest/contracts';
+import { SafeExternalUrlSchema, type DesktopRequest } from '@linetest/contracts';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -101,7 +101,11 @@ async function openWorkbench() {
     webPreferences: preferences,
   });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.setWindowOpenHandler((details) => {
+    const parsed = details?.url ? SafeExternalUrlSchema.safeParse(details.url) : undefined;
+    if (parsed?.success) void shell.openExternal(parsed.data);
+    return { action: 'deny' };
+  });
   windows.add(window);
   window.on('close', (event) => {
     if (quitting || !controller?.getSnapshot().desktopPrefs.closeToTray) return;
@@ -341,7 +345,7 @@ if (!app.requestSingleInstanceLock()) {
       const host = new WorkbenchHostController({
         appVersion: app.getVersion?.() || '0.1.0',
         enableAutoUpdateCheck: true,
-        openExternalUrl: (url) => shell.openExternal(SafeHttpsUrlSchema.parse(url)),
+        openExternalUrl: (url) => shell.openExternal(SafeExternalUrlSchema.parse(url)),
         openPathInExplorer: async (directory) => {
           if (
             !lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() ||

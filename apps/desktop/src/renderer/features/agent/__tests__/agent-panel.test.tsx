@@ -857,3 +857,75 @@ it('已自动生效或已处理的修改卡聚合成一行折叠摘要，仅保�
   expect(html).toContain('待审阅');
   expect(html).not.toContain('scenes/.staging/outro.ts');
 });
+
+it('AI 面板支持外部链接经宿主打开、路径芯片复制、用户消息重发与断线一键重连', () => {
+  const base = fixture('base');
+  const send = vi.fn<Send>().mockResolvedValue(true);
+  const buttons = vi.spyOn(ui, 'Button');
+  const snapshot = {
+    ...base,
+    session: {
+      ...base.session,
+      connection: { status: 'failed' as const, message: '通道已断开' },
+      messages: [
+        {
+          id: 'u-1',
+          role: 'user' as const,
+          items: [{ kind: 'text' as const, text: '帮我加一条 NVIDIA A100 数据页' }],
+        },
+        {
+          id: 'a-1',
+          role: 'agent' as const,
+          items: [
+            {
+              kind: 'text' as const,
+              text: '已参考 [NVIDIA A100 规格](https://www.nvidia.com/a100) 并写入 /tmp/demo/scenes/intro.ts。',
+            },
+          ],
+        },
+      ],
+    },
+  };
+  try {
+    const html = renderToStaticMarkup(
+      <AgentPanel
+        snapshot={snapshot}
+        send={send}
+        clip={undefined}
+        selection={undefined}
+        clearSelection={vi.fn()}
+        frame={0}
+      />,
+    );
+    expect(html).toContain('href="https://www.nvidia.com/a100"');
+    expect(html).toContain('title="https://www.nvidia.com/a100"');
+    expect(html).toContain('点击复制路径：/tmp/demo/scenes/intro.ts');
+    expect(html).toContain('aria-label="填入输入框编辑重发"');
+    expect(html).toContain('重试连接');
+
+    const linkEl = vi
+      .mocked(jsxDEV)
+      .mock.results.map(({ value }) => value)
+      .find(
+        (item): item is React.ReactElement<React.ComponentProps<'a'>> =>
+          React.isValidElement<React.ComponentProps<'a'>>(item) &&
+          item.type === 'a' &&
+          item.props.href === 'https://www.nvidia.com/a100',
+      );
+    if (!linkEl?.props.onClick) throw new Error('缺少可点击超链接');
+    const preventDefault = vi.fn();
+    Reflect.apply(linkEl.props.onClick, undefined, [{ preventDefault }]);
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(send).toHaveBeenCalledWith({
+      type: 'open_external_url',
+      url: 'https://www.nvidia.com/a100',
+    });
+
+    const retryBtn = buttons.mock.calls.find(([props]) => props.children === '重试连接')?.[0];
+    if (!retryBtn?.onClick) throw new Error('缺少重试连接按钮');
+    Reflect.apply(retryBtn.onClick, undefined, []);
+    expect(send).toHaveBeenLastCalledWith({ type: 'reset_session', clearHistory: false });
+  } finally {
+    buttons.mockRestore();
+  }
+});

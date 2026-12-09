@@ -70,6 +70,19 @@ export function agentCacheKey(agent: {
   return [agent.id, agent.command, ...agent.args].join('\u0000');
 }
 
+/** 外部浏览器跳转仅允许不含控制字符或内嵌凭据的 http(s) 与 mailto 链接，严禁 file/javascript 等本地或脚本协议。 */
+export const SafeExternalUrlSchema = z.string().refine((val) => {
+  if (/[\s\\\p{Cc}]/u.test(val)) return false;
+  try {
+    const url = new URL(val);
+    if (url.protocol === 'mailto:') return val.length > 'mailto:'.length;
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return false;
+    return /^https?:\/\/[^/]/iu.test(val) && !url.username && !url.password;
+  } catch {
+    return false;
+  }
+}, '仅允许打开 http(s) 或 mailto 外部链接');
+
 /** 更新源、发布页和下载地址仅允许使用不含内嵌凭据的 HTTPS URL。 */
 export const SafeHttpsUrlSchema = z.string().refine((val) => {
   try {

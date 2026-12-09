@@ -6,6 +6,7 @@ import {
   isShortcutReserved,
   Select,
   Slider,
+  TextField,
   TransitionGlyph,
 } from '../../shared/ui';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -60,7 +61,13 @@ import s from './TimelinePanel.module.css';
 import { ClipStrip, type TimelinePoint } from './ClipStrip';
 import { TimeRuler } from './TimeRuler';
 import { TimelineContextMenu, type ContextMenuAction } from './TimelineContextMenu';
-import { attachAnchor, splitAt } from './timeline-snap';
+import {
+  attachAnchor,
+  collectAnchorGroups,
+  detachAnchor,
+  resolveBoundAnchorLabel,
+  splitAt,
+} from './timeline-snap';
 import {
   buildBatchDeleteCommands,
   buildBatchLockCommands,
@@ -155,6 +162,136 @@ function ClipMetaPopover({
               </div>
             </div>
           )}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** 选中单个片段时的台词对齐浮层：按旁白/提示片段分组展示词点、自动过滤纯标点、支持搜索并一键对齐或解除。 */
+function ClipAnchorPopover({
+  clip,
+  tracks,
+  editable,
+  send,
+}: {
+  clip: ClipView;
+  tracks: readonly TrackView[];
+  editable: boolean;
+  send: Send;
+}) {
+  const { open, setOpen, trigger, panel } = usePopup();
+  const [query, setQuery] = useState('');
+  const allGroups = useMemo(() => collectAnchorGroups(tracks, clip.id), [tracks, clip.id]);
+  const filteredGroups = useMemo(
+    () => (query.trim() ? collectAnchorGroups(tracks, clip.id, query) : allGroups),
+    [allGroups, clip.id, query, tracks],
+  );
+  const bound = useMemo(() => resolveBoundAnchorLabel(tracks, clip.anchor), [tracks, clip.anchor]);
+
+  // 当前作品没有其他可对齐的旁白词/提示点，且本片段本身未锚定时隐藏入口，保持顶栏简洁。
+  if (!allGroups.length && !clip.anchor) return null;
+
+  const toggleOpen = () => {
+    setQuery('');
+    setOpen(!open);
+  };
+
+  return (
+    <>
+      <Button
+        ref={trigger}
+        size="xs"
+        variant="subtle"
+        className={bound ? s.anchorTriggerBound : undefined}
+        disabled={!editable}
+        aria-expanded={open}
+        aria-label={bound ? '对齐台词：' + bound.text : '对齐台词'}
+        title={
+          bound
+            ? `已对齐到「${bound.clipTitle} · ${bound.text}」，点击切换或解除`
+            : '将当前片段起始点对齐到旁白关键词或提示点'
+        }
+        onClick={toggleOpen}
+      >
+        <span className={s.anchorTriggerText}>{bound ? '对齐 · ' + bound.text : '对齐台词'}</span>
+        <Icon icon={ArrowDown01Icon} size={11} />
+      </Button>
+      {open && (
+        <div
+          ref={panel}
+          className={popup.popup + ' ' + s.anchorPopup}
+          popover="manual"
+          role="group"
+          aria-label="对齐到台词关键词"
+        >
+          <div className={s.anchorHead}>
+            <div className={s.anchorTitleRow}>
+              <strong>对齐到台词词点</strong>
+              {clip.anchor && (
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  disabled={!editable}
+                  onClick={() => {
+                    void send(detachAnchor(clip.id));
+                    setOpen(false);
+                  }}
+                >
+                  解除对齐
+                </Button>
+              )}
+            </div>
+            {bound && (
+              <div className={s.anchorCurrent}>
+                当前已对齐：{bound.clipTitle} · <span>{bound.text}</span>
+              </div>
+            )}
+            <TextField
+              type="search"
+              value={query}
+              placeholder="搜索句子或关键词…"
+              aria-label="搜索台词关键词"
+              className={s.anchorSearch}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <div className={s.anchorGroups}>
+            {filteredGroups.length === 0 ? (
+              <p className={s.anchorEmpty}>
+                {query.trim() ? '未找到匹配的台词关键词' : '暂无可对齐的台词词点'}
+              </p>
+            ) : (
+              filteredGroups.map((group) => (
+                <section key={group.targetClipId} className={s.anchorGroup}>
+                  <h4 className={s.anchorGroupTitle}>{group.targetClipTitle}</h4>
+                  <div className={s.anchorWordGrid}>
+                    {group.items.map((item) => {
+                      const active =
+                        clip.anchor?.targetClipId === item.targetClipId &&
+                        clip.anchor.cueId === item.cueId;
+                      return (
+                        <button
+                          key={item.cueId}
+                          type="button"
+                          className={s.anchorWord}
+                          data-kind={item.kind}
+                          aria-pressed={active}
+                          disabled={!editable}
+                          onClick={() => {
+                            void send(attachAnchor(clip.id, item.targetClipId, item.cueId));
+                            setOpen(false);
+                          }}
+                        >
+                          {item.text}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))
+            )}
+          </div>
         </div>
       )}
     </>
@@ -279,7 +416,6 @@ function TrackAudioControls({
 export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource, send }: Props) {
   const [zoom, setZoom] = useState(1),
     [snapEnabled, setSnapEnabled] = useState(true),
-    [anchorKey, setAnchorKey] = useState(''),
     [dropPreview, setDropPreview] = useState<DropPreview | null>(null),
     [transitionPreview, setTransitionPreview] = useState<TransitionDropPreview | null>(null),
     [multiIds, setMultiIds] = useState<readonly string[]>([]),
@@ -388,13 +524,6 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
       ),
     [displayTracks, timings],
   );
-  const anchors = points.flatMap((p) =>
-    p.owner !== clip?.id && p.cue && p.label
-      ? [{ targetClipId: p.owner, cueId: p.cue, label: p.label }]
-      : [],
-  );
-  const selectedAnchor =
-    anchors.find((a) => JSON.stringify([a.targetClipId, a.cueId]) === anchorKey) ?? anchors[0];
   const baseEditable = view.status === 'base';
   const editable = baseEditable && clip && !clip.locks.locked,
     range = clip && timings.get(clip.id)?.range;
@@ -1225,36 +1354,13 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
                   裁剪等待 ({idleCount})
                 </Button>
               )}
-              <Select
-                aria-label="词锚点"
-                disabled={!editable || !anchors.length}
-                value={
-                  selectedAnchor
-                    ? JSON.stringify([selectedAnchor.targetClipId, selectedAnchor.cueId])
-                    : ''
-                }
-                onChange={setAnchorKey}
-                options={
-                  anchors.length
-                    ? anchors.map((a) => ({
-                        value: JSON.stringify([a.targetClipId, a.cueId]),
-                        label: a.label,
-                      }))
-                    : [{ value: '', label: '暂无词锚点' }]
-                }
+              <ClipAnchorPopover
+                key={'anchor-' + clip.id}
+                clip={clip}
+                tracks={view.work.tracks}
+                editable={Boolean(editable)}
+                send={send}
               />
-              <Button
-                disabled={!editable || !selectedAnchor}
-                onClick={() =>
-                  clip &&
-                  selectedAnchor &&
-                  void send(
-                    attachAnchor(clip.id, selectedAnchor.targetClipId, selectedAnchor.cueId),
-                  )
-                }
-              >
-                挂靠
-              </Button>
               <Button
                 disabled={!editable}
                 title="删除片段 (⌫)"

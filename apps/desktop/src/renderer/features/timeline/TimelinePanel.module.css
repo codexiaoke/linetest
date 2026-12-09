@@ -72,6 +72,144 @@
   flex-wrap: wrap;
   gap: 5px;
 }
+.anchorTriggerBound {
+  color: var(--ui-accent);
+  border-color: var(--ui-accent-border);
+  background: var(--ui-tint);
+}
+.anchorTriggerText {
+  max-width: 7.5rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.anchorPopup {
+  width: min(22rem, 88vw);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.anchorHead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 10px 8px;
+  border-bottom: 1px solid var(--ui-line);
+  flex: none;
+}
+.anchorTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.anchorTitleRow strong {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ui-text);
+}
+.anchorCurrent {
+  font-size: 11px;
+  color: var(--ui-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.anchorCurrent span {
+  color: var(--ui-accent);
+  font-weight: 500;
+}
+.anchorSearch {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+.anchorGroups {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 17.5rem;
+  overflow-y: auto;
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.anchorGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.anchorGroupTitle {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ui-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.anchorWordGrid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.anchorWord {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  max-width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-background);
+  color: var(--ui-text);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    background-color var(--ui-transition),
+    border-color var(--ui-transition),
+    color var(--ui-transition);
+}
+.anchorWord:hover:not(:disabled) {
+  background: var(--ui-hover);
+  border-color: var(--ui-accent-border);
+}
+.anchorWord:focus-visible {
+  outline: 2px solid var(--ui-accent);
+  outline-offset: -1px;
+}
+.anchorWord[data-kind='cue']::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ui-accent);
+}
+.anchorWord[aria-pressed='true'] {
+  color: var(--ui-accent);
+  border-color: var(--ui-accent-border);
+  background: var(--ui-tint);
+  font-weight: 500;
+}
+.anchorWord:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.anchorEmpty {
+  margin: 8px 0;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
 .zoom {
   margin-left: auto;
   flex: none;

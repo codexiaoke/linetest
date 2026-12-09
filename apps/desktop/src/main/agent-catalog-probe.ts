@@ -13,9 +13,11 @@ import {
   agentSearchDirs,
   launchAgent,
   resolveAgent,
+  resolveClaudeCli,
   resolveCodexCli,
   resolveExecutable,
   terminateAgent,
+  type AgentResolutionOptions,
 } from './agent-process.js';
 import { writeFileAtomic } from './atomic-fs.js';
 
@@ -71,11 +73,12 @@ export async function probeAgentConfigs(
   target: PreferredAgent,
   signal: AbortSignal,
   timeoutMs = 15_000,
+  resolution?: AgentResolutionOptions,
 ): Promise<SessionConfigItem[]> {
   signal.throwIfAborted();
   const dirs = await agentSearchDirs();
   signal.throwIfAborted();
-  const agent = resolveAgent(target, dirs);
+  const agent = resolveAgent(target, dirs, resolution);
   const cwd = mkdtempSync(join(tmpdir(), 'linetest-acp-probe-'));
   let child: ReturnType<typeof launchAgent> | undefined;
   let connection: ReturnType<ReturnType<typeof client>['connect']> | undefined;
@@ -85,9 +88,22 @@ export async function probeAgentConfigs(
       agent.id === 'pi' || /^pi-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
     const isCodex =
       agent.id === 'codex' || /^codex-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
+    const isClaude =
+      agent.id === 'claude' ||
+      /^claude-agent-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
     const codexCli =
       isCodex && !process.env.CODEX_PATH ? resolveCodexCli(dirs, dirname(agent.file)) : undefined;
-    const extraEnv = isPi ? preparePiProbeEnv(cwd, dirs) : codexCli ? { CODEX_PATH: codexCli } : {};
+    const claudeCli =
+      isClaude && !process.env.CLAUDE_CODE_EXECUTABLE
+        ? resolveClaudeCli(dirs, dirname(agent.file))
+        : undefined;
+    const extraEnv = isPi
+      ? preparePiProbeEnv(cwd, dirs)
+      : codexCli
+        ? { CODEX_PATH: codexCli }
+        : claudeCli
+          ? { CLAUDE_CODE_EXECUTABLE: claudeCli }
+          : {};
     child = launchAgent(cwd, agent, dirs, extraEnv);
     child.stderr.resume();
     child.on('error', (error) => connection?.close(error));

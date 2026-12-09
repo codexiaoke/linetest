@@ -5,36 +5,39 @@
   "type": "module",
   "main": "out/main/index.js",
   "scripts": {
-    "dev": "node -e \"import('node:child_process').then(({spawn})=>{const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;const p=spawn('electron-vite',['dev'],{stdio:'inherit',env,shell:process.platform==='win32'});for(const s of ['SIGINT','SIGTERM'])process.on(s,()=>p.kill(s));p.on('exit',c=>process.exit(c??0));})\"",
-    "build": "electron-vite build",
-    "pack:mac:dir": "pnpm -w typecheck && electron-vite build && electron-builder --mac dir --config electron-builder.yml",
-    "pack:mac:dmg": "pnpm -w typecheck && electron-vite build && electron-builder --mac dmg --config electron-builder.yml"
+    "bundle:adapters": "node ../../scripts/bundle-acp-adapters.mjs",
+    "dev": "pnpm run bundle:adapters && node -e \"import('node:child_process').then(({spawn})=>{const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;const p=spawn('electron-vite',['dev'],{stdio:'inherit',env,shell:process.platform==='win32'});for(const s of ['SIGINT','SIGTERM'])process.on(s,()=>p.kill(s));p.on('exit',c=>process.exit(c??0));})\"",
+    "build": "electron-vite build && pnpm run bundle:adapters",
+    "pack:mac:dir": "pnpm -w typecheck && pnpm run build && electron-builder --mac dir --config electron-builder.yml",
+    "pack:mac:dmg": "pnpm -w typecheck && pnpm run build && electron-builder --mac dmg --config electron-builder.yml"
   },
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.12.1",
+    "@hugeicons/core-free-icons": "4.4.0",
+    "@hugeicons/react": "1.1.10",
     "@linetest/contracts": "workspace:*",
     "@linetest/core": "workspace:*",
     "@linetest/plugin-sdk": "workspace:*",
     "@linetest/scene-runtime": "workspace:*",
-    "react": "19.3.1",
-    "react-router": "8.5.3",
-    "react-dom": "19.3.1",
-    "@hugeicons/react": "1.1.10",
-    "@hugeicons/core-free-icons": "4.4.0",
-    "react-moveable": "0.56.0",
-    "@use-gesture/react": "10.3.1",
-    "@agentclientprotocol/sdk": "2.12.1",
     "@modelcontextprotocol/server": "2.4.0",
-    "zod": "4.6.7",
-    "shell-path": "3.1.0",
+    "@use-gesture/react": "10.3.1",
+    "@waveform-playlist/webaudio-peaks": "12.0.3",
     "mediabunny": "1.66.5",
-    "@waveform-playlist/webaudio-peaks": "12.0.3"
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "react-moveable": "0.56.0",
+    "react-router": "8.5.3",
+    "shell-path": "3.1.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
-    "electron": "45.6.1",
-    "electron-vite": "6.0.0",
-    "electron-builder": "26.18.0",
+    "@agentclientprotocol/codex-acp": "^2.13.0",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "electron": "45.6.1",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "pi-acp": "^0.0.35",
     "vite": "8.4.1"
   }
 }

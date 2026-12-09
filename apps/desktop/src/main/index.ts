@@ -18,7 +18,7 @@ import { COVER_IMAGE_EXTENSIONS } from './project-cover.js';
 import { exportWorkToMp4 } from './media-exporter.js';
 import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
 import { WorkbenchHostController } from './workbench-controller.js';
-import { agentSearchDirs, detectInstalledAgents } from './agent-process.js';
+import { agentSearchDirs, inspectAgentAvailability } from './agent-process.js';
 import { NotificationManager } from './notification-manager.js';
 import { canSwitchRecentWork, TrayManager } from './tray-manager.js';
 
@@ -396,7 +396,7 @@ if (!app.requestSingleInstanceLock()) {
           });
           return result.canceled ? undefined : result.filePaths[0];
         },
-        detectAgents: async () => detectInstalledAgents(await agentSearchDirs()),
+        inspectAgentAvailability: async () => inspectAgentAvailability(await agentSearchDirs()),
         autoConnectAgent: true,
       });
       controller = host;

@@ -23,6 +23,7 @@ import {
   SpeechProfileSchema,
   WorkbenchSnapshotSchema,
   WorkDocumentSchema,
+  type AgentChannelAvailability,
   type AppConfig,
   type AppUpdateState,
   type AssetRecord,
@@ -85,6 +86,12 @@ import {
   type AgentCatalogCache,
 } from './agent-cache-store.js';
 import { probeAgentConfigs } from './agent-catalog-probe.js';
+import { prepareManagedAgentAdapter } from './agent-adapters.js';
+import {
+  agentSearchDirs,
+  resolveExecutable,
+  type AgentResolutionOptions,
+} from './agent-process.js';
 import { JobQueue } from './job-queue.js';
 import { OPENAI_SPEECH_PLUGIN_ID, PluginHost } from './plugin-host.js';
 import {
@@ -220,6 +227,12 @@ interface HostOptions {
   chooseAssetFile?: () => Promise<string | undefined>;
   chooseCoverImageFile?: () => Promise<string | undefined>;
   detectAgents?: () => Promise<readonly PreferredAgent[]>;
+  /** 可选返回包含本机 CLI 与内置/托管适配器来源的完整诊断列表。 */
+  inspectAgentAvailability?: () => Promise<readonly AgentChannelAvailability[]>;
+  /** 可注入测试替身以覆盖应用私有目录的适配器安装流程。 */
+  prepareAgentAdapter?: (agentId: string, signal: AbortSignal) => Promise<void>;
+  /** 覆盖内置与私有托管适配器查找目录（默认使用当前 configDir 下的 agents 目录）。 */
+  agentResolution?: AgentResolutionOptions;
   /** 打开作品或切换通道后是否自动后台预热 ACP 会话并启用本机配置缓存预填充。 */
   autoConnectAgent?: boolean;
   /** 可注入测试替身以覆盖后台模型目录探测。 */
@@ -273,6 +286,9 @@ export class WorkbenchHostController {
   private agentCache: AgentCatalogCache;
   private preferences: AppConfig;
   private detectedAgents: readonly PreferredAgent[] = [];
+  private agentAvailability: readonly AgentChannelAvailability[] = [];
+  private readonly preparingAdapters = new Set<string>();
+  private readonly prepareAdapterErrors = new Map<string, string>();
   private readonly probingKeys = new Set<string>();
   private readonly listeners = new Set<(snapshot: WorkbenchSnapshot) => void>();
   private readonly presetAudio = new Map<string, { mimeType: 'audio/wav'; bytes: Uint8Array }>();
@@ -314,45 +330,8 @@ export class WorkbenchHostController {
     if (options.autoConnectAgent && this.agentCache.detectedAgents.length > 0) {
       this.detectedAgents = this.agentCache.detectedAgents;
     }
-    if (options.detectAgents) {
-      void options
-        .detectAgents()
-        .then((found) => {
-          if (this.closed) return;
-          this.detectedAgents = found;
-          this.writeAgentCache({ ...this.agentCache, detectedAgents: [...found] });
-          const pref = this.preferences.preferredAgent;
-          const isStalePreset =
-            pref !== null &&
-            AGENT_PRESETS.some(
-              (p) =>
-                p.id === pref.id &&
-                p.command === pref.command &&
-                p.args.length === pref.args.length &&
-                p.args.every((a, i) => a === pref.args[i]),
-            ) &&
-            !found.some((f) => f.id === pref.id && f.command === pref.command);
-          if (isStalePreset && found.length > 0) {
-            // 上次选中的预设通道在本机不存在时，自动回落为按本机已装通道探测。
-            this.writeConfig({ ...this.preferences, preferredAgent: null });
-            if (this.current) {
-              const opened = this.current;
-              void this.sequence(async () => {
-                if (this.current !== opened) return;
-                await opened.acp.close();
-                opened.acp = this.makeHost(opened.editor, opened.queue);
-                this.hydrateAndWarmup(opened);
-              });
-            }
-          } else if (this.current && this.options.autoConnectAgent) {
-            this.hydrateAndWarmup(this.current);
-          }
-          if (this.options.autoConnectAgent) {
-            void this.probeMissingCatalogs(found);
-          }
-          this.broadcast();
-        })
-        .catch(() => {});
+    if (options.inspectAgentAvailability || options.detectAgents) {
+      void this.refreshAgentDetection().catch(() => {});
     }
     if (options.enableAutoUpdateCheck && this.preferences.desktopPrefs.updates.autoCheck) {
       // 启动检查沿用手动检查的状态，应用退出时可随宿主取消。
@@ -399,6 +378,7 @@ export class WorkbenchHostController {
       preferredAgent: this.preferences.preferredAgent,
       agentPermissionMode: this.preferences.agentPermissionMode,
       detectedAgents: this.detectedAgents,
+      agentAvailability: this.agentAvailabilitySnapshot(),
       agentConfigs: this.agentCache.configs,
       plugins: this.pluginHost.summaries(),
       speechProfiles: this.preferences.speechProfiles.map(summarizeSpeechProfile),
@@ -518,6 +498,70 @@ export class WorkbenchHostController {
       console.error('写入智能体目录缓存失败', e);
     }
   }
+  private resolvedAgentResolution(): AgentResolutionOptions {
+    return (
+      this.options.agentResolution ?? {
+        managedAdaptersDir: join(this.config.configDir, 'agents'),
+      }
+    );
+  }
+  private agentAvailabilitySnapshot(): AgentChannelAvailability[] {
+    return this.agentAvailability.map((item) => {
+      const prepareError = this.prepareAdapterErrors.get(item.id);
+      return {
+        ...item,
+        preparing: this.preparingAdapters.has(item.id),
+        ...(prepareError ? { prepareError } : {}),
+      };
+    });
+  }
+  /** 刷新本机 CLI 与 ACP 适配器探测结果，同步更新缓存并按需触发后台预热与目录拉取。 */
+  private async refreshAgentDetection() {
+    let found: readonly PreferredAgent[];
+    if (this.options.inspectAgentAvailability) {
+      const availability = await this.options.inspectAgentAvailability();
+      if (this.closed) return;
+      this.agentAvailability = availability;
+      found = availability.filter((item) => item.status === 'ready').map((item) => item.agent);
+    } else if (this.options.detectAgents) {
+      found = await this.options.detectAgents();
+      if (this.closed) return;
+    } else {
+      return;
+    }
+    this.detectedAgents = found;
+    this.writeAgentCache({ ...this.agentCache, detectedAgents: [...found] });
+    const pref = this.preferences.preferredAgent;
+    const isStalePreset =
+      pref !== null &&
+      AGENT_PRESETS.some(
+        (p) =>
+          p.id === pref.id &&
+          p.command === pref.command &&
+          p.args.length === pref.args.length &&
+          p.args.every((a, i) => a === pref.args[i]),
+      ) &&
+      !found.some((f) => f.id === pref.id && f.command === pref.command);
+    if (isStalePreset && found.length > 0) {
+      // 上次选中的预设通道在本机不存在时，自动回落为按本机已装通道探测。
+      this.writeConfig({ ...this.preferences, preferredAgent: null });
+      if (this.current) {
+        const opened = this.current;
+        void this.sequence(async () => {
+          if (this.current !== opened) return;
+          await opened.acp.close();
+          opened.acp = this.makeHost(opened.editor, opened.queue);
+          this.hydrateAndWarmup(opened);
+        });
+      }
+    } else if (this.current && this.options.autoConnectAgent) {
+      this.hydrateAndWarmup(this.current);
+    }
+    if (this.options.autoConnectAgent) {
+      void this.probeMissingCatalogs(found);
+    }
+    this.broadcast();
+  }
   private effectiveAgent(): PreferredAgent | null {
     return this.preferences.preferredAgent ?? this.detectedAgents[0] ?? null;
   }
@@ -554,8 +598,9 @@ export class WorkbenchHostController {
     if (this.probingKeys.has(key) || this.closed) return;
     this.probingKeys.add(key);
     try {
-      const probe = this.options.probeAgent ?? probeAgentConfigs;
-      const fresh = await probe(agent, this.shutdown.signal);
+      const fresh = await (this.options.probeAgent
+        ? this.options.probeAgent(agent, this.shutdown.signal)
+        : probeAgentConfigs(agent, this.shutdown.signal, 15_000, this.resolvedAgentResolution()));
       if (this.closed || !fresh.length) return;
       const merged = mergeCachedSelection(fresh, this.agentCache.configs[key]);
       this.saveAgentConfigs(agent, merged);
@@ -593,6 +638,7 @@ export class WorkbenchHostController {
     return new AcpHostManager({
       directory,
       preferredAgent: this.preferences.preferredAgent,
+      agentResolution: this.resolvedAgentResolution(),
       permissionMode: () => this.preferences.agentPermissionMode,
       log: editor.log,
       directorBootstrap: () => this.skills.buildBootstrapPrompt(),
@@ -1626,6 +1672,57 @@ export class WorkbenchHostController {
           this.broadcast();
         }
       });
+    if (req.type === 'prepare_agent_adapter') {
+      if (this.preparingAdapters.has(req.agentId)) return;
+      this.preparingAdapters.add(req.agentId);
+      this.prepareAdapterErrors.delete(req.agentId);
+      this.broadcast();
+      try {
+        if (this.options.prepareAgentAdapter) {
+          await this.options.prepareAgentAdapter(req.agentId, this.shutdown.signal);
+        } else {
+          const dirs = await agentSearchDirs();
+          const resolution = this.resolvedAgentResolution();
+          await prepareManagedAgentAdapter(req.agentId, {
+            managedDir: resolution.managedAdaptersDir ?? join(this.config.configDir, 'agents'),
+            dirs,
+            resolveExecutable,
+            signal: this.shutdown.signal,
+          });
+        }
+        if (this.closed) return;
+        this.preparingAdapters.delete(req.agentId);
+        this.prepareAdapterErrors.delete(req.agentId);
+        await this.refreshAgentDetection();
+        const shouldReconnect =
+          !this.preferences.preferredAgent || this.preferences.preferredAgent.id === req.agentId;
+        if (shouldReconnect && this.current) {
+          const opened = this.current;
+          await this.sequence(async () => {
+            if (this.current !== opened) return;
+            await opened.acp.close();
+            opened.acp = this.makeHost(opened.editor, opened.queue);
+            if (opened.editor.log.state.connection.status === 'failed')
+              opened.editor.log.connect({ status: 'disconnected' });
+            this.hydrateAndWarmup(opened);
+            this.broadcast();
+          });
+        }
+      } catch (error) {
+        this.preparingAdapters.delete(req.agentId);
+        this.prepareAdapterErrors.set(
+          req.agentId,
+          error instanceof Error ? error.message : String(error),
+        );
+        this.broadcast();
+        throw error;
+      } finally {
+        if (this.preparingAdapters.delete(req.agentId)) {
+          this.broadcast();
+        }
+      }
+      return;
+    }
     await this.lifecycle;
     if (this.closed) throw new Error('工作台已关闭');
     switch (req.type) {

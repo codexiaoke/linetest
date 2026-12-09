@@ -45,6 +45,27 @@ function sameAgent(a: AgentLike, b: AgentLike | null | undefined): boolean {
   );
 }
 
+type AvailabilityLike = WorkbenchSnapshot['agentAvailability'][number];
+
+function availabilityHint(item: AvailabilityLike | undefined, installed: boolean): string {
+  if (!item) return installed ? '已安装' : '预设';
+  if (item.preparing) return '正在准备适配器…';
+  if (item.status === 'ready') {
+    switch (item.adapterSource) {
+      case 'bundled':
+        return '已就绪 · 内置适配';
+      case 'managed':
+        return '已就绪 · 托管适配';
+      case 'native':
+        return '已就绪 · 原生支持';
+      default:
+        return '已安装';
+    }
+  }
+  if (item.status === 'needs_adapter') return '已装 CLI · 待准备适配器';
+  return `未检测到 ${item.cliCommand} CLI`;
+}
+
 /** 面向 C 端创作者的 AI 导演设置：直接点选本机 AI 与协作方式，自定义命令收入高级选项。 */
 export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Send }) {
   const [saving, setSaving] = useState(false);
@@ -52,7 +73,21 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
   const { connection } = snapshot.session;
   const preferred = snapshot.preferredAgent;
   const detected = snapshot.detectedAgents ?? [];
-  const visibleAgents = detected.length > 0 ? detected : AGENT_PRESETS;
+  const availability = snapshot.agentAvailability ?? [];
+  const availabilityById = new Map(availability.map((item) => [item.id, item]));
+  const visibleAgents =
+    availability.length > 0
+      ? [
+          ...availability.filter((item) => item.status === 'ready'),
+          ...availability.filter((item) => item.status === 'needs_adapter'),
+          ...availability.filter((item) => item.status === 'missing_cli'),
+        ].map((item) => item.agent)
+      : detected.length > 0
+        ? detected
+        : AGENT_PRESETS;
+  const preparableAdapters = availability.filter(
+    (item) => item.status === 'needs_adapter' && item.canPrepareAdapter,
+  );
   const matchedPreset = visibleAgents.find((agent) => sameAgent(agent, preferred));
   const isCustom = Boolean(preferred && !matchedPreset);
   const firstDetected = detected[0];
@@ -70,6 +105,16 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
         type: 'set_preferred_agent',
         preferredAgent: next ? { id: next.id, command: next.command, args: [...next.args] } : null,
       });
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function prepareAdapter(agentId: string) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await send({ type: 'prepare_agent_adapter', agentId });
     } finally {
       setSaving(false);
     }
@@ -120,6 +165,7 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
           {visibleAgents.map((agent) => {
             const selected = sameAgent(agent, preferred);
             const installed = detected.some((item) => item.id === agent.id);
+            const info = availabilityById.get(agent.id);
             const name = AGENT_NAMES[agent.id] ?? agent.id;
             return (
               <button
@@ -127,6 +173,7 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
                 type="button"
                 role="radio"
                 aria-checked={selected}
+                data-status={info?.status}
                 disabled={saving}
                 className={s.agentTile}
                 onClick={() =>
@@ -138,7 +185,7 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
                 </span>
                 <span className={s.agentTileBody}>
                   <strong>{name}</strong>
-                  <small>{installed ? '已安装' : '预设'}</small>
+                  <small>{availabilityHint(info, installed)}</small>
                 </span>
                 {selected && (
                   <span className={s.agentTileCheck} aria-hidden="true">
@@ -149,6 +196,34 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
             );
           })}
         </div>
+
+        {preparableAdapters.length > 0 && (
+          <div className={s.adapterPrepareList}>
+            {preparableAdapters.map((item) => {
+              const name = AGENT_NAMES[item.id] ?? item.id;
+              return (
+                <div key={item.id} className={s.adapterPrepareRow}>
+                  <div className={s.adapterPrepareCopy}>
+                    <strong>已检测到本机 {item.cliCommand} CLI</strong>
+                    <small>
+                      {item.prepareError
+                        ? item.prepareError
+                        : `点击在应用私有目录准备 ${name} ACP 适配器，不修改全局环境。`}
+                    </small>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={saving || item.preparing}
+                    onClick={() => void prepareAdapter(item.id)}
+                  >
+                    {item.preparing ? '准备中…' : `准备 ${name} 适配器`}
+                  </Button>
+                </div>
+              );
+            })}
+          </div>
+        )}
 
         {connection.status === 'failed' && (
           <p className={s.settingsAlert} role="alert">

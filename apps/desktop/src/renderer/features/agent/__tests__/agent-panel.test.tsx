@@ -9,6 +9,7 @@ import {
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import { AgentPanel } from '../AgentPanel';
+import { AgentSettingsView } from '../AgentSettingsView';
 import { customAgentRequest } from '../AgentChannelSelect';
 import { partitionSessionConfigs } from '../AgentModelPicker';
 import { describeCommand, ModificationCardView } from '../ModificationCardView';
@@ -925,6 +926,65 @@ it('AI 面板支持外部链接经宿主打开、路径芯片复制、用户消�
     if (!retryBtn?.onClick) throw new Error('缺少重试连接按钮');
     Reflect.apply(retryBtn.onClick, undefined, []);
     expect(send).toHaveBeenLastCalledWith({ type: 'reset_session', clearHistory: false });
+  } finally {
+    buttons.mockRestore();
+  }
+});
+
+it('AI 设置面板展示内置适配、待准备适配器与缺失 CLI 诊断，点击可触发私有目录准备', () => {
+  const base = fixture('base');
+  const dispatch = vi.fn<Send>(async () => true);
+  const buttons = vi.spyOn(ui, 'Button');
+  try {
+    const snapshot: WorkbenchSnapshot = {
+      ...base,
+      preferredAgent: null,
+      detectedAgents: [{ id: 'codex', command: 'codex-acp', args: [] }],
+      agentAvailability: [
+        {
+          id: 'codex',
+          agent: { id: 'codex', command: 'codex-acp', args: [] },
+          cliCommand: 'codex',
+          cliInstalled: true,
+          status: 'ready',
+          adapterSource: 'bundled',
+          canPrepareAdapter: false,
+          preparing: false,
+        },
+        {
+          id: 'claude',
+          agent: { id: 'claude', command: 'claude-agent-acp', args: [] },
+          cliCommand: 'claude',
+          cliInstalled: true,
+          status: 'needs_adapter',
+          canPrepareAdapter: true,
+          preparing: false,
+        },
+        {
+          id: 'gemini',
+          agent: { id: 'gemini', command: 'gemini', args: ['--acp'] },
+          cliCommand: 'gemini',
+          cliInstalled: false,
+          status: 'missing_cli',
+          canPrepareAdapter: false,
+          preparing: false,
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(<AgentSettingsView snapshot={snapshot} send={dispatch} />);
+    expect(html).toContain('已就绪 · 内置适配');
+    expect(html).toContain('已装 CLI · 待准备适配器');
+    expect(html).toContain('未检测到 gemini CLI');
+    expect(html).toContain('准备 Claude 适配器');
+
+    const prepareBtn = buttons.mock.calls.find(
+      ([props]) => props.children === '准备 Claude 适配器',
+    )?.[0];
+    if (!prepareBtn?.onClick) throw new Error('缺少准备适配器按钮');
+    Reflect.apply(prepareBtn.onClick, undefined, []);
+    expect(dispatch).toHaveBeenCalledWith(
+      DesktopRequestSchema.parse({ type: 'prepare_agent_adapter', agentId: 'claude' }),
+    );
   } finally {
     buttons.mockRestore();
   }

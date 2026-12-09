@@ -4,6 +4,7 @@ import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './ca
 import { WorkCommandSchema } from './commands.js';
 import { PortraitReflowWarningSchema, TransformFitSchema } from './composition.js';
 import {
+  AgentChannelAvailabilitySchema,
   AgentPermissionModeSchema,
   DEFAULT_DESKTOP_PREFS,
   DesktopPrefsSchema,
@@ -298,6 +299,8 @@ export const WorkbenchSnapshotSchema = z
     preferredAgent: PreferredAgentSchema.nullable().default(null),
     agentPermissionMode: AgentPermissionModeSchema.default('approval_required'),
     detectedAgents: z.array(PreferredAgentSchema).default([]),
+    /** 各预设 ACP 通道的本机 CLI 与适配器就绪诊断（含内置接管与待一键准备状态）。 */
+    agentAvailability: z.array(AgentChannelAvailabilitySchema).default([]),
     /** 各本机 ACP 通道的本地缓存配置（模型、思考深度与高级选项），供选择器 0ms 瞬切浏览。 */
     agentConfigs: z.record(z.string(), z.array(SessionConfigItemSchema)).default({}),
     /** 主进程 PluginHost 管理的扩展插件非敏感状态与公开配置。 */
@@ -611,6 +614,11 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('set_preferred_agent'),
     preferredAgent: PreferredAgentSchema.nullable(),
+  }),
+  /** 为已安装本机 CLI 但缺少适配器的通道（如 Claude）在应用私有目录按需准备 ACP 适配器。 */
+  z.strictObject({
+    type: z.literal('prepare_agent_adapter'),
+    agentId: IdSchema,
   }),
 ]);
 /** 窄桥可发送的用户请求。 */

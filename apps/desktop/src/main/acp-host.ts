@@ -35,9 +35,11 @@ import { createFileAtomic } from './atomic-fs.js';
 import {
   agentSearchDirs,
   resolveAgent,
+  resolveClaudeCli,
   resolveCodexCli,
   launchAgent,
   terminateAgent,
+  type AgentResolutionOptions,
 } from './agent-process.js';
 import { preparePiSession } from './pi-session.js';
 import { normalizeSessionConfigs } from './agent-catalog-probe.js';
@@ -195,6 +197,8 @@ function normalizePlanEntries(entries: readonly PlanEntry[]): PlanItem['entries'
 interface HostOptions {
   directory: string;
   preferredAgent: AppConfig['preferredAgent'];
+  /** 可选覆盖内置与私有托管适配器查找目录（便于按配置目录隔离测试）。 */
+  agentResolution?: AgentResolutionOptions;
   permissionMode?: () => AgentPermissionMode;
   log: SessionLog;
   policy: AcpPolicy;
@@ -361,7 +365,7 @@ export class AcpHostManager {
     try {
       const dirs = await agentSearchDirs();
       this.lifetime.signal.throwIfAborted();
-      const agent = resolveAgent(host.preferredAgent, dirs);
+      const agent = resolveAgent(host.preferredAgent, dirs, host.agentResolution);
       this.resolvedAgent = agent.spec;
       const pluginTools = host.pluginTools?.() ?? [];
       this.bridge = new ToolBridgeServer(host.tool, pluginTools);
@@ -381,8 +385,15 @@ export class AcpHostManager {
         agent.id === 'pi' || /^pi-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
       const isCodex =
         agent.id === 'codex' || /^codex-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
+      const isClaude =
+        agent.id === 'claude' ||
+        /^claude-agent-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
       const codexCli =
         isCodex && !process.env.CODEX_PATH ? resolveCodexCli(dirs, dirname(agent.file)) : undefined;
+      const claudeCli =
+        isClaude && !process.env.CLAUDE_CODE_EXECUTABLE
+          ? resolveClaudeCli(dirs, dirname(agent.file))
+          : undefined;
       const cwd = isPi ? this.bridge.directory : host.directory;
       const env = isPi
         ? preparePiSession(
@@ -393,7 +404,9 @@ export class AcpHostManager {
           )
         : codexCli
           ? { CODEX_PATH: codexCli }
-          : {};
+          : claudeCli
+            ? { CLAUDE_CODE_EXECUTABLE: claudeCli }
+            : {};
       const child = launchAgent(cwd, agent, dirs, env);
       this.child = child;
       child.stderr.resume();

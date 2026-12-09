@@ -1,15 +1,24 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it, expect } from 'vitest';
-import { detectInstalledAgents, resolveAgent } from '../agent-process.js';
+import {
+  detectInstalledAgents,
+  inspectAgentAvailability,
+  resolveAgent,
+  resolveExecutable,
+} from '../agent-process.js';
+import { prepareManagedAgentAdapter } from '../agent-adapters.js';
+
+function makeExe(dir: string, name: string, content = '') {
+  const file = join(dir, name + (process.platform === 'win32' ? '.exe' : ''));
+  writeFileSync(file, content, { mode: 0o700 });
+  return file;
+}
 
 it('自动探测按预设顺序选取已安装通道，显式指定的命令缺失时报告失败', () => {
   const bin = mkdtempSync(join(tmpdir(), 'lt-probe-'));
-  const install = (name: string) =>
-    writeFileSync(join(bin, name + (process.platform === 'win32' ? '.exe' : '')), '', {
-      mode: 0o700,
-    });
+  const install = (name: string) => makeExe(bin, name);
   try {
     expect(detectInstalledAgents([bin])).toEqual([]);
     install('gemini');
@@ -28,5 +37,126 @@ it('自动探测按预设顺序选取已安装通道，显式指定的命令缺�
     expect(resolveAgent(null, [bin]).id).toBe('codex');
   } finally {
     rmSync(bin, { recursive: true, force: true });
+  }
+});
+
+it('仅有本机 codex/pi CLI 时自动命中内置适配器；未装 CLI 时不误报可用', () => {
+  const root = mkdtempSync(join(tmpdir(), 'lt-bundled-'));
+  const bin = join(root, 'bin');
+  const bundled = join(root, 'bundled');
+  const managed = join(root, 'managed');
+  mkdirSync(bin);
+  mkdirSync(bundled);
+  mkdirSync(managed);
+  writeFileSync(join(bundled, 'codex-acp.mjs'), 'export {};\n');
+  writeFileSync(join(bundled, 'pi-acp.mjs'), 'export {};\n');
+  const options = { bundledAdaptersDir: bundled, managedAdaptersDir: managed };
+  try {
+    // 只有内置适配器但本机没有任何 CLI，不得误判就绪。
+    expect(detectInstalledAgents([bin], options)).toEqual([]);
+    expect(() =>
+      resolveAgent({ id: 'codex', command: 'codex-acp', args: [] }, [bin], options),
+    ).toThrow(/codex-acp.*codex CLI/);
+
+    // 安装本机 pi CLI 后自动启用内置 pi-acp.mjs。
+    makeExe(bin, 'pi');
+    const piResolved = resolveAgent(null, [bin], options);
+    expect(piResolved.id).toBe('pi');
+    expect(piResolved.adapterSource).toBe('bundled');
+    expect(piResolved.command).toBe(process.execPath);
+    expect(piResolved.prefix).toEqual([join(bundled, 'pi-acp.mjs')]);
+
+    // 安装本机 codex CLI 后自动按优先级命中内置 codex-acp.mjs。
+    makeExe(bin, 'codex');
+    const avail = inspectAgentAvailability([bin], options);
+    expect(avail.find((a) => a.id === 'codex')).toMatchObject({
+      status: 'ready',
+      cliInstalled: true,
+      adapterSource: 'bundled',
+    });
+    expect(resolveAgent(null, [bin], options)).toMatchObject({
+      id: 'codex',
+      adapterSource: 'bundled',
+      prefix: [join(bundled, 'codex-acp.mjs')],
+    });
+
+    // 若系统 PATH 也装了全局 codex-acp，优先使用系统版本。
+    makeExe(bin, 'codex-acp');
+    expect(resolveAgent(null, [bin], options)).toMatchObject({
+      id: 'codex',
+      adapterSource: 'system',
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('仅有本机 claude CLI 时诊断为待准备适配器，私有目录原子安装后即刻就绪并在失败时保留旧版', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'lt-managed-'));
+  const bin = join(root, 'bin');
+  const managed = join(root, 'managed');
+  mkdirSync(bin);
+  mkdirSync(managed);
+  const options = { bundledAdaptersDir: null, managedAdaptersDir: managed };
+  try {
+    // 未安装 claude CLI 时拒绝准备适配器。
+    await expect(
+      prepareManagedAgentAdapter('claude', {
+        managedDir: managed,
+        dirs: [bin],
+        resolveExecutable,
+      }),
+    ).rejects.toThrow(/claude CLI/);
+
+    makeExe(bin, 'claude');
+    const before = inspectAgentAvailability([bin], options);
+    expect(before.find((a) => a.id === 'claude')).toMatchObject({
+      status: 'needs_adapter',
+      cliInstalled: true,
+      canPrepareAdapter: true,
+    });
+    expect(() =>
+      resolveAgent({ id: 'claude', command: 'claude-agent-acp', args: [] }, [bin], options),
+    ).toThrow(/准备适配器/);
+
+    // 模拟在私有目录成功安装 v1。
+    const prepared = await prepareManagedAgentAdapter('claude', {
+      managedDir: managed,
+      dirs: [bin],
+      resolveExecutable,
+      installer: async ({ stageDir }) => {
+        const stagedBin = join(stageDir, 'node_modules', '.bin');
+        mkdirSync(stagedBin, { recursive: true });
+        writeFileSync(join(stagedBin, 'claude-agent-acp.mjs'), '// v1\n');
+        makeExe(stagedBin, 'claude-agent-acp', '#!/usr/bin/env node\n// v1\n');
+      },
+    });
+    expect(existsSync(prepared.binPath)).toBe(true);
+
+    const after = inspectAgentAvailability([bin], options);
+    expect(after.find((a) => a.id === 'claude')).toMatchObject({
+      status: 'ready',
+      cliInstalled: true,
+      adapterSource: 'managed',
+    });
+    expect(resolveAgent(null, [bin], options)).toMatchObject({
+      id: 'claude',
+      adapterSource: 'managed',
+    });
+
+    // 模拟二次升级失败时自动回滚保留 v1，且清理暂存目录。
+    await expect(
+      prepareManagedAgentAdapter('claude', {
+        managedDir: managed,
+        dirs: [bin],
+        resolveExecutable,
+        installer: async () => {
+          throw new Error('模拟网络中断');
+        },
+      }),
+    ).rejects.toThrow('模拟网络中断');
+    expect(readFileSync(prepared.binPath, 'utf8')).toContain('v1');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

@@ -4,7 +4,41 @@ import { homedir } from 'node:os';
 import { dirname, delimiter, extname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { shellPath } from 'shell-path';
-import { AGENT_PRESETS, type PreferredAgent } from '@linetest/contracts';
+import type {
+  AgentAdapterSource,
+  AgentChannelAvailability,
+  PreferredAgent,
+} from '@linetest/contracts';
+import {
+  AGENT_PRESET_SPECS,
+  defaultBundledAdaptersDir,
+  defaultManagedAdaptersDir,
+  managedAdapterBinDir,
+  matchAgentPresetSpec,
+  resolveBundledAdapterFile,
+  type AgentPresetSpec,
+} from './agent-adapters.js';
+
+/** ACP 适配器解析可选项；测试可通过显式传入临时目录或 null 与用户本机环境完全隔离。 */
+export interface AgentResolutionOptions {
+  /** 随包内置适配器目录；传 null 显式禁用内置适配器，省略时自动定位。 */
+  bundledAdaptersDir?: string | null;
+  /** 应用私有托管适配器根目录（默认 ~/.linetest/agents）；传 null 显式禁用托管目录。 */
+  managedAdaptersDir?: string | null;
+}
+
+function resolveDirsOption(options?: AgentResolutionOptions) {
+  return {
+    bundledDir:
+      options?.bundledAdaptersDir === undefined
+        ? defaultBundledAdaptersDir()
+        : (options.bundledAdaptersDir ?? undefined),
+    managedDir:
+      options?.managedAdaptersDir === undefined
+        ? defaultManagedAdaptersDir()
+        : (options.managedAdaptersDir ?? undefined),
+  };
+}
 
 /** GUI 启动时继承的 PATH 可能很短；保留显式优先级并补齐登录环境和常用安装目录。 */
 export async function agentSearchDirs() {
@@ -48,32 +82,187 @@ export function resolveExecutable(command: string, dirs: string[]) {
     }
   }
 }
-/** 为外部 codex-acp 解析可用的本机 codex CLI 路径（跳过缺失平台可选二进制的残缺垫片）。 */
-export function resolveCodexCli(dirs: string[], skipDir?: string) {
+/** 按搜索路径解析指定本机 CLI（可选跳过适配器所在目录，避开残缺垫片）。 */
+export function resolveCliExecutable(command: string, dirs: string[], skipDir?: string) {
   for (const dir of dirs) {
     if (skipDir && dir === skipDir) continue;
-    const found = resolveExecutable('codex', [dir]);
+    const found = resolveExecutable(command, [dir]);
     if (found) return found.file;
   }
 }
-/** 探测本机已安装的预设 ACP 适配器，按优先级返回实际可执行的通道列表。 */
-export function detectInstalledAgents(dirs: string[]): PreferredAgent[] {
-  return AGENT_PRESETS.filter((candidate) => Boolean(resolveExecutable(candidate.command, dirs)));
+/** 为外部或内置 codex-acp 解析可用的本机 codex CLI 路径（跳过缺失平台可选二进制的残缺垫片）。 */
+export function resolveCodexCli(dirs: string[], skipDir?: string) {
+  return resolveCliExecutable('codex', dirs, skipDir);
 }
-/** 首选命令解析失败时明确报错；只有自动模式才继续尝试其它智能体。 */
-export function resolveAgent(preferred: PreferredAgent | null, dirs: string[]) {
-  for (const candidate of preferred ? [preferred] : AGENT_PRESETS) {
-    const executable = resolveExecutable(candidate.command, dirs);
-    if (executable)
+/** 为外部或私有托管 claude-agent-acp 解析可用的本机 claude CLI 路径。 */
+export function resolveClaudeCli(dirs: string[], skipDir?: string) {
+  return resolveCliExecutable('claude', dirs, skipDir);
+}
+
+function resolvePresetExecutable(
+  spec: AgentPresetSpec,
+  dirs: string[],
+  resolvedDirs: { bundledDir: string | undefined; managedDir: string | undefined },
+): {
+  executable?: NonNullable<ReturnType<typeof resolveExecutable>>;
+  adapterSource?: AgentAdapterSource;
+  cliInstalled: boolean;
+} {
+  const direct = resolveExecutable(spec.agent.command, dirs);
+  const cliInstalled = spec.nativeAcp
+    ? Boolean(direct)
+    : Boolean(resolveExecutable(spec.cliCommand, dirs));
+  if (direct) {
+    return {
+      executable: direct,
+      adapterSource: spec.nativeAcp ? 'native' : 'system',
+      cliInstalled,
+    };
+  }
+  // 只有确认用户本机已安装对应 CLI 本体，才启用应用托管或随包内置适配器，避免误报可用。
+  if (!spec.nativeAcp && cliInstalled) {
+    const managedBin = managedAdapterBinDir(resolvedDirs.managedDir, spec.id);
+    if (managedBin && spec.managedPackage) {
+      const managed = resolveExecutable(spec.managedPackage.binName, [managedBin]);
+      if (managed) {
+        return { executable: managed, adapterSource: 'managed', cliInstalled: true };
+      }
+    }
+    const bundledFile = resolveBundledAdapterFile(spec.id, resolvedDirs.bundledDir);
+    if (bundledFile) {
+      const bundled = resolveExecutable(bundledFile, []);
+      if (bundled) {
+        return { executable: bundled, adapterSource: 'bundled', cliInstalled: true };
+      }
+    }
+  }
+  return { cliInstalled };
+}
+
+/** 诊断所有预设 ACP 通道的本机 CLI 安装情况及生效适配器来源。 */
+export function inspectAgentAvailability(
+  dirs: string[],
+  options?: AgentResolutionOptions,
+): AgentChannelAvailability[] {
+  const resolvedDirs = resolveDirsOption(options);
+  return AGENT_PRESET_SPECS.map((spec) => {
+    const result = resolvePresetExecutable(spec, dirs, resolvedDirs);
+    if (result.executable && result.adapterSource) {
+      return {
+        id: spec.id,
+        agent: { id: spec.agent.id, command: spec.agent.command, args: [...spec.agent.args] },
+        cliCommand: spec.cliCommand,
+        cliInstalled: result.cliInstalled,
+        status: 'ready',
+        adapterSource: result.adapterSource,
+        canPrepareAdapter: false,
+        preparing: false,
+      };
+    }
+    if (result.cliInstalled) {
+      return {
+        id: spec.id,
+        agent: { id: spec.agent.id, command: spec.agent.command, args: [...spec.agent.args] },
+        cliCommand: spec.cliCommand,
+        cliInstalled: true,
+        status: 'needs_adapter',
+        canPrepareAdapter: Boolean(spec.managedPackage),
+        preparing: false,
+      };
+    }
+    return {
+      id: spec.id,
+      agent: { id: spec.agent.id, command: spec.agent.command, args: [...spec.agent.args] },
+      cliCommand: spec.cliCommand,
+      cliInstalled: false,
+      status: 'missing_cli',
+      canPrepareAdapter: false,
+      preparing: false,
+    };
+  });
+}
+
+/** 探测本机可直接运行的预设 ACP 通道（含系统适配器、私有托管适配器、随包内置适配器与原生 ACP）。 */
+export function detectInstalledAgents(
+  dirs: string[],
+  options?: AgentResolutionOptions,
+): PreferredAgent[] {
+  return inspectAgentAvailability(dirs, options)
+    .filter((item) => item.status === 'ready')
+    .map((item) => item.agent);
+}
+
+/** 首选命令解析失败时明确报错；解析预设通道时自动按「系统 > 托管 > 内置」顺序回退。 */
+export function resolveAgent(
+  preferred: PreferredAgent | null,
+  dirs: string[],
+  options?: AgentResolutionOptions,
+) {
+  const resolvedDirs = resolveDirsOption(options);
+  if (preferred) {
+    const presetSpec = matchAgentPresetSpec(preferred);
+    if (presetSpec) {
+      const resolved = resolvePresetExecutable(presetSpec, dirs, resolvedDirs);
+      if (resolved.executable) {
+        return {
+          ...resolved.executable,
+          id: preferred.id,
+          args: preferred.args,
+          adapterSource: resolved.adapterSource,
+          /** 规范化的通道标识与启动命令（未被解析为 node/绝对路径），用于匹配本地配置缓存键。 */
+          spec: { id: preferred.id, command: preferred.command, args: [...preferred.args] },
+        };
+      }
+      if (resolved.cliInstalled && presetSpec.managedPackage) {
+        throw new Error(
+          `未找到可运行的 ACP 智能体：${preferred.command}（已检测到本机 ${presetSpec.cliCommand} CLI，请在「设置 → AI 助手」点击准备适配器）`,
+        );
+      }
+      if (!resolved.cliInstalled) {
+        throw new Error(
+          `未找到可运行的 ACP 智能体：${preferred.command}（未检测到本机 ${presetSpec.cliCommand} CLI，请先安装并登录 ${presetSpec.cliCommand}）`,
+        );
+      }
+      throw new Error('未找到可运行的 ACP 智能体：' + preferred.command);
+    }
+    const executable = resolveExecutable(preferred.command, dirs);
+    if (executable) {
       return {
         ...executable,
-        id: candidate.id,
-        args: candidate.args,
+        id: preferred.id,
+        args: preferred.args,
+        adapterSource: 'system' as AgentAdapterSource,
         /** 规范化的通道标识与启动命令（未被解析为 node/绝对路径），用于匹配本地配置缓存键。 */
-        spec: { id: candidate.id, command: candidate.command, args: [...candidate.args] },
+        spec: { id: preferred.id, command: preferred.command, args: [...preferred.args] },
       };
+    }
+    throw new Error('未找到可运行的 ACP 智能体：' + preferred.command);
   }
-  throw new Error('未找到可运行的 ACP 智能体' + (preferred ? '：' + preferred.command : ''));
+  for (const spec of AGENT_PRESET_SPECS) {
+    const resolved = resolvePresetExecutable(spec, dirs, resolvedDirs);
+    if (resolved.executable) {
+      return {
+        ...resolved.executable,
+        id: spec.agent.id,
+        args: spec.agent.args,
+        adapterSource: resolved.adapterSource,
+        /** 规范化的通道标识与启动命令（未被解析为 node/绝对路径），用于匹配本地配置缓存键。 */
+        spec: { id: spec.agent.id, command: spec.agent.command, args: [...spec.agent.args] },
+      };
+    }
+  }
+  const needsAdapter = inspectAgentAvailability(dirs, options).filter(
+    (item) => item.status === 'needs_adapter',
+  );
+  if (needsAdapter.length > 0) {
+    const clis = needsAdapter.map((item) => item.cliCommand).join(' / ');
+    throw new Error(
+      `未找到可直接运行的 ACP 智能体（已检测到本机 ${clis} CLI，请在「设置 → AI 助手」点击准备适配器）`,
+    );
+  }
+  throw new Error(
+    '未找到可运行的 ACP 智能体（未检测到本机 codex / claude / gemini / opencode / pi CLI）',
+  );
 }
 /** 同步登记子进程所有权，JS 入口借用 Electron 的 Node 模式；命令与参数始终分别传递。 */
 export function launchAgent(

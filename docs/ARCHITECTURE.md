@@ -23,7 +23,7 @@ Linetest 本身作为 **ACP（Agent Client Protocol）客户端宿主** 运行�
 1. **单一标准 ACP 通道**
    - 直接采用官方 `@agentclientprotocol/sdk` 建立 `stdio` 上的 NDJSON 连接，启动时完成 `initialize` 握手，读取 `agentCapabilities`（识别是否支持 `image` 视觉输入、会话恢复方式 `loadSession / resume` 及动态配置项）。
    - 右侧「智能体通道」可自动探测 Codex、Pi、Claude、OpenCode 或 Gemini，也可指定命令与逐行参数。主进程合并当前与登录 Shell 的 `PATH`、本机安装目录，支持直接运行 JS 入口。切换通道时先回收旧会话，保留作品与待审卡，下次发送消息时启动新会话。
-   - 若本机已安装对应 CLI 本体但缺少轻量 ACP 适配器，可在应用自有数据目录内按需准备，不污染用户全局环境。
+   - **随包内置开源适配器与私有目录按需托管**：构建阶段将纯 JS 单文件开源适配器 `codex-acp`（Apache-2.0）与 `pi-acp`（MIT）打包至 `extraResources/acp-adapters/`，用户本机只要已安装 `codex` / `pi` CLI，无需额外安装全局 npm 包即可经 `ELECTRON_RUN_AS_NODE=1` 自动接管；对于依赖受限商业许可 SDK 的 `claude-agent-acp`，不随软件分发，当检测到本机已安装 `claude` CLI 时，由用户在设置页一键原子安装至 `<configDir>/agents/claude/` 私有目录，启动时自动注入 `CLAUDE_CODE_EXECUTABLE` 指向本机 `claude` CLI，解析优先级为「系统全局 > 应用私有托管 > 应用随包内置」，且仅在检测到本机对应 CLI 时才标记为可用。
 
 2. **多模态上下文输入（指哪改哪）**
    - 用户在预览窗点选元素、框选画面局部，或在时间轴拖选区间时，渲染进程采集结构化上下文（片段 ID、元素语义 ID、归一化框选坐标）及当前帧 PNG 截图。

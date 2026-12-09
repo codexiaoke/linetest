@@ -47,6 +47,33 @@ export const AGENT_PRESETS = [
   { id: 'gemini', command: 'gemini', args: ['--acp'] },
 ] satisfies PreferredAgent[];
 
+/** 就绪的 ACP 通道实际采用的适配器来源：系统 PATH、应用私有目录托管、应用内置或 CLI 原生内置 ACP。 */
+export const AgentAdapterSourceSchema = z.enum(['system', 'managed', 'bundled', 'native']);
+/** ACP 适配器来源枚举。 */
+export type AgentAdapterSource = z.infer<typeof AgentAdapterSourceSchema>;
+
+/** 单个预设 ACP 通道的本机 CLI 与适配器就绪诊断，供设置页精准提示而非笼统报找不到命令。 */
+export const AgentChannelAvailabilitySchema = z.strictObject({
+  id: IdSchema,
+  agent: PreferredAgentSchema,
+  /** 对应本机 CLI 命令名（如 codex / pi / claude / opencode / gemini）。 */
+  cliCommand: IdSchema,
+  /** 本机是否检测到该 CLI 本体。 */
+  cliInstalled: z.boolean(),
+  /** ready 可直接连接；needs_adapter 已有本机 CLI 但缺少适配器；missing_cli 未检测到本机 CLI。 */
+  status: z.enum(['ready', 'needs_adapter', 'missing_cli']),
+  /** 就绪时生效的适配器来源。 */
+  adapterSource: AgentAdapterSourceSchema.optional(),
+  /** 处于 needs_adapter 时是否支持由应用私有目录一键准备适配器。 */
+  canPrepareAdapter: z.boolean().default(false),
+  /** 是否正在应用私有目录准备适配器。 */
+  preparing: z.boolean().default(false),
+  /** 最近一次准备适配器失败时的错误摘要。 */
+  prepareError: z.string().optional(),
+});
+/** 预设 ACP 通道的只读诊断摘要。 */
+export type AgentChannelAvailability = z.infer<typeof AgentChannelAvailabilitySchema>;
+
 /** 成片的画幅、编码与混音设置，与工作台界面外观无关。 */
 export const ExportPresetSchema = z.strictObject({
   aspectRatio: AspectRatioSchema,

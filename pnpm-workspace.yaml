@@ -5,3 +5,12 @@ packages:
 onlyBuiltDependencies:
   - electron
   - esbuild
+
+# 内置 codex-acp 仅打包纯 JS 协议适配器并驱动用户本机 codex CLI，跳过 @openai/codex 平台大体积可选二进制。
+ignoredOptionalDependencies:
+  - '@openai/codex-darwin-arm64'
+  - '@openai/codex-darwin-x64'
+  - '@openai/codex-linux-arm64'
+  - '@openai/codex-linux-x64'
+  - '@openai/codex-win32-arm64'
+  - '@openai/codex-win32-x64'

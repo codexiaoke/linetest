@@ -8,6 +8,8 @@ files:
 extraResources:
   - from: ../../skills/linetest-video-director
     to: skills/linetest-video-director
+  - from: out/acp-adapters
+    to: acp-adapters
   - from: build/trayTemplate.png
     to: tray/trayTemplate.png
   - from: build/trayTemplate@2x.png

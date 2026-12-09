@@ -147,6 +147,26 @@ it('自定义画面源码工具仅接受作品内正式和暂存的 TypeScript �
   expect(output.safeParse({ path: 'scenes/intro.ts', source: 1 }).success).toBe(false);
 });
 
+it('新建自定义画面只接受能写入暂存目录的 TypeScript 文件名', () => {
+  const { input, output } = VideoToolSchemas.propose_custom_scene;
+  const request = {
+    summary: '绘制片头',
+    takeId: 'intro-take',
+    label: '片头',
+    code: 'export function evalFrame() { return "<svg/>"; }',
+  };
+  for (const fileName of ['intro.ts', 'intro.take-b.tsx']) {
+    expect(input.parse({ ...request, fileName }).fileName).toBe(fileName);
+    expect(output.shape.stagingPath.parse(`scenes/.staging/${fileName}`)).toBe(
+      `scenes/.staging/${fileName}`,
+    );
+  }
+  for (const fileName of ['intro.js', 'intro.mjs', '.hidden.ts', 'con.ts']) {
+    expect(input.safeParse({ ...request, fileName }).success).toBe(false);
+    expect(output.shape.stagingPath.safeParse(`scenes/.staging/${fileName}`).success).toBe(false);
+  }
+});
+
 it('批量配音默认顺延并同步画面，按片段返回非负整数时长', () => {
   const { input, output } = VideoToolSchemas.batch_synthesize_narration;
   const defaults = { retimeStrategy: 'ripple', syncVisualTrack: true };

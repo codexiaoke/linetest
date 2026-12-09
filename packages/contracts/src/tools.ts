@@ -67,7 +67,11 @@ export type EditingGuideTopic = z.infer<typeof EditingGuideTopicSchema>;
 const safeSceneFileName = z
   .string()
   .trim()
-  .regex(/^[a-zA-Z0-9._-]+\.(?:ts|tsx|js|mjs)$/, '文件名仅限安全字符与 .ts/.tsx/.js/.mjs 后缀');
+  .regex(/^[a-zA-Z0-9._-]+\.tsx?$/, '文件名仅限安全字符与 .ts/.tsx 后缀')
+  .refine(
+    (fileName) => StagingScenePathSchema.safeParse(`scenes/.staging/${fileName}`).success,
+    '暂存画面文件名不合法',
+  );
 // 源码工具只接受作品内的正式或暂存画面路径，宿主读取前仍须校验真实路径。
 const customSceneSourcePath = z.union([PublishedScenePathSchema, StagingScenePathSchema]);
 

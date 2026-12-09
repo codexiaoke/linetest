@@ -5,7 +5,7 @@ import {
   type ProposedCommand,
   type ResolvedTimeline,
   type TickRange,
-  type Track,
+  type TransitionSpec,
   type WorkCommand,
   type WorkDocument,
 } from '@linetest/contracts';
@@ -13,6 +13,8 @@ import { applyCommandToCopy } from './command-draft.js';
 import { commandLockConflicts } from './command-locks.js';
 import { resolveClipRanges, resolveTimeline } from './timeline-resolver.js';
 import { locateClip } from './work-lookup.js';
+
+export { effectiveTrackGainDb, isTrackAudible } from './command-locks.js';
 
 /** 只去掉包住单行非空关键词的双星号，保留普通星号与不成对的标记。 */
 export function stripSubtitleHighlightMarkers(text: string): string {
@@ -36,25 +38,6 @@ export function applyPronunciationDict(text: string, rules?: readonly Pronunciat
       return ordered[index]?.reading ?? term;
     },
   );
-}
-
-type AudioTrack = Pick<Track, 'id' | 'kind' | 'muted' | 'solo'>;
-
-/** 只有人声和音频轨参与混音，已静音的独奏轨仍会屏蔽其他非独奏轨。 */
-export function isTrackAudible(tracks: readonly AudioTrack[], trackId: string): boolean {
-  const audioTracks = tracks.filter(({ kind }) => kind === 'voice' || kind === 'audio');
-  const track = audioTracks.find(({ id }) => id === trackId);
-  return !!track && !track.muted && (track.solo === true || !audioTracks.some(({ solo }) => solo));
-}
-
-/** 返回发声轨道的增益（dB），不存在、非音轨或不发声时返回 null。 */
-export function effectiveTrackGainDb(
-  tracks: readonly (AudioTrack & Pick<Track, 'gainDb'>)[],
-  trackId: string,
-): number | null {
-  return isTrackAudible(tracks, trackId)
-    ? (tracks.find(({ id }) => id === trackId)?.gainDb ?? 0)
-    : null;
 }
 
 /**
@@ -155,6 +138,7 @@ export interface VisualSyncPlan {
 
 type TimelineClip = ResolvedTimeline['clips'][number];
 type MainPlacement = Pick<TimelineClip, 'clipId' | 'trackId' | 'range'>;
+type TransitionOverlap = { fromClipId: string; ticks: number };
 
 function overlapTicks(a?: TickRange, b?: TickRange) {
   return a && b
@@ -182,34 +166,57 @@ function findMainOwner(range: TickRange, orderedMain: readonly TimelineClip[]) {
   return best;
 }
 
-/** 只延展仍需覆盖的新句尾，按轨保留原主画时长及相邻间距。 */
+/** 只延展仍需覆盖的新句尾，保留相邻间距及已有转场的重叠量。 */
 function planMainRanges(
   mainTracks: readonly TimelineClip[][],
   voicesByMain: ReadonlyMap<string, TimelineClip[]>,
+  transitions: readonly TransitionSpec[],
 ) {
   const placements: MainPlacement[] = [];
+  const transitionOverlaps = new Map<string, TransitionOverlap>();
   for (const track of mainTracks) {
     if (!track.some(({ clipId }) => voicesByMain.has(clipId))) continue;
-    let previousOldEndTick = 0;
-    let previousNewEndTick = 0;
-    for (const main of track) {
+    let previousRange: TickRange | undefined;
+    let earlierEndTick = 0;
+    for (const [index, main] of track.entries()) {
       const { startTick: oldStartTick, endTick: oldEndTick } = main.range;
-      const gapTicks = Math.max(0, oldStartTick - previousOldEndTick);
-      const startTick = Math.max(oldStartTick, previousNewEndTick + gapTicks);
+      const previous = track[index - 1];
+      const oldOffset = oldStartTick - (previous?.range.endTick ?? 0);
+      const overlappingTransition =
+        previous &&
+        oldOffset < 0 &&
+        transitions.find(
+          ({ fromClipId, toClipId }) => fromClipId === previous.clipId && toClipId === main.clipId,
+        );
+      const offset = overlappingTransition ? oldOffset : Math.max(0, oldOffset);
+      const startTick = Math.max(oldStartTick, (previousRange?.endTick ?? 0) + offset);
       let endTick = startTick + (oldEndTick - oldStartTick);
       for (const voice of voicesByMain.get(main.clipId) ?? [])
         endTick = Math.max(endTick, voice.range.endTick);
       if (!Number.isSafeInteger(endTick)) throw new Error(`主画顺延超出刻度范围 ${main.clipId}`);
+      if (overlappingTransition && previousRange) {
+        if (
+          startTick < previousRange.startTick ||
+          previousRange.endTick - startTick !== -oldOffset ||
+          endTick <= previousRange.endTick ||
+          startTick < earlierEndTick
+        )
+          throw new Error(`主画顺延无法保留转场重叠 ${overlappingTransition.id}`);
+        transitionOverlaps.set(main.clipId, {
+          fromClipId: overlappingTransition.fromClipId,
+          ticks: -oldOffset,
+        });
+      }
       placements.push({
         clipId: main.clipId,
         trackId: main.trackId,
         range: { startTick, endTick },
       });
-      previousOldEndTick = oldEndTick;
-      previousNewEndTick = endTick;
+      earlierEndTick = previousRange?.endTick ?? 0;
+      previousRange = { startTick, endTick };
     }
   }
-  return placements;
+  return { placements, transitionOverlaps };
 }
 
 function planMainMoves(
@@ -242,6 +249,7 @@ function addsMainOverlap(
   tracks: readonly TimelineClip[][],
   current: ReadonlyMap<string, TickRange>,
   next: ReadonlyMap<string, TickRange>,
+  transitionOverlaps: ReadonlyMap<string, TransitionOverlap>,
 ) {
   return tracks.some((track) =>
     track.some(({ clipId }) => {
@@ -249,20 +257,25 @@ function addsMainOverlap(
       const after = next.get(clipId);
       if (before?.startTick === after?.startTick && before?.endTick === after?.endTick)
         return false;
-      // 旁白挂靠可能已让镜头重叠。允许命令消解旧重叠，但不能新增或加深重叠。
-      return track.some(
-        (other) =>
-          other.clipId !== clipId &&
-          overlapTicks(after, next.get(other.clipId)) >
-            overlapTicks(before, current.get(other.clipId)),
-      );
+      // 分步移动可能先拉开转场；之后只允许恢复原先规划的重叠量。
+      return track.some(({ clipId: otherId }) => {
+        if (otherId === clipId) return false;
+        const intoClip = transitionOverlaps.get(clipId);
+        const intoOther = transitionOverlaps.get(otherId);
+        const allowed = intoClip?.fromClipId === otherId ? intoClip.ticks : 0;
+        const reverseAllowed = intoOther?.fromClipId === clipId ? intoOther.ticks : 0;
+        return (
+          overlapTicks(after, next.get(otherId)) >
+          Math.max(overlapTicks(before, current.get(otherId)), allowed, reverseAllowed)
+        );
+      });
     }),
   );
 }
 
 /**
  * 为同一作品旁白排时前后的快照规划绝对刻度命令，可按原旁白 ID 限定同步范围。
- * 只响应后延的句尾。画面保留原有时长与空白，定稿冲突会撤回整批命令。
+ * 只响应后延的句尾。画面保留原有时长、空白与转场重叠，定稿冲突会撤回整批命令。
  * 刻度越界或挂靠关系无法排出合法时间轴时抛错，输入快照始终不变。
  */
 export function planVisualSyncToNarration(
@@ -297,8 +310,18 @@ export function planVisualSyncToNarration(
     if (voices) voices.push(updated);
     else voicesByMain.set(owner.clipId, [updated]);
   }
-  const placements = planMainRanges(mainTracks, voicesByMain);
-  return applyVisualSyncPlan(workAfterVoiceRetime, mainTracks, placements, voicesByMain);
+  const { placements, transitionOverlaps } = planMainRanges(
+    mainTracks,
+    voicesByMain,
+    workBeforeVoiceRetime.transitions,
+  );
+  return applyVisualSyncPlan(
+    workAfterVoiceRetime,
+    mainTracks,
+    placements,
+    voicesByMain,
+    transitionOverlaps,
+  );
 }
 
 function byStartTick(a: TimelineClip, b: TimelineClip) {
@@ -310,6 +333,7 @@ function applyVisualSyncPlan(
   mainTracks: readonly TimelineClip[][],
   placements: readonly MainPlacement[],
   voicesByMain: ReadonlyMap<string, TimelineClip[]>,
+  transitionOverlaps: ReadonlyMap<string, TransitionOverlap>,
 ): VisualSyncPlan {
   const commands: ProposedCommand[] = [];
   const blockedByLockedClipIds: string[] = [];
@@ -323,7 +347,8 @@ function applyVisualSyncPlan(
     const checked = ProposedCommandSchema.parse(command);
     const next = applyCommandToCopy(draft, checked);
     const resolved = resolveClipRanges(next);
-    if (addsMainOverlap(mainTracks, current.ranges, resolved.ranges)) return false;
+    if (addsMainOverlap(mainTracks, current.ranges, resolved.ranges, transitionOverlaps))
+      return false;
     const locks = commandLockConflicts(draft, checked, next);
     // 连带移动其他轨道的定稿元素也撤回整组提案。
     if (locks.length) {

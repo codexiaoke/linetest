@@ -15,7 +15,18 @@
 
 ## 一张音频包装卡
 
-先确认旁白与画面切点。用 `propose_audio_package` 设置 `bgm: { presetId, loopToEnd: true, gainDb }`、`sfx: [{ sfxId, startTick, gainDb }]` 和 `audioMix: { duckingEnabled: true, duckingGainDb: -12 }`，按需要传其中一项或组合。底乐和音效可分别选 `trackId`，`startTick` 是全片刻度。初听时将闪避深度放在 -10 ~ -14 dB，确保低音量下每个字仍能听清；听到音乐在句间反复冒头，优先降低底乐轨的基准增益。宿主拒绝包装工具时，可在工作台音频抽屉选预设素材，并用修改卡调整已入轨音频的混音或增益。
+先确认旁白与画面切点。调用 `propose_audio_package` 时填写 `summary`，再按需要组合底乐 `bgm`、微音效 `sfx` 和闪避设置 `audioMix`。
+
+```json
+{
+  "summary": "铺设轻柔底乐并标记操作完成",
+  "bgm": { "presetId": "minimal_focus", "loopToEnd": true, "gainDb": -16 },
+  "sfx": [{ "sfxId": "check", "startTick": 180000, "gainDb": -12 }],
+  "audioMix": { "duckingEnabled": true, "duckingGainDb": -12 }
+}
+```
+
+底乐和音效可分别选 `trackId`，`startTick` 是全片刻度。初听时将闪避深度放在 -10 ~ -14 dB，确保低音量下每个字仍能听清；听到音乐在句间反复冒头，优先降低底乐轨的基准增益。宿主拒绝包装工具时，可在工作台音频抽屉选预设素材，并用修改卡调整已入轨音频的混音或增益。
 
 | 16 秒循环底乐      | 适配场景                         |
 | ------------------ | -------------------------------- |

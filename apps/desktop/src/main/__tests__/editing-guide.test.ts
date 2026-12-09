@@ -7,6 +7,7 @@ import {
   VideoToolSchemas,
   WORK_VISUAL_THEME_PRESETS,
   type EditingGuideTopic,
+  type VideoToolName,
 } from '@linetest/contracts';
 import { expect, it } from 'vitest';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
@@ -83,6 +84,27 @@ it('技能手册列出冻结契约中的全部主题与工具路由', () => {
   ]);
 });
 
+it('指南中的工具调用 JSON 示例均通过对应的输入契约', () => {
+  const tools: VideoToolName[] = [];
+  for (const topic of EditingGuideTopicSchema.options) {
+    const { markdown } = getEditingGuide(topic);
+    // 编号列表里缩进的原语 JSON 是字段示例，独立 JSON 块由上一段引出完整的工具入参。
+    for (const example of markdown.matchAll(/^```json\n([\s\S]*?)^```$/gm)) {
+      const intro = markdown.slice(0, example.index).trimEnd().split('\n\n').at(-1) ?? '';
+      const tool = [...intro.matchAll(/`([a-z_]+)`/g)]
+        .map((match) => match[1])
+        .find(
+          (name): name is VideoToolName =>
+            name !== undefined && Object.hasOwn(VideoToolSchemas, name),
+        );
+      if (!tool) throw new Error(`指南 ${topic} 的 JSON 示例缺少工具名`);
+      VideoToolSchemas[tool].input.parse(JSON.parse(example[1] ?? ''));
+      tools.push(tool);
+    }
+  }
+  expect(tools).toEqual(expect.arrayContaining(['propose_effect', 'propose_audio_package']));
+});
+
 it('首轮引导保留边界和关键工具，中文篇幅受控', () => {
   const chineseCharacters = ACP_DIRECTOR_BOOTSTRAP.match(/\p{Script=Han}/gu)?.length ?? 0;
   expect(chineseCharacters).toBeGreaterThanOrEqual(320);
@@ -124,7 +146,7 @@ it('三份自定义画面配方通过宿主的源码编译与安全校验', () =
   expect(recipes).toHaveLength(3);
   const runtimes = ['canvas2d', 'canvas2d', 'three'] as const;
   for (const [index, runtime] of runtimes.entries()) {
-    expect(transpileCustomSceneSource(recipes[index] ?? '', 'scenes/recipe.js', runtime)).toContain(
+    expect(transpileCustomSceneSource(recipes[index] ?? '', 'scenes/recipe.ts', runtime)).toContain(
       'renderFrame',
     );
   }

@@ -1,8 +1,34 @@
-import type { Clip, EffectSpec, TransitionSpec, WorkCommand } from '@linetest/contracts';
+import {
+  effectiveDuckGainDb,
+  type Clip,
+  type EffectSpec,
+  type Track,
+  type TransitionSpec,
+  type WorkCommand,
+} from '@linetest/contracts';
 import { applyCommandToCopy } from './command-draft.js';
 import { changedLockTimings } from './lock-timing.js';
 import { splitAnchorMoves, visibleRange } from './clip-window.js';
 import type { ProjectedWork } from './timeline-resolver.js';
+
+type AudioTrack = Pick<Track, 'id' | 'kind' | 'muted' | 'solo'>;
+
+/** 只有人声和音频轨参与混音，已静音的独奏轨仍会屏蔽其他非独奏轨。 */
+export function isTrackAudible(tracks: readonly AudioTrack[], trackId: string): boolean {
+  const audioTracks = tracks.filter(({ kind }) => kind === 'voice' || kind === 'audio');
+  const track = audioTracks.find(({ id }) => id === trackId);
+  return !!track && !track.muted && (track.solo === true || !audioTracks.some(({ solo }) => solo));
+}
+
+/** 返回发声轨道的增益（dB），不存在、非音轨或不发声时返回 null。 */
+export function effectiveTrackGainDb(
+  tracks: readonly (AudioTrack & Pick<Track, 'gainDb'>)[],
+  trackId: string,
+): number | null {
+  return isTrackAudible(tracks, trackId)
+    ? (tracks.find(({ id }) => id === trackId)?.gainDb ?? 0)
+    : null;
+}
 
 /** 供修改卡标红的冲突位置，缺省元素 ID 表示整段定稿。 */
 export interface LockConflict {
@@ -148,6 +174,24 @@ export function commandLockConflicts(
   }
   // 传入已试算的草稿避免重复执行；null 表示旧卡的编辑目标已经失效。
   const next = draft === undefined ? applyCommandToCopy(work, command) : draft;
-  if (next) for (const conflict of changedLockTimings(work, next)) report(conflict);
+  if (next) {
+    for (const conflict of changedLockTimings(work, next)) report(conflict);
+    if (command.type === 'set_track_audio' || command.type === 'set_audio_mix') {
+      const duckingChanged =
+        effectiveDuckGainDb(work.audioMix) !== effectiveDuckGainDb(next.audioMix);
+      for (const track of work.tracks) {
+        if (track.kind !== 'voice' && track.kind !== 'audio') continue;
+        const lockedClips = track.clips.filter(({ locks }) => locks.locked);
+        if (!lockedClips.length) continue;
+        // 独奏可能改变其他轨的发声状态，闪避深度只作用于音频轨。
+        const gainChanged =
+          effectiveTrackGainDb(work.tracks, track.id) !==
+          effectiveTrackGainDb(next.tracks, track.id);
+        if (gainChanged || (track.kind === 'audio' && duckingChanged)) {
+          for (const { id } of lockedClips) report({ clipId: id });
+        }
+      }
+    }
+  }
   return [...conflicts.values()];
 }

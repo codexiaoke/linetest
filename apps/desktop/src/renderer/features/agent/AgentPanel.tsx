@@ -27,6 +27,7 @@ import {
   type DirectorStylePreset,
 } from './director-presets';
 import { ModificationReviewBar } from './ModificationReviewBar';
+import type { Card } from './card-responses';
 import { ProviderGlyph } from './ProviderGlyph';
 import { SelectedClipQuickBar } from './SelectedClipQuickBar';
 import { formatClockTime, groupTimelineBlocks } from './turn-timeline';
@@ -46,6 +47,21 @@ const AGENT_DISPLAY_NAMES: Record<string, string> = {
 function agentDisplayName(agentId: string | undefined): string {
   if (!agentId) return 'ACP 智能体';
   return AGENT_DISPLAY_NAMES[agentId] ?? agentId;
+}
+
+function reviewScope({ view, session }: WorkbenchSnapshot) {
+  if (view.status !== 'empty')
+    return JSON.stringify([
+      view.workDirectory,
+      view.work.metadata.id,
+      session.activeConversationId,
+    ]);
+}
+
+function modificationCards(messages: WorkbenchSnapshot['session']['messages']): Card[] {
+  return messages.flatMap(({ items }) =>
+    items.flatMap((item) => (item.kind === 'modification' ? [item.card] : [])),
+  );
 }
 
 const CONNECTION_LABELS = {
@@ -100,6 +116,8 @@ function ConversationPanel({
 }: Props) {
   const [draft, setDraft] = useState(''),
     [sending, setSending] = useState(false);
+  const submittingRef = useRef(false);
+  const [batchAccepting, setBatchAccepting] = useState(false);
   const [directorStyle, setDirectorStyle] = useState<DirectorStylePreset>();
   const [draftPlaceholder, setDraftPlaceholder] = useState<string>();
   const composerInput = useRef<HTMLTextAreaElement>(null);
@@ -124,6 +142,7 @@ function ConversationPanel({
       activeConversationId,
     } = snapshot.session,
     view = snapshot.view;
+  const currentReviewScope = reviewScope(snapshot);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -148,12 +167,7 @@ function ConversationPanel({
   const tailHasLiveWork =
     busy && latestTurn?.kind === 'agent_turn' && latestTurn.workEntries.length > 0;
   const pendingCards = useMemo(
-    () =>
-      messages.flatMap(({ items }) =>
-        items.flatMap((item) =>
-          item.kind === 'modification' && item.card.status === 'pending' ? [item.card] : [],
-        ),
-      ),
+    () => modificationCards(messages).filter(({ status }) => status === 'pending'),
     [messages],
   );
   const isEmptyWork = view.status !== 'empty' && isDirectorWorkEmpty(view.work);
@@ -240,21 +254,24 @@ function ConversationPanel({
 
   const canSend = !busy && !capturing && Boolean(draft.trim()) && view.status !== 'empty';
 
-  async function submitPrompt(rawText: string, fromDraft = false) {
-    const text = formatDirectorPrompt(rawText, directorStyle);
-    if (!text || busy || capturing || view.status === 'empty') return;
+  async function submitPrompt(rawText: string, source: 'draft' | 'shortcut') {
+    const fromDraft = source === 'draft';
+    const text = formatDirectorPrompt(rawText, fromDraft ? directorStyle : undefined);
+    if (!text || submittingRef.current || busy || capturing || view.status === 'empty') return;
+    // 两次触发可能发生在同一次渲染提交前，直接在发 IPC 前关闭闸门。
+    submittingRef.current = true;
+    const ctx = fromDraft ? latestSelection.current : undefined;
     setSending(true);
     scrollToBottom('auto');
     try {
-      const ctx = latestSelection.current;
-      if (await send({ type: 'send_prompt', text, ...(ctx ? { selection: ctx } : {}) })) {
-        if (fromDraft) {
-          setDraft('');
-          setDraftPlaceholder(undefined);
-        }
+      const sent = await send({ type: 'send_prompt', text, ...(ctx ? { selection: ctx } : {}) });
+      if (sent && fromDraft) {
+        setDraft('');
+        setDraftPlaceholder(undefined);
         if (ctx && latestSelection.current === ctx) clearSelection();
       }
     } finally {
+      submittingRef.current = false;
       setSending(false);
     }
   }
@@ -428,14 +445,14 @@ function ConversationPanel({
                   setDraftPlaceholder(placeholder);
                   composerInput.current?.focus();
                 }}
-                submit={(prompt) => void submitPrompt(prompt)}
+                submit={(prompt) => void submitPrompt(prompt, 'shortcut')}
                 hasVideo={view.work.assets.some((asset) => asset.kind === 'video')}
                 disabled={capturing}
               />
             ) : (
               <DirectorSuggestions
                 suggestions={suggestions}
-                submit={(prompt) => void submitPrompt(prompt)}
+                submit={(prompt) => void submitPrompt(prompt, 'shortcut')}
                 disabled={capturing}
               />
             )
@@ -481,6 +498,7 @@ function ConversationPanel({
                           role="agent"
                           previewId={view.status === 'preview' ? view.cardId : undefined}
                           clipTitles={clipTitles}
+                          batchAccepting={batchAccepting}
                           send={send}
                         />
                       ))}
@@ -503,7 +521,7 @@ function ConversationPanel({
               )}
               <DirectorSuggestions
                 suggestions={suggestions}
-                submit={(prompt) => void submitPrompt(prompt)}
+                submit={(prompt) => void submitPrompt(prompt, 'shortcut')}
                 disabled={capturing}
               />
             </div>
@@ -532,9 +550,18 @@ function ConversationPanel({
 
         {view.status !== 'empty' && (
           <ModificationReviewBar
-            key={JSON.stringify([view.workDirectory, view.work.metadata.id, activeConversationId])}
+            key={currentReviewScope}
             cards={pendingCards}
             send={send}
+            accepting={batchAccepting}
+            setAccepting={setBatchAccepting}
+            readCardStatus={async (cardId) => {
+              const latest = await window.linetest.getSnapshot();
+              if (reviewScope(latest) === currentReviewScope)
+                return modificationCards(latest.session.messages).find(
+                  (card) => card.cardId === cardId,
+                )?.status;
+            }}
           />
         )}
         <div className={s.composerShell}>
@@ -546,7 +573,7 @@ function ConversationPanel({
             className={s.composerCard}
             onSubmit={(e) => {
               e.preventDefault();
-              void submitPrompt(draft, true);
+              void submitPrompt(draft, 'draft');
             }}
           >
             {(selection || directorStyle) && (

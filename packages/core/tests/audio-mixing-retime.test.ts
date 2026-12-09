@@ -11,6 +11,7 @@ import {
   applyPronunciationDict,
   createModificationCard,
   effectiveTrackGainDb,
+  evaluateProposalLocks,
   executeWorkCommand,
   isTrackAudible,
   planNarrationRetime,
@@ -18,6 +19,7 @@ import {
   stripSubtitleHighlightMarkers,
   WorkHistoryEngine,
 } from '../src/index.js';
+import { commandLockConflicts } from '../src/command-locks.js';
 import { asset, clip, getClip, narration, track, work } from './fixtures.js';
 
 const rule = { id: 'cache', term: 'Cache', reading: '缓存' };
@@ -266,6 +268,77 @@ describe('轨道发声与有效增益', () => {
     const gains = [...expected, null, null];
     expect(ids.map((id) => isTrackAudible(tracks, id))).toEqual(gains.map((gain) => gain !== null));
     expect(ids.map((id) => effectiveTrackGainDb(tracks, id))).toEqual(gains);
+  });
+});
+
+describe('轨道混音的定稿保护', () => {
+  const locked = (id: string, startTick: number) => ({
+    ...clip(id, startTick),
+    locks: { locked: true, elementIds: [] },
+  });
+  const original = work(
+    track('main', 'main', locked('shot', 0)),
+    track('voice', 'voice', locked('voice-a', 0), locked('voice-b', 120)),
+    track('music', 'audio', locked('music', 0), clip('music-unlocked', 120)),
+    track('fx', 'audio'),
+  );
+  const cases: [string, WorkCommand, string[]][] = [
+    [
+      '静音人声',
+      { type: 'set_track_audio', trackId: 'voice', muted: true },
+      ['voice-a', 'voice-b'],
+    ],
+    [
+      '独奏其他轨',
+      { type: 'set_track_audio', trackId: 'fx', solo: true },
+      ['voice-a', 'voice-b', 'music'],
+    ],
+    ['降低底乐增益', { type: 'set_track_audio', trackId: 'music', gainDb: -3 }, ['music']],
+    [
+      '改变闪避深度',
+      { type: 'set_audio_mix', audioMix: { duckingEnabled: true, duckingGainDb: -14 } },
+      ['music'],
+    ],
+    [
+      '关闭闪避',
+      { type: 'set_audio_mix', audioMix: { duckingEnabled: false, duckingGainDb: -10 } },
+      ['music'],
+    ],
+  ];
+
+  it.each(cases)('%s 拦截编辑和修改卡，报告每个受影响的定稿片段', (_label, command, ids) => {
+    const conflicts = ids.map((clipId) => ({ clipId }));
+    expect(commandLockConflicts(original, command)).toEqual(conflicts);
+    expect(() => executeWorkCommand(original, command, { source: 'agent' })).toThrow(/定稿锁/);
+    const card = createModificationCard(original, 'mix', {
+      summary: '调整混音',
+      commands: [ProposedCommandSchema.parse(command)],
+      tunableParams: [],
+      stagingScenePaths: [],
+    });
+    expect(card.status).toBe('blocked_by_lock');
+    expect(evaluateProposalLocks(original, card)).toEqual(
+      conflicts.map((conflict) => ({ ...conflict, commandIndex: 0 })),
+    );
+    expect(() => new WorkHistoryEngine(original).acceptCard(card)).toThrow(/定稿锁/);
+  });
+
+  it('有效增益和闪避未变时允许写入等效设置', () => {
+    const commands = [
+      { type: 'set_track_audio', trackId: 'voice', gainDb: 0 },
+      { type: 'set_audio_mix', audioMix: { duckingEnabled: true, duckingGainDb: -10 } },
+    ] as const;
+    for (const command of commands) {
+      expect(commandLockConflicts(original, command)).toEqual([]);
+    }
+    expect(
+      createModificationCard(original, 'no-change', {
+        summary: '写入显式混音默认值',
+        commands: [...commands],
+        tunableParams: [],
+        stagingScenePaths: [],
+      }).status,
+    ).toBe('pending');
   });
 });
 

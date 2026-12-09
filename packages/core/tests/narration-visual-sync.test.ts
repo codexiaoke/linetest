@@ -1,6 +1,7 @@
 import {
   ProposedCommandSchema,
   type ProposedCommand,
+  type TransitionSpec,
   type WorkDocument,
 } from '@linetest/contracts';
 import { describe, expect, it } from 'vitest';
@@ -86,6 +87,76 @@ describe('批量配音后的主画排时', () => {
     });
     expect(initial).toStrictEqual(beforeSnapshot);
     expect(voiced).toStrictEqual(voicedSnapshot);
+  });
+
+  const dissolve = (fromClipId: string, toClipId: string): TransitionSpec => ({
+    id: `${fromClipId}-${toClipId}`,
+    fromClipId,
+    toClipId,
+    kind: 'fade',
+    durationTicks: 20,
+  });
+  const overlapping = {
+    ...work(
+      track('picture', 'main', opening, shot('middle', 80), shot('ending', 160)),
+      track('voice', 'voice', primaryVoice),
+    ),
+    transitions: [dissolve('opening', 'middle'), dissolve('middle', 'ending')],
+  };
+
+  it('顺延后既有叠化仍保留原重叠量，整批命令可作为修改卡接受', () => {
+    const audioEdit = trim('one', 0, 160);
+    const voiced = executeWorkCommand(overlapping, audioEdit);
+    const plan = planVisualSyncToNarration(overlapping, voiced);
+    expect(plan).toEqual({
+      commands: [
+        move('ending', 'picture', 220),
+        move('middle', 'picture', 140),
+        trim('opening', 0, 160),
+      ],
+      extendedMainClipIds: ['opening'],
+      blockedByLockedClipIds: [],
+    });
+    const card = createModificationCard(overlapping, 'sync-dissolves', {
+      summary: '配音对齐并保留叠化',
+      commands: [audioEdit, ...plan.commands],
+      tunableParams: [],
+      stagingScenePaths: [],
+    });
+    const { baseWork } = new WorkHistoryEngine(overlapping).acceptCard(card);
+    const ranges = resolveTimeline(baseWork)
+      .clips.filter(({ trackId }) => trackId === 'picture')
+      .map(({ range: { startTick, endTick } }) => [startTick, endTick]);
+    expect(ranges).toEqual([
+      [0, 160],
+      [140, 240],
+      [220, 320],
+    ]);
+    expect(baseWork.transitions).toEqual(overlapping.transitions);
+  });
+
+  it('定稿镜头阻挡转场顺延时不返回部分画面编辑', () => {
+    const before = executeWorkCommand(overlapping, { type: 'lock_clip', clipId: 'middle' });
+    const voiced = executeWorkCommand(before, trim('one', 0, 160));
+    expect(planVisualSyncToNarration(before, voiced)).toEqual({
+      commands: [],
+      extendedMainClipIds: [],
+      blockedByLockedClipIds: ['middle'],
+    });
+  });
+
+  it('无法同时保留两处叠化且避免三段重叠时明确报错', () => {
+    const before = {
+      ...overlapping,
+      tracks: [
+        track('picture', 'main', opening, shot('middle', 60), shot('ending', 80)),
+        track('voice', 'voice', primaryVoice),
+      ],
+    };
+    const voiced = executeWorkCommand(before, trim('one', 0, 160));
+    expect(() => planVisualSyncToNarration(before, voiced)).toThrow(
+      /无法保留转场重叠 middle-ending/,
+    );
   });
 
   it('依次扩展多幕到各自最晚句尾，整张修改卡只需撤销一次', () => {

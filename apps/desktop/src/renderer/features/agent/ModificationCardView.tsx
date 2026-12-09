@@ -295,18 +295,20 @@ function summarizeCommandGroups(items: readonly CommandPresentation[]) {
  * 修改提案卡：
  * - 头部呈现提案摘要、状态徽标与按类别聚合的变更统计；
  * - 变更明细默认折叠，展开后在限高滚动区内以中文与秒数呈现，避免数十条命令撑爆对话流；
- * - 定稿锁拦截与是否允许试看、接受均严格由宿主卡片状态决定。
+ * - 宿主卡片状态决定试看和定稿拦截，批量审阅期间暂停售理待审单卡的接受和拒绝。
  */
 export function ModificationCardView({
   card,
   send,
   previewId,
   clipTitles,
+  batchAccepting = false,
 }: {
   card: Card;
   send: Send;
   previewId: string | undefined;
   clipTitles?: ReadonlyMap<string, string> | undefined;
+  batchAccepting?: boolean;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const blocked = card.status === 'blocked_by_lock';
@@ -469,6 +471,7 @@ export function ModificationCardView({
             size="sm"
             variant="ghost"
             className={m.rejectBtn}
+            disabled={pending && batchAccepting}
             onClick={() =>
               void send({ type: 'review_card', cardId: card.cardId, action: 'reject' })
             }
@@ -479,7 +482,7 @@ export function ModificationCardView({
             size="sm"
             variant="primary"
             className={m.acceptBtn}
-            disabled={blocked}
+            disabled={blocked || batchAccepting}
             onClick={() =>
               void send({ type: 'review_card', cardId: card.cardId, action: 'accept' })
             }

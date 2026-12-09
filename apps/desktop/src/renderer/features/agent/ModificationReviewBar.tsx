@@ -4,26 +4,64 @@ import { Button } from '../../shared/ui';
 import type { Card } from './card-responses';
 import s from './AgentPanel.module.css';
 
-/** 逐张等待宿主确认。前一张失败时，后续卡片留待用户逐卡检查。 */
-export async function acceptPendingCards(cards: readonly Card[], send: Send, signal: AbortSignal) {
+type ReadCardStatus = (cardId: string) => Promise<Card['status'] | undefined>;
+
+/** 逐张读取宿主状态并等待确认。已接受的卡可跳过，遇到受锁或失败则停止。 */
+export async function acceptPendingCards(
+  cards: readonly Card[],
+  send: Send,
+  signal: AbortSignal,
+  readCardStatus: ReadCardStatus,
+) {
   for (const card of cards) {
     if (signal.aborted) return;
     try {
-      if (await send({ type: 'review_card', cardId: card.cardId, action: 'accept' })) continue;
+      const status = await readCardStatus(card.cardId);
+      if (signal.aborted) return;
+      if (status === 'accepted') continue;
+      if (status !== 'pending') return card;
+      const accepted = await send({
+        type: 'review_card',
+        cardId: card.cardId,
+        action: 'accept',
+      }).catch(() => false);
+      if (accepted) continue;
+      if (signal.aborted) return;
+      // 查询与接受之间宿主状态仍可能变化，用最新状态确认该卡是否已被采用。
+      if ((await readCardStatus(card.cardId)) === 'accepted') continue;
     } catch {
-      // 与宿主返回 false 同样处理，保留原有全局错误提示。
+      // 无法读取宿主状态时也停止，避免继续提交依赖前一张的卡。
     }
     return card;
   }
 }
 
-export function ModificationReviewBar({ cards, send }: { cards: readonly Card[]; send: Send }) {
-  const [accepting, setAccepting] = useState(false);
+export function ModificationReviewBar({
+  cards,
+  send,
+  accepting,
+  setAccepting,
+  readCardStatus,
+}: {
+  cards: readonly Card[];
+  send: Send;
+  accepting: boolean;
+  setAccepting: (accepting: boolean) => void;
+  readCardStatus: ReadCardStatus;
+}) {
   const [error, setError] = useState<string>();
   const inFlight = useRef<AbortController>(undefined);
 
   // 切换作品或会话时，已发出的单卡审阅由宿主完成，剩余卡片不再提交。
-  useEffect(() => () => inFlight.current?.abort(), []);
+  useEffect(
+    () => () => {
+      if (inFlight.current) {
+        inFlight.current.abort();
+        setAccepting(false);
+      }
+    },
+    [setAccepting],
+  );
 
   async function acceptAll() {
     if (inFlight.current || cards.length < 2) return;
@@ -32,13 +70,13 @@ export function ModificationReviewBar({ cards, send }: { cards: readonly Card[];
     setAccepting(true);
     setError(undefined);
     try {
-      const failed = await acceptPendingCards(cards, send, controller.signal);
+      const failed = await acceptPendingCards(cards, send, controller.signal, readCardStatus);
       if (failed && !controller.signal.aborted) {
         setError(`「${failed.summary}」未能接受，已停止批量审阅。`);
       }
     } finally {
       inFlight.current = undefined;
-      setAccepting(false);
+      if (!controller.signal.aborted) setAccepting(false);
     }
   }
 

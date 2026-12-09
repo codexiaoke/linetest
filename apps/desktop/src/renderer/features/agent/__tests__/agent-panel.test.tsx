@@ -1,4 +1,6 @@
-import { expect, it, vi } from 'vitest';
+import * as React from 'react';
+import { jsxDEV } from 'react/jsx-dev-runtime';
+import { afterEach, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
 import {
@@ -10,10 +12,26 @@ import { AgentPanel } from '../AgentPanel';
 import { customAgentRequest } from '../AgentChannelSelect';
 import { partitionSessionConfigs } from '../AgentModelPicker';
 import { describeCommand, ModificationCardView } from '../ModificationCardView';
-import { clarificationResponse, permissionResponse, tuneCard } from '../card-responses';
-import { DIRECTOR_STYLE_PRESETS, formatDirectorPrompt } from '../director-presets';
+import { clarificationResponse, permissionResponse, tuneCard, type Card } from '../card-responses';
+import {
+  DIRECTOR_STYLE_PRESETS,
+  formatDirectorPrompt,
+  getDirectorSuggestions,
+  PACKAGE_CAPTURE_PROMPT,
+} from '../director-presets';
 import { acceptPendingCards } from '../ModificationReviewBar';
 import type { Send } from '../../../shared/model';
+import * as ui from '../../../shared/ui';
+
+vi.mock('react', { spy: true });
+vi.mock('react/jsx-dev-runtime', { spy: true });
+afterEach(() => {
+  vi.mocked(React.useState).mockReset();
+  vi.mocked(jsxDEV).mockClear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
 const send = async () => true;
 it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令仍单独标记', () => {
   const base = fixture('base');
@@ -544,6 +562,102 @@ it('结构化风格只附在发送文本前，会话中显示风格名与原文�
   expect(html).toMatch(/<textarea[^>]*><\/textarea>/);
 });
 
+it.each(['capture', 'suggestion'] as const)(
+  '快捷动作 %s 保留草稿、风格和选区，同次绘制只发一次',
+  async (kind) => {
+    const base = fixture('base');
+    if (base.view.status !== 'base') throw new Error('缺少作品');
+    const work = {
+      ...base.view.work,
+      tracks:
+        kind === 'capture'
+          ? base.view.work.tracks.map((track) => ({ ...track, clips: [] }))
+          : base.view.work.tracks,
+      assets: [
+        {
+          id: 'capture',
+          kind: 'video' as const,
+          sha256: 'a'.repeat(64),
+          licenseStatus: 'owned' as const,
+          location: { kind: 'archived' as const, path: 'assets/capture.mp4' },
+        },
+      ],
+    };
+    const shortcut =
+      kind === 'capture'
+        ? { label: '包装已导入的录屏演示', prompt: PACKAGE_CAPTURE_PROMPT }
+        : getDirectorSuggestions(work)[0];
+    if (!shortcut) throw new Error('缺少快捷动作');
+    const snapshot = {
+      ...base,
+      view: { ...base.view, work },
+      session: { ...base.session, messages: [] },
+    };
+    const draft = '这段草稿还在编辑';
+    const style = DIRECTOR_STYLE_PRESETS[0];
+    const selection = {
+      frameIndex: 0,
+      aspectRatio: '16:9',
+      image: { mimeType: 'image/png', data: 'aQ==' },
+    } as const;
+    const setDraft = vi.fn();
+    const setSending = vi.fn();
+    const setStyle = vi.fn();
+    const clearSelection = vi.fn();
+    const review = vi.fn<Send>().mockResolvedValue(true);
+    vi.mocked(React.useState)
+      .mockImplementationOnce(() => [draft, setDraft])
+      .mockImplementationOnce(() => [false, setSending])
+      .mockImplementationOnce(() => [false, vi.fn()])
+      .mockImplementationOnce(() => [style, setStyle]);
+    const buttons = vi.spyOn(ui, 'Button');
+    const html = renderToStaticMarkup(
+      <AgentPanel
+        snapshot={snapshot}
+        send={review}
+        clip={undefined}
+        selection={selection}
+        clearSelection={clearSelection}
+        frame={0}
+      />,
+    );
+    expect(html).toContain(draft);
+    expect(html).toContain(style.label);
+    expect(html).toContain('画布选区截图');
+    const action = buttons.mock.calls.find(
+      ([{ children }]) =>
+        children === shortcut.label ||
+        (Array.isArray(children) && children.includes(shortcut.label)),
+    )?.[0];
+    const form = vi
+      .mocked(jsxDEV)
+      .mock.results.map(({ value }) => value)
+      .find(
+        (item): item is React.ReactElement<React.ComponentProps<'form'>> =>
+          React.isValidElement(item) && item.type === 'form',
+      );
+    if (!action?.onClick || action.disabled || !form?.props.onSubmit)
+      throw new Error('缺少可用的发送入口');
+
+    Reflect.apply(action.onClick, undefined, []);
+    Reflect.apply(action.onClick, undefined, []);
+    expect(review.mock.calls).toEqual([[{ type: 'send_prompt', text: shortcut.prompt }]]);
+    await vi.waitFor(() => expect(setSending).toHaveBeenLastCalledWith(false));
+    expect(setDraft).not.toHaveBeenCalled();
+    expect(setStyle).not.toHaveBeenCalled();
+    expect(clearSelection).not.toHaveBeenCalled();
+
+    Reflect.apply(form.props.onSubmit, undefined, [{ preventDefault: vi.fn() }]);
+    expect(review).toHaveBeenLastCalledWith({
+      type: 'send_prompt',
+      text: formatDirectorPrompt(draft, style),
+      selection,
+    });
+    await vi.waitFor(() => expect(clearSelection).toHaveBeenCalledOnce());
+    expect(setDraft).toHaveBeenCalledWith('');
+  },
+);
+
 it('聚合仅统计待审卡，按会话顺序接受并在宿主拒绝时停下', async () => {
   const base = fixture('base');
   const item = base.session.messages.flatMap((m) => m.items).find((i) => i.kind === 'modification');
@@ -576,14 +690,15 @@ it('聚合仅统计待审卡，按会话顺序接受并在宿主拒绝时停下'
   const review = vi.fn<Send>().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   const pending = [item.card, second, third];
   const signal = new AbortController().signal;
-  expect(await acceptPendingCards(pending, review, signal)).toBe(second);
+  const readStatus = async () => 'pending' as const;
+  expect(await acceptPendingCards(pending, review, signal, readStatus)).toBe(second);
   expect(review.mock.calls).toEqual([
     [{ type: 'review_card', cardId: item.card.cardId, action: 'accept' }],
     [{ type: 'review_card', cardId: second.cardId, action: 'accept' }],
   ]);
 
   review.mockReset().mockRejectedValueOnce(new Error('定稿锁阻挡了修改'));
-  expect(await acceptPendingCards(pending, review, signal)).toBe(item.card);
+  expect(await acceptPendingCards(pending, review, signal, readStatus)).toBe(item.card);
   expect(review).toHaveBeenCalledTimes(1);
 
   const controller = new AbortController();
@@ -591,6 +706,114 @@ it('聚合仅统计待审卡，按会话顺序接受并在宿主拒绝时停下'
     controller.abort();
     return true;
   });
-  expect(await acceptPendingCards(pending, review, controller.signal)).toBeUndefined();
+  expect(await acceptPendingCards(pending, review, controller.signal, readStatus)).toBeUndefined();
   expect(review).toHaveBeenCalledTimes(1);
+
+  review.mockReset().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  const latestStatus = vi
+    .fn()
+    .mockResolvedValueOnce('accepted')
+    .mockResolvedValueOnce('pending')
+    .mockResolvedValueOnce('accepted')
+    .mockResolvedValueOnce('pending');
+  expect(await acceptPendingCards(pending, review, signal, latestStatus)).toBeUndefined();
+  expect(review.mock.calls).toEqual([
+    [{ type: 'review_card', cardId: second.cardId, action: 'accept' }],
+    [{ type: 'review_card', cardId: third.cardId, action: 'accept' }],
+  ]);
+});
+
+it('点击全部接受时禁用待审单卡操作，后续卡受定稿阻挡便停止', async () => {
+  const base = fixture('base');
+  const item = base.session.messages
+    .flatMap(({ items }) => items)
+    .find((entry) => entry.kind === 'modification');
+  if (!item) throw new Error('缺少修改卡');
+  const second = { ...item.card, cardId: 'second', summary: '添加底乐' };
+  const third = { ...item.card, cardId: 'third', summary: '竖屏构图' };
+  function withCards(cards: Card[]): WorkbenchSnapshot {
+    return {
+      ...base,
+      session: {
+        ...base.session,
+        messages: [
+          {
+            id: 'cards',
+            role: 'agent',
+            items: cards.map((card) => ({ kind: 'modification', card })),
+          },
+        ],
+      },
+    };
+  }
+  const snapshot = withCards([item.card, second, third]);
+  const getSnapshot = vi
+    .fn()
+    .mockResolvedValueOnce(snapshot)
+    .mockResolvedValueOnce(
+      withCards([
+        { ...item.card, status: 'accepted' },
+        { ...second, status: 'blocked_by_lock' },
+        third,
+      ]),
+    );
+  vi.stubGlobal('window', { linetest: { getSnapshot } });
+  let finishFirst: (result: boolean) => void = () => {
+    throw new Error('首张卡尚未开始审阅');
+  };
+  const send = vi.fn<Send>().mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finishFirst = resolve;
+      }),
+  );
+  let accepting = false;
+  const buttons = vi.spyOn(ui, 'Button');
+  function draw() {
+    vi.mocked(React.useState)
+      .mockImplementationOnce(() => ['', vi.fn()])
+      .mockImplementationOnce(() => [false, vi.fn()])
+      .mockImplementationOnce(() => [
+        accepting,
+        (value: unknown) => {
+          accepting = value === true;
+        },
+      ]);
+    buttons.mockClear();
+    return renderToStaticMarkup(
+      <AgentPanel
+        snapshot={snapshot}
+        send={send}
+        clip={undefined}
+        selection={undefined}
+        clearSelection={vi.fn()}
+        frame={0}
+      />,
+    );
+  }
+  function cardButtons() {
+    return buttons.mock.calls
+      .map(([props]) => props)
+      .filter(({ children }) => children === '接受' || children === '拒绝');
+  }
+  draw();
+  expect(cardButtons()).toHaveLength(6);
+  expect(cardButtons().every(({ disabled }) => !disabled)).toBe(true);
+  const batch = buttons.mock.calls.find(
+    ([{ children }]) => Array.isArray(children) && children[0] === '全部接受 (',
+  )?.[0];
+  if (!batch?.onClick || batch.disabled) throw new Error('缺少可用的批量接受按钮');
+  Reflect.apply(batch.onClick, undefined, []);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  expect(draw()).toContain('正在逐张接受');
+  expect(cardButtons().every(({ disabled }) => disabled)).toBe(true);
+
+  finishFirst(true);
+  await vi.waitFor(() => expect(accepting).toBe(false));
+  expect(getSnapshot).toHaveBeenCalledTimes(2);
+  expect(send.mock.calls).toEqual([
+    [{ type: 'review_card', cardId: item.card.cardId, action: 'accept' }],
+  ]);
+  draw();
+  expect(cardButtons().every(({ disabled }) => !disabled)).toBe(true);
 });

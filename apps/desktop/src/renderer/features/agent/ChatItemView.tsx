@@ -30,12 +30,14 @@ export function ChatItemView({
   send,
   previewId,
   clipTitles,
+  batchAccepting = false,
 }: {
   item: ChatItemViewModel;
   role?: 'user' | 'agent' | 'system';
   send: Send;
   previewId: string | undefined;
   clipTitles?: ReadonlyMap<string, string> | undefined;
+  batchAccepting?: boolean;
 }) {
   switch (item.kind) {
     case 'text':
@@ -89,6 +91,7 @@ export function ChatItemView({
           previewId={previewId}
           send={send}
           clipTitles={clipTitles}
+          batchAccepting={batchAccepting}
         />
       );
   }

@@ -78,6 +78,11 @@ it.each(['dark', 'light'] as const)('工作台根节点应用 %s，剪辑台可�
   expect(html).toContain('aria-label="设置"');
 });
 
+it('托盘录屏入口复用窗口选择器，试看中的工作台不会打开它', () => {
+  expect(markup('base', '/workbench?capture=1')).toContain('aria-label="可录制窗口"');
+  expect(markup('preview', '/workbench?capture=1')).not.toContain('aria-label="可录制窗口"');
+});
+
 it('从设置返回工作台时重新挂载选中片段、绝对帧与提词器', () => {
   const html = markup('base', '/workbench', 'light', {
     frame: 17,

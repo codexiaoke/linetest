@@ -1,17 +1,42 @@
 import { EventEmitter } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { DesktopBridgeApi } from '@linetest/contracts';
+import type { CaptureState, DesktopBridgeApi, WorkbenchSnapshot } from '@linetest/contracts';
+import type { MenuItemConstructorOptions, NotificationConstructorOptions } from 'electron';
+import { fixture } from '../../renderer/shared/testing/fixture.js';
 import { pcm16ToWav } from '../speech-gateway.js';
 
-async function start(primary: boolean) {
+const idle = fixture('empty');
+const captureTarget = {
+  windowId: 1,
+  windowTitle: '合成窗口',
+  autoCursor: true,
+  autoZoom: false,
+};
+function captureSnapshot(capture: CaptureState): WorkbenchSnapshot {
+  return { ...idle, capture };
+}
+
+type SubscribeDesktopAction = (listener: (action: string) => void) => () => void;
+
+async function start(primary: boolean, { withTray = false, initial = idle } = {}) {
+  vi.stubEnv('LINETEST_OPEN_WORK', '');
+  const didQuit = vi.fn();
+  const windowCloseEvent = { preventDefault: vi.fn() };
   const app = Object.assign(new EventEmitter(), {
     requestSingleInstanceLock: () => primary,
-    quit: vi.fn(),
+    quit: vi.fn(() => {
+      const request = { preventDefault: vi.fn() };
+      app.emit('before-quit', request);
+      if (request.preventDefault.mock.calls.length) return;
+      for (const window of windows.values())
+        if (!window.isDestroyed()) window.close(windowCloseEvent);
+      didQuit();
+    }),
     whenReady: vi.fn(async () => {}),
     setActivationPolicy: vi.fn(),
     focus: vi.fn(),
-    dock: { show: vi.fn(async () => {}) },
+    dock: { show: vi.fn(async () => {}), bounce: vi.fn() },
   });
   const makeContents = () =>
     Object.assign(new EventEmitter(), {
@@ -23,7 +48,10 @@ async function start(primary: boolean) {
   const contents = makeContents();
   const focus = vi.fn();
   const restore = vi.fn();
-  const subscribe = vi.fn<(broadcast: (snapshot: object) => void) => void>();
+  const unsubscribe = vi.fn();
+  const subscribe = vi.fn<(broadcast: (snapshot: WorkbenchSnapshot) => void) => () => void>(
+    () => unsubscribe,
+  );
   const windows = new Map<unknown, BrowserWindow>();
   class BrowserWindow extends EventEmitter {
     constructor(readonly options: object) {
@@ -34,27 +62,41 @@ async function start(primary: boolean) {
       return windows.get(sender);
     }
     webContents = windows.size ? makeContents() : contents;
-    hide = vi.fn();
+    private visible = true;
+    private destroyed = false;
+    hide = vi.fn(() => (this.visible = false));
     showInactive = vi.fn();
     setAlwaysOnTop = vi.fn();
     setVisibleOnAllWorkspaces = vi.fn();
     setContentProtection = vi.fn();
-    destroy = vi.fn(() => this.emit('closed'));
+    destroy = vi.fn(() => {
+      this.destroyed = true;
+      this.emit('closed');
+    });
+    close(event = { preventDefault: vi.fn() }) {
+      this.emit('close', event);
+      if (!event.preventDefault.mock.calls.length) this.destroy();
+      return event;
+    }
     async loadURL(url: string) {
       this.webContents.mainFrame.url = url;
     }
     loadFile(path: string) {
-      contents.mainFrame.url = pathToFileURL(path).href;
+      this.webContents.mainFrame.url = pathToFileURL(path).href;
     }
     isDestroyed() {
-      return false;
+      return this.destroyed;
     }
+    isVisible() {
+      return this.visible;
+    }
+    isFocused = vi.fn(() => this.visible);
     isMinimized() {
       return true;
     }
     focus = focus;
     restore = restore;
-    show = vi.fn();
+    show = vi.fn(() => (this.visible = true));
   }
   const readAsset = vi.fn(),
     listCaptureWindows = vi.fn(),
@@ -65,7 +107,8 @@ async function start(primary: boolean) {
   const handle =
     vi.fn<(channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => void>();
   const removeHandler = vi.fn();
-  const exposeInMainWorld = vi.fn<(name: string, bridge: DesktopBridgeApi) => void>();
+  const exposeInMainWorld =
+    vi.fn<(name: string, bridge: DesktopBridgeApi | SubscribeDesktopAction) => void>();
   const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
     const fn = handle.mock.calls.find(([name]) => name === channel)?.[1];
     if (!fn) throw Error('缺少 IPC 处理器');
@@ -73,8 +116,31 @@ async function start(primary: boolean) {
   });
   const register = vi.fn<(key: string, run: () => void) => boolean>(() => true);
   const unregister = vi.fn();
-  const dispatch = vi.fn(async () => {});
-  const getSnapshot = vi.fn();
+  const dispatch = vi.fn<(request: unknown) => Promise<void>>().mockResolvedValue(undefined);
+  const getSnapshot = vi.fn(() => initial);
+  const closeHost = vi.fn(async () => {});
+  const ipcRenderer = Object.assign(new EventEmitter(), { invoke });
+  const setTemplateImage = vi.fn();
+  const createFromPath = vi.fn<(path: string) => object>(() => ({ setTemplateImage }));
+  const setContextMenu = vi.fn<(template: MenuItemConstructorOptions[]) => void>();
+  const destroyTray = vi.fn();
+  const setTitle = vi.fn();
+  class Tray {
+    setToolTip = vi.fn();
+    setTitle = setTitle;
+    setContextMenu = setContextMenu;
+    destroy = destroyTray;
+  }
+  const notices: Notification[] = [];
+  class Notification extends EventEmitter {
+    static isSupported = () => true;
+    show = vi.fn();
+    constructor(readonly options: NotificationConstructorOptions) {
+      super();
+      notices.push(this);
+    }
+  }
+  const showItemInFolder = vi.fn();
   vi.doMock('electron', () => ({
     app,
     BrowserWindow,
@@ -83,8 +149,15 @@ async function start(primary: boolean) {
     globalShortcut: { register, unregister },
     screen: { getPrimaryDisplay: () => ({ workArea: { x: 10, y: 20, width: 1000, height: 800 } }) },
     ipcMain: { handle, removeHandler },
-    ipcRenderer: { invoke },
+    ipcRenderer,
     contextBridge: { exposeInMainWorld },
+    ...(withTray && {
+      Tray,
+      Notification,
+      nativeImage: { createFromPath },
+      Menu: { buildFromTemplate: (template: MenuItemConstructorOptions[]) => template },
+      shell: { showItemInFolder },
+    }),
   }));
   vi.doMock('../workbench-controller.js', () => ({
     WorkbenchHostController: class {
@@ -96,17 +169,20 @@ async function start(primary: boolean) {
       readCaptureEvents = readCaptureEvents;
       previewSpeechProfile = previewSpeechProfile;
       previewAudioPreset = previewAudioPreset;
-      close = async () => {};
-      broadcast = vi.fn();
+      close = closeHost;
+      broadcast = () => subscribe.mock.calls[0]?.[0](initial);
     },
   }));
   await import('../index.js');
   return {
     app,
+    didQuit,
+    windowCloseEvent,
     contents,
     focus,
     restore,
     subscribe,
+    unsubscribe,
     readAsset,
     listCaptureWindows,
     readCaptureEvents,
@@ -122,12 +198,23 @@ async function start(primary: boolean) {
     unregister,
     dispatch,
     getSnapshot,
+    closeHost,
+    createFromPath,
+    setTemplateImage,
+    setContextMenu,
+    setTitle,
+    destroyTray,
+    notices,
+    showItemInFolder,
+    ipcRenderer,
   };
 }
 afterEach(() => {
   vi.doUnmock('electron');
   vi.doUnmock('../workbench-controller.js');
   vi.resetModules();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 it('试听经过工作台主帧鉴权，预加载校验入参与 WAV 响应，退出时注销通道', async () => {
@@ -144,7 +231,8 @@ it('试听经过工作台主帧鉴权，预加载校验入参与 WAV 响应，�
   } = await start(true);
   await import('../../preload/index.js');
   const bridge = exposeInMainWorld.mock.calls[0]?.[1];
-  if (!bridge?.previewSpeechProfile || !bridge.previewAudioPreset) throw Error('缺少试听桥');
+  if (typeof bridge !== 'object' || !bridge.previewSpeechProfile || !bridge.previewAudioPreset)
+    throw Error('缺少试听桥');
   const channels = ['workbench:preview-speech-profile', 'workbench:preview-audio-preset'];
   for (const channel of channels) {
     const handler = handle.mock.calls.find(([name]) => name === channel)?.[1];
@@ -177,7 +265,7 @@ it('工作台入口拒绝页面导航与新窗口，只向存活的工作台主�
   expect(contents.setWindowOpenHandler.mock.calls[0]?.[0]()).toEqual({ action: 'deny' });
   const broadcast = subscribe.mock.calls[0]?.[0];
   if (!broadcast) throw new Error('工作台尚未订阅快照');
-  const snapshot = { capture: { status: 'idle' } };
+  const snapshot = idle;
   broadcast(snapshot);
   expect(contents.send).toHaveBeenCalledWith('workbench:changed', snapshot);
   contents.isDestroyed.mockReturnValue(true);
@@ -194,9 +282,11 @@ it('工作台入口拒绝页面导航与新窗口，只向存活的工作台主�
   }
   focus.mockClear();
   app.emit('second-instance');
+  await Promise.resolve();
   expect(restore).toHaveBeenCalledOnce();
   expect(focus).toHaveBeenCalledOnce();
   app.emit('activate');
+  await Promise.resolve();
   expect(restore).toHaveBeenCalledTimes(2);
   expect(focus).toHaveBeenCalledTimes(2);
 });
@@ -261,7 +351,7 @@ it.each(['idle', 'before-quit'])(
     const broadcast = subscribe.mock.calls[0]?.[0];
     const snapshot = handle.mock.calls.find(([name]) => name === 'workbench:snapshot')?.[1];
     if (!main || !broadcast || !snapshot) throw Error('缺少工作台入口');
-    broadcast({ capture: { status: 'countdown' } });
+    broadcast(captureSnapshot({ ...captureTarget, status: 'countdown', remainingSeconds: 3 }));
     await Promise.resolve();
     const hud = [...windows.values()][1];
     if (!hud) throw Error('缺少悬浮窗');
@@ -296,10 +386,11 @@ it.each(['idle', 'before-quit'])(
     contents.mainFrame.url = main.webContents.mainFrame.url;
     expect(() => snapshot(event)).toThrow('拒绝');
     contents.send.mockClear();
-    broadcast({ capture: { status: 'recording' } });
+    const recording = captureSnapshot({ ...captureTarget, status: 'recording', startedAtMs: 0 });
+    broadcast(recording);
     expect(contents.send).not.toHaveBeenCalled();
     contents.mainFrame.url = url;
-    broadcast({ capture: { status: 'recording' } });
+    broadcast(recording);
     expect(contents.send).toHaveBeenCalledOnce();
     expect(windows.size).toBe(2);
     const keys = [
@@ -316,7 +407,7 @@ it.each(['idle', 'before-quit'])(
     ]);
     main.show.mockClear();
     main.focus.mockClear();
-    if (exit === 'idle') broadcast({ capture: { status: 'idle' } });
+    if (exit === 'idle') broadcast(idle);
     else app.emit('before-quit', { preventDefault() {} });
     expect(unregister.mock.calls.flat()).toEqual(keys);
     expect(hud.destroy).toHaveBeenCalledOnce();
@@ -336,12 +427,193 @@ it('已有应用占用部分按键时仍可开拍，结束时只注销已注册�
   try {
     const broadcast = subscribe.mock.calls[0]?.[0];
     if (!broadcast) throw Error('缺少快照订阅');
-    broadcast({ capture: { status: 'recording' } });
+    broadcast(captureSnapshot({ ...captureTarget, status: 'recording', startedAtMs: 0 }));
     await Promise.resolve();
     expect([...windows.values()][1]?.showInactive).toHaveBeenCalledOnce();
-    broadcast({ capture: { status: 'idle' } });
+    broadcast(idle);
     expect(unregister).toHaveBeenCalledExactlyOnceWith('CommandOrControl+Shift+Escape');
   } finally {
     warning.mockRestore();
   }
+});
+
+function clickTrayItem(
+  menu: MenuItemConstructorOptions[] | undefined,
+  label: string,
+  parent?: string,
+) {
+  const items = parent ? menu?.find((item) => item.label === parent)?.submenu : menu;
+  const action = Array.isArray(items) && items.find((item) => item.label === label)?.click;
+  if (!action) throw Error('缺少托盘操作 ' + label);
+  Reflect.apply(action, undefined, []);
+}
+
+it('关闭时隐藏工作台并保留录屏，应用激活和托盘动作复用现有窗口', async () => {
+  const initial = {
+    ...fixture('base'),
+    recentWorks: [{ title: '合成作品', path: '/synthetic/work' }],
+  };
+  const {
+    app,
+    windows,
+    subscribe,
+    setTitle,
+    createFromPath,
+    setTemplateImage,
+    setContextMenu,
+    dispatch,
+    closeHost,
+    notices,
+    didQuit,
+  } = await start(true, { withTray: true, initial });
+  const main = [...windows.values()][0];
+  const broadcast = subscribe.mock.calls[0]?.[0];
+  if (!main || !broadcast) throw Error('缺少主窗口或快照订阅');
+  const click = (label: string, parent?: string) =>
+    clickTrayItem(setContextMenu.mock.lastCall?.[0], label, parent);
+  expect(createFromPath).toHaveBeenCalledWith(expect.stringMatching(/trayTemplate\.png$/));
+  expect(setTemplateImage).toHaveBeenCalledExactlyOnceWith(true);
+  expect(setContextMenu).toHaveBeenCalledOnce();
+  expect(main.close().preventDefault).toHaveBeenCalledOnce();
+  expect(main.hide).toHaveBeenCalledOnce();
+  expect(app.quit).not.toHaveBeenCalled();
+  expect(closeHost).not.toHaveBeenCalled();
+
+  app.emit('activate');
+  await vi.waitFor(() => expect(main.isVisible()).toBe(true));
+  expect(main.restore).toHaveBeenCalledOnce();
+  const startedAtMs = Date.now() - 5000;
+  broadcast({ ...initial, capture: { ...captureTarget, status: 'recording', startedAtMs } });
+  const hud = [...windows.values()][1];
+  if (!hud) throw Error('缺少录屏悬浮窗');
+  expect(main.close().preventDefault).toHaveBeenCalledOnce();
+  expect(hud.isDestroyed()).toBe(false);
+  expect(setTitle).toHaveBeenLastCalledWith('● 00:05');
+  expect(app.quit).not.toHaveBeenCalled();
+  click('打开主窗口');
+  click('停止录屏');
+  click('取消录屏');
+  await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(2));
+  expect(main.isVisible()).toBe(true);
+  expect(windows.size).toBe(2);
+  expect(dispatch.mock.calls).toEqual([[{ type: 'stop_capture' }], [{ type: 'cancel_capture' }]]);
+  expect(hud.isDestroyed()).toBe(false);
+
+  broadcast(initial);
+  expect(notices).toHaveLength(0);
+  click('快速开始录屏');
+  click('偏好设置…');
+  click('检查更新…');
+  click('合成作品', '最近作品');
+  await vi.waitFor(() => expect(dispatch).toHaveBeenCalledTimes(4));
+  expect(dispatch.mock.calls.slice(2)).toEqual([
+    [{ type: 'check_for_updates' }],
+    [{ type: 'open_work', directory: '/synthetic/work' }],
+  ]);
+  expect(main.webContents.send).toHaveBeenCalledWith('workbench:desktop-action', 'start_capture');
+  expect(main.webContents.send).toHaveBeenCalledWith('workbench:desktop-action', 'open_settings');
+  expect(main.webContents.mainFrame.url).toMatch(/\/renderer\/renderer\/index\.html$/);
+  expect(windows.size).toBe(2);
+  app.quit();
+  await vi.waitFor(() => expect(didQuit).toHaveBeenCalledOnce());
+});
+
+it.each(['关闭主窗', '系统退出', '托盘退出'])('%s 完整清理托盘、通知对象与宿主', async (source) => {
+  const initial = {
+    ...idle,
+    desktopPrefs: { ...idle.desktopPrefs, closeToTray: source !== '关闭主窗' },
+  };
+  const {
+    app,
+    didQuit,
+    windows,
+    windowCloseEvent,
+    closeHost,
+    unsubscribe,
+    setContextMenu,
+    destroyTray,
+  } = await start(true, { withTray: true, initial });
+  const { NotificationManager } = await import('../notification-manager.js');
+  const disposeNotification = vi.spyOn(NotificationManager.prototype, 'dispose');
+  const main = [...windows.values()][0];
+  if (!main) throw Error('缺少主窗口');
+  if (source === '托盘退出') clickTrayItem(setContextMenu.mock.lastCall?.[0], '退出 Linetest');
+  else if (source === '系统退出') app.quit();
+  else expect(main.close().preventDefault).not.toHaveBeenCalled();
+
+  await vi.waitFor(() => expect(didQuit).toHaveBeenCalledOnce());
+  expect(windowCloseEvent.preventDefault).not.toHaveBeenCalled();
+  expect(main.isDestroyed()).toBe(true);
+  expect(main.hide).not.toHaveBeenCalled();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(destroyTray).toHaveBeenCalledOnce();
+  expect(disposeNotification).toHaveBeenCalledOnce();
+  expect(closeHost).toHaveBeenCalledOnce();
+});
+
+it('后台通知定位到更新设置或导出文件并唤回工作台', async () => {
+  const initial = fixture('base');
+  const { app, windows, subscribe, notices, showItemInFolder, didQuit } = await start(true, {
+    withTray: true,
+    initial,
+  });
+  const main = [...windows.values()][0];
+  const broadcast = subscribe.mock.calls[0]?.[0];
+  if (!main || !broadcast) throw Error('缺少主窗口或快照订阅');
+  const available = {
+    ...initial,
+    updateState: {
+      status: 'available',
+      checkedAt: '2026-12-09',
+      source: 'github',
+      latestVersion: '0.2.0',
+      downloadUrl: 'https://example.test/download',
+      canAutoInstall: false,
+    },
+  } satisfies WorkbenchSnapshot;
+  broadcast(available);
+  expect(notices).toHaveLength(0);
+  main.close();
+  broadcast(available);
+  expect(notices).toHaveLength(0);
+  broadcast({ ...available, updateState: { ...available.updateState, latestVersion: '0.3.0' } });
+  expect(notices[0]?.options.title).toBe('发现 Linetest 新版本 v0.3.0');
+  expect(notices[0]?.show).toHaveBeenCalledOnce();
+  if (process.platform === 'darwin') expect(app.dock.bounce).toHaveBeenCalledWith('informational');
+  notices[0]?.emit('click');
+  await vi.waitFor(() =>
+    expect(main.webContents.send).toHaveBeenCalledWith('workbench:desktop-action', 'open_settings'),
+  );
+  expect(main.isVisible()).toBe(true);
+
+  main.close();
+  const job = { kind: 'export', id: 'export', title: '合成导出' } as const;
+  broadcast({ ...initial, jobs: [{ ...job, state: { status: 'running', progress: 0.5 } }] });
+  const outputPath = '/synthetic/exports/test.mp4';
+  broadcast({ ...initial, jobs: [{ ...job, state: { status: 'completed', outputPath } }] });
+  expect(notices[1]?.options).toEqual({ title: '成片导出完成', body: 'test.mp4' });
+  notices[1]?.emit('click');
+  await vi.waitFor(() => expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(outputPath));
+  expect(main.isVisible()).toBe(true);
+  app.quit();
+  await vi.waitFor(() => expect(didQuit).toHaveBeenCalledOnce());
+});
+
+it('预加载只转发预定义的原生动作，并保留首个快照前收到的操作', async () => {
+  const { ipcRenderer, exposeInMainWorld } = await start(true);
+  await import('../../preload/index.js');
+  const subscribe = exposeInMainWorld.mock.calls.find(
+    ([name]) => name === 'subscribeLinetestDesktopAction',
+  )?.[1];
+  if (typeof subscribe !== 'function') throw Error('缺少原生菜单订阅');
+  ipcRenderer.emit('workbench:desktop-action', {}, 'open_settings');
+  ipcRenderer.emit('workbench:desktop-action', {}, 'file:///synthetic');
+  const listener = vi.fn();
+  const unsubscribe = subscribe(listener);
+  expect(listener).toHaveBeenCalledExactlyOnceWith('open_settings');
+  ipcRenderer.emit('workbench:desktop-action', {}, 'start_capture');
+  expect(listener).toHaveBeenLastCalledWith('start_capture');
+  unsubscribe();
+  ipcRenderer.emit('workbench:desktop-action', {}, 'open_settings');
+  expect(listener).toHaveBeenCalledTimes(2);
 });

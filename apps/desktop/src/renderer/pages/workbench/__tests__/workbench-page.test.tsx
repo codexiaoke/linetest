@@ -23,6 +23,8 @@ function markup(
         throw e;
       }}
       openSettings={() => {}}
+      captureOpen={false}
+      onCaptureOpenChange={() => {}}
     />,
   );
 }

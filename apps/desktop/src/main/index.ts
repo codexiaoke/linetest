@@ -4,9 +4,13 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  shell,
   type IpcMainInvokeEvent,
 } from 'electron';
+import * as electron from 'electron';
+import { SafeHttpsUrlSchema, type DesktopRequest } from '@linetest/contracts';
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CaptureHud } from './capture-hud.js';
 import { MEDIA_EXTENSIONS } from './asset-ingest.js';
@@ -14,6 +18,8 @@ import { exportWorkToMp4 } from './media-exporter.js';
 import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
 import { WorkbenchHostController } from './workbench-controller.js';
 import { agentSearchDirs, detectInstalledAgents } from './agent-process.js';
+import { NotificationManager } from './notification-manager.js';
+import { TrayManager } from './tray-manager.js';
 
 /** 仅在未打包开发模式且环境变量指向本机 Vite 服务时加载热更新入口，否则锁定打包后的本地文件。 */
 function resolveRendererEntry(): { url: URL; isDev: boolean } {
@@ -40,8 +46,10 @@ const preferences = {
 };
 const hud = new CaptureHud(new URL('?mode=capture-hud', renderer), preferences);
 let controller: WorkbenchHostController | undefined;
-let cleaned = false;
 let quitting = false;
+let cleanupStarted = false;
+let disposeDesktopEvents: (() => void) | undefined;
+let openingWorkbench: Promise<BrowserWindow> | undefined;
 const windows = new Set<BrowserWindow>();
 const exportsInProgress = new Set<Promise<string>>();
 // 窗口身份与对应入口成对校验，悬浮窗和工作台不得互用对方的 URL。
@@ -91,24 +99,150 @@ async function openWorkbench() {
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   windows.add(window);
+  window.on('close', (event) => {
+    if (quitting || !controller?.getSnapshot().desktopPrefs.closeToTray) return;
+    // 保留工作台、拍摄条和后台任务，原生退出时才释放宿主。
+    event.preventDefault();
+    window.hide();
+  });
   window.on('closed', () => {
     windows.delete(window);
     // 隐藏的成片窗口不应阻止最后一个工作台关闭时退出。
-    if (!windows.size && !quitting) app.quit();
+    if (!windows.size) requestQuit();
   });
   if (rendererEntry.isDev) await window.loadURL(renderer.href);
   else await window.loadFile(fileURLToPath(renderer));
-  activateWorkbench(window);
+  if (!quitting) activateWorkbench(window);
+  return window;
 }
-// 先由队列取消离屏任务，再等待编码子进程退出与临时文件清理，最后放行第二次退出。
-app.on('window-all-closed', () => {
-  if (!windows.size && !quitting) app.quit();
-});
-app.on('before-quit', (event) => {
-  if (cleaned || !controller) return;
-  event.preventDefault();
+function showOrCreateWorkbench() {
+  if (quitting || !controller) return;
+  if (openingWorkbench) return openingWorkbench;
+  const window = [...windows].find((item) => !item.isDestroyed());
+  if (window) {
+    activateWorkbench(window, true);
+    return window;
+  }
+  openingWorkbench = openWorkbench().finally(() => {
+    openingWorkbench = undefined;
+  });
+  return openingWorkbench;
+}
+
+function runDesktopAction(action: () => unknown): void {
+  if (quitting) return;
+  void Promise.resolve()
+    .then(() => {
+      if (!quitting) return action();
+    })
+    .catch((error) => console.error('桌面操作失败', error));
+}
+
+function showWorkbench() {
+  runDesktopAction(showOrCreateWorkbench);
+}
+
+/** 原生菜单只能发送固定界面动作，工作台仍沿用受控入口和内存路由。 */
+function showWorkbenchAction(action: 'open_settings' | 'start_capture') {
+  runDesktopAction(async () => {
+    const window = await showOrCreateWorkbench();
+    if (
+      !quitting &&
+      window &&
+      !window.isDestroyed() &&
+      !window.webContents.isDestroyed() &&
+      window.webContents.mainFrame.url === trustedUrl(window)
+    )
+      window.webContents.send('workbench:desktop-action', action);
+  });
+}
+
+function requestQuit() {
   if (quitting) return;
   quitting = true;
+  app.quit();
+}
+
+/** 原生托盘、通知和窗口共用宿主快照，退出时注销订阅后统一释放。 */
+function connectDesktopEvents(host: WorkbenchHostController) {
+  const dispatch = (request: DesktopRequest) => runDesktopAction(() => host.dispatch(request));
+  const openSettings = () => showWorkbenchAction('open_settings');
+  const trayPath = app.isPackaged
+    ? join(process.resourcesPath, 'tray', 'trayTemplate.png')
+    : fileURLToPath(new URL('../../build/trayTemplate.png', import.meta.url));
+  const tray =
+    'Tray' in electron && typeof electron.Tray === 'function' && existsSync(trayPath)
+      ? new TrayManager({
+          iconPath: trayPath,
+          actions: {
+            showWindow: showWorkbench,
+            startCapture: () => showWorkbenchAction('start_capture'),
+            stopCapture: () => dispatch({ type: 'stop_capture' }),
+            cancelCapture: () => dispatch({ type: 'cancel_capture' }),
+            openRecentWork: (directory) =>
+              runDesktopAction(async () => {
+                await showOrCreateWorkbench();
+                if (!quitting) await host.dispatch({ type: 'open_work', directory });
+              }),
+            checkForUpdates: () => dispatch({ type: 'check_for_updates' }),
+            openSettings,
+            quit: requestQuit,
+          },
+        })
+      : undefined;
+  const notifications = new NotificationManager({
+    isWindowFocused: () =>
+      [...windows].some((w) => !w.isDestroyed() && w.isVisible() && w.isFocused()),
+    showNotification: ({ title, body, onClick }) => {
+      if (!('Notification' in electron) || !electron.Notification?.isSupported?.()) return;
+      const notice = new electron.Notification({ title, ...(body !== undefined && { body }) });
+      notice.on('click', onClick);
+      notice.show();
+    },
+    ...(process.platform === 'darwin' && {
+      bounceDock: () => void app.dock?.bounce?.('informational'),
+    }),
+    showWindow: showWorkbench,
+    onOpenExportedFile: (outputPath) =>
+      runDesktopAction(() => {
+        shell.showItemInFolder(outputPath);
+        return showOrCreateWorkbench();
+      }),
+    onOpenUpdate: openSettings,
+  });
+  const unsubscribe = host.subscribe((snapshot) => {
+    if (quitting) return;
+    tray?.update(snapshot);
+    notifications.update(snapshot);
+    hud.update(snapshot.capture, windows.values().next().value, (req) => host.dispatch(req));
+    const subscribers = hud.window ? [...windows, hud.window] : windows;
+    for (const window of subscribers)
+      if (
+        !window.isDestroyed() &&
+        !window.webContents.isDestroyed() &&
+        window.webContents.mainFrame.url === trustedUrl(window)
+      )
+        window.webContents.send('workbench:changed', snapshot);
+  });
+  return () => {
+    unsubscribe();
+    tray?.dispose();
+    notifications.dispose();
+  };
+}
+
+app.on('window-all-closed', () => {
+  if (!windows.size) requestQuit();
+});
+app.on('before-quit', (event) => {
+  quitting = true;
+  if (!controller) return;
+  event.preventDefault();
+  if (cleanupStarted) return;
+  cleanupStarted = true;
+  // 先取消队列并回收原生资源，等编码子进程和临时文件收尾后再放行退出。
+  disposeDesktopEvents?.();
+  disposeDesktopEvents = undefined;
   hud.close();
   const host = controller;
   ipcMain.removeHandler('workbench:snapshot');
@@ -130,7 +264,7 @@ app.on('before-quit', (event) => {
       await Promise.allSettled(exportsInProgress);
     })
     .then(() => {
-      cleaned = true;
+      controller = undefined;
       app.quit();
     })
     .catch((e) => {
@@ -141,21 +275,24 @@ app.on('before-quit', (event) => {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  const focusExistingWorkbench = () => {
-    if (hud.window) return hud.window.showInactive();
-    const window = [...windows].find((item) => !item.isDestroyed());
-    if (window) activateWorkbench(window, true);
-  };
-  app.on('second-instance', focusExistingWorkbench);
-  app.on('activate', focusExistingWorkbench);
+  app.on('second-instance', showWorkbench);
+  app.on('activate', showWorkbench);
   app
     .whenReady()
     .then(async () => {
+      if (quitting) return;
       if (process.platform === 'darwin' && !app.isPackaged) {
         const devIconPath = fileURLToPath(new URL('../../build/icon.png', import.meta.url));
         if (existsSync(devIconPath)) app.dock?.setIcon?.(devIconPath);
       }
       const host = new WorkbenchHostController({
+        appVersion: app.getVersion?.() || '0.1.0',
+        enableAutoUpdateCheck: true,
+        openExternalUrl: (url) => shell.openExternal(SafeHttpsUrlSchema.parse(url)),
+        openPathInExplorer: async (directory) => {
+          const error = await shell.openPath(directory);
+          if (error) throw new Error(error);
+        },
         frames: new OffscreenFrameInspector(),
         exportWork: (...args) => {
           const job = exportWorkToMp4(...args);
@@ -188,18 +325,7 @@ if (!app.requestSingleInstanceLock()) {
         autoConnectAgent: true,
       });
       controller = host;
-      host.subscribe((snapshot) => {
-        if (quitting) return;
-        hud.update(snapshot.capture, windows.values().next().value, (req) => host.dispatch(req));
-        const subscribers = hud.window ? [...windows, hud.window] : windows;
-        for (const window of subscribers)
-          if (
-            !window.isDestroyed() &&
-            !window.webContents.isDestroyed() &&
-            window.webContents.mainFrame.url === trustedUrl(window)
-          )
-            window.webContents.send('workbench:changed', snapshot);
-      });
+      disposeDesktopEvents = connectDesktopEvents(host);
       nativeTheme.on('updated', host.broadcast);
       ipcMain.handle('workbench:snapshot', (event) => {
         authorize(event);
@@ -248,15 +374,17 @@ if (!app.requestSingleInstanceLock()) {
         authorize(event);
         return host.dispatch(raw);
       });
-      await openWorkbench();
+      host.broadcast();
+      await showOrCreateWorkbench();
       const initialWork = process.env['LINETEST_OPEN_WORK']?.trim();
-      if (initialWork) {
+      if (!quitting && initialWork) {
         await host
           .dispatch({ type: 'open_work', directory: initialWork })
           .catch((e) => console.error('启动打开指定作品失败', e));
       }
     })
     .catch((e) => {
+      if (quitting) return;
       console.error(e);
       app.exit(1);
     });

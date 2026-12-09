@@ -8,12 +8,16 @@ files:
 extraResources:
   - from: ../../skills/linetest-video-director
     to: skills/linetest-video-director
+  - from: build/trayTemplate.png
+    to: tray/trayTemplate.png
+  - from: build/trayTemplate@2x.png
+    to: tray/trayTemplate@2x.png
   # Swift 工具可选。缺少 release 可执行文件时仍可打包工作台。
   - from: ../../native/mac-capture/.build/release/mac-capture
     to: native/mac-capture/mac-capture
 mac:
   icon: build/icon.icns
-  target: [dmg, dir]
+  target: [dmg, zip, dir]
   # 本机默认跳过签名。发布调用可覆盖 identity，并由环境提供签名及公证凭据。
   identity: null
 electronFuses:

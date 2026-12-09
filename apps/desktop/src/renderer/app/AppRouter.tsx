@@ -1,8 +1,10 @@
+import { useEffect, useEffectEvent } from 'react';
 import {
   MemoryRouter,
   Navigate,
   Route,
   Routes,
+  useLocation,
   useNavigate,
   type MemoryRouterProps,
 } from 'react-router';
@@ -14,6 +16,15 @@ import { WorkbenchPage } from '../pages/workbench';
 import { WelcomePage } from '../pages/welcome';
 import { SettingsPage } from '../pages/settings';
 
+declare global {
+  interface Window {
+    /** 预加载层转发的固定原生菜单动作。 */
+    subscribeLinetestDesktopAction?: (
+      listener: (action: 'open_settings' | 'start_capture') => void,
+    ) => () => void;
+  }
+}
+
 interface Props {
   snapshot: WorkbenchSnapshot;
   send: Send;
@@ -23,9 +34,17 @@ interface Props {
 /** 只守卫依赖作品状态的页面。设置页持续订阅快照，返回时选择此刻可用的入口。 */
 function DesktopRoutes({ snapshot, send, report, session }: Props) {
   const navigate = useNavigate();
+  const { search } = useLocation();
   const view = snapshot.view;
   const home = defaultPath(view);
   const openSettings = () => void navigate(ROUTES.settings);
+  const capturePath = ROUTES.workbench + '?capture=1';
+  const onDesktopAction = useEffectEvent((action: 'open_settings' | 'start_capture') => {
+    if (action === 'open_settings') void navigate(ROUTES.settings + '/general');
+    else if (view.status === 'base' && snapshot.capture.status === 'idle')
+      void navigate(capturePath);
+  });
+  useEffect(() => window.subscribeLinetestDesktopAction?.((action) => onDesktopAction(action)), []);
   return (
     <Routes>
       <Route
@@ -50,6 +69,10 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
               report={report}
               session={session}
               openSettings={openSettings}
+              captureOpen={search === '?capture=1'}
+              onCaptureOpenChange={(open) =>
+                void navigate(open ? capturePath : ROUTES.workbench, { replace: true })
+              }
             />
           ) : (
             <Navigate to={home} replace />

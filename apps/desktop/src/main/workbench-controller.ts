@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   AGENT_PRESETS,
   agentCacheKey,
@@ -16,13 +16,16 @@ import {
   mediaTrackKind,
   NarrationPayloadSchema,
   PublishedScenePathSchema,
+  SafeHttpsUrlSchema,
   SfxPresetIdSchema,
   SpeechProfileSchema,
   WorkbenchSnapshotSchema,
   WorkDocumentSchema,
   type AppConfig,
+  type AppUpdateState,
   type AssetRecord,
   type DesktopRequest,
+  type DirectorSkillsState,
   type ExportPreset,
   type PreferredAgent,
   type PortraitReflowWarning,
@@ -96,6 +99,8 @@ import { registeredCaptureEvents } from './capture-events.js';
 import { trimCaptureIdles } from './capture-edit.js';
 import { CourseService } from './course-service.js';
 import { ensureVideoProxy } from './proxy-manager.js';
+import { DirectorSkillsLoader } from './skills-loader.js';
+import { UpdateService } from './update-service.js';
 import { cleanNarrationWav } from './wav.js';
 
 const maxRecordingBytes = 50 * 1024 * 1024;
@@ -192,6 +197,14 @@ function updateSpeechProfile(previous: SpeechProfile, input: SpeechProfile, pres
 interface HostOptions {
   captureRunner?: CaptureRunner;
   config?: AppConfigStore;
+  appVersion?: string;
+  /** 仅实际桌面入口启用启动检查，宿主测试不发起隐式网络请求。 */
+  enableAutoUpdateCheck?: boolean;
+  updateService?: UpdateService;
+  updateFetch?: typeof fetch;
+  skillsLoader?: DirectorSkillsLoader;
+  openExternalUrl?: (url: string) => Promise<void>;
+  openPathInExplorer?: (path: string) => Promise<void>;
   systemTheme?: () => 'dark' | 'light';
   domain?: WorkDomainPort;
   frames?: FrameInspectorPort;
@@ -237,6 +250,11 @@ export class WorkbenchHostController {
   private readonly course: CourseService;
   private readonly config: AppConfigStore;
   private readonly agentCacheStore: AgentCacheStore;
+  private readonly appVersion: string;
+  private readonly updateService: UpdateService;
+  private readonly skills: DirectorSkillsLoader;
+  private updateState: AppUpdateState = { status: 'idle' };
+  private skillsState: DirectorSkillsState;
   readonly pluginHost: PluginHost;
   private agentCache: AgentCatalogCache;
   private preferences: AppConfig;
@@ -252,6 +270,19 @@ export class WorkbenchHostController {
     this.config = options.config ?? new AppConfigStore();
     this.course = new CourseService(this.config.path);
     this.preferences = this.config.read();
+    this.appVersion = options.appVersion ?? '0.1.0';
+    this.updateService =
+      options.updateService ??
+      new UpdateService({
+        currentVersion: this.appVersion,
+        ...(options.updateFetch && { fetch: options.updateFetch }),
+      });
+    this.skills =
+      options.skillsLoader ??
+      new DirectorSkillsLoader({
+        overridesDir: join(this.config.configDir, 'skills', 'linetest-video-director'),
+      });
+    this.skillsState = this.skills.reload();
     this.pluginHost = new PluginHost(this.preferences.plugins, options.pluginFetch);
     this.agentCacheStore = new AgentCacheStore(this.config.configDir);
     const diskCache = this.agentCacheStore.read();
@@ -303,6 +334,10 @@ export class WorkbenchHostController {
         })
         .catch(() => {});
     }
+    if (options.enableAutoUpdateCheck && this.preferences.desktopPrefs.updates.autoCheck) {
+      // 启动检查沿用手动检查的状态，应用退出时可随宿主取消。
+      void this.dispatch({ type: 'check_for_updates' }).catch(() => {});
+    }
   }
   private courseSnapshot() {
     try {
@@ -317,7 +352,10 @@ export class WorkbenchHostController {
     const opened = this.current,
       editor = opened?.editor;
     return WorkbenchSnapshotSchema.parse({
+      appVersion: this.appVersion,
       desktopPrefs: this.preferences.desktopPrefs,
+      updateState: this.updateState,
+      skillsState: this.skillsState,
       view: editor?.view() ?? { status: 'empty' },
       capture: opened?.capture.state,
       captureInsertAtTick: opened?.capture.insertAtTick,
@@ -374,6 +412,29 @@ export class WorkbenchHostController {
   private writeConfig(config: AppConfig) {
     this.config.write(config);
     this.preferences = config;
+  }
+  private async checkForUpdates() {
+    const checkedAt = new Date().toISOString();
+    const checking: AppUpdateState = { status: 'checking', checkedAt };
+    this.updateState = checking;
+    this.broadcast();
+    let result: AppUpdateState;
+    try {
+      result = await this.updateService.checkForUpdates(
+        this.preferences.desktopPrefs.updates,
+        this.shutdown.signal,
+      );
+    } catch {
+      result = { status: 'error', checkedAt, message: '检查更新失败' };
+    }
+    // 切换更新源或渠道后，较早的检查结果不能覆盖较新的检查。
+    if (this.updateState !== checking) return;
+    this.updateState = result;
+    this.broadcast();
+  }
+  private reloadDirectorSkills() {
+    this.skillsState = this.skills.reload();
+    this.broadcast();
   }
   private requireSpeechProfile(id: string) {
     const profile = this.preferences.speechProfiles.find((entry) => entry.id === id);
@@ -501,6 +562,7 @@ export class WorkbenchHostController {
       preferredAgent: this.preferences.preferredAgent,
       permissionMode: () => this.preferences.agentPermissionMode,
       log: editor.log,
+      directorBootstrap: () => this.skills.buildBootstrapPrompt(),
       policy: new AcpPolicy(
         directory,
         this.options.authorizedSources?.(directory),
@@ -523,6 +585,7 @@ export class WorkbenchHostController {
           input,
           signal,
           {
+            getGuide: (topic) => this.skills.getGuide(topic),
             speechProfiles: () => {
               const { speechProfiles, activeSpeechProfileId } = this.preferences;
               const profiles = speechProfiles
@@ -1479,12 +1542,23 @@ export class WorkbenchHostController {
         this.broadcast();
         return;
       case 'check_for_updates':
-        throw new Error('更新检查服务尚未接通');
-      case 'open_update_download':
-        throw new Error('更新下载服务尚未接通');
+        return this.checkForUpdates();
+      case 'open_update_download': {
+        const url =
+          req.url ??
+          (this.updateState.status === 'available' ? this.updateState.downloadUrl : undefined);
+        if (!url) throw new Error('当前没有可用的更新下载地址');
+        if (!this.options.openExternalUrl) throw new Error('未配置系统浏览器打开器');
+        return this.options.openExternalUrl(SafeHttpsUrlSchema.parse(url));
+      }
       case 'reload_director_skills':
-      case 'open_skills_directory':
-        throw new Error('技能热加载服务尚未接通');
+        return this.reloadDirectorSkills();
+      case 'open_skills_directory': {
+        if (!this.options.openPathInExplorer) throw new Error('未配置系统文件管理器');
+        const directory = this.skills.ensureOverridesDir();
+        this.reloadDirectorSkills();
+        return this.options.openPathInExplorer(directory);
+      }
       case 'save_speech_profile': {
         const previous = this.preferences.speechProfiles.find(({ id }) => id === req.profile.id);
         const profile = previous

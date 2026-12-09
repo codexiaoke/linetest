@@ -69,7 +69,7 @@ export function buildTrayPresentation(
     { label: '打开主窗口', action: 'showWindow' },
     {
       label: view.status === 'empty' ? '快速开始录屏（需先打开作品）' : '快速开始录屏',
-      enabled: view.status !== 'empty' && capture.status === 'idle',
+      enabled: view.status === 'base' && capture.status === 'idle',
       action: 'startCapture',
     },
     recent.length

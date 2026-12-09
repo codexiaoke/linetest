@@ -73,6 +73,8 @@ export function WorkbenchPage({
   report,
   session,
   openSettings,
+  captureOpen,
+  onCaptureOpenChange,
 }: {
   snapshot: WorkbenchSnapshot;
   view: WorkView;
@@ -80,10 +82,11 @@ export function WorkbenchPage({
   report: (e: unknown) => void;
   session: EditorSession;
   openSettings: () => void;
+  captureOpen: boolean;
+  onCaptureOpenChange: (open: boolean) => void;
 }) {
   const [selection, setSelection] = useState<CanvasSelectionContext>();
   const [capturing, setCapturing] = useState(false);
-  const [captureDialogOpen, setCaptureDialogOpen] = useState(false);
   const [sourceClipId, setSourceClipId] = useState<string | null>(null);
   const capture = useRef(0);
   const monitor = useRef<PreviewMonitorHandle>(null);
@@ -168,8 +171,8 @@ export function WorkbenchPage({
         view={view}
         send={send}
         session={session}
-        captureOpen={captureDialogOpen}
-        onCaptureOpenChange={setCaptureDialogOpen}
+        captureOpen={captureOpen}
+        onCaptureOpenChange={onCaptureOpenChange}
       />
       <ResourcePanel
         view={view}
@@ -181,7 +184,7 @@ export function WorkbenchPage({
         plugins={snapshot.plugins}
         speechProfiles={snapshot.speechProfiles}
         activeSpeechProfileId={snapshot.activeSpeechProfileId}
-        onOpenCapture={() => setCaptureDialogOpen(true)}
+        onOpenCapture={() => onCaptureOpenChange(true)}
         collapsed={position.resourcesCollapsed ?? false}
         onToggleCollapse={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}
       />

@@ -18,6 +18,7 @@ import {
   EditProposalSchema,
   VideoToolSchemas,
   type ClipPayload,
+  type EditingGuideTopic,
   type EditProposal,
   type ExportPreset,
   type SpeechProfileSummary,
@@ -61,8 +62,9 @@ type DirectorFrameInspector = FrameInspectorPort & {
   ): ReturnType<FrameInspectorPort['inspect']>;
 };
 
-/** 宿主为视频工具注入的可选系统服务（配音引擎、导出编码器与默认导出预设）。 */
+/** 视频工具按调用读取宿主当前的指南、配音和导出服务。 */
 export interface VideoToolServices {
+  getGuide?: (topic: EditingGuideTopic) => ReturnType<typeof getEditingGuide>;
   speechEngine?: () => { provider: string; label: string; configured: boolean };
   speechProfiles?: () => { profiles: SpeechProfileSummary[]; activeProfileId: string | null };
   speechSynthesizer?: (signal: AbortSignal) => TtsSynthesizer | undefined;
@@ -358,7 +360,9 @@ export async function videoTool(
   switch (name) {
     case 'get_editing_guide': {
       const { topic } = VideoToolSchemas.get_editing_guide.input.parse(input);
-      return VideoToolSchemas.get_editing_guide.output.parse(getEditingGuide(topic));
+      return VideoToolSchemas.get_editing_guide.output.parse(
+        (services.getGuide ?? getEditingGuide)(topic),
+      );
     }
     case 'get_work_outline': {
       const { clips } = editor.domain.resolve(work);

@@ -38,7 +38,11 @@ it('桌面偏好在临时配置目录原子替换，落盘后才广播', async (
       appVersion: '0.1.0',
       desktopPrefs: { closeToTray: true },
       updateState: { status: 'idle' },
-      skillsState: { overridesDir: '', lastReloadedAt: null, errors: [] },
+      skillsState: {
+        overridesDir: join(root, 'skills', 'linetest-video-director'),
+        lastReloadedAt: expect.any(String),
+        errors: [],
+      },
     });
     await host.dispatch({
       type: 'set_desktop_prefs',
@@ -74,7 +78,7 @@ it('桌面偏好在临时配置目录原子替换，落盘后才广播', async (
   }
 });
 
-it('更新与技能服务未接通时明确报错且不改写配置', async () => {
+it('缺少系统浏览器或文件管理器时明确报错，保留原配置和技能目录', async () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-desktop-unavailable-')));
   const config = new AppConfigStore(root);
   const legacy = '{"uiTheme":"light"}';
@@ -84,17 +88,16 @@ it('更新与技能服务未接通时明确报错且不改写配置', async () =
   const changes = vi.fn();
   const unsubscribe = host.subscribe(changes);
   try {
-    for (const [type, message] of [
-      ['check_for_updates', '更新检查服务尚未接通'],
-      ['open_update_download', '更新下载服务尚未接通'],
-      ['reload_director_skills', '技能热加载服务尚未接通'],
-      ['open_skills_directory', '技能热加载服务尚未接通'],
-    ]) {
-      await expect(host.dispatch({ type })).rejects.toThrow(message);
-    }
+    await expect(
+      host.dispatch({ type: 'open_update_download', url: 'https://example.test/download' }),
+    ).rejects.toThrow('未配置系统浏览器打开器');
+    await expect(host.dispatch({ type: 'open_skills_directory' })).rejects.toThrow(
+      '未配置系统文件管理器',
+    );
     expect(write).not.toHaveBeenCalled();
     expect(changes).not.toHaveBeenCalled();
     expect(readFileSync(config.path, 'utf8')).toBe(legacy);
+    expect(existsSync(join(root, 'skills'))).toBe(false);
   } finally {
     unsubscribe();
     write.mockRestore();

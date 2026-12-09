@@ -101,3 +101,25 @@ const bridge: DesktopBridgeApi = {
   },
 };
 contextBridge.exposeInMainWorld('linetest', bridge);
+
+type DesktopAction = 'open_settings' | 'start_capture';
+let desktopActionListener: ((action: DesktopAction) => void) | undefined;
+let pendingDesktopAction: DesktopAction | undefined;
+// 窗口已加载但 React 仍在等首个快照时保留最近一次原生菜单操作。
+ipcRenderer.on('workbench:desktop-action', (_event, action: unknown) => {
+  if (action !== 'open_settings' && action !== 'start_capture') return;
+  if (desktopActionListener) desktopActionListener(action);
+  else pendingDesktopAction = action;
+});
+contextBridge.exposeInMainWorld(
+  'subscribeLinetestDesktopAction',
+  (listener: (action: DesktopAction) => void) => {
+    desktopActionListener = listener;
+    const pending = pendingDesktopAction;
+    pendingDesktopAction = undefined;
+    if (pending) listener(pending);
+    return () => {
+      if (desktopActionListener === listener) desktopActionListener = undefined;
+    };
+  },
+);

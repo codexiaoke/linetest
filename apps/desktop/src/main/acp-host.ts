@@ -183,6 +183,8 @@ interface HostOptions {
   cachedConfigs?: (agent: PreferredAgent) => readonly SessionConfigItem[] | undefined;
   onConfigs?: (agent: PreferredAgent, options: SessionConfigItem[]) => void;
   pluginTools?: () => readonly AgentToolDefinition[];
+  /** 新会话发出首轮提示时读取引导，默认使用宿主内置版本。 */
+  directorBootstrap?: () => string;
   tool: (name: VideoToolName, input: unknown, signal: AbortSignal) => Promise<unknown>;
   staged: (path: string, selection: CanvasSelectionContext | undefined) => void;
 }
@@ -505,8 +507,10 @@ export class AcpHostManager {
       const mode = this.host.permissionMode?.() ?? 'approval_required';
       if (!this.primedGuide) {
         // 新会话首轮附带精简的 Linetest 导演操作引导，后续轮次不再重复发送；聊天记录仅保留用户原文。
-        prompt.push({ type: 'text', text: ACP_DIRECTOR_BOOTSTRAP });
-        this.primedGuide = true;
+        prompt.push({
+          type: 'text',
+          text: this.host.directorBootstrap?.() ?? ACP_DIRECTOR_BOOTSTRAP,
+        });
       }
       if (mode !== this.lastInformedPermissionMode) {
         this.lastInformedPermissionMode = mode;
@@ -528,6 +532,7 @@ export class AcpHostManager {
       let turnOutcome: 'completed' | 'interrupted' | 'failed' = 'completed';
       this.acceptStreamUpdates = true;
       try {
+        this.primedGuide = true;
         await connection.agent.request(
           'session/prompt',
           { sessionId, prompt },

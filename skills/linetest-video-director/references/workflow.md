@@ -1,0 +1,34 @@
+# 全流程视频导演工作流
+
+## 一条主线
+
+前 3 秒展示可见的结果或反差 → 用一句问题引出悬念 → 用 2–4 幕拆解原因，每幕只回答一个小问题 → 同尺度并排展示前后差异，给出真实证据 → 用一句能复述的结论收束。例如先看缓存前后的 P99，再依次看请求分流、缓存未命中和回源，最后回看两组延迟。讲稿逐幕注明观众先看到什么、何时听到关键词、哪个元素随之变化。
+
+## 六步制片
+
+1. 摸底。先调 `get_work_outline`，确认画幅、fps、成片主题、混音、读音词典、轨道/片段 ID、定稿锁和待审卡。再调 `list_assets`，核对素材时长、授权和语音档公开摘要。摘要为空时按已返回的引擎状态安排；用 `query_provenance` 核对技术证据。
+2. 搭骨架。用 `propose_timeline_edit` 提议 `add_track`、`add_clip` 和成片主题。主画走 `main`，旁白走 `voice` 的 `narration`，用影院字幕标出关键词。优先用硬切连接因果，跨幕需要呼吸时再用短叠化（0.4 秒是 24,000 ticks）。已有旁白可用 `propose_narration` 建稿件候选。
+3. 精修高光。用 `propose_primitive_scene` 让核心概念能分步读懂，优先把首次出现的颜色和位置延续到后续镜头。需要定调的片头或转折可用 `propose_scene_template`，表达独有机制时用 `propose_custom_scene`。涉及同一切点的移片、调字幕和补转场放同一张卡；独立镜头分卡。读回已采用的骨架再引用新片段 ID。
+4. 配音与对齐。确认骨架和读音词典已采用后，调 `batch_synthesize_narration({ syncVisualTrack: true })`，用 `durationByClip` 和 `visualSynced` 核对真实时长与主画联动。工具未接通时分句用 `synthesize_narration`，按真实时长提议补齐主画。预览切点、词锚与下一幕的气口。
+5. 铺音乐和打点。配音时序稳定后，用 `propose_audio_package` 铺循环底乐，给少数关键变化加微音效并设置人声闪避。无声版用 `propose_silent_pacing` 排阅读时间。具体参数查 `timing_audio`。
+6. 验收与交付。用 `inspect_frames` 逐幕看 PNG，待审修改卡传 `cardId` 抽查投影，逐项修复后复检。如果宿主拒绝待审抽帧，按 `layout_qa` 走试看和采用后复检。用 `preflight_export` 检查目标画幅，无阻断后按需求调用 `export_subtitles` 和 `export_video`，汇报实际文件路径、画幅和未决警告。
+
+## 五套成片主题与字幕
+
+用 `propose_timeline_edit` 提交 `set_visual_theme`，给 `visualTheme` 传完整色板、字体、`presetId` 和 `surfacePattern`。成片主题由作品决定，与工作台外观隔离。
+
+| `presetId`       | 场景               | `surfacePattern` | `background` / `foreground` / `accent` | `fontFamily` |
+| ---------------- | ------------------ | ---------------- | -------------------------------------- | ------------ |
+| `cyber_dark`     | 暗底代码、深空系统 | `dots`           | #0b101b / #f8fafc / #38bdf8            | sans-serif   |
+| `draft_paper`    | 手绘纸稿、科普     | `paper`          | #f7f3ea / #1c1917 / #d97706            | serif        |
+| `blueprint`      | 工程蓝图、链路拆解 | `blueprint`      | #0d2542 / #e0f2fe / #38bdf8            | sans-serif   |
+| `review_light`   | 同尺度数据对比     | `grid`           | #f4f6f9 / #0f172a / #10b981            | sans-serif   |
+| `editorial_warm` | 论文精读、课程口播 | `clean`          | #fafaf7 / #18181b / #6366f1            | sans-serif   |
+
+默认推荐 `subtitleStyle: "cinema"`。在旁白 `text` 写 `**缓存命中**` 只突出关键术语，默认使用成片强调色，可用 `subtitleHighlightColor` 调对比度。双语译文填在同一候选的 `secondaryText`，共享台词时间，导出时传 `bilingual: true`。复杂背景先压暗字幕下方，仍读不清时选择 `bar` 底条或 `pill` 胶囊。字号受画幅和行长影响，缩句后检查实帧。
+
+## 接到返修反馈
+
+用 `inspect_clip` 确认采用候选、元素、锁和锚点。修改代码前用 `read_custom_scene_source` 读取采用候选的 `path`（只限作品 `scenes/` 及暂存区）。若宿主尚未接通源码工具，请创作者提供目标源码。按反馈提议最小变动，复用无关镜头和候选。抽检修改点、前后切点与相连的词锚动作，复检问题涉及的画幅。
+
+时间轴使用整数 `60,000 ticks/s`。禁止直改 `linetest.json`、解锁定稿、访问作品外路径（含 `~/.linetest/config.json`）。所有改动走宿主校验的修改卡，创作者接受后生效；宿主可能按权限档自动接受并保留修改卡。遇到 `blocked_by_lock` 就停止该调整并报告片段。工具返回未接通或执行失败时，只报告实际完成的步骤。

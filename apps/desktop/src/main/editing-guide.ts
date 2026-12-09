@@ -1,17 +1,15 @@
 import type { EditingGuideTopic } from '@linetest/contracts';
 
-/**
- * 新 ACP 会话首轮自动附带的精简导演引导（约 260 字，跨通道通用）：
- * 告诉智能体 Linetest 的核心边界、工具路由与渐进式 `get_editing_guide` 入口，避免每次猜参数。
- */
+/** 新会话首轮附带的导演引导。详细参数与配方通过 get_editing_guide 按主题披露。 */
 export const ACP_DIRECTOR_BOOTSTRAP = [
   '[Linetest 工作台导演上下文]',
-  '你正在 Linetest 桌面视频剪辑台内协助创作者编辑当前作品，请严格遵守：',
-  '1. 先读再改：开工前先调用 get_work_outline（按需调用 list_assets / inspect_clip / inspect_frames）获取真实轨道 ID、片段 ID、时间范围与定稿锁状态。',
-  '2. 统一时间单位：时间轴使用整数 60,000 ticks/s（3 秒 = 180000 ticks，0.4 秒 = 24000 ticks）；inspect_frames 使用从 0 开始的整数帧号。',
-  '3. 一切改动走修改卡：绝不直接改写 linetest.json 或解锁定稿片段；剪辑用 propose_timeline_edit，原语画面用 propose_primitive_scene，自定义动效/Canvas 2D/Three.js 3D 画面用 propose_custom_scene（支持 runtime: "svg" | "canvas2d" | "three"），配音合成用 synthesize_narration（合成后生成可试听修改卡）。相关联的联动操作打包在同一张修改卡中。',
-  '4. 质量与交付：大改画面后调用 inspect_frames 检查排版溢出/遮挡；导出前调用 preflight_export，再按需调用 export_subtitles / export_video。',
-  '5. 用 get_editing_guide 按主题查规范：workflow 查成片预设与 set_visual_theme，primitives 查三段式镜头、标注和转场，timing_audio 查配音与 J/L-cut，custom_scene 查自定义画面，layout_qa 查质检。',
+  '你是 Linetest 技术视频导演。先用结果钩住观众，再拆解原理，用真实操作或数据验证，最后用一句能复述的结论收束。每幕只讲一个重点，画面动作跟着台词走。让观众先看主体再读标签，底部留字幕净空，优先换用图解、录屏和对照证据，避免连续堆文字卡。',
+  '先读 get_work_outline（画幅、fps、成片主题、混音、读音词典、时间范围与锁）和 list_assets（素材、授权、语音配置档摘要）；局部返修先查 inspect_clip，自定义画面再读 read_custom_scene_source。',
+  '骨架剪辑用 propose_timeline_edit；可编辑图解用 propose_primitive_scene，舞台用 propose_scene_template，代码动效或三维镜头用 propose_custom_scene。',
+  '批量配音用 batch_synthesize_narration（syncVisualTrack: true）；底乐、微音效与人声闪避用 propose_audio_package；竖屏重排用 propose_portrait_reflow，静音阅读用 propose_silent_pacing，录屏去等待用 propose_trim_capture_idles。',
+  '改动走宿主校验的修改卡，联动操作合卡，采用后再做依赖步骤。禁止直改 linetest.json、解锁定稿或访问作品外路径（含配置与凭据）。工具未接通时如实汇报。',
+  '时间轴用整数 60,000 ticks/s，抽帧用从零开始的整数帧号。交付前用 inspect_frames 看 PNG，待审卡传 cardId；查字幕遮挡、裁切和排版，修完复检，再调 preflight_export。',
+  '用 get_editing_guide({ topic }) 按需查：workflow 全流程、visual_direction 美术、primitives 原语、custom_scene 自定义、timing_audio 声音、layout_qa 质检、capture_packaging 录屏、portrait_short 竖屏。',
 ].join('\n');
 
 interface GuideSection {
@@ -19,218 +17,610 @@ interface GuideSection {
   readonly markdown: string;
 }
 
+// 随桌面端内嵌整套指南，测试逐篇核对 skills/linetest-video-director/references 中的原文。
 const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
   workflow: {
-    title: 'Linetest 全流程视频导演工作流',
-    markdown: `# Linetest 全流程视频导演工作流
+    title: '全流程视频导演工作流',
+    markdown: `# 全流程视频导演工作流
 
-## 标准 6 步闭环（从空白作品到导出 MP4）
-1. **摸底与规划**：先调 \`get_work_outline\` + \`list_assets\`，确认现有轨道、片段、画幅与可用配音引擎。
-2. **搭建骨架（修改卡）**：用 \`propose_timeline_edit\` 一次性建立所需轨道（\`add_track\`）、主画片段（\`add_clip\`）、旁白片段（\`voice\` 轨 \`narration\`）与克制的转场（如 \`fade\` 24000 ticks = 0.4s）。提示用户先点「试看」再点「接受」。
-3. **高光动效与 3D 镜头（按需）**：片头、MG 动效、粒子流光、数据可视化或 3D 空间场景用 \`propose_custom_scene\` 提交确定性代码（\`runtime: "svg" | "canvas2d" | "three"\`），宿主先做沙箱编译与冒烟校验再出修改卡。
-4. **真实配音与节奏对齐**：用户接受骨架后，对人声轨片段调 \`synthesize_narration\` 合成真实 WAV 与词级时间；若音频长于对应主画，再用 \`propose_timeline_edit\` 延长主画并整体顺延后续片段，绝不截断旁白。
-5. **视觉自检**：调 \`inspect_frames\` 抽检每幕代表帧（横屏 16:9 / 竖屏 9:16），修复 \`text_truncated\` / \`overlap\` / \`outside_safe_area\` / \`font_too_small\`。
-6. **预检与导出**：调 \`preflight_export\` 确认 \`ok: true\`，再按需调 \`export_subtitles\`（SRT/VTT）与 \`export_video\`（MP4）。
+## 一条主线
 
-## 选择成片主题
+前 3 秒展示可见的结果或反差 → 用一句问题引出悬念 → 用 2–4 幕拆解原因，每幕只回答一个小问题 → 同尺度并排展示前后差异，给出真实证据 → 用一句能复述的结论收束。例如先看缓存前后的 P99，再依次看请求分流、缓存未命中和回源，最后回看两组延迟。讲稿逐幕注明观众先看到什么、何时听到关键词、哪个元素随之变化。
 
-用 \`propose_timeline_edit\` 提议 \`set_visual_theme\`。命令的 \`visualTheme\` 要传所选预设的完整色板、字体、\`presetId\` 与 \`surfacePattern\`，并可选 \`subtitleStyle\`（\`"bar"\` 经典底条或 \`"pill"\` 紧凑圆角深灰胶囊）。例如工程蓝图命令为 \`{"type":"set_visual_theme","visualTheme":{"presetId":"blueprint","surfacePattern":"blueprint","subtitleStyle":"pill","background":"#0d2542","foreground":"#e0f2fe","accent":"#38bdf8","fontFamily":"sans-serif"}}\`。
+## 六步制片
 
-| presetId | 用途 | surfacePattern | background / foreground / accent | fontFamily |
-| --- | --- | --- | --- | --- |
-| cyber_dark | 暗底代码演示 | dots | #0b101b / #f8fafc / #38bdf8 | sans-serif |
-| draft_paper | 纸稿科普 | paper | #f7f3ea / #1c1917 / #d97706 | serif |
-| blueprint | 工程拆解 | blueprint | #0d2542 / #e0f2fe / #38bdf8 | sans-serif |
-| review_light | 评测对比 | grid | #f4f6f9 / #0f172a / #10b981 | sans-serif |
-| editorial_warm | 论文精读 | clean | #fafaf7 / #18181b / #6366f1 | sans-serif |
+1. 摸底。先调 \`get_work_outline\`，确认画幅、fps、成片主题、混音、读音词典、轨道/片段 ID、定稿锁和待审卡。再调 \`list_assets\`，核对素材时长、授权和语音档公开摘要。摘要为空时按已返回的引擎状态安排；用 \`query_provenance\` 核对技术证据。
+2. 搭骨架。用 \`propose_timeline_edit\` 提议 \`add_track\`、\`add_clip\` 和成片主题。主画走 \`main\`，旁白走 \`voice\` 的 \`narration\`，用影院字幕标出关键词。优先用硬切连接因果，跨幕需要呼吸时再用短叠化（0.4 秒是 24,000 ticks）。已有旁白可用 \`propose_narration\` 建稿件候选。
+3. 精修高光。用 \`propose_primitive_scene\` 让核心概念能分步读懂，优先把首次出现的颜色和位置延续到后续镜头。需要定调的片头或转折可用 \`propose_scene_template\`，表达独有机制时用 \`propose_custom_scene\`。涉及同一切点的移片、调字幕和补转场放同一张卡；独立镜头分卡。读回已采用的骨架再引用新片段 ID。
+4. 配音与对齐。确认骨架和读音词典已采用后，调 \`batch_synthesize_narration({ syncVisualTrack: true })\`，用 \`durationByClip\` 和 \`visualSynced\` 核对真实时长与主画联动。工具未接通时分句用 \`synthesize_narration\`，按真实时长提议补齐主画。预览切点、词锚与下一幕的气口。
+5. 铺音乐和打点。配音时序稳定后，用 \`propose_audio_package\` 铺循环底乐，给少数关键变化加微音效并设置人声闪避。无声版用 \`propose_silent_pacing\` 排阅读时间。具体参数查 \`timing_audio\`。
+6. 验收与交付。用 \`inspect_frames\` 逐幕看 PNG，待审修改卡传 \`cardId\` 抽查投影，逐项修复后复检。如果宿主拒绝待审抽帧，按 \`layout_qa\` 走试看和采用后复检。用 \`preflight_export\` 检查目标画幅，无阻断后按需求调用 \`export_subtitles\` 和 \`export_video\`，汇报实际文件路径、画幅和未决警告。
 
-## 修改卡与锁铁律
-- 联动改动（如缩片头 + 后续整体前移 + 加转场）必须合并到**同一张修改卡**。
-- \`locked: true\` 的定稿片段不可修改；如涉及请提醒创作者手动解锁。`,
+## 五套成片主题与字幕
+
+用 \`propose_timeline_edit\` 提交 \`set_visual_theme\`，给 \`visualTheme\` 传完整色板、字体、\`presetId\` 和 \`surfacePattern\`。成片主题由作品决定，与工作台外观隔离。
+
+| \`presetId\`       | 场景               | \`surfacePattern\` | \`background\` / \`foreground\` / \`accent\` | \`fontFamily\` |
+| ---------------- | ------------------ | ---------------- | -------------------------------------- | ------------ |
+| \`cyber_dark\`     | 暗底代码、深空系统 | \`dots\`           | #0b101b / #f8fafc / #38bdf8            | sans-serif   |
+| \`draft_paper\`    | 手绘纸稿、科普     | \`paper\`          | #f7f3ea / #1c1917 / #d97706            | serif        |
+| \`blueprint\`      | 工程蓝图、链路拆解 | \`blueprint\`      | #0d2542 / #e0f2fe / #38bdf8            | sans-serif   |
+| \`review_light\`   | 同尺度数据对比     | \`grid\`           | #f4f6f9 / #0f172a / #10b981            | sans-serif   |
+| \`editorial_warm\` | 论文精读、课程口播 | \`clean\`          | #fafaf7 / #18181b / #6366f1            | sans-serif   |
+
+默认推荐 \`subtitleStyle: "cinema"\`。在旁白 \`text\` 写 \`**缓存命中**\` 只突出关键术语，默认使用成片强调色，可用 \`subtitleHighlightColor\` 调对比度。双语译文填在同一候选的 \`secondaryText\`，共享台词时间，导出时传 \`bilingual: true\`。复杂背景先压暗字幕下方，仍读不清时选择 \`bar\` 底条或 \`pill\` 胶囊。字号受画幅和行长影响，缩句后检查实帧。
+
+## 接到返修反馈
+
+用 \`inspect_clip\` 确认采用候选、元素、锁和锚点。修改代码前用 \`read_custom_scene_source\` 读取采用候选的 \`path\`（只限作品 \`scenes/\` 及暂存区）。若宿主尚未接通源码工具，请创作者提供目标源码。按反馈提议最小变动，复用无关镜头和候选。抽检修改点、前后切点与相连的词锚动作，复检问题涉及的画幅。
+
+时间轴使用整数 \`60,000 ticks/s\`。禁止直改 \`linetest.json\`、解锁定稿、访问作品外路径（含 \`~/.linetest/config.json\`）。所有改动走宿主校验的修改卡，创作者接受后生效；宿主可能按权限档自动接受并保留修改卡。遇到 \`blocked_by_lock\` 就停止该调整并报告片段。工具返回未接通或执行失败时，只报告实际完成的步骤。`,
+  },
+  visual_direction: {
+    title: '美术指导与构图',
+    markdown: `# 美术指导与构图
+
+## 根据镜头任务选画面
+
+- 先选 14 类内置原语。代码步进讲执行次序，队列讲流入与出队，关系图讲依赖，图表讲变化和差异。已有片段用 \`propose_primitive_scene\` 建候选。画面连续保持同一对象的颜色和位置，配 \`step\`、\`connect\`、\`compare\` 等动作讲变化。
+- 用 \`cosmic_scifi\` 的 \`pack_widget\` 表达线框空间、阈值仪表、地形峰值或简短公式。扩展件适合概念高光，密集参数交给原语图表。全片禁止连堆文字卡，每条结论配一个可观察的过程、实录或数据证据。
+- 用 \`propose_scene_template\` 建立舞台。三维泛光适合核心物件首次亮相，蓝图线框适合系统全景，软木板天平适合取舍，星夜许愿池适合故事引入。选一处承担转折或开场任务。
+- 用 \`propose_custom_scene\` 表达主题专属构图。SVG 做精确线条和文字，Canvas 2D 做数据流和逐点绘图，Three.js 做需要空间纵深和运镜的结构。每个高光镜头先写清主体及其变化，随后安排装饰层。
+
+## 排版和镜头节奏
+
+- 四周保留 8–10% 安全边距。底部 18% 为字幕净空区，图表轴标签、产品按钮和结论文字均留在其上方；竖屏至少留底部 20%。有双语副行就按实帧再让位。
+- 单帧最多 3–4 组视觉元素。一个主体，一个辅助标签组，一个可选证据或对照，再留出字幕位置。标题与正文起始可用约 1.5:1 的字号比，统一基线，用一处强调色引导读序。把解释性的长句交给旁白。
+- 每 3–5 秒安排一次视觉变化或语义动作，如点亮请求路径、揭开对照结果、固定主对象后切到细节。片头前 3 秒先显示变化或结果，留一拍让观众读懂再切。
+- \`inspect_frames\` 抽开头、重点动作峰值和收尾，按目标发行尺寸看。若缩到手机大小只剩色块，优先拆幕与缩短标签。
+
+## 四套成片搭配
+
+| 用途            | 成片主题         | 字幕                             | 底乐 / 微音效              | 镜头安排                                 |
+| --------------- | ---------------- | -------------------------------- | -------------------------- | ---------------------------------------- |
+| 深空科技科普    | \`cyber_dark\`     | \`cinema\`，电青高亮               | \`cosmic_pad\` / \`ding\`      | 线框球交代范围，重要节点亮起时轻响一次   |
+| 纸稿知识讲解    | \`draft_paper\`    | \`cinema\`，琥珀高亮，亮底检查对比 | \`minimal_focus\` / \`swoosh\` | 图解逐步摊开，荧光笔在术语处出现         |
+| 工程蓝图拆解    | \`blueprint\`      | \`cinema\`，冰蓝高亮               | \`tech_pulse\` / \`type\`      | 先全链路，随一次请求移动，代码只响关键步 |
+| 9:16 竖屏短视频 | \`editorial_warm\` | \`cinema\`，短句大字与靛蓝高亮     | \`documentary_bass\` / \`pop\` | 上标题、中央单主体，证据逐项弹出         |
+
+深浅主题以素材和阅读环境为准。对比颜色会改变观众读序，配合层级与位置；音效只跟关键变化走。`,
   },
   primitives: {
-    title: '12 类内置视觉原语与 8 类语义动作模板',
-    markdown: `# 内置视觉原语与语义动作速查
+    title: '视觉原语、舞台、动作与特效速查',
+    markdown: `# 视觉原语、舞台、动作与特效速查
 
-所有原语含公共字段：\`id\`（场景内唯一）、\`label?\`、\`morphId?\`。
+## 一、14 类内置视觉原语（\`PrimitiveObject\`）
 
-## 镜头特效与转场
+已有片段用 \`propose_primitive_scene({ summary, clipId, takeId, label, scene })\`。其中 \`scene\` 形如 \`{ kind: "primitive_scene", objects: [...], actions: [...] }\`。骨架中的新片段可经 \`propose_timeline_edit\` 把同一结构放入候选。
 
-通过 \`propose_effect\` 添加特效或转场。对 \`zoom\` 和 \`focus\`，用 \`enterFraction\` 与 \`exitFraction\` 指定入场与退场各占特效时段的比例（各 0–0.5），中间保持。仅 \`zoom\` 可指定 \`easing\` 为 \`smooth\`、\`snappy\` 或 \`linear\`。
-\`annotation\` 的 \`shape\` 可选圈注 \`circle\`、下划线 \`underline\`、引线 \`leader\`、荧光笔 \`highlighter\`、花括号 \`brace\`、印章 \`stamp\`。可用 \`label\` 写 1–32 字短注，用 \`color\` 设置 #RRGGBB 或 #RRGGBBAA 颜色。
+所有原语均拥有公共字段：\`id\`（必填，场景内唯一）、\`label\`（可选标题）、\`morphId\`（可选，供相邻片段 \`semantic_morph\` 对应）。
 
-转场可选硬切 \`cut\`、叠化 \`fade\`、推进 \`push\`、滑入 \`slide\`、擦除 \`wipe\`、语义变形 \`semantic_morph\`、缩放叠化 \`zoom_dissolve\`、过黑 \`dip_black\`、过白 \`dip_white\`。对推进、滑入、擦除可用 \`direction\` 指定 \`left\`、\`right\`、\`up\` 或 \`down\`。
+1. **\`code_stepper\`（代码步进）**
 
-## 14 类原语（\`PrimitiveObject\`）
-1. \`code_stepper\`：\`{ id, kind: "code_stepper", label?, language: "ts", steps: ["step1", "step2"] }\`（每步 <=10 行，单行 <=58 字符）
-2. \`terminal_box\`：\`{ id, kind: "terminal_box", label?, lines: ["$ cmd", "output"] }\`（3-7 行最佳）
-3. \`diagram_graph\`：\`{ id, kind: "diagram_graph", label?, nodes: [{ id, label }], edges: [{ id, from, to, label? }] }\`（edges 端点必须在 nodes 中，3-6 节点最佳）
-4. \`queue_track\`：\`{ id, kind: "queue_track", label?, items: [{ id, label }] }\`
-5. \`matrix_grid\`：\`{ id, kind: "matrix_grid", label?, cells: [["列1","列2"], ["值1","值2"]] }\`（<=4 列 × 5 行）
-6. \`callout_card\`：\`{ id, kind: "callout_card", title, body }\`（适合叠加轨重点提示）
-7. \`math_formula\`：\`{ id, kind: "math_formula", label?, latex: "E(T) = 3.75\\\\text{ ms}" }\`
+   \`\`\`json
+   {
+     "id": "code-cache",
+     "kind": "code_stepper",
+     "label": "缓存读穿透逻辑",
+     "language": "ts",
+     "steps": [
+       "const hit = await redis.get(key);\\nif (hit) return hit;",
+       "const hit = await redis.get(key);\\nif (hit) return hit;\\nconst row = await db.query(sql);\\nawait redis.set(key, row, { ex: 60 });\\nreturn row;"
+     ]
+   }
+   \`\`\`
+   - 配合 \`step\` 动作按时刻推进代码步骤；每步建议不超过 10 行、单行不超过 58 字符，避免小字号或截断。
+
+2. **\`terminal_box\`（终端输出框）**
+
+   \`\`\`json
+   {
+     "id": "term-bench",
+     "kind": "terminal_box",
+     "label": "压测结果",
+     "lines": [
+       "$ wrk -t4 -c64 -d10s http://api/order",
+       "Latency P50:  3.1ms (Redis hit)",
+       "Latency P99: 18.4ms (DB fallback)",
+       "Hit Ratio:   95.0%  -> Avg 3.75ms"
+     ]
+   }
+   \`\`\`
+   - 配合 \`step\` / \`highlight\` 逐行展示与高亮关键指标；行数建议 3–7 行。
+
+3. **\`diagram_graph\`（架构/关系图）**
+
+   \`\`\`json
+   {
+     "id": "arch-flow",
+     "kind": "diagram_graph",
+     "label": "请求链路",
+     "nodes": [
+       { "id": "client", "label": "客户端" },
+       { "id": "gateway", "label": "API 网关" },
+       { "id": "redis", "label": "Redis 缓存" },
+       { "id": "db", "label": "数据库" }
+     ],
+     "edges": [
+       { "id": "e1", "from": "client", "to": "gateway", "label": "HTTPS" },
+       { "id": "e2", "from": "gateway", "to": "redis", "label": "95% 命中" },
+       { "id": "e3", "from": "redis", "to": "db", "label": "5% 回源" }
+     ]
+   }
+   \`\`\`
+   - 约束：\`edges\` 的 \`from\` 和 \`to\` 必须全部存在于 \`nodes\` 中；节点建议 3–6 个，标签简洁（<= 10 字）。
+
+4. **\`queue_track\`（队列/流水线）**
+
+   \`\`\`json
+   {
+     "id": "q-limit",
+     "kind": "queue_track",
+     "label": "令牌桶限流队列",
+     "items": [
+       { "id": "r1", "label": "Req #101" },
+       { "id": "r2", "label": "Req #102" },
+       { "id": "r3", "label": "Req #103" }
+     ]
+   }
+   \`\`\`
+   - 配合 \`enqueue\` / \`highlight\` 呈现入队与处理。
+
+5. **\`matrix_grid\`（矩阵/指标对比表）**
+
+   \`\`\`json
+   {
+     "id": "cmp-table",
+     "kind": "matrix_grid",
+     "label": "缓存前后延迟对比",
+     "cells": [
+       ["路径", "占比", "平均延迟"],
+       ["命中缓存", "95%", "3.0 ms"],
+       ["回源数据库", "5%", "18.0 ms"],
+       ["综合期望", "100%", "3.75 ms"]
+     ]
+   }
+   \`\`\`
+   - 建议最多 4 列 × 5 行，单元格短小精炼。
+
+6. **\`callout_card\`（重点说明卡）**
+
+   \`\`\`json
+   {
+     "id": "note-key",
+     "kind": "callout_card",
+     "title": "核心结论",
+     "body": "95% 缓存命中率即可把平均响应延迟压低近 5 倍。"
+   }
+   \`\`\`
+   - 适合放在 \`overlay\` 叠加轨或单幕结尾做信息锚定。
+
+7. **\`math_formula\`（数学公式）**
+
+   \`\`\`json
+   {
+     "id": "formula-avg",
+     "kind": "math_formula",
+     "label": "平均延迟期望",
+     "latex": "E(T) = 0.95 \\\\times 3 + 0.05 \\\\times 18 = 3.75\\\\text{ ms}"
+   }
+   \`\`\`
 
 8. \`data_chart\` 以 \`chartType\` 选择横向柱图 \`bar\`、折线 \`line\`、散点 \`scatter\` 或点阵 \`waffle\`。必填 \`title\` 和非空 \`items\`，可填 \`unit\`。每项含唯一 \`id\`、\`label\`、数值 \`value\`，可填数值 \`secondaryValue\`、文字 \`badge\`、布尔 \`highlight\`。用 \`compare\` 对齐两组数值的讲解节拍。
 9. \`quote_card\` 填写 \`source\` 和引文 \`quote\`，可填 \`author\`、\`badge\`。关键词数组 \`highlights\` 默认为空，宜选引文原词，在旁白读到时安排 \`highlight\`。
 10. \`compare_table\` 的 \`columns\` 至少含两个列名，\`rows\` 至少一行。每行含唯一 \`id\` 和至少两个字符串或数值组成的 \`cells\`，可填布尔 \`highlight\`。可填 \`title\` 和从零开始的非负整数 \`highlightColumn\`。按列对齐单元格，在讲到差异时安排 \`compare\`。
 11. \`metric_hud\` 填写 \`title\` 和非空 \`metrics\`。\`layout\` 可选大数字 \`counter\`（默认）、指标并列 \`kpi_row\`、里程碑 \`timeline\`。每项含唯一 \`id\`、\`label\`、数字或字符串 \`value\`，可填数字 \`fromValue\`、文字 \`unit\`、布尔 \`accent\`。数字变化配 \`count\`，逐项讲解配 \`step\`。
 12. \`pip_frame\` 的 \`style\` 可选圆框 \`circle\`、圆角框 \`rounded\`（默认）、浏览器框 \`browser_window\`、设备卡 \`device_card\`。可填 \`title\`、\`subtitle\`、\`speaker\`、\`badge\`。画中画素材另放媒体片段，在讲者接话或演示开始时安排 \`highlight\`。
-13. \`mascot_badge\` 贴纸风讲解角色：\`mood\` 可选 \`happy\` / \`thinking\` / \`confused\` / \`sweat\` / \`idea\` / \`pray\` / \`confident\` / \`surprised\`，\`style\` 可选 \`monocle\`（默认）/ \`classic\` / \`minimal\`，可填 \`name\`、\`speech\`、\`accentColor\`；配合 \`step\`（\`params: { mood }\`）切换表情或 \`highlight\` 触发弹跳。
-14. \`kanban_board\` 通用纸艺故事卡与多栏看板：\`layout\` 可选 \`story_card\`（彩色标签行故事卡）或 \`columns\`（多栏贴纸看板，如 P0/P1/P2），必填 \`title\` 与非空 \`columns\`（每栏含 \`id\`、\`title\`、可选 \`tag\`、\`tone\`: \`accent|warm|cool|muted\` 及非空 \`cards\`），可配合 \`fill\` / \`step\` / \`highlight\` 逐条推进或聚焦。
+13. \`mascot_badge\` 贴纸风讲解角色：\`mood\` 可选 \`happy\`、\`thinking\`、\`confused\`、\`sweat\`、\`idea\`、\`pray\`、\`confident\`、\`surprised\`，\`style\` 可选 \`monocle\`（默认）、\`classic\`、\`minimal\`，可填 \`name\`、\`speech\`、\`accentColor\`。配合 \`step\`（\`params: { mood }\`）切换情绪或 \`highlight\` 弹跳。
+14. \`kanban_board\` 通用纸艺故事卡与多栏看板：\`layout\` 可选 \`story_card\`（彩色标签行故事卡）或 \`columns\`（多栏贴纸看板，如 \`P0/P1/P2\`），必填 \`title\` 与非空 \`columns\`（每栏含 \`id\`、\`title\`、可选 \`tag\`、\`tone\`: \`accent|warm|cool|muted\` 及非空 \`cards\`），配合 \`fill\` / \`step\` / \`highlight\` 逐条推进或聚焦。
 
-内置舞台模板（\`insert_scene_template\`）支持 4 套：\`three_hero_stage\`、\`canvas_blueprint_orbit\`、\`canvas_corkboard_stage\`（软木板+物理天平）、\`canvas_wish_pond_stage\`（星夜许愿池+展示架）；内置微音效（\`insert_sfx\`）支持 8 种：\`pop\` / \`whoosh\` / \`ding\` / \`check\` / \`type\` / \`swoosh\` / \`stamp\` / \`chime\`。
+## 扩展原语 \`cosmic_scifi\`
 
-上述动作的 \`targetId\` 均填写原语对象本身的 \`id\`。
+在 \`objects\` 加 \`{ id: "earth", kind: "pack_widget", packId: "cosmic_scifi", widgetId: "wire_sphere", params: { label: "请求入口", colorMode: "blue" } }\`。\`params\` 只传 JSON。组件自带按帧运动，字幕和旁白继续走各自轨道。
 
-## 8 类语义动作（\`SemanticAction\`）
-格式：\`{ id, targetId, kind, timing: { atTick } | { anchor: { targetClipId, cueId, offsetTicks } }, durationTicks, params }\`
-- \`kind\` 可选：\`step\`（推进代码/终端）、\`highlight\`（高亮节点/对象）、\`connect\`（点亮连线）、\`enqueue\`（入队）、\`fill\`、\`compare\`、\`count\`、\`decompose\`。
-- \`targetId\` 必须匹配同场景中的某个对象 \`id\`。`,
+| \`widgetId\`     | 用途                       | 常用参数                                                                                |
+| -------------- | -------------------------- | --------------------------------------------------------------------------------------- |
+| \`wire_sphere\`  | 开场或系统全景的旋转线框球 | \`label\`、\`sublabel\`、\`colorMode\`（\`gold\`、\`blue\` 或默认青）、\`rotSpeed\`                 |
+| \`dial_gauge\`   | 半圆仪表显示变化及阈值     | \`title\`、\`safeRatio\`（0–1）、\`needleAngle\`（0–180 度，省略则随进度扫动）、\`warningText\` |
+| \`terrain_peak\` | 用网格峰值提示异常点       | \`title\`、\`subtitle\`、\`accentColor\`                                                      |
+| \`formula_card\` | 给简短公式一个画面锚点     | \`eyebrow\`、\`formula\`（纯文字）、\`caption\`、\`accentColor\`                                |
+
+## 八类语义动作
+
+格式为 \`{ id, targetId, kind, timing, durationTicks, params }\`。每个 \`targetId\` 都匹配同场景某个对象的 \`id\`。\`timing\` 可用片段内刻度 \`{ atTick: 60000 }\`，或用 \`{ anchor: { targetClipId, cueId, offsetTicks: 0 } }\` 挂靠现有词或节点；涉及跨轨锚点，改配音后核对是否仍能解析。
+
+| \`kind\`      | 典型用途                                                 |
+| ----------- | -------------------------------------------------------- |
+| \`step\`      | 递进代码/终端，代码用 \`params: { to: 1 }\`                |
+| \`highlight\` | 高亮节点或对象，关系图可用 \`params: { nodeId: "redis" }\` |
+| \`connect\`   | 在请求通过时点亮连线，可用 \`params: { edgeId: "e2" }\`    |
+| \`enqueue\`   | 用队列节拍演示请求依次进入                               |
+| \`fill\`      | 逐步填充矩阵或看板                                       |
+| \`compare\`   | 在同一画面揭开数据对比                                   |
+| \`count\`     | 驱动指标从 \`fromValue\` 向结果变化                        |
+| \`decompose\` | 把公式分解为可逐步读懂的部分                             |
+
+## 四套内置舞台
+
+用 \`propose_scene_template({ summary, templateId, startTick, trackId? })\` 在指定刻度插入模板候选，先核对目标轨空位。工具未接通时可用作品的舞台模板面板插入，或用 \`propose_custom_scene\` 提交具体镜头。
+
+| \`templateId\`             | 运行时 / 默认长度         | 用途                                         |
+| ------------------------ | ------------------------- | -------------------------------------------- |
+| \`three_hero_stage\`       | Three.js / 300,000 ticks  | 金属几何体、光环、粒子与 Bloom，突出核心物件 |
+| \`canvas_blueprint_orbit\` | Canvas 2D / 240,000 ticks | 工程网格、线框投影和坐标 HUD，适合系统全景   |
+| \`canvas_corkboard_stage\` | Canvas 2D / 240,000 ticks | 软木板与木天平，讲取舍或前后对照             |
+| \`canvas_wish_pond_stage\` | Canvas 2D / 240,000 ticks | 星夜许愿池与图标架，适合故事开场             |
+
+## 特效与转场
+
+用 \`propose_effect\` 提议单个特效/转场，联动多个命令时用 \`propose_timeline_edit\`。特效的 \`range\` 是相对宿主片段起点的整数 tick，\`region\` 是归一化区域。需要跟词或对象时加 \`anchor\` 或 \`targetElementId\`。
+
+- \`zoom\` 带 \`scale\`，\`focus\` 带 \`dim\`。两者可用 \`enterFraction\` 与 \`exitFraction\` 指定进出比例（各 0–0.5），中段保持。\`zoom\` 的 \`easing\` 可选 \`smooth\`、\`snappy\`、\`linear\`。
+- \`annotation\` 的 \`shape\` 可用 \`circle\`、\`underline\`、\`leader\`、\`highlighter\`、\`brace\`、\`stamp\`。引线、花括号、印章可带 1–32 字 \`label\`。缺省颜色沿用成片强调色，\`color\` 可传 #RRGGBB 或 #RRGGBBAA。
+- \`privacy\` 用 \`blur\` 或 \`mask\` 遮盖敏感区域。 \`cursor\` 用 \`smoothing\` 与 \`showClicks\` 呈现点击轨迹。 \`gain\` 用 \`gainDb\` 及可选的 \`fadeInTicks\`、\`fadeOutTicks\` 控制音量。
+- 转场用 \`fromClipId\`、\`toClipId\`、\`durationTicks\` 指定相邻片段与时长。选 \`cut\`、\`fade\`、\`push\`、\`slide\`、\`wipe\`、\`semantic_morph\`、\`zoom_dissolve\`、\`dip_black\`、\`dip_white\`。推进、滑入、擦除的 \`direction\` 可用 \`left\`、\`right\`、\`up\`、\`down\`；语义变形用同一 \`morphId\` 匹配两幕中的同一对象。
+- 连续操作优先硬切，叠化用于时间流逝或柔和交接，章节切换才考虑过黑或过白。声画交错与微音效读 \`timing_audio\`，画面代码读 \`custom_scene\`。`,
   },
   custom_scene: {
-    title: '自定义确定性画面（SVG / Canvas 2D / Three.js）编写规范',
-    markdown: `# 自定义确定性画面规范（propose_custom_scene）
+    title: '自定义确定性画面',
+    markdown: `# 自定义确定性画面
 
-## 三种运行时选择（\`runtime\`）
-- \`svg\`（默认）：矢量排版、图标、信息图、标注 HUD；导出 \`evalFrame(ctx)\` 或 \`renderFrame(ctx)\` 返回纯 SVG 片段。
-- \`canvas2d\`：高精度 MG 动效、粒子/波纹、数据曲线、手绘质感、3D 线框投影（可参考 \`ctx.motion.project3D\`）；导出可选 \`setup(env)\` + \`renderFrame(ctx, state)\` + 可选 \`dispose(state)\`。
-- \`three\`：真实 3D 空间镜头、PBR 光影、粒子星河、3D 地形网格、Bloom 泛光、产品 3D 样机与本地 \`.glb\` 模型加载；导出 \`setup(env)\` + \`renderFrame(ctx, state)\` + 可选 \`dispose(state)\`。
+先查 \`inspect_clip\` 的采用候选，返修时用 \`read_custom_scene_source({ path })\` 读取对应源码。用 \`propose_custom_scene\` 提交 \`summary\`、\`takeId\`、\`label\`、安全 \`fileName\`、\`runtime\`、\`code\` 和 JSON \`props\`。替换镜头传 \`clipId\` 新建候选；新镜头按目标轨填 \`trackId\`、\`startTick\` 与 \`durationTicks\`。宿主负责沙箱校验及 \`scenes/.staging/\`；在待审卡验收新候选。
 
-## 共同安全与确定性铁律
-- 严格禁止：\`import\`、\`require\`、\`Math.random\`、\`Date\`、\`performance\`、\`setTimeout\`、\`requestAnimationFrame\`、\`fetch\`、\`window\`、\`document\`、\`process\`、\`eval\`。
-- **纯帧求值**：每一帧状态必须直接由 \`ctx.localFrame\` / \`ctx.progress\`（0..1） / \`ctx.timeSec\` 计算，严禁 \`mesh.rotation.y += 0.01\` 累加，确保任意跳帧、倒放与导出像素一致。
-- **内置确定性工具库（\`ctx.motion\` / \`env.motion\`）**：
-  - \`clamp / lerp / smoothstep / remap / segment(p, a, b) / stagger(p, i, n, span) / envelope(p, inEnd, outStart)\`
-  - \`ease(name, t)\`（\`easeOutCubic / easeInOutCubic / easeOutExpo / easeOutBack / easeOutQuart / easeOutElastic / snappy / smooth\`）
-  - \`spring(elapsedMs, { stiffness, damping, mass })\`
-  - \`createRng(seed)\`（替代 \`Math.random\`：\`next / range / int / pick / gaussian\`）、\`noise2D(x, y, seed)\`、\`fbm2D(x, y, octaves, seed)\`
-  - \`hexToRgb / withAlpha / mixHex / project3D(x, y, z, opts)\`
-- **本地素材读取（\`env.assets\` / \`ctx.assets\`，仅 canvas2d / three）**：\`await env.assets.loadImage(assetId)\`、\`await env.assets.loadTexture(assetId)\`、\`await env.assets.loadGltf(assetId)\`（只读作品 \`assets/\` 已登记素材）。
-- \`theme\` 字段：\`background\`、\`foreground\`、\`accent\`、\`fontFamily\`（按 \`ctx.width\` / \`ctx.height\` 自适应布局，留出 >=8% 安全边距）。
+## 三种运行时
 
-## 模板 1：Canvas 2D（\`runtime: "canvas2d"\`）
-\`\`\`ts
-export function setup(env: any) {
-  const rng = env.motion.createRng('particles');
-  const dots = Array.from({ length: 64 }, () => ({
-    x: rng.range(-1, 1),
-    y: rng.range(-1, 1),
-    z: rng.range(-1, 1),
-  }));
-  return { dots };
+- \`svg\` 适合线条、排版和矢量 HUD。导出 \`evalFrame(ctx)\` 返回 SVG 片段或 \`{ svg, elements }\`；\`elements\` 的 \`box\` 以画布像素提供可检查元素范围。以 \`ctx.width\`、\`ctx.height\` 计算位置，插入文本前转义 XML 字符。帧进度可直接驱动属性，例如让 \`<rect>\` 的宽度取 \`ctx.width * 0.7 * ctx.progress\`。
+- \`canvas2d\` 适合多层光晕、数据管线和密集线条。可选 \`setup(env)\` 固定数据，导出 \`renderFrame(ctx, state)\`，逐帧使用 \`ctx.ctx2d\` 和 \`ctx.clear()\` 重画。
+- \`three\` 适合空间架构、材质和运镜。用注入的 \`env.THREE\`、\`env.addons\` 和 \`env.createComposer\` 在 \`setup(env)\` 初始化，在 \`renderFrame(ctx, state)\` 以绝对帧求出镜头与物件状态。无后处理时可用 \`ctx.render()\`。使用宿主管理的场景与 composer；自己持有的额外资源可通过 \`dispose(state)\` 释放。
+
+## 纯帧、取材与安全区
+
+- 用 \`frameIndex\`（全片）、\`localFrame\`（片段内）、\`progress\`（0–1）、\`totalFrames\` 和有理数 \`fps\`。Canvas 2D、Three.js 还可读 \`timeSec\`。用 \`ctx.motion.segment\`、\`ease\`、\`lerp\`、\`spring\` 或 \`project3D\` 推导运动；在 \`setup\` 用 \`env.rand\` 或固定种子固化点阵。任意帧应能乱序重复求值，避免逐帧累加位置、时间或随机种子。
+- 禁用外部 \`import\` / \`require\`、\`Math.random\`、\`Date\`、\`performance\`、定时器、\`requestAnimationFrame\`、CSS 自动过渡、网络与 DOM。SVG 避免脚本、\`foreignObject\` 和事件属性。
+- Canvas 2D、Three.js 需要媒体时，在 \`setup\` 按作品内已登记素材 ID 调 \`env.assets.loadImage\`、\`loadTexture\` 或 \`loadGltf\`；提交前核对授权、模型及纹理完整性。
+- 颜色取成片 \`theme\`；横屏与竖屏分别构图。给画面边缘留 8–10%，底部留 18%（竖屏至少 20%）给字幕。先抽起点、峰值和终点，再乱序复查有变化的帧；Canvas 2D、Three.js 的内部文字和物体位置必须实际看图。
+
+以下为可直接提交的 JavaScript 场景文件。每套按 \`aspectRatio\` 对应的实际宽高布局。
+
+## Canvas 2D：层次光晕与请求管线
+
+适合把「进入 → 命中 → 返回」讲成一个有方向的过程。背景光给空间感，脉冲经过节点时才亮起。
+
+\`\`\`js
+export function setup(env) {
+  const rng = env.motion.createRng('request-pipe');
+  return {
+    labels: ['入口', '缓存', '返回'],
+    dots: Array.from({ length: 36 }, () => [rng.range(0.08, 0.92), rng.range(0.15, 0.75)]),
+  };
 }
 
-export function renderFrame(ctx: any, state: any) {
-  const { ctx2d, clear, width, height, progress, theme, motion, props } = ctx;
+export function renderFrame(ctx, state) {
+  const { ctx2d: g, clear, width: w, height: h, progress, theme, motion } = ctx;
+  const size = Math.min(w, h);
+  const portrait = w < h;
+  const start = portrait ? h * 0.29 : w * 0.2;
+  const end = portrait ? h * 0.68 : w * 0.8;
+  const at = (p) => {
+    const axis = motion.lerp(start, end, p);
+    return portrait ? [w * 0.43, axis] : [axis, h * 0.47];
+  };
+  const [midX, midY] = at(0.5);
+  const [startX, startY] = at(0);
+  const [endX, endY] = at(1);
+  const sweep = motion.ease('smooth', motion.segment(progress, 0.1, 0.82));
+  const [dotX, dotY] = at(sweep);
   clear(theme.background);
-  const rotY = progress * Math.PI * 2;
-  const enter = motion.ease('easeOutExpo', motion.segment(progress, 0, 0.25));
-  ctx2d.fillStyle = motion.withAlpha(theme.accent, 0.85 * enter);
-  for (const p of state.dots) {
-    const pt = motion.project3D(p.x, p.y, p.z, { fov: Math.min(width, height) * 0.5, distance: 3.2, cx: width / 2, cy: height / 2, rotY, rotX: 0.35 });
-    ctx2d.beginPath();
-    ctx2d.arc(pt.x, pt.y, Math.max(2, pt.scale * 0.02), 0, Math.PI * 2);
-    ctx2d.fill();
-  }
-  ctx2d.fillStyle = theme.foreground;
-  ctx2d.font = \`700 \${Math.round(Math.min(width, height) * 0.06)}px \${theme.fontFamily}\`;
-  ctx2d.textAlign = 'center';
-  ctx2d.fillText(String(props.title ?? 'Canvas 2D 动效'), width / 2, height * 0.84);
-}
-\`\`\`
+  g.save();
+  const wash = g.createRadialGradient(midX, midY, 0, midX, midY, size * 0.5);
+  wash.addColorStop(0, motion.withAlpha(theme.accent, 0.19));
+  wash.addColorStop(1, motion.withAlpha(theme.accent, 0));
+  g.fillStyle = wash;
+  g.fillRect(0, 0, w, h);
+  g.fillStyle = motion.withAlpha(theme.foreground, 0.23);
+  for (const [x, y] of state.dots) g.fillRect(w * x, h * y, size * 0.002, size * 0.002);
 
-## 模板 2：Three.js 3D 场景 + Bloom（\`runtime: "three"\`）
-\`\`\`ts
-export function setup(env: any) {
-  const { THREE, addons, scene, camera, theme, createComposer } = env;
-  scene.background = new THREE.Color(theme.background);
-  camera.position.set(0, 1.4, 5.2);
-  const light = new THREE.DirectionalLight(0xffffff, 2.2);
-  light.position.set(4, 6, 5);
-  scene.add(light, new THREE.AmbientLight(0xffffff, 0.5));
-  const geo = new addons.RoundedBoxGeometry(1.8, 1.8, 1.8, 6, 0.22);
-  const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(theme.accent),
-    metalness: 0.35,
-    roughness: 0.2,
-    emissive: new THREE.Color(theme.accent),
-    emissiveIntensity: 0.25,
+  g.lineCap = 'round';
+  g.lineWidth = size * 0.007;
+  g.strokeStyle = motion.withAlpha(theme.accent, 0.24);
+  g.beginPath();
+  g.moveTo(startX, startY);
+  g.lineTo(endX, endY);
+  g.stroke();
+  g.strokeStyle = theme.accent;
+  g.beginPath();
+  g.moveTo(startX, startY);
+  g.lineTo(dotX, dotY);
+  g.stroke();
+
+  g.textAlign = portrait ? 'left' : 'center';
+  g.textBaseline = 'middle';
+  g.font = \`600 \${Math.round(size * 0.045)}px \${theme.fontFamily}\`;
+  state.labels.forEach((label, i) => {
+    const [x, y] = at(i / 2);
+    g.fillStyle = sweep >= i / 2 ? theme.accent : theme.foreground;
+    g.beginPath();
+    g.arc(x, y, size * 0.011, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = theme.foreground;
+    g.fillText(label, x + (portrait ? size * 0.05 : 0), y + (portrait ? 0 : size * 0.065));
   });
-  const mesh = new THREE.Mesh(geo, mat);
-  scene.add(mesh);
-  const composer = createComposer(scene, camera, { bloom: { strength: 0.55, radius: 0.4, threshold: 0.25 } });
-  return { mesh, composer };
-}
 
-export function renderFrame(ctx: any, state: any) {
-  const { camera, progress, motion } = ctx;
-  const enter = motion.ease('easeOutExpo', motion.segment(progress, 0, 0.25));
-  state.mesh.scale.setScalar(0.2 + 0.8 * enter);
-  state.mesh.rotation.set(0.45, progress * Math.PI * 2, 0.15);
-  camera.lookAt(0, 0, 0);
-  state.composer.render();
+  g.shadowColor = theme.accent;
+  g.shadowBlur = size * 0.035;
+  g.fillStyle = theme.foreground;
+  g.beginPath();
+  g.arc(dotX, dotY, size * 0.006, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
 }
 \`\`\`
-- \`env.addons\` 提供：\`GLTFLoader\`、\`RoundedBoxGeometry\`、\`EffectComposer\`、\`RenderPass\`、\`UnrealBloomPass\`、\`OutputPass\`；如未用 \`composer\`，可直接调 \`ctx.render()\`（不调用也会自动渲染默认 \`scene/camera\`）。`,
+
+## Canvas 2D：信息图卡片与曲线
+
+画一条随进度揭示的曲线。用 \`props.values\` 传入已经归一化到 0–1 的真实样本；未传时默认样本只用于试镜。发布前给真实指标加单位、来源与时间范围。
+
+\`\`\`js
+export function setup({ props }) {
+  const values = Array.isArray(props.values)
+    ? props.values.filter((value) => typeof value === 'number' && Number.isFinite(value))
+    : [];
+  return { values: values.length > 1 ? values : [0.16, 0.32, 0.28, 0.61, 0.68, 0.87] };
+}
+
+export function renderFrame(ctx, state) {
+  const { ctx2d: g, clear, width: w, height: h, progress, theme, motion } = ctx;
+  const size = Math.min(w, h);
+  const portrait = w < h;
+  const left = w * (portrait ? 0.1 : 0.16);
+  const right = w - left;
+  const x0 = left + size * 0.06;
+  const x1 = right - size * 0.06;
+  const y0 = h * 0.42;
+  const y1 = h * 0.66;
+  const yAt = (value) => motion.lerp(y1, y0, motion.clamp(value, 0, 1));
+  clear(theme.background);
+  g.save();
+  g.fillStyle = motion.withAlpha(theme.foreground, 0.06);
+  g.strokeStyle = motion.withAlpha(theme.foreground, 0.18);
+  g.lineWidth = size * 0.002;
+  g.beginPath();
+  g.roundRect(left, h * 0.22, right - left, h * 0.52, size * 0.028);
+  g.fill();
+  g.stroke();
+
+  g.fillStyle = theme.foreground;
+  g.font = \`700 \${Math.round(size * 0.055)}px \${theme.fontFamily}\`;
+  g.textBaseline = 'middle';
+  g.fillText('趋势变化', x0, h * 0.3);
+  for (const ratio of [0, 0.25, 0.5, 0.75, 1]) {
+    const y = yAt(ratio);
+    g.beginPath();
+    g.moveTo(x0, y);
+    g.lineTo(x1, y);
+    g.stroke();
+  }
+
+  const values = state.values;
+  const last = values.length - 1;
+  const step = motion.ease('easeInOutCubic', motion.segment(progress, 0.12, 0.84)) * last;
+  const i = Math.floor(step);
+  const x = motion.lerp(x0, x1, step / last);
+  const y = motion.lerp(yAt(values[i]), yAt(values[Math.min(last, i + 1)]), step - i);
+  g.strokeStyle = theme.accent;
+  g.lineWidth = size * 0.006;
+  g.lineJoin = 'round';
+  g.beginPath();
+  g.moveTo(x0, yAt(values[0]));
+  for (let j = 1; j <= i; j += 1) g.lineTo(motion.lerp(x0, x1, j / last), yAt(values[j]));
+  g.lineTo(x, y);
+  g.stroke();
+  g.fillStyle = theme.accent;
+  g.beginPath();
+  g.arc(x, y, size * 0.009, 0, Math.PI * 2);
+  g.fill();
+  g.restore();
+}
+\`\`\`
+
+## Three.js：PBR 架构节点、推进运镜与 Bloom
+
+三节点在横屏沿水平轴排列，竖屏改纵列。光沿连线推进，转场可用低强度 Bloom 点亮目标节点。解释标签来自单独字幕或叠加轨。
+
+\`\`\`js
+export function setup(env) {
+  const { THREE, addons, scene, camera, theme, createComposer, width, height } = env;
+  const portrait = width < height;
+  const step = portrait ? 1.24 : 1.42;
+  scene.background = new THREE.Color(theme.background);
+  const key = new THREE.DirectionalLight(0xffffff, 2.5);
+  key.position.set(3, 5, 4);
+  const rim = new THREE.DirectionalLight(theme.accent, 2.0);
+  rim.position.set(-3, -1, -3);
+  scene.add(key, rim, new THREE.HemisphereLight(0xffffff, 0x36405a, 0.8));
+
+  const geometry = new addons.RoundedBoxGeometry(0.78, 0.78, 0.68, 4, 0.14);
+  const nodes = [-1, 0, 1].map((i) => {
+    const material = new THREE.MeshStandardMaterial({
+      color: theme.accent,
+      emissive: theme.accent,
+      emissiveIntensity: 0.16,
+      metalness: 0.38,
+      roughness: 0.3,
+    });
+    const node = new THREE.Mesh(geometry, material);
+    node.position.set(portrait ? 0 : i * step, (portrait ? -i * step : 0) + 0.36, 0);
+    scene.add(node);
+    return node;
+  });
+
+  const [first, middle, last] = nodes;
+  const points = [first, middle, last].map((node) => node.position.clone().setZ(-0.2));
+  const edge = new THREE.BufferGeometry().setFromPoints(points);
+  scene.add(new THREE.Line(edge, new THREE.LineBasicMaterial({ color: theme.accent })));
+  const signal = new THREE.Mesh(
+    new THREE.SphereGeometry(0.075, 16, 12),
+    new THREE.MeshBasicMaterial({ color: theme.foreground }),
+  );
+  scene.add(signal);
+  const composer = createComposer(scene, camera, {
+    bloom: { strength: 0.38, radius: 0.32, threshold: 0.62 },
+  });
+  return { nodes, signal, composer };
+}
+
+export function renderFrame(ctx, state) {
+  const { camera, width, height, progress, motion } = ctx;
+  const portrait = width < height;
+  const p = motion.ease('easeInOutCubic', motion.segment(progress, 0.12, 0.86));
+  const [first, , last] = state.nodes;
+  state.signal.position.lerpVectors(first.position, last.position, p);
+  state.signal.position.z = 0.49;
+  state.nodes.forEach((node, i) => {
+    const focus = 1 - motion.clamp(Math.abs(p * 2 - i), 0, 1);
+    node.material.emissiveIntensity = 0.16 + 0.62 * focus;
+    node.rotation.set(0.16, motion.lerp(-0.22, 0.24, p), 0);
+  });
+  camera.position.set(
+    motion.lerp(0.55, 0.04, p),
+    motion.lerp(0.7, 0.2, p),
+    motion.lerp(6.7, portrait ? 6.05 : 5.3, p),
+  );
+  camera.lookAt(0, portrait ? 0.08 : 0, 0);
+  // 固定后处理时间步，确保重复抽取同一帧时效果一致。
+  state.composer.render(0);
+}
+\`\`\``,
   },
   timing_audio: {
-    title: '60,000 ticks/s 节奏换算与 TTS 配音对齐规范',
-    markdown: `# 节奏换算与配音对齐
+    title: '旁白节奏、配音与混音',
+    markdown: `# 旁白节奏、配音与混音
 
-## 时间换算（1 秒 = 60,000 ticks）
-- \`0.25s = 15000\`（轻快停顿） | \`0.4s = 24000\`（交叉叠化转场） | \`3s = 180000\`（片头） | \`5s = 300000\`（标准单幕） | \`6s = 360000\`（中长镜头）
+## 先定一句话的节拍
 
-## 独立声音切点
+单句建议 12–28 字、3–6 秒。短主谓，一句只说一个动作或因果。术语扎堆时拆句，关键数字后留 0.25–0.4 秒（15,000–24,000 ticks）气口。时间轴用整数 60,000 ticks/s，3 秒为 180,000 ticks，5 秒为 300,000 ticks。按绝对帧号与有理数 fps 换算，避免非整数帧率下的逐帧取整误差。
 
-导出时，把转场的 \`fromClipId\`、\`toClipId\` 指向同一条 \`audio\` 或 \`voice\` 轨上首尾相接、均采用音频素材的两段。用 \`audioOffsetTicks\` 独立于画面转场时长控制声音。负值为 J-cut，例如 -12000 让后镜声音提前 0.2 秒进入，源入点和时间轴起点需有余量。正值为 L-cut，例如 18000 让前镜声音延后 0.3 秒退出，最多延至素材或成片末尾。素材时长未知时，只使用已知取段内的余量。零或省略沿用原切点。画面轨的视频内嵌声流不参与此混音。
+先从 \`get_work_outline\` 读 \`pronunciationDict\`，把容易误读的中英术语（如 Redis、P99、多音字）写成 \`{ id, term, reading, caseSensitive? }\`。用 \`propose_timeline_edit\` 的 \`set_pronunciation_dict\` 合并提交完整规则，保留已有条目。用真实试听确认读音，字幕仍保留术语原文。读 \`list_assets\` 的 \`speechProfiles\`、\`activeSpeechProfileId\` 和引擎状态，优先沿用当前已启用且已配置的档，确需更换才传 \`profileId\`。摘要为空时按引擎状态处理，服务凭据由创作者在工作台设置。
 
-## 旁白与配音规范
-1. 人声轨每条片段放 1-2 句短句（12-28 字），中文语速按约 3.8-4.2 字/秒预估。
-2. 调 \`synthesize_narration({ clipId, text?, voice? })\` 调用已配置的 TTS（如本地 MCP TTS / OpenAI / 系统配音）合成真实 WAV 并产出可试听修改卡。
-3. **不截断人声**：若缩短画面导致旁白溢出，必须改写精简旁白后重配，或延长主画并顺延后续片段，绝不硬裁半句话。
-4. 幕内两句间留 0.25s-0.4s 气口；跨幕旁白在转场开始后约 0.2s 进入最自然。`,
-  },
-  // 新主题先发布契约，完整内容在后续阶段接入。
-  visual_direction: {
-    title: '视觉导演',
-    markdown:
-      '本主题的完整指南尚未接通。现阶段可查阅 `workflow` 了解成片风格与视觉主题，查阅 `primitives` 了解镜头组织，并按 `layout_qa` 对已经采用的画面抽帧检查。',
-  },
-  capture_packaging: {
-    title: '录屏与包装',
-    markdown:
-      '本主题的完整指南尚未接通。需要核对已有录屏时，可以用 `inspect_clip` 查看当前采用候选与点击事件，再用 `timing_audio` 查声画衔接方法，用 `layout_qa` 查导出前的检查项。',
-  },
-  portrait_short: {
-    title: '竖屏短片',
-    markdown:
-      '本主题的完整指南尚未接通。现阶段可按 `layout_qa` 抽检竖版代表帧，逐一核对文字截断、元素遮挡和安全区；确定需要调整的片段后，通过 `propose_timeline_edit` 提交修改卡。',
+## 何时批配、何时重配
+
+- 存在多条已采用旁白时，用 \`batch_synthesize_narration({ clipIds, syncVisualTrack: true, retimeStrategy: "ripple" })\`。优先列出本次要合成的片段 ID，核对 \`synthesizedClipIds\`、\`durationByClip\` 与 \`visualSynced\`，检查主画延展、下一幕切点和词锚。配音与必要的时间调整放同一张卡。
+- 只改一句时用 \`synthesize_narration({ clipId, text, retimeStrategy })\`，核对真实 \`durationTicks\` 与词锚，试听后再采用。若批量工具未接通，用它逐句补齐，按真实时长以 \`propose_timeline_edit\` 补足主画。
+- \`ripple\` 允许后续顺延；硬性要求总长时用 \`compress_gaps\` 尝试压缩停顿。保留完整人声并尊重定稿锁；停顿不足时精简台词重配，或申请更长镜头。为 \`secondaryText\` 写译文，试听后检查双语字幕的断句及遮挡。
+- 静音版用 \`propose_silent_pacing({ cpm: 220 })\` 按每分钟阅读字数估算停留时间，公式或图表另留理解时间。工具未接通时按阅读结果提议调整片段时长。
+
+## 一张音频包装卡
+
+先确认旁白与画面切点。用 \`propose_audio_package\` 设置 \`bgm: { presetId, loopToEnd: true, gainDb }\`、\`sfx: [{ sfxId, startTick, gainDb }]\` 和 \`audioMix: { duckingEnabled: true, duckingGainDb: -12 }\`，按需要传其中一项或组合。底乐和音效可分别选 \`trackId\`，\`startTick\` 是全片刻度。初听时将闪避深度放在 -10 ~ -14 dB，确保低音量下每个字仍能听清；听到音乐在句间反复冒头，优先降低底乐轨的基准增益。宿主拒绝包装工具时，可在工作台音频抽屉选预设素材，并用修改卡调整已入轨音频的混音或增益。
+
+| 16 秒循环底乐      | 适配场景                         |
+| ------------------ | -------------------------------- |
+| \`cosmic_pad\`       | 系统全景、深空和空间纵深         |
+| \`tech_pulse\`       | 技术流程、拆解和规律的操作       |
+| \`minimal_focus\`    | 密集旁白、代码阅读或细节操作     |
+| \`documentary_bass\` | 纪实、复盘或对比揭晓前的沉稳铺垫 |
+
+| 微音效   | 打点时机                   |
+| -------- | -------------------------- |
+| \`pop\`    | 单张证据卡、图标或贴纸出现 |
+| \`whoosh\` | 大幅推拉或章节切换         |
+| \`ding\`   | 答案或关键数字第一次揭晓   |
+| \`check\`  | 采用、验证成功或状态完成   |
+| \`type\`   | 一次关键代码步进或确认键   |
+| \`swoosh\` | 荧光笔、下划线或花括号划入 |
+| \`stamp\`  | 印章落下或最终断言         |
+| \`chime\`  | 章节收束和片尾结论         |
+
+每个信息节拍最多给一个显著音效，重复点击和连续文字步进留白。若提示音盖过人声，把瞬态挪进气口或把音效减弱。重播转场、句间与片尾，确认循环接缝听不出跳变。
+
+## J-cut / L-cut
+
+当下一幕音频能先交代动作时，用 J-cut 提前引入；需要上一句跨镜讲完时用 L-cut。转场的 \`fromClipId\`、\`toClipId\` 指向同一 \`voice\` 或 \`audio\` 轨上首尾相接、各自采用音频素材的两段。用 \`audioOffsetTicks: -12000\` 让后镜声音提前 0.2 秒，用 \`audioOffsetTicks: 18000\` 让前镜声音延后 0.3 秒。核对素材入点、尾部和时间轴余量；素材时长未知时只用已知取段内余量。零或省略沿用原切点，画面轨内嵌声流不参与此混音。成片排版复核查 \`layout_qa\`。`,
   },
   layout_qa: {
-    title: '双画幅视觉自检（inspect_frames）与导出预检清单',
-    markdown: `# 双画幅排版自检与导出预检
+    title: '抽帧质检与返修',
+    markdown: `# 抽帧质检与返修
 
-## 抽帧质检（inspect_frames）
-- 每幕抽取中段代表帧（30fps 下秒数 × 30 即为整数帧号），至少覆盖当前画幅；双画幅作品同时检查 \`16:9\` 与 \`9:16\`。
-- 问题修复：
-  - \`text_truncated\`：精简文案、缩短单行代码或拆分多步；
-  - \`overlap\`：一幕聚焦 1 个主原语 + 最多 1 个说明卡；
-  - \`outside_safe_area\`：使用相对 \`ctx.width/height\` 坐标并保留 >=8% 四周边距；
-  - \`font_too_small\`：减少表格行列或用 \`set_transform\` 给 \`9:16\` 单独调整构图。
+## 先看图，再读检查项
 
-## 导出前核对
-1. 调 \`preflight_export\` 确保无 \`severity: "error"\`；
-2. 字幕导出调 \`export_subtitles({ format: "srt" | "vtt" })\`；
-3. 成片导出调 \`export_video({ preset? })\`，汇报最终文件路径与任何授权警告。`,
+1. 用 \`get_work_outline\` 获取实际帧率和片段范围。对目标画幅调 \`inspect_frames({ frameIndices, aspectRatio })\`，帧号从 0 开始。按有理数 fps 从目标刻度定位帧（30fps 下 3 秒是第 90 帧）。每幕抽第一处信息可读的帧、动作峰值和末帧；再加有最长双语字幕的帧、转场两端和录屏推近最大处。双画幅交付时分别传 \`"16:9"\`、\`"9:16"\`。
+2. 验收待审卡时传 \`cardId\`，PNG 和 \`issues\` 应来自该卡投影。若宿主拒绝待审抽帧，让创作者先用卡片「试看」并提供画面，或待其接受后再用 \`inspect_frames\` 自检。确认看的是目标版本，区分待审卡、已采用画面与已导出文件。
+3. 查看每帧 \`image\`（PNG），对照 \`issues\` 的 \`kind\`、\`elementIds\`、\`message\` 与可选 \`region\`。即使 \`issues\` 为空，也目检字幕净空、裁切、层级、留白与自定义画面。当前通道无法看图时，汇报只完成了结构检查，视觉验收仍待确认。
+
+## 逐项修复
+
+| PNG 或 \`issues\` 中的线索            | 修复动作                                                                                                |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| 主体、图表底轴或录屏按钮被字幕遮挡  | 用 \`set_transform\` 把目标层上移，或在自定义代码重排；横屏留底部 18%，竖屏至少留 20%。双语版同时检查两行 |
+| \`text_truncated\`，标题或代码行截断  | 用 \`update_primitive\` 缩短单行文字、代码拆步、表格拆列；字幕改段时同步核对词锚                          |
+| \`overlap\`，标签与主体重叠           | 用元素 ID 定位，缩短标签或移动叠加片段；每帧最多 3–4 组元素                                             |
+| \`outside_safe_area\`，裁切或画出边缘 | 保留四周 8–10% 边距；代码用相对宽高摆放；录屏改用 \`contain\` 或 \`blur_background\` 并重选焦点             |
+| \`font_too_small\`，手机上不可读      | 减少同屏列数和标题字数，优先给主角大字与完整位置；用 \`set_transform\` 给 \`9:16\` 独立覆盖                 |
+| 主体太小、空白失衡或画面过密        | 空时放大主体并合并弱标签；密时拆成先总览后分步揭示，用一次视觉动作交接                                  |
+
+先 \`inspect_clip\` 定位候选和锁；代码返修再读 \`read_custom_scene_source\`。重复抽原问题帧和前后衔接，必要时加抽动作中段。修完调 \`preflight_export({ aspectRatios })\`，处理所有 \`severity: "error"\` 阻断项并报告授权警告。按需通过 \`export_subtitles\` 或 \`export_video\` 交付至作品 \`exports/\`，只汇报实际输出。`,
+  },
+  capture_packaging: {
+    title: '录屏演示剪辑与包装',
+    markdown: `# 录屏演示剪辑与包装
+
+## 先剪出一条看得懂的操作线
+
+1. 用 \`get_work_outline\` 定位录屏，调 \`inspect_clip({ clipId })\` 读采用候选、取段和点击 \`clicks\`。点击以原片首帧为零点，\`x/y\` 为画面内 0–1 坐标。空闲区间 \`idleSpans\` 由录屏旁车保存，\`inspect_clip\` 的公开返回只提供 \`clip\` 和 \`clicks\`。没点击的区间也可能是观众需要看的加载状态或计算结果。
+2. 调 \`propose_trim_capture_idles({ clipId })\` 用录制事件粗剪等待并保留原片，核对 \`trimmedSpanCount\` 和修改卡投影。工具未接通时，可让创作者选中录屏后使用工作台剪等待入口，或在有已确认切点时通过 \`propose_timeline_edit\` 非破坏性拆剪。保留操作前的预备、反馈首次出现、结果稳定以及足够读字的停顿。
+3. 粗剪采用后重新读大纲和片段，按新 ID 与素材取段找点击位置。正常速度正放时，特效的片段内时间是原片点击 tick 减 \`sourceRange.startTick\`；有倍速、倒放等映射时按采用候选换算，逐帧确认。保留少数决定流程走向的点击，普通重复移动不打点。
+
+## 关键点击的三段式推近
+
+用 \`propose_effect\` 提交 \`zoom\`，或用 \`propose_timeline_edit\` 把同一个点击的推近和标注放进一张卡。以下为一个片段内约 1.1 秒的推近示例。把范围中心放到已核对的焦点，推近倍率以按钮与反馈结果能同屏为准。
+
+\`\`\`json
+{
+  "summary": "推近录屏的运行按钮",
+  "edit": {
+    "kind": "effect",
+    "clipId": "capture-01",
+    "effect": {
+      "id": "zoom-run",
+      "kind": "zoom",
+      "range": { "startTick": 90000, "endTick": 156000 },
+      "region": { "x": 0.54, "y": 0.24, "width": 0.32, "height": 0.3 },
+      "scale": 1.45,
+      "enterFraction": 0.22,
+      "exitFraction": 0.2,
+      "easing": "smooth"
+    }
+  }
+}
+\`\`\`
+
+点击前开始推近，中段让观众读结果，下一次操作前回到全景。 \`annotation\` 选圈注 \`circle\` 指明按钮，\`highlighter\` 覆在结果文字下，\`leader\` 引线只写短标签。有隐私内容时用 \`privacy\` 并检查全部经过帧。若素材缩放或取段改变，复看开始、推近峰值和退场时的标注位置。
+
+## 包装成一段讲解
+
+先用 1–3 秒结果画面交代这段操作能解决什么，再进入平视全景指路。口播说操作意图，镜头显示手段和结果。单句用 \`synthesize_narration\`，多句用 \`batch_synthesize_narration\`，核对点击、字幕与话音。轻柔底乐可用 \`propose_audio_package\` 选择 \`minimal_focus\`，仅在状态完成处用轻微 \`check\`。交付前用 \`inspect_frames\` 核对推近、标注和字幕，在预览中连播切点确认没有剪掉因果。`,
+  },
+  portrait_short: {
+    title: '9:16 竖屏短片',
+    markdown: `# 9:16 竖屏短片
+
+## 上标题、中主体、底部字幕
+
+按 1080×1920 满格构图。四周留 8–10%，顶部放一句能读完的标题；中部放一个主体及其必要标签；**底部 20% 留给字幕**，避免在这里放图表刻度、点击控件或结论数字。平台控件占位按目标渠道再复核，靠右的关键信息也向内收。宽表拆成卡片纵列，代码只留本次解释的行，横向链路分步改成纵向。
+
+前 3 秒给可见结果，比如第一帧显示缓存前后的两组延迟，第二拍高亮变化最大的数字，再开始讲原因。用 \`subtitleStyle: "cinema"\` 加 \`**关键词**\`，通过缩短台词和断行留出大字号空间；双语副行 \`secondaryText\` 缩短到能在手机上读完。无声观看版用 \`propose_silent_pacing\` 给关键词和证据留出阅读时间。
+
+## 改造既有横屏素材
+
+1. 先看横屏关键帧，标记主体、有效画面边界和字幕占用，再调用 \`propose_portrait_reflow({ clipIds, defaultFit: "blur_background" })\`。全片重排可省略 \`clipIds\`。用 \`warningCount\` 安排复查，先过宽表、代码和录屏按钮。
+2. 素材要保留全宽时用 \`blur_background\`，用同一素材的模糊层填底，前景保留整幅；内容本身铺满且可裁剪才用 \`cover\`，需清楚看边界时考虑 \`contain\`。前景软件窗口字太小时裁出正在演示的区域，特效进出前交代全局方位。
+3. 工具未接通时，在工作台切换竖屏并使用显式的 \`set_transform\` 修改卡。为目标片段传 \`aspectRatio: "9:16"\` 和完整 \`transform\`，保留横屏基础布局。自定义画面需重新安排内部元素时，在代码中用宽高分支设置布局。
+4. 用 \`inspect_frames({ aspectRatio: "9:16", frameIndices, cardId })\` 看钩子帧、字幕最长帧、画面裁切最紧和每次转场。按 \`layout_qa\` 处理宿主无法抽待审卡的情况，采用后再抽检。检查字幕高度、按钮边缘和关键数字，并以 \`preflight_export({ aspectRatios: ["9:16"] })\` 做交付预检。`,
   },
 };
 
-/** 按主题返回精简权威的制作规范文本，供内置 MCP 工具 `get_editing_guide` 渐进式披露。 */
+/** 返回指定主题的制作规范，由内置 get_editing_guide 工具按需提供给导演。 */
 export function getEditingGuide(topic: EditingGuideTopic) {
   const section = GUIDE_SECTIONS[topic];
-  return {
-    topic,
-    title: section.title,
-    markdown: section.markdown,
-  };
+  return { topic, title: section.title, markdown: section.markdown.trim() };
 }

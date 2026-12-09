@@ -1,6 +1,8 @@
-# Linetest 内置原语与自定义画面规范
+# 视觉原语、舞台、动作与特效速查
 
 ## 一、14 类内置视觉原语（`PrimitiveObject`）
+
+已有片段用 `propose_primitive_scene({ summary, clipId, takeId, label, scene })`。其中 `scene` 形如 `{ kind: "primitive_scene", objects: [...], actions: [...] }`。骨架中的新片段可经 `propose_timeline_edit` 把同一结构放入候选。
 
 所有原语均拥有公共字段：`id`（必填，场景内唯一）、`label`（可选标题）、`morphId`（可选，供相邻片段 `semantic_morph` 对应）。
 
@@ -123,73 +125,49 @@
 13. `mascot_badge` 贴纸风讲解角色：`mood` 可选 `happy`、`thinking`、`confused`、`sweat`、`idea`、`pray`、`confident`、`surprised`，`style` 可选 `monocle`（默认）、`classic`、`minimal`，可填 `name`、`speech`、`accentColor`。配合 `step`（`params: { mood }`）切换情绪或 `highlight` 弹跳。
 14. `kanban_board` 通用纸艺故事卡与多栏看板：`layout` 可选 `story_card`（彩色标签行故事卡）或 `columns`（多栏贴纸看板，如 `P0/P1/P2`），必填 `title` 与非空 `columns`（每栏含 `id`、`title`、可选 `tag`、`tone`: `accent|warm|cool|muted` 及非空 `cards`），配合 `fill` / `step` / `highlight` 逐条推进或聚焦。
 
-> 字幕样式与微音效：`visualTheme.subtitleStyle` 支持 `bar`（经典底条）或 `pill`（紧凑圆角深灰胶囊）；内置舞台模板支持 `three_hero_stage`、`canvas_blueprint_orbit`、`canvas_corkboard_stage`、`canvas_wish_pond_stage`；内置程序化微音效支持 `pop` / `whoosh` / `ding` / `check` / `type` / `swoosh` / `stamp` / `chime`。
+## 扩展原语 `cosmic_scifi`
 
-上述动作的 `targetId` 均填写原语对象本身的 `id`。
+在 `objects` 加 `{ id: "earth", kind: "pack_widget", packId: "cosmic_scifi", widgetId: "wire_sphere", params: { label: "请求入口", colorMode: "blue" } }`。`params` 只传 JSON。组件自带按帧运动，字幕和旁白继续走各自轨道。
 
----
+| `widgetId`     | 用途                       | 常用参数                                                                                |
+| -------------- | -------------------------- | --------------------------------------------------------------------------------------- |
+| `wire_sphere`  | 开场或系统全景的旋转线框球 | `label`、`sublabel`、`colorMode`（`gold`、`blue` 或默认青）、`rotSpeed`                 |
+| `dial_gauge`   | 半圆仪表显示变化及阈值     | `title`、`safeRatio`（0–1）、`needleAngle`（0–180 度，省略则随进度扫动）、`warningText` |
+| `terrain_peak` | 用网格峰值提示异常点       | `title`、`subtitle`、`accentColor`                                                      |
+| `formula_card` | 给简短公式一个画面锚点     | `eyebrow`、`formula`（纯文字）、`caption`、`accentColor`                                |
 
-## 二、8 类语义动作（`SemanticAction`）
+## 八类语义动作
 
-每个动作均含：`id`、`targetId`（必须匹配同场景某个对象 `id`）、`kind`、`timing`（`{ "atTick": 60000 }` 或 `{ "anchor": { "targetClipId": "...", "cueId": "...", "offsetTicks": 0 } }`）、`durationTicks`、`params`。
+格式为 `{ id, targetId, kind, timing, durationTicks, params }`。每个 `targetId` 都匹配同场景某个对象的 `id`。`timing` 可用片段内刻度 `{ atTick: 60000 }`，或用 `{ anchor: { targetClipId, cueId, offsetTicks: 0 } }` 挂靠现有词或节点；涉及跨轨锚点，改配音后核对是否仍能解析。
 
-- `step`：推进 `code_stepper` 或 `terminal_box` 步数（`params: { step: 1 }`）
-- `highlight`：高亮指定元素或节点（`params: { target: "redis" }` 或 `{}`）
-- `connect`：点亮关系图连线（`params: { edgeId: "e2" }`）
-- `enqueue`：队列元素依次入队（`params: {}`）
-- `fill` / `compare` / `count` / `decompose`：用于矩阵填充、对比高亮、数值递进与公式拆解。
+| `kind`      | 典型用途                                                 |
+| ----------- | -------------------------------------------------------- |
+| `step`      | 递进代码/终端，代码用 `params: { to: 1 }`                |
+| `highlight` | 高亮节点或对象，关系图可用 `params: { nodeId: "redis" }` |
+| `connect`   | 在请求通过时点亮连线，可用 `params: { edgeId: "e2" }`    |
+| `enqueue`   | 用队列节拍演示请求依次进入                               |
+| `fill`      | 逐步填充矩阵或看板                                       |
+| `compare`   | 在同一画面揭开数据对比                                   |
+| `count`     | 驱动指标从 `fromValue` 向结果变化                        |
+| `decompose` | 把公式分解为可逐步读懂的部分                             |
 
----
+## 四套内置舞台
 
-## 镜头特效与转场
+用 `propose_scene_template({ summary, templateId, startTick, trackId? })` 在指定刻度插入模板候选，先核对目标轨空位。工具未接通时可用作品的舞台模板面板插入，或用 `propose_custom_scene` 提交具体镜头。
 
-通过 `propose_effect` 添加特效或转场。对 `zoom` 和 `focus`，用 `enterFraction` 与 `exitFraction` 指定入场与退场各占特效时段的比例（各 0–0.5），中间保持。仅 `zoom` 可指定 `easing` 为 `smooth`、`snappy` 或 `linear`。
-`annotation` 的 `shape` 可选圈注 `circle`、下划线 `underline`、引线 `leader`、荧光笔 `highlighter`、花括号 `brace`、印章 `stamp`。可用 `label` 写 1–32 字短注，用 `color` 设置 #RRGGBB 或 #RRGGBBAA 颜色。
+| `templateId`             | 运行时 / 默认长度         | 用途                                         |
+| ------------------------ | ------------------------- | -------------------------------------------- |
+| `three_hero_stage`       | Three.js / 300,000 ticks  | 金属几何体、光环、粒子与 Bloom，突出核心物件 |
+| `canvas_blueprint_orbit` | Canvas 2D / 240,000 ticks | 工程网格、线框投影和坐标 HUD，适合系统全景   |
+| `canvas_corkboard_stage` | Canvas 2D / 240,000 ticks | 软木板与木天平，讲取舍或前后对照             |
+| `canvas_wish_pond_stage` | Canvas 2D / 240,000 ticks | 星夜许愿池与图标架，适合故事开场             |
 
-转场可选硬切 `cut`、叠化 `fade`、推进 `push`、滑入 `slide`、擦除 `wipe`、语义变形 `semantic_morph`、缩放叠化 `zoom_dissolve`、过黑 `dip_black`、过白 `dip_white`。对推进、滑入、擦除可用 `direction` 指定 `left`、`right`、`up` 或 `down`。
+## 特效与转场
 
-## 三、自定义确定性画面（`propose_custom_scene`）
+用 `propose_effect` 提议单个特效/转场，联动多个命令时用 `propose_timeline_edit`。特效的 `range` 是相对宿主片段起点的整数 tick，`region` 是归一化区域。需要跟词或对象时加 `anchor` 或 `targetElementId`。
 
-当内置原语不足以表达特定动态图形（如品牌片头、多层状态机、定制时间线动画）时，调用 `propose_custom_scene` 提交纯 TypeScript/JavaScript 文件。
-
-### 必须遵守的沙箱契约
-
-1. **入口函数**：导出单参数纯函数 `export function evalFrame(ctx: CustomSceneContext): string | { svg: string; elements?: { id: string; box: { x: number; y: number; width: number; height: number } }[] }`（同样支持 `export function renderFrame(ctx)` 或默认导出）。
-2. **禁止项（静态扫描直接拦截）**：
-   - 禁止 `import` / `export ... from` / `require`
-   - 禁止 `Math.random`、`Date`、`performance`、`setTimeout` / `setInterval` / `requestAnimationFrame`
-   - 禁止 `fetch`、`window`、`document`、`globalThis`、`process`、`eval`、`Function`
-   - 禁止在 SVG 内嵌入 `<script>`、`foreignObject` 或 `on*=` 事件属性
-   - 禁止返回 JSX，直接拼接/返回纯 SVG 片段字符串（渲染器会自动包裹在对应视口 `<svg>` 内）
-3. **`ctx` 可用字段**：
-   - `frameIndex`（全片帧号）、`localFrame`（片段内帧号）、`totalFrames`（片段总帧数）、`progress`（`0..1` 确定性进度）
-   - `width`、`height`（横屏 `1920×1080`，竖屏 `1080×1920`，务必按比例布局！）
-   - `fps`（`{ numerator, denominator }`）、`theme`（作品视觉配色：`background`、`foreground`、`accent` 与 `fontFamily`）、`props`（传入的自定义 JSON 参数）
-4. **排版安全区**：主要内容请留白至少 `8%` 边距，竖屏时自动切换为纵向堆叠布局，确保 `inspect_frames` 零越界。
-
-### 最小可用模板
-
-```ts
-export function evalFrame(ctx: {
-  progress: number;
-  width: number;
-  height: number;
-  theme: { background: string; foreground: string; fontFamily: string; accent: string };
-  props: { title?: string; subtitle?: string };
-}) {
-  const { width, height, progress, theme, props } = ctx;
-  const t = Math.min(1, Math.max(0, progress));
-  const ease = 1 - Math.pow(1 - t, 3);
-  const title = String(props.title ?? '技术流程演示');
-  const subtitle = String(props.subtitle ?? '全链路确定性动画');
-  const barW = Math.round(width * 0.42 * ease);
-  const cx = width / 2;
-  const cy = height / 2;
-  return `
-    <rect x="0" y="0" width="${width}" height="${height}" fill="${theme.background}" />
-    <text x="${cx}" y="${cy - 24}" text-anchor="middle" fill="${theme.foreground}" font-size="${width < height ? 56 : 64}" font-weight="700">${title}</text>
-    <text x="${cx}" y="${cy + 34}" text-anchor="middle" fill="${theme.foreground}" opacity="0.72" font-size="${width < height ? 28 : 30}">${subtitle}</text>
-    <rect x="${cx - width * 0.21}" y="${cy + 72}" width="${barW}" height="6" rx="3" fill="${theme.accent}" />
-  `;
-}
-```
+- `zoom` 带 `scale`，`focus` 带 `dim`。两者可用 `enterFraction` 与 `exitFraction` 指定进出比例（各 0–0.5），中段保持。`zoom` 的 `easing` 可选 `smooth`、`snappy`、`linear`。
+- `annotation` 的 `shape` 可用 `circle`、`underline`、`leader`、`highlighter`、`brace`、`stamp`。引线、花括号、印章可带 1–32 字 `label`。缺省颜色沿用成片强调色，`color` 可传 #RRGGBB 或 #RRGGBBAA。
+- `privacy` 用 `blur` 或 `mask` 遮盖敏感区域。 `cursor` 用 `smoothing` 与 `showClicks` 呈现点击轨迹。 `gain` 用 `gainDb` 及可选的 `fadeInTicks`、`fadeOutTicks` 控制音量。
+- 转场用 `fromClipId`、`toClipId`、`durationTicks` 指定相邻片段与时长。选 `cut`、`fade`、`push`、`slide`、`wipe`、`semantic_morph`、`zoom_dissolve`、`dip_black`、`dip_white`。推进、滑入、擦除的 `direction` 可用 `left`、`right`、`up`、`down`；语义变形用同一 `morphId` 匹配两幕中的同一对象。
+- 连续操作优先硬切，叠化用于时间流逝或柔和交接，章节切换才考虑过黑或过白。声画交错与微音效读 `timing_audio`，画面代码读 `custom_scene`。

@@ -19,11 +19,13 @@ export interface NotificationManagerOptions {
 }
 
 type Session = WorkbenchSnapshot['session'];
+const MAX_NOTIFIED_VERSIONS = 50;
 
 interface DirectorBaseline {
-  prompting: boolean;
-  pendingPermissionIds: Set<string>;
-  observedModificationTurns: Set<string>;
+  messageCount: number;
+  promptStartIndex: number | undefined;
+  permissionTurns: Set<string>;
+  modificationTurns: Set<string>;
 }
 
 interface NotificationBaseline {
@@ -35,29 +37,56 @@ interface NotificationBaseline {
 }
 
 function readDirectorEvents(session: Session, previous?: DirectorBaseline) {
-  const pendingPermissionIds = new Set<string>();
-  const observedModificationTurns = new Set(previous?.observedModificationTurns);
+  const promptStartIndex = session.prompting
+    ? (previous?.promptStartIndex ?? previous?.messageCount ?? 0)
+    : undefined;
+  const turnMessages = session.messages.slice(
+    promptStartIndex ?? previous?.promptStartIndex ?? session.messages.length,
+  );
+  const currentTurn = turnMessages.findLast((message) => message.turnId)?.turnId;
+  const permissionTurns = new Set<string>();
+  const modificationTurns = new Set<string>();
   let hasNewPermission = false;
   let hasNewModification = false;
   for (const message of session.messages) {
+    // 历史消息可缺回合 ID，同条消息里的交互仍只提醒一次。
+    const turn = message.turnId ?? message.id;
     for (const item of message.items) {
       if (item.kind === 'permission' && item.response.status === 'pending') {
-        pendingPermissionIds.add(item.requestId);
-        if (previous && !previous.pendingPermissionIds.has(item.requestId)) hasNewPermission = true;
+        permissionTurns.add(turn);
+        if (previous && !previous.permissionTurns.has(turn)) hasNewPermission = true;
       }
       if (item.kind === 'modification' && item.card.status === 'pending') {
-        // 历史消息可缺回合 ID，同条消息里的待审卡仍只提醒一次。
-        const turn = message.turnId ?? message.id;
-        if (previous && !observedModificationTurns.has(turn)) hasNewModification = true;
-        observedModificationTurns.add(turn);
+        modificationTurns.add(turn);
+        if (previous && !previous.modificationTurns.has(turn)) hasNewModification = true;
       }
     }
   }
+  // 当前回合可能分批发出权限请求或修改卡；回合结束且无待办时即可丢弃记录。
+  if (session.prompting && currentTurn) {
+    if (previous?.permissionTurns.has(currentTurn)) permissionTurns.add(currentTurn);
+    if (previous?.modificationTurns.has(currentTurn)) modificationTurns.add(currentTurn);
+  }
+  const lastStatus = turnMessages.findLast((message) => message.status)?.status;
+  const lastSystemMessage = turnMessages.findLast((message) => message.role === 'system');
+  const canAnnounceCompletion =
+    session.connection.status === 'ready' &&
+    (lastStatus === undefined || lastStatus === 'completed') &&
+    !lastSystemMessage?.items.some(
+      (item) =>
+        item.kind === 'text' && /^(?:已停止本轮生成|本轮生成失败)[。！!]?$/u.test(item.text.trim()),
+    );
   return {
-    baseline: { prompting: session.prompting, pendingPermissionIds, observedModificationTurns },
+    baseline: {
+      messageCount: session.messages.length,
+      promptStartIndex,
+      permissionTurns,
+      modificationTurns,
+    },
     hasNewPermission,
     hasNewModification,
-    hasFinished: previous?.prompting === true && !session.prompting,
+    hasFinished:
+      previous?.promptStartIndex !== undefined && !session.prompting && canAnnounceCompletion,
   };
 }
 
@@ -151,6 +180,10 @@ export class NotificationManager {
       !this.notifiedVersions.has(availableVersion)
     ) {
       this.notifiedVersions.add(availableVersion);
+      if (this.notifiedVersions.size > MAX_NOTIFIED_VERSIONS) {
+        const oldest = this.notifiedVersions.values().next().value;
+        if (oldest !== undefined) this.notifiedVersions.delete(oldest);
+      }
       notices.push({
         title: `发现 Linetest 新版本 v${availableVersion}`,
         onClick: () => this.options.onOpenUpdate(),

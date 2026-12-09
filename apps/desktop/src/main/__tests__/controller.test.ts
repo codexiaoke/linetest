@@ -83,14 +83,23 @@ it('缺少系统浏览器或文件管理器时明确报错，保留原配置和�
   const config = new AppConfigStore(root);
   const legacy = '{"uiTheme":"light"}';
   writeFileSync(config.path, legacy);
-  const host = new WorkbenchHostController({ config });
+  const url = 'https://github.com/codexiaoke/linetest/releases/tag/v0.2.0';
+  const updateFetch = vi
+    .fn<typeof fetch>()
+    .mockResolvedValue(
+      Response.json([{ draft: false, prerelease: false, tag_name: 'v0.2.0', html_url: url }]),
+    );
+  const host = new WorkbenchHostController({ config, updateFetch });
   const write = vi.spyOn(config, 'write');
   const changes = vi.fn();
   const unsubscribe = host.subscribe(changes);
   try {
-    await expect(
-      host.dispatch({ type: 'open_update_download', url: 'https://example.test/download' }),
-    ).rejects.toThrow('未配置系统浏览器打开器');
+    await host.dispatch({ type: 'check_for_updates' });
+    expect(host.getSnapshot().updateState).toMatchObject({ status: 'available', downloadUrl: url });
+    changes.mockClear();
+    await expect(host.dispatch({ type: 'open_update_download', url })).rejects.toThrow(
+      '未配置系统浏览器打开器',
+    );
     await expect(host.dispatch({ type: 'open_skills_directory' })).rejects.toThrow(
       '未配置系统文件管理器',
     );

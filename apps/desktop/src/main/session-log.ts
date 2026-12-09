@@ -152,33 +152,34 @@ export class SessionLog {
     this.activeTurnId = undefined;
     if (!turnId) return;
     const now = new Date().toISOString();
-    for (let i = this.state.messages.length - 1; i >= 0; i--) {
-      const msg = this.state.messages[i];
-      if (!msg || msg.role !== 'agent' || msg.turnId !== turnId) continue;
-      let changedItems = false;
-      const items = msg.items.map((item) => {
-        if (
-          item.kind === 'tool_call' &&
-          (item.status === 'pending' || item.status === 'in_progress')
-        ) {
-          changedItems = true;
-          return {
-            ...item,
-            status: status === 'completed' ? ('completed' as const) : ('failed' as const),
-            completedAt: item.completedAt ?? now,
-          };
-        }
-        return item;
-      });
-      if (msg.completedAt === undefined || msg.status !== status || changedItems) {
-        this.replace({
-          ...msg,
-          items,
-          completedAt: now,
-          status,
-        });
+    const msg =
+      this.state.messages.findLast(
+        (message) => message.role === 'agent' && message.turnId === turnId,
+      ) ??
+      // 首个回复前失败或停止时，将终态保留在本轮用户消息。
+      (status !== 'completed'
+        ? this.state.messages.findLast(
+            (message) => message.role === 'user' && message.turnId === turnId,
+          )
+        : undefined);
+    if (!msg) return;
+    let changedItems = false;
+    const items = msg.items.map((item) => {
+      if (
+        item.kind === 'tool_call' &&
+        (item.status === 'pending' || item.status === 'in_progress')
+      ) {
+        changedItems = true;
+        return {
+          ...item,
+          status: status === 'completed' ? ('completed' as const) : ('failed' as const),
+          completedAt: item.completedAt ?? now,
+        };
       }
-      break;
+      return item;
+    });
+    if (msg.completedAt === undefined || msg.status !== status || changedItems) {
+      this.replace({ ...msg, items, completedAt: now, status });
     }
   }
 

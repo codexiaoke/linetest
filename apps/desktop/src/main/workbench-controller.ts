@@ -254,6 +254,8 @@ export class WorkbenchHostController {
   private readonly updateService: UpdateService;
   private readonly skills: DirectorSkillsLoader;
   private updateState: AppUpdateState = { status: 'idle' };
+  private updateEpoch = 0;
+  private updateCheck: AbortController | undefined;
   private skillsState: DirectorSkillsState;
   readonly pluginHost: PluginHost;
   private agentCache: AgentCatalogCache;
@@ -413,7 +415,15 @@ export class WorkbenchHostController {
     this.config.write(config);
     this.preferences = config;
   }
+  private invalidateUpdateCheck() {
+    this.updateEpoch++;
+    this.updateCheck?.abort();
+    this.updateCheck = undefined;
+    this.updateState = { status: 'idle' };
+  }
   private async checkForUpdates() {
+    const epoch = this.updateEpoch;
+    const { signal } = (this.updateCheck ??= new AbortController());
     const checkedAt = new Date().toISOString();
     const checking: AppUpdateState = { status: 'checking', checkedAt };
     this.updateState = checking;
@@ -422,13 +432,14 @@ export class WorkbenchHostController {
     try {
       result = await this.updateService.checkForUpdates(
         this.preferences.desktopPrefs.updates,
-        this.shutdown.signal,
+        signal,
       );
     } catch {
       result = { status: 'error', checkedAt, message: '检查更新失败' };
     }
-    // 切换更新源或渠道后，较早的检查结果不能覆盖较新的检查。
-    if (this.updateState !== checking) return;
+    // 切换更新源、渠道或退出后，旧结果不得重新取得发布链接的打开权限。
+    if (epoch !== this.updateEpoch || signal.aborted || this.updateState !== checking) return;
+    this.updateCheck = undefined;
     this.updateState = result;
     this.broadcast();
   }
@@ -1537,17 +1548,23 @@ export class WorkbenchHostController {
     await this.lifecycle;
     if (this.closed) throw new Error('工作台已关闭');
     switch (req.type) {
-      case 'set_desktop_prefs':
+      case 'set_desktop_prefs': {
+        const previous = this.preferences.desktopPrefs.updates;
+        const next = req.desktopPrefs.updates;
         this.writeConfig({ ...this.preferences, desktopPrefs: req.desktopPrefs });
+        if (previous.feedUrl !== next.feedUrl || previous.channel !== next.channel)
+          this.invalidateUpdateCheck();
         this.broadcast();
         return;
+      }
       case 'check_for_updates':
         return this.checkForUpdates();
       case 'open_update_download': {
-        const url =
-          req.url ??
-          (this.updateState.status === 'available' ? this.updateState.downloadUrl : undefined);
-        if (!url) throw new Error('当前没有可用的更新下载地址');
+        if (this.updateState.status !== 'available') throw new Error('当前没有可用的更新下载地址');
+        const { downloadUrl, releasePageUrl } = this.updateState;
+        const url = req.url ?? downloadUrl;
+        if (url !== downloadUrl && url !== releasePageUrl)
+          throw new Error('地址与当前更新的发布链接不一致');
         if (!this.options.openExternalUrl) throw new Error('未配置系统浏览器打开器');
         return this.options.openExternalUrl(SafeHttpsUrlSchema.parse(url));
       }
@@ -1903,6 +1920,7 @@ export class WorkbenchHostController {
   }
   close() {
     this.closed = true;
+    this.invalidateUpdateCheck();
     this.shutdown.abort();
     this.pluginHost.dispose();
     return this.sequence(async () => {

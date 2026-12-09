@@ -8,6 +8,8 @@ export interface MacUpdateManifest {
 
 const ENTRY = /^([\w-]+):(?:[ ]+(.*))?$/u;
 const INVALID_MANIFEST = '更新清单格式无效';
+const MAX_NOTES_LENGTH = 8192;
+const MAX_FILES = 64;
 
 function readScalar(raw: string): string {
   const value = raw.trim();
@@ -45,7 +47,7 @@ function readFilePaths(lines: readonly string[]): string[] {
     let field = entry?.[2];
     if (prefix !== undefined) {
       indent ??= prefix.length;
-      if (indent !== prefix.length || (item && !item.get('url'))) {
+      if (indent !== prefix.length || (item && !item.get('url')) || paths.length === MAX_FILES) {
         throw new Error(INVALID_MANIFEST);
       }
       item = new Map();
@@ -73,15 +75,17 @@ function readNotes(marker: string, lines: readonly string[]): string {
   });
   const literal = content.join('\n');
   // 折叠样式把普通连续行接成一句，保留段落和缩进的 Markdown 行。
-  let notes = marker.startsWith('>')
-    ? literal.replace(/^(\S[^\n]*)\n+(?=\S)/gmu, (match, line: string) => {
+  const notes = marker.startsWith('>')
+    ? literal.replace(/^(\S[^\r\n\u2028\u2029]*)\n+(?=\S)/gmu, (match, line: string) => {
         const breaks = match.length - line.length;
         return line + (breaks === 1 ? ' ' : '\n'.repeat(breaks - 1));
       })
     : literal;
   if (marker.endsWith('+')) return notes + '\n';
-  notes = notes.replace(/\n+$/u, '');
-  return marker.endsWith('-') || !notes ? notes : notes + '\n';
+  // 从末尾裁剪换行，避免正则在长空行后遇到正文时反复回溯。
+  let end = notes.length;
+  while (end > 0 && notes[end - 1] === '\n') end--;
+  return marker.endsWith('-') || end === 0 ? notes.slice(0, end) : notes.slice(0, end) + '\n';
 }
 
 /** 只接受更新清单所需的 YAML 子集。重复键、缩进错误和复杂 YAML 值视为损坏。 */
@@ -138,6 +142,6 @@ export function parseMacUpdateManifest(body: string): MacUpdateManifest {
     version,
     paths: path ? [path, ...filePaths] : filePaths,
     ...(publishedAt ? { publishedAt } : {}),
-    ...(releaseNotes ? { releaseNotes } : {}),
+    ...(releaseNotes ? { releaseNotes: releaseNotes.slice(0, MAX_NOTES_LENGTH) } : {}),
   };
 }

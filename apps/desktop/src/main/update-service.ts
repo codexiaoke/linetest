@@ -10,6 +10,10 @@ import { parseMacUpdateManifest } from './update-manifest.js';
 
 const CHECK_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
+const GITHUB_ASSET_ORIGINS = new Set([
+  'https://objects.githubusercontent.com',
+  'https://release-assets.githubusercontent.com',
+]);
 const SEMVER =
   /^v?(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([\dA-Za-z-]+(?:\.[\dA-Za-z-]+)*))?(?:\+[\dA-Za-z-]+(?:\.[\dA-Za-z-]+)*)?$/u;
 const NUMERIC = /^\d+$/u;
@@ -85,7 +89,26 @@ function safeUrl(value: unknown): string | undefined {
   return SafeHttpsUrlSchema.safeParse(value).data;
 }
 
-function readGitHubRelease(body: string, channel: DesktopUpdatePrefs['channel']): Release {
+function readGitHubRelease(
+  body: string,
+  channel: DesktopUpdatePrefs['channel'],
+  repositoryPrefix: string,
+): Release {
+  const trustedUrl = (value: unknown, allowAssetHost: boolean) => {
+    const href = safeUrl(value);
+    if (!href) return undefined;
+    const { origin, pathname } = new URL(href);
+    if (allowAssetHost && GITHUB_ASSET_ORIGINS.has(origin)) return href;
+    if (
+      origin === 'https://github.com' &&
+      pathname.toLowerCase().startsWith(repositoryPrefix) &&
+      pathname.length > repositoryPrefix.length &&
+      !/%(?:2f|5c)/iu.test(pathname)
+    ) {
+      return href;
+    }
+    return undefined;
+  };
   const parsed: unknown = JSON.parse(body);
   const releases = GitHubReleasesSchema.parse(parsed);
   let latest: Release | undefined;
@@ -94,12 +117,12 @@ function readGitHubRelease(body: string, channel: DesktopUpdatePrefs['channel'])
     if (!version || release.draft) continue;
     if (channel === 'stable' && (release.prerelease || version.prerelease.length)) continue;
     if (latest && compareVersions(version, latest.version) <= 0) continue;
-    const releasePageUrl = safeUrl(release.html_url);
+    const releasePageUrl = trustedUrl(release.html_url, false);
     const diskImages = release.assets.filter(({ name }) => /\.dmg$/iu.test(name));
     const armImages = diskImages.filter(({ name }) => /arm64/iu.test(name));
     const downloadUrl =
       [...armImages, ...diskImages]
-        .map(({ browser_download_url }) => safeUrl(browser_download_url))
+        .map(({ browser_download_url }) => trustedUrl(browser_download_url, true))
         .find(Boolean) ?? releasePageUrl;
     latest = {
       version,
@@ -172,6 +195,7 @@ export class UpdateService {
   private readonly fetch: typeof fetch;
   private readonly now: () => Date;
   private readonly githubUrl: string;
+  private readonly githubRepositoryPrefix: string;
   private active: ActiveCheck | undefined;
 
   constructor(options: UpdateServiceOptions) {
@@ -187,6 +211,7 @@ export class UpdateService {
     }
     this.currentVersion = currentVersion;
     this.githubUrl = `https://api.github.com/repos/${repository}/releases?per_page=10`;
+    this.githubRepositoryPrefix = `/${repository.toLowerCase()}/`;
     this.fetch = options.fetch ?? fetch;
     this.now = options.now ?? (() => new Date());
   }
@@ -224,6 +249,15 @@ export class UpdateService {
           : await this.readGeneric(feedUrl, channel, signal);
       signal.throwIfAborted();
       const { version, downloadUrl, ...details } = release;
+      // 通用源的稳定清单只有一份；遇到预发布时没有任何可用的稳定版候选。
+      if (source === 'generic' && channel === 'stable' && version.prerelease.length) {
+        return {
+          status: 'up_to_date',
+          checkedAt,
+          source,
+          latestVersion: this.currentVersion.value,
+        };
+      }
       if (!downloadUrl) throw new UpdateCheckError('未找到有效的 HTTPS 下载地址');
       const summary = { checkedAt, source, latestVersion: version.value };
       if (compareVersions(version, this.currentVersion) <= 0) {
@@ -256,7 +290,7 @@ export class UpdateService {
       redirect: 'error',
       signal,
     });
-    return readGitHubRelease(await readResponse(response), channel);
+    return readGitHubRelease(await readResponse(response), channel, this.githubRepositoryPrefix);
   }
 
   private async readGeneric(

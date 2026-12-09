@@ -4,7 +4,14 @@ import { fixture } from '../../renderer/shared/testing/fixture.js';
 import { NotificationManager, type DesktopNotification } from '../notification-manager.js';
 
 const opened = fixture('base');
-const base: WorkbenchSnapshot = { ...opened, session: { ...opened.session, messages: [] } };
+const base: WorkbenchSnapshot = {
+  ...opened,
+  session: {
+    ...opened.session,
+    connection: { status: 'ready', sessionId: 'fixture-session' },
+    messages: [],
+  },
+};
 const outputPath = '/synthetic/exports/教程.mp4';
 const running = {
   kind: 'export',
@@ -121,6 +128,88 @@ it('回合结束与权限请求同帧到达时优先通知权限', () => {
   expect(titles()).toEqual(['AI 导演需要确认操作']);
 });
 
+it('同一回合的多条权限请求合并，权限处理后同回合再请求也保持去重', () => {
+  const { manager, titles } = setup();
+  manager.update(base);
+  manager.update(withItems([pending, { ...pending, requestId: 'permission-2' }], true));
+  manager.update(withItems([], true));
+  manager.update(withItems([{ ...pending, requestId: 'permission-3' }], true));
+  manager.update(withItems([], true));
+  manager.update(withItems([]));
+  const next = withItems([{ ...pending, requestId: 'permission-4' }], true);
+  manager.update({
+    ...next,
+    session: {
+      ...next.session,
+      messages: [
+        ...withItems([]).session.messages,
+        ...next.session.messages.map((message) => ({
+          ...message,
+          id: 'reply-2',
+          turnId: 'turn-2',
+        })),
+      ],
+    },
+  });
+  expect(titles()).toEqual(['AI 导演需要确认操作', 'AI 导演已完成本轮制作', 'AI 导演需要确认操作']);
+});
+
+it.each(['connection', 'disconnected', 'failed', 'interrupted', 'system'] as const)(
+  '本轮失败或停止由 %s 标记时不发完成通知，下一轮正常完成仍提醒',
+  (reason) => {
+    const { manager, titles } = setup();
+    manager.update(base);
+    manager.update({ ...base, session: { ...base.session, prompting: true } });
+    const last = {
+      id: 'last',
+      role: reason === 'system' ? 'system' : 'agent',
+      turnId: 'turn-1',
+      items: [{ kind: 'text', text: reason === 'system' ? '已停止本轮生成。' : '回复' }],
+      ...(reason === 'failed' || reason === 'interrupted' ? { status: reason } : {}),
+    } satisfies WorkbenchSnapshot['session']['messages'][number];
+    const finished: WorkbenchSnapshot = {
+      ...base,
+      session: {
+        ...base.session,
+        messages: [last],
+        connection:
+          reason === 'connection'
+            ? { status: 'failed', message: '握手失败' }
+            : reason === 'disconnected'
+              ? { status: 'disconnected' }
+              : base.session.connection,
+      },
+    };
+    manager.update(finished);
+    expect(titles()).toEqual([]);
+
+    manager.update({ ...finished, session: { ...finished.session, prompting: true } });
+    manager.update({
+      ...finished,
+      session: {
+        ...finished.session,
+        connection: { status: 'ready', sessionId: 'session' },
+        messages: [
+          last,
+          { ...last, id: 'fresh', role: 'agent', status: 'completed', turnId: 'turn-2' },
+        ],
+      },
+    });
+    expect(titles()).toEqual(['AI 导演已完成本轮制作']);
+  },
+);
+
+it('清理无待审卡的历史回合去重记录', () => {
+  const { manager, titles } = setup();
+  manager.update(base);
+  manager.update(withItems([pendingEdit]));
+  manager.update(
+    withItems([{ ...pendingEdit, card: { ...pendingEdit.card, status: 'accepted' } }]),
+  );
+  manager.update(withItems([{ ...pendingEdit, card: { ...pendingEdit.card, cardId: 'later' } }]));
+  expect(titles()).toEqual(['AI 导演已生成修改方案，待审阅', 'AI 导演已生成修改方案，待审阅']);
+});
+
 it('后台仅通知从进行中或排队进入成功或失败的导出，打开正确的文件', () => {
   const { manager, notices, titles, showWindow, onOpenExportedFile } = setup();
   const queued = { ...running, id: 'queued', state: { status: 'queued' } } as const;
@@ -207,6 +296,19 @@ it('更新通知按版本跨检查和重置去重，新版本仍可点击进入�
   expect(titles()).toEqual(['发现 Linetest 新版本 v0.2.0', '发现 Linetest 新版本 v0.3.0-beta.1']);
   notices()[1]?.onClick();
   expect(onOpenUpdate).toHaveBeenCalledOnce();
+});
+
+it('最多保留最近 50 条更新通知去重记录', () => {
+  const { manager, titles } = setup();
+  manager.update(base);
+  for (let minor = 1; minor <= 51; minor++) {
+    manager.update({ ...base, updateState: available(`0.${minor}.0`) });
+  }
+  manager.update({ ...base, updateState: available('0.2.0') });
+  expect(titles()).toHaveLength(51);
+  manager.update({ ...base, updateState: available('0.1.0') });
+  expect(titles()).toHaveLength(52);
+  expect(titles().at(-1)).toBe('发现 Linetest 新版本 v0.1.0');
 });
 
 it('切换作品或对话时吸收历史卡，切换对话期间的真实导出完成仍提醒', () => {

@@ -554,7 +554,7 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('set_desktop_prefs'), desktopPrefs: DesktopPrefsSchema }),
   /** 手动检查应用更新。 */
   z.strictObject({ type: z.literal('check_for_updates') }),
-  /** 打开更新下载地址，省略地址时由主进程使用当前更新结果。 */
+  /** 只打开当前可用更新中宿主已校验的地址，省略地址时使用下载链接。 */
   z.strictObject({ type: z.literal('open_update_download'), url: SafeHttpsUrlSchema.optional() }),
   /** 重新读取本机导演技能及主题覆盖。 */
   z.strictObject({ type: z.literal('reload_director_skills') }),

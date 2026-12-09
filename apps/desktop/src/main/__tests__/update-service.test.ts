@@ -1,6 +1,7 @@
 import { DesktopUpdatePrefsSchema } from '@linetest/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { UpdateService, compareSemver } from '../update-service.js';
+import { parseMacUpdateManifest } from '../update-manifest.js';
 
 const NOW = '2026-12-09T00:00:00.000Z';
 const STABLE = DesktopUpdatePrefsSchema.parse({});
@@ -35,8 +36,11 @@ function release(tag: string, extra: Record<string, unknown> = {}) {
   };
 }
 
-function dmg(name: string) {
-  return { name, browser_download_url: `https://downloads.example.com/${name}` };
+function dmg(
+  name: string,
+  base = 'https://github.com/codexiaoke/linetest/releases/download/v0.2.0',
+) {
+  return { name, browser_download_url: `${base}/${name}` };
 }
 
 afterEach(() => vi.restoreAllMocks());
@@ -182,16 +186,56 @@ it('接受同源绝对下载地址并还原折叠的发布说明', async () => {
   });
 });
 
-it('单行说明保留内部空白并去掉行尾注释', async () => {
-  const releaseNotes = '第一部分' + ' '.repeat(64 * 1024) + '第二部分';
+it('单行说明保留限额内的内部空白和去掉行尾注释，长说明在 8192 字符截断', async () => {
+  const releaseNotes = '第一部分' + ' '.repeat(20) + '第二部分';
+  expect(
+    parseMacUpdateManifest(`version: 0.2.0\nreleaseNotes: ${releaseNotes} # 注释`),
+  ).toMatchObject({ releaseNotes });
+  const long = releaseNotes + '字'.repeat(8192);
   const fetch = vi
     .fn<typeof globalThis.fetch>()
-    .mockResolvedValue(
-      new Response(`version: 0.2.0\npath: mac.dmg\nreleaseNotes: ${releaseNotes} # 注释`),
-    );
+    .mockResolvedValue(new Response(`version: 0.2.0\npath: mac.dmg\nreleaseNotes: ${long} # 注释`));
   const result = await service(fetch).checkForUpdates(GENERIC);
   expect(result.status).toBe('available');
-  if (result.status === 'available') expect(result.releaseNotes === releaseNotes).toBe(true);
+  if (result.status === 'available') expect(result.releaseNotes).toBe(long.slice(0, 8192));
+});
+
+it('长空行后仍有正文时线性解析，保留换行策略并限制块说明长度', () => {
+  const manifest = (marker: string, notes: string) =>
+    parseMacUpdateManifest(`version: 0.2.0\nreleaseNotes: ${marker}\n${notes}`).releaseNotes;
+  const blank = '\n'.repeat(140_000);
+  expect(manifest('|-', '  开头' + blank + '  结尾' + blank)).toBe('开头' + '\n'.repeat(8190));
+  expect(manifest('>', '  开头\n  结尾\n\n')).toBe('开头 结尾\n');
+  expect(manifest('|+', '  正文\n\n')).toBe('正文\n\n');
+  const unicodeLines = '字\u2028'.repeat(40_000);
+  expect(manifest('>-', '  ' + unicodeLines)).toBe(unicodeLines.trimEnd().slice(0, 8192));
+});
+
+it('通用清单最多接受 64 个 files 条目', () => {
+  const manifest = (count: number) =>
+    'version: 0.2.0\nfiles:\n' +
+    Array.from({ length: count }, (_, index) => `  - url: file-${index}.dmg\n`).join('');
+  expect(parseMacUpdateManifest(manifest(64)).paths).toHaveLength(64);
+  expect(() => parseMacUpdateManifest(manifest(65))).toThrow('更新清单格式无效');
+});
+
+it('通用源稳定渠道忽略含预发布尾缀的清单，测试渠道仍可下载', async () => {
+  const manifest = 'version: v0.2.0-beta.1+fixture\npath: beta.dmg\n';
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockImplementation(async () => new Response(manifest));
+  const updater = service(fetch);
+  expect(await updater.checkForUpdates(GENERIC)).toEqual({
+    status: 'up_to_date',
+    source: 'generic',
+    checkedAt: NOW,
+    latestVersion: '0.1.0',
+  });
+  expect(await updater.checkForUpdates({ ...GENERIC, channel: 'beta' })).toMatchObject({
+    status: 'available',
+    latestVersion: '0.2.0-beta.1+fixture',
+    downloadUrl: `${FEED}/beta.dmg`,
+  });
 });
 
 it('优先读取 beta-mac.yml，404 时回退 latest-mac.yml 并接受 files[].url', async () => {
@@ -269,6 +313,55 @@ it('拒绝 GitHub 安装包和发布页中的不安全地址', async () => {
   expect(await service(fetch).checkForUpdates(STABLE)).toMatchObject({
     status: 'error',
     message: '未找到有效的 HTTPS 下载地址',
+  });
+});
+
+it.each([
+  'https://other.example.com/codexiaoke/linetest/releases',
+  'https://github.com/codexiaoke/linetest-fork/releases',
+  'https://github.com/elsewhere/linetest/releases',
+  'https://github.com/codexiaoke/linetest/../malicious/releases',
+  'https://github.com:444/codexiaoke/linetest/releases',
+  'https://release-assets.githubusercontent.com.evil.test/releases',
+])('GitHub 拒绝不属于该仓库的发布页和下载地址 %s', async (url) => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(
+      Response.json([release('0.2.0', { html_url: url, assets: [dmg('mac.dmg', url)] })]),
+    );
+  expect(await service(fetch).checkForUpdates(STABLE)).toMatchObject({ status: 'error' });
+});
+
+it.each(['objects.githubusercontent.com', 'release-assets.githubusercontent.com'])(
+  'GitHub 仅允许附件域名 %s 用于下载',
+  async (host) => {
+    const asset = dmg('mac.dmg', `https://${host}/assets`);
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValue(
+        Response.json([
+          release('0.2.0', { html_url: asset.browser_download_url, assets: [asset] }),
+        ]),
+      );
+    const state = await service(fetch).checkForUpdates(STABLE);
+    expect(state).toMatchObject({ status: 'available', downloadUrl: asset.browser_download_url });
+    expect(state).not.toHaveProperty('releasePageUrl');
+  },
+);
+
+it('GitHub 仓库约束沿用当前服务配置', async () => {
+  const url = 'https://github.com/Another/Custom.Repo/releases/tag/v0.2.0';
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValue(Response.json([release('0.2.0', { html_url: url })]));
+  const updater = new UpdateService({
+    currentVersion: '0.1.0',
+    fetch,
+    repository: 'another/custom.repo',
+  });
+  expect(await updater.checkForUpdates(STABLE)).toMatchObject({
+    releasePageUrl: url,
+    downloadUrl: url,
   });
 });
 

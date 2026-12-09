@@ -7,12 +7,15 @@ import { buildTrayPresentation, TrayManager } from '../tray-manager.js';
 
 const empty = fixture('empty');
 const opened = fixture('base');
-const capture = {
-  status: 'recording',
+const captureTarget = {
   windowId: 1,
   windowTitle: '代码演示',
   autoCursor: true,
   autoZoom: true,
+} as const;
+const capture = {
+  ...captureTarget,
+  status: 'recording',
   startedAtMs: 1000,
 } as const;
 const available = {
@@ -210,6 +213,47 @@ it('重复快照与录制计时不重建菜单，结束录制和销毁都会释�
   expect(vi.getTimerCount()).toBe(0);
   expect(tray.destroy).toHaveBeenCalledOnce();
   expect(tray.setContextMenu).toHaveBeenCalledTimes(4);
+});
+
+it('最近作品在录制、倒计时和导出运行或排队时不可切换，原生层转义标题中的 &', () => {
+  const { manager, tray, actions } = setup();
+  const title = 'Node & Electron';
+  const path = '/synthetic/amp';
+  const snapshot = { ...opened, recentWorks: [{ title, path }] };
+  const recentItem = () => {
+    const submenu = tray.setContextMenu.mock.lastCall?.[0].find(
+      ({ label }) => label === '最近作品',
+    )?.submenu;
+    if (!Array.isArray(submenu)) throw Error('缺少最近作品');
+    return submenu[0];
+  };
+  manager.update(snapshot);
+  expect(buildTrayPresentation(snapshot).menu).toContainEqual(
+    expect.objectContaining({
+      label: '最近作品',
+      submenu: [expect.objectContaining({ label: title })],
+    }),
+  );
+  expect(recentItem()).toMatchObject({ label: 'Node && Electron', enabled: true });
+  const exportJob = { kind: 'export', id: 'export-1', title: '导出' } as const;
+  for (const busy of [
+    { ...snapshot, capture },
+    {
+      ...snapshot,
+      capture: { ...captureTarget, status: 'countdown', remainingSeconds: 2 } as const,
+    },
+    { ...snapshot, jobs: [{ ...exportJob, state: { status: 'queued' } } as const] },
+    { ...snapshot, jobs: [{ ...exportJob, state: { status: 'running', progress: 0 } } as const] },
+  ]) {
+    manager.update(busy);
+    expect(recentItem()).toEqual({ label: 'Node && Electron', enabled: false });
+  }
+  manager.update({ ...snapshot, jobs: [{ ...exportJob, state: { status: 'completed' } }] });
+  const ready = recentItem();
+  if (!ready) throw Error('缺少已解禁的最近作品');
+  click([ready], 'Node && Electron');
+  expect(actions.openRecentWork).toHaveBeenCalledExactlyOnceWith(path);
+  manager.dispose();
 });
 
 it.each([

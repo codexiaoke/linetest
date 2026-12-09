@@ -497,6 +497,7 @@ export class AcpHostManager {
     const turnAbort = new AbortController();
     this.promptAbort = turnAbort;
     this.host.log.setPrompting(true);
+    let startedTurn = false;
     try {
       await (this.starting ??= this.connect());
       turnAbort.signal.throwIfAborted();
@@ -529,34 +530,36 @@ export class AcpHostManager {
         }
       }
       this.host.log.startTurn(text);
+      startedTurn = true;
       let turnOutcome: 'completed' | 'interrupted' | 'failed' = 'completed';
       this.acceptStreamUpdates = true;
       try {
         this.primedGuide = true;
-        await connection.agent.request(
+        const { stopReason } = await connection.agent.request(
           'session/prompt',
           { sessionId, prompt },
           { cancellationSignal: turnAbort.signal, stopWaitingOnCancel: true },
         );
+        if (stopReason === 'cancelled') turnOutcome = 'interrupted';
       } catch (e) {
         if (turnAbort.signal.aborted && !this.lifetime.signal.aborted) {
           turnOutcome = 'interrupted';
-          this.host.log.finishTurn('interrupted');
           this.host.log.add('system', { kind: 'text', text: '已停止本轮生成。' });
           return;
         }
         turnOutcome = 'failed';
-        this.host.log.finishTurn('failed');
         throw formatAcpError(e, '智能体请求失败');
       } finally {
         this.acceptStreamUpdates = false;
-        if (turnOutcome === 'completed') this.host.log.finishTurn('completed');
+        this.host.log.finishTurn(turnOutcome);
       }
     } catch (e) {
       if (turnAbort.signal.aborted && !this.lifetime.signal.aborted) {
         this.host.log.add('system', { kind: 'text', text: '已停止本轮生成。' });
         return;
       }
+      if (!startedTurn && !this.lifetime.signal.aborted)
+        this.host.log.add('system', { kind: 'text', text: '本轮生成失败。' });
       throw e;
     } finally {
       try {
@@ -637,10 +640,10 @@ export class AcpHostManager {
       }
       for (const id of this.nativeWrites.keys()) this.finishNative(id);
     }
-    this.host.log.setPrompting(false);
     this.host.log.configure([]);
     this.host.log.connect(
       failure ? { status: 'failed', message: failure.message } : { status: 'disconnected' },
     );
+    this.host.log.setPrompting(false);
   }
 }

@@ -164,7 +164,9 @@ export function WorkbenchPage({
       data-resources-collapsed={position.resourcesCollapsed}
       data-agent-collapsed={position.agentCollapsed}
     >
+      {/* 录屏选择器接管模态层时，卸载顶栏旧弹窗及其 inert 与焦点控制。 */}
       <TopToolbar
+        key={captureOpen ? 'capture' : 'toolbar'}
         tick={tick}
         openSettings={openSettings}
         snapshot={snapshot}

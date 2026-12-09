@@ -1,4 +1,7 @@
 import { EventEmitter } from 'node:events';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { CaptureState, DesktopBridgeApi, WorkbenchSnapshot } from '@linetest/contracts';
@@ -49,9 +52,11 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
   const focus = vi.fn();
   const restore = vi.fn();
   const unsubscribe = vi.fn();
-  const subscribe = vi.fn<(broadcast: (snapshot: WorkbenchSnapshot) => void) => () => void>(
-    () => unsubscribe,
-  );
+  const listeners: ((snapshot: WorkbenchSnapshot) => void)[] = [];
+  const subscribe = vi.fn((listener: (snapshot: WorkbenchSnapshot) => void) => {
+    listeners.push(listener);
+    return unsubscribe;
+  });
   const windows = new Map<unknown, BrowserWindow>();
   class BrowserWindow extends EventEmitter {
     constructor(readonly options: object) {
@@ -118,6 +123,10 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
   const unregister = vi.fn();
   const dispatch = vi.fn<(request: unknown) => Promise<void>>().mockResolvedValue(undefined);
   const getSnapshot = vi.fn(() => initial);
+  const broadcast = (snapshot: WorkbenchSnapshot) => {
+    getSnapshot.mockReturnValue(snapshot);
+    for (const listener of listeners) listener(snapshot);
+  };
   const closeHost = vi.fn(async () => {});
   const ipcRenderer = Object.assign(new EventEmitter(), { invoke });
   const setTemplateImage = vi.fn();
@@ -135,12 +144,16 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
   class Notification extends EventEmitter {
     static isSupported = () => true;
     show = vi.fn();
+    close = vi.fn(() => this.emit('close'));
     constructor(readonly options: NotificationConstructorOptions) {
       super();
       notices.push(this);
     }
   }
   const showItemInFolder = vi.fn();
+  const openPath = vi.fn<(directory: string) => Promise<string>>().mockResolvedValue('');
+  const hostOptions =
+    vi.fn<(options: { openPathInExplorer(path: string): Promise<void> }) => void>();
   vi.doMock('electron', () => ({
     app,
     BrowserWindow,
@@ -156,11 +169,14 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
       Notification,
       nativeImage: { createFromPath },
       Menu: { buildFromTemplate: (template: MenuItemConstructorOptions[]) => template },
-      shell: { showItemInFolder },
+      shell: { openPath, showItemInFolder },
     }),
   }));
   vi.doMock('../workbench-controller.js', () => ({
     WorkbenchHostController: class {
+      constructor(options: { openPathInExplorer(path: string): Promise<void> }) {
+        hostOptions(options);
+      }
       subscribe = subscribe;
       dispatch = dispatch;
       getSnapshot = getSnapshot;
@@ -170,7 +186,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
       previewSpeechProfile = previewSpeechProfile;
       previewAudioPreset = previewAudioPreset;
       close = closeHost;
-      broadcast = () => subscribe.mock.calls[0]?.[0](initial);
+      broadcast = () => broadcast(initial);
     },
   }));
   await import('../index.js');
@@ -182,6 +198,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     focus,
     restore,
     subscribe,
+    broadcast,
     unsubscribe,
     readAsset,
     listCaptureWindows,
@@ -206,6 +223,8 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     destroyTray,
     notices,
     showItemInFolder,
+    openPath,
+    hostOptions,
     ipcRenderer,
   };
 }
@@ -215,6 +234,7 @@ afterEach(() => {
   vi.resetModules();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it('试听经过工作台主帧鉴权，预加载校验入参与 WAV 响应，退出时注销通道', async () => {
@@ -456,7 +476,7 @@ it('关闭时隐藏工作台并保留录屏，应用激活和托盘动作复用�
   const {
     app,
     windows,
-    subscribe,
+    broadcast,
     setTitle,
     createFromPath,
     setTemplateImage,
@@ -467,8 +487,8 @@ it('关闭时隐藏工作台并保留录屏，应用激活和托盘动作复用�
     didQuit,
   } = await start(true, { withTray: true, initial });
   const main = [...windows.values()][0];
-  const broadcast = subscribe.mock.calls[0]?.[0];
-  if (!main || !broadcast) throw Error('缺少主窗口或快照订阅');
+  if (!main) throw Error('缺少主窗口');
+  const staleMenu = setContextMenu.mock.lastCall?.[0];
   const click = (label: string, parent?: string) =>
     clickTrayItem(setContextMenu.mock.lastCall?.[0], label, parent);
   expect(createFromPath).toHaveBeenCalledWith(expect.stringMatching(/trayTemplate\.png$/));
@@ -490,6 +510,17 @@ it('关闭时隐藏工作台并保留录屏，应用激活和托盘动作复用�
   expect(hud.isDestroyed()).toBe(false);
   expect(setTitle).toHaveBeenLastCalledWith('● 00:05');
   expect(app.quit).not.toHaveBeenCalled();
+  await Promise.resolve();
+  main.focus.mockClear();
+  hud.showInactive.mockClear();
+  app.emit('activate');
+  app.emit('second-instance');
+  clickTrayItem(staleMenu, '合成作品', '最近作品');
+  await Promise.resolve();
+  expect(hud.showInactive).toHaveBeenCalledTimes(2);
+  expect(main.focus).not.toHaveBeenCalled();
+  expect(main.isVisible()).toBe(false);
+  expect(dispatch).not.toHaveBeenCalled();
   click('打开主窗口');
   click('停止录屏');
   click('取消录屏');
@@ -551,7 +582,7 @@ it.each(['关闭主窗', '系统退出', '托盘退出'])('%s 完整清理托盘
   expect(closeHost).toHaveBeenCalledOnce();
 });
 
-it('后台通知定位到更新设置或导出文件并唤回工作台', async () => {
+it('后台通知定位到更新设置和导出文件，文件移走或被替换时仅唤回工作台', async () => {
   const initial = fixture('base');
   const { app, windows, subscribe, notices, showItemInFolder, didQuit } = await start(true, {
     withTray: true,
@@ -586,17 +617,121 @@ it('后台通知定位到更新设置或导出文件并唤回工作台', async (
   );
   expect(main.isVisible()).toBe(true);
 
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'lt-export-notice-'));
+  try {
+    const outputPath = join(root, 'test.mp4');
+    const missing = join(root, 'missing.mp4');
+    const directory = join(root, 'directory.mp4');
+    const symlink = join(root, 'symlink.mp4');
+    writeFileSync(outputPath, 'fixture');
+    writeFileSync(missing, 'fixture');
+    mkdirSync(directory);
+    symlinkSync(outputPath, symlink);
+    for (const [index, path] of [outputPath, missing, directory, symlink].entries()) {
+      main.close();
+      const job = { kind: 'export', id: 'export-' + index, title: '合成导出' } as const;
+      broadcast({ ...initial, jobs: [{ ...job, state: { status: 'running', progress: 0.5 } }] });
+      broadcast({
+        ...initial,
+        jobs: [{ ...job, state: { status: 'completed', outputPath: path } }],
+      });
+      const notice = notices[index + 1];
+      expect(notice?.options.title).toBe('成片导出完成');
+      if (path === missing) rmSync(missing);
+      notice?.emit('click');
+      await Promise.resolve();
+      expect(main.isVisible()).toBe(true);
+      expect(notice?.close).toHaveBeenCalledOnce();
+      expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(outputPath);
+    }
+  } finally {
+    app.quit();
+    await vi.waitFor(() => expect(didQuit).toHaveBeenCalledOnce());
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('原生通知按容量持有，淘汰、关闭、失败、超时和退出时立即释放', async () => {
+  vi.useFakeTimers();
+  const initial = fixture('base');
+  const { app, windows, broadcast, notices, didQuit } = await start(true, {
+    withTray: true,
+    initial,
+  });
+  const main = [...windows.values()][0];
+  if (!main) throw Error('缺少主窗口');
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
   main.close();
-  const job = { kind: 'export', id: 'export', title: '合成导出' } as const;
-  broadcast({ ...initial, jobs: [{ ...job, state: { status: 'running', progress: 0.5 } }] });
-  const outputPath = '/synthetic/exports/test.mp4';
-  broadcast({ ...initial, jobs: [{ ...job, state: { status: 'completed', outputPath } }] });
-  expect(notices[1]?.options).toEqual({ title: '成片导出完成', body: 'test.mp4' });
-  notices[1]?.emit('click');
-  await vi.waitFor(() => expect(showItemInFolder).toHaveBeenCalledExactlyOnceWith(outputPath));
-  expect(main.isVisible()).toBe(true);
+  for (let minor = 1; minor <= 17; minor++) {
+    broadcast({
+      ...initial,
+      updateState: {
+        status: 'available',
+        checkedAt: '2026-12-09',
+        source: 'github',
+        latestVersion: `0.${minor}.0`,
+        downloadUrl: 'https://example.test/download',
+        canAutoInstall: false,
+      },
+    });
+  }
+  expect(notices).toHaveLength(17);
+  expect(notices[0]?.close).toHaveBeenCalledOnce();
+  expect(notices[16]?.close).not.toHaveBeenCalled();
+  expect(vi.getTimerCount()).toBe(16);
+  notices[0]?.emit('click');
+  await Promise.resolve();
+  expect(main.isVisible()).toBe(false);
+  notices[1]?.emit('close');
+  expect(notices[1]?.close).toHaveBeenCalledOnce();
+  notices[2]?.emit('failed', {}, '系统拒绝展示');
+  expect(warn).toHaveBeenCalledExactlyOnceWith('显示桌面通知失败', '系统拒绝展示');
+  expect(notices[2]?.close).toHaveBeenCalledOnce();
+  vi.advanceTimersByTime(30_000);
+  expect(vi.getTimerCount()).toBe(0);
+  for (const notice of notices) expect(notice.close).toHaveBeenCalledOnce();
+
+  broadcast({
+    ...initial,
+    updateState: {
+      status: 'available',
+      checkedAt: '2026-12-09',
+      source: 'github',
+      latestVersion: '1.0.0',
+      downloadUrl: 'https://example.test/download',
+      canAutoInstall: false,
+    },
+  });
+  expect(notices[17]?.close).not.toHaveBeenCalled();
   app.quit();
+  expect(notices[17]?.close).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
   await vi.waitFor(() => expect(didQuit).toHaveBeenCalledOnce());
+});
+
+it('交给系统文件管理器前重新拒绝目录软链、祖先软链及文件', async () => {
+  const { app, didQuit, openPath, hostOptions } = await start(true, { withTray: true });
+  const open = hostOptions.mock.lastCall?.[0].openPathInExplorer;
+  if (!open) throw Error('缺少文件管理器入口');
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'lt-skill-open-'));
+  try {
+    const target = join(root, 'skills');
+    const child = join(target, 'director');
+    mkdirSync(child, { recursive: true });
+    const link = join(root, 'link');
+    const file = join(root, 'file');
+    symlinkSync(target, link);
+    writeFileSync(file, 'fixture');
+    for (const path of [link, join(link, 'director'), file]) {
+      await expect(open(path)).rejects.toThrow('技能目录已变化');
+    }
+    await open(child);
+    expect(openPath).toHaveBeenCalledExactlyOnceWith(child);
+  } finally {
+    app.quit();
+    await vi.waitFor(() => expect(didQuit).toHaveBeenCalledOnce());
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 it('预加载只转发预定义的原生动作，并保留首个快照前收到的操作', async () => {

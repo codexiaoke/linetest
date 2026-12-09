@@ -9,7 +9,7 @@ import {
 } from 'electron';
 import * as electron from 'electron';
 import { SafeHttpsUrlSchema, type DesktopRequest } from '@linetest/contracts';
-import { existsSync } from 'node:fs';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CaptureHud } from './capture-hud.js';
@@ -19,7 +19,10 @@ import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-re
 import { WorkbenchHostController } from './workbench-controller.js';
 import { agentSearchDirs, detectInstalledAgents } from './agent-process.js';
 import { NotificationManager } from './notification-manager.js';
-import { TrayManager } from './tray-manager.js';
+import { canSwitchRecentWork, TrayManager } from './tray-manager.js';
+
+const MAX_ACTIVE_NOTIFICATIONS = 16;
+const NOTIFICATION_TIMEOUT_MS = 30_000;
 
 /** 仅在未打包开发模式且环境变量指向本机 Vite 服务时加载热更新入口，否则锁定打包后的本地文件。 */
 function resolveRendererEntry(): { url: URL; isDev: boolean } {
@@ -142,6 +145,15 @@ function showWorkbench() {
   runDesktopAction(showOrCreateWorkbench);
 }
 
+/** 系统激活在拍摄期间仅恢复控制条，保留被录窗口的焦点。 */
+function handleSystemActivation() {
+  runDesktopAction(() => {
+    const captureWindow = hud.window;
+    if (captureWindow && !captureWindow.isDestroyed()) captureWindow.showInactive();
+    else return showOrCreateWorkbench();
+  });
+}
+
 /** 原生菜单只能发送固定界面动作，工作台仍沿用受控入口和内存路由。 */
 function showWorkbenchAction(action: 'open_settings' | 'start_capture') {
   runDesktopAction(async () => {
@@ -181,8 +193,10 @@ function connectDesktopEvents(host: WorkbenchHostController) {
             cancelCapture: () => dispatch({ type: 'cancel_capture' }),
             openRecentWork: (directory) =>
               runDesktopAction(async () => {
+                if (!canSwitchRecentWork(host.getSnapshot())) return;
                 await showOrCreateWorkbench();
-                if (!quitting) await host.dispatch({ type: 'open_work', directory });
+                if (!quitting && canSwitchRecentWork(host.getSnapshot()))
+                  await host.dispatch({ type: 'open_work', directory });
               }),
             checkForUpdates: () => dispatch({ type: 'check_for_updates' }),
             openSettings,
@@ -190,23 +204,59 @@ function connectDesktopEvents(host: WorkbenchHostController) {
           },
         })
       : undefined;
+  // 原生通知需要强引用才能继续接收点击，计时器随同一条通知一起回收。
+  const activeNotifications = new Set<electron.Notification>();
+  const notificationTimers = new WeakMap<electron.Notification, ReturnType<typeof setTimeout>>();
+  const releaseNotification = (notice: electron.Notification) => {
+    if (!activeNotifications.delete(notice)) return false;
+    clearTimeout(notificationTimers.get(notice));
+    notificationTimers.delete(notice);
+    notice.close();
+    return true;
+  };
   const notifications = new NotificationManager({
     isWindowFocused: () =>
       [...windows].some((w) => !w.isDestroyed() && w.isVisible() && w.isFocused()),
     showNotification: ({ title, body, onClick }) => {
       if (!('Notification' in electron) || !electron.Notification?.isSupported?.()) return;
+      if (activeNotifications.size >= MAX_ACTIVE_NOTIFICATIONS) {
+        const oldest = activeNotifications.values().next().value;
+        if (oldest) releaseNotification(oldest);
+      }
       const notice = new electron.Notification({ title, ...(body !== undefined && { body }) });
-      notice.on('click', onClick);
-      notice.show();
+      activeNotifications.add(notice);
+      notificationTimers.set(
+        notice,
+        setTimeout(() => releaseNotification(notice), NOTIFICATION_TIMEOUT_MS),
+      );
+      notice.once('click', () => {
+        if (releaseNotification(notice)) onClick();
+      });
+      notice.once('close', () => releaseNotification(notice));
+      notice.once('failed', (_event, error) => {
+        console.warn('显示桌面通知失败', error);
+        releaseNotification(notice);
+      });
+      try {
+        notice.show();
+      } catch (error) {
+        console.warn('显示桌面通知失败', error);
+        releaseNotification(notice);
+      }
     },
     ...(process.platform === 'darwin' && {
       bounceDock: () => void app.dock?.bounce?.('informational'),
     }),
     showWindow: showWorkbench,
     onOpenExportedFile: (outputPath) =>
-      runDesktopAction(() => {
-        shell.showItemInFolder(outputPath);
-        return showOrCreateWorkbench();
+      runDesktopAction(async () => {
+        try {
+          // 导出完成后文件仍可能被移走或替换，点击时重新检查文件类型。
+          if (lstatSync(outputPath, { throwIfNoEntry: false })?.isFile())
+            shell.showItemInFolder(outputPath);
+        } finally {
+          await showOrCreateWorkbench();
+        }
       }),
     onOpenUpdate: openSettings,
   });
@@ -228,6 +278,7 @@ function connectDesktopEvents(host: WorkbenchHostController) {
     unsubscribe();
     tray?.dispose();
     notifications.dispose();
+    for (const notice of activeNotifications) releaseNotification(notice);
   };
 }
 
@@ -275,8 +326,8 @@ app.on('before-quit', (event) => {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', showWorkbench);
-  app.on('activate', showWorkbench);
+  app.on('second-instance', handleSystemActivation);
+  app.on('activate', handleSystemActivation);
   app
     .whenReady()
     .then(async () => {
@@ -290,6 +341,11 @@ if (!app.requestSingleInstanceLock()) {
         enableAutoUpdateCheck: true,
         openExternalUrl: (url) => shell.openExternal(SafeHttpsUrlSchema.parse(url)),
         openPathInExplorer: async (directory) => {
+          if (
+            !lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() ||
+            realpathSync.native(directory) !== directory
+          )
+            throw new Error('技能目录已变化，请重试');
           const error = await shell.openPath(directory);
           if (error) throw new Error(error);
         },

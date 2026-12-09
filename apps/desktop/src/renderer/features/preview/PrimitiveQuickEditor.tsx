@@ -3,10 +3,30 @@ import { PrimitiveObjectSchema } from '@linetest/contracts';
 
 import { command, type ClipView, type Send } from '../../shared/model';
 import { primitives as s } from '../../shared/styles';
-type Obj = Extract<
+export type PrimitiveObjectView = Extract<
   ClipView['takes'][number]['payload'],
   { kind: 'primitive_scene' }
 >['objects'][number];
+type Obj = PrimitiveObjectView;
+
+/** 内置与扩展原语的中文显示名，供配置弹窗和对象切换器展示。 */
+export const PRIMITIVE_KIND_LABELS: Record<Obj['kind'], string> = {
+  code_stepper: '代码步进',
+  terminal_box: '终端窗口',
+  diagram_graph: '节点关系图',
+  matrix_grid: '矩阵网格',
+  queue_track: '队列轨迹',
+  callout_card: '说明卡片',
+  math_formula: '数学公式',
+  data_chart: '数据图表',
+  quote_card: '引用卡片',
+  compare_table: '对比表格',
+  metric_hud: '指标 HUD',
+  pip_frame: '画中画框',
+  mascot_badge: '贴纸角色',
+  kanban_board: '看板卡片',
+  pack_widget: '扩展包组件',
+};
 const chartTypes = [
   { value: 'bar', label: '柱状图' },
   { value: 'line', label: '折线图' },
@@ -128,6 +148,11 @@ function fields(obj: Obj) {
         text('badge', '徽章', obj.badge),
         text('columns', '分栏与卡片（JSON）', JSON.stringify(obj.columns), true),
       ];
+    case 'pack_widget':
+      return [
+        text('label', '组件名称（可选）', obj.label),
+        text('params', '扩展参数（JSON 对象）', JSON.stringify(obj.params, null, 2), true),
+      ];
   }
 }
 
@@ -209,7 +234,70 @@ function editedFields(obj: Obj, form: FormData) {
         badge: optional('badge'),
         columns: json('columns', '分栏与卡片'),
       };
+    case 'pack_widget': {
+      const parsed = json('params', '扩展参数');
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
+        throw Error('扩展参数必须是 JSON 对象');
+      return {
+        label: optional('label'),
+        params: parsed,
+      };
+    }
   }
+}
+
+/** 可复用的单个原语对象参数表单，用于画布双击与时间轴片段配置窗。 */
+export function PrimitiveObjectForm({
+  obj,
+  clip,
+  send,
+  onSaved,
+  report,
+  disabled = false,
+  submitLabel = '保存修改',
+}: {
+  obj: Obj;
+  clip: ClipView;
+  send: Send;
+  onSaved?: () => void;
+  report: (e: unknown) => void;
+  disabled?: boolean;
+  submitLabel?: string;
+}) {
+  return (
+    <form
+      key={obj.id}
+      className={s.form}
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (disabled) return;
+        try {
+          const object = PrimitiveObjectSchema.parse({
+            ...obj,
+            ...editedFields(obj, new FormData(e.currentTarget)),
+          });
+          if (
+            await send(
+              command({
+                type: 'update_primitive',
+                clipId: clip.id,
+                takeId: clip.activeTakeId,
+                object,
+              }),
+            )
+          )
+            onSaved?.();
+        } catch (err) {
+          report(err);
+        }
+      }}
+    >
+      {fields(obj)}
+      <Button type="submit" variant="primary" disabled={disabled}>
+        {submitLabel}
+      </Button>
+    </form>
+  );
 }
 
 /** 仅回写双击的语义对象，保留同一片段内其他原语、动作及候选。 */

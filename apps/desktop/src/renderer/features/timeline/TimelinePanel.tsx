@@ -1060,7 +1060,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
               label:
                 activeTake(contextMenu.clip)?.payload.kind === 'custom_scene'
                   ? '查看 / 编辑源码'
-                  : '查看片段定义',
+                  : '片段配置',
               shortcut: '双击',
               run: () => onOpenClipSource(contextMenu.clip),
             },
@@ -1174,15 +1174,24 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
           clip && (
             <div className={s.actions} role="group" aria-label="片段操作">
               {clip.takes.length > 1 && (
-                <Select
-                  aria-label="采用候选"
-                  value={clip.activeTakeId}
-                  disabled={!baseEditable || clip.locks.locked}
-                  options={clip.takes.map((t) => ({ value: t.id, label: t.label }))}
-                  onChange={(takeId) =>
-                    void send(command({ type: 'switch_take', clipId: clip.id, takeId }))
-                  }
-                />
+                <div
+                  className={s.versionControl}
+                  title={`切换当前片段的历史版本（共 ${clip.takes.length} 版）`}
+                >
+                  <span className={s.versionLabel}>版本</span>
+                  <Select
+                    aria-label="采用候选"
+                    value={clip.activeTakeId}
+                    disabled={!baseEditable || clip.locks.locked}
+                    options={clip.takes.map((t, index) => ({
+                      value: t.id,
+                      label: `v${index + 1} · ${t.label}`,
+                    }))}
+                    onChange={(takeId) =>
+                      void send(command({ type: 'switch_take', clipId: clip.id, takeId }))
+                    }
+                  />
+                </div>
               )}
               <Button
                 size="xs"

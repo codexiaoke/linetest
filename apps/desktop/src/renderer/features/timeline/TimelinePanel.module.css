@@ -41,6 +41,18 @@
   max-width: clamp(8rem, 16vw, 14rem);
   min-width: 0;
 }
+.versionControl {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+.versionLabel {
+  font-size: 11px;
+  color: var(--ui-muted);
+  white-space: nowrap;
+  user-select: none;
+}
 .clipMetaPopup {
   width: min(21rem, 86vw);
   padding: 10px 12px;

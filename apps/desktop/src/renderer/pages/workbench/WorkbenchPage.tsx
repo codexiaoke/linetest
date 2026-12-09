@@ -5,8 +5,16 @@ import { ResourcePanel } from '../../features/resources';
 import { TimelinePanel } from '../../features/timeline';
 import { PreviewMonitor, frameImage, type PreviewMonitorHandle } from '../../features/preview';
 import { TopToolbar } from './TopToolbar';
+import { ClipConfigDialog } from './ClipConfigDialog';
 import { ClipSourceDialog } from './ClipSourceDialog';
-import { type Send, type WorkView, viewport, frameTick, tickFrame } from '../../shared/model';
+import {
+  activeTake,
+  type Send,
+  type WorkView,
+  viewport,
+  frameTick,
+  tickFrame,
+} from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
 import s from './WorkbenchPage.module.css';
 
@@ -215,13 +223,23 @@ export function WorkbenchPage({
         onOpenClipSource={(target) => setSourceClipId(target.id)}
         send={send}
       />
-      {sourceClip && (
-        <ClipSourceDialog
-          clip={sourceClip}
-          editable={view.status === 'base'}
-          close={() => setSourceClipId(null)}
-        />
-      )}
+      {sourceClip &&
+        (activeTake(sourceClip)?.payload.kind === 'custom_scene' ? (
+          <ClipSourceDialog
+            clip={sourceClip}
+            editable={view.status === 'base'}
+            close={() => setSourceClipId(null)}
+          />
+        ) : (
+          <ClipConfigDialog
+            clip={sourceClip}
+            view={view}
+            editable={view.status === 'base'}
+            send={send}
+            report={report}
+            close={() => setSourceClipId(null)}
+          />
+        ))}
       <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
         <AgentPanel
           snapshot={snapshot}

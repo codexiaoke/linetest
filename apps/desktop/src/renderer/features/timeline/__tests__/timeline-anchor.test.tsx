@@ -48,4 +48,6 @@ it('时间轴顶栏保持简洁，不展示易误触发片段跳转的词锚点/
   expect(html).not.toContain('对齐台词');
   expect(html).not.toContain('aria-label="词锚点"');
   expect(html).not.toContain('>挂靠</button>');
+  expect(html).toContain('>版本</span>');
+  expect(html).toContain('v1 · 候选 A');
 });

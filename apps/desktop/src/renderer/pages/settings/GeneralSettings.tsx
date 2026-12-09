@@ -2,46 +2,24 @@ import { useState } from 'react';
 import type {
   DesktopNotificationPrefs,
   DesktopPrefs,
+  UiTheme,
   WorkbenchSnapshot,
 } from '@linetest/contracts';
 import { FolderOpenIcon, RefreshIcon } from '@hugeicons/core-free-icons';
 import type { Send } from '../../shared/model';
-import { Badge, Button, Icon, Switch } from '../../shared/ui';
-import { UpdateSettings } from './UpdateSettings';
+import { Badge, Button, Disclosure, FieldLabel, Icon, Switch, TextField } from '../../shared/ui';
+import { AppearanceSettings } from './AppearanceSettings';
+import { AdvancedUpdateSettings, UpdateSettings } from './UpdateSettings';
 import g from './GeneralSettings.module.css';
 import s from './SettingsPage.module.css';
 
 const NOTIFICATIONS = [
-  { key: 'onDirectorEvent', label: 'AI 导演提醒', detail: '待审修改卡、权限确认或制作完成' },
-  { key: 'onExportDone', label: '成片导出提醒', detail: '导出完成或失败' },
-  { key: 'onUpdateAvailable', label: '新版本提醒', detail: '检测到新版本时提醒' },
+  { key: 'onDirectorEvent', label: 'AI 制作完成与确认' },
+  { key: 'onExportDone', label: '视频导出完成' },
+  { key: 'onUpdateAvailable', label: '发现新版本' },
 ] as const;
 
-function PreferenceSwitch({
-  label,
-  detail,
-  checked,
-  disabled,
-  onChange,
-}: {
-  label: string;
-  detail: string;
-  checked: boolean;
-  disabled: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <div className={g.preferenceRow}>
-      <div>
-        <span>{label}</span>
-        <p className={s.cardDesc}>{detail}</p>
-      </div>
-      <Switch aria-label={label} checked={checked} disabled={disabled} onChange={onChange} />
-    </div>
-  );
-}
-
-function DirectorSkillsSettings({
+function DirectorSkillsAdvanced({
   skills,
   send,
 }: {
@@ -63,40 +41,33 @@ function DirectorSkillsSettings({
   }
 
   return (
-    <section className={s.card} aria-labelledby="director-skills-title">
+    <div className={g.advancedBlock}>
       <div className={`${s.summaryRow} ${g.statusBadges}`}>
-        <h3 className={g.cardTitle} id="director-skills-title">
-          导演技能热加载
-        </h3>
+        <span className={g.advancedLabel}>导演自定义技能</span>
         <Badge tone={hasOverrides ? 'accent' : 'default'}>
           {hasOverrides
-            ? `已覆写 ${overriddenTopics.length} 项主题 / ${customSkills.length} 个自定义技能`
-            : '使用内置默认指南'}
+            ? `已覆写 ${overriddenTopics.length} 项 / ${customSkills.length} 个自定义`
+            : '内置默认'}
         </Badge>
       </div>
       <div className={g.directory}>
-        <span>本机覆写目录</span>
         <code>{overridesDir || '~/.linetest/skills/linetest-video-director'}</code>
       </div>
-      {overriddenTopics.length > 0 && (
+      {(overriddenTopics.length > 0 || customSkills.length > 0) && (
         <div className={`${g.tags} ${g.statusBadges}`}>
-          <span>已覆写主题</span>
           {overriddenTopics.map((topic) => (
-            <Badge key={topic}>{topic}</Badge>
+            <Badge key={`topic-${topic}`}>{topic}</Badge>
           ))}
-        </div>
-      )}
-      {customSkills.length > 0 && (
-        <div className={`${g.tags} ${g.statusBadges}`}>
-          <span>自定义技能</span>
           {customSkills.map((skill) => (
-            <Badge key={skill}>{skill}</Badge>
+            <Badge key={`custom-${skill}`} tone="accent">
+              {skill}
+            </Badge>
           ))}
         </div>
       )}
       {errors.length > 0 && (
         <div className={g.notice} data-tone="warning" role="alert">
-          <strong>部分技能文件加载失败，异常文件已自动回退内置指南。</strong>
+          <strong>部分技能文件加载失败，已自动回退内置指南。</strong>
           <ul>
             {errors.map((error, index) => (
               <li key={`${index}-${error}`}>{error}</li>
@@ -105,26 +76,84 @@ function DirectorSkillsSettings({
         </div>
       )}
       <div className={g.actions}>
-        <Button variant="subtle" disabled={isReloading} onClick={reloadSkills}>
-          <Icon icon={RefreshIcon} size={14} />
-          {isReloading ? '正在重新加载…' : '重新加载技能'}
+        <Button variant="subtle" size="sm" disabled={isReloading} onClick={reloadSkills}>
+          <Icon icon={RefreshIcon} size={13} />
+          {isReloading ? '重新加载中…' : '重新加载技能'}
         </Button>
-        <Button variant="subtle" onClick={() => send({ type: 'open_skills_directory' })}>
-          <Icon icon={FolderOpenIcon} size={14} />
+        <Button variant="subtle" size="sm" onClick={() => send({ type: 'open_skills_directory' })}>
+          <Icon icon={FolderOpenIcon} size={13} />
           打开技能目录
         </Button>
       </div>
-    </section>
+    </div>
   );
 }
 
-/** 展示全局桌面偏好与宿主运行状态，持久化及系统操作统一经桌面 IPC。 */
-export function GeneralSettings({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Send }) {
-  const { desktopPrefs, skillsState, appVersion, updateState } = snapshot;
+function FfmpegAdvanced({ ffmpegPath, send }: { ffmpegPath: string | null; send: Send }) {
+  return (
+    <form
+      key={ffmpegPath}
+      className={g.advancedBlock}
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const value = new FormData(event.currentTarget).get('path');
+        if (typeof value === 'string' && value.trim()) {
+          await send({ type: 'set_ffmpeg_path', path: value.trim() });
+        }
+      }}
+    >
+      <div className={s.summaryRow}>
+        <FieldLabel htmlFor="advanced-ffmpeg-path">自定义编码器 (FFmpeg)</FieldLabel>
+        <Badge tone={ffmpegPath ? 'accent' : 'default'}>
+          {ffmpegPath ? '已自定义' : '自动探测'}
+        </Badge>
+      </div>
+      <div className={g.inlineInputRow}>
+        <TextField
+          id="advanced-ffmpeg-path"
+          name="path"
+          aria-label="自定义 FFmpeg 路径"
+          defaultValue={ffmpegPath ?? ''}
+          placeholder="/path/to/ffmpeg（留空自动探测）"
+        />
+        <Button type="submit" variant="subtle">
+          保存
+        </Button>
+        {ffmpegPath && (
+          <Button
+            variant="subtle"
+            onClick={(event) => {
+              event.currentTarget.form?.reset();
+              void send({ type: 'set_ffmpeg_path', path: null });
+            }}
+          >
+            恢复自动
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/** 通用设置页：聚焦外观、托盘、通知与更新，低频技术项统一收纳至底部折叠区。 */
+export function GeneralSettings({
+  snapshot,
+  themeChoice,
+  savingTheme,
+  onChangeTheme,
+  send,
+}: {
+  snapshot: WorkbenchSnapshot;
+  themeChoice: UiTheme | undefined;
+  savingTheme: boolean;
+  onChangeTheme: (theme: UiTheme) => void;
+  send: Send;
+}) {
+  const { desktopPrefs, skillsState, appVersion, updateState, ffmpegPath } = snapshot;
   const [isSaving, setIsSaving] = useState(false);
 
   async function savePreferences(next: DesktopPrefs) {
-    // 写入的是整份偏好，等待宿主确认后再允许编辑，避免同一份快照上的写入相互覆盖。
+    // 写入整份桌面偏好，等待宿主确认后再允许下一次切换，避免覆盖并发变更。
     if (isSaving) return false;
     setIsSaving(true);
     try {
@@ -143,43 +172,51 @@ export function GeneralSettings({ snapshot, send }: { snapshot: WorkbenchSnapsho
 
   return (
     <div className={s.stack}>
-      <section className={s.card} aria-labelledby="window-settings-title">
-        <h3 className={g.cardTitle} id="window-settings-title">
-          窗口与菜单栏托盘
+      <AppearanceSettings
+        theme={snapshot.uiTheme}
+        choice={themeChoice}
+        saving={savingTheme}
+        onChange={onChangeTheme}
+      />
+
+      <section className={s.card} aria-labelledby="desktop-behavior-title">
+        <h3 className={g.cardTitle} id="desktop-behavior-title">
+          窗口与提醒
         </h3>
-        <PreferenceSwitch
-          label="关闭主窗口时保留在顶部菜单栏"
-          detail="点击红叉隐藏到菜单栏，按 ⌘Q 或在托盘菜单中彻底退出。"
-          checked={desktopPrefs.closeToTray}
-          disabled={isSaving}
-          onChange={(closeToTray) => savePreferences({ ...desktopPrefs, closeToTray })}
-        />
-      </section>
-      <section className={s.card} aria-labelledby="notification-settings-title">
-        <h3 className={g.cardTitle} id="notification-settings-title">
-          桌面通知
-        </h3>
-        <PreferenceSwitch
-          label="后台桌面通知"
-          detail="仅在窗口处于后台或最小化时发送系统通知，避免前台打扰。"
-          checked={desktopPrefs.notifications.enabled}
-          disabled={isSaving}
-          onChange={(checked) => changeNotification('enabled', checked)}
-        />
-        <div className={g.notifications} role="group" aria-label="通知类型">
-          {NOTIFICATIONS.map(({ key, label, detail }) => (
-            <PreferenceSwitch
-              key={key}
-              label={label}
-              detail={detail}
-              checked={desktopPrefs.notifications[key]}
-              disabled={isSaving || !desktopPrefs.notifications.enabled}
-              onChange={(checked) => changeNotification(key, checked)}
-            />
+        <div className={g.preferenceRow}>
+          <span>关闭主窗口时保留在菜单栏</span>
+          <Switch
+            aria-label="关闭主窗口时保留在菜单栏"
+            checked={desktopPrefs.closeToTray}
+            disabled={isSaving}
+            onChange={(closeToTray) => savePreferences({ ...desktopPrefs, closeToTray })}
+          />
+        </div>
+        <div className={g.divider} />
+        <div className={g.preferenceRow}>
+          <span>后台消息提醒</span>
+          <Switch
+            aria-label="后台消息提醒"
+            checked={desktopPrefs.notifications.enabled}
+            disabled={isSaving}
+            onChange={(checked) => changeNotification('enabled', checked)}
+          />
+        </div>
+        <div className={g.notifications} role="group" aria-label="提醒内容">
+          {NOTIFICATIONS.map(({ key, label }) => (
+            <div key={key} className={g.preferenceRow}>
+              <span>{label}</span>
+              <Switch
+                aria-label={label}
+                checked={desktopPrefs.notifications[key]}
+                disabled={isSaving || !desktopPrefs.notifications.enabled}
+                onChange={(checked) => changeNotification(key, checked)}
+              />
+            </div>
           ))}
         </div>
       </section>
-      <DirectorSkillsSettings skills={skillsState} send={send} />
+
       <UpdateSettings
         appVersion={appVersion}
         state={updateState}
@@ -190,6 +227,27 @@ export function GeneralSettings({ snapshot, send }: { snapshot: WorkbenchSnapsho
           savePreferences({ ...desktopPrefs, updates: { ...desktopPrefs.updates, ...patch } })
         }
       />
+
+      <div className={g.advancedWrap}>
+        <Disclosure title="高级选项">
+          <div className={g.advancedPanel}>
+            <AdvancedUpdateSettings
+              preferences={desktopPrefs.updates}
+              isSaving={isSaving}
+              savePreferences={(patch) =>
+                savePreferences({
+                  ...desktopPrefs,
+                  updates: { ...desktopPrefs.updates, ...patch },
+                })
+              }
+            />
+            <div className={g.divider} />
+            <FfmpegAdvanced ffmpegPath={ffmpegPath} send={send} />
+            <div className={g.divider} />
+            <DirectorSkillsAdvanced skills={skillsState} send={send} />
+          </div>
+        </Disclosure>
+      </div>
     </div>
   );
 }

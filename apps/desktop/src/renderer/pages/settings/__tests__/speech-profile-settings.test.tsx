@@ -8,11 +8,15 @@ import {
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import { fixture } from '../../../shared/testing';
-import * as ui from '../../../shared/ui';
 import { AudioPreviewBridge, AudioPreviewBridgeContext } from '../../../shared/state';
 import { SettingsPage } from '../SettingsPage';
 import { SpeechProfileForm } from '../SpeechProfileForm';
-import { readSpeechProfile } from '../speech-profile-fields';
+import {
+  DEVELOPER_DRIVERS,
+  RECOMMENDED_DRIVERS,
+  SPEECH_DRIVERS,
+  readSpeechProfile,
+} from '../speech-profile-fields';
 import { useSpeechProfilePreview } from '../useSpeechProfilePreview';
 
 vi.mock('react', { spy: true });
@@ -47,48 +51,27 @@ function renderSettings(snapshot: WorkbenchSnapshot) {
   );
 }
 
-it('语音配置路由显示新建入口、凭据保存范围与空态', () => {
+it('空态配音页提供一键启用系统免费朗读与配置云端配音入口，不暴露底层文件名', () => {
   const html = renderSettings(fixture('empty'));
-  for (const expected of [
-    '语音配置',
-    'config.json',
-    '凭据不会进入作品目录',
-    '暂无语音配置',
-    '已配置 0 项',
-    '未设默认语音',
-    '新建语音配置',
-  ])
+  for (const expected of ['配音', '还没有配置配音', '一键启用系统免费朗读', '配置云端配音'])
     expect(html).toContain(expected);
+  expect(html).not.toContain('config.json');
 });
 
-it('配置表单提供全部 11 项服务并显示所选服务说明', () => {
-  const select = vi.spyOn(ui, 'Select');
-  try {
-    const html = renderToStaticMarkup(<SpeechProfileForm send={send} close={close} />);
-    const field = select.mock.calls.find(([props]) => props['aria-label'] === '语音服务')?.[0];
-    expect(field?.options.map(({ value }) => value)).toEqual(SpeechDriverKindSchema.options);
-    expect(field?.options.map(({ label }) => label)).toEqual([
-      'OpenAI 兼容',
-      '豆包语音',
-      'MiniMax T2A',
-      '阿里百炼 CosyVoice',
-      'Azure Speech',
-      'ElevenLabs',
-      'Fish Audio',
-      'Google Cloud TTS',
-      '本地 MCP 克隆语音',
-      'macOS 系统免费语音',
-      '自定义 HTTP 接口',
-    ]);
-    expect(html).toContain('macOS 系统免费语音');
-    expect(html).toContain('Tingting');
-    expect(html).not.toContain('type="password"');
-  } finally {
-    select.mockRestore();
+it('配音弹窗以卡片覆盖全部 11 项服务并提供推荐音色点选', () => {
+  const allDrivers = [...RECOMMENDED_DRIVERS, ...DEVELOPER_DRIVERS];
+  expect(new Set(allDrivers)).toEqual(new Set(SpeechDriverKindSchema.options));
+  const html = renderToStaticMarkup(<SpeechProfileForm send={send} close={close} />);
+  for (const id of SpeechDriverKindSchema.options) {
+    expect(html).toContain(SPEECH_DRIVERS[id].label);
   }
+  expect(html).toContain('推荐音色');
+  expect(html).toContain('Tingting');
+  expect(html).toContain('role="slider"');
+  expect(html).not.toContain('type="password"');
 });
 
-it('已有配置只展示公开摘要，密码框留空且未连接桥接时禁用试听', () => {
+it('已有配置只展示公开摘要，密码框留空且可选参数收入折叠区', () => {
   const profile = profiles[0];
   if (!profile) throw Error('缺少语音配置夹具');
   const enriched = {
@@ -102,21 +85,14 @@ it('已有配置只展示公开摘要，密码框留空且未连接桥接时禁�
     speechProfiles: [enriched],
     activeSpeechProfileId: profile.id,
   });
-  for (const expected of [
-    '默认语音 · 中文讲解',
-    'public-voice',
-    '当前默认',
-    '配置就绪',
-    'ElevenLabs',
-    '支持词级时间戳',
-    '未连接语音试听',
-  ])
+  for (const expected of ['当前默认：中文讲解', 'public-voice', '默认', 'ElevenLabs', '添加配音'])
     expect(html).toContain(expected);
-  expect(html).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>试听一句<\/button>/);
+  expect(html).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>试听<\/button>/);
   expect(html).not.toContain('synthetic-');
   const form = renderToStaticMarkup(
     <SpeechProfileForm profile={enriched} send={send} close={close} />,
   );
+  expect(form).toContain('更多参数（可选）');
   expect(form).toContain('public-model');
   expect(form).toContain('已保存，留空沿用');
   expect(form).toMatch(/<input(?=[^>]*name="apiKey")(?=[^>]*type="password")(?![^>]*value=)[^>]*>/);
@@ -154,9 +130,9 @@ it('编辑自定义请求时逐项提交请求头，保留空值删除指令和�
   const html = renderToStaticMarkup(
     <SpeechProfileForm profile={profile} send={send} close={close} />,
   );
-  expect(html).toContain('基础信息');
-  expect(html).toContain('服务连接');
-  expect(html).toContain('自定义请求');
+  expect(html).toContain('响应格式');
+  expect(html).toContain('请求头');
+  expect(html).toContain('请求体模板');
   expect(html).toContain('留空值可删除该请求头');
 });
 

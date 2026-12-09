@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { SpeechProfileSummary } from '@linetest/contracts';
+import type { SpeechDriverKind, SpeechProfileSummary } from '@linetest/contracts';
 import type { Send } from '../../shared/model';
 import { Add01Icon, Mic01Icon } from '@hugeicons/core-free-icons';
 import { Button, Dialog, Icon } from '../../shared/ui';
@@ -9,9 +9,10 @@ import { useSpeechProfilePreview } from './useSpeechProfilePreview';
 import s from './SettingsPage.module.css';
 import f from './SettingsForms.module.css';
 
-type ProfileAction = { type: 'new' } | { type: 'edit' | 'delete'; id: string };
+type ProfileAction =
+  { type: 'new'; initialDriver?: SpeechDriverKind } | { type: 'edit' | 'delete'; id: string };
 
-/** 管理本机语音配置，以宿主推送的新摘要刷新列表。 */
+/** 面向创作者的配音列表页，支持一键启用系统免费朗读与向导式新增云端配音。 */
 export function SpeechProfileSettings({
   profiles,
   activeProfileId,
@@ -48,63 +49,98 @@ export function SpeechProfileSettings({
     }
   }
 
+  async function enableSystemVoice() {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await send({
+        type: 'save_speech_profile',
+        profile: {
+          id: crypto.randomUUID(),
+          driver: 'system_say',
+          name: '系统免费朗读',
+          voice: 'Tingting',
+          speed: 1,
+          enabled: true,
+        },
+        preserveSecret: false,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className={s.stack}>
-      <div className={s.card}>
-        <div className={s.summaryRow}>
-          <div className={s.headingWithIcon}>
-            <span className={s.iconTile}>
-              <Icon icon={Mic01Icon} size={18} />
-            </span>
-            <div>
-              <strong>已配置 {profiles.length} 项</strong>
-              <p className={s.cardDesc}>
-                {defaultProfile ? '默认语音 · ' + defaultProfile.name : '未设默认语音'}
-              </p>
+      {profiles.length > 0 ? (
+        <>
+          <div className={s.summaryRow}>
+            <div className={f.sectionMeta}>
+              {defaultProfile ? `当前默认：${defaultProfile.name}` : `共 ${profiles.length} 个配音`}
             </div>
+            <Button
+              size="md"
+              variant="primary"
+              disabled={busy}
+              onClick={() => setAction({ type: 'new' })}
+            >
+              <Icon icon={Add01Icon} size={15} />
+              添加配音
+            </Button>
           </div>
-          <Button
-            size="md"
-            variant="primary"
-            disabled={busy}
-            onClick={() => setAction({ type: 'new' })}
-          >
-            <Icon icon={Add01Icon} size={15} />
-            新建语音配置
-          </Button>
-        </div>
-        <p className={s.cardDesc}>语音配置保存在本机 config.json，凭据不会进入作品目录。</p>
-      </div>
-      {!profiles.length && (
-        <div className={s.card}>
-          <p className={s.cardDesc}>暂无语音配置。</p>
+          {profiles.map((profile) => (
+            <SpeechProfileCard
+              key={profile.id}
+              profile={profile}
+              isDefault={profile.id === activeProfileId}
+              preview={preview}
+              busy={busy}
+              onEdit={() => setAction({ type: 'edit', id: profile.id })}
+              onDelete={() => setAction({ type: 'delete', id: profile.id })}
+              onMakeDefault={() => void updateProfile('set_active_speech_profile', profile.id)}
+            />
+          ))}
+        </>
+      ) : (
+        <div className={`${s.card} ${f.emptyState}`}>
+          <span className={s.iconTile}>
+            <Icon icon={Mic01Icon} size={18} />
+          </span>
+          <strong>还没有配置配音</strong>
+          <p className={s.cardDesc}>可以先一键启用系统免费朗读，或接入豆包、阿里百炼等云端音色。</p>
+          <div className={f.emptyActions}>
+            <Button
+              size="md"
+              variant="primary"
+              disabled={busy}
+              onClick={() => void enableSystemVoice()}
+            >
+              一键启用系统免费朗读
+            </Button>
+            <Button
+              size="md"
+              variant="subtle"
+              disabled={busy}
+              onClick={() => setAction({ type: 'new', initialDriver: 'doubao_tts' })}
+            >
+              <Icon icon={Add01Icon} size={15} />
+              配置云端配音
+            </Button>
+          </div>
         </div>
       )}
-      {profiles.length > 0 && !preview.available && (
-        <p className={s.cardDesc}>当前工作台未连接语音试听。</p>
-      )}
-      {profiles.map((profile) => (
-        <SpeechProfileCard
-          key={profile.id}
-          profile={profile}
-          isDefault={profile.id === activeProfileId}
-          preview={preview}
-          busy={busy}
-          onEdit={() => setAction({ type: 'edit', id: profile.id })}
-          onDelete={() => setAction({ type: 'delete', id: profile.id })}
-          onMakeDefault={() => void updateProfile('set_active_speech_profile', profile.id)}
-        />
-      ))}
+
       {(action?.type === 'new' || (action?.type === 'edit' && selected)) && (
         <SpeechProfileForm
-          key={selected?.id ?? 'new'}
+          key={selected?.id ?? action.type}
           profile={selected}
+          initialDriver={action.type === 'new' ? action.initialDriver : undefined}
           send={send}
           close={close}
         />
       )}
       {action?.type === 'delete' && selected && (
-        <Dialog title="删除语音配置" close={() => !busy && close()}>
+        <Dialog title="删除配音" close={() => !busy && close()}>
           <p>确定删除「{selected.name}」？</p>
           <div className={f.formActions}>
             <Button disabled={busy} onClick={close}>
@@ -115,7 +151,7 @@ export function SpeechProfileSettings({
               disabled={busy}
               onClick={() => void updateProfile('delete_speech_profile', selected.id)}
             >
-              删除配置
+              删除
             </Button>
           </div>
         </Dialog>

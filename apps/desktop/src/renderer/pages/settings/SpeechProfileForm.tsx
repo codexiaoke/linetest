@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import {
   CustomHttpResponseModeSchema,
-  SpeechDriverKindSchema,
+  type SpeechDriverKind,
   type SpeechProfileSummary,
 } from '@linetest/contracts';
 import type { Send } from '../../shared/model';
@@ -9,43 +9,89 @@ import {
   Badge,
   Button,
   Dialog,
+  Disclosure,
   FieldLabel,
   Select,
+  Slider,
   Switch,
   TextArea,
   TextField,
 } from '../../shared/ui';
 import {
-  fieldLabel,
-  isSecretField,
-  profileFields,
-  readSpeechProfile,
+  DEVELOPER_DRIVERS,
+  RECOMMENDED_DRIVERS,
   RESPONSE_MODES,
   SPEECH_DRIVERS,
-  SPEECH_DRIVER_OPTIONS,
+  fieldLabel,
+  fieldPlaceholder,
+  isSecretField,
+  optionalProfileFields,
+  primaryProfileFields,
+  readSpeechProfile,
+  type SpeechProfileField,
 } from './speech-profile-fields';
 import s from './SettingsPage.module.css';
 import f from './SettingsForms.module.css';
 
 const SAVED_SECRET = '已保存，留空沿用';
 
-/** 编辑器只从公开摘要回填，待提交的凭据仅存在于本次表单。 */
+/** 编辑器只从公开摘要回填，凭据仅随本次提交发送；新建时支持卡片选服务与音色快捷点选。 */
 export function SpeechProfileForm({
   profile,
+  initialDriver,
   send,
   close,
 }: {
   profile?: SpeechProfileSummary | undefined;
+  initialDriver?: SpeechDriverKind | undefined;
   send: Send;
   close: () => void;
 }) {
-  const [driver, setDriver] = useState(profile?.driver ?? 'system_say');
+  const defaultDriver = profile?.driver ?? initialDriver ?? 'system_say';
+  const defaultMeta = SPEECH_DRIVERS[defaultDriver];
+  const [driver, setDriver] = useState<SpeechDriverKind>(defaultDriver);
+  const [name, setName] = useState(profile?.name ?? defaultMeta.defaultName);
+  const [nameTouched, setNameTouched] = useState(Boolean(profile));
+  const [voice, setVoice] = useState(
+    profile?.voice ?? ('defaultVoice' in defaultMeta ? defaultMeta.defaultVoice : ''),
+  );
+  const [speed, setSpeed] = useState(profile?.speed ?? 1);
   const [enabled, setEnabled] = useState(profile?.enabled ?? true);
   const [responseMode, setResponseMode] = useState(profile?.responseMode ?? 'binary_wav');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const registration = SPEECH_DRIVERS[driver];
-  const serviceFields = profileFields(driver, responseMode);
+
+  const meta = SPEECH_DRIVERS[driver];
+  const primaryFields = primaryProfileFields(driver, responseMode);
+  const optionalFields = optionalProfileFields(driver);
+  const voicePresets = 'voicePresets' in meta ? meta.voicePresets : undefined;
+
+  function chooseDriver(next: SpeechDriverKind) {
+    if (profile || next === driver) return;
+    setDriver(next);
+    const nextMeta = SPEECH_DRIVERS[next];
+    if (!nameTouched) setName(nextMeta.defaultName);
+    setVoice('defaultVoice' in nextMeta && nextMeta.defaultVoice ? nextMeta.defaultVoice : '');
+    setError('');
+  }
+
+  function renderField(field: SpeechProfileField) {
+    const secret = isSecretField(field);
+    return (
+      <FieldLabel key={field}>
+        {fieldLabel(field)}
+        <TextField
+          name={field}
+          type={secret ? 'password' : 'text'}
+          autoComplete={secret ? 'new-password' : undefined}
+          defaultValue={secret ? undefined : profile?.[field]}
+          placeholder={secret && profile?.hasSecret ? SAVED_SECRET : fieldPlaceholder(field)}
+          inputMode={field === 'sampleRate' ? 'numeric' : undefined}
+          disabled={saving}
+        />
+      </FieldLabel>
+    );
+  }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -54,9 +100,11 @@ export function SpeechProfileForm({
     setError('');
     let request;
     try {
-      request = readSpeechProfile(new FormData(form), driver, responseMode, enabled, profile);
+      const formData = new FormData(form);
+      if (driver !== 'mcp_speech') formData.set('speed', String(speed));
+      request = readSpeechProfile(formData, driver, responseMode, enabled, profile);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '请检查语音配置。');
+      setError(err instanceof Error ? err.message : '请检查配音设置。');
       return;
     }
     setSaving(true);
@@ -70,156 +118,207 @@ export function SpeechProfileForm({
   }
 
   return (
-    <Dialog
-      size="wide"
-      title={profile ? '编辑语音配置' : '新建语音配置'}
-      close={() => !saving && close()}
-    >
-      <form className={f.speechForm} aria-label="语音配置表单" onSubmit={save}>
+    <Dialog size="wide" title={profile ? '编辑配音' : '添加配音'} close={() => !saving && close()}>
+      <form className={f.speechForm} aria-label="配音配置表单" onSubmit={save}>
         <div className={f.formBody}>
-          <section className={f.formGroup}>
-            <h3>基础信息</h3>
+          {!profile ? (
+            <section className={f.formGroup}>
+              <h3>选择服务</h3>
+              <div className={f.driverGrid} role="radiogroup" aria-label="语音服务">
+                {RECOMMENDED_DRIVERS.map((id) => {
+                  const item = SPEECH_DRIVERS[id];
+                  const active = driver === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={saving}
+                      className={f.driverTile}
+                      onClick={() => chooseDriver(id)}
+                    >
+                      <strong>{item.label}</strong>
+                      {'tag' in item && item.tag && <small>{item.tag}</small>}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className={f.devDriverRow}>
+                <span>开发者接入</span>
+                {DEVELOPER_DRIVERS.map((id) => {
+                  const item = SPEECH_DRIVERS[id];
+                  const active = driver === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      disabled={saving}
+                      className={f.chipBtn}
+                      onClick={() => chooseDriver(id)}
+                    >
+                      {item.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          ) : (
+            <div className={f.editingDriverRow}>
+              <span>语音服务</span>
+              <Badge>{meta.label}</Badge>
+            </div>
+          )}
+
+          <section key={driver} className={f.formGroup}>
             <div className={f.fieldGrid}>
               <FieldLabel>
                 配置名称
                 <TextField
                   name="name"
-                  defaultValue={profile?.name}
+                  value={name}
+                  onChange={(e) => {
+                    setName(e.target.value);
+                    setNameTouched(true);
+                  }}
                   maxLength={80}
                   required
                   disabled={saving}
                 />
               </FieldLabel>
-              <div className={f.selectField}>
-                <span>语音服务</span>
-                <Select
-                  aria-label="语音服务"
-                  options={SPEECH_DRIVER_OPTIONS}
-                  value={driver}
-                  disabled={saving || Boolean(profile)}
-                  onChange={(value) => {
-                    const parsed = SpeechDriverKindSchema.safeParse(value);
-                    if (parsed.success) setDriver(parsed.data);
-                  }}
-                />
-              </div>
+
               <FieldLabel>
-                声线
+                音色
                 <TextField
                   name="voice"
-                  defaultValue={profile?.voice}
-                  placeholder={driver === 'system_say' ? 'Tingting' : undefined}
+                  value={voice}
+                  onChange={(e) => setVoice(e.target.value)}
+                  placeholder={meta.voicePlaceholder}
                   disabled={saving}
                 />
               </FieldLabel>
-              {driver !== 'mcp_speech' && (
+
+              {driver === 'custom_http' && (
+                <div className={f.selectField}>
+                  <span>响应格式</span>
+                  <Select
+                    aria-label="响应格式"
+                    options={RESPONSE_MODES}
+                    value={responseMode}
+                    disabled={saving}
+                    onChange={(value) => {
+                      const parsed = CustomHttpResponseModeSchema.safeParse(value);
+                      if (parsed.success) setResponseMode(parsed.data);
+                    }}
+                  />
+                </div>
+              )}
+
+              {primaryFields.map((field) => renderField(field))}
+            </div>
+
+            {voicePresets && voicePresets.length > 0 && (
+              <div className={f.presetRow} role="group" aria-label="推荐音色">
+                <span>推荐音色</span>
+                {voicePresets.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={f.chipBtn}
+                    aria-pressed={voice === preset.id}
+                    disabled={saving}
+                    onClick={() => setVoice(preset.id)}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {driver !== 'mcp_speech' && (
+              <div className={f.speedRow}>
+                <div className={f.speedHead}>
+                  <span>默认语速</span>
+                  <strong>{speed.toFixed(1)}×</strong>
+                </div>
+                <Slider
+                  aria-label="默认语速"
+                  min={0.5}
+                  max={2}
+                  step={0.1}
+                  value={speed}
+                  disabled={saving}
+                  onChange={setSpeed}
+                />
+              </div>
+            )}
+
+            {driver === 'mcp_speech' && (
+              <>
+                <p className={s.cardDesc}>语速由本地 MCP 服务决定。</p>
                 <FieldLabel>
-                  默认语速（0.5–2.0 倍）
-                  <TextField
-                    name="speed"
-                    inputMode="decimal"
-                    defaultValue={profile?.speed ?? 1}
+                  MCP 启动参数（JSON：command、args、toolName）
+                  <TextArea
+                    name="extra"
+                    rows={3}
+                    placeholder='{"command": "/path/to/python", "args": ["server.py"], "toolName": "tts"}'
                     disabled={saving}
                   />
                 </FieldLabel>
-              )}
-            </div>
-            <div className={f.inlineItems}>
-              <Switch
-                aria-label="启用配置"
-                checked={enabled}
-                onChange={setEnabled}
-                disabled={saving}
-              />
-              <span>启用配置</span>
-              {driver === 'elevenlabs_tts' && <Badge tone="accent">支持词级时间戳</Badge>}
-            </div>
-            <p className={s.cardDesc}>{registration.description}</p>
-          </section>
-          <div key={driver} className={f.formSections}>
-            {(serviceFields.length > 0 || driver === 'mcp_speech') && (
-              <section className={f.formGroup}>
-                <h3>
-                  {driver === 'custom_http' || driver === 'mcp_speech' ? '服务连接' : '服务与认证'}
-                </h3>
-                <div className={f.fieldGrid}>
-                  {driver === 'custom_http' && (
-                    <div className={f.selectField}>
-                      <span>响应格式</span>
-                      <Select
-                        aria-label="响应格式"
-                        options={RESPONSE_MODES}
-                        value={responseMode}
-                        disabled={saving}
-                        onChange={(value) => {
-                          const parsed = CustomHttpResponseModeSchema.safeParse(value);
-                          if (parsed.success) setResponseMode(parsed.data);
-                        }}
-                      />
-                    </div>
-                  )}
-                  {serviceFields.map((field) => {
-                    const secret = isSecretField(field);
-                    return (
-                      <FieldLabel key={field}>
-                        {fieldLabel(field)}
-                        <TextField
-                          name={field}
-                          type={secret ? 'password' : 'text'}
-                          autoComplete={secret ? 'new-password' : undefined}
-                          defaultValue={secret ? undefined : profile?.[field]}
-                          placeholder={secret && profile?.hasSecret ? SAVED_SECRET : undefined}
-                          inputMode={field === 'sampleRate' ? 'numeric' : undefined}
-                          disabled={saving}
-                        />
-                      </FieldLabel>
-                    );
-                  })}
-                </div>
-                {driver === 'mcp_speech' && (
-                  <FieldLabel>
-                    高级 JSON 参数（command、args、toolName）
-                    <TextArea
-                      name="extra"
-                      rows={3}
-                      placeholder="填写新的 MCP 参数"
-                      disabled={saving}
-                    />
-                  </FieldLabel>
-                )}
-              </section>
+              </>
             )}
+
             {driver === 'custom_http' && (
-              <section className={f.formGroup}>
-                <h3>自定义请求</h3>
-                <div className={f.fieldGrid}>
-                  <FieldLabel>
-                    请求头（每行一组「名称: 值」，也可填写 JSON）
-                    <TextArea
-                      name="headers"
-                      rows={3}
-                      placeholder={
-                        profile ? '例如 Authorization:' : '例如 Content-Type: application/json'
-                      }
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={saving}
-                    />
-                    {profile && <small>留空值可删除该请求头，其余已保存的请求头会保留。</small>}
-                  </FieldLabel>
-                  <FieldLabel>
-                    {'请求体模板（支持 {{text}}、{{voice}}、{{speed}}、{{model}}）'}
-                    <TextArea
-                      name="bodyTemplate"
-                      rows={3}
-                      placeholder="填写新的请求体模板"
-                      disabled={saving}
-                    />
-                  </FieldLabel>
-                </div>
-              </section>
+              <div className={f.fieldGrid}>
+                <FieldLabel>
+                  请求头（每行「名称: 值」或 JSON）
+                  <TextArea
+                    name="headers"
+                    rows={3}
+                    placeholder={
+                      profile ? '留空值可删除该请求头' : 'Authorization: Bearer your-key'
+                    }
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={saving}
+                  />
+                </FieldLabel>
+                <FieldLabel>
+                  {'请求体模板（可用 {{text}} {{voice}} {{speed}}）'}
+                  <TextArea
+                    name="bodyTemplate"
+                    rows={3}
+                    placeholder='{"text": "{{text}}", "voice": "{{voice}}"}'
+                    disabled={saving}
+                  />
+                </FieldLabel>
+              </div>
             )}
-          </div>
+
+            {optionalFields.length > 0 && (
+              <div className={f.optionalDisclosure}>
+                <Disclosure title="更多参数（可选）">
+                  <div className={`${f.fieldGrid} ${f.optionalGrid}`}>
+                    {optionalFields.map((field) => renderField(field))}
+                  </div>
+                </Disclosure>
+              </div>
+            )}
+
+            {profile && (
+              <div className={f.inlineItems}>
+                <Switch
+                  aria-label="启用配置"
+                  checked={enabled}
+                  onChange={setEnabled}
+                  disabled={saving}
+                />
+                <span>启用此配音</span>
+              </div>
+            )}
+          </section>
         </div>
         {error && (
           <p role="alert" className={f.formError}>
@@ -231,7 +330,7 @@ export function SpeechProfileForm({
             取消
           </Button>
           <Button type="submit" variant="primary" disabled={saving}>
-            {saving ? '保存中…' : '保存配置'}
+            {saving ? '保存中…' : '保存'}
           </Button>
         </div>
       </form>

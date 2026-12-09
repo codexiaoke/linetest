@@ -55,8 +55,8 @@ it.each([
   ['preview', '/welcome', '/workbench'],
   ['empty', '/other', '/welcome'],
   ['base', '/other', '/workbench'],
-  ['empty', '/settings', '/settings/appearance'],
-  ['base', '/settings/missing', '/settings/appearance'],
+  ['empty', '/settings', '/settings/general'],
+  ['base', '/settings/missing', '/settings/general'],
 ] as const)('%s 访问 %s 时替换为 %s', (status, path, destination) => {
   expect(markup(status, path)).toContain(
     '<output data-replace="true">' + destination + '</output>',
@@ -68,7 +68,7 @@ it.each([
   ['preview', '返回工作台'],
 ] as const)('设置页保留 %s 并给出对应返回入口', (status, label) => {
   const html = markup(status, '/settings/plugins');
-  expect(html).toContain('视觉原语包');
+  expect(html).toContain('扩展能力');
   expect(html).toContain(label);
 });
 it.each(['dark', 'light'] as const)('工作台根节点应用 %s，剪辑台可进入设置', (theme) => {

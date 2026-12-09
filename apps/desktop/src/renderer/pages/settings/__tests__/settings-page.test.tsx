@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
 import { MemoryRouter, Routes, Route } from 'react-router';
 import { SettingsPage } from '../SettingsPage';
+import { PluginConfigCard } from '../PluginConfigCard';
 import { PluginStatusSummarySchema, type WorkbenchSnapshot } from '@linetest/contracts';
 
 function markup(tab: string, snapshot: WorkbenchSnapshot = fixture('empty')) {
@@ -17,29 +18,31 @@ function markup(tab: string, snapshot: WorkbenchSnapshot = fixture('empty')) {
     </MemoryRouter>,
   );
 }
+
 it.each([
-  ['appearance', ['工作台外观', '暗黑科技', '白天明亮', '跟随系统', '成片色彩']],
-  ['agent', ['智能体通道', 'role="combobox"', '自动探测', '未连接', '本地安全边界']],
-  ['export', ['H.264 MP4', '⌘/Ctrl+Z', '⌘/Ctrl+Shift+Z', '⌘/Ctrl+B', 'Space', '← / →']],
-  ['plugins', ['扩展插件', '素材源', '语音对齐', '视觉原语包', '内置']],
-] as const)('%s 分区显示可用设置或规划说明', (tab, items) => {
+  ['general', ['通用', '深色', '浅色', '跟随系统', '窗口与提醒', '软件更新', '高级选项']],
+  ['agent', ['AI 导演', 'AI 助手', '自动选择', '协作方式', '逐项审批', '高级选项']],
+  ['shortcuts', ['快捷键', '播放与预览', '⌘/Ctrl+Z', '⌘/Ctrl+Shift+Z', '⌘/Ctrl+B', 'Space']],
+  ['plugins', ['扩展能力', 'AI 配图生成', 'Pexels 免费素材', '本地素材文件夹', '配置']],
+] as const)('%s 分区展示精简 C 端设置且不铺陈底层说明', (tab, items) => {
   const html = markup(tab);
   for (const item of items) expect(html).toContain(item);
+  expect(html).not.toContain('config.json');
+  expect(html).not.toContain('本地安全边界');
+  expect(html).not.toContain('界面主题与成片画面严格隔离');
 });
 
 it.each([
-  ['dark', '暗黑科技'],
-  ['light', '白天明亮'],
-] as const)('外观仅提供三张预览卡，并显示 %s 生效状态', (theme, label) => {
-  const html = markup('appearance', fixture('empty', theme));
+  ['dark', '深色'],
+  ['light', '浅色'],
+] as const)('通用页外观仅提供三张预览卡，并高亮当前 %s 外观', (theme, label) => {
+  const html = markup('general', fixture('empty', theme));
   expect(html.match(/aria-pressed="/g)).toHaveLength(3);
   expect(html.match(/aria-pressed="true"/g)).toHaveLength(1);
   expect(html).toMatch(new RegExp('aria-pressed="true"[^>]*>(?:(?!</button>).)*' + label));
-  expect(html).toContain('当前外观 · ' + label);
-  expect(html).toContain('界面主题与成片画面严格隔离');
 });
 
-it('图库和生成插件显示公开配置与空白密码框，科幻原语包只显示状态', () => {
+it('扩展能力默认收起表单、过滤只读视觉原语包且绝不泄漏密钥', () => {
   const common = { description: '', enabled: true, configured: true };
   const plugins = PluginStatusSummarySchema.array().parse([
     {
@@ -70,43 +73,40 @@ it('图库和生成插件显示公开配置与空白密码框，科幻原语包�
     { ...common, id: 'cosmic_scifi_pack', name: '科幻原语包', kind: 'scene_pack' },
   ]);
   const html = markup('plugins', { ...fixture('empty'), plugins });
-  for (const text of [
-    '生成模型',
-    'https://images.example.test/v1',
-    'image-model',
-    '1536x1024',
-    '素材源',
-    'https://stock.example.test',
-    '视觉原语包',
-    '科幻原语包',
-    '已保存，留空沿用',
-    '已启用 2 / 3 项',
-  ])
-    expect(html).toContain(text);
-  expect(html.match(/type="password"/g)).toHaveLength(2);
-  expect(html.match(/<form\b/g)).toHaveLength(2);
+  expect(html).toContain('AI 配图生成');
+  expect(html).toContain('Pexels 免费素材');
+  expect(html).not.toContain('科幻原语包');
   expect(html).not.toContain('synthetic-secret-');
-  expect(html).not.toContain('启用 科幻原语包');
+  // 默认收起表单，保持卡片列表清爽。
+  expect(html.match(/<form\b/g)).toBeNull();
+  const firstPlugin = plugins[0];
+  if (!firstPlugin) throw new Error('缺少测试插件');
+  const card = renderToStaticMarkup(
+    <PluginConfigCard plugin={firstPlugin} send={async () => true} />,
+  );
+  expect(card).toContain('aria-expanded="false"');
+  expect(card).not.toContain('synthetic-secret-');
 });
-it('自动探测模式显示宿主握手得到的通道及会话', () => {
+
+it('AI 导演已连接时在状态胶囊展示活跃助手，不暴露底层会话 UUID', () => {
   const snapshot = fixture('base');
   const html = markup('agent', {
     ...snapshot,
     session: {
       ...snapshot.session,
-      connection: { status: 'ready', sessionId: 'live-session', agentId: 'pi' },
+      connection: { status: 'ready', sessionId: 'live-session-uuid', agentId: 'pi' },
     },
   });
-  expect(html).toContain('活跃通道 · pi');
-  expect(html).toContain('live-session');
+  expect(html).toContain('已连接 · Pi');
+  expect(html).not.toContain('live-session-uuid');
 });
 
-it('导出设置回显可选 FFmpeg 路径并提供清空入口', () => {
+it('自定义 FFmpeg 路径收纳于通用页高级选项，支持回显与恢复自动探测', () => {
   const snapshot = { ...fixture('empty'), ffmpegPath: '/synthetic/bin/ffmpeg' };
-  const html = markup('export', snapshot);
-  expect(html).toContain('纯 LGPL FFmpeg 路径（可选）');
+  const html = markup('general', snapshot);
+  expect(html).toContain('自定义编码器 (FFmpeg)');
   expect(html).toContain('value="/synthetic/bin/ffmpeg"');
-  expect(html).toContain('清空路径');
+  expect(html).toContain('恢复自动');
   expect(html).toContain('已自定义');
-  expect(markup('export')).toContain('自动探测');
+  expect(markup('general')).toContain('自动探测');
 });

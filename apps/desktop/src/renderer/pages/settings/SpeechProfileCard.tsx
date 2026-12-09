@@ -5,7 +5,7 @@ import type { useSpeechProfilePreview } from './useSpeechProfilePreview';
 import s from './SettingsPage.module.css';
 import f from './SettingsForms.module.css';
 
-/** 配置卡仅显示公开摘要，试听引用已保存的配置 ID。 */
+/** 配音卡片仅展示公开摘要，试听经由已保存的配置 ID 触发。 */
 export function SpeechProfileCard({
   profile,
   isDefault,
@@ -25,9 +25,14 @@ export function SpeechProfileCard({
 }) {
   const status = preview.state?.profileId === profile.id ? preview.state.status : undefined;
   const playing = status === 'loading' || status === 'playing';
-
-  const readiness = !profile.enabled ? 'off' : profile.configured ? 'ready' : 'incomplete';
-  const readinessLabel = { off: '已停用', ready: '配置就绪', incomplete: '配置未完成' };
+  const needsSetup = profile.enabled && !profile.configured;
+  const subtitle = [
+    SPEECH_DRIVERS[profile.driver].label,
+    profile.voice,
+    profile.driver === 'mcp_speech' ? undefined : `${profile.speed ?? 1}×`,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <article className={s.card}>
@@ -35,18 +40,11 @@ export function SpeechProfileCard({
         <div className={f.profileInfo}>
           <div className={s.cardHead}>
             <strong>{profile.name}</strong>
-            {isDefault && <Badge tone="accent">当前默认</Badge>}
+            {isDefault && <Badge tone="accent">默认</Badge>}
+            {!profile.enabled && <Badge>已停用</Badge>}
+            {needsSetup && <Badge tone="warning">待填写密钥</Badge>}
           </div>
-          <div className={f.inlineItems}>
-            <Badge>{SPEECH_DRIVERS[profile.driver].label}</Badge>
-            {profile.supportsTimestamps && <Badge>支持词级时间戳</Badge>}
-            <span className={f.readiness} data-state={readiness}>
-              {readinessLabel[readiness]}
-            </span>
-          </div>
-          <p className={s.cardDesc}>
-            {[profile.voice, (profile.speed ?? 1) + '×'].filter(Boolean).join(' · ')}
-          </p>
+          <p className={s.cardDesc}>{subtitle}</p>
         </div>
         <div className={f.profileActions}>
           <Button
@@ -57,7 +55,7 @@ export function SpeechProfileCard({
             }
             onClick={() => (playing ? preview.stop() : void preview.play(profile.id))}
           >
-            {playing ? '停止试听' : '试听一句'}
+            {playing ? '停止' : '试听'}
           </Button>
           {!isDefault && (
             <Button
@@ -78,12 +76,12 @@ export function SpeechProfileCard({
       </div>
       {status === 'loading' && (
         <p className={s.cardDesc} role="status">
-          正在准备试听…
+          正在生成试听…
         </p>
       )}
       {status === 'error' && (
         <p role="alert" className={f.formError}>
-          试听失败，请检查语音配置和音频设备后重试。
+          试听失败，请检查配置和扬声器后重试。
         </p>
       )}
     </article>

@@ -1,4 +1,4 @@
-import { Badge, Button, Icon, TextArea } from '../../shared/ui';
+import { Button, Icon, TextArea } from '../../shared/ui';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import {
@@ -9,15 +9,14 @@ import {
   Copy01Icon,
   Delete02Icon,
   PlusSignIcon,
-  Shield01Icon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import type { ClipView, Send } from '../../shared/model';
 import { ChatItemView } from './ChatItemView';
 import { ChatMarkdown } from './ChatMarkdown';
-import { AgentChannelSelect } from './AgentChannelSelect';
 import { AgentModelPicker } from './AgentModelPicker';
 import { AgentPermissionPicker } from './AgentPermissionPicker';
+import { AgentSettingsView } from './AgentSettingsView';
 import { DirectorStart, DirectorSuggestions } from './DirectorActions';
 import {
   displayDirectorPrompt,
@@ -692,72 +691,10 @@ function ConversationPanel({
   );
 }
 
-/** 设置页与对话侧栏共用通道选择器。活跃通道仅在宿主握手成功后显示。 */
+/** 设置页展示精简 C 端 AI 导演面板，工作台侧栏展示完整对话流。 */
 export function AgentPanel(
   props: Props | { mode: 'settings'; snapshot: WorkbenchSnapshot; send: Send },
 ) {
   if (!('mode' in props)) return <ConversationPanel {...props} />;
-  const { snapshot, send } = props;
-  const { connection } = snapshot.session;
-  const detected = snapshot.detectedAgents;
-  return (
-    <div className={s.settingsStack}>
-      <div className={s.settingsCard}>
-        <div className={s.settingsRow}>
-          <div className={s.settingsCopy}>
-            <strong>默认 ACP 通道</strong>
-            <small>
-              {detected.length > 0
-                ? '已在本机检测到 ' + detected.map((a) => a.command).join('、') + '，默认直接选用。'
-                : '自动探测本机已安装的智能体适配器，或指定自定义命令。'}
-            </small>
-          </div>
-          <AgentChannelSelect preferred={snapshot.preferredAgent} detected={detected} send={send} />
-        </div>
-      </div>
-
-      <div className={s.settingsCard}>
-        <div className={s.settingsRow}>
-          <div className={s.settingsCopy}>
-            <strong>运行状态</strong>
-            <small>打开作品或切换通道时自动后台预热本地 ACP 会话，并缓存各通道的模型配置。</small>
-          </div>
-          <span className={s.statusPill} data-status={connection.status}>
-            <i aria-hidden="true" />
-            连接状态 · {CONNECTION_LABELS[connection.status]}
-          </span>
-        </div>
-        {connection.status === 'ready' && (
-          <div className={s.settingsMeta}>
-            <div>
-              <span>活跃通道</span>
-              <code>活跃通道 · {connection.agentId ?? '宿主未提供'}</code>
-            </div>
-            <div>
-              <span>会话标识</span>
-              <code>会话 · {connection.sessionId}</code>
-            </div>
-          </div>
-        )}
-        {connection.status === 'failed' && (
-          <p className={s.settingsAlert} role="alert">
-            {connection.message}
-          </p>
-        )}
-      </div>
-
-      <div className={s.settingsCard}>
-        <div className={s.settingsCardHead}>
-          <Icon icon={Shield01Icon} size={15} />
-          <strong>本地安全边界</strong>
-          <Badge>只读工具桥</Badge>
-        </div>
-        <ul className={s.guardList}>
-          <li>仅限访问当前打开的作品目录，不可读写全局配置或外部路径</li>
-          <li>一切时间轴与画面修改须经宿主校验并生成修改卡，用户确认后生效</li>
-          <li>已定稿锁定的片段与元素受硬性保护，智能体无法越权解锁</li>
-        </ul>
-      </div>
-    </div>
-  );
+  return <AgentSettingsView snapshot={props.snapshot} send={props.send} />;
 }

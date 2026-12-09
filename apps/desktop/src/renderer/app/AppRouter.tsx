@@ -81,7 +81,7 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
       />
       <Route
         path={ROUTES.settings}
-        element={<Navigate to={ROUTES.settings + '/appearance'} replace />}
+        element={<Navigate to={ROUTES.settings + '/general'} replace />}
       />
       <Route
         path={ROUTES.settingsTab}

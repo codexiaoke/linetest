@@ -129,7 +129,7 @@
   min-width: 0;
 }
 .card,
-.agentHost > div > div {
+.agentHost > div > section {
   display: flex;
   flex-direction: column;
   gap: 12px;

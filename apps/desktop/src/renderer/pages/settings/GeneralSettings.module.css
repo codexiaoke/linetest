@@ -4,6 +4,20 @@
   font-size: 14px;
   font-weight: 650;
 }
+.titleCluster {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.versionTag {
+  color: var(--ui-muted);
+  font: 12px/1.2 var(--ui-mono);
+}
+.divider {
+  height: 1px;
+  background: var(--ui-line);
+}
 .preferenceRow {
   display: flex;
   align-items: center;
@@ -14,16 +28,9 @@
   color: var(--ui-text);
   font-size: 13px;
 }
-.preferenceRow > div:first-child {
-  flex: 1 1 12rem;
-  min-width: 0;
-  display: grid;
-  gap: 3px;
-}
 .notifications {
   display: grid;
   gap: 10px;
-  margin-top: 2px;
   padding: 10px 12px;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-control);
@@ -48,7 +55,7 @@
 }
 .directory code {
   color: var(--ui-text);
-  font: 12px/1.55 var(--ui-mono);
+  font: 12px/1.5 var(--ui-mono);
 }
 .actions,
 .tags,
@@ -68,13 +75,28 @@
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.feedForm {
+.feedForm,
+.advancedBlock {
   display: grid;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
-  gap: 7px;
-  padding-block: 12px;
-  border-block: 1px solid var(--ui-line);
+  gap: 8px;
+}
+.advancedLabel {
+  color: var(--ui-text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.inlineInputRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.inlineInputRow > input {
+  flex: 1 1 14rem;
+  min-width: 0;
+  height: 32px;
 }
 .feedForm [aria-invalid='true'] {
   border-color: var(--ui-danger);
@@ -116,4 +138,15 @@
 .notice ul {
   margin: 4px 0 0;
   padding-inline-start: 20px;
+}
+.advancedWrap {
+  padding: 12px 16px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: color-mix(in srgb, var(--ui-raised) 36%, var(--ui-panel));
+}
+.advancedPanel {
+  display: grid;
+  gap: 14px;
+  padding-top: 12px;
 }

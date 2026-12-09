@@ -9,83 +9,198 @@ import {
 const FIELD_LABELS = {
   baseUrl: '接口地址',
   model: '模型',
-  appId: '应用 ID',
+  appId: '应用 ID (App ID)',
   resourceId: '资源 ID',
-  emotion: '情绪',
-  groupId: '群组 ID',
-  region: '区域',
+  emotion: '情绪风格',
+  groupId: '群组 ID (Group ID)',
+  region: '服务区域',
   language: '朗读语言',
-  sampleRate: '采样率（Hz）',
+  sampleRate: '采样率 (Hz)',
   responseAudioPath: '音频字段路径',
-  apiKey: 'API 密钥',
-  accessToken: '访问令牌',
+  apiKey: 'API Key',
+  accessToken: '访问令牌 (Token)',
+};
+
+const FIELD_PLACEHOLDERS: Partial<Record<SpeechProfileField, string>> = {
+  baseUrl: '留空使用官方默认地址',
+  model: '留空使用推荐模型',
+  region: '例如 eastasia',
+  language: '例如 zh-CN',
+  emotion: '例如 happy / calm',
+  sampleRate: '例如 24000',
+  responseAudioPath: '例如 data.audio',
 };
 
 export type SpeechProfileField = keyof typeof FIELD_LABELS;
 
-type DriverFields = {
-  label: string;
-  description: string;
-  fields: readonly SpeechProfileField[];
+export interface VoicePreset {
+  readonly id: string;
+  readonly label: string;
+}
+
+type DriverMeta = {
+  readonly label: string;
+  readonly tag?: string;
+  readonly group: 'recommended' | 'developer';
+  readonly defaultName: string;
+  readonly defaultVoice?: string;
+  readonly voicePlaceholder?: string;
+  readonly voicePresets?: readonly VoicePreset[];
+  readonly primaryFields: readonly SpeechProfileField[];
+  readonly optionalFields: readonly SpeechProfileField[];
 };
 
 export const SPEECH_DRIVERS = {
-  openai_compat: {
-    label: 'OpenAI 兼容',
-    description: '适用于 OpenAI 或兼容其语音 API 的服务。',
-    fields: ['baseUrl', 'model', 'apiKey'],
+  system_say: {
+    label: '系统免费朗读',
+    tag: '免费 · 免配置',
+    group: 'recommended',
+    defaultName: '系统免费朗读',
+    defaultVoice: 'Tingting',
+    voicePlaceholder: '例如 Tingting',
+    voicePresets: [
+      { id: 'Tingting', label: 'Tingting（普通话女声）' },
+      { id: 'Meijia', label: 'Meijia（台湾女声）' },
+      { id: 'Sinji', label: 'Sinji（粤语）' },
+      { id: 'Samantha', label: 'Samantha（英文）' },
+    ],
+    primaryFields: [],
+    optionalFields: [],
   },
   doubao_tts: {
     label: '豆包语音',
-    description: '使用火山引擎应用与语音资源。',
-    fields: ['appId', 'accessToken', 'resourceId', 'emotion', 'baseUrl'],
-  },
-  minimax_tts: {
-    label: 'MiniMax T2A',
-    description: '适合使用 MiniMax 音色或指定情绪。',
-    fields: ['apiKey', 'groupId', 'model', 'emotion', 'baseUrl'],
+    tag: '中文自然',
+    group: 'recommended',
+    defaultName: '豆包语音',
+    voicePlaceholder: '填写火山引擎音色 ID',
+    primaryFields: ['appId', 'accessToken'],
+    optionalFields: ['resourceId', 'emotion', 'baseUrl'],
   },
   dashscope_cosyvoice: {
-    label: '阿里百炼 CosyVoice',
-    description: '适合使用百炼的 CosyVoice 音色。',
-    fields: ['apiKey', 'model', 'baseUrl'],
+    label: '阿里百炼',
+    tag: '高性价比',
+    group: 'recommended',
+    defaultName: '阿里百炼配音',
+    defaultVoice: 'longxiaochun',
+    voicePlaceholder: '例如 longxiaochun',
+    voicePresets: [
+      { id: 'longxiaochun', label: '龙小淳（知性女声）' },
+      { id: 'longwan', label: '龙婉（温柔女声）' },
+      { id: 'longcheng', label: '龙橙（阳光男声）' },
+      { id: 'longshu', label: '龙书（沉稳讲解）' },
+    ],
+    primaryFields: ['apiKey'],
+    optionalFields: ['model', 'baseUrl'],
   },
-  azure_speech: {
-    label: 'Azure Speech',
-    description: '使用 Azure 语音资源及其所在区域。',
-    fields: ['region', 'apiKey', 'language', 'baseUrl'],
+  minimax_tts: {
+    label: 'MiniMax',
+    tag: '情感丰富',
+    group: 'recommended',
+    defaultName: 'MiniMax 配音',
+    defaultVoice: 'male-qn-qingse',
+    voicePlaceholder: '例如 male-qn-qingse',
+    voicePresets: [
+      { id: 'male-qn-qingse', label: '青涩青年（男）' },
+      { id: 'female-shaonv', label: '清脆少女（女）' },
+      { id: 'presenter_male', label: '专业男主播' },
+      { id: 'presenter_female', label: '专业女主播' },
+    ],
+    primaryFields: ['apiKey', 'groupId'],
+    optionalFields: ['model', 'emotion', 'baseUrl'],
   },
   elevenlabs_tts: {
     label: 'ElevenLabs',
-    description: '适合需要词级对齐的旁白。',
-    fields: ['apiKey', 'model', 'baseUrl'],
+    tag: '精准对口型',
+    group: 'recommended',
+    defaultName: 'ElevenLabs 配音',
+    voicePlaceholder: '填写 Voice ID',
+    primaryFields: ['apiKey'],
+    optionalFields: ['model', 'baseUrl'],
+  },
+  openai_compat: {
+    label: 'OpenAI 兼容',
+    tag: '通用接口',
+    group: 'recommended',
+    defaultName: 'OpenAI 配音',
+    defaultVoice: 'alloy',
+    voicePlaceholder: '例如 alloy',
+    voicePresets: [
+      { id: 'alloy', label: 'Alloy' },
+      { id: 'nova', label: 'Nova' },
+      { id: 'shimmer', label: 'Shimmer' },
+      { id: 'echo', label: 'Echo' },
+      { id: 'onyx', label: 'Onyx' },
+    ],
+    primaryFields: ['apiKey'],
+    optionalFields: ['baseUrl', 'model'],
+  },
+  azure_speech: {
+    label: 'Azure 语音',
+    group: 'recommended',
+    defaultName: 'Azure 配音',
+    defaultVoice: 'zh-CN-XiaoxiaoNeural',
+    voicePlaceholder: '例如 zh-CN-XiaoxiaoNeural',
+    voicePresets: [
+      { id: 'zh-CN-XiaoxiaoNeural', label: '晓晓（女）' },
+      { id: 'zh-CN-YunxiNeural', label: '云希（男）' },
+      { id: 'zh-CN-XiaoyiNeural', label: '晓伊（亲切）' },
+    ],
+    primaryFields: ['apiKey', 'region'],
+    optionalFields: ['language', 'baseUrl'],
   },
   fish_audio: {
     label: 'Fish Audio',
-    description: '可使用 Fish Audio 的参考音色。',
-    fields: ['apiKey', 'model', 'baseUrl'],
+    group: 'recommended',
+    defaultName: 'Fish Audio 配音',
+    voicePlaceholder: '填写参考音色 ID',
+    primaryFields: ['apiKey'],
+    optionalFields: ['model', 'baseUrl'],
   },
   google_tts: {
-    label: 'Google Cloud TTS',
-    description: '适合按语言选择 Google Cloud 音色。',
-    fields: ['apiKey', 'language', 'sampleRate', 'baseUrl'],
-  },
-  mcp_speech: {
-    label: '本地 MCP 克隆语音',
-    description: '使用高级参数连接本地 MCP 工具。语速由本地 MCP 服务决定。',
-    fields: [],
-  },
-  system_say: {
-    label: 'macOS 系统免费语音',
-    description: '使用 macOS 已安装的声线，例如 Tingting。',
-    fields: [],
+    label: 'Google 语音',
+    group: 'recommended',
+    defaultName: 'Google 配音',
+    defaultVoice: 'cmn-CN-Wavenet-A',
+    voicePlaceholder: '例如 cmn-CN-Wavenet-A',
+    voicePresets: [
+      { id: 'cmn-CN-Wavenet-A', label: '普通话女声 A' },
+      { id: 'cmn-CN-Wavenet-B', label: '普通话男声 B' },
+      { id: 'en-US-Neural2-F', label: '美式英文 F' },
+    ],
+    primaryFields: ['apiKey'],
+    optionalFields: ['language', 'sampleRate', 'baseUrl'],
   },
   custom_http: {
     label: '自定义 HTTP 接口',
-    description: '适合需要自定义请求和音频响应格式的服务。',
-    fields: ['baseUrl', 'model'],
+    group: 'developer',
+    defaultName: '自定义语音接口',
+    voicePlaceholder: '可选',
+    primaryFields: ['baseUrl'],
+    optionalFields: ['model'],
   },
-} satisfies Record<SpeechDriverKind, DriverFields>;
+  mcp_speech: {
+    label: '本地克隆语音 (MCP)',
+    group: 'developer',
+    defaultName: '本地克隆语音',
+    voicePlaceholder: '可选',
+    primaryFields: [],
+    optionalFields: [],
+  },
+} satisfies Record<SpeechDriverKind, DriverMeta>;
+
+export const RECOMMENDED_DRIVERS: readonly SpeechDriverKind[] = [
+  'system_say',
+  'doubao_tts',
+  'dashscope_cosyvoice',
+  'minimax_tts',
+  'elevenlabs_tts',
+  'openai_compat',
+  'azure_speech',
+  'fish_audio',
+  'google_tts',
+];
+
+export const DEVELOPER_DRIVERS: readonly SpeechDriverKind[] = ['custom_http', 'mcp_speech'];
 
 export const SPEECH_DRIVER_OPTIONS = SpeechDriverKindSchema.options.map((value) => ({
   value,
@@ -93,22 +208,40 @@ export const SPEECH_DRIVER_OPTIONS = SpeechDriverKindSchema.options.map((value) 
 }));
 
 export const RESPONSE_MODES = [
-  { value: 'binary_wav', label: 'WAV 文件' },
-  { value: 'pcm_16le', label: '16 位 PCM' },
-  { value: 'json_base64', label: 'JSON 中的 Base64 音频' },
-  { value: 'json_hex', label: 'JSON 中的十六进制音频' },
+  { value: 'binary_wav', label: 'WAV 音频流' },
+  { value: 'pcm_16le', label: '16 位 PCM 裸流' },
+  { value: 'json_base64', label: 'JSON Base64 音频' },
+  { value: 'json_hex', label: 'JSON 十六进制音频' },
 ] satisfies readonly { value: CustomHttpResponseMode; label: string }[];
 
-export function profileFields(driver: SpeechDriverKind, responseMode: CustomHttpResponseMode) {
-  const fields: readonly SpeechProfileField[] = SPEECH_DRIVERS[driver].fields;
+export function primaryProfileFields(
+  driver: SpeechDriverKind,
+  responseMode: CustomHttpResponseMode,
+): readonly SpeechProfileField[] {
+  const fields: readonly SpeechProfileField[] = SPEECH_DRIVERS[driver].primaryFields;
   if (driver !== 'custom_http') return fields;
   if (responseMode === 'pcm_16le') return [...fields, 'sampleRate'] as const;
   if (responseMode !== 'binary_wav') return [...fields, 'responseAudioPath'] as const;
   return fields;
 }
 
+export function optionalProfileFields(driver: SpeechDriverKind): readonly SpeechProfileField[] {
+  return SPEECH_DRIVERS[driver].optionalFields;
+}
+
+export function profileFields(
+  driver: SpeechDriverKind,
+  responseMode: CustomHttpResponseMode,
+): readonly SpeechProfileField[] {
+  return [...primaryProfileFields(driver, responseMode), ...optionalProfileFields(driver)];
+}
+
 export function fieldLabel(field: SpeechProfileField) {
   return FIELD_LABELS[field];
+}
+
+export function fieldPlaceholder(field: SpeechProfileField) {
+  return FIELD_PLACEHOLDERS[field];
 }
 
 export function isSecretField(field: SpeechProfileField) {
@@ -164,7 +297,7 @@ export function readSpeechProfile(
       const raw: unknown = JSON.parse(advanced);
       extra = SpeechProfileSchema.shape.extra.parse(raw);
     } catch {
-      throw Error('MCP 高级参数请填写为有效的 JSON 对象。');
+      throw Error('MCP 参数请填写有效的 JSON 对象。');
     }
   }
   const headers = custom ? readHeaders(read('headers') ?? '') : undefined;

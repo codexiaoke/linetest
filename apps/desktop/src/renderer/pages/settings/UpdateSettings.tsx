@@ -12,81 +12,25 @@ import g from './GeneralSettings.module.css';
 import s from './SettingsPage.module.css';
 
 const UPDATE_STATUS = {
-  idle: { label: '空闲', tone: 'default' },
   checking: { label: '检查中', tone: 'accent' },
   up_to_date: { label: '已是最新', tone: 'success' },
-  available: { label: '发现新版本', tone: 'accent' },
+  available: { label: '有新版本', tone: 'accent' },
   error: { label: '检查失败', tone: 'danger' },
-} as const satisfies Record<AppUpdateState['status'], { label: string; tone: string }>;
+} as const;
 
 const UPDATE_CHANNELS = [
-  { value: 'stable', label: '稳定版 (stable)' },
-  { value: 'beta', label: '尝鲜版 (beta)' },
+  { value: 'stable', label: '稳定版' },
+  { value: 'beta', label: '尝鲜版' },
 ];
 
-function UpdateFeedForm({
-  feedUrl,
-  isSaving,
-  saveFeed,
-}: {
-  feedUrl: string | null;
-  isSaving: boolean;
-  saveFeed: (value: string | null) => Promise<boolean>;
-}) {
-  const [error, setError] = useState('');
-
-  async function saveUrl(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (isSaving) return;
-    const form = event.currentTarget;
-    const field = new FormData(form).get('feedUrl');
-    if (typeof field !== 'string') return;
-    const parsed = SafeHttpsUrlSchema.nullable().safeParse(field.trim() || null);
-    if (!parsed.success) {
-      setError('请输入以 https:// 开头且不含账号或密码的更新源地址。');
-      return;
-    }
-    setError('');
-    if ((await saveFeed(parsed.data)) && parsed.data === feedUrl) form.reset();
-  }
-
-  return (
-    <form className={g.feedForm} noValidate onSubmit={saveUrl}>
-      <FieldLabel htmlFor="updates-feed-url">自定义更新源地址（可选）</FieldLabel>
-      <TextField
-        id="updates-feed-url"
-        name="feedUrl"
-        type="url"
-        defaultValue={feedUrl ?? ''}
-        placeholder="留空默认使用 GitHub Releases，或填写自建 R2 / HTTPS 更新源地址"
-        disabled={isSaving}
-        aria-invalid={Boolean(error)}
-        aria-describedby={error ? 'updates-feed-error' : undefined}
-        onChange={() => setError('')}
-      />
-      {error && (
-        <p className={g.fieldError} id="updates-feed-error" role="alert">
-          {error}
-        </p>
-      )}
-      <div className={g.actions}>
-        <Button type="submit" variant="subtle" disabled={isSaving}>
-          保存更新源
-        </Button>
-        <Button
-          variant="subtle"
-          disabled={isSaving}
-          onClick={async (event) => {
-            const form = event.currentTarget.form;
-            setError('');
-            if ((await saveFeed(null)) && feedUrl === null) form?.reset();
-          }}
-        >
-          恢复默认
-        </Button>
-      </div>
-    </form>
-  );
+/** 清洗发布说明中的常见 Markdown 标记，避免原始井号与星号直接暴露给普通用户。 */
+function formatReleaseNotes(raw: string): string {
+  return raw
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*(.+?)\*\*/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
 }
 
 function AvailableUpdate({
@@ -96,26 +40,20 @@ function AvailableUpdate({
   state: Extract<AppUpdateState, { status: 'available' }>;
   send: Send;
 }) {
-  const source = state.source === 'github' ? 'GitHub Releases' : '自定义更新源';
   const published = state.publishedAt ? new Date(state.publishedAt) : undefined;
   const date =
     published && Number.isFinite(published.getTime())
       ? published.toLocaleDateString('zh-CN', { dateStyle: 'medium' })
       : state.publishedAt;
+  const notes = state.releaseNotes ? formatReleaseNotes(state.releaseNotes) : '';
 
   return (
     <div className={g.release}>
       <div className={g.releaseMeta}>
         <strong>v{state.latestVersion}</strong>
-        <span>{source}</span>
-        {date && <span>发布于 {date}</span>}
+        {date && <span>{date}</span>}
       </div>
-      {state.releaseNotes && (
-        <p className={`${s.cardDesc} ${g.releaseNotes}`}>{state.releaseNotes}</p>
-      )}
-      {!state.canAutoInstall && (
-        <p className={s.cardDesc}>当前版本尚未配置 Apple 签名公证，点击后将打开下载页手动更新。</p>
-      )}
+      {notes && <p className={`${s.cardDesc} ${g.releaseNotes}`}>{notes}</p>}
       <div className={g.actions}>
         <Button variant="primary" onClick={() => send({ type: 'open_update_download' })}>
           <Icon icon={Download01Icon} size={14} />
@@ -126,7 +64,7 @@ function AvailableUpdate({
   );
 }
 
-/** 更新状态来自宿主，更新源草稿仅在通过契约校验后提交。 */
+/** 面向日常用户的极简软件更新卡片；渠道与自定义源收归于高级选项。 */
 export function UpdateSettings({
   appVersion,
   state,
@@ -144,7 +82,8 @@ export function UpdateSettings({
 }) {
   const [isRequestingCheck, setIsRequestingCheck] = useState(false);
   const isChecking = state.status === 'checking' || isRequestingCheck;
-  const status = UPDATE_STATUS[isChecking ? 'checking' : state.status];
+  const statusKey = isChecking ? 'checking' : state.status;
+  const statusBadge = statusKey === 'idle' ? undefined : UPDATE_STATUS[statusKey];
 
   async function checkForUpdates() {
     if (isChecking) return;
@@ -159,16 +98,22 @@ export function UpdateSettings({
   return (
     <section className={s.card} aria-labelledby="software-update-title">
       <div className={s.summaryRow}>
-        <h3 className={g.cardTitle} id="software-update-title">
-          软件更新
-        </h3>
-        <div className={`${g.tags} ${g.statusBadges}`} role="status">
-          <span>当前版本 v{appVersion}</span>
-          <Badge tone={status.tone}>
-            {status.label}
-            {!isChecking && state.status === 'available' && ` v${state.latestVersion}`}
-          </Badge>
+        <div className={g.titleCluster} role="status">
+          <h3 className={g.cardTitle} id="software-update-title">
+            软件更新
+          </h3>
+          <span className={g.versionTag}>v{appVersion}</span>
+          {statusBadge && (
+            <Badge tone={statusBadge.tone}>
+              {statusBadge.label}
+              {!isChecking && state.status === 'available' && ` v${state.latestVersion}`}
+            </Badge>
+          )}
         </div>
+        <Button variant="subtle" disabled={isChecking || isSaving} onClick={checkForUpdates}>
+          <Icon icon={RefreshIcon} size={14} />
+          {isChecking ? '检查中…' : '检查更新'}
+        </Button>
       </div>
       <div className={g.preferenceRow}>
         <span>启动时自动检查更新</span>
@@ -179,6 +124,47 @@ export function UpdateSettings({
           onChange={(autoCheck) => savePreferences({ autoCheck })}
         />
       </div>
+      {state.status === 'available' && <AvailableUpdate state={state} send={send} />}
+      {state.status === 'error' && !isChecking && (
+        <p className={g.notice} data-tone="danger" role="alert">
+          {state.message}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** 更新渠道与自定义 HTTPS 更新源，收敛在通用页的高级选项内。 */
+export function AdvancedUpdateSettings({
+  preferences,
+  isSaving,
+  savePreferences,
+}: {
+  preferences: DesktopUpdatePrefs;
+  isSaving: boolean;
+  savePreferences: (patch: Partial<DesktopUpdatePrefs>) => Promise<boolean>;
+}) {
+  const [error, setError] = useState('');
+
+  async function saveUrl(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (isSaving) return;
+    const form = event.currentTarget;
+    const field = new FormData(form).get('feedUrl');
+    if (typeof field !== 'string') return;
+    const parsed = SafeHttpsUrlSchema.nullable().safeParse(field.trim() || null);
+    if (!parsed.success) {
+      setError('请输入以 https:// 开头且不含账号密码的地址。');
+      return;
+    }
+    setError('');
+    if ((await savePreferences({ feedUrl: parsed.data })) && parsed.data === preferences.feedUrl) {
+      form.reset();
+    }
+  }
+
+  return (
+    <div className={g.advancedBlock}>
       <div className={g.preferenceRow}>
         <span>更新渠道</span>
         <Select
@@ -189,24 +175,43 @@ export function UpdateSettings({
           onChange={(value) => savePreferences({ channel: UpdateChannelSchema.parse(value) })}
         />
       </div>
-      <UpdateFeedForm
-        key={preferences.feedUrl}
-        feedUrl={preferences.feedUrl}
-        isSaving={isSaving}
-        saveFeed={(feedUrl) => savePreferences({ feedUrl })}
-      />
-      <div className={g.actions}>
-        <Button variant="subtle" disabled={isChecking || isSaving} onClick={checkForUpdates}>
-          <Icon icon={RefreshIcon} size={14} />
-          {isChecking ? '正在检查更新…' : '立即检查更新'}
-        </Button>
-      </div>
-      {state.status === 'available' && <AvailableUpdate state={state} send={send} />}
-      {state.status === 'error' && !isChecking && (
-        <p className={g.notice} data-tone="danger" role="alert">
-          {state.message}
-        </p>
-      )}
-    </section>
+      <form key={preferences.feedUrl} className={g.feedForm} noValidate onSubmit={saveUrl}>
+        <FieldLabel htmlFor="updates-feed-url">自定义更新源</FieldLabel>
+        <div className={g.inlineInputRow}>
+          <TextField
+            id="updates-feed-url"
+            name="feedUrl"
+            type="url"
+            defaultValue={preferences.feedUrl ?? ''}
+            placeholder="https://（留空使用官方更新源）"
+            disabled={isSaving}
+            aria-invalid={Boolean(error)}
+            aria-describedby={error ? 'updates-feed-error' : undefined}
+            onChange={() => setError('')}
+          />
+          <Button type="submit" variant="subtle" disabled={isSaving}>
+            保存
+          </Button>
+          {preferences.feedUrl && (
+            <Button
+              variant="subtle"
+              disabled={isSaving}
+              onClick={async (event) => {
+                const form = event.currentTarget.form;
+                setError('');
+                if (await savePreferences({ feedUrl: null })) form?.reset();
+              }}
+            >
+              恢复默认
+            </Button>
+          )}
+        </div>
+        {error && (
+          <p className={g.fieldError} id="updates-feed-error" role="alert">
+            {error}
+          </p>
+        )}
+      </form>
+    </div>
   );
 }

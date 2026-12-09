@@ -41,7 +41,9 @@ function renderGeneral(snapshot: WorkbenchSnapshot = DEFAULT_SNAPSHOT) {
     .map(({ value }) => value)
     .find(
       (element): element is ReactElement<ComponentProps<'form'>> =>
-        isValidElement(element) && element.type === 'form',
+        isValidElement<ComponentProps<'form'>>(element) &&
+        element.type === 'form' &&
+        Boolean(element.props.noValidate),
     );
   return {
     html,
@@ -73,16 +75,15 @@ function renderGeneral(snapshot: WorkbenchSnapshot = DEFAULT_SNAPSHOT) {
   };
 }
 
-it('设置侧栏提供六个分区，常规路由展示四张设置卡片及默认技能目录', () => {
+it('设置侧栏精简为五个分区，通用页整合外观、提醒、更新与折叠高级选项', () => {
   const { html } = renderGeneral();
   const nav = html.match(/<nav\b[^>]*>(.*?)<\/nav>/)?.[1] ?? '';
-  expect(nav.match(/<button\b/g)).toHaveLength(6);
-  expect(nav).toMatch(/aria-current="page"[^>]*>.*?<span>常规与更新<\/span>/);
-  for (const label of ['外观主题', '智能体通道', '导出与快捷键', '语音配置', '扩展插件'])
-    expect(nav).toContain(label);
-  for (const title of ['窗口与菜单栏托盘', '桌面通知', '导演技能热加载', '软件更新'])
-    expect(html).toContain(`>${title}</h3>`);
-  expect(html).toContain('使用内置默认指南');
+  expect(nav.match(/<button\b/g)).toHaveLength(5);
+  expect(nav).toMatch(/aria-current="page"[^>]*>.*?<span>通用<\/span>/);
+  for (const label of ['AI 导演', '配音', '扩展能力', '快捷键']) expect(nav).toContain(label);
+  for (const title of ['窗口与提醒', '软件更新']) expect(html).toContain(`>${title}</h3>`);
+  expect(html).toContain('高级选项');
+  expect(html).toContain('内置默认');
   expect(html).toContain('~/.linetest/skills/linetest-video-director');
 });
 
@@ -92,7 +93,7 @@ it('托盘、通知和自动检查开关写入完整偏好并保留其他字段'
     updates: { autoCheck: true, channel: 'beta', feedUrl: 'https://updates.example.test' },
   } as const;
   const { switchFor, send } = renderGeneral({ ...DEFAULT_SNAPSHOT, desktopPrefs });
-  const tray = switchFor('关闭主窗口时保留在顶部菜单栏');
+  const tray = switchFor('关闭主窗口时保留在菜单栏');
   expect(tray.checked).toBe(true);
   await tray.onChange(false);
   expect(send).toHaveBeenLastCalledWith({
@@ -100,10 +101,10 @@ it('托盘、通知和自动检查开关写入完整偏好并保留其他字段'
     desktopPrefs: { ...desktopPrefs, closeToTray: false },
   });
   for (const [label, key] of [
-    ['后台桌面通知', 'enabled'],
-    ['AI 导演提醒', 'onDirectorEvent'],
-    ['成片导出提醒', 'onExportDone'],
-    ['新版本提醒', 'onUpdateAvailable'],
+    ['后台消息提醒', 'enabled'],
+    ['AI 制作完成与确认', 'onDirectorEvent'],
+    ['视频导出完成', 'onExportDone'],
+    ['发现新版本', 'onUpdateAvailable'],
   ] as const) {
     const toggle = switchFor(label);
     expect(toggle.disabled).toBe(false);
@@ -132,12 +133,12 @@ it('关闭通知总开关后保留分类值并禁用三个分类开关', () => {
       notifications: { ...desktopPrefs.notifications, enabled: false },
     },
   });
-  expect(switchFor('后台桌面通知')).toMatchObject({ checked: false, disabled: false });
-  for (const label of ['AI 导演提醒', '成片导出提醒', '新版本提醒'])
+  expect(switchFor('后台消息提醒')).toMatchObject({ checked: false, disabled: false });
+  for (const label of ['AI 制作完成与确认', '视频导出完成', '发现新版本'])
     expect(switchFor(label)).toMatchObject({ checked: true, disabled: true });
 });
 
-it('技能卡显示目录、主题、自定义技能和回退原因，并触发宿主操作', async () => {
+it('高级选项内的导演技能模块显示目录、主题、自定义技能和回退原因，并触发宿主操作', async () => {
   const { html, click, send } = renderGeneral({
     ...DEFAULT_SNAPSHOT,
     skillsState: {
@@ -150,10 +151,10 @@ it('技能卡显示目录、主题、自定义技能和回退原因，并触发�
   });
   for (const label of [
     '/synthetic/director',
-    '已覆写 1 项主题 / 1 个自定义技能',
+    '已覆写 1 项 / 1 个自定义',
     'timing_audio',
     '片头动效',
-    '异常文件已自动回退内置指南',
+    '已自动回退内置指南',
     'layout_qa.md 格式错误',
   ])
     expect(html).toContain(label);
@@ -166,11 +167,11 @@ it('技能卡显示目录、主题、自定义技能和回退原因，并触发�
   ]);
 });
 
-it('空闲时显示当前版本并向宿主发起更新检查', async () => {
+it('空闲时仅显示当前版本号不堆状态词，点击检查更新向宿主发起检查', async () => {
   const { html, click, send } = renderGeneral({ ...DEFAULT_SNAPSHOT, appVersion: '0.1.0' });
-  expect(html).toContain('当前版本 v0.1.0');
-  expect(html).toContain('>空闲<');
-  await click('立即检查更新');
+  expect(html).toContain('>v0.1.0<');
+  expect(html).not.toContain('>空闲<');
+  await click('检查更新');
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'check_for_updates' });
 });
 
@@ -185,46 +186,39 @@ it.each([
   const { html } = renderGeneral({ ...DEFAULT_SNAPSHOT, updateState });
   expect(html).toContain(`>${label}<`);
   if (updateState.status === 'checking')
-    expect(html).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>.*?正在检查更新…<\/button>/);
+    expect(html).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>.*?检查中…<\/button>/);
   if (updateState.status === 'error') expect(html).toContain(updateState.message);
 });
 
-it.each([
-  ['github', 'GitHub Releases'],
-  ['generic', '自定义更新源'],
-] as const)('发现 %s 新版本时显示发布信息并打开手动下载', async (source, label) => {
+it('发现新版本时清洗 Markdown 符号并展示下载入口', async () => {
   const { html, click, send } = renderGeneral({
     ...DEFAULT_SNAPSHOT,
     updateState: {
       status: 'available',
       checkedAt: CHECKED_AT,
-      source,
+      source: 'github',
       latestVersion: '0.2.0',
-      releaseNotes: '新增技能热加载。',
+      releaseNotes: '## 新版本\n新增 **技能热加载** 与 `高速导出`。',
       publishedAt: CHECKED_AT,
       downloadUrl: 'https://updates.example.test/linetest.dmg',
       canAutoInstall: false,
     },
   });
   expect(html).toContain('aria-description="有新版本可下载"');
-  for (const text of [
-    '发现新版本 v0.2.0',
-    label,
-    '发布于 ',
-    '新增技能热加载。',
-    '尚未配置 Apple 签名公证',
-  ])
-    expect(html).toContain(text);
+  expect(html).toContain('有新版本 v0.2.0');
+  expect(html).toContain('新增 技能热加载 与 高速导出。');
+  expect(html).not.toContain('## 新版本');
+  expect(html).not.toContain('**技能热加载**');
   await click('前往下载新版本');
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'open_update_download' });
 });
 
-it('更新渠道与 HTTPS 更新源独立保存，恢复默认清除已配置的地址', async () => {
+it('更新渠道与 HTTPS 更新源在高级选项中独立保存，恢复默认清除已配置的地址', async () => {
   const { desktopPrefs } = DEFAULT_SNAPSHOT;
   const { channel, send, saveFeed } = renderGeneral();
   expect(channel?.options).toEqual([
-    { value: 'stable', label: '稳定版 (stable)' },
-    { value: 'beta', label: '尝鲜版 (beta)' },
+    { value: 'stable', label: '稳定版' },
+    { value: 'beta', label: '尝鲜版' },
   ]);
   await channel?.onChange?.('beta');
   expect(send).toHaveBeenLastCalledWith({

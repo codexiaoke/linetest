@@ -89,6 +89,28 @@ const proposedCard = z.strictObject({
   ),
 });
 
+/** 面向智能体的素材源或图片生成插件公开状态摘要（严禁包含任何密钥或私密参数）。 */
+export const MediaPluginPublicSummarySchema = z.strictObject({
+  id: IdSchema,
+  name: z.string(),
+  kind: z.enum(['media_source', 'generative_media']),
+  enabled: z.boolean(),
+  configured: z.boolean(),
+  tools: z.array(z.string()).default([]),
+});
+export type MediaPluginPublicSummary = z.infer<typeof MediaPluginPublicSummarySchema>;
+
+const optionalMediaPlacement = {
+  summary: IdSchema.optional(),
+  clipId: IdSchema.optional(),
+  trackId: IdSchema.optional(),
+  startTick: TickSchema.nonnegative().optional(),
+  durationTicks: TickSchema.positive().optional(),
+  clipTitle: z.string().trim().min(1).optional(),
+  takeId: IdSchema.optional(),
+  takeLabel: z.string().trim().min(1).optional(),
+};
+
 /** 渐进式披露的制作规范主题，供智能体按需读取详细 Schema 与剪辑配方。 */
 export const EditingGuideTopicSchema = z.enum([
   'workflow',
@@ -170,7 +192,7 @@ export const VideoToolSchemas = {
   },
   list_assets: {
     description:
-      '列出当前作品已登记的全部视频、图片、音频资产（含 ID、时长、路径与授权状态）、配音引擎状态与语音配置档公开摘要。',
+      '列出当前作品已登记的全部视频、图片、音频资产（含 ID、时长、路径与授权状态）、配音引擎、语音配置档及素材源/图片生成插件公开摘要。',
     input: z.strictObject({}),
     output: z.strictObject({
       assets: z.array(AssetRecordSchema),
@@ -182,6 +204,10 @@ export const VideoToolSchemas = {
       /** ACP 仅能获取严格脱敏的语音配置摘要，凭据与自定义请求参数一律拒绝。 */
       speechProfiles: z.array(SpeechProfileSummarySchema).default([]),
       activeSpeechProfileId: IdSchema.nullable().default(null),
+      /** 已登记的素材源插件（本地素材库、Pexels 等）公开状态摘要，不含任何密钥。 */
+      mediaSources: z.array(MediaPluginPublicSummarySchema).default([]),
+      /** 已登记的生成式媒体插件（图片生成等）公开状态摘要，不含任何密钥。 */
+      generativePlugins: z.array(MediaPluginPublicSummarySchema).default([]),
     }),
   },
   inspect_clip: {
@@ -443,6 +469,39 @@ export const VideoToolSchemas = {
     output: z.strictObject({
       stagingPath: StagingScenePathSchema,
       card: proposedCard.shape.card,
+    }),
+  },
+  import_media_asset: {
+    description:
+      '从已启用的素材源插件（如 local_media_library、pexels_stock_media）拉取检索项原件并原子归档到作品 assets/generated/（按 SHA-256 去重）；传入 clipId 或 trackId/startTick 时同步生成待审时间轴修改卡（受定稿锁保护）。',
+    input: z.strictObject({
+      pluginId: IdSchema,
+      itemId: IdSchema,
+      ...optionalMediaPlacement,
+    }),
+    output: z.strictObject({
+      assetId: IdSchema,
+      kind: AssetRecordSchema.shape.kind,
+      path: z.string(),
+      durationTicks: TickSchema.positive().optional(),
+      deduplicated: z.boolean(),
+      card: proposedCard.shape.card.optional(),
+    }),
+  },
+  generate_image_asset: {
+    description:
+      '调用已启用的图片生成插件（默认使用当前已配置的生成插件，如 openai_image_gen）按提示词生成图片，原子归档到作品 assets/generated/ 并返回压缩预览缩略图；传入 clipId 或 trackId/startTick 时同步生成待审时间轴修改卡（受定稿锁保护）。',
+    input: z.strictObject({
+      prompt: z.string().trim().min(1),
+      pluginId: IdSchema.optional(),
+      ...optionalMediaPlacement,
+    }),
+    output: z.strictObject({
+      assetId: IdSchema,
+      path: z.string(),
+      deduplicated: z.boolean(),
+      thumbnail: FrameImageSchema.optional(),
+      card: proposedCard.shape.card.optional(),
     }),
   },
   propose_portrait_reflow: {

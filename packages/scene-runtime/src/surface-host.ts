@@ -14,6 +14,12 @@ import {
   type DeterministicRng,
   type MotionToolkit,
 } from './motion-toolkit.js';
+import {
+  drawVectorIconCanvas,
+  VECTOR_ICON_NAMES,
+  type VectorIconCanvasOptions,
+  type VectorIconName,
+} from './vector-icons.js';
 
 /** 宿主提供的安全本地素材字节读取接口，严禁绕过作品清单访问外部网络。 */
 export interface SurfaceAssetLoader {
@@ -60,12 +66,24 @@ export interface Canvas2DSetupEnv {
   readonly motion: MotionToolkit;
   readonly rand: DeterministicRng;
   readonly assets: SurfaceSceneAssets;
+  /** 内置 48 枚线性矢量图标名称列表。 */
+  readonly icons: readonly VectorIconName[];
 }
 
 /** 传入 Canvas 2D 自定义画面 `renderFrame(ctx, state)` 的逐帧上下文。 */
 export interface Canvas2DFrameContext {
   readonly ctx2d: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D;
   readonly clear: (fillColor?: string) => void;
+  /** 在指定坐标与尺寸绘制内置 48 枚线性矢量图标，自动隔离画布状态。 */
+  readonly drawIcon: (
+    name: VectorIconName | (string & {}),
+    x: number,
+    y: number,
+    size: number,
+    options?: VectorIconCanvasOptions,
+  ) => void;
+  /** 内置 48 枚线性矢量图标名称列表。 */
+  readonly icons: readonly VectorIconName[];
   readonly frameIndex: number;
   readonly localFrame: number;
   readonly totalFrames: number;
@@ -447,6 +465,7 @@ export class SurfaceHost {
         motion: MOTION_TOOLKIT,
         rand: setupRand,
         assets,
+        icons: VECTOR_ICON_NAMES,
       });
       const state = mod.setup ? await mod.setup(env) : undefined;
       const mounted: MountedSurface = {
@@ -554,9 +573,18 @@ export class SurfaceHost {
         }
         ctx.restore();
       };
+      const drawIcon = (
+        name: VectorIconName | (string & {}),
+        x: number,
+        y: number,
+        size: number,
+        options?: VectorIconCanvasOptions,
+      ) => drawVectorIconCanvas(ctx, name, x, y, size, options);
       const frameCtx: Canvas2DFrameContext = Object.freeze({
         ctx2d: ctx,
         clear,
+        drawIcon,
+        icons: VECTOR_ICON_NAMES,
         frameIndex: surface.frameIndex,
         localFrame: surface.localFrame,
         totalFrames: surface.totalFrames,

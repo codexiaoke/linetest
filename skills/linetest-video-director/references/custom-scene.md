@@ -13,6 +13,7 @@
 - 用 `frameIndex`（全片）、`localFrame`（片段内）、`progress`（0–1）、`totalFrames` 和有理数 `fps`。Canvas 2D、Three.js 还可读 `timeSec`。用 `ctx.motion.segment`、`ease`、`lerp`、`spring` 或 `project3D` 推导运动；在 `setup` 用 `env.rand` 或固定种子固化点阵。任意帧应能乱序重复求值，避免逐帧累加位置、时间或随机种子。
 - 禁用外部 `import` / `require`、`Math.random`、`Date`、`performance`、定时器、`requestAnimationFrame`、CSS 自动过渡、网络与 DOM。SVG 避免脚本、`foreignObject` 和事件属性。
 - Canvas 2D、Three.js 需要媒体时，在 `setup` 按作品内已登记素材 ID 调 `env.assets.loadImage`、`loadTexture` 或 `loadGltf`；提交前核对授权、模型及纹理完整性。
+- 需要架构或叙事图标时，直接复用内置 48 枚 24×24 线性矢量图标，无需手写复杂路径：SVG 画面用 `ctx.icon(name, { x, y, size, color, strokeWidth, center: true })`，Canvas 2D 用 `ctx.drawIcon(name, x, y, size, { color, strokeWidth, center: true })`（完整清单见 `ctx.icons`；常用名：`cpu`、`gpu`、`memory`、`database`、`server`、`cloud`、`network`、`globe`、`code`、`terminal`、`git`、`layers`、`workflow`、`spark`、`brain`、`bot`、`bolt`、`rocket`、`shield`、`lock`、`key`、`search`、`chart`、`trending`、`clock`、`timer`、`gauge`、`play`、`mic`、`video`、`image`、`file`、`folder`、`check`、`alert`、`info`、`arrow_right`、`arrow_up`、`arrow_down`、`refresh`、`user`、`users`、`message`、`mail`、`star`、`target`、`flag`、`trophy`）。
 - 颜色取成片 `theme`；横屏与竖屏分别构图。给画面边缘留 8–10%，底部留 18%（竖屏至少 20%）给字幕。先抽起点、峰值和终点，再乱序复查有变化的帧；Canvas 2D、Three.js 的内部文字和物体位置必须实际看图。
 
 以下为可直接提交的 JavaScript 场景文件。每套按 `aspectRatio` 对应的实际宽高布局。

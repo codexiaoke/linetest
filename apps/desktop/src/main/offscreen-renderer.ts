@@ -481,16 +481,20 @@ export async function prepareOffscreenFrames(
 const SINGLE_INSPECT_MAX_EDGE = 960;
 const CONTACT_SHEET_MAX_EDGE = 1280;
 
-/** 缩放并压缩离屏抽检图以控制视觉模型上下文体积；非 Electron 单测环境保留原始 PNG。 */
-async function encodeInspectionImage(
-  pngBytes: Buffer,
+/** 缩放并压缩离屏抽检图或生成图缩略图以控制视觉模型上下文体积；非 Electron 单测环境保留原始位图。 */
+export async function encodeInspectionImage(
+  imageBytes: Uint8Array | Buffer,
   maxEdge: number,
+  fallbackMime: 'image/png' | 'image/jpeg' = 'image/png',
 ): Promise<{ mimeType: 'image/png' | 'image/jpeg'; data: string }> {
+  const buffer = Buffer.isBuffer(imageBytes)
+    ? imageBytes
+    : Buffer.from(imageBytes.buffer, imageBytes.byteOffset, imageBytes.byteLength);
   try {
     const electron = await import('electron');
     const nativeImage = electron.nativeImage;
     if (nativeImage && typeof nativeImage.createFromBuffer === 'function') {
-      let image = nativeImage.createFromBuffer(pngBytes);
+      let image = nativeImage.createFromBuffer(buffer);
       if (!image.isEmpty()) {
         const { width, height } = image.getSize();
         const longest = Math.max(width, height);
@@ -505,9 +509,13 @@ async function encodeInspectionImage(
       }
     }
   } catch {
-    // 非 Electron 测试环境直接返回原始 PNG。
+    // 非 Electron 测试环境直接返回原始位图。
   }
-  return { mimeType: 'image/png', data: pngBytes.toString('base64') };
+  return { mimeType: fallbackMime, data: buffer.toString('base64') };
+}
+
+function escapeXmlText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function formatTileTime(frameIndex: number, fps: WorkDocument['fps']): string {
@@ -518,8 +526,8 @@ function formatTileTime(frameIndex: number, fps: WorkDocument['fps']): string {
   return `${String(mins).padStart(2, '0')}:${rem.toFixed(1).padStart(4, '0')} · #${frameIndex}`;
 }
 
-/** 将多帧截图拼成单张带时间码与 `#帧号` 角标的 SVG 网格图，复用当前离屏视口一次光栅化输出。 */
-function buildContactSheetHtml(
+/** 将多帧截图拼成单张带独立顶部时间码栏的 SVG 网格图，画面区完全位于时间码栏下方避免遮挡任何帧像素。 */
+export function buildContactSheetHtml(
   items: readonly { frameIndex: number; dataUrl: string; label?: string }[],
   viewport: FrameViewport,
 ): string {
@@ -531,22 +539,26 @@ function buildContactSheetHtml(
   const gap = 12;
   const cellW = Math.floor((widthPx - pad * 2 - gap * (cols - 1)) / cols);
   const cellH = Math.floor((heightPx - pad * 2 - gap * (rows - 1)) / rows);
-  const badgeFont = Math.max(16, Math.min(26, Math.round(cellH * 0.08)));
-  const badgeH = Math.round(badgeFont * 1.55);
+  const headerH = Math.max(28, Math.min(40, Math.round(cellH * 0.1)));
+  const badgeFont = Math.max(14, Math.min(21, Math.round(headerH * 0.54)));
+  const imageY = headerH + 2;
+  const imageH = Math.max(1, cellH - headerH - 4);
   const tiles = items
     .map((item, idx) => {
       const col = idx % cols;
       const row = Math.floor(idx / cols);
       const x = pad + col * (cellW + gap);
       const y = pad + row * (cellH + gap);
-      const label = item.label ?? `#${item.frameIndex}`;
-      const badgeW = Math.max(badgeH * 1.6, Math.round(label.length * badgeFont * 0.62 + 22));
+      const label = escapeXmlText(item.label ?? `#${item.frameIndex}`);
+      const headerMidY = Math.round(headerH / 2) + 1;
       return (
         `<g transform="translate(${x} ${y})">` +
         `<rect x="0" y="0" width="${cellW}" height="${cellH}" rx="10" fill="#111622" stroke="#2a3447" stroke-width="2"/>` +
-        `<image href="${item.dataUrl}" x="2" y="2" width="${cellW - 4}" height="${cellH - 4}" preserveAspectRatio="xMidYMid meet"/>` +
-        `<rect x="10" y="10" width="${badgeW}" height="${badgeH}" rx="7" fill="#090d16" fill-opacity="0.88" stroke="#38bdf8" stroke-width="1.5"/>` +
-        `<text x="${10 + badgeW / 2}" y="${10 + badgeH / 2}" dominant-baseline="central" text-anchor="middle" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="${badgeFont}" font-weight="700">${label}</text>` +
+        `<rect x="2" y="2" width="${cellW - 4}" height="${headerH - 2}" rx="8" fill="#0d1320"/>` +
+        `<line x1="2" y1="${headerH}" x2="${cellW - 2}" y2="${headerH}" stroke="#263144" stroke-width="1"/>` +
+        `<circle cx="14" cy="${headerMidY}" r="4" fill="#38bdf8"/>` +
+        `<text x="26" y="${headerMidY}" dominant-baseline="central" text-anchor="start" fill="#f8fafc" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="${badgeFont}" font-weight="700">${label}</text>` +
+        `<image href="${item.dataUrl}" x="2" y="${imageY}" width="${cellW - 4}" height="${imageH}" preserveAspectRatio="xMidYMid meet"/>` +
         `</g>`
       );
     })

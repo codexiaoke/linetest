@@ -6,6 +6,12 @@ import {
   type DeterministicRng,
   type MotionToolkit,
 } from './motion-toolkit.js';
+import {
+  renderVectorIconSvg,
+  VECTOR_ICON_NAMES,
+  type VectorIconName,
+  type VectorIconSvgOptions,
+} from './vector-icons.js';
 
 /** 传入自定义画面纯函数的确定性帧上下文，不含挂钟时间、随机数或 DOM 句柄。 */
 export interface CustomSceneContext {
@@ -21,6 +27,10 @@ export interface CustomSceneContext {
   readonly props: Readonly<Record<string, unknown>>;
   readonly motion?: MotionToolkit;
   readonly rand?: DeterministicRng;
+  /** 渲染内置 48 枚 24×24 线性矢量图标为 `<g>` SVG 片段。 */
+  readonly icon?: (name: VectorIconName | (string & {}), options?: VectorIconSvgOptions) => string;
+  /** 内置矢量图标名称只读列表。 */
+  readonly icons?: readonly VectorIconName[];
 }
 
 /** 经词法沙箱编译后的自定义画面模块接口，统一承载 SVG / Canvas 2D / Three.js 三类运行时。 */
@@ -344,7 +354,7 @@ export function compileCustomScene(jsSource: string): CompiledEvaluator {
   return evaluator;
 }
 
-/** 对已转译的 SVG 自定义画面模块按帧求值，自动注入确定性 timeSec、motion 与 rand。 */
+/** 对已转译的 SVG 自定义画面模块按帧求值，自动注入确定性 timeSec、motion、rand 与内置矢量图标助手。 */
 export function evaluateCustomScene(jsSource: string, ctx: CustomSceneContext): CustomSceneResult {
   const timeSec =
     ctx.timeSec ??
@@ -357,6 +367,8 @@ export function evaluateCustomScene(jsSource: string, ctx: CustomSceneContext): 
     props: Object.freeze({ ...ctx.props }),
     motion: ctx.motion ?? MOTION_TOOLKIT,
     rand: ctx.rand ?? createDeterministicRng('linetest-scene'),
+    icon: ctx.icon ?? renderVectorIconSvg,
+    icons: ctx.icons ?? VECTOR_ICON_NAMES,
   });
   return compileCustomScene(jsSource)(frozenCtx);
 }

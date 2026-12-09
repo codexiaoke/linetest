@@ -9,6 +9,7 @@ import {
   formatToolInputError,
   mcpInputSchemaFor,
   restoreExtraToolInputSchema,
+  sanitizeExtraToolOutput,
 } from './compact-tools.js';
 import { receiveLines } from './socket-lines.js';
 
@@ -104,7 +105,9 @@ async function serve() {
             socket.write(JSON.stringify({ id, name: tool.name, input }) + '\n');
           });
           return {
-            content: [{ type: 'text' as const, text: JSON.stringify(output) }],
+            content: [
+              { type: 'text' as const, text: JSON.stringify(sanitizeExtraToolOutput(output)) },
+            ],
           };
         },
       );

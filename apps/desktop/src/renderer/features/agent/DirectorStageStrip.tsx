@@ -12,6 +12,7 @@ const STAGES = [
       'query_provenance',
       'read_custom_scene_source',
       'search_media_library',
+      'search_stock_media',
     ],
   },
   {
@@ -29,6 +30,8 @@ const STAGES = [
       'propose_primitive_scene',
       'propose_custom_scene',
       'propose_scene_template',
+      'import_media_asset',
+      'generate_image_asset',
       'propose_effect',
       'propose_portrait_reflow',
     ],

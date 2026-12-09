@@ -676,6 +676,48 @@ export class WorkbenchHostController {
                   profiles.find(({ id }) => id === activeSpeechProfileId)?.id ?? null,
               };
             },
+            mediaPlugins: () => {
+              const all = this.pluginHost.summaries();
+              const pick = (item: (typeof all)[number]) => ({
+                id: item.id,
+                name: item.name,
+                kind: item.kind as 'media_source' | 'generative_media',
+                enabled: item.enabled,
+                configured: item.configured,
+                tools: [...item.tools],
+              });
+              return {
+                mediaSources: all.filter((item) => item.kind === 'media_source').map(pick),
+                generativePlugins: all.filter((item) => item.kind === 'generative_media').map(pick),
+              };
+            },
+            fetchPluginMedia: (pluginId, itemId, jobSignal) =>
+              this.pluginHost.fetchMedia(
+                pluginId,
+                itemId,
+                AbortSignal.any([jobSignal, current.media.signal]),
+              ),
+            generatePluginImage: (pluginId, prompt, jobSignal) => {
+              const resolvedId =
+                pluginId ??
+                this.pluginHost
+                  .summaries()
+                  .find(
+                    (item) => item.kind === 'generative_media' && item.enabled && item.configured,
+                  )?.id;
+              if (!resolvedId)
+                throw new Error(
+                  '尚未启用并配置图片生成插件，请先在「设置 → 扩展插件」中启用并配置',
+                );
+              return this.pluginHost.generateMedia(
+                resolvedId,
+                prompt,
+                AbortSignal.any([jobSignal, current.media.signal]),
+              );
+            },
+            onMediaIngested: (asset) => {
+              this.prepareVideoProxy(current, asset);
+            },
             speechEngine: () => {
               if (this.options.ttsSynthesizer)
                 return { provider: 'injected', label: '自定义测试配音', configured: true };

@@ -77,6 +77,8 @@ it('素材列表默认返回空配置档清单，已配置时仅接受严格脱�
     ...legacy,
     speechProfiles: [],
     activeSpeechProfileId: null,
+    mediaSources: [],
+    generativePlugins: [],
   });
 
   const profile = {
@@ -88,7 +90,13 @@ it('素材列表默认返回空配置档清单，已配置时仅接受严格脱�
     hasSecret: false,
     supportsTimestamps: false,
   };
-  const list = { ...legacy, activeSpeechProfileId: profile.id, speechProfiles: [profile] };
+  const list = {
+    ...legacy,
+    activeSpeechProfileId: profile.id,
+    speechProfiles: [profile],
+    mediaSources: [],
+    generativePlugins: [],
+  };
   expect(output.parse(list)).toEqual(list);
   expect(output.safeParse({ ...list, activeSpeechProfileId: ' ' }).success).toBe(false);
   for (const secret of [

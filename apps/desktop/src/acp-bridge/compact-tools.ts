@@ -212,6 +212,34 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
     };
   }
 
+  // 生成图片等带缩略图返回：将 thumbnail 作为独立 image 块发送，绝不把 Base64 塞进文本块，并同步压缩可选的 card。
+  if ('thumbnail' in parsed && parsed.thumbnail && typeof parsed.thumbnail === 'object') {
+    const thumb = parsed.thumbnail as { mimeType?: unknown; data?: unknown };
+    const summary: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (key === 'thumbnail') continue;
+      summary[key] =
+        key === 'card' && value && typeof value === 'object'
+          ? compactModificationCard(value as ModificationCard)
+          : value;
+    }
+    const hasValidThumb =
+      typeof thumb.mimeType === 'string' && typeof thumb.data === 'string' && thumb.data.length > 0;
+    if (hasValidThumb) summary.thumbnail = true;
+    const content: (
+      { type: 'image'; mimeType: string; data: string } | { type: 'text'; text: string }
+    )[] = [];
+    if (hasValidThumb) {
+      content.push({
+        type: 'image',
+        mimeType: thumb.mimeType as string,
+        data: thumb.data as string,
+      });
+    }
+    content.push({ type: 'text', text: JSON.stringify(summary) });
+    return { structuredContent: summary, content };
+  }
+
   // 修改卡提案类返回：压缩 card 字段为极简回执，保留配音时长/重排告警等所有顶层摘要字段。
   if ('card' in parsed && parsed.card && typeof parsed.card === 'object') {
     const compacted = {
@@ -228,6 +256,70 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
     structuredContent: parsed,
     content: [{ type: 'text' as const, text: JSON.stringify(parsed) }],
   };
+}
+
+function isSerializedByteMap(record: Record<string, unknown>): number | undefined {
+  const keys = Object.keys(record);
+  if (keys.length < 64) return undefined;
+  // 采样校验前 16 个与末尾键，识别 JSON.stringify(Uint8Array) 产生的 {"0":137,"1":80,...} 巨型字节表。
+  const sampleCount = Math.min(16, keys.length);
+  for (let i = 0; i < sampleCount; i++) {
+    const key = String(i);
+    const val = record[key];
+    if (typeof val !== 'number' || !Number.isInteger(val) || val < 0 || val > 255) {
+      return undefined;
+    }
+  }
+  const lastVal = record[String(keys.length - 1)];
+  if (typeof lastVal !== 'number' || !Number.isInteger(lastVal) || lastVal < 0 || lastVal > 255) {
+    return undefined;
+  }
+  return keys.length;
+}
+
+/** 清理第三方插件工具返回中的原始二进制字节或超长 Base64 载荷，防止撑爆模型上下文。 */
+export function sanitizeExtraToolOutput(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    if (
+      value.length > 4096 &&
+      (/^(?:data:[^;]+;base64,)?[A-Za-z0-9+/=\s]+$/.test(value.slice(0, 256)) ||
+        value.startsWith('data:image/'))
+    ) {
+      return `[base64 omitted: ${value.length} chars]`;
+    }
+    return value;
+  }
+  if (value instanceof Uint8Array || ArrayBuffer.isView(value)) {
+    return `[binary omitted: ${value.byteLength} bytes]`;
+  }
+  if (Array.isArray(value)) {
+    if (
+      value.length >= 64 &&
+      value
+        .slice(0, 16)
+        .every((n) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 255)
+    ) {
+      return `[binary omitted: ${value.length} bytes]`;
+    }
+    return value.map((item) => sanitizeExtraToolOutput(item, depth + 1));
+  }
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    if (record.type === 'Buffer' && Array.isArray(record.data)) {
+      return `[binary omitted: ${record.data.length} bytes]`;
+    }
+    const byteMapLength = isSerializedByteMap(record);
+    if (byteMapLength !== undefined) {
+      return `[binary omitted: ${byteMapLength} bytes]`;
+    }
+    const cleaned: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(record)) {
+      cleaned[k] = sanitizeExtraToolOutput(v, depth + 1);
+    }
+    return cleaned;
+  }
+  return value;
 }
 
 /** 安全地从 JSON Schema 恢复插件工具输入 Schema，异常时降级为通用对象而不阻塞会话启动。 */

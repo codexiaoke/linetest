@@ -6,6 +6,7 @@ import {
   formatToolInputError,
   mcpInputSchemaFor,
   restoreExtraToolInputSchema,
+  sanitizeExtraToolOutput,
 } from '../compact-tools.js';
 
 describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
@@ -125,5 +126,81 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
     expect(restored.safeParse({ query: 'galaxy', limit: 5 }).success).toBe(true);
     expect(restored.safeParse({ query: 123 }).success).toBe(false);
     expect(restoreExtraToolInputSchema(null).safeParse({ anything: true }).success).toBe(true);
+  });
+
+  it('generate_image_asset 返回分离缩略图块并同步压缩可选修改卡', () => {
+    const card = ModificationCardSchema.parse({
+      cardId: 'card-img-1',
+      status: 'pending',
+      summary: '将生成图片加入时间轴',
+      commands: [
+        {
+          type: 'add_clip',
+          trackId: 'overlay',
+          clip: {
+            id: 'clip-gen-1',
+            title: '封面图',
+            activeTakeId: 'take-1',
+            range: { startTick: 0, endTick: 240_000 },
+            takes: [
+              {
+                id: 'take-1',
+                label: '封面图',
+                payload: { kind: 'media', assetId: 'asset-img-1', stream: 'visual' },
+              },
+            ],
+          },
+        },
+      ],
+      tunableParams: [],
+      stagingScenePaths: [],
+    });
+
+    const result = buildCompactMcpToolResult({
+      assetId: 'asset-img-1',
+      path: 'assets/generated/abc.png',
+      deduplicated: false,
+      thumbnail: { mimeType: 'image/jpeg', data: 'dGh1bWI=' },
+      card,
+    });
+
+    expect(result.content.map((b) => b.type)).toEqual(['image', 'text']);
+    expect(result.structuredContent).toEqual({
+      assetId: 'asset-img-1',
+      path: 'assets/generated/abc.png',
+      deduplicated: false,
+      thumbnail: true,
+      card: {
+        cardId: 'card-img-1',
+        status: 'pending',
+        summary: '将生成图片加入时间轴',
+        commandCount: 1,
+        affectedClipIds: ['clip-gen-1'],
+      },
+    });
+    expect(JSON.stringify(result.structuredContent)).not.toContain('dGh1bWI=');
+    expect(JSON.stringify(result.structuredContent)).not.toContain('"commands"');
+  });
+
+  it('sanitizeExtraToolOutput 阻断插件返回的原始 Uint8Array/Buffer 字节表与巨型 Base64', () => {
+    const serializedUint8 = JSON.parse(JSON.stringify(new Uint8Array(128).fill(42))) as Record<
+      string,
+      unknown
+    >;
+    const sanitized = sanitizeExtraToolOutput({
+      filename: 'generated.png',
+      rawBytes: new Uint8Array(256),
+      nodeBufferJson: { type: 'Buffer', data: Array.from({ length: 100 }, () => 12) },
+      uint8OverJson: serializedUint8,
+      hugeB64: 'A'.repeat(5000),
+      normalList: [{ id: 'image:1', title: 'Server rack' }],
+    }) as Record<string, unknown>;
+
+    expect(sanitized.filename).toBe('generated.png');
+    expect(sanitized.rawBytes).toBe('[binary omitted: 256 bytes]');
+    expect(sanitized.nodeBufferJson).toBe('[binary omitted: 100 bytes]');
+    expect(sanitized.uint8OverJson).toBe('[binary omitted: 128 bytes]');
+    expect(sanitized.hugeB64).toBe('[base64 omitted: 5000 chars]');
+    expect(sanitized.normalList).toEqual([{ id: 'image:1', title: 'Server rack' }]);
   });
 });

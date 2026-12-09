@@ -236,6 +236,12 @@ const DIRECTOR_TOOL_LABELS = new Map<
     'propose_scene_template',
     { action: '生成高光画面模板提案', done: '提交高光画面模板提案', icon: 'propose' },
   ],
+  ['import_media_asset', { action: '引入素材并归档入库', done: '引入并归档素材', icon: 'propose' }],
+  [
+    'generate_image_asset',
+    { action: '生成图片并归档入库', done: '生成并归档图片', icon: 'propose' },
+  ],
+  ['search_stock_media', { action: '检索在线素材库', done: '检索在线素材库', icon: 'search' }],
   [
     'propose_portrait_reflow',
     { action: '生成 9:16 竖屏重排提案', done: '提交 9:16 竖屏重排提案', icon: 'propose' },

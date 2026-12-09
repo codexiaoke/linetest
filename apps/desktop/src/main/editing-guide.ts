@@ -29,7 +29,7 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 
 ## 六步制片
 
-1. 摸底。先调 \`get_work_outline\`，确认画幅、fps、成片主题、混音、读音词典、轨道/片段 ID、定稿锁和待审卡。再调 \`list_assets\`，核对素材时长、授权和语音档公开摘要。摘要为空时按已返回的引擎状态安排；用 \`query_provenance\` 核对技术证据。
+1. 摸底。先调 \`get_work_outline\`，确认画幅、fps、成片主题、混音、读音词典、轨道/片段 ID、定稿锁和待审卡。再调 \`list_assets\`，核对素材时长、授权、语音档以及 \`mediaSources\` / \`generativePlugins\` 插件启用状态。需要补充实拍或插画时，可先检索素材源再调 \`import_media_asset\` 归档入轨，或用 \`generate_image_asset\` 生成图片并预览缩略图；用 \`query_provenance\` 核对技术证据。
 2. 搭骨架。用 \`propose_timeline_edit\` 提议 \`add_track\`、\`add_clip\` 和成片主题。主画走 \`main\`，旁白走 \`voice\` 的 \`narration\`，用影院字幕标出关键词。优先用硬切连接因果，跨幕需要呼吸时再用短叠化（0.4 秒是 24,000 ticks）。已有旁白可用 \`propose_narration\` 建稿件候选。
 3. 精修高光。用 \`propose_primitive_scene\` 让核心概念能分步读懂，优先把首次出现的颜色和位置延续到后续镜头。需要定调的片头或转折可用 \`propose_scene_template\`，表达独有机制时用 \`propose_custom_scene\`。涉及同一切点的移片、调字幕和补转场放同一张卡；独立镜头分卡。读回已采用的骨架再引用新片段 ID。
 4. 配音与对齐。确认骨架和读音词典已采用后，调 \`batch_synthesize_narration({ syncVisualTrack: true })\`，用 \`durationByClip\` 和 \`visualSynced\` 核对真实时长与主画联动。工具未接通时分句用 \`synthesize_narration\`，按真实时长提议补齐主画。预览切点、词锚与下一幕的气口。
@@ -278,6 +278,7 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 - 用 \`frameIndex\`（全片）、\`localFrame\`（片段内）、\`progress\`（0–1）、\`totalFrames\` 和有理数 \`fps\`。Canvas 2D、Three.js 还可读 \`timeSec\`。用 \`ctx.motion.segment\`、\`ease\`、\`lerp\`、\`spring\` 或 \`project3D\` 推导运动；在 \`setup\` 用 \`env.rand\` 或固定种子固化点阵。任意帧应能乱序重复求值，避免逐帧累加位置、时间或随机种子。
 - 禁用外部 \`import\` / \`require\`、\`Math.random\`、\`Date\`、\`performance\`、定时器、\`requestAnimationFrame\`、CSS 自动过渡、网络与 DOM。SVG 避免脚本、\`foreignObject\` 和事件属性。
 - Canvas 2D、Three.js 需要媒体时，在 \`setup\` 按作品内已登记素材 ID 调 \`env.assets.loadImage\`、\`loadTexture\` 或 \`loadGltf\`；提交前核对授权、模型及纹理完整性。
+- 需要架构或叙事图标时，直接复用内置 48 枚 24×24 线性矢量图标，无需手写复杂路径：SVG 画面用 \`ctx.icon(name, { x, y, size, color, strokeWidth, center: true })\`，Canvas 2D 用 \`ctx.drawIcon(name, x, y, size, { color, strokeWidth, center: true })\`（完整清单见 \`ctx.icons\`；常用名：\`cpu\`、\`gpu\`、\`memory\`、\`database\`、\`server\`、\`cloud\`、\`network\`、\`globe\`、\`code\`、\`terminal\`、\`git\`、\`layers\`、\`workflow\`、\`spark\`、\`brain\`、\`bot\`、\`bolt\`、\`rocket\`、\`shield\`、\`lock\`、\`key\`、\`search\`、\`chart\`、\`trending\`、\`clock\`、\`timer\`、\`gauge\`、\`play\`、\`mic\`、\`video\`、\`image\`、\`file\`、\`folder\`、\`check\`、\`alert\`、\`info\`、\`arrow_right\`、\`arrow_up\`、\`arrow_down\`、\`refresh\`、\`user\`、\`users\`、\`message\`、\`mail\`、\`star\`、\`target\`、\`flag\`、\`trophy\`）。
 - 颜色取成片 \`theme\`；横屏与竖屏分别构图。给画面边缘留 8–10%，底部留 18%（竖屏至少 20%）给字幕。先抽起点、峰值和终点，再乱序复查有变化的帧；Canvas 2D、Three.js 的内部文字和物体位置必须实际看图。
 
 以下为可直接提交的 JavaScript 场景文件。每套按 \`aspectRatio\` 对应的实际宽高布局。

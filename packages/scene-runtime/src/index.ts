@@ -64,6 +64,15 @@ export type {
 } from './frame-types.js';
 
 export {
+  VECTOR_ICONS,
+  VECTOR_ICON_NAMES,
+  renderVectorIconSvg,
+  drawVectorIconCanvas,
+  type VectorIconName,
+  type VectorIconSvgOptions,
+  type VectorIconCanvasOptions,
+} from './vector-icons.js';
+export {
   DEFAULT_SCENE_PACK_REGISTRY,
   ScenePackRegistry,
   type ScenePackDefinition,

@@ -222,6 +222,34 @@ function shortPath(path: string): string {
   return parts.slice(-3).join('/');
 }
 
+const DIRECTOR_TOOL_LABELS = new Map<
+  string,
+  { action: string; done?: string; icon: ToolIconCategory }
+>([
+  ['read_custom_scene_source', { action: '读取自定义画面源码', icon: 'read' }],
+  ['batch_synthesize_narration', { action: '批量合成旁白并对齐主画', icon: 'propose' }],
+  [
+    'propose_audio_package',
+    { action: '生成底乐与微音效提案', done: '提交底乐与微音效提案', icon: 'propose' },
+  ],
+  [
+    'propose_scene_template',
+    { action: '生成高光画面模板提案', done: '提交高光画面模板提案', icon: 'propose' },
+  ],
+  [
+    'propose_portrait_reflow',
+    { action: '生成 9:16 竖屏重排提案', done: '提交 9:16 竖屏重排提案', icon: 'propose' },
+  ],
+  [
+    'propose_silent_pacing',
+    { action: '生成静音字幕排时提案', done: '提交静音字幕排时提案', icon: 'propose' },
+  ],
+  [
+    'propose_trim_capture_idles',
+    { action: '生成录屏等待段裁剪提案', done: '提交录屏等待段裁剪提案', icon: 'propose' },
+  ],
+]);
+
 /** 将 ACP 工具调用格式化为可读中文活动行、归类键与语义图标类别。 */
 export function formatToolCallDisplay(item: ToolCallView): {
   label: string;
@@ -241,6 +269,18 @@ export function formatToolCallDisplay(item: ToolCallView): {
     normalizeToolName(item.title);
   const displayInput = unwrapDisplayInput(item.inputText, args);
   const displayOutput = unwrapDisplayOutput(item.outputText);
+
+  const directorTool = DIRECTOR_TOOL_LABELS.get(name);
+  if (directorTool) {
+    const { action, done = action, icon } = directorTool;
+    return {
+      label: verb(`正在${action}`, `已${done}`, `${action}失败`),
+      icon,
+      toolKey: name,
+      displayInput,
+      displayOutput,
+    };
+  }
 
   if (name === 'get_editing_guide') {
     const topic = typeof args?.topic === 'string' ? args.topic : 'workflow';
@@ -455,6 +495,19 @@ export function formatToolCallDisplay(item: ToolCallView): {
 
 /** 将一组工具调用汇总成精准的自然中文概括（如“已查看作品大纲、已检查 6 个片段”）。 */
 export function summarizeToolGroup(tools: readonly ToolWorkEntry[]): string {
+  const failed = tools.filter((entry) => entry.failed).length;
+  const active = tools.filter((entry) => entry.active).length;
+  if (failed || active) {
+    const completed = tools.length - failed - active;
+    return [
+      completed > 0 ? `已完成 ${completed} 项` : '',
+      active > 0 ? `处理中 ${active} 项` : '',
+      failed > 0 ? `失败 ${failed} 项` : '',
+    ]
+      .filter(Boolean)
+      .join('、');
+  }
+
   let outlines = 0;
   let clips = 0;
   let guides = 0;

@@ -1,12 +1,19 @@
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
-import { DesktopRequestSchema, WORK_VISUAL_THEME_PRESETS } from '@linetest/contracts';
+import {
+  DesktopRequestSchema,
+  WORK_VISUAL_THEME_PRESETS,
+  type WorkbenchSnapshot,
+} from '@linetest/contracts';
 import { AgentPanel } from '../AgentPanel';
 import { customAgentRequest } from '../AgentChannelSelect';
 import { partitionSessionConfigs } from '../AgentModelPicker';
 import { describeCommand, ModificationCardView } from '../ModificationCardView';
 import { clarificationResponse, permissionResponse, tuneCard } from '../card-responses';
+import { DIRECTOR_STYLE_PRESETS, formatDirectorPrompt } from '../director-presets';
+import { acceptPendingCards } from '../ModificationReviewBar';
+import type { Send } from '../../../shared/model';
 const send = async () => true;
 it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令仍单独标记', () => {
   const base = fixture('base');
@@ -387,4 +394,203 @@ it('修改卡以中文显示成片风格、标注形状和转场方向', () => {
       expect(describeCommand({ type, transition }).target).toBe(label + '（A → B）');
     }
   }
+});
+
+function renderDirector(snapshot: WorkbenchSnapshot) {
+  return renderToStaticMarkup(
+    <AgentPanel
+      snapshot={snapshot}
+      send={send}
+      clip={undefined}
+      selection={undefined}
+      clearSelection={() => {}}
+      frame={0}
+    />,
+  );
+}
+
+it('空作品显示四套成片风格和三个入口，有视频素材才可一键包装录屏', () => {
+  const base = fixture('base');
+  if (base.view.status !== 'base') throw new Error('缺少作品');
+  const work = {
+    ...base.view.work,
+    tracks: base.view.work.tracks.map((t) => ({ ...t, clips: [] })),
+  };
+  const empty = {
+    ...base,
+    view: { ...base.view, work },
+    session: { ...base.session, messages: [] },
+  };
+  const html = renderDirector(empty);
+  expect(html).toContain('视频导演');
+  expect(html).toContain('逐卡审阅');
+  for (const { label } of DIRECTOR_STYLE_PRESETS) expect(html).toContain(label);
+  expect(html).toContain('从主题创作视频');
+  expect(html).toContain('把文稿 / 笔记做成视频');
+  expect(html).toMatch(/<button[^>]+disabled=""[^>]*>包装已导入的录屏演示/);
+  expect(html).toContain('先导入视频或拍一段录屏');
+
+  const withRecording = renderDirector({
+    ...empty,
+    agentPermissionMode: 'auto',
+    view: {
+      ...empty.view,
+      work: {
+        ...work,
+        assets: [
+          {
+            id: 'capture',
+            kind: 'video',
+            sha256: 'a'.repeat(64),
+            licenseStatus: 'owned',
+            location: { kind: 'archived', path: 'assets/capture.mp4' },
+          },
+        ],
+      },
+    },
+  });
+  expect(withRecording).toContain('自动成片');
+  expect(withRecording).toContain('包装已导入的录屏演示');
+  expect(withRecording).not.toMatch(/<button[^>]+disabled=""[^>]*>包装已导入的录屏演示/);
+});
+
+it('下一步建议按采用候选、主画、音轨和画幅更新，生成中收起', () => {
+  const base = fixture('base');
+  if (base.view.status !== 'base') throw new Error('缺少作品');
+  const { work } = base.view;
+  const example = work.tracks[0]?.clips[0];
+  if (!example) throw new Error('缺少片段');
+  const voiceTake = {
+    id: 'tts',
+    label: '旁白',
+    payload: { kind: 'narration', text: '解释缓存', words: [] },
+  } as const;
+  // 两个候选内容相同，只有未采用的候选已配音。
+  const voice = {
+    ...example,
+    id: 'voice-clip',
+    activeTakeId: voiceTake.id,
+    takes: [
+      { ...voiceTake, payload: { ...voiceTake.payload, words: [] } },
+      {
+        ...voiceTake,
+        id: 'recorded',
+        payload: { ...voiceTake.payload, words: [], assetId: 'voice-file' },
+      },
+    ],
+  };
+  const tracks = work.tracks.map((t) => (t.kind === 'voice' ? { ...t, clips: [voice] } : t));
+  const snapshot = {
+    ...base,
+    view: { ...base.view, work: { ...work, tracks } },
+    session: { ...base.session, messages: [] },
+  };
+  const labels = [
+    '全片批量配音并对齐画面',
+    '铺设氛围底乐与转场微音效',
+    '全片抽帧视觉质检并优化',
+    '一键适配 9:16 竖屏',
+  ];
+  const html = renderDirector(snapshot);
+  expect(html).not.toContain('视频导演');
+  labels.forEach((label) => expect(html).toContain(label));
+
+  const after = renderDirector({
+    ...base,
+    view: {
+      ...base.view,
+      work: {
+        ...work,
+        aspectRatio: '9:16',
+        tracks: tracks.map((t) => {
+          if (t.kind === 'voice') return { ...t, clips: [{ ...voice, activeTakeId: 'recorded' }] };
+          if (t.kind === 'audio') return { ...t, clips: [example] };
+          return t;
+        }),
+      },
+    },
+  });
+  expect(after).toContain(labels[2]);
+  for (const index of [0, 1, 3]) expect(after).not.toContain(labels[index]);
+
+  const running = renderDirector({
+    ...snapshot,
+    session: { ...snapshot.session, prompting: true },
+  });
+  expect(running).not.toContain('下一步建议');
+});
+
+it('结构化风格只附在发送文本前，会话中显示风格名与原文，输入框仍是空草稿', () => {
+  const base = fixture('base');
+  const draft = '讲清楚队列如何削峰';
+  const style = DIRECTOR_STYLE_PRESETS[0];
+  const prompt = formatDirectorPrompt(draft, style);
+  const [prefix, request] = prompt.split('\n\n');
+  expect(JSON.parse(prefix?.replace('[成片风格] ', '') ?? '{}')).toEqual(style);
+  expect(request).toBe(draft);
+  expect(formatDirectorPrompt(draft)).toBe(draft);
+  expect(formatDirectorPrompt('  ', style)).toBe('');
+
+  const html = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      messages: [{ id: 'user', role: 'user', items: [{ kind: 'text', text: prompt }] }],
+    },
+  });
+  expect(html).toContain('风格：深空科技科普');
+  expect(html).toContain(draft);
+  expect(html).not.toContain('cyber_dark');
+  expect(html).toMatch(/<textarea[^>]*><\/textarea>/);
+});
+
+it('聚合仅统计待审卡，按会话顺序接受并在宿主拒绝时停下', async () => {
+  const base = fixture('base');
+  const item = base.session.messages.flatMap((m) => m.items).find((i) => i.kind === 'modification');
+  if (!item) throw new Error('缺少修改卡');
+  const second = { ...item.card, cardId: 'second', summary: '添加底乐' };
+  const third = { ...item.card, cardId: 'third', summary: '竖屏构图' };
+  const html = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      messages: [
+        ...base.session.messages,
+        {
+          id: 'extra-cards',
+          role: 'agent',
+          items: [
+            { kind: 'modification', card: second },
+            { kind: 'modification', card: { ...third, status: 'blocked_by_lock' } },
+          ],
+        },
+      ],
+    },
+  });
+  expect(html).toContain('有 2 张待审修改卡');
+  expect(html).toContain('全部接受 (2)');
+  expect(html).toContain('试看');
+  expect(html).toContain('拒绝');
+  expect(renderDirector(base)).not.toContain('全部接受');
+
+  const review = vi.fn<Send>().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+  const pending = [item.card, second, third];
+  const signal = new AbortController().signal;
+  expect(await acceptPendingCards(pending, review, signal)).toBe(second);
+  expect(review.mock.calls).toEqual([
+    [{ type: 'review_card', cardId: item.card.cardId, action: 'accept' }],
+    [{ type: 'review_card', cardId: second.cardId, action: 'accept' }],
+  ]);
+
+  review.mockReset().mockRejectedValueOnce(new Error('定稿锁阻挡了修改'));
+  expect(await acceptPendingCards(pending, review, signal)).toBe(item.card);
+  expect(review).toHaveBeenCalledTimes(1);
+
+  const controller = new AbortController();
+  review.mockReset().mockImplementation(async () => {
+    controller.abort();
+    return true;
+  });
+  expect(await acceptPendingCards(pending, review, controller.signal)).toBeUndefined();
+  expect(review).toHaveBeenCalledTimes(1);
 });

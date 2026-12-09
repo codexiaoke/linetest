@@ -254,3 +254,43 @@
 .planItem[data-status='pending'] .planMark {
   color: var(--ui-muted);
 }
+
+.directorStages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0;
+  margin: 0 0 5px;
+  list-style: none;
+}
+
+.directorStages li {
+  padding: 3px 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  color: var(--ui-muted);
+  font-size: 10.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.directorStages [data-status='active'] {
+  color: var(--ui-accent);
+  border-color: var(--ui-accent-border);
+  background: var(--ui-tint);
+}
+
+.directorStages [data-status='completed'] {
+  color: var(--ui-success);
+  border-color: color-mix(in srgb, var(--ui-success) 24%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-success) 9%, var(--ui-panel));
+}
+
+.directorStages [data-status='failed'] {
+  color: var(--ui-danger);
+  border-color: color-mix(in srgb, var(--ui-danger) 35%, var(--ui-border));
+}
+
+.directorStages [data-status='interrupted'] {
+  border-style: dashed;
+}

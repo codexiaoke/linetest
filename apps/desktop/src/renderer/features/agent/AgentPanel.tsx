@@ -18,6 +18,15 @@ import { ChatMarkdown } from './ChatMarkdown';
 import { AgentChannelSelect } from './AgentChannelSelect';
 import { AgentModelPicker } from './AgentModelPicker';
 import { AgentPermissionPicker } from './AgentPermissionPicker';
+import { DirectorStart, DirectorSuggestions } from './DirectorActions';
+import {
+  displayDirectorPrompt,
+  formatDirectorPrompt,
+  getDirectorSuggestions,
+  isDirectorWorkEmpty,
+  type DirectorStylePreset,
+} from './director-presets';
+import { ModificationReviewBar } from './ModificationReviewBar';
 import { ProviderGlyph } from './ProviderGlyph';
 import { SelectedClipQuickBar } from './SelectedClipQuickBar';
 import { formatClockTime, groupTimelineBlocks } from './turn-timeline';
@@ -45,12 +54,6 @@ const CONNECTION_LABELS = {
   ready: '已连接',
   failed: '连接失败',
 };
-
-const QUICK_PROMPTS = [
-  '查看当前作品大纲，给出节奏优化建议',
-  '检查当前帧排版是否有越界或遮挡',
-  '为当前选中片段补充更自然的过渡与运镜',
-] as const;
 
 interface Props {
   snapshot: WorkbenchSnapshot;
@@ -97,6 +100,9 @@ function ConversationPanel({
 }: Props) {
   const [draft, setDraft] = useState(''),
     [sending, setSending] = useState(false);
+  const [directorStyle, setDirectorStyle] = useState<DirectorStylePreset>();
+  const [draftPlaceholder, setDraftPlaceholder] = useState<string>();
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const latestSelection = useRef(selection);
   useEffect(() => {
     latestSelection.current = selection;
@@ -137,6 +143,23 @@ function ConversationPanel({
     };
   }, [historyOpen]);
   const busy = sending || prompting;
+  const blocks = useMemo(() => groupTimelineBlocks(messages, busy), [messages, busy]);
+  const latestTurn = blocks.findLast((block) => block.kind !== 'system');
+  const tailHasLiveWork =
+    busy && latestTurn?.kind === 'agent_turn' && latestTurn.workEntries.length > 0;
+  const pendingCards = useMemo(
+    () =>
+      messages.flatMap(({ items }) =>
+        items.flatMap((item) =>
+          item.kind === 'modification' && item.card.status === 'pending' ? [item.card] : [],
+        ),
+      ),
+    [messages],
+  );
+  const isEmptyWork = view.status !== 'empty' && isDirectorWorkEmpty(view.work);
+  // 试看快照含未接受的候选，快捷建议只使用正式作品。
+  const suggestions =
+    view.status === 'base' && !isEmptyWork && !busy ? getDirectorSuggestions(view.work) : [];
   const state =
     busy && connection.status === 'ready' ? '生成中' : CONNECTION_LABELS[connection.status];
   const headerAgentId =
@@ -217,16 +240,19 @@ function ConversationPanel({
 
   const canSend = !busy && !capturing && Boolean(draft.trim()) && view.status !== 'empty';
 
-  async function submitPrompt(rawText: string) {
-    const text = rawText.trim();
+  async function submitPrompt(rawText: string, fromDraft = false) {
+    const text = formatDirectorPrompt(rawText, directorStyle);
     if (!text || busy || capturing || view.status === 'empty') return;
     setSending(true);
     scrollToBottom('auto');
     try {
       const ctx = latestSelection.current;
       if (await send({ type: 'send_prompt', text, ...(ctx ? { selection: ctx } : {}) })) {
-        setDraft('');
-        if (ctx) clearSelection();
+        if (fromDraft) {
+          setDraft('');
+          setDraftPlaceholder(undefined);
+        }
+        if (ctx && latestSelection.current === ctx) clearSelection();
       }
     } finally {
       setSending(false);
@@ -382,108 +408,104 @@ function ConversationPanel({
           }}
         >
           {!messages.length && !busy ? (
-            <div className={s.emptyHero}>
-              <span className={s.emptyMark} aria-hidden="true">
-                <Icon icon={AiChat02Icon} size={22} />
-              </span>
-              <h3>开始对话</h3>
-              <p>
-                {view.status === 'empty'
-                  ? '打开或新建作品后即可对话。'
-                  : '描述想改的镜头，或框选画面提问。'}
-              </p>
-              {view.status !== 'empty' && (
-                <div className={s.suggestions}>
-                  {QUICK_PROMPTS.map((text) => (
-                    <Button
-                      key={text}
-                      size="xs"
-                      variant="subtle"
-                      className={s.suggestionChip}
-                      onClick={() => setDraft(text)}
-                    >
-                      {text}
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </div>
+            view.status === 'empty' ? (
+              <div className={s.emptyHero}>
+                <span className={s.emptyMark} aria-hidden="true">
+                  <Icon icon={AiChat02Icon} size={22} />
+                </span>
+                <h3>开始对话</h3>
+                <p>打开或新建作品后即可对话。</p>
+              </div>
+            ) : isEmptyWork ? (
+              <DirectorStart
+                mode={snapshot.agentPermissionMode}
+                send={send}
+                style={directorStyle}
+                selectStyle={(style) =>
+                  setDirectorStyle(directorStyle === style ? undefined : style)
+                }
+                startDraft={(placeholder) => {
+                  setDraftPlaceholder(placeholder);
+                  composerInput.current?.focus();
+                }}
+                submit={(prompt) => void submitPrompt(prompt)}
+                hasVideo={view.work.assets.some((asset) => asset.kind === 'video')}
+                disabled={capturing}
+              />
+            ) : (
+              <DirectorSuggestions
+                suggestions={suggestions}
+                submit={(prompt) => void submitPrompt(prompt)}
+                disabled={capturing}
+              />
+            )
           ) : (
             <div ref={timelineRef} className={s.timeline}>
-              {(() => {
-                const blocks = groupTimelineBlocks(messages, busy);
-                const tailHasLiveWork =
-                  busy &&
-                  blocks.at(-1)?.kind === 'agent_turn' &&
-                  (blocks.at(-1) as Extract<(typeof blocks)[number], { kind: 'agent_turn' }>)
-                    .workEntries.length > 0;
+              {blocks.map((block) => {
+                if (block.kind === 'user') {
+                  return (
+                    <section key={block.id} className={cards.message} data-role="user">
+                      <div className={cards.messageBody}>
+                        <div className={cards.userBubble}>
+                          <ChatMarkdown text={displayDirectorPrompt(block.text)} variant="bubble" />
+                        </div>
+                      </div>
+                    </section>
+                  );
+                }
+                if (block.kind === 'system') {
+                  return (
+                    <section key={block.id} className={cards.message} data-role="system">
+                      <div className={cards.messageBody}>
+                        <p className={cards.messageText}>{block.text}</p>
+                      </div>
+                    </section>
+                  );
+                }
+                const copyText = block.finalText.trim();
                 return (
-                  <>
-                    {blocks.map((block) => {
-                      if (block.kind === 'user') {
-                        return (
-                          <section key={block.id} className={cards.message} data-role="user">
-                            <div className={cards.messageBody}>
-                              <div className={cards.userBubble}>
-                                <ChatMarkdown text={block.text} variant="bubble" />
-                              </div>
-                            </div>
-                          </section>
-                        );
-                      }
-                      if (block.kind === 'system') {
-                        return (
-                          <section key={block.id} className={cards.message} data-role="system">
-                            <div className={cards.messageBody}>
-                              <p className={cards.messageText}>{block.text}</p>
-                            </div>
-                          </section>
-                        );
-                      }
-                      const copyText = block.finalText.trim();
-                      return (
-                        <section key={block.id} className={cards.message} data-role="agent">
-                          <div className={cards.messageBody}>
-                            <WorkLogGroup turn={block} />
-                            {copyText && <ChatMarkdown text={block.finalText} variant="prose" />}
-                            {block.cards.map((item, i) => (
-                              <ChatItemView
-                                key={
-                                  'requestId' in item
-                                    ? item.requestId
-                                    : item.kind === 'modification'
-                                      ? item.card.cardId
-                                      : i
-                                }
-                                item={item}
-                                role="agent"
-                                previewId={view.status === 'preview' ? view.cardId : undefined}
-                                clipTitles={clipTitles}
-                                send={send}
-                              />
-                            ))}
-                          </div>
-                          {copyText && block.status !== 'running' && (
-                            <div className={cards.assistantFoot}>
-                              <CopyMessageButton text={copyText} />
-                            </div>
-                          )}
-                        </section>
-                      );
-                    })}
-                    {busy && !tailHasLiveWork && (
-                      <div className={s.workingRow} role="status">
-                        <span className={s.workingDot} aria-hidden="true" />
-                        <span>
-                          {connection.status === 'ready'
-                            ? '思考与生成中…'
-                            : '正在连接本地 ACP 通道…'}
-                        </span>
+                  <section key={block.id} className={cards.message} data-role="agent">
+                    <div className={cards.messageBody}>
+                      <WorkLogGroup turn={block} showDirectorStages={block === latestTurn} />
+                      {copyText && <ChatMarkdown text={block.finalText} variant="prose" />}
+                      {block.cards.map((item, i) => (
+                        <ChatItemView
+                          key={
+                            'requestId' in item
+                              ? item.requestId
+                              : item.kind === 'modification'
+                                ? item.card.cardId
+                                : i
+                          }
+                          item={item}
+                          role="agent"
+                          previewId={view.status === 'preview' ? view.cardId : undefined}
+                          clipTitles={clipTitles}
+                          send={send}
+                        />
+                      ))}
+                    </div>
+                    {copyText && block.status !== 'running' && (
+                      <div className={cards.assistantFoot}>
+                        <CopyMessageButton text={copyText} />
                       </div>
                     )}
-                  </>
+                  </section>
                 );
-              })()}
+              })}
+              {busy && !tailHasLiveWork && (
+                <div className={s.workingRow} role="status">
+                  <span className={s.workingDot} aria-hidden="true" />
+                  <span>
+                    {connection.status === 'ready' ? '思考与生成中…' : '正在连接本地 ACP 通道…'}
+                  </span>
+                </div>
+              )}
+              <DirectorSuggestions
+                suggestions={suggestions}
+                submit={(prompt) => void submitPrompt(prompt)}
+                disabled={capturing}
+              />
             </div>
           )}
         </div>
@@ -508,6 +530,13 @@ function ConversationPanel({
           </div>
         )}
 
+        {view.status !== 'empty' && (
+          <ModificationReviewBar
+            key={JSON.stringify([view.workDirectory, view.work.metadata.id, activeConversationId])}
+            cards={pendingCards}
+            send={send}
+          />
+        )}
         <div className={s.composerShell}>
           {clip && (
             <SelectedClipQuickBar clip={clip} send={send} editable={view.status === 'base'} />
@@ -517,42 +546,59 @@ function ConversationPanel({
             className={s.composerCard}
             onSubmit={(e) => {
               e.preventDefault();
-              void submitPrompt(draft);
+              void submitPrompt(draft, true);
             }}
           >
-            {selection && (
+            {(selection || directorStyle) && (
               <div className={s.attachmentStrip}>
-                <div className={s.contextChip}>
-                  {selection.image && (
-                    <img
-                      src={'data:' + selection.image.mimeType + ';base64,' + selection.image.data}
-                      alt="画布选区截图"
-                      className={s.contextThumb}
-                    />
-                  )}
-                  <span className={s.contextLabel}>
-                    画布选区 · F{selection.frameIndex ?? frame} · {selection.aspectRatio}
-                  </span>
-                  <Button
-                    iconOnly
-                    className={s.contextClose}
-                    aria-label="移除画布上下文"
-                    title="移除画布上下文"
-                    onClick={clearSelection}
-                  >
-                    <Icon icon={Cancel01Icon} size={11} />
-                  </Button>
-                </div>
+                {selection && (
+                  <div className={s.contextChip}>
+                    {selection.image && (
+                      <img
+                        src={'data:' + selection.image.mimeType + ';base64,' + selection.image.data}
+                        alt="画布选区截图"
+                        className={s.contextThumb}
+                      />
+                    )}
+                    <span className={s.contextLabel}>
+                      画布选区 · F{selection.frameIndex ?? frame} · {selection.aspectRatio}
+                    </span>
+                    <Button
+                      iconOnly
+                      className={s.contextClose}
+                      aria-label="移除画布上下文"
+                      title="移除画布上下文"
+                      onClick={clearSelection}
+                    >
+                      <Icon icon={Cancel01Icon} size={11} />
+                    </Button>
+                  </div>
+                )}
+                {directorStyle && (
+                  <div className={s.contextChip}>
+                    <span className={s.contextLabel}>风格：{directorStyle.label}</span>
+                    <Button
+                      iconOnly
+                      className={s.contextClose}
+                      aria-label="移除成片风格"
+                      title="移除成片风格"
+                      onClick={() => setDirectorStyle(undefined)}
+                    >
+                      <Icon icon={Cancel01Icon} size={11} />
+                    </Button>
+                  </div>
+                )}
               </div>
             )}
 
             <TextArea
+              ref={composerInput}
               className={s.composerInput}
               aria-label="智能体指令"
               placeholder={
                 view.status === 'empty'
                   ? '打开或新建作品后即可提问…'
-                  : '描述想改的镜头，或框选画面提问…'
+                  : (draftPlaceholder ?? '描述想做的视频，或框选画面提问…')
               }
               value={draft}
               disabled={busy || view.status === 'empty'}

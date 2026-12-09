@@ -15,6 +15,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../shared/ui';
 import { ChatMarkdown } from './ChatMarkdown';
+import { DirectorStageStrip } from './DirectorStageStrip';
 import {
   formatClockTime,
   formatWorkDuration,
@@ -247,7 +248,13 @@ function ToolBatchSection({
  * - 回合完成后默认折叠为“工作了 X 分 X 秒 v”，展开后按“思考/过程说明”与“连续工具组”分层排布；
  * - 无卡片底色、不重复刷同分钟时间戳，点击任意工具组或明细行可就地展开参数与返回结果。
  */
-export function WorkLogGroup({ turn }: { turn: AgentTurnBlock }) {
+export function WorkLogGroup({
+  turn,
+  showDirectorStages = false,
+}: {
+  turn: AgentTurnBlock;
+  showDirectorStages?: boolean;
+}) {
   const [userExpanded, setUserExpanded] = useState<boolean | undefined>(undefined);
   if (turn.workSections.length === 0) return null;
 
@@ -271,6 +278,7 @@ export function WorkLogGroup({ turn }: { turn: AgentTurnBlock }) {
 
   return (
     <div className={s.group}>
+      {showDirectorStages && <DirectorStageStrip turn={turn} />}
       <Button
         variant="ghost"
         className={s.toggleRow}

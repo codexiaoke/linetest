@@ -2,10 +2,14 @@ import { once } from 'node:events';
 import {
   existsSync,
   linkSync,
+  mkdirSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -31,6 +35,11 @@ import { OffscreenFrameInspector, type FrameRasterizer } from '../offscreen-rend
 import { synthesizeSfxPreset } from '../sfx-synth.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 
+vi.mock('node:fs', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs')>();
+  return { ...fs, openSync: vi.fn(fs.openSync) };
+});
+
 const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNQMHAAAAEEAJGibWOuAAAAAElFTkSuQmCC',
   'base64',
@@ -44,12 +53,12 @@ const tokenSecrets = [
 ];
 const speechProfile = SpeechProfileSchema.parse({
   id: 'cloud-tts',
-  name: '多云测试',
   driver: 'custom_http',
   baseUrl: 'https://speech.example.test/private-route?token=private-query',
   apiKey: tokenSecrets[0],
   accessToken: tokenSecrets[1],
   headers: { 'X-Private': tokenSecrets[2] },
+  name: '配音 private-other-token',
 });
 const primitive = {
   kind: 'primitive_scene',
@@ -129,7 +138,15 @@ async function openWork(mode: AppConfig['agentPermissionMode'] = 'approval_requi
   const config = new AppConfigStore(join(root, 'config'));
   config.write({
     ...config.read(),
-    speechProfiles: [speechProfile],
+    speechProfiles: [
+      speechProfile,
+      SpeechProfileSchema.parse({
+        id: 'private-key-123-profile',
+        name: '隐藏配置',
+        driver: 'system_say',
+        accessToken: 'private-other-token',
+      }),
+    ],
     activeSpeechProfileId: speechProfile.id,
     agentPermissionMode: mode,
     preferredAgent: { id: 'director-test', command: process.execPath, args: [script] },
@@ -150,40 +167,44 @@ async function openWork(mode: AppConfig['agentPermissionMode'] = 'approval_requi
     }
   });
   await host.dispatch({ type: 'create_work', directory, title: '导演工具工作区' });
-  await vi.waitFor(() => expect(host.getSnapshot().session.connection.status).toBe('ready'), {
-    timeout: 8000,
-  });
-  const { LINETEST_SOCKET: address, LINETEST_TOKEN: token } = JSON.parse(
-    readFileSync(endpoint, 'utf8'),
-  ) as {
-    LINETEST_SOCKET: string;
-    LINETEST_TOKEN: string;
-  };
-  const socket = createConnection(address);
-  const lines = createInterface({ input: socket });
-  fixtures.push(async () => {
-    lines.close();
-    socket.destroy();
-  });
-  const responses = lines[Symbol.asyncIterator]();
-  const next = async () => {
-    const item = await responses.next();
-    if (item.done) throw Error('工具套接字提前关闭');
-    return JSON.parse(String(item.value)) as {
-      ready?: true;
-      id?: string;
-      output?: unknown;
-      error?: string;
+  async function connect() {
+    await vi.waitFor(() => expect(host.getSnapshot().session.connection.status).toBe('ready'), {
+      timeout: 8000,
+    });
+    const { LINETEST_SOCKET: address, LINETEST_TOKEN: token } = JSON.parse(
+      readFileSync(endpoint, 'utf8'),
+    ) as {
+      LINETEST_SOCKET: string;
+      LINETEST_TOKEN: string;
     };
-  };
-  await once(socket, 'connect');
-  socket.write(JSON.stringify({ token }) + '\n');
-  expect((await next()).ready).toBe(true);
+    const socket = createConnection(address);
+    const lines = createInterface({ input: socket });
+    fixtures.push(async () => {
+      lines.close();
+      socket.destroy();
+    });
+    const responses = lines[Symbol.asyncIterator]();
+    const next = async () => {
+      const item = await responses.next();
+      if (item.done) throw Error('工具套接字提前关闭');
+      return JSON.parse(String(item.value)) as {
+        ready?: true;
+        id?: string;
+        output?: unknown;
+        error?: string;
+      };
+    };
+    await once(socket, 'connect');
+    socket.write(JSON.stringify({ token }) + '\n');
+    expect((await next()).ready).toBe(true);
+    return { socket, next };
+  }
+  let bridge = await connect();
   let callId = 0;
   async function call<Name extends VideoToolName>(name: Name, input: unknown) {
     const id = String(++callId);
-    socket.write(JSON.stringify({ id, name, input }) + '\n');
-    const response = await next();
+    bridge.socket.write(JSON.stringify({ id, name, input }) + '\n');
+    const response = await bridge.next();
     expect(response.id).toBe(id);
     if (response.error) throw Error(response.error);
     return VideoToolSchemas[name].output.parse(response.output) as ReturnType<
@@ -209,6 +230,13 @@ async function openWork(mode: AppConfig['agentPermissionMode'] = 'approval_requi
     manifest,
     command,
     work,
+    async newConversation() {
+      await host.dispatch({ type: 'create_conversation' });
+      bridge = await connect();
+      const id = host.getSnapshot().session.activeConversationId;
+      if (!id) throw Error('缺少新会话');
+      return id;
+    },
   };
 }
 
@@ -247,13 +275,22 @@ it('大纲给出作品、时长和待审状态，语音档只输出公开摘要'
     speechProfiles: [
       {
         id: speechProfile.id,
-        baseUrl: 'https://speech.example.test',
+        name: '配音 [已隐藏]',
         configured: true,
         hasSecret: true,
       },
     ],
   });
-  for (const secret of [...tokenSecrets, 'apiKey', 'accessToken', 'headers', 'X-Private'])
+  expect(listed.speechProfiles).toHaveLength(1);
+  expect(listed.speechProfiles[0]).not.toHaveProperty('baseUrl');
+  for (const secret of [
+    ...tokenSecrets,
+    'private-other-token',
+    'apiKey',
+    'accessToken',
+    'headers',
+    'X-Private',
+  ])
     expect(JSON.stringify(listed)).not.toContain(secret);
 });
 
@@ -282,6 +319,43 @@ it('源码只读取正式或暂存文件，拒绝不存在、越界、软链接�
     '独立源码文件',
   );
   expect(f.manifest()).toBe(before);
+});
+
+it('源码读取拒绝目录别名、过大文件和校验后被换入的普通文件', async () => {
+  const f = await openWork();
+  const external = join(f.root, 'external');
+  mkdirSync(external);
+  writeFileSync(join(external, 'same.ts'), '外部内容');
+  symlinkSync(external, join(f.directory, 'scenes/alias'));
+  await expect(
+    f.call('read_custom_scene_source', { path: 'scenes/alias/same.ts' }),
+  ).rejects.toThrow('链接或越界');
+  writeFileSync(join(f.directory, 'scenes/large.ts'), Buffer.alloc(2 * 1024 * 1024 + 1));
+  await expect(f.call('read_custom_scene_source', { path: 'scenes/large.ts' })).rejects.toThrow(
+    '超过 2 MiB',
+  );
+
+  const relative = 'scenes/swapped.ts';
+  const path = join(f.directory, relative);
+  writeFileSync(path, '已校验源码');
+  const fs = await vi.importActual<typeof import('node:fs')>('node:fs');
+  let replaced = false;
+  vi.mocked(openSync).mockImplementation((name, ...args) => {
+    if (typeof name === 'string' && name.endsWith('/swapped.ts') && !replaced) {
+      replaced = true;
+      renameSync(path, join(f.directory, 'scenes/original.ts'));
+      writeFileSync(path, '换入的源码');
+    }
+    return fs.openSync(name, ...args);
+  });
+  try {
+    await expect(f.call('read_custom_scene_source', { path: relative })).rejects.toThrow(
+      '自定义画面路径已变化',
+    );
+    expect(replaced).toBe(true);
+  } finally {
+    vi.mocked(openSync).mockImplementation(fs.openSync);
+  }
 });
 
 it('暂存模板通过编译和冒烟渲染，且可独立抽取投影帧和报告布局问题', async () => {
@@ -412,6 +486,310 @@ it('批量配音保留旧稿，逐句排时并同步主画，只提交一张可�
   expect(f.host.getSnapshot().undoCount).toBe(beforeUndo + 1);
   await f.host.dispatch({ type: 'undo' });
   expect(f.manifest()).toBe(before);
+});
+
+it('抽取待审帧使用已校验源码，磁盘上缺失的正式画面明确报错', async () => {
+  const f = await openWork();
+  const scene = await f.call('propose_custom_scene', {
+    summary: '固定源码',
+    fileName: 'frozen.ts',
+    label: '画面',
+    takeId: 'frozen',
+    code: 'export function evalFrame() { return "<svg><text>ORIGINAL</text></svg>"; }',
+  });
+  const path = join(f.directory, scene.stagingPath);
+  const original = readFileSync(path);
+  const inspect = f.inspector.inspect.bind(f.inspector);
+  const inspectSpy = vi.spyOn(f.inspector, 'inspect').mockImplementationOnce(async (...args) => {
+    writeFileSync(
+      path,
+      'export function evalFrame() { return "<svg><text>SWAPPED</text></svg>"; }',
+    );
+    return inspect(...args);
+  });
+  await f.call('inspect_frames', {
+    aspectRatio: '16:9',
+    frameIndices: [0],
+    cardId: scene.card.cardId,
+  });
+  expect(inspectSpy).toHaveBeenCalledOnce();
+  expect(f.capture.mock.lastCall?.[0]).toContain('ORIGINAL');
+  expect(f.capture.mock.lastCall?.[0]).not.toContain('SWAPPED');
+  await expect(f.review(scene.card.cardId, 'accept')).rejects.toThrow('制卡后已变化');
+  writeFileSync(path, original);
+  await f.review(scene.card.cardId, 'accept');
+  rmSync(join(f.directory, 'scenes/frozen.ts'));
+  await expect(
+    f.call('inspect_frames', { aspectRatio: '16:9', frameIndices: [0] }),
+  ).rejects.toThrow('自定义画面无法抽帧');
+});
+
+it('暂存名跨会话保留，拒绝与删除只清理所属卡，清单 inode 保持不变', async () => {
+  const f = await openWork();
+  await f.command(narration('voice', '保留原导语。', 0, 60_000));
+  const manifest = join(f.directory, 'linetest.json');
+  const before = f.manifest();
+  const inode = statSync(manifest).ino;
+  const audio = join(f.directory, '.linetest/pending-audio');
+  const scene = {
+    summary: '重复名称',
+    fileName: 'same.ts',
+    takeId: 'example',
+    label: '候选画面',
+    code: 'export function evalFrame() { return "<svg/>"; }',
+  };
+  const first = await f.call('propose_custom_scene', scene);
+  const firstConv = f.host.getSnapshot().session.activeConversationId;
+  if (!firstConv) throw Error('缺少首个会话');
+  await f.call('synthesize_narration', { clipId: 'voice' });
+  const firstWav = readdirSync(audio)[0];
+  if (!firstWav) throw Error('缺少待审配音');
+  const firstPath = join(f.directory, first.stagingPath);
+  const firstSource = join(f.root, 'temporarily-missing.ts');
+  renameSync(firstPath, firstSource);
+
+  await f.newConversation();
+  const second = await f.call('propose_custom_scene', scene);
+  expect(second.stagingPath).not.toBe(first.stagingPath);
+  renameSync(firstSource, firstPath);
+  await expect(
+    f.call('propose_timeline_edit', {
+      summary: '引用其他待审卡的暂存名',
+      commands: first.card.commands,
+      stagingScenePaths: [first.stagingPath],
+    }),
+  ).rejects.toThrow('暂存文件已关联待审卡');
+  const secondNarration = await f.call('synthesize_narration', { clipId: 'voice' });
+  const secondWav = readdirSync(audio).find((name) => name !== firstWav);
+  if (!secondWav) throw Error('第二张配音卡须有独立暂存文件');
+  await f.host.dispatch({ type: 'delete_conversation', conversationId: firstConv });
+  expect(existsSync(firstPath)).toBe(false);
+  expect(readdirSync(audio)).toEqual([secondWav]);
+  const snapshots = join(f.directory, '.linetest/staged-snapshots');
+  expect(readdirSync(snapshots)).toHaveLength(1);
+  await f.review(second.card.cardId, 'reject');
+  await f.review(secondNarration.card.cardId, 'reject');
+  expect(readdirSync(audio)).toEqual([]);
+  expect(readdirSync(snapshots)).toEqual([]);
+  expect(readdirSync(join(f.directory, 'scenes/.staging'))).toEqual([]);
+  expect(f.manifest()).toBe(before);
+  expect(statSync(manifest).ino).toBe(inode);
+});
+
+it('模板按解析时间判断重叠，也拦截制卡后抢占的主画区间', async () => {
+  const f = await openWork();
+  await f.command([
+    add(
+      'voice',
+      clip('voice', { kind: 'narration', text: '时间基准', words: [] }, 40_000, 80_000, {
+        cues: [{ id: 'point', label: '切点', atTick: 2_000 }],
+      }),
+    ),
+    add(
+      'main',
+      clip('anchored', primitive, 0, 20_000, {
+        anchor: { targetClipId: 'voice', cueId: 'point', offsetTicks: 0 },
+      }),
+    ),
+  ]);
+  const input = { summary: '插入舞台', templateId: 'canvas_blueprint_orbit', startTick: 50_000 };
+  await expect(f.call('propose_scene_template', input)).rejects.toThrow('目标区间已占用');
+  expect(f.surface).not.toHaveBeenCalled();
+  const { card, stagingPath } = await f.call('propose_scene_template', {
+    ...input,
+    startTick: 62_000,
+  });
+  await f.command(add('main', clip('manual', primitive, 63_000, 64_000)));
+  const before = f.manifest();
+  await expect(f.review(card.cardId, 'accept')).rejects.toThrow('目标区间已占用');
+  expect(f.manifest()).toBe(before);
+  expect(existsSync(join(f.directory, stagingPath))).toBe(true);
+});
+
+it('片尾微音效截断到原片长，竖屏空结果区分未知片段、定稿和无需调整', async () => {
+  const f = await openWork();
+  await f.command([
+    add('main', clip('full', primitive, 0, 60_000)),
+    add(
+      'overlay',
+      clip('locked', primitive, 0, 30_000, { locks: { locked: true, elementIds: [] } }),
+    ),
+  ]);
+  await expect(f.call('propose_portrait_reflow', { clipIds: ['full', 'typo'] })).rejects.toThrow(
+    '找不到竖屏重排片段：typo',
+  );
+  await expect(f.call('propose_portrait_reflow', { clipIds: ['locked'] })).rejects.toThrow(
+    '片段已定稿锁定：locked（warningCount: 1）',
+  );
+  await expect(f.call('propose_portrait_reflow', { clipIds: ['full'] })).rejects.toThrow(
+    '无需调整（warningCount: 0）',
+  );
+  const { card } = await f.call('propose_audio_package', {
+    summary: '片尾轻响',
+    sfx: [{ sfxId: 'pop', startTick: 59_900, gainDb: -6 }],
+  });
+  await f.review(card.cardId, 'accept');
+  expect(f.work().tracks.find(({ kind }) => kind === 'audio')?.clips[0]).toMatchObject({
+    range: { startTick: 59_900, endTick: 60_000 },
+    effects: [{ range: { startTick: 0, endTick: 100 } }],
+  });
+  expect((await f.call('get_work_outline', {})).totalDurationTicks).toBe(60_000);
+});
+
+it.each(['auto', 'full_access'] as const)('%s 单句配音自动接受并可撤销', async (mode) => {
+  const f = await openWork(mode);
+  await f.command(narration('solo', '自动配音。', 0, 60_000));
+  const before = f.manifest();
+  const undoCount = f.host.getSnapshot().undoCount;
+  const { card } = await f.call('synthesize_narration', { clipId: 'solo' });
+  expect(card.status).toBe('accepted');
+  expect(f.work().assets).toHaveLength(1);
+  expect(f.host.getSnapshot().undoCount).toBe(undoCount + 1);
+  await f.host.dispatch({ type: 'undo' });
+  expect(f.manifest()).toBe(before);
+});
+
+it.each(['switch', 'trim', 'move'] as const)(
+  '批量配音卡拒绝覆盖制卡后人工改动（%s）',
+  async (operation) => {
+    const f = await openWork();
+    const first = clip(
+      'voice-first',
+      { kind: 'narration', text: '第一句。', words: [] },
+      0,
+      60_000,
+    );
+    const alternate = {
+      id: 'manual',
+      label: '人工候选',
+      payload: { kind: 'narration' as const, text: '第一句。', words: [] },
+    };
+    await f.command([
+      add('voice', { ...first, takes: [...first.takes, alternate] }),
+      narration('voice-second', '第二句。', 60_000, 120_000),
+      add('main', clip('visual', primitive, 0, 60_000)),
+      add('main', clip('tail', primitive, 60_000, 120_000)),
+    ]);
+    const { card } = await f.call('batch_synthesize_narration', { clipIds: ['voice-first'] });
+    const change: Record<typeof operation, WorkCommand> = {
+      switch: { type: 'switch_take', clipId: 'voice-first', takeId: 'manual' },
+      trim: {
+        type: 'trim_clip',
+        clipId: 'voice-second',
+        range: { startTick: 60_000, endTick: 100_000 },
+      },
+      move: { type: 'move_clip', clipId: 'visual', trackId: 'main', startTick: 4_000 },
+    };
+    await f.command(change[operation]);
+    const before = f.manifest();
+    await expect(
+      f.call('inspect_frames', { aspectRatio: '16:9', frameIndices: [0], cardId: card.cardId }),
+    ).rejects.toThrow('旁白原稿或时间轴已变更');
+    for (const action of ['preview', 'accept'] as const)
+      await expect(f.review(card.cardId, action)).rejects.toThrow('旁白原稿或时间轴已变更');
+    expect(f.manifest()).toBe(before);
+  },
+);
+
+it('批量配音拒绝造成片段、特效或原语动作的跨轨词锚失效', async () => {
+  const f = await openWork();
+  const word = (id: string, text: string, startTick: number) => ({
+    id,
+    text,
+    startTick,
+    endTick: startTick + 1_000,
+  });
+  const anchor = (cueId: string) => ({ targetClipId: 'voice', cueId, offsetTicks: 0 });
+  await f.command([
+    add(
+      'voice',
+      clip(
+        'voice',
+        {
+          kind: 'narration',
+          text: '新文本。',
+          words: [
+            word('lost-clip', '旧片段', 1_000),
+            word('lost-fx', '旧特效', 2_000),
+            word('lost-action', '旧动作', 3_000),
+          ],
+        },
+        0,
+        60_000,
+      ),
+    ),
+    add('overlay', clip('anchored-clip', primitive, 0, 30_000, { anchor: anchor('lost-clip') })),
+    add(
+      'overlay',
+      clip('with-effect', primitive, 0, 30_000, {
+        effects: [
+          {
+            id: 'focus',
+            kind: 'focus',
+            region: { x: 0, y: 0, width: 1, height: 1 },
+            range: { startTick: 0, endTick: 1_000 },
+            dim: 0.5,
+            anchor: anchor('lost-fx'),
+          },
+        ],
+      }),
+    ),
+    add(
+      'overlay',
+      clip(
+        'with-action',
+        {
+          ...primitive,
+          actions: [
+            {
+              id: 'highlight',
+              targetId: 'note',
+              kind: 'highlight',
+              timing: { anchor: anchor('lost-action') },
+              durationTicks: 1_000,
+            },
+          ],
+        },
+        0,
+        30_000,
+      ),
+    ),
+    add(
+      'overlay',
+      clip('already-unresolved', primitive, 0, 30_000, { anchor: anchor('already-missing') }),
+    ),
+  ]);
+  const before = f.manifest();
+  await expect(f.call('batch_synthesize_narration', { syncVisualTrack: false })).rejects.toThrow(
+    /anchored-clip（词锚 lost-clip）.*with-effect（词锚 lost-fx）.*with-action（词锚 lost-action）/u,
+  );
+  expect(f.manifest()).toBe(before);
+  expect(existsSync(join(f.directory, '.linetest/pending-audio'))).toBe(false);
+});
+
+it('批量合成中途失败未留下待审 WAV，成功制卡只在接受时登记正式音频', async () => {
+  const f = await openWork();
+  await f.command([
+    narration('a', '第一句。', 0, 60_000),
+    narration('b', '第二句。', 60_000, 120_000),
+  ]);
+  const original = f.manifest();
+  const pending = join(f.directory, '.linetest/pending-audio');
+  f.synthesizer.mockResolvedValueOnce(wave(12)).mockRejectedValueOnce(new Error('第二句合成失败'));
+  await expect(f.call('batch_synthesize_narration', {})).rejects.toThrow('第二句合成失败');
+  expect(existsSync(pending)).toBe(false);
+  expect(f.manifest()).toBe(original);
+  const { card } = await f.call('batch_synthesize_narration', {});
+  expect(readdirSync(pending)).toHaveLength(2);
+  expect(readdirSync(join(f.directory, 'assets')).sort()).toEqual(['captures', 'generated']);
+  await f.review(card.cardId, 'accept');
+  expect(readdirSync(pending)).toEqual([]);
+  const assets = f.work().assets;
+  expect(assets).toHaveLength(2);
+  for (const { location } of assets) {
+    expect(location.kind).toBe('archived');
+    expect(existsSync(join(f.directory, location.path))).toBe(true);
+  }
 });
 
 it('批量配音默认先补缺，全部有声后重配，定稿锁拦截主画和旁白', async () => {

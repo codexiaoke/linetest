@@ -5,6 +5,7 @@ import {
   EditProposalSchema,
   NarrationWordSchema,
   TICKS_PER_SECOND,
+  type AnchorSpec,
   type AssetRecord,
   type Clip,
   type ModificationCard,
@@ -34,6 +35,7 @@ import {
 } from './speech-gateway.js';
 import { cleanNarrationWav, narrationPcm, joinNarrationPcm } from './wav.js';
 import type { WorkEditor } from './work-editor.js';
+import { isDraftNarrationAsset, pendingAudioPath } from './work-index-db.js';
 
 /** 旧插件的合成器每次接收一句并返回完整 16 位 PCM WAV。 */
 export type TtsSynthesizer = (text: string, voice?: string) => Promise<Uint8Array>;
@@ -347,8 +349,8 @@ async function assembleNarration(
   return { bytes, durationTicks, words };
 }
 
-const draftAssetPrefix = 'tts-draft-';
 const narrationAudioPath = (digest: string) => 'assets/tts-' + digest.slice(0, 12) + '.wav';
+const draftNarrationId = (batchId: string, digest: string) => `tts-draft-${batchId}-${digest}`;
 
 function ensureNarrationArchive(
   directory: string,
@@ -359,17 +361,38 @@ function ensureNarrationArchive(
   const path = workPath(directory, relative);
   const stat = lstatSync(path, { throwIfNoEntry: false });
   // 历史作品或其它待审卡可能仍引用此文件。内容一致时复用，缺失时可原子重建。
-  if (!stat) createFileAtomic(path, bytes);
-  else if (!stat.isFile() || stat.nlink !== 1 || sha256(readFileSync(path)) !== digest)
+  if (!stat) {
+    createFileAtomic(path, bytes);
+    return true;
+  }
+  if (!stat.isFile() || stat.nlink !== 1 || sha256(readFileSync(path)) !== digest)
     throw new Error('配音归档已被其他内容占用：' + relative);
+  return false;
 }
 
-/** ACP 待审录音 ID 携带宿主归档的完整指纹，重开作品也可校验和还原单卡投影。 */
-export function isDraftNarrationAsset(id: string) {
-  return /^tts-draft-[a-f0-9]{64}$/u.test(id);
+/** 待审录音只从受管暂存区读取，并核对与卡绑定的完整 WAV 指纹。 */
+export function readNarrationDraft(directory: string, id: string) {
+  const relative = isDraftNarrationAsset(id) && pendingAudioPath(id);
+  if (!relative) throw new Error('旧版配音卡缺少源稿基线，请重新生成配音修改卡');
+  const digest = id.slice(-64);
+  const path = workPath(directory, relative);
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.nlink !== 1) throw new Error('待审配音归档缺失或无效');
+  const wav = readFileSync(path);
+  if (sha256(wav) !== digest) throw new Error('待审配音已变化，请重新生成');
+  const clean = cleanNarrationWav(wav);
+  if (!wav.equals(clean.wav)) throw new Error('待审配音含附加数据，请重新生成');
+  return { wav, digest, durationTicks: clean.durationTicks };
 }
 
-function draftNarrationTargets(commands: readonly WorkCommand[]) {
+export function archiveNarrationDraft(directory: string, asset: AssetRecord) {
+  const { wav, digest } = readNarrationDraft(directory, asset.id);
+  if (asset.location.kind !== 'archived' || asset.location.path !== narrationAudioPath(digest))
+    throw new Error('待审配音归档路径无效');
+  return ensureNarrationArchive(directory, asset.location.path, wav, digest);
+}
+
+export function draftNarrationTargets(commands: readonly WorkCommand[]) {
   const targets = new Set(
     commands.flatMap((command) =>
       command.type === 'add_take' &&
@@ -379,10 +402,59 @@ function draftNarrationTargets(commands: readonly WorkCommand[]) {
         : [],
     ),
   );
-  // 旧版本的待审卡带有制卡时的候选快照。接受前必须拒绝这类历史卡的删除命令。
-  if (commands.some((command) => command.type === 'remove_take' && targets.has(command.clipId)))
-    throw new Error('旧版配音卡会覆盖原候选，请拒绝后重新生成');
   return targets;
+}
+
+/** 原本由其他轨道词表驱动的片段、特效和动作，不能因新分词失去挂靠。 */
+export function assertNarrationAnchorsPreserved(
+  domain: WorkDomainPort,
+  before: WorkDocument,
+  after: WorkDocument,
+  targets: ReadonlySet<string>,
+) {
+  const old = new Map(
+    before.tracks.flatMap(({ id, clips }) =>
+      clips.map((clip) => [clip.id, { trackId: id, clip }] as const),
+    ),
+  );
+  const next = new Map(
+    after.tracks.flatMap(({ clips }) => clips.map((clip) => [clip.id, clip] as const)),
+  );
+  const active = (clip: Clip | undefined) =>
+    clip?.takes.find(({ id }) => id === clip.activeTakeId)?.payload;
+  const oldInvalid = new Set(domain.resolve(before).unresolved.map(({ clipId }) => clipId));
+  const newInvalid = new Set(domain.resolve(after).unresolved.map(({ clipId }) => clipId));
+  const lost = new Set<string>();
+  for (const { clip, trackId } of old.values()) {
+    const check = (anchor: AnchorSpec | undefined, unresolved = false) => {
+      if (!anchor || !targets.has(anchor.targetClipId)) return;
+      const target = old.get(anchor.targetClipId);
+      if (!target || target.trackId === trackId) return;
+      const prior = active(target.clip);
+      if (
+        target.clip.cues.some(({ id }) => id === anchor.cueId) ||
+        prior?.kind !== 'narration' ||
+        !prior.words.some(({ id }) => id === anchor.cueId)
+      )
+        return;
+      const replacement = next.get(anchor.targetClipId);
+      const payload = active(replacement);
+      if (
+        unresolved ||
+        (!replacement?.cues.some(({ id }) => id === anchor.cueId) &&
+          (payload?.kind !== 'narration' || !payload.words.some(({ id }) => id === anchor.cueId)))
+      )
+        lost.add(`${clip.id}（词锚 ${anchor.cueId}）`);
+    };
+    if (!oldInvalid.has(clip.id)) check(clip.anchor, newInvalid.has(clip.id));
+    for (const effect of clip.effects) check(effect.anchor);
+    const payload = active(clip);
+    if (payload?.kind === 'primitive_scene') {
+      for (const { timing } of payload.actions) if ('anchor' in timing) check(timing.anchor);
+    }
+  }
+  if (lost.size)
+    throw new Error('配音将使跨轨词锚失效，请先重新挂靠或保留旧词：' + [...lost].join('、'));
 }
 
 function assertNarrationTrackClear(timeline: ResolvedTimeline, targets: ReadonlySet<string>) {
@@ -455,15 +527,8 @@ export function withNarrationDrafts(domain: WorkDomainPort, directory: string): 
         return command;
       let projectedId = assetIds.get(assetId);
       if (!projectedId) {
-        const digest = assetId.slice(draftAssetPrefix.length);
+        const { digest, durationTicks } = readNarrationDraft(directory, assetId);
         const location = { kind: 'archived' as const, path: narrationAudioPath(digest) };
-        const path = workPath(directory, location.path);
-        const stat = lstatSync(path, { throwIfNoEntry: false });
-        if (!stat?.isFile() || stat.nlink !== 1) throw new Error('待审配音归档缺失或无效');
-        const wav = readFileSync(path);
-        if (sha256(wav) !== digest) throw new Error('待审配音已变化，请重新生成');
-        const clean = cleanNarrationWav(wav);
-        if (!wav.equals(clean.wav)) throw new Error('旧版待审配音含附加数据，请重新生成');
         const existing = assets.find((item) => item.sha256 === digest);
         // 等待审阅期间可能登记或撤销同指纹录音，按当前清单确定采用 ID。
         if (existing && existing.kind !== 'audio') throw new Error('配音指纹与非音频素材冲突');
@@ -473,7 +538,7 @@ export function withNarrationDrafts(domain: WorkDomainPort, directory: string): 
             id: projectedId,
             kind: 'audio',
             sha256: digest,
-            durationTicks: clean.durationTicks,
+            durationTicks,
             licenseStatus: 'owned',
             location,
           });
@@ -781,7 +846,7 @@ export async function synthesizeNarrationDraft(
   if (clip.locks.locked) {
     const card = editor.propose(
       EditProposalSchema.parse({ summary, commands: narrationCommands(clip, nextTake, []) }),
-      { requireReview: true },
+      { narrationClipIds: [clipId] },
     );
     return {
       card,
@@ -801,16 +866,17 @@ export async function synthesizeNarrationDraft(
   if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
   if (editor.repo.work !== work) throw new Error('配音期间作品已修改，请重试');
   const digest = sha256(bytes);
-  const assetId = draftAssetPrefix + digest;
+  const assetId = draftNarrationId(randomUUID(), digest);
   nextTake.payload = { ...payload, text, words, assetId };
   const retime = retimeNarration(editor, clip, nextTake, durationTicks, options);
   const proposal = EditProposalSchema.parse({
     summary,
     commands: narrationCommands(clip, nextTake, retime),
   });
-  // 只保存不可变的 WAV 与待审卡，素材登记和时间轴变更均在接受时提交。
-  ensureNarrationArchive(directory, narrationAudioPath(digest), bytes, digest);
-  const card = editor.propose(proposal, { requireReview: true });
+  const card = editor.propose(proposal, {
+    narrationClipIds: [clipId],
+    audioDrafts: new Map([[assetId, bytes]]),
+  });
   const registered = work.assets.find(({ sha256 }) => sha256 === digest);
   return { card, durationTicks, wordCount: words.length, audioAssetId: registered?.id ?? assetId };
 }
@@ -863,7 +929,8 @@ export async function batchSynthesizeNarrationDraft(
   );
 
   let draft = work;
-  const archives = new Map<string, Buffer>();
+  const audioDrafts = new Map<string, Buffer>();
+  const batchId = randomUUID();
   const commands: WorkCommand[] = [];
   const durations = new Map<string, number>();
   for (const { clip: target } of targets) {
@@ -884,7 +951,7 @@ export async function batchSynthesizeNarrationDraft(
       ...take,
       id: randomUUID(),
       label: '配音候选',
-      // 规划只使用新词表和时长，配音资产在整批规划成功后才写入不可变归档。
+      // 规划只使用新词表和时长，整批校验成功后才写入待审文件。
       payload: { ...payload, words, assetId: undefined },
     };
     const retime = retimeNarration(editor, clip, replacement, durationTicks, options, draft);
@@ -895,17 +962,18 @@ export async function batchSynthesizeNarrationDraft(
       new Set([clip.id]),
       { source: 'agent' },
     );
+    const assetId = draftNarrationId(batchId, digest);
     commands.push(
       ...narrationCommands(
         clip,
         {
           ...replacement,
-          payload: { ...replacement.payload, assetId: draftAssetPrefix + digest },
+          payload: { ...replacement.payload, assetId },
         },
         retime,
       ),
     );
-    archives.set(digest, bytes);
+    audioDrafts.set(assetId, bytes);
     durations.set(clip.id, durationTicks);
   }
   const synthesizedClipIds = [...durations.keys()];
@@ -917,13 +985,13 @@ export async function batchSynthesizeNarrationDraft(
         '主画同步受定稿锁阻挡，请先解锁片段：' + sync.blockedByLockedClipIds.join('、'),
       );
     commands.push(...sync.commands);
+    draft = domain.apply(draft, sync.commands, { source: 'agent' });
     visualSynced = sync.commands.length > 0;
   }
   const summary = redactSecretText(input.summary?.trim() || '批量合成旁白配音', input.profile);
   const proposal = EditProposalSchema.parse({ summary, commands });
-  for (const [digest, bytes] of archives)
-    ensureNarrationArchive(directory, narrationAudioPath(digest), bytes, digest);
-  const card = editor.propose(proposal);
+  assertNarrationAnchorsPreserved(domain, work, draft, new Set(synthesizedClipIds));
+  const card = editor.propose(proposal, { narrationClipIds: synthesizedClipIds, audioDrafts });
   return { card, synthesizedClipIds, durationByClip: Object.fromEntries(durations), visualSynced };
 }
 

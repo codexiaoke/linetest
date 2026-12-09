@@ -384,7 +384,7 @@ await app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(pr
         type: 'set_preferred_agent',
         preferredAgent: { id: 'audio-test', command: process.execPath, args: [script, connection] },
       });
-      await host.dispatch({ type: 'set_agent_permission_mode', mode: 'full_access' });
+      await host.dispatch({ type: 'set_agent_permission_mode', mode: 'approval_required' });
       await host.dispatch({ type: 'create_work', directory, title: '待审配音' });
       await vi.waitFor(() => expect(host.getSnapshot().session.connection.status).toBe('ready'), {
         timeout: 8_000,

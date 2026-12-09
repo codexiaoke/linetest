@@ -1,19 +1,86 @@
 import { DatabaseSync } from 'node:sqlite';
 import { basename } from 'node:path';
-import { lstatSync } from 'node:fs';
+import { lstatSync, rmSync } from 'node:fs';
+import { z } from 'zod';
 import {
   ChatMessageSchema,
   JobRecordSchema,
   ProvenanceSpecSchema,
   SessionSummarySchema,
+  TickRangeSchema,
   type ChatMessage,
+  type EditProposal,
   type JobRecord,
+  type ModificationCard,
   type SessionSummary,
   type WorkDocument,
   type VideoToolInput,
   type VideoToolOutput,
 } from '@linetest/contracts';
 import { workPath } from './acp-policy.js';
+import {
+  discardFiles,
+  frozenSceneSchema,
+  removeSnapshots,
+  sha256,
+  stagedIdentity,
+} from './scene-files.js';
+
+const narrationDraftId = /^tts-draft-(?:[a-f0-9-]{36}-)?[a-f0-9]{64}$/u;
+const pendingNarrationId = /^tts-draft-[a-f0-9-]{36}-([a-f0-9]{64})$/u;
+export const isDraftNarrationAsset = (id: string) => narrationDraftId.test(id);
+export const audioPackageDraftId = /^audio-package-draft-[a-f0-9-]{36}-([a-f0-9]{64})$/u;
+/** 路径由宿主受控的录音标识派生，旧版正式素材 ID 不会指向暂存区。 */
+export function pendingAudioPath(id: string) {
+  if (pendingNarrationId.test(id)) return `.linetest/pending-audio/${id}.wav`;
+  if (audioPackageDraftId.test(id)) return `assets/generated/${id}.wav`;
+}
+
+export function cardAudioIds({ commands }: Pick<EditProposal, 'commands'>) {
+  return new Set(
+    commands.flatMap((command) => {
+      const takes =
+        command.type === 'add_clip'
+          ? command.clip.takes
+          : command.type === 'add_take'
+            ? [command.take]
+            : [];
+      return takes.flatMap(({ payload }) =>
+        (payload.kind === 'media' || payload.kind === 'narration') &&
+        payload.assetId &&
+        pendingAudioPath(payload.assetId)
+          ? [payload.assetId]
+          : [],
+      );
+    }),
+  );
+}
+
+const cardConditionsSchema = z.strictObject({
+  narration: z
+    .strictObject({
+      targets: z.array(
+        z.strictObject({
+          clipId: z.string(),
+          sourceTakeId: z.string(),
+          sourceTextHash: z.hash('sha256'),
+          range: TickRangeSchema,
+        }),
+      ),
+      touchedRanges: z.array(
+        z.strictObject({
+          clipId: z.string(),
+          range: TickRangeSchema,
+          trackId: z.string(),
+          resolved: z.boolean(),
+        }),
+      ),
+    })
+    .nullable()
+    .optional(),
+  exclusiveMainClipId: z.string().optional(),
+});
+export type CardConditions = z.infer<typeof cardConditionsSchema>;
 
 function decode(value: unknown): unknown {
   if (typeof value !== 'string') throw new Error('索引记录损坏');
@@ -23,7 +90,7 @@ function decode(value: unknown): unknown {
 /** 一个打开的作品独占一个同步连接。清单为事实源，每次打开均可修复丢失或过期的派生索引。 */
 export class WorkIndexDb {
   private readonly db: DatabaseSync;
-  constructor(directory: string) {
+  constructor(private readonly directory: string) {
     const path = workPath(directory, '.linetest/index.sqlite');
     for (const suffix of ['', '-journal', '-wal', '-shm']) {
       const file = workPath(directory, '.linetest/index.sqlite' + suffix);
@@ -48,6 +115,7 @@ export class WorkIndexDb {
         CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, entry TEXT NOT NULL, conversation_id TEXT);
         CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at TEXT NOT NULL, agent_id TEXT, acp_session_id TEXT, acp_agent_key TEXT);
         CREATE TABLE IF NOT EXISTS staged_snapshots(card_id TEXT PRIMARY KEY, entry TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS card_conditions(card_id TEXT PRIMARY KEY, entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS review_intent(id INTEGER PRIMARY KEY CHECK(id=1), entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS session_meta(id INTEGER PRIMARY KEY CHECK(id=1), entry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, entry TEXT NOT NULL);
@@ -205,6 +273,80 @@ export class WorkIndexDb {
       : this.db.prepare('SELECT entry FROM messages ORDER BY rowid').all();
     return rows.map((r) => ChatMessageSchema.parse(decode(r.entry)));
   }
+  /** 文件归属按整个作品查找，包含未打开会话及受定稿锁阻挡的卡。 */
+  pendingCards(conversationId?: string) {
+    return this.messages(conversationId).flatMap(({ items }) =>
+      items.flatMap((item) =>
+        item.kind === 'modification' &&
+        (item.card.status === 'pending' || item.card.status === 'blocked_by_lock')
+          ? [item.card]
+          : [],
+      ),
+    );
+  }
+  cardConditions(cardId: string) {
+    const row = this.db.prepare('SELECT entry FROM card_conditions WHERE card_id=?').get(cardId);
+    return row ? cardConditionsSchema.parse(decode(row.entry)) : undefined;
+  }
+  saveCardConditions(cardId: string, conditions: CardConditions) {
+    this.db
+      .prepare('INSERT INTO card_conditions VALUES (?,?)')
+      .run(cardId, JSON.stringify(cardConditionsSchema.parse(conditions)));
+  }
+  clearCardConditions(cardId: string) {
+    this.db.prepare('DELETE FROM card_conditions WHERE card_id=?').run(cardId);
+  }
+  /** 先确定审阅或会话状态，再移除没有其他待审卡持有的暂存文件。 */
+  releaseCardFiles(cards: ModificationCard[]) {
+    if (!cards.length) return;
+    const remaining = this.pendingCards();
+    const audio = new Set(remaining.flatMap((card) => [...cardAudioIds(card)]));
+    const scenes = new Set(remaining.flatMap((card) => card.stagingScenePaths));
+    function cleanup(operation: () => void) {
+      try {
+        operation();
+      } catch (error) {
+        console.error('清理待审文件失败', error);
+      }
+    }
+    for (const card of cards) {
+      for (const id of cardAudioIds(card)) {
+        const path = pendingAudioPath(id);
+        if (path && !audio.has(id))
+          cleanup(() => rmSync(workPath(this.directory, path), { force: true }));
+      }
+      if (card.status !== 'accepted' && card.stagingScenePaths.length) {
+        const frozen = this.stagedSnapshots(card.cardId);
+        if (frozen !== undefined) {
+          cleanup(() => {
+            const files = z
+              .array(frozenSceneSchema)
+              .parse(frozen)
+              .filter(
+                (file) =>
+                  card.stagingScenePaths.includes(file.name) &&
+                  file.key === sha256(JSON.stringify([card.cardId, file.name])),
+              );
+            discardFiles(
+              this.directory,
+              files.filter((file) => !scenes.has(file.name)),
+            );
+            removeSnapshots(this.directory, files);
+          });
+        } else {
+          for (const name of card.stagingScenePaths) {
+            if (!scenes.has(name))
+              cleanup(() => {
+                if (lstatSync(workPath(this.directory, name), { throwIfNoEntry: false }))
+                  discardFiles(this.directory, [stagedIdentity(this.directory, name)]);
+              });
+          }
+        }
+        this.clearStagedSnapshots(card.cardId);
+      }
+      this.clearCardConditions(card.cardId);
+    }
+  }
   saveMessage(message: ChatMessage, conversationId?: string) {
     this.db
       .prepare(
@@ -213,11 +355,13 @@ export class WorkIndexDb {
       .run(message.id, JSON.stringify(ChatMessageSchema.parse(message)), conversationId ?? null);
   }
   clearMessages(conversationId?: string) {
+    const cards = this.pendingCards(conversationId);
     if (conversationId) {
       this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(conversationId);
     } else {
       this.db.exec('DELETE FROM messages');
     }
+    this.releaseCardFiles(cards);
   }
   listConversations(): SessionSummary[] {
     const rows = this.db
@@ -268,10 +412,12 @@ export class WorkIndexDb {
       );
   }
   deleteConversation(id: string) {
+    const cards = this.pendingCards(id);
     this.transaction(() => {
       this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id);
       this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
     });
+    this.releaseCardFiles(cards);
   }
   conversationSessionMeta(
     conversationId: string,

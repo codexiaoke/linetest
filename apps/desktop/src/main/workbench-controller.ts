@@ -52,20 +52,24 @@ import {
 import { runExportPreflight } from './export-preflight.js';
 import { sha256 } from './scene-files.js';
 import {
+  canExposeSpeechProfileToAcp,
   speechProfileEndpointOrigin,
   summarizeBaseUrl,
   summarizeSpeechProfile,
+  summarizeSpeechProfileForAcp,
   synthesizeWithSpeechGateway,
   type SpeechGatewayDependencies,
 } from './speech-gateway.js';
 import {
   generateNarration,
   narrationCommands,
+  readNarrationDraft,
   retimeNarration,
   withNarrationDrafts,
   type GenerateNarrationOptions,
   type TtsSynthesizer,
 } from './tts-service.js';
+import { isDraftNarrationAsset } from './work-index-db.js';
 import { exportSubtitles } from './subtitle-exporter.js';
 import { AppConfigStore } from './config-store.js';
 import {
@@ -519,18 +523,25 @@ export class WorkbenchHostController {
           signal,
           {
             speechProfiles: () => {
-              const profiles = this.preferences.speechProfiles.map(summarizeSpeechProfile);
-              const activeIndex = this.preferences.speechProfiles.findIndex(
-                ({ id }) => id === this.preferences.activeSpeechProfileId,
-              );
-              return { profiles, activeProfileId: profiles[activeIndex]?.id ?? null };
+              const { speechProfiles, activeSpeechProfileId } = this.preferences;
+              const profiles = speechProfiles
+                .filter((profile) => canExposeSpeechProfileToAcp(profile, speechProfiles))
+                .map((profile) => summarizeSpeechProfileForAcp(profile, speechProfiles));
+              return {
+                profiles,
+                activeProfileId:
+                  profiles.find(({ id }) => id === activeSpeechProfileId)?.id ?? null,
+              };
             },
             speechEngine: () => {
               if (this.options.ttsSynthesizer)
                 return { provider: 'injected', label: '自定义测试配音', configured: true };
               const profile = this.activeSpeechProfile();
               if (profile) {
-                const { name, driver, configured } = summarizeSpeechProfile(profile);
+                const profiles = this.preferences.speechProfiles;
+                const { name, driver, configured } = canExposeSpeechProfileToAcp(profile, profiles)
+                  ? summarizeSpeechProfileForAcp(profile, profiles)
+                  : { ...summarizeSpeechProfile(profile), name: '本机语音配置' };
                 return { provider: driver, label: name, configured };
               }
               const plugin = this.pluginHost.activeSpeechPlugin();
@@ -1108,6 +1119,10 @@ export class WorkbenchHostController {
     };
     const asset = findAsset();
     if (!asset) throw new Error('素材未登记');
+    if (isDraftNarrationAsset(id) && !repo.work.assets.some((item) => item.id === id)) {
+      const { wav } = readNarrationDraft(repo.directory, id);
+      return { mimeType: 'audio/wav', bytes: new Uint8Array(wav) };
+    }
     const { mimeType, bytes } = await readAssetBytes(repo.directory, asset);
     if (this.closed || this.current?.editor !== editor || findAsset()?.sha256 !== asset.sha256)
       throw new Error('读取期间作品或素材登记已变更');
@@ -1370,7 +1385,10 @@ export class WorkbenchHostController {
         if (!current) throw new Error('请先打开作品');
         await current.acp.close();
         current.editor.log.clearSavedSession();
-        if (req.clearHistory) current.editor.log.clearMessages();
+        if (req.clearHistory) {
+          current.editor.endPreview();
+          current.editor.log.clearMessages();
+        }
         current.acp = this.makeHost(current.editor, current.queue);
         this.hydrateAndWarmup(current);
         this.broadcast();
@@ -1386,14 +1404,19 @@ export class WorkbenchHostController {
         const prevActive = current.editor.log.state.activeConversationId;
         if (req.type === 'create_conversation') {
           await current.acp.close();
+          current.editor.endPreview();
           current.editor.log.createConversation();
         } else if (req.type === 'select_conversation') {
           if (req.conversationId === prevActive) return;
           await current.acp.close();
+          current.editor.endPreview();
           current.editor.log.selectConversation(req.conversationId);
         } else {
           const deletingActive = req.conversationId === prevActive;
-          if (deletingActive) await current.acp.close();
+          if (deletingActive) {
+            await current.acp.close();
+            current.editor.endPreview();
+          }
           current.editor.log.deleteConversation(req.conversationId);
           if (!deletingActive) {
             this.broadcast();

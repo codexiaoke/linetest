@@ -161,7 +161,7 @@ it('锁定旁白及无效输出在登记前拒绝，可重试；同指纹外部�
   );
 });
 
-it('接受配音卡保留制卡后人工编辑的候选和超出新时长的原词表', async () => {
+it('单句配音卡在人工原地改词后拒绝投影、试看和接受', async () => {
   await withNarrationEditor(async (editor) => {
     const clip = voiceClip('v', '初稿。');
     const original = clip.takes[0]?.payload;
@@ -184,17 +184,13 @@ it('接受配音卡保留制卡后人工编辑的候选和超出新时长的原�
       text: '人工修订过的初稿。',
       words: original.words,
     });
-    editor.review(card.cardId, 'preview');
-    expect(editor.view().work.tracks.find(({ id }) => id === 'voice')?.clips[0]?.takes[0]).toEqual(
-      manuallyEdited,
-    );
-    editor.review(card.cardId, 'accept');
-    const accepted = generatedClip(editor);
-    expect(accepted.takes[0]).toEqual(manuallyEdited);
-    expect(accepted.takes.find(({ id }) => id === accepted.activeTakeId)?.payload).toMatchObject({
-      text: '智能体配音。',
-    });
-    expect(accepted.range).toEqual({ startTick: clip.range.startTick, endTick: 90_000 });
+    const before = editor.repo.work;
+    expect(() => editor.previewCard(card.cardId)).toThrow('旁白原稿或时间轴已变更');
+    for (const action of ['preview', 'accept'] as const) {
+      expect(() => editor.review(card.cardId, action)).toThrow('旁白原稿或时间轴已变更');
+    }
+    expect(editor.repo.work).toBe(before);
+    expect(generatedClip(editor).activeTakeId).toBe('a');
   });
 });
 
@@ -234,14 +230,15 @@ it('接受配音卡前重新校验同轨范围，拒绝与制卡后插入的旁�
   });
 });
 
-it('历史待审 WAV 带有 RIFF 边界外字节时禁止试看和接受', async () => {
+it('待审 WAV 带有 RIFF 边界外字节时禁止试看和接受', async () => {
   await withNarrationEditor(async (editor) => {
     const clip = voiceClip('v', '测试。');
     editor.command({ type: 'add_clip', trackId: 'voice', clip });
     const { card } = await proposeNarration(editor, clip.id, {}, async () => tone());
     const dirty = Buffer.concat([cleanNarrationWav(tone()).wav, Buffer.from('old-upstream-token')]);
     const digest = createHash('sha256').update(dirty).digest('hex');
-    writeFileSync(join(editor.repo.directory, 'assets', `tts-${digest.slice(0, 12)}.wav`), dirty);
+    const draftId = `tts-draft-1dbe32eb-b959-4cd4-aca8-6314e5825bf3-${digest}`;
+    writeFileSync(join(editor.repo.directory, '.linetest/pending-audio', draftId + '.wav'), dirty);
     const { message } = editor.log.card(card.cardId);
     const commands = card.commands.map((command) =>
       command.type === 'add_take' && command.take.payload.kind === 'narration'
@@ -251,7 +248,7 @@ it('历史待审 WAV 带有 RIFF 边界外字节时禁止试看和接受', async
               ...command.take,
               payload: {
                 ...command.take.payload,
-                assetId: 'tts-draft-' + digest,
+                assetId: draftId,
               },
             },
           }

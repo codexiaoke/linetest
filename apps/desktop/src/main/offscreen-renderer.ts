@@ -21,7 +21,7 @@ import type { OffscreenControls } from '../offscreen/protocol.js';
 import { mediaMime, readAssetBytes } from './asset-ingest.js';
 import { captureEventsForPath } from './capture-events.js';
 import { workPath } from './acp-policy.js';
-import { loadCompiledCustomScene } from './custom-scene-compiler.js';
+import { loadCompiledCustomScene, transpileCustomSceneSource } from './custom-scene-compiler.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import type { FrameInspectorPort } from './ports.js';
 import { OffscreenVideoDecoder } from './video-frame-extractor.js';
@@ -186,6 +186,7 @@ async function loadFrameAssets(
   directory: string | undefined,
   signal: AbortSignal,
   allowExternal = false,
+  stagedSources?: ReadonlyMap<string, string>,
 ) {
   const images: Record<string, MediaFrameImages[string]> = Object.create(null);
   const clicks: Record<string, MediaClicks[string]> = Object.create(null);
@@ -194,8 +195,6 @@ async function loadFrameAssets(
   const customSceneErrors: Record<string, string> = Object.create(null);
   const surfaceAssets: Record<string, { mimeType: string; bytesBase64: string }> =
     Object.create(null);
-  if (!directory)
-    return { clicks, images, videoDecoder, customScenes, customSceneErrors, surfaceAssets };
   let hasSurfaceScene = false;
   for (const track of work.tracks) {
     for (const clip of track.clips) {
@@ -204,11 +203,22 @@ async function loadFrameAssets(
         if (payload.runtime === 'canvas2d' || payload.runtime === 'three') hasSurfaceScene = true;
         if (!(payload.path in customScenes)) {
           try {
-            customScenes[payload.path] = loadCompiledCustomScene(
-              directory,
-              payload.path,
-              payload.runtime,
-            );
+            const frozen = stagedSources?.get(payload.path);
+            if (frozen !== undefined) {
+              customScenes[payload.path] = transpileCustomSceneSource(
+                frozen,
+                payload.path,
+                payload.runtime,
+              );
+            } else {
+              if (!directory || (stagedSources && payload.path.startsWith('scenes/.staging/')))
+                throw new Error('未找到已校验源码');
+              customScenes[payload.path] = loadCompiledCustomScene(
+                directory,
+                payload.path,
+                payload.runtime,
+              );
+            }
           } catch (error) {
             customSceneErrors[payload.path] =
               error instanceof Error ? error.message : String(error);
@@ -217,6 +227,8 @@ async function loadFrameAssets(
       }
     }
   }
+  if (!directory)
+    return { clicks, images, videoDecoder, customScenes, customSceneErrors, surfaceAssets };
   const activeAssets = new Set(
     work.tracks.flatMap((track) =>
       track.clips.flatMap((clip) => {
@@ -307,11 +319,12 @@ export async function prepareOffscreenFrames(
   directory?: string,
   allowExternal = false,
   ffmpeg?: VerifiedFfmpeg,
+  stagedSources?: ReadonlyMap<string, string>,
 ) {
   signal.throwIfAborted();
   const timeline = resolveTimeline(work);
   const { images, clicks, videoDecoder, customScenes, customSceneErrors, surfaceAssets } =
-    await loadFrameAssets(work, directory, signal, allowExternal);
+    await loadFrameAssets(work, directory, signal, allowExternal, stagedSources);
   const prepared = await prepareWorkScenes(work, timeline);
   const uploadedSurfaceAssets = new WeakMap<CallPage, Set<string>>();
   async function uploadSurfaceAssets(callPage: CallPage) {
@@ -473,6 +486,7 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
     input: VideoToolInput<'inspect_frames'>,
     signal: AbortSignal,
     workDirectory?: string,
+    stagedSources?: ReadonlyMap<string, string>,
   ) {
     const aspectRatio = input.aspectRatio ?? work.aspectRatio;
     const portrait = aspectRatio === '9:16';
@@ -494,7 +508,11 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
       workDirectory,
       false,
       ffmpeg,
+      stagedSources,
     );
+    const missingSource = Object.entries(scenes.customSceneErrors)[0];
+    if (missingSource)
+      throw new Error(`自定义画面无法抽帧（${missingSource[0]}）：${missingSource[1]}`);
     return withRasterizer(
       viewport,
       signal,

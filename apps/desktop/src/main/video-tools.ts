@@ -4,12 +4,14 @@ import {
   constants,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readSync,
+  realpathSync,
   unlinkSync,
 } from 'node:fs';
-import { basename, extname } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import {
   BGM_PRESET_CATALOG,
   ClipSchema,
@@ -43,12 +45,21 @@ import { synthesizeSfxPreset } from './sfx-synth.js';
 import { exportSubtitles } from './subtitle-exporter.js';
 import {
   batchSynthesizeNarrationDraft,
-  isDraftNarrationAsset,
   synthesizeNarrationDraft,
   type GenerateNarrationOptions,
   type TtsSynthesizer,
 } from './tts-service.js';
 import type { WorkEditor } from './work-editor.js';
+import { isDraftNarrationAsset } from './work-index-db.js';
+
+type DirectorFrameInspector = FrameInspectorPort & {
+  inspect(
+    ...args: [
+      ...Parameters<FrameInspectorPort['inspect']>,
+      stagedSources?: ReadonlyMap<string, string>,
+    ]
+  ): ReturnType<FrameInspectorPort['inspect']>;
+};
 
 /** 宿主为视频工具注入的可选系统服务（配音引擎、导出编码器与默认导出预设）。 */
 export interface VideoToolServices {
@@ -94,36 +105,82 @@ function confinedExportPath(
 }
 
 /** 在 `scenes/.staging/` 中分配一个不与现有暂存文件冲突的安全相对路径。 */
-function nextStagingPath(directory: string, fileName: string): string {
-  const baseRel = `scenes/.staging/${fileName}`;
-  if (!existsSync(workPath(directory, baseRel))) return baseRel;
+function nextStagingPath(editor: WorkEditor, fileName: string): string {
+  const { directory, index } = editor.repo;
+  const owned = new Set(index.pendingCards().flatMap((card) => card.stagingScenePaths));
+  const staging = workPath(directory, 'scenes/.staging');
+  let path = `scenes/.staging/${fileName}`;
   const ext = extname(fileName);
   const stem = fileName.slice(0, fileName.length - ext.length);
-  const unique = `${stem}-${randomUUID().slice(0, 6)}${ext}`;
-  return `scenes/.staging/${unique}`;
+  while (owned.has(path) || lstatSync(join(staging, basename(path)), { throwIfNoEntry: false })) {
+    path = `scenes/.staging/${stem}-${randomUUID().slice(0, 6)}${ext}`;
+  }
+  return path;
 }
 
-/** 先固定作品内的真实路径，再用无跟随、限长的文件描述符读取源码。 */
+/** 逐级固定目录与文件身份。Linux 由父目录描述符寻址，macOS 由内核拒绝路径中任何一级软链接。 */
 function readSceneSource(directory: string, path: string) {
-  const full = workPath(directory, path);
-  if (!existsSync(full)) throw new Error('自定义画面文件不存在：' + path);
-  const fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const components = path.split('/');
+  const maxBytes = 2 * 1024 * 1024;
+  // Darwin 的 O_NOFOLLOW_ANY 来自 macOS SDK，覆盖末端检查且不能与 O_NOFOLLOW 同用。
+  const noFollow = process.platform === 'darwin' ? 0x20000000 : constants.O_NOFOLLOW;
+  const flags = constants.O_RDONLY | noFollow | constants.O_NONBLOCK;
+  const opened: { fd: number; full: string; directory: boolean }[] = [];
+  const pathStat = (full: string) => {
+    if (!lstatSync(full, { throwIfNoEntry: false }))
+      throw new Error('自定义画面文件不存在：' + path);
+    if (realpathSync.native(full) !== full) throw new Error('作品路径包含链接或越界');
+    return lstatSync(full, { bigint: true });
+  };
+  const check = (fd: number, expected: ReturnType<typeof pathStat>, isDirectory: boolean) => {
+    const actual = fstatSync(fd, { bigint: true });
+    if (actual.dev !== expected.dev || actual.ino !== expected.ino)
+      throw new Error('读取期间自定义画面路径已变化，请重试');
+    if (isDirectory ? !actual.isDirectory() : !actual.isFile() || actual.nlink !== 1n)
+      throw new Error('只能读取作品内的独立源码文件');
+    if (!isDirectory && actual.size > BigInt(maxBytes)) throw new Error('自定义画面源码超过 2 MiB');
+    return actual;
+  };
+  const open = (full: string, isDirectory: boolean, component?: string) => {
+    const before = pathStat(full);
+    const parent = opened.at(-1);
+    const lookup =
+      process.platform === 'linux' && parent && component
+        ? `/proc/self/fd/${parent.fd}/${component}`
+        : full;
+    const fd = openSync(lookup, flags | (isDirectory ? constants.O_DIRECTORY : 0));
+    opened.push({ fd, full, directory: isDirectory });
+    check(fd, before, isDirectory);
+    return fd;
+  };
+  const recheck = () => {
+    for (const entry of opened) check(entry.fd, pathStat(entry.full), entry.directory);
+  };
   try {
-    const maxBytes = 2 * 1024 * 1024;
-    const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1) throw new Error('只能读取作品内的独立源码文件');
-    if (stat.size > maxBytes) throw new Error('自定义画面源码超过 2 MiB');
-    const bytes = Buffer.alloc(stat.size + 1);
+    open(directory, true);
+    let full = directory;
+    for (const component of components.slice(0, -1)) {
+      full = join(full, component);
+      open(full, true, component);
+    }
+    const name = basename(path);
+    const file = join(full, name);
+    const fd = open(file, false, name);
+    recheck();
+    const size = Number(check(fd, pathStat(file), false).size);
+    const bytes = Buffer.alloc(size + 1);
     let length = 0;
     while (length < bytes.length) {
       const count = readSync(fd, bytes, length, bytes.length - length, null);
       if (!count) break;
       length += count;
     }
-    if (length > stat.size) throw new Error('读取期间源码大小已变化，请重试');
+    recheck();
+    if (length !== size || fstatSync(fd).size !== size)
+      throw new Error('读取期间源码大小已变化，请重试');
     return bytes.toString('utf8', 0, length);
   } finally {
-    closeSync(fd);
+    for (const { fd } of opened.reverse()) closeSync(fd);
   }
 }
 
@@ -229,9 +286,10 @@ function proposeAudioPackage(editor: WorkEditor, input: VideoToolInput<'propose_
   for (const { sfxId, startTick, trackId, gainDb } of input.sfx ?? []) {
     const effect = effects.get(sfxId) ?? synthesizeSfxPreset(sfxId);
     effects.set(sfxId, effect);
+    const end = startTick + effect.durationTicks;
     addAudio(
       effect,
-      { startTick, endTick: startTick + effect.durationTicks },
+      { startTick, endTick: startTick < workEnd ? Math.min(end, workEnd) : end },
       '音效 · ' + effect.meta.label,
       false,
       trackId,
@@ -250,7 +308,7 @@ function proposeAudioPackage(editor: WorkEditor, input: VideoToolInput<'propose_
 export async function videoTool(
   editor: WorkEditor,
   queue: JobQueue,
-  inspector: FrameInspectorPort,
+  inspector: DirectorFrameInspector,
   name: VideoToolName,
   input: unknown,
   request: AbortSignal,
@@ -367,16 +425,18 @@ export async function videoTool(
       return editor.repo.index.queryProvenance(VideoToolSchemas[name].input.parse(input));
     case 'inspect_frames': {
       const args = VideoToolSchemas[name].input.parse(input);
-      const job = queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) =>
-        VideoToolSchemas[name].output.parse(
+      const job = queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) => {
+        const preview = args.cardId === undefined ? undefined : editor.previewCard(args.cardId);
+        return VideoToolSchemas[name].output.parse(
           await inspector.inspect(
-            args.cardId === undefined ? work : editor.previewCard(args.cardId),
+            preview?.work ?? work,
             args,
             signal,
             editor.repo.directory,
+            preview?.stagedSources,
           ),
-        ),
-      );
+        );
+      });
       // 断线时撤出排队任务，运行中的离屏检查沿同一个队列取消入口释放资源。
       const cancel = () => queue.cancel(job.id);
       request.addEventListener('abort', cancel, { once: true });
@@ -400,11 +460,23 @@ export async function videoTool(
       );
     case 'propose_portrait_reflow': {
       const { summary, clipIds, defaultFit } = VideoToolSchemas[name].input.parse(input);
+      const clips = work.tracks.flatMap((track) => track.clips);
+      const known = new Set(clips.map(({ id }) => id));
+      const missing = clipIds?.filter((id) => !known.has(id));
+      if (missing?.length) throw new Error('找不到竖屏重排片段：' + missing.join('、'));
       const { commands, warnings } = planPortraitReflow(work, {
         ...(clipIds && { clipIds }),
         ...(defaultFit && { defaultFit }),
       });
-      if (!commands.length) throw new Error('没有可自动调整的竖屏片段');
+      if (!commands.length) {
+        const locked = warnings
+          .filter(({ reason }) => reason === 'manual_check')
+          .map(({ clipId }) => clipId);
+        const reason = locked.length
+          ? '片段已定稿锁定：' + locked.join('、')
+          : '所选片段已满足竖屏构图，无需调整';
+        throw new Error(`${reason}（warningCount: ${warnings.length}）`);
+      }
       return VideoToolSchemas[name].output.parse({
         ...propose(summary ?? '竖屏布局重排', commands),
         warningCount: warnings.length,
@@ -462,7 +534,17 @@ export async function videoTool(
         };
       }
       const p = VideoToolSchemas.propose_custom_scene.input.parse(sceneInput);
-      const stagingPath = nextStagingPath(editor.repo.directory, p.fileName);
+      const track = p.trackId
+        ? work.tracks.find((t) => t.id === p.trackId)
+        : work.tracks.find((t) => t.kind === 'main');
+      if (!p.clipId && !track) throw new Error('目标轨道不存在');
+      const startTick =
+        p.startTick ??
+        track?.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0) ??
+        0;
+      const range = { startTick, endTick: startTick + (p.durationTicks ?? 300_000) };
+      if (name === 'propose_scene_template' && track) editor.assertTemplateSlot(track.id, range);
+      let stagingPath = nextStagingPath(editor, p.fileName);
       const width = work.aspectRatio === '9:16' ? 1080 : 1920;
       const height = work.aspectRatio === '9:16' ? 1920 : 1080;
       // 先在内存中执行 TS 转译、静态安全门禁、沙箱编译与试跑，失败直接返回明确错误而不写入垃圾文件。
@@ -508,6 +590,7 @@ export async function videoTool(
       }
       request.throwIfAborted();
       if (editor.repo.work !== work) throw new Error('画面校验期间作品已修改，请重试');
+      stagingPath = nextStagingPath(editor, p.fileName);
       const fullPath = workPath(editor.repo.directory, stagingPath);
       createFileAtomic(fullPath, p.code);
       try {
@@ -525,39 +608,34 @@ export async function videoTool(
           );
           return VideoToolSchemas[name].output.parse({ stagingPath, card });
         }
-        const track = p.trackId
-          ? work.tracks.find((t) => t.id === p.trackId)
-          : work.tracks.find((t) => t.kind === 'main');
         if (!track) throw new Error('目标轨道不存在');
-        const end = track.clips.reduce((acc, c) => Math.max(acc, c.range.endTick), 0);
-        const startTick = p.startTick ?? end;
-        const durationTicks = p.durationTicks ?? 300_000;
-        const { card } = propose(
-          p.summary,
-          [
-            {
-              type: 'add_clip',
-              trackId: track.id,
-              clip: {
-                id: randomUUID(),
-                title: p.clipTitle ?? p.label,
-                takes: [{ id: p.takeId, label: p.label, payload }],
-                activeTakeId: p.takeId,
-                range: { startTick, endTick: startTick + durationTicks },
+        const clipId = randomUUID();
+        const card = editor.propose(
+          EditProposalSchema.parse({
+            summary: p.summary,
+            commands: [
+              {
+                type: 'add_clip',
+                trackId: track.id,
+                clip: {
+                  id: clipId,
+                  title: p.clipTitle ?? p.label,
+                  takes: [{ id: p.takeId, label: p.label, payload }],
+                  activeTakeId: p.takeId,
+                  range,
+                },
               },
-            },
-          ],
-          [stagingPath],
+            ],
+            stagingScenePaths: [stagingPath],
+          }),
+          name === 'propose_scene_template' ? { exclusiveMainClipId: clipId } : {},
         );
         return VideoToolSchemas[name].output.parse({ stagingPath, card });
       } catch (error) {
         try {
-          const saved = editor.log.state.messages.some(({ items }) =>
-            items.some(
-              (item) =>
-                item.kind === 'modification' && item.card.stagingScenePaths.includes(stagingPath),
-            ),
-          );
+          const saved = editor.repo.index
+            .pendingCards()
+            .some((card) => card.stagingScenePaths.includes(stagingPath));
           // 自动接受失败时仍可审阅已保存的卡，只有制卡失败才清理临时文件。
           if (!saved && existsSync(fullPath)) unlinkSync(fullPath);
         } catch {

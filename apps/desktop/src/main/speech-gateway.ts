@@ -109,20 +109,26 @@ function secretsOf(profile?: SpeechProfile): string[] {
 
 /** 屏蔽配置中的密钥、令牌和自定义头值，包括常见的 JSON、URL 转义形式。 */
 export function redactSecretText(message: string, profile?: SpeechProfile): string {
+  return message.replace(secretPattern(profile ? [profile] : []), () => redactMarker);
+}
+
+function secretPattern(profiles: readonly SpeechProfile[]) {
   const variants = new Set(
-    secretsOf(profile).flatMap((value) => [
-      value,
-      JSON.stringify(value).slice(1, -1),
-      new URLSearchParams({ value }).toString().slice('value='.length),
-      encodeURIComponent(Buffer.from(value).toString('utf8')),
-    ]),
+    profiles
+      .flatMap(secretsOf)
+      .flatMap((value) => [
+        value,
+        JSON.stringify(value).slice(1, -1),
+        new URLSearchParams({ value }).toString().slice('value='.length),
+        encodeURIComponent(Buffer.from(value).toString('utf8')),
+      ]),
   );
-  if (variants.size === 0) return message;
+  if (variants.size === 0) return /(?!)/gu;
   const pattern = [...variants]
     .sort((a, b) => b.length - a.length)
     .map(escapeRegex)
     .join('|');
-  return message.replace(new RegExp(pattern, 'g'), () => redactMarker);
+  return new RegExp(pattern, 'gu');
 }
 
 /** 只读取 JSON 自有数据属性，拒绝原型链键及 getter。数组元素可用数字段访问。 */
@@ -233,6 +239,45 @@ export function summarizeSpeechProfile(profile: SpeechProfile): SpeechProfileSum
     responseMode: profile.responseMode,
     responseAudioPath: clean(profile.responseAudioPath),
     sampleRate: profile.sampleRate,
+    configured: profileConfigured(profile),
+    hasSecret: secretsOf(profile).length > 0,
+    supportsTimestamps: profile.driver === 'elevenlabs_tts' || profile.driver === 'mcp_speech',
+  });
+}
+
+/** 标识含有任一本机语音凭据时，该配置档不参与 ACP 枚举。 */
+export function canExposeSpeechProfileToAcp(
+  profile: SpeechProfile,
+  allProfiles: readonly SpeechProfile[],
+) {
+  return !secretPattern([...allProfiles, profile]).test(profile.id);
+}
+
+/** ACP 只需选择配置档和音色，端点、请求结构及全部配置档的凭据均留在宿主。 */
+export function summarizeSpeechProfileForAcp(
+  profile: SpeechProfile,
+  allProfiles: readonly SpeechProfile[],
+): SpeechProfileSummary {
+  const pattern = secretPattern([...allProfiles, profile]);
+  const credential = new RegExp(pattern.source, 'u');
+  if (credential.test(profile.id)) throw new Error('语音配置档标识含有本机凭据');
+  const mask = [redactMarker, '•••', '——'].find((label) => !credential.test(label));
+  if (!mask) throw new Error('无法生成安全的语音配置档摘要');
+  const clean = (value: string | undefined, limit?: number) => {
+    if (value === undefined) return;
+    const cleaned = value.replace(pattern, () => mask).slice(0, limit);
+    return credential.test(cleaned) ? mask : cleaned;
+  };
+  return SpeechProfileSummarySchema.parse({
+    id: profile.id,
+    name: clean(profile.name, 80),
+    driver: profile.driver,
+    enabled: profile.enabled,
+    voice: clean(profile.voice),
+    model: clean(profile.model),
+    speed: profile.speed,
+    emotion: clean(profile.emotion),
+    language: clean(profile.language),
     configured: profileConfigured(profile),
     hasSecret: secretsOf(profile).length > 0,
     supportsTimestamps: profile.driver === 'elevenlabs_tts' || profile.driver === 'mcp_speech',

@@ -7,6 +7,7 @@ import {
   redactSecretText,
   speechProfileEndpointOrigin,
   summarizeSpeechProfile,
+  summarizeSpeechProfileForAcp,
   synthesizeWithSpeechGateway,
 } from '../speech-gateway.js';
 import { narrationPcm } from '../wav.js';
@@ -542,6 +543,53 @@ it('语音摘要通过严格验证，剥离凭据、请求参数以及 URL 查�
   expect(
     summarizeSpeechProfile(profile('custom_http', { baseUrl: '无效地址' })).baseUrl,
   ).toBeUndefined();
+});
+
+it('ACP 语音摘要省略请求结构，并过滤其他配置档的凭据及其转义形式', () => {
+  const credentials = profile('custom_http', {
+    apiKey: 'placeholder-key',
+    accessToken: 'token with space',
+    headers: { Authorization: 'Bearer header-value' },
+  });
+  const publicProfile = profile('custom_http', {
+    id: 'director-voice',
+    name: 'placeholder-key 配音',
+    voice: 'header-value',
+    model: 'token%20with%20space',
+    emotion: 'token+with+space',
+    language: 'placeholder-key',
+    baseUrl: 'https://placeholder-key.example.test/hidden',
+    region: 'region',
+    appId: 'app',
+    resourceId: 'resource',
+    groupId: 'group',
+    responseMode: 'json_hex',
+    responseAudioPath: 'result.wav',
+    sampleRate: 24000,
+  });
+  const summary = summarizeSpeechProfileForAcp(publicProfile, [credentials]);
+  expect(SpeechProfileSummarySchema.parse(summary)).toMatchObject({
+    id: publicProfile.id,
+    name: '[已隐藏] 配音',
+    voice: '[已隐藏]',
+    model: '[已隐藏]',
+    emotion: '[已隐藏]',
+    language: '[已隐藏]',
+  });
+  for (const field of [
+    'baseUrl',
+    'region',
+    'appId',
+    'resourceId',
+    'groupId',
+    'responseMode',
+    'responseAudioPath',
+    'sampleRate',
+  ])
+    expect(summary).not.toHaveProperty(field);
+  expect(() =>
+    summarizeSpeechProfileForAcp({ ...publicProfile, id: 'voice-placeholder-key' }, [credentials]),
+  ).toThrow('本机凭据');
 });
 
 it('按驱动默认地址、覆盖地址和 Azure 区域计算凭据所在来源', () => {

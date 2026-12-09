@@ -240,6 +240,55 @@ async function videoEncoder(ffmpeg: Ffmpeg, preset: ExportPreset, signal: AbortS
   return ['-c:v', 'mpeg4', '-q:v', '3'];
 }
 
+/** 按预设区间裁剪并平移混音计划，使局部临时预览片保留精确人声与闪避对齐。 */
+export function sliceAudioInputsForWindow(
+  inputs: readonly AudioInput[],
+  windowStartSec: number,
+  windowEndSec: number,
+): AudioInput[] {
+  const windowDur = Math.max(0, windowEndSec - windowStartSec);
+  if (windowDur <= 0) return [];
+  const sliced: AudioInput[] = [];
+  for (const { clip, path } of inputs) {
+    const clipStart = clip.startSeconds;
+    const clipEnd = clipStart + clip.durationSeconds;
+    const ovStart = Math.max(clipStart, windowStartSec);
+    const ovEnd = Math.min(clipEnd, windowEndSec);
+    if (ovEnd <= ovStart + 1e-4) continue;
+    const trimHead = ovStart - clipStart;
+    const durationSeconds = ovEnd - ovStart;
+    const gains = clip.gains
+      .map((g) => {
+        const gStart = Math.max(0, g.startSeconds - trimHead);
+        const gEnd = Math.min(durationSeconds, g.endSeconds - trimHead);
+        return gEnd > gStart ? { ...g, startSeconds: gStart, endSeconds: gEnd } : undefined;
+      })
+      .filter((g): g is NonNullable<typeof g> => g !== undefined);
+    const duckWindows = clip.duckWindows
+      ?.map((w) => {
+        const dStart = Math.max(0, w.startSeconds - windowStartSec);
+        const dEnd = Math.min(windowDur, w.endSeconds - windowStartSec);
+        return dEnd > dStart ? { startSeconds: dStart, endSeconds: dEnd } : undefined;
+      })
+      .filter((w): w is NonNullable<typeof w> => w !== undefined);
+    const nextClip: AudioMixClip = {
+      ...clip,
+      startSeconds: ovStart - windowStartSec,
+      durationSeconds,
+      ...(clip.loop
+        ? { loopOffsetSeconds: (clip.loopOffsetSeconds ?? 0) + trimHead }
+        : {
+            sourceStartSeconds: clip.sourceStartSeconds + trimHead,
+            sourceDurationSeconds: Math.max(0, clip.sourceDurationSeconds - trimHead),
+          }),
+      gains,
+      ...(duckWindows ? { duckWindows } : {}),
+    };
+    sliced.push({ clip: nextClip, path });
+  }
+  return sliced;
+}
+
 async function writeFrames(
   scenes: Scenes,
   rasterizer: FrameRasterizer,
@@ -247,12 +296,18 @@ async function writeFrames(
   write: (frame: number, png: Buffer, changed: boolean) => Promise<void>,
   progress: (fraction: number) => void,
   preferFastCanvasEncode = false,
+  startFrame = 0,
+  endFrame = scenes.totalFrames,
 ) {
+  const safeStart = Math.max(0, startFrame);
+  const safeEnd = Math.max(safeStart + 1, endFrame);
+  const total = safeEnd - safeStart;
   let previousHtml: string | undefined, png: Buffer | undefined;
-  for (let index = 0; index < scenes.totalFrames; index++) {
+  for (let offset = 0; offset < total; offset++) {
+    const index = safeStart + offset;
     signal.throwIfAborted();
     const frame = await scenes.evaluateAt(index, 'export', rasterizer.callPage);
-    if (preferFastCanvasEncode && (await frame.encodeSurface())) {
+    if (preferFastCanvasEncode && safeStart === 0 && (await frame.encodeSurface())) {
       // 通用位图复用只覆盖连续的通用静帧；从直通切回时重新提交 PNG。
       previousHtml = undefined;
       png = undefined;
@@ -262,10 +317,10 @@ async function writeFrames(
       const changed = html !== previousHtml;
       if (changed || !png) png = await rasterizer.capture(html);
       signal.throwIfAborted();
-      await write(index, png, changed);
+      await write(offset, png, changed);
       previousHtml = html;
     }
-    progress((index + 1) / scenes.totalFrames);
+    progress((offset + 1) / total);
   }
 }
 
@@ -278,6 +333,8 @@ type ExportContext = {
   signal: AbortSignal;
   progress: (fraction: number) => void;
   rasterizer?: RasterizerFactory | undefined;
+  startFrame: number;
+  endFrame: number;
 };
 
 async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
@@ -346,6 +403,9 @@ async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
               child.stdin.write(png, (error) => (error ? reject(error) : resolve()));
             }),
           ctx.progress,
+          false,
+          ctx.startFrame,
+          ctx.endFrame,
         ),
       ctx.rasterizer,
     );
@@ -380,7 +440,7 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
           heightPx: preset.heightPx,
           fpsNumerator: preset.fps.numerator,
           fpsDenominator: preset.fps.denominator,
-          totalFrames: ctx.scenes.totalFrames,
+          totalFrames: Math.max(1, ctx.endFrame - ctx.startFrame),
           hasAudio: ctx.audio.length > 0,
           duckGainDb: ctx.duckGainDb,
           ...(targetLufs === undefined ? {} : { targetLufs }),
@@ -397,6 +457,8 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
             ),
           ctx.progress,
           preset.preferFastCanvasEncode !== false,
+          ctx.startFrame,
+          ctx.endFrame,
         );
         // 音频在全部视频帧送完后再装入 OfflineAudioContext，降低长视频导出期间的峰值内存占用。
         for (const { path, clip } of ctx.audio) {
@@ -446,7 +508,12 @@ export async function exportWorkToMp4(
   signal: AbortSignal,
   progress: (fraction: number) => void,
   workDirectory: string,
-  options: { ffmpegPath?: string | null; rasterizer?: RasterizerFactory } = {},
+  options: {
+    ffmpegPath?: string | null;
+    rasterizer?: RasterizerFactory;
+    clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
+    stagedSources?: ReadonlyMap<string, string>;
+  } = {},
 ): Promise<string> {
   signal.throwIfAborted();
   const path = outputPath
@@ -464,8 +531,18 @@ export async function exportWorkToMp4(
     workDirectory,
     true,
     ffmpeg,
+    options.stagedSources,
   );
-  const audio = await audioInputs(work, scenes.prepared, workDirectory, signal, ffmpeg);
+  const startFrame = Math.max(0, options.clipWindow?.startFrame ?? 0);
+  const endFrame = Math.max(startFrame + 1, options.clipWindow?.endFrame ?? scenes.totalFrames);
+  const rawAudio =
+    options.clipWindow?.includeAudio === false
+      ? []
+      : await audioInputs(work, scenes.prepared, workDirectory, signal, ffmpeg);
+  const rate = preset.fps.denominator > 0 ? preset.fps.numerator / preset.fps.denominator : 30;
+  const audio = options.clipWindow
+    ? sliceAudioInputsForWindow(rawAudio, startFrame / rate, endFrame / rate)
+    : rawAudio;
   signal.throwIfAborted();
   mkdirSync(dirname(path), { recursive: true });
   const temp = join(dirname(path), '.' + basename(path) + '.' + randomUUID() + '.tmp.mp4');
@@ -480,6 +557,8 @@ export async function exportWorkToMp4(
       signal,
       progress,
       rasterizer: options.rasterizer,
+      startFrame,
+      endFrame,
     };
     if (ffmpeg) await encodeWithFfmpeg(ffmpeg, ctx);
     else await encodeWithWebCodecs(ctx);

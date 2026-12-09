@@ -8,7 +8,7 @@ export const ACP_DIRECTOR_BOOTSTRAP = [
   '骨架剪辑用 propose_timeline_edit；可编辑图解用 propose_primitive_scene，舞台用 propose_scene_template，代码动效或三维镜头用 propose_custom_scene。',
   '批量配音用 batch_synthesize_narration（syncVisualTrack: true）；底乐、微音效与人声闪避用 propose_audio_package；竖屏重排用 propose_portrait_reflow，静音阅读用 propose_silent_pacing，录屏去等待用 propose_trim_capture_idles。',
   '改动走宿主校验的修改卡，联动操作合卡，采用后再做依赖步骤。禁止直改 linetest.json、解锁定稿、访问作品外路径（含配置与凭据），或用终端脚本抽帧合成音视频。工具失败或未接通时如实汇报。',
-  '时间轴用整数 60,000 ticks/s，抽帧用从零开始的整数帧号。交付前用 inspect_frames 看 PNG，待审卡传 cardId；查遮挡、裁切和排版，修完复检再调 preflight_export。工作台支持直接预览，用户未要求导出文件时勿主动调 export_video。',
+  '时间轴用整数 60,000 ticks/s，抽帧用从零开始的整数帧号。交付前用 inspect_storyboard 看动态胶片大图（原生视频模型可用 render_preview_clip 看临时 MP4），局部用 inspect_frames 精查 PNG，待审卡传 cardId；修完复检再调 preflight_export。用户未要求导出文件时勿主动调 export_video。',
   '用 get_editing_guide({ topic }) 按需查：workflow 全流程、visual_direction 美术、primitives 原语、custom_scene 自定义、timing_audio 声音、layout_qa 质检、capture_packaging 录屏、portrait_short 竖屏。',
 ].join('\n');
 
@@ -554,9 +554,10 @@ export function renderFrame(ctx, state) {
 
 ## 先看图，再读检查项
 
-1. 用 \`get_work_outline\` 获取实际帧率和片段范围。对目标画幅调 \`inspect_frames({ frameIndices, aspectRatio })\`，帧号从 0 开始。按有理数 fps 从目标刻度定位帧（30fps 下 3 秒是第 90 帧）。每幕抽第一处信息可读的帧、动作峰值和末帧；再加有最长双语字幕的帧、转场两端和录屏推近最大处。双画幅交付时分别传 \`"16:9"\`、\`"9:16"\`。
-2. 验收待审卡时传 \`cardId\`，PNG 和 \`issues\` 应来自该卡投影。若宿主拒绝待审抽帧，让创作者先用卡片「试看」并提供画面，或待其接受后再用 \`inspect_frames\` 自检。确认看的是目标版本，区分待审卡、已采用画面与已导出文件。
-3. 查看每帧 \`image\`（PNG），对照 \`issues\` 的 \`kind\`、\`elementIds\`、\`message\` 与可选 \`region\`。即使 \`issues\` 为空，也目检字幕净空、裁切、层级、留白与自定义画面。当前通道无法看图时，汇报只完成了结构检查，视觉验收仍待确认。
+1. 先用 \`inspect_storyboard\` 做动态总览：不传参数抽全片每幕代表帧，传 \`clipId\` 或 \`startSec\` / \`endSec\` 可把几秒内的连续运动拼成一张带时间码与 \`#帧号\` 角标的动态胶片大图（同时落盘到 \`.linetest/agent-preview/\`，传 \`saveOnly: true\` 可只写文件不占上下文）。若当前模型原生支持直接读取视频文件，也可调 \`render_preview_clip\` 快速生成 ≤30 秒轻量临时 MP4（含混音音轨）直接审看动效流畅度与音画同步。
+2. 局部精查时用 \`get_work_outline\` 获取实际帧率和片段范围，对目标画幅调 \`inspect_frames({ frameIndices, aspectRatio })\`，帧号从 0 开始（30fps 下 3 秒是第 90 帧）。重点补抽最长双语字幕帧、转场两端和录屏推近最大处；双画幅交付时分别传 \`"16:9"\`、\`"9:16"\`。
+3. 验收待审卡时传 \`cardId\`，PNG、胶片大图与 \`issues\` 均来自该卡投影。若宿主拒绝待审抽帧，让创作者先用卡片「试看」并提供画面，或待其接受后再用 \`inspect_frames\` 自检。确认看的是目标版本，区分待审卡、已采用画面与已导出文件。
+4. 查看返回图像，对照 \`issues\` 的 \`kind\`、\`elementIds\`、\`message\` 与可选 \`region\`。即使 \`issues\` 为空，也目检字幕净空、裁切、层级、留白与自定义画面。当前通道无法看图时，汇报只完成了结构检查，视觉验收仍待确认。
 
 ## 逐项修复
 

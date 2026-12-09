@@ -238,7 +238,11 @@ interface HostOptions {
     signal: AbortSignal,
     progress: (fraction: number) => void,
     workDirectory: string,
-    options: { ffmpegPath: string | null },
+    options: {
+      ffmpegPath: string | null;
+      clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
+      stagedSources?: ReadonlyMap<string, string>;
+    },
   ) => Promise<string>;
 }
 interface OpenWork {
@@ -656,7 +660,19 @@ export class WorkbenchHostController {
               this.broadcast();
             },
             ...(exportWork && {
-              exportWork: (...args) => exportWork(...args, { ffmpegPath }),
+              exportWork: (
+                targetWork,
+                preset,
+                path,
+                jobSignal,
+                progress,
+                workDirectory,
+                extraOptions,
+              ) =>
+                exportWork(targetWork, preset, path, jobSignal, progress, workDirectory, {
+                  ffmpegPath,
+                  ...extraOptions,
+                }),
             }),
           },
         );

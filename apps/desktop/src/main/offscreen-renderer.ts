@@ -510,9 +510,17 @@ async function encodeInspectionImage(
   return { mimeType: 'image/png', data: pngBytes.toString('base64') };
 }
 
-/** 将多帧截图拼成单张带 `#帧号` 角标的 SVG 网格图，复用当前离屏视口一次光栅化输出。 */
+function formatTileTime(frameIndex: number, fps: WorkDocument['fps']): string {
+  const rate = fps.denominator > 0 ? fps.numerator / fps.denominator : 30;
+  const seconds = rate > 0 ? frameIndex / rate : 0;
+  const mins = Math.floor(seconds / 60);
+  const rem = seconds - mins * 60;
+  return `${String(mins).padStart(2, '0')}:${rem.toFixed(1).padStart(4, '0')} · #${frameIndex}`;
+}
+
+/** 将多帧截图拼成单张带时间码与 `#帧号` 角标的 SVG 网格图，复用当前离屏视口一次光栅化输出。 */
 function buildContactSheetHtml(
-  items: readonly { frameIndex: number; dataUrl: string }[],
+  items: readonly { frameIndex: number; dataUrl: string; label?: string }[],
   viewport: FrameViewport,
 ): string {
   const { widthPx, heightPx } = viewport;
@@ -523,7 +531,7 @@ function buildContactSheetHtml(
   const gap = 12;
   const cellW = Math.floor((widthPx - pad * 2 - gap * (cols - 1)) / cols);
   const cellH = Math.floor((heightPx - pad * 2 - gap * (rows - 1)) / rows);
-  const badgeFont = Math.max(18, Math.min(28, Math.round(cellH * 0.085)));
+  const badgeFont = Math.max(16, Math.min(26, Math.round(cellH * 0.08)));
   const badgeH = Math.round(badgeFont * 1.55);
   const tiles = items
     .map((item, idx) => {
@@ -531,8 +539,8 @@ function buildContactSheetHtml(
       const row = Math.floor(idx / cols);
       const x = pad + col * (cellW + gap);
       const y = pad + row * (cellH + gap);
-      const label = `#${item.frameIndex}`;
-      const badgeW = Math.max(badgeH * 1.6, Math.round(label.length * badgeFont * 0.68 + 20));
+      const label = item.label ?? `#${item.frameIndex}`;
+      const badgeW = Math.max(badgeH * 1.6, Math.round(label.length * badgeFont * 0.62 + 22));
       return (
         `<g transform="translate(${x} ${y})">` +
         `<rect x="0" y="0" width="${cellW}" height="${cellH}" rx="10" fill="#111622" stroke="#2a3447" stroke-width="2"/>` +
@@ -604,10 +612,11 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
             frames: [{ frameIndex: only.frameIndex, image, issues: only.issues }],
           };
         }
-        // 多帧请求合并为单张带 `#帧号` 角标的网格拼图，避免返回多张大图导致模型上下文膨胀。
+        // 多帧请求合并为单张带时间码与 `#帧号` 角标的网格拼图，避免返回多张大图导致模型上下文膨胀。
         const sheetHtml = buildContactSheetHtml(
           captured.map(({ frameIndex, png }) => ({
             frameIndex,
+            label: formatTileTime(frameIndex, work.fps),
             dataUrl: 'data:image/png;base64,' + png.toString('base64'),
           })),
           viewport,

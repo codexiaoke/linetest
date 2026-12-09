@@ -1,0 +1,243 @@
+import { VideoToolSchemas, type ModificationCard, type VideoToolName } from '@linetest/contracts';
+import { z } from 'zod';
+
+const TIMELINE_COMMAND_TYPES = [
+  'add_clip',
+  'remove_clip',
+  'move_clip',
+  'trim_clip',
+  'split_clip',
+  'set_aspect_ratio',
+  'set_visual_theme',
+  'add_take',
+  'switch_take',
+  'remove_take',
+  'set_anchor',
+  'set_transform',
+  'add_effect',
+  'update_effect',
+  'remove_effect',
+  'add_transition',
+  'update_transition',
+  'remove_transition',
+  'update_primitive',
+  'add_annotation',
+  'update_annotation',
+  'add_track',
+  'set_track_audio',
+  'set_audio_mix',
+  'set_pronunciation_dict',
+  'set_media_playback',
+] as const;
+
+const PRIMITIVE_KINDS = [
+  'code_stepper',
+  'terminal_box',
+  'diagram_graph',
+  'matrix_grid',
+  'queue_track',
+  'callout_card',
+  'math_formula',
+  'data_chart',
+  'quote_card',
+  'compare_table',
+  'metric_hud',
+  'pip_frame',
+  'mascot_badge',
+  'kanban_board',
+  'pack_widget',
+] as const;
+
+/**
+ * 面向 MCP `tools/list` 的精简输入契约：
+ * 仅对深度嵌套展开极庞大的 3 个工具做结构压平，把总 Schema 从 ~106 KB 压至 ~15 KB 以节省每轮上下文；
+ * 实际执行仍经 `VideoToolSchemas[name].input` 做 100% 严格校验。
+ */
+const COMPACT_MCP_INPUTS: Partial<Record<VideoToolName, z.ZodType>> = {
+  propose_timeline_edit: z.object({
+    summary: z.string().min(1).describe('修改卡摘要'),
+    commands: z
+      .array(
+        z
+          .object({
+            type: z
+              .enum(TIMELINE_COMMAND_TYPES)
+              .describe('结构化编辑命令类型；嵌套原语/特效字段详见 get_editing_guide'),
+          })
+          .passthrough(),
+      )
+      .min(1),
+    tunableParams: z.array(z.record(z.string(), z.unknown())).optional(),
+    stagingScenePaths: z.array(z.string()).optional(),
+  }),
+  propose_primitive_scene: z.object({
+    summary: z.string().min(1),
+    clipId: z.string().min(1),
+    takeId: z.string().min(1),
+    label: z.string().min(1),
+    scene: z.object({
+      kind: z.literal('primitive_scene'),
+      objects: z
+        .array(
+          z
+            .object({
+              id: z.string().min(1),
+              kind: z
+                .enum(PRIMITIVE_KINDS)
+                .describe('原语类型；字段示例见 get_editing_guide({ topic: "primitives" })'),
+            })
+            .passthrough(),
+        )
+        .describe('原语对象数组'),
+      actions: z.array(z.record(z.string(), z.unknown())).default([]),
+    }),
+  }),
+  propose_effect: z.object({
+    summary: z.string().min(1),
+    edit: z
+      .object({
+        kind: z.enum(['effect', 'transition']),
+        clipId: z.string().min(1).optional(),
+        effect: z.record(z.string(), z.unknown()).optional(),
+        transition: z.record(z.string(), z.unknown()).optional(),
+      })
+      .describe(
+        'kind="effect" 传 clipId + effect；kind="transition" 传 transition；详细字段见 get_editing_guide({ topic: "primitives" })',
+      ),
+  }),
+};
+
+/** 取得注册到 MCP `tools/list` 的精简输入 Schema。 */
+export function mcpInputSchemaFor(name: VideoToolName): z.ZodType {
+  return COMPACT_MCP_INPUTS[name] ?? VideoToolSchemas[name].input;
+}
+
+const GUIDE_TOPIC_BY_TOOL: Partial<Record<VideoToolName, string>> = {
+  propose_timeline_edit: 'workflow',
+  propose_primitive_scene: 'primitives',
+  propose_effect: 'primitives',
+  propose_custom_scene: 'custom_scene',
+  propose_audio_package: 'timing_audio',
+  propose_portrait_reflow: 'portrait_short',
+  propose_trim_capture_idles: 'capture_packaging',
+};
+
+/** 将 Zod 校验错误转为面向智能体的可执行纠错说明，避免晦涩堆栈造成重试死循环。 */
+export function formatToolInputError(name: VideoToolName, error: z.ZodError): string {
+  const details = error.issues
+    .slice(0, 6)
+    .map((issue) => {
+      const path = issue.path.length ? issue.path.join('.') : '(root)';
+      return `${path}: ${issue.message}`;
+    })
+    .join('；');
+  const topic = GUIDE_TOPIC_BY_TOOL[name];
+  const hint = topic ? ` 可先调用 get_editing_guide({ topic: "${topic}" }) 查阅字段示例。` : '';
+  return `工具 ${name} 参数校验失败：${details}。${hint}`;
+}
+
+/** 面向模型上下文的极简修改卡回执，省略庞大的命令与逐词时间轴回显。 */
+export interface CompactCardReceipt {
+  cardId: string;
+  status: ModificationCard['status'];
+  summary: string;
+  commandCount: number;
+  affectedClipIds: string[];
+  stagingScenePaths?: string[];
+}
+
+function collectAffectedClipIds(card: ModificationCard): string[] {
+  const ids = new Set<string>();
+  for (const cmd of card.commands) {
+    if ('clipId' in cmd && typeof cmd.clipId === 'string') ids.add(cmd.clipId);
+    if (cmd.type === 'add_clip') ids.add(cmd.clip.id);
+    if (cmd.type === 'add_transition' || cmd.type === 'update_transition') {
+      ids.add(cmd.transition.fromClipId);
+      ids.add(cmd.transition.toClipId);
+    }
+  }
+  return [...ids];
+}
+
+/** 压缩修改卡为极简回执；完整修改卡仍由宿主持有并渲染到桌面审阅界面。 */
+export function compactModificationCard(card: ModificationCard): CompactCardReceipt {
+  return {
+    cardId: card.cardId,
+    status: card.status,
+    summary: card.summary,
+    commandCount: card.commands.length,
+    affectedClipIds: collectAffectedClipIds(card),
+    ...(card.stagingScenePaths.length > 0
+      ? { stagingScenePaths: [...card.stagingScenePaths] }
+      : {}),
+  };
+}
+
+/** 将已校验的宿主工具返回值格式化为低噪点、低 Token 的 MCP 响应。 */
+export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
+  // 抽帧 / 故事板返回：只通过独立 image 块传图，绝不向 structuredContent 或文本块塞入 Base64。
+  if ('frames' in parsed && Array.isArray(parsed.frames)) {
+    const frames = parsed.frames as {
+      frameIndex: number;
+      timeSec?: number;
+      clipId?: string;
+      clipTitle?: string;
+      issues: unknown[];
+      image?: { mimeType: string; data: string };
+    }[];
+    const contactSheet = parsed.contactSheet as { mimeType: string; data: string } | undefined;
+    const summary: Record<string, unknown> = {
+      ...('mode' in parsed ? { mode: parsed.mode } : {}),
+      ...('aspectRatio' in parsed ? { aspectRatio: parsed.aspectRatio } : {}),
+      ...('previewPath' in parsed && parsed.previewPath ? { previewPath: parsed.previewPath } : {}),
+      frames: frames.map((frame) => ({
+        frameIndex: frame.frameIndex,
+        ...(frame.timeSec !== undefined ? { timeSec: frame.timeSec } : {}),
+        ...(frame.clipId !== undefined ? { clipId: frame.clipId } : {}),
+        ...(frame.clipTitle !== undefined ? { clipTitle: frame.clipTitle } : {}),
+        issues: frame.issues,
+      })),
+      ...(contactSheet ? { contactSheet: true } : {}),
+    };
+    const images = contactSheet
+      ? [{ type: 'image' as const, mimeType: contactSheet.mimeType, data: contactSheet.data }]
+      : frames.flatMap((frame) =>
+          frame.image
+            ? [{ type: 'image' as const, mimeType: frame.image.mimeType, data: frame.image.data }]
+            : [],
+        );
+    return {
+      structuredContent: summary,
+      content: [...images, { type: 'text' as const, text: JSON.stringify(summary) }],
+    };
+  }
+
+  // 修改卡提案类返回：压缩 card 字段为极简回执，保留配音时长/重排告警等所有顶层摘要字段。
+  if ('card' in parsed && parsed.card && typeof parsed.card === 'object') {
+    const compacted = {
+      ...parsed,
+      card: compactModificationCard(parsed.card as ModificationCard),
+    };
+    return {
+      structuredContent: compacted,
+      content: [{ type: 'text' as const, text: JSON.stringify(compacted) }],
+    };
+  }
+
+  return {
+    structuredContent: parsed,
+    content: [{ type: 'text' as const, text: JSON.stringify(parsed) }],
+  };
+}
+
+/** 安全地从 JSON Schema 恢复插件工具输入 Schema，异常时降级为通用对象而不阻塞会话启动。 */
+export function restoreExtraToolInputSchema(inputJsonSchema: unknown): z.ZodType {
+  if (inputJsonSchema && typeof inputJsonSchema === 'object' && !Array.isArray(inputJsonSchema)) {
+    try {
+      return z.fromJSONSchema(inputJsonSchema as Parameters<typeof z.fromJSONSchema>[0]);
+    } catch {
+      // 第三方插件 Schema 含非标准关键字时平滑降级。
+    }
+  }
+  return z.record(z.string(), z.unknown());
+}

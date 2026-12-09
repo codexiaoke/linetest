@@ -80,10 +80,19 @@ export class ToolBridgeServer {
         }
         this.active = socket;
         socket.setTimeout(0);
-        const extraTools = [...this.extraTools.values()].map((tool) => ({
-          name: tool.name,
-          description: tool.description,
-        }));
+        const extraTools = [...this.extraTools.values()].map((tool) => {
+          let inputJsonSchema: unknown;
+          try {
+            inputJsonSchema = z.toJSONSchema(tool.inputSchema);
+          } catch {
+            // 非标准 Zod 节点无法转 JSON Schema 时由桥接侧回退到通用对象。
+          }
+          return {
+            name: tool.name,
+            description: tool.description,
+            ...(inputJsonSchema !== undefined ? { inputJsonSchema } : {}),
+          };
+        });
         socket.write(
           JSON.stringify(extraTools.length ? { ready: true, extraTools } : { ready: true }) + '\n',
         );

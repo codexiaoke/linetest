@@ -9,6 +9,7 @@ import {
   openSync,
   readSync,
   realpathSync,
+  statSync,
   unlinkSync,
 } from 'node:fs';
 import { basename, extname, join } from 'node:path';
@@ -31,6 +32,12 @@ import {
 import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
 import { evaluateCustomScene } from '@linetest/scene-runtime';
 import { workPath } from './acp-policy.js';
+import {
+  allocateAgentPreviewMp4,
+  planPreviewClipWindow,
+  planStoryboardSamples,
+  writeAgentPreviewImage,
+} from './agent-preview.js';
 import { createFileAtomic } from './atomic-fs.js';
 import { synthesizeBgmPreset } from './bgm-synth.js';
 import { planCaptureIdleTrim } from './capture-edit.js';
@@ -86,6 +93,10 @@ export interface VideoToolServices {
     signal: AbortSignal,
     progress: (fraction: number) => void,
     workDirectory: string,
+    options?: {
+      clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
+      stagedSources?: ReadonlyMap<string, string>;
+    },
   ) => Promise<string>;
 }
 
@@ -183,6 +194,25 @@ function readSceneSource(directory: string, path: string) {
     return bytes.toString('utf8', 0, length);
   } finally {
     for (const { fd } of opened.reverse()) closeSync(fd);
+  }
+}
+
+/** 生成片段当前采用候选的极简内容摘要（不超过 48 字），供大纲一次看全片。 */
+function clipOutlinePreview(payload: ClipPayload | undefined): string | undefined {
+  if (!payload) return undefined;
+  switch (payload.kind) {
+    case 'narration': {
+      const compact = payload.text.replace(/\s+/g, ' ').trim();
+      return compact.length > 48 ? compact.slice(0, 47) + '…' : compact || undefined;
+    }
+    case 'custom_scene':
+      return `${payload.runtime ?? 'svg'}: ${payload.path}`;
+    case 'primitive_scene': {
+      const kinds = [...new Set(payload.objects.map((o) => o.kind))];
+      return kinds.length ? kinds.slice(0, 3).join(', ') : 'empty_primitive_scene';
+    }
+    case 'media':
+      return `${payload.stream}: ${payload.assetId}`;
   }
 }
 
@@ -384,12 +414,19 @@ export async function videoTool(
           id: t.id,
           kind: t.kind,
           title: t.title,
-          clips: t.clips.map((c) => ({
-            id: c.id,
-            title: c.title,
-            range: resolved.get(c.id) ?? c.range,
-            locked: c.locks.locked,
-          })),
+          clips: t.clips.map((c) => {
+            const active = c.takes.find((item) => item.id === c.activeTakeId);
+            const preview = clipOutlinePreview(active?.payload);
+            return {
+              id: c.id,
+              title: c.title,
+              range: resolved.get(c.id) ?? c.range,
+              locked: c.locks.locked,
+              ...(active ? { kind: active.payload.kind, activeTakeLabel: active.label } : {}),
+              takeCount: c.takes.length,
+              ...(preview ? { preview } : {}),
+            };
+          }),
         })),
       });
     }
@@ -409,10 +446,12 @@ export async function videoTool(
       });
     }
     case 'inspect_clip': {
-      const { clipId } = VideoToolSchemas.inspect_clip.input.parse(input);
-      const clip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
-      if (!clip) throw new Error('片段不存在');
-      const active = clip.takes.find((t) => t.id === clip.activeTakeId)?.payload;
+      const { clipId, includeAllTakes, includeWords } =
+        VideoToolSchemas.inspect_clip.input.parse(input);
+      const rawClip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+      if (!rawClip) throw new Error('片段不存在');
+      const activeTakeObj = rawClip.takes.find((t) => t.id === rawClip.activeTakeId);
+      const active = activeTakeObj?.payload;
       const asset =
         active?.kind === 'media' ? work.assets.find((a) => a.id === active.assetId) : undefined;
       const clicks =
@@ -423,7 +462,26 @@ export async function videoTool(
               })
             ).clicks
           : [];
-      return VideoToolSchemas.inspect_clip.output.parse({ clip, clicks });
+      const wordCount = active?.kind === 'narration' ? active.words.length : undefined;
+      const stripWords = (t: (typeof rawClip.takes)[number]) =>
+        !includeWords && t.payload.kind === 'narration' && t.payload.words.length > 0
+          ? { ...t, payload: { ...t.payload, words: [] } }
+          : t;
+      const takes =
+        includeAllTakes || !activeTakeObj
+          ? rawClip.takes.map(stripWords)
+          : [stripWords(activeTakeObj)];
+      const otherTakes = includeAllTakes
+        ? undefined
+        : rawClip.takes
+            .filter((t) => t.id !== rawClip.activeTakeId)
+            .map((t) => ({ id: t.id, label: t.label, kind: t.payload.kind }));
+      return VideoToolSchemas.inspect_clip.output.parse({
+        clip: { ...rawClip, takes },
+        clicks,
+        ...(otherTakes && otherTakes.length > 0 ? { otherTakes } : {}),
+        ...(wordCount !== undefined ? { wordCount } : {}),
+      });
     }
     case 'query_provenance':
       return editor.repo.index.queryProvenance(VideoToolSchemas[name].input.parse(input));
@@ -442,6 +500,122 @@ export async function videoTool(
         );
       });
       // 断线时撤出排队任务，运行中的离屏检查沿同一个队列取消入口释放资源。
+      const cancel = () => queue.cancel(job.id);
+      request.addEventListener('abort', cancel, { once: true });
+      try {
+        if (request.aborted) cancel();
+        return await job.result;
+      } finally {
+        request.removeEventListener('abort', cancel);
+      }
+    }
+    case 'inspect_storyboard': {
+      const args = VideoToolSchemas.inspect_storyboard.input.parse(input);
+      const job = queue.enqueue(
+        { kind: 'inspect_frames', title: '抽检动态分镜胶片' },
+        async (signal) => {
+          const preview = args.cardId === undefined ? undefined : editor.previewCard(args.cardId);
+          const targetWork = preview?.work ?? work;
+          const aspectRatio = args.aspectRatio ?? targetWork.aspectRatio;
+          const resolved = editor.domain.resolve(targetWork);
+          const { mode, samples } = planStoryboardSamples(targetWork, resolved, args);
+          const inspected = await inspector.inspect(
+            targetWork,
+            {
+              frameIndices: samples.map((s) => s.frameIndex),
+              aspectRatio,
+              ...(args.cardId ? { cardId: args.cardId } : {}),
+            },
+            signal,
+            editor.repo.directory,
+            preview?.stagedSources,
+          );
+          const sheetImage = inspected.contactSheet ?? inspected.frames[0]?.image;
+          const previewPath = sheetImage
+            ? writeAgentPreviewImage(editor.repo.directory, mode, sheetImage)
+            : undefined;
+          const issuesByFrame = new Map(
+            inspected.frames.map((frame) => [frame.frameIndex, frame.issues]),
+          );
+          return VideoToolSchemas.inspect_storyboard.output.parse({
+            mode,
+            aspectRatio,
+            ...(previewPath ? { previewPath } : {}),
+            frames: samples.map((sample) => ({
+              frameIndex: sample.frameIndex,
+              timeSec: sample.timeSec,
+              ...(sample.clipId ? { clipId: sample.clipId } : {}),
+              ...(sample.clipTitle ? { clipTitle: sample.clipTitle } : {}),
+              issues: issuesByFrame.get(sample.frameIndex) ?? [],
+            })),
+            ...(!args.saveOnly && sheetImage ? { contactSheet: sheetImage } : {}),
+          });
+        },
+      );
+      const cancel = () => queue.cancel(job.id);
+      request.addEventListener('abort', cancel, { once: true });
+      try {
+        if (request.aborted) cancel();
+        return await job.result;
+      } finally {
+        request.removeEventListener('abort', cancel);
+      }
+    }
+    case 'render_preview_clip': {
+      const args = VideoToolSchemas.render_preview_clip.input.parse(input);
+      if (!services.exportWork) throw new Error('预览视频编码器尚未接通');
+      const runExport = services.exportWork;
+      const job = queue.enqueue(
+        { kind: 'inspect_frames', title: '渲染临时动态预览片' },
+        async (signal, progress) => {
+          const preview = args.cardId === undefined ? undefined : editor.previewCard(args.cardId);
+          const targetWork = preview?.work ?? work;
+          const resolved = editor.domain.resolve(targetWork);
+          const plan = planPreviewClipWindow(targetWork, resolved, args);
+          const { relativePath, fullPath } = allocateAgentPreviewMp4(
+            editor.repo.directory,
+            args.clipId ? 'clip' : 'preview',
+          );
+          const preset: ExportPreset = {
+            aspectRatio: plan.aspectRatio,
+            widthPx: plan.widthPx,
+            heightPx: plan.heightPx,
+            fps: { numerator: plan.fps, denominator: 1 },
+            format: 'mp4',
+            preferFastCanvasEncode: true,
+          };
+          const written = await runExport(
+            targetWork,
+            preset,
+            fullPath,
+            signal,
+            progress,
+            editor.repo.directory,
+            {
+              clipWindow: {
+                startFrame: plan.startFrame,
+                endFrame: plan.endFrame,
+                includeAudio: args.includeAudio,
+              },
+              ...(preview?.stagedSources ? { stagedSources: preview.stagedSources } : {}),
+            },
+          );
+          const sizeBytes = Math.max(1, statSync(written).size);
+          return VideoToolSchemas.render_preview_clip.output.parse({
+            previewPath: relativePath,
+            mimeType: 'video/mp4',
+            aspectRatio: plan.aspectRatio,
+            startSec: plan.startSec,
+            endSec: plan.endSec,
+            durationSec: plan.durationSec,
+            widthPx: plan.widthPx,
+            heightPx: plan.heightPx,
+            fps: plan.fps,
+            hasAudio: args.includeAudio,
+            sizeBytes,
+          });
+        },
+      );
       const cancel = () => queue.cancel(job.id);
       request.addEventListener('abort', cancel, { once: true });
       try {

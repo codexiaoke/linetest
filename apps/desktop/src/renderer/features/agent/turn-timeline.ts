@@ -336,6 +336,30 @@ export function formatToolCallDisplay(item: ToolCallView): {
       displayOutput,
     };
   }
+  if (name === 'inspect_storyboard') {
+    const target =
+      typeof args?.clipId === 'string'
+        ? `片段 ${args.clipId} 动态胶片`
+        : args?.startSec !== undefined || args?.endSec !== undefined
+          ? '指定时段动态胶片'
+          : '全片分镜胶片';
+    return {
+      label: verb(`正在抽检${target}`, `已抽检${target}`, `抽检${target}失败`),
+      icon: 'frame',
+      toolKey: 'inspect_storyboard',
+      displayInput,
+      displayOutput,
+    };
+  }
+  if (name === 'render_preview_clip') {
+    return {
+      label: verb('正在渲染临时动态预览片', '已生成临时动态预览片', '渲染临时动态预览片失败'),
+      icon: 'frame',
+      toolKey: 'render_preview_clip',
+      displayInput,
+      displayOutput,
+    };
+  }
   if (name === 'query_provenance') {
     return {
       label: verb('正在查询出处绑定', '已查询出处绑定', '查询出处绑定失败'),

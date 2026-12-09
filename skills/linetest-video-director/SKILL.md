@@ -26,29 +26,31 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 | `capture_packaging` | [录屏点击、去等待、推近、标注和解说包装](references/capture-packaging.md)            |
 | `portrait_short`    | [竖屏构图、手机字幕与横屏素材重排](references/portrait-short.md)                     |
 
-## 22 个内置工具的路由
+## 24 个内置工具的路由
 
-| 工具                         | 何时调用                                                     |
-| ---------------------------- | ------------------------------------------------------------ |
-| `get_editing_guide`          | 查上表指定主题的参数、方法和例子                             |
-| `get_work_outline`           | 取轨道、片段及锁、时长、画幅、fps、成片主题、混音和读音词典  |
-| `list_assets`                | 核对已登记素材、授权、引擎和语音配置档公开摘要               |
-| `inspect_clip`               | 核对当前采用候选、效果和锁，读取录屏点击                     |
-| `query_provenance`           | 按片段或来源查代码、数据与素材出处                           |
-| `inspect_frames`             | 按画幅和帧号看 PNG 与布局问题，待审卡传 `cardId`             |
-| `read_custom_scene_source`   | 精修前读当前作品正式或暂存的画面源码                         |
-| `propose_timeline_edit`      | 建分镜骨架，增删移裁拆、改主题、布局、锚点或混音等结构化操作 |
-| `propose_primitive_scene`    | 为已有片段提议可编辑的原语候选与语义动作                     |
-| `propose_custom_scene`       | 提交 SVG、Canvas 2D 或 Three.js 确定性画面供宿主校验暂存     |
-| `propose_effect`             | 提议一次推近、聚焦、标注、隐私遮挡、光标、增益或转场         |
-| `propose_narration`          | 给已有旁白片段提议新文案、双语副行与词级时间                 |
-| `synthesize_narration`       | 给单句生成或重配真实语音候选                                 |
-| `batch_synthesize_narration` | 批量合成旁白并按需对齐主画                                   |
-| `propose_audio_package`      | 为循环底乐、微音效和人声闪避提交包装卡                       |
-| `propose_scene_template`     | 在指定刻度插入内置的舞台模板                                 |
-| `propose_portrait_reflow`    | 生成竖屏重排卡并返回待复核提醒数量                           |
-| `propose_silent_pacing`      | 按每分钟阅读字数为静音内容排时                               |
-| `propose_trim_capture_idles` | 对录屏等待做非破坏性粗剪                                     |
-| `preflight_export`           | 预检素材、授权、画面编译和目标画幅                           |
-| `export_subtitles`           | 向作品 `exports/` 导出 SRT 或 VTT，可选双语                  |
-| `export_video`               | 先经预检，再向作品 `exports/` 导出 MP4                       |
+| 工具                         | 何时调用                                                           |
+| ---------------------------- | ------------------------------------------------------------------ |
+| `get_editing_guide`          | 查上表指定主题的参数、方法和例子                                   |
+| `get_work_outline`           | 取轨道、片段摘要及锁、时长、画幅、fps、成片主题、混音和读音词典    |
+| `list_assets`                | 核对已登记素材、授权、引擎和语音配置档公开摘要                     |
+| `inspect_clip`               | 核对当前采用候选、效果和锁，读取录屏点击（按需展开历史版或逐词表） |
+| `query_provenance`           | 按片段或来源查代码、数据与素材出处                                 |
+| `inspect_frames`             | 按画幅和精确帧号看高清单帧或网格拼图与布局问题，待审卡传 `cardId`  |
+| `inspect_storyboard`         | 一键抽全片分镜、单片段或连续时段动态胶片大图，同步落盘临时预览图   |
+| `render_preview_clip`        | 快速渲染片段/时段/短片临时 MP4（可带音轨）供原生视频模型直接审片   |
+| `read_custom_scene_source`   | 精修前读当前作品正式或暂存的画面源码                               |
+| `propose_timeline_edit`      | 建分镜骨架，增删移裁拆、改主题、布局、锚点或混音等结构化操作       |
+| `propose_primitive_scene`    | 为已有片段提议可编辑的原语候选与语义动作                           |
+| `propose_custom_scene`       | 提交 SVG、Canvas 2D 或 Three.js 确定性画面供宿主校验暂存           |
+| `propose_effect`             | 提议一次推近、聚焦、标注、隐私遮挡、光标、增益或转场               |
+| `propose_narration`          | 给已有旁白片段提议新文案、双语副行与词级时间                       |
+| `synthesize_narration`       | 给单句生成或重配真实语音候选                                       |
+| `batch_synthesize_narration` | 批量合成旁白并按需对齐主画                                         |
+| `propose_audio_package`      | 为循环底乐、微音效和人声闪避提交包装卡                             |
+| `propose_scene_template`     | 在指定刻度插入内置的舞台模板                                       |
+| `propose_portrait_reflow`    | 生成竖屏重排卡并返回待复核提醒数量                                 |
+| `propose_silent_pacing`      | 按每分钟阅读字数为静音内容排时                                     |
+| `propose_trim_capture_idles` | 对录屏等待做非破坏性粗剪                                           |
+| `preflight_export`           | 预检素材、授权、画面编译和目标画幅                                 |
+| `export_subtitles`           | 向作品 `exports/` 导出 SRT 或 VTT，可选双语                        |
+| `export_video`               | 先经预检，再向作品 `exports/` 导出 MP4                             |

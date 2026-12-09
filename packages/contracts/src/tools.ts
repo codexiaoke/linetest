@@ -158,6 +158,10 @@ export const VideoToolSchemas = {
               title: z.string(),
               range: TickRangeSchema,
               locked: z.boolean(),
+              kind: z.enum(['media', 'primitive_scene', 'custom_scene', 'narration']).optional(),
+              activeTakeLabel: z.string().optional(),
+              takeCount: z.int().nonnegative().optional(),
+              preview: z.string().optional(),
             }),
           ),
         }),
@@ -182,11 +186,19 @@ export const VideoToolSchemas = {
   },
   inspect_clip: {
     description:
-      '按大纲中的片段 ID 读取候选、当前画面、定稿锁及录制点击事件。片段范围和点击时刻均以 tick 表示（60,000 ticks/s）。',
-    input: z.strictObject({ clipId: IdSchema }),
+      '按大纲中的片段 ID 读取当前采用候选、定稿锁及录制点击事件（60,000 ticks/s）。默认仅返回采用候选并省略逐词时间表以节省上下文；如需查看历史版本或逐词锚点可传 includeAllTakes / includeWords。',
+    input: z.strictObject({
+      clipId: IdSchema,
+      includeAllTakes: z.boolean().default(false),
+      includeWords: z.boolean().default(false),
+    }),
     output: z.strictObject({
       clip: ClipSchema,
       clicks: z.array(CaptureClickSchema),
+      otherTakes: z
+        .array(z.strictObject({ id: IdSchema, label: z.string(), kind: z.string() }))
+        .optional(),
+      wordCount: z.int().nonnegative().optional(),
     }),
   },
   query_provenance: {
@@ -224,6 +236,73 @@ export const VideoToolSchemas = {
           Boolean(value.contactSheet) || value.frames.every((frame) => frame.image !== undefined),
         '抽帧结果必须包含拼图或逐帧图像',
       ),
+  },
+  inspect_storyboard: {
+    description:
+      '一键采样全片分镜、指定片段或连续时间段（startSec–endSec）的多帧画面，合成为单张带时间码与 #帧号 角标的动态胶片大图并落盘到 .linetest/agent-preview/，让模型一次看懂动效演变与转场衔接；支持传 cardId 检查待审卡，或 saveOnly: true 仅生成临时文件。',
+    input: z
+      .strictObject({
+        aspectRatio: AspectRatioSchema.optional(),
+        clipId: IdSchema.optional(),
+        startSec: z.number().nonnegative().optional(),
+        endSec: z.number().positive().optional(),
+        sampleCount: z.int().min(2).max(16).default(9),
+        cardId: IdSchema.optional(),
+        saveOnly: z.boolean().default(false),
+      })
+      .refine(
+        (v) => v.startSec === undefined || v.endSec === undefined || v.startSec < v.endSec,
+        'startSec 必须小于 endSec',
+      ),
+    output: z.strictObject({
+      mode: z.enum(['storyboard', 'clip', 'range']),
+      aspectRatio: AspectRatioSchema,
+      previewPath: z.string().optional(),
+      frames: z
+        .array(
+          z.strictObject({
+            frameIndex: FrameIndexSchema,
+            timeSec: z.number().nonnegative(),
+            clipId: IdSchema.optional(),
+            clipTitle: z.string().optional(),
+            issues: z.array(layoutIssue),
+          }),
+        )
+        .min(1),
+      contactSheet: FrameImageSchema.optional(),
+    }),
+  },
+  render_preview_clip: {
+    description:
+      '将指定片段、时间段（startSec–endSec）或全片（上限 30 秒）快速渲染为轻量临时 MP4（含可选混音音轨）并写入作品内只读目录 .linetest/agent-preview/，供原生支持视频理解的模型或本地工具直接审看真实动态画面与音画同步；支持传 cardId 预览待审卡。',
+    input: z
+      .strictObject({
+        aspectRatio: AspectRatioSchema.optional(),
+        clipId: IdSchema.optional(),
+        startSec: z.number().nonnegative().optional(),
+        endSec: z.number().positive().optional(),
+        cardId: IdSchema.optional(),
+        maxEdge: z.int().min(320).max(960).default(640),
+        fps: z.int().min(10).max(30).default(15),
+        includeAudio: z.boolean().default(true),
+      })
+      .refine(
+        (v) => v.startSec === undefined || v.endSec === undefined || v.startSec < v.endSec,
+        'startSec 必须小于 endSec',
+      ),
+    output: z.strictObject({
+      previewPath: z.string().min(1),
+      mimeType: z.literal('video/mp4'),
+      aspectRatio: AspectRatioSchema,
+      startSec: z.number().nonnegative(),
+      endSec: z.number().positive(),
+      durationSec: z.number().positive(),
+      widthPx: z.int().positive(),
+      heightPx: z.int().positive(),
+      fps: z.int().positive(),
+      hasAudio: z.boolean(),
+      sizeBytes: z.int().positive(),
+    }),
   },
   read_custom_scene_source: {
     description: '读取当前作品 scenes/ 内的正式或暂存自定义画面源码。',

@@ -35,7 +35,10 @@ const STAGES = [
   },
   { label: '配音', tools: ['synthesize_narration', 'batch_synthesize_narration'] },
   { label: '混音', tools: ['propose_audio_package'] },
-  { label: '自检', tools: ['inspect_frames', 'preflight_export'] },
+  {
+    label: '自检',
+    tools: ['inspect_frames', 'inspect_storyboard', 'render_preview_clip', 'preflight_export'],
+  },
 ];
 
 type StageStatus = 'unseen' | 'active' | 'completed' | 'failed' | 'interrupted';

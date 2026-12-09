@@ -79,37 +79,6 @@ const editCommands = [
     }),
     index: z.int().nonnegative().optional(),
   }),
-] as const;
-/** 提案只含可供审阅的编辑动作。新增片段的锁与素材授权状态也由创作者掌控。 */
-export const ProposedCommandSchema = z
-  .discriminatedUnion('type', editCommands)
-  .refine(
-    (cmd) =>
-      cmd.type !== 'add_clip' ||
-      cmd.clip.provenance.every((entry) => entry.licenseStatus === 'unconfirmed'),
-    '智能体不得指定素材授权状态',
-  )
-  .refine(
-    (cmd) =>
-      cmd.type !== 'add_clip' || (!cmd.clip.locks.locked && cmd.clip.locks.elementIds.length === 0),
-    '智能体不能设置定稿锁',
-  );
-/** 创作者命令独享定稿、素材授权维护与音频设置。 */
-export const WorkCommandSchema = z.discriminatedUnion('type', [
-  ...editCommands,
-  // 字幕抽屉按候选身份改词或清除配音；词锚与旧录音由内核随正文原子更新。
-  z.strictObject({
-    type: z.literal('edit_take'),
-    ...takeTarget,
-    text: z.string().trim().min(1),
-    // 缺省保留副文，空字符串清除副文。
-    secondaryText: z.string().trim().optional(),
-    clearAudio: z.boolean().optional(),
-  }),
-  z.strictObject({ type: z.literal('lock_clip'), ...lockTarget }),
-  z.strictObject({ type: z.literal('unlock_clip'), ...lockTarget }),
-  // 创作者可删除空轨道（至少保留一条主画轨），新增轨道已共享在 editCommands 中。
-  z.strictObject({ type: z.literal('remove_track'), trackId: IdSchema }),
   /** 按轨道 ID 局部更新混音，缺省的控制项由执行方保留。 */
   z.strictObject({
     type: z.literal('set_track_audio'),
@@ -127,6 +96,37 @@ export const WorkCommandSchema = z.discriminatedUnion('type', [
     ...takeTarget,
     playback: MediaPayloadSchema.shape.playback,
   }),
+] as const;
+/** 提案只含可供审阅的编辑动作。新增片段的锁与素材授权状态也由创作者掌控。 */
+export const ProposedCommandSchema = z
+  .discriminatedUnion('type', editCommands)
+  .refine(
+    (cmd) =>
+      cmd.type !== 'add_clip' ||
+      cmd.clip.provenance.every((entry) => entry.licenseStatus === 'unconfirmed'),
+    '智能体不得指定素材授权状态',
+  )
+  .refine(
+    (cmd) =>
+      cmd.type !== 'add_clip' || (!cmd.clip.locks.locked && cmd.clip.locks.elementIds.length === 0),
+    '智能体不能设置定稿锁',
+  );
+/** 创作者命令包含通用编辑，并独享字幕候选原地编辑、定稿、删轨和素材授权维护。 */
+export const WorkCommandSchema = z.discriminatedUnion('type', [
+  ...editCommands,
+  // 字幕抽屉按候选身份改词或清除配音；词锚与旧录音由内核随正文原子更新。
+  z.strictObject({
+    type: z.literal('edit_take'),
+    ...takeTarget,
+    text: z.string().trim().min(1),
+    // 缺省保留副文，空字符串清除副文。
+    secondaryText: z.string().trim().optional(),
+    clearAudio: z.boolean().optional(),
+  }),
+  z.strictObject({ type: z.literal('lock_clip'), ...lockTarget }),
+  z.strictObject({ type: z.literal('unlock_clip'), ...lockTarget }),
+  // 创作者可删除空轨道（至少保留一条主画轨），新增轨道已共享在 editCommands 中。
+  z.strictObject({ type: z.literal('remove_track'), trackId: IdSchema }),
   z.strictObject({ type: z.literal('register_asset'), asset: AssetRecordSchema }),
   z.strictObject({ type: z.literal('update_asset'), asset: AssetRecordSchema }),
   z.strictObject({

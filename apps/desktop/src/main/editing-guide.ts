@@ -190,6 +190,22 @@ export function renderFrame(ctx: any, state: any) {
 3. **不截断人声**：若缩短画面导致旁白溢出，必须改写精简旁白后重配，或延长主画并顺延后续片段，绝不硬裁半句话。
 4. 幕内两句间留 0.25s-0.4s 气口；跨幕旁白在转场开始后约 0.2s 进入最自然。`,
   },
+  // 新主题先发布契约，完整内容在后续阶段接入。
+  visual_direction: {
+    title: '视觉导演',
+    markdown:
+      '本主题的完整指南尚未接通。现阶段可查阅 `workflow` 了解成片风格与视觉主题，查阅 `primitives` 了解镜头组织，并按 `layout_qa` 对已经采用的画面抽帧检查。',
+  },
+  capture_packaging: {
+    title: '录屏与包装',
+    markdown:
+      '本主题的完整指南尚未接通。需要核对已有录屏时，可以用 `inspect_clip` 查看当前采用候选与点击事件，再用 `timing_audio` 查声画衔接方法，用 `layout_qa` 查导出前的检查项。',
+  },
+  portrait_short: {
+    title: '竖屏短片',
+    markdown:
+      '本主题的完整指南尚未接通。现阶段可按 `layout_qa` 抽检竖版代表帧，逐一核对文字截断、元素遮挡和安全区；确定需要调整的片段后，通过 `propose_timeline_edit` 提交修改卡。',
+  },
   layout_qa: {
     title: '双画幅视觉自检（inspect_frames）与导出预检清单',
     markdown: `# 双画幅排版自检与导出预检

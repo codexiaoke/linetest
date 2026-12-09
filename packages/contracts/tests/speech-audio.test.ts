@@ -238,7 +238,7 @@ describe('作品混音', () => {
   });
 });
 
-it('四条音频编辑命令由创作者使用，并校验与作品相同的字段', () => {
+it('四条音频编辑命令在桌面请求和提案中共享作品字段校验', () => {
   const mixing = { type: 'set_audio_mix', audioMix: { duckingEnabled: false, duckingGainDb: -14 } };
   const trackAudio = { type: 'set_track_audio', trackId: 'voiceover', solo: true, gainDb: 1 };
   const dictionary = { type: 'set_pronunciation_dict', rules: [rule] };
@@ -254,7 +254,7 @@ it('四条音频编辑命令由创作者使用，并校验与作品相同的字�
       type: 'command',
       command,
     });
-    expect(ProposedCommandSchema.safeParse(command).success).toBe(false);
+    expect(ProposedCommandSchema.parse(command)).toEqual(command);
   }
   const reset = { type: playback.type, clipId: playback.clipId, takeId: playback.takeId };
   expect(WorkCommandSchema.parse(reset)).toEqual(reset);
@@ -263,8 +263,10 @@ it('四条音频编辑命令由创作者使用，并校验与作品相同的字�
     { ...mixing, audioMix: { duckingGainDb: -25 } },
     { ...dictionary, rules: [rule, rule] },
     { ...playback, playback: { ...playback.playback, speed: 0 } },
-  ])
+  ]) {
     expect(WorkCommandSchema.safeParse(command).success).toBe(false);
+    expect(ProposedCommandSchema.safeParse(command).success).toBe(false);
+  }
 });
 
 it('桌面窄桥接受语音档管理、背景乐插入和录音，配音支持新选项', () => {

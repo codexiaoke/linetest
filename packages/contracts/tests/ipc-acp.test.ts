@@ -203,7 +203,18 @@ it('同一对话容纳文本、思考与四种内联交互', () => {
 it('工具桥校验四个只读工具的输入与结果', () => {
   const outline = VideoToolSchemas.get_work_outline;
   expect(outline.input.parse({})).toEqual({});
-  expect(outline.output.parse({ workId: 'lesson', title: '课程', tracks: [] }).tracks).toEqual([]);
+  const { aspectRatio, fps, visualTheme } = work;
+  expect(
+    outline.output.parse({
+      workId: 'lesson',
+      title: '课程',
+      tracks: [],
+      aspectRatio,
+      fps,
+      visualTheme,
+      totalDurationTicks: 0,
+    }).tracks,
+  ).toEqual([]);
   expect(VideoToolSchemas.inspect_clip.input.parse({ clipId: 'intro' }).clipId).toBe('intro');
   expect(
     VideoToolSchemas.inspect_clip.output.parse({ clip, clicks: [{ tick: 100, x: 0, y: 1 }] })

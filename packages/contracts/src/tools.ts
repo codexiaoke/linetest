@@ -1,17 +1,40 @@
 import { z } from 'zod';
-import { IdSchema, NormalizedRectSchema, StagingScenePathSchema } from './fields.js';
+import {
+  IdSchema,
+  NormalizedRectSchema,
+  PublishedScenePathSchema,
+  StagingScenePathSchema,
+} from './fields.js';
 import { CaptureClickSchema } from './capture.js';
 import { FrameImageSchema } from './acp.js';
 import { EditProposalSchema, ModificationCardSchema } from './commands.js';
 import { ExportPresetSchema } from './config.js';
-import { ExportPreflightSchema } from './ipc.js';
-import { ClipSchema, TrackKindSchema } from './work.js';
+import { ExportPreflightSchema, SceneTemplateIdSchema, SfxPresetIdSchema } from './ipc.js';
+import {
+  ClipSchema,
+  SilentReadingCpmSchema,
+  TrackKindSchema,
+  WorkAudioMixConfigSchema,
+  WorkVisualThemeSchema,
+} from './work.js';
 import { CustomSceneRuntimeSchema, NarrationPayloadSchema } from './payload.js';
 import { PrimitiveSceneSchema } from './scene.js';
-import { NarrationRetimeStrategySchema, SpeechProfileSchema } from './speech.js';
-import { EffectSpecSchema, TransitionSpecSchema } from './composition.js';
+import {
+  BgmPresetIdSchema,
+  NarrationRetimeStrategySchema,
+  PronunciationRuleSchema,
+  SpeechProfileSchema,
+  SpeechProfileSummarySchema,
+} from './speech.js';
+import { EffectSpecSchema, TransformFitSchema, TransitionSpecSchema } from './composition.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
-import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema, TickSchema } from './time.js';
+import {
+  AspectRatioSchema,
+  FrameIndexSchema,
+  RationalFpsSchema,
+  TickRangeSchema,
+  TickSchema,
+} from './time.js';
 
 const takeProposal = { summary: IdSchema, clipId: IdSchema, takeId: IdSchema, label: IdSchema };
 const layoutIssue = z.strictObject({
@@ -31,10 +54,13 @@ const proposedCard = z.strictObject({
 /** 渐进式披露的制作规范主题，供智能体按需读取详细 Schema 与剪辑配方。 */
 export const EditingGuideTopicSchema = z.enum([
   'workflow',
+  'visual_direction',
   'primitives',
   'custom_scene',
   'timing_audio',
   'layout_qa',
+  'capture_packaging',
+  'portrait_short',
 ]);
 export type EditingGuideTopic = z.infer<typeof EditingGuideTopicSchema>;
 
@@ -42,6 +68,8 @@ const safeSceneFileName = z
   .string()
   .trim()
   .regex(/^[a-zA-Z0-9._-]+\.(?:ts|tsx|js|mjs)$/, '文件名仅限安全字符与 .ts/.tsx/.js/.mjs 后缀');
+// 源码工具只接受作品内的正式或暂存画面路径，宿主读取前仍须校验真实路径。
+const customSceneSourcePath = z.union([PublishedScenePathSchema, StagingScenePathSchema]);
 
 /**
  * 随包 stdio 工具桥的完整视频创作工具集：
@@ -51,8 +79,7 @@ const safeSceneFileName = z
  */
 export const VideoToolSchemas = {
   get_editing_guide: {
-    description:
-      '按主题查阅 Linetest 视频导演与剪辑规范（workflow / primitives / custom_scene / timing_audio / layout_qa），获取准确参数模板与最佳实践。',
+    description: `按主题查阅 Linetest 视频导演与剪辑规范（${EditingGuideTopicSchema.options.join(' / ')}）。`,
     input: z.strictObject({
       topic: EditingGuideTopicSchema.default('workflow'),
     }),
@@ -69,6 +96,15 @@ export const VideoToolSchemas = {
     output: z.strictObject({
       workId: IdSchema,
       title: IdSchema,
+      aspectRatio: AspectRatioSchema,
+      fps: RationalFpsSchema,
+      /** 全片时长取解析后最晚的片段结束刻度，空时间轴为零。 */
+      totalDurationTicks: TickSchema.nonnegative(),
+      visualTheme: WorkVisualThemeSchema,
+      audioMix: WorkAudioMixConfigSchema.optional(),
+      pronunciationDict: z.array(PronunciationRuleSchema).default([]),
+      /** 当前对话中仍处于待审状态的修改卡数量。 */
+      pendingCardCount: z.int().nonnegative().default(0),
       tracks: z.array(
         z.strictObject({
           id: IdSchema,
@@ -88,7 +124,7 @@ export const VideoToolSchemas = {
   },
   list_assets: {
     description:
-      '列出当前作品已登记的全部视频、图片、音频资产（含 ID、时长、路径与授权状态）以及当前可用的配音引擎状态。',
+      '列出当前作品已登记的全部视频、图片、音频资产（含 ID、时长、路径与授权状态）、配音引擎状态与语音配置档公开摘要。',
     input: z.strictObject({}),
     output: z.strictObject({
       assets: z.array(AssetRecordSchema),
@@ -97,6 +133,9 @@ export const VideoToolSchemas = {
         label: z.string(),
         configured: z.boolean(),
       }),
+      /** ACP 仅能获取严格脱敏的语音配置摘要，凭据与自定义请求参数一律拒绝。 */
+      speechProfiles: z.array(SpeechProfileSummarySchema).default([]),
+      activeSpeechProfileId: IdSchema.nullable().default(null),
     }),
   },
   inspect_clip: {
@@ -121,6 +160,8 @@ export const VideoToolSchemas = {
     input: z.strictObject({
       frameIndices: z.array(FrameIndexSchema).min(1),
       aspectRatio: AspectRatioSchema,
+      /** 指定待审卡时抽取该卡的内存投影帧，正式作品保持原样。 */
+      cardId: IdSchema.optional(),
     }),
     output: z.strictObject({
       frames: z
@@ -133,6 +174,11 @@ export const VideoToolSchemas = {
         )
         .min(1),
     }),
+  },
+  read_custom_scene_source: {
+    description: '读取当前作品 scenes/ 内的正式或暂存自定义画面源码。',
+    input: z.strictObject({ path: customSceneSourcePath }),
+    output: z.strictObject({ path: customSceneSourcePath, source: z.string() }),
   },
   propose_timeline_edit: {
     description:
@@ -205,6 +251,105 @@ export const VideoToolSchemas = {
       audioAssetId: IdSchema.optional(),
     }),
   },
+  batch_synthesize_narration: {
+    description:
+      '批量合成旁白，按需同步画面时间，生成一张待审修改卡。缺省片段列表时由宿主选择旁白片段。',
+    input: z.strictObject({
+      summary: IdSchema.optional(),
+      clipIds: z.array(IdSchema).min(1).optional(),
+      profileId: IdSchema.optional(),
+      voice: z.string().trim().min(1).optional(),
+      speed: SpeechProfileSchema.shape.speed,
+      retimeStrategy: NarrationRetimeStrategySchema.default('ripple'),
+      syncVisualTrack: z.boolean().default(true),
+    }),
+    output: z.strictObject({
+      card: proposedCard.shape.card,
+      synthesizedClipIds: z.array(IdSchema),
+      durationByClip: z.record(IdSchema, TickSchema.nonnegative()),
+      visualSynced: z.boolean(),
+    }),
+  },
+  propose_audio_package: {
+    description: '用内置底乐、微音效或作品混音配置生成一张音频包装修改卡。',
+    input: z
+      .strictObject({
+        summary: IdSchema,
+        bgm: z
+          .strictObject({
+            presetId: BgmPresetIdSchema,
+            trackId: IdSchema.optional(),
+            loopToEnd: z.boolean().default(true),
+            gainDb: z.number().min(-48).max(12).optional(),
+          })
+          .optional(),
+        sfx: z
+          .array(
+            z.strictObject({
+              sfxId: SfxPresetIdSchema,
+              startTick: TickSchema.nonnegative(),
+              trackId: IdSchema.optional(),
+              gainDb: z.number().min(-48).max(12).optional(),
+            }),
+          )
+          .max(32)
+          .optional(),
+        audioMix: WorkAudioMixConfigSchema.optional(),
+      })
+      .refine(
+        (v) => Boolean(v.bgm || v.sfx?.length || v.audioMix),
+        '音频包装至少需要指定底乐、微音效或混音配置之一',
+      ),
+    output: proposedCard,
+  },
+  propose_scene_template: {
+    description: '在指定刻度暂存一个内置画面模板，并为插入时间轴生成待审修改卡。',
+    input: z.strictObject({
+      summary: IdSchema,
+      templateId: SceneTemplateIdSchema,
+      startTick: TickSchema.nonnegative(),
+      trackId: IdSchema.optional(),
+      clipTitle: z.string().trim().min(1).optional(),
+    }),
+    output: z.strictObject({
+      stagingPath: StagingScenePathSchema,
+      card: proposedCard.shape.card,
+    }),
+  },
+  propose_portrait_reflow: {
+    description: '为指定片段或全片生成竖屏重排修改卡，并返回需要复核的布局提醒数量。',
+    input: z.strictObject({
+      summary: IdSchema.optional(),
+      clipIds: z.array(IdSchema).min(1).optional(),
+      defaultFit: TransformFitSchema.optional(),
+    }),
+    output: z.strictObject({
+      card: proposedCard.shape.card,
+      warningCount: z.int().nonnegative(),
+    }),
+  },
+  propose_silent_pacing: {
+    description: '按每分钟阅读字数为静音内容排时，生成一张待审修改卡。',
+    input: z.strictObject({
+      summary: IdSchema.optional(),
+      cpm: SilentReadingCpmSchema.optional(),
+    }),
+    output: z.strictObject({
+      card: proposedCard.shape.card,
+      updatedClipCount: z.int().nonnegative(),
+    }),
+  },
+  propose_trim_capture_idles: {
+    description: '为指定录屏片段生成等待区间粗剪修改卡，保留原始录屏。',
+    input: z.strictObject({
+      summary: IdSchema.optional(),
+      clipId: IdSchema,
+    }),
+    output: z.strictObject({
+      card: proposedCard.shape.card,
+      trimmedSpanCount: z.int().nonnegative(),
+    }),
+  },
   preflight_export: {
     description:
       '执行导出前全量预检（素材文件存在与指纹、授权状态、自定义画面沙箱编译、关键帧排版溢出/重叠告警），建议导出前先调用。',
@@ -219,6 +364,7 @@ export const VideoToolSchemas = {
     input: z.strictObject({
       format: z.enum(['srt', 'vtt']).default('srt'),
       outputPath: z.string().trim().min(1).optional(),
+      bilingual: z.boolean().optional(),
     }),
     output: z.strictObject({
       outputPath: z.string(),

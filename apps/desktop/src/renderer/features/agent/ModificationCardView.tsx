@@ -237,6 +237,49 @@ export function describeCommand(
         target: cmd.track.title || cmd.track.id,
         detail: cmd.track.kind,
       };
+    case 'set_track_audio': {
+      const changes: string[] = [];
+      if (cmd.muted !== undefined) changes.push(cmd.muted ? '静音' : '取消静音');
+      if (cmd.solo !== undefined) changes.push(cmd.solo ? '独奏' : '取消独奏');
+      if (cmd.gainDb !== undefined) changes.push(`${cmd.gainDb} dB`);
+      return {
+        group: '声音',
+        tag: '轨道混音',
+        target: cmd.trackId,
+        ...(changes.length > 0 && { detail: changes.join(' · ') }),
+      };
+    }
+    case 'set_audio_mix':
+      return {
+        group: '声音',
+        tag: '作品混音',
+        target: cmd.audioMix.duckingEnabled
+          ? `启用人声闪避 · ${cmd.audioMix.duckingGainDb} dB`
+          : '关闭人声闪避',
+      };
+    case 'set_pronunciation_dict':
+      return {
+        group: '声音',
+        tag: '读音词典',
+        target: `${cmd.rules.length} 条规则`,
+      };
+    case 'set_media_playback': {
+      const { playback } = cmd;
+      let detail = '恢复默认播放';
+      if (playback?.mode === 'freeze') detail = `定格 · 源帧 ${playback.sourceFrame}`;
+      else if (playback?.mode === 'play') {
+        const parts = [`${playback.speed} 倍速`];
+        if (playback.reverse) parts.push('倒放');
+        if (playback.loop) parts.push('循环');
+        detail = parts.join(' · ');
+      }
+      return {
+        group: '媒体播放',
+        tag: '播放设置',
+        target: clipName(cmd.clipId),
+        detail,
+      };
+    }
   }
 }
 

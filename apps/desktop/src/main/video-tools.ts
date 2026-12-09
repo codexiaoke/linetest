@@ -138,10 +138,21 @@ export async function videoTool(
       return VideoToolSchemas.get_editing_guide.output.parse(getEditingGuide(topic));
     }
     case 'get_work_outline': {
-      const resolved = new Map(editor.domain.resolve(work).clips.map((c) => [c.clipId, c.range]));
-      return {
+      const { clips } = editor.domain.resolve(work);
+      const resolved = new Map(clips.map((c) => [c.clipId, c.range]));
+      const pendingCardCount = editor.log.state.messages
+        .flatMap(({ items }) => items)
+        .filter((item) => item.kind === 'modification' && item.card.status === 'pending').length;
+      return VideoToolSchemas.get_work_outline.output.parse({
         workId: work.metadata.id,
         title: work.metadata.title,
+        aspectRatio: work.aspectRatio,
+        fps: work.fps,
+        totalDurationTicks: clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0),
+        visualTheme: work.visualTheme,
+        ...(work.audioMix && { audioMix: work.audioMix }),
+        pronunciationDict: work.pronunciationDict,
+        pendingCardCount,
         tracks: work.tracks.map((t) => ({
           id: t.id,
           kind: t.kind,
@@ -153,7 +164,7 @@ export async function videoTool(
             locked: c.locks.locked,
           })),
         })),
-      };
+      });
     }
     case 'list_assets': {
       VideoToolSchemas.list_assets.input.parse(input);
@@ -188,6 +199,8 @@ export async function videoTool(
       return editor.repo.index.queryProvenance(VideoToolSchemas[name].input.parse(input));
     case 'inspect_frames': {
       const args = VideoToolSchemas[name].input.parse(input);
+      // 指定卡片时必须检查该卡投影，暂未接通时不能退回正式作品冒充结果。
+      if (args.cardId !== undefined) throw new Error('inspect_frames 的修改卡抽帧尚未接通');
       const job = queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) =>
         VideoToolSchemas[name].output.parse(
           await inspector.inspect(work, args, signal, editor.repo.directory),
@@ -203,6 +216,15 @@ export async function videoTool(
         request.removeEventListener('abort', cancel);
       }
     }
+    // 契约已公开，宿主接通前拒绝执行，避免读取、生成文件或提交修改卡。
+    case 'read_custom_scene_source':
+    case 'batch_synthesize_narration':
+    case 'propose_audio_package':
+    case 'propose_scene_template':
+    case 'propose_portrait_reflow':
+    case 'propose_silent_pacing':
+    case 'propose_trim_capture_idles':
+      throw new Error(`视频工具 ${name} 尚未接通`);
     case 'propose_timeline_edit':
       return proposeEdit(VideoToolSchemas[name].input.parse(input));
     case 'propose_effect': {
@@ -366,14 +388,15 @@ export async function videoTool(
       );
     }
     case 'export_subtitles': {
-      const { format, outputPath } = VideoToolSchemas.export_subtitles.input.parse(input);
+      const { format, outputPath, bilingual } =
+        VideoToolSchemas.export_subtitles.input.parse(input);
       const target = confinedExportPath(
         editor.repo.directory,
         outputPath,
         work.metadata.title,
         format,
       );
-      const written = exportSubtitles(work, editor.repo.directory, format, target);
+      const written = exportSubtitles(work, editor.repo.directory, format, target, { bilingual });
       const cueCount = work.tracks
         .filter((t) => t.kind === 'voice')
         .flatMap((t) => t.clips)

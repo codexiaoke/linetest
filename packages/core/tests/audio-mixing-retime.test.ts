@@ -59,7 +59,7 @@ function mixingWork(): WorkDocument {
   );
 }
 
-describe('创作者音频命令', () => {
+describe('创作者与提案共享的音频命令', () => {
   const cases: [WorkCommand, (work: WorkDocument) => unknown, unknown][] = [
     [
       trackAudioCommand,
@@ -92,7 +92,9 @@ describe('创作者音频命令', () => {
     expect(readSetting(edited.baseWork)).toEqual(expected);
     expect(undone.baseWork).toStrictEqual(original);
     expect(undone.redo().baseWork).toStrictEqual(edited.baseWork);
-    expect(() => executeWorkCommand(original, command, { source: 'agent' })).toThrow();
+    expect(executeWorkCommand(original, command, { source: 'agent' })).toStrictEqual(
+      edited.baseWork,
+    );
   });
 
   it('局部混音更新保留缺省和显式 undefined 的字段', () => {
@@ -137,6 +139,9 @@ describe('创作者音频命令', () => {
       clipId: 'video',
     });
     expect(() => locked.execute(mediaCommand)).toThrow(/定稿锁 video/);
+    expect(() => executeWorkCommand(locked.baseWork, mediaCommand, { source: 'agent' })).toThrow(
+      /定稿锁 video/,
+    );
     expect(locked.undoStack).toHaveLength(1);
     expect(locked.baseWork).toEqual(
       executeWorkCommand(mixingWork(), { type: 'lock_clip', clipId: 'video' }),

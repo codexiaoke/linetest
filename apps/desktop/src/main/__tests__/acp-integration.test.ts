@@ -101,6 +101,8 @@ const app = agent()
     );
     const list = await request('tools/list', {});
     if (list.tools.some((t) => !t.description)) throw Error('缺少视频工具说明');
+    if (list.tools.some((t) => t.outputSchema !== undefined))
+      throw Error('tools/list 不应展开冗长 outputSchema');
     writeFileSync(
       process.env.LINETEST_TEST_CONNECTION || join(cwd, 'connection.json'),
       JSON.stringify({

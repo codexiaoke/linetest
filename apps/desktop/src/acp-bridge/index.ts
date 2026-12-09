@@ -54,12 +54,13 @@ async function serve() {
   try {
     const extraTools = await ready;
     for (const [name, schemas] of Object.entries(VideoToolSchemas)) {
+      // 仅向 MCP tools/list 暴露输入契约，避免 12 个修改卡工具重复展开近 1 MB 输出 JSON Schema 挤占代理上下文；
+      // 每次调用仍严格执行 schemas.output.parse(output) 并返回 structuredContent。
       server.registerTool(
         name,
         {
           description: schemas.description,
           inputSchema: schemas.input,
-          outputSchema: schemas.output,
         },
         async (input: unknown) => {
           const id = randomUUID();

@@ -3,6 +3,7 @@ import { TICKS_PER_SECOND, WORK_VISUAL_THEME_PRESETS } from '@linetest/contracts
 import {
   AlertCircleIcon,
   ArrowRight01Icon,
+  Cancel01Icon,
   EyeIcon,
   FileScriptIcon,
   SparklesIcon,
@@ -291,11 +292,147 @@ function summarizeCommandGroups(items: readonly CommandPresentation[]) {
   return [...counts.entries()].map(([label, count]) => ({ label, count }));
 }
 
+function CommandDetailBody({
+  described,
+  stagingScenePaths,
+}: {
+  described: readonly CommandPresentation[];
+  stagingScenePaths: readonly string[];
+}) {
+  return (
+    <div className={m.commandList} role="list">
+      {described.map((row, idx) => (
+        <div key={idx} className={m.commandRow} role="listitem">
+          <span className={m.cmdTag} data-kind={row.tone}>
+            {row.tag}
+          </span>
+          <span className={m.cmdTarget} title={row.target}>
+            {row.target}
+          </span>
+          {row.detail && <span className={m.cmdDetail}>{row.detail}</span>}
+        </div>
+      ))}
+      {stagingScenePaths.length > 0 && (
+        <div className={m.stagingList}>
+          {stagingScenePaths.map((path) => (
+            <code key={path} className={m.stagingPath} title={path}>
+              <Icon icon={FileScriptIcon} size={11} />
+              <span>{path}</span>
+            </code>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 单条已处理修改卡的紧凑单行条目：默认仅占一行，点开可回查具体变更明细。 */
+function CompactSettledCardRow({
+  card,
+  clipTitles,
+}: {
+  card: Card;
+  clipTitles?: ReadonlyMap<string, string> | undefined;
+}) {
+  const [open, setOpen] = useState(false);
+  const described = card.commands.map((cmd) => describeCommand(cmd, clipTitles));
+  const accepted = card.status === 'accepted';
+  return (
+    <article className={m.compactRow} data-status={card.status}>
+      <Button
+        size="xs"
+        variant="ghost"
+        className={m.compactToggle}
+        aria-expanded={open}
+        onClick={() => setOpen((prev) => !prev)}
+      >
+        <span className={m.compactIcon} data-status={card.status} aria-hidden="true">
+          <Icon icon={accepted ? Tick02Icon : Cancel01Icon} size={12} />
+        </span>
+        <span className={m.compactSummary} title={card.summary}>
+          {card.summary}
+        </span>
+        {described.length > 0 && <span className={m.compactCount}>{described.length} 项</span>}
+        <span className={m.compactStatus}>{STATUS_LABELS[card.status]}</span>
+        <span className={m.chevron} aria-hidden="true">
+          <Icon icon={ArrowRight01Icon} size={11} />
+        </span>
+      </Button>
+      {open && (described.length > 0 || card.stagingScenePaths.length > 0) && (
+        <CommandDetailBody described={described} stagingScenePaths={card.stagingScenePaths} />
+      )}
+    </article>
+  );
+}
+
+/**
+ * 同一轮回复中所有已自动生效或已审阅的修改卡，默认收成一行极简透明折叠条，
+ * 避免高权限自动成片时在对话流中堆叠大量卡片；点开后按紧凑单行逐条展开核查。
+ */
+export function SettledModificationsGroup({
+  cards,
+  clipTitles,
+}: {
+  cards: readonly Card[];
+  clipTitles?: ReadonlyMap<string, string> | undefined;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  if (cards.length === 0) return null;
+
+  const acceptedCount = cards.filter((c) => c.status === 'accepted').length;
+  const rejectedCount = cards.length - acceptedCount;
+  const totalCommands = cards.reduce((sum, c) => sum + c.commands.length, 0);
+
+  let label: string;
+  if (cards.length === 1 && cards[0]) {
+    const only = cards[0];
+    const prefix = only.status === 'accepted' ? '已应用修改' : '已拒绝修改';
+    label = `${prefix}：${only.summary}`;
+  } else if (rejectedCount === 0) {
+    label = `已应用 ${acceptedCount} 项修改`;
+  } else if (acceptedCount === 0) {
+    label = `已拒绝 ${rejectedCount} 项修改`;
+  } else {
+    label = `已应用 ${acceptedCount} 项 · 已拒绝 ${rejectedCount} 项修改`;
+  }
+
+  return (
+    <div className={m.settledGroup}>
+      <Button
+        size="xs"
+        variant="ghost"
+        className={m.settledToggle}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+      >
+        <span
+          className={m.compactIcon}
+          data-status={acceptedCount > 0 ? 'accepted' : 'rejected'}
+          aria-hidden="true"
+        >
+          <Icon icon={acceptedCount > 0 ? Tick02Icon : Cancel01Icon} size={12} />
+        </span>
+        <span className={m.settledLabel}>{label}</span>
+        {totalCommands > 0 && <span className={m.compactCount}>共 {totalCommands} 处变更</span>}
+        <span className={m.chevron} aria-hidden="true">
+          <Icon icon={ArrowRight01Icon} size={12} />
+        </span>
+      </Button>
+      {expanded && (
+        <div className={m.settledList}>
+          {cards.map((card) => (
+            <CompactSettledCardRow key={card.cardId} card={card} clipTitles={clipTitles} />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * 修改提案卡：
- * - 头部呈现提案摘要、状态徽标与按类别聚合的变更统计；
- * - 变更明细默认折叠，展开后在限高滚动区内以中文与秒数呈现，避免数十条命令撑爆对话流；
- * - 宿主卡片状态决定试看和定稿拦截，批量审阅期间暂停售理待审单卡的接受和拒绝。
+ * - 待审阅 / 定稿锁拦截：以瘦身卡片呈现（摘要与状态同行，变更明细与暂存路径收在折叠区内，保留试看、调参与审批）；
+ * - 已接受 / 已拒绝：压为紧凑单行条目，默认不占聊天流版面，点开可随时回查明细。
  */
 export function ModificationCardView({
   card,
@@ -315,18 +452,14 @@ export function ModificationCardView({
   const pending = card.status === 'pending';
   const preview = card.cardId === previewId;
 
+  if (!pending && !blocked) {
+    return <CompactSettledCardRow card={card} clipTitles={clipTitles} />;
+  }
+
   const described = card.commands.map((cmd) => describeCommand(cmd, clipTitles));
   const groups = summarizeCommandGroups(described);
 
-  const badgeTone = blocked
-    ? 'danger'
-    : preview
-      ? 'accent'
-      : pending
-        ? 'warning'
-        : card.status === 'accepted'
-          ? 'success'
-          : 'default';
+  const badgeTone = blocked ? 'danger' : preview ? 'accent' : 'warning';
   const badgeText = preview ? '正在试看' : STATUS_LABELS[card.status];
 
   const tune = (paramId: string, value: boolean | string | number) =>
@@ -336,18 +469,11 @@ export function ModificationCardView({
     <article className={m.card} data-status={card.status} data-preview={preview || undefined}>
       <header className={m.head}>
         <span className={m.headTitle}>
-          <Icon
-            icon={
-              blocked ? AlertCircleIcon : card.status === 'accepted' ? Tick02Icon : SparklesIcon
-            }
-            size={13}
-          />
-          <span>修改卡</span>
+          <Icon icon={blocked ? AlertCircleIcon : SparklesIcon} size={13} />
+          <strong className={m.summary}>{card.summary}</strong>
         </span>
         <Badge tone={badgeTone}>{badgeText}</Badge>
       </header>
-
-      <p className={m.summary}>{card.summary}</p>
 
       {blocked && (
         <p className={m.blockedNote}>
@@ -356,18 +482,7 @@ export function ModificationCardView({
         </p>
       )}
 
-      {groups.length > 0 && (
-        <div className={m.digestRow} aria-label="变更统计">
-          {groups.map((g) => (
-            <span key={g.label} className={m.digestChip}>
-              <span>{g.label}</span>
-              <span className={m.digestCount}>×{g.count}</span>
-            </span>
-          ))}
-        </div>
-      )}
-
-      {described.length > 0 && (
+      {(described.length > 0 || card.stagingScenePaths.length > 0) && (
         <div className={m.detailsWrap}>
           <Button
             size="xs"
@@ -380,33 +495,15 @@ export function ModificationCardView({
               <Icon icon={ArrowRight01Icon} size={12} />
             </span>
             <span>变更明细 · {described.length} 项</span>
+            {groups.length > 0 && (
+              <span className={m.inlineDigest}>
+                {groups.map((g) => `${g.label}×${g.count}`).join(' · ')}
+              </span>
+            )}
           </Button>
           {detailsOpen && (
-            <div className={m.commandList} role="list">
-              {described.map((row, idx) => (
-                <div key={idx} className={m.commandRow} role="listitem">
-                  <span className={m.cmdTag} data-kind={row.tone}>
-                    {row.tag}
-                  </span>
-                  <span className={m.cmdTarget} title={row.target}>
-                    {row.target}
-                  </span>
-                  {row.detail && <span className={m.cmdDetail}>{row.detail}</span>}
-                </div>
-              ))}
-            </div>
+            <CommandDetailBody described={described} stagingScenePaths={card.stagingScenePaths} />
           )}
-        </div>
-      )}
-
-      {card.stagingScenePaths.length > 0 && (
-        <div className={m.stagingList}>
-          {card.stagingScenePaths.map((path) => (
-            <code key={path} className={m.stagingPath} title={path}>
-              <Icon icon={FileScriptIcon} size={12} />
-              <span>{path}</span>
-            </code>
-          ))}
         </div>
       )}
 
@@ -449,48 +546,42 @@ export function ModificationCardView({
         </fieldset>
       )}
 
-      {(pending || blocked) && (
-        <div className={m.actions}>
-          <Button
-            size="sm"
-            variant="subtle"
-            className={preview ? m.previewActive : undefined}
-            disabled={blocked}
-            onClick={() =>
-              void send({
-                type: 'review_card',
-                cardId: card.cardId,
-                action: preview ? 'end_preview' : 'preview',
-              })
-            }
-          >
-            <Icon icon={EyeIcon} size={13} />
-            {preview ? '退出试看' : '试看'}
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            className={m.rejectBtn}
-            disabled={pending && batchAccepting}
-            onClick={() =>
-              void send({ type: 'review_card', cardId: card.cardId, action: 'reject' })
-            }
-          >
-            拒绝
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            className={m.acceptBtn}
-            disabled={blocked || batchAccepting}
-            onClick={() =>
-              void send({ type: 'review_card', cardId: card.cardId, action: 'accept' })
-            }
-          >
-            接受
-          </Button>
-        </div>
-      )}
+      <div className={m.actions}>
+        <Button
+          size="sm"
+          variant="subtle"
+          className={preview ? m.previewActive : undefined}
+          disabled={blocked}
+          onClick={() =>
+            void send({
+              type: 'review_card',
+              cardId: card.cardId,
+              action: preview ? 'end_preview' : 'preview',
+            })
+          }
+        >
+          <Icon icon={EyeIcon} size={13} />
+          {preview ? '退出试看' : '试看'}
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className={m.rejectBtn}
+          disabled={pending && batchAccepting}
+          onClick={() => void send({ type: 'review_card', cardId: card.cardId, action: 'reject' })}
+        >
+          拒绝
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          className={m.acceptBtn}
+          disabled={blocked || batchAccepting}
+          onClick={() => void send({ type: 'review_card', cardId: card.cardId, action: 'accept' })}
+        >
+          接受
+        </Button>
+      </div>
     </article>
   );
 }

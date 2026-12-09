@@ -1,9 +1,9 @@
 .card {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 13px;
-  border-radius: 12px;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
   border: 1px solid var(--ui-border);
   background: var(--ui-panel);
   min-width: 0;
@@ -19,56 +19,37 @@
   border-color: color-mix(in srgb, var(--ui-danger) 42%, var(--ui-border));
 }
 
-.card[data-status='accepted'],
-.card[data-status='rejected'] {
-  background: color-mix(in srgb, var(--ui-panel) 65%, var(--ui-background));
-}
-
 .head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
 }
 
 .headTitle {
   display: inline-flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--ui-muted);
   min-width: 0;
 }
 
 .headTitle svg {
   color: var(--ui-accent);
   flex: none;
+  margin-top: 3px;
 }
 
 .card[data-status='blocked_by_lock'] .headTitle svg {
   color: var(--ui-danger);
 }
 
-.card[data-status='accepted'] .headTitle svg {
-  color: var(--ui-success);
-}
-
-.card[data-status='rejected'] .headTitle svg {
-  color: var(--ui-muted);
-}
-
 .summary {
   margin: 0;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.52;
+  font-size: 12.5px;
+  font-weight: 560;
+  line-height: 1.45;
   color: var(--ui-text);
   word-break: break-word;
-}
-
-.card[data-status='rejected'] .summary {
-  color: var(--ui-muted);
 }
 
 .blockedNote {
@@ -76,10 +57,10 @@
   align-items: flex-start;
   gap: 6px;
   margin: 0;
-  padding: 7px 9px;
-  border-radius: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
   font-size: 11.5px;
-  line-height: 1.45;
+  line-height: 1.4;
   color: var(--ui-danger);
   background: color-mix(in srgb, var(--ui-danger) 10%, transparent);
   border: 1px solid color-mix(in srgb, var(--ui-danger) 24%, transparent);
@@ -90,42 +71,16 @@
   margin-top: 2px;
 }
 
-.digestRow {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-}
-
-.digestChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 21px;
-  padding: 0 7px;
-  border-radius: 6px;
-  font-size: 11px;
-  line-height: 1;
-  color: var(--ui-muted);
-  background: var(--ui-background);
-  border: 1px solid var(--ui-line);
-  font-variant-numeric: tabular-nums;
-}
-
-.digestCount {
-  color: var(--ui-text);
-  font-weight: 600;
-}
-
 .detailsWrap {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
 }
 
 .detailsToggle {
   align-self: flex-start;
-  height: 24px;
+  max-width: 100%;
+  height: 22px;
   padding: 0 6px;
   margin-left: -6px;
   border-radius: 6px;
@@ -140,18 +95,30 @@
   background: var(--ui-hover);
 }
 
+.inlineDigest {
+  font-size: 11px;
+  color: var(--ui-muted);
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .chevron {
   display: inline-flex;
   align-items: center;
+  flex: none;
   transition: transform 0.14s ease;
 }
 
-.detailsToggle[aria-expanded='true'] .chevron {
+.detailsToggle[aria-expanded='true'] .chevron,
+.settledToggle[aria-expanded='true'] .chevron,
+.compactToggle[aria-expanded='true'] .chevron {
   transform: rotate(90deg);
 }
 
 .commandList {
-  max-height: 196px;
+  max-height: 180px;
   overflow-y: auto;
   border-radius: 8px;
   border: 1px solid var(--ui-line);
@@ -223,20 +190,22 @@
 .stagingList {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px;
+  padding: 4px 6px 2px;
+  border-top: 1px solid var(--ui-line);
+  margin-top: 2px;
 }
 
 .stagingPath {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   max-width: 100%;
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: var(--ui-background);
-  border: 1px solid var(--ui-line);
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--ui-panel);
   color: var(--ui-muted);
-  font: 11px/1.3 var(--ui-mono);
+  font: 10.5px/1.3 var(--ui-mono);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -279,7 +248,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-top: 9px;
+  padding-top: 7px;
   border-top: 1px solid var(--ui-line);
 }
 
@@ -300,5 +269,102 @@
 
 .acceptBtn {
   margin-left: auto;
-  min-width: 68px;
+  min-width: 64px;
+}
+
+/* 已处理修改卡：单行聚合折叠条 + 展开后的紧凑单行列表 */
+.settledGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.settledToggle {
+  align-self: flex-start;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+  gap: 5px;
+}
+
+.settledToggle:hover:enabled {
+  color: var(--ui-text);
+  background: var(--ui-hover);
+}
+
+.settledLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settledList {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 10px;
+  border-left: 1px solid var(--ui-line);
+}
+
+.compactRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.compactToggle {
+  width: 100%;
+  justify-content: flex-start;
+  height: 24px;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--ui-text);
+  gap: 6px;
+}
+
+.compactToggle:hover:enabled {
+  background: var(--ui-hover);
+}
+
+.compactIcon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: var(--ui-muted);
+}
+
+.compactIcon[data-status='accepted'] {
+  color: var(--ui-success);
+}
+
+.compactIcon[data-status='rejected'] {
+  color: var(--ui-muted);
+}
+
+.compactSummary {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compactRow[data-status='rejected'] .compactSummary {
+  color: var(--ui-muted);
+}
+
+.compactCount,
+.compactStatus {
+  flex: none;
+  font-size: 11px;
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
 }

@@ -817,3 +817,68 @@ it('点击全部接受时禁用待审单卡操作，后续卡受定稿阻挡便�
   draw();
   expect(cardButtons().every(({ disabled }) => !disabled)).toBe(true);
 });
+
+it('已自动生效或已处理的修改卡聚合成一行折叠摘要，仅保留待审阅与定稿锁拦截卡片', () => {
+  const base = fixture('base');
+  const sample = base.session.messages
+    .flatMap((m) => m.items)
+    .find((it) => it.kind === 'modification');
+  if (!sample) throw new Error('缺少示例修改卡');
+  const acceptedA = {
+    ...sample.card,
+    cardId: 'acc-1',
+    summary: '片头小标题放大',
+    status: 'accepted' as const,
+    stagingScenePaths: ['scenes/.staging/orbit-title.ts'],
+  };
+  const acceptedB = {
+    ...sample.card,
+    cardId: 'acc-2',
+    summary: '放大读取标签与词元字格',
+    status: 'accepted' as const,
+    stagingScenePaths: ['scenes/.staging/weight-stream.ts'],
+  };
+  const pendingCard = {
+    ...sample.card,
+    cardId: 'pend-1',
+    summary: '需要确认的片尾转场',
+    status: 'pending' as const,
+    stagingScenePaths: ['scenes/.staging/outro.ts'],
+  };
+  const snapshot = {
+    ...base,
+    session: {
+      ...base.session,
+      messages: [
+        {
+          id: 'turn-1',
+          role: 'agent' as const,
+          items: [
+            { kind: 'text' as const, text: '已完成自动排版优化。' },
+            { kind: 'modification' as const, card: acceptedA },
+            { kind: 'modification' as const, card: acceptedB },
+            { kind: 'modification' as const, card: pendingCard },
+          ],
+        },
+      ],
+    },
+  };
+  const html = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={snapshot}
+      send={send}
+      clip={undefined}
+      selection={undefined}
+      clearSelection={vi.fn()}
+      frame={0}
+    />,
+  );
+  // 已接受的 2 张卡聚合成一行默认折叠摘要，不占大卡片也不外露 .staging 路径。
+  expect(html).toContain('已应用 2 项修改');
+  expect(html).not.toContain('scenes/.staging/orbit-title.ts');
+  expect(html).not.toContain('scenes/.staging/weight-stream.ts');
+  // 待审阅卡仍然保留交互入口，但默认不外露 .staging 路径。
+  expect(html).toContain('需要确认的片尾转场');
+  expect(html).toContain('待审阅');
+  expect(html).not.toContain('scenes/.staging/outro.ts');
+});

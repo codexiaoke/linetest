@@ -25,6 +25,7 @@ import {
   isDirectorWorkEmpty,
   type DirectorStylePreset,
 } from './director-presets';
+import { SettledModificationsGroup } from './ModificationCardView';
 import { ModificationReviewBar } from './ModificationReviewBar';
 import type { Card } from './card-responses';
 import { ProviderGlyph } from './ProviderGlyph';
@@ -479,12 +480,28 @@ function ConversationPanel({
                   );
                 }
                 const copyText = block.finalText.trim();
+                const settledModifications = block.cards.flatMap((item) =>
+                  item.kind === 'modification' &&
+                  (item.card.status === 'accepted' || item.card.status === 'rejected')
+                    ? [item.card]
+                    : [],
+                );
+                const actionableCards = block.cards.filter(
+                  (item) =>
+                    item.kind !== 'modification' ||
+                    item.card.status === 'pending' ||
+                    item.card.status === 'blocked_by_lock',
+                );
                 return (
                   <section key={block.id} className={cards.message} data-role="agent">
                     <div className={cards.messageBody}>
                       <WorkLogGroup turn={block} />
                       {copyText && <ChatMarkdown text={block.finalText} variant="prose" />}
-                      {block.cards.map((item, i) => (
+                      <SettledModificationsGroup
+                        cards={settledModifications}
+                        clipTitles={clipTitles}
+                      />
+                      {actionableCards.map((item, i) => (
                         <ChatItemView
                           key={
                             'requestId' in item

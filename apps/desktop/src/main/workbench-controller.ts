@@ -15,6 +15,7 @@ import {
   IdSchema,
   mediaTrackKind,
   NarrationPayloadSchema,
+  ProjectCoverKindSchema,
   PublishedScenePathSchema,
   SafeHttpsUrlSchema,
   SfxPresetIdSchema,
@@ -29,6 +30,8 @@ import {
   type ExportPreset,
   type PreferredAgent,
   type PortraitReflowWarning,
+  type ProjectCover,
+  type ProjectCoverKind,
   type ProposedCommand,
   type SessionConfigItem,
   type SpeechProfile,
@@ -98,6 +101,8 @@ import { nativeCaptureRunner, type CaptureRunner } from './mac-capture-runner.js
 import { registeredCaptureEvents } from './capture-events.js';
 import { trimCaptureIdles } from './capture-edit.js';
 import { CourseService } from './course-service.js';
+import { courseEpisodeDirectory } from './course-repository.js';
+import { ProjectCoverService } from './project-cover.js';
 import { ensureVideoProxy } from './proxy-manager.js';
 import { DirectorSkillsLoader } from './skills-loader.js';
 import { UpdateService } from './update-service.js';
@@ -211,6 +216,7 @@ interface HostOptions {
   chooseDirectory?: () => Promise<string | undefined>;
   chooseCourseDirectory?: (action: 'create_course' | 'open_course') => Promise<string | undefined>;
   chooseAssetFile?: () => Promise<string | undefined>;
+  chooseCoverImageFile?: () => Promise<string | undefined>;
   detectAgents?: () => Promise<readonly PreferredAgent[]>;
   /** 打开作品或切换通道后是否自动后台预热 ACP 会话并启用本机配置缓存预填充。 */
   autoConnectAgent?: boolean;
@@ -267,9 +273,15 @@ export class WorkbenchHostController {
   private lifecycle: Promise<void> = Promise.resolve();
   private closed = false;
   private readonly shutdown = new AbortController();
+  private readonly covers: ProjectCoverService;
+  private coverRevision = 0;
   private speechPreview: { profileId: string; abort: AbortController } | undefined;
   constructor(private readonly options: HostOptions = {}) {
     this.config = options.config ?? new AppConfigStore();
+    this.covers = new ProjectCoverService({
+      frames: options.frames ?? unavailableFrames,
+      signal: this.shutdown.signal,
+    });
     this.course = new CourseService(this.config.path);
     this.preferences = this.config.read();
     this.appVersion = options.appVersion ?? '0.1.0';
@@ -374,6 +386,10 @@ export class WorkbenchHostController {
       pendingSeekTick: opened?.pendingSeek?.tick,
       pendingSeekId: opened?.pendingSeek?.id,
       jobs: editor?.repo.index.jobs() ?? [],
+      coverRevision: this.coverRevision,
+      currentWorkHasCustomCover: editor
+        ? this.covers.hasCustomCover('work', editor.repo.directory)
+        : false,
       preferredAgent: this.preferences.preferredAgent,
       agentPermissionMode: this.preferences.agentPermissionMode,
       detectedAgents: this.detectedAgents,
@@ -660,6 +676,7 @@ export class WorkbenchHostController {
       }
     } finally {
       current.editor.repo.close();
+      this.coverRevision++;
     }
   }
   private async open(
@@ -1177,6 +1194,52 @@ export class WorkbenchHostController {
     this.lifecycle = result.catch(() => {});
     return result;
   }
+  /** 仅允许读取或修改已登记的最近作品/课程、当前打开作品及当前课程下课节的封面。 */
+  private authorizeCoverDirectory(kind: ProjectCoverKind, directory: string): string {
+    const allowed = new Set<string>();
+    const add = (candidate: string | undefined) => {
+      if (!candidate) return;
+      allowed.add(candidate);
+      try {
+        allowed.add(realpathSync.native(candidate));
+      } catch {
+        // 已删除或尚未就绪的历史目录仍保留原始登记值用于校验。
+      }
+    };
+    if (kind === 'work') {
+      for (const entry of this.preferences.recentWorks) add(entry.path);
+      add(this.current?.editor.repo.directory);
+      const course = this.courseSnapshot();
+      if (course) {
+        for (const episode of course.episodes) {
+          try {
+            add(courseEpisodeDirectory(course.courseDirectory, episode.relativeDir));
+          } catch {
+            // 忽略异常课节目录，避免阻断其他有效封面。
+          }
+        }
+      }
+    } else {
+      for (const entry of this.preferences.recentCourses) add(entry.path);
+      add(this.courseSnapshot()?.courseDirectory);
+    }
+    let canonical = directory;
+    try {
+      canonical = realpathSync.native(directory);
+    } catch {
+      // 目录不存在时仍必须先过白名单，防止枚举磁盘路径。
+    }
+    if (!allowed.has(directory) && !allowed.has(canonical))
+      throw new Error('拒绝访问未登记作品或课程的封面路径');
+    return canonical;
+  }
+  /** 读取已登记作品或课程封面：优先自定义封面，缺省生成并缓存默认第一帧。 */
+  async readProjectCover(rawKind: unknown, rawDirectory: unknown): Promise<ProjectCover | null> {
+    if (this.closed) throw new Error('工作台已关闭');
+    const kind = ProjectCoverKindSchema.parse(rawKind);
+    const directory = this.authorizeCoverDirectory(kind, IdSchema.parse(rawDirectory));
+    return this.covers.readCover(kind, directory);
+  }
   /** 正式素材按清单寻址；待审配音仅在工作台正在试看该卡时可读取。 */
   async readAsset(raw: unknown) {
     const id = IdSchema.parse(raw);
@@ -1675,6 +1738,22 @@ export class WorkbenchHostController {
       this.broadcast();
       return;
     }
+    if (req.type === 'set_project_cover') {
+      const directory = this.authorizeCoverDirectory(req.kind, req.directory);
+      const filePath = req.filePath ?? (await this.options.chooseCoverImageFile?.());
+      if (!filePath) return;
+      this.covers.setCustomCoverFromFile(req.kind, directory, filePath);
+      this.coverRevision++;
+      this.broadcast();
+      return;
+    }
+    if (req.type === 'clear_project_cover') {
+      const directory = this.authorizeCoverDirectory(req.kind, req.directory);
+      this.covers.clearCustomCover(req.kind, directory);
+      this.coverRevision++;
+      this.broadcast();
+      return;
+    }
     const current = this.current;
     if (!current) throw new Error('请先打开作品');
     if (req.type === 'cancel_capture') return current.capture.cancel();
@@ -1699,6 +1778,27 @@ export class WorkbenchHostController {
         current.snapshots.unshift(repo.saveSnapshot(req.label));
         this.broadcast();
         return;
+      case 'set_work_cover_frame': {
+        if (editor.view().status !== 'base') throw new Error('退出试看后才能将当前帧设为封面');
+        const frames = this.options.frames ?? unavailableFrames;
+        const result = await frames.inspect(
+          repo.work,
+          { frameIndices: [req.frameIndex], aspectRatio: repo.work.aspectRatio },
+          AbortSignal.any([current.media.signal, this.shutdown.signal]),
+          repo.directory,
+        );
+        const first = result.frames[0];
+        if (!first?.image.data) throw new Error('无法渲染当前帧作为封面');
+        this.assertOpen(current, current.media.signal);
+        await this.covers.setCustomCoverFromFramePng(
+          'work',
+          repo.directory,
+          Buffer.from(first.image.data, 'base64'),
+        );
+        this.coverRevision++;
+        this.broadcast();
+        return;
+      }
       case 'restore_snapshot':
         return editor.edit(repo.readSnapshot(req.snapshotId));
       case 'review_card':

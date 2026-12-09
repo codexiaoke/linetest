@@ -305,6 +305,10 @@ export const WorkbenchSnapshotSchema = z
     speechProfiles: z.array(SpeechProfileSummarySchema).default([]),
     activeSpeechProfileId: IdSchema.nullable().default(null),
     jobs: z.array(JobRecordSchema),
+    /** 作品或课程封面发生变化时递增，供首页与课程总览即时刷新缩略图缓存。 */
+    coverRevision: z.int().nonnegative().default(0),
+    /** 当前打开的作品是否已设置自定义封面，供工具栏菜单决定是否展示恢复默认首帧。 */
+    currentWorkHasCustomCover: z.boolean().default(false),
     uiTheme: z.enum(['dark', 'light']),
   })
   .transform(freezeTree);
@@ -314,6 +318,20 @@ export type WorkbenchSnapshot = z.infer<typeof WorkbenchSnapshotSchema>;
 export type ResolvedTimeline = z.infer<typeof ResolvedTimelineSchema>;
 /** 一项可观察的后台任务。 */
 export type JobRecord = z.infer<typeof JobRecordSchema>;
+
+/** 封面归属类型：单集作品或系列课程。 */
+export const ProjectCoverKindSchema = z.enum(['work', 'course']);
+/** 封面归属类型。 */
+export type ProjectCoverKind = z.infer<typeof ProjectCoverKindSchema>;
+
+/** 首页与课程总览展示的封面载荷：来源区分创作者自定义图片与自动抽取的默认首帧。 */
+export const ProjectCoverSchema = z.strictObject({
+  mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']),
+  bytes: z.instanceof(Uint8Array),
+  source: z.enum(['custom', 'first_frame']),
+});
+/** 解析后的项目封面二进制与来源。 */
+export type ProjectCover = z.infer<typeof ProjectCoverSchema>;
 
 /** 媒体窄桥只传输登记素材的二进制内容及其受支持的类型。 */
 export const AssetBinarySchema = z.strictObject({
@@ -393,6 +411,24 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('retake_capture') }),
   z.strictObject({ type: z.literal('trim_capture_idles'), clipId: IdSchema }),
   z.strictObject({ type: z.literal('remove_recent_work'), path: IdSchema }),
+  /** 为单集作品或系列课程设置自定义封面；缺省 filePath 时由宿主弹出本地图片选择器。 */
+  z.strictObject({
+    type: z.literal('set_project_cover'),
+    kind: ProjectCoverKindSchema,
+    directory: IdSchema,
+    filePath: IdSchema.optional(),
+  }),
+  /** 移除单集作品或系列课程的自定义封面，恢复使用默认第一帧。 */
+  z.strictObject({
+    type: z.literal('clear_project_cover'),
+    kind: ProjectCoverKindSchema,
+    directory: IdSchema,
+  }),
+  /** 将当前打开作品的指定帧渲染并保存为该作品的自定义封面。 */
+  z.strictObject({
+    type: z.literal('set_work_cover_frame'),
+    frameIndex: FrameIndexSchema,
+  }),
   z.strictObject({ type: z.literal('create_snapshot'), label: IdSchema }),
   z.strictObject({ type: z.literal('restore_snapshot'), snapshotId: IdSchema }),
   z.strictObject({
@@ -592,6 +628,8 @@ export interface DesktopBridgeApi {
   readCaptureEvents?(assetId: string): Promise<CaptureEvents>;
   /** 只按当前作品登记 ID 读取，失效引用或不可读的文件会被拒绝。 */
   readAsset?(assetId: string): Promise<{ mimeType: string; bytes: Uint8Array }>;
+  /** 读取已登记作品或课程的封面（优先自定义封面，缺省抽取第一帧；空作品返回 null）。 */
+  readProjectCover?(kind: ProjectCoverKind, directory: string): Promise<ProjectCover | null>;
   /** 读取并编译当前作品引用的自定义画面纯 JS 源码，仅限 `scenes/` 与试看暂存区。 */
   readCustomScene?(scenePath: string): Promise<string>;
   /** 读取当前作品引用的自定义画面原始源码文本（保留 TypeScript 注释与格式），供工作台代码弹框查看。 */

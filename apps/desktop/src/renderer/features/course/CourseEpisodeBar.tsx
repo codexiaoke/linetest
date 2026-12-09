@@ -7,6 +7,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import type { CourseSnapshot } from '@linetest/contracts';
 import { timecode, type Send } from '../../shared/model';
+import { useProjectCover } from '../../shared/state';
 import { Button, Icon } from '../../shared/ui';
 import { CourseProvenancePanel } from './CourseProvenancePanel';
 import { CreateEpisodeDialog } from './CreateEpisodeDialog';
@@ -15,15 +16,24 @@ import s from './CourseWorkspace.module.css';
 function EpisodeCover({
   index,
   durationTicks,
+  directory,
+  coverRevision,
 }: {
   index: number;
   durationTicks: number | undefined;
+  directory: string | undefined;
+  coverRevision: number;
 }) {
+  const cover = useProjectCover('work', directory, coverRevision);
   return (
-    <span className={s.cover}>
-      <span className={s.coverArt} aria-hidden="true">
-        <span className={s.coverFrame} />
-      </span>
+    <span className={s.cover} data-cover-source={cover?.source}>
+      {cover ? (
+        <img className={s.coverImage} src={cover.url} alt="" draggable={false} />
+      ) : (
+        <span className={s.coverArt} aria-hidden="true">
+          <span className={s.coverFrame} />
+        </span>
+      )}
       <span className={s.episodeNumber}>第 {index + 1} 集</span>
       {durationTicks !== undefined && (
         <>
@@ -39,10 +49,12 @@ function EpisodeCover({
 
 function EpisodeList({
   course,
+  coverRevision,
   send,
   overview,
 }: {
   course: CourseSnapshot;
+  coverRevision: number;
   send: Send;
   overview: boolean;
 }) {
@@ -73,6 +85,12 @@ function EpisodeList({
               <EpisodeCover
                 index={index}
                 durationTicks={episode.exists ? episode.durationTicks : undefined}
+                directory={
+                  episode.exists
+                    ? course.courseDirectory.replace(/[/\\]+$/, '') + '/' + episode.relativeDir
+                    : undefined
+                }
+                coverRevision={coverRevision}
               />
             )}
             <span className={overview ? s.cardMeta : s.episodeMeta}>
@@ -137,11 +155,13 @@ function CourseSummary({ episodes }: { episodes: CourseSnapshot['episodes'] }) {
 /** 课程数据直接来自快照。未打开课节时同一入口以课程总览展示。 */
 export function CourseEpisodeBar({
   course,
+  coverRevision = 0,
   send,
   overview = false,
   previewing = false,
 }: {
   course: CourseSnapshot;
+  coverRevision?: number;
   send: Send;
   overview?: boolean;
   previewing?: boolean;
@@ -215,7 +235,14 @@ export function CourseEpisodeBar({
           <Button onClick={closeCourse}>关闭课程</Button>
         </div>
       </div>
-      {episodes.length > 0 && <EpisodeList course={course} send={send} overview={overview} />}
+      {episodes.length > 0 && (
+        <EpisodeList
+          course={course}
+          coverRevision={coverRevision}
+          send={send}
+          overview={overview}
+        />
+      )}
       {episodes.length === 0 &&
         (overview ? (
           <div className={s.emptyGallery}>

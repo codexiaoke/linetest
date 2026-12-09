@@ -8,6 +8,8 @@ import {
   ExportPreflightSchema,
   IdSchema,
   DesktopRequestSchema,
+  ProjectCoverKindSchema,
+  ProjectCoverSchema,
   SfxPresetIdSchema,
   WorkbenchSnapshotSchema,
   type DesktopBridgeApi,
@@ -35,6 +37,14 @@ const bridge: DesktopBridgeApi = {
   async readAsset(assetId) {
     const raw: unknown = await ipcRenderer.invoke('workbench:asset', IdSchema.parse(assetId));
     return AssetBinarySchema.parse(raw);
+  },
+  async readProjectCover(kind, directory) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:project-cover',
+      ProjectCoverKindSchema.parse(kind),
+      IdSchema.parse(directory),
+    );
+    return raw === null ? null : ProjectCoverSchema.parse(raw);
   },
   async previewSpeechProfile(profileId, sampleText) {
     if (sampleText !== undefined && typeof sampleText !== 'string')

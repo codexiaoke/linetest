@@ -167,6 +167,7 @@ export function WorkbenchPage({
       {/* 录屏选择器接管模态层时，卸载顶栏旧弹窗及其 inert 与焦点控制。 */}
       <TopToolbar
         key={captureOpen ? 'capture' : 'toolbar'}
+        frame={frame}
         tick={tick}
         openSettings={openSettings}
         snapshot={snapshot}

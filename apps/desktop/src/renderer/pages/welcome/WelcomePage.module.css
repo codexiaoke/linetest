@@ -277,6 +277,7 @@
   display: grid;
   place-items: center;
   aspect-ratio: 16 / 9;
+  overflow: hidden;
   border-bottom: 1px solid var(--ui-line);
   background:
     radial-gradient(ellipse at 68% 18%, var(--ui-tint), transparent 65%),
@@ -288,6 +289,38 @@
     var(--ui-monitor),
     color-mix(in srgb, var(--ui-overlay) 23%, var(--ui-raised))
   );
+}
+.coverImage {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.coverBackdrop {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(18px) saturate(1.1);
+  transform: scale(1.18);
+  opacity: 0.52;
+  pointer-events: none;
+}
+.coverImagePortrait {
+  position: absolute;
+  inset-block: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  height: 100%;
+  max-width: 100%;
+  width: auto;
+  object-fit: contain;
+  display: block;
+  box-shadow: var(--ui-hud-shadow);
 }
 .coverArt {
   display: grid;
@@ -337,10 +370,12 @@
   position: absolute;
   top: 9px;
   left: 9px;
+  z-index: 2;
   padding: 4px 6px;
   border: 1px solid var(--ui-border);
   border-radius: 6px;
-  background: var(--ui-panel);
+  background: color-mix(in srgb, var(--ui-panel) 84%, transparent);
+  backdrop-filter: blur(8px);
   color: var(--ui-text);
   font-size: 11px;
 }
@@ -363,27 +398,40 @@
   color: var(--ui-muted);
   font-size: 11px;
 }
-.card .remove {
+.cardActions {
   position: absolute;
   top: 8px;
   right: 8px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.card .cardAction,
+.card .remove {
   width: 26px;
   height: 26px;
   border: 1px solid var(--ui-border);
   border-radius: 50%;
-  background: var(--ui-panel);
+  background: color-mix(in srgb, var(--ui-panel) 86%, transparent);
+  backdrop-filter: blur(8px);
+}
+.card .cardAction:hover:enabled {
+  color: var(--ui-accent);
+  border-color: var(--ui-accent-border);
+  background: var(--ui-raised);
 }
 .card .remove:hover:enabled {
   color: var(--ui-danger);
   background: var(--ui-raised);
 }
 @media (hover: hover) {
-  .remove {
+  .cardActions {
     opacity: 0;
     transition: opacity 160ms ease;
   }
-  .card:hover .remove,
-  .card:focus-within .remove {
+  .card:hover .cardActions,
+  .card:focus-within .cardActions {
     opacity: 1;
   }
 }
@@ -423,7 +471,7 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .card,
-  .remove {
+  .cardActions {
     transition: none;
   }
   .card:hover,

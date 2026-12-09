@@ -8,6 +8,7 @@ import {
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
+import { CoverBridge, CoverBridgeContext } from '../../../shared/state';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { WelcomeLaunch } from '../WelcomeLaunch';
@@ -284,6 +285,63 @@ it('课程已打开但尚无课节时，在欢迎页显示课程总览和首节�
   expect(html).toContain('创建第一节课');
   expect(html).not.toContain('最近项目');
   expect(html).not.toContain('开始创作');
+});
+
+it('展示作品封面与竖屏模糊底板，支持自定义封面和恢复默认首帧', async () => {
+  const send = sender();
+  const bridge = new CoverBridge({
+    readProjectCover: async (kind, directory) => {
+      if (kind === 'work' && directory === workPath)
+        return { mimeType: 'image/png', bytes: new Uint8Array([1, 2, 3]), source: 'custom' };
+      if (kind === 'work' && directory === '/tmp/cache-debug')
+        return { mimeType: 'image/jpeg', bytes: new Uint8Array([4, 5, 6]), source: 'first_frame' };
+      return null;
+    },
+  });
+  let seq = 0;
+  const createUrl = vi
+    .spyOn(URL, 'createObjectURL')
+    .mockImplementation(() => `blob:cover-${++seq}`);
+  const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  try {
+    await bridge.read('work', workPath, 0);
+    await bridge.read('work', '/tmp/cache-debug', 0);
+    const buttons = vi.spyOn(ui, 'Button');
+    const html = renderToStaticMarkup(
+      <CoverBridgeContext.Provider value={bridge}>
+        <WelcomePage snapshot={populated} send={send} openSettings={vi.fn()} />
+      </CoverBridgeContext.Provider>,
+    );
+    const renderedButtons = buttons.mock.calls.map(([props]) => props);
+    buttons.mockRestore();
+
+    expect(html).toContain('data-cover-source="custom"');
+    expect(html).toContain('data-cover-source="first_frame"');
+    expect(html).toContain('data-portrait="true"');
+    expect(html).toContain('src="blob:cover-1"');
+    expect(html).toContain('src="blob:cover-2"');
+    expect(html).toContain('aria-label="恢复默认首帧 二分查找"');
+    expect(html).not.toContain('aria-label="恢复默认首帧 请求排查"');
+
+    const customBtn = renderedButtons.find(
+      (props) => props['aria-label'] === '自定义封面 二分查找',
+    );
+    const resetBtn = renderedButtons.find(
+      (props) => props['aria-label'] === '恢复默认首帧 二分查找',
+    );
+    expect(customBtn?.onClick).toBeDefined();
+    expect(resetBtn?.onClick).toBeDefined();
+    if (customBtn?.onClick) await Reflect.apply(customBtn.onClick, undefined, []);
+    if (resetBtn?.onClick) await Reflect.apply(resetBtn.onClick, undefined, []);
+    expect(send.mock.calls.map(([request]) => request)).toEqual([
+      { type: 'set_project_cover', kind: 'work', directory: workPath },
+      { type: 'clear_project_cover', kind: 'work', directory: workPath },
+    ]);
+  } finally {
+    bridge.dispose();
+    createUrl.mockRestore();
+    revokeUrl.mockRestore();
+  }
 });
 
 it('欢迎页样式通过语义变量着色', () => {

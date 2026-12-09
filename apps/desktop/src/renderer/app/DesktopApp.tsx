@@ -13,6 +13,8 @@ import {
   AudioPreviewBridgeContext,
   CaptureBridge,
   CaptureBridgeContext,
+  CoverBridge,
+  CoverBridgeContext,
   SceneBridge,
   SceneBridgeContext,
 } from '../shared/state';
@@ -111,27 +113,36 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
   );
   const sceneBridge = useMemo(() => (key ? new SceneBridge(bridge) : undefined), [key, bridge]);
   const audioPreview = useMemo(() => new AudioPreviewBridge(bridge), [bridge]);
+  const coverBridge = useMemo(() => new CoverBridge(bridge), [bridge]);
+  useEffect(() => () => coverBridge.dispose(), [coverBridge]);
   useLayoutEffect(() => cache?.retain(assets ?? []), [cache, assets]);
   return (
     <ErrorContext.Provider value={{ message: error, dismiss: () => setError('') }}>
-      <AudioPreviewBridgeContext.Provider value={audioPreview}>
-        <CaptureBridgeContext.Provider value={capture}>
-          <SceneBridgeContext.Provider value={sceneBridge}>
-            <AssetReaderContext.Provider value={cache}>
-              <WorkbenchRoot snapshot={snapshot} hud={hud}>
-                {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
-                {!hud &&
-                  (snapshot ? (
-                    <AppRouter session={session} snapshot={snapshot} send={send} report={report} />
-                  ) : (
-                    <StartupSplash error={error} onReload={() => window.location.reload()} />
-                  ))}
-                <ErrorBanner />
-              </WorkbenchRoot>
-            </AssetReaderContext.Provider>
-          </SceneBridgeContext.Provider>
-        </CaptureBridgeContext.Provider>
-      </AudioPreviewBridgeContext.Provider>
+      <CoverBridgeContext.Provider value={coverBridge}>
+        <AudioPreviewBridgeContext.Provider value={audioPreview}>
+          <CaptureBridgeContext.Provider value={capture}>
+            <SceneBridgeContext.Provider value={sceneBridge}>
+              <AssetReaderContext.Provider value={cache}>
+                <WorkbenchRoot snapshot={snapshot} hud={hud}>
+                  {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
+                  {!hud &&
+                    (snapshot ? (
+                      <AppRouter
+                        session={session}
+                        snapshot={snapshot}
+                        send={send}
+                        report={report}
+                      />
+                    ) : (
+                      <StartupSplash error={error} onReload={() => window.location.reload()} />
+                    ))}
+                  <ErrorBanner />
+                </WorkbenchRoot>
+              </AssetReaderContext.Provider>
+            </SceneBridgeContext.Provider>
+          </CaptureBridgeContext.Provider>
+        </AudioPreviewBridgeContext.Provider>
+      </CoverBridgeContext.Provider>
     </ErrorContext.Provider>
   );
 }

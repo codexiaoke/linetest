@@ -10,9 +10,11 @@ import {
 import { useEffect, useState } from 'react';
 import {
   FolderOpenIcon,
+  Image01Icon,
   PlusSignIcon,
   PanelLeftIcon,
   PanelRightIcon,
+  RefreshIcon,
   Undo02Icon,
   Redo02Icon,
   RecordIcon,
@@ -24,6 +26,7 @@ import {
   Time03Icon,
   Task01Icon,
   TextAlignLeftIcon,
+  Film01Icon,
 } from '@hugeicons/core-free-icons';
 import {
   WORK_VISUAL_THEME_PRESETS,
@@ -131,10 +134,12 @@ export function TopToolbar({
   send,
   session: { position, update },
   openSettings,
+  frame = 0,
   tick,
   captureOpen,
   onCaptureOpenChange,
 }: {
+  frame?: number;
   tick: number;
   snapshot: WorkbenchSnapshot;
   view: WorkView;
@@ -266,6 +271,45 @@ export function TopToolbar({
                       icon: TextAlignLeftIcon,
                       run: () => void send({ type: 'export_subtitles', format }),
                     })),
+                    {
+                      label: '将当前帧设为封面',
+                      icon: Film01Icon,
+                      groupStart: true,
+                      run: () => void send({ type: 'set_work_cover_frame', frameIndex: frame }),
+                    },
+                    ...(view.workDirectory
+                      ? (() => {
+                          const workDir = view.workDirectory;
+                          return [
+                            {
+                              label: snapshot.currentWorkHasCustomCover
+                                ? '更换自定义封面…'
+                                : '自定义封面…',
+                              icon: Image01Icon,
+                              run: () =>
+                                void send({
+                                  type: 'set_project_cover',
+                                  kind: 'work',
+                                  directory: workDir,
+                                }),
+                            },
+                            ...(snapshot.currentWorkHasCustomCover
+                              ? [
+                                  {
+                                    label: '恢复默认首帧封面',
+                                    icon: RefreshIcon,
+                                    run: () =>
+                                      void send({
+                                        type: 'clear_project_cover',
+                                        kind: 'work',
+                                        directory: workDir,
+                                      }),
+                                  },
+                                ]
+                              : []),
+                          ];
+                        })()
+                      : []),
                   ]
                 : []),
               { label: '新建作品', icon: PlusSignIcon, run: () => setPanel('create') },

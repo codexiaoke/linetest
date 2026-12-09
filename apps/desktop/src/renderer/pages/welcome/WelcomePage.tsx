@@ -3,13 +3,16 @@ import type { RecentWorkEntry, WorkbenchSnapshot } from '@linetest/contracts';
 import {
   Cancel01Icon,
   Film01Icon,
+  Image01Icon,
   Layers01Icon,
   PlusSignIcon,
+  RefreshIcon,
   Search01Icon,
   Settings02Icon,
 } from '@hugeicons/core-free-icons';
 import { CourseEpisodeBar } from '../../features/course';
 import type { Send } from '../../shared/model';
+import { useProjectCover } from '../../shared/state';
 import {
   BrandLogo,
   Button,
@@ -49,9 +52,29 @@ function formatRelativeTime(accessedAtMs: number | undefined, now: Date): string
   return accessed.getMonth() + 1 + '月' + accessed.getDate() + '日';
 }
 
-function ProjectCard({ item, now, send }: { item: RecentProject; now: Date; send: Send }) {
+function ProjectCard({
+  item,
+  now,
+  send,
+  coverRevision,
+}: {
+  item: RecentProject;
+  now: Date;
+  send: Send;
+  coverRevision: number;
+}) {
   const isCourse = item.kind === 'course';
   const when = formatRelativeTime(item.accessedAtMs, now);
+  const cover = useProjectCover(item.kind, item.path, coverRevision);
+  const [loadedOrientation, setLoadedOrientation] = useState<{
+    url: string;
+    portrait: boolean;
+  }>();
+  const isPortraitCover =
+    cover && loadedOrientation?.url === cover.url
+      ? loadedOrientation.portrait
+      : item.aspectRatio === '9:16' && !isCourse;
+  const isCustomCover = cover?.source === 'custom';
   return (
     <li className={s.card}>
       <Button
@@ -61,13 +84,42 @@ function ProjectCard({ item, now, send }: { item: RecentProject; now: Date; send
           void send({ type: isCourse ? 'open_course' : 'open_work', directory: item.path })
         }
       >
-        <span className={s.cover} data-kind={item.kind} data-aspect={item.aspectRatio}>
-          <span className={s.coverArt} aria-hidden="true">
-            <span className={s.coverFrame}>
-              <span />
+        <span
+          className={s.cover}
+          data-kind={item.kind}
+          data-aspect={item.aspectRatio}
+          data-cover-source={cover?.source}
+          data-portrait={cover && isPortraitCover ? 'true' : undefined}
+        >
+          {cover ? (
+            <>
+              {isPortraitCover && (
+                <img className={s.coverBackdrop} src={cover.url} alt="" aria-hidden="true" />
+              )}
+              <img
+                className={isPortraitCover ? s.coverImagePortrait : s.coverImage}
+                src={cover.url}
+                alt=""
+                draggable={false}
+                onLoad={(event) => {
+                  const img = event.currentTarget;
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    setLoadedOrientation({
+                      url: cover.url,
+                      portrait: img.naturalHeight > img.naturalWidth,
+                    });
+                  }
+                }}
+              />
+            </>
+          ) : (
+            <span className={s.coverArt} aria-hidden="true">
+              <span className={s.coverFrame}>
+                <span />
+              </span>
+              <span className={s.coverTrack} />
             </span>
-            <span className={s.coverTrack} />
-          </span>
+          )}
           {isCourse || item.aspectRatio ? (
             <span className={s.coverTag}>{isCourse ? '系列课' : item.aspectRatio}</span>
           ) : null}
@@ -80,20 +132,46 @@ function ProjectCard({ item, now, send }: { item: RecentProject; now: Date; send
           </span>
         </span>
       </Button>
-      <Button
-        className={s.remove}
-        iconOnly
-        aria-label={`从最近${isCourse ? '课程' : '作品'}移除 ${item.title}`}
-        title="从最近列表移除（保留磁盘文件）"
-        onClick={() =>
-          void send({
-            type: isCourse ? 'remove_recent_course' : 'remove_recent_work',
-            path: item.path,
-          })
-        }
-      >
-        <Icon icon={Cancel01Icon} size={14} />
-      </Button>
+      <div className={s.cardActions}>
+        <Button
+          className={s.cardAction}
+          iconOnly
+          aria-label={`自定义封面 ${item.title}`}
+          title={isCustomCover ? '更换自定义封面' : '自定义封面'}
+          onClick={() =>
+            void send({ type: 'set_project_cover', kind: item.kind, directory: item.path })
+          }
+        >
+          <Icon icon={Image01Icon} size={14} />
+        </Button>
+        {isCustomCover && (
+          <Button
+            className={s.cardAction}
+            iconOnly
+            aria-label={`恢复默认首帧 ${item.title}`}
+            title="恢复默认第一帧封面"
+            onClick={() =>
+              void send({ type: 'clear_project_cover', kind: item.kind, directory: item.path })
+            }
+          >
+            <Icon icon={RefreshIcon} size={14} />
+          </Button>
+        )}
+        <Button
+          className={s.remove}
+          iconOnly
+          aria-label={`从最近${isCourse ? '课程' : '作品'}移除 ${item.title}`}
+          title="从最近列表移除（保留磁盘文件）"
+          onClick={() =>
+            void send({
+              type: isCourse ? 'remove_recent_course' : 'remove_recent_work',
+              path: item.path,
+            })
+          }
+        >
+          <Icon icon={Cancel01Icon} size={14} />
+        </Button>
+      </div>
     </li>
   );
 }
@@ -101,9 +179,10 @@ function ProjectCard({ item, now, send }: { item: RecentProject; now: Date; send
 function ProjectGallery({
   recentWorks,
   recentCourses,
+  coverRevision,
   send,
   openDialog,
-}: Pick<WorkbenchSnapshot, 'recentWorks' | 'recentCourses'> & {
+}: Pick<WorkbenchSnapshot, 'recentWorks' | 'recentCourses' | 'coverRevision'> & {
   send: Send;
   openDialog: (dialog: WelcomeDialog) => void;
 }) {
@@ -163,7 +242,13 @@ function ProjectGallery({
       {visibleProjects.length > 0 ? (
         <ul className={s.grid}>
           {visibleProjects.map((item) => (
-            <ProjectCard key={item.kind + ':' + item.path} item={item} now={now} send={send} />
+            <ProjectCard
+              key={item.kind + ':' + item.path}
+              item={item}
+              now={now}
+              send={send}
+              coverRevision={coverRevision}
+            />
           ))}
         </ul>
       ) : (
@@ -206,6 +291,7 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
       <ProjectGallery
         recentWorks={snapshot.recentWorks}
         recentCourses={snapshot.recentCourses}
+        coverRevision={snapshot.coverRevision}
         send={send}
         openDialog={setDialog}
       />
@@ -241,6 +327,7 @@ export function WelcomePage({
             <CourseEpisodeBar
               key={snapshot.course.courseDirectory}
               course={snapshot.course}
+              coverRevision={snapshot.coverRevision}
               send={send}
               overview
             />

@@ -14,6 +14,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CaptureHud } from './capture-hud.js';
 import { MEDIA_EXTENSIONS } from './asset-ingest.js';
+import { COVER_IMAGE_EXTENSIONS } from './project-cover.js';
 import { exportWorkToMp4 } from './media-exporter.js';
 import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
 import { WorkbenchHostController } from './workbench-controller.js';
@@ -299,6 +300,7 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:snapshot');
   ipcMain.removeHandler('workbench:dispatch');
   ipcMain.removeHandler('workbench:asset');
+  ipcMain.removeHandler('workbench:project-cover');
   ipcMain.removeHandler('workbench:preview-speech-profile');
   ipcMain.removeHandler('workbench:preview-audio-preset');
   ipcMain.removeHandler('workbench:custom-scene');
@@ -363,6 +365,14 @@ if (!app.requestSingleInstanceLock()) {
           });
           return result.canceled ? undefined : result.filePaths[0];
         },
+        chooseCoverImageFile: async () => {
+          const result = await dialog.showOpenDialog({
+            title: '选择作品封面图片',
+            properties: ['openFile'],
+            filters: [{ name: '图片文件 (PNG / JPG / WebP)', extensions: COVER_IMAGE_EXTENSIONS }],
+          });
+          return result.canceled ? undefined : result.filePaths[0];
+        },
         chooseDirectory: async () => {
           const result = await dialog.showOpenDialog({
             properties: ['openDirectory', 'createDirectory'],
@@ -391,6 +401,13 @@ if (!app.requestSingleInstanceLock()) {
         authorize(event);
         return host.readAsset(raw);
       });
+      ipcMain.handle(
+        'workbench:project-cover',
+        (event, rawKind: unknown, rawDirectory: unknown) => {
+          authorize(event);
+          return host.readProjectCover(rawKind, rawDirectory);
+        },
+      );
       ipcMain.handle('workbench:preview-speech-profile', (event, id: unknown, text?: unknown) => {
         authorize(event);
         return host.previewSpeechProfile(id, text);

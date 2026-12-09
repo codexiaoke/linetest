@@ -227,6 +227,11 @@ const DIRECTOR_TOOL_LABELS = new Map<
   { action: string; done?: string; icon: ToolIconCategory }
 >([
   ['read_custom_scene_source', { action: '读取自定义画面源码', icon: 'read' }],
+  ['list_director_packs', { action: '查阅导演风格套件目录', icon: 'read' }],
+  [
+    'propose_storyboard_draft',
+    { action: '按风格套件生成全片分镜粗剪', done: '提交全片分镜粗剪提案', icon: 'propose' },
+  ],
   ['batch_synthesize_narration', { action: '批量合成旁白并对齐主画', icon: 'propose' }],
   [
     'propose_audio_package',

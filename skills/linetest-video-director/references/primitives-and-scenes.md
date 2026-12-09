@@ -151,16 +151,19 @@
 | `count`     | 驱动指标从 `fromValue` 向结果变化                        |
 | `decompose` | 把公式分解为可逐步读懂的部分                             |
 
-## 四套内置舞台
+## 七套内置舞台
 
-用 `propose_scene_template({ summary, templateId, startTick, trackId? })` 在指定刻度插入模板候选，先核对目标轨空位。工具未接通时可用作品的舞台模板面板插入，或用 `propose_custom_scene` 提交具体镜头。
+用 `propose_scene_template({ summary, templateId, startTick, trackId?, durationTicks?, props? })` 在指定刻度插入模板候选，支持通过 `props` 自定义标题、指标与图标；也可直接经 `propose_storyboard_draft` 批量排布多幕模板。
 
-| `templateId`             | 运行时 / 默认长度         | 用途                                         |
-| ------------------------ | ------------------------- | -------------------------------------------- |
-| `three_hero_stage`       | Three.js / 300,000 ticks  | 金属几何体、光环、粒子与 Bloom，突出核心物件 |
-| `canvas_blueprint_orbit` | Canvas 2D / 240,000 ticks | 工程网格、线框投影和坐标 HUD，适合系统全景   |
-| `canvas_corkboard_stage` | Canvas 2D / 240,000 ticks | 软木板与木天平，讲取舍或前后对照             |
-| `canvas_wish_pond_stage` | Canvas 2D / 240,000 ticks | 星夜许愿池与图标架，适合故事开场             |
+| `templateId`             | 运行时 / 默认长度         | 用途与常用自定义 `props`                                                                                             |
+| ------------------------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `three_hero_stage`       | Three.js / 300,000 ticks  | 金属几何体、光环、粒子与 Bloom，突出核心物件                                                                         |
+| `canvas_blueprint_orbit` | Canvas 2D / 240,000 ticks | 工程网格、线框投影和坐标 HUD，支持 `title`、`subtitle`                                                               |
+| `canvas_corkboard_stage` | Canvas 2D / 240,000 ticks | 软木板与木天平，讲取舍对照，支持 `title`、`leftLabel`、`rightLabel`、`tilt`                                          |
+| `canvas_wish_pond_stage` | Canvas 2D / 240,000 ticks | 星夜许愿池与图标架，适合故事开场，支持 `badge`、`title`、`subtitle`                                                  |
+| `canvas_chapter_title`   | Canvas 2D / 180,000 ticks | 矢量图标徽章与弹性章节片头，支持 `eyebrow`、`title`、`subtitle`、`icon`                                              |
+| `canvas_metric_hero`     | Canvas 2D / 240,000 ticks | 前后同尺度核心指标反差卡，支持 `title`、`beforeLabel`/`beforeValue`、`afterLabel`/`afterValue`、`deltaBadge`、`icon` |
+| `canvas_flow_pipeline`   | Canvas 2D / 240,000 ticks | 四节点矢量图标与流动光脉冲架构图，支持 `title` 与 `nodes: [{ label, icon }]`                                         |
 
 ## 特效与转场
 

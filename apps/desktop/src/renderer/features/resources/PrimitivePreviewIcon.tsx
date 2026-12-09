@@ -52,6 +52,37 @@ export function SceneTemplatePreviewIcon({ kind }: { kind: SceneTemplateId }) {
           <rect x="61" y="10" width="15" height="20" rx="2" opacity=".65" />
           <path d="M64 15h9M64 20h9M64 25h9" opacity=".5" />
         </>
+      ) : kind === 'canvas_chapter_title' ? (
+        <>
+          <circle cx="44" cy="11" r="4.5" fill="currentColor" fillOpacity=".2" />
+          <path d="M24 22h40" strokeWidth="2.4" />
+          <path d="M32 28h24" opacity=".6" />
+        </>
+      ) : kind === 'canvas_metric_hero' ? (
+        <>
+          <rect x="13" y="8" width="27" height="22" rx="3" opacity=".45" />
+          <rect x="48" y="8" width="27" height="22" rx="3" fill="currentColor" fillOpacity=".14" />
+          <path d="M18 24h17" opacity=".55" strokeWidth="2" />
+          <path d="M53 24h10" strokeWidth="2.4" />
+          <path d="M18 16h12M53 16h15" />
+        </>
+      ) : kind === 'canvas_flow_pipeline' ? (
+        <>
+          <rect x="10" y="13" width="14" height="12" rx="2.5" />
+          <rect
+            x="37"
+            y="13"
+            width="14"
+            height="12"
+            rx="2.5"
+            fill="currentColor"
+            fillOpacity=".16"
+          />
+          <rect x="64" y="13" width="14" height="12" rx="2.5" />
+          <path d="M24 19h13M51 19h13" />
+          <circle cx="30.5" cy="19" r="1.8" fill="currentColor" />
+          <circle cx="57.5" cy="19" r="1.8" fill="currentColor" />
+        </>
       ) : (
         <>
           <path

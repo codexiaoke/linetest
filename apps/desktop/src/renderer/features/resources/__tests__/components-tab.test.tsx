@@ -34,13 +34,16 @@ it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', ()
       'canvas_blueprint_orbit',
       'canvas_corkboard_stage',
       'canvas_wish_pond_stage',
+      'canvas_chapter_title',
+      'canvas_metric_hero',
+      'canvas_flow_pipeline',
     ],
     ['wire_sphere', 'dial_gauge', 'terrain_peak', 'formula_card'],
   ]);
   const cards = Array.from(
     html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
-  expect(cards).toHaveLength(23);
+  expect(cards).toHaveLength(26);
   for (const [, , body] of cards) expect(body).toContain('<svg');
   for (const [name, trackId, startTick] of [
     ['数据图表', 'main', 240000],

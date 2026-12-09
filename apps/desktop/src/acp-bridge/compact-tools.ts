@@ -105,6 +105,40 @@ const COMPACT_MCP_INPUTS: Partial<Record<VideoToolName, z.ZodType>> = {
         'kind="effect" 传 clipId + effect；kind="transition" 传 transition；详细字段见 get_editing_guide({ topic: "primitives" })',
       ),
   }),
+  propose_storyboard_draft: z.object({
+    summary: z.string().min(1).describe('粗剪修改卡摘要'),
+    packId: z
+      .enum([
+        'tech_explainer_scifi',
+        'editorial_paper_essay',
+        'engineering_blueprint',
+        'short_vertical_punch',
+      ])
+      .describe('导演风格套件 ID；详情先调 list_director_packs'),
+    aspectRatio: z.enum(['16:9', '9:16']).optional(),
+    includeBgm: z.boolean().default(true),
+    pronunciationDict: z.array(z.record(z.string(), z.unknown())).optional(),
+    scenes: z
+      .array(
+        z.object({
+          title: z.string().min(1),
+          durationSec: z.number().min(1.5).max(20).optional(),
+          narration: z.string().min(1).optional(),
+          secondaryNarration: z.string().min(1).optional(),
+          visual: z
+            .object({
+              kind: z.enum(['template', 'primitive']),
+              templateId: z.string().optional(),
+              props: z.record(z.string(), z.unknown()).optional(),
+              scene: z.record(z.string(), z.unknown()).optional(),
+            })
+            .passthrough()
+            .describe('kind="template" 传 templateId + props；kind="primitive" 传 PrimitiveScene'),
+        }),
+      )
+      .min(1)
+      .max(8),
+  }),
 };
 
 /** 取得注册到 MCP `tools/list` 的精简输入 Schema。 */
@@ -117,6 +151,7 @@ const GUIDE_TOPIC_BY_TOOL: Partial<Record<VideoToolName, string>> = {
   propose_primitive_scene: 'primitives',
   propose_effect: 'primitives',
   propose_custom_scene: 'custom_scene',
+  propose_storyboard_draft: 'workflow',
   propose_audio_package: 'timing_audio',
   propose_portrait_reflow: 'portrait_short',
   propose_trim_capture_idles: 'capture_packaging',

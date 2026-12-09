@@ -34,28 +34,16 @@ import {
   TickRangeSchema,
   TickSchema,
 } from './time.js';
+import {
+  DirectorPackIdSchema,
+  DirectorPackSchema,
+  SceneTemplateIdSchema,
+  SfxPresetIdSchema,
+  type SceneTemplateId,
+  type SfxPresetId,
+} from './director-packs.js';
 
-/** 内置可一键插入的确定性代码舞台模板标识（Three.js / Canvas 2D）。 */
-export const SceneTemplateIdSchema = z.enum([
-  'three_hero_stage',
-  'canvas_blueprint_orbit',
-  'canvas_corkboard_stage',
-  'canvas_wish_pond_stage',
-]);
-export type SceneTemplateId = z.infer<typeof SceneTemplateIdSchema>;
-
-/** 内置零依赖程序化微音效预设标识。 */
-export const SfxPresetIdSchema = z.enum([
-  'pop',
-  'whoosh',
-  'ding',
-  'check',
-  'type',
-  'swoosh',
-  'stamp',
-  'chime',
-]);
-export type SfxPresetId = z.infer<typeof SfxPresetIdSchema>;
+export { SceneTemplateIdSchema, SfxPresetIdSchema, type SceneTemplateId, type SfxPresetId };
 
 /** 导出前预检返回的单条阻塞错误或提醒项。 */
 export const ExportPreflightIssueSchema = z.strictObject({
@@ -151,6 +139,14 @@ export const VideoToolSchemas = {
       topic: EditingGuideTopicSchema,
       title: z.string(),
       markdown: z.string(),
+    }),
+  },
+  list_director_packs: {
+    description:
+      '列出内置标准化 AI 导演风格套件（Director Packs），包含成片视觉主题、底乐/微音效/闪避、推荐动效模板、转场偏好与节拍规范；搭配 propose_storyboard_draft 可在单轮内完成高颜值全片粗剪。',
+    input: z.strictObject({}),
+    output: z.strictObject({
+      packs: z.array(DirectorPackSchema),
     }),
   },
   get_work_outline: {
@@ -458,17 +454,61 @@ export const VideoToolSchemas = {
     output: proposedCard,
   },
   propose_scene_template: {
-    description: '在指定刻度暂存一个内置画面模板，并为插入时间轴生成待审修改卡。',
+    description:
+      '在指定刻度暂存一个内置画面模板（支持传入自定义 props 与 durationTicks 覆盖标题、指标、节点和图标），并为插入时间轴生成待审修改卡。',
     input: z.strictObject({
       summary: IdSchema,
       templateId: SceneTemplateIdSchema,
       startTick: TickSchema.nonnegative(),
       trackId: IdSchema.optional(),
       clipTitle: z.string().trim().min(1).optional(),
+      durationTicks: TickSchema.positive().optional(),
+      props: z.record(z.string(), z.json()).optional(),
     }),
     output: z.strictObject({
       stagingPath: StagingScenePathSchema,
       card: proposedCard.shape.card,
+    }),
+  },
+  propose_storyboard_draft: {
+    description:
+      '按选定导演风格套件（packId）一步生成完整多幕粗剪修改卡：自动应用套件成片主题与混音、依次排布 1–8 幕动效模板或可编辑原语画面、同步挂载对应旁白字幕轨、按需附带套件循环底乐与转场，显著缩短从构思到可看粗剪的时间。',
+    input: z.strictObject({
+      summary: IdSchema,
+      packId: DirectorPackIdSchema,
+      aspectRatio: AspectRatioSchema.optional(),
+      includeBgm: z.boolean().default(true),
+      pronunciationDict: z.array(PronunciationRuleSchema).optional(),
+      scenes: z
+        .array(
+          z.strictObject({
+            title: z.string().trim().min(1),
+            durationSec: z.number().min(1.5).max(20).optional(),
+            narration: z.string().trim().min(1).optional(),
+            secondaryNarration: z.string().trim().min(1).optional(),
+            visual: z.discriminatedUnion('kind', [
+              z.strictObject({
+                kind: z.literal('template'),
+                templateId: SceneTemplateIdSchema,
+                props: z.record(z.string(), z.json()).optional(),
+              }),
+              z.strictObject({
+                kind: z.literal('primitive'),
+                scene: PrimitiveSceneSchema,
+              }),
+            ]),
+          }),
+        )
+        .min(1)
+        .max(8),
+    }),
+    output: z.strictObject({
+      packId: DirectorPackIdSchema,
+      card: proposedCard.shape.card,
+      createdMainClipIds: z.array(IdSchema),
+      createdVoiceClipIds: z.array(IdSchema),
+      totalDurationTicks: TickSchema.positive(),
+      stagingScenePaths: z.array(StagingScenePathSchema),
     }),
   },
   import_media_asset: {

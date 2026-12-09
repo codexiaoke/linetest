@@ -7,7 +7,7 @@
 ## 六步制片
 
 1. 摸底。先调 `get_work_outline`，确认画幅、fps、成片主题、混音、读音词典、轨道/片段 ID、定稿锁和待审卡。再调 `list_assets`，核对素材时长、授权、语音档以及 `mediaSources` / `generativePlugins` 插件启用状态。需要补充实拍或插画时，可先检索素材源再调 `import_media_asset` 归档入轨，或用 `generate_image_asset` 生成图片并预览缩略图；用 `query_provenance` 核对技术证据。
-2. 搭骨架。用 `propose_timeline_edit` 提议 `add_track`、`add_clip` 和成片主题。主画走 `main`，旁白走 `voice` 的 `narration`，用影院字幕标出关键词。优先用硬切连接因果，跨幕需要呼吸时再用短叠化（0.4 秒是 24,000 ticks）。已有旁白可用 `propose_narration` 建稿件候选。
+2. 搭骨架（优先走一键风格套件快车道）。从零成片时先调 `list_director_packs` 选定套件（`tech_explainer_scifi` / `editorial_paper_essay` / `engineering_blueprint` / `short_vertical_punch`），再用 `propose_storyboard_draft` 单卡落地整条 1–8 幕粗剪（自动配置主题、动效模板或原语、同步旁白、转场与循环底乐）；局部骨架调整用 `propose_timeline_edit` 提议 `add_track`、`add_clip` 和成片主题。主画走 `main`，旁白走 `voice` 的 `narration`，用影院字幕标出关键词。优先用硬切连接因果，跨幕需要呼吸时再用短叠化（0.4 秒是 24,000 ticks）。已有旁白可用 `propose_narration` 建稿件候选。
 3. 精修高光。用 `propose_primitive_scene` 让核心概念能分步读懂，优先把首次出现的颜色和位置延续到后续镜头。需要定调的片头或转折可用 `propose_scene_template`，表达独有机制时用 `propose_custom_scene`。涉及同一切点的移片、调字幕和补转场放同一张卡；独立镜头分卡。读回已采用的骨架再引用新片段 ID。
 4. 配音与对齐。确认骨架和读音词典已采用后，调 `batch_synthesize_narration({ syncVisualTrack: true })`，用 `durationByClip` 和 `visualSynced` 核对真实时长与主画联动。工具未接通时分句用 `synthesize_narration`，按真实时长提议补齐主画。预览切点、词锚与下一幕的气口。
 5. 铺音乐和打点。配音时序稳定后，用 `propose_audio_package` 铺循环底乐，给少数关键变化加微音效并设置人声闪避。无声版用 `propose_silent_pacing` 排阅读时间。具体参数查 `timing_audio`。

@@ -6,6 +6,7 @@ const STAGES = [
     label: '摸底',
     tools: [
       'get_editing_guide',
+      'list_director_packs',
       'get_work_outline',
       'list_assets',
       'inspect_clip',
@@ -18,6 +19,7 @@ const STAGES = [
   {
     label: '骨架',
     tools: [
+      'propose_storyboard_draft',
       'propose_timeline_edit',
       'propose_narration',
       'propose_silent_pacing',

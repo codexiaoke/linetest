@@ -137,6 +137,27 @@ export const SCENE_TEMPLATE_CATALOG = [
     runtime: 'canvas2d',
     durationTicks: 240_000,
   },
+  {
+    id: 'canvas_chapter_title',
+    label: '动效章节片头',
+    description: 'Canvas 2D 矢量图标徽章 + 弹性标题展开 + 底部字幕净空，适合开场钩子与章节转折',
+    runtime: 'canvas2d',
+    durationTicks: 180_000,
+  },
+  {
+    id: 'canvas_metric_hero',
+    label: '核心数据反差卡',
+    description: 'Canvas 2D 前后指标并排反差对比 + 进度条与涨幅胶囊，横竖屏自适应',
+    runtime: 'canvas2d',
+    durationTicks: 240_000,
+  },
+  {
+    id: 'canvas_flow_pipeline',
+    label: '四步链路流光图',
+    description: 'Canvas 2D 四节点矢量图标卡片 + 动态光脉冲连线，适合架构与流程拆解',
+    runtime: 'canvas2d',
+    durationTicks: 240_000,
+  },
 ] as const satisfies readonly {
   readonly id: SceneTemplateId;
   readonly label: string;

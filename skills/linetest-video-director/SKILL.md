@@ -26,11 +26,12 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 | `capture_packaging` | [录屏点击、去等待、推近、标注和解说包装](references/capture-packaging.md)            |
 | `portrait_short`    | [竖屏构图、手机字幕与横屏素材重排](references/portrait-short.md)                     |
 
-## 26 个内置工具的路由
+## 28 个内置工具的路由
 
 | 工具                         | 何时调用                                                             |
 | ---------------------------- | -------------------------------------------------------------------- |
 | `get_editing_guide`          | 查上表指定主题的参数、方法和例子                                     |
+| `list_director_packs`        | 查内置 4 套标准化 AI 导演风格套件（主题、声音、推荐模板与节拍规范）  |
 | `get_work_outline`           | 取轨道、片段摘要及锁、时长、画幅、fps、成片主题、混音和读音词典      |
 | `list_assets`                | 核对已登记素材、授权、配音引擎、语音配置档及素材源/图片生成插件状态  |
 | `inspect_clip`               | 核对当前采用候选、效果和锁，读取录屏点击（按需展开历史版或逐词表）   |
@@ -47,7 +48,8 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 | `synthesize_narration`       | 给单句生成或重配真实语音候选                                         |
 | `batch_synthesize_narration` | 批量合成旁白并按需对齐主画                                           |
 | `propose_audio_package`      | 为循环底乐、微音效和人声闪避提交包装卡                               |
-| `propose_scene_template`     | 在指定刻度插入内置的舞台模板                                         |
+| `propose_scene_template`     | 在指定刻度插入内置舞台模板（支持自定义 `props` 与 `durationTicks`）  |
+| `propose_storyboard_draft`   | 按风格套件一步生成多幕动效模板/原语、同步旁白、转场与循环底乐粗剪卡  |
 | `import_media_asset`         | 从已启用的素材源拉取检索项原件并原子归档，可选同时生成入轨修改卡     |
 | `generate_image_asset`       | 调用已启用的图片生成插件制图并归档返回缩略图，可选同时生成入轨修改卡 |
 | `propose_portrait_reflow`    | 生成竖屏重排卡并返回待复核提醒数量                                   |

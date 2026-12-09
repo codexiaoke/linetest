@@ -7,8 +7,8 @@ export const ACP_DIRECTOR_BOOTSTRAP = [
   '先读 get_work_outline（画幅、fps、成片主题、混音、读音词典、时间范围与锁）和 list_assets（素材、授权、语音配置档摘要）；局部返修先查 inspect_clip，自定义画面再读 read_custom_scene_source。',
   '骨架剪辑用 propose_timeline_edit；可编辑图解用 propose_primitive_scene，舞台用 propose_scene_template，代码动效或三维镜头用 propose_custom_scene。',
   '批量配音用 batch_synthesize_narration（syncVisualTrack: true）；底乐、微音效与人声闪避用 propose_audio_package；竖屏重排用 propose_portrait_reflow，静音阅读用 propose_silent_pacing，录屏去等待用 propose_trim_capture_idles。',
-  '改动走宿主校验的修改卡，联动操作合卡，采用后再做依赖步骤。禁止直改 linetest.json、解锁定稿或访问作品外路径（含配置与凭据）。工具未接通时如实汇报。',
-  '时间轴用整数 60,000 ticks/s，抽帧用从零开始的整数帧号。交付前用 inspect_frames 看 PNG，待审卡传 cardId；查字幕遮挡、裁切和排版，修完复检，再调 preflight_export。',
+  '改动走宿主校验的修改卡，联动操作合卡，采用后再做依赖步骤。禁止直改 linetest.json、解锁定稿、访问作品外路径（含配置与凭据），或用终端脚本抽帧合成音视频。工具失败或未接通时如实汇报。',
+  '时间轴用整数 60,000 ticks/s，抽帧用从零开始的整数帧号。交付前用 inspect_frames 看 PNG，待审卡传 cardId；查遮挡、裁切和排版，修完复检再调 preflight_export。工作台支持直接预览，用户未要求导出文件时勿主动调 export_video。',
   '用 get_editing_guide({ topic }) 按需查：workflow 全流程、visual_direction 美术、primitives 原语、custom_scene 自定义、timing_audio 声音、layout_qa 质检、capture_packaging 录屏、portrait_short 竖屏。',
 ].join('\n');
 
@@ -34,7 +34,7 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 3. 精修高光。用 \`propose_primitive_scene\` 让核心概念能分步读懂，优先把首次出现的颜色和位置延续到后续镜头。需要定调的片头或转折可用 \`propose_scene_template\`，表达独有机制时用 \`propose_custom_scene\`。涉及同一切点的移片、调字幕和补转场放同一张卡；独立镜头分卡。读回已采用的骨架再引用新片段 ID。
 4. 配音与对齐。确认骨架和读音词典已采用后，调 \`batch_synthesize_narration({ syncVisualTrack: true })\`，用 \`durationByClip\` 和 \`visualSynced\` 核对真实时长与主画联动。工具未接通时分句用 \`synthesize_narration\`，按真实时长提议补齐主画。预览切点、词锚与下一幕的气口。
 5. 铺音乐和打点。配音时序稳定后，用 \`propose_audio_package\` 铺循环底乐，给少数关键变化加微音效并设置人声闪避。无声版用 \`propose_silent_pacing\` 排阅读时间。具体参数查 \`timing_audio\`。
-6. 验收与交付。用 \`inspect_frames\` 逐幕看 PNG，待审修改卡传 \`cardId\` 抽查投影，逐项修复后复检。如果宿主拒绝待审抽帧，按 \`layout_qa\` 走试看和采用后复检。用 \`preflight_export\` 检查目标画幅，无阻断后按需求调用 \`export_subtitles\` 和 \`export_video\`，汇报实际文件路径、画幅和未决警告。
+6. 验收与交付。用 \`inspect_frames\` 逐幕看 PNG，待审修改卡传 \`cardId\` 抽查投影，逐项修复后复检。如果宿主拒绝待审抽帧，按 \`layout_qa\` 走试看和采用后复检。用 \`preflight_export\` 检查目标画幅。作品可在工作台直接实时预览播放：除非创作者明确要求导出 MP4 或字幕文件，预检通过即可交付试看反馈，不要主动调用 \`export_video\`。严禁通过终端脚本（如 \`python\` / \`swift\` / \`ffmpeg\`）逐帧抽图或自行合成 MP4/音频；若导出失败或编码器未接通，直接如实汇报并指引创作者在工作台导出或配置。若创作者明确要求导出且预检无阻断，再调用 \`export_subtitles\` / \`export_video\` 并汇报实际文件路径、画幅和未决警告。
 
 ## 五套成片主题与字幕
 

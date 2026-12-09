@@ -11,7 +11,7 @@
 3. 精修高光。用 `propose_primitive_scene` 让核心概念能分步读懂，优先把首次出现的颜色和位置延续到后续镜头。需要定调的片头或转折可用 `propose_scene_template`，表达独有机制时用 `propose_custom_scene`。涉及同一切点的移片、调字幕和补转场放同一张卡；独立镜头分卡。读回已采用的骨架再引用新片段 ID。
 4. 配音与对齐。确认骨架和读音词典已采用后，调 `batch_synthesize_narration({ syncVisualTrack: true })`，用 `durationByClip` 和 `visualSynced` 核对真实时长与主画联动。工具未接通时分句用 `synthesize_narration`，按真实时长提议补齐主画。预览切点、词锚与下一幕的气口。
 5. 铺音乐和打点。配音时序稳定后，用 `propose_audio_package` 铺循环底乐，给少数关键变化加微音效并设置人声闪避。无声版用 `propose_silent_pacing` 排阅读时间。具体参数查 `timing_audio`。
-6. 验收与交付。用 `inspect_frames` 逐幕看 PNG，待审修改卡传 `cardId` 抽查投影，逐项修复后复检。如果宿主拒绝待审抽帧，按 `layout_qa` 走试看和采用后复检。用 `preflight_export` 检查目标画幅，无阻断后按需求调用 `export_subtitles` 和 `export_video`，汇报实际文件路径、画幅和未决警告。
+6. 验收与交付。用 `inspect_frames` 逐幕看 PNG，待审修改卡传 `cardId` 抽查投影，逐项修复后复检。如果宿主拒绝待审抽帧，按 `layout_qa` 走试看和采用后复检。用 `preflight_export` 检查目标画幅。作品可在工作台直接实时预览播放：除非创作者明确要求导出 MP4 或字幕文件，预检通过即可交付试看反馈，不要主动调用 `export_video`。严禁通过终端脚本（如 `python` / `swift` / `ffmpeg`）逐帧抽图或自行合成 MP4/音频；若导出失败或编码器未接通，直接如实汇报并指引创作者在工作台导出或配置。若创作者明确要求导出且预检无阻断，再调用 `export_subtitles` / `export_video` 并汇报实际文件路径、画幅和未决警告。
 
 ## 五套成片主题与字幕
 

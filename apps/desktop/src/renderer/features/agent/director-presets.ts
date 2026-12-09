@@ -62,7 +62,7 @@ export function displayDirectorPrompt(text: string): string {
 }
 
 export const PACKAGE_CAPTURE_PROMPT =
-  '请包装作品里已导入的录屏演示。先检查素材和时间轴，把尚未入轨的演示素材排入主画。对有采集事件的录屏提议剪掉静止等待，保留操作过程和结果，再补充必要的局部放大、标注和转场，并抽帧检查。';
+  '帮我把刚导入的录屏包装成一段节奏紧凑的演示视频：剪掉多余的静止等待，加上重点放大、清晰标注和自然转场，最后帮我看一遍画面有没有遮挡。';
 
 type Work = Exclude<WorkbenchSnapshot['view'], { status: 'empty' }>['work'];
 
@@ -88,25 +88,29 @@ export function getDirectorSuggestions(work: Work): { label: string; prompt: str
   if (hasUnvoiced) {
     suggestions.push({
       label: '全片批量配音并对齐画面',
-      prompt: '请为全片尚未配音的旁白批量合成语音，并同步主画。保留现有配音和定稿内容。',
+      prompt:
+        '帮我把还没配音的旁白全部配好语音，让画面节奏跟着声音自动对齐，已配好的和定稿的部分保持不变。',
     });
   }
   if (!hasAudio) {
     suggestions.push({
       label: '铺设氛围底乐与转场微音效',
-      prompt: '请为全片铺设贴合风格的循环底乐，在必要的转场点加入微音效，混音时给旁白留出空间。',
+      prompt:
+        '帮我配一段贴合当前风格的循环背景音乐，关键转场加点轻音效，有人声时把音乐压低一点别盖住说话。',
     });
   }
   if (hasMain) {
     suggestions.push({
       label: '全片抽帧视觉质检并优化',
-      prompt: '请沿全片抽帧检查文字截断、遮挡、字号和安全区，并为发现的问题提出优化修改卡。',
+      prompt:
+        '帮我通看一遍全片画面，检查有没有文字被截断、字幕遮挡画面或字太小的问题，有的话直接帮我修好。',
     });
   }
   if (work.aspectRatio === '16:9') {
     suggestions.push({
       label: '一键适配 9:16 竖屏',
-      prompt: '请将全片适配 9:16 竖屏，重排主体、字幕和标注，再抽帧检查并指出需手动复核的片段。',
+      prompt:
+        '帮我把这条片子改造成 9:16 竖屏版，重新排好画面构图、字幕和标注，做完帮我看一遍并告诉我哪些地方需要手动复核。',
     });
   }
   return suggestions;

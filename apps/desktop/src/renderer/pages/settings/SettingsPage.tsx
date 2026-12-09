@@ -8,12 +8,14 @@ import {
   Mic01Icon,
   PaintBoardIcon,
   PuzzleIcon,
+  Settings02Icon,
 } from '@hugeicons/core-free-icons';
 import type { Send } from '../../shared/model';
 import { Button, Icon } from '../../shared/ui';
 import { AgentPanel } from '../../features/agent';
 import { AppearanceSettings } from './AppearanceSettings';
 import { ExportSettings } from './ExportSettings';
+import { GeneralSettings } from './GeneralSettings';
 import { PluginSettings, settingsPlugins } from './PluginSettings';
 import { SpeechProfileSettings } from './SpeechProfileSettings';
 import s from './SettingsPage.module.css';
@@ -23,6 +25,11 @@ const SECTIONS = [
     id: 'appearance',
     label: '外观主题',
     icon: PaintBoardIcon,
+  },
+  {
+    id: 'general',
+    label: '常规与更新',
+    icon: Settings02Icon,
   },
   {
     id: 'agent',
@@ -91,11 +98,13 @@ export function SettingsPage({
           <span className={s.navGroup}>设置</span>
           {SECTIONS.map((item) => {
             const count = item.id === 'speech' || item.id === 'plugins' ? navCounts[item.id] : 0;
+            const hasUpdate = item.id === 'general' && snapshot.updateState.status === 'available';
             return (
               <Button
                 key={item.id}
                 className={s.navItem}
                 aria-current={item.id === current.id ? 'page' : undefined}
+                aria-description={hasUpdate ? '有新版本可下载' : undefined}
                 onClick={() => void navigate('../' + item.id, { relative: 'path' })}
               >
                 <Icon icon={item.icon} size={17} />
@@ -105,6 +114,7 @@ export function SettingsPage({
                     {count}
                   </span>
                 )}
+                {hasUpdate && <span className={s.navUpdate} aria-hidden="true" />}
               </Button>
             );
           })}
@@ -125,6 +135,7 @@ export function SettingsPage({
                 onChange={(theme) => void changeTheme(theme)}
               />
             )}
+            {tab === 'general' && <GeneralSettings snapshot={snapshot} send={send} />}
             {tab === 'agent' && (
               <div className={s.agentHost}>
                 <AgentPanel mode="settings" snapshot={snapshot} send={send} />

@@ -1,0 +1,119 @@
+.cardTitle {
+  margin: 0;
+  color: var(--ui-text);
+  font-size: 14px;
+  font-weight: 650;
+}
+.preferenceRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  min-width: 0;
+  color: var(--ui-text);
+  font-size: 13px;
+}
+.preferenceRow > div:first-child {
+  flex: 1 1 12rem;
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+.notifications {
+  display: grid;
+  gap: 10px;
+  margin-top: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-raised);
+}
+.notifications .preferenceRow + .preferenceRow {
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-line);
+}
+.directory,
+.release {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.directory code {
+  color: var(--ui-text);
+  font: 12px/1.55 var(--ui-mono);
+}
+.actions,
+.tags,
+.releaseMeta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+.tags {
+  color: var(--ui-muted);
+  font-size: 12px;
+  min-width: 0;
+}
+.statusBadges > span {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.feedForm {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+  padding-block: 12px;
+  border-block: 1px solid var(--ui-line);
+}
+.feedForm [aria-invalid='true'] {
+  border-color: var(--ui-danger);
+}
+.fieldError {
+  margin: 0;
+  color: var(--ui-danger);
+  font-size: 12px;
+}
+.release {
+  gap: 8px;
+}
+.releaseMeta strong {
+  color: var(--ui-text);
+  font-size: 13px;
+}
+.releaseNotes {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  white-space: pre-line;
+}
+.notice {
+  --notice-tone: var(--ui-warning);
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--notice-tone) 30%, var(--ui-line));
+  border-radius: var(--ui-radius-control);
+  background: color-mix(in srgb, var(--notice-tone) 8%, var(--ui-panel));
+  color: var(--notice-tone);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.notice[data-tone='danger'] {
+  --notice-tone: var(--ui-danger);
+}
+.notice ul {
+  margin: 4px 0 0;
+  padding-inline-start: 20px;
+}

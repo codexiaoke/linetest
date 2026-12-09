@@ -201,7 +201,8 @@ export class UpdateService {
   constructor(options: UpdateServiceOptions) {
     const currentVersion = parseVersion(options.currentVersion);
     if (!currentVersion) throw new Error('当前应用版本号格式无效');
-    const repository = options.repository ?? 'codexiaoke/linetest';
+    // 默认指向公开的发布专用仓库，源码仓库保持私有。
+    const repository = options.repository ?? 'codexiaoke/linetest-releases';
     if (
       /\s/u.test(repository) ||
       !/^[\w-]+\/[\w.-]+$/u.test(repository) ||

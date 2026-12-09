@@ -1,18 +1,36 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, unlinkSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  unlinkSync,
+} from 'node:fs';
 import { basename, extname } from 'node:path';
 import {
+  BGM_PRESET_CATALOG,
+  ClipSchema,
   EditProposalSchema,
   VideoToolSchemas,
   type ClipPayload,
   type EditProposal,
   type ExportPreset,
+  type SpeechProfileSummary,
+  type TickRange,
+  type VideoToolInput,
   type VideoToolName,
   type WorkDocument,
+  type WorkCommand,
 } from '@linetest/contracts';
+import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
 import { evaluateCustomScene } from '@linetest/scene-runtime';
 import { workPath } from './acp-policy.js';
 import { createFileAtomic } from './atomic-fs.js';
+import { synthesizeBgmPreset } from './bgm-synth.js';
+import { planCaptureIdleTrim } from './capture-edit.js';
 import { captureEventsForPath } from './capture-events.js';
 import { transpileCustomSceneSource } from './custom-scene-compiler.js';
 import { getEditingGuide } from './editing-guide.js';
@@ -20,8 +38,11 @@ import { safeExportTitle } from './export-path.js';
 import { runExportPreflight } from './export-preflight.js';
 import type { JobQueue } from './job-queue.js';
 import type { FrameInspectorPort } from './ports.js';
+import { buildSceneTemplate } from './scene-templates.js';
+import { synthesizeSfxPreset } from './sfx-synth.js';
 import { exportSubtitles } from './subtitle-exporter.js';
 import {
+  batchSynthesizeNarrationDraft,
   isDraftNarrationAsset,
   synthesizeNarrationDraft,
   type GenerateNarrationOptions,
@@ -32,6 +53,7 @@ import type { WorkEditor } from './work-editor.js';
 /** 宿主为视频工具注入的可选系统服务（配音引擎、导出编码器与默认导出预设）。 */
 export interface VideoToolServices {
   speechEngine?: () => { provider: string; label: string; configured: boolean };
+  speechProfiles?: () => { profiles: SpeechProfileSummary[]; activeProfileId: string | null };
   speechSynthesizer?: (signal: AbortSignal) => TtsSynthesizer | undefined;
   defaultVoiceKey?: () => string | undefined;
   narrationOptions?: (
@@ -79,6 +101,149 @@ function nextStagingPath(directory: string, fileName: string): string {
   const stem = fileName.slice(0, fileName.length - ext.length);
   const unique = `${stem}-${randomUUID().slice(0, 6)}${ext}`;
   return `scenes/.staging/${unique}`;
+}
+
+/** 先固定作品内的真实路径，再用无跟随、限长的文件描述符读取源码。 */
+function readSceneSource(directory: string, path: string) {
+  const full = workPath(directory, path);
+  if (!existsSync(full)) throw new Error('自定义画面文件不存在：' + path);
+  const fd = openSync(full, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const maxBytes = 2 * 1024 * 1024;
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error('只能读取作品内的独立源码文件');
+    if (stat.size > maxBytes) throw new Error('自定义画面源码超过 2 MiB');
+    const bytes = Buffer.alloc(stat.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const count = readSync(fd, bytes, length, bytes.length - length, null);
+      if (!count) break;
+      length += count;
+    }
+    if (length > stat.size) throw new Error('读取期间源码大小已变化，请重试');
+    return bytes.toString('utf8', 0, length);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** 优先使用指定音轨，区间被占用时选择同类空闲轨。 */
+export function availableAudioTrack(
+  work: WorkDocument,
+  clips: readonly { trackId: string; range: TickRange }[],
+  kind: 'audio' | 'voice',
+  range: TickRange,
+  preferredId?: string,
+) {
+  const occupied = new Set(
+    clips
+      .filter(
+        ({ range: other }) => other.startTick < range.endTick && range.startTick < other.endTick,
+      )
+      .map(({ trackId }) => trackId),
+  );
+  return (
+    work.tracks.find(
+      ({ id, kind: type }) => id === preferredId && type === kind && !occupied.has(id),
+    ) ?? work.tracks.find(({ id, kind: type }) => type === kind && !occupied.has(id))
+  );
+}
+
+function proposeAudioPackage(editor: WorkEditor, input: VideoToolInput<'propose_audio_package'>) {
+  const work = editor.repo.work;
+  const timeline = editor.domain.resolve(work);
+  const workEnd = timeline.clips.reduce((end, { range }) => Math.max(end, range.endTick), 0);
+  const trackPlan = { ...work, tracks: [...work.tracks] };
+  const commands: WorkCommand[] = [];
+  const audioDrafts = new Map<string, Buffer>();
+  const assetsByDigest = new Map<string, string>();
+  function addAudio(
+    { wav, sha256 }: { wav: Buffer; sha256: string },
+    range: TickRange,
+    label: string,
+    loop: boolean,
+    preferredId?: string,
+    gainDb?: number,
+  ) {
+    if (preferredId && !work.tracks.some(({ id, kind }) => preferredId === id && kind === 'audio'))
+      throw new Error('找不到目标音频轨道：' + preferredId);
+    let track = availableAudioTrack(trackPlan, occupied, 'audio', range, preferredId);
+    if (!track) {
+      track = { id: randomUUID(), kind: 'audio', title: label, clips: [] };
+      trackPlan.tracks.push(track);
+      commands.push({
+        type: 'add_track',
+        track: { id: track.id, kind: track.kind, title: track.title },
+      });
+    }
+    let assetId = assetsByDigest.get(sha256);
+    if (!assetId) {
+      assetId = `audio-package-draft-${randomUUID()}-${sha256}`;
+      assetsByDigest.set(sha256, assetId);
+      audioDrafts.set(assetId, wav);
+    }
+    const clip = ClipSchema.parse({
+      id: randomUUID(),
+      title: label,
+      range,
+      activeTakeId: 'original',
+      takes: [
+        {
+          id: 'original',
+          label,
+          payload: {
+            kind: 'media',
+            assetId,
+            stream: 'audio',
+            ...(loop && { playback: { mode: 'play', speed: 1, reverse: false, loop } }),
+          },
+        },
+      ],
+      effects:
+        gainDb === undefined
+          ? []
+          : [
+              {
+                id: randomUUID(),
+                kind: 'gain',
+                gainDb,
+                range: { startTick: 0, endTick: range.endTick - range.startTick },
+              },
+            ],
+    });
+    commands.push({ type: 'add_clip', trackId: track.id, clip });
+    // 计划内后放的音效也要避开已安排的底乐和音效，保持调用方指定的起点。
+    occupied.push({ trackId: track.id, range });
+  }
+
+  const occupied: { trackId: string; range: TickRange }[] = [...timeline.clips];
+  if (input.bgm) {
+    const { presetId, trackId, loopToEnd, gainDb } = input.bgm;
+    const music = synthesizeBgmPreset(presetId);
+    const label = BGM_PRESET_CATALOG.find(({ id }) => id === presetId)?.label ?? '背景音乐';
+    const limit = workEnd || music.durationTicks;
+    const endTick = loopToEnd ? limit : Math.min(limit, music.durationTicks);
+    addAudio(music, { startTick: 0, endTick }, label, loopToEnd, trackId, gainDb);
+  }
+  const effects = new Map<string, ReturnType<typeof synthesizeSfxPreset>>();
+  for (const { sfxId, startTick, trackId, gainDb } of input.sfx ?? []) {
+    const effect = effects.get(sfxId) ?? synthesizeSfxPreset(sfxId);
+    effects.set(sfxId, effect);
+    addAudio(
+      effect,
+      { startTick, endTick: startTick + effect.durationTicks },
+      '音效 · ' + effect.meta.label,
+      false,
+      trackId,
+      gainDb,
+    );
+  }
+  if (input.audioMix) commands.push({ type: 'set_audio_mix', audioMix: input.audioMix });
+  return {
+    card: editor.propose(EditProposalSchema.parse({ summary: input.summary, commands }), {
+      audioDrafts,
+    }),
+  };
 }
 
 /** ACP 工具只通过本作品的读取、提案与受限导出入口，所有协议入参及出参在 socket 两端独立校验。 */
@@ -173,9 +338,12 @@ export async function videoTool(
         label: process.platform === 'darwin' ? 'macOS 系统语音' : '未配置外部配音服务',
         configured: process.platform === 'darwin',
       };
+      const speech = services.speechProfiles?.();
       return VideoToolSchemas.list_assets.output.parse({
         assets: work.assets,
         speechEngine,
+        speechProfiles: speech?.profiles ?? [],
+        activeSpeechProfileId: speech?.activeProfileId ?? null,
       });
     }
     case 'inspect_clip': {
@@ -199,11 +367,14 @@ export async function videoTool(
       return editor.repo.index.queryProvenance(VideoToolSchemas[name].input.parse(input));
     case 'inspect_frames': {
       const args = VideoToolSchemas[name].input.parse(input);
-      // 指定卡片时必须检查该卡投影，暂未接通时不能退回正式作品冒充结果。
-      if (args.cardId !== undefined) throw new Error('inspect_frames 的修改卡抽帧尚未接通');
       const job = queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) =>
         VideoToolSchemas[name].output.parse(
-          await inspector.inspect(work, args, signal, editor.repo.directory),
+          await inspector.inspect(
+            args.cardId === undefined ? work : editor.previewCard(args.cardId),
+            args,
+            signal,
+            editor.repo.directory,
+          ),
         ),
       );
       // 断线时撤出排队任务，运行中的离屏检查沿同一个队列取消入口释放资源。
@@ -216,15 +387,49 @@ export async function videoTool(
         request.removeEventListener('abort', cancel);
       }
     }
-    // 契约已公开，宿主接通前拒绝执行，避免读取、生成文件或提交修改卡。
-    case 'read_custom_scene_source':
-    case 'batch_synthesize_narration':
+    case 'read_custom_scene_source': {
+      const { path } = VideoToolSchemas[name].input.parse(input);
+      return VideoToolSchemas[name].output.parse({
+        path,
+        source: readSceneSource(editor.repo.directory, path),
+      });
+    }
     case 'propose_audio_package':
-    case 'propose_scene_template':
-    case 'propose_portrait_reflow':
-    case 'propose_silent_pacing':
-    case 'propose_trim_capture_idles':
-      throw new Error(`视频工具 ${name} 尚未接通`);
+      return VideoToolSchemas[name].output.parse(
+        proposeAudioPackage(editor, VideoToolSchemas[name].input.parse(input)),
+      );
+    case 'propose_portrait_reflow': {
+      const { summary, clipIds, defaultFit } = VideoToolSchemas[name].input.parse(input);
+      const { commands, warnings } = planPortraitReflow(work, {
+        ...(clipIds && { clipIds }),
+        ...(defaultFit && { defaultFit }),
+      });
+      if (!commands.length) throw new Error('没有可自动调整的竖屏片段');
+      return VideoToolSchemas[name].output.parse({
+        ...propose(summary ?? '竖屏布局重排', commands),
+        warningCount: warnings.length,
+      });
+    }
+    case 'propose_silent_pacing': {
+      const { summary, cpm } = VideoToolSchemas[name].input.parse(input);
+      const commands = buildSilentPacingCommands(work, cpm);
+      if (!commands.length) throw new Error('没有需要调整时长的静音台词');
+      return VideoToolSchemas[name].output.parse({
+        ...propose(summary ?? '调整静音台词阅读时长', commands),
+        updatedClipCount: commands.length,
+      });
+    }
+    case 'propose_trim_capture_idles': {
+      const { summary, clipId } = VideoToolSchemas[name].input.parse(input);
+      const { commands, trimmedSpanCount } = await planCaptureIdleTrim(editor, clipId, request);
+      if (editor.repo.work !== work) throw new Error('读取等待区间时作品已更新，请重试');
+      request.throwIfAborted();
+      if (!commands.length) throw new Error('当前录屏取段中没有可裁剪的等待区间');
+      return VideoToolSchemas[name].output.parse({
+        ...propose(summary ?? '裁剪录屏等待区间', commands),
+        trimmedSpanCount,
+      });
+    }
     case 'propose_timeline_edit':
       return proposeEdit(VideoToolSchemas[name].input.parse(input));
     case 'propose_effect': {
@@ -239,8 +444,24 @@ export async function videoTool(
       const p = VideoToolSchemas[name].input.parse(input);
       return take(p, p.scene);
     }
+    case 'propose_scene_template':
     case 'propose_custom_scene': {
-      const p = VideoToolSchemas.propose_custom_scene.input.parse(input);
+      let sceneInput = input;
+      if (name === 'propose_scene_template') {
+        const { templateId, ...rest } = VideoToolSchemas[name].input.parse(input);
+        const { meta, code, defaultProps } = buildSceneTemplate(templateId);
+        sceneInput = {
+          ...rest,
+          takeId: 'original',
+          label: meta.label,
+          runtime: meta.runtime,
+          code,
+          fileName: `${meta.id}-${randomUUID()}.ts`,
+          props: defaultProps,
+          durationTicks: meta.durationTicks,
+        };
+      }
+      const p = VideoToolSchemas.propose_custom_scene.input.parse(sceneInput);
       const stagingPath = nextStagingPath(editor.repo.directory, p.fileName);
       const width = work.aspectRatio === '9:16' ? 1080 : 1920;
       const height = work.aspectRatio === '9:16' ? 1920 : 1080;
@@ -282,7 +503,11 @@ export async function videoTool(
           editor.repo.directory,
           request,
         );
+      } else if (name === 'propose_scene_template') {
+        throw new Error('画面模板需要离屏渲染校验');
       }
+      request.throwIfAborted();
+      if (editor.repo.work !== work) throw new Error('画面校验期间作品已修改，请重试');
       const fullPath = workPath(editor.repo.directory, stagingPath);
       createFileAtomic(fullPath, p.code);
       try {
@@ -298,7 +523,7 @@ export async function videoTool(
             payload,
             [stagingPath],
           );
-          return VideoToolSchemas.propose_custom_scene.output.parse({ stagingPath, card });
+          return VideoToolSchemas[name].output.parse({ stagingPath, card });
         }
         const track = p.trackId
           ? work.tracks.find((t) => t.id === p.trackId)
@@ -324,10 +549,17 @@ export async function videoTool(
           ],
           [stagingPath],
         );
-        return VideoToolSchemas.propose_custom_scene.output.parse({ stagingPath, card });
+        return VideoToolSchemas[name].output.parse({ stagingPath, card });
       } catch (error) {
         try {
-          if (existsSync(fullPath)) unlinkSync(fullPath);
+          const saved = editor.log.state.messages.some(({ items }) =>
+            items.some(
+              (item) =>
+                item.kind === 'modification' && item.card.stagingScenePaths.includes(stagingPath),
+            ),
+          );
+          // 自动接受失败时仍可审阅已保存的卡，只有制卡失败才清理临时文件。
+          if (!saved && existsSync(fullPath)) unlinkSync(fullPath);
         } catch {
           // 清理失败时不掩盖原始错误。
         }
@@ -338,10 +570,14 @@ export async function videoTool(
       const p = VideoToolSchemas[name].input.parse(input);
       return take(p, p.narration);
     }
+    case 'batch_synthesize_narration':
     case 'synthesize_narration': {
-      const p = VideoToolSchemas.synthesize_narration.input.parse(input);
+      const p = VideoToolSchemas[name].input.parse(input);
       const job = queue.enqueue(
-        { kind: 'generate', title: `合成旁白配音 ${p.clipId}` },
+        {
+          kind: 'generate',
+          title: 'clipId' in p ? `合成旁白配音 ${p.clipId}` : '批量合成旁白配音',
+        },
         async (signal) => {
           if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
           if (p.profileId !== undefined && !services.narrationOptions)
@@ -350,21 +586,33 @@ export async function videoTool(
             options: { voice: p.voice ?? services.defaultVoiceKey?.(), signal },
             synthesizer: services.speechSynthesizer?.(signal),
           };
-          return VideoToolSchemas.synthesize_narration.output.parse(
-            await synthesizeNarrationDraft(
-              editor,
-              p.clipId,
-              {
-                ...options,
-                summary: p.summary,
-                text: p.text,
-                takeLabel: p.takeLabel,
-                ...(p.speed !== undefined && { speed: p.speed }),
-                ...(p.retimeStrategy && { retimeStrategy: p.retimeStrategy }),
-              },
-              synthesizer,
-            ),
-          );
+          const synthOptions = {
+            ...options,
+            signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
+            summary: p.summary,
+            ...(p.speed !== undefined && { speed: p.speed }),
+            ...(p.retimeStrategy && { retimeStrategy: p.retimeStrategy }),
+          };
+          return 'clipId' in p
+            ? VideoToolSchemas.synthesize_narration.output.parse(
+                await synthesizeNarrationDraft(
+                  editor,
+                  p.clipId,
+                  { ...synthOptions, text: p.text, takeLabel: p.takeLabel },
+                  synthesizer,
+                ),
+              )
+            : VideoToolSchemas.batch_synthesize_narration.output.parse(
+                await batchSynthesizeNarrationDraft(
+                  editor,
+                  {
+                    ...synthOptions,
+                    clipIds: p.clipIds,
+                    syncVisualTrack: p.syncVisualTrack,
+                  },
+                  synthesizer,
+                ),
+              );
         },
       );
       const cancel = () => queue.cancel(job.id);

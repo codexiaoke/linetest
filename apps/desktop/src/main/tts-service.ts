@@ -18,7 +18,7 @@ import {
   type WorkDocument,
   type ResolvedTimeline,
 } from '@linetest/contracts';
-import { planNarrationRetime } from '@linetest/core';
+import { planNarrationRetime, planVisualSyncToNarration } from '@linetest/core';
 import { workPath } from './acp-policy.js';
 import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
 import type { WorkDomainPort } from './ports.js';
@@ -402,6 +402,40 @@ function assertNarrationTrackClear(timeline: ResolvedTimeline, targets: Readonly
   }
 }
 
+function applyNarration(
+  domain: WorkDomainPort,
+  work: WorkDocument,
+  commands: readonly WorkCommand[],
+  targets: Set<string>,
+  options?: Parameters<WorkDomainPort['apply']>[2],
+) {
+  if (!targets.size) return domain.apply(work, commands, options);
+  const next = commands.reduce((draft, command) => {
+    if (command.type !== 'trim_clip' || !targets.has(command.clipId))
+      return domain.apply(draft, [command], options);
+    const start = domain.resolve(draft).clips.find(({ clipId }) => clipId === command.clipId)
+      ?.range.startTick;
+    if (start !== command.range.startTick && options?.source === 'agent')
+      throw new Error('旁白入点已改变，请重新生成配音卡');
+    const updated = domain.apply(draft, [command], options);
+    if (start !== command.range.startTick) return updated;
+    const find = (value: WorkDocument) =>
+      value.tracks.flatMap(({ clips }) => clips).find(({ id }) => id === command.clipId);
+    const clip = find(updated);
+    const original = find(draft);
+    // 只调整新音频的出点，旧候选的词表仍属于它各自完整的录音。
+    if (clip && original)
+      clip.takes = clip.takes.map((take) =>
+        take.id === clip.activeTakeId
+          ? take
+          : (original.takes.find(({ id }) => id === take.id) ?? take),
+      );
+    return updated;
+  }, work);
+  assertNarrationTrackClear(domain.resolve(next), targets);
+  return next;
+}
+
 /** 待审音频只随单卡投影进入作品，接受时和配音、排时一并进入同一条撤销记录。 */
 export function withNarrationDrafts(domain: WorkDomainPort, directory: string): WorkDomainPort {
   function projectAudio(
@@ -457,38 +491,6 @@ export function withNarrationDrafts(domain: WorkDomainPort, directory: string): 
       commands: mapped,
     };
   }
-  function applyNarration(
-    work: WorkDocument,
-    commands: readonly WorkCommand[],
-    targets: Set<string>,
-    options?: Parameters<WorkDomainPort['apply']>[2],
-  ) {
-    if (!targets.size) return domain.apply(work, commands, options);
-    const next = commands.reduce((draft, command) => {
-      if (command.type !== 'trim_clip' || !targets.has(command.clipId))
-        return domain.apply(draft, [command], options);
-      const start = domain.resolve(draft).clips.find(({ clipId }) => clipId === command.clipId)
-        ?.range.startTick;
-      if (start !== command.range.startTick && options?.source === 'agent')
-        throw new Error('旁白入点已改变，请重新生成配音卡');
-      const updated = domain.apply(draft, [command], options);
-      if (start !== command.range.startTick) return updated;
-      const find = (value: WorkDocument) =>
-        value.tracks.flatMap(({ clips }) => clips).find(({ id }) => id === command.clipId);
-      const clip = find(updated);
-      const original = find(draft);
-      // 只调整新音频的出点，旧候选的词表仍属于它各自完整的录音。
-      if (clip && original)
-        clip.takes = clip.takes.map((take) =>
-          take.id === clip.activeTakeId
-            ? take
-            : (original.takes.find(({ id }) => id === take.id) ?? take),
-        );
-      return updated;
-    }, work);
-    assertNarrationTrackClear(domain.resolve(next), targets);
-    return next;
-  }
   return {
     ...domain,
     apply(work, commands, options) {
@@ -507,11 +509,11 @@ export function withNarrationDrafts(domain: WorkDomainPort, directory: string): 
               : [],
           ),
         );
-        return applyNarration(work, commands, targets, options);
+        return applyNarration(domain, work, commands, targets, options);
       }
       const targets = draftNarrationTargets(commands);
       const draft = projectAudio(work, commands);
-      return applyNarration(draft.work, draft.commands, targets, options);
+      return applyNarration(domain, draft.work, draft.commands, targets, options);
     },
     propose(work, proposal) {
       const targets = draftNarrationTargets(proposal.commands);
@@ -521,7 +523,7 @@ export function withNarrationDrafts(domain: WorkDomainPort, directory: string): 
         EditProposalSchema.parse({ ...proposal, commands: draft.commands }),
       );
       if (card.status === 'pending' && targets.size)
-        applyNarration(draft.work, draft.commands, targets, { source: 'agent' });
+        applyNarration(domain, draft.work, draft.commands, targets, { source: 'agent' });
       return { ...card, commands: proposal.commands };
     },
   };
@@ -580,15 +582,20 @@ export function narrationCommands(
   return commands;
 }
 
-function narrationTarget(editor: WorkEditor, clipId: string) {
-  const clip = editor.repo.work.tracks
+function narrationTargets(work: WorkDocument) {
+  return work.tracks
     .filter((track) => track.kind === 'voice')
     .flatMap((track) => track.clips)
-    .find((item) => item.id === clipId);
-  const take = clip?.takes.find((item) => item.id === clip.activeTakeId);
-  if (!clip || !take || take.payload.kind !== 'narration')
-    throw new Error('请选择人声轨上的旁白片段');
-  return { clip, take, payload: take.payload };
+    .flatMap((clip) => {
+      const take = clip.takes.find((item) => item.id === clip.activeTakeId);
+      return take?.payload.kind === 'narration' ? [{ clip, take, payload: take.payload }] : [];
+    });
+}
+
+function narrationTarget(work: WorkDocument, clipId: string) {
+  const target = narrationTargets(work).find(({ clip }) => clip.id === clipId);
+  if (!target) throw new Error('请选择人声轨上的旁白片段：' + clipId);
+  return target;
 }
 
 /** 先采用新词表再试排。最终按原有句序消除新词锚造成的额外碰撞。 */
@@ -598,15 +605,13 @@ export function retimeNarration(
   replacement: Take,
   durationTicks: number,
   options: GenerateNarrationOptions,
+  work = editor.repo.work,
 ): WorkCommand[] {
   if (options.retimeCommands && !options.retimeStrategy)
     return clip.range.endTick - clip.range.startTick === durationTicks
       ? []
       : options.retimeCommands(clip.id, durationTicks);
-  const {
-    domain,
-    repo: { work },
-  } = editor;
+  const { domain } = editor;
   const before = domain.resolve(work).clips;
   const target = before.find(({ clipId }) => clipId === clip.id);
   if (!target || replacement.payload.kind !== 'narration')
@@ -696,7 +701,7 @@ export async function generateNarration(
   legacyOptions?: GenerateNarrationOptions,
 ) {
   const { work, directory } = editor.repo;
-  const { clip, take, payload } = narrationTarget(editor, clipId);
+  const { clip, take, payload } = narrationTarget(work, clipId);
   if (clip.locks.locked) throw new Error('旁白已定稿，无法重新配音');
   const options =
     typeof requested === 'object'
@@ -759,7 +764,7 @@ export async function synthesizeNarrationDraft(
   audioAssetId?: string | undefined;
 }> {
   const { work, directory } = editor.repo;
-  const { clip, take, payload } = narrationTarget(editor, clipId);
+  const { clip, take, payload } = narrationTarget(work, clipId);
   const text = options.text ?? payload.text;
   if (!prepareReadingText(text).trim()) throw new Error('旁白文本为空');
   const summary = redactSecretText(
@@ -808,6 +813,118 @@ export async function synthesizeNarrationDraft(
   const card = editor.propose(proposal, { requireReview: true });
   const registered = work.assets.find(({ sha256 }) => sha256 === digest);
   return { card, durationTicks, wordCount: words.length, audioAssetId: registered?.id ?? assetId };
+}
+
+type BatchNarrationOptions = GenerateNarrationOptions & {
+  clipIds?: string[] | undefined;
+  summary?: string | undefined;
+  syncVisualTrack?: boolean;
+};
+
+/** 多句依时间轴顺序在同一草稿上排时，最终只提交一张包含声画及配音文件的修改卡。 */
+export async function batchSynthesizeNarrationDraft(
+  editor: WorkEditor,
+  input: BatchNarrationOptions,
+  injected?: NarrationSynthesizer,
+) {
+  const { work, directory } = editor.repo;
+  const { domain } = editor;
+  const options = {
+    ...input,
+    retimeStrategy: input.retimeStrategy ?? ('ripple' as const),
+    pronunciationDict: input.pronunciationDict ?? work.pronunciationDict ?? [],
+  };
+  const locked = (clip: Clip) => clip.locks.locked || clip.locks.elementIds.length > 0;
+  const hasText = (payload: NarrationPayload) => Boolean(prepareReadingText(payload.text).trim());
+  let targets;
+  if (input.clipIds) {
+    targets = [...new Set(input.clipIds)].map((id) => {
+      const target = narrationTarget(work, id);
+      if (locked(target.clip)) throw new Error('旁白已定稿，无法重新配音：' + id);
+      if (!hasText(target.payload)) throw new Error('旁白正文为空：' + id);
+      return target;
+    });
+  } else {
+    targets = narrationTargets(work).filter(
+      ({ clip, payload }) => !locked(clip) && hasText(payload),
+    );
+    // 默认先补齐尚无音频的旁白；全都有录音时才对未定稿的有正文旁白统一重配。
+    const unvoiced = targets.filter(({ payload }) => !payload.assetId);
+    if (unvoiced.length) targets = unvoiced;
+  }
+  if (!targets.length) throw new Error('找不到可配音的未定稿旁白');
+  const starts = new Map(
+    domain.resolve(work).clips.map(({ clipId, range }) => [clipId, range.startTick]),
+  );
+  targets.sort(
+    (a, b) =>
+      (starts.get(a.clip.id) ?? a.clip.range.startTick) -
+      (starts.get(b.clip.id) ?? b.clip.range.startTick),
+  );
+
+  let draft = work;
+  const archives = new Map<string, Buffer>();
+  const commands: WorkCommand[] = [];
+  const durations = new Map<string, number>();
+  for (const { clip: target } of targets) {
+    input.signal?.throwIfAborted();
+    const { clip, take, payload } = narrationTarget(draft, target.id);
+    const { bytes, durationTicks, words } = await assembleNarration(
+      directory,
+      payload.text,
+      payload,
+      options,
+      injected,
+    );
+    input.signal?.throwIfAborted();
+    if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+    if (editor.repo.work !== work) throw new Error('配音期间作品已修改，请重试');
+    const digest = sha256(bytes);
+    const replacement = {
+      ...take,
+      id: randomUUID(),
+      label: '配音候选',
+      // 规划只使用新词表和时长，配音资产在整批规划成功后才写入不可变归档。
+      payload: { ...payload, words, assetId: undefined },
+    };
+    const retime = retimeNarration(editor, clip, replacement, durationTicks, options, draft);
+    draft = applyNarration(
+      domain,
+      draft,
+      narrationCommands(clip, replacement, retime),
+      new Set([clip.id]),
+      { source: 'agent' },
+    );
+    commands.push(
+      ...narrationCommands(
+        clip,
+        {
+          ...replacement,
+          payload: { ...replacement.payload, assetId: draftAssetPrefix + digest },
+        },
+        retime,
+      ),
+    );
+    archives.set(digest, bytes);
+    durations.set(clip.id, durationTicks);
+  }
+  const synthesizedClipIds = [...durations.keys()];
+  let visualSynced = false;
+  if (input.syncVisualTrack !== false) {
+    const sync = planVisualSyncToNarration(work, draft, synthesizedClipIds);
+    if (sync.blockedByLockedClipIds.length)
+      throw new Error(
+        '主画同步受定稿锁阻挡，请先解锁片段：' + sync.blockedByLockedClipIds.join('、'),
+      );
+    commands.push(...sync.commands);
+    visualSynced = sync.commands.length > 0;
+  }
+  const summary = redactSecretText(input.summary?.trim() || '批量合成旁白配音', input.profile);
+  const proposal = EditProposalSchema.parse({ summary, commands });
+  for (const [digest, bytes] of archives)
+    ensureNarrationArchive(directory, narrationAudioPath(digest), bytes, digest);
+  const card = editor.propose(proposal);
+  return { card, synthesizedClipIds, durationByClip: Object.fromEntries(durations), visualSynced };
 }
 
 /** 提案调用方也可使用与直接配音入口对应的名称。 */

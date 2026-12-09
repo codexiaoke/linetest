@@ -130,7 +130,11 @@ function timelineIdleRanges(
 }
 
 /** 把原片等待区间与当前取段相交，合并相邻/重叠区间，再从尾部切除，避免后面的切点漂移。 */
-export async function trimCaptureIdles(editor: WorkEditor, clipId: string) {
+export async function planCaptureIdleTrim(
+  editor: WorkEditor,
+  clipId: string,
+  signal?: AbortSignal,
+) {
   const work = editor.repo.work;
   const track = work.tracks.find((t) => t.clips.some((c) => c.id === clipId));
   const clip = track?.clips.find((c) => c.id === clipId);
@@ -141,8 +145,9 @@ export async function trimCaptureIdles(editor: WorkEditor, clipId: string) {
   const asset = media?.kind === 'media' && work.assets.find((a) => a.id === media.assetId);
   if (!asset || media?.kind !== 'media') throw new Error('请选中录制素材片段');
   const { idleSpans } = await registeredCaptureEvents(editor.repo.directory, asset);
+  signal?.throwIfAborted();
   if (editor.repo.work !== work) throw new Error('读取等待区间时作品已更新，请重试');
-  if (!idleSpans.length) return;
+  if (!idleSpans.length) return { commands: [], trimmedSpanCount: 0 };
   const visible =
     editor.domain.resolve(work).clips.find((item) => item.clipId === clipId)?.range ?? clip.range;
   const ranges = timelineIdleRanges(media, visible, asset.durationTicks, idleSpans);
@@ -170,5 +175,13 @@ export async function trimCaptureIdles(editor: WorkEditor, clipId: string) {
     commands.push({ type: 'remove_clip', clipId: idleId });
     end = cut.startTick;
   }
-  if (commands.length) editor.command([...commands, ...moves]);
+  return { commands: [...commands, ...moves], trimmedSpanCount: ranges.length };
+}
+
+/** 创作者的直接裁剪入口与 ACP 复用同一份裁剪计划。 */
+export async function trimCaptureIdles(editor: WorkEditor, clipId: string) {
+  const work = editor.repo.work;
+  const { commands } = await planCaptureIdleTrim(editor, clipId);
+  if (editor.repo.work !== work) throw new Error('读取等待区间时作品已更新，请重试');
+  if (commands.length) editor.command(commands);
 }

@@ -27,10 +27,8 @@ import {
   type PreferredAgent,
   type PortraitReflowWarning,
   type ProposedCommand,
-  type ResolvedTimeline,
   type SessionConfigItem,
   type SpeechProfile,
-  type TickRange,
   type WorkCommand,
   type WorkbenchSnapshot,
   type WorkDocument,
@@ -62,7 +60,6 @@ import {
 } from './speech-gateway.js';
 import {
   generateNarration,
-  isDraftNarrationAsset,
   narrationCommands,
   retimeNarration,
   withNarrationDrafts,
@@ -86,7 +83,7 @@ import {
   type WorkDomainPort,
 } from './ports.js';
 import { SessionLog } from './session-log.js';
-import { videoTool } from './video-tools.js';
+import { availableAudioTrack, videoTool } from './video-tools.js';
 import { WorkEditor } from './work-editor.js';
 import { WorkRepository } from './work-repository.js';
 import { MacCaptureHost } from './mac-capture-host.js';
@@ -186,27 +183,6 @@ function updateSpeechProfile(previous: SpeechProfile, input: SpeechProfile, pres
   )
     throw new Error('修改语音服务地址或区域后请重新填写密钥或请求头');
   return { ...input, headers: Object.keys(headers).length ? headers : undefined };
-}
-
-/** 优先使用指定轨道；其区间已被占用时换一条同类可用轨道。 */
-function availableAudioTrack(
-  work: WorkDocument,
-  timeline: ResolvedTimeline,
-  kind: 'audio' | 'voice',
-  range: TickRange,
-  preferredId?: string,
-) {
-  const occupied = new Set(
-    timeline.clips
-      .filter(
-        ({ range: other }) => other.startTick < range.endTick && range.startTick < other.endTick,
-      )
-      .map(({ trackId }) => trackId),
-  );
-  return (
-    work.tracks.find(({ id }) => id === preferredId && !occupied.has(id)) ??
-    work.tracks.find(({ id, kind: type }) => type === kind && !occupied.has(id))
-  );
 }
 
 interface HostOptions {
@@ -542,6 +518,13 @@ export class WorkbenchHostController {
           input,
           signal,
           {
+            speechProfiles: () => {
+              const profiles = this.preferences.speechProfiles.map(summarizeSpeechProfile);
+              const activeIndex = this.preferences.speechProfiles.findIndex(
+                ({ id }) => id === this.preferences.activeSpeechProfileId,
+              );
+              return { profiles, activeProfileId: profiles[activeIndex]?.id ?? null };
+            },
             speechEngine: () => {
               if (this.options.ttsSynthesizer)
                 return { provider: 'injected', label: '自定义测试配音', configured: true };
@@ -784,7 +767,7 @@ export class WorkbenchHostController {
     const timeline = editor.domain.resolve(work);
     const workEndTicks = timeline.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0);
     const range = { startTick: 0, endTick: (loop && workEndTicks) || durationTicks };
-    const track = availableAudioTrack(work, timeline, 'audio', range, req.trackId);
+    const track = availableAudioTrack(work, timeline.clips, 'audio', range, req.trackId);
     const trackId = track?.id ?? randomUUID();
     this.commitAudio(
       editor,
@@ -841,7 +824,7 @@ export class WorkbenchHostController {
     const range = { startTick: req.startTick, endTick: req.startTick + durationTicks };
     const track = req.clipId
       ? requestedTrack
-      : availableAudioTrack(work, editor.domain.resolve(work), 'voice', range, req.trackId);
+      : availableAudioTrack(work, editor.domain.resolve(work).clips, 'voice', range, req.trackId);
     const trackId = track?.id ?? randomUUID();
     const clipId = req.clipId ?? randomUUID();
     this.commitAudio(
@@ -1117,7 +1100,7 @@ export class WorkbenchHostController {
     const { repo } = editor;
     const findAsset = () => {
       const registered = repo.work.assets.find((item) => item.id === id);
-      if (registered || !isDraftNarrationAsset(id)) return registered;
+      if (registered) return registered;
       const view = editor.view();
       return view.status === 'preview'
         ? view.work.assets.find((item) => item.id === id)

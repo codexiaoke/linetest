@@ -210,6 +210,7 @@ interface HostOptions {
   skillsLoader?: DirectorSkillsLoader;
   openExternalUrl?: (url: string) => Promise<void>;
   openPathInExplorer?: (path: string) => Promise<void>;
+  revealFileInExplorer?: (path: string) => Promise<void>;
   systemTheme?: () => 'dark' | 'light';
   domain?: WorkDomainPort;
   frames?: FrameInspectorPort;
@@ -1978,11 +1979,30 @@ export class WorkbenchHostController {
           preset = req.preset ?? this.preferences.defaultExportPreset;
         const ffmpegPath = this.preferences.ffmpegPath ?? null;
         queue.enqueue(
-          { title: '导出 ' + work.metadata.title, kind: 'export', snapshotId: snapshot.id },
+          {
+            title: `导出 ${work.metadata.title} (${preset.aspectRatio} · ${preset.widthPx}×${preset.heightPx})`,
+            kind: 'export',
+            snapshotId: snapshot.id,
+          },
           (signal, progress) =>
             run(work, preset, req.outputPath, signal, progress, repo.directory, { ffmpegPath }),
           (path) => path,
         );
+        return;
+      }
+      case 'reveal_exported_file': {
+        const job = repo.index.jobs().find((item) => item.id === req.jobId);
+        if (
+          !job ||
+          job.kind !== 'export' ||
+          job.state.status !== 'completed' ||
+          !job.state.outputPath
+        )
+          throw new Error('未找到对应的已导出成片文件');
+        const filePath = job.state.outputPath;
+        if (!lstatSync(filePath, { throwIfNoEntry: false })?.isFile())
+          throw new Error('导出的视频文件已移动或删除');
+        await this.options.revealFileInExplorer?.(filePath);
         return;
       }
       case 'send_prompt':

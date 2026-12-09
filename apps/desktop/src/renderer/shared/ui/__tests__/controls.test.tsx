@@ -98,7 +98,7 @@ it('模态框由标题命名，保留关闭按钮和操作错误', () => {
   expect(html).toContain('role="dialog" aria-modal="true"');
   expect(html).toContain('<h2 id="' + id + '">新建作品</h2>');
   expect(html).toContain('aria-label="关闭窗口"');
-  expect(html).toMatch(/role="alert"[\s\S]*路径不存在[\s\S]*作品标题<\/section>/);
+  expect(html).toMatch(/role="alert"[\s\S]*路径不存在[\s\S]*作品标题<\/div><\/section>/);
 });
 
 it('菜单方向键循环，选择器在首尾停住，分段只响应自身方向', () => {

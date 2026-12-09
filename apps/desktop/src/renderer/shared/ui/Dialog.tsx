@@ -14,7 +14,7 @@ export function Dialog({
 }: {
   title: string;
   close: () => void;
-  size?: 'default' | 'wide';
+  size?: 'default' | 'medium' | 'wide';
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null),
@@ -83,7 +83,7 @@ export function Dialog({
           </Button>
         </header>
         <ErrorBanner />
-        {children}
+        <div className={s.body}>{children}</div>
       </section>
     </div>
   );

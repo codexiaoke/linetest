@@ -2,11 +2,12 @@ import { isValidElement, type ComponentProps, type ReactElement } from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { DesktopRequestSchema } from '@linetest/contracts';
+import { DesktopRequestSchema, type JobRecord } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { ExportDialog } from '../ExportDialog';
+import { JobsDrawer, sortJobsForDisplay } from '../JobsDrawer';
 
 vi.mock('react/jsx-dev-runtime', { spy: true });
 afterEach(() => vi.restoreAllMocks());
@@ -48,4 +49,77 @@ it.each([false, true])('导出弹窗按复选框提交全片响度设置（勾�
     expect(request.preset).not.toHaveProperty('targetLufs');
   }
   expect(done).toHaveBeenCalledOnce();
+});
+
+it('当前作品已有进行中的导出时，再次打开导出弹窗直接聚焦显示当前导出进度并默认折叠新表单', async () => {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw new Error('缺少合成作品');
+  const send = vi.fn<Send>().mockResolvedValue(true);
+  const buttons = vi.spyOn(ui, 'Button');
+  const jobs: JobRecord[] = [
+    {
+      id: 'job-inspect-1',
+      kind: 'inspect_frames',
+      title: '抽取指定帧',
+      state: { status: 'completed' },
+    },
+    {
+      id: 'job-export-running',
+      kind: 'export',
+      title: '导出 当前作品 (16:9 · 1920×1080)',
+      state: { status: 'running', progress: 0.42 },
+    },
+    {
+      id: 'job-export-done',
+      kind: 'export',
+      title: '导出 当前作品 (9:16 · 1080×1920)',
+      state: { status: 'completed', outputPath: '/tmp/work/exports/demo-9x16.mp4' },
+    },
+  ];
+  const html = renderToStaticMarkup(
+    <ExportDialog view={view} jobs={jobs} send={send} close={vi.fn()} />,
+  );
+  expect(html).toContain('当前作品');
+  expect(html).toContain('导出 当前作品 (16:9 · 1920×1080)');
+  expect(html).toContain('42%');
+  expect(html).toContain('新建额外导出任务');
+  expect(html).not.toContain('aria-label="导出设置"');
+  expect(html).not.toContain('抽取指定帧');
+  expect(html).toContain('demo-9x16.mp4');
+
+  const cancelBtn = buttons.mock.calls
+    .map(([props]) => props)
+    .find((props) => renderToStaticMarkup(<>{props.children}</>).includes('取消导出'));
+  const revealBtn = buttons.mock.calls
+    .map(([props]) => props)
+    .find((props) => renderToStaticMarkup(<>{props.children}</>).includes('定位文件'));
+  expect(cancelBtn?.onClick).toBeDefined();
+  expect(revealBtn?.onClick).toBeDefined();
+  if (cancelBtn?.onClick) await Reflect.apply(cancelBtn.onClick, undefined, []);
+  if (revealBtn?.onClick) await Reflect.apply(revealBtn.onClick, undefined, []);
+  expect(send.mock.calls.map(([req]) => DesktopRequestSchema.parse(req))).toEqual([
+    { type: 'cancel_job', jobId: 'job-export-running' },
+    { type: 'reveal_exported_file', jobId: 'job-export-done' },
+  ]);
+});
+
+it('后台任务列表将进行中与排队任务置顶，其余历史任务按最新优先排序', () => {
+  const jobs: JobRecord[] = [
+    { id: 'j1', kind: 'inspect_frames', title: '旧抽帧 1', state: { status: 'completed' } },
+    { id: 'j2', kind: 'generate', title: '较新配音 2', state: { status: 'completed' } },
+    { id: 'j3', kind: 'export', title: '排队导出', state: { status: 'queued' } },
+    { id: 'j4', kind: 'export', title: '进行中导出', state: { status: 'running', progress: 0.25 } },
+  ];
+  expect(sortJobsForDisplay(jobs).map((j) => j.id)).toEqual(['j4', 'j3', 'j2', 'j1']);
+
+  const snapshot = { ...fixture('base'), jobs };
+  const html = renderToStaticMarkup(
+    <JobsDrawer snapshot={snapshot} send={vi.fn<Send>().mockResolvedValue(true)} close={vi.fn()} />,
+  );
+  expect(html).toContain('全部 4');
+  expect(html).toContain('视频导出 2');
+  expect(html).toContain('其他 2');
+  expect(html.indexOf('进行中导出')).toBeLessThan(html.indexOf('排队导出'));
+  expect(html.indexOf('排队导出')).toBeLessThan(html.indexOf('较新配音 2'));
+  expect(html.indexOf('较新配音 2')).toBeLessThan(html.indexOf('旧抽帧 1'));
 });

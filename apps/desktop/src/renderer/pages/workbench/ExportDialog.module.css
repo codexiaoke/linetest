@@ -1,6 +1,138 @@
+.workStrip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-background);
+}
+.workStripMain {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.workStripLabel {
+  flex: none;
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+.workStripTitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ui-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.workStripMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.sectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ui-text);
+}
+
+.activeSection,
+.recentSection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.jobStack,
+.recentList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.activeCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-accent-border);
+  background: color-mix(in srgb, var(--ui-tint) 36%, var(--ui-background));
+}
+
+.jobTopRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.jobTitleWrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.jobTitleWrap strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ui-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.percent {
+  flex: none;
+  font: 600 13px/1 var(--ui-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-accent);
+}
+
+.queueHint,
+.subtleHint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+
+.activeFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cancelBtn {
+  padding-inline: 8px;
+  border-color: color-mix(in srgb, var(--ui-danger) 36%, transparent);
+  background: color-mix(in srgb, var(--ui-danger) 8%, transparent);
+}
+
+.toggleFormBtn {
+  width: 100%;
+  justify-content: center;
+  gap: 6px;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 .preflight {
   padding: 10px 12px;
-  border-radius: 9px;
+  border-radius: 10px;
   border: 1px solid var(--ui-line);
   background: var(--ui-background);
   display: flex;
@@ -16,15 +148,8 @@
   font-weight: 560;
   color: var(--ui-text);
 }
-.statusOk {
-  color: var(--ui-success);
-  font-size: 11.5px;
-}
-.statusWarn {
-  color: var(--ui-warning);
-  font-size: 11.5px;
-}
 .statusError {
+  margin: 0;
   color: var(--ui-danger);
   font-size: 11.5px;
 }
@@ -34,7 +159,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  max-height: 120px;
+  max-height: 110px;
   overflow: auto;
   font-size: 11.5px;
   line-height: 1.45;
@@ -46,16 +171,93 @@
 .issueList li[data-severity='warning'] {
   color: var(--ui-warning);
 }
-.dualOption {
+
+.paramGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.optionsCard {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--ui-line);
+  border-radius: 10px;
+  background: var(--ui-background);
+  overflow: hidden;
+}
+
+.optionRow {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12px;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+}
+
+.optionRow + .optionRow {
+  border-top: 1px solid var(--ui-line);
+}
+
+.optionCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.optionTitle {
+  font-size: 12.5px;
+  font-weight: 520;
   color: var(--ui-text);
 }
+
+.optionHint,
+.checkboxHint {
+  font-size: 11px;
+  color: var(--ui-muted);
+  line-height: 1.4;
+}
+
+.checkboxHint {
+  padding-left: 22px;
+}
+
+.recentSection {
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.recentItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-background);
+}
+
+.recentCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.outputPath {
+  font: 11px/1.4 var(--ui-mono);
+  color: var(--ui-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .actions {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 8px;
+  padding-top: 2px;
 }

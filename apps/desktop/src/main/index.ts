@@ -351,6 +351,11 @@ if (!app.requestSingleInstanceLock()) {
           const error = await shell.openPath(directory);
           if (error) throw new Error(error);
         },
+        revealFileInExplorer: async (filePath) => {
+          if (!lstatSync(filePath, { throwIfNoEntry: false })?.isFile())
+            throw new Error('导出的视频文件不存在');
+          shell.showItemInFolder(filePath);
+        },
         frames: new OffscreenFrameInspector(),
         exportWork: (...args) => {
           const job = exportWorkToMp4(...args);

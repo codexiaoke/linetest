@@ -156,6 +156,19 @@ export function TopToolbar({
   const recording = snapshot.capture.status !== 'idle' ? snapshot.capture : undefined;
   const captureTick = snapshot.captureInsertAtTick ?? tick;
   const recordingLabel = snapshot.capture.status === 'countdown' ? '开录倒计时' : '录制中';
+  const runningExport = snapshot.jobs.find(
+    (job) => job.kind === 'export' && job.state.status === 'running',
+  );
+  const queuedExportCount = snapshot.jobs.filter(
+    (job) => job.kind === 'export' && job.state.status === 'queued',
+  ).length;
+  const hasActiveExport = Boolean(runningExport) || queuedExportCount > 0;
+  const exportButtonLabel =
+    runningExport?.state.status === 'running'
+      ? `导出中 ${Math.round(runningExport.state.progress * 100)}%`
+      : queuedExportCount > 0
+        ? '排队导出中'
+        : '导出 MP4';
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -360,8 +373,13 @@ export function TopToolbar({
               {recordingLabel}
             </Button>
           )}
-          <Button variant="primary" disabled={!base} onClick={() => setPanel('export')}>
-            导出 MP4
+          <Button
+            variant="primary"
+            disabled={!base && !hasActiveExport}
+            title={hasActiveExport ? '查看当前作品导出进度' : '导出当前作品为 MP4'}
+            onClick={() => setPanel('export')}
+          >
+            {exportButtonLabel}
             <Icon icon={ArrowUpRight01Icon} size={13} />
           </Button>
         </div>
@@ -396,7 +414,7 @@ export function TopToolbar({
         </Dialog>
       )}
       {panel === 'export' && (
-        <ExportDialog close={close} view={view} send={send} done={() => setPanel('jobs')} />
+        <ExportDialog close={close} view={view} jobs={snapshot.jobs} send={send} />
       )}
       {panel === 'jobs' && <JobsDrawer close={close} snapshot={snapshot} send={send} />}
       {panel === 'history' && (

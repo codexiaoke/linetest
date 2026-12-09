@@ -1,29 +1,76 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
-import { FPS_PRESETS, type AspectRatio, type ExportPreflight } from '@linetest/contracts';
-import { Button, Checkbox, Dialog, FieldLabel, Select, Switch, TextField } from '../../shared/ui';
-import { type WorkView, type Send, viewport } from '../../shared/model';
+import { ArrowUp01Icon, FolderOpenIcon, PlusSignIcon } from '@hugeicons/core-free-icons';
+import {
+  FPS_PRESETS,
+  type AspectRatio,
+  type ExportPreflight,
+  type JobRecord,
+} from '@linetest/contracts';
+import {
+  Badge,
+  Button,
+  Checkbox,
+  Dialog,
+  FieldLabel,
+  Icon,
+  ProgressBar,
+  Select,
+  Switch,
+  TextField,
+} from '../../shared/ui';
+import { type WorkView, type Send, timecode, viewport } from '../../shared/model';
 import { SceneBridgeContext } from '../../shared/state';
-import { primitives as s } from '../../shared/styles';
 import styles from './ExportDialog.module.css';
 
-/** 导出 MP4 弹窗：展示导出前预检（素材完整性、授权状态、自定义画面与排版）并支持一键双画幅入队。 */
+function fileDisplayName(filePath: string): string {
+  const parts = filePath.split(/[/\\]/).filter(Boolean);
+  return parts.at(-1) ?? filePath;
+}
+
+function splitWorkExportJobs(jobs: readonly JobRecord[]) {
+  const exportsOnly = jobs.filter((job) => job.kind === 'export');
+  const running = exportsOnly.filter((job) => job.state.status === 'running');
+  const queued = exportsOnly.filter((job) => job.state.status === 'queued');
+  const finished = exportsOnly
+    .filter((job) => job.state.status !== 'running' && job.state.status !== 'queued')
+    .reverse();
+  return { active: [...running, ...queued], finished };
+}
+
+const FINISHED_STATUS = {
+  completed: { label: '已完成', tone: 'success' as const },
+  failed: { label: '导出失败', tone: 'danger' as const },
+  cancelled: { label: '已取消', tone: 'default' as const },
+};
+
+/** 导出 MP4 弹窗：优先展示当前作品正在进行和最近完成的导出任务，并支持配置新导出与双画幅入队。 */
 export function ExportDialog({
   view,
+  jobs = [],
   send,
   done,
   close,
 }: {
   view: WorkView;
+  jobs?: readonly JobRecord[];
   send: Send;
-  done: () => void;
+  done?: () => void;
   close: () => void;
 }) {
   const sceneBridge = useContext(SceneBridgeContext);
+  const { active: activeExports, finished: finishedExports } = useMemo(
+    () => splitWorkExportJobs(jobs),
+    [jobs],
+  );
+  const hasActiveExport = activeExports.length > 0;
+  const [showNewForm, setShowNewForm] = useState(false);
   const [dualAspect, setDualAspect] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [preflight, setPreflight] = useState<ExportPreflight | undefined>();
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState('');
+
+  const formVisible = !hasActiveExport || showNewForm;
 
   const targetRatios = useMemo<AspectRatio[]>(
     () => (dualAspect ? ['16:9', '9:16'] : [view.work.aspectRatio]),
@@ -40,6 +87,7 @@ export function ExportDialog({
   );
 
   useEffect(() => {
+    if (!formVisible) return;
     const request = sceneBridge?.preflightExport(targetRatios);
     if (!request) return;
     let active = true;
@@ -58,8 +106,12 @@ export function ExportDialog({
     return () => {
       active = false;
     };
-  }, [sceneBridge, targetRatios]);
+  }, [sceneBridge, targetRatios, formVisible]);
 
+  const durationTicks = view.timeline.clips.reduce(
+    (end, clip) => Math.max(end, clip.range.endTick),
+    0,
+  );
   const fps = [
     view.work.fps,
     ...FPS_PRESETS.filter(
@@ -71,136 +123,282 @@ export function ExportDialog({
   const warningCount =
     preflight?.issues.filter((i) => i.severity === 'warning').length ?? fallbackUnconfirmed.length;
   const blocked = Boolean(preflight && !preflight.ok) || Boolean(checkError);
+  const recentCompleted = finishedExports.slice(0, 3);
 
   return (
-    <Dialog title="导出 MP4" close={close}>
-      <form
-        aria-label="导出设置"
-        className={s.form}
-        onSubmit={async (e) => {
-          e.preventDefault();
-          if (submitting || blocked) return;
-          const data = new FormData(e.currentTarget),
-            scale = Number(data.get('scale'));
-          const rate = fps[Number(data.get('fps'))] ?? view.work.fps,
-            outputPath = String(data.get('output') ?? '').trim();
-          const normalizeLoudness = data.has('normalizeLoudness');
-          setSubmitting(true);
-          try {
-            let ok = true;
-            for (const ratio of targetRatios) {
-              const target = viewport(ratio);
-              const accepted = await send({
-                type: 'start_export',
-                preset: {
-                  aspectRatio: target.aspectRatio,
-                  widthPx: target.widthPx * scale,
-                  heightPx: target.heightPx * scale,
-                  fps: rate,
-                  format: 'mp4',
-                  ...(normalizeLoudness && { normalizeLoudness: true, targetLufs: -16 }),
-                },
-                ...(!dualAspect && outputPath ? { outputPath } : {}),
-              });
-              if (!accepted) {
-                ok = false;
-                break;
-              }
-            }
-            if (ok) done();
-          } finally {
-            setSubmitting(false);
-          }
-        }}
-      >
-        <section className={styles.preflight} aria-label="导出前检查">
-          <div className={styles.preflightHead}>
-            <span>导出前检查</span>
-            {checking ? (
-              <span>检查中…</span>
-            ) : checkError ? (
-              <span className={styles.statusError}>检查失败</span>
-            ) : errorCount > 0 ? (
-              <span className={styles.statusError}>{errorCount} 项阻塞错误</span>
-            ) : warningCount > 0 ? (
-              <span className={styles.statusWarn}>{warningCount} 项提醒（仍可导出）</span>
-            ) : (
-              <span className={styles.statusOk}>全部通过</span>
-            )}
-          </div>
-          {checkError && <p className={styles.statusError}>{checkError}</p>}
-          {preflight && preflight.issues.length > 0 && (
-            <ul className={styles.issueList}>
-              {preflight.issues.map((issue, idx) => (
-                <li key={idx} data-severity={issue.severity}>
-                  {issue.message}
-                </li>
-              ))}
-            </ul>
-          )}
-          {!preflight && !checking && fallbackUnconfirmed.length > 0 && (
-            <ul className={styles.issueList}>
-              {fallbackUnconfirmed.map((asset) => (
-                <li key={asset.id} data-severity="warning">
-                  素材尚未确认授权：{asset.location.path}
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
+    <Dialog title="导出 MP4" size="medium" close={close}>
+      <div className={styles.workStrip} aria-label="当前作品信息">
+        <div className={styles.workStripMain}>
+          <span className={styles.workStripLabel}>当前作品</span>
+          <strong className={styles.workStripTitle} title={view.work.metadata.title}>
+            {view.work.metadata.title}
+          </strong>
+        </div>
+        <div className={styles.workStripMeta}>
+          <Badge>{view.work.aspectRatio}</Badge>
+          <Badge>{timecode(durationTicks).split('.')[0]}</Badge>
+        </div>
+      </div>
 
-        <FieldLabel>
-          分辨率
-          <Select
-            aria-label="分辨率"
-            name="scale"
-            defaultValue="1"
-            options={[1, 2].map((k) => ({
-              value: String(k),
-              label: dualAspect
-                ? k === 1
-                  ? '1080p（横竖双版）'
-                  : '4K（横竖双版）'
-                : v.widthPx * k + ' × ' + v.heightPx * k,
-            }))}
-          />
-        </FieldLabel>
-        <FieldLabel>
-          帧率
-          <Select
-            aria-label="帧率"
-            name="fps"
-            defaultValue="0"
-            options={fps.map((f, i) => ({
-              value: String(i),
-              label: f.numerator + (f.denominator !== 1 ? '/' + f.denominator : '') + ' fps',
-            }))}
-          />
-        </FieldLabel>
-        <Checkbox name="normalizeLoudness" value="yes" label="全片响度统一（-16 LUFS）" />
-        <div className={styles.dualOption}>
-          <Switch
-            aria-label="同时导出横竖双版"
-            checked={dualAspect}
-            onChange={(checked) => setDualAspect(checked)}
-          />
-          <span>同时加入 16:9 横屏与 9:16 竖屏导出队列</span>
-        </div>
-        {!dualAspect && (
-          <FieldLabel>
-            输出路径（可选）
-            <TextField name="output" placeholder="使用默认导出位置" />
-          </FieldLabel>
-        )}
+      {hasActiveExport && (
+        <section className={styles.activeSection} aria-label="当前作品导出进度">
+          <div className={styles.sectionHead}>
+            <span>正在导出</span>
+            <Badge tone="accent">{activeExports.length} 项进行中</Badge>
+          </div>
+          <div className={styles.jobStack}>
+            {activeExports.map((job) => {
+              const progress = job.state.status === 'running' ? job.state.progress : undefined;
+              const percent = progress !== undefined ? Math.round(progress * 100) : 0;
+              return (
+                <article key={job.id} className={styles.activeCard}>
+                  <div className={styles.jobTopRow}>
+                    <div className={styles.jobTitleWrap}>
+                      <strong title={job.title}>{job.title}</strong>
+                      <Badge tone={progress !== undefined ? 'accent' : 'warning'}>
+                        {progress !== undefined ? '导出中' : '排队中'}
+                      </Badge>
+                    </div>
+                    {progress !== undefined && <span className={styles.percent}>{percent}%</span>}
+                  </div>
+                  {progress !== undefined ? (
+                    <ProgressBar label={job.title} value={progress} />
+                  ) : (
+                    <p className={styles.queueHint}>等待前序导出完成后自动开始</p>
+                  )}
+                  <div className={styles.activeFooter}>
+                    <span className={styles.subtleHint}>关闭此窗口不影响后台继续导出</span>
+                    <Button
+                      size="xs"
+                      variant="danger"
+                      className={styles.cancelBtn}
+                      onClick={() => void send({ type: 'cancel_job', jobId: job.id })}
+                    >
+                      取消导出
+                    </Button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+          <Button
+            type="button"
+            variant="subtle"
+            size="sm"
+            className={styles.toggleFormBtn}
+            aria-expanded={showNewForm}
+            onClick={() => setShowNewForm((prev) => !prev)}
+          >
+            <Icon icon={showNewForm ? ArrowUp01Icon : PlusSignIcon} size={13} />
+            {showNewForm ? '收起新导出配置' : '新建额外导出任务'}
+          </Button>
+        </section>
+      )}
+
+      {formVisible && (
+        <form
+          aria-label="导出设置"
+          className={styles.form}
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (submitting || blocked) return;
+            const data = new FormData(e.currentTarget),
+              scale = Number(data.get('scale'));
+            const rate = fps[Number(data.get('fps'))] ?? view.work.fps,
+              outputPath = String(data.get('output') ?? '').trim();
+            const normalizeLoudness = data.has('normalizeLoudness');
+            setSubmitting(true);
+            try {
+              let ok = true;
+              for (const ratio of targetRatios) {
+                const target = viewport(ratio);
+                const accepted = await send({
+                  type: 'start_export',
+                  preset: {
+                    aspectRatio: target.aspectRatio,
+                    widthPx: target.widthPx * scale,
+                    heightPx: target.heightPx * scale,
+                    fps: rate,
+                    format: 'mp4',
+                    ...(normalizeLoudness && { normalizeLoudness: true, targetLufs: -16 }),
+                  },
+                  ...(!dualAspect && outputPath ? { outputPath } : {}),
+                });
+                if (!accepted) {
+                  ok = false;
+                  break;
+                }
+              }
+              if (ok) {
+                setShowNewForm(false);
+                done?.();
+              }
+            } finally {
+              setSubmitting(false);
+            }
+          }}
+        >
+          <section className={styles.preflight} aria-label="导出前检查">
+            <div className={styles.preflightHead}>
+              <span>导出前检查</span>
+              {checking ? (
+                <Badge>检查中…</Badge>
+              ) : checkError ? (
+                <Badge tone="danger">检查失败</Badge>
+              ) : errorCount > 0 ? (
+                <Badge tone="danger">{errorCount} 项阻塞错误</Badge>
+              ) : warningCount > 0 ? (
+                <Badge tone="warning">{warningCount} 项提醒（仍可导出）</Badge>
+              ) : (
+                <Badge tone="success">全部通过</Badge>
+              )}
+            </div>
+            {checkError && <p className={styles.statusError}>{checkError}</p>}
+            {preflight && preflight.issues.length > 0 && (
+              <ul className={styles.issueList}>
+                {preflight.issues.map((issue, idx) => (
+                  <li key={idx} data-severity={issue.severity}>
+                    {issue.message}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {!preflight && !checking && fallbackUnconfirmed.length > 0 && (
+              <ul className={styles.issueList}>
+                {fallbackUnconfirmed.map((asset) => (
+                  <li key={asset.id} data-severity="warning">
+                    素材尚未确认授权：{asset.location.path}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+
+          <div className={styles.paramGrid}>
+            <FieldLabel>
+              分辨率
+              <Select
+                aria-label="分辨率"
+                name="scale"
+                defaultValue="1"
+                options={[1, 2].map((k) => ({
+                  value: String(k),
+                  label: dualAspect
+                    ? k === 1
+                      ? '1080p（横竖双版）'
+                      : '4K（横竖双版）'
+                    : v.widthPx * k + ' × ' + v.heightPx * k,
+                }))}
+              />
+            </FieldLabel>
+            <FieldLabel>
+              帧率
+              <Select
+                aria-label="帧率"
+                name="fps"
+                defaultValue="0"
+                options={fps.map((f, i) => ({
+                  value: String(i),
+                  label: f.numerator + (f.denominator !== 1 ? '/' + f.denominator : '') + ' fps',
+                }))}
+              />
+            </FieldLabel>
+          </div>
+
+          <div className={styles.optionsCard}>
+            <div className={styles.optionRow}>
+              <div className={styles.optionCopy}>
+                <Checkbox name="normalizeLoudness" value="yes" label="全片响度统一（-16 LUFS）" />
+                <span className={styles.checkboxHint}>自动平衡人声旁白与背景音乐的整体响度</span>
+              </div>
+            </div>
+            <div className={styles.optionRow}>
+              <div className={styles.optionCopy}>
+                <span className={styles.optionTitle}>同时加入 16:9 横屏与 9:16 竖屏导出队列</span>
+                <span className={styles.optionHint}>一次渲染输出横竖屏双版本，适合多平台发布</span>
+              </div>
+              <Switch
+                aria-label="同时导出横竖双版"
+                checked={dualAspect}
+                onChange={(checked) => setDualAspect(checked)}
+              />
+            </div>
+          </div>
+
+          {!dualAspect && (
+            <FieldLabel>
+              输出路径（可选）
+              <TextField name="output" placeholder="留空将自动保存到当前作品 exports/ 目录" />
+            </FieldLabel>
+          )}
+
+          <div className={styles.actions}>
+            <Button type="button" onClick={close}>
+              取消
+            </Button>
+            <Button type="submit" variant="primary" disabled={submitting || checking || blocked}>
+              {dualAspect ? '加入双版队列' : finishedExports.length > 0 ? '再次导出' : '开始导出'}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {recentCompleted.length > 0 && (
+        <section className={styles.recentSection} aria-label="当前作品导出记录">
+          <div className={styles.sectionHead}>
+            <span>当前作品最近导出</span>
+            <span className={styles.subtleHint}>共 {finishedExports.length} 次</span>
+          </div>
+          <div className={styles.recentList}>
+            {recentCompleted.map((job) => {
+              const status =
+                job.state.status === 'completed'
+                  ? FINISHED_STATUS.completed
+                  : job.state.status === 'failed'
+                    ? FINISHED_STATUS.failed
+                    : FINISHED_STATUS.cancelled;
+              return (
+                <article key={job.id} className={styles.recentItem}>
+                  <div className={styles.recentCopy}>
+                    <div className={styles.jobTitleWrap}>
+                      <strong title={job.title}>{job.title}</strong>
+                      <Badge tone={status.tone}>{status.label}</Badge>
+                    </div>
+                    {job.state.status === 'completed' && job.state.outputPath && (
+                      <span className={styles.outputPath} title={job.state.outputPath}>
+                        {fileDisplayName(job.state.outputPath)}
+                      </span>
+                    )}
+                    {job.state.status === 'failed' && (
+                      <span className={styles.statusError} role="alert">
+                        {job.state.message}
+                      </span>
+                    )}
+                  </div>
+                  {job.state.status === 'completed' && job.state.outputPath && (
+                    <Button
+                      size="xs"
+                      variant="subtle"
+                      onClick={() => void send({ type: 'reveal_exported_file', jobId: job.id })}
+                    >
+                      <Icon icon={FolderOpenIcon} size={13} />
+                      定位文件
+                    </Button>
+                  )}
+                </article>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {hasActiveExport && !formVisible && (
         <div className={styles.actions}>
-          <Button type="button" onClick={close}>
-            取消
-          </Button>
-          <Button type="submit" variant="primary" disabled={submitting || checking || blocked}>
-            {dualAspect ? '加入双版队列' : '开始导出'}
+          <Button type="button" variant="subtle" onClick={close}>
+            后台继续导出
           </Button>
         </div>
-      </form>
+      )}
     </Dialog>
   );
 }

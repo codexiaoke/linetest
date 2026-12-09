@@ -1,0 +1,122 @@
+.topBar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.workContext {
+  font-size: 11.5px;
+  color: var(--ui-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-background);
+}
+
+.card[data-active='true'] {
+  border-color: var(--ui-accent-border);
+  background: color-mix(in srgb, var(--ui-tint) 30%, var(--ui-background));
+}
+
+.cardHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.titleBlock {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.titleBlock strong {
+  font-size: 12.5px;
+  font-weight: 580;
+  color: var(--ui-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kindLabel {
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+
+.headRight {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.percent {
+  font: 600 12.5px/1 var(--ui-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-accent);
+}
+
+.footerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.outputPath {
+  font: 11px/1.4 var(--ui-mono);
+  color: var(--ui-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.subtleHint {
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+
+.cancelBtn {
+  padding-inline: 8px;
+  border-color: color-mix(in srgb, var(--ui-danger) 36%, transparent);
+  background: color-mix(in srgb, var(--ui-danger) 8%, transparent);
+}
+
+.errorText {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ui-danger);
+  line-height: 1.4;
+}
+
+.empty {
+  padding: 28px 16px;
+  border: 1px dashed var(--ui-border);
+  border-radius: 10px;
+  text-align: center;
+}
+
+.empty p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--ui-muted);
+}

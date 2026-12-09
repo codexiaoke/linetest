@@ -436,6 +436,11 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     preset: ExportPresetSchema.optional(),
     outputPath: IdSchema.optional(),
   }),
+  /** 按当前作品已完成的导出任务 ID 在系统文件管理器中定位导出的成片文件。 */
+  z.strictObject({
+    type: z.literal('reveal_exported_file'),
+    jobId: IdSchema,
+  }),
   z.strictObject({
     type: z.literal('import_asset'),
     filePath: IdSchema.optional(),

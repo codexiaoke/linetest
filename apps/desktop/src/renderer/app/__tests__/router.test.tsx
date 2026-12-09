@@ -129,3 +129,20 @@ it('启动与刷新过渡画面在正常加载时不闪现生硬重载按钮，�
   expect(errorHtml).toContain('无法连接本地工作台');
   expect(errorHtml).toContain('重新载入');
 });
+
+it('同窗口刷新时从 sessionStorage 恢复当前设置子页而不退回首页', () => {
+  const store = new Map<string, string>([['linetest:last-route', '/settings/speech']]);
+  vi.stubGlobal('window', {
+    sessionStorage: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => void store.set(key, value),
+    },
+  });
+  try {
+    const html = markup('empty');
+    expect(html).toContain('还没有配置配音');
+    expect(html).toContain('aria-current="page"');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

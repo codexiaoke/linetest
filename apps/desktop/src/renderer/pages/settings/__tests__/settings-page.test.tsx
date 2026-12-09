@@ -20,7 +20,10 @@ function markup(tab: string, snapshot: WorkbenchSnapshot = fixture('empty')) {
 }
 
 it.each([
-  ['general', ['通用', '深色', '浅色', '跟随系统', '窗口与提醒', '软件更新', '高级选项']],
+  [
+    'general',
+    ['通用', '深色', '浅色', '跟随系统', '关闭主窗口时保留在菜单栏', '软件更新', '高级选项'],
+  ],
   ['agent', ['AI 导演', 'AI 助手', '自动选择', '协作方式', '逐项审批', '高级选项']],
   ['shortcuts', ['快捷键', '播放与预览', '⌘/Ctrl+Z', '⌘/Ctrl+Shift+Z', '⌘/Ctrl+B', 'Space']],
   ['plugins', ['扩展能力', 'AI 配图生成', 'Pexels 免费素材', '本地素材文件夹', '配置']],

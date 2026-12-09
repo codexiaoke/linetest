@@ -16,6 +16,34 @@ import { WorkbenchPage } from '../pages/workbench';
 import { WelcomePage } from '../pages/welcome';
 import { SettingsPage } from '../pages/settings';
 
+const ROUTE_STORAGE_KEY = 'linetest:last-route';
+
+/** 读取同窗口刷新前停留的合法路由；不改写主帧 URL，以维持宿主 IPC 来源校验。 */
+function readPersistedRoute(view: WorkbenchSnapshot['view']): string | undefined {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return undefined;
+    const saved = window.sessionStorage.getItem(ROUTE_STORAGE_KEY);
+    if (!saved || !saved.startsWith('/')) return undefined;
+    if (saved === ROUTES.settings || saved.startsWith(ROUTES.settings + '/')) return saved;
+    if (saved === ROUTES.workbench || saved.startsWith(ROUTES.workbench + '?')) {
+      return view.status !== 'empty' ? saved : undefined;
+    }
+    if (saved === ROUTES.welcome) return view.status === 'empty' ? saved : undefined;
+    return undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function savePersistedRoute(path: string): void {
+  try {
+    if (typeof window === 'undefined' || !window.sessionStorage) return;
+    window.sessionStorage.setItem(ROUTE_STORAGE_KEY, path);
+  } catch {
+    // 隐私模式或存储受限时忽略，回退为默认首页。
+  }
+}
+
 declare global {
   interface Window {
     /** 预加载层转发的固定原生菜单动作。 */
@@ -34,7 +62,7 @@ interface Props {
 /** 只守卫依赖作品状态的页面。设置页持续订阅快照，返回时选择此刻可用的入口。 */
 function DesktopRoutes({ snapshot, send, report, session }: Props) {
   const navigate = useNavigate();
-  const { search } = useLocation();
+  const { pathname, search } = useLocation();
   const view = snapshot.view;
   const home = defaultPath(view);
   const openSettings = () => void navigate(ROUTES.settings);
@@ -45,6 +73,9 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
       void navigate(capturePath);
   });
   useEffect(() => window.subscribeLinetestDesktopAction?.((action) => onDesktopAction(action)), []);
+  useEffect(() => {
+    savePersistedRoute(pathname + search);
+  }, [pathname, search]);
   return (
     <Routes>
       <Route
@@ -97,13 +128,16 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
     </Routes>
   );
 }
-/** 内存导航不触碰主帧 URL，宿主 IPC 的来源鉴权始终使用原始入口。 */
+/** 内存导航不触碰主帧 URL，宿主 IPC 的来源鉴权始终使用原始入口；通过 sessionStorage 保持刷新不丢页。 */
 export function AppRouter({
   initialEntries,
   ...props
 }: Props & { initialEntries?: MemoryRouterProps['initialEntries'] }) {
+  const initial = initialEntries ?? [
+    readPersistedRoute(props.snapshot.view) ?? defaultPath(props.snapshot.view),
+  ];
   return (
-    <MemoryRouter initialEntries={initialEntries ?? [defaultPath(props.snapshot.view)]}>
+    <MemoryRouter initialEntries={initial}>
       <DesktopRoutes {...props} />
     </MemoryRouter>
   );

@@ -179,10 +179,7 @@ export function GeneralSettings({
         onChange={onChangeTheme}
       />
 
-      <section className={s.card} aria-labelledby="desktop-behavior-title">
-        <h3 className={g.cardTitle} id="desktop-behavior-title">
-          窗口与提醒
-        </h3>
+      <section className={`${s.card} ${g.switchList}`} aria-label="窗口与提醒">
         <div className={g.preferenceRow}>
           <span>关闭主窗口时保留在菜单栏</span>
           <Switch
@@ -192,7 +189,6 @@ export function GeneralSettings({
             onChange={(closeToTray) => savePreferences({ ...desktopPrefs, closeToTray })}
           />
         </div>
-        <div className={g.divider} />
         <div className={g.preferenceRow}>
           <span>后台消息提醒</span>
           <Switch
@@ -202,19 +198,21 @@ export function GeneralSettings({
             onChange={(checked) => changeNotification('enabled', checked)}
           />
         </div>
-        <div className={g.notifications} role="group" aria-label="提醒内容">
-          {NOTIFICATIONS.map(({ key, label }) => (
-            <div key={key} className={g.preferenceRow}>
-              <span>{label}</span>
-              <Switch
-                aria-label={label}
-                checked={desktopPrefs.notifications[key]}
-                disabled={isSaving || !desktopPrefs.notifications.enabled}
-                onChange={(checked) => changeNotification(key, checked)}
-              />
-            </div>
-          ))}
-        </div>
+        {NOTIFICATIONS.map(({ key, label }) => (
+          <div
+            key={key}
+            className={g.preferenceRow}
+            data-muted={!desktopPrefs.notifications.enabled || undefined}
+          >
+            <span>{label}</span>
+            <Switch
+              aria-label={label}
+              checked={desktopPrefs.notifications[key]}
+              disabled={isSaving || !desktopPrefs.notifications.enabled}
+              onChange={(checked) => changeNotification(key, checked)}
+            />
+          </div>
+        ))}
       </section>
 
       <UpdateSettings

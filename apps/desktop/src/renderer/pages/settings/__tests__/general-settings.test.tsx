@@ -81,7 +81,9 @@ it('设置侧栏精简为五个分区，通用页整合外观、提醒、更新�
   expect(nav.match(/<button\b/g)).toHaveLength(5);
   expect(nav).toMatch(/aria-current="page"[^>]*>.*?<span>通用<\/span>/);
   for (const label of ['AI 导演', '配音', '扩展能力', '快捷键']) expect(nav).toContain(label);
-  for (const title of ['窗口与提醒', '软件更新']) expect(html).toContain(`>${title}</h3>`);
+  expect(html).toContain('>软件更新</h3>');
+  expect(html).toContain('关闭主窗口时保留在菜单栏');
+  expect(html).not.toContain('>窗口与提醒</h3>');
   expect(html).toContain('高级选项');
   expect(html).toContain('内置默认');
   expect(html).toContain('~/.linetest/skills/linetest-video-director');

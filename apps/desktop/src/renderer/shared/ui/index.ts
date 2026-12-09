@@ -1,4 +1,4 @@
-export { BrandLogo } from './BrandLogo';
+export { BrandLogo, BrandMark } from './BrandLogo';
 export { CreateWorkForm } from './CreateWorkForm';
 export { ThemeSwitcher } from './ThemeSwitcher';
 export { Icon } from './Icon';

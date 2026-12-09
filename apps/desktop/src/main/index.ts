@@ -6,6 +6,7 @@ import {
   nativeTheme,
   type IpcMainInvokeEvent,
 } from 'electron';
+import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { CaptureHud } from './capture-hud.js';
 import { MEDIA_EXTENSIONS } from './asset-ingest.js';
@@ -150,6 +151,10 @@ if (!app.requestSingleInstanceLock()) {
   app
     .whenReady()
     .then(async () => {
+      if (process.platform === 'darwin' && !app.isPackaged) {
+        const devIconPath = fileURLToPath(new URL('../../build/icon.png', import.meta.url));
+        if (existsSync(devIconPath)) app.dock?.setIcon?.(devIconPath);
+      }
       const host = new WorkbenchHostController({
         frames: new OffscreenFrameInspector(),
         exportWork: (...args) => {

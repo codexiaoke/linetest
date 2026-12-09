@@ -78,7 +78,7 @@
     color-mix(in srgb, var(--ui-accent) 20%, var(--ui-raised)),
     var(--ui-panel)
   );
-  color: var(--ui-accent);
+  color: var(--ui-text);
   box-shadow: var(--ui-hud-shadow);
 }
 

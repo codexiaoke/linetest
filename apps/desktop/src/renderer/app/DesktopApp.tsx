@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { Film01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
-import { Button, ErrorBanner, ErrorContext, Icon } from '../shared/ui';
+import { RefreshIcon } from '@hugeicons/core-free-icons';
+import { BrandMark, Button, ErrorBanner, ErrorContext, Icon } from '../shared/ui';
 import type { WorkbenchSnapshot, DesktopBridgeApi } from '@linetest/contracts';
 
 import {
@@ -65,7 +65,7 @@ export function StartupSplash({ error, onReload }: { error: string; onReload: ()
         <div className={s.splashMark} aria-hidden="true">
           <span className={s.splashGlow} />
           <span className={s.splashTile}>
-            <Icon icon={Film01Icon} size={26} />
+            <BrandMark size={30} />
           </span>
         </div>
         <div className={s.splashCopy}>

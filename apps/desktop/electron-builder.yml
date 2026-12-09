@@ -1,6 +1,7 @@
 appId: com.linetest.desktop
 productName: Linetest
 directories:
+  buildResources: build
   output: dist
 files:
   - out/**/*
@@ -11,6 +12,7 @@ extraResources:
   - from: ../../native/mac-capture/.build/release/mac-capture
     to: native/mac-capture/mac-capture
 mac:
+  icon: build/icon.icns
   target: [dmg, dir]
   # 本机默认跳过签名。发布调用可覆盖 identity，并由环境提供签名及公证凭据。
   identity: null

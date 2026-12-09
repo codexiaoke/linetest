@@ -317,6 +317,7 @@ export class WorkbenchHostController {
     const opened = this.current,
       editor = opened?.editor;
     return WorkbenchSnapshotSchema.parse({
+      desktopPrefs: this.preferences.desktopPrefs,
       view: editor?.view() ?? { status: 'empty' },
       capture: opened?.capture.state,
       captureInsertAtTick: opened?.capture.insertAtTick,
@@ -1473,6 +1474,17 @@ export class WorkbenchHostController {
     await this.lifecycle;
     if (this.closed) throw new Error('工作台已关闭');
     switch (req.type) {
+      case 'set_desktop_prefs':
+        this.writeConfig({ ...this.preferences, desktopPrefs: req.desktopPrefs });
+        this.broadcast();
+        return;
+      case 'check_for_updates':
+        throw new Error('更新检查服务尚未接通');
+      case 'open_update_download':
+        throw new Error('更新下载服务尚未接通');
+      case 'reload_director_skills':
+      case 'open_skills_directory':
+        throw new Error('技能热加载服务尚未接通');
       case 'save_speech_profile': {
         const previous = this.preferences.speechProfiles.find(({ id }) => id === req.profile.id);
         const profile = previous

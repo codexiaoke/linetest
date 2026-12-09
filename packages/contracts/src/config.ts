@@ -70,9 +70,66 @@ export function agentCacheKey(agent: {
   return [agent.id, agent.command, ...agent.args].join('\u0000');
 }
 
+/** 更新源、发布页和下载地址仅允许使用不含内嵌凭据的 HTTPS URL。 */
+export const SafeHttpsUrlSchema = z.string().refine((val) => {
+  try {
+    const url = new URL(val);
+    return (
+      /^https:\/\/[^/]/iu.test(val) &&
+      !/[\s\\]/u.test(val) &&
+      url.protocol === 'https:' &&
+      !url.username &&
+      !url.password
+    );
+  } catch {
+    return false;
+  }
+}, '请输入不含账号或密码的 HTTPS 地址');
+
+/** 系统通知总开关及导演事件、导出完成、发现更新的分类开关。 */
+export const DesktopNotificationPrefsSchema = z.strictObject({
+  enabled: z.boolean().default(true),
+  onDirectorEvent: z.boolean().default(true),
+  onExportDone: z.boolean().default(true),
+  onUpdateAvailable: z.boolean().default(true),
+});
+/** 已填充默认值的桌面通知偏好。 */
+export type DesktopNotificationPrefs = z.infer<typeof DesktopNotificationPrefsSchema>;
+
+/** 应用更新支持稳定版和测试版两个渠道。 */
+export const UpdateChannelSchema = z.enum(['stable', 'beta']);
+/** 用户选择的应用更新渠道。 */
+export type UpdateChannel = z.infer<typeof UpdateChannelSchema>;
+
+/** 应用更新检查偏好，空地址使用 GitHub Releases，自定义 HTTPS 地址使用通用更新源。 */
+export const DesktopUpdatePrefsSchema = z.strictObject({
+  autoCheck: z.boolean().default(true),
+  channel: UpdateChannelSchema.default('stable'),
+  feedUrl: SafeHttpsUrlSchema.nullable().default(null),
+});
+/** 已填充默认值的应用更新偏好。 */
+export type DesktopUpdatePrefs = z.infer<typeof DesktopUpdatePrefsSchema>;
+
+/** 桌面生命周期偏好，关闭主窗时默认保留菜单栏托盘。 */
+export const DesktopPrefsSchema = z.strictObject({
+  closeToTray: z.boolean().default(true),
+  notifications: DesktopNotificationPrefsSchema.default(() =>
+    DesktopNotificationPrefsSchema.parse({}),
+  ),
+  updates: DesktopUpdatePrefsSchema.default(() => DesktopUpdatePrefsSchema.parse({})),
+});
+/** 已填充默认值的桌面生命周期偏好。 */
+export type DesktopPrefs = z.infer<typeof DesktopPrefsSchema>;
+
+/** 每次生成独立的默认桌面偏好，含可独立修改的通知与更新对象。 */
+export function DEFAULT_DESKTOP_PREFS(): DesktopPrefs {
+  return DesktopPrefsSchema.parse({});
+}
+
 /** 仅保存在本机配置文件；插件参数和语音配置档可含凭据，禁止进入作品和快照。 */
 export const AppConfigSchema = z.strictObject({
   uiTheme: UiThemeSchema.default('dark'),
+  desktopPrefs: DesktopPrefsSchema.default(DEFAULT_DESKTOP_PREFS),
   agentPermissionMode: AgentPermissionModeSchema.default('approval_required'),
   recentWorks: z.array(RecentWorkEntrySchema).default([]),
   recentCourses: z.array(RecentWorkEntrySchema).default([]),

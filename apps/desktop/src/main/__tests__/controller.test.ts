@@ -6,6 +6,8 @@ import {
   readFileSync,
   linkSync,
   existsSync,
+  readdirSync,
+  statSync,
 } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -20,6 +22,86 @@ import { SessionLog } from '../session-log.js';
 import { WorkEditor } from '../work-editor.js';
 import { withMediaWork, voiceClip, tone, currentWork } from './media-fixtures.js';
 import { stagedIdentity } from '../scene-files.js';
+
+it('桌面偏好在临时配置目录原子替换，落盘后才广播', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-desktop-prefs-')));
+  const config = new AppConfigStore(root);
+  const legacy = '{"uiTheme":"light"}';
+  const previous = join(root, 'previous.json');
+  writeFileSync(config.path, legacy);
+  linkSync(config.path, previous);
+  const host = new WorkbenchHostController({ config });
+  const changes = vi.fn(() => config.read().desktopPrefs);
+  const unsubscribe = host.subscribe(changes);
+  try {
+    expect(host.getSnapshot()).toMatchObject({
+      appVersion: '0.1.0',
+      desktopPrefs: { closeToTray: true },
+      updateState: { status: 'idle' },
+      skillsState: { overridesDir: '', lastReloadedAt: null, errors: [] },
+    });
+    await host.dispatch({
+      type: 'set_desktop_prefs',
+      desktopPrefs: {
+        closeToTray: false,
+        notifications: { onDirectorEvent: false },
+        updates: { channel: 'beta', feedUrl: 'https://updates.example.com/linetest' },
+      },
+    });
+
+    const persisted = config.read();
+    expect(persisted).toMatchObject({
+      uiTheme: 'light',
+      desktopPrefs: {
+        closeToTray: false,
+        notifications: { enabled: true, onDirectorEvent: false },
+        updates: { channel: 'beta', feedUrl: 'https://updates.example.com/linetest' },
+      },
+    });
+    // 旧文件的硬链接仍保留原内容，说明主文件通过替换提交。
+    expect(readFileSync(previous, 'utf8')).toBe(legacy);
+    expect(readdirSync(root).sort()).toEqual(['config.json', 'previous.json']);
+    if (process.platform !== 'win32') expect(statSync(config.path).mode & 0o777).toBe(0o600);
+    expect(changes).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ desktopPrefs: persisted.desktopPrefs }),
+    );
+    expect(changes.mock.results[0]?.value).toEqual(persisted.desktopPrefs);
+    expect(host.getSnapshot().desktopPrefs).toEqual(persisted.desktopPrefs);
+  } finally {
+    unsubscribe();
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('更新与技能服务未接通时明确报错且不改写配置', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-desktop-unavailable-')));
+  const config = new AppConfigStore(root);
+  const legacy = '{"uiTheme":"light"}';
+  writeFileSync(config.path, legacy);
+  const host = new WorkbenchHostController({ config });
+  const write = vi.spyOn(config, 'write');
+  const changes = vi.fn();
+  const unsubscribe = host.subscribe(changes);
+  try {
+    for (const [type, message] of [
+      ['check_for_updates', '更新检查服务尚未接通'],
+      ['open_update_download', '更新下载服务尚未接通'],
+      ['reload_director_skills', '技能热加载服务尚未接通'],
+      ['open_skills_directory', '技能热加载服务尚未接通'],
+    ]) {
+      await expect(host.dispatch({ type })).rejects.toThrow(message);
+    }
+    expect(write).not.toHaveBeenCalled();
+    expect(changes).not.toHaveBeenCalled();
+    expect(readFileSync(config.path, 'utf8')).toBe(legacy);
+  } finally {
+    unsubscribe();
+    write.mockRestore();
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 it('主进程请求可切换系统外观、撤销重做、重开快照并保存实际导出任务结果', async () => {
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-ipc-'))),

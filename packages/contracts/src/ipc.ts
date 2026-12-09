@@ -5,9 +5,12 @@ import { WorkCommandSchema } from './commands.js';
 import { PortraitReflowWarningSchema, TransformFitSchema } from './composition.js';
 import {
   AgentPermissionModeSchema,
+  DEFAULT_DESKTOP_PREFS,
+  DesktopPrefsSchema,
   ExportPresetSchema,
   PreferredAgentSchema,
   RecentWorkEntrySchema,
+  SafeHttpsUrlSchema,
   UiThemeSchema,
 } from './config.js';
 import { CourseSnapshotSchema, CourseStyleTemplateSchema } from './course.js';
@@ -26,7 +29,26 @@ import {
   TickRangeSchema,
   type AspectRatio,
 } from './time.js';
+import {
+  EditingGuideTopicSchema,
+  SceneTemplateIdSchema,
+  SfxPresetIdSchema,
+  type ExportPreflight,
+  type SceneTemplateId,
+  type SfxPresetId,
+} from './tools.js';
 import { ProjectedWorkSchema, SilentReadingCpmSchema, WorkDocumentSchema } from './work.js';
+
+export {
+  ExportPreflightIssueSchema,
+  ExportPreflightSchema,
+  SceneTemplateIdSchema,
+  SfxPresetIdSchema,
+  type ExportPreflight,
+  type ExportPreflightIssue,
+  type SceneTemplateId,
+  type SfxPresetId,
+} from './tools.js';
 
 /** 命名的整片历史版本快照摘要，供界面查看与回退。 */
 export const WorkSnapshotEntrySchema = z.strictObject({
@@ -83,15 +105,6 @@ export const PluginStatusSummarySchema = z.strictObject({
 /** 单个插件的安全摘要类型。 */
 export type PluginStatusSummary = z.infer<typeof PluginStatusSummarySchema>;
 
-/** 内置可一键插入的确定性代码舞台模板标识（Three.js / Canvas 2D）。 */
-export const SceneTemplateIdSchema = z.enum([
-  'three_hero_stage',
-  'canvas_blueprint_orbit',
-  'canvas_corkboard_stage',
-  'canvas_wish_pond_stage',
-]);
-export type SceneTemplateId = z.infer<typeof SceneTemplateIdSchema>;
-
 /** 内置 3D / Canvas 2D 舞台模板元数据目录，供左侧元素库展示与主进程生成代码复用。 */
 export const SCENE_TEMPLATE_CATALOG = [
   {
@@ -129,19 +142,6 @@ export const SCENE_TEMPLATE_CATALOG = [
   readonly runtime: 'three' | 'canvas2d';
   readonly durationTicks: number;
 }[];
-
-/** 内置零依赖程序化微音效预设标识。 */
-export const SfxPresetIdSchema = z.enum([
-  'pop',
-  'whoosh',
-  'ding',
-  'check',
-  'type',
-  'swoosh',
-  'stamp',
-  'chime',
-]);
-export type SfxPresetId = z.infer<typeof SfxPresetIdSchema>;
 
 /** 内置程序化微音效目录，统一 16-bit 48kHz PCM WAV 合成与音轨混音导出。 */
 export const SFX_PRESET_CATALOG = [
@@ -200,9 +200,65 @@ export const SFX_PRESET_CATALOG = [
   readonly durationTicks: number;
 }[];
 
+/** 软件更新可来自 GitHub Releases 或用户配置的通用 HTTPS 更新源。 */
+export const AppUpdateSourceSchema = z.enum(['github', 'generic']);
+/** 本次软件更新检查所使用的来源。 */
+export type AppUpdateSource = z.infer<typeof AppUpdateSourceSchema>;
+
+/** 软件更新检查各阶段的快照，下载和发布页地址仅在发现更新时提供。 */
+export const AppUpdateStateSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('idle') }),
+  z.strictObject({ status: z.literal('checking'), checkedAt: z.string().optional() }),
+  z.strictObject({
+    status: z.literal('up_to_date'),
+    checkedAt: z.string(),
+    source: AppUpdateSourceSchema,
+    latestVersion: z.string().min(1),
+  }),
+  z.strictObject({
+    status: z.literal('available'),
+    checkedAt: z.string(),
+    source: AppUpdateSourceSchema,
+    latestVersion: z.string().min(1),
+    publishedAt: z.string().optional(),
+    releaseNotes: z.string().optional(),
+    downloadUrl: SafeHttpsUrlSchema,
+    releasePageUrl: SafeHttpsUrlSchema.optional(),
+    canAutoInstall: z.boolean(),
+  }),
+  z.strictObject({
+    status: z.literal('error'),
+    checkedAt: z.string(),
+    message: z.string().min(1),
+  }),
+]);
+/** 按状态区分的应用更新检查结果。 */
+export type AppUpdateState = z.infer<typeof AppUpdateStateSchema>;
+
+/** 导演技能热加载的目录、覆盖主题、自定义技能与最近刷新结果。 */
+export const DirectorSkillsStateSchema = z.strictObject({
+  overridesDir: z.string(),
+  overriddenTopics: z.array(EditingGuideTopicSchema).default([]),
+  customSkills: z.array(z.string().min(1)).default([]),
+  lastReloadedAt: z.string().min(1).nullable().default(null),
+  errors: z.array(z.string()).default([]),
+});
+/** 已填充默认值的导演技能热加载状态。 */
+export type DirectorSkillsState = z.infer<typeof DirectorSkillsStateSchema>;
+
 /** 空工作台、正式作品与单卡试看互斥；解析后的时间轴始终对应当前展示的作品。 */
 export const WorkbenchSnapshotSchema = z
   .strictObject({
+    /** 桌面应用的当前版本，与作品文件版本独立。 */
+    appVersion: z.string().min(1).default('0.1.0'),
+    /** 主进程持久化的桌面生命周期偏好。 */
+    desktopPrefs: DesktopPrefsSchema.default(DEFAULT_DESKTOP_PREFS),
+    /** 当前的应用更新检查状态。 */
+    updateState: AppUpdateStateSchema.default({ status: 'idle' }),
+    /** 当前的导演技能热加载状态。 */
+    skillsState: DirectorSkillsStateSchema.default(() =>
+      DirectorSkillsStateSchema.parse({ overridesDir: '' }),
+    ),
     view: z.discriminatedUnion('status', [
       z.strictObject({ status: z.literal('empty') }),
       z.strictObject({
@@ -494,6 +550,16 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     agent: PreferredAgentSchema.optional(),
   }),
   z.strictObject({ type: z.literal('set_ui_theme'), uiTheme: UiThemeSchema }),
+  /** 保存全局托盘、系统通知及更新检查偏好。 */
+  z.strictObject({ type: z.literal('set_desktop_prefs'), desktopPrefs: DesktopPrefsSchema }),
+  /** 手动检查应用更新。 */
+  z.strictObject({ type: z.literal('check_for_updates') }),
+  /** 打开更新下载地址，省略地址时由主进程使用当前更新结果。 */
+  z.strictObject({ type: z.literal('open_update_download'), url: SafeHttpsUrlSchema.optional() }),
+  /** 重新读取本机导演技能及主题覆盖。 */
+  z.strictObject({ type: z.literal('reload_director_skills') }),
+  /** 在系统文件管理器中打开本机导演技能目录。 */
+  z.strictObject({ type: z.literal('open_skills_directory') }),
   z.strictObject({
     type: z.literal('set_agent_permission_mode'),
     mode: AgentPermissionModeSchema,
@@ -514,26 +580,10 @@ export type DesktopRequest =
           | 'start_capture'
           | 'reset_session'
           | 'configure_plugin'
-          | 'save_speech_profile';
+          | 'save_speech_profile'
+          | 'set_desktop_prefs';
       }
     >;
-/** 导出前预检返回的单条阻塞错误或提醒项。 */
-export const ExportPreflightIssueSchema = z.strictObject({
-  severity: z.enum(['error', 'warning']),
-  category: z.enum(['missing_asset', 'unconfirmed_license', 'layout', 'custom_scene']),
-  message: z.string(),
-  targetId: IdSchema.optional(),
-});
-/** 导出前统一检查结果；存在 error 时阻止直接提交，warning 仅作显式提醒。 */
-export const ExportPreflightSchema = z.strictObject({
-  ok: z.boolean(),
-  issues: z.array(ExportPreflightIssueSchema),
-});
-/** 导出前预检条目类型。 */
-export type ExportPreflightIssue = z.infer<typeof ExportPreflightIssueSchema>;
-/** 导出前统一预检结果。 */
-export type ExportPreflight = z.infer<typeof ExportPreflightSchema>;
-
 /** 预加载层只暴露结构化请求与只读订阅；调用方卸载时须调用订阅返回的清理函数。 */
 export interface DesktopBridgeApi {
   /** 枚举可单独采集的窗口，权限错误原样传回。 */

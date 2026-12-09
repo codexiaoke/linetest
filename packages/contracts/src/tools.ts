@@ -9,7 +9,6 @@ import { CaptureClickSchema } from './capture.js';
 import { FrameImageSchema } from './acp.js';
 import { EditProposalSchema, ModificationCardSchema } from './commands.js';
 import { ExportPresetSchema } from './config.js';
-import { ExportPreflightSchema, SceneTemplateIdSchema, SfxPresetIdSchema } from './ipc.js';
 import {
   ClipSchema,
   SilentReadingCpmSchema,
@@ -35,6 +34,45 @@ import {
   TickRangeSchema,
   TickSchema,
 } from './time.js';
+
+/** 内置可一键插入的确定性代码舞台模板标识（Three.js / Canvas 2D）。 */
+export const SceneTemplateIdSchema = z.enum([
+  'three_hero_stage',
+  'canvas_blueprint_orbit',
+  'canvas_corkboard_stage',
+  'canvas_wish_pond_stage',
+]);
+export type SceneTemplateId = z.infer<typeof SceneTemplateIdSchema>;
+
+/** 内置零依赖程序化微音效预设标识。 */
+export const SfxPresetIdSchema = z.enum([
+  'pop',
+  'whoosh',
+  'ding',
+  'check',
+  'type',
+  'swoosh',
+  'stamp',
+  'chime',
+]);
+export type SfxPresetId = z.infer<typeof SfxPresetIdSchema>;
+
+/** 导出前预检返回的单条阻塞错误或提醒项。 */
+export const ExportPreflightIssueSchema = z.strictObject({
+  severity: z.enum(['error', 'warning']),
+  category: z.enum(['missing_asset', 'unconfirmed_license', 'layout', 'custom_scene']),
+  message: z.string(),
+  targetId: IdSchema.optional(),
+});
+/** 导出前统一检查结果；存在 error 时阻止直接提交，warning 仅作显式提醒。 */
+export const ExportPreflightSchema = z.strictObject({
+  ok: z.boolean(),
+  issues: z.array(ExportPreflightIssueSchema),
+});
+/** 导出前预检条目类型。 */
+export type ExportPreflightIssue = z.infer<typeof ExportPreflightIssueSchema>;
+/** 导出前统一预检结果。 */
+export type ExportPreflight = z.infer<typeof ExportPreflightSchema>;
 
 const takeProposal = { summary: IdSchema, clipId: IdSchema, takeId: IdSchema, label: IdSchema };
 const layoutIssue = z.strictObject({

@@ -17,11 +17,10 @@ import { ChatMarkdown } from './ChatMarkdown';
 import { AgentModelPicker } from './AgentModelPicker';
 import { AgentPermissionPicker } from './AgentPermissionPicker';
 import { AgentSettingsView } from './AgentSettingsView';
-import { DirectorStart, DirectorSuggestions } from './DirectorActions';
+import { DirectorStart } from './DirectorActions';
 import {
   displayDirectorPrompt,
   formatDirectorPrompt,
-  getDirectorSuggestions,
   isDirectorWorkEmpty,
   type DirectorStylePreset,
 } from './director-presets';
@@ -171,9 +170,6 @@ function ConversationPanel({
     [messages],
   );
   const isEmptyWork = view.status !== 'empty' && isDirectorWorkEmpty(view.work);
-  // 试看快照含未接受的候选，快捷建议只使用正式作品。
-  const suggestions =
-    view.status === 'base' && !isEmptyWork && !busy ? getDirectorSuggestions(view.work) : [];
   const state =
     busy && connection.status === 'ready' ? '生成中' : CONNECTION_LABELS[connection.status];
   const headerAgentId =
@@ -450,11 +446,13 @@ function ConversationPanel({
                 disabled={capturing}
               />
             ) : (
-              <DirectorSuggestions
-                suggestions={suggestions}
-                submit={(prompt) => void submitPrompt(prompt, 'shortcut')}
-                disabled={capturing}
-              />
+              <div className={s.emptyHero}>
+                <span className={s.emptyMark} aria-hidden="true">
+                  <Icon icon={AiChat02Icon} size={22} />
+                </span>
+                <h3>开始对话</h3>
+                <p>告诉我你想调整的画面、配音、字幕或节奏。</p>
+              </div>
             )
           ) : (
             <div ref={timelineRef} className={s.timeline}>
@@ -535,11 +533,6 @@ function ConversationPanel({
                   </span>
                 </div>
               )}
-              <DirectorSuggestions
-                suggestions={suggestions}
-                submit={(prompt) => void submitPrompt(prompt, 'shortcut')}
-                disabled={capturing}
-              />
             </div>
           )}
         </div>

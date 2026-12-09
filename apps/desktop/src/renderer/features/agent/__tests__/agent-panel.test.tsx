@@ -509,33 +509,26 @@ it('下一步建议按采用候选、主画、音轨和画幅更新，生成中�
     '全片抽帧视觉质检并优化',
     '一键适配 9:16 竖屏',
   ];
+  expect(getDirectorSuggestions({ ...work, tracks }).map((s) => s.label)).toEqual(labels);
   const html = renderDirector(snapshot);
   expect(html).not.toContain('视频导演');
-  labels.forEach((label) => expect(html).toContain(label));
+  expect(html).not.toContain('下一步建议');
 
+  const updatedWork = {
+    ...work,
+    aspectRatio: '9:16' as const,
+    tracks: tracks.map((t) => {
+      if (t.kind === 'voice') return { ...t, clips: [{ ...voice, activeTakeId: 'recorded' }] };
+      if (t.kind === 'audio') return { ...t, clips: [example] };
+      return t;
+    }),
+  };
+  expect(getDirectorSuggestions(updatedWork).map((s) => s.label)).toEqual([labels[2]]);
   const after = renderDirector({
     ...base,
-    view: {
-      ...base.view,
-      work: {
-        ...work,
-        aspectRatio: '9:16',
-        tracks: tracks.map((t) => {
-          if (t.kind === 'voice') return { ...t, clips: [{ ...voice, activeTakeId: 'recorded' }] };
-          if (t.kind === 'audio') return { ...t, clips: [example] };
-          return t;
-        }),
-      },
-    },
+    view: { ...base.view, work: updatedWork },
   });
-  expect(after).toContain(labels[2]);
-  for (const index of [0, 1, 3]) expect(after).not.toContain(labels[index]);
-
-  const running = renderDirector({
-    ...snapshot,
-    session: { ...snapshot.session, prompting: true },
-  });
-  expect(running).not.toContain('下一步建议');
+  expect(after).not.toContain('下一步建议');
 });
 
 it('结构化风格只附在发送文本前，会话中显示风格名与原文，输入框仍是空草稿', () => {
@@ -562,101 +555,90 @@ it('结构化风格只附在发送文本前，会话中显示风格名与原文�
   expect(html).toMatch(/<textarea[^>]*><\/textarea>/);
 });
 
-it.each(['capture', 'suggestion'] as const)(
-  '快捷动作 %s 保留草稿、风格和选区，同次绘制只发一次',
-  async (kind) => {
-    const base = fixture('base');
-    if (base.view.status !== 'base') throw new Error('缺少作品');
-    const work = {
-      ...base.view.work,
-      tracks:
-        kind === 'capture'
-          ? base.view.work.tracks.map((track) => ({ ...track, clips: [] }))
-          : base.view.work.tracks,
-      assets: [
-        {
-          id: 'capture',
-          kind: 'video' as const,
-          sha256: 'a'.repeat(64),
-          licenseStatus: 'owned' as const,
-          location: { kind: 'archived' as const, path: 'assets/capture.mp4' },
-        },
-      ],
-    };
-    const shortcut =
-      kind === 'capture'
-        ? { label: '包装已导入的录屏演示', prompt: PACKAGE_CAPTURE_PROMPT }
-        : getDirectorSuggestions(work)[0];
-    if (!shortcut) throw new Error('缺少快捷动作');
-    const snapshot = {
-      ...base,
-      view: { ...base.view, work },
-      session: { ...base.session, messages: [] },
-    };
-    const draft = '这段草稿还在编辑';
-    const style = DIRECTOR_STYLE_PRESETS[0];
-    const selection = {
-      frameIndex: 0,
-      aspectRatio: '16:9',
-      image: { mimeType: 'image/png', data: 'aQ==' },
-    } as const;
-    const setDraft = vi.fn();
-    const setSending = vi.fn();
-    const setStyle = vi.fn();
-    const clearSelection = vi.fn();
-    const review = vi.fn<Send>().mockResolvedValue(true);
-    vi.mocked(React.useState)
-      .mockImplementationOnce(() => [draft, setDraft])
-      .mockImplementationOnce(() => [false, setSending])
-      .mockImplementationOnce(() => [false, vi.fn()])
-      .mockImplementationOnce(() => [style, setStyle]);
-    const buttons = vi.spyOn(ui, 'Button');
-    const html = renderToStaticMarkup(
-      <AgentPanel
-        snapshot={snapshot}
-        send={review}
-        clip={undefined}
-        selection={selection}
-        clearSelection={clearSelection}
-        frame={0}
-      />,
+it('录屏包装快捷动作保留草稿、风格和选区，同次绘制只发一次', async () => {
+  const base = fixture('base');
+  if (base.view.status !== 'base') throw new Error('缺少作品');
+  const work = {
+    ...base.view.work,
+    tracks: base.view.work.tracks.map((track) => ({ ...track, clips: [] })),
+    assets: [
+      {
+        id: 'capture',
+        kind: 'video' as const,
+        sha256: 'a'.repeat(64),
+        licenseStatus: 'owned' as const,
+        location: { kind: 'archived' as const, path: 'assets/capture.mp4' },
+      },
+    ],
+  };
+  const shortcut = { label: '包装已导入的录屏演示', prompt: PACKAGE_CAPTURE_PROMPT };
+  const snapshot = {
+    ...base,
+    view: { ...base.view, work },
+    session: { ...base.session, messages: [] },
+  };
+  const draft = '这段草稿还在编辑';
+  const style = DIRECTOR_STYLE_PRESETS[0];
+  const selection = {
+    frameIndex: 0,
+    aspectRatio: '16:9',
+    image: { mimeType: 'image/png', data: 'aQ==' },
+  } as const;
+  const setDraft = vi.fn();
+  const setSending = vi.fn();
+  const setStyle = vi.fn();
+  const clearSelection = vi.fn();
+  const review = vi.fn<Send>().mockResolvedValue(true);
+  vi.mocked(React.useState)
+    .mockImplementationOnce(() => [draft, setDraft])
+    .mockImplementationOnce(() => [false, setSending])
+    .mockImplementationOnce(() => [false, vi.fn()])
+    .mockImplementationOnce(() => [style, setStyle]);
+  const buttons = vi.spyOn(ui, 'Button');
+  const html = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={snapshot}
+      send={review}
+      clip={undefined}
+      selection={selection}
+      clearSelection={clearSelection}
+      frame={0}
+    />,
+  );
+  expect(html).toContain(draft);
+  expect(html).toContain(style.label);
+  expect(html).toContain('画布选区截图');
+  const action = buttons.mock.calls.find(
+    ([{ children }]) =>
+      children === shortcut.label || (Array.isArray(children) && children.includes(shortcut.label)),
+  )?.[0];
+  const form = vi
+    .mocked(jsxDEV)
+    .mock.results.map(({ value }) => value)
+    .find(
+      (item): item is React.ReactElement<React.ComponentProps<'form'>> =>
+        React.isValidElement(item) && item.type === 'form',
     );
-    expect(html).toContain(draft);
-    expect(html).toContain(style.label);
-    expect(html).toContain('画布选区截图');
-    const action = buttons.mock.calls.find(
-      ([{ children }]) =>
-        children === shortcut.label ||
-        (Array.isArray(children) && children.includes(shortcut.label)),
-    )?.[0];
-    const form = vi
-      .mocked(jsxDEV)
-      .mock.results.map(({ value }) => value)
-      .find(
-        (item): item is React.ReactElement<React.ComponentProps<'form'>> =>
-          React.isValidElement(item) && item.type === 'form',
-      );
-    if (!action?.onClick || action.disabled || !form?.props.onSubmit)
-      throw new Error('缺少可用的发送入口');
+  if (!action?.onClick || action.disabled || !form?.props.onSubmit)
+    throw new Error('缺少可用的发送入口');
 
-    Reflect.apply(action.onClick, undefined, []);
-    Reflect.apply(action.onClick, undefined, []);
-    expect(review.mock.calls).toEqual([[{ type: 'send_prompt', text: shortcut.prompt }]]);
-    await vi.waitFor(() => expect(setSending).toHaveBeenLastCalledWith(false));
-    expect(setDraft).not.toHaveBeenCalled();
-    expect(setStyle).not.toHaveBeenCalled();
-    expect(clearSelection).not.toHaveBeenCalled();
+  Reflect.apply(action.onClick, undefined, []);
+  Reflect.apply(action.onClick, undefined, []);
+  expect(review.mock.calls).toEqual([[{ type: 'send_prompt', text: shortcut.prompt }]]);
+  await vi.waitFor(() => expect(setSending).toHaveBeenLastCalledWith(false));
+  expect(setDraft).not.toHaveBeenCalled();
+  expect(setStyle).not.toHaveBeenCalled();
+  expect(clearSelection).not.toHaveBeenCalled();
 
-    Reflect.apply(form.props.onSubmit, undefined, [{ preventDefault: vi.fn() }]);
-    expect(review).toHaveBeenLastCalledWith({
-      type: 'send_prompt',
-      text: formatDirectorPrompt(draft, style),
-      selection,
-    });
-    await vi.waitFor(() => expect(clearSelection).toHaveBeenCalledOnce());
-    expect(setDraft).toHaveBeenCalledWith('');
-  },
-);
+  Reflect.apply(form.props.onSubmit, undefined, [{ preventDefault: vi.fn() }]);
+  expect(review).toHaveBeenLastCalledWith({
+    type: 'send_prompt',
+    text: formatDirectorPrompt(draft, style),
+    selection,
+  });
+  await vi.waitFor(() => expect(clearSelection).toHaveBeenCalledOnce());
+  expect(setDraft).toHaveBeenCalledWith('');
+});
 
 it('聚合仅统计待审卡，按会话顺序接受并在宿主拒绝时停下', async () => {
   const base = fixture('base');

@@ -485,19 +485,67 @@ export const VideoToolSchemas = {
   },
   propose_scene_template: {
     description:
-      '在指定刻度暂存一个内置舞台或原理画面模板（支持传入自定义 props 与 durationTicks；原理模板按注册表严格校验 props，舞台模板行为不变），并为插入时间轴生成待审修改卡。',
+      '暂存一个内置舞台或原理画面模板并生成待审修改卡（原理模板按注册表严格校验 props，舞台模板行为不变）。支持两种目标：1）插入新片段：传 startTick（可选 trackId 指向主画面轨或叠加轨，以及 clipTitle / durationTicks）；2）原位替换已有片段：传 clipId（主画面轨或叠加轨均可，可选 takeId / takeLabel），为该片段新增模板 take 并切换为当前 take，时间范围不变且保留原 take。clipId 与 startTick / trackId / clipTitle / durationTicks 互斥。',
     input: z
       .strictObject({
         summary: IdSchema,
         templateId: SceneTemplateIdSchema,
-        startTick: TickSchema.nonnegative(),
-        trackId: IdSchema.optional(),
-        clipTitle: z.string().trim().min(1).optional(),
-        durationTicks: TickSchema.positive().optional(),
+        /** 原位替换目标片段 ID（主画面轨或叠加轨均可）；与 startTick / trackId / clipTitle / durationTicks 互斥。 */
+        clipId: IdSchema.describe(
+          '原位替换已有片段 ID（主画面轨或叠加轨均可，保留时间范围与原 take）；与 startTick / trackId / clipTitle / durationTicks 互斥',
+        ).optional(),
+        /** 插入新片段的起始刻度（60,000 ticks/s）；未传 clipId 时必填，与 clipId 互斥。 */
+        startTick: TickSchema.nonnegative()
+          .describe('插入新片段的起始刻度（60,000 ticks/s）；与 clipId 互斥')
+          .optional(),
+        /** 插入新片段的目标轨道 ID（主画面轨或叠加轨，缺省为首个主画面轨）；仅插入模式可用，与 clipId 互斥。 */
+        trackId: IdSchema.describe(
+          '插入新片段的目标轨道 ID（支持主画面轨或叠加轨，缺省首个主画面轨）；与 clipId 互斥',
+        ).optional(),
+        /** 插入新片段的标题；仅插入模式可用，与 clipId 互斥。 */
+        clipTitle: z.string().trim().min(1).describe('插入新片段的标题；与 clipId 互斥').optional(),
+        /** 插入新片段的时长（tick，缺省使用模板默认时长）；仅插入模式可用，与 clipId 互斥。 */
+        durationTicks: TickSchema.positive()
+          .describe('插入新片段的时长（tick，缺省使用模板默认时长）；与 clipId 互斥')
+          .optional(),
+        /** 可选新候选 ID（缺省由宿主自动生成唯一标识，插入模式缺省为 original）。 */
+        takeId: IdSchema.describe('可选新候选 ID（缺省由宿主自动生成）').optional(),
+        /** 可选新候选显示名（缺省使用模板名称）。 */
+        takeLabel: z
+          .string()
+          .trim()
+          .min(1)
+          .describe('可选新候选显示名（缺省使用模板名称）')
+          .optional(),
         props: z.record(z.string(), z.json()).optional(),
         ...optionalSupersedes,
       })
       .superRefine((value, ctx) => {
+        const hasClipId = value.clipId !== undefined;
+        const hasStartTick = value.startTick !== undefined;
+        if (!hasClipId && !hasStartTick) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['startTick'],
+            message:
+              '缺少投放目标：插入新片段请传 startTick（可选 trackId），原位替换已有片段请传 clipId',
+          });
+        }
+        if (hasClipId) {
+          const conflicting: ('startTick' | 'trackId' | 'clipTitle' | 'durationTicks')[] = [];
+          if (value.startTick !== undefined) conflicting.push('startTick');
+          if (value.trackId !== undefined) conflicting.push('trackId');
+          if (value.clipTitle !== undefined) conflicting.push('clipTitle');
+          if (value.durationTicks !== undefined) conflicting.push('durationTicks');
+          const firstConflict = conflicting[0];
+          if (firstConflict !== undefined) {
+            ctx.addIssue({
+              code: 'custom',
+              path: [firstConflict],
+              message: `原位替换已指定 clipId，不能同时传入 ${conflicting.join(' / ')}；原位替换会保持片段原有轨道、标题与时间范围，请去掉 ${conflicting.join(' / ')} 后重试`,
+            });
+          }
+        }
         if (!isPrincipleTemplateId(value.templateId)) return;
         const checked = validatePrincipleTemplateProps(value.templateId, value.props);
         if (checked.ok) return;

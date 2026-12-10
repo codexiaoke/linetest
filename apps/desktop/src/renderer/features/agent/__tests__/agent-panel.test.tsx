@@ -12,7 +12,7 @@ import { AgentPanel } from '../AgentPanel';
 import { AgentSettingsView } from '../AgentSettingsView';
 import { customAgentRequest } from '../AgentChannelSelect';
 import { partitionSessionConfigs } from '../AgentModelPicker';
-import { describeCommand, ModificationCardView } from '../ModificationCardView';
+import { describeCommand, describeCommands, ModificationCardView } from '../ModificationCardView';
 import { clarificationResponse, permissionResponse, tuneCard, type Card } from '../card-responses';
 import {
   DIRECTOR_STYLE_PRESETS,
@@ -1101,4 +1101,57 @@ it('修改卡显示 #8位短ID；被取代和已撤回卡折叠成灰色单行�
   expect(twoPendingHtml).toContain('有 2 张待审修改卡');
   expect(twoPendingHtml).toContain('全部接受 (2)');
   expect(twoPendingHtml).toContain('#11223344');
+});
+
+it('模板原位替换修改卡在变更明细中清楚显示「片段 X 新增模板 take 并切换」', () => {
+  const titles = new Map([['scene-formula', '02 · 接受概率公式']]);
+  const card = {
+    cardId: 'aa11bb22-0000-4000-8000-000000000001',
+    summary: '原位替换为公式推演模板',
+    status: 'pending' as const,
+    commands: [
+      {
+        type: 'add_take' as const,
+        clipId: 'scene-formula',
+        take: {
+          id: 'template-principle_formula_stage-12345678',
+          label: '公式推演舞台',
+          payload: {
+            kind: 'custom_scene' as const,
+            path: 'scenes/.staging/principle_formula_stage-00000000-0000-4000-8000-000000000001.ts',
+            runtime: 'canvas2d' as const,
+            props: {},
+          },
+        },
+      },
+      {
+        type: 'switch_take' as const,
+        clipId: 'scene-formula',
+        takeId: 'template-principle_formula_stage-12345678',
+      },
+    ],
+    stagingScenePaths: [
+      'scenes/.staging/principle_formula_stage-00000000-0000-4000-8000-000000000001.ts',
+    ],
+    tunableParams: [],
+  };
+
+  expect(describeCommands(card.commands, titles)).toEqual([
+    {
+      group: '替换模板',
+      tag: '替换模板',
+      tone: 'accent',
+      target: '片段 02 · 接受概率公式 新增模板 take 并切换',
+      detail: '公式推演舞台',
+    },
+  ]);
+
+  vi.mocked(React.useState).mockImplementationOnce(() => [true, vi.fn()]);
+  const html = renderToStaticMarkup(
+    <ModificationCardView card={card} previewId={undefined} clipTitles={titles} send={send} />,
+  );
+  expect(html).toContain('变更明细 · 1 项');
+  expect(html).toContain('替换模板×1');
+  expect(html).toContain('片段 02 · 接受概率公式 新增模板 take 并切换');
+  expect(html).toContain('公式推演舞台');
 });

@@ -8,7 +8,7 @@
 
 1. 摸底。先调 `get_work_outline`，确认画幅、fps、成片主题、混音、读音词典、轨道/片段 ID、定稿锁和待审卡。再调 `list_assets`，核对素材时长、授权、语音档以及 `mediaSources` / `generativePlugins` 插件启用状态。需要补充实拍或插画时，可先检索素材源再调 `import_media_asset` 归档入轨，或用 `generate_image_asset` 生成图片并预览缩略图；用 `query_provenance` 核对技术证据。
 2. 搭骨架（优先走一键风格套件快车道）。从零成片时先调 `list_director_packs` 选定套件（`tech_explainer_scifi` / `editorial_paper_essay` / `engineering_blueprint` / `short_vertical_punch`），再用 `propose_storyboard_draft` 单卡落地整条 1–8 幕粗剪（自动配置主题、动效模板或原语、同步旁白、转场与循环底乐）；局部骨架调整用 `propose_timeline_edit` 提议 `add_track`、`add_clip` 和成片主题。主画走 `main`，旁白走 `voice` 的 `narration`，用影院字幕标出关键词。优先用硬切连接因果，跨幕需要呼吸时再用短叠化（0.4 秒是 24,000 ticks）。已有旁白可用 `propose_narration` 建稿件候选。
-3. 精修高光。用 `propose_primitive_scene` 让核心概念能分步读懂，优先把首次出现的颜色和位置延续到后续镜头。需要定调的片头或转折可用 `propose_scene_template`，表达独有机制时用 `propose_custom_scene`。涉及同一切点的移片、调字幕和补转场放同一张卡；独立镜头分卡。读回已采用的骨架再引用新片段 ID。
+3. 精修高光。用 `propose_primitive_scene` 让核心概念能分步读懂，优先把首次出现的颜色和位置延续到后续镜头。需要定调的片头、转折或参数化原理动画直接用 `propose_scene_template`（支持插入主画面轨空位或叠加轨，也支持传 `clipId` 原位替换已有主画/叠加轨片段并保留原 take）；**把已有手写画面换成模板时直接调 `propose_scene_template({ summary, clipId, templateId, props })`，不要再绕路先插片尾再调 `read_custom_scene_source` 与 `propose_custom_scene`**。表达独有机制时再用 `propose_custom_scene`。涉及同一切点的移片、调字幕和补转场放同一张卡；独立镜头分卡。读回已采用的骨架再引用新片段 ID。
 4. 配音与对齐。确认骨架和读音词典已采用后，调 `batch_synthesize_narration({ syncVisualTrack: true })`，用 `durationByClip` 和 `visualSynced` 核对真实时长与主画联动。工具未接通时分句用 `synthesize_narration`，按真实时长提议补齐主画。预览切点、词锚与下一幕的气口。
 5. 铺音乐和打点。配音时序稳定后，用 `propose_audio_package` 铺循环底乐，给少数关键变化加微音效并设置人声闪避。无声版用 `propose_silent_pacing` 排阅读时间。具体参数查 `timing_audio`。
 6. 验收与交付。用 `inspect_frames` 逐幕看 PNG，待审修改卡传 `cardId` 抽查投影，逐项修复后复检。如果宿主拒绝待审抽帧，按 `layout_qa` 走试看和采用后复检。用 `preflight_export` 检查目标画幅。作品可在工作台直接实时预览播放：除非创作者明确要求导出 MP4 或字幕文件，预检通过即可交付试看反馈，不要主动调用 `export_video`。严禁通过终端脚本（如 `python` / `swift` / `ffmpeg`）逐帧抽图或自行合成 MP4/音频；若导出失败或编码器未接通，直接如实汇报并指引创作者在工作台导出或配置。若创作者明确要求导出且预检无阻断，再调用 `export_subtitles` / `export_video` 并汇报实际文件路径、画幅和未决警告。
@@ -29,7 +29,7 @@
 
 ## 接到返修反馈
 
-用 `inspect_clip` 确认采用候选、元素、锁和锚点。修改代码前用 `read_custom_scene_source` 读取采用候选的 `path`（只限作品 `scenes/` 及暂存区）。若宿主尚未接通源码工具，请创作者提供目标源码。按反馈提议最小变动，复用无关镜头和候选。抽检修改点、前后切点与相连的词锚动作，复检问题涉及的画幅。
+用 `inspect_clip` 确认采用候选、元素、锁和锚点。若要把已有片段改用内置舞台或原理模板，直接调 `propose_scene_template({ summary, clipId, templateId, props })` 原位新增模板 take 并切换（保持时间范围不变、原 take 可切回），不要再绕 `read_custom_scene_source`；仅在局部微调自定义画面源码前才用 `read_custom_scene_source` 读取采用候选的 `path`（只限作品 `scenes/` 及暂存区）。若宿主尚未接通源码工具，请创作者提供目标源码。按反馈提议最小变动，复用无关镜头和候选。抽检修改点、前后切点与相连的词锚动作，复检问题涉及的画幅。
 
 自检发现已提交的待审修改卡有缺陷需要重提时，在新的 `propose_*` 调用中传入 `supersedesCardId`（完整 `cardId` 或界面显示的 8 位短 ID）直接取代旧卡，不要再让创作者手动拒绝旧卡；若整张待审卡确定作废且无需替换，调用 `withdraw_change_card({ cardId, reason })` 主动撤回并写明原因。取代与撤回只令旧卡失效并退出试看，不会使任何改动生效。
 

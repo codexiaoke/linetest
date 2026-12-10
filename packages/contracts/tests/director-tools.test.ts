@@ -390,3 +390,84 @@ it('全部 propose_* 工具均接受可选 supersedesCardId，withdraw_change_ca
     }).status,
   ).toBe('withdrawn');
 });
+
+it('propose_scene_template 校验插入与原位替换参数及互斥中文报错', () => {
+  const schema = VideoToolSchemas.propose_scene_template.input;
+
+  // 合法插入（主画或叠加轨）
+  expect(
+    schema.safeParse({
+      summary: '在叠加轨插入蓝图舞台',
+      templateId: 'canvas_blueprint_orbit',
+      startTick: 60_000,
+      trackId: 'overlay',
+      clipTitle: '叠加蓝图',
+      durationTicks: 180_000,
+      takeId: 'overlay-v1',
+      takeLabel: '叠加蓝图首版',
+    }).success,
+  ).toBe(true);
+
+  // 合法原位替换（舞台模板与原理模板）
+  expect(
+    schema.safeParse({
+      summary: '原位替换为公式模板',
+      clipId: 'scene-2',
+      templateId: 'principle_formula_stage',
+      takeId: 'tpl-formula-1',
+      takeLabel: '公式推演版',
+      supersedesCardId: '84152d98',
+      props: {
+        title: '投机解码接受率',
+        terms: [{ text: 'min(1, p(x) ÷ q(x))', note: '上限 100%', tone: 'accent' }],
+        beats: [0.2, 1.4],
+      },
+    }).success,
+  ).toBe(true);
+
+  // 既未传 clipId 也未传 startTick -> 中文报错指明两种目标
+  const missingTarget = schema.safeParse({
+    summary: '缺少目标',
+    templateId: 'canvas_blueprint_orbit',
+  });
+  expect(missingTarget.success).toBe(false);
+  if (!missingTarget.success) {
+    const msg = missingTarget.error.issues.map((i) => i.message).join('；');
+    expect(msg).toContain('startTick');
+    expect(msg).toContain('clipId');
+  }
+
+  // clipId 与 startTick / trackId / clipTitle / durationTicks 互斥
+  for (const [field, extra] of [
+    ['startTick', { startTick: 0 }],
+    ['trackId', { trackId: 'main' }],
+    ['clipTitle', { clipTitle: '标题' }],
+    ['durationTicks', { durationTicks: 120_000 }],
+  ] as const) {
+    const conflict = schema.safeParse({
+      summary: '互斥参数',
+      clipId: 'scene-1',
+      templateId: 'canvas_blueprint_orbit',
+      ...extra,
+    });
+    expect(conflict.success).toBe(false);
+    if (!conflict.success) {
+      const msg = conflict.error.issues.map((i) => i.message).join('；');
+      expect(msg).toContain('clipId');
+      expect(msg).toContain(field);
+    }
+  }
+
+  // 原位替换原理模板时同样严格校验 props
+  const badPrincipleReplace = schema.safeParse({
+    summary: '原理参数缺失',
+    clipId: 'scene-2',
+    templateId: 'principle_formula_stage',
+    props: { title: '只有标题' },
+  });
+  expect(badPrincipleReplace.success).toBe(false);
+  if (!badPrincipleReplace.success) {
+    const msg = badPrincipleReplace.error.issues.map((i) => i.message).join('；');
+    expect(msg).toContain('terms');
+  }
+});

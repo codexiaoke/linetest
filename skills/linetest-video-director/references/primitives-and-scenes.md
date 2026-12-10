@@ -155,6 +155,27 @@
 
 讲解算法流程、逐词推演或数学公式时，**优先使用 `propose_scene_template` 的原理模板（`category: "principle"`）**，只需填写结构化 `props` 即可自动获得大字号层级、明暗主题适配、横竖屏自适应与底部 18%/20% 字幕净空保护；**只有内置原理模板和 14 类原语都无法覆盖的独有机制时，才改用 `propose_custom_scene` 手写代码**。原理模板的 `props` 会按注册表严格校验，缺字段或类型不合法时宿主会返回字段级中文报错供即时修正。
 
+`propose_scene_template` 支持两种投放目标（互斥）：
+
+- **原位替换已有片段**：直接传 `propose_scene_template({ summary, clipId, templateId, props })`（主画面轨或叠加轨均可，可选 `takeId` / `takeLabel`，不可同时传 `startTick` / `trackId` / `clipTitle` / `durationTicks`）。宿主会在该片段上新增模板 take 并切换为当前 take，时间范围与原 take 完整保留，被定稿锁锁住时直接拒绝。**替换已有手写画面时务必直接传 `clipId`，不要再绕 `read_custom_scene_source` + `propose_custom_scene`**。
+- **插入新片段**：传 `startTick`（可选 `trackId`、`clipTitle`、`durationTicks`）。`trackId` 缺省为首个主画面轨（须选空位），也可指向 `overlay` 叠加轨直接叠放。
+
+用 `propose_scene_template` 原位替换已有片段示例：
+
+```json
+{
+  "summary": "原位替换为公式推演模板",
+  "clipId": "scene-formula",
+  "templateId": "principle_formula_stage",
+  "props": {
+    "title": "投机解码的接受概率",
+    "lhs": "P_{acc}(x) =",
+    "terms": [{ "text": "min(1, p(x) ÷ q(x))", "note": "概率上限为 100%", "tone": "accent" }],
+    "beats": [0.2, 1.0, 2.2]
+  }
+}
+```
+
 所有原理模板共用可选节拍数组 `beats: number[]`（单位为秒，相对片段起点，单调不减）：
 
 - 若已生成旁白词级时间戳，按公式 `(词的 startTick - 片段 startTick) / 60000` 换算每一步揭示时刻（例如片段起于 `120000` tick，关键词起于 `210000` tick，则对应节拍为 `(210000 - 120000) / 60000 = 1.5` 秒）；
@@ -381,7 +402,7 @@
 
 ## 七套内置舞台
 
-用 `propose_scene_template({ summary, templateId, startTick, trackId?, durationTicks?, props? })` 在指定刻度插入舞台模板候选，支持通过 `props` 自定义标题、指标与图标；也可直接经 `propose_storyboard_draft` 批量排布多幕模板。
+用 `propose_scene_template({ summary, templateId, startTick, trackId?, durationTicks?, props? })` 在主画面轨空位或叠加轨插入舞台模板候选，或直接传 `propose_scene_template({ summary, clipId, templateId, props? })` 原位替换已有片段，支持通过 `props` 自定义标题、指标与图标；也可直接经 `propose_storyboard_draft` 批量排布多幕模板。
 
 | `templateId`             | 运行时 / 默认长度         | 用途与常用自定义 `props`                                                                                             |
 | ------------------------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------- |

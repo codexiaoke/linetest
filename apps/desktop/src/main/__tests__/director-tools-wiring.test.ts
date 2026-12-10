@@ -1031,3 +1031,69 @@ it('自动模式下导演编辑沿宿主接受流程逐张落盘，并可逐步�
     expect(f.manifest()).toBe(original);
   }
 });
+
+it('真实导演工具链路：原位模板替换 → inspect_frames 投影抽帧 → 接受落盘并保留原 take', async () => {
+  const f = await openWork();
+  await f.command([
+    add('main', clip('scene-formula', primitive, 0, 180_000)),
+    add('overlay', clip('overlay-note', primitive, 30_000, 120_000)),
+  ]);
+  const before = f.manifest();
+
+  // 1. 原位替换已有主画片段，无需先插片尾再 read_custom_scene_source
+  const replaced = await f.call('propose_scene_template', {
+    summary: '原位替换为公式推演原理模板',
+    clipId: 'scene-formula',
+    templateId: 'principle_formula_stage',
+    props: {
+      title: '投机解码接受概率',
+      lhs: 'P_{acc}(x) =',
+      terms: [{ text: 'min(1, p(x) ÷ q(x))', note: '概率上限 100%', tone: 'accent' }],
+      beats: [0.2, 1.0, 2.0],
+    },
+  });
+  expect(replaced.card.status).toBe('pending');
+  expect(replaced.card.commands.map((c) => c.type)).toEqual(['add_take', 'switch_take']);
+  expect(existsSync(join(f.directory, replaced.stagingPath))).toBe(true);
+  expect(f.manifest()).toBe(before);
+
+  // 2. 用 inspect_frames(cardId) 抽取待审替换卡的投影帧，验证走暂存 canvas2d 表面且不污染正式作品
+  const projection = await f.call('inspect_frames', {
+    aspectRatio: '16:9',
+    frameIndices: [15],
+    cardId: replaced.card.cardId,
+  });
+  expect(f.surface.mock.lastCall?.[0]).toMatchObject({
+    clipId: 'scene-formula',
+    path: replaced.stagingPath,
+  });
+  expect(f.capture.mock.lastCall?.[0]).toContain('data-surface-runtime="canvas2d"');
+  expect(projection.frames[0]?.image).toEqual({
+    mimeType: 'image/png',
+    data: png.toString('base64'),
+  });
+  expect(f.manifest()).toBe(before);
+
+  // 3. 接受修改卡，验证转正到 scenes/、时间范围不变、保留原 take 且可撤销
+  await f.review(replaced.card.cardId, 'accept');
+  const promoted = replaced.stagingPath.replace('scenes/.staging/', 'scenes/');
+  expect(existsSync(join(f.directory, replaced.stagingPath))).toBe(false);
+  expect(existsSync(join(f.directory, promoted))).toBe(true);
+  const targetClip = f.work().tracks[0]?.clips.find((c) => c.id === 'scene-formula');
+  expect(targetClip?.range).toEqual({ startTick: 0, endTick: 180_000 });
+  expect(targetClip?.takes).toHaveLength(2);
+  expect(targetClip?.takes[0]?.id).toBe('old');
+  const activeTake = targetClip?.takes.find((t) => t.id === targetClip.activeTakeId);
+  expect(activeTake?.payload).toMatchObject({
+    kind: 'custom_scene',
+    path: promoted,
+    runtime: 'canvas2d',
+  });
+
+  // 接受后正式作品直接抽帧也命中已转正的模板源码
+  await f.call('inspect_frames', { aspectRatio: '16:9', frameIndices: [15] });
+  expect(f.surface.mock.lastCall?.[0]).toMatchObject({
+    clipId: 'scene-formula',
+    path: promoted,
+  });
+});

@@ -18,9 +18,9 @@ import {
   type SpeechPlugin,
 } from '@linetest/plugin-sdk';
 import { mediaMime } from './asset-ingest.js';
-import { McpSpeechClient, parseArgsString, type McpSpeechConfig } from './mcp-speech-client.js';
-import type { TtsSynthesizer } from './tts-service.js';
+import { parseArgsString } from './mcp-speech-client.js';
 
+/** 旧版插件配置键，仅保留用于启动迁移与未迁移遗留字段的凭据脱敏，不再作为独立插件注册。 */
 export const MCP_SPEECH_PLUGIN_ID = 'mcp_speech';
 export const OPENAI_SPEECH_PLUGIN_ID = 'openai_speech';
 export const LOCAL_MEDIA_LIBRARY_PLUGIN_ID = 'local_media_library';
@@ -564,53 +564,14 @@ function createPexelsPlugin(
   return plugin;
 }
 
-function parseSeed(raw: string): number | undefined {
-  if (!raw) return undefined;
-  const n = Number(raw);
-  return Number.isSafeInteger(n) ? n : undefined;
-}
-
-function resolveMcpSpeechConfig(rawSettings: Settings | undefined): McpSpeechConfig | undefined {
-  const command = stringSetting(rawSettings, 'command');
-  if (!command) return undefined;
-  const args = parseArgsString(stringSetting(rawSettings, 'args'));
-  const toolName = stringSetting(rawSettings, 'toolName') || 'generate_voiceover';
-  const processing = stringSetting(rawSettings, 'processing') || 'clarity';
-  const language = stringSetting(rawSettings, 'language') || 'Chinese';
-  const seed = parseSeed(stringSetting(rawSettings, 'seed'));
-  return { command, args, toolName, processing, language, seed };
-}
-
-/** 通过本地 stdio MCP 服务执行语音合成（如本机 Qwen3-TTS / 克隆音色 MCP）。 */
-function createMcpSpeechPlugin(client: McpSpeechClient): SpeechPlugin {
-  return {
-    id: MCP_SPEECH_PLUGIN_ID,
-    kind: 'speech',
-    tools: [],
-    async synthesize(text, signal) {
-      const result = await client.synthesize(text, signal);
-      return {
-        audio: { filename: 'speech.wav', kind: 'audio', bytes: result.wav },
-        words: result.words,
-      };
-    },
-    async align(_audio, signal) {
-      signal.throwIfAborted();
-      throw new Error('本地 MCP 语音合成插件不支持词级语音对齐');
-    },
-  };
-}
-
 /**
  * 主进程插件宿主：
  * 统一从本机 `~/.linetest/config.json` 加载并刷新内置/可配插件实例，
- * 向快照只暴露脱敏后的安全摘要，向配音服务与 ACP 工具桥提供已启用插件能力。
+ * 向快照只暴露脱敏后的安全摘要，向词级对齐与 ACP 工具桥提供已启用插件能力。
+ * 配音合成统一由 `speechProfiles` 与语音网关负责，插件层不再注册独立 MCP 配音入口。
  */
 export class PluginHost {
   private registry = new PluginRegistry();
-  private mcpClient: McpSpeechClient | undefined;
-  private mcpConfigKey = '';
-  private mcpSpeechPlugin: SpeechPlugin | undefined;
   private speechPlugin: SpeechPlugin | undefined;
   private mediaPlugin: MediaSourcePlugin | undefined;
   private pexelsPlugin: MediaSourcePlugin | undefined;
@@ -629,27 +590,6 @@ export class PluginHost {
     const pattern = secretPattern(plugins);
     this.redact = pattern ? (text) => text.replace(pattern, () => REDACTED) : (text) => text;
     const next = new PluginRegistry();
-
-    const mcpCfg = plugins[MCP_SPEECH_PLUGIN_ID];
-    const resolvedMcp = resolveMcpSpeechConfig(mcpCfg?.settings);
-    const nextMcpKey = resolvedMcp ? JSON.stringify(resolvedMcp) : '';
-    const mcpActive = Boolean(mcpCfg?.enabled && resolvedMcp);
-    if (!mcpActive || nextMcpKey !== this.mcpConfigKey) {
-      this.mcpClient?.dispose();
-      this.mcpClient = undefined;
-      this.mcpConfigKey = '';
-    }
-    if (mcpActive && resolvedMcp) {
-      if (!this.mcpClient) {
-        this.mcpClient = new McpSpeechClient(resolvedMcp);
-        this.mcpConfigKey = nextMcpKey;
-      }
-      const mcpPlugin = createMcpSpeechPlugin(this.mcpClient);
-      next.register(mcpPlugin, true);
-      this.mcpSpeechPlugin = mcpPlugin;
-    } else {
-      this.mcpSpeechPlugin = undefined;
-    }
 
     const speechCfg = plugins[OPENAI_SPEECH_PLUGIN_ID];
     const speech = createOpenAiSpeechPlugin(speechCfg?.settings, this.fetchImpl);
@@ -684,13 +624,9 @@ export class PluginHost {
       this.registry.disable(id);
   }
 
-  /** 关闭插件入口并清理长驻插件子进程（例如本地 MCP 语音服务）。 */
+  /** 关闭插件入口并清空插件句柄。 */
   dispose() {
     this.disableAgentTools();
-    this.mcpClient?.dispose();
-    this.mcpClient = undefined;
-    this.mcpConfigKey = '';
-    this.mcpSpeechPlugin = undefined;
     this.speechPlugin = undefined;
     this.mediaPlugin = undefined;
     this.pexelsPlugin = undefined;
@@ -704,8 +640,10 @@ export class PluginHost {
     incoming: Record<string, string>,
   ): StoredPlugins {
     if (pluginId === COSMIC_SCIFI_PACK_PLUGIN_ID) throw new Error('内置原语包配置为只读');
+    if (pluginId === MCP_SPEECH_PLUGIN_ID) {
+      throw new Error('本地 MCP 语音已统一至「设置 → 配音」配置档管理，请前往配音设置修改');
+    }
     if (
-      pluginId !== MCP_SPEECH_PLUGIN_ID &&
       pluginId !== OPENAI_SPEECH_PLUGIN_ID &&
       pluginId !== LOCAL_MEDIA_LIBRARY_PLUGIN_ID &&
       pluginId !== OPENAI_IMAGE_GEN_PLUGIN_ID &&
@@ -719,11 +657,6 @@ export class PluginHost {
     }
     for (const [k, raw] of Object.entries(incoming)) {
       const value = raw.trim();
-      if (pluginId === MCP_SPEECH_PLUGIN_ID && k === 'args' && value.includes(REDACTED)) {
-        // 设置表单回传可见参数时，要保留原凭据。编辑含占位符的参数必须重新填写凭据。
-        if (value === this.publicMcpArgs(stringSetting(prev, 'args'))) continue;
-        throw new Error('修改脚本参数时，请重新输入已隐藏的凭据');
-      }
       if (k === 'apiKey') {
         // 密钥字段留空表示保持原有密钥；如需清除可传入显式占位或禁用插件。
         if (value) merged[k] = value;
@@ -751,57 +684,6 @@ export class PluginHost {
         return current.invoke(input, context);
       },
     }));
-  }
-
-  /** 返回当前活跃语音插件的缓存隔离键，避免切换配音引擎时误命中旧引擎缓存。 */
-  activeSpeechCacheKey(): string | undefined {
-    if (this.mcpSpeechPlugin && this.mcpConfigKey) {
-      return MCP_SPEECH_PLUGIN_ID + ':' + this.mcpConfigKey;
-    }
-    if (this.speechPlugin) {
-      const settings = this.stored[OPENAI_SPEECH_PLUGIN_ID]?.settings;
-      const baseUrl = stringSetting(settings, 'baseUrl');
-      const hasKey = Boolean(stringSetting(settings, 'apiKey'));
-      if (hasKey || baseUrl) {
-        const ttsModel = stringSetting(settings, 'ttsModel') || 'gpt-4o-mini-tts';
-        const voice = stringSetting(settings, 'voice') || 'alloy';
-        return `${OPENAI_SPEECH_PLUGIN_ID}:${baseUrl}:${ttsModel}:${voice}`;
-      }
-    }
-    return undefined;
-  }
-
-  /** 若已启用并配置语音插件，返回可直接接入 tts-service 的合成器函数；否则回退系统配音。 */
-  activeSpeechSynthesizer(signal?: AbortSignal): TtsSynthesizer | undefined {
-    const mcpPlugin = this.mcpSpeechPlugin;
-    if (mcpPlugin) {
-      return async (text, _voice, callSignal) => {
-        const activeSignal =
-          signal && callSignal
-            ? AbortSignal.any([signal, callSignal])
-            : (callSignal ?? signal ?? new AbortController().signal);
-        const result = await mcpPlugin.synthesize(text, activeSignal);
-        return result.audio.bytes;
-      };
-    }
-    const plugin = this.speechPlugin;
-    if (!plugin) return undefined;
-    const settings = this.stored[OPENAI_SPEECH_PLUGIN_ID]?.settings;
-    const hasKey = Boolean(stringSetting(settings, 'apiKey'));
-    const customBase = Boolean(stringSetting(settings, 'baseUrl'));
-    if (!hasKey && !customBase) return undefined;
-    return async (text, _voice, callSignal) => {
-      const activeSignal =
-        signal && callSignal
-          ? AbortSignal.any([signal, callSignal])
-          : (callSignal ?? signal ?? new AbortController().signal);
-      const result = await plugin.synthesize(text, activeSignal);
-      return result.audio.bytes;
-    };
-  }
-
-  activeSpeechPlugin(): SpeechPlugin | undefined {
-    return this.mcpSpeechPlugin ?? this.speechPlugin;
   }
 
   activeMediaSource(): MediaSourcePlugin | undefined {
@@ -836,16 +718,11 @@ export class PluginHost {
     return this.imagePlugin.generate(prompt, signal);
   }
 
-  /** 默认使用支持词级对齐的语音插件；独立于配音插件的优先级。 */
+  /** 默认使用支持词级对齐的语音插件；仅负责 ASR 词级转写对齐，不参与 TTS 配音。 */
   async alignAudio(audio: PluginMedia, signal: AbortSignal, pluginId = OPENAI_SPEECH_PLUGIN_ID) {
     signal.throwIfAborted();
     if (audio.kind !== 'audio') throw new Error('词级对齐需要音频素材');
-    const plugin =
-      pluginId === MCP_SPEECH_PLUGIN_ID
-        ? this.mcpSpeechPlugin
-        : pluginId === OPENAI_SPEECH_PLUGIN_ID
-          ? this.speechPlugin
-          : undefined;
+    const plugin = pluginId === OPENAI_SPEECH_PLUGIN_ID ? this.speechPlugin : undefined;
     if (!plugin) throw new Error('语音对齐插件未启用：' + pluginId);
     const settings = this.stored[OPENAI_SPEECH_PLUGIN_ID]?.settings;
     if (
@@ -864,27 +741,8 @@ export class PluginHost {
     return this.redact(text);
   }
 
-  private publicMcpArgs(raw: string) {
-    const args = parseArgsString(raw);
-    const sanitized = args.map((arg) => this.redactSecrets(arg));
-    if (sanitized.every((arg, index) => arg === args[index])) return this.redactSecrets(raw);
-    // 按实际 argv 脱敏，避免带引号或转义的凭据在原始字符串上漏匹配。
-    return sanitized
-      .map((arg) => (/[\s'"\\]/.test(arg) ? '"' + arg.replace(/["\\]/g, '\\$&') + '"' : arg))
-      .join(' ');
-  }
-
   /** 生成可安全下发给渲染进程的插件状态摘要，严禁包含任何 apiKey 明文。 */
   summaries(): PluginStatusSummary[] {
-    const mcpCfg = this.stored[MCP_SPEECH_PLUGIN_ID];
-    const mcpSettings = mcpCfg?.settings;
-    const mcpCommand = stringSetting(mcpSettings, 'command');
-    const mcpArgs = stringSetting(mcpSettings, 'args');
-    const mcpToolName = stringSetting(mcpSettings, 'toolName');
-    const mcpProcessing = stringSetting(mcpSettings, 'processing');
-    const mcpLanguage = stringSetting(mcpSettings, 'language');
-    const mcpSeed = stringSetting(mcpSettings, 'seed');
-
     const speechCfg = this.stored[OPENAI_SPEECH_PLUGIN_ID];
     const speechSettings = speechCfg?.settings;
     const hasApiKey = Boolean(stringSetting(speechSettings, 'apiKey'));
@@ -905,30 +763,11 @@ export class PluginHost {
 
     const summaries: PluginStatusSummary[] = [
       {
-        id: MCP_SPEECH_PLUGIN_ID,
-        name: '本地 MCP 语音合成（stdio）',
-        kind: 'speech',
-        description:
-          '直连本机 stdio MCP 配音服务（如 Qwen3-TTS / 本人克隆音色），长驻复用已加载模型并优先用于一键生成配音。',
-        enabled: Boolean(mcpCfg?.enabled),
-        configured: Boolean(mcpCommand),
-        publicSettings: {
-          ...(mcpCommand ? { command: mcpCommand } : {}),
-          ...(mcpArgs ? { args: this.publicMcpArgs(mcpArgs) } : {}),
-          ...(mcpToolName ? { toolName: mcpToolName } : {}),
-          ...(mcpProcessing ? { processing: mcpProcessing } : {}),
-          ...(mcpLanguage ? { language: mcpLanguage } : {}),
-          ...(mcpSeed ? { seed: mcpSeed } : {}),
-        },
-        hasSecret: false,
-        tools: [],
-      },
-      {
         id: OPENAI_SPEECH_PLUGIN_ID,
-        name: 'OpenAI 兼容语音（TTS / ASR）',
+        name: 'OpenAI 兼容语音对齐（ASR）',
         kind: 'speech',
         description:
-          '接入 OpenAI 或任意兼容服务（如本地 Kokoro / Whisper）生成高品质旁白音频与词级时间戳。',
+          '接入 OpenAI 或任意兼容 Whisper 服务，为自录口播与音频素材生成词级字幕时间戳。',
         enabled: Boolean(speechCfg?.enabled),
         configured: hasApiKey || Boolean(baseUrl),
         publicSettings: {
@@ -994,9 +833,7 @@ export class PluginHost {
     for (const summary of summaries) {
       summary.publicSettings = Object.fromEntries(
         Object.entries(summary.publicSettings).filter(
-          ([key, value]) =>
-            (summary.id === MCP_SPEECH_PLUGIN_ID && key === 'args') ||
-            this.redactSecrets(value) === value,
+          ([, value]) => this.redactSecrets(value) === value,
         ),
       );
     }

@@ -74,11 +74,21 @@ it('扩展能力默认收起表单、过滤只读视觉原语包且绝不泄漏�
       },
     },
     { ...common, id: 'cosmic_scifi_pack', name: '科幻原语包', kind: 'scene_pack' },
+    { ...common, id: 'mcp_speech', name: '本地 MCP 语音', kind: 'speech' },
   ]);
-  const html = markup('plugins', { ...fixture('empty'), plugins });
+  const html = markup('plugins', {
+    ...fixture('empty'),
+    plugins,
+    speechMigrationWarning: '旧版「本地 MCP 语音」配置缺少启动命令，未能自动迁移。',
+  });
   expect(html).toContain('AI 配图生成');
   expect(html).toContain('Pexels 免费素材');
   expect(html).not.toContain('科幻原语包');
+  expect(html).not.toContain('启用 本地语音克隆');
+  expect(html).toContain('本地语音克隆 (MCP) 已统一至「配音」');
+  expect(html).toContain('前往配音设置');
+  expect(html).toContain('旧版配音配置迁移提示');
+  expect(html).toContain('未能自动迁移');
   expect(html).not.toContain('synthetic-secret-');
   // 默认收起表单，保持卡片列表清爽。
   expect(html.match(/<form\b/g)).toBeNull();

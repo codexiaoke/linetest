@@ -136,22 +136,78 @@ it('编辑自定义请求时逐项提交请求头，保留空值删除指令和�
   expect(html).toContain('留空值可删除该请求头');
 });
 
-it('本地 MCP 表单说明语速由服务决定，提交时忽略旧语速', () => {
+it('本地 MCP 表单支持结构化启动参数与可选语言，说明语速由服务决定且提交时忽略旧语速', () => {
   const profile = SpeechProfileSummarySchema.parse({
     ...profiles[0],
     driver: 'mcp_speech',
+    language: 'Chinese',
     speed: 1.4,
   });
   const html = renderToStaticMarkup(
     <SpeechProfileForm profile={profile} send={send} close={close} />,
   );
   expect(html).toContain('语速由本地 MCP 服务决定');
+  expect(html).toContain('name="mcpCommand"');
+  expect(html).toContain('name="mcpArgs"');
+  expect(html).toContain('name="mcpToolName"');
+  expect(html).toContain('name="mcpProcessing"');
+  expect(html).toContain('name="mcpSeed"');
+  expect(html).toContain('name="language"');
+  expect(html).toContain('Chinese');
   expect(html).not.toContain('name="speed"');
+
   const form = new FormData();
   form.set('name', '本机');
   form.set('speed', '1.4');
+  form.set('voice', 'my-clone');
+  form.set('language', 'Chinese');
+  form.set('mcpCommand', '/opt/venv/bin/python');
+  form.set('mcpArgs', 'server.py --port 9000');
+  form.set('mcpToolName', 'generate_voiceover');
+  form.set('mcpProcessing', 'clarity');
+  form.set('mcpSeed', '42');
   const request = readSpeechProfile(form, 'mcp_speech', 'binary_wav', true, profile);
   expect(request.profile.speed).toBeUndefined();
+  expect(request.profile).toMatchObject({
+    driver: 'mcp_speech',
+    voice: 'my-clone',
+    language: 'Chinese',
+    extra: {
+      command: '/opt/venv/bin/python',
+      args: 'server.py --port 9000',
+      toolName: 'generate_voiceover',
+      processing: 'clarity',
+      seed: 42,
+    },
+  });
+
+  // 坏 seed 给出明确错误。
+  const badForm = new FormData();
+  badForm.set('name', '本机');
+  badForm.set('mcpSeed', '1.5');
+  expect(() => readSpeechProfile(badForm, 'mcp_speech', 'binary_wav', true, profile)).toThrow(
+    '随机种子须为整数',
+  );
+});
+
+it('配音设置页展示旧配置迁移告警，并对未配命令的 MCP 档展示准确待配置提示', () => {
+  const unconfiguredMcp = SpeechProfileSummarySchema.parse({
+    id: 'mcp-draft',
+    driver: 'mcp_speech',
+    name: '未完 MCP',
+    enabled: true,
+    configured: false,
+    hasSecret: false,
+    supportsTimestamps: true,
+  });
+  const html = renderSettings({
+    ...fixture('empty'),
+    speechProfiles: [unconfiguredMcp],
+    speechMigrationWarning: '旧版「本地 MCP 语音」配置缺少启动命令，未能自动迁移。',
+  });
+  expect(html).toContain('旧版配音配置迁移提示');
+  expect(html).toContain('缺少启动命令');
+  expect(html).toContain('待配置命令');
 });
 
 it.each(['stop', 'unmount'] as const)('试听 %s 会请求取消且忽略迟到的 WAV', async (action) => {

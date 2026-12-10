@@ -1,7 +1,9 @@
 import type { WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../shared/model';
+import { Button } from '../../shared/ui';
 import { PluginConfigCard } from './PluginConfigCard';
 import s from './SettingsPage.module.css';
+import f from './SettingsForms.module.css';
 
 const FALLBACK_PLUGINS = [
   {
@@ -55,32 +57,54 @@ const PLUGIN_ORDER: Record<string, number> = {
   pexels_stock_media: 2,
   local_media_library: 3,
   openai_speech: 4,
-  mcp_speech: 5,
 };
 
-/** 过滤内置只读视觉包，仅向用户展示可开关和配置的扩展能力。 */
+/** 过滤内置只读视觉包与已统一至语音配置档的旧 mcp_speech 条目，仅展示可开关的扩展能力。 */
 export function settingsPlugins(
   plugins: WorkbenchSnapshot['plugins'],
 ): WorkbenchSnapshot['plugins'] {
   const source = plugins.length ? plugins : FALLBACK_PLUGINS;
   return source
-    .filter((plugin) => plugin.kind !== 'scene_pack')
+    .filter((plugin) => plugin.kind !== 'scene_pack' && plugin.id !== 'mcp_speech')
     .toSorted((a, b) => (PLUGIN_ORDER[a.id] ?? 99) - (PLUGIN_ORDER[b.id] ?? 99));
 }
 
-/** 极简扩展能力列表：默认收起表单，点击「配置」或首次开启时按需展开。 */
+/** 极简扩展能力列表：默认收起表单，本地 MCP 与云端配音统一指向「配音」设置页。 */
 export function PluginSettings({
   plugins,
   send,
+  migrationWarning,
+  onOpenSpeechSettings,
 }: {
   plugins: WorkbenchSnapshot['plugins'];
   send: Send;
+  migrationWarning?: string | undefined;
+  onOpenSpeechSettings?: () => void;
 }) {
   return (
     <div className={s.stack}>
+      {migrationWarning && (
+        <div role="alert" className={f.migrationWarning}>
+          <strong>旧版配音配置迁移提示</strong>
+          {migrationWarning}
+        </div>
+      )}
       {plugins.map((plugin) => (
         <PluginConfigCard key={plugin.id} plugin={plugin} send={send} />
       ))}
+      <aside className={f.speechRedirectCard} aria-label="配音服务配置入口说明">
+        <div className={f.speechRedirectBody}>
+          <strong>本地语音克隆 (MCP) 已统一至「配音」</strong>
+          <p className={s.cardDesc}>
+            本地 MCP 语音与各类云端配音均在「设置 → 配音」通过语音配置档统一管理与试听。
+          </p>
+        </div>
+        {onOpenSpeechSettings && (
+          <Button size="sm" variant="subtle" onClick={onOpenSpeechSettings}>
+            前往配音设置
+          </Button>
+        )}
+      </aside>
     </div>
   );
 }

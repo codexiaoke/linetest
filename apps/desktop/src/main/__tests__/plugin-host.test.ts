@@ -25,7 +25,7 @@ afterEach(() => {
   for (const dir of roots.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
-it('MCP 公开参数遮盖等号、分隔和引号形式的凭据，回存显示值时沿用原凭据', () => {
+it('遗留 mcp_speech 不再暴露或允许经插件入口配置，但其参数中的凭据仍参与全局脱敏', () => {
   const args = 'tts.py --api-key="key with spaces" --token=token.+ --api-key next-key -k short-key';
   const host = new PluginHost({
     [MCP_SPEECH_PLUGIN_ID]: { enabled: false, settings: { command: 'python', args } },
@@ -34,18 +34,13 @@ it('MCP 公开参数遮盖等号、分隔和引号形式的凭据，回存显示
       settings: { apiKey: 'next-key-suffix', service: { clientSecret: 'nested-secret' } },
     },
   });
-  const summary = host.summaries().find(({ id }) => id === MCP_SPEECH_PLUGIN_ID);
-  const visible = summary?.publicSettings.args;
-  expect(visible).toBe(
-    'tts.py --api-key=[REDACTED] --token=[REDACTED] --api-key [REDACTED] -k [REDACTED]',
-  );
+  expect(host.summaries().find(({ id }) => id === MCP_SPEECH_PLUGIN_ID)).toBeUndefined();
   expect(
     host.redactSecrets('key with spaces token.+ next-key-suffix next-key short-key nested-secret'),
   ).toBe(Array.from({ length: 6 }, () => '[REDACTED]').join(' '));
-  if (!visible) throw new Error('缺少脱敏参数');
-  expect(
-    host.mergeSettings(MCP_SPEECH_PLUGIN_ID, false, { args: visible, seed: '10' }),
-  ).toMatchObject({ [MCP_SPEECH_PLUGIN_ID]: { settings: { args, seed: '10' } } });
+  expect(() => host.mergeSettings(MCP_SPEECH_PLUGIN_ID, true, { command: 'python' })).toThrow(
+    '配音',
+  );
 });
 
 it('PluginHost 实例化语音与素材库插件，密钥严禁进入快照摘要，且素材检索拦截越界路径', async () => {
@@ -104,11 +99,7 @@ it('PluginHost 实例化语音与素材库插件，密钥严禁进入快照摘�
     publicSettings: { baseUrl: 'https://speech.example.test/v1', ttsModel: 'tts-1', voice: 'nova' },
   });
 
-  // 语音插件可直接合成 WAV 与提取词级时间戳。
-  const synth = host.activeSpeechSynthesizer();
-  expect(synth).toBeDefined();
-  const audio = await synth?.('测试旁白');
-  expect(audio?.byteLength).toBe(wavBytes.byteLength);
+  // 语音插件仅负责 ASR 词级时间戳提取，不再作为独立 TTS 入口。
   const words = await host.alignAudio(
     { filename: 'test.wav', kind: 'audio', bytes: wavBytes },
     new AbortController().signal,
@@ -413,16 +404,24 @@ it('在线插件经工作台配置入口保存密钥，更新公开参数时保�
   }
 });
 
-it('经桌面请求 configure_plugin 持久化插件配置，密钥留空保留原值并驱动 generate_tts', async () => {
+it('经桌面请求 configure_plugin 持久化 ASR 语音插件配置，密钥留空保留原值且仅驱动对齐不劫持配音', async () => {
   const root = tempDir();
   const workDir = join(root, 'work');
   const config = new AppConfigStore(join(root, 'cfg'));
   const wavBytes = tone();
-  const pluginFetch = vi.fn(
-    async () => new Response(Buffer.from(wavBytes), { status: 200 }),
-  ) as unknown as typeof fetch;
+  const pluginFetch = vi.fn(async (input: string | URL | Request) => {
+    if (String(input).endsWith('/audio/transcriptions')) {
+      return Response.json({ words: [{ word: '你好', start: 0, end: 0.4 }] });
+    }
+    return new Response(Buffer.from(wavBytes), { status: 200 });
+  }) as unknown as typeof fetch;
+  const saySynthesizer = vi.fn(async () => wavBytes);
 
-  const host = new WorkbenchHostController({ config, pluginFetch });
+  const host = new WorkbenchHostController({
+    config,
+    pluginFetch,
+    speechGateway: { saySynthesizer },
+  });
   try {
     await host.dispatch({
       type: 'configure_plugin',
@@ -431,22 +430,22 @@ it('经桌面请求 configure_plugin 持久化插件配置，密钥留空保留�
       settings: {
         baseUrl: 'https://tts.local.test/v1',
         apiKey: 'sk-keep-me',
-        voice: 'alloy',
+        asrModel: 'whisper-1',
       },
     });
     expect(JSON.stringify(host.getSnapshot())).not.toContain('sk-keep-me');
     expect(config.read().plugins[OPENAI_SPEECH_PLUGIN_ID]?.settings.apiKey).toBe('sk-keep-me');
 
-    // 更新音色时 apiKey 留空，原有密钥必须保留。
+    // 更新转写模型时 apiKey 留空，原有密钥必须保留。
     await host.dispatch({
       type: 'configure_plugin',
       pluginId: OPENAI_SPEECH_PLUGIN_ID,
       enabled: true,
-      settings: { voice: 'shimmer', apiKey: '' },
+      settings: { asrModel: 'whisper-large', apiKey: '' },
     });
     expect(config.read().plugins[OPENAI_SPEECH_PLUGIN_ID]?.settings).toMatchObject({
       apiKey: 'sk-keep-me',
-      voice: 'shimmer',
+      asrModel: 'whisper-large',
     });
 
     await host.dispatch({ type: 'create_work', title: '配音插件测试', directory: workDir });
@@ -458,14 +457,20 @@ it('经桌面请求 configure_plugin 持久化插件配置，密钥留空保留�
         clip: voiceClip('v1', '你好。'),
       },
     });
+    // 未配置语音配置档时配音回退系统朗读，不再误走 plugins.openai_speech。
     await host.dispatch({ type: 'generate_tts', clipId: 'v1' });
+    expect(saySynthesizer).toHaveBeenCalledTimes(1);
+    expect(pluginFetch).not.toHaveBeenCalled();
+
+    // 而口播词级对齐仍由 openai_speech 插件正常驱动。
+    await host.dispatch({ type: 'align_voice_asr', clipId: 'v1' });
     expect(pluginFetch).toHaveBeenCalledTimes(1);
   } finally {
     await host.close();
   }
 });
 
-it('本地 stdio MCP 语音插件完成握手、复用长驻进程并驱动 generate_tts 生成配音', async () => {
+it('本地 stdio MCP 语音配置档完成握手、复用长驻进程并驱动 generate_tts 生成配音', async () => {
   const root = tempDir();
   const workDir = join(root, 'work');
   const config = new AppConfigStore(join(root, 'cfg'));
@@ -487,7 +492,7 @@ rl.on('line', (line) => {
   }
   if (msg.method === 'tools/call') {
     const args = msg.params.arguments;
-    appendFileSync(${JSON.stringify(callLog)}, process.pid + ':' + msg.params.name + ':' + args.text + '\\n');
+    appendFileSync(${JSON.stringify(callLog)}, process.pid + ':' + msg.params.name + ':' + (args.voice ?? '') + ':' + args.text + '\\n');
     writeFileSync(args.output_path, wav);
     process.stdout.write(JSON.stringify({
       jsonrpc: '2.0',
@@ -509,30 +514,41 @@ rl.on('line', (line) => {
 
   const host = new WorkbenchHostController({ config });
   try {
+    await expect(
+      host.dispatch({
+        type: 'configure_plugin',
+        pluginId: MCP_SPEECH_PLUGIN_ID,
+        enabled: true,
+        settings: { command: process.execPath },
+      }),
+    ).rejects.toThrow('配音');
+
     await host.dispatch({
-      type: 'configure_plugin',
-      pluginId: MCP_SPEECH_PLUGIN_ID,
-      enabled: true,
-      settings: {
-        command: process.execPath,
-        args: JSON.stringify(fakeMcpScript),
-        toolName: 'generate_voiceover',
-        processing: 'clarity',
+      type: 'save_speech_profile',
+      profile: {
+        id: 'local-mcp',
+        name: '本地克隆语音',
+        driver: 'mcp_speech',
+        enabled: true,
+        voice: 'clone-voice',
         language: 'Chinese',
-        seed: '42',
+        extra: {
+          command: process.execPath,
+          args: JSON.stringify(fakeMcpScript),
+          toolName: 'generate_voiceover',
+          processing: 'clarity',
+          seed: 42,
+        },
       },
     });
-    const mcpSummary = host.getSnapshot().plugins.find((p) => p.id === MCP_SPEECH_PLUGIN_ID);
-    expect(mcpSummary).toMatchObject({
+    const summary = host.getSnapshot().speechProfiles.find((p) => p.id === 'local-mcp');
+    expect(summary).toMatchObject({
+      driver: 'mcp_speech',
       enabled: true,
       configured: true,
-      publicSettings: {
-        command: process.execPath,
-        toolName: 'generate_voiceover',
-        processing: 'clarity',
-        language: 'Chinese',
-        seed: '42',
-      },
+      voice: 'clone-voice',
+      language: 'Chinese',
+      supportsTimestamps: true,
     });
 
     await host.dispatch({ type: 'create_work', title: 'MCP 配音测试', directory: workDir });
@@ -548,8 +564,8 @@ rl.on('line', (line) => {
     const pids = new Set(lines.map((l) => l.split(':')[0]));
     // 两句必须复用同一个长驻 MCP 子进程，避免重复冷加载大模型。
     expect(pids.size).toBe(1);
-    expect(lines[0]).toContain(':generate_voiceover:第一句。');
-    expect(lines[1]).toContain(':generate_voiceover:第二句。');
+    expect(lines[0]).toContain(':generate_voiceover:clone-voice:第一句。');
+    expect(lines[1]).toContain(':generate_voiceover:clone-voice:第二句。');
   } finally {
     await host.close();
   }

@@ -461,6 +461,8 @@ export const WorkbenchSnapshotSchema = z
     /** 语音配置只以公开摘要跨进程下发。 */
     speechProfiles: z.array(SpeechProfileSummarySchema).default([]),
     activeSpeechProfileId: IdSchema.nullable().default(null),
+    /** 旧版 mcp_speech 插件配置自动迁移失败时的只读告警（绝不含凭据）。 */
+    speechMigrationWarning: z.string().optional(),
     jobs: z.array(JobRecordSchema),
     /** 作品或课程封面发生变化时递增，供首页与课程总览即时刷新缩略图缓存。 */
     coverRevision: z.int().nonnegative().default(0),

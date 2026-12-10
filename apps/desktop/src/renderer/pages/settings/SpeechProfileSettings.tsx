@@ -16,10 +16,12 @@ type ProfileAction =
 export function SpeechProfileSettings({
   profiles,
   activeProfileId,
+  migrationWarning,
   send,
 }: {
   profiles: readonly SpeechProfileSummary[];
   activeProfileId: string | null;
+  migrationWarning?: string | undefined;
   send: Send;
 }) {
   const [action, setAction] = useState<ProfileAction>();
@@ -72,6 +74,12 @@ export function SpeechProfileSettings({
 
   return (
     <div className={s.stack}>
+      {migrationWarning && (
+        <div role="alert" className={f.migrationWarning}>
+          <strong>旧版配音配置迁移提示</strong>
+          {migrationWarning}
+        </div>
+      )}
       {profiles.length > 0 ? (
         <>
           <div className={s.summaryRow}>

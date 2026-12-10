@@ -12,6 +12,7 @@ import {
   realpathSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
   writeSync,
 } from 'node:fs';
@@ -439,4 +440,67 @@ it('verifyVideoProxyFileHash 识别同大小原地改写为 corrupt，并把 EAC
     created.index.proxySizeBytes,
   );
   expect(corrupted).toMatchObject({ status: 'corrupt', reason: '视频代理内容指纹不符' });
+});
+
+it('verifyVideoProxyFileHash 与 classifyProxyFsError 将校验/读取期间的身份变化归类为 changed 而非 corrupt', async () => {
+  const { root, record, proxyPath } = fixture();
+  mockEncode();
+  const created = await ensureVideoProxy(root, record);
+  if (created.status !== 'ready' || !created.index.proxySha256) throw new Error('代理未就绪');
+  const expectedProxySha256 = created.index.proxySha256;
+
+  // 1. 哈希计算期间文件被 touch（mtime/ctime 变化）-> 返回 changed 而非 corrupt，且不删文件
+  const changedRes = await verifyVideoProxyFileHash(
+    proxyPath,
+    expectedProxySha256,
+    created.index.proxySizeBytes,
+    {
+      hashHandle: async () => {
+        const touched = new Date(Date.now() + 12_000);
+        utimesSync(proxyPath, touched, touched);
+        return expectedProxySha256;
+      },
+    },
+  );
+  expect(changedRes).toMatchObject({
+    status: 'changed',
+    reason: expect.stringContaining('变化'),
+  });
+  expect(existsSync(proxyPath)).toBe(true);
+
+  // 2. openProxyFileForRead 抛出的“读取期间代理文件身份已变化”归类为 changed
+  expect(classifyProxyFsError(new Error('读取期间代理文件身份已变化'))).toEqual({
+    kind: 'changed',
+    reason: '读取期间代理文件身份已变化',
+  });
+});
+
+it('readReadyVideoProxy 支持区分缺 proxySha256 的旧版 v2 索引与缺失/损坏索引', () => {
+  const { root, record, cache, proxyPath, indexPath } = fixture();
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(proxyPath, 'legacy proxy bytes');
+  writeFileSync(
+    indexPath,
+    JSON.stringify({
+      version: 2,
+      sourceSha256: record.sha256,
+      proxySizeBytes: 'legacy proxy bytes'.length,
+      sourceWidthPx: 1920,
+      sourceHeightPx: 1080,
+      ticksPerSecond: 60_000,
+      sourceFrameTicks: [900, 2900, 6900],
+    }),
+  );
+
+  // 默认仍返回 undefined（不可直接复用）
+  expect(readReadyVideoProxy(root, record)).toBeUndefined();
+  // 允许旧索引时返回索引且 proxySha256 为 undefined，以便上层识别为需升级
+  const legacy = readReadyVideoProxy(root, record, { allowLegacyWithoutHash: true });
+  expect(legacy).toBeDefined();
+  expect(legacy?.index.proxySha256).toBeUndefined();
+  expect(legacy?.index.sourceSha256).toBe(record.sha256);
+
+  // 索引损坏或缺失时，即使传 allowLegacyWithoutHash 也返回 undefined
+  writeFileSync(indexPath, '{bad json');
+  expect(readReadyVideoProxy(root, record, { allowLegacyWithoutHash: true })).toBeUndefined();
 });

@@ -72,14 +72,16 @@ export function formatProxyFsErrorReason(code: string | undefined): string {
 }
 
 /**
- * 区分代理文件操作异常属于「明确损坏/缺失」还是「暂时性/权限类错误」：
+ * 区分代理文件操作异常属于「明确损坏/缺失」「读取期间文件身份变化」还是「暂时性/权限类错误」：
  * 仅 ENOENT/ENOTDIR/ELOOP/EISDIR、索引 JSON 损坏或结构校验失败归类为 corrupt（允许删除重建）；
+ * 读取期间文件身份变化归类为 changed（允许重查一次，连续变化按暂时性错误处理且不删文件）；
  * EMFILE/EACCES/EIO 等系统错误归类为 transient，严禁删除磁盘上的代理缓存文件。
  */
 export function classifyProxyFsError(
   error: unknown,
 ):
   | { kind: 'corrupt'; reason: string }
+  | { kind: 'changed'; reason: string }
   | { kind: 'transient'; code: string | undefined; reason: string } {
   if (error instanceof SyntaxError) {
     return { kind: 'corrupt', reason: '视频代理索引已损坏' };
@@ -95,27 +97,31 @@ export function classifyProxyFsError(
     return { kind: 'transient', code, reason: formatProxyFsErrorReason(code) };
   }
   const text = error instanceof Error ? error.message : '';
+  if (text.includes('读取期间代理文件身份已变化')) {
+    return { kind: 'changed', reason: '读取期间代理文件身份已变化' };
+  }
   if (
     text.includes('代理文件不存在') ||
     text.includes('代理缓存必须是独立普通文件') ||
-    text.includes('代理文件大小与索引不一致') ||
-    text.includes('读取期间代理文件身份已变化')
+    text.includes('代理文件大小与索引不一致')
   ) {
     return { kind: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
   }
   return { kind: 'transient', code: undefined, reason: formatProxyFsErrorReason(undefined) };
 }
 
-/** 代理视频内容 SHA-256 校验结果：区分校验通过、明确损坏与暂时性/权限类错误。 */
+/** 代理视频内容 SHA-256 校验结果：区分校验通过、校验期间身份变化、明确损坏与暂时性/权限类错误。 */
 export type ProxyHashCheckResult =
   | { status: 'ok'; identity: FileIdentity }
+  | { status: 'changed'; reason: string }
   | { status: 'corrupt'; reason: string }
   | { status: 'transient'; code: string | undefined; reason: string };
 
 /**
  * 以无跟随只读句柄流式计算代理视频 SHA-256 并与索引登记的指纹及字节数比对。
  * 读取前后核验物理身份五元组（dev/ino/size/mtimeNs/ctimeNs），防止并发改写穿透；
- * 仅文件缺失、非独立普通文件、大小/指纹不符或校验期间变化返回 corrupt，EMFILE/EACCES/EIO 等返回 transient 且不删文件。
+ * 仅文件缺失、非独立普通文件或大小/指纹不符返回 corrupt；校验期间文件身份变化返回 changed（不直接删文件）；
+ * EMFILE/EACCES/EIO 等返回 transient 且不删文件。
  */
 export async function verifyVideoProxyFileHash(
   proxyPath: string,
@@ -139,13 +145,11 @@ export async function verifyVideoProxyFileHash(
     const handle = await open(proxyPath, flags);
     try {
       const statBefore = await handle.stat({ bigint: true });
-      if (
-        !statBefore.isFile() ||
-        statBefore.nlink !== 1n ||
-        statBefore.dev !== expected.dev ||
-        statBefore.ino !== expected.ino
-      ) {
+      if (!statBefore.isFile() || statBefore.nlink !== 1n) {
         return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
+      }
+      if (statBefore.dev !== expected.dev || statBefore.ino !== expected.ino) {
+        return { status: 'changed', reason: '视频代理文件在校验期间发生变化' };
       }
       if (Number(statBefore.size) !== expectedSizeBytes) {
         return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
@@ -167,7 +171,7 @@ export async function verifyVideoProxyFileHash(
         ctimeNs: statAfter.ctimeNs,
       };
       if (!sameFileIdentity(identityBefore, identityAfter)) {
-        return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
+        return { status: 'changed', reason: '视频代理文件在校验期间发生变化' };
       }
       if (digest !== expectedSha256) {
         return { status: 'corrupt', reason: '视频代理内容指纹不符' };
@@ -182,21 +186,24 @@ export async function verifyVideoProxyFileHash(
     if (classified.kind === 'corrupt') {
       return { status: 'corrupt', reason: classified.reason };
     }
+    if (classified.kind === 'changed') {
+      return { status: 'changed', reason: classified.reason };
+    }
     return { status: 'transient', code: classified.code, reason: classified.reason };
   }
 }
 
-function readCachedIndex(indexPath: string, proxyPath: string) {
+function readCachedIndex(indexPath: string, proxyPath: string, allowLegacyWithoutHash = false) {
   const proxy = lstatSync(proxyPath, { throwIfNoEntry: false });
   const sidecar = lstatSync(indexPath, { throwIfNoEntry: false });
   if (!proxy?.isFile() || !sidecar?.isFile() || proxy.nlink !== 1 || sidecar.nlink !== 1) return;
   try {
     const json: unknown = JSON.parse(readFileSync(indexPath, 'utf8'));
     const parsed = VideoProxyIndexSchema.safeParse(json);
-    // 缺少 proxySha256 的旧版 v2 索引视为需要升级重新生成（返回 undefined，不算损坏重试）。
+    // 默认仅放行带 proxySha256 的完整 v2 索引；allowLegacyWithoutHash=true 时一并返回缺 proxySha256 的旧版 v2 索引以区分升级与损坏。
     if (
       parsed.success &&
-      parsed.data.proxySha256 !== undefined &&
+      (allowLegacyWithoutHash || parsed.data.proxySha256 !== undefined) &&
       parsed.data.proxySizeBytes === proxy.size
     ) {
       return parsed.data;
@@ -252,17 +259,22 @@ export function parseShowinfoDisplaySize(
   return { sourceWidthPx: displayWidthPx, sourceHeightPx: storedHeightPx };
 }
 
-/** 校验并返回当前作品 `.linetest/proxies/` 下已就绪的 v2 代理路径与索引；旧版或越界均返回 undefined。 */
+/**
+ * 校验并返回当前作品 `.linetest/proxies/` 下已就绪的 v2 代理路径与索引；旧版或越界均返回 undefined。
+ * 传入 `{ allowLegacyWithoutHash: true }` 时一并返回缺 `proxySha256` 的旧版 v2 索引（`index.proxySha256 === undefined`），
+ * 供上层将其与缺失/损坏索引区分开，走升级路径而不消耗损坏重试额度。
+ */
 export function readReadyVideoProxy(
   directory: string,
   record: AssetRecord,
+  options?: { allowLegacyWithoutHash?: boolean },
 ): { proxyPath: string; indexPath: string; index: ProxyIndex } | undefined {
   const asset = AssetRecordSchema.parse(record);
   if (asset.kind !== 'video') return undefined;
   const stem = `${CACHE_DIR}/${asset.sha256.slice(0, 16)}`;
   const proxyPath = workPath(directory, `${stem}.720p.mp4`);
   const indexPath = workPath(directory, `${stem}.index.json`);
-  const cached = readCachedIndex(indexPath, proxyPath);
+  const cached = readCachedIndex(indexPath, proxyPath, options?.allowLegacyWithoutHash ?? false);
   if (!cached || cached.sourceSha256 !== asset.sha256) return undefined;
   return { proxyPath, indexPath, index: cached };
 }
@@ -430,7 +442,7 @@ export async function ensureVideoProxy(
         cached = readCachedIndex(indexPath, proxyPath);
       } catch (error) {
         const classified = classifyProxyFsError(error);
-        if (classified.kind === 'transient') {
+        if (classified.kind === 'transient' || classified.kind === 'changed') {
           return { status: 'failed', reason: classified.reason };
         }
         throw error;

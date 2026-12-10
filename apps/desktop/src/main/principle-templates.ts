@@ -61,6 +61,21 @@ import {
   type VideoToolInput,
 } from '@linetest/contracts';
 import {
+  computePrincipleLayout,
+  derivePrincipleTheme,
+  parseMathRuns,
+  PRINCIPLE_WRAP_NO_END_CHARS,
+  PRINCIPLE_WRAP_NO_START_CHARS,
+  principleBeatProgress,
+  principleRamp,
+  resolvePrincipleBeats,
+  wrapPrincipleTextLines,
+  type MathRun,
+  type PrincipleLayoutGrid,
+  type PrinciplePalette,
+  type PrincipleRect,
+} from './principle-template-base.js';
+import {
   MATRIX_GRID_DEFAULT_PROPS,
   MATRIX_GRID_TEMPLATE_BODY,
 } from './principle-template-matrix-grid.js';
@@ -77,63 +92,31 @@ import {
   PRINCIPLE_TIMELINE_BARS_DEFAULTS,
 } from './principle-template-timeline-bars.js';
 
+export {
+  computePrincipleLayout,
+  derivePrincipleTheme,
+  parseMathRuns,
+  PRINCIPLE_WRAP_NO_END_CHARS,
+  PRINCIPLE_WRAP_NO_START_CHARS,
+  principleBeatProgress,
+  principleRamp,
+  resolvePrincipleBeats,
+  wrapPrincipleTextLines,
+  type MathRun,
+  type PrincipleLayoutGrid,
+  type PrinciplePalette,
+  type PrincipleRect,
+};
+
 type SceneProps = VideoToolInput<'propose_custom_scene'>['props'];
 
-/** 二维矩形包围盒，用于布局计算与安全区单元测试。 */
-export interface PrincipleRect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
+/** 原理模板字号档位（按 1080p 短边折算：主标签/数值 >= 40px、次要说明 >= 28px、最小文字 >= 24px）。 */
+export interface PrincipleFontSizes {
+  readonly titlePx: number;
+  readonly primaryPx: number;
+  readonly secondaryPx: number;
+  readonly minPx: number;
 }
-
-/** 原理模板横竖屏响应式布局网格。 */
-export interface PrincipleLayoutGrid {
-  readonly width: number;
-  readonly height: number;
-  readonly portrait: boolean;
-  /** 以 1080 短边为 1.0 的比例因子，确保 720p/1080p/4K 相对视觉尺度一致。 */
-  readonly unit: number;
-  /** 底部字幕安全区高度（横屏 18%，竖屏 20%）。 */
-  readonly subtitleReservePx: number;
-  /** 全部前景内容必须遵守的安全边界（已扣除四周边距与底部字幕净空）。 */
-  readonly safe: PrincipleRect;
-  /** 顶部标题区。 */
-  readonly header: PrincipleRect;
-  /** 标题下方的主内容区。 */
-  readonly main: PrincipleRect;
-}
-
-/** 由作品 `theme` 派生的完整语义调色板，兼容暗底与亮底成片主题的高对比度要求。 */
-export interface PrinciplePalette {
-  readonly dark: boolean;
-  readonly bg: string;
-  readonly bgTop: string;
-  readonly bgBottom: string;
-  readonly ink: string;
-  readonly muted: string;
-  readonly subtle: string;
-  readonly accent: string;
-  readonly accentSoft: string;
-  readonly accentBorder: string;
-  readonly panel: string;
-  readonly panelAlt: string;
-  readonly edge: string;
-  readonly positive: string;
-  readonly positiveSoft: string;
-  readonly negative: string;
-  readonly negativeSoft: string;
-  readonly warning: string;
-  readonly warningSoft: string;
-  readonly info: string;
-  readonly infoSoft: string;
-  readonly fontFamily: string;
-}
-
-/** 简单上下标解析分段结果。 */
-export type MathRun =
-  | { readonly kind: 'text'; readonly value: string }
-  | { readonly kind: 'script'; readonly sup?: string; readonly sub?: string };
 
 /** `principle_token_stream` 模板布局计算结果（供渲染和单元测试共用）。 */
 export interface TokenStreamLayout {
@@ -142,10 +125,12 @@ export interface TokenStreamLayout {
   readonly contextBox: PrincipleRect | null;
   readonly producerBox: PrincipleRect;
   readonly verifierBox: PrincipleRect | null;
+  readonly streamBox: PrincipleRect;
   readonly tokenBoxes: readonly PrincipleRect[];
   readonly tokenRows: number;
   readonly tokenCols: number;
   readonly footerBox: PrincipleRect;
+  readonly fontSizes: PrincipleFontSizes;
 }
 
 /** `principle_formula_stage` 模板布局计算结果（供渲染和单元测试共用）。 */
@@ -158,257 +143,11 @@ export interface FormulaStageLayout {
   readonly termBoxes: readonly PrincipleRect[];
   readonly noteBoxes: readonly (PrincipleRect | null)[];
   readonly resultBox: PrincipleRect | null;
+  readonly fontSizes: PrincipleFontSizes;
 }
 
 function clampNum(v: number, lo = 0, hi = 1): number {
   return Math.max(lo, Math.min(hi, v));
-}
-
-/** 平滑缓动函数（Hermite smoothstep），t<=a 返回 0，t>=b 返回 1。 */
-export function principleRamp(t: number, a: number, b: number): number {
-  if (b <= a) return t >= a ? 1 : 0;
-  const p = clampNum((t - a) / (b - a), 0, 1);
-  return p * p * (3 - 2 * p);
-}
-
-/**
- * 解析原理模板的每一步揭示时刻（秒，相对片段起点）。
- * - 若 `beats` 为空或未提供：按片段总时长在 `[0.06*dur, 0.84*dur]` 区间内均分 `stepCount` 步；
- * - 若 `beats` 已提供但长度少于 `stepCount`：保留已有时刻，并在剩余有效时长内均分补齐后续步骤。
- */
-export function resolvePrincipleBeats(
-  beats: readonly number[] | undefined,
-  stepCount: number,
-  durationSec: number,
-): number[] {
-  const n = Math.max(1, Math.floor(stepCount));
-  const dur = Math.max(0.5, Number.isFinite(durationSec) ? durationSec : 6);
-  const out: number[] = [];
-  if (Array.isArray(beats) && beats.length > 0) {
-    const take = Math.min(beats.length, n);
-    for (let i = 0; i < take; i++) {
-      const val = Number(beats[i]);
-      const prev = i > 0 ? (out[i - 1] ?? 0) : 0;
-      out.push(Number.isFinite(val) ? Math.max(prev, val) : prev);
-    }
-    if (out.length < n) {
-      const rem = n - out.length;
-      const last = out[out.length - 1] ?? 0;
-      const endTarget = Math.max(last + rem * 0.45, dur * 0.86);
-      const step = (endTarget - last) / (rem + 1);
-      for (let k = 1; k <= rem; k++) {
-        out.push(last + step * k);
-      }
-    }
-    return out;
-  }
-  const start = dur * 0.06;
-  const end = dur * 0.84;
-  if (n === 1) return [start];
-  const span = Math.max(0.2, end - start);
-  for (let i = 0; i < n; i++) {
-    out.push(start + (span * i) / n);
-  }
-  return out;
-}
-
-/**
- * 求第 `index` 步在时刻 `timeSec` 的揭示进度（0..1）。
- * 严格满足不变量：`timeSec < beats[index]` 时返回 `0`，`timeSec > beats[index]` 时平滑升至 `1`。
- */
-export function principleBeatProgress(
-  timeSec: number,
-  beats: readonly number[] | undefined,
-  index: number,
-  stepCount: number,
-  durationSec: number,
-  fadeSec = 0.42,
-): number {
-  const resolved = resolvePrincipleBeats(beats, stepCount, durationSec);
-  const start = resolved[index];
-  if (start === undefined || timeSec < start) return 0;
-  const next = resolved[index + 1] ?? Math.max(start + fadeSec, durationSec);
-  const gap = Math.max(0.14, next - start);
-  const span = Math.min(fadeSec, gap * 0.78);
-  return principleRamp(timeSec, start, start + span);
-}
-
-function parseHexRgb(hex: string, fallback: [number, number, number]): [number, number, number] {
-  const clean = typeof hex === 'string' ? hex.trim().replace(/^#/, '') : '';
-  if (clean.length === 3) {
-    const c0 = clean.charAt(0);
-    const c1 = clean.charAt(1);
-    const c2 = clean.charAt(2);
-    const r = parseInt(c0 + c0, 16);
-    const g = parseInt(c1 + c1, 16);
-    const b = parseInt(c2 + c2, 16);
-    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) return [r, g, b];
-  }
-  if (clean.length >= 6) {
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
-    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) return [r, g, b];
-  }
-  return fallback;
-}
-
-function rgbToHex(r: number, g: number, b: number): string {
-  const ch = (n: number) =>
-    Math.round(clampNum(n, 0, 255))
-      .toString(16)
-      .padStart(2, '0');
-  return `#${ch(r)}${ch(g)}${ch(b)}`;
-}
-
-function mixHexColor(a: string, b: string, ratio: number): string {
-  const [ar, ag, ab] = parseHexRgb(a, [11, 16, 27]);
-  const [br, bg, bb] = parseHexRgb(b, [248, 250, 252]);
-  const p = clampNum(ratio, 0, 1);
-  return rgbToHex(ar + (br - ar) * p, ag + (bg - ag) * p, ab + (bb - ab) * p);
-}
-
-function rgbaColor(hex: string, alpha: number): string {
-  const [r, g, b] = parseHexRgb(hex, [56, 189, 248]);
-  return `rgba(${r}, ${g}, ${b}, ${clampNum(alpha, 0, 1).toFixed(3)})`;
-}
-
-/** 从作品成片主题派生高对比度语义色板，同时覆盖暗底与亮底主题。 */
-export function derivePrincipleTheme(theme: {
-  readonly background: string;
-  readonly foreground: string;
-  readonly accent: string;
-  readonly fontFamily?: string;
-}): PrinciplePalette {
-  const [br, bg, bb] = parseHexRgb(theme.background, [11, 16, 27]);
-  const luma = (0.2126 * br + 0.7152 * bg + 0.0722 * bb) / 255;
-  const dark = luma < 0.46;
-  const positive = dark ? '#4ade80' : '#15803d';
-  const negative = dark ? '#fb7185' : '#dc2626';
-  const warning = dark ? '#fbbf24' : '#b45309';
-  const info = dark ? '#60a5fa' : '#2563eb';
-  return {
-    dark,
-    bg: theme.background,
-    bgTop: dark
-      ? mixHexColor(theme.background, theme.accent, 0.08)
-      : mixHexColor(theme.background, '#ffffff', 0.35),
-    bgBottom: dark
-      ? mixHexColor(theme.background, '#04070d', 0.32)
-      : mixHexColor(theme.background, theme.foreground, 0.03),
-    ink: theme.foreground,
-    muted: mixHexColor(theme.background, theme.foreground, dark ? 0.68 : 0.62),
-    subtle: mixHexColor(theme.background, theme.foreground, dark ? 0.44 : 0.46),
-    accent: theme.accent,
-    accentSoft: rgbaColor(theme.accent, dark ? 0.16 : 0.12),
-    accentBorder: rgbaColor(theme.accent, dark ? 0.82 : 0.74),
-    panel: dark
-      ? mixHexColor(theme.background, '#dbeafe', 0.085)
-      : mixHexColor(theme.background, '#ffffff', 0.72),
-    panelAlt: dark
-      ? mixHexColor(theme.background, '#dbeafe', 0.14)
-      : mixHexColor(theme.background, theme.foreground, 0.055),
-    edge: mixHexColor(theme.background, theme.foreground, dark ? 0.28 : 0.22),
-    positive,
-    positiveSoft: rgbaColor(positive, dark ? 0.17 : 0.11),
-    negative,
-    negativeSoft: rgbaColor(negative, dark ? 0.17 : 0.11),
-    warning,
-    warningSoft: rgbaColor(warning, dark ? 0.18 : 0.12),
-    info,
-    infoSoft: rgbaColor(info, dark ? 0.18 : 0.11),
-    fontFamily: theme.fontFamily
-      ? `${theme.fontFamily}, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif`
-      : '"PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
-  };
-}
-
-/** 计算横竖屏响应式安全网格，底部固定为字幕留出 18%（横屏）或 20%（竖屏）净空。 */
-export function computePrincipleLayout(width: number, height: number): PrincipleLayoutGrid {
-  const portrait = height > width;
-  const unit = Math.min(width, height) / 1080;
-  const padX = width * (portrait ? 0.065 : 0.058);
-  const padTop = height * (portrait ? 0.058 : 0.055);
-  const subtitleReservePx = height * (portrait ? 0.2 : 0.18);
-  const safe: PrincipleRect = {
-    x: padX,
-    y: padTop,
-    width: width - padX * 2,
-    height: height - padTop - subtitleReservePx,
-  };
-  const headerH = portrait ? height * 0.072 : height * 0.092;
-  const headerGap = portrait ? height * 0.022 : height * 0.024;
-  const header: PrincipleRect = {
-    x: safe.x,
-    y: safe.y,
-    width: safe.width,
-    height: headerH,
-  };
-  const mainY = header.y + header.height + headerGap;
-  const main: PrincipleRect = {
-    x: safe.x,
-    y: mainY,
-    width: safe.width,
-    height: Math.max(40, safe.y + safe.height - mainY),
-  };
-  return { width, height, portrait, unit, subtitleReservePx, safe, header, main };
-}
-
-/**
- * 解析公式中的简单上下标标记（支持 `x^2`、`x_i`、`α^{k+1}`、`p_{target}` 及同一底数的 `x_i^2`）。
- * 遇到未闭合花括号时按字面文本容错处理，永不抛异常。
- */
-export function parseMathRuns(source: string): MathRun[] {
-  const runs: MathRun[] = [];
-  let buf = '';
-  const flush = () => {
-    if (buf) {
-      runs.push({ kind: 'text', value: buf });
-      buf = '';
-    }
-  };
-  const readGroup = (src: string, pos: number): [string, number] => {
-    if (pos >= src.length) return ['', pos];
-    if (src[pos] === '{') {
-      let depth = 1;
-      let i = pos + 1;
-      while (i < src.length && depth > 0) {
-        if (src[i] === '{') depth++;
-        else if (src[i] === '}') depth--;
-        i++;
-      }
-      if (depth === 0) return [src.slice(pos + 1, i - 1), i];
-      return [src.slice(pos + 1), src.length];
-    }
-    const ch = Array.from(src.slice(pos))[0] ?? '';
-    return [ch, pos + ch.length];
-  };
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i];
-    if ((ch === '^' || ch === '_') && i + 1 < source.length) {
-      flush();
-      let sup: string | undefined;
-      let sub: string | undefined;
-      while (i < source.length && (source[i] === '^' || source[i] === '_')) {
-        const marker = source[i];
-        const [val, nextPos] = readGroup(source, i + 1);
-        if (marker === '^') sup = sup ? sup + val : val;
-        else sub = sub ? sub + val : val;
-        i = nextPos;
-      }
-      runs.push({
-        kind: 'script',
-        ...(sup !== undefined ? { sup } : {}),
-        ...(sub !== undefined ? { sub } : {}),
-      });
-      continue;
-    }
-    buf += ch;
-    i++;
-  }
-  flush();
-  return runs;
 }
 
 /** 返回 `principle_token_stream` 的规范节拍步数：N 个 token +（若含 verifier）验收与汇总 2 步。 */
@@ -418,7 +157,7 @@ export function tokenStreamStepCount(
   return props.tokens.length + (props.verifier ? 2 : 0);
 }
 
-/** 计算 `principle_token_stream` 横竖屏下全部关键元素的包围盒（全部严格位于安全区内）。 */
+/** 计算 `principle_token_stream` 横竖屏下全部关键元素的包围盒（全部严格位于安全区内，竖屏纵向铺满主区）。 */
 export function computeTokenStreamLayout(
   width: number,
   height: number,
@@ -429,13 +168,13 @@ export function computeTokenStreamLayout(
   const n = Math.max(1, props.tokens.length);
 
   if (portrait) {
-    const contextH = props.context ? Math.round(58 * unit) : 0;
+    const contextH = props.context ? Math.round(76 * unit) : 0;
     const contextBox: PrincipleRect | null = props.context
       ? { x: main.x, y: main.y, width: main.width, height: contextH }
       : null;
 
-    const actorY = contextBox ? contextBox.y + contextBox.height + Math.round(28 * unit) : main.y;
-    const actorH = Math.round(108 * unit);
+    const actorY = contextBox ? contextBox.y + contextBox.height + Math.round(22 * unit) : main.y;
+    const actorH = Math.round(142 * unit);
     const actorGap = Math.round(20 * unit);
     const producerBox: PrincipleRect = props.verifier
       ? { x: main.x, y: actorY, width: (main.width - actorGap) / 2, height: actorH }
@@ -449,7 +188,7 @@ export function computeTokenStreamLayout(
         }
       : null;
 
-    const footerH = Math.round(112 * unit);
+    const footerH = Math.round(144 * unit);
     const footerBox: PrincipleRect = {
       x: main.x,
       y: main.y + main.height - footerH,
@@ -457,21 +196,33 @@ export function computeTokenStreamLayout(
       height: footerH,
     };
 
-    const streamTop = actorY + actorH + Math.round(34 * unit);
+    const streamTop = actorY + actorH + Math.round(24 * unit);
     const streamBottom = footerBox.y - Math.round(24 * unit);
-    const streamH = Math.max(120 * unit, streamBottom - streamTop);
+    const streamH = Math.max(180 * unit, streamBottom - streamTop);
+    const streamBox: PrincipleRect = {
+      x: main.x,
+      y: streamTop,
+      width: main.width,
+      height: streamH,
+    };
+
+    const padX = Math.round(24 * unit);
+    const padY = Math.round(22 * unit);
+    const innerX = streamBox.x + padX;
+    const innerW = streamBox.width - padX * 2;
+    const innerH = Math.max(120 * unit, streamBox.height - padY * 2);
 
     const tokenCols = n <= 4 ? 1 : 2;
     const tokenRows = Math.ceil(n / tokenCols);
-    const colGap = tokenCols === 2 ? Math.round(38 * unit) : 0;
-    const rowGap = Math.round((tokenRows >= 5 ? 16 : 26) * unit);
-    const labelHead = Math.round((tokenRows >= 5 ? 20 : 26) * unit);
-    const cellW = (main.width - colGap * (tokenCols - 1)) / tokenCols;
-    const maxCardH = Math.round((tokenCols === 1 ? 136 : 114) * unit);
-    const availPerRow = (streamH - rowGap * (tokenRows - 1)) / tokenRows;
-    const cardH = Math.max(54 * unit, Math.min(maxCardH, availPerRow - labelHead));
+    const colGap = tokenCols === 2 ? Math.round(36 * unit) : 0;
+    const rowGap = Math.round((tokenRows >= 5 ? 14 : 22) * unit);
+    const labelHead = Math.round((tokenRows >= 5 ? 28 : 32) * unit);
+    const cellW = (innerW - colGap * (tokenCols - 1)) / tokenCols;
+    const maxCardH = Math.round((n === 1 ? 340 : tokenCols === 1 ? 280 : 240) * unit);
+    const availPerRow = (innerH - rowGap * (tokenRows - 1)) / tokenRows;
+    const cardH = Math.max(66 * unit, Math.min(maxCardH, availPerRow - labelHead));
     const totalUsedH = tokenRows * (cardH + labelHead) + (tokenRows - 1) * rowGap;
-    const startY = streamTop + Math.max(0, (streamH - totalUsedH) / 2) + labelHead;
+    const startY = streamBox.y + padY + Math.max(0, (innerH - totalUsedH) / 2) + labelHead;
 
     const tokenBoxes: PrincipleRect[] = [];
     for (let i = 0; i < n; i++) {
@@ -479,7 +230,7 @@ export function computeTokenStreamLayout(
       const col = i % tokenCols;
       const itemsInRow = row === tokenRows - 1 ? n - row * tokenCols : tokenCols;
       const rowW = itemsInRow * cellW + (itemsInRow - 1) * colGap;
-      const rowStartX = main.x + (main.width - rowW) / 2;
+      const rowStartX = innerX + (innerW - rowW) / 2;
       tokenBoxes.push({
         x: rowStartX + col * (cellW + colGap),
         y: startY + row * (cardH + labelHead + rowGap),
@@ -488,22 +239,31 @@ export function computeTokenStreamLayout(
       });
     }
 
+    const fontSizes: PrincipleFontSizes = {
+      titlePx: Math.round(46 * unit),
+      primaryPx: Math.round((tokenCols === 1 ? 52 : tokenRows <= 4 ? 48 : 40) * unit),
+      secondaryPx: Math.round(28 * unit),
+      minPx: Math.round(24 * unit),
+    };
+
     return {
       grid,
       header: grid.header,
       contextBox,
       producerBox,
       verifierBox,
+      streamBox,
       tokenBoxes,
       tokenRows,
       tokenCols,
       footerBox,
+      fontSizes,
     };
   }
 
   // 横屏 16:9：左侧前文 + 生成者/验证者模块，右侧 1~2 行 token 流水线，底部计时条或验收汇总栏。
-  const footerH = Math.round(118 * unit);
-  const footerGap = Math.round(28 * unit);
+  const footerH = Math.round(124 * unit);
+  const footerGap = Math.round(24 * unit);
   const footerBox: PrincipleRect = {
     x: main.x,
     y: main.y + main.height - footerH,
@@ -513,31 +273,37 @@ export function computeTokenStreamLayout(
   const bodyTop = main.y;
   const bodyH = Math.max(200 * unit, footerBox.y - footerGap - bodyTop);
 
-  const leftW = Math.round(main.width * 0.215);
-  const leftGap = Math.round(main.width * 0.048);
+  const leftW = Math.round(main.width * 0.225);
+  const leftGap = Math.round(main.width * 0.045);
   const streamX = main.x + leftW + leftGap;
   const streamW = main.x + main.width - streamX;
+  const streamBox: PrincipleRect = {
+    x: streamX,
+    y: bodyTop,
+    width: streamW,
+    height: bodyH,
+  };
 
-  const contextH = props.context ? Math.round(52 * unit) : 0;
+  const contextH = props.context ? Math.round(58 * unit) : 0;
   const contextBox: PrincipleRect | null = props.context
     ? { x: main.x, y: bodyTop, width: leftW, height: contextH }
     : null;
 
   const actorZoneTop = contextBox
-    ? contextBox.y + contextBox.height + Math.round(34 * unit)
-    : bodyTop + Math.round(24 * unit);
+    ? contextBox.y + contextBox.height + Math.round(30 * unit)
+    : bodyTop + Math.round(20 * unit);
   const actorZoneH = bodyTop + bodyH - actorZoneTop;
   let producerBox: PrincipleRect;
   let verifierBox: PrincipleRect | null = null;
   if (props.verifier) {
-    const gapA = Math.round(24 * unit);
-    const eachH = Math.min(Math.round(146 * unit), Math.max(96 * unit, (actorZoneH - gapA) / 2));
+    const gapA = Math.round(22 * unit);
+    const eachH = Math.min(Math.round(150 * unit), Math.max(100 * unit, (actorZoneH - gapA) / 2));
     const stackH = eachH * 2 + gapA;
     const startA = actorZoneTop + Math.max(0, (actorZoneH - stackH) / 2);
     producerBox = { x: main.x, y: startA, width: leftW, height: eachH };
     verifierBox = { x: main.x, y: startA + eachH + gapA, width: leftW, height: eachH };
   } else {
-    const pH = Math.min(Math.round(188 * unit), Math.max(120 * unit, actorZoneH * 0.64));
+    const pH = Math.min(Math.round(192 * unit), Math.max(124 * unit, actorZoneH * 0.64));
     producerBox = {
       x: main.x,
       y: actorZoneTop + Math.max(0, (actorZoneH - pH) / 2),
@@ -548,16 +314,16 @@ export function computeTokenStreamLayout(
 
   const tokenRows = n <= 5 ? 1 : 2;
   const tokenCols = Math.ceil(n / tokenRows);
-  const colGap = Math.round((tokenCols >= 5 ? 36 : 48) * unit);
-  const labelHead = Math.round(34 * unit);
-  const noteFoot = Math.round(34 * unit);
-  const rowGap = tokenRows === 2 ? Math.round(28 * unit) : 0;
+  const colGap = Math.round((tokenCols >= 5 ? 34 : 46) * unit);
+  const labelHead = Math.round(36 * unit);
+  const noteFoot = Math.round(40 * unit);
+  const rowGap = tokenRows === 2 ? Math.round(24 * unit) : 0;
 
   const rawCardW = (streamW - colGap * (tokenCols - 1)) / tokenCols;
   const cardW = Math.min(Math.round(240 * unit), rawCardW);
-  const maxCardH = Math.round((tokenRows === 1 ? 156 : 114) * unit);
+  const maxCardH = Math.round((tokenRows === 1 ? 160 : 122) * unit);
   const availPerRow = (bodyH - rowGap * (tokenRows - 1)) / tokenRows;
-  const cardH = Math.max(76 * unit, Math.min(maxCardH, availPerRow - labelHead - noteFoot));
+  const cardH = Math.max(78 * unit, Math.min(maxCardH, availPerRow - labelHead - noteFoot));
   const rowBlockH = labelHead + cardH + noteFoot;
   const totalBlockH = tokenRows * rowBlockH + (tokenRows - 1) * rowGap;
   const blockTop = bodyTop + Math.max(0, (bodyH - totalBlockH) / 2);
@@ -577,16 +343,25 @@ export function computeTokenStreamLayout(
     });
   }
 
+  const fontSizes: PrincipleFontSizes = {
+    titlePx: Math.round(48 * unit),
+    primaryPx: Math.round((tokenRows === 1 ? 48 : 42) * unit),
+    secondaryPx: Math.round(28 * unit),
+    minPx: Math.round(24 * unit),
+  };
+
   return {
     grid,
     header: grid.header,
     contextBox,
     producerBox,
     verifierBox,
+    streamBox,
     tokenBoxes,
     tokenRows,
     tokenCols,
     footerBox,
+    fontSizes,
   };
 }
 
@@ -619,7 +394,8 @@ function estimateMathTextEm(text: string): number {
 
 /**
  * 计算 `principle_formula_stage` 横竖屏下公式主体、引线注释卡与结论栏的包围盒。
- * 1080p 横屏下公式主体字号不小于 64px（超宽多项目自动折行，绝不压扁字号）。
+ * 1080p 横屏下公式主体字号不小于 64px（超宽多项目自动折行，绝不压扁字号）；
+ * 竖屏下纵向铺满 `main` 区，且满足 1080p 主标签 >= 40px、次要说明 >= 28px、最小文字 >= 24px。
  */
 export function computeFormulaStageLayout(
   width: number,
@@ -633,8 +409,8 @@ export function computeFormulaStageLayout(
   const hasNotes = terms.some((t) => Boolean(t.note));
 
   if (portrait) {
-    const gapY = Math.round(18 * unit);
-    const resultH = props.result ? Math.round(112 * unit) : 0;
+    const gapY = Math.round(24 * unit);
+    const resultH = props.result ? Math.round(148 * unit) : 0;
     const resultBox: PrincipleRect | null = props.result
       ? {
           x: main.x,
@@ -644,23 +420,29 @@ export function computeFormulaStageLayout(
         }
       : null;
 
-    const lhsH = props.lhs ? Math.round(108 * unit) : 0;
+    const lhsH = props.lhs ? Math.round(132 * unit) : 0;
     const lhsBox: PrincipleRect | null = props.lhs
       ? { x: main.x, y: main.y, width: main.width, height: lhsH }
       : null;
 
     const listTop = lhsBox ? lhsBox.y + lhsBox.height + gapY : main.y;
     const listBottom = resultBox ? resultBox.y - gapY : main.y + main.height;
-    const listH = Math.max(120 * unit, listBottom - listTop);
+    const listH = Math.max(180 * unit, listBottom - listTop);
     const stageBox: PrincipleRect = { x: main.x, y: listTop, width: main.width, height: listH };
 
-    const rowGap = Math.round((n >= 6 ? 12 : 18) * unit);
-    const maxRowH = Math.round(168 * unit);
-    const rowH = Math.min(maxRowH, Math.max(66 * unit, (listH - rowGap * (n - 1)) / n));
-    const totalH = n * rowH + (n - 1) * rowGap;
-    const startY = listTop + Math.max(0, (listH - totalH) / 2);
+    const stagePadX = Math.round(24 * unit);
+    const stagePadY = Math.round(24 * unit);
+    const innerX = stageBox.x + stagePadX;
+    const innerW = stageBox.width - stagePadX * 2;
+    const innerH = Math.max(120 * unit, stageBox.height - stagePadY * 2);
 
-    const mainFontPx = Math.round(clampNum(rowH * 0.42, 42 * unit, 66 * unit));
+    const rowGap = Math.round((n >= 6 ? 14 : 22) * unit);
+    const maxRowH = Math.round((n === 1 ? 520 : n === 2 ? 360 : 300) * unit);
+    const rowH = Math.min(maxRowH, Math.max(78 * unit, (innerH - rowGap * (n - 1)) / n));
+    const totalH = n * rowH + (n - 1) * rowGap;
+    const startY = stageBox.y + stagePadY + Math.max(0, (innerH - totalH) / 2);
+
+    const mainFontPx = Math.round(clampNum(rowH * 0.44, 44 * unit, 68 * unit));
     const termBoxes: PrincipleRect[] = [];
     const noteBoxes: (PrincipleRect | null)[] = [];
 
@@ -668,16 +450,23 @@ export function computeFormulaStageLayout(
       const y = startY + i * (rowH + rowGap);
       const hasNote = Boolean(terms[i]?.note);
       if (hasNote) {
-        const termW = Math.round(main.width * 0.48);
-        const gapX = Math.round(28 * unit);
-        const noteW = main.width - termW - gapX;
-        termBoxes.push({ x: main.x, y, width: termW, height: rowH });
-        noteBoxes.push({ x: main.x + termW + gapX, y, width: noteW, height: rowH });
+        const termW = Math.round(innerW * 0.46);
+        const gapX = Math.round(26 * unit);
+        const noteW = innerW - termW - gapX;
+        termBoxes.push({ x: innerX, y, width: termW, height: rowH });
+        noteBoxes.push({ x: innerX + termW + gapX, y, width: noteW, height: rowH });
       } else {
-        termBoxes.push({ x: main.x, y, width: main.width, height: rowH });
+        termBoxes.push({ x: innerX, y, width: innerW, height: rowH });
         noteBoxes.push(null);
       }
     }
+
+    const fontSizes: PrincipleFontSizes = {
+      titlePx: Math.round(46 * unit),
+      primaryPx: mainFontPx,
+      secondaryPx: Math.round((n <= 4 ? 32 : 28) * unit),
+      minPx: Math.round(24 * unit),
+    };
 
     return {
       grid,
@@ -688,12 +477,13 @@ export function computeFormulaStageLayout(
       termBoxes,
       noteBoxes,
       resultBox,
+      fontSizes,
     };
   }
 
   // 横屏 16:9：上方大字号公式舞台（1080p 下 >= 64px），中下排布引线注释卡，底部结果高亮条。
   const resultH = props.result ? Math.round(104 * unit) : 0;
-  const resultGap = props.result ? Math.round(24 * unit) : 0;
+  const resultGap = props.result ? Math.round(22 * unit) : 0;
   const resultBox: PrincipleRect | null = props.result
     ? {
         x: main.x,
@@ -704,8 +494,8 @@ export function computeFormulaStageLayout(
     : null;
 
   const availH = (resultBox ? resultBox.y - resultGap : main.y + main.height) - main.y;
-  const noteH = hasNotes ? Math.round(132 * unit) : 0;
-  const leaderH = hasNotes ? Math.round(64 * unit) : 0;
+  const noteH = hasNotes ? Math.round(146 * unit) : 0;
+  const leaderH = hasNotes ? Math.round(58 * unit) : 0;
   const stageH = hasNotes
     ? Math.max(180 * unit, availH - noteH - leaderH)
     : Math.max(240 * unit, availH);
@@ -809,7 +599,7 @@ export function computeFormulaStageLayout(
   if (notedIndices.length > 0) {
     const noteTop = stageBox.y + stageBox.height + leaderH;
     const noteGap = Math.round(20 * unit);
-    const maxNoteW = Math.round(360 * unit);
+    const maxNoteW = Math.round(420 * unit);
     const colW = Math.min(
       maxNoteW,
       (main.width - noteGap * (notedIndices.length - 1)) / notedIndices.length,
@@ -826,6 +616,13 @@ export function computeFormulaStageLayout(
     });
   }
 
+  const fontSizes: PrincipleFontSizes = {
+    titlePx: Math.round(48 * unit),
+    primaryPx: mainFontPx,
+    secondaryPx: Math.round(28 * unit),
+    minPx: Math.round(24 * unit),
+  };
+
   return {
     grid,
     header: grid.header,
@@ -835,6 +632,7 @@ export function computeFormulaStageLayout(
     termBoxes,
     noteBoxes,
     resultBox,
+    fontSizes,
   };
 }
 
@@ -981,6 +779,209 @@ function __pLayout(width, height) {
   const main = { x: safe.x, y: mainY, width: safe.width, height: Math.max(40, safe.y + safe.height - mainY) };
   return { width, height, portrait, unit, subtitleReservePx, safe, header, main };
 }
+const __pWrapNoStart = '${PRINCIPLE_WRAP_NO_START_CHARS}';
+const __pWrapNoEnd = '${PRINCIPLE_WRAP_NO_END_CHARS}';
+function __pWrapTextLines(source, maxWidth, measureWidth) {
+  const str = String(source || '');
+  if (!str) return [];
+  const limit = Number.isFinite(maxWidth) && maxWidth > 0 ? maxWidth : 0;
+  const eps = 1e-6;
+  const isCore = (ch) => /[A-Za-z0-9\\u0391-\\u03c9_]/.test(ch);
+  const isSuffix = (ch) => ch === '%' || ch === '‰' || ch === '°' || ch === '℃' || ch === "'";
+  const isJoiner = (ch) => '.:/\\\\-+*=^<>~|&−×÷±'.includes(ch);
+  const isAsciiOpen = (ch) => ch === '(' || ch === '[' || ch === '{';
+  const isAsciiClose = (ch) => ch === ')' || ch === ']' || ch === '}';
+  const isSign = (ch) => ch === '+' || ch === '-' || ch === '−' || ch === '±';
+  const isNoStart = (tok) => Boolean(tok && tok.kind === 'char' && __pWrapNoStart.includes(tok.text));
+  const isNoEnd = (tok) => Boolean(tok && tok.kind === 'char' && __pWrapNoEnd.includes(tok.text));
+  const trimSpaces = (toks) => {
+    let sIdx = 0;
+    let eIdx = toks.length;
+    while (sIdx < eIdx && toks[sIdx].kind === 'space') sIdx++;
+    while (eIdx > sIdx && toks[eIdx - 1].kind === 'space') eIdx--;
+    return toks.slice(sIdx, eIdx);
+  };
+  const joinToks = (toks) => {
+    let out = '';
+    for (let i = 0; i < toks.length; i++) out += toks[i].text;
+    return out;
+  };
+  const countNonSpace = (toks) => {
+    let cnt = 0;
+    for (let i = 0; i < toks.length; i++) if (toks[i].kind !== 'space') cnt++;
+    return cnt;
+  };
+  const tokenize = (paragraph) => {
+    const chars = Array.from(paragraph);
+    const tokens = [];
+    let i = 0;
+    while (i < chars.length) {
+      const ch = chars[i];
+      if (/\\s/.test(ch)) {
+        while (i < chars.length && /\\s/.test(chars[i])) i++;
+        tokens.push({ kind: 'space', text: ' ' });
+        continue;
+      }
+      const nextCh = chars[i + 1];
+      if (isCore(ch) || (isSign(ch) && nextCh !== undefined && /[0-9]/.test(nextCh))) {
+        let buf = ch;
+        let parenDepth = 0;
+        i++;
+        while (i < chars.length) {
+          const c = chars[i];
+          if (isCore(c) || isSuffix(c)) {
+            buf += c;
+            i++;
+            continue;
+          }
+          if (isAsciiOpen(c)) {
+            const after = chars[i + 1];
+            if (after !== undefined && (isCore(after) || isAsciiOpen(after) || isAsciiClose(after) || isSign(after))) {
+              buf += c;
+              parenDepth++;
+              i++;
+              continue;
+            }
+            break;
+          }
+          if (isAsciiClose(c)) {
+            if (parenDepth > 0) {
+              buf += c;
+              parenDepth--;
+              i++;
+              continue;
+            }
+            break;
+          }
+          if (isJoiner(c) || (c === ',' && parenDepth > 0)) {
+            const after = chars[i + 1];
+            const after2 = chars[i + 2];
+            if (
+              after !== undefined &&
+              (isCore(after) || isAsciiOpen(after) || (isSign(after) && after2 !== undefined && isCore(after2)))
+            ) {
+              buf += c;
+              i++;
+              continue;
+            }
+            break;
+          }
+          break;
+        }
+        tokens.push({ kind: 'atom', text: buf });
+        continue;
+      }
+      tokens.push({ kind: 'char', text: ch });
+      i++;
+    }
+    return tokens;
+  };
+  const hardSplit = (txt) => {
+    const cs = Array.from(txt);
+    const parts = [];
+    let buf = '';
+    for (let i = 0; i < cs.length; i++) {
+      const ch = cs[i];
+      if (buf && measureWidth(buf + ch) > limit + eps) {
+        parts.push(buf);
+        buf = ch;
+      } else {
+        buf += ch;
+      }
+    }
+    if (buf) parts.push(buf);
+    return parts;
+  };
+  const lines = [];
+  const paragraphs = str.split(/\\r?\\n/);
+  for (let pi = 0; pi < paragraphs.length; pi++) {
+    const tokens = tokenize(paragraphs[pi]);
+    let cur = [];
+    let pendingSpace = false;
+    const flush = (toks) => {
+      const trimmed = trimSpaces(toks);
+      if (trimmed.length > 0) lines.push(joinToks(trimmed));
+    };
+    for (let ti = 0; ti < tokens.length; ti++) {
+      const tok = tokens[ti];
+      if (tok.kind === 'space') {
+        if (cur.length > 0) pendingSpace = true;
+        continue;
+      }
+      if (cur.length === 0) {
+        pendingSpace = false;
+        if (measureWidth(tok.text) <= limit + eps) {
+          cur = [tok];
+        } else {
+          const parts = hardSplit(tok.text);
+          for (let p = 0; p < parts.length - 1; p++) lines.push(parts[p]);
+          const last = parts[parts.length - 1];
+          cur = last ? [{ kind: 'atom', text: last }] : [];
+        }
+        continue;
+      }
+      const candidate = pendingSpace ? cur.concat([{ kind: 'space', text: ' ' }, tok]) : cur.concat([tok]);
+      if (measureWidth(joinToks(candidate)) <= limit + eps) {
+        cur = candidate;
+        pendingSpace = false;
+        continue;
+      }
+      pendingSpace = false;
+      const tokWidth = measureWidth(tok.text);
+      if (tokWidth > limit + eps) {
+        const candCur = trimSpaces(cur);
+        const carry = [];
+        while (countNonSpace(candCur) > 1 && isNoEnd(candCur[candCur.length - 1])) {
+          carry.unshift(candCur.pop());
+          while (candCur.length > 0 && candCur[candCur.length - 1].kind === 'space') candCur.pop();
+        }
+        flush(candCur);
+        const parts = hardSplit(joinToks(carry) + tok.text);
+        for (let p = 0; p < parts.length - 1; p++) lines.push(parts[p]);
+        const last = parts[parts.length - 1];
+        cur = last ? [{ kind: 'atom', text: last }] : [];
+        continue;
+      }
+      const candCur = trimSpaces(cur);
+      const carry = [];
+      let pulledForNoStart = false;
+      if (isNoStart(tok)) {
+        while (countNonSpace(candCur) > 1) {
+          const popped = candCur.pop();
+          carry.unshift(popped);
+          if (popped.kind !== 'space') {
+            pulledForNoStart = true;
+            if (!isNoStart(popped)) break;
+          }
+        }
+        while (candCur.length > 0 && candCur[candCur.length - 1].kind === 'space') candCur.pop();
+      }
+      while (countNonSpace(candCur) > 1 && isNoEnd(candCur[candCur.length - 1])) {
+        carry.unshift(candCur.pop());
+        while (candCur.length > 0 && candCur[candCur.length - 1].kind === 'space') candCur.pop();
+      }
+      const nextLineTokens = trimSpaces(carry.concat([tok]));
+      const nextLineFits = measureWidth(joinToks(nextLineTokens)) <= limit + eps;
+      if (carry.length > 0 && countNonSpace(candCur) >= 1 && nextLineFits) {
+        flush(candCur);
+        cur = nextLineTokens;
+      } else if (isNoStart(tok) && !pulledForNoStart && limit >= tokWidth * 2 - eps) {
+        cur = trimSpaces(cur).concat([tok]);
+        flush(cur);
+        cur = [];
+      } else if (isNoStart(tok) && pulledForNoStart && limit >= tokWidth * 2 - eps) {
+        cur = trimSpaces(cur).concat([tok]);
+        flush(cur);
+        cur = [];
+      } else {
+        flush(cur);
+        cur = [tok];
+      }
+    }
+    flush(cur);
+  }
+  return lines;
+}
 function __pCreatePen(g, pal, layout) {
   const u = layout.unit;
   function fontStr(size, weight, family) {
@@ -1016,25 +1017,12 @@ function __pCreatePen(g, pal, layout) {
     const s = String(str);
     const weight = o.weight || 500;
     const family = o.family || pal.fontFamily;
-    let sz = o.size || 24 * u;
-    const minSz = o.minSize || 15 * u;
+    let sz = o.size || 28 * u;
+    const minSz = o.minSize || 24 * u;
     const maxLines = o.maxLines || 2;
     const splitLines = (fontSize) => {
       g.font = fontStr(fontSize, weight, family);
-      const chars = Array.from(s);
-      const lines = [];
-      let cur = '';
-      for (const ch of chars) {
-        const test = cur + ch;
-        if (g.measureText(test).width > maxW && cur.length > 0) {
-          lines.push(cur);
-          cur = ch;
-        } else {
-          cur = test;
-        }
-      }
-      if (cur) lines.push(cur);
-      return lines;
+      return __pWrapTextLines(s, maxW, (txt) => g.measureText(txt).width);
     };
     let lines = splitLines(sz);
     while (lines.length > maxLines && sz > minSz) {
@@ -1043,8 +1031,14 @@ function __pCreatePen(g, pal, layout) {
     }
     if (lines.length > maxLines) {
       lines = lines.slice(0, maxLines);
-      const tail = lines[maxLines - 1];
-      lines[maxLines - 1] = tail.length > 1 ? tail.slice(0, tail.length - 1) + '…' : tail;
+      const tailChars = Array.from(lines[maxLines - 1] || '');
+      if (tailChars.length > 1) {
+        tailChars.pop();
+        while (tailChars.length > 1 && (__pWrapNoEnd.includes(tailChars[tailChars.length - 1]) || tailChars[tailChars.length - 1] === ' ')) {
+          tailChars.pop();
+        }
+        lines[maxLines - 1] = tailChars.join('') + '…';
+      }
     }
     const lineH = sz * 1.32;
     const totalH = lines.length * lineH;
@@ -1161,24 +1155,24 @@ function __pCreatePen(g, pal, layout) {
     const cy = h.y + h.height / 2;
     const barH = Math.min(h.height * 0.64, 48 * u);
     box(h.x, cy - barH / 2, 8 * u, barH, { fill: pal.accent, radius: 4 * u });
-    const statusW = statusLabel ? Math.min(h.width * 0.28, 240 * u) : 0;
+    const statusW = statusLabel ? Math.min(h.width * 0.3, 256 * u) : 0;
     const titleMaxW = h.width - 28 * u - (statusW ? statusW + 20 * u : 0);
     text(title, h.x + 26 * u, cy, {
-      size: (layout.portrait ? 44 : 48) * u,
-      minSize: 24 * u,
+      size: (layout.portrait ? 46 : 48) * u,
+      minSize: 28 * u,
       color: pal.ink,
       align: 'left',
       weight: 800,
       maxWidth: titleMaxW,
     });
     if (statusLabel) {
-      const pillH = Math.min(h.height * 0.56, 44 * u);
+      const pillH = Math.min(h.height * 0.58, 48 * u);
       chip(statusLabel, h.x + h.width - statusW, cy - pillH / 2, statusW, pillH, {
         fill: pal.accentSoft,
         stroke: pal.accentBorder,
         color: pal.accent,
-        fontSize: 22 * u,
-        minSize: 14 * u,
+        fontSize: 24 * u,
+        minSize: 24 * u,
         radius: pillH / 2,
         weight: 700,
       });
@@ -1261,16 +1255,17 @@ const tokenStreamBody = `export function renderFrame(ctx) {
   let contextBox = null;
   let producerBox;
   let verifierBox = null;
+  let streamBox;
   let footerBox;
   let tokenBoxes = [];
   let tokenCols = 1;
   let tokenRows = 1;
 
   if (portrait) {
-    const contextH = contextText ? Math.round(58 * u) : 0;
+    const contextH = contextText ? Math.round(76 * u) : 0;
     if (contextText) contextBox = { x: main.x, y: main.y, width: main.width, height: contextH };
-    const actorY = contextBox ? contextBox.y + contextBox.height + Math.round(28 * u) : main.y;
-    const actorH = Math.round(108 * u);
+    const actorY = contextBox ? contextBox.y + contextBox.height + Math.round(22 * u) : main.y;
+    const actorH = Math.round(142 * u);
     const actorGap = Math.round(20 * u);
     producerBox = verifier
       ? { x: main.x, y: actorY, width: (main.width - actorGap) / 2, height: actorH }
@@ -1283,28 +1278,34 @@ const tokenStreamBody = `export function renderFrame(ctx) {
         height: actorH,
       };
     }
-    const footerH = Math.round(112 * u);
+    const footerH = Math.round(144 * u);
     footerBox = { x: main.x, y: main.y + main.height - footerH, width: main.width, height: footerH };
-    const streamTop = actorY + actorH + Math.round(34 * u);
+    const streamTop = actorY + actorH + Math.round(24 * u);
     const streamBottom = footerBox.y - Math.round(24 * u);
-    const streamH = Math.max(120 * u, streamBottom - streamTop);
+    const streamH = Math.max(180 * u, streamBottom - streamTop);
+    streamBox = { x: main.x, y: streamTop, width: main.width, height: streamH };
+    const padX = Math.round(24 * u);
+    const padY = Math.round(22 * u);
+    const innerX = streamBox.x + padX;
+    const innerW = streamBox.width - padX * 2;
+    const innerH = Math.max(120 * u, streamBox.height - padY * 2);
     tokenCols = n <= 4 ? 1 : 2;
     tokenRows = Math.ceil(n / tokenCols);
-    const colGap = tokenCols === 2 ? Math.round(38 * u) : 0;
-    const rowGap = Math.round((tokenRows >= 5 ? 16 : 26) * u);
-    const labelHead = Math.round((tokenRows >= 5 ? 20 : 26) * u);
-    const cellW = (main.width - colGap * (tokenCols - 1)) / tokenCols;
-    const maxCardH = Math.round((tokenCols === 1 ? 136 : 114) * u);
-    const availPerRow = (streamH - rowGap * (tokenRows - 1)) / tokenRows;
-    const cardH = Math.max(54 * u, Math.min(maxCardH, availPerRow - labelHead));
+    const colGap = tokenCols === 2 ? Math.round(36 * u) : 0;
+    const rowGap = Math.round((tokenRows >= 5 ? 14 : 22) * u);
+    const labelHead = Math.round((tokenRows >= 5 ? 28 : 32) * u);
+    const cellW = (innerW - colGap * (tokenCols - 1)) / tokenCols;
+    const maxCardH = Math.round((n === 1 ? 340 : tokenCols === 1 ? 280 : 240) * u);
+    const availPerRow = (innerH - rowGap * (tokenRows - 1)) / tokenRows;
+    const cardH = Math.max(66 * u, Math.min(maxCardH, availPerRow - labelHead));
     const totalUsedH = tokenRows * (cardH + labelHead) + (tokenRows - 1) * rowGap;
-    const startY = streamTop + Math.max(0, (streamH - totalUsedH) / 2) + labelHead;
+    const startY = streamBox.y + padY + Math.max(0, (innerH - totalUsedH) / 2) + labelHead;
     for (let i = 0; i < n; i++) {
       const row = Math.floor(i / tokenCols);
       const col = i % tokenCols;
       const itemsInRow = row === tokenRows - 1 ? n - row * tokenCols : tokenCols;
       const rowW = itemsInRow * cellW + (itemsInRow - 1) * colGap;
-      const rowStartX = main.x + (main.width - rowW) / 2;
+      const rowStartX = innerX + (innerW - rowW) / 2;
       tokenBoxes.push({
         x: rowStartX + col * (cellW + colGap),
         y: startY + row * (cardH + labelHead + rowGap),
@@ -1313,41 +1314,42 @@ const tokenStreamBody = `export function renderFrame(ctx) {
       });
     }
   } else {
-    const footerH = Math.round(118 * u);
-    const footerGap = Math.round(28 * u);
+    const footerH = Math.round(124 * u);
+    const footerGap = Math.round(24 * u);
     footerBox = { x: main.x, y: main.y + main.height - footerH, width: main.width, height: footerH };
     const bodyTop = main.y;
     const bodyH = Math.max(200 * u, footerBox.y - footerGap - bodyTop);
-    const leftW = Math.round(main.width * 0.215);
-    const leftGap = Math.round(main.width * 0.048);
+    const leftW = Math.round(main.width * 0.225);
+    const leftGap = Math.round(main.width * 0.045);
     const streamX = main.x + leftW + leftGap;
     const streamW = main.x + main.width - streamX;
-    const contextH = contextText ? Math.round(52 * u) : 0;
+    streamBox = { x: streamX, y: bodyTop, width: streamW, height: bodyH };
+    const contextH = contextText ? Math.round(58 * u) : 0;
     if (contextText) contextBox = { x: main.x, y: bodyTop, width: leftW, height: contextH };
-    const actorZoneTop = contextBox ? contextBox.y + contextBox.height + Math.round(34 * u) : bodyTop + Math.round(24 * u);
+    const actorZoneTop = contextBox ? contextBox.y + contextBox.height + Math.round(30 * u) : bodyTop + Math.round(20 * u);
     const actorZoneH = bodyTop + bodyH - actorZoneTop;
     if (verifier) {
-      const gapA = Math.round(24 * u);
-      const eachH = Math.min(Math.round(146 * u), Math.max(96 * u, (actorZoneH - gapA) / 2));
+      const gapA = Math.round(22 * u);
+      const eachH = Math.min(Math.round(150 * u), Math.max(100 * u, (actorZoneH - gapA) / 2));
       const stackH = eachH * 2 + gapA;
       const startA = actorZoneTop + Math.max(0, (actorZoneH - stackH) / 2);
       producerBox = { x: main.x, y: startA, width: leftW, height: eachH };
       verifierBox = { x: main.x, y: startA + eachH + gapA, width: leftW, height: eachH };
     } else {
-      const pH = Math.min(Math.round(188 * u), Math.max(120 * u, actorZoneH * 0.64));
+      const pH = Math.min(Math.round(192 * u), Math.max(124 * u, actorZoneH * 0.64));
       producerBox = { x: main.x, y: actorZoneTop + Math.max(0, (actorZoneH - pH) / 2), width: leftW, height: pH };
     }
     tokenRows = n <= 5 ? 1 : 2;
     tokenCols = Math.ceil(n / tokenRows);
-    const colGap = Math.round((tokenCols >= 5 ? 36 : 48) * u);
-    const labelHead = Math.round(34 * u);
-    const noteFoot = Math.round(34 * u);
-    const rowGap = tokenRows === 2 ? Math.round(28 * u) : 0;
+    const colGap = Math.round((tokenCols >= 5 ? 34 : 46) * u);
+    const labelHead = Math.round(36 * u);
+    const noteFoot = Math.round(40 * u);
+    const rowGap = tokenRows === 2 ? Math.round(24 * u) : 0;
     const rawCardW = (streamW - colGap * (tokenCols - 1)) / tokenCols;
     const cardW = Math.min(Math.round(240 * u), rawCardW);
-    const maxCardH = Math.round((tokenRows === 1 ? 156 : 114) * u);
+    const maxCardH = Math.round((tokenRows === 1 ? 160 : 122) * u);
     const availPerRow = (bodyH - rowGap * (tokenRows - 1)) / tokenRows;
-    const cardH = Math.max(76 * u, Math.min(maxCardH, availPerRow - labelHead - noteFoot));
+    const cardH = Math.max(78 * u, Math.min(maxCardH, availPerRow - labelHead - noteFoot));
     const rowBlockH = labelHead + cardH + noteFoot;
     const totalBlockH = tokenRows * rowBlockH + (tokenRows - 1) * rowGap;
     const blockTop = bodyTop + Math.max(0, (bodyH - totalBlockH) / 2);
@@ -1366,6 +1368,16 @@ const tokenStreamBody = `export function renderFrame(ctx) {
     }
   }
 
+  // 竖屏下为序列主舞台绘制通栏底板，令画面纵向结构紧凑饱满。
+  if (portrait) {
+    pen.box(streamBox.x, streamBox.y, streamBox.width, streamBox.height, {
+      fill: __pRgba(pal.panel, 0.42),
+      stroke: __pRgba(pal.edge, 0.55),
+      radius: 22 * u,
+      lineWidth: 2 * u,
+    });
+  }
+
   // 1. 绘制前文输入栏与信号引导线。
   if (contextBox) {
     g.save();
@@ -1373,16 +1385,16 @@ const tokenStreamBody = `export function renderFrame(ctx) {
     pen.box(contextBox.x, contextBox.y, contextBox.width, contextBox.height, {
       fill: pal.panel,
       stroke: pal.edge,
-      radius: 12 * u,
+      radius: 14 * u,
       lineWidth: 2 * u,
     });
-    pen.text('给定前文 · ' + contextText, contextBox.x + 18 * u, contextBox.y + contextBox.height / 2, {
-      size: 23 * u,
-      minSize: 15 * u,
+    pen.text('给定前文 · ' + contextText, contextBox.x + 20 * u, contextBox.y + contextBox.height / 2, {
+      size: 28 * u,
+      minSize: 24 * u,
       color: pal.muted,
       align: 'left',
       weight: 600,
-      maxWidth: contextBox.width - 36 * u,
+      maxWidth: contextBox.width - 40 * u,
     });
     const midX = producerBox.x + producerBox.width * 0.5;
     const yStart = contextBox.y + contextBox.height;
@@ -1426,9 +1438,9 @@ const tokenStreamBody = `export function renderFrame(ctx) {
       lineWidth: 1.6 * u,
     },
   );
-  pen.text(producer, producerBox.x + producerBox.width / 2, producerBox.y + producerBox.height * 0.42, {
-    size: (portrait ? 30 : 34) * u,
-    minSize: 18 * u,
+  pen.text(producer, producerBox.x + producerBox.width / 2, producerBox.y + producerBox.height * 0.4, {
+    size: (portrait ? 42 : 40) * u,
+    minSize: 28 * u,
     color: pal.ink,
     align: 'center',
     weight: 800,
@@ -1436,15 +1448,15 @@ const tokenStreamBody = `export function renderFrame(ctx) {
   });
   const barCount = Math.min(n, 8);
   const barGap = 8 * u;
-  const barAreaW = Math.min(producerBox.width - 56 * u, barCount * 28 * u);
+  const barAreaW = Math.min(producerBox.width - 56 * u, barCount * 30 * u);
   const barW = Math.max(8 * u, (barAreaW - barGap * (barCount - 1)) / barCount);
   const barStartX = producerBox.x + (producerBox.width - (barCount * barW + (barCount - 1) * barGap)) / 2;
   const barY = producerBox.y + producerBox.height * 0.72;
   for (let i = 0; i < barCount; i++) {
     const lit = i < Math.ceil((emittedCount / n) * barCount);
-    pen.box(barStartX + i * (barW + barGap), barY, barW, 8 * u, {
+    pen.box(barStartX + i * (barW + barGap), barY, barW, 9 * u, {
       fill: lit ? pal.accent : pal.edge,
-      radius: 4 * u,
+      radius: 4.5 * u,
     });
   }
 
@@ -1460,17 +1472,17 @@ const tokenStreamBody = `export function renderFrame(ctx) {
       radius: 18 * u,
       lineWidth: (vActive ? 3.2 : 2) * u,
     });
-    pen.text(verifier, verifierBox.x + verifierBox.width / 2, verifierBox.y + verifierBox.height * 0.42, {
-      size: (portrait ? 30 : 34) * u,
-      minSize: 18 * u,
+    pen.text(verifier, verifierBox.x + verifierBox.width / 2, verifierBox.y + verifierBox.height * 0.38, {
+      size: (portrait ? 42 : 40) * u,
+      minSize: 28 * u,
       color: vActive ? pal.ink : pal.muted,
       align: 'center',
       weight: 800,
       maxWidth: verifierBox.width - 32 * u,
     });
-    pen.text(vActive ? '并行验收' : '等待验收', verifierBox.x + verifierBox.width / 2, verifierBox.y + verifierBox.height * 0.74, {
-      size: 20 * u,
-      minSize: 14 * u,
+    pen.text(vActive ? '并行验收' : '等待验收', verifierBox.x + verifierBox.width / 2, verifierBox.y + verifierBox.height * 0.73, {
+      size: 28 * u,
+      minSize: 24 * u,
       color: vActive ? pal.positive : pal.subtle,
       align: 'center',
       weight: 600,
@@ -1490,6 +1502,7 @@ const tokenStreamBody = `export function renderFrame(ctx) {
   }
 
   // 4. 绘制每个 token 格位、卡片、因果箭头与验收状态徽章。
+  const tokenPrimarySz = (portrait ? (tokenCols === 1 ? 52 : tokenRows <= 4 ? 48 : 40) : tokenRows === 1 ? 48 : 42) * u;
   for (let i = 0; i < n; i++) {
     const tk = tokens[i];
     const box = tokenBoxes[i];
@@ -1502,9 +1515,9 @@ const tokenStreamBody = `export function renderFrame(ctx) {
 
     // 槽位顶标签与底座虚框。
     const slotLabel = '第 ' + (i + 1) + ' 格';
-    pen.text(slotLabel, box.x + box.width / 2, box.y - (portrait ? 13 : 18) * u, {
-      size: (portrait ? 18 : 22) * u,
-      minSize: 13 * u,
+    pen.text(slotLabel, box.x + box.width / 2, box.y - (portrait ? (tokenRows >= 5 ? 14 : 16) : 18) * u, {
+      size: 24 * u,
+      minSize: 24 * u,
       color: reveal > 0 ? pal.muted : pal.subtle,
       align: 'center',
       weight: 600,
@@ -1556,21 +1569,25 @@ const tokenStreamBody = `export function renderFrame(ctx) {
         }
       }
 
+      // 可选短注释：含 verifier 时在验收扫到该格后再显示（避免起草期剧透）；无 verifier 时随 token 一起显示。
+      const noteAlpha = verifier ? (verifyP > 0.35 ? __pClamp((verifyP - 0.35) / 0.45, 0, 1) * (isAfterReject ? 0.65 : 1) : 0) : cardAlpha;
+      const showInlinePortraitNote = portrait && Boolean(tk.note) && box.height >= 136 * u;
+
       g.save();
       g.globalAlpha = cardAlpha;
       pen.box(drawX, drawY, box.width, box.height, {
         fill: cardFill,
         stroke: cardStroke,
-        radius: 14 * u,
+        radius: 16 * u,
         lineWidth: 3 * u,
       });
-      pen.text(tk.text, drawX + box.width / 2, drawY + box.height / 2, {
-        size: (portrait ? (tokenCols === 1 ? 42 : 34) : tokenRows === 1 ? 48 : 38) * u,
-        minSize: 18 * u,
+      pen.text(tk.text, drawX + box.width / 2, drawY + box.height * (showInlinePortraitNote ? 0.42 : 0.5), {
+        size: tokenPrimarySz,
+        minSize: 24 * u,
         color: textColor,
         align: 'center',
         weight: 800,
-        maxWidth: box.width - 28 * u,
+        maxWidth: box.width - 32 * u,
       });
 
       // 被拒绝之后的后续草稿加斜划删除线。
@@ -1590,8 +1607,8 @@ const tokenStreamBody = `export function renderFrame(ctx) {
         g.save();
         if (isAfterReject) g.globalAlpha = Math.max(cardAlpha, 0.78);
         const isIcon = badgeSymbol.length === 1;
-        const bw = (isIcon ? 34 : 58) * u;
-        const bh = 30 * u;
+        const bw = (isIcon ? 38 : 74) * u;
+        const bh = 34 * u;
         const bx = drawX + box.width - bw - 8 * u;
         const by = drawY + 8 * u;
         pen.box(bx, by, bw, bh, {
@@ -1599,8 +1616,8 @@ const tokenStreamBody = `export function renderFrame(ctx) {
           radius: bh / 2,
         });
         pen.text(badgeSymbol, bx + bw / 2, by + bh / 2, {
-          size: (isIcon ? 20 : 16) * u,
-          minSize: 12 * u,
+          size: 24 * u,
+          minSize: 24 * u,
           color: pal.dark ? '#08111c' : '#ffffff',
           align: 'center',
           weight: 800,
@@ -1609,18 +1626,30 @@ const tokenStreamBody = `export function renderFrame(ctx) {
       }
       g.restore();
 
-      // 可选短注释：含 verifier 时在验收扫到该格后再显示（避免起草期剧透）；无 verifier 时随 token 一起显示。
-      const noteAlpha = verifier ? (verifyP > 0.35 ? __pClamp((verifyP - 0.35) / 0.45, 0, 1) * (isAfterReject ? 0.65 : 1) : 0) : cardAlpha;
-      if (tk.note && !portrait && noteAlpha > 0.01) {
+      if (showInlinePortraitNote && noteAlpha > 0.01) {
         g.save();
         g.globalAlpha = noteAlpha;
-        pen.text(tk.note, box.x + box.width / 2, box.y + box.height + 18 * u, {
-          size: 19 * u,
-          minSize: 13 * u,
+        pen.text(tk.note, drawX + box.width / 2, drawY + box.height * 0.78, {
+          size: 28 * u,
+          minSize: 24 * u,
           color: applyState && tk.state === 'rejected' ? pal.negative : pal.muted,
           align: 'center',
           weight: 600,
-          maxWidth: box.width + 16 * u,
+          maxWidth: box.width - 28 * u,
+        });
+        g.restore();
+      }
+
+      if (tk.note && !portrait && noteAlpha > 0.01) {
+        g.save();
+        g.globalAlpha = noteAlpha;
+        pen.text(tk.note, box.x + box.width / 2, box.y + box.height + 22 * u, {
+          size: 28 * u,
+          minSize: 24 * u,
+          color: applyState && tk.state === 'rejected' ? pal.negative : pal.muted,
+          align: 'center',
+          weight: 600,
+          maxWidth: box.width + 20 * u,
         });
         g.restore();
       }
@@ -1637,10 +1666,10 @@ const tokenStreamBody = `export function renderFrame(ctx) {
         const x2 = __pMix(x1, nextBox.x - 8 * u, reach);
         const cy = box.y + box.height / 2;
         if (x2 > x1 + 6 * u) pen.arrow(x1, cy, x2, cy, arrowCol, 3.6 * u, 10 * u);
-      } else if (portrait && tokenCols === 1 && nextBox.y > box.y + box.height + 14 * u) {
+      } else if (portrait && tokenCols === 1 && nextBox.y > box.y + box.height + 26 * u) {
         const cx = box.x + box.width / 2;
         const y1 = box.y + box.height + 4 * u;
-        const y2 = __pMix(y1, nextBox.y - 22 * u, reach);
+        const y2 = __pMix(y1, nextBox.y - 30 * u, reach);
         if (y2 > y1 + 4 * u) pen.arrow(cx, y1, cx, y2, arrowCol, 3.2 * u, 9 * u);
       }
     }
@@ -1654,18 +1683,18 @@ const tokenStreamBody = `export function renderFrame(ctx) {
     pen.box(footerBox.x, footerBox.y, footerBox.width, footerBox.height, {
       fill: pal.panel,
       stroke: pal.edge,
-      radius: 16 * u,
+      radius: 18 * u,
       lineWidth: 2 * u,
     });
-    const labelW = portrait ? 130 * u : 168 * u;
-    const rightStatW = portrait ? 148 * u : 210 * u;
+    const labelW = portrait ? 156 * u : 180 * u;
+    const rightStatW = portrait ? 176 * u : 220 * u;
     const trackX0 = footerBox.x + labelW;
     const trackX1 = footerBox.x + footerBox.width - rightStatW;
-    const baseY = footerBox.y + footerBox.height * 0.62;
-    const peakH = footerBox.height * 0.34;
+    const baseY = footerBox.y + footerBox.height * 0.58;
+    const peakH = footerBox.height * 0.32;
     pen.text('单步计时', footerBox.x + 22 * u, footerBox.y + footerBox.height * 0.5, {
-      size: (portrait ? 22 : 25) * u,
-      minSize: 15 * u,
+      size: 28 * u,
+      minSize: 24 * u,
       color: pal.muted,
       align: 'left',
       weight: 700,
@@ -1699,17 +1728,18 @@ const tokenStreamBody = `export function renderFrame(ctx) {
         }
         if (p > 0.2 && p < 0.95) pen.dot(sx + segW * 0.45, baseY - peakH, 6 * u, pal.warning);
       }
-      pen.text('t' + (i + 1), sx + segW * 0.48, footerBox.y + footerBox.height * 0.84, {
-        size: 18 * u,
-        minSize: 12 * u,
+      pen.text('t' + (i + 1), sx + segW * 0.48, footerBox.y + footerBox.height * 0.82, {
+        size: 24 * u,
+        minSize: 24 * u,
         color: p > 0.5 ? pal.warning : pal.subtle,
         align: 'center',
         weight: 600,
+        maxWidth: Math.max(24 * u, segW - 4 * u),
       });
     }
     pen.text(emittedCount + ' / ' + n + ' 步', trackX1 + rightStatW * 0.5, footerBox.y + footerBox.height * 0.5, {
-      size: (portrait ? 30 : 38) * u,
-      minSize: 18 * u,
+      size: 40 * u,
+      minSize: 28 * u,
       color: pal.warning,
       align: 'center',
       weight: 800,
@@ -1725,25 +1755,27 @@ const tokenStreamBody = `export function renderFrame(ctx) {
       resampledCount > 0
         ? '通过 ' + acceptedCount + ' 个 + 补 ' + resampledCount + ' 个'
         : '通过 ' + acceptedCount + ' 个';
-    pen.highlightStroke(footerBox.x, footerBox.y, footerBox.width, footerBox.height, pal.positive, 16 * u, 3 * u);
+    pen.highlightStroke(footerBox.x, footerBox.y, footerBox.width, footerBox.height, pal.positive, 18 * u, 3 * u);
     pen.box(footerBox.x, footerBox.y, footerBox.width, footerBox.height, {
       fill: pal.positiveSoft,
       stroke: pal.positive,
-      radius: 16 * u,
+      radius: 18 * u,
       lineWidth: 2.8 * u,
     });
-    const tagW = portrait ? 136 * u : 168 * u;
-    pen.chip('本轮汇总', footerBox.x + 22 * u, footerBox.y + (footerBox.height - 46 * u) / 2, tagW, 46 * u, {
+    const tagW = portrait ? 164 * u : 178 * u;
+    const tagH = 50 * u;
+    pen.chip('本轮汇总', footerBox.x + 24 * u, footerBox.y + (footerBox.height - tagH) / 2, tagW, tagH, {
       fill: pal.positive,
       stroke: pal.positive,
       color: pal.dark ? '#08111c' : '#ffffff',
-      fontSize: 22 * u,
-      radius: 23 * u,
+      fontSize: 26 * u,
+      minSize: 24 * u,
+      radius: tagH / 2,
       weight: 800,
     });
     pen.text(summaryText, footerBox.x + tagW + 46 * u, footerBox.y + footerBox.height / 2, {
-      size: (portrait ? 34 : 42) * u,
-      minSize: 20 * u,
+      size: (portrait ? 42 : 44) * u,
+      minSize: 28 * u,
       color: pal.ink,
       align: 'left',
       weight: 800,
@@ -1926,22 +1958,44 @@ export function renderFrame(ctx) {
   const hasNotes = terms.some((item) => Boolean(item.note));
 
   if (portrait) {
-    // 竖屏 9:16：纵向堆叠，每个公式项占一行并右侧/下方配引线注释。
-    const gapY = Math.round(18 * u);
-    const resultH = resultText ? Math.round(112 * u) : 0;
+    // 竖屏 9:16：纵向铺满 main 区，每个公式项占一行并配引线注释卡，结论栏贴齐安全区底部。
+    const gapY = Math.round(24 * u);
+    const resultH = resultText ? Math.round(148 * u) : 0;
     const resultBox = resultText
       ? { x: main.x, y: main.y + main.height - resultH, width: main.width, height: resultH }
       : null;
-    const lhsH = lhs ? Math.round(108 * u) : 0;
+    const lhsH = lhs ? Math.round(132 * u) : 0;
     const lhsBox = lhs ? { x: main.x, y: main.y, width: main.width, height: lhsH } : null;
     const listTop = lhsBox ? lhsBox.y + lhsBox.height + gapY : main.y;
     const listBottom = resultBox ? resultBox.y - gapY : main.y + main.height;
-    const listH = Math.max(120 * u, listBottom - listTop);
-    const rowGap = Math.round((n >= 6 ? 12 : 18) * u);
-    const rowH = Math.min(Math.round(168 * u), Math.max(66 * u, (listH - rowGap * (n - 1)) / n));
+    const listH = Math.max(180 * u, listBottom - listTop);
+    const stageBox = { x: main.x, y: listTop, width: main.width, height: listH };
+
+    const stagePadX = Math.round(24 * u);
+    const stagePadY = Math.round(24 * u);
+    const innerX = stageBox.x + stagePadX;
+    const innerW = stageBox.width - stagePadX * 2;
+    const innerH = Math.max(120 * u, stageBox.height - stagePadY * 2);
+
+    const rowGap = Math.round((n >= 6 ? 14 : 22) * u);
+    const maxRowH = Math.round((n === 1 ? 520 : n === 2 ? 360 : 300) * u);
+    const rowH = Math.min(maxRowH, Math.max(78 * u, (innerH - rowGap * (n - 1)) / n));
     const totalH = n * rowH + (n - 1) * rowGap;
-    const startY = listTop + Math.max(0, (listH - totalH) / 2);
-    const mainFontPx = Math.round(__pClamp(rowH * 0.42, 42 * u, 66 * u));
+    const startY = stageBox.y + stagePadY + Math.max(0, (innerH - totalH) / 2);
+    const mainFontPx = Math.round(__pClamp(rowH * 0.44, 44 * u, 68 * u));
+    const noteFontPx = Math.round((n <= 4 ? 32 : 28) * u);
+
+    // 竖屏公式拆解区底板（与横屏公式舞台视觉语言一致，保证主区视觉饱满）。
+    pen.box(stageBox.x, stageBox.y, stageBox.width, stageBox.height, {
+      fill: __pRgba(pal.panel, 0.42),
+      stroke: __pRgba(pal.edge, 0.55),
+      radius: 22 * u,
+      lineWidth: 2 * u,
+    });
+    pen.box(stageBox.x + stageBox.width * 0.16, stageBox.y + 2 * u, stageBox.width * 0.68, 4 * u, {
+      fill: pal.accent,
+      radius: 2 * u,
+    });
 
     if (lhsBox && lhsP > 0) {
       g.save();
@@ -1949,7 +2003,7 @@ export function renderFrame(ctx) {
       pen.box(lhsBox.x, lhsBox.y, lhsBox.width, lhsBox.height, {
         fill: pal.panel,
         stroke: pal.edge,
-        radius: 16 * u,
+        radius: 18 * u,
         lineWidth: 2.2 * u,
       });
       __pDrawMath(
@@ -1957,10 +2011,10 @@ export function renderFrame(ctx) {
         lhs,
         lhsBox.x + lhsBox.width / 2,
         lhsBox.y + lhsBox.height / 2,
-        mainFontPx,
-        lhsBox.width - 40 * u,
+        Math.max(mainFontPx, Math.round(56 * u)),
+        lhsBox.width - 44 * u,
         pal.ink,
-        700,
+        800,
         pal.fontFamily,
       );
       g.restore();
@@ -1968,23 +2022,31 @@ export function renderFrame(ctx) {
 
     for (let i = 0; i < n; i++) {
       const p = termP[i];
-      if (p <= 0) continue;
       const item = terms[i];
       const tc = toneColors(item.tone);
       const y = startY + i * (rowH + rowGap);
+      if (p <= 0) {
+        pen.box(innerX, y, innerW, rowH, {
+          fill: __pRgba(pal.panelAlt, 0.28),
+          stroke: __pRgba(pal.edge, 0.28),
+          radius: 16 * u,
+          lineWidth: 1.6 * u,
+        });
+        continue;
+      }
       const lift = (1 - __pEaseOutCubic(p)) * 14 * u;
       g.save();
       g.globalAlpha = p;
       if (item.note) {
-        const termW = Math.round(main.width * 0.48);
-        const gapX = Math.round(28 * u);
-        const noteW = main.width - termW - gapX;
-        const tBox = { x: main.x, y: y + lift, width: termW, height: rowH };
-        const nBox = { x: main.x + termW + gapX, y: y + lift, width: noteW, height: rowH };
+        const termW = Math.round(innerW * 0.46);
+        const gapX = Math.round(26 * u);
+        const noteW = innerW - termW - gapX;
+        const tBox = { x: innerX, y: y + lift, width: termW, height: rowH };
+        const nBox = { x: innerX + termW + gapX, y: y + lift, width: noteW, height: rowH };
         pen.box(tBox.x, tBox.y, tBox.width, tBox.height, {
           fill: tc.bg,
           stroke: tc.fg,
-          radius: 16 * u,
+          radius: 18 * u,
           lineWidth: 3 * u,
         });
         __pDrawMath(
@@ -1999,35 +2061,39 @@ export function renderFrame(ctx) {
           pal.fontFamily,
         );
         const ly = tBox.y + tBox.height / 2;
-        pen.line(tBox.x + tBox.width, ly, nBox.x, ly, tc.fg, 3 * u);
-        pen.dot(tBox.x + tBox.width, ly, 5 * u, tc.fg);
+        pen.line(tBox.x + tBox.width, ly, nBox.x, ly, tc.fg, 3.2 * u);
+        pen.dot(tBox.x + tBox.width, ly, 5.5 * u, tc.fg);
         pen.box(nBox.x, nBox.y, nBox.width, nBox.height, {
           fill: pal.panel,
           stroke: pal.edge,
-          radius: 14 * u,
+          radius: 16 * u,
           lineWidth: 2 * u,
         });
-        pen.wrappedText(item.note, nBox.x + nBox.width / 2, nBox.y + nBox.height / 2, nBox.width - 28 * u, nBox.height - 18 * u, {
-          size: 25 * u,
-          minSize: 16 * u,
+        pen.box(nBox.x + 16 * u, nBox.y + 3 * u, nBox.width - 32 * u, 4 * u, {
+          fill: tc.fg,
+          radius: 2 * u,
+        });
+        pen.wrappedText(item.note, nBox.x + nBox.width / 2, nBox.y + nBox.height * 0.53, nBox.width - 32 * u, nBox.height - 24 * u, {
+          size: noteFontPx,
+          minSize: 24 * u,
           color: pal.ink,
           weight: 600,
-          maxLines: 3,
+          maxLines: rowH >= 200 * u ? 4 : rowH >= 130 * u ? 3 : 2,
         });
       } else {
-        pen.box(main.x, y + lift, main.width, rowH, {
+        pen.box(innerX, y + lift, innerW, rowH, {
           fill: tc.bg,
           stroke: tc.fg,
-          radius: 16 * u,
+          radius: 18 * u,
           lineWidth: 3 * u,
         });
         __pDrawMath(
           g,
           item.text,
-          main.x + main.width / 2,
+          innerX + innerW / 2,
           y + lift + rowH / 2,
           mainFontPx,
-          main.width - 40 * u,
+          innerW - 44 * u,
           item.tone === 'neutral' ? pal.ink : tc.fg,
           800,
           pal.fontFamily,
@@ -2048,13 +2114,24 @@ export function renderFrame(ctx) {
         radius: 18 * u,
         lineWidth: 3 * u,
       });
+      const tagW = 128 * u;
+      const tagH = 38 * u;
+      pen.chip('结论', resultBox.x + (resultBox.width - tagW) / 2, ry + 16 * u, tagW, tagH, {
+        fill: pal.accent,
+        stroke: pal.accent,
+        color: pal.dark ? '#08111c' : '#ffffff',
+        fontSize: 24 * u,
+        minSize: 24 * u,
+        radius: tagH / 2,
+        weight: 800,
+      });
       __pDrawMath(
         g,
         resultText,
         resultBox.x + resultBox.width / 2,
-        ry + resultBox.height / 2,
+        ry + resultBox.height * 0.68,
         Math.round(44 * u),
-        resultBox.width - 44 * u,
+        resultBox.width - 48 * u,
         pal.ink,
         800,
         pal.fontFamily,
@@ -2067,13 +2144,13 @@ export function renderFrame(ctx) {
 
   // 横屏 16:9：公式大字号舞台（1080p >= 64px）+ 折线引线注释 + 结论高亮条。
   const resultH = resultText ? Math.round(104 * u) : 0;
-  const resultGap = resultText ? Math.round(24 * u) : 0;
+  const resultGap = resultText ? Math.round(22 * u) : 0;
   const resultBox = resultText
     ? { x: main.x, y: main.y + main.height - resultH, width: main.width, height: resultH }
     : null;
   const availH = (resultBox ? resultBox.y - resultGap : main.y + main.height) - main.y;
-  const noteH = hasNotes ? Math.round(132 * u) : 0;
-  const leaderH = hasNotes ? Math.round(64 * u) : 0;
+  const noteH = hasNotes ? Math.round(146 * u) : 0;
+  const leaderH = hasNotes ? Math.round(58 * u) : 0;
   const stageH = hasNotes ? Math.max(180 * u, availH - noteH - leaderH) : Math.max(240 * u, availH);
   const stageBox = { x: main.x, y: main.y, width: main.width, height: stageH };
 
@@ -2189,7 +2266,7 @@ export function renderFrame(ctx) {
   if (notedIndices.length > 0) {
     const noteTop = stageBox.y + stageBox.height + leaderH;
     const noteGap = Math.round(20 * u);
-    const maxNoteW = Math.round(360 * u);
+    const maxNoteW = Math.round(420 * u);
     const colW = Math.min(maxNoteW, (main.width - noteGap * (notedIndices.length - 1)) / notedIndices.length);
     const totalNoteW = notedIndices.length * colW + (notedIndices.length - 1) * noteGap;
     const noteStartX = main.x + (main.width - totalNoteW) / 2;
@@ -2271,8 +2348,8 @@ export function renderFrame(ctx) {
             radius: 2 * u,
           });
           pen.wrappedText(item.note, nBox.x + nBox.width / 2, nBox.y + nBox.height * 0.54, nBox.width - 30 * u, nBox.height - 24 * u, {
-            size: 26 * u,
-            minSize: 16 * u,
+            size: 28 * u,
+            minSize: 24 * u,
             color: pal.ink,
             weight: 600,
             maxLines: 3,
@@ -2311,6 +2388,7 @@ export function renderFrame(ctx) {
       stroke: pal.accent,
       color: pal.dark ? '#08111c' : '#ffffff',
       fontSize: 24 * u,
+      minSize: 24 * u,
       radius: 24 * u,
       weight: 800,
     });

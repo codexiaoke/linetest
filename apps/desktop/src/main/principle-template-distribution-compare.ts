@@ -6,7 +6,7 @@ import {
   computePrincipleLayout,
   type PrincipleLayoutGrid,
   type PrincipleRect,
-} from './principle-templates.js';
+} from './principle-template-base.js';
 
 /** 正残差分布确定性计算结果：`rawDiff = a − b`，`positive = max(0, a − b)`，`normalized = positive / sum(positive)`。 */
 export interface DistributionResidualResult {

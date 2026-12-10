@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PrincipleBeatsSchema } from './principle-template-base.js';
 
 /** 分布对比模板展示形态：bars 为并排柱状对比，stacked 为 100% 横向堆叠比例条。 */
 export const PrincipleDistributionModeSchema = z
@@ -67,34 +68,6 @@ export const PrincipleDistributionHighlightSchema = z
   })
   .describe('高亮类别与短注释定义');
 
-/**
- * 与 `PrincipleBeatsSchema` 保持完全一致的独立节拍校验定义，
- * 避免独立模板文件反向引用 `principle-templates.ts` 引发 ESM 模块顶层循环依赖。
- */
-const DistributionCompareBeatsSchema = z
-  .array(
-    z
-      .number({ error: '节拍时间必须为数字（单位：秒）' })
-      .finite('节拍时间必须为有限数字')
-      .min(0, '节拍时间不能小于 0 秒'),
-    { error: 'beats 必须为数字数组（单位：秒）' },
-  )
-  .max(32, '节拍数量最多允许 32 个')
-  .superRefine((beats, ctx) => {
-    for (let i = 1; i < beats.length; i++) {
-      const prev = beats[i - 1];
-      const curr = beats[i];
-      if (prev !== undefined && curr !== undefined && curr < prev) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [i],
-          message: `第 ${i + 1} 个节拍时间（${curr}s）不能早于前一个节拍（${prev}s），节拍必须单调不减`,
-        });
-      }
-    }
-  })
-  .describe('每一步视觉揭示的触发时刻数组（单位：秒，相对片段起点，单调不减）');
-
 /** 概率总和允许的浮点与四舍五入容差（±0.02）。 */
 export const DISTRIBUTION_SUM_TOLERANCE = 0.02;
 
@@ -138,7 +111,7 @@ export const PrincipleDistributionComparePropsSchema = z
     mode: PrincipleDistributionModeSchema.optional(),
     residual: PrincipleDistributionResidualSchema.optional(),
     highlight: PrincipleDistributionHighlightSchema.optional(),
-    beats: DistributionCompareBeatsSchema.optional(),
+    beats: PrincipleBeatsSchema.optional(),
   })
   .superRefine((data, ctx) => {
     const catCount = data.categories.length;

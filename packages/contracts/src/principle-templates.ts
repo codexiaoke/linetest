@@ -1,8 +1,11 @@
 import { z } from 'zod';
+import { PrincipleBeatsSchema } from './principle-template-base.js';
 import { PrincipleMatrixGridPropsSchema } from './principle-template-matrix-grid.js';
 import { PrincipleDistributionComparePropsSchema } from './principle-template-distribution-compare.js';
 import { PrincipleParamSweepPropsSchema } from './principle-template-param-sweep.js';
 import { PrincipleTimelineBarsPropsSchema } from './principle-template-timeline-bars.js';
+
+export { PrincipleBeatsSchema };
 
 /** 场景模板分类：stage 为舞台/片头类模板，principle 为结构化参数驱动的原理教学模板。 */
 export const SceneTemplateCategorySchema = z.enum(['stage', 'principle']);
@@ -28,40 +31,6 @@ export type PrincipleTemplateId = z.infer<typeof PrincipleTemplateIdSchema>;
 export function isPrincipleTemplateId(id: string): id is PrincipleTemplateId {
   return (PRINCIPLE_TEMPLATE_IDS as readonly string[]).includes(id);
 }
-
-/**
- * 原理模板共用的节拍时间轴 Schema（单位：秒，相对当前片段起点，单调不减）。
- *
- * 导演使用旁白词级时间戳换算 `beats` 的标准公式：
- *   `beatSec = (word.startTick - clip.range.startTick) / 60000`
- * 其中时间轴底层固定为 `60,000 ticks/s`；当某步无需绑定具体词时，可省略整个 `beats` 字段，
- * 模板将按片段总时长自动均分每一步的揭示时刻。
- */
-export const PrincipleBeatsSchema = z
-  .array(
-    z
-      .number({ error: '节拍时间必须为数字（单位：秒）' })
-      .finite('节拍时间必须为有限数字')
-      .min(0, '节拍时间不能小于 0 秒'),
-    { error: 'beats 必须为数字数组（单位：秒）' },
-  )
-  .max(32, '节拍数量最多允许 32 个')
-  .superRefine((beats, ctx) => {
-    for (let i = 1; i < beats.length; i++) {
-      const prev = beats[i - 1];
-      const curr = beats[i];
-      if (prev !== undefined && curr !== undefined && curr < prev) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [i],
-          message: `第 ${i + 1} 个节拍时间（${curr}s）不能早于前一个节拍（${prev}s），节拍必须单调不减`,
-        });
-      }
-    }
-  })
-  .describe(
-    '每一步视觉揭示的触发时刻数组（单位：秒，相对片段起点，单调不减）；缺省时按片段总时长均分。用旁白词级时间戳换算时按 (词的 startTick - 片段 startTick) / 60000 计算。',
-  );
 
 /** Token 序列流水线单个 token 状态枚举。 */
 export const PrincipleTokenStateSchema = z

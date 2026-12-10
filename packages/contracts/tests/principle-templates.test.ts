@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isPrincipleTemplateId,
   PRINCIPLE_TEMPLATE_PROP_SCHEMAS,
+  PrincipleBeatsSchema,
   PrincipleFormulaStagePropsSchema,
   PrincipleTokenStreamPropsSchema,
   SCENE_TEMPLATE_CATALOG,
@@ -28,6 +29,82 @@ describe('原理模板目录分组与严格参数契约', () => {
     }
     for (const item of stages) {
       expect(isPrincipleTemplateId(item.id)).toBe(false);
+    }
+  });
+
+  it('PrincipleBeatsSchema 从包根稳定导出且所有原理模板共用同一节拍错误文案', () => {
+    expect(PrincipleBeatsSchema.parse([0, 0.5, 0.5, 2.0])).toEqual([0, 0.5, 0.5, 2.0]);
+    const nonMono = PrincipleBeatsSchema.safeParse([0.5, 2.0, 1.2]);
+    expect(nonMono.success).toBe(false);
+    if (!nonMono.success) {
+      expect(nonMono.error.issues[0]?.message).toContain(
+        '第 3 个节拍时间（1.2s）不能早于前一个节拍（2s），节拍必须单调不减',
+      );
+    }
+    const tooMany = PrincipleBeatsSchema.safeParse(Array.from({ length: 33 }, (_, i) => i));
+    expect(tooMany.success).toBe(false);
+    if (!tooMany.success) {
+      expect(tooMany.error.issues[0]?.message).toBe('节拍数量最多允许 32 个');
+    }
+
+    // 所有 6 套原理模板均引用同一份 PrincipleBeatsSchema，报错路径与文案保持一致
+    const samples: Record<keyof typeof PRINCIPLE_TEMPLATE_PROP_SCHEMAS, Record<string, unknown>> = {
+      principle_token_stream: {
+        title: 't',
+        producer: 'p',
+        tokens: [{ text: 'a', state: 'draft' }],
+        beats: [2, 1],
+      },
+      principle_formula_stage: {
+        title: 't',
+        terms: [{ text: 'x' }],
+        beats: [2, 1],
+      },
+      principle_matrix_grid: {
+        title: 't',
+        rows: ['r0'],
+        cols: ['c0'],
+        cells: ['1'],
+        beats: [2, 1],
+      },
+      principle_distribution_compare: {
+        title: 't',
+        categories: ['A', 'B'],
+        series: [{ label: 'p', values: [0.5, 0.5] }],
+        beats: [2, 1],
+      },
+      principle_param_sweep: {
+        title: 't',
+        xAxis: { label: 'x', min: 0, max: 1 },
+        yAxis: { label: 'y' },
+        series: [
+          {
+            label: 's',
+            points: [
+              [0, 0],
+              [1, 1],
+            ],
+          },
+        ],
+        beats: [2, 1],
+      },
+      principle_timeline_bars: {
+        title: 't',
+        lanes: [{ label: 'L', segments: [{ start: 0, end: 1, kind: 'compute' }] }],
+        beats: [2, 1],
+      },
+    };
+    for (const [id, payload] of Object.entries(samples) as [
+      keyof typeof PRINCIPLE_TEMPLATE_PROP_SCHEMAS,
+      Record<string, unknown>,
+    ][]) {
+      const res = validatePrincipleTemplateProps(id, payload);
+      expect(res.ok, `${id} should reject non-monotonic beats`).toBe(false);
+      if (!res.ok) {
+        expect(res.message).toContain(
+          'beats[1]：第 2 个节拍时间（1s）不能早于前一个节拍（2s），节拍必须单调不减',
+        );
+      }
     }
   });
 

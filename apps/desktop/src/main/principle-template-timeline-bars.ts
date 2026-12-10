@@ -1,37 +1,10 @@
 import type { PrincipleTimelineBarsProps, PrincipleTimelineSegmentKind } from '@linetest/contracts';
-import type { PrincipleLayoutGrid, PrincipleRect } from './principle-templates.js';
+import {
+  computePrincipleLayout,
+  type PrincipleLayoutGrid,
+  type PrincipleRect,
+} from './principle-template-base.js';
 import { computeNiceAxisTicks } from './principle-template-param-sweep.js';
-
-/** 与原理底座 `computePrincipleLayout` 同构的安全网格计算，避免跨模块运行时循环依赖。 */
-function computeTimelineGrid(width: number, height: number): PrincipleLayoutGrid {
-  const portrait = height > width;
-  const unit = Math.min(width, height) / 1080;
-  const padX = width * (portrait ? 0.065 : 0.058);
-  const padTop = height * (portrait ? 0.058 : 0.055);
-  const subtitleReservePx = height * (portrait ? 0.2 : 0.18);
-  const safe: PrincipleRect = {
-    x: padX,
-    y: padTop,
-    width: width - padX * 2,
-    height: height - padTop - subtitleReservePx,
-  };
-  const headerH = portrait ? height * 0.072 : height * 0.092;
-  const headerGap = portrait ? height * 0.022 : height * 0.024;
-  const header: PrincipleRect = {
-    x: safe.x,
-    y: safe.y,
-    width: safe.width,
-    height: headerH,
-  };
-  const mainY = header.y + header.height + headerGap;
-  const main: PrincipleRect = {
-    x: safe.x,
-    y: mainY,
-    width: safe.width,
-    height: Math.max(40, safe.y + safe.height - mainY),
-  };
-  return { width, height, portrait, unit, subtitleReservePx, safe, header, main };
-}
 
 /** 时间线/甘特条模板字号档位（用于布局测试断言 1080p 字号下限）。 */
 export interface TimelineBarsFontSizes {
@@ -199,7 +172,7 @@ export function computeTimelineBarsLayout(
     'lanes' | 'timeAxis' | 'compare' | 'cursor' | 'annotations' | 'summary'
   >,
 ): TimelineBarsLayout {
-  const grid = computeTimelineGrid(width, height);
+  const grid = computePrincipleLayout(width, height);
   const { main, portrait, unit: u } = grid;
   const metrics = computeTimelineMetrics(props);
 

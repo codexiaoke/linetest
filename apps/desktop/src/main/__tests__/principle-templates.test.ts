@@ -20,9 +20,12 @@ import {
   derivePrincipleTheme,
   formulaStageStepCount,
   parseMathRuns,
+  PRINCIPLE_WRAP_NO_END_CHARS,
+  PRINCIPLE_WRAP_NO_START_CHARS,
   principleBeatProgress,
   resolvePrincipleBeats,
   tokenStreamStepCount,
+  wrapPrincipleTextLines,
   type PrincipleRect,
 } from '../principle-templates.js';
 import { buildSceneTemplate } from '../scene-templates.js';
@@ -506,7 +509,116 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
     expect(afterResult.texts).toContain('最终收敛');
   });
 
-  it('16:9 与 9:16 布局：两个模板关键元素均在安全区内且绝不侵入底部字幕区，1080p 公式主体不小于 64px', () => {
+  it('共享折行：标点不落行首、开括号不落行尾、英文与数字原子不拆、超长原子硬拆、空串与单字符行宽安全', () => {
+    const measure = (str: string) => {
+      let w = 0;
+      for (const ch of str) {
+        w += (ch.codePointAt(0) ?? 0) >= 0x2e80 ? 28 : 16;
+      }
+      return w;
+    };
+
+    // 1. 空串返回空数组
+    expect(wrapPrincipleTextLines('', 200, measure)).toEqual([]);
+
+    // 2. 中文避头（行首不含标点/闭括号）与避尾（行尾不含开括号/前引号）
+    const samples = [
+      '当第 14 步草稿概率 q(x) 超过目标 p(x)，直接按比例抽样（见式 2）；不拆数字！',
+      '被拒后改从「正残差分布」补采，保证最终输出与大模型 100% 一致。',
+      '前文共包含全部特征向量与目标函数 p(x)，经第 14 步「因果掩码」后留（前文）！',
+      '算法在步骤 14、15、16 连续命中，加速比达到 2.74×（详见「表 3」）。',
+    ];
+    for (const width of [220, 260, 300, 340, 380, 420]) {
+      for (const text of samples) {
+        const lines = wrapPrincipleTextLines(text, width, measure);
+        expect(lines.length).toBeGreaterThanOrEqual(1);
+        for (let idx = 0; idx < lines.length; idx++) {
+          const line = lines[idx] ?? '';
+          const chars = Array.from(line);
+          expect(chars.length).toBeGreaterThan(0);
+          if (idx > 0) {
+            const first = chars[0] ?? '';
+            expect(
+              PRINCIPLE_WRAP_NO_START_CHARS.includes(first),
+              `width=${width} 行首不得出现禁则标点 "${first}" in ${JSON.stringify(lines)}`,
+            ).toBe(false);
+          }
+          if (idx < lines.length - 1) {
+            const last = chars[chars.length - 1] ?? '';
+            expect(
+              PRINCIPLE_WRAP_NO_END_CHARS.includes(last),
+              `width=${width} 行尾不得残留开括号/前引号 "${last}" in ${JSON.stringify(lines)}`,
+            ).toBe(false);
+          }
+        }
+        // 数字 14 与公式原子 p(x) / q(x) / 100% 绝不被跨行拆开
+        const joined = lines.join('|');
+        if (text.includes('14')) expect(joined).toContain('14');
+        if (text.includes('p(x)')) expect(joined).toContain('p(x)');
+        if (text.includes('q(x)')) expect(joined).toContain('q(x)');
+        if (text.includes('100%')) expect(joined).toContain('100%');
+      }
+    }
+
+    // 3. 精准边界：14 与 p(x) 恰好跨行时整体下移，不被拆成 1/4 或 p(/x)
+    const numLines = wrapPrincipleTextLines('这是第14步测试', 28 * 3 + 16, measure);
+    expect(numLines.some((l) => l.includes('14'))).toBe(true);
+    expect(numLines.some((l) => l.endsWith('1'))).toBe(false);
+
+    const exprLines = wrapPrincipleTextLines('目标函数p(x)对比', 28 * 4 + 32, measure);
+    expect(exprLines.some((l) => l.includes('p(x)'))).toBe(true);
+
+    // 4. 超长原子（自身宽度超过整行宽）按字符硬拆，不丢字
+    const longAtom = 'SuperLongToken1234567890';
+    const splitLong = wrapPrincipleTextLines(longAtom, 16 * 6, measure);
+    expect(splitLong.length).toBeGreaterThan(2);
+    expect(splitLong.join('')).toBe(longAtom);
+    for (const line of splitLong) {
+      expect(measure(line)).toBeLessThanOrEqual(16 * 6);
+    }
+
+    // 5. 单字符行宽：有限步收敛且保留全部字符
+    const singleCjk = wrapPrincipleTextLines('你好，世界', 28, measure);
+    expect(singleCjk.join('')).toBe('你好，世界');
+    expect(singleCjk.length).toBeGreaterThanOrEqual(4);
+
+    const singleAscii = wrapPrincipleTextLines('14ab', 16, measure);
+    expect(singleAscii).toEqual(['1', '4', 'a', 'b']);
+
+    // 6. 编译后实帧渲染验证：公式舞台长注释经 pen.wrappedText 输出后同样满足避头尾与防拆
+    const rendered = renderCompiledFrame(
+      'principle_formula_stage',
+      {
+        title: '折行实帧校验',
+        lhs: 'P_{acc}(x) =',
+        terms: [
+          {
+            text: 'p(x) ÷ q(x)',
+            note: '当第 14 步草稿概率 q(x) 超过目标 p(x)，直接按比例抽样（见式 2）；不拆数字！',
+            tone: 'accent',
+          },
+        ],
+        beats: [0.1, 0.2, 0.3],
+      },
+      { width: 1080, height: 1920, localFrame: 120, totalFrames: 180 },
+    );
+    const noteLines = rendered.texts.filter(
+      (s) => s.includes('14') || s.includes('超过目标') || s.includes('抽样') || s.includes('不拆'),
+    );
+    expect(noteLines.length).toBeGreaterThanOrEqual(2);
+    expect(noteLines.join('|')).toContain('14');
+    expect(noteLines.join('|')).toContain('q(x)');
+    expect(noteLines.join('|')).toContain('p(x)');
+    for (let idx = 0; idx < noteLines.length; idx++) {
+      const chars = Array.from(noteLines[idx] ?? '');
+      expect(PRINCIPLE_WRAP_NO_START_CHARS.includes(chars[0] ?? '')).toBe(false);
+      if (idx < noteLines.length - 1) {
+        expect(PRINCIPLE_WRAP_NO_END_CHARS.includes(chars[chars.length - 1] ?? '')).toBe(false);
+      }
+    }
+  });
+
+  it('16:9 与 9:16 布局：两个模板关键元素均在安全区内且绝不侵入底部字幕区，竖屏纵向铺满主区且字号达标', () => {
     const viewports = [
       { width: 1920, height: 1080, maxSafeBottomRatio: 0.82 },
       { width: 1280, height: 720, maxSafeBottomRatio: 0.82 },
@@ -538,6 +650,7 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
     ];
 
     for (const vp of viewports) {
+      const unit = Math.min(vp.width, vp.height) / 1080;
       for (const tc of tokenCases) {
         const lay = computeTokenStreamLayout(vp.width, vp.height, tc);
         const safeBottom = vp.height * vp.maxSafeBottomRatio;
@@ -546,9 +659,32 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
         if (lay.contextBox) assertInsideSafe(lay.contextBox, lay.grid.safe, 'contextBox');
         assertInsideSafe(lay.producerBox, lay.grid.safe, 'producerBox');
         if (lay.verifierBox) assertInsideSafe(lay.verifierBox, lay.grid.safe, 'verifierBox');
+        assertInsideSafe(lay.streamBox, lay.grid.safe, 'streamBox');
         lay.tokenBoxes.forEach((b, i) => assertInsideSafe(b, lay.grid.safe, `token[${i}]`));
         assertNoOverlap(lay.tokenBoxes);
         assertInsideSafe(lay.footerBox, lay.grid.safe, 'footerBox');
+
+        // 1080p 短边折算字号下限：主标签/数值 >= 40px、次要说明 >= 28px、最小文字 >= 24px
+        expect(lay.fontSizes.titlePx).toBeGreaterThanOrEqual(Math.round(40 * unit));
+        expect(lay.fontSizes.primaryPx).toBeGreaterThanOrEqual(Math.round(40 * unit));
+        expect(lay.fontSizes.secondaryPx).toBeGreaterThanOrEqual(Math.round(28 * unit));
+        expect(lay.fontSizes.minPx).toBeGreaterThanOrEqual(Math.round(24 * unit));
+
+        // 竖屏 9:16 主体纵向铺满 main 区（>= 95%），且多格序列卡片充分填充序列主舞台
+        if (vp.height > vp.width) {
+          const topY = lay.contextBox ? lay.contextBox.y : lay.producerBox.y;
+          const bottomY = lay.footerBox.y + lay.footerBox.height;
+          expect((bottomY - topY) / lay.grid.main.height).toBeGreaterThanOrEqual(0.95);
+          if (tc.tokens.length >= 3) {
+            const firstTk = lay.tokenBoxes[0];
+            const lastTk = lay.tokenBoxes[lay.tokenBoxes.length - 1];
+            expect(firstTk && lastTk).toBeTruthy();
+            if (firstTk && lastTk) {
+              const cardsSpan = lastTk.y + lastTk.height - firstTk.y;
+              expect(cardsSpan / lay.streamBox.height).toBeGreaterThanOrEqual(0.8);
+            }
+          }
+        }
       }
     }
 
@@ -577,6 +713,7 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
     ];
 
     for (const vp of viewports) {
+      const unit = Math.min(vp.width, vp.height) / 1080;
       for (const fc of formulaCases) {
         const lay = computeFormulaStageLayout(vp.width, vp.height, fc);
         const safeBottom = vp.height * vp.maxSafeBottomRatio;
@@ -592,6 +729,29 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
         // 1080p 横屏公式主体字号不小于 64px
         if (vp.width === 1920 && vp.height === 1080) {
           expect(lay.mainFontPx).toBeGreaterThanOrEqual(64);
+        }
+        // 1080p 短边折算字号下限：主标签/数值 >= 40px、次要说明 >= 28px、最小文字 >= 24px
+        expect(lay.fontSizes.titlePx).toBeGreaterThanOrEqual(Math.round(40 * unit));
+        expect(lay.fontSizes.primaryPx).toBeGreaterThanOrEqual(Math.round(40 * unit));
+        expect(lay.fontSizes.secondaryPx).toBeGreaterThanOrEqual(Math.round(28 * unit));
+        expect(lay.fontSizes.minPx).toBeGreaterThanOrEqual(Math.round(24 * unit));
+
+        // 竖屏 9:16 主体纵向铺满 main 区（>= 95%），多公式项行高充分占满公式舞台
+        if (vp.height > vp.width) {
+          const topY = lay.lhsBox ? lay.lhsBox.y : lay.stageBox.y;
+          const bottomY = lay.resultBox
+            ? lay.resultBox.y + lay.resultBox.height
+            : lay.stageBox.y + lay.stageBox.height;
+          expect((bottomY - topY) / lay.grid.main.height).toBeGreaterThanOrEqual(0.95);
+          if (fc.terms.length >= 2) {
+            const firstTerm = lay.termBoxes[0];
+            const lastTerm = lay.termBoxes[lay.termBoxes.length - 1];
+            expect(firstTerm && lastTerm).toBeTruthy();
+            if (firstTerm && lastTerm) {
+              const rowsSpan = lastTerm.y + lastTerm.height - firstTerm.y;
+              expect(rowsSpan / lay.stageBox.height).toBeGreaterThanOrEqual(0.78);
+            }
+          }
         }
       }
     }

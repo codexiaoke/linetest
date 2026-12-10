@@ -18,6 +18,39 @@ const rendererControls = [
     }),
   ),
 ];
+const sceneRuntimeDeterminism = [
+  {
+    selector:
+      'MemberExpression[object.name="Math"][property.name="random"], MemberExpression[object.name="Math"][computed=true][property.value="random"]',
+    message:
+      'scene-runtime 必须保持纯帧确定性，严禁使用 Math.random；请改用基于帧号或固定种子的确定性算法。',
+  },
+  {
+    selector:
+      'MemberExpression[object.name="Date"][property.name="now"], MemberExpression[object.name="Date"][computed=true][property.value="now"]',
+    message: 'scene-runtime 必须保持纯帧确定性，严禁读取挂钟时间 Date.now。',
+  },
+  {
+    selector: 'NewExpression[callee.name="Date"]',
+    message: 'scene-runtime 必须保持纯帧确定性，严禁构造依赖挂钟时间的 new Date。',
+  },
+  {
+    selector:
+      'MemberExpression[object.name="performance"][property.name="now"], MemberExpression[object.name="performance"][computed=true][property.value="now"]',
+    message: 'scene-runtime 必须保持纯帧确定性，严禁读取单调时钟 performance.now。',
+  },
+  {
+    selector:
+      'MemberExpression[object.name="crypto"][property.name="getRandomValues"], MemberExpression[object.name="crypto"][computed=true][property.value="getRandomValues"]',
+    message: 'scene-runtime 必须保持纯帧确定性，严禁使用非确定性随机源 crypto.getRandomValues。',
+  },
+  {
+    selector:
+      'MemberExpression[object.name="crypto"][property.name="randomUUID"], MemberExpression[object.name="crypto"][computed=true][property.value="randomUUID"]',
+    message: 'scene-runtime 必须保持纯帧确定性，严禁使用非确定性标识 crypto.randomUUID。',
+  },
+];
+
 export default tseslint.config(
   { ignores: ['**/node_modules/**', '**/dist/**', '**/out/**', '**/coverage/**'] },
   js.configs.recommended,
@@ -32,6 +65,10 @@ export default tseslint.config(
       'react-hooks/rules-of-hooks': 'error',
       'react-hooks/exhaustive-deps': 'error',
     },
+  },
+  {
+    files: ['packages/scene-runtime/src/**'],
+    rules: { 'no-restricted-syntax': ['error', ...sceneRuntimeDeterminism] },
   },
   {
     files: ['apps/desktop/src/renderer/**/*.tsx'],

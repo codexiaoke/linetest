@@ -142,24 +142,32 @@
 }
 
 .commandRow {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px;
   border-radius: 6px;
   font-size: 11.5px;
   line-height: 1.35;
+  min-width: 0;
 }
 
 .commandRow:hover {
   background: var(--ui-hover);
 }
 
+.cmdPrimary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
 .cmdTag {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   padding: 1px 6px;
   border-radius: 4px;
   font-size: 10.5px;
@@ -185,18 +193,48 @@
   border-color: color-mix(in srgb, var(--ui-accent) 32%, var(--ui-line));
 }
 
+.cmdAction {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--ui-text);
+  font-weight: 560;
+  word-break: break-word;
+}
+
 .cmdTarget {
+  flex: 1 1 0;
+  min-width: 0;
   color: var(--ui-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+.cmdTargetLine {
+  min-width: 0;
+  color: var(--ui-text);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cmdDetail {
+  flex: none;
+  margin-left: auto;
   color: var(--ui-muted);
   font: 11px/1.2 var(--ui-mono);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+.cmdSubDetail {
+  min-width: 0;
+  color: var(--ui-muted);
+  font-size: 11px;
+  line-height: 1.35;
+  word-break: break-word;
 }
 
 .stagingList {
@@ -213,11 +251,20 @@
   align-items: center;
   gap: 4px;
   max-width: 100%;
+  min-width: 0;
   padding: 2px 6px;
   border-radius: 5px;
   background: var(--ui-panel);
   color: var(--ui-muted);
   font: 10.5px/1.3 var(--ui-mono);
+}
+
+.stagingPath svg {
+  flex: none;
+}
+
+.stagingPathText {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

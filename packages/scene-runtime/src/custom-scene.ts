@@ -422,5 +422,8 @@ export function evaluateCustomSceneElements(
       Number.isFinite(item.box.height) &&
       item.box.height > 0,
   );
+  // 若 measureElements 显式返回空数组（例如多阶段 dip 过渡谷底无可见前景），保留 [] 而非退回 undefined，
+  // 以便 evalFrame 区分「当前帧无前景元素」与「模板未导出 measureElements」。
+  if (raw.length === 0) return [];
   return valid.length > 0 ? valid : undefined;
 }

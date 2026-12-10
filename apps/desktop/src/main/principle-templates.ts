@@ -51,7 +51,7 @@
  */
 
 import {
-  PRINCIPLE_STAGE_CROSSFADE_SEC,
+  PRINCIPLE_STAGE_DIP_SEC,
   SCENE_TEMPLATE_CATALOG,
   validatePrincipleTemplateProps,
   type PrincipleFormulaStageProps,
@@ -66,6 +66,8 @@ import {
   computePrincipleLayout,
   derivePrincipleTheme,
   parseMathRuns,
+  PRINCIPLE_STAGE_DIP_IN_START_RATIO,
+  PRINCIPLE_STAGE_DIP_OUT_END_RATIO,
   PRINCIPLE_SUBTITLE_GAP_PX,
   PRINCIPLE_WRAP_NO_END_CHARS,
   PRINCIPLE_WRAP_NO_START_CHARS,
@@ -777,7 +779,9 @@ function __pDeriveTheme(theme) {
 const __pSubReserveRatio16x9 = ${SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS['16:9']};
 const __pSubReserveRatio9x16 = ${SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS['9:16']};
 const __pSubGapAt1080 = ${PRINCIPLE_SUBTITLE_GAP_PX};
-const __pStageCrossfadeSec = ${PRINCIPLE_STAGE_CROSSFADE_SEC};
+const __pStageDipSec = ${PRINCIPLE_STAGE_DIP_SEC};
+const __pStageDipOutEndRatio = ${PRINCIPLE_STAGE_DIP_OUT_END_RATIO};
+const __pStageDipInStartRatio = ${PRINCIPLE_STAGE_DIP_IN_START_RATIO};
 function __pLayout(width, height) {
   const portrait = height > width;
   const unit = Math.min(width, height) / 1080;
@@ -935,20 +939,23 @@ function __pEstimateMathEm(text) {
   }
   return Math.max(0.8, em);
 }
-function __pResolveStageAtTime(stages, timeSec, clipDurationSec, crossfadeSec) {
+function __pResolveStageAtTime(stages, timeSec, clipDurationSec, dipSec) {
   const count = stages.length;
   const dur = Math.max(0.5, Number.isFinite(clipDurationSec) ? clipDurationSec : 6);
   const t = Math.max(0, Number.isFinite(timeSec) ? timeSec : 0);
   if (count <= 1) {
     const start0 = stages[0] ? Number(stages[0].at) || 0 : 0;
+    const local0 = Math.max(0, t - start0);
+    const dur0 = Math.max(0.5, dur - start0);
     return {
       activeIndex: 0,
-      activeLocalTimeSec: Math.max(0, t - start0),
-      activeDurationSec: Math.max(0.5, dur - start0),
-      outgoingIndex: null,
-      outgoingLocalTimeSec: 0,
-      outgoingDurationSec: 0.5,
-      crossfadeAlpha: 1,
+      activeLocalTimeSec: local0,
+      activeDurationSec: dur0,
+      visibleIndex: 0,
+      visibleLocalTimeSec: local0,
+      visibleDurationSec: dur0,
+      phase: 'steady',
+      alpha: 1,
     };
   }
   let activeIndex = 0;
@@ -963,21 +970,74 @@ function __pResolveStageAtTime(stages, timeSec, clipDurationSec, crossfadeSec) {
   const activeStart = Number(stages[activeIndex].at) || 0;
   const activeDurationSec = stageDur(activeIndex);
   const activeLocalTimeSec = Math.max(0, t - activeStart);
-  if (activeIndex > 0 && crossfadeSec > 0) {
+  if (activeIndex > 0 && dipSec > 0) {
     const prevIdx = activeIndex - 1;
     const prevStart = Number(stages[prevIdx].at) || 0;
     const prevDur = Math.max(0.05, activeStart - prevStart);
-    const fadeDur = Math.min(crossfadeSec, Math.max(0.05, Math.min(prevDur, activeDurationSec) * 0.5));
+    const dipDur = Math.min(dipSec, Math.max(0.05, Math.min(prevDur, activeDurationSec) * 0.5));
     const elapsed = t - activeStart;
-    if (elapsed >= 0 && elapsed < fadeDur) {
+    if (elapsed >= 0 && elapsed < dipDur) {
+      const fadeOutEnd = dipDur * __pStageDipOutEndRatio;
+      const fadeInStart = dipDur * __pStageDipInStartRatio;
+      if (elapsed < fadeOutEnd) {
+        const outAlpha = 1 - __pRamp(elapsed, 0, fadeOutEnd);
+        if (outAlpha > 0.001) {
+          return {
+            activeIndex,
+            activeLocalTimeSec,
+            activeDurationSec,
+            visibleIndex: prevIdx,
+            visibleLocalTimeSec: Math.max(0, activeStart - prevStart),
+            visibleDurationSec: stageDur(prevIdx),
+            phase: 'fade_out',
+            alpha: outAlpha,
+          };
+        }
+        return {
+          activeIndex,
+          activeLocalTimeSec,
+          activeDurationSec,
+          visibleIndex: null,
+          visibleLocalTimeSec: 0,
+          visibleDurationSec: 0.5,
+          phase: 'dip_floor',
+          alpha: 0,
+        };
+      }
+      if (elapsed <= fadeInStart) {
+        return {
+          activeIndex,
+          activeLocalTimeSec,
+          activeDurationSec,
+          visibleIndex: null,
+          visibleLocalTimeSec: 0,
+          visibleDurationSec: 0.5,
+          phase: 'dip_floor',
+          alpha: 0,
+        };
+      }
+      const inAlpha = __pRamp(elapsed, fadeInStart, dipDur);
+      if (inAlpha <= 0.001) {
+        return {
+          activeIndex,
+          activeLocalTimeSec,
+          activeDurationSec,
+          visibleIndex: null,
+          visibleLocalTimeSec: 0,
+          visibleDurationSec: 0.5,
+          phase: 'dip_floor',
+          alpha: 0,
+        };
+      }
       return {
         activeIndex,
         activeLocalTimeSec,
         activeDurationSec,
-        outgoingIndex: prevIdx,
-        outgoingLocalTimeSec: Math.max(0, activeStart - prevStart),
-        outgoingDurationSec: stageDur(prevIdx),
-        crossfadeAlpha: __pRamp(elapsed, 0, fadeDur),
+        visibleIndex: activeIndex,
+        visibleLocalTimeSec: activeLocalTimeSec,
+        visibleDurationSec: activeDurationSec,
+        phase: 'fade_in',
+        alpha: inAlpha,
       };
     }
   }
@@ -985,13 +1045,15 @@ function __pResolveStageAtTime(stages, timeSec, clipDurationSec, crossfadeSec) {
     activeIndex,
     activeLocalTimeSec,
     activeDurationSec,
-    outgoingIndex: null,
-    outgoingLocalTimeSec: 0,
-    outgoingDurationSec: 0.5,
-    crossfadeAlpha: 1,
+    visibleIndex: activeIndex,
+    visibleLocalTimeSec: activeLocalTimeSec,
+    visibleDurationSec: activeDurationSec,
+    phase: 'steady',
+    alpha: 1,
   };
 }
 let __pStageBuf = null;
+let __pSkipStageBackground = false;
 function __pCreateAlphaFallbackCtx(base, layerAlpha) {
   const stack = [1];
   let localAlpha = 1;
@@ -1054,7 +1116,7 @@ function __pRenderWithStages(ctx, renderSingle) {
   }
   const clipDur = __pClipDurationSec(ctx);
   const t = __pClipTimeSec(ctx);
-  const st = __pResolveStageAtTime(rawStages, t, clipDur, __pStageCrossfadeSec);
+  const st = __pResolveStageAtTime(rawStages, t, clipDur, __pStageDipSec);
   const fpsNum = ctx.fps && ctx.fps.numerator > 0 ? ctx.fps.numerator : 30;
   const fpsDen = ctx.fps && ctx.fps.denominator > 0 ? ctx.fps.denominator : 1;
   const buildStageCtx = (stageIdx, localTimeSec, stageDurSec, overrideCtx2d, overrideClear) => {
@@ -1080,13 +1142,23 @@ function __pRenderWithStages(ctx, renderSingle) {
       assets: ctx.assets,
     };
   };
-  if (st.outgoingIndex === null || st.crossfadeAlpha >= 0.999) {
-    return renderSingle(buildStageCtx(st.activeIndex, st.activeLocalTimeSec, st.activeDurationSec));
+  if (st.phase === 'steady' || (st.visibleIndex !== null && st.alpha >= 0.999)) {
+    const idx = st.visibleIndex !== null ? st.visibleIndex : st.activeIndex;
+    return renderSingle(buildStageCtx(idx, st.visibleLocalTimeSec, st.visibleDurationSec));
   }
-  // 交叉淡化窗口内：先绘制上一阶段在切点时刻的定格画面，再按确定性 smoothstep 透明度叠入新阶段。
-  renderSingle(buildStageCtx(st.outgoingIndex, st.outgoingLocalTimeSec, st.outgoingDurationSec));
-  const alpha = st.crossfadeAlpha;
-  if (alpha <= 0.001) return;
+  // Dip 过渡窗口：先在主画布全不透明绘制稳定底板（保持背景不动、绝不闪黑），
+  // 任意时刻至多仅绘制一个阶段的前景（前半旧阶段定格淡出、谷底仅留底板、后半新阶段缓动淡入）。
+  const pal = __pDeriveTheme(ctx.theme);
+  const layout = __pLayout(ctx.width, ctx.height);
+  ctx.clear(pal.bg);
+  ctx.ctx2d.save();
+  __pCreatePen(ctx.ctx2d, pal, layout).background();
+  ctx.ctx2d.restore();
+  if (st.visibleIndex === null || st.alpha <= 0.001) {
+    return;
+  }
+  const alpha = st.alpha;
+  const noopClear = () => {};
   if (typeof OffscreenCanvas === 'function' && typeof ctx.ctx2d.drawImage === 'function') {
     if (!__pStageBuf || __pStageBuf.width !== ctx.width || __pStageBuf.height !== ctx.height) {
       __pStageBuf = new OffscreenCanvas(ctx.width, ctx.height);
@@ -1095,15 +1167,15 @@ function __pRenderWithStages(ctx, renderSingle) {
     if (bg) {
       bg.setTransform(1, 0, 0, 1, 0, 0);
       bg.clearRect(0, 0, ctx.width, ctx.height);
-      const bufClear = (col) => {
-        bg.clearRect(0, 0, ctx.width, ctx.height);
-        if (col) {
-          bg.fillStyle = col;
-          bg.fillRect(0, 0, ctx.width, ctx.height);
-        }
-      };
       bg.save();
-      renderSingle(buildStageCtx(st.activeIndex, st.activeLocalTimeSec, st.activeDurationSec, bg, bufClear));
+      __pSkipStageBackground = true;
+      try {
+        renderSingle(
+          buildStageCtx(st.visibleIndex, st.visibleLocalTimeSec, st.visibleDurationSec, bg, noopClear),
+        );
+      } finally {
+        __pSkipStageBackground = false;
+      }
       bg.restore();
       ctx.ctx2d.save();
       ctx.ctx2d.globalAlpha = alpha;
@@ -1114,14 +1186,36 @@ function __pRenderWithStages(ctx, renderSingle) {
   }
   ctx.ctx2d.save();
   const alphaCtx = __pCreateAlphaFallbackCtx(ctx.ctx2d, alpha);
-  renderSingle(buildStageCtx(st.activeIndex, st.activeLocalTimeSec, st.activeDurationSec, alphaCtx, () => {}));
+  __pSkipStageBackground = true;
+  try {
+    renderSingle(
+      buildStageCtx(st.visibleIndex, st.visibleLocalTimeSec, st.visibleDurationSec, alphaCtx, noopClear),
+    );
+  } finally {
+    __pSkipStageBackground = false;
+  }
   ctx.ctx2d.restore();
 }
 function __pMeasurePrincipleElements(ctx) {
   const layout = __pLayout(ctx.width, ctx.height);
+  const rawStages = ctx && ctx.props && Array.isArray(ctx.props.stages) ? ctx.props.stages : null;
+  if (!rawStages || rawStages.length === 0) {
+    return [
+      { id: 'principle_header', box: layout.header },
+      { id: 'principle_main', box: layout.main },
+    ];
+  }
+  const clipDur = __pClipDurationSec(ctx);
+  const t = __pClipTimeSec(ctx);
+  const st = __pResolveStageAtTime(rawStages, t, clipDur, __pStageDipSec);
+  // Dip 过渡谷底（alpha=0）无可见前景元素；淡出/淡入期仅上报当前唯一可见阶段的内容框。
+  if (st.visibleIndex === null || st.alpha <= 0.001) {
+    return [];
+  }
+  const prefix = 'principle_stage_' + st.visibleIndex;
   return [
-    { id: 'principle_header', box: layout.header },
-    { id: 'principle_main', box: layout.main },
+    { id: prefix + '_header', box: layout.header },
+    { id: prefix + '_main', box: layout.main },
   ];
 }
 const __pWrapNoStart = '${PRINCIPLE_WRAP_NO_START_CHARS}';
@@ -1469,6 +1563,7 @@ function __pCreatePen(g, pal, layout) {
     line(x2, y2, x2 - sz * Math.cos(ang + 0.52), y2 - sz * Math.sin(ang + 0.52), c, w);
   }
   function background() {
+    if (__pSkipStageBackground) return;
     const grad = g.createLinearGradient(0, 0, layout.width, layout.height);
     grad.addColorStop(0, pal.bgTop);
     grad.addColorStop(0.65, pal.bg);
@@ -2686,8 +2781,8 @@ interface PrincipleTemplateBuilderEntry {
 }
 
 /**
- * 将单阶段原理模板源码包装为支持通用 `stages`（多状态切换 + 0.45s 确定性交叉淡化）与
- * `measureElements`（真实前景内容框上报）的完整可执行源码，各模板主体零侵入。
+ * 将单阶段原理模板源码包装为支持通用 `stages`（多状态切换 + 0.3s 先淡出再淡入确定性 dip 过渡）与
+ * `measureElements`（仅上报当前可见阶段的真实前景内容框）的完整可执行源码，各模板主体零侵入。
  */
 function wrapPrincipleTemplateBody(templateBody: string): string {
   const singleStageMarker = 'export function renderFrame(ctx)';

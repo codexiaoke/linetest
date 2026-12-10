@@ -122,6 +122,7 @@ function evaluateLayer(
               runtime,
             )
           : undefined;
+      const hasMeasureElements = reportedElements !== undefined;
       layer.elements = [
         {
           id: clip.id,
@@ -129,7 +130,9 @@ function evaluateLayer(
           box,
           width: box.width,
           height: box.height,
-          opacity: 1,
+          // 自定义画面显式通过 measureElements 上报空列表时（如多阶段 dip 谷底仅剩稳定底板），
+          // 将容器外壳置为 opacity=0，避免叠加轨误报全幅安全区越界或与字幕重叠。
+          opacity: hasMeasureElements && reportedElements.length === 0 ? 0 : 1,
           actions: [],
           parts: [],
         },

@@ -289,7 +289,8 @@ it('修改卡聚合分类统计、将命令转译为中文与秒数，并在默�
   ).toMatchObject({
     group: '转场',
     tag: '转场',
-    target: '交叉叠化（01 · 片头总览 → 02 · 架构流转）',
+    action: '交叉叠化',
+    target: '01 · 片头总览 → 02 · 架构流转',
     detail: '0.4s',
   });
 
@@ -385,7 +386,10 @@ it('修改卡以中文显示成片风格、标注形状和转场方向', () => {
         region: { x: 0, y: 0, width: 1, height: 1 },
         range: { startTick: 0, endTick: 60000 },
       } as const;
-      expect(describeCommand({ type, clipId: '片头', effect }).target).toBe('片头 · ' + label);
+      expect(describeCommand({ type, clipId: '片头', effect })).toMatchObject({
+        action: label,
+        target: '片头',
+      });
     }
   }
   for (const type of ['add_transition', 'update_transition'] as const) {
@@ -403,7 +407,10 @@ it('修改卡以中文显示成片风格、标注形状和转场方向', () => {
         durationTicks: 30000,
         direction: 'left',
       } as const;
-      expect(describeCommand({ type, transition }).target).toBe(label + '（A → B）');
+      expect(describeCommand({ type, transition })).toMatchObject({
+        action: label,
+        target: 'A → B',
+      });
     }
   }
 });
@@ -1103,8 +1110,12 @@ it('修改卡显示 #8位短ID；被取代和已撤回卡折叠成灰色单行�
   expect(twoPendingHtml).toContain('#11223344');
 });
 
-it('模板原位替换修改卡在变更明细中清楚显示「片段 X 新增模板 take 并切换」', () => {
-  const titles = new Map([['scene-formula', '02 · 接受概率公式']]);
+it('模板原位替换及同类长标题命令将核心动作置前、片段标题独立截断、次级名称换行展示', () => {
+  const longTitle = '第一幕·逐词访存瓶颈与四格全过并行验收对比长标题';
+  const titles = new Map([
+    ['scene-formula', longTitle],
+    ['scene-next', '第二幕·正残差归一化重采样长标题'],
+  ]);
   const card = {
     cardId: 'aa11bb22-0000-4000-8000-000000000001',
     summary: '原位替换为公式推演模板',
@@ -1115,7 +1126,7 @@ it('模板原位替换修改卡在变更明细中清楚显示「片段 X 新增�
         clipId: 'scene-formula',
         take: {
           id: 'template-principle_formula_stage-12345678',
-          label: '公式推演舞台',
+          label: '四格全过与逐词访存',
           payload: {
             kind: 'custom_scene' as const,
             path: 'scenes/.staging/principle_formula_stage-00000000-0000-4000-8000-000000000001.ts',
@@ -1129,6 +1140,17 @@ it('模板原位替换修改卡在变更明细中清楚显示「片段 X 新增�
         clipId: 'scene-formula',
         takeId: 'template-principle_formula_stage-12345678',
       },
+      {
+        type: 'switch_take' as const,
+        clipId: 'scene-next',
+        takeId: 'take-custom-very-long-identifier-99887766',
+      },
+      {
+        type: 'set_media_playback' as const,
+        clipId: 'scene-formula',
+        takeId: 'take-main',
+        playback: { mode: 'play' as const, speed: 2, reverse: true, loop: true },
+      },
     ],
     stagingScenePaths: [
       'scenes/.staging/principle_formula_stage-00000000-0000-4000-8000-000000000001.ts',
@@ -1141,8 +1163,22 @@ it('模板原位替换修改卡在变更明细中清楚显示「片段 X 新增�
       group: '替换模板',
       tag: '替换模板',
       tone: 'accent',
-      target: '片段 02 · 接受概率公式 新增模板 take 并切换',
-      detail: '公式推演舞台',
+      action: '新增模板 take 并切换',
+      target: `片段 ${longTitle}`,
+      subDetail: '四格全过与逐词访存',
+    },
+    {
+      group: '切换候选',
+      tag: '切换候选',
+      tone: 'accent',
+      target: '第二幕·正残差归一化重采样长标题',
+      subDetail: 'take-custom-very-long-identifier-99887766',
+    },
+    {
+      group: '媒体播放',
+      tag: '播放设置',
+      target: longTitle,
+      subDetail: '2 倍速 · 倒放 · 循环',
     },
   ]);
 
@@ -1150,8 +1186,119 @@ it('模板原位替换修改卡在变更明细中清楚显示「片段 X 新增�
   const html = renderToStaticMarkup(
     <ModificationCardView card={card} previewId={undefined} clipTitles={titles} send={send} />,
   );
-  expect(html).toContain('变更明细 · 1 项');
+  expect(html).toContain('变更明细 · 3 项');
   expect(html).toContain('替换模板×1');
-  expect(html).toContain('片段 02 · 接受概率公式 新增模板 take 并切换');
-  expect(html).toContain('公式推演舞台');
+  // 动作描述排在片段标题之前，take 名称与长 ID 放在独立的次级换行节点中。
+  const actionPos = html.indexOf('新增模板 take 并切换');
+  const targetPos = html.indexOf(`片段 ${longTitle}`);
+  const subPos = html.indexOf('四格全过与逐词访存');
+  expect(actionPos).toBeGreaterThan(-1);
+  expect(targetPos).toBeGreaterThan(actionPos);
+  expect(subPos).toBeGreaterThan(targetPos);
+  expect(html).toContain('data-stacked="true"');
+  expect(html).toContain('take-custom-very-long-identifier-99887766');
+  expect(html).toContain('2 倍速 · 倒放 · 循环');
+});
+
+it('折叠修改卡在拒绝或接受其中一张后保持原创建顺序，绝不翻转', () => {
+  const base = fixture('base');
+  const sample = base.session.messages
+    .flatMap((m) => m.items)
+    .find((it) => it.kind === 'modification');
+  if (!sample) throw new Error('缺少示例修改卡');
+
+  const card1Superseded: Card = {
+    ...sample.card,
+    cardId: 'f5f63c7b-0000-4000-8000-000000000001',
+    summary: '第一张：初版开场叠加画面',
+    status: 'superseded',
+    supersededByCardId: 'be9daca2-0000-4000-8000-000000000002',
+  };
+  const card2Pending: Card = {
+    ...sample.card,
+    cardId: 'be9daca2-0000-4000-8000-000000000002',
+    summary: '第二张：原位替换开场叠加画面',
+    status: 'pending',
+    supersedesCardId: card1Superseded.cardId,
+  };
+  const card3Pending: Card = {
+    ...sample.card,
+    cardId: '33445566-0000-4000-8000-000000000003',
+    summary: '第三张：第二幕分布对比卡片',
+    status: 'pending',
+  };
+
+  const renderTurn = (cards: readonly Card[]) =>
+    renderDirector({
+      ...base,
+      session: {
+        ...base.session,
+        messages: [
+          {
+            id: 'turn-order',
+            role: 'agent',
+            items: cards.map((card) => ({ kind: 'modification' as const, card })),
+          },
+        ],
+      },
+    });
+
+  // 初始顺序：#f5f63c7b（折叠已被取代） -> #be9daca2（待审） -> #33445566（待审）
+  const beforeHtml = renderTurn([card1Superseded, card2Pending, card3Pending]);
+  const b1 = beforeHtml.indexOf('#f5f63c7b 已被 #be9daca2 取代');
+  const b2 = beforeHtml.indexOf('第二张：原位替换开场叠加画面');
+  const b3 = beforeHtml.indexOf('第三张：第二幕分布对比卡片');
+  expect(b1).toBeGreaterThan(-1);
+  expect(b2).toBeGreaterThan(b1);
+  expect(b3).toBeGreaterThan(b2);
+
+  // 拒绝第二张后，顺序必须保持 第一张 -> 第二张（已拒绝） -> 第三张，绝不把第二张顶到第一张上方。
+  const afterReject2Html = renderTurn([
+    card1Superseded,
+    { ...card2Pending, status: 'rejected' },
+    card3Pending,
+  ]);
+  const r1 = afterReject2Html.indexOf('#f5f63c7b 已被 #be9daca2 取代');
+  const r2 = afterReject2Html.indexOf('已拒绝修改：第二张：原位替换开场叠加画面');
+  const r3 = afterReject2Html.indexOf('第三张：第二幕分布对比卡片');
+  expect(r1).toBeGreaterThan(-1);
+  expect(r2).toBeGreaterThan(r1);
+  expect(r3).toBeGreaterThan(r2);
+
+  // 接受第二张同样保持原顺序不翻转。
+  const afterAccept2Html = renderTurn([
+    card1Superseded,
+    { ...card2Pending, status: 'accepted' },
+    card3Pending,
+  ]);
+  const a1 = afterAccept2Html.indexOf('#f5f63c7b 已被 #be9daca2 取代');
+  const a2 = afterAccept2Html.indexOf('已应用修改：第二张：原位替换开场叠加画面');
+  const a3 = afterAccept2Html.indexOf('第三张：第二幕分布对比卡片');
+  expect(a1).toBeGreaterThan(-1);
+  expect(a2).toBeGreaterThan(a1);
+  expect(a3).toBeGreaterThan(a2);
+
+  // 继续拒绝第三张后，#f5f63c7b 仍在最前，后两张连续拒绝卡合并为一行位于其后。
+  const afterReject3Html = renderTurn([
+    card1Superseded,
+    { ...card2Pending, status: 'rejected' },
+    { ...card3Pending, status: 'rejected' },
+  ]);
+  const c1 = afterReject3Html.indexOf('#f5f63c7b 已被 #be9daca2 取代');
+  const c23 = afterReject3Html.indexOf('已拒绝 2 项修改');
+  expect(c1).toBeGreaterThan(-1);
+  expect(c23).toBeGreaterThan(c1);
+
+  // 三张均为待审卡时，先拒绝中间第二张，顺序仍保持 第一张 -> 第二张（已拒绝） -> 第三张。
+  const midRejectHtml = renderTurn([
+    { ...card1Superseded, status: 'pending' },
+    { ...card2Pending, status: 'rejected' },
+    card3Pending,
+  ]);
+  const m1 = midRejectHtml.indexOf('第一张：初版开场叠加画面');
+  const m2 = midRejectHtml.indexOf('已拒绝修改：第二张：原位替换开场叠加画面');
+  const m3 = midRejectHtml.indexOf('第三张：第二幕分布对比卡片');
+  expect(m1).toBeGreaterThan(-1);
+  expect(m2).toBeGreaterThan(m1);
+  expect(m3).toBeGreaterThan(m2);
 });

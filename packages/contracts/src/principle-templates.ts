@@ -2,7 +2,7 @@ import { z } from 'zod';
 import {
   createPrincipleStagesSchema,
   PRINCIPLE_MAX_STAGES,
-  PRINCIPLE_STAGE_CROSSFADE_SEC,
+  PRINCIPLE_STAGE_DIP_SEC,
   PrincipleBeatsSchema,
   type PrincipleTemplateStage,
   type PrincipleTemplateStagedProps,
@@ -15,7 +15,7 @@ import { PrincipleTimelineBarsPropsSchema } from './principle-template-timeline-
 export {
   createPrincipleStagesSchema,
   PRINCIPLE_MAX_STAGES,
-  PRINCIPLE_STAGE_CROSSFADE_SEC,
+  PRINCIPLE_STAGE_DIP_SEC,
   PrincipleBeatsSchema,
   type PrincipleTemplateStage,
   type PrincipleTemplateStagedProps,

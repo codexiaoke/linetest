@@ -29,7 +29,7 @@ import { SettledModificationsGroup } from './ModificationCardView';
 import { ModificationReviewBar } from './ModificationReviewBar';
 import type { Card } from './card-responses';
 import { ProviderGlyph } from './ProviderGlyph';
-import { formatClockTime, groupTimelineBlocks } from './turn-timeline';
+import { buildTurnCardSections, formatClockTime, groupTimelineBlocks } from './turn-timeline';
 import { WorkLogGroup } from './WorkLogGroup';
 
 import s from './AgentPanel.module.css';
@@ -526,18 +526,8 @@ function ConversationPanel({
                   );
                 }
                 const copyText = block.finalText.trim();
-                const settledModifications = block.cards.flatMap((item) =>
-                  item.kind === 'modification' &&
-                  (item.card.status === 'accepted' || item.card.status === 'rejected')
-                    ? [item.card]
-                    : [],
-                );
-                // 被取代或已撤回的卡直接以灰色折叠单行留在对话流中（由 ModificationCardView 渲染），不显示审批按钮。
-                const visibleCards = block.cards.filter(
-                  (item) =>
-                    item.kind !== 'modification' ||
-                    (item.card.status !== 'accepted' && item.card.status !== 'rejected'),
-                );
+                // 按原创建顺序分段渲染：仅合并连续相邻的已接受/已拒绝卡，避免拒绝或接受后与早先的折叠卡顺序翻转。
+                const cardSections = buildTurnCardSections(block.cards);
                 return (
                   <section key={block.id} className={cards.message} data-role="agent">
                     <div className={cards.messageBody}>
@@ -549,27 +539,25 @@ function ConversationPanel({
                           onOpenLink={openExternalLink}
                         />
                       )}
-                      <SettledModificationsGroup
-                        cards={settledModifications}
-                        clipTitles={clipTitles}
-                      />
-                      {visibleCards.map((item, i) => (
-                        <ChatItemView
-                          key={
-                            'requestId' in item
-                              ? item.requestId
-                              : item.kind === 'modification'
-                                ? item.card.cardId
-                                : i
-                          }
-                          item={item}
-                          role="agent"
-                          previewId={view.status === 'preview' ? view.cardId : undefined}
-                          clipTitles={clipTitles}
-                          batchAccepting={batchAccepting}
-                          send={send}
-                        />
-                      ))}
+                      {cardSections.map((section) =>
+                        section.kind === 'settled_group' ? (
+                          <SettledModificationsGroup
+                            key={section.key}
+                            cards={section.cards}
+                            clipTitles={clipTitles}
+                          />
+                        ) : (
+                          <ChatItemView
+                            key={section.key}
+                            item={section.item}
+                            role="agent"
+                            previewId={view.status === 'preview' ? view.cardId : undefined}
+                            clipTitles={clipTitles}
+                            batchAccepting={batchAccepting}
+                            send={send}
+                          />
+                        ),
+                      )}
                     </div>
                     {copyText && block.status !== 'running' && (
                       <div className={cards.assistantFoot}>

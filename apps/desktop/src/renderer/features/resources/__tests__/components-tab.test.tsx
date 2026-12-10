@@ -17,6 +17,7 @@ it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', ()
     '贴纸与叙事',
     '媒体与引用',
     '代码与原理',
+    '原理模板',
     '3D 与动效舞台',
     '科幻原语',
   ]);
@@ -29,6 +30,7 @@ it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', ()
     ['mascot_badge', 'kanban_board'],
     ['quote_card', 'pip_frame', 'callout_card', 'narration'],
     ['code_stepper', 'terminal_box', 'diagram_graph', 'queue_track', 'matrix_grid', 'math_formula'],
+    ['principle_token_stream', 'principle_formula_stage'],
     [
       'three_hero_stage',
       'canvas_blueprint_orbit',
@@ -43,7 +45,7 @@ it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', ()
   const cards = Array.from(
     html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
-  expect(cards).toHaveLength(26);
+  expect(cards).toHaveLength(28);
   for (const [, , body] of cards) expect(body).toContain('<svg');
   for (const [name, trackId, startTick] of [
     ['数据图表', 'main', 240000],
@@ -156,7 +158,7 @@ it('舞台模板按各自时长寻找主画轨空位，试看或缺少主画轨�
       type: 'insert_scene_template',
       templateId: template.id,
       trackId: first.trackId,
-      startTick: template.runtime === 'three' ? 720000 : 240000,
+      startTick: template.durationTicks > 240_000 ? 720000 : 240000,
     });
     expect(() => preview.click(template.description)).toThrow();
     expect(() => empty.click(template.description)).toThrow();

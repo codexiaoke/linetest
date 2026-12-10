@@ -21,8 +21,10 @@ import {
   EditProposalSchema,
   findDirectorPack,
   formatShortCardId,
+  isPrincipleTemplateId,
   mediaTrackKind,
   TICKS_PER_SECOND,
+  validatePrincipleTemplateProps,
   VideoToolSchemas,
   WorkDocumentSchema,
   type AssetRecord,
@@ -786,12 +788,16 @@ export async function videoTool(
     case 'propose_custom_scene': {
       let sceneInput = input;
       if (name === 'propose_scene_template') {
-        const {
-          templateId,
-          props: customProps,
-          durationTicks,
-          ...rest
-        } = VideoToolSchemas[name].input.parse(input);
+        const parsedTemplate = VideoToolSchemas[name].input.safeParse(input);
+        if (!parsedTemplate.success) {
+          const raw = input as { templateId?: unknown; props?: unknown } | null | undefined;
+          if (raw && typeof raw.templateId === 'string' && isPrincipleTemplateId(raw.templateId)) {
+            const propsCheck = validatePrincipleTemplateProps(raw.templateId, raw.props);
+            if (!propsCheck.ok) throw new Error(propsCheck.message);
+          }
+          throw parsedTemplate.error;
+        }
+        const { templateId, props: customProps, durationTicks, ...rest } = parsedTemplate.data;
         const { meta, code, defaultProps } = buildSceneTemplate(templateId, customProps);
         sceneInput = {
           ...rest,

@@ -52,16 +52,31 @@ export function graphParts(
       }
       return { x: x(p.x), y: y(p.y) };
     });
-    parts.push({
-      kind: 'path',
-      d: edgePath(points),
-      progress,
-      strokePx: Math.min(2.2 * unit, 2 * scale),
-      ink: 'accent',
-      strokeLinecap: 'round',
-      arrowEnd: true,
-      opacity: progress > 0 ? 0.85 : 0,
-    });
+    // 提高连线线宽与亮度并叠加柔和光晕底层，确保暗色与浅色主题下流向箭头均清晰可辨。
+    const edgePathData = edgePath(points);
+    const strokePx = Math.max(3.4 * unit, Math.min(4.8 * unit, 3.6 * scale));
+    parts.push(
+      {
+        kind: 'path',
+        d: edgePathData,
+        progress,
+        strokePx: strokePx * 2.1,
+        ink: 'accent',
+        strokeLinecap: 'round',
+        arrowEnd: false,
+        opacity: progress > 0 ? 0.24 : 0,
+      },
+      {
+        kind: 'path',
+        d: edgePathData,
+        progress,
+        strokePx,
+        ink: 'accent',
+        strokeLinecap: 'round',
+        arrowEnd: true,
+        opacity: progress > 0 ? 1 : 0,
+      },
+    );
     if (edge.label && edge.labelCenter) {
       const labelFont = Math.min(16 * scale, font);
       const width = textEm(edge.label) * labelFont + 14 * scale,
@@ -77,8 +92,8 @@ export function graphParts(
           fillHex: surface,
           rx: height / 2,
           stroke: 'foreground',
-          strokeOpacity: 0.2 * progress,
-          strokeWidth: unit,
+          strokeOpacity: 0.36 * progress,
+          strokeWidth: 1.2 * unit,
         }),
         centeredLabel(edge.label, plate, labelFont, 'foreground', progress),
       );
@@ -99,7 +114,7 @@ export function graphParts(
         panel(
           { x: nodeBox.x - rim, y: nodeBox.y - rim, width: w + 2 * rim, height: h + 2 * rim },
           'accent',
-          0.09 * glow,
+          0.12 * glow,
           { rx: rx + rim },
         ),
       );
@@ -109,8 +124,8 @@ export function graphParts(
         fillHex: surface,
         rx,
         stroke: glow ? 'accent' : 'foreground',
-        strokeWidth: 1.5 * unit,
-        strokeOpacity: 0.26 + 0.74 * glow,
+        strokeWidth: 2 * unit,
+        strokeOpacity: 0.42 + 0.58 * glow,
       }),
     );
     if (glow) parts.push(panel(nodeBox, 'accent', 0.14 * glow, { rx }));

@@ -17,6 +17,7 @@ export * from './course.js';
 export * from './commands.js';
 export * from './acp.js';
 export * from './tools.js';
+export * from './principle-templates.js';
 export * from './director-packs.js';
 export * from './speech.js';
 export * from './config.js';

@@ -18,6 +18,7 @@ import {
 import { CourseSnapshotSchema, CourseStyleTemplateSchema } from './course.js';
 import { IdSchema, SafeRelativeDirSchema } from './fields.js';
 import { AssetRecordSchema } from './provenance.js';
+import type { SceneTemplateCategory } from './principle-templates.js';
 import { freezeTree } from './readonly-tree.js';
 import {
   BgmPresetIdSchema,
@@ -172,10 +173,11 @@ export const PluginStatusSummarySchema = z.strictObject({
 /** 单个插件的安全摘要类型。 */
 export type PluginStatusSummary = z.infer<typeof PluginStatusSummarySchema>;
 
-/** 内置 3D / Canvas 2D 舞台模板元数据目录，供左侧元素库展示与主进程生成代码复用。 */
+/** 内置 3D / Canvas 2D 舞台与原理模板元数据目录，供左侧元素库分组展示与主进程生成代码复用。 */
 export const SCENE_TEMPLATE_CATALOG = [
   {
     id: 'three_hero_stage',
+    category: 'stage',
     label: '3D 泛光舞台',
     description: 'Three.js PBR 金属几何体 + 能量光环 + 粒子星河 + UnrealBloom 泛光',
     runtime: 'three',
@@ -183,6 +185,7 @@ export const SCENE_TEMPLATE_CATALOG = [
   },
   {
     id: 'canvas_blueprint_orbit',
+    category: 'stage',
     label: '蓝图粒子动效',
     description: 'Canvas 2D 工程制图网格 + 3D 线框投影 + 坐标 HUD 与动态标题',
     runtime: 'canvas2d',
@@ -190,6 +193,7 @@ export const SCENE_TEMPLATE_CATALOG = [
   },
   {
     id: 'canvas_corkboard_stage',
+    category: 'stage',
     label: '软木板天平舞台',
     description: 'Canvas 2D 暖木射灯软木板 + 物理阻尼木质天平跷跷板，适合取舍对比与故事叙事',
     runtime: 'canvas2d',
@@ -197,6 +201,7 @@ export const SCENE_TEMPLATE_CATALOG = [
   },
   {
     id: 'canvas_wish_pond_stage',
+    category: 'stage',
     label: '星夜许愿池舞台',
     description: 'Canvas 2D 2.5D 星月夜空 + 暖光路灯 + 喷泉许愿池与图标陈列架，适合开场引入',
     runtime: 'canvas2d',
@@ -204,6 +209,7 @@ export const SCENE_TEMPLATE_CATALOG = [
   },
   {
     id: 'canvas_chapter_title',
+    category: 'stage',
     label: '动效章节片头',
     description: 'Canvas 2D 矢量图标徽章 + 弹性标题展开 + 底部字幕净空，适合开场钩子与章节转折',
     runtime: 'canvas2d',
@@ -211,6 +217,7 @@ export const SCENE_TEMPLATE_CATALOG = [
   },
   {
     id: 'canvas_metric_hero',
+    category: 'stage',
     label: '核心数据反差卡',
     description: 'Canvas 2D 前后指标并排反差对比 + 进度条与涨幅胶囊，横竖屏自适应',
     runtime: 'canvas2d',
@@ -218,13 +225,33 @@ export const SCENE_TEMPLATE_CATALOG = [
   },
   {
     id: 'canvas_flow_pipeline',
+    category: 'stage',
     label: '四步链路流光图',
     description: 'Canvas 2D 四节点矢量图标卡片 + 动态光脉冲连线，适合架构与流程拆解',
     runtime: 'canvas2d',
     durationTicks: 240_000,
   },
+  {
+    id: 'principle_token_stream',
+    category: 'principle',
+    label: 'Token 序列流水线',
+    description:
+      '参数化逐词生成与并行验收动画：前文输入、因果箭头、单步计时、通过/拒绝/补采着色与汇总',
+    runtime: 'canvas2d',
+    durationTicks: 360_000,
+  },
+  {
+    id: 'principle_formula_stage',
+    category: 'principle',
+    label: '公式推演舞台',
+    description:
+      '参数化大字号公式舞台：支持上下标渲染、逐项点亮、引线注释与最终结论高亮，横竖屏自适应',
+    runtime: 'canvas2d',
+    durationTicks: 300_000,
+  },
 ] as const satisfies readonly {
   readonly id: SceneTemplateId;
+  readonly category: SceneTemplateCategory;
   readonly label: string;
   readonly description: string;
   readonly runtime: 'three' | 'canvas2d';

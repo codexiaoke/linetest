@@ -65,9 +65,10 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 ## 根据镜头任务选画面
 
 - 先选 14 类内置原语。代码步进讲执行次序，队列讲流入与出队，关系图讲依赖，图表讲变化和差异。已有片段用 \`propose_primitive_scene\` 建候选。画面连续保持同一对象的颜色和位置，配 \`step\`、\`connect\`、\`compare\` 等动作讲变化。
+- 讲机制与公式原理时，**优先用 \`propose_scene_template\` 的参数化原理模板**（\`principle_token_stream\` 讲逐词生成/验收流水线，\`principle_formula_stage\` 讲大字号公式逐项推演与引线注释），填结构化 \`props\` 与 \`beats\` 即可直接出片，自带主题适配与字幕净空；**只有原理模板和原语覆盖不了的独有机制，才写 \`propose_custom_scene\`**。
 - 用 \`cosmic_scifi\` 的 \`pack_widget\` 表达线框空间、阈值仪表、地形峰值或简短公式。扩展件适合概念高光，密集参数交给原语图表。全片禁止连堆文字卡，每条结论配一个可观察的过程、实录或数据证据。
 - 用 \`propose_scene_template\` 建立舞台。三维泛光适合核心物件首次亮相，蓝图线框适合系统全景，软木板天平适合取舍，星夜许愿池适合故事引入。选一处承担转折或开场任务。
-- 用 \`propose_custom_scene\` 表达主题专属构图。SVG 做精确线条和文字，Canvas 2D 做数据流和逐点绘图，Three.js 做需要空间纵深和运镜的结构。每个高光镜头先写清主体及其变化，随后安排装饰层。
+- 用 \`propose_custom_scene\` 表达模板与原语无法覆盖的主题专属构图。SVG 做精确线条和文字，Canvas 2D 做数据流和逐点绘图，Three.js 做需要空间纵深和运镜的结构。每个高光镜头先写清主体及其变化，随后安排装饰层。
 
 ## 排版和镜头节奏
 
@@ -242,9 +243,70 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 | \`count\`     | 驱动指标从 \`fromValue\` 向结果变化                        |
 | \`decompose\` | 把公式分解为可逐步读懂的部分                             |
 
+## 参数化原理模板（讲原理优先选用）
+
+讲解算法流程、逐词推演或数学公式时，**优先使用 \`propose_scene_template\` 的原理模板（\`category: "principle"\`）**，只需填写结构化 \`props\` 即可自动获得大字号层级、明暗主题适配、横竖屏自适应与底部 18%/20% 字幕净空保护；**只有内置原理模板和 14 类原语都无法覆盖的独有机制时，才改用 \`propose_custom_scene\` 手写代码**。原理模板的 \`props\` 会按注册表严格校验，缺字段或类型不合法时宿主会返回字段级中文报错供即时修正。
+
+所有原理模板共用可选节拍数组 \`beats: number[]\`（单位为秒，相对片段起点，单调不减）：
+
+- 若已生成旁白词级时间戳，按公式 \`(词的 startTick - 片段 startTick) / 60000\` 换算每一步揭示时刻（例如片段起于 \`120000\` tick，关键词起于 \`210000\` tick，则对应节拍为 \`(210000 - 120000) / 60000 = 1.5\` 秒）；
+- 未提供 \`beats\` 时，模板按片段总时长自动均分各步骤揭示时刻。
+
+| \`templateId\`              | 运行时 / 默认长度         | 用途与核心 \`props\`                                                                                                            |
+| ------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| \`principle_token_stream\`  | Canvas 2D / 360,000 ticks | Token 序列逐格生成与并行验收流水线，必填 \`title\`、\`producer\`、\`tokens\`（1–12 项），可选 \`context\`、\`verifier\`、\`beats\`        |
+| \`principle_formula_stage\` | Canvas 2D / 300,000 ticks | 大字号公式逐项推演舞台（支持 \`x^2\`、\`x_i\`、\`α^{k+1}\` 上下标），必填 \`title\`、\`terms\`（1–8 项），可选 \`lhs\`、\`result\`、\`beats\` |
+
+用 \`propose_scene_template\` 插入 Token 序列流水线示例（\`beats\` 前 5 项对应 5 个 token 吐出，后 2 项对应验收扫描与汇总）：
+
+\`\`\`json
+{
+  "summary": "展示草稿模型逐格续写与大模型验收汇总",
+  "templateId": "principle_token_stream",
+  "startTick": 0,
+  "durationTicks": 540000,
+  "props": {
+    "title": "小模型打草稿，大模型并行验收",
+    "context": "天气预报：今天多云，",
+    "producer": "草稿模型",
+    "verifier": "大模型",
+    "tokens": [
+      { "text": "明天", "state": "accepted", "note": "p ≥ q 直接通过" },
+      { "text": "转", "state": "accepted", "note": "p ≥ q 直接通过" },
+      { "text": "晴", "state": "rejected", "note": "高估被拒" },
+      { "text": "。", "state": "draft", "note": "后续作废" },
+      { "text": "阴", "state": "resampled", "note": "正差额补采" }
+    ],
+    "beats": [0.8, 1.8, 2.8, 3.8, 4.8, 6.0, 7.6]
+  }
+}
+\`\`\`
+
+用 \`propose_scene_template\` 插入公式推演舞台示例（\`beats\` 依次对应标题、\`lhs\`、每个 \`terms\` 项与 \`result\`）：
+
+\`\`\`json
+{
+  "summary": "展示投机解码接受概率公式与逐项注释",
+  "templateId": "principle_formula_stage",
+  "startTick": 540000,
+  "durationTicks": 420000,
+  "props": {
+    "title": "投机解码的接受概率",
+    "lhs": "P_{acc}(x) =",
+    "terms": [
+      { "text": "min(1,", "note": "概率上限为 100%", "tone": "neutral" },
+      { "text": "p(x)", "note": "大模型目标分布概率", "tone": "positive" },
+      { "text": "÷ q(x))", "note": "草稿模型提议分布概率", "tone": "accent" }
+    ],
+    "result": "当 q(x) = 60%, p(x) = 30% 时，P_{acc} = 50%",
+    "beats": [0.2, 1.0, 2.0, 3.2, 4.4, 5.6]
+  }
+}
+\`\`\`
+
 ## 七套内置舞台
 
-用 \`propose_scene_template({ summary, templateId, startTick, trackId?, durationTicks?, props? })\` 在指定刻度插入模板候选，支持通过 \`props\` 自定义标题、指标与图标；也可直接经 \`propose_storyboard_draft\` 批量排布多幕模板。
+用 \`propose_scene_template({ summary, templateId, startTick, trackId?, durationTicks?, props? })\` 在指定刻度插入舞台模板候选，支持通过 \`props\` 自定义标题、指标与图标；也可直接经 \`propose_storyboard_draft\` 批量排布多幕模板。
 
 | \`templateId\`             | 运行时 / 默认长度         | 用途与常用自定义 \`props\`                                                                                             |
 | ------------------------ | ------------------------- | -------------------------------------------------------------------------------------------------------------------- |

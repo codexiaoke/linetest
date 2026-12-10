@@ -242,6 +242,12 @@ describe('导出看门狗与收尾心跳保活', () => {
       { timeout: { kind: 'stall', ms: EXPORT_STALL_TIMEOUT_MS } },
     );
 
+    // 导出前段含真实文件 I/O，假时钟推进前须先等到真正进入 finishMp4，
+    // 否则 180 秒收尾定时器可能在推进之后才注册而永不触发（偶发超时）。
+    await vi.waitFor(
+      () => expect(dispatch.mock.calls.some(([method]) => method === 'finishMp4')).toBe(true),
+      { timeout: 10_000 },
+    );
     await vi.advanceTimersByTimeAsync(180_000);
     await expect(job.result).resolves.toBe(outPath);
     expect(existsSync(outPath)).toBe(true);

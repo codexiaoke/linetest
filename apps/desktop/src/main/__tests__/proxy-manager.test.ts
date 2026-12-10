@@ -275,3 +275,36 @@ it('showinfo 解析 sar 计算显示宽度，sar 缺失或 0:1/1:1 按 1 处理'
     size: BigInt('synthetic video source'.length),
   });
 });
+
+it('传入 verifySourceIdentity 命中已核验缓存时跳过自身哈希，返回 mismatch 时拒绝编码', async () => {
+  const { root, record } = fixture();
+  mockEncode();
+  const verifySource = vi.fn(async () => 'verified' as const);
+  const onVerified = vi.fn();
+  const ready = await ensureVideoProxy(
+    root,
+    record,
+    undefined,
+    undefined,
+    onVerified,
+    verifySource,
+  );
+  expect(ready).toMatchObject({ status: 'ready', reused: false });
+  expect(verifySource).toHaveBeenCalledOnce();
+  expect(onVerified).toHaveBeenCalledOnce();
+  expect(spawnFfmpeg).toHaveBeenCalledOnce();
+
+  const second = fixture();
+  const mismatch = vi.fn(async () => 'mismatch' as const);
+  const rejected = await ensureVideoProxy(
+    second.root,
+    second.record,
+    undefined,
+    undefined,
+    undefined,
+    mismatch,
+  );
+  expect(rejected).toEqual({ status: 'failed', reason: '视频素材内容与登记指纹不符' });
+  expect(mismatch).toHaveBeenCalledOnce();
+  expect(spawnFfmpeg).toHaveBeenCalledOnce();
+});

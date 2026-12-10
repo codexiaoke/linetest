@@ -52,9 +52,9 @@ export type MediaStreamResolution =
       handle: FileHandle;
       mimeType: string;
       sizeBytes: number;
-      /** 每次分块前后核验当前作品未切换、未关闭且素材 sha256 与代理状态未变更。 */
+      /** 每次分块前后执行的廉价内存态检查（作品未关闭、未切换及无重计算开销的登记引用检查）。 */
       isStillValid: () => boolean;
-      /** 流式读取期间节流触发（每 4 MiB 或每 64 块），对同一句柄 fstat 复核磁盘文件未被原地改写或追加。 */
+      /** 流式读取期间节流触发（每 4 MiB 或每 64 块），复核视图/指纹登记有效性并对同一句柄 fstat 复核磁盘文件未被原地改写或追加。 */
       verifyFileUnchanged?: () => Promise<boolean>;
     }
   | { status: 'not_found' }

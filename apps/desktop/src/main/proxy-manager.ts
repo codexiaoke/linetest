@@ -239,9 +239,13 @@ function encodeProxy(
   });
 }
 
+/** 代理生成前向宿主委托源文件指纹核验的结果，便于与协议侧复用已核验缓存及在途哈希表。 */
+export type SourceIdentityVerificationResult = 'verified' | 'mismatch' | 'changed';
+
 /**
  * 为已登记视频生成 720p 短 GOP 代理。同一作品和文件名前缀的请求串行，允许独立取消或重试。
- * 若本次执行对原件完成了流式 SHA-256 核验，可通过可选回调回传原件物理身份五元组供上层缓存复用。
+ * 若本次执行对原件完成了流式 SHA-256 核验，可通过可选回调回传原件物理身份五元组供上层缓存复用；
+ * 调用方也可传入 verifySourceIdentity 与媒体协议共享在途去重表及已核验缓存，避免同一文件并发重复读取。
  */
 export async function ensureVideoProxy(
   directory: string,
@@ -249,6 +253,10 @@ export async function ensureVideoProxy(
   ffmpegPath?: string,
   signal?: AbortSignal,
   onSourceVerified?: (identity: FileIdentity) => void,
+  verifySourceIdentity?: (
+    identity: FileIdentity,
+    signal?: AbortSignal,
+  ) => Promise<SourceIdentityVerificationResult>,
 ): Promise<VideoProxyResult> {
   try {
     signal?.throwIfAborted();
@@ -298,6 +306,12 @@ export async function ensureVideoProxy(
         source,
         archived ? flags | (constants.O_NOFOLLOW ?? 0) : flags,
       );
+      let sourceHandleClosed = false;
+      const closeSourceHandle = async () => {
+        if (sourceHandleClosed) return;
+        sourceHandleClosed = true;
+        await sourceHandle.close().catch(() => {});
+      };
       let sourceBefore: FileIdentity;
       try {
         const statBefore = await sourceHandle.stat({ bigint: true });
@@ -309,9 +323,6 @@ export async function ensureVideoProxy(
               statBefore.ino !== expectedBefore?.ino))
         )
           throw new Error('视频素材必须是普通文件，归档素材须是独立文件');
-        const digest = await hashFileHandle(sourceHandle, signal);
-        if (digest !== asset.sha256) throw new Error('视频素材内容与登记指纹不符');
-        const statAfterHash = await sourceHandle.stat({ bigint: true });
         sourceBefore = {
           dev: statBefore.dev,
           ino: statBefore.ino,
@@ -319,18 +330,30 @@ export async function ensureVideoProxy(
           mtimeNs: statBefore.mtimeNs,
           ctimeNs: statBefore.ctimeNs,
         };
-        const identityAfterHash: FileIdentity = {
-          dev: statAfterHash.dev,
-          ino: statAfterHash.ino,
-          size: statAfterHash.size,
-          mtimeNs: statAfterHash.mtimeNs,
-          ctimeNs: statAfterHash.ctimeNs,
-        };
-        if (!sameFileIdentity(sourceBefore, identityAfterHash))
-          throw new Error('视频素材在生成代理期间发生变化');
-        onSourceVerified?.(sourceBefore);
+        if (verifySourceIdentity) {
+          // 委托宿主共享在途表/已核验缓存完成核验前先释放临时探测句柄，避免多占文件描述符。
+          await closeSourceHandle();
+          const verification = await verifySourceIdentity(sourceBefore, signal);
+          if (verification === 'mismatch') throw new Error('视频素材内容与登记指纹不符');
+          if (verification === 'changed') throw new Error('视频素材在生成代理期间发生变化');
+          onSourceVerified?.(sourceBefore);
+        } else {
+          const digest = await hashFileHandle(sourceHandle, signal);
+          if (digest !== asset.sha256) throw new Error('视频素材内容与登记指纹不符');
+          const statAfterHash = await sourceHandle.stat({ bigint: true });
+          const identityAfterHash: FileIdentity = {
+            dev: statAfterHash.dev,
+            ino: statAfterHash.ino,
+            size: statAfterHash.size,
+            mtimeNs: statAfterHash.mtimeNs,
+            ctimeNs: statAfterHash.ctimeNs,
+          };
+          if (!sameFileIdentity(sourceBefore, identityAfterHash))
+            throw new Error('视频素材在生成代理期间发生变化');
+          onSourceVerified?.(sourceBefore);
+        }
       } finally {
-        await sourceHandle.close().catch(() => {});
+        await closeSourceHandle();
       }
       signal?.throwIfAborted();
       if (archived) workPath(directory, asset.location.path);

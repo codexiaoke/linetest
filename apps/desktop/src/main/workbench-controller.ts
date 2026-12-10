@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   AGENT_PRESETS,
@@ -121,7 +121,11 @@ import { trimCaptureIdles } from './capture-edit.js';
 import { CourseService } from './course-service.js';
 import { courseEpisodeDirectory } from './course-repository.js';
 import { ProjectCoverService } from './project-cover.js';
-import { ensureVideoProxy, readReadyVideoProxy } from './proxy-manager.js';
+import {
+  ensureVideoProxy,
+  readReadyVideoProxy,
+  type SourceIdentityVerificationResult,
+} from './proxy-manager.js';
 import { openProxyFileForRead, type MediaStreamResolution } from './media-protocol.js';
 import { DirectorSkillsLoader } from './skills-loader.js';
 import { UpdateService } from './update-service.js';
@@ -261,6 +265,8 @@ interface HostOptions {
   readReadyVideoProxy?: typeof readReadyVideoProxy;
   /** 可注入测试替身以观测或覆盖原件句柄流式哈希校验。 */
   hashFileHandle?: typeof hashFileHandle;
+  /** 可注入测试替身以覆盖 WorkEditor 构造（用于验证构造期间同步回调不触发暂时性死区）。 */
+  createWorkEditor?: (...args: ConstructorParameters<typeof WorkEditor>) => WorkEditor;
   exportWork?: (
     work: WorkDocument,
     preset: ExportPreset,
@@ -306,12 +312,44 @@ interface OpenWork {
   videoProxies: Map<string, VideoProxyEntry>;
   /** 本次打开作品期间已通过同句柄 SHA-256 核验的素材身份缓存，键为素材 ID。 */
   verifiedAssets: Map<string, VerifiedAssetIdentity>;
+  /** 原件流式 SHA-256 与登记指纹不符的负缓存，键为素材 ID；同身份直接拒绝，身份或登记变更后失效。 */
+  rejectedAssets: Map<string, VerifiedAssetIdentity>;
+  /** 正在进行的原件流式哈希在途去重表，键为“素材 ID + sha256 + 物理身份五元组”，随 media.signal 中止。 */
+  inFlightAssetHashes: Map<string, Promise<SourceIdentityVerificationResult>>;
   /** 记录代理坏损后已自动重试过的“素材 ID + sha256”键，每个组合最多自动重试 1 次。 */
   proxyAutoRetries: Set<string>;
   /** 对账重入保护标志，防止对账直接或间接递归触发自身。 */
   reconcilingProxies: boolean;
+  /** 标记编辑器当前可能处于试看态；仅进入 review_card(preview) 时置 true，观测到 base 态即归 false。 */
+  mayHavePreview: boolean;
+  /** 上次完成代理对账时的正式作品引用与试看卡 ID，未变化时直接跳过重复对账。 */
+  lastReconciled?: { work: WorkDocument; previewCardId: string | undefined };
   portraitWarnings: PortraitReflowWarning[];
   pendingSeek?: { id: string; tick: number };
+}
+
+function fileIdentityKey(identity: FileIdentity): string {
+  return `${identity.dev}:${identity.ino}:${identity.size}:${identity.mtimeNs}:${identity.ctimeNs}`;
+}
+
+/** 等待共享 Promise 的同时响应单个调用方的取消信号，且不中止被等待的共享任务本身。 */
+function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
 }
 
 function readProxyFileIdentity(filePath: string): ProxyFileIdentity | undefined {
@@ -408,10 +446,12 @@ export class WorkbenchHostController {
       return null;
     }
   }
-  private videoProxiesSnapshot(opened: OpenWork | undefined): Record<string, VideoProxyState> {
-    if (!opened) return {};
-    const view = opened.editor.view();
-    const assetsById = new Map(view.work.assets.map((asset) => [asset.id, asset]));
+  private videoProxiesSnapshot(
+    opened: OpenWork | undefined,
+    work: WorkDocument | undefined,
+  ): Record<string, VideoProxyState> {
+    if (!opened || !work) return {};
+    const assetsById = new Map(work.assets.map((asset) => [asset.id, asset]));
     const proxies: Record<string, VideoProxyState> = {};
     for (const [assetId, entry] of opened.videoProxies) {
       const asset = assetsById.get(assetId);
@@ -424,12 +464,15 @@ export class WorkbenchHostController {
   getSnapshot(): WorkbenchSnapshot {
     const opened = this.current,
       editor = opened?.editor;
+    const editorView = editor?.view();
+    if (opened && editorView?.status === 'base') opened.mayHavePreview = false;
+    const view = editorView ?? { status: 'empty' as const };
     return WorkbenchSnapshotSchema.parse({
       appVersion: this.appVersion,
       desktopPrefs: this.preferences.desktopPrefs,
       updateState: this.updateState,
       skillsState: this.skillsState,
-      view: editor?.view() ?? { status: 'empty' },
+      view,
       capture: opened?.capture.state,
       captureInsertAtTick: opened?.capture.insertAtTick,
       lastCapturedClipId: opened?.capture.lastClipId,
@@ -442,7 +485,7 @@ export class WorkbenchHostController {
       recentCourses: this.preferences.recentCourses,
       ffmpegPath: this.preferences.ffmpegPath ?? null,
       portraitWarnings: opened?.portraitWarnings,
-      videoProxies: this.videoProxiesSnapshot(opened),
+      videoProxies: this.videoProxiesSnapshot(opened, editorView?.work),
       pendingSeekTick: opened?.pendingSeek?.tick,
       pendingSeekId: opened?.pendingSeek?.id,
       jobs: editor?.repo.index.jobs() ?? [],
@@ -791,7 +834,7 @@ export class WorkbenchHostController {
               );
             },
             onMediaIngested: () => {
-              this.reconcileVideoProxies(current);
+              this.reconcileVideoProxies(current, true, true);
             },
             speechEngine: () => {
               if (this.options.ttsSynthesizer)
@@ -892,27 +935,32 @@ export class WorkbenchHostController {
           ? WorkRepository.create(directory, domain.create(req.title, req.aspectRatio ?? '16:9'))
           : WorkRepository.open(directory);
       repo = repository;
+      let editor: WorkEditor | undefined = undefined;
       const onEditorChanged = () => {
-        if (this.current?.editor === editor) {
+        if (editor && this.current?.editor === editor) {
           this.reconcileVideoProxies(this.current, false);
         }
         this.broadcast();
       };
-      const editor = new WorkEditor(
+      const makeEditor =
+        this.options.createWorkEditor ??
+        ((...args: ConstructorParameters<typeof WorkEditor>) => new WorkEditor(...args));
+      const createdEditor = makeEditor(
         repo,
         new SessionLog(repo.index, onEditorChanged),
         withNarrationDrafts(domain, repo.directory),
         onEditorChanged,
         () => this.preferences.agentPermissionMode !== 'approval_required',
       );
+      editor = createdEditor;
       const queue = new JobQueue();
       queue.subscribe((job) => {
         repository.index.saveJob(job);
-        if (this.current?.editor === editor) this.broadcast();
+        if (this.current?.editor === createdEditor) this.broadcast();
       });
-      const acp = this.makeHost(editor, queue);
+      const acp = this.makeHost(createdEditor, queue);
       const snapshots = repo.listSnapshots();
-      editor.view();
+      createdEditor.view();
       this.writeConfig({
         ...this.preferences,
         recentWorks: [
@@ -926,21 +974,24 @@ export class WorkbenchHostController {
         ].slice(0, 20),
       });
       const capture = new MacCaptureHost(
-        editor,
+        createdEditor,
         this.options.captureRunner ?? nativeCaptureRunner,
         this.broadcast,
       );
       if (episode) this.course.setActiveEpisode(episode.id);
       this.current = {
-        editor,
+        editor: createdEditor,
         acp,
         queue,
         narration: Promise.resolve(),
         proxyQueue: Promise.resolve(),
         videoProxies: new Map(),
         verifiedAssets: new Map(),
+        rejectedAssets: new Map(),
+        inFlightAssetHashes: new Map(),
         proxyAutoRetries: new Set(),
         reconcilingProxies: false,
+        mayHavePreview: false,
         snapshots,
         capture,
         media: new AbortController(),
@@ -993,30 +1044,40 @@ export class WorkbenchHostController {
     if (this.closed || this.current !== current) throw new Error('原作品已关闭');
     if (current.editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
   }
-  /** 收集当前正式作品与试看投影中的全部视频素材（按素材 ID 去重，试看投影优先覆盖同 ID）。 */
-  private collectActiveVideoAssets(editor: WorkEditor): Map<string, AssetRecord> {
+  /** 收集当前正式作品与试看投影中的全部视频素材（按素材 ID 去重，试看投影优先覆盖同 ID）。仅在可能处于试看态时调用 editor.view()。 */
+  private collectActiveVideoAssets(opened: OpenWork): {
+    videos: Map<string, AssetRecord>;
+    previewCardId: string | undefined;
+  } {
+    const { editor } = opened;
     const videos = new Map<string, AssetRecord>();
     for (const asset of editor.repo.work.assets) {
       if (asset.kind === 'video') videos.set(asset.id, asset);
     }
-    try {
-      const view = editor.view();
-      if (view.status === 'preview') {
-        for (const asset of view.work.assets) {
-          if (asset.kind === 'video') videos.set(asset.id, asset);
+    let previewCardId: string | undefined;
+    if (opened.mayHavePreview) {
+      try {
+        const view = editor.view();
+        if (view.status === 'preview') {
+          previewCardId = view.cardId;
+          for (const asset of view.work.assets) {
+            if (asset.kind === 'video') videos.set(asset.id, asset);
+          }
+        } else {
+          opened.mayHavePreview = false;
         }
+      } catch {
+        // 试看投影暂时无效时回退正式作品清单，避免阻塞广播与状态同步。
       }
-    } catch {
-      // 试看投影暂时无效时回退正式作品清单，避免阻塞广播与状态同步。
     }
-    return videos;
+    return { videos, previewCardId };
   }
   /**
    * 将视频代理状态表与当前作品（含试看投影）的视频素材集合对账：
-   * 缺失或 sha256 已变更的视频素材入队补生成，已不在作品中的条目与过期原件指纹缓存同步清理。
-   * 仅由作品状态变化统一入口、打开作品与修改 FFmpeg 路径调用，内建重入保护，严禁递归触发自身。
+   * 缺失或 sha256 已变更的视频素材入队补生成；试看结束或撤销后暂时不在当前集合中的代理条目保留（getSnapshot 只输出当前集合，避免重做/再次试看重复入队）。
+   * 按 repo.work 引用与试看卡 ID 记忆上次对账结果，未变化时跳过重复对账；内建重入保护，严禁递归触发自身。
    */
-  private reconcileVideoProxies(current: OpenWork, notify = true) {
+  private reconcileVideoProxies(current: OpenWork, notify = true, force = false) {
     if (
       this.closed ||
       this.current !== current ||
@@ -1025,20 +1086,38 @@ export class WorkbenchHostController {
     ) {
       return;
     }
+    const baseWork = current.editor.repo.work;
+    if (
+      !force &&
+      !current.mayHavePreview &&
+      current.lastReconciled &&
+      current.lastReconciled.work === baseWork &&
+      current.lastReconciled.previewCardId === undefined
+    ) {
+      return;
+    }
     current.reconcilingProxies = true;
     let changed = false;
     try {
-      const activeVideos = this.collectActiveVideoAssets(current.editor);
-      for (const assetId of [...current.videoProxies.keys()]) {
-        if (!activeVideos.has(assetId)) {
-          current.videoProxies.delete(assetId);
-          changed = true;
-        }
+      const { videos: activeVideos, previewCardId } = this.collectActiveVideoAssets(current);
+      if (
+        !force &&
+        current.lastReconciled &&
+        current.lastReconciled.work === baseWork &&
+        current.lastReconciled.previewCardId === previewCardId
+      ) {
+        return;
       }
       for (const [assetId, cached] of [...current.verifiedAssets]) {
         const active = activeVideos.get(assetId);
-        if (!active || active.sha256 !== cached.sha256) {
+        if (active && active.sha256 !== cached.sha256) {
           current.verifiedAssets.delete(assetId);
+        }
+      }
+      for (const [assetId, cached] of [...current.rejectedAssets]) {
+        const active = activeVideos.get(assetId);
+        if (active && active.sha256 !== cached.sha256) {
+          current.rejectedAssets.delete(assetId);
         }
       }
       for (const asset of activeVideos.values()) {
@@ -1048,12 +1127,99 @@ export class WorkbenchHostController {
           changed = true;
         }
       }
+      current.lastReconciled = { work: baseWork, previewCardId };
     } finally {
       current.reconcilingProxies = false;
     }
     if (notify && changed && !this.closed && this.current === current) {
       this.broadcast();
     }
+  }
+  /** 仅删除当前作品 `.linetest/proxies/` 下本素材 sha256 前缀命名的代理视频与索引文件，失败不抛出。 */
+  private removeProxyCacheFiles(directory: string, sourceSha256: string) {
+    const stem = `.linetest/proxies/${sourceSha256.slice(0, 16)}`;
+    for (const rel of [`${stem}.720p.mp4`, `${stem}.index.json`]) {
+      try {
+        rmSync(workPath(directory, rel), { force: true });
+      } catch {
+        // 清理损坏或无权限的旧代理文件失败时不阻断自愈重试。
+      }
+    }
+  }
+  /**
+   * 共享原件流式 SHA-256 核验（带正/负缓存与在途去重）：
+   * 同一“素材 ID + sha256 + 物理身份五元组”的并发请求与代理生成复用同一独立句柄哈希任务；
+   * 共享哈希仅随 opened.media.signal（作品关闭/切换）中止，单个请求中止只停止等待而不打断共享哈希。
+   */
+  private async verifyAssetIdentity(
+    opened: OpenWork,
+    asset: AssetRecord,
+    identity: FileIdentity,
+    requestSignal?: AbortSignal,
+  ): Promise<SourceIdentityVerificationResult> {
+    const cached = opened.verifiedAssets.get(asset.id);
+    if (cached && cached.sha256 === asset.sha256 && sameFileIdentity(cached, identity)) {
+      return 'verified';
+    }
+    const rejected = opened.rejectedAssets.get(asset.id);
+    if (rejected && rejected.sha256 === asset.sha256 && sameFileIdentity(rejected, identity)) {
+      return 'mismatch';
+    }
+    opened.media.signal.throwIfAborted();
+    requestSignal?.throwIfAborted();
+    const key = `${asset.id}:${asset.sha256}:${fileIdentityKey(identity)}`;
+    let shared = opened.inFlightAssetHashes.get(key);
+    if (!shared) {
+      const runHash = this.options.hashFileHandle ?? hashFileHandle;
+      const taskRef: { current?: Promise<SourceIdentityVerificationResult> } = {};
+      const run = (async (): Promise<SourceIdentityVerificationResult> => {
+        try {
+          const hashFile = await openRegisteredAssetForRead(opened.editor.repo.directory, asset);
+          try {
+            if (!sameFileIdentity(hashFile.identity, identity)) return 'changed';
+            const digest = await runHash(hashFile.handle, opened.media.signal);
+            const statAfter = await hashFile.handle.stat({ bigint: true });
+            const identityAfter: FileIdentity = {
+              dev: statAfter.dev,
+              ino: statAfter.ino,
+              size: statAfter.size,
+              mtimeNs: statAfter.mtimeNs,
+              ctimeNs: statAfter.ctimeNs,
+            };
+            if (!sameFileIdentity(identity, identityAfter)) return 'changed';
+            const stillValid =
+              !this.closed &&
+              this.current === opened &&
+              !opened.media.signal.aborted &&
+              this.findActiveAsset(opened, asset.id)?.sha256 === asset.sha256;
+            if (digest !== asset.sha256) {
+              if (stillValid) {
+                opened.verifiedAssets.delete(asset.id);
+                opened.rejectedAssets.set(asset.id, { sha256: asset.sha256, ...identity });
+              }
+              return 'mismatch';
+            }
+            if (stillValid) {
+              opened.rejectedAssets.delete(asset.id);
+              opened.verifiedAssets.set(asset.id, { sha256: asset.sha256, ...identity });
+            }
+            return 'verified';
+          } finally {
+            await hashFile.handle.close().catch(() => {});
+          }
+        } finally {
+          if (taskRef.current && opened.inFlightAssetHashes.get(key) === taskRef.current) {
+            opened.inFlightAssetHashes.delete(key);
+          }
+        }
+      })();
+      taskRef.current = run;
+      // 所有请求提前中止时后台共享哈希可能随作品关闭拒绝，挂载空 catch 防止 unhandledRejection。
+      void run.catch(() => {});
+      opened.inFlightAssetHashes.set(key, run);
+      shared = run;
+    }
+    return awaitWithAbort(shared, requestSignal);
   }
   /**
    * 校验已就绪代理条目是否仍与磁盘文件身份一致：
@@ -1140,6 +1306,8 @@ export class WorkbenchHostController {
     const retryKey = `${asset.id}:${asset.sha256}`;
     if (!opened.proxyAutoRetries.has(retryKey)) {
       opened.proxyAutoRetries.add(retryKey);
+      // 重试入队前先删除可能损坏或残缺的代理与索引文件，确保重新生成而非误复用旧缓存。
+      this.removeProxyCacheFiles(opened.editor.repo.directory, asset.sha256);
       this.prepareVideoProxy(opened, asset, true);
     }
   }
@@ -1160,16 +1328,19 @@ export class WorkbenchHostController {
     if (notifyPending && !this.closed && this.current === current) this.broadcast();
     const runProxy = this.options.ensureVideoProxy ?? ensureVideoProxy;
     const directory = current.editor.repo.directory;
-    const ffmpegPath = this.preferences.ffmpegPath;
     const dropStalePending = () => {
-      if (current.videoProxies.get(asset.id)?.state.sourceSha256 === asset.sha256) {
+      const currentEntry = current.videoProxies.get(asset.id);
+      if (
+        currentEntry?.state.status === 'pending' &&
+        currentEntry.state.sourceSha256 === asset.sha256
+      ) {
         current.videoProxies.delete(asset.id);
         this.broadcast();
       }
     };
     const task = current.proxyQueue.then(async () => {
       if (this.closed || this.current !== current || current.media.signal.aborted) return;
-      const latest = this.collectActiveVideoAssets(current.editor).get(asset.id);
+      const latest = this.collectActiveVideoAssets(current).videos.get(asset.id);
       if (!latest || latest.kind !== 'video' || latest.sha256 !== asset.sha256) {
         dropStalePending();
         return;
@@ -1182,23 +1353,27 @@ export class WorkbenchHostController {
         return;
       }
       try {
+        // 任务真正开始执行时再读取当前 FFmpeg 路径，确保排队期间的路径修改对未开始任务生效。
         const result = await runProxy(
           directory,
           latest,
-          ffmpegPath,
+          this.preferences.ffmpegPath,
           current.media.signal,
           (identity) => {
             if (
               !this.closed &&
               this.current === current &&
-              this.collectActiveVideoAssets(current.editor).get(asset.id)?.sha256 === asset.sha256
+              this.collectActiveVideoAssets(current).videos.get(asset.id)?.sha256 === asset.sha256
             ) {
+              current.rejectedAssets.delete(asset.id);
               current.verifiedAssets.set(asset.id, { sha256: asset.sha256, ...identity });
             }
           },
+          (identity, verifySignal) =>
+            this.verifyAssetIdentity(current, latest, identity, verifySignal),
         );
         if (this.closed || this.current !== current || current.media.signal.aborted) return;
-        const still = this.collectActiveVideoAssets(current.editor).get(asset.id);
+        const still = this.collectActiveVideoAssets(current).videos.get(asset.id);
         if (!still || still.kind !== 'video' || still.sha256 !== asset.sha256) {
           dropStalePending();
           return;
@@ -1232,7 +1407,7 @@ export class WorkbenchHostController {
         this.broadcast();
       } catch (error) {
         if (this.closed || this.current !== current || current.media.signal.aborted) return;
-        const still = this.collectActiveVideoAssets(current.editor).get(asset.id);
+        const still = this.collectActiveVideoAssets(current).videos.get(asset.id);
         if (!still || still.kind !== 'video' || still.sha256 !== asset.sha256) {
           dropStalePending();
           return;
@@ -1679,20 +1854,26 @@ export class WorkbenchHostController {
     const directory = this.authorizeCoverDirectory(kind, IdSchema.parse(rawDirectory));
     return this.covers.readCover(kind, directory);
   }
-  private findActiveAsset(editor: WorkEditor, id: string) {
-    const registered = editor.repo.work.assets.find((item) => item.id === id);
+  private findActiveAsset(opened: OpenWork, id: string) {
+    const registered = opened.editor.repo.work.assets.find((item) => item.id === id);
     if (registered) return registered;
-    const view = editor.view();
-    return view.status === 'preview' ? view.work.assets.find((item) => item.id === id) : undefined;
+    if (!opened.mayHavePreview) return undefined;
+    const view = opened.editor.view();
+    if (view.status === 'preview') {
+      return view.work.assets.find((item) => item.id === id);
+    }
+    opened.mayHavePreview = false;
+    return undefined;
   }
   /** 正式素材按清单寻址；待审配音仅在工作台正在试看该卡时可读取。 */
   async readAsset(raw: unknown) {
     const id = IdSchema.parse(raw);
     await this.lifecycle;
-    const editor = this.current?.editor;
-    if (!editor || this.closed) throw new Error('请先打开作品');
+    const opened = this.current;
+    const editor = opened?.editor;
+    if (!opened || !editor || this.closed) throw new Error('请先打开作品');
     const { repo } = editor;
-    const asset = this.findActiveAsset(editor, id);
+    const asset = this.findActiveAsset(opened, id);
     if (!asset) throw new Error('素材未登记');
     if (isDraftNarrationAsset(id) && !repo.work.assets.some((item) => item.id === id)) {
       const { wav } = readNarrationDraft(repo.directory, id);
@@ -1701,15 +1882,15 @@ export class WorkbenchHostController {
     const { mimeType, bytes } = await readAssetBytes(repo.directory, asset);
     if (
       this.closed ||
-      this.current?.editor !== editor ||
-      this.findActiveAsset(editor, id)?.sha256 !== asset.sha256
+      this.current !== opened ||
+      this.findActiveAsset(opened, id)?.sha256 !== asset.sha256
     )
       throw new Error('读取期间作品或素材登记已变更');
     return { mimeType, bytes: new Uint8Array(bytes) };
   }
   /**
    * 仅供主进程只读媒体协议解析当前打开作品中的已登记视频素材或其已就绪代理。
-   * 原件读取必须经同一句柄流式核验 SHA-256（未变时命中身份缓存）并在流读取期间节流复核 fstat；
+   * 原件读取通过共享在途表/正负身份缓存核验 SHA-256，流读取中每块做廉价内存检查，视图/sha256 与 fstat 复核同频节流；
    * 代理读取优先复用磁盘身份未变的缓存索引，校验失败时标记 failed 并广播、返回 not_found 且最多自动重试 1 次。
    */
   async resolveMediaStream(
@@ -1725,56 +1906,51 @@ export class WorkbenchHostController {
     if (!opened || this.closed) return { status: 'forbidden' };
     const { editor } = opened;
     const { repo } = editor;
-    const asset = this.findActiveAsset(editor, id);
+    const asset = this.findActiveAsset(opened, id);
     if (!asset) return { status: 'not_found' };
     if (asset.kind !== 'video') return { status: 'forbidden' };
 
+    const checkAssetStillActive = () =>
+      !this.closed &&
+      this.current === opened &&
+      this.findActiveAsset(opened, id)?.sha256 === asset.sha256;
+
     if (kind === 'asset') {
-      const isStillValid = () =>
-        !this.closed &&
-        this.current === opened &&
-        this.findActiveAsset(editor, id)?.sha256 === asset.sha256;
       try {
         const openedFile = await openRegisteredAssetForRead(repo.directory, asset);
         try {
-          const cached = opened.verifiedAssets.get(id);
-          const cacheHit =
-            cached !== undefined &&
-            cached.sha256 === asset.sha256 &&
-            sameFileIdentity(cached, openedFile.identity);
-          if (!cacheHit) {
-            const hashSignal = signal
-              ? AbortSignal.any([opened.media.signal, signal])
-              : opened.media.signal;
-            const runHash = this.options.hashFileHandle ?? hashFileHandle;
-            const digest = await runHash(openedFile.handle, hashSignal);
-            if (digest !== asset.sha256) {
-              await openedFile.handle.close().catch(() => {});
-              return { status: 'forbidden' };
-            }
-            // 复核同一句柄在流式哈希期间未被改写，再写入身份缓存。
-            const statAfter = await openedFile.handle.stat({ bigint: true });
-            const identityAfter: FileIdentity = {
-              dev: statAfter.dev,
-              ino: statAfter.ino,
-              size: statAfter.size,
-              mtimeNs: statAfter.mtimeNs,
-              ctimeNs: statAfter.ctimeNs,
-            };
-            if (!sameFileIdentity(openedFile.identity, identityAfter)) {
-              await openedFile.handle.close().catch(() => {});
-              return { status: 'forbidden' };
-            }
-            if (isStillValid()) {
-              opened.verifiedAssets.set(id, { sha256: asset.sha256, ...openedFile.identity });
-            }
-          }
-          if (!isStillValid()) {
+          const verification = await this.verifyAssetIdentity(
+            opened,
+            asset,
+            openedFile.identity,
+            signal,
+          );
+          if (verification !== 'verified') {
             await openedFile.handle.close().catch(() => {});
             return { status: 'forbidden' };
           }
+          if (!checkAssetStillActive()) {
+            await openedFile.handle.close().catch(() => {});
+            return { status: 'forbidden' };
+          }
+          const registeredInBase = repo.work.assets.some(
+            (item) => item.id === id && item.sha256 === asset.sha256,
+          );
+          let lastCheckedWork = repo.work;
+          // 每块仅做廉价状态检查（未关闭、未切换及正式作品引用未变）；试看视图与 sha256 复核随 fstat 节流执行。
+          const isStillValid = () => {
+            if (this.closed || this.current !== opened) return false;
+            if (registeredInBase) {
+              if (repo.work === lastCheckedWork) return true;
+              if (!checkAssetStillActive()) return false;
+              lastCheckedWork = repo.work;
+              return true;
+            }
+            return opened.mayHavePreview;
+          };
           const isArchived = asset.location.kind === 'archived';
           const verifyFileUnchanged = async () => {
+            if (!checkAssetStillActive()) return false;
             try {
               const stat = await openedFile.handle.stat({ bigint: true });
               const unchanged =
@@ -1831,17 +2007,37 @@ export class WorkbenchHostController {
       this.handleProxyCorruption(opened, asset);
       return { status: 'not_found' };
     }
-    const isStillValid = () => {
-      if (this.closed || this.current !== opened) return false;
-      const currentAsset = this.findActiveAsset(editor, id);
+    const checkProxyStillActive = () => {
+      if (!checkAssetStillActive()) return false;
       const currentEntry = opened.videoProxies.get(id);
       return (
-        currentAsset?.kind === 'video' &&
-        currentAsset.sha256 === asset.sha256 &&
-        currentEntry?.state.status === 'ready' &&
+        currentEntry === entry &&
+        currentEntry.state.status === 'ready' &&
         currentEntry.state.sourceSha256 === asset.sha256 &&
         currentEntry.proxyPath === readyProxyPath
       );
+    };
+    const registeredInBase = repo.work.assets.some(
+      (item) => item.id === id && item.sha256 === asset.sha256,
+    );
+    let lastCheckedWork = repo.work;
+    const isStillValid = () => {
+      if (this.closed || this.current !== opened) return false;
+      const currentEntry = opened.videoProxies.get(id);
+      if (
+        currentEntry !== entry ||
+        currentEntry.state.status !== 'ready' ||
+        currentEntry.proxyPath !== readyProxyPath
+      ) {
+        return false;
+      }
+      if (registeredInBase) {
+        if (repo.work === lastCheckedWork) return true;
+        if (!checkAssetStillActive()) return false;
+        lastCheckedWork = repo.work;
+        return true;
+      }
+      return opened.mayHavePreview;
     };
     try {
       const openedProxy = await openProxyFileForRead(
@@ -1864,11 +2060,12 @@ export class WorkbenchHostController {
         this.handleProxyCorruption(opened, asset);
         return { status: 'not_found' };
       }
-      if (!isStillValid()) {
+      if (!checkProxyStillActive()) {
         await openedProxy.handle.close().catch(() => {});
         return { status: 'forbidden' };
       }
       const verifyFileUnchanged = async () => {
+        if (!checkProxyStillActive()) return false;
         try {
           const stat = await openedProxy.handle.stat({ bigint: true });
           const unchanged =
@@ -1895,14 +2092,14 @@ export class WorkbenchHostController {
       return { status: 'not_found' };
     }
   }
-  /** 读取当前打开作品中已就绪视频代理的 v2 帧映射索引，不包含任何磁盘路径。 */
+  /** 读取当前打开作品中已就绪视频代理的 v2 帧映射索引，不包含任何磁盘路径；磁盘校验失败时触发坏损自愈。 */
   async readVideoProxyIndex(raw: unknown): Promise<VideoProxyIndex> {
     const id = IdSchema.parse(raw);
     await this.lifecycle;
     const opened = this.current;
     if (!opened || this.closed) throw new Error('请先打开作品');
     const { editor } = opened;
-    const asset = this.findActiveAsset(editor, id);
+    const asset = this.findActiveAsset(opened, id);
     if (!asset) throw new Error('素材未登记');
     if (asset.kind !== 'video') throw new Error('预览代理仅适用于视频素材');
     const entry = opened.videoProxies.get(id);
@@ -1917,13 +2114,16 @@ export class WorkbenchHostController {
     let resolvedIndex = entry.index;
     if (entry.proxyIdentity && entry.indexIdentity) {
       const verified = this.resolveReadyProxyEntry(editor.repo.directory, asset, entry);
-      if (!verified) throw new Error('视频代理尚未就绪');
+      if (!verified) {
+        this.handleProxyCorruption(opened, asset);
+        throw new Error('视频代理尚未就绪');
+      }
       resolvedIndex = verified.index;
     }
     if (
       this.closed ||
       this.current !== opened ||
-      this.findActiveAsset(editor, id)?.sha256 !== asset.sha256
+      this.findActiveAsset(opened, id)?.sha256 !== asset.sha256
     ) {
       throw new Error('读取期间作品或素材登记已变更');
     }
@@ -2176,10 +2376,20 @@ export class WorkbenchHostController {
         const path = req.filePath ?? (await this.options.chooseAssetFile?.());
         if (path) {
           const work = editor.repo.work;
-          const { commands } = await ingestAsset(editor.repo.directory, work, path, req);
+          const { asset, commands, verifiedIdentity } = await ingestAsset(
+            editor.repo.directory,
+            work,
+            path,
+            req,
+          );
           this.assertOpen(current, this.shutdown.signal);
           if (editor.repo.work !== work) throw new Error('导入期间作品已修改，请重试');
           editor.command(commands);
+          // 导入已对原件做过流式 SHA-256，且前后两次 stat 一致时预热身份缓存，避免首播与代理生成重复整段哈希。
+          if (verifiedIdentity && asset.kind === 'video') {
+            current.rejectedAssets.delete(asset.id);
+            current.verifiedAssets.set(asset.id, { sha256: asset.sha256, ...verifiedIdentity });
+          }
         }
       });
     if (req.type === 'reset_session')
@@ -2432,7 +2642,7 @@ export class WorkbenchHostController {
               this.current.proxyAutoRetries.delete(`${assetId}:${entry.state.sourceSha256}`);
             }
           }
-          this.reconcileVideoProxies(this.current, false);
+          this.reconcileVideoProxies(this.current, false, true);
         }
         this.broadcast();
         return;
@@ -2530,8 +2740,16 @@ export class WorkbenchHostController {
       }
       case 'restore_snapshot':
         return editor.edit(repo.readSnapshot(req.snapshotId));
-      case 'review_card':
-        return editor.review(req.cardId, req.action);
+      case 'review_card': {
+        const hadPreview = current.mayHavePreview;
+        if (req.action === 'preview') current.mayHavePreview = true;
+        try {
+          return editor.review(req.cardId, req.action);
+        } catch (error) {
+          current.mayHavePreview = hadPreview;
+          throw error;
+        }
+      }
       case 'tune_card':
         return editor.tune(req.cardId, req.paramId, req.value);
       case 'cancel_job':

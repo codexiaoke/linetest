@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
+  existsSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -667,6 +668,310 @@ it('作品切换、sha256 变更或归档素材被替换为软链/硬链后拒�
     await host.dispatch({ type: 'create_work', title: '作品 B', directory: workB });
     const afterSwitch = await handle(new Request('linetest-media://asset/vid-a'));
     expect(afterSwitch.status).toBe(404);
+  } finally {
+    await host.close();
+  }
+});
+
+it('原件首次哈希在途去重、单请求中止不打断共享哈希、作品关闭中止共享哈希，导入预热与代理生成共享缓存跳过重复哈希', async () => {
+  const root = createTempRoot();
+  const workDir = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'cfg'));
+
+  let releaseHash: (() => void) | undefined;
+  let observedHashSignal: AbortSignal | undefined;
+  const hashSpy = vi.fn(
+    async (fileHandle: Parameters<typeof hashFileHandle>[0], sig?: AbortSignal) => {
+      observedHashSignal = sig;
+      if (releaseHash) {
+        await new Promise<void>((resolve, reject) => {
+          const prev = releaseHash;
+          releaseHash = () => {
+            sig?.removeEventListener('abort', onAbort);
+            prev?.();
+            resolve();
+          };
+          const onAbort = () => reject(sig?.reason ?? new Error('aborted'));
+          if (sig?.aborted) {
+            onAbort();
+            return;
+          }
+          sig?.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+      return hashFileHandle(fileHandle, sig);
+    },
+  );
+
+  const proxyVerifications: Array<Promise<'verified' | 'mismatch' | 'changed'>> = [];
+  const host = new WorkbenchHostController({
+    config,
+    hashFileHandle: hashSpy,
+    ensureVideoProxy: async (
+      _dir,
+      asset,
+      _ffmpegPath,
+      signal,
+      _onVerified,
+      verifySourceIdentity,
+    ) => {
+      if (verifySourceIdentity) {
+        const stat = lstatSync(
+          asset.location.kind === 'archived'
+            ? join(workDir, asset.location.path)
+            : asset.location.path,
+          { bigint: true },
+        );
+        const task = verifySourceIdentity(
+          {
+            dev: stat.dev,
+            ino: stat.ino,
+            size: stat.size,
+            mtimeNs: stat.mtimeNs,
+            ctimeNs: stat.ctimeNs,
+          },
+          signal,
+        );
+        proxyVerifications.push(task);
+        const outcome = await task;
+        if (outcome !== 'verified') return { status: 'failed', reason: '指纹核验未通过' };
+      }
+      const ready = writeReadyProxy(workDir, asset.sha256, 'PROXY-OK');
+      return { status: 'ready', ...ready, reused: false };
+    },
+  });
+  const handle = createMediaProtocolHandler((kind, assetId, signal) =>
+    host.resolveMediaStream(kind, assetId, signal),
+  );
+
+  try {
+    await host.dispatch({ type: 'create_work', title: '在途去重与预热', directory: workDir });
+    mkdirSync(join(workDir, 'assets'), { recursive: true });
+
+    // 1. 同一素材并发 3 个原件请求（先阻塞哈希），只哈希 1 次；中止第 1 个请求不会中止共享哈希，其余 2 个正常返回
+    const data1 = 'CONCURRENT-VIDEO-DATA-01';
+    writeFileSync(join(workDir, 'assets', 'v1.mp4'), data1);
+    const asset1 = AssetRecordSchema.parse({
+      id: 'vid-dedupe',
+      kind: 'video',
+      sha256: sha(data1),
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/v1.mp4' },
+    });
+    releaseHash = () => {};
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset: asset1 } });
+    // 等待后台代理先进入共享哈希，再并发发起 3 个原件请求，全部共享同一在途哈希 Promise
+    await vi.waitFor(() => expect(hashSpy).toHaveBeenCalledTimes(1));
+
+    const abort1 = new AbortController();
+    const req1 = handle(
+      new Request('linetest-media://asset/vid-dedupe', {
+        signal: abort1.signal,
+        headers: { Range: 'bytes=0-9' },
+      }),
+    );
+    const req2 = handle(
+      new Request('linetest-media://asset/vid-dedupe', { headers: { Range: 'bytes=0-9' } }),
+    );
+    const req3 = handle(
+      new Request('linetest-media://asset/vid-dedupe', { headers: { Range: 'bytes=10-15' } }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(hashSpy).toHaveBeenCalledTimes(1);
+
+    // 仅中止第 1 个请求：第 1 个立刻 403，共享哈希信号未被中止
+    abort1.abort(new Error('单请求取消'));
+    expect((await req1).status).toBe(403);
+    expect(observedHashSignal?.aborted).toBe(false);
+
+    // 放行共享哈希：其余 2 个请求与代理生成全部命中同一结果，hashSpy 始终只调 1 次
+    const releaseFirst = releaseHash;
+    releaseHash = undefined;
+    releaseFirst?.();
+    const [res2, res3] = await Promise.all([req2, req3]);
+    expect(res2.status).toBe(206);
+    expect(await res2.text()).toBe('CONCURRENT');
+    expect(res3.status).toBe(206);
+    expect(await res3.text()).toBe('-VIDEO');
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-dedupe']?.status).toBe('ready'),
+    );
+    expect(hashSpy).toHaveBeenCalledTimes(1);
+
+    // 2. 通过 import_asset 导入新视频：导入预热 verifiedAssets，首次原件请求与代理生成均不再调用 hashFileHandle
+    const importedPath = join(root, 'imported.mp4');
+    const importedData = 'IMPORTED-PREWARMED-VIDEO';
+    writeFileSync(importedPath, importedData);
+    await host.dispatch({ type: 'import_asset', filePath: importedPath });
+    const view = host.getSnapshot().view;
+    if (view.status === 'empty') throw new Error('作品未打开');
+    const importedAsset = view.work.assets.find((item) => item.sha256 === sha(importedData));
+    if (!importedAsset) throw new Error('未找到导入视频');
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies[importedAsset.id]?.status).toBe('ready'),
+    );
+    const firstImportedRes = await handle(
+      new Request(`linetest-media://asset/${importedAsset.id}`),
+    );
+    expect(firstImportedRes.status).toBe(200);
+    expect(await firstImportedRes.text()).toBe(importedData);
+    // 导入预热命中后，代理生成和首次原件读取均未触发 hashFileHandle
+    expect(hashSpy).toHaveBeenCalledTimes(1);
+
+    // 3. 作品关闭会中止进行中的共享哈希
+    const data2 = 'CLOSE-ABORT-VIDEO-DATA';
+    writeFileSync(join(workDir, 'assets', 'v2.mp4'), data2);
+    const asset2 = AssetRecordSchema.parse({
+      id: 'vid-close-abort',
+      kind: 'video',
+      sha256: sha(data2),
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/v2.mp4' },
+    });
+    releaseHash = () => {};
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset: asset2 } });
+    await vi.waitFor(() => expect(hashSpy).toHaveBeenCalledTimes(2));
+    const pendingBeforeClose = handle(new Request('linetest-media://asset/vid-close-abort'));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(observedHashSignal?.aborted).toBe(false);
+    await host.dispatch({ type: 'close_work' });
+    expect(observedHashSignal?.aborted).toBe(true);
+    expect((await pendingBeforeClose).status).toBe(403);
+  } finally {
+    releaseHash?.();
+    await host.close();
+  }
+});
+
+it('readVideoProxyIndex 校验失败触发坏损自愈，且自愈重试前删除旧代理与索引文件确保重新生成', async () => {
+  const root = createTempRoot();
+  const workDir = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'cfg'));
+  const sourceText = 'SOURCE-FOR-INDEX-HEAL-AND-CLEANUP';
+  const sourceSha = sha(sourceText);
+  const stem = sourceSha.slice(0, 16);
+  const proxyFile = join(workDir, '.linetest', 'proxies', `${stem}.720p.mp4`);
+  const indexFile = join(workDir, '.linetest', 'proxies', `${stem}.index.json`);
+
+  let filesExistedAtRetryStart: { proxy: boolean; index: boolean } | undefined;
+  let proxyCallCount = 0;
+  const ensureProxySpy = vi.fn(async (dir: string, asset: { sha256: string }) => {
+    proxyCallCount += 1;
+    if (proxyCallCount === 2) {
+      filesExistedAtRetryStart = {
+        proxy: existsSync(proxyFile),
+        index: existsSync(indexFile),
+      };
+    }
+    const ready = writeReadyProxy(dir, asset.sha256, `PROXY-GEN-${proxyCallCount}`);
+    return { status: 'ready' as const, ...ready, reused: false };
+  });
+
+  const host = new WorkbenchHostController({
+    config,
+    ensureVideoProxy: ensureProxySpy,
+  });
+  const observed: Array<VideoProxyState | undefined> = [];
+  const unsubscribe = host.subscribe((snap) => observed.push(snap.videoProxies['vid-idx-heal']));
+  const handle = createMediaProtocolHandler((kind, assetId, signal) =>
+    host.resolveMediaStream(kind, assetId, signal),
+  );
+
+  try {
+    await host.dispatch({ type: 'create_work', title: '索引自愈与坏缓存清理', directory: workDir });
+    mkdirSync(join(workDir, 'assets'), { recursive: true });
+    writeFileSync(join(workDir, 'assets', 'clip.mp4'), sourceText);
+    const asset = AssetRecordSchema.parse({
+      id: 'vid-idx-heal',
+      kind: 'video',
+      sha256: sourceSha,
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/clip.mp4' },
+    });
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-idx-heal']?.status).toBe('ready'),
+    );
+    expect(existsSync(proxyFile)).toBe(true);
+    expect(existsSync(indexFile)).toBe(true);
+
+    // 删除代理视频（但故意保留旧索引文件），调用 readVideoProxyIndex 应触发自愈：
+    // 1. 抛“尚未就绪”错误并广播 failed
+    // 2. 自动重试前将残留的索引与代理文件全部删除，真正重新生成（不复用旧文件）
+    observed.length = 0;
+    rmSync(proxyFile);
+    expect(existsSync(indexFile)).toBe(true);
+    await expect(host.readVideoProxyIndex('vid-idx-heal')).rejects.toThrow('尚未就绪');
+    expect(observed.some((state) => state?.status === 'failed')).toBe(true);
+
+    await vi.waitFor(() => expect(ensureProxySpy).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-idx-heal']?.status).toBe('ready'),
+    );
+    expect(filesExistedAtRetryStart).toEqual({ proxy: false, index: false });
+
+    const healedRes = await handle(new Request('linetest-media://proxy/vid-idx-heal'));
+    expect(healedRes.status).toBe(200);
+    expect(await healedRes.text()).toBe('PROXY-GEN-2');
+
+    // 第二次删除代理后再读索引：变 failed，但同一作品内不再自动重试
+    rmSync(proxyFile);
+    await expect(host.readVideoProxyIndex('vid-idx-heal')).rejects.toThrow('尚未就绪');
+    expect(host.getSnapshot().videoProxies['vid-idx-heal']?.status).toBe('failed');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(ensureProxySpy).toHaveBeenCalledTimes(2);
+  } finally {
+    unsubscribe();
+    await host.close();
+  }
+});
+
+it('原件指纹不符记入负缓存：同一身份重复请求直接 403 不再哈希，身份变化后重新哈希', async () => {
+  const root = createTempRoot();
+  const workDir = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'cfg'));
+  const hashSpy = vi.fn(hashFileHandle);
+
+  const host = new WorkbenchHostController({
+    config,
+    hashFileHandle: hashSpy,
+    ensureVideoProxy: async () => ({ status: 'unavailable', reason: '无 FFmpeg' }),
+  });
+  const handle = createMediaProtocolHandler((kind, assetId, signal) =>
+    host.resolveMediaStream(kind, assetId, signal),
+  );
+
+  try {
+    await host.dispatch({ type: 'create_work', title: '负缓存测试', directory: workDir });
+    mkdirSync(join(workDir, 'assets'), { recursive: true });
+    const clipPath = join(workDir, 'assets', 'tampered.mp4');
+    const expectedContent = 'EXPECTED-GOOD-VIDEO-CONTENT';
+    writeFileSync(clipPath, 'TAMPERED-BAD-CONTENT-1');
+    const asset = AssetRecordSchema.parse({
+      id: 'vid-neg',
+      kind: 'video',
+      sha256: sha(expectedContent),
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/tampered.mp4' },
+    });
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+
+    // 首次请求哈希 1 次并因不符返回 403
+    const first = await handle(new Request('linetest-media://asset/vid-neg'));
+    expect(first.status).toBe(403);
+    expect(hashSpy).toHaveBeenCalledTimes(1);
+
+    // 同一身份的后续请求直接命中负缓存返回 403，不再重复整段哈希
+    const second = await handle(new Request('linetest-media://asset/vid-neg'));
+    expect(second.status).toBe(403);
+    expect(hashSpy).toHaveBeenCalledTimes(1);
+
+    // 文件内容/身份恢复为正确原件后，负缓存失效并重新哈希通过（200）
+    writeFileSync(clipPath, expectedContent);
+    const restored = await handle(new Request('linetest-media://asset/vid-neg'));
+    expect(restored.status).toBe(200);
+    expect(await restored.text()).toBe(expectedContent);
+    expect(hashSpy).toHaveBeenCalledTimes(2);
   } finally {
     await host.close();
   }

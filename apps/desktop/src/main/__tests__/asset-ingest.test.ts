@@ -213,6 +213,8 @@ it('作品目录经符号链接传入时，assets 内素材仍归档为相对路
     });
     expect(insideResult.asset.location).toEqual({ kind: 'archived', path: 'assets/hero.png' });
     expect(insideResult.commands).toEqual([{ type: 'register_asset', asset: insideResult.asset }]);
+    expect(insideResult.verifiedIdentity).toBeDefined();
+    expect(insideResult.verifiedIdentity?.size).toBe(BigInt('synthetic-inside-png'.length));
 
     const outsideResult = await ingestAsset(symlinkWorkDir, work, outsideFile, {
       type: 'import_asset',
@@ -221,6 +223,8 @@ it('作品目录经符号链接传入时，assets 内素材仍归档为相对路
       kind: 'external',
       path: realpathSync.native(outsideFile),
     });
+    expect(outsideResult.verifiedIdentity).toBeDefined();
+    expect(outsideResult.verifiedIdentity?.size).toBe(BigInt('synthetic-outside-png'.length));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

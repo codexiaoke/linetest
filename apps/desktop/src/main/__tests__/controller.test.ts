@@ -27,7 +27,7 @@ import type { VideoProxyResult } from '../proxy-manager.js';
 import { AppConfigStore } from '../config-store.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 import { WorkRepository } from '../work-repository.js';
-import { basicDomain } from '../ports.js';
+import { basicDomain, coreDomain } from '../ports.js';
 import { SessionLog } from '../session-log.js';
 import { WorkEditor } from '../work-editor.js';
 import { withMediaWork, voiceClip, tone, currentWork } from './media-fixtures.js';
@@ -612,6 +612,247 @@ it('代理状态对账覆盖撤销重做、runProxy 异常收敛、撤销 update
     await vi.waitFor(() =>
       expect(host.getSnapshot().videoProxies[assetY.id]?.status).toBe('ready'),
     );
+  } finally {
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('WorkEditor 构造期间同步触发 onEditorChanged 不抛 ReferenceError，且非试看状态对账不多调 editor.view', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-editor-tdz-')));
+  const workDir = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'cfg'));
+  let callbackInvokedInCtor = false;
+  let createdViewSpy: ReturnType<typeof vi.spyOn> | undefined;
+
+  const host = new WorkbenchHostController({
+    config,
+    ensureVideoProxy: async () => ({ status: 'unavailable', reason: '无 FFmpeg' }),
+    createWorkEditor: (...args) => {
+      // 在 WorkEditor 实例赋值回外层变量之前同步触发 onEditorChanged，验证无暂时性死区 ReferenceError。
+      const onChanged = args[3];
+      onChanged();
+      callbackInvokedInCtor = true;
+      const instance = new WorkEditor(...args);
+      createdViewSpy = vi.spyOn(instance, 'view');
+      return instance;
+    },
+  });
+
+  try {
+    await host.dispatch({
+      type: 'create_work',
+      title: '构造回调与对账开销测试',
+      directory: workDir,
+    });
+    expect(callbackInvokedInCtor).toBe(true);
+    expect(host.getSnapshot().view.status).toBe('base');
+
+    // 非试看状态下通过登记素材触发对账（不订阅快照广播），不应额外调用 editor.view()
+    if (!createdViewSpy) throw new Error('未捕获 WorkEditor.view spy');
+    createdViewSpy.mockClear();
+    const asset = AssetRecordSchema.parse({
+      id: 'vid-no-view',
+      kind: 'video',
+      sha256: createHash('sha256').update('no-view').digest('hex'),
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/no-view.mp4' },
+    });
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    expect(createdViewSpy).toHaveBeenCalledTimes(0);
+
+    // 单独调用一次 getSnapshot 只调用 1 次 editor.view()（不再被 videoProxiesSnapshot 二次调用）
+    host.getSnapshot();
+    expect(createdViewSpy).toHaveBeenCalledTimes(1);
+  } finally {
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('入队后修改 FFmpeg 路径使已排队任务采用新路径；撤销重做与试看反复切换不重复入队', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-proxy-n9-n10-')));
+  const workDir = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'cfg'));
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+
+  const gates: Array<{
+    assetId: string;
+    ffmpegPath: string | undefined;
+    resolve: (result: VideoProxyResult) => void;
+  }> = [];
+  const ensureVideoProxy = vi.fn(
+    (_dir: string, asset: { id: string; sha256: string }, ffmpegPath?: string) =>
+      new Promise<VideoProxyResult>((resolve) => {
+        gates.push({ assetId: asset.id, ffmpegPath, resolve });
+      }),
+  );
+
+  const previewVid = AssetRecordSchema.parse({
+    id: 'vid-preview-only',
+    kind: 'video',
+    sha256: sha('video-preview-only'),
+    licenseStatus: 'owned',
+    location: { kind: 'archived', path: 'assets/preview.mp4' },
+  });
+  // 模拟类似配音草稿的试看投影：仅在投影包含该待审视频片段的修改卡时将其注入试看 work.assets。
+  const domainWithPreviewVideo = {
+    ...coreDomain,
+    propose: (
+      work: Parameters<typeof coreDomain.propose>[0],
+      proposal: Parameters<typeof coreDomain.propose>[1],
+    ) => {
+      const hasPreviewClip = proposal.commands.some(
+        (cmd) =>
+          cmd.type === 'add_clip' &&
+          cmd.clip.takes.some(
+            (take) => take.payload.kind === 'media' && take.payload.assetId === previewVid.id,
+          ),
+      );
+      const nextWork =
+        hasPreviewClip && !work.assets.some((a) => a.id === previewVid.id)
+          ? { ...work, assets: [...work.assets, previewVid] }
+          : work;
+      return coreDomain.propose(nextWork, proposal);
+    },
+    apply: (
+      work: Parameters<typeof coreDomain.apply>[0],
+      commands: Parameters<typeof coreDomain.apply>[1],
+      options?: Parameters<typeof coreDomain.apply>[2],
+    ) => {
+      const hasPreviewClip = commands.some(
+        (cmd) =>
+          cmd.type === 'add_clip' &&
+          cmd.clip.takes.some(
+            (take) => take.payload.kind === 'media' && take.payload.assetId === previewVid.id,
+          ),
+      );
+      const nextWork =
+        hasPreviewClip && !work.assets.some((a) => a.id === previewVid.id)
+          ? { ...work, assets: [...work.assets, previewVid] }
+          : work;
+      return coreDomain.apply(nextWork, commands, options);
+    },
+  };
+
+  let editorRef: WorkEditor | undefined;
+  const host = new WorkbenchHostController({
+    config,
+    domain: domainWithPreviewVideo,
+    ensureVideoProxy,
+    createWorkEditor: (...args) => {
+      editorRef = new WorkEditor(...args);
+      return editorRef;
+    },
+  });
+
+  const makeReady = (assetId: string, sourceSha256: string): VideoProxyResult => ({
+    status: 'ready',
+    proxyPath: join(workDir, `.linetest/proxies/${assetId}.720p.mp4`),
+    indexPath: join(workDir, `.linetest/proxies/${assetId}.index.json`),
+    index: {
+      version: 2,
+      sourceSha256,
+      proxySizeBytes: 128,
+      sourceWidthPx: 1920,
+      sourceHeightPx: 1080,
+      ticksPerSecond: TICKS_PER_SECOND,
+      sourceFrameTicks: [0, 2000],
+    },
+    reused: false,
+  });
+
+  try {
+    await host.dispatch({ type: 'create_work', title: 'N9 与 N10 测试', directory: workDir });
+    const vidA = AssetRecordSchema.parse({
+      id: 'vid-a',
+      kind: 'video',
+      sha256: sha('video-a'),
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/a.mp4' },
+    });
+    const vidB = AssetRecordSchema.parse({
+      id: 'vid-b',
+      kind: 'video',
+      sha256: sha('video-b'),
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/b.mp4' },
+    });
+
+    // 1. N9：A 与 B 先后入队，A 执行期间修改 FFmpeg 路径 -> B 开始执行时使用新路径
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset: vidA } });
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset: vidB } });
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    expect(gates[0]?.assetId).toBe('vid-a');
+    expect(gates[0]?.ffmpegPath).toBeUndefined();
+
+    await host.dispatch({ type: 'set_ffmpeg_path', path: '/custom/lgpl/ffmpeg-v2' });
+    gates[0]?.resolve(makeReady('vid-a', vidA.sha256));
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    expect(gates[1]?.assetId).toBe('vid-b');
+    expect(gates[1]?.ffmpegPath).toBe('/custom/lgpl/ffmpeg-v2');
+    gates[1]?.resolve(makeReady('vid-b', vidB.sha256));
+    await vi.waitFor(() => expect(host.getSnapshot().videoProxies['vid-b']?.status).toBe('ready'));
+
+    // 2. N10（撤销再重做）：B 已就绪 -> 撤销 B（快照不输出 B）-> 重做 B（直接复用原 ready 条目，不重复入队）
+    await host.dispatch({ type: 'undo' });
+    expect(host.getSnapshot().videoProxies['vid-b']).toBeUndefined();
+    await host.dispatch({ type: 'redo' });
+    expect(host.getSnapshot().videoProxies['vid-b']?.status).toBe('ready');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ensureVideoProxy).toHaveBeenCalledTimes(2);
+
+    // 3. N10（试看结束后再次试看同一修改卡中的视频素材）：仅首次试看入队，再次试看不重复入队
+    if (!editorRef) throw new Error('未捕获 WorkEditor');
+    const mainTrack = currentWork(host).tracks.find((t) => t.kind === 'main');
+    if (!mainTrack) throw new Error('缺少主画面轨道');
+    const card = editorRef.propose(
+      EditProposalSchema.parse({
+        summary: '添加待审视频片段',
+        commands: [
+          {
+            type: 'add_clip',
+            trackId: mainTrack.id,
+            clip: ClipSchema.parse({
+              id: 'clip-preview-vid',
+              title: '待审视频',
+              range: { startTick: 0, endTick: 60_000 },
+              activeTakeId: 't1',
+              takes: [
+                {
+                  id: 't1',
+                  label: '原件',
+                  payload: { kind: 'media', assetId: previewVid.id, stream: 'visual' },
+                },
+              ],
+            }),
+          },
+        ],
+      }),
+      { requireReview: true },
+    );
+    // 未试看前不入队
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ensureVideoProxy).toHaveBeenCalledTimes(2);
+
+    // 首次试看 -> 入队生成代理并就绪
+    await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'preview' });
+    await vi.waitFor(() => expect(gates).toHaveLength(3));
+    expect(gates[2]?.assetId).toBe('vid-preview-only');
+    gates[2]?.resolve(makeReady('vid-preview-only', previewVid.sha256));
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-preview-only']?.status).toBe('ready'),
+    );
+
+    // 结束试看 -> 快照不再输出待审视频，但内部保留条目
+    await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'end_preview' });
+    expect(host.getSnapshot().videoProxies['vid-preview-only']).toBeUndefined();
+
+    // 再次试看同一卡 -> 立刻为 ready 且不再重复调用 ensureVideoProxy
+    await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'preview' });
+    expect(host.getSnapshot().videoProxies['vid-preview-only']?.status).toBe('ready');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(ensureVideoProxy).toHaveBeenCalledTimes(3);
   } finally {
     await host.close();
     rmSync(root, { recursive: true, force: true });

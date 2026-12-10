@@ -134,17 +134,40 @@ async function probeDuration(path: string) {
   return undefined;
 }
 
-/** 对已由调用方定位的普通媒体流式计算 SHA-256，避免整段视频驻留内存。 */
-export async function fileDigest(path: string) {
+async function fileDigestWithIdentity(
+  path: string,
+): Promise<{ digest: string; identity?: FileIdentity }> {
   const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
-    if (!(await file.stat()).isFile()) throw new Error('只能导入普通文件');
+    const statBefore = await file.stat({ bigint: true });
+    if (!statBefore.isFile()) throw new Error('只能导入普通文件');
     const hash = createHash('sha256');
     for await (const bytes of file.createReadStream({ autoClose: false })) hash.update(bytes);
-    return hash.digest('hex');
+    const digest = hash.digest('hex');
+    const statAfter = await file.stat({ bigint: true });
+    const before: FileIdentity = {
+      dev: statBefore.dev,
+      ino: statBefore.ino,
+      size: statBefore.size,
+      mtimeNs: statBefore.mtimeNs,
+      ctimeNs: statBefore.ctimeNs,
+    };
+    const after: FileIdentity = {
+      dev: statAfter.dev,
+      ino: statAfter.ino,
+      size: statAfter.size,
+      mtimeNs: statAfter.mtimeNs,
+      ctimeNs: statAfter.ctimeNs,
+    };
+    return sameFileIdentity(before, after) ? { digest, identity: before } : { digest };
   } finally {
     await file.close();
   }
+}
+
+/** 对已由调用方定位的普通媒体流式计算 SHA-256，避免整段视频驻留内存。 */
+export async function fileDigest(path: string) {
+  return (await fileDigestWithIdentity(path)).digest;
 }
 
 async function hasOriginal(directory: string, asset: AssetRecord, selected: string) {
@@ -156,7 +179,7 @@ async function hasOriginal(directory: string, asset: AssetRecord, selected: stri
   }
 }
 
-/** 内容指纹流式计算；可选落轨与首次登记作为同一组创作者命令提交。 */
+/** 内容指纹流式计算；可选落轨与首次登记作为同一组创作者命令提交，并在指纹稳定时附带物理身份供上层预热缓存。 */
 export async function ingestAsset(
   directory: string,
   work: WorkDocument,
@@ -165,7 +188,7 @@ export async function ingestAsset(
 ) {
   const file = realpathSync.native(filePath);
   const mime = requireMediaMime(file);
-  const sha256 = await fileDigest(file);
+  const { digest: sha256, identity: fileIdentity } = await fileDigestWithIdentity(file);
   const existing = work.assets.find((asset) => asset.sha256 === sha256);
   const topKind = mime.split('/')[0];
   const mediaKind: AssetRecord['kind'] | undefined =
@@ -180,6 +203,7 @@ export async function ingestAsset(
     (mediaKind === 'image' || mediaKind === 'model_3d' ? undefined : await probeDuration(file));
   const commands: WorkCommand[] = [];
   let asset = existing;
+  let pointsToImportedFile: boolean;
   // 正常重复导入保持原登记。若原件已丢失或换成其他内容，用户选中的同指纹文件可恢复所有旧引用。
   if (!asset || !(await hasOriginal(directory, asset, file))) {
     // 导入文件与作品目录两侧均须先经 realpathSync.native 规范化再求相对路径；
@@ -199,10 +223,19 @@ export async function ingestAsset(
       ...(durationTicks !== undefined && { durationTicks }),
     };
     commands.push({ type: existing ? 'update_asset' : 'register_asset', asset });
+    pointsToImportedFile = true;
+  } else {
+    try {
+      pointsToImportedFile = realpathSync.native(registeredMediaPath(directory, asset)) === file;
+    } catch {
+      pointsToImportedFile = false;
+    }
   }
-  if (request.insertAtTick === undefined) return { asset, commands };
+  const verifiedIdentity = pointsToImportedFile ? fileIdentity : undefined;
+  const baseResult = verifiedIdentity ? { asset, commands, verifiedIdentity } : { asset, commands };
+  if (request.insertAtTick === undefined) return baseResult;
   const trackKind = mediaTrackKind(mediaKind);
-  if (!trackKind) return { asset, commands };
+  if (!trackKind) return baseResult;
   const track = work.tracks.find((t) =>
     request.trackId ? t.id === request.trackId : t.kind === trackKind,
   );
@@ -215,7 +248,7 @@ export async function ingestAsset(
     randomUUID(),
   );
   commands.push({ type: 'add_clip', trackId: track.id, clip });
-  return { asset, commands };
+  return baseResult;
 }
 
 /** 插件字节用内容指纹归档。登记沿用本地导入规则，文件名不由插件控制。 */

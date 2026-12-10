@@ -4,6 +4,13 @@ import { videoMediaUrl, type AssetContent } from '../../shared/state';
 /** 允许极小浮点容差（1e-6 tick ≈ 16.7 ps），吸收 frame * denominator / numerator * 60000 的 IEEE-754 舍入误差。 */
 const SEEK_TICK_EPSILON = 1e-6;
 
+/**
+ * 原件模式 seek 向后微移 0.1 毫秒：Chromium 把 `currentTime` 截断到整微秒、却把帧时间戳就近舍入到微秒，
+ * 帧起点为循环小数（如 30 fps 第 860 帧 28.6666…s）时会落到前一帧。微移远小于任何实际帧间隔（5000 fps 才 0.2 ms），
+ * 与 FFmpeg `-ss` 导出取到同一帧。离屏导出 `offscreen/index.ts` 的 `VIDEO_SEEK_NUDGE_SECONDS` 必须保持一致。
+ */
+export const VIDEO_SEEK_NUDGE_SECONDS = 0.0001;
+
 /** 原件模式（linetest-media://asset/…）loadeddata 超时（60 秒）：首次读取大文件可能等待主进程完成整段 SHA-256 指纹核验。 */
 export const ASSET_LOAD_TIMEOUT_MS = 60_000;
 
@@ -289,7 +296,9 @@ export class VideoFrames {
     const capture = async () => {
       if (this.failureError) throw this.failureError;
       canceled.throwIfAborted();
-      const targetSeconds = this.proxyIndex ? proxySeekSeconds(this.proxyIndex, seconds) : seconds;
+      const targetSeconds = this.proxyIndex
+        ? proxySeekSeconds(this.proxyIndex, seconds)
+        : seconds + VIDEO_SEEK_NUDGE_SECONDS;
       const maxAt =
         Number.isFinite(video.duration) && video.duration > 0
           ? Math.max(0, video.duration - 0.000001)

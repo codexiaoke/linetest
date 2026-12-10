@@ -295,13 +295,16 @@ async function loadVideoAsset(assetId: string, mimeType: string, bytesBase64: st
   }
 }
 
+/** seek 向后微移 0.1 毫秒，避开 Chromium 截断 `currentTime` 落到前一帧；须与预览 `video-frames.ts` 同名常量一致。 */
+const VIDEO_SEEK_NUDGE_SECONDS = 0.0001;
+
 async function decodeVideoFrame(assetId: string, seconds: number) {
   const entry = videoAssets.get(assetId);
   if (!entry) throw new Error('离屏视频素材尚未加载：' + assetId);
   const { video } = entry;
   const maxTime =
     Number.isFinite(video.duration) && video.duration > 0 ? video.duration - 0.0001 : 0;
-  const target = Math.max(0, Math.min(seconds, maxTime));
+  const target = Math.max(0, Math.min(seconds + VIDEO_SEEK_NUDGE_SECONDS, maxTime));
   if (video.seeking || Math.abs(video.currentTime - target) > 0.0001) {
     const seeked = waitVideoEvent(video, 'seeked');
     video.currentTime = target;

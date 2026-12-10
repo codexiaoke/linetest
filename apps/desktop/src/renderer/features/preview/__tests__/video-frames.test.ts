@@ -18,11 +18,15 @@ import {
   PROXY_LOAD_TIMEOUT_MS,
   proxySeekSeconds,
   STALE_SEEK_RETRIES,
+  VIDEO_SEEK_NUDGE_SECONDS,
   VIDEO_SEEK_TIMEOUT_MS,
   VideoFrames,
 } from '../video-frames';
 
 const originalDocument = globalThis.document;
+
+/** 原件模式实际写入 `currentTime` 的秒数（向后微移以避开 Chromium 微秒截断落到前一帧）。 */
+const nudged = (seconds: number) => seconds + VIDEO_SEEK_NUDGE_SECONDS;
 
 interface MockMediaError {
   code?: number;
@@ -272,7 +276,7 @@ it('VideoFrames 在设置 src 前启用 crossOrigin=anonymous，直接走流式�
   expect(videos[0]?.crossOrigin).toBe('anonymous');
   expect(videos[0]?.crossOriginWhenSrcSet).toBe('anonymous');
   expect(videos[0]?.src).toBe('linetest-media://asset/vid-1');
-  expect(videos[0]?.seeks).toEqual([0.25]);
+  expect(videos[0]?.seeks).toEqual([nudged(0.25)]);
   expect(origFrame).toEqual({
     image: 'data:image/jpeg;base64,1280x720',
     widthPx: 1280,
@@ -906,7 +910,7 @@ it('解码器池为每个新建解码器分配互不相同的递增 g，且同�
   await poolA.decodeFrame(content, 'asset', 0.8, undefined, signal);
   expect(videos).toHaveLength(1);
   expect(videos[0]?.srcHistory).toHaveLength(1);
-  expect(videos[0]?.seeks).toEqual([0.1, 0.4, 0.8]);
+  expect(videos[0]?.seeks).toEqual([nudged(0.1), nudged(0.4), nudged(0.8)]);
   const g0 = expectMediaUrlWithGeneration(videos[0]?.src, 'asset', 'vid-gen');
 
   // 2. 切换为代理后创建新解码器，代数递增；多次 seek 仍复用该代理 URL
@@ -1166,7 +1170,7 @@ it('快速拖动残留的过期 seeked 落在本次监听窗口时继续等待�
   const frame = await decoder.frame(2.0, new AbortController().signal);
   expect(frame.image).toBe('data:image/jpeg;base64,1280x720');
   // 只等待、不重发 seek
-  expect(videos[0]?.seeks).toEqual([2.0]);
+  expect(videos[0]?.seeks).toEqual([nudged(2.0)]);
   decoder.dispose();
 });
 
@@ -1195,11 +1199,32 @@ it('seeked 后仍未解出当前帧时重发 seek 补救，补救用尽才报尚
   // 首次 seeked 后 readyState=1，重发一次后就绪
   const frame = await decoder.frame(2.0, signal);
   expect(frame.image).toBe('data:image/jpeg;base64,1280x720');
-  expect(videos[0]?.seeks).toEqual([2.0, 2.0]);
+  expect(videos[0]?.seeks).toEqual([nudged(2.0), nudged(2.0)]);
 
   // 持续未就绪：首发 + STALE_SEEK_RETRIES 次补救后仍未就绪才报错
   notDecodedSeeks = Number.POSITIVE_INFINITY;
   await expect(decoder.frame(3.0, signal)).rejects.toThrow('当前视频帧尚未解码就绪');
-  expect(videos[0]?.seeks.filter((t) => t === 3.0)).toHaveLength(1 + STALE_SEEK_RETRIES);
+  expect(videos[0]?.seeks.filter((t) => t === nudged(3.0))).toHaveLength(1 + STALE_SEEK_RETRIES);
+  decoder.dispose();
+});
+
+it('原件模式 seek 向后微移，循环小数帧起点（30 fps 第 860 帧）不落到前一帧且微移小于任何帧间隔', async () => {
+  const videos = installMockDom(1920, 1080, 60.0);
+  const cache = new AssetCache(async () => ({ mimeType: 'video/mp4', bytes: Uint8Array.of(1) }));
+  const content = cache.get({
+    id: 'vid-nudge',
+    kind: 'video',
+    sha256: 'e'.repeat(64),
+    licenseStatus: 'owned',
+    location: { kind: 'archived', path: 'assets/cfr30.mp4' },
+  });
+  const decoder = new VideoFrames(content);
+  const frameStart = 860 / 30;
+  await decoder.frame(frameStart, new AbortController().signal);
+  const seek = videos[0]?.seeks[0] ?? 0;
+  // Chromium 截断到整微秒后仍不早于就近舍入的帧时间戳 28666667 µs
+  expect(Math.trunc(seek * 1_000_000)).toBeGreaterThanOrEqual(Math.round(frameStart * 1_000_000));
+  // 仍处在第 860 帧区间内，远离下一帧（含 240 fps 素材）
+  expect(seek - frameStart).toBeLessThan(1 / 240 / 2);
   decoder.dispose();
 });

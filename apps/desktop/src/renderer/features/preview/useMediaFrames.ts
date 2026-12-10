@@ -12,7 +12,16 @@ import {
   type AssetContent,
   type VideoProxySource,
 } from '../../shared/state';
-import { VideoFrames, type VideoFramesOptions } from './video-frames';
+import {
+  MEDIA_ERR_DECODE,
+  MEDIA_ERR_SRC_NOT_SUPPORTED,
+  VideoFrameError,
+  VideoFrames,
+  type VideoFramesOptions,
+} from './video-frames';
+
+/** 同一视频素材代理连续发生暂时性失败（超时、网络、中止）达到该上限后拉黑，避免每帧反复重建解码器。 */
+export const MAX_TRANSIENT_PROXY_FAILURES = 3;
 
 interface FrameImages {
   pending: boolean;
@@ -33,8 +42,16 @@ const PENDING = { ...EMPTY, pending: true };
  */
 export class VideoDecoderPool {
   private readonly entries = new Map<AssetContent, VideoDecoderEntry>();
-  /** 记录已发生代理解码失败的“素材 ID + sha256”键；在该组合离开 ready 后再次变为 ready 前不再尝试代理。 */
+  /** 记录已被拉黑的“素材 ID + sha256”键；在该组合离开 ready 后再次变为 ready 前不再尝试代理。 */
   private readonly failedProxyKeys = new Set<string>();
+  /** 记录同一“素材 ID + sha256”连续暂时性代理失败次数（成功或离开 ready 后归零）。 */
+  private readonly transientProxyFailures = new Map<string, number>();
+  /** 记忆上次同步时各素材的“状态 + sha256”指纹，用于识别离开 ready 后重新进入 ready 的转换。 */
+  private readonly proxyStatuses = new Map<string, string>();
+  /** 记忆上次同步时各素材的 ready 代数，用于在主进程快速 failed→ready 批处理时解除拉黑。 */
+  private readonly syncedReadyRevisions = new Map<string, number>();
+  private hasSyncedProxies = false;
+  private latestProxies: Readonly<Record<string, VideoProxyState>> = {};
   private disposed = false;
 
   constructor(
@@ -48,19 +65,106 @@ export class VideoDecoderPool {
     return `${assetId}:${sha256}`;
   }
 
-  /** 根据最新代理状态快照解除已离开 ready 态的降级标记，使代理自愈重建并再次 ready 时可恢复热切换。 */
-  syncProxyStates(proxies: Readonly<Record<string, VideoProxyState>>) {
-    for (const key of [...this.failedProxyKeys]) {
+  private static proxyStatusToken(state: VideoProxyState | undefined): string {
+    return state ? `${state.status}:${state.sourceSha256}` : 'none';
+  }
+
+  /** 判断当前已同步快照中该素材代理是否已不再处于 ready 态。 */
+  private isProxySnapshotNotReady(assetId: string, sha256: string): boolean {
+    if (!this.hasSyncedProxies) return false;
+    const state = this.latestProxies[assetId];
+    return state?.status !== 'ready' || state.sourceSha256 !== sha256;
+  }
+
+  /**
+   * 判定代理失败是否属于需要拉黑的永久性错误：
+   * 渲染层无法从 <video> 元素读取底层自定义协议的 HTTP 404/403 状态码，
+   * 因此仅将 MEDIA_ERR_DECODE、MEDIA_ERR_SRC_NOT_SUPPORTED，或加载失败且快照里状态已不是 ready 判为永久性错误；
+   * 超时、MEDIA_ERR_NETWORK、MEDIA_ERR_ABORTED 在快照仍为 ready 时视为暂时性错误，先重建代理重试一次。
+   */
+  private isPermanentProxyFailure(content: AssetContent, error: unknown): boolean {
+    const snapshotNotReady = this.isProxySnapshotNotReady(content.assetId, content.sha256);
+    if (error instanceof VideoFrameError) {
+      if (
+        error.mediaErrorCode === MEDIA_ERR_DECODE ||
+        error.mediaErrorCode === MEDIA_ERR_SRC_NOT_SUPPORTED
+      ) {
+        return true;
+      }
+      if (error.stage === 'load' && snapshotNotReady) {
+        return true;
+      }
+      return false;
+    }
+    return snapshotNotReady;
+  }
+
+  /** 销毁并移除指定解码器（仅当池中当前槽位仍指向该实例时删除）。 */
+  private evictDecoder(content: AssetContent, decoder: VideoFrames) {
+    decoder.dispose();
+    if (this.entries.get(content)?.decoder === decoder) {
+      this.entries.delete(content);
+    }
+  }
+
+  /** 执行单帧读取；若解码器初始 loadeddata 失败（无论原件或代理模式），立即将其销毁并移出池。 */
+  private async runDecoderFrame(
+    content: AssetContent,
+    decoder: VideoFrames,
+    seconds: number,
+    signal: AbortSignal,
+  ) {
+    try {
+      return await decoder.frame(seconds, signal);
+    } catch (error) {
+      if (decoder.isLoadFailed) {
+        this.evictDecoder(content, decoder);
+      }
+      throw error;
+    }
+  }
+
+  /** 根据最新代理状态快照解除已离开 ready 态或重新进入新 ready 代数的降级/计数标记，使自愈后恢复热切换。 */
+  syncProxyStates(
+    proxies: Readonly<Record<string, VideoProxyState>>,
+    readyRevisions?: Readonly<Record<string, number>>,
+  ) {
+    this.hasSyncedProxies = true;
+    this.latestProxies = proxies;
+    const trackedKeys = new Set([...this.failedProxyKeys, ...this.transientProxyFailures.keys()]);
+    for (const key of trackedKeys) {
       const sep = key.lastIndexOf(':');
       if (sep <= 0) {
         this.failedProxyKeys.delete(key);
+        this.transientProxyFailures.delete(key);
         continue;
       }
       const assetId = key.slice(0, sep);
       const sha256 = key.slice(sep + 1);
       const state = proxies[assetId];
-      if (state?.status !== 'ready' || state.sourceSha256 !== sha256) {
+      const prevStatus = this.proxyStatuses.get(assetId);
+      const nextStatus = VideoDecoderPool.proxyStatusToken(state);
+      const prevRevision = this.syncedReadyRevisions.get(assetId);
+      const nextRevision = readyRevisions?.[assetId];
+      const leftReady = state?.status !== 'ready' || state.sourceSha256 !== sha256;
+      const reenteredReady =
+        !leftReady &&
+        ((prevStatus !== undefined && prevStatus !== nextStatus) ||
+          (prevRevision !== undefined &&
+            nextRevision !== undefined &&
+            nextRevision !== prevRevision));
+      if (leftReady || reenteredReady) {
         this.failedProxyKeys.delete(key);
+        this.transientProxyFailures.delete(key);
+      }
+    }
+    const seenAssetIds = new Set([...this.proxyStatuses.keys(), ...Object.keys(proxies)]);
+    for (const assetId of seenAssetIds) {
+      const state = proxies[assetId];
+      this.proxyStatuses.set(assetId, VideoDecoderPool.proxyStatusToken(state));
+      const rev = readyRevisions?.[assetId];
+      if (rev !== undefined) {
+        this.syncedReadyRevisions.set(assetId, rev);
       }
     }
   }
@@ -86,6 +190,11 @@ export class VideoDecoderPool {
     const effectiveMode: 'asset' | 'proxy' =
       mode === 'proxy' && !this.failedProxyKeys.has(key) ? 'proxy' : 'asset';
     let entry = this.entries.get(content);
+    if (entry?.decoder.isLoadFailed) {
+      entry.decoder.dispose();
+      this.entries.delete(content);
+      entry = undefined;
+    }
     if (effectiveMode === 'asset' && entry?.mode === 'proxy') {
       entry.decoder.dispose();
       this.entries.delete(content);
@@ -98,7 +207,7 @@ export class VideoDecoderPool {
         if (this.disposed) throw new Error('预览已卸载');
         if (index.sourceSha256 === content.sha256) {
           const latest = this.entries.get(content);
-          if (latest?.mode === 'proxy') {
+          if (latest?.mode === 'proxy' && !latest.decoder.isLoadFailed) {
             entry = latest;
           } else {
             // 代理在会话中途就绪时销毁旧的原件解码器，避免继续占用流式连接与解码资源。
@@ -125,8 +234,11 @@ export class VideoDecoderPool {
   }
 
   /**
-   * 为指定视频素材抽取给定秒数的帧；当使用代理解码器加载或取帧失败时，
-   * 自动销毁该代理解码器并移出池、拉黑该素材+sha256，并立即使用原件解码器重试本次请求。
+   * 为指定视频素材抽取给定秒数的帧：
+   * - 原件或代理初始加载失败时，必然把损坏解码器从池中移除，下次请求重建；
+   * - 代理遇永久性错误（DECODE / SRC_NOT_SUPPORTED / 快照已非 ready 时的加载失败）立即拉黑并回退原件；
+   * - 代理遇暂时性错误（超时 / NETWORK / ABORTED）先销毁并用新的代理解码器重试一次，仍失败才本次回退原件，
+   *   连续暂时性失败达上限（MAX_TRANSIENT_PROXY_FAILURES）后拉黑。
    */
   async decodeFrame(
     content: AssetContent,
@@ -135,20 +247,52 @@ export class VideoDecoderPool {
     readIndex: VideoProxySource['readIndex'],
     signal: AbortSignal,
   ) {
+    const key = VideoDecoderPool.proxyKey(content.assetId, content.sha256);
     const decoder = await this.resolve(content, mode, readIndex, signal);
     const currentEntry = this.entries.get(content);
     const usedProxy = currentEntry?.decoder === decoder && currentEntry.mode === 'proxy';
     try {
-      return await decoder.frame(seconds, signal);
+      const frame = await this.runDecoderFrame(content, decoder, seconds, signal);
+      if (usedProxy) this.transientProxyFailures.delete(key);
+      return frame;
     } catch (error) {
       if (!usedProxy || signal.aborted || this.disposed) throw error;
-      decoder.dispose();
-      if (this.entries.get(content)?.decoder === decoder) {
-        this.entries.delete(content);
+      this.evictDecoder(content, decoder);
+      if (this.isPermanentProxyFailure(content, error)) {
+        this.failedProxyKeys.add(key);
+        this.transientProxyFailures.delete(key);
+        const fallback = await this.resolve(content, 'asset', undefined, signal);
+        return this.runDecoderFrame(content, fallback, seconds, signal);
       }
-      this.failedProxyKeys.add(VideoDecoderPool.proxyKey(content.assetId, content.sha256));
-      const fallback = await this.resolve(content, 'asset', undefined, signal);
-      return fallback.frame(seconds, signal);
+      // 暂时性错误：销毁旧代理解码器后立即用新的代理解码器重试一次。
+      const retryDecoder = await this.resolve(content, 'proxy', readIndex, signal);
+      const retryEntry = this.entries.get(content);
+      const retryUsedProxy = retryEntry?.decoder === retryDecoder && retryEntry.mode === 'proxy';
+      if (!retryUsedProxy) {
+        return this.runDecoderFrame(content, retryDecoder, seconds, signal);
+      }
+      try {
+        const retried = await this.runDecoderFrame(content, retryDecoder, seconds, signal);
+        this.transientProxyFailures.delete(key);
+        return retried;
+      } catch (retryError) {
+        if (signal.aborted || this.disposed) throw retryError;
+        this.evictDecoder(content, retryDecoder);
+        if (this.isPermanentProxyFailure(content, retryError)) {
+          this.failedProxyKeys.add(key);
+          this.transientProxyFailures.delete(key);
+        } else {
+          const consecutive = (this.transientProxyFailures.get(key) ?? 0) + 1;
+          if (consecutive >= MAX_TRANSIENT_PROXY_FAILURES) {
+            this.failedProxyKeys.add(key);
+            this.transientProxyFailures.delete(key);
+          } else {
+            this.transientProxyFailures.set(key, consecutive);
+          }
+        }
+        const fallback = await this.resolve(content, 'asset', undefined, signal);
+        return this.runDecoderFrame(content, fallback, seconds, signal);
+      }
     }
   }
 
@@ -158,6 +302,11 @@ export class VideoDecoderPool {
     for (const entry of this.entries.values()) entry.decoder.dispose();
     this.entries.clear();
     this.failedProxyKeys.clear();
+    this.transientProxyFailures.clear();
+    this.proxyStatuses.clear();
+    this.syncedReadyRevisions.clear();
+    this.hasSyncedProxies = false;
+    this.latestProxies = {};
   }
 
   /** 重新激活（供 React StrictMode 二次挂载复用同一状态实例）。 */
@@ -238,11 +387,12 @@ export function useMediaFrames(
         Boolean(proxySource.readIndex)
           ? 'proxy'
           : 'asset';
-      return [[media.assetId, media.sourceFrame, mode]];
+      const readyRev = mode === 'proxy' ? (proxySource.readyRevisions?.[media.assetId] ?? 0) : 0;
+      return [[media.assetId, media.sourceFrame, mode, readyRev]];
     }) ?? [],
   );
   const requests = useMemo<MediaFrameRequest[]>(() => {
-    const tuples: [string, number, 'asset' | 'proxy'][] = JSON.parse(signature);
+    const tuples: [string, number, 'asset' | 'proxy', number][] = JSON.parse(signature);
     return tuples.flatMap(([id, frame, mode]) => {
       const asset = work.assets.find((a) => a.id === id);
       return asset && cache && (asset.kind === 'image' || asset.kind === 'video')
@@ -258,8 +408,8 @@ export function useMediaFrames(
     return () => currentPool.disposeAll();
   }, []);
   useEffect(() => {
-    poolRef.current.syncProxyStates(proxySource.proxies);
-  }, [proxySource.proxies]);
+    poolRef.current.syncProxyStates(proxySource.proxies, proxySource.readyRevisions);
+  }, [proxySource.proxies, proxySource.readyRevisions]);
   useEffect(() => {
     const currentPool = poolRef.current;
     currentPool.retain(new Set(requests.map((r) => r.content)));

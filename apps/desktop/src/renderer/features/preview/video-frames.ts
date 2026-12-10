@@ -4,6 +4,50 @@ import { videoMediaUrl, type AssetContent } from '../../shared/state';
 /** 允许极小浮点容差（1e-6 tick ≈ 16.7 ps），吸收 frame * denominator / numerator * 60000 的 IEEE-754 舍入误差。 */
 const SEEK_TICK_EPSILON = 1e-6;
 
+/** 原件模式（linetest-media://asset/…）loadeddata 超时（60 秒）：首次读取大文件可能等待主进程完成整段 SHA-256 指纹核验。 */
+export const ASSET_LOAD_TIMEOUT_MS = 60_000;
+
+/** 代理模式（linetest-media://proxy/…）loadeddata 超时（10 秒）。 */
+export const PROXY_LOAD_TIMEOUT_MS = 10_000;
+
+/** 单次 seeked 事件等待超时（10 秒）。 */
+export const VIDEO_SEEK_TIMEOUT_MS = 10_000;
+
+/** 标准 HTMLMediaElement MediaError 错误码常量（与 W3C HTML 规范一致，避免测试环境依赖全局 MediaError 构造器）。 */
+export const MEDIA_ERR_ABORTED = 1;
+export const MEDIA_ERR_NETWORK = 2;
+export const MEDIA_ERR_DECODE = 3;
+export const MEDIA_ERR_SRC_NOT_SUPPORTED = 4;
+
+/** 视频解码失败的分类原因。 */
+export type VideoFrameFailureKind = 'media_error' | 'timeout';
+
+/**
+ * 携带底层 MediaError 错误码与失败阶段的视频取帧错误。
+ * 渲染层无法从 <video> 元素读取自定义协议的 HTTP 404/403 状态码，
+ * 因此通过 mediaErrorCode 与 stage 配合主进程代理快照状态来区分永久损坏与暂时性错误。
+ */
+export class VideoFrameError extends Error {
+  readonly kind: VideoFrameFailureKind;
+  readonly stage: 'load' | 'seek';
+  readonly mediaErrorCode: number | undefined;
+
+  constructor(
+    message: string,
+    options: {
+      kind: VideoFrameFailureKind;
+      stage: 'load' | 'seek';
+      mediaErrorCode?: number | undefined;
+    },
+  ) {
+    super(message);
+    this.name = 'VideoFrameError';
+    this.kind = options.kind;
+    this.stage = options.stage;
+    this.mediaErrorCode = options.mediaErrorCode;
+  }
+}
+
 /**
  * 将原件播放时间（秒）换算为 720p 代理视频中的目标播放时间（秒）。
  * 索引数组下标为代理帧号，值为原件显示时间的整数刻度；代理视频以首个视频帧刻度为零点。
@@ -49,7 +93,32 @@ export interface VideoFramesOptions {
   proxyIndex?: VideoProxyIndex;
 }
 
-function mediaEvent(video: HTMLVideoElement, type: string, signal: AbortSignal, start: () => void) {
+function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function mediaEvent(
+  video: HTMLVideoElement,
+  type: string,
+  signal: AbortSignal,
+  timeoutMs: number,
+  stage: 'load' | 'seek',
+  start: () => void,
+) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
     const done = (error?: unknown) => {
@@ -61,9 +130,27 @@ function mediaEvent(video: HTMLVideoElement, type: string, signal: AbortSignal, 
       else resolve();
     };
     const ready = () => done();
-    const failed = () => done(new Error(video.error?.message || '视频解码失败'));
+    const failed = () => {
+      const code = typeof video.error?.code === 'number' ? video.error.code : undefined;
+      done(
+        new VideoFrameError(video.error?.message || '视频解码失败', {
+          kind: 'media_error',
+          stage,
+          mediaErrorCode: code,
+        }),
+      );
+    };
     const aborted = () => done(signal.reason);
-    const timer = setTimeout(() => done(new Error('读取视频帧超时')), 10000);
+    const timer = setTimeout(
+      () =>
+        done(
+          new VideoFrameError('读取视频帧超时', {
+            kind: 'timeout',
+            stage,
+          }),
+        ),
+      timeoutMs,
+    );
     video.addEventListener(type, ready);
     video.addEventListener('error', failed);
     signal.addEventListener('abort', aborted);
@@ -85,6 +172,7 @@ export class VideoFrames {
   private life = new AbortController();
   private proxyIndex: VideoProxyIndex | undefined;
   private ready: Promise<void>;
+  private loadFailed = false;
   private queue = Promise.resolve();
   private frames = new Map<number, string>();
 
@@ -97,16 +185,34 @@ export class VideoFrames {
     this.video.crossOrigin = 'anonymous';
     this.video.muted = true;
     this.video.preload = 'auto';
-    this.ready = mediaEvent(this.video, 'loadeddata', this.life.signal, () => {
-      this.video.src = url;
+    const loadTimeoutMs = this.proxyIndex ? PROXY_LOAD_TIMEOUT_MS : ASSET_LOAD_TIMEOUT_MS;
+    this.ready = mediaEvent(
+      this.video,
+      'loadeddata',
+      this.life.signal,
+      loadTimeoutMs,
+      'load',
+      () => {
+        this.video.src = url;
+      },
+    ).catch((error: unknown) => {
+      this.loadFailed = true;
+      throw error;
     });
+    // 防止解码器销毁或尚未调用 frame() 时 ready 拒绝演变为未处理的 rejection。
+    void this.ready.catch(() => {});
+  }
+
+  /** 标识初始 loadeddata 加载是否已永久失败；失败后的解码器必须移出池并在下次请求重建。 */
+  get isLoadFailed(): boolean {
+    return this.loadFailed;
   }
 
   /** 读取给定原件秒数对应的画面 JPEG 与原件像素尺寸；取消或销毁时会立刻中止等待。 */
   async frame(seconds: number, signal: AbortSignal) {
     const video = this.video;
     const canceled = AbortSignal.any([signal, this.life.signal]);
-    await this.ready;
+    await awaitWithAbort(this.ready, canceled);
     const capture = async () => {
       canceled.throwIfAborted();
       const targetSeconds = this.proxyIndex ? proxySeekSeconds(this.proxyIndex, seconds) : seconds;
@@ -122,7 +228,7 @@ export class VideoFrames {
         return cached;
       }
       if (video.seeking || Math.abs(video.currentTime - at) > 0.000001)
-        await mediaEvent(video, 'seeked', canceled, () => {
+        await mediaEvent(video, 'seeked', canceled, VIDEO_SEEK_TIMEOUT_MS, 'seek', () => {
           video.currentTime = at;
         });
       canceled.throwIfAborted();

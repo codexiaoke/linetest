@@ -9,6 +9,8 @@ import {
 /** 渲染层读取视频代理状态与帧映射索引的只读数据源。 */
 export interface VideoProxySource {
   readonly proxies: Readonly<Record<string, VideoProxyState>>;
+  /** 各视频素材进入 ready 态的递增代数，便于渲染层在主进程快速 failed→ready 批处理后仍能察觉并恢复代理。 */
+  readonly readyRevisions?: Readonly<Record<string, number>>;
   readonly readIndex?: (assetId: string, sourceSha256: string) => Promise<VideoProxyIndex>;
 }
 
@@ -94,8 +96,10 @@ export function attachVideoProxyStore(read?: ReadVideoProxyIndex) {
   activeToken = token;
   const reader = read ? createCachedIndexReader(read) : undefined;
   const readIndex = reader?.readIndex;
+  let previousProxies: Readonly<Record<string, VideoProxyState>> = EMPTY_PROXIES;
+  let readyRevisions: Record<string, number> = {};
   currentProxiesKey = '{}';
-  currentSource = readIndex ? { proxies: EMPTY_PROXIES, readIndex } : EMPTY_SOURCE;
+  currentSource = readIndex ? { proxies: EMPTY_PROXIES, readyRevisions, readIndex } : EMPTY_SOURCE;
   notifyListeners();
 
   return {
@@ -105,10 +109,25 @@ export function attachVideoProxyStore(read?: ReadVideoProxyIndex) {
     update(proxies: Readonly<Record<string, VideoProxyState>>) {
       if (activeToken !== token) return;
       reader?.prune(proxies);
-      const nextKey = JSON.stringify(proxies);
+      let nextRevisions = readyRevisions;
+      for (const [assetId, state] of Object.entries(proxies)) {
+        const previous = previousProxies[assetId];
+        if (
+          state.status === 'ready' &&
+          (previous?.status !== 'ready' || previous.sourceSha256 !== state.sourceSha256)
+        ) {
+          if (nextRevisions === readyRevisions) nextRevisions = { ...readyRevisions };
+          nextRevisions[assetId] = (nextRevisions[assetId] ?? 0) + 1;
+        }
+      }
+      previousProxies = proxies;
+      readyRevisions = nextRevisions;
+      const nextKey = JSON.stringify({ proxies, readyRevisions });
       if (nextKey === currentProxiesKey) return;
       currentProxiesKey = nextKey;
-      currentSource = readIndex ? { proxies, readIndex } : { proxies };
+      currentSource = readIndex
+        ? { proxies, readyRevisions, readIndex }
+        : { proxies, readyRevisions };
       notifyListeners();
     },
     dispose() {

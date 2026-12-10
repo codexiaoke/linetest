@@ -88,8 +88,8 @@ const baseRasterizer = () => {
   };
 };
 
-const wave = (sample = 0) => {
-  const size = 16_000 * 2;
+const wave = (sample = 0, seconds = 2) => {
+  const size = Math.round(8_000 * seconds) * 2;
   const wav = Buffer.alloc(44 + size);
   wav.write('RIFF');
   wav.writeUInt32LE(wav.length - 8, 4);
@@ -484,6 +484,111 @@ it('批量配音保留旧稿，逐句排时并同步主画，只提交一张可�
       },
     },
   ]);
+  expect(f.host.getSnapshot().undoCount).toBe(beforeUndo + 1);
+  await f.host.dispatch({ type: 'undo' });
+  expect(f.manifest()).toBe(before);
+});
+
+it('批量配音真实 WAV 短于占位时，ripple 收拢空白并同步收缩主画、叠加轨与转场，compress_gaps 保持总长', async () => {
+  const f = await openWork();
+  const sec = (s: number) => Math.round(s * 60_000);
+  const transition = {
+    id: 'fade-1-2',
+    fromClipId: 'shot-1',
+    toClipId: 'shot-2',
+    kind: 'fade' as const,
+    durationTicks: sec(0.4),
+  };
+  await f.command([
+    add('main', clip('shot-1', primitive, sec(0), sec(6))),
+    add('main', clip('shot-2', primitive, sec(5.6), sec(11.6))),
+    add('main', clip('shot-3', primitive, sec(11.6), sec(17.6))),
+    add('main', clip('outro', primitive, sec(17.6), sec(20.6))),
+    { type: 'add_transition', transition },
+    narration('v1', '第一句短配音。', sec(0), sec(5.6)),
+    narration('v2', '第二句短配音。', sec(6), sec(11.1)),
+    narration('v3', '第三句短配音。', sec(11.6), sec(17.6)),
+    add('overlay', clip('ov-shot2', primitive, sec(7), sec(9))),
+    add('overlay', clip('ov-watermark', primitive, sec(0), sec(20.6))),
+    { type: 'add_track', track: { id: 'bgm', kind: 'audio', title: '底乐' } },
+    add('bgm', clip('bgm-bed', primitive, sec(0), sec(20.6))),
+  ]);
+  const durationsByText: Record<string, number> = {
+    '第一句短配音。': 3.6,
+    '第二句短配音。': 3.1,
+    '第三句短配音。': 4.0,
+  };
+  f.synthesizer.mockImplementation(async (text: string) =>
+    wave((text.codePointAt(0) ?? 0) % 32_768, durationsByText[text] ?? 2),
+  );
+
+  // 先验证 compress_gaps：旁白各自缩短但后段不前移，主画不收缩以保持总长，拒绝后恢复原状
+  const before = f.manifest();
+  const compress = await f.call('batch_synthesize_narration', {
+    clipIds: ['v1', 'v2', 'v3'],
+    retimeStrategy: 'compress_gaps',
+    syncVisualTrack: true,
+  });
+  expect(compress).toMatchObject({
+    card: { status: 'pending' },
+    synthesizedClipIds: ['v1', 'v2', 'v3'],
+    durationByClip: { v1: sec(3.6), v2: sec(3.1), v3: sec(4) },
+    visualSynced: false,
+  });
+  await f.review(compress.card.cardId, 'preview');
+  const compressView = f.host.getSnapshot().view;
+  expect(compressView.status).toBe('preview');
+  if (compressView.status !== 'preview') throw Error('缺少 compress_gaps 投影');
+  expect(
+    compressView.work.tracks
+      .find(({ id }) => id === 'voice')
+      ?.clips.map(({ id, range }) => [id, range.startTick, range.endTick]),
+  ).toEqual([
+    ['v1', sec(0), sec(3.6)],
+    ['v2', sec(6), sec(9.1)],
+    ['v3', sec(11.6), sec(15.6)],
+  ]);
+  await f.review(compress.card.cardId, 'reject');
+  expect(f.manifest()).toBe(before);
+
+  // 再验证默认 ripple + syncVisualTrack: true：单卡收拢空白并同步收缩主画与所属叠加轨
+  const beforeUndo = f.host.getSnapshot().undoCount;
+  const result = await f.call('batch_synthesize_narration', {
+    clipIds: ['v1', 'v2', 'v3'],
+    retimeStrategy: 'ripple',
+    syncVisualTrack: true,
+  });
+  expect(result).toMatchObject({
+    card: { status: 'pending' },
+    synthesizedClipIds: ['v1', 'v2', 'v3'],
+    durationByClip: { v1: sec(3.6), v2: sec(3.1), v3: sec(4) },
+    visualSynced: true,
+  });
+  expect(f.manifest()).toBe(before);
+
+  await f.review(result.card.cardId, 'accept');
+  const accepted = f.work();
+  const rangesOf = (trackId: string) =>
+    accepted.tracks
+      .find(({ id }) => id === trackId)
+      ?.clips.map(({ id, range }) => [id, range.startTick, range.endTick]);
+  expect(rangesOf('voice')).toEqual([
+    ['v1', sec(0), sec(3.6)],
+    ['v2', sec(4), sec(7.1)],
+    ['v3', sec(7.6), sec(11.6)],
+  ]);
+  expect(rangesOf('main')).toEqual([
+    ['shot-1', sec(0), sec(4)],
+    ['shot-2', sec(3.6), sec(7.6)],
+    ['shot-3', sec(7.6), sec(11.6)],
+    ['outro', sec(11.6), sec(14.6)],
+  ]);
+  expect(rangesOf('overlay')).toEqual([
+    ['ov-shot2', sec(5), sec(7)],
+    ['ov-watermark', sec(0), sec(20.6)],
+  ]);
+  expect(rangesOf('bgm')).toEqual([['bgm-bed', sec(0), sec(20.6)]]);
+  expect(accepted.transitions).toEqual([transition]);
   expect(f.host.getSnapshot().undoCount).toBe(beforeUndo + 1);
   await f.host.dispatch({ type: 'undo' });
   expect(f.manifest()).toBe(before);

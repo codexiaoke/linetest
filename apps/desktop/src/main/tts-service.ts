@@ -777,13 +777,19 @@ export function retimeNarration(
   );
   if (plan.blockedByLockedClipIds.length)
     throw new Error('旁白排时受定稿锁阻挡：' + plan.blockedByLockedClipIds.join('、'));
+  const oldDuration = endTick - startTick;
+  const trimTarget: WorkCommand | undefined =
+    oldDuration === durationTicks
+      ? undefined
+      : {
+          type: 'trim_clip',
+          clipId: clip.id,
+          range: { startTick, endTick: startTick + durationTicks },
+        };
+  // 缩短时先裁短目标再前移后续片段，变长时先顺延后续片段再延展目标，全过程同轨零瞬态重叠。
+  if (trimTarget && durationTicks < oldDuration) add(trimTarget);
   for (const command of plan.commands) add(command);
-  if (endTick - startTick !== durationTicks)
-    add({
-      type: 'trim_clip',
-      clipId: clip.id,
-      range: { startTick, endTick: startTick + durationTicks },
-    });
+  if (trimTarget && durationTicks > oldDuration) add(trimTarget);
 
   const starts = new Map<string, number>();
   let nextStart = startTick + durationTicks;
@@ -1101,7 +1107,10 @@ export async function batchSynthesizeNarrationDraft(
 
   let visualSynced = false;
   if (input.syncVisualTrack !== false) {
-    const sync = planVisualSyncToNarration(work, draft, synthesizedClipIds);
+    // 仅在 ripple 策略下随旁白收缩收拢主画；compress_gaps 保持总长不变，只响应溢出延展。
+    const sync = planVisualSyncToNarration(work, draft, synthesizedClipIds, {
+      allowShrink: options.retimeStrategy === 'ripple',
+    });
     if (sync.blockedByLockedClipIds.length)
       throw new Error(
         '主画同步受定稿锁阻挡，请先解锁片段：' + sync.blockedByLockedClipIds.join('、'),

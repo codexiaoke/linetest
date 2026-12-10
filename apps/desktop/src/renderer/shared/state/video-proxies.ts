@@ -19,9 +19,26 @@ const EMPTY_SOURCE: VideoProxySource = Object.freeze({ proxies: EMPTY_PROXIES })
 
 type ReadVideoProxyIndex = NonNullable<DesktopBridgeApi['readVideoProxyIndex']>;
 
-/** 构造只读自定义媒体协议地址；只编码素材 ID，严禁携带任何文件路径。 */
-export function videoMediaUrl(kind: 'asset' | 'proxy', assetId: string): string {
-  return `${LINETEST_MEDIA_SCHEME}://${kind}/${encodeURIComponent(assetId)}`;
+/** 主进程协议层接受的查询参数 `g` 最大值（15 位十进制非负整数上限）。 */
+const MAX_MEDIA_GENERATION = 999_999_999_999_999;
+
+/**
+ * 构造只读自定义媒体协议地址；只编码素材 ID，严禁携带任何文件路径。
+ * 传入非负整数 `generation` 时拼入 `?g=<generation>`：Chromium `<video>` 媒体缓存无视
+ * `Cache-Control: no-store`，会按完整 URL 复用历史正向数据与 403/404 负向状态，
+ * 每次新建解码器分配递增代数可确保绕过旧缓存、如实反映磁盘最新状态。
+ */
+export function videoMediaUrl(
+  kind: 'asset' | 'proxy',
+  assetId: string,
+  generation?: number,
+): string {
+  const base = `${LINETEST_MEDIA_SCHEME}://${kind}/${encodeURIComponent(assetId)}`;
+  if (generation === undefined) return base;
+  if (!Number.isSafeInteger(generation) || generation < 0 || generation > MAX_MEDIA_GENERATION) {
+    throw new RangeError('媒体加载代数必须是非负整数');
+  }
+  return `${base}?g=${generation}`;
 }
 
 let activeToken: symbol | undefined;

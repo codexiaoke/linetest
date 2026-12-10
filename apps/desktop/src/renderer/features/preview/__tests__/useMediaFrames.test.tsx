@@ -2,11 +2,17 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { TICKS_PER_SECOND, type VideoProxyIndex } from '@linetest/contracts';
-import type { EvaluatedFrame, ProjectedWork } from '@linetest/scene-runtime';
+import {
+  prepareWorkScenes,
+  type EvaluatedFrame,
+  type PreparedWorkScenes,
+  type ProjectedWork,
+} from '@linetest/scene-runtime';
 import { AssetCache, AssetReaderContext } from '../../../shared/state';
 import { attachVideoProxyStore } from '../../../shared/state/video-proxies';
-import { useMediaFrames } from '../useMediaFrames';
-import { MEDIA_ERR_SRC_NOT_SUPPORTED } from '../video-frames';
+import { ASSET_RELOAD_BACKOFF_INITIAL_MS, useMediaFrames } from '../useMediaFrames';
+import { useSceneFrame } from '../useSceneFrame';
+import { MEDIA_ERR_NETWORK, MEDIA_ERR_SRC_NOT_SUPPORTED } from '../video-frames';
 
 const originalDocument = globalThis.document;
 const originalWindow = globalThis.window;
@@ -151,8 +157,25 @@ function createMiniText(text: string, doc: MiniDocument | null): MiniNode {
   return node;
 }
 
+/** 断言 URL 符合 `linetest-media://<kind>/<assetId>?g=<非负整数>` 并返回代数数值。 */
+function expectMediaUrlWithGeneration(
+  src: string | undefined,
+  kind: 'asset' | 'proxy',
+  assetId: string,
+): number {
+  expect(src).toBeDefined();
+  const prefix = `linetest-media://${kind}/${encodeURIComponent(assetId)}?g=`;
+  expect(src?.startsWith(prefix)).toBe(true);
+  const rawGen = src?.slice(prefix.length) ?? '';
+  expect(rawGen).toMatch(/^\d{1,15}$/);
+  return Number(rawGen);
+}
+
 /** 搭建供 React 19 createRoot 在 Node 环境真实挂载的轻量 DOM，并拦截 <video> 以便精确控制事件与快照顺序。 */
-function installReactDomShim(onVideoSrcSet: (video: ControllableVideo, src: string) => void) {
+function installReactDomShim(
+  onVideoSrcSet: (video: ControllableVideo, src: string) => void,
+  onVideoSeek?: (video: ControllableVideo, nextTime: number) => boolean | void,
+) {
   const videos: ControllableVideo[] = [];
   const doc: MiniDocument = {
     nodeType: 9,
@@ -201,6 +224,11 @@ function installReactDomShim(onVideoSrcSet: (video: ControllableVideo, src: stri
           },
           set currentTime(next: number) {
             timeValue = next;
+            if (onVideoSeek?.(video, next) === false) {
+              video.seeking = true;
+              return;
+            }
+            video.seeking = false;
             queueMicrotask(() => emit('seeked'));
           },
           emitLoaded() {
@@ -228,6 +256,7 @@ function installReactDomShim(onVideoSrcSet: (video: ControllableVideo, src: stri
             }
           },
           load() {
+            video.error = null;
             video.loadedCount += 1;
           },
         };
@@ -253,11 +282,14 @@ function installReactDomShim(onVideoSrcSet: (video: ControllableVideo, src: stri
   doc.documentElement = html;
   doc.body = body;
 
+  class MockNode {
+    static ELEMENT_NODE = 1;
+  }
   const win = {
     document: doc,
     addEventListener() {},
     removeEventListener() {},
-    Node: { ELEMENT_NODE: 1 },
+    Node: MockNode,
     HTMLIFrameElement: class {},
   };
   doc.defaultView = win;
@@ -442,7 +474,7 @@ it('真实 React 渲染（错误先到）：代理 404 错误先于 failed 快�
     expect(container.textContent).toBe('1920x1080');
     expect(videos[0]?.src).toBe('');
     expect(videos[0]?.removedSrc).toBe(true);
-    expect(videos[1]?.src).toBe(`linetest-media://asset/${assetId}`);
+    const assetGen = expectMediaUrlWithGeneration(videos[1]?.src, 'asset', assetId);
 
     // 2. 主进程随后广播 failed -> pending -> ready（此时代理已修复）-> 恢复切换回代理（3840x2160）
     failProxy = false;
@@ -470,7 +502,8 @@ it('真实 React 渲染（错误先到）：代理 404 错误先于 failed 快�
     });
     expect(report).not.toHaveBeenCalled();
     expect(container.textContent).toBe('3840x2160');
-    expect(videos.at(-1)?.src).toBe(`linetest-media://proxy/${assetId}`);
+    const recoveredProxyGen = expectMediaUrlWithGeneration(videos.at(-1)?.src, 'proxy', assetId);
+    expect(recoveredProxyGen).toBeGreaterThan(assetGen);
   } finally {
     await act(async () => {
       root.unmount();
@@ -546,7 +579,7 @@ it('真实 React 渲染（错误先到 + failed→ready 同批推送）：凭借
     });
     expect(report).not.toHaveBeenCalled();
     expect(container.textContent).toBe('3840x2160');
-    expect(videos.at(-1)?.src).toBe(`linetest-media://proxy/${assetId}`);
+    expectMediaUrlWithGeneration(videos.at(-1)?.src, 'proxy', assetId);
   } finally {
     await act(async () => {
       root.unmount();
@@ -635,11 +668,197 @@ it('真实 React 渲染（快照先到）：failed 快照先于代理 error 事�
     });
     expect(report).not.toHaveBeenCalled();
     expect(container.textContent).toBe('3840x2160');
-    expect(videos.at(-1)?.src).toBe(`linetest-media://proxy/${assetId}`);
+    expectMediaUrlWithGeneration(videos.at(-1)?.src, 'proxy', assetId);
   } finally {
     await act(async () => {
       root.unmount();
     });
     store.dispose();
+  }
+});
+
+function SceneFrameHarness(props: {
+  work: ProjectedWork;
+  scene: PreparedWorkScenes;
+  frame: number;
+  report: (e: unknown) => void;
+}) {
+  const state = useSceneFrame(
+    props.work,
+    props.scene,
+    props.frame,
+    false,
+    { aspectRatio: '16:9', widthPx: 1920, heightPx: 1080 },
+    null,
+    undefined,
+    props.report,
+  );
+  return <div>{state.svg}</div>;
+}
+
+it('预览取帧失败时回到“素材帧待解码”空态，不继续展示上一帧的旧画面', async () => {
+  const assetId = 'vid-stale-frame';
+  const sha = 'f'.repeat(64);
+  const visualTheme = {
+    background: '#000000',
+    foreground: '#ffffff',
+    accent: '#3b82f6',
+    fontFamily: 'sans-serif',
+  } as const;
+  const durationTicks = 20 * TICKS_PER_SECOND;
+  const work: ProjectedWork = {
+    schemaVersion: 1,
+    metadata: { id: 'work-stale-check', title: '取帧失败防旧帧测试' },
+    aspectRatio: '16:9',
+    fps: { numerator: 30, denominator: 1 },
+    visualTheme,
+    assets: [
+      {
+        id: assetId,
+        kind: 'video',
+        sha256: sha,
+        durationTicks,
+        licenseStatus: 'owned',
+        location: { kind: 'archived', path: 'assets/demo.mp4' },
+      },
+    ],
+    tracks: [
+      {
+        id: 'main',
+        kind: 'main',
+        title: '主画',
+        clips: [
+          {
+            id: 'clip-1',
+            title: '视频片段',
+            range: { startTick: 0, endTick: durationTicks },
+            cues: [],
+            aspectOverrides: {},
+            activeTakeId: 'take-1',
+            takes: [
+              {
+                id: 'take-1',
+                label: '原片',
+                payload: { kind: 'media', assetId, stream: 'visual' },
+              },
+            ],
+            locks: { locked: false, elementIds: [] },
+            effects: [],
+            provenance: [],
+          },
+        ],
+      },
+    ],
+    transitions: [],
+    annotations: [],
+    audioMix: { duckingEnabled: true, duckingGainDb: -8 },
+    pronunciationDict: [],
+  };
+  const scene = await prepareWorkScenes(work, {
+    clips: [
+      {
+        clipId: 'clip-1',
+        trackId: 'main',
+        range: { startTick: 0, endTick: durationTicks },
+        startFrame: 0,
+        endFrame: 600,
+      },
+    ],
+    unresolved: [],
+  });
+
+  let fakeNow = 0;
+  vi.spyOn(performance, 'now').mockImplementation(() => fakeNow);
+  let diskCorrupted = false;
+  const srcHistory: string[] = [];
+  const { container, videos } = installReactDomShim(
+    (video, src) => {
+      srcHistory.push(src);
+      video.duration = 20.0;
+      if (diskCorrupted) {
+        queueMicrotask(() => video.emitError('原件 403', MEDIA_ERR_SRC_NOT_SUPPORTED));
+      } else {
+        queueMicrotask(() => video.emitLoaded());
+      }
+    },
+    (video, nextTime) => {
+      // 模拟在 F30 (1.0s) 正常出帧后，磁盘被改写并拖到 13.5s (F406) 遇到 403 触发 error 事件
+      if (diskCorrupted && nextTime > 5) {
+        queueMicrotask(() => video.emitError('Range 403', MEDIA_ERR_NETWORK));
+        return false;
+      }
+      return true;
+    },
+  );
+
+  const cache = new AssetCache(async () => ({ mimeType: 'video/mp4', bytes: Uint8Array.of(1) }));
+  const report = vi.fn();
+  const root = createRoot(container);
+
+  try {
+    // 1. F30 正常解码出图，SVG 包含真实位图且不含“素材帧待解码”
+    await act(async () => {
+      root.render(
+        <AssetReaderContext.Provider value={cache}>
+          <SceneFrameHarness work={work} scene={scene} frame={30} report={report} />
+        </AssetReaderContext.Provider>,
+      );
+      await flushMicrotasks(16);
+    });
+    expect(report).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('data:image/jpeg;base64,1280x720');
+    expect(container.textContent).not.toContain('素材帧待解码');
+    expect(videos).toHaveLength(1);
+    const firstGen = expectMediaUrlWithGeneration(srcHistory[0], 'asset', assetId);
+
+    // 2. 磁盘被改写后切到 F406 触发 loadeddata 后 error -> 必须立刻回到“素材帧待解码”，绝不能保留 F30 旧图
+    diskCorrupted = true;
+    await act(async () => {
+      root.render(
+        <AssetReaderContext.Provider value={cache}>
+          <SceneFrameHarness work={work} scene={scene} frame={406} report={report} />
+        </AssetReaderContext.Provider>,
+      );
+      await flushMicrotasks(16);
+    });
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(videos[0]?.removedSrc).toBe(true);
+    expect(container.textContent).toContain('素材帧待解码');
+    expect(container.textContent).not.toContain('data:image/jpeg;base64,1280x720');
+
+    // 3. 退避窗口内切到 F407 -> 仍展示“素材帧待解码”，不展示 F30，也不重建 <video>
+    fakeNow += ASSET_RELOAD_BACKOFF_INITIAL_MS - 1;
+    await act(async () => {
+      root.render(
+        <AssetReaderContext.Provider value={cache}>
+          <SceneFrameHarness work={work} scene={scene} frame={407} report={report} />
+        </AssetReaderContext.Provider>,
+      );
+      await flushMicrotasks(16);
+    });
+    expect(videos).toHaveLength(1);
+    expect(container.textContent).toContain('素材帧待解码');
+    expect(container.textContent).not.toContain('data:image/jpeg;base64,1280x720');
+
+    // 4. 磁盘恢复且退避到期后切到 F408 -> 用新代数 g 重建 <video> 并恢复真实画面
+    diskCorrupted = false;
+    fakeNow += 1;
+    await act(async () => {
+      root.render(
+        <AssetReaderContext.Provider value={cache}>
+          <SceneFrameHarness work={work} scene={scene} frame={408} report={report} />
+        </AssetReaderContext.Provider>,
+      );
+      await flushMicrotasks(16);
+    });
+    expect(videos).toHaveLength(2);
+    const secondGen = expectMediaUrlWithGeneration(srcHistory[1], 'asset', assetId);
+    expect(secondGen).toBeGreaterThan(firstGen);
+    expect(container.textContent).toContain('data:image/jpeg;base64,1280x720');
+    expect(container.textContent).not.toContain('素材帧待解码');
+  } finally {
+    await act(async () => {
+      root.unmount();
+    });
   }
 });

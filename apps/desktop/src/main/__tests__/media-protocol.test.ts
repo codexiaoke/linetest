@@ -29,8 +29,10 @@ import { hashFileHandle } from '../asset-ingest.js';
 import { AppConfigStore } from '../config-store.js';
 import {
   createMediaProtocolHandler,
+  MEDIA_ERROR_HEADER,
   parseByteRange,
   parseMediaProtocolUrl,
+  type MediaProtocolErrorCode,
 } from '../media-protocol.js';
 import { readReadyVideoProxy } from '../proxy-manager.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
@@ -77,7 +79,29 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-it('协议地址只接受 asset/proxy 与单个合法 ID，拒绝路径片段与穿越', () => {
+/** 断言非 2xx 媒体协议错误响应返回空正文，并携带统一错误码头、no-store 与 CORS 头，绝不泄露本机路径。 */
+async function expectMediaErrorResponse(
+  res: Response,
+  expectedStatus: number,
+  expectedCode: MediaProtocolErrorCode,
+  forbiddenSubstrings: readonly string[] = [],
+) {
+  expect(res.status).toBe(expectedStatus);
+  expect(res.headers.get(MEDIA_ERROR_HEADER)).toBe(expectedCode);
+  expect(res.headers.get('content-type')).toBe('text/plain; charset=utf-8');
+  expect(res.headers.get('content-length')).toBe('0');
+  expect(res.headers.get('cache-control')).toBe('no-store');
+  expect(res.headers.get('access-control-allow-origin')).toBe('*');
+  expect(res.headers.get('access-control-expose-headers')).toBe(MEDIA_ERROR_HEADER);
+  const bytes = await res.arrayBuffer();
+  expect(bytes.byteLength).toBe(0);
+  const headerValues = [...res.headers.values()].join('\n');
+  for (const forbidden of forbiddenSubstrings) {
+    expect(headerValues).not.toContain(forbidden);
+  }
+}
+
+it('协议地址只接受 asset/proxy、单个合法 ID 与可选代数查询参数 g，拒绝其余查询串、片段与穿越', () => {
   expect(parseMediaProtocolUrl('linetest-media://asset/video-1')).toEqual({
     kind: 'asset',
     assetId: 'video-1',
@@ -85,6 +109,18 @@ it('协议地址只接受 asset/proxy 与单个合法 ID，拒绝路径片段与
   expect(parseMediaProtocolUrl('linetest-media://proxy/clip_02')).toEqual({
     kind: 'proxy',
     assetId: 'clip_02',
+  });
+  expect(parseMediaProtocolUrl('linetest-media://asset/video-1?g=0')).toEqual({
+    kind: 'asset',
+    assetId: 'video-1',
+  });
+  expect(parseMediaProtocolUrl('linetest-media://proxy/clip_02?g=123')).toEqual({
+    kind: 'proxy',
+    assetId: 'clip_02',
+  });
+  expect(parseMediaProtocolUrl('linetest-media://asset/video-1?g=123456789012345')).toEqual({
+    kind: 'asset',
+    assetId: 'video-1',
   });
   for (const bad of [
     'linetest-media://asset/',
@@ -96,8 +132,18 @@ it('协议地址只接受 asset/proxy 与单个合法 ID，拒绝路径片段与
     'linetest-media://asset/foo%2Fbar',
     'linetest-media://asset/foo%5Cbar',
     'linetest-media://asset/foo%00bar',
+    'linetest-media://asset/video-1?',
+    'linetest-media://asset/video-1?g=',
+    'linetest-media://asset/video-1?g=abc',
+    'linetest-media://asset/video-1?g=-1',
+    'linetest-media://asset/video-1?G=1',
+    'linetest-media://asset/video-1?g=1&g=2',
+    'linetest-media://asset/video-1?x=1',
+    'linetest-media://asset/video-1?g=1&x=2',
+    'linetest-media://asset/video-1?g=1234567890123456',
     'linetest-media://asset/video-1?path=/etc/passwd',
     'linetest-media://asset/video-1#frag',
+    'linetest-media://asset/video-1?g=1#frag',
     'linetest-media://user@asset/video-1',
     'linetest-media://file/etc/passwd',
     'file:///tmp/video.mp4',
@@ -150,10 +196,9 @@ it('按 Range 流式读取归档视频与已就绪代理，附带 CORS 头、对
   );
 
   try {
-    // 未打开作品前统一拒绝（403）
+    // 未打开作品前统一拒绝（403 空正文 + 错误码头）
     const beforeOpen = await handle(new Request('linetest-media://asset/vid-1'));
-    expect(beforeOpen.status).toBe(403);
-    expect(await beforeOpen.text()).not.toContain(root);
+    await expectMediaErrorResponse(beforeOpen, 403, 'forbidden', [root]);
 
     await host.dispatch({ type: 'create_work', title: '流式协议测试', directory: workDir });
     mkdirSync(join(workDir, 'assets'), { recursive: true });
@@ -238,17 +283,17 @@ it('按 Range 流式读取归档视频与已就绪代理，附带 CORS 头、对
     expect(suffix.headers.get('content-length')).toBe('4');
     expect(await suffix.text()).toBe('');
 
-    // 起点越界 Range 返回 416 且含 CORS
+    // 起点越界 Range 返回 416 空正文 + 错误码头与 CORS
     const oob = await handle(
-      new Request('linetest-media://asset/vid-1', { headers: { Range: 'bytes=100-200' } }),
+      new Request('linetest-media://asset/vid-1?g=7', { headers: { Range: 'bytes=100-200' } }),
     );
-    expect(oob.status).toBe(416);
-    expect(oob.headers.get('access-control-allow-origin')).toBe('*');
+    await expectMediaErrorResponse(oob, 416, 'range_not_satisfiable');
     expect(oob.headers.get('content-range')).toBe(`bytes */${sourceText.length}`);
+    expect(oob.headers.get('accept-ranges')).toBe('bytes');
 
-    // 已就绪代理流式读取（206）
+    // 已就绪代理流式读取（206，携带代数参数 ?g=12 不影响路由解析）
     const proxyRes = await handle(
-      new Request('linetest-media://proxy/vid-1', { headers: { Range: 'bytes=0-4' } }),
+      new Request('linetest-media://proxy/vid-1?g=12', { headers: { Range: 'bytes=0-4' } }),
     );
     expect(proxyRes.status).toBe(206);
     expect(proxyRes.headers.get('access-control-allow-origin')).toBe('*');
@@ -271,12 +316,12 @@ it('按 Range 流式读取归档视频与已就绪代理，附带 CORS 头、对
       command: { type: 'register_asset', asset: externalAsset },
     });
     const extRes = await handle(
-      new Request('linetest-media://asset/vid-ext', { headers: { Range: 'bytes=9-13' } }),
+      new Request('linetest-media://asset/vid-ext?g=0', { headers: { Range: 'bytes=9-13' } }),
     );
     expect(extRes.status).toBe(206);
     expect(await extRes.text()).toBe('VIDEO');
 
-    // 代理文件磁盘大小被篡改后返回 404（not_found）、不泄露路径并触发自愈重试
+    // 代理文件磁盘大小被篡改后返回 404 空正文 + 错误码头、不泄露路径并触发自愈重试
     const readyProxyPath = join(
       workDir,
       '.linetest',
@@ -285,17 +330,37 @@ it('按 Range 流式读取归档视频与已就绪代理，附带 CORS 头、对
     );
     writeFileSync(readyProxyPath, proxyText + 'TAMPERED');
     const tamperedProxy = await handle(new Request('linetest-media://proxy/vid-1'));
-    expect(tamperedProxy.status).toBe(404);
-    expect(await tamperedProxy.text()).not.toContain(workDir);
+    await expectMediaErrorResponse(tamperedProxy, 404, 'not_found', [workDir]);
 
-    // 未登记素材 404；非视频素材 403；路径段非法地址 404；非只读方法 405
-    expect((await handle(new Request('linetest-media://asset/unknown'))).status).toBe(404);
-    expect((await handle(new Request('linetest-media://proxy/unknown'))).status).toBe(404);
-    expect((await handle(new Request('linetest-media://asset/img-1'))).status).toBe(403);
-    expect((await handle(new Request('linetest-media://asset/assets/clip.mp4'))).status).toBe(404);
-    expect(
-      (await handle(new Request('linetest-media://asset/vid-1', { method: 'POST' }))).status,
-    ).toBe(405);
+    // 未登记素材 404；非视频素材 403；路径段或查询串非法地址 404；非只读方法 405
+    await expectMediaErrorResponse(
+      await handle(new Request('linetest-media://asset/unknown')),
+      404,
+      'not_found',
+    );
+    await expectMediaErrorResponse(
+      await handle(new Request('linetest-media://proxy/unknown')),
+      404,
+      'not_found',
+    );
+    await expectMediaErrorResponse(
+      await handle(new Request('linetest-media://asset/img-1')),
+      403,
+      'forbidden',
+    );
+    await expectMediaErrorResponse(
+      await handle(new Request('linetest-media://asset/assets/clip.mp4')),
+      404,
+      'invalid_url',
+    );
+    await expectMediaErrorResponse(
+      await handle(new Request('linetest-media://asset/vid-1?g=1&x=2')),
+      404,
+      'invalid_url',
+    );
+    const postRes = await handle(new Request('linetest-media://asset/vid-1', { method: 'POST' }));
+    await expectMediaErrorResponse(postRes, 405, 'method_not_allowed');
+    expect(postRes.headers.get('allow')).toBe('GET, HEAD');
   } finally {
     await host.close();
   }
@@ -362,7 +427,7 @@ it('原件流式读取核对内容指纹与身份缓存：同 inode 原地改写
     expect(statAfterOverwrite.ino).toBe(statBefore.ino);
     expect(statAfterOverwrite.nlink).toBe(1n);
     const overwrittenRes = await handle(new Request('linetest-media://asset/vid-arch'));
-    expect(overwrittenRes.status).toBe(403);
+    await expectMediaErrorResponse(overwrittenRes, 403, 'forbidden');
     expect(hashSpy).toHaveBeenCalledTimes(2);
 
     // 3. 外部素材路径被替换为指向别的文件的软链接，必须拒绝（403）
@@ -383,7 +448,7 @@ it('原件流式读取核对内容指纹与身份缓存：同 inode 原地改写
     rmSync(externalPath);
     symlinkSync(decoyPath, externalPath);
     const symlinkReplaced = await handle(new Request('linetest-media://asset/vid-ext'));
-    expect(symlinkReplaced.status).toBe(403);
+    await expectMediaErrorResponse(symlinkReplaced, 403, 'forbidden');
 
     // 4. 流读取中途原件被追加写入，跨越 4 MiB / 64 块节流 fstat 复核阈值后流以错误结束
     const largePath = join(workDir, 'assets', 'large.mp4');
@@ -597,6 +662,42 @@ it('流空闲超时关闭句柄、中止后以错误结束且句柄关闭、hand
     await vi.waitFor(() => expect(abortCloseSpy).toHaveBeenCalledOnce());
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(unhandled).toEqual([]);
+    // 3. 解析完成后 signal 已中止或 isStillValid 为假时，关闭句柄并返回空正文 403 + 对应错误码头
+    const postAbortHandle = await open(sampleFile, 'r');
+    const postAbortClose = vi.spyOn(postAbortHandle, 'close');
+    const postAbortController = new AbortController();
+    const postAbortHandler = createMediaProtocolHandler(async () => {
+      postAbortController.abort(new Error('解析期间取消'));
+      return {
+        status: 'ok',
+        handle: postAbortHandle,
+        mimeType: 'video/mp4',
+        sizeBytes: 128 * 1024,
+        isStillValid: () => true,
+      };
+    });
+    const postAbortRes = await postAbortHandler(
+      new Request('linetest-media://asset/vid-post-abort?g=3', {
+        signal: postAbortController.signal,
+      }),
+    );
+    await expectMediaErrorResponse(postAbortRes, 403, 'canceled');
+    expect(postAbortClose).toHaveBeenCalledOnce();
+
+    const invalidStateHandle = await open(sampleFile, 'r');
+    const invalidStateClose = vi.spyOn(invalidStateHandle, 'close');
+    const invalidStateHandler = createMediaProtocolHandler(async () => ({
+      status: 'ok',
+      handle: invalidStateHandle,
+      mimeType: 'video/mp4',
+      sizeBytes: 128 * 1024,
+      isStillValid: () => false,
+    }));
+    const invalidStateRes = await invalidStateHandler(
+      new Request('linetest-media://asset/vid-invalid-state?g=4'),
+    );
+    await expectMediaErrorResponse(invalidStateRes, 403, 'forbidden');
+    expect(invalidStateClose).toHaveBeenCalledOnce();
   } finally {
     process.off('unhandledRejection', onUnhandled);
   }
@@ -646,28 +747,26 @@ it('作品切换、sha256 变更或归档素材被替换为软链/硬链后拒�
     });
     await expect(reader.read()).rejects.toThrow('已变更');
 
-    // 2. 归档素材变成硬链时拒绝（403）且不泄露磁盘路径
+    // 2. 归档素材变成硬链时拒绝（403 空正文 + 错误码头）且不泄露磁盘路径
     await host.dispatch({
       type: 'command',
       command: { type: 'update_asset', asset },
     });
     linkSync(clipPath, join(root, 'hardlink.mp4'));
     const hardlinkRes = await handle(new Request('linetest-media://asset/vid-a'));
-    expect(hardlinkRes.status).toBe(403);
-    expect(await hardlinkRes.text()).not.toContain(root);
+    await expectMediaErrorResponse(hardlinkRes, 403, 'forbidden', [root]);
     rmSync(join(root, 'hardlink.mp4'));
 
-    // 3. 归档素材被替换为指向作品外的软链时拒绝（403）
+    // 3. 归档素材被替换为指向作品外的软链时拒绝（403 空正文 + 错误码头）
     rmSync(clipPath);
     symlinkSync(outside, clipPath);
     const symlinkRes = await handle(new Request('linetest-media://asset/vid-a'));
-    expect(symlinkRes.status).toBe(403);
-    expect(await symlinkRes.text()).not.toContain(outside);
+    await expectMediaErrorResponse(symlinkRes, 403, 'forbidden', [outside]);
 
     // 4. 切换到作品 B 后，作品 A 的素材不可再读
     await host.dispatch({ type: 'create_work', title: '作品 B', directory: workB });
     const afterSwitch = await handle(new Request('linetest-media://asset/vid-a'));
-    expect(afterSwitch.status).toBe(404);
+    await expectMediaErrorResponse(afterSwitch, 404, 'not_found');
   } finally {
     await host.close();
   }
@@ -779,9 +878,9 @@ it('原件首次哈希在途去重、单请求中止不打断共享哈希、作�
     await new Promise((resolve) => setTimeout(resolve, 15));
     expect(hashSpy).toHaveBeenCalledTimes(1);
 
-    // 仅中止第 1 个请求：第 1 个立刻 403，共享哈希信号未被中止
+    // 仅中止第 1 个请求：第 1 个立刻 403（canceled，空正文），共享哈希信号未被中止
     abort1.abort(new Error('单请求取消'));
-    expect((await req1).status).toBe(403);
+    await expectMediaErrorResponse(await req1, 403, 'canceled');
     expect(observedHashSignal?.aborted).toBe(false);
 
     // 放行共享哈希：其余 2 个请求与代理生成全部命中同一结果，hashSpy 始终只调 1 次
@@ -956,14 +1055,14 @@ it('原件指纹不符记入负缓存：同一身份重复请求直接 403 不�
     });
     await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
 
-    // 首次请求哈希 1 次并因不符返回 403
+    // 首次请求哈希 1 次并因不符返回 403（空正文 + forbidden 错误码头）
     const first = await handle(new Request('linetest-media://asset/vid-neg'));
-    expect(first.status).toBe(403);
+    await expectMediaErrorResponse(first, 403, 'forbidden');
     expect(hashSpy).toHaveBeenCalledTimes(1);
 
     // 同一身份的后续请求直接命中负缓存返回 403，不再重复整段哈希
     const second = await handle(new Request('linetest-media://asset/vid-neg'));
-    expect(second.status).toBe(403);
+    await expectMediaErrorResponse(second, 403, 'forbidden');
     expect(hashSpy).toHaveBeenCalledTimes(1);
 
     // 文件内容/身份恢复为正确原件后，负缓存失效并重新哈希通过（200）

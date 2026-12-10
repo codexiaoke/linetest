@@ -47,6 +47,13 @@ const PENDING = { ...EMPTY, pending: true };
  * 在代理解码失败时销毁并静默回退原件解码器，以及在图层离开当前帧或组件卸载时确定性释放所有解码器。
  */
 export class VideoDecoderPool {
+  /**
+   * 渲染进程内单调递增的媒体加载代数计数器（跨作品切换、关闭重开与多解码器池持续递增，绝不归零）。
+   * Chromium `<video>` 媒体缓存无视 `Cache-Control: no-store`，会按完整 URL 复用正向数据与 403/404 负向状态，
+   * 每创建一个新解码器（原件或代理）都分配新的 `?g=<generation>` 以彻底绕过旧缓存。
+   */
+  private static nextGeneration = 0;
+
   private readonly entries = new Map<AssetContent, VideoDecoderEntry>();
   /** 记录已被拉黑的“素材 ID + sha256”键；在该组合离开 ready 后再次变为 ready 前不再尝试代理。 */
   private readonly failedProxyKeys = new Set<string>();
@@ -75,6 +82,10 @@ export class VideoDecoderPool {
     /** 退避计时用的单调时钟，测试可注入；只用于 I/O 重试节流，不参与任何画面求值。 */
     private readonly now: () => number = () => performance.now(),
   ) {}
+
+  private static allocateGeneration(): number {
+    return VideoDecoderPool.nextGeneration++;
+  }
 
   private trackDecoder(decoder: VideoFrames, mode: 'asset' | 'proxy') {
     this.decoderModes.set(decoder, mode);
@@ -127,7 +138,13 @@ export class VideoDecoderPool {
     }
   }
 
-  /** 执行单帧读取；若解码器初始 loadeddata 失败（无论原件或代理模式），立即将其销毁并移出池。 */
+  /**
+   * 执行单帧读取：
+   * - 解码器进入终止失败态（首次加载失败/超时，或 `loadeddata` 之后触发 `<video>` 的 `error` 事件）时立即驱逐销毁；
+   *   原件模式施加 1 s → 30 s 翻倍退避，代理模式交由 `decodeFrame` 按错误码区分永久/暂时策略；
+   * - seek 超时（10 秒）后解码器管线已不可信，同样立即驱逐销毁以释放 Range 连接；
+   *   对原件 seek 超时不施加退避：单次超时本身已耗时 10 秒不会引发高频风暴，允许切帧时立刻用新代数重建恢复。
+   */
   private async runDecoderFrame(
     content: AssetContent,
     decoder: VideoFrames,
@@ -141,7 +158,9 @@ export class VideoDecoderPool {
       if (isAsset) this.assetReloadBackoff.delete(backoffKey);
       return frame;
     } catch (error) {
-      if (decoder.isLoadFailed) {
+      const isSeekTimeout =
+        error instanceof VideoFrameError && error.kind === 'timeout' && error.stage === 'seek';
+      if (decoder.isFailed) {
         this.evictDecoder(content, decoder);
         if (isAsset && !signal.aborted && !this.disposed) {
           const previous = this.assetReloadBackoff.get(backoffKey);
@@ -150,6 +169,8 @@ export class VideoDecoderPool {
             : ASSET_RELOAD_BACKOFF_INITIAL_MS;
           this.assetReloadBackoff.set(backoffKey, { until: this.now() + delayMs, delayMs, error });
         }
+      } else if (isSeekTimeout) {
+        this.evictDecoder(content, decoder);
       }
       throw error;
     }
@@ -221,7 +242,7 @@ export class VideoDecoderPool {
     const effectiveMode: 'asset' | 'proxy' =
       mode === 'proxy' && !this.failedProxyKeys.has(key) ? 'proxy' : 'asset';
     let entry = this.entries.get(content);
-    if (entry?.decoder.isLoadFailed) {
+    if (entry?.decoder.isFailed) {
       entry.decoder.dispose();
       this.entries.delete(content);
       entry = undefined;
@@ -238,14 +259,17 @@ export class VideoDecoderPool {
         if (this.disposed) throw new Error('预览已卸载');
         if (index.sourceSha256 === content.sha256) {
           const latest = this.entries.get(content);
-          if (latest?.mode === 'proxy' && !latest.decoder.isLoadFailed) {
+          if (latest?.mode === 'proxy' && !latest.decoder.isFailed) {
             entry = latest;
           } else {
             // 代理在会话中途就绪时销毁旧的原件解码器，避免继续占用流式连接与解码资源。
             latest?.decoder.dispose();
             entry = {
               decoder: this.trackDecoder(
-                this.createDecoder(content, { proxyIndex: index }),
+                this.createDecoder(content, {
+                  proxyIndex: index,
+                  generation: VideoDecoderPool.allocateGeneration(),
+                }),
                 'proxy',
               ),
               mode: 'proxy',
@@ -264,7 +288,13 @@ export class VideoDecoderPool {
       // 原件上次加载失败仍在退避窗口内时直接复用上次的错误，不新建解码器、不再发协议请求。
       const backoff = this.assetReloadBackoff.get(key);
       if (backoff && this.now() < backoff.until) throw backoff.error;
-      entry = { decoder: this.trackDecoder(this.createDecoder(content), 'asset'), mode: 'asset' };
+      entry = {
+        decoder: this.trackDecoder(
+          this.createDecoder(content, { generation: VideoDecoderPool.allocateGeneration() }),
+          'asset',
+        ),
+        mode: 'asset',
+      };
       this.entries.set(content, entry);
     }
     return entry.decoder;

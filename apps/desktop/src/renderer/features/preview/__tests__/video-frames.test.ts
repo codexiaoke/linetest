@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { TICKS_PER_SECOND, type VideoProxyIndex } from '@linetest/contracts';
 import { AssetCache } from '../../../shared/state';
-import { attachVideoProxyStore } from '../../../shared/state/video-proxies';
+import { attachVideoProxyStore, videoMediaUrl } from '../../../shared/state/video-proxies';
 import {
   ASSET_RELOAD_BACKOFF_INITIAL_MS,
   ASSET_RELOAD_BACKOFF_MAX_MS,
@@ -17,6 +17,7 @@ import {
   MEDIA_ERR_SRC_NOT_SUPPORTED,
   PROXY_LOAD_TIMEOUT_MS,
   proxySeekSeconds,
+  VIDEO_SEEK_TIMEOUT_MS,
   VideoFrames,
 } from '../video-frames';
 
@@ -28,6 +29,7 @@ interface MockMediaError {
 }
 
 type MockLoadOutcome = string | MockMediaError | 'hang' | undefined;
+type MockSeekOutcome = string | MockMediaError | 'hang' | undefined;
 
 interface MockVideoElement {
   crossOrigin: string | null;
@@ -40,10 +42,12 @@ interface MockVideoElement {
   seeking: boolean;
   error: MockMediaError | null;
   src: string;
+  srcHistory: string[];
   currentTime: number;
   seeks: number[];
   removedSrc: boolean;
   loadedCount: number;
+  emitError: (message: string, code?: number) => void;
   addEventListener: (type: string, listener: () => void) => void;
   removeEventListener: (type: string, listener: () => void) => void;
   removeAttribute: (name: string) => void;
@@ -53,8 +57,22 @@ interface MockVideoElement {
 interface MockDomOptions {
   /** 指定哪些 src 在加载时触发 error 事件（字符串默认按 404/不支持源 MEDIA_ERR_SRC_NOT_SUPPORTED，'hang' 模拟永不触发事件用于超时测试）。 */
   failLoadFor?: (src: string, index: number) => MockLoadOutcome;
-  /** 指定哪些 src 在 seek 时触发 error 事件。 */
-  failSeekFor?: (src: string, index: number) => string | MockMediaError | undefined;
+  /** 指定哪些 src 在 seek 时触发 error 事件或 'hang'（永不触发 seeked，用于测试挂起 seek 期间触发 error 或 seek 超时）。 */
+  failSeekFor?: (src: string, index: number, targetTime: number) => MockSeekOutcome;
+}
+
+/** 断言 URL 符合 `linetest-media://<kind>/<assetId>?g=<非负整数>` 并返回代数数值。 */
+function expectMediaUrlWithGeneration(
+  src: string | undefined,
+  kind: 'asset' | 'proxy',
+  assetId: string,
+): number {
+  expect(src).toBeDefined();
+  const prefix = `linetest-media://${kind}/${encodeURIComponent(assetId)}?g=`;
+  expect(src?.startsWith(prefix)).toBe(true);
+  const rawGen = src?.slice(prefix.length) ?? '';
+  expect(rawGen).toMatch(/^\d{1,15}$/);
+  return Number(rawGen);
 }
 
 function installMockDom(
@@ -91,6 +109,7 @@ function installMockDom(
       videoHeight,
       seeking: false,
       error: null,
+      srcHistory: [],
       seeks: [],
       removedSrc: false,
       loadedCount: 0,
@@ -100,6 +119,7 @@ function installMockDom(
       set src(next: string) {
         video.crossOriginWhenSrcSet = video.crossOrigin;
         srcValue = next;
+        video.srcHistory.push(next);
         const loadFailure = options?.failLoadFor?.(next, videoIndex);
         if (loadFailure === 'hang') {
           return;
@@ -120,7 +140,11 @@ function installMockDom(
       set currentTime(next: number) {
         timeValue = next;
         video.seeks.push(next);
-        const seekFailure = options?.failSeekFor?.(srcValue, videoIndex);
+        const seekFailure = options?.failSeekFor?.(srcValue, videoIndex, next);
+        if (seekFailure === 'hang') {
+          video.seeking = true;
+          return;
+        }
         if (seekFailure) {
           video.error =
             typeof seekFailure === 'string'
@@ -128,8 +152,13 @@ function installMockDom(
               : seekFailure;
           queueMicrotask(() => emit('error'));
         } else {
+          video.seeking = false;
           queueMicrotask(() => emit('seeked'));
         }
+      },
+      emitError(message: string, code?: number) {
+        video.error = code === undefined ? { message } : { code, message };
+        emit('error');
       },
       addEventListener(type, listener) {
         let bucket = listeners.get(type);
@@ -149,6 +178,7 @@ function installMockDom(
         }
       },
       load() {
+        video.error = null;
         video.loadedCount++;
       },
     };
@@ -290,10 +320,10 @@ it('代理在会话中途变为就绪时销毁旧原件解码器并换用代理�
   const signal = new AbortController().signal;
   const pool = new VideoDecoderPool();
 
-  // 1. 初始状态为 pending -> 创建原件流式解码器
+  // 1. 初始状态为 pending -> 创建原件流式解码器（带加载代数 ?g=）
   const firstDecoder = await pool.resolve(content, 'asset', undefined, signal);
   const disposeSpy = vi.spyOn(firstDecoder, 'dispose');
-  expect(videos[0]?.src).toBe('linetest-media://asset/vid-switch');
+  const assetGen = expectMediaUrlWithGeneration(videos[0]?.src, 'asset', 'vid-switch');
 
   // 2. 索引拉取失败时静默回退继续复用原件解码器
   const failingRead = vi.fn(async () => {
@@ -303,12 +333,13 @@ it('代理在会话中途变为就绪时销毁旧原件解码器并换用代理�
   expect(fallbackDecoder).toBe(firstDecoder);
   expect(disposeSpy).not.toHaveBeenCalled();
 
-  // 3. 代理就绪并成功读取索引 -> 销毁旧原件解码器，切换为代理解码器
+  // 3. 代理就绪并成功读取索引 -> 销毁旧原件解码器，切换为代理解码器（代数递增）
   const readIndex = vi.fn(async () => proxyIndex);
   const switchedDecoder = await pool.resolve(content, 'proxy', readIndex, signal);
   expect(disposeSpy).toHaveBeenCalledOnce();
   expect(switchedDecoder).not.toBe(firstDecoder);
-  expect(videos[1]?.src).toBe('linetest-media://proxy/vid-switch');
+  const proxyGen = expectMediaUrlWithGeneration(videos[1]?.src, 'proxy', 'vid-switch');
+  expect(proxyGen).toBeGreaterThan(assetGen);
   const frame = await switchedDecoder.frame(2000 / TICKS_PER_SECOND, signal);
   expect(frame.widthPx).toBe(2560);
   expect(frame.heightPx).toBe(1440);
@@ -360,7 +391,7 @@ it('代理解码失败后销毁代理解码器、立即回退原件且不调用 
   );
   expect(report).not.toHaveBeenCalled();
   expect(videos[0]?.removedSrc).toBe(true);
-  expect(videos[1]?.src).toBe('linetest-media://asset/vid-recover');
+  expectMediaUrlWithGeneration(videos[1]?.src, 'asset', 'vid-recover');
   expect(firstBatch.sizes['vid-recover']).toEqual({ widthPx: 1920, heightPx: 1080 });
   expect(firstBatch.frames['vid-recover']?.[1]).toBe('data:image/jpeg;base64,1280x720');
 
@@ -414,7 +445,7 @@ it('代理解码失败后销毁代理解码器、立即回退原件且不调用 
     report,
   );
   expect(report).not.toHaveBeenCalled();
-  expect(videos.at(-1)?.src).toBe('linetest-media://proxy/vid-recover');
+  expectMediaUrlWithGeneration(videos.at(-1)?.src, 'proxy', 'vid-recover');
   expect(recoveredBatch.sizes['vid-recover']).toEqual({ widthPx: 3840, heightPx: 2160 });
 
   pool.disposeAll();
@@ -512,7 +543,7 @@ it('原件模式加载超时为 60 秒、代理模式为 10 秒，且 ready 失�
     const proxyError = await proxyPromise;
     expect(proxyError).toBeInstanceOf(Error);
     expect((proxyError as Error).message).toContain('超时');
-    expect(proxyDecoder.isLoadFailed).toBe(true);
+    expect(proxyDecoder.isFailed).toBe(true);
     proxyDecoder.dispose();
 
     // 2. 原件模式在 10 秒不超时，到 60 秒才超时
@@ -530,7 +561,7 @@ it('原件模式加载超时为 60 秒、代理模式为 10 秒，且 ready 失�
     const assetError = await assetPromise;
     expect(assetError).toBeInstanceOf(Error);
     expect((assetError as Error).message).toContain('超时');
-    expect(assetDecoder.isLoadFailed).toBe(true);
+    expect(assetDecoder.isFailed).toBe(true);
     assetDecoder.dispose();
   } finally {
     vi.useRealTimers();
@@ -567,7 +598,7 @@ it('原件模式加载超时为 60 秒、代理模式为 10 秒，且 ready 失�
   const recovered = await pool.decodeFrame(content, 'asset', 0.1, undefined, signal);
   expect(recovered.widthPx).toBe(1920);
   expect(videos).toHaveLength(2);
-  expect(videos[1]?.src).toBe('linetest-media://asset/vid-rebuild-asset');
+  expectMediaUrlWithGeneration(videos[1]?.src, 'asset', 'vid-rebuild-asset');
   pool.disposeAll();
 });
 
@@ -625,7 +656,7 @@ it('N3 拉黑策略：MEDIA_ERR_DECODE 立即拉黑；MEDIA_ERR_NETWORK/超时�
     // 只有 1 个失败代理 + 1 个回退原件（没有二次代理重试）
     expect(videos).toHaveLength(2);
     expect(videos[0]?.removedSrc).toBe(true);
-    expect(videos[1]?.src).toBe('linetest-media://asset/vid-decode-err');
+    expectMediaUrlWithGeneration(videos[1]?.src, 'asset', 'vid-decode-err');
 
     // 下次请求已被拉黑，直接复用原件解码器，不再调 readIndex 或建代理
     const frame2 = await pool.decodeFrame(contentDecode, 'proxy', 0.2, readIndex, signal);
@@ -660,7 +691,7 @@ it('N3 拉黑策略：MEDIA_ERR_DECODE 立即拉黑；MEDIA_ERR_NETWORK/超时�
     expect(frame.widthPx).toBe(3840);
     expect(videos).toHaveLength(2);
     expect(videos[0]?.removedSrc).toBe(true);
-    expect(videos[1]?.src).toBe('linetest-media://proxy/vid-net-err');
+    expectMediaUrlWithGeneration(videos[1]?.src, 'proxy', 'vid-net-err');
     pool.disposeAll();
   }
 
@@ -699,7 +730,7 @@ it('N3 拉黑策略：MEDIA_ERR_DECODE 立即拉黑；MEDIA_ERR_NETWORK/超时�
       expect(videos.length - before).toBe(3);
       expect(videos[before]?.removedSrc).toBe(true);
       expect(videos[before + 1]?.removedSrc).toBe(true);
-      expect(videos[before + 2]?.src).toBe('linetest-media://asset/vid-net-err');
+      expectMediaUrlWithGeneration(videos[before + 2]?.src, 'asset', 'vid-net-err');
     }
 
     // 连续达到上限（3 次）后已被拉黑：第 4 次请求不再重建代理解码器，直接复用原件
@@ -755,7 +786,7 @@ it('N3 拉黑策略：MEDIA_ERR_DECODE 立即拉黑；MEDIA_ERR_NETWORK/超时�
     expect(frame.widthPx).toBe(3840);
     expect(videos).toHaveLength(2);
     expect(videos[0]?.removedSrc).toBe(true);
-    expect(videos[1]?.src).toBe('linetest-media://proxy/vid-net-err');
+    expectMediaUrlWithGeneration(videos[1]?.src, 'proxy', 'vid-net-err');
     pool.disposeAll();
   } finally {
     vi.useRealTimers();
@@ -822,4 +853,278 @@ it('M1 原件永久不可读时按退避重建解码器，退避期内不新建 
   await decode();
   expect(videos).toHaveLength(afterRecover);
   pool.disposeAll();
+});
+
+it('videoMediaUrl 支持非负整数加载代数，拒绝负数、非整数与超限值', () => {
+  expect(videoMediaUrl('asset', 'vid-1')).toBe('linetest-media://asset/vid-1');
+  expect(videoMediaUrl('asset', 'vid-1', 0)).toBe('linetest-media://asset/vid-1?g=0');
+  expect(videoMediaUrl('proxy', 'clip_02', 123)).toBe('linetest-media://proxy/clip_02?g=123');
+  expect(videoMediaUrl('asset', 'vid-1', 999_999_999_999_999)).toBe(
+    'linetest-media://asset/vid-1?g=999999999999999',
+  );
+  for (const invalid of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 1_000_000_000_000_000]) {
+    expect(() => videoMediaUrl('asset', 'vid-1', invalid)).toThrow(RangeError);
+  }
+});
+
+it('解码器池为每个新建解码器分配互不相同的递增 g，且同解码器多次 seek 复用同一 URL', async () => {
+  const videos = installMockDom(1920, 1080, 10.0);
+  const cache = new AssetCache(async () => ({ mimeType: 'video/mp4', bytes: Uint8Array.of(1) }));
+  const content = cache.get({
+    id: 'vid-gen',
+    kind: 'video',
+    sha256: '5'.repeat(64),
+    licenseStatus: 'owned',
+    location: { kind: 'archived', path: 'assets/gen.mp4' },
+  });
+  const proxyIndex: VideoProxyIndex = {
+    version: 2,
+    sourceSha256: content.sha256,
+    proxySizeBytes: 4096,
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
+    ticksPerSecond: TICKS_PER_SECOND,
+    sourceFrameTicks: [0, 2000, 4000, 6000],
+  };
+  const readIndex = vi.fn(async () => proxyIndex);
+  const signal = new AbortController().signal;
+
+  const poolA = new VideoDecoderPool();
+  // 1. 同一原件解码器多次 seek 复用同一 URL（src 仅设置一次，Range 续读命中同一资源）
+  await poolA.decodeFrame(content, 'asset', 0.1, undefined, signal);
+  await poolA.decodeFrame(content, 'asset', 0.4, undefined, signal);
+  await poolA.decodeFrame(content, 'asset', 0.8, undefined, signal);
+  expect(videos).toHaveLength(1);
+  expect(videos[0]?.srcHistory).toHaveLength(1);
+  expect(videos[0]?.seeks).toEqual([0.1, 0.4, 0.8]);
+  const g0 = expectMediaUrlWithGeneration(videos[0]?.src, 'asset', 'vid-gen');
+
+  // 2. 切换为代理后创建新解码器，代数递增；多次 seek 仍复用该代理 URL
+  await poolA.decodeFrame(content, 'proxy', 2000 / TICKS_PER_SECOND, readIndex, signal);
+  await poolA.decodeFrame(content, 'proxy', 4000 / TICKS_PER_SECOND, readIndex, signal);
+  expect(videos).toHaveLength(2);
+  expect(videos[1]?.srcHistory).toHaveLength(1);
+  const g1 = expectMediaUrlWithGeneration(videos[1]?.src, 'proxy', 'vid-gen');
+  expect(g1).toBeGreaterThan(g0);
+  poolA.disposeAll();
+
+  // 3. 模拟同一渲染进程内关闭作品再重开（新建 VideoDecoderPool）：代数继续单调递增，不回退碰撞旧 URL
+  const poolB = new VideoDecoderPool();
+  await poolB.decodeFrame(content, 'asset', 0.2, undefined, signal);
+  const g2 = expectMediaUrlWithGeneration(videos[2]?.src, 'asset', 'vid-gen');
+  expect(g2).toBeGreaterThan(g1);
+  expect(new Set([g0, g1, g2]).size).toBe(3);
+  poolB.disposeAll();
+});
+
+it('loadeddata 成功后在途 seek 遇 error 立即失败并清 src、驱逐解码器、原件退避并在到期后用新 g 恢复出帧', async () => {
+  vi.useFakeTimers();
+  try {
+    let readable = true;
+    const videos = installMockDom(1920, 1080, 20.0, {
+      failLoadFor: (src) =>
+        src.startsWith('linetest-media://asset/') && !readable
+          ? { code: MEDIA_ERR_SRC_NOT_SUPPORTED, message: '原件指纹不符 403' }
+          : undefined,
+      failSeekFor: (_src, index, targetTime) =>
+        index === 0 && targetTime > 5 ? 'hang' : undefined,
+    });
+    const cache = new AssetCache(async () => ({ mimeType: 'video/mp4', bytes: Uint8Array.of(1) }));
+    const content = cache.get({
+      id: 'vid-post-load-err',
+      kind: 'video',
+      sha256: '6'.repeat(64),
+      licenseStatus: 'owned',
+      location: { kind: 'external', path: '/tmp/linetest-large-post-load.mp4' },
+    });
+    let clock = 0;
+    const pool = new VideoDecoderPool(undefined, () => clock);
+    const signal = new AbortController().signal;
+
+    // 1. 首次加载并在 F30 (1.0s) 成功出帧
+    const firstFrame = await pool.decodeFrame(content, 'asset', 1.0, undefined, signal);
+    expect(firstFrame.widthPx).toBe(1920);
+    expect(videos).toHaveLength(1);
+    const firstGen = expectMediaUrlWithGeneration(videos[0]?.src, 'asset', 'vid-post-load-err');
+
+    // 2. 改写后拖到 13.5s：seek 挂起等待，随即 <video> 触发 error -> 必须立即拒绝，不能等 10 秒超时
+    readable = false;
+    let settled = false;
+    const pendingSeek = pool.decodeFrame(content, 'asset', 13.5, undefined, signal).catch((e) => {
+      settled = true;
+      return e;
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+
+    videos[0]?.emitError('Range 403', MEDIA_ERR_NETWORK);
+    const seekError = await pendingSeek;
+    // 未推进任何计时器即已立即失败（远早于 VIDEO_SEEK_TIMEOUT_MS）
+    expect(settled).toBe(true);
+    expect(seekError).toBeInstanceOf(Error);
+    expect((seekError as Error).message).toContain('Range 403');
+    expect(videos[0]?.removedSrc).toBe(true);
+    expect(videos[0]?.src).toBe('');
+    expect(videos[0]?.loadedCount).toBe(1);
+
+    // 3. 原件退避期内不重建解码器
+    clock += ASSET_RELOAD_BACKOFF_INITIAL_MS - 1;
+    await expect(pool.decodeFrame(content, 'asset', 13.6, undefined, signal)).rejects.toThrow(
+      'Range 403',
+    );
+    expect(videos).toHaveLength(1);
+
+    // 4. 退避到期但磁盘仍不可读 -> 用新 g 重建一次并再次失败，退避翻倍至 2s
+    clock += 1;
+    await expect(pool.decodeFrame(content, 'asset', 13.7, undefined, signal)).rejects.toThrow(
+      '原件指纹不符 403',
+    );
+    expect(videos).toHaveLength(2);
+    const secondGen = expectMediaUrlWithGeneration(
+      videos[1]?.srcHistory[0],
+      'asset',
+      'vid-post-load-err',
+    );
+    expect(secondGen).toBeGreaterThan(firstGen);
+    expect(videos[1]?.removedSrc).toBe(true);
+
+    clock += ASSET_RELOAD_BACKOFF_INITIAL_MS;
+    await expect(pool.decodeFrame(content, 'asset', 13.8, undefined, signal)).rejects.toThrow(
+      '原件指纹不符 403',
+    );
+    expect(videos).toHaveLength(2);
+
+    // 5. 磁盘恢复可读且 2s 退避到期 -> 使用全新 g 重建并恢复出帧
+    readable = true;
+    clock += ASSET_RELOAD_BACKOFF_INITIAL_MS;
+    const recovered = await pool.decodeFrame(content, 'asset', 13.5, undefined, signal);
+    expect(recovered.widthPx).toBe(1920);
+    expect(videos).toHaveLength(3);
+    const thirdGen = expectMediaUrlWithGeneration(videos[2]?.src, 'asset', 'vid-post-load-err');
+    expect(thirdGen).toBeGreaterThan(secondGen);
+    pool.disposeAll();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('loadeddata 成功后空闲期间触发 error 立即清空 src 与帧缓存；代理模式按错误码走既有永久/暂时策略', async () => {
+  const videos = installMockDom(1920, 1080, 10.0);
+  const cache = new AssetCache(async () => ({ mimeType: 'video/mp4', bytes: Uint8Array.of(1) }));
+  const content = cache.get({
+    id: 'vid-idle-err',
+    kind: 'video',
+    sha256: '7'.repeat(64),
+    licenseStatus: 'owned',
+    location: { kind: 'archived', path: 'assets/idle.mp4' },
+  });
+  const signal = new AbortController().signal;
+
+  // 1. 直接验证 VideoFrames 在 loadeddata 后空闲收到 error：立即清 src、标记 isFailed，再查同时间点绝不返回旧缓存帧
+  const decoder = new VideoFrames(content, { generation: 42 });
+  const ok = await decoder.frame(1.0, signal);
+  expect(ok.image).toBe('data:image/jpeg;base64,1280x720');
+  expect(decoder.isFailed).toBe(false);
+  videos[0]?.emitError('后台缓冲 403', MEDIA_ERR_NETWORK);
+  expect(decoder.isFailed).toBe(true);
+  expect(videos[0]?.removedSrc).toBe(true);
+  expect(videos[0]?.loadedCount).toBe(1);
+  await expect(decoder.frame(1.0, signal)).rejects.toThrow('后台缓冲 403');
+  decoder.dispose();
+
+  // 2. 代理模式在 loadeddata 后 seek 触发 MEDIA_ERR_DECODE -> 立即拉黑代理并用新 g 回退原件
+  const proxyIndex: VideoProxyIndex = {
+    version: 2,
+    sourceSha256: content.sha256,
+    proxySizeBytes: 2048,
+    sourceWidthPx: 3840,
+    sourceHeightPx: 2160,
+    ticksPerSecond: TICKS_PER_SECOND,
+    sourceFrameTicks: [0, 2000, 4000],
+  };
+  let failSecondProxySeek = false;
+  const videos2 = installMockDom(1920, 1080, 10.0, {
+    failSeekFor: (src) =>
+      src.startsWith('linetest-media://proxy/') && failSecondProxySeek
+        ? { code: MEDIA_ERR_DECODE, message: '代理中段损坏' }
+        : undefined,
+  });
+  const readIndex = vi.fn(async () => proxyIndex);
+  const pool = new VideoDecoderPool();
+  pool.syncProxyStates({
+    'vid-idle-err': {
+      status: 'ready',
+      sourceSha256: content.sha256,
+      sourceWidthPx: 3840,
+      sourceHeightPx: 2160,
+      frameCount: 3,
+    },
+  });
+  const firstProxyFrame = await pool.decodeFrame(
+    content,
+    'proxy',
+    0 / TICKS_PER_SECOND,
+    readIndex,
+    signal,
+  );
+  expect(firstProxyFrame.widthPx).toBe(3840);
+  const proxyGen = expectMediaUrlWithGeneration(videos2[0]?.src, 'proxy', 'vid-idle-err');
+
+  failSecondProxySeek = true;
+  const fallbackFrame = await pool.decodeFrame(
+    content,
+    'proxy',
+    4000 / TICKS_PER_SECOND,
+    readIndex,
+    signal,
+  );
+  expect(fallbackFrame.widthPx).toBe(1920);
+  expect(videos2[0]?.removedSrc).toBe(true);
+  const fallbackAssetGen = expectMediaUrlWithGeneration(videos2[1]?.src, 'asset', 'vid-idle-err');
+  expect(fallbackAssetGen).toBeGreaterThan(proxyGen);
+  pool.disposeAll();
+});
+
+it('seek 超时后驱逐不可信解码器并释放 src，下次请求以新 g 重建恢复', async () => {
+  vi.useFakeTimers();
+  try {
+    const videos = installMockDom(1920, 1080, 10.0, {
+      failSeekFor: (_src, index, targetTime) =>
+        index === 0 && targetTime > 2 ? 'hang' : undefined,
+    });
+    const cache = new AssetCache(async () => ({ mimeType: 'video/mp4', bytes: Uint8Array.of(1) }));
+    const content = cache.get({
+      id: 'vid-seek-timeout',
+      kind: 'video',
+      sha256: '8'.repeat(64),
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/timeout.mp4' },
+    });
+    const pool = new VideoDecoderPool();
+    const signal = new AbortController().signal;
+
+    await pool.decodeFrame(content, 'asset', 1.0, undefined, signal);
+    const firstGen = expectMediaUrlWithGeneration(videos[0]?.src, 'asset', 'vid-seek-timeout');
+
+    const pendingTimeout = pool
+      .decodeFrame(content, 'asset', 5.0, undefined, signal)
+      .catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(VIDEO_SEEK_TIMEOUT_MS);
+    const timeoutErr = await pendingTimeout;
+    expect(timeoutErr).toBeInstanceOf(Error);
+    expect((timeoutErr as Error).message).toContain('超时');
+    // 超时解码器已被驱逐并清空 src
+    expect(videos[0]?.removedSrc).toBe(true);
+
+    // 下次请求立刻以新代数重建解码器并恢复出帧
+    const recovered = await pool.decodeFrame(content, 'asset', 5.0, undefined, signal);
+    expect(recovered.widthPx).toBe(1920);
+    expect(videos).toHaveLength(2);
+    const secondGen = expectMediaUrlWithGeneration(videos[1]?.src, 'asset', 'vid-seek-timeout');
+    expect(secondGen).toBeGreaterThan(firstGen);
+    pool.disposeAll();
+  } finally {
+    vi.useRealTimers();
+  }
 });

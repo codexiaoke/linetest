@@ -88,9 +88,11 @@ export function proxySeekSeconds(
   return Math.max(0, (seekTick - firstTick) / index.ticksPerSecond);
 }
 
-/** 视频解码器可选配置；传入已就绪代理索引时改为流式读取代理并按原件尺寸回报。 */
+/** 视频解码器可选配置；传入已就绪代理索引时改为流式读取代理并按原件尺寸回报，传入 generation 绕过 Chromium 媒体缓存。 */
 export interface VideoFramesOptions {
   proxyIndex?: VideoProxyIndex;
+  /** 递增加载代数（非负整数），拼入 `?g=<generation>` 避免新建 `<video>` 命中无视 `no-store` 的旧媒体缓存。 */
+  generation?: number;
 }
 
 function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -121,7 +123,10 @@ function mediaEvent(
 ) {
   signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
+    let settled = false;
     const done = (error?: unknown) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer);
       video.removeEventListener(type, ready);
       video.removeEventListener('error', failed);
@@ -170,17 +175,52 @@ function mediaEvent(
 export class VideoFrames {
   private video = document.createElement('video');
   private life = new AbortController();
+  private failureController = new AbortController();
   private proxyIndex: VideoProxyIndex | undefined;
   private ready: Promise<void>;
-  private loadFailed = false;
+  /**
+   * 解码器生命周期状态转换：
+   * - `loading` → `ready`：首次 `loadeddata` 触发，随即挂上持久 `error` 监听；
+   * - `loading` → `failed`：首次加载收到 `error` 或超时；
+   * - `ready` → `failed`：`loadeddata` 之后 `<video>` 收到 `error`（如大文件原地改写后 Range 403），
+   *   立即清空 `src` 并调用 `load()` 停止后续 Range 请求、清空帧缓存并唤醒终止在途 seek；
+   * - 任意状态 → `disposed`：外部调用 `dispose()` 回收解码器。
+   */
+  private state: 'loading' | 'ready' | 'failed' | 'disposed' = 'loading';
+  private failureError: Error | undefined;
+  private sourceDetached = false;
+  /** 最近一次经 `loadeddata` 或 `seeked` 确认解码就绪的秒数，避免未完成 seek 的残余 `currentTime` 跳过寻帧误绘旧帧。 */
+  private lastSeekedAt: number | undefined;
   private queue = Promise.resolve();
   private frames = new Map<number, string>();
+
+  private readonly onLoadedData = () => {
+    this.video.removeEventListener('loadeddata', this.onLoadedData);
+    if (this.state !== 'loading') return;
+    this.state = 'ready';
+    this.lastSeekedAt = this.video.currentTime;
+    this.video.addEventListener('error', this.onPostLoadError);
+  };
+
+  private readonly onPostLoadError = () => {
+    if (this.state !== 'ready') return;
+    // 必须在清空 src 与调用 load() 之前读取 video.error，避免浏览器重置错误对象丢失 MediaError 错误码。
+    const code = typeof this.video.error?.code === 'number' ? this.video.error.code : undefined;
+    const message = this.video.error?.message || '视频解码失败';
+    this.enterFailedState(
+      new VideoFrameError(message, {
+        kind: 'media_error',
+        stage: 'seek',
+        mediaErrorCode: code,
+      }),
+    );
+  };
 
   constructor(content: AssetContent, options?: VideoFramesOptions) {
     this.proxyIndex = options?.proxyIndex;
     const url = this.proxyIndex
-      ? videoMediaUrl('proxy', content.assetId)
-      : videoMediaUrl('asset', content.assetId);
+      ? videoMediaUrl('proxy', content.assetId, options?.generation)
+      : videoMediaUrl('asset', content.assetId, options?.generation);
     // 必须在设置 src 之前声明 crossOrigin，使 file:///http://localhost 渲染页读取 linetest-media:// 像素时不污染画布。
     this.video.crossOrigin = 'anonymous';
     this.video.muted = true;
@@ -193,27 +233,53 @@ export class VideoFrames {
       loadTimeoutMs,
       'load',
       () => {
+        this.video.addEventListener('loadeddata', this.onLoadedData);
         this.video.src = url;
       },
     ).catch((error: unknown) => {
-      this.loadFailed = true;
+      this.video.removeEventListener('loadeddata', this.onLoadedData);
+      if (this.state === 'loading') {
+        this.enterFailedState(error instanceof Error ? error : new Error(String(error)));
+      }
       throw error;
     });
     // 防止解码器销毁或尚未调用 frame() 时 ready 拒绝演变为未处理的 rejection。
     void this.ready.catch(() => {});
   }
 
-  /** 标识初始 loadeddata 加载是否已永久失败；失败后的解码器必须移出池并在下次请求重建。 */
-  get isLoadFailed(): boolean {
-    return this.loadFailed;
+  private detachVideoSource() {
+    this.video.removeEventListener('loadeddata', this.onLoadedData);
+    this.video.removeEventListener('error', this.onPostLoadError);
+    if (this.sourceDetached) return;
+    this.sourceDetached = true;
+    this.video.removeAttribute('src');
+    this.video.load();
   }
 
-  /** 读取给定原件秒数对应的画面 JPEG 与原件像素尺寸；取消或销毁时会立刻中止等待。 */
+  private enterFailedState(error: Error) {
+    if (this.state === 'failed' || this.state === 'disposed') return;
+    this.state = 'failed';
+    this.failureError = error;
+    this.lastSeekedAt = undefined;
+    this.detachVideoSource();
+    this.frames.clear();
+    this.failureController.abort(error);
+  }
+
+  /** 标识解码器是否已进入终止失败态（首次加载失败/超时，或 `loadeddata` 之后触发 `<video>` 的 `error`）；失败后必须移出池并在退避后重建。 */
+  get isFailed(): boolean {
+    return this.state === 'failed';
+  }
+
+  /** 读取给定原件秒数对应的画面 JPEG 与原件像素尺寸；取消、出错或销毁时会立刻中止等待。 */
   async frame(seconds: number, signal: AbortSignal) {
     const video = this.video;
-    const canceled = AbortSignal.any([signal, this.life.signal]);
+    const canceled = AbortSignal.any([signal, this.life.signal, this.failureController.signal]);
+    if (this.failureError) throw this.failureError;
     await awaitWithAbort(this.ready, canceled);
+    if (this.failureError) throw this.failureError;
     const capture = async () => {
+      if (this.failureError) throw this.failureError;
       canceled.throwIfAborted();
       const targetSeconds = this.proxyIndex ? proxySeekSeconds(this.proxyIndex, seconds) : seconds;
       const maxAt =
@@ -227,11 +293,26 @@ export class VideoFrames {
         this.frames.set(at, cached);
         return cached;
       }
-      if (video.seeking || Math.abs(video.currentTime - at) > 0.000001)
+      if (
+        video.seeking ||
+        this.lastSeekedAt !== at ||
+        Math.abs(video.currentTime - at) > 0.000001
+      ) {
+        this.lastSeekedAt = undefined;
         await mediaEvent(video, 'seeked', canceled, VIDEO_SEEK_TIMEOUT_MS, 'seek', () => {
           video.currentTime = at;
         });
+        this.lastSeekedAt = at;
+      }
+      if (this.failureError) throw this.failureError;
       canceled.throwIfAborted();
+      if (typeof video.readyState === 'number' && video.readyState < 2) {
+        throw new VideoFrameError('当前视频帧尚未解码就绪', {
+          kind: 'media_error',
+          stage: 'seek',
+          mediaErrorCode: typeof video.error?.code === 'number' ? video.error.code : undefined,
+        });
+      }
       const canvas = document.createElement('canvas');
       const scale = Math.min(1, 1280 / Math.max(1, video.videoWidth, video.videoHeight));
       canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
@@ -259,9 +340,10 @@ export class VideoFrames {
 
   /** 中止在途事件与 Range 拉取，重置 `<video>` 并清空帧缓存。 */
   dispose() {
+    this.state = 'disposed';
+    this.lastSeekedAt = undefined;
+    this.detachVideoSource();
     this.life.abort();
-    this.video.removeAttribute('src');
-    this.video.load();
     this.frames.clear();
   }
 }

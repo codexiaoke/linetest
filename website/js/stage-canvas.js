@@ -494,25 +494,25 @@
       const fh = heroFx.clientHeight;
       fxCtx.clearRect(0, 0, fw, fh);
 
-      fxCtx.strokeStyle = 'rgba(255, 255, 255, 0.032)';
+      fxCtx.strokeStyle = 'rgba(255, 255, 255, 0.028)';
       fxCtx.lineWidth = 1;
       for (let x = 0; x < fw; x += 48) {
         fxCtx.beginPath();
-        fxCtx.moveTo(x, 0);
-        fxCtx.lineTo(x, fh);
+        fxCtx.moveTo(x + 0.5, 0);
+        fxCtx.lineTo(x + 0.5, fh);
         fxCtx.stroke();
       }
       for (let y = 0; y < fh; y += 48) {
         fxCtx.beginPath();
-        fxCtx.moveTo(0, y);
-        fxCtx.lineTo(fw, y);
+        fxCtx.moveTo(0, y + 0.5);
+        fxCtx.lineTo(fw, y + 0.5);
         fxCtx.stroke();
       }
 
       const bx = fw * (0.35 + smx * 0.3);
-      const beam = fxCtx.createRadialGradient(bx, -40, 20, bx, 120, 560);
-      beam.addColorStop(0, 'rgba(56, 189, 248, 0.16)');
-      beam.addColorStop(0.42, 'rgba(47, 107, 255, 0.07)');
+      const beam = fxCtx.createRadialGradient(bx, 10, 20, bx, 180, 620);
+      beam.addColorStop(0, 'rgba(56, 189, 248, 0.14)');
+      beam.addColorStop(0.42, 'rgba(47, 107, 255, 0.06)');
       beam.addColorStop(1, 'rgba(0, 0, 0, 0)');
       fxCtx.fillStyle = beam;
       fxCtx.fillRect(0, 0, fw, fh);

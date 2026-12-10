@@ -19,6 +19,7 @@
     const canvasFrame = document.getElementById('canvas-frame');
     const mainClips = Array.from(document.querySelectorAll('#main-lane .clip-block'));
     const appWin = document.getElementById('app-window');
+    const navEl = document.querySelector('.nav');
 
     const stage = window.LinetestStage.create({
       onFrame(sec, clipIdx, totalSec) {
@@ -31,10 +32,11 @@
       },
     });
 
-    // 滚屏平滑拉正工作台 3D 透视
+    // 滚屏平滑拉正工作台 3D 透视，并切换顶栏毛玻璃状态
     function updateScrollTilt() {
       const deg = Math.max(0, 3.8 - (window.scrollY / 320) * 3.8);
       appWin.style.transform = `rotateX(${deg.toFixed(2)}deg)`;
+      if (navEl) navEl.classList.toggle('scrolled', window.scrollY > 12);
     }
     window.addEventListener('scroll', updateScrollTilt, { passive: true });
     updateScrollTilt();

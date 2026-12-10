@@ -87,15 +87,25 @@ input:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
-/* 顶部 60px 极简通栏 */
+/* 顶部 60px 极简通栏：顶态透明融入 Hero 氛围，滚屏后平滑切换暗色毛玻璃 */
 .nav {
   position: sticky;
   top: 0;
   z-index: 50;
-  background: rgba(0, 0, 0, 0.82);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+  background: transparent;
+  border-bottom: 1px solid transparent;
+  transition:
+    background 220ms ease,
+    border-color 220ms ease,
+    backdrop-filter 220ms ease,
+    -webkit-backdrop-filter 220ms ease;
+}
+
+.nav.scrolled {
+  background: rgba(5, 7, 12, 0.78);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  border-bottom-color: rgba(255, 255, 255, 0.07);
 }
 
 .nav-inner {
@@ -130,16 +140,6 @@ input:focus-visible {
 
 .nav-link:hover {
   color: var(--text);
-}
-
-.ver-pill {
-  font-size: 12.5px;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.ver-pill span {
-  color: var(--text-muted);
 }
 
 /* 地球语言下拉（支持 Geo-IP 自动切换与手动选择持久化） */
@@ -301,8 +301,7 @@ input:focus-visible {
   .container {
     width: calc(100% - 32px);
   }
-  .nav-link.hide-sm,
-  .ver-pill {
+  .nav-link.hide-sm {
     display: none;
   }
 }

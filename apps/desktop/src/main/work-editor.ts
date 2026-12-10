@@ -3,6 +3,7 @@ import { lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { basename } from 'node:path';
 import {
   EditProposalSchema,
+  formatShortCardId,
   ModificationCardSchema,
   WorkDocumentSchema,
   type AssetRecord,
@@ -45,6 +46,12 @@ function proposalOf(card: ModificationCard): EditProposal {
 const sameRange = (a: TickRange, b: TickRange) =>
   a.startTick === b.startTick && a.endTick === b.endTick;
 const staleNarration = '旁白原稿或时间轴已变更，请重新生成配音修改卡';
+const terminalStatusLabels: Record<'accepted' | 'rejected' | 'superseded' | 'withdrawn', string> = {
+  accepted: '已接受',
+  rejected: '已拒绝',
+  superseded: '已被取代',
+  withdrawn: '已撤回',
+};
 
 /** 正式作品、单卡投影和撤销栈都归宿主；任何磁盘失败先回滚文件转正，再向调用方抛错。 */
 export class WorkEditor {
@@ -88,9 +95,9 @@ export class WorkEditor {
       timeline: this.domain.resolve(base),
     };
   }
-  /** 只为指定卡生成内存投影，保持工作台当前的试看状态。 */
+  /** 只为指定卡生成内存投影，保持工作台当前的试看状态；支持完整 ID 或 8 位短 ID。 */
   previewCard(cardId: string) {
-    const { card } = this.log.card(cardId);
+    const { card } = this.log.resolveCard(cardId);
     if (card.status !== 'pending') throw new Error('只能抽取未受定稿锁阻挡的待审修改卡');
     const work = this.projectCard(card);
     const stagedSources: ReadonlyMap<string, string> = new Map(
@@ -99,6 +106,36 @@ export class WorkEditor {
         .map((file) => [file.name, readReviewedSource(this.repo.directory, file).toString('utf8')]),
     );
     return { work, stagedSources };
+  }
+
+  /**
+   * 校验被取代或被撤回的修改卡必须属于当前作品的当前活跃会话，且仍处于未决待审状态。
+   * 支持完整 cardId 或 8 位短 ID（可带 `#` 前缀），短 ID 匹配多张卡时直接拒绝。
+   */
+  resolveOpenCard(cardRef: string, action: 'supersede' | 'withdraw') {
+    const verb = action === 'supersede' ? '取代' : '撤回';
+    const entry = this.log.resolveCard(cardRef, (normalized) => {
+      const inOtherConversation = this.repo.index
+        .messages()
+        .flatMap(({ items }) => items)
+        .some(
+          (item) =>
+            item.kind === 'modification' &&
+            (item.card.cardId === normalized ||
+              (normalized.length === 8 &&
+                item.card.cardId.slice(0, 8).toLowerCase() === normalized.toLowerCase())),
+        );
+      if (inOtherConversation) {
+        throw new Error(`修改卡 ${cardRef} 不属于当前会话，无法${verb}`);
+      }
+    });
+    const { status } = entry.card;
+    if (status !== 'pending' && status !== 'blocked_by_lock') {
+      throw new Error(
+        `修改卡 ${formatShortCardId(entry.card.cardId)} ${terminalStatusLabels[status]}，无法${verb}`,
+      );
+    }
+    return entry;
   }
 
   private resolvedRanges(work: WorkDocument) {
@@ -332,14 +369,23 @@ export class WorkEditor {
       audioDrafts = new Map<string, Buffer>(),
       narrationClipIds,
       exclusiveMainClipId,
+      supersedesCardId,
     }: {
       requireReview?: boolean;
       audioDrafts?: ReadonlyMap<string, Buffer>;
       narrationClipIds?: readonly string[];
       exclusiveMainClipId?: string;
+      supersedesCardId?: string | undefined;
     } = {},
   ) {
     const input = EditProposalSchema.parse(value);
+    // 取代校验前置：被取代卡必须存在于当前作品当前会话且仍待审，否则拒绝本次提案且不触碰磁盘。
+    const supersedeTarget =
+      supersedesCardId !== undefined
+        ? this.resolveOpenCard(supersedesCardId, 'supersede')
+        : undefined;
+    if (supersedeTarget && this.repo.requiresReopen)
+      throw new Error('请重新打开作品以恢复磁盘状态');
     if (input.stagingScenePaths.length) {
       const pendingScenes = new Set(
         this.repo.index.pendingCards().flatMap((card) => card.stagingScenePaths),
@@ -357,6 +403,7 @@ export class WorkEditor {
     const created: string[] = [];
     let saved = false;
     let card: ModificationCard;
+    let supersededCard: ModificationCard | undefined;
     try {
       for (const [id, bytes] of audioDrafts) {
         const path = pendingAudioPath(id);
@@ -373,6 +420,7 @@ export class WorkEditor {
       card = ModificationCardSchema.parse({
         ...this.domain.propose(audio.work, audio.proposal),
         commands: input.commands,
+        ...(supersedeTarget ? { supersedesCardId: supersedeTarget.card.cardId } : {}),
       });
       if (card.status !== 'pending' && card.status !== 'blocked_by_lock')
         throw new Error('内核返回了无效审阅状态');
@@ -393,34 +441,80 @@ export class WorkEditor {
       }
       if (card.status === 'pending' && !narrationClipIds && (ids.size || exclusiveMainClipId))
         this.applyCard(audio, conditions);
+      supersededCard = supersedeTarget
+        ? ModificationCardSchema.parse({
+            ...supersedeTarget.card,
+            status: 'superseded',
+            supersededByCardId: card.cardId,
+          })
+        : undefined;
+      const updatedOldMessage =
+        supersedeTarget && supersededCard
+          ? this.log.withCard(supersedeTarget.message, supersededCard)
+          : undefined;
       this.log.add('agent', { kind: 'modification', card }, (message, conversationId) => {
         const hasConditions = conditions.narration !== undefined || !!exclusiveMainClipId;
-        if (hasConditions && !card.stagingScenePaths.length) {
-          this.repo.index.transaction(() => {
-            this.repo.index.saveCardConditions(card.cardId, conditions);
+        const extraMessages = updatedOldMessage ? [updatedOldMessage] : [];
+        if (!card.stagingScenePaths.length) {
+          if (hasConditions || extraMessages.length > 0) {
+            this.repo.index.transaction(() => {
+              if (hasConditions) this.repo.index.saveCardConditions(card.cardId, conditions);
+              this.repo.saveProposal(card, message, conversationId, extraMessages);
+            });
+          } else {
             this.repo.saveProposal(card, message, conversationId);
-          });
+          }
         } else {
           if (hasConditions) this.repo.index.saveCardConditions(card.cardId, conditions);
           try {
-            this.repo.saveProposal(card, message, conversationId);
+            this.repo.saveProposal(card, message, conversationId, extraMessages);
           } catch (error) {
             if (hasConditions) this.repo.index.clearCardConditions(card.cardId);
             throw error;
           }
         }
+        // 新旧两张卡已在同一事务落盘：在广播前同步旧卡内存状态，并退出对旧卡的试看。
+        if (updatedOldMessage) this.log.applyMessageInMemory(updatedOldMessage);
+        if (supersededCard && this.previewId === supersededCard.cardId) this.endPreview();
         saved = true;
       });
     } catch (error) {
       if (!saved) this.removeAudioFiles(created);
       throw error;
     }
+    if (supersededCard) this.repo.index.releaseCardFiles([supersededCard]);
     // 创作者显式开启自动接受档位时，仅对无定稿锁冲突的 pending 修改卡走标准接受流水线（仍保留审计卡与撤销栈）。
     if (card.status === 'pending' && !requireReview && this.shouldAutoAccept()) {
       this.review(card.cardId, 'accept');
       return this.log.card(card.cardId).card;
     }
     return card;
+  }
+
+  /**
+   * 主动撤回当前会话中尚未审阅的待审修改卡并记录原因。
+   * 撤回只令旧卡失效、退出试看并回收其暂存文件，绝不触碰正式作品或撤销栈。
+   */
+  withdraw(cardRef: string, reason: string): ModificationCard {
+    if (this.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+    const trimmedReason = reason.trim();
+    if (!trimmedReason) throw new Error('撤回原因不能为空');
+    const { message, card } = this.resolveOpenCard(cardRef, 'withdraw');
+    const withdrawn = ModificationCardSchema.parse({
+      ...card,
+      status: 'withdrawn',
+      withdrawnReason: trimmedReason,
+    });
+    const wasPreview = this.previewId === card.cardId;
+    if (wasPreview) this.endPreview();
+    try {
+      this.log.replace(this.log.withCard(message, withdrawn));
+    } catch (error) {
+      if (wasPreview) this.previewId = card.cardId;
+      throw error;
+    }
+    this.repo.index.releaseCardFiles([withdrawn]);
+    return withdrawn;
   }
   staged(path: string, clipId?: string) {
     const take = {
@@ -516,7 +610,11 @@ export class WorkEditor {
   }
   tune(id: string, param: string, value: string | number | boolean) {
     const { message, card } = this.log.card(id);
-    if (!['pending', 'blocked_by_lock'].includes(card.status)) throw new Error('修改卡已审阅');
+    if (!['pending', 'blocked_by_lock'].includes(card.status)) {
+      if (card.status === 'superseded') throw new Error('修改卡已被取代，无法审阅');
+      if (card.status === 'withdrawn') throw new Error('修改卡已撤回，无法审阅');
+      throw new Error('修改卡已审阅');
+    }
     const tuned = this.domain.tune(this.repo.work, card, param, value);
     // 文件归属是宿主审批的边界，调参不得转移候选文件所有权。
     if (JSON.stringify(tuned.stagingScenePaths) !== JSON.stringify(card.stagingScenePaths))
@@ -536,7 +634,11 @@ export class WorkEditor {
       this.changed();
       return;
     }
-    if (!['pending', 'blocked_by_lock'].includes(card.status)) throw new Error('修改卡已审阅');
+    if (!['pending', 'blocked_by_lock'].includes(card.status)) {
+      if (card.status === 'superseded') throw new Error('修改卡已被取代，无法审阅');
+      if (card.status === 'withdrawn') throw new Error('修改卡已撤回，无法审阅');
+      throw new Error('修改卡已审阅');
+    }
     if (action === 'reject') {
       if (this.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
       if (this.previewId === id) this.endPreview();

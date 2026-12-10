@@ -224,10 +224,44 @@ export const EditProposalSchema = z
         message: '暂存清单必须与候选引用的文件一致',
       });
   });
-/** 卡号和审阅状态由宿主赋值，遇到锁时保存被拦截状态以便右栏展示。 */
+/** 生成与审阅界面和导演回执一致的修改卡短 ID（`#` 加 cardId 前 8 位）。 */
+export function formatShortCardId(cardId: string): string {
+  return `#${cardId.slice(0, 8)}`;
+}
+
+/** 卡号和审阅状态由宿主赋值；受锁阻挡、已被取代或已撤回时均保留终态审计信息。 */
 export const ModificationCardSchema = EditProposalSchema.safeExtend({
   cardId: IdSchema,
-  status: z.enum(['pending', 'blocked_by_lock', 'accepted', 'rejected']),
+  status: z.enum(['pending', 'blocked_by_lock', 'accepted', 'rejected', 'superseded', 'withdrawn']),
+  /** 本卡提交时取代的旧待审卡完整 ID（若有）。 */
+  supersedesCardId: IdSchema.optional(),
+  /** 本卡已被新版修改卡取代时，记录新卡的完整 ID。 */
+  supersededByCardId: IdSchema.optional(),
+  /** 本卡被导演主动撤回时，记录面向创作者的撤回原因。 */
+  withdrawnReason: z.string().trim().min(1).optional(),
+}).superRefine((card, ctx) => {
+  if (card.status === 'superseded') {
+    if (!card.supersededByCardId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['supersededByCardId'],
+        message: '已被取代的修改卡必须记录新卡 ID',
+      });
+    } else if (card.supersededByCardId === card.cardId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['supersededByCardId'],
+        message: '修改卡不能被自身取代',
+      });
+    }
+  }
+  if (card.status === 'withdrawn' && !card.withdrawnReason) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['withdrawnReason'],
+      message: '已撤回的修改卡必须记录撤回原因',
+    });
+  }
 });
 /** 只影响本卡内存投影的可调控件。 */
 export type TunableParam = z.infer<typeof TunableParamSchema>;

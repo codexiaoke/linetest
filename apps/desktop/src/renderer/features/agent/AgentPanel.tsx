@@ -532,11 +532,11 @@ function ConversationPanel({
                     ? [item.card]
                     : [],
                 );
-                const actionableCards = block.cards.filter(
+                // 被取代或已撤回的卡直接以灰色折叠单行留在对话流中（由 ModificationCardView 渲染），不显示审批按钮。
+                const visibleCards = block.cards.filter(
                   (item) =>
                     item.kind !== 'modification' ||
-                    item.card.status === 'pending' ||
-                    item.card.status === 'blocked_by_lock',
+                    (item.card.status !== 'accepted' && item.card.status !== 'rejected'),
                 );
                 return (
                   <section key={block.id} className={cards.message} data-role="agent">
@@ -553,7 +553,7 @@ function ConversationPanel({
                         cards={settledModifications}
                         clipTitles={clipTitles}
                       />
-                      {actionableCards.map((item, i) => (
+                      {visibleCards.map((item, i) => (
                         <ChatItemView
                           key={
                             'requestId' in item

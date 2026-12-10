@@ -18,4 +18,4 @@
 | `font_too_small`，手机上不可读      | 减少同屏列数和标题字数，优先给主角大字与完整位置；用 `set_transform` 给 `9:16` 独立覆盖                 |
 | 主体太小、空白失衡或画面过密        | 空时放大主体并合并弱标签；密时拆成先总览后分步揭示，用一次视觉动作交接                                  |
 
-先 `inspect_clip` 定位候选和锁；代码返修再读 `read_custom_scene_source`。重复抽原问题帧和前后衔接，必要时加抽动作中段。修完调 `preflight_export({ aspectRatios })`，处理所有 `severity: "error"` 阻断项并报告授权警告。按需通过 `export_subtitles` 或 `export_video` 交付至作品 `exports/`，只汇报实际输出。
+先 `inspect_clip` 定位候选和锁；代码返修再读 `read_custom_scene_source`。若问题出在尚未接受的待审修改卡上，重提修正版时务必传入 `supersedesCardId` 替换旧卡，不要让创作者手动拒绝；整张卡作废不再需要时调用 `withdraw_change_card({ cardId, reason })` 主动撤回。重复抽原问题帧和前后衔接，必要时加抽动作中段。修完调 `preflight_export({ aspectRatios })`，处理所有 `severity: "error"` 阻断项并报告授权警告。按需通过 `export_subtitles` 或 `export_video` 交付至作品 `exports/`，只汇报实际输出。

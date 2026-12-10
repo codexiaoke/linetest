@@ -1,5 +1,9 @@
 import { useState } from 'react';
-import { TICKS_PER_SECOND, WORK_VISUAL_THEME_PRESETS } from '@linetest/contracts';
+import {
+  formatShortCardId,
+  TICKS_PER_SECOND,
+  WORK_VISUAL_THEME_PRESETS,
+} from '@linetest/contracts';
 import {
   AlertCircleIcon,
   ArrowRight01Icon,
@@ -19,6 +23,8 @@ const STATUS_LABELS = {
   blocked_by_lock: '定稿锁拦截',
   accepted: '已接受',
   rejected: '已拒绝',
+  superseded: '已被取代',
+  withdrawn: '已撤回',
 } as const;
 
 const TRANSITION_LABELS = {
@@ -326,7 +332,7 @@ function CommandDetailBody({
   );
 }
 
-/** 单条已处理修改卡的紧凑单行条目：默认仅占一行，点开可回查具体变更明细。 */
+/** 单条已处理、被取代或已撤回修改卡的紧凑单行条目：默认仅占一行，点开可回查具体变更明细。 */
 function CompactSettledCardRow({
   card,
   clipTitles,
@@ -336,6 +342,48 @@ function CompactSettledCardRow({
 }) {
   const [open, setOpen] = useState(false);
   const described = card.commands.map((cmd) => describeCommand(cmd, clipTitles));
+  const shortId = formatShortCardId(card.cardId);
+
+  if (card.status === 'superseded' || card.status === 'withdrawn') {
+    const headline =
+      card.status === 'superseded'
+        ? card.supersededByCardId
+          ? `${shortId} 已被 ${formatShortCardId(card.supersededByCardId)} 取代`
+          : `${shortId} 已被取代`
+        : card.withdrawnReason
+          ? `${shortId} 已撤回：${card.withdrawnReason}`
+          : `${shortId} 已撤回`;
+    return (
+      <article className={m.compactRow} data-status={card.status}>
+        <Button
+          size="xs"
+          variant="ghost"
+          className={m.compactToggle}
+          aria-expanded={open}
+          onClick={() => setOpen((prev) => !prev)}
+        >
+          <span className={m.compactIcon} data-status={card.status} aria-hidden="true">
+            <Icon icon={Cancel01Icon} size={12} />
+          </span>
+          <span className={m.compactSummary} title={`${headline} · ${card.summary}`}>
+            {headline}
+          </span>
+          <span className={m.chevron} aria-hidden="true">
+            <Icon icon={ArrowRight01Icon} size={11} />
+          </span>
+        </Button>
+        {open && (
+          <div className={m.invalidatedDetail}>
+            <div className={m.invalidatedSummary}>原提案：{card.summary}</div>
+            {(described.length > 0 || card.stagingScenePaths.length > 0) && (
+              <CommandDetailBody described={described} stagingScenePaths={card.stagingScenePaths} />
+            )}
+          </div>
+        )}
+      </article>
+    );
+  }
+
   const accepted = card.status === 'accepted';
   return (
     <article className={m.compactRow} data-status={card.status}>
@@ -349,6 +397,9 @@ function CompactSettledCardRow({
         <span className={m.compactIcon} data-status={card.status} aria-hidden="true">
           <Icon icon={accepted ? Tick02Icon : Cancel01Icon} size={12} />
         </span>
+        <code className={m.compactShortId} title={card.cardId}>
+          {shortId}
+        </code>
         <span className={m.compactSummary} title={card.summary}>
           {card.summary}
         </span>
@@ -431,8 +482,8 @@ export function SettledModificationsGroup({
 
 /**
  * 修改提案卡：
- * - 待审阅 / 定稿锁拦截：以瘦身卡片呈现（摘要与状态同行，变更明细与暂存路径收在折叠区内，保留试看、调参与审批）；
- * - 已接受 / 已拒绝：压为紧凑单行条目，默认不占聊天流版面，点开可随时回查明细。
+ * - 待审阅 / 定稿锁拦截：以瘦身卡片呈现（短 ID、摘要与状态同行，变更明细与暂存路径收在折叠区内，保留试看、调参与审批）；
+ * - 已接受 / 已拒绝 / 已被取代 / 已撤回：压为紧凑单行条目，默认不占聊天流版面，不显示审批按钮，点开可随时回查明细。
  */
 export function ModificationCardView({
   card,
@@ -458,6 +509,7 @@ export function ModificationCardView({
 
   const described = card.commands.map((cmd) => describeCommand(cmd, clipTitles));
   const groups = summarizeCommandGroups(described);
+  const shortId = formatShortCardId(card.cardId);
 
   const badgeTone = blocked ? 'danger' : preview ? 'accent' : 'warning';
   const badgeText = preview ? '正在试看' : STATUS_LABELS[card.status];
@@ -470,6 +522,9 @@ export function ModificationCardView({
       <header className={m.head}>
         <span className={m.headTitle}>
           <Icon icon={blocked ? AlertCircleIcon : SparklesIcon} size={13} />
+          <code className={m.shortId} title={card.cardId}>
+            {shortId}
+          </code>
           <strong className={m.summary}>{card.summary}</strong>
         </span>
         <Badge tone={badgeTone}>{badgeText}</Badge>

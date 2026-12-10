@@ -37,10 +37,10 @@ ACP 标准协议负责会话生命周期、流式消息、文件/终端代理与
 - **零配置无感运行**：Linetest 利用 Electron 自带运行时（`ELECTRON_RUN_AS_NODE=1`，打包保留 `RunAsNode` Fuse）启动基于 `@modelcontextprotocol/server` 的随包极薄桥接入口，携带当前作品会话的一次性短时令牌，经本地 Unix Domain Socket / Named Pipe 连回 Electron 主进程。
 - **Pi 适配器**忽略 `session/new.mcpServers`。宿主为其指定独占临时工作目录，在其中写入 `.pi/mcp.json` 与启动脚本。脚本信任此私有目录，关闭内置文件工具和扩展发现，仅加载 Pi 的内置 MCP 支持并放行 Linetest 全量视频工具与当前启用的插件扩展工具。作品内的 `.pi` 不参与启动，会话关闭或握手失败均回收私有目录。
 - **导演技能与首轮引导**：仓库内置标准 Agent 技能包 `skills/linetest-video-director/`（含 `SKILL.md` 与 8 份按主题拆分的制片/美术/原语/自定义画面/配音混音/质检/录屏/竖屏参考手册）；同时 `AcpHostManager` 在每个新会话首轮自动附带 332 字精简导演引导，并开放 `get_editing_guide` 按 8 个主题按需渐进查阅，确保所有 ACP 通道零配置掌握全流程。
-- **暴露的四类全流程视频语义工具（22 个固定工具 + 插件工具）**：
-  1. **引导与只读感知类**：`get_editing_guide`（8 主题渐进查阅制作规范）、`get_work_outline`（含画幅、fps、主题、混音、读音词典、轨道/片段与待审卡摘要）、`list_assets`（已登记资产与严格跨档脱敏的多云语音档摘要）、`inspect_clip`（片段详情与点击事件）、`read_custom_scene_source`（防软链接/TOCTOU 越界读取作品 `scenes/` 源码用于精准局部返修）、`query_provenance`（代码/数据出处反查）。
-  2. **视觉自检与预检类（Visual Critic）**：`inspect_frames`（支持正式作品与可选 `cardId` 待审卡内存投影抽帧，锁定该卡已校验源码并返回真实 PNG 与排版检查）、`preflight_export`（导出前全量预检）。
-  3. **提案修改、画面与配音包装类（全部经 `editor.propose` 输出修改卡，默认手动审阅、`auto` 档自动接受且保留完整撤销与定稿锁保护）**：`propose_timeline_edit`（含 `add_track`、片段/候选/构图/转场/特效与轨道混音/闪避/读音词典/循环）、`propose_primitive_scene`、`propose_scene_template`（4 套内置 3D/Canvas 2D 舞台模板）、`propose_custom_scene`（支持 `svg`/`canvas2d`/`three`，仅限 `.ts`/`.tsx` 暂存校验）、`propose_effect`、`propose_narration`、`synthesize_narration`、`batch_synthesize_narration`（批量配音 + `planVisualSyncToNarration` 声画自动对齐，保留转场重叠、校验过期原稿与跨轨词锚）、`propose_audio_package`（4 款循环底乐 + 8 款微音效 + 自动闪避一键包装，待审 WAV 暂存受卡生命周期管理）、`propose_portrait_reflow`、`propose_silent_pacing`、`propose_trim_capture_idles`。
+- **暴露的四类全流程视频语义工具（29 个固定工具 + 插件工具）**：
+  1. **引导与只读感知类**：`get_editing_guide`（8 主题渐进查阅制作规范）、`list_director_packs`（内置导演风格套件目录）、`get_work_outline`（含画幅、fps、主题、混音、读音词典、轨道/片段与待审卡摘要）、`list_assets`（已登记资产、严格跨档脱敏的多云语音档摘要与插件公开状态）、`inspect_clip`（片段详情与点击事件）、`read_custom_scene_source`（防软链接/TOCTOU 越界读取作品 `scenes/` 源码用于精准局部返修）、`query_provenance`（代码/数据出处反查）。
+  2. **视觉自检与预检类（Visual Critic）**：`inspect_frames`（支持正式作品与可选 `cardId` 待审卡内存投影抽帧，锁定该卡已校验源码并返回真实 PNG 与排版检查）、`inspect_storyboard`（全片/单片段/连续时段动态胶片大图）、`render_preview_clip`（临时动态预览 MP4）、`preflight_export`（导出前全量预检）。
+  3. **提案修改、画面与配音包装类（全部经 `editor.propose` 输出修改卡，默认手动审阅、`auto` 档自动接受且保留完整撤销与定稿锁保护）**：`propose_timeline_edit`（含 `add_track`、片段/候选/构图/转场/特效与轨道混音/闪避/读音词典/循环）、`propose_primitive_scene`、`propose_scene_template`（内置 3D/Canvas 2D 舞台模板）、`propose_custom_scene`（支持 `svg`/`canvas2d`/`three`，仅限 `.ts`/`.tsx` 暂存校验）、`propose_effect`、`propose_narration`、`synthesize_narration`、`batch_synthesize_narration`（批量配音 + `planVisualSyncToNarration` 声画自动对齐，保留转场重叠、校验过期原稿与跨轨词锚）、`propose_audio_package`（4 款循环底乐 + 8 款微音效 + 自动闪避一键包装，待审 WAV 暂存受卡生命周期管理）、`propose_storyboard_draft`、`import_media_asset`、`generate_image_asset`、`propose_portrait_reflow`、`propose_silent_pacing`、`propose_trim_capture_idles`（所有 `propose_*` 工具均支持可选 `supersedesCardId` 取代旧待审卡），以及 `withdraw_change_card`（主动撤回待审卡并记录原因；取代与撤回仅令待审卡失效，绝不使任何改动生效）。
   4. **受限交付类**：`export_subtitles`（导出单语/双语 SRT/VTT 字幕）与 `export_video`（经预检通过后入主进程 `JobQueue` 逐帧导出 MP4，输出路径严格限定在作品 `exports/` 目录内）。
 
 ### 1.4 安全围栏与自定义画面暂存沙箱
@@ -61,7 +61,7 @@ ACP 标准协议负责会话生命周期、流式消息、文件/终端代理与
 
 右侧面板独占全高空间，除常规流式文本与思考折叠块外，四类交互卡片直接内联在对话流中闭环：
 
-1. **内联修改卡（含关键参数微调控件）**：由 `propose_*` 工具或 `scenes/.staging/` 候选生成。支持一键前后对比试看、单独接受/拒绝，并将本次提案的核心参数（如放大倍率、持续时长、倍速、主题配色）渲染为卡内滑块或选择器——用户拉动滑块时直接更新待定补丁并实时刷新预览，满意后点「接受」一次性落盘。
+1. **内联修改卡（含关键参数微调控件、短 ID 与取代/撤回）**：由 `propose_*` 工具或 `scenes/.staging/` 候选生成，每张卡在标题栏与导演回执中统一展示 `#` 加 `cardId` 前 8 位短 ID。支持一键前后对比试看、单独接受/拒绝，并将本次提案的核心参数（如放大倍率、持续时长、倍速、主题配色）渲染为卡内滑块或选择器——用户拉动滑块时直接更新待定补丁并实时刷新预览，满意后点「接受」一次性落盘。导演自检返修时通过 `supersedesCardId` 取代旧卡或调用 `withdraw_change_card` 主动撤回后，旧卡折叠为一行灰色可展开审计记录（不显示接受/拒绝按钮），且不再计入「全部接受 (N)」。
 2. **权限确认卡**：对应挂起的 `session/request_permission`，用户点击按钮后将所选 `optionId` 回传智能体继续执行。
 3. **结构化澄清卡**：对应智能体发出的 `elicitation` 表单/多选请求，直接渲染为对话内点选卡片。
 4. **会话配置栏**：读取 ACP 会话返回的 `configOptions`（可用模型、思考深度档位、执行模式），映射在右侧输入框底部的快捷切换条中。
@@ -229,11 +229,12 @@ linetest/
 1. **整数 Tick 时间系统**：底层统一采用 **`1 秒 = 60,000 Ticks`** 整数时间；针对 `24000/1001` 等非整帧率，按绝对帧号以有理数换算 Tick 边界，彻底消除浮点累积误差。
 2. **语义锚点拓扑展开**：叠加层、字幕、原语动作与特效支持挂靠在具名节点或某句台词的具体词锚点上（`{ targetClipId, cueId, offsetTicks }`），由 `packages/core` 的 `resolveTimeline` 实时展开为当前快照的绝对帧区间。
 
-### 5.4 修改卡（Modification Card）的内存投影模型
+### 5.4 修改卡（Modification Card）的内存投影与生命周期模型
 
-- 每张修改卡由**按语义 ID 寻址的结构化领域命令（`Command[]`）+ 可调参数表（`tunableParams`）**构成。
+- 每张修改卡由**按语义 ID 寻址的结构化领域命令（`Command[]`）+ 可调参数表（`tunableParams`）**构成，统一以 `#<cardId 前 8 位>` 短 ID 在审阅界面与导演回执中对齐。
 - **零污染实时试看**：审阅或拖动卡内滑块时，主状态 `baseWork` 不变，`packages/core` 瞬时计算内存投影 `previewWork = applyCard(baseWork, draftCard)` 驱动预览窗。
 - **多卡独立与定稿锁联动**：按片段/元素语义 ID 寻址使不同镜头的修改卡可按任意顺序独立接受或拒绝；审卡中途手动锁定某片段时，触碰该片段的待审卡立即自动标红拦截。
+- **取代与撤回终态（仅失效、绝不自动生效）**：修改卡状态涵盖 `pending`、`blocked_by_lock`、`accepted`、`rejected`、`superseded`（记录 `supersededByCardId`）与 `withdrawn`（记录 `withdrawnReason`）。所有 `propose_*` 工具均支持可选 `supersedesCardId`，`withdraw_change_card` 支持主动撤回，两者均接受完整 `cardId` 或 8 位短 ID（匹配到多张卡时拒绝），并经宿主强制校验目标卡属于当前作品当前会话且仍处待审态；成功后旧卡在同一 SQLite 事务（取代）或原子更新（撤回）中转为终态、立即移出待审集合、自动退出对该卡的试看并回收其暂存画面/音频文件，绝不触碰正式作品 `linetest.json`。
 
 ---
 

@@ -7,9 +7,9 @@ export const ACP_DIRECTOR_BOOTSTRAP = [
   '先读 get_work_outline（画幅、fps、成片主题、混音、读音词典、时间范围与锁）和 list_assets（素材、授权、语音配置档摘要）；局部返修先查 inspect_clip，自定义画面再读 read_custom_scene_source。',
   '骨架剪辑用 propose_timeline_edit；可编辑图解用 propose_primitive_scene，舞台用 propose_scene_template，代码动效或三维镜头用 propose_custom_scene。',
   '批量配音用 batch_synthesize_narration（syncVisualTrack: true）；底乐、微音效与人声闪避用 propose_audio_package；竖屏重排用 propose_portrait_reflow，静音阅读用 propose_silent_pacing，录屏去等待用 propose_trim_capture_idles。',
-  '改动走宿主校验的修改卡，联动操作合卡，采用后再做依赖步骤。禁止直改 linetest.json、解锁定稿、访问作品外路径（含配置与凭据），或用终端脚本抽帧合成音视频。工具失败或未接通时如实汇报。',
-  '时间轴用整数 60,000 ticks/s，抽帧用从零开始的整数帧号。交付前用 inspect_storyboard 看动态胶片大图（原生视频模型可用 render_preview_clip 看临时 MP4），局部用 inspect_frames 精查 PNG，待审卡传 cardId；修完复检再调 preflight_export。用户未要求导出文件时勿主动调 export_video。',
-  '用 get_editing_guide({ topic }) 按需查：workflow 全流程、visual_direction 美术、primitives 原语、custom_scene 自定义、timing_audio 声音、layout_qa 质检、capture_packaging 录屏、portrait_short 竖屏。',
+  '改动走宿主校验的修改卡，联动合卡，采用后再做依赖步骤；自检返修待审卡传 supersedesCardId 取代旧卡，整卡作废调 withdraw_change_card。禁止直改 linetest.json、解锁定稿、访问作品外路径，或用脚本抽帧合成音视频；失败如实汇报。',
+  '时间轴用整数 60,000 ticks/s，抽帧用从零开始的整数帧号。交付前用 inspect_storyboard（视频模型可用 render_preview_clip）和 inspect_frames 查 PNG，待审卡传 cardId；复检后调 preflight_export，未要求导出勿调 export_video。',
+  '按需调 get_editing_guide({ topic })：workflow 全流程、visual_direction 美术、primitives 原语、custom_scene 自定义、timing_audio 声音、layout_qa 质检、capture_packaging 录屏、portrait_short 竖屏。',
 ].join('\n');
 
 interface GuideSection {
@@ -53,6 +53,8 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 ## 接到返修反馈
 
 用 \`inspect_clip\` 确认采用候选、元素、锁和锚点。修改代码前用 \`read_custom_scene_source\` 读取采用候选的 \`path\`（只限作品 \`scenes/\` 及暂存区）。若宿主尚未接通源码工具，请创作者提供目标源码。按反馈提议最小变动，复用无关镜头和候选。抽检修改点、前后切点与相连的词锚动作，复检问题涉及的画幅。
+
+自检发现已提交的待审修改卡有缺陷需要重提时，在新的 \`propose_*\` 调用中传入 \`supersedesCardId\`（完整 \`cardId\` 或界面显示的 8 位短 ID）直接取代旧卡，不要再让创作者手动拒绝旧卡；若整张待审卡确定作废且无需替换，调用 \`withdraw_change_card({ cardId, reason })\` 主动撤回并写明原因。取代与撤回只令旧卡失效并退出试看，不会使任何改动生效。
 
 时间轴使用整数 \`60,000 ticks/s\`。禁止直改 \`linetest.json\`、解锁定稿、访问作品外路径（含 \`~/.linetest/config.json\`）。所有改动走宿主校验的修改卡，创作者接受后生效；宿主可能按权限档自动接受并保留修改卡。遇到 \`blocked_by_lock\` 就停止该调整并报告片段。工具返回未接通或执行失败时，只报告实际完成的步骤。`,
   },
@@ -574,7 +576,7 @@ export function renderFrame(ctx, state) {
 | \`font_too_small\`，手机上不可读      | 减少同屏列数和标题字数，优先给主角大字与完整位置；用 \`set_transform\` 给 \`9:16\` 独立覆盖                 |
 | 主体太小、空白失衡或画面过密        | 空时放大主体并合并弱标签；密时拆成先总览后分步揭示，用一次视觉动作交接                                  |
 
-先 \`inspect_clip\` 定位候选和锁；代码返修再读 \`read_custom_scene_source\`。重复抽原问题帧和前后衔接，必要时加抽动作中段。修完调 \`preflight_export({ aspectRatios })\`，处理所有 \`severity: "error"\` 阻断项并报告授权警告。按需通过 \`export_subtitles\` 或 \`export_video\` 交付至作品 \`exports/\`，只汇报实际输出。`,
+先 \`inspect_clip\` 定位候选和锁；代码返修再读 \`read_custom_scene_source\`。若问题出在尚未接受的待审修改卡上，重提修正版时务必传入 \`supersedesCardId\` 替换旧卡，不要让创作者手动拒绝；整张卡作废不再需要时调用 \`withdraw_change_card({ cardId, reason })\` 主动撤回。重复抽原问题帧和前后衔接，必要时加抽动作中段。修完调 \`preflight_export({ aspectRatios })\`，处理所有 \`severity: "error"\` 阻断项并报告授权警告。按需通过 \`export_subtitles\` 或 \`export_video\` 交付至作品 \`exports/\`，只汇报实际输出。`,
   },
   capture_packaging: {
     title: '录屏演示剪辑与包装',

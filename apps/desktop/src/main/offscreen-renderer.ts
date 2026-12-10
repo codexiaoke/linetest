@@ -115,6 +115,8 @@ const createElectronRasterizer: RasterizerFactory = async (
   ipcMain.on('linetest:offscreen:reply', onReply);
   let initialPaintSeen = false;
   let initialPaintSettled = false;
+  let lastCapturedImage: Electron.NativeImage | undefined;
+  let lastCapturedPng: Buffer | undefined;
   let lastRawBitmap: Buffer | undefined;
   let pendingInitialPaint: (() => void) | undefined;
   let pendingPaint:
@@ -139,6 +141,11 @@ const createElectronRasterizer: RasterizerFactory = async (
   });
   const cleanupIpc = (reason: string) => {
     ipcMain.removeListener('linetest:offscreen:reply', onReply);
+    if (pendingInitialPaint) {
+      const done = pendingInitialPaint;
+      pendingInitialPaint = undefined;
+      done();
+    }
     clearPendingPaint(undefined);
     rejectAll(reason);
   };
@@ -177,93 +184,123 @@ const createElectronRasterizer: RasterizerFactory = async (
     });
     return result as Awaited<ReturnType<OffscreenControls[K]>>;
   };
+  const INITIAL_PAINT_SETTLE_TIMEOUT_MS = 250;
+  const PAINT_FALLBACK_TIMEOUT_MS = 1_500;
+  /**
+   * 统一的两阶段确定性 `paint` 抓帧入口（供 `capture` 与 `captureRaw` 共用）：
+   * 1. 先执行 `prepareSceneFrame` 完成图片预解码、字体就绪与表面离屏绘制（不触碰可见 DOM，也不挂接 `paint` 等待器，避免被前序残留事件抢先满足）；
+   * 2. 若外层 HTML 与全部表面均未变化则直接复用上一完整帧，零等待；
+   * 3. 确认变化后再挂接 `paint` 等待器并调用纯同步 `commitPreparedScene`，等待 Viz 真实提交本帧后再读出像素，
+   *    彻底消除 240Hz 下 `2×rAF + capturePage()` 早于合成提交导致的多帧重复前一帧竞态。
+   */
+  const captureSyncedImage = async (
+    html: string,
+    surfaces?: readonly SurfaceSlotDescriptor[],
+  ): Promise<{ image: Electron.NativeImage; reused: boolean }> => {
+    await ready;
+    signal.throwIfAborted();
+    // 首次抓帧前先等空页面初始 paint 落定，避免首帧被 loadFile 的空白帧抢先满足。
+    if (!initialPaintSettled) {
+      initialPaintSettled = true;
+      if (!initialPaintSeen) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(() => {
+            pendingInitialPaint = undefined;
+            resolve();
+          }, INITIAL_PAINT_SETTLE_TIMEOUT_MS);
+          pendingInitialPaint = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+      }
+    }
+    signal.throwIfAborted();
+    const prepareTask = () =>
+      callPage('prepareSceneFrame', html, widthPx, heightPx, surfaces ?? []);
+    let changed: boolean;
+    try {
+      changed = timing
+        ? await timing.measure('renderSceneHtmlMs', prepareTask)
+        : await prepareTask();
+    } catch (error) {
+      lastCapturedImage = undefined;
+      lastCapturedPng = undefined;
+      lastRawBitmap = undefined;
+      throw error;
+    }
+    signal.throwIfAborted();
+    if (!changed) {
+      const image =
+        lastCapturedImage ??
+        (await window.webContents.capturePage(undefined, { stayHidden: true }));
+      const size = image.getSize();
+      if (size.width !== widthPx || size.height !== heightPx || image.isEmpty())
+        throw new Error('离屏截图为空或像素尺寸错误');
+      lastCapturedImage = image;
+      return { image, reused: true };
+    }
+    let paintResult: Electron.NativeImage | undefined;
+    let paintResolved = false;
+    let finishWaiter: ((img: Electron.NativeImage | undefined) => void) | undefined;
+    const paintPromise = new Promise<Electron.NativeImage | undefined>((resolve) => {
+      finishWaiter = (img) => {
+        paintResolved = true;
+        paintResult = img;
+        resolve(img);
+      };
+      const timer = setTimeout(() => {
+        if (pendingPaint?.resolve === finishWaiter) pendingPaint = undefined;
+        finishWaiter?.(undefined);
+      }, PAINT_FALLBACK_TIMEOUT_MS);
+      pendingPaint = { resolve: finishWaiter, timer };
+    });
+    const commitTask = () => callPage('commitPreparedScene');
+    try {
+      if (timing) {
+        await timing.measure('renderSceneHtmlMs', commitTask);
+      } else {
+        await commitTask();
+      }
+    } catch (error) {
+      clearPendingPaint(undefined);
+      lastCapturedImage = undefined;
+      lastCapturedPng = undefined;
+      lastRawBitmap = undefined;
+      throw error;
+    }
+    signal.throwIfAborted();
+    const captureTask = async () => {
+      const painted = paintResolved ? paintResult : await paintPromise;
+      if (painted && !painted.isEmpty()) return painted;
+      // 极少数场景下不同 HTML 产出逐像素一致画面导致合成器跳过 paint，超时后安全回退 capturePage。
+      return window.webContents.capturePage(undefined, { stayHidden: true });
+    };
+    const image = timing ? await timing.measure('capturePageMs', captureTask) : await captureTask();
+    const size = image.getSize();
+    if (size.width !== widthPx || size.height !== heightPx || image.isEmpty())
+      throw new Error('离屏截图为空或像素尺寸错误');
+    lastCapturedImage = image;
+    lastCapturedPng = undefined;
+    lastRawBitmap = undefined;
+    return { image, reused: false };
+  };
   return {
     callPage,
     async capture(html) {
-      if (timing) {
-        await timing.measure('renderSceneHtmlMs', () =>
-          callPage('renderSceneHtml', html, widthPx, heightPx),
-        );
-      } else {
-        await callPage('renderSceneHtml', html, widthPx, heightPx);
-      }
-      const image = timing
-        ? await timing.measure('capturePageMs', () =>
-            window.webContents.capturePage(undefined, { stayHidden: true }),
-          )
-        : await window.webContents.capturePage(undefined, { stayHidden: true });
-      const size = image.getSize();
-      if (size.width !== widthPx || size.height !== heightPx || image.isEmpty())
-        throw new Error('离屏截图为空或像素尺寸错误');
-      return timing
-        ? timing.measure('imageEncodeMs', () => image.toPNG({ scaleFactor: 1 }))
+      const { image, reused } = await captureSyncedImage(html);
+      if (reused && lastCapturedPng) return lastCapturedPng;
+      const png = timing
+        ? await timing.measure('imageEncodeMs', () => image.toPNG({ scaleFactor: 1 }))
         : image.toPNG({ scaleFactor: 1 });
+      lastCapturedPng = png;
+      return png;
     },
     async captureRaw(html, surfaces) {
-      await ready;
-      signal.throwIfAborted();
-      // 首次抓帧前先等空页面初始 paint 落定，避免首帧被 loadFile 的空白帧抢先满足。
-      if (!initialPaintSettled) {
-        initialPaintSettled = true;
-        if (!initialPaintSeen) {
-          await new Promise<void>((resolve) => {
-            const timer = setTimeout(() => {
-              pendingInitialPaint = undefined;
-              resolve();
-            }, 80);
-            pendingInitialPaint = () => {
-              clearTimeout(timer);
-              resolve();
-            };
-          });
-        }
-      }
-      // 在触发离屏页原子提交前先挂接 paint 等待器；离屏页所有异步预解码与表面绘制均不触动可见 DOM，
-      // 因此随后收到的首条 paint 事件必定对应本帧完整合成结果，彻底消除固定 rAF 竞态与 capturePage 往返。
-      let paintResult: Electron.NativeImage | undefined;
-      let paintResolved = false;
-      let finishWaiter: ((img: Electron.NativeImage | undefined) => void) | undefined;
-      const paintPromise = new Promise<Electron.NativeImage | undefined>((resolve) => {
-        finishWaiter = (img) => {
-          paintResolved = true;
-          paintResult = img;
-          resolve(img);
-        };
-        const timer = setTimeout(() => {
-          if (pendingPaint?.resolve === finishWaiter) pendingPaint = undefined;
-          finishWaiter?.(undefined);
-        }, 250);
-        pendingPaint = { resolve: finishWaiter, timer };
-      });
-      const renderTask = () =>
-        callPage('renderSceneWithSurfaces', html, widthPx, heightPx, surfaces ?? [], false);
-      let changed: boolean;
-      try {
-        changed = timing
-          ? await timing.measure('renderSceneHtmlMs', renderTask)
-          : await renderTask();
-      } catch (error) {
-        clearPendingPaint(undefined);
-        lastRawBitmap = undefined;
-        throw error;
-      }
-      signal.throwIfAborted();
-      if (!changed && lastRawBitmap) {
-        clearPendingPaint(undefined);
+      const { image, reused } = await captureSyncedImage(html, surfaces);
+      if (reused && lastRawBitmap) {
         return { bytes: lastRawBitmap, reused: true };
       }
-      const captureTask = async () => {
-        const painted = paintResolved ? paintResult : await paintPromise;
-        if (painted && !painted.isEmpty()) return painted;
-        // 连续两帧像素完全一致时 Chromium 合成器可能跳过 paint，安全回退到 capturePage 读取当前后备帧。
-        return window.webContents.capturePage(undefined, { stayHidden: true });
-      };
-      const image = timing
-        ? await timing.measure('capturePageMs', captureTask)
-        : await captureTask();
-      const size = image.getSize();
-      if (size.width !== widthPx || size.height !== heightPx || image.isEmpty())
-        throw new Error('离屏截图为空或像素尺寸错误');
       const bitmap = timing
         ? await timing.measure('imageEncodeMs', () => image.toBitmap({ scaleFactor: 1 }))
         : image.toBitmap({ scaleFactor: 1 });
@@ -272,9 +309,11 @@ const createElectronRasterizer: RasterizerFactory = async (
         throw new Error(`离屏原始位图字节数不匹配：期望 ${expectedBytes}，实际 ${bitmap.length}`);
       }
       lastRawBitmap = bitmap;
-      return { bytes: bitmap, reused: false };
+      return { bytes: bitmap, reused };
     },
     dispose() {
+      lastCapturedImage = undefined;
+      lastCapturedPng = undefined;
       lastRawBitmap = undefined;
       cleanupIpc('离屏渲染任务已释放');
       if (!window.isDestroyed()) window.destroy();

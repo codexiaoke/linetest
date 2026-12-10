@@ -369,6 +369,7 @@ function renderLayer(
   prefix: string,
 ): string {
   let content = layer.elements
+    .filter((e) => !(e.opaqueBackdrop && e.parts.length === 0))
     .map((e, i) => renderElement(e, frame.theme, id + 'o' + i, prefix + 'arrow'))
     .join('');
   if (layer.surface)

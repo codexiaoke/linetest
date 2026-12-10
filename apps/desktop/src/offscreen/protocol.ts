@@ -22,6 +22,21 @@ export interface OffscreenControls {
   /** 预先缓存在主进程编译好的自定义画面源码，避免逐帧重复通过 IPC 发送大段源码。 */
   loadCompiledScene(path: string, compiledSource: string): Promise<void>;
   /**
+   * 阶段 1（无 DOM 副作用）：在离屏后台完成图片预解码、字体就绪与表面离屏绘制，并检测与当前已提交画面的差异。
+   * 返回 `true` 表示画面有变化且已准备好同步提交；返回 `false` 表示外层 HTML 与全部表面逐像素完全一致，调用方可安全复用上一帧位图。
+   */
+  prepareSceneFrame(
+    html: string,
+    widthPx: number,
+    heightPx: number,
+    surfaces?: readonly SurfaceSlotDescriptor[],
+  ): Promise<boolean>;
+  /**
+   * 阶段 2（纯同步原子提交）：将 `prepareSceneFrame` 暂存的 DOM 与表面画布在单次同步轮次内写入 `#scene`，
+   * 无任何异步等待，供主进程在调用前精准挂接 `paint` 事件同步屏障。
+   */
+  commitPreparedScene(): void;
+  /**
    * 渲染帧 HTML 并在离屏页内直接把 SurfaceHost 画布绘制到对应槽位，零 PNG 往返。
    * 返回 `true` 表示画面有变化并已提交 DOM/画布；返回 `false` 表示外层 HTML 与全部表面逐像素完全一致，调用方可安全复用上一帧原始位图。
    */

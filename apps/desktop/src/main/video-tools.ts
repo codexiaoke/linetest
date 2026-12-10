@@ -66,6 +66,7 @@ import {
   type JobQueue,
 } from './job-queue.js';
 import { encodeInspectionImage } from './offscreen-renderer.js';
+import { mergePortraitWarnings, samplePortraitLayoutWarnings } from './portrait-layout-audit.js';
 import type { FrameInspectorPort } from './ports.js';
 import { buildSceneTemplate } from './scene-templates.js';
 import { synthesizeSfxPreset } from './sfx-synth.js';
@@ -726,9 +727,17 @@ export async function videoTool(
           : '所选片段已满足竖屏构图，无需调整';
         throw new Error(`${reason}（warningCount: ${warnings.length}）`);
       }
+      const projected = editor.domain.apply(work, commands);
+      const frameWarnings = await samplePortraitLayoutWarnings(
+        projected,
+        editor.repo.directory,
+        clipIds,
+      );
+      request.throwIfAborted();
+      const mergedWarnings = mergePortraitWarnings(warnings, frameWarnings);
       return VideoToolSchemas[name].output.parse({
         ...propose(summary ?? '竖屏布局重排', commands, [], supersedesCardId),
-        warningCount: warnings.length,
+        warningCount: mergedWarnings.length,
       });
     }
     case 'propose_silent_pacing': {

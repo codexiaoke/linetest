@@ -1120,6 +1120,11 @@ function __pRenderWithStages(ctx, renderSingle) {
 function __pMeasurePrincipleElements(ctx) {
   const layout = __pLayout(ctx.width, ctx.height);
   return [
+    {
+      id: 'principle_backdrop',
+      box: { x: 0, y: 0, width: ctx.width, height: ctx.height },
+      opaqueBackdrop: true,
+    },
     { id: 'principle_header', box: layout.header },
     { id: 'principle_main', box: layout.main },
   ];

@@ -978,6 +978,126 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
     }
   });
 
+  it('叠加轨全画幅不透明原理模板覆盖主画轨原语 subject 时不再误报前景遮挡', async () => {
+    const built = buildSceneTemplate('principle_param_sweep');
+    const transpiled = transpileCustomSceneSource(
+      built.code,
+      'scenes/principle_param_sweep.ts',
+      'canvas2d',
+    );
+    const baseWork = coreDomain.create('叠加原理模板遮蔽主轨原语检查', '9:16');
+    const work: WorkDocument = {
+      ...baseWork,
+      visualTheme: { ...DARK_THEME, subtitleStyle: 'cinema' },
+      tracks: [
+        {
+          id: 't-main',
+          kind: 'main',
+          title: '主画面',
+          clips: [
+            {
+              id: 'clip-main-prim',
+              title: '旧主画卡片',
+              activeTakeId: 'take-1',
+              takes: [
+                {
+                  id: 'take-1',
+                  label: '旧主画卡片',
+                  payload: {
+                    kind: 'primitive_scene',
+                    objects: [
+                      {
+                        id: 'subject',
+                        kind: 'callout_card',
+                        title: '旧卡片标题',
+                        body: '已被上层全屏原理模板盖住',
+                      },
+                    ],
+                    actions: [],
+                  },
+                },
+              ],
+              range: { startTick: 0, endTick: 360_000 },
+              cues: [],
+              effects: [],
+              aspectOverrides: {},
+              locks: { locked: false, elementIds: [] },
+              provenance: [],
+            },
+          ],
+        },
+        {
+          id: 't-overlay',
+          kind: 'overlay',
+          title: '叠加轨',
+          clips: [
+            {
+              id: 'clip-ov-tpl',
+              title: built.meta.label,
+              activeTakeId: 'take-1',
+              takes: [
+                {
+                  id: 'take-1',
+                  label: built.meta.label,
+                  payload: {
+                    kind: 'custom_scene',
+                    path: 'scenes/principle_param_sweep.ts',
+                    runtime: 'canvas2d',
+                    props: built.defaultProps,
+                  },
+                },
+              ],
+              range: { startTick: 0, endTick: 360_000 },
+              cues: [],
+              effects: [],
+              aspectOverrides: {},
+              locks: { locked: false, elementIds: [] },
+              provenance: [],
+            },
+          ],
+        },
+        {
+          id: 't-voice',
+          kind: 'voice',
+          title: '旁白',
+          clips: [
+            {
+              id: 'clip-voice',
+              title: '竖屏旁白',
+              activeTakeId: 'take-1',
+              takes: [
+                {
+                  id: 'take-1',
+                  label: '旁白',
+                  payload: {
+                    kind: 'narration',
+                    text: '小模型每格一毫秒，',
+                    words: [],
+                  },
+                },
+              ],
+              range: { startTick: 0, endTick: 360_000 },
+              cues: [],
+              effects: [],
+              aspectOverrides: {},
+              locks: { locked: false, elementIds: [] },
+              provenance: [],
+            },
+          ],
+        },
+      ],
+    };
+    const prepared = await prepareWorkScenes(work, resolveTimeline(work));
+    const frame = evalFrame(
+      prepared,
+      60,
+      { aspectRatio: '9:16', widthPx: 1080, heightPx: 1920 },
+      {},
+      { 'scenes/principle_param_sweep.ts': transpiled },
+    );
+    expect(inspectFrameLayout(frame)).toEqual([]);
+  });
+
   it('多阶段 stages：严格校验（含阶段序号中文报错与最多 8 阶段）、时间选择、阶段局部 beats 与 0.45s 交叉淡化乱序确定性', () => {
     const stageA = {
       title: '阶段一：接受低估词阴',

@@ -865,3 +865,59 @@ it('readCustomScene 仅编译作品引用文件；preflightExport 检出缺失�
     await host.close();
   }
 });
+
+it('OffscreenFrameInspector 批量抽帧对不同帧 Canvas 2D 自定义画面产出互异 HTML 与拼图切片', async () => {
+  const root = temporary();
+  mkdirSync(join(root, 'scenes'), { recursive: true });
+  writeFileSync(
+    join(root, 'scenes/two-frames.ts'),
+    'export function renderFrame(ctx) { ctx.clear(ctx.localFrame < 30 ? "#dc2626" : "#16a34a"); }',
+  );
+  const work = coreDomain.create('多帧拼图去重验证', '16:9');
+  work.tracks[0]?.clips.push(
+    clip(
+      'c2d',
+      { kind: 'custom_scene', runtime: 'canvas2d', path: 'scenes/two-frames.ts', props: {} },
+      0,
+      240_000,
+    ),
+  );
+  const capturedHtmls: string[] = [];
+  const callPage = vi.fn(async (method: keyof OffscreenControls, ...args: unknown[]) => {
+    if (method === 'renderSurfaceFrame') {
+      const surface = args[0] as { frameIndex: number };
+      return (
+        'data:image/png;base64,' + Buffer.from(`SURFACE-${surface.frameIndex}`).toString('base64')
+      );
+    }
+    return undefined;
+  });
+  const capture = vi.fn(async (html: string) => {
+    capturedHtmls.push(html);
+    const hash = createHash('sha256').update(html).digest('hex').slice(0, 12);
+    return Buffer.from(`CAPTURED-${hash}`);
+  });
+  const inspector = new OffscreenFrameInspector(() => ({
+    capture,
+    callPage: callPage as NonNullable<FrameRasterizer['callPage']>,
+    dispose() {},
+  }));
+  const result = await inspector.inspect(
+    work,
+    { aspectRatio: '16:9', frameIndices: [10, 70] },
+    new AbortController().signal,
+    root,
+  );
+  expect(result.frames.map((f) => f.frameIndex)).toEqual([10, 70]);
+  expect(capturedHtmls).toHaveLength(3);
+  expect(capturedHtmls[0]).not.toBe(capturedHtmls[1]);
+  const sheetHtml = capturedHtmls[2] ?? '';
+  expect(sheetHtml).toContain('#10');
+  expect(sheetHtml).toContain('#70');
+  const tileUrls = [...sheetHtml.matchAll(/href="(data:image\/png;base64,[^"]+)"/g)].map(
+    (m) => m[1],
+  );
+  expect(tileUrls).toHaveLength(2);
+  expect(tileUrls[0]).not.toBe(tileUrls[1]);
+  expect(result.contactSheet?.data).toBeTruthy();
+});

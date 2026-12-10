@@ -70,6 +70,7 @@ import {
   validateCustomScenePath,
 } from './custom-scene-compiler.js';
 import { runExportPreflight } from './export-preflight.js';
+import { mergePortraitWarnings, samplePortraitLayoutWarnings } from './portrait-layout-audit.js';
 import { sha256 } from './scene-files.js';
 import {
   canExposeSpeechProfileToAcp,
@@ -3447,10 +3448,16 @@ export class WorkbenchHostController {
           ...(req.defaultFit && { defaultFit: req.defaultFit }),
         });
         const previous = current.portraitWarnings;
-        current.portraitWarnings = warnings;
         try {
           if (commands.length) editor.command(commands);
-          else this.broadcast();
+          const frameWarnings = await samplePortraitLayoutWarnings(
+            repo.work,
+            repo.directory,
+            req.clipIds,
+          );
+          if (this.current !== current) return;
+          current.portraitWarnings = mergePortraitWarnings(warnings, frameWarnings);
+          this.broadcast();
         } catch (error) {
           current.portraitWarnings = previous;
           throw error;

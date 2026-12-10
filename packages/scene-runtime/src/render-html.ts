@@ -88,7 +88,7 @@ function renderPart(p: Part, theme: Theme, id: string, arrowId: string): string 
       return `<defs><mask id="${id}" maskUnits="userSpaceOnUse"><path d="${escape(p.d)}" fill="none" stroke="white" stroke-width="${p.strokePx * 2}" ${reveal}/></mask></defs><g mask="url(#${id})">${dashed}</g>`;
     }
     case 'formula':
-      return `<foreignObject ${attrs(p.box)} overflow="visible" opacity="${p.opacity}"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;white-space:nowrap;font-size:${p.fontPx}px;color:${theme.foreground}">${p.html}</div></foreignObject>`;
+      return `<foreignObject ${attrs(p.box)} overflow="visible" opacity="${p.opacity}"><div xmlns="http://www.w3.org/1999/xhtml" style="display:flex;align-items:center;justify-content:center;width:100%;height:100%;white-space:nowrap;font-size:${p.fontPx}px;font-weight:600;color:${theme.foreground}">${p.html}</div></foreignObject>`;
     case 'svg':
       return p.opacity < 1 ? `<g opacity="${p.opacity}">${p.markup}</g>` : p.markup;
   }
@@ -429,7 +429,7 @@ function frameDefs(theme: Theme, prefix: string, unit: number) {
   const texture = tile
     ? `<pattern id="${prefix}${pattern}" patternUnits="userSpaceOnUse" width="${unit * size}" height="${unit * size}" viewBox="0 0 ${size} ${size}"><g opacity="${dark ? 0.13 : 0.095}">${tile}</g></pattern>`
     : '';
-  return `<defs><radialGradient id="${prefix}glow" cx="0.48" cy="0" r="0.86"><stop offset="0" stop-color="${glowInk}" stop-opacity="${glow}"/><stop offset="1" stop-color="${glowInk}" stop-opacity="0"/></radialGradient>${texture}<marker id="${prefix}arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0.8 0.8L7.2 4L0.8 7.2L2.2 4Z" fill="context-stroke"/></marker></defs>`;
+  return `<defs><radialGradient id="${prefix}glow" cx="0.48" cy="0" r="0.86"><stop offset="0" stop-color="${glowInk}" stop-opacity="${glow}"/><stop offset="1" stop-color="${glowInk}" stop-opacity="0"/></radialGradient>${texture}<marker id="${prefix}arrow" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0.6 0.8L7.4 4L0.6 7.2L2.1 4Z" fill="context-stroke"/></marker></defs>`;
 }
 /** 输出独立 SVG 片段。素材与自定义表面只接受已光栅化的内嵌帧，缺帧保留可定位占位；公式与选取属性来自可信求值结果。 */
 export function renderFrameToHtml(

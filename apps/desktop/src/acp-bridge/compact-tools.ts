@@ -174,6 +174,7 @@ export function mcpInputSchemaFor(name: VideoToolName): z.ZodType {
 const GUIDE_TOPIC_BY_TOOL: Partial<Record<VideoToolName, string>> = {
   propose_timeline_edit: 'workflow',
   propose_primitive_scene: 'primitives',
+  propose_scene_template: 'primitives',
   propose_effect: 'primitives',
   propose_custom_scene: 'custom_scene',
   propose_storyboard_draft: 'workflow',

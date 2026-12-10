@@ -83,6 +83,34 @@ export function SceneTemplatePreviewIcon({ kind }: { kind: SceneTemplateId }) {
           <circle cx="30.5" cy="19" r="1.8" fill="currentColor" />
           <circle cx="57.5" cy="19" r="1.8" fill="currentColor" />
         </>
+      ) : kind === 'principle_token_stream' ? (
+        <>
+          <rect x="7" y="10" width="15" height="18" rx="3" fill="currentColor" fillOpacity=".16" />
+          <path d="M22 19h8M27 16l3 3-3 3" />
+          <rect x="31" y="11" width="14" height="16" rx="2.5" />
+          <path d="M35 19l2 2 4-4" strokeWidth="1.6" />
+          <path d="M45 19h5" />
+          <rect x="51" y="11" width="14" height="16" rx="2.5" opacity=".65" />
+          <path d="M55 16l6 6M61 16l-6 6" strokeWidth="1.4" />
+          <path d="M65 19h5" opacity=".5" />
+          <rect
+            x="70"
+            y="11"
+            width="12"
+            height="16"
+            rx="2.5"
+            fill="currentColor"
+            fillOpacity=".2"
+          />
+        </>
+      ) : kind === 'principle_formula_stage' ? (
+        <>
+          <rect x="11" y="5" width="66" height="15" rx="3" fill="currentColor" fillOpacity=".12" />
+          <path d="M19 15l5-6M19 9l5 6M27 10h3M36 11h8M36 14h8M50 15l4-7 4 7M51.5 13h5M63 10h4" />
+          <path d="M26 20v6M62 20v6" opacity=".7" />
+          <rect x="14" y="26" width="24" height="7" rx="2" opacity=".75" />
+          <rect x="50" y="26" width="24" height="7" rx="2" opacity=".75" />
+        </>
       ) : (
         <>
           <path

@@ -179,5 +179,77 @@ it('队列和矩阵仅点亮目标格，说明卡保留粗体标题，公式在�
   if (!formula || !card) throw Error('缺少公式');
   expect(formula.box.x + formula.box.width / 2).toBeCloseTo(card.width / 2);
   expect(formula.box.y + formula.box.height / 2).toBeCloseTo(card.height / 2);
+  // 升级后默认公式字号至少为原基础字号（1080 * 0.038 = 41.04px）的两倍，确保大字号清晰可读。
+  expect(formula.fontPx).toBeGreaterThanOrEqual(82);
   expect(inspectFrameLayout(frame)).toEqual([]);
+});
+
+it('升级后的 math_formula 大字号居中且无截断，diagram_graph 连线具备高亮度与宽线宽', async () => {
+  const w = workFor(
+    track(
+      'main',
+      clip('upgraded-formula', {
+        kind: 'primitive_scene',
+        objects: [
+          { kind: 'math_formula', id: 'f-main', latex: 'P_{\\text{acc}}(x) = \\min(1, p(x)/q(x))' },
+        ],
+        actions: [],
+      }),
+    ),
+  );
+  const preparedF = await prepareWorkScenes(w, timelineFor(w));
+  const frameF = evalFrame(preparedF, 10, wide);
+  const elemF = frameF.layers[0]?.elements.find((e) => e.id === 'f-main');
+  const partF = elemF?.parts.find((p) => p.kind === 'formula');
+  if (!elemF || !partF) throw Error('缺少升级公式');
+  expect(partF.fontPx).toBeGreaterThanOrEqual(80);
+  expect(partF.box.x + partF.box.width / 2).toBeCloseTo(elemF.width / 2);
+  expect(partF.box.y + partF.box.height / 2).toBeCloseTo(elemF.height / 2);
+  expect(inspectFrameLayout(frameF)).toEqual([]);
+  expect(renderFrameToHtml(frameF)).toContain('font-weight:600');
+
+  const wg = workFor(
+    track(
+      'main',
+      clip('upgraded-graph', {
+        kind: 'primitive_scene',
+        objects: [
+          {
+            kind: 'diagram_graph',
+            id: 'g-main',
+            nodes: [
+              { id: 'n1', label: '草稿模型' },
+              { id: 'n2', label: '并行验收' },
+              { id: 'n3', label: '输出分布' },
+            ],
+            edges: [
+              { id: 'e1', from: 'n1', to: 'n2', label: 'K 格草稿' },
+              { id: 'e2', from: 'n2', to: 'n3', label: '分布对齐' },
+            ],
+          },
+        ],
+        actions: [],
+      }),
+    ),
+  );
+  const preparedG = await prepareWorkScenes(wg, timelineFor(wg));
+  const frameG = evalFrame(preparedG, 10, wide);
+  const elemG = frameG.layers[0]?.elements.find((e) => e.id === 'g-main');
+  const paths = elemG?.parts.filter((p) => p.kind === 'path') ?? [];
+  const mainEdges = paths.filter((p) => p.arrowEnd);
+  const glowUnderlays = paths.filter((p) => !p.arrowEnd);
+  expect(mainEdges).toHaveLength(2);
+  expect(glowUnderlays).toHaveLength(2);
+  for (const edge of mainEdges) {
+    expect(edge.strokePx).toBeGreaterThanOrEqual(3.4);
+    expect(edge.opacity).toBe(1);
+    expect(edge.ink).toBe('accent');
+  }
+  const firstMainEdge = mainEdges[0];
+  if (!firstMainEdge) throw Error('缺少主连线');
+  for (const glow of glowUnderlays) {
+    expect(glow.strokePx).toBeGreaterThan(firstMainEdge.strokePx);
+    expect(glow.opacity).toBeGreaterThan(0.15);
+  }
+  expect(inspectFrameLayout(frameG)).toEqual([]);
 });

@@ -44,7 +44,15 @@ const COSMIC_WIDGETS = [
   { id: 'formula_card', label: '科幻公式卡', icon: FunctionIcon },
 ] as const;
 
-/** 原语与字幕可点击或拖入时间轴，舞台模板由宿主按主画轨空位插入。 */
+const TEMPLATE_SECTIONS: readonly {
+  readonly category: 'principle' | 'stage';
+  readonly title: string;
+}[] = [
+  { category: 'principle', title: '原理模板' },
+  { category: 'stage', title: '3D 与动效舞台' },
+];
+
+/** 原语与字幕可点击或拖入时间轴，原理与舞台模板由宿主按主画轨空位插入。 */
 export function ComponentsTab({ view, tick, send, plugins }: ResourcePanelProps) {
   const editable = view.status === 'base';
   const main = view.work.tracks.find((track) => track.kind === 'main');
@@ -106,46 +114,54 @@ export function ComponentsTab({ view, tick, send, plugins }: ResourcePanelProps)
           </div>
         </div>
       ))}
-      <div className={s.section}>
-        <h3>3D 与动效舞台</h3>
-        <div className={s.library}>
-          {SCENE_TEMPLATE_CATALOG.map((template) => (
-            <Button
-              key={template.id}
-              data-kind={template.id}
-              className={s.primitive}
-              disabled={!editable || !main}
-              title={template.description}
-              onClick={() => {
-                if (!editable || !main) return;
-                const { trackId, startTick } = planClipInsertion(
-                  view,
-                  'main',
-                  tick,
-                  template.durationTicks,
-                  main.id,
-                );
-                void send({
-                  type: 'insert_scene_template',
-                  templateId: template.id,
-                  startTick,
-                  trackId,
-                });
-              }}
-            >
-              <span className={s.sample}>
-                <SceneTemplatePreviewIcon kind={template.id} />
-              </span>
-              <span className={s.label}>
-                {template.label}
-                <small className={s.runtime}>
-                  {template.runtime === 'three' ? 'Three.js' : 'Canvas 2D'}
-                </small>
-              </span>
-            </Button>
-          ))}
-        </div>
-      </div>
+      {TEMPLATE_SECTIONS.map((section) => {
+        const templates = SCENE_TEMPLATE_CATALOG.filter(
+          (template) => template.category === section.category,
+        );
+        if (templates.length === 0) return null;
+        return (
+          <div key={section.category} className={s.section}>
+            <h3>{section.title}</h3>
+            <div className={s.library}>
+              {templates.map((template) => (
+                <Button
+                  key={template.id}
+                  data-kind={template.id}
+                  className={s.primitive}
+                  disabled={!editable || !main}
+                  title={template.description}
+                  onClick={() => {
+                    if (!editable || !main) return;
+                    const { trackId, startTick } = planClipInsertion(
+                      view,
+                      'main',
+                      tick,
+                      template.durationTicks,
+                      main.id,
+                    );
+                    void send({
+                      type: 'insert_scene_template',
+                      templateId: template.id,
+                      startTick,
+                      trackId,
+                    });
+                  }}
+                >
+                  <span className={s.sample}>
+                    <SceneTemplatePreviewIcon kind={template.id} />
+                  </span>
+                  <span className={s.label}>
+                    {template.label}
+                    <small className={s.runtime}>
+                      {template.runtime === 'three' ? 'Three.js' : 'Canvas 2D'}
+                    </small>
+                  </span>
+                </Button>
+              ))}
+            </div>
+          </div>
+        );
+      })}
       <div className={s.section}>
         <h3>科幻原语</h3>
         <div className={s.library}>

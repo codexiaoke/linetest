@@ -42,6 +42,7 @@ import {
   type SceneTemplateId,
   type SfxPresetId,
 } from './director-packs.js';
+import { isPrincipleTemplateId, validatePrincipleTemplateProps } from './principle-templates.js';
 
 export { SceneTemplateIdSchema, SfxPresetIdSchema, type SceneTemplateId, type SfxPresetId };
 
@@ -484,17 +485,30 @@ export const VideoToolSchemas = {
   },
   propose_scene_template: {
     description:
-      '在指定刻度暂存一个内置画面模板（支持传入自定义 props 与 durationTicks 覆盖标题、指标、节点和图标），并为插入时间轴生成待审修改卡。',
-    input: z.strictObject({
-      summary: IdSchema,
-      templateId: SceneTemplateIdSchema,
-      startTick: TickSchema.nonnegative(),
-      trackId: IdSchema.optional(),
-      clipTitle: z.string().trim().min(1).optional(),
-      durationTicks: TickSchema.positive().optional(),
-      props: z.record(z.string(), z.json()).optional(),
-      ...optionalSupersedes,
-    }),
+      '在指定刻度暂存一个内置舞台或原理画面模板（支持传入自定义 props 与 durationTicks；原理模板按注册表严格校验 props，舞台模板行为不变），并为插入时间轴生成待审修改卡。',
+    input: z
+      .strictObject({
+        summary: IdSchema,
+        templateId: SceneTemplateIdSchema,
+        startTick: TickSchema.nonnegative(),
+        trackId: IdSchema.optional(),
+        clipTitle: z.string().trim().min(1).optional(),
+        durationTicks: TickSchema.positive().optional(),
+        props: z.record(z.string(), z.json()).optional(),
+        ...optionalSupersedes,
+      })
+      .superRefine((value, ctx) => {
+        if (!isPrincipleTemplateId(value.templateId)) return;
+        const checked = validatePrincipleTemplateProps(value.templateId, value.props);
+        if (checked.ok) return;
+        for (const issue of checked.issues) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['props', ...issue.path],
+            message: issue.message,
+          });
+        }
+      }),
     output: z.strictObject({
       stagingPath: StagingScenePathSchema,
       card: proposedCard.shape.card,
@@ -517,11 +531,24 @@ export const VideoToolSchemas = {
             narration: z.string().trim().min(1).optional(),
             secondaryNarration: z.string().trim().min(1).optional(),
             visual: z.discriminatedUnion('kind', [
-              z.strictObject({
-                kind: z.literal('template'),
-                templateId: SceneTemplateIdSchema,
-                props: z.record(z.string(), z.json()).optional(),
-              }),
+              z
+                .strictObject({
+                  kind: z.literal('template'),
+                  templateId: SceneTemplateIdSchema,
+                  props: z.record(z.string(), z.json()).optional(),
+                })
+                .superRefine((visual, ctx) => {
+                  if (!isPrincipleTemplateId(visual.templateId)) return;
+                  const checked = validatePrincipleTemplateProps(visual.templateId, visual.props);
+                  if (checked.ok) return;
+                  for (const issue of checked.issues) {
+                    ctx.addIssue({
+                      code: 'custom',
+                      path: ['props', ...issue.path],
+                      message: issue.message,
+                    });
+                  }
+                }),
               z.strictObject({
                 kind: z.literal('primitive'),
                 scene: PrimitiveSceneSchema,

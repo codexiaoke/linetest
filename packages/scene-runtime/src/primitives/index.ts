@@ -222,17 +222,27 @@ function content(
       ];
     }
     case 'math_formula': {
-      const width = object.formula.widthEm * font,
-        height = object.formula.heightEm * font;
-      const band = { x: box.width * 0.12, y: unit, width: box.width * 0.76, height: 2 * unit };
+      // 默认公式字号放大至基础字号的 2.2 倍，同时按卡片可用净空自适应上限，避免小字难辨或溢出截断。
+      const maxFitW = (box.width - pad * 2) / Math.max(0.6, object.formula.widthEm);
+      const maxFitH = (box.height - pad * 2) / Math.max(1.2, object.formula.heightEm);
+      const formulaFont = Math.min(font * 2.2, maxFitW, maxFitH);
+      const width = object.formula.widthEm * formulaFont;
+      const height = object.formula.heightEm * formulaFont;
+      const band = { x: box.width * 0.12, y: unit, width: box.width * 0.76, height: 3 * unit };
       return [
-        card(),
-        panel({ ...band, height: 5 * unit }, 'accent', 0.07, { rx: 2.5 * unit }),
-        panel(band, 'accent', 0.36, { rx: unit }),
+        panel(box, 'background', 1, {
+          rx: 14 * unit,
+          fillHex: surface,
+          stroke: highlight ? 'accent' : 'foreground',
+          strokeWidth: 1.5 * unit,
+          strokeOpacity: 0.34 + 0.61 * highlight,
+        }),
+        panel({ ...band, height: 6 * unit }, 'accent', 0.12, { rx: 3 * unit }),
+        panel(band, 'accent', 0.56, { rx: 1.5 * unit }),
         {
           kind: 'formula',
           html: object.formula.html,
-          fontPx: font,
+          fontPx: formulaFont,
           box: {
             x: (box.width - width) / 2,
             y: (box.height - height) / 2,

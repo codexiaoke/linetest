@@ -308,6 +308,63 @@ it.each(['ripple', 'compress_gaps'] as const)(
   },
 );
 
+it('单句配音变短时 ripple 前移收拢并保留停顿，compress_gaps 保持原位，定稿锁整组拦截', async () => {
+  await withNarrationEditor(async (editor) => {
+    const first = voiceClip('first', '第一句。', 0);
+    first.range.endTick = 120_000;
+    const second = voiceClip('second', '第二句。', 150_000);
+    second.range.endTick = 270_000;
+    editor.command([
+      { type: 'add_clip', trackId: 'voice', clip: first },
+      { type: 'add_clip', trackId: 'voice', clip: second },
+    ]);
+    // tone() 生成 1 秒（60,000 ticks）音频，比占位 2 秒短 1 秒
+    const compressed = await proposeNarration(
+      editor,
+      first.id,
+      { retimeStrategy: 'compress_gaps' },
+      async () => tone(),
+    );
+    expect(compressed.card.commands.map(({ type }) => type)).toEqual([
+      'add_take',
+      'switch_take',
+      'trim_clip',
+    ]);
+    editor.review(compressed.card.cardId, 'reject');
+
+    const rippled = await proposeNarration(
+      editor,
+      first.id,
+      { retimeStrategy: 'ripple' },
+      async () => tone(),
+    );
+    expect(rippled.card.commands.map(({ type }) => type)).toEqual([
+      'add_take',
+      'switch_take',
+      'trim_clip',
+      'move_clip',
+    ]);
+    editor.review(rippled.card.cardId, 'accept');
+    const range = (id: string) =>
+      editor.view().timeline.clips.find(({ clipId }) => id === clipId)?.range;
+    expect(range(first.id)).toEqual({ startTick: 0, endTick: 60_000 });
+    expect(range(second.id)).toEqual({ startTick: 90_000, endTick: 210_000 });
+
+    // 锁定后句再把首句缩到 0.5 秒（30,000 ticks，换音色避开缓存），ripple 必须被定稿锁拦截且不改作品
+    editor.command({ type: 'lock_clip', clipId: second.id });
+    const before = editor.repo.work;
+    await expect(
+      generateNarration(
+        editor,
+        first.id,
+        { voice: 'fast-voice', retimeStrategy: 'ripple' },
+        async () => tone(4000),
+      ),
+    ).rejects.toThrow(/定稿锁.*second/u);
+    expect(editor.repo.work).toBe(before);
+  });
+});
+
 it.each([
   { id: 'external-id', text: 'unrelated-service-token', startTick: 0, endTick: 100 },
   { id: 'external-id', text: '朗读', startTick: 0, endTick: 61_000 },

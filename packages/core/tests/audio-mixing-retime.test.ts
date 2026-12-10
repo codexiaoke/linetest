@@ -490,8 +490,67 @@ describe('旁白重配排时', () => {
     });
   });
 
+  it('ripple 变短时整体前移收拢空白，保留每段原有停顿且不影响前段和其他轨', () => {
+    const plan = planNarrationRetime(original, target.id, 80, 'ripple');
+    expect(plan.commands).toEqual([
+      { type: 'move_clip', clipId: 'third', trackId: 'voice', startTick: 370 },
+      { type: 'move_clip', clipId: 'fourth', trackId: 'voice', startTick: 490 },
+      { type: 'move_clip', clipId: 'second', trackId: 'voice', startTick: 200 },
+    ]);
+    expect(plan.totalDeltaTicks).toBe(-20);
+    expect(plan.blockedByLockedClipIds).toEqual([]);
+    expect(applyRetime(original, 80, plan.commands)).toEqual([
+      ['fixed', 0],
+      ['target', 100],
+      ['second', 200],
+      ['third', 370],
+      ['fourth', 490],
+    ]);
+    expect(original.tracks.find(({ id }) => id === 'music')?.clips[0]?.range).toEqual({
+      startTick: 240,
+      endTick: 340,
+    });
+  });
+
+  it('ripple 变短时继承挂靠位移不重复发命令，遇定稿或跨轨词锚定稿整组拦截', () => {
+    const anchored = {
+      ...third,
+      range: { startTick: 7, endTick: 107 },
+      anchor: { targetClipId: 'second', cueId: 'first', offsetTicks: 160 },
+    };
+    const follower = {
+      ...clip('overlay'),
+      anchor: { targetClipId: 'second', cueId: 'first', offsetTicks: 0 },
+    };
+    const doc = work(
+      track('voice', 'voice', anchored, target, second),
+      track('overlay', 'overlay', follower),
+    );
+    const shrink = planNarrationRetime(doc, target.id, 60, 'ripple');
+    expect(shrink.commands).toEqual([
+      { type: 'move_clip', clipId: 'second', trackId: 'voice', startTick: 180 },
+    ]);
+    expect(shrink.totalDeltaTicks).toBe(-40);
+    expect(applyRetime(doc, 60, shrink.commands)).toEqual([
+      ['target', 100],
+      ['second', 180],
+      ['third', 350],
+    ]);
+    const lockedSelf = executeWorkCommand(original, { type: 'lock_clip', clipId: 'third' });
+    expect(planNarrationRetime(lockedSelf, target.id, 80, 'ripple')).toEqual({
+      commands: [],
+      blockedByLockedClipIds: ['third'],
+      totalDeltaTicks: -20,
+    });
+    const lockedOverlay = executeWorkCommand(doc, { type: 'lock_clip', clipId: 'overlay' });
+    expect(planNarrationRetime(lockedOverlay, target.id, 60, 'ripple')).toEqual({
+      commands: [],
+      blockedByLockedClipIds: ['overlay'],
+      totalDeltaTicks: -40,
+    });
+  });
+
   const noMoveCases: [NarrationRetimeStrategy, number][] = [
-    ['ripple', 80],
     ['compress_gaps', 80],
     ['ripple', 100],
     ['ripple', 120],

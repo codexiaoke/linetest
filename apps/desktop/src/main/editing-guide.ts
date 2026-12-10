@@ -32,7 +32,7 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 1. 摸底。先调 \`get_work_outline\`，确认画幅、fps、成片主题、混音、读音词典、轨道/片段 ID、定稿锁和待审卡。再调 \`list_assets\`，核对素材时长、授权、语音档以及 \`mediaSources\` / \`generativePlugins\` 插件启用状态。需要补充实拍或插画时，可先检索素材源再调 \`import_media_asset\` 归档入轨，或用 \`generate_image_asset\` 生成图片并预览缩略图；用 \`query_provenance\` 核对技术证据。
 2. 搭骨架（优先走一键风格套件快车道）。从零成片时先调 \`list_director_packs\` 选定套件（\`tech_explainer_scifi\` / \`editorial_paper_essay\` / \`engineering_blueprint\` / \`short_vertical_punch\`），再用 \`propose_storyboard_draft\` 单卡落地整条 1–8 幕粗剪（自动配置主题、动效模板或原语、同步旁白、转场与循环底乐）；局部骨架调整用 \`propose_timeline_edit\` 提议 \`add_track\`、\`add_clip\` 和成片主题。主画走 \`main\`，旁白走 \`voice\` 的 \`narration\`，用影院字幕标出关键词。优先用硬切连接因果，跨幕需要呼吸时再用短叠化（0.4 秒是 24,000 ticks）。已有旁白可用 \`propose_narration\` 建稿件候选。
 3. 精修高光。用 \`propose_primitive_scene\` 让核心概念能分步读懂，优先把首次出现的颜色和位置延续到后续镜头。需要定调的片头、转折或参数化原理动画直接用 \`propose_scene_template\`（支持插入主画面轨空位或叠加轨，也支持传 \`clipId\` 原位替换已有主画/叠加轨片段并保留原 take）；**把已有手写画面换成模板时直接调 \`propose_scene_template({ summary, clipId, templateId, props })\`，不要再绕路先插片尾再调 \`read_custom_scene_source\` 与 \`propose_custom_scene\`**。表达独有机制时再用 \`propose_custom_scene\`。涉及同一切点的移片、调字幕和补转场放同一张卡；独立镜头分卡。读回已采用的骨架再引用新片段 ID。
-4. 配音与对齐。确认骨架和读音词典已采用后，调 \`batch_synthesize_narration({ syncVisualTrack: true })\`，用 \`durationByClip\` 和 \`visualSynced\` 核对真实时长与主画联动。工具未接通时分句用 \`synthesize_narration\`，按真实时长提议补齐主画。预览切点、词锚与下一幕的气口。
+4. 配音与对齐。确认骨架和读音词典已采用后，调 \`batch_synthesize_narration({ syncVisualTrack: true })\`，用 \`durationByClip\` 和 \`visualSynced\` 核对真实时长与主画联动（真实配音变长自动顺延、变短自动收拢空白并同步收缩主画，保留停顿、转场与动画最小时长安全边界）。工具未接通时分句用 \`synthesize_narration\`，按真实时长提议调整主画。预览切点、词锚与下一幕的气口。
 5. 铺音乐和打点。配音时序稳定后，用 \`propose_audio_package\` 铺循环底乐，给少数关键变化加微音效并设置人声闪避。无声版用 \`propose_silent_pacing\` 排阅读时间。具体参数查 \`timing_audio\`。
 6. 验收与交付。用 \`inspect_frames\` 逐幕看 PNG，待审修改卡传 \`cardId\` 抽查投影，逐项修复后复检。如果宿主拒绝待审抽帧，按 \`layout_qa\` 走试看和采用后复检。用 \`preflight_export\` 检查目标画幅。作品可在工作台直接实时预览播放：除非创作者明确要求导出 MP4 或字幕文件，预检通过即可交付试看反馈，不要主动调用 \`export_video\`。严禁通过终端脚本（如 \`python\` / \`swift\` / \`ffmpeg\`）逐帧抽图或自行合成 MP4/音频；若导出失败或编码器未接通，直接如实汇报并指引创作者在工作台导出或配置。若创作者明确要求导出且预检无阻断，再调用 \`export_subtitles\` / \`export_video\` 并汇报实际文件路径、画幅和未决警告。
 
@@ -831,9 +831,9 @@ export function renderFrame(ctx, state) {
 
 ## 何时批配、何时重配
 
-- 存在多条已采用旁白时，用 \`batch_synthesize_narration({ clipIds, syncVisualTrack: true, retimeStrategy: "ripple" })\`。优先列出本次要合成的片段 ID，核对 \`synthesizedClipIds\`、\`durationByClip\` 与 \`visualSynced\`，检查主画延展、下一幕切点和词锚。配音与必要的时间调整放同一张卡。若中途单句超时或失败而部分完成，已完成句子仍会生成修改卡，先向创作者说明已完成/失败句数及原因，待当前卡接受后再将失败片段与 \`remainingClipIds\` 合并传入 \`clipIds\` 续配（或对问题句改用 \`synthesize_narration\` 单独补配）。
-- 只改一句时用 \`synthesize_narration({ clipId, text, retimeStrategy })\`，核对真实 \`durationTicks\` 与词锚，试听后再采用。若批量工具未接通，用它逐句补齐，按真实时长以 \`propose_timeline_edit\` 补足主画。
-- \`ripple\` 允许后续顺延；硬性要求总长时用 \`compress_gaps\` 尝试压缩停顿。保留完整人声并尊重定稿锁；停顿不足时精简台词重配，或申请更长镜头。为 \`secondaryText\` 写译文，试听后检查双语字幕的断句及遮挡。
+- 存在多条已采用旁白时，用 \`batch_synthesize_narration({ clipIds, syncVisualTrack: true, retimeStrategy: "ripple" })\`。优先列出本次要合成的片段 ID，核对 \`synthesizedClipIds\`、\`durationByClip\` 与 \`visualSynced\`，检查主画延展或收缩、下一幕切点、叠加轨跟随和词锚。配音与必要的时间调整放同一张卡。若中途单句超时或失败而部分完成，已完成句子仍会生成修改卡，先向创作者说明已完成/失败句数及原因，待当前卡接受后再将失败片段与 \`remainingClipIds\` 合并传入 \`clipIds\` 续配（或对问题句改用 \`synthesize_narration\` 单独补配）。
+- 只改一句时用 \`synthesize_narration({ clipId, text, retimeStrategy })\`，核对真实 \`durationTicks\` 与词锚，试听后再采用。若批量工具未接通，用它逐句补齐，按真实时长以 \`propose_timeline_edit\` 调整主画。
+- \`ripple\` 在真实配音变长时顺延后续片段、变短时前移收拢多出空白（均保留原有句间停顿），搭配 \`syncVisualTrack: true\` 时主画与所含叠加轨同步延展或收缩（不低于 0.5 秒或动画/转场/挂靠节点所需最小时长，不删除片段）；硬性要求总长时用 \`compress_gaps\`（变长时优先吃掉句间空白、变短时不前移，空白留在句尾）。全程保留完整人声并尊重定稿锁（遇锁整组拦截）；停顿不足时精简台词重配，或申请更长镜头。为 \`secondaryText\` 写译文，试听后检查双语字幕的断句及遮挡。
 - 静音版用 \`propose_silent_pacing({ cpm: 220 })\` 按每分钟阅读字数估算停留时间，公式或图表另留理解时间。工具未接通时按阅读结果提议调整片段时长。
 
 ## 一张音频包装卡

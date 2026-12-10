@@ -11,6 +11,7 @@ import {
   ProjectCoverKindSchema,
   ProjectCoverSchema,
   SfxPresetIdSchema,
+  VideoProxyIndexSchema,
   WorkbenchSnapshotSchema,
   type DesktopBridgeApi,
 } from '@linetest/contracts';
@@ -37,6 +38,13 @@ const bridge: DesktopBridgeApi = {
   async readAsset(assetId) {
     const raw: unknown = await ipcRenderer.invoke('workbench:asset', IdSchema.parse(assetId));
     return AssetBinarySchema.parse(raw);
+  },
+  async readVideoProxyIndex(assetId) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:video-proxy-index',
+      IdSchema.parse(assetId),
+    );
+    return VideoProxyIndexSchema.parse(raw);
   },
   async readProjectCover(kind, directory) {
     const raw: unknown = await ipcRenderer.invoke(

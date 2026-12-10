@@ -104,8 +104,16 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     show = vi.fn(() => (this.visible = true));
   }
   const readAsset = vi.fn(),
+    readVideoProxyIndex = vi.fn(),
+    resolveMediaStream = vi.fn(async () => ({ status: 'not_found' as const })),
     listCaptureWindows = vi.fn(),
     readCaptureEvents = vi.fn();
+  const registerSchemesAsPrivileged = vi.fn();
+  const protocolHandle = vi.fn();
+  const protocolUnhandle = vi.fn();
+  const fromPartition = vi.fn(() => ({
+    protocol: { handle: protocolHandle, unhandle: protocolUnhandle },
+  }));
   const audio = { mimeType: 'audio/wav', bytes: pcm16ToWav(new Uint8Array(4), 8000) };
   const previewSpeechProfile = vi.fn(() => audio);
   const previewAudioPreset = vi.fn(() => audio);
@@ -158,6 +166,8 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     app,
     BrowserWindow,
     nativeTheme: new EventEmitter(),
+    protocol: { registerSchemesAsPrivileged },
+    session: { fromPartition },
     dialog: {},
     globalShortcut: { register, unregister },
     screen: { getPrimaryDisplay: () => ({ workArea: { x: 10, y: 20, width: 1000, height: 800 } }) },
@@ -181,6 +191,8 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
       dispatch = dispatch;
       getSnapshot = getSnapshot;
       readAsset = readAsset;
+      readVideoProxyIndex = readVideoProxyIndex;
+      resolveMediaStream = resolveMediaStream;
       listCaptureWindows = listCaptureWindows;
       readCaptureEvents = readCaptureEvents;
       previewSpeechProfile = previewSpeechProfile;
@@ -201,6 +213,12 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     broadcast,
     unsubscribe,
     readAsset,
+    readVideoProxyIndex,
+    resolveMediaStream,
+    registerSchemesAsPrivileged,
+    fromPartition,
+    protocolHandle,
+    protocolUnhandle,
     listCaptureWindows,
     readCaptureEvents,
     previewSpeechProfile,
@@ -751,4 +769,66 @@ it('预加载只转发预定义的原生动作，并保留首个快照前收到�
   unsubscribe();
   ipcRenderer.emit('workbench:desktop-action', {}, 'open_settings');
   expect(listener).toHaveBeenCalledTimes(2);
+});
+
+it('在 app ready 前声明只读媒体特权协议，仅在工作台专用会话注册并在退出时注销，代理索引桥经主帧鉴权', async () => {
+  const {
+    app,
+    contents,
+    windows,
+    handle,
+    removeHandler,
+    exposeInMainWorld,
+    readVideoProxyIndex,
+    registerSchemesAsPrivileged,
+    fromPartition,
+    protocolHandle,
+    protocolUnhandle,
+  } = await start(true);
+  expect(registerSchemesAsPrivileged).toHaveBeenCalledExactlyOnceWith([
+    {
+      scheme: 'linetest-media',
+      privileges: {
+        standard: true,
+        secure: true,
+        stream: true,
+        supportFetchAPI: true,
+        corsEnabled: true,
+      },
+    },
+  ]);
+  const main = [...windows.values()][0];
+  expect(main?.options).toMatchObject({
+    webPreferences: { partition: 'linetest-workbench' },
+  });
+  expect(fromPartition).toHaveBeenCalledExactlyOnceWith('linetest-workbench');
+  expect(protocolHandle).toHaveBeenCalledExactlyOnceWith('linetest-media', expect.any(Function));
+
+  await import('../../preload/index.js');
+  const bridge = exposeInMainWorld.mock.calls[0]?.[1];
+  if (typeof bridge !== 'object' || !bridge.readVideoProxyIndex) throw Error('缺少代理索引桥');
+  const ipcHandler = handle.mock.calls.find(
+    ([name]) => name === 'workbench:video-proxy-index',
+  )?.[1];
+  if (!ipcHandler) throw Error('缺少代理索引处理器');
+  expect(() =>
+    ipcHandler({ sender: contents, senderFrame: { ...contents.mainFrame } }, 'vid-1'),
+  ).toThrow('拒绝');
+
+  const validIndex = {
+    version: 2 as const,
+    sourceSha256: 'a'.repeat(64),
+    proxySizeBytes: 512,
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
+    ticksPerSecond: 60_000 as const,
+    sourceFrameTicks: [0, 2000],
+  };
+  readVideoProxyIndex.mockResolvedValueOnce(validIndex);
+  await expect(bridge.readVideoProxyIndex('vid-1')).resolves.toEqual(validIndex);
+  expect(readVideoProxyIndex).toHaveBeenCalledExactlyOnceWith('vid-1');
+
+  app.emit('before-quit', { preventDefault() {} });
+  expect(removeHandler).toHaveBeenCalledWith('workbench:video-proxy-index');
+  expect(protocolUnhandle).toHaveBeenCalledExactlyOnceWith('linetest-media');
 });

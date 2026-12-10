@@ -2,7 +2,9 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
+  constants,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -10,13 +12,19 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { AssetRecordSchema, TICKS_PER_SECOND, type AssetRecord } from '@linetest/contracts';
-import { z } from 'zod';
+import {
+  AssetRecordSchema,
+  TICKS_PER_SECOND,
+  VideoProxyIndexSchema,
+  type AssetRecord,
+  type VideoProxyIndex,
+} from '@linetest/contracts';
 import { workPath } from './acp-policy.js';
-import { fileDigest } from './asset-ingest.js';
+import { hashFileHandle, sameFileIdentity, type FileIdentity } from './asset-ingest.js';
 import { writeFileAtomic } from './atomic-fs.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 
@@ -30,21 +38,8 @@ const PROXY_ENCODERS = [
     args: ['-crf', '34', '-b:v', '0', '-cpu-used', '4', '-lag-in-frames', '0'],
   },
 ];
-const proxyIndexSchema = z.strictObject({
-  version: z.literal(1),
-  sourceSha256: AssetRecordSchema.shape.sha256,
-  proxySizeBytes: z.int().positive(),
-  ticksPerSecond: z.literal(TICKS_PER_SECOND),
-  sourceFrameTicks: z
-    .array(z.int())
-    .min(1)
-    .refine((ticks) =>
-      ticks.every((tick, index) => index === 0 || tick > (ticks[index - 1] ?? tick)),
-    ),
-});
-
-/** 数组下标是代理帧号，值是原件显示时间的整数刻度。代理文件以首个视频帧的刻度为零点。 */
-type ProxyIndex = z.infer<typeof proxyIndexSchema>;
+/** 数组下标是代理帧号，值是原件显示时间的整数刻度。代理文件以首个视频帧的刻度为零点，并固化原件尺寸。 */
+export type ProxyIndex = VideoProxyIndex;
 /** 就绪时同时取得代理视频与帧映射；不可用或失败时带可读原因。 */
 export type VideoProxyResult =
   | { status: 'ready'; proxyPath: string; indexPath: string; index: ProxyIndex; reused: boolean }
@@ -55,16 +50,71 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const run = promisify(execFile);
 
 function readCachedIndex(indexPath: string, proxyPath: string) {
-  const proxy = statSync(proxyPath, { throwIfNoEntry: false });
-  const sidecar = statSync(indexPath, { throwIfNoEntry: false });
+  const proxy = lstatSync(proxyPath, { throwIfNoEntry: false });
+  const sidecar = lstatSync(indexPath, { throwIfNoEntry: false });
   if (!proxy?.isFile() || !sidecar?.isFile() || proxy.nlink !== 1 || sidecar.nlink !== 1) return;
   try {
     const json: unknown = JSON.parse(readFileSync(indexPath, 'utf8'));
-    const parsed = proxyIndexSchema.safeParse(json);
+    const parsed = VideoProxyIndexSchema.safeParse(json);
     if (parsed.success && parsed.data.proxySizeBytes === proxy.size) return parsed.data;
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
   }
+}
+
+/**
+ * 从 FFmpeg `showinfo` 输出行解析原件显示像素尺寸。
+ * 同时解析存储尺寸 `s:WxH` 与像素宽高比 `sar:N/D`（兼容 `sar:N:D`）；
+ * 当 `sar` 缺失、为 `0:1`/`0/1` 或 `1:1`/`1/1` 时按 1 处理，否则显示宽度为 `round(存储宽 × sar)`、高度不变。
+ */
+export function parseShowinfoDisplaySize(
+  line: string,
+): { sourceWidthPx: number; sourceHeightPx: number } | undefined {
+  const size = /\bs:(\d+)x(\d+)\b/.exec(line);
+  if (!size) return undefined;
+  const storedWidthPx = Number(size[1]);
+  const storedHeightPx = Number(size[2]);
+  if (
+    !Number.isSafeInteger(storedWidthPx) ||
+    storedWidthPx <= 0 ||
+    !Number.isSafeInteger(storedHeightPx) ||
+    storedHeightPx <= 0
+  ) {
+    return undefined;
+  }
+  const sar = /\bsar:(\d+)[/:](\d+)\b/.exec(line);
+  if (!sar) {
+    return { sourceWidthPx: storedWidthPx, sourceHeightPx: storedHeightPx };
+  }
+  const sarNum = Number(sar[1]);
+  const sarDen = Number(sar[2]);
+  if (
+    !Number.isSafeInteger(sarNum) ||
+    !Number.isSafeInteger(sarDen) ||
+    sarNum <= 0 ||
+    sarDen <= 0 ||
+    sarNum === sarDen
+  ) {
+    return { sourceWidthPx: storedWidthPx, sourceHeightPx: storedHeightPx };
+  }
+  const displayWidthPx = Math.round((storedWidthPx * sarNum) / sarDen);
+  if (!Number.isSafeInteger(displayWidthPx) || displayWidthPx <= 0) return undefined;
+  return { sourceWidthPx: displayWidthPx, sourceHeightPx: storedHeightPx };
+}
+
+/** 校验并返回当前作品 `.linetest/proxies/` 下已就绪的 v2 代理路径与索引；旧版或越界均返回 undefined。 */
+export function readReadyVideoProxy(
+  directory: string,
+  record: AssetRecord,
+): { proxyPath: string; indexPath: string; index: ProxyIndex } | undefined {
+  const asset = AssetRecordSchema.parse(record);
+  if (asset.kind !== 'video') return undefined;
+  const stem = `${CACHE_DIR}/${asset.sha256.slice(0, 16)}`;
+  const proxyPath = workPath(directory, `${stem}.720p.mp4`);
+  const indexPath = workPath(directory, `${stem}.index.json`);
+  const cached = readCachedIndex(indexPath, proxyPath);
+  if (!cached || cached.sourceSha256 !== asset.sha256) return undefined;
+  return { proxyPath, indexPath, index: cached };
 }
 
 async function findProxyEncoder(ffmpeg: VerifiedFfmpeg, signal?: AbortSignal) {
@@ -112,9 +162,9 @@ function encodeProxy(
       '-map',
       '0:V:0',
       '-an',
-      // 保留 VFR 显示顺序及刻度。showinfo 位于归零前，代理用同一时间基且禁用补帧、丢帧及 B 帧。
+      // 保留 VFR 显示顺序及刻度。showinfo 位于缩放与归零前以记录原件分辨率与源刻度，代理用同一时间基且禁用补帧、丢帧及 B 帧。
       '-vf',
-      `${scale},settb=${timeBase},showinfo=checksum=0,setpts=PTS-STARTPTS`,
+      `settb=${timeBase},showinfo=checksum=0,${scale},settb=${timeBase},setpts=PTS-STARTPTS`,
       '-fps_mode',
       'passthrough',
       '-enc_time_base',
@@ -138,8 +188,14 @@ function encodeProxy(
     ],
     { env: ffmpeg.env, signal, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] },
   );
-  return new Promise<number[]>((resolve, reject) => {
+  return new Promise<{
+    sourceFrameTicks: number[];
+    sourceWidthPx: number;
+    sourceHeightPx: number;
+  }>((resolve, reject) => {
     const sourceFrameTicks: number[] = [];
+    let sourceWidthPx: number | undefined;
+    let sourceHeightPx: number | undefined;
     let encodedFrames = 0;
     let diagnostics = '';
     let spawnError: Error | undefined;
@@ -151,8 +207,16 @@ function encodeProxy(
     });
     stderr.on('line', (line) => {
       const frame = /\[Parsed_showinfo_\d+ @ [^\]]+\]\s+n:\s*(\d+)\s+pts:\s*(-?\d+)\s/.exec(line);
-      if (frame && Number(frame[1]) === sourceFrameTicks.length)
+      if (frame && Number(frame[1]) === sourceFrameTicks.length) {
         sourceFrameTicks.push(Number(frame[2]));
+        if (sourceWidthPx === undefined || sourceHeightPx === undefined) {
+          const parsedSize = parseShowinfoDisplaySize(line);
+          if (parsedSize) {
+            sourceWidthPx = parsedSize.sourceWidthPx;
+            sourceHeightPx = parsedSize.sourceHeightPx;
+          }
+        }
+      }
       diagnostics = (diagnostics + line + '\n').slice(-4096);
     });
     child.once('error', (error) => {
@@ -168,17 +232,31 @@ function encodeProxy(
         reject(new Error('FFmpeg 生成代理失败：' + (diagnostics.trim() || code)));
       else if (!encodedFrames || encodedFrames !== sourceFrameTicks.length)
         reject(new Error('FFmpeg 的代理帧数与源帧索引不一致'));
-      else resolve(sourceFrameTicks);
+      else if (sourceWidthPx === undefined || sourceHeightPx === undefined)
+        reject(new Error('FFmpeg 未输出原件视频分辨率'));
+      else resolve({ sourceFrameTicks, sourceWidthPx, sourceHeightPx });
     });
   });
 }
 
-/** 为已登记视频生成 720p 短 GOP 代理。同一作品和文件名前缀的请求串行，允许独立取消或重试。 */
+/** 代理生成前向宿主委托源文件指纹核验的结果，便于与协议侧复用已核验缓存及在途哈希表。 */
+export type SourceIdentityVerificationResult = 'verified' | 'mismatch' | 'changed';
+
+/**
+ * 为已登记视频生成 720p 短 GOP 代理。同一作品和文件名前缀的请求串行，允许独立取消或重试。
+ * 若本次执行对原件完成了流式 SHA-256 核验，可通过可选回调回传原件物理身份五元组供上层缓存复用；
+ * 调用方也可传入 verifySourceIdentity 与媒体协议共享在途去重表及已核验缓存，避免同一文件并发重复读取。
+ */
 export async function ensureVideoProxy(
   directory: string,
   record: AssetRecord,
   ffmpegPath?: string,
   signal?: AbortSignal,
+  onSourceVerified?: (identity: FileIdentity) => void,
+  verifySourceIdentity?: (
+    identity: FileIdentity,
+    signal?: AbortSignal,
+  ) => Promise<SourceIdentityVerificationResult>,
 ): Promise<VideoProxyResult> {
   try {
     signal?.throwIfAborted();
@@ -216,35 +294,98 @@ export async function ensureVideoProxy(
           status: 'unavailable',
           reason: '合规的 FFmpeg 未提供预览可用的 AVC 或 VP9 编码器',
         };
-      if (asset.location.kind === 'archived') workPath(directory, asset.location.path);
-      const sourceBefore = statSync(source);
-      if (
-        !sourceBefore.isFile() ||
-        (asset.location.kind === 'archived' && sourceBefore.nlink !== 1)
-      )
+      const archived = asset.location.kind === 'archived';
+      if (archived) workPath(directory, asset.location.path);
+      const expectedBefore = archived
+        ? lstatSync(source, { bigint: true, throwIfNoEntry: false })
+        : undefined;
+      if (archived && (!expectedBefore || !expectedBefore.isFile() || expectedBefore.nlink !== 1n))
         throw new Error('视频素材必须是普通文件，归档素材须是独立文件');
-      if ((await fileDigest(source)) !== asset.sha256)
-        throw new Error('视频素材内容与登记指纹不符');
+      const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
+      const sourceHandle = await open(
+        source,
+        archived ? flags | (constants.O_NOFOLLOW ?? 0) : flags,
+      );
+      let sourceHandleClosed = false;
+      const closeSourceHandle = async () => {
+        if (sourceHandleClosed) return;
+        sourceHandleClosed = true;
+        await sourceHandle.close().catch(() => {});
+      };
+      let sourceBefore: FileIdentity;
+      try {
+        const statBefore = await sourceHandle.stat({ bigint: true });
+        if (
+          !statBefore.isFile() ||
+          (archived &&
+            (statBefore.nlink !== 1n ||
+              statBefore.dev !== expectedBefore?.dev ||
+              statBefore.ino !== expectedBefore?.ino))
+        )
+          throw new Error('视频素材必须是普通文件，归档素材须是独立文件');
+        sourceBefore = {
+          dev: statBefore.dev,
+          ino: statBefore.ino,
+          size: statBefore.size,
+          mtimeNs: statBefore.mtimeNs,
+          ctimeNs: statBefore.ctimeNs,
+        };
+        if (verifySourceIdentity) {
+          // 委托宿主共享在途表/已核验缓存完成核验前先释放临时探测句柄，避免多占文件描述符。
+          await closeSourceHandle();
+          const verification = await verifySourceIdentity(sourceBefore, signal);
+          if (verification === 'mismatch') throw new Error('视频素材内容与登记指纹不符');
+          if (verification === 'changed') throw new Error('视频素材在生成代理期间发生变化');
+          onSourceVerified?.(sourceBefore);
+        } else {
+          const digest = await hashFileHandle(sourceHandle, signal);
+          if (digest !== asset.sha256) throw new Error('视频素材内容与登记指纹不符');
+          const statAfterHash = await sourceHandle.stat({ bigint: true });
+          const identityAfterHash: FileIdentity = {
+            dev: statAfterHash.dev,
+            ino: statAfterHash.ino,
+            size: statAfterHash.size,
+            mtimeNs: statAfterHash.mtimeNs,
+            ctimeNs: statAfterHash.ctimeNs,
+          };
+          if (!sameFileIdentity(sourceBefore, identityAfterHash))
+            throw new Error('视频素材在生成代理期间发生变化');
+          onSourceVerified?.(sourceBefore);
+        }
+      } finally {
+        await closeSourceHandle();
+      }
       signal?.throwIfAborted();
-      if (asset.location.kind === 'archived') workPath(directory, asset.location.path);
+      if (archived) workPath(directory, asset.location.path);
       mkdirSync(workPath(directory, CACHE_DIR), { recursive: true, mode: 0o700 });
       const temp = workPath(directory, `${stem}.${randomUUID()}.tmp.mp4`);
       closeSync(openSync(temp, 'wx', 0o600));
       let publishedVideo = false;
       try {
-        const sourceFrameTicks = await encodeProxy(ffmpeg, encoder, source, temp, signal);
-        const sourceAfter = statSync(source);
+        const { sourceFrameTicks, sourceWidthPx, sourceHeightPx } = await encodeProxy(
+          ffmpeg,
+          encoder,
+          source,
+          temp,
+          signal,
+        );
+        const sourceAfter = statSync(source, { bigint: true });
         if (
-          sourceBefore.ino !== sourceAfter.ino ||
-          sourceBefore.dev !== sourceAfter.dev ||
-          sourceBefore.size !== sourceAfter.size ||
-          sourceBefore.ctimeMs !== sourceAfter.ctimeMs
+          !sameFileIdentity(sourceBefore, {
+            dev: sourceAfter.dev,
+            ino: sourceAfter.ino,
+            size: sourceAfter.size,
+            mtimeNs: sourceAfter.mtimeNs,
+            ctimeNs: sourceAfter.ctimeNs,
+          })
         )
           throw new Error('视频素材在生成代理期间发生变化');
-        const index = proxyIndexSchema.parse({
-          version: 1,
+        const index = VideoProxyIndexSchema.parse({
+          version: 2,
           sourceSha256: asset.sha256,
           proxySizeBytes: statSync(temp).size,
+          sourceWidthPx,
+          sourceHeightPx,
           ticksPerSecond: TICKS_PER_SECOND,
           sourceFrameTicks,
         });

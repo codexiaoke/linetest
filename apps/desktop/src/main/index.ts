@@ -4,17 +4,25 @@ import {
   dialog,
   ipcMain,
   nativeTheme,
+  protocol,
+  session,
   shell,
   type IpcMainInvokeEvent,
+  type Session,
 } from 'electron';
 import * as electron from 'electron';
-import { SafeExternalUrlSchema, type DesktopRequest } from '@linetest/contracts';
+import {
+  LINETEST_MEDIA_SCHEME,
+  SafeExternalUrlSchema,
+  type DesktopRequest,
+} from '@linetest/contracts';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CaptureHud } from './capture-hud.js';
 import { MEDIA_EXTENSIONS } from './asset-ingest.js';
 import { COVER_IMAGE_EXTENSIONS } from './project-cover.js';
+import { createMediaProtocolHandler } from './media-protocol.js';
 import { exportWorkToMp4 } from './media-exporter.js';
 import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
 import { WorkbenchHostController } from './workbench-controller.js';
@@ -24,6 +32,22 @@ import { canSwitchRecentWork, TrayManager } from './tray-manager.js';
 
 const MAX_ACTIVE_NOTIFICATIONS = 16;
 const NOTIFICATION_TIMEOUT_MS = 30_000;
+/** 作品工作台窗口专用会话分区，使 linetest-media:// 仅暴露给作品窗口而不进入离屏或悬浮窗会话。 */
+const WORKBENCH_SESSION_PARTITION = 'linetest-workbench';
+
+// 必须在 app ready 前声明自定义媒体协议为标准、安全、支持流式 Range、Fetch API 与跨源访问（避免 <video> 跨源污染画布）。
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: LINETEST_MEDIA_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      stream: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+    },
+  },
+]);
 
 /** 仅在未打包开发模式且环境变量指向本机 Vite 服务时加载热更新入口，否则锁定打包后的本地文件。 */
 function resolveRendererEntry(): { url: URL; isDev: boolean } {
@@ -50,6 +74,7 @@ const preferences = {
 };
 const hud = new CaptureHud(new URL('?mode=capture-hud', renderer), preferences);
 let controller: WorkbenchHostController | undefined;
+let mediaProtocolSession: Session | undefined;
 let quitting = false;
 let cleanupStarted = false;
 let disposeDesktopEvents: (() => void) | undefined;
@@ -98,7 +123,10 @@ async function openWorkbench() {
           trafficLightPosition: { x: 14, y: 15 },
         }
       : {}),
-    webPreferences: preferences,
+    webPreferences: {
+      ...preferences,
+      partition: WORKBENCH_SESSION_PARTITION,
+    },
   });
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler((details) => {
@@ -304,6 +332,7 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:snapshot');
   ipcMain.removeHandler('workbench:dispatch');
   ipcMain.removeHandler('workbench:asset');
+  ipcMain.removeHandler('workbench:video-proxy-index');
   ipcMain.removeHandler('workbench:project-cover');
   ipcMain.removeHandler('workbench:preview-speech-profile');
   ipcMain.removeHandler('workbench:preview-audio-preset');
@@ -313,6 +342,8 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:preflight-export');
   ipcMain.removeHandler('workbench:capture-windows');
   ipcMain.removeHandler('workbench:capture-events');
+  mediaProtocolSession?.protocol.unhandle(LINETEST_MEDIA_SCHEME);
+  mediaProtocolSession = undefined;
   nativeTheme.off('updated', host.broadcast);
   void host
     .close()
@@ -400,6 +431,15 @@ if (!app.requestSingleInstanceLock()) {
         autoConnectAgent: true,
       });
       controller = host;
+      const workbenchSession = session.fromPartition(WORKBENCH_SESSION_PARTITION);
+      // 仅在作品窗口专用会话上注册只读视频媒体协议，退出时同步注销。
+      workbenchSession.protocol.handle(
+        LINETEST_MEDIA_SCHEME,
+        createMediaProtocolHandler((kind, assetId, signal) =>
+          host.resolveMediaStream(kind, assetId, signal),
+        ),
+      );
+      mediaProtocolSession = workbenchSession;
       disposeDesktopEvents = connectDesktopEvents(host);
       nativeTheme.on('updated', host.broadcast);
       ipcMain.handle('workbench:snapshot', (event) => {
@@ -409,6 +449,10 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('workbench:asset', (event, raw: unknown) => {
         authorize(event);
         return host.readAsset(raw);
+      });
+      ipcMain.handle('workbench:video-proxy-index', (event, raw: unknown) => {
+        authorize(event);
+        return host.readVideoProxyIndex(raw);
       });
       ipcMain.handle(
         'workbench:project-cover',

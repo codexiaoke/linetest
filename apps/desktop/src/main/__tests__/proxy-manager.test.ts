@@ -17,7 +17,11 @@ import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AssetRecordSchema } from '@linetest/contracts';
 import { findVerifiedFfmpeg } from '../ffmpeg-bin.js';
-import { ensureVideoProxy } from '../proxy-manager.js';
+import {
+  ensureVideoProxy,
+  parseShowinfoDisplaySize,
+  readReadyVideoProxy,
+} from '../proxy-manager.js';
 
 const probeEncoders = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', async (importOriginal) => {
@@ -52,7 +56,7 @@ function fixture() {
   return { root, record, cache, proxyPath: `${stem}.720p.mp4`, indexPath: `${stem}.index.json` };
 }
 
-function mockEncode(code = 0, hold = false, frameCount = 3) {
+function mockEncode(code = 0, hold = false, frameCount = 3, sizeText = 's:1920x1080') {
   let complete = () => {};
   spawnFfmpeg.mockImplementationOnce((_bin, args) => {
     const child = Object.assign(new ChildProcess(), {
@@ -66,7 +70,10 @@ function mockEncode(code = 0, hold = false, frameCount = 3) {
       child.stdout.end(`frame=${frameCount}\nprogress=end\n`);
       child.stderr.end(
         [900, 2900, 6900]
-          .map((tick, index) => `[Parsed_showinfo_2 @ 0x123] n: ${index} pts: ${tick} pts_time:0\n`)
+          .map(
+            (tick, index) =>
+              `[Parsed_showinfo_1 @ 0x123] n: ${index} pts: ${tick} pts_time:0 ${sizeText}\n`,
+          )
           .join(''),
       );
       setImmediate(() => child.emit('close', code));
@@ -108,19 +115,68 @@ it('代理与真实时间戳索引原子发布，并发及后续请求复用一�
     await Promise.all([first, next]);
   }
   const index = {
-    version: 1,
+    version: 2,
     sourceSha256: record.sha256,
     proxySizeBytes: 'synthetic proxy'.length,
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
     ticksPerSecond: 60_000,
     sourceFrameTicks: [900, 2900, 6900],
   };
   expect(await first).toEqual({ status: 'ready', proxyPath, indexPath, index, reused: false });
   expect(await next).toEqual({ status: 'ready', proxyPath, indexPath, index, reused: true });
   expect(await ensureVideoProxy(root, record)).toEqual(await next);
+  expect(readReadyVideoProxy(root, record)).toEqual({ proxyPath, indexPath, index });
   expect(JSON.parse(readFileSync(indexPath, 'utf8'))).toEqual(index);
   expect(readdirSync(cache).sort()).toEqual([basename(proxyPath), basename(indexPath)].sort());
   expect(checkFfmpeg).toHaveBeenCalledOnce();
   expect(spawnFfmpeg).toHaveBeenCalledOnce();
+});
+
+it('旧版 v1 代理索引被视为过期并重新生成 v2 索引（含原件宽高）', async () => {
+  const { root, record, cache, proxyPath, indexPath } = fixture();
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(proxyPath, 'old proxy bytes');
+  writeFileSync(
+    indexPath,
+    JSON.stringify({
+      version: 1,
+      sourceSha256: record.sha256,
+      proxySizeBytes: 'old proxy bytes'.length,
+      ticksPerSecond: 60_000,
+      sourceFrameTicks: [900, 2900, 6900],
+    }),
+  );
+  expect(readReadyVideoProxy(root, record)).toBeUndefined();
+  mockEncode(0, false, 3, 's:2560x1440');
+  const rebuilt = await ensureVideoProxy(root, record);
+  expect(rebuilt).toEqual({
+    status: 'ready',
+    proxyPath,
+    indexPath,
+    reused: false,
+    index: {
+      version: 2,
+      sourceSha256: record.sha256,
+      proxySizeBytes: 'synthetic proxy'.length,
+      sourceWidthPx: 2560,
+      sourceHeightPx: 1440,
+      ticksPerSecond: 60_000,
+      sourceFrameTicks: [900, 2900, 6900],
+    },
+  });
+  expect(spawnFfmpeg).toHaveBeenCalledOnce();
+  expect(readReadyVideoProxy(root, record)?.index.sourceWidthPx).toBe(2560);
+});
+
+it('FFmpeg 未输出原件分辨率时失败并清理临时文件', async () => {
+  const { root, record, cache } = fixture();
+  mockEncode(0, false, 3, '');
+  await expect(ensureVideoProxy(root, record)).resolves.toEqual({
+    status: 'failed',
+    reason: expect.stringContaining('原件视频分辨率'),
+  });
+  expect(readdirSync(cache)).toEqual([]);
 });
 
 it('已验证的 FFmpeg 缺少预览可用编码器时如实返回降级', async () => {
@@ -175,4 +231,80 @@ it.each([1, 0])('FFmpeg 退出码 %d 或帧数不符时清理半成品，允许�
     status: 'ready',
     reused: false,
   });
+});
+
+it('showinfo 解析 sar 计算显示宽度，sar 缺失或 0:1/1:1 按 1 处理', async () => {
+  expect(
+    parseShowinfoDisplaySize(
+      '[Parsed_showinfo_1 @ 0x1] n: 0 pts: 0 pts_time:0 s:720x480 i:P sar:32/27',
+    ),
+  ).toEqual({ sourceWidthPx: 853, sourceHeightPx: 480 });
+  expect(
+    parseShowinfoDisplaySize(
+      '[Parsed_showinfo_1 @ 0x1] n: 0 pts: 0 pts_time:0 s:1440x1080 sar:4:3',
+    ),
+  ).toEqual({ sourceWidthPx: 1920, sourceHeightPx: 1080 });
+  expect(parseShowinfoDisplaySize('s:1920x1080 sar:1/1')).toEqual({
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
+  });
+  expect(parseShowinfoDisplaySize('s:1920x1080 sar:0:1')).toEqual({
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
+  });
+  expect(parseShowinfoDisplaySize('s:1920x1080')).toEqual({
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
+  });
+
+  const { root, record } = fixture();
+  mockEncode(0, false, 3, 's:720x480 sar:32/27');
+  const verified = vi.fn();
+  const result = await ensureVideoProxy(root, record, undefined, undefined, verified);
+  expect(result).toMatchObject({
+    status: 'ready',
+    reused: false,
+    index: {
+      version: 2,
+      sourceWidthPx: 853,
+      sourceHeightPx: 480,
+    },
+  });
+  expect(verified).toHaveBeenCalledOnce();
+  expect(verified.mock.calls[0]?.[0]).toMatchObject({
+    size: BigInt('synthetic video source'.length),
+  });
+});
+
+it('传入 verifySourceIdentity 命中已核验缓存时跳过自身哈希，返回 mismatch 时拒绝编码', async () => {
+  const { root, record } = fixture();
+  mockEncode();
+  const verifySource = vi.fn(async () => 'verified' as const);
+  const onVerified = vi.fn();
+  const ready = await ensureVideoProxy(
+    root,
+    record,
+    undefined,
+    undefined,
+    onVerified,
+    verifySource,
+  );
+  expect(ready).toMatchObject({ status: 'ready', reused: false });
+  expect(verifySource).toHaveBeenCalledOnce();
+  expect(onVerified).toHaveBeenCalledOnce();
+  expect(spawnFfmpeg).toHaveBeenCalledOnce();
+
+  const second = fixture();
+  const mismatch = vi.fn(async () => 'mismatch' as const);
+  const rejected = await ensureVideoProxy(
+    second.root,
+    second.record,
+    undefined,
+    undefined,
+    undefined,
+    mismatch,
+  );
+  expect(rejected).toEqual({ status: 'failed', reason: '视频素材内容与登记指纹不符' });
+  expect(mismatch).toHaveBeenCalledOnce();
+  expect(spawnFfmpeg).toHaveBeenCalledOnce();
 });

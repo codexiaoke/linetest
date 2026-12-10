@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { DesktopBridgeApi, DesktopRequest, WorkbenchSnapshot } from '@linetest/contracts';
+import { attachVideoProxyStore } from './video-proxies';
 
 declare global {
   interface Window {
@@ -60,15 +61,21 @@ export function useWorkSnapshot(bridge: DesktopBridgeApi) {
   );
   useEffect(() => {
     let lastFailure: string | undefined;
-    return subscribeWorkbench(
+    const proxyStore = attachVideoProxyStore(bridge.readVideoProxyIndex);
+    const unsubscribe = subscribeWorkbench(
       bridge,
       (next) => {
         if (next.captureError && next.captureError !== lastFailure) report(next.captureError);
         lastFailure = next.captureError;
+        proxyStore.update(next.videoProxies);
         setSnapshot(next);
       },
       report,
     );
+    return () => {
+      unsubscribe();
+      proxyStore.dispose();
+    };
   }, [bridge, report]);
   const send = useCallback(
     async (request: DesktopRequest) => {

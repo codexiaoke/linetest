@@ -6,6 +6,12 @@ export {
 } from './editor-session';
 export { useWorkSnapshot } from './useWorkSnapshot';
 export { AssetReaderContext, AssetCache, type AssetContent } from './asset-cache';
+export {
+  VideoProxyContext,
+  useVideoProxies,
+  videoMediaUrl,
+  type VideoProxySource,
+} from './video-proxies';
 export { CaptureBridge, CaptureBridgeContext, useCaptureEvents } from './capture-bridge';
 export { SceneBridge, SceneBridgeContext, useCustomSceneSources } from './scene-bridge';
 export { AudioPreviewBridge, AudioPreviewBridgeContext } from './audio-preview-bridge';

@@ -791,37 +791,88 @@ export async function videoTool(
         const parsedTemplate = VideoToolSchemas[name].input.safeParse(input);
         if (!parsedTemplate.success) {
           const raw = input as { templateId?: unknown; props?: unknown } | null | undefined;
-          if (raw && typeof raw.templateId === 'string' && isPrincipleTemplateId(raw.templateId)) {
+          const onlyPropsFailed = parsedTemplate.error.issues.every(
+            (issue) => issue.path[0] === 'props',
+          );
+          if (
+            onlyPropsFailed &&
+            raw &&
+            typeof raw.templateId === 'string' &&
+            isPrincipleTemplateId(raw.templateId)
+          ) {
             const propsCheck = validatePrincipleTemplateProps(raw.templateId, raw.props);
             if (!propsCheck.ok) throw new Error(propsCheck.message);
           }
           throw parsedTemplate.error;
         }
-        const { templateId, props: customProps, durationTicks, ...rest } = parsedTemplate.data;
+        const {
+          templateId,
+          props: customProps,
+          durationTicks,
+          takeId,
+          takeLabel,
+          ...rest
+        } = parsedTemplate.data;
         const { meta, code, defaultProps } = buildSceneTemplate(templateId, customProps);
+        let resolvedTakeId =
+          takeId ?? (rest.clipId ? `template-${meta.id}-${randomUUID().slice(0, 8)}` : 'original');
+        if (!takeId && rest.clipId) {
+          const existingClip = work.tracks
+            .flatMap((t) => t.clips)
+            .find((c) => c.id === rest.clipId);
+          while (existingClip?.takes.some((t) => t.id === resolvedTakeId)) {
+            resolvedTakeId = `template-${meta.id}-${randomUUID().slice(0, 8)}`;
+          }
+        }
         sceneInput = {
           ...rest,
-          takeId: 'original',
-          label: meta.label,
+          takeId: resolvedTakeId,
+          label: takeLabel ?? meta.label,
           runtime: meta.runtime,
           code,
           fileName: `${meta.id}-${randomUUID()}.ts`,
           props: defaultProps,
-          durationTicks: durationTicks ?? meta.durationTicks,
+          ...(rest.clipId ? {} : { durationTicks: durationTicks ?? meta.durationTicks }),
         };
       }
       const p = VideoToolSchemas.propose_custom_scene.input.parse(sceneInput);
       if (p.supersedesCardId !== undefined) editor.resolveOpenCard(p.supersedesCardId, 'supersede');
-      const track = p.trackId
-        ? work.tracks.find((t) => t.id === p.trackId)
-        : work.tracks.find((t) => t.kind === 'main');
-      if (!p.clipId && !track) throw new Error('目标轨道不存在');
+      const track = p.clipId
+        ? undefined
+        : p.trackId
+          ? work.tracks.find((t) => t.id === p.trackId)
+          : work.tracks.find((t) => t.kind === 'main');
+      if (p.clipId) {
+        if (name === 'propose_scene_template') {
+          const targetTrack = work.tracks.find((t) => t.clips.some((c) => c.id === p.clipId));
+          const targetClip = targetTrack?.clips.find((c) => c.id === p.clipId);
+          if (!targetTrack || !targetClip) throw new Error('找不到目标片段：' + p.clipId);
+          if (targetTrack.kind !== 'main' && targetTrack.kind !== 'overlay')
+            throw new Error('模板只能原位替换主画面轨或叠加轨上的片段');
+          const clipLabel = targetClip.title
+            ? `「${targetClip.title}」（${targetClip.id}）`
+            : targetClip.id;
+          if (targetClip.locks.locked)
+            throw new Error(
+              `目标片段${clipLabel}已被定稿锁锁定，无法原位替换为模板，请先解锁后再操作`,
+            );
+          if (targetClip.locks.elementIds.length > 0)
+            throw new Error(
+              `目标片段${clipLabel}包含定稿锁定元素（${targetClip.locks.elementIds.join('、')}），无法原位替换为模板，请先解锁后再操作`,
+            );
+          if (targetClip.takes.some((t) => t.id === p.takeId))
+            throw new Error('目标片段已存在同名候选 ID：' + p.takeId);
+        }
+      } else if (!track) {
+        throw new Error('目标轨道不存在');
+      }
       const startTick =
         p.startTick ??
         track?.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0) ??
         0;
       const range = { startTick, endTick: startTick + (p.durationTicks ?? 300_000) };
-      if (name === 'propose_scene_template' && track) editor.assertTemplateSlot(track.id, range);
+      if (name === 'propose_scene_template' && !p.clipId && track)
+        editor.assertTemplateSlot(track.id, range);
       let stagingPath = nextStagingPath(editor, p.fileName);
       const width = work.aspectRatio === '9:16' ? 1080 : 1920;
       const height = work.aspectRatio === '9:16' ? 1920 : 1080;
@@ -913,7 +964,9 @@ export async function videoTool(
             stagingScenePaths: [stagingPath],
           }),
           {
-            ...(name === 'propose_scene_template' ? { exclusiveMainClipId: clipId } : {}),
+            ...(name === 'propose_scene_template' && track.kind === 'main'
+              ? { exclusiveMainClipId: clipId }
+              : {}),
             supersedesCardId: p.supersedesCardId,
           },
         );

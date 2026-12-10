@@ -226,16 +226,23 @@ export class WorkEditor {
       throw new Error(staleNarration);
   }
 
-  /** 模板使用解析后的半开区间，投影与接受都检查最新主画轨。 */
+  /**
+   * 校验模板插入目标轨道与时间区间：
+   * - 允许主画面轨（main）或叠加轨（overlay），拒绝音频/人声/标记轨；
+   * - 主画面轨使用解析后的半开区间防重叠（投影与接受时均检查最新状态）；
+   * - 叠加轨沿用该轨常规插入规则，允许与主画面轨及其他片段叠放。
+   */
   assertTemplateSlot(
     trackId: string,
     range: TickRange,
     work = this.repo.work,
     templateClipId?: string,
   ) {
-    if (!work.tracks.some(({ id, kind }) => id === trackId && kind === 'main'))
-      throw new Error('模板须插入主画面轨');
+    const track = work.tracks.find(({ id }) => id === trackId);
+    if (!track || (track.kind !== 'main' && track.kind !== 'overlay'))
+      throw new Error('模板须插入主画面轨或叠加轨');
     if (
+      track.kind === 'main' &&
       this.domain
         .resolve(work)
         .clips.some(
@@ -246,7 +253,7 @@ export class WorkEditor {
             range.startTick < clip.range.endTick,
         )
     )
-      throw new Error('模板目标区间已占用，请选择主画面轨上的空位');
+      throw new Error('模板目标区间已占用，请选择主画面轨上的空位，或传 clipId 原位替换已有片段');
   }
 
   /** 每个音频包装卡拥有独立暂存文件。投影按最新清单去重并保留原资产的授权状态。 */
@@ -387,11 +394,33 @@ export class WorkEditor {
     if (supersedeTarget && this.repo.requiresReopen)
       throw new Error('请重新打开作品以恢复磁盘状态');
     if (input.stagingScenePaths.length) {
-      const pendingScenes = new Set(
-        this.repo.index.pendingCards().flatMap((card) => card.stagingScenePaths),
-      );
-      if (input.stagingScenePaths.some((path) => pendingScenes.has(path)))
+      // 同一会话内通过 supersedesCardId 明确取代旧卡时，允许新卡接管旧卡持有的暂存文件；
+      // 未传 supersedesCardId 或暂存文件归属其他待审卡时仍拒绝，并提示可用 supersedesCardId 取代的具体短 ID。
+      const otherOwners = new Map<string, ModificationCard>();
+      for (const pending of this.repo.index.pendingCards()) {
+        if (supersedeTarget && pending.cardId === supersedeTarget.card.cardId) continue;
+        for (const path of pending.stagingScenePaths) {
+          if (!otherOwners.has(path)) otherOwners.set(path, pending);
+        }
+      }
+      const conflictPath = input.stagingScenePaths.find((path) => otherOwners.has(path));
+      if (conflictPath) {
+        const owner = otherOwners.get(conflictPath);
+        if (owner) {
+          const shortId = formatShortCardId(owner.cardId);
+          const inCurrentSession = this.log.state.messages.some((message) =>
+            message.items.some(
+              (item) => item.kind === 'modification' && item.card.cardId === owner.cardId,
+            ),
+          );
+          throw new Error(
+            inCurrentSession
+              ? `暂存文件已关联待审卡 ${shortId}，可用 supersedesCardId 取代 ${shortId} 以接管该暂存文件`
+              : `暂存文件已关联待审卡 ${shortId}（位于其他会话），无法直接引用`,
+          );
+        }
         throw new Error('暂存文件已关联待审卡');
+      }
     }
     const ids = new Set(
       [...cardAudioIds(input)].filter(

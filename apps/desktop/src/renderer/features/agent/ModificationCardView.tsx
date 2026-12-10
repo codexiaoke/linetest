@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   formatShortCardId,
+  SCENE_TEMPLATE_CATALOG,
   TICKS_PER_SECOND,
   WORK_VISUAL_THEME_PRESETS,
 } from '@linetest/contracts';
@@ -290,6 +291,51 @@ export function describeCommand(
   }
 }
 
+function matchSceneTemplateFromPath(path: string) {
+  const fileName = path.split('/').at(-1) ?? '';
+  return SCENE_TEMPLATE_CATALOG.find((meta) => fileName.startsWith(`${meta.id}-`));
+}
+
+/**
+ * 将修改卡的命令序列转译为面向创作者的变更明细：
+ * 成对的模板原位替换（add_take + switch_take）合并为一条「片段 X 新增模板 take 并切换」说明，
+ * 避免拆成两行无上下文的候选 ID。
+ */
+export function describeCommands(
+  commands: readonly Card['commands'][number][],
+  clipTitles?: ReadonlyMap<string, string>,
+): CommandPresentation[] {
+  const clipName = (id: string) => clipTitles?.get(id) ?? id;
+  const rows: CommandPresentation[] = [];
+  for (let i = 0; i < commands.length; i += 1) {
+    const cmd = commands[i];
+    if (!cmd) continue;
+    const next = commands[i + 1];
+    if (
+      cmd.type === 'add_take' &&
+      next?.type === 'switch_take' &&
+      next.clipId === cmd.clipId &&
+      next.takeId === cmd.take.id &&
+      cmd.take.payload.kind === 'custom_scene'
+    ) {
+      const template = matchSceneTemplateFromPath(cmd.take.payload.path);
+      if (template) {
+        rows.push({
+          group: '替换模板',
+          tag: '替换模板',
+          tone: 'accent',
+          target: `片段 ${clipName(cmd.clipId)} 新增模板 take 并切换`,
+          detail: cmd.take.label || template.label,
+        });
+        i += 1;
+        continue;
+      }
+    }
+    rows.push(describeCommand(cmd, clipTitles));
+  }
+  return rows;
+}
+
 function summarizeCommandGroups(items: readonly CommandPresentation[]) {
   const counts = new Map<string, number>();
   for (const item of items) {
@@ -341,7 +387,7 @@ function CompactSettledCardRow({
   clipTitles?: ReadonlyMap<string, string> | undefined;
 }) {
   const [open, setOpen] = useState(false);
-  const described = card.commands.map((cmd) => describeCommand(cmd, clipTitles));
+  const described = describeCommands(card.commands, clipTitles);
   const shortId = formatShortCardId(card.cardId);
 
   if (card.status === 'superseded' || card.status === 'withdrawn') {
@@ -507,7 +553,7 @@ export function ModificationCardView({
     return <CompactSettledCardRow card={card} clipTitles={clipTitles} />;
   }
 
-  const described = card.commands.map((cmd) => describeCommand(cmd, clipTitles));
+  const described = describeCommands(card.commands, clipTitles);
   const groups = summarizeCommandGroups(described);
   const shortId = formatShortCardId(card.cardId);
 

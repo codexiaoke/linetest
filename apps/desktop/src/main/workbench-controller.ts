@@ -21,6 +21,7 @@ import {
   SafeHttpsUrlSchema,
   SfxPresetIdSchema,
   SpeechProfileSchema,
+  VideoProxyIndexSchema,
   WorkbenchSnapshotSchema,
   WorkDocumentSchema,
   type AgentChannelAvailability,
@@ -37,6 +38,8 @@ import {
   type ProposedCommand,
   type SessionConfigItem,
   type SpeechProfile,
+  type VideoProxyIndex,
+  type VideoProxyState,
   type WorkCommand,
   type WorkbenchSnapshot,
   type WorkDocument,
@@ -45,7 +48,12 @@ import {
 import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
 import { AcpHostManager } from './acp-host.js';
 import { AcpPolicy, workPath } from './acp-policy.js';
-import { ingestAsset, ingestGeneratedMedia, readAssetBytes } from './asset-ingest.js';
+import {
+  ingestAsset,
+  ingestGeneratedMedia,
+  openRegisteredAssetForRead,
+  readAssetBytes,
+} from './asset-ingest.js';
 import { alignVoiceClipWithAsr } from './asr-align.js';
 import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
 import { synthesizeBgmPreset } from './bgm-synth.js';
@@ -111,7 +119,8 @@ import { trimCaptureIdles } from './capture-edit.js';
 import { CourseService } from './course-service.js';
 import { courseEpisodeDirectory } from './course-repository.js';
 import { ProjectCoverService } from './project-cover.js';
-import { ensureVideoProxy } from './proxy-manager.js';
+import { ensureVideoProxy, readReadyVideoProxy } from './proxy-manager.js';
+import { openProxyFileForRead, type MediaStreamResolution } from './media-protocol.js';
 import { DirectorSkillsLoader } from './skills-loader.js';
 import { UpdateService } from './update-service.js';
 import { cleanNarrationWav } from './wav.js';
@@ -244,6 +253,8 @@ interface HostOptions {
   ttsSynthesizer?: TtsSynthesizer;
   authorizedSources?: (workDir: string) => readonly string[];
   bridgeEntry?: string;
+  /** 可注入测试替身以覆盖后台 720p 视频代理生成。 */
+  ensureVideoProxy?: typeof ensureVideoProxy;
   exportWork?: (
     work: WorkDocument,
     preset: ExportPreset,
@@ -258,6 +269,11 @@ interface HostOptions {
     },
   ) => Promise<string>;
 }
+interface VideoProxyEntry {
+  state: VideoProxyState;
+  proxyPath?: string;
+  index?: VideoProxyIndex;
+}
 interface OpenWork {
   capture: MacCaptureHost;
   editor: WorkEditor;
@@ -266,6 +282,8 @@ interface OpenWork {
   snapshots: WorkSnapshotEntry[];
   media: AbortController;
   narration: Promise<void>;
+  proxyQueue: Promise<void>;
+  videoProxies: Map<string, VideoProxyEntry>;
   portraitWarnings: PortraitReflowWarning[];
   pendingSeek?: { id: string; tick: number };
 }
@@ -347,6 +365,19 @@ export class WorkbenchHostController {
       return null;
     }
   }
+  private videoProxiesSnapshot(opened: OpenWork | undefined): Record<string, VideoProxyState> {
+    if (!opened) return {};
+    const view = opened.editor.view();
+    const assetsById = new Map(view.work.assets.map((asset) => [asset.id, asset]));
+    const proxies: Record<string, VideoProxyState> = {};
+    for (const [assetId, entry] of opened.videoProxies) {
+      const asset = assetsById.get(assetId);
+      if (asset?.kind === 'video' && asset.sha256 === entry.state.sourceSha256) {
+        proxies[assetId] = entry.state;
+      }
+    }
+    return proxies;
+  }
   getSnapshot(): WorkbenchSnapshot {
     const opened = this.current,
       editor = opened?.editor;
@@ -368,6 +399,7 @@ export class WorkbenchHostController {
       recentCourses: this.preferences.recentCourses,
       ffmpegPath: this.preferences.ffmpegPath ?? null,
       portraitWarnings: opened?.portraitWarnings,
+      videoProxies: this.videoProxiesSnapshot(opened),
       pendingSeekTick: opened?.pendingSeek?.tick,
       pendingSeekId: opened?.pendingSeek?.id,
       jobs: editor?.repo.index.jobs() ?? [],
@@ -855,12 +887,18 @@ export class WorkbenchHostController {
         acp,
         queue,
         narration: Promise.resolve(),
+        proxyQueue: Promise.resolve(),
+        videoProxies: new Map(),
         snapshots,
         capture,
         media: new AbortController(),
         portraitWarnings: [],
         ...(pendingSeek && { pendingSeek }),
       };
+      // 打开作品时在后台串行补生成缺失或过期的视频代理，不阻塞打开；切换或关闭作品时随 media.signal 中止。
+      for (const asset of repo.work.assets) {
+        if (asset.kind === 'video') this.prepareVideoProxy(this.current, asset, false);
+      }
       this.hydrateAndWarmup(this.current);
     } catch (e) {
       this.current = undefined;
@@ -905,15 +943,56 @@ export class WorkbenchHostController {
     if (this.closed || this.current !== current) throw new Error('原作品已关闭');
     if (current.editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
   }
-  private prepareVideoProxy(current: OpenWork, asset: AssetRecord) {
-    if (asset.kind === 'video') {
-      void ensureVideoProxy(
-        current.editor.repo.directory,
-        asset,
-        this.preferences.ffmpegPath,
-        current.media.signal,
-      );
+  /** 按作品串行补生成或复用 720p 视频代理，状态变化通过快照广播推送，作品切换或关闭时自动取消。 */
+  private prepareVideoProxy(current: OpenWork, asset: AssetRecord, notifyPending = true) {
+    if (asset.kind !== 'video') return;
+    const existing = current.videoProxies.get(asset.id);
+    if (
+      existing &&
+      existing.state.sourceSha256 === asset.sha256 &&
+      (existing.state.status === 'ready' || existing.state.status === 'pending')
+    ) {
+      return;
     }
+    current.videoProxies.set(asset.id, {
+      state: { status: 'pending', sourceSha256: asset.sha256 },
+    });
+    if (notifyPending && !this.closed && this.current === current) this.broadcast();
+    const runProxy = this.options.ensureVideoProxy ?? ensureVideoProxy;
+    const directory = current.editor.repo.directory;
+    const ffmpegPath = this.preferences.ffmpegPath;
+    const task = current.proxyQueue.then(async () => {
+      if (this.closed || this.current !== current || current.media.signal.aborted) return;
+      const latest = current.editor.repo.work.assets.find((item) => item.id === asset.id);
+      if (!latest || latest.kind !== 'video' || latest.sha256 !== asset.sha256) return;
+      const result = await runProxy(directory, latest, ffmpegPath, current.media.signal);
+      if (this.closed || this.current !== current || current.media.signal.aborted) return;
+      const still = current.editor.repo.work.assets.find((item) => item.id === asset.id);
+      if (!still || still.kind !== 'video' || still.sha256 !== asset.sha256) return;
+      if (result.status === 'ready') {
+        current.videoProxies.set(asset.id, {
+          state: {
+            status: 'ready',
+            sourceSha256: asset.sha256,
+            sourceWidthPx: result.index.sourceWidthPx,
+            sourceHeightPx: result.index.sourceHeightPx,
+            frameCount: result.index.sourceFrameTicks.length,
+          },
+          proxyPath: result.proxyPath,
+          index: result.index,
+        });
+      } else {
+        current.videoProxies.set(asset.id, {
+          state: {
+            status: result.status,
+            sourceSha256: asset.sha256,
+            reason: result.reason,
+          },
+        });
+      }
+      this.broadcast();
+    });
+    current.proxyQueue = task.catch(() => {});
   }
   /** 内置音乐和自录口播按指纹复用登记，归档与入轨共用一次提交和撤销。 */
   private commitAudio(
@@ -1346,6 +1425,12 @@ export class WorkbenchHostController {
     const directory = this.authorizeCoverDirectory(kind, IdSchema.parse(rawDirectory));
     return this.covers.readCover(kind, directory);
   }
+  private findActiveAsset(editor: WorkEditor, id: string) {
+    const registered = editor.repo.work.assets.find((item) => item.id === id);
+    if (registered) return registered;
+    const view = editor.view();
+    return view.status === 'preview' ? view.work.assets.find((item) => item.id === id) : undefined;
+  }
   /** 正式素材按清单寻址；待审配音仅在工作台正在试看该卡时可读取。 */
   async readAsset(raw: unknown) {
     const id = IdSchema.parse(raw);
@@ -1353,24 +1438,151 @@ export class WorkbenchHostController {
     const editor = this.current?.editor;
     if (!editor || this.closed) throw new Error('请先打开作品');
     const { repo } = editor;
-    const findAsset = () => {
-      const registered = repo.work.assets.find((item) => item.id === id);
-      if (registered) return registered;
-      const view = editor.view();
-      return view.status === 'preview'
-        ? view.work.assets.find((item) => item.id === id)
-        : undefined;
-    };
-    const asset = findAsset();
+    const asset = this.findActiveAsset(editor, id);
     if (!asset) throw new Error('素材未登记');
     if (isDraftNarrationAsset(id) && !repo.work.assets.some((item) => item.id === id)) {
       const { wav } = readNarrationDraft(repo.directory, id);
       return { mimeType: 'audio/wav', bytes: new Uint8Array(wav) };
     }
     const { mimeType, bytes } = await readAssetBytes(repo.directory, asset);
-    if (this.closed || this.current?.editor !== editor || findAsset()?.sha256 !== asset.sha256)
+    if (
+      this.closed ||
+      this.current?.editor !== editor ||
+      this.findActiveAsset(editor, id)?.sha256 !== asset.sha256
+    )
       throw new Error('读取期间作品或素材登记已变更');
     return { mimeType, bytes: new Uint8Array(bytes) };
+  }
+  /**
+   * 仅供主进程只读媒体协议解析当前打开作品中的已登记视频素材或其已就绪代理。
+   * 严格限制在当前打开作品、视频类型及未变更的 sha256 范围内；打开失败不暴露底层路径。
+   */
+  async resolveMediaStream(
+    kind: 'asset' | 'proxy',
+    rawAssetId: string,
+  ): Promise<MediaStreamResolution> {
+    const parsedId = IdSchema.safeParse(rawAssetId);
+    if (!parsedId.success) return { status: 'not_found' };
+    const id = parsedId.data;
+    await this.lifecycle;
+    const opened = this.current;
+    if (!opened || this.closed) return { status: 'forbidden' };
+    const { editor } = opened;
+    const { repo } = editor;
+    const asset = this.findActiveAsset(editor, id);
+    if (!asset) return { status: 'not_found' };
+    if (asset.kind !== 'video') return { status: 'forbidden' };
+
+    if (kind === 'asset') {
+      const isStillValid = () =>
+        !this.closed &&
+        this.current === opened &&
+        this.findActiveAsset(editor, id)?.sha256 === asset.sha256;
+      try {
+        const openedFile = await openRegisteredAssetForRead(repo.directory, asset);
+        if (!isStillValid()) {
+          await openedFile.handle.close();
+          return { status: 'forbidden' };
+        }
+        return {
+          status: 'ok',
+          handle: openedFile.handle,
+          mimeType: openedFile.mimeType,
+          sizeBytes: openedFile.sizeBytes,
+          isStillValid,
+        };
+      } catch (error) {
+        const code =
+          error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+        const text = error instanceof Error ? error.message : '';
+        if (code === 'ENOENT' || text.includes('素材文件不存在')) return { status: 'not_found' };
+        return { status: 'forbidden' };
+      }
+    }
+
+    const entry = opened.videoProxies.get(id);
+    if (
+      !entry ||
+      entry.state.status !== 'ready' ||
+      entry.state.sourceSha256 !== asset.sha256 ||
+      !entry.proxyPath ||
+      !entry.index
+    ) {
+      return { status: 'not_found' };
+    }
+    const readyProxyPath = entry.proxyPath;
+    let verified: ReturnType<typeof readReadyVideoProxy>;
+    try {
+      verified = readReadyVideoProxy(repo.directory, asset);
+    } catch {
+      return { status: 'forbidden' };
+    }
+    if (!verified || verified.proxyPath !== readyProxyPath) return { status: 'forbidden' };
+    const isStillValid = () => {
+      if (this.closed || this.current !== opened) return false;
+      const currentAsset = this.findActiveAsset(editor, id);
+      const currentEntry = opened.videoProxies.get(id);
+      return (
+        currentAsset?.kind === 'video' &&
+        currentAsset.sha256 === asset.sha256 &&
+        currentEntry?.state.status === 'ready' &&
+        currentEntry.state.sourceSha256 === asset.sha256 &&
+        currentEntry.proxyPath === readyProxyPath
+      );
+    };
+    try {
+      const openedProxy = await openProxyFileForRead(
+        verified.proxyPath,
+        verified.index.proxySizeBytes,
+      );
+      if (!isStillValid()) {
+        await openedProxy.handle.close();
+        return { status: 'forbidden' };
+      }
+      return {
+        status: 'ok',
+        handle: openedProxy.handle,
+        mimeType: openedProxy.mimeType,
+        sizeBytes: openedProxy.sizeBytes,
+        isStillValid,
+      };
+    } catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+      const text = error instanceof Error ? error.message : '';
+      if (code === 'ENOENT' || text.includes('代理文件不存在')) return { status: 'not_found' };
+      return { status: 'forbidden' };
+    }
+  }
+  /** 读取当前打开作品中已就绪视频代理的 v2 帧映射索引，不包含任何磁盘路径。 */
+  async readVideoProxyIndex(raw: unknown): Promise<VideoProxyIndex> {
+    const id = IdSchema.parse(raw);
+    await this.lifecycle;
+    const opened = this.current;
+    if (!opened || this.closed) throw new Error('请先打开作品');
+    const { editor } = opened;
+    const asset = this.findActiveAsset(editor, id);
+    if (!asset) throw new Error('素材未登记');
+    if (asset.kind !== 'video') throw new Error('预览代理仅适用于视频素材');
+    const entry = opened.videoProxies.get(id);
+    if (
+      !entry ||
+      entry.state.status !== 'ready' ||
+      entry.state.sourceSha256 !== asset.sha256 ||
+      !entry.index
+    ) {
+      throw new Error('视频代理尚未就绪');
+    }
+    if (
+      this.closed ||
+      this.current !== opened ||
+      this.findActiveAsset(editor, id)?.sha256 !== asset.sha256
+    ) {
+      throw new Error('读取期间作品或素材登记已变更');
+    }
+    return VideoProxyIndexSchema.parse({
+      ...entry.index,
+      sourceFrameTicks: [...entry.index.sourceFrameTicks],
+    });
   }
   /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节。 */
   async previewSpeechProfile(rawProfileId: unknown, rawSampleText?: unknown) {

@@ -13,8 +13,13 @@ import {
 import { isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
-import { AssetRecordSchema, TICKS_PER_SECOND, type AssetRecord } from '@linetest/contracts';
-import { z } from 'zod';
+import {
+  AssetRecordSchema,
+  TICKS_PER_SECOND,
+  VideoProxyIndexSchema,
+  type AssetRecord,
+  type VideoProxyIndex,
+} from '@linetest/contracts';
 import { workPath } from './acp-policy.js';
 import { fileDigest } from './asset-ingest.js';
 import { writeFileAtomic } from './atomic-fs.js';
@@ -30,21 +35,8 @@ const PROXY_ENCODERS = [
     args: ['-crf', '34', '-b:v', '0', '-cpu-used', '4', '-lag-in-frames', '0'],
   },
 ];
-const proxyIndexSchema = z.strictObject({
-  version: z.literal(1),
-  sourceSha256: AssetRecordSchema.shape.sha256,
-  proxySizeBytes: z.int().positive(),
-  ticksPerSecond: z.literal(TICKS_PER_SECOND),
-  sourceFrameTicks: z
-    .array(z.int())
-    .min(1)
-    .refine((ticks) =>
-      ticks.every((tick, index) => index === 0 || tick > (ticks[index - 1] ?? tick)),
-    ),
-});
-
-/** 数组下标是代理帧号，值是原件显示时间的整数刻度。代理文件以首个视频帧的刻度为零点。 */
-type ProxyIndex = z.infer<typeof proxyIndexSchema>;
+/** 数组下标是代理帧号，值是原件显示时间的整数刻度。代理文件以首个视频帧的刻度为零点，并固化原件尺寸。 */
+export type ProxyIndex = VideoProxyIndex;
 /** 就绪时同时取得代理视频与帧映射；不可用或失败时带可读原因。 */
 export type VideoProxyResult =
   | { status: 'ready'; proxyPath: string; indexPath: string; index: ProxyIndex; reused: boolean }
@@ -60,11 +52,26 @@ function readCachedIndex(indexPath: string, proxyPath: string) {
   if (!proxy?.isFile() || !sidecar?.isFile() || proxy.nlink !== 1 || sidecar.nlink !== 1) return;
   try {
     const json: unknown = JSON.parse(readFileSync(indexPath, 'utf8'));
-    const parsed = proxyIndexSchema.safeParse(json);
+    const parsed = VideoProxyIndexSchema.safeParse(json);
     if (parsed.success && parsed.data.proxySizeBytes === proxy.size) return parsed.data;
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
   }
+}
+
+/** 校验并返回当前作品 `.linetest/proxies/` 下已就绪的 v2 代理路径与索引；旧版或越界均返回 undefined。 */
+export function readReadyVideoProxy(
+  directory: string,
+  record: AssetRecord,
+): { proxyPath: string; indexPath: string; index: ProxyIndex } | undefined {
+  const asset = AssetRecordSchema.parse(record);
+  if (asset.kind !== 'video') return undefined;
+  const stem = `${CACHE_DIR}/${asset.sha256.slice(0, 16)}`;
+  const proxyPath = workPath(directory, `${stem}.720p.mp4`);
+  const indexPath = workPath(directory, `${stem}.index.json`);
+  const cached = readCachedIndex(indexPath, proxyPath);
+  if (!cached || cached.sourceSha256 !== asset.sha256) return undefined;
+  return { proxyPath, indexPath, index: cached };
 }
 
 async function findProxyEncoder(ffmpeg: VerifiedFfmpeg, signal?: AbortSignal) {
@@ -112,9 +119,9 @@ function encodeProxy(
       '-map',
       '0:V:0',
       '-an',
-      // 保留 VFR 显示顺序及刻度。showinfo 位于归零前，代理用同一时间基且禁用补帧、丢帧及 B 帧。
+      // 保留 VFR 显示顺序及刻度。showinfo 位于缩放与归零前以记录原件分辨率与源刻度，代理用同一时间基且禁用补帧、丢帧及 B 帧。
       '-vf',
-      `${scale},settb=${timeBase},showinfo=checksum=0,setpts=PTS-STARTPTS`,
+      `settb=${timeBase},showinfo=checksum=0,${scale},settb=${timeBase},setpts=PTS-STARTPTS`,
       '-fps_mode',
       'passthrough',
       '-enc_time_base',
@@ -138,8 +145,14 @@ function encodeProxy(
     ],
     { env: ffmpeg.env, signal, killSignal: 'SIGKILL', stdio: ['ignore', 'pipe', 'pipe'] },
   );
-  return new Promise<number[]>((resolve, reject) => {
+  return new Promise<{
+    sourceFrameTicks: number[];
+    sourceWidthPx: number;
+    sourceHeightPx: number;
+  }>((resolve, reject) => {
     const sourceFrameTicks: number[] = [];
+    let sourceWidthPx: number | undefined;
+    let sourceHeightPx: number | undefined;
     let encodedFrames = 0;
     let diagnostics = '';
     let spawnError: Error | undefined;
@@ -151,8 +164,25 @@ function encodeProxy(
     });
     stderr.on('line', (line) => {
       const frame = /\[Parsed_showinfo_\d+ @ [^\]]+\]\s+n:\s*(\d+)\s+pts:\s*(-?\d+)\s/.exec(line);
-      if (frame && Number(frame[1]) === sourceFrameTicks.length)
+      if (frame && Number(frame[1]) === sourceFrameTicks.length) {
         sourceFrameTicks.push(Number(frame[2]));
+        if (sourceWidthPx === undefined || sourceHeightPx === undefined) {
+          const size = /\bs:(\d+)x(\d+)\b/.exec(line);
+          if (size) {
+            const widthPx = Number(size[1]);
+            const heightPx = Number(size[2]);
+            if (
+              Number.isSafeInteger(widthPx) &&
+              widthPx > 0 &&
+              Number.isSafeInteger(heightPx) &&
+              heightPx > 0
+            ) {
+              sourceWidthPx = widthPx;
+              sourceHeightPx = heightPx;
+            }
+          }
+        }
+      }
       diagnostics = (diagnostics + line + '\n').slice(-4096);
     });
     child.once('error', (error) => {
@@ -168,7 +198,9 @@ function encodeProxy(
         reject(new Error('FFmpeg 生成代理失败：' + (diagnostics.trim() || code)));
       else if (!encodedFrames || encodedFrames !== sourceFrameTicks.length)
         reject(new Error('FFmpeg 的代理帧数与源帧索引不一致'));
-      else resolve(sourceFrameTicks);
+      else if (sourceWidthPx === undefined || sourceHeightPx === undefined)
+        reject(new Error('FFmpeg 未输出原件视频分辨率'));
+      else resolve({ sourceFrameTicks, sourceWidthPx, sourceHeightPx });
     });
   });
 }
@@ -232,7 +264,13 @@ export async function ensureVideoProxy(
       closeSync(openSync(temp, 'wx', 0o600));
       let publishedVideo = false;
       try {
-        const sourceFrameTicks = await encodeProxy(ffmpeg, encoder, source, temp, signal);
+        const { sourceFrameTicks, sourceWidthPx, sourceHeightPx } = await encodeProxy(
+          ffmpeg,
+          encoder,
+          source,
+          temp,
+          signal,
+        );
         const sourceAfter = statSync(source);
         if (
           sourceBefore.ino !== sourceAfter.ino ||
@@ -241,10 +279,12 @@ export async function ensureVideoProxy(
           sourceBefore.ctimeMs !== sourceAfter.ctimeMs
         )
           throw new Error('视频素材在生成代理期间发生变化');
-        const index = proxyIndexSchema.parse({
-          version: 1,
+        const index = VideoProxyIndexSchema.parse({
+          version: 2,
           sourceSha256: asset.sha256,
           proxySizeBytes: statSync(temp).size,
+          sourceWidthPx,
+          sourceHeightPx,
           ticksPerSecond: TICKS_PER_SECOND,
           sourceFrameTicks,
         });

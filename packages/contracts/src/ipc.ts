@@ -17,6 +17,7 @@ import {
 } from './config.js';
 import { CourseSnapshotSchema, CourseStyleTemplateSchema } from './course.js';
 import { IdSchema, SafeRelativeDirSchema } from './fields.js';
+import { AssetRecordSchema } from './provenance.js';
 import { freezeTree } from './readonly-tree.js';
 import {
   BgmPresetIdSchema,
@@ -27,6 +28,7 @@ import {
 import {
   AspectRatioSchema,
   FrameIndexSchema,
+  TICKS_PER_SECOND,
   TickSchema,
   TickRangeSchema,
   type AspectRatio,
@@ -60,6 +62,59 @@ export const WorkSnapshotEntrySchema = z.strictObject({
 });
 /** 单条历史作品快照摘要。 */
 export type WorkSnapshotEntry = z.infer<typeof WorkSnapshotEntrySchema>;
+
+/** 仅用于工作台视频预览的只读自定义媒体协议名，地址只允许携带登记素材 ID。 */
+export const LINETEST_MEDIA_SCHEME = 'linetest-media' as const;
+
+/**
+ * 720p 视频预览代理的帧映射索引（v2）。
+ * 数组下标为代理帧号，值为原件显示时间的整数刻度（单位 1/60,000 秒）；代理视频以首帧刻度为零点。
+ * 同时固化原件像素宽高，供预览布局与放大倍率计算保持与原件一致。
+ */
+export const VideoProxyIndexSchema = z.strictObject({
+  version: z.literal(2),
+  sourceSha256: AssetRecordSchema.shape.sha256,
+  proxySizeBytes: z.int().positive(),
+  sourceWidthPx: z.int().positive(),
+  sourceHeightPx: z.int().positive(),
+  ticksPerSecond: z.literal(TICKS_PER_SECOND),
+  sourceFrameTicks: z
+    .array(z.int())
+    .min(1)
+    .refine(
+      (ticks) => ticks.every((tick, index) => index === 0 || tick > (ticks[index - 1] ?? tick)),
+      '代理帧映射刻度必须严格递增',
+    ),
+});
+/** 720p 预览代理帧映射与原件分辨率索引。 */
+export type VideoProxyIndex = z.infer<typeof VideoProxyIndexSchema>;
+
+/** 单个视频素材在当前打开作品中的预览代理状态；仅携带轻量摘要，大帧表按需经只读桥读取。 */
+export const VideoProxyStateSchema = z.discriminatedUnion('status', [
+  z.strictObject({
+    status: z.literal('pending'),
+    sourceSha256: AssetRecordSchema.shape.sha256,
+  }),
+  z.strictObject({
+    status: z.literal('ready'),
+    sourceSha256: AssetRecordSchema.shape.sha256,
+    sourceWidthPx: z.int().positive(),
+    sourceHeightPx: z.int().positive(),
+    frameCount: z.int().positive(),
+  }),
+  z.strictObject({
+    status: z.literal('unavailable'),
+    sourceSha256: AssetRecordSchema.shape.sha256,
+    reason: z.string().min(1),
+  }),
+  z.strictObject({
+    status: z.literal('failed'),
+    sourceSha256: AssetRecordSchema.shape.sha256,
+    reason: z.string().min(1),
+  }),
+]);
+/** 视频素材预览代理状态。 */
+export type VideoProxyState = z.infer<typeof VideoProxyStateSchema>;
 
 /** 后台任务按状态携带进度、结果或失败原因；导出任务保留对应作品快照身份。 */
 export const JobRecordSchema = z.strictObject({
@@ -314,6 +369,8 @@ export const WorkbenchSnapshotSchema = z
     pendingSeekId: IdSchema.optional(),
     /** 竖屏自动重排留下的待复核条目。 */
     portraitWarnings: z.array(PortraitReflowWarningSchema).default([]),
+    /** 当前打开作品中各视频素材的 720p 预览代理状态，键为已登记素材 ID。 */
+    videoProxies: z.record(IdSchema, VideoProxyStateSchema).default({}),
     undoCount: z.int().nonnegative(),
     redoCount: z.int().nonnegative(),
     session: AcpSessionSchema,
@@ -665,6 +722,8 @@ export interface DesktopBridgeApi {
   readCaptureEvents?(assetId: string): Promise<CaptureEvents>;
   /** 只按当前作品登记 ID 读取，失效引用或不可读的文件会被拒绝。 */
   readAsset?(assetId: string): Promise<{ mimeType: string; bytes: Uint8Array }>;
+  /** 读取当前作品已就绪视频代理的 v2 帧映射与原件分辨率索引；未就绪或失效时拒绝。 */
+  readVideoProxyIndex?(assetId: string): Promise<VideoProxyIndex>;
   /** 读取已登记作品或课程的封面（优先自定义封面，缺省抽取第一帧；空作品返回 null）。 */
   readProjectCover?(kind: ProjectCoverKind, directory: string): Promise<ProjectCover | null>;
   /** 读取并编译当前作品引用的自定义画面纯 JS 源码，仅限 `scenes/` 与试看暂存区。 */

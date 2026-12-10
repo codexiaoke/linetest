@@ -257,3 +257,34 @@ export async function ingestGeneratedMedia(
     throw error;
   }
 }
+
+/**
+ * 以只读句柄方式打开已登记素材，供自定义媒体协议按 Range 流式读取而无需整文件入内存。
+ * 归档素材严格沿用 workPath + O_NOFOLLOW + 单硬链 + dev/ino 身份复核；调用方必须在结束或取消时关闭返回的 handle。
+ */
+export async function openRegisteredAssetForRead(directory: string, asset: AssetRecord) {
+  const archived = asset.location.kind === 'archived';
+  const file = archived
+    ? workPath(directory, asset.location.path)
+    : registeredMediaPath(directory, asset);
+  const expected = archived ? lstatSync(file, { bigint: true, throwIfNoEntry: false }) : undefined;
+  if (archived && !expected) throw new Error('素材文件不存在');
+  if (expected && (!expected.isFile() || expected.nlink !== 1n))
+    throw new Error('归档素材必须是独立普通文件');
+  const mimeType = requireMediaMime(file);
+  const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
+  const handle = await open(file, archived ? flags | (constants.O_NOFOLLOW ?? 0) : flags);
+  try {
+    const stat = await handle.stat({ bigint: true });
+    if (!stat.isFile()) throw new Error('素材必须是普通文件');
+    if (expected && (stat.nlink !== 1n || stat.dev !== expected.dev || stat.ino !== expected.ino))
+      throw new Error('读取期间归档素材已变化');
+    const sizeBytes = Number(stat.size);
+    if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0)
+      throw new Error('素材文件大小超出安全范围');
+    return { handle, mimeType, sizeBytes };
+  } catch (error) {
+    await handle.close();
+    throw error;
+  }
+}

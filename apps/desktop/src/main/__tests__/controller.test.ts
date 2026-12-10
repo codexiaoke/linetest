@@ -1,4 +1,5 @@
 import {
+  mkdirSync,
   mkdtempSync,
   realpathSync,
   rmSync,
@@ -13,7 +14,16 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it, expect, vi } from 'vitest';
-import { ClipSchema, EditProposalSchema, type ChatMessage } from '@linetest/contracts';
+import {
+  AssetRecordSchema,
+  ClipSchema,
+  EditProposalSchema,
+  TICKS_PER_SECOND,
+  type ChatMessage,
+  type VideoProxyIndex,
+  type VideoProxyState,
+} from '@linetest/contracts';
+import type { VideoProxyResult } from '../proxy-manager.js';
 import { AppConfigStore } from '../config-store.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 import { WorkRepository } from '../work-repository.js';
@@ -319,4 +329,142 @@ it('配音等待中切换作品，取消旧任务且两部作品都不登记迟�
     },
     { ttsSynthesizer },
   );
+});
+
+it('打开和导入视频时串行补生成代理并广播 pending→ready/unavailable，切换作品时取消队列', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-proxy-snap-')));
+  const workDir = join(root, 'work');
+  const otherDir = join(root, 'other');
+  const config = new AppConfigStore(join(root, 'cfg'));
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+
+  const gates: Array<{
+    assetId: string;
+    signal: AbortSignal | undefined;
+    resolve: (result: VideoProxyResult) => void;
+  }> = [];
+  const ensureVideoProxy = vi.fn(
+    (
+      directory: string,
+      asset: { id: string; sha256: string },
+      _ffmpegPath?: string,
+      signal?: AbortSignal,
+    ) =>
+      new Promise<VideoProxyResult>((resolve) => {
+        gates.push({ assetId: asset.id, signal, resolve });
+        void directory;
+      }),
+  );
+
+  const host = new WorkbenchHostController({ config, ensureVideoProxy });
+  const observed: Record<string, VideoProxyState>[] = [];
+  const unsubscribe = host.subscribe((snap) => observed.push({ ...snap.videoProxies }));
+  try {
+    // 1. 先创建作品并登记两个视频，关闭后再打开以验证“打开作品自动后台串行补生成”。
+    await host.dispatch({ type: 'create_work', title: '代理快照测试', directory: workDir });
+    mkdirSync(join(workDir, 'assets'), { recursive: true });
+    writeFileSync(join(workDir, 'assets/a.mp4'), 'video-a');
+    writeFileSync(join(workDir, 'assets/b.mp4'), 'video-b');
+    const vidA = AssetRecordSchema.parse({
+      id: 'vid-a',
+      kind: 'video',
+      sha256: sha('video-a'),
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/a.mp4' },
+    });
+    const vidB = AssetRecordSchema.parse({
+      id: 'vid-b',
+      kind: 'video',
+      sha256: sha('video-b'),
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/b.mp4' },
+    });
+    await host.dispatch({
+      type: 'commands',
+      commands: [
+        { type: 'register_asset', asset: vidA },
+        { type: 'register_asset', asset: vidB },
+      ],
+    });
+    await host.dispatch({ type: 'close_work' });
+    observed.length = 0;
+
+    await host.dispatch({ type: 'open_work', directory: workDir });
+    // 打开不阻塞，初始快照两项均为 pending，且后台串行只启动第一个视频。
+    expect(host.getSnapshot().videoProxies).toEqual({
+      'vid-a': { status: 'pending', sourceSha256: vidA.sha256 },
+      'vid-b': { status: 'pending', sourceSha256: vidB.sha256 },
+    });
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    expect(gates[0]?.assetId).toBe('vid-a');
+
+    // 第一个完成为 ready -> 触发广播 -> 才启动第二个。
+    const indexA: VideoProxyIndex = {
+      version: 2,
+      sourceSha256: vidA.sha256,
+      proxySizeBytes: 123,
+      sourceWidthPx: 1920,
+      sourceHeightPx: 1080,
+      ticksPerSecond: TICKS_PER_SECOND,
+      sourceFrameTicks: [0, 2000, 4000],
+    };
+    gates[0]?.resolve({
+      status: 'ready',
+      proxyPath: join(workDir, '.linetest/proxies/a.720p.mp4'),
+      indexPath: join(workDir, '.linetest/proxies/a.index.json'),
+      index: indexA,
+      reused: false,
+    });
+    await vi.waitFor(() => expect(host.getSnapshot().videoProxies['vid-a']?.status).toBe('ready'));
+    expect(host.getSnapshot().videoProxies['vid-a']).toEqual({
+      status: 'ready',
+      sourceSha256: vidA.sha256,
+      sourceWidthPx: 1920,
+      sourceHeightPx: 1080,
+      frameCount: 3,
+    });
+    await expect(host.readVideoProxyIndex('vid-a')).resolves.toEqual(indexA);
+
+    // 第二个启动并变为 unavailable -> 触发广播，读索引被拒绝。
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    expect(gates[1]?.assetId).toBe('vid-b');
+    gates[1]?.resolve({ status: 'unavailable', reason: '未找到合规的 LGPL FFmpeg' });
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-b']?.status).toBe('unavailable'),
+    );
+    await expect(host.readVideoProxyIndex('vid-b')).rejects.toThrow('尚未就绪');
+    expect(observed.some((snap) => snap['vid-a']?.status === 'pending')).toBe(true);
+    expect(observed.some((snap) => snap['vid-a']?.status === 'ready')).toBe(true);
+    expect(observed.some((snap) => snap['vid-b']?.status === 'unavailable')).toBe(true);
+
+    // 2. 导入新视频时先广播 pending，切换作品时中止在途任务且不污染新作品。
+    const importedPath = join(root, 'imported.mp4');
+    writeFileSync(importedPath, 'video-c');
+    await host.dispatch({ type: 'import_asset', filePath: importedPath });
+    const vidC = currentWork(host).assets.find((item) => item.sha256 === sha('video-c'));
+    if (!vidC) throw new Error('未登记导入视频');
+    expect(host.getSnapshot().videoProxies[vidC.id]).toEqual({
+      status: 'pending',
+      sourceSha256: vidC.sha256,
+    });
+    await vi.waitFor(() => expect(gates).toHaveLength(3));
+    const gateC = gates[2];
+    expect(gateC?.signal?.aborted).toBe(false);
+
+    await host.dispatch({ type: 'create_work', title: '新作品', directory: otherDir });
+    expect(gateC?.signal?.aborted).toBe(true);
+    gateC?.resolve({
+      status: 'ready',
+      proxyPath: join(workDir, '.linetest/proxies/c.720p.mp4'),
+      indexPath: join(workDir, '.linetest/proxies/c.index.json'),
+      index: { ...indexA, sourceSha256: vidC.sha256 },
+      reused: false,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(host.getSnapshot().videoProxies).toEqual({});
+  } finally {
+    unsubscribe();
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
 });

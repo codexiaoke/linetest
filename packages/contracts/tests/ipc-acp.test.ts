@@ -11,6 +11,8 @@ import {
   ExportPresetSchema,
   JobRecordSchema,
   PluginStatusSummarySchema,
+  VideoProxyIndexSchema,
+  VideoProxyStateSchema,
   VideoToolSchemas,
   WorkbenchSnapshotSchema,
   type WorkbenchSnapshot,
@@ -450,4 +452,53 @@ it('重叠人声和短停顿只压低一次背景乐，长停顿后可重新起�
     { startSeconds: 0, endSeconds: 1.2 },
     { startSeconds: 2, endSeconds: 3 },
   ]);
+});
+
+it('视频代理索引 v2 与快照代理状态严格校验并兼容缺省值', () => {
+  const sha = 'a'.repeat(64);
+  expect(WorkbenchSnapshotSchema.parse(emptySnapshot).videoProxies).toEqual({});
+  const validIndex = {
+    version: 2,
+    sourceSha256: sha,
+    proxySizeBytes: 1024,
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
+    ticksPerSecond: 60_000,
+    sourceFrameTicks: [900, 2900, 6900],
+  };
+  expect(VideoProxyIndexSchema.parse(validIndex)).toEqual(validIndex);
+  for (const invalid of [
+    { ...validIndex, version: 1 },
+    { ...validIndex, sourceWidthPx: 0 },
+    { ...validIndex, sourceHeightPx: -1 },
+    { ...validIndex, sourceFrameTicks: [] },
+    { ...validIndex, sourceFrameTicks: [900, 900] },
+    { ...validIndex, sourceFrameTicks: [2900, 900] },
+  ]) {
+    expect(VideoProxyIndexSchema.safeParse(invalid).success).toBe(false);
+  }
+  const readyState = {
+    status: 'ready' as const,
+    sourceSha256: sha,
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
+    frameCount: 3,
+  };
+  for (const state of [
+    { status: 'pending', sourceSha256: sha },
+    readyState,
+    { status: 'unavailable', sourceSha256: sha, reason: '缺少合规 FFmpeg' },
+    { status: 'failed', sourceSha256: sha, reason: '编码失败' },
+  ]) {
+    expect(VideoProxyStateSchema.parse(state)).toEqual(state);
+  }
+  expect(VideoProxyStateSchema.safeParse({ status: 'ready', sourceSha256: sha }).success).toBe(
+    false,
+  );
+  const snapshot = WorkbenchSnapshotSchema.parse({
+    ...emptySnapshot,
+    videoProxies: { 'video-1': readyState },
+  });
+  expect(snapshot.videoProxies['video-1']).toEqual(readyState);
+  expect(Object.isFrozen(snapshot.videoProxies['video-1'])).toBe(true);
 });

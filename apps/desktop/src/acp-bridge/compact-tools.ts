@@ -331,13 +331,19 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
       ...parsed,
       card: compactModificationCard(parsed.card as ModificationCard),
     };
-    // 批量配音部分完成时在文本首行显式输出中文摘要，便于导演直接向用户汇报已完成数、失败数与原因。
+    // 批量配音部分完成、主画被钳位或存在待重对齐 beats/stages 片段时，在文本首行显式输出中文摘要供导演核对与汇报。
+    const hasBatchNotice =
+      ('failedClips' in parsed &&
+        Array.isArray(parsed.failedClips) &&
+        parsed.failedClips.length > 0) ||
+      ('clampedMainClips' in parsed &&
+        Array.isArray(parsed.clampedMainClips) &&
+        parsed.clampedMainClips.length > 0) ||
+      ('beatsNeedRealign' in parsed &&
+        Array.isArray(parsed.beatsNeedRealign) &&
+        parsed.beatsNeedRealign.length > 0);
     const summaryPrefix =
-      'failedClips' in parsed &&
-      Array.isArray(parsed.failedClips) &&
-      parsed.failedClips.length > 0 &&
-      typeof parsed.message === 'string' &&
-      parsed.message.trim().length > 0
+      hasBatchNotice && typeof parsed.message === 'string' && parsed.message.trim().length > 0
         ? `${parsed.message.trim()}\n`
         : '';
     return {

@@ -427,7 +427,7 @@ export const VideoToolSchemas = {
   },
   batch_synthesize_narration: {
     description:
-      '批量合成旁白，按需同步画面时间，生成一张待审修改卡。缺省片段列表时由宿主选择旁白片段；中途单句超时或失败时保留已完成句子并生成修改卡，同时返回失败句子、原因与未处理片段列表。',
+      '批量合成旁白，按需同步主画、叠加轨、点状音效与铺满全片底乐时间，生成一张待审修改卡。缺省片段列表时由宿主选择旁白片段；主画受最小时长安全边界钳位时保留镜尾停顿并同步回退后续旁白防整片错位，返回 clampedMainClips 与待重对齐节拍的 beatsNeedRealign；中途单句超时或失败时保留已完成句子并生成修改卡，同时返回失败句子、原因与未处理片段列表。',
     input: z.strictObject({
       summary: IdSchema.optional(),
       clipIds: z.array(IdSchema).min(1).optional(),
@@ -442,7 +442,22 @@ export const VideoToolSchemas = {
       card: proposedCard.shape.card,
       synthesizedClipIds: z.array(IdSchema),
       durationByClip: z.record(IdSchema, TickSchema.nonnegative()),
+      /** 是否生成了画面/叠加/音效/底乐或旁白钳位回退等联动调整命令；若 clampedMainClips 非空，说明部分主画因安全最小时长未能完全收缩，差值已保留为镜尾停顿以保持全片声画对齐。 */
       visualSynced: z.boolean(),
+      /** 因最小时长安全边界被钳位、未能完全随旁白收缩的主画列表；未发生钳位时省略。 */
+      clampedMainClips: z
+        .array(
+          z.strictObject({
+            clipId: IdSchema,
+            requestedTicks: TickSchema.positive(),
+            appliedTicks: TickSchema.nonnegative(),
+            unappliedSeconds: z.number().positive(),
+            reason: z.string().min(1),
+          }),
+        )
+        .optional(),
+      /** 时长或覆盖主画已变化且含显式 beats/stages 的模板/自定义画面片段 ID，建议按新配音词时间戳重新对齐节拍；无此类片段时省略。 */
+      beatsNeedRealign: z.array(IdSchema).optional(),
       /** 中途失败或超时的片段及脱敏原因；全部成功时省略。 */
       failedClips: z
         .array(
@@ -454,7 +469,7 @@ export const VideoToolSchemas = {
         .optional(),
       /** 因前置失败或超时而停止、尚未合成的剩余片段 ID，便于直接传入 clipIds 续配。 */
       remainingClipIds: z.array(IdSchema).optional(),
-      /** 面向导演的中文摘要（部分失败时写明已完成句数、失败句数与原因）。 */
+      /** 面向导演的中文摘要（部分失败、主画发生钳位或存在待重对齐 beats/stages 片段时给出明确说明）。 */
       message: z.string().min(1).optional(),
     }),
   },

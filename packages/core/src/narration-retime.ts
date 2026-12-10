@@ -12,7 +12,9 @@ import { locateClip } from './work-lookup.js';
 export { effectiveTrackGainDb, isTrackAudible } from './command-locks.js';
 export {
   MIN_MAIN_CLIP_DURATION_TICKS,
+  POINT_SFX_MAX_DURATION_TICKS,
   planVisualSyncToNarration,
+  type ClampedMainClip,
   type VisualSyncOptions,
   type VisualSyncPlan,
 } from './narration-visual-sync.js';

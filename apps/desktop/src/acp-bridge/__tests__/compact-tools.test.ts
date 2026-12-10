@@ -116,9 +116,11 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
       aspectRatio: '16:9',
       previewPath: '.linetest/agent-preview/range-1.jpg',
       frames: [{ frameIndex: 15, timeSec: 0.5, issues: [] }],
+      templateNotice: '2 个模板可刷新',
     });
     expect(saveOnly.content.map((b) => b.type)).toEqual(['text']);
     expect(saveOnly.structuredContent).not.toHaveProperty('contactSheet');
+    expect(saveOnly.structuredContent).toMatchObject({ templateNotice: '2 个模板可刷新' });
   });
 
   it('校验错误给出字段路径与指南主题提示，插件 JSON Schema 可无损恢复', () => {

@@ -577,6 +577,21 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 | \`canvas_metric_hero\`     | Canvas 2D / 240,000 ticks | 前后同尺度核心指标反差卡，支持 \`title\`、\`beforeLabel\`/\`beforeValue\`、\`afterLabel\`/\`afterValue\`、\`deltaBadge\`、\`icon\` |
 | \`canvas_flow_pipeline\`   | Canvas 2D / 240,000 ticks | 四节点矢量图标与流动光脉冲架构图，支持 \`title\` 与 \`nodes: [{ label, icon }]\`                                         |
 
+## 模板运行时版本与一键刷新
+
+每次通过 \`propose_scene_template\`、\`propose_storyboard_draft\` 或元素库物化到作品 \`scenes/*.ts\` 的模板源码，都会在首行写入机器可读标记 \`// @linetest-template <templateId>@<runtimeVersion>\` 并在候选 \`payload\` 中记录 \`templateId\`。当模板底座升级（如字幕净空、\`measureElements\` 或多阶段 0.3s dip 过渡改进）后，\`preflight_export\` 与 \`inspect_frames\` 会对版本落后的旧片段（含旧作品中无标记但可可靠识别的模板）给出温和提醒（非阻塞错误）。
+
+收到「N 个模板可刷新」提醒时，直接调用 \`propose_refresh_scene_templates\` 即可把作品中所有可刷新的落后模板（保留原 \`props\` 与多阶段 \`stages\`）合并为**一张**待审修改卡（每个片段新增 take 并切换，旧 take 保留可切回），无需逐段手动重提；已定稿锁定、\`props\` 不再兼容当前 Schema 或无法可靠识别的片段会自动跳过并在返回结果中给出中文原因。
+
+\`\`\`json
+{
+  "summary": "一键刷新旧版原理模板至当前运行时",
+  "clipIds": ["scene-3", "scene-6"]
+}
+\`\`\`
+
+省略 \`clipIds\` 即扫描全片；返修尚未接受的旧刷新卡时传入 \`supersedesCardId\` 即可取代旧卡。
+
 ## 特效与转场
 
 用 \`propose_effect\` 提议单个特效/转场，联动多个命令时用 \`propose_timeline_edit\`。特效的 \`range\` 是相对宿主片段起点的整数 tick，\`region\` 是归一化区域。需要跟词或对象时加 \`anchor\` 或 \`targetElementId\`。

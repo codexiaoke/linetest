@@ -49,7 +49,13 @@ export { SceneTemplateIdSchema, SfxPresetIdSchema, type SceneTemplateId, type Sf
 /** 导出前预检返回的单条阻塞错误或提醒项。 */
 export const ExportPreflightIssueSchema = z.strictObject({
   severity: z.enum(['error', 'warning']),
-  category: z.enum(['missing_asset', 'unconfirmed_license', 'layout', 'custom_scene']),
+  category: z.enum([
+    'missing_asset',
+    'unconfirmed_license',
+    'layout',
+    'custom_scene',
+    'outdated_template',
+  ]),
   message: z.string(),
   targetId: IdSchema.optional(),
 });
@@ -263,6 +269,8 @@ export const VideoToolSchemas = {
           .min(1),
         /** 多帧抽检时合成的单张带 #帧号 网格拼图，避免多张全尺寸截图撑爆模型上下文。 */
         contactSheet: FrameImageSchema.optional(),
+        /** 检测到作品存在落后运行时版本的模板片段时附带的温和提醒（非阻塞错误）。 */
+        templateNotice: z.string().min(1).optional(),
       })
       .refine(
         (value) =>
@@ -560,6 +568,56 @@ export const VideoToolSchemas = {
     output: z.strictObject({
       stagingPath: StagingScenePathSchema,
       card: proposedCard.shape.card,
+    }),
+  },
+  propose_refresh_scene_templates: {
+    description:
+      '扫描作品中模板运行时版本落后的片段（含旧版无版本标记但可可靠识别的模板源码），沿用各片段原 props（含多阶段 stages）按当前模板底座重新生成源码，并打包为一张待审修改卡（每个片段新增 take 并切换，保留旧 take 可切回）。已定稿锁定、props 不再通过当前 Schema 或无法可靠识别模板的片段会自动跳过并在结果中写明中文原因；支持传 clipIds 限定范围与 supersedesCardId 取代旧待审卡。',
+    input: z.strictObject({
+      summary: IdSchema.optional(),
+      clipIds: z.array(IdSchema).min(1).optional(),
+      ...optionalSupersedes,
+    }),
+    output: z.strictObject({
+      /** 存在可刷新片段时生成的单张待审修改卡；无任何可刷新片段时省略（不产生空卡）。 */
+      card: proposedCard.shape.card.optional(),
+      currentRuntimeVersion: z.int().positive(),
+      refreshedClips: z.array(
+        z.strictObject({
+          clipId: IdSchema,
+          clipTitle: z.string(),
+          templateId: SceneTemplateIdSchema,
+          fromVersion: z.int().positive().nullable(),
+          toVersion: z.int().positive(),
+          takeId: IdSchema,
+          stagingPath: StagingScenePathSchema,
+        }),
+      ),
+      skippedClips: z.array(
+        z.strictObject({
+          clipId: IdSchema,
+          clipTitle: z.string(),
+          templateId: SceneTemplateIdSchema.optional(),
+          reason: z.enum([
+            'up_to_date',
+            'locked',
+            'invalid_props',
+            'not_template',
+            'missing_source',
+          ]),
+          message: z.string().min(1),
+        }),
+      ),
+      unidentifiedClips: z.array(
+        z.strictObject({
+          clipId: IdSchema,
+          clipTitle: z.string(),
+          path: z.string(),
+          message: z.string().min(1),
+        }),
+      ),
+      stagingScenePaths: z.array(StagingScenePathSchema),
+      message: z.string().min(1),
     }),
   },
   propose_storyboard_draft: {

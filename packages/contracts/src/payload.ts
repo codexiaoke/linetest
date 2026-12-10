@@ -7,6 +7,7 @@ import {
 } from './fields.js';
 import { FrameIndexSchema, TickRangeSchema, TickSchema } from './time.js';
 import { PrimitiveSceneSchema } from './scene.js';
+import { SceneTemplateIdSchema } from './scene-template-meta.js';
 
 /** 媒体只引用指纹表；取段、变速与定格均保留原件，定格按源帧索引寻址。 */
 export const MediaPayloadSchema = z
@@ -68,6 +69,8 @@ export const CustomSceneSchema = z.strictObject({
   kind: z.literal('custom_scene'),
   path: z.union([PublishedScenePathSchema, StagingScenePathSchema]),
   runtime: CustomSceneRuntimeSchema.optional(),
+  /** 由内置舞台或原理模板生成时记录模板标识，供版本检查与一键刷新使用；旧作品与纯手写画面缺省兼容。 */
+  templateId: SceneTemplateIdSchema.optional(),
   props: z.record(z.string(), z.json()).default({}),
 });
 /** 开始及结束刻度相对于本句音频起点；词 ID 供画面跨版本挂靠。 */

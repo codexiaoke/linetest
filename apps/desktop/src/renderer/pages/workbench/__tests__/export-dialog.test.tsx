@@ -6,7 +6,7 @@ import { DesktopRequestSchema, type JobRecord } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
-import { ExportDialog } from '../ExportDialog';
+import { ExportDialog, ExportPreflightSummary } from '../ExportDialog';
 import { JobsDrawer, sortJobsForDisplay } from '../JobsDrawer';
 
 vi.mock('react/jsx-dev-runtime', { spy: true });
@@ -122,4 +122,29 @@ it('后台任务列表将进行中与排队任务置顶，其余历史任务按�
   expect(html.indexOf('进行中导出')).toBeLessThan(html.indexOf('排队导出'));
   expect(html.indexOf('排队导出')).toBeLessThan(html.indexOf('较新配音 2'));
   expect(html.indexOf('较新配音 2')).toBeLessThan(html.indexOf('旧抽帧 1'));
+});
+
+it('导出预检列表展示「N 个模板可刷新」非阻塞提醒，不标记为阻断错误', () => {
+  const html = renderToStaticMarkup(
+    <ExportPreflightSummary
+      checking={false}
+      checkError=""
+      preflight={{
+        ok: true,
+        issues: [
+          {
+            severity: 'warning',
+            category: 'outdated_template',
+            message:
+              '2 个模板可刷新（「第3幕」（principle_matrix_grid · 旧版无标记）、「第6幕」（principle_distribution_compare · v1），可调用 propose_refresh_scene_templates 升级至当前运行时 v2）',
+          },
+        ],
+      }}
+    />,
+  );
+  expect(html).toContain('1 项提醒（仍可导出）');
+  expect(html).toContain('2 个模板可刷新');
+  expect(html).toContain('data-severity="warning"');
+  expect(html).toContain('data-category="outdated_template"');
+  expect(html).not.toContain('阻塞错误');
 });

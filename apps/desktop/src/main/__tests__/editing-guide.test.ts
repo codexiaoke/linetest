@@ -41,6 +41,7 @@ const TOPIC_TERMS: Record<EditingGuideTopic, string[]> = {
   ],
   primitives: [
     'propose_primitive_scene',
+    'propose_refresh_scene_templates',
     'pack_widget',
     'semantic_morph',
     ...SCENE_TEMPLATE_CATALOG.map(({ id }) => id),

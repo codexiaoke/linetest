@@ -1,4 +1,5 @@
 import {
+  formatSceneTemplateHeader,
   isPrincipleTemplateId,
   SCENE_TEMPLATE_CATALOG,
   type SceneTemplateId,
@@ -807,19 +808,20 @@ export function buildSceneTemplate(
   if (!meta) throw new Error('未知舞台模板：' + templateId);
   const merge = (defaults: SceneProps): SceneProps =>
     customProps ? { ...defaults, ...customProps } : defaults;
+  const stamp = (body: string) => `${formatSceneTemplateHeader(templateId)}\n${body}`;
   switch (templateId) {
     case 'three_hero_stage':
-      return { meta, code: hero, defaultProps: merge({}) };
+      return { meta, code: stamp(hero), defaultProps: merge({}) };
     case 'canvas_blueprint_orbit':
       return {
         meta,
-        code: blueprint,
+        code: stamp(blueprint),
         defaultProps: merge({ title: '轨道结构', subtitle: '八面体投影研究' }),
       };
     case 'canvas_corkboard_stage':
       return {
         meta,
-        code: corkboard,
+        code: stamp(corkboard),
         defaultProps: merge({
           title: '需求优先级权衡',
           leftLabel: 'P0 核心痛点',
@@ -830,7 +832,7 @@ export function buildSceneTemplate(
     case 'canvas_wish_pond_stage':
       return {
         meta,
-        code: wishPond,
+        code: stamp(wishPond),
         defaultProps: merge({
           badge: 'STORY',
           title: '从模糊愿望到清晰架构',
@@ -840,7 +842,7 @@ export function buildSceneTemplate(
     case 'canvas_chapter_title':
       return {
         meta,
-        code: chapterTitle,
+        code: stamp(chapterTitle),
         defaultProps: merge({
           eyebrow: 'CHAPTER 01',
           title: '核心原理解析',
@@ -851,7 +853,7 @@ export function buildSceneTemplate(
     case 'canvas_metric_hero':
       return {
         meta,
-        code: metricHero,
+        code: stamp(metricHero),
         defaultProps: merge({
           title: '核心指标反差对比',
           beforeLabel: '优化前',
@@ -867,7 +869,7 @@ export function buildSceneTemplate(
     case 'canvas_flow_pipeline':
       return {
         meta,
-        code: flowPipeline,
+        code: stamp(flowPipeline),
         defaultProps: merge({
           title: '系统数据流转架构',
           nodes: [

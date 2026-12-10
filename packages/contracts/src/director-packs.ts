@@ -1,22 +1,11 @@
 import { z } from 'zod';
 import { IdSchema } from './fields.js';
-import { PRINCIPLE_TEMPLATE_IDS } from './principle-templates.js';
+import { SceneTemplateIdSchema, type SceneTemplateId } from './scene-template-meta.js';
 import { BgmPresetIdSchema } from './speech.js';
 import { AspectRatioSchema, TickSchema } from './time.js';
 import { WorkVisualThemeSchema } from './work.js';
 
-/** 内置可一键插入的确定性代码舞台与原理模板标识（Three.js / Canvas 2D）。 */
-export const SceneTemplateIdSchema = z.enum([
-  'three_hero_stage',
-  'canvas_blueprint_orbit',
-  'canvas_corkboard_stage',
-  'canvas_wish_pond_stage',
-  'canvas_chapter_title',
-  'canvas_metric_hero',
-  'canvas_flow_pipeline',
-  ...PRINCIPLE_TEMPLATE_IDS,
-]);
-export type SceneTemplateId = z.infer<typeof SceneTemplateIdSchema>;
+export { SceneTemplateIdSchema, type SceneTemplateId };
 
 /** 内置零依赖程序化微音效预设标识。 */
 export const SfxPresetIdSchema = z.enum([

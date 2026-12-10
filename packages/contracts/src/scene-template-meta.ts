@@ -1,0 +1,85 @@
+import { z } from 'zod';
+import { PRINCIPLE_TEMPLATE_IDS } from './principle-templates.js';
+
+/** 内置舞台类（Three.js / Canvas 2D）模板标识列表。 */
+export const STAGE_TEMPLATE_IDS = [
+  'three_hero_stage',
+  'canvas_blueprint_orbit',
+  'canvas_corkboard_stage',
+  'canvas_wish_pond_stage',
+  'canvas_chapter_title',
+  'canvas_metric_hero',
+  'canvas_flow_pipeline',
+] as const;
+
+/** 内置全部可一键插入的确定性舞台与原理模板标识列表。 */
+export const SCENE_TEMPLATE_IDS = [...STAGE_TEMPLATE_IDS, ...PRINCIPLE_TEMPLATE_IDS] as const;
+
+/** 内置可一键插入的确定性代码舞台与原理模板标识（Three.js / Canvas 2D）。 */
+export const SceneTemplateIdSchema = z.enum(SCENE_TEMPLATE_IDS);
+
+/** 内置场景模板标识联合类型。 */
+export type SceneTemplateId = z.infer<typeof SceneTemplateIdSchema>;
+
+/** 判断给定标识是否为已登记的内置舞台或原理模板。 */
+export function isSceneTemplateId(id: string): id is SceneTemplateId {
+  return (SCENE_TEMPLATE_IDS as readonly string[]).includes(id);
+}
+
+/**
+ * 场景模板渲染运行时集中版本号。
+ *
+ * 历史：v1 为早期无版本标记/旧过渡阶段运行时；v2 起写入首行机器可读标记并统一包含
+ * 竖屏 2 行字幕净空推导、`measureElements`/`opaqueBackdrop` 遮蔽上报与 0.3s dip 阶段过渡。
+ *
+ * 规则：每当共享底座（`PRINCIPLE_SHARED_PRELUDE` / 阶段过渡 / 字幕净空 / `measureElements`）
+ * 或任一内置舞台/原理模板渲染源码发生变更时，必须严格递增本版本号，
+ * 以便旧作品通过 `preflight_export` / `inspect_frames` 获知升级提醒，
+ * 并通过 `propose_refresh_scene_templates` 一键刷新物化源码。
+ * 对应单测会校验模板源码内容哈希快照与本版本号同步。
+ */
+export const SCENE_TEMPLATE_RUNTIME_VERSION = 2;
+
+/** 物化模板源码首行机器可读版本标记的解析结果。 */
+export interface ParsedSceneTemplateHeader {
+  readonly templateId: string;
+  readonly runtimeVersion: number;
+}
+
+const SCENE_TEMPLATE_HEADER_LINE_RE =
+  /^\uFEFF?\s*\/\/\s*@linetest-template\s+([a-z0-9_]+)@([1-9]\d*)\s*$/;
+
+/** 生成写入物化模板源码首行的机器可读版本标记注释。 */
+export function formatSceneTemplateHeader(
+  templateId: SceneTemplateId,
+  runtimeVersion: number = SCENE_TEMPLATE_RUNTIME_VERSION,
+): string {
+  if (!Number.isSafeInteger(runtimeVersion) || runtimeVersion < 1) {
+    throw new Error(`模板运行时版本号必须为正整数，实际收到：${String(runtimeVersion)}`);
+  }
+  return `// @linetest-template ${templateId}@${runtimeVersion}`;
+}
+
+/**
+ * 解析物化模板源码首行的 `@linetest-template <templateId>@<runtimeVersion>` 标记。
+ * 缺失标记或格式不合法时返回 `null`（旧作品无标记源码视为版本未知）。
+ */
+export function parseSceneTemplateHeader(source: string): ParsedSceneTemplateHeader | null {
+  const newlineIndex = source.search(/\r?\n/);
+  const firstLine = newlineIndex >= 0 ? source.slice(0, newlineIndex) : source;
+  const match = SCENE_TEMPLATE_HEADER_LINE_RE.exec(firstLine);
+  if (!match) return null;
+  const templateId = match[1];
+  const versionRaw = match[2];
+  if (!templateId || !versionRaw) return null;
+  const runtimeVersion = Number.parseInt(versionRaw, 10);
+  if (!Number.isSafeInteger(runtimeVersion) || runtimeVersion < 1) return null;
+  return { templateId, runtimeVersion };
+}
+
+/** 剥离源码首行的 `@linetest-template` 版本标记行，供模板正文内容哈希快照比对使用。 */
+export function stripSceneTemplateHeader(source: string): string {
+  if (parseSceneTemplateHeader(source) === null) return source;
+  const match = /^[^\r\n]*(?:\r?\n)?/.exec(source);
+  return match ? source.slice(match[0].length) : source;
+}

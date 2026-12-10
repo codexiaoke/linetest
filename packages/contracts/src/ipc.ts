@@ -373,6 +373,8 @@ export const WorkbenchSnapshotSchema = z
     /** 课程可单独打开，尚未选课节时工作台仍可展示课程总览。 */
     course: CourseSnapshotSchema.nullable().default(null),
     recentCourses: z.array(RecentWorkEntrySchema).default([]),
+    /** 宿主解析后的默认作品库目录（未配置偏好时回退为 ~/Movies/Linetest）。 */
+    projectsDirectory: z.string().default(''),
     ffmpegPath: z.string().nullable().default(null),
     // 每次跨课节定位有独立回执，打开设置后返回也不会重复定位。
     pendingSeekTick: TickSchema.nonnegative().optional(),
@@ -483,6 +485,8 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     episodeId: IdSchema.optional(),
   }),
   z.strictObject({ type: z.literal('remove_recent_course'), path: IdSchema }),
+  /** 弹出系统目录选择框更改默认作品库位置，拒绝系统临时目录后原子写入偏好。 */
+  z.strictObject({ type: z.literal('choose_projects_directory') }),
   z.strictObject({ type: z.literal('set_ffmpeg_path'), path: z.string().nullable() }),
   z.strictObject({
     type: z.literal('start_capture'),

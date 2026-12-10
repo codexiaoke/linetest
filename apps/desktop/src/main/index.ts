@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url';
 import { CaptureHud } from './capture-hud.js';
 import { MEDIA_EXTENSIONS } from './asset-ingest.js';
 import { COVER_IMAGE_EXTENSIONS } from './project-cover.js';
+import { preparePickerDefaultPath } from './projects-directory.js';
 import { createMediaProtocolHandler } from './media-protocol.js';
 import { exportWorkToMp4 } from './media-exporter.js';
 import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
@@ -414,19 +415,55 @@ if (!app.requestSingleInstanceLock()) {
           });
           return result.canceled ? undefined : result.filePaths[0];
         },
-        chooseDirectory: async () => {
+        chooseDirectory: async (action) => {
+          const create = action !== 'open_work';
+          const defaultPath = preparePickerDefaultPath(
+            host.getSnapshot().projectsDirectory,
+            create ? 'create' : 'open',
+          );
           const result = await dialog.showOpenDialog({
-            properties: ['openDirectory', 'createDirectory'],
+            title: create ? '选择新作品的目录' : '打开作品目录',
+            ...(defaultPath ? { defaultPath } : {}),
+            properties: create ? ['openDirectory', 'createDirectory'] : ['openDirectory'],
           });
           return result.canceled ? undefined : result.filePaths[0];
         },
         chooseCourseDirectory: async (action) => {
           const create = action === 'create_course';
+          const defaultPath = preparePickerDefaultPath(
+            host.getSnapshot().projectsDirectory,
+            create ? 'create' : 'open',
+          );
           const result = await dialog.showOpenDialog({
             title: create ? '选择新课程的目录' : '打开课程目录',
+            ...(defaultPath ? { defaultPath } : {}),
             properties: create ? ['openDirectory', 'createDirectory'] : ['openDirectory'],
           });
           return result.canceled ? undefined : result.filePaths[0];
+        },
+        chooseProjectsDirectory: async () => {
+          const defaultPath = preparePickerDefaultPath(
+            host.getSnapshot().projectsDirectory,
+            'open',
+          );
+          const result = await dialog.showOpenDialog({
+            title: '选择默认作品库目录',
+            ...(defaultPath ? { defaultPath } : {}),
+            properties: ['openDirectory', 'createDirectory'],
+          });
+          return result.canceled ? undefined : result.filePaths[0];
+        },
+        confirmTemporaryLocation: async (directory) => {
+          const result = await dialog.showMessageBox({
+            type: 'warning',
+            title: '临时目录提醒',
+            message: '该位置是系统临时目录，可能被系统自动清理，导致作品丢失',
+            detail: `当前目录：${directory}\n建议重新选择默认作品库或其他持久目录。`,
+            buttons: ['重新选择', '仍然在此创建'],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          return result.response === 1 ? 'proceed' : 'reselect';
         },
         inspectAgentAvailability: async () => inspectAgentAvailability(await agentSearchDirs()),
         autoConnectAgent: true,

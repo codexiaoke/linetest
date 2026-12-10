@@ -256,6 +256,39 @@ describe('最近项目画廊', () => {
     expect(draw().html).toContain('二分查找');
   });
 
+  it('临时目录中的项目卡片展示「临时位置」徽标及悬停提示，普通目录卡片不显示', () => {
+    const snapshot: WorkbenchSnapshot = {
+      ...fixture('empty'),
+      recentWorks: [
+        {
+          path: '/Users/example/Movies/Linetest/normal-work',
+          title: '持久作品',
+          updatedAt: timestamp,
+        },
+        { path: '/tmp/volatile-work', title: '临时作品', updatedAt: timestamp },
+      ],
+      recentCourses: [
+        {
+          path: '/var/folders/ab/cd/T/volatile-course',
+          title: '临时课程',
+          updatedAt: timestamp,
+        },
+      ],
+    };
+    const { html } = renderWelcome(snapshot);
+    const cards = html.split('<li ').slice(1);
+    const normalCard = cards.find((chunk) => chunk.includes('持久作品'));
+    const tempWorkCard = cards.find((chunk) => chunk.includes('临时作品'));
+    const tempCourseCard = cards.find((chunk) => chunk.includes('临时课程'));
+
+    expect(normalCard).toBeDefined();
+    expect(normalCard).not.toContain('临时位置');
+    expect(tempWorkCard).toContain('临时位置');
+    expect(tempWorkCard).toContain('title="系统可能自动清理此目录，建议把作品文件夹移到作品库"');
+    expect(tempCourseCard).toContain('临时位置');
+    expect(tempCourseCard).toContain('title="系统可能自动清理此目录，建议把作品文件夹移到作品库"');
+  });
+
   it('最近列表为空时提供创作入口', () => {
     const { html } = renderWelcome(fixture('empty'));
     expect(html).toContain('暂无最近打开的作品或课程');

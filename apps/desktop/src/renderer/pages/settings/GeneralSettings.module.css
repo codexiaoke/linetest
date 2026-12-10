@@ -41,6 +41,17 @@
 .preferenceRow[data-muted='true'] > span {
   color: var(--ui-muted);
 }
+.preferenceMeta {
+  display: grid;
+  flex: 1 1 14rem;
+  gap: 3px;
+  min-width: 0;
+}
+.preferencePath {
+  color: var(--ui-muted);
+  font: 12px/1.4 var(--ui-mono);
+  overflow-wrap: anywhere;
+}
 .directory,
 .release {
   display: grid;

@@ -166,6 +166,35 @@ export function DEFAULT_DESKTOP_PREFS(): DesktopPrefs {
   return DesktopPrefsSchema.parse({});
 }
 
+/** 非空且不含空字节的绝对路径，用于持久化本机作品库根目录等磁盘位置。 */
+export const AbsolutePathSchema = z
+  .string()
+  .min(1)
+  .refine(
+    (val) => !val.includes('\u0000') && (/^\//.test(val) || /^[A-Za-z]:[/\\]/.test(val)),
+    '请输入有效的绝对路径',
+  );
+
+const TEMPORARY_PROJECT_PATH_PREFIXES = [
+  '/tmp/',
+  '/private/tmp/',
+  '/var/folders/',
+  '/private/var/folders/',
+] as const;
+
+const TEMPORARY_PROJECT_EXACT_PATHS = new Set(['/tmp', '/private/tmp']);
+
+/**
+ * 判断给定路径字符串是否位于常见的系统临时目录（`/tmp`、`/private/tmp`、`/var/folders`、`/private/var/folders`）。
+ * 该函数不访问文件系统，供渲染层标记与主进程前置判断共用；主进程另需结合 `realpath` 与 `os.tmpdir()` 做真实路径校验。
+ */
+export function isTemporaryProjectPath(path: string): boolean {
+  if (!path) return false;
+  const normalized = path.replace(/\/+/g, '/');
+  if (TEMPORARY_PROJECT_EXACT_PATHS.has(normalized)) return true;
+  return TEMPORARY_PROJECT_PATH_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
 /** 仅保存在本机配置文件；插件参数和语音配置档可含凭据，禁止进入作品和快照。 */
 export const AppConfigSchema = z.strictObject({
   uiTheme: UiThemeSchema.default('dark'),
@@ -173,6 +202,8 @@ export const AppConfigSchema = z.strictObject({
   agentPermissionMode: AgentPermissionModeSchema.default('approval_required'),
   recentWorks: z.array(RecentWorkEntrySchema).default([]),
   recentCourses: z.array(RecentWorkEntrySchema).default([]),
+  /** 用户指定的默认作品库根目录（绝对路径）；未设置时由宿主回退至 ~/Movies/Linetest。 */
+  projectsDirectory: AbsolutePathSchema.optional(),
   /** 用户显式指定的 FFmpeg 路径，是否为纯 LGPL 构建由宿主检查。 */
   ffmpegPath: z.string().min(1).optional(),
   preferredAgent: PreferredAgentSchema.nullable().default(null),

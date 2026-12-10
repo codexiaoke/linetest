@@ -1,11 +1,13 @@
 import { expect, it } from 'vitest';
 import {
+  AbsolutePathSchema,
   AppConfigSchema,
   AppUpdateSourceSchema,
   AppUpdateStateSchema,
   DEFAULT_DESKTOP_PREFS,
   DesktopRequestSchema,
   DirectorSkillsStateSchema,
+  isTemporaryProjectPath,
   SafeHttpsUrlSchema,
   WorkbenchSnapshotSchema,
   type DesktopRequest,
@@ -189,7 +191,57 @@ it('桌面请求填充部分偏好并且严格校验新增的五种操作', () =
     { type: 'set_desktop_prefs', desktopPrefs: { closeToTray: 'true' } },
     { type: 'open_update_download', url: 'file:///tmp/update' },
     { type: 'open_update_download', url: 'https://token@example.com/update' },
+    { type: 'choose_projects_directory', directory: '/Users/example/Movies/Linetest' },
   ]) {
     expect(DesktopRequestSchema.safeParse(request).success).toBe(false);
   }
+  expect(DesktopRequestSchema.parse({ type: 'choose_projects_directory' })).toEqual({
+    type: 'choose_projects_directory',
+  });
+});
+
+it('isTemporaryProjectPath 准确识别系统临时目录前缀并放行普通路径', () => {
+  for (const tempPath of [
+    '/tmp',
+    '/tmp/',
+    '/tmp/demo-work',
+    '/tmp//nested/work',
+    '/private/tmp',
+    '/private/tmp/',
+    '/private/tmp/demo-work',
+    '/var/folders/ab/cd1234/T/demo',
+    '/private/var/folders/ab/cd1234/T/demo',
+  ]) {
+    expect(isTemporaryProjectPath(tempPath), tempPath).toBe(true);
+  }
+  for (const normalPath of [
+    '',
+    'tmp/demo',
+    'private/tmp/demo',
+    '/tmp-backup/demo',
+    '/tmp2/demo',
+    '/private/tmp-backup/demo',
+    '/var/folders-archive/demo',
+    '/private/var/folders2/demo',
+    '/Users/example/tmp/demo',
+    '/Users/example/Movies/Linetest',
+    '/Users/example/Movies/Linetest/episode-1',
+  ]) {
+    expect(isTemporaryProjectPath(normalPath), normalPath).toBe(false);
+  }
+});
+
+it('作品库目录偏好仅接受合法绝对路径，快照缺省填充空字符串', () => {
+  const validPath = '/Users/example/Movies/Linetest';
+  expect(AbsolutePathSchema.parse(validPath)).toBe(validPath);
+  expect(AppConfigSchema.parse({ projectsDirectory: validPath }).projectsDirectory).toBe(validPath);
+  expect(AppConfigSchema.parse({}).projectsDirectory).toBeUndefined();
+  for (const invalid of ['', 'Movies/Linetest', './relative', '/tmp/a\u0000b']) {
+    expect(AppConfigSchema.safeParse({ projectsDirectory: invalid }).success, invalid).toBe(false);
+  }
+  expect(WorkbenchSnapshotSchema.parse(emptySnapshot).projectsDirectory).toBe('');
+  expect(
+    WorkbenchSnapshotSchema.parse({ ...emptySnapshot, projectsDirectory: validPath })
+      .projectsDirectory,
+  ).toBe(validPath);
 });

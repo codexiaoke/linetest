@@ -82,11 +82,25 @@ it('设置侧栏精简为五个分区，通用页整合外观、提醒、更新�
   expect(nav).toMatch(/aria-current="page"[^>]*>.*?<span>通用<\/span>/);
   for (const label of ['AI 导演', '配音', '扩展能力', '快捷键']) expect(nav).toContain(label);
   expect(html).toContain('>软件更新</h3>');
+  expect(html).toContain('作品库位置');
+  expect(html).toContain('~/Movies/Linetest');
   expect(html).toContain('关闭主窗口时保留在菜单栏');
   expect(html).not.toContain('>窗口与提醒</h3>');
   expect(html).toContain('高级选项');
   expect(html).toContain('内置默认');
   expect(html).toContain('~/.linetest/skills/linetest-video-director');
+});
+
+it('作品库位置展示当前解析路径，点击「更改…」发送目录选择请求', async () => {
+  const customLibrary = '/Users/example/Videos/Linetest';
+  const { html, click, send } = renderGeneral({
+    ...DEFAULT_SNAPSHOT,
+    projectsDirectory: customLibrary,
+  });
+  expect(html).toContain('作品库位置');
+  expect(html).toContain(customLibrary);
+  await click('更改…');
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'choose_projects_directory' });
 });
 
 it('托盘、通知和自动检查开关写入完整偏好并保留其他字段', async () => {

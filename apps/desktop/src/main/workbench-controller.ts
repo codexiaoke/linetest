@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
+  AbsolutePathSchema,
   AGENT_PRESETS,
   agentCacheKey,
   AspectRatioSchema,
@@ -123,6 +124,11 @@ import { CourseService } from './course-service.js';
 import { courseEpisodeDirectory } from './course-repository.js';
 import { ProjectCoverService } from './project-cover.js';
 import {
+  defaultProjectsDirectory,
+  isTemporaryLocation,
+  type TemporaryLocationDecision,
+} from './projects-directory.js';
+import {
   classifyProxyFsError,
   ensureVideoProxy,
   readReadyVideoProxy,
@@ -241,8 +247,12 @@ interface HostOptions {
   systemTheme?: () => 'dark' | 'light';
   domain?: WorkDomainPort;
   frames?: FrameInspectorPort;
-  chooseDirectory?: () => Promise<string | undefined>;
+  chooseDirectory?: (action?: 'create_work' | 'open_work') => Promise<string | undefined>;
   chooseCourseDirectory?: (action: 'create_course' | 'open_course') => Promise<string | undefined>;
+  /** 设置页「更改…」选择默认作品库目录时调用。 */
+  chooseProjectsDirectory?: () => Promise<string | undefined>;
+  /** 经目录选择框新建作品或课程选到系统临时目录时弹出确认框；未注入时默认直接继续。 */
+  confirmTemporaryLocation?: (directory: string) => Promise<TemporaryLocationDecision>;
   chooseAssetFile?: () => Promise<string | undefined>;
   chooseCoverImageFile?: () => Promise<string | undefined>;
   detectAgents?: () => Promise<readonly PreferredAgent[]>;
@@ -534,6 +544,7 @@ export class WorkbenchHostController {
       recentWorks: this.preferences.recentWorks,
       course: this.courseSnapshot(),
       recentCourses: this.preferences.recentCourses,
+      projectsDirectory: this.resolvedProjectsDirectory(),
       ffmpegPath: this.preferences.ffmpegPath ?? null,
       portraitWarnings: opened?.portraitWarnings,
       videoProxies: this.videoProxiesSnapshot(opened, editorView?.work),
@@ -955,11 +966,37 @@ export class WorkbenchHostController {
       this.coverRevision++;
     }
   }
+  private resolvedProjectsDirectory(): string {
+    return this.preferences.projectsDirectory ?? defaultProjectsDirectory();
+  }
+  /**
+   * 经目录选择框确定新建作品或课程的落盘目录；选到系统临时目录时经宿主注入的确认框提示风险，
+   * 选「重新选择」时循环重试，取消或宿主关闭时中止。程序化直传 `req.directory` 不经过本方法。
+   */
+  private async pickDirectoryForCreate(
+    pick: () => Promise<string | undefined> | undefined,
+  ): Promise<string | undefined> {
+    while (true) {
+      const chosen = await pick();
+      if (this.closed || !chosen) return undefined;
+      if (!isTemporaryLocation(chosen) || !this.options.confirmTemporaryLocation) {
+        return chosen;
+      }
+      const decision = await this.options.confirmTemporaryLocation(chosen);
+      if (this.closed) return undefined;
+      if (decision === 'proceed') return chosen;
+      if (decision === 'cancel') return undefined;
+    }
+  }
   private async open(
     req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>,
     episode?: { id: string; seekToTick?: number | undefined },
   ) {
-    const directory = req.directory ?? (await this.options.chooseDirectory?.());
+    const directory =
+      req.directory ??
+      (req.type === 'create_work'
+        ? await this.pickDirectoryForCreate(() => this.options.chooseDirectory?.('create_work'))
+        : await this.options.chooseDirectory?.('open_work'));
     if (!directory) return;
     const pendingSeek =
       episode?.seekToTick === undefined
@@ -1071,7 +1108,13 @@ export class WorkbenchHostController {
   private async openCourse(
     req: Extract<DesktopRequest, { type: 'open_course' | 'create_course' }>,
   ) {
-    const directory = req.directory ?? (await this.options.chooseCourseDirectory?.(req.type));
+    const directory =
+      req.directory ??
+      (req.type === 'create_course'
+        ? await this.pickDirectoryForCreate(() =>
+            this.options.chooseCourseDirectory?.('create_course'),
+          )
+        : await this.options.chooseCourseDirectory?.('open_course'));
     if (!directory) return;
     const opened =
       req.type === 'create_course'
@@ -3235,6 +3278,18 @@ export class WorkbenchHostController {
         });
         this.broadcast();
         return;
+      case 'choose_projects_directory': {
+        if (!this.options.chooseProjectsDirectory) throw new Error('未配置作品库目录选择器');
+        const chosen = await this.options.chooseProjectsDirectory();
+        if (this.closed || !chosen) return;
+        const directory = AbsolutePathSchema.parse(chosen.trim());
+        if (isTemporaryLocation(directory)) {
+          throw new Error('所选位置属于系统临时目录，可能被自动清理，请选择其他持久目录');
+        }
+        this.writeConfig({ ...this.preferences, projectsDirectory: directory });
+        this.broadcast();
+        return;
+      }
       case 'set_ffmpeg_path': {
         const path = req.path?.trim();
         if (req.path !== null && (!path || path.includes('\u0000')))

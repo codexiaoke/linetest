@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { RecentWorkEntry, WorkbenchSnapshot } from '@linetest/contracts';
+import {
+  isTemporaryProjectPath,
+  type RecentWorkEntry,
+  type WorkbenchSnapshot,
+} from '@linetest/contracts';
 import {
   ArrowLeft01Icon,
   ArrowRight01Icon,
@@ -83,6 +87,7 @@ function ProjectCard({
       ? loadedOrientation.portrait
       : item.aspectRatio === '9:16' && !isCourse;
   const isCustomCover = cover?.source === 'custom';
+  const isTemporary = isTemporaryProjectPath(item.path);
   return (
     <li className={s.card}>
       <Button
@@ -133,7 +138,17 @@ function ProjectCard({
           ) : null}
         </span>
         <span className={s.cardMeta}>
-          <strong>{item.title}</strong>
+          <span className={s.cardTitleRow}>
+            <strong>{item.title}</strong>
+            {isTemporary ? (
+              <span
+                className={s.tempBadge}
+                title="系统可能自动清理此目录，建议把作品文件夹移到作品库"
+              >
+                临时位置
+              </span>
+            ) : null}
+          </span>
           <span className={s.cardDetails}>
             <span>{FILTER_LABELS[item.kind]}</span>
             {when ? <time dateTime={item.updatedAt}>{when}</time> : null}

@@ -415,11 +415,32 @@
   min-width: 0;
   padding: 13px 14px;
 }
+.cardTitleRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
 .cardMeta strong {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 14px;
   font-weight: 650;
+}
+.tempBadge {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid color-mix(in srgb, var(--ui-warning) 36%, var(--ui-line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ui-warning) 12%, var(--ui-panel));
+  color: var(--ui-warning);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.5;
+  white-space: nowrap;
 }
 .cardDetails {
   display: flex;

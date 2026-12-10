@@ -149,8 +149,20 @@ export function GeneralSettings({
   onChangeTheme: (theme: UiTheme) => void;
   send: Send;
 }) {
-  const { desktopPrefs, skillsState, appVersion, updateState, ffmpegPath } = snapshot;
+  const { desktopPrefs, skillsState, appVersion, updateState, ffmpegPath, projectsDirectory } =
+    snapshot;
   const [isSaving, setIsSaving] = useState(false);
+  const [isChoosingDirectory, setIsChoosingDirectory] = useState(false);
+
+  async function chooseProjectsDirectory() {
+    if (isChoosingDirectory) return;
+    setIsChoosingDirectory(true);
+    try {
+      await send({ type: 'choose_projects_directory' });
+    } finally {
+      setIsChoosingDirectory(false);
+    }
+  }
 
   async function savePreferences(next: DesktopPrefs) {
     // 写入整份桌面偏好，等待宿主确认后再允许下一次切换，避免覆盖并发变更。
@@ -180,6 +192,20 @@ export function GeneralSettings({
       />
 
       <section className={`${s.card} ${g.switchList}`} aria-label="窗口与提醒">
+        <div className={g.preferenceRow}>
+          <div className={g.preferenceMeta}>
+            <span>作品库位置</span>
+            <code className={g.preferencePath}>{projectsDirectory || '~/Movies/Linetest'}</code>
+          </div>
+          <Button
+            variant="subtle"
+            size="sm"
+            disabled={isChoosingDirectory}
+            onClick={chooseProjectsDirectory}
+          >
+            更改…
+          </Button>
+        </div>
         <div className={g.preferenceRow}>
           <span>关闭主窗口时保留在菜单栏</span>
           <Switch

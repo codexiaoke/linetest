@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   constants,
-  fsyncSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -49,6 +48,144 @@ const pendingByPath = new Map<string, Promise<VideoProxyResult>>();
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const run = promisify(execFile);
 
+/** 明确判定为代理文件缺失、非普通文件或符号链接异常的系统错误码（允许删除代理缓存并自愈）。 */
+const CORRUPT_PROXY_FS_CODES = new Set(['ENOENT', 'ENOTDIR', 'ELOOP', 'EISDIR']);
+
+/** 根据底层文件系统错误码生成不泄露磁盘路径的可读中文原因。 */
+export function formatProxyFsErrorReason(code: string | undefined): string {
+  switch (code) {
+    case 'EACCES':
+    case 'EPERM':
+      return '视频代理文件无读取权限';
+    case 'EMFILE':
+    case 'ENFILE':
+      return '系统打开文件数达到上限，暂时无法读取视频代理';
+    case 'EIO':
+      return '读取视频代理时发生磁盘 I/O 错误';
+    case 'EBUSY':
+    case 'EAGAIN':
+    case 'EWOULDBLOCK':
+      return '视频代理文件暂时繁忙，无法读取';
+    default:
+      return '读取视频代理时发生暂时性系统错误';
+  }
+}
+
+/**
+ * 区分代理文件操作异常属于「明确损坏/缺失」还是「暂时性/权限类错误」：
+ * 仅 ENOENT/ENOTDIR/ELOOP/EISDIR、索引 JSON 损坏或结构校验失败归类为 corrupt（允许删除重建）；
+ * EMFILE/EACCES/EIO 等系统错误归类为 transient，严禁删除磁盘上的代理缓存文件。
+ */
+export function classifyProxyFsError(
+  error: unknown,
+):
+  | { kind: 'corrupt'; reason: string }
+  | { kind: 'transient'; code: string | undefined; reason: string } {
+  if (error instanceof SyntaxError) {
+    return { kind: 'corrupt', reason: '视频代理索引已损坏' };
+  }
+  const code =
+    error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+      ? error.code
+      : undefined;
+  if (code && CORRUPT_PROXY_FS_CODES.has(code)) {
+    return { kind: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
+  }
+  if (code) {
+    return { kind: 'transient', code, reason: formatProxyFsErrorReason(code) };
+  }
+  const text = error instanceof Error ? error.message : '';
+  if (
+    text.includes('代理文件不存在') ||
+    text.includes('代理缓存必须是独立普通文件') ||
+    text.includes('代理文件大小与索引不一致') ||
+    text.includes('读取期间代理文件身份已变化')
+  ) {
+    return { kind: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
+  }
+  return { kind: 'transient', code: undefined, reason: formatProxyFsErrorReason(undefined) };
+}
+
+/** 代理视频内容 SHA-256 校验结果：区分校验通过、明确损坏与暂时性/权限类错误。 */
+export type ProxyHashCheckResult =
+  | { status: 'ok'; identity: FileIdentity }
+  | { status: 'corrupt'; reason: string }
+  | { status: 'transient'; code: string | undefined; reason: string };
+
+/**
+ * 以无跟随只读句柄流式计算代理视频 SHA-256 并与索引登记的指纹及字节数比对。
+ * 读取前后核验物理身份五元组（dev/ino/size/mtimeNs/ctimeNs），防止并发改写穿透；
+ * 仅文件缺失、非独立普通文件、大小/指纹不符或校验期间变化返回 corrupt，EMFILE/EACCES/EIO 等返回 transient 且不删文件。
+ */
+export async function verifyVideoProxyFileHash(
+  proxyPath: string,
+  expectedSha256: string,
+  expectedSizeBytes: number,
+  options?: {
+    signal?: AbortSignal;
+    hashHandle?: typeof hashFileHandle;
+  },
+): Promise<ProxyHashCheckResult> {
+  const signal = options?.signal;
+  signal?.throwIfAborted();
+  const runHash = options?.hashHandle ?? hashFileHandle;
+  try {
+    const expected = lstatSync(proxyPath, { bigint: true, throwIfNoEntry: false });
+    if (!expected) return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
+    if (!expected.isFile() || expected.nlink !== 1n) {
+      return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
+    }
+    const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0);
+    const handle = await open(proxyPath, flags);
+    try {
+      const statBefore = await handle.stat({ bigint: true });
+      if (
+        !statBefore.isFile() ||
+        statBefore.nlink !== 1n ||
+        statBefore.dev !== expected.dev ||
+        statBefore.ino !== expected.ino
+      ) {
+        return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
+      }
+      if (Number(statBefore.size) !== expectedSizeBytes) {
+        return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
+      }
+      const identityBefore: FileIdentity = {
+        dev: statBefore.dev,
+        ino: statBefore.ino,
+        size: statBefore.size,
+        mtimeNs: statBefore.mtimeNs,
+        ctimeNs: statBefore.ctimeNs,
+      };
+      const digest = await runHash(handle, signal);
+      const statAfter = await handle.stat({ bigint: true });
+      const identityAfter: FileIdentity = {
+        dev: statAfter.dev,
+        ino: statAfter.ino,
+        size: statAfter.size,
+        mtimeNs: statAfter.mtimeNs,
+        ctimeNs: statAfter.ctimeNs,
+      };
+      if (!sameFileIdentity(identityBefore, identityAfter)) {
+        return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
+      }
+      if (digest !== expectedSha256) {
+        return { status: 'corrupt', reason: '视频代理内容指纹不符' };
+      }
+      return { status: 'ok', identity: identityBefore };
+    } finally {
+      await handle.close().catch(() => {});
+    }
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    const classified = classifyProxyFsError(error);
+    if (classified.kind === 'corrupt') {
+      return { status: 'corrupt', reason: classified.reason };
+    }
+    return { status: 'transient', code: classified.code, reason: classified.reason };
+  }
+}
+
 function readCachedIndex(indexPath: string, proxyPath: string) {
   const proxy = lstatSync(proxyPath, { throwIfNoEntry: false });
   const sidecar = lstatSync(indexPath, { throwIfNoEntry: false });
@@ -56,9 +193,22 @@ function readCachedIndex(indexPath: string, proxyPath: string) {
   try {
     const json: unknown = JSON.parse(readFileSync(indexPath, 'utf8'));
     const parsed = VideoProxyIndexSchema.safeParse(json);
-    if (parsed.success && parsed.data.proxySizeBytes === proxy.size) return parsed.data;
+    // 缺少 proxySha256 的旧版 v2 索引视为需要升级重新生成（返回 undefined，不算损坏重试）。
+    if (
+      parsed.success &&
+      parsed.data.proxySha256 !== undefined &&
+      parsed.data.proxySizeBytes === proxy.size
+    ) {
+      return parsed.data;
+    }
   } catch (error) {
-    if (!(error instanceof SyntaxError)) throw error;
+    if (error instanceof SyntaxError) return;
+    const code =
+      error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+        ? error.code
+        : undefined;
+    if (code && CORRUPT_PROXY_FS_CODES.has(code)) return;
+    throw error;
   }
 }
 
@@ -275,7 +425,16 @@ export async function ensureVideoProxy(
       signal?.throwIfAborted();
       workPath(directory, `${stem}.720p.mp4`);
       workPath(directory, `${stem}.index.json`);
-      const cached = readCachedIndex(indexPath, proxyPath);
+      let cached: ProxyIndex | undefined;
+      try {
+        cached = readCachedIndex(indexPath, proxyPath);
+      } catch (error) {
+        const classified = classifyProxyFsError(error);
+        if (classified.kind === 'transient') {
+          return { status: 'failed', reason: classified.reason };
+        }
+        throw error;
+      }
       if (cached) {
         if (cached.sourceSha256 !== asset.sha256) throw new Error('视频代理缓存的短指纹冲突');
         return { status: 'ready', proxyPath, indexPath, index: cached, reused: true };
@@ -380,21 +539,28 @@ export async function ensureVideoProxy(
           })
         )
           throw new Error('视频素材在生成代理期间发生变化');
+        // 对刚编码完成的临时代理视频计算内容 SHA-256 并落盘 fsync，随索引一并原子发布。
+        const tempHandle = await open(temp, 'r+');
+        let proxySizeBytes: number;
+        let proxySha256: string;
+        try {
+          const tempStat = await tempHandle.stat({ bigint: true });
+          proxySizeBytes = Number(tempStat.size);
+          proxySha256 = await hashFileHandle(tempHandle, signal);
+          await tempHandle.sync();
+        } finally {
+          await tempHandle.close();
+        }
         const index = VideoProxyIndexSchema.parse({
           version: 2,
           sourceSha256: asset.sha256,
-          proxySizeBytes: statSync(temp).size,
+          proxySha256,
+          proxySizeBytes,
           sourceWidthPx,
           sourceHeightPx,
           ticksPerSecond: TICKS_PER_SECOND,
           sourceFrameTicks,
         });
-        const fd = openSync(temp, 'r+');
-        try {
-          fsyncSync(fd);
-        } finally {
-          closeSync(fd);
-        }
         signal?.throwIfAborted();
         workPath(directory, `${stem}.720p.mp4`);
         workPath(directory, `${stem}.index.json`);

@@ -1,15 +1,19 @@
 import { ChildProcess, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
+  chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -18,9 +22,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AssetRecordSchema } from '@linetest/contracts';
 import { findVerifiedFfmpeg } from '../ffmpeg-bin.js';
 import {
+  classifyProxyFsError,
   ensureVideoProxy,
   parseShowinfoDisplaySize,
   readReadyVideoProxy,
+  verifyVideoProxyFileHash,
 } from '../proxy-manager.js';
 
 const probeEncoders = vi.hoisted(() => vi.fn());
@@ -114,9 +120,11 @@ it('代理与真实时间戳索引原子发布，并发及后续请求复用一�
     complete();
     await Promise.all([first, next]);
   }
+  const expectedProxySha256 = createHash('sha256').update('synthetic proxy').digest('hex');
   const index = {
     version: 2,
     sourceSha256: record.sha256,
+    proxySha256: expectedProxySha256,
     proxySizeBytes: 'synthetic proxy'.length,
     sourceWidthPx: 1920,
     sourceHeightPx: 1080,
@@ -150,6 +158,7 @@ it('旧版 v1 代理索引被视为过期并重新生成 v2 索引（含原件�
   expect(readReadyVideoProxy(root, record)).toBeUndefined();
   mockEncode(0, false, 3, 's:2560x1440');
   const rebuilt = await ensureVideoProxy(root, record);
+  const expectedProxySha256 = createHash('sha256').update('synthetic proxy').digest('hex');
   expect(rebuilt).toEqual({
     status: 'ready',
     proxyPath,
@@ -158,6 +167,7 @@ it('旧版 v1 代理索引被视为过期并重新生成 v2 索引（含原件�
     index: {
       version: 2,
       sourceSha256: record.sha256,
+      proxySha256: expectedProxySha256,
       proxySizeBytes: 'synthetic proxy'.length,
       sourceWidthPx: 2560,
       sourceHeightPx: 1440,
@@ -307,4 +317,126 @@ it('传入 verifySourceIdentity 命中已核验缓存时跳过自身哈希，返
   expect(rejected).toEqual({ status: 'failed', reason: '视频素材内容与登记指纹不符' });
   expect(mismatch).toHaveBeenCalledOnce();
   expect(spawnFfmpeg).toHaveBeenCalledOnce();
+});
+
+it('旧版 v2 索引缺少 proxySha256 时视为需升级并重新生成写入内容指纹', async () => {
+  const { root, record, cache, proxyPath, indexPath } = fixture();
+  mkdirSync(cache, { recursive: true });
+  writeFileSync(proxyPath, 'legacy proxy bytes');
+  writeFileSync(
+    indexPath,
+    JSON.stringify({
+      version: 2,
+      sourceSha256: record.sha256,
+      proxySizeBytes: 'legacy proxy bytes'.length,
+      sourceWidthPx: 1920,
+      sourceHeightPx: 1080,
+      ticksPerSecond: 60_000,
+      sourceFrameTicks: [900, 2900, 6900],
+    }),
+  );
+  // 缺 proxySha256 的旧索引不可直接复用
+  expect(readReadyVideoProxy(root, record)).toBeUndefined();
+  mockEncode();
+  const upgraded = await ensureVideoProxy(root, record);
+  const expectedProxySha256 = createHash('sha256').update('synthetic proxy').digest('hex');
+  expect(upgraded).toMatchObject({
+    status: 'ready',
+    reused: false,
+    index: {
+      version: 2,
+      sourceSha256: record.sha256,
+      proxySha256: expectedProxySha256,
+      proxySizeBytes: 'synthetic proxy'.length,
+    },
+  });
+  expect(spawnFfmpeg).toHaveBeenCalledOnce();
+  expect(readReadyVideoProxy(root, record)?.index.proxySha256).toBe(expectedProxySha256);
+});
+
+it('verifyVideoProxyFileHash 识别同大小原地改写为 corrupt，并把 EACCES/EMFILE/EIO 归类为 transient 且不删文件', async () => {
+  const { root, record, proxyPath, indexPath } = fixture();
+  mockEncode();
+  const created = await ensureVideoProxy(root, record);
+  if (created.status !== 'ready' || !created.index.proxySha256) throw new Error('代理未就绪');
+
+  // 1. 完好文件通过校验
+  const ok = await verifyVideoProxyFileHash(
+    proxyPath,
+    created.index.proxySha256,
+    created.index.proxySizeBytes,
+  );
+  expect(ok.status).toBe('ok');
+
+  // 2. 模拟 EMFILE / EIO：归类为 transient，返回可读原因，绝不删除磁盘文件
+  const emfileRes = await verifyVideoProxyFileHash(
+    proxyPath,
+    created.index.proxySha256,
+    created.index.proxySizeBytes,
+    {
+      hashHandle: async () => {
+        throw Object.assign(new Error('EMFILE: too many open files'), { code: 'EMFILE' });
+      },
+    },
+  );
+  expect(emfileRes).toMatchObject({
+    status: 'transient',
+    code: 'EMFILE',
+    reason: expect.stringContaining('打开文件数'),
+  });
+  expect(existsSync(proxyPath)).toBe(true);
+  expect(existsSync(indexPath)).toBe(true);
+
+  const eioRes = await verifyVideoProxyFileHash(
+    proxyPath,
+    created.index.proxySha256,
+    created.index.proxySizeBytes,
+    {
+      hashHandle: async () => {
+        throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+      },
+    },
+  );
+  expect(eioRes).toMatchObject({ status: 'transient', code: 'EIO' });
+  expect(existsSync(proxyPath)).toBe(true);
+
+  // 3. EACCES：真实 chmod 0o000（非 root 时）或 classifyProxyFsError 均归类为 transient 且保留文件
+  expect(
+    classifyProxyFsError(Object.assign(new Error('EACCES'), { code: 'EACCES' })),
+  ).toMatchObject({ kind: 'transient', code: 'EACCES' });
+  expect(
+    classifyProxyFsError(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })),
+  ).toMatchObject({ kind: 'corrupt' });
+  if (process.getuid && process.getuid() !== 0) {
+    chmodSync(proxyPath, 0o000);
+    try {
+      const eaccesRes = await verifyVideoProxyFileHash(
+        proxyPath,
+        created.index.proxySha256,
+        created.index.proxySizeBytes,
+      );
+      expect(eaccesRes).toMatchObject({
+        status: 'transient',
+        code: 'EACCES',
+        reason: expect.stringContaining('权限'),
+      });
+      expect(existsSync(proxyPath)).toBe(true);
+    } finally {
+      chmodSync(proxyPath, 0o600);
+    }
+  }
+
+  // 4. 同大小原地覆写头部字节：大小不变，哈希不匹配 -> corrupt
+  const fd = openSync(proxyPath, 'r+');
+  try {
+    writeSync(fd, Buffer.from('CORRUPT'), 0, 7, 0);
+  } finally {
+    closeSync(fd);
+  }
+  const corrupted = await verifyVideoProxyFileHash(
+    proxyPath,
+    created.index.proxySha256,
+    created.index.proxySizeBytes,
+  );
+  expect(corrupted).toMatchObject({ status: 'corrupt', reason: '视频代理内容指纹不符' });
 });

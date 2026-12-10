@@ -333,6 +333,7 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:dispatch');
   ipcMain.removeHandler('workbench:asset');
   ipcMain.removeHandler('workbench:video-proxy-index');
+  ipcMain.removeHandler('workbench:report-proxy-decode-failure');
   ipcMain.removeHandler('workbench:project-cover');
   ipcMain.removeHandler('workbench:preview-speech-profile');
   ipcMain.removeHandler('workbench:preview-audio-preset');
@@ -453,6 +454,10 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('workbench:video-proxy-index', (event, raw: unknown) => {
         authorize(event);
         return host.readVideoProxyIndex(raw);
+      });
+      ipcMain.handle('workbench:report-proxy-decode-failure', (event, raw: unknown) => {
+        authorize(event);
+        return host.reportProxyDecodeFailure(raw);
       });
       ipcMain.handle(
         'workbench:project-cover',

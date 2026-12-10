@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import {
   appendFileSync,
+  chmodSync,
   closeSync,
   existsSync,
   linkSync,
@@ -65,6 +66,7 @@ function writeReadyProxy(
   const index: VideoProxyIndex = {
     version: 2,
     sourceSha256,
+    proxySha256: sha(payload),
     proxySizeBytes: payload.byteLength,
     sourceWidthPx: 1920,
     sourceHeightPx: 1080,
@@ -1071,6 +1073,314 @@ it('原件指纹不符记入负缓存：同一身份重复请求直接 403 不�
     expect(restored.status).toBe(200);
     expect(await restored.text()).toBe(expectedContent);
     expect(hashSpy).toHaveBeenCalledTimes(2);
+  } finally {
+    await host.close();
+  }
+});
+
+it('代理首次使用校验哈希并按身份缓存；同大小原地改写识别为损坏并最多重试一次；touch 不重建并更新身份', async () => {
+  const root = createTempRoot();
+  const workDir = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'cfg'));
+  const sourceText = 'SOURCE-VIDEO-FOR-PROXY-HASH';
+  const sourceSha = sha(sourceText);
+  const proxyPayload = Buffer.alloc(8192, 0x50); // 8 KiB 合成代理
+  const garbage4KiB = Buffer.alloc(4096, 0xee); // 4 KiB 头部垃圾数据
+
+  const hashProxySpy = vi.fn(hashFileHandle);
+  let genCount = 0;
+  const ensureProxySpy = vi.fn(async (dir: string, asset: { sha256: string }) => {
+    genCount += 1;
+    const bytes = Buffer.from(proxyPayload);
+    bytes.write(`GEN${genCount}`, 0, 'ascii');
+    const ready = writeReadyProxy(dir, asset.sha256, bytes);
+    return { status: 'ready' as const, ...ready, reused: false };
+  });
+
+  const host = new WorkbenchHostController({
+    config,
+    hashProxyFileHandle: hashProxySpy,
+    ensureVideoProxy: ensureProxySpy,
+  });
+  const handle = createMediaProtocolHandler((kind, assetId, signal) =>
+    host.resolveMediaStream(kind, assetId, signal),
+  );
+
+  try {
+    await host.dispatch({
+      type: 'create_work',
+      title: '代理内容指纹与原地改写',
+      directory: workDir,
+    });
+    mkdirSync(join(workDir, 'assets'), { recursive: true });
+    writeFileSync(join(workDir, 'assets', 'clip.mp4'), sourceText);
+    const asset = AssetRecordSchema.parse({
+      id: 'vid-hash',
+      kind: 'video',
+      sha256: sourceSha,
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/clip.mp4' },
+    });
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-hash']?.status).toBe('ready'),
+    );
+    expect(ensureProxySpy).toHaveBeenCalledTimes(1);
+    expect(hashProxySpy).toHaveBeenCalledTimes(0);
+
+    // 1. 本会话首次使用校验 1 次哈希，之后同一身份连续请求命中缓存不再重复哈希
+    const first = await handle(
+      new Request('linetest-media://proxy/vid-hash', { headers: { Range: 'bytes=0-3' } }),
+    );
+    expect(first.status).toBe(206);
+    expect(await first.text()).toBe('GEN1');
+    expect(hashProxySpy).toHaveBeenCalledTimes(1);
+
+    for (let i = 0; i < 3; i++) {
+      const cached = await handle(
+        new Request('linetest-media://proxy/vid-hash', { headers: { Range: 'bytes=0-3' } }),
+      );
+      expect(cached.status).toBe(206);
+      expect(await cached.text()).toBe('GEN1');
+    }
+    expect(hashProxySpy).toHaveBeenCalledTimes(1);
+
+    // 2. 身份变化但内容未变（touch 代理文件）：重新校验哈希通过，不重新生成并更新身份缓存
+    const proxyPath = join(workDir, '.linetest', 'proxies', `${sourceSha.slice(0, 16)}.720p.mp4`);
+    const touchedTime = new Date(Date.now() + 8_000);
+    utimesSync(proxyPath, touchedTime, touchedTime);
+    const afterTouch = await handle(
+      new Request('linetest-media://proxy/vid-hash', { headers: { Range: 'bytes=0-3' } }),
+    );
+    expect(afterTouch.status).toBe(206);
+    expect(await afterTouch.text()).toBe('GEN1');
+    expect(hashProxySpy).toHaveBeenCalledTimes(2);
+    expect(ensureProxySpy).toHaveBeenCalledTimes(1);
+
+    // 更新身份后再次请求仍命中缓存，不再重复哈希
+    const afterTouchCached = await handle(
+      new Request('linetest-media://proxy/vid-hash', { headers: { Range: 'bytes=0-3' } }),
+    );
+    expect(afterTouchCached.status).toBe(206);
+    expect(hashProxySpy).toHaveBeenCalledTimes(2);
+
+    // 3. 往已 ready 的代理头部原地写入 4 KiB 垃圾数据（大小完全不变、mtime/ctime 改变）：
+    //    必须识别为损坏，不覆盖身份、删除旧文件并自动重新生成 1 次
+    const sizeBefore = lstatSync(proxyPath).size;
+    const fd1 = openSync(proxyPath, 'r+');
+    try {
+      writeSync(fd1, garbage4KiB, 0, garbage4KiB.byteLength, 0);
+    } finally {
+      closeSync(fd1);
+    }
+    expect(lstatSync(proxyPath).size).toBe(sizeBefore);
+
+    const corruptFirst = await handle(
+      new Request('linetest-media://proxy/vid-hash', { headers: { Range: 'bytes=0-3' } }),
+    );
+    expect(corruptFirst.status).toBe(404);
+    await vi.waitFor(() => expect(ensureProxySpy).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-hash']?.status).toBe('ready'),
+    );
+
+    // 重新生成后可正常读取 GEN2
+    const healed = await handle(
+      new Request('linetest-media://proxy/vid-hash', { headers: { Range: 'bytes=0-3' } }),
+    );
+    expect(healed.status).toBe(206);
+    expect(await healed.text()).toBe('GEN2');
+
+    // 4. 第二次同大小原地改写 -> 状态置为 failed，不再自动重新生成（防止死循环）
+    const fd2 = openSync(proxyPath, 'r+');
+    try {
+      writeSync(fd2, garbage4KiB, 0, garbage4KiB.byteLength, 0);
+    } finally {
+      closeSync(fd2);
+    }
+    const corruptSecond = await handle(
+      new Request('linetest-media://proxy/vid-hash', { headers: { Range: 'bytes=0-3' } }),
+    );
+    expect(corruptSecond.status).toBe(404);
+    expect(host.getSnapshot().videoProxies['vid-hash']?.status).toBe('failed');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(ensureProxySpy).toHaveBeenCalledTimes(2);
+  } finally {
+    await host.close();
+  }
+});
+
+it('代理遇到 EACCES/EMFILE 等暂时性或权限错误时不删除磁盘文件，状态置为 failed 并带可读原因', async () => {
+  const root = createTempRoot();
+  const workDir = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'cfg'));
+  const sourceText = 'SOURCE-VIDEO-TRANSIENT-FS';
+  const sourceSha = sha(sourceText);
+  const stem = sourceSha.slice(0, 16);
+  const proxyFile = join(workDir, '.linetest', 'proxies', `${stem}.720p.mp4`);
+  const indexFile = join(workDir, '.linetest', 'proxies', `${stem}.index.json`);
+
+  let injectHashError: NodeJS.ErrnoException | undefined;
+  const ensureProxySpy = vi.fn(async (dir: string, asset: { sha256: string }) => {
+    const ready = writeReadyProxy(dir, asset.sha256, 'HEALTHY-PROXY-BYTES');
+    return { status: 'ready' as const, ...ready, reused: false };
+  });
+
+  const host = new WorkbenchHostController({
+    config,
+    ensureVideoProxy: ensureProxySpy,
+    hashProxyFileHandle: async (fileHandle, sig) => {
+      if (injectHashError) throw injectHashError;
+      return hashFileHandle(fileHandle, sig);
+    },
+  });
+  const handle = createMediaProtocolHandler((kind, assetId, signal) =>
+    host.resolveMediaStream(kind, assetId, signal),
+  );
+
+  try {
+    await host.dispatch({ type: 'create_work', title: '代理错误分类测试', directory: workDir });
+    mkdirSync(join(workDir, 'assets'), { recursive: true });
+    writeFileSync(join(workDir, 'assets', 'clip.mp4'), sourceText);
+    const asset = AssetRecordSchema.parse({
+      id: 'vid-transient',
+      kind: 'video',
+      sha256: sourceSha,
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/clip.mp4' },
+    });
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-transient']?.status).toBe('ready'),
+    );
+    expect(existsSync(proxyFile)).toBe(true);
+    expect(existsSync(indexFile)).toBe(true);
+
+    // 1. 模拟 EMFILE：不删代理文件、不触发重建、状态置 failed 并带可读原因
+    injectHashError = Object.assign(new Error(`EMFILE: too many open files, open '${proxyFile}'`), {
+      code: 'EMFILE',
+    });
+    const emfileRes = await handle(new Request('linetest-media://proxy/vid-transient'));
+    await expectMediaErrorResponse(emfileRes, 403, 'forbidden', [workDir]);
+    const stateAfterEmfile = host.getSnapshot().videoProxies['vid-transient'];
+    expect(stateAfterEmfile?.status).toBe('failed');
+    if (stateAfterEmfile?.status === 'failed') {
+      expect(stateAfterEmfile.reason).toContain('打开文件数');
+      expect(stateAfterEmfile.reason).not.toContain(workDir);
+    }
+    expect(existsSync(proxyFile)).toBe(true);
+    expect(existsSync(indexFile)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(ensureProxySpy).toHaveBeenCalledTimes(1);
+
+    // 2. 模拟 EACCES（使用真实 chmod 0o000，非 root 环境）：同样不删代理文件，状态带权限原因
+    injectHashError = undefined;
+    // 先关闭再重开作品以重置代理状态，验证 EACCES 路径
+    await host.dispatch({ type: 'close_work' });
+    await host.dispatch({ type: 'open_work', directory: workDir });
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-transient']?.status).toBe('ready'),
+    );
+    if (process.getuid && process.getuid() !== 0) {
+      chmodSync(proxyFile, 0o000);
+      try {
+        await expect(host.readVideoProxyIndex('vid-transient')).rejects.toThrow('权限');
+        const stateAfterEacces = host.getSnapshot().videoProxies['vid-transient'];
+        expect(stateAfterEacces?.status).toBe('failed');
+        if (stateAfterEacces?.status === 'failed') {
+          expect(stateAfterEacces.reason).toContain('权限');
+          expect(stateAfterEacces.reason).not.toMatch(/[/\\]/);
+        }
+        expect(existsSync(proxyFile)).toBe(true);
+        expect(existsSync(indexFile)).toBe(true);
+        expect(ensureProxySpy).toHaveBeenCalledTimes(2);
+      } finally {
+        chmodSync(proxyFile, 0o600);
+      }
+    }
+  } finally {
+    await host.close();
+  }
+});
+
+it('reportProxyDecodeFailure：哈希不一致触发重建，哈希一致置 failed 不重建，不匹配上报被忽略', async () => {
+  const root = createTempRoot();
+  const workDir = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'cfg'));
+  const sourceText = 'SOURCE-VIDEO-DECODE-REPORT';
+  const sourceSha = sha(sourceText);
+  const stem = sourceSha.slice(0, 16);
+  const proxyFile = join(workDir, '.linetest', 'proxies', `${stem}.720p.mp4`);
+
+  let genCount = 0;
+  const hashProxySpy = vi.fn(hashFileHandle);
+  const ensureProxySpy = vi.fn(async (dir: string, asset: { sha256: string }) => {
+    genCount += 1;
+    const ready = writeReadyProxy(dir, asset.sha256, `PROXY-DECODE-GEN-${genCount}`);
+    return { status: 'ready' as const, ...ready, reused: false };
+  });
+
+  const host = new WorkbenchHostController({
+    config,
+    hashProxyFileHandle: hashProxySpy,
+    ensureVideoProxy: ensureProxySpy,
+  });
+  const handle = createMediaProtocolHandler((kind, assetId, signal) =>
+    host.resolveMediaStream(kind, assetId, signal),
+  );
+
+  try {
+    await host.dispatch({ type: 'create_work', title: '代理解码失败上报测试', directory: workDir });
+    mkdirSync(join(workDir, 'assets'), { recursive: true });
+    writeFileSync(join(workDir, 'assets', 'clip.mp4'), sourceText);
+    const asset = AssetRecordSchema.parse({
+      id: 'vid-report',
+      kind: 'video',
+      sha256: sourceSha,
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/clip.mp4' },
+    });
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-report']?.status).toBe('ready'),
+    );
+
+    // 预热会话内哈希缓存
+    const warmRes = await handle(new Request('linetest-media://proxy/vid-report'));
+    expect(warmRes.status).toBe(200);
+    expect(hashProxySpy).toHaveBeenCalledTimes(1);
+
+    // 1. assetId 不属于当前作品或 sourceSha256 不一致 -> 静默忽略，不触发哈希也不改状态
+    await host.reportProxyDecodeFailure({ assetId: 'unknown-asset', sourceSha256: sourceSha });
+    await host.reportProxyDecodeFailure({ assetId: 'vid-report', sourceSha256: 'b'.repeat(64) });
+    expect(hashProxySpy).toHaveBeenCalledTimes(1);
+    expect(host.getSnapshot().videoProxies['vid-report']?.status).toBe('ready');
+
+    // 2. 代理被原地同大小改写后收到上报 -> 强制重新哈希发现不一致 -> 走 handleProxyCorruption 删除并重建 1 次
+    const fd = openSync(proxyFile, 'r+');
+    try {
+      writeSync(fd, Buffer.from('BAD!'), 0, 4, 0);
+    } finally {
+      closeSync(fd);
+    }
+    await host.reportProxyDecodeFailure({ assetId: 'vid-report', sourceSha256: sourceSha });
+    expect(hashProxySpy).toHaveBeenCalledTimes(2);
+    await vi.waitFor(() => expect(ensureProxySpy).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies['vid-report']?.status).toBe('ready'),
+    );
+
+    // 3. 新代理文件完好（哈希一致）但 Chromium 仍报解码失败 -> 强制哈希通过后置 failed（原因固定），不删文件也不重建
+    await host.reportProxyDecodeFailure({ assetId: 'vid-report', sourceSha256: sourceSha });
+    expect(hashProxySpy).toHaveBeenCalledTimes(3);
+    expect(host.getSnapshot().videoProxies['vid-report']).toEqual({
+      status: 'failed',
+      sourceSha256: sourceSha,
+      reason: '代理无法在预览中解码',
+    });
+    expect(existsSync(proxyFile)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(ensureProxySpy).toHaveBeenCalledTimes(2);
   } finally {
     await host.close();
   }

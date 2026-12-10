@@ -74,6 +74,8 @@ export const LINETEST_MEDIA_SCHEME = 'linetest-media' as const;
 export const VideoProxyIndexSchema = z.strictObject({
   version: z.literal(2),
   sourceSha256: AssetRecordSchema.shape.sha256,
+  /** 代理视频文件自身的 SHA-256（64 位小写十六进制）；旧版索引缺省时触发升级重新生成。 */
+  proxySha256: AssetRecordSchema.shape.sha256.optional(),
   proxySizeBytes: z.int().positive(),
   sourceWidthPx: z.int().positive(),
   sourceHeightPx: z.int().positive(),
@@ -88,6 +90,14 @@ export const VideoProxyIndexSchema = z.strictObject({
 });
 /** 720p 预览代理帧映射与原件分辨率索引。 */
 export type VideoProxyIndex = z.infer<typeof VideoProxyIndexSchema>;
+
+/** 渲染进程在视频代理触发永久解码失败时向主进程上报复核的结构化载荷。 */
+export const ProxyDecodeFailureReportSchema = z.strictObject({
+  assetId: IdSchema,
+  sourceSha256: AssetRecordSchema.shape.sha256,
+});
+/** 代理解码失败上报载荷。 */
+export type ProxyDecodeFailureReport = z.infer<typeof ProxyDecodeFailureReportSchema>;
 
 /** 单个视频素材在当前打开作品中的预览代理状态；仅携带轻量摘要，大帧表按需经只读桥读取。 */
 export const VideoProxyStateSchema = z.discriminatedUnion('status', [
@@ -724,6 +734,8 @@ export interface DesktopBridgeApi {
   readAsset?(assetId: string): Promise<{ mimeType: string; bytes: Uint8Array }>;
   /** 读取当前作品已就绪视频代理的 v2 帧映射与原件分辨率索引；未就绪或失效时拒绝。 */
   readVideoProxyIndex?(assetId: string): Promise<VideoProxyIndex>;
+  /** 渲染进程遇到代理永久解码失败时通知主进程强制复核代理指纹；无效或过期上报静默忽略。 */
+  reportProxyDecodeFailure?(report: ProxyDecodeFailureReport): Promise<void>;
   /** 读取已登记作品或课程的封面（优先自定义封面，缺省抽取第一帧；空作品返回 null）。 */
   readProjectCover?(kind: ProjectCoverKind, directory: string): Promise<ProjectCover | null>;
   /** 读取并编译当前作品引用的自定义画面纯 JS 源码，仅限 `scenes/` 与试看暂存区。 */

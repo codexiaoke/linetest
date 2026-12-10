@@ -32,6 +32,11 @@ import {
   resolveAudioMix,
 } from '../renderer/features/preview/audio-schedule.js';
 import { safeExportTitle } from './export-path.js';
+import {
+  ExportTimingRecorder,
+  isExportTimingEnvEnabled,
+  type ExportTimingReport,
+} from './export-timing.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import { workPath } from './acp-policy.js';
 import { AppConfigStore } from './config-store.js';
@@ -44,6 +49,7 @@ import {
 import { wavFileDuration } from './wav.js';
 
 export { verifyFfmpegLicenseBanner } from './ffmpeg-license.js';
+export type { ExportTimingReport } from './export-timing.js';
 
 const run = promisify(execFile);
 
@@ -327,26 +333,43 @@ async function writeFrames(
   preferFastCanvasEncode = false,
   startFrame = 0,
   endFrame = scenes.totalFrames,
+  timing?: ExportTimingRecorder,
 ) {
   const safeStart = Math.max(0, startFrame);
   const safeEnd = Math.max(safeStart + 1, endFrame);
   const total = safeEnd - safeStart;
+  timing?.setTotalFrames(total);
   let previousHtml: string | undefined, png: Buffer | undefined;
   for (let offset = 0; offset < total; offset++) {
     const index = safeStart + offset;
     signal.throwIfAborted();
-    const frame = await scenes.evaluateAt(index, 'export', rasterizer.callPage);
+    const frame = timing
+      ? await timing.measure('evalFrameMs', () =>
+          scenes.evaluateAt(index, 'export', rasterizer.callPage),
+        )
+      : await scenes.evaluateAt(index, 'export', rasterizer.callPage);
     if (preferFastCanvasEncode && safeStart === 0 && (await frame.encodeSurface())) {
       // 通用位图复用只覆盖连续的通用静帧；从直通切回时重新提交 PNG。
       previousHtml = undefined;
       png = undefined;
+      timing?.recordRenderedFrame();
     } else {
       const html = await frame.renderHtml();
       // Chromium 静止时可能没有新 paint；重复送入同一位图，不能据重绘次数推算时长。
       const changed = html !== previousHtml;
-      if (changed || !png) png = await rasterizer.capture(html);
+      if (changed || !png) {
+        png = await rasterizer.capture(html);
+        timing?.recordRenderedFrame();
+      } else {
+        timing?.recordReusedFrame();
+      }
       signal.throwIfAborted();
-      await write(offset, png, changed);
+      const currentPng = png;
+      if (timing) {
+        await timing.measure('pipeWriteMs', () => write(offset, currentPng, changed));
+      } else {
+        await write(offset, currentPng, changed);
+      }
       previousHtml = html;
     }
     progress((offset + 1) / total);
@@ -365,39 +388,242 @@ type ExportContext = {
   rasterizer?: RasterizerFactory | undefined;
   startFrame: number;
   endFrame: number;
+  timing?: ExportTimingRecorder | undefined;
 };
 
-async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
-  const { preset, signal } = ctx;
-  const video = await withHeartbeat(ctx.heartbeat, signal, () =>
-    videoEncoder(ffmpeg, preset, signal),
-  );
-  signal.throwIfAborted();
-  const child = spawn(
-    ffmpeg.command,
-    [
-      '-hide_banner',
-      '-loglevel',
-      'error',
-      '-progress',
-      'pipe:1',
-      '-y',
+/** FFmpeg 原始像素管道的异步写队列上限（帧数与字节数），实现截帧与写管流水线并行同时严控内存。 */
+const MAX_PIPE_IN_FLIGHT_WRITES = 4;
+const MAX_PIPE_PENDING_BYTES = 48 * 1024 * 1024;
+
+/** FFmpeg 视频标准输入管道模式：`raw-bgra` 为原始像素零 PNG 极速路径，`png` 为兼容回退路径。 */
+export type FfmpegVideoPipeFormat = 'raw-bgra' | 'png';
+
+/** 构造 FFmpeg 视频标准输入参数，确保 `raw-bgra` 与 `png` 两种管道均使用精确有理数帧率。 */
+export function buildFfmpegVideoInputArgs(
+  preset: ExportPreset,
+  format: FfmpegVideoPipeFormat,
+): string[] {
+  const fps = `${preset.fps.numerator}/${preset.fps.denominator}`;
+  if (format === 'raw-bgra') {
+    return [
       '-f',
-      'image2pipe',
-      '-vcodec',
-      'png',
+      'rawvideo',
+      '-pix_fmt',
+      'bgra',
+      '-s',
+      `${preset.widthPx}x${preset.heightPx}`,
       '-r',
-      preset.fps.numerator + '/' + preset.fps.denominator,
+      fps,
       '-i',
       '-',
-      ...audioArgs(ctx.audio, normalizationTarget(preset)),
-      ...video,
-      '-pix_fmt',
-      'yuv420p',
-      '-movflags',
-      '+faststart',
-      ctx.temp,
-    ],
+    ];
+  }
+  return ['-f', 'image2pipe', '-vcodec', 'png', '-r', fps, '-i', '-'];
+}
+
+/**
+ * 有界异步管道写入器：在不超过 `maxInFlight` 帧与 `maxPendingBytes` 字节的前提下，
+ * 允许渲染下一帧与写入当前帧到 FFmpeg stdin 流水线重叠；取消或写入失败时立即中止并不留未处理拒绝。
+ */
+function createBoundedPipeWriter(
+  stdin: NodeJS.WritableStream,
+  signal: AbortSignal,
+  maxInFlight = MAX_PIPE_IN_FLIGHT_WRITES,
+  maxPendingBytes = MAX_PIPE_PENDING_BYTES,
+) {
+  const queue: Promise<void>[] = [];
+  let pendingBytes = 0;
+  let firstError: Error | undefined;
+
+  const waitWithAbort = (promise: Promise<void>): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      if (signal.aborted) {
+        reject(signal.reason);
+        return;
+      }
+      const onAbort = () => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      promise.then(
+        () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve();
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+      );
+    });
+
+  return {
+    async write(chunk: Buffer): Promise<void> {
+      if (firstError) throw firstError;
+      signal.throwIfAborted();
+      while (
+        queue.length >= maxInFlight ||
+        (queue.length > 0 && pendingBytes + chunk.byteLength > maxPendingBytes)
+      ) {
+        const oldest = queue[0];
+        if (!oldest) break;
+        await waitWithAbort(oldest);
+        if (firstError) throw firstError;
+      }
+      signal.throwIfAborted();
+      pendingBytes += chunk.byteLength;
+      const task = new Promise<void>((resolve, reject) => {
+        stdin.write(chunk, (error) => {
+          pendingBytes = Math.max(0, pendingBytes - chunk.byteLength);
+          const idx = queue.indexOf(task);
+          if (idx >= 0) queue.splice(idx, 1);
+          if (error) {
+            firstError ??= error;
+            reject(error);
+          } else {
+            resolve();
+          }
+        });
+      });
+      // 防止取消或后续帧失败时队内并发写触发 unhandledRejection。
+      task.catch(() => {});
+      queue.push(task);
+    },
+    async flush(): Promise<void> {
+      while (queue.length > 0) {
+        const oldest = queue[0];
+        if (!oldest) break;
+        await waitWithAbort(oldest);
+        if (firstError) throw firstError;
+      }
+      if (firstError) throw firstError;
+      signal.throwIfAborted();
+    },
+  };
+}
+
+/** 构造 FFmpeg 完整命令行参数（供生产编码与单元测试共用）。 */
+export function buildFfmpegEncodeArgs(
+  preset: ExportPreset,
+  pipeFormat: FfmpegVideoPipeFormat,
+  audio: AudioInput[],
+  videoEncoderArgs: readonly string[],
+  tempPath: string,
+): string[] {
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-progress',
+    'pipe:1',
+    '-y',
+    ...buildFfmpegVideoInputArgs(preset, pipeFormat),
+    ...audioArgs(audio, normalizationTarget(preset)),
+    ...videoEncoderArgs,
+    '-pix_fmt',
+    'yuv420p',
+    '-movflags',
+    '+faststart',
+    tempPath,
+  ];
+}
+
+function unwrapRawCapture(result: Buffer | { readonly bytes: Buffer; readonly reused: boolean }): {
+  bytes: Buffer;
+  reused: boolean;
+} {
+  return Buffer.isBuffer(result) ? { bytes: result, reused: false } : result;
+}
+
+function raceAbort<T>(signal: AbortSignal, task: Promise<T>): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    task.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+async function writeFramesRaw(
+  scenes: Scenes,
+  rasterizer: FrameRasterizer,
+  captureRaw: NonNullable<FrameRasterizer['captureRaw']>,
+  signal: AbortSignal,
+  write: (frame: number, bytes: Buffer, changed: boolean) => Promise<void>,
+  progress: (fraction: number) => void,
+  startFrame = 0,
+  endFrame = scenes.totalFrames,
+  timing?: ExportTimingRecorder,
+) {
+  const safeStart = Math.max(0, startFrame);
+  const safeEnd = Math.max(safeStart + 1, endFrame);
+  const total = safeEnd - safeStart;
+  timing?.setTotalFrames(total);
+  let previousHtml: string | undefined;
+  let cachedBytes: Buffer | undefined;
+  for (let offset = 0; offset < total; offset++) {
+    const index = safeStart + offset;
+    signal.throwIfAborted();
+    const frame = timing
+      ? await timing.measure('evalFrameMs', () =>
+          scenes.evaluateAt(index, 'export', rasterizer.callPage),
+        )
+      : await scenes.evaluateAt(index, 'export', rasterizer.callPage);
+    const inlinePlan = await frame.renderInlinePlan();
+    let changed: boolean;
+    if (inlinePlan && inlinePlan.surfaces.length > 0) {
+      // 含动态 Canvas 2D / Three.js 表面：在离屏页就地挂载绘制并直接抓取原始 BGRA；
+      // 若外层 HTML 与全部表面逐像素未变，直接复用上一帧 BGRA 位图跳过 paint 与读回。
+      const captured = unwrapRawCapture(await captureRaw(inlinePlan.html, inlinePlan.surfaces));
+      cachedBytes = captured.bytes;
+      previousHtml = undefined;
+      changed = !captured.reused;
+      if (captured.reused) timing?.recordReusedFrame();
+      else timing?.recordRenderedFrame();
+    } else {
+      const html = inlinePlan ? inlinePlan.html : await frame.renderHtml();
+      changed = html !== previousHtml;
+      if (changed || !cachedBytes) {
+        const captured = unwrapRawCapture(await captureRaw(html));
+        cachedBytes = captured.bytes;
+        if (captured.reused) timing?.recordReusedFrame();
+        else timing?.recordRenderedFrame();
+      } else {
+        timing?.recordReusedFrame();
+      }
+      previousHtml = html;
+    }
+    signal.throwIfAborted();
+    const currentBytes = cachedBytes;
+    if (timing) {
+      await timing.measure('pipeWriteMs', () => write(offset, currentBytes, changed));
+    } else {
+      await write(offset, currentBytes, changed);
+    }
+    progress((offset + 1) / total);
+  }
+}
+
+async function spawnFfmpegAndEncode(
+  ffmpeg: Ffmpeg,
+  ctx: ExportContext,
+  video: readonly string[],
+  rasterizer: FrameRasterizer,
+  pipeFormat: FfmpegVideoPipeFormat,
+  registerCleanup?: (cleanup: () => Promise<void>) => void,
+) {
+  const { preset, signal, timing } = ctx;
+  timing?.setPipeline(pipeFormat === 'raw-bgra' ? 'ffmpeg-raw-bgra' : 'ffmpeg-png');
+  const child = spawn(
+    ffmpeg.command,
+    buildFfmpegEncodeArgs(preset, pipeFormat, ctx.audio, video, ctx.temp),
     { env: ffmpeg.env, stdio: ['pipe', 'pipe', 'pipe'] },
   );
   // 消费 FFmpeg 进度输出并顺带触发心跳，避免 stdout 缓冲区写满阻塞子进程。
@@ -428,11 +654,36 @@ async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
     forceKill = setTimeout(() => child.kill('SIGKILL'), 500);
   };
   active.addEventListener('abort', stop, { once: true });
+  registerCleanup?.(async () => {
+    stop();
+    await closed;
+    clearTimeout(forceKill);
+  });
   try {
-    await withRasterizer(
-      preset,
-      active,
-      (rasterizer) =>
+    if (pipeFormat === 'raw-bgra' && rasterizer.captureRaw) {
+      const writer = createBoundedPipeWriter(child.stdin, active);
+      await raceAbort(
+        active,
+        writeFramesRaw(
+          ctx.scenes,
+          rasterizer,
+          rasterizer.captureRaw,
+          active,
+          (_index, bytes) => writer.write(bytes),
+          ctx.progress,
+          ctx.startFrame,
+          ctx.endFrame,
+          timing,
+        ),
+      );
+      if (timing) {
+        await timing.measure('pipeWriteMs', () => writer.flush());
+      } else {
+        await writer.flush();
+      }
+    } else {
+      await raceAbort(
+        active,
         writeFrames(
           ctx.scenes,
           rasterizer,
@@ -445,12 +696,15 @@ async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
           false,
           ctx.startFrame,
           ctx.endFrame,
+          timing,
         ),
-      ctx.rasterizer,
-    );
+      );
+    }
     child.stdin.end();
     // 收尾阶段包含编码器排空、混音、loudnorm 响度归一化与 +faststart 重排，帧进度已停止增长，持续心跳保活。
-    await withHeartbeat(ctx.heartbeat, active, () => closed);
+    await withHeartbeat(ctx.heartbeat, active, () =>
+      timing ? timing.measure('finalizeMs', () => closed) : closed,
+    );
     active.throwIfAborted();
   } catch (error) {
     stop();
@@ -465,8 +719,74 @@ async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
   }
 }
 
+async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
+  const { preset, signal, timing } = ctx;
+  const video = await withHeartbeat(ctx.heartbeat, signal, () =>
+    timing
+      ? timing.measure('prepareMs', () => videoEncoder(ffmpeg, preset, signal))
+      : videoEncoder(ffmpeg, preset, signal),
+  );
+  signal.throwIfAborted();
+  let usedRawFastPath = false;
+  let pendingChildCleanup: (() => Promise<void>) | undefined;
+  const registerCleanup = (cleanup: () => Promise<void>) => {
+    pendingChildCleanup = cleanup;
+  };
+  const drainChild = async () => {
+    const cleanup = pendingChildCleanup;
+    pendingChildCleanup = undefined;
+    if (cleanup) await cleanup();
+  };
+  try {
+    await withRasterizer(
+      preset,
+      signal,
+      async (rasterizer) => {
+        if (typeof rasterizer.captureRaw === 'function') {
+          usedRawFastPath = true;
+          await spawnFfmpegAndEncode(ffmpeg, ctx, video, rasterizer, 'raw-bgra', registerCleanup);
+        } else {
+          await spawnFfmpegAndEncode(ffmpeg, ctx, video, rasterizer, 'png', registerCleanup);
+        }
+      },
+      ctx.rasterizer,
+      timing,
+    );
+    pendingChildCleanup = undefined;
+  } catch (error) {
+    // 无论取消、超时还是异常，必须先等 FFmpeg 子进程彻底退出再清理临时文件或回退。
+    await drainChild();
+    signal.throwIfAborted();
+    if (!usedRawFastPath) throw error;
+    // 新原始像素路径异常时自动回退旧 PNG 管道并记录原因，保障成片可靠产出。
+    const reason = error instanceof Error ? error.message : String(error);
+    timing?.setFallbackReason(reason);
+    process.stderr.write(
+      `[linetest-export] 原始 BGRA 极速导出路径失败，自动回退 PNG 管道：${reason}\n`,
+    );
+    ctx.heartbeat?.();
+    rmSync(ctx.temp, { force: true });
+    closeSync(openSync(ctx.temp, 'wx', 0o600));
+    try {
+      await withRasterizer(
+        preset,
+        signal,
+        (rasterizer) =>
+          spawnFfmpegAndEncode(ffmpeg, ctx, video, rasterizer, 'png', registerCleanup),
+        ctx.rasterizer,
+        timing,
+      );
+      pendingChildCleanup = undefined;
+    } catch (fallbackError) {
+      await drainChild();
+      throw fallbackError;
+    }
+  }
+}
+
 async function encodeWithWebCodecs(ctx: ExportContext) {
-  const { preset, signal } = ctx;
+  const { preset, signal, timing } = ctx;
+  timing?.setPipeline('webcodecs');
   try {
     await withRasterizer(
       preset,
@@ -500,9 +820,10 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
           preset.preferFastCanvasEncode !== false,
           ctx.startFrame,
           ctx.endFrame,
+          timing,
         );
         // 音频加载、OfflineAudioContext 离线混音、响度归一化、MP4 封装收尾与分块读取不推进帧进度，定期心跳保活。
-        await withHeartbeat(ctx.heartbeat, signal, async () => {
+        const finalize = async () => {
           // 音频在全部视频帧送完后再装入 OfflineAudioContext，降低长视频导出期间的峰值内存占用。
           for (const { path, clip } of ctx.audio) {
             ctx.heartbeat?.();
@@ -520,9 +841,13 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
             if (bytes.length !== length) throw new Error('MP4 数据传输不完整');
             appendFileSync(ctx.temp, bytes);
           }
-        });
+        };
+        await withHeartbeat(ctx.heartbeat, signal, () =>
+          timing ? timing.measure('finalizeMs', finalize) : finalize(),
+        );
       },
       ctx.rasterizer,
+      timing,
     );
   } catch (error) {
     signal.throwIfAborted();
@@ -560,10 +885,17 @@ export async function exportWorkToMp4(
     clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
     stagedSources?: ReadonlyMap<string, string>;
     heartbeat?: () => void;
+    /** 可选开启阶段计时；开启或设置 `LINETEST_EXPORT_TIMING=1` 后，导出完成时经 `onTiming` 回传耗时分布。 */
+    timingEnabled?: boolean;
+    onTiming?: (report: ExportTimingReport) => void;
   } = {},
 ): Promise<string> {
   signal.throwIfAborted();
   const heartbeat = options.heartbeat;
+  const timing =
+    options.timingEnabled || options.onTiming || isExportTimingEnvEnabled()
+      ? new ExportTimingRecorder()
+      : undefined;
   const path = outputPath
     ? resolve(outputPath)
     : defaultOutputPath(workDirectory, work.metadata.title);
@@ -571,38 +903,45 @@ export async function exportWorkToMp4(
   // 宿主显式传 null 表示已清空偏好，不再次读取磁盘；旧调用方仍可省略配置。
   const preferredFfmpeg =
     options.ffmpegPath === undefined ? new AppConfigStore().read().ffmpegPath : options.ffmpegPath;
-  const ffmpeg = await withHeartbeat(heartbeat, signal, () =>
-    findVerifiedFfmpeg(preferredFfmpeg ?? undefined, signal),
-  );
-  const scenes = await withHeartbeat(heartbeat, signal, () =>
-    prepareOffscreenFrames(
-      { ...work, fps: preset.fps },
-      preset,
-      signal,
-      workDirectory,
-      true,
-      ffmpeg,
-      options.stagedSources,
-    ),
-  );
-  const startFrame = Math.max(0, options.clipWindow?.startFrame ?? 0);
-  const endFrame = Math.max(startFrame + 1, options.clipWindow?.endFrame ?? scenes.totalFrames);
-  const rawAudio =
-    options.clipWindow?.includeAudio === false
-      ? []
-      : await withHeartbeat(heartbeat, signal, () =>
-          audioInputs(work, scenes.prepared, workDirectory, signal, ffmpeg, heartbeat),
-        );
-  const rate = preset.fps.denominator > 0 ? preset.fps.numerator / preset.fps.denominator : 30;
-  const audio = options.clipWindow
-    ? sliceAudioInputsForWindow(rawAudio, startFrame / rate, endFrame / rate)
-    : rawAudio;
+  const prepareStage = async () => {
+    const ffmpeg = await withHeartbeat(heartbeat, signal, () =>
+      findVerifiedFfmpeg(preferredFfmpeg ?? undefined, signal),
+    );
+    const scenes = await withHeartbeat(heartbeat, signal, () =>
+      prepareOffscreenFrames(
+        { ...work, fps: preset.fps },
+        preset,
+        signal,
+        workDirectory,
+        true,
+        ffmpeg,
+        options.stagedSources,
+        timing,
+      ),
+    );
+    const startFrame = Math.max(0, options.clipWindow?.startFrame ?? 0);
+    const endFrame = Math.max(startFrame + 1, options.clipWindow?.endFrame ?? scenes.totalFrames);
+    const rawAudio =
+      options.clipWindow?.includeAudio === false
+        ? []
+        : await withHeartbeat(heartbeat, signal, () =>
+            audioInputs(work, scenes.prepared, workDirectory, signal, ffmpeg, heartbeat),
+          );
+    const rate = preset.fps.denominator > 0 ? preset.fps.numerator / preset.fps.denominator : 30;
+    const audio = options.clipWindow
+      ? sliceAudioInputsForWindow(rawAudio, startFrame / rate, endFrame / rate)
+      : rawAudio;
+    return { ffmpeg, scenes, startFrame, endFrame, audio };
+  };
+  const { ffmpeg, scenes, startFrame, endFrame, audio } = timing
+    ? await timing.measure('prepareMs', prepareStage)
+    : await prepareStage();
   signal.throwIfAborted();
   mkdirSync(dirname(path), { recursive: true });
   const temp = join(dirname(path), '.' + basename(path) + '.' + randomUUID() + '.tmp.mp4');
   closeSync(openSync(temp, 'wx', 0o600));
   try {
-    const ctx = {
+    const ctx: ExportContext = {
       scenes,
       preset,
       audio,
@@ -614,6 +953,7 @@ export async function exportWorkToMp4(
       rasterizer: options.rasterizer,
       startFrame,
       endFrame,
+      timing,
     };
     if (ffmpeg) await encodeWithFfmpeg(ffmpeg, ctx);
     else await encodeWithWebCodecs(ctx);
@@ -627,6 +967,13 @@ export async function exportWorkToMp4(
       closeSync(fd);
     }
     renameSync(temp, path);
+    if (timing) {
+      const report = timing.snapshot();
+      options.onTiming?.(report);
+      if (isExportTimingEnvEnabled() && !options.onTiming) {
+        process.stderr.write('[linetest-export-timing] ' + JSON.stringify(report) + '\n');
+      }
+    }
     return path;
   } finally {
     // 成功后临时名已消失；取消和失败只清理本任务的文件，保留原有成片。

@@ -228,6 +228,41 @@ export const PrincipleTimelineAnnotationSchema = z
   })
   .describe('单个时间点标注');
 
+/** 时间线节拍揭示粒度：`lane` 按泳道/对比组揭示（默认），`segment` 按段全局顺序逐段揭示。 */
+export const PrincipleTimelineStepModeSchema = z
+  .enum(['lane', 'segment'], {
+    error: 'stepMode 必须为 lane 或 segment 之一',
+  })
+  .describe(
+    '节拍揭示粒度：lane 按泳道/对比组揭示（默认），segment 按全部泳道中的时间段全局顺序逐段揭示',
+  );
+
+/** 时间线节拍揭示粒度类型。 */
+export type PrincipleTimelineStepMode = z.infer<typeof PrincipleTimelineStepModeSchema>;
+
+/** 可选累计计时 HUD 配置：实时展示当前已揭示进度对应的累计时间。 */
+export const PrincipleTimelineElapsedHudSchema = z
+  .union(
+    [
+      z.boolean({ error: 'elapsedHud 必须为布尔值或配置对象' }),
+      z.strictObject({
+        show: z.boolean({ error: 'elapsedHud.show 必须为布尔值' }).optional(),
+        label: z
+          .string({ error: 'elapsedHud.label 必须为字符串' })
+          .trim()
+          .min(1, 'elapsedHud.label 若提供则不能为空')
+          .max(16, 'elapsedHud.label 长度不能超过 16 字')
+          .optional()
+          .describe('可选累计计时 HUD 标签，缺省为「累计耗时」'),
+      }),
+    ],
+    { error: 'elapsedHud 必须为布尔值或包含 show / label 的配置对象' },
+  )
+  .describe('可选累计计时 HUD：设为 true 或 { label } 在图卡顶栏实时显示当前已揭示的累计时间');
+
+/** 累计计时 HUD 配置类型。 */
+export type PrincipleTimelineElapsedHud = z.infer<typeof PrincipleTimelineElapsedHudSchema>;
+
 /**
  * 原理模板：`principle_timeline_bars`（时间线 / 甘特条）严格参数 Schema。
  *
@@ -250,6 +285,8 @@ export const PrincipleTimelineBarsPropsSchema = z
     timeAxis: PrincipleTimelineAxisSchema.optional(),
     compare: PrincipleTimelineCompareSchema.optional(),
     cursor: PrincipleTimelineCursorSchema.optional(),
+    stepMode: PrincipleTimelineStepModeSchema.optional(),
+    elapsedHud: PrincipleTimelineElapsedHudSchema.optional(),
     annotations: z
       .array(PrincipleTimelineAnnotationSchema, { error: 'annotations 必须为数组' })
       .max(4, '时间点标注最多允许 4 个')

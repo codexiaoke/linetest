@@ -8,7 +8,11 @@ import type {
   PreparedWorkScenes,
 } from './frame-types.js';
 import { evaluateEffects } from './effects.js';
-import { evaluateCustomScene, type CustomSceneSources } from './custom-scene.js';
+import {
+  evaluateCustomScene,
+  evaluateCustomSceneElements,
+  type CustomSceneSources,
+} from './custom-scene.js';
 import { clamp } from './math-sampling.js';
 import { clipLayout, evaluateMedia, frameTick } from './media.js';
 import { evaluatePrimitives } from './primitives/index.js';
@@ -96,6 +100,28 @@ function evaluateLayer(
         theme: work.theme,
         props: payload.props,
       };
+      const compiled = Object.hasOwn(customScenes, payload.path)
+        ? customScenes[payload.path]
+        : undefined;
+      const reportedElements =
+        compiled !== undefined
+          ? evaluateCustomSceneElements(
+              compiled,
+              {
+                frameIndex,
+                localFrame,
+                totalFrames,
+                progress,
+                timeSec,
+                width: box.width,
+                height: box.height,
+                fps: work.fps,
+                theme: work.theme,
+                props: payload.props,
+              },
+              runtime,
+            )
+          : undefined;
       layer.elements = [
         {
           id: clip.id,
@@ -107,6 +133,21 @@ function evaluateLayer(
           actions: [],
           parts: [],
         },
+        ...(reportedElements ?? []).map((item) => ({
+          id: item.id === clip.id ? `${clip.id}:content` : item.id,
+          kind: 'custom_scene' as const,
+          box: {
+            x: box.x + item.box.x,
+            y: box.y + item.box.y,
+            width: item.box.width,
+            height: item.box.height,
+          },
+          width: item.box.width,
+          height: item.box.height,
+          opacity: 1,
+          actions: [],
+          parts: [],
+        })),
       ];
     } else {
       const compiled = Object.hasOwn(customScenes, payload.path)

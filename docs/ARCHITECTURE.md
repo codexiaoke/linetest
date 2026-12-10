@@ -165,13 +165,13 @@ linetest/
 为解决通用视觉原语表现力有限、而导演从零手写 Canvas 2D 动画成本过高的问题，系统在 `SCENE_TEMPLATE_CATALOG` 基础上引入**原理模板库**，通过结构化 JSON 参数直接生成帧确定性的教学动画：
 
 - **目录分组（`category: 'stage' | 'principle'`）**：`packages/contracts/src/ipc.ts` 的 `SCENE_TEMPLATE_CATALOG` 为每条模板声明分组，现有 7 套片头/舞台模板标记为 `stage`，参数化教学模板标记为 `principle`（现有 6 套：`principle_token_stream` Token 序列流水线、`principle_formula_stage` 公式推演舞台、`principle_matrix_grid` 矩阵与掩码网格、`principle_distribution_compare` 分布对比与正残差归一化、`principle_param_sweep` 参数扫描曲线、`principle_timeline_bars` 时间线与同比例尺甘特对比），左侧元素库自动按分组呈现「原理模板」与「3D 与动效舞台」。
-- **严格参数校验注册表（`packages/contracts/src/principle-templates.ts`）**：每个原理模板在 `PRINCIPLE_TEMPLATE_PROP_SCHEMAS` 中登记独立的 `z.strictObject` 参数 Schema（附带中文 `describe` 与字段级错误文案）。`propose_scene_template` 与 `propose_storyboard_draft` 在目标模板属于 `principle` 时强制执行 `validatePrincipleTemplateProps`，缺字段、类型不符、越界或非单调节拍均返回字段级中文报错供 AI 导演即时修正；`stage` 舞台模板的原有浅合并校验行为保持不变。
-- **共用节拍时间轴（`beats` 约定）**：所有原理模板均接受可选 `beats: number[]`（单位秒，相对当前片段起点，单调不减），定义每一步视觉揭示时刻。若已存在旁白词级时间戳，导演按 `(word.startTick - clip.range.startTick) / 60000` 换算为节拍秒数；缺省或长度不足时由 `resolvePrincipleBeats` 按片段总时长均分补齐。严格保证 `timeSec < beats[i]` 时第 `i` 步未揭示、`timeSec > beats[i]` 时平滑揭示。
-- **共享 Canvas 2D 绘图工具集与响应式底座（`apps/desktop/src/main/principle-templates.ts`）**：所有原理模板源码统一前置拼接 `PRINCIPLE_SHARED_PRELUDE`，内置：
-  1. 自动缩字与多行折行文本（`fitSize` / `text` / `wrappedText`）、圆角盒与高亮光环描边（`box` / `highlightStroke`）、芯片（`chip`）、连线与箭头（`line` / `dot` / `arrow`）；
-  2. 确定性缓动 `ramp` 与节拍求值 `__pBeatProgress`（零随机数、零挂钟时间，仅消费 `ctx.timeSec` / `ctx.progress`）；
+- **严格参数校验注册表（`packages/contracts/src/principle-templates.ts`）**：每个原理模板在 `PRINCIPLE_TEMPLATE_PROP_SCHEMAS` 中登记独立的 `z.strictObject` 参数 Schema（附带中文 `describe` 与字段级错误文案），同时在 `PRINCIPLE_TEMPLATE_STAGED_SCHEMAS` 自动派生通用多状态 `stages` Schema（最多 8 个阶段，按 `at` 秒严格递增，每个阶段复用同一单阶段严格 Schema 并输出带阶段序号的中文字段报错）。`propose_scene_template` 与 `propose_storyboard_draft` 在目标模板属于 `principle` 时强制执行 `validatePrincipleTemplateProps`，缺字段、类型不符、越界、非单调节拍或非严格递增阶段均返回字段级中文报错供 AI 导演即时修正；`stage` 舞台模板的原有浅合并校验行为保持不变。
+- **共用节拍时间轴与多阶段推进（`beats` / `stages` 约定）**：所有原理模板均接受可选 `beats: number[]`（单位秒，相对当前片段起点，单调不减），定义每一步视觉揭示时刻。若已存在旁白词级时间戳，导演按 `(word.startTick - clip.range.startTick) / 60000` 换算为节拍秒数；缺省或长度不足时由 `resolvePrincipleBeats` 按片段总时长均分补齐。严格保证 `timeSec < beats[i]` 时第 `i` 步未揭示、`timeSec > beats[i]` 时平滑揭示。多状态长镜头支持传入 `props: { stages: [{ at, props }, ...] }`，底座统一按 `timeSec` 确定性选取当前阶段、以该阶段起点为零点驱动其 `beats`，并在相邻阶段间执行固定 0.45 秒确定性交叉淡化（各模板主体源码零侵入）。
+- **共享 Canvas 2D 绘图工具集、字幕净空推导与内容框上报（`apps/desktop/src/main/principle-templates.ts`）**：所有原理模板源码统一前置拼接 `PRINCIPLE_SHARED_PRELUDE` 并经底座包装导出 `renderFrame` 与 `measureElements`，内置：
+  1. 自动缩字与多行折行文本（`fitSize` / `text` / `wrappedText`）、紧致上下标公式渲染（`__pParseMath` / `__pDrawMath`，供 `principle_formula_stage` 与 `principle_param_sweep` 侧栏公式块共用）、圆角盒与高亮光环描边（`box` / `highlightStroke`）、芯片（`chip`）、连线与箭头（`line` / `dot` / `arrow`）；
+  2. 确定性缓动 `ramp`、节拍求值 `__pBeatProgress` 与多阶段调度 `__pRenderWithStages`（零随机数、零挂钟时间，仅消费 `ctx.timeSec` / `ctx.progress`）；
   3. 主题色派生 `__pDeriveTheme`：基于作品 `theme.background` / `foreground` / `accent` 自动判别明暗底并派生高对比度面板色、边线色、通过绿（`positive`）、拒绝红（`negative`）、警示黄（`warning`）与信息蓝（`info`），与工作台界面主题严格隔离；
-  4. 横竖屏安全网格 `__pLayout`：按画幅比例自动切分标题区与主内容区，底部固定为字幕预留 18%（16:9 横屏）或 20%（9:16 竖屏）净空，并导出配套纯布局函数供自动化安全区单测验证。
+  4. 横竖屏安全网格 `__pLayout` 与 `measureElements` 上报：底部字幕净空由 `@linetest/scene-runtime` 导出的 `computeSubtitleOccupiedBounds`（基于 `safeArea` 与 `paginateSubtitle` 最多 2 行、全字幕样式最坏占用）加 24px@1080p 呼吸间距动态推导，竖屏同时遵守 `safeArea(9:16)` 平台左右与顶部预留区；`evalFrame` 同步调用自定义画面可选导出的纯函数 `measureElements(ctx)`，使 `inspectFrameLayout` 对主轨与叠加轨原理模板均跳过全幅容器底板误报并基于真实内容框检出越界与字幕重叠。
 - **模板文件组织**：每个模板的严格 Schema 放在 `packages/contracts/src/principle-template-<name>.ts`，Canvas 源码主体、默认参数与纯布局函数放在 `apps/desktop/src/main/principle-template-<name>.ts`，`principle-templates.ts` 只做登记；`PRINCIPLE_TEMPLATE_BUILDERS` 以 `buildCode` / `getDefaults` 惰性取值，规避子模块与底座互引时的顶层求值顺序问题。
 
 ---

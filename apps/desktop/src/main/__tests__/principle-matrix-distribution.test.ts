@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   compileCustomSceneModule,
+  computeSubtitleOccupiedBounds,
   createDeterministicRng,
   MOTION_TOOLKIT,
 } from '@linetest/scene-runtime';
@@ -16,10 +17,13 @@ import {
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { JobQueue } from '../job-queue.js';
 import { coreDomain } from '../ports.js';
+import { PRINCIPLE_SUBTITLE_GAP_PX } from '../principle-template-base.js';
 import {
   computeDistributionCompareLayout,
   computeNormalizedResidual,
   distributionCompareStepCount,
+  extractDistributionSymbol,
+  resolveDistributionSymbols,
 } from '../principle-template-distribution-compare.js';
 import {
   computeMatrixGridLayout,
@@ -221,6 +225,14 @@ const LIGHT_THEME: WorkVisualTheme = {
   subtitleStyle: 'cinema',
 };
 
+const compiledCache = new Map<
+  string,
+  {
+    readonly mod: ReturnType<typeof compileCustomSceneModule>;
+    readonly defaultProps: Readonly<Record<string, unknown>>;
+  }
+>();
+
 function renderCompiledFrame(
   templateId: 'principle_matrix_grid' | 'principle_distribution_compare',
   props: Readonly<Record<string, unknown>>,
@@ -232,15 +244,27 @@ function renderCompiledFrame(
     theme?: WorkVisualTheme;
   },
 ) {
-  const built = buildPrincipleTemplate(templateId, props);
-  const transpiled = transpileCustomSceneSource(built.code, `scenes/${templateId}.ts`, 'canvas2d');
-  const mod = compileCustomSceneModule(transpiled, 'canvas2d');
+  const cacheKey = `${templateId}:${JSON.stringify(props)}`;
+  let entry = compiledCache.get(cacheKey);
+  if (!entry) {
+    const built = buildPrincipleTemplate(templateId, props);
+    const transpiled = transpileCustomSceneSource(
+      built.code,
+      `scenes/${templateId}.ts`,
+      'canvas2d',
+    );
+    entry = {
+      mod: compileCustomSceneModule(transpiled, 'canvas2d'),
+      defaultProps: built.defaultProps,
+    };
+    compiledCache.set(cacheKey, entry);
+  }
   const recorder = createRecordingCanvas2D();
   const fps = { numerator: 30, denominator: 1 };
   const timeSec = (opts.localFrame * fps.denominator) / fps.numerator;
   const progress = opts.totalFrames > 1 ? opts.localFrame / (opts.totalFrames - 1) : 0;
   const theme = opts.theme ?? DARK_THEME;
-  mod.renderFrame({
+  entry.mod.renderFrame({
     ctx2d: recorder.ctx2d,
     clear: (color?: string) => {
       recorder.ctx2d.clearRect(0, 0, opts.width, opts.height);
@@ -260,7 +284,7 @@ function renderCompiledFrame(
     height: opts.height,
     fps,
     theme,
-    props: built.defaultProps,
+    props: entry.defaultProps,
     motion: MOTION_TOOLKIT,
     rand: createDeterministicRng(`test:${templateId}:${opts.localFrame}`),
     assets: {},
@@ -520,9 +544,9 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
 
   it('16:9 与 9:16 极限数据量布局安全区、正方格、无重叠、竖屏纵向铺满与 1080p 字号下限校验', () => {
     const viewports = [
-      { width: 1920, height: 1080, maxSafeBottomRatio: 0.82 },
-      { width: 1280, height: 720, maxSafeBottomRatio: 0.82 },
-      { width: 1080, height: 1920, maxSafeBottomRatio: 0.8 },
+      { width: 1920, height: 1080 },
+      { width: 1280, height: 720 },
+      { width: 1080, height: 1920 },
     ];
 
     const maxMatrixProps: PrincipleMatrixGridProps = {
@@ -562,10 +586,16 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
     };
 
     for (const vp of viewports) {
+      const subtitleTopPx = computeSubtitleOccupiedBounds({
+        widthPx: vp.width,
+        heightPx: vp.height,
+        aspectRatio: vp.height > vp.width ? '9:16' : '16:9',
+      }).topPx;
+      const unit = Math.min(vp.width, vp.height) / 1080;
+      const maxSafeBottom = subtitleTopPx - PRINCIPLE_SUBTITLE_GAP_PX * unit;
       for (const mp of [smallMatrixProps, maxMatrixProps]) {
         const lay = computeMatrixGridLayout(vp.width, vp.height, mp);
-        const safeBottom = vp.height * vp.maxSafeBottomRatio;
-        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(safeBottom + 0.5);
+        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(maxSafeBottom + 0.5);
         assertInsideSafe(lay.header, lay.grid.safe, 'matrix.header');
         assertInsideSafe(lay.gridFrame, lay.grid.safe, 'matrix.gridFrame');
         if (lay.rowLabelBox) assertInsideSafe(lay.rowLabelBox, lay.grid.safe, 'matrix.rowLabel');
@@ -628,13 +658,19 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
     };
 
     for (const vp of viewports) {
+      const subtitleTopPx = computeSubtitleOccupiedBounds({
+        widthPx: vp.width,
+        heightPx: vp.height,
+        aspectRatio: vp.height > vp.width ? '9:16' : '16:9',
+      }).topPx;
+      const unit = Math.min(vp.width, vp.height) / 1080;
+      const maxSafeBottom = subtitleTopPx - PRINCIPLE_SUBTITLE_GAP_PX * unit;
       for (const mode of ['bars', 'stacked'] as const) {
         const lay = computeDistributionCompareLayout(vp.width, vp.height, {
           ...maxDistProps,
           mode,
         });
-        const safeBottom = vp.height * vp.maxSafeBottomRatio;
-        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(safeBottom + 0.5);
+        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(maxSafeBottom + 0.5);
         assertInsideSafe(lay.header, lay.grid.safe, `dist(${mode}).header`);
         assertInsideSafe(lay.compareBox, lay.grid.safe, `dist(${mode}).compareBox`);
         if (lay.highlightBox)
@@ -802,5 +838,123 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
       repo.close();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('matrix_grid 分区步进模式不重复渲染分区进度徽章（仅保留顶栏状态胶囊）', () => {
+    const props: PrincipleMatrixGridProps = {
+      title: '因果掩码去重检验',
+      rows: ['R0', 'R1'],
+      cols: ['C0', 'C1'],
+      cells: ['1 x', '1 1'],
+      regions: [
+        { rowStart: 0, rowEnd: 0, colStart: 0, colEnd: 0, label: '首区', note: '说明一' },
+        { rowStart: 1, rowEnd: 1, colStart: 0, colEnd: 1, label: '次区', note: '说明二' },
+      ],
+      steps: 'region',
+      beats: [0.3, 1.5],
+    };
+    const frame = renderCompiledFrame('principle_matrix_grid', props, {
+      width: 1920,
+      height: 1080,
+      localFrame: 60,
+      totalFrames: 120,
+    });
+    expect(frame.texts.filter((t) => /分区\s*2\s*\/\s*2/.test(t))).toHaveLength(1);
+    expect(frame.texts.some((t) => t.includes('当前分区'))).toBe(false);
+  });
+
+  it('distribution_compare 残差面板自动从 series label 派生符号并支持 formulaLabel/footerNote 覆盖', () => {
+    expect(extractDistributionSymbol('目标模型 p(x)')).toBe('p');
+    expect(extractDistributionSymbol('草稿 q')).toBe('q');
+    expect(extractDistributionSymbol('基准分布')).toBe('基准分布');
+    expect(resolveDistributionSymbols('目标 p(x)', '草稿 q(x)')).toEqual(['p', 'q']);
+    expect(resolveDistributionSymbols('模型 A 分布', '模型 A 基准')).toEqual([
+      '模型 A 分布',
+      '模型 A 基准',
+    ]);
+
+    // 自动派生符号（在差值阶段 t=1.2s 验证底注，末帧验证公式，绝不出现硬编码的 a − b / a > b）
+    const derivedProps: PrincipleDistributionCompareProps = {
+      title: '符号自动派生检验',
+      categories: ['晴', '阴'],
+      series: [
+        { label: '大模型 p(x)', values: [0.3, 0.7] },
+        { label: '草稿模型 q(x)', values: [0.6, 0.4] },
+      ],
+      residual: { label: '正残差重采样', show: true },
+      beats: [0.2, 0.6, 1.0, 2.2],
+    };
+    const derivedDiffFrame = renderCompiledFrame('principle_distribution_compare', derivedProps, {
+      width: 1920,
+      height: 1080,
+      localFrame: 42,
+      totalFrames: 120,
+    });
+    expect(derivedDiffFrame.texts).toContain('计算差值 p − q');
+    expect(derivedDiffFrame.texts.some((t) => t.includes('只保留 p > q 的正差额'))).toBe(true);
+    expect(derivedDiffFrame.texts.some((t) => t.includes('a − b') || t.includes('a > b'))).toBe(
+      false,
+    );
+
+    const derivedNormFrame = renderCompiledFrame('principle_distribution_compare', derivedProps, {
+      width: 1920,
+      height: 1080,
+      localFrame: 96,
+      totalFrames: 120,
+    });
+    expect(derivedNormFrame.texts).toContain('norm(max(0, p − q))');
+    expect(derivedNormFrame.texts.some((t) => t.includes('a − b') || t.includes('a > b'))).toBe(
+      false,
+    );
+
+    // 无可提取单字母符号时回退为 label 本身
+    const fallbackProps: PrincipleDistributionCompareProps = {
+      title: '标签回退检验',
+      categories: ['晴', '阴'],
+      series: [
+        { label: '目标分布', values: [0.3, 0.7] },
+        { label: '草稿分布', values: [0.6, 0.4] },
+      ],
+      residual: { label: '正残差', show: true },
+      beats: [0.2, 0.6, 1.0, 2.2],
+    };
+    const fallbackDiffFrame = renderCompiledFrame('principle_distribution_compare', fallbackProps, {
+      width: 1920,
+      height: 1080,
+      localFrame: 42,
+      totalFrames: 120,
+    });
+    expect(fallbackDiffFrame.texts).toContain('计算差值 目标分布 − 草稿分布');
+    expect(fallbackDiffFrame.texts.some((t) => t.includes('只保留 目标分布 > 草稿分布'))).toBe(
+      true,
+    );
+    const fallbackNormFrame = renderCompiledFrame('principle_distribution_compare', fallbackProps, {
+      width: 1920,
+      height: 1080,
+      localFrame: 96,
+      totalFrames: 120,
+    });
+    expect(fallbackNormFrame.texts).toContain('norm(max(0, 目标分布 − 草稿分布))');
+
+    // 显式覆盖 formulaLabel 与 footerNote
+    const overrideProps: PrincipleDistributionCompareProps = {
+      ...derivedProps,
+      residual: {
+        label: '重采样分布',
+        show: true,
+        formulaLabel: 'p′(x) = [p(x) − q(x)]₊ / Z',
+        footerNote: '被拒三成概率按正残差补给「阴」',
+      },
+    };
+    const overrideFrame = renderCompiledFrame('principle_distribution_compare', overrideProps, {
+      width: 1920,
+      height: 1080,
+      localFrame: 90,
+      totalFrames: 120,
+    });
+    expect(overrideFrame.texts).toContain('p′(x) = [p(x) − q(x)]₊ / Z');
+    expect(overrideFrame.texts.some((t) => t.includes('被拒三成概率按正残差补给「阴」'))).toBe(
+      true,
+    );
   });
 });

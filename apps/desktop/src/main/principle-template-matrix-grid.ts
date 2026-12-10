@@ -139,11 +139,11 @@ export function computeMatrixGridLayout(
   if (portrait) {
     // 竖屏 9:16：上方网格撑满画幅宽度，下方依次排布图例条与聚焦说明卡，纵向铺满 main 区域。
     rowHeaderW = Math.round(
-      Math.min(main.width * 0.2, Math.max(108 * unit, (colCount >= 9 ? 120 : 146) * unit)),
+      Math.min(main.width * 0.2, Math.max(104 * unit, (colCount >= 9 ? 116 : 138) * unit)),
     );
-    const panelGap = Math.round(22 * unit);
-    const minLegendH = Math.round((maxDim >= 8 ? 124 : 108) * unit);
-    const minInfoH = Math.round(248 * unit);
+    const panelGap = Math.round(18 * unit);
+    const minLegendH = Math.round((maxDim >= 8 ? 112 : 96) * unit);
+    const minInfoH = Math.round(212 * unit);
     const maxGridPaneH = Math.max(240 * unit, main.height - minLegendH - minInfoH - panelGap * 2);
 
     const availCellsW = Math.max(60 * unit, main.width - rowHeaderW - rowHeaderGap - 4 * unit);
@@ -154,14 +154,14 @@ export function computeMatrixGridLayout(
 
     const matrixW = colCount * cellSize + (colCount - 1) * cellGap;
     const matrixH = rowCount * cellSize + (rowCount - 1) * cellGap;
-    const gridPaneH = Math.min(maxGridPaneH, topHeaderTotal + matrixH + Math.round(14 * unit));
+    const gridPaneH = Math.min(maxGridPaneH, topHeaderTotal + matrixH + Math.round(12 * unit));
     gridPane = { x: main.x, y: main.y, width: main.width, height: gridPaneH };
 
     const remainY = gridPane.y + gridPane.height + panelGap;
     const remainH = Math.max(minLegendH + minInfoH + panelGap, main.y + main.height - remainY);
     const legendH = Math.min(
-      Math.round(156 * unit),
-      Math.max(minLegendH, Math.round(remainH * 0.3)),
+      Math.round(140 * unit),
+      Math.max(minLegendH, Math.round(remainH * 0.28)),
     );
     const infoH = Math.max(120 * unit, main.y + main.height - (remainY + legendH + panelGap));
 
@@ -708,11 +708,11 @@ export function renderFrame(ctx) {
 
   if (portrait) {
     rowHeaderW = Math.round(
-      Math.min(main.width * 0.2, Math.max(108 * u, (colCount >= 9 ? 120 : 146) * u)),
+      Math.min(main.width * 0.2, Math.max(104 * u, (colCount >= 9 ? 116 : 138) * u)),
     );
-    const panelGap = Math.round(22 * u);
-    const minLegendH = Math.round((maxDim >= 8 ? 124 : 108) * u);
-    const minInfoH = Math.round(248 * u);
+    const panelGap = Math.round(18 * u);
+    const minLegendH = Math.round((maxDim >= 8 ? 112 : 96) * u);
+    const minInfoH = Math.round(212 * u);
     const maxGridPaneH = Math.max(240 * u, main.height - minLegendH - minInfoH - panelGap * 2);
     const availCellsW = Math.max(60 * u, main.width - rowHeaderW - rowHeaderGap - 4 * u);
     const availCellsH = Math.max(60 * u, maxGridPaneH - topHeaderTotal);
@@ -720,11 +720,11 @@ export function renderFrame(ctx) {
     const rawCellH = (availCellsH - (rowCount - 1) * cellGap) / rowCount;
     cellSize = Math.max(16, Math.floor(Math.min(rawCellW, rawCellH, Math.round(176 * u))));
     const matrixH = rowCount * cellSize + (rowCount - 1) * cellGap;
-    const gridPaneH = Math.min(maxGridPaneH, topHeaderTotal + matrixH + Math.round(14 * u));
+    const gridPaneH = Math.min(maxGridPaneH, topHeaderTotal + matrixH + Math.round(12 * u));
     gridPane = { x: main.x, y: main.y, width: main.width, height: gridPaneH };
     const remainY = gridPane.y + gridPane.height + panelGap;
     const remainH = Math.max(minLegendH + minInfoH + panelGap, main.y + main.height - remainY);
-    const legendH = Math.min(Math.round(156 * u), Math.max(minLegendH, Math.round(remainH * 0.3)));
+    const legendH = Math.min(Math.round(140 * u), Math.max(minLegendH, Math.round(remainH * 0.28)));
     const infoH = Math.max(120 * u, main.y + main.height - (remainY + legendH + panelGap));
     legendBox = { x: main.x, y: remainY, width: main.width, height: legendH };
     infoPanelBox = { x: main.x, y: legendBox.y + legendBox.height + panelGap, width: main.width, height: infoH };
@@ -1002,25 +1002,27 @@ export function renderFrame(ctx) {
       { size: secondaryFontPx, minSize: 24 * u, color: pal.muted, weight: 600, maxLines: 2 },
     );
   } else if (latestRevealedRegion) {
-    const chipLabel =
-      stepMode === 'region'
-        ? '当前分区 ' + (currentStep + 1) + ' / ' + regions.length
-        : '高亮分区';
-    const chipW = Math.min(infoInnerW, 210 * u);
-    const chipH = 38 * u;
-    pen.chip(chipLabel, infoPanelBox.x + infoPadX, infoPanelBox.y + 22 * u, chipW, chipH, {
-      fill: infoTone.bg,
-      stroke: infoTone.fg,
-      color: infoTone.fg,
-      fontSize: 24 * u,
-      minSize: 20 * u,
-      radius: chipH / 2,
-      weight: 700,
-    });
+    // 顶部状态胶囊已展示「分区 x/y」，信息卡不再重复绘制分区序号胶囊，直接呈现高亮分区标题与说明。
+    const showHighlightChip = stepMode !== 'region';
+    if (showHighlightChip) {
+      const chipW = Math.min(infoInnerW, 180 * u);
+      const chipH = 38 * u;
+      pen.chip('高亮分区', infoPanelBox.x + infoPadX, infoPanelBox.y + 22 * u, chipW, chipH, {
+        fill: infoTone.bg,
+        stroke: infoTone.fg,
+        color: infoTone.fg,
+        fontSize: 24 * u,
+        minSize: 20 * u,
+        radius: chipH / 2,
+        weight: 700,
+      });
+    }
+    const titleRatioY = showHighlightChip ? (portrait ? 0.45 : 0.36) : portrait ? 0.3 : 0.28;
+    const noteRatioY = showHighlightChip ? (portrait ? 0.76 : 0.67) : portrait ? 0.68 : 0.6;
     pen.text(
       latestRevealedRegion.label,
       infoPanelBox.x + infoPadX,
-      infoPanelBox.y + infoPanelBox.height * (portrait ? 0.45 : 0.36),
+      infoPanelBox.y + infoPanelBox.height * titleRatioY,
       {
         size: primaryFontPx,
         minSize: 36 * u,
@@ -1043,16 +1045,16 @@ export function renderFrame(ctx) {
     pen.wrappedText(
       noteText,
       infoPanelBox.x + infoPadX,
-      infoPanelBox.y + infoPanelBox.height * (portrait ? 0.76 : 0.67),
+      infoPanelBox.y + infoPanelBox.height * noteRatioY,
       infoInnerW,
-      infoPanelBox.height * 0.38,
+      infoPanelBox.height * (showHighlightChip ? 0.38 : 0.48),
       {
         size: secondaryFontPx,
         minSize: 24 * u,
         color: pal.muted,
         align: 'left',
         weight: 600,
-        maxLines: portrait ? 2 : 3,
+        maxLines: portrait ? 3 : 4,
       },
     );
   } else {

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import {
   compileCustomSceneModule,
+  computeSubtitleOccupiedBounds,
   createDeterministicRng,
   MOTION_TOOLKIT,
 } from '@linetest/scene-runtime';
@@ -16,6 +17,7 @@ import {
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { JobQueue } from '../job-queue.js';
 import { coreDomain } from '../ports.js';
+import { PRINCIPLE_SUBTITLE_GAP_PX } from '../principle-template-base.js';
 import {
   computeParamSweepLayout,
   paramSweepStepCount,
@@ -261,7 +263,7 @@ function renderFrameForTest(
     rand: createDeterministicRng(`p3-test:${templateId}:${opts.localFrame}`),
     assets: {},
   });
-  return { trace: JSON.stringify(rec.ops), texts: rec.texts };
+  return { trace: JSON.stringify(rec.ops), ops: rec.ops, texts: rec.texts };
 }
 
 function assertInside(rect: PrincipleRect, container: PrincipleRect, label: string) {
@@ -421,9 +423,9 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
 
   it('16:9、720p 与 9:16 布局：最大数据上限下零越界、零重叠、字号达标、同比例尺且竖屏铺满主区', () => {
     const viewports = [
-      { width: 1920, height: 1080, maxSafeBottomRatio: 0.82 },
-      { width: 1280, height: 720, maxSafeBottomRatio: 0.82 },
-      { width: 1080, height: 1920, maxSafeBottomRatio: 0.8 },
+      { width: 1920, height: 1080 },
+      { width: 1280, height: 720 },
+      { width: 1080, height: 1920 },
     ];
 
     // 参数扫描曲线上限压力用例：3 条曲线 × 40 点 + 游标 + 4 个最满长点标注 + 4 个区间带
@@ -472,10 +474,16 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
     };
 
     for (const vp of viewports) {
+      const subtitleTopPx = computeSubtitleOccupiedBounds({
+        widthPx: vp.width,
+        heightPx: vp.height,
+        aspectRatio: vp.height > vp.width ? '9:16' : '16:9',
+      }).topPx;
+      const unit = Math.min(vp.width, vp.height) / 1080;
+      const maxSafeBottom = subtitleTopPx - PRINCIPLE_SUBTITLE_GAP_PX * unit;
       for (const sc of [PRINCIPLE_PARAM_SWEEP_DEFAULTS, sweepStress]) {
         const lay = computeParamSweepLayout(vp.width, vp.height, sc);
-        const safeBottom = vp.height * vp.maxSafeBottomRatio;
-        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(safeBottom + 0.5);
+        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(maxSafeBottom + 0.5);
         assertInside(lay.header, lay.grid.safe, 'sweep.header');
         assertInside(lay.chartCard, lay.grid.safe, 'sweep.chartCard');
         assertInside(lay.plotRect, lay.chartCard, 'sweep.plotRect');
@@ -573,10 +581,16 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
     };
 
     for (const vp of viewports) {
+      const subtitleTopPx = computeSubtitleOccupiedBounds({
+        widthPx: vp.width,
+        heightPx: vp.height,
+        aspectRatio: vp.height > vp.width ? '9:16' : '16:9',
+      }).topPx;
+      const unit = Math.min(vp.width, vp.height) / 1080;
+      const maxSafeBottom = subtitleTopPx - PRINCIPLE_SUBTITLE_GAP_PX * unit;
       for (const tc of [PRINCIPLE_TIMELINE_BARS_DEFAULTS, timelineStress]) {
         const lay = computeTimelineBarsLayout(vp.width, vp.height, tc);
-        const safeBottom = vp.height * vp.maxSafeBottomRatio;
-        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(safeBottom + 0.5);
+        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(maxSafeBottom + 0.5);
         assertInside(lay.header, lay.grid.safe, 'tl.header');
         assertInside(lay.ganttCard, lay.grid.safe, 'tl.ganttCard');
         assertInside(lay.legendBox, lay.grid.safe, 'tl.legendBox');
@@ -703,5 +717,171 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
       repo.close();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('principle_param_sweep 支持 marker.syncWithCurve 同步生长与侧栏静态 formula 上下标块', () => {
+    const syncProps: PrincipleParamSweepProps = {
+      ...PRINCIPLE_PARAM_SWEEP_DEFAULTS,
+      marker: { from: 1, to: 8, seriesIndex: 0, label: 'k', syncWithCurve: true },
+      formula: {
+        label: '期望接受长度',
+        expression: 'E[L] = (1 - α^{k+1}) / (1 - α)',
+        note: 'k 越大，几何级数边际收益递减',
+      },
+      beats: [0.4, 1.4, 4.6],
+    };
+    // syncWithCurve 合并多条曲线与游标为单步推进：坐标轴(1) + 同步扫描(1) + 标注(1) = 3
+    expect(paramSweepStepCount(syncProps)).toBe(3);
+
+    for (const vp of [
+      { width: 1920, height: 1080 },
+      { width: 1080, height: 1920 },
+    ]) {
+      const lay = computeParamSweepLayout(vp.width, vp.height, syncProps);
+      expect(lay.formulaBox).toBeDefined();
+      if (lay.formulaBox) {
+        assertInside(lay.formulaBox, lay.grid.safe, `sweep.formulaBox(${vp.width}x${vp.height})`);
+        assertNoPairOverlap(
+          [lay.chartCard, lay.formulaBox, ...(lay.readoutBox ? [lay.readoutBox] : [])],
+          `sweep.cards(${vp.width}x${vp.height})`,
+        );
+      }
+    }
+
+    // 字符串简写也合法且分配 formulaBox
+    const stringFormulaProps: PrincipleParamSweepProps = {
+      ...syncProps,
+      formula: 'S_k = 1 + α + α^2',
+    };
+    expect(computeParamSweepLayout(1920, 1080, stringFormulaProps).formulaBox).toBeDefined();
+
+    // 同步推进中段（t=2.4s）vs 末段（t=5.2s）：曲线折线最右 X 应随游标同步增长
+    const mid = renderFrameForTest('principle_param_sweep', syncProps, {
+      width: 1920,
+      height: 1080,
+      localFrame: 72,
+      totalFrames: 180,
+    });
+    const end = renderFrameForTest('principle_param_sweep', syncProps, {
+      width: 1920,
+      height: 1080,
+      localFrame: 156,
+      totalFrames: 180,
+    });
+    const plotLay = computeParamSweepLayout(1920, 1080, syncProps).plotRect;
+    const maxCurveLineX = (ops: readonly RecordedOp[]) => {
+      // 曲线用 lineTo 且 y 位于绘图区内部（排除水平网格线：网格线是从 plotRect.x 到 plotRect.x + plotRect.width 的单条线段）
+      let maxX = 0;
+      for (let i = 1; i < ops.length; i++) {
+        const cur = ops[i];
+        const prev = ops[i - 1];
+        if (!cur || !prev || cur.op !== 'lineTo' || prev.op !== 'lineTo') continue;
+        const x = Number(cur.args[0] ?? 0);
+        const y = Number(cur.args[1] ?? 0);
+        if (
+          x >= plotLay.x &&
+          x <= plotLay.x + plotLay.width + 1 &&
+          y >= plotLay.y &&
+          y <= plotLay.y + plotLay.height + 1
+        ) {
+          maxX = Math.max(maxX, x);
+        }
+      }
+      return maxX;
+    };
+    expect(maxCurveLineX(mid.ops)).toBeGreaterThan(plotLay.x + 20);
+    expect(maxCurveLineX(end.ops)).toBeGreaterThan(maxCurveLineX(mid.ops) + 150);
+
+    // 静态公式块包含解析后的上下标文本，且不随游标消失
+    expect(mid.texts).toContain('期望接受长度');
+    expect(mid.texts).toContain('k+1');
+    expect(mid.texts.some((t) => t.includes('几何级数边际收益递减'))).toBe(true);
+    expect(end.texts).toContain('k+1');
+  });
+
+  it('principle_timeline_bars 支持 stepMode: segment 逐段揭示与 elapsedHud 累计计时器', () => {
+    const segProps: PrincipleTimelineBarsProps = {
+      title: '逐段揭示与累计计时验证',
+      timeAxis: { label: '耗时', unit: 'ms', max: 40 },
+      lanes: [
+        {
+          label: '草稿生成',
+          segments: [
+            { start: 0, end: 10, label: '词一', kind: 'draft' },
+            { start: 10, end: 20, label: '词二', kind: 'draft' },
+          ],
+        },
+        {
+          label: '大模型验收',
+          segments: [
+            { start: 20, end: 30, label: '词三', kind: 'verify' },
+            { start: 30, end: 40, label: '词四', kind: 'accepted' },
+          ],
+        },
+      ],
+      stepMode: 'segment',
+      elapsedHud: { show: true, label: '已耗总时长' },
+      beats: [0.5, 1.5, 2.5, 3.5],
+      summary: '四段顺次揭示总耗时 40ms',
+    };
+    // 4 段 + 1 结论 = 5 步
+    expect(timelineBarsStepCount(segProps)).toBe(5);
+
+    for (const vp of [
+      { width: 1920, height: 1080 },
+      { width: 1080, height: 1920 },
+    ]) {
+      const lay = computeTimelineBarsLayout(vp.width, vp.height, segProps);
+      expect(lay.hudBox).toBeDefined();
+      if (lay.hudBox) {
+        assertInside(lay.hudBox, lay.grid.safe, `tl.hudBox(${vp.width}x${vp.height})`);
+        assertNoPairOverlap(
+          [lay.hudBox, lay.legendBox],
+          `tl.hudVsLegend(${vp.width}x${vp.height})`,
+        );
+        assertNoPairOverlap([lay.hudBox, lay.trackRect], `tl.hudVsTrack(${vp.width}x${vp.height})`);
+        if (vp.height > vp.width) {
+          assertNoPairOverlap(
+            [lay.hudBox, lay.ganttCard],
+            `tl.hudVsGantt(${vp.width}x${vp.height})`,
+          );
+        }
+      }
+    }
+
+    // t = 1.0s：仅「词一」揭示（10ms），词二/词三/词四均不剧透
+    const s1 = renderFrameForTest('principle_timeline_bars', segProps, {
+      width: 1920,
+      height: 1080,
+      localFrame: 30,
+      totalFrames: 180,
+    });
+    expect(s1.texts).toContain('词一');
+    expect(s1.texts).not.toContain('词二');
+    expect(s1.texts).not.toContain('词三');
+    expect(s1.texts).not.toContain('词四');
+    expect(s1.texts).toContain('已耗总时长');
+
+    // t = 2.9s：已过 beats[2]=2.5s，词一/词二/词三揭示，词四尚未到 beats[3]=3.5s
+    const s3 = renderFrameForTest('principle_timeline_bars', segProps, {
+      width: 1920,
+      height: 1080,
+      localFrame: 87,
+      totalFrames: 180,
+    });
+    expect(s3.texts).toContain('词一');
+    expect(s3.texts).toContain('词二');
+    expect(s3.texts).toContain('词三');
+    expect(s3.texts).not.toContain('词四');
+
+    // t = 4.6s：4 段全部揭示，累计计时达到 40ms
+    const s4 = renderFrameForTest('principle_timeline_bars', segProps, {
+      width: 1920,
+      height: 1080,
+      localFrame: 138,
+      totalFrames: 180,
+    });
+    expect(s4.texts).toContain('词四');
+    expect(s4.texts.some((t) => t.includes('40ms'))).toBe(true);
   });
 });

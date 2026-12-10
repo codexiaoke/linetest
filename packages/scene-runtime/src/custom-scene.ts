@@ -37,6 +37,8 @@ export interface CustomSceneContext {
 export interface CompiledCustomSceneModule {
   readonly setup?: (env: unknown) => unknown;
   readonly renderFrame: (ctx: unknown, state?: unknown) => unknown;
+  /** 可选纯函数：上报当前帧真实前景内容的局部包围盒，供 `inspectFrameLayout` 做精准安全区与字幕重叠检查。 */
+  readonly measureElements?: (ctx: CustomSceneContext) => unknown;
   readonly dispose?: (state: unknown) => void;
 }
 
@@ -249,6 +251,7 @@ function rewriteModuleExports(source: string): string {
     '\nreturn {\n' +
     '  setup: typeof setup === "function" ? setup : undefined,\n' +
     '  renderFrame: typeof renderFrame === "function" ? renderFrame : typeof evalFrame === "function" ? evalFrame : typeof __defaultExport === "function" ? __defaultExport : undefined,\n' +
+    '  measureElements: typeof measureElements === "function" ? measureElements : undefined,\n' +
     '  dispose: typeof dispose === "function" ? dispose : undefined,\n' +
     '};'
   );
@@ -304,6 +307,7 @@ export function compileCustomSceneModule(
   const mod: CompiledCustomSceneModule = Object.freeze({
     ...(exported.setup ? { setup: exported.setup } : {}),
     renderFrame: exported.renderFrame,
+    ...(exported.measureElements ? { measureElements: exported.measureElements } : {}),
     ...(exported.dispose ? { dispose: exported.dispose } : {}),
   });
   compiledModuleCache.set(cacheKey, mod);
@@ -371,4 +375,52 @@ export function evaluateCustomScene(jsSource: string, ctx: CustomSceneContext): 
     icons: ctx.icons ?? VECTOR_ICON_NAMES,
   });
   return compileCustomScene(jsSource)(frozenCtx);
+}
+
+/**
+ * 若自定义画面模块导出了纯函数 `measureElements(ctx)`，则在受限沙箱内同步求值并返回有效子元素包围盒；
+ * 用于 Canvas 2D / Three.js 模板上报真实前景内容框，供 `inspectFrameLayout` 消除全幅底板误报并检出真实字幕重叠。
+ */
+export function evaluateCustomSceneElements(
+  jsSource: string,
+  ctx: CustomSceneContext,
+  runtime: CustomSceneRuntime = 'canvas2d',
+): CustomSceneElementBox[] | undefined {
+  const mod = compileCustomSceneModule(jsSource, runtime);
+  if (!mod.measureElements) return undefined;
+  const timeSec =
+    ctx.timeSec ??
+    (ctx.fps.numerator > 0 ? (ctx.localFrame * ctx.fps.denominator) / ctx.fps.numerator : 0);
+  const frozenCtx: CustomSceneContext = Object.freeze({
+    ...ctx,
+    timeSec,
+    fps: Object.freeze({ ...ctx.fps }),
+    theme: Object.freeze({ ...ctx.theme }),
+    props: Object.freeze({ ...ctx.props }),
+    motion: ctx.motion ?? MOTION_TOOLKIT,
+    rand: ctx.rand ?? createDeterministicRng('linetest-scene'),
+    icon: ctx.icon ?? renderVectorIconSvg,
+    icons: ctx.icons ?? VECTOR_ICON_NAMES,
+  });
+  const raw = mod.measureElements(frozenCtx);
+  if (!Array.isArray(raw)) return undefined;
+  const valid = raw.filter(
+    (item): item is CustomSceneElementBox =>
+      Boolean(item) &&
+      typeof item === 'object' &&
+      typeof item.id === 'string' &&
+      item.id.trim().length > 0 &&
+      Boolean(item.box) &&
+      typeof item.box.x === 'number' &&
+      Number.isFinite(item.box.x) &&
+      typeof item.box.y === 'number' &&
+      Number.isFinite(item.box.y) &&
+      typeof item.box.width === 'number' &&
+      Number.isFinite(item.box.width) &&
+      item.box.width > 0 &&
+      typeof item.box.height === 'number' &&
+      Number.isFinite(item.box.height) &&
+      item.box.height > 0,
+  );
+  return valid.length > 0 ? valid : undefined;
 }

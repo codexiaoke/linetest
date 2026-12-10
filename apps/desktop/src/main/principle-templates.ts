@@ -21,8 +21,8 @@
  *      必须通过对应 Zod Schema）；
  *    - 实现并导出纯布局计算函数 `compute<Name>Layout(width, height, props)`，
  *      所有关键元素包围盒必须严格落在 `computePrincipleLayout(width, height).safe` 之内，
- *      不得进入底部字幕安全区（横屏底部 18%，竖屏底部 20%）；
- *    - 编写 Canvas 2D 模板源码，通过 `PRINCIPLE_SHARED_PRELUDE + '\n' + templateBody` 拼接公共绘图工具集；
+ *      底部净空由 `@linetest/scene-runtime` 的 `computeSubtitleOccupiedBounds`（2 行字幕最坏占用 + 24px@1080p 间距）推导；
+ *    - 编写 Canvas 2D 模板源码，通过 `wrapPrincipleTemplateBody(templateBody)` 自动拼接公共底座、多阶段 `stages` 调度与 `measureElements` 上报；
  *    - 严守帧确定性铁律：只消费 `ctx.timeSec` / `ctx.progress` / `ctx.width` / `ctx.height` / `ctx.theme` /
  *      `ctx.props`，禁止 `Math.random`、`Date`、`performance`、定时器以及外部/全局对象，
  *      也避免在代码标识符中出现沙箱禁用词（如 `location`、`process`、`self`、`window`、`global`）。
@@ -51,6 +51,7 @@
  */
 
 import {
+  PRINCIPLE_STAGE_CROSSFADE_SEC,
   SCENE_TEMPLATE_CATALOG,
   validatePrincipleTemplateProps,
   type PrincipleFormulaStageProps,
@@ -60,20 +61,24 @@ import {
   type PrincipleTokenStreamProps,
   type VideoToolInput,
 } from '@linetest/contracts';
+import { SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS } from '@linetest/scene-runtime';
 import {
   computePrincipleLayout,
   derivePrincipleTheme,
   parseMathRuns,
+  PRINCIPLE_SUBTITLE_GAP_PX,
   PRINCIPLE_WRAP_NO_END_CHARS,
   PRINCIPLE_WRAP_NO_START_CHARS,
   principleBeatProgress,
   principleRamp,
   resolvePrincipleBeats,
+  resolvePrincipleStageAtTime,
   wrapPrincipleTextLines,
   type MathRun,
   type PrincipleLayoutGrid,
   type PrinciplePalette,
   type PrincipleRect,
+  type ResolvedPrincipleStageState,
 } from './principle-template-base.js';
 import {
   MATRIX_GRID_DEFAULT_PROPS,
@@ -96,16 +101,19 @@ export {
   computePrincipleLayout,
   derivePrincipleTheme,
   parseMathRuns,
+  PRINCIPLE_SUBTITLE_GAP_PX,
   PRINCIPLE_WRAP_NO_END_CHARS,
   PRINCIPLE_WRAP_NO_START_CHARS,
   principleBeatProgress,
   principleRamp,
   resolvePrincipleBeats,
+  resolvePrincipleStageAtTime,
   wrapPrincipleTextLines,
   type MathRun,
   type PrincipleLayoutGrid,
   type PrinciplePalette,
   type PrincipleRect,
+  type ResolvedPrincipleStageState,
 };
 
 type SceneProps = VideoToolInput<'propose_custom_scene'>['props'];
@@ -168,14 +176,14 @@ export function computeTokenStreamLayout(
   const n = Math.max(1, props.tokens.length);
 
   if (portrait) {
-    const contextH = props.context ? Math.round(76 * unit) : 0;
+    const contextH = props.context ? Math.round(68 * unit) : 0;
     const contextBox: PrincipleRect | null = props.context
       ? { x: main.x, y: main.y, width: main.width, height: contextH }
       : null;
 
-    const actorY = contextBox ? contextBox.y + contextBox.height + Math.round(22 * unit) : main.y;
-    const actorH = Math.round(142 * unit);
-    const actorGap = Math.round(20 * unit);
+    const actorY = contextBox ? contextBox.y + contextBox.height + Math.round(18 * unit) : main.y;
+    const actorH = Math.round(128 * unit);
+    const actorGap = Math.round(18 * unit);
     const producerBox: PrincipleRect = props.verifier
       ? { x: main.x, y: actorY, width: (main.width - actorGap) / 2, height: actorH }
       : { x: main.x, y: actorY, width: main.width, height: actorH };
@@ -188,7 +196,7 @@ export function computeTokenStreamLayout(
         }
       : null;
 
-    const footerH = Math.round(144 * unit);
+    const footerH = Math.round(124 * unit);
     const footerBox: PrincipleRect = {
       x: main.x,
       y: main.y + main.height - footerH,
@@ -196,8 +204,8 @@ export function computeTokenStreamLayout(
       height: footerH,
     };
 
-    const streamTop = actorY + actorH + Math.round(24 * unit);
-    const streamBottom = footerBox.y - Math.round(24 * unit);
+    const streamTop = actorY + actorH + Math.round(20 * unit);
+    const streamBottom = footerBox.y - Math.round(20 * unit);
     const streamH = Math.max(180 * unit, streamBottom - streamTop);
     const streamBox: PrincipleRect = {
       x: main.x,
@@ -206,21 +214,21 @@ export function computeTokenStreamLayout(
       height: streamH,
     };
 
-    const padX = Math.round(24 * unit);
-    const padY = Math.round(22 * unit);
+    const padX = Math.round(20 * unit);
+    const padY = Math.round(16 * unit);
     const innerX = streamBox.x + padX;
     const innerW = streamBox.width - padX * 2;
     const innerH = Math.max(120 * unit, streamBox.height - padY * 2);
 
     const tokenCols = n <= 4 ? 1 : 2;
     const tokenRows = Math.ceil(n / tokenCols);
-    const colGap = tokenCols === 2 ? Math.round(36 * unit) : 0;
-    const rowGap = Math.round((tokenRows >= 5 ? 14 : 22) * unit);
-    const labelHead = Math.round((tokenRows >= 5 ? 28 : 32) * unit);
+    const colGap = tokenCols === 2 ? Math.round(28 * unit) : 0;
+    const rowGap = Math.round((tokenRows >= 5 ? 12 : 18) * unit);
+    const labelHead = Math.round((tokenRows >= 5 ? 26 : 30) * unit);
     const cellW = (innerW - colGap * (tokenCols - 1)) / tokenCols;
-    const maxCardH = Math.round((n === 1 ? 340 : tokenCols === 1 ? 280 : 240) * unit);
+    const maxCardH = Math.round((n === 1 ? 320 : tokenCols === 1 ? 240 : 210) * unit);
     const availPerRow = (innerH - rowGap * (tokenRows - 1)) / tokenRows;
-    const cardH = Math.max(66 * unit, Math.min(maxCardH, availPerRow - labelHead));
+    const cardH = Math.max(44 * unit, Math.min(maxCardH, availPerRow - labelHead));
     const totalUsedH = tokenRows * (cardH + labelHead) + (tokenRows - 1) * rowGap;
     const startY = streamBox.y + padY + Math.max(0, (innerH - totalUsedH) / 2) + labelHead;
 
@@ -409,8 +417,8 @@ export function computeFormulaStageLayout(
   const hasNotes = terms.some((t) => Boolean(t.note));
 
   if (portrait) {
-    const gapY = Math.round(24 * unit);
-    const resultH = props.result ? Math.round(148 * unit) : 0;
+    const gapY = Math.round(18 * unit);
+    const resultH = props.result ? Math.round(132 * unit) : 0;
     const resultBox: PrincipleRect | null = props.result
       ? {
           x: main.x,
@@ -420,7 +428,7 @@ export function computeFormulaStageLayout(
         }
       : null;
 
-    const lhsH = props.lhs ? Math.round(132 * unit) : 0;
+    const lhsH = props.lhs ? Math.round(112 * unit) : 0;
     const lhsBox: PrincipleRect | null = props.lhs
       ? { x: main.x, y: main.y, width: main.width, height: lhsH }
       : null;
@@ -430,19 +438,19 @@ export function computeFormulaStageLayout(
     const listH = Math.max(180 * unit, listBottom - listTop);
     const stageBox: PrincipleRect = { x: main.x, y: listTop, width: main.width, height: listH };
 
-    const stagePadX = Math.round(24 * unit);
-    const stagePadY = Math.round(24 * unit);
+    const stagePadX = Math.round(20 * unit);
+    const stagePadY = Math.round(18 * unit);
     const innerX = stageBox.x + stagePadX;
     const innerW = stageBox.width - stagePadX * 2;
     const innerH = Math.max(120 * unit, stageBox.height - stagePadY * 2);
 
-    const rowGap = Math.round((n >= 6 ? 14 : 22) * unit);
-    const maxRowH = Math.round((n === 1 ? 520 : n === 2 ? 360 : 300) * unit);
-    const rowH = Math.min(maxRowH, Math.max(78 * unit, (innerH - rowGap * (n - 1)) / n));
+    const rowGap = Math.round((n >= 6 ? 12 : 16) * unit);
+    const maxRowH = Math.round((n === 1 ? 480 : n === 2 ? 320 : 260) * unit);
+    const rowH = Math.min(maxRowH, Math.max(56 * unit, (innerH - rowGap * (n - 1)) / n));
     const totalH = n * rowH + (n - 1) * rowGap;
     const startY = stageBox.y + stagePadY + Math.max(0, (innerH - totalH) / 2);
 
-    const mainFontPx = Math.round(clampNum(rowH * 0.44, 44 * unit, 68 * unit));
+    const mainFontPx = Math.round(clampNum(rowH * 0.44, 42 * unit, 66 * unit));
     const termBoxes: PrincipleRect[] = [];
     const noteBoxes: (PrincipleRect | null)[] = [];
 
@@ -450,8 +458,8 @@ export function computeFormulaStageLayout(
       const y = startY + i * (rowH + rowGap);
       const hasNote = Boolean(terms[i]?.note);
       if (hasNote) {
-        const termW = Math.round(innerW * 0.46);
-        const gapX = Math.round(26 * unit);
+        const termW = Math.round(innerW * 0.43);
+        const gapX = Math.round(22 * unit);
         const noteW = innerW - termW - gapX;
         termBoxes.push({ x: innerX, y, width: termW, height: rowH });
         noteBoxes.push({ x: innerX + termW + gapX, y, width: noteW, height: rowH });
@@ -461,10 +469,11 @@ export function computeFormulaStageLayout(
       }
     }
 
+    // 竖屏 5 项以内说明卡字号不低于 28px@1080p（优先 30–34px），保持短片手机端高可读性。
     const fontSizes: PrincipleFontSizes = {
       titlePx: Math.round(46 * unit),
       primaryPx: mainFontPx,
-      secondaryPx: Math.round((n <= 4 ? 32 : 28) * unit),
+      secondaryPx: Math.round((n <= 4 ? 34 : n <= 5 ? 30 : 28) * unit),
       minPx: Math.round(24 * unit),
     };
 
@@ -765,19 +774,355 @@ function __pDeriveTheme(theme) {
     fontFamily,
   };
 }
+const __pSubReserveRatio16x9 = ${SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS['16:9']};
+const __pSubReserveRatio9x16 = ${SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS['9:16']};
+const __pSubGapAt1080 = ${PRINCIPLE_SUBTITLE_GAP_PX};
+const __pStageCrossfadeSec = ${PRINCIPLE_STAGE_CROSSFADE_SEC};
 function __pLayout(width, height) {
   const portrait = height > width;
   const unit = Math.min(width, height) / 1080;
-  const padX = width * (portrait ? 0.065 : 0.058);
-  const padTop = height * (portrait ? 0.058 : 0.055);
-  const subtitleReservePx = height * (portrait ? 0.2 : 0.18);
-  const safe = { x: padX, y: padTop, width: width - padX * 2, height: height - padTop - subtitleReservePx };
-  const headerH = portrait ? height * 0.072 : height * 0.092;
-  const headerGap = portrait ? height * 0.022 : height * 0.024;
+  const padLeft = width * (portrait ? 0.06 : 0.058);
+  const padRight = width * (portrait ? 0.12 : 0.058);
+  const padTop = height * (portrait ? 0.06 : 0.055);
+  const subRatio = portrait ? __pSubReserveRatio9x16 : __pSubReserveRatio16x9;
+  const subtitleGapPx = __pSubGapAt1080 * unit;
+  const subtitleReservePx = height * subRatio + subtitleGapPx;
+  const subtitleTopPx = Math.max(0, height - height * subRatio);
+  const safe = {
+    x: padLeft,
+    y: padTop,
+    width: width - padLeft - padRight,
+    height: Math.max(80, height - padTop - subtitleReservePx),
+  };
+  const headerH = portrait ? height * 0.068 : height * 0.09;
+  const headerGap = portrait ? height * 0.018 : height * 0.022;
   const header = { x: safe.x, y: safe.y, width: safe.width, height: headerH };
   const mainY = header.y + header.height + headerGap;
   const main = { x: safe.x, y: mainY, width: safe.width, height: Math.max(40, safe.y + safe.height - mainY) };
-  return { width, height, portrait, unit, subtitleReservePx, safe, header, main };
+  return { width, height, portrait, unit, subtitleTopPx, subtitleGapPx, subtitleReservePx, safe, header, main };
+}
+function __pParseMath(source) {
+  const runs = [];
+  let buf = '';
+  const flush = () => {
+    if (buf) {
+      runs.push({ kind: 'text', value: buf });
+      buf = '';
+    }
+  };
+  const readGroup = (src, pos) => {
+    if (pos >= src.length) return ['', pos];
+    if (src[pos] === '{') {
+      let depth = 1;
+      let i = pos + 1;
+      while (i < src.length && depth > 0) {
+        if (src[i] === '{') depth++;
+        else if (src[i] === '}') depth--;
+        i++;
+      }
+      if (depth === 0) return [src.slice(pos + 1, i - 1), i];
+      return [src.slice(pos + 1), src.length];
+    }
+    const ch = Array.from(src.slice(pos))[0] || '';
+    return [ch, pos + ch.length];
+  };
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if ((ch === '^' || ch === '_') && i + 1 < source.length) {
+      flush();
+      let sup;
+      let sub;
+      while (i < source.length && (source[i] === '^' || source[i] === '_')) {
+        const marker = source[i];
+        const pair = readGroup(source, i + 1);
+        if (marker === '^') sup = sup ? sup + pair[0] : pair[0];
+        else sub = sub ? sub + pair[0] : pair[0];
+        i = pair[1];
+      }
+      runs.push({ kind: 'script', sup, sub });
+      continue;
+    }
+    buf += ch;
+    i++;
+  }
+  flush();
+  return runs;
+}
+function __pScriptKerningTrim(g, prevText, baseSize, weight, family) {
+  if (!prevText || /\\s$/.test(prevText)) return 0;
+  g.font = weight + ' ' + Math.round(baseSize) + 'px ' + family;
+  const m = g.measureText(prevText);
+  if (typeof m.actualBoundingBoxRight === 'number' && Number.isFinite(m.actualBoundingBoxRight) && m.actualBoundingBoxRight > 0) {
+    const trailing = m.width - m.actualBoundingBoxRight;
+    if (trailing > baseSize * 0.02) {
+      return Math.min(m.width * 0.42, Math.max(0, trailing - baseSize * 0.025));
+    }
+  }
+  return baseSize * 0.04;
+}
+function __pMeasureMath(g, runs, baseSize, weight, family) {
+  const scriptSize = Math.max(12, Math.round(baseSize * 0.56));
+  let total = 0;
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i];
+    if (run.kind === 'text') {
+      g.font = weight + ' ' + Math.round(baseSize) + 'px ' + family;
+      total += g.measureText(run.value).width;
+    } else {
+      const prev = i > 0 ? runs[i - 1] : null;
+      if (prev && prev.kind === 'text') {
+        total -= __pScriptKerningTrim(g, prev.value, baseSize, weight, family);
+      }
+      g.font = weight + ' ' + scriptSize + 'px ' + family;
+      const wSup = run.sup ? g.measureText(run.sup).width : 0;
+      const wSub = run.sub ? g.measureText(run.sub).width : 0;
+      total += Math.max(wSup, wSub) + baseSize * 0.015;
+    }
+  }
+  return Math.max(0, total);
+}
+function __pDrawMath(g, str, cx, cy, baseSize, maxWidth, color, weight, family, align) {
+  const runs = __pParseMath(String(str));
+  let fs = baseSize;
+  const rawW = __pMeasureMath(g, runs, fs, weight, family);
+  if (maxWidth > 0 && rawW > maxWidth && rawW > 0) {
+    fs = Math.max(16, Math.floor((fs * maxWidth) / rawW));
+  }
+  const drawW = __pMeasureMath(g, runs, fs, weight, family);
+  const scriptSize = Math.max(12, Math.round(fs * 0.56));
+  let x = align === 'left' ? cx : align === 'right' ? cx - drawW : cx - drawW / 2;
+  g.fillStyle = color;
+  g.textAlign = 'left';
+  g.textBaseline = 'middle';
+  for (let i = 0; i < runs.length; i++) {
+    const run = runs[i];
+    if (run.kind === 'text') {
+      g.font = weight + ' ' + Math.round(fs) + 'px ' + family;
+      g.fillText(run.value, x, cy);
+      x += g.measureText(run.value).width;
+    } else {
+      const prev = i > 0 ? runs[i - 1] : null;
+      if (prev && prev.kind === 'text') {
+        x -= __pScriptKerningTrim(g, prev.value, fs, weight, family);
+      }
+      g.font = weight + ' ' + scriptSize + 'px ' + family;
+      const wSup = run.sup ? g.measureText(run.sup).width : 0;
+      const wSub = run.sub ? g.measureText(run.sub).width : 0;
+      if (run.sup) g.fillText(run.sup, x, cy - fs * 0.3);
+      if (run.sub) g.fillText(run.sub, x, cy + fs * 0.28);
+      x += Math.max(wSup, wSub) + fs * 0.015;
+    }
+  }
+  return drawW;
+}
+function __pEstimateMathEm(text) {
+  const runs = __pParseMath(String(text));
+  const charEm = (s) => {
+    let w = 0;
+    for (const ch of s) {
+      const code = ch.codePointAt(0) || 0;
+      if (code >= 0x2e80) w += 1.02;
+      else if (ch === ' ') w += 0.32;
+      else w += 0.6;
+    }
+    return w;
+  };
+  let em = 0;
+  for (const r of runs) {
+    if (r.kind === 'text') em += charEm(r.value);
+    else em += Math.max(charEm(r.sup || ''), charEm(r.sub || '')) * 0.58;
+  }
+  return Math.max(0.8, em);
+}
+function __pResolveStageAtTime(stages, timeSec, clipDurationSec, crossfadeSec) {
+  const count = stages.length;
+  const dur = Math.max(0.5, Number.isFinite(clipDurationSec) ? clipDurationSec : 6);
+  const t = Math.max(0, Number.isFinite(timeSec) ? timeSec : 0);
+  if (count <= 1) {
+    const start0 = stages[0] ? Number(stages[0].at) || 0 : 0;
+    return {
+      activeIndex: 0,
+      activeLocalTimeSec: Math.max(0, t - start0),
+      activeDurationSec: Math.max(0.5, dur - start0),
+      outgoingIndex: null,
+      outgoingLocalTimeSec: 0,
+      outgoingDurationSec: 0.5,
+      crossfadeAlpha: 1,
+    };
+  }
+  let activeIndex = 0;
+  for (let i = 1; i < count; i++) {
+    if (t >= Number(stages[i].at)) activeIndex = i;
+  }
+  const stageDur = (idx) => {
+    const start = Number(stages[idx].at) || 0;
+    const end = idx + 1 < count ? Number(stages[idx + 1].at) : Math.max(start + 0.5, dur);
+    return Math.max(0.5, end - start);
+  };
+  const activeStart = Number(stages[activeIndex].at) || 0;
+  const activeDurationSec = stageDur(activeIndex);
+  const activeLocalTimeSec = Math.max(0, t - activeStart);
+  if (activeIndex > 0 && crossfadeSec > 0) {
+    const prevIdx = activeIndex - 1;
+    const prevStart = Number(stages[prevIdx].at) || 0;
+    const prevDur = Math.max(0.05, activeStart - prevStart);
+    const fadeDur = Math.min(crossfadeSec, Math.max(0.05, Math.min(prevDur, activeDurationSec) * 0.5));
+    const elapsed = t - activeStart;
+    if (elapsed >= 0 && elapsed < fadeDur) {
+      return {
+        activeIndex,
+        activeLocalTimeSec,
+        activeDurationSec,
+        outgoingIndex: prevIdx,
+        outgoingLocalTimeSec: Math.max(0, activeStart - prevStart),
+        outgoingDurationSec: stageDur(prevIdx),
+        crossfadeAlpha: __pRamp(elapsed, 0, fadeDur),
+      };
+    }
+  }
+  return {
+    activeIndex,
+    activeLocalTimeSec,
+    activeDurationSec,
+    outgoingIndex: null,
+    outgoingLocalTimeSec: 0,
+    outgoingDurationSec: 0.5,
+    crossfadeAlpha: 1,
+  };
+}
+let __pStageBuf = null;
+function __pCreateAlphaFallbackCtx(base, layerAlpha) {
+  const stack = [1];
+  let localAlpha = 1;
+  base.globalAlpha = layerAlpha;
+  return {
+    get fillStyle() { return base.fillStyle; },
+    set fillStyle(v) { base.fillStyle = v; },
+    get strokeStyle() { return base.strokeStyle; },
+    set strokeStyle(v) { base.strokeStyle = v; },
+    get lineWidth() { return base.lineWidth; },
+    set lineWidth(v) { base.lineWidth = v; },
+    get lineCap() { return base.lineCap; },
+    set lineCap(v) { base.lineCap = v; },
+    get lineJoin() { return base.lineJoin; },
+    set lineJoin(v) { base.lineJoin = v; },
+    get font() { return base.font; },
+    set font(v) { base.font = v; },
+    get textAlign() { return base.textAlign; },
+    set textAlign(v) { base.textAlign = v; },
+    get textBaseline() { return base.textBaseline; },
+    set textBaseline(v) { base.textBaseline = v; },
+    get globalAlpha() { return localAlpha; },
+    set globalAlpha(v) {
+      localAlpha = __pClamp(Number(v), 0, 1);
+      base.globalAlpha = localAlpha * layerAlpha;
+    },
+    save() {
+      stack.push(localAlpha);
+      base.save();
+    },
+    restore() {
+      base.restore();
+      localAlpha = stack.length > 1 ? stack.pop() : 1;
+      base.globalAlpha = localAlpha * layerAlpha;
+    },
+    beginPath() { base.beginPath(); },
+    closePath() { if (base.closePath) base.closePath(); },
+    moveTo(x, y) { base.moveTo(x, y); },
+    lineTo(x, y) { base.lineTo(x, y); },
+    arc(x, y, r, a0, a1) { base.arc(x, y, r, a0, a1); },
+    roundRect(x, y, w, h, r) { base.roundRect(x, y, w, h, r); },
+    fillRect(x, y, w, h) { base.fillRect(x, y, w, h); },
+    clearRect() {},
+    fill() { base.fill(); },
+    stroke() { base.stroke(); },
+    setLineDash(d) { base.setLineDash(d); },
+    measureText(s) { return base.measureText(s); },
+    fillText(s, x, y, mw) {
+      if (mw !== undefined) base.fillText(s, x, y, mw);
+      else base.fillText(s, x, y);
+    },
+    createLinearGradient(x0, y0, x1, y1) { return base.createLinearGradient(x0, y0, x1, y1); },
+    createRadialGradient(x0, y0, r0, x1, y1, r1) { return base.createRadialGradient(x0, y0, r0, x1, y1, r1); },
+  };
+}
+function __pRenderWithStages(ctx, renderSingle) {
+  const rawStages = ctx && ctx.props && Array.isArray(ctx.props.stages) ? ctx.props.stages : null;
+  if (!rawStages || rawStages.length === 0) {
+    return renderSingle(ctx);
+  }
+  const clipDur = __pClipDurationSec(ctx);
+  const t = __pClipTimeSec(ctx);
+  const st = __pResolveStageAtTime(rawStages, t, clipDur, __pStageCrossfadeSec);
+  const fpsNum = ctx.fps && ctx.fps.numerator > 0 ? ctx.fps.numerator : 30;
+  const fpsDen = ctx.fps && ctx.fps.denominator > 0 ? ctx.fps.denominator : 1;
+  const buildStageCtx = (stageIdx, localTimeSec, stageDurSec, overrideCtx2d, overrideClear) => {
+    const localTotalFrames = Math.max(1, Math.round((stageDurSec * fpsNum) / fpsDen));
+    const localProgress = __pClamp(localTimeSec / Math.max(0.001, stageDurSec), 0, 1);
+    return {
+      ctx2d: overrideCtx2d || ctx.ctx2d,
+      clear: overrideClear || ctx.clear,
+      drawIcon: ctx.drawIcon,
+      icons: ctx.icons,
+      frameIndex: ctx.frameIndex,
+      localFrame: Math.max(0, Math.round((localTimeSec * fpsNum) / fpsDen)),
+      totalFrames: localTotalFrames,
+      progress: localProgress,
+      timeSec: localTimeSec,
+      width: ctx.width,
+      height: ctx.height,
+      fps: ctx.fps,
+      theme: ctx.theme,
+      props: rawStages[stageIdx].props,
+      motion: ctx.motion,
+      rand: ctx.rand,
+      assets: ctx.assets,
+    };
+  };
+  if (st.outgoingIndex === null || st.crossfadeAlpha >= 0.999) {
+    return renderSingle(buildStageCtx(st.activeIndex, st.activeLocalTimeSec, st.activeDurationSec));
+  }
+  // 交叉淡化窗口内：先绘制上一阶段在切点时刻的定格画面，再按确定性 smoothstep 透明度叠入新阶段。
+  renderSingle(buildStageCtx(st.outgoingIndex, st.outgoingLocalTimeSec, st.outgoingDurationSec));
+  const alpha = st.crossfadeAlpha;
+  if (alpha <= 0.001) return;
+  if (typeof OffscreenCanvas === 'function' && typeof ctx.ctx2d.drawImage === 'function') {
+    if (!__pStageBuf || __pStageBuf.width !== ctx.width || __pStageBuf.height !== ctx.height) {
+      __pStageBuf = new OffscreenCanvas(ctx.width, ctx.height);
+    }
+    const bg = __pStageBuf.getContext('2d');
+    if (bg) {
+      bg.setTransform(1, 0, 0, 1, 0, 0);
+      bg.clearRect(0, 0, ctx.width, ctx.height);
+      const bufClear = (col) => {
+        bg.clearRect(0, 0, ctx.width, ctx.height);
+        if (col) {
+          bg.fillStyle = col;
+          bg.fillRect(0, 0, ctx.width, ctx.height);
+        }
+      };
+      bg.save();
+      renderSingle(buildStageCtx(st.activeIndex, st.activeLocalTimeSec, st.activeDurationSec, bg, bufClear));
+      bg.restore();
+      ctx.ctx2d.save();
+      ctx.ctx2d.globalAlpha = alpha;
+      ctx.ctx2d.drawImage(__pStageBuf, 0, 0);
+      ctx.ctx2d.restore();
+      return;
+    }
+  }
+  ctx.ctx2d.save();
+  const alphaCtx = __pCreateAlphaFallbackCtx(ctx.ctx2d, alpha);
+  renderSingle(buildStageCtx(st.activeIndex, st.activeLocalTimeSec, st.activeDurationSec, alphaCtx, () => {}));
+  ctx.ctx2d.restore();
+}
+function __pMeasurePrincipleElements(ctx) {
+  const layout = __pLayout(ctx.width, ctx.height);
+  return [
+    { id: 'principle_header', box: layout.header },
+    { id: 'principle_main', box: layout.main },
+  ];
 }
 const __pWrapNoStart = '${PRINCIPLE_WRAP_NO_START_CHARS}';
 const __pWrapNoEnd = '${PRINCIPLE_WRAP_NO_END_CHARS}';
@@ -1262,11 +1607,11 @@ const tokenStreamBody = `export function renderFrame(ctx) {
   let tokenRows = 1;
 
   if (portrait) {
-    const contextH = contextText ? Math.round(76 * u) : 0;
+    const contextH = contextText ? Math.round(68 * u) : 0;
     if (contextText) contextBox = { x: main.x, y: main.y, width: main.width, height: contextH };
-    const actorY = contextBox ? contextBox.y + contextBox.height + Math.round(22 * u) : main.y;
-    const actorH = Math.round(142 * u);
-    const actorGap = Math.round(20 * u);
+    const actorY = contextBox ? contextBox.y + contextBox.height + Math.round(18 * u) : main.y;
+    const actorH = Math.round(128 * u);
+    const actorGap = Math.round(18 * u);
     producerBox = verifier
       ? { x: main.x, y: actorY, width: (main.width - actorGap) / 2, height: actorH }
       : { x: main.x, y: actorY, width: main.width, height: actorH };
@@ -1278,26 +1623,26 @@ const tokenStreamBody = `export function renderFrame(ctx) {
         height: actorH,
       };
     }
-    const footerH = Math.round(144 * u);
+    const footerH = Math.round(124 * u);
     footerBox = { x: main.x, y: main.y + main.height - footerH, width: main.width, height: footerH };
-    const streamTop = actorY + actorH + Math.round(24 * u);
-    const streamBottom = footerBox.y - Math.round(24 * u);
+    const streamTop = actorY + actorH + Math.round(20 * u);
+    const streamBottom = footerBox.y - Math.round(20 * u);
     const streamH = Math.max(180 * u, streamBottom - streamTop);
     streamBox = { x: main.x, y: streamTop, width: main.width, height: streamH };
-    const padX = Math.round(24 * u);
-    const padY = Math.round(22 * u);
+    const padX = Math.round(20 * u);
+    const padY = Math.round(16 * u);
     const innerX = streamBox.x + padX;
     const innerW = streamBox.width - padX * 2;
     const innerH = Math.max(120 * u, streamBox.height - padY * 2);
     tokenCols = n <= 4 ? 1 : 2;
     tokenRows = Math.ceil(n / tokenCols);
-    const colGap = tokenCols === 2 ? Math.round(36 * u) : 0;
-    const rowGap = Math.round((tokenRows >= 5 ? 14 : 22) * u);
-    const labelHead = Math.round((tokenRows >= 5 ? 28 : 32) * u);
+    const colGap = tokenCols === 2 ? Math.round(28 * u) : 0;
+    const rowGap = Math.round((tokenRows >= 5 ? 12 : 18) * u);
+    const labelHead = Math.round((tokenRows >= 5 ? 26 : 30) * u);
     const cellW = (innerW - colGap * (tokenCols - 1)) / tokenCols;
-    const maxCardH = Math.round((n === 1 ? 340 : tokenCols === 1 ? 280 : 240) * u);
+    const maxCardH = Math.round((n === 1 ? 320 : tokenCols === 1 ? 240 : 210) * u);
     const availPerRow = (innerH - rowGap * (tokenRows - 1)) / tokenRows;
-    const cardH = Math.max(66 * u, Math.min(maxCardH, availPerRow - labelHead));
+    const cardH = Math.max(44 * u, Math.min(maxCardH, availPerRow - labelHead));
     const totalUsedH = tokenRows * (cardH + labelHead) + (tokenRows - 1) * rowGap;
     const startY = streamBox.y + padY + Math.max(0, (innerH - totalUsedH) / 2) + labelHead;
     for (let i = 0; i < n; i++) {
@@ -1788,118 +2133,7 @@ const tokenStreamBody = `export function renderFrame(ctx) {
 }
 `;
 
-const formulaStageBody = `function __pParseMath(source) {
-  const runs = [];
-  let buf = '';
-  const flush = () => {
-    if (buf) {
-      runs.push({ kind: 'text', value: buf });
-      buf = '';
-    }
-  };
-  const readGroup = (src, pos) => {
-    if (pos >= src.length) return ['', pos];
-    if (src[pos] === '{') {
-      let depth = 1;
-      let i = pos + 1;
-      while (i < src.length && depth > 0) {
-        if (src[i] === '{') depth++;
-        else if (src[i] === '}') depth--;
-        i++;
-      }
-      if (depth === 0) return [src.slice(pos + 1, i - 1), i];
-      return [src.slice(pos + 1), src.length];
-    }
-    const ch = Array.from(src.slice(pos))[0] || '';
-    return [ch, pos + ch.length];
-  };
-  let i = 0;
-  while (i < source.length) {
-    const ch = source[i];
-    if ((ch === '^' || ch === '_') && i + 1 < source.length) {
-      flush();
-      let sup;
-      let sub;
-      while (i < source.length && (source[i] === '^' || source[i] === '_')) {
-        const marker = source[i];
-        const pair = readGroup(source, i + 1);
-        if (marker === '^') sup = sup ? sup + pair[0] : pair[0];
-        else sub = sub ? sub + pair[0] : pair[0];
-        i = pair[1];
-      }
-      runs.push({ kind: 'script', sup, sub });
-      continue;
-    }
-    buf += ch;
-    i++;
-  }
-  flush();
-  return runs;
-}
-function __pMeasureMath(g, runs, baseSize, weight, family) {
-  const scriptSize = Math.max(12, Math.round(baseSize * 0.58));
-  let total = 0;
-  for (const run of runs) {
-    if (run.kind === 'text') {
-      g.font = weight + ' ' + Math.round(baseSize) + 'px ' + family;
-      total += g.measureText(run.value).width;
-    } else {
-      g.font = weight + ' ' + scriptSize + 'px ' + family;
-      const wSup = run.sup ? g.measureText(run.sup).width : 0;
-      const wSub = run.sub ? g.measureText(run.sub).width : 0;
-      total += Math.max(wSup, wSub) + baseSize * 0.04;
-    }
-  }
-  return total;
-}
-function __pDrawMath(g, str, cx, cy, baseSize, maxWidth, color, weight, family) {
-  const runs = __pParseMath(String(str));
-  let fs = baseSize;
-  const rawW = __pMeasureMath(g, runs, fs, weight, family);
-  if (maxWidth > 0 && rawW > maxWidth && rawW > 0) {
-    fs = Math.max(18, Math.floor((fs * maxWidth) / rawW));
-  }
-  const drawW = __pMeasureMath(g, runs, fs, weight, family);
-  const scriptSize = Math.max(12, Math.round(fs * 0.58));
-  let x = cx - drawW / 2;
-  g.fillStyle = color;
-  g.textAlign = 'left';
-  g.textBaseline = 'middle';
-  for (const run of runs) {
-    if (run.kind === 'text') {
-      g.font = weight + ' ' + Math.round(fs) + 'px ' + family;
-      g.fillText(run.value, x, cy);
-      x += g.measureText(run.value).width;
-    } else {
-      g.font = weight + ' ' + scriptSize + 'px ' + family;
-      const wSup = run.sup ? g.measureText(run.sup).width : 0;
-      const wSub = run.sub ? g.measureText(run.sub).width : 0;
-      if (run.sup) g.fillText(run.sup, x, cy - fs * 0.34);
-      if (run.sub) g.fillText(run.sub, x, cy + fs * 0.32);
-      x += Math.max(wSup, wSub) + fs * 0.04;
-    }
-  }
-}
-function __pEstimateMathEm(text) {
-  const runs = __pParseMath(String(text));
-  const charEm = (s) => {
-    let w = 0;
-    for (const ch of s) {
-      const code = ch.codePointAt(0) || 0;
-      if (code >= 0x2e80) w += 1.02;
-      else if (ch === ' ') w += 0.32;
-      else w += 0.6;
-    }
-    return w;
-  };
-  let em = 0;
-  for (const r of runs) {
-    if (r.kind === 'text') em += charEm(r.value);
-    else em += Math.max(charEm(r.sup || ''), charEm(r.sub || '')) * 0.64;
-  }
-  return Math.max(0.8, em);
-}
-export function renderFrame(ctx) {
+const formulaStageBody = `export function renderFrame(ctx) {
   const { ctx2d: g, width, height, theme, props } = ctx;
   const pal = __pDeriveTheme(theme);
   const layout = __pLayout(width, height);
@@ -1959,31 +2193,32 @@ export function renderFrame(ctx) {
 
   if (portrait) {
     // 竖屏 9:16：纵向铺满 main 区，每个公式项占一行并配引线注释卡，结论栏贴齐安全区底部。
-    const gapY = Math.round(24 * u);
-    const resultH = resultText ? Math.round(148 * u) : 0;
+    const gapY = Math.round(18 * u);
+    const resultH = resultText ? Math.round(132 * u) : 0;
     const resultBox = resultText
       ? { x: main.x, y: main.y + main.height - resultH, width: main.width, height: resultH }
       : null;
-    const lhsH = lhs ? Math.round(132 * u) : 0;
+    const lhsH = lhs ? Math.round(112 * u) : 0;
     const lhsBox = lhs ? { x: main.x, y: main.y, width: main.width, height: lhsH } : null;
     const listTop = lhsBox ? lhsBox.y + lhsBox.height + gapY : main.y;
     const listBottom = resultBox ? resultBox.y - gapY : main.y + main.height;
     const listH = Math.max(180 * u, listBottom - listTop);
     const stageBox = { x: main.x, y: listTop, width: main.width, height: listH };
 
-    const stagePadX = Math.round(24 * u);
-    const stagePadY = Math.round(24 * u);
+    const stagePadX = Math.round(20 * u);
+    const stagePadY = Math.round(18 * u);
     const innerX = stageBox.x + stagePadX;
     const innerW = stageBox.width - stagePadX * 2;
     const innerH = Math.max(120 * u, stageBox.height - stagePadY * 2);
 
-    const rowGap = Math.round((n >= 6 ? 14 : 22) * u);
-    const maxRowH = Math.round((n === 1 ? 520 : n === 2 ? 360 : 300) * u);
-    const rowH = Math.min(maxRowH, Math.max(78 * u, (innerH - rowGap * (n - 1)) / n));
+    const rowGap = Math.round((n >= 6 ? 12 : 16) * u);
+    const maxRowH = Math.round((n === 1 ? 480 : n === 2 ? 320 : 260) * u);
+    const rowH = Math.min(maxRowH, Math.max(56 * u, (innerH - rowGap * (n - 1)) / n));
     const totalH = n * rowH + (n - 1) * rowGap;
     const startY = stageBox.y + stagePadY + Math.max(0, (innerH - totalH) / 2);
-    const mainFontPx = Math.round(__pClamp(rowH * 0.44, 44 * u, 68 * u));
-    const noteFontPx = Math.round((n <= 4 ? 32 : 28) * u);
+    const mainFontPx = Math.round(__pClamp(rowH * 0.44, 42 * u, 66 * u));
+    const noteFontPx = Math.round((n <= 4 ? 34 : n <= 5 ? 30 : 28) * u);
+    const noteMinFontPx = Math.round((n <= 5 ? 28 : 24) * u);
 
     // 竖屏公式拆解区底板（与横屏公式舞台视觉语言一致，保证主区视觉饱满）。
     pen.box(stageBox.x, stageBox.y, stageBox.width, stageBox.height, {
@@ -2038,8 +2273,8 @@ export function renderFrame(ctx) {
       g.save();
       g.globalAlpha = p;
       if (item.note) {
-        const termW = Math.round(innerW * 0.46);
-        const gapX = Math.round(26 * u);
+        const termW = Math.round(innerW * 0.43);
+        const gapX = Math.round(22 * u);
         const noteW = innerW - termW - gapX;
         const tBox = { x: innerX, y: y + lift, width: termW, height: rowH };
         const nBox = { x: innerX + termW + gapX, y: y + lift, width: noteW, height: rowH };
@@ -2073,12 +2308,12 @@ export function renderFrame(ctx) {
           fill: tc.fg,
           radius: 2 * u,
         });
-        pen.wrappedText(item.note, nBox.x + nBox.width / 2, nBox.y + nBox.height * 0.53, nBox.width - 32 * u, nBox.height - 24 * u, {
+        pen.wrappedText(item.note, nBox.x + nBox.width / 2, nBox.y + nBox.height * 0.53, nBox.width - 28 * u, nBox.height - 20 * u, {
           size: noteFontPx,
-          minSize: 24 * u,
+          minSize: noteMinFontPx,
           color: pal.ink,
           weight: 600,
-          maxLines: rowH >= 200 * u ? 4 : rowH >= 130 * u ? 3 : 2,
+          maxLines: rowH >= 190 * u ? 4 : rowH >= 120 * u ? 3 : 2,
         });
       } else {
         pen.box(innerX, y + lift, innerW, rowH, {
@@ -2450,30 +2685,43 @@ interface PrincipleTemplateBuilderEntry {
   readonly getDefaults: () => SceneProps;
 }
 
+/**
+ * 将单阶段原理模板源码包装为支持通用 `stages`（多状态切换 + 0.45s 确定性交叉淡化）与
+ * `measureElements`（真实前景内容框上报）的完整可执行源码，各模板主体零侵入。
+ */
+function wrapPrincipleTemplateBody(templateBody: string): string {
+  const singleStageMarker = 'export function renderFrame(ctx)';
+  if (!templateBody.includes(singleStageMarker)) {
+    throw new Error('原理模板源码缺少 export function renderFrame(ctx) 入口');
+  }
+  const wrappedBody = templateBody.replace(singleStageMarker, 'function __pRenderSingleStage(ctx)');
+  return `${PRINCIPLE_SHARED_PRELUDE}\n${wrappedBody}\nexport function renderFrame(ctx) {\n  return __pRenderWithStages(ctx, __pRenderSingleStage);\n}\nexport function measureElements(ctx) {\n  return __pMeasurePrincipleElements(ctx);\n}\n`;
+}
+
 /** 原理模板源码与默认参数集中表（按需延迟读取，避免子模块互引时顶层求值顺序问题）；新增原理模板须同步在此登记。 */
 const PRINCIPLE_TEMPLATE_BUILDERS: Record<PrincipleTemplateId, PrincipleTemplateBuilderEntry> = {
   principle_token_stream: {
-    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${tokenStreamBody}`,
+    buildCode: () => wrapPrincipleTemplateBody(tokenStreamBody),
     getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_token_stream as unknown as SceneProps,
   },
   principle_formula_stage: {
-    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${formulaStageBody}`,
+    buildCode: () => wrapPrincipleTemplateBody(formulaStageBody),
     getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_formula_stage as unknown as SceneProps,
   },
   principle_matrix_grid: {
-    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${MATRIX_GRID_TEMPLATE_BODY}`,
+    buildCode: () => wrapPrincipleTemplateBody(MATRIX_GRID_TEMPLATE_BODY),
     getDefaults: () => MATRIX_GRID_DEFAULT_PROPS as unknown as SceneProps,
   },
   principle_distribution_compare: {
-    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${DISTRIBUTION_COMPARE_TEMPLATE_BODY}`,
+    buildCode: () => wrapPrincipleTemplateBody(DISTRIBUTION_COMPARE_TEMPLATE_BODY),
     getDefaults: () => DISTRIBUTION_COMPARE_DEFAULT_PROPS as unknown as SceneProps,
   },
   principle_param_sweep: {
-    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${PRINCIPLE_PARAM_SWEEP_BODY}`,
+    buildCode: () => wrapPrincipleTemplateBody(PRINCIPLE_PARAM_SWEEP_BODY),
     getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_param_sweep as unknown as SceneProps,
   },
   principle_timeline_bars: {
-    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${PRINCIPLE_TIMELINE_BARS_BODY}`,
+    buildCode: () => wrapPrincipleTemplateBody(PRINCIPLE_TIMELINE_BARS_BODY),
     getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_timeline_bars as unknown as SceneProps,
   },
 };

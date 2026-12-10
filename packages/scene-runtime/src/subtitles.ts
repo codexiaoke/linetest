@@ -1,4 +1,4 @@
-import type { NarrationWord } from '@linetest/contracts';
+import type { NarrationWord, WorkVisualTheme } from '@linetest/contracts';
 import type {
   EvaluatedFrame,
   FrameElement,
@@ -11,9 +11,126 @@ import { relativeBox, safeArea, textEm } from './geometry.js';
 import { textPart, panel } from './primitives/parts.js';
 import {
   SUBTITLE_MIN_FONT_RATIO,
+  SUBTITLE_PAGINATION_LIMITS,
   wrapSubtitleToTwoLines,
   type SubtitlePage,
 } from './subtitle-pagination.js';
+
+type SubtitleStyleKey = NonNullable<WorkVisualTheme['subtitleStyle']>;
+
+/** 字幕排版样式参数表：`evaluateSubtitle` 与 `computeSubtitleOccupiedBounds` 共用唯一事实源。 */
+const SUBTITLE_STYLE_METRICS: Readonly<
+  Record<
+    SubtitleStyleKey,
+    {
+      readonly fontShortSideRatio: number;
+      readonly singleMainHeightMult: number;
+      readonly secondaryFontRatio: number;
+    }
+  >
+> = {
+  cinema: { fontShortSideRatio: 0.045, singleMainHeightMult: 1.6, secondaryFontRatio: 0.72 },
+  bar: { fontShortSideRatio: 0.045, singleMainHeightMult: 1.6, secondaryFontRatio: 0.72 },
+  pill: { fontShortSideRatio: 0.04, singleMainHeightMult: 1.56, secondaryFontRatio: 0.8 },
+};
+const SUBTITLE_BAND_FONT_CAP_RATIO = 0.14;
+const SUBTITLE_LINE_STEP_MULT = 1.28;
+const SUBTITLE_SECONDARY_BASE_MULT = 1.25;
+const SUBTITLE_SECONDARY_PAD_MULT = 0.04;
+const ALL_SUBTITLE_STYLES: readonly SubtitleStyleKey[] = ['cinema', 'pill', 'bar'];
+
+/** 推算字幕占用区边界时的可选约束。 */
+export interface SubtitleOccupiedBoundsOptions {
+  /** 指定单一字幕样式；省略时取所有样式（cinema / pill / bar）中的最大高度占用。 */
+  readonly subtitleStyle?: WorkVisualTheme['subtitleStyle'];
+  /** 主字幕最大行数；缺省按 `SUBTITLE_PAGINATION_LIMITS[aspectRatio].maxLines`（当前为 2 行）。 */
+  readonly mainLines?: number;
+  /** 可选双语副文最大行数（默认 0，不含双语副文）。 */
+  readonly secondaryLines?: number;
+  /** 多字幕轨叠加时的额外底部偏移像素（默认 0）。 */
+  readonly bottomOffsetPx?: number;
+}
+
+/** 字幕占用区几何边界（像素坐标与归一化画幅比例），供模板安全区推导与质检共用。 */
+export interface SubtitleOccupiedBounds {
+  /** 字幕占用区上沿 Y 坐标（像素，从画幅顶部算起）。 */
+  readonly topPx: number;
+  /** 字幕占用区下沿 Y 坐标（像素，即 `safeArea(viewport)` 下沿扣除 `bottomOffsetPx`）。 */
+  readonly bottomPx: number;
+  /** 字幕框自身最大高度（像素）。 */
+  readonly heightPx: number;
+  /** 从画幅底边到字幕上沿的总占用高度（像素，`viewport.heightPx - topPx`）。 */
+  readonly bottomReservePx: number;
+  /** 字幕占用区上沿占画幅高度的比例（`topPx / viewport.heightPx`）。 */
+  readonly topRatio: number;
+  /** 画幅底部到字幕上沿的归一化占用比例（`bottomReservePx / viewport.heightPx`）。 */
+  readonly bottomReserveRatio: number;
+}
+
+/**
+ * 根据 `scene-runtime` 真实字幕排版规则（`safeArea`、`SUBTITLE_PAGINATION_LIMITS` 最多 2 行与各字幕样式最大字号）
+ * 推算指定视口下字幕占用区的上沿与底部预留高度。
+ * 同一套字号与行高系数直接驱动 `evaluateSubtitle`，保证模板安全区与实际字幕像素严格一致、永不漂移。
+ */
+export function computeSubtitleOccupiedBounds(
+  viewport: FrameViewport,
+  options: SubtitleOccupiedBoundsOptions = {},
+): SubtitleOccupiedBounds {
+  const safe = safeArea(viewport);
+  const shortSide = Math.min(viewport.widthPx, viewport.heightPx);
+  const defaultMaxLines = SUBTITLE_PAGINATION_LIMITS[viewport.aspectRatio].maxLines;
+  const mainLines = Math.max(1, Math.floor(options.mainLines ?? defaultMaxLines));
+  const secondaryLines = Math.max(0, Math.floor(options.secondaryLines ?? 0));
+  const styles: readonly SubtitleStyleKey[] = options.subtitleStyle
+    ? [options.subtitleStyle]
+    : ALL_SUBTITLE_STYLES;
+
+  let maxHeightPx = 0;
+  for (const style of styles) {
+    const metrics = SUBTITLE_STYLE_METRICS[style];
+    const baseFont = Math.min(
+      shortSide * metrics.fontShortSideRatio,
+      safe.height * SUBTITLE_BAND_FONT_CAP_RATIO,
+    );
+    const singleMainHeight = baseFont * metrics.singleMainHeightMult;
+    const mainLineStep = baseFont * SUBTITLE_LINE_STEP_MULT;
+    const mainHeight = singleMainHeight + (mainLines - 1) * mainLineStep;
+    const secFont = baseFont * metrics.secondaryFontRatio;
+    const secSingleHeight =
+      baseFont *
+      (metrics.secondaryFontRatio * SUBTITLE_SECONDARY_BASE_MULT + SUBTITLE_SECONDARY_PAD_MULT);
+    const secLineStep = secFont * SUBTITLE_LINE_STEP_MULT;
+    const secHeight =
+      secondaryLines === 0 ? 0 : secSingleHeight + (secondaryLines - 1) * secLineStep;
+    const totalHeight = mainHeight + secHeight;
+    if (totalHeight > maxHeightPx) maxHeightPx = totalHeight;
+  }
+
+  const bottomOffsetPx = Math.max(0, options.bottomOffsetPx ?? 0);
+  const bottomPx = safe.y + safe.height - bottomOffsetPx;
+  const topPx = Math.max(0, bottomPx - maxHeightPx);
+  const bottomReservePx = Math.max(0, viewport.heightPx - topPx);
+  const heightDenom = Math.max(1, viewport.heightPx);
+  return {
+    topPx,
+    bottomPx,
+    heightPx: maxHeightPx,
+    bottomReservePx,
+    topRatio: topPx / heightDenom,
+    bottomReserveRatio: bottomReservePx / heightDenom,
+  };
+}
+
+/**
+ * 横竖双画幅在 2 行主字幕、全字幕样式最坏情况下的底部字幕占用归一化比例（不含额外视觉呼吸间距）。
+ * 由 `computeSubtitleOccupiedBounds` 在模块加载时推导出，按画幅等比缩放不变。
+ */
+export const SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS = Object.freeze({
+  '16:9': computeSubtitleOccupiedBounds({ aspectRatio: '16:9', widthPx: 1920, heightPx: 1080 })
+    .bottomReserveRatio,
+  '9:16': computeSubtitleOccupiedBounds({ aspectRatio: '9:16', widthPx: 1080, heightPx: 1920 })
+    .bottomReserveRatio,
+});
 
 type Run = { text: string; ink: Ink; highlight?: true };
 type TextRange = { start: number; end: number };
@@ -146,8 +263,13 @@ export function evaluateSubtitle(
     width: safe.width / view.widthPx,
     height: safe.height / view.heightPx,
   });
+  const styleKey: SubtitleStyleKey = theme.subtitleStyle ?? 'bar';
+  const styleMetrics = SUBTITLE_STYLE_METRICS[styleKey];
   const shortSide = Math.min(view.widthPx, view.heightPx);
-  const baseFont = Math.min(shortSide * (pill ? 0.04 : 0.045), band.height * 0.14);
+  const baseFont = Math.min(
+    shortSide * styleMetrics.fontShortSideRatio,
+    band.height * SUBTITLE_BAND_FONT_CAP_RATIO,
+  );
   // 最小可读字号在 1080p 下不低于 40px（按短边等比换算），且不超过样式基准字号。
   const minFont = Math.min(baseFont, shortSide * SUBTITLE_MIN_FONT_RATIO);
   const usableWidth = band.width * 0.92;
@@ -210,15 +332,16 @@ export function evaluateSubtitle(
   const fittedFont = Math.min(baseFont, usableWidth / Math.max(1, totalEm * 1.06 + padEm));
   const font = Math.max(minFont, fittedFont);
 
-  const singleMainHeight = font * (pill ? 1.56 : 1.6);
-  const mainLineStep = font * 1.28;
+  const singleMainHeight = font * styleMetrics.singleMainHeightMult;
+  const mainLineStep = font * SUBTITLE_LINE_STEP_MULT;
   const mainHeight =
     mainRows.length <= 1
       ? singleMainHeight
       : singleMainHeight + (mainRows.length - 1) * mainLineStep;
   const secFont = font * secondaryRatio;
-  const secSingleHeight = font * (secondaryRatio * 1.25 + 0.04);
-  const secLineStep = secFont * 1.28;
+  const secSingleHeight =
+    font * (secondaryRatio * SUBTITLE_SECONDARY_BASE_MULT + SUBTITLE_SECONDARY_PAD_MULT);
+  const secLineStep = secFont * SUBTITLE_LINE_STEP_MULT;
   const secHeight =
     secondaryRows.length === 0 ? 0 : secSingleHeight + (secondaryRows.length - 1) * secLineStep;
   const stacked = mainRows.length > 0 && secondaryRows.length > 0;

@@ -48,6 +48,7 @@ export {
   compileCustomScene,
   compileCustomSceneModule,
   evaluateCustomScene,
+  evaluateCustomSceneElements,
   sanitizeCustomSceneSvg,
   validateCustomSceneCode,
   type CompiledCustomSceneModule,
@@ -57,6 +58,12 @@ export {
   type CustomSceneSources,
 } from './custom-scene.js';
 export { freehandOutline } from './prepare-primitives.js';
+export {
+  SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS,
+  computeSubtitleOccupiedBounds,
+  type SubtitleOccupiedBounds,
+  type SubtitleOccupiedBoundsOptions,
+} from './subtitles.js';
 export {
   MIN_SUBTITLE_PAGE_DURATION_TICKS,
   SUBTITLE_MIN_FONT_RATIO,

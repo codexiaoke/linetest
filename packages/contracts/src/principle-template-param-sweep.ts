@@ -193,8 +193,56 @@ export const PrincipleSweepMarkerSchema = z
       .max(20, 'marker.label 长度不能超过 20 字')
       .optional()
       .describe('可选游标参数短名，例如「k」或「α」；缺省沿用 xAxis.label'),
+    syncWithCurve: z
+      .boolean({ error: 'marker.syncWithCurve 必须为布尔值' })
+      .optional()
+      .describe('为 true 时游标与曲线描线同步推进（曲线随游标生长），默认 false（先描线再扫游标）'),
   })
   .describe('沿曲线扫动的实时读数游标');
+
+/** 参数扫描侧栏静态公式说明块配置（对象形式，支持 `^` / `_` 上下标标记）。 */
+export const PrincipleSweepFormulaObjectSchema = z
+  .strictObject({
+    label: z
+      .string({ error: 'formula.label 必须为字符串' })
+      .trim()
+      .min(1, 'formula.label 若提供则不能为空')
+      .max(24, 'formula.label 长度不能超过 24 字')
+      .optional()
+      .describe('可选公式卡片标题，缺省为「理论公式」'),
+    expression: z
+      .string({ error: 'formula.expression 必须为字符串' })
+      .trim()
+      .min(1, 'formula.expression 不能为空')
+      .max(64, 'formula.expression 长度不能超过 64 字')
+      .describe('静态公式表达式，支持 ^ / _ 上下标（如 E[N] = (1 − α^{k+1}) / (1 − α)）'),
+    note: z
+      .string({ error: 'formula.note 必须为字符串' })
+      .trim()
+      .min(1, 'formula.note 若提供则不能为空')
+      .max(64, 'formula.note 长度不能超过 64 字')
+      .optional()
+      .describe('可选公式直观解释说明'),
+  })
+  .describe('侧栏静态公式说明块对象配置');
+
+/** 参数扫描可选侧栏静态公式说明块：支持直接传公式字符串或 `{ label, expression, note }` 对象。 */
+export const PrincipleSweepFormulaSchema = z
+  .union(
+    [
+      z
+        .string({ error: 'formula 必须为公式字符串或配置对象' })
+        .trim()
+        .min(1, 'formula 不能为空')
+        .max(64, 'formula 长度不能超过 64 字'),
+      PrincipleSweepFormulaObjectSchema,
+    ],
+    { error: 'formula 必须为非空公式字符串或包含 expression 的对象' },
+  )
+  .describe('可选侧栏静态公式说明块（支持 ^ / _ 上下标标记）');
+
+/** 参数扫描静态公式配置类型。 */
+export type PrincipleSweepFormula = z.infer<typeof PrincipleSweepFormulaSchema>;
 
 /** 参数扫描标注语义色调。 */
 export const PrincipleSweepToneSchema = z
@@ -300,6 +348,7 @@ export const PrincipleParamSweepPropsSchema = z
       .max(3, 'series 最多允许 3 条曲线')
       .describe('1–3 条参数扫描曲线（自动分配主题派生色盲友好配色、线型与端点形状）'),
     marker: PrincipleSweepMarkerSchema.optional(),
+    formula: PrincipleSweepFormulaSchema.optional(),
     annotations: PrincipleSweepAnnotationsSchema.optional(),
     beats: PrincipleBeatsSchema.optional(),
   })

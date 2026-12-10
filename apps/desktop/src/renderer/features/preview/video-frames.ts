@@ -7,7 +7,9 @@ const SEEK_TICK_EPSILON = 1e-6;
 /**
  * 将原件播放时间（秒）换算为 720p 代理视频中的目标播放时间（秒）。
  * 索引数组下标为代理帧号，值为原件显示时间的整数刻度；代理视频以首个视频帧刻度为零点。
- * 目标时间早于首帧时取首帧（0 秒），落在两帧之间时取不晚于目标时间的最近一帧，超出末尾时取末帧。
+ * 先按目标时间定位目标帧 k（早于首帧取第 0 帧，落在两帧之间取不晚于目标时间的最近一帧，超出末尾取末帧）；
+ * 为避免解码器按帧边界 seek 时因时间基或浮点向下舍入落到前一帧，改为定位到目标帧区间 [tick_k, tick_{k+1}) 的中点；
+ * 最后一帧定位到“起点 + 前一帧时长的一半”，只有一帧时定位到起点（0 秒）。
  */
 export function proxySeekSeconds(
   index: { readonly ticksPerSecond: number; readonly sourceFrameTicks: readonly number[] },
@@ -16,18 +18,30 @@ export function proxySeekSeconds(
   const ticks = index.sourceFrameTicks;
   const firstTick = ticks[0];
   if (firstTick === undefined || !Number.isFinite(sourceSeconds)) return 0;
+  if (ticks.length === 1) return 0;
   const targetTick = sourceSeconds * index.ticksPerSecond + SEEK_TICK_EPSILON;
-  if (targetTick <= firstTick) return 0;
-  let low = 0;
-  let high = ticks.length - 1;
-  while (low < high) {
-    const mid = (low + high + 1) >> 1;
-    const midTick = ticks[mid];
-    if (midTick !== undefined && midTick <= targetTick) low = mid;
-    else high = mid - 1;
+  let frameIndex = 0;
+  if (targetTick > firstTick) {
+    let low = 0;
+    let high = ticks.length - 1;
+    while (low < high) {
+      const mid = (low + high + 1) >> 1;
+      const midTick = ticks[mid];
+      if (midTick !== undefined && midTick <= targetTick) low = mid;
+      else high = mid - 1;
+    }
+    frameIndex = low;
   }
-  const matchedTick = ticks[low] ?? firstTick;
-  return Math.max(0, (matchedTick - firstTick) / index.ticksPerSecond);
+  const startTick = ticks[frameIndex] ?? firstTick;
+  const nextTick = ticks[frameIndex + 1];
+  let seekTick: number;
+  if (nextTick !== undefined) {
+    seekTick = (startTick + nextTick) / 2;
+  } else {
+    const prevTick = ticks[frameIndex - 1] ?? startTick;
+    seekTick = startTick + (startTick - prevTick) / 2;
+  }
+  return Math.max(0, (seekTick - firstTick) / index.ticksPerSecond);
 }
 
 /** 视频解码器可选配置；传入已就绪代理索引时改为流式读取代理并按原件尺寸回报。 */
@@ -79,6 +93,8 @@ export class VideoFrames {
     const url = this.proxyIndex
       ? videoMediaUrl('proxy', content.assetId)
       : videoMediaUrl('asset', content.assetId);
+    // 必须在设置 src 之前声明 crossOrigin，使 file:///http://localhost 渲染页读取 linetest-media:// 像素时不污染画布。
+    this.video.crossOrigin = 'anonymous';
     this.video.muted = true;
     this.video.preload = 'auto';
     this.ready = mediaEvent(this.video, 'loadeddata', this.life.signal, () => {

@@ -42,28 +42,46 @@ function getVideoProxySnapshot(): VideoProxySource {
   return currentSource;
 }
 
-function createCachedIndexReader(
-  read: ReadVideoProxyIndex,
-): NonNullable<VideoProxySource['readIndex']> {
+function createCachedIndexReader(read: ReadVideoProxyIndex): {
+  readIndex: NonNullable<VideoProxySource['readIndex']>;
+  prune(proxies: Readonly<Record<string, VideoProxyState>>): void;
+} {
   const cache = new Map<string, Promise<VideoProxyIndex>>();
-  return (assetId, sourceSha256) => {
-    const key = `${assetId}:${sourceSha256}`;
-    const existing = cache.get(key);
-    if (existing) return existing;
-    const pending = read(assetId)
-      .then((index) => {
-        if (index.sourceSha256 !== sourceSha256) {
+  return {
+    readIndex: (assetId, sourceSha256) => {
+      const key = `${assetId}:${sourceSha256}`;
+      const existing = cache.get(key);
+      if (existing) return existing;
+      const pending = read(assetId)
+        .then((index) => {
+          if (index.sourceSha256 !== sourceSha256) {
+            cache.delete(key);
+            throw new Error('视频代理索引与当前素材指纹不一致');
+          }
+          return index;
+        })
+        .catch((error) => {
           cache.delete(key);
-          throw new Error('视频代理索引与当前素材指纹不一致');
+          throw error;
+        });
+      cache.set(key, pending);
+      return pending;
+    },
+    prune(proxies) {
+      for (const key of [...cache.keys()]) {
+        const sep = key.lastIndexOf(':');
+        if (sep <= 0) {
+          cache.delete(key);
+          continue;
         }
-        return index;
-      })
-      .catch((error) => {
-        cache.delete(key);
-        throw error;
-      });
-    cache.set(key, pending);
-    return pending;
+        const assetId = key.slice(0, sep);
+        const sourceSha256 = key.slice(sep + 1);
+        const state = proxies[assetId];
+        if (state?.status !== 'ready' || state.sourceSha256 !== sourceSha256) {
+          cache.delete(key);
+        }
+      }
+    },
   };
 }
 
@@ -74,7 +92,8 @@ function createCachedIndexReader(
 export function attachVideoProxyStore(read?: ReadVideoProxyIndex) {
   const token = Symbol('video-proxy-store');
   activeToken = token;
-  const readIndex = read ? createCachedIndexReader(read) : undefined;
+  const reader = read ? createCachedIndexReader(read) : undefined;
+  const readIndex = reader?.readIndex;
   currentProxiesKey = '{}';
   currentSource = readIndex ? { proxies: EMPTY_PROXIES, readIndex } : EMPTY_SOURCE;
   notifyListeners();
@@ -85,6 +104,7 @@ export function attachVideoProxyStore(read?: ReadVideoProxyIndex) {
     },
     update(proxies: Readonly<Record<string, VideoProxyState>>) {
       if (activeToken !== token) return;
+      reader?.prune(proxies);
       const nextKey = JSON.stringify(proxies);
       if (nextKey === currentProxiesKey) return;
       currentProxiesKey = nextKey;

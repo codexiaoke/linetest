@@ -125,6 +125,13 @@ function parseTimedWords(payload: Record<string, unknown>): NarrationWord[] {
   return words;
 }
 
+function mcpAbortError(signal?: AbortSignal): Error {
+  if (signal?.reason instanceof Error && signal.reason.name === 'TimeoutError') {
+    return signal.reason;
+  }
+  return new Error('语音合成已取消');
+}
+
 /**
  * 本地 stdio MCP 语音合成长驻客户端：
  * 复用同一个子进程与已加载模型，按标准 JSON-RPC 2.0 握手并串行调用语音工具；
@@ -152,6 +159,7 @@ export class McpSpeechClient {
     signal?: AbortSignal,
     timeoutMs = 300_000,
   ): Promise<Record<string, unknown>> {
+    if (signal?.aborted) return Promise.reject(mcpAbortError(signal));
     const task = this.queue.then(() => this.runToolCall(toolName, args, signal, timeoutMs));
     this.queue = task.then(
       () => undefined,
@@ -162,6 +170,7 @@ export class McpSpeechClient {
 
   /** 调用配置的配音工具生成单段 WAV，读取后立即清理临时目录。 */
   async synthesize(text: string, signal?: AbortSignal): Promise<McpSpeechResult> {
+    if (signal?.aborted) throw mcpAbortError(signal);
     const tempDir = mkdtempSync(join(tmpdir(), 'linetest-mcp-tts-'));
     const outputPath = join(tempDir, 'speech.wav');
     try {
@@ -175,6 +184,7 @@ export class McpSpeechClient {
       if (this.config.seed !== undefined) toolArgs.seed = this.config.seed;
 
       const payload = await this.callTool(this.config.toolName, toolArgs, signal);
+      if (signal?.aborted) throw mcpAbortError(signal);
       const returnedPath =
         typeof payload.audio_path === 'string' && payload.audio_path.trim()
           ? payload.audio_path.trim()
@@ -184,6 +194,7 @@ export class McpSpeechClient {
         throw new Error('本地 MCP 语音工具未产出 WAV 文件');
       }
       const wav = new Uint8Array(readFileSync(targetPath));
+      if (signal?.aborted) throw mcpAbortError(signal);
       return { wav, words: parseTimedWords(payload) };
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
@@ -203,8 +214,9 @@ export class McpSpeechClient {
     timeoutMs = 300_000,
   ): Promise<Record<string, unknown>> {
     if (this.disposed) throw new Error('本地 MCP 语音客户端已关闭');
-    signal?.throwIfAborted();
+    if (signal?.aborted) throw mcpAbortError(signal);
     await this.ensureConnected(signal);
+    if (signal?.aborted) throw mcpAbortError(signal);
     const raw = await this.request(
       'tools/call',
       { name: toolName, arguments: args },
@@ -324,16 +336,21 @@ export class McpSpeechClient {
         if (!entry) return;
         this.pending.delete(id);
         clearTimeout(entry.timer);
-        reject(new Error('语音合成已取消'));
+        const reasonError = mcpAbortError(signal);
+        // 遵循 MCP 标准发送取消通知，促使远端/本地语音服务立即中止当前句推理。
+        this.notify('notifications/cancelled', { requestId: id, reason: reasonError.message });
+        reject(reasonError);
       };
       if (signal?.aborted) {
-        reject(new Error('语音合成已取消'));
+        reject(mcpAbortError(signal));
         return;
       }
       const timer = setTimeout(() => {
         if (!this.pending.delete(id)) return;
         signal?.removeEventListener('abort', onAbort);
-        reject(new Error(`本地 MCP 调用超时（${Math.round(timeoutMs / 1000)}s）：${method}`));
+        const timeoutMessage = `本地 MCP 调用超时（${Math.round(timeoutMs / 1000)}s）：${method}`;
+        this.notify('notifications/cancelled', { requestId: id, reason: timeoutMessage });
+        reject(Object.assign(new Error(timeoutMessage), { name: 'TimeoutError' }));
       }, timeoutMs);
       signal?.addEventListener('abort', onAbort, { once: true });
       this.pending.set(id, {

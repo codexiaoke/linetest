@@ -17,6 +17,7 @@ import {
   MEDIA_ERR_SRC_NOT_SUPPORTED,
   PROXY_LOAD_TIMEOUT_MS,
   proxySeekSeconds,
+  STALE_SEEK_RETRIES,
   VIDEO_SEEK_TIMEOUT_MS,
   VideoFrames,
 } from '../video-frames';
@@ -40,6 +41,8 @@ interface MockVideoElement {
   videoWidth: number;
   videoHeight: number;
   seeking: boolean;
+  /** 可选 HAVE_* 就绪度；未设置时 VideoFrames 视为已解出当前帧。 */
+  readyState?: number;
   error: MockMediaError | null;
   src: string;
   srcHistory: string[];
@@ -59,6 +62,12 @@ interface MockDomOptions {
   failLoadFor?: (src: string, index: number) => MockLoadOutcome;
   /** 指定哪些 src 在 seek 时触发 error 事件或 'hang'（永不触发 seeked，用于测试挂起 seek 期间触发 error 或 seek 超时）。 */
   failSeekFor?: (src: string, index: number, targetTime: number) => MockSeekOutcome;
+  /** 自定义 seek 行为（如残留过期 seeked、seeked 后 readyState 仍低于 2）；返回 true 表示已接管本次 seek。 */
+  customSeek?: (
+    video: MockVideoElement,
+    targetTime: number,
+    emit: (type: string) => void,
+  ) => boolean;
 }
 
 /** 断言 URL 符合 `linetest-media://<kind>/<assetId>?g=<非负整数>` 并返回代数数值。 */
@@ -140,6 +149,7 @@ function installMockDom(
       set currentTime(next: number) {
         timeValue = next;
         video.seeks.push(next);
+        if (options?.customSeek?.(video, next, emit)) return;
         const seekFailure = options?.failSeekFor?.(srcValue, videoIndex, next);
         if (seekFailure === 'hang') {
           video.seeking = true;
@@ -1127,4 +1137,69 @@ it('seek 超时后驱逐不可信解码器并释放 src，下次请求以新 g �
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('快速拖动残留的过期 seeked 落在本次监听窗口时继续等待真正的 seeked，不误报尚未解码', async () => {
+  const videos = installMockDom(1920, 1080, 60.0, {
+    customSeek: (video, _target, emit) => {
+      // 上一次被取消的 seek 残留一个 seeked：此刻 <video> 仍在 seeking，真正的 seeked 稍后才到。
+      video.seeking = true;
+      video.readyState = 1;
+      queueMicrotask(() => emit('seeked'));
+      setTimeout(() => {
+        video.seeking = false;
+        video.readyState = 4;
+        emit('seeked');
+      }, 5);
+      return true;
+    },
+  });
+  const cache = new AssetCache(async () => ({ mimeType: 'video/mp4', bytes: Uint8Array.of(1) }));
+  const content = cache.get({
+    id: 'vid-stale-seeked',
+    kind: 'video',
+    sha256: 'c'.repeat(64),
+    licenseStatus: 'owned',
+    location: { kind: 'archived', path: 'assets/longgop.mp4' },
+  });
+  const decoder = new VideoFrames(content);
+  const frame = await decoder.frame(2.0, new AbortController().signal);
+  expect(frame.image).toBe('data:image/jpeg;base64,1280x720');
+  // 只等待、不重发 seek
+  expect(videos[0]?.seeks).toEqual([2.0]);
+  decoder.dispose();
+});
+
+it('seeked 后仍未解出当前帧时重发 seek 补救，补救用尽才报尚未解码就绪', async () => {
+  let notDecodedSeeks = 1;
+  const videos = installMockDom(1920, 1080, 60.0, {
+    customSeek: (video, _target, emit) => {
+      video.seeking = false;
+      video.readyState = notDecodedSeeks > 0 ? 1 : 4;
+      notDecodedSeeks--;
+      queueMicrotask(() => emit('seeked'));
+      return true;
+    },
+  });
+  const cache = new AssetCache(async () => ({ mimeType: 'video/mp4', bytes: Uint8Array.of(1) }));
+  const content = cache.get({
+    id: 'vid-not-decoded',
+    kind: 'video',
+    sha256: 'd'.repeat(64),
+    licenseStatus: 'owned',
+    location: { kind: 'archived', path: 'assets/longgop.mp4' },
+  });
+  const decoder = new VideoFrames(content);
+  const signal = new AbortController().signal;
+
+  // 首次 seeked 后 readyState=1，重发一次后就绪
+  const frame = await decoder.frame(2.0, signal);
+  expect(frame.image).toBe('data:image/jpeg;base64,1280x720');
+  expect(videos[0]?.seeks).toEqual([2.0, 2.0]);
+
+  // 持续未就绪：首发 + STALE_SEEK_RETRIES 次补救后仍未就绪才报错
+  notDecodedSeeks = Number.POSITIVE_INFINITY;
+  await expect(decoder.frame(3.0, signal)).rejects.toThrow('当前视频帧尚未解码就绪');
+  expect(videos[0]?.seeks.filter((t) => t === 3.0)).toHaveLength(1 + STALE_SEEK_RETRIES);
+  decoder.dispose();
 });

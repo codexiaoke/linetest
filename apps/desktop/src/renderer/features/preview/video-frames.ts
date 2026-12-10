@@ -113,6 +113,14 @@ function awaitWithAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T>
   });
 }
 
+/** 一次取帧内处理过期 seeked 事件或未解出当前帧时的最大补救次数。 */
+export const STALE_SEEK_RETRIES = 2;
+
+/** `<video>` 尚未解出当前播放位置的画面（低于 HAVE_CURRENT_DATA）；测试替身未实现 readyState 时视为已就绪。 */
+function frameNotDecoded(video: HTMLVideoElement) {
+  return typeof video.readyState === 'number' && video.readyState < 2;
+}
+
 function mediaEvent(
   video: HTMLVideoElement,
   type: string,
@@ -299,14 +307,29 @@ export class VideoFrames {
         Math.abs(video.currentTime - at) > 0.000001
       ) {
         this.lastSeekedAt = undefined;
-        await mediaEvent(video, 'seeked', canceled, VIDEO_SEEK_TIMEOUT_MS, 'seek', () => {
-          video.currentTime = at;
-        });
+        const seekTo = () =>
+          mediaEvent(video, 'seeked', canceled, VIDEO_SEEK_TIMEOUT_MS, 'seek', () => {
+            video.currentTime = at;
+          });
+        await seekTo();
+        // 快速拖动时上一次被取消的 seek 可能残留一个过期的 seeked 事件，恰好落在本次监听窗口内：
+        // 此时 <video> 仍处于 seeking，或尚未解出当前帧（readyState < 2）。再等一次真正属于本次的 seeked，
+        // 或重发一次 seek，最多 STALE_SEEK_RETRIES 次，避免把正常拖动误报为“尚未解码就绪”。
+        for (let retry = 0; retry < STALE_SEEK_RETRIES; retry++) {
+          if (video.seeking === true) {
+            await mediaEvent(video, 'seeked', canceled, VIDEO_SEEK_TIMEOUT_MS, 'seek', () => {});
+          } else if (frameNotDecoded(video)) {
+            await seekTo();
+          } else {
+            break;
+          }
+          if (this.failureError) throw this.failureError;
+        }
         this.lastSeekedAt = at;
       }
       if (this.failureError) throw this.failureError;
       canceled.throwIfAborted();
-      if (typeof video.readyState === 'number' && video.readyState < 2) {
+      if (frameNotDecoded(video)) {
         throw new VideoFrameError('当前视频帧尚未解码就绪', {
           kind: 'media_error',
           stage: 'seek',

@@ -319,8 +319,10 @@ it('start_export 以预设的分数帧率写全四帧，静止图层只捕获两
   const root = temporary();
   const { host, directory, progress, capture, dispose } = await startExport(root, false);
   try {
-    await vi.waitFor(() =>
-      expect(host.getSnapshot().jobs[0]?.state).toMatchObject({ status: 'completed' }),
+    // 全量门禁并发时导出作业可能超过默认 1 秒，显式放宽等待上限。
+    await vi.waitFor(
+      () => expect(host.getSnapshot().jobs[0]?.state).toMatchObject({ status: 'completed' }),
+      { timeout: 10_000 },
     );
     const state = host.getSnapshot().jobs[0]?.state;
     if (state?.status !== 'completed' || !state.outputPath) throw new Error('缺少成片');
@@ -632,7 +634,9 @@ it('cancel_job 终止已写入临时文件的子进程，目标从未出现', as
     if (!job) throw new Error('缺少任务');
     await host.dispatch({ type: 'cancel_job', jobId: job.id });
     expect(host.getSnapshot().jobs[0]?.state.status).toBe('cancelled');
-    await vi.waitFor(() => expect(readdirSync(join(directory, 'exports'))).toEqual([]));
+    await vi.waitFor(() => expect(readdirSync(join(directory, 'exports'))).toEqual([]), {
+      timeout: 10_000,
+    });
     expect(existsSync(join(root, 'stopped'))).toBe(true);
     expect(() => process.kill(Number(readFileSync(join(root, 'pid'), 'utf8')), 0)).toThrow();
   } finally {

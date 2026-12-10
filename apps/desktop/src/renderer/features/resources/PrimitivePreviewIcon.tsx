@@ -111,6 +111,32 @@ export function SceneTemplatePreviewIcon({ kind }: { kind: SceneTemplateId }) {
           <rect x="14" y="26" width="24" height="7" rx="2" opacity=".75" />
           <rect x="50" y="26" width="24" height="7" rx="2" opacity=".75" />
         </>
+      ) : kind === 'principle_param_sweep' ? (
+        <>
+          <path d="M15 7v23h58" opacity=".65" />
+          <path d="M20 26C30 14 44 10 56 12s11 5 15 7" strokeWidth="1.9" />
+          <path d="M20 27C32 22 46 18 71 21" strokeDasharray="3 2" opacity=".7" />
+          <path d="M47 8v22" strokeDasharray="2 2" opacity=".6" />
+          <circle cx="47" cy="11.5" r="2.6" fill="currentColor" />
+        </>
+      ) : kind === 'principle_timeline_bars' ? (
+        <>
+          <path d="M13 31h62" opacity=".55" />
+          <rect x="15" y="7" width="18" height="6" rx="1.5" fill="currentColor" fillOpacity=".24" />
+          <rect x="35" y="7" width="18" height="6" rx="1.5" fill="currentColor" fillOpacity=".24" />
+          <rect x="55" y="7" width="18" height="6" rx="1.5" fill="currentColor" fillOpacity=".24" />
+          <rect x="15" y="18" width="11" height="7" rx="1.5" opacity=".75" />
+          <rect
+            x="28"
+            y="18"
+            width="23"
+            height="7"
+            rx="1.5"
+            fill="currentColor"
+            fillOpacity=".32"
+          />
+          <path d="M51 5v26" strokeDasharray="2 2" opacity=".7" />
+        </>
       ) : (
         <>
           <path

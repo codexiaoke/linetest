@@ -160,10 +160,12 @@
 - 若已生成旁白词级时间戳，按公式 `(词的 startTick - 片段 startTick) / 60000` 换算每一步揭示时刻（例如片段起于 `120000` tick，关键词起于 `210000` tick，则对应节拍为 `(210000 - 120000) / 60000 = 1.5` 秒）；
 - 未提供 `beats` 时，模板按片段总时长自动均分各步骤揭示时刻。
 
-| `templateId`              | 运行时 / 默认长度         | 用途与核心 `props`                                                                                                            |
-| ------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `principle_token_stream`  | Canvas 2D / 360,000 ticks | Token 序列逐格生成与并行验收流水线，必填 `title`、`producer`、`tokens`（1–12 项），可选 `context`、`verifier`、`beats`        |
-| `principle_formula_stage` | Canvas 2D / 300,000 ticks | 大字号公式逐项推演舞台（支持 `x^2`、`x_i`、`α^{k+1}` 上下标），必填 `title`、`terms`（1–8 项），可选 `lhs`、`result`、`beats` |
+| `templateId`              | 运行时 / 默认长度         | 用途与核心 `props`                                                                                                                                                             |
+| ------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `principle_token_stream`  | Canvas 2D / 360,000 ticks | Token 序列逐格生成与并行验收流水线，必填 `title`、`producer`、`tokens`（1–12 项），可选 `context`、`verifier`、`beats`                                                         |
+| `principle_formula_stage` | Canvas 2D / 300,000 ticks | 大字号公式逐项推演舞台（支持 `x^2`、`x_i`、`α^{k+1}` 上下标），必填 `title`、`terms`（1–8 项），可选 `lhs`、`result`、`beats`                                                  |
+| `principle_param_sweep`   | Canvas 2D / 360,000 ticks | 参数扫描多曲线动画（按路径长度描线，仅点列不求值表达式），必填 `title`、`xAxis`、`yAxis`、`series`（1–3 条×2–40 点），可选 `marker`、`annotations`（点与区间带各 ≤4）、`beats` |
+| `principle_timeline_bars` | Canvas 2D / 360,000 ticks | 多泳道时间线与上下同比例尺甘特对比（自动算总时长与加速比），必填 `title`、`lanes`（1–6 条），可选 `timeAxis`、`compare`、`cursor`、`annotations`（≤4）、`summary`、`beats`     |
 
 用 `propose_scene_template` 插入 Token 序列流水线示例（`beats` 前 5 项对应 5 个 token 吐出，后 2 项对应验收扫描与汇总）：
 
@@ -208,6 +210,101 @@
     ],
     "result": "当 q(x) = 60%, p(x) = 30% 时，P_{acc} = 50%",
     "beats": [0.2, 1.0, 2.0, 3.2, 4.4, 5.6]
+  }
+}
+```
+
+用 `propose_scene_template` 插入参数扫描曲线示例（`beats` 依次对应坐标轴、曲线 1、曲线 2、游标扫动、区间带与点标注）：
+
+```json
+{
+  "summary": "展示草稿长度 k 与投机解码加速比的曲线扫描与最优点",
+  "templateId": "principle_param_sweep",
+  "startTick": 960000,
+  "durationTicks": 420000,
+  "props": {
+    "title": "草稿长度 k 与加速比曲线",
+    "xAxis": { "label": "草稿长度 k", "min": 1, "max": 8, "ticks": [1, 2, 4, 6, 8] },
+    "yAxis": { "label": "端到端加速比", "unit": "×" },
+    "series": [
+      {
+        "label": "α = 0.85",
+        "points": [
+          [1, 1.68],
+          [2, 2.21],
+          [4, 2.74],
+          [5, 2.78],
+          [6, 2.73],
+          [8, 2.51]
+        ]
+      },
+      {
+        "label": "α = 0.65",
+        "points": [
+          [1, 1.5],
+          [2, 1.78],
+          [3, 1.88],
+          [5, 1.78],
+          [8, 1.45]
+        ]
+      }
+    ],
+    "marker": { "from": 1, "to": 8, "seriesIndex": 0, "label": "k" },
+    "annotations": {
+      "bands": [{ "from": 5, "to": 8, "label": "收益递减区", "tone": "warning" }],
+      "points": [{ "x": 5, "seriesIndex": 0, "label": "最优 k = 5", "tone": "positive" }]
+    },
+    "beats": [0.2, 1.0, 2.2, 3.6, 5.6]
+  }
+}
+```
+
+用 `propose_scene_template` 插入时间线/甘特条对比示例（`beats` 依次对应基准组、对比组、共享时间游标、时间点标注与加速比结论）：
+
+```json
+{
+  "summary": "同比例尺对比串行解码与投机解码的耗时与加速比",
+  "templateId": "principle_timeline_bars",
+  "startTick": 1380000,
+  "durationTicks": 420000,
+  "props": {
+    "title": "串行解码 vs 投机解码耗时对比",
+    "timeAxis": { "label": "累计耗时", "unit": "ms", "max": 40, "ticks": [0, 10, 20, 30, 40] },
+    "lanes": [
+      {
+        "label": "大模型（串行）",
+        "segments": [
+          { "start": 0, "end": 10, "label": "词 1", "kind": "compute" },
+          { "start": 10, "end": 20, "label": "词 2", "kind": "compute" },
+          { "start": 20, "end": 30, "label": "词 3", "kind": "compute" },
+          { "start": 30, "end": 40, "label": "词 4", "kind": "compute" }
+        ]
+      }
+    ],
+    "compare": {
+      "baselineLabel": "串行解码",
+      "compareLabel": "投机解码",
+      "lanes": [
+        {
+          "label": "小模型草稿",
+          "segments": [
+            { "start": 0, "end": 4, "label": "4×1ms", "kind": "draft" },
+            { "start": 4, "end": 14, "label": "等待", "kind": "idle" }
+          ]
+        },
+        {
+          "label": "大模型验收",
+          "segments": [
+            { "start": 0, "end": 4, "label": "空闲", "kind": "idle" },
+            { "start": 4, "end": 14, "label": "并行验 4 格", "kind": "accepted" }
+          ]
+        }
+      ]
+    },
+    "cursor": { "from": 0, "to": 40, "label": "时刻" },
+    "annotations": [{ "at": 14, "label": "投机完成 14ms", "tone": "positive" }],
+    "summary": "同产出 4 词：投机一轮仅需 14 ms，提速 2.86×",
+    "beats": [0.3, 1.8, 3.4, 5.4]
   }
 }
 ```

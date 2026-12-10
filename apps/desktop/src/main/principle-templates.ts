@@ -54,10 +54,20 @@ import {
   SCENE_TEMPLATE_CATALOG,
   validatePrincipleTemplateProps,
   type PrincipleFormulaStageProps,
+  type PrincipleParamSweepProps,
   type PrincipleTemplateId,
+  type PrincipleTimelineBarsProps,
   type PrincipleTokenStreamProps,
   type VideoToolInput,
 } from '@linetest/contracts';
+import {
+  PRINCIPLE_PARAM_SWEEP_BODY,
+  PRINCIPLE_PARAM_SWEEP_DEFAULTS,
+} from './principle-template-param-sweep.js';
+import {
+  PRINCIPLE_TIMELINE_BARS_BODY,
+  PRINCIPLE_TIMELINE_BARS_DEFAULTS,
+} from './principle-template-timeline-bars.js';
 
 type SceneProps = VideoToolInput<'propose_custom_scene'>['props'];
 
@@ -2339,6 +2349,8 @@ export const PRINCIPLE_TEMPLATE_DEFAULTS = {
     ],
     result: '当 q(x) = 60%, p(x) = 30% 时，P_{acc} = 50%',
   } satisfies PrincipleFormulaStageProps,
+  principle_param_sweep: PRINCIPLE_PARAM_SWEEP_DEFAULTS satisfies PrincipleParamSweepProps,
+  principle_timeline_bars: PRINCIPLE_TIMELINE_BARS_DEFAULTS satisfies PrincipleTimelineBarsProps,
 } as const;
 
 interface PrincipleTemplateBuilderEntry {
@@ -2355,6 +2367,14 @@ const PRINCIPLE_TEMPLATE_BUILDERS: Record<PrincipleTemplateId, PrincipleTemplate
   principle_formula_stage: {
     code: `${PRINCIPLE_SHARED_PRELUDE}\n${formulaStageBody}`,
     defaults: PRINCIPLE_TEMPLATE_DEFAULTS.principle_formula_stage as unknown as SceneProps,
+  },
+  principle_param_sweep: {
+    code: `${PRINCIPLE_SHARED_PRELUDE}\n${PRINCIPLE_PARAM_SWEEP_BODY}`,
+    defaults: PRINCIPLE_TEMPLATE_DEFAULTS.principle_param_sweep as unknown as SceneProps,
+  },
+  principle_timeline_bars: {
+    code: `${PRINCIPLE_SHARED_PRELUDE}\n${PRINCIPLE_TIMELINE_BARS_BODY}`,
+    defaults: PRINCIPLE_TEMPLATE_DEFAULTS.principle_timeline_bars as unknown as SceneProps,
   },
 };
 

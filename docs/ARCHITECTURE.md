@@ -134,13 +134,21 @@ linetest/
    - **抽帧阶段（`evalFrame(frame)`）**：所有视觉原语、自定义画面组件、镜头推近、平滑重绘光标与转场只接收整数帧号 `frame`（及视口尺寸）纯函数求值；严禁使用随机数、挂钟时间或不受控自动过渡动画。
 2. **实时预览路径（流畅优先）**
    - 以 Web Audio API 播放人声旁白作为主时钟，实时换算当前帧号驱动 `scene-runtime`；
-   - 外部视频图层在导入时由后台 `ffmpeg` 生成 **720p 短 GOP 代理文件** 并建立帧索引，配合 `mediabunny` + WebCodecs 快速取帧，保证任意拖拽播放头时秒级响应。
+   - 外部视频图层在导入时由后台 `ffmpeg` 生成 **720p 短 GOP 代理文件** 并建立帧索引；预览经脱离文档的静音 `<video>` 按 Range 流式读取 `linetest-media://proxy/<assetId>`（代理未就绪时回退 `linetest-media://asset/<assetId>` 原件），按索引把原件时间换算为代理帧区间中点 seek 后绘入画布，并按原件宽高回报尺寸。
+   - **媒体协议**：每个新建解码器的 URL 追加递增加载代数 `?g=<n>`，绕过 Chromium 媒体缓存对 `no-store` 的忽略；协议所有非 2xx 响应体为空，错误原因只放在 ASCII 响应头 `X-Linetest-Media-Error`（已经 `Access-Control-Expose-Headers` 暴露）。
+   - **解码器状态机**（`video-frames.ts`）：`loading → ready → failed / disposed`。`loadeddata` 之后收到 `error` 立即进入 `failed`：清空 `src` 并 `load()` 停止 Range 请求、清空帧缓存、中止在途 seek。解码器池（`useMediaFrames.ts`）驱逐失败解码器；原件不可读时按 1 秒→30 秒指数退避重建，seek 超时直接驱逐、下次以新代数重建。快速拖动时残留的过期 `seeked` 事件会再等一次或重发 seek（最多 `STALE_SEEK_RETRIES = 2` 次），仍未解出当前帧才报错。
+   - **陈旧帧上限**：`useSceneFrame` 在新帧未到时沿用上一帧，但同一帧请求（场景 + 帧号）最多沿用 `STALE_FRAME_HOLD_MS = 1000` 毫秒，超时改画占位，避免解码挂起时长时间停在错误画面；连续拖动因每次请求不同帧而不会闪占位。
+   - **代理索引 v2 与自愈**：索引可选记录代理内容 `proxySha256`。每个会话首次使用时校验代理内容哈希（按五元组身份缓存、在途去重），结果分四类：`ok`；`changed` 复查一次；`corrupt` 删除并重新生成（最多重试 1 次，再损坏标记 `failed`）；`transient`（`EMFILE` / `EACCES` / `EIO`）标记 `failed` 但保留文件，`PROXY_TRANSIENT_RETRY_MS = 15000` 后重试一次。无 `proxySha256` 的旧索引走不消耗重试次数的升级路径。渲染层解码代理失败时经 IPC `reportProxyDecodeFailure({ assetId, sourceSha256 })` 上报（渲染层按就绪修订去重、主进程按素材在途去重）：哈希不符则重新生成，哈希一致则标记 `failed`（「代理无法在预览中解码」）并回退原件。
 3. **离屏导出与抽帧质检路径（精确优先，绝不采用实时播放录屏）**
    - 主进程驱动 `offscreen` 离屏 Chromium 窗口按 `frame = 0, 1, 2 ... N` **逐帧步进求值**（静止画面未触发新 `paint` 时按工程帧号主动复用上一完整帧，防止静止停顿被截短）；
    - **纯画布直通极速路径**：当 `preferFastCanvasEncode !== false` 且当前帧为单一全画幅、不透明的 `canvas2d`/`three` 自定义画面（无字幕、叠加层、特效或转场叠层）时，WebCodecs 导出直接消费 `SurfaceHost.withRenderedFrame` 画布生成 `VideoFrame` 编码（跳过每帧 `capturePage()` PNG 往返）；一旦存在透明通道或 DOM/SVG 叠加，自动按帧无缝回退原有截图合成路径；
    - 外部视频图层在导出时跳过代理，由后台受控纯 LGPL `ffmpeg`（支持通过 `~/.linetest/config.json` 的 `ffmpegPath` 显式配置并经许可证校验）或离屏解码提取原始高清源帧送入同一合成器；
    - 开启 `normalizeLoudness` 时目标响度默认 `-16 LUFS`（FFmpeg 路径使用标准 EBU R128 `loudnorm`；WebCodecs 离线混音使用分块 RMS 近似积分响度并限幅至 `-1.5 dBFS`）。
-   - 视频代理模块 `proxy-manager.ts` 已在合规纯 LGPL FFmpeg 可用时生成 `.linetest/proxies/` 720p 短 GOP 代理与源帧映射索引；预览侧直接切换消费代理文件留待后续接入。
+   - 视频代理模块 `proxy-manager.ts` 在合规纯 LGPL FFmpeg 可用时生成 `.linetest/proxies/` 720p 短 GOP 代理与源帧映射索引，预览已直接消费（见上文第 2 条）。
+4. **随包 FFmpeg（纯 LGPL）**
+   - `scripts/build-ffmpeg-lgpl.sh`（`pnpm build:ffmpeg`）下载固定版本源码，校验 sha256 与 GPG 签名后以 `--disable-gpl --disable-nonfree --disable-version3 --disable-autodetect` 静态编译 `ffmpeg` / `ffprobe`。只启用 `file` / `pipe` / `fd` 协议（FFmpeg 9 把 `-i -` 映射为 `fd:`，导出经 stdin 送帧依赖它）、`lavfi`、VideoToolbox / AudioToolbox 与 zlib，最低 macOS 13.0。产物写入 `apps/desktop/vendor/ffmpeg/<platform>-<arch>/`（不入库），含许可证与构建信息，构建末尾自检许可证与 stdin 管道编码。
+   - `electron-builder.yml` 的 `extraResources` 把产物放进 `Resources/ffmpeg`；`pack:mac:*` 先跑 `scripts/verify-ffmpeg-bundle.mjs`，缺失或不合规即中止打包。正式签名公证时随包二进制同样需要 hardened runtime 签名。
+   - 查找顺序：设置 `ffmpegPath` → `LINETEST_FFMPEG_PATH` → 随包 → `PATH` → 登录 shell `PATH`。随包二进制许可证校验不合规时直接报错，不静默回退。`ffprobe` 优先取与已选 `ffmpeg` 同目录的，其次随包，最后 `PATH`。
 
 ---
 
@@ -253,7 +261,7 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 | **运行时与包管理** | Node 24 LTS + `pnpm@10` Workspace + TypeScript 5.9 (`strict`) | 与 Electron 内置 Node 对齐，免原生编译直接使用 `node:sqlite` |
 | **桌面外壳与构建** | Electron 45+ + `electron-vite` + `electron-builder` | 主进程、工具桥、Preload、主界面与离屏窗口统一构建 |
 | **界面、主题与图标** | React 19 + `react-router`（`MemoryRouter`）+ CSS Modules + 语义化双主题 CSS 变量（`dark` 暗黑科技风 / `light` 白天明亮风）+ Hugeicons 图标库 | 内存路由不改动主帧文件 URL；界面主题与视频成片主题严格隔离 |
-| **质量门禁** | `vitest` + `eslint` (`typescript-eslint`) + `prettier` + `scripts/check-boundaries.ts` | 统一通过 `pnpm check:local` 纯本地一键执行 |
+| **质量门禁** | `vitest` + `eslint` (`typescript-eslint`) + `prettier` + `scripts/check-boundaries.ts` | 统一通过 `pnpm check:local` 纯本地一键执行；`vitest.config.ts` 默认把 `LINETEST_CONFIG_DIR` 指向临时目录兜底隔离真实配置；真 FFmpeg 导出测试需设置 `LINETEST_TEST_AUDIO_FFMPEG=<ffmpeg 路径>` 才运行 |
 
 ### 7.2 直接复用的成熟开源库（商业友好协议）
 
@@ -268,7 +276,7 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 | **弹簧、缓动与形变** | `popmotion` (`spring`) + `d3-ease` + `flubber` | MIT / BSD-3 | 使用 `spring(opts).next(tMs)` 随机跳帧采样，严禁调用自动播放 `animate()` |
 | **公式与手绘圈注** | `katex` + `roughjs` + `perfect-freehand` | MIT | 公式离线渲染；`roughjs` 传固定非零 `seed` 并禁用调用 `Math.random()` 的 `dots` 填充 |
 | **音频波形峰值** | `@waveform-playlist/webaudio-peaks`（单句试听可选 `wavesurfer.js`） | MIT / BSD-3 | 素材入库时提取多级缩放 `min/max` 峰值缓存 |
-| **解码、代理与导出** | 纯 LGPL 构建 `ffmpeg / ffprobe` + `mediabunny` | LGPL-2.1 / MPL-2.0 | `mediabunny` + WebCodecs 加速 720p 代理取帧；纯 LGPL `ffmpeg` 调系统硬件编码器完成 4K 导出与混音 |
+| **解码、代理与导出** | 随包纯 LGPL 构建 `ffmpeg / ffprobe` + `mediabunny` | LGPL-2.1 / MPL-2.0 | 预览经 `<video>` 流式读取 720p 代理取帧；`mediabunny` + WebCodecs 负责离屏导出编码与 MP4 封装；纯 LGPL `ffmpeg` 生成代理并调系统硬件编码器完成导出与混音 |
 
 ### 7.3 明确排除项（许可证红线）
 

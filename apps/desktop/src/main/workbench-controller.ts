@@ -1015,6 +1015,7 @@ export class WorkbenchHostController {
       createdEditor.view();
       this.writeConfig({
         ...this.preferences,
+        // 最近作品不设条数上限，按路径去重并置顶，欢迎页自行分页展示。
         recentWorks: [
           {
             path: repo.directory,
@@ -1023,7 +1024,7 @@ export class WorkbenchHostController {
             updatedAt: new Date().toISOString(),
           },
           ...this.preferences.recentWorks.filter((r) => r.path !== repository.directory),
-        ].slice(0, 20),
+        ],
       });
       const capture = new MacCaptureHost(
         createdEditor,
@@ -1080,6 +1081,7 @@ export class WorkbenchHostController {
       await this.detach();
       this.writeConfig({
         ...this.preferences,
+        // 最近课程不设条数上限，按路径去重并置顶，欢迎页自行分页展示。
         recentCourses: [
           {
             path: opened.courseDirectory,
@@ -1088,7 +1090,7 @@ export class WorkbenchHostController {
             updatedAt: new Date().toISOString(),
           },
           ...this.preferences.recentCourses.filter((r) => r.path !== opened.courseDirectory),
-        ].slice(0, 20),
+        ],
       });
     } finally {
       this.broadcast();

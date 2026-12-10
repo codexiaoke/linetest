@@ -1,6 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { RecentWorkEntry, WorkbenchSnapshot } from '@linetest/contracts';
 import {
+  ArrowLeft01Icon,
+  ArrowRight01Icon,
   Cancel01Icon,
   Film01Icon,
   Image01Icon,
@@ -29,6 +31,12 @@ type ProjectFilter = 'all' | ProjectKind;
 type RecentProject = RecentWorkEntry & { kind: ProjectKind; accessedAtMs: number | undefined };
 
 const FILTER_LABELS = { all: '全部', work: '单集作品', course: '系列课程' };
+
+/**
+ * 欢迎页最近项目网格每页展示条数。
+ * 容器最大宽度下网格为 4 列（minmax(252px, 1fr)），取 12 可在 4/3/2/1 列响应布局下均按整行铺满。
+ */
+export const RECENT_PROJECTS_PAGE_SIZE = 12;
 
 function toRecentProject(entry: RecentWorkEntry, kind: ProjectKind): RecentProject {
   const timestampMs = Date.parse(entry.updatedAt ?? '');
@@ -188,6 +196,7 @@ function ProjectGallery({
 }) {
   const [category, setCategory] = useState<ProjectFilter>('all');
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
   const search = query.trim().toLowerCase();
   const projects = [
     ...recentWorks.map((item) => toRecentProject(item, 'work')),
@@ -206,6 +215,24 @@ function ProjectGallery({
         (b.accessedAtMs ?? Number.MIN_SAFE_INTEGER) - (a.accessedAtMs ?? Number.MIN_SAFE_INTEGER),
     );
 
+  const totalPages = Math.max(1, Math.ceil(visibleProjects.length / RECENT_PROJECTS_PAGE_SIZE));
+  // 列表因移除条目或外部变更缩短时，渲染期即夹回末页，避免短暂落入空页并同步收敛状态。
+  const currentPage = Math.min(Math.max(1, page), totalPages);
+  useEffect(() => {
+    if (page !== currentPage) setPage(currentPage);
+  }, [page, currentPage]);
+
+  const pageStart = (currentPage - 1) * RECENT_PROJECTS_PAGE_SIZE;
+  const pageProjects = visibleProjects.slice(pageStart, pageStart + RECENT_PROJECTS_PAGE_SIZE);
+  const selectCategory = (next: ProjectFilter) => {
+    setCategory(next);
+    setPage(1);
+  };
+  const updateQuery = (next: string) => {
+    setQuery(next);
+    setPage(1);
+  };
+
   const now = new Date();
   const isCourseFilter = category === 'course';
   const counts = { all: projects.length, work: recentWorks.length, course: recentCourses.length };
@@ -216,7 +243,7 @@ function ProjectGallery({
           <SegmentedControl<ProjectFilter>
             label="项目分类"
             value={category}
-            onChange={setCategory}
+            onChange={selectCategory}
             options={(['all', 'work', 'course'] as const).map((value) => ({
               value,
               label: (
@@ -233,24 +260,51 @@ function ProjectGallery({
             type="search"
             aria-label="搜索最近项目"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => updateQuery(event.target.value)}
             placeholder="搜索标题或路径"
           />
         </div>
       </div>
 
       {visibleProjects.length > 0 ? (
-        <ul className={s.grid}>
-          {visibleProjects.map((item) => (
-            <ProjectCard
-              key={item.kind + ':' + item.path}
-              item={item}
-              now={now}
-              send={send}
-              coverRevision={coverRevision}
-            />
-          ))}
-        </ul>
+        <>
+          <ul className={s.grid}>
+            {pageProjects.map((item) => (
+              <ProjectCard
+                key={item.kind + ':' + item.path}
+                item={item}
+                now={now}
+                send={send}
+                coverRevision={coverRevision}
+              />
+            ))}
+          </ul>
+          {totalPages > 1 && (
+            <nav className={s.pagination} aria-label="最近项目分页">
+              <Button
+                variant="subtle"
+                className={s.pageButton}
+                disabled={currentPage <= 1}
+                onClick={() => setPage(currentPage - 1)}
+              >
+                <Icon icon={ArrowLeft01Icon} size={14} />
+                上一页
+              </Button>
+              <span className={s.pageStatus} aria-live="polite">
+                第 <strong>{currentPage}</strong> / {totalPages} 页
+              </span>
+              <Button
+                variant="subtle"
+                className={s.pageButton}
+                disabled={currentPage >= totalPages}
+                onClick={() => setPage(currentPage + 1)}
+              >
+                下一页
+                <Icon icon={ArrowRight01Icon} size={14} />
+              </Button>
+            </nav>
+          )}
+        </>
       ) : (
         <div className={s.empty}>
           <span className={s.emptyIcon} aria-hidden="true">
@@ -265,7 +319,7 @@ function ProjectGallery({
               : '暂无最近打开的' + (category === 'all' ? '作品或课程' : FILTER_LABELS[category])}
           </strong>
           {search ? (
-            <Button variant="subtle" onClick={() => setQuery('')}>
+            <Button variant="subtle" onClick={() => updateQuery('')}>
               清空搜索
             </Button>
           ) : (

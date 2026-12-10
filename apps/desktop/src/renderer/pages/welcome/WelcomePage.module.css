@@ -236,6 +236,36 @@
   grid-template-columns: repeat(auto-fill, minmax(252px, 1fr));
   gap: 16px;
 }
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding-top: 8px;
+}
+.pagination .pageButton {
+  height: 32px;
+  padding-inline: 12px;
+  border-color: var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+}
+.pagination .pageButton:hover:enabled {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-raised);
+}
+.pageStatus {
+  min-width: 72px;
+  text-align: center;
+  color: var(--ui-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.pageStatus strong {
+  color: var(--ui-text);
+  font-weight: 600;
+}
 .card {
   position: relative;
   min-width: 0;

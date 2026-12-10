@@ -296,6 +296,77 @@ it('快照持续暴露最近作品列表，关闭作品回首页保留列表，�
   }
 });
 
+it('最近作品与最近课程不设 20 条上限，按最近打开排序且重复打开置顶去重', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-recent-unlimited-')));
+  const config = new AppConfigStore(join(root, 'cfg'));
+  const host = new WorkbenchHostController({ config });
+  const total = 22;
+  const workDirs = Array.from({ length: total }, (_, index) =>
+    join(root, `work-${String(index).padStart(2, '0')}`),
+  );
+  const courseDirs = Array.from({ length: total }, (_, index) =>
+    join(root, `course-${String(index).padStart(2, '0')}`),
+  );
+  let reopenedHost: WorkbenchHostController | undefined;
+  try {
+    for (const [index, directory] of workDirs.entries()) {
+      await host.dispatch({ type: 'create_work', title: `合成作品 ${index}`, directory });
+    }
+    const expectedWorksNewestFirst = [...workDirs].reverse();
+    expect(host.getSnapshot().recentWorks.map((entry) => entry.path)).toEqual(
+      expectedWorksNewestFirst,
+    );
+    expect(config.read().recentWorks).toHaveLength(total);
+
+    // 重复打开最早的第 0 个作品，应置顶且总条数不增加、不重复。
+    const oldestWork = workDirs[0];
+    if (!oldestWork) throw new Error('缺少合成作品路径');
+    await host.dispatch({ type: 'open_work', directory: oldestWork });
+    const reorderedWorks = [oldestWork, ...expectedWorksNewestFirst.slice(0, -1)];
+    expect(host.getSnapshot().recentWorks.map((entry) => entry.path)).toEqual(reorderedWorks);
+    expect(config.read().recentWorks.map((entry) => entry.path)).toEqual(reorderedWorks);
+    // 第 21 条之后的历史条目同样纳入封面白名单，不会因条数超过 20 被拒绝。
+    const tailWork = reorderedWorks.at(-1);
+    if (!tailWork) throw new Error('缺少尾部作品路径');
+    await expect(host.readProjectCover('work', tailWork)).resolves.toBeNull();
+
+    for (const [index, directory] of courseDirs.entries()) {
+      mkdirSync(directory, { recursive: true });
+      await host.dispatch({ type: 'create_course', title: `合成课程 ${index}`, directory });
+    }
+    const expectedCoursesNewestFirst = [...courseDirs].reverse();
+    expect(host.getSnapshot().recentCourses.map((entry) => entry.path)).toEqual(
+      expectedCoursesNewestFirst,
+    );
+    expect(config.read().recentCourses).toHaveLength(total);
+
+    // 重复打开最早的第 0 个课程，应置顶且总条数不增加、不重复。
+    const oldestCourse = courseDirs[0];
+    if (!oldestCourse) throw new Error('缺少合成课程路径');
+    await host.dispatch({ type: 'open_course', directory: oldestCourse });
+    const reorderedCourses = [oldestCourse, ...expectedCoursesNewestFirst.slice(0, -1)];
+    expect(host.getSnapshot().recentCourses.map((entry) => entry.path)).toEqual(reorderedCourses);
+    expect(config.read().recentCourses.map((entry) => entry.path)).toEqual(reorderedCourses);
+    const tailCourse = reorderedCourses.at(-1);
+    if (!tailCourse) throw new Error('缺少尾部课程路径');
+    await expect(host.readProjectCover('course', tailCourse)).resolves.toBeNull();
+
+    // 重建宿主重新读取配置时，同样完整保留全部作品与课程记录。
+    await host.close();
+    reopenedHost = new WorkbenchHostController({ config });
+    expect(reopenedHost.getSnapshot().recentWorks.map((entry) => entry.path)).toEqual(
+      reorderedWorks,
+    );
+    expect(reopenedHost.getSnapshot().recentCourses.map((entry) => entry.path)).toEqual(
+      reorderedCourses,
+    );
+  } finally {
+    await reopenedHost?.close();
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it('配音等待中切换作品，取消旧任务且两部作品都不登记迟到素材', async () => {
   let finish: ((value: Uint8Array) => void) | undefined;
   const ttsSynthesizer = vi.fn(

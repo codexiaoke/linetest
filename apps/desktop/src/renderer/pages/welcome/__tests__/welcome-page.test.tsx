@@ -12,7 +12,7 @@ import { CoverBridge, CoverBridgeContext } from '../../../shared/state';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { WelcomeLaunch } from '../WelcomeLaunch';
-import { WelcomePage } from '../WelcomePage';
+import { RECENT_PROJECTS_PAGE_SIZE, WelcomePage } from '../WelcomePage';
 import css from '../WelcomePage.module.css#source?raw';
 
 vi.mock('react', async (importOriginal) => {
@@ -260,6 +260,237 @@ describe('最近项目画廊', () => {
     const { html } = renderWelcome(fixture('empty'));
     expect(html).toContain('暂无最近打开的作品或课程');
     expect(html.match(/>开始创作(?:<kbd|<\/button>)/g)).toHaveLength(2);
+  });
+
+  it('25 个条目按 12 条分页展示，翻页显示剩余条目，仅当前页触发封面读取且分类计数保持总数', async () => {
+    expect(RECENT_PROJECTS_PAGE_SIZE).toBe(12);
+    // 构造 20 个作品与 5 个课程，按访问时间倒序排列（项目 01 最新，项目 25 最旧）。
+    const baseMs = Date.parse('2026-12-08T12:00:00.000Z');
+    const makeEntry = (index: number) => ({
+      path: `/tmp/synthetic-page/item-${String(index).padStart(2, '0')}`,
+      title: `合成项目 ${String(index).padStart(2, '0')}`,
+      aspectRatio: '16:9' as const,
+      updatedAt: new Date(baseMs - index * 60_000).toISOString(),
+    });
+    const many: WorkbenchSnapshot = {
+      ...fixture('empty'),
+      recentWorks: Array.from({ length: 20 }, (_, i) => makeEntry(i + 1)),
+      recentCourses: Array.from({ length: 5 }, (_, i) => makeEntry(21 + i)),
+    };
+    const bridge = new CoverBridge({ readProjectCover: async () => null });
+    const peekSpy = vi.spyOn(bridge, 'peek');
+    let page = 1;
+    const draw = () => {
+      peekSpy.mockClear();
+      vi.mocked(React.useState)
+        .mockImplementationOnce(() => [null, vi.fn()])
+        .mockImplementationOnce(() => ['all', vi.fn()])
+        .mockImplementationOnce(() => ['', vi.fn()])
+        .mockImplementationOnce(() => [
+          page,
+          (next: unknown) => {
+            page = typeof next === 'function' ? Number(next(page)) : Number(next);
+          },
+        ]);
+      const buttons = vi.spyOn(ui, 'Button');
+      try {
+        const html = renderToStaticMarkup(
+          <CoverBridgeContext.Provider value={bridge}>
+            <WelcomePage snapshot={many} send={sender()} openSettings={vi.fn()} />
+          </CoverBridgeContext.Provider>,
+        );
+        const renderedButtons = buttons.mock.calls.map(([props]) => props);
+        return {
+          html,
+          renderedButtons,
+          click: async (label: string) => {
+            const button = renderedButtons.find(
+              (props) =>
+                props['aria-label'] === label ||
+                props.title === label ||
+                renderToStaticMarkup(<>{props.children}</>)
+                  .replace(/<kbd\b[^>]*>.*?<\/kbd>|<[^>]+>/g, '')
+                  .trim() === label,
+            );
+            if (!button?.onClick || button.disabled) throw Error('无法点击：' + label);
+            await Reflect.apply(button.onClick, undefined, []);
+          },
+        };
+      } finally {
+        buttons.mockRestore();
+      }
+    };
+
+    const cardTitles = (html: string) =>
+      Array.from(html.matchAll(/<strong>(合成项目 \d{2})<\/strong>/g), (match) => match[1]);
+
+    try {
+      const page1 = draw();
+      expect(page1.html).toContain('aria-label="最近项目分页"');
+      expect(page1.html).toContain('第 <strong>1</strong> / 3 页');
+      expect(page1.html).toMatch(/全部 <span>25<\/span>/);
+      expect(page1.html).toMatch(/单集作品 <span>20<\/span>/);
+      expect(page1.html).toMatch(/系列课程 <span>5<\/span>/);
+      expect(cardTitles(page1.html)).toEqual(
+        Array.from({ length: 12 }, (_, i) => `合成项目 ${String(i + 1).padStart(2, '0')}`),
+      );
+      expect(peekSpy).toHaveBeenCalledTimes(12);
+      await expect(page1.click('上一页')).rejects.toThrow('无法点击：上一页');
+
+      await page1.click('下一页');
+      expect(page).toBe(2);
+      const page2 = draw();
+      expect(page2.html).toContain('第 <strong>2</strong> / 3 页');
+      expect(cardTitles(page2.html)).toEqual(
+        Array.from({ length: 12 }, (_, i) => `合成项目 ${String(i + 13).padStart(2, '0')}`),
+      );
+      expect(peekSpy).toHaveBeenCalledTimes(12);
+
+      await page2.click('下一页');
+      expect(page).toBe(3);
+      const page3 = draw();
+      expect(page3.html).toContain('第 <strong>3</strong> / 3 页');
+      expect(cardTitles(page3.html)).toEqual(['合成项目 25']);
+      expect(peekSpy).toHaveBeenCalledTimes(1);
+      await expect(page3.click('下一页')).rejects.toThrow('无法点击：下一页');
+
+      await page3.click('上一页');
+      expect(page).toBe(2);
+    } finally {
+      bridge.dispose();
+    }
+  });
+
+  it('条目不足两页时不渲染分页控件', () => {
+    expect(renderWelcome(populated).html).not.toContain('aria-label="最近项目分页"');
+    const exactOnePage: WorkbenchSnapshot = {
+      ...fixture('empty'),
+      recentWorks: Array.from({ length: RECENT_PROJECTS_PAGE_SIZE }, (_, i) => ({
+        path: `/tmp/synthetic-one-page/work-${i}`,
+        title: `单页作品 ${i}`,
+      })),
+    };
+    const { html } = renderWelcome(exactOnePage);
+    expect(html).not.toContain('aria-label="最近项目分页"');
+    expect(html).toContain('单页作品 11');
+  });
+
+  it('切换分类或修改搜索词时自动回到第 1 页', async () => {
+    const baseMs = Date.parse('2026-12-08T12:00:00.000Z');
+    const many: WorkbenchSnapshot = {
+      ...fixture('empty'),
+      recentWorks: Array.from({ length: 15 }, (_, i) => ({
+        path: `/tmp/synthetic-reset/work-${i}`,
+        title: `作品 ${String(i + 1).padStart(2, '0')}`,
+        updatedAt: new Date(baseMs - i * 60_000).toISOString(),
+      })),
+      recentCourses: Array.from({ length: 2 }, (_, i) => ({
+        path: `/tmp/synthetic-reset/course-${i}`,
+        title: `课程 ${String(i + 1).padStart(2, '0')}`,
+        updatedAt: new Date(baseMs - (20 + i) * 60_000).toISOString(),
+      })),
+    };
+    let category = 'all';
+    let query = '';
+    let page = 2;
+    const draw = () => {
+      vi.mocked(React.useState)
+        .mockImplementationOnce(() => [null, vi.fn()])
+        .mockImplementationOnce(() => [
+          category,
+          (next: unknown) => {
+            category = String(next);
+          },
+        ])
+        .mockImplementationOnce(() => [
+          query,
+          (next: unknown) => {
+            query = String(next);
+          },
+        ])
+        .mockImplementationOnce(() => [
+          page,
+          (next: unknown) => {
+            page = typeof next === 'function' ? Number(next(page)) : Number(next);
+          },
+        ]);
+      return renderWelcome(many);
+    };
+
+    const initial = draw();
+    expect(initial.html).toContain('第 <strong>2</strong> / 2 页');
+    initial.segment('项目分类')?.onChange('work');
+    expect(category).toBe('work');
+    expect(page).toBe(1);
+    expect(draw().html).toContain('第 <strong>1</strong> / 2 页');
+
+    // 先翻到第 2 页，再输入搜索词应回到第 1 页。
+    await draw().click('下一页');
+    expect(page).toBe(2);
+    const onChange = draw().search?.onChange;
+    if (!onChange) throw Error('未找到搜索框');
+    Reflect.apply(onChange, undefined, [{ target: { value: '作品' } }]);
+    expect(query).toBe('作品');
+    expect(page).toBe(1);
+    expect(draw().html).toContain('第 <strong>1</strong> / 2 页');
+  });
+
+  it('删除条目导致当前页超出总页数时，自动夹回最后一页并同步页码', () => {
+    const baseMs = Date.parse('2026-12-08T12:00:00.000Z');
+    const makeSnapshot = (count: number): WorkbenchSnapshot => ({
+      ...fixture('empty'),
+      recentWorks: Array.from({ length: count }, (_, i) => ({
+        path: `/tmp/synthetic-clamp/work-${String(i + 1).padStart(2, '0')}`,
+        title: `夹紧作品 ${String(i + 1).padStart(2, '0')}`,
+        updatedAt: new Date(baseMs - i * 60_000).toISOString(),
+      })),
+    });
+
+    let page = 3;
+    vi.stubGlobal('window', new EventTarget());
+    const effects: Array<() => void> = [];
+    vi.mocked(React.useEffect).mockImplementation((setup) => {
+      effects.push(() => {
+        const cleanup = setup();
+        if (cleanup) cleanup();
+      });
+    });
+
+    const draw = (snapshot: WorkbenchSnapshot) => {
+      effects.length = 0;
+      vi.mocked(React.useState)
+        .mockImplementationOnce(() => [null, vi.fn()])
+        .mockImplementationOnce(() => ['all', vi.fn()])
+        .mockImplementationOnce(() => ['', vi.fn()])
+        .mockImplementationOnce(() => [
+          page,
+          (next: unknown) => {
+            page = typeof next === 'function' ? Number(next(page)) : Number(next);
+          },
+        ]);
+      return renderWelcome(snapshot);
+    };
+
+    const cardTitles = (html: string) =>
+      Array.from(html.matchAll(/<strong>(夹紧作品 \d{2})<\/strong>/g), (match) => match[1]);
+
+    // 原先停在第 3 页（25 条），删掉最后 1 条后仅剩 24 条（共 2 页），立即渲染第 2 页并同步页码为 2。
+    const shrunkToTwoPages = draw(makeSnapshot(24));
+    expect(shrunkToTwoPages.html).toContain('第 <strong>2</strong> / 2 页');
+    expect(cardTitles(shrunkToTwoPages.html)).toEqual(
+      Array.from({ length: 12 }, (_, i) => `夹紧作品 ${String(i + 13).padStart(2, '0')}`),
+    );
+    effects.forEach((run) => run());
+    expect(page).toBe(2);
+
+    // 继续删到只剩 12 条（共 1 页），夹回第 1 页并隐藏分页控件。
+    const shrunkToOnePage = draw(makeSnapshot(12));
+    expect(shrunkToOnePage.html).not.toContain('aria-label="最近项目分页"');
+    expect(cardTitles(shrunkToOnePage.html)).toEqual(
+      Array.from({ length: 12 }, (_, i) => `夹紧作品 ${String(i + 1).padStart(2, '0')}`),
+    );
+    effects.forEach((run) => run());
+    expect(page).toBe(1);
   });
 });
 

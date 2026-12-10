@@ -30,7 +30,12 @@ it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', ()
     ['mascot_badge', 'kanban_board'],
     ['quote_card', 'pip_frame', 'callout_card', 'narration'],
     ['code_stepper', 'terminal_box', 'diagram_graph', 'queue_track', 'matrix_grid', 'math_formula'],
-    ['principle_token_stream', 'principle_formula_stage'],
+    [
+      'principle_token_stream',
+      'principle_formula_stage',
+      'principle_matrix_grid',
+      'principle_distribution_compare',
+    ],
     [
       'three_hero_stage',
       'canvas_blueprint_orbit',
@@ -45,7 +50,7 @@ it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', ()
   const cards = Array.from(
     html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
-  expect(cards).toHaveLength(28);
+  expect(cards).toHaveLength(30);
   for (const [, , body] of cards) expect(body).toContain('<svg');
   for (const [name, trackId, startTick] of [
     ['数据图表', 'main', 240000],

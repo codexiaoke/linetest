@@ -58,6 +58,14 @@ import {
   type PrincipleTokenStreamProps,
   type VideoToolInput,
 } from '@linetest/contracts';
+import {
+  MATRIX_GRID_DEFAULT_PROPS,
+  MATRIX_GRID_TEMPLATE_BODY,
+} from './principle-template-matrix-grid.js';
+import {
+  DISTRIBUTION_COMPARE_DEFAULT_PROPS,
+  DISTRIBUTION_COMPARE_TEMPLATE_BODY,
+} from './principle-template-distribution-compare.js';
 
 type SceneProps = VideoToolInput<'propose_custom_scene'>['props'];
 
@@ -2339,22 +2347,36 @@ export const PRINCIPLE_TEMPLATE_DEFAULTS = {
     ],
     result: '当 q(x) = 60%, p(x) = 30% 时，P_{acc} = 50%',
   } satisfies PrincipleFormulaStageProps,
+  get principle_matrix_grid() {
+    return MATRIX_GRID_DEFAULT_PROPS;
+  },
+  get principle_distribution_compare() {
+    return DISTRIBUTION_COMPARE_DEFAULT_PROPS;
+  },
 } as const;
 
 interface PrincipleTemplateBuilderEntry {
-  readonly code: string;
-  readonly defaults: SceneProps;
+  readonly buildCode: () => string;
+  readonly getDefaults: () => SceneProps;
 }
 
-/** 原理模板源码与默认参数集中表；新增原理模板须同步在此登记。 */
+/** 原理模板源码与默认参数集中表（按需延迟读取，避免子模块互引时顶层求值顺序问题）；新增原理模板须同步在此登记。 */
 const PRINCIPLE_TEMPLATE_BUILDERS: Record<PrincipleTemplateId, PrincipleTemplateBuilderEntry> = {
   principle_token_stream: {
-    code: `${PRINCIPLE_SHARED_PRELUDE}\n${tokenStreamBody}`,
-    defaults: PRINCIPLE_TEMPLATE_DEFAULTS.principle_token_stream as unknown as SceneProps,
+    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${tokenStreamBody}`,
+    getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_token_stream as unknown as SceneProps,
   },
   principle_formula_stage: {
-    code: `${PRINCIPLE_SHARED_PRELUDE}\n${formulaStageBody}`,
-    defaults: PRINCIPLE_TEMPLATE_DEFAULTS.principle_formula_stage as unknown as SceneProps,
+    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${formulaStageBody}`,
+    getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_formula_stage as unknown as SceneProps,
+  },
+  principle_matrix_grid: {
+    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${MATRIX_GRID_TEMPLATE_BODY}`,
+    getDefaults: () => MATRIX_GRID_DEFAULT_PROPS as unknown as SceneProps,
+  },
+  principle_distribution_compare: {
+    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${DISTRIBUTION_COMPARE_TEMPLATE_BODY}`,
+    getDefaults: () => DISTRIBUTION_COMPARE_DEFAULT_PROPS as unknown as SceneProps,
   },
 };
 
@@ -2370,12 +2392,12 @@ export function buildPrincipleTemplate(
   const meta = SCENE_TEMPLATE_CATALOG.find((entry) => entry.id === templateId);
   if (!meta) throw new Error('未知原理模板：' + templateId);
   const builder = PRINCIPLE_TEMPLATE_BUILDERS[templateId];
-  const rawProps = customProps === undefined ? builder.defaults : customProps;
+  const rawProps = customProps === undefined ? builder.getDefaults() : customProps;
   const checked = validatePrincipleTemplateProps(templateId, rawProps);
   if (!checked.ok) throw new Error(checked.message);
   return {
     meta,
-    code: builder.code,
+    code: builder.buildCode(),
     defaultProps: checked.data as unknown as SceneProps,
   };
 }

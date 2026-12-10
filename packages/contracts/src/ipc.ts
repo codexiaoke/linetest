@@ -249,6 +249,24 @@ export const SCENE_TEMPLATE_CATALOG = [
     runtime: 'canvas2d',
     durationTicks: 300_000,
   },
+  {
+    id: 'principle_matrix_grid',
+    category: 'principle',
+    label: '矩阵与掩码网格',
+    description:
+      '参数化正方格矩阵与掩码演示：支持因果掩码、分区框选着色、按行/列/对角/分区逐步点亮与图例',
+    runtime: 'canvas2d',
+    durationTicks: 360_000,
+  },
+  {
+    id: 'principle_distribution_compare',
+    category: 'principle',
+    label: '分布对比与残差',
+    description:
+      '参数化概率分布对比与残差归一化：支持并排柱状/堆叠比例条、高亮注释与 max(0, a−b) 归一化动画',
+    runtime: 'canvas2d',
+    durationTicks: 360_000,
+  },
 ] as const satisfies readonly {
   readonly id: SceneTemplateId;
   readonly category: SceneTemplateCategory;

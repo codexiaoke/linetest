@@ -111,6 +111,44 @@ export function SceneTemplatePreviewIcon({ kind }: { kind: SceneTemplateId }) {
           <rect x="14" y="26" width="24" height="7" rx="2" opacity=".75" />
           <rect x="50" y="26" width="24" height="7" rx="2" opacity=".75" />
         </>
+      ) : kind === 'principle_matrix_grid' ? (
+        <>
+          <rect x="15" y="7" width="8" height="8" rx="1.5" fill="currentColor" fillOpacity=".38" />
+          <rect x="25" y="7" width="8" height="8" rx="1.5" opacity=".45" />
+          <path d="M27 13l4-4" opacity=".6" />
+          <rect x="35" y="7" width="8" height="8" rx="1.5" opacity=".45" />
+          <path d="M37 13l4-4" opacity=".6" />
+          <rect x="15" y="17" width="8" height="8" rx="1.5" fill="currentColor" fillOpacity=".38" />
+          <rect x="25" y="17" width="8" height="8" rx="1.5" fill="currentColor" fillOpacity=".38" />
+          <rect x="35" y="17" width="8" height="8" rx="1.5" opacity=".45" />
+          <path d="M37 23l4-4" opacity=".6" />
+          <rect x="15" y="27" width="8" height="6" rx="1.5" fill="currentColor" fillOpacity=".24" />
+          <rect x="25" y="27" width="8" height="6" rx="1.5" fill="currentColor" fillOpacity=".24" />
+          <rect x="35" y="27" width="8" height="6" rx="1.5" fill="currentColor" fillOpacity=".24" />
+          <rect x="13.5" y="15.5" width="21" height="11" rx="2" strokeWidth="1.9" />
+          <path d="M49 7v26" opacity=".4" />
+          <rect x="54" y="8" width="21" height="11" rx="2" fill="currentColor" fillOpacity=".14" />
+          <path d="M58 13.5h13M54 25h17M54 30h12" opacity=".75" />
+        </>
+      ) : kind === 'principle_distribution_compare' ? (
+        <>
+          <rect x="11" y="8" width="19" height="8" rx="1.8" fill="currentColor" fillOpacity=".4" />
+          <rect x="30" y="8" width="16" height="8" rx="1.8" fill="currentColor" fillOpacity=".16" />
+          <rect x="11" y="21" width="11" height="8" rx="1.8" fill="currentColor" fillOpacity=".4" />
+          <rect
+            x="22"
+            y="21"
+            width="24"
+            height="8"
+            rx="1.8"
+            fill="currentColor"
+            fillOpacity=".16"
+          />
+          <path d="M52 7v24" opacity=".4" />
+          <path d="M64 7v24" opacity=".7" />
+          <rect x="56" y="10" width="8" height="6" rx="1.2" opacity=".55" />
+          <rect x="64" y="21" width="14" height="6" rx="1.2" fill="currentColor" fillOpacity=".4" />
+        </>
       ) : (
         <>
           <path

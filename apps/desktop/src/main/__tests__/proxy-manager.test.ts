@@ -86,7 +86,7 @@ function mockEncode(code = 0, hold = false, frameCount = 3, sizeText = 's:1920x1
 
 beforeEach(() => {
   vi.resetAllMocks();
-  checkFfmpeg.mockResolvedValue({ command: '/verified/ffmpeg', env: {} });
+  checkFfmpeg.mockResolvedValue({ command: '/verified/ffmpeg', env: {}, source: 'configured' });
   probeEncoders.mockResolvedValue({ stdout: ' V....D h264_videotoolbox    VideoToolbox H.264' });
 });
 afterEach(() => {

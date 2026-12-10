@@ -25,7 +25,8 @@ import {
 import type { PluginMedia } from '@linetest/plugin-sdk';
 import { workPath } from './acp-policy.js';
 import { createFileAtomic } from './atomic-fs.js';
-import { verifyFfmpegLicenseBanner } from './ffmpeg-license.js';
+import { AppConfigStore } from './config-store.js';
+import { findVerifiedFfprobe } from './ffmpeg-bin.js';
 import { wavFileDuration } from './wav.js';
 
 const run = promisify(execFile);
@@ -108,11 +109,16 @@ async function probeDuration(path: string) {
     }
   }
   try {
-    const options = { timeout: 5000, killSignal: 'SIGKILL' } as const;
-    const version = await run('ffprobe', ['-version'], options);
-    verifyFfmpegLicenseBanner(version.stdout + '\n' + version.stderr, 'ffprobe');
+    let preferredFfmpeg: string | undefined;
+    try {
+      preferredFfmpeg = new AppConfigStore().read().ffmpegPath;
+    } catch {
+      preferredFfmpeg = undefined;
+    }
+    const probe = await findVerifiedFfprobe(preferredFfmpeg);
+    if (!probe) return undefined;
     const { stdout } = await run(
-      'ffprobe',
+      probe.command,
       [
         '-v',
         'error',
@@ -124,7 +130,7 @@ async function probeDuration(path: string) {
         'default=nw=1:nk=1',
         path,
       ],
-      options,
+      { env: probe.env, timeout: 5000, killSignal: 'SIGKILL' },
     );
     const ticks = Math.round(Number(stdout.trim()) * TICKS_PER_SECOND);
     if (Number.isSafeInteger(ticks) && ticks > 0) return ticks;

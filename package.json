@@ -16,6 +16,7 @@
     "bench:scene-runtime": "tsc -b && node packages/scene-runtime/bench/bench-scene-runtime.ts",
     "test": "vitest run",
     "build": "tsc -b && pnpm --filter @linetest/desktop build",
+    "build:ffmpeg": "bash scripts/build-ffmpeg-lgpl.sh",
     "check:local": "node scripts/check-local.mjs"
   },
   "devDependencies": {

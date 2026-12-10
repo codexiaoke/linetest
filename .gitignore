@@ -4,6 +4,7 @@ out/
 coverage/
 .DS_Store
 native/mac-capture/.build/
+apps/desktop/vendor/
 *.tsbuildinfo
 .vite/
 test-results/

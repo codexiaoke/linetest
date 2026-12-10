@@ -14,7 +14,10 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
+import { AppConfigSchema } from '@linetest/contracts';
 import { ingestAsset, mediaMime, readAssetBytes } from '../asset-ingest.js';
+import { AppConfigStore } from '../config-store.js';
+import { bundledFfmpegLookup } from '../ffmpeg-bin.js';
 import { coreDomain } from '../ports.js';
 import { currentWork, tone, withMediaWork } from './media-fixtures.js';
 
@@ -180,6 +183,9 @@ else { require('node:fs').writeFileSync(${JSON.stringify(called)},'ok'); console
       { mode: 0o700 },
     );
     vi.stubEnv('PATH', root);
+    vi.stubEnv('LINETEST_CONFIG_DIR', join(root, 'config'));
+    vi.stubEnv('LINETEST_FFMPEG_PATH', '');
+    const resolveSpy = vi.spyOn(bundledFfmpegLookup, 'resolveDirs').mockReturnValue([]);
     try {
       await host.dispatch({ type: 'import_asset', filePath: path, insertAtTick: 0 });
       const work = currentWork(host);
@@ -188,6 +194,7 @@ else { require('node:fs').writeFileSync(${JSON.stringify(called)},'ok'); console
       );
       expect(readdirSync(root).includes('called')).toBe(allowed);
     } finally {
+      resolveSpy.mockRestore();
       vi.unstubAllEnvs();
     }
   });
@@ -228,4 +235,67 @@ it('作品目录经符号链接传入时，assets 内素材仍归档为相对路
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it('probeDuration 优先使用已配置 FFmpeg 同目录的 ffprobe，探测器缺失时降级为四秒', async () => {
+  await withMediaWork(async (host, _directory, root) => {
+    const media = join(root, 'sample.mp4');
+    const customDir = join(root, 'custom-bin');
+    const bundledDir = join(root, 'bundled-bin');
+    const emptyPath = join(root, 'empty-path');
+    mkdirSync(customDir, { recursive: true });
+    mkdirSync(bundledDir, { recursive: true });
+    mkdirSync(emptyPath, { recursive: true });
+    writeFileSync(media, '合成测试视频');
+    const customFfmpeg = join(customDir, 'ffmpeg');
+    writeFileSync(
+      customFfmpeg,
+      '#!/bin/sh\necho "ffmpeg version 9.1"\necho "configuration: --disable-gpl"\n',
+      {
+        mode: 0o755,
+      },
+    );
+    writeFileSync(
+      join(customDir, 'ffprobe'),
+      `#!${process.execPath}
+if (process.argv.includes('-version')) console.log('ffprobe version 9.1\\nconfiguration: --disable-gpl');
+else console.log('2.5');
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(
+      join(bundledDir, 'ffprobe'),
+      `#!${process.execPath}
+if (process.argv.includes('-version')) console.log('ffprobe version 9.1\\nconfiguration: --disable-gpl');
+else console.log('9.0');
+`,
+      { mode: 0o755 },
+    );
+
+    const configDir = join(root, 'cfg');
+    new AppConfigStore(configDir).write(AppConfigSchema.parse({ ffmpegPath: customFfmpeg }));
+    vi.stubEnv('LINETEST_CONFIG_DIR', configDir);
+    vi.stubEnv('LINETEST_FFMPEG_PATH', '');
+    vi.stubEnv('PATH', emptyPath);
+    const resolveSpy = vi.spyOn(bundledFfmpegLookup, 'resolveDirs').mockReturnValue([bundledDir]);
+    try {
+      await host.dispatch({ type: 'import_asset', filePath: media, insertAtTick: 0 });
+      expect(currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[0]?.range.endTick).toBe(
+        150_000,
+      );
+
+      // 清除自定义配置与随包探测器后，缺失探测器时仍降级为默认 4 秒落轨
+      const media2 = join(root, 'fallback.mp4');
+      writeFileSync(media2, '另一段合成视频');
+      new AppConfigStore(configDir).write(AppConfigSchema.parse({}));
+      resolveSpy.mockReturnValue([]);
+      await host.dispatch({ type: 'import_asset', filePath: media2, insertAtTick: 0 });
+      expect(currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[1]?.range.endTick).toBe(
+        240_000,
+      );
+    } finally {
+      resolveSpy.mockRestore();
+      vi.unstubAllEnvs();
+    }
+  });
 });

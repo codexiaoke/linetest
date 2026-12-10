@@ -759,6 +759,39 @@ it('录屏/视频素材与 custom_scene 均可经离屏管线真实解码、渲�
   expect(htmls.some((h) => h.includes('data-scene="meter"') && h.includes('帧-0'))).toBe(true);
 });
 
+it('OffscreenFrameInspector 对归档视频抽帧时会读取设置中的 ffmpegPath', async () => {
+  const root = temporary();
+  mkdirSync(join(root, 'assets/captures'), { recursive: true });
+  const fakeVideo = Buffer.from('synthetic-inspect-video');
+  writeFileSync(join(root, 'assets/captures/rec.mp4'), fakeVideo);
+  const work = coreDomain.create('抽帧设置路径', '16:9');
+  work.assets.push({
+    id: 'cap',
+    sha256: createHash('sha256').update(fakeVideo).digest('hex'),
+    kind: 'video',
+    licenseStatus: 'owned',
+    location: { kind: 'archived', path: 'assets/captures/rec.mp4' },
+  });
+  work.tracks[0]?.clips.push(clip('rec', { kind: 'media', assetId: 'cap' }, 0, 5005));
+
+  const configDir = join(root, 'config');
+  const configuredFfmpeg = fakeFfmpeg(root, false);
+  new AppConfigStore(configDir).write(AppConfigSchema.parse({ ffmpegPath: configuredFfmpeg }));
+  vi.stubEnv('LINETEST_CONFIG_DIR', configDir);
+  vi.stubEnv('LINETEST_FFMPEG_PATH', join(root, 'unused-env-ffmpeg'));
+
+  const capture = vi.fn<(html: string) => Promise<Buffer>>(async () => png);
+  const inspector = new OffscreenFrameInspector(() => ({ capture, dispose() {} }));
+  await inspector.inspect(
+    work,
+    { frameIndices: [0], aspectRatio: '16:9' },
+    new AbortController().signal,
+    root,
+  );
+  expect(existsSync(join(root, 'version'))).toBe(true);
+  expect(capture.mock.calls[0]?.[0]).toContain('data:image/png;base64,' + png.toString('base64'));
+});
+
 it('readCustomScene 仅编译作品引用文件；preflightExport 检出缺失素材、未确认授权与非法自定义画面', async () => {
   const root = temporary(),
     directory = join(root, 'work');

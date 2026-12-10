@@ -109,7 +109,8 @@ fi
 # - --disable-autodetect 禁止自动发现并动态链接任何第三方/Homebrew 库；
 # - --pkg-config=false 双重禁止通过 pkg-config 引入外部依赖；
 # - 仅显式开启系统线程、系统 zlib（PNG 编解码及 MOV/MKV 压缩头）以及 Apple VideoToolbox/AudioToolbox 系统框架；
-# - 静态链接 FFmpeg 自身库，关闭 ffplay、文档、调试符号、网络协议及非必需设备，仅保留 file/pipe 协议与 lavfi 输入设备（用于硬件编码器探测）。
+# - 静态链接 FFmpeg 自身库，关闭 ffplay、文档、调试符号、网络协议及非必需设备，仅保留 file/pipe/fd 协议与 lavfi 输入设备（用于硬件编码器探测）。
+#   FFmpeg 9 起把 `-i -`（标准输入）解析为 fd: 协议，导出与抽帧经 stdin/stdout 传帧，缺少 fd 会导致导出报 Protocol not found。
 CONFIGURE_ARGS=(
   "--prefix=/usr/local"
   "--arch=arm64"
@@ -136,6 +137,7 @@ CONFIGURE_ARGS=(
   "--disable-protocols"
   "--enable-protocol=file"
   "--enable-protocol=pipe"
+  "--enable-protocol=fd"
   "--disable-devices"
   "--enable-indev=lavfi"
   "--enable-pthreads"
@@ -224,6 +226,16 @@ for dec in h264 hevc prores vp9 png aac mp3; do
     exit 1
   fi
 done
+
+# 6.4 标准输入/输出管道冒烟：导出与抽帧以 `-i -` 读取 stdin 帧流、以 `-` 写 stdout，必须真实可用。
+PIPE_SMOKE_OUT="$(mktemp "${WORK_DIR}/pipe-smoke.XXXXXX").mp4"
+if ! "${VENDOR_DIR}/ffmpeg" -hide_banner -loglevel error -f lavfi -i testsrc2=size=320x180:rate=30 \
+    -frames:v 3 -c:v png -f image2pipe - \
+  | "${VENDOR_DIR}/ffmpeg" -hide_banner -loglevel error -y -f image2pipe -c:v png -i - \
+    -c:v mpeg4 "${PIPE_SMOKE_OUT}"; then
+  echo "错误：标准输入/输出管道冒烟失败（检查 pipe/fd 协议是否启用）" >&2
+  exit 1
+fi
 
 echo "自检全部通过：编码器（h264_videotoolbox/mpeg4/aac/png/pcm_f32le）、滤镜（loudnorm 等）、解码器（h264/hevc/prores/vp9 等）与动态库依赖均合规。"
 ls -lh "${VENDOR_DIR}"

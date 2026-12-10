@@ -22,6 +22,12 @@ import {
 
 /** 同一视频素材代理连续发生暂时性失败（超时、网络、中止）达到该上限后拉黑，避免每帧反复重建解码器。 */
 export const MAX_TRANSIENT_PROXY_FAILURES = 3;
+/**
+ * 原件解码器加载失败后的重建退避：首次失败后 1 秒内不再新建解码器，之后每次连续失败翻倍，最长 30 秒。
+ * 原件永久不可读（外部文件被移走、指纹不符返回 403）且没有可用代理时，避免每帧新建 `<video>` 并重复请求协议。
+ */
+export const ASSET_RELOAD_BACKOFF_INITIAL_MS = 1_000;
+export const ASSET_RELOAD_BACKOFF_MAX_MS = 30_000;
 
 interface FrameImages {
   pending: boolean;
@@ -50,6 +56,13 @@ export class VideoDecoderPool {
   private readonly proxyStatuses = new Map<string, string>();
   /** 记忆上次同步时各素材的 ready 代数，用于在主进程快速 failed→ready 批处理时解除拉黑。 */
   private readonly syncedReadyRevisions = new Map<string, number>();
+  /** 记录原件解码器加载失败后的退避窗口（键为“素材 ID + sha256”），成功取帧后清除。 */
+  private readonly assetReloadBackoff = new Map<
+    string,
+    { until: number; delayMs: number; error: unknown }
+  >();
+  /** 记录每个解码器实例的模式，用于在加载失败时只对原件解码器施加退避。 */
+  private readonly decoderModes = new WeakMap<VideoFrames, 'asset' | 'proxy'>();
   private hasSyncedProxies = false;
   private latestProxies: Readonly<Record<string, VideoProxyState>> = {};
   private disposed = false;
@@ -59,7 +72,14 @@ export class VideoDecoderPool {
       content: AssetContent,
       options?: VideoFramesOptions,
     ) => VideoFrames = (content, options) => new VideoFrames(content, options),
+    /** 退避计时用的单调时钟，测试可注入；只用于 I/O 重试节流，不参与任何画面求值。 */
+    private readonly now: () => number = () => performance.now(),
   ) {}
+
+  private trackDecoder(decoder: VideoFrames, mode: 'asset' | 'proxy') {
+    this.decoderModes.set(decoder, mode);
+    return decoder;
+  }
 
   private static proxyKey(assetId: string, sha256: string) {
     return `${assetId}:${sha256}`;
@@ -114,11 +134,22 @@ export class VideoDecoderPool {
     seconds: number,
     signal: AbortSignal,
   ) {
+    const backoffKey = VideoDecoderPool.proxyKey(content.assetId, content.sha256);
+    const isAsset = this.decoderModes.get(decoder) === 'asset';
     try {
-      return await decoder.frame(seconds, signal);
+      const frame = await decoder.frame(seconds, signal);
+      if (isAsset) this.assetReloadBackoff.delete(backoffKey);
+      return frame;
     } catch (error) {
       if (decoder.isLoadFailed) {
         this.evictDecoder(content, decoder);
+        if (isAsset && !signal.aborted && !this.disposed) {
+          const previous = this.assetReloadBackoff.get(backoffKey);
+          const delayMs = previous
+            ? Math.min(previous.delayMs * 2, ASSET_RELOAD_BACKOFF_MAX_MS)
+            : ASSET_RELOAD_BACKOFF_INITIAL_MS;
+          this.assetReloadBackoff.set(backoffKey, { until: this.now() + delayMs, delayMs, error });
+        }
       }
       throw error;
     }
@@ -213,7 +244,10 @@ export class VideoDecoderPool {
             // 代理在会话中途就绪时销毁旧的原件解码器，避免继续占用流式连接与解码资源。
             latest?.decoder.dispose();
             entry = {
-              decoder: this.createDecoder(content, { proxyIndex: index }),
+              decoder: this.trackDecoder(
+                this.createDecoder(content, { proxyIndex: index }),
+                'proxy',
+              ),
               mode: 'proxy',
             };
             this.entries.set(content, entry);
@@ -227,7 +261,10 @@ export class VideoDecoderPool {
     if (!entry) {
       signal.throwIfAborted();
       if (this.disposed) throw new Error('预览已卸载');
-      entry = { decoder: this.createDecoder(content), mode: 'asset' };
+      // 原件上次加载失败仍在退避窗口内时直接复用上次的错误，不新建解码器、不再发协议请求。
+      const backoff = this.assetReloadBackoff.get(key);
+      if (backoff && this.now() < backoff.until) throw backoff.error;
+      entry = { decoder: this.trackDecoder(this.createDecoder(content), 'asset'), mode: 'asset' };
       this.entries.set(content, entry);
     }
     return entry.decoder;
@@ -303,6 +340,7 @@ export class VideoDecoderPool {
     this.entries.clear();
     this.failedProxyKeys.clear();
     this.transientProxyFailures.clear();
+    this.assetReloadBackoff.clear();
     this.proxyStatuses.clear();
     this.syncedReadyRevisions.clear();
     this.hasSyncedProxies = false;

@@ -3,6 +3,8 @@ import { TICKS_PER_SECOND, type VideoProxyIndex } from '@linetest/contracts';
 import { AssetCache } from '../../../shared/state';
 import { attachVideoProxyStore } from '../../../shared/state/video-proxies';
 import {
+  ASSET_RELOAD_BACKOFF_INITIAL_MS,
+  ASSET_RELOAD_BACKOFF_MAX_MS,
   loadMediaFrameBatch,
   MAX_TRANSIENT_PROXY_FAILURES,
   VideoDecoderPool,
@@ -553,12 +555,15 @@ it('原件模式加载超时为 60 秒、代理模式为 10 秒，且 ready 失�
     licenseStatus: 'owned',
     location: { kind: 'archived', path: 'assets/rebuild.mp4' },
   });
-  const pool = new VideoDecoderPool();
+  let clock = 0;
+  const pool = new VideoDecoderPool(undefined, () => clock);
   const signal = new AbortController().signal;
   await expect(pool.decodeFrame(content, 'asset', 0.1, undefined, signal)).rejects.toThrow(
     '首次加载暂时失败',
   );
   expect(videos[0]?.removedSrc).toBe(true);
+  // 原件加载失败后进入退避窗口，窗口结束后下次请求才重建解码器。
+  clock += ASSET_RELOAD_BACKOFF_INITIAL_MS;
   const recovered = await pool.decodeFrame(content, 'asset', 0.1, undefined, signal);
   expect(recovered.widthPx).toBe(1920);
   expect(videos).toHaveLength(2);
@@ -755,4 +760,66 @@ it('N3 拉黑策略：MEDIA_ERR_DECODE 立即拉黑；MEDIA_ERR_NETWORK/超时�
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('M1 原件永久不可读时按退避重建解码器，退避期内不新建 <video>、不再发协议请求，成功后清除退避', async () => {
+  let assetReadable = false;
+  const videos = installMockDom(1920, 1080, 2.0, {
+    failLoadFor: (src) =>
+      src.startsWith('linetest-media://asset/') && !assetReadable
+        ? { code: MEDIA_ERR_SRC_NOT_SUPPORTED, message: '原件不可读' }
+        : undefined,
+  });
+  const cache = new AssetCache(async () => ({ mimeType: 'video/mp4', bytes: Uint8Array.of(1) }));
+  const content = cache.get({
+    id: 'vid-missing-original',
+    kind: 'video',
+    sha256: '9'.repeat(64),
+    licenseStatus: 'owned',
+    location: { kind: 'external', path: '/tmp/linetest-missing-original.mp4' },
+  });
+  let clock = 0;
+  const pool = new VideoDecoderPool(undefined, () => clock);
+  const signal = new AbortController().signal;
+  const decode = () => pool.decodeFrame(content, 'asset', 0.1, undefined, signal);
+
+  await expect(decode()).rejects.toThrow('原件不可读');
+  expect(videos).toHaveLength(1);
+  // 模拟播放时连续 30 帧请求：退避窗口内全部直接失败，不新建解码器。
+  for (let i = 0; i < 30; i += 1) {
+    clock += 10;
+    await expect(decode()).rejects.toThrow('原件不可读');
+  }
+  expect(videos).toHaveLength(1);
+
+  // 退避到期后重建一次，再次失败，退避时长翻倍。
+  clock = ASSET_RELOAD_BACKOFF_INITIAL_MS;
+  await expect(decode()).rejects.toThrow('原件不可读');
+  expect(videos).toHaveLength(2);
+  clock += ASSET_RELOAD_BACKOFF_INITIAL_MS;
+  await expect(decode()).rejects.toThrow('原件不可读');
+  expect(videos).toHaveLength(2);
+  clock += ASSET_RELOAD_BACKOFF_INITIAL_MS;
+  await expect(decode()).rejects.toThrow('原件不可读');
+  expect(videos).toHaveLength(3);
+
+  // 退避上限封顶。
+  for (let i = 0; i < 10; i += 1) {
+    clock += ASSET_RELOAD_BACKOFF_MAX_MS;
+    await expect(decode()).rejects.toThrow('原件不可读');
+  }
+  const beforeCapCheck = videos.length;
+  clock += ASSET_RELOAD_BACKOFF_MAX_MS - 1;
+  await expect(decode()).rejects.toThrow('原件不可读');
+  expect(videos).toHaveLength(beforeCapCheck);
+
+  // 原件恢复可读后，退避到期重建成功并清除退避，后续请求复用同一解码器。
+  assetReadable = true;
+  clock += 1;
+  const recovered = await decode();
+  expect(recovered.widthPx).toBe(1920);
+  const afterRecover = videos.length;
+  await decode();
+  expect(videos).toHaveLength(afterRecover);
+  pool.disposeAll();
 });

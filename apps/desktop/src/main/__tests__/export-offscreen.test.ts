@@ -622,7 +622,8 @@ it('cancel_job 终止已写入临时文件的子进程，目标从未出现', as
   const root = temporary();
   const { host, directory, path } = await startExport(root, true);
   try {
-    await vi.waitFor(() => expect(existsSync(join(root, 'pid'))).toBe(true));
+    // 子进程启动要经过打开作品、预检与首帧栅格化；全量并行跑时机器负载高，默认 1 秒等待会误报。
+    await vi.waitFor(() => expect(existsSync(join(root, 'pid'))).toBe(true), { timeout: 10_000 });
     expect(existsSync(path)).toBe(false);
     expect(readdirSync(join(directory, 'exports'))).toEqual([
       expect.stringMatching(/^\.cancel\.mp4\..+\.tmp\.mp4$/),

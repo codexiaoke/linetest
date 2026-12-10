@@ -1,3 +1,4 @@
+import type { NarrationWord } from '@linetest/contracts';
 import type {
   EvaluatedFrame,
   FrameElement,
@@ -8,6 +9,11 @@ import type {
 } from './frame-types.js';
 import { relativeBox, safeArea, textEm } from './geometry.js';
 import { textPart, panel } from './primitives/parts.js';
+import {
+  SUBTITLE_MIN_FONT_RATIO,
+  wrapSubtitleToTwoLines,
+  type SubtitlePage,
+} from './subtitle-pagination.js';
 
 type Run = { text: string; ink: Ink; highlight?: true };
 type TextRange = { start: number; end: number };
@@ -70,6 +76,56 @@ function applyHighlights(text: string, runs: Run[], ranges: TextRange[]): Run[] 
   return result;
 }
 
+/** 按帧对应绝对刻度从准备期固化的分屏表中查出当前屏；纯查表、无状态、左闭右开。 */
+function lookupSubtitlePage(
+  pages: readonly SubtitlePage[],
+  tick: number,
+): SubtitlePage | undefined {
+  if (!pages.length) return undefined;
+  for (const page of pages) {
+    if (tick >= page.startTick && tick < page.endTick) return page;
+  }
+  const first = pages[0];
+  if (first && tick < first.startTick) return first;
+  return pages.at(-1);
+}
+
+/** 为单行文本构建高亮分片；经典 `bar` 样式在无强行覆写时保留当前朗读词变色。 */
+function buildLineRuns(
+  lineText: string,
+  keywords: readonly string[],
+  useWordAccent: boolean,
+  words: readonly NarrationWord[],
+  wordState: { index: number },
+  relativeTick: number,
+): Run[] {
+  const main = subtitleHighlights(lineText, keywords);
+  if (!main.text) return [];
+  const runs: Run[] = [];
+  if (!useWordAccent || !words.length) {
+    runs.push({ text: main.text, ink: 'foreground' });
+  } else {
+    let offset = 0;
+    while (wordState.index < words.length) {
+      const word = words[wordState.index];
+      if (!word) break;
+      const i = main.text.indexOf(word.text, offset);
+      if (i < 0) break;
+      if (i > offset) runs.push({ text: main.text.slice(offset, i), ink: 'foreground' });
+      runs.push({
+        text: word.text,
+        ink:
+          relativeTick >= word.startTick && relativeTick < word.endTick ? 'accent' : 'foreground',
+      });
+      offset = i + word.text.length;
+      wordState.index++;
+    }
+    if (offset < main.text.length) runs.push({ text: main.text.slice(offset), ink: 'foreground' });
+  }
+  return applyHighlights(main.text, runs, main.ranges);
+}
+
+/** 抽帧阶段纯函数求值字幕元素：消费准备期固化的分屏表，按最小可读字号布局最多 2 行主/副字幕。 */
 export function evaluateSubtitle(
   clip: PreparedClip,
   tick: number,
@@ -78,46 +134,11 @@ export function evaluateSubtitle(
   bottomOffset: number,
   theme: EvaluatedFrame['theme'],
 ): FrameElement[] {
-  const relative = tick - clip.timing.range.startTick;
-  let runs: Run[] = [];
-  let secondary: Run[] = [];
-  let id = clip.id;
+  const clipStart = clip.timing.range.startTick;
+  const relative = tick - clipStart;
   const payload = clip.payload;
   const pill = theme.subtitleStyle === 'pill';
   const cinema = theme.subtitleStyle === 'cinema';
-  if (payload.kind === 'narration') {
-    const main = subtitleHighlights(payload.text, payload.highlights ?? []);
-    if (pill || cinema || !payload.words.length) {
-      if (main.text) runs.push({ text: main.text, ink: 'foreground' });
-    } else {
-      let offset = 0;
-      for (const word of payload.words) {
-        const i = main.text.indexOf(word.text, offset);
-        if (i < 0) continue;
-        if (i > offset) runs.push({ text: main.text.slice(offset, i), ink: 'foreground' });
-        runs.push({
-          text: word.text,
-          ink: relative >= word.startTick && relative < word.endTick ? 'accent' : 'foreground',
-        });
-        offset = i + word.text.length;
-      }
-      if (offset < main.text.length)
-        runs.push({ text: main.text.slice(offset), ink: 'foreground' });
-    }
-    runs = applyHighlights(main.text, runs, main.ranges);
-    if (payload.secondaryText?.trim()) {
-      const line = subtitleHighlights(payload.secondaryText, payload.highlights ?? []);
-      secondary = applyHighlights(line.text, [{ text: line.text, ink: 'foreground' }], line.ranges);
-    }
-  } else {
-    const cue = clip.cues
-      .filter((c) => c.atTick <= relative)
-      .sort((a, b) => b.atTick - a.atTick)[0];
-    if (!cue) return [];
-    id = cue.id;
-    runs.push({ text: cue.label, ink: 'foreground' });
-  }
-  if (!runs.length && !secondary.length) return [];
   const safe = safeArea(view);
   const band = relativeBox(layer, {
     x: safe.x / view.widthPx,
@@ -125,21 +146,83 @@ export function evaluateSubtitle(
     width: safe.width / view.widthPx,
     height: safe.height / view.heightPx,
   });
-  const mainEm = runs.reduce((w, r) => w + textEm(r.text), 0);
-  const secondaryRatio = runs.length ? (pill ? 0.8 : 0.72) : 1;
-  const secondaryEm = secondary.reduce((w, r) => w + textEm(r.text), 0) * secondaryRatio;
-  const totalEm = Math.max(mainEm, secondaryEm);
-  const baseFont = Math.min(
-    Math.min(view.widthPx, view.heightPx) * (pill ? 0.04 : 0.045),
-    band.height * 0.14,
+  const shortSide = Math.min(view.widthPx, view.heightPx);
+  const baseFont = Math.min(shortSide * (pill ? 0.04 : 0.045), band.height * 0.14);
+  // 最小可读字号在 1080p 下不低于 40px（按短边等比换算），且不超过样式基准字号。
+  const minFont = Math.min(baseFont, shortSide * SUBTITLE_MIN_FONT_RATIO);
+  const usableWidth = band.width * 0.92;
+  const padEm = pill ? 1.4 : 1;
+  const maxLineEmAtMinFont = Math.max(1, (usableWidth / Math.max(1, minFont) - padEm) / 1.06);
+
+  const mainRows: Run[][] = [];
+  const secondaryRows: Run[][] = [];
+  let id = clip.id;
+
+  if (payload.kind === 'narration') {
+    const page = lookupSubtitlePage(payload.pages[view.aspectRatio], tick);
+    if (!page) return [];
+    const keywords = payload.highlights ?? [];
+    const pageRelStart = page.startTick - clipStart;
+    const pageRelEnd = page.endTick - clipStart;
+    const pageWords = payload.words.filter(
+      (word) => word.endTick > pageRelStart && word.startTick < pageRelEnd,
+    );
+    const useWordAccent = !pill && !cinema && pageWords.length > 0;
+    const wordState = { index: 0 };
+    if (page.text.trim()) {
+      for (const lineText of wrapSubtitleToTwoLines(page.text, maxLineEmAtMinFont)) {
+        const lineRuns = buildLineRuns(
+          lineText,
+          keywords,
+          useWordAccent,
+          pageWords,
+          wordState,
+          relative,
+        );
+        if (lineRuns.length) mainRows.push(lineRuns);
+      }
+    }
+    if (page.secondaryText?.trim()) {
+      const secRatioForWrap = mainRows.length ? (pill ? 0.8 : 0.72) : 1;
+      const maxSecLineEm = maxLineEmAtMinFont / secRatioForWrap;
+      for (const lineText of wrapSubtitleToTwoLines(page.secondaryText, maxSecLineEm)) {
+        const lineRuns = buildLineRuns(lineText, keywords, false, [], { index: 0 }, relative);
+        if (lineRuns.length) secondaryRows.push(lineRuns);
+      }
+    }
+  } else {
+    const cue = clip.cues
+      .filter((c) => c.atTick <= relative)
+      .sort((a, b) => b.atTick - a.atTick)[0];
+    if (!cue) return [];
+    id = cue.id;
+    mainRows.push([{ text: cue.label, ink: 'foreground' }]);
+  }
+
+  if (!mainRows.length && !secondaryRows.length) return [];
+
+  const mainRowEms = mainRows.map((row) => row.reduce((w, r) => w + textEm(r.text), 0));
+  const secondaryRatio = mainRows.length ? (pill ? 0.8 : 0.72) : 1;
+  const secondaryRowEms = secondaryRows.map(
+    (row) => row.reduce((w, r) => w + textEm(r.text), 0) * secondaryRatio,
   );
-  const font = Math.min(
-    baseFont,
-    (band.width * 0.92) / Math.max(1, totalEm * 1.06 + (pill ? 1.4 : 1)),
-  );
-  const mainHeight = font * (pill ? 1.56 : 1.6);
-  const stacked = runs.length > 0 && secondary.length > 0;
-  const height = mainHeight + (stacked ? font * (secondaryRatio * 1.25 + 0.04) : 0);
+  const totalEm = Math.max(0, ...mainRowEms, ...secondaryRowEms);
+  const fittedFont = Math.min(baseFont, usableWidth / Math.max(1, totalEm * 1.06 + padEm));
+  const font = Math.max(minFont, fittedFont);
+
+  const singleMainHeight = font * (pill ? 1.56 : 1.6);
+  const mainLineStep = font * 1.28;
+  const mainHeight =
+    mainRows.length <= 1
+      ? singleMainHeight
+      : singleMainHeight + (mainRows.length - 1) * mainLineStep;
+  const secFont = font * secondaryRatio;
+  const secSingleHeight = font * (secondaryRatio * 1.25 + 0.04);
+  const secLineStep = secFont * 1.28;
+  const secHeight =
+    secondaryRows.length === 0 ? 0 : secSingleHeight + (secondaryRows.length - 1) * secLineStep;
+  const stacked = mainRows.length > 0 && secondaryRows.length > 0;
+  const height = mainHeight + (stacked ? secHeight : 0);
   const padX = font * (pill ? 0.72 : 0.5);
   const width = cinema ? band.width : Math.min(band.width, totalEm * 1.04 * font + padX * 2);
   const box = {
@@ -148,32 +231,40 @@ export function evaluateSubtitle(
     width,
     height,
   };
-  function lineParts(line: Run[], em: number, secondaryLine: boolean) {
-    const size = secondaryLine ? font * secondaryRatio : font;
-    const y =
+
+  function rowParts(rows: Run[][], rowEms: number[], secondaryLine: boolean) {
+    const size = secondaryLine ? secFont : font;
+    const step = secondaryLine ? secLineStep : mainLineStep;
+    const baseY =
       secondaryLine && stacked
-        ? mainHeight + (height - mainHeight - size * 1.25) / 2
-        : (mainHeight - size * 1.25) / 2;
-    let x = (width - em * font) / 2;
-    return line.map((run) => {
-      const part = textPart(run.text, x, y, size, run.ink, 1, {
-        ...((pill || cinema) && { fontWeight: 600 }),
-        ...(run.highlight
-          ? { colorHex: theme.subtitleHighlightColor ?? theme.accent }
-          : secondaryLine && (pill || cinema)
-            ? { colorHex: '#d4dbe3' }
-            : pill || cinema
-              ? { colorHex: '#f8fafc' }
-              : {}),
+        ? mainHeight + (secSingleHeight - size * 1.25) / 2
+        : (singleMainHeight - size * 1.25) / 2;
+    return rows.flatMap((line, rowIndex) => {
+      const em = rowEms[rowIndex] ?? 0;
+      const y = baseY + rowIndex * step;
+      let x = (width - em * font) / 2;
+      return line.map((run) => {
+        const part = textPart(run.text, x, y, size, run.ink, 1, {
+          ...((pill || cinema) && { fontWeight: 600 }),
+          ...(run.highlight
+            ? { colorHex: theme.subtitleHighlightColor ?? theme.accent }
+            : secondaryLine && (pill || cinema)
+              ? { colorHex: '#d4dbe3' }
+              : pill || cinema
+                ? { colorHex: '#f8fafc' }
+                : {}),
+        });
+        x += part.box.width;
+        return {
+          ...part,
+          ...(secondaryLine && { subtitleLine: 'secondary' as const }),
+          ...(rowIndex > 0 && { subtitleRow: rowIndex }),
+          ...(run.highlight && { subtitleHighlight: true as const }),
+        };
       });
-      x += part.box.width;
-      return {
-        ...part,
-        ...(secondaryLine && { subtitleLine: 'secondary' as const }),
-        ...(run.highlight && { subtitleHighlight: true as const }),
-      };
     });
   }
+
   const bg = cinema
     ? []
     : [
@@ -187,6 +278,7 @@ export function evaluateSubtitle(
             })
           : panel({ x: 0, y: 0, width, height }, 'background', 0.9),
       ];
+
   return [
     {
       id,
@@ -197,7 +289,11 @@ export function evaluateSubtitle(
       height,
       opacity: 1,
       actions: [],
-      parts: [...bg, ...lineParts(runs, mainEm, false), ...lineParts(secondary, secondaryEm, true)],
+      parts: [
+        ...bg,
+        ...rowParts(mainRows, mainRowEms, false),
+        ...rowParts(secondaryRows, secondaryRowEms, true),
+      ],
     },
   ];
 }

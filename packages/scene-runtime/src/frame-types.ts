@@ -15,6 +15,7 @@ import type {
   WorkbenchSnapshot,
   WorkVisualTheme,
 } from '@linetest/contracts';
+import type { SubtitlePage } from './subtitle-pagination.js';
 
 /** 使用工作台已经校验的作品投影；只读视图同时接受主进程的可变输入。 */
 export type ProjectedWork = Extract<WorkbenchSnapshot['view'], { status: 'preview' }>['work'];
@@ -102,10 +103,16 @@ export interface TimedEffect {
   readonly endTick: number;
   readonly paths: readonly string[];
 }
+/** 准备阶段按横竖两种画幅预先固化的旁白分屏表，抽帧阶段仅按帧对应刻度纯查表。 */
+export interface PreparedSubtitlePages {
+  readonly '16:9': readonly SubtitlePage[];
+  readonly '9:16': readonly SubtitlePage[];
+}
 type Payload = SceneClip['takes'][number]['payload'];
 export type PreparedPayload =
-  | Exclude<Payload, { kind: 'primitive_scene' | 'media' }>
+  | Exclude<Payload, { kind: 'primitive_scene' | 'media' | 'narration' }>
   | (Extract<Payload, { kind: 'media' }> & { readonly assetKind: AssetRecord['kind'] })
+  | (Extract<Payload, { kind: 'narration' }> & { readonly pages: PreparedSubtitlePages })
   | {
       readonly kind: 'primitive_scene';
       readonly objects: readonly PreparedObject[];
@@ -125,7 +132,7 @@ export interface PreparedClip {
 }
 /** 可写入 JSON 缓存的固化值；所有深层成员在准备返回前都会冻结。 */
 export interface PreparedWorkScenes {
-  readonly version: 4;
+  readonly version: 5;
   readonly cacheKey: string;
   readonly fps: Readonly<RationalFps>;
   readonly theme: Readonly<WorkVisualTheme>;
@@ -157,6 +164,8 @@ export interface TextPart {
   textAnchor?: 'start' | 'middle' | 'end';
   /** 字幕副行独立居中排字，关键词可使用影院发光效果。 */
   subtitleLine?: 'secondary';
+  /** 多行字幕的行索引（0 起）；缺省或 0 表示首行，渲染层按行独立居中排字。 */
+  subtitleRow?: number;
   subtitleHighlight?: true;
   /** 窗口栏和行号允许使用辅助字号，超框仍参与质检。 */
   chrome?: boolean;

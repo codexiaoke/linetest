@@ -21,7 +21,8 @@ it.each<WorkSubtitleStyle>(['bar', 'pill', 'cinema'])(
     const work = workFor(track('voice', voice));
     work.visualTheme = { ...work.visualTheme, subtitleStyle, subtitleHighlightColor: '#ffd67f' };
     const prepared = await prepareWorkScenes(work, timelineFor(work));
-    const frame = evalFrame(prepared, 12, tall);
+    // 15.77 em 在横屏 16:9（上限 24 em）下保持单屏，验证完整关键词合并、转义与双语副行样式。
+    const frame = evalFrame(prepared, 12, wide);
     const element = frame.layers[0]?.elements[0];
     const parts = element?.parts.filter((p) => p.kind === 'text') ?? [];
     expect(parts.filter((p) => p.subtitleHighlight).map((p) => p.text)).toEqual([
@@ -46,6 +47,13 @@ it.each<WorkSubtitleStyle>(['bar', 'pill', 'cinema'])(
       expect(html).toContain('paint-order="stroke fill"');
       expect(html).toContain('currentColor');
     } else expect(element?.parts[0]?.kind).toBe('rect');
+    // 竖屏 9:16（上限 13 em）下自动切为两屏，两屏合集仍完整保留转义与高亮闭合。
+    const tallFrames = [evalFrame(prepared, 12, tall), evalFrame(prepared, 100, tall)];
+    const tallHtml = tallFrames.map((f) => renderFrameToHtml(f)).join('\n');
+    expect(tallHtml).toContain('&lt;script&gt;');
+    expect(tallHtml).toContain('&lt;img src=x onerror=alert(1)&gt;');
+    expect(tallHtml).toContain('&amp;&quot;坏&quot;');
+    expect(tallHtml).not.toMatch(/<script|<img|\*\*|<foreignObject/);
   },
 );
 

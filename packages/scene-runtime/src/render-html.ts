@@ -108,25 +108,35 @@ function renderElement(e: FrameElement, theme: Theme, id: string, arrowId: strin
         rect({ x: 0, y: 0, width: e.width, height: e.height }, `fill="url(#${id}shade)"`)
       : band.map((p, i) => renderPart(p, theme, id + 'p' + i, arrowId)).join('');
     for (const secondary of [false, true]) {
-      const line = runs.filter((p) => (p.subtitleLine === 'secondary') === secondary);
-      const first = line[0];
-      if (!first) continue;
-      const spans = line
-        .map((p) => {
-          const glow =
-            cinema && p.subtitleHighlight
-              ? ` color="${escape(p.colorHex ?? theme.accent)}" style="filter:drop-shadow(0 0 ${p.fontPx * 0.12}px currentColor)"`
-              : '';
-          const soft = secondary && !p.subtitleHighlight ? ' fill-opacity=".86"' : '';
-          return `<tspan fill="${escape(p.colorHex ?? theme[p.ink])}"${glow}${soft}>${escape(p.text.replaceAll('\t', '    '))}</tspan>`;
-        })
-        .join('');
-      content += renderText(
-        { ...first, textAnchor: 'middle', box: { ...first.box, x: 0, width: e.width } },
-        theme,
-        spans,
-        cinema,
-      );
+      const group = runs.filter((p) => (p.subtitleLine === 'secondary') === secondary);
+      if (!group.length) continue;
+      const rows = new Map<number, TextPart[]>();
+      for (const part of group) {
+        const row = part.subtitleRow ?? 0;
+        const list = rows.get(row);
+        if (list) list.push(part);
+        else rows.set(row, [part]);
+      }
+      for (const [, line] of [...rows.entries()].sort((a, b) => a[0] - b[0])) {
+        const first = line[0];
+        if (!first) continue;
+        const spans = line
+          .map((p) => {
+            const glow =
+              cinema && p.subtitleHighlight
+                ? ` color="${escape(p.colorHex ?? theme.accent)}" style="filter:drop-shadow(0 0 ${p.fontPx * 0.12}px currentColor)"`
+                : '';
+            const soft = secondary && !p.subtitleHighlight ? ' fill-opacity=".86"' : '';
+            return `<tspan fill="${escape(p.colorHex ?? theme[p.ink])}"${glow}${soft}>${escape(p.text.replaceAll('\t', '    '))}</tspan>`;
+          })
+          .join('');
+        content += renderText(
+          { ...first, textAnchor: 'middle', box: { ...first.box, x: 0, width: e.width } },
+          theme,
+          spans,
+          cinema,
+        );
+      }
     }
   } else {
     content = e.parts.map((p, i) => renderPart(p, theme, id + 'p' + i, arrowId)).join('');

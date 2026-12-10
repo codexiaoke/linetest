@@ -62,7 +62,7 @@ import { encodeInspectionImage } from './offscreen-renderer.js';
 import type { FrameInspectorPort } from './ports.js';
 import { buildSceneTemplate } from './scene-templates.js';
 import { synthesizeSfxPreset } from './sfx-synth.js';
-import { exportSubtitles } from './subtitle-exporter.js';
+import { collectSubtitleCues, exportSubtitles } from './subtitle-exporter.js';
 import {
   batchSynthesizeNarrationDraft,
   synthesizeNarrationDraft,
@@ -1413,13 +1413,7 @@ export async function videoTool(
         format,
       );
       const written = exportSubtitles(work, editor.repo.directory, format, target, { bilingual });
-      const cueCount = work.tracks
-        .filter((t) => t.kind === 'voice')
-        .flatMap((t) => t.clips)
-        .filter((clip) => {
-          const payload = clip.takes.find((item) => item.id === clip.activeTakeId)?.payload;
-          return payload?.kind === 'narration' && payload.text.trim().length > 0;
-        }).length;
+      const cueCount = collectSubtitleCues(work, { bilingual }).length;
       return VideoToolSchemas.export_subtitles.output.parse({
         outputPath: written,
         format,

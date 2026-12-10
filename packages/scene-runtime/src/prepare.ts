@@ -8,6 +8,7 @@ import type {
   SceneTimeline,
 } from './frame-types.js';
 import { prepareAnnotation, prepareObject } from './prepare-primitives.js';
+import { paginateSubtitle } from './subtitle-pagination.js';
 
 function freeze<T>(value: T): T {
   if (value !== null && typeof value === 'object') {
@@ -81,6 +82,29 @@ async function prepareClip(
     if (!assetKind) throw new Error('媒体候选引用了未登记素材');
     return { ...base, payload: { ...payload, assetKind } };
   }
+  if (payload.kind === 'narration') {
+    // 准备阶段同时固化横竖画幅的字幕分屏表，抽帧阶段只按帧刻度纯查表。
+    const { startTick, endTick } = timing.range;
+    const pages = {
+      '16:9': paginateSubtitle({
+        text: payload.text,
+        secondaryText: payload.secondaryText,
+        words: payload.words,
+        startTick,
+        endTick,
+        aspectRatio: '16:9',
+      }),
+      '9:16': paginateSubtitle({
+        text: payload.text,
+        secondaryText: payload.secondaryText,
+        words: payload.words,
+        startTick,
+        endTick,
+        aspectRatio: '9:16',
+      }),
+    };
+    return { ...base, payload: { ...payload, pages } };
+  }
   if (payload.kind !== 'primitive_scene') return { ...base, payload };
   const actions = payload.actions
     .flatMap((action) => {
@@ -110,7 +134,7 @@ export async function prepareWorkScenes(
   timeline: SceneTimeline,
   options: PrepareOptions = {},
 ): Promise<PreparedWorkScenes> {
-  const request = { version: 4 as const, work, timeline, mediaSources: options.mediaSources ?? {} };
+  const request = { version: 5 as const, work, timeline, mediaSources: options.mediaSources ?? {} };
   const json = JSON.stringify(request);
   const bytes = new TextEncoder().encode(json);
   const digest = await crypto.subtle.digest('SHA-256', bytes);

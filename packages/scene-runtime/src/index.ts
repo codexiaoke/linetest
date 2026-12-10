@@ -57,6 +57,14 @@ export {
   type CustomSceneSources,
 } from './custom-scene.js';
 export { freehandOutline } from './prepare-primitives.js';
+export {
+  MIN_SUBTITLE_PAGE_DURATION_TICKS,
+  SUBTITLE_MIN_FONT_RATIO,
+  SUBTITLE_PAGINATION_LIMITS,
+  paginateSubtitle,
+  type PaginateSubtitleInput,
+  type SubtitlePage,
+} from './subtitle-pagination.js';
 export type {
   ProjectedWork,
   PreparedWorkScenes,

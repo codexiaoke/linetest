@@ -3,6 +3,12 @@ export { PrimitiveSceneSchema, type PrimitiveScene } from '@linetest/contracts';
 export { prepareWorkScenes } from './prepare.js';
 export { evalFrame } from './eval-frame.js';
 export {
+  composeFrame,
+  mergeMediaSources,
+  type ComposeFrameInput,
+  type ComposedFrame,
+} from './compose-frame.js';
+export {
   renderFrameToHtml,
   type MediaFrameImages,
   type SurfaceFrameImages,

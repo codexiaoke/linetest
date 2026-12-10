@@ -5,11 +5,10 @@ import { fileURLToPath } from 'node:url';
 import type { VideoToolInput, VideoToolOutput, WorkDocument } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
 import {
+  composeFrame,
   evalFrame,
-  inspectFrameLayout,
+  mergeMediaSources,
   prepareWorkScenes,
-  renderFrameToHtml,
-  type CustomSceneSources,
   type EvaluatedFrame,
   type FrameSurface,
   type FrameViewport,
@@ -345,30 +344,30 @@ export async function prepareOffscreenFrames(
     totalFrames: timeline.clips.reduce((end, clip) => Math.max(end, clip.endFrame), 1),
     async at(frameIndex: number, purpose: 'inspect' | 'export', callPage?: CallPage) {
       const evaluated = await this.evaluateAt(frameIndex, purpose, callPage);
-      return { frame: evaluated.frame, html: await evaluated.renderHtml() };
+      return {
+        frame: evaluated.frame,
+        html: await evaluated.renderHtml(),
+        issues: evaluated.issues,
+      };
     },
     async evaluateAt(frameIndex: number, purpose: 'inspect' | 'export', callPage?: CallPage) {
       signal.throwIfAborted();
-      let currentPrepared = prepared;
-      const knownSources: Record<string, MediaSource> = Object.assign(
-        Object.create(null),
-        prepared.mediaSources,
-      );
-      let hasDynamicSizes = false;
+      const knownSizes: Record<string, MediaSource> = Object.create(null);
       for (const asset of work.assets) {
         const known = videoDecoder.knownSize(asset.id);
-        if (known) {
-          knownSources[asset.id] = known;
-          hasDynamicSizes = true;
-        }
+        if (known) knownSizes[asset.id] = known;
       }
-      if (hasDynamicSizes) currentPrepared = { ...prepared, mediaSources: knownSources };
-      const initial = evalFrame(currentPrepared, frameIndex, viewport, clicks, customScenes);
+      const initial = evalFrame(
+        mergeMediaSources(prepared, knownSizes),
+        frameIndex,
+        viewport,
+        clicks,
+        customScenes,
+      );
       const frameImages: Record<string, Record<number, string>> = Object.assign(
         Object.create(null),
         images,
       );
-      let decodedNewSize = false;
       for (const layer of initial.layers) {
         if (layer.kind === 'custom_scene' && purpose === 'export') {
           const clip = prepared.clips.find((c) => c.id === layer.clipId);
@@ -403,21 +402,24 @@ export async function prepareOffscreenFrames(
                 prevSize.widthPx !== nextSize.widthPx ||
                 prevSize.heightPx !== nextSize.heightPx)
             ) {
-              knownSources[assetId] = nextSize;
-              decodedNewSize = true;
+              knownSizes[assetId] = nextSize;
             }
           }
         }
       }
-      const frame = decodedNewSize
-        ? evalFrame(
-            { ...prepared, mediaSources: knownSources },
-            frameIndex,
-            viewport,
-            clicks,
-            customScenes as CustomSceneSources,
-          )
-        : initial;
+      // 像素已按真实帧号求值。独占页面只显示一帧，固定 SVG 内部命名空间的时间元数据，
+      // 使相同图层生成完全相同的 HTML；质检仍取得真实帧号和刻度。
+      const composed = composeFrame({
+        prepared,
+        frameIndex,
+        viewport,
+        mediaClicks: clicks,
+        customScenes,
+        mediaSizes: knownSizes,
+        mediaFrames: frameImages,
+        normalizeTimeMetadata: true,
+      });
+      const { frame, issues } = composed;
       // 质检可展示运行时的素材空态；成片不能把待解码提示当成已采用的镜头交付。
       if (purpose === 'export') {
         for (const layer of frame.layers) {
@@ -425,12 +427,10 @@ export async function prepareOffscreenFrames(
             throw new Error('缺少可渲染的素材帧：' + layer.media.assetId);
         }
       }
-      // 像素已按真实帧号求值。独占页面只显示一帧，固定 SVG 内部命名空间的时间元数据，
-      // 使相同图层生成完全相同的 HTML；质检仍取得真实帧号和刻度。
-      const svgFrame = { ...frame, frameIndex: 0, tick: 0 };
       const surfaceImages: Record<string, string> = Object.create(null);
       return {
         frame,
+        issues,
         async encodeSurface() {
           const surface = directCanvasSurface(frame);
           if (!surface || !callPage) return false;
@@ -449,6 +449,7 @@ export async function prepareOffscreenFrames(
           return false;
         },
         async renderHtml() {
+          let hasSurfaceImage = Object.keys(surfaceImages).length > 0;
           for (const layer of frame.layers) {
             if (!layer.surface || Object.hasOwn(surfaceImages, layer.clipId)) continue;
             const compiled = customScenes[layer.surface.path];
@@ -470,8 +471,20 @@ export async function prepareOffscreenFrames(
               layer.surface,
               compiled,
             );
+            hasSurfaceImage = true;
           }
-          return renderFrameToHtml(svgFrame, frameImages, surfaceImages);
+          if (!hasSurfaceImage) return composed.html;
+          return composeFrame({
+            prepared,
+            frameIndex,
+            viewport,
+            mediaClicks: clicks,
+            customScenes,
+            mediaSizes: knownSizes,
+            mediaFrames: frameImages,
+            surfaceFrames: surfaceImages,
+            normalizeTimeMetadata: true,
+          }).html;
         },
       };
     },
@@ -611,8 +624,7 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
           issues: VideoToolOutput<'inspect_frames'>['frames'][number]['issues'];
         }[] = [];
         for (const frameIndex of input.frameIndices) {
-          const { frame, html } = await scenes.at(frameIndex, 'inspect', rasterizer.callPage);
-          const issues = inspectFrameLayout(frame);
+          const { html, issues } = await scenes.at(frameIndex, 'inspect', rasterizer.callPage);
           const png = await rasterizer.capture(html);
           captured.push({ frameIndex, png, issues });
         }

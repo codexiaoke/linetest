@@ -13,6 +13,7 @@
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc -b",
     "check:boundaries": "node scripts/check-boundaries.ts",
+    "bench:scene-runtime": "tsc -b && node packages/scene-runtime/bench/bench-scene-runtime.ts",
     "test": "vitest run",
     "build": "tsc -b && pnpm --filter @linetest/desktop build",
     "check:local": "node scripts/check-local.mjs"

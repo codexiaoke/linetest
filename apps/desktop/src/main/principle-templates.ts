@@ -1198,9 +1198,16 @@ function __pRenderWithStages(ctx, renderSingle) {
 }
 function __pMeasurePrincipleElements(ctx) {
   const layout = __pLayout(ctx.width, ctx.height);
+  // 原理模板底座始终整幅绘制不透明主题底板（含 dip 谷底），上报为 opaqueBackdrop 供排版检查识别对下层的完全遮蔽。
+  const backdrop = {
+    id: 'principle_backdrop',
+    box: { x: 0, y: 0, width: ctx.width, height: ctx.height },
+    opaqueBackdrop: true,
+  };
   const rawStages = ctx && ctx.props && Array.isArray(ctx.props.stages) ? ctx.props.stages : null;
   if (!rawStages || rawStages.length === 0) {
     return [
+      backdrop,
       { id: 'principle_header', box: layout.header },
       { id: 'principle_main', box: layout.main },
     ];
@@ -1208,12 +1215,13 @@ function __pMeasurePrincipleElements(ctx) {
   const clipDur = __pClipDurationSec(ctx);
   const t = __pClipTimeSec(ctx);
   const st = __pResolveStageAtTime(rawStages, t, clipDur, __pStageDipSec);
-  // Dip 过渡谷底（alpha=0）无可见前景元素；淡出/淡入期仅上报当前唯一可见阶段的内容框。
+  // Dip 过渡谷底（alpha=0）仅剩底板无可见前景；淡出/淡入期仅上报当前唯一可见阶段的内容框。
   if (st.visibleIndex === null || st.alpha <= 0.001) {
-    return [];
+    return [backdrop];
   }
   const prefix = 'principle_stage_' + st.visibleIndex;
   return [
+    backdrop,
     { id: prefix + '_header', box: layout.header },
     { id: prefix + '_main', box: layout.main },
   ];

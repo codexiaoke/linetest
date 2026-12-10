@@ -412,3 +412,212 @@ it('Canvas 2D 自定义画面通过 measureElements 上报真实内容框：消�
   expect(overlaps.length).toBe(1);
   expect(overlaps[0]?.elementIds).toEqual(['tpl_bottom_card', 'sub-2line']);
 });
+
+it('排版检查遮蔽感知：完全遮蔽不报、部分遮蔽仍报、透明/混合叠加仍报、字幕重叠仍报', async () => {
+  const fullOpaqueOverlayCode = `
+    export function renderFrame() {}
+    export function measureElements(ctx) {
+      return [
+        { id: 'tpl_backdrop', box: { x: 0, y: 0, width: ctx.width, height: ctx.height }, opaqueBackdrop: true },
+        { id: 'principle_header', box: { x: ctx.width * 0.08, y: ctx.height * 0.08, width: ctx.width * 0.78, height: ctx.height * 0.07 } },
+        { id: 'principle_main', box: { x: ctx.width * 0.08, y: ctx.height * 0.18, width: ctx.width * 0.78, height: ctx.height * 0.45 } },
+      ];
+    }
+  `;
+  const halfOpaqueOverlayCode = `
+    export function renderFrame() {}
+    export function measureElements(ctx) {
+      return [
+        { id: 'tpl_backdrop', box: { x: 0, y: 0, width: ctx.width * 0.5, height: ctx.height }, opaqueBackdrop: true },
+        { id: 'principle_main', box: { x: ctx.width * 0.08, y: ctx.height * 0.18, width: ctx.width * 0.78, height: ctx.height * 0.45 } },
+      ];
+    }
+  `;
+  const transparentOverlayCode = `
+    export function renderFrame() {}
+    export function measureElements(ctx) {
+      return [
+        { id: 'principle_header', box: { x: ctx.width * 0.08, y: ctx.height * 0.08, width: ctx.width * 0.78, height: ctx.height * 0.07 } },
+        { id: 'principle_main', box: { x: ctx.width * 0.08, y: ctx.height * 0.18, width: ctx.width * 0.78, height: ctx.height * 0.45 } },
+      ];
+    }
+  `;
+  const overlappingSubtitleCode = `
+    export function renderFrame() {}
+    export function measureElements(ctx) {
+      return [
+        { id: 'tpl_backdrop', box: { x: 0, y: 0, width: ctx.width, height: ctx.height }, opaqueBackdrop: true },
+        { id: 'principle_main', box: { x: ctx.width * 0.08, y: ctx.height * 0.18, width: ctx.width * 0.78, height: ctx.height * 0.68 } },
+      ];
+    }
+  `;
+
+  const mainPrimitive = clip('main-prim', {
+    kind: 'primitive_scene',
+    objects: [
+      { id: 'subject', kind: 'callout_card', title: '底层卡片', body: '被全屏原理模板盖住' },
+    ],
+    actions: [],
+  });
+  const tallViewport = { aspectRatio: '9:16' as const, widthPx: 1080, heightPx: 1920 };
+  const sub = clip(
+    'sub-line',
+    { kind: 'narration', text: '竖屏底部正常字幕', words: [] },
+    0,
+    240000,
+  );
+
+  // 1. 完全遮蔽不报（全幅不透明叠加轨完全盖住主画轨 subject，包括下层越出安全区也不再误报）
+  const mainOutOfSafe = clip(
+    'main-out',
+    {
+      kind: 'primitive_scene',
+      objects: [
+        {
+          id: 'subject',
+          kind: 'callout_card',
+          title: '底层越界卡片',
+          body: '仍被全幅底板完全遮蔽',
+        },
+      ],
+      actions: [],
+    },
+    0,
+    240000,
+    { transform: { ...base, x: 0.01, y: 0.01, width: 0.98, height: 0.98 } },
+  );
+  const fullOverlay = clip('ov-full', {
+    kind: 'custom_scene',
+    path: 'scenes/full.ts',
+    runtime: 'canvas2d',
+    props: {},
+  });
+  const wFull = workFor(
+    track('main', mainOutOfSafe),
+    track('overlay', fullOverlay),
+    track('voice', sub),
+  );
+  wFull.aspectRatio = '9:16';
+  const fFull = evalFrame(
+    await prepareWorkScenes(wFull, timelineFor(wFull)),
+    30,
+    tallViewport,
+    {},
+    { 'scenes/full.ts': fullOpaqueOverlayCode },
+  );
+  expect(inspectFrameLayout(fFull)).toEqual([]);
+
+  // 2. 部分遮蔽仍报（仅左半屏不透明底板，右侧未被完全盖住的 subject 仍与 principle_main 报 overlap）
+  const halfOverlay = clip('ov-half', {
+    kind: 'custom_scene',
+    path: 'scenes/half.ts',
+    runtime: 'canvas2d',
+    props: {},
+  });
+  const wHalf = workFor(track('main', mainPrimitive), track('overlay', halfOverlay));
+  wHalf.aspectRatio = '9:16';
+  const fHalf = evalFrame(
+    await prepareWorkScenes(wHalf, timelineFor(wHalf)),
+    30,
+    tallViewport,
+    {},
+    { 'scenes/half.ts': halfOpaqueOverlayCode },
+  );
+  expect(
+    inspectFrameLayout(fHalf)
+      .filter((i) => i.kind === 'overlap')
+      .map((i) => i.elementIds),
+  ).toEqual([['subject', 'principle_main']]);
+
+  // 3a. 半透明叠加层（opacity < 1）即使声明 opaqueBackdrop 也不构成完全遮蔽，仍报 overlap
+  const semiOverlay = clip(
+    'ov-semi',
+    { kind: 'custom_scene', path: 'scenes/full.ts', runtime: 'canvas2d', props: {} },
+    0,
+    240000,
+    { transform: { ...base, opacity: 0.85 } },
+  );
+  const wSemi = workFor(track('main', mainPrimitive), track('overlay', semiOverlay));
+  wSemi.aspectRatio = '9:16';
+  const fSemi = evalFrame(
+    await prepareWorkScenes(wSemi, timelineFor(wSemi)),
+    30,
+    tallViewport,
+    {},
+    { 'scenes/full.ts': fullOpaqueOverlayCode },
+  );
+  expect(
+    inspectFrameLayout(fSemi)
+      .filter((i) => i.kind === 'overlap')
+      .map((i) => i.elementIds),
+  ).toContainEqual(['subject', 'principle_main']);
+
+  // 3b. 非 normal 混合模式或未声明 opaqueBackdrop 的透明叠加层仍报 overlap
+  const blendOverlay = clip(
+    'ov-blend',
+    { kind: 'custom_scene', path: 'scenes/full.ts', runtime: 'canvas2d', props: {} },
+    0,
+    240000,
+    { transform: { ...base, blendMode: 'screen' } },
+  );
+  const wBlend = workFor(track('main', mainPrimitive), track('overlay', blendOverlay));
+  wBlend.aspectRatio = '9:16';
+  const fBlend = evalFrame(
+    await prepareWorkScenes(wBlend, timelineFor(wBlend)),
+    30,
+    tallViewport,
+    {},
+    { 'scenes/full.ts': fullOpaqueOverlayCode },
+  );
+  expect(
+    inspectFrameLayout(fBlend)
+      .filter((i) => i.kind === 'overlap')
+      .map((i) => i.elementIds),
+  ).toContainEqual(['subject', 'principle_main']);
+
+  const plainOverlay = clip('ov-plain', {
+    kind: 'custom_scene',
+    path: 'scenes/plain.ts',
+    runtime: 'canvas2d',
+    props: {},
+  });
+  const wPlain = workFor(track('main', mainPrimitive), track('overlay', plainOverlay));
+  wPlain.aspectRatio = '9:16';
+  const fPlain = evalFrame(
+    await prepareWorkScenes(wPlain, timelineFor(wPlain)),
+    30,
+    tallViewport,
+    {},
+    { 'scenes/plain.ts': transparentOverlayCode },
+  );
+  expect(
+    inspectFrameLayout(fPlain)
+      .filter((i) => i.kind === 'overlap')
+      .map((i) => i.elementIds),
+  ).toContainEqual(['subject', 'principle_main']);
+
+  // 4. 字幕永远位于最上层：即使叠加轨有全幅 opaqueBackdrop，主体侵入字幕区仍照常报 overlap
+  const subOverlapOverlay = clip('ov-sub-hit', {
+    kind: 'custom_scene',
+    path: 'scenes/subhit.ts',
+    runtime: 'canvas2d',
+    props: {},
+  });
+  const wSubHit = workFor(
+    track('main', mainPrimitive),
+    track('overlay', subOverlapOverlay),
+    track('voice', sub),
+  );
+  wSubHit.aspectRatio = '9:16';
+  const fSubHit = evalFrame(
+    await prepareWorkScenes(wSubHit, timelineFor(wSubHit)),
+    30,
+    tallViewport,
+    {},
+    { 'scenes/subhit.ts': overlappingSubtitleCode },
+  );
+  const subOverlaps = inspectFrameLayout(fSubHit)
+    .filter((i) => i.kind === 'overlap')
+    .map((i) => i.elementIds);
+  expect(subOverlaps).toEqual([['principle_main', 'sub-line']]);
+});

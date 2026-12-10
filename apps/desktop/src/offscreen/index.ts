@@ -72,6 +72,18 @@ let lastSlotSignature = '';
 const mountedSurfaceSlots = new Map<string, MountedSurfaceSlot>();
 const lastSurfacePixels = new Map<string, Uint32Array>();
 const stagingCanvases: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D }[] = [];
+let preparedCommit: (() => void) | undefined;
+let preparedPredecodedImages: HTMLImageElement[] = [];
+
+function releaseImageElements(images: HTMLImageElement[]) {
+  for (const image of images) image.src = '';
+  images.length = 0;
+}
+
+function clearPreparedCommit() {
+  preparedCommit = undefined;
+  releaseImageElements(preparedPredecodedImages);
+}
 
 function resetMountedSceneState() {
   lastSceneHtml = undefined;
@@ -90,10 +102,10 @@ function pixelsEqual32(a: Uint32Array, b: Uint32Array): boolean {
 
 /**
  * 在不触动 `#scene` 真实 DOM 的前提下，预解码 HTML 中的全部 SVG `<image>` 与 HTML `<img>` 资源，
- * 保证后续挂载 DOM 与绘制画布可在单个同步微任务/事件循环轮次内原子完成，杜绝半截中间帧被 `paint` 捕获。
+ * 并保留解码后的图像引用直至 DOM 原子提交完成，避免 Blink 在挂载 `<image>` 前回收解码位图导致首帧缺图或二次重绘。
  */
-async function predecodeHtmlImages(html: string): Promise<void> {
-  if (!html.includes('<image') && !html.includes('<img')) return;
+async function predecodeHtmlImages(html: string): Promise<HTMLImageElement[]> {
+  if (!html.includes('<image') && !html.includes('<img')) return [];
   const tpl = document.createElement('template');
   tpl.innerHTML = html;
   const urls = new Set<string>();
@@ -105,18 +117,22 @@ async function predecodeHtmlImages(html: string): Promise<void> {
     const src = el.getAttribute('src');
     if (src) urls.add(src);
   }
-  if (urls.size === 0) return;
-  await Promise.all(
-    [...urls].map(async (src) => {
-      const image = new Image();
-      image.src = src;
-      try {
+  if (urls.size === 0) return [];
+  const decoded: HTMLImageElement[] = [];
+  try {
+    await Promise.all(
+      [...urls].map(async (src) => {
+        const image = new Image();
+        image.src = src;
+        decoded.push(image);
         await image.decode();
-      } finally {
-        image.src = '';
-      }
-    }),
-  );
+      }),
+    );
+    return decoded;
+  } catch (error) {
+    releaseImageElements(decoded);
+    throw error;
+  }
 }
 
 function getStagingCanvas(
@@ -147,16 +163,22 @@ async function mountSceneHtml(
   const scene = document.getElementById('scene');
   if (!scene || innerWidth !== widthPx || innerHeight !== heightPx)
     throw new Error('离屏画布尺寸与成片视口不一致');
-  await predecodeHtmlImages(html);
-  await document.fonts.ready;
-  // 主动卸载上一帧 DOM 与 SVG image 引用，避免长视频抽帧时 Blink 图像缓存不断堆积。
-  scene.replaceChildren();
-  scene.innerHTML = html;
-  scene.getBoundingClientRect();
+  const predecoded = await predecodeHtmlImages(html);
+  try {
+    await document.fonts.ready;
+    // 主动卸载上一帧 DOM 与 SVG image 引用，避免长视频抽帧时 Blink 图像缓存不断堆积。
+    scene.replaceChildren();
+    scene.innerHTML = html;
+    scene.getBoundingClientRect();
+    lastSceneHtml = html;
+  } finally {
+    releaseImageElements(predecoded);
+  }
   return scene;
 }
 
 async function renderSceneHtml(html: string, widthPx: number, heightPx: number) {
+  clearPreparedCommit();
   resetMountedSceneState();
   await mountSceneHtml(html, widthPx, heightPx);
   await nextPaint();
@@ -168,33 +190,43 @@ async function loadCompiledScene(path: string, compiledSource: string) {
 }
 
 /**
- * 渲染帧 HTML 并在离屏 DOM 内直接挂载可编程画布槽位：
- * - 先在后台完成图片预解码、字体就绪与全部 `SurfaceHost` 离屏绘制（不触碰可见 `#scene`）；
- * - 再在单个同步轮次内原子更新 DOM（若结构变化）并位块复制到槽位 `<canvas>`，彻底消除中间态竞态；
- * - 连续帧仅表面像素变化时复用既有 SVG DOM 与 `<canvas>` 节点，零 PNG 编码与跨进程往返。
+ * 阶段 1（无 DOM 副作用）：在修改可见 `#scene` 之前完成图片预解码、字体就绪、SurfaceHost 离屏绘制与逐像素比对。
+ * 供主进程在收到 `true` 后再精准挂接 `paint` 等待器并调用 `commitPreparedScene`，彻底消除 Stage 1 异步等待期间被残留 `paint` 抢先满足的竞态。
  */
-async function renderSceneWithSurfaces(
+async function prepareSceneFrame(
   html: string,
   widthPx: number,
   heightPx: number,
-  surfaces: readonly SurfaceSlotDescriptor[],
-  waitForPaint = true,
+  surfaces: readonly SurfaceSlotDescriptor[] = [],
 ): Promise<boolean> {
+  clearPreparedCommit();
   const scene = document.getElementById('scene');
   if (!scene || innerWidth !== widthPx || innerHeight !== heightPx)
     throw new Error('离屏画布尺寸与成片视口不一致');
 
   if (surfaces.length === 0) {
-    resetMountedSceneState();
-    await predecodeHtmlImages(html);
-    await document.fonts.ready;
-    scene.replaceChildren();
-    scene.innerHTML = html;
-    scene.getBoundingClientRect();
-    if (waitForPaint) {
-      await nextPaint();
-      await nextPaint();
+    if (mountedSurfaceSlots.size === 0 && lastSceneHtml === html) {
+      return false;
     }
+    const predecoded = await predecodeHtmlImages(html);
+    try {
+      await document.fonts.ready;
+    } catch (error) {
+      releaseImageElements(predecoded);
+      throw error;
+    }
+    preparedPredecodedImages = predecoded;
+    preparedCommit = () => {
+      try {
+        resetMountedSceneState();
+        scene.replaceChildren();
+        scene.innerHTML = html;
+        scene.getBoundingClientRect();
+        lastSceneHtml = html;
+      } finally {
+        releaseImageElements(preparedPredecodedImages);
+      }
+    };
     return true;
   }
 
@@ -210,9 +242,15 @@ async function renderSceneWithSurfaces(
     mountedSurfaceSlots.size !== surfaces.length;
 
   // 阶段 1：所有异步准备工作在修改可见 DOM 之前完成，避免触发半成品 paint 事件。
+  let predecoded: HTMLImageElement[] = [];
   if (needsRemount) {
-    await predecodeHtmlImages(html);
-    await document.fonts.ready;
+    predecoded = await predecodeHtmlImages(html);
+    try {
+      await document.fonts.ready;
+    } catch (error) {
+      releaseImageElements(predecoded);
+      throw error;
+    }
   }
   const host = ensureSurfaceHost();
   const staged: {
@@ -221,94 +259,131 @@ async function renderSceneWithSurfaces(
     pixels32: Uint32Array;
   }[] = [];
   let allSurfacesIdentical = !needsRemount && lastSurfacePixels.size === surfaces.length;
-  for (let i = 0; i < surfaces.length; i++) {
-    const slot = surfaces[i];
-    if (!slot) continue;
-    const compiledSource = compiledScenes.get(slot.surface.path);
-    if (!compiledSource) throw new Error('离屏页缺少已缓存源码：' + slot.surface.path);
-    const { canvas: staging, ctx: stagingCtx } = getStagingCanvas(
-      i,
-      slot.surface.width,
-      slot.surface.height,
-    );
-    await host.withRenderedFrame(slot.surface, compiledSource, (rendered) => {
-      stagingCtx.globalCompositeOperation = 'copy';
-      stagingCtx.drawImage(rendered, 0, 0, staging.width, staging.height);
-    });
-    const raw = stagingCtx.getImageData(0, 0, staging.width, staging.height).data;
-    const pixels32 = new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength >>> 2);
-    if (allSurfacesIdentical) {
-      const prev = lastSurfacePixels.get(slot.clipId);
-      if (!prev || !pixelsEqual32(pixels32, prev)) {
-        allSurfacesIdentical = false;
+  try {
+    for (let i = 0; i < surfaces.length; i++) {
+      const slot = surfaces[i];
+      if (!slot) continue;
+      const compiledSource = compiledScenes.get(slot.surface.path);
+      if (!compiledSource) throw new Error('离屏页缺少已缓存源码：' + slot.surface.path);
+      const { canvas: staging, ctx: stagingCtx } = getStagingCanvas(
+        i,
+        slot.surface.width,
+        slot.surface.height,
+      );
+      await host.withRenderedFrame(slot.surface, compiledSource, (rendered) => {
+        stagingCtx.globalCompositeOperation = 'copy';
+        stagingCtx.drawImage(rendered, 0, 0, staging.width, staging.height);
+      });
+      const raw = stagingCtx.getImageData(0, 0, staging.width, staging.height).data;
+      const pixels32 = new Uint32Array(raw.buffer, raw.byteOffset, raw.byteLength >>> 2);
+      if (allSurfacesIdentical) {
+        const prev = lastSurfacePixels.get(slot.clipId);
+        if (!prev || !pixelsEqual32(pixels32, prev)) {
+          allSurfacesIdentical = false;
+        }
       }
+      staged.push({ slot, source: staging, pixels32 });
     }
-    staged.push({ slot, source: staging, pixels32 });
+  } catch (error) {
+    releaseImageElements(predecoded);
+    throw error;
   }
 
   // 外层 HTML 与全部动态表面逐像素完全一致时，直接跳过 DOM 重绘与 paint 等待，复用上一帧位图。
   if (allSurfacesIdentical) {
+    releaseImageElements(predecoded);
     return false;
   }
 
-  // 阶段 2：单次同步 DOM/Canvas 原子提交（无任何 await）。
-  if (needsRemount) {
-    resetMountedSceneState();
-    scene.replaceChildren();
-    scene.innerHTML = html;
-    const runtimeGroups = [...scene.querySelectorAll('g[data-surface-runtime]')];
-    for (const slot of surfaces) {
-      const matches = runtimeGroups.filter(
-        (el) => el.getAttribute('data-element-id') === slot.clipId,
-      );
-      if (matches.length !== 1 || !matches[0]) {
-        throw new Error('离屏表面槽位定位失败：' + slot.clipId);
+  preparedPredecodedImages = predecoded;
+  preparedCommit = () => {
+    try {
+      // 阶段 2：单次同步 DOM/Canvas 原子提交（无任何 await）。
+      if (needsRemount) {
+        resetMountedSceneState();
+        scene.replaceChildren();
+        scene.innerHTML = html;
+        const runtimeGroups = [...scene.querySelectorAll('g[data-surface-runtime]')];
+        for (const slot of surfaces) {
+          const matches = runtimeGroups.filter(
+            (el) => el.getAttribute('data-element-id') === slot.clipId,
+          );
+          if (matches.length !== 1 || !matches[0]) {
+            throw new Error('离屏表面槽位定位失败：' + slot.clipId);
+          }
+          const fo = document.createElementNS(SVG_NS, 'foreignObject');
+          fo.setAttribute('x', String(slot.box.x));
+          fo.setAttribute('y', String(slot.box.y));
+          fo.setAttribute('width', String(slot.box.width));
+          fo.setAttribute('height', String(slot.box.height));
+          const canvas = document.createElementNS(XHTML_NS, 'canvas') as HTMLCanvasElement;
+          canvas.width = slot.surface.width;
+          canvas.height = slot.surface.height;
+          canvas.style.display = 'block';
+          canvas.style.width = '100%';
+          canvas.style.height = '100%';
+          canvas.style.margin = '0';
+          canvas.style.padding = '0';
+          canvas.style.border = '0';
+          const ctx = canvas.getContext('2d');
+          if (!ctx) throw new Error('无法创建离屏表面槽位 2D 上下文');
+          fo.appendChild(canvas);
+          matches[0].replaceChildren(fo);
+          mountedSurfaceSlots.set(slot.clipId, { canvas, ctx });
+        }
+        lastSceneHtml = html;
+        lastSlotSignature = slotSignature;
       }
-      const fo = document.createElementNS(SVG_NS, 'foreignObject');
-      fo.setAttribute('x', String(slot.box.x));
-      fo.setAttribute('y', String(slot.box.y));
-      fo.setAttribute('width', String(slot.box.width));
-      fo.setAttribute('height', String(slot.box.height));
-      const canvas = document.createElementNS(XHTML_NS, 'canvas') as HTMLCanvasElement;
-      canvas.width = slot.surface.width;
-      canvas.height = slot.surface.height;
-      canvas.style.display = 'block';
-      canvas.style.width = '100%';
-      canvas.style.height = '100%';
-      canvas.style.margin = '0';
-      canvas.style.padding = '0';
-      canvas.style.border = '0';
-      const ctx = canvas.getContext('2d');
-      if (!ctx) throw new Error('无法创建离屏表面槽位 2D 上下文');
-      fo.appendChild(canvas);
-      matches[0].replaceChildren(fo);
-      mountedSurfaceSlots.set(slot.clipId, { canvas, ctx });
-    }
-    lastSceneHtml = html;
-    lastSlotSignature = slotSignature;
-  }
 
-  for (const { slot, source, pixels32 } of staged) {
-    const target = mountedSurfaceSlots.get(slot.clipId);
-    if (!target) throw new Error('离屏表面槽位缺失：' + slot.clipId);
-    if (
-      target.canvas.width !== slot.surface.width ||
-      target.canvas.height !== slot.surface.height
-    ) {
-      target.canvas.width = slot.surface.width;
-      target.canvas.height = slot.surface.height;
+      for (const { slot, source, pixels32 } of staged) {
+        const target = mountedSurfaceSlots.get(slot.clipId);
+        if (!target) throw new Error('离屏表面槽位缺失：' + slot.clipId);
+        if (
+          target.canvas.width !== slot.surface.width ||
+          target.canvas.height !== slot.surface.height
+        ) {
+          target.canvas.width = slot.surface.width;
+          target.canvas.height = slot.surface.height;
+        }
+        target.ctx.globalCompositeOperation = 'copy';
+        target.ctx.drawImage(source, 0, 0, target.canvas.width, target.canvas.height);
+        const cached = lastSurfacePixels.get(slot.clipId);
+        if (cached && cached.length === pixels32.length) {
+          cached.set(pixels32);
+        } else {
+          lastSurfacePixels.set(slot.clipId, new Uint32Array(pixels32));
+        }
+      }
+      scene.getBoundingClientRect();
+    } finally {
+      releaseImageElements(preparedPredecodedImages);
     }
-    target.ctx.globalCompositeOperation = 'copy';
-    target.ctx.drawImage(source, 0, 0, target.canvas.width, target.canvas.height);
-    const cached = lastSurfacePixels.get(slot.clipId);
-    if (cached && cached.length === pixels32.length) {
-      cached.set(pixels32);
-    } else {
-      lastSurfacePixels.set(slot.clipId, new Uint32Array(pixels32));
-    }
-  }
-  scene.getBoundingClientRect();
+  };
+  return true;
+}
 
+/** 阶段 2（纯同步原子提交）：立即执行 `prepareSceneFrame` 暂存的 DOM/Canvas 提交。 */
+function commitPreparedScene(): void {
+  const commit = preparedCommit;
+  preparedCommit = undefined;
+  if (!commit) throw new Error('没有已准备好的离屏帧可提交');
+  commit();
+}
+
+/**
+ * 渲染帧 HTML 并在离屏 DOM 内直接挂载可编程画布槽位：
+ * 复用两阶段 `prepareSceneFrame` + `commitPreparedScene`，保持兼容旧调用入口。
+ */
+async function renderSceneWithSurfaces(
+  html: string,
+  widthPx: number,
+  heightPx: number,
+  surfaces: readonly SurfaceSlotDescriptor[],
+  waitForPaint = true,
+): Promise<boolean> {
+  const changed = await prepareSceneFrame(html, widthPx, heightPx, surfaces);
+  if (!changed) return false;
+  commitPreparedScene();
   if (waitForPaint) {
     await nextPaint();
     await nextPaint();
@@ -590,12 +665,15 @@ window.addEventListener('beforeunload', () => {
   surfaceAssets.clear();
   compiledScenes.clear();
   stagingCanvases.length = 0;
+  clearPreparedCommit();
   resetMountedSceneState();
 });
 
 window.__linetestOffscreen = {
   renderSceneHtml,
   loadCompiledScene,
+  prepareSceneFrame,
+  commitPreparedScene,
   renderSceneWithSurfaces,
   loadSurfaceAsset,
   renderSurfaceFrame,

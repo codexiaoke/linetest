@@ -210,6 +210,12 @@ export interface FrameElement {
   width: number;
   height: number;
   opacity: number;
+  /**
+   * 为 true 时声明该元素是实心不透明底板（如全画幅原理模板底板）：
+   * 自身不按前景卡片报安全区或重叠；当所在图层完全不透明且混合模式为 normal 时，
+   * 被其可见多边形完全覆盖的下层前景元素不再参与安全区、字号、截断与重叠判定。
+   */
+  opaqueBackdrop?: boolean;
   parts: Part[];
   actions: { id: string; kind: SemanticAction['kind']; progress: number }[];
 }

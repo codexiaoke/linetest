@@ -21,11 +21,11 @@ export const TransformSchema = z.strictObject({
 export const AspectOverridesSchema = z.strictObject({
   '9:16': TransformSchema.partial().optional(),
 });
-/** 竖屏自动重排后需要人工复核的片段或元素。 */
+/** 竖屏自动重排后需要人工复核的片段或元素（含主进程帧级排版抽检对齐的遮挡/溢出/字号告警）。 */
 export const PortraitReflowWarningSchema = z.strictObject({
   clipId: IdSchema,
   elementId: IdSchema.optional(),
-  reason: z.enum(['overflow', 'small_text', 'cropped_media', 'manual_check']),
+  reason: z.enum(['overflow', 'small_text', 'cropped_media', 'overlap', 'manual_check']),
   message: z.string(),
 });
 /** 定稿可保护整段或其中的语义元素，解锁仅限创作者手动操作。 */

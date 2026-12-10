@@ -167,9 +167,10 @@ async function openWork(mode: AppConfig['agentPermissionMode'] = 'approval_requi
     }
   });
   await host.dispatch({ type: 'create_work', directory, title: '导演工具工作区' });
+  // 全量门禁并发时 ACP 适配器子进程冷启动偶发超过 8 秒，放宽到 15 秒（仍低于单测 20 秒上限）。
   async function connect() {
     await vi.waitFor(() => expect(host.getSnapshot().session.connection.status).toBe('ready'), {
-      timeout: 8000,
+      timeout: 15_000,
     });
     const { LINETEST_SOCKET: address, LINETEST_TOKEN: token } = JSON.parse(
       readFileSync(endpoint, 'utf8'),

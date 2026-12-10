@@ -50,6 +50,42 @@ function clipEdge(poly: Point[], axis: keyof Point, edge: number, keepLower: boo
   }
   return out;
 }
+function polygonArea2(poly: readonly Point[]): number {
+  if (poly.length < 3) return 0;
+  let sum = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if (!a || !b) continue;
+    sum += a.x * b.y - b.x * a.y;
+  }
+  return Math.abs(sum);
+}
+function pointInConvexPolygon(p: Point, poly: readonly Point[]): boolean {
+  if (poly.length < 3 || polygonArea2(poly) <= EPSILON) return false;
+  let sign = 0;
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if (!a || !b) continue;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const edgeLen = Math.hypot(dx, dy);
+    if (edgeLen <= EPSILON) continue;
+    const cross = dx * (p.y - a.y) - dy * (p.x - a.x);
+    const tol = EPSILON * Math.max(1, edgeLen);
+    if (Math.abs(cross) <= tol) continue;
+    const current = cross > 0 ? 1 : -1;
+    if (sign === 0) sign = current;
+    else if (sign !== current) return false;
+  }
+  return true;
+}
+function polygonContainedInConvex(inner: readonly Point[], outer: readonly Point[]): boolean {
+  return (
+    inner.length >= 3 && outer.length >= 3 && inner.every((p) => pointInConvexPolygon(p, outer))
+  );
+}
 function overlaps(a: Point[], b: Point[]): boolean {
   // 分离轴检验避免将旋转矩形外接框的空角误判为重叠。
   for (const polygon of [a, b]) {
@@ -107,19 +143,28 @@ function textProblems(element: FrameElement, layer: FrameLayer, view: FrameViewp
   }
   return { small, truncated };
 }
-/** 使用与渲染一致的逻辑行框和像素变换检查。所有轨道的可见前景都参与遮挡检查，背景素材不属于前景元素。 */
+/**
+ * 使用与渲染一致的逻辑行框和像素变换检查。所有轨道的可见前景都参与遮挡检查，背景素材不属于前景元素。
+ * 若上层完全不透明图层（`opacity >= 1`、`blendMode === 'normal'`）通过 `opaqueBackdrop: true` 声明了实心底板，
+ * 且该底板的可见多边形完全覆盖下层某前景元素，则被完全遮蔽的下层元素不再参与安全区、字号、截断与重叠判定；
+ * 部分遮蔽、半透明/混合模式叠加以及始终处于最上层的字幕（`voice` / `cue`）均照常检查。
+ */
 export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
   const issues: LayoutIssue[] = [];
   if (frame.dipOverlays?.some((overlay) => overlay.opacity === 1)) return issues;
   const safe = safeArea(frame.viewport);
-  const seen: {
+  const occluders: { layerIndex: number; poly: Point[] }[] = [];
+  const candidates: {
+    layerIndex: number;
     layer: FrameLayer;
     element: FrameElement;
     poly: Point[];
     box: Box;
+    inMotion: boolean;
     transitionIds: string[];
   }[] = [];
-  for (const layer of frame.layers) {
+
+  for (const [layerIndex, layer] of frame.layers.entries()) {
     if (layer.opacity <= 0 || layer.wipe <= 0) continue;
     const inMotion =
       camera(layer.effects).scale > 1 + EPSILON ||
@@ -132,6 +177,7 @@ export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
     const hasReportedCustomElements = layer.elements.some(
       (item) => item.kind === 'custom_scene' && item.id !== layer.clipId,
     );
+    const layerIsOpaque = layer.opacity >= 1 - EPSILON && layer.blendMode === 'normal';
     for (const element of layer.elements) {
       if (element.opacity <= 0) continue;
       // 主画轨整幅自定义舞台（Three.js / Canvas 2D / SVG 容器）充当画面底板，与背景素材一致，不按前景卡片报安全区或叠层遮挡；
@@ -151,35 +197,71 @@ export function inspectFrameLayout(frame: EvaluatedFrame): LayoutIssue[] {
         poly = clipEdge(clipEdge(poly, 'y', wipe.y, false), 'y', wipe.y + wipe.height, true);
       }
       if (poly.length < 3) continue;
-      const box = extent(poly);
-      const report = (kind: LayoutIssue['kind'], message: string) =>
-        issues.push(issue(kind, [element.id], message, box, frame.viewport));
-      if (!inMotion && poly.some((p) => !contains(safe, p)))
-        report('outside_safe_area', '元素进入画幅边缘或平台控件预留区');
-      const { small, truncated } = textProblems(element, layer, frame.viewport);
-      if (truncated) report('text_truncated', '文字超出元素的可绘制区域');
-      if (small) report('font_too_small', '当前画幅下的有效字号过小');
-      for (const other of seen) {
-        if (
-          // 配对变形位于同一转场的去镜与来镜；各镜头内部仍须逐对检查。
-          layer !== other.layer &&
-          transitionIds.some((id) => other.transitionIds.includes(id))
-        )
-          continue;
-        const shared = intersection(box, other.box);
-        if (shared && overlaps(poly, other.poly))
-          issues.push(
-            issue(
-              'overlap',
-              [other.element.id, element.id],
-              '可见前景元素相互遮挡',
-              shared,
-              frame.viewport,
-            ),
-          );
+      if (element.opaqueBackdrop) {
+        if (layerIsOpaque && element.opacity >= 1 - EPSILON && polygonArea2(poly) > EPSILON) {
+          occluders.push({ layerIndex, poly });
+        }
+        continue;
       }
-      seen.push({ layer, element, poly, box, transitionIds });
+      candidates.push({
+        layerIndex,
+        layer,
+        element,
+        poly,
+        box: extent(poly),
+        inMotion,
+        transitionIds,
+      });
     }
+  }
+
+  const seen: {
+    layer: FrameLayer;
+    element: FrameElement;
+    poly: Point[];
+    box: Box;
+    transitionIds: string[];
+  }[] = [];
+
+  for (const candidate of candidates) {
+    const { layerIndex, layer, element, poly, box, inMotion, transitionIds } = candidate;
+    const isSubtitle = layer.trackKind === 'voice' || layer.trackKind === 'cue';
+    if (
+      !isSubtitle &&
+      occluders.some(
+        (occluder) =>
+          occluder.layerIndex > layerIndex && polygonContainedInConvex(poly, occluder.poly),
+      )
+    ) {
+      continue;
+    }
+    const report = (kind: LayoutIssue['kind'], message: string) =>
+      issues.push(issue(kind, [element.id], message, box, frame.viewport));
+    if (!inMotion && poly.some((p) => !contains(safe, p)))
+      report('outside_safe_area', '元素进入画幅边缘或平台控件预留区');
+    const { small, truncated } = textProblems(element, layer, frame.viewport);
+    if (truncated) report('text_truncated', '文字超出元素的可绘制区域');
+    if (small) report('font_too_small', '当前画幅下的有效字号过小');
+    for (const other of seen) {
+      if (
+        // 配对变形位于同一转场的去镜与来镜；各镜头内部仍须逐对检查。
+        layer !== other.layer &&
+        transitionIds.some((id) => other.transitionIds.includes(id))
+      )
+        continue;
+      const shared = intersection(box, other.box);
+      if (shared && overlaps(poly, other.poly))
+        issues.push(
+          issue(
+            'overlap',
+            [other.element.id, element.id],
+            '可见前景元素相互遮挡',
+            shared,
+            frame.viewport,
+          ),
+        );
+    }
+    seen.push({ layer, element, poly, box, transitionIds });
   }
   return issues;
 }

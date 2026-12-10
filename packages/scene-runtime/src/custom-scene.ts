@@ -46,6 +46,8 @@ export interface CompiledCustomSceneModule {
 export interface CustomSceneElementBox {
   readonly id: string;
   readonly box: Box;
+  /** 为 true 时声明该区域是不透明遮蔽底板（如全画幅原理模板背景），完全覆盖下层元素时免报下层告警。 */
+  readonly opaqueBackdrop?: boolean;
 }
 
 /** 自定义画面纯函数求值结果：安全静态 SVG 片段，可选附带子元素区域。 */
@@ -318,6 +320,47 @@ export function compileCustomSceneModule(
   return mod;
 }
 
+function parseCustomSceneElementBoxes(raw: unknown): CustomSceneElementBox[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const valid: CustomSceneElementBox[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as {
+      id?: unknown;
+      box?: { x?: unknown; y?: unknown; width?: unknown; height?: unknown };
+      opaqueBackdrop?: unknown;
+    };
+    if (
+      typeof record.id !== 'string' ||
+      record.id.trim().length === 0 ||
+      !record.box ||
+      typeof record.box.x !== 'number' ||
+      !Number.isFinite(record.box.x) ||
+      typeof record.box.y !== 'number' ||
+      !Number.isFinite(record.box.y) ||
+      typeof record.box.width !== 'number' ||
+      !Number.isFinite(record.box.width) ||
+      record.box.width <= 0 ||
+      typeof record.box.height !== 'number' ||
+      !Number.isFinite(record.box.height) ||
+      record.box.height <= 0
+    ) {
+      continue;
+    }
+    valid.push({
+      id: record.id,
+      box: {
+        x: record.box.x,
+        y: record.box.y,
+        width: record.box.width,
+        height: record.box.height,
+      },
+      ...(record.opaqueBackdrop === true ? { opaqueBackdrop: true } : {}),
+    });
+  }
+  return valid.length > 0 ? valid : undefined;
+}
+
 /**
  * 在受限词法沙箱中编译并缓存纯 SVG 自定义画面求值器，保留原有直接调用接口。
  */
@@ -329,20 +372,7 @@ export function compileCustomScene(jsSource: string): CompiledEvaluator {
     const raw = mod.renderFrame(ctx);
     if (typeof raw === 'string') return { svg: sanitizeCustomSceneSvg(raw) };
     if (raw && typeof raw === 'object' && 'svg' in raw && typeof raw.svg === 'string') {
-      const elements =
-        'elements' in raw && Array.isArray(raw.elements)
-          ? raw.elements.filter(
-              (item): item is CustomSceneElementBox =>
-                Boolean(item) &&
-                typeof item === 'object' &&
-                typeof item.id === 'string' &&
-                Boolean(item.box) &&
-                typeof item.box.x === 'number' &&
-                typeof item.box.y === 'number' &&
-                typeof item.box.width === 'number' &&
-                typeof item.box.height === 'number',
-            )
-          : undefined;
+      const elements = 'elements' in raw ? parseCustomSceneElementBoxes(raw.elements) : undefined;
       return {
         svg: sanitizeCustomSceneSvg(raw.svg),
         ...(elements?.length ? { elements } : {}),
@@ -403,27 +433,8 @@ export function evaluateCustomSceneElements(
     icons: ctx.icons ?? VECTOR_ICON_NAMES,
   });
   const raw = mod.measureElements(frozenCtx);
-  if (!Array.isArray(raw)) return undefined;
-  const valid = raw.filter(
-    (item): item is CustomSceneElementBox =>
-      Boolean(item) &&
-      typeof item === 'object' &&
-      typeof item.id === 'string' &&
-      item.id.trim().length > 0 &&
-      Boolean(item.box) &&
-      typeof item.box.x === 'number' &&
-      Number.isFinite(item.box.x) &&
-      typeof item.box.y === 'number' &&
-      Number.isFinite(item.box.y) &&
-      typeof item.box.width === 'number' &&
-      Number.isFinite(item.box.width) &&
-      item.box.width > 0 &&
-      typeof item.box.height === 'number' &&
-      Number.isFinite(item.box.height) &&
-      item.box.height > 0,
-  );
   // 若 measureElements 显式返回空数组（例如多阶段 dip 过渡谷底无可见前景），保留 [] 而非退回 undefined，
   // 以便 evalFrame 区分「当前帧无前景元素」与「模板未导出 measureElements」。
-  if (raw.length === 0) return [];
-  return valid.length > 0 ? valid : undefined;
+  if (Array.isArray(raw) && raw.length === 0) return [];
+  return parseCustomSceneElementBoxes(raw);
 }

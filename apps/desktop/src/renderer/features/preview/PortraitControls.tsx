@@ -18,6 +18,7 @@ const WARNING_LABELS: Record<PortraitReflowWarning['reason'], string> = {
   overflow: '内容超出画面',
   small_text: '文字过小',
   cropped_media: '素材被裁切',
+  overlap: '前景元素遮挡',
   manual_check: '需要人工检查',
 };
 

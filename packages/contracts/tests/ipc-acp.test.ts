@@ -369,8 +369,17 @@ it('旧工作台快照兼容课程和竖屏提示的默认值，新快照冻结�
     reason: 'small_text',
     message: '代码字号偏小',
   };
-  const snapshot = WorkbenchSnapshotSchema.parse({ ...emptySnapshot, portraitWarnings: [warning] });
-  expect(snapshot.portraitWarnings).toEqual([warning]);
+  const snapshot = WorkbenchSnapshotSchema.parse({
+    ...emptySnapshot,
+    portraitWarnings: [
+      warning,
+      { clipId: 'intro', elementId: 'card', reason: 'overlap', message: '可见前景元素相互遮挡' },
+    ],
+  });
+  expect(snapshot.portraitWarnings).toEqual([
+    warning,
+    { clipId: 'intro', elementId: 'card', reason: 'overlap', message: '可见前景元素相互遮挡' },
+  ]);
   expect(Object.isFrozen(snapshot.portraitWarnings[0])).toBe(true);
   expect(
     WorkbenchSnapshotSchema.safeParse({

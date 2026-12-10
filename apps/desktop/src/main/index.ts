@@ -35,7 +35,7 @@ const NOTIFICATION_TIMEOUT_MS = 30_000;
 /** 作品工作台窗口专用会话分区，使 linetest-media:// 仅暴露给作品窗口而不进入离屏或悬浮窗会话。 */
 const WORKBENCH_SESSION_PARTITION = 'linetest-workbench';
 
-// 必须在 app ready 前声明自定义媒体协议为标准、安全、支持流式 Range 与 Fetch API。
+// 必须在 app ready 前声明自定义媒体协议为标准、安全、支持流式 Range、Fetch API 与跨源访问（避免 <video> 跨源污染画布）。
 protocol.registerSchemesAsPrivileged([
   {
     scheme: LINETEST_MEDIA_SCHEME,
@@ -44,6 +44,7 @@ protocol.registerSchemesAsPrivileged([
       secure: true,
       stream: true,
       supportFetchAPI: true,
+      corsEnabled: true,
     },
   },
 ]);
@@ -434,7 +435,9 @@ if (!app.requestSingleInstanceLock()) {
       // 仅在作品窗口专用会话上注册只读视频媒体协议，退出时同步注销。
       workbenchSession.protocol.handle(
         LINETEST_MEDIA_SCHEME,
-        createMediaProtocolHandler((kind, assetId) => host.resolveMediaStream(kind, assetId)),
+        createMediaProtocolHandler((kind, assetId, signal) =>
+          host.resolveMediaStream(kind, assetId, signal),
+        ),
       );
       mediaProtocolSession = workbenchSession;
       disposeDesktopEvents = connectDesktopEvents(host);

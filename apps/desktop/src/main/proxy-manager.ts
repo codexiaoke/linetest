@@ -2,7 +2,9 @@ import { execFile, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
+  constants,
   fsyncSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -10,6 +12,7 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
@@ -21,7 +24,7 @@ import {
   type VideoProxyIndex,
 } from '@linetest/contracts';
 import { workPath } from './acp-policy.js';
-import { fileDigest } from './asset-ingest.js';
+import { hashFileHandle, sameFileIdentity, type FileIdentity } from './asset-ingest.js';
 import { writeFileAtomic } from './atomic-fs.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 
@@ -47,8 +50,8 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const run = promisify(execFile);
 
 function readCachedIndex(indexPath: string, proxyPath: string) {
-  const proxy = statSync(proxyPath, { throwIfNoEntry: false });
-  const sidecar = statSync(indexPath, { throwIfNoEntry: false });
+  const proxy = lstatSync(proxyPath, { throwIfNoEntry: false });
+  const sidecar = lstatSync(indexPath, { throwIfNoEntry: false });
   if (!proxy?.isFile() || !sidecar?.isFile() || proxy.nlink !== 1 || sidecar.nlink !== 1) return;
   try {
     const json: unknown = JSON.parse(readFileSync(indexPath, 'utf8'));
@@ -57,6 +60,46 @@ function readCachedIndex(indexPath: string, proxyPath: string) {
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error;
   }
+}
+
+/**
+ * 从 FFmpeg `showinfo` 输出行解析原件显示像素尺寸。
+ * 同时解析存储尺寸 `s:WxH` 与像素宽高比 `sar:N/D`（兼容 `sar:N:D`）；
+ * 当 `sar` 缺失、为 `0:1`/`0/1` 或 `1:1`/`1/1` 时按 1 处理，否则显示宽度为 `round(存储宽 × sar)`、高度不变。
+ */
+export function parseShowinfoDisplaySize(
+  line: string,
+): { sourceWidthPx: number; sourceHeightPx: number } | undefined {
+  const size = /\bs:(\d+)x(\d+)\b/.exec(line);
+  if (!size) return undefined;
+  const storedWidthPx = Number(size[1]);
+  const storedHeightPx = Number(size[2]);
+  if (
+    !Number.isSafeInteger(storedWidthPx) ||
+    storedWidthPx <= 0 ||
+    !Number.isSafeInteger(storedHeightPx) ||
+    storedHeightPx <= 0
+  ) {
+    return undefined;
+  }
+  const sar = /\bsar:(\d+)[/:](\d+)\b/.exec(line);
+  if (!sar) {
+    return { sourceWidthPx: storedWidthPx, sourceHeightPx: storedHeightPx };
+  }
+  const sarNum = Number(sar[1]);
+  const sarDen = Number(sar[2]);
+  if (
+    !Number.isSafeInteger(sarNum) ||
+    !Number.isSafeInteger(sarDen) ||
+    sarNum <= 0 ||
+    sarDen <= 0 ||
+    sarNum === sarDen
+  ) {
+    return { sourceWidthPx: storedWidthPx, sourceHeightPx: storedHeightPx };
+  }
+  const displayWidthPx = Math.round((storedWidthPx * sarNum) / sarDen);
+  if (!Number.isSafeInteger(displayWidthPx) || displayWidthPx <= 0) return undefined;
+  return { sourceWidthPx: displayWidthPx, sourceHeightPx: storedHeightPx };
 }
 
 /** 校验并返回当前作品 `.linetest/proxies/` 下已就绪的 v2 代理路径与索引；旧版或越界均返回 undefined。 */
@@ -167,19 +210,10 @@ function encodeProxy(
       if (frame && Number(frame[1]) === sourceFrameTicks.length) {
         sourceFrameTicks.push(Number(frame[2]));
         if (sourceWidthPx === undefined || sourceHeightPx === undefined) {
-          const size = /\bs:(\d+)x(\d+)\b/.exec(line);
-          if (size) {
-            const widthPx = Number(size[1]);
-            const heightPx = Number(size[2]);
-            if (
-              Number.isSafeInteger(widthPx) &&
-              widthPx > 0 &&
-              Number.isSafeInteger(heightPx) &&
-              heightPx > 0
-            ) {
-              sourceWidthPx = widthPx;
-              sourceHeightPx = heightPx;
-            }
+          const parsedSize = parseShowinfoDisplaySize(line);
+          if (parsedSize) {
+            sourceWidthPx = parsedSize.sourceWidthPx;
+            sourceHeightPx = parsedSize.sourceHeightPx;
           }
         }
       }
@@ -205,12 +239,16 @@ function encodeProxy(
   });
 }
 
-/** 为已登记视频生成 720p 短 GOP 代理。同一作品和文件名前缀的请求串行，允许独立取消或重试。 */
+/**
+ * 为已登记视频生成 720p 短 GOP 代理。同一作品和文件名前缀的请求串行，允许独立取消或重试。
+ * 若本次执行对原件完成了流式 SHA-256 核验，可通过可选回调回传原件物理身份五元组供上层缓存复用。
+ */
 export async function ensureVideoProxy(
   directory: string,
   record: AssetRecord,
   ffmpegPath?: string,
   signal?: AbortSignal,
+  onSourceVerified?: (identity: FileIdentity) => void,
 ): Promise<VideoProxyResult> {
   try {
     signal?.throwIfAborted();
@@ -248,17 +286,54 @@ export async function ensureVideoProxy(
           status: 'unavailable',
           reason: '合规的 FFmpeg 未提供预览可用的 AVC 或 VP9 编码器',
         };
-      if (asset.location.kind === 'archived') workPath(directory, asset.location.path);
-      const sourceBefore = statSync(source);
-      if (
-        !sourceBefore.isFile() ||
-        (asset.location.kind === 'archived' && sourceBefore.nlink !== 1)
-      )
+      const archived = asset.location.kind === 'archived';
+      if (archived) workPath(directory, asset.location.path);
+      const expectedBefore = archived
+        ? lstatSync(source, { bigint: true, throwIfNoEntry: false })
+        : undefined;
+      if (archived && (!expectedBefore || !expectedBefore.isFile() || expectedBefore.nlink !== 1n))
         throw new Error('视频素材必须是普通文件，归档素材须是独立文件');
-      if ((await fileDigest(source)) !== asset.sha256)
-        throw new Error('视频素材内容与登记指纹不符');
+      const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0);
+      const sourceHandle = await open(
+        source,
+        archived ? flags | (constants.O_NOFOLLOW ?? 0) : flags,
+      );
+      let sourceBefore: FileIdentity;
+      try {
+        const statBefore = await sourceHandle.stat({ bigint: true });
+        if (
+          !statBefore.isFile() ||
+          (archived &&
+            (statBefore.nlink !== 1n ||
+              statBefore.dev !== expectedBefore?.dev ||
+              statBefore.ino !== expectedBefore?.ino))
+        )
+          throw new Error('视频素材必须是普通文件，归档素材须是独立文件');
+        const digest = await hashFileHandle(sourceHandle, signal);
+        if (digest !== asset.sha256) throw new Error('视频素材内容与登记指纹不符');
+        const statAfterHash = await sourceHandle.stat({ bigint: true });
+        sourceBefore = {
+          dev: statBefore.dev,
+          ino: statBefore.ino,
+          size: statBefore.size,
+          mtimeNs: statBefore.mtimeNs,
+          ctimeNs: statBefore.ctimeNs,
+        };
+        const identityAfterHash: FileIdentity = {
+          dev: statAfterHash.dev,
+          ino: statAfterHash.ino,
+          size: statAfterHash.size,
+          mtimeNs: statAfterHash.mtimeNs,
+          ctimeNs: statAfterHash.ctimeNs,
+        };
+        if (!sameFileIdentity(sourceBefore, identityAfterHash))
+          throw new Error('视频素材在生成代理期间发生变化');
+        onSourceVerified?.(sourceBefore);
+      } finally {
+        await sourceHandle.close().catch(() => {});
+      }
       signal?.throwIfAborted();
-      if (asset.location.kind === 'archived') workPath(directory, asset.location.path);
+      if (archived) workPath(directory, asset.location.path);
       mkdirSync(workPath(directory, CACHE_DIR), { recursive: true, mode: 0o700 });
       const temp = workPath(directory, `${stem}.${randomUUID()}.tmp.mp4`);
       closeSync(openSync(temp, 'wx', 0o600));
@@ -271,12 +346,15 @@ export async function ensureVideoProxy(
           temp,
           signal,
         );
-        const sourceAfter = statSync(source);
+        const sourceAfter = statSync(source, { bigint: true });
         if (
-          sourceBefore.ino !== sourceAfter.ino ||
-          sourceBefore.dev !== sourceAfter.dev ||
-          sourceBefore.size !== sourceAfter.size ||
-          sourceBefore.ctimeMs !== sourceAfter.ctimeMs
+          !sameFileIdentity(sourceBefore, {
+            dev: sourceAfter.dev,
+            ino: sourceAfter.ino,
+            size: sourceAfter.size,
+            mtimeNs: sourceAfter.mtimeNs,
+            ctimeNs: sourceAfter.ctimeNs,
+          })
         )
           throw new Error('视频素材在生成代理期间发生变化');
         const index = VideoProxyIndexSchema.parse({

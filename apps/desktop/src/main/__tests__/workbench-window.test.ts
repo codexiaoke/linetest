@@ -793,6 +793,7 @@ it('在 app ready 前声明只读媒体特权协议，仅在工作台专用会�
         secure: true,
         stream: true,
         supportFetchAPI: true,
+        corsEnabled: true,
       },
     },
   ]);

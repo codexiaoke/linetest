@@ -17,7 +17,11 @@ import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AssetRecordSchema } from '@linetest/contracts';
 import { findVerifiedFfmpeg } from '../ffmpeg-bin.js';
-import { ensureVideoProxy, readReadyVideoProxy } from '../proxy-manager.js';
+import {
+  ensureVideoProxy,
+  parseShowinfoDisplaySize,
+  readReadyVideoProxy,
+} from '../proxy-manager.js';
 
 const probeEncoders = vi.hoisted(() => vi.fn());
 vi.mock('node:child_process', async (importOriginal) => {
@@ -226,5 +230,48 @@ it.each([1, 0])('FFmpeg 退出码 %d 或帧数不符时清理半成品，允许�
   await expect(ensureVideoProxy(root, record)).resolves.toMatchObject({
     status: 'ready',
     reused: false,
+  });
+});
+
+it('showinfo 解析 sar 计算显示宽度，sar 缺失或 0:1/1:1 按 1 处理', async () => {
+  expect(
+    parseShowinfoDisplaySize(
+      '[Parsed_showinfo_1 @ 0x1] n: 0 pts: 0 pts_time:0 s:720x480 i:P sar:32/27',
+    ),
+  ).toEqual({ sourceWidthPx: 853, sourceHeightPx: 480 });
+  expect(
+    parseShowinfoDisplaySize(
+      '[Parsed_showinfo_1 @ 0x1] n: 0 pts: 0 pts_time:0 s:1440x1080 sar:4:3',
+    ),
+  ).toEqual({ sourceWidthPx: 1920, sourceHeightPx: 1080 });
+  expect(parseShowinfoDisplaySize('s:1920x1080 sar:1/1')).toEqual({
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
+  });
+  expect(parseShowinfoDisplaySize('s:1920x1080 sar:0:1')).toEqual({
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
+  });
+  expect(parseShowinfoDisplaySize('s:1920x1080')).toEqual({
+    sourceWidthPx: 1920,
+    sourceHeightPx: 1080,
+  });
+
+  const { root, record } = fixture();
+  mockEncode(0, false, 3, 's:720x480 sar:32/27');
+  const verified = vi.fn();
+  const result = await ensureVideoProxy(root, record, undefined, undefined, verified);
+  expect(result).toMatchObject({
+    status: 'ready',
+    reused: false,
+    index: {
+      version: 2,
+      sourceWidthPx: 853,
+      sourceHeightPx: 480,
+    },
+  });
+  expect(verified).toHaveBeenCalledOnce();
+  expect(verified.mock.calls[0]?.[0]).toMatchObject({
+    size: BigInt('synthetic video source'.length),
   });
 });

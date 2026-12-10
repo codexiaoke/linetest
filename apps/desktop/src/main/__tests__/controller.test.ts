@@ -388,6 +388,7 @@ it('打开和导入视频时串行补生成代理并广播 pending→ready/unava
     });
     await host.dispatch({ type: 'close_work' });
     observed.length = 0;
+    gates.length = 0;
 
     await host.dispatch({ type: 'open_work', directory: workDir });
     // 打开不阻塞，初始快照两项均为 pending，且后台串行只启动第一个视频。
@@ -464,6 +465,154 @@ it('打开和导入视频时串行补生成代理并广播 pending→ready/unava
     expect(host.getSnapshot().videoProxies).toEqual({});
   } finally {
     unsubscribe();
+    await host.close();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('代理状态对账覆盖撤销重做、runProxy 异常收敛、撤销 update_asset 与修改 FFmpeg 路径重试', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-proxy-reconcile-')));
+  const workDir = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'cfg'));
+  const sha = (text: string) => createHash('sha256').update(text).digest('hex');
+
+  const gates: Array<{
+    assetId: string;
+    sha256: string;
+    ffmpegPath: string | undefined;
+    resolve: (result: VideoProxyResult) => void;
+    reject: (error: unknown) => void;
+  }> = [];
+  const ensureVideoProxy = vi.fn(
+    (_directory: string, asset: { id: string; sha256: string }, ffmpegPath?: string) =>
+      new Promise<VideoProxyResult>((resolve, reject) => {
+        gates.push({ assetId: asset.id, sha256: asset.sha256, ffmpegPath, resolve, reject });
+      }),
+  );
+
+  const host = new WorkbenchHostController({ config, ensureVideoProxy });
+  try {
+    await host.dispatch({ type: 'create_work', title: '代理对账测试', directory: workDir });
+    const fileX = join(root, 'x.mp4');
+    const fileY = join(root, 'y.mp4');
+    writeFileSync(fileX, 'video-x');
+    writeFileSync(fileY, 'video-y');
+
+    // 1. 导入 X、导入 Y、撤销 Y、等待队列、重做 Y -> Y 最终进入 ready，绝不卡在 pending
+    await host.dispatch({ type: 'import_asset', filePath: fileX });
+    await host.dispatch({ type: 'import_asset', filePath: fileY });
+    const assetX = currentWork(host).assets.find((item) => item.sha256 === sha('video-x'));
+    const assetY = currentWork(host).assets.find((item) => item.sha256 === sha('video-y'));
+    if (!assetX || !assetY) throw new Error('未登记导入视频 X/Y');
+
+    await vi.waitFor(() => expect(gates).toHaveLength(1));
+    expect(gates[0]?.assetId).toBe(assetX.id);
+
+    await host.dispatch({ type: 'undo' });
+    expect(host.getSnapshot().videoProxies[assetY.id]).toBeUndefined();
+
+    // 放行 X，队列继续处理（原 Y 任务因素材不存在而提前退出，不会启动 ensureVideoProxy）
+    gates[0]?.resolve({
+      status: 'ready',
+      proxyPath: join(workDir, '.linetest/proxies/x.720p.mp4'),
+      indexPath: join(workDir, '.linetest/proxies/x.index.json'),
+      index: {
+        version: 2,
+        sourceSha256: assetX.sha256,
+        proxySizeBytes: 64,
+        sourceWidthPx: 1920,
+        sourceHeightPx: 1080,
+        ticksPerSecond: TICKS_PER_SECOND,
+        sourceFrameTicks: [0, 2000],
+      },
+      reused: false,
+    });
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies[assetX.id]?.status).toBe('ready'),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(gates).toHaveLength(1);
+
+    // 重做 Y -> 对账将 Y 重新入队，最终变为 ready
+    await host.dispatch({ type: 'redo' });
+    expect(host.getSnapshot().videoProxies[assetY.id]).toEqual({
+      status: 'pending',
+      sourceSha256: assetY.sha256,
+    });
+    await vi.waitFor(() => expect(gates).toHaveLength(2));
+    expect(gates[1]?.assetId).toBe(assetY.id);
+    gates[1]?.resolve({
+      status: 'ready',
+      proxyPath: join(workDir, '.linetest/proxies/y.720p.mp4'),
+      indexPath: join(workDir, '.linetest/proxies/y.index.json'),
+      index: {
+        version: 2,
+        sourceSha256: assetY.sha256,
+        proxySizeBytes: 64,
+        sourceWidthPx: 1280,
+        sourceHeightPx: 720,
+        ticksPerSecond: TICKS_PER_SECOND,
+        sourceFrameTicks: [0, 2000],
+      },
+      reused: false,
+    });
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies[assetY.id]?.status).toBe('ready'),
+    );
+
+    // 2. update_asset 更换 sha256 后 runProxy 抛错（含本机路径）-> 条目变为 failed 且原因不含路径；
+    //    随后撤销 update_asset 回到旧 sha256 -> 对账重新入队
+    const updatedSha = sha('video-y-v2');
+    await host.dispatch({
+      type: 'command',
+      command: { type: 'update_asset', asset: { ...assetY, sha256: updatedSha } },
+    });
+    await vi.waitFor(() => expect(gates).toHaveLength(3));
+    expect(gates[2]?.sha256).toBe(updatedSha);
+    gates[2]?.reject(new Error(`编码崩溃: ${workDir}/secret.mp4`));
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies[assetY.id]?.status).toBe('failed'),
+    );
+    const failedState = host.getSnapshot().videoProxies[assetY.id];
+    if (failedState?.status !== 'failed') throw new Error('预期 failed 状态');
+    expect(failedState.reason).not.toContain(workDir);
+    expect(failedState.reason).not.toMatch(/[/\\]/);
+
+    // 撤销 update_asset，Y 的 sha256 回到旧值 -> 对账重新入队
+    await host.dispatch({ type: 'undo' });
+    await vi.waitFor(() => expect(gates).toHaveLength(4));
+    expect(gates[3]?.assetId).toBe(assetY.id);
+    expect(gates[3]?.sha256).toBe(assetY.sha256);
+    gates[3]?.resolve({ status: 'unavailable', reason: '未找到合规的 LGPL FFmpeg' });
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies[assetY.id]?.status).toBe('unavailable'),
+    );
+
+    // 3. 修改 FFmpeg 路径后，unavailable 条目被清理并自动重新入队
+    await host.dispatch({ type: 'set_ffmpeg_path', path: '/opt/lgpl/ffmpeg' });
+    expect(host.getSnapshot().videoProxies[assetY.id]?.status).toBe('pending');
+    await vi.waitFor(() => expect(gates).toHaveLength(5));
+    expect(gates[4]?.assetId).toBe(assetY.id);
+    expect(gates[4]?.ffmpegPath).toBe('/opt/lgpl/ffmpeg');
+    gates[4]?.resolve({
+      status: 'ready',
+      proxyPath: join(workDir, '.linetest/proxies/y.720p.mp4'),
+      indexPath: join(workDir, '.linetest/proxies/y.index.json'),
+      index: {
+        version: 2,
+        sourceSha256: assetY.sha256,
+        proxySizeBytes: 64,
+        sourceWidthPx: 1280,
+        sourceHeightPx: 720,
+        ticksPerSecond: TICKS_PER_SECOND,
+        sourceFrameTicks: [0, 2000],
+      },
+      reused: false,
+    });
+    await vi.waitFor(() =>
+      expect(host.getSnapshot().videoProxies[assetY.id]?.status).toBe('ready'),
+    );
+  } finally {
     await host.close();
     rmSync(root, { recursive: true, force: true });
   }

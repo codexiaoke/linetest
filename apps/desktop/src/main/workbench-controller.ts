@@ -21,7 +21,6 @@ import {
   SafeHttpsUrlSchema,
   SfxPresetIdSchema,
   SpeechProfileSchema,
-  VideoProxyIndexSchema,
   WorkbenchSnapshotSchema,
   WorkDocumentSchema,
   type AgentChannelAvailability,
@@ -49,10 +48,13 @@ import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
 import { AcpHostManager } from './acp-host.js';
 import { AcpPolicy, workPath } from './acp-policy.js';
 import {
+  hashFileHandle,
   ingestAsset,
   ingestGeneratedMedia,
   openRegisteredAssetForRead,
   readAssetBytes,
+  sameFileIdentity,
+  type FileIdentity,
 } from './asset-ingest.js';
 import { alignVoiceClipWithAsr } from './asr-align.js';
 import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
@@ -255,6 +257,10 @@ interface HostOptions {
   bridgeEntry?: string;
   /** 可注入测试替身以覆盖后台 720p 视频代理生成。 */
   ensureVideoProxy?: typeof ensureVideoProxy;
+  /** 可注入测试替身以观测或覆盖已就绪视频代理磁盘索引重读。 */
+  readReadyVideoProxy?: typeof readReadyVideoProxy;
+  /** 可注入测试替身以观测或覆盖原件句柄流式哈希校验。 */
+  hashFileHandle?: typeof hashFileHandle;
   exportWork?: (
     work: WorkDocument,
     preset: ExportPreset,
@@ -269,10 +275,24 @@ interface HostOptions {
     },
   ) => Promise<string>;
 }
+/** 代理视频与索引文件的 lstat 身份快照，用于快速复用已解析的内存索引。 */
+interface ProxyFileIdentity {
+  readonly dev: bigint;
+  readonly ino: bigint;
+  readonly size: bigint;
+  readonly mtimeNs: bigint;
+}
+/** 原件流式读取已核验通过的指纹与物理身份缓存条目。 */
+interface VerifiedAssetIdentity extends FileIdentity {
+  readonly sha256: string;
+}
 interface VideoProxyEntry {
   state: VideoProxyState;
   proxyPath?: string;
+  indexPath?: string;
   index?: VideoProxyIndex;
+  proxyIdentity?: ProxyFileIdentity;
+  indexIdentity?: ProxyFileIdentity;
 }
 interface OpenWork {
   capture: MacCaptureHost;
@@ -284,8 +304,31 @@ interface OpenWork {
   narration: Promise<void>;
   proxyQueue: Promise<void>;
   videoProxies: Map<string, VideoProxyEntry>;
+  /** 本次打开作品期间已通过同句柄 SHA-256 核验的素材身份缓存，键为素材 ID。 */
+  verifiedAssets: Map<string, VerifiedAssetIdentity>;
+  /** 记录代理坏损后已自动重试过的“素材 ID + sha256”键，每个组合最多自动重试 1 次。 */
+  proxyAutoRetries: Set<string>;
+  /** 对账重入保护标志，防止对账直接或间接递归触发自身。 */
+  reconcilingProxies: boolean;
   portraitWarnings: PortraitReflowWarning[];
   pendingSeek?: { id: string; tick: number };
+}
+
+function readProxyFileIdentity(filePath: string): ProxyFileIdentity | undefined {
+  const stat = lstatSync(filePath, { bigint: true, throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.nlink !== 1n) return undefined;
+  return { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeNs: stat.mtimeNs };
+}
+
+function sameProxyFileIdentity(a: ProxyFileIdentity, b: ProxyFileIdentity): boolean {
+  return a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs;
+}
+
+/** 剥离可能包含本机路径的代理错误文本，确保快照与界面不泄露磁盘路径。 */
+function sanitizeProxyReason(raw: unknown, fallback = '视频代理生成失败'): string {
+  const text = (raw instanceof Error ? raw.message : typeof raw === 'string' ? raw : '').trim();
+  if (!text || /[/\\]/.test(text) || /[A-Za-z]:/.test(text)) return fallback;
+  return text;
 }
 /** 作品与智能体切换共用生命周期队列，人工确认和工具请求能在提示挂起期间继续执行。 */
 export class WorkbenchHostController {
@@ -747,8 +790,8 @@ export class WorkbenchHostController {
                 AbortSignal.any([jobSignal, current.media.signal]),
               );
             },
-            onMediaIngested: (asset) => {
-              this.prepareVideoProxy(current, asset);
+            onMediaIngested: () => {
+              this.reconcileVideoProxies(current);
             },
             speechEngine: () => {
               if (this.options.ttsSynthesizer)
@@ -849,11 +892,17 @@ export class WorkbenchHostController {
           ? WorkRepository.create(directory, domain.create(req.title, req.aspectRatio ?? '16:9'))
           : WorkRepository.open(directory);
       repo = repository;
+      const onEditorChanged = () => {
+        if (this.current?.editor === editor) {
+          this.reconcileVideoProxies(this.current, false);
+        }
+        this.broadcast();
+      };
       const editor = new WorkEditor(
         repo,
-        new SessionLog(repo.index, this.broadcast),
+        new SessionLog(repo.index, onEditorChanged),
         withNarrationDrafts(domain, repo.directory),
-        this.broadcast,
+        onEditorChanged,
         () => this.preferences.agentPermissionMode !== 'approval_required',
       );
       const queue = new JobQueue();
@@ -889,6 +938,9 @@ export class WorkbenchHostController {
         narration: Promise.resolve(),
         proxyQueue: Promise.resolve(),
         videoProxies: new Map(),
+        verifiedAssets: new Map(),
+        proxyAutoRetries: new Set(),
+        reconcilingProxies: false,
         snapshots,
         capture,
         media: new AbortController(),
@@ -896,9 +948,7 @@ export class WorkbenchHostController {
         ...(pendingSeek && { pendingSeek }),
       };
       // 打开作品时在后台串行补生成缺失或过期的视频代理，不阻塞打开；切换或关闭作品时随 media.signal 中止。
-      for (const asset of repo.work.assets) {
-        if (asset.kind === 'video') this.prepareVideoProxy(this.current, asset, false);
-      }
+      this.reconcileVideoProxies(this.current, false);
       this.hydrateAndWarmup(this.current);
     } catch (e) {
       this.current = undefined;
@@ -943,6 +993,156 @@ export class WorkbenchHostController {
     if (this.closed || this.current !== current) throw new Error('原作品已关闭');
     if (current.editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
   }
+  /** 收集当前正式作品与试看投影中的全部视频素材（按素材 ID 去重，试看投影优先覆盖同 ID）。 */
+  private collectActiveVideoAssets(editor: WorkEditor): Map<string, AssetRecord> {
+    const videos = new Map<string, AssetRecord>();
+    for (const asset of editor.repo.work.assets) {
+      if (asset.kind === 'video') videos.set(asset.id, asset);
+    }
+    try {
+      const view = editor.view();
+      if (view.status === 'preview') {
+        for (const asset of view.work.assets) {
+          if (asset.kind === 'video') videos.set(asset.id, asset);
+        }
+      }
+    } catch {
+      // 试看投影暂时无效时回退正式作品清单，避免阻塞广播与状态同步。
+    }
+    return videos;
+  }
+  /**
+   * 将视频代理状态表与当前作品（含试看投影）的视频素材集合对账：
+   * 缺失或 sha256 已变更的视频素材入队补生成，已不在作品中的条目与过期原件指纹缓存同步清理。
+   * 仅由作品状态变化统一入口、打开作品与修改 FFmpeg 路径调用，内建重入保护，严禁递归触发自身。
+   */
+  private reconcileVideoProxies(current: OpenWork, notify = true) {
+    if (
+      this.closed ||
+      this.current !== current ||
+      current.media.signal.aborted ||
+      current.reconcilingProxies
+    ) {
+      return;
+    }
+    current.reconcilingProxies = true;
+    let changed = false;
+    try {
+      const activeVideos = this.collectActiveVideoAssets(current.editor);
+      for (const assetId of [...current.videoProxies.keys()]) {
+        if (!activeVideos.has(assetId)) {
+          current.videoProxies.delete(assetId);
+          changed = true;
+        }
+      }
+      for (const [assetId, cached] of [...current.verifiedAssets]) {
+        const active = activeVideos.get(assetId);
+        if (!active || active.sha256 !== cached.sha256) {
+          current.verifiedAssets.delete(assetId);
+        }
+      }
+      for (const asset of activeVideos.values()) {
+        const existing = current.videoProxies.get(asset.id);
+        if (!existing || existing.state.sourceSha256 !== asset.sha256) {
+          this.prepareVideoProxy(current, asset, false);
+          changed = true;
+        }
+      }
+    } finally {
+      current.reconcilingProxies = false;
+    }
+    if (notify && changed && !this.closed && this.current === current) {
+      this.broadcast();
+    }
+  }
+  /**
+   * 校验已就绪代理条目是否仍与磁盘文件身份一致：
+   * 代理与索引文件的 lstat 四元组均未变时直接复用内存索引；身份变化时才调用 readReadyVideoProxy 重读并刷新缓存。
+   */
+  private resolveReadyProxyEntry(
+    directory: string,
+    asset: AssetRecord,
+    entry: VideoProxyEntry,
+  ): { proxyPath: string; indexPath: string; index: VideoProxyIndex } | undefined {
+    if (
+      entry.state.status !== 'ready' ||
+      entry.state.sourceSha256 !== asset.sha256 ||
+      !entry.proxyPath ||
+      !entry.index
+    ) {
+      return undefined;
+    }
+    if (entry.indexPath && entry.proxyIdentity && entry.indexIdentity) {
+      const currentProxyId = readProxyFileIdentity(entry.proxyPath);
+      const currentIndexId = readProxyFileIdentity(entry.indexPath);
+      if (
+        currentProxyId &&
+        currentIndexId &&
+        sameProxyFileIdentity(currentProxyId, entry.proxyIdentity) &&
+        sameProxyFileIdentity(currentIndexId, entry.indexIdentity) &&
+        Number(currentProxyId.size) === entry.index.proxySizeBytes
+      ) {
+        return { proxyPath: entry.proxyPath, indexPath: entry.indexPath, index: entry.index };
+      }
+    }
+    const readReady = this.options.readReadyVideoProxy ?? readReadyVideoProxy;
+    let verified: ReturnType<typeof readReadyVideoProxy>;
+    try {
+      verified = readReady(directory, asset);
+    } catch {
+      return undefined;
+    }
+    if (
+      !verified ||
+      verified.proxyPath !== entry.proxyPath ||
+      verified.index.sourceSha256 !== asset.sha256
+    ) {
+      return undefined;
+    }
+    const proxyIdentity = readProxyFileIdentity(verified.proxyPath);
+    const indexIdentity = readProxyFileIdentity(verified.indexPath);
+    if (!proxyIdentity || !indexIdentity) return undefined;
+    entry.indexPath = verified.indexPath;
+    entry.index = verified.index;
+    entry.proxyIdentity = proxyIdentity;
+    entry.indexIdentity = indexIdentity;
+    entry.state = {
+      status: 'ready',
+      sourceSha256: asset.sha256,
+      sourceWidthPx: verified.index.sourceWidthPx,
+      sourceHeightPx: verified.index.sourceHeightPx,
+      frameCount: verified.index.sourceFrameTicks.length,
+    };
+    return verified;
+  }
+  /**
+   * 代理就绪条目在流式读取校验失败时将其置为 failed（不含路径）并广播，
+   * 并在本次打开作品期间对同一素材 + sha256 最多自动重试入队 1 次，防止死循环。
+   */
+  private handleProxyCorruption(opened: OpenWork, asset: AssetRecord) {
+    if (this.closed || this.current !== opened || opened.media.signal.aborted) return;
+    const currentEntry = opened.videoProxies.get(asset.id);
+    if (
+      !currentEntry ||
+      currentEntry.state.status !== 'ready' ||
+      currentEntry.state.sourceSha256 !== asset.sha256
+    ) {
+      return;
+    }
+    opened.videoProxies.set(asset.id, {
+      state: {
+        status: 'failed',
+        sourceSha256: asset.sha256,
+        reason: '视频代理缓存缺失或已损坏',
+      },
+    });
+    this.broadcast();
+    const retryKey = `${asset.id}:${asset.sha256}`;
+    if (!opened.proxyAutoRetries.has(retryKey)) {
+      opened.proxyAutoRetries.add(retryKey);
+      this.prepareVideoProxy(opened, asset, true);
+    }
+  }
   /** 按作品串行补生成或复用 720p 视频代理，状态变化通过快照广播推送，作品切换或关闭时自动取消。 */
   private prepareVideoProxy(current: OpenWork, asset: AssetRecord, notifyPending = true) {
     if (asset.kind !== 'video') return;
@@ -961,36 +1161,91 @@ export class WorkbenchHostController {
     const runProxy = this.options.ensureVideoProxy ?? ensureVideoProxy;
     const directory = current.editor.repo.directory;
     const ffmpegPath = this.preferences.ffmpegPath;
+    const dropStalePending = () => {
+      if (current.videoProxies.get(asset.id)?.state.sourceSha256 === asset.sha256) {
+        current.videoProxies.delete(asset.id);
+        this.broadcast();
+      }
+    };
     const task = current.proxyQueue.then(async () => {
       if (this.closed || this.current !== current || current.media.signal.aborted) return;
-      const latest = current.editor.repo.work.assets.find((item) => item.id === asset.id);
-      if (!latest || latest.kind !== 'video' || latest.sha256 !== asset.sha256) return;
-      const result = await runProxy(directory, latest, ffmpegPath, current.media.signal);
-      if (this.closed || this.current !== current || current.media.signal.aborted) return;
-      const still = current.editor.repo.work.assets.find((item) => item.id === asset.id);
-      if (!still || still.kind !== 'video' || still.sha256 !== asset.sha256) return;
-      if (result.status === 'ready') {
-        current.videoProxies.set(asset.id, {
-          state: {
-            status: 'ready',
-            sourceSha256: asset.sha256,
-            sourceWidthPx: result.index.sourceWidthPx,
-            sourceHeightPx: result.index.sourceHeightPx,
-            frameCount: result.index.sourceFrameTicks.length,
-          },
-          proxyPath: result.proxyPath,
-          index: result.index,
-        });
-      } else {
-        current.videoProxies.set(asset.id, {
-          state: {
-            status: result.status,
-            sourceSha256: asset.sha256,
-            reason: result.reason,
-          },
-        });
+      const latest = this.collectActiveVideoAssets(current.editor).get(asset.id);
+      if (!latest || latest.kind !== 'video' || latest.sha256 !== asset.sha256) {
+        dropStalePending();
+        return;
       }
-      this.broadcast();
+      const currentEntry = current.videoProxies.get(asset.id);
+      if (
+        currentEntry?.state.status === 'ready' &&
+        currentEntry.state.sourceSha256 === asset.sha256
+      ) {
+        return;
+      }
+      try {
+        const result = await runProxy(
+          directory,
+          latest,
+          ffmpegPath,
+          current.media.signal,
+          (identity) => {
+            if (
+              !this.closed &&
+              this.current === current &&
+              this.collectActiveVideoAssets(current.editor).get(asset.id)?.sha256 === asset.sha256
+            ) {
+              current.verifiedAssets.set(asset.id, { sha256: asset.sha256, ...identity });
+            }
+          },
+        );
+        if (this.closed || this.current !== current || current.media.signal.aborted) return;
+        const still = this.collectActiveVideoAssets(current.editor).get(asset.id);
+        if (!still || still.kind !== 'video' || still.sha256 !== asset.sha256) {
+          dropStalePending();
+          return;
+        }
+        if (result.status === 'ready') {
+          const proxyIdentity = readProxyFileIdentity(result.proxyPath);
+          const indexIdentity = readProxyFileIdentity(result.indexPath);
+          current.videoProxies.set(asset.id, {
+            state: {
+              status: 'ready',
+              sourceSha256: asset.sha256,
+              sourceWidthPx: result.index.sourceWidthPx,
+              sourceHeightPx: result.index.sourceHeightPx,
+              frameCount: result.index.sourceFrameTicks.length,
+            },
+            proxyPath: result.proxyPath,
+            indexPath: result.indexPath,
+            index: result.index,
+            ...(proxyIdentity && { proxyIdentity }),
+            ...(indexIdentity && { indexIdentity }),
+          });
+        } else {
+          current.videoProxies.set(asset.id, {
+            state: {
+              status: result.status,
+              sourceSha256: asset.sha256,
+              reason: sanitizeProxyReason(result.reason, '视频代理生成失败'),
+            },
+          });
+        }
+        this.broadcast();
+      } catch (error) {
+        if (this.closed || this.current !== current || current.media.signal.aborted) return;
+        const still = this.collectActiveVideoAssets(current.editor).get(asset.id);
+        if (!still || still.kind !== 'video' || still.sha256 !== asset.sha256) {
+          dropStalePending();
+          return;
+        }
+        current.videoProxies.set(asset.id, {
+          state: {
+            status: 'failed',
+            sourceSha256: asset.sha256,
+            reason: sanitizeProxyReason(error, '视频代理生成失败'),
+          },
+        });
+        this.broadcast();
+      }
     });
     current.proxyQueue = task.catch(() => {});
   }
@@ -1332,7 +1587,6 @@ export class WorkbenchHostController {
           editor.domain.propose(withAsset, proposal);
           editor.command(ingested.commands);
           editor.propose(proposal, { requireReview: true });
-          this.prepareVideoProxy(current, ingested.asset);
         } catch (error) {
           if (
             !repo.work.assets.some((asset) => asset.location.path === ingested.asset.location.path)
@@ -1455,11 +1709,13 @@ export class WorkbenchHostController {
   }
   /**
    * 仅供主进程只读媒体协议解析当前打开作品中的已登记视频素材或其已就绪代理。
-   * 严格限制在当前打开作品、视频类型及未变更的 sha256 范围内；打开失败不暴露底层路径。
+   * 原件读取必须经同一句柄流式核验 SHA-256（未变时命中身份缓存）并在流读取期间节流复核 fstat；
+   * 代理读取优先复用磁盘身份未变的缓存索引，校验失败时标记 failed 并广播、返回 not_found 且最多自动重试 1 次。
    */
   async resolveMediaStream(
     kind: 'asset' | 'proxy',
     rawAssetId: string,
+    signal?: AbortSignal,
   ): Promise<MediaStreamResolution> {
     const parsedId = IdSchema.safeParse(rawAssetId);
     if (!parsedId.success) return { status: 'not_found' };
@@ -1480,17 +1736,76 @@ export class WorkbenchHostController {
         this.findActiveAsset(editor, id)?.sha256 === asset.sha256;
       try {
         const openedFile = await openRegisteredAssetForRead(repo.directory, asset);
-        if (!isStillValid()) {
-          await openedFile.handle.close();
-          return { status: 'forbidden' };
+        try {
+          const cached = opened.verifiedAssets.get(id);
+          const cacheHit =
+            cached !== undefined &&
+            cached.sha256 === asset.sha256 &&
+            sameFileIdentity(cached, openedFile.identity);
+          if (!cacheHit) {
+            const hashSignal = signal
+              ? AbortSignal.any([opened.media.signal, signal])
+              : opened.media.signal;
+            const runHash = this.options.hashFileHandle ?? hashFileHandle;
+            const digest = await runHash(openedFile.handle, hashSignal);
+            if (digest !== asset.sha256) {
+              await openedFile.handle.close().catch(() => {});
+              return { status: 'forbidden' };
+            }
+            // 复核同一句柄在流式哈希期间未被改写，再写入身份缓存。
+            const statAfter = await openedFile.handle.stat({ bigint: true });
+            const identityAfter: FileIdentity = {
+              dev: statAfter.dev,
+              ino: statAfter.ino,
+              size: statAfter.size,
+              mtimeNs: statAfter.mtimeNs,
+              ctimeNs: statAfter.ctimeNs,
+            };
+            if (!sameFileIdentity(openedFile.identity, identityAfter)) {
+              await openedFile.handle.close().catch(() => {});
+              return { status: 'forbidden' };
+            }
+            if (isStillValid()) {
+              opened.verifiedAssets.set(id, { sha256: asset.sha256, ...openedFile.identity });
+            }
+          }
+          if (!isStillValid()) {
+            await openedFile.handle.close().catch(() => {});
+            return { status: 'forbidden' };
+          }
+          const isArchived = asset.location.kind === 'archived';
+          const verifyFileUnchanged = async () => {
+            try {
+              const stat = await openedFile.handle.stat({ bigint: true });
+              const unchanged =
+                stat.isFile() &&
+                (!isArchived || stat.nlink === 1n) &&
+                stat.size === openedFile.identity.size &&
+                stat.mtimeNs === openedFile.identity.mtimeNs &&
+                stat.ctimeNs === openedFile.identity.ctimeNs;
+              if (!unchanged) {
+                const currentCached = opened.verifiedAssets.get(id);
+                if (currentCached && sameFileIdentity(currentCached, openedFile.identity)) {
+                  opened.verifiedAssets.delete(id);
+                }
+              }
+              return unchanged;
+            } catch {
+              return false;
+            }
+          };
+          return {
+            status: 'ok',
+            handle: openedFile.handle,
+            mimeType: openedFile.mimeType,
+            sizeBytes: openedFile.sizeBytes,
+            isStillValid,
+            verifyFileUnchanged,
+          };
+        } catch (error) {
+          await openedFile.handle.close().catch(() => {});
+          throw error;
         }
-        return {
-          status: 'ok',
-          handle: openedFile.handle,
-          mimeType: openedFile.mimeType,
-          sizeBytes: openedFile.sizeBytes,
-          isStillValid,
-        };
       } catch (error) {
         const code =
           error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
@@ -1511,13 +1826,11 @@ export class WorkbenchHostController {
       return { status: 'not_found' };
     }
     const readyProxyPath = entry.proxyPath;
-    let verified: ReturnType<typeof readReadyVideoProxy>;
-    try {
-      verified = readReadyVideoProxy(repo.directory, asset);
-    } catch {
-      return { status: 'forbidden' };
+    const verified = this.resolveReadyProxyEntry(repo.directory, asset, entry);
+    if (!verified || verified.proxyPath !== readyProxyPath) {
+      this.handleProxyCorruption(opened, asset);
+      return { status: 'not_found' };
     }
-    if (!verified || verified.proxyPath !== readyProxyPath) return { status: 'forbidden' };
     const isStillValid = () => {
       if (this.closed || this.current !== opened) return false;
       const currentAsset = this.findActiveAsset(editor, id);
@@ -1535,22 +1848,51 @@ export class WorkbenchHostController {
         verified.proxyPath,
         verified.index.proxySizeBytes,
       );
+      if (
+        entry.proxyIdentity &&
+        !sameProxyFileIdentity(
+          {
+            dev: openedProxy.identity.dev,
+            ino: openedProxy.identity.ino,
+            size: openedProxy.identity.size,
+            mtimeNs: openedProxy.identity.mtimeNs,
+          },
+          entry.proxyIdentity,
+        )
+      ) {
+        await openedProxy.handle.close().catch(() => {});
+        this.handleProxyCorruption(opened, asset);
+        return { status: 'not_found' };
+      }
       if (!isStillValid()) {
-        await openedProxy.handle.close();
+        await openedProxy.handle.close().catch(() => {});
         return { status: 'forbidden' };
       }
+      const verifyFileUnchanged = async () => {
+        try {
+          const stat = await openedProxy.handle.stat({ bigint: true });
+          const unchanged =
+            stat.isFile() &&
+            stat.nlink === 1n &&
+            stat.size === openedProxy.identity.size &&
+            stat.mtimeNs === openedProxy.identity.mtimeNs;
+          if (!unchanged) this.handleProxyCorruption(opened, asset);
+          return unchanged;
+        } catch {
+          return false;
+        }
+      };
       return {
         status: 'ok',
         handle: openedProxy.handle,
         mimeType: openedProxy.mimeType,
         sizeBytes: openedProxy.sizeBytes,
         isStillValid,
+        verifyFileUnchanged,
       };
-    } catch (error) {
-      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
-      const text = error instanceof Error ? error.message : '';
-      if (code === 'ENOENT' || text.includes('代理文件不存在')) return { status: 'not_found' };
-      return { status: 'forbidden' };
+    } catch {
+      this.handleProxyCorruption(opened, asset);
+      return { status: 'not_found' };
     }
   }
   /** 读取当前打开作品中已就绪视频代理的 v2 帧映射索引，不包含任何磁盘路径。 */
@@ -1572,6 +1914,12 @@ export class WorkbenchHostController {
     ) {
       throw new Error('视频代理尚未就绪');
     }
+    let resolvedIndex = entry.index;
+    if (entry.proxyIdentity && entry.indexIdentity) {
+      const verified = this.resolveReadyProxyEntry(editor.repo.directory, asset, entry);
+      if (!verified) throw new Error('视频代理尚未就绪');
+      resolvedIndex = verified.index;
+    }
     if (
       this.closed ||
       this.current !== opened ||
@@ -1579,10 +1927,10 @@ export class WorkbenchHostController {
     ) {
       throw new Error('读取期间作品或素材登记已变更');
     }
-    return VideoProxyIndexSchema.parse({
-      ...entry.index,
-      sourceFrameTicks: [...entry.index.sourceFrameTicks],
-    });
+    return {
+      ...resolvedIndex,
+      sourceFrameTicks: [...resolvedIndex.sourceFrameTicks],
+    };
   }
   /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节。 */
   async previewSpeechProfile(rawProfileId: unknown, rawSampleText?: unknown) {
@@ -1828,11 +2176,10 @@ export class WorkbenchHostController {
         const path = req.filePath ?? (await this.options.chooseAssetFile?.());
         if (path) {
           const work = editor.repo.work;
-          const { asset, commands } = await ingestAsset(editor.repo.directory, work, path, req);
+          const { commands } = await ingestAsset(editor.repo.directory, work, path, req);
           this.assertOpen(current, this.shutdown.signal);
           if (editor.repo.work !== work) throw new Error('导入期间作品已修改，请重试');
           editor.command(commands);
-          this.prepareVideoProxy(current, asset);
         }
       });
     if (req.type === 'reset_session')
@@ -2078,6 +2425,15 @@ export class WorkbenchHostController {
         if (path) next.ffmpegPath = path;
         else delete next.ffmpegPath;
         this.writeConfig(next);
+        if (this.current) {
+          for (const [assetId, entry] of [...this.current.videoProxies]) {
+            if (entry.state.status === 'unavailable' || entry.state.status === 'failed') {
+              this.current.videoProxies.delete(assetId);
+              this.current.proxyAutoRetries.delete(`${assetId}:${entry.state.sourceSha256}`);
+            }
+          }
+          this.reconcileVideoProxies(this.current, false);
+        }
         this.broadcast();
         return;
       }

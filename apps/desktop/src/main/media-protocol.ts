@@ -1,9 +1,27 @@
 import { constants, lstatSync } from 'node:fs';
 import { open, type FileHandle } from 'node:fs/promises';
 import { IdSchema, LINETEST_MEDIA_SCHEME } from '@linetest/contracts';
+import type { FileIdentity } from './asset-ingest.js';
 
 /** 单次流式分块读取字节数（64 KiB），避免整段视频驻留内存。 */
 const STREAM_CHUNK_BYTES = 64 * 1024;
+
+/** 媒体流两次 pull 之间的最大空闲等待时间（30 秒）；超时自动关闭文件句柄并结束流，防止消费端放弃读取导致句柄泄漏。 */
+export const STREAM_IDLE_TIMEOUT_MS = 30_000;
+
+/** 流式读取期间触发句柄 fstat 复核的累计字节阈值（4 MiB）。 */
+export const STREAM_FSTAT_INTERVAL_BYTES = 4 * 1024 * 1024;
+
+/** 流式读取期间触发句柄 fstat 复核的累计分块阈值（64 块 × 64 KiB = 4 MiB）。 */
+export const STREAM_FSTAT_INTERVAL_CHUNKS = 64;
+
+/**
+ * 协议仅注册在作品窗口专用会话（linetest-workbench）上，不暴露给离屏或外部会话，
+ * 返回通配 CORS 头仅用于允许 file:// 或 http://localhost 渲染页读取 <video> 像素而不触发画布污染，不扩大暴露面。
+ */
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+} as const;
 
 /** 仅匹配两类合法地址：linetest-media://asset/<assetId> 与 linetest-media://proxy/<assetId>。 */
 const MEDIA_URL_PATTERN = new RegExp(
@@ -23,6 +41,10 @@ export interface ParsedByteRange {
   end: number;
 }
 
+/** HTTP Range 头解析结果：有效单段、按 RFC 9110 忽略（返回 200 全量），或不可满足（返回 416）。 */
+export type ByteRangeParseResult =
+  { kind: 'range'; start: number; end: number } | { kind: 'ignore' } | { kind: 'unsatisfiable' };
+
 /** 宿主解析媒体流句柄后的鉴权与打开结果；ok 时句柄所有权移交给协议处理器释放。 */
 export type MediaStreamResolution =
   | {
@@ -30,8 +52,10 @@ export type MediaStreamResolution =
       handle: FileHandle;
       mimeType: string;
       sizeBytes: number;
-      /** 读取响应前与分块读取期间核验当前作品未切换、未关闭且素材 sha256 未变更。 */
+      /** 每次分块前后核验当前作品未切换、未关闭且素材 sha256 与代理状态未变更。 */
       isStillValid: () => boolean;
+      /** 流式读取期间节流触发（每 4 MiB 或每 64 块），对同一句柄 fstat 复核磁盘文件未被原地改写或追加。 */
+      verifyFileUnchanged?: () => Promise<boolean>;
     }
   | { status: 'not_found' }
   | { status: 'forbidden' };
@@ -40,7 +64,15 @@ export type MediaStreamResolution =
 export type MediaProtocolResolver = (
   kind: 'asset' | 'proxy',
   assetId: string,
+  signal?: AbortSignal,
 ) => Promise<MediaStreamResolution>;
+
+/** 媒体协议处理器可选运行参数（缺省采用正式常量，测试可覆盖超时或复核节流阈值）。 */
+export interface MediaProtocolHandlerOptions {
+  idleTimeoutMs?: number;
+  fstatIntervalBytes?: number;
+  fstatIntervalChunks?: number;
+}
 
 function textResponse(status: number, body: string, extraHeaders?: Record<string, string>) {
   return new Response(body, {
@@ -48,6 +80,7 @@ function textResponse(status: number, body: string, extraHeaders?: Record<string
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
       'Cache-Control': 'no-store',
+      ...CORS_HEADERS,
       ...extraHeaders,
     },
   });
@@ -86,31 +119,38 @@ export function parseMediaProtocolUrl(rawUrl: string): ParsedMediaProtocolUrl | 
 }
 
 /**
- * 解析单段 HTTP Range 头（RFC 9110）。
- * 支持 bytes=start-end、bytes=start- 与 bytes=-suffix；多段、语法非法或越界均返回 undefined。
+ * 解析 HTTP Range 头（对齐 RFC 9110 §14.1.2）。
+ * 多段或语法不合法的 Range 返回 ignore（调用方忽略 Range 并返回 200 全量）；
+ * 超出文件末尾（含超过安全整数）的 end 自动截断至文件末尾；仅起点越界或空后缀不可满足时返回 unsatisfiable（416）。
  */
-export function parseByteRange(
-  rangeHeader: string,
-  sizeBytes: number,
-): ParsedByteRange | undefined {
-  if (!Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) return undefined;
+export function parseByteRange(rangeHeader: string, sizeBytes: number): ByteRangeParseResult {
+  if (!Number.isSafeInteger(sizeBytes) || sizeBytes < 0) return { kind: 'ignore' };
   const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
-  if (!match) return undefined;
+  if (!match) return { kind: 'ignore' };
   const startText = match[1] ?? '';
   const endText = match[2] ?? '';
-  if (!startText && !endText) return undefined;
+  if (!startText && !endText) return { kind: 'ignore' };
+
+  const size = BigInt(sizeBytes);
   if (!startText) {
-    const suffix = Number(endText);
-    if (!Number.isSafeInteger(suffix) || suffix <= 0) return undefined;
-    const start = Math.max(0, sizeBytes - suffix);
-    return { start, end: sizeBytes - 1 };
+    const suffix = BigInt(endText);
+    if (suffix === 0n || size === 0n) return { kind: 'unsatisfiable' };
+    const start = suffix >= size ? 0 : Number(size - suffix);
+    return { kind: 'range', start, end: sizeBytes - 1 };
   }
-  const start = Number(startText);
-  if (!Number.isSafeInteger(start) || start < 0 || start >= sizeBytes) return undefined;
-  if (!endText) return { start, end: sizeBytes - 1 };
-  const end = Number(endText);
-  if (!Number.isSafeInteger(end) || end < start) return undefined;
-  return { start, end: Math.min(end, sizeBytes - 1) };
+
+  const startBig = BigInt(startText);
+  if (endText) {
+    const endBig = BigInt(endText);
+    // RFC 9110：last-pos 小于 first-pos 属于语法非法 Range，应忽略并返回 200 全量。
+    if (endBig < startBig) return { kind: 'ignore' };
+    if (startBig >= size) return { kind: 'unsatisfiable' };
+    const end = endBig >= size ? sizeBytes - 1 : Number(endBig);
+    return { kind: 'range', start: Number(startBig), end };
+  }
+
+  if (startBig >= size) return { kind: 'unsatisfiable' };
+  return { kind: 'range', start: Number(startBig), end: sizeBytes - 1 };
 }
 
 /**
@@ -137,38 +177,81 @@ export async function openProxyFileForRead(proxyPath: string, expectedSizeBytes:
     if (sizeBytes !== expectedSizeBytes || !Number.isSafeInteger(sizeBytes) || sizeBytes <= 0) {
       throw new Error('代理文件大小与索引不一致');
     }
-    return { handle, mimeType: 'video/mp4' as const, sizeBytes };
+    const identity: FileIdentity = {
+      dev: stat.dev,
+      ino: stat.ino,
+      size: stat.size,
+      mtimeNs: stat.mtimeNs,
+      ctimeNs: stat.ctimeNs,
+    };
+    return { handle, mimeType: 'video/mp4' as const, sizeBytes, identity };
   } catch (error) {
-    await handle.close();
+    await handle.close().catch(() => {});
     throw error;
   }
 }
 
 /**
  * 基于已打开的只读 FileHandle 创建分块字节流。
- * 每次分块前复核作品与素材有效性，流结束、消费者取消或请求中止时串行等待在途单块读取并确定性关闭句柄。
+ * 每次分块前复核作品与素材有效性，按阈值节流对句柄 fstat 复核磁盘未变更；
+ * 流结束、消费者取消、请求中止或空闲超时时串行等待在途单块操作并确定性关闭句柄，且绝不让消费端挂起或产生未处理的 rejection。
  */
 function createBoundedFileStream(
   handle: FileHandle,
   start: number,
   end: number,
   isStillValid: () => boolean,
-  signal?: AbortSignal,
+  verifyFileUnchanged: (() => Promise<boolean>) | undefined,
+  signal: AbortSignal | undefined,
+  options: Required<MediaProtocolHandlerOptions>,
 ): ReadableStream<Uint8Array> {
   let offset = start;
   const remaining = () => end - offset + 1;
   let closed = false;
+  let streamSettled = false;
   let pendingClose: Promise<void> | undefined;
-  let activeRead: Promise<unknown> | undefined;
+  let activeOp: Promise<unknown> | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  let streamController: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let chunksSinceFstat = 0;
+  let bytesSinceFstat = 0;
+
+  const clearIdleTimer = () => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+  };
+
+  const errorStream = (error: unknown) => {
+    if (streamSettled || !streamController) return;
+    streamSettled = true;
+    try {
+      streamController.error(error);
+    } catch {
+      // 流可能已被消费端取消或关闭。
+    }
+  };
+
+  const closeStream = () => {
+    if (streamSettled || !streamController) return;
+    streamSettled = true;
+    try {
+      streamController.close();
+    } catch {
+      // 流可能已被消费端取消或关闭。
+    }
+  };
 
   const closeHandle = () => {
     if (!pendingClose) {
       closed = true;
+      clearIdleTimer();
       pendingClose = (async () => {
         try {
-          await activeRead;
+          await activeOp;
         } catch {
-          // 忽略取消期间单块读取异常，确保底层描述符一定释放。
+          // 忽略取消期间在途单块操作异常，确保底层描述符一定释放。
         }
         await handle.close();
       })();
@@ -176,68 +259,131 @@ function createBoundedFileStream(
     return pendingClose;
   };
 
+  const abortReason = () =>
+    signal?.reason instanceof Error ? signal.reason : new Error('媒体流读取已取消');
+
   const onAbort = () => {
-    void closeHandle();
+    clearIdleTimer();
+    errorStream(abortReason());
+    void closeHandle().catch(() => {});
   };
-  signal?.addEventListener('abort', onAbort, { once: true });
 
   const cleanup = async () => {
+    clearIdleTimer();
     signal?.removeEventListener('abort', onAbort);
-    await closeHandle();
+    try {
+      await closeHandle();
+    } catch {
+      // 吞掉底层句柄关闭异常，避免取消/中止链路产生未处理的 rejection。
+    }
+  };
+
+  const resetIdleTimer = () => {
+    clearIdleTimer();
+    if (closed || streamSettled) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined;
+      signal?.removeEventListener('abort', onAbort);
+      errorStream(new Error('媒体流空闲超时'));
+      void closeHandle().catch(() => {});
+    }, options.idleTimeoutMs);
   };
 
   return new ReadableStream<Uint8Array>({
+    start(controller) {
+      streamController = controller;
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener('abort', onAbort, { once: true });
+      resetIdleTimer();
+    },
     async pull(controller) {
+      streamController = controller;
+      clearIdleTimer();
       if (closed || signal?.aborted) {
         await cleanup();
-        controller.error(new Error('媒体流读取已取消'));
+        errorStream(abortReason());
         return;
       }
       if (!isStillValid()) {
         await cleanup();
-        controller.error(new Error('读取期间作品或素材登记已变更'));
+        errorStream(new Error('读取期间作品或素材登记已变更'));
         return;
       }
       const left = remaining();
       if (left <= 0) {
         await cleanup();
-        controller.close();
+        closeStream();
         return;
       }
       const toRead = Math.min(STREAM_CHUNK_BYTES, left);
       const buffer = new Uint8Array(toRead);
       try {
         const readPromise = handle.read(buffer, 0, toRead, offset);
-        activeRead = readPromise;
+        activeOp = readPromise;
         const { bytesRead } = await readPromise;
-        activeRead = undefined;
+        activeOp = undefined;
         if (closed || signal?.aborted) {
           await cleanup();
+          errorStream(abortReason());
           return;
         }
         if (!isStillValid()) {
           await cleanup();
-          controller.error(new Error('读取期间作品或素材登记已变更'));
+          errorStream(new Error('读取期间作品或素材登记已变更'));
           return;
         }
         if (bytesRead <= 0) {
           await cleanup();
-          controller.close();
+          closeStream();
           return;
         }
+        chunksSinceFstat += 1;
+        bytesSinceFstat += bytesRead;
+        if (
+          verifyFileUnchanged &&
+          (chunksSinceFstat >= options.fstatIntervalChunks ||
+            bytesSinceFstat >= options.fstatIntervalBytes)
+        ) {
+          chunksSinceFstat = 0;
+          bytesSinceFstat = 0;
+          const verifyPromise = verifyFileUnchanged();
+          activeOp = verifyPromise;
+          const unchanged = await verifyPromise;
+          activeOp = undefined;
+          if (closed || signal?.aborted) {
+            await cleanup();
+            errorStream(abortReason());
+            return;
+          }
+          if (!unchanged) {
+            await cleanup();
+            errorStream(new Error('读取期间媒体文件已变更'));
+            return;
+          }
+        }
         offset += bytesRead;
+        if (streamSettled) {
+          await cleanup();
+          return;
+        }
         controller.enqueue(bytesRead === toRead ? buffer : buffer.subarray(0, bytesRead));
         if (remaining() <= 0) {
           await cleanup();
-          controller.close();
+          closeStream();
+        } else {
+          resetIdleTimer();
         }
       } catch (error) {
-        activeRead = undefined;
+        activeOp = undefined;
         await cleanup();
-        controller.error(error);
+        errorStream(error);
       }
     },
     async cancel() {
+      streamSettled = true;
       await cleanup();
     },
   });
@@ -245,9 +391,17 @@ function createBoundedFileStream(
 
 /**
  * 构建 `linetest-media://` 只读媒体协议处理器（支持 HTTP Range 206 与 HEAD）。
- * 所有错误响应均不泄露任何本机路径或底层文件系统细节。
+ * 所有响应均带 CORS 头以防止跨源 <video> 污染预览画布，且错误响应绝不泄露本机路径或底层文件系统细节。
  */
-export function createMediaProtocolHandler(resolver: MediaProtocolResolver) {
+export function createMediaProtocolHandler(
+  resolver: MediaProtocolResolver,
+  options?: MediaProtocolHandlerOptions,
+) {
+  const streamOptions: Required<MediaProtocolHandlerOptions> = {
+    idleTimeoutMs: options?.idleTimeoutMs ?? STREAM_IDLE_TIMEOUT_MS,
+    fstatIntervalBytes: options?.fstatIntervalBytes ?? STREAM_FSTAT_INTERVAL_BYTES,
+    fstatIntervalChunks: options?.fstatIntervalChunks ?? STREAM_FSTAT_INTERVAL_CHUNKS,
+  };
   return async (request: Request): Promise<Response> => {
     const method = request.method.toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') {
@@ -259,7 +413,7 @@ export function createMediaProtocolHandler(resolver: MediaProtocolResolver) {
     }
     let resolved: MediaStreamResolution;
     try {
-      resolved = await resolver(parsed.kind, parsed.assetId);
+      resolved = await resolver(parsed.kind, parsed.assetId, request.signal);
     } catch {
       return textResponse(403, '拒绝访问该媒体资源');
     }
@@ -270,22 +424,30 @@ export function createMediaProtocolHandler(resolver: MediaProtocolResolver) {
       return textResponse(403, '拒绝访问该媒体资源');
     }
 
-    const { handle, mimeType, sizeBytes, isStillValid } = resolved;
+    const { handle, mimeType, sizeBytes, isStillValid, verifyFileUnchanged } = resolved;
+    if (request.signal?.aborted) {
+      await handle.close().catch(() => {});
+      return textResponse(403, '媒体流读取已取消');
+    }
+
     const rangeHeader = request.headers.get('range');
     let range: ParsedByteRange | undefined;
     if (rangeHeader !== null) {
-      range = parseByteRange(rangeHeader, sizeBytes);
-      if (!range) {
-        await handle.close();
+      const parsedRange = parseByteRange(rangeHeader, sizeBytes);
+      if (parsedRange.kind === 'unsatisfiable') {
+        await handle.close().catch(() => {});
         return textResponse(416, '请求的字节区间越界', {
           'Content-Range': `bytes */${sizeBytes}`,
           'Accept-Ranges': 'bytes',
         });
       }
+      if (parsedRange.kind === 'range') {
+        range = { start: parsedRange.start, end: parsedRange.end };
+      }
     }
 
     if (!isStillValid()) {
-      await handle.close();
+      await handle.close().catch(() => {});
       return textResponse(403, '读取期间作品或素材登记已变更');
     }
 
@@ -297,6 +459,7 @@ export function createMediaProtocolHandler(resolver: MediaProtocolResolver) {
       'Content-Length': String(contentLength),
       'Accept-Ranges': 'bytes',
       'Cache-Control': 'no-store',
+      ...CORS_HEADERS,
     };
     if (range) {
       headers['Content-Range'] = `bytes ${start}-${end}/${sizeBytes}`;
@@ -304,11 +467,19 @@ export function createMediaProtocolHandler(resolver: MediaProtocolResolver) {
     const status = range ? 206 : 200;
 
     if (method === 'HEAD' || contentLength === 0) {
-      await handle.close();
+      await handle.close().catch(() => {});
       return new Response(null, { status, headers });
     }
 
-    const stream = createBoundedFileStream(handle, start, end, isStillValid, request.signal);
+    const stream = createBoundedFileStream(
+      handle,
+      start,
+      end,
+      isStillValid,
+      verifyFileUnchanged,
+      request.signal,
+      streamOptions,
+    );
     return new Response(stream, { status, headers });
   };
 }

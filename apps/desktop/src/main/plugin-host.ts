@@ -775,11 +775,11 @@ export class PluginHost {
   activeSpeechSynthesizer(signal?: AbortSignal): TtsSynthesizer | undefined {
     const mcpPlugin = this.mcpSpeechPlugin;
     if (mcpPlugin) {
-      return async (text) => {
-        const controller = new AbortController();
-        const activeSignal = signal
-          ? AbortSignal.any([signal, controller.signal])
-          : controller.signal;
+      return async (text, _voice, callSignal) => {
+        const activeSignal =
+          signal && callSignal
+            ? AbortSignal.any([signal, callSignal])
+            : (callSignal ?? signal ?? new AbortController().signal);
         const result = await mcpPlugin.synthesize(text, activeSignal);
         return result.audio.bytes;
       };
@@ -790,11 +790,11 @@ export class PluginHost {
     const hasKey = Boolean(stringSetting(settings, 'apiKey'));
     const customBase = Boolean(stringSetting(settings, 'baseUrl'));
     if (!hasKey && !customBase) return undefined;
-    return async (text) => {
-      const controller = new AbortController();
-      const activeSignal = signal
-        ? AbortSignal.any([signal, controller.signal])
-        : controller.signal;
+    return async (text, _voice, callSignal) => {
+      const activeSignal =
+        signal && callSignal
+          ? AbortSignal.any([signal, callSignal])
+          : (callSignal ?? signal ?? new AbortController().signal);
       const result = await plugin.synthesize(text, activeSignal);
       return result.audio.bytes;
     };

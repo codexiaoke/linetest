@@ -8,7 +8,7 @@
 
 ## 何时批配、何时重配
 
-- 存在多条已采用旁白时，用 `batch_synthesize_narration({ clipIds, syncVisualTrack: true, retimeStrategy: "ripple" })`。优先列出本次要合成的片段 ID，核对 `synthesizedClipIds`、`durationByClip` 与 `visualSynced`，检查主画延展、下一幕切点和词锚。配音与必要的时间调整放同一张卡。
+- 存在多条已采用旁白时，用 `batch_synthesize_narration({ clipIds, syncVisualTrack: true, retimeStrategy: "ripple" })`。优先列出本次要合成的片段 ID，核对 `synthesizedClipIds`、`durationByClip` 与 `visualSynced`，检查主画延展、下一幕切点和词锚。配音与必要的时间调整放同一张卡。若中途单句超时或失败而部分完成，已完成句子仍会生成修改卡，先向创作者说明已完成/失败句数及原因，待当前卡接受后再将失败片段与 `remainingClipIds` 合并传入 `clipIds` 续配（或对问题句改用 `synthesize_narration` 单独补配）。
 - 只改一句时用 `synthesize_narration({ clipId, text, retimeStrategy })`，核对真实 `durationTicks` 与词锚，试听后再采用。若批量工具未接通，用它逐句补齐，按真实时长以 `propose_timeline_edit` 补足主画。
 - `ripple` 允许后续顺延；硬性要求总长时用 `compress_gaps` 尝试压缩停顿。保留完整人声并尊重定稿锁；停顿不足时精简台词重配，或申请更长镜头。为 `secondaryText` 写译文，试听后检查双语字幕的断句及遮挡。
 - 静音版用 `propose_silent_pacing({ cpm: 220 })` 按每分钟阅读字数估算停留时间，公式或图表另留理解时间。工具未接通时按阅读结果提议调整片段时长。

@@ -143,7 +143,7 @@ linetest/
    - 主进程驱动 `offscreen` 离屏 Chromium 窗口按 `frame = 0, 1, 2 ... N` **逐帧步进求值**（静止画面未触发新 `paint` 时按工程帧号主动复用上一完整帧，防止静止停顿被截短）；
    - **纯画布直通极速路径**：当 `preferFastCanvasEncode !== false` 且当前帧为单一全画幅、不透明的 `canvas2d`/`three` 自定义画面（无字幕、叠加层、特效或转场叠层）时，WebCodecs 导出直接消费 `SurfaceHost.withRenderedFrame` 画布生成 `VideoFrame` 编码（跳过每帧 `capturePage()` PNG 往返）；一旦存在透明通道或 DOM/SVG 叠加，自动按帧无缝回退原有截图合成路径；
    - 外部视频图层在导出时跳过代理，由后台受控纯 LGPL `ffmpeg`（支持通过 `~/.linetest/config.json` 的 `ffmpegPath` 显式配置并经许可证校验）或离屏解码提取原始高清源帧送入同一合成器；
-   - 开启 `normalizeLoudness` 时目标响度默认 `-16 LUFS`（FFmpeg 路径使用标准 EBU R128 `loudnorm`；WebCodecs 离线混音使用分块 RMS 近似积分响度并限幅至 `-1.5 dBFS`）。
+   - 开启 `normalizeLoudness` 时目标响度默认 `-16 LUFS`（FFmpeg 路径使用标准 EBU R128 `loudnorm`；WebCodecs 离线混音使用分块 RMS 近似积分响度并限幅至 `-1.5 dBFS`）；导出任务在 `JobQueue` 中采用 120 秒无进展看门狗，逐帧推进自动重置计时，准备、音频解码/混音、FFmpeg `loudnorm`/`+faststart` 收尾（含 `-progress pipe:1` 子进程输出）与离屏 WebCodecs 封装阶段定期发送心跳保活，仅在连续 120 秒既无进度也无心跳时以「导出 120 秒无进展」中止。
    - 视频代理模块 `proxy-manager.ts` 在合规纯 LGPL FFmpeg 可用时生成 `.linetest/proxies/` 720p 短 GOP 代理与源帧映射索引，预览已直接消费（见上文第 2 条）。
 4. **随包 FFmpeg（纯 LGPL）**
    - `scripts/build-ffmpeg-lgpl.sh`（`pnpm build:ffmpeg`）下载固定版本源码，校验 sha256 与 GPG 签名后以 `--disable-gpl --disable-nonfree --disable-version3 --disable-autodetect` 静态编译 `ffmpeg` / `ffprobe`。只启用 `file` / `pipe` / `fd` 协议（FFmpeg 9 把 `-i -` 映射为 `fd:`，导出经 stdin 送帧依赖它）、`lavfi`、VideoToolbox / AudioToolbox 与 zlib，最低 macOS 13.0。产物写入 `apps/desktop/vendor/ffmpeg/<platform>-<arch>/`（不入库），含许可证与构建信息，构建末尾自检许可证与 stdin 管道编码。
@@ -164,7 +164,11 @@ linetest/
 
 ### 4.2 工作流闭环机制
 - **工具自动挂载**：插件向主进程 `PluginHost` 注册后，其工具定义自动汇入 `session/new` 的内置 `stdio` 工具桥，右侧 ACP 智能体即刻可用。
-- **内联交互与异步队列（`JobQueue`）**：查询类插件返回**素材挑选网格卡**；耗费算力或接口额度的生成式插件默认弹出**生成参数确认卡**，确认后进入主进程异步 `JobQueue` 后台运行并流式推送进度，不阻塞剪辑。
+- **内联交互与异步队列（`JobQueue`）**：查询类插件返回**素材挑选网格卡**；耗费算力或接口额度的生成式插件默认弹出**生成参数确认卡**，确认后进入主进程异步 `JobQueue` 后台运行并流式推送进度，不阻塞剪辑。`JobQueue` 支持按任务声明两种超时策略：总时长上限 `{ kind: 'total', ms }`（默认 120 秒）与无进展看门狗 `{ kind: 'stall', ms }`（每次 `progress()` 或 `heartbeat()` 重置计时器；超时以 `TimeoutError` 记为 `failed`，主动取消记为 `cancelled`，两者严格区分）：
+  - **导出（`export`：`start_export` / `export_video`）**：`{ kind: 'stall', ms: 120_000 }`。逐帧渲染按帧刷新进度，不推进帧进度的准备、音频混音、FFmpeg `loudnorm`/`+faststart` 封装与离屏 WebCodecs 收尾阶段定期发送心跳；连续 120 秒既无进度也无心跳时终止子进程并报错「导出 120 秒无进展」。
+  - **旁白配音（`batch_synthesize_narration` / `synthesize_narration`）**：单句超时 120 秒 + 队列无进展看门狗 `{ kind: 'stall', ms: 135_000 }`（每完成一句推进进度，长片段内按自然句发送心跳）。取消或超时沿 `AbortSignal` 传至 HTTP / `say` / MCP 驱动（MCP 发送 `notifications/cancelled`）并阻止后续写 `.linetest/tts-cache/`；批量配音中途单句超时或失败时立即停止后续句子，已完成部分照常生成修改卡，并返回 `failedClips`、`remainingClipIds` 与「已完成 N 句，失败 M 句：原因…」摘要供续配。
+  - **外部媒体生成（`generate`：`invoke_plugin_generate_media`）**：`{ kind: 'total', ms: 600_000 }`（10 分钟总时长上限，适配无增量进度回调的外部排队生图/生视频服务）。
+  - **抽帧与短预览检查（`inspect_frames` / `inspect_storyboard` / `render_preview_clip`）及其他默认任务**：保持默认 `{ kind: 'total', ms: 120_000 }`。
 - **落盘终点统一归一**：本地导入、检索下载或 AI 生成的媒体文件，落盘后统一经同一个 `AssetIngest` 入口完成**内容指纹登记 → 建帧索引、波形峰值与 720p 代理 → 挂载为目标片段的新候选版本（Take）修改卡**。
 
 ### 4.3 本地 `config.json` 全局配置（免系统钥匙串）

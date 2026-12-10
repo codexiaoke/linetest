@@ -47,6 +47,32 @@ export { verifyFfmpegLicenseBanner } from './ffmpeg-license.js';
 
 const run = promisify(execFile);
 
+/** 非帧推进阶段（混音、loudnorm、封装收尾等）的心跳间隔，避免无进展看门狗误杀正常长导出。 */
+const EXPORT_HEARTBEAT_INTERVAL_MS = 5_000;
+
+/**
+ * 为不推进帧进度的导出阶段提供定时心跳保活，阶段结束或中止时立即清除定时器。
+ * 注意：逐帧渲染循环不包裹此辅助函数，以便真正卡帧时仍能被看门狗捕获。
+ */
+async function withHeartbeat<T>(
+  heartbeat: (() => void) | undefined,
+  signal: AbortSignal,
+  stage: () => Promise<T>,
+  intervalMs = EXPORT_HEARTBEAT_INTERVAL_MS,
+): Promise<T> {
+  if (!heartbeat) return stage();
+  heartbeat();
+  const timer = setInterval(() => {
+    if (!signal.aborted) heartbeat();
+  }, intervalMs);
+  timer.unref?.();
+  try {
+    return await stage();
+  } finally {
+    clearInterval(timer);
+  }
+}
+
 type Ffmpeg = VerifiedFfmpeg;
 type Scenes = Awaited<ReturnType<typeof prepareOffscreenFrames>>;
 type AudioInput = { clip: AudioMixClip; path: string };
@@ -105,6 +131,7 @@ export async function audioInputs(
   directory: string,
   signal: AbortSignal,
   ffmpeg?: Ffmpeg,
+  heartbeat?: () => void,
 ): Promise<AudioInput[]> {
   const entries = audioIntervals(prepared, work.assets, work.tracks, work.audioMix).map(
     ({ asset, timing }) => {
@@ -123,8 +150,10 @@ export async function audioInputs(
   const durations = new Map<string, number | undefined>();
   for (const { path, timing } of entries) {
     signal.throwIfAborted();
-    if (timing.voice && !durations.has(path))
+    if (timing.voice && !durations.has(path)) {
+      heartbeat?.();
       durations.set(path, await decodedVoiceDuration(path, ffmpeg, signal));
+    }
   }
   const decoded = entries.map((entry) => {
     const decodedDuration = durations.get(entry.path);
@@ -332,6 +361,7 @@ type ExportContext = {
   temp: string;
   signal: AbortSignal;
   progress: (fraction: number) => void;
+  heartbeat?: (() => void) | undefined;
   rasterizer?: RasterizerFactory | undefined;
   startFrame: number;
   endFrame: number;
@@ -339,7 +369,9 @@ type ExportContext = {
 
 async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
   const { preset, signal } = ctx;
-  const video = await videoEncoder(ffmpeg, preset, signal);
+  const video = await withHeartbeat(ctx.heartbeat, signal, () =>
+    videoEncoder(ffmpeg, preset, signal),
+  );
   signal.throwIfAborted();
   const child = spawn(
     ffmpeg.command,
@@ -347,6 +379,8 @@ async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
       '-hide_banner',
       '-loglevel',
       'error',
+      '-progress',
+      'pipe:1',
       '-y',
       '-f',
       'image2pipe',
@@ -364,11 +398,16 @@ async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
       '+faststart',
       ctx.temp,
     ],
-    { env: ffmpeg.env, stdio: ['pipe', 'ignore', 'pipe'] },
+    { env: ffmpeg.env, stdio: ['pipe', 'pipe', 'pipe'] },
   );
+  // 消费 FFmpeg 进度输出并顺带触发心跳，避免 stdout 缓冲区写满阻塞子进程。
+  child.stdout.on('data', () => {
+    ctx.heartbeat?.();
+  });
   let diagnostics = '';
   child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
     diagnostics = (diagnostics + chunk).slice(-8192);
+    ctx.heartbeat?.();
   });
   const failure = new AbortController();
   const active = AbortSignal.any([signal, failure.signal]);
@@ -410,7 +449,8 @@ async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
       ctx.rasterizer,
     );
     child.stdin.end();
-    await closed;
+    // 收尾阶段包含编码器排空、混音、loudnorm 响度归一化与 +faststart 重排，帧进度已停止增长，持续心跳保活。
+    await withHeartbeat(ctx.heartbeat, active, () => closed);
     active.throwIfAborted();
   } catch (error) {
     stop();
@@ -435,6 +475,7 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
         const call = rasterizer.callPage;
         if (!call) throw new Error('离屏窗口没有编码接口');
         const targetLufs = normalizationTarget(preset);
+        ctx.heartbeat?.();
         await call('encodeMp4WebCodecs', {
           widthPx: preset.widthPx,
           heightPx: preset.heightPx,
@@ -460,21 +501,26 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
           ctx.startFrame,
           ctx.endFrame,
         );
-        // 音频在全部视频帧送完后再装入 OfflineAudioContext，降低长视频导出期间的峰值内存占用。
-        for (const { path, clip } of ctx.audio) {
-          const bytes = await readFile(path, { signal });
-          await call('addAudioClip', clip, bytes.toString('base64'));
-        }
-        const size = await call('finishMp4');
-        if (!Number.isSafeInteger(size) || size <= 0) throw new Error('离屏编码未产出 MP4');
-        // 有界分块跨进程传输，避免大成片超过单条 IPC 消息上限。
-        for (let offset = 0; offset < size; offset += 512 * 1024) {
-          const length = Math.min(size - offset, 512 * 1024);
-          const bytes = Buffer.from(await call('readMp4Chunk', offset, length), 'base64');
-          signal.throwIfAborted();
-          if (bytes.length !== length) throw new Error('MP4 数据传输不完整');
-          appendFileSync(ctx.temp, bytes);
-        }
+        // 音频加载、OfflineAudioContext 离线混音、响度归一化、MP4 封装收尾与分块读取不推进帧进度，定期心跳保活。
+        await withHeartbeat(ctx.heartbeat, signal, async () => {
+          // 音频在全部视频帧送完后再装入 OfflineAudioContext，降低长视频导出期间的峰值内存占用。
+          for (const { path, clip } of ctx.audio) {
+            ctx.heartbeat?.();
+            const bytes = await readFile(path, { signal });
+            await call('addAudioClip', clip, bytes.toString('base64'));
+          }
+          const size = await call('finishMp4');
+          if (!Number.isSafeInteger(size) || size <= 0) throw new Error('离屏编码未产出 MP4');
+          // 有界分块跨进程传输，避免大成片超过单条 IPC 消息上限。
+          for (let offset = 0; offset < size; offset += 512 * 1024) {
+            ctx.heartbeat?.();
+            const length = Math.min(size - offset, 512 * 1024);
+            const bytes = Buffer.from(await call('readMp4Chunk', offset, length), 'base64');
+            signal.throwIfAborted();
+            if (bytes.length !== length) throw new Error('MP4 数据传输不完整');
+            appendFileSync(ctx.temp, bytes);
+          }
+        });
       },
       ctx.rasterizer,
     );
@@ -513,9 +559,11 @@ export async function exportWorkToMp4(
     rasterizer?: RasterizerFactory;
     clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
     stagedSources?: ReadonlyMap<string, string>;
+    heartbeat?: () => void;
   } = {},
 ): Promise<string> {
   signal.throwIfAborted();
+  const heartbeat = options.heartbeat;
   const path = outputPath
     ? resolve(outputPath)
     : defaultOutputPath(workDirectory, work.metadata.title);
@@ -523,22 +571,28 @@ export async function exportWorkToMp4(
   // 宿主显式传 null 表示已清空偏好，不再次读取磁盘；旧调用方仍可省略配置。
   const preferredFfmpeg =
     options.ffmpegPath === undefined ? new AppConfigStore().read().ffmpegPath : options.ffmpegPath;
-  const ffmpeg = await findVerifiedFfmpeg(preferredFfmpeg ?? undefined, signal);
-  const scenes = await prepareOffscreenFrames(
-    { ...work, fps: preset.fps },
-    preset,
-    signal,
-    workDirectory,
-    true,
-    ffmpeg,
-    options.stagedSources,
+  const ffmpeg = await withHeartbeat(heartbeat, signal, () =>
+    findVerifiedFfmpeg(preferredFfmpeg ?? undefined, signal),
+  );
+  const scenes = await withHeartbeat(heartbeat, signal, () =>
+    prepareOffscreenFrames(
+      { ...work, fps: preset.fps },
+      preset,
+      signal,
+      workDirectory,
+      true,
+      ffmpeg,
+      options.stagedSources,
+    ),
   );
   const startFrame = Math.max(0, options.clipWindow?.startFrame ?? 0);
   const endFrame = Math.max(startFrame + 1, options.clipWindow?.endFrame ?? scenes.totalFrames);
   const rawAudio =
     options.clipWindow?.includeAudio === false
       ? []
-      : await audioInputs(work, scenes.prepared, workDirectory, signal, ffmpeg);
+      : await withHeartbeat(heartbeat, signal, () =>
+          audioInputs(work, scenes.prepared, workDirectory, signal, ffmpeg, heartbeat),
+        );
   const rate = preset.fps.denominator > 0 ? preset.fps.numerator / preset.fps.denominator : 30;
   const audio = options.clipWindow
     ? sliceAudioInputsForWindow(rawAudio, startFrame / rate, endFrame / rate)
@@ -556,6 +610,7 @@ export async function exportWorkToMp4(
       temp,
       signal,
       progress,
+      heartbeat,
       rasterizer: options.rasterizer,
       startFrame,
       endFrame,
@@ -563,6 +618,7 @@ export async function exportWorkToMp4(
     if (ffmpeg) await encodeWithFfmpeg(ffmpeg, ctx);
     else await encodeWithWebCodecs(ctx);
     signal.throwIfAborted();
+    heartbeat?.();
     if (!statSync(temp).size) throw new Error('编码器未写入成片');
     const fd = openSync(temp, 'r+');
     try {

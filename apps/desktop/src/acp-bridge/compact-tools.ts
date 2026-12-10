@@ -281,9 +281,18 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
       ...parsed,
       card: compactModificationCard(parsed.card as ModificationCard),
     };
+    // 批量配音部分完成时在文本首行显式输出中文摘要，便于导演直接向用户汇报已完成数、失败数与原因。
+    const summaryPrefix =
+      'failedClips' in parsed &&
+      Array.isArray(parsed.failedClips) &&
+      parsed.failedClips.length > 0 &&
+      typeof parsed.message === 'string' &&
+      parsed.message.trim().length > 0
+        ? `${parsed.message.trim()}\n`
+        : '';
     return {
       structuredContent: compacted,
-      content: [{ type: 'text' as const, text: JSON.stringify(compacted) }],
+      content: [{ type: 'text' as const, text: `${summaryPrefix}${JSON.stringify(compacted)}` }],
     };
   }
 

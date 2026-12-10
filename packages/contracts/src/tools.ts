@@ -404,7 +404,7 @@ export const VideoToolSchemas = {
   },
   batch_synthesize_narration: {
     description:
-      '批量合成旁白，按需同步画面时间，生成一张待审修改卡。缺省片段列表时由宿主选择旁白片段。',
+      '批量合成旁白，按需同步画面时间，生成一张待审修改卡。缺省片段列表时由宿主选择旁白片段；中途单句超时或失败时保留已完成句子并生成修改卡，同时返回失败句子、原因与未处理片段列表。',
     input: z.strictObject({
       summary: IdSchema.optional(),
       clipIds: z.array(IdSchema).min(1).optional(),
@@ -419,6 +419,19 @@ export const VideoToolSchemas = {
       synthesizedClipIds: z.array(IdSchema),
       durationByClip: z.record(IdSchema, TickSchema.nonnegative()),
       visualSynced: z.boolean(),
+      /** 中途失败或超时的片段及脱敏原因；全部成功时省略。 */
+      failedClips: z
+        .array(
+          z.strictObject({
+            clipId: IdSchema,
+            reason: z.string().min(1),
+          }),
+        )
+        .optional(),
+      /** 因前置失败或超时而停止、尚未合成的剩余片段 ID，便于直接传入 clipIds 续配。 */
+      remainingClipIds: z.array(IdSchema).optional(),
+      /** 面向导演的中文摘要（部分失败时写明已完成句数、失败句数与原因）。 */
+      message: z.string().min(1).optional(),
     }),
   },
   propose_audio_package: {

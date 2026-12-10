@@ -1015,11 +1015,21 @@ export async function synthesizeWithSpeechGateway(
     }
   } catch (error) {
     const message = signal?.aborted
-      ? '语音合成已取消'
+      ? signal.reason instanceof Error && signal.reason.name === 'TimeoutError'
+        ? signal.reason.message
+        : '语音合成已取消'
       : error instanceof SpeechGatewayError
         ? error.message
         : '语音合成失败，请检查服务地址、配置和响应格式';
-    // eslint-disable-next-line preserve-caught-error -- 原始异常可包含凭据，禁止挂载到公开错误。
-    throw new Error(redactSecretText(message, profile));
+    // 原始异常可包含凭据，禁止挂载到公开错误。
+    const exposed = new Error(redactSecretText(message, profile));
+    if (
+      signal?.aborted &&
+      signal.reason instanceof Error &&
+      signal.reason.name === 'TimeoutError'
+    ) {
+      exposed.name = 'TimeoutError';
+    }
+    throw exposed;
   }
 }

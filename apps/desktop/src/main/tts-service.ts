@@ -22,6 +22,7 @@ import {
 import { planNarrationRetime, planVisualSyncToNarration } from '@linetest/core';
 import { workPath } from './acp-policy.js';
 import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
+import { BATCH_NARRATION_SENTENCE_TIMEOUT_MS } from './job-queue.js';
 import type { WorkDomainPort } from './ports.js';
 import { sha256 } from './scene-files.js';
 import {
@@ -37,13 +38,18 @@ import { cleanNarrationWav, narrationPcm, joinNarrationPcm } from './wav.js';
 import type { WorkEditor } from './work-editor.js';
 import { isDraftNarrationAsset, pendingAudioPath } from './work-index-db.js';
 
-/** 旧插件的合成器每次接收一句并返回完整 16 位 PCM WAV。 */
-export type TtsSynthesizer = (text: string, voice?: string) => Promise<Uint8Array>;
+/** 旧插件的合成器每次接收一句并返回完整 16 位 PCM WAV；支持可选取消信号以便超时或取消时立即终止。 */
+export type TtsSynthesizer = (
+  text: string,
+  voice?: string,
+  signal?: AbortSignal,
+) => Promise<Uint8Array>;
 
-/** 旁白合成也接受携带原生词时间的结果。 */
+/** 旁白合成也接受携带原生词时间的结果，并向下透传可选取消信号。 */
 export type NarrationSynthesizer = (
   text: string,
   voice?: string,
+  signal?: AbortSignal,
 ) => Promise<Uint8Array | SpeechSynthesisResult>;
 
 /** 重配可指定本机配置档、读音和候选策略，排时由调用方规划后与配音一起提交。 */
@@ -57,6 +63,10 @@ export interface GenerateNarrationOptions {
   retimeStrategy?: NarrationRetimeStrategy;
   gateway?: SpeechGatewayDependencies;
   signal?: AbortSignal;
+  /** 单句合成超时上限（毫秒）；超时后中止底层驱动调用并抛出 TimeoutError。 */
+  sentenceTimeoutMs?: number;
+  /** 每完成一个自然句后的回调，用于推进看门狗进度或心跳。 */
+  onSentenceComplete?: () => void;
 }
 
 const defaultProfile: SpeechProfile = {
@@ -229,6 +239,17 @@ function cachedWords(path: string, bytes: Buffer): unknown[] {
   }
 }
 
+function signalAbortError(signal: AbortSignal): Error {
+  if (signal.reason instanceof Error && signal.reason.name === 'TimeoutError') {
+    return signal.reason;
+  }
+  return new Error('语音合成已取消');
+}
+
+function formatSentenceTimeout(ms: number): string {
+  return ms >= 1000 ? `${Math.max(1, Math.round(ms / 1000))} 秒` : `${ms} 毫秒`;
+}
+
 async function sentenceAudio(
   directory: string,
   key: string,
@@ -237,11 +258,12 @@ async function sentenceAudio(
   synthesize: () => Promise<Uint8Array | SpeechSynthesisResult>,
   signal?: AbortSignal,
 ) {
+  if (signal?.aborted) throw signalAbortError(signal);
   const path = workPath(directory, '.linetest/tts-cache/' + key + '.wav');
   const timingPath = workPath(directory, '.linetest/tts-cache/' + key + '.words.json');
   const cached = existsSync(path) ? readFileSync(path) : undefined;
   const result = cached ?? (await synthesize());
-  signal?.throwIfAborted();
+  if (signal?.aborted) throw signalAbortError(signal);
   const { wav: bytes, durationTicks } = cleanNarrationWav(
     result instanceof Uint8Array ? result : result.wav,
   );
@@ -252,6 +274,8 @@ async function sentenceAudio(
       ? []
       : (result.words ?? []);
   const words = alignedWords(native, text, reading, durationTicks);
+  // 写入缓存前再次核对取消/超时状态，确保失败或取消后绝不产生新的 WAV/词表缓存文件。
+  if (signal?.aborted) throw signalAbortError(signal);
   // 先写词表，再发布 WAV 缓存；内容摘要可拒绝中断或重试留下的不匹配词表。
   if (!cached?.equals(bytes) || JSON.stringify(native) !== JSON.stringify(words)) {
     if ((cached && native.length) || words.length)
@@ -268,7 +292,8 @@ async function assembleNarration(
   options: GenerateNarrationOptions,
   injected?: NarrationSynthesizer,
 ) {
-  const { profile, speed, pronunciationDict, signal } = options;
+  const { profile, speed, pronunciationDict, signal, sentenceTimeoutMs, onSentenceComplete } =
+    options;
   const display = prepareReadingText(displayText).normalize('NFC').trim().replace(/\s+/gu, ' ');
   if (!display) throw new Error('旁白文本为空');
   if (profile && !profile.enabled) throw new Error('语音配置已停用');
@@ -278,20 +303,24 @@ async function assembleNarration(
     !injected && !options.gateway?.saySynthesizer && (!profile || profile.driver === 'system_say')
       ? await resolveSystemVoice(requested)
       : requested;
-  const synthesize = async (text: string) => {
+  const synthesize = async (text: string, callSignal?: AbortSignal) => {
     if (injected) {
-      if (signal?.aborted) throw new Error('语音合成已取消');
+      if (callSignal?.aborted) throw signalAbortError(callSignal);
       let listener: ReturnType<typeof addAbortListener> | undefined;
       try {
-        const response = injected(text, voice);
-        if (!signal) return await response;
-        // 旧扩展的合成接口可能不接收取消信号。取消后不再等待或消费它的返回值。
+        const response = Promise.resolve(
+          callSignal ? injected(text, voice, callSignal) : injected(text, voice),
+        );
+        if (!callSignal) return await response;
+        // 避免取消竞态胜出后，忽略信号的底层合成器迟到拒绝引发未捕获异常。
+        response.catch(() => {});
+        // 兼容旧扩展未消费 signal 的情况：取消或超时后立即退出等待，不再消费其返回值。
         const cancelled = new Promise<never>((_, reject) => {
-          listener = addAbortListener(signal, () => reject(new Error('语音合成已取消')));
+          listener = addAbortListener(callSignal, () => reject(signalAbortError(callSignal)));
         });
         return await Promise.race([response, cancelled]);
       } catch (error) {
-        if (!profile || signal?.aborted) throw error;
+        if (!profile || callSignal?.aborted) throw error;
         // eslint-disable-next-line preserve-caught-error -- 扩展的底层异常可能包含已保存凭据。
         throw new Error(redactSecretText('语音合成失败，请检查合成器配置', profile));
       } finally {
@@ -304,29 +333,56 @@ async function assembleNarration(
         profile: profile ?? defaultProfile,
         ...(voice === undefined ? {} : { voice }),
         ...(speed === undefined ? {} : { speed }),
-        ...(signal ? { signal } : {}),
+        ...(callSignal ? { signal: callSignal } : {}),
       },
       options.gateway,
     );
   };
 
-  if (signal?.aborted) throw new Error('语音合成已取消');
+  if (signal?.aborted) throw signalAbortError(signal);
   mkdirSync(workPath(directory, '.linetest/tts-cache'), { recursive: true });
   const parts = [];
   for (const sentence of sentences.segment(display)) {
+    if (signal?.aborted) throw signalAbortError(signal);
     const text = sentence.segment.trim();
     const reading = applyPronunciation(text, pronunciationDict);
     const key = cacheKey(reading.readingText, voice, profile, speed ?? profile?.speed);
-    const audio = await sentenceAudio(
-      directory,
-      key,
-      text,
-      reading.readingText,
-      () => synthesize(reading.readingText),
-      signal,
-    );
-    if (signal?.aborted) throw new Error('语音合成已取消');
-    parts.push({ ...audio, text, reading });
+
+    let sentenceAbort: AbortController | undefined;
+    let sentenceTimer: ReturnType<typeof setTimeout> | undefined;
+    let callSignal = signal;
+    if (
+      sentenceTimeoutMs !== undefined &&
+      Number.isFinite(sentenceTimeoutMs) &&
+      sentenceTimeoutMs > 0
+    ) {
+      sentenceAbort = new AbortController();
+      callSignal = signal ? AbortSignal.any([signal, sentenceAbort.signal]) : sentenceAbort.signal;
+      sentenceTimer = setTimeout(() => {
+        sentenceAbort?.abort(
+          Object.assign(
+            new Error(`单句配音超时（超过 ${formatSentenceTimeout(sentenceTimeoutMs)}无响应）`),
+            { name: 'TimeoutError' },
+          ),
+        );
+      }, sentenceTimeoutMs);
+    }
+
+    try {
+      const audio = await sentenceAudio(
+        directory,
+        key,
+        text,
+        reading.readingText,
+        () => synthesize(reading.readingText, callSignal),
+        callSignal,
+      );
+      if (callSignal?.aborted) throw signalAbortError(callSignal);
+      parts.push({ ...audio, text, reading });
+      onSentenceComplete?.();
+    } finally {
+      if (sentenceTimer !== undefined) clearTimeout(sentenceTimer);
+    }
   }
   const first = parts[0];
   if (!first) throw new Error('旁白文本为空');
@@ -885,9 +941,24 @@ type BatchNarrationOptions = GenerateNarrationOptions & {
   clipIds?: string[] | undefined;
   summary?: string | undefined;
   syncVisualTrack?: boolean;
+  /** 每完成一个片段时回传 0..1 进度，用于更新队列进度并重置看门狗。 */
+  onProgress?: (fraction: number) => void;
+  /** 单片段内多自然句合成完成时的心跳回调。 */
+  onHeartbeat?: () => void;
 };
 
-/** 多句依时间轴顺序在同一草稿上排时，最终只提交一张包含声画及配音文件的修改卡。 */
+/** 批量合成失败条目。 */
+export interface BatchNarrationFailure {
+  clipId: string;
+  reason: string;
+}
+
+/**
+ * 多句依时间轴顺序在同一草稿上排时，最终只提交一张包含声画及配音文件的修改卡。
+ * 中途单句失败或单句超时时立即停止后续合成：
+ * - 若已有已完成句子，照常为其执行排时/主画对齐并生成待审修改卡，同时返回失败句子、原因与剩余片段列表；
+ * - 若外层任务被主动取消，或首句即失败（0 句完成），不创建修改卡并抛出明确错误。
+ */
 export async function batchSynthesizeNarrationDraft(
   editor: WorkEditor,
   input: BatchNarrationOptions,
@@ -895,8 +966,10 @@ export async function batchSynthesizeNarrationDraft(
 ) {
   const { work, directory } = editor.repo;
   const { domain } = editor;
+  const sentenceTimeoutMs = input.sentenceTimeoutMs ?? BATCH_NARRATION_SENTENCE_TIMEOUT_MS;
   const options = {
     ...input,
+    sentenceTimeoutMs,
     retimeStrategy: input.retimeStrategy ?? ('ripple' as const),
     pronunciationDict: input.pronunciationDict ?? work.pronunciationDict ?? [],
   };
@@ -933,19 +1006,43 @@ export async function batchSynthesizeNarrationDraft(
   const batchId = randomUUID();
   const commands: WorkCommand[] = [];
   const durations = new Map<string, number>();
-  for (const { clip: target } of targets) {
+  const failedClips: BatchNarrationFailure[] = [];
+  let stoppedAtIndex = -1;
+  for (let index = 0; index < targets.length; index++) {
+    const entry = targets[index];
+    if (!entry) continue;
+    const { clip: target } = entry;
     input.signal?.throwIfAborted();
     const { clip, take, payload } = narrationTarget(draft, target.id);
-    const { bytes, durationTicks, words } = await assembleNarration(
-      directory,
-      payload.text,
-      payload,
-      options,
-      injected,
-    );
+    let assembled: Awaited<ReturnType<typeof assembleNarration>>;
+    try {
+      assembled = await assembleNarration(
+        directory,
+        payload.text,
+        payload,
+        {
+          ...options,
+          onSentenceComplete: () => {
+            input.onHeartbeat?.();
+          },
+        },
+        injected,
+      );
+    } catch (error) {
+      // 主动取消或宿主关闭时中止整批操作，不产出半成品修改卡。
+      if (input.signal?.aborted) throw input.signal.reason ?? error;
+      const rawReason = error instanceof Error && error.message ? error.message : '语音合成失败';
+      failedClips.push({
+        clipId: clip.id,
+        reason: redactSecretText(rawReason, input.profile),
+      });
+      stoppedAtIndex = index;
+      break;
+    }
     input.signal?.throwIfAborted();
     if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
     if (editor.repo.work !== work) throw new Error('配音期间作品已修改，请重试');
+    const { bytes, durationTicks, words } = assembled;
     const digest = sha256(bytes);
     const replacement = {
       ...take,
@@ -975,8 +1072,23 @@ export async function batchSynthesizeNarrationDraft(
     );
     audioDrafts.set(assetId, bytes);
     durations.set(clip.id, durationTicks);
+    input.onProgress?.(durations.size / targets.length);
   }
   const synthesizedClipIds = [...durations.keys()];
+  const remainingClipIds =
+    stoppedAtIndex >= 0 ? targets.slice(stoppedAtIndex + 1).map(({ clip }) => clip.id) : [];
+
+  if (failedClips.length > 0 && synthesizedClipIds.length === 0) {
+    const failureSummary = failedClips.map((item) => `${item.clipId}（${item.reason}）`).join('；');
+    const remainingNote =
+      remainingClipIds.length > 0
+        ? `；已停止后续 ${remainingClipIds.length} 句（${remainingClipIds.join('、')}）`
+        : '';
+    throw new Error(
+      `已完成 0 句，失败 ${failedClips.length} 句：${failureSummary}${remainingNote}`,
+    );
+  }
+
   let visualSynced = false;
   if (input.syncVisualTrack !== false) {
     const sync = planVisualSyncToNarration(work, draft, synthesizedClipIds);
@@ -988,10 +1100,31 @@ export async function batchSynthesizeNarrationDraft(
     draft = domain.apply(draft, sync.commands, { source: 'agent' });
     visualSynced = sync.commands.length > 0;
   }
-  const summary = redactSecretText(input.summary?.trim() || '批量合成旁白配音', input.profile);
+  const defaultSummary =
+    failedClips.length > 0
+      ? `批量合成旁白配音（已完成 ${synthesizedClipIds.length}/${targets.length} 句）`
+      : '批量合成旁白配音';
+  const summary = redactSecretText(input.summary?.trim() || defaultSummary, input.profile);
   const proposal = EditProposalSchema.parse({ summary, commands });
   assertNarrationAnchorsPreserved(domain, work, draft, new Set(synthesizedClipIds));
   const card = editor.propose(proposal, { narrationClipIds: synthesizedClipIds, audioDrafts });
+  if (failedClips.length > 0) {
+    const failureSummary = failedClips.map((item) => `${item.clipId}（${item.reason}）`).join('；');
+    const remainingNote =
+      remainingClipIds.length > 0
+        ? `；已停止后续 ${remainingClipIds.length} 句（${remainingClipIds.join('、')}），可将未完成片段传入 clipIds 续配`
+        : '';
+    const message = `已完成 ${synthesizedClipIds.length} 句，失败 ${failedClips.length} 句：${failureSummary}${remainingNote}`;
+    return {
+      card,
+      synthesizedClipIds,
+      durationByClip: Object.fromEntries(durations),
+      visualSynced,
+      failedClips,
+      ...(remainingClipIds.length > 0 ? { remainingClipIds } : {}),
+      message,
+    };
+  }
   return { card, synthesizedClipIds, durationByClip: Object.fromEntries(durations), visualSynced };
 }
 

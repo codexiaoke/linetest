@@ -267,12 +267,14 @@ it('静音排时可撤销，竖屏提示随作品清理，双语字幕及 FFmpeg
       const config = new AppConfigStore(join(root, 'config'));
       expect(config.read().ffmpegPath).toBe(ffmpegPath);
       await host.dispatch({ type: 'start_export' });
-      expect(exportWork.mock.calls[0]?.[6]).toEqual({ ffmpegPath });
+      expect(exportWork.mock.calls[0]?.[6]).toMatchObject({ ffmpegPath });
+      expect(exportWork.mock.calls[0]?.[6]?.heartbeat).toEqual(expect.any(Function));
       await host.dispatch({ type: 'set_ffmpeg_path', path: null });
       expect(host.getSnapshot().ffmpegPath).toBeNull();
       expect(config.read().ffmpegPath).toBeUndefined();
       await host.dispatch({ type: 'start_export' });
-      expect(exportWork.mock.calls[1]?.[6]).toEqual({ ffmpegPath: null });
+      expect(exportWork.mock.calls[1]?.[6]).toMatchObject({ ffmpegPath: null });
+      expect(exportWork.mock.calls[1]?.[6]?.heartbeat).toEqual(expect.any(Function));
       await host.dispatch({ type: 'close_work' });
       expect(host.getSnapshot().portraitWarnings).toEqual([]);
       await host.dispatch({ type: 'open_work', directory });

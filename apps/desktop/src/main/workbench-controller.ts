@@ -104,7 +104,7 @@ import {
   resolveExecutable,
   type AgentResolutionOptions,
 } from './agent-process.js';
-import { JobQueue } from './job-queue.js';
+import { EXPORT_STALL_TIMEOUT_MS, GENERATE_MEDIA_TIMEOUT_MS, JobQueue } from './job-queue.js';
 import { OPENAI_SPEECH_PLUGIN_ID, PluginHost } from './plugin-host.js';
 import {
   coreDomain,
@@ -296,6 +296,7 @@ interface HostOptions {
       ffmpegPath: string | null;
       clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
       stagedSources?: ReadonlyMap<string, string>;
+      heartbeat?: () => void;
     },
   ) => Promise<string>;
 }
@@ -2224,34 +2225,43 @@ export class WorkbenchHostController {
         throw new Error('目标片段已定稿');
     };
     assertTargetCanGenerate();
-    queue.enqueue({ title: '生成媒体素材', kind: 'generate' }, async (signal) => {
-      // 任务排队期间也可能定稿，真正调用生成插件前以当前作品复核。
-      assertTargetCanGenerate();
-      const media = await this.pluginHost.generateMedia(req.pluginId, req.prompt, signal);
-      await this.sequence(async () => {
-        this.assertOpen(current, signal);
-        const work = repo.work;
-        const ingested = await ingestGeneratedMedia(repo.directory, work, media);
-        try {
+    // 外部生成式媒体接口为单次请求-响应模型、无增量进度回调，采用 10 分钟总时长上限覆盖慢速排队与高分辨率生成。
+    queue.enqueue(
+      { title: '生成媒体素材', kind: 'generate' },
+      async (signal) => {
+        // 任务排队期间也可能定稿，真正调用生成插件前以当前作品复核。
+        assertTargetCanGenerate();
+        const media = await this.pluginHost.generateMedia(req.pluginId, req.prompt, signal);
+        await this.sequence(async () => {
           this.assertOpen(current, signal);
-          if (repo.work !== work) throw new Error('素材登记期间作品已修改，请重试');
-          const proposal = EditProposalSchema.parse({
-            summary: req.clipId ? '添加生成素材候选' : '将生成素材加入时间轴',
-            commands: this.generatedMediaCommands(editor, ingested.asset, req.clipId),
-          });
-          const withAsset = WorkDocumentSchema.parse(editor.domain.apply(work, ingested.commands));
-          editor.domain.propose(withAsset, proposal);
-          editor.command(ingested.commands);
-          editor.propose(proposal, { requireReview: true });
-        } catch (error) {
-          if (
-            !repo.work.assets.some((asset) => asset.location.path === ingested.asset.location.path)
-          )
-            ingested.discard?.();
-          throw error;
-        }
-      });
-    });
+          const work = repo.work;
+          const ingested = await ingestGeneratedMedia(repo.directory, work, media);
+          try {
+            this.assertOpen(current, signal);
+            if (repo.work !== work) throw new Error('素材登记期间作品已修改，请重试');
+            const proposal = EditProposalSchema.parse({
+              summary: req.clipId ? '添加生成素材候选' : '将生成素材加入时间轴',
+              commands: this.generatedMediaCommands(editor, ingested.asset, req.clipId),
+            });
+            const withAsset = WorkDocumentSchema.parse(
+              editor.domain.apply(work, ingested.commands),
+            );
+            editor.domain.propose(withAsset, proposal);
+            editor.command(ingested.commands);
+            editor.propose(proposal, { requireReview: true });
+          } catch (error) {
+            if (
+              !repo.work.assets.some(
+                (asset) => asset.location.path === ingested.asset.location.path,
+              )
+            )
+              ingested.discard?.();
+            throw error;
+          }
+        });
+      },
+      { timeout: { kind: 'total', ms: GENERATE_MEDIA_TIMEOUT_MS } },
+    );
   }
   private generatedMediaCommands(
     editor: WorkEditor,
@@ -3594,9 +3604,13 @@ export class WorkbenchHostController {
             kind: 'export',
             snapshotId: snapshot.id,
           },
-          (signal, progress) =>
-            run(work, preset, req.outputPath, signal, progress, repo.directory, { ffmpegPath }),
+          (signal, progress, heartbeat) =>
+            run(work, preset, req.outputPath, signal, progress, repo.directory, {
+              ffmpegPath,
+              heartbeat,
+            }),
           (path) => path,
+          { timeout: { kind: 'stall', ms: EXPORT_STALL_TIMEOUT_MS } },
         );
         return;
       }

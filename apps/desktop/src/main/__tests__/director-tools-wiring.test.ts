@@ -767,7 +767,7 @@ it('批量配音拒绝造成片段、特效或原语动作的跨轨词锚失效'
   expect(existsSync(join(f.directory, '.linetest/pending-audio'))).toBe(false);
 });
 
-it('批量合成中途失败未留下待审 WAV，成功制卡只在接受时登记正式音频', async () => {
+it('批量合成首句失败未留下待审 WAV；中途部分失败保留已完成句子的修改卡并在接受时归档', async () => {
   const f = await openWork();
   await f.command([
     narration('a', '第一句。', 0, 60_000),
@@ -775,14 +775,30 @@ it('批量合成中途失败未留下待审 WAV，成功制卡只在接受时登
   ]);
   const original = f.manifest();
   const pending = join(f.directory, '.linetest/pending-audio');
-  f.synthesizer.mockResolvedValueOnce(wave(12)).mockRejectedValueOnce(new Error('第二句合成失败'));
-  await expect(f.call('batch_synthesize_narration', {})).rejects.toThrow('第二句合成失败');
+  f.synthesizer.mockRejectedValueOnce(new Error('首句合成失败'));
+  await expect(f.call('batch_synthesize_narration', {})).rejects.toThrow(
+    '已完成 0 句，失败 1 句：a（首句合成失败）',
+  );
   expect(existsSync(pending)).toBe(false);
   expect(f.manifest()).toBe(original);
-  const { card } = await f.call('batch_synthesize_narration', {});
-  expect(readdirSync(pending)).toHaveLength(2);
+
+  // 首句成功、第二句失败时保留第一句并产出待审修改卡，同时返回失败句子与原因。
+  f.synthesizer.mockResolvedValueOnce(wave(12)).mockRejectedValueOnce(new Error('第二句合成失败'));
+  const partial = await f.call('batch_synthesize_narration', {});
+  expect(partial.synthesizedClipIds).toEqual(['a']);
+  expect(partial.failedClips).toEqual([{ clipId: 'b', reason: '第二句合成失败' }]);
+  expect(partial.message).toContain('已完成 1 句，失败 1 句：b（第二句合成失败）');
+  expect(readdirSync(pending)).toHaveLength(1);
   expect(readdirSync(join(f.directory, 'assets')).sort()).toEqual(['captures', 'generated']);
-  await f.review(card.cardId, 'accept');
+  await f.review(partial.card.cardId, 'accept');
+  expect(readdirSync(pending)).toEqual([]);
+  expect(f.work().assets).toHaveLength(1);
+
+  // 接受第一句后再次不传 clipIds，默认自动续配剩余未配音的第二句。
+  const rest = await f.call('batch_synthesize_narration', {});
+  expect(rest.synthesizedClipIds).toEqual(['b']);
+  expect(rest.failedClips).toBeUndefined();
+  await f.review(rest.card.cardId, 'accept');
   expect(readdirSync(pending)).toEqual([]);
   const assets = f.work().assets;
   expect(assets).toHaveLength(2);

@@ -57,7 +57,11 @@ import { transpileCustomSceneSource } from './custom-scene-compiler.js';
 import { getEditingGuide } from './editing-guide.js';
 import { safeExportTitle } from './export-path.js';
 import { runExportPreflight } from './export-preflight.js';
-import type { JobQueue } from './job-queue.js';
+import {
+  BATCH_NARRATION_SENTENCE_TIMEOUT_MS,
+  EXPORT_STALL_TIMEOUT_MS,
+  type JobQueue,
+} from './job-queue.js';
 import { encodeInspectionImage } from './offscreen-renderer.js';
 import type { FrameInspectorPort } from './ports.js';
 import { buildSceneTemplate } from './scene-templates.js';
@@ -115,6 +119,8 @@ export interface VideoToolServices {
     },
     signal: AbortSignal,
   ) => { options: GenerateNarrationOptions; synthesizer?: TtsSynthesizer | undefined };
+  /** 可选：覆盖批量/单句配音的单句超时上限（毫秒），默认 120 秒。 */
+  narrationSentenceTimeoutMs?: number;
   defaultExportPreset?: () => ExportPreset;
   saveExportSnapshot?: (label: string) => void;
   exportWork?: (
@@ -127,6 +133,7 @@ export interface VideoToolServices {
     options?: {
       clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
       stagedSources?: ReadonlyMap<string, string>;
+      heartbeat?: () => void;
     },
   ) => Promise<string>;
 }
@@ -1341,12 +1348,17 @@ export async function videoTool(
     case 'batch_synthesize_narration':
     case 'synthesize_narration': {
       const p = VideoToolSchemas[name].input.parse(input);
+      const isSingle = 'clipId' in p;
+      const sentenceTimeoutMs =
+        services.narrationSentenceTimeoutMs ?? BATCH_NARRATION_SENTENCE_TIMEOUT_MS;
+      // 队列无进展看门狗略宽于单句超时，确保单句卡死时由单句超时先触发并保留已完成句子的修改卡。
+      const stallTimeoutMs = sentenceTimeoutMs + 15_000;
       const job = queue.enqueue(
         {
           kind: 'generate',
-          title: 'clipId' in p ? `合成旁白配音 ${p.clipId}` : '批量合成旁白配音',
+          title: isSingle ? `合成旁白配音 ${p.clipId}` : '批量合成旁白配音',
         },
-        async (signal) => {
+        async (signal, progress, heartbeat) => {
           if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
           if (p.profileId !== undefined && !services.narrationOptions)
             throw new Error('找不到指定的语音配置档');
@@ -1357,16 +1369,22 @@ export async function videoTool(
           const synthOptions = {
             ...options,
             signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
+            sentenceTimeoutMs: options.sentenceTimeoutMs ?? sentenceTimeoutMs,
             summary: p.summary,
             ...(p.speed !== undefined && { speed: p.speed }),
             ...(p.retimeStrategy && { retimeStrategy: p.retimeStrategy }),
           };
-          return 'clipId' in p
+          return isSingle
             ? VideoToolSchemas.synthesize_narration.output.parse(
                 await synthesizeNarrationDraft(
                   editor,
                   p.clipId,
-                  { ...synthOptions, text: p.text, takeLabel: p.takeLabel },
+                  {
+                    ...synthOptions,
+                    text: p.text,
+                    takeLabel: p.takeLabel,
+                    onSentenceComplete: heartbeat,
+                  },
                   synthesizer,
                 ),
               )
@@ -1377,10 +1395,23 @@ export async function videoTool(
                     ...synthOptions,
                     clipIds: p.clipIds,
                     syncVisualTrack: p.syncVisualTrack,
+                    onProgress: progress,
+                    onHeartbeat: heartbeat,
                   },
                   synthesizer,
                 ),
               );
+        },
+        undefined,
+        {
+          timeout: { kind: 'stall', ms: stallTimeoutMs },
+          timeoutMessage: (policy) => {
+            const duration =
+              policy.ms >= 1000
+                ? `${Math.max(1, Math.round(policy.ms / 1000))} 秒`
+                : `${policy.ms} 毫秒`;
+            return isSingle ? `语音合成 ${duration}无进展` : `批量配音 ${duration}无进展`;
+          },
         },
       );
       const cancel = () => queue.cancel(job.id);
@@ -1461,8 +1492,10 @@ export async function videoTool(
       const runExport = services.exportWork;
       const job = queue.enqueue(
         { kind: 'export', title: `导出成片 ${work.metadata.title}` },
-        (signal, progress) =>
-          runExport(work, preset, target, signal, progress, editor.repo.directory),
+        (signal, progress, heartbeat) =>
+          runExport(work, preset, target, signal, progress, editor.repo.directory, { heartbeat }),
+        (path) => path,
+        { timeout: { kind: 'stall', ms: EXPORT_STALL_TIMEOUT_MS } },
       );
       const cancel = () => queue.cancel(job.id);
       request.addEventListener('abort', cancel, { once: true });

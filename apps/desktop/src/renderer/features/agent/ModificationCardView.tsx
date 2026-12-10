@@ -43,12 +43,18 @@ const EFFECT_LABELS = {
   gain: '音量增益',
 };
 
-interface CommandPresentation {
+export interface CommandPresentation {
   group: string;
   tag: string;
   tone?: 'add' | 'remove' | 'accent';
+  /** 核心动作描述：排在片段标题之前且不加省略号截断，窄右栏下始终完整可读。 */
+  action?: string;
+  /** 涉及的目标对象（如片段标题或轨道），空间不足时单行省略并在 title 中保留完整文本。 */
   target: string;
+  /** 紧凑右对齐元信息（如时间区间、画幅、色值等短标记）。 */
   detail?: string;
+  /** 独立换行的次级说明（如模板 take 名称、候选/特效 ID、播放与混音细节），不挤占主行宽度。 */
+  subDetail?: string;
 }
 
 function formatSec(ticks: number): string {
@@ -111,7 +117,8 @@ export function describeCommand(
         group: '画幅',
         tag: '画幅',
         tone: 'accent',
-        target: `切换为 ${cmd.aspectRatio}`,
+        action: `切换为 ${cmd.aspectRatio}`,
+        target: '',
       };
     case 'set_visual_theme':
       return {
@@ -129,7 +136,9 @@ export function describeCommand(
         group: '新候选',
         tag: '新候选',
         tone: 'add',
-        target: `${clipName(cmd.clipId)} · ${cmd.take.label}`,
+        action: '新增候选',
+        target: `片段 ${clipName(cmd.clipId)}`,
+        subDetail: cmd.take.label,
       };
     case 'switch_take':
       return {
@@ -137,7 +146,7 @@ export function describeCommand(
         tag: '切换候选',
         tone: 'accent',
         target: clipName(cmd.clipId),
-        detail: cmd.takeId,
+        subDetail: cmd.takeId,
       };
     case 'remove_take':
       return {
@@ -145,7 +154,7 @@ export function describeCommand(
         tag: '删候选',
         tone: 'remove',
         target: clipName(cmd.clipId),
-        detail: cmd.takeId,
+        subDetail: cmd.takeId,
       };
     case 'set_anchor':
       return {
@@ -180,7 +189,8 @@ export function describeCommand(
         group: '特效',
         tag: adding ? '特效' : '改特效',
         tone: adding ? 'add' : 'accent',
-        target: `${clipName(cmd.clipId)} · ${label}`,
+        action: label,
+        target: clipName(cmd.clipId),
         detail: formatRange(effect.range.startTick, effect.range.endTick),
       };
     }
@@ -190,7 +200,7 @@ export function describeCommand(
         tag: '删特效',
         tone: 'remove',
         target: clipName(cmd.clipId),
-        detail: cmd.effectId,
+        subDetail: cmd.effectId,
       };
     case 'add_transition':
     case 'update_transition': {
@@ -204,7 +214,8 @@ export function describeCommand(
         group: '转场',
         tag: adding ? '转场' : '改转场',
         tone: adding ? 'add' : 'accent',
-        target: `${direction}${TRANSITION_LABELS[t.kind]}（${clipName(t.fromClipId)} → ${clipName(t.toClipId)}）`,
+        action: `${direction}${TRANSITION_LABELS[t.kind]}`,
+        target: `${clipName(t.fromClipId)} → ${clipName(t.toClipId)}`,
         detail: formatSec(t.durationTicks),
       };
     }
@@ -221,7 +232,7 @@ export function describeCommand(
         tag: '原语',
         tone: 'accent',
         target: clipName(cmd.clipId),
-        detail: cmd.object.id,
+        subDetail: cmd.object.id,
       };
     case 'add_annotation':
       return {
@@ -254,16 +265,17 @@ export function describeCommand(
         group: '声音',
         tag: '轨道混音',
         target: cmd.trackId,
-        ...(changes.length > 0 && { detail: changes.join(' · ') }),
+        ...(changes.length > 0 && { subDetail: changes.join(' · ') }),
       };
     }
     case 'set_audio_mix':
       return {
         group: '声音',
         tag: '作品混音',
-        target: cmd.audioMix.duckingEnabled
+        action: cmd.audioMix.duckingEnabled
           ? `启用人声闪避 · ${cmd.audioMix.duckingGainDb} dB`
           : '关闭人声闪避',
+        target: '',
       };
     case 'set_pronunciation_dict':
       return {
@@ -285,7 +297,7 @@ export function describeCommand(
         group: '媒体播放',
         tag: '播放设置',
         target: clipName(cmd.clipId),
-        detail,
+        subDetail: detail,
       };
     }
   }
@@ -298,8 +310,8 @@ function matchSceneTemplateFromPath(path: string) {
 
 /**
  * 将修改卡的命令序列转译为面向创作者的变更明细：
- * 成对的模板原位替换（add_take + switch_take）合并为一条「片段 X 新增模板 take 并切换」说明，
- * 避免拆成两行无上下文的候选 ID。
+ * 成对的模板原位替换（add_take + switch_take）合并为一条结构化说明，
+ * 核心动作「新增模板 take 并切换」置于首行永不截断，片段标题独立截断，模板 take 名称换行展示为次级文字。
  */
 export function describeCommands(
   commands: readonly Card['commands'][number][],
@@ -324,8 +336,9 @@ export function describeCommands(
           group: '替换模板',
           tag: '替换模板',
           tone: 'accent',
-          target: `片段 ${clipName(cmd.clipId)} 新增模板 take 并切换`,
-          detail: cmd.take.label || template.label,
+          action: '新增模板 take 并切换',
+          target: `片段 ${clipName(cmd.clipId)}`,
+          subDetail: cmd.take.label || template.label,
         });
         i += 1;
         continue;
@@ -354,14 +367,39 @@ function CommandDetailBody({
   return (
     <div className={m.commandList} role="list">
       {described.map((row, idx) => (
-        <div key={idx} className={m.commandRow} role="listitem">
-          <span className={m.cmdTag} data-kind={row.tone}>
-            {row.tag}
-          </span>
-          <span className={m.cmdTarget} title={row.target}>
-            {row.target}
-          </span>
-          {row.detail && <span className={m.cmdDetail}>{row.detail}</span>}
+        <div
+          key={idx}
+          className={m.commandRow}
+          data-stacked={row.action || row.subDetail ? 'true' : undefined}
+          role="listitem"
+        >
+          <div className={m.cmdPrimary}>
+            <span className={m.cmdTag} data-kind={row.tone}>
+              {row.tag}
+            </span>
+            {row.action ? (
+              <span className={m.cmdAction}>{row.action}</span>
+            ) : (
+              <span className={m.cmdTarget} title={row.target}>
+                {row.target}
+              </span>
+            )}
+            {row.detail && (
+              <span className={m.cmdDetail} title={row.detail}>
+                {row.detail}
+              </span>
+            )}
+          </div>
+          {row.action && row.target && (
+            <div className={m.cmdTargetLine} title={row.target}>
+              {row.target}
+            </div>
+          )}
+          {row.subDetail && (
+            <div className={m.cmdSubDetail} title={row.subDetail}>
+              {row.subDetail}
+            </div>
+          )}
         </div>
       ))}
       {stagingScenePaths.length > 0 && (
@@ -369,7 +407,7 @@ function CommandDetailBody({
           {stagingScenePaths.map((path) => (
             <code key={path} className={m.stagingPath} title={path}>
               <Icon icon={FileScriptIcon} size={11} />
-              <span>{path}</span>
+              <span className={m.stagingPathText}>{path}</span>
             </code>
           ))}
         </div>

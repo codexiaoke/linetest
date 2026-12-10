@@ -978,7 +978,7 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
     }
   });
 
-  it('多阶段 stages：严格校验（含阶段序号中文报错与最多 8 阶段）、时间选择、阶段局部 beats 与 0.45s 交叉淡化乱序确定性', () => {
+  it('多阶段 stages：严格校验（含阶段序号中文报错与最多 8 阶段）、时间选择、阶段局部 beats、0.3s dip 过渡无叠影与乱序确定性', async () => {
     const stageA = {
       title: '阶段一：接受低估词阴',
       categories: ['晴', '阴'],
@@ -1067,33 +1067,66 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
       expect(tooMany.message).toContain('最多允许 8 个阶段');
     }
 
-    // 5. 阶段选择与交叉淡化纯函数断言
+    // 5. 阶段选择与 0.3s dip 过渡纯函数断言（前半淡出、谷底 alpha=0 纯底板、后半淡入）
     const stStart = resolvePrincipleStageAtTime(validStages.stages, 2.0, 18);
     expect(stStart.activeIndex).toBe(0);
-    expect(stStart.outgoingIndex).toBeNull();
+    expect(stStart.visibleIndex).toBe(0);
+    expect(stStart.phase).toBe('steady');
+    expect(stStart.alpha).toBe(1);
     expect(stStart.activeLocalTimeSec).toBeCloseTo(2.0, 6);
 
-    const stFade = resolvePrincipleStageAtTime(validStages.stages, 6.225, 18);
-    expect(stFade.activeIndex).toBe(1);
-    expect(stFade.outgoingIndex).toBe(0);
-    expect(stFade.activeLocalTimeSec).toBeCloseTo(0.225, 6);
-    expect(stFade.crossfadeAlpha).toBeGreaterThan(0.4);
-    expect(stFade.crossfadeAlpha).toBeLessThan(0.6);
+    const stFadeOut = resolvePrincipleStageAtTime(validStages.stages, 6.066, 18);
+    expect(stFadeOut.activeIndex).toBe(1);
+    expect(stFadeOut.visibleIndex).toBe(0);
+    expect(stFadeOut.phase).toBe('fade_out');
+    expect(stFadeOut.alpha).toBeGreaterThan(0.4);
+    expect(stFadeOut.alpha).toBeLessThan(0.6);
+
+    const stDipFloor = resolvePrincipleStageAtTime(validStages.stages, 6.15, 18);
+    expect(stDipFloor.activeIndex).toBe(1);
+    expect(stDipFloor.visibleIndex).toBeNull();
+    expect(stDipFloor.phase).toBe('dip_floor');
+    expect(stDipFloor.alpha).toBe(0);
+
+    const stFadeIn = resolvePrincipleStageAtTime(validStages.stages, 6.234, 18);
+    expect(stFadeIn.activeIndex).toBe(1);
+    expect(stFadeIn.visibleIndex).toBe(1);
+    expect(stFadeIn.phase).toBe('fade_in');
+    expect(stFadeIn.alpha).toBeGreaterThan(0.4);
+    expect(stFadeIn.alpha).toBeLessThan(0.6);
 
     const stAfter = resolvePrincipleStageAtTime(validStages.stages, 8.8, 18);
     expect(stAfter.activeIndex).toBe(1);
-    expect(stAfter.outgoingIndex).toBeNull();
+    expect(stAfter.visibleIndex).toBe(1);
+    expect(stAfter.phase).toBe('steady');
+    expect(stAfter.alpha).toBe(1);
     expect(stAfter.activeLocalTimeSec).toBeCloseTo(2.8, 6);
 
-    // 6. 端到端渲染：阶段局部 beats 生效 + 交叉淡化同时绘制前后两阶段 + 乱序抽帧逐指令一致
+    // 6. 端到端渲染：阶段局部 beats 生效 + dip 过渡任意帧至多只绘制一个阶段（零叠影）+ 乱序抽帧逐指令一致
     const built = buildPrincipleTemplate('principle_distribution_compare', validStages);
     const transpiled = transpileCustomSceneSource(built.code, 'scenes/staged_dist.ts', 'canvas2d');
     const mod = compileCustomSceneModule(transpiled, 'canvas2d');
+    const fps = { numerator: 30, denominator: 1 };
+    const totalFrames = 540; // 18 秒
+    const buildCtxBase = (localFrame: number) => ({
+      frameIndex: localFrame,
+      localFrame,
+      totalFrames,
+      progress: localFrame / (totalFrames - 1),
+      timeSec: localFrame / 30,
+      width: 1920,
+      height: 1080,
+      fps,
+      theme: DARK_THEME,
+      props: built.defaultProps,
+      motion: MOTION_TOOLKIT,
+      rand: createDeterministicRng(`staged:${localFrame}`),
+      assets: {},
+    });
     const runFrame = (localFrame: number) => {
       const recorder = createRecordingCanvas2D();
-      const fps = { numerator: 30, denominator: 1 };
-      const totalFrames = 540; // 18 秒
       mod.renderFrame({
+        ...buildCtxBase(localFrame),
         ctx2d: recorder.ctx2d,
         clear: (color?: string) => {
           recorder.ctx2d.clearRect(0, 0, 1920, 1080);
@@ -1104,22 +1137,12 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
         },
         drawIcon: () => {},
         icons: [],
-        frameIndex: localFrame,
-        localFrame,
-        totalFrames,
-        progress: localFrame / (totalFrames - 1),
-        timeSec: localFrame / 30,
-        width: 1920,
-        height: 1080,
-        fps,
-        theme: DARK_THEME,
-        props: built.defaultProps,
-        motion: MOTION_TOOLKIT,
-        rand: createDeterministicRng(`staged:${localFrame}`),
-        assets: {},
       });
-      return { trace: JSON.stringify(recorder.ops), texts: recorder.texts };
+      return { trace: JSON.stringify(recorder.ops), ops: recorder.ops, texts: recorder.texts };
     };
+    const measureAt = (localFrame: number) =>
+      (mod.measureElements?.(buildCtxBase(localFrame)) as
+        readonly { readonly id: string }[] | undefined) ?? [];
 
     // 阶段 1（t=3s -> F90）仅含阶段 1 标题与高亮注释
     const f1 = runFrame(90);
@@ -1127,10 +1150,131 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
     expect(f1.texts.join(' ')).toContain('直接全收阴');
     expect(f1.texts.join(' ')).not.toContain('阶段二：高估晴 50%');
 
-    // 交叉淡化中点（t=6.2s -> F186）同时含阶段 1 与阶段 2 标题
-    const fCross = runFrame(186);
-    expect(fCross.texts.join(' ')).toContain('阶段一：接受低估词阴');
-    expect(fCross.texts.join(' ')).toContain('阶段二：高估晴 50%');
+    // 遍历两次过渡窗口（6.0s± 与 12.0s±）内全部帧：任意帧至多只有一个阶段可见，绝无双标题叠影
+    for (let f = 178; f <= 192; f += 1) {
+      const res = runFrame(f);
+      const joined = res.texts.join(' ');
+      const hasS0 = joined.includes('阶段一：接受低估词阴');
+      const hasS1 = joined.includes('阶段二：高估晴 50%');
+      expect(hasS0 && hasS1, `F${f} 不得同时绘制阶段一与阶段二`).toBe(false);
+    }
+    for (let f = 358; f <= 372; f += 1) {
+      const res = runFrame(f);
+      const joined = res.texts.join(' ');
+      const hasS1 = joined.includes('阶段二：高估晴 50%');
+      const hasS2 = joined.includes('阶段三：正残差归一化');
+      expect(hasS1 && hasS2, `F${f} 不得同时绘制阶段二与阶段三`).toBe(false);
+    }
+
+    // 淡出中点（t=6.067s -> F182）：仅含阶段 1，且 measureElements 仅上报阶段 0
+    const fFadeOut = runFrame(182);
+    expect(fFadeOut.texts.join(' ')).toContain('阶段一：接受低估词阴');
+    expect(fFadeOut.texts.join(' ')).not.toContain('阶段二：高估晴 50%');
+    expect(measureAt(182).map((el) => el.id)).toEqual([
+      'principle_stage_0_header',
+      'principle_stage_0_main',
+    ]);
+
+    // Dip 谷底最暗点（t=6.133s -> F184）：零前景文字，背景底板保持绘制（不闪黑），measureElements 返回空列表
+    const fDipFloor = runFrame(184);
+    expect(fDipFloor.texts).toEqual([]);
+    expect(fDipFloor.ops.some((entry) => entry.op === 'fillRect')).toBe(true);
+    expect(measureAt(184)).toEqual([]);
+
+    // 淡入中点（t=6.233s -> F187）：仅含阶段 2，且 measureElements 仅上报阶段 1
+    const fFadeIn = runFrame(187);
+    expect(fFadeIn.texts.join(' ')).toContain('阶段二：高估晴 50%');
+    expect(fFadeIn.texts.join(' ')).not.toContain('阶段一：接受低估词阴');
+    expect(measureAt(187).map((el) => el.id)).toEqual([
+      'principle_stage_1_header',
+      'principle_stage_1_main',
+    ]);
+
+    // 验证 dip 谷底在叠加轨 + 2 行字幕下通过 inspectFrameLayout 零误报
+    const baseStaged = coreDomain.create('多阶段 dip 质检', '16:9');
+    const overlayStagedWork: WorkDocument = {
+      ...baseStaged,
+      fps,
+      visualTheme: {
+        ...DARK_THEME,
+        subtitleStyle: 'cinema',
+      },
+      tracks: [
+        {
+          id: 'overlay',
+          kind: 'overlay',
+          title: '叠加',
+          clips: [
+            {
+              id: 'staged-clip',
+              title: '三阶段分布对比',
+              range: { startTick: 0, endTick: 1_080_000 },
+              activeTakeId: 't1',
+              takes: [
+                {
+                  id: 't1',
+                  label: 'staged',
+                  payload: {
+                    kind: 'custom_scene',
+                    path: 'scenes/staged_dist.ts',
+                    runtime: 'canvas2d',
+                    props: built.defaultProps,
+                  },
+                },
+              ],
+              cues: [],
+              effects: [],
+              aspectOverrides: {},
+              locks: { locked: false, elementIds: [] },
+              provenance: [],
+            },
+          ],
+        },
+        {
+          id: 'voice',
+          kind: 'voice',
+          title: '旁白',
+          clips: [
+            {
+              id: 'voice-sub',
+              title: '字幕',
+              range: { startTick: 0, endTick: 1_080_000 },
+              activeTakeId: 'vt1',
+              takes: [
+                {
+                  id: 'vt1',
+                  label: 'v',
+                  payload: {
+                    kind: 'narration',
+                    text: '这是第一行双行字幕测试\n这是第二行验证谷底无误报',
+                    words: [],
+                  },
+                },
+              ],
+              cues: [],
+              effects: [],
+              aspectOverrides: {},
+              locks: { locked: false, elementIds: [] },
+              provenance: [],
+            },
+          ],
+        },
+      ],
+    };
+    const preparedStaged = await prepareWorkScenes(
+      overlayStagedWork,
+      resolveTimeline(overlayStagedWork),
+    );
+    for (const checkFrame of [182, 184, 187]) {
+      const evaluated = evalFrame(
+        preparedStaged,
+        checkFrame,
+        { aspectRatio: '16:9', widthPx: 1920, heightPx: 1080 },
+        {},
+        { 'scenes/staged_dist.ts': transpiled },
+      );
+      expect(inspectFrameLayout(evaluated), `叠加轨 F${checkFrame} 质检零误报`).toEqual([]);
+    }
 
     // 阶段 2 局部 beats 校验：stageB 的 highlight 在局部 2.5s（全局 8.5s -> F255）揭示
     const f2BeforeHl = runFrame(225); // t=7.5s, 局部 1.5s < 2.5s
@@ -1139,10 +1283,12 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
     const f2AfterHl = runFrame(270); // t=9.0s, 局部 3.0s > 2.5s
     expect(f2AfterHl.texts.join(' ')).toContain('按 p/q = 50% 接受晴');
 
-    // 乱序抽帧（F450 -> F186 -> F90 -> F186）与原结果逐字节一致
+    // 乱序抽帧（F450 -> F187 -> F184 -> F182 -> F90 -> F187 -> F184 -> F182）与原结果逐字节一致
     const f3 = runFrame(450);
     expect(f3.texts.join(' ')).toContain('阶段三：正残差归一化');
-    expect(runFrame(186).trace).toBe(fCross.trace);
+    expect(runFrame(187).trace).toBe(fFadeIn.trace);
+    expect(runFrame(184).trace).toBe(fDipFloor.trace);
+    expect(runFrame(182).trace).toBe(fFadeOut.trace);
     expect(runFrame(90).trace).toBe(f1.trace);
     expect(runFrame(450).trace).toBe(f3.trace);
 

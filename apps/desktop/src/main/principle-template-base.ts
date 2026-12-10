@@ -7,11 +7,16 @@
  * 彻底消除子模块反向引用注册表引发的 ESM 循环依赖与重复拷贝。
  */
 
-import { PRINCIPLE_STAGE_CROSSFADE_SEC, type AspectRatio } from '@linetest/contracts';
+import { PRINCIPLE_STAGE_DIP_SEC, type AspectRatio } from '@linetest/contracts';
 import { computeSubtitleOccupiedBounds } from '@linetest/scene-runtime';
 
 /** 模板安全区下沿与 2 行字幕上沿之间的最小视觉呼吸间距（1080p 短边基准像素）。 */
 export const PRINCIPLE_SUBTITLE_GAP_PX = 24;
+
+/** dip 过渡中旧阶段淡出结束的比例点（前半段淡出，保留对称纯底板谷底，避免任意帧两阶段叠影）。 */
+export const PRINCIPLE_STAGE_DIP_OUT_END_RATIO = 0.44;
+/** dip 过渡中新阶段淡入开始的比例点（后半段淡入，与淡出段严格互斥）。 */
+export const PRINCIPLE_STAGE_DIP_IN_START_RATIO = 0.56;
 
 /** 二维矩形包围盒，用于布局计算与安全区单元测试。 */
 export interface PrincipleRect {
@@ -42,16 +47,30 @@ export interface PrincipleLayoutGrid {
   readonly main: PrincipleRect;
 }
 
-/** 多阶段原理模板在任意时刻 `timeSec` 的确定性求值结果。 */
+/** 多阶段原理模板在任意时刻 `timeSec` 的确定性 dip 过渡求值结果（任意帧至多只显示一个阶段）。 */
 export interface ResolvedPrincipleStageState {
+  /** 逻辑上已进入的当前阶段索引（`t >= stages[activeIndex].at` 的最大索引）。 */
   readonly activeIndex: number;
+  /** 逻辑当前阶段内的局部时刻（秒，相对该阶段 `at`）。 */
   readonly activeLocalTimeSec: number;
+  /** 逻辑当前阶段的总时长（秒）。 */
   readonly activeDurationSec: number;
-  readonly outgoingIndex: number | null;
-  readonly outgoingLocalTimeSec: number;
-  readonly outgoingDurationSec: number;
-  /** 入场阶段的混合透明度（非交叉淡化时段恒为 1，淡化期间平滑从 0 过渡至 1）。 */
-  readonly crossfadeAlpha: number;
+  /**
+   * 本帧唯一可见并绘制的阶段索引：
+   * - `steady`：`activeIndex`（`alpha = 1`）；
+   * - `fade_out`：`activeIndex - 1`（旧阶段定格淡出，`alpha` 由 1 缓动降至 0）；
+   * - `dip_floor`：`null`（过渡谷底最暗点，`alpha = 0`，仅留背景底板不绘制任何阶段前景）；
+   * - `fade_in`：`activeIndex`（新阶段淡入，`alpha` 由 0 缓动升至 1）。
+   */
+  readonly visibleIndex: number | null;
+  /** 当前可见阶段的局部时刻（秒）；`visibleIndex === null` 时为 0。 */
+  readonly visibleLocalTimeSec: number;
+  /** 当前可见阶段的总时长（秒）；`visibleIndex === null` 时为 0.5。 */
+  readonly visibleDurationSec: number;
+  /** 当前帧所处过渡相位。 */
+  readonly phase: 'steady' | 'fade_out' | 'dip_floor' | 'fade_in';
+  /** 当前可见阶段的前景透明度（`0..1`）；`dip_floor` 为 0，`steady` 为 1。 */
+  readonly alpha: number;
 }
 
 /** 由作品 `theme` 派生的完整语义调色板，兼容暗底与亮底成片主题的高对比度要求。 */
@@ -256,29 +275,33 @@ export function derivePrincipleTheme(theme: {
 }
 
 /**
- * 根据多阶段 `stages` 与当前片段相对时刻 `timeSec` 确定性选择当前阶段、阶段内局部时刻及交叉淡化权重。
- * 同一帧号乱序重复求值结果完全一致；若当前时刻处于相邻阶段切换窗口（默认 0.45 秒），
- * 则冻结上一阶段在其终止时刻的画面并按 smoothstep 平滑叠入新阶段。
+ * 根据多阶段 `stages` 与当前片段相对时刻 `timeSec` 确定性选择当前唯一可见阶段与 dip 过渡透明度。
+ * 同一帧号乱序重复求值结果完全一致；若当前时刻处于相邻阶段切换窗口（默认 0.3 秒），
+ * 则前半段定格淡出旧阶段、谷底仅保留稳定底板（不闪黑、无前景）、后半段缓动淡入新阶段，
+ * 严格保证任意时刻至多只有一个阶段的前景可见，彻底消除两套标题/图表叠影。
  */
 export function resolvePrincipleStageAtTime(
   stages: readonly { readonly at: number }[],
   timeSec: number,
   clipDurationSec: number,
-  crossfadeSec = PRINCIPLE_STAGE_CROSSFADE_SEC,
+  dipSec = PRINCIPLE_STAGE_DIP_SEC,
 ): ResolvedPrincipleStageState {
   const count = stages.length;
   const dur = Math.max(0.5, Number.isFinite(clipDurationSec) ? clipDurationSec : 6);
   const t = Math.max(0, Number.isFinite(timeSec) ? timeSec : 0);
   if (count <= 1) {
     const start0 = stages[0]?.at ?? 0;
+    const local0 = Math.max(0, t - start0);
+    const dur0 = Math.max(0.5, dur - start0);
     return {
       activeIndex: 0,
-      activeLocalTimeSec: Math.max(0, t - start0),
-      activeDurationSec: Math.max(0.5, dur - start0),
-      outgoingIndex: null,
-      outgoingLocalTimeSec: 0,
-      outgoingDurationSec: 0.5,
-      crossfadeAlpha: 1,
+      activeLocalTimeSec: local0,
+      activeDurationSec: dur0,
+      visibleIndex: 0,
+      visibleLocalTimeSec: local0,
+      visibleDurationSec: dur0,
+      phase: 'steady',
+      alpha: 1,
     };
   }
   let activeIndex = 0;
@@ -296,24 +319,74 @@ export function resolvePrincipleStageAtTime(
   const activeDurationSec = stageDur(activeIndex);
   const activeLocalTimeSec = Math.max(0, t - activeStart);
 
-  if (activeIndex > 0 && crossfadeSec > 0) {
+  if (activeIndex > 0 && dipSec > 0) {
     const prevIdx = activeIndex - 1;
     const prevStart = stages[prevIdx]?.at ?? 0;
     const prevDur = Math.max(0.05, activeStart - prevStart);
-    const fadeDur = Math.min(
-      crossfadeSec,
-      Math.max(0.05, Math.min(prevDur, activeDurationSec) * 0.5),
-    );
+    const dipDur = Math.min(dipSec, Math.max(0.05, Math.min(prevDur, activeDurationSec) * 0.5));
     const elapsed = t - activeStart;
-    if (elapsed >= 0 && elapsed < fadeDur) {
+    if (elapsed >= 0 && elapsed < dipDur) {
+      const fadeOutEnd = dipDur * PRINCIPLE_STAGE_DIP_OUT_END_RATIO;
+      const fadeInStart = dipDur * PRINCIPLE_STAGE_DIP_IN_START_RATIO;
+      if (elapsed < fadeOutEnd) {
+        const outAlpha = 1 - principleRamp(elapsed, 0, fadeOutEnd);
+        if (outAlpha > 0.001) {
+          return {
+            activeIndex,
+            activeLocalTimeSec,
+            activeDurationSec,
+            visibleIndex: prevIdx,
+            visibleLocalTimeSec: Math.max(0, activeStart - prevStart),
+            visibleDurationSec: stageDur(prevIdx),
+            phase: 'fade_out',
+            alpha: outAlpha,
+          };
+        }
+        return {
+          activeIndex,
+          activeLocalTimeSec,
+          activeDurationSec,
+          visibleIndex: null,
+          visibleLocalTimeSec: 0,
+          visibleDurationSec: 0.5,
+          phase: 'dip_floor',
+          alpha: 0,
+        };
+      }
+      if (elapsed <= fadeInStart) {
+        return {
+          activeIndex,
+          activeLocalTimeSec,
+          activeDurationSec,
+          visibleIndex: null,
+          visibleLocalTimeSec: 0,
+          visibleDurationSec: 0.5,
+          phase: 'dip_floor',
+          alpha: 0,
+        };
+      }
+      const inAlpha = principleRamp(elapsed, fadeInStart, dipDur);
+      if (inAlpha <= 0.001) {
+        return {
+          activeIndex,
+          activeLocalTimeSec,
+          activeDurationSec,
+          visibleIndex: null,
+          visibleLocalTimeSec: 0,
+          visibleDurationSec: 0.5,
+          phase: 'dip_floor',
+          alpha: 0,
+        };
+      }
       return {
         activeIndex,
         activeLocalTimeSec,
         activeDurationSec,
-        outgoingIndex: prevIdx,
-        outgoingLocalTimeSec: Math.max(0, activeStart - prevStart),
-        outgoingDurationSec: stageDur(prevIdx),
-        crossfadeAlpha: principleRamp(elapsed, 0, fadeDur),
+        visibleIndex: activeIndex,
+        visibleLocalTimeSec: activeLocalTimeSec,
+        visibleDurationSec: activeDurationSec,
+        phase: 'fade_in',
+        alpha: inAlpha,
       };
     }
   }
@@ -322,10 +395,11 @@ export function resolvePrincipleStageAtTime(
     activeIndex,
     activeLocalTimeSec,
     activeDurationSec,
-    outgoingIndex: null,
-    outgoingLocalTimeSec: 0,
-    outgoingDurationSec: 0.5,
-    crossfadeAlpha: 1,
+    visibleIndex: activeIndex,
+    visibleLocalTimeSec: activeLocalTimeSec,
+    visibleDurationSec: activeDurationSec,
+    phase: 'steady',
+    alpha: 1,
   };
 }
 

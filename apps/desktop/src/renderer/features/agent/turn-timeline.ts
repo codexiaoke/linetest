@@ -651,6 +651,64 @@ function computeElapsedMs(startIso?: string, endIso?: string): number | undefine
   return Math.max(0, e - s);
 }
 
+export type ModificationCardData = Extract<InteractiveCardView, { kind: 'modification' }>['card'];
+
+/** 单回合内交互卡的保序分段：仅折叠连续相邻的已接受/已拒绝修改卡，绝不跨卡重排。 */
+export type TurnCardSection =
+  | {
+      readonly kind: 'settled_group';
+      readonly key: string;
+      readonly cards: readonly ModificationCardData[];
+    }
+  | {
+      readonly kind: 'card';
+      readonly key: string;
+      readonly item: InteractiveCardView;
+    };
+
+/**
+ * 将单回合内的交互卡按原创建顺序切分为展示分段：
+ * - 仅将**连续相邻**的 `accepted` / `rejected` 修改卡合并为一个 `settled_group`，保留自动接受时的紧凑摘要体验；
+ * - 绝不把后创建的已处理卡提到早先创建的 `superseded` / `withdrawn` / `pending` 卡之前，
+ *   保证拒绝或接受任意卡片后，所有折叠行与待审卡的相对顺序始终稳定不翻转。
+ */
+export function buildTurnCardSections(cards: readonly InteractiveCardView[]): TurnCardSection[] {
+  const sections: TurnCardSection[] = [];
+  let pendingSettled: ModificationCardData[] = [];
+
+  const flushSettled = () => {
+    if (pendingSettled.length === 0) return;
+    const batch = pendingSettled;
+    pendingSettled = [];
+    const first = batch[0];
+    sections.push({
+      kind: 'settled_group',
+      key: `settled:${first?.cardId ?? sections.length}`,
+      cards: batch,
+    });
+  };
+
+  cards.forEach((item, index) => {
+    if (
+      item.kind === 'modification' &&
+      (item.card.status === 'accepted' || item.card.status === 'rejected')
+    ) {
+      pendingSettled.push(item.card);
+      return;
+    }
+    flushSettled();
+    const key =
+      'requestId' in item
+        ? item.requestId
+        : item.kind === 'modification'
+          ? item.card.cardId
+          : `item:${index}`;
+    sections.push({ kind: 'card', key, item });
+  });
+  flushSettled();
+  return sections;
+}
+
 /**
  * 将平铺的会话消息按回合归组（兼容无 turnId/时间戳的历史消息）：
  * - 已完成回合里，最终回复之前的思考、工具调用与中间过渡句统一收进可折叠工作日志；

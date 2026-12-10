@@ -3,8 +3,8 @@ import { z } from 'zod';
 /** 多阶段原理模板最多允许的阶段数。 */
 export const PRINCIPLE_MAX_STAGES = 8;
 
-/** 相邻阶段之间的固定确定性交叉淡化时长（秒）。 */
-export const PRINCIPLE_STAGE_CROSSFADE_SEC = 0.45;
+/** 相邻阶段之间的固定确定性 dip 过渡总时长（秒：前半旧阶段淡出、谷底纯底板、后半新阶段淡入）。 */
+export const PRINCIPLE_STAGE_DIP_SEC = 0.3;
 
 /** 单个阶段的结构化配置（按 `at` 严格递增推进，每个阶段均携带该模板的完整参数）。 */
 export interface PrincipleTemplateStage<TProps> {
@@ -53,7 +53,7 @@ export function createPrincipleStagesSchema<T extends z.ZodTypeAny>(itemSchema: 
           }
         })
         .describe(
-          '可选多阶段时间轴（最多 8 个阶段，按 at 严格递增切换并做 0.45 秒确定性交叉淡化）',
+          '可选多阶段时间轴（最多 8 个阶段，按 at 严格递增切换并做 0.3 秒先淡出再淡入的确定性 dip 过渡）',
         ),
     })
     .describe('多阶段原理模板参数包装');

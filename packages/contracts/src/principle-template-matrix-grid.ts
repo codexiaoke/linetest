@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PrincipleBeatsSchema } from './principle-template-base.js';
 
 /** 矩阵网格单个格子的语义状态枚举。 */
 export const PrincipleMatrixCellStateSchema = z
@@ -137,34 +138,6 @@ export const PrincipleMatrixLegendSchema = z
   .describe('可选状态到图例文字映射，省略时按网格实际出现的状态自动生成');
 
 /**
- * 与 `PrincipleBeatsSchema` 保持完全一致的独立节拍校验定义，
- * 避免独立模板文件反向引用 `principle-templates.ts` 引发 ESM 模块顶层循环依赖。
- */
-const MatrixGridBeatsSchema = z
-  .array(
-    z
-      .number({ error: '节拍时间必须为数字（单位：秒）' })
-      .finite('节拍时间必须为有限数字')
-      .min(0, '节拍时间不能小于 0 秒'),
-    { error: 'beats 必须为数字数组（单位：秒）' },
-  )
-  .max(32, '节拍数量最多允许 32 个')
-  .superRefine((beats, ctx) => {
-    for (let i = 1; i < beats.length; i++) {
-      const prev = beats[i - 1];
-      const curr = beats[i];
-      if (prev !== undefined && curr !== undefined && curr < prev) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [i],
-          message: `第 ${i + 1} 个节拍时间（${curr}s）不能早于前一个节拍（${prev}s），节拍必须单调不减`,
-        });
-      }
-    }
-  })
-  .describe('每一步视觉揭示的触发时刻数组（单位：秒，相对片段起点，单调不减）');
-
-/**
  * 模板 `principle_matrix_grid`（矩阵 / 掩码网格）严格参数 Schema。
  *
  * 适用于注意力因果掩码、批量验收掩码、KV 缓存分块占用、权重稀疏矩阵等
@@ -258,7 +231,7 @@ export const PrincipleMatrixGridPropsSchema = z
       .describe('可选 1–8 个矩形高亮分区及短注释'),
     steps: PrincipleMatrixStepsSchema.optional(),
     legend: PrincipleMatrixLegendSchema.optional(),
-    beats: MatrixGridBeatsSchema.optional(),
+    beats: PrincipleBeatsSchema.optional(),
   })
   .superRefine((data, ctx) => {
     const rowCount = data.rows.length;

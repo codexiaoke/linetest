@@ -8,7 +8,7 @@ import {
   computePrincipleLayout,
   type PrincipleLayoutGrid,
   type PrincipleRect,
-} from './principle-templates.js';
+} from './principle-template-base.js';
 
 /** 规范化后的矩阵单元格定义（统一二维对象与字符串简写输入）。 */
 export interface NormalizedMatrixCell {

@@ -1,31 +1,5 @@
 import { z } from 'zod';
-
-/** 参数扫描曲线节拍时间轴 Schema（单位：秒，相对片段起点，单调不减）。 */
-const SweepBeatsSchema = z
-  .array(
-    z
-      .number({ error: '节拍时间必须为数字（单位：秒）' })
-      .finite('节拍时间必须为有限数字')
-      .min(0, '节拍时间不能小于 0 秒'),
-    { error: 'beats 必须为数字数组（单位：秒）' },
-  )
-  .max(32, '节拍数量最多允许 32 个')
-  .superRefine((beats, ctx) => {
-    for (let i = 1; i < beats.length; i++) {
-      const prev = beats[i - 1];
-      const curr = beats[i];
-      if (prev !== undefined && curr !== undefined && curr < prev) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [i],
-          message: `第 ${i + 1} 个节拍时间（${curr}s）不能早于前一个节拍（${prev}s），节拍必须单调不减`,
-        });
-      }
-    }
-  })
-  .describe(
-    '每一步视觉揭示的触发时刻数组（单位：秒，相对片段起点，单调不减）；依次对应坐标轴、各条曲线、可选游标扫动、可选标注；缺省时按片段总时长均分。',
-  );
+import { PrincipleBeatsSchema } from './principle-template-base.js';
 
 /** 参数扫描曲线横轴定义：强制给定范围 `[min, max]` 与坐标名称，可选单位与显式刻度。 */
 export const PrincipleSweepXAxisSchema = z
@@ -327,7 +301,7 @@ export const PrincipleParamSweepPropsSchema = z
       .describe('1–3 条参数扫描曲线（自动分配主题派生色盲友好配色、线型与端点形状）'),
     marker: PrincipleSweepMarkerSchema.optional(),
     annotations: PrincipleSweepAnnotationsSchema.optional(),
-    beats: SweepBeatsSchema.optional(),
+    beats: PrincipleBeatsSchema.optional(),
   })
   .superRefine((props, ctx) => {
     const { min: xMin, max: xMax } = props.xAxis;

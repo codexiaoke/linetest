@@ -1,31 +1,5 @@
 import { z } from 'zod';
-
-/** 时间线/甘特条节拍时间轴 Schema（单位：秒，相对片段起点，单调不减）。 */
-const TimelineBeatsSchema = z
-  .array(
-    z
-      .number({ error: '节拍时间必须为数字（单位：秒）' })
-      .finite('节拍时间必须为有限数字')
-      .min(0, '节拍时间不能小于 0 秒'),
-    { error: 'beats 必须为数字数组（单位：秒）' },
-  )
-  .max(32, '节拍数量最多允许 32 个')
-  .superRefine((beats, ctx) => {
-    for (let i = 1; i < beats.length; i++) {
-      const prev = beats[i - 1];
-      const curr = beats[i];
-      if (prev !== undefined && curr !== undefined && curr < prev) {
-        ctx.addIssue({
-          code: 'custom',
-          path: [i],
-          message: `第 ${i + 1} 个节拍时间（${curr}s）不能早于前一个节拍（${prev}s），节拍必须单调不减`,
-        });
-      }
-    }
-  })
-  .describe(
-    '每一步视觉揭示的触发时刻数组（单位：秒，相对片段起点，单调不减）；单组模式依次对应各泳道、可选游标、可选标注/结论；对比模式依次对应基准组、对比组、可选游标、对比结论。',
-  );
+import { PrincipleBeatsSchema } from './principle-template-base.js';
 
 /** 时间线单个时间段的语义类型枚举。 */
 export const PrincipleTimelineSegmentKindSchema = z
@@ -288,7 +262,7 @@ export const PrincipleTimelineBarsPropsSchema = z
       .max(48, 'summary 长度不能超过 48 字')
       .optional()
       .describe('可选结论栏文案，在最后一步揭示'),
-    beats: TimelineBeatsSchema.optional(),
+    beats: PrincipleBeatsSchema.optional(),
   })
   .superRefine((props, ctx) => {
     if (props.compare) {

@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  composeFrame,
   evalFrame,
-  inspectFrameLayout,
-  renderFrameToHtml,
   type FrameViewport,
   type PreparedWorkScenes,
   type ProjectedWork,
@@ -97,25 +96,21 @@ export function useSceneFrame(
   const result = useMemo(() => {
     if (!prepared || !initial?.evaluated) return initial;
     try {
-      const sources = Object.fromEntries(
-        Object.entries(media.sizes).map(([id, size]) => [
-          id,
-          { ...prepared.mediaSources[id], ...size },
-        ]),
-      );
-      const evaluated = Object.keys(sources).length
-        ? evalFrame(
-            { ...prepared, mediaSources: { ...prepared.mediaSources, ...sources } },
-            frame,
-            v,
-            clicks,
-            customScenes,
-          )
-        : initial.evaluated;
+      const composed = composeFrame({
+        prepared,
+        frameIndex: frame,
+        viewport: v,
+        mediaClicks: clicks,
+        customScenes,
+        mediaSizes: media.sizes,
+        mediaFrames: media.frames,
+        surfaceFrames: surface.frames,
+        normalizeTimeMetadata: false,
+      });
       return {
-        evaluated,
-        svg: renderFrameToHtml(evaluated, media.frames, surface.frames),
-        issues: inspectFrameLayout(evaluated),
+        evaluated: composed.frame,
+        svg: composed.html,
+        issues: composed.issues,
       };
     } catch (error) {
       return { error };

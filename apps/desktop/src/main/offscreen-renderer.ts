@@ -184,7 +184,7 @@ const createElectronRasterizer: RasterizerFactory = async (
     });
     return result as Awaited<ReturnType<OffscreenControls[K]>>;
   };
-  const INITIAL_PAINT_SETTLE_TIMEOUT_MS = 250;
+  const INITIAL_PAINT_SETTLE_TIMEOUT_MS = 1_500;
   const PAINT_FALLBACK_TIMEOUT_MS = 1_500;
   /**
    * 统一的两阶段确定性 `paint` 抓帧入口（供 `capture` 与 `captureRaw` 共用）：
@@ -200,6 +200,8 @@ const createElectronRasterizer: RasterizerFactory = async (
     await ready;
     signal.throwIfAborted();
     // 首次抓帧前先等空页面初始 paint 落定，避免首帧被 loadFile 的空白帧抢先满足。
+    // 冷启动时空白页的首个 paint 可能晚于固定等待窗口才到达，进而被首帧等待器误收（导出首帧纯白）；
+    // 因此未见过 paint 时主动 invalidate 强制合成一次空白帧并等待其落定，再进入首帧提交。
     if (!initialPaintSettled) {
       initialPaintSettled = true;
       if (!initialPaintSeen) {
@@ -212,6 +214,7 @@ const createElectronRasterizer: RasterizerFactory = async (
             clearTimeout(timer);
             resolve();
           };
+          if (typeof window.webContents.invalidate === 'function') window.webContents.invalidate();
         });
       }
     }

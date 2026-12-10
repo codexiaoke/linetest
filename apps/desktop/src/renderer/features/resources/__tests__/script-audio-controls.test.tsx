@@ -140,24 +140,51 @@ function pendingScriptProps() {
   };
 }
 
-it('单句和全部配音默认发送顺延策略，MCP 显示服务端决定语速', () => {
+it('单句和全部配音默认发送顺延策略，MCP 仅经配置档列选且显示服务端决定语速', () => {
   const props = pendingScriptProps();
   const generate = vi.fn();
-  const actions = renderActions(
-    <ScriptTab
-      {...props}
-      tasks={{ progress: undefined, generate }}
-      speechProfiles={[{ ...profile, driver: 'mcp_speech' }]}
-      activeSpeechProfileId={profile.id}
-    />,
-  );
-  expect(actions.html).toContain('语速由本地 MCP 服务决定');
-  actions.click('全部配音');
-  actions.click('生成配音');
-  expect(generate.mock.calls).toEqual([
-    [['pending'], { retimeStrategy: 'ripple' }],
-    [['pending'], { retimeStrategy: 'ripple' }],
-  ]);
+  const selects = vi.spyOn(ui, 'Select');
+  try {
+    const actions = renderActions(
+      <ScriptTab
+        {...props}
+        tasks={{ progress: undefined, generate }}
+        speechProfiles={[
+          {
+            ...profile,
+            id: 'migrated-mcp-speech',
+            name: '本地克隆语音 (MCP)',
+            driver: 'mcp_speech',
+          },
+          {
+            ...profile,
+            id: 'unconfigured-mcp',
+            name: '未配命令',
+            driver: 'mcp_speech',
+            configured: false,
+          },
+          { ...profile, id: 'disabled-mcp', name: '已停用', driver: 'mcp_speech', enabled: false },
+        ]}
+        activeSpeechProfileId="migrated-mcp-speech"
+      />,
+    );
+    expect(actions.html).toContain('语速由本地 MCP 服务决定');
+    const profileOptions = selects.mock.calls
+      .map(([field]) => field)
+      .find((field) => field['aria-label'] === '语音配置档')?.options;
+    expect(profileOptions).toEqual([
+      { value: '', label: '默认配置 · 本地克隆语音 (MCP)' },
+      { value: 'migrated-mcp-speech', label: '本地克隆语音 (MCP)' },
+    ]);
+    actions.click('全部配音');
+    actions.click('生成配音');
+    expect(generate.mock.calls).toEqual([
+      [['pending'], { retimeStrategy: 'ripple' }],
+      [['pending'], { retimeStrategy: 'ripple' }],
+    ]);
+  } finally {
+    selects.mockRestore();
+  }
 });
 
 it('设置项更新摘要并对单句和全部配音传入同一组选项', () => {

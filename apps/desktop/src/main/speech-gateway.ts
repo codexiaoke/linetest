@@ -96,9 +96,57 @@ function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const secretKeyPattern = /api[-_]?key|token|secret/i;
+const secretArgPattern = /^(?:--(?:api[-_]?key|token|secret)|-k)(?:=(.*))?$/is;
+
+function extraSecretsFromValue(value: unknown, sensitive = false): string[] {
+  if (typeof value === 'string') return sensitive && value.trim() ? [value.trim()] : [];
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => extraSecretsFromValue(item, sensitive));
+  }
+  if (value && typeof value === 'object') {
+    return Object.entries(value).flatMap(([key, child]) =>
+      extraSecretsFromValue(child, sensitive || secretKeyPattern.test(key)),
+    );
+  }
+  return [];
+}
+
+function extraArgSecrets(rawArgs: unknown): string[] {
+  const argv =
+    Array.isArray(rawArgs) && rawArgs.every((arg): arg is string => typeof arg === 'string')
+      ? rawArgs
+      : typeof rawArgs === 'string'
+        ? parseArgsString(rawArgs)
+        : [];
+  const found: string[] = [];
+  for (const [index, arg] of argv.entries()) {
+    const match = secretArgPattern.exec(arg);
+    if (!match) continue;
+    const secret = match[1] ?? argv[index + 1];
+    if (secret?.trim()) found.push(secret.trim());
+  }
+  return found;
+}
+
+/** 检测语音配置档 `extra`（含本地 MCP 启动参数与敏感键）中是否包含凭据。 */
+export function hasSpeechExtraSecrets(profile?: SpeechProfile): boolean {
+  if (!profile?.extra) return false;
+  return (
+    extraSecretsFromValue(profile.extra).length > 0 ||
+    extraArgSecrets(profile.extra.args).length > 0
+  );
+}
+
 function secretsOf(profile?: SpeechProfile): string[] {
   if (!profile) return [];
-  const values = [profile.apiKey, profile.accessToken, ...Object.values(profile.headers ?? {})];
+  const values = [
+    profile.apiKey,
+    profile.accessToken,
+    ...Object.values(profile.headers ?? {}),
+    ...extraSecretsFromValue(profile.extra),
+    ...extraArgSecrets(profile.extra?.args),
+  ];
   return values.flatMap((value) => {
     const secret = value?.trim();
     if (!secret) return [];
@@ -796,7 +844,7 @@ async function google(req: RequestOptions, fetchImpl: typeof fetch) {
   };
 }
 
-function mcpConfig(profile: SpeechProfile): McpSpeechConfig {
+function mcpConfig(profile: SpeechProfile, requestedVoice?: string): McpSpeechConfig {
   const extra = profile.extra;
   const command = textValue(extra?.command);
   if (!command) throw new SpeechGatewayError('请配置本地 MCP 语音启动命令');
@@ -807,10 +855,12 @@ function mcpConfig(profile: SpeechProfile): McpSpeechConfig {
       : parseArgsString(textValue(rawArgs) ?? '');
   const rawSeed = extra?.seed;
   const seed = typeof rawSeed === 'number' || textValue(rawSeed) ? Number(rawSeed) : undefined;
+  const voice = textValue(requestedVoice) ?? textValue(profile.voice) ?? textValue(extra?.voice);
   return {
     command,
     args,
     toolName: textValue(extra?.toolName) || 'generate_voiceover',
+    ...(voice ? { voice } : {}),
     processing: textValue(extra?.processing) || 'clarity',
     language: profile.language || textValue(extra?.language) || 'Chinese',
     seed: Number.isSafeInteger(seed) ? seed : undefined,
@@ -990,7 +1040,11 @@ export async function synthesizeWithSpeechGateway(
         result = await google(req, fetchImpl);
         break;
       case 'mcp_speech':
-        result = await (deps.mcpSynthesizer ?? speakWithMcp)(text, mcpConfig(profile), signal);
+        result = await (deps.mcpSynthesizer ?? speakWithMcp)(
+          text,
+          mcpConfig(profile, req.voice),
+          signal,
+        );
         break;
       case 'system_say':
         result = {

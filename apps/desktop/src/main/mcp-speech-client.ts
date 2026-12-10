@@ -9,6 +9,7 @@ export interface McpSpeechConfig {
   readonly command: string;
   readonly args: readonly string[];
   readonly toolName: string;
+  readonly voice?: string | undefined;
   readonly processing?: string | undefined;
   readonly language?: string | undefined;
   readonly seed?: number | undefined;
@@ -179,6 +180,7 @@ export class McpSpeechClient {
         output_path: outputPath,
         subtitles: false,
       };
+      if (this.config.voice) toolArgs.voice = this.config.voice;
       if (this.config.processing) toolArgs.processing = this.config.processing;
       if (this.config.language) toolArgs.language = this.config.language;
       if (this.config.seed !== undefined) toolArgs.seed = this.config.seed;

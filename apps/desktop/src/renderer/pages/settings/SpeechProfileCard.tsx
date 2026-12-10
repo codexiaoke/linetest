@@ -26,6 +26,12 @@ export function SpeechProfileCard({
   const status = preview.state?.profileId === profile.id ? preview.state.status : undefined;
   const playing = status === 'loading' || status === 'playing';
   const needsSetup = profile.enabled && !profile.configured;
+  const setupHint =
+    profile.driver === 'mcp_speech'
+      ? '待配置命令'
+      : profile.driver === 'custom_http'
+        ? '待配置地址'
+        : '待填写密钥';
   const subtitle = [
     SPEECH_DRIVERS[profile.driver].label,
     profile.voice,
@@ -42,7 +48,7 @@ export function SpeechProfileCard({
             <strong>{profile.name}</strong>
             {isDefault && <Badge tone="accent">默认</Badge>}
             {!profile.enabled && <Badge>已停用</Badge>}
-            {needsSetup && <Badge tone="warning">待填写密钥</Badge>}
+            {needsSetup && <Badge tone="warning">{setupHint}</Badge>}
           </div>
           <p className={s.cardDesc}>{subtitle}</p>
         </div>

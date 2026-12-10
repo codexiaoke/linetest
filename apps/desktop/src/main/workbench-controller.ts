@@ -72,8 +72,10 @@ import {
 import { runExportPreflight } from './export-preflight.js';
 import { mergePortraitWarnings, samplePortraitLayoutWarnings } from './portrait-layout-audit.js';
 import { sha256 } from './scene-files.js';
+import { McpSpeechClient, type McpSpeechConfig } from './mcp-speech-client.js';
 import {
   canExposeSpeechProfileToAcp,
+  hasSpeechExtraSecrets,
   speechProfileEndpointOrigin,
   summarizeBaseUrl,
   summarizeSpeechProfile,
@@ -210,6 +212,22 @@ function comparableSpeechUrl(value: string | undefined) {
 /** 只有同一请求目的地可复用旧凭据；摘要原样回填代表保留原完整地址。 */
 function updateSpeechProfile(previous: SpeechProfile, input: SpeechProfile, preserve: boolean) {
   if (previous.driver !== input.driver) throw new Error('已有语音配置不能更换服务驱动，请新建配置');
+  if (previous.driver === 'mcp_speech') {
+    const prevCommand =
+      typeof previous.extra?.command === 'string' ? previous.extra.command.trim() : '';
+    const nextCommand = typeof input.extra?.command === 'string' ? input.extra.command.trim() : '';
+    const commandChanged = Boolean(nextCommand) && nextCommand !== prevCommand;
+    if (commandChanged && hasSpeechExtraSecrets(previous)) {
+      const nextArgs = input.extra?.args;
+      const suppliedArgs =
+        (typeof nextArgs === 'string' && nextArgs.trim().length > 0) ||
+        (Array.isArray(nextArgs) && nextArgs.length > 0);
+      if (preserve && !suppliedArgs) {
+        throw new Error('修改本地 MCP 启动命令后请重新填写含凭据的参数');
+      }
+      return input;
+    }
+  }
   const summaryUrl = summarizeBaseUrl(previous.baseUrl);
   if (summaryUrl !== undefined && input.baseUrl?.trim() === summaryUrl)
     input = { ...input, baseUrl: previous.baseUrl };
@@ -460,6 +478,8 @@ export class WorkbenchHostController {
   private readonly covers: ProjectCoverService;
   private coverRevision = 0;
   private speechPreview: { profileId: string; abort: AbortController } | undefined;
+  private readonly speechMigrationWarning: string | undefined;
+  private mcpSpeechClient: { key: string; client: McpSpeechClient } | undefined;
   constructor(private readonly options: HostOptions = {}) {
     this.config = options.config ?? new AppConfigStore();
     this.covers = new ProjectCoverService({
@@ -467,7 +487,9 @@ export class WorkbenchHostController {
       signal: this.shutdown.signal,
     });
     this.course = new CourseService(this.config.path);
-    this.preferences = this.config.read();
+    const loadedConfig = this.config.readWithMigration();
+    this.preferences = loadedConfig.config;
+    this.speechMigrationWarning = loadedConfig.warning;
     this.appVersion = options.appVersion ?? '0.1.0';
     this.updateService =
       options.updateService ??
@@ -565,6 +587,9 @@ export class WorkbenchHostController {
       plugins: this.pluginHost.summaries(),
       speechProfiles: this.preferences.speechProfiles.map(summarizeSpeechProfile),
       activeSpeechProfileId: this.preferences.activeSpeechProfileId ?? null,
+      ...(this.speechMigrationWarning
+        ? { speechMigrationWarning: this.speechMigrationWarning }
+        : {}),
       session: editor?.log.state ?? {
         connection: { status: 'disconnected' },
         messages: [],
@@ -641,13 +666,32 @@ export class WorkbenchHostController {
       ({ id, enabled }) => enabled && id === this.preferences.activeSpeechProfileId,
     );
   }
-  private speechGateway(): SpeechGatewayDependencies {
-    return (
-      this.options.speechGateway ??
-      (this.options.pluginFetch ? { fetch: this.options.pluginFetch } : {})
-    );
+  /** 回收长驻本地 MCP 语音子进程，配置变更或宿主退出时释放底层模型进程。 */
+  private disposeMcpSpeechClient() {
+    this.mcpSpeechClient?.client.dispose();
+    this.mcpSpeechClient = undefined;
   }
-  /** 显式配置优先校验，旧插件和系统语音仍提供无配置档的回退。 */
+  /** 复用同一套本地 MCP 配置的长驻子进程，避免逐句配音反复冷加载本地大模型。 */
+  private synthesizeWithPooledMcp = (
+    text: string,
+    config: McpSpeechConfig,
+    signal?: AbortSignal,
+  ) => {
+    const key = JSON.stringify(config);
+    if (this.mcpSpeechClient?.key !== key) {
+      this.disposeMcpSpeechClient();
+      this.mcpSpeechClient = { key, client: new McpSpeechClient(config) };
+    }
+    return this.mcpSpeechClient.client.synthesize(text, signal);
+  };
+  private speechGateway(): SpeechGatewayDependencies {
+    return {
+      mcpSynthesizer: this.synthesizeWithPooledMcp,
+      ...(this.options.pluginFetch ? { fetch: this.options.pluginFetch } : {}),
+      ...this.options.speechGateway,
+    };
+  }
+  /** 配音调用链统一只走语音配置档，未设默认档时回退系统朗读；不再读取插件层旧配音入口。 */
   private narrationOptions(
     {
       profileId,
@@ -668,9 +712,7 @@ export class WorkbenchHostController {
       profileId === undefined ? this.activeSpeechProfile() : this.requireSpeechProfile(profileId);
     if (profile && !profile.enabled) throw new Error('指定的语音配置档已停用');
     if (profile) return { options: { ...options, profile } };
-    const synthesizer = this.pluginHost.activeSpeechSynthesizer(signal);
-    if (synthesizer) options.voice ??= this.pluginHost.activeSpeechCacheKey();
-    return { options, synthesizer };
+    return { options };
   }
   private writeAgentCache(cache: AgentCatalogCache) {
     this.agentCache = cache;
@@ -911,11 +953,6 @@ export class WorkbenchHostController {
                   : { ...summarizeSpeechProfile(profile), name: '本机语音配置' };
                 return { provider: driver, label: name, configured };
               }
-              const plugin = this.pluginHost.activeSpeechPlugin();
-              const status = this.pluginHost
-                .summaries()
-                .find((item) => item.id === plugin?.id && item.enabled && item.configured);
-              if (status) return { provider: status.id, label: status.name, configured: true };
               return {
                 provider: 'system',
                 label: process.platform === 'darwin' ? 'macOS 系统语音' : '未配置外部配音服务',
@@ -3249,16 +3286,19 @@ export class WorkbenchHostController {
           speechProfiles,
           ...(activate && { activeSpeechProfileId: profile.id }),
         });
+        if (profile.driver === 'mcp_speech') this.disposeMcpSpeechClient();
         this.broadcast();
         return;
       }
       case 'delete_speech_profile': {
+        const deleted = this.preferences.speechProfiles.find(({ id }) => id === req.profileId);
         const next = {
           ...this.preferences,
           speechProfiles: this.preferences.speechProfiles.filter(({ id }) => id !== req.profileId),
         };
         if (next.activeSpeechProfileId === req.profileId) next.activeSpeechProfileId = null;
         this.writeConfig(next);
+        if (deleted?.driver === 'mcp_speech') this.disposeMcpSpeechClient();
         this.broadcast();
         return;
       }
@@ -3673,6 +3713,7 @@ export class WorkbenchHostController {
     this.closed = true;
     this.invalidateUpdateCheck();
     this.shutdown.abort();
+    this.disposeMcpSpeechClient();
     this.pluginHost.dispose();
     return this.sequence(async () => {
       try {

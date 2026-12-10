@@ -126,10 +126,18 @@ export function SettingsPage({
               <SpeechProfileSettings
                 profiles={snapshot.speechProfiles}
                 activeProfileId={snapshot.activeSpeechProfileId}
+                migrationWarning={snapshot.speechMigrationWarning}
                 send={send}
               />
             )}
-            {tab === 'plugins' && <PluginSettings plugins={plugins} send={send} />}
+            {tab === 'plugins' && (
+              <PluginSettings
+                plugins={plugins}
+                migrationWarning={snapshot.speechMigrationWarning}
+                onOpenSpeechSettings={() => void navigate('../speech', { relative: 'path' })}
+                send={send}
+              />
+            )}
             {tab === 'shortcuts' && <ExportSettings />}
           </div>
         </div>

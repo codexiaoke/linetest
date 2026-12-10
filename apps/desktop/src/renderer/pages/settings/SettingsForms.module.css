@@ -208,6 +208,44 @@
   color: var(--ui-danger);
   font-size: 12px;
 }
+.migrationWarning {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--ui-warning) 45%, var(--ui-border));
+  border-radius: var(--ui-radius-card);
+  background: color-mix(in srgb, var(--ui-warning) 12%, var(--ui-panel));
+  color: var(--ui-text);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.migrationWarning strong {
+  display: block;
+  margin-bottom: 3px;
+  color: var(--ui-warning);
+  font-size: 13px;
+  font-weight: 650;
+}
+.speechRedirectCard {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-card);
+  background: color-mix(in srgb, var(--ui-raised) 55%, var(--ui-panel));
+}
+.speechRedirectBody {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+.speechRedirectBody strong {
+  color: var(--ui-text);
+  font-size: 13px;
+  font-weight: 650;
+}
 @media (max-width: 560px) {
   .fieldGrid,
   .driverGrid {

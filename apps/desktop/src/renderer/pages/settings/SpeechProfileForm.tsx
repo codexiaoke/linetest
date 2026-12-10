@@ -257,16 +257,39 @@ export function SpeechProfileForm({
 
             {driver === 'mcp_speech' && (
               <>
-                <p className={s.cardDesc}>语速由本地 MCP 服务决定。</p>
-                <FieldLabel>
-                  MCP 启动参数（JSON：command、args、toolName）
-                  <TextArea
-                    name="extra"
-                    rows={3}
-                    placeholder='{"command": "/path/to/python", "args": ["server.py"], "toolName": "tts"}'
-                    disabled={saving}
-                  />
-                </FieldLabel>
+                <p className={s.cardDesc}>
+                  语速由本地 MCP 服务决定。{profile?.configured ? '留空项将沿用已保存参数。' : ''}
+                </p>
+                <div className={f.fieldGrid}>
+                  <FieldLabel>
+                    启动命令
+                    <TextField
+                      name="mcpCommand"
+                      placeholder={profile?.configured ? SAVED_SECRET : '/path/to/venv/bin/python'}
+                      disabled={saving}
+                    />
+                  </FieldLabel>
+                  <FieldLabel>
+                    脚本与参数
+                    <TextField
+                      name="mcpArgs"
+                      placeholder={
+                        profile?.configured ? SAVED_SECRET : '/path/to/tts_mcp_server.py'
+                      }
+                      autoComplete="off"
+                      spellCheck={false}
+                      disabled={saving}
+                    />
+                  </FieldLabel>
+                  <FieldLabel>
+                    工具名
+                    <TextField
+                      name="mcpToolName"
+                      placeholder={profile?.configured ? SAVED_SECRET : 'generate_voiceover'}
+                      disabled={saving}
+                    />
+                  </FieldLabel>
+                </div>
               </>
             )}
 
@@ -297,11 +320,32 @@ export function SpeechProfileForm({
               </div>
             )}
 
-            {optionalFields.length > 0 && (
+            {(optionalFields.length > 0 || driver === 'mcp_speech') && (
               <div className={f.optionalDisclosure}>
                 <Disclosure title="更多参数（可选）">
                   <div className={`${f.fieldGrid} ${f.optionalGrid}`}>
                     {optionalFields.map((field) => renderField(field))}
+                    {driver === 'mcp_speech' && (
+                      <>
+                        <FieldLabel>
+                          音频处理
+                          <TextField
+                            name="mcpProcessing"
+                            placeholder={profile?.configured ? SAVED_SECRET : 'clarity'}
+                            disabled={saving}
+                          />
+                        </FieldLabel>
+                        <FieldLabel>
+                          随机种子（可选）
+                          <TextField
+                            name="mcpSeed"
+                            inputMode="numeric"
+                            placeholder={profile?.configured ? SAVED_SECRET : '留空随机'}
+                            disabled={saving}
+                          />
+                        </FieldLabel>
+                      </>
+                    )}
                   </div>
                 </Disclosure>
               </div>

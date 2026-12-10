@@ -30,10 +30,6 @@ const PLUGIN_COPY: Record<string, { title: string; summary: string }> = {
     title: '语音转字幕对齐',
     summary: '为口播录音自动生成字幕时间戳',
   },
-  mcp_speech: {
-    title: '本地语音克隆 (MCP)',
-    summary: '连接本机运行的语音克隆服务',
-  },
 };
 
 /** 扩展配置卡：默认折叠表单，必填项前置、技术项收纳在高级参数内，密钥框保持空白。 */
@@ -49,7 +45,6 @@ export function PluginConfigCard({
   const [savedNotice, setSavedNotice] = useState(false);
   const secret = useRef<HTMLInputElement>(null);
   const canConfigure = [
-    'mcp_speech',
     'openai_speech',
     'local_media_library',
     'openai_image_gen',
@@ -218,76 +213,11 @@ export function PluginConfigCard({
                     />
                   </FieldLabel>
                   <FieldLabel>
-                    模型
+                    转写模型
                     <TextField
-                      name="ttsModel"
-                      defaultValue={plugin.publicSettings.ttsModel ?? ''}
-                      placeholder="gpt-4o-mini-tts"
-                    />
-                  </FieldLabel>
-                  <FieldLabel>
-                    默认音色
-                    <TextField
-                      name="voice"
-                      defaultValue={plugin.publicSettings.voice ?? ''}
-                      placeholder="alloy"
-                    />
-                  </FieldLabel>
-                </div>
-              </Disclosure>
-            </>
-          ) : plugin.id === 'mcp_speech' ? (
-            <>
-              <div className={f.fieldGrid}>
-                <FieldLabel>
-                  启动命令
-                  <TextField
-                    name="command"
-                    defaultValue={plugin.publicSettings.command ?? ''}
-                    placeholder="/path/to/venv/bin/python"
-                  />
-                </FieldLabel>
-                <FieldLabel>
-                  脚本与参数
-                  <TextField
-                    name="args"
-                    defaultValue={plugin.publicSettings.args ?? ''}
-                    placeholder="/path/to/tts_mcp_server.py"
-                  />
-                </FieldLabel>
-                <FieldLabel>
-                  工具名
-                  <TextField
-                    name="toolName"
-                    defaultValue={plugin.publicSettings.toolName ?? ''}
-                    placeholder="generate_voiceover"
-                  />
-                </FieldLabel>
-              </div>
-              <Disclosure title="高级参数">
-                <div className={`${f.fieldGrid} ${f.optionalGrid}`}>
-                  <FieldLabel>
-                    音频处理
-                    <TextField
-                      name="processing"
-                      defaultValue={plugin.publicSettings.processing ?? ''}
-                      placeholder="clarity"
-                    />
-                  </FieldLabel>
-                  <FieldLabel>
-                    朗读语言
-                    <TextField
-                      name="language"
-                      defaultValue={plugin.publicSettings.language ?? ''}
-                      placeholder="Chinese"
-                    />
-                  </FieldLabel>
-                  <FieldLabel>
-                    随机种子（可选）
-                    <TextField
-                      name="seed"
-                      defaultValue={plugin.publicSettings.seed ?? ''}
-                      placeholder="留空随机"
+                      name="asrModel"
+                      defaultValue={plugin.publicSettings.asrModel ?? ''}
+                      placeholder="whisper-1"
                     />
                   </FieldLabel>
                 </div>

@@ -241,7 +241,7 @@ linetest/
 ```
 
 - **单集与课程独立原则**：课程清单 `linetest-course.json` 独立于各课节的 `linetest.json` 之外，拆出任意课节目录仍可作为标准单集独立打开；被动打开课程仅自动校验课程内来源，跨课节外部源码/数据文件扫描须由用户显式触发并严格拦截 `~/.linetest/config.json` 及其真实软链接目标；单节清单损坏时按缺失降级展示，不阻断其余健康课节索引与保存；课程风格同步前严格检查定稿锁，拒绝静默覆盖含已定稿片段的课节。
-- **默认行为契约**：静音自动阅读排时默认 `220` 字/分钟；影院字幕（`cinema`）行内 `**关键词**` 与 `highlights` 高亮缺省沿用成片 `accent` 色；双语 `secondaryText` 原地编辑保留原录音与词锚；自录音频导入（`media`）与已配音旁白均可经 `align_voice_asr` 产出待审修改卡（转写与去静音分卡审阅）；第三方插件搜索回显与 `mcp_speech` 公开启动参数进入快照或日志前统一脱敏。
+- **默认行为契约**：静音自动阅读排时默认 `220` 字/分钟；影院字幕（`cinema`）行内 `**关键词**` 与 `highlights` 高亮缺省沿用成片 `accent` 色；双语 `secondaryText` 原地编辑保留原录音与词锚；自录音频导入（`media`）与已配音旁白均可经 `align_voice_asr` 产出待审修改卡（转写与去静音分卡审阅）；第三方插件搜索回显及 `speechProfiles`（含本地 `mcp_speech` 启动参数）与未迁移遗留字段进入快照或日志前统一脱敏。
 
 ### 5.3 有理数整数时间刻度与语义锚点求值
 
@@ -276,7 +276,7 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 素材抽屉和顶栏从播放头导入，已登记素材可再次插入。脚本抽屉支持单句配音、补齐全部未配音台词、改词和导出字幕。创作者的 `edit_take` 保留仍匹配的词锚并移除旧录音，重配后更新时长和词表。字幕默认写入作品目录。
 
 每条旁白片段底层统一维护词级时间表 `words[{ text, startTick, endTick }]`：
-- **统一多云 TTS 配音路径**：主进程通过 `speech-gateway.ts` 统一适配 11 种云端、本机与自定义 HTTP 语音驱动，全部在网关出口重建干净的 44 字节标准 16-bit PCM WAV（阻断尾块夹带），并在配置摘要中仅公开 URL 来源、严禁凭据进入渲染进程或作品目录。展示字幕保留 `**关键词**` 高亮标记，朗读文本按作品 `pronunciationDict` 预处理后按句切分并缓存在 `.linetest/tts-cache/`；重配支持 `ripple`（默认顺延）与 `compress_gaps`（压缩句间空白）排时策略及保留上一版候选，ACP `synthesize_narration` 经非破坏性 `add_take` + `switch_take` 修改卡提交，不覆盖后续人工编辑。
+- **统一多云与本地 MCP 配音路径**：所有配音统一收口至 `speechProfiles` 唯一入口（插件层仅保留 OpenAI 兼容 ASR 词级对齐，不再注册或调用独立 `mcp_speech` 配音插件）；启动读取 `config.json` 时由 `speech-config-migration.ts` 将旧 `plugins.mcp_speech` 幂等迁移为 `driver: 'mcp_speech'` 配置档（已有等价档则复用；旧配置为原生效源时自动设为默认档），成功后经临时文件 + 原子 `rename` 写回并移除旧字段以防凭据双存，失败或坏数据时原样保留旧字段并经快照 `speechMigrationWarning` 提示用户。主进程通过 `speech-gateway.ts` 统一适配 11 种云端、本机（含宿主级长驻 `McpSpeechClient` 进程池复用）与自定义 HTTP 语音驱动，全部在网关出口重建干净的 44 字节标准 16-bit PCM WAV（阻断尾块夹带），并在配置摘要中仅公开 URL 来源、严禁凭据（含 `mcp_speech` 启动参数敏感标志）进入渲染进程或作品目录。展示字幕保留 `**关键词**` 高亮标记，朗读文本按作品 `pronunciationDict` 预处理后按句切分并缓存在 `.linetest/tts-cache/`；重配支持 `ripple`（默认顺延）与 `compress_gaps`（压缩句间空白）排时策略及保留上一版候选，ACP `synthesize_narration` 经非破坏性 `add_take` + `switch_take` 修改卡提交，不覆盖后续人工编辑。
 - **自录口播路径**：字幕面板内置麦克风采集（16-bit PCM WAV 编码，抽屉收起自动释放硬件，单次录音限制 48 MiB），经 `save_recorded_voice` 重建标准 WAV 归档并防同轨重叠入轨；若配置了 ASR 语音插件则自动经 `align_voice_asr` 产出词级转写与去长静音待审修改卡。
 - **全链路混音一致性**：Web Audio 实时预览、LGPL FFmpeg 导出与 WebCodecs 离屏导出共用同一套轨道静音/独奏/增益、片段连续增益与淡入淡出、循环相位（`loopOffsetTicks` 在拆分/左裁时持续累计）、单声道原幅立体声上混（`center_mix_level=1.0`）及可配置旁白闪避（`effectiveDuckGainDb`）语义；内置 4 款 16 秒确定性立体声无缝循环底乐预设，支持试听只读桥与一键循环铺满至片尾。
 

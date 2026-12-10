@@ -184,7 +184,7 @@ export const SPEECH_DRIVERS = {
     defaultName: '本地克隆语音',
     voicePlaceholder: '可选',
     primaryFields: [],
-    optionalFields: [],
+    optionalFields: ['language'],
   },
 } satisfies Record<SpeechDriverKind, DriverMeta>;
 
@@ -270,6 +270,34 @@ function readHeaders(text: string) {
   }
 }
 
+function readMcpExtra(read: (key: string) => string | undefined) {
+  const merged: Record<string, unknown> = {};
+  const advanced = read('extra');
+  if (advanced) {
+    try {
+      const raw: unknown = JSON.parse(advanced);
+      Object.assign(merged, SpeechProfileSchema.shape.extra.parse(raw) ?? {});
+    } catch {
+      throw Error('MCP 参数请填写有效的 JSON 对象。');
+    }
+  }
+  const command = read('mcpCommand');
+  if (command !== undefined) merged.command = command;
+  const args = read('mcpArgs');
+  if (args !== undefined) merged.args = args;
+  const toolName = read('mcpToolName');
+  if (toolName !== undefined) merged.toolName = toolName;
+  const processing = read('mcpProcessing');
+  if (processing !== undefined) merged.processing = processing;
+  const seedRaw = read('mcpSeed');
+  if (seedRaw !== undefined) {
+    const seed = Number(seedRaw);
+    if (!Number.isSafeInteger(seed)) throw Error('随机种子须为整数。');
+    merged.seed = seed;
+  }
+  return Object.keys(merged).length > 0 ? SpeechProfileSchema.shape.extra.parse(merged) : undefined;
+}
+
 /** 只读取当前驱动可用的字段。快照省略的参数留给宿主处理，空白密钥字段不提交。 */
 export function readSpeechProfile(
   form: FormData,
@@ -290,16 +318,7 @@ export function readSpeechProfile(
   const speed = driver === 'mcp_speech' ? undefined : read('speed');
   if (speed !== undefined && !(Number(speed) >= 0.5 && Number(speed) <= 2))
     throw Error('语速须为 0.5 至 2.0 倍。');
-  const advanced = driver === 'mcp_speech' ? read('extra') : undefined;
-  let extra: unknown;
-  if (advanced) {
-    try {
-      const raw: unknown = JSON.parse(advanced);
-      extra = SpeechProfileSchema.shape.extra.parse(raw);
-    } catch {
-      throw Error('MCP 参数请填写有效的 JSON 对象。');
-    }
-  }
+  const extra = driver === 'mcp_speech' ? readMcpExtra(read) : undefined;
   const headers = custom ? readHeaders(read('headers') ?? '') : undefined;
   const bodyTemplate = custom ? read('bodyTemplate') : undefined;
   const profile = SpeechProfileSchema.safeParse({

@@ -15,6 +15,18 @@ export const STREAM_FSTAT_INTERVAL_BYTES = 4 * 1024 * 1024;
 /** 流式读取期间触发句柄 fstat 复核的累计分块阈值（64 块 × 64 KiB = 4 MiB）。 */
 export const STREAM_FSTAT_INTERVAL_CHUNKS = 64;
 
+/** 非 2xx 错误响应携带的 ASCII 错误码响应头名。 */
+export const MEDIA_ERROR_HEADER = 'X-Linetest-Media-Error';
+
+/** 媒体协议非 2xx 响应的固定 ASCII 错误码集合。 */
+export type MediaProtocolErrorCode =
+  | 'method_not_allowed'
+  | 'invalid_url'
+  | 'not_found'
+  | 'forbidden'
+  | 'canceled'
+  | 'range_not_satisfiable';
+
 /**
  * 协议仅注册在作品窗口专用会话（linetest-workbench）上，不暴露给离屏或外部会话，
  * 返回通配 CORS 头仅用于允许 file:// 或 http://localhost 渲染页读取 <video> 像素而不触发画布污染，不扩大暴露面。
@@ -23,11 +35,18 @@ const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
 } as const;
 
-/** 仅匹配两类合法地址：linetest-media://asset/<assetId> 与 linetest-media://proxy/<assetId>。 */
+/**
+ * 仅匹配两类合法地址：linetest-media://asset/<assetId> 与 linetest-media://proxy/<assetId>，
+ * 以及可选的单一查询参数 `?g=<1~15 位十进制数字>`（Chromium `<video>` 媒体缓存无视 `Cache-Control: no-store`，
+ * 渲染层通过递增加载代数 `g` 绕过旧缓存；协议层仅校验其格式，不向后续解析逻辑透传）。
+ */
 const MEDIA_URL_PATTERN = new RegExp(
-  `^${LINETEST_MEDIA_SCHEME}:\\/\\/(asset|proxy)\\/([^/?#\\\\]+)$`,
+  `^${LINETEST_MEDIA_SCHEME}:\\/\\/(asset|proxy)\\/([^/?#\\\\]+)(\\?[^#]*)?$`,
   'i',
 );
+
+/** 唯一合法查询串：小写 `g` 加 1～15 位十进制数字，拒绝其余参数、重复 `g`、空值或非数字。 */
+const MEDIA_GENERATION_QUERY_PATTERN = /^\?g=\d{1,15}$/;
 
 /** 已解析的自定义媒体协议目标。 */
 export interface ParsedMediaProtocolUrl {
@@ -74,12 +93,24 @@ export interface MediaProtocolHandlerOptions {
   fstatIntervalChunks?: number;
 }
 
-function textResponse(status: number, body: string, extraHeaders?: Record<string, string>) {
-  return new Response(body, {
+/**
+ * 构造非 2xx 错误响应：正文严格为空（0 字节），错误原因仅通过 ASCII 响应头上报。
+ * 原因：Chromium 实测会把 403/4xx 的非空错误正文当作媒体字节推进 Range 偏移，导致大文件改写后
+ * 触发每 ~27ms 一次的 403 请求风暴；返回空正文可阻断偏移推进并促使媒体管线尽快终止。
+ */
+function errorResponse(
+  status: number,
+  errorCode: MediaProtocolErrorCode,
+  extraHeaders?: Record<string, string>,
+) {
+  return new Response(null, {
     status,
     headers: {
       'Content-Type': 'text/plain; charset=utf-8',
+      'Content-Length': '0',
       'Cache-Control': 'no-store',
+      [MEDIA_ERROR_HEADER]: errorCode,
+      'Access-Control-Expose-Headers': MEDIA_ERROR_HEADER,
       ...CORS_HEADERS,
       ...extraHeaders,
     },
@@ -88,14 +119,17 @@ function textResponse(status: number, body: string, extraHeaders?: Record<string
 
 /**
  * 严格解析自定义媒体协议地址。
- * 直接在原始 URL 上拒绝多段路径、目录穿越、编码斜杠、查询串与凭据段，防止路径注入。
+ * 直接在原始 URL 上拒绝多段路径、目录穿越、编码斜杠、片段 `#`、凭据段与非 `g` 查询参数，防止路径注入；
+ * 仅放行可选的唯一查询参数 `?g=<1~15 位十进制数字>` 用于绕过 Chromium 无视 `no-store` 的媒体缓存。
  */
 export function parseMediaProtocolUrl(rawUrl: string): ParsedMediaProtocolUrl | undefined {
   const match = MEDIA_URL_PATTERN.exec(rawUrl);
   if (!match) return undefined;
   const rawKind = match[1]?.toLowerCase();
   const rawSegment = match[2];
+  const rawQuery = match[3];
   if ((rawKind !== 'asset' && rawKind !== 'proxy') || !rawSegment) return undefined;
+  if (rawQuery !== undefined && !MEDIA_GENERATION_QUERY_PATTERN.test(rawQuery)) return undefined;
   // 拒绝百分号编码的路径分隔符与 NUL，防止解码后形成路径片段。
   if (/%2f|%5c|%00/i.test(rawSegment)) return undefined;
   let decoded: string;
@@ -405,29 +439,29 @@ export function createMediaProtocolHandler(
   return async (request: Request): Promise<Response> => {
     const method = request.method.toUpperCase();
     if (method !== 'GET' && method !== 'HEAD') {
-      return textResponse(405, '仅支持只读媒体请求', { Allow: 'GET, HEAD' });
+      return errorResponse(405, 'method_not_allowed', { Allow: 'GET, HEAD' });
     }
     const parsed = parseMediaProtocolUrl(request.url);
     if (!parsed) {
-      return textResponse(404, '无效的媒体地址');
+      return errorResponse(404, 'invalid_url');
     }
     let resolved: MediaStreamResolution;
     try {
       resolved = await resolver(parsed.kind, parsed.assetId, request.signal);
     } catch {
-      return textResponse(403, '拒绝访问该媒体资源');
+      return errorResponse(403, request.signal?.aborted ? 'canceled' : 'forbidden');
     }
     if (resolved.status === 'not_found') {
-      return textResponse(404, '未找到对应的视频媒体');
+      return errorResponse(404, 'not_found');
     }
     if (resolved.status === 'forbidden') {
-      return textResponse(403, '拒绝访问该媒体资源');
+      return errorResponse(403, request.signal?.aborted ? 'canceled' : 'forbidden');
     }
 
     const { handle, mimeType, sizeBytes, isStillValid, verifyFileUnchanged } = resolved;
     if (request.signal?.aborted) {
       await handle.close().catch(() => {});
-      return textResponse(403, '媒体流读取已取消');
+      return errorResponse(403, 'canceled');
     }
 
     const rangeHeader = request.headers.get('range');
@@ -436,7 +470,7 @@ export function createMediaProtocolHandler(
       const parsedRange = parseByteRange(rangeHeader, sizeBytes);
       if (parsedRange.kind === 'unsatisfiable') {
         await handle.close().catch(() => {});
-        return textResponse(416, '请求的字节区间越界', {
+        return errorResponse(416, 'range_not_satisfiable', {
           'Content-Range': `bytes */${sizeBytes}`,
           'Accept-Ranges': 'bytes',
         });
@@ -448,7 +482,7 @@ export function createMediaProtocolHandler(
 
     if (!isStillValid()) {
       await handle.close().catch(() => {});
-      return textResponse(403, '读取期间作品或素材登记已变更');
+      return errorResponse(403, 'forbidden');
     }
 
     const start = range?.start ?? 0;

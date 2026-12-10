@@ -54,7 +54,9 @@ import {
   SCENE_TEMPLATE_CATALOG,
   validatePrincipleTemplateProps,
   type PrincipleFormulaStageProps,
+  type PrincipleParamSweepProps,
   type PrincipleTemplateId,
+  type PrincipleTimelineBarsProps,
   type PrincipleTokenStreamProps,
   type VideoToolInput,
 } from '@linetest/contracts';
@@ -66,6 +68,14 @@ import {
   DISTRIBUTION_COMPARE_DEFAULT_PROPS,
   DISTRIBUTION_COMPARE_TEMPLATE_BODY,
 } from './principle-template-distribution-compare.js';
+import {
+  PRINCIPLE_PARAM_SWEEP_BODY,
+  PRINCIPLE_PARAM_SWEEP_DEFAULTS,
+} from './principle-template-param-sweep.js';
+import {
+  PRINCIPLE_TIMELINE_BARS_BODY,
+  PRINCIPLE_TIMELINE_BARS_DEFAULTS,
+} from './principle-template-timeline-bars.js';
 
 type SceneProps = VideoToolInput<'propose_custom_scene'>['props'];
 
@@ -2353,6 +2363,8 @@ export const PRINCIPLE_TEMPLATE_DEFAULTS = {
   get principle_distribution_compare() {
     return DISTRIBUTION_COMPARE_DEFAULT_PROPS;
   },
+  principle_param_sweep: PRINCIPLE_PARAM_SWEEP_DEFAULTS satisfies PrincipleParamSweepProps,
+  principle_timeline_bars: PRINCIPLE_TIMELINE_BARS_DEFAULTS satisfies PrincipleTimelineBarsProps,
 } as const;
 
 interface PrincipleTemplateBuilderEntry {
@@ -2377,6 +2389,14 @@ const PRINCIPLE_TEMPLATE_BUILDERS: Record<PrincipleTemplateId, PrincipleTemplate
   principle_distribution_compare: {
     buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${DISTRIBUTION_COMPARE_TEMPLATE_BODY}`,
     getDefaults: () => DISTRIBUTION_COMPARE_DEFAULT_PROPS as unknown as SceneProps,
+  },
+  principle_param_sweep: {
+    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${PRINCIPLE_PARAM_SWEEP_BODY}`,
+    getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_param_sweep as unknown as SceneProps,
+  },
+  principle_timeline_bars: {
+    buildCode: () => `${PRINCIPLE_SHARED_PRELUDE}\n${PRINCIPLE_TIMELINE_BARS_BODY}`,
+    getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_timeline_bars as unknown as SceneProps,
   },
 };
 

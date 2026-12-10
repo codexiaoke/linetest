@@ -65,7 +65,7 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 ## 根据镜头任务选画面
 
 - 先选 14 类内置原语。代码步进讲执行次序，队列讲流入与出队，关系图讲依赖，图表讲变化和差异。已有片段用 \`propose_primitive_scene\` 建候选。画面连续保持同一对象的颜色和位置，配 \`step\`、\`connect\`、\`compare\` 等动作讲变化。
-- 讲机制与公式原理时，**优先用 \`propose_scene_template\` 的参数化原理模板**（\`principle_token_stream\` 讲逐词生成/验收流水线，\`principle_formula_stage\` 讲大字号公式逐项推演与引线注释），填结构化 \`props\` 与 \`beats\` 即可直接出片，自带主题适配与字幕净空；**只有原理模板和原语覆盖不了的独有机制，才写 \`propose_custom_scene\`**。
+- 讲机制与公式原理时，**优先用 \`propose_scene_template\` 的参数化原理模板**（\`principle_token_stream\` 讲逐词生成/验收流水线，\`principle_formula_stage\` 讲大字号公式逐项推演与引线注释，\`principle_matrix_grid\` 讲注意力/因果掩码与矩阵分块，\`principle_distribution_compare\` 讲两个概率分布对比与残差重采样，\`principle_param_sweep\` 讲参数变化曲线与最优点/区间，\`principle_timeline_bars\` 讲多泳道执行时序与同比例尺耗时对比），填结构化 \`props\` 与 \`beats\` 即可直接出片，自带主题适配与字幕净空；**只有原理模板和原语覆盖不了的独有机制，才写 \`propose_custom_scene\`**。
 - 用 \`cosmic_scifi\` 的 \`pack_widget\` 表达线框空间、阈值仪表、地形峰值或简短公式。扩展件适合概念高光，密集参数交给原语图表。全片禁止连堆文字卡，每条结论配一个可观察的过程、实录或数据证据。
 - 用 \`propose_scene_template\` 建立舞台。三维泛光适合核心物件首次亮相，蓝图线框适合系统全景，软木板天平适合取舍，星夜许愿池适合故事引入。选一处承担转折或开场任务。
 - 用 \`propose_custom_scene\` 表达模板与原语无法覆盖的主题专属构图。SVG 做精确线条和文字，Canvas 2D 做数据流和逐点绘图，Three.js 做需要空间纵深和运镜的结构。每个高光镜头先写清主体及其变化，随后安排装饰层。
@@ -258,6 +258,8 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 | \`principle_formula_stage\`        | Canvas 2D / 300,000 ticks | 大字号公式逐项推演舞台（支持 \`x^2\`、\`x_i\`、\`α^{k+1}\` 上下标），必填 \`title\`、\`terms\`（1–8 项），可选 \`lhs\`、\`result\`、\`beats\`                                                                  |
 | \`principle_matrix_grid\`          | Canvas 2D / 360,000 ticks | 正方格矩阵与掩码网格（因果掩码、KV 分块、稀疏权重），必填 \`title\`、\`rows\`/\`cols\`（各 1–12 项）、\`cells\`（二维数组或行简写），可选 \`rowLabel\`/\`colLabel\`、\`regions\`、\`steps\`、\`legend\`、\`beats\` |
 | \`principle_distribution_compare\` | Canvas 2D / 360,000 ticks | 概率分布对比与正残差 \`norm(max(0, a−b))\` 重采样，必填 \`title\`、\`categories\`（2–8 项）、\`series\`（1–2 条，和≈1±0.02），可选 \`mode\`（\`bars\`/\`stacked\`）、\`residual\`、\`highlight\`、\`beats\`        |
+| \`principle_param_sweep\`          | Canvas 2D / 360,000 ticks | 参数扫描多曲线动画（按路径长度描线，仅点列不求值表达式），必填 \`title\`、\`xAxis\`、\`yAxis\`、\`series\`（1–3 条×2–40 点），可选 \`marker\`、\`annotations\`（点与区间带各 ≤4）、\`beats\`                 |
+| \`principle_timeline_bars\`        | Canvas 2D / 360,000 ticks | 多泳道时间线与上下同比例尺甘特对比（自动算总时长与加速比），必填 \`title\`、\`lanes\`（1–6 条），可选 \`timeAxis\`、\`compare\`、\`cursor\`、\`annotations\`（≤4）、\`summary\`、\`beats\`                     |
 
 用 \`propose_scene_template\` 插入 Token 序列流水线示例（\`beats\` 前 5 项对应 5 个 token 吐出，后 2 项对应验收扫描与汇总）：
 
@@ -370,6 +372,101 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
       "note": "草稿高估 2 倍，按 p/q = 50% 接受，被拒后从正残差补采"
     },
     "beats": [0.4, 1.4, 2.4, 3.4, 4.6]
+  }
+}
+\`\`\`
+
+用 \`propose_scene_template\` 插入参数扫描曲线示例（\`beats\` 依次对应坐标轴、曲线 1、曲线 2、游标扫动、区间带与点标注）：
+
+\`\`\`json
+{
+  "summary": "展示草稿长度 k 与投机解码加速比的曲线扫描与最优点",
+  "templateId": "principle_param_sweep",
+  "startTick": 960000,
+  "durationTicks": 420000,
+  "props": {
+    "title": "草稿长度 k 与加速比曲线",
+    "xAxis": { "label": "草稿长度 k", "min": 1, "max": 8, "ticks": [1, 2, 4, 6, 8] },
+    "yAxis": { "label": "端到端加速比", "unit": "×" },
+    "series": [
+      {
+        "label": "α = 0.85",
+        "points": [
+          [1, 1.68],
+          [2, 2.21],
+          [4, 2.74],
+          [5, 2.78],
+          [6, 2.73],
+          [8, 2.51]
+        ]
+      },
+      {
+        "label": "α = 0.65",
+        "points": [
+          [1, 1.5],
+          [2, 1.78],
+          [3, 1.88],
+          [5, 1.78],
+          [8, 1.45]
+        ]
+      }
+    ],
+    "marker": { "from": 1, "to": 8, "seriesIndex": 0, "label": "k" },
+    "annotations": {
+      "bands": [{ "from": 5, "to": 8, "label": "收益递减区", "tone": "warning" }],
+      "points": [{ "x": 5, "seriesIndex": 0, "label": "最优 k = 5", "tone": "positive" }]
+    },
+    "beats": [0.2, 1.0, 2.2, 3.6, 5.6]
+  }
+}
+\`\`\`
+
+用 \`propose_scene_template\` 插入时间线/甘特条对比示例（\`beats\` 依次对应基准组、对比组、共享时间游标、时间点标注与加速比结论）：
+
+\`\`\`json
+{
+  "summary": "同比例尺对比串行解码与投机解码的耗时与加速比",
+  "templateId": "principle_timeline_bars",
+  "startTick": 1380000,
+  "durationTicks": 420000,
+  "props": {
+    "title": "串行解码 vs 投机解码耗时对比",
+    "timeAxis": { "label": "累计耗时", "unit": "ms", "max": 40, "ticks": [0, 10, 20, 30, 40] },
+    "lanes": [
+      {
+        "label": "大模型（串行）",
+        "segments": [
+          { "start": 0, "end": 10, "label": "词 1", "kind": "compute" },
+          { "start": 10, "end": 20, "label": "词 2", "kind": "compute" },
+          { "start": 20, "end": 30, "label": "词 3", "kind": "compute" },
+          { "start": 30, "end": 40, "label": "词 4", "kind": "compute" }
+        ]
+      }
+    ],
+    "compare": {
+      "baselineLabel": "串行解码",
+      "compareLabel": "投机解码",
+      "lanes": [
+        {
+          "label": "小模型草稿",
+          "segments": [
+            { "start": 0, "end": 4, "label": "4×1ms", "kind": "draft" },
+            { "start": 4, "end": 14, "label": "等待", "kind": "idle" }
+          ]
+        },
+        {
+          "label": "大模型验收",
+          "segments": [
+            { "start": 0, "end": 4, "label": "空闲", "kind": "idle" },
+            { "start": 4, "end": 14, "label": "并行验 4 格", "kind": "accepted" }
+          ]
+        }
+      ]
+    },
+    "cursor": { "from": 0, "to": 40, "label": "时刻" },
+    "annotations": [{ "at": 14, "label": "投机完成 14ms", "tone": "positive" }],
+    "summary": "同产出 4 词：投机一轮仅需 14 ms，提速 2.86×",
+    "beats": [0.3, 1.8, 3.4, 5.4]
   }
 }
 \`\`\`

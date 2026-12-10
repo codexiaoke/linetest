@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { PrincipleMatrixGridPropsSchema } from './principle-template-matrix-grid.js';
 import { PrincipleDistributionComparePropsSchema } from './principle-template-distribution-compare.js';
+import { PrincipleParamSweepPropsSchema } from './principle-template-param-sweep.js';
+import { PrincipleTimelineBarsPropsSchema } from './principle-template-timeline-bars.js';
 
 /** 场景模板分类：stage 为舞台/片头类模板，principle 为结构化参数驱动的原理教学模板。 */
 export const SceneTemplateCategorySchema = z.enum(['stage', 'principle']);
@@ -13,6 +15,8 @@ export const PRINCIPLE_TEMPLATE_IDS = [
   'principle_formula_stage',
   'principle_matrix_grid',
   'principle_distribution_compare',
+  'principle_param_sweep',
+  'principle_timeline_bars',
 ] as const;
 
 /** 原理模板标识校验 Schema。 */
@@ -201,6 +205,8 @@ export const PRINCIPLE_TEMPLATE_PROP_SCHEMAS = {
   principle_formula_stage: PrincipleFormulaStagePropsSchema,
   principle_matrix_grid: PrincipleMatrixGridPropsSchema,
   principle_distribution_compare: PrincipleDistributionComparePropsSchema,
+  principle_param_sweep: PrincipleParamSweepPropsSchema,
+  principle_timeline_bars: PrincipleTimelineBarsPropsSchema,
 } as const satisfies Record<PrincipleTemplateId, z.ZodTypeAny>;
 
 /** 各原理模板校验后的强类型参数映射。 */

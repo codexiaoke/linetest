@@ -267,6 +267,24 @@ export const SCENE_TEMPLATE_CATALOG = [
     runtime: 'canvas2d',
     durationTicks: 360_000,
   },
+  {
+    id: 'principle_param_sweep',
+    category: 'principle',
+    label: '参数扫描曲线',
+    description:
+      '参数化多曲线扫描与最优点标注：按路径长度平滑描线、实时游标大字读数、区间带与横竖屏自适应',
+    runtime: 'canvas2d',
+    durationTicks: 360_000,
+  },
+  {
+    id: 'principle_timeline_bars',
+    category: 'principle',
+    label: '时间线与甘特对比',
+    description:
+      '参数化多泳道执行时序与上下同比例尺对比：自动算总时长与加速比、防溢出段标、时间游标与横竖屏适配',
+    runtime: 'canvas2d',
+    durationTicks: 360_000,
+  },
 ] as const satisfies readonly {
   readonly id: SceneTemplateId;
   readonly category: SceneTemplateCategory;

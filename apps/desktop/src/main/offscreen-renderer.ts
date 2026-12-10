@@ -16,12 +16,13 @@ import {
   type MediaFrameImages,
   type MediaSource,
 } from '@linetest/scene-runtime';
-import type { OffscreenControls } from '../offscreen/protocol.js';
+import type { OffscreenControls, SurfaceSlotDescriptor } from '../offscreen/protocol.js';
 import { mediaMime, readAssetBytes } from './asset-ingest.js';
 import { captureEventsForPath } from './capture-events.js';
 import { workPath } from './acp-policy.js';
 import { AppConfigStore } from './config-store.js';
 import { loadCompiledCustomScene, transpileCustomSceneSource } from './custom-scene-compiler.js';
+import type { ExportTimingRecorder } from './export-timing.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import type { FrameInspectorPort } from './ports.js';
 import { OffscreenVideoDecoder } from './video-frame-extractor.js';
@@ -31,9 +32,20 @@ type CallPage = <K extends keyof OffscreenControls>(
   ...args: Parameters<OffscreenControls[K]>
 ) => Promise<Awaited<ReturnType<OffscreenControls[K]>>>;
 
+/** 原始 BGRA 抓帧返回值：区分真实重绘与表面逐像素一致时的位图复用。 */
+export interface RawCaptureResult {
+  readonly bytes: Buffer;
+  readonly reused: boolean;
+}
+
 /** 一个任务独占一个固定视口；销毁须同步且可重复。注入光栅化器时无需加载 Electron。 */
 export interface FrameRasterizer {
   capture(html: string): Promise<Buffer>;
+  /** 可选原始 BGRA 像素抓帧接口，支持同时在离屏页内直接挂载 Canvas 2D / Three.js 表面槽位。 */
+  captureRaw?(
+    html: string,
+    surfaces?: readonly SurfaceSlotDescriptor[],
+  ): Promise<Buffer | RawCaptureResult>;
   callPage?: CallPage;
   dispose(): void;
 }
@@ -41,6 +53,7 @@ export interface FrameRasterizer {
 export type RasterizerFactory = (
   viewport: FrameViewport,
   signal: AbortSignal,
+  timing?: ExportTimingRecorder,
 ) => FrameRasterizer | Promise<FrameRasterizer>;
 
 const windows = new Set<Electron.BrowserWindow>();
@@ -49,7 +62,11 @@ export function destroyOffscreenWindows() {
   for (const window of windows) if (!window.isDestroyed()) window.destroy();
 }
 
-const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }, signal) => {
+const createElectronRasterizer: RasterizerFactory = async (
+  { widthPx, heightPx },
+  signal,
+  timing,
+) => {
   const { app, BrowserWindow, ipcMain } = await import('electron');
   signal.throwIfAborted();
   const preloadPath = fileURLToPath(new URL('../preload/offscreen.cjs', import.meta.url));
@@ -70,6 +87,10 @@ const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }
     },
   });
   windows.add(window);
+  // 离屏导出窗口提高合成帧率至 240Hz，将每帧双 rAF 同步屏障耗时从 ~33ms 降至 ~8ms。
+  if (typeof window.webContents.setFrameRate === 'function') {
+    window.webContents.setFrameRate(240);
+  }
   const senderId = window.webContents.id;
   let nextCallId = 1;
   const pending = new Map<
@@ -92,8 +113,33 @@ const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }
     else entry.reject(new Error(payload.error));
   };
   ipcMain.on('linetest:offscreen:reply', onReply);
+  let initialPaintSeen = false;
+  let initialPaintSettled = false;
+  let lastRawBitmap: Buffer | undefined;
+  let pendingInitialPaint: (() => void) | undefined;
+  let pendingPaint:
+    | { resolve: (image: Electron.NativeImage | undefined) => void; timer: NodeJS.Timeout }
+    | undefined;
+  const clearPendingPaint = (value?: Electron.NativeImage) => {
+    if (pendingPaint) {
+      const waiter = pendingPaint;
+      pendingPaint = undefined;
+      clearTimeout(waiter.timer);
+      waiter.resolve(value);
+    }
+  };
+  window.webContents.on('paint', (_event, _dirty, image) => {
+    initialPaintSeen = true;
+    if (pendingInitialPaint) {
+      const done = pendingInitialPaint;
+      pendingInitialPaint = undefined;
+      done();
+    }
+    clearPendingPaint(image);
+  });
   const cleanupIpc = (reason: string) => {
     ipcMain.removeListener('linetest:offscreen:reply', onReply);
+    clearPendingPaint(undefined);
     rejectAll(reason);
   };
   window.once('closed', () => {
@@ -134,14 +180,102 @@ const createElectronRasterizer: RasterizerFactory = async ({ widthPx, heightPx }
   return {
     callPage,
     async capture(html) {
-      await callPage('renderSceneHtml', html, widthPx, heightPx);
-      const image = await window.webContents.capturePage(undefined, { stayHidden: true });
+      if (timing) {
+        await timing.measure('renderSceneHtmlMs', () =>
+          callPage('renderSceneHtml', html, widthPx, heightPx),
+        );
+      } else {
+        await callPage('renderSceneHtml', html, widthPx, heightPx);
+      }
+      const image = timing
+        ? await timing.measure('capturePageMs', () =>
+            window.webContents.capturePage(undefined, { stayHidden: true }),
+          )
+        : await window.webContents.capturePage(undefined, { stayHidden: true });
       const size = image.getSize();
       if (size.width !== widthPx || size.height !== heightPx || image.isEmpty())
         throw new Error('离屏截图为空或像素尺寸错误');
-      return image.toPNG({ scaleFactor: 1 });
+      return timing
+        ? timing.measure('imageEncodeMs', () => image.toPNG({ scaleFactor: 1 }))
+        : image.toPNG({ scaleFactor: 1 });
+    },
+    async captureRaw(html, surfaces) {
+      await ready;
+      signal.throwIfAborted();
+      // 首次抓帧前先等空页面初始 paint 落定，避免首帧被 loadFile 的空白帧抢先满足。
+      if (!initialPaintSettled) {
+        initialPaintSettled = true;
+        if (!initialPaintSeen) {
+          await new Promise<void>((resolve) => {
+            const timer = setTimeout(() => {
+              pendingInitialPaint = undefined;
+              resolve();
+            }, 80);
+            pendingInitialPaint = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+          });
+        }
+      }
+      // 在触发离屏页原子提交前先挂接 paint 等待器；离屏页所有异步预解码与表面绘制均不触动可见 DOM，
+      // 因此随后收到的首条 paint 事件必定对应本帧完整合成结果，彻底消除固定 rAF 竞态与 capturePage 往返。
+      let paintResult: Electron.NativeImage | undefined;
+      let paintResolved = false;
+      let finishWaiter: ((img: Electron.NativeImage | undefined) => void) | undefined;
+      const paintPromise = new Promise<Electron.NativeImage | undefined>((resolve) => {
+        finishWaiter = (img) => {
+          paintResolved = true;
+          paintResult = img;
+          resolve(img);
+        };
+        const timer = setTimeout(() => {
+          if (pendingPaint?.resolve === finishWaiter) pendingPaint = undefined;
+          finishWaiter?.(undefined);
+        }, 250);
+        pendingPaint = { resolve: finishWaiter, timer };
+      });
+      const renderTask = () =>
+        callPage('renderSceneWithSurfaces', html, widthPx, heightPx, surfaces ?? [], false);
+      let changed: boolean;
+      try {
+        changed = timing
+          ? await timing.measure('renderSceneHtmlMs', renderTask)
+          : await renderTask();
+      } catch (error) {
+        clearPendingPaint(undefined);
+        lastRawBitmap = undefined;
+        throw error;
+      }
+      signal.throwIfAborted();
+      if (!changed && lastRawBitmap) {
+        clearPendingPaint(undefined);
+        return { bytes: lastRawBitmap, reused: true };
+      }
+      const captureTask = async () => {
+        const painted = paintResolved ? paintResult : await paintPromise;
+        if (painted && !painted.isEmpty()) return painted;
+        // 连续两帧像素完全一致时 Chromium 合成器可能跳过 paint，安全回退到 capturePage 读取当前后备帧。
+        return window.webContents.capturePage(undefined, { stayHidden: true });
+      };
+      const image = timing
+        ? await timing.measure('capturePageMs', captureTask)
+        : await captureTask();
+      const size = image.getSize();
+      if (size.width !== widthPx || size.height !== heightPx || image.isEmpty())
+        throw new Error('离屏截图为空或像素尺寸错误');
+      const bitmap = timing
+        ? await timing.measure('imageEncodeMs', () => image.toBitmap({ scaleFactor: 1 }))
+        : image.toBitmap({ scaleFactor: 1 });
+      const expectedBytes = widthPx * heightPx * 4;
+      if (bitmap.length !== expectedBytes) {
+        throw new Error(`离屏原始位图字节数不匹配：期望 ${expectedBytes}，实际 ${bitmap.length}`);
+      }
+      lastRawBitmap = bitmap;
+      return { bytes: bitmap, reused: false };
     },
     dispose() {
+      lastRawBitmap = undefined;
       cleanupIpc('离屏渲染任务已释放');
       if (!window.isDestroyed()) window.destroy();
     },
@@ -154,9 +288,12 @@ export async function withRasterizer<T>(
   signal: AbortSignal,
   render: (rasterizer: FrameRasterizer) => Promise<T>,
   factory: RasterizerFactory = createElectronRasterizer,
+  timing?: ExportTimingRecorder,
 ): Promise<T> {
   signal.throwIfAborted();
-  const rasterizer = await factory(viewport, signal);
+  const rasterizer = timing
+    ? await factory(viewport, signal, timing)
+    : await factory(viewport, signal);
   let disposed = false;
   function dispose() {
     if (disposed) return;
@@ -320,6 +457,7 @@ export async function prepareOffscreenFrames(
   allowExternal = false,
   ffmpeg?: VerifiedFfmpeg,
   stagedSources?: ReadonlyMap<string, string>,
+  timing?: ExportTimingRecorder,
 ) {
   signal.throwIfAborted();
   const timeline = resolveTimeline(work);
@@ -327,6 +465,7 @@ export async function prepareOffscreenFrames(
     await loadFrameAssets(work, directory, signal, allowExternal, stagedSources);
   const prepared = await prepareWorkScenes(work, timeline);
   const uploadedSurfaceAssets = new WeakMap<CallPage, Set<string>>();
+  const uploadedCompiledScenes = new WeakMap<CallPage, Set<string>>();
   async function uploadSurfaceAssets(callPage: CallPage) {
     let uploaded = uploadedSurfaceAssets.get(callPage);
     if (!uploaded) {
@@ -338,6 +477,16 @@ export async function prepareOffscreenFrames(
       await callPage('loadSurfaceAsset', assetId, payload.mimeType, payload.bytesBase64);
       uploaded.add(assetId);
     }
+  }
+  async function uploadCompiledScene(callPage: CallPage, path: string, compiled: string) {
+    let uploaded = uploadedCompiledScenes.get(callPage);
+    if (!uploaded) {
+      uploaded = new Set();
+      uploadedCompiledScenes.set(callPage, uploaded);
+    }
+    if (uploaded.has(path)) return;
+    await callPage('loadCompiledScene', path, compiled);
+    uploaded.add(path);
   }
   return {
     prepared,
@@ -449,13 +598,54 @@ export async function prepareOffscreenFrames(
           surfaceImages[surface.clipId] = compositingPng;
           return false;
         },
+        /**
+         * 构造离屏页就地挂载表面画布的渲染计划：
+         * 若本帧全部自定义表面层不含依赖 `<use>` 克隆的隐私模糊特效且槽位唯一，
+         * 则直接复用首轮 `composed.html` 并由离屏页就地绘制 `<canvas>`，免去逐帧 PNG 编解码与二次 `composeFrame`。
+         */
+        async renderInlinePlan(): Promise<
+          { html: string; surfaces: SurfaceSlotDescriptor[] } | undefined
+        > {
+          const surfaces: SurfaceSlotDescriptor[] = [];
+          const seenClipIds = new Set<string>();
+          for (const layer of frame.layers) {
+            const surface = layer.surface;
+            if (!surface) continue;
+            // SVG <use> 引用包含 <foreignObject><canvas> 时 Chromium 可能无法克隆位图，退回 dataURL 路径。
+            if (layer.effects.some((e) => e.kind === 'privacy' && e.mode === 'blur')) {
+              return undefined;
+            }
+            if (layer.box.width <= 0 || layer.box.height <= 0 || seenClipIds.has(layer.clipId)) {
+              return undefined;
+            }
+            const compiled = customScenes[surface.path];
+            if (!compiled) {
+              if (purpose === 'export') throw new Error('未找到已编译源码：' + surface.path);
+              return undefined;
+            }
+            if (!callPage) {
+              if (purpose === 'export') {
+                throw new Error(
+                  '离屏渲染页不可用，无法导出 Canvas 2D / Three.js 画面：' + layer.clipId,
+                );
+              }
+              return undefined;
+            }
+            seenClipIds.add(layer.clipId);
+            await uploadSurfaceAssets(callPage);
+            await uploadCompiledScene(callPage, surface.path, compiled);
+            surfaces.push({ clipId: layer.clipId, box: layer.box, surface });
+          }
+          return { html: composed.html, surfaces };
+        },
         async renderHtml() {
           let hasSurfaceImage = Object.keys(surfaceImages).length > 0;
           for (const layer of frame.layers) {
-            if (!layer.surface || Object.hasOwn(surfaceImages, layer.clipId)) continue;
-            const compiled = customScenes[layer.surface.path];
+            const surface = layer.surface;
+            if (!surface || Object.hasOwn(surfaceImages, layer.clipId)) continue;
+            const compiled = customScenes[surface.path];
             if (!compiled) {
-              if (purpose === 'export') throw new Error('未找到已编译源码：' + layer.surface.path);
+              if (purpose === 'export') throw new Error('未找到已编译源码：' + surface.path);
               continue;
             }
             if (!callPage) {
@@ -467,25 +657,28 @@ export async function prepareOffscreenFrames(
               continue;
             }
             await uploadSurfaceAssets(callPage);
-            surfaceImages[layer.clipId] = await callPage(
-              'renderSurfaceFrame',
-              layer.surface,
-              compiled,
-            );
+            const surfaceUrl = timing
+              ? await timing.measure('surfaceRenderMs', () =>
+                  callPage('renderSurfaceFrame', surface, compiled),
+                )
+              : await callPage('renderSurfaceFrame', surface, compiled);
+            surfaceImages[layer.clipId] = surfaceUrl;
             hasSurfaceImage = true;
           }
           if (!hasSurfaceImage) return composed.html;
-          return composeFrame({
-            prepared,
-            frameIndex,
-            viewport,
-            mediaClicks: clicks,
-            customScenes,
-            mediaSizes: knownSizes,
-            mediaFrames: frameImages,
-            surfaceFrames: surfaceImages,
-            normalizeTimeMetadata: true,
-          }).html;
+          const buildFinalHtml = () =>
+            composeFrame({
+              prepared,
+              frameIndex,
+              viewport,
+              mediaClicks: clicks,
+              customScenes,
+              mediaSizes: knownSizes,
+              mediaFrames: frameImages,
+              surfaceFrames: surfaceImages,
+              normalizeTimeMetadata: true,
+            }).html;
+          return timing ? timing.measure('composeHtmlMs', buildFinalHtml) : buildFinalHtml();
         },
       };
     },

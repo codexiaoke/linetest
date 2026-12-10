@@ -95,8 +95,29 @@ export function composeFrame(input: ComposeFrameInput): ComposedFrame {
     input.customScenes ?? {},
     input.scenePacks,
   );
-  // frameIndex 与 tick 仅参与 SVG 内部 <defs> ID 前缀计算，不影响像素；导出置 0 以便连续静止帧复用截图缓存。
-  const htmlFrame = input.normalizeTimeMetadata ? { ...frame, frameIndex: 0, tick: 0 } : frame;
+  // frameIndex、tick 与表面时间字段仅参与 SVG 内部 <defs> ID 前缀计算，不影响像素；
+  // 导出置 0 以便连续静止帧复用截图缓存，且在离屏就地挂载表面画布时保持外层 SVG DOM 稳定复用。
+  const htmlFrame = input.normalizeTimeMetadata
+    ? {
+        ...frame,
+        frameIndex: 0,
+        tick: 0,
+        layers: frame.layers.map((layer) =>
+          layer.surface
+            ? {
+                ...layer,
+                surface: {
+                  ...layer.surface,
+                  frameIndex: 0,
+                  localFrame: 0,
+                  progress: 0,
+                  timeSec: 0,
+                },
+              }
+            : layer,
+        ),
+      }
+    : frame;
   const html = renderFrameToHtml(htmlFrame, input.mediaFrames ?? {}, input.surfaceFrames ?? {});
   const issues = inspectFrameLayout(frame);
   return { frame, html, issues };

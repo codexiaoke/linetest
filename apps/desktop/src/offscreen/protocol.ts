@@ -4,9 +4,34 @@ import type { AudioClipTiming } from '../renderer/features/preview/audio-schedul
 /** 宿主发送的源窗口、累计循环相位与混音参数，离屏端用解码源尾重算闪避。 */
 export type AudioMixClip = AudioClipTiming;
 
+/** 离屏页就地挂载 Canvas 2D / Three.js 表面的槽位描述，避免逐帧 PNG 编码与跨进程往返。 */
+export interface SurfaceSlotDescriptor {
+  readonly clipId: string;
+  readonly box: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly surface: FrameSurface;
+}
+
 /** 每个离屏页只服务一次任务；相同帧省略 PNG 时继续采样已有画布。仅在封装完成后读取成片分块。 */
 export interface OffscreenControls {
   renderSceneHtml(html: string, widthPx: number, heightPx: number): Promise<void>;
+  /** 预先缓存在主进程编译好的自定义画面源码，避免逐帧重复通过 IPC 发送大段源码。 */
+  loadCompiledScene(path: string, compiledSource: string): Promise<void>;
+  /**
+   * 渲染帧 HTML 并在离屏页内直接把 SurfaceHost 画布绘制到对应槽位，零 PNG 往返。
+   * 返回 `true` 表示画面有变化并已提交 DOM/画布；返回 `false` 表示外层 HTML 与全部表面逐像素完全一致，调用方可安全复用上一帧原始位图。
+   */
+  renderSceneWithSurfaces(
+    html: string,
+    widthPx: number,
+    heightPx: number,
+    surfaces: readonly SurfaceSlotDescriptor[],
+    waitForPaint?: boolean,
+  ): Promise<boolean>;
   /** 预先注入作品内已登记的图片或 3D 模型字节，供离屏 Canvas 2D / Three.js 离线读取。 */
   loadSurfaceAsset(assetId: string, mimeType: string, bytesBase64: string): Promise<void>;
   /** 在离屏页内复用持久化 SurfaceHost 渲染单帧 Canvas 2D / Three.js 无损 PNG。 */

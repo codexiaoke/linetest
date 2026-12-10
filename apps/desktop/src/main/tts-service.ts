@@ -19,7 +19,11 @@ import {
   type WorkDocument,
   type ResolvedTimeline,
 } from '@linetest/contracts';
-import { planNarrationRetime, planVisualSyncToNarration } from '@linetest/core';
+import {
+  planNarrationRetime,
+  planVisualSyncToNarration,
+  type ClampedMainClip,
+} from '@linetest/core';
 import { workPath } from './acp-policy.js';
 import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
 import { BATCH_NARRATION_SENTENCE_TIMEOUT_MS } from './job-queue.js';
@@ -1106,6 +1110,8 @@ export async function batchSynthesizeNarrationDraft(
   }
 
   let visualSynced = false;
+  let clampedMainClips: ClampedMainClip[] = [];
+  let beatsNeedRealign: string[] = [];
   if (input.syncVisualTrack !== false) {
     // 仅在 ripple 策略下随旁白收缩收拢主画；compress_gaps 保持总长不变，只响应溢出延展。
     const sync = planVisualSyncToNarration(work, draft, synthesizedClipIds, {
@@ -1118,6 +1124,8 @@ export async function batchSynthesizeNarrationDraft(
     commands.push(...sync.commands);
     draft = domain.apply(draft, sync.commands, { source: 'agent' });
     visualSynced = sync.commands.length > 0;
+    clampedMainClips = sync.clampedMainClips;
+    beatsNeedRealign = sync.beatsNeedRealign;
   }
   const defaultSummary =
     failedClips.length > 0
@@ -1131,24 +1139,46 @@ export async function batchSynthesizeNarrationDraft(
     audioDrafts,
     supersedesCardId: input.supersedesCardId,
   });
+
+  const messageParts: string[] = [];
   if (failedClips.length > 0) {
     const failureSummary = failedClips.map((item) => `${item.clipId}（${item.reason}）`).join('；');
     const remainingNote =
       remainingClipIds.length > 0
         ? `；已停止后续 ${remainingClipIds.length} 句（${remainingClipIds.join('、')}），可将未完成片段传入 clipIds 续配`
         : '';
-    const message = `已完成 ${synthesizedClipIds.length} 句，失败 ${failedClips.length} 句：${failureSummary}${remainingNote}`;
-    return {
-      card,
-      synthesizedClipIds,
-      durationByClip: Object.fromEntries(durations),
-      visualSynced,
-      failedClips,
-      ...(remainingClipIds.length > 0 ? { remainingClipIds } : {}),
-      message,
-    };
+    messageParts.push(
+      `已完成 ${synthesizedClipIds.length} 句，失败 ${failedClips.length} 句：${failureSummary}${remainingNote}`,
+    );
   }
-  return { card, synthesizedClipIds, durationByClip: Object.fromEntries(durations), visualSynced };
+  if (clampedMainClips.length > 0) {
+    const clampedSummary = clampedMainClips
+      .map(
+        (item) => `${item.clipId}（未收拢 ${item.unappliedSeconds.toFixed(2)}s，${item.reason}）`,
+      )
+      .join('；');
+    messageParts.push(
+      `有 ${clampedMainClips.length} 个主画受最小时长安全边界钳位，未能收拢的时长已保留为镜头内尾部停顿并同步回退后续旁白以防整片错位：${clampedSummary}`,
+    );
+  }
+  if (beatsNeedRealign.length > 0) {
+    messageParts.push(
+      `以下 ${beatsNeedRealign.length} 个含 beats/stages 的模板或自定义画面时长已变化，建议采用后结合新词时间戳重算节拍（可用 propose_scene_template({ clipId }) 原位替换）：${beatsNeedRealign.join('、')}`,
+    );
+  }
+  const message = messageParts.length > 0 ? messageParts.join('\n') : undefined;
+
+  return {
+    card,
+    synthesizedClipIds,
+    durationByClip: Object.fromEntries(durations),
+    visualSynced,
+    ...(clampedMainClips.length > 0 ? { clampedMainClips } : {}),
+    ...(beatsNeedRealign.length > 0 ? { beatsNeedRealign } : {}),
+    ...(failedClips.length > 0 ? { failedClips } : {}),
+    ...(remainingClipIds.length > 0 ? { remainingClipIds } : {}),
+    ...(message !== undefined ? { message } : {}),
+  };
 }
 
 /** 提案调用方也可使用与直接配音入口对应的名称。 */

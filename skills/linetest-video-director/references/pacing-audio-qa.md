@@ -8,9 +8,9 @@
 
 ## 何时批配、何时重配
 
-- 存在多条已采用旁白时，用 `batch_synthesize_narration({ clipIds, syncVisualTrack: true, retimeStrategy: "ripple" })`。优先列出本次要合成的片段 ID，核对 `synthesizedClipIds`、`durationByClip` 与 `visualSynced`，检查主画延展或收缩、下一幕切点、叠加轨跟随和词锚。配音与必要的时间调整放同一张卡。若中途单句超时或失败而部分完成，已完成句子仍会生成修改卡，先向创作者说明已完成/失败句数及原因，待当前卡接受后再将失败片段与 `remainingClipIds` 合并传入 `clipIds` 续配（或对问题句改用 `synthesize_narration` 单独补配）。
+- 存在多条已采用旁白时，用 `batch_synthesize_narration({ clipIds, syncVisualTrack: true, retimeStrategy: "ripple" })`。优先列出本次要合成的片段 ID，核对 `synthesizedClipIds`、`durationByClip`、`visualSynced`、`clampedMainClips` 与 `beatsNeedRealign`，检查主画延展或收缩、下一幕切点、整幕叠加/点状音效/铺满底乐跟随和词锚。配音与必要的时间调整放同一张卡。若中途单句超时或失败而部分完成，已完成句子仍会生成修改卡，先向创作者说明已完成/失败句数及原因，待当前卡接受后再将失败片段与 `remainingClipIds` 合并传入 `clipIds` 续配（或对问题句改用 `synthesize_narration` 单独补配）。
 - 只改一句时用 `synthesize_narration({ clipId, text, retimeStrategy })`，核对真实 `durationTicks` 与词锚，试听后再采用。若批量工具未接通，用它逐句补齐，按真实时长以 `propose_timeline_edit` 调整主画。
-- `ripple` 在真实配音变长时顺延后续片段、变短时前移收拢多出空白（均保留原有句间停顿），搭配 `syncVisualTrack: true` 时主画与所含叠加轨同步延展或收缩（不低于 0.5 秒或动画/转场/挂靠节点所需最小时长，不删除片段）；硬性要求总长时用 `compress_gaps`（变长时优先吃掉句间空白、变短时不前移，空白留在句尾）。全程保留完整人声并尊重定稿锁（遇锁整组拦截）；停顿不足时精简台词重配，或申请更长镜头。为 `secondaryText` 写译文，试听后检查双语字幕的断句及遮挡。
+- `ripple` 在真实配音变长时顺延后续片段、变短时前移收拢多出空白（均保留原有句间停顿），搭配 `syncVisualTrack: true` 时主画、单主画/整幕叠加、点状音效同步延展或收缩，铺满全片的底乐与水印裁至新片尾（保留淡出时长与循环相位，其他局部音频不动）。主画受 0.5 秒或动画/转场/挂靠节点最小时长钳位时，多余时长保留为对应镜头尾停顿并同步回退后续旁白以维持全片声画对齐（绝不丢片段或漂移）。配音变短后的必查步骤：1）核对 `clampedMainClips` 与 `unappliedSeconds`，如确实需要进一步收紧，先缩短对应主画的原语动作/转场或换用模板再重配；2）核对 `beatsNeedRealign`，宿主不会自动改写模板 `props`，应在配音卡采用后结合新 `words` 时间戳调 `propose_scene_template({ clipId })` 原位替换并重算 `beats`/`stages`。硬性要求总长时用 `compress_gaps`（变长时优先吃掉句间空白、变短时不前移，空白留在句尾）。全程保留完整人声并尊重定稿锁（遇锁整组拦截）；停顿不足时精简台词重配，或申请更长镜头。为 `secondaryText` 写译文，试听后检查双语字幕的断句及遮挡。
 - 静音版用 `propose_silent_pacing({ cpm: 220 })` 按每分钟阅读字数估算停留时间，公式或图表另留理解时间。工具未接通时按阅读结果提议调整片段时长。
 
 ## 一张音频包装卡

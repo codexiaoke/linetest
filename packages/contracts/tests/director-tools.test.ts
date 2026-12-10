@@ -215,11 +215,35 @@ it('批量配音默认顺延并同步画面，按片段返回非负整数时长'
   expect(output.parse(result)).toMatchObject(result);
   const partialResult = {
     ...result,
+    clampedMainClips: [
+      {
+        clipId: 'main-1',
+        requestedTicks: 268_800,
+        appliedTicks: 104_400,
+        unappliedSeconds: 2.74,
+        reason: '保护原语动画最晚动作时刻（6.69s）',
+      },
+    ],
+    beatsNeedRealign: ['overlay-act1'],
     failedClips: [{ clipId: 'scene-2', reason: '单句配音超时（超过 120 秒无响应）' }],
     remainingClipIds: ['scene-3'],
     message: '已完成 1 句，失败 1 句：scene-2（单句配音超时（超过 120 秒无响应））',
   };
   expect(output.parse(partialResult)).toMatchObject(partialResult);
+  expect(
+    output.safeParse({
+      ...result,
+      clampedMainClips: [
+        {
+          clipId: 'main-1',
+          requestedTicks: 0,
+          appliedTicks: 0,
+          unappliedSeconds: 0,
+          reason: '无效',
+        },
+      ],
+    }).success,
+  ).toBe(false);
   for (const durationByClip of [{ intro: -1 }, { intro: 0.5 }, { ' ': 6000 }])
     expect(output.safeParse({ ...result, durationByClip }).success).toBe(false);
 });

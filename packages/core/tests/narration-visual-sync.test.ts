@@ -1,7 +1,9 @@
 import {
   ProposedCommandSchema,
   TICKS_PER_SECOND,
+  WorkDocumentSchema,
   type ProposedCommand,
+  type Take,
   type TransitionSpec,
   type WorkDocument,
 } from '@linetest/contracts';
@@ -82,6 +84,8 @@ describe('批量配音后的主画排时', () => {
       extendedMainClipIds: ['opening'],
       shrunkMainClipIds: [],
       blockedByLockedClipIds: [],
+      clampedMainClips: [],
+      beatsNeedRealign: [],
     });
     const result = executeCommands(voiced, plan.commands);
     expect(visualRanges(result)).toEqual({
@@ -121,6 +125,8 @@ describe('批量配音后的主画排时', () => {
       extendedMainClipIds: ['opening'],
       shrunkMainClipIds: [],
       blockedByLockedClipIds: [],
+      clampedMainClips: [],
+      beatsNeedRealign: [],
     });
     const card = createModificationCard(overlapping, 'sync-dissolves', {
       summary: '配音对齐并保留叠化',
@@ -148,6 +154,8 @@ describe('批量配音后的主画排时', () => {
       extendedMainClipIds: [],
       shrunkMainClipIds: [],
       blockedByLockedClipIds: ['middle'],
+      clampedMainClips: [],
+      beatsNeedRealign: [],
     });
   });
 
@@ -209,6 +217,19 @@ describe('批量配音后的主画排时', () => {
       extendedMainClipIds: [],
       shrunkMainClipIds: [],
       blockedByLockedClipIds: [],
+      clampedMainClips:
+        endTick < 100
+          ? [
+              {
+                clipId: 'opening',
+                requestedTicks: 100 - endTick,
+                appliedTicks: 0,
+                unappliedSeconds: expect.any(Number),
+                reason: expect.stringContaining('0.5 秒'),
+              },
+            ]
+          : [],
+      beatsNeedRealign: [],
     });
   });
 
@@ -262,6 +283,8 @@ describe('批量配音后的主画排时', () => {
       extendedMainClipIds: [],
       shrunkMainClipIds: [],
       blockedByLockedClipIds: [clipId],
+      clampedMainClips: [],
+      beatsNeedRealign: [],
     });
   });
 
@@ -287,6 +310,8 @@ describe('批量配音后的主画排时', () => {
       extendedMainClipIds: [],
       shrunkMainClipIds: [],
       blockedByLockedClipIds: ['annotation'],
+      clampedMainClips: [],
+      beatsNeedRealign: [],
     });
   });
 
@@ -433,6 +458,8 @@ describe('旁白变短时的主画同步收缩与安全边界', () => {
         extendedMainClipIds: [],
         shrunkMainClipIds: [],
         blockedByLockedClipIds: [],
+        clampedMainClips: [],
+        beatsNeedRealign: [],
       },
     );
     // 即使默认 allowShrink=true，由于 v2 未前移，s1 不得缩出黑场，仅尾幕 s2 可收缩
@@ -493,7 +520,7 @@ describe('旁白变短时的主画同步收缩与安全边界', () => {
     expect(after.transitions).toEqual(before.transitions);
   });
 
-  it('词锚、主画挂靠、所属未挂靠叠加轨跟随前移，跨幕水印与底乐轨不动', () => {
+  it('词锚、主画挂靠、所属未挂靠叠加轨跟随前移，铺满全片水印与底乐裁至新片尾', () => {
     const wordAnchored = {
       ...shot('word-badge', 0, sec(1)),
       anchor: { targetClipId: 'v2', cueId: 'v2-word', offsetTicks: sec(0.5) },
@@ -528,8 +555,8 @@ describe('旁白变短时的主画同步收缩与安全边界', () => {
       'word-badge': [sec(4.5), sec(5.5)],
       'cue-badge': [sec(5), sec(6)],
       'shot2-callout': [sec(4.5), sec(6.5)],
-      watermark: [sec(0), sec(12)],
-      bgm: [sec(0), sec(12)],
+      watermark: [sec(0), sec(9)],
+      bgm: [sec(0), sec(9)],
     });
   });
 
@@ -552,6 +579,8 @@ describe('旁白变短时的主画同步收缩与安全边界', () => {
         extendedMainClipIds: [],
         shrunkMainClipIds: [],
         blockedByLockedClipIds: [lockedId],
+        clampedMainClips: [],
+        beatsNeedRealign: [],
       });
     }
   });
@@ -659,14 +688,25 @@ describe('旁白变短时的主画同步收缩与安全边界', () => {
     const after = executeCommands(voiced, plan.commands);
     const ranges = visualRanges(after);
     // tiny 不短于 0.5s；prim-anim 不短于动作结束 4.0s；staged-tpl 不短于 3.0+0.8+0.5=4.3s；
-    // prop-custom 无绝对时间锚点正常缩至 3.0s（但不得低于下段入点约束）；cue-holder 不短于 late-cue+1 tick
+    // 因前序钳位已同步回退后续旁白，prop-custom 无绝对时间锚点得以正常缩至 3.0s；cue-holder 不短于 late-cue+1 tick
     expect((ranges.tiny?.[1] ?? 0) - (ranges.tiny?.[0] ?? 0)).toBe(MIN_MAIN_CLIP_DURATION_TICKS);
     expect((ranges['prim-anim']?.[1] ?? 0) - (ranges['prim-anim']?.[0] ?? 0)).toBe(sec(4));
     expect((ranges['staged-tpl']?.[1] ?? 0) - (ranges['staged-tpl']?.[0] ?? 0)).toBe(sec(4.3));
-    expect((ranges['prop-custom']?.[1] ?? 0) - (ranges['prop-custom']?.[0] ?? 0)).toBe(
-      MIN_MAIN_CLIP_DURATION_TICKS,
-    );
+    expect((ranges['prop-custom']?.[1] ?? 0) - (ranges['prop-custom']?.[0] ?? 0)).toBe(sec(3));
     expect((ranges['cue-holder']?.[1] ?? 0) - (ranges['cue-holder']?.[0] ?? 0)).toBe(sec(4.2) + 1);
+    const finalAll = allRanges(after);
+    expect(finalAll.v1?.[0]).toBe(ranges.tiny?.[0]);
+    expect(finalAll.v2?.[0]).toBe(ranges['prim-anim']?.[0]);
+    expect(finalAll.v3?.[0]).toBe(ranges['staged-tpl']?.[0]);
+    expect(finalAll.v4?.[0]).toBe(ranges['prop-custom']?.[0]);
+    expect(finalAll.v5?.[0]).toBe(ranges['cue-holder']?.[0]);
+    expect(plan.clampedMainClips.map((item) => item.clipId)).toEqual([
+      'tiny',
+      'prim-anim',
+      'staged-tpl',
+      'cue-holder',
+    ]);
+    expect(plan.beatsNeedRealign).toEqual(['staged-tpl']);
     expect(resolveTimeline(after).unresolved).toEqual([]);
     expect(after.tracks.find(({ id }) => id === 'main')?.clips).toHaveLength(5);
 
@@ -721,6 +761,411 @@ describe('旁白变短时的主画同步收缩与安全边界', () => {
       s2: [sec(8), sec(11)],
       s3: [sec(11), sec(18)],
       s4: [sec(18), sec(22)],
+    });
+  });
+
+  describe('真实多幕作品修正：主画钳位防错位、整幕叠加与音效底乐跟随', () => {
+    const primitiveWithAction = (
+      id: string,
+      startSec: number,
+      endSec: number,
+      actionEndSec: number,
+    ) => ({
+      ...shot(id, sec(startSec), sec(endSec)),
+      activeTakeId: 'take-1',
+      takes: [
+        {
+          id: 'take-1',
+          label: '带动作原语',
+          payload: {
+            kind: 'primitive_scene' as const,
+            objects: [{ id: `${id}-box`, kind: 'callout_card' as const, title: id, body: '内容' }],
+            actions: [
+              {
+                id: `${id}-act`,
+                targetId: `${id}-box`,
+                kind: 'highlight' as const,
+                timing: { atTick: sec(actionEndSec - 0.5) },
+                durationTicks: sec(0.5),
+                params: {},
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    const overlayTemplate = (
+      id: string,
+      startSec: number,
+      endSec: number,
+      props: Extract<Take['payload'], { kind: 'custom_scene' }>['props'],
+    ) => ({
+      ...shot(id, sec(startSec), sec(endSec)),
+      activeTakeId: 'take-1',
+      takes: [
+        {
+          id: 'take-1',
+          label: '整幕原理模板',
+          payload: {
+            kind: 'custom_scene' as const,
+            path: `scenes/${id}.ts`,
+            runtime: 'canvas2d' as const,
+            props,
+          },
+        },
+      ],
+    });
+
+    const audioMediaClip = (
+      id: string,
+      startSec: number,
+      endSec: number,
+      options?: {
+        loop?: boolean;
+        loopOffsetTicks?: number;
+        effects?: WorkDocument['tracks'][number]['clips'][number]['effects'];
+      },
+    ) => ({
+      ...clip(id, sec(startSec)),
+      activeTakeId: 'take-1',
+      range: { startTick: sec(startSec), endTick: sec(endSec) },
+      effects: options?.effects ?? [],
+      takes: [
+        {
+          id: 'take-1',
+          label: id,
+          payload: {
+            kind: 'media' as const,
+            assetId: `${id}-asset`,
+            stream: 'audio' as const,
+            ...(options?.loop
+              ? {
+                  playback: { mode: 'play' as const, speed: 1, reverse: false, loop: true },
+                  ...(options.loopOffsetTicks !== undefined
+                    ? { loopOffsetTicks: options.loopOffsetTicks }
+                    : {}),
+                }
+              : {}),
+          },
+        },
+      ],
+    });
+
+    function buildMultiActWork(): WorkDocument {
+      const assets = [
+        'bgm-full',
+        'sfx-act1-tail',
+        'sfx-act2',
+        'sfx-chime',
+        'audio-partial-bed',
+      ].map((id, index) => ({
+        id: `${id}-asset`,
+        kind: 'audio' as const,
+        sha256: String(index + 1).repeat(64),
+        durationTicks: sec(16),
+        licenseStatus: 'owned' as const,
+        location: { kind: 'archived' as const, path: `assets/${id}.wav` },
+      }));
+      return WorkDocumentSchema.parse({
+        ...work(),
+        assets,
+        tracks: [
+          track(
+            'main',
+            'main',
+            // 第一幕（3 镜头，均含原语动作，最晚分别到 3.50s / 6.69s / 7.26s）
+            primitiveWithAction('s1-1-v', 0, 6.81, 3.5),
+            primitiveWithAction('s1-2-v', 6.81, 15.24, 6.69),
+            primitiveWithAction('s1-3-v', 15.24, 23.88, 7.26),
+            // 第二幕（2 镜头）
+            primitiveWithAction('s2-1-v', 23.88, 30.91, 4.0),
+            primitiveWithAction('s2-2-v', 30.91, 40.69, 5.0),
+            // 第三幕（3 镜头）
+            primitiveWithAction('s3-1-v', 40.69, 48.72, 4.0),
+            primitiveWithAction('s3-2-v', 48.72, 54.49, 3.0),
+            primitiveWithAction('s3-3-v', 54.49, 63.67, 4.0),
+          ),
+          track(
+            'voice',
+            'voice',
+            voice('s1-1-n', sec(0), sec(6.46)),
+            voice('s1-2-n', sec(6.81), sec(14.89)),
+            voice('s1-3-n', sec(15.24), sec(23.28)),
+            voice('s2-1-n', sec(23.88), sec(30.56)),
+            voice('s2-2-n', sec(30.91), sec(40.09)),
+            voice('s3-1-n', sec(40.69), sec(48.37)),
+            voice('s3-2-n', sec(48.72), sec(54.14)),
+            voice('s3-3-n', sec(54.49), sec(63.07)),
+          ),
+          track(
+            'overlay',
+            'overlay',
+            overlayTemplate('ov-act1', 0, 23.88, {
+              stages: [
+                { at: 0, props: { title: '第一幕阶段一' } },
+                { at: 8, props: { title: '第一幕阶段二', beats: [0.5, 2.5] } },
+              ],
+            }),
+            overlayTemplate('ov-act2', 23.88, 40.69, {
+              title: '第二幕',
+              beats: [0.6, 3.2, 7.0],
+            }),
+            overlayTemplate('ov-act3', 40.69, 63.67, {
+              title: '第三幕',
+              beats: [0.8, 4.0],
+            }),
+            shot('ov-watermark', sec(0), sec(63.67)),
+          ),
+          track(
+            'bgm',
+            'audio',
+            audioMediaClip('bgm-full', 0, 63.67, {
+              loop: true,
+              loopOffsetTicks: 12_000,
+              effects: [
+                {
+                  id: 'bgm-gain',
+                  kind: 'gain',
+                  range: { startTick: 0, endTick: sec(63.67) },
+                  gainDb: -18,
+                  fadeInTicks: sec(0.5),
+                  fadeOutTicks: sec(1.2),
+                },
+              ],
+            }),
+          ),
+          track(
+            'sfx',
+            'audio',
+            // 第一幕末尾点状音效（s1-3-v 缩短后会超出尾点，需夹回尾点前）
+            audioMediaClip('sfx-act1-tail', 23.45, 23.57),
+            // 第二幕点状音效（跟随前移 6.43s）
+            audioMediaClip('sfx-act2', 40.26, 40.56),
+            // 跨第二/三幕切点的 0.8s 短音效（入点在 s2-2-v 内，整体前移 6.43s）
+            audioMediaClip('sfx-chime', 40.5, 41.3),
+            // 覆盖第 2-3 幕部分区间的长音乐（非全片、非点状音效，应保持不动）
+            audioMediaClip('audio-partial-bed', 23.88, 54.49),
+          ),
+        ],
+      });
+    }
+
+    it('B-1 真实多幕结构：主画钳位不引发整片漂移，整幕叠加/水印/底乐/点状音效精准跟随并上报告警', () => {
+      const before = buildMultiActWork();
+      // 第一幕 3 句旁白分别缩至 3.08s / 3.60s / 3.02s（共缩 12.88s）
+      const { voiced, audioEdits } = applyVoiceRipple(before, [
+        ['s1-1-n', sec(3.08)],
+        ['s1-2-n', sec(3.6)],
+        ['s1-3-n', sec(3.02)],
+      ]);
+      const plan = planVisualSyncToNarration(before, voiced, ['s1-1-n', 's1-2-n', 's1-3-n']);
+
+      expect(plan.blockedByLockedClipIds).toEqual([]);
+      expect(plan.shrunkMainClipIds).toEqual(['s1-1-v', 's1-2-v', 's1-3-v']);
+      expect(plan.clampedMainClips).toEqual([
+        {
+          clipId: 's1-1-v',
+          requestedTicks: sec(3.38),
+          appliedTicks: sec(3.31),
+          unappliedSeconds: 0.07,
+          reason: expect.stringContaining('原语动画'),
+        },
+        {
+          clipId: 's1-2-v',
+          requestedTicks: sec(4.48),
+          appliedTicks: sec(1.74),
+          unappliedSeconds: 2.74,
+          reason: expect.stringContaining('原语动画'),
+        },
+        {
+          clipId: 's1-3-v',
+          requestedTicks: sec(5.02),
+          appliedTicks: sec(1.38),
+          unappliedSeconds: 3.64,
+          reason: expect.stringContaining('原语动画'),
+        },
+      ]);
+      // 仅第一幕整幕叠加缩短，应进入 beatsNeedRealign；第二、三幕仅平移不变时长，不应误报
+      expect(plan.beatsNeedRealign).toEqual(['ov-act1']);
+
+      const card = createModificationCard(before, 'r3-b1-sync', {
+        summary: '第一幕变短全轨声画同步',
+        commands: [...audioEdits, ...plan.commands],
+        tunableParams: [],
+        stagingScenePaths: [],
+      });
+      const history = new WorkHistoryEngine(before).acceptCard(card);
+      const after = history.baseWork;
+      const ranges = allRanges(after);
+
+      // 1. 钳位不漂移：每幕每个主画起点 === 其首条旁白起点（零错位！）
+      const pairs = [
+        ['s1-1-v', 's1-1-n'],
+        ['s1-2-v', 's1-2-n'],
+        ['s1-3-v', 's1-3-n'],
+        ['s2-1-v', 's2-1-n'],
+        ['s2-2-v', 's2-2-n'],
+        ['s3-1-v', 's3-1-n'],
+        ['s3-2-v', 's3-2-n'],
+        ['s3-3-v', 's3-3-n'],
+      ] as const;
+      for (const [mainId, voiceId] of pairs) {
+        expect(ranges[mainId]?.[0]).toBe(ranges[voiceId]?.[0]);
+        expect(ranges[voiceId]?.[1]).toBeLessThanOrEqual(ranges[mainId]?.[1] ?? 0);
+      }
+
+      // 第一幕主画共缩 6.43s（23.88 -> 17.45），第 2/3 幕整体前移 6.43s，新片尾 57.24s
+      expect(ranges['s1-1-v']).toEqual([sec(0), sec(3.5)]);
+      expect(ranges['s1-2-v']).toEqual([sec(3.5), sec(10.19)]);
+      expect(ranges['s1-3-v']).toEqual([sec(10.19), sec(17.45)]);
+      expect(ranges['s2-1-v']).toEqual([sec(17.45), sec(24.48)]);
+      expect(ranges['s2-2-v']).toEqual([sec(24.48), sec(34.26)]);
+      expect(ranges['s3-3-v']).toEqual([sec(48.06), sec(57.24)]);
+
+      // 旁白回退后，第 1 幕 3 句各自末尾保留镜内停顿，第 2 幕起精准对齐主画
+      expect(ranges['s1-1-n']).toEqual([sec(0), sec(3.08)]);
+      expect(ranges['s1-2-n']).toEqual([sec(3.5), sec(7.1)]);
+      expect(ranges['s1-3-n']).toEqual([sec(10.19), sec(13.21)]);
+      expect(ranges['s2-1-n']).toEqual([sec(17.45), sec(24.13)]);
+      expect(ranges['s3-3-n']).toEqual([sec(48.06), sec(56.64)]);
+
+      // 2. 整幕叠加前移并缩短，不改 props；水印裁到新片尾 57.24s
+      expect(ranges['ov-act1']).toEqual([sec(0), sec(17.45)]);
+      expect(ranges['ov-act2']).toEqual([sec(17.45), sec(34.26)]);
+      expect(ranges['ov-act3']).toEqual([sec(34.26), sec(57.24)]);
+      expect(ranges['ov-watermark']).toEqual([sec(0), sec(57.24)]);
+      const ovAct1After = after.tracks
+        .find(({ id }) => id === 'overlay')
+        ?.clips.find(({ id }) => id === 'ov-act1');
+      expect(ovAct1After?.takes[0]?.payload).toEqual(
+        before.tracks.find(({ id }) => id === 'overlay')?.clips[0]?.takes[0]?.payload,
+      );
+
+      // 3. 铺满全片底乐裁到新片尾 57.24s，保留淡入/淡出时长与循环相位
+      expect(ranges['bgm-full']).toEqual([sec(0), sec(57.24)]);
+      const bgmAfter = after.tracks
+        .find(({ id }) => id === 'bgm')
+        ?.clips.find(({ id }) => id === 'bgm-full');
+      expect(bgmAfter?.effects[0]).toMatchObject({
+        kind: 'gain',
+        range: { startTick: 0, endTick: sec(57.24) },
+        gainDb: -18,
+        fadeInTicks: sec(0.5),
+        fadeOutTicks: sec(1.2),
+      });
+      expect(bgmAfter?.takes[0]?.payload).toMatchObject({
+        kind: 'media',
+        playback: { mode: 'play', loop: true },
+        loopOffsetTicks: 12_000,
+      });
+
+      // 4. 点状音效跟随主画（超尾夹回），跨切点短音效跟随，局部长音频不动
+      expect(ranges['sfx-act1-tail']).toEqual([sec(17.33), sec(17.45)]);
+      expect(ranges['sfx-act2']).toEqual([sec(33.83), sec(34.13)]);
+      expect(ranges['sfx-chime']).toEqual([sec(34.07), sec(34.87)]);
+      expect(ranges['audio-partial-bed']).toEqual([sec(23.88), sec(54.49)]);
+
+      // 5. 整张卡单次撤销完全恢复原状
+      expect(history.undo().baseWork).toStrictEqual(before);
+    });
+
+    it('铺满全片底乐含独立尾部淡出特效时，裁尾同时左移淡出窗并保持淡出时长', () => {
+      const before = buildMultiActWork();
+      const bgmClip = before.tracks.find(({ id }) => id === 'bgm')?.clips[0];
+      if (!bgmClip) throw new Error('缺少底乐片段');
+      bgmClip.effects = [
+        {
+          id: 'tail-fade',
+          kind: 'gain',
+          range: { startTick: sec(61.67), endTick: sec(63.67) },
+          gainDb: -18,
+          fadeOutTicks: sec(2),
+        },
+      ];
+      const { voiced } = applyVoiceRipple(before, [
+        ['s1-1-n', sec(3.08)],
+        ['s1-2-n', sec(3.6)],
+        ['s1-3-n', sec(3.02)],
+      ]);
+      const plan = planVisualSyncToNarration(before, voiced, ['s1-1-n', 's1-2-n', 's1-3-n']);
+      const after = executeCommands(voiced, plan.commands);
+      const afterBgm = after.tracks.find(({ id }) => id === 'bgm')?.clips[0];
+      expect(afterBgm?.range).toEqual({ startTick: 0, endTick: sec(57.24) });
+      expect(afterBgm?.effects).toEqual([
+        {
+          id: 'tail-fade',
+          kind: 'gain',
+          range: { startTick: sec(55.24), endTick: sec(57.24) },
+          gainDb: -18,
+          fadeOutTicks: sec(2),
+        },
+      ]);
+    });
+
+    it('叠加片段起止点落在主画间隙时按左侧主画位移映射', () => {
+      const before = work(
+        track('main', 'main', shot('s1', sec(0), sec(6)), shot('s2', sec(7), sec(13))),
+        track('voice', 'voice', voice('v1', sec(0), sec(6)), voice('v2', sec(7), sec(13))),
+        track('overlay', 'overlay', shot('gap-span', sec(6.3), sec(13))),
+      );
+      const { voiced } = applyVoiceRipple(before, [['v1', sec(4)]]);
+      const plan = planVisualSyncToNarration(before, voiced, ['v1']);
+      const after = executeCommands(voiced, plan.commands);
+      // s1: [0, 4s], gap 1s, s2: [5s, 11s]; gap-span 起点距 s1 尾 +0.3s -> 4.3s，终点贴 s2 尾 -> 11s
+      expect(allRanges(after)['gap-span']).toEqual([sec(4.3), sec(11)]);
+    });
+
+    it('整幕叠加、水印、底乐或点状音效任一定稿锁均整组拦截', () => {
+      const before = buildMultiActWork();
+      const { voiced } = applyVoiceRipple(before, [
+        ['s1-1-n', sec(3.08)],
+        ['s1-2-n', sec(3.6)],
+        ['s1-3-n', sec(3.02)],
+      ]);
+      for (const lockedId of ['ov-act1', 'ov-watermark', 'bgm-full', 'sfx-act2'] as const) {
+        const lockedBefore = executeWorkCommand(before, { type: 'lock_clip', clipId: lockedId });
+        const lockedVoiced = executeWorkCommand(voiced, { type: 'lock_clip', clipId: lockedId });
+        const plan = planVisualSyncToNarration(lockedBefore, lockedVoiced, [
+          's1-1-n',
+          's1-2-n',
+          's1-3-n',
+        ]);
+        expect(plan.commands).toEqual([]);
+        expect(plan.blockedByLockedClipIds).toEqual([lockedId]);
+      }
+    });
+
+    it('变长行为与 compress_gaps 均不回归', () => {
+      const before = buildMultiActWork();
+      // 1. 变长：s1-1-n 从 6.46s 延长到 8.46s（超出 s1-1-v 原尾 6.81s 共 1.65s，主画与整幕叠加顺延 +1.65s）
+      const { voiced: extended } = applyVoiceRipple(before, [['s1-1-n', sec(8.46)]]);
+      const extPlan = planVisualSyncToNarration(before, extended, ['s1-1-n']);
+      expect(extPlan.clampedMainClips).toEqual([]);
+      expect(extPlan.beatsNeedRealign).toEqual(['ov-act1']);
+      const afterExt = executeCommands(extended, extPlan.commands);
+      const extRanges = allRanges(afterExt);
+      expect(extRanges['s1-1-v']).toEqual([sec(0), sec(8.46)]);
+      expect(extRanges['ov-act1']).toEqual([sec(0), sec(25.53)]);
+      expect(extRanges['ov-act2']).toEqual([sec(25.53), sec(42.34)]);
+      expect(extRanges['sfx-act2']).toEqual([sec(41.91), sec(42.21)]);
+      // 变长时不截断全片水印/底乐
+      expect(extRanges['ov-watermark']).toEqual([sec(0), sec(63.67)]);
+      expect(extRanges['bgm-full']).toEqual([sec(0), sec(63.67)]);
+
+      // 2. compress_gaps（allowShrink: false）：变短时不收缩任何主画/叠加/底乐
+      const { voiced: shrunk } = applyVoiceRipple(before, [['s1-1-n', sec(3.08)]]);
+      const keepPlan = planVisualSyncToNarration(before, shrunk, ['s1-1-n'], {
+        allowShrink: false,
+      });
+      expect(keepPlan).toEqual({
+        commands: [],
+        blockedByLockedClipIds: [],
+        extendedMainClipIds: [],
+        shrunkMainClipIds: [],
+        clampedMainClips: [],
+        beatsNeedRealign: [],
+      });
     });
   });
 });

@@ -93,6 +93,30 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
       failedClips: [{ clipId: 'voice-2', reason: '单句配音超时（超过 120 秒无响应）' }],
       remainingClipIds: ['voice-3'],
     });
+
+    const clamped = buildCompactMcpToolResult({
+      card,
+      synthesizedClipIds: ['voice-1'],
+      durationByClip: { 'voice-1': 180000 },
+      visualSynced: true,
+      clampedMainClips: [
+        {
+          clipId: 'main-1',
+          requestedTicks: 268800,
+          appliedTicks: 104400,
+          unappliedSeconds: 2.74,
+          reason: '保护原语动画最晚动作时刻（6.69s）',
+        },
+      ],
+      beatsNeedRealign: ['overlay-act1'],
+      message: '有 1 个主画受最小时长安全边界钳位',
+    });
+    const clampedText = clamped.content[0]?.type === 'text' ? clamped.content[0].text : '';
+    expect(clampedText.startsWith('有 1 个主画受最小时长安全边界钳位\n')).toBe(true);
+    expect(clamped.structuredContent).toMatchObject({
+      clampedMainClips: [{ clipId: 'main-1', unappliedSeconds: 2.74 }],
+      beatsNeedRealign: ['overlay-act1'],
+    });
   });
 
   it('故事板响应分离图像块与结构化摘要，saveOnly 时不发送图像块', () => {

@@ -50,6 +50,8 @@ const TOPIC_TERMS: Record<EditingGuideTopic, string[]> = {
   timing_audio: [
     'pronunciationDict',
     'syncVisualTrack: true',
+    'clampedMainClips',
+    'beatsNeedRealign',
     'synthesize_narration',
     'propose_audio_package',
     'audioOffsetTicks',
@@ -58,6 +60,7 @@ const TOPIC_TERMS: Record<EditingGuideTopic, string[]> = {
   ],
   layout_qa: [
     'inspect_frames',
+    '网格拼图',
     'cardId',
     'supersedesCardId',
     'withdraw_change_card',

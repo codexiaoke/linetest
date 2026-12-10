@@ -1,0 +1,1210 @@
+<!doctype html>
+<html lang="zh-CN" data-lang="zh">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Linetest | 会说话，就会做视频</title>
+    <meta
+      name="description"
+      content="Linetest（线拍）：会说话，就会做视频。说出你想讲的，画面、旁白、字幕和配乐一起做好；每一处修改都由你点头才生效，全部在你的 Mac 上完成。"
+    />
+    <meta name="theme-color" content="#000000" />
+    <link rel="stylesheet" href="./css/base.css" />
+    <link rel="stylesheet" href="./css/hero.css" />
+    <link rel="stylesheet" href="./css/sections.css" />
+    <script defer src="./js/i18n.js"></script>
+    <script defer src="./js/stage-canvas.js"></script>
+    <script defer src="./js/workbench.js"></script>
+  </head>
+  <body>
+    <!-- 顶栏 -->
+    <header class="nav">
+      <div class="container nav-inner">
+        <a class="brand" href="#top">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <rect x="3.5" y="6.8" width="6.2" height="2.6" rx="1.3" fill="#f5f5f5" opacity="0.34" />
+            <rect x="11.2" y="6.8" width="9.3" height="2.6" rx="1.3" fill="#f5f5f5" opacity="0.2" />
+            <rect x="6" y="10.8" width="14.5" height="3.8" rx="1.9" fill="#38bdf8" />
+            <rect x="3.5" y="16" width="10.5" height="2.4" rx="1.2" fill="#f5f5f5" opacity="0.28" />
+            <rect x="8.3" y="4.8" width="1.8" height="15.4" rx="0.9" fill="#ff6b84" />
+            <path
+              d="M6.8 3.6 C6.8 3.1 7.2 2.7 7.7 2.7 H10.7 C11.2 2.7 11.6 3.1 11.6 3.6 V4.9 L9.2 6.8 L6.8 4.9 Z"
+              fill="#ff6b84"
+            />
+          </svg>
+          <span>Linetest</span>
+        </a>
+
+        <div class="nav-right">
+          <div class="lang-menu" id="lang-menu">
+            <button class="lang-trigger" type="button" id="lang-trigger" aria-expanded="false">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+              </svg>
+              <span id="lang-current">中文</span>
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M6 9l6 6 6-6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <div class="lang-dropdown" role="menu">
+              <button class="lang-opt active" type="button" data-pick-lang="zh">
+                <span>简体中文</span><span class="mono">CN</span>
+              </button>
+              <button class="lang-opt" type="button" data-pick-lang="en">
+                <span>English</span><span class="mono">EN</span>
+              </button>
+              <div class="lang-geo-foot" id="geo-status">Geo-IP: Auto</div>
+            </div>
+          </div>
+
+          <a class="nav-link hide-sm" href="#stack" data-i18n="nav.stack">能力</a>
+          <a class="nav-link hide-sm" href="#open" data-i18n="footer.open">怎么改片</a>
+          <a class="nav-link" href="#download" data-i18n="nav.download">下载</a>
+          <span class="ver-pill mono">v0.1.2 <span>macOS</span></span>
+        </div>
+      </div>
+    </header>
+
+    <main id="top">
+      <!-- 第一屏 HERO + 1:1 真实桌面端工作台复刻 -->
+      <section class="hero">
+        <canvas id="hero-fx" aria-hidden="true"></canvas>
+
+        <div class="container">
+          <div class="hero-stage">
+            <!-- 六枚环绕磁吸视差角标 -->
+            <div class="float-tile ft-1" data-parallax="14" data-rot="-7" aria-hidden="true">
+              <svg
+                width="26"
+                height="26"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#f5f5f5"
+                stroke-width="1.8"
+              >
+                <rect x="3" y="5" width="7" height="4" rx="1" />
+                <rect x="8" y="11" width="13" height="4" rx="1" stroke="#38bdf8" />
+                <rect x="4" y="17" width="10" height="3" rx="1" opacity="0.55" />
+              </svg>
+            </div>
+            <div class="float-tile ft-2" data-parallax="18" data-rot="7" aria-hidden="true">
+              <svg
+                width="26"
+                height="26"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#38bdf8"
+                stroke-width="1.8"
+              >
+                <rect x="9" y="3" width="6" height="11" rx="3" />
+                <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" stroke-linecap="round" />
+              </svg>
+            </div>
+            <div class="float-tile ft-3" data-parallax="22" data-rot="-9" aria-hidden="true">
+              <svg
+                width="26"
+                height="26"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#f5be65"
+                stroke-width="1.8"
+              >
+                <rect x="3" y="4" width="18" height="14" rx="2" />
+                <circle cx="12" cy="11" r="2.5" />
+                <path d="M8 21h8" stroke-linecap="round" />
+              </svg>
+            </div>
+            <div class="float-tile ft-4" data-parallax="20" data-rot="9" aria-hidden="true">
+              <svg
+                width="26"
+                height="26"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#f5f5f5"
+                stroke-width="1.8"
+              >
+                <circle cx="6" cy="12" r="2.5" />
+                <circle cx="18" cy="7" r="2.5" />
+                <circle cx="18" cy="17" r="2.5" />
+                <path d="M8.5 11l7-3M8.5 13l7 3" />
+              </svg>
+            </div>
+            <div class="float-tile ft-5" data-parallax="16" data-rot="-8" aria-hidden="true">
+              <svg
+                width="26"
+                height="26"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#60dba9"
+                stroke-width="1.8"
+              >
+                <path d="M4 12v0M8 8v8M12 5v14M16 9v6M20 12v0" stroke-linecap="round" />
+              </svg>
+            </div>
+            <div class="float-tile ft-6" data-parallax="15" data-rot="8" aria-hidden="true">
+              <svg
+                width="26"
+                height="26"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="#60a5fa"
+                stroke-width="1.8"
+              >
+                <path d="M4 5h16v11H9l-4 3.5V16H4z" stroke-linejoin="round" />
+                <path d="M8 9.5h8M8 12.5h5" stroke-linecap="round" />
+              </svg>
+            </div>
+
+            <h1 class="hero-title hero-enter" data-i18n-html="hero.title">
+              会说话，<br />就会做视频。
+            </h1>
+            <p class="hero-desc hero-enter d1" data-i18n="hero.desc">
+              告诉它你想讲什么，画面、旁白、字幕和配乐一起做好。想改哪里就说哪里，每一处修改都由你点头才生效。
+            </p>
+
+            <div class="hero-cta-wrap hero-enter d2">
+              <a
+                class="btn-blue"
+                href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.2/Linetest-0.1.2-arm64.dmg"
+                download
+              >
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"
+                  />
+                </svg>
+                <span data-i18n="hero.btn">下载 macOS 版</span>
+              </a>
+              <p class="hero-meta" data-i18n="hero.meta">
+                买断制 · 不卖积分 · 支持 macOS（Apple Silicon）
+              </p>
+            </div>
+          </div>
+
+          <!-- 1:1 复刻真实 Linetest 桌面端（手冲咖啡闷蒸生活科普短片） -->
+          <div class="workbench-perspective hero-enter d3">
+            <div class="app-window" id="app-window">
+              <div class="wb-titlebar">
+                <div class="wb-tb-left">
+                  <span class="mac-dots" aria-hidden="true"
+                    ><span></span><span></span><span></span
+                  ></span>
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                  >
+                    <path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1v-9.5z" />
+                  </svg>
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.7"
+                  >
+                    <rect x="3" y="4" width="18" height="16" rx="2" />
+                    <path d="M9 4v16" />
+                  </svg>
+                </div>
+
+                <div class="wb-tb-center">
+                  <span class="work-title-pill" data-i18n="wb.workTitle"
+                    >手冲咖啡为什么要先闷蒸</span
+                  >
+                  <div class="ratio-seg" role="tablist" aria-label="Aspect ratio">
+                    <button class="ratio-btn active" type="button" data-aspect="16:9">16:9</button>
+                    <button class="ratio-btn" type="button" data-aspect="9:16">9:16</button>
+                  </div>
+                  <span class="theme-pill" data-i18n="wb.style">成片风格 ⌄</span>
+                </div>
+
+                <div class="wb-tb-right">
+                  <span class="export-btn" data-i18n="wb.export">导出 MP4 ↗</span>
+                </div>
+              </div>
+
+              <div class="wb-shell">
+                <div class="wb-left-col">
+                  <div class="wb-upper">
+                    <!-- 左侧 6 项导航轨 + 批注 -->
+                    <nav class="rail" aria-hidden="true">
+                      <div class="rail-group">
+                        <div class="rail-item">
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.7"
+                          >
+                            <rect x="3" y="4" width="18" height="16" rx="2" />
+                            <circle cx="8.5" cy="9.5" r="1.5" />
+                            <path d="M21 16l-5-5-9 9" />
+                          </svg>
+                          <span data-i18n="wb.r1">素材</span>
+                        </div>
+                        <div class="rail-item active">
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.7"
+                          >
+                            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+                            <circle cx="17.5" cy="6.5" r="3.5" />
+                            <path d="M3 14h7v7H3zM14 14l7 7m0-7l-7 7" />
+                          </svg>
+                          <span data-i18n="wb.r2">元素</span>
+                        </div>
+                        <div class="rail-item">
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.7"
+                          >
+                            <path d="M4 12v0M8 8v8M12 5v14M16 9v6M20 12v0" stroke-linecap="round" />
+                          </svg>
+                          <span data-i18n="wb.r3">音频</span>
+                        </div>
+                        <div class="rail-item">
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.7"
+                          >
+                            <rect x="3" y="5" width="18" height="14" rx="2" />
+                            <path d="M7 14h5M14 14h3M7 11h10" stroke-linecap="round" />
+                          </svg>
+                          <span data-i18n="wb.r4">字幕</span>
+                        </div>
+                        <div class="rail-item">
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.7"
+                          >
+                            <path d="M12 3l2 6 6 2-6 2-2 6-2-6-6-2 6-2 2-6z" />
+                          </svg>
+                          <span data-i18n="wb.r5">特效</span>
+                        </div>
+                        <div class="rail-item">
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 24 24"
+                            fill="none"
+                            stroke="currentColor"
+                            stroke-width="1.7"
+                          >
+                            <rect x="3" y="6" width="8" height="12" rx="1.5" />
+                            <rect x="13" y="6" width="8" height="12" rx="1.5" opacity="0.5" />
+                          </svg>
+                          <span data-i18n="wb.r6">转场</span>
+                        </div>
+                      </div>
+                      <div class="rail-item">
+                        <svg
+                          width="14"
+                          height="14"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          stroke-width="1.7"
+                        >
+                          <path d="M4 5h16v12H8l-4 3V5z" />
+                        </svg>
+                        <span data-i18n="wb.r7">批注</span>
+                      </div>
+                    </nav>
+
+                    <!-- 元素抽屉：完整还原截屏的 4 组与 9 张微图卡片 -->
+                    <aside class="drawer" aria-hidden="true">
+                      <div class="drawer-head">
+                        <span data-i18n="wb.r2">元素</span>
+                        <span style="color: var(--text-muted); font-size: 11px">◫</span>
+                      </div>
+                      <div class="drawer-online" data-i18n="wb.online">> 在线素材与生成</div>
+
+                      <div>
+                        <div class="drawer-cat" data-i18n="wb.cat1">数据与对比</div>
+                        <div class="el-grid">
+                          <div class="el-card">
+                            <div class="el-thumb">
+                              <svg
+                                width="24"
+                                height="14"
+                                viewBox="0 0 24 14"
+                                fill="none"
+                                stroke="#60dba9"
+                                stroke-width="1.4"
+                              >
+                                <rect x="3" y="7" width="4" height="5" />
+                                <rect x="10" y="4" width="4" height="8" />
+                                <rect x="17" y="2" width="4" height="10" />
+                              </svg>
+                            </div>
+                            <span data-i18n="wb.e1">数据图表</span>
+                          </div>
+                          <div class="el-card">
+                            <div class="el-thumb">
+                              <svg
+                                width="24"
+                                height="14"
+                                viewBox="0 0 24 14"
+                                fill="none"
+                                stroke="#9caffa"
+                                stroke-width="1.3"
+                              >
+                                <rect x="2" y="2" width="20" height="10" rx="1" />
+                                <path d="M2 6h20M9 2v10M16 2v10" />
+                              </svg>
+                            </div>
+                            <span data-i18n="wb.e2">对比表</span>
+                          </div>
+                          <div class="el-card">
+                            <div class="el-thumb">
+                              <svg
+                                width="24"
+                                height="14"
+                                viewBox="0 0 24 14"
+                                fill="none"
+                                stroke="#f5be65"
+                                stroke-width="1.4"
+                              >
+                                <path d="M3 10l4-4 3 3 5-6" />
+                                <path d="M17 5h4M17 9h4" />
+                              </svg>
+                            </div>
+                            <span data-i18n="wb.e3">数据 HUD</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div class="drawer-cat" data-i18n="wb.cat2">贴纸与叙事</div>
+                        <div class="el-grid">
+                          <div class="el-card">
+                            <div class="el-thumb">
+                              <svg
+                                width="24"
+                                height="14"
+                                viewBox="0 0 24 14"
+                                fill="none"
+                                stroke="#f5be65"
+                                stroke-width="1.3"
+                              >
+                                <circle cx="12" cy="7" r="5" />
+                                <circle cx="10.5" cy="6" r="0.6" fill="#f5be65" />
+                                <circle cx="13.5" cy="6" r="0.6" fill="#f5be65" />
+                              </svg>
+                            </div>
+                            <span data-i18n="wb.e4">贴纸角色</span>
+                          </div>
+                          <div class="el-card">
+                            <div class="el-thumb">
+                              <svg
+                                width="24"
+                                height="14"
+                                viewBox="0 0 24 14"
+                                fill="none"
+                                stroke="#9caffa"
+                                stroke-width="1.3"
+                              >
+                                <rect x="2" y="2" width="5.5" height="10" rx="1" />
+                                <rect x="9.2" y="2" width="5.5" height="10" rx="1" />
+                                <rect x="16.5" y="2" width="5.5" height="10" rx="1" />
+                              </svg>
+                            </div>
+                            <span data-i18n="wb.e5">故事看板</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div>
+                        <div class="drawer-cat" data-i18n="wb.cat3">媒体与引用</div>
+                        <div class="el-grid">
+                          <div class="el-card">
+                            <div class="el-thumb">
+                              <svg
+                                width="24"
+                                height="14"
+                                viewBox="0 0 24 14"
+                                fill="none"
+                                stroke="#c2a5f4"
+                                stroke-width="1.3"
+                              >
+                                <rect x="3" y="2" width="18" height="10" rx="1.5" />
+                                <path d="M6 6h8M6 9h12" />
+                              </svg>
+                            </div>
+                            <span data-i18n="wb.e6">引用卡片</span>
+                          </div>
+                          <div class="el-card">
+                            <div class="el-thumb">
+                              <svg
+                                width="24"
+                                height="14"
+                                viewBox="0 0 24 14"
+                                fill="none"
+                                stroke="#9caffa"
+                                stroke-width="1.3"
+                              >
+                                <rect x="3" y="2" width="18" height="10" rx="1.5" />
+                                <path d="M5 10l4-4 3 3 3-3 4 4" />
+                              </svg>
+                            </div>
+                            <span data-i18n="wb.e7">画中画框</span>
+                          </div>
+                          <div class="el-card">
+                            <div class="el-thumb">
+                              <svg
+                                width="24"
+                                height="14"
+                                viewBox="0 0 24 14"
+                                fill="none"
+                                stroke="#c2a5f4"
+                                stroke-width="1.3"
+                              >
+                                <rect x="3" y="2" width="18" height="10" rx="1.5" />
+                                <path d="M7 5v4M10 5h7M10 9h5" />
+                              </svg>
+                            </div>
+                            <span data-i18n="wb.e8">说明卡</span>
+                          </div>
+                          <div class="el-card">
+                            <div class="el-thumb">
+                              <svg
+                                width="24"
+                                height="14"
+                                viewBox="0 0 24 14"
+                                fill="none"
+                                stroke="#60dba9"
+                                stroke-width="1.3"
+                              >
+                                <rect x="3" y="3" width="18" height="8" rx="1.5" />
+                                <path d="M7 9h10" />
+                              </svg>
+                            </div>
+                            <span data-i18n="wb.e9">字幕</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="drawer-cat" data-i18n="wb.cat4" style="margin-bottom: 0">
+                        代码与原理
+                      </div>
+                    </aside>
+
+                    <!-- 中上预览窗：60fps 实时 3D Canvas -->
+                    <div class="preview-pane">
+                      <div class="stage-well">
+                        <div class="canvas-frame" id="canvas-frame">
+                          <canvas id="scene-canvas" width="960" height="540"></canvas>
+                        </div>
+                      </div>
+
+                      <div class="transport-bar">
+                        <div class="transport-time">
+                          <span id="wb-tc" style="color: var(--text)">00:00.00</span>
+                          <span id="wb-frame">F0</span>
+                          <span style="opacity: 0.3">|</span>
+                          <span id="wb-res">1920×1080</span>
+                        </div>
+                        <div class="transport-center">
+                          <button
+                            class="play-circle"
+                            type="button"
+                            id="wb-play"
+                            aria-label="Play or pause preview"
+                          >
+                            <svg
+                              id="wb-ic-pause"
+                              width="11"
+                              height="11"
+                              viewBox="0 0 24 24"
+                              fill="currentColor"
+                            >
+                              <rect x="6" y="4" width="4" height="16" />
+                              <rect x="14" y="4" width="4" height="16" />
+                            </svg>
+                            <svg
+                              id="wb-ic-play"
+                              width="11"
+                              height="11"
+                              viewBox="0 0 24 24"
+                              fill="currentColor"
+                              style="display: none"
+                            >
+                              <path d="M7 4l14 8-14 8V4z" />
+                            </svg>
+                          </button>
+                        </div>
+                        <div class="transport-right">
+                          <span data-i18n="wb.askBox">框选提问</span>
+                          <span data-i18n="wb.layoutCheck">排版检查</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- 底部 5 轨时间轴：叠加 / 主画 / 提示 / 旁白 / 音频 1 -->
+                  <div class="timeline-pane">
+                    <div class="tl-toolbar">
+                      <span data-i18n="wb.tracks">轨道</span>
+                      <div class="tl-tools-right">
+                        <span class="snap-pill" data-i18n="wb.snap">吸附</span>
+                        <span class="zoom-bar">
+                          <span data-i18n="wb.zoom">缩放</span>
+                          <span class="zoom-track" aria-hidden="true"></span>
+                        </span>
+                      </div>
+                    </div>
+
+                    <div class="tl-grid">
+                      <div class="tl-sidebar-tracks">
+                        <div class="tl-head-spacer">···</div>
+                        <div class="tl-label-row">
+                          <i class="dot" style="background: var(--overlay)"></i
+                          ><span data-i18n="wb.tOverlay">叠加</span>
+                        </div>
+                        <div class="tl-label-row" style="height: 28px">
+                          <i class="dot" style="background: #9bb3c8"></i
+                          ><span data-i18n="wb.tMain">主画</span>
+                        </div>
+                        <div class="tl-label-row">
+                          <i class="dot" style="background: var(--warning)"></i
+                          ><span data-i18n="wb.tHint">提示</span>
+                        </div>
+                        <div class="tl-label-row tall">
+                          <span
+                            ><i class="dot" style="background: var(--green)"></i
+                            ><span data-i18n="wb.tVoice">旁白</span></span
+                          >
+                          <div class="tl-audio-meta">
+                            <span>M</span><span>S</span><span>0dB</span>
+                          </div>
+                        </div>
+                        <div class="tl-label-row tall" style="height: 28px">
+                          <span
+                            ><i class="dot" style="background: var(--audio)"></i
+                            ><span data-i18n="wb.tAudio1">音频 1</span></span
+                          >
+                          <div class="tl-audio-meta">
+                            <span>M</span><span>S</span><span>0dB</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div class="tl-lanes">
+                        <div class="tl-ruler">
+                          <span>00:00</span><span>00:03</span><span>00:06</span><span>00:09</span
+                          ><span>00:12</span><span>00:15</span><span>00:18</span>
+                        </div>
+                        <div class="tl-playhead" id="tl-playhead"></div>
+
+                        <div class="tl-empty-lane"></div>
+
+                        <div class="tl-main-row" id="main-lane">
+                          <button class="clip-block main active" type="button" data-clip="0">
+                            <span class="c-title"
+                              ><span data-i18n="wb.c1">同样的豆子</span><em>3.1s</em></span
+                            >
+                            <span class="take-pill" data-i18n="wb.take4">4版</span>
+                          </button>
+                          <button class="clip-block main" type="button" data-clip="1">
+                            <span class="c-title"
+                              ><span data-i18n="wb.c2">粉里藏着气体</span><em>5.8s</em></span
+                            >
+                            <span class="take-pill" data-i18n="wb.take3">3版</span>
+                          </button>
+                          <button class="clip-block main" type="button" data-clip="2">
+                            <span class="c-title"
+                              ><span data-i18n="wb.c3">先闷蒸再注水</span><em>6.2s</em></span
+                            >
+                            <span class="take-pill" data-i18n="wb.take4">4版</span>
+                          </button>
+                          <button class="clip-block main" type="button" data-clip="3">
+                            <span class="c-title"
+                              ><span data-i18n="wb.c4">让它喘口气</span><em>3.6s</em></span
+                            >
+                            <span class="take-pill" data-i18n="wb.take3">3版</span>
+                          </button>
+                        </div>
+
+                        <div class="tl-empty-lane"></div>
+
+                        <div class="tl-voice-row">
+                          <button class="clip-block voice" type="button" data-clip="0">
+                            <span class="c-title"
+                              ><span data-i18n="wb.c1">同样的豆子</span><em>3.1s</em></span
+                            >
+                            <span class="take-pill" data-i18n="wb.take2">2版</span>
+                          </button>
+                          <button class="clip-block voice" type="button" data-clip="1">
+                            <span class="c-title"
+                              ><span data-i18n="wb.c2">粉里藏着气体</span><em>5.8s</em></span
+                            >
+                            <span class="take-pill" data-i18n="wb.take2">2版</span>
+                          </button>
+                          <button class="clip-block voice" type="button" data-clip="2">
+                            <span class="c-title"
+                              ><span data-i18n="wb.c3">先闷蒸再注水</span><em>6.0s</em></span
+                            >
+                            <span class="take-pill" data-i18n="wb.take4">4版</span>
+                          </button>
+                          <button class="clip-block voice" type="button" data-clip="3">
+                            <span class="c-title"
+                              ><span data-i18n="wb.c4">让它喘口气</span><em>3.2s</em></span
+                            >
+                            <span class="take-pill" data-i18n="wb.take4">4版</span>
+                          </button>
+                        </div>
+
+                        <div class="tl-bgm-row">
+                          <div class="clip-block bgm">
+                            <span class="c-title"
+                              ><span data-i18n="wb.bgm">极简专注</span><em>18.7s</em></span
+                            >
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- 右侧独占 Codex 智能体面板（1:1 对齐截屏真实对话流） -->
+                <aside class="agent-pane">
+                  <div class="agent-header">
+                    <span class="agent-id">
+                      <svg
+                        width="14"
+                        height="14"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.7"
+                      >
+                        <circle cx="12" cy="12" r="8" />
+                        <path d="M12 7v10M7 12h10" stroke-linecap="round" />
+                      </svg>
+                      <span>Codex</span>
+                      <span class="status-dot"></span>
+                    </span>
+                    <div class="agent-h-right">
+                      <svg
+                        width="13"
+                        height="13"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.7"
+                      >
+                        <circle cx="12" cy="12" r="9" />
+                        <path d="M12 7v5l3 2" stroke-linecap="round" />
+                      </svg>
+                      <span style="font-size: 14px; line-height: 1">+</span>
+                      <span class="conn-badge" data-i18n="wb.connected">已连接</span>
+                    </div>
+                  </div>
+
+                  <div class="agent-stream">
+                    <div class="user-msg" data-i18n="wb.userPrompt">
+                      帮我做一条 15 到 20
+                      秒的生活小科普，讲清楚手冲咖啡为什么要先闷蒸。开头做个温暖一点的动态片头，后面配上图解和前后对比，再配好中文旁白和轻柔的背景音乐。
+                    </div>
+
+                    <button class="worked-row" type="button" id="worked-row">
+                      <span class="worked-dot" id="worked-dot"></span>
+                      <span id="worked-label" data-i18n="wb.workedDone">工作了 25 分 29 秒</span>
+                      <span id="worked-chev">›</span>
+                    </button>
+
+                    <div class="worked-trace" id="worked-trace">
+                      <div>• propose_storyboard_draft (4 scenes · 18.68s)</div>
+                      <div>• propose_custom_scene (pour_over_intro.tsx)</div>
+                      <div>• batch_synthesize_narration (4 clips)</div>
+                      <div>• propose_audio_package (minimal_focus · ducking)</div>
+                      <div>• inspect_frames × 4 (layout &amp; contrast verified)</div>
+                    </div>
+
+                    <div class="agent-prose" id="agent-prose">
+                      <p data-i18n-html="wb.p1">
+                        <strong>18.7 秒的手冲咖啡小科普已完成</strong>，可以在 Linetest
+                        里直接播放《手冲咖啡为什么要先闷蒸》。普通话旁白、中文字幕和轻柔底乐都已就位，旁白响起时音乐会自动压低。
+                      </p>
+                      <p data-i18n-html="wb.p2">
+                        片头是一杯冒着热气的咖啡；随后把咖啡粉里的二氧化碳画成不断上浮的气泡，一眼就能看出“粉在排气”。
+                      </p>
+                      <p data-i18n-html="wb.p3">
+                        对比镜头左右分屏：直接注水时，水被气体推开，只从几条通道流走；先闷蒸再冲，水会均匀渗过整层粉。画面上标出了常见配比：<strong
+                          >15 克粉配 30 克水，闷蒸约 30 秒</strong
+                        >。片尾收在一句话上：“先让它喘口气，再慢慢冲。”
+                      </p>
+                      <p data-i18n-html="wb.p4">
+                        四幕均已抽帧检查，横屏预检通过。声音已核对轨道和混音设置，尚未整片试听。
+                      </p>
+                    </div>
+
+                    <!-- 真实 SettledModificationsGroup 极简透明单行折叠条 -->
+                    <div class="settled-inline-wrap" id="settled-inline-wrap">
+                      <button class="settled-inline-btn" type="button" id="settled-inline-btn">
+                        <span class="ok-tick">✓</span>
+                        <span data-i18n="wb.settledInline">已应用 11 项修改 共 57 处变更</span>
+                        <span id="settled-chev">›</span>
+                      </button>
+                      <div class="settled-inline-list" id="settled-inline-list">
+                        <div class="settled-inline-row">
+                          <span data-i18n="wb.c1">同样的豆子</span
+                          ><span class="mono">4 takes · 3.1s</span>
+                        </div>
+                        <div class="settled-inline-row">
+                          <span data-i18n="wb.c2">粉里藏着气体</span
+                          ><span class="mono">3 takes · 5.8s</span>
+                        </div>
+                        <div class="settled-inline-row">
+                          <span data-i18n="wb.c3">先闷蒸再注水</span
+                          ><span class="mono">4 takes · 6.2s</span>
+                        </div>
+                        <div class="settled-inline-row">
+                          <span data-i18n="wb.bgm">极简专注</span
+                          ><span class="mono">ducking · 18.7s</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="replay-row">
+                      <button
+                        class="replay-link"
+                        type="button"
+                        id="replay-demo"
+                        data-i18n="wb.replay"
+                      >
+                        ↻ 重播导演成片过程
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="agent-composer">
+                    <div class="composer-ph" data-i18n="wb.placeholder">
+                      描述想做的视频，或框选画面提问...
+                    </div>
+                    <div class="composer-foot">
+                      <span class="comp-pill accent" data-i18n="wb.perm">逐项审批 ⌄</span>
+                      <div style="display: inline-flex; align-items: center; gap: 4px">
+                        <span class="comp-pill mono">6.2 Astra Xhigh ⌄</span>
+                        <span class="send-arrow" aria-hidden="true">↑</span>
+                      </div>
+                    </div>
+                  </div>
+                </aside>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 第二屏：自带你的 AI 订阅（6 格真实集成能力横条 + 光标追光） -->
+      <section class="section reveal" id="stack">
+        <div class="container">
+          <h2 class="sec-title" data-i18n="stack.title">不卖积分，用你已有的 AI。</h2>
+          <p class="sec-desc" data-i18n="stack.desc">
+            Linetest 不转卖 AI 额度，而是直接连上你电脑里已经登录的 AI
+            助手。录屏、配音、渲染和导出都在你的 Mac 上完成，作品只保存在你自己的电脑里。
+          </p>
+
+          <div class="strip-6" id="spotlight-strip">
+            <div class="strip-cell">
+              <div class="cell-icon" aria-hidden="true">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                >
+                  <circle cx="12" cy="12" r="8" />
+                  <path d="M12 8v8M8 12h8" stroke-linecap="round" />
+                </svg>
+              </div>
+              <div>
+                <div class="cell-name" data-i18n="stack.n1">Codex</div>
+                <div class="cell-sub" data-i18n="stack.s1">用你自己的订阅</div>
+              </div>
+            </div>
+            <div class="strip-cell">
+              <div class="cell-icon" aria-hidden="true">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                >
+                  <path
+                    d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8M18.4 5.6L5.6 18.4"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </div>
+              <div>
+                <div class="cell-name" data-i18n="stack.n2">Claude Code</div>
+                <div class="cell-sub" data-i18n="stack.s2">用你自己的订阅</div>
+              </div>
+            </div>
+            <div class="strip-cell">
+              <div class="cell-icon" aria-hidden="true">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                >
+                  <path d="M4 7h16M4 12h10M4 17h13" stroke-linecap="round" />
+                </svg>
+              </div>
+              <div>
+                <div class="cell-name" data-i18n="stack.n3">Gemini 等</div>
+                <div class="cell-sub" data-i18n="stack.s3">Pi · OpenCode 也可以</div>
+              </div>
+            </div>
+            <div class="strip-cell">
+              <div class="cell-icon" aria-hidden="true">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                >
+                  <rect x="3" y="5" width="18" height="13" rx="2" />
+                  <path d="M8 21h8" stroke-linecap="round" />
+                </svg>
+              </div>
+              <div>
+                <div class="cell-name" data-i18n="stack.n4">一键录屏</div>
+                <div class="cell-sub" data-i18n="stack.s4">录下任意一个窗口</div>
+              </div>
+            </div>
+            <div class="strip-cell">
+              <div class="cell-icon" aria-hidden="true">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                >
+                  <path d="M4 12v0M8 7v10M12 4v16M16 8v8M20 12v0" stroke-linecap="round" />
+                </svg>
+              </div>
+              <div>
+                <div class="cell-name" data-i18n="stack.n5">11 种配音</div>
+                <div class="cell-sub" data-i18n="stack.s5">云端音色或本机朗读</div>
+              </div>
+            </div>
+            <div class="strip-cell">
+              <div class="cell-icon" aria-hidden="true">
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                >
+                  <polygon points="6 4 20 12 6 20 6 4" stroke-linejoin="round" />
+                </svg>
+              </div>
+              <div>
+                <div class="cell-name" data-i18n="stack.n6">本机导出</div>
+                <div class="cell-sub" data-i18n="stack.s6">直接生成 MP4</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="check-row">
+            <span class="check-item">
+              <svg
+                class="check-mark"
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span data-i18n="stack.c1">不卖积分，Linetest 不设额度</span>
+            </span>
+            <span class="check-item">
+              <svg
+                class="check-mark"
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span data-i18n="stack.c2">渲染与导出全在本机完成</span>
+            </span>
+            <span class="check-item">
+              <svg
+                class="check-mark"
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+              >
+                <path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span data-i18n="stack.c3">预览看到什么，导出就是什么</span>
+            </span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 第三屏：开放工程与真实目录结构 -->
+      <section class="section reveal" id="open">
+        <div class="container">
+          <h2 class="sec-title" data-i18n="open.title">拍一次，改到满意为止。</h2>
+
+          <div class="open-grid">
+            <div class="terminal-box" id="term-box">
+              <div>
+                <div class="term-line" style="color: var(--text-muted)">
+                  ~/videos/pour-over-bloom/
+                </div>
+                <div class="term-line" style="color: var(--accent)">
+                  ├── linetest.json
+                  <span style="color: var(--text-muted)" data-i18n="open.f1"
+                    ># 时间轴与每一次修改</span
+                  >
+                </div>
+                <div class="term-line" style="color: var(--text)">
+                  ├── scenes/
+                  <span style="color: var(--text-muted)" data-i18n="open.f2"># 画面与动画</span>
+                </div>
+                <div class="term-line" style="color: var(--text)">
+                  ├── assets/
+                  <span style="color: var(--text-muted)" data-i18n="open.f3"
+                    ># 录屏、旁白和音乐</span
+                  >
+                </div>
+                <div class="term-line" style="color: var(--text)">
+                  ├── .linetest/proxies/
+                  <span style="color: var(--text-muted)" data-i18n="open.f4"># 预览缓存</span>
+                </div>
+                <div class="term-line" style="color: var(--green)">
+                  └── .linetest/index.sqlite
+                  <span style="color: var(--text-muted)" data-i18n="open.f5"># 课程索引</span>
+                  <span class="term-cursor"></span>
+                </div>
+              </div>
+              <div style="margin-top: 14px; display: flex; justify-content: flex-end">
+                <button
+                  class="replay-link mono"
+                  type="button"
+                  id="replay-term"
+                  data-i18n="open.replayTerm"
+                >
+                  ↻ 重播
+                </button>
+              </div>
+            </div>
+
+            <div class="points-box">
+              <div class="point-list">
+                <div class="point-item">
+                  <svg
+                    class="check-mark"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    style="margin-top: 3px"
+                  >
+                    <path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                  <div data-i18n-html="open.p1">
+                    <strong>改哪里，就说哪里。</strong>AI
+                    的每处修改都是一张卡片，可以先试看，再单独接受或拒绝。标为定稿的部分，AI
+                    想改也会被拦下。
+                  </div>
+                </div>
+                <div class="point-item">
+                  <svg
+                    class="check-mark"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    style="margin-top: 3px"
+                  >
+                    <path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                  <div data-i18n-html="open.p2">
+                    <strong>画面跟着话走。</strong
+                    >画面对准每一句台词，说话时音乐自动让路；剪掉一段停顿，后面的画面自动跟上。
+                  </div>
+                </div>
+                <div class="point-item">
+                  <svg
+                    class="check-mark"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    style="margin-top: 3px"
+                  >
+                    <path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                  <div data-i18n-html="open.p3">
+                    <strong>横屏竖屏，一次做完。</strong
+                    >每段画面和旁白都能保留好几个版本随时切换，一键重排成 9:16 竖屏。
+                  </div>
+                </div>
+                <div class="point-item">
+                  <svg
+                    class="check-mark"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.2"
+                    style="margin-top: 3px"
+                  >
+                    <path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                  <div data-i18n-html="open.p4">
+                    <strong>作品就是一个普通文件夹。</strong
+                    >想备份、想搬走都行，不会被锁在某个软件或某个云端里。
+                  </div>
+                </div>
+              </div>
+
+              <div class="points-foot">
+                <a
+                  class="btn-blue"
+                  href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.2/Linetest-0.1.2-arm64.dmg"
+                  download
+                  style="height: 40px; padding: 0 18px; font-size: 14px"
+                  data-i18n="open.cta"
+                  >下载桌面端</a
+                >
+                <a class="hero-sublink" href="#top" data-i18n="open.back">回到上方看演示 ↗</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 第四屏：极简居中收尾 CTA -->
+      <section class="cta-section reveal" id="download">
+        <div class="container">
+          <h2 class="cta-title" data-i18n-html="cta.title">有想讲的事，<br />就把它做成视频。</h2>
+          <p class="cta-desc" data-i18n="cta.desc">
+            买断制，不卖积分，所有处理都在你的 Mac 上完成。打开它，说出你想讲的第一句话。
+          </p>
+          <div class="cta-buttons">
+            <a
+              class="btn-blue"
+              href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.2/Linetest-0.1.2-arm64.dmg"
+              download
+              id="dl-btn"
+            >
+              <svg
+                width="15"
+                height="15"
+                viewBox="0 0 24 24"
+                fill="currentColor"
+                aria-hidden="true"
+              >
+                <path
+                  d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"
+                />
+              </svg>
+              <span data-i18n="cta.mac">下载 macOS 版（v0.1.2）</span>
+            </a>
+            <a
+              class="btn-outline"
+              href="https://github.com/codexiaoke/linetest-releases/releases"
+              target="_blank"
+              rel="noopener noreferrer"
+              data-i18n="cta.req"
+              >查看全部发行版 ↗</a
+            >
+          </div>
+          <p class="cta-note" id="dl-note" data-i18n="cta.note">
+            需要 macOS 13+（Apple Silicon · arm64）· Linetest-0.1.2-arm64.dmg
+          </p>
+        </div>
+      </section>
+    </main>
+
+    <footer class="container footer">
+      <div>© 2026 Linetest · <span data-i18n="footer.sub">会说话，就会做视频</span></div>
+      <div class="footer-links">
+        <a href="#stack" data-i18n="nav.stack">能力</a>
+        <a href="#open" data-i18n="footer.open">怎么改片</a>
+        <a href="#download" data-i18n="nav.download">下载</a>
+      </div>
+    </footer>
+  </body>
+</html>

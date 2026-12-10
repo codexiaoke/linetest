@@ -17,6 +17,8 @@ describe('原理模板目录分组与严格参数契约', () => {
     expect(principles.map((item) => item.id)).toEqual([
       'principle_token_stream',
       'principle_formula_stage',
+      'principle_matrix_grid',
+      'principle_distribution_compare',
     ]);
     for (const item of principles) {
       expect(isPrincipleTemplateId(item.id)).toBe(true);

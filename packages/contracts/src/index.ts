@@ -18,6 +18,8 @@ export * from './commands.js';
 export * from './acp.js';
 export * from './tools.js';
 export * from './principle-templates.js';
+export * from './principle-template-matrix-grid.js';
+export * from './principle-template-distribution-compare.js';
 export * from './director-packs.js';
 export * from './speech.js';
 export * from './config.js';

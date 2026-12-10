@@ -160,10 +160,12 @@
 - 若已生成旁白词级时间戳，按公式 `(词的 startTick - 片段 startTick) / 60000` 换算每一步揭示时刻（例如片段起于 `120000` tick，关键词起于 `210000` tick，则对应节拍为 `(210000 - 120000) / 60000 = 1.5` 秒）；
 - 未提供 `beats` 时，模板按片段总时长自动均分各步骤揭示时刻。
 
-| `templateId`              | 运行时 / 默认长度         | 用途与核心 `props`                                                                                                            |
-| ------------------------- | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `principle_token_stream`  | Canvas 2D / 360,000 ticks | Token 序列逐格生成与并行验收流水线，必填 `title`、`producer`、`tokens`（1–12 项），可选 `context`、`verifier`、`beats`        |
-| `principle_formula_stage` | Canvas 2D / 300,000 ticks | 大字号公式逐项推演舞台（支持 `x^2`、`x_i`、`α^{k+1}` 上下标），必填 `title`、`terms`（1–8 项），可选 `lhs`、`result`、`beats` |
+| `templateId`                     | 运行时 / 默认长度         | 用途与核心 `props`                                                                                                                                                                             |
+| -------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `principle_token_stream`         | Canvas 2D / 360,000 ticks | Token 序列逐格生成与并行验收流水线，必填 `title`、`producer`、`tokens`（1–12 项），可选 `context`、`verifier`、`beats`                                                                         |
+| `principle_formula_stage`        | Canvas 2D / 300,000 ticks | 大字号公式逐项推演舞台（支持 `x^2`、`x_i`、`α^{k+1}` 上下标），必填 `title`、`terms`（1–8 项），可选 `lhs`、`result`、`beats`                                                                  |
+| `principle_matrix_grid`          | Canvas 2D / 360,000 ticks | 正方格矩阵与掩码网格（因果掩码、KV 分块、稀疏权重），必填 `title`、`rows`/`cols`（各 1–12 项）、`cells`（二维数组或行简写），可选 `rowLabel`/`colLabel`、`regions`、`steps`、`legend`、`beats` |
+| `principle_distribution_compare` | Canvas 2D / 360,000 ticks | 概率分布对比与正残差 `norm(max(0, a−b))` 重采样，必填 `title`、`categories`（2–8 项）、`series`（1–2 条，和≈1±0.02），可选 `mode`（`bars`/`stacked`）、`residual`、`highlight`、`beats`        |
 
 用 `propose_scene_template` 插入 Token 序列流水线示例（`beats` 前 5 项对应 5 个 token 吐出，后 2 项对应验收扫描与汇总）：
 
@@ -208,6 +210,74 @@
     ],
     "result": "当 q(x) = 60%, p(x) = 30% 时，P_{acc} = 50%",
     "beats": [0.2, 1.0, 2.0, 3.2, 4.4, 5.6]
+  }
+}
+```
+
+用 `propose_scene_template` 插入矩阵与掩码网格示例（`steps: "region"` 时 `beats` 依次聚焦每个 `regions` 分区）：
+
+```json
+{
+  "summary": "展示因果掩码矩阵与逐步聚焦的可见前文范围",
+  "templateId": "principle_matrix_grid",
+  "startTick": 960000,
+  "durationTicks": 360000,
+  "props": {
+    "title": "因果掩码：每格只看前文",
+    "rowLabel": "预测位置",
+    "colLabel": "输入前文",
+    "rows": ["明天", "转", "晴", "。", "下一词"],
+    "cols": ["原文", "明天", "转", "晴", "。"],
+    "cells": ["1 x x x x", "1 1 x x x", "1 1 1 x x", "1 1 1 1 x", "1 1 1 1 1"],
+    "regions": [
+      {
+        "rowStart": 1,
+        "rowEnd": 1,
+        "colStart": 0,
+        "colEnd": 1,
+        "label": "验「转」",
+        "note": "仅可见原文与「明天」，后文被因果掩码遮挡",
+        "tone": "accent"
+      },
+      {
+        "rowStart": 2,
+        "rowEnd": 2,
+        "colStart": 0,
+        "colEnd": 2,
+        "label": "验「晴」",
+        "note": "可见原文 +「明天」「转」，后文仍被屏蔽",
+        "tone": "warning"
+      }
+    ],
+    "steps": "region",
+    "legend": { "active": "可见前文", "masked": "掩码遮挡" },
+    "beats": [0.6, 3.2]
+  }
+}
+```
+
+用 `propose_scene_template` 插入分布对比与正残差重采样示例（`beats` 依次对应两条分布展开、高光类别注释、差值 `a − b` 与归一化 `norm(max(0, a − b))`）：
+
+```json
+{
+  "summary": "对比目标分布与草稿分布，并演示正残差归一化重采样",
+  "templateId": "principle_distribution_compare",
+  "startTick": 1320000,
+  "durationTicks": 360000,
+  "props": {
+    "title": "目标与草稿分布对比及正残差重采样",
+    "categories": ["晴", "阴", "雨", "雪"],
+    "series": [
+      { "label": "大模型 p(x)", "values": [0.3, 0.5, 0.15, 0.05] },
+      { "label": "草稿模型 q(x)", "values": [0.6, 0.2, 0.15, 0.05] }
+    ],
+    "mode": "stacked",
+    "residual": { "label": "正残差重采样", "show": true },
+    "highlight": {
+      "category": "晴",
+      "note": "草稿高估 2 倍，按 p/q = 50% 接受，被拒后从正残差补采"
+    },
+    "beats": [0.4, 1.4, 2.4, 3.4, 4.6]
   }
 }
 ```

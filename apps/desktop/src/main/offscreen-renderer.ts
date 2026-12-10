@@ -20,6 +20,7 @@ import type { OffscreenControls } from '../offscreen/protocol.js';
 import { mediaMime, readAssetBytes } from './asset-ingest.js';
 import { captureEventsForPath } from './capture-events.js';
 import { workPath } from './acp-policy.js';
+import { AppConfigStore } from './config-store.js';
 import { loadCompiledCustomScene, transpileCustomSceneSource } from './custom-scene-compiler.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import type { FrameInspectorPort } from './ports.js';
@@ -599,8 +600,16 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
     const hasArchivedVideo = work.assets.some(
       (asset) => asset.kind === 'video' && asset.location.kind === 'archived',
     );
+    let preferredFfmpeg: string | undefined;
+    if (hasArchivedVideo) {
+      try {
+        preferredFfmpeg = new AppConfigStore().read().ffmpegPath;
+      } catch {
+        preferredFfmpeg = undefined;
+      }
+    }
     const ffmpeg = hasArchivedVideo
-      ? await findVerifiedFfmpeg(undefined, signal).catch(() => undefined)
+      ? await findVerifiedFfmpeg(preferredFfmpeg, signal).catch(() => undefined)
       : undefined;
     const scenes = await prepareOffscreenFrames(
       work,

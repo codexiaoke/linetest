@@ -389,6 +389,7 @@ it.skipIf(!ffmpeg).each([undefined, 60_000, 'ffmpeg'] as const)(
         {
           command: ffmpeg,
           env: process.env,
+          source: 'configured',
         },
       );
       expect(inputs[0]?.clip.duckWindows).toEqual([{ startSeconds: 1.5, endSeconds: 1.625 }]);

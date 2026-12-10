@@ -1,4 +1,12 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { it, expect } from 'vitest';
@@ -64,7 +72,7 @@ it('仅有本机 codex/pi CLI 时自动命中内置适配器；未装 CLI 时不
     expect(piResolved.id).toBe('pi');
     expect(piResolved.adapterSource).toBe('bundled');
     expect(piResolved.command).toBe(process.execPath);
-    expect(piResolved.prefix).toEqual([join(bundled, 'pi-acp.mjs')]);
+    expect(piResolved.prefix).toEqual([realpathSync(join(bundled, 'pi-acp.mjs'))]);
 
     // 安装本机 codex CLI 后自动按优先级命中内置 codex-acp.mjs。
     makeExe(bin, 'codex');
@@ -77,7 +85,7 @@ it('仅有本机 codex/pi CLI 时自动命中内置适配器；未装 CLI 时不
     expect(resolveAgent(null, [bin], options)).toMatchObject({
       id: 'codex',
       adapterSource: 'bundled',
-      prefix: [join(bundled, 'codex-acp.mjs')],
+      prefix: [realpathSync(join(bundled, 'codex-acp.mjs'))],
     });
 
     // 若系统 PATH 也装了全局 codex-acp，优先使用系统版本。

@@ -1,15 +1,21 @@
 import { createHash } from 'node:crypto';
 import {
   linkSync,
+  mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { mediaMime, readAssetBytes } from '../asset-ingest.js';
+import { ingestAsset, mediaMime, readAssetBytes } from '../asset-ingest.js';
+import { coreDomain } from '../ports.js';
 import { currentWork, tone, withMediaWork } from './media-fixtures.js';
 
 it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一次撤销与重做', async () => {
@@ -185,4 +191,37 @@ else { require('node:fs').writeFileSync(${JSON.stringify(called)},'ok'); console
       vi.unstubAllEnvs();
     }
   });
+});
+
+it('作品目录经符号链接传入时，assets 内素材仍归档为相对路径，目录外素材仍为外部路径', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'linetest-asset-symlink-'));
+  try {
+    const realWorkDir = join(root, 'real-work');
+    const assetsDir = join(realWorkDir, 'assets');
+    mkdirSync(assetsDir, { recursive: true });
+    const symlinkWorkDir = join(root, 'work-link');
+    symlinkSync(realWorkDir, symlinkWorkDir, 'dir');
+
+    const work = coreDomain.create('符号链接路径作品', '16:9');
+    const insideFile = join(symlinkWorkDir, 'assets', 'hero.png');
+    const outsideFile = join(root, 'outside.png');
+    writeFileSync(insideFile, Buffer.from('synthetic-inside-png'));
+    writeFileSync(outsideFile, Buffer.from('synthetic-outside-png'));
+
+    const insideResult = await ingestAsset(symlinkWorkDir, work, insideFile, {
+      type: 'import_asset',
+    });
+    expect(insideResult.asset.location).toEqual({ kind: 'archived', path: 'assets/hero.png' });
+    expect(insideResult.commands).toEqual([{ type: 'register_asset', asset: insideResult.asset }]);
+
+    const outsideResult = await ingestAsset(symlinkWorkDir, work, outsideFile, {
+      type: 'import_asset',
+    });
+    expect(outsideResult.asset.location).toEqual({
+      kind: 'external',
+      path: realpathSync.native(outsideFile),
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

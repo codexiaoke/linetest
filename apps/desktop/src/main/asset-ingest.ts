@@ -182,7 +182,11 @@ export async function ingestAsset(
   let asset = existing;
   // 正常重复导入保持原登记。若原件已丢失或换成其他内容，用户选中的同指纹文件可恢复所有旧引用。
   if (!asset || !(await hasOriginal(directory, asset, file))) {
-    const rel = relative(directory, file).split(sep).join('/');
+    // 导入文件与作品目录两侧均须先经 realpathSync.native 规范化再求相对路径；
+    // 若作品目录路径经过符号链接（如 macOS 下 /var -> /private/var）而未规范化，
+    // relative 会得到跨根的 ../ 路径，导致作品内 assets/ 下的素材被误判为外部素材。
+    const workRoot = realpathSync.native(directory);
+    const rel = relative(workRoot, file).split(sep).join('/');
     asset = {
       ...existing,
       id: existing?.id ?? randomUUID(),

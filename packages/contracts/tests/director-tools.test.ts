@@ -1,7 +1,13 @@
 import { expect, it } from 'vitest';
 import {
+  CustomSceneSchema,
   EditingGuideTopicSchema,
+  ExportPreflightIssueSchema,
+  formatSceneTemplateHeader,
+  parseSceneTemplateHeader,
   ProposedCommandSchema,
+  SCENE_TEMPLATE_RUNTIME_VERSION,
+  stripSceneTemplateHeader,
   VideoToolSchemas,
   WorkCommandSchema,
 } from '../src/index.js';
@@ -354,8 +360,8 @@ it('智能体不能借新增片段设置定稿锁或指定素材授权状态', (
 
 it('全部 propose_* 工具均接受可选 supersedesCardId，withdraw_change_card 校验卡号和撤回原因', () => {
   const proposeTools = Object.keys(VideoToolSchemas).filter((name) => name.startsWith('propose_'));
-  expect(proposeTools).toHaveLength(11);
-  expect(Object.keys(VideoToolSchemas)).toHaveLength(29);
+  expect(proposeTools).toHaveLength(12);
+  expect(Object.keys(VideoToolSchemas)).toHaveLength(30);
   expect(
     VideoToolSchemas.propose_timeline_edit.input.parse({
       summary: '替换旧卡',
@@ -470,4 +476,68 @@ it('propose_scene_template 校验插入与原位替换参数及互斥中文报�
     const msg = badPrincipleReplace.error.issues.map((i) => i.message).join('；');
     expect(msg).toContain('terms');
   }
+});
+
+it('模板版本标记、CustomSceneSchema.templateId 与 propose_refresh_scene_templates 契约向后兼容', () => {
+  expect(SCENE_TEMPLATE_RUNTIME_VERSION).toBeGreaterThanOrEqual(2);
+  const header = formatSceneTemplateHeader('principle_matrix_grid');
+  expect(header).toBe(
+    `// @linetest-template principle_matrix_grid@${SCENE_TEMPLATE_RUNTIME_VERSION}`,
+  );
+  expect(parseSceneTemplateHeader(`${header}\nexport function renderFrame() {}`)).toEqual({
+    templateId: 'principle_matrix_grid',
+    runtimeVersion: SCENE_TEMPLATE_RUNTIME_VERSION,
+  });
+  expect(
+    parseSceneTemplateHeader('\uFEFF// @linetest-template canvas_chapter_title@1\r\ncode'),
+  ).toEqual({
+    templateId: 'canvas_chapter_title',
+    runtimeVersion: 1,
+  });
+  expect(parseSceneTemplateHeader('export function renderFrame() {}')).toBeNull();
+  expect(parseSceneTemplateHeader('// @linetest-template principle_matrix_grid@0\n')).toBeNull();
+  expect(stripSceneTemplateHeader(`${header}\nconst x = 1;\n`)).toBe('const x = 1;\n');
+  expect(stripSceneTemplateHeader('const x = 1;\n')).toBe('const x = 1;\n');
+
+  // 旧作品缺少 templateId 仍可通过 CustomSceneSchema；新作品允许记录合法 templateId
+  expect(
+    CustomSceneSchema.parse({
+      kind: 'custom_scene',
+      path: 'scenes/legacy.ts',
+      runtime: 'canvas2d',
+      props: {},
+    }).templateId,
+  ).toBeUndefined();
+  expect(
+    CustomSceneSchema.parse({
+      kind: 'custom_scene',
+      path: 'scenes/principle_matrix_grid-1.ts',
+      runtime: 'canvas2d',
+      templateId: 'principle_matrix_grid',
+      props: {},
+    }).templateId,
+  ).toBe('principle_matrix_grid');
+
+  expect(
+    ExportPreflightIssueSchema.parse({
+      severity: 'warning',
+      category: 'outdated_template',
+      message: '2 个模板可刷新',
+    }).category,
+  ).toBe('outdated_template');
+
+  const refresh = VideoToolSchemas.propose_refresh_scene_templates;
+  expect(refresh.input.parse({})).toEqual({});
+  expect(
+    refresh.input.parse({
+      summary: '刷新落后模板',
+      clipIds: ['clip-3', 'clip-6'],
+      supersedesCardId: '84152d98',
+    }),
+  ).toEqual({
+    summary: '刷新落后模板',
+    clipIds: ['clip-3', 'clip-6'],
+    supersedesCardId: '84152d98',
+  });
+  expect(refresh.input.safeParse({ clipIds: [] }).success).toBe(false);
 });

@@ -43,6 +43,61 @@ const FINISHED_STATUS = {
   cancelled: { label: '已取消', tone: 'default' as const },
 };
 
+/** 导出前检查状态与提醒列表（含落后模板非阻塞提醒与阻塞错误汇总）。 */
+export function ExportPreflightSummary({
+  preflight,
+  checking,
+  checkError,
+  fallbackUnconfirmed = [],
+}: {
+  preflight?: ExportPreflight | undefined;
+  checking: boolean;
+  checkError: string;
+  fallbackUnconfirmed?: readonly WorkView['work']['assets'][number][];
+}) {
+  const errorCount = preflight?.issues.filter((i) => i.severity === 'error').length ?? 0;
+  const warningCount =
+    preflight?.issues.filter((i) => i.severity === 'warning').length ?? fallbackUnconfirmed.length;
+
+  return (
+    <section className={styles.preflight} aria-label="导出前检查">
+      <div className={styles.preflightHead}>
+        <span>导出前检查</span>
+        {checking ? (
+          <Badge>检查中…</Badge>
+        ) : checkError ? (
+          <Badge tone="danger">检查失败</Badge>
+        ) : errorCount > 0 ? (
+          <Badge tone="danger">{errorCount} 项阻塞错误</Badge>
+        ) : warningCount > 0 ? (
+          <Badge tone="warning">{warningCount} 项提醒（仍可导出）</Badge>
+        ) : (
+          <Badge tone="success">全部通过</Badge>
+        )}
+      </div>
+      {checkError && <p className={styles.statusError}>{checkError}</p>}
+      {preflight && preflight.issues.length > 0 && (
+        <ul className={styles.issueList}>
+          {preflight.issues.map((issue, idx) => (
+            <li key={idx} data-severity={issue.severity} data-category={issue.category}>
+              {issue.message}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!preflight && !checking && fallbackUnconfirmed.length > 0 && (
+        <ul className={styles.issueList}>
+          {fallbackUnconfirmed.map((asset) => (
+            <li key={asset.id} data-severity="warning" data-category="unconfirmed_license">
+              素材尚未确认授权：{asset.location.path}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 /** 导出 MP4 弹窗：优先展示当前作品正在进行和最近完成的导出任务，并支持配置新导出与双画幅入队。 */
 export function ExportDialog({
   view,
@@ -119,9 +174,6 @@ export function ExportDialog({
     ),
   ];
   const v = viewport(view.work.aspectRatio);
-  const errorCount = preflight?.issues.filter((i) => i.severity === 'error').length ?? 0;
-  const warningCount =
-    preflight?.issues.filter((i) => i.severity === 'warning').length ?? fallbackUnconfirmed.length;
   const blocked = Boolean(preflight && !preflight.ok) || Boolean(checkError);
   const recentCompleted = finishedExports.slice(0, 3);
 
@@ -238,41 +290,12 @@ export function ExportDialog({
             }
           }}
         >
-          <section className={styles.preflight} aria-label="导出前检查">
-            <div className={styles.preflightHead}>
-              <span>导出前检查</span>
-              {checking ? (
-                <Badge>检查中…</Badge>
-              ) : checkError ? (
-                <Badge tone="danger">检查失败</Badge>
-              ) : errorCount > 0 ? (
-                <Badge tone="danger">{errorCount} 项阻塞错误</Badge>
-              ) : warningCount > 0 ? (
-                <Badge tone="warning">{warningCount} 项提醒（仍可导出）</Badge>
-              ) : (
-                <Badge tone="success">全部通过</Badge>
-              )}
-            </div>
-            {checkError && <p className={styles.statusError}>{checkError}</p>}
-            {preflight && preflight.issues.length > 0 && (
-              <ul className={styles.issueList}>
-                {preflight.issues.map((issue, idx) => (
-                  <li key={idx} data-severity={issue.severity}>
-                    {issue.message}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {!preflight && !checking && fallbackUnconfirmed.length > 0 && (
-              <ul className={styles.issueList}>
-                {fallbackUnconfirmed.map((asset) => (
-                  <li key={asset.id} data-severity="warning">
-                    素材尚未确认授权：{asset.location.path}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <ExportPreflightSummary
+            preflight={preflight}
+            checking={checking}
+            checkError={checkError}
+            fallbackUnconfirmed={fallbackUnconfirmed}
+          />
 
           <div className={styles.paramGrid}>
             <FieldLabel>

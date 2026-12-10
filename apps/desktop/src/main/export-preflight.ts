@@ -16,6 +16,7 @@ import {
 import { workPath } from './acp-policy.js';
 import { fileDigest } from './asset-ingest.js';
 import { loadCompiledCustomScene } from './custom-scene-compiler.js';
+import { auditWorkSceneTemplates, formatOutdatedTemplatesNotice } from './template-versioning.js';
 
 /** 收集每个片段需要抽检的代表帧号（首帧与中点帧），控制预检耗时在毫秒级。 */
 function representativeFrames(
@@ -136,6 +137,17 @@ export async function runExportPreflight(
           (error instanceof Error ? error.message : String(error)),
       });
     }
+  }
+
+  // 2.5 场景模板运行时版本体检（温和提醒，绝不阻断导出）
+  signal?.throwIfAborted();
+  const templateAudit = auditWorkSceneTemplates(work, directory);
+  if (templateAudit.outdated.length > 0) {
+    issues.push({
+      severity: 'warning',
+      category: 'outdated_template',
+      message: formatOutdatedTemplatesNotice(templateAudit.outdated),
+    });
   }
 
   // 3. 按目标画幅抽检关键帧排版（截断 / 重叠 / 安全区溢出）

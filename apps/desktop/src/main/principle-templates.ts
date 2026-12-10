@@ -51,6 +51,7 @@
  */
 
 import {
+  formatSceneTemplateHeader,
   PRINCIPLE_STAGE_DIP_SEC,
   SCENE_TEMPLATE_CATALOG,
   validatePrincipleTemplateProps,
@@ -2790,41 +2791,47 @@ interface PrincipleTemplateBuilderEntry {
 
 /**
  * 将单阶段原理模板源码包装为支持通用 `stages`（多状态切换 + 0.3s 先淡出再淡入确定性 dip 过渡）与
- * `measureElements`（仅上报当前可见阶段的真实前景内容框）的完整可执行源码，各模板主体零侵入。
+ * `measureElements`（仅上报当前可见阶段的真实前景内容框）的完整可执行源码，并在首行写入机器可读版本标记。
  */
-function wrapPrincipleTemplateBody(templateBody: string): string {
+function wrapPrincipleTemplateBody(templateId: PrincipleTemplateId, templateBody: string): string {
   const singleStageMarker = 'export function renderFrame(ctx)';
   if (!templateBody.includes(singleStageMarker)) {
     throw new Error('原理模板源码缺少 export function renderFrame(ctx) 入口');
   }
+  const header = formatSceneTemplateHeader(templateId);
   const wrappedBody = templateBody.replace(singleStageMarker, 'function __pRenderSingleStage(ctx)');
-  return `${PRINCIPLE_SHARED_PRELUDE}\n${wrappedBody}\nexport function renderFrame(ctx) {\n  return __pRenderWithStages(ctx, __pRenderSingleStage);\n}\nexport function measureElements(ctx) {\n  return __pMeasurePrincipleElements(ctx);\n}\n`;
+  return `${header}\n${PRINCIPLE_SHARED_PRELUDE}\n${wrappedBody}\nexport function renderFrame(ctx) {\n  return __pRenderWithStages(ctx, __pRenderSingleStage);\n}\nexport function measureElements(ctx) {\n  return __pMeasurePrincipleElements(ctx);\n}\n`;
 }
 
 /** 原理模板源码与默认参数集中表（按需延迟读取，避免子模块互引时顶层求值顺序问题）；新增原理模板须同步在此登记。 */
 const PRINCIPLE_TEMPLATE_BUILDERS: Record<PrincipleTemplateId, PrincipleTemplateBuilderEntry> = {
   principle_token_stream: {
-    buildCode: () => wrapPrincipleTemplateBody(tokenStreamBody),
+    buildCode: () => wrapPrincipleTemplateBody('principle_token_stream', tokenStreamBody),
     getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_token_stream as unknown as SceneProps,
   },
   principle_formula_stage: {
-    buildCode: () => wrapPrincipleTemplateBody(formulaStageBody),
+    buildCode: () => wrapPrincipleTemplateBody('principle_formula_stage', formulaStageBody),
     getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_formula_stage as unknown as SceneProps,
   },
   principle_matrix_grid: {
-    buildCode: () => wrapPrincipleTemplateBody(MATRIX_GRID_TEMPLATE_BODY),
+    buildCode: () => wrapPrincipleTemplateBody('principle_matrix_grid', MATRIX_GRID_TEMPLATE_BODY),
     getDefaults: () => MATRIX_GRID_DEFAULT_PROPS as unknown as SceneProps,
   },
   principle_distribution_compare: {
-    buildCode: () => wrapPrincipleTemplateBody(DISTRIBUTION_COMPARE_TEMPLATE_BODY),
+    buildCode: () =>
+      wrapPrincipleTemplateBody(
+        'principle_distribution_compare',
+        DISTRIBUTION_COMPARE_TEMPLATE_BODY,
+      ),
     getDefaults: () => DISTRIBUTION_COMPARE_DEFAULT_PROPS as unknown as SceneProps,
   },
   principle_param_sweep: {
-    buildCode: () => wrapPrincipleTemplateBody(PRINCIPLE_PARAM_SWEEP_BODY),
+    buildCode: () => wrapPrincipleTemplateBody('principle_param_sweep', PRINCIPLE_PARAM_SWEEP_BODY),
     getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_param_sweep as unknown as SceneProps,
   },
   principle_timeline_bars: {
-    buildCode: () => wrapPrincipleTemplateBody(PRINCIPLE_TIMELINE_BARS_BODY),
+    buildCode: () =>
+      wrapPrincipleTemplateBody('principle_timeline_bars', PRINCIPLE_TIMELINE_BARS_BODY),
     getDefaults: () => PRINCIPLE_TEMPLATE_DEFAULTS.principle_timeline_bars as unknown as SceneProps,
   },
 };

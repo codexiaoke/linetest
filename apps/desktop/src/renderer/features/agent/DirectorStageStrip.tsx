@@ -32,6 +32,7 @@ const STAGES = [
       'propose_primitive_scene',
       'propose_custom_scene',
       'propose_scene_template',
+      'propose_refresh_scene_templates',
       'import_media_asset',
       'generate_image_asset',
       'propose_effect',

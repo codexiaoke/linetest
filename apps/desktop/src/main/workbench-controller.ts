@@ -3502,6 +3502,7 @@ export class WorkbenchHostController {
                 kind: 'custom_scene',
                 path: relativePath,
                 runtime: meta.runtime,
+                templateId: meta.id,
                 props: defaultProps,
               },
             },

@@ -421,6 +421,15 @@ export function formatToolCallDisplay(item: ToolCallView): {
       displayOutput,
     };
   }
+  if (name === 'propose_refresh_scene_templates') {
+    return {
+      label: verb('正在刷新落后模板运行时', '已提议刷新模板运行时', '刷新模板运行时失败'),
+      icon: 'propose',
+      toolKey: 'propose_refresh_scene_templates',
+      displayInput,
+      displayOutput,
+    };
+  }
   if (name === 'propose_narration') {
     return {
       label: verb('正在生成旁白提案', '已提交旁白提案', '旁白提案失败'),

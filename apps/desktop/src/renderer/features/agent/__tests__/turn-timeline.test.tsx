@@ -277,4 +277,25 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
   );
   if (single?.kind !== 'agent_turn') throw new Error('缺少单工具回合');
   expect(deriveDirectorStages(single)).toEqual([]);
+
+  const refreshDisplay = formatToolCallDisplay(
+    videoTool('propose_refresh_scene_templates', 'completed'),
+  );
+  expect(refreshDisplay.toolKey).toBe('propose_refresh_scene_templates');
+  expect(refreshDisplay.label).toBe('已提议刷新模板运行时');
+  const [refreshTurn] = groupTimelineBlocks(
+    [
+      {
+        id: 'refresh-turn',
+        role: 'agent',
+        items: [
+          videoTool('preflight_export', 'completed'),
+          videoTool('propose_refresh_scene_templates', 'completed'),
+        ],
+      },
+    ],
+    false,
+  );
+  if (refreshTurn?.kind !== 'agent_turn') throw new Error('缺少刷新回合');
+  expect(deriveDirectorStages(refreshTurn)[2]).toEqual({ label: '画面', status: 'completed' });
 });

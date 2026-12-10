@@ -175,6 +175,7 @@ const GUIDE_TOPIC_BY_TOOL: Partial<Record<VideoToolName, string>> = {
   propose_timeline_edit: 'workflow',
   propose_primitive_scene: 'primitives',
   propose_scene_template: 'primitives',
+  propose_refresh_scene_templates: 'primitives',
   propose_effect: 'primitives',
   propose_custom_scene: 'custom_scene',
   propose_storyboard_draft: 'workflow',
@@ -279,6 +280,9 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
         issues: frame.issues,
       })),
       ...(contactSheet ? { contactSheet: true } : {}),
+      ...('templateNotice' in parsed && parsed.templateNotice
+        ? { templateNotice: parsed.templateNotice }
+        : {}),
     };
     const images = contactSheet
       ? [{ type: 'image' as const, mimeType: contactSheet.mimeType, data: contactSheet.data }]

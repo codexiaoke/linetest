@@ -23,6 +23,7 @@ import {
   formatShortCardId,
   isPrincipleTemplateId,
   mediaTrackKind,
+  SCENE_TEMPLATE_RUNTIME_VERSION,
   TICKS_PER_SECOND,
   validatePrincipleTemplateProps,
   VideoToolSchemas,
@@ -34,10 +35,12 @@ import {
   type ExportPreset,
   type MediaPluginPublicSummary,
   type ProposedCommand,
+  type SceneTemplateId,
   type SpeechProfileSummary,
   type TickRange,
   type VideoToolInput,
   type VideoToolName,
+  type VideoToolOutput,
   type WorkDocument,
   type WorkCommand,
 } from '@linetest/contracts';
@@ -71,6 +74,7 @@ import type { FrameInspectorPort } from './ports.js';
 import { buildSceneTemplate } from './scene-templates.js';
 import { synthesizeSfxPreset } from './sfx-synth.js';
 import { collectSubtitleCues, exportSubtitles } from './subtitle-exporter.js';
+import { auditWorkSceneTemplates, formatOutdatedTemplatesNotice } from './template-versioning.js';
 import {
   batchSynthesizeNarrationDraft,
   synthesizeNarrationDraft,
@@ -559,15 +563,27 @@ export async function videoTool(
       const args = VideoToolSchemas[name].input.parse(input);
       const job = queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) => {
         const preview = args.cardId === undefined ? undefined : editor.previewCard(args.cardId);
-        return VideoToolSchemas[name].output.parse(
-          await inspector.inspect(
-            preview?.work ?? work,
-            args,
-            signal,
-            editor.repo.directory,
-            preview?.stagedSources,
-          ),
+        const targetWork = preview?.work ?? work;
+        const inspected = await inspector.inspect(
+          targetWork,
+          args,
+          signal,
+          editor.repo.directory,
+          preview?.stagedSources,
         );
+        const templateAudit = auditWorkSceneTemplates(
+          targetWork,
+          editor.repo.directory,
+          preview?.stagedSources ? { stagedSources: preview.stagedSources } : {},
+        );
+        const templateNotice =
+          templateAudit.outdated.length > 0
+            ? formatOutdatedTemplatesNotice(templateAudit.outdated)
+            : undefined;
+        return VideoToolSchemas[name].output.parse({
+          ...inspected,
+          ...(templateNotice ? { templateNotice } : {}),
+        });
       });
       // 断线时撤出排队任务，运行中的离屏检查沿同一个队列取消入口释放资源。
       const cancel = () => queue.cancel(job.id);
@@ -796,6 +812,7 @@ export async function videoTool(
     case 'propose_scene_template':
     case 'propose_custom_scene': {
       let sceneInput = input;
+      let resolvedTemplateId: SceneTemplateId | undefined;
       if (name === 'propose_scene_template') {
         const parsedTemplate = VideoToolSchemas[name].input.safeParse(input);
         if (!parsedTemplate.success) {
@@ -823,6 +840,7 @@ export async function videoTool(
           ...rest
         } = parsedTemplate.data;
         const { meta, code, defaultProps } = buildSceneTemplate(templateId, customProps);
+        resolvedTemplateId = meta.id;
         let resolvedTakeId =
           takeId ?? (rest.clipId ? `template-${meta.id}-${randomUUID().slice(0, 8)}` : 'original');
         if (!takeId && rest.clipId) {
@@ -936,6 +954,7 @@ export async function videoTool(
           kind: 'custom_scene',
           path: stagingPath,
           runtime: p.runtime,
+          ...(resolvedTemplateId !== undefined ? { templateId: resolvedTemplateId } : {}),
           props: p.props,
         };
         if (p.clipId) {
@@ -989,6 +1008,231 @@ export async function videoTool(
           if (!saved && existsSync(fullPath)) unlinkSync(fullPath);
         } catch {
           // 清理失败时不掩盖原始错误。
+        }
+        throw error;
+      }
+    }
+    case 'propose_refresh_scene_templates': {
+      const p = VideoToolSchemas.propose_refresh_scene_templates.input.parse(input);
+      if (p.supersedesCardId !== undefined) editor.resolveOpenCard(p.supersedesCardId, 'supersede');
+      const audit = auditWorkSceneTemplates(
+        work,
+        editor.repo.directory,
+        p.clipIds ? { clipIds: p.clipIds } : {},
+      );
+
+      type RefreshOutput = VideoToolOutput<'propose_refresh_scene_templates'>;
+      const skippedClips: RefreshOutput['skippedClips'] = [];
+      const unidentifiedClips: RefreshOutput['unidentifiedClips'] = audit.unidentified.map(
+        (item) => ({
+          clipId: item.clipId,
+          clipTitle: item.clipTitle,
+          path: item.path,
+          message: item.reason,
+        }),
+      );
+
+      if (p.clipIds !== undefined) {
+        for (const item of audit.current) {
+          skippedClips.push({
+            clipId: item.clipId,
+            clipTitle: item.clipTitle,
+            templateId: item.templateId,
+            reason: 'up_to_date',
+            message: `模板已是当前最新运行时版本（v${item.runtimeVersion}），无需刷新`,
+          });
+        }
+        for (const item of audit.notTemplate) {
+          skippedClips.push({
+            clipId: item.clipId,
+            clipTitle: item.clipTitle,
+            reason: 'not_template',
+            message: '该片段当前采用候选不是内置模板，已跳过',
+          });
+        }
+      }
+      for (const item of audit.missingSource) {
+        skippedClips.push({
+          clipId: item.clipId,
+          clipTitle: item.clipTitle,
+          reason: 'missing_source',
+          message: `无法读取画面源码（${item.path}）：${item.reason}`,
+        });
+      }
+
+      const planned: {
+        clipId: string;
+        clipTitle: string;
+        templateId: SceneTemplateId;
+        fromVersion: number | null;
+        takeId: string;
+        takeLabel: string;
+        runtime: 'canvas2d' | 'three';
+        code: string;
+        props: VideoToolInput<'propose_custom_scene'>['props'];
+        stagingPath: string;
+      }[] = [];
+      const reservedPaths = new Set<string>();
+
+      for (const item of audit.outdated) {
+        request.throwIfAborted();
+        if (item.clip.locks.locked) {
+          skippedClips.push({
+            clipId: item.clipId,
+            clipTitle: item.clipTitle,
+            templateId: item.templateId,
+            reason: 'locked',
+            message: '片段已被定稿锁锁定，已跳过模板刷新',
+          });
+          continue;
+        }
+        if (item.clip.locks.elementIds.length > 0) {
+          skippedClips.push({
+            clipId: item.clipId,
+            clipTitle: item.clipTitle,
+            templateId: item.templateId,
+            reason: 'locked',
+            message: `片段包含定稿锁定元素（${item.clip.locks.elementIds.join('、')}），已跳过模板刷新`,
+          });
+          continue;
+        }
+        if (isPrincipleTemplateId(item.templateId)) {
+          const checked = validatePrincipleTemplateProps(item.templateId, item.payload.props);
+          if (!checked.ok) {
+            skippedClips.push({
+              clipId: item.clipId,
+              clipTitle: item.clipTitle,
+              templateId: item.templateId,
+              reason: 'invalid_props',
+              message: checked.message,
+            });
+            continue;
+          }
+        }
+        const { meta, code, defaultProps } = buildSceneTemplate(
+          item.templateId,
+          item.payload.props,
+        );
+        let stagingPath = nextStagingPath(editor, `${meta.id}-${randomUUID().slice(0, 8)}.ts`);
+        while (reservedPaths.has(stagingPath)) {
+          stagingPath = nextStagingPath(editor, `${meta.id}-${randomUUID().slice(0, 8)}.ts`);
+        }
+        reservedPaths.add(stagingPath);
+        const transpiled = transpileCustomSceneSource(code, stagingPath, meta.runtime);
+        compileCustomSceneModule(transpiled, meta.runtime);
+
+        let takeId = `refresh-${meta.id}-v${SCENE_TEMPLATE_RUNTIME_VERSION}-${randomUUID().slice(0, 8)}`;
+        while (item.clip.takes.some((t) => t.id === takeId)) {
+          takeId = `refresh-${meta.id}-v${SCENE_TEMPLATE_RUNTIME_VERSION}-${randomUUID().slice(0, 8)}`;
+        }
+        planned.push({
+          clipId: item.clipId,
+          clipTitle: item.clipTitle,
+          templateId: meta.id,
+          fromVersion: item.runtimeVersion,
+          takeId,
+          takeLabel: `${meta.label}（v${SCENE_TEMPLATE_RUNTIME_VERSION}）`,
+          runtime: meta.runtime,
+          code,
+          props: defaultProps,
+          stagingPath,
+        });
+      }
+
+      if (planned.length === 0) {
+        if (p.supersedesCardId !== undefined) {
+          throw new Error('没有可刷新的落后模板片段，无法生成取代旧卡的新修改卡');
+        }
+        const parts: string[] = ['没有需要刷新的模板片段'];
+        if (skippedClips.length > 0) parts.push(`跳过 ${skippedClips.length} 个`);
+        if (unidentifiedClips.length > 0) parts.push(`无法识别 ${unidentifiedClips.length} 个`);
+        return VideoToolSchemas.propose_refresh_scene_templates.output.parse({
+          currentRuntimeVersion: SCENE_TEMPLATE_RUNTIME_VERSION,
+          refreshedClips: [],
+          skippedClips,
+          unidentifiedClips,
+          stagingScenePaths: [],
+          message: parts.join('；'),
+        });
+      }
+
+      request.throwIfAborted();
+      if (editor.repo.work !== work) throw new Error('模板刷新期间作品已修改，请重试');
+
+      const commands: ProposedCommand[] = [];
+      const stagingScenePaths: string[] = [];
+      const writtenFullPaths: string[] = [];
+      const refreshedClips: RefreshOutput['refreshedClips'] = [];
+
+      try {
+        for (const entry of planned) {
+          const fullPath = workPath(editor.repo.directory, entry.stagingPath);
+          createFileAtomic(fullPath, entry.code);
+          writtenFullPaths.push(fullPath);
+          stagingScenePaths.push(entry.stagingPath);
+          commands.push(
+            {
+              type: 'add_take',
+              clipId: entry.clipId,
+              take: {
+                id: entry.takeId,
+                label: entry.takeLabel,
+                payload: {
+                  kind: 'custom_scene',
+                  path: entry.stagingPath,
+                  runtime: entry.runtime,
+                  templateId: entry.templateId,
+                  props: entry.props,
+                },
+              },
+            },
+            { type: 'switch_take', clipId: entry.clipId, takeId: entry.takeId },
+          );
+          refreshedClips.push({
+            clipId: entry.clipId,
+            clipTitle: entry.clipTitle,
+            templateId: entry.templateId,
+            fromVersion: entry.fromVersion,
+            toVersion: SCENE_TEMPLATE_RUNTIME_VERSION,
+            takeId: entry.takeId,
+            stagingPath: entry.stagingPath,
+          });
+        }
+
+        const summary =
+          p.summary ??
+          `刷新 ${refreshedClips.length} 个模板至运行时 v${SCENE_TEMPLATE_RUNTIME_VERSION}`;
+        const card = editor.propose(
+          EditProposalSchema.parse({ summary, commands, stagingScenePaths }),
+          { supersedesCardId: p.supersedesCardId },
+        );
+        const msgParts = [
+          `已生成修改卡，刷新 ${refreshedClips.length} 个模板至运行时 v${SCENE_TEMPLATE_RUNTIME_VERSION}`,
+        ];
+        if (skippedClips.length > 0) msgParts.push(`跳过 ${skippedClips.length} 个`);
+        if (unidentifiedClips.length > 0) msgParts.push(`无法识别 ${unidentifiedClips.length} 个`);
+        return VideoToolSchemas.propose_refresh_scene_templates.output.parse({
+          card,
+          currentRuntimeVersion: SCENE_TEMPLATE_RUNTIME_VERSION,
+          refreshedClips,
+          skippedClips,
+          unidentifiedClips,
+          stagingScenePaths,
+          message: msgParts.join('；'),
+        });
+      } catch (error) {
+        const owned = new Set(
+          editor.repo.index.pendingCards().flatMap((card) => card.stagingScenePaths),
+        );
+        for (let i = 0; i < writtenFullPaths.length; i++) {
+          const full = writtenFullPaths[i];
+          const rel = stagingScenePaths[i];
+          if (!full || !rel || owned.has(rel)) continue;
+          try {
+            if (existsSync(full)) unlinkSync(full);
+          } catch {
+            // 清理失败时不掩盖原始错误。
+          }
         }
         throw error;
       }
@@ -1096,6 +1340,7 @@ export async function videoTool(
               kind: 'custom_scene',
               path: stagingPath,
               runtime: meta.runtime,
+              templateId: meta.id,
               props: defaultProps,
             };
           } else {

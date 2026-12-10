@@ -13,6 +13,7 @@ import {
   PluginStatusSummarySchema,
   VideoProxyIndexSchema,
   VideoProxyStateSchema,
+  ProxyDecodeFailureReportSchema,
   VideoToolSchemas,
   WorkbenchSnapshotSchema,
   type WorkbenchSnapshot,
@@ -467,8 +468,12 @@ it('视频代理索引 v2 与快照代理状态严格校验并兼容缺省值', 
     sourceFrameTicks: [900, 2900, 6900],
   };
   expect(VideoProxyIndexSchema.parse(validIndex)).toEqual(validIndex);
+  const validIndexWithProxySha = { ...validIndex, proxySha256: 'b'.repeat(64) };
+  expect(VideoProxyIndexSchema.parse(validIndexWithProxySha)).toEqual(validIndexWithProxySha);
   for (const invalid of [
     { ...validIndex, version: 1 },
+    { ...validIndex, proxySha256: 'B'.repeat(64) },
+    { ...validIndex, proxySha256: 'abc123' },
     { ...validIndex, sourceWidthPx: 0 },
     { ...validIndex, sourceHeightPx: -1 },
     { ...validIndex, sourceFrameTicks: [] },
@@ -476,6 +481,17 @@ it('视频代理索引 v2 与快照代理状态严格校验并兼容缺省值', 
     { ...validIndex, sourceFrameTicks: [2900, 900] },
   ]) {
     expect(VideoProxyIndexSchema.safeParse(invalid).success).toBe(false);
+  }
+  expect(ProxyDecodeFailureReportSchema.parse({ assetId: 'vid-1', sourceSha256: sha })).toEqual({
+    assetId: 'vid-1',
+    sourceSha256: sha,
+  });
+  for (const invalidReport of [
+    { assetId: '', sourceSha256: sha },
+    { assetId: 'vid-1', sourceSha256: 'NOT-HEX' },
+    { assetId: 'vid-1', sourceSha256: sha, extra: true },
+  ]) {
+    expect(ProxyDecodeFailureReportSchema.safeParse(invalidReport).success).toBe(false);
   }
   const readyState = {
     status: 'ready' as const,

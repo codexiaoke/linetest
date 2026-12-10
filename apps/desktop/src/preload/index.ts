@@ -10,6 +10,7 @@ import {
   DesktopRequestSchema,
   ProjectCoverKindSchema,
   ProjectCoverSchema,
+  ProxyDecodeFailureReportSchema,
   SfxPresetIdSchema,
   VideoProxyIndexSchema,
   WorkbenchSnapshotSchema,
@@ -45,6 +46,12 @@ const bridge: DesktopBridgeApi = {
       IdSchema.parse(assetId),
     );
     return VideoProxyIndexSchema.parse(raw);
+  },
+  async reportProxyDecodeFailure(report) {
+    await ipcRenderer.invoke(
+      'workbench:report-proxy-decode-failure',
+      ProxyDecodeFailureReportSchema.parse(report),
+    );
   },
   async readProjectCover(kind, directory) {
     const raw: unknown = await ipcRenderer.invoke(

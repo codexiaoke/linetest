@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import type { VideoProxyState } from '@linetest/contracts';
+import type { ProxyDecodeFailureReport, VideoProxyState } from '@linetest/contracts';
 import type {
   EvaluatedFrame,
   MediaFrameImages,
@@ -63,6 +63,8 @@ export class VideoDecoderPool {
   private readonly proxyStatuses = new Map<string, string>();
   /** 记忆上次同步时各素材的 ready 代数，用于在主进程快速 failed→ready 批处理时解除拉黑。 */
   private readonly syncedReadyRevisions = new Map<string, number>();
+  /** 记录已向主进程上报代理解码永久失败的“素材 ID + sha256”对应的 ready 代数；同一代数只报一次，代数变化后才能再报。 */
+  private readonly reportedProxyFailureRevisions = new Map<string, number>();
   /** 记录原件解码器加载失败后的退避窗口（键为“素材 ID + sha256”），成功取帧后清除。 */
   private readonly assetReloadBackoff = new Map<
     string,
@@ -81,6 +83,10 @@ export class VideoDecoderPool {
     ) => VideoFrames = (content, options) => new VideoFrames(content, options),
     /** 退避计时用的单调时钟，测试可注入；只用于 I/O 重试节流，不参与任何画面求值。 */
     private readonly now: () => number = () => performance.now(),
+    /** 代理发生永久解码失败（MEDIA_ERR_DECODE / MEDIA_ERR_SRC_NOT_SUPPORTED）时通知主进程强制复核。 */
+    private readonly onProxyDecodeFailure?: (
+      report: ProxyDecodeFailureReport,
+    ) => void | Promise<void>,
   ) {}
 
   private static allocateGeneration(): number {
@@ -107,6 +113,37 @@ export class VideoDecoderPool {
     return state?.status !== 'ready' || state.sourceSha256 !== sha256;
   }
 
+  /** 判断错误是否属于 Chromium 明确回报的解码/不支持源永久失败（需要通知主进程复核代理指纹）。 */
+  private static isDecodePermanentError(error: unknown): boolean {
+    return (
+      error instanceof VideoFrameError &&
+      (error.mediaErrorCode === MEDIA_ERR_DECODE ||
+        error.mediaErrorCode === MEDIA_ERR_SRC_NOT_SUPPORTED)
+    );
+  }
+
+  /**
+   * 仅向主进程发送结构化上报命令，不在渲染进程自建代理状态机；
+   * 同一“素材 ID + sha256 + ready 代数”只上报一次，ready 代数递增后才允许再次上报。
+   */
+  private reportPermanentProxyDecodeFailure(content: AssetContent) {
+    if (this.disposed || !this.onProxyDecodeFailure) return;
+    const key = VideoDecoderPool.proxyKey(content.assetId, content.sha256);
+    const revision = this.syncedReadyRevisions.get(content.assetId) ?? 0;
+    if (this.reportedProxyFailureRevisions.get(key) === revision) return;
+    this.reportedProxyFailureRevisions.set(key, revision);
+    try {
+      void Promise.resolve(
+        this.onProxyDecodeFailure({
+          assetId: content.assetId,
+          sourceSha256: content.sha256,
+        }),
+      ).catch(() => {});
+    } catch {
+      // 上报异常不阻断原件回退解码。
+    }
+  }
+
   /**
    * 判定代理失败是否属于需要拉黑的永久性错误：
    * 渲染层无法从 <video> 元素读取底层自定义协议的 HTTP 404/403 状态码，
@@ -115,13 +152,10 @@ export class VideoDecoderPool {
    */
   private isPermanentProxyFailure(content: AssetContent, error: unknown): boolean {
     const snapshotNotReady = this.isProxySnapshotNotReady(content.assetId, content.sha256);
+    if (VideoDecoderPool.isDecodePermanentError(error)) {
+      return true;
+    }
     if (error instanceof VideoFrameError) {
-      if (
-        error.mediaErrorCode === MEDIA_ERR_DECODE ||
-        error.mediaErrorCode === MEDIA_ERR_SRC_NOT_SUPPORTED
-      ) {
-        return true;
-      }
       if (error.stage === 'load' && snapshotNotReady) {
         return true;
       }
@@ -183,12 +217,17 @@ export class VideoDecoderPool {
   ) {
     this.hasSyncedProxies = true;
     this.latestProxies = proxies;
-    const trackedKeys = new Set([...this.failedProxyKeys, ...this.transientProxyFailures.keys()]);
+    const trackedKeys = new Set([
+      ...this.failedProxyKeys,
+      ...this.transientProxyFailures.keys(),
+      ...this.reportedProxyFailureRevisions.keys(),
+    ]);
     for (const key of trackedKeys) {
       const sep = key.lastIndexOf(':');
       if (sep <= 0) {
         this.failedProxyKeys.delete(key);
         this.transientProxyFailures.delete(key);
+        this.reportedProxyFailureRevisions.delete(key);
         continue;
       }
       const assetId = key.slice(0, sep);
@@ -208,6 +247,10 @@ export class VideoDecoderPool {
       if (leftReady || reenteredReady) {
         this.failedProxyKeys.delete(key);
         this.transientProxyFailures.delete(key);
+      }
+      // 未显式传入 readyRevisions 时，离开 ready 后重新进入 ready 解除同组合已上报去重标记。
+      if (nextRevision === undefined && reenteredReady) {
+        this.reportedProxyFailureRevisions.delete(key);
       }
     }
     const seenAssetIds = new Set([...this.proxyStatuses.keys(), ...Object.keys(proxies)]);
@@ -328,6 +371,9 @@ export class VideoDecoderPool {
       if (this.isPermanentProxyFailure(content, error)) {
         this.failedProxyKeys.add(key);
         this.transientProxyFailures.delete(key);
+        if (VideoDecoderPool.isDecodePermanentError(error)) {
+          this.reportPermanentProxyDecodeFailure(content);
+        }
         const fallback = await this.resolve(content, 'asset', undefined, signal);
         return this.runDecoderFrame(content, fallback, seconds, signal);
       }
@@ -348,6 +394,9 @@ export class VideoDecoderPool {
         if (this.isPermanentProxyFailure(content, retryError)) {
           this.failedProxyKeys.add(key);
           this.transientProxyFailures.delete(key);
+          if (VideoDecoderPool.isDecodePermanentError(retryError)) {
+            this.reportPermanentProxyDecodeFailure(content);
+          }
         } else {
           const consecutive = (this.transientProxyFailures.get(key) ?? 0) + 1;
           if (consecutive >= MAX_TRANSIENT_PROXY_FAILURES) {
@@ -373,6 +422,7 @@ export class VideoDecoderPool {
     this.assetReloadBackoff.clear();
     this.proxyStatuses.clear();
     this.syncedReadyRevisions.clear();
+    this.reportedProxyFailureRevisions.clear();
     this.hasSyncedProxies = false;
     this.latestProxies = {};
   }
@@ -440,7 +490,14 @@ export function useMediaFrames(
 ) {
   const cache = useContext(AssetReaderContext);
   const proxySource = useVideoProxies();
-  const [pool] = useState(() => new VideoDecoderPool());
+  const [pool] = useState(
+    () =>
+      new VideoDecoderPool(undefined, undefined, (failure) => {
+        const reporter =
+          typeof window !== 'undefined' ? window.linetest?.reportProxyDecodeFailure : undefined;
+        return reporter?.(failure);
+      }),
+  );
   const poolRef = useRef(pool);
   poolRef.current = pool;
   const signature = JSON.stringify(

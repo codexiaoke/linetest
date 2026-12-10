@@ -105,6 +105,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
   }
   const readAsset = vi.fn(),
     readVideoProxyIndex = vi.fn(),
+    reportProxyDecodeFailure = vi.fn(async () => {}),
     resolveMediaStream = vi.fn(async () => ({ status: 'not_found' as const })),
     listCaptureWindows = vi.fn(),
     readCaptureEvents = vi.fn();
@@ -192,6 +193,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
       getSnapshot = getSnapshot;
       readAsset = readAsset;
       readVideoProxyIndex = readVideoProxyIndex;
+      reportProxyDecodeFailure = reportProxyDecodeFailure;
       resolveMediaStream = resolveMediaStream;
       listCaptureWindows = listCaptureWindows;
       readCaptureEvents = readCaptureEvents;
@@ -214,6 +216,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     unsubscribe,
     readAsset,
     readVideoProxyIndex,
+    reportProxyDecodeFailure,
     resolveMediaStream,
     registerSchemesAsPrivileged,
     fromPartition,
@@ -780,6 +783,7 @@ it('在 app ready 前声明只读媒体特权协议，仅在工作台专用会�
     removeHandler,
     exposeInMainWorld,
     readVideoProxyIndex,
+    reportProxyDecodeFailure,
     registerSchemesAsPrivileged,
     fromPartition,
     protocolHandle,
@@ -828,7 +832,23 @@ it('在 app ready 前声明只读媒体特权协议，仅在工作台专用会�
   await expect(bridge.readVideoProxyIndex('vid-1')).resolves.toEqual(validIndex);
   expect(readVideoProxyIndex).toHaveBeenCalledExactlyOnceWith('vid-1');
 
+  if (!bridge.reportProxyDecodeFailure) throw Error('缺少代理解码失败上报桥');
+  const reportHandler = handle.mock.calls.find(
+    ([name]) => name === 'workbench:report-proxy-decode-failure',
+  )?.[1];
+  if (!reportHandler) throw Error('缺少代理解码失败上报处理器');
+  const reportPayload = { assetId: 'vid-1', sourceSha256: 'a'.repeat(64) };
+  expect(() =>
+    reportHandler({ sender: contents, senderFrame: { ...contents.mainFrame } }, reportPayload),
+  ).toThrow('拒绝');
+  await expect(bridge.reportProxyDecodeFailure(reportPayload)).resolves.toBeUndefined();
+  expect(reportProxyDecodeFailure).toHaveBeenCalledExactlyOnceWith(reportPayload);
+  await expect(
+    bridge.reportProxyDecodeFailure({ assetId: 'vid-1', sourceSha256: 'bad-sha' }),
+  ).rejects.toThrow();
+
   app.emit('before-quit', { preventDefault() {} });
   expect(removeHandler).toHaveBeenCalledWith('workbench:video-proxy-index');
+  expect(removeHandler).toHaveBeenCalledWith('workbench:report-proxy-decode-failure');
   expect(protocolUnhandle).toHaveBeenCalledExactlyOnceWith('linetest-media');
 });

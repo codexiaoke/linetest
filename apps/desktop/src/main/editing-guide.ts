@@ -245,21 +245,21 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 
 ## 参数化原理模板（讲原理优先选用）
 
-讲解算法流程、逐词推演或数学公式时，**优先使用 \`propose_scene_template\` 的原理模板（\`category: "principle"\`）**，只需填写结构化 \`props\` 即可自动获得大字号层级、明暗主题适配、横竖屏自适应与底部 18%/20% 字幕净空保护；**只有内置原理模板和 14 类原语都无法覆盖的独有机制时，才改用 \`propose_custom_scene\` 手写代码**。原理模板的 \`props\` 会按注册表严格校验，缺字段或类型不合法时宿主会返回字段级中文报错供即时修正。
+讲解算法流程、逐词推演或数学公式时，**优先使用 \`propose_scene_template\` 的原理模板（\`category: "principle"\`）**，只需填写结构化 \`props\` 即可自动获得大字号层级、明暗主题适配、横竖屏自适应与由字幕实际 2 行排版推导的底部净空保护（含 \`measureElements\` 内容框上报）；**只有内置原理模板和 14 类原语都无法覆盖的独有机制时，才改用 \`propose_custom_scene\` 手写代码**。原理模板的 \`props\` 会按注册表严格校验，缺字段或类型不合法时宿主会返回字段级中文报错供即时修正。
 
-所有原理模板共用可选节拍数组 \`beats: number[]\`（单位为秒，相对片段起点，单调不减）：
+所有原理模板共用两项通用时间轴能力：
 
-- 若已生成旁白词级时间戳，按公式 \`(词的 startTick - 片段 startTick) / 60000\` 换算每一步揭示时刻（例如片段起于 \`120000\` tick，关键词起于 \`210000\` tick，则对应节拍为 \`(210000 - 120000) / 60000 = 1.5\` 秒）；
-- 未提供 \`beats\` 时，模板按片段总时长自动均分各步骤揭示时刻。
+- **节拍数组 \`beats: number[]\`**（单位为秒，相对片段起点，单调不减）：若已生成旁白词级时间戳，按公式 \`(词的 startTick - 片段 startTick) / 60000\` 换算每一步揭示时刻（例如片段起于 \`120000\` tick，关键词起于 \`210000\` tick，则对应节拍为 \`(210000 - 120000) / 60000 = 1.5\` 秒）；未提供 \`beats\` 时，模板按片段总时长自动均分各步骤揭示时刻。
+- **多状态推进 \`stages\`**（20–50 秒长镜头让同一图表连续推进多个状态，无需手写分段器）：直接传 \`props: { stages: [{ at, props }, ...] }\`（最多 8 个阶段，\`at\` 为相对片段起点的切换秒数且严格递增、首项可为 \`0\`；每个阶段的 \`props\` 须为该模板的完整合法参数，\`beats\` 自动以该阶段起点为零点计算；相邻阶段自动执行 0.45 秒确定性交叉淡化）。
 
-| \`templateId\`                     | 运行时 / 默认长度         | 用途与核心 \`props\`                                                                                                                                                                             |
-| -------------------------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| \`principle_token_stream\`         | Canvas 2D / 360,000 ticks | Token 序列逐格生成与并行验收流水线，必填 \`title\`、\`producer\`、\`tokens\`（1–12 项），可选 \`context\`、\`verifier\`、\`beats\`                                                                         |
-| \`principle_formula_stage\`        | Canvas 2D / 300,000 ticks | 大字号公式逐项推演舞台（支持 \`x^2\`、\`x_i\`、\`α^{k+1}\` 上下标），必填 \`title\`、\`terms\`（1–8 项），可选 \`lhs\`、\`result\`、\`beats\`                                                                  |
-| \`principle_matrix_grid\`          | Canvas 2D / 360,000 ticks | 正方格矩阵与掩码网格（因果掩码、KV 分块、稀疏权重），必填 \`title\`、\`rows\`/\`cols\`（各 1–12 项）、\`cells\`（二维数组或行简写），可选 \`rowLabel\`/\`colLabel\`、\`regions\`、\`steps\`、\`legend\`、\`beats\` |
-| \`principle_distribution_compare\` | Canvas 2D / 360,000 ticks | 概率分布对比与正残差 \`norm(max(0, a−b))\` 重采样，必填 \`title\`、\`categories\`（2–8 项）、\`series\`（1–2 条，和≈1±0.02），可选 \`mode\`（\`bars\`/\`stacked\`）、\`residual\`、\`highlight\`、\`beats\`        |
-| \`principle_param_sweep\`          | Canvas 2D / 360,000 ticks | 参数扫描多曲线动画（按路径长度描线，仅点列不求值表达式），必填 \`title\`、\`xAxis\`、\`yAxis\`、\`series\`（1–3 条×2–40 点），可选 \`marker\`、\`annotations\`（点与区间带各 ≤4）、\`beats\`                 |
-| \`principle_timeline_bars\`        | Canvas 2D / 360,000 ticks | 多泳道时间线与上下同比例尺甘特对比（自动算总时长与加速比），必填 \`title\`、\`lanes\`（1–6 条），可选 \`timeAxis\`、\`compare\`、\`cursor\`、\`annotations\`（≤4）、\`summary\`、\`beats\`                     |
+| \`templateId\`                     | 运行时 / 默认长度         | 用途与核心 \`props\`                                                                                                                                                                                                                          |
+| -------------------------------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| \`principle_token_stream\`         | Canvas 2D / 360,000 ticks | Token 序列逐格生成与并行验收流水线，必填 \`title\`、\`producer\`、\`tokens\`（1–12 项），可选 \`context\`、\`verifier\`、\`beats\`                                                                                                                      |
+| \`principle_formula_stage\`        | Canvas 2D / 300,000 ticks | 大字号公式逐项推演舞台（支持 \`x^2\`、\`x_i\`、\`α^{k+1}\` 上下标），必填 \`title\`、\`terms\`（1–8 项），可选 \`lhs\`、\`result\`、\`beats\`                                                                                                               |
+| \`principle_matrix_grid\`          | Canvas 2D / 360,000 ticks | 正方格矩阵与掩码网格（因果掩码、KV 分块、稀疏权重），必填 \`title\`、\`rows\`/\`cols\`（各 1–12 项）、\`cells\`（二维数组或行简写），可选 \`rowLabel\`/\`colLabel\`、\`regions\`、\`steps\`、\`legend\`、\`beats\`                                              |
+| \`principle_distribution_compare\` | Canvas 2D / 360,000 ticks | 概率分布对比与正残差重采样（公式符号默认由 \`series\` 标签自动推导，如 \`p\`/\`q\`），必填 \`title\`、\`categories\`（2–8 项）、\`series\`（1–2 条，和≈1±0.02），可选 \`mode\`、\`residual\`（支持 \`formulaLabel\`/\`footerNote\` 覆盖）、\`highlight\`、\`beats\` |
+| \`principle_param_sweep\`          | Canvas 2D / 360,000 ticks | 参数扫描多曲线动画（仅点列不求值），必填 \`title\`、\`xAxis\`、\`yAxis\`、\`series\`（1–3 条×2–40 点），可选 \`marker\`（支持 \`syncWithCurve: true\` 曲线随游标同步生长）、\`formula\`（侧栏静态上下标公式块）、\`annotations\`、\`beats\`                   |
+| \`principle_timeline_bars\`        | Canvas 2D / 360,000 ticks | 多泳道时间线与同比例尺甘特对比，必填 \`title\`、\`lanes\`（1–6 条），可选 \`timeAxis\`、\`compare\`、\`cursor\`、\`stepMode\`（\`lane\`/\`segment\` 逐段揭示）、\`elapsedHud\`（累计计时 HUD）、\`annotations\`、\`summary\`、\`beats\`                             |
 
 用 \`propose_scene_template\` 插入 Token 序列流水线示例（\`beats\` 前 5 项对应 5 个 token 吐出，后 2 项对应验收扫描与汇总）：
 
@@ -467,6 +467,77 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
     "annotations": [{ "at": 14, "label": "投机完成 14ms", "tone": "positive" }],
     "summary": "同产出 4 词：投机一轮仅需 14 ms，提速 2.86×",
     "beats": [0.3, 1.8, 3.4, 5.4]
+  }
+}
+\`\`\`
+
+用 \`propose_scene_template\` 插入多阶段 \`stages\` 示例（同一张分布图在 24 秒内依次推进「接受阴 → 高估晴 50% 接受 → 被拒后正残差归一化补给阴」，各阶段 \`beats\` 自动从该阶段 \`at\` 零点计起）：
+
+\`\`\`json
+{
+  "summary": "多阶段演示投机解码的接受、拒绝与正残差归一化补采",
+  "templateId": "principle_distribution_compare",
+  "startTick": 1800000,
+  "durationTicks": 1440000,
+  "props": {
+    "stages": [
+      {
+        "at": 0,
+        "props": {
+          "title": "第一步：小模型猜中低估词「阴」，直接全收",
+          "categories": ["晴", "阴"],
+          "series": [
+            { "label": "大模型 p", "values": [0.3, 0.7] },
+            { "label": "草稿 q", "values": [0.6, 0.4] }
+          ],
+          "mode": "bars",
+          "highlight": {
+            "category": "阴",
+            "note": "大模型 p=70% 高于草稿 q=40%，猜到「阴」100% 接受"
+          },
+          "beats": [0.3, 1.4, 3.2]
+        }
+      },
+      {
+        "at": 8,
+        "props": {
+          "title": "第二步：草稿高估「晴」，按 p/q = 50% 概率收下",
+          "categories": ["晴", "阴"],
+          "series": [
+            { "label": "大模型 p", "values": [0.3, 0.7] },
+            { "label": "草稿 q", "values": [0.6, 0.4] }
+          ],
+          "mode": "bars",
+          "highlight": {
+            "category": "晴",
+            "note": "q=60% 是 p=30% 的两倍，只留一半（30%），另一半 30% 被拒"
+          },
+          "beats": [0.3, 1.4, 3.0]
+        }
+      },
+      {
+        "at": 16,
+        "props": {
+          "title": "第三步：被拒的三成质量，从正残差归一化补给「阴」",
+          "categories": ["晴", "阴"],
+          "series": [
+            { "label": "大模型 p", "values": [0.3, 0.7] },
+            { "label": "草稿 q", "values": [0.6, 0.4] }
+          ],
+          "mode": "bars",
+          "highlight": {
+            "category": "阴",
+            "note": "「晴」的负差额归零，全部正残差都落在「阴」上"
+          },
+          "residual": {
+            "label": "补采分布",
+            "show": true,
+            "footerNote": "归一化后 100% 补给「阴」，最终边际分布严格等于 p"
+          },
+          "beats": [0.2, 0.8, 1.8, 3.0, 4.6]
+        }
+      }
+    ]
   }
 }
 \`\`\`

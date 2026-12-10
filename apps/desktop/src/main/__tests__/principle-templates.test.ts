@@ -1,29 +1,41 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   compileCustomSceneModule,
-  MOTION_TOOLKIT,
+  computeSubtitleOccupiedBounds,
   createDeterministicRng,
+  evalFrame,
+  inspectFrameLayout,
+  MOTION_TOOLKIT,
+  prepareWorkScenes,
 } from '@linetest/scene-runtime';
 import {
+  PRINCIPLE_TEMPLATE_IDS,
+  validatePrincipleTemplateProps,
   VideoToolSchemas,
   type PrincipleFormulaStageProps,
+  type PrincipleTemplateId,
   type PrincipleTokenStreamProps,
+  type WorkDocument,
   type WorkVisualTheme,
 } from '@linetest/contracts';
+import { resolveTimeline } from '@linetest/core';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { JobQueue } from '../job-queue.js';
 import { coreDomain } from '../ports.js';
 import {
   buildPrincipleTemplate,
   computeFormulaStageLayout,
+  computePrincipleLayout,
   computeTokenStreamLayout,
   derivePrincipleTheme,
   formulaStageStepCount,
   parseMathRuns,
+  PRINCIPLE_SUBTITLE_GAP_PX,
   PRINCIPLE_WRAP_NO_END_CHARS,
   PRINCIPLE_WRAP_NO_START_CHARS,
   principleBeatProgress,
   resolvePrincipleBeats,
+  resolvePrincipleStageAtTime,
   tokenStreamStepCount,
   wrapPrincipleTextLines,
   type PrincipleRect,
@@ -620,9 +632,9 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
 
   it('16:9 与 9:16 布局：两个模板关键元素均在安全区内且绝不侵入底部字幕区，竖屏纵向铺满主区且字号达标', () => {
     const viewports = [
-      { width: 1920, height: 1080, maxSafeBottomRatio: 0.82 },
-      { width: 1280, height: 720, maxSafeBottomRatio: 0.82 },
-      { width: 1080, height: 1920, maxSafeBottomRatio: 0.8 },
+      { aspectRatio: '16:9' as const, width: 1920, height: 1080 },
+      { aspectRatio: '16:9' as const, width: 1280, height: 720 },
+      { aspectRatio: '9:16' as const, width: 1080, height: 1920 },
     ];
 
     const tokenCases: Pick<PrincipleTokenStreamProps, 'context' | 'tokens' | 'verifier'>[] = [
@@ -651,10 +663,15 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
 
     for (const vp of viewports) {
       const unit = Math.min(vp.width, vp.height) / 1080;
+      const subBounds = computeSubtitleOccupiedBounds({
+        aspectRatio: vp.aspectRatio,
+        widthPx: vp.width,
+        heightPx: vp.height,
+      });
+      const maxSafeBottom = subBounds.topPx - PRINCIPLE_SUBTITLE_GAP_PX * unit;
       for (const tc of tokenCases) {
         const lay = computeTokenStreamLayout(vp.width, vp.height, tc);
-        const safeBottom = vp.height * vp.maxSafeBottomRatio;
-        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(safeBottom + 0.5);
+        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(maxSafeBottom + 0.5);
         assertInsideSafe(lay.header, lay.grid.safe, 'header');
         if (lay.contextBox) assertInsideSafe(lay.contextBox, lay.grid.safe, 'contextBox');
         assertInsideSafe(lay.producerBox, lay.grid.safe, 'producerBox');
@@ -714,10 +731,15 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
 
     for (const vp of viewports) {
       const unit = Math.min(vp.width, vp.height) / 1080;
+      const subBounds = computeSubtitleOccupiedBounds({
+        aspectRatio: vp.aspectRatio,
+        widthPx: vp.width,
+        heightPx: vp.height,
+      });
+      const maxSafeBottom = subBounds.topPx - PRINCIPLE_SUBTITLE_GAP_PX * unit;
       for (const fc of formulaCases) {
         const lay = computeFormulaStageLayout(vp.width, vp.height, fc);
-        const safeBottom = vp.height * vp.maxSafeBottomRatio;
-        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(safeBottom + 0.5);
+        expect(lay.grid.safe.y + lay.grid.safe.height).toBeLessThanOrEqual(maxSafeBottom + 0.5);
         assertInsideSafe(lay.header, lay.grid.safe, 'header');
         assertInsideSafe(lay.stageBox, lay.grid.safe, 'stageBox');
         if (lay.lhsBox) assertInsideSafe(lay.lhsBox, lay.grid.safe, 'lhsBox');
@@ -845,5 +867,375 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
       repo.close();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it('字幕净空锁定：任意字幕样式 2 行时，模板 safe 区下沿均在真实字幕上沿之上至少留出规定间距，且 6 套模板主/叠加轨均零误报', async () => {
+    const viewports = [
+      { aspectRatio: '16:9' as const, widthPx: 1920, heightPx: 1080 },
+      { aspectRatio: '9:16' as const, widthPx: 1080, heightPx: 1920 },
+    ];
+    for (const vp of viewports) {
+      const layout = computePrincipleLayout(vp.widthPx, vp.heightPx);
+      const safeBottom = layout.safe.y + layout.safe.height;
+      for (const subtitleStyle of ['cinema', 'pill', 'bar'] as const) {
+        for (const templateId of PRINCIPLE_TEMPLATE_IDS) {
+          const built = buildPrincipleTemplate(templateId);
+          const transpiled = transpileCustomSceneSource(
+            built.code,
+            `scenes/${templateId}.ts`,
+            'canvas2d',
+          );
+          for (const trackKind of ['main', 'overlay'] as const) {
+            const baseWork = coreDomain.create('字幕净空检查', vp.aspectRatio);
+            const work: WorkDocument = {
+              ...baseWork,
+              visualTheme: { ...DARK_THEME, subtitleStyle },
+              tracks: [
+                {
+                  id: `track-${trackKind}`,
+                  kind: trackKind,
+                  title: trackKind,
+                  clips: [
+                    {
+                      id: `clip-${templateId}`,
+                      title: templateId,
+                      activeTakeId: 'original',
+                      takes: [
+                        {
+                          id: 'original',
+                          label: templateId,
+                          payload: {
+                            kind: 'custom_scene',
+                            path: `scenes/${templateId}.ts`,
+                            runtime: 'canvas2d',
+                            props: built.defaultProps,
+                          },
+                        },
+                      ],
+                      range: { startTick: 0, endTick: 360_000 },
+                      cues: [],
+                      effects: [],
+                      aspectOverrides: {},
+                      locks: { locked: false, elementIds: [] },
+                      provenance: [],
+                    },
+                  ],
+                },
+                {
+                  id: 'track-voice',
+                  kind: 'voice',
+                  title: '旁白',
+                  clips: [
+                    {
+                      id: 'clip-sub-2line',
+                      title: '双行字幕',
+                      activeTakeId: 'v1',
+                      takes: [
+                        {
+                          id: 'v1',
+                          label: 'v1',
+                          payload: {
+                            kind: 'narration',
+                            text: '这是第一行竖屏与横屏通用字幕\n这是第二行用来测试安全区净空',
+                            words: [],
+                          },
+                        },
+                      ],
+                      range: { startTick: 0, endTick: 360_000 },
+                      cues: [],
+                      effects: [],
+                      aspectOverrides: {},
+                      locks: { locked: false, elementIds: [] },
+                      provenance: [],
+                    },
+                  ],
+                },
+              ],
+            };
+            const prepared = await prepareWorkScenes(work, resolveTimeline(work));
+            const frame = evalFrame(
+              prepared,
+              60,
+              vp,
+              {},
+              { [`scenes/${templateId}.ts`]: transpiled },
+            );
+            const subEl = frame.layers.find((l) => l.trackKind === 'voice')?.elements[0];
+            expect(subEl).toBeDefined();
+            if (subEl) {
+              expect(safeBottom).toBeLessThanOrEqual(
+                subEl.box.y - PRINCIPLE_SUBTITLE_GAP_PX * layout.unit + 0.5,
+              );
+            }
+            // 主轨与叠加轨全画幅原理模板均上报真实内容框，无 outside_safe_area(0,0,1,1) 也无字幕重叠误报
+            expect(
+              inspectFrameLayout(frame),
+              `${vp.aspectRatio}/${subtitleStyle}/${templateId}/${trackKind}`,
+            ).toEqual([]);
+          }
+        }
+      }
+    }
+  });
+
+  it('多阶段 stages：严格校验（含阶段序号中文报错与最多 8 阶段）、时间选择、阶段局部 beats 与 0.45s 交叉淡化乱序确定性', () => {
+    const stageA = {
+      title: '阶段一：接受低估词阴',
+      categories: ['晴', '阴'],
+      series: [
+        { label: '大模型 p', values: [0.3, 0.7] },
+        { label: '草稿 q', values: [0.6, 0.4] },
+      ],
+      mode: 'bars' as const,
+      highlight: { category: '阴', note: '直接全收阴' },
+      beats: [0.2, 1.0, 2.0],
+    };
+    const stageB = {
+      title: '阶段二：高估晴 50%',
+      categories: ['晴', '阴'],
+      series: [
+        { label: '大模型 p', values: [0.3, 0.7] },
+        { label: '草稿 q', values: [0.6, 0.4] },
+      ],
+      mode: 'bars' as const,
+      highlight: { category: '晴', note: '按 p/q = 50% 接受晴' },
+      beats: [0.2, 1.0, 2.5],
+    };
+    const stageC = {
+      title: '阶段三：正残差归一化',
+      categories: ['晴', '阴'],
+      series: [
+        { label: '大模型 p', values: [0.3, 0.7] },
+        { label: '草稿 q', values: [0.6, 0.4] },
+      ],
+      mode: 'bars' as const,
+      residual: { label: '补采分布', show: true },
+      beats: [0.2, 0.8, 1.6, 2.8],
+    };
+
+    // 1. 合法 3 阶段通过校验
+    const validStages = {
+      stages: [
+        { at: 0, props: stageA },
+        { at: 6, props: stageB },
+        { at: 12, props: stageC },
+      ],
+    };
+    expect(validatePrincipleTemplateProps('principle_distribution_compare', validStages).ok).toBe(
+      true,
+    );
+
+    // 2. 阶段 2 参数非法 -> 返回带阶段序号的中文报错
+    const badStageProps = validatePrincipleTemplateProps('principle_distribution_compare', {
+      stages: [
+        { at: 0, props: stageA },
+        {
+          at: 6,
+          props: {
+            ...stageB,
+            series: [{ label: '大模型 p', values: [0.3, 0.3] }],
+          },
+        },
+      ],
+    });
+    expect(badStageProps.ok).toBe(false);
+    if (!badStageProps.ok) {
+      expect(badStageProps.message).toContain('第 2 阶段');
+      expect(badStageProps.message).toMatch(/概率之和/);
+    }
+
+    // 3. at 未严格递增（相等或倒退）-> 拒绝并报阶段序号
+    const badOrder = validatePrincipleTemplateProps('principle_distribution_compare', {
+      stages: [
+        { at: 0, props: stageA },
+        { at: 6, props: stageB },
+        { at: 6, props: stageC },
+      ],
+    });
+    expect(badOrder.ok).toBe(false);
+    if (!badOrder.ok) {
+      expect(badOrder.message).toContain('第 3 阶段');
+      expect(badOrder.message).toContain('严格大于');
+    }
+
+    // 4. 超过 8 个阶段 -> 拒绝
+    const tooMany = validatePrincipleTemplateProps('principle_distribution_compare', {
+      stages: Array.from({ length: 9 }, (_, i) => ({ at: i * 2, props: stageA })),
+    });
+    expect(tooMany.ok).toBe(false);
+    if (!tooMany.ok) {
+      expect(tooMany.message).toContain('最多允许 8 个阶段');
+    }
+
+    // 5. 阶段选择与交叉淡化纯函数断言
+    const stStart = resolvePrincipleStageAtTime(validStages.stages, 2.0, 18);
+    expect(stStart.activeIndex).toBe(0);
+    expect(stStart.outgoingIndex).toBeNull();
+    expect(stStart.activeLocalTimeSec).toBeCloseTo(2.0, 6);
+
+    const stFade = resolvePrincipleStageAtTime(validStages.stages, 6.225, 18);
+    expect(stFade.activeIndex).toBe(1);
+    expect(stFade.outgoingIndex).toBe(0);
+    expect(stFade.activeLocalTimeSec).toBeCloseTo(0.225, 6);
+    expect(stFade.crossfadeAlpha).toBeGreaterThan(0.4);
+    expect(stFade.crossfadeAlpha).toBeLessThan(0.6);
+
+    const stAfter = resolvePrincipleStageAtTime(validStages.stages, 8.8, 18);
+    expect(stAfter.activeIndex).toBe(1);
+    expect(stAfter.outgoingIndex).toBeNull();
+    expect(stAfter.activeLocalTimeSec).toBeCloseTo(2.8, 6);
+
+    // 6. 端到端渲染：阶段局部 beats 生效 + 交叉淡化同时绘制前后两阶段 + 乱序抽帧逐指令一致
+    const built = buildPrincipleTemplate('principle_distribution_compare', validStages);
+    const transpiled = transpileCustomSceneSource(built.code, 'scenes/staged_dist.ts', 'canvas2d');
+    const mod = compileCustomSceneModule(transpiled, 'canvas2d');
+    const runFrame = (localFrame: number) => {
+      const recorder = createRecordingCanvas2D();
+      const fps = { numerator: 30, denominator: 1 };
+      const totalFrames = 540; // 18 秒
+      mod.renderFrame({
+        ctx2d: recorder.ctx2d,
+        clear: (color?: string) => {
+          recorder.ctx2d.clearRect(0, 0, 1920, 1080);
+          if (color) {
+            recorder.ctx2d.fillStyle = color;
+            recorder.ctx2d.fillRect(0, 0, 1920, 1080);
+          }
+        },
+        drawIcon: () => {},
+        icons: [],
+        frameIndex: localFrame,
+        localFrame,
+        totalFrames,
+        progress: localFrame / (totalFrames - 1),
+        timeSec: localFrame / 30,
+        width: 1920,
+        height: 1080,
+        fps,
+        theme: DARK_THEME,
+        props: built.defaultProps,
+        motion: MOTION_TOOLKIT,
+        rand: createDeterministicRng(`staged:${localFrame}`),
+        assets: {},
+      });
+      return { trace: JSON.stringify(recorder.ops), texts: recorder.texts };
+    };
+
+    // 阶段 1（t=3s -> F90）仅含阶段 1 标题与高亮注释
+    const f1 = runFrame(90);
+    expect(f1.texts.join(' ')).toContain('阶段一：接受低估词阴');
+    expect(f1.texts.join(' ')).toContain('直接全收阴');
+    expect(f1.texts.join(' ')).not.toContain('阶段二：高估晴 50%');
+
+    // 交叉淡化中点（t=6.2s -> F186）同时含阶段 1 与阶段 2 标题
+    const fCross = runFrame(186);
+    expect(fCross.texts.join(' ')).toContain('阶段一：接受低估词阴');
+    expect(fCross.texts.join(' ')).toContain('阶段二：高估晴 50%');
+
+    // 阶段 2 局部 beats 校验：stageB 的 highlight 在局部 2.5s（全局 8.5s -> F255）揭示
+    const f2BeforeHl = runFrame(225); // t=7.5s, 局部 1.5s < 2.5s
+    expect(f2BeforeHl.texts.join(' ')).toContain('阶段二：高估晴 50%');
+    expect(f2BeforeHl.texts.join(' ')).not.toContain('按 p/q = 50% 接受晴');
+    const f2AfterHl = runFrame(270); // t=9.0s, 局部 3.0s > 2.5s
+    expect(f2AfterHl.texts.join(' ')).toContain('按 p/q = 50% 接受晴');
+
+    // 乱序抽帧（F450 -> F186 -> F90 -> F186）与原结果逐字节一致
+    const f3 = runFrame(450);
+    expect(f3.texts.join(' ')).toContain('阶段三：正残差归一化');
+    expect(runFrame(186).trace).toBe(fCross.trace);
+    expect(runFrame(90).trace).toBe(f1.trace);
+    expect(runFrame(450).trace).toBe(f3.trace);
+
+    // 所有 6 套原理模板均支持 stages 包装校验
+    for (const id of PRINCIPLE_TEMPLATE_IDS as readonly PrincipleTemplateId[]) {
+      const def = buildPrincipleTemplate(id).defaultProps;
+      const check = validatePrincipleTemplateProps(id, {
+        stages: [
+          { at: 0, props: def },
+          { at: 5, props: def },
+        ],
+      });
+      expect(check.ok, id).toBe(true);
+    }
+  });
+
+  it('公式舞台：竖屏 5 项说明卡字号不低于 28px@1080p，且上标与底数间距经真实字形收紧', () => {
+    const fiveTerms: PrincipleFormulaStageProps = {
+      title: '四格草稿，每轮平均写几个词元？',
+      lhs: 'E[N] =',
+      terms: [
+        { text: '1', note: '保底写一个', tone: 'neutral' },
+        { text: '+ α', note: '第一格通过', tone: 'accent' },
+        { text: '+ α^2', note: '前两格都通过', tone: 'accent' },
+        { text: '+ α^3', note: '前三格都通过', tone: 'accent' },
+        { text: '+ α^4', note: '四格全通过', tone: 'positive' },
+      ],
+    };
+    const lay = computeFormulaStageLayout(1080, 1920, fiveTerms);
+    expect(lay.fontSizes.secondaryPx).toBeGreaterThanOrEqual(28);
+
+    // 实测渲染出的说明文字字号 >= 28px@1080p，且当 measureText 返回带右边留白的 actualBoundingBoxRight 时上标左移贴近底数
+    const built = buildPrincipleTemplate('principle_formula_stage', fiveTerms);
+    const transpiled = transpileCustomSceneSource(built.code, 'scenes/formula_5.ts', 'canvas2d');
+    const mod = compileCustomSceneModule(transpiled, 'canvas2d');
+
+    const runWithMetrics = (actualRightScale: number | null) => {
+      const recorder = createRecordingCanvas2D();
+      const origMeasure = recorder.ctx2d.measureText;
+      recorder.ctx2d.measureText = (str: string) => {
+        const base = origMeasure(str);
+        if (actualRightScale === null) return base;
+        return {
+          width: base.width,
+          actualBoundingBoxRight: base.width * actualRightScale,
+        } as { width: number };
+      };
+      mod.renderFrame({
+        ctx2d: recorder.ctx2d,
+        clear: () => {},
+        drawIcon: () => {},
+        icons: [],
+        frameIndex: 240,
+        localFrame: 240,
+        totalFrames: 300,
+        progress: 0.8,
+        timeSec: 8,
+        width: 1080,
+        height: 1920,
+        fps: { numerator: 30, denominator: 1 },
+        theme: DARK_THEME,
+        props: built.defaultProps,
+        motion: MOTION_TOOLKIT,
+        rand: createDeterministicRng('formula-5'),
+        assets: {},
+      });
+      return recorder.ops;
+    };
+
+    const opsTight = runWithMetrics(0.68);
+    const opsLoose = runWithMetrics(1.0);
+    const noteDraw = opsTight.find((op) => op.op === 'fillText' && op.args[0] === '保底写一个');
+    expect(noteDraw).toBeDefined();
+    const noteFontMatch = String(noteDraw?.state?.font ?? '').match(/(\d+(?:\.\d+)?)px/);
+    expect(Number(noteFontMatch?.[1] ?? 0)).toBeGreaterThanOrEqual(28);
+
+    // 找到 "+ α" 与其紧随上标 "2" 的绘制 x 间距：带全角右边留白时，收紧逻辑应显著缩短二者间距
+    const findSupGap = (ops: readonly MockDrawOp[]) => {
+      for (let i = 0; i < ops.length - 1; i++) {
+        if (
+          ops[i]?.op === 'fillText' &&
+          ops[i]?.args[0] === '+ α' &&
+          ops[i + 1]?.op === 'fillText' &&
+          ops[i + 1]?.args[0] === '2'
+        ) {
+          return Number(ops[i + 1]?.args[1]) - Number(ops[i]?.args[1]);
+        }
+      }
+      return -1;
+    };
+    const tightGap = findSupGap(opsTight);
+    const looseGap = findSupGap(opsLoose);
+    expect(tightGap).toBeGreaterThan(0);
+    expect(looseGap).toBeGreaterThan(tightGap);
   });
 });

@@ -1,10 +1,17 @@
 /**
  * Linetest 原理模板库零依赖纯函数基础模块。
  *
- * 独立存放几何类型、安全区网格计算、主题派生、节拍求值、上下标解析与确定性折行算法，
+ * 独立存放几何类型、安全区网格计算（由 `@linetest/scene-runtime` 真实字幕占用上沿推导）、
+ * 多阶段时间选择、主题派生、节拍求值、上下标解析与确定性折行算法，
  * 供 `principle-templates.ts` 与各 `principle-template-*.ts` 子模块共同引用，
  * 彻底消除子模块反向引用注册表引发的 ESM 循环依赖与重复拷贝。
  */
+
+import { PRINCIPLE_STAGE_CROSSFADE_SEC, type AspectRatio } from '@linetest/contracts';
+import { computeSubtitleOccupiedBounds } from '@linetest/scene-runtime';
+
+/** 模板安全区下沿与 2 行字幕上沿之间的最小视觉呼吸间距（1080p 短边基准像素）。 */
+export const PRINCIPLE_SUBTITLE_GAP_PX = 24;
 
 /** 二维矩形包围盒，用于布局计算与安全区单元测试。 */
 export interface PrincipleRect {
@@ -21,14 +28,30 @@ export interface PrincipleLayoutGrid {
   readonly portrait: boolean;
   /** 以 1080 短边为 1.0 的比例因子，确保 720p/1080p/4K 相对视觉尺度一致。 */
   readonly unit: number;
-  /** 底部字幕安全区高度（横屏 18%，竖屏 20%）。 */
+  /** 2 行字幕在所有样式下最坏情况的占用区上沿 Y 像素（来自 `computeSubtitleOccupiedBounds`）。 */
+  readonly subtitleTopPx: number;
+  /** 模板安全区下沿到字幕上沿的呼吸间距（像素）。 */
+  readonly subtitleGapPx: number;
+  /** 从画幅底边扣除的总字幕净空高度（`subtitleBounds.bottomReservePx + subtitleGapPx`）。 */
   readonly subtitleReservePx: number;
-  /** 全部前景内容必须遵守的安全边界（已扣除四周边距与底部字幕净空）。 */
+  /** 全部前景内容必须遵守的安全边界（已扣除平台安全边距与底部字幕净空）。 */
   readonly safe: PrincipleRect;
   /** 顶部标题区。 */
   readonly header: PrincipleRect;
   /** 标题下方的主内容区。 */
   readonly main: PrincipleRect;
+}
+
+/** 多阶段原理模板在任意时刻 `timeSec` 的确定性求值结果。 */
+export interface ResolvedPrincipleStageState {
+  readonly activeIndex: number;
+  readonly activeLocalTimeSec: number;
+  readonly activeDurationSec: number;
+  readonly outgoingIndex: number | null;
+  readonly outgoingLocalTimeSec: number;
+  readonly outgoingDurationSec: number;
+  /** 入场阶段的混合透明度（非交叉淡化时段恒为 1，淡化期间平滑从 0 过渡至 1）。 */
+  readonly crossfadeAlpha: number;
 }
 
 /** 由作品 `theme` 派生的完整语义调色板，兼容暗底与亮底成片主题的高对比度要求。 */
@@ -232,21 +255,108 @@ export function derivePrincipleTheme(theme: {
   };
 }
 
-/** 计算横竖屏响应式安全网格，底部固定为字幕留出 18%（横屏）或 20%（竖屏）净空。 */
+/**
+ * 根据多阶段 `stages` 与当前片段相对时刻 `timeSec` 确定性选择当前阶段、阶段内局部时刻及交叉淡化权重。
+ * 同一帧号乱序重复求值结果完全一致；若当前时刻处于相邻阶段切换窗口（默认 0.45 秒），
+ * 则冻结上一阶段在其终止时刻的画面并按 smoothstep 平滑叠入新阶段。
+ */
+export function resolvePrincipleStageAtTime(
+  stages: readonly { readonly at: number }[],
+  timeSec: number,
+  clipDurationSec: number,
+  crossfadeSec = PRINCIPLE_STAGE_CROSSFADE_SEC,
+): ResolvedPrincipleStageState {
+  const count = stages.length;
+  const dur = Math.max(0.5, Number.isFinite(clipDurationSec) ? clipDurationSec : 6);
+  const t = Math.max(0, Number.isFinite(timeSec) ? timeSec : 0);
+  if (count <= 1) {
+    const start0 = stages[0]?.at ?? 0;
+    return {
+      activeIndex: 0,
+      activeLocalTimeSec: Math.max(0, t - start0),
+      activeDurationSec: Math.max(0.5, dur - start0),
+      outgoingIndex: null,
+      outgoingLocalTimeSec: 0,
+      outgoingDurationSec: 0.5,
+      crossfadeAlpha: 1,
+    };
+  }
+  let activeIndex = 0;
+  for (let i = 1; i < count; i++) {
+    const stageAt = stages[i]?.at;
+    if (stageAt !== undefined && t >= stageAt) activeIndex = i;
+  }
+  const stageDur = (idx: number) => {
+    const start = stages[idx]?.at ?? 0;
+    const nextStart = stages[idx + 1]?.at;
+    const end = nextStart !== undefined ? nextStart : Math.max(start + 0.5, dur);
+    return Math.max(0.5, end - start);
+  };
+  const activeStart = stages[activeIndex]?.at ?? 0;
+  const activeDurationSec = stageDur(activeIndex);
+  const activeLocalTimeSec = Math.max(0, t - activeStart);
+
+  if (activeIndex > 0 && crossfadeSec > 0) {
+    const prevIdx = activeIndex - 1;
+    const prevStart = stages[prevIdx]?.at ?? 0;
+    const prevDur = Math.max(0.05, activeStart - prevStart);
+    const fadeDur = Math.min(
+      crossfadeSec,
+      Math.max(0.05, Math.min(prevDur, activeDurationSec) * 0.5),
+    );
+    const elapsed = t - activeStart;
+    if (elapsed >= 0 && elapsed < fadeDur) {
+      return {
+        activeIndex,
+        activeLocalTimeSec,
+        activeDurationSec,
+        outgoingIndex: prevIdx,
+        outgoingLocalTimeSec: Math.max(0, activeStart - prevStart),
+        outgoingDurationSec: stageDur(prevIdx),
+        crossfadeAlpha: principleRamp(elapsed, 0, fadeDur),
+      };
+    }
+  }
+
+  return {
+    activeIndex,
+    activeLocalTimeSec,
+    activeDurationSec,
+    outgoingIndex: null,
+    outgoingLocalTimeSec: 0,
+    outgoingDurationSec: 0.5,
+    crossfadeAlpha: 1,
+  };
+}
+
+/**
+ * 计算横竖屏响应式安全网格：
+ * - 底部净空严格由 `computeSubtitleOccupiedBounds`（含 `paginateSubtitle` 最多 2 行与全字幕样式最坏高度）加呼吸间距推导，
+ *   不再写死 18%/20%，保证任何字幕样式 2 行时模板 `safe` 区下沿始终位于字幕上沿之上至少 `PRINCIPLE_SUBTITLE_GAP_PX * unit`；
+ * - 竖屏 9:16 同步遵守 `safeArea(9:16)` 左右与顶部平台控件预留区（左 6%、右 12%、顶 6%），与字幕居中轴完全对齐且零安全区误报。
+ */
 export function computePrincipleLayout(width: number, height: number): PrincipleLayoutGrid {
   const portrait = height > width;
+  const aspectRatio: AspectRatio = portrait ? '9:16' : '16:9';
   const unit = Math.min(width, height) / 1080;
-  const padX = width * (portrait ? 0.065 : 0.058);
-  const padTop = height * (portrait ? 0.058 : 0.055);
-  const subtitleReservePx = height * (portrait ? 0.2 : 0.18);
+  const padLeft = width * (portrait ? 0.06 : 0.058);
+  const padRight = width * (portrait ? 0.12 : 0.058);
+  const padTop = height * (portrait ? 0.06 : 0.055);
+  const subtitleBounds = computeSubtitleOccupiedBounds({
+    aspectRatio,
+    widthPx: width,
+    heightPx: height,
+  });
+  const subtitleGapPx = PRINCIPLE_SUBTITLE_GAP_PX * unit;
+  const subtitleReservePx = subtitleBounds.bottomReservePx + subtitleGapPx;
   const safe: PrincipleRect = {
-    x: padX,
+    x: padLeft,
     y: padTop,
-    width: width - padX * 2,
-    height: height - padTop - subtitleReservePx,
+    width: width - padLeft - padRight,
+    height: Math.max(80, height - padTop - subtitleReservePx),
   };
-  const headerH = portrait ? height * 0.072 : height * 0.092;
-  const headerGap = portrait ? height * 0.022 : height * 0.024;
+  const headerH = portrait ? height * 0.068 : height * 0.09;
+  const headerGap = portrait ? height * 0.018 : height * 0.022;
   const header: PrincipleRect = {
     x: safe.x,
     y: safe.y,
@@ -260,7 +370,18 @@ export function computePrincipleLayout(width: number, height: number): Principle
     width: safe.width,
     height: Math.max(40, safe.y + safe.height - mainY),
   };
-  return { width, height, portrait, unit, subtitleReservePx, safe, header, main };
+  return {
+    width,
+    height,
+    portrait,
+    unit,
+    subtitleTopPx: subtitleBounds.topPx,
+    subtitleGapPx,
+    subtitleReservePx,
+    safe,
+    header,
+    main,
+  };
 }
 
 /**

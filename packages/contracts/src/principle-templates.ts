@@ -1,11 +1,25 @@
 import { z } from 'zod';
-import { PrincipleBeatsSchema } from './principle-template-base.js';
+import {
+  createPrincipleStagesSchema,
+  PRINCIPLE_MAX_STAGES,
+  PRINCIPLE_STAGE_CROSSFADE_SEC,
+  PrincipleBeatsSchema,
+  type PrincipleTemplateStage,
+  type PrincipleTemplateStagedProps,
+} from './principle-template-base.js';
 import { PrincipleMatrixGridPropsSchema } from './principle-template-matrix-grid.js';
 import { PrincipleDistributionComparePropsSchema } from './principle-template-distribution-compare.js';
 import { PrincipleParamSweepPropsSchema } from './principle-template-param-sweep.js';
 import { PrincipleTimelineBarsPropsSchema } from './principle-template-timeline-bars.js';
 
-export { PrincipleBeatsSchema };
+export {
+  createPrincipleStagesSchema,
+  PRINCIPLE_MAX_STAGES,
+  PRINCIPLE_STAGE_CROSSFADE_SEC,
+  PrincipleBeatsSchema,
+  type PrincipleTemplateStage,
+  type PrincipleTemplateStagedProps,
+};
 
 /** 场景模板分类：stage 为舞台/片头类模板，principle 为结构化参数驱动的原理教学模板。 */
 export const SceneTemplateCategorySchema = z.enum(['stage', 'principle']);
@@ -178,6 +192,18 @@ export const PRINCIPLE_TEMPLATE_PROP_SCHEMAS = {
   principle_timeline_bars: PrincipleTimelineBarsPropsSchema,
 } as const satisfies Record<PrincipleTemplateId, z.ZodTypeAny>;
 
+/** 原理模板 ID 到多阶段 `stages` 严格 Zod Schema 的集中注册表（每个阶段复用对应单阶段 Schema）。 */
+export const PRINCIPLE_TEMPLATE_STAGED_SCHEMAS = {
+  principle_token_stream: createPrincipleStagesSchema(PrincipleTokenStreamPropsSchema),
+  principle_formula_stage: createPrincipleStagesSchema(PrincipleFormulaStagePropsSchema),
+  principle_matrix_grid: createPrincipleStagesSchema(PrincipleMatrixGridPropsSchema),
+  principle_distribution_compare: createPrincipleStagesSchema(
+    PrincipleDistributionComparePropsSchema,
+  ),
+  principle_param_sweep: createPrincipleStagesSchema(PrincipleParamSweepPropsSchema),
+  principle_timeline_bars: createPrincipleStagesSchema(PrincipleTimelineBarsPropsSchema),
+} as const satisfies Record<PrincipleTemplateId, z.ZodTypeAny>;
+
 /** 各原理模板校验后的强类型参数映射。 */
 export type PrincipleTemplatePropsMap = {
   [K in PrincipleTemplateId]: z.infer<(typeof PRINCIPLE_TEMPLATE_PROP_SCHEMAS)[K]>;
@@ -198,6 +224,14 @@ function formatIssuePath(path: readonly PropertyKey[]): string {
     }
   }
   return out;
+}
+
+function formatIssuePrefix(path: readonly PropertyKey[]): string {
+  const formatted = formatIssuePath(path);
+  if (path[0] === 'stages' && typeof path[1] === 'number') {
+    return `第 ${path[1] + 1} 阶段（${formatted}）`;
+  }
+  return formatted;
 }
 
 function localizeIssueMessage(issue: z.core.$ZodIssue): string {
@@ -224,23 +258,38 @@ function localizeIssueMessage(issue: z.core.$ZodIssue): string {
   return `参数不合法（${issue.message}）`;
 }
 
-/** 将原理模板参数 ZodError 格式化为可读的字段级中文报错，便于 AI 导演精准修正入参。 */
+/** 将原理模板参数 ZodError 格式化为可读的字段级中文报错（多阶段自动标注阶段序号），便于 AI 导演精准修正入参。 */
 export function formatPrincipleTemplatePropsError(
   templateId: PrincipleTemplateId,
   error: z.ZodError,
 ): string {
   const details = error.issues.map(
-    (issue) => `${formatIssuePath(issue.path)}：${localizeIssueMessage(issue)}`,
+    (issue) => `${formatIssuePrefix(issue.path)}：${localizeIssueMessage(issue)}`,
   );
   return `原理模板 ${templateId} 参数校验失败：${details.join('；')}`;
 }
 
-/** 校验指定原理模板的 props，成功返回规范化后的强类型参数，失败返回字段级中文报错明细。 */
+function hasStagedPropsInput(input: unknown): boolean {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    return false;
+  }
+  return (
+    Object.hasOwn(input, 'stages') && (input as Record<string, unknown>)['stages'] !== undefined
+  );
+}
+
+/**
+ * 校验指定原理模板的 props（同时支持单阶段完整参数与多阶段 `{ stages: [{ at, props }, ...] }`），
+ * 成功返回规范化后的强类型参数，失败返回字段级（含阶段序号）中文报错明细。
+ */
 export function validatePrincipleTemplateProps<K extends PrincipleTemplateId>(
   templateId: K,
   props: unknown,
 ):
-  | { readonly ok: true; readonly data: PrincipleTemplatePropsMap[K] }
+  | {
+      readonly ok: true;
+      readonly data: PrincipleTemplateStagedProps<PrincipleTemplatePropsMap[K]>;
+    }
   | {
       readonly ok: false;
       readonly message: string;
@@ -249,17 +298,23 @@ export function validatePrincipleTemplateProps<K extends PrincipleTemplateId>(
         readonly message: string;
       }[];
     } {
-  const schema = PRINCIPLE_TEMPLATE_PROP_SCHEMAS[templateId];
-  const parsed = schema.safeParse(props ?? {});
+  const raw = props ?? {};
+  const schema = hasStagedPropsInput(raw)
+    ? PRINCIPLE_TEMPLATE_STAGED_SCHEMAS[templateId]
+    : PRINCIPLE_TEMPLATE_PROP_SCHEMAS[templateId];
+  const parsed = schema.safeParse(raw);
   if (parsed.success) {
-    return { ok: true, data: parsed.data as PrincipleTemplatePropsMap[K] };
+    return {
+      ok: true,
+      data: parsed.data as PrincipleTemplateStagedProps<PrincipleTemplatePropsMap[K]>,
+    };
   }
   return {
     ok: false,
     message: formatPrincipleTemplatePropsError(templateId, parsed.error),
     issues: parsed.error.issues.map((issue) => ({
       path: issue.path,
-      message: `${formatIssuePath(issue.path)}：${localizeIssueMessage(issue)}`,
+      message: `${formatIssuePrefix(issue.path)}：${localizeIssueMessage(issue)}`,
     })),
   };
 }

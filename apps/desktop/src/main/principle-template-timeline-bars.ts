@@ -42,6 +42,7 @@ export interface TimelineBarsLayout {
   readonly header: PrincipleRect;
   readonly ganttCard: PrincipleRect;
   readonly legendBox: PrincipleRect;
+  readonly hudBox: PrincipleRect | null;
   readonly trackRect: PrincipleRect;
   readonly lanes: readonly TimelineLaneLayout[];
   readonly annotationBoxes: readonly PrincipleRect[];
@@ -148,28 +149,37 @@ export function computeTimelineMetrics(
   return { baselineTotal, compareTotal, speedup };
 }
 
-/** 返回 `principle_timeline_bars` 的规范节拍步数。 */
+/** 返回 `principle_timeline_bars` 的规范节拍步数（支持 `lane` 与 `segment` 两种粒度）。 */
 export function timelineBarsStepCount(
   props: Pick<
     PrincipleTimelineBarsProps,
-    'lanes' | 'compare' | 'cursor' | 'annotations' | 'summary'
+    'lanes' | 'compare' | 'cursor' | 'stepMode' | 'annotations' | 'summary'
   >,
 ): number {
+  const hasEndStep =
+    Boolean(props.compare) || Boolean(props.summary) || (props.annotations?.length ?? 0) > 0;
+  if (props.stepMode === 'segment') {
+    let segTotal = 0;
+    for (const lane of props.lanes) segTotal += lane.segments.length;
+    if (props.compare) {
+      for (const lane of props.compare.lanes) segTotal += lane.segments.length;
+    }
+    return Math.max(1, segTotal) + (props.cursor ? 1 : 0) + (hasEndStep ? 1 : 0);
+  }
   if (props.compare) {
     // 对比模式：基准组 1 + 对比组 1 + 可选游标 1 + 对比结论与标注 1
     return 2 + (props.cursor ? 1 : 0) + 1;
   }
-  const hasEndStep = Boolean(props.summary) || (props.annotations?.length ?? 0) > 0;
   return props.lanes.length + (props.cursor ? 1 : 0) + (hasEndStep ? 1 : 0);
 }
 
-/** 计算 `principle_timeline_bars` 横竖屏下全部泳道、段条、标注与对比汇总的包围盒。 */
+/** 计算 `principle_timeline_bars` 横竖屏下全部泳道、段条、计时 HUD、标注与对比汇总的包围盒。 */
 export function computeTimelineBarsLayout(
   width: number,
   height: number,
   props: Pick<
     PrincipleTimelineBarsProps,
-    'lanes' | 'timeAxis' | 'compare' | 'cursor' | 'annotations' | 'summary'
+    'lanes' | 'timeAxis' | 'compare' | 'cursor' | 'elapsedHud' | 'annotations' | 'summary'
   >,
 ): TimelineBarsLayout {
   const grid = computePrincipleLayout(width, height);
@@ -200,18 +210,30 @@ export function computeTimelineBarsLayout(
 
   const hasCompare = Boolean(props.compare);
   const hasSummaryBox = hasCompare || Boolean(props.summary);
+  const hasHud =
+    props.elapsedHud === true ||
+    (typeof props.elapsedHud === 'object' &&
+      props.elapsedHud !== null &&
+      props.elapsedHud.show !== false);
 
   let ganttCard: PrincipleRect;
   let legendBox: PrincipleRect;
+  let hudBox: PrincipleRect | null = null;
   let summaryBox: PrincipleRect | null = null;
 
   if (portrait) {
-    // 竖屏 9:16：顶部类型图例 + 中段高泳道甘特卡（标签位于泳道上方）+ 底部对比/结论卡，铺满 main。
-    const gapY = Math.round(22 * u);
-    const legendH = Math.round(64 * u);
+    // 竖屏 9:16：顶部类型图例 + 可选累计计时 HUD + 中段高泳道甘特卡 + 底部对比/结论卡，铺满 main。
+    const gapY = Math.round((hasHud ? 16 : 20) * u);
+    const legendH = Math.round(60 * u);
     legendBox = { x: main.x, y: main.y, width: main.width, height: legendH };
+    let topCursor = legendBox.y + legendBox.height + gapY;
+    if (hasHud) {
+      const hudH = Math.round(74 * u);
+      hudBox = { x: main.x, y: topCursor, width: main.width, height: hudH };
+      topCursor = hudBox.y + hudBox.height + gapY;
+    }
 
-    const sumH = hasCompare ? Math.round(236 * u) : props.summary ? Math.round(120 * u) : 0;
+    const sumH = hasCompare ? Math.round(218 * u) : props.summary ? Math.round(112 * u) : 0;
     if (hasSummaryBox) {
       summaryBox = {
         x: main.x,
@@ -221,13 +243,13 @@ export function computeTimelineBarsLayout(
       };
     }
 
-    const cardTop = legendBox.y + legendBox.height + gapY;
+    const cardTop = topCursor;
     const cardBottom = summaryBox ? summaryBox.y - gapY : main.y + main.height;
     ganttCard = {
       x: main.x,
       y: cardTop,
       width: main.width,
-      height: Math.max(260 * u, cardBottom - cardTop),
+      height: Math.max(240 * u, cardBottom - cardTop),
     };
   } else if (hasCompare) {
     // 横屏对比模式：左侧同比例尺双组甘特卡 + 右侧总时长与加速比卡片。
@@ -245,10 +267,20 @@ export function computeTimelineBarsLayout(
       width: sideW,
       height: main.height,
     };
+    const hudW = hasHud ? Math.round(Math.min(310 * u, ganttCard.width * 0.3)) : 0;
+    const hudGap = hasHud ? Math.round(16 * u) : 0;
+    if (hasHud) {
+      hudBox = {
+        x: ganttCard.x + Math.round(24 * u),
+        y: ganttCard.y + Math.round(14 * u),
+        width: hudW,
+        height: Math.round(52 * u),
+      };
+    }
     legendBox = {
-      x: ganttCard.x + Math.round(24 * u),
+      x: ganttCard.x + Math.round(24 * u) + hudW + hudGap,
       y: ganttCard.y + Math.round(16 * u),
-      width: ganttCard.width - Math.round(48 * u),
+      width: ganttCard.width - Math.round(48 * u) - hudW - hudGap,
       height: Math.round(48 * u),
     };
   } else {
@@ -269,22 +301,37 @@ export function computeTimelineBarsLayout(
       width: main.width,
       height: main.height - sumH - sumGap,
     };
+    const hudW = hasHud ? Math.round(Math.min(340 * u, ganttCard.width * 0.28)) : 0;
+    const hudGap = hasHud ? Math.round(16 * u) : 0;
+    if (hasHud) {
+      hudBox = {
+        x: ganttCard.x + Math.round(24 * u),
+        y: ganttCard.y + Math.round(14 * u),
+        width: hudW,
+        height: Math.round(52 * u),
+      };
+    }
     legendBox = {
-      x: ganttCard.x + Math.round(24 * u),
+      x: ganttCard.x + Math.round(24 * u) + hudW + hudGap,
       y: ganttCard.y + Math.round(16 * u),
-      width: ganttCard.width - Math.round(48 * u),
+      width: ganttCard.width - Math.round(48 * u) - hudW - hudGap,
       height: Math.round(48 * u),
     };
   }
 
   // 3. 计算时间轨道区域（横屏左侧放泳道标签，竖屏标签放泳道上方以获得全宽时间轴）
+  const baselineLanes = props.lanes;
+  const compareLanes = props.compare?.lanes ?? [];
+  const totalLaneCount = baselineLanes.length + compareLanes.length;
+  const compactPortraitLanes = portrait && totalLaneCount >= 5;
+
   const annCount = props.annotations?.length ?? 0;
   const annRows = annCount === 0 ? 0 : annCount > 2 || (portrait && annCount > 1) ? 2 : 1;
-  const annRailH = annRows === 0 ? 0 : Math.round((annRows === 2 ? 96 : 52) * u);
-  const axisFooterH = Math.round(86 * u);
-  const cardTopPad = portrait ? Math.round(20 * u) : Math.round(74 * u);
-  const trackX = portrait ? ganttCard.x + Math.round(32 * u) : ganttCard.x + Math.round(236 * u);
-  const trackRight = ganttCard.x + ganttCard.width - Math.round(34 * u);
+  const annRailH = annRows === 0 ? 0 : Math.round((annRows === 2 ? 92 : 50) * u);
+  const axisFooterH = Math.round((compactPortraitLanes ? 74 : 86) * u);
+  const cardTopPad = portrait ? Math.round(16 * u) : Math.round(74 * u);
+  const trackX = portrait ? ganttCard.x + Math.round(28 * u) : ganttCard.x + Math.round(236 * u);
+  const trackRight = ganttCard.x + ganttCard.width - Math.round(30 * u);
   const trackW = Math.max(160 * u, trackRight - trackX);
   const trackTop = ganttCard.y + cardTopPad + annRailH;
   const trackBottom = ganttCard.y + ganttCard.height - axisFooterH;
@@ -298,24 +345,20 @@ export function computeTimelineBarsLayout(
   const pxOf = (val: number) => trackRect.x + clampTimeline(val / timeMax, 0, 1) * trackRect.width;
 
   // 4. 排布各泳道（支持单组 1–6 条，或对比模式上下两组共 ≤ 6 条）
-  const baselineLanes = props.lanes;
-  const compareLanes = props.compare?.lanes ?? [];
-  const totalLaneCount = baselineLanes.length + compareLanes.length;
-
-  const groupHeaderH = hasCompare ? Math.round(40 * u) : 0;
-  const groupGapH = hasCompare ? Math.round(28 * u) : 0;
-  const laneGap = Math.round((totalLaneCount >= 5 ? 12 : 18) * u);
-  const labelAboveH = portrait ? Math.round(34 * u) : 0;
-  const labelAboveGap = portrait ? Math.round(6 * u) : 0;
+  const groupHeaderH = hasCompare ? Math.round((compactPortraitLanes ? 32 : 40) * u) : 0;
+  const groupGapH = hasCompare ? Math.round((compactPortraitLanes ? 18 : 28) * u) : 0;
+  const laneGap = Math.round((compactPortraitLanes ? 8 : totalLaneCount >= 5 ? 12 : 18) * u);
+  const labelAboveH = portrait ? Math.round((compactPortraitLanes ? 28 : 34) * u) : 0;
+  const labelAboveGap = portrait ? Math.round((compactPortraitLanes ? 4 : 6) * u) : 0;
 
   const fixedOverhead =
     (hasCompare ? groupHeaderH * 2 + groupGapH : 0) +
     Math.max(0, baselineLanes.length - 1) * laneGap +
     Math.max(0, compareLanes.length - 1) * laneGap +
     totalLaneCount * (labelAboveH + labelAboveGap);
-  const availForBars = Math.max(totalLaneCount * 36 * u, trackRect.height - fixedOverhead);
+  const availForBars = Math.max(totalLaneCount * 20 * u, trackRect.height - fixedOverhead);
   const maxBarH = Math.round((portrait ? 120 : hasCompare ? 84 : 96) * u);
-  const barH = Math.min(maxBarH, Math.max(36 * u, availForBars / Math.max(1, totalLaneCount)));
+  const barH = Math.min(maxBarH, Math.max(20 * u, availForBars / Math.max(1, totalLaneCount)));
 
   const totalUsedH = fixedOverhead + totalLaneCount * barH;
   let cursorY = trackRect.y + Math.max(0, (trackRect.height - totalUsedH) / 2);
@@ -429,6 +472,7 @@ export function computeTimelineBarsLayout(
     header: grid.header,
     ganttCard,
     legendBox,
+    hudBox,
     trackRect,
     lanes: laneLayouts,
     annotationBoxes,
@@ -547,20 +591,32 @@ export function renderFrame(ctx) {
   const cmpLanes = compare && Array.isArray(compare.lanes) ? compare.lanes.slice(0, 4) : [];
   const hasCompare = Boolean(compare && cmpLanes.length > 0);
   const cursorCfg = props.cursor || null;
+  const stepMode = props.stepMode === 'segment' ? 'segment' : 'lane';
+  const hasHud =
+    props.elapsedHud === true ||
+    (Boolean(props.elapsedHud) && typeof props.elapsedHud === 'object' && props.elapsedHud.show !== false);
+  const hudLabel =
+    props.elapsedHud && typeof props.elapsedHud === 'object' && typeof props.elapsedHud.label === 'string' && props.elapsedHud.label.trim()
+      ? props.elapsedHud.label.trim()
+      : '累计耗时';
   const timeAxis = props.timeAxis || {};
   const annotations = Array.isArray(props.annotations) ? props.annotations.slice(0, 4) : [];
   const summaryText = typeof props.summary === 'string' && props.summary.trim() ? props.summary.trim() : '';
   const beats = Array.isArray(props.beats) ? props.beats : undefined;
 
   let baselineTotal = 0;
+  let baseSegCount = 0;
   for (const lane of baseLanes) {
     for (const seg of lane.segments || []) {
+      baseSegCount += 1;
       if (seg.end > baselineTotal) baselineTotal = seg.end;
     }
   }
   let compareTotal = 0;
+  let cmpSegCount = 0;
   for (const lane of cmpLanes) {
     for (const seg of lane.segments || []) {
+      cmpSegCount += 1;
       if (seg.end > compareTotal) compareTotal = seg.end;
     }
   }
@@ -580,17 +636,33 @@ export function renderFrame(ctx) {
   const unitStr = typeof timeAxis.unit === 'string' && timeAxis.unit.trim() ? timeAxis.unit.trim() : '';
   const axisLabel = typeof timeAxis.label === 'string' && timeAxis.label.trim() ? timeAxis.label.trim() : '时间';
 
-  // 节拍步数映射（与 timelineBarsStepCount 完全一致）。
+  // 节拍步数映射（与 timelineBarsStepCount 完全一致，支持 lane 与 segment 两种揭示粒度）。
+  const totalSegments = Math.max(1, baseSegCount + (hasCompare ? cmpSegCount : 0));
   const hasEndStep = hasCompare || Boolean(summaryText) || annotations.length > 0;
-  const cursorStepIdx = cursorCfg ? (hasCompare ? 2 : baseLanes.length) : -1;
-  const endStepIdx = hasEndStep ? (hasCompare ? 2 + (cursorCfg ? 1 : 0) : baseLanes.length + (cursorCfg ? 1 : 0)) : -1;
-  const totalSteps = hasCompare
-    ? 2 + (cursorCfg ? 1 : 0) + 1
-    : baseLanes.length + (cursorCfg ? 1 : 0) + (hasEndStep ? 1 : 0);
+  const coreStepCount = stepMode === 'segment' ? totalSegments : hasCompare ? 2 : baseLanes.length;
+  const cursorStepIdx = cursorCfg ? coreStepCount : -1;
+  const endStepIdx = hasEndStep ? coreStepCount + (cursorCfg ? 1 : 0) : -1;
+  const totalSteps = coreStepCount + (cursorCfg ? 1 : 0) + (hasEndStep ? 1 : 0);
   const resolved = __pResolveBeats(beats, totalSteps, dur);
 
-  const group0P = hasCompare ? __pBeatProgress(t, beats, 0, totalSteps, dur, 0.55) : 1;
-  const group1P = hasCompare ? __pBeatProgress(t, beats, 1, totalSteps, dur, 0.55) : 0;
+  const segP = [];
+  if (stepMode === 'segment') {
+    for (let k = 0; k < totalSegments; k++) {
+      segP.push(__pBeatProgress(t, beats, k, totalSteps, dur, 0.45));
+    }
+  }
+  const group0P =
+    stepMode === 'segment'
+      ? Math.max(0, ...segP.slice(0, baseSegCount))
+      : hasCompare
+        ? __pBeatProgress(t, beats, 0, totalSteps, dur, 0.55)
+        : 1;
+  const group1P =
+    stepMode === 'segment'
+      ? Math.max(0, ...segP.slice(baseSegCount, baseSegCount + cmpSegCount))
+      : hasCompare
+        ? __pBeatProgress(t, beats, 1, totalSteps, dur, 0.55)
+        : 0;
   const laneP = baseLanes.map((_, idx) => (hasCompare ? group0P : __pBeatProgress(t, beats, idx, totalSteps, dur, 0.52)));
   let cursorP = 0;
   if (cursorCfg && cursorStepIdx >= 0) {
@@ -601,6 +673,46 @@ export function renderFrame(ctx) {
   }
   const endP = endStepIdx >= 0 ? __pBeatProgress(t, beats, endStepIdx, totalSteps, dur, 0.52) : 0;
 
+  // 计算可选累计计时 HUD 当前显示值（严格确定性）。
+  let currentElapsed = 0;
+  if (cursorCfg && cursorP > 0) {
+    const cFrom = typeof cursorCfg.from === 'number' ? cursorCfg.from : 0;
+    const cTo = typeof cursorCfg.to === 'number' ? cursorCfg.to : rawMax;
+    currentElapsed = __pMix(cFrom, cTo, cursorP);
+  } else if (stepMode === 'segment') {
+    let segIdx = 0;
+    const scanSegs = (list) => {
+      for (const lane of list) {
+        for (const seg of lane.segments || []) {
+          const sp = segP[segIdx] || 0;
+          if (sp > 0) {
+            const curEnd = __pMix(seg.start, seg.end, __pEaseOutCubic(sp));
+            if (curEnd > currentElapsed) currentElapsed = curEnd;
+          }
+          segIdx += 1;
+        }
+      }
+    };
+    scanSegs(baseLanes);
+    if (hasCompare) scanSegs(cmpLanes);
+  } else {
+    const scanLanes = (list, getRev) => {
+      list.forEach((lane, idx) => {
+        const rev = getRev(idx);
+        if (rev <= 0) return;
+        const cut = __pEaseOutCubic(rev) * timeMax;
+        for (const seg of lane.segments || []) {
+          if (seg.start <= cut + 1e-6) {
+            const visEnd = Math.min(seg.end, cut);
+            if (visEnd > currentElapsed) currentElapsed = visEnd;
+          }
+        }
+      });
+    };
+    scanLanes(baseLanes, (idx) => laneP[idx]);
+    if (hasCompare) scanLanes(cmpLanes, () => group1P);
+  }
+
   const primaryValuePx = Math.round((portrait ? 48 : 54) * u);
   const secondaryPx = Math.round(28 * u);
   const tickPx = Math.round(24 * u);
@@ -609,52 +721,74 @@ export function renderFrame(ctx) {
   const hasSummaryBox = hasCompare || Boolean(summaryText);
   let ganttCard;
   let legendBox;
+  let hudBox = null;
   let summaryBox = null;
   if (portrait) {
-    const gapY = Math.round(22 * u);
-    const legendH = Math.round(64 * u);
+    const gapY = Math.round((hasHud ? 16 : 20) * u);
+    const legendH = Math.round(60 * u);
     legendBox = { x: main.x, y: main.y, width: main.width, height: legendH };
-    const sumH = hasCompare ? Math.round(236 * u) : summaryText ? Math.round(120 * u) : 0;
+    let topCursor = legendBox.y + legendBox.height + gapY;
+    if (hasHud) {
+      const hudH = Math.round(74 * u);
+      hudBox = { x: main.x, y: topCursor, width: main.width, height: hudH };
+      topCursor = hudBox.y + hudBox.height + gapY;
+    }
+    const sumH = hasCompare ? Math.round(218 * u) : summaryText ? Math.round(112 * u) : 0;
     if (hasSummaryBox) {
       summaryBox = { x: main.x, y: main.y + main.height - sumH, width: main.width, height: sumH };
     }
-    const cardTop = legendBox.y + legendBox.height + gapY;
+    const cardTop = topCursor;
     const cardBottom = summaryBox ? summaryBox.y - gapY : main.y + main.height;
-    ganttCard = { x: main.x, y: cardTop, width: main.width, height: Math.max(260 * u, cardBottom - cardTop) };
+    ganttCard = { x: main.x, y: cardTop, width: main.width, height: Math.max(240 * u, cardBottom - cardTop) };
   } else if (hasCompare) {
     const sideGap = Math.round(28 * u);
     const sideW = Math.round(main.width * 0.255);
     ganttCard = { x: main.x, y: main.y, width: main.width - sideW - sideGap, height: main.height };
     summaryBox = { x: ganttCard.x + ganttCard.width + sideGap, y: main.y, width: sideW, height: main.height };
-    legendBox = { x: ganttCard.x + Math.round(24 * u), y: ganttCard.y + Math.round(16 * u), width: ganttCard.width - Math.round(48 * u), height: Math.round(48 * u) };
+    const hudW = hasHud ? Math.round(Math.min(310 * u, ganttCard.width * 0.3)) : 0;
+    const hudGap = hasHud ? Math.round(16 * u) : 0;
+    if (hasHud) {
+      hudBox = { x: ganttCard.x + Math.round(24 * u), y: ganttCard.y + Math.round(14 * u), width: hudW, height: Math.round(52 * u) };
+    }
+    legendBox = { x: ganttCard.x + Math.round(24 * u) + hudW + hudGap, y: ganttCard.y + Math.round(16 * u), width: ganttCard.width - Math.round(48 * u) - hudW - hudGap, height: Math.round(48 * u) };
   } else {
     const sumGap = summaryText ? Math.round(22 * u) : 0;
     const sumH = summaryText ? Math.round(98 * u) : 0;
     if (summaryText) summaryBox = { x: main.x, y: main.y + main.height - sumH, width: main.width, height: sumH };
     ganttCard = { x: main.x, y: main.y, width: main.width, height: main.height - sumH - sumGap };
-    legendBox = { x: ganttCard.x + Math.round(24 * u), y: ganttCard.y + Math.round(16 * u), width: ganttCard.width - Math.round(48 * u), height: Math.round(48 * u) };
+    const hudW = hasHud ? Math.round(Math.min(340 * u, ganttCard.width * 0.28)) : 0;
+    const hudGap = hasHud ? Math.round(16 * u) : 0;
+    if (hasHud) {
+      hudBox = { x: ganttCard.x + Math.round(24 * u), y: ganttCard.y + Math.round(14 * u), width: hudW, height: Math.round(52 * u) };
+    }
+    legendBox = { x: ganttCard.x + Math.round(24 * u) + hudW + hudGap, y: ganttCard.y + Math.round(16 * u), width: ganttCard.width - Math.round(48 * u) - hudW - hudGap, height: Math.round(48 * u) };
   }
 
+  const totalLaneCount = baseLanes.length + cmpLanes.length;
+  const compactPortraitLanes = portrait && totalLaneCount >= 5;
   const annCount = annotations.length;
   const annRows = annCount === 0 ? 0 : annCount > 2 || (portrait && annCount > 1) ? 2 : 1;
-  const annRailH = annRows === 0 ? 0 : Math.round((annRows === 2 ? 96 : 52) * u);
-  const axisFooterH = Math.round(86 * u);
-  const cardTopPad = portrait ? Math.round(20 * u) : Math.round(74 * u);
-  const trackX = portrait ? ganttCard.x + Math.round(32 * u) : ganttCard.x + Math.round(236 * u);
-  const trackRight = ganttCard.x + ganttCard.width - Math.round(34 * u);
+  const annRailH = annRows === 0 ? 0 : Math.round((annRows === 2 ? 92 : 50) * u);
+  const axisFooterH = Math.round((compactPortraitLanes ? 74 : 86) * u);
+  const cardTopPad = portrait ? Math.round(16 * u) : Math.round(74 * u);
+  const trackX = portrait ? ganttCard.x + Math.round(28 * u) : ganttCard.x + Math.round(236 * u);
+  const trackRight = ganttCard.x + ganttCard.width - Math.round(30 * u);
   const trackW = Math.max(160 * u, trackRight - trackX);
   const trackTop = ganttCard.y + cardTopPad + annRailH;
   const trackBottom = ganttCard.y + ganttCard.height - axisFooterH;
   const trackRect = { x: trackX, y: trackTop, width: trackW, height: Math.max(120 * u, trackBottom - trackTop) };
   const pxOf = (val) => trackRect.x + __pClamp(val / timeMax, 0, 1) * trackRect.width;
 
+  const revealedSegCount = stepMode === 'segment' ? segP.reduce((acc, p) => acc + (p > 0.01 ? 1 : 0), 0) : 0;
   const statusTag = endP > 0.15
     ? hasCompare ? '对比结论' : '执行完成'
     : cursorP > 0.01
       ? '时间推进中'
-      : hasCompare
-        ? group1P > 0.01 ? compare.compareLabel : compare.baselineLabel
-        : '泳道时序';
+      : stepMode === 'segment'
+        ? revealedSegCount > 0 ? '逐段推进 ' + revealedSegCount + '/' + totalSegments : '逐段时序'
+        : hasCompare
+          ? group1P > 0.01 ? compare.compareLabel : compare.baselineLabel
+          : '泳道时序';
 
   ctx.clear(pal.bg);
   g.save();
@@ -670,6 +804,35 @@ export function renderFrame(ctx) {
     radius: 20 * u,
     lineWidth: 2.2 * u,
   });
+
+  // 可选累计计时 HUD（横屏置于甘特卡左上顶栏，竖屏置于图例下方独立条）。
+  if (hudBox) {
+    const activeHud = currentElapsed > 1e-6;
+    pen.box(hudBox.x, hudBox.y, hudBox.width, hudBox.height, {
+      fill: activeHud ? pal.accentSoft : pal.panelAlt,
+      stroke: activeHud ? pal.accent : pal.edge,
+      radius: portrait ? 16 * u : 12 * u,
+      lineWidth: (activeHud ? 2.4 : 1.8) * u,
+    });
+    const hudValText = __pTlFmt(currentElapsed) + (unitStr ? ' ' + unitStr : '');
+    const hudCy = hudBox.y + hudBox.height / 2;
+    pen.text(hudLabel, hudBox.x + 18 * u, hudCy, {
+      size: portrait ? secondaryPx : tickPx,
+      minSize: tickPx,
+      color: pal.muted,
+      align: 'left',
+      weight: 700,
+      maxWidth: hudBox.width * 0.48,
+    });
+    pen.text(hudValText, hudBox.x + hudBox.width - 18 * u, hudCy, {
+      size: portrait ? Math.round(40 * u) : Math.round(32 * u),
+      minSize: secondaryPx,
+      color: activeHud ? pal.accent : pal.subtle,
+      align: 'right',
+      weight: 800,
+      maxWidth: hudBox.width * 0.48,
+    });
+  }
 
   // 类型图例（仅展示本图实际出现的 segment kind，字号 >= 24px）。
   const seenKinds = [];
@@ -743,28 +906,28 @@ export function renderFrame(ctx) {
   });
 
   // 2. 排布并绘制各泳道与时间段。
-  const totalLaneCount = baseLanes.length + cmpLanes.length;
-  const groupHeaderH = hasCompare ? Math.round(40 * u) : 0;
-  const groupGapH = hasCompare ? Math.round(28 * u) : 0;
-  const laneGap = Math.round((totalLaneCount >= 5 ? 12 : 18) * u);
-  const labelAboveH = portrait ? Math.round(34 * u) : 0;
-  const labelAboveGap = portrait ? Math.round(6 * u) : 0;
+  const groupHeaderH = hasCompare ? Math.round((compactPortraitLanes ? 32 : 40) * u) : 0;
+  const groupGapH = hasCompare ? Math.round((compactPortraitLanes ? 18 : 28) * u) : 0;
+  const laneGap = Math.round((compactPortraitLanes ? 8 : totalLaneCount >= 5 ? 12 : 18) * u);
+  const labelAboveH = portrait ? Math.round((compactPortraitLanes ? 28 : 34) * u) : 0;
+  const labelAboveGap = portrait ? Math.round((compactPortraitLanes ? 4 : 6) * u) : 0;
   const fixedOverhead =
     (hasCompare ? groupHeaderH * 2 + groupGapH : 0) +
     Math.max(0, baseLanes.length - 1) * laneGap +
     Math.max(0, cmpLanes.length - 1) * laneGap +
     totalLaneCount * (labelAboveH + labelAboveGap);
-  const availForBars = Math.max(totalLaneCount * 36 * u, trackRect.height - fixedOverhead);
+  const availForBars = Math.max(totalLaneCount * 20 * u, trackRect.height - fixedOverhead);
   const maxBarH = Math.round((portrait ? 120 : hasCompare ? 84 : 96) * u);
-  const barH = Math.min(maxBarH, Math.max(36 * u, availForBars / Math.max(1, totalLaneCount)));
+  const barH = Math.min(maxBarH, Math.max(20 * u, availForBars / Math.max(1, totalLaneCount)));
   const totalUsedH = fixedOverhead + totalLaneCount * barH;
   let cursorY = trackRect.y + Math.max(0, (trackRect.height - totalUsedH) / 2);
   const labelColX = ganttCard.x + Math.round(24 * u);
   const labelColW = Math.max(80 * u, trackRect.x - labelColX - Math.round(18 * u));
 
+  let globalSegCursor = 0;
   const drawGroup = (groupKind, groupTitle, groupLanes, getLaneReveal, accentCol, totalDur) => {
     if (hasCompare) {
-      const grpReveal = getLaneReveal(0);
+      const grpReveal = stepMode === 'segment' ? (groupKind === 'baseline' ? group0P : group1P) : getLaneReveal(0);
       if (grpReveal > 0) {
         g.save();
         g.globalAlpha = grpReveal;
@@ -791,7 +954,13 @@ export function renderFrame(ctx) {
     }
 
     groupLanes.forEach((lane, idx) => {
-      const reveal = getLaneReveal(idx);
+      const segs = lane.segments || [];
+      const laneSegStartIdx = globalSegCursor;
+      globalSegCursor += segs.length;
+      const reveal =
+        stepMode === 'segment'
+          ? Math.max(0, ...segs.map((_, sIdx) => segP[laneSegStartIdx + sIdx] || 0))
+          : getLaneReveal(idx);
       const barY = portrait ? cursorY + labelAboveH + labelAboveGap : cursorY;
 
       // 轨道底槽（即使尚未揭示也隐约交代结构，不剧透段内容）。
@@ -825,11 +994,21 @@ export function renderFrame(ctx) {
           });
         }
 
-        const segs = lane.segments || [];
         const sweepCutoff = __pEaseOutCubic(reveal) * timeMax;
-        for (const seg of segs) {
-          if (seg.start > sweepCutoff + 1e-6) continue;
-          const visibleEnd = Math.min(seg.end, sweepCutoff);
+        for (let sIdx = 0; sIdx < segs.length; sIdx++) {
+          const seg = segs[sIdx];
+          let visibleEnd;
+          let segAlpha;
+          if (stepMode === 'segment') {
+            const sp = segP[laneSegStartIdx + sIdx] || 0;
+            if (sp <= 0) continue;
+            visibleEnd = __pMix(seg.start, seg.end, __pEaseOutCubic(sp));
+            segAlpha = sp;
+          } else {
+            if (seg.start > sweepCutoff + 1e-6) continue;
+            visibleEnd = Math.min(seg.end, sweepCutoff);
+            segAlpha = reveal;
+          }
           const sx = pxOf(seg.start);
           const ex = pxOf(visibleEnd);
           const fullW = Math.max(3 * u, pxOf(seg.end) - sx);
@@ -837,6 +1016,7 @@ export function renderFrame(ctx) {
           const st = __pTlKindStyle(pal, seg.kind);
 
           g.save();
+          g.globalAlpha = segAlpha;
           if (st.dashed) g.setLineDash([8 * u, 6 * u]);
           pen.box(sx, barY + 2 * u, drawW, barH - 4 * u, {
             fill: st.fill,
@@ -844,8 +1024,6 @@ export function renderFrame(ctx) {
             radius: Math.min(10 * u, drawW / 2),
             lineWidth: 2.4 * u,
           });
-          g.restore();
-
           if (st.hatch && drawW > 8 * u) {
             __pTlDrawHatch(g, sx + 2 * u, barY + 4 * u, drawW - 4 * u, barH - 8 * u, __pRgba(st.stroke, 0.38), 12 * u, 1.6 * u);
           }
@@ -857,7 +1035,7 @@ export function renderFrame(ctx) {
             const segFrac = (visibleEnd - seg.start) / Math.max(1e-6, seg.end - seg.start);
             if ((fullW >= singleNeeded || canTwoLine) && segFrac > 0.55) {
               g.save();
-              g.globalAlpha = reveal * __pClamp((segFrac - 0.55) / 0.35, 0, 1);
+              g.globalAlpha = segAlpha * __pClamp((segFrac - 0.55) / 0.35, 0, 1);
               if (fullW >= singleNeeded) {
                 const targetSz = fullW >= __pTlEstPx(seg.label, secondaryPx) + 20 * u ? secondaryPx : tickPx;
                 pen.text(seg.label, sx + fullW / 2, barY + barH / 2, {
@@ -904,6 +1082,7 @@ export function renderFrame(ctx) {
               g.restore();
             }
           }
+          g.restore();
         }
         g.restore();
       }

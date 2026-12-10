@@ -45,7 +45,21 @@ export const PrincipleDistributionResidualSchema = z
       .describe('残差阶段标题，例如「修正重采样 norm(max(0, p − q))」'),
     show: z
       .boolean({ error: 'residual.show 必须为布尔值' })
-      .describe('是否展示从差值 (a − b) 到负值归零再归一化的残差分布阶段'),
+      .describe('是否展示从差值到负值归零再归一化的残差分布阶段'),
+    formulaLabel: z
+      .string({ error: 'residual.formulaLabel 必须为字符串' })
+      .trim()
+      .min(1, 'residual.formulaLabel 若提供则不能为空')
+      .max(48, 'residual.formulaLabel 长度不能超过 48 字')
+      .optional()
+      .describe('可选覆盖残差面板顶部公式文案；省略时自动由 series[0]/series[1] 的符号推导'),
+    footerNote: z
+      .string({ error: 'residual.footerNote 必须为字符串' })
+      .trim()
+      .min(1, 'residual.footerNote 若提供则不能为空')
+      .max(64, 'residual.footerNote 长度不能超过 64 字')
+      .optional()
+      .describe('可选覆盖残差面板底部说明文案；省略时自动由两条分布符号与归一化进度推导'),
   })
   .describe('残差分布阶段配置');
 

@@ -54,6 +54,34 @@ export interface DistributionCompareLayout {
 }
 
 /**
+ * 从分布标签中提取数学短符号（如「大模型 p(x)」→ `p`、「草稿 q」→ `q`、「分布 π(x)」→ `π`），
+ * 提取不到时原样回退为标签本身，供残差面板公式与底注使用而不再硬编码 `a` / `b`。
+ */
+export function extractDistributionSymbol(label: string): string {
+  const trimmed = label.trim();
+  if (!trimmed) return 'a';
+  const match =
+    /(?:^|[\s\u4e00-\u9fff（(【[：:])([A-Za-z\u0391-\u03c9](?:_[A-Za-z0-9]+)?)(?:\s*\([A-Za-z0-9,\s]+\))?(?=$|[\s\u4e00-\u9fff）)】\]，。])/.exec(
+      trimmed,
+    );
+  const sym = match?.[1];
+  return sym ?? trimmed;
+}
+
+/** 为两条对比分布推导用于残差公式与底注的符号对；若提取后重名而原标签不同，则回退为原标签。 */
+export function resolveDistributionSymbols(
+  labelA: string,
+  labelB: string,
+): readonly [string, string] {
+  const symA = extractDistributionSymbol(labelA);
+  const symB = extractDistributionSymbol(labelB);
+  if (symA === symB && labelA.trim() !== labelB.trim()) {
+    return [labelA.trim(), labelB.trim()];
+  }
+  return [symA, symB];
+}
+
+/**
  * 确定性计算两条概率分布的正残差与归一化结果：`norm(max(0, a − b))`。
  * 当两分布完全一致（正残差和为 0）时，返回全 0 数组且绝不产生 NaN。
  */
@@ -627,6 +655,23 @@ function __pDistSpreadBoxes(items, minX, maxX, gap) {
   for (const p of placed) out[p.index] = p;
   return out;
 }
+function __pDistSymbol(label) {
+  const trimmed = String(label || '').trim();
+  if (!trimmed) return 'a';
+  const match =
+    /(?:^|[\\s\\u4e00-\\u9fff（(【\\[：:])([A-Za-z\\u0391-\\u03c9](?:_[A-Za-z0-9]+)?)(?:\\s*\\([A-Za-z0-9,\\s]+\\))?(?=$|[\\s\\u4e00-\\u9fff）)】\\]，。])/.exec(
+      trimmed,
+    );
+  return match && match[1] ? match[1] : trimmed;
+}
+function __pDistResolveSymbols(labelA, labelB) {
+  const symA = __pDistSymbol(labelA);
+  const symB = __pDistSymbol(labelB);
+  const cleanA = String(labelA || '').trim();
+  const cleanB = String(labelB || '').trim();
+  if (symA === symB && cleanA !== cleanB) return [cleanA, cleanB];
+  return [symA, symB];
+}
 function __pDistComputeResidual(a, b) {
   const n = Math.min(a.length, b.length);
   const rawDiff = [];
@@ -674,6 +719,18 @@ export function renderFrame(ctx) {
   const mode = props.mode === 'stacked' ? 'stacked' : 'bars';
   const showResidual = Boolean(props.residual && props.residual.show && seriesCount >= 2);
   const residualLabel = showResidual ? String(props.residual.label || '正残差分布') : '';
+  const residualFormulaOverride =
+    showResidual && typeof props.residual.formulaLabel === 'string' && props.residual.formulaLabel.trim()
+      ? props.residual.formulaLabel.trim()
+      : '';
+  const residualFooterOverride =
+    showResidual && typeof props.residual.footerNote === 'string' && props.residual.footerNote.trim()
+      ? props.residual.footerNote.trim()
+      : '';
+  const distSyms =
+    seriesCount >= 2 ? __pDistResolveSymbols(series[0].label, series[1].label) : [__pDistSymbol(series[0].label), 'b'];
+  const symA = distSyms[0];
+  const symB = distSyms[1];
   const hasHighlight = Boolean(props.highlight && typeof props.highlight.category === 'string');
   const highlightCategory = hasHighlight ? String(props.highlight.category) : '';
   const highlightIdx = hasHighlight ? categories.indexOf(highlightCategory) : -1;
@@ -700,7 +757,7 @@ export function renderFrame(ctx) {
     normP > 0.2
       ? '正残差归一化'
       : diffP > 0.05
-        ? '计算差值 a − b'
+        ? '计算差值 ' + symA + ' − ' + symB
         : hlP > 0.1
           ? '重点对比'
           : seriesCount === 2 && seriesP[1] > 0.05
@@ -1240,7 +1297,7 @@ export function renderFrame(ctx) {
       diffP <= 0
         ? '待揭示'
         : normP < 0.05
-          ? '1. 差值 a − b'
+          ? '1. 差值 ' + symA + ' − ' + symB
           : normP < 0.42
             ? '2. 负值归零'
             : '3. 归一化 100%';
@@ -1254,12 +1311,15 @@ export function renderFrame(ctx) {
       weight: 700,
     });
 
-    const formulaText =
+    const autoFormulaText =
       normP > 0.42
-        ? 'norm(max(0, a − b))'
+        ? 'norm(max(0, ' + symA + ' − ' + symB + '))'
         : normP > 0.05
-          ? 'max(0, a − b)'
-          : 'a − b = ' + series[0].label + ' − ' + series[1].label;
+          ? 'max(0, ' + symA + ' − ' + symB + ')'
+          : symA !== series[0].label || symB !== series[1].label
+            ? symA + ' − ' + symB + ' = ' + series[0].label + ' − ' + series[1].label
+            : symA + ' − ' + symB;
+    const formulaText = residualFormulaOverride || autoFormulaText;
     pen.text(formulaText, residualBox.x + padX, resFormulaY, {
       size: axisFontPx,
       minSize: 24 * u,
@@ -1382,12 +1442,13 @@ export function renderFrame(ctx) {
         }
       }
 
-      const footMsg =
+      const autoFootMsg =
         residualData.positiveSum <= 1e-9
           ? '两分布一致，无正残差需要重采样'
           : normGrow > 0.85
             ? '归一化总和 = 100%，被拒时按此分布补采'
-            : '只保留 a > b 的正差额并准备归一化';
+            : '只保留 ' + symA + ' > ' + symB + ' 的正差额并准备归一化';
+      const footMsg = residualFooterOverride || autoFootMsg;
       pen.text(footMsg, residualBox.x + padX, residualBox.y + residualBox.height - 22 * u, {
         size: axisFontPx,
         minSize: 24 * u,

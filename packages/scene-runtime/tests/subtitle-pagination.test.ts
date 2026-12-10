@@ -3,12 +3,15 @@ import { describe, expect, it } from 'vitest';
 import {
   MIN_SUBTITLE_PAGE_DURATION_TICKS,
   SUBTITLE_MIN_FONT_RATIO,
+  SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS,
   SUBTITLE_PAGINATION_LIMITS,
+  computeSubtitleOccupiedBounds,
   evalFrame,
   inspectFrameLayout,
   paginateSubtitle,
   prepareWorkScenes,
   renderFrameToHtml,
+  type FrameViewport,
 } from '../src/index.js';
 import { textEm } from '../src/geometry.js';
 import { clip, tall, timelineFor, track, wide, workFor } from './fixtures.js';
@@ -441,5 +444,47 @@ describe('字幕分屏渲染、确定性与最小字号约束', () => {
     // 第 100 帧（3.33s = 200,000 ticks）落在“逐词高亮”词内，bar 样式仍应高亮该词。
     const barParts = fScreen2.layers[0]?.elements[0]?.parts.filter((p) => p.kind === 'text') ?? [];
     expect(barParts).toContainEqual(expect.objectContaining({ text: '逐词高亮', ink: 'accent' }));
+  });
+
+  it('computeSubtitleOccupiedBounds 严格覆盖全部样式与横竖屏 2 行字幕的实际占用上沿且按分辨率等比不变', async () => {
+    const viewports: FrameViewport[] = [
+      wide,
+      { aspectRatio: '16:9', widthPx: 1280, heightPx: 720 },
+      { aspectRatio: '16:9', widthPx: 3840, heightPx: 2160 },
+      tall,
+      { aspectRatio: '9:16', widthPx: 720, heightPx: 1280 },
+    ];
+    for (const vp of viewports) {
+      const bounds = computeSubtitleOccupiedBounds(vp);
+      expect(bounds.bottomReserveRatio).toBeCloseTo(
+        SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS[vp.aspectRatio],
+        6,
+      );
+      expect(bounds.topPx + bounds.bottomReservePx).toBeCloseTo(vp.heightPx, 6);
+      for (const subtitleStyle of ['cinema', 'pill', 'bar'] as const) {
+        const voice = clip(
+          `v-${vp.aspectRatio}-${subtitleStyle}`,
+          {
+            kind: 'narration',
+            text: '第一行字幕内容展示\n第二行字幕内容展示',
+            words: [],
+          },
+          0,
+          180_000,
+        );
+        const work = workFor(track('voice', voice));
+        work.aspectRatio = vp.aspectRatio;
+        work.visualTheme = { ...work.visualTheme, subtitleStyle };
+        const prepared = await prepareWorkScenes(work, timelineFor(work));
+        const frame = evalFrame(prepared, 30, vp);
+        const subtitle = frame.layers.find((l) => l.trackKind === 'voice')?.elements[0];
+        expect(subtitle).toBeDefined();
+        if (!subtitle) continue;
+        // 实测 2 行字幕上沿绝不会高于推算出的最坏占用区上沿
+        expect(subtitle.box.y).toBeGreaterThanOrEqual(bounds.topPx - 1e-6);
+        const styleBounds = computeSubtitleOccupiedBounds(vp, { subtitleStyle });
+        expect(subtitle.box.y).toBeGreaterThanOrEqual(styleBounds.topPx - 1e-6);
+      }
+    }
   });
 });

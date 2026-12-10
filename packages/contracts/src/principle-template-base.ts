@@ -1,5 +1,64 @@
 import { z } from 'zod';
 
+/** 多阶段原理模板最多允许的阶段数。 */
+export const PRINCIPLE_MAX_STAGES = 8;
+
+/** 相邻阶段之间的固定确定性交叉淡化时长（秒）。 */
+export const PRINCIPLE_STAGE_CROSSFADE_SEC = 0.45;
+
+/** 单个阶段的结构化配置（按 `at` 严格递增推进，每个阶段均携带该模板的完整参数）。 */
+export interface PrincipleTemplateStage<TProps> {
+  readonly at: number;
+  readonly props: TProps;
+}
+
+/** 原理模板校验后的参数形态：单阶段完整参数，或 1–8 个按时刻推进的多阶段 `stages` 包装。 */
+export type PrincipleTemplateStagedProps<TProps> =
+  TProps | { readonly stages: readonly PrincipleTemplateStage<TProps>[] };
+
+/**
+ * 为指定原理模板的严格单阶段 Schema 构造对应的多阶段 `stages` 严格校验 Schema。
+ * 每个阶段的 `props` 复用同一单阶段严格 Schema（禁止嵌套 `stages`），并强制 `at >= 0` 且严格递增。
+ */
+export function createPrincipleStagesSchema<T extends z.ZodTypeAny>(itemSchema: T) {
+  return z
+    .strictObject({
+      stages: z
+        .array(
+          z
+            .strictObject({
+              at: z
+                .number({ error: '阶段起始时刻 at 必须为数字（单位：秒）' })
+                .finite('阶段起始时刻 at 必须为有限数字')
+                .min(0, '阶段起始时刻 at 不能小于 0 秒')
+                .describe('该阶段相对片段起点的切换时刻（秒，首项可为 0，后续必须严格递增）'),
+              props: itemSchema,
+            })
+            .describe('单个阶段的时间与完整模板参数'),
+          { error: 'stages 必须为阶段对象数组' },
+        )
+        .min(1, 'stages 至少需要 1 个阶段')
+        .max(PRINCIPLE_MAX_STAGES, `stages 最多允许 ${PRINCIPLE_MAX_STAGES} 个阶段`)
+        .superRefine((stages, ctx) => {
+          for (let i = 1; i < stages.length; i++) {
+            const prev = stages[i - 1];
+            const curr = stages[i];
+            if (prev && curr && curr.at <= prev.at) {
+              ctx.addIssue({
+                code: 'custom',
+                path: [i, 'at'],
+                message: `第 ${i + 1} 个阶段的起始时刻（${curr.at}s）必须严格大于前一个阶段（${prev.at}s）`,
+              });
+            }
+          }
+        })
+        .describe(
+          '可选多阶段时间轴（最多 8 个阶段，按 at 严格递增切换并做 0.45 秒确定性交叉淡化）',
+        ),
+    })
+    .describe('多阶段原理模板参数包装');
+}
+
 /**
  * 原理模板共用的节拍时间轴 Schema（单位：秒，相对当前片段起点，单调不减）。
  *

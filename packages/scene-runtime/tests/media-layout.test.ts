@@ -343,3 +343,72 @@ it('主画轨整幅自定义舞台与镜头推近不误报安全区或底板遮�
   const preparedZoom = await prepareWorkScenes(zoomWork, timelineFor(zoomWork));
   expect(inspectFrameLayout(evalFrame(preparedZoom, 60, wide))).toEqual([]);
 });
+
+it('Canvas 2D 自定义画面通过 measureElements 上报真实内容框：消除全幅叠加误报并检出真实字幕重叠', async () => {
+  const safeSceneCode = `
+    export function renderFrame() {}
+    export function measureElements(ctx) {
+      return [
+        { id: 'tpl_header', box: { x: ctx.width * 0.08, y: ctx.height * 0.08, width: ctx.width * 0.78, height: ctx.height * 0.07 } },
+        { id: 'tpl_main', box: { x: ctx.width * 0.08, y: ctx.height * 0.18, width: ctx.width * 0.78, height: ctx.height * 0.50 } },
+      ];
+    }
+  `;
+  const overlappingSceneCode = `
+    export function renderFrame() {}
+    export function measureElements(ctx) {
+      return [
+        { id: 'tpl_bottom_card', box: { x: ctx.width * 0.08, y: ctx.height * 0.65, width: ctx.width * 0.78, height: ctx.height * 0.15 } },
+      ];
+    }
+  `;
+  const tallViewport = { aspectRatio: '9:16' as const, widthPx: 1080, heightPx: 1920 };
+  const sub = clip(
+    'sub-2line',
+    { kind: 'narration', text: '第一行竖屏字幕\n第二行竖屏字幕', words: [] },
+    0,
+    240000,
+  );
+
+  // 1. 叠加轨全幅 custom_scene 上报位于安全区与字幕上沿之上的真实内容框 -> 零误报
+  const overlaySafe = clip('ov-tpl', {
+    kind: 'custom_scene',
+    path: 'scenes/safe.ts',
+    runtime: 'canvas2d',
+    props: {},
+  });
+  const safeWork = workFor(track('overlay', overlaySafe), track('voice', sub));
+  safeWork.aspectRatio = '9:16';
+  safeWork.visualTheme = { ...safeWork.visualTheme, subtitleStyle: 'cinema' };
+  const preparedSafe = await prepareWorkScenes(safeWork, timelineFor(safeWork));
+  const safeFrame = evalFrame(
+    preparedSafe,
+    30,
+    tallViewport,
+    {},
+    { 'scenes/safe.ts': safeSceneCode },
+  );
+  expect(inspectFrameLayout(safeFrame)).toEqual([]);
+
+  // 2. 主轨 custom_scene 上报的内容框实际侵入 9:16 字幕区（65%..80%）-> 精准报出 overlap
+  const mainBad = clip('main-tpl', {
+    kind: 'custom_scene',
+    path: 'scenes/bad.ts',
+    runtime: 'canvas2d',
+    props: {},
+  });
+  const badWork = workFor(track('main', mainBad), track('voice', sub));
+  badWork.aspectRatio = '9:16';
+  badWork.visualTheme = { ...badWork.visualTheme, subtitleStyle: 'cinema' };
+  const preparedBad = await prepareWorkScenes(badWork, timelineFor(badWork));
+  const badFrame = evalFrame(
+    preparedBad,
+    30,
+    tallViewport,
+    {},
+    { 'scenes/bad.ts': overlappingSceneCode },
+  );
+  const overlaps = inspectFrameLayout(badFrame).filter((i) => i.kind === 'overlap');
+  expect(overlaps.length).toBe(1);
+  expect(overlaps[0]?.elementIds).toEqual(['tpl_bottom_card', 'sub-2line']);
+});

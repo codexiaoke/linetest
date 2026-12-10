@@ -444,6 +444,17 @@ export function formatToolCallDisplay(item: ToolCallView): {
       displayOutput,
     };
   }
+  if (name === 'withdraw_change_card') {
+    const rawId = typeof args?.cardId === 'string' ? args.cardId.trim().replace(/^#/, '') : '';
+    const target = rawId ? ` #${rawId.slice(0, 8)}` : '';
+    return {
+      label: verb(`正在撤回修改卡${target}`, `已撤回修改卡${target}`, `撤回修改卡${target}失败`),
+      icon: 'propose',
+      toolKey: 'withdraw_change_card',
+      displayInput,
+      displayOutput,
+    };
+  }
   if (name === 'preflight_export') {
     return {
       label: verb('正在执行导出预检', '已完成导出预检', '导出预检失败'),

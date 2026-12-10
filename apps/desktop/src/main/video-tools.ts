@@ -20,6 +20,7 @@ import {
   DIRECTOR_PACK_CATALOG,
   EditProposalSchema,
   findDirectorPack,
+  formatShortCardId,
   mediaTrackKind,
   TICKS_PER_SECOND,
   VideoToolSchemas,
@@ -270,6 +271,9 @@ export function availableAudioTrack(
 }
 
 function proposeAudioPackage(editor: WorkEditor, input: VideoToolInput<'propose_audio_package'>) {
+  if (input.supersedesCardId !== undefined) {
+    editor.resolveOpenCard(input.supersedesCardId, 'supersede');
+  }
   const work = editor.repo.work;
   const timeline = editor.domain.resolve(work);
   const workEnd = timeline.clips.reduce((end, { range }) => Math.max(end, range.endTick), 0);
@@ -363,6 +367,7 @@ function proposeAudioPackage(editor: WorkEditor, input: VideoToolInput<'propose_
   return {
     card: editor.propose(EditProposalSchema.parse({ summary: input.summary, commands }), {
       audioDrafts,
+      supersedesCardId: input.supersedesCardId,
     }),
   };
 }
@@ -379,7 +384,7 @@ export async function videoTool(
 ) {
   request.throwIfAborted();
   const work = editor.repo.work;
-  function proposeEdit(proposal: EditProposal) {
+  function proposeEdit(proposal: EditProposal, supersedesCardId?: string) {
     // 普通提案只可引用已登记素材；尚未采用的配音只能由专用待审卡带入。
     for (const command of proposal.commands) {
       const takes =
@@ -398,13 +403,27 @@ export async function videoTool(
           throw new Error('请先审阅并接受该录音的配音修改卡');
       }
     }
-    return { card: editor.propose(proposal) };
+    return { card: editor.propose(proposal, { supersedesCardId }) };
   }
-  function propose(summary: string, commands: unknown[], stagingScenePaths: string[] = []) {
-    return proposeEdit(EditProposalSchema.parse({ summary, commands, stagingScenePaths }));
+  function propose(
+    summary: string,
+    commands: unknown[],
+    stagingScenePaths: string[] = [],
+    supersedesCardId?: string,
+  ) {
+    return proposeEdit(
+      EditProposalSchema.parse({ summary, commands, stagingScenePaths }),
+      supersedesCardId,
+    );
   }
   function take(
-    p: { summary: string; clipId: string; takeId: string; label: string },
+    p: {
+      summary: string;
+      clipId: string;
+      takeId: string;
+      label: string;
+      supersedesCardId?: string | undefined;
+    },
     payload: ClipPayload,
     stagingScenePaths: string[] = [],
   ) {
@@ -416,6 +435,7 @@ export async function videoTool(
         { type: 'switch_take', clipId: p.clipId, takeId: p.takeId },
       ],
       stagingScenePaths,
+      p.supersedesCardId,
     );
   }
   switch (name) {
@@ -677,7 +697,9 @@ export async function videoTool(
         proposeAudioPackage(editor, VideoToolSchemas[name].input.parse(input)),
       );
     case 'propose_portrait_reflow': {
-      const { summary, clipIds, defaultFit } = VideoToolSchemas[name].input.parse(input);
+      const { summary, clipIds, defaultFit, supersedesCardId } =
+        VideoToolSchemas[name].input.parse(input);
+      if (supersedesCardId !== undefined) editor.resolveOpenCard(supersedesCardId, 'supersede');
       const clips = work.tracks.flatMap((track) => track.clips);
       const known = new Set(clips.map(({ id }) => id));
       const missing = clipIds?.filter((id) => !known.has(id));
@@ -696,39 +718,58 @@ export async function videoTool(
         throw new Error(`${reason}（warningCount: ${warnings.length}）`);
       }
       return VideoToolSchemas[name].output.parse({
-        ...propose(summary ?? '竖屏布局重排', commands),
+        ...propose(summary ?? '竖屏布局重排', commands, [], supersedesCardId),
         warningCount: warnings.length,
       });
     }
     case 'propose_silent_pacing': {
-      const { summary, cpm } = VideoToolSchemas[name].input.parse(input);
+      const { summary, cpm, supersedesCardId } = VideoToolSchemas[name].input.parse(input);
+      if (supersedesCardId !== undefined) editor.resolveOpenCard(supersedesCardId, 'supersede');
       const commands = buildSilentPacingCommands(work, cpm);
       if (!commands.length) throw new Error('没有需要调整时长的静音台词');
       return VideoToolSchemas[name].output.parse({
-        ...propose(summary ?? '调整静音台词阅读时长', commands),
+        ...propose(summary ?? '调整静音台词阅读时长', commands, [], supersedesCardId),
         updatedClipCount: commands.length,
       });
     }
     case 'propose_trim_capture_idles': {
-      const { summary, clipId } = VideoToolSchemas[name].input.parse(input);
+      const { summary, clipId, supersedesCardId } = VideoToolSchemas[name].input.parse(input);
+      if (supersedesCardId !== undefined) editor.resolveOpenCard(supersedesCardId, 'supersede');
       const { commands, trimmedSpanCount } = await planCaptureIdleTrim(editor, clipId, request);
       if (editor.repo.work !== work) throw new Error('读取等待区间时作品已更新，请重试');
       request.throwIfAborted();
       if (!commands.length) throw new Error('当前录屏取段中没有可裁剪的等待区间');
       return VideoToolSchemas[name].output.parse({
-        ...propose(summary ?? '裁剪录屏等待区间', commands),
+        ...propose(summary ?? '裁剪录屏等待区间', commands, [], supersedesCardId),
         trimmedSpanCount,
       });
     }
-    case 'propose_timeline_edit':
-      return proposeEdit(VideoToolSchemas[name].input.parse(input));
+    case 'withdraw_change_card': {
+      const { cardId, reason } = VideoToolSchemas.withdraw_change_card.input.parse(input);
+      const withdrawn = editor.withdraw(cardId, reason);
+      return VideoToolSchemas.withdraw_change_card.output.parse({
+        cardId: withdrawn.cardId,
+        shortId: formatShortCardId(withdrawn.cardId),
+        status: 'withdrawn',
+        reason: withdrawn.withdrawnReason ?? reason,
+      });
+    }
+    case 'propose_timeline_edit': {
+      const { supersedesCardId, ...proposal } = VideoToolSchemas[name].input.parse(input);
+      return proposeEdit(proposal, supersedesCardId);
+    }
     case 'propose_effect': {
-      const { summary, edit } = VideoToolSchemas[name].input.parse(input);
-      return propose(summary, [
-        edit.kind === 'effect'
-          ? { type: 'add_effect', clipId: edit.clipId, effect: edit.effect }
-          : { type: 'add_transition', transition: edit.transition },
-      ]);
+      const { summary, edit, supersedesCardId } = VideoToolSchemas[name].input.parse(input);
+      return propose(
+        summary,
+        [
+          edit.kind === 'effect'
+            ? { type: 'add_effect', clipId: edit.clipId, effect: edit.effect }
+            : { type: 'add_transition', transition: edit.transition },
+        ],
+        [],
+        supersedesCardId,
+      );
     }
     case 'propose_primitive_scene': {
       const p = VideoToolSchemas[name].input.parse(input);
@@ -757,6 +798,7 @@ export async function videoTool(
         };
       }
       const p = VideoToolSchemas.propose_custom_scene.input.parse(sceneInput);
+      if (p.supersedesCardId !== undefined) editor.resolveOpenCard(p.supersedesCardId, 'supersede');
       const track = p.trackId
         ? work.tracks.find((t) => t.id === p.trackId)
         : work.tracks.find((t) => t.kind === 'main');
@@ -825,7 +867,13 @@ export async function videoTool(
         };
         if (p.clipId) {
           const { card } = take(
-            { summary: p.summary, clipId: p.clipId, takeId: p.takeId, label: p.label },
+            {
+              summary: p.summary,
+              clipId: p.clipId,
+              takeId: p.takeId,
+              label: p.label,
+              supersedesCardId: p.supersedesCardId,
+            },
             payload,
             [stagingPath],
           );
@@ -851,7 +899,10 @@ export async function videoTool(
             ],
             stagingScenePaths: [stagingPath],
           }),
-          name === 'propose_scene_template' ? { exclusiveMainClipId: clipId } : {},
+          {
+            ...(name === 'propose_scene_template' ? { exclusiveMainClipId: clipId } : {}),
+            supersedesCardId: p.supersedesCardId,
+          },
         );
         return VideoToolSchemas[name].output.parse({ stagingPath, card });
       } catch (error) {
@@ -869,6 +920,7 @@ export async function videoTool(
     }
     case 'propose_storyboard_draft': {
       const p = VideoToolSchemas.propose_storyboard_draft.input.parse(input);
+      if (p.supersedesCardId !== undefined) editor.resolveOpenCard(p.supersedesCardId, 'supersede');
       const pack = findDirectorPack(p.packId);
       if (!pack) throw new Error('未知导演风格套件：' + p.packId);
 
@@ -1108,7 +1160,10 @@ export async function videoTool(
 
         const card = editor.propose(
           EditProposalSchema.parse({ summary: p.summary, commands, stagingScenePaths }),
-          audioDrafts.size ? { audioDrafts } : {},
+          {
+            ...(audioDrafts.size ? { audioDrafts } : {}),
+            supersedesCardId: p.supersedesCardId,
+          },
         );
         return VideoToolSchemas.propose_storyboard_draft.output.parse({
           packId: p.packId,
@@ -1360,6 +1415,7 @@ export async function videoTool(
             summary: p.summary,
             ...(p.speed !== undefined && { speed: p.speed }),
             ...(p.retimeStrategy && { retimeStrategy: p.retimeStrategy }),
+            ...(p.supersedesCardId !== undefined && { supersedesCardId: p.supersedesCardId }),
           };
           return 'clipId' in p
             ? VideoToolSchemas.synthesize_narration.output.parse(

@@ -344,3 +344,42 @@ it('智能体不能借新增片段设置定稿锁或指定素材授权状态', (
     '智能体不得指定素材授权状态',
   );
 });
+
+it('全部 propose_* 工具均接受可选 supersedesCardId，withdraw_change_card 校验卡号和撤回原因', () => {
+  const proposeTools = Object.keys(VideoToolSchemas).filter((name) => name.startsWith('propose_'));
+  expect(proposeTools).toHaveLength(11);
+  expect(Object.keys(VideoToolSchemas)).toHaveLength(29);
+  expect(
+    VideoToolSchemas.propose_timeline_edit.input.parse({
+      summary: '替换旧卡',
+      commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
+      supersedesCardId: '84152d98',
+    }).supersedesCardId,
+  ).toBe('84152d98');
+  expect(
+    VideoToolSchemas.propose_portrait_reflow.input.parse({
+      supersedesCardId: '#84152d98',
+    }).supersedesCardId,
+  ).toBe('#84152d98');
+  expect(
+    VideoToolSchemas.propose_silent_pacing.input.parse({
+      supersedesCardId: '84152d98-1111-4000-8000-000000000001',
+    }).supersedesCardId,
+  ).toBe('84152d98-1111-4000-8000-000000000001');
+
+  const withdraw = VideoToolSchemas.withdraw_change_card;
+  expect(withdraw.input.parse({ cardId: '84152d98', reason: ' 改用新分镜方案 ' })).toEqual({
+    cardId: '84152d98',
+    reason: '改用新分镜方案',
+  });
+  expect(withdraw.input.safeParse({ cardId: '84152d98', reason: '   ' }).success).toBe(false);
+  expect(withdraw.input.safeParse({ cardId: '', reason: '作废' }).success).toBe(false);
+  expect(
+    withdraw.output.parse({
+      cardId: '84152d98-1111-4000-8000-000000000001',
+      shortId: '#84152d98',
+      status: 'withdrawn',
+      reason: '作废',
+    }).status,
+  ).toBe('withdrawn');
+});

@@ -989,3 +989,116 @@ it('AI 设置面板展示内置适配、待准备适配器与缺失 CLI 诊断�
     buttons.mockRestore();
   }
 });
+
+it('修改卡显示 #8位短ID；被取代和已撤回卡折叠成灰色单行且无审批按钮，不计入全部接受', () => {
+  const base = fixture('base');
+  const sample = base.session.messages
+    .flatMap((m) => m.items)
+    .find((it) => it.kind === 'modification');
+  if (!sample) throw new Error('缺少示例修改卡');
+
+  const supersededCard: Card = {
+    ...sample.card,
+    cardId: '84152d98-aaaa-4000-8000-000000000001',
+    summary: '旧版标题排版',
+    status: 'superseded',
+    supersededByCardId: 'b84caf67-bbbb-4000-8000-000000000002',
+  };
+  const withdrawnCard: Card = {
+    ...sample.card,
+    cardId: 'deadbeef-cccc-4000-8000-000000000003',
+    summary: '作废的过场动画',
+    status: 'withdrawn',
+    withdrawnReason: '与旁白节拍冲突',
+  };
+  const activeA: Card = {
+    ...sample.card,
+    cardId: 'b84caf67-bbbb-4000-8000-000000000002',
+    summary: '修正版标题排版',
+    status: 'pending',
+    supersedesCardId: supersededCard.cardId,
+  };
+  const activeB: Card = {
+    ...sample.card,
+    cardId: '11223344-dddd-4000-8000-000000000004',
+    summary: '补充底乐与闪避',
+    status: 'pending',
+  };
+
+  // 仅剩 1 张待审卡 + 2 张失效卡时，不显示「全部接受」。
+  const singlePendingHtml = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      messages: [
+        {
+          id: 'turn-single',
+          role: 'agent',
+          items: [
+            { kind: 'modification', card: supersededCard },
+            { kind: 'modification', card: withdrawnCard },
+            { kind: 'modification', card: activeA },
+          ],
+        },
+      ],
+    },
+  });
+  expect(singlePendingHtml).toContain('#84152d98 已被 #b84caf67 取代');
+  expect(singlePendingHtml).toContain('#deadbeef 已撤回：与旁白节拍冲突');
+  expect(singlePendingHtml).toContain('#b84caf67');
+  expect(singlePendingHtml).toContain('修正版标题排版');
+  expect(singlePendingHtml).not.toContain('全部接受');
+  expect(singlePendingHtml).toContain('data-status="superseded"');
+  expect(singlePendingHtml).toContain('data-status="withdrawn"');
+
+  // 被取代与已撤回卡单独渲染时默认折叠、无接受/拒绝/试看按钮，展开后可见原提案明细。
+  const supersededHtml = renderToStaticMarkup(
+    <ModificationCardView card={supersededCard} previewId={undefined} send={send} />,
+  );
+  expect(supersededHtml).toContain('#84152d98 已被 #b84caf67 取代');
+  expect(supersededHtml).toContain('aria-expanded="false"');
+  expect(supersededHtml).not.toContain('>接受<');
+  expect(supersededHtml).not.toContain('>拒绝<');
+  expect(supersededHtml).not.toContain('>试看<');
+
+  const withdrawnHtml = renderToStaticMarkup(
+    <ModificationCardView card={withdrawnCard} previewId={undefined} send={send} />,
+  );
+  expect(withdrawnHtml).toContain('#deadbeef 已撤回：与旁白节拍冲突');
+  expect(withdrawnHtml).toContain('aria-expanded="false"');
+  expect(withdrawnHtml).not.toContain('>接受<');
+  expect(withdrawnHtml).not.toContain('>拒绝<');
+
+  // 展开态下可查看原提案摘要与命令明细。
+  vi.mocked(React.useState)
+    .mockImplementationOnce(() => [false, vi.fn()])
+    .mockImplementationOnce(() => [true, vi.fn()]);
+  const expandedSupersededHtml = renderToStaticMarkup(
+    <ModificationCardView card={supersededCard} previewId={undefined} send={send} />,
+  );
+  expect(expandedSupersededHtml).toContain('aria-expanded="true"');
+  expect(expandedSupersededHtml).toContain('原提案：旧版标题排版');
+
+  // 2 张待审卡 + 2 张失效卡时，「全部接受」只计真正待审的 2 张。
+  const twoPendingHtml = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      messages: [
+        {
+          id: 'turn-multi',
+          role: 'agent',
+          items: [
+            { kind: 'modification', card: supersededCard },
+            { kind: 'modification', card: withdrawnCard },
+            { kind: 'modification', card: activeA },
+            { kind: 'modification', card: activeB },
+          ],
+        },
+      ],
+    },
+  });
+  expect(twoPendingHtml).toContain('有 2 张待审修改卡');
+  expect(twoPendingHtml).toContain('全部接受 (2)');
+  expect(twoPendingHtml).toContain('#11223344');
+});

@@ -52,6 +52,18 @@
   word-break: break-word;
 }
 
+.shortId {
+  flex: none;
+  margin-top: 1px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  font: 10.5px/1.35 var(--ui-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .blockedNote {
   display: flex;
   align-items: flex-start;
@@ -344,7 +356,16 @@
   color: var(--ui-success);
 }
 
-.compactIcon[data-status='rejected'] {
+.compactIcon[data-status='rejected'],
+.compactIcon[data-status='superseded'],
+.compactIcon[data-status='withdrawn'] {
+  color: var(--ui-muted);
+}
+
+.compactShortId {
+  flex: none;
+  font: 10.5px/1.2 var(--ui-mono);
+  font-variant-numeric: tabular-nums;
   color: var(--ui-muted);
 }
 
@@ -357,8 +378,31 @@
   white-space: nowrap;
 }
 
-.compactRow[data-status='rejected'] .compactSummary {
+.compactRow[data-status='rejected'] .compactSummary,
+.compactRow[data-status='superseded'] .compactSummary,
+.compactRow[data-status='withdrawn'] .compactSummary {
   color: var(--ui-muted);
+}
+
+.compactRow[data-status='superseded'],
+.compactRow[data-status='withdrawn'] {
+  border-radius: 7px;
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line);
+}
+
+.invalidatedDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 6px 6px;
+}
+
+.invalidatedSummary {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ui-muted);
+  padding: 2px 4px 0;
 }
 
 .compactCount,

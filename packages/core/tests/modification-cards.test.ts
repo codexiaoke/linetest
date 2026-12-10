@@ -8,7 +8,9 @@ import {
   previewModificationCard,
   reconcilePendingCards,
   rejectModificationCard,
+  supersedeModificationCard,
   tuneModificationCard,
+  withdrawModificationCard,
   WorkHistoryEngine,
 } from '../src/index.js';
 import { clip, getClip, track, work } from './fixtures.js';
@@ -200,4 +202,43 @@ it('定稿冲突与失效引用分别处理，有锁也会校验卡内后续命�
   });
   expect(() => createModificationCard(locked, 'invalid', proposal)).toThrow(/找不到片段/);
   expect(getClip(locked, 'a').range.startTick).toBe(0);
+});
+
+it('取代与撤回仅令待审卡转为终态，不可再试看、调参、接受或随解锁复活', () => {
+  const first = createModificationCard(doc, '84152d98-0000-4000-8000-000000000001', move('a', 60));
+  const second = createModificationCard(
+    doc,
+    'b84caf67-0000-4000-8000-000000000002',
+    move('b', 180),
+  );
+  const superseded = supersedeModificationCard(first, second.cardId);
+  expect(superseded.status).toBe('superseded');
+  expect(superseded.supersededByCardId).toBe(second.cardId);
+
+  const withdrawn = withdrawModificationCard(second, '  字幕位置重做  ');
+  expect(withdrawn.status).toBe('withdrawn');
+  expect(withdrawn.withdrawnReason).toBe('字幕位置重做');
+
+  for (const terminal of [superseded, withdrawn]) {
+    expect(() => acceptModificationCard(doc, terminal)).toThrow();
+    expect(() => previewModificationCard(doc, terminal)).toThrow();
+    expect(() => rejectModificationCard(terminal)).toThrow();
+    expect(() => supersedeModificationCard(terminal, 'next-card')).toThrow();
+    expect(() => withdrawModificationCard(terminal, '重复撤回')).toThrow();
+  }
+  expect(() => supersedeModificationCard(first, first.cardId)).toThrow(/不能取代自身/);
+  expect(() => withdrawModificationCard(first, '   ')).toThrow(/撤回原因不能为空/);
+
+  const locked = executeWorkCommand(doc, { type: 'lock_clip', clipId: 'a' });
+  expect(reconcilePendingCards(locked, [superseded, withdrawn]).map((c) => c.status)).toEqual([
+    'superseded',
+    'withdrawn',
+  ]);
+  expect(reconcilePendingCards(doc, [superseded, withdrawn]).map((c) => c.status)).toEqual([
+    'superseded',
+    'withdrawn',
+  ]);
+  // 作品对象全程未被修改。
+  expect(getClip(doc, 'a').range.startTick).toBe(0);
+  expect(getClip(doc, 'b').range.startTick).toBe(100);
 });

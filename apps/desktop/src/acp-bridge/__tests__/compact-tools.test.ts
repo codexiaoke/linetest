@@ -64,6 +64,7 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
     expect(result.structuredContent).toEqual({
       card: {
         cardId: 'card-1',
+        shortId: '#card-1',
         status: 'accepted',
         summary: '批量配音并联动主画',
         commandCount: 2,
@@ -172,6 +173,7 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
       thumbnail: true,
       card: {
         cardId: 'card-img-1',
+        shortId: '#card-img',
         status: 'pending',
         summary: '将生成图片加入时间轴',
         commandCount: 1,
@@ -202,5 +204,47 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
     expect(sanitized.uint8OverJson).toBe('[binary omitted: 128 bytes]');
     expect(sanitized.hugeB64).toBe('[base64 omitted: 5000 chars]');
     expect(sanitized.normalList).toEqual([{ id: 'image:1', title: 'Server rack' }]);
+  });
+
+  it('修改卡回执携带与界面一致的 #8位短ID 及取代关系，精简 MCP Schema 暴露 supersedesCardId', () => {
+    const replacement = ModificationCardSchema.parse({
+      cardId: 'b84caf67-1111-4000-8000-000000000002',
+      status: 'pending',
+      summary: '修正版字幕位置',
+      supersedesCardId: '84152d98-1111-4000-8000-000000000001',
+      commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
+      tunableParams: [],
+      stagingScenePaths: [],
+    });
+    const receipt = buildCompactMcpToolResult({ card: replacement });
+    expect(receipt.structuredContent).toEqual({
+      card: {
+        cardId: 'b84caf67-1111-4000-8000-000000000002',
+        shortId: '#b84caf67',
+        status: 'pending',
+        summary: '修正版字幕位置',
+        commandCount: 1,
+        affectedClipIds: [],
+        supersedesCardId: '84152d98-1111-4000-8000-000000000001',
+        supersedesShortId: '#84152d98',
+      },
+    });
+
+    for (const toolName of [
+      'propose_timeline_edit',
+      'propose_primitive_scene',
+      'propose_effect',
+      'propose_storyboard_draft',
+    ] as const) {
+      const schema = z.toJSONSchema(mcpInputSchemaFor(toolName)) as {
+        properties?: Record<string, unknown>;
+      };
+      expect(schema.properties).toHaveProperty('supersedesCardId');
+    }
+    const withdrawSchema = z.toJSONSchema(mcpInputSchemaFor('withdraw_change_card')) as {
+      properties?: Record<string, unknown>;
+    };
+    expect(withdrawSchema.properties).toHaveProperty('cardId');
+    expect(withdrawSchema.properties).toHaveProperty('reason');
   });
 });

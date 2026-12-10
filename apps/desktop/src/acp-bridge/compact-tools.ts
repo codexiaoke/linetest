@@ -1,4 +1,9 @@
-import { VideoToolSchemas, type ModificationCard, type VideoToolName } from '@linetest/contracts';
+import {
+  formatShortCardId,
+  VideoToolSchemas,
+  type ModificationCard,
+  type VideoToolName,
+} from '@linetest/contracts';
 import { z } from 'zod';
 
 const TIMELINE_COMMAND_TYPES = [
@@ -69,12 +74,22 @@ const COMPACT_MCP_INPUTS: Partial<Record<VideoToolName, z.ZodType>> = {
       .min(1),
     tunableParams: z.array(z.record(z.string(), z.unknown())).optional(),
     stagingScenePaths: z.array(z.string()).optional(),
+    supersedesCardId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('返修旧待审卡时传入完整 cardId 或 8 位短 ID 取代旧卡'),
   }),
   propose_primitive_scene: z.object({
     summary: z.string().min(1),
     clipId: z.string().min(1),
     takeId: z.string().min(1),
     label: z.string().min(1),
+    supersedesCardId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('返修旧待审卡时传入完整 cardId 或 8 位短 ID 取代旧卡'),
     scene: z.object({
       kind: z.literal('primitive_scene'),
       objects: z
@@ -104,6 +119,11 @@ const COMPACT_MCP_INPUTS: Partial<Record<VideoToolName, z.ZodType>> = {
       .describe(
         'kind="effect" 传 clipId + effect；kind="transition" 传 transition；详细字段见 get_editing_guide({ topic: "primitives" })',
       ),
+    supersedesCardId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('返修旧待审卡时传入完整 cardId 或 8 位短 ID 取代旧卡'),
   }),
   propose_storyboard_draft: z.object({
     summary: z.string().min(1).describe('粗剪修改卡摘要'),
@@ -138,6 +158,11 @@ const COMPACT_MCP_INPUTS: Partial<Record<VideoToolName, z.ZodType>> = {
       )
       .min(1)
       .max(8),
+    supersedesCardId: z
+      .string()
+      .min(1)
+      .optional()
+      .describe('返修旧待审卡时传入完整 cardId 或 8 位短 ID 取代旧卡'),
   }),
 };
 
@@ -171,14 +196,20 @@ export function formatToolInputError(name: VideoToolName, error: z.ZodError): st
   return `工具 ${name} 参数校验失败：${details}。${hint}`;
 }
 
-/** 面向模型上下文的极简修改卡回执，省略庞大的命令与逐词时间轴回显。 */
+/** 面向模型上下文的极简修改卡回执，携带与界面一致的短 ID，省略庞大的命令与逐词时间轴回显。 */
 export interface CompactCardReceipt {
   cardId: string;
+  shortId: string;
   status: ModificationCard['status'];
   summary: string;
   commandCount: number;
   affectedClipIds: string[];
   stagingScenePaths?: string[];
+  supersedesCardId?: string;
+  supersedesShortId?: string;
+  supersededByCardId?: string;
+  supersededByShortId?: string;
+  withdrawnReason?: string;
 }
 
 function collectAffectedClipIds(card: ModificationCard): string[] {
@@ -198,6 +229,7 @@ function collectAffectedClipIds(card: ModificationCard): string[] {
 export function compactModificationCard(card: ModificationCard): CompactCardReceipt {
   return {
     cardId: card.cardId,
+    shortId: formatShortCardId(card.cardId),
     status: card.status,
     summary: card.summary,
     commandCount: card.commands.length,
@@ -205,6 +237,19 @@ export function compactModificationCard(card: ModificationCard): CompactCardRece
     ...(card.stagingScenePaths.length > 0
       ? { stagingScenePaths: [...card.stagingScenePaths] }
       : {}),
+    ...(card.supersedesCardId
+      ? {
+          supersedesCardId: card.supersedesCardId,
+          supersedesShortId: formatShortCardId(card.supersedesCardId),
+        }
+      : {}),
+    ...(card.supersededByCardId
+      ? {
+          supersededByCardId: card.supersededByCardId,
+          supersededByShortId: formatShortCardId(card.supersededByCardId),
+        }
+      : {}),
+    ...(card.withdrawnReason ? { withdrawnReason: card.withdrawnReason } : {}),
   };
 }
 

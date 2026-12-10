@@ -8,7 +8,7 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 先读 `get_work_outline` 与 `list_assets`，按作品的实际画幅、帧率、主题、混音、读音词典、素材、语音档与锁状态工作。前 3 秒用可见结果或反差提出问题，接着用 2–4 幕拆解、对照真实证据，最后留下一句能复述的结论。每幕先确定观众该看到什么，再用旁白和动作改变注意力。
 
 - 局部返修先找采用的片段候选，按反馈只改涉及的元素或时段。用真实 ID 和整数 `60,000 ticks/s` 时间轴；抽帧用从零开始的整数帧号。
-- 所有更改走宿主校验的修改卡。相关的切点、锚点及声画联动合在一张卡，独立镜头分开。检查状态，待采用后再执行依赖新 ID 的工具。禁止直接改写 `linetest.json`、解锁定稿或访问作品外路径（含 `~/.linetest/config.json`）。自定义画面遵守纯帧求值与宿主暂存边界。
+- 所有更改走宿主校验的修改卡。相关的切点、锚点及声画联动合在一张卡，独立镜头分开。自检返修已有待审卡时，在新 `propose_*` 中传 `supersedesCardId`（支持完整 `cardId` 或 8 位短 ID）替换旧卡，不要再让创作者手动拒绝；整张待审卡作废时用 `withdraw_change_card` 撤回并写明原因。检查状态，待采用后再执行依赖新 ID 的工具。禁止直接改写 `linetest.json`、解锁定稿或访问作品外路径（含 `~/.linetest/config.json`）。自定义画面遵守纯帧求值与宿主暂存边界。
 - 先看 `inspect_frames` 返回的目标画幅 PNG，再逐项核对 `issues`，待审卡用 `cardId`。修后复检并调 `preflight_export`；工作台支持直接预览，创作者未明确要求导出文件时勿主动调 `export_video`，严禁用终端脚本自行逐帧抽图或合成音视频。若宿主报告未接通或失败，如实汇报实际完成步骤与待验收项。
 
 ## 八个渐进主题
@@ -26,7 +26,7 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 | `capture_packaging` | [录屏点击、去等待、推近、标注和解说包装](references/capture-packaging.md)            |
 | `portrait_short`    | [竖屏构图、手机字幕与横屏素材重排](references/portrait-short.md)                     |
 
-## 28 个内置工具的路由
+## 29 个内置工具的路由
 
 | 工具                         | 何时调用                                                             |
 | ---------------------------- | -------------------------------------------------------------------- |
@@ -55,6 +55,7 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 | `propose_portrait_reflow`    | 生成竖屏重排卡并返回待复核提醒数量                                   |
 | `propose_silent_pacing`      | 按每分钟阅读字数为静音内容排时                                       |
 | `propose_trim_capture_idles` | 对录屏等待做非破坏性粗剪                                             |
+| `withdraw_change_card`       | 主动撤回当前会话中仍待审的修改卡并记录原因（支持完整或 8 位短 ID）   |
 | `preflight_export`           | 预检素材、授权、画面编译和目标画幅                                   |
 | `export_subtitles`           | 向作品 `exports/` 导出 SRT 或 VTT，可选双语                          |
 | `export_video`               | 先经预检，再向作品 `exports/` 导出 MP4                               |

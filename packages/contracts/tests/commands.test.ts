@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   EditProposalSchema,
+  formatShortCardId,
   ModificationCardSchema,
   ProposedCommandSchema,
   TunableParamSchema,
@@ -75,6 +76,40 @@ it.each([
 it.each(['pending', 'blocked_by_lock', 'accepted', 'rejected'])('修改卡支持审阅状态 %s', (status) =>
   expect(ModificationCardSchema.parse({ ...card, status }).status).toBe(status),
 );
+it('修改卡支持已被取代与已撤回终态并校验必填元信息及短 ID 格式', () => {
+  expect(formatShortCardId('84152d98-1234-4567-89ab-cdef01234567')).toBe('#84152d98');
+  expect(formatShortCardId('card-1')).toBe('#card-1');
+
+  const superseded = ModificationCardSchema.parse({
+    ...card,
+    cardId: '84152d98-1234-4567-89ab-cdef01234567',
+    status: 'superseded',
+    supersededByCardId: 'b84caf67-1234-4567-89ab-cdef01234567',
+  });
+  expect(superseded.status).toBe('superseded');
+  expect(superseded.supersededByCardId).toBe('b84caf67-1234-4567-89ab-cdef01234567');
+  expect(ModificationCardSchema.safeParse({ ...card, status: 'superseded' }).success).toBe(false);
+  expect(
+    ModificationCardSchema.safeParse({
+      ...card,
+      status: 'superseded',
+      supersededByCardId: card.cardId,
+    }).success,
+  ).toBe(false);
+
+  const withdrawn = ModificationCardSchema.parse({
+    ...card,
+    status: 'withdrawn',
+    withdrawnReason: '画面构图重叠，已作废',
+  });
+  expect(withdrawn.status).toBe('withdrawn');
+  expect(withdrawn.withdrawnReason).toBe('画面构图重叠，已作废');
+  expect(ModificationCardSchema.safeParse({ ...card, status: 'withdrawn' }).success).toBe(false);
+  expect(
+    ModificationCardSchema.safeParse({ ...card, status: 'withdrawn', withdrawnReason: '   ' })
+      .success,
+  ).toBe(false);
+});
 it('滑块、枚举与开关绑定到实际命令字段', () => {
   const base = { id: 'p', label: '试听', commandIndex: 0 };
   const param = { ...base, kind: 'toggle', fieldPath: ['effect', 'showClicks'], value: true };

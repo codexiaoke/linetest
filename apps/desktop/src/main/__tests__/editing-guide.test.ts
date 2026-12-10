@@ -22,6 +22,8 @@ const TOPIC_TERMS: Record<EditingGuideTopic, string[]> = {
     'batch_synthesize_narration',
     'propose_audio_package',
     'preflight_export',
+    'supersedesCardId',
+    'withdraw_change_card',
     'secondaryText',
     'subtitleStyle: "cinema"',
     'linetest.json',
@@ -53,7 +55,16 @@ const TOPIC_TERMS: Record<EditingGuideTopic, string[]> = {
     ...BGM_PRESET_CATALOG.map(({ id }) => id),
     ...SFX_PRESET_CATALOG.map(({ id }) => id),
   ],
-  layout_qa: ['inspect_frames', 'cardId', 'PNG', 'issues', 'text_truncated', 'outside_safe_area'],
+  layout_qa: [
+    'inspect_frames',
+    'cardId',
+    'supersedesCardId',
+    'withdraw_change_card',
+    'PNG',
+    'issues',
+    'text_truncated',
+    'outside_safe_area',
+  ],
   capture_packaging: [
     'inspect_clip',
     'propose_trim_capture_idles',
@@ -126,6 +137,8 @@ it('首轮引导保留边界和关键工具，中文篇幅受控', () => {
     'propose_portrait_reflow',
     'propose_silent_pacing',
     'propose_trim_capture_idles',
+    'supersedesCardId',
+    'withdraw_change_card',
   ];
   const boundaries = [
     '修改卡',

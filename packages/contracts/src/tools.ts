@@ -62,7 +62,17 @@ export type ExportPreflightIssue = z.infer<typeof ExportPreflightIssueSchema>;
 /** 导出前统一预检结果。 */
 export type ExportPreflight = z.infer<typeof ExportPreflightSchema>;
 
-const takeProposal = { summary: IdSchema, clipId: IdSchema, takeId: IdSchema, label: IdSchema };
+/** 可选参数：以本次新卡取代当前会话中一张仍待审的旧卡（支持完整 cardId 或 8 位短 ID）。 */
+const optionalSupersedes = {
+  supersedesCardId: IdSchema.optional(),
+};
+const takeProposal = {
+  summary: IdSchema,
+  clipId: IdSchema,
+  takeId: IdSchema,
+  label: IdSchema,
+  ...optionalSupersedes,
+};
 const layoutIssue = z.strictObject({
   kind: z.enum(['text_truncated', 'overlap', 'outside_safe_area', 'font_too_small']),
   elementIds: z.array(IdSchema),
@@ -333,12 +343,13 @@ export const VideoToolSchemas = {
   },
   propose_timeline_edit: {
     description:
-      '检查大纲、片段或画面后，按语义 ID 提交一组剪辑命令（60,000 ticks/s，支持增删移裁拆片段、新增轨道、切换画幅/候选、特效与转场等）。宿主生成待审修改卡，用户接受后才生效。',
-    input: EditProposalSchema,
+      '检查大纲、片段或画面后，按语义 ID 提交一组剪辑命令（60,000 ticks/s，支持增删移裁拆片段、新增轨道、切换画幅/候选、特效与转场等）。宿主生成待审修改卡，用户接受后才生效；返修旧待审卡时传 supersedesCardId 取代旧卡。',
+    input: EditProposalSchema.safeExtend(optionalSupersedes),
     output: proposedCard,
   },
   propose_primitive_scene: {
-    description: '为已有片段提议新的视觉原语候选，提交对象与动作。宿主生成待审修改卡。',
+    description:
+      '为已有片段提议新的视觉原语候选，提交对象与动作。宿主生成待审修改卡；返修旧待审卡时传 supersedesCardId 取代旧卡。',
     input: z.strictObject({ ...takeProposal, scene: PrimitiveSceneSchema }),
     output: proposedCard,
   },
@@ -358,6 +369,7 @@ export const VideoToolSchemas = {
       runtime: CustomSceneRuntimeSchema.default('svg'),
       code: z.string().min(1),
       props: z.record(z.string(), z.json()).default({}),
+      ...optionalSupersedes,
     }),
     output: z.strictObject({
       stagingPath: StagingScenePathSchema,
@@ -373,6 +385,7 @@ export const VideoToolSchemas = {
         z.strictObject({ kind: z.literal('effect'), clipId: IdSchema, effect: EffectSpecSchema }),
         z.strictObject({ kind: z.literal('transition'), transition: TransitionSpecSchema }),
       ]),
+      ...optionalSupersedes,
     }),
     output: proposedCard,
   },
@@ -394,6 +407,7 @@ export const VideoToolSchemas = {
       profileId: IdSchema.optional(),
       speed: SpeechProfileSchema.shape.speed,
       retimeStrategy: NarrationRetimeStrategySchema.optional(),
+      ...optionalSupersedes,
     }),
     output: z.strictObject({
       card: proposedCard.shape.card,
@@ -413,6 +427,7 @@ export const VideoToolSchemas = {
       speed: SpeechProfileSchema.shape.speed,
       retimeStrategy: NarrationRetimeStrategySchema.default('ripple'),
       syncVisualTrack: z.boolean().default(true),
+      ...optionalSupersedes,
     }),
     output: z.strictObject({
       card: proposedCard.shape.card,
@@ -446,6 +461,7 @@ export const VideoToolSchemas = {
           .max(32)
           .optional(),
         audioMix: WorkAudioMixConfigSchema.optional(),
+        ...optionalSupersedes,
       })
       .refine(
         (v) => Boolean(v.bgm || v.sfx?.length || v.audioMix),
@@ -464,6 +480,7 @@ export const VideoToolSchemas = {
       clipTitle: z.string().trim().min(1).optional(),
       durationTicks: TickSchema.positive().optional(),
       props: z.record(z.string(), z.json()).optional(),
+      ...optionalSupersedes,
     }),
     output: z.strictObject({
       stagingPath: StagingScenePathSchema,
@@ -501,6 +518,7 @@ export const VideoToolSchemas = {
         )
         .min(1)
         .max(8),
+      ...optionalSupersedes,
     }),
     output: z.strictObject({
       packId: DirectorPackIdSchema,
@@ -550,6 +568,7 @@ export const VideoToolSchemas = {
       summary: IdSchema.optional(),
       clipIds: z.array(IdSchema).min(1).optional(),
       defaultFit: TransformFitSchema.optional(),
+      ...optionalSupersedes,
     }),
     output: z.strictObject({
       card: proposedCard.shape.card,
@@ -561,6 +580,7 @@ export const VideoToolSchemas = {
     input: z.strictObject({
       summary: IdSchema.optional(),
       cpm: SilentReadingCpmSchema.optional(),
+      ...optionalSupersedes,
     }),
     output: z.strictObject({
       card: proposedCard.shape.card,
@@ -572,10 +592,25 @@ export const VideoToolSchemas = {
     input: z.strictObject({
       summary: IdSchema.optional(),
       clipId: IdSchema,
+      ...optionalSupersedes,
     }),
     output: z.strictObject({
       card: proposedCard.shape.card,
       trimmedSpanCount: z.int().nonnegative(),
+    }),
+  },
+  withdraw_change_card: {
+    description:
+      '主动撤回当前会话中仍处于待审状态的修改卡（支持完整 cardId 或 8 位短 ID）并记录原因。撤回只令待审卡失效，绝不会让任何改动生效。',
+    input: z.strictObject({
+      cardId: IdSchema,
+      reason: z.string().trim().min(1, '撤回原因不能为空').max(400),
+    }),
+    output: z.strictObject({
+      cardId: IdSchema,
+      shortId: z.string().min(1),
+      status: z.literal('withdrawn'),
+      reason: z.string().min(1),
     }),
   },
   preflight_export: {

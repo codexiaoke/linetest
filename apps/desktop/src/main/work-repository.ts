@@ -108,15 +108,25 @@ export class WorkRepository {
       throw error;
     }
   }
-  /** 固化副本在制卡成功前写好，卡与对应指纹在同一个 SQLite 事务内出现。 */
-  saveProposal(card: ModificationCard, message: ChatMessage, conversationId?: string) {
+  /** 固化副本在制卡成功前写好，卡、对应指纹及可选被取代卡更新在同一个 SQLite 事务内出现。 */
+  saveProposal(
+    card: ModificationCard,
+    message: ChatMessage,
+    conversationId?: string,
+    extraMessages: readonly ChatMessage[] = [],
+  ) {
     this.lock.assertOwned();
-    if (!card.stagingScenePaths.length) return this.index.saveMessage(message, conversationId);
+    if (!card.stagingScenePaths.length) {
+      this.index.saveMessage(message, conversationId);
+      for (const extra of extraMessages) this.index.saveMessage(extra, conversationId);
+      return;
+    }
     const files = freezeScenes(this.directory, card.cardId, card.stagingScenePaths);
     try {
       this.index.transaction(() => {
         this.index.saveStagedSnapshots(card.cardId, files);
         this.index.saveMessage(message, conversationId);
+        for (const extra of extraMessages) this.index.saveMessage(extra, conversationId);
       });
     } catch (error) {
       removeSnapshots(this.directory, files);

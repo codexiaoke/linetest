@@ -814,6 +814,7 @@ type NarrationDraftOptions = GenerateNarrationOptions & {
   summary?: string | undefined;
   text?: string | undefined;
   takeLabel?: string | undefined;
+  supersedesCardId?: string | undefined;
 };
 
 /** ACP 配音入口只将候选和排时打包成待审卡；定稿片段不会触发外部合成。 */
@@ -828,6 +829,9 @@ export async function synthesizeNarrationDraft(
   wordCount: number;
   audioAssetId?: string | undefined;
 }> {
+  if (options.supersedesCardId !== undefined) {
+    editor.resolveOpenCard(options.supersedesCardId, 'supersede');
+  }
   const { work, directory } = editor.repo;
   const { clip, take, payload } = narrationTarget(work, clipId);
   const text = options.text ?? payload.text;
@@ -846,7 +850,7 @@ export async function synthesizeNarrationDraft(
   if (clip.locks.locked) {
     const card = editor.propose(
       EditProposalSchema.parse({ summary, commands: narrationCommands(clip, nextTake, []) }),
-      { narrationClipIds: [clipId] },
+      { narrationClipIds: [clipId], supersedesCardId: options.supersedesCardId },
     );
     return {
       card,
@@ -876,6 +880,7 @@ export async function synthesizeNarrationDraft(
   const card = editor.propose(proposal, {
     narrationClipIds: [clipId],
     audioDrafts: new Map([[assetId, bytes]]),
+    supersedesCardId: options.supersedesCardId,
   });
   const registered = work.assets.find(({ sha256 }) => sha256 === digest);
   return { card, durationTicks, wordCount: words.length, audioAssetId: registered?.id ?? assetId };
@@ -885,6 +890,7 @@ type BatchNarrationOptions = GenerateNarrationOptions & {
   clipIds?: string[] | undefined;
   summary?: string | undefined;
   syncVisualTrack?: boolean;
+  supersedesCardId?: string | undefined;
 };
 
 /** 多句依时间轴顺序在同一草稿上排时，最终只提交一张包含声画及配音文件的修改卡。 */
@@ -893,6 +899,9 @@ export async function batchSynthesizeNarrationDraft(
   input: BatchNarrationOptions,
   injected?: NarrationSynthesizer,
 ) {
+  if (input.supersedesCardId !== undefined) {
+    editor.resolveOpenCard(input.supersedesCardId, 'supersede');
+  }
   const { work, directory } = editor.repo;
   const { domain } = editor;
   const options = {
@@ -991,7 +1000,11 @@ export async function batchSynthesizeNarrationDraft(
   const summary = redactSecretText(input.summary?.trim() || '批量合成旁白配音', input.profile);
   const proposal = EditProposalSchema.parse({ summary, commands });
   assertNarrationAnchorsPreserved(domain, work, draft, new Set(synthesizedClipIds));
-  const card = editor.propose(proposal, { narrationClipIds: synthesizedClipIds, audioDrafts });
+  const card = editor.propose(proposal, {
+    narrationClipIds: synthesizedClipIds,
+    audioDrafts,
+    supersedesCardId: input.supersedesCardId,
+  });
   return { card, synthesizedClipIds, durationByClip: Object.fromEntries(durations), visualSynced };
 }
 

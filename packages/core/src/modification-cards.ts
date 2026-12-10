@@ -170,7 +170,33 @@ export function rejectModificationCard(card: ModificationCard): ModificationCard
   return ModificationCardSchema.parse({ ...card, status: 'rejected' });
 }
 
-/** 创作者改变定稿状态后仅重算未决卡，已接受或拒绝的结果保持终态。 */
+/** 将未决修改卡标记为已被新版卡取代；仅令旧卡失效，绝不修改作品状态。 */
+export function supersedeModificationCard(
+  card: ModificationCard,
+  supersededByCardId: string,
+): ModificationCard {
+  requireOpen(card);
+  if (card.cardId === supersededByCardId) throw new Error('修改卡不能取代自身');
+  return ModificationCardSchema.parse({
+    ...card,
+    status: 'superseded',
+    supersededByCardId,
+  });
+}
+
+/** 将未决修改卡标记为已撤回并记录原因；仅令卡片失效，绝不修改作品状态。 */
+export function withdrawModificationCard(card: ModificationCard, reason: string): ModificationCard {
+  requireOpen(card);
+  const trimmed = reason.trim();
+  if (!trimmed) throw new Error('撤回原因不能为空');
+  return ModificationCardSchema.parse({
+    ...card,
+    status: 'withdrawn',
+    withdrawnReason: trimmed,
+  });
+}
+
+/** 创作者改变定稿状态后仅重算未决卡，已接受、拒绝、被取代或已撤回的结果保持终态。 */
 export function reconcilePendingCards(
   work: WorkDocument,
   cards: readonly ModificationCard[],

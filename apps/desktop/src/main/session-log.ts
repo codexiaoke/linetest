@@ -345,12 +345,57 @@ export class SessionLog {
     this.add('agent', nextPlan);
   }
 
+  /**
+   * 仅更新内存中已由外层事务落盘的消息，供原子多消息持久化在广播前同步视图。
+   */
+  applyMessageInMemory(message: ChatMessage) {
+    const i = this.state.messages.findIndex((m) => m.id === message.id);
+    if (i < 0) throw new Error('消息不存在');
+    this.state.messages[i] = ChatMessageSchema.parse(message);
+  }
+
   card(id: string) {
     for (const message of this.state.messages)
       for (const item of message.items)
         if (item.kind === 'modification' && item.card.cardId === id)
           return { message, card: item.card };
     throw new Error('修改卡不存在');
+  }
+
+  /**
+   * 按完整 cardId 或 8 位短 ID（可带 `#` 前缀）定位当前活跃会话中的修改卡。
+   * 当 8 位短 ID 在当前会话中匹配到多张卡时直接拒绝，防止误操作到其他卡。
+   */
+  resolveCard(
+    ref: string,
+    onMissing?: (normalized: string) => void,
+  ): { message: ChatMessage; card: ModificationCard } {
+    const normalized = ref.trim().replace(/^#/, '');
+    if (!normalized) throw new Error('修改卡 ID 不能为空');
+
+    const entries: { message: ChatMessage; card: ModificationCard }[] = [];
+    for (const message of this.state.messages) {
+      for (const item of message.items) {
+        if (item.kind === 'modification') entries.push({ message, card: item.card });
+      }
+    }
+
+    if (normalized.length === 8) {
+      const prefix = normalized.toLowerCase();
+      const matches = entries.filter(
+        ({ card }) => card.cardId.slice(0, 8).toLowerCase() === prefix,
+      );
+      if (matches.length === 1 && matches[0]) return matches[0];
+      if (matches.length > 1) {
+        throw new Error(`短 ID #${normalized} 匹配到多张修改卡，请提供完整 cardId`);
+      }
+    }
+
+    const exact = entries.find(({ card }) => card.cardId === normalized);
+    if (exact) return exact;
+
+    onMissing?.(normalized);
+    throw new Error(`修改卡不存在：${ref}`);
   }
 
   withCard(message: ChatMessage, card: ModificationCard): ChatMessage {

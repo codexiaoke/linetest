@@ -261,6 +261,15 @@
   color: var(--text-muted);
 }
 
+.footer-author {
+  color: var(--text-secondary);
+  transition: color 160ms ease;
+}
+
+.footer-author:hover {
+  color: var(--text);
+}
+
 .footer-links {
   display: flex;
   flex-wrap: wrap;

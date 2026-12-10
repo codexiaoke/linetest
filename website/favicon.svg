@@ -1,0 +1,232 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">
+  <defs>
+    <!-- 主片段青蓝外发光 -->
+    <filter id="clip-glow" x="-15%" y="-40%" width="130%" height="190%">
+      <feDropShadow dx="0" dy="10" stdDeviation="18" flood-color="#38bdf8" flood-opacity="0.42" />
+    </filter>
+    <!-- 播放头竖线柔光 -->
+    <filter id="line-glow" x="-300%" y="-6%" width="700%" height="114%">
+      <feGaussianBlur stdDeviation="7" result="blur" />
+      <feMerge>
+        <feMergeNode in="blur" />
+        <feMergeNode in="SourceGraphic" />
+      </feMerge>
+    </filter>
+    <!-- 播放头指针帽阴影 -->
+    <filter id="cap-shadow" x="-30%" y="-25%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="8" stdDeviation="9" flood-color="#020617" flood-opacity="0.55" />
+    </filter>
+
+    <clipPath id="tile-clip">
+      <rect x="100" y="100" width="824" height="824" rx="186" ry="186" />
+    </clipPath>
+
+    <linearGradient id="bg-base" x1="160" y1="100" x2="864" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e273b" />
+      <stop offset="48%" stop-color="#0f1524" />
+      <stop offset="100%" stop-color="#070a12" />
+    </linearGradient>
+
+    <radialGradient id="bg-aurora" cx="44%" cy="26%" r="64%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34" />
+      <stop offset="48%" stop-color="#6366f1" stop-opacity="0.11" />
+      <stop offset="100%" stop-color="#070a12" stop-opacity="0" />
+    </radialGradient>
+
+    <radialGradient id="bg-bottom-glow" cx="56%" cy="84%" r="48%">
+      <stop offset="0%" stop-color="#0ea5e9" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#070a12" stop-opacity="0" />
+    </radialGradient>
+
+    <linearGradient id="rim-stroke" x1="512" y1="100" x2="512" y2="924" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28" />
+      <stop offset="35%" stop-color="#bae6fd" stop-opacity="0.10" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.06" />
+    </linearGradient>
+
+    <linearGradient id="clip-top" x1="210" y1="360" x2="520" y2="470" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#334566" />
+      <stop offset="100%" stop-color="#22304a" />
+    </linearGradient>
+
+    <linearGradient id="clip-hero" x1="296" y1="504" x2="812" y2="632" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0284c7" />
+      <stop offset="46%" stop-color="#38bdf8" />
+      <stop offset="100%" stop-color="#80f4ff" />
+    </linearGradient>
+
+    <linearGradient id="clip-hero-top-sheen" x1="550" y1="504" x2="550" y2="572" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.36" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+
+    <linearGradient id="clip-audio" x1="212" y1="676" x2="620" y2="764" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1d2c44" />
+      <stop offset="100%" stop-color="#131e31" />
+    </linearGradient>
+
+    <linearGradient id="playhead-beam" x1="406" y1="264" x2="406" y2="836" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="52%" stop-color="#bae6fd" />
+      <stop offset="86%" stop-color="#38bdf8" stop-opacity="0.72" />
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.12" />
+    </linearGradient>
+
+    <linearGradient id="playhead-cap" x1="406" y1="202" x2="406" y2="310" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" />
+      <stop offset="100%" stop-color="#bae6fd" />
+    </linearGradient>
+  </defs>
+
+  <!-- 824x824 圆角超椭圆主底板 -->
+  <rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#bg-base)" />
+
+  <g clip-path="url(#tile-clip)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg-aurora)" />
+    <rect x="100" y="100" width="824" height="824" fill="url(#bg-bottom-glow)" />
+
+    <!-- 顶部微弱玻璃反光带 -->
+    <ellipse cx="512" cy="116" rx="340" ry="64" fill="#ffffff" opacity="0.045" />
+
+    <!-- 细微轨道分隔参考线 -->
+    <g stroke="#94a3b8" stroke-opacity="0.09" stroke-width="2">
+      <line x1="164" y1="322" x2="860" y2="322" />
+      <line x1="164" y1="484" x2="860" y2="484" />
+      <line x1="164" y1="652" x2="860" y2="652" />
+    </g>
+
+    <!-- 时间码刻度标尺 -->
+    <g stroke="#cbd5e1" stroke-linecap="round">
+      <line x1="224" y1="246" x2="224" y2="274" stroke-width="6" stroke-opacity="0.22" />
+      <line x1="286" y1="252" x2="286" y2="274" stroke-width="5" stroke-opacity="0.16" />
+      <line x1="348" y1="242" x2="348" y2="274" stroke-width="6" stroke-opacity="0.28" />
+      <line x1="472" y1="252" x2="472" y2="274" stroke-width="5" stroke-opacity="0.16" />
+      <line x1="534" y1="242" x2="534" y2="274" stroke-width="6" stroke-opacity="0.28" />
+      <line x1="596" y1="252" x2="596" y2="274" stroke-width="5" stroke-opacity="0.16" />
+      <line x1="658" y1="246" x2="658" y2="274" stroke-width="6" stroke-opacity="0.24" />
+      <line x1="720" y1="252" x2="720" y2="274" stroke-width="5" stroke-opacity="0.16" />
+      <line x1="782" y1="246" x2="782" y2="274" stroke-width="6" stroke-opacity="0.22" />
+    </g>
+
+    <!-- 上轨：辅助画面片段 -->
+    <rect
+      x="212"
+      y="354"
+      width="292"
+      height="104"
+      rx="32"
+      fill="url(#clip-top)"
+      stroke="#94a3b8"
+      stroke-opacity="0.26"
+      stroke-width="3"
+    />
+    <rect x="236" y="366" width="244" height="10" rx="5" fill="#ffffff" opacity="0.08" />
+
+    <rect
+      x="538"
+      y="354"
+      width="274"
+      height="104"
+      rx="32"
+      fill="url(#clip-top)"
+      fill-opacity="0.62"
+      stroke="#94a3b8"
+      stroke-opacity="0.18"
+      stroke-width="3"
+    />
+
+    <!-- 中轨：主成片高亮电光青轨道 + 内嵌播放三角 -->
+    <g filter="url(#clip-glow)">
+      <rect x="296" y="504" width="516" height="126" rx="40" fill="url(#clip-hero)" />
+      <rect x="300" y="508" width="508" height="60" rx="34" fill="url(#clip-hero-top-sheen)" />
+      <rect
+        x="297.5"
+        y="505.5"
+        width="513"
+        height="123"
+        rx="38.5"
+        fill="none"
+        stroke="#e0f2fe"
+        stroke-opacity="0.45"
+        stroke-width="3"
+      />
+    </g>
+    <!-- 播放三角徽记 -->
+    <path
+      d="M494 539 C494 533 500.6 529.4 505.8 532.5 L559 563.5 C564.1 566.5 564.1 573.9 559 576.9 L505.8 607.9 C500.6 611 494 607.4 494 601.4 Z"
+      fill="#06283d"
+      fill-opacity="0.86"
+    />
+
+    <!-- 下轨：配音 / 音频声波片段 -->
+    <rect
+      x="212"
+      y="676"
+      width="392"
+      height="92"
+      rx="30"
+      fill="url(#clip-audio)"
+      stroke="#7dd3fc"
+      stroke-opacity="0.34"
+      stroke-width="3"
+    />
+    <!-- 极简音频波形柱 -->
+    <g fill="#7dd3fc" fill-opacity="0.52">
+      <rect x="252" y="712" width="10" height="20" rx="5" />
+      <rect x="274" y="700" width="10" height="44" rx="5" />
+      <rect x="296" y="707" width="10" height="30" rx="5" />
+      <rect x="318" y="695" width="10" height="54" rx="5" />
+      <rect x="340" y="704" width="10" height="36" rx="5" />
+      <rect x="444" y="702" width="10" height="40" rx="5" />
+      <rect x="466" y="694" width="10" height="56" rx="5" />
+      <rect x="488" y="706" width="10" height="32" rx="5" />
+      <rect x="510" y="700" width="10" height="44" rx="5" />
+      <rect x="532" y="710" width="10" height="24" rx="5" />
+      <rect x="554" y="714" width="10" height="16" rx="5" />
+    </g>
+    <rect
+      x="636"
+      y="676"
+      width="176"
+      height="92"
+      rx="30"
+      fill="url(#clip-audio)"
+      fill-opacity="0.65"
+      stroke="#94a3b8"
+      stroke-opacity="0.18"
+      stroke-width="3"
+    />
+
+    <!-- 贯穿全轨的发光播放头竖线 -->
+    <g filter="url(#line-glow)">
+      <rect x="394" y="264" width="24" height="572" rx="12" fill="url(#playhead-beam)" />
+    </g>
+    <rect x="401" y="264" width="10" height="544" rx="5" fill="#ffffff" fill-opacity="0.92" />
+
+    <!-- 顶部立体棱面播放头指针帽 -->
+    <g filter="url(#cap-shadow)">
+      <path
+        d="M352 228 C352 212.5 364.5 200 380 200 L432 200 C447.5 200 460 212.5 460 228 L460 256 C460 264.5 456.2 272.5 449.7 277.9 L415.4 306.4 C409.9 311 402.1 311 396.6 306.4 L362.3 277.9 C355.8 272.5 352 264.5 352 256 Z"
+        fill="url(#playhead-cap)"
+      />
+      <path
+        d="M366 226 C366 218.8 371.8 213 379 213 L433 213 C440.2 213 446 218.8 446 226 L446 234 L366 234 Z"
+        fill="#ffffff"
+        opacity="0.72"
+      />
+    </g>
+  </g>
+
+  <!-- 精致内高光描边 -->
+  <rect
+    x="104"
+    y="104"
+    width="816"
+    height="816"
+    rx="182"
+    ry="182"
+    fill="none"
+    stroke="url(#rim-stroke)"
+    stroke-width="8"
+  />
+</svg>

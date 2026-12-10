@@ -112,6 +112,8 @@
       'cta.req': '查看全部发行版 ↗',
       'cta.note': '需要 macOS 13+（Apple Silicon · arm64）· Linetest-0.1.2-arm64.dmg',
       'footer.sub': '会说话，就会做视频',
+      'footer.author':
+        '由 <a class="footer-author" href="https://codexiaoke.com/" target="_blank" rel="noopener noreferrer">小柯 ↗</a> 创作',
       'footer.open': '怎么改片',
     },
     en: {
@@ -224,6 +226,8 @@
       'cta.req': 'All Releases ↗',
       'cta.note': 'Requires macOS 13+ (Apple Silicon · arm64) · Linetest-0.1.2-arm64.dmg',
       'footer.sub': 'If you can talk, you can make videos',
+      'footer.author':
+        'Made by <a class="footer-author" href="https://codexiaoke.com/" target="_blank" rel="noopener noreferrer">xiaoke ↗</a>',
       'footer.open': 'Editing',
     },
   };

@@ -6,6 +6,7 @@
 ## Directory Layout
 
 - [index.html](./index.html) — Semantic page skeleton (zero inline CSS/JS blocks).
+- `favicon.svg` / `favicon.ico` / `favicon-32x32.png` / `favicon-16x16.png` / `apple-touch-icon.png` — Brand favicon set derived from the official Linetest desktop app icon (`apps/desktop/build/icon.svg`).
 - [css/base.css](./css/base.css) — Palette tokens, typography, 60px top nav, language menu, buttons.
 - [css/hero.css](./css/hero.css) — Hero spotlight/parallax tiles and 1:1 Linetest desktop workbench (9 element cards, 5-track timeline with multi-take badges & waveforms, authentic Codex conversation stream).
 - [css/sections.css](./css/sections.css) — 6-column spotlight capability strip, open-format project tree, final CTA, footer.

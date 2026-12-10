@@ -52,7 +52,7 @@ const sceneRuntimeDeterminism = [
 ];
 
 export default tseslint.config(
-  { ignores: ['**/node_modules/**', '**/dist/**', '**/out/**', '**/coverage/**'] },
+  { ignores: ['**/node_modules/**', '**/dist/**', '**/out/**', '**/coverage/**', 'website/**'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

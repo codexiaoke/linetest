@@ -79,7 +79,7 @@ export function audioIntervals(
     if (playback && (playback.mode !== 'play' || playback.speed !== 1 || playback.reverse))
       throw Error('当前音轨仅支持正向原速取段：' + clip.title);
     const loop = (playback && playback.loop) || false;
-    const source = payload.kind === 'media' ? payload.sourceRange : undefined;
+    const source = payload.sourceRange;
     const sourceStart = source?.startTick ?? 0;
     const { startTick, endTick } = clip.timing.range;
     const defaultEnd = loop ? Infinity : sourceStart + endTick - startTick;
@@ -103,7 +103,9 @@ export function audioIntervals(
       // J-cut：后镜源入点与播放起点同步提前，受源头与时间轴零点限制。
       to.lead = Math.max(to.lead, Math.min(-offset, to.startTick, to.sourceStart));
     } else if (offset > 0 && !from.loop) {
-      // L-cut：继续读取前镜原声，最多延至源尾或成片末尾。
+      // L-cut 只续播切点处仍在发声的原声，短取段留下的静音尾部不能被补回。
+      if (from.sourceEnd - from.sourceStart < from.endTick - from.startTick) continue;
+      // 继续读取前镜原声，最多延至源尾或成片末尾。
       const sourceLimit = from.asset.durationTicks ?? from.sourceEnd;
       const remaining = sourceLimit - from.sourceStart - (from.endTick - from.startTick);
       from.tail = Math.max(from.tail, Math.min(offset, remaining, workEnd - from.endTick));

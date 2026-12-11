@@ -33,7 +33,11 @@ it.each([false, true])('片段保留时长、候选与定稿信息，仅为有�
   for (const text of ['4.0s', '2版', '元素已定稿']) expect(html).toContain(text);
 });
 
-it('真实峰值绘制在片段背景，静音位置保留零振幅', () => {
+it.each([
+  [undefined, '0 0 6 20'],
+  [{ startTick: 20_000, endTick: 60_000 }, '1 0 2 20'],
+  [{ startTick: 80_000, endTick: 100_000 }, '4 0 1 20'],
+] as const)('真实峰值保留静音位置，共享原声的旁白按取段绘制（%j）', (sourceRange, viewBox) => {
   const { view } = fixture('base');
   if (view.status === 'empty') throw Error('缺少作品');
   const clip = view.work.tracks[0]?.clips[0],
@@ -43,8 +47,32 @@ it('真实峰值绘制在片段背景，静音位置保留零振幅', () => {
   try {
     const html = renderToStaticMarkup(
       <ClipStrip
-        clip={clip}
-        timing={timing}
+        clip={{
+          ...clip,
+          activeTakeId: 'a',
+          takes: [
+            {
+              id: 'a',
+              label: '口播',
+              payload: {
+                kind: 'narration',
+                text: '口播',
+                words: [],
+                assetId: 'wav',
+                sourceRange,
+              },
+            },
+          ],
+        }}
+        timing={{ ...timing, range: { startTick: 0, endTick: 120_000 } }}
+        audioAsset={{
+          id: 'wav',
+          kind: 'audio',
+          sha256: 'a'.repeat(64),
+          licenseStatus: 'owned',
+          location: { kind: 'archived', path: 'assets/voice.wav' },
+          durationTicks: 120_000,
+        }}
         duration={600000}
         points={[]}
         trackIndex={0}
@@ -57,6 +85,7 @@ it('真实峰值绘制在片段背景，静音位置保留零振幅', () => {
       />,
     );
     expect(html).toContain('data-waveform=""');
+    expect(html).toContain('viewBox="' + viewBox + '"');
     expect(html).toContain('M1 10v0 M3 5v10 M5 0v20');
   } finally {
     hook.mockRestore();

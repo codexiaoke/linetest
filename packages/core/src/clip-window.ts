@@ -65,7 +65,7 @@ function cropMedia(
   } else payload.sourceRange = { startTick: first, endTick: last };
 }
 
-/** 裁剪给定窗口。旁白音频和自定义组件没有源起点字段，此处只调整可表达的局部时间。 */
+/** 裁剪给定窗口。旁白词以新入点为零，录音取段保留在共享原件上的绝对位置。 */
 export function cropClipWindow(
   work: ProjectedWork,
   clip: Clip,
@@ -79,6 +79,20 @@ export function cropClipWindow(
     .map((cue) => ({ ...cue, atTick: cue.atTick - start }));
   for (const { payload } of clip.takes) {
     if (payload.kind === 'narration') {
+      const oldDuration = oldRange.endTick - oldRange.startTick;
+      const source = payload.sourceRange;
+      if (payload.assetId && (start > 0 || end < oldDuration || (source && start < 0))) {
+        const origin = source?.startTick ?? 0;
+        const limit =
+          source?.endTick ??
+          work.assets.find(({ id }) => id === payload.assetId)?.durationTicks ??
+          Infinity;
+        // 裁空时停在原区间的最后一刻度，维持合法非空区间；向前扩展最多追溯到原件零点。
+        const startTick = Math.max(0, Math.min(origin + start, limit - 1));
+        const endTick = Math.max(startTick + 1, Math.min(origin + end, limit));
+        // 旧旁白只缩去录音后的空白时保留隐式全长；真正切入录音才需要记录源位置。
+        if (source || start > 0 || endTick < limit) payload.sourceRange = { startTick, endTick };
+      }
       payload.words = payload.words.flatMap((word) => {
         const range = intersect(word, start, end);
         return range ? [{ ...word, ...range }] : [];

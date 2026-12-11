@@ -190,7 +190,7 @@ function planRoughCut(
   const roughCutCommands = takeCommands(
     clip.id,
     '去静音口播',
-    NarrationPayloadSchema.parse({ ...aligned, assetId: asset.id, words }),
+    NarrationPayloadSchema.parse({ ...aligned, assetId: asset.id, sourceRange: undefined, words }),
   );
   const visibleDuration = visible.endTick - visible.startTick;
   // 缩短出点前确认不会裁掉旧候选的词、节点和未挂靠特效。其他轨和后续片段不做连带压缩。
@@ -258,6 +258,14 @@ export async function alignVoiceClipWithAsr(
   const visible = timeline.clips.find((item) => item.clipId === clipId)?.range;
   if (!visible || timeline.unresolved.some((item) => item.clipId === clipId))
     throw new Error('音频片段的时间挂靠无效');
+  // 对齐器接收整份原件。旁白有显式取段时，只有已知覆盖整份录音才可发送。
+  if (
+    payload?.kind === 'narration' &&
+    payload.sourceRange &&
+    (payload.sourceRange.startTick !== 0 ||
+      payload.sourceRange.endTick < (asset.durationTicks ?? Infinity))
+  )
+    throw new Error('局部取段的旁白无法按整份录音识别');
   if (
     payload?.kind === 'media' &&
     ((payload.sourceRange &&

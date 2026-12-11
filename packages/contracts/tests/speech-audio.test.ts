@@ -7,6 +7,7 @@ import {
   DesktopRequestSchema,
   EffectSpecSchema,
   MediaPayloadSchema,
+  NarrationPayloadSchema,
   NARRATION_DUCKING,
   ProjectedWorkSchema,
   PronunciationRuleSchema,
@@ -367,4 +368,13 @@ it('旧作品、全局配置、快照及两个配音入口仍能解析原字段'
   const configuredAcp = { ...legacyAcp, profileId: profile.id, speed: 2, retimeStrategy: 'ripple' };
   expect(acp.parse(configuredAcp)).toEqual(configuredAcp);
   expect(acp.safeParse({ ...configuredAcp, speed: 0.49 }).success).toBe(false);
+});
+
+it('旁白取段只允许关联原声的候选，兼容历史配音和纯字幕', () => {
+  const silent = { kind: 'narration', text: '口播', words: [] };
+  const recorded = { ...silent, assetId: 'voice' };
+  const sourceRange = { startTick: 100, endTick: 200 };
+  for (const payload of [silent, recorded, { ...recorded, sourceRange }])
+    expect(NarrationPayloadSchema.parse(payload)).toEqual(payload);
+  expect(() => NarrationPayloadSchema.parse({ ...silent, sourceRange })).toThrow('必须关联录音');
 });

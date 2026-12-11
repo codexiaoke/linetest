@@ -479,3 +479,107 @@ it.skipIf(!ffmpeg)(
   },
   25_000,
 );
+
+it.skipIf(!ffmpeg)(
+  '共享原声的两段旁白按源样本混音，闪避分别止于取段末尾和解码末尾',
+  async () => {
+    if (!ffmpeg) return;
+    const root = mkdtempSync(join(tmpdir(), 'lt-voice-slices-'));
+    try {
+      const work = mixWork({ audioMix: { duckingEnabled: true, duckingGainDb: -12 } });
+      const [, musicTrack, voiceTrack] = work.tracks;
+      const voice = work.assets[1];
+      const music = musicTrack?.clips[0];
+      if (!musicTrack || !voiceTrack || !voice || !music) throw Error('缺少混音夹具');
+      voice.durationTicks = 120_000;
+      delete musicTrack.gainDb;
+      delete voiceTrack.gainDb;
+      music.effects = [];
+      voiceTrack.clips = [7_500, 90_000].map((sourceStart, i) => {
+        const startTick = 30_000 + i * 60_000;
+        return ClipSchema.parse({
+          id: 'slice-' + i,
+          title: '原声切片',
+          activeTakeId: 'a',
+          range: { startTick, endTick: startTick + 30_000 },
+          takes: [
+            {
+              id: 'a',
+              label: '口播',
+              payload: {
+                kind: 'narration',
+                assetId: voice.id,
+                words: [],
+                text: '口播',
+                sourceRange: {
+                  startTick: sourceStart,
+                  endTick: sourceStart + (i ? 30_000 : 15_000),
+                },
+              },
+            },
+          ],
+        });
+      });
+      mkdirSync(join(root, 'assets'));
+      // 左声道只放旁白，右声道只放底乐，分别核对取段内容及闪避振幅。
+      const sample = (frame: number) => {
+        const hz = frame < 18_000 ? 440 : frame >= 72_000 ? 880 : 0;
+        return Math.round(4096 * Math.sin((2 * Math.PI * hz * frame) / 48_000));
+      };
+      writeFileSync(
+        join(root, 'assets/music.wav'),
+        pcmWav(2, 48_000, (_, ch) => (ch ? 8192 : 0)),
+      );
+      writeFileSync(
+        join(root, 'assets/voice.wav'),
+        pcmWav(2, 84_000, (frame, ch) => (ch ? 0 : sample(frame))),
+      );
+      const prepared = await prepare(work);
+      const plan = planAudioInputs(work, prepared);
+      expect(plan.slice(1)).toMatchObject([
+        { sourceStartSeconds: 0.125, sourceDurationSeconds: 0.25, voice: true },
+        { sourceStartSeconds: 1.5, sourceDurationSeconds: 0.5, voice: true },
+      ]);
+      expect(plan.slice(1).map((clip) => scheduleClip(clip, 0, 1.75))).toMatchObject([
+        { start: 0.5, offset: 0.125, duration: 0.25 },
+        { start: 1.5, offset: 1.5, duration: 0.25 },
+      ]);
+      const signal = new AbortController().signal;
+      const inputs = await audioInputs(work, prepared, root, signal, {
+        command: ffmpeg,
+        source: 'configured',
+        env: process.env,
+      });
+      expect(inputs[0]?.clip.duckWindows).toEqual([
+        { startSeconds: 0.5, endSeconds: 0.75 },
+        { startSeconds: 1.5, endSeconds: 1.75 },
+      ]);
+      const pcm = renderPcm(ffmpeg, audioArgs(inputs, undefined));
+      expect(pcm.length).toBe(120_000 * 8);
+      for (let frame = 0; frame < 120_000; frame++) {
+        const value =
+          frame >= 24_000 && frame < 36_000
+            ? sample(frame - 18_000)
+            : frame >= 72_000 && frame < 84_000
+              ? sample(frame)
+              : 0;
+        const actual = pcm.readFloatLE(frame * 8);
+        if (actual !== value / 32_768) expect(actual, '旁白样本 ' + frame).toBe(value / 32_768);
+      }
+      const floor = 10 ** (-12 / 20);
+      for (const [frame, gain] of [
+        [28_000, floor],
+        [39_840, (floor + 1) / 2],
+        [48_000, 1],
+        [76_000, floor],
+        [87_840, (floor + 1) / 2],
+        [96_000, 1],
+      ] as const)
+        expect(pcm.readFloatLE(frame * 8 + 4)).toBeCloseTo(0.25 * gain, 6);
+      await expectWebCodecsPcm(root, await audioInputs(work, prepared, root, signal), -12, pcm);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  25_000,
+);

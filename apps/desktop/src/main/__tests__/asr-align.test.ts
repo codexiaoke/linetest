@@ -174,3 +174,25 @@ it('关闭静音检测时只返回对齐，片段锁定和归档越界时均不�
     expect(aligner).toHaveBeenCalledTimes(1);
   });
 });
+
+it('局部旁白即使从零起播、取段恰好铺满片段也不发送整份录音', async () => {
+  await withMediaWork(async (host, directory) => {
+    await registerVoice(host, recordedWav(), directory);
+    const work = currentWork(host);
+    const clip = work.tracks.find((track) => track.kind === 'voice')?.clips[0];
+    const payload = clip?.takes[0]?.payload;
+    if (!clip || payload?.kind !== 'narration') throw Error('缺少录音');
+    clip.range.endTick = clip.range.startTick + 60_000;
+    const aligner = vi.fn(async () => transcribed);
+    for (const startTick of [0, 60_000]) {
+      payload.sourceRange = { startTick, endTick: startTick + 60_000 };
+      await expect(alignVoiceClipWithAsr(work, directory, clip.id, aligner)).rejects.toThrow(
+        '局部取段',
+      );
+    }
+    expect(aligner).not.toHaveBeenCalled();
+    payload.sourceRange = { startTick: 0, endTick: 180_000 };
+    await alignVoiceClipWithAsr(work, directory, clip.id, aligner);
+    expect(aligner).toHaveBeenCalledOnce();
+  });
+});

@@ -358,3 +358,70 @@ it.each([false, true])('缺省源区间半速切分及再次裁头，保留初�
     implicitPlaybackOrigin: { durationTicks: 100, offsetTicks: 35 },
   });
 });
+
+it.each([undefined, { startTick: 200, endTick: 300 }])(
+  '配音旁白切分后再裁切，取段及词锚随各自入点更新（%j）',
+  (sourceRange) => {
+    const doc = work(track('voice', 'voice', clip('v', 100)));
+    doc.assets.push({ ...asset, kind: 'audio', durationTicks: 300 });
+    const take = getClip(doc, 'v').takes[0];
+    if (!take) throw Error('缺少旁白');
+    take.payload = { ...narration, assetId: asset.id, sourceRange };
+    const origin = sourceRange?.startTick ?? 0;
+    const split = executeWorkCommand(doc, {
+      type: 'split_clip',
+      clipId: 'v',
+      atTick: 140,
+      newClipId: 'right',
+    });
+    expect(getClip(split, 'v').takes[0]?.payload).toMatchObject({
+      sourceRange: { startTick: origin, endTick: origin + 40 },
+      words: [narration.words[0]],
+    });
+    expect(getClip(split, 'right').takes[0]?.payload).toMatchObject({
+      sourceRange: { startTick: origin + 40, endTick: origin + 100 },
+      words: [{ id: 'second', startTick: 15, endTick: 30 }],
+    });
+    const trimmed = executeWorkCommand(split, {
+      type: 'trim_clip',
+      clipId: 'right',
+      range: { startTick: 160, endTick: 185 },
+    });
+    expect(getClip(trimmed, 'right').takes[0]?.payload).toMatchObject({
+      sourceRange: { startTick: origin + 60, endTick: origin + 85 },
+      words: [{ id: 'second', startTick: 0, endTick: 10 }],
+    });
+  },
+);
+
+it('整段裁过录音出点时保留源内最后一刻度', () => {
+  const doc = work(track('voice', 'voice', clip('v')));
+  doc.assets.push({ ...asset, kind: 'audio', durationTicks: 500 });
+  const take = getClip(doc, 'v').takes[0];
+  if (!take) throw Error('缺少旁白');
+  take.payload = { ...narration, assetId: asset.id, sourceRange: { startTick: 200, endTick: 210 } };
+  const trimmed = executeWorkCommand(doc, {
+    type: 'trim_clip',
+    clipId: 'v',
+    range: { startTick: 80, endTick: 100 },
+  });
+  expect(getClip(trimmed, 'v').takes[0]?.payload).toMatchObject({
+    sourceRange: { startTick: 209, endTick: 210 },
+    words: [],
+  });
+});
+
+it('旧旁白只收短录音后的空白或向前延长时保留缺省取段', () => {
+  const doc = work(track('voice', 'voice', clip('v', 100)));
+  doc.assets.push({ ...asset, kind: 'audio', durationTicks: 60 });
+  const take = getClip(doc, 'v').takes[0];
+  if (!take) throw Error('缺少旁白');
+  take.payload = { ...narration, assetId: asset.id };
+  for (const range of [
+    { startTick: 100, endTick: 170 },
+    { startTick: 90, endTick: 200 },
+  ]) {
+    const trimmed = executeWorkCommand(doc, { type: 'trim_clip', clipId: 'v', range });
+    expect(getClip(trimmed, 'v').takes[0]?.payload).not.toHaveProperty('sourceRange');
+  }
+});

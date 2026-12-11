@@ -20,6 +20,7 @@ import {
 import { MediaAnalysisError } from './media-analysis/index.js';
 import { prepareRecognitionWav } from './speech-recognition-wav.js';
 import type { SpeechRecognitionService } from './speech-recognition.js';
+import { VOICE_EXTRACT_PREFIX } from './voice-extract.js';
 import { TTS_ASSET_PREFIX } from './tts-service.js';
 import { BGM_ASSET_PREFIX, SFX_ASSET_PREFIX, VOICE_RECORDING_PREFIX } from './work-inserts.js';
 
@@ -30,7 +31,7 @@ export function analysisEligibility(asset: AssetRecord) {
   if (asset.location.kind === 'archived') {
     const path = asset.location.path;
     if (
-      [TTS_ASSET_PREFIX, BGM_ASSET_PREFIX, SFX_ASSET_PREFIX].some((prefix) =>
+      [TTS_ASSET_PREFIX, BGM_ASSET_PREFIX, SFX_ASSET_PREFIX, VOICE_EXTRACT_PREFIX].some((prefix) =>
         path.startsWith(prefix),
       )
     )

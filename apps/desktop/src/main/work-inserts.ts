@@ -196,6 +196,7 @@ export function saveRecordedVoiceClip(
           payload: NarrationPayloadSchema.parse({
             ...old,
             assetId,
+            sourceRange: undefined,
             words: old.words.filter(({ endTick }) => endTick <= durationTicks),
           }),
         };

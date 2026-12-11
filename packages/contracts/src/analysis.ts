@@ -181,6 +181,51 @@ export const AssetUnderstandingDetailSchema = z.strictObject({
 /** 当前作品已登记素材可公开给工作台的理解结果。 */
 export type AssetUnderstandingDetail = z.infer<typeof AssetUnderstandingDetailSchema>;
 
+/** 精剪预览仅使用素材本地的整数刻度；省略选句时保留全部句子，空数组表示清空。 */
+export const TalkingHeadPreviewOptionsSchema = z
+  .strictObject({
+    selectedSegmentIndices: z.array(z.int().nonnegative()).optional(),
+    trimLongPauses: z.boolean().optional(),
+    maxPauseTicks: z.int().nonnegative().optional(),
+    keepPauseTicks: z.int().nonnegative().optional(),
+    removeFillers: z.boolean().optional(),
+    jumpCutPunchIn: z.boolean().optional(),
+    punchInScale: z.number().min(1.03).max(1.2).optional(),
+  })
+  .refine(
+    (o) => (o.keepPauseTicks ?? 0) <= (o.maxPauseTicks ?? 27_000),
+    '气口保留时长不能超过阈值',
+  );
+export type TalkingHeadPreviewOptions = z.infer<typeof TalkingHeadPreviewOptionsSchema>;
+
+/** 工作台只接收逐句标记及精剪统计，原声和内部入轨计划由宿主持有。 */
+export const TalkingHeadPreviewSchema = z.strictObject({
+  sentences: z.array(
+    z.strictObject({
+      segmentIndex: z.int().nonnegative(),
+      sourceRange: TickRangeSchema,
+      text: z.string(),
+      selected: z.boolean(),
+      kept: z.boolean(),
+      removedRanges: z.array(
+        TickRangeSchema.safeExtend({
+          reason: z.enum(['pause', 'filler', 'repeat', 'unselected']),
+        }),
+      ),
+    }),
+  ),
+  keptSegmentCount: z.int().nonnegative(),
+  removedPauseCount: z.int().nonnegative(),
+  removedFillerCount: z.int().nonnegative(),
+  removedRepeatCount: z.int().nonnegative(),
+  punchInCount: z.int().nonnegative(),
+  originalDurationTicks: z.int().nonnegative(),
+  editedDurationTicks: z.int().nonnegative(),
+  savedDurationTicks: z.int().nonnegative(),
+  wordLevelAvailable: z.boolean(),
+});
+export type TalkingHeadPreview = z.infer<typeof TalkingHeadPreviewSchema>;
+
 /** 抽屉与导演共用的台词检索键，忽略大小写、空白和标点。 */
 export function normalizeTranscriptText(text: string) {
   // 大写再小写可折叠 ß/SS 与希腊词尾 sigma，NFKC 统一兼容字符与全半角。

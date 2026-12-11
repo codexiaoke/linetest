@@ -10,6 +10,7 @@ import {
   workKey,
   AssetReaderContext,
   AssetUnderstandingContext,
+  TalkingHeadPreviewContext,
   AssetCache,
   AudioPreviewBridge,
   AudioPreviewBridgeContext,
@@ -124,21 +125,23 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
             <SceneBridgeContext.Provider value={sceneBridge}>
               <AssetReaderContext.Provider value={cache}>
                 <AssetUnderstandingContext.Provider value={bridge.readAssetUnderstanding}>
-                  <WorkbenchRoot snapshot={snapshot} hud={hud}>
-                    {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
-                    {!hud &&
-                      (snapshot ? (
-                        <AppRouter
-                          session={session}
-                          snapshot={snapshot}
-                          send={send}
-                          report={report}
-                        />
-                      ) : (
-                        <StartupSplash error={error} onReload={() => window.location.reload()} />
-                      ))}
-                    <ErrorBanner />
-                  </WorkbenchRoot>
+                  <TalkingHeadPreviewContext.Provider value={bridge.previewTalkingHeadCut}>
+                    <WorkbenchRoot snapshot={snapshot} hud={hud}>
+                      {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
+                      {!hud &&
+                        (snapshot ? (
+                          <AppRouter
+                            session={session}
+                            snapshot={snapshot}
+                            send={send}
+                            report={report}
+                          />
+                        ) : (
+                          <StartupSplash error={error} onReload={() => window.location.reload()} />
+                        ))}
+                      <ErrorBanner />
+                    </WorkbenchRoot>
+                  </TalkingHeadPreviewContext.Provider>
                 </AssetUnderstandingContext.Provider>
               </AssetReaderContext.Provider>
             </SceneBridgeContext.Provider>

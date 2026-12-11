@@ -11,6 +11,9 @@ it('14 个核心工具实际注册的名称、说明和 JSON Schema 总计不超
     inputSchema: mcpInputSchemaFor(name as VideoToolName),
   }));
   expect(tools).toHaveLength(14);
+  expect(mcpInputSchemaFor('inspect_asset').properties?.frameAtSec).toMatchObject({
+    description: VideoToolSchemas.inspect_asset.input.shape.frameAtSec.description,
+  });
   const sizes = tools.map(({ name, description, inputSchema }) => ({
     name,
     chars: name.length + description.length + JSON.stringify(inputSchema).length,

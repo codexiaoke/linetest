@@ -819,7 +819,12 @@ export const VideoToolSchemas = {
     description: '查看素材分析，可附指定秒数的原片帧。',
     input: z.strictObject({
       assetId: IdSchema,
-      frameAtSec: z.array(z.number().nonnegative()).min(1).max(8).optional(),
+      frameAtSec: z
+        .array(z.number().nonnegative())
+        .min(1)
+        .max(8)
+        .optional()
+        .describe('原片秒数，1 到 8 个。'),
       include: z
         .strictObject({ words: z.boolean().optional(), keyframes: z.boolean().optional() })
         .optional(),

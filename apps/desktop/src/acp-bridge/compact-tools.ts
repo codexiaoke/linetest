@@ -45,12 +45,14 @@ export function mcpInputSchemaFor(name: VideoToolName): Tool['inputSchema'] {
           if (property.enum) properties[key].enum = property.enum;
         }
       }
+      const description = value.description ?? property.description;
+      if (description) properties[key].description ??= description;
     }
   }
   for (const [key, tags] of usage) {
     const description = tags.join(' / ');
     if (properties[key] && tags.length < branches.length && description.length <= 30)
-      properties[key].description = description;
+      properties[key].description ??= description;
   }
   return {
     type: 'object',

@@ -301,7 +301,10 @@ it('导入视频后使用设置里的 FFmpeg 尝试生成代理，许可证不�
       { kind: 'video', location: { path: filePath } },
     ]);
     await vi.waitFor(() => expect(existsSync(marker)).toBe(true), { timeout: 3_000 });
-    expect(readFileSync(marker, 'utf8')).toBe('-version\n');
+    // 导入视频后会先后触发代理生成与后台素材分析，两者均应在 -version 许可证校验阶段拦截 GPL FFmpeg。
+    const calls = readFileSync(marker, 'utf8').trim().split('\n');
+    expect(calls.length).toBeGreaterThanOrEqual(1);
+    expect(calls.every((line) => line === '-version')).toBe(true);
   });
 });
 

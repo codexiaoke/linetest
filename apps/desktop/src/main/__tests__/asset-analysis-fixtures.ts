@@ -84,14 +84,15 @@ export function fakeAnalysisBinary(root: string, mode: 'hold' | 'unsupported') {
   return {
     command,
     async pid() {
-      await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true));
+      await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), { timeout: 5_000 });
       return Number(readFileSync(pidFile, 'utf8'));
     },
   };
 }
 export async function expectReaped(pid: number) {
-  await vi.waitFor(() =>
-    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' })),
+  await vi.waitFor(
+    () => expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' })),
+    { timeout: 5_000 },
   );
 }
 

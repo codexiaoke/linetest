@@ -187,6 +187,37 @@ interface OpenWork {
   pendingSeek?: { id: string; tick: number };
 }
 
+/** 经 DesktopRequestSchema 校验并补齐默认值后的请求。 */
+type HostRequest = ReturnType<typeof DesktopRequestSchema.parse>;
+/** 不需要打开作品、在生命周期队列空闲后直接处理的应用级请求。 */
+const APP_REQUEST_TYPES = [
+  'set_desktop_prefs',
+  'check_for_updates',
+  'open_update_download',
+  'open_external_url',
+  'reload_director_skills',
+  'open_skills_directory',
+  'save_speech_profile',
+  'delete_speech_profile',
+  'set_active_speech_profile',
+  'create_course_episode',
+  'save_course_style_template',
+  'scan_course_provenance',
+  'remove_recent_course',
+  'choose_projects_directory',
+  'set_ffmpeg_path',
+  'set_ui_theme',
+  'set_agent_permission_mode',
+  'refresh_agent_catalog',
+  'remove_recent_work',
+  'set_project_cover',
+  'clear_project_cover',
+] as const satisfies readonly DesktopRequest['type'][];
+type AppRequest = Extract<HostRequest, { type: (typeof APP_REQUEST_TYPES)[number] }>;
+const appRequestTypes: ReadonlySet<string> = new Set(APP_REQUEST_TYPES);
+function isAppRequest(req: HostRequest): req is AppRequest {
+  return appRequestTypes.has(req.type);
+}
 /** 作品与智能体切换共用生命周期队列，人工确认和工具请求能在提示挂起期间继续执行。 */
 export class WorkbenchHostController {
   private current: OpenWork | undefined;
@@ -399,8 +430,7 @@ export class WorkbenchHostController {
         void this.sequence(async () => {
           if (this.current !== opened) return;
           await opened.acp.close();
-          opened.acp = this.makeHost(opened.editor, opened.queue);
-          this.hydrateAndWarmup(opened);
+          this.rebuildAgentHost(opened);
         });
       }
     } else if (this.current && this.options.autoConnectAgent) {
@@ -1181,231 +1211,209 @@ export class WorkbenchHostController {
       throw new Error('读取期间作品或素材登记已变更');
     return events;
   }
-  async dispatch(raw: unknown) {
-    const req = DesktopRequestSchema.parse(raw);
-    if (this.closed) throw new Error('工作台已关闭');
-    if (req.type === 'create_work' || req.type === 'open_work')
-      return this.sequence(() => this.open(req));
-    if (req.type === 'close_work')
-      return this.sequence(async () => {
-        if (this.course.activeEpisodeId) this.course.setActiveEpisode(null);
-        try {
-          await this.detach();
-        } finally {
-          this.broadcast();
-        }
-      });
-    if (req.type === 'create_course' || req.type === 'open_course')
-      return this.sequence(() => this.openCourse(req));
-    if (req.type === 'close_course')
-      return this.sequence(async () => {
-        const hadOpenEpisode = this.course.activeEpisodeId !== null;
-        this.course.closeCourse();
-        try {
-          if (hadOpenEpisode) await this.detach();
-        } finally {
-          this.broadcast();
-        }
-      });
-    if (req.type === 'open_course_episode')
-      return this.sequence(() =>
-        this.open(
-          { type: 'open_work', directory: this.course.resolveEpisodeDirectory(req.episodeId) },
-          { id: req.episodeId, seekToTick: req.seekToTick },
-        ),
-      );
-    if (req.type === 'apply_course_style')
-      return this.sequence(async () => {
-        const episodeId = req.episodeId ?? this.course.activeEpisodeId ?? undefined;
-        const editor = this.current?.editor;
-        if (
-          episodeId &&
-          editor &&
-          this.course.resolveEpisodeDirectory(episodeId) === editor.repo.directory
-        ) {
-          if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
-          this.course.applyStyleToEpisode(episodeId, editor.repo, (work) => editor.edit(work));
-        } else {
-          this.course.applyStyleToEpisode(episodeId);
-          this.broadcast();
-        }
-      });
-    if (req.type === 'generate_tts') {
-      await this.lifecycle;
-      const current = this.current;
-      if (!current || this.closed) throw new Error('请先打开作品');
-      const signal = AbortSignal.any([current.media.signal, this.shutdown.signal]);
-      // 同一作品的配音保持串行，切换作品可独立取消这些请求。
-      const result = current.narration.then(() => {
-        this.assertOpen(current, signal);
-        const { options, synthesizer } = this.speech.narrationOptions(req, signal);
-        return generateNarration(
-          current.editor,
-          req.clipId,
-          {
-            ...options,
-            ...(req.retimeStrategy && { retimeStrategy: req.retimeStrategy }),
-            ...(req.keepPreviousTake !== undefined && { keepPreviousTake: req.keepPreviousTake }),
-          },
-          synthesizer,
-        );
-      });
-      current.narration = result.catch(() => {});
-      return result;
-    }
-    // 等待选择器或媒体探测时持有当前作品的生命周期。
-    if (req.type === 'import_asset' || req.type === 'trim_capture_idles')
-      return this.sequence(async () => {
-        const current = this.current;
-        if (!current) throw new Error('请先打开作品');
-        const { editor } = current;
-        if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
-        if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
-        if (!req.filePath && !this.options.chooseAssetFile)
-          throw new Error('素材文件选择器尚未接通');
-        const path = req.filePath ?? (await this.options.chooseAssetFile?.());
-        if (path) {
-          const work = editor.repo.work;
-          const { asset, commands, verifiedIdentity } = await ingestAsset(
-            editor.repo.directory,
-            work,
-            path,
-            req,
-          );
-          this.assertOpen(current, this.shutdown.signal);
-          if (editor.repo.work !== work) throw new Error('导入期间作品已修改，请重试');
-          editor.command(commands);
-          // 导入已对原件做过流式 SHA-256，且前后两次 stat 一致时预热身份缓存，避免首播与代理生成重复整段哈希。
-          if (verifiedIdentity && asset.kind === 'video')
-            current.mediaSession.rememberVerifiedAsset(asset.id, asset.sha256, verifiedIdentity);
-        }
-      });
-    if (req.type === 'reset_session')
-      return this.sequence(async () => {
-        const current = this.current;
-        if (!current) throw new Error('请先打开作品');
-        await current.acp.close();
-        current.editor.log.clearSavedSession();
-        if (req.clearHistory) {
-          current.editor.endPreview();
-          current.editor.log.clearMessages();
-        }
-        current.acp = this.makeHost(current.editor, current.queue);
-        this.hydrateAndWarmup(current);
-        this.broadcast();
-      });
-    if (
-      req.type === 'create_conversation' ||
-      req.type === 'select_conversation' ||
-      req.type === 'delete_conversation'
-    )
-      return this.sequence(async () => {
-        const current = this.current;
-        if (!current) throw new Error('请先打开作品');
-        const prevActive = current.editor.log.state.activeConversationId;
-        if (req.type === 'create_conversation') {
-          await current.acp.close();
-          current.editor.endPreview();
-          current.editor.log.createConversation();
-        } else if (req.type === 'select_conversation') {
-          if (req.conversationId === prevActive) return;
-          await current.acp.close();
-          current.editor.endPreview();
-          current.editor.log.selectConversation(req.conversationId);
-        } else {
-          const deletingActive = req.conversationId === prevActive;
-          if (deletingActive) {
-            await current.acp.close();
-            current.editor.endPreview();
-          }
-          current.editor.log.deleteConversation(req.conversationId);
-          if (!deletingActive) {
-            this.broadcast();
-            return;
-          }
-        }
-        current.acp = this.makeHost(current.editor, current.queue);
-        this.hydrateAndWarmup(current);
-        this.broadcast();
-      });
-    if (req.type === 'configure_plugin')
-      return this.sequence(async () => {
-        const prevTools = this.pluginHost
-          .listAgentTools()
-          .map((t) => t.name)
-          .join(',');
-        const nextPlugins = this.pluginHost.mergeSettings(req.pluginId, req.enabled, req.settings);
-        this.writeConfig({ ...this.preferences, plugins: nextPlugins });
-        this.pluginHost.reload(nextPlugins);
-        const nextTools = this.pluginHost
-          .listAgentTools()
-          .map((t) => t.name)
-          .join(',');
-        // 若插件工具集合变化且已有打开作品，重建会话使新工具即刻挂载到内置 stdio 桥。
-        if (this.current && prevTools !== nextTools) {
-          const opened = this.current;
-          await opened.acp.close();
-          opened.acp = this.makeHost(opened.editor, opened.queue);
-          this.hydrateAndWarmup(opened);
-        }
-        this.broadcast();
-      });
-    if (req.type === 'cancel_prompt') {
-      await this.current?.acp.cancelPrompt();
-      return;
-    }
-    if (req.type === 'set_preferred_agent')
-      return this.sequence(async () => {
-        const current = this.current;
-        await current?.acp.close();
-        try {
-          this.writeConfig({ ...this.preferences, preferredAgent: req.preferredAgent });
-        } finally {
-          // 偏好落盘失败时仍可按旧偏好重连；作品、消息和待审卡继续使用原编辑器。
-          if (current) {
-            current.acp = this.makeHost(current.editor, current.queue);
-            if (current.editor.log.state.connection.status === 'failed')
-              current.editor.log.connect({ status: 'disconnected' });
-            this.hydrateAndWarmup(current);
-          }
-          this.broadcast();
-        }
-      });
-    if (req.type === 'prepare_agent_adapter') {
-      if (!this.agents.beginPrepare(req.agentId)) return;
+  /** 以当前通道偏好重建作品的 ACP 宿主（旧宿主须已关闭）；消息与待审卡保留在原编辑器。 */
+  private rebuildAgentHost(opened: OpenWork, resetFailedConnection = false) {
+    opened.acp = this.makeHost(opened.editor, opened.queue);
+    if (resetFailedConnection && opened.editor.log.state.connection.status === 'failed')
+      opened.editor.log.connect({ status: 'disconnected' });
+    this.hydrateAndWarmup(opened);
+  }
+  private async closeWork() {
+    if (this.course.activeEpisodeId) this.course.setActiveEpisode(null);
+    try {
+      await this.detach();
+    } finally {
       this.broadcast();
-      try {
-        await this.agents.installAdapter(req.agentId);
-        if (this.closed) return;
-        this.agents.finishPrepare(req.agentId);
-        await this.refreshAgentDetection();
-        const shouldReconnect =
-          !this.preferences.preferredAgent || this.preferences.preferredAgent.id === req.agentId;
-        if (shouldReconnect && this.current) {
-          const opened = this.current;
-          await this.sequence(async () => {
-            if (this.current !== opened) return;
-            await opened.acp.close();
-            opened.acp = this.makeHost(opened.editor, opened.queue);
-            if (opened.editor.log.state.connection.status === 'failed')
-              opened.editor.log.connect({ status: 'disconnected' });
-            this.hydrateAndWarmup(opened);
-            this.broadcast();
-          });
-        }
-      } catch (error) {
-        this.agents.failPrepare(req.agentId, error);
-        this.broadcast();
-        throw error;
-      } finally {
-        if (this.agents.stopPreparing(req.agentId)) {
-          this.broadcast();
-        }
-      }
-      return;
     }
+  }
+  private async closeCourse() {
+    const hadOpenEpisode = this.course.activeEpisodeId !== null;
+    this.course.closeCourse();
+    try {
+      if (hadOpenEpisode) await this.detach();
+    } finally {
+      this.broadcast();
+    }
+  }
+  private async applyCourseStyle(req: Extract<HostRequest, { type: 'apply_course_style' }>) {
+    const episodeId = req.episodeId ?? this.course.activeEpisodeId ?? undefined;
+    const editor = this.current?.editor;
+    if (
+      episodeId &&
+      editor &&
+      this.course.resolveEpisodeDirectory(episodeId) === editor.repo.directory
+    ) {
+      if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+      this.course.applyStyleToEpisode(episodeId, editor.repo, (work) => editor.edit(work));
+    } else {
+      this.course.applyStyleToEpisode(episodeId);
+      this.broadcast();
+    }
+  }
+  /** 同一作品的配音保持串行，切换作品可独立取消这些请求。 */
+  private async generateTts(req: Extract<HostRequest, { type: 'generate_tts' }>) {
     await this.lifecycle;
-    if (this.closed) throw new Error('工作台已关闭');
+    const current = this.current;
+    if (!current || this.closed) throw new Error('请先打开作品');
+    const signal = AbortSignal.any([current.media.signal, this.shutdown.signal]);
+    // 同一作品的配音保持串行，切换作品可独立取消这些请求。
+    const result = current.narration.then(() => {
+      this.assertOpen(current, signal);
+      const { options, synthesizer } = this.speech.narrationOptions(req, signal);
+      return generateNarration(
+        current.editor,
+        req.clipId,
+        {
+          ...options,
+          ...(req.retimeStrategy && { retimeStrategy: req.retimeStrategy }),
+          ...(req.keepPreviousTake !== undefined && { keepPreviousTake: req.keepPreviousTake }),
+        },
+        synthesizer,
+      );
+    });
+    current.narration = result.catch(() => {});
+    return result;
+  }
+  /** 等待选择器或媒体探测时持有当前作品的生命周期。 */
+  private async importAssetOrTrimIdles(
+    req: Extract<HostRequest, { type: 'import_asset' | 'trim_capture_idles' }>,
+  ) {
+    const current = this.current;
+    if (!current) throw new Error('请先打开作品');
+    const { editor } = current;
+    if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+    if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
+    if (!req.filePath && !this.options.chooseAssetFile) throw new Error('素材文件选择器尚未接通');
+    const path = req.filePath ?? (await this.options.chooseAssetFile?.());
+    if (path) {
+      const work = editor.repo.work;
+      const { asset, commands, verifiedIdentity } = await ingestAsset(
+        editor.repo.directory,
+        work,
+        path,
+        req,
+      );
+      this.assertOpen(current, this.shutdown.signal);
+      if (editor.repo.work !== work) throw new Error('导入期间作品已修改，请重试');
+      editor.command(commands);
+      // 导入已对原件做过流式 SHA-256，且前后两次 stat 一致时预热身份缓存，避免首播与代理生成重复整段哈希。
+      if (verifiedIdentity && asset.kind === 'video')
+        current.mediaSession.rememberVerifiedAsset(asset.id, asset.sha256, verifiedIdentity);
+    }
+  }
+  private async resetAgentSession(req: Extract<HostRequest, { type: 'reset_session' }>) {
+    const current = this.current;
+    if (!current) throw new Error('请先打开作品');
+    await current.acp.close();
+    current.editor.log.clearSavedSession();
+    if (req.clearHistory) {
+      current.editor.endPreview();
+      current.editor.log.clearMessages();
+    }
+    this.rebuildAgentHost(current);
+    this.broadcast();
+  }
+  /** 新建、切换或删除当前对话；切走当前对话时关闭旧会话并按新对话重建宿主。 */
+  private async switchConversation(
+    req: Extract<
+      HostRequest,
+      { type: 'create_conversation' | 'select_conversation' | 'delete_conversation' }
+    >,
+  ) {
+    const current = this.current;
+    if (!current) throw new Error('请先打开作品');
+    const prevActive = current.editor.log.state.activeConversationId;
+    if (req.type === 'create_conversation') {
+      await current.acp.close();
+      current.editor.endPreview();
+      current.editor.log.createConversation();
+    } else if (req.type === 'select_conversation') {
+      if (req.conversationId === prevActive) return;
+      await current.acp.close();
+      current.editor.endPreview();
+      current.editor.log.selectConversation(req.conversationId);
+    } else {
+      const deletingActive = req.conversationId === prevActive;
+      if (deletingActive) {
+        await current.acp.close();
+        current.editor.endPreview();
+      }
+      current.editor.log.deleteConversation(req.conversationId);
+      if (!deletingActive) {
+        this.broadcast();
+        return;
+      }
+    }
+    this.rebuildAgentHost(current);
+    this.broadcast();
+  }
+  /** 插件工具集合变化且已有打开作品时，重建会话使新工具即刻挂载到内置 stdio 桥。 */
+  private async configurePlugin(req: Extract<HostRequest, { type: 'configure_plugin' }>) {
+    const prevTools = this.pluginHost
+      .listAgentTools()
+      .map((t) => t.name)
+      .join(',');
+    const nextPlugins = this.pluginHost.mergeSettings(req.pluginId, req.enabled, req.settings);
+    this.writeConfig({ ...this.preferences, plugins: nextPlugins });
+    this.pluginHost.reload(nextPlugins);
+    const nextTools = this.pluginHost
+      .listAgentTools()
+      .map((t) => t.name)
+      .join(',');
+    // 若插件工具集合变化且已有打开作品，重建会话使新工具即刻挂载到内置 stdio 桥。
+    if (this.current && prevTools !== nextTools) {
+      const opened = this.current;
+      await opened.acp.close();
+      this.rebuildAgentHost(opened);
+    }
+    this.broadcast();
+  }
+  private async setPreferredAgent(req: Extract<HostRequest, { type: 'set_preferred_agent' }>) {
+    const current = this.current;
+    await current?.acp.close();
+    try {
+      this.writeConfig({ ...this.preferences, preferredAgent: req.preferredAgent });
+    } finally {
+      // 偏好落盘失败时仍可按旧偏好重连；作品、消息和待审卡继续使用原编辑器。
+      if (current) {
+        this.rebuildAgentHost(current, true);
+      }
+      this.broadcast();
+    }
+  }
+  /** 安装私有适配器后重新探测；安装的正是当前（或未指定）通道时重连打开作品的会话。 */
+  private async prepareAgentAdapter(req: Extract<HostRequest, { type: 'prepare_agent_adapter' }>) {
+    if (!this.agents.beginPrepare(req.agentId)) return;
+    this.broadcast();
+    try {
+      await this.agents.installAdapter(req.agentId);
+      if (this.closed) return;
+      this.agents.finishPrepare(req.agentId);
+      await this.refreshAgentDetection();
+      const shouldReconnect =
+        !this.preferences.preferredAgent || this.preferences.preferredAgent.id === req.agentId;
+      if (shouldReconnect && this.current) {
+        const opened = this.current;
+        await this.sequence(async () => {
+          if (this.current !== opened) return;
+          await opened.acp.close();
+          this.rebuildAgentHost(opened, true);
+          this.broadcast();
+        });
+      }
+    } catch (error) {
+      this.agents.failPrepare(req.agentId, error);
+      this.broadcast();
+      throw error;
+    } finally {
+      if (this.agents.stopPreparing(req.agentId)) {
+        this.broadcast();
+      }
+    }
+    return;
+  }
+  /** 不依赖打开作品的应用级设置与课程、封面请求。 */
+  private async applyAppRequest(req: AppRequest) {
     switch (req.type) {
       case 'set_desktop_prefs': {
         const previous = this.preferences.desktopPrefs.updates;
@@ -1557,6 +1565,9 @@ export class WorkbenchHostController {
       this.broadcast();
       return;
     }
+  }
+  /** 作用于当前打开作品的请求；作品需重新打开以恢复磁盘状态时一律拒绝（取消拍摄除外）。 */
+  private async dispatchWorkRequest(req: HostRequest) {
     const current = this.current;
     if (!current) throw new Error('请先打开作品');
     if (req.type === 'cancel_capture') return current.capture.cancel();
@@ -1732,6 +1743,56 @@ export class WorkbenchHostController {
         return current.acp.configure(req.id, req.value);
       }
     }
+  }
+  async dispatch(raw: unknown) {
+    const req = DesktopRequestSchema.parse(raw);
+    if (this.closed) throw new Error('工作台已关闭');
+    // 以下请求自行决定是否进入生命周期队列：作品/课程切换、配音串行、会话重建与适配器安装。
+    switch (req.type) {
+      case 'create_work':
+      case 'open_work':
+        return this.sequence(() => this.open(req));
+      case 'close_work':
+        return this.sequence(() => this.closeWork());
+      case 'create_course':
+      case 'open_course':
+        return this.sequence(() => this.openCourse(req));
+      case 'close_course':
+        return this.sequence(() => this.closeCourse());
+      case 'open_course_episode':
+        return this.sequence(() =>
+          this.open(
+            { type: 'open_work', directory: this.course.resolveEpisodeDirectory(req.episodeId) },
+            { id: req.episodeId, seekToTick: req.seekToTick },
+          ),
+        );
+      case 'apply_course_style':
+        return this.sequence(() => this.applyCourseStyle(req));
+      case 'generate_tts':
+        return this.generateTts(req);
+      case 'import_asset':
+      case 'trim_capture_idles':
+        return this.sequence(() => this.importAssetOrTrimIdles(req));
+      case 'reset_session':
+        return this.sequence(() => this.resetAgentSession(req));
+      case 'create_conversation':
+      case 'select_conversation':
+      case 'delete_conversation':
+        return this.sequence(() => this.switchConversation(req));
+      case 'configure_plugin':
+        return this.sequence(() => this.configurePlugin(req));
+      case 'cancel_prompt':
+        await this.current?.acp.cancelPrompt();
+        return;
+      case 'set_preferred_agent':
+        return this.sequence(() => this.setPreferredAgent(req));
+      case 'prepare_agent_adapter':
+        return this.prepareAgentAdapter(req);
+    }
+    await this.lifecycle;
+    if (this.closed) throw new Error('工作台已关闭');
+    if (isAppRequest(req)) return this.applyAppRequest(req);
+    return this.dispatchWorkRequest(req);
   }
   close() {
     this.closed = true;

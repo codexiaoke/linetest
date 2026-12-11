@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, unlinkSync } from 'node:fs';
+import { lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   AbsolutePathSchema,
@@ -40,7 +40,6 @@ import {
   type SessionConfigItem,
   type SpeechProfile,
   type VideoProxyIndex,
-  type VideoProxyState,
   type WorkCommand,
   type WorkbenchSnapshot,
   type WorkDocument,
@@ -53,10 +52,7 @@ import {
   hashFileHandle,
   ingestAsset,
   ingestGeneratedMedia,
-  openRegisteredAssetForRead,
   readAssetBytes,
-  sameFileIdentity,
-  type FileIdentity,
 } from './asset-ingest.js';
 import { alignVoiceClipWithAsr } from './asr-align.js';
 import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
@@ -116,6 +112,7 @@ import {
   type WorkDomainPort,
 } from './ports.js';
 import { SessionLog } from './session-log.js';
+import { WorkMediaSession } from './work-media-session.js';
 import { availableAudioTrack, videoTool } from './video-tools.js';
 import { WorkEditor } from './work-editor.js';
 import { WorkRepository } from './work-repository.js';
@@ -131,14 +128,7 @@ import {
   isTemporaryLocation,
   type TemporaryLocationDecision,
 } from './projects-directory.js';
-import {
-  classifyProxyFsError,
-  ensureVideoProxy,
-  readReadyVideoProxy,
-  verifyVideoProxyFileHash,
-  type ProxyHashCheckResult,
-  type SourceIdentityVerificationResult,
-} from './proxy-manager.js';
+import { ensureVideoProxy, readReadyVideoProxy } from './proxy-manager.js';
 import { openProxyFileForRead, type MediaStreamResolution } from './media-protocol.js';
 import { DirectorSkillsLoader } from './skills-loader.js';
 import { UpdateService } from './update-service.js';
@@ -319,39 +309,7 @@ interface HostOptions {
     },
   ) => Promise<string>;
 }
-/** 代理因暂时性系统错误（EMFILE/EIO/EACCES 等）置为 failed 后，安排一次延迟自动重新校验的等待时长（毫秒）。 */
-export const PROXY_TRANSIENT_RETRY_MS = 15_000;
-
-/** 原件流式读取已核验通过的指纹与物理身份缓存条目。 */
-interface VerifiedAssetIdentity extends FileIdentity {
-  readonly sha256: string;
-}
-/** 代理视频已通过内容 SHA-256 核验的物理身份缓存条目。 */
-interface VerifiedProxyIdentity extends FileIdentity {
-  readonly sourceSha256: string;
-  readonly proxySha256: string;
-}
-/** 校验已就绪代理条目后的分类结果。 */
-type ReadyProxyResolution =
-  | {
-      status: 'ok';
-      proxyPath: string;
-      indexPath: string;
-      index: VideoProxyIndex;
-      proxyIdentity: FileIdentity;
-      indexIdentity: FileIdentity;
-    }
-  | { status: 'upgrade_needed' }
-  | { status: 'corrupt'; reason: string }
-  | { status: 'transient'; reason: string };
-interface VideoProxyEntry {
-  state: VideoProxyState;
-  proxyPath?: string;
-  indexPath?: string;
-  index?: VideoProxyIndex;
-  proxyIdentity?: FileIdentity;
-  indexIdentity?: FileIdentity;
-}
+export { PROXY_TRANSIENT_RETRY_MS } from './work-media-session.js';
 interface OpenWork {
   capture: MacCaptureHost;
   editor: WorkEditor;
@@ -359,96 +317,13 @@ interface OpenWork {
   queue: JobQueue;
   snapshots: WorkSnapshotEntry[];
   media: AbortController;
+  /** 视频代理、素材身份缓存与媒体流读取，生命周期随 media.signal。 */
+  mediaSession: WorkMediaSession;
   narration: Promise<void>;
-  proxyQueue: Promise<void>;
-  videoProxies: Map<string, VideoProxyEntry>;
-  /** 本次打开作品期间已通过同句柄 SHA-256 核验的素材身份缓存，键为素材 ID。 */
-  verifiedAssets: Map<string, VerifiedAssetIdentity>;
-  /** 原件流式 SHA-256 与登记指纹不符的负缓存，键为素材 ID；同身份直接拒绝，身份或登记变更后失效。 */
-  rejectedAssets: Map<string, VerifiedAssetIdentity>;
-  /** 正在进行的原件流式哈希在途去重表，键为“素材 ID + sha256 + 物理身份五元组”，随 media.signal 中止。 */
-  inFlightAssetHashes: Map<string, Promise<SourceIdentityVerificationResult>>;
-  /** 本次打开作品期间已通过内容 SHA-256 核验的代理文件身份缓存，键为素材 ID。 */
-  verifiedProxies: Map<string, VerifiedProxyIdentity>;
-  /** 正在进行的代理流式哈希在途去重表，键为“素材 ID + proxySha256 + 物理身份五元组”，随 media.signal 中止。 */
-  inFlightProxyHashes: Map<string, Promise<ProxyHashCheckResult>>;
-  /** 正在处理中的代理解码失败上报去重集合（键为素材 ID），防止并发重复上报放大并行哈希。 */
-  inFlightProxyDecodeReports: Set<string>;
-  /** 暂时性代理错误后安排的一次性延迟复核定时器表（键为素材 ID），关闭或切换作品时全部清理。 */
-  proxyTransientRetryTimers: Map<string, ReturnType<typeof setTimeout>>;
-  /** 记录代理坏损后已自动重试过的“素材 ID + sha256”键，每个组合最多自动重试 1 次。 */
-  proxyAutoRetries: Set<string>;
-  /** 对账重入保护标志，防止对账直接或间接递归触发自身。 */
-  reconcilingProxies: boolean;
-  /** 标记编辑器当前可能处于试看态；仅进入 review_card(preview) 时置 true，观测到 base 态即归 false。 */
-  mayHavePreview: boolean;
-  /** 上次完成代理对账时的正式作品引用与试看卡 ID，未变化时直接跳过重复对账。 */
-  lastReconciled?: { work: WorkDocument; previewCardId: string | undefined };
   portraitWarnings: PortraitReflowWarning[];
   pendingSeek?: { id: string; tick: number };
 }
 
-function fileIdentityKey(identity: FileIdentity): string {
-  return `${identity.dev}:${identity.ino}:${identity.size}:${identity.mtimeNs}:${identity.ctimeNs}`;
-}
-
-/** 等待共享 Promise 的同时响应单个调用方的取消信号，且不中止被等待的共享任务本身。 */
-function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener('abort', onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener('abort', onAbort);
-        resolve(value);
-      },
-      (error) => {
-        signal.removeEventListener('abort', onAbort);
-        reject(error);
-      },
-    );
-  });
-}
-
-/**
- * 读取代理视频或索引文件的 lstat 物理身份五元组（含 ctimeNs），并区分缺失/非法文件与暂时性/权限类错误。
- */
-function inspectProxyFileIdentity(
-  filePath: string,
-):
-  | { status: 'ok'; identity: FileIdentity }
-  | { status: 'corrupt' }
-  | { status: 'transient'; reason: string } {
-  try {
-    const stat = lstatSync(filePath, { bigint: true, throwIfNoEntry: false });
-    if (!stat?.isFile() || stat.nlink !== 1n) return { status: 'corrupt' };
-    return {
-      status: 'ok',
-      identity: {
-        dev: stat.dev,
-        ino: stat.ino,
-        size: stat.size,
-        mtimeNs: stat.mtimeNs,
-        ctimeNs: stat.ctimeNs,
-      },
-    };
-  } catch (error) {
-    const classified = classifyProxyFsError(error);
-    if (classified.kind === 'transient' || classified.kind === 'changed') {
-      return { status: 'transient', reason: classified.reason };
-    }
-    return { status: 'corrupt' };
-  }
-}
-
-/** 剥离可能包含本机路径的代理错误文本，确保快照与界面不泄露磁盘路径。 */
-function sanitizeProxyReason(raw: unknown, fallback = '视频代理生成失败'): string {
-  const text = (raw instanceof Error ? raw.message : typeof raw === 'string' ? raw : '').trim();
-  if (!text || /[/\\]/.test(text) || /[A-Za-z]:/.test(text)) return fallback;
-  return text;
-}
 /** 作品与智能体切换共用生命周期队列，人工确认和工具请求能在提示挂起期间继续执行。 */
 export class WorkbenchHostController {
   private current: OpenWork | undefined;
@@ -531,26 +406,11 @@ export class WorkbenchHostController {
       return null;
     }
   }
-  private videoProxiesSnapshot(
-    opened: OpenWork | undefined,
-    work: WorkDocument | undefined,
-  ): Record<string, VideoProxyState> {
-    if (!opened || !work) return {};
-    const assetsById = new Map(work.assets.map((asset) => [asset.id, asset]));
-    const proxies: Record<string, VideoProxyState> = {};
-    for (const [assetId, entry] of opened.videoProxies) {
-      const asset = assetsById.get(assetId);
-      if (asset?.kind === 'video' && asset.sha256 === entry.state.sourceSha256) {
-        proxies[assetId] = entry.state;
-      }
-    }
-    return proxies;
-  }
   getSnapshot(): WorkbenchSnapshot {
     const opened = this.current,
       editor = opened?.editor;
     const editorView = editor?.view();
-    if (opened && editorView?.status === 'base') opened.mayHavePreview = false;
+    if (opened && editorView?.status === 'base') opened.mediaSession.mayHavePreview = false;
     const view = editorView ?? { status: 'empty' as const };
     return WorkbenchSnapshotSchema.parse({
       appVersion: this.appVersion,
@@ -571,7 +431,7 @@ export class WorkbenchHostController {
       projectsDirectory: this.resolvedProjectsDirectory(),
       ffmpegPath: this.preferences.ffmpegPath ?? null,
       portraitWarnings: opened?.portraitWarnings,
-      videoProxies: this.videoProxiesSnapshot(opened, editorView?.work),
+      videoProxies: opened?.mediaSession.proxyStates(editorView?.work) ?? {},
       pendingSeekTick: opened?.pendingSeek?.tick,
       pendingSeekId: opened?.pendingSeek?.id,
       jobs: editor?.repo.index.jobs() ?? [],
@@ -940,7 +800,7 @@ export class WorkbenchHostController {
               );
             },
             onMediaIngested: () => {
-              this.reconcileVideoProxies(current, true, true);
+              current.mediaSession.reconcileVideoProxies(true, true);
             },
             speechEngine: () => {
               if (this.options.ttsSynthesizer)
@@ -992,7 +852,7 @@ export class WorkbenchHostController {
     this.current = undefined;
     if (!current) return;
     try {
-      this.clearAllProxyTransientRetryTimers(current);
+      current.mediaSession.clearAllProxyTransientRetryTimers();
       current.media.abort();
       current.queue.close();
       try {
@@ -1066,7 +926,7 @@ export class WorkbenchHostController {
       let editor: WorkEditor | undefined = undefined;
       const onEditorChanged = () => {
         if (editor && this.current?.editor === editor) {
-          this.reconcileVideoProxies(this.current, false);
+          this.current.mediaSession.reconcileVideoProxies(false);
         }
         this.broadcast();
       };
@@ -1108,31 +968,41 @@ export class WorkbenchHostController {
         this.broadcast,
       );
       if (episode) this.course.setActiveEpisode(episode.id);
+      const media = new AbortController();
+      const mediaSession: WorkMediaSession = new WorkMediaSession(
+        createdEditor,
+        media.signal,
+        () => !this.closed && this.current?.mediaSession === mediaSession,
+        this.broadcast,
+        () => this.preferences.ffmpegPath,
+        {
+          ...(this.options.ensureVideoProxy && { ensureVideoProxy: this.options.ensureVideoProxy }),
+          ...(this.options.readReadyVideoProxy && {
+            readReadyVideoProxy: this.options.readReadyVideoProxy,
+          }),
+          ...(this.options.hashFileHandle && { hashFileHandle: this.options.hashFileHandle }),
+          ...(this.options.hashProxyFileHandle && {
+            hashProxyFileHandle: this.options.hashProxyFileHandle,
+          }),
+          ...(this.options.openProxyFileForRead && {
+            openProxyFileForRead: this.options.openProxyFileForRead,
+          }),
+        },
+      );
       this.current = {
         editor: createdEditor,
         acp,
         queue,
         narration: Promise.resolve(),
-        proxyQueue: Promise.resolve(),
-        videoProxies: new Map(),
-        verifiedAssets: new Map(),
-        rejectedAssets: new Map(),
-        inFlightAssetHashes: new Map(),
-        verifiedProxies: new Map(),
-        inFlightProxyHashes: new Map(),
-        inFlightProxyDecodeReports: new Set(),
-        proxyTransientRetryTimers: new Map(),
-        proxyAutoRetries: new Set(),
-        reconcilingProxies: false,
-        mayHavePreview: false,
         snapshots,
         capture,
-        media: new AbortController(),
+        media,
+        mediaSession,
         portraitWarnings: [],
         ...(pendingSeek && { pendingSeek }),
       };
       // 打开作品时在后台串行补生成缺失或过期的视频代理，不阻塞打开；切换或关闭作品时随 media.signal 中止。
-      this.reconcileVideoProxies(this.current, false);
+      this.current.mediaSession.reconcileVideoProxies(false);
       this.hydrateAndWarmup(this.current);
     } catch (e) {
       this.current = undefined;
@@ -1183,766 +1053,6 @@ export class WorkbenchHostController {
     signal.throwIfAborted();
     if (this.closed || this.current !== current) throw new Error('原作品已关闭');
     if (current.editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
-  }
-  /** 收集当前正式作品与试看投影中的全部视频素材（按素材 ID 去重，试看投影优先覆盖同 ID）。仅在可能处于试看态时调用 editor.view()。 */
-  private collectActiveVideoAssets(opened: OpenWork): {
-    videos: Map<string, AssetRecord>;
-    previewCardId: string | undefined;
-  } {
-    const { editor } = opened;
-    const videos = new Map<string, AssetRecord>();
-    for (const asset of editor.repo.work.assets) {
-      if (asset.kind === 'video') videos.set(asset.id, asset);
-    }
-    let previewCardId: string | undefined;
-    if (opened.mayHavePreview) {
-      try {
-        const view = editor.view();
-        if (view.status === 'preview') {
-          previewCardId = view.cardId;
-          for (const asset of view.work.assets) {
-            if (asset.kind === 'video') videos.set(asset.id, asset);
-          }
-        } else {
-          opened.mayHavePreview = false;
-        }
-      } catch {
-        // 试看投影暂时无效时回退正式作品清单，避免阻塞广播与状态同步。
-      }
-    }
-    return { videos, previewCardId };
-  }
-  /**
-   * 将视频代理状态表与当前作品（含试看投影）的视频素材集合对账：
-   * 缺失或 sha256 已变更的视频素材入队补生成；试看结束或撤销后暂时不在当前集合中的代理条目保留（getSnapshot 只输出当前集合，避免重做/再次试看重复入队）。
-   * 按 repo.work 引用与试看卡 ID 记忆上次对账结果，未变化时跳过重复对账；内建重入保护，严禁递归触发自身。
-   */
-  private reconcileVideoProxies(current: OpenWork, notify = true, force = false) {
-    if (
-      this.closed ||
-      this.current !== current ||
-      current.media.signal.aborted ||
-      current.reconcilingProxies
-    ) {
-      return;
-    }
-    const baseWork = current.editor.repo.work;
-    if (
-      !force &&
-      !current.mayHavePreview &&
-      current.lastReconciled &&
-      current.lastReconciled.work === baseWork &&
-      current.lastReconciled.previewCardId === undefined
-    ) {
-      return;
-    }
-    current.reconcilingProxies = true;
-    let changed = false;
-    try {
-      const { videos: activeVideos, previewCardId } = this.collectActiveVideoAssets(current);
-      if (
-        !force &&
-        current.lastReconciled &&
-        current.lastReconciled.work === baseWork &&
-        current.lastReconciled.previewCardId === previewCardId
-      ) {
-        return;
-      }
-      for (const [assetId, cached] of [...current.verifiedAssets]) {
-        const active = activeVideos.get(assetId);
-        if (active && active.sha256 !== cached.sha256) {
-          current.verifiedAssets.delete(assetId);
-        }
-      }
-      for (const [assetId, cached] of [...current.rejectedAssets]) {
-        const active = activeVideos.get(assetId);
-        if (active && active.sha256 !== cached.sha256) {
-          current.rejectedAssets.delete(assetId);
-        }
-      }
-      for (const [assetId, cached] of [...current.verifiedProxies]) {
-        const active = activeVideos.get(assetId);
-        if (!active || active.sha256 !== cached.sourceSha256) {
-          current.verifiedProxies.delete(assetId);
-        }
-      }
-      for (const asset of activeVideos.values()) {
-        const existing = current.videoProxies.get(asset.id);
-        if (!existing || existing.state.sourceSha256 !== asset.sha256) {
-          this.prepareVideoProxy(current, asset, false);
-          changed = true;
-        }
-      }
-      current.lastReconciled = { work: baseWork, previewCardId };
-    } finally {
-      current.reconcilingProxies = false;
-    }
-    if (notify && changed && !this.closed && this.current === current) {
-      this.broadcast();
-    }
-  }
-  /** 仅删除当前作品 `.linetest/proxies/` 下本素材 sha256 前缀命名的代理视频与索引文件，失败不抛出。 */
-  private removeProxyCacheFiles(directory: string, sourceSha256: string) {
-    const stem = `.linetest/proxies/${sourceSha256.slice(0, 16)}`;
-    for (const rel of [`${stem}.720p.mp4`, `${stem}.index.json`]) {
-      try {
-        rmSync(workPath(directory, rel), { force: true });
-      } catch {
-        // 清理损坏或无权限的旧代理文件失败时不阻断自愈重试。
-      }
-    }
-  }
-  /**
-   * 共享原件流式 SHA-256 核验（带正/负缓存与在途去重）：
-   * 同一“素材 ID + sha256 + 物理身份五元组”的并发请求与代理生成复用同一独立句柄哈希任务；
-   * 共享哈希仅随 opened.media.signal（作品关闭/切换）中止，单个请求中止只停止等待而不打断共享哈希。
-   */
-  private async verifyAssetIdentity(
-    opened: OpenWork,
-    asset: AssetRecord,
-    identity: FileIdentity,
-    requestSignal?: AbortSignal,
-  ): Promise<SourceIdentityVerificationResult> {
-    const cached = opened.verifiedAssets.get(asset.id);
-    if (cached && cached.sha256 === asset.sha256 && sameFileIdentity(cached, identity)) {
-      return 'verified';
-    }
-    const rejected = opened.rejectedAssets.get(asset.id);
-    if (rejected && rejected.sha256 === asset.sha256 && sameFileIdentity(rejected, identity)) {
-      return 'mismatch';
-    }
-    opened.media.signal.throwIfAborted();
-    requestSignal?.throwIfAborted();
-    const key = `${asset.id}:${asset.sha256}:${fileIdentityKey(identity)}`;
-    let shared = opened.inFlightAssetHashes.get(key);
-    if (!shared) {
-      const runHash = this.options.hashFileHandle ?? hashFileHandle;
-      const taskRef: { current?: Promise<SourceIdentityVerificationResult> } = {};
-      const run = (async (): Promise<SourceIdentityVerificationResult> => {
-        try {
-          const hashFile = await openRegisteredAssetForRead(opened.editor.repo.directory, asset);
-          try {
-            if (!sameFileIdentity(hashFile.identity, identity)) return 'changed';
-            const digest = await runHash(hashFile.handle, opened.media.signal);
-            const statAfter = await hashFile.handle.stat({ bigint: true });
-            const identityAfter: FileIdentity = {
-              dev: statAfter.dev,
-              ino: statAfter.ino,
-              size: statAfter.size,
-              mtimeNs: statAfter.mtimeNs,
-              ctimeNs: statAfter.ctimeNs,
-            };
-            if (!sameFileIdentity(identity, identityAfter)) return 'changed';
-            const stillValid =
-              !this.closed &&
-              this.current === opened &&
-              !opened.media.signal.aborted &&
-              this.findActiveAsset(opened, asset.id)?.sha256 === asset.sha256;
-            if (digest !== asset.sha256) {
-              if (stillValid) {
-                opened.verifiedAssets.delete(asset.id);
-                opened.rejectedAssets.set(asset.id, { sha256: asset.sha256, ...identity });
-              }
-              return 'mismatch';
-            }
-            if (stillValid) {
-              opened.rejectedAssets.delete(asset.id);
-              opened.verifiedAssets.set(asset.id, { sha256: asset.sha256, ...identity });
-            }
-            return 'verified';
-          } finally {
-            await hashFile.handle.close().catch(() => {});
-          }
-        } finally {
-          if (taskRef.current && opened.inFlightAssetHashes.get(key) === taskRef.current) {
-            opened.inFlightAssetHashes.delete(key);
-          }
-        }
-      })();
-      taskRef.current = run;
-      // 所有请求提前中止时后台共享哈希可能随作品关闭拒绝，挂载空 catch 防止 unhandledRejection。
-      void run.catch(() => {});
-      opened.inFlightAssetHashes.set(key, run);
-      shared = run;
-    }
-    return awaitWithAbort(shared, requestSignal);
-  }
-  /** 清理单个素材挂起的暂时性代理错误延迟复核定时器。 */
-  private clearProxyTransientRetryTimer(opened: OpenWork, assetId: string) {
-    const timer = opened.proxyTransientRetryTimers.get(assetId);
-    if (timer !== undefined) {
-      clearTimeout(timer);
-      opened.proxyTransientRetryTimers.delete(assetId);
-    }
-  }
-  /** 作品关闭或切换时清理该作品全部暂时性代理错误延迟复核定时器。 */
-  private clearAllProxyTransientRetryTimers(opened: OpenWork) {
-    for (const timer of opened.proxyTransientRetryTimers.values()) {
-      clearTimeout(timer);
-    }
-    opened.proxyTransientRetryTimers.clear();
-  }
-  /**
-   * 代理视频内容 SHA-256 核验（按物理身份五元组缓存并去重在途任务）：
-   * - 每个作品会话首次使用代理前至少校验一次内容指纹；
-   * - 同一物理身份命中缓存直接放行；文件身份变化或 force=true（渲染层上报解码失败）时跳过缓存重新校验；
-   * - force 校验同样进入在途去重表，同 key 的后续请求（不论 force 与否）复用进行中的任务，且不在开始时清空缓存，改为以校验结果覆盖缓存；
-   * - 仅缺失、非独立普通文件、大小/指纹不符归类为 corrupt，校验期间身份变化归类为 changed，EMFILE/EACCES/EIO 归类为 transient 且绝不删文件。
-   */
-  private async verifyProxyContentHash(
-    opened: OpenWork,
-    asset: AssetRecord,
-    proxyPath: string,
-    expectedSha256: string,
-    expectedSizeBytes: number,
-    identity: FileIdentity,
-    options?: {
-      force?: boolean | undefined;
-      requestSignal?: AbortSignal | undefined;
-      expectedEntry?: VideoProxyEntry | undefined;
-    },
-  ): Promise<ProxyHashCheckResult> {
-    const force = options?.force ?? false;
-    const requestSignal = options?.requestSignal;
-    const expectedEntry = options?.expectedEntry;
-    if (!force) {
-      const cached = opened.verifiedProxies.get(asset.id);
-      if (
-        cached &&
-        cached.sourceSha256 === asset.sha256 &&
-        cached.proxySha256 === expectedSha256 &&
-        sameFileIdentity(cached, identity)
-      ) {
-        return { status: 'ok', identity: cached };
-      }
-    }
-    opened.media.signal.throwIfAborted();
-    requestSignal?.throwIfAborted();
-    const key = `${asset.id}:${expectedSha256}:${fileIdentityKey(identity)}`;
-    let shared = opened.inFlightProxyHashes.get(key);
-    if (!shared) {
-      const taskRef: { current?: Promise<ProxyHashCheckResult> } = {};
-      const run = (async (): Promise<ProxyHashCheckResult> => {
-        try {
-          const result = await verifyVideoProxyFileHash(
-            proxyPath,
-            expectedSha256,
-            expectedSizeBytes,
-            {
-              signal: opened.media.signal,
-              ...(this.options.hashProxyFileHandle && {
-                hashHandle: this.options.hashProxyFileHandle,
-              }),
-            },
-          );
-          const stillValid =
-            !this.closed &&
-            this.current === opened &&
-            !opened.media.signal.aborted &&
-            this.findActiveAsset(opened, asset.id)?.sha256 === asset.sha256;
-          if (stillValid && result.status === 'ok') {
-            const currentEntry = opened.videoProxies.get(asset.id);
-            if (
-              currentEntry &&
-              currentEntry.state.sourceSha256 === asset.sha256 &&
-              currentEntry.index?.proxySha256 === expectedSha256
-            ) {
-              opened.verifiedProxies.set(asset.id, {
-                sourceSha256: asset.sha256,
-                proxySha256: expectedSha256,
-                ...result.identity,
-              });
-            }
-          }
-          return result;
-        } finally {
-          if (taskRef.current && opened.inFlightProxyHashes.get(key) === taskRef.current) {
-            opened.inFlightProxyHashes.delete(key);
-          }
-        }
-      })();
-      taskRef.current = run;
-      void run.catch(() => {});
-      opened.inFlightProxyHashes.set(key, run);
-      shared = run;
-    }
-    const result = await awaitWithAbort(shared, requestSignal);
-    const callerEntryMatches =
-      !this.closed &&
-      this.current === opened &&
-      !opened.media.signal.aborted &&
-      this.findActiveAsset(opened, asset.id)?.sha256 === asset.sha256 &&
-      (!expectedEntry || opened.videoProxies.get(asset.id) === expectedEntry);
-    if (callerEntryMatches) {
-      if (result.status === 'ok') {
-        opened.verifiedProxies.set(asset.id, {
-          sourceSha256: asset.sha256,
-          proxySha256: expectedSha256,
-          ...result.identity,
-        });
-      } else if (result.status === 'corrupt') {
-        opened.verifiedProxies.delete(asset.id);
-      }
-    }
-    return result;
-  }
-  /**
-   * 校验已就绪代理条目是否仍与磁盘文件身份及内容指纹一致：
-   * - 代理与索引文件的 lstat 五元组未变且本会话已校验过内容哈希时直接复用内存索引；
-   * - 身份变化时必须先重读索引（含区分缺 proxySha256 的旧版索引）并重新校验代理内容 SHA-256，校验通过后才能更新内存身份；
-   * - 校验期间遇文件身份变化（changed）时自动重查一次；连续两次 changed 按暂时性错误处理，不删文件也不消耗重试额度；
-   * - 区分升级（缺 proxySha256）、损坏（corrupt）与暂时性/权限错误（transient，绝不删文件）。
-   */
-  private async resolveReadyProxyEntry(
-    opened: OpenWork,
-    asset: AssetRecord,
-    entry: VideoProxyEntry,
-    options?: {
-      forceHashCheck?: boolean | undefined;
-      requestSignal?: AbortSignal | undefined;
-      allowFailedEntry?: boolean | undefined;
-    },
-  ): Promise<ReadyProxyResolution> {
-    const allowFailedEntry = options?.allowFailedEntry ?? false;
-    const expectedStatus = allowFailedEntry ? 'failed' : 'ready';
-    if (
-      entry.state.status !== expectedStatus ||
-      entry.state.sourceSha256 !== asset.sha256 ||
-      !entry.proxyPath ||
-      !entry.index
-    ) {
-      return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
-    }
-    const directory = opened.editor.repo.directory;
-
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      const forceHashCheck = (options?.forceHashCheck ?? false) || attempt > 0;
-      const currentProxyIdRes = inspectProxyFileIdentity(entry.proxyPath);
-      if (currentProxyIdRes.status === 'transient') {
-        return { status: 'transient', reason: currentProxyIdRes.reason };
-      }
-      const currentIndexIdRes = entry.indexPath
-        ? inspectProxyFileIdentity(entry.indexPath)
-        : undefined;
-      if (currentIndexIdRes?.status === 'transient') {
-        return { status: 'transient', reason: currentIndexIdRes.reason };
-      }
-
-      let targetProxyPath = entry.proxyPath;
-      let targetIndexPath = entry.indexPath;
-      let targetIndex = entry.index;
-      let targetProxyIdentity =
-        currentProxyIdRes.status === 'ok' ? currentProxyIdRes.identity : undefined;
-      let targetIndexIdentity =
-        currentIndexIdRes?.status === 'ok' ? currentIndexIdRes.identity : undefined;
-
-      const identityUnchanged =
-        attempt === 0 &&
-        !allowFailedEntry &&
-        entry.indexPath !== undefined &&
-        entry.proxyIdentity !== undefined &&
-        entry.indexIdentity !== undefined &&
-        targetProxyIdentity !== undefined &&
-        targetIndexIdentity !== undefined &&
-        sameFileIdentity(targetProxyIdentity, entry.proxyIdentity) &&
-        sameFileIdentity(targetIndexIdentity, entry.indexIdentity) &&
-        Number(targetProxyIdentity.size) === entry.index.proxySizeBytes;
-
-      if (!identityUnchanged) {
-        const readReady = this.options.readReadyVideoProxy ?? readReadyVideoProxy;
-        let verified: ReturnType<typeof readReadyVideoProxy>;
-        try {
-          verified = readReady(directory, asset, { allowLegacyWithoutHash: true });
-        } catch (error) {
-          const classified = classifyProxyFsError(error);
-          if (classified.kind === 'changed') {
-            if (attempt === 0) continue;
-            return { status: 'transient', reason: classified.reason };
-          }
-          if (classified.kind === 'transient') {
-            return { status: 'transient', reason: classified.reason };
-          }
-          return { status: 'corrupt', reason: classified.reason };
-        }
-        if (
-          !verified ||
-          verified.proxyPath !== entry.proxyPath ||
-          verified.index.sourceSha256 !== asset.sha256
-        ) {
-          return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
-        }
-        const nextProxyIdRes = inspectProxyFileIdentity(verified.proxyPath);
-        if (nextProxyIdRes.status === 'transient') {
-          return { status: 'transient', reason: nextProxyIdRes.reason };
-        }
-        const nextIndexIdRes = inspectProxyFileIdentity(verified.indexPath);
-        if (nextIndexIdRes.status === 'transient') {
-          return { status: 'transient', reason: nextIndexIdRes.reason };
-        }
-        if (nextProxyIdRes.status !== 'ok' || nextIndexIdRes.status !== 'ok') {
-          return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
-        }
-        targetProxyPath = verified.proxyPath;
-        targetIndexPath = verified.indexPath;
-        targetIndex = verified.index;
-        targetProxyIdentity = nextProxyIdRes.identity;
-        targetIndexIdentity = nextIndexIdRes.identity;
-      }
-
-      if (!targetIndex.proxySha256) {
-        return { status: 'upgrade_needed' };
-      }
-      if (!targetProxyIdentity || !targetIndexPath || !targetIndexIdentity) {
-        return { status: 'corrupt', reason: '视频代理缓存缺失或已损坏' };
-      }
-
-      const hashCheck = await this.verifyProxyContentHash(
-        opened,
-        asset,
-        targetProxyPath,
-        targetIndex.proxySha256,
-        targetIndex.proxySizeBytes,
-        targetProxyIdentity,
-        {
-          force: forceHashCheck,
-          requestSignal: options?.requestSignal,
-          expectedEntry: entry,
-        },
-      );
-      if (hashCheck.status === 'changed') {
-        if (attempt === 0) continue;
-        return { status: 'transient', reason: hashCheck.reason };
-      }
-      if (hashCheck.status === 'transient') {
-        return { status: 'transient', reason: hashCheck.reason };
-      }
-      if (hashCheck.status === 'corrupt') {
-        return { status: 'corrupt', reason: hashCheck.reason };
-      }
-
-      // 仅在内容指纹校验通过且仍为同一代就绪条目时刷新内存条目与物理身份，防止旧代或损坏代理覆盖原身份。
-      if (!allowFailedEntry && opened.videoProxies.get(asset.id) === entry) {
-        entry.indexPath = targetIndexPath;
-        entry.index = targetIndex;
-        entry.proxyIdentity = hashCheck.identity;
-        entry.indexIdentity = targetIndexIdentity;
-        entry.state = {
-          status: 'ready',
-          sourceSha256: asset.sha256,
-          sourceWidthPx: targetIndex.sourceWidthPx,
-          sourceHeightPx: targetIndex.sourceHeightPx,
-          frameCount: targetIndex.sourceFrameTicks.length,
-        };
-      }
-      return {
-        status: 'ok',
-        proxyPath: targetProxyPath,
-        indexPath: targetIndexPath,
-        index: targetIndex,
-        proxyIdentity: hashCheck.identity,
-        indexIdentity: targetIndexIdentity,
-      };
-    }
-
-    return { status: 'transient', reason: '视频代理文件在校验期间发生变化' };
-  }
-  /**
-   * 代理就绪条目在确认缺失、索引损坏或内容哈希不符时将其置为 failed（不含路径）并广播，
-   * 并在本次打开作品期间对同一素材 + sha256 最多自动重试入队 1 次，防止死循环。
-   * 必须核对当前条目与 expectedEntry 为同一代，防止旧代异步结果误伤新生成的代理。
-   */
-  private handleProxyCorruption(
-    opened: OpenWork,
-    asset: AssetRecord,
-    expectedEntry: VideoProxyEntry,
-  ) {
-    if (this.closed || this.current !== opened || opened.media.signal.aborted) return;
-    const currentEntry = opened.videoProxies.get(asset.id);
-    if (
-      !currentEntry ||
-      currentEntry !== expectedEntry ||
-      currentEntry.state.status !== 'ready' ||
-      currentEntry.state.sourceSha256 !== asset.sha256
-    ) {
-      return;
-    }
-    this.clearProxyTransientRetryTimer(opened, asset.id);
-    opened.verifiedProxies.delete(asset.id);
-    opened.videoProxies.set(asset.id, {
-      state: {
-        status: 'failed',
-        sourceSha256: asset.sha256,
-        reason: '视频代理缓存缺失或已损坏',
-      },
-    });
-    this.broadcast();
-    const retryKey = `${asset.id}:${asset.sha256}`;
-    if (!opened.proxyAutoRetries.has(retryKey)) {
-      opened.proxyAutoRetries.add(retryKey);
-      // 重试入队前先删除确认损坏或残缺的代理与索引文件，确保重新生成而非误复用旧缓存。
-      this.removeProxyCacheFiles(opened.editor.repo.directory, asset.sha256);
-      this.prepareVideoProxy(opened, asset, true);
-    }
-  }
-  /**
-   * 代理读取遇到 EMFILE/EACCES/EIO 等暂时性或权限类错误时仅置为 failed（带可读原因）并广播，
-   * 严禁删除磁盘上的代理缓存文件，也不消耗损坏自动重试次数；
-   * 同时安排一次 PROXY_TRANSIENT_RETRY_MS 后的自动重新校验，恢复成功即切回 ready，再次失败保持 failed 且不再重试。
-   */
-  private handleProxyTransientFailure(
-    opened: OpenWork,
-    asset: AssetRecord,
-    expectedEntry: VideoProxyEntry,
-    reason: string,
-  ) {
-    if (this.closed || this.current !== opened || opened.media.signal.aborted) return;
-    const currentEntry = opened.videoProxies.get(asset.id);
-    if (
-      !currentEntry ||
-      currentEntry !== expectedEntry ||
-      currentEntry.state.status !== 'ready' ||
-      currentEntry.state.sourceSha256 !== asset.sha256
-    ) {
-      return;
-    }
-    const failedEntry: VideoProxyEntry = {
-      state: {
-        status: 'failed',
-        sourceSha256: asset.sha256,
-        reason: sanitizeProxyReason(reason, '读取视频代理时发生暂时性系统错误'),
-      },
-      ...(expectedEntry.proxyPath && { proxyPath: expectedEntry.proxyPath }),
-      ...(expectedEntry.indexPath && { indexPath: expectedEntry.indexPath }),
-      ...(expectedEntry.index && { index: expectedEntry.index }),
-      ...(expectedEntry.proxyIdentity && { proxyIdentity: expectedEntry.proxyIdentity }),
-      ...(expectedEntry.indexIdentity && { indexIdentity: expectedEntry.indexIdentity }),
-    };
-    opened.videoProxies.set(asset.id, failedEntry);
-    this.broadcast();
-    this.scheduleProxyTransientRetry(opened, asset, failedEntry);
-  }
-  /** 为暂时性失败的代理条目安排一次延迟重新校验；作品关闭/切换或条目被替换时自动取消。 */
-  private scheduleProxyTransientRetry(
-    opened: OpenWork,
-    asset: AssetRecord,
-    failedEntry: VideoProxyEntry,
-  ) {
-    this.clearProxyTransientRetryTimer(opened, asset.id);
-    if (this.closed || this.current !== opened || opened.media.signal.aborted) return;
-    if (!failedEntry.proxyPath || !failedEntry.index) return;
-    const timer = setTimeout(() => {
-      if (opened.proxyTransientRetryTimers.get(asset.id) === timer) {
-        opened.proxyTransientRetryTimers.delete(asset.id);
-      }
-      void this.retryTransientProxyFailure(opened, asset, failedEntry).catch(() => {});
-    }, PROXY_TRANSIENT_RETRY_MS);
-    opened.proxyTransientRetryTimers.set(asset.id, timer);
-  }
-  /** 暂时性失败延迟到期后执行一次重新校验：成功恢复 ready，再次失败则保持 failed 且不再继续安排重试。 */
-  private async retryTransientProxyFailure(
-    opened: OpenWork,
-    asset: AssetRecord,
-    failedEntry: VideoProxyEntry,
-  ): Promise<void> {
-    if (this.closed || this.current !== opened || opened.media.signal.aborted) return;
-    if (opened.videoProxies.get(asset.id) !== failedEntry) return;
-    const latestAsset = this.findActiveAsset(opened, asset.id);
-    if (!latestAsset || latestAsset.kind !== 'video' || latestAsset.sha256 !== asset.sha256) {
-      return;
-    }
-    let resolution: ReadyProxyResolution;
-    try {
-      resolution = await this.resolveReadyProxyEntry(opened, latestAsset, failedEntry, {
-        forceHashCheck: true,
-        allowFailedEntry: true,
-      });
-    } catch {
-      return;
-    }
-    if (this.closed || this.current !== opened || opened.media.signal.aborted) return;
-    if (opened.videoProxies.get(asset.id) !== failedEntry) return;
-    const activeAfter = this.findActiveAsset(opened, asset.id);
-    if (!activeAfter || activeAfter.kind !== 'video' || activeAfter.sha256 !== asset.sha256) {
-      return;
-    }
-    if (resolution.status !== 'ok') {
-      return;
-    }
-    opened.videoProxies.set(asset.id, {
-      state: {
-        status: 'ready',
-        sourceSha256: asset.sha256,
-        sourceWidthPx: resolution.index.sourceWidthPx,
-        sourceHeightPx: resolution.index.sourceHeightPx,
-        frameCount: resolution.index.sourceFrameTicks.length,
-      },
-      proxyPath: resolution.proxyPath,
-      indexPath: resolution.indexPath,
-      index: resolution.index,
-      proxyIdentity: resolution.proxyIdentity,
-      indexIdentity: resolution.indexIdentity,
-    });
-    this.broadcast();
-  }
-  /** 旧版索引缺少 proxySha256 时走升级重新生成路径，不消耗损坏自动重试次数；须校验同一代 entry。 */
-  private handleProxyUpgradeNeeded(
-    opened: OpenWork,
-    asset: AssetRecord,
-    expectedEntry: VideoProxyEntry,
-  ) {
-    if (this.closed || this.current !== opened || opened.media.signal.aborted) return;
-    const currentEntry = opened.videoProxies.get(asset.id);
-    if (
-      !currentEntry ||
-      currentEntry !== expectedEntry ||
-      currentEntry.state.status !== 'ready' ||
-      currentEntry.state.sourceSha256 !== asset.sha256
-    ) {
-      return;
-    }
-    this.clearProxyTransientRetryTimer(opened, asset.id);
-    opened.verifiedProxies.delete(asset.id);
-    opened.videoProxies.delete(asset.id);
-    this.prepareVideoProxy(opened, asset, true);
-  }
-  /** 按作品串行补生成或复用 720p 视频代理，状态变化通过快照广播推送，作品切换或关闭时自动取消。 */
-  private prepareVideoProxy(current: OpenWork, asset: AssetRecord, notifyPending = true) {
-    if (asset.kind !== 'video') return;
-    const existing = current.videoProxies.get(asset.id);
-    if (
-      existing &&
-      existing.state.sourceSha256 === asset.sha256 &&
-      (existing.state.status === 'ready' || existing.state.status === 'pending')
-    ) {
-      return;
-    }
-    this.clearProxyTransientRetryTimer(current, asset.id);
-    current.verifiedProxies.delete(asset.id);
-    current.videoProxies.set(asset.id, {
-      state: { status: 'pending', sourceSha256: asset.sha256 },
-    });
-    if (notifyPending && !this.closed && this.current === current) this.broadcast();
-    const runProxy = this.options.ensureVideoProxy ?? ensureVideoProxy;
-    const directory = current.editor.repo.directory;
-    const dropStalePending = () => {
-      const currentEntry = current.videoProxies.get(asset.id);
-      if (
-        currentEntry?.state.status === 'pending' &&
-        currentEntry.state.sourceSha256 === asset.sha256
-      ) {
-        current.videoProxies.delete(asset.id);
-        this.broadcast();
-      }
-    };
-    const task = current.proxyQueue.then(async () => {
-      if (this.closed || this.current !== current || current.media.signal.aborted) return;
-      const latest = this.collectActiveVideoAssets(current).videos.get(asset.id);
-      if (!latest || latest.kind !== 'video' || latest.sha256 !== asset.sha256) {
-        dropStalePending();
-        return;
-      }
-      const currentEntry = current.videoProxies.get(asset.id);
-      if (
-        currentEntry?.state.status === 'ready' &&
-        currentEntry.state.sourceSha256 === asset.sha256
-      ) {
-        return;
-      }
-      try {
-        // 任务真正开始执行时再读取当前 FFmpeg 路径，确保排队期间的路径修改对未开始任务生效。
-        const result = await runProxy(
-          directory,
-          latest,
-          this.preferences.ffmpegPath,
-          current.media.signal,
-          (identity) => {
-            if (
-              !this.closed &&
-              this.current === current &&
-              this.collectActiveVideoAssets(current).videos.get(asset.id)?.sha256 === asset.sha256
-            ) {
-              current.rejectedAssets.delete(asset.id);
-              current.verifiedAssets.set(asset.id, { sha256: asset.sha256, ...identity });
-            }
-          },
-          (identity, verifySignal) =>
-            this.verifyAssetIdentity(current, latest, identity, verifySignal),
-        );
-        if (this.closed || this.current !== current || current.media.signal.aborted) return;
-        const still = this.collectActiveVideoAssets(current).videos.get(asset.id);
-        if (!still || still.kind !== 'video' || still.sha256 !== asset.sha256) {
-          dropStalePending();
-          return;
-        }
-        if (result.status === 'ready') {
-          const proxyIdRes = inspectProxyFileIdentity(result.proxyPath);
-          const indexIdRes = inspectProxyFileIdentity(result.indexPath);
-          if (proxyIdRes.status === 'transient' || indexIdRes.status === 'transient') {
-            const reason =
-              proxyIdRes.status === 'transient'
-                ? proxyIdRes.reason
-                : indexIdRes.status === 'transient'
-                  ? indexIdRes.reason
-                  : '读取视频代理时发生暂时性系统错误';
-            const failedEntry: VideoProxyEntry = {
-              state: {
-                status: 'failed',
-                sourceSha256: asset.sha256,
-                reason: sanitizeProxyReason(reason, '读取视频代理时发生暂时性系统错误'),
-              },
-              proxyPath: result.proxyPath,
-              indexPath: result.indexPath,
-              index: result.index,
-            };
-            current.videoProxies.set(asset.id, failedEntry);
-            this.broadcast();
-            this.scheduleProxyTransientRetry(current, latest, failedEntry);
-            return;
-          }
-          const proxyIdentity = proxyIdRes.status === 'ok' ? proxyIdRes.identity : undefined;
-          const indexIdentity = indexIdRes.status === 'ok' ? indexIdRes.identity : undefined;
-          current.videoProxies.set(asset.id, {
-            state: {
-              status: 'ready',
-              sourceSha256: asset.sha256,
-              sourceWidthPx: result.index.sourceWidthPx,
-              sourceHeightPx: result.index.sourceHeightPx,
-              frameCount: result.index.sourceFrameTicks.length,
-            },
-            proxyPath: result.proxyPath,
-            indexPath: result.indexPath,
-            index: result.index,
-            ...(proxyIdentity && { proxyIdentity }),
-            ...(indexIdentity && { indexIdentity }),
-          });
-        } else {
-          current.videoProxies.set(asset.id, {
-            state: {
-              status: result.status,
-              sourceSha256: asset.sha256,
-              reason: sanitizeProxyReason(result.reason, '视频代理生成失败'),
-            },
-          });
-        }
-        this.broadcast();
-      } catch (error) {
-        if (this.closed || this.current !== current || current.media.signal.aborted) return;
-        const still = this.collectActiveVideoAssets(current).videos.get(asset.id);
-        if (!still || still.kind !== 'video' || still.sha256 !== asset.sha256) {
-          dropStalePending();
-          return;
-        }
-        current.videoProxies.set(asset.id, {
-          state: {
-            status: 'failed',
-            sourceSha256: asset.sha256,
-            reason: sanitizeProxyReason(error, '视频代理生成失败'),
-          },
-        });
-        this.broadcast();
-      }
-    });
-    current.proxyQueue = task.catch(() => {});
   }
   /** 内置音乐和自录口播按指纹复用登记，归档与入轨共用一次提交和撤销。 */
   private commitAudio(
@@ -2383,17 +1493,6 @@ export class WorkbenchHostController {
     const directory = this.authorizeCoverDirectory(kind, IdSchema.parse(rawDirectory));
     return this.covers.readCover(kind, directory);
   }
-  private findActiveAsset(opened: OpenWork, id: string) {
-    const registered = opened.editor.repo.work.assets.find((item) => item.id === id);
-    if (registered) return registered;
-    if (!opened.mayHavePreview) return undefined;
-    const view = opened.editor.view();
-    if (view.status === 'preview') {
-      return view.work.assets.find((item) => item.id === id);
-    }
-    opened.mayHavePreview = false;
-    return undefined;
-  }
   /** 正式素材按清单寻址；待审配音仅在工作台正在试看该卡时可读取。 */
   async readAsset(raw: unknown) {
     const id = IdSchema.parse(raw);
@@ -2402,7 +1501,7 @@ export class WorkbenchHostController {
     const editor = opened?.editor;
     if (!opened || !editor || this.closed) throw new Error('请先打开作品');
     const { repo } = editor;
-    const asset = this.findActiveAsset(opened, id);
+    const asset = opened.mediaSession.findActiveAsset(id);
     if (!asset) throw new Error('素材未登记');
     if (isDraftNarrationAsset(id) && !repo.work.assets.some((item) => item.id === id)) {
       const { wav } = readNarrationDraft(repo.directory, id);
@@ -2412,7 +1511,7 @@ export class WorkbenchHostController {
     if (
       this.closed ||
       this.current !== opened ||
-      this.findActiveAsset(opened, id)?.sha256 !== asset.sha256
+      opened.mediaSession.findActiveAsset(id)?.sha256 !== asset.sha256
     )
       throw new Error('读取期间作品或素材登记已变更');
     return { mimeType, bytes: new Uint8Array(bytes) };
@@ -2429,287 +1528,10 @@ export class WorkbenchHostController {
   ): Promise<MediaStreamResolution> {
     const parsedId = IdSchema.safeParse(rawAssetId);
     if (!parsedId.success) return { status: 'not_found' };
-    const id = parsedId.data;
     await this.lifecycle;
     const opened = this.current;
     if (!opened || this.closed) return { status: 'forbidden' };
-    const { editor } = opened;
-    const { repo } = editor;
-    const asset = this.findActiveAsset(opened, id);
-    if (!asset) return { status: 'not_found' };
-    if (asset.kind !== 'video') return { status: 'forbidden' };
-
-    const checkAssetStillActive = () =>
-      !this.closed &&
-      this.current === opened &&
-      this.findActiveAsset(opened, id)?.sha256 === asset.sha256;
-
-    if (kind === 'asset') {
-      try {
-        const openedFile = await openRegisteredAssetForRead(repo.directory, asset);
-        try {
-          const verification = await this.verifyAssetIdentity(
-            opened,
-            asset,
-            openedFile.identity,
-            signal,
-          );
-          if (verification !== 'verified') {
-            await openedFile.handle.close().catch(() => {});
-            return { status: 'forbidden' };
-          }
-          if (!checkAssetStillActive()) {
-            await openedFile.handle.close().catch(() => {});
-            return { status: 'forbidden' };
-          }
-          const registeredInBase = repo.work.assets.some(
-            (item) => item.id === id && item.sha256 === asset.sha256,
-          );
-          let lastCheckedWork = repo.work;
-          // 每块仅做廉价状态检查（未关闭、未切换及正式作品引用未变）；试看视图与 sha256 复核随 fstat 节流执行。
-          const isStillValid = () => {
-            if (this.closed || this.current !== opened) return false;
-            if (registeredInBase) {
-              if (repo.work === lastCheckedWork) return true;
-              if (!checkAssetStillActive()) return false;
-              lastCheckedWork = repo.work;
-              return true;
-            }
-            return opened.mayHavePreview;
-          };
-          const isArchived = asset.location.kind === 'archived';
-          const verifyFileUnchanged = async () => {
-            if (!checkAssetStillActive()) return false;
-            try {
-              const stat = await openedFile.handle.stat({ bigint: true });
-              const unchanged =
-                stat.isFile() &&
-                (!isArchived || stat.nlink === 1n) &&
-                stat.size === openedFile.identity.size &&
-                stat.mtimeNs === openedFile.identity.mtimeNs &&
-                stat.ctimeNs === openedFile.identity.ctimeNs;
-              if (!unchanged) {
-                const currentCached = opened.verifiedAssets.get(id);
-                if (currentCached && sameFileIdentity(currentCached, openedFile.identity)) {
-                  opened.verifiedAssets.delete(id);
-                }
-              }
-              return unchanged;
-            } catch {
-              return false;
-            }
-          };
-          return {
-            status: 'ok',
-            handle: openedFile.handle,
-            mimeType: openedFile.mimeType,
-            sizeBytes: openedFile.sizeBytes,
-            isStillValid,
-            verifyFileUnchanged,
-          };
-        } catch (error) {
-          await openedFile.handle.close().catch(() => {});
-          throw error;
-        }
-      } catch (error) {
-        const code =
-          error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
-        const text = error instanceof Error ? error.message : '';
-        if (code === 'ENOENT' || text.includes('素材文件不存在')) return { status: 'not_found' };
-        return { status: 'forbidden' };
-      }
-    }
-
-    const entry = opened.videoProxies.get(id);
-    if (
-      !entry ||
-      entry.state.status !== 'ready' ||
-      entry.state.sourceSha256 !== asset.sha256 ||
-      !entry.proxyPath ||
-      !entry.index
-    ) {
-      return { status: 'not_found' };
-    }
-    const readyProxyPath = entry.proxyPath;
-    let resolution: ReadyProxyResolution;
-    try {
-      resolution = await this.resolveReadyProxyEntry(opened, asset, entry, {
-        requestSignal: signal,
-      });
-    } catch {
-      return { status: 'forbidden' };
-    }
-    if (resolution.status === 'transient') {
-      this.handleProxyTransientFailure(opened, asset, entry, resolution.reason);
-      return { status: 'forbidden' };
-    }
-    if (resolution.status === 'upgrade_needed') {
-      this.handleProxyUpgradeNeeded(opened, asset, entry);
-      return { status: 'not_found' };
-    }
-    if (resolution.status !== 'ok' || resolution.proxyPath !== readyProxyPath) {
-      this.handleProxyCorruption(opened, asset, entry);
-      return { status: 'not_found' };
-    }
-    let verified: Extract<ReadyProxyResolution, { status: 'ok' }> = resolution;
-    const checkProxyStillActive = () => {
-      if (!checkAssetStillActive()) return false;
-      const currentEntry = opened.videoProxies.get(id);
-      return (
-        currentEntry === entry &&
-        currentEntry.state.status === 'ready' &&
-        currentEntry.state.sourceSha256 === asset.sha256 &&
-        currentEntry.proxyPath === readyProxyPath
-      );
-    };
-    if (!checkProxyStillActive()) return { status: 'forbidden' };
-    const registeredInBase = repo.work.assets.some(
-      (item) => item.id === id && item.sha256 === asset.sha256,
-    );
-    let lastCheckedWork = repo.work;
-    const isStillValid = () => {
-      if (this.closed || this.current !== opened) return false;
-      const currentEntry = opened.videoProxies.get(id);
-      if (
-        currentEntry !== entry ||
-        currentEntry.state.status !== 'ready' ||
-        currentEntry.proxyPath !== readyProxyPath
-      ) {
-        return false;
-      }
-      if (registeredInBase) {
-        if (repo.work === lastCheckedWork) return true;
-        if (!checkAssetStillActive()) return false;
-        lastCheckedWork = repo.work;
-        return true;
-      }
-      return opened.mayHavePreview;
-    };
-    const openProxy = this.options.openProxyFileForRead ?? openProxyFileForRead;
-    let openedProxy: Awaited<ReturnType<typeof openProxyFileForRead>> | undefined;
-    // 打开前或打开期间若发生文件身份变化（如外部 touch），重新校验一次；通过后用新身份重新打开，连续两次变化按暂时性错误处理。
-    for (let openAttempt = 0; openAttempt < 2; openAttempt += 1) {
-      try {
-        const candidate = await openProxy(verified.proxyPath, verified.index.proxySizeBytes);
-        if (entry.proxyIdentity && !sameFileIdentity(candidate.identity, entry.proxyIdentity)) {
-          await candidate.handle.close().catch(() => {});
-          if (openAttempt > 0) {
-            this.handleProxyTransientFailure(opened, asset, entry, '读取期间代理文件身份已变化');
-            return { status: 'forbidden' };
-          }
-          let recheck: ReadyProxyResolution;
-          try {
-            recheck = await this.resolveReadyProxyEntry(opened, asset, entry, {
-              forceHashCheck: true,
-              requestSignal: signal,
-            });
-          } catch {
-            return { status: 'forbidden' };
-          }
-          if (recheck.status === 'transient') {
-            this.handleProxyTransientFailure(opened, asset, entry, recheck.reason);
-            return { status: 'forbidden' };
-          }
-          if (recheck.status === 'upgrade_needed') {
-            this.handleProxyUpgradeNeeded(opened, asset, entry);
-            return { status: 'not_found' };
-          }
-          if (recheck.status !== 'ok' || recheck.proxyPath !== readyProxyPath) {
-            this.handleProxyCorruption(opened, asset, entry);
-            return { status: 'not_found' };
-          }
-          if (!checkProxyStillActive()) return { status: 'forbidden' };
-          verified = recheck;
-          continue;
-        }
-        openedProxy = candidate;
-        break;
-      } catch (error) {
-        if (signal?.aborted || opened.media.signal.aborted) return { status: 'forbidden' };
-        const classified = classifyProxyFsError(error);
-        if (classified.kind === 'changed') {
-          if (openAttempt > 0) {
-            this.handleProxyTransientFailure(opened, asset, entry, classified.reason);
-            return { status: 'forbidden' };
-          }
-          let recheck: ReadyProxyResolution;
-          try {
-            recheck = await this.resolveReadyProxyEntry(opened, asset, entry, {
-              forceHashCheck: true,
-              requestSignal: signal,
-            });
-          } catch {
-            return { status: 'forbidden' };
-          }
-          if (recheck.status === 'transient') {
-            this.handleProxyTransientFailure(opened, asset, entry, recheck.reason);
-            return { status: 'forbidden' };
-          }
-          if (recheck.status === 'upgrade_needed') {
-            this.handleProxyUpgradeNeeded(opened, asset, entry);
-            return { status: 'not_found' };
-          }
-          if (recheck.status !== 'ok' || recheck.proxyPath !== readyProxyPath) {
-            this.handleProxyCorruption(opened, asset, entry);
-            return { status: 'not_found' };
-          }
-          if (!checkProxyStillActive()) return { status: 'forbidden' };
-          verified = recheck;
-          continue;
-        }
-        if (classified.kind === 'transient') {
-          this.handleProxyTransientFailure(opened, asset, entry, classified.reason);
-          return { status: 'forbidden' };
-        }
-        this.handleProxyCorruption(opened, asset, entry);
-        return { status: 'not_found' };
-      }
-    }
-    if (!openedProxy) return { status: 'forbidden' };
-    if (!checkProxyStillActive()) {
-      await openedProxy.handle.close().catch(() => {});
-      return { status: 'forbidden' };
-    }
-    const activeHandle = openedProxy.handle;
-    const activeIdentity = openedProxy.identity;
-    const verifyFileUnchanged = async () => {
-      if (!checkProxyStillActive()) return false;
-      try {
-        const stat = await activeHandle.stat({ bigint: true });
-        const unchanged =
-          stat.isFile() &&
-          stat.nlink === 1n &&
-          stat.size === activeIdentity.size &&
-          stat.mtimeNs === activeIdentity.mtimeNs &&
-          stat.ctimeNs === activeIdentity.ctimeNs;
-        if (!unchanged) {
-          // 流式读取期间身份发生变化时先按内容哈希复核，仅确认损坏才删缓存重试，避免对 touch 或暂态错误误删。
-          const recheck = await this.resolveReadyProxyEntry(opened, asset, entry, {
-            forceHashCheck: true,
-          });
-          if (recheck.status === 'corrupt') this.handleProxyCorruption(opened, asset, entry);
-          else if (recheck.status === 'transient')
-            this.handleProxyTransientFailure(opened, asset, entry, recheck.reason);
-          else if (recheck.status === 'upgrade_needed')
-            this.handleProxyUpgradeNeeded(opened, asset, entry);
-        }
-        return unchanged;
-      } catch (error) {
-        const classified = classifyProxyFsError(error);
-        if (classified.kind === 'transient' || classified.kind === 'changed') {
-          this.handleProxyTransientFailure(opened, asset, entry, classified.reason);
-        }
-        return false;
-      }
-    };
-    return {
-      status: 'ok',
-      handle: activeHandle,
-      mimeType: openedProxy.mimeType,
-      sizeBytes: openedProxy.sizeBytes,
-      isStillValid,
-      verifyFileUnchanged,
-    };
+    return opened.mediaSession.resolveMediaStream(kind, parsedId.data, signal);
   }
   /** 读取当前打开作品中已就绪视频代理的 v2 帧映射索引，不包含任何磁盘路径；磁盘校验失败时触发坏损自愈。 */
   async readVideoProxyIndex(raw: unknown): Promise<VideoProxyIndex> {
@@ -2717,119 +1539,15 @@ export class WorkbenchHostController {
     await this.lifecycle;
     const opened = this.current;
     if (!opened || this.closed) throw new Error('请先打开作品');
-    const asset = this.findActiveAsset(opened, id);
-    if (!asset) throw new Error('素材未登记');
-    if (asset.kind !== 'video') throw new Error('预览代理仅适用于视频素材');
-    const entry = opened.videoProxies.get(id);
-    if (
-      !entry ||
-      entry.state.status !== 'ready' ||
-      entry.state.sourceSha256 !== asset.sha256 ||
-      !entry.index
-    ) {
-      throw new Error('视频代理尚未就绪');
-    }
-    let resolvedIndex = entry.index;
-    if (entry.proxyIdentity && entry.indexIdentity) {
-      const resolution = await this.resolveReadyProxyEntry(opened, asset, entry);
-      if (resolution.status === 'transient') {
-        this.handleProxyTransientFailure(opened, asset, entry, resolution.reason);
-        throw new Error(resolution.reason);
-      }
-      if (resolution.status === 'upgrade_needed') {
-        this.handleProxyUpgradeNeeded(opened, asset, entry);
-        throw new Error('视频代理尚未就绪');
-      }
-      if (resolution.status !== 'ok') {
-        this.handleProxyCorruption(opened, asset, entry);
-        throw new Error('视频代理尚未就绪');
-      }
-      resolvedIndex = resolution.index;
-    }
-    if (
-      this.closed ||
-      this.current !== opened ||
-      this.findActiveAsset(opened, id)?.sha256 !== asset.sha256
-    ) {
-      throw new Error('读取期间作品或素材登记已变更');
-    }
-    return {
-      ...resolvedIndex,
-      sourceFrameTicks: [...resolvedIndex.sourceFrameTicks],
-    };
+    return opened.mediaSession.readVideoProxyIndex(id);
   }
-  /**
-   * 接收渲染进程上报的代理解码永久失败事件：
-   * - 仅对当前打开作品中已登记且 sourceSha256 一致的就绪视频代理生效，其余静默忽略；
-   * - 同一素材的上报在处理期间去重，处理中再来的上报直接返回，避免并发放大哈希开销；
-   * - 强制重新校验代理内容哈希：哈希不符走 handleProxyCorruption 删除重建（最多重试 1 次），
-   *   哈希一致说明文件未损坏但 Chromium 无法解码，置为 failed（“代理无法在预览中解码”）且不再重建，避免死循环；
-   * - 校验遇 EMFILE/EACCES/EIO 等暂时性错误时置为 failed 且保留磁盘文件。
-   */
+  /** 接收渲染进程上报的代理解码永久失败事件，按内容哈希复核后自愈或标记失败（见 WorkMediaSession）。 */
   async reportProxyDecodeFailure(raw: unknown): Promise<void> {
     const { assetId, sourceSha256 } = ProxyDecodeFailureReportSchema.parse(raw);
     await this.lifecycle;
     const opened = this.current;
-    if (!opened || this.closed || opened.media.signal.aborted) return;
-    const asset = this.findActiveAsset(opened, assetId);
-    if (!asset || asset.kind !== 'video' || asset.sha256 !== sourceSha256) return;
-    const entry = opened.videoProxies.get(assetId);
-    if (
-      !entry ||
-      entry.state.status !== 'ready' ||
-      entry.state.sourceSha256 !== sourceSha256 ||
-      !entry.proxyPath ||
-      !entry.index
-    ) {
-      return;
-    }
-    if (opened.inFlightProxyDecodeReports.has(assetId)) return;
-    opened.inFlightProxyDecodeReports.add(assetId);
-    try {
-      let resolution: ReadyProxyResolution;
-      try {
-        resolution = await this.resolveReadyProxyEntry(opened, asset, entry, {
-          forceHashCheck: true,
-        });
-      } catch {
-        return;
-      }
-      if (
-        this.closed ||
-        this.current !== opened ||
-        opened.media.signal.aborted ||
-        opened.videoProxies.get(assetId) !== entry ||
-        entry.state.status !== 'ready' ||
-        this.findActiveAsset(opened, assetId)?.sha256 !== sourceSha256
-      ) {
-        return;
-      }
-      if (resolution.status === 'corrupt') {
-        this.handleProxyCorruption(opened, asset, entry);
-        return;
-      }
-      if (resolution.status === 'upgrade_needed') {
-        this.handleProxyUpgradeNeeded(opened, asset, entry);
-        return;
-      }
-      if (resolution.status === 'transient') {
-        this.handleProxyTransientFailure(opened, asset, entry, resolution.reason);
-        return;
-      }
-      // 代理文件完整但 Chromium 无法解码：置为 failed 且不删文件、不重新生成，避免死循环。
-      this.clearProxyTransientRetryTimer(opened, assetId);
-      opened.verifiedProxies.delete(assetId);
-      opened.videoProxies.set(assetId, {
-        state: {
-          status: 'failed',
-          sourceSha256,
-          reason: '代理无法在预览中解码',
-        },
-      });
-      this.broadcast();
-    } finally {
-      opened.inFlightProxyDecodeReports.delete(assetId);
-    }
+    if (!opened || this.closed) return;
+    return opened.mediaSession.reportProxyDecodeFailure(assetId, sourceSha256);
   }
   /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节。 */
   async previewSpeechProfile(rawProfileId: unknown, rawSampleText?: unknown) {
@@ -3085,10 +1803,8 @@ export class WorkbenchHostController {
           if (editor.repo.work !== work) throw new Error('导入期间作品已修改，请重试');
           editor.command(commands);
           // 导入已对原件做过流式 SHA-256，且前后两次 stat 一致时预热身份缓存，避免首播与代理生成重复整段哈希。
-          if (verifiedIdentity && asset.kind === 'video') {
-            current.rejectedAssets.delete(asset.id);
-            current.verifiedAssets.set(asset.id, { sha256: asset.sha256, ...verifiedIdentity });
-          }
+          if (verifiedIdentity && asset.kind === 'video')
+            current.mediaSession.rememberVerifiedAsset(asset.id, asset.sha256, verifiedIdentity);
         }
       });
     if (req.type === 'reset_session')
@@ -3350,14 +2066,8 @@ export class WorkbenchHostController {
         else delete next.ffmpegPath;
         this.writeConfig(next);
         if (this.current) {
-          for (const [assetId, entry] of [...this.current.videoProxies]) {
-            if (entry.state.status === 'unavailable' || entry.state.status === 'failed') {
-              this.clearProxyTransientRetryTimer(this.current, assetId);
-              this.current.videoProxies.delete(assetId);
-              this.current.proxyAutoRetries.delete(`${assetId}:${entry.state.sourceSha256}`);
-            }
-          }
-          this.reconcileVideoProxies(this.current, false, true);
+          this.current.mediaSession.resetUnavailableProxies();
+          this.current.mediaSession.reconcileVideoProxies(false, true);
         }
         this.broadcast();
         return;
@@ -3456,12 +2166,12 @@ export class WorkbenchHostController {
       case 'restore_snapshot':
         return editor.edit(repo.readSnapshot(req.snapshotId));
       case 'review_card': {
-        const hadPreview = current.mayHavePreview;
-        if (req.action === 'preview') current.mayHavePreview = true;
+        const hadPreview = current.mediaSession.mayHavePreview;
+        if (req.action === 'preview') current.mediaSession.mayHavePreview = true;
         try {
           return editor.review(req.cardId, req.action);
         } catch (error) {
-          current.mayHavePreview = hadPreview;
+          current.mediaSession.mayHavePreview = hadPreview;
           throw error;
         }
       }

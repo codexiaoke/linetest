@@ -3,7 +3,7 @@ import type { AppUpdateState, WorkbenchSnapshot } from '@linetest/contracts';
 import type { MenuItemConstructorOptions } from 'electron';
 import { afterEach, expect, it, vi } from 'vitest';
 import { fixture } from '../../renderer/shared/testing/fixture.js';
-import { buildTrayPresentation, TrayManager } from '../tray-manager.js';
+import { buildTrayPresentation, resolveTrayIconPath, TrayManager } from '../tray-manager.js';
 
 const empty = fixture('empty');
 const opened = fixture('base');
@@ -259,9 +259,48 @@ it('最近作品在录制、倒计时和导出运行或排队时不可切换，�
 it.each([
   ['trayTemplate.png', 18],
   ['trayTemplate@2x.png', 36],
+  ['tray-win.png', 32],
 ])('%s 是 %i 像素的正方形 RGBA PNG', (file, size) => {
   const png = readFileSync(new URL(`../../../build/${file}`, import.meta.url));
   expect(png.subarray(0, 8)).toEqual(Buffer.from('89504e470d0a1a0a', 'hex'));
   expect(png.toString('ascii', 12, 16)).toBe('IHDR');
   expect([png.readUInt32BE(16), png.readUInt32BE(20), png[25]]).toEqual([size, size, 6]);
+});
+
+it('icon.ico 包含多尺寸 PNG 帧，供 Windows 应用与安装包使用', () => {
+  const ico = readFileSync(new URL('../../../build/icon.ico', import.meta.url));
+  expect(ico.readUInt16LE(0)).toBe(0);
+  expect(ico.readUInt16LE(2)).toBe(1);
+  const count = ico.readUInt16LE(4);
+  expect(count).toBeGreaterThanOrEqual(6);
+  const sizes: number[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const entry = 6 + i * 16;
+    const width = ico.readUInt8(entry) || 256;
+    const height = ico.readUInt8(entry + 1) || 256;
+    const offset = ico.readUInt32LE(entry + 12);
+    expect(width).toBe(height);
+    expect(ico.subarray(offset, offset + 8)).toEqual(Buffer.from('89504e470d0a1a0a', 'hex'));
+    sizes.push(width);
+  }
+  expect(sizes).toEqual(expect.arrayContaining([16, 32, 48, 256]));
+});
+
+it('托盘图标路径与录屏菜单按平台选择：Windows 使用彩色图标并禁用仅 macOS 录屏项', () => {
+  expect(
+    resolveTrayIconPath({ isPackaged: true, resourcesPath: '/app/resources', platform: 'darwin' }),
+  ).toMatch(/resources[/\\]tray[/\\]trayTemplate\.png$/);
+  expect(
+    resolveTrayIconPath({ isPackaged: true, resourcesPath: '/app/resources', platform: 'win32' }),
+  ).toMatch(/resources[/\\]tray[/\\]tray-win\.png$/);
+  expect(resolveTrayIconPath({ isPackaged: false, platform: 'win32' })).toMatch(
+    /build[/\\]tray-win\.png$/,
+  );
+
+  const winMenu = buildTrayPresentation(opened, undefined, 'win32').menu;
+  expect(winMenu).toContainEqual({
+    label: '快速开始录屏（仅 macOS 可用）',
+    enabled: false,
+    action: 'startCapture',
+  });
 });

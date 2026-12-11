@@ -89,10 +89,32 @@ function safeUrl(value: unknown): string | undefined {
   return SafeHttpsUrlSchema.safeParse(value).data;
 }
 
+function selectReleaseDownloadUrl(
+  assets: readonly { readonly name: string; readonly browser_download_url: string }[],
+  platform: NodeJS.Platform,
+  trustedUrl: (value: unknown, allowAssetHost: boolean) => string | undefined,
+): string | undefined {
+  if (platform === 'darwin') {
+    const diskImages = assets.filter(({ name }) => /\.dmg$/iu.test(name));
+    const armImages = diskImages.filter(({ name }) => /arm64/iu.test(name));
+    return [...armImages, ...diskImages]
+      .map(({ browser_download_url }) => trustedUrl(browser_download_url, true))
+      .find(Boolean);
+  }
+  if (platform === 'win32') {
+    return assets
+      .filter(({ name }) => /-win-x64\.exe$/iu.test(name))
+      .map(({ browser_download_url }) => trustedUrl(browser_download_url, true))
+      .find(Boolean);
+  }
+  return undefined;
+}
+
 function readGitHubRelease(
   body: string,
   channel: DesktopUpdatePrefs['channel'],
   repositoryPrefix: string,
+  platform: NodeJS.Platform,
 ): Release {
   const trustedUrl = (value: unknown, allowAssetHost: boolean) => {
     const href = safeUrl(value);
@@ -118,12 +140,8 @@ function readGitHubRelease(
     if (channel === 'stable' && (release.prerelease || version.prerelease.length)) continue;
     if (latest && compareVersions(version, latest.version) <= 0) continue;
     const releasePageUrl = trustedUrl(release.html_url, false);
-    const diskImages = release.assets.filter(({ name }) => /\.dmg$/iu.test(name));
-    const armImages = diskImages.filter(({ name }) => /arm64/iu.test(name));
     const downloadUrl =
-      [...armImages, ...diskImages]
-        .map(({ browser_download_url }) => trustedUrl(browser_download_url, true))
-        .find(Boolean) ?? releasePageUrl;
+      selectReleaseDownloadUrl(release.assets, platform, trustedUrl) ?? releasePageUrl;
     latest = {
       version,
       ...(release.published_at ? { publishedAt: release.published_at } : {}),
@@ -173,12 +191,13 @@ async function readResponse(response: Response): Promise<string> {
   }
 }
 
-/** 当前版本必填，网络与时钟可替换以便主进程和测试独立调用。 */
+/** 当前版本必填，网络、时钟与目标平台可替换以便主进程和测试独立调用。 */
 export interface UpdateServiceOptions {
   currentVersion: string;
   fetch?: typeof fetch;
   now?: () => Date;
   repository?: string;
+  platform?: NodeJS.Platform;
 }
 
 interface ActiveCheck {
@@ -196,6 +215,7 @@ export class UpdateService {
   private readonly now: () => Date;
   private readonly githubUrl: string;
   private readonly githubRepositoryPrefix: string;
+  private readonly platform: NodeJS.Platform;
   private active: ActiveCheck | undefined;
 
   constructor(options: UpdateServiceOptions) {
@@ -215,6 +235,7 @@ export class UpdateService {
     this.githubRepositoryPrefix = `/${repository.toLowerCase()}/`;
     this.fetch = options.fetch ?? fetch;
     this.now = options.now ?? (() => new Date());
+    this.platform = options.platform ?? process.platform;
   }
 
   /** 同源、同渠道且共用取消信号的并发检查共享结果，其他检查替换旧请求。 */
@@ -291,7 +312,12 @@ export class UpdateService {
       redirect: 'error',
       signal,
     });
-    return readGitHubRelease(await readResponse(response), channel, this.githubRepositoryPrefix);
+    return readGitHubRelease(
+      await readResponse(response),
+      channel,
+      this.githubRepositoryPrefix,
+      this.platform,
+    );
   }
 
   private async readGeneric(
@@ -309,10 +335,12 @@ export class UpdateService {
       url.search = base.search;
       return this.fetch(url.href, { redirect: 'error', signal });
     };
-    let response = await requestManifest(channel === 'beta' ? 'beta-mac.yml' : 'latest-mac.yml');
+    const stableFile = this.platform === 'win32' ? 'latest.yml' : 'latest-mac.yml';
+    const betaFile = this.platform === 'win32' ? 'beta.yml' : 'beta-mac.yml';
+    let response = await requestManifest(channel === 'beta' ? betaFile : stableFile);
     if (channel === 'beta' && response.status === 404) {
       await response.body?.cancel();
-      response = await requestManifest('latest-mac.yml');
+      response = await requestManifest(stableFile);
     }
     const {
       version: rawVersion,

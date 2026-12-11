@@ -4,7 +4,7 @@ import {
   type SpeechDriverKind,
   type SpeechProfileSummary,
 } from '@linetest/contracts';
-import type { Send } from '../../shared/model';
+import { isMacPlatform, type Send } from '../../shared/model';
 import {
   Badge,
   Button,
@@ -47,7 +47,13 @@ export function SpeechProfileForm({
   send: Send;
   close: () => void;
 }) {
-  const defaultDriver = profile?.driver ?? initialDriver ?? 'system_say';
+  const supportsSystemSay = isMacPlatform();
+  const fallbackDriver: SpeechDriverKind = supportsSystemSay ? 'system_say' : 'doubao_tts';
+  const defaultDriver =
+    profile?.driver ??
+    (initialDriver && (supportsSystemSay || initialDriver !== 'system_say')
+      ? initialDriver
+      : fallbackDriver);
   const defaultMeta = SPEECH_DRIVERS[defaultDriver];
   const [driver, setDriver] = useState<SpeechDriverKind>(defaultDriver);
   const [name, setName] = useState(profile?.name ?? defaultMeta.defaultName);
@@ -128,18 +134,24 @@ export function SpeechProfileForm({
                 {RECOMMENDED_DRIVERS.map((id) => {
                   const item = SPEECH_DRIVERS[id];
                   const active = driver === id;
+                  const unavailable = id === 'system_say' && !supportsSystemSay;
                   return (
                     <button
                       key={id}
                       type="button"
                       role="radio"
                       aria-checked={active}
-                      disabled={saving}
+                      disabled={saving || unavailable}
+                      title={unavailable ? '系统免费朗读（macOS say）仅 macOS 可用' : undefined}
                       className={f.driverTile}
                       onClick={() => chooseDriver(id)}
                     >
                       <strong>{item.label}</strong>
-                      {'tag' in item && item.tag && <small>{item.tag}</small>}
+                      {unavailable ? (
+                        <small>仅 macOS 可用</small>
+                      ) : (
+                        'tag' in item && item.tag && <small>{item.tag}</small>
+                      )}
                     </button>
                   );
                 })}

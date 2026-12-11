@@ -247,7 +247,7 @@ function profileConfigured(profile: SpeechProfile): boolean {
   const accessToken = textValue(profile.accessToken);
   switch (profile.driver) {
     case 'system_say':
-      return true;
+      return process.platform === 'darwin';
     case 'mcp_speech':
       return Boolean(textValue(profile.extra?.command));
     case 'custom_http':
@@ -904,6 +904,11 @@ async function speakWithSay(
   speed?: number,
   signal?: AbortSignal,
 ) {
+  if (process.platform !== 'darwin') {
+    throw new SpeechGatewayError(
+      '系统免费朗读（macOS say）仅在 macOS 可用，请在设置中配置云端或本地 MCP 配音服务',
+    );
+  }
   const voice = await resolveSystemVoice(requested);
   const dir = mkdtempSync(join(tmpdir(), 'linetest-say-'));
   const path = join(dir, 'sentence.wav');

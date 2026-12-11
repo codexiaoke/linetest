@@ -9,19 +9,14 @@
 
 set -euo pipefail
 
-readonly FFMPEG_VERSION="9.1"
-readonly FFMPEG_TARBALL="ffmpeg-${FFMPEG_VERSION}.tar.xz"
-readonly FFMPEG_URL="https://ffmpeg.org/releases/${FFMPEG_TARBALL}"
-readonly FFMPEG_ASC_URL="${FFMPEG_URL}.asc"
-readonly FFMPEG_SHA256="1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
-readonly FFMPEG_GPG_KEY_URL="https://ffmpeg.org/ffmpeg-devel.asc"
-readonly FFMPEG_GPG_KEY_SHA256="397b3becedcd5a98769967ff1ff8501ddc89f8368b8f766e4701377d7dbaabe5"
-readonly FFMPEG_GPG_FINGERPRINT="FCF986EA15E6E293A5644F10B4322F04D67658D8"
 readonly MACOS_MIN_VERSION="13.0"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 VENDOR_DIR="${REPO_ROOT}/apps/desktop/vendor/ffmpeg/darwin-arm64"
+
+# shellcheck source=scripts/ffmpeg-source-common.sh
+source "${SCRIPT_DIR}/ffmpeg-source-common.sh"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "错误：当前脚本仅支持在 macOS 上构建 darwin-arm64 产物。" >&2
@@ -46,64 +41,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-TARBALL_PATH="${WORK_DIR}/${FFMPEG_TARBALL}"
-ASC_PATH="${WORK_DIR}/${FFMPEG_TARBALL}.asc"
-KEY_PATH="${WORK_DIR}/ffmpeg-devel.asc"
 SRC_DIR="${WORK_DIR}/ffmpeg-${FFMPEG_VERSION}"
 BUILD_DIR="${WORK_DIR}/build"
 STAGE_DIR="${WORK_DIR}/stage"
 
-echo "==> [1/6] 下载 FFmpeg ${FFMPEG_VERSION} 源码包：${FFMPEG_URL}"
-curl -fL --retry 3 --retry-delay 2 -o "${TARBALL_PATH}" "${FFMPEG_URL}"
-
-echo "==> [2/6] 校验源码包 SHA-256"
-ACTUAL_SHA256="$(shasum -a 256 "${TARBALL_PATH}" | awk '{print $1}')"
-if [[ "${ACTUAL_SHA256}" != "${FFMPEG_SHA256}" ]]; then
-  echo "错误：源码包 SHA-256 校验失败！" >&2
-  echo "  期望：${FFMPEG_SHA256}" >&2
-  echo "  实际：${ACTUAL_SHA256}" >&2
-  exit 1
-fi
-echo "SHA-256 匹配：${ACTUAL_SHA256}"
-
-if command -v gpg >/dev/null 2>&1; then
-  echo "==> [2.5/6] 检测到 gpg，执行上游 .asc 签名校验（无状态临时 keyring，不依赖 gpg-agent）"
-  curl -fL --retry 3 --retry-delay 2 -o "${ASC_PATH}" "${FFMPEG_ASC_URL}"
-  curl -fL --retry 3 --retry-delay 2 -o "${KEY_PATH}" "${FFMPEG_GPG_KEY_URL}"
-  ACTUAL_KEY_SHA256="$(shasum -a 256 "${KEY_PATH}" | awk '{print $1}')"
-  if [[ "${ACTUAL_KEY_SHA256}" != "${FFMPEG_GPG_KEY_SHA256}" ]]; then
-    echo "错误：FFmpeg 官方 PGP 公钥 SHA-256 不匹配！" >&2
-    exit 1
-  fi
-  GPG_EMPTY_HOME="${WORK_DIR}/gpg-empty"
-  mkdir -p "${GPG_EMPTY_HOME}"
-  chmod 700 "${GPG_EMPTY_HOME}"
-  IMPORTED_FPR="$(gpg --batch --no-options --homedir "${GPG_EMPTY_HOME}" --show-keys --with-colons "${KEY_PATH}" | awk -F: '$1 == "fpr" { print $10; exit }')"
-  if [[ "${IMPORTED_FPR}" != "${FFMPEG_GPG_FINGERPRINT}" ]]; then
-    echo "错误：GPG 公钥指纹不匹配（实际：${IMPORTED_FPR}，期望：${FFMPEG_GPG_FINGERPRINT}）。" >&2
-    exit 1
-  fi
-  KEYRING_PATH="${WORK_DIR}/ffmpeg-devel.gpg"
-  gpg --batch --yes --no-options --homedir "${GPG_EMPTY_HOME}" --dearmor --output "${KEYRING_PATH}" "${KEY_PATH}"
-  if command -v gpgv >/dev/null 2>&1; then
-    gpgv --keyring "${KEYRING_PATH}" "${ASC_PATH}" "${TARBALL_PATH}"
-  else
-    GPG_HOME="$(mktemp -d /tmp/lt-gpg.XXXXXX)"
-    chmod 700 "${GPG_HOME}"
-    GNUPGHOME="${GPG_HOME}" gpg --batch --no-default-keyring --keyring "${KEYRING_PATH}" --verify "${ASC_PATH}" "${TARBALL_PATH}"
-    rm -rf "${GPG_HOME}"
-  fi
-else
-  echo "提示：本机未安装 gpg，跳过 .asc 签名校验（已完成 SHA-256 强校验）。"
-fi
-
-echo "==> [3/6] 解压源码"
-tar -xf "${TARBALL_PATH}" -C "${WORK_DIR}"
-
-if [[ ! -f "${SRC_DIR}/COPYING.LGPLv2.1" ]]; then
-  echo "错误：源码包中未找到 COPYING.LGPLv2.1。" >&2
-  exit 1
-fi
+ffmpeg_download_and_verify_source "${WORK_DIR}"
 
 # 固定纯 LGPL-2.1 配置参数数组：
 # - --disable-autodetect 禁止自动发现并动态链接任何第三方/Homebrew 库；

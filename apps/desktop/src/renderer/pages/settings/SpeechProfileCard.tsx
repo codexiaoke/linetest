@@ -1,4 +1,5 @@
 import type { SpeechProfileSummary } from '@linetest/contracts';
+import { isMacPlatform } from '../../shared/model';
 import { Badge, Button } from '../../shared/ui';
 import { SPEECH_DRIVERS } from './speech-profile-fields';
 import type { useSpeechProfilePreview } from './useSpeechProfilePreview';
@@ -25,7 +26,8 @@ export function SpeechProfileCard({
 }) {
   const status = preview.state?.profileId === profile.id ? preview.state.status : undefined;
   const playing = status === 'loading' || status === 'playing';
-  const needsSetup = profile.enabled && !profile.configured;
+  const macOnlyUnavailable = profile.driver === 'system_say' && !isMacPlatform();
+  const needsSetup = !macOnlyUnavailable && profile.enabled && !profile.configured;
   const setupHint =
     profile.driver === 'mcp_speech'
       ? '待配置命令'
@@ -48,6 +50,7 @@ export function SpeechProfileCard({
             <strong>{profile.name}</strong>
             {isDefault && <Badge tone="accent">默认</Badge>}
             {!profile.enabled && <Badge>已停用</Badge>}
+            {macOnlyUnavailable && <Badge tone="warning">仅 macOS 可用</Badge>}
             {needsSetup && <Badge tone="warning">{setupHint}</Badge>}
           </div>
           <p className={s.cardDesc}>{subtitle}</p>
@@ -57,7 +60,12 @@ export function SpeechProfileCard({
             size="sm"
             variant="subtle"
             disabled={
-              !playing && (busy || !preview.available || !profile.enabled || !profile.configured)
+              !playing &&
+              (busy ||
+                macOnlyUnavailable ||
+                !preview.available ||
+                !profile.enabled ||
+                !profile.configured)
             }
             onClick={() => (playing ? preview.stop() : void preview.play(profile.id))}
           >
@@ -66,7 +74,7 @@ export function SpeechProfileCard({
           {!isDefault && (
             <Button
               size="sm"
-              disabled={busy || !profile.enabled || !profile.configured}
+              disabled={busy || macOnlyUnavailable || !profile.enabled || !profile.configured}
               onClick={onMakeDefault}
             >
               设为默认

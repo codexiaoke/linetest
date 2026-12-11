@@ -144,3 +144,19 @@ it('录屏素材优先显示关联片段可读标题，而非随机哈希文件�
   expect(html).toContain('>Claude Agent</strong>');
   expect(html).not.toContain('>cap-7d3e9c2ecd5d4.mp4</strong>');
 });
+
+it('Windows 上素材面板禁用拍演示入口并标注仅 macOS 可用', () => {
+  vi.stubGlobal('navigator', {
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    platform: 'Win32',
+  });
+  try {
+    const props = resourceProps();
+    const { html } = renderActions(<AssetsTab {...props} onOpenCapture={vi.fn()} />);
+    expect(html).toContain('拍演示（仅 macOS）');
+    expect(html).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*title="单窗口录屏目前仅 macOS 可用"/);
+    expect(html).toContain('单窗口录屏目前仅 macOS 可用');
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

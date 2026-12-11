@@ -18,6 +18,7 @@ import {
   buildFfmpegEncodeArgs,
   buildFfmpegVideoInputArgs,
   exportWorkToMp4,
+  resolveVideoEncoderArgs,
   type ExportTimingReport,
 } from '../media-exporter.js';
 import type { FrameRasterizer } from '../offscreen-renderer.js';
@@ -576,5 +577,57 @@ describe('FFmpeg 原始 BGRA 极速管线、回退、取消与看门狗', () => 
     expect(progress).toEqual([0.5, 1]);
     // 准备、探测、收尾（withHeartbeat）与落盘均发送心跳。
     expect(heartbeat.mock.calls.length).toBeGreaterThanOrEqual(4);
+  });
+
+  it('win32 优先探测 h264_mf 并按分辨率选择码率，试编码失败时回退 mpeg4', async () => {
+    const root = temporary();
+    const okFfmpeg = join(root, 'ffmpeg-mf-ok');
+    const logPath = join(root, 'probe-args.json');
+    writeFileSync(
+      okFfmpeg,
+      `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.writeFileSync(${JSON.stringify(logPath)}, JSON.stringify(args));
+process.exitCode = args.includes('h264_mf') ? 0 : 1;
+`,
+      { mode: 0o755 },
+    );
+    const verifiedOk = { command: okFfmpeg, env: process.env, source: 'bundled' as const };
+
+    const hdPreset: ExportPreset = { ...preset, widthPx: 1920, heightPx: 1080 };
+    const mfArgs = await resolveVideoEncoderArgs(
+      verifiedOk,
+      hdPreset,
+      new AbortController().signal,
+      'win32',
+    );
+    expect(mfArgs).toEqual(['-c:v', 'h264_mf', '-b:v', '10M']);
+    const recordedArgs = JSON.parse(readFileSync(logPath, 'utf8')) as string[];
+    expect(recordedArgs).toContain('lavfi');
+    expect(recordedArgs).toContain('h264_mf');
+    expect(recordedArgs).toContain('10M');
+
+    const uhdPreset: ExportPreset = { ...preset, widthPx: 3840, heightPx: 2160 };
+    expect(
+      await resolveVideoEncoderArgs(verifiedOk, uhdPreset, new AbortController().signal, 'win32'),
+    ).toEqual(['-c:v', 'h264_mf', '-b:v', '24M']);
+
+    // 模拟 Windows runner 无法创建 Media Foundation 编码会话，必须安全回退 mpeg4。
+    const failFfmpeg = join(root, 'ffmpeg-mf-fail');
+    writeFileSync(
+      failFfmpeg,
+      `#!${process.execPath}
+process.exitCode = 1;
+`,
+      { mode: 0o755 },
+    );
+    const fallbackArgs = await resolveVideoEncoderArgs(
+      { command: failFfmpeg, env: process.env, source: 'bundled' },
+      hdPreset,
+      new AbortController().signal,
+      'win32',
+    );
+    expect(fallbackArgs).toEqual(['-c:v', 'mpeg4', '-q:v', '3']);
   });
 });

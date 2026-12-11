@@ -1,4 +1,5 @@
 import { TICKS_PER_SECOND } from '@linetest/contracts';
+import { detectAudioBeats } from './beat-detection.js';
 import {
   ANALYSIS_INPUT_ARGS,
   createAbortError,
@@ -194,8 +195,9 @@ export function createAudioStderrParser(minSilenceSeconds: number): {
 }
 
 /**
- * 单遍解码源媒体首条音轨，同时计算静音区间（`silencedetect`）与 EBU R128 响度指标（`ebur128`）。
+ * 首遍解码源媒体首条音轨，同时计算静音区间（`silencedetect`）与 EBU R128 响度指标（`ebur128`）。
  *
+ * 开启节拍分析时，额外解码非全静音音轨的开头以检测拍速和拍点。
  * 约定：
  * - 默认静音参数为 `-38 dB`、`0.8 秒`，与 `asr-align.ts` 中 `detectSilenceRanges` 保持一致；
  * - 源文件不包含音轨（如纯画面视频或静态图片）时返回 `{ hasAudio: false }`，不抛错；
@@ -260,8 +262,13 @@ export async function analyzeAudio(
     throw new MediaAnalysisError('FFMPEG_FAILED', 'FFmpeg 未输出完整的 EBU R128 响度统计结果');
   }
 
+  const beatGrid =
+    options.detectBeats && parsed.truePeakDbtp !== -Infinity
+      ? await detectAudioBeats(ffmpegPath, sourcePath, options)
+      : undefined;
   return {
     hasAudio: true,
+    ...beatGrid,
     silences: parsed.silences,
     integratedLoudnessLufs: parsed.integratedLoudnessLufs,
     loudnessRangeLu: parsed.loudnessRangeLu,

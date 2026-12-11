@@ -49,7 +49,11 @@ export async function analyzeRegisteredMedia(input: {
           : [];
         stage('audio', 0.65);
         await waitForProxies(signal);
-        const audio = await analyzeAudio(binary, path, { signal });
+        const audio = await analyzeAudio(
+          binary,
+          path,
+          kind === 'audio' ? { signal, detectBeats: true } : { signal },
+        );
         const durationTicks = shots.at(-1)?.endTick ?? asset.durationTicks;
         const fresh: AssetUnderstanding = {
           analyzerRevision: ANALYZER_REVISION,

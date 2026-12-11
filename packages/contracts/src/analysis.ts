@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Sha256Schema } from './fields.js';
 import { RecognitionTranscriptSchema } from './recognition.js';
-import { TickRangeSchema, TICKS_PER_SECOND } from './time.js';
+import { TickRangeSchema, TickSchema, TICKS_PER_SECOND } from './time.js';
 
 /**
  * 单个镜头区间（素材本地时间轴，单位为整数 ticks，`1 秒 = 60,000 ticks`）。
@@ -40,10 +40,26 @@ const audible = z.strictObject({
         ),
       '静音区间必须有序且互不重叠',
     ),
+  bpm: z.number().min(60).max(180).optional(),
+  beats: z
+    .array(TickSchema.nonnegative())
+    .readonly()
+    .refine(
+      (beats) => beats.every((tick, i) => i === 0 || (beats[i - 1] ?? -1) < tick),
+      '节拍刻度必须严格递增',
+    )
+    .optional(),
   integratedLoudnessLufs: z.number(),
   loudnessRangeLu: z.number().nonnegative(),
   truePeakDbtp: z.union([z.number(), z.literal(-Infinity)]),
 });
+function hasCompleteBeatGrid(audio: Pick<z.infer<typeof audible>, 'bpm' | 'beats'>) {
+  return audio.bpm === undefined ? audio.beats === undefined : (audio.beats?.length ?? 0) >= 4;
+}
+const storedAudible = audible.extend({
+  truePeakDbtp: z.union([z.number(), z.literal('-Infinity')]),
+});
+const beatGridMessage = '稳定节拍需同时提供速度与至少四个拍点';
 const silent = z.strictObject({ hasAudio: z.literal(false) });
 /**
  * 音频统计结果（可区分联合类型）：
@@ -51,15 +67,19 @@ const silent = z.strictObject({ hasAudio: z.literal(false) });
  * - 包含音轨时返回静音区间列表与 EBU R128 响度指标：
  *   - `integratedLoudnessLufs`：整体响度（LUFS）；
  *   - `loudnessRangeLu`：响度范围（LU）；
+ *   - 稳定节拍提供每分钟拍数 `bpm` 与素材内严格递增的拍点 `beats`（ticks）。旧缓存可同时省略两项；
  *   - `truePeakDbtp`：真峰值（dBTP，全数字静音信号时为 `-Infinity`）。
  */
-export const AudioAnalysisResultSchema = z.discriminatedUnion('hasAudio', [silent, audible]);
+export const AudioAnalysisResultSchema = z.discriminatedUnion('hasAudio', [
+  silent,
+  audible.refine(hasCompleteBeatGrid, beatGridMessage),
+]);
 export type AudioAnalysisResult = Readonly<z.infer<typeof AudioAnalysisResultSchema>>;
 
 /** JSON 不支持无穷数，缓存与工具回执以字符串保留全数字静音的负无穷峰值。 */
 export const StoredAudioAnalysisSchema = z.discriminatedUnion('hasAudio', [
   silent,
-  audible.extend({ truePeakDbtp: z.union([z.number(), z.literal('-Infinity')]) }),
+  storedAudible.refine(hasCompleteBeatGrid, beatGridMessage),
 ]);
 
 const publicAnalysisError = z

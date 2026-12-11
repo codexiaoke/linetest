@@ -51,18 +51,33 @@ export const AGENT_PRESETS = [
 /** 内置通道只允许宿主解析到随包入口，不参与本机 PATH 搜索。 */
 export const BUILTIN_DIRECTOR: PreferredAgent = { id: 'builtin', command: 'pi-acp', args: [] };
 
-/** 以厂商官方文档为准，更新时只改此表。千问默认采用北京地域公共地址。 */
-export const BUILTIN_MODEL_PROVIDERS = {
-  deepseek: { label: 'DeepSeek', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' },
-  qwen: {
-    label: '通义千问',
-    model: 'qwen3.7-plus',
-    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  },
-  kimi: { label: 'Kimi', model: 'kimi-k3', baseUrl: 'https://api.moonshot.cn/v1' },
-  zhipu: { label: '智谱', model: 'glm-4.6v', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
-  openai_compatible: { label: '自定义 OpenAI 兼容接口', model: '', baseUrl: '' },
-} as const;
+/** 随包 Pi 对话模型的公开目录，供设置页展示；不包含认证配置或接口地址。 */
+export const BuiltinProviderCatalogSchema = z.strictObject({
+  piVersion: z.string().min(1),
+  generatedAt: z.iso.datetime(),
+  providers: z
+    .array(
+      z.strictObject({
+        id: z.string().min(1),
+        name: z.string().min(1),
+        group: z.enum(['domestic', 'international']),
+        models: z
+          .array(
+            z.strictObject({
+              id: z.string().min(1),
+              name: z.string().min(1),
+              supportsImages: z.boolean(),
+              contextWindow: z.int().positive(),
+              reasoning: z.boolean(),
+            }),
+          )
+          .min(1),
+      }),
+    )
+    .min(1),
+});
+/** 设置页可读取的目录版本与模型能力。 */
+export type BuiltinProviderCatalog = z.infer<typeof BuiltinProviderCatalogSchema>;
 
 /** 仅接受无凭据、查询串和片段的接口根地址；本地服务可使用明文 HTTP。 */
 const modelEndpoint = z
@@ -82,9 +97,10 @@ const modelEndpoint = z
     );
   }, '请输入有效的 HTTPS 接口地址，本机服务可使用 HTTP');
 
-/** 保存与连接测试使用同一配置约束；自定义地址必填，预设地址由宿主固定。 */
+/** 保存与连接测试使用同一配置约束；自定义地址必填，目录成员由宿主核验。 */
 const builtinDirectorFields = z.strictObject({
-  provider: z.enum(['deepseek', 'qwen', 'kimi', 'zhipu', 'openai_compatible']),
+  provider: z.string().trim().min(1).max(128),
+  supportsImages: z.boolean().optional(),
   model: z.string().trim().min(1).max(256),
   baseUrl: modelEndpoint.optional(),
   apiKey: z
@@ -95,12 +111,12 @@ const builtinDirectorFields = z.strictObject({
     .regex(/^[^\s\p{Cc}]+$/u)
     .optional(),
 });
-/** 自定义厂商须提供根地址；预设厂商只使用表中已核对的接口。 */
+/** 自定义厂商须提供根地址；原生厂商的接口与图片能力来自目录。 */
 export const BuiltinDirectorConfigSchema = builtinDirectorFields.refine(
   (value) =>
     value.provider === 'openai_compatible'
       ? Boolean(value.baseUrl)
-      : !value.baseUrl || value.baseUrl === BUILTIN_MODEL_PROVIDERS[value.provider].baseUrl,
+      : value.baseUrl === undefined && value.supportsImages === undefined,
   { message: '请检查所选厂商的接口地址', path: ['baseUrl'] },
 );
 /** 主进程持有的内置导演模型配置，严禁向渲染进程回传此对象。 */
@@ -108,6 +124,7 @@ export type BuiltinDirectorConfig = z.infer<typeof BuiltinDirectorConfigSchema>;
 /** 快照只展示公开的连接参数和 Key 配置状态。 */
 export const BuiltinDirectorSummarySchema = builtinDirectorFields.omit({ apiKey: true }).extend({
   apiKeyConfigured: z.boolean(),
+  supportsImages: z.boolean(),
 });
 
 /** 就绪的 ACP 通道实际采用的适配器来源：系统 PATH、应用私有目录托管、应用内置或 CLI 原生内置 ACP。 */
@@ -272,7 +289,8 @@ export const AppConfigSchema = z.strictObject({
   preferredAgent: PreferredAgentSchema.nullable().default(null),
   /** 区分用户明确选了「自动选择」与从未选择，兼容旧配置缺省。 */
   agentSelectionExplicit: z.boolean().optional(),
-  builtinDirector: BuiltinDirectorConfigSchema.optional(),
+  // 旧预设持久化了接口地址。单项失效时保留其余应用偏好。
+  builtinDirector: BuiltinDirectorConfigSchema.optional().catch(undefined),
   builtinDisclosureAccepted: z.literal(true).optional(),
   /** 按通道缓存最近一次协商到的模型与思考深度配置，启动时立即可见并自动恢复上次选择。 */
   agentConfigCache: z.record(z.string(), z.array(SessionConfigItemSchema)).default({}),

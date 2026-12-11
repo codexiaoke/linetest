@@ -330,6 +330,7 @@ app.on('before-quit', (event) => {
   disposeDesktopEvents = undefined;
   hud.close();
   const host = controller;
+  ipcMain.removeHandler('workbench:builtin-provider-catalog');
   ipcMain.removeHandler('workbench:snapshot');
   ipcMain.removeHandler('workbench:dispatch');
   ipcMain.removeHandler('workbench:asset');
@@ -480,6 +481,10 @@ if (!app.requestSingleInstanceLock()) {
       mediaProtocolSession = workbenchSession;
       disposeDesktopEvents = connectDesktopEvents(host);
       nativeTheme.on('updated', host.broadcast);
+      ipcMain.handle('workbench:builtin-provider-catalog', (event) => {
+        authorize(event);
+        return host.readBuiltinProviderCatalog();
+      });
       ipcMain.handle('workbench:snapshot', (event) => {
         authorize(event);
         return host.getSnapshot();

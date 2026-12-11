@@ -6,6 +6,7 @@ import { z } from 'zod';
 import { VideoToolSchemas } from '@linetest/contracts';
 import { resolveExecutable } from './agent-process.js';
 import { writeFileAtomic } from './atomic-fs.js';
+import type { BuiltinCatalog } from './builtin-provider-catalog.js';
 import { prepareBuiltinProfile } from './builtin-director.js';
 import type { BuiltinDirectorConfig } from '@linetest/contracts';
 
@@ -32,7 +33,13 @@ export function preparePiSession(
   dirs: string[],
   bridge: McpServerStdio,
   extraToolNames: readonly string[] = [],
-  builtin?: { cli: string; redaction: string; directory: string; config: BuiltinDirectorConfig },
+  builtin?: {
+    cli: string;
+    redaction: string;
+    directory: string;
+    config: BuiltinDirectorConfig;
+    catalog: BuiltinCatalog;
+  },
 ) {
   const pi = resolveExecutable(builtin?.cli ?? 'pi', builtin ? [] : dirs);
   if (!pi) throw new Error('未找到 Pi 可执行文件');
@@ -59,7 +66,9 @@ export function preparePiSession(
   const argv = [
     pi.command,
     ...pi.prefix,
-    ...(builtin ? ['--no-skills', '--no-context-files', '--no-prompt-templates'] : []),
+    ...(builtin
+      ? ['--no-session', '--no-skills', '--no-context-files', '--no-prompt-templates']
+      : []),
     '--approve',
     '--no-builtin-tools',
     '--no-extensions',
@@ -83,7 +92,7 @@ export function preparePiSession(
     { mode: 0o700 },
   );
   return {
-    ...(builtin ? prepareBuiltinProfile(builtin.directory, builtin.config) : {}),
+    ...(builtin ? prepareBuiltinProfile(builtin.directory, builtin.config, builtin.catalog) : {}),
     PI_ACP_PI_COMMAND: wrapper,
     ...(pi.prefix.length ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
   };

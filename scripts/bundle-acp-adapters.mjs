@@ -104,7 +104,7 @@ async function main() {
   const piOut = join(outDir, 'pi-acp.mjs');
   await bundlePiAcp(piPkgDir, piOut);
   copyLicense(piPkgDir, join(outDir, 'pi-acp.LICENSE.txt'), 'pi-acp (MIT)\n');
-  bundleBuiltinAgent(desktopDir, join(outputRoot, 'builtin-agent'));
+  await bundleBuiltinAgent(desktopDir, join(outputRoot, 'builtin-agent'));
 
   console.log(`已生成内置 ACP 适配器：${outDir}`);
 }

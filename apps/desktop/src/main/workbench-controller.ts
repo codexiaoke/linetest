@@ -35,12 +35,9 @@ import {
 } from '@linetest/contracts';
 import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
 import { AcpHostManager } from './acp-host.js';
-import {
-  bindBuiltinConfig,
-  builtinFiles,
-  summarizeBuiltinConfig,
-  testBuiltinConnection,
-} from './builtin-director.js';
+import { bindBuiltinConfig, builtinFiles, summarizeBuiltinConfig } from './builtin-director.js';
+import { testBuiltinConnection } from './builtin-connection.js';
+import { publicBuiltinCatalog } from './builtin-provider-catalog.js';
 import { AcpPolicy, workPath } from './acp-policy.js';
 import {
   hashFileHandle,
@@ -334,7 +331,13 @@ export class WorkbenchHostController {
       return null;
     }
   }
+  /** 随包目录只在进入设置页时通过窄桥读取，避免在编辑期间反复广播所有模型。 */
+  readBuiltinProviderCatalog() {
+    const catalog = this.agents.builtinBundle?.catalog;
+    return catalog ? publicBuiltinCatalog(catalog) : null;
+  }
   getSnapshot(): WorkbenchSnapshot {
+    const catalog = this.agents.builtinBundle?.catalog;
     const opened = this.current,
       editor = opened?.editor;
     const editorView = editor?.view();
@@ -369,8 +372,8 @@ export class WorkbenchHostController {
         ? this.covers.hasCustomCover('work', editor.repo.directory)
         : false,
       preferredAgent: this.agents.selectedAgent(),
-      ...(this.preferences.builtinDirector && {
-        builtinDirector: summarizeBuiltinConfig(this.preferences.builtinDirector),
+      ...(this.agents.builtinConfig && {
+        builtinDirector: summarizeBuiltinConfig(this.agents.builtinConfig, catalog),
       }),
       ...(this.preferences.builtinDisclosureAccepted && { builtinDisclosureAccepted: true }),
       agentPermissionMode: this.preferences.agentPermissionMode,
@@ -492,7 +495,7 @@ export class WorkbenchHostController {
     if (!this.options.autoConnectAgent) return;
     if (
       this.agents.selectedAgent()?.id === 'builtin' &&
-      (!this.preferences.builtinDirector?.apiKey || !this.preferences.builtinDisclosureAccepted)
+      (!this.agents.builtinConfig?.apiKey || !this.preferences.builtinDisclosureAccepted)
     )
       return;
     if (opened.editor.log.state.configOptions.length === 0) {
@@ -1867,11 +1870,20 @@ export class WorkbenchHostController {
         return;
       case 'test_builtin_director':
         return testBuiltinConnection(
-          bindBuiltinConfig(req.config, this.preferences.builtinDirector),
+          bindBuiltinConfig(
+            req.config,
+            this.agents.builtinConfig,
+            this.agents.builtinBundle?.catalog,
+          ),
+          this.agents.builtinBundle,
         );
       case 'save_builtin_director':
         return this.sequence(async () => {
-          const config = bindBuiltinConfig(req.config, this.preferences.builtinDirector);
+          const config = bindBuiltinConfig(
+            req.config,
+            this.agents.builtinConfig,
+            this.agents.builtinBundle?.catalog,
+          );
           const opened = this.agents.selectedAgent()?.id === 'builtin' ? this.current : undefined;
           await opened?.acp.close();
           try {

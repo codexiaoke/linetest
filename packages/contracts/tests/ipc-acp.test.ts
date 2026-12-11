@@ -537,11 +537,21 @@ it('旧配置默认未配置内置导演，预设可省略地址，自定义必�
   expect(AppConfigSchema.parse({ builtinDirector: config }).builtinDirector).toEqual(config);
   for (const invalid of [
     { ...config, provider: 'openai_compatible' },
+    { ...config, supportsImages: true },
+    {
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'legacy-key',
+    },
     { ...config, baseUrl: 'https://wrong.example' },
     { ...config, provider: 'openai_compatible', baseUrl: 'https://user:password@host.example/v1' },
     { ...config, provider: 'openai_compatible', baseUrl: 'https://host.example/v1?key=secret' },
   ]) {
-    expect(AppConfigSchema.safeParse({ builtinDirector: invalid }).success).toBe(false);
+    expect(AppConfigSchema.parse({ builtinDirector: invalid, uiTheme: 'light' })).toMatchObject({
+      builtinDirector: undefined,
+      uiTheme: 'light',
+    });
     expect(
       DesktopRequestSchema.safeParse({ type: 'test_builtin_director', config: invalid }).success,
     ).toBe(false);
@@ -549,7 +559,12 @@ it('旧配置默认未配置内置导演，预设可省略地址，自定义必�
   expect(
     WorkbenchSnapshotSchema.safeParse({
       ...emptySnapshot,
-      builtinDirector: { ...config, apiKeyConfigured: true, apiKey: 'should-never-cross' },
+      builtinDirector: {
+        ...config,
+        apiKeyConfigured: true,
+        supportsImages: false,
+        apiKey: 'should-never-cross',
+      },
     }).success,
   ).toBe(false);
 });

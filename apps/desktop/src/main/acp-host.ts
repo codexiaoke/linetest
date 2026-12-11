@@ -568,15 +568,7 @@ export class AcpHostManager {
       const command = /^\s*\/([\w:-]+)(?:\s|$)/u.exec(text)?.[1];
       if (
         command &&
-        ![
-          'compact',
-          'autocompact',
-          'session',
-          'steering',
-          'follow-up',
-          'changelog',
-          'name',
-        ].includes(command)
+        !['compact', 'autocompact', 'session', 'steering', 'follow-up', 'name'].includes(command)
       )
         throw new Error('内置导演不支持此斜杠命令，请直接描述剪辑需求');
       text = redactBuiltinText(text, this.host.builtinDirector.apiKey);

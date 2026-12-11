@@ -22,7 +22,7 @@ import { WorkbenchHostController } from '../workbench-controller.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
-function streamReply(res: ServerResponse, tool: boolean, key: string) {
+function streamReply(res: ServerResponse, tool: boolean, key: string, inspect: boolean) {
   res.writeHead(200, { 'Content-Type': 'text/event-stream' });
   const delta = tool
     ? {
@@ -32,7 +32,12 @@ function streamReply(res: ServerResponse, tool: boolean, key: string) {
             index: 0,
             id: 'outline-1',
             type: 'function',
-            function: { name: 'mcp__linetest__get_work_outline', arguments: '{}' },
+            function: inspect
+              ? {
+                  name: 'mcp__linetest__inspect_frames',
+                  arguments: JSON.stringify({ frameIndices: [0], aspectRatio: '16:9' }),
+                }
+              : { name: 'mcp__linetest__get_work_outline', arguments: '{}' },
           },
         ],
       }
@@ -63,7 +68,13 @@ function streamReply(res: ServerResponse, tool: boolean, key: string) {
   res.end('data: [DONE]\n\n');
 }
 
-it('随包 Pi 在隔离目录真实握手、调用当前作品工具并回传结果，全程只连接本机', async () => {
+async function verifySession(provider: string) {
+  const native = provider === 'deepseek';
+  const model = native ? 'deepseek-v4-pro' : 'local-vision';
+  const image = {
+    mimeType: 'image/png' as const,
+    data: 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGNw+F8ARwzEcQC5shrxw5yqGAAAAABJRU5ErkJggg==',
+  };
   const root = mkdtempSync(join(tmpdir(), 'lt-builtin-'));
   const config = new AppConfigStore(join(root, 'config'));
   const privateDir = join(config.configDir, 'agents', 'builtin');
@@ -73,8 +84,11 @@ it('随包 Pi 在隔离目录真实握手、调用当前作品工具并回传结
   const fakeGlobal = join(fixtureHome, '.pi', 'agent');
   const bridgeEntry = join(root, 'bridge', 'bridge.mjs');
   const key = 'lt-local-secret-35a983';
-  const requests: { path: string | undefined; authorization: string | undefined; body: string }[] =
-    [];
+  const requests: {
+    path: string | undefined;
+    authorization: string | undefined;
+    body: string;
+  }[] = [];
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(Buffer.from(chunk));
@@ -86,7 +100,7 @@ it('随包 Pi 在隔离目录真实握手、调用当前作品工具并回传结
     if (requests.length > 2) {
       res.writeHead(401, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: { message: '无效凭据 ' + key } }));
-    } else streamReply(res, requests.length === 1, key);
+    } else streamReply(res, requests.length === 1, key, native);
   });
   let host: WorkbenchHostController | undefined;
   try {
@@ -127,7 +141,19 @@ it('随包 Pi 在隔离目录真实握手、调用当前作品工具并回传结
       `
 const fs = require('node:fs'), net = require('node:net'), {syncBuiltinESMExports} = require('node:module');
 const record = value => fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify(value)+'\\n');
-record({process:process.argv[1], env:[process.env.PI_CODING_AGENT_DIR,process.env.PI_OFFLINE,process.env.PI_TELEMETRY,process.env.PI_SKIP_VERSION_CHECK], validKey: Boolean(process.env.LINETEST_BUILTIN_MODEL_KEY)});
+record({process:process.argv[1], env:[process.env.PI_CODING_AGENT_DIR,process.env.PI_OFFLINE,process.env.PI_SKIP_VERSION_CHECK], validKey: Boolean(process.env[process.env.LINETEST_BUILTIN_KEY_ENV]), argv:process.argv.slice(2)});
+// 只记录 get_state 的成功标志，避免把消息、图片或模型凭据写入探针日志。
+if (process.argv[1].endsWith('dist/bundle/cli.js')) {
+  const write = process.stdout.write.bind(process.stdout);
+  process.stdout.write = function(chunk, ...args) {
+    if (String(chunk).includes('"command":"get_state"')) {
+      for (const line of String(chunk).trim().split('\\n')) {
+        try { const response = JSON.parse(line); if (response.command === 'get_state') record({getState:response.success, model:response.data?.model?.id}); } catch {}
+      }
+    }
+    return write(chunk,...args);
+  };
+}
 const connect = net.Socket.prototype.connect;
 net.Socket.prototype.connect = function(...args) {
   const opts = Array.isArray(args[0]) ? args[0][0] : args[0];
@@ -152,6 +178,15 @@ for (const [obj,methods] of [[fs,['readFileSync','readFile','readdirSync','statS
 syncBuiltinESMExports();
 `,
     );
+    const baseUrl = 'http://127.0.0.1:' + address.port + '/v1';
+    // 仅在测试适配器中按 Pi 的原生端点重定向格式覆写地址，认证和模型能力仍来自随包厂商。
+    const redirect = native
+      ? 'import { writeFileSync } from "node:fs";writeFileSync(' +
+        JSON.stringify(join(privateDir, 'models.json')) +
+        ',' +
+        JSON.stringify(JSON.stringify({ providers: { deepseek: { baseUrl } } })) +
+        ');\n'
+      : '';
     const adapter = join(adapters, 'pi-acp.mjs');
     renameSync(adapter, join(adapters, 'real-adapter.mjs'));
     writeFileSync(
@@ -160,7 +195,9 @@ syncBuiltinESMExports();
         JSON.stringify(pathToFileURL(guard).href) +
         ';\nprocess.env.NODE_OPTIONS=' +
         JSON.stringify('--require=' + JSON.stringify(guard)) +
-        ';\nawait import("./real-adapter.mjs");',
+        ';\n' +
+        redirect +
+        'await import("./real-adapter.mjs");',
     );
     await build({
       configFile: false,
@@ -181,19 +218,67 @@ syncBuiltinESMExports();
       revealFileInExplorer: reveal,
       config,
       bridgeEntry,
+      frames: { inspect: async () => ({ frames: [{ frameIndex: 0, issues: [], image }] }) },
       agentResolution: { bundledAdaptersDir: adapters },
       detectAgents: async () => [],
     });
     host = active;
+    const catalog = active.readBuiltinProviderCatalog();
+    expect(catalog?.piVersion).toBe('1.9.0');
+    const ids = catalog?.providers.map((p) => p.id);
+    for (const excluded of [
+      'openai-codex',
+      'google-ai-ultra',
+      'github-copilot',
+      'radius',
+      'amazon-bedrock',
+      'azure',
+      'google-vertex',
+      'cloudflare-workers-ai',
+      'cloudflare-ai-gateway',
+      'typesafe',
+    ])
+      expect(ids).not.toContain(excluded);
+    expect(ids).toEqual(
+      expect.arrayContaining([
+        'anthropic',
+        'deepseek',
+        'moonshotai-cn',
+        'zai-coding-cn',
+        'huggingface',
+        'openai',
+        'qwen-token-plan-individual-cn',
+      ]),
+    );
+    expect(catalog?.providers.find((p) => p.id === 'deepseek')).toMatchObject({
+      group: 'domestic',
+      models: expect.arrayContaining([
+        expect.objectContaining({
+          id: 'deepseek-v4-pro',
+          supportsImages: false,
+          contextWindow: 1_000_000,
+          reasoning: true,
+        }),
+      ]),
+    });
+    expect(catalog?.providers.find((p) => p.id === 'anthropic')?.group).toBe('international');
+    const disk = readFileSync(join(bundle, 'builtin-agent/provider-catalog.json'), 'utf8');
+    expect(disk).not.toContain(key);
+    expect(JSON.parse(disk).providers).toContainEqual(
+      expect.objectContaining({
+        id: 'qwen-token-plan-cn',
+        keyEnv: 'QWEN_TOKEN_PLAN_TEAM_CN_API_KEY',
+      }),
+    );
     await active.dispatch({ type: 'reveal_builtin_notices' });
     expect(reveal).toHaveBeenCalledWith(join(bundle, 'builtin-agent/THIRD_PARTY_NOTICES.txt'));
     await vi.waitFor(() => expect(active.getSnapshot().preferredAgent).toEqual(BUILTIN_DIRECTOR));
     await active.dispatch({
       type: 'save_builtin_director',
       config: {
-        provider: 'openai_compatible',
-        model: 'local-vision',
-        baseUrl: 'http://127.0.0.1:' + address.port + '/v1',
+        provider,
+        model,
+        ...(!native && { baseUrl, supportsImages: true }),
         apiKey: key,
       },
     });
@@ -207,12 +292,16 @@ syncBuiltinESMExports();
     );
     expect(requests).toHaveLength(0);
     await active.dispatch({ type: 'accept_builtin_disclosure' });
-    for (const command of ['/login', '/logout', '/share', '/bug', '/update']) {
+    for (const command of ['/login', '/logout', '/share', '/bug', '/update', '/changelog']) {
       await expect(active.dispatch({ type: 'send_prompt', text: command })).rejects.toThrow(
         '斜杠命令',
       );
     }
-    await active.dispatch({ type: 'send_prompt', text: '请读取作品大纲并返回片名。' });
+    await active.dispatch({
+      type: 'send_prompt',
+      text: native ? '请检查第零帧' : '请读取作品大纲并返回片名。',
+      selection: { frameIndex: 0, aspectRatio: '16:9', image },
+    });
     const snap = active.getSnapshot();
     expect(snap.session.connection).toMatchObject({ status: 'ready', agentId: 'builtin' });
     expect(requests).toHaveLength(2);
@@ -222,7 +311,7 @@ syncBuiltinESMExports();
       ),
     ).toBe(true);
     const first = JSON.parse(requests[0]?.body ?? '{}');
-    expect(first.model).toBe('local-vision');
+    expect(first.model).toBe(model);
     expect(
       first.tools.map((tool: { function: { name: string } }) => tool.function.name).sort(),
     ).toEqual(
@@ -230,7 +319,17 @@ syncBuiltinESMExports();
         .map((n) => 'mcp__linetest__' + n)
         .sort(),
     );
-    expect(requests[1]?.body).toContain('仅在本地工具中的片名');
+    if (native) {
+      expect(requests[0]?.body).toContain('image omitted: model does not support images');
+      expect(requests[1]?.body).toContain('tool image omitted: model does not support images');
+      for (const r of requests) {
+        expect(r.body).not.toContain(image.data);
+        expect(r.body).not.toContain('image_url');
+      }
+    } else {
+      expect(requests[0]?.body).toContain('image_url');
+      expect(requests[1]?.body).toContain('仅在本地工具中的片名');
+    }
     expect(JSON.stringify(snap.session.messages)).toContain('已从作品大纲读到合成片名');
     expect(JSON.stringify(snap.session.messages)).toContain('[已隐藏]');
     expect(JSON.stringify(snap)).not.toContain(key);
@@ -244,6 +343,9 @@ syncBuiltinESMExports();
     expect(JSON.stringify([error, active.getSnapshot()])).not.toContain(key);
     await active.close();
     host = undefined;
+    const sessionDb = readFileSync(join(root, 'work', '.linetest', 'index.sqlite'));
+    expect(sessionDb.includes(Buffer.from('已从作品大纲读到合成片名'))).toBe(true);
+    expect(sessionDb.includes(Buffer.from(key))).toBe(false);
     const events = readFileSync(trace, 'utf8')
       .trim()
       .split('\n')
@@ -253,9 +355,11 @@ syncBuiltinESMExports();
         (e) =>
           e.process?.endsWith('dist/bundle/cli.js') &&
           e.validKey &&
-          JSON.stringify(e.env) === JSON.stringify([privateDir, '1', '0', '1']),
+          e.argv.includes('--no-session') &&
+          JSON.stringify(e.env) === JSON.stringify([privateDir, '1', '1']),
       ),
     ).toBe(true);
+    expect(events).toContainEqual({ getState: true, model });
     const attempts = events.filter((e) => 'port' in e);
     expect(attempts.length).toBeGreaterThan(0);
     expect(attempts.every((e) => e.target === '127.0.0.1' && Number(e.port) === address.port)).toBe(
@@ -263,16 +367,20 @@ syncBuiltinESMExports();
     );
     expect(events.some((e) => 'foreignPi' in e)).toBe(false);
     const models = JSON.parse(readFileSync(join(privateDir, 'models.json'), 'utf8'));
-    expect(Object.keys(models.providers)).toEqual(['linetest-openai_compatible']);
-    expect(models.providers['linetest-openai_compatible'].apiKey).toBe(
-      '$LINETEST_BUILTIN_MODEL_KEY',
-    );
+    if (native) expect(models.providers).toEqual({ deepseek: { baseUrl } });
+    else {
+      expect(Object.keys(models.providers)).toEqual(['linetest-openai_compatible']);
+      expect(models.providers['linetest-openai_compatible'].apiKey).toBe(
+        '$LINETEST_BUILTIN_MODEL_KEY',
+      );
+    }
     const auth = join(privateDir, 'auth.json');
     if (existsSync(auth)) {
       expect(JSON.parse(readFileSync(auth, 'utf8'))).toEqual({});
       if (process.platform !== 'win32') expect(statSync(auth).mode & 0o777).toBe(0o600);
     }
     for (const item of readdirSync(privateDir, { recursive: true, withFileTypes: true })) {
+      expect(item.name.endsWith('.jsonl')).toBe(false);
       if (item.isFile())
         expect(
           readFileSync(join(item.parentPath, item.name)).includes(Buffer.from(key)),
@@ -285,7 +393,13 @@ syncBuiltinESMExports();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     rmSync(root, { recursive: true, force: true });
   }
-}, 60000);
+}
+
+it.each(['deepseek', 'openai_compatible'])(
+  '随包 Pi 通过 %s 真实握手、调用视频工具与对话，全程只连接本机',
+  verifySession,
+  60000,
+);
 
 it('其他组件声明双许可或其附带的声明提及 GPL 均阻止打包', () => {
   const root = mkdtempSync(join(tmpdir(), 'lt-license-'));

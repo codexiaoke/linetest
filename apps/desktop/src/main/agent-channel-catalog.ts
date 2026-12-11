@@ -74,14 +74,14 @@ export class AgentChannelCatalog {
   private cache: AgentCatalogCache;
   private detected: readonly PreferredAgent[] = [];
   private detectionComplete = false;
-  private builtinFilesPresent: boolean;
+  private bundle: ReturnType<typeof builtinFiles>;
   private availability: readonly AgentChannelAvailability[] = [];
   private readonly preparing = new Set<string>();
   private readonly prepareErrors = new Map<string, string>();
   private readonly probingKeys = new Set<string>();
 
   constructor(private readonly options: AgentChannelCatalogOptions) {
-    this.builtinFilesPresent = Boolean(builtinFiles(this.resolution().bundledAdaptersDir));
+    this.bundle = builtinFiles(this.resolution().bundledAdaptersDir);
     this.store = new AgentCacheStore(options.configDir);
     const diskCache = this.store.read();
     // 兼容旧版 config.json 中的 agentConfigCache，同时以独立 agent-cache.json 为主缓存。
@@ -117,8 +117,18 @@ export class AgentChannelCatalog {
       }
     );
   }
+  get builtinBundle() {
+    return this.bundle;
+  }
+  /** 上一版的预设或已下架模型不能用于预热、快照或复用凭据。 */
+  get builtinConfig() {
+    const config = this.options.builtinConfig();
+    if (config?.provider === 'openai_compatible') return config;
+    const provider = this.bundle?.catalog.providers.find((p) => p.id === config?.provider);
+    return provider?.models.some((m) => m.id === config?.model) ? config : undefined;
+  }
   availabilitySnapshot(): AgentChannelAvailability[] {
-    const builtin = builtinAvailability(this.options.builtinConfig(), this.builtinFilesPresent);
+    const builtin = builtinAvailability(this.builtinConfig, Boolean(this.bundle));
     return [...this.availability, builtin].map((item) => {
       const prepareError = this.prepareErrors.get(item.id);
       return {
@@ -142,7 +152,7 @@ export class AgentChannelCatalog {
     } else {
       return undefined;
     }
-    this.builtinFilesPresent = Boolean(builtinFiles(this.resolution().bundledAdaptersDir));
+    this.bundle = builtinFiles(this.resolution().bundledAdaptersDir);
     this.detected = found;
     this.detectionComplete = true;
     this.writeCache({ ...this.cache, detectedAgents: [...found] });

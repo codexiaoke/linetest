@@ -13,6 +13,8 @@ import { createRequire } from 'node:module';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { URL } from 'node:url';
 
+import { generateBuiltinCatalog } from './builtin-provider-catalog.mjs';
+
 const allowed = new Set(['MIT', 'Apache-2.0', 'BSD-3-Clause', 'ISC', '0BSD', 'BlueOak-1.0.0']);
 const piName = '@earendil-works/pi-coding-agent';
 const licenseFile =
@@ -170,7 +172,7 @@ function notices(dir, pkg, packages) {
 }
 
 /** 生成普通目录（含 WASM、Worker、动态加载资源），跨平台运行无需还原 pnpm 符号链接。 */
-export function bundleBuiltinAgent(desktopDir, outDir) {
+export async function bundleBuiltinAgent(desktopDir, outDir) {
   const entry = realpathSync(join(desktopDir, 'node_modules', piName));
   const packages = collectPackages(entry);
   const declarations = [...packages].map(([dir, { pkg }]) => notices(dir, pkg, packages)).sort();
@@ -213,6 +215,14 @@ export function bundleBuiltinAgent(desktopDir, outDir) {
   writeFileSync(
     join(outDir, 'THIRD_PARTY_NOTICES.txt'),
     declarations.join('\n\n' + '='.repeat(72) + '\n\n') + '\n',
+  );
+  cpSync(
+    new URL('./builtin-connection-probe.mjs', import.meta.url),
+    join(outDir, 'connection-probe.mjs'),
+  );
+  writeFileSync(
+    join(outDir, 'provider-catalog.json'),
+    JSON.stringify(await generateBuiltinCatalog(outDir)),
   );
   console.log('内置导演已打包并核对 ' + packages.size + ' 项生产依赖许可（含 Pi）');
 }

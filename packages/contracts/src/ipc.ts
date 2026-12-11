@@ -8,6 +8,7 @@ import {
   AgentPermissionModeSchema,
   BuiltinDirectorConfigSchema,
   BuiltinDirectorSummarySchema,
+  type BuiltinProviderCatalog,
   DEFAULT_DESKTOP_PREFS,
   DesktopPrefsSchema,
   ExportPresetSchema,
@@ -819,6 +820,8 @@ export type DesktopRequest =
     >;
 /** 预加载层只暴露结构化请求与只读订阅；调用方卸载时须调用订阅返回的清理函数。 */
 export interface DesktopBridgeApi {
+  /** 设置页单次读取随包模型目录；随包文件缺失或损坏时返回 null。 */
+  readBuiltinProviderCatalog?(): Promise<BuiltinProviderCatalog | null>;
   /** 枚举可单独采集的窗口，权限错误原样传回。 */
   listCaptureWindows?(): Promise<CaptureWindow[]>;
   /** 仅凭登记素材 ID 读取当前作品内的点击和静止区间。 */

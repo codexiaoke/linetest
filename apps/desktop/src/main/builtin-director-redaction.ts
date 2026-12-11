@@ -8,9 +8,10 @@ export function redactBuiltinText(value: string, key?: string) {
   return value;
 }
 
-/** 厂商有时在错误正文中回显请求凭据。替换完成消息后 Pi 才会将其写入私有 JSONL。 */
+/** 厂商有时在错误正文中回显请求凭据。在 Pi 将完成消息用于后续对话前清除回显。 */
 export default function protectBuiltinHistory(pi: ExtensionAPI) {
-  const key = process.env.LINETEST_BUILTIN_MODEL_KEY;
+  const envName = process.env.LINETEST_BUILTIN_KEY_ENV;
+  const key = envName && process.env[envName];
   if (!key) throw new Error('未配置模型 Key');
   pi.on('message_end', ({ message }) => {
     let changed = false;

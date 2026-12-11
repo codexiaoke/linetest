@@ -413,6 +413,7 @@ it('按归档来源决定分析范围，采集、生成和外部同名素材照�
     ['assets/bgm-a.wav', 'skip'],
     ['assets/sfx-a.wav', 'skip'],
     ['assets/voice-rec-a.wav', 'audio_only'],
+    ['assets/voice-extract-a.wav', 'skip'],
     ['assets/captures/tts-a.wav', 'full'],
     ['assets/generated/a.wav', 'full'],
   ]) {

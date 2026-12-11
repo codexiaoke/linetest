@@ -757,7 +757,7 @@ export function retimeNarration(
   const candidate = {
     ...replacement,
     id: replacement.id === clip.activeTakeId ? randomUUID() : replacement.id,
-    payload: { ...replacement.payload, assetId: undefined },
+    payload: { ...replacement.payload, assetId: undefined, sourceRange: undefined },
   };
   let draft = domain.apply(work, [{ type: 'add_take', clipId: clip.id, take: candidate }]);
   draft = domain.apply(draft, [{ type: 'switch_take', clipId: clip.id, takeId: candidate.id }]);
@@ -856,6 +856,8 @@ export async function generateNarration(
     options.keepPreviousTake ||
     clip.range.endTick - clip.range.startTick !== durationTicks ||
     asset.id !== payload.assetId ||
+    (payload.sourceRange &&
+      (payload.sourceRange.startTick > 0 || payload.sourceRange.endTick < durationTicks)) ||
     words.length !== payload.words.length ||
     !words.every((word, i) => {
       const old = payload.words[i];
@@ -871,7 +873,7 @@ export async function generateNarration(
     const replacement = {
       ...take,
       id: options.keepPreviousTake ? randomUUID() : take.id,
-      payload: { ...payload, words, assetId: asset.id },
+      payload: { ...payload, words, assetId: asset.id, sourceRange: undefined },
     };
     const retime = retimeNarration(editor, clip, replacement, durationTicks, options);
     commands.push(...narrationCommands(clip, replacement, retime));
@@ -940,7 +942,7 @@ export async function synthesizeNarrationDraft(
   if (editor.repo.work !== work) throw new Error('配音期间作品已修改，请重试');
   const digest = sha256(bytes);
   const assetId = draftNarrationId(randomUUID(), digest);
-  nextTake.payload = { ...payload, text, words, assetId };
+  nextTake.payload = { ...payload, text, words, assetId, sourceRange: undefined };
   const retime = retimeNarration(editor, clip, nextTake, durationTicks, options);
   const proposal = EditProposalSchema.parse({
     summary,
@@ -1072,7 +1074,7 @@ export async function batchSynthesizeNarrationDraft(
       id: randomUUID(),
       label: '配音候选',
       // 规划只使用新词表和时长，整批校验成功后才写入待审文件。
-      payload: { ...payload, words, assetId: undefined },
+      payload: { ...payload, words, assetId: undefined, sourceRange: undefined },
     };
     const retime = retimeNarration(editor, clip, replacement, durationTicks, options, draft);
     draft = applyNarration(

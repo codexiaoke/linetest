@@ -79,7 +79,7 @@ export function audioIntervals(
     if (playback && (playback.mode !== 'play' || playback.speed !== 1 || playback.reverse))
       throw Error('当前音轨仅支持正向原速取段：' + clip.title);
     const loop = (playback && playback.loop) || false;
-    const source = payload.kind === 'media' ? payload.sourceRange : undefined;
+    const source = payload.sourceRange;
     const sourceStart = source?.startTick ?? 0;
     const { startTick, endTick } = clip.timing.range;
     const defaultEnd = loop ? Infinity : sourceStart + endTick - startTick;
@@ -103,7 +103,9 @@ export function audioIntervals(
       // J-cut：后镜源入点与播放起点同步提前，受源头与时间轴零点限制。
       to.lead = Math.max(to.lead, Math.min(-offset, to.startTick, to.sourceStart));
     } else if (offset > 0 && !from.loop) {
-      // L-cut：继续读取前镜原声，最多延至源尾或成片末尾。
+      // L-cut 只续播切点处仍在发声的原声，短取段留下的静音尾部不能被补回。
+      if (from.sourceEnd - from.sourceStart < from.endTick - from.startTick) continue;
+      // 继续读取前镜原声，最多延至源尾或成片末尾。
       const sourceLimit = from.asset.durationTicks ?? from.sourceEnd;
       const remaining = sourceLimit - from.sourceStart - (from.endTick - from.startTick);
       from.tail = Math.max(from.tail, Math.min(offset, remaining, workEnd - from.endTick));
@@ -154,11 +156,16 @@ export function audioIntervals(
   return resolveAudioMix(intervals, effectiveDuckGainDb(audioMix));
 }
 
-/** 源窗口以解码末端为上限，源入点和窗口长度使用 48 kHz 整数样本。 */
+/** 非循环原声把源零点投到时间轴采样网格，切分两侧始终使用同一整数偏移。
+ * 循环读指针独立于时间轴，循环边界仍按素材自身的网格定位。解码 EOF 是硬上限。 */
 export function audioSourceSamples(clip: AudioClipTiming, decodedDuration = Infinity) {
-  const start = audioSamples(clip.sourceStartSeconds);
-  const end = audioSamples(
-    Math.min(clip.sourceStartSeconds + clip.sourceDurationSeconds, decodedDuration),
+  const origin = clip.loop ? 0 : clip.startSeconds - clip.sourceStartSeconds;
+  const first = clip.loop ? clip.sourceStartSeconds : clip.startSeconds;
+  const zero = audioSamples(origin);
+  const start = audioSamples(first) - zero;
+  const end = Math.min(
+    audioSamples(first + clip.sourceDurationSeconds) - zero,
+    audioSamples(decodedDuration),
   );
   return { start, length: Math.max(0, end - start) };
 }
@@ -295,6 +302,8 @@ export function scheduleClip(
   if (source.length <= 0 || first >= last) return;
   const origin = timeline.start / AUDIO_MIX_SAMPLE_RATE;
   const start = Math.max(playheadSeconds, first / AUDIO_MIX_SAMPLE_RATE);
+  const samples = last - first;
+  const duration = samples / AUDIO_MIX_SAMPLE_RATE;
   const end = last / AUDIO_MIX_SAMPLE_RATE;
   const elapsed = first - timeline.start + timeline.phase;
   // 裁剪相位与播放头经过的样本数相加，在真正可解码的源区间内取模。
@@ -303,7 +312,9 @@ export function scheduleClip(
   return {
     start,
     offset: (source.start + offset) / AUDIO_MIX_SAMPLE_RATE,
-    duration: (last - first) / AUDIO_MIX_SAMPLE_RATE,
+    // Chromium 按向上取整的样本数播放 duration；回乘越过整数时向下移一个浮点精度，避免切点重播。
+    duration:
+      duration * AUDIO_MIX_SAMPLE_RATE > samples ? duration - duration * Number.EPSILON : duration,
     loop: clip.loop
       ? {
           start: source.start / AUDIO_MIX_SAMPLE_RATE,

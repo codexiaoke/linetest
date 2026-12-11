@@ -473,9 +473,13 @@ async function startEncoding(input: Parameters<OffscreenControls['encodeMp4WebCo
         await addCanvasFrame(frameIndex, rendered);
       });
     },
+    async loadAudioSourceChunk(...args: Parameters<OffscreenControls['loadAudioSourceChunk']>) {
+      if (!audio) throw new Error('此导出没有音轨');
+      await audio.loadChunk(...args);
+    },
     async addAudioClip(...args: Parameters<OffscreenControls['addAudioClip']>) {
       if (!audio) throw new Error('此导出没有音轨');
-      await audio.add(...args);
+      audio.add(...args);
     },
     async finishMp4() {
       if (nextIndex !== totalFrames) throw new Error('成片帧数不完整');
@@ -511,14 +515,35 @@ async function createAudioMix(durationSeconds: number, format: Mp4OutputFormat) 
   const context = new OfflineAudioContext(2, Math.ceil(durationSeconds * sampleRate), sampleRate);
   const track = new AudioBufferSource({ codec, quality: new Quality('high') });
   const clips: { timing: AudioMixClip; buffer: AudioBuffer; decodedDuration: number }[] = [];
+  const sources = new Map<number, AudioBuffer>();
+  let pending: { sourceId: number; bytes: Uint8Array<ArrayBuffer>; offset: number } | undefined;
   return {
     track,
-    async add(clip: AudioMixClip, bytesBase64: string) {
-      const bytes = base64ToBytes(bytesBase64);
-      const buffer = await context.decodeAudioData(bytes.buffer);
+    async loadChunk(sourceId: number, totalBytes: number, chunk: Uint8Array) {
+      if (sources.has(sourceId)) throw new Error('离屏音频源已解码');
+      pending ??= { sourceId, bytes: new Uint8Array(totalBytes), offset: 0 };
+      if (
+        pending.sourceId !== sourceId ||
+        pending.bytes.length !== totalBytes ||
+        !chunk.byteLength ||
+        pending.offset + chunk.byteLength > totalBytes
+      )
+        throw new Error('离屏音频源分块不完整');
+      pending.bytes.set(chunk, pending.offset);
+      pending.offset += chunk.byteLength;
+      if (pending.offset === totalBytes) {
+        const bytes = pending.bytes;
+        pending = undefined;
+        sources.set(sourceId, await context.decodeAudioData(bytes.buffer));
+      }
+    },
+    add(clip: AudioMixClip, sourceId: number) {
+      const buffer = sources.get(sourceId);
+      if (!buffer) throw new Error('离屏音频源尚未加载完成');
       clips.push({ timing: clip, buffer, decodedDuration: buffer.duration });
     },
     async render(duckGainDb: number) {
+      sources.clear();
       // 全部音频已解码后再安排底乐，上传顺序不会影响旁白的实际闪避结束点。
       for (const { timing: clip, buffer } of resolveAudioMix(clips, duckGainDb)) {
         const plan = scheduleClip(clip, 0, buffer.duration);
@@ -660,6 +685,8 @@ async function renderSurfaceFrame(surface: FrameSurface, compiledSource: string)
 }
 
 window.addEventListener('beforeunload', () => {
+  // 每次导出独占窗口，失败或取消销毁窗口时一起释放尚未混音的缓存和分块。
+  encoder = undefined;
   surfaceHost?.dispose();
   surfaceHost = undefined;
   surfaceAssets.clear();
@@ -682,6 +709,7 @@ window.__linetestOffscreen = {
   async encodeMp4WebCodecs(input) {
     encoder = await startEncoding(input);
   },
+  loadAudioSourceChunk: (...args) => currentEncoder().loadAudioSourceChunk(...args),
   addAudioClip: (...args) => currentEncoder().addAudioClip(...args),
   addVideoFrame: (...args) => currentEncoder().addVideoFrame(...args),
   addSurfaceVideoFrame: (...args) => currentEncoder().addSurfaceVideoFrame(...args),

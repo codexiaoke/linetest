@@ -11,7 +11,7 @@ import {
   rmSync,
   statSync,
 } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
 import {
@@ -22,10 +22,11 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import type { PreparedWorkScenes } from '@linetest/scene-runtime';
-import type { AudioMixClip } from '../offscreen/protocol.js';
+import type { AudioMixClip, OffscreenControls } from '../offscreen/protocol.js';
 import {
   AUDIO_MIX_SAMPLE_RATE,
   audioIntervals,
+  audioSamples,
   audioSourceSamples,
   audioTimelineSamples,
   gainAmplitude,
@@ -172,15 +173,18 @@ function normalizationTarget(preset: ExportPreset) {
   return preset.normalizeLoudness === true ? (preset.targetLufs ?? -16) : undefined;
 }
 
+/** FFmpeg 与 Web Audio 共用扬声器语义：单声道原幅复制、立体声保留，四声道和 5.1 按矩阵折叠。 */
+const stereoExpressions = [0, 1]
+  .map(
+    (ch) =>
+      `if(eq(nb_in_channels,4),0.5*(val(${ch})+val(${ch + 2})),val(${ch})+if(eq(nb_in_channels,6),sqrt(0.5)*(val(2)+val(${ch + 4})),0))`,
+  )
+  .join('|');
+export const STEREO_MIX_FILTER = "aeval='" + stereoExpressions + "':c=stereo";
+
 /** 为 FFmpeg 生成限长循环及逐采样混音滤镜。第 0 路输入保留给视频。 */
 export function audioArgs(inputs: AudioInput[], targetLufs: number | undefined) {
   if (!inputs.length) return ['-map', '0:v:0', '-an'];
-  // swresample 在纯单声道输入时固定使用等功率系数，显式按 Web Audio 扬声器规则上混。
-  // 单声道复制左右，立体声逐通道保留，四声道和 5.1 按同一扬声器矩阵折叠。
-  const stereo = [0, 1].map(
-    (ch) =>
-      `if(eq(nb_in_channels,4),0.5*(val(${ch})+val(${ch + 2})),val(${ch})+if(eq(nb_in_channels,6),sqrt(0.5)*(val(2)+val(${ch + 4})),0))`,
-  );
   const filters = inputs.map(({ clip }, i) => {
     const source = audioSourceSamples(clip);
     const timeline = audioTimelineSamples(clip);
@@ -196,7 +200,7 @@ export function audioArgs(inputs: AudioInput[], targetLufs: number | undefined) 
       'aresample=' + AUDIO_MIX_SAMPLE_RATE,
       'atrim=start_sample=' + source.start + ':end_sample=' + (source.start + take),
       'asetpts=N/SR/TB',
-      `aeval='${stereo.join('|')}':c=stereo`,
+      STEREO_MIX_FILTER,
       // aeval 输出双精度，循环缓冲和后续混音只需 Web Audio 的 32 位浮点样本。
       'aformat=channel_layouts=stereo:sample_fmts=fltp',
       ...(clip.loop && take > 0
@@ -309,9 +313,12 @@ async function videoEncoder(ffmpeg: Ffmpeg, preset: ExportPreset, signal: AbortS
 /** 按预设区间裁剪并平移混音计划，使局部临时预览片保留精确人声与闪避对齐。 */
 export function sliceAudioInputsForWindow(
   inputs: readonly AudioInput[],
-  windowStartSec: number,
-  windowEndSec: number,
+  startSeconds: number,
+  endSeconds: number,
 ): AudioInput[] {
+  // 导出窗口也落在全片的绝对采样网格上，平移到局部零点后仍能逐样本复用原混音。
+  const windowStartSec = audioSamples(startSeconds) / AUDIO_MIX_SAMPLE_RATE;
+  const windowEndSec = audioSamples(endSeconds) / AUDIO_MIX_SAMPLE_RATE;
   const windowDur = Math.max(0, windowEndSec - windowStartSec);
   if (windowDur <= 0) return [];
   const sliced: AudioInput[] = [];
@@ -320,7 +327,7 @@ export function sliceAudioInputsForWindow(
     const clipEnd = clipStart + clip.durationSeconds;
     const ovStart = Math.max(clipStart, windowStartSec);
     const ovEnd = Math.min(clipEnd, windowEndSec);
-    if (ovEnd <= ovStart + 1e-4) continue;
+    if (audioSamples(ovEnd) <= audioSamples(ovStart)) continue;
     const trimHead = ovStart - clipStart;
     const durationSeconds = ovEnd - ovStart;
     const gains = clip.gains
@@ -815,6 +822,43 @@ async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
   }
 }
 
+/** 同一路径只上传一次。串行等待每个二进制块的回执，主进程只持有一个 2 MiB 读缓冲。 */
+export async function uploadAudioClips(
+  inputs: readonly AudioInput[],
+  call: <K extends 'loadAudioSourceChunk' | 'addAudioClip'>(
+    method: K,
+    ...args: Parameters<OffscreenControls[K]>
+  ) => Promise<void>,
+  signal: AbortSignal,
+) {
+  const sources = new Map<string, number>();
+  for (const { path, clip } of inputs) {
+    signal.throwIfAborted();
+    let sourceId = sources.get(path);
+    if (sourceId === undefined) {
+      sourceId = sources.size;
+      const file = await open(path, 'r');
+      try {
+        const { size } = await file.stat();
+        if (!size) throw new Error('音频源文件为空');
+        const chunk = new Uint8Array(Math.min(size, 2 * 1024 * 1024));
+        for (let offset = 0; offset < size;) {
+          signal.throwIfAborted();
+          const { bytesRead } = await file.read(chunk, 0, Math.min(chunk.length, size - offset));
+          if (!bytesRead) throw new Error('音频源文件读取不完整');
+          const bytes = bytesRead === chunk.length ? chunk : chunk.slice(0, bytesRead);
+          await call('loadAudioSourceChunk', sourceId, size, bytes);
+          offset += bytesRead;
+        }
+      } finally {
+        await file.close();
+      }
+      sources.set(path, sourceId);
+    }
+    await call('addAudioClip', clip, sourceId);
+  }
+}
+
 async function encodeWithWebCodecs(ctx: ExportContext) {
   const { preset, signal, timing } = ctx;
   timing?.setPipeline('webcodecs');
@@ -856,11 +900,7 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
         // 音频加载、OfflineAudioContext 离线混音、响度归一化、MP4 封装收尾与分块读取不推进帧进度，定期心跳保活。
         const finalize = async () => {
           // 音频在全部视频帧送完后再装入 OfflineAudioContext，降低长视频导出期间的峰值内存占用。
-          for (const { path, clip } of ctx.audio) {
-            ctx.heartbeat?.();
-            const bytes = await readFile(path, { signal });
-            await call('addAudioClip', clip, bytes.toString('base64'));
-          }
+          await uploadAudioClips(ctx.audio, call, signal);
           const size = await call('finishMp4');
           if (!Number.isSafeInteger(size) || size <= 0) throw new Error('离屏编码未产出 MP4');
           // 有界分块跨进程传输，避免大成片超过单条 IPC 消息上限。

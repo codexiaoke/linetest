@@ -73,31 +73,38 @@ export const CustomSceneSchema = z.strictObject({
   templateId: SceneTemplateIdSchema.optional(),
   props: z.record(z.string(), z.json()).default({}),
 });
-/** 开始及结束刻度相对于本句音频起点；词 ID 供画面跨版本挂靠。 */
+/** 开始及结束刻度相对于旁白片段入点；词 ID 供画面跨版本挂靠。 */
 export const NarrationWordSchema = TickRangeSchema.safeExtend({
   id: IdSchema,
   text: z.string().min(1),
 });
 /** 每个候选保留自身的文本、音频与单调词表，空表用于尚未对齐的旁白。 */
-export const NarrationPayloadSchema = z.strictObject({
-  kind: z.literal('narration'),
-  text: z.string(),
-  /** 双语字幕的副行，与同一个旁白候选的主行共享时间。 */
-  secondaryText: z.string().optional(),
-  /** 供字幕渲染高亮的关键词，可与正文中的 `**关键词**` 一起使用。 */
-  highlights: z.array(z.string().min(1)).optional(),
-  assetId: IdSchema.optional(),
-  words: z
-    .array(NarrationWordSchema)
-    .refine(haveUniqueIds)
-    .refine(
-      (words) =>
-        words.every(
-          (word, index) => index === 0 || (words[index - 1]?.endTick ?? 0) <= word.startTick,
-        ),
-      '旁白词必须按时间排序且不能重叠',
-    ),
-});
+export const NarrationPayloadSchema = z
+  .strictObject({
+    kind: z.literal('narration'),
+    text: z.string(),
+    /** 双语字幕的副行，与同一个旁白候选的主行共享时间。 */
+    secondaryText: z.string().optional(),
+    /** 供字幕渲染高亮的关键词，可与正文中的 `**关键词**` 一起使用。 */
+    highlights: z.array(z.string().min(1)).optional(),
+    assetId: IdSchema.optional(),
+    /** 原录音内的半开取段；词时间仍相对于片段入点。 */
+    sourceRange: TickRangeSchema.optional(),
+    words: z
+      .array(NarrationWordSchema)
+      .refine(haveUniqueIds)
+      .refine(
+        (words) =>
+          words.every(
+            (word, index) => index === 0 || (words[index - 1]?.endTick ?? 0) <= word.startTick,
+          ),
+        '旁白词必须按时间排序且不能重叠',
+      ),
+  })
+  .refine(({ sourceRange, assetId }) => sourceRange === undefined || assetId !== undefined, {
+    path: ['sourceRange'],
+    message: '旁白取段必须关联录音素材',
+  });
 /** 媒体、原语、自定义组件与旁白共享候选的时间轴身份。 */
 export const ClipPayloadSchema = z.discriminatedUnion('kind', [
   MediaPayloadSchema,

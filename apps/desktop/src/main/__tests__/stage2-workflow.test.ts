@@ -154,6 +154,8 @@ async function audioPlan(
   assetDuration: number | null = 180_000,
   kind: TrackKind = 'audio',
   secondStart = 60_000,
+  narration = false,
+  sourceDuration = 60_000,
 ) {
   const work = coreDomain.create('音频取段', '16:9');
   const track = work.tracks.find((t) => t.kind === kind);
@@ -167,10 +169,11 @@ async function audioPlan(
     location: { kind: 'archived', path: 'assets/a.wav' },
   });
   const payload = {
-    kind: 'media',
-    stream: 'audio',
+    ...(narration
+      ? { kind: 'narration', text: '口播', words: [] }
+      : { kind: 'media', stream: 'audio' }),
     assetId: 'a',
-    sourceRange: { startTick: sourceStart, endTick: sourceStart + 60_000 },
+    sourceRange: { startTick: sourceStart, endTick: sourceStart + sourceDuration },
   };
   const to = clip('to', secondStart, payload);
   to.effects.push({
@@ -255,4 +258,40 @@ it('零和缺省延用原取段，间隔片段与画面轨不参与交错', asyn
     await audioPlan(0, 30_000, 180_000, 'audio', 90_000),
   );
   expect(await audioPlan(-12_000, 30_000, 180_000, 'main')).toEqual([]);
+});
+
+it('共享录音的旁白 J-cut 最多提前到源头，L-cut 可延长至源尾', async () => {
+  const j = await audioPlan(-45_000, 15_000, 90_000, 'voice', 60_000, true);
+  expect(j[1]).toMatchObject({
+    voice: true,
+    startSeconds: 0.75,
+    sourceStartSeconds: 0,
+    durationSeconds: 1.25,
+    gains: [{ startSeconds: 0.25, endSeconds: 0.5, gainDb: -6 }],
+  });
+  const l = await audioPlan(45_000, 15_000, 90_000, 'voice', 60_000, true);
+  expect(l[0]).toMatchObject({
+    voice: true,
+    startSeconds: 0,
+    durationSeconds: 1.25,
+    sourceStartSeconds: 0.25,
+    sourceDurationSeconds: 1.25,
+  });
+});
+
+it.each(['media', 'narration'])('%s 短取段在切点前已结束，L-cut 保留原有静音尾部', async (kind) => {
+  const plan = await audioPlan(
+    18_000,
+    15_000,
+    180_000,
+    'voice',
+    60_000,
+    kind === 'narration',
+    30_000,
+  );
+  expect(plan[0]).toMatchObject({
+    durationSeconds: 1,
+    sourceStartSeconds: 0.25,
+    sourceDurationSeconds: 0.5,
+  });
 });

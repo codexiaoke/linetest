@@ -39,6 +39,7 @@ function applyClipEdit(work: ProjectedWork, cmd: ClipEdit) {
       });
       take.payload = { ...take.payload, text: cmd.text, words };
       delete take.payload.assetId;
+      delete take.payload.sourceRange;
       return;
     }
     case 'set_media_playback': {

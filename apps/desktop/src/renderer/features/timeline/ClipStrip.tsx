@@ -188,7 +188,8 @@ export function ClipStrip({
   const range = draft ?? groupRange ?? timing.range;
   const durationTicks = range.endTick - range.startTick;
   const payload = activeTake(clip)?.payload;
-  const source = payload?.kind === 'media' ? payload.sourceRange : undefined;
+  const source =
+    payload?.kind === 'media' || payload?.kind === 'narration' ? payload.sourceRange : undefined;
   const fullTicks = audioAsset?.durationTicks ?? durationTicks;
   const sourceStart = source?.startTick ?? 0;
   const sourceEnd = Math.min(source?.endTick ?? fullTicks, fullTicks, sourceStart + durationTicks);

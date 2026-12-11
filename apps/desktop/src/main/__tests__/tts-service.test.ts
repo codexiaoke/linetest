@@ -15,11 +15,13 @@ import type { PronunciationRule, SpeechProfile, WorkCommand } from '@linetest/co
 import { coreDomain } from '../ports.js';
 import { SessionLog } from '../session-log.js';
 import {
+  batchSynthesizeNarrationDraft,
   generateNarration,
   proposeNarration,
   withNarrationDrafts,
   type TtsSynthesizer,
 } from '../tts-service.js';
+import { saveRecordedVoiceClip } from '../work-inserts.js';
 import { WorkEditor } from '../work-editor.js';
 import { WorkRepository } from '../work-repository.js';
 import { cleanNarrationWav, narrationPcm } from '../wav.js';
@@ -674,3 +676,54 @@ it('旁白入口将配置交给网关，缓存命中后无需再次请求', asyn
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['直接配音', '配音提案', '批量配音', '绑定录音'])(
+  '%s 换用完整新录音，清除旧原声取段',
+  async (entry) => {
+    await withNarrationEditor(async (editor) => {
+      const clip = voiceClip('v', '口播');
+      clip.range.endTick = clip.range.startTick + 60_000;
+      const payload = clip.takes[0]?.payload;
+      if (payload?.kind !== 'narration') throw Error('缺少旁白');
+      payload.assetId = 'old';
+      payload.sourceRange = { startTick: 120_000, endTick: 180_000 };
+      editor.command([
+        {
+          type: 'register_asset',
+          asset: {
+            id: 'old',
+            kind: 'audio',
+            durationTicks: 240_000,
+            sha256: 'a'.repeat(64),
+            location: { kind: 'archived', path: 'assets/old.wav' },
+            licenseStatus: 'owned',
+          },
+        },
+        { type: 'add_clip', trackId: 'voice', clip },
+      ]);
+      const synth = async () => tone();
+      if (entry === '直接配音') await generateNarration(editor, clip.id, {}, synth);
+      else if (entry === '绑定录音')
+        saveRecordedVoiceClip(editor, {
+          type: 'save_recorded_voice',
+          clipId: clip.id,
+          startTick: 0,
+          wavBase64: tone().toString('base64'),
+        });
+      else {
+        const { card } =
+          entry === '配音提案'
+            ? await proposeNarration(editor, clip.id, {}, synth)
+            : await batchSynthesizeNarrationDraft(editor, { clipIds: [clip.id] }, synth);
+        expect(generatedClip(editor)).toEqual(clip);
+        editor.review(card.cardId, 'accept');
+      }
+      const current = generatedClip(editor);
+      const next = current.takes.find((take) => take.id === current.activeTakeId)?.payload;
+      if (next?.kind !== 'narration') throw Error('缺少新配音');
+      expect(next.assetId).toBeTruthy();
+      expect(next.assetId).not.toBe('old');
+      expect(next.sourceRange).toBeUndefined();
+    });
+  },
+);

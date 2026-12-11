@@ -112,6 +112,12 @@ const TEMPLATE_BODY_MATCHERS: Readonly<Record<SceneTemplateId, (source: string) 
     src.includes("id: 'overlay_keyword_pop'") && src.includes('props.keyword'),
   overlay_talking_callout: (src) =>
     src.includes("id: 'overlay_talking_callout'") && src.includes('props.points.forEach'),
+  overlay_vlog_title: (src) =>
+    src.includes("id: 'overlay_vlog_title'") && src.includes('function drawVlogTitle('),
+  overlay_location_stamp: (src) =>
+    src.includes("id: 'overlay_location_stamp'") && src.includes('function drawLocationStamp('),
+  overlay_letterbox_caption: (src) =>
+    src.includes("id: 'letterbox-bottom'") && src.includes('function letterboxLayout('),
   principle_token_stream: (src) =>
     hasPrinciplePrelude(src) &&
     (src.includes("'Token 序列流水线'") ||

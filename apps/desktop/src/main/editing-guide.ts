@@ -254,6 +254,10 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 
 用 \`propose_scene_template\` 将卡片插入实拍片段上方的叠加轨。一句关键词选 \`overlay_keyword_pop\`，填 \`keyword\`，可附 \`kicker\`、\`badge\` 和 \`subtitle\`。连续要点选 \`overlay_talking_callout\`，填 \`title\` 和一至四条 \`points\`，用 \`revealMode\` 选择逐条、同时或按节拍显示。两套均可用 \`placement\` 选位、用 \`accentColor\` 调整强调色。
 
+旅行开场用 \`overlay_vlog_title\` 叠加 \`title\`，可附 \`subtitle\` 和章节 \`meta\`。换地点用 \`overlay_location_stamp\` 标出 \`location\`，可附 \`timeLabel\` 和一句 \`caption\`。两套都能用 \`placement\` 选位，并为两行字幕留出空间。
+
+纯音乐段落用 \`overlay_letterbox_caption\` 加上下黑边，可在下边带叠加居中短句 \`caption\` 和右侧日期 \`dateStamp\`。用 \`barHeightRatio\` 调整单侧高度、\`barOpacity\` 调整黑边浓度；有旁白字幕时抽帧检查下边带。三套都支持 \`accentColor\`。
+
 ## 参数化原理模板（讲原理优先选用）
 
 讲解算法流程、逐词推演或数学公式时，**优先使用 \`propose_scene_template\` 的原理模板（\`category: "principle"\`）**，只需填写结构化 \`props\` 即可自动获得大字号层级、明暗主题适配、横竖屏自适应与由字幕实际 2 行排版推导的底部净空保护（含 \`measureElements\` 内容框上报）；**只有内置原理模板和 14 类原语都无法覆盖的独有机制时，才改用 \`propose_custom_scene\` 手写代码**。原理模板的 \`props\` 会按注册表严格校验，缺字段或类型不合法时宿主会返回字段级中文报错供即时修正。
@@ -626,6 +630,14 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 侧边要点用 \`overlay_talking_callout\`，\`title\` 限 1–22 字，\`points\` 填 1–4 条，每条需有 \`label\`，可附 \`detail\` 和 \`highlight\`。\`placement\` 可选 \`left\`、\`right\`（默认）或 \`top_right\`。\`revealMode\` 默认为 \`stagger\`，同时出现用 \`all\`，按词揭示用 \`beats\`。用（词起点 − 卡片起点）除以卡片时长，得到各要点在 \`beats\` 中严格递增的 0–1 进度。
 
 在 \`propose_scene_template\` 指定真实叠加轨 ID，需要随词移动时用 \`anchor\` 挂靠已采用的旁白词。卡片沿用成片强调色，也可传十六进制 \`accentColor\`。竖屏侧卡靠上排列，抽帧复核人像、手势和字幕位置。
+
+## 旅行与生活 Vlog
+
+- 开场片名用 \`overlay_vlog_title\`（4 秒）。\`title\` 限 18 字，可附 36 字以内的 \`subtitle\` 和 28 字以内的 \`meta\`。\`placement\` 默认为 \`center\`，也可选 \`top_left\` 或 \`bottom_left\`。
+- 转场交代地点用 \`overlay_location_stamp\`（3.5 秒）。\`location\` 限 20 字，可附 16 字以内的 \`timeLabel\` 和 24 字以内的 \`caption\`。\`placement\` 默认为 \`top_left\`，也可选 \`top_right\` 或 \`bottom_left\`。
+- 无旁白段落用 \`overlay_letterbox_caption\`（5 秒）。底部居中的 \`caption\` 限 32 字，右侧的 \`dateStamp\` 限 18 字，两者均可省略。单侧黑边高度 \`barHeightRatio\` 为 0.06–0.14，横屏默认 0.095、竖屏默认 0.065，16:9 素材设为约 0.12175 可得到 2.35:1 的中央画幅；不透明度 \`barOpacity\` 为 0.55–1，默认 0.92。
+
+三套均可用 \`accentColor\`（\`#RGB\` 或 \`#RRGGBB\`）覆盖成片强调色。片名与邮戳避开两行字幕；宽银幕模板将短句和日期放在底部黑边内。
 
 ## 三种运行时
 

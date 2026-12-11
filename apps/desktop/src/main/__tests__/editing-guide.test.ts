@@ -53,6 +53,10 @@ const TOPIC_TERMS: Record<EditingGuideTopic, string[]> = {
   custom_scene: [
     'overlay_keyword_pop',
     'overlay_talking_callout',
+    'overlay_vlog_title',
+    'overlay_location_stamp',
+    'overlay_letterbox_caption',
+    'barHeightRatio',
     'revealMode',
     'read_custom_scene_source',
     'scenes/.staging/',

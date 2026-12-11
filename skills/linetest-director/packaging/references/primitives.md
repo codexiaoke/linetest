@@ -1,0 +1,152 @@
+# 视觉原语与语义动作
+
+## 14 类内置原语（`PrimitiveObject`）
+
+已有片段用 `propose_scene`（`kind: primitive`）新增原语候选，`scene` 形如 `{ kind: "primitive_scene", objects: [...], actions: [...] }`。新片段可以经 `propose_timeline_edit` 把同一结构放进候选。
+
+所有原语均拥有公共字段：`id`（必填，场景内唯一）、`label`（可选标题）、`morphId`（可选，供相邻片段 `semantic_morph` 对应）。
+
+1. **`code_stepper`（代码步进）**
+
+   ```json
+   {
+     "id": "code-cache",
+     "kind": "code_stepper",
+     "label": "缓存读穿透逻辑",
+     "language": "ts",
+     "steps": [
+       "const hit = await redis.get(key);\nif (hit) return hit;",
+       "const hit = await redis.get(key);\nif (hit) return hit;\nconst row = await db.query(sql);\nawait redis.set(key, row, { ex: 60 });\nreturn row;"
+     ]
+   }
+   ```
+   - 配合 `step` 动作按时刻推进代码步骤；每步建议不超过 10 行、单行不超过 58 字符，避免小字号或截断。
+
+2. **`terminal_box`（终端输出框）**
+
+   ```json
+   {
+     "id": "term-bench",
+     "kind": "terminal_box",
+     "label": "压测结果",
+     "lines": [
+       "$ wrk -t4 -c64 -d10s http://api/order",
+       "Latency P50:  3.1ms (Redis hit)",
+       "Latency P99: 18.4ms (DB fallback)",
+       "Hit Ratio:   95.0%  -> Avg 3.75ms"
+     ]
+   }
+   ```
+   - 配合 `step` / `highlight` 逐行展示与高亮关键指标；行数建议 3–7 行。
+
+3. **`diagram_graph`（架构/关系图）**
+
+   ```json
+   {
+     "id": "arch-flow",
+     "kind": "diagram_graph",
+     "label": "请求链路",
+     "nodes": [
+       { "id": "client", "label": "客户端" },
+       { "id": "gateway", "label": "API 网关" },
+       { "id": "redis", "label": "Redis 缓存" },
+       { "id": "db", "label": "数据库" }
+     ],
+     "edges": [
+       { "id": "e1", "from": "client", "to": "gateway", "label": "HTTPS" },
+       { "id": "e2", "from": "gateway", "to": "redis", "label": "95% 命中" },
+       { "id": "e3", "from": "redis", "to": "db", "label": "5% 回源" }
+     ]
+   }
+   ```
+   - 约束：`edges` 的 `from` 和 `to` 必须全部存在于 `nodes` 中；节点建议 3–6 个，标签简洁（<= 10 字）。
+
+4. **`queue_track`（队列/流水线）**
+
+   ```json
+   {
+     "id": "q-limit",
+     "kind": "queue_track",
+     "label": "令牌桶限流队列",
+     "items": [
+       { "id": "r1", "label": "Req #101" },
+       { "id": "r2", "label": "Req #102" },
+       { "id": "r3", "label": "Req #103" }
+     ]
+   }
+   ```
+   - 配合 `enqueue` / `highlight` 呈现入队与处理。
+
+5. **`matrix_grid`（矩阵/指标对比表）**
+
+   ```json
+   {
+     "id": "cmp-table",
+     "kind": "matrix_grid",
+     "label": "缓存前后延迟对比",
+     "cells": [
+       ["路径", "占比", "平均延迟"],
+       ["命中缓存", "95%", "3.0 ms"],
+       ["回源数据库", "5%", "18.0 ms"],
+       ["综合期望", "100%", "3.75 ms"]
+     ]
+   }
+   ```
+   - 建议最多 4 列 × 5 行，单元格短小精炼。
+
+6. **`callout_card`（重点说明卡）**
+
+   ```json
+   {
+     "id": "note-key",
+     "kind": "callout_card",
+     "title": "核心结论",
+     "body": "95% 缓存命中率即可把平均响应延迟压低近 5 倍。"
+   }
+   ```
+   - 适合放在 `overlay` 叠加轨或单幕结尾做信息锚定。
+
+7. **`math_formula`（数学公式）**
+
+   ```json
+   {
+     "id": "formula-avg",
+     "kind": "math_formula",
+     "label": "平均延迟期望",
+     "latex": "E(T) = 0.95 \\times 3 + 0.05 \\times 18 = 3.75\\text{ ms}"
+   }
+   ```
+
+8. `data_chart` 以 `chartType` 选择横向柱图 `bar`、折线 `line`、散点 `scatter` 或点阵 `waffle`。必填 `title` 和非空 `items`，可填 `unit`。每项含唯一 `id`、`label`、数值 `value`，可填数值 `secondaryValue`、文字 `badge`、布尔 `highlight`。用 `compare` 对齐两组数值的讲解节拍。
+9. `quote_card` 填写 `source` 和引文 `quote`，可填 `author`、`badge`。关键词数组 `highlights` 默认为空，宜选引文原词，在旁白读到时安排 `highlight`。
+10. `compare_table` 的 `columns` 至少含两个列名，`rows` 至少一行。每行含唯一 `id` 和至少两个字符串或数值组成的 `cells`，可填布尔 `highlight`。可填 `title` 和从零开始的非负整数 `highlightColumn`。按列对齐单元格，在讲到差异时安排 `compare`。
+11. `metric_hud` 填写 `title` 和非空 `metrics`。`layout` 可选大数字 `counter`（默认）、指标并列 `kpi_row`、里程碑 `timeline`。每项含唯一 `id`、`label`、数字或字符串 `value`，可填数字 `fromValue`、文字 `unit`、布尔 `accent`。数字变化配 `count`，逐项讲解配 `step`。
+12. `pip_frame` 的 `style` 可选圆框 `circle`、圆角框 `rounded`（默认）、浏览器框 `browser_window`、设备卡 `device_card`。可填 `title`、`subtitle`、`speaker`、`badge`。画中画素材另放媒体片段，在讲者接话或演示开始时安排 `highlight`。
+13. `mascot_badge` 贴纸风讲解角色：`mood` 可选 `happy`、`thinking`、`confused`、`sweat`、`idea`、`pray`、`confident`、`surprised`，`style` 可选 `monocle`（默认）、`classic`、`minimal`，可填 `name`、`speech`、`accentColor`。配合 `step`（`params: { mood }`）切换情绪或 `highlight` 弹跳。
+14. `kanban_board` 通用纸艺故事卡与多栏看板：`layout` 可选 `story_card`（彩色标签行故事卡）或 `columns`（多栏贴纸看板，如 `P0/P1/P2`），必填 `title` 与非空 `columns`（每栏含 `id`、`title`、可选 `tag`、`tone`: `accent|warm|cool|muted` 及非空 `cards`），配合 `fill` / `step` / `highlight` 逐条推进或聚焦。
+
+## 扩展原语 `cosmic_scifi`
+
+在 `objects` 加 `{ id: "earth", kind: "pack_widget", packId: "cosmic_scifi", widgetId: "wire_sphere", params: { label: "请求入口", colorMode: "blue" } }`。`params` 只传 JSON。组件自带按帧运动，字幕和旁白继续走各自轨道。
+
+| `widgetId`     | 用途                       | 常用参数                                                                                |
+| -------------- | -------------------------- | --------------------------------------------------------------------------------------- |
+| `wire_sphere`  | 开场或系统全景的旋转线框球 | `label`、`sublabel`、`colorMode`（`gold`、`blue` 或默认青）、`rotSpeed`                 |
+| `dial_gauge`   | 半圆仪表显示变化及阈值     | `title`、`safeRatio`（0–1）、`needleAngle`（0–180 度，省略则随进度扫动）、`warningText` |
+| `terrain_peak` | 用网格峰值提示异常点       | `title`、`subtitle`、`accentColor`                                                      |
+| `formula_card` | 给简短公式一个画面锚点     | `eyebrow`、`formula`（纯文字）、`caption`、`accentColor`                                |
+
+## 八类语义动作
+
+格式为 `{ id, targetId, kind, timing, durationTicks, params }`。每个 `targetId` 都匹配同场景某个对象的 `id`。`timing` 可用片段内刻度 `{ atTick: 60000 }`，或用 `{ anchor: { targetClipId, cueId, offsetTicks: 0 } }` 挂靠现有词或节点；涉及跨轨锚点，改配音后核对是否仍能解析。
+
+| `kind`      | 典型用途                                                 |
+| ----------- | -------------------------------------------------------- |
+| `step`      | 递进代码/终端，代码用 `params: { to: 1 }`                |
+| `highlight` | 高亮节点或对象，关系图可用 `params: { nodeId: "redis" }` |
+| `connect`   | 在请求通过时点亮连线，可用 `params: { edgeId: "e2" }`    |
+| `enqueue`   | 用队列节拍演示请求依次进入                               |
+| `fill`      | 逐步填充矩阵或看板                                       |
+| `compare`   | 在同一画面揭开数据对比                                   |
+| `count`     | 驱动指标从 `fromValue` 向结果变化                        |
+| `decompose` | 把公式分解为可逐步读懂的部分                             |

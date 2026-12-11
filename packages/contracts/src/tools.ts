@@ -74,7 +74,7 @@ export type ExportPreflight = z.infer<typeof ExportPreflightSchema>;
 
 /** 可选参数：以本次新卡取代当前会话中一张仍待审的旧卡（支持完整 cardId 或 8 位短 ID）。 */
 const optionalSupersedes = {
-  supersedesCardId: IdSchema.optional(),
+  supersedesCardId: IdSchema.optional().describe('返修自己的待审卡时传旧卡 ID，旧卡自动失效'),
 };
 const takeProposal = {
   summary: IdSchema,
@@ -252,7 +252,12 @@ export const BatchNarration = {
 };
 /** 旁白文本候选。 */
 export const NarrationText = {
-  input: z.strictObject({ ...takeProposal, narration: NarrationPayloadSchema }),
+  input: z.strictObject({
+    ...takeProposal,
+    narration: NarrationPayloadSchema.describe(
+      '{ kind: "narration", text, secondaryText, words }，text 中可用 **关键词** 标出强调',
+    ),
+  }),
   output: proposedCard,
 };
 /** 原片 JPEG 与实际帧时刻。 */
@@ -271,7 +276,10 @@ const sourceFrames = z
 export const PreviewBranches = {
   frames: {
     input: z.strictObject({
-      frameIndices: z.array(FrameIndexSchema).min(1),
+      frameIndices: z
+        .array(FrameIndexSchema)
+        .min(1)
+        .describe('从 0 开始的帧号，多帧会合成一张拼图'),
       aspectRatio: AspectRatioSchema,
       /** 指定待审卡时抽取该卡的内存投影帧，正式作品保持原样。 */
       cardId: IdSchema.optional(),
@@ -366,7 +374,12 @@ export const PreviewBranches = {
 /** 提交原语画面、套用模板或刷新模板。各分支共用宿主校验和结果契约。 */
 export const SceneBranches = {
   primitive: {
-    input: z.strictObject({ ...takeProposal, scene: PrimitiveSceneSchema }),
+    input: z.strictObject({
+      ...takeProposal,
+      scene: PrimitiveSceneSchema.describe(
+        '{ kind: "primitive_scene", objects, actions }，见 packaging 技能 primitives.md',
+      ),
+    }),
     output: proposedCard,
   },
   template: {
@@ -377,7 +390,9 @@ export const SceneBranches = {
         /** 原位替换目标片段 ID（主画面轨或叠加轨均可）；与 startTick / trackId / clipTitle / durationTicks 互斥。 */
         clipId: IdSchema.optional(),
         /** 插入时可用采用候选中的词或具名节点定位。 */
-        anchor: AnchorSpecSchema.optional(),
+        anchor: AnchorSpecSchema.optional().describe(
+          '挂靠旁白词：{ targetClipId, cueId, offsetTicks }',
+        ),
         /** 未指定词锚时以显式起点定位。 */
         startTick: TickSchema.nonnegative().optional(),
         /** 插入新片段的目标轨道 ID（主画面轨或叠加轨，缺省为首个主画面轨）；仅插入模式可用，与 clipId 互斥。 */
@@ -390,7 +405,10 @@ export const SceneBranches = {
         takeId: IdSchema.optional(),
         /** 可选新候选显示名（缺省使用模板名称）。 */
         takeLabel: z.string().trim().min(1).optional(),
-        props: z.record(z.string(), z.json()).optional(),
+        props: z
+          .record(z.string(), z.json())
+          .optional()
+          .describe('模板参数，按 templateId 校验，见 packaging 技能 templates.md'),
         ...optionalSupersedes,
       })
       .superRefine((value, ctx) => {
@@ -566,7 +584,8 @@ export const AutoEditBranches = {
             loopToEnd: z.boolean().default(true),
             gainDb: z.number().min(-48).max(12).optional(),
           })
-          .optional(),
+          .optional()
+          .describe('底乐 { presetId, loopToEnd, gainDb }，预设见 voice-audio 技能 audio.md'),
         sfx: z
           .array(
             z.strictObject({
@@ -577,8 +596,11 @@ export const AutoEditBranches = {
             }),
           )
           .max(32)
-          .optional(),
-        audioMix: WorkAudioMixConfigSchema.optional(),
+          .optional()
+          .describe('音效 [{ sfxId, startTick, gainDb }]'),
+        audioMix: WorkAudioMixConfigSchema.optional().describe(
+          '人声闪避 { duckingEnabled, duckingGainDb }',
+        ),
         ...optionalSupersedes,
       })
       .refine(
@@ -590,7 +612,7 @@ export const AutoEditBranches = {
   storyboard_draft: {
     input: z.strictObject({
       summary: IdSchema,
-      packId: DirectorPackIdSchema,
+      packId: DirectorPackIdSchema.describe('风格套件，先读 style-packs 技能'),
       aspectRatio: AspectRatioSchema.optional(),
       includeBgm: z.boolean().default(true),
       pronunciationDict: z.array(PronunciationRuleSchema).optional(),
@@ -628,7 +650,10 @@ export const AutoEditBranches = {
           }),
         )
         .min(1)
-        .max(8),
+        .max(8)
+        .describe(
+          '1–8 幕：{ title, durationSec, narration, visual }；visual 为 { kind: "template", templateId, props } 或 { kind: "primitive", scene }',
+        ),
       ...optionalSupersedes,
     }),
     output: z.strictObject({
@@ -747,7 +772,8 @@ const skillRequest = z
 /** 当前会话注册的全部核心工具。联合分支在宿主执行前严格校验。 */
 export const VideoToolSchemas = {
   get_work_outline: {
-    description: '读取作品大纲，可附素材与配音配置。',
+    description:
+      '读取作品概况：画幅、帧率、成片主题、轨道与片段 ID、定稿锁、读音词典和待审卡数量。includeAssets 为 true 时附上素材、配音配置与插件。开工前先调用。',
     input: z.strictObject({ includeAssets: z.boolean().optional() }),
     output: z
       .strictObject({
@@ -785,7 +811,8 @@ export const VideoToolSchemas = {
       .extend({ inventory: AssetInventory.output.optional() }),
   },
   inspect_clip: {
-    description: '按片段、来源或源码路径检查作品。',
+    description:
+      '查看片段细节，三种用法互斥：传 clipId 看采用候选、锁和录屏点击（可加 includeWords、includeAllTakes、includeSource、includeProvenance）；只传 path 读 scenes/ 下的源码；不传 clipId 时查出处，可用 source 过滤。',
     input: z.union(
       [SceneSource.input, clipInspection, z.strictObject({ source: IdSchema.optional() })],
       {
@@ -803,7 +830,8 @@ export const VideoToolSchemas = {
     ]),
   },
   preview: {
-    description: '按帧号、分镜或时间范围预览画面。',
+    description:
+      '看实际画面。mode=frames 按帧号抽帧并返回排版问题；storyboard 把全片、片段或时间段抽成胶片图；video 渲染 30 秒以内的临时小样。传 cardId 看待审卡生效后的样子。',
     input: z.discriminatedUnion('mode', [
       PreviewBranches.frames.input.safeExtend({ mode: z.literal('frames') }),
       PreviewBranches.storyboard.input.safeExtend({ mode: z.literal('storyboard') }),
@@ -816,7 +844,8 @@ export const VideoToolSchemas = {
     ]),
   },
   inspect_asset: {
-    description: '查看素材分析，可附指定秒数的原片帧。',
+    description:
+      '查看素材分析：镜头、关键帧拼图、静音与响度、转写。include.words 带逐词时间，frameAtSec 抽取原片帧。',
     input: z.strictObject({
       assetId: IdSchema,
       frameAtSec: z
@@ -864,7 +893,7 @@ export const VideoToolSchemas = {
       .extend({ sourceFrames: sourceFrames.optional() }),
   },
   search_assets: {
-    description: '按台词搜索已转写素材。',
+    description: '在已转写的素材里按台词搜索，返回所在素材、时间和上下文。',
     input: z.strictObject({
       query: z.string().trim().min(1),
       assetIds: z.array(IdSchema).optional(),
@@ -886,17 +915,20 @@ export const VideoToolSchemas = {
     }),
   },
   read_skill: {
-    description: '列出技能，或读取技能正文与参考文件。',
+    description:
+      '读取导演技能。不传参数列出技能目录；传 name 读技能正文；同时传 file 读该技能的参考文件。',
     input: skillRequest,
     output: z.strictObject({ markdown: z.string() }),
   },
   propose_timeline_edit: {
-    description: '提交时间轴命令，包括特效和转场。',
+    description:
+      '用结构化命令修改时间轴：片段增删移裁拆、轨道、候选、挂靠、位置、特效、转场、成片主题、混音和读音词典，生成待审修改卡。',
     input: EditProposalSchema.safeExtend(optionalSupersedes),
     output: proposedCard,
   },
   propose_scene: {
-    description: '提交原语画面、套用模板或刷新模板。',
+    description:
+      '生成画面修改卡。kind=primitive 用原语画面给片段新增候选；template 套用舞台、原理或实拍包装模板（传 clipId 原位替换，或传 startTick / anchor 插入新片段）；refresh_templates 把旧版模板刷新到当前版本。',
     input: z.discriminatedUnion('kind', [
       SceneBranches.primitive.input.safeExtend({ kind: z.literal('primitive') }),
       SceneBranches.template.input.safeExtend({ kind: z.literal('template') }),
@@ -909,7 +941,8 @@ export const VideoToolSchemas = {
     ]),
   },
   propose_custom_scene: {
-    description: '提交自定义画面源码。',
+    description:
+      '提交用 SVG、Canvas 2D 或 Three.js 写的确定性画面代码，宿主校验后生成修改卡。传 clipId 新增候选，或传 trackId、startTick 建新片段。先确认模板和原语做不到。',
     input: z.strictObject({
       summary: IdSchema,
       clipId: IdSchema.optional(),
@@ -931,7 +964,8 @@ export const VideoToolSchemas = {
     }),
   },
   propose_narration: {
-    description: '提交旁白文案或合成配音。',
+    description:
+      '旁白修改卡。mode=text 只改文案、双语副行和词时间。mode=synthesize 合成配音：只传一个 clipId 时重配这一句，可带新 text；传多个、不传 clipIds 或显式传 syncVisualTrack 时批量合成，并让画面跟着配音伸缩。',
     input: z.discriminatedUnion('mode', [
       NarrationText.input.extend({ mode: z.literal('text') }),
       NarrationSynthesisInput,
@@ -939,7 +973,8 @@ export const VideoToolSchemas = {
     output: z.union([NarrationText.output, SingleNarration.output, BatchNarration.output]),
   },
   propose_auto_edit: {
-    description: '按所选类型生成剪辑修改卡。',
+    description:
+      '一键剪辑，生成一张修改卡。kind：talking_head_cut 口播精剪，portrait_reflow 竖屏重排，silent_pacing 按阅读速度排时，trim_capture_idles 录屏去等待，audio_package 底乐、音效与人声闪避，storyboard_draft 按风格套件出整片粗剪。',
     input: z.discriminatedUnion('kind', [
       AutoEditBranches.talking_head_cut.input.safeExtend({ kind: z.literal('talking_head_cut') }),
       AutoEditBranches.portrait_reflow.input.safeExtend({ kind: z.literal('portrait_reflow') }),
@@ -960,7 +995,8 @@ export const VideoToolSchemas = {
     ]),
   },
   add_media: {
-    description: '从插件导入素材或生成图片。',
+    description:
+      '把新素材加进作品：source=plugin 从素材源插件导入，source=generate 用图片生成插件按 prompt 生成。传 clipId，或 trackId 加 startTick 时，同时生成入轨修改卡。',
     input: z.discriminatedUnion('source', [
       MediaBranches.plugin.input.safeExtend({ source: z.literal('plugin') }),
       MediaBranches.generate.input.safeExtend({ source: z.literal('generate') }),
@@ -968,7 +1004,7 @@ export const VideoToolSchemas = {
     output: z.union([MediaBranches.plugin.output, MediaBranches.generate.output]),
   },
   withdraw_change_card: {
-    description: '撤回待审修改卡。',
+    description: '撤回你提交的、仍在待审的修改卡，并写明原因。撤回不会让任何改动生效。',
     input: z.strictObject({
       cardId: IdSchema,
       reason: z.string().trim().min(1, '撤回原因不能为空').max(400),
@@ -981,7 +1017,8 @@ export const VideoToolSchemas = {
     }),
   },
   export: {
-    description: '预检作品或导出字幕和视频。',
+    description:
+      'kind=preflight 做导出前预检；subtitles 导出 SRT 或 VTT 字幕；video 导出 MP4。用户没有要求导出文件时不要导出。',
     input: z.discriminatedUnion('kind', [
       ExportBranches.preflight.input.safeExtend({ kind: z.literal('preflight') }),
       ExportBranches.subtitles.input.safeExtend({ kind: z.literal('subtitles') }),

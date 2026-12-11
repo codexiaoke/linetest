@@ -1,0 +1,79 @@
+# propose_timeline_edit 命令格式
+
+`commands` 是命令数组，每项用 `type` 区分。时间都是整数 tick（60,000 = 1 秒），ID 必须取自 `get_work_outline`，或者是你在同一张卡里新建的 ID。参数填错时，宿主会返回具体到字段的中文错误，按错误修正即可。
+
+## 片段
+
+| `type`                                     | 字段                                 | 说明                                                                         |
+| ------------------------------------------ | ------------------------------------ | ---------------------------------------------------------------------------- |
+| `add_clip`                                 | `trackId`、`clip`                    | 新建片段，`clip` 结构见下方示例                                              |
+| `remove_clip`                              | `clipId`                             | 删除片段；主画面轨后面的片段自动补位                                         |
+| `move_clip`                                | `clipId`、`trackId`、`startTick`     | 移动到某条轨道的某个时刻                                                     |
+| `trim_clip`                                | `clipId`、`range`                    | 改片段在时间轴上的范围 `{ startTick, endTick }`                              |
+| `split_clip`                               | `clipId`、`atTick`、`newClipId`      | 在全片时刻 `atTick` 切成两段，后半段用 `newClipId`                           |
+| `add_take` / `switch_take` / `remove_take` | `clipId`，`take` 或 `takeId`         | 新增、切换、删除候选                                                         |
+| `set_anchor`                               | `clipId`、`anchor`                   | 把片段挂靠到词或节点：`{ targetClipId, cueId, offsetTicks }`，传 `null` 取消 |
+| `set_transform`                            | `clipId`、`aspectRatio`、`transform` | 设置某个画幅下的位置，见下方                                                 |
+| `set_media_playback`                       | `clipId`、`takeId`、`playback`       | 变速、倒放、循环，或定格到某一帧                                             |
+| `update_primitive`                         | `clipId`、`takeId`、`object`         | 替换原语画面里的一个对象（按 `object.id` 对应）                              |
+
+## 特效与转场
+
+| `type`                                 | 字段                 |
+| -------------------------------------- | -------------------- |
+| `add_effect` / `update_effect`         | `clipId`、`effect`   |
+| `remove_effect`                        | `clipId`、`effectId` |
+| `add_transition` / `update_transition` | `transition`         |
+| `remove_transition`                    | `transitionId`       |
+
+`effect` 与 `transition` 的字段见 `packaging` 技能的 `effects.md`。
+
+## 作品与轨道
+
+| `type`                                 | 字段                                                                                                         |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `add_track`                            | `track: { id, kind, title }`，可选插入位置 `index`；`kind` 为 `main` / `overlay` / `cue` / `voice` / `audio` |
+| `set_aspect_ratio`                     | `aspectRatio`：`16:9` 或 `9:16`                                                                              |
+| `set_visual_theme`                     | `visualTheme`，见 `packaging` 技能的 `themes.md`                                                             |
+| `set_track_audio`                      | `trackId`，可选 `muted`、`solo`、`gainDb`（-48 到 12）                                                       |
+| `set_audio_mix`                        | `audioMix: { duckingEnabled, duckingGainDb }`                                                                |
+| `set_pronunciation_dict`               | `rules`：完整的读音规则列表 `{ id, term, reading, caseSensitive? }`                                          |
+| `add_annotation` / `update_annotation` | `annotation: { id, atTick, text, status, clipId?, region? }`                                                 |
+
+## 片段结构（`add_clip` 的 `clip`）
+
+```json
+{
+  "type": "add_clip",
+  "trackId": "main",
+  "clip": {
+    "id": "beach-01",
+    "title": "海边脚步",
+    "range": { "startTick": 0, "endTick": 180000 },
+    "takes": [
+      {
+        "id": "beach-01-a",
+        "label": "原片",
+        "payload": {
+          "kind": "media",
+          "assetId": "asset-beach",
+          "sourceRange": { "startTick": 120000, "endTick": 300000 }
+        }
+      }
+    ],
+    "activeTakeId": "beach-01-a"
+  }
+}
+```
+
+- `range` 是片段在时间轴上的位置；`sourceRange` 是取素材里的哪一段，两者时长应当一致（变速除外）。
+- `payload.kind` 可以是：
+  - `media`：素材，可选 `stream: "audio"` 只取声音；
+  - `primitive_scene`：原语画面，结构见 `packaging` 技能的 `primitives.md`；
+  - `custom_scene`：自定义画面，一般用 `propose_custom_scene` 提交，不要手写；
+  - `narration`：旁白，`{ kind, text, words: [] }`，正文里可写 `**关键词**`，双语字幕写在 `secondaryText`。
+- 不要设置 `locks` 和素材授权状态，这两项只能由用户操作。
+
+## 位置（`set_transform` 的 `transform`）
+
+`{ x, y, width, height, rotationDegrees, opacity, blendMode, fit }`。位置和宽高按画幅比例表示，`0, 0, 1, 1` 即铺满全屏。`fit` 为 `contain` / `cover` / `blur_background`，`blendMode` 通常用 `normal`。竖屏单独调整时传 `aspectRatio: "9:16"`，不会影响横屏。

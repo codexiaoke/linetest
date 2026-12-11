@@ -192,7 +192,12 @@ function readField(root: unknown, path: readonly (string | number)[]): unknown {
 export const EditProposalSchema = z
   .strictObject({
     summary: z.string().min(1),
-    commands: z.array(ProposedCommandSchema).min(1),
+    commands: z
+      .array(ProposedCommandSchema)
+      .min(1)
+      .describe(
+        '命令数组，每项用 type 区分，如 add_clip、move_clip、trim_clip、split_clip、add_take、switch_take、set_anchor、set_transform、add_effect、add_transition、add_track、set_visual_theme、set_pronunciation_dict。字段见 timeline-basics 技能 commands.md',
+      ),
     tunableParams: z.array(TunableParamSchema).refine(haveUniqueIds).default([]),
     stagingScenePaths: z.array(StagingScenePathSchema).default([]),
   })

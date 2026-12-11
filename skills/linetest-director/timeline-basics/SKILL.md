@@ -21,6 +21,10 @@ description: 时间轴基础：片段与轨道、时间单位、锚点挂靠、�
 
 画面动作、包装元素可以挂靠到旁白里的某个词（`anchor`），而不是写死时间。前面剪掉一段、旁白重配之后，挂靠的内容会自动跟着走。先用 `inspect_clip`（`includeWords: true`）读出词的 ID，再挂靠。能挂词的就挂词，只有和话无关的动作才写死时间。
 
+## 命令格式
+
+`propose_timeline_edit` 的每种命令（新建片段、移动、裁切、挂靠、位置、特效、转场、轨道、主题、读音词典等）需要哪些字段，见参考文件 `commands.md`（`read_skill`，`name: timeline-basics`，`file: commands.md`）。第一次写 `add_clip` 之前一定要读。
+
 ## 修改卡
 
 你的每一次改动都不会直接生效，而是生成一张修改卡，等用户确认：

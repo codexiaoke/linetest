@@ -36,12 +36,17 @@ ACP 标准协议负责会话生命周期、流式消息、文件/终端代理与
 - **固定采用内置 `stdio` 桥接**：并非所有 ACP 智能体均支持 HTTP 模式的工具端点（部分智能体遇到未声明支持的传输类型会直接拒绝建立会话），而 `stdio` 是所有合规 ACP 智能体必须支持的基础传输。
 - **零配置无感运行**：Linetest 利用 Electron 自带运行时（`ELECTRON_RUN_AS_NODE=1`，打包保留 `RunAsNode` Fuse）启动基于 `@modelcontextprotocol/server` 的随包极薄桥接入口，携带当前作品会话的一次性短时令牌，经本地 Unix Domain Socket / Named Pipe 连回 Electron 主进程。
 - **Pi 适配器**忽略 `session/new.mcpServers`。宿主为其指定独占临时工作目录，在其中写入 `.pi/mcp.json` 与启动脚本。脚本信任此私有目录，关闭内置文件工具和扩展发现，仅加载 Pi 的内置 MCP 支持并放行 Linetest 全量视频工具与当前启用的插件扩展工具。作品内的 `.pi` 不参与启动，会话关闭或握手失败均回收私有目录。
-- **导演技能与首轮引导**：仓库内置标准 Agent 技能包 `skills/linetest-video-director/`（含 `SKILL.md` 与 8 份按主题拆分的制片/美术/原语/自定义画面/配音混音/质检/录屏/竖屏参考手册）；同时 `AcpHostManager` 在每个新会话首轮自动附带 332 字精简导演引导，并开放 `get_editing_guide` 按 8 个主题按需渐进查阅，确保所有 ACP 通道零配置掌握全流程。
-- **暴露的四类全流程视频语义工具（30 个固定工具 + 插件工具）**：
-  1. **引导与只读感知类**：`get_editing_guide`（8 主题渐进查阅制作规范）、`list_director_packs`（内置导演风格套件目录）、`get_work_outline`（含画幅、fps、主题、混音、读音词典、轨道/片段与待审卡摘要）、`list_assets`（已登记资产、严格跨档脱敏的多云语音档摘要与插件公开状态）、`inspect_clip`（片段详情与点击事件）、`read_custom_scene_source`（防软链接/TOCTOU 越界读取作品 `scenes/` 源码用于精准局部返修）、`query_provenance`（代码/数据出处反查）。
-  2. **视觉自检与预检类（Visual Critic）**：`inspect_frames`（支持正式作品与可选 `cardId` 待审卡内存投影抽帧，锁定该卡已校验源码并返回真实 PNG、排版检查与落后模板温和提醒 `templateNotice`）、`inspect_storyboard`（全片/单片段/连续时段动态胶片大图）、`render_preview_clip`（临时动态预览 MP4）、`preflight_export`（导出前全量预检，含落后模板 `outdated_template` 非阻塞提醒）。
-  3. **提案修改、画面与配音包装类（全部经 `editor.propose` 输出修改卡，默认手动审阅、`auto` 档自动接受且保留完整撤销与定稿锁保护）**：`propose_timeline_edit`（含 `add_track`、片段/候选/构图/转场/特效与轨道混音/闪避/读音词典/循环）、`propose_primitive_scene`、`propose_scene_template`（内置 3D/Canvas 2D 舞台与参数化原理模板，支持插入主画面轨空位/叠加轨，以及传 `clipId` 原位新增模板 take 并切换、保留原 take 且受定稿锁保护）、`propose_refresh_scene_templates`（扫描作品中模板运行时版本落后或旧版无标记可识别的片段，沿用原 `props`/`stages` 重新生成源码并打包为单张修改卡，保留旧 take 可切回，跳过锁定/不兼容/无法识别片段并给出中文原因）、`propose_custom_scene`（支持 `svg`/`canvas2d`/`three`，仅限 `.ts`/`.tsx` 暂存校验）、`propose_effect`、`propose_narration`、`synthesize_narration`、`batch_synthesize_narration`（批量配音 + `planVisualSyncToNarration` 声画双向自动对齐：变长顺延延展、变短在 `ripple` 策略下收拢空白并同步收缩主画，守护 0.5 秒/动画/转场/挂靠节点最小时长安全边界（变更前被叠加轨满幅不透明原理模板连续完整遮挡的主画画面不可见，跳过原语动作与 `beats`/`stages` 动画下限但仍守护 0.5 秒、转场与挂靠节点下限，因此多收缩的主画上报 `occlusionRelaxedMainClipIds`）；主画发生钳位时将未能收拢的时长保留为镜尾停顿并同步回退后续旁白防止整片错位，上报 `clampedMainClips`；叠加轨支持单主画内部跟随、跨多主画整幕叠加起止点按主画边界映射与铺满全片水印裁尾，受影响的显式 `beats`/`stages` 模板记入 `beatsNeedRealign` 并附带标题、轨道、模板与同步后起止秒的 `beatsNeedRealignDetails`（工具 `message` 与导演转述均按片段标题与时间范围点名）；点状音效随所在主画位移并防超尾，铺满全片底乐裁至新片尾且保留淡出与循环相位、其余局部音频不动；保留转场重叠、定稿锁整组拦截、校验过期原稿与跨轨词锚）、`propose_audio_package`（4 款循环底乐 + 8 款微音效 + 自动闪避一键包装，待审 WAV 暂存受卡生命周期管理）、`propose_storyboard_draft`、`import_media_asset`、`generate_image_asset`、`propose_portrait_reflow`、`propose_silent_pacing`、`propose_trim_capture_idles`（所有 `propose_*` 工具均支持可选 `supersedesCardId` 取代旧待审卡，同会话内明确取代持有同一暂存文件的旧卡时允许接管该暂存文件并在旧卡失效后仅清理未接管副本与旧快照），以及 `withdraw_change_card`（主动撤回待审卡并记录原因；取代与撤回仅令待审卡失效，绝不使任何改动生效）。
-  4. **受限交付类**：`export_subtitles`（导出单语/双语 SRT/VTT 字幕）与 `export_video`（经预检通过后入主进程 `JobQueue` 逐帧导出 MP4，输出路径严格限定在作品 `exports/` 目录内）。
+- **导演提示词与技能（按需读取，保持上下文干净）**：导演的专业知识全部放在随包技能包 `skills/linetest-director/`，宿主只读取、不内嵌。技能遵循 Agent Skills 格式（frontmatter 含 `name` 与 `description`），按题材（口播、vlog、新闻、产品、技术讲解、课程）与能力（时间轴基础、画面包装、自定义画面、配音与声音、竖屏、录屏演示、出片检查）拆分，查表类资料放在各技能的 `references/`。智能体通过 `read_skill` 工具读取：不传参数返回技能目录（每行“名称：描述”），传 `name` 返回正文与参考文件清单，再传 `file` 返回参考文件（只接受该技能目录内的 Markdown，拒绝穿越、软链接与硬链接）。动态技能 `style-packs` 由风格套件注册表生成。用户可在 `<configDir>/skills/linetest-director/<名称>/SKILL.md` 覆盖或新增技能，旧版 `<configDir>/skills/linetest-video-director/custom/*.md` 兼容为用户技能。
+- **注入的提示词只有三类**，文字都在 `skills/linetest-director/prompts/`，由负责人撰写：
+  - 内置导演：`system.md` 填入技能目录后写成私有 Pi 配置目录的 `SYSTEM.md`，替换 Pi 默认的编程助手提示（约 1,400 字符）；首轮不再附带引导。
+  - 外部智能体（Codex、Claude、Gemini、OpenCode、本机 Pi 与自定义命令）：系统提示由各家自带，宿主只在新会话首轮附带 `first-turn.md`（约 150 字符）。
+  - 权限档位：`permission-approval.md` / `permission-auto.md`，首轮及档位变化时附带一句。
+  提示词文件缺失时回退为代码内极简兜底并记录警告，不阻断会话。
+- **14 个核心视频工具 + 插件扩展工具**：工具清单（名称、说明与精简后的输入结构）总量受预算测试约束不超过 12,000 字符（当前约 10,400）。`tools/list` 只展示参数名、浅层类型与关键参数说明，执行时仍按完整契约严格校验，参数错误返回中文字段级提示。用 `kind` / `mode` / `source` 区分的工具按判别联合实现：
+  1. **读取与检查**：`get_work_outline`（作品概况，`includeAssets` 附素材、配音配置与插件）、`inspect_clip`（片段详情、源码与出处，三种用法互斥）、`inspect_asset`（素材理解与原片抽帧）、`search_assets`（按台词检索转写）、`read_skill`（技能目录与正文）。
+  2. **画面检查**：`preview`（`frames` 按帧抽检与排版问题，`storyboard` 胶片总览，`video` 临时小样；均支持 `cardId` 待审卡内存投影）。
+  3. **提案（全部经 `editor.propose` 输出修改卡，受定稿锁保护）**：`propose_timeline_edit`（结构化命令，含特效与转场）、`propose_scene`（`primitive` / `template` / `refresh_templates`）、`propose_custom_scene`、`propose_narration`（`text` / `synthesize`；只传一个片段且未显式传 `syncVisualTrack` 走单句重配，其余走批量合成与声画联动）、`propose_auto_edit`（`talking_head_cut` / `portrait_reflow` / `silent_pacing` / `trim_capture_idles` / `audio_package` / `storyboard_draft`）、`add_media`（`plugin` / `generate`）。所有提案支持 `supersedesCardId` 取代旧卡，`withdraw_change_card` 主动撤回待审卡。
+  4. **交付**：`export`（`preflight` / `subtitles` / `video`，输出限定在作品 `exports/`）。
 
 ### 1.4 安全围栏与自定义画面暂存沙箱
 
@@ -121,7 +126,7 @@ linetest/
 
 - 更新源或渠道变更后，主进程取消在途检查并清空旧发布信息。下载入口只打开当前检查确认的发布链接。GitHub 发布页和下载受仓库路径约束，下载另可使用 GitHub 官方附件域名。通用稳定渠道忽略预发布清单，发布说明最多保留 8,192 字符，清单最多接受 64 个 `files` 条目。
 - 录屏中系统激活仅恢复拍摄条，托盘最近作品在录屏和导出排队或运行期间不可切换。托盘快速录屏会先关闭当前的顶栏弹窗。后台通知由主进程限时持有，点击导出通知时重新确认成片仍为普通文件。导演的失败或中断回合不提示完成。
-- 自定义导演技能使用 `custom/*.md`，向新会话首轮附上合计最多 4,000 字符的创作偏好节选，后接宿主安全规则。创建和打开技能目录时分别检查路径身份。
+- 用户自定义导演技能放在 `<configDir>/skills/linetest-director/`，作为技能目录中的条目按需读取，不再注入首轮。创建和打开技能目录时分别检查路径身份。
 
 ---
 

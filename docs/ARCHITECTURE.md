@@ -337,18 +337,20 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 
 ### 8.2 随包 Pi
 
-- **依赖与打包**：`apps/desktop` 以精确版本固定依赖 `@earendil-works/pi-coding-agent`（MIT，版权 Earendil Inc.），构建时与现有 `pi-acp` 一起放入 `extraResources`，经 `ELECTRON_RUN_AS_NODE=1` 用 Electron 自带运行时启动，不要求用户安装 Node 或 Pi。升级 Pi 版本属于依赖变更，需单独评估。
-- **接入方式**：首选沿用现有 Pi 通道的 `pi-acp` 适配与工具注入（第 1.3 节：独占临时目录、`.pi/mcp.json`、关闭内置文件工具与扩展发现），只把 `pi` 命令指向随包入口；若 `pi-acp` 无法可靠指定随包入口，再评估用 Pi TypeScript SDK 在宿主内实现 ACP 适配。两种方式对渲染进程与修改卡流程完全透明。
-- **私有配置目录**：通过 `PI_CODING_AGENT_DIR` 指向 `<configDir>/agents/builtin/`，宿主在每次启动前生成其中的 `models.json` 与 `settings.json`：只声明用户选定的一个模型厂商，Key 经环境变量注入、在 `models.json` 中以变量引用，不写 `auth.json`；会话记录同样存放在私有目录。用户全局的 `~/.pi` 不参与内置导演。
-- **对外联网只走模型请求**：启动环境固定设置 `PI_OFFLINE=1`、`PI_TELEMETRY=0`、`PI_SKIP_VERSION_CHECK=1`，`settings.json` 关闭安装遥测；内置导演不提供 Pi 的 `/login`、`/share`、`/bug`、`/update` 等会联网或上传的命令。
+- **依赖与打包**：`apps/desktop` 以精确版本固定依赖 `@earendil-works/pi-coding-agent@1.9.0`（MIT，版权 Earendil Inc.）。`scripts/bundle-builtin-agent.mjs` 在构建时把 Pi 的生产依赖树（保留动态模块、Worker 与 WASM）复制到 `out/builtin-agent/`，随 `extraResources` 打入 `Resources/builtin-agent/`，经 `ELECTRON_RUN_AS_NODE=1` 用 Electron 自带运行时启动，不要求用户安装 Node 或 Pi；macOS arm64 安装包因此增加约 146 MiB。升级 Pi 版本属于依赖变更，需单独评估。
+- **许可证闸门**：打包脚本逐包核对生产依赖（当前 122 项，均为 MIT / Apache-2.0 / BSD-3-Clause / ISC / 0BSD / BlueOak-1.0.0），出现 GPL 选项或声明即中止构建。唯一的双许可例外是 `quickjs-wasi@3.6.2` 内嵌的 Mbed TLS 4.0.0（上游 Apache-2.0 OR GPL-2.0-or-later），本发行版选用 Apache-2.0，白名单绑定组件、版本、许可表达式与二进制 SHA-256。全部许可文本汇总为随包 `THIRD_PARTY_NOTICES.txt`，设置页可直接定位。
+- **接入方式**：沿用现有 Pi 通道的 `pi-acp` 适配与工具注入（第 1.3 节：独占临时目录、`.pi/mcp.json`、关闭内置文件工具与扩展发现），经 `PI_ACP_PI_COMMAND` 指向随包 Pi 入口；内置通道只从随包位置解析，绝不在 PATH 上查找同名程序。另外关闭技能、上下文文件与提示模板加载，并加载宿主随包的 `protect-history` 扩展，在消息写入 Pi 私有会话记录前把回显的 Key 替换掉。对渲染进程与修改卡流程完全透明。
+- **私有配置目录与最小环境**：通过 `PI_CODING_AGENT_DIR` 指向 `<configDir>/agents/builtin/`，宿主在每次启动前原子生成其中的 `models.json` 与 `settings.json`：只声明用户选定的一个模型厂商，Key 只以环境变量 `LINETEST_BUILTIN_MODEL_KEY` 注入、在 `models.json` 中以变量引用。宿主从不写入 `auth.json`；Pi 握手时会自行创建内容为 `{}` 的 `auth.json`（`0600`），回归测试保证它始终为空或不存在、私有目录内所有文件不含 Key。`HOME` 指向私有目录下的 `home/`，会话记录放在私有目录 `sessions/`。子进程只继承操作系统启动所需的少数环境变量，不继承用户 shell 环境，用户全局 `~/.pi` 与全局 MCP 配置不参与内置导演。
+- **对外联网只走模型请求**：启动环境固定设置 `PI_OFFLINE=1`、`PI_TELEMETRY=0`、`PI_SKIP_VERSION_CHECK=1`，`settings.json` 关闭统计。宿主只放行少数本地斜杠命令（`compact`、`autocompact`、`session`、`steering`、`follow-up`、`changelog`、`name`），其余一律拒绝，`/login`、`/share`、`/bug`、`/update` 等联网或上传命令因此不可用；ACP 会话配置只透出思考深度，模型只能在设置页切换。端到端测试以子进程 TCP 探针确认整个会话只连接所配置的模型地址。
 - **订阅登录不可用**：Pi 自带的 Claude 订阅登录与 Google AI Ultra 登录不得在内置导演中出现（Anthropic 不允许第三方应用使用其订阅凭证；Google 的 OAuth 客户端只批给 Pi 本身）。
 - **命名与署名**：界面统一称“内置导演”，不使用 Pi 的名称与标识做产品品牌；「关于 / 第三方许可」列出 Pi 及其依赖的许可证全文。
 
 ### 8.3 模型厂商配置
 
-- 预设首批国内厂商（DeepSeek、通义千问、Kimi、智谱）的 OpenAI 兼容地址与推荐模型，另提供“自定义 OpenAI 兼容接口”（地址 + 模型名）。
-- Key 保存在 `config.json`，与配音等服务凭据同一套保护规则（`0600`、原子写入、快照只暴露“是否已配置”、更换地址时校验凭据绑定）。智能体禁止访问配置目录，因此读不到 Key 文件；Key 只以环境变量形式出现在内置导演进程中。
-- 首次使用内置导演前，侧栏展示一次说明卡：对话文字与导演查看的抽帧截图会直接发给所选厂商，原始素材、作品文件与配置不会发送。
+- 预设首批国内厂商（DeepSeek、通义千问、Kimi、智谱）的 OpenAI 兼容地址与推荐模型，集中定义在契约常量 `BUILTIN_MODEL_PROVIDERS`，以厂商官方文档为准；另提供“自定义 OpenAI 兼容接口”（地址 + 模型名，地址须为 HTTPS，本机服务可用 HTTP，不得带凭据、查询串或片段）。
+- Key 保存在 `config.json` 的 `builtinDirector` 字段，与配音等服务凭据同一套保护规则（`0600`、原子写入）。快照只暴露厂商、模型、地址与 `apiKeyConfigured`；Key 与厂商加完整地址绑定，换厂商或地址必须重新输入；连接测试只请求 `GET /models` 且拒绝重定向，错误信息经脱敏。智能体禁止访问配置目录，因此读不到 Key 文件；Key 只以环境变量形式出现在内置导演进程中，会话日志、工具调用、计划与错误信息在宿主侧也会脱敏。
+- 就绪诊断在原有状态之外新增 `missing_bundle`（随包文件缺失）与 `missing_key`（未配置 Key）。用户从未手动选过通道（`agentSelectionExplicit` 未记录）且本机探测完成后没有可用智能体时，默认选中内置导演；已有选择的用户不受影响。
+- 首次使用内置导演前，侧栏展示一次说明卡：对话文字与导演查看的抽帧截图会直接发给所选厂商，原始素材、作品文件与配置不会发送，用量由厂商直接计费。确认记为 `builtinDisclosureAccepted`；确认之前不预热、不发送消息。
 
 ### 8.4 暂缓：Linetest 云中转、账号与积分
 

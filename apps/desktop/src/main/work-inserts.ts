@@ -268,16 +268,20 @@ export function generatedMediaCommands(
   ];
 }
 
-/** 在目标轨道（缺省主画面轨）落点处插入内置场景模板；轨道已变化时顺延到首个能容纳整段的空位。 */
+/** 在目标轨道空位插入模板。透明包装缺省优先使用叠加轨，缺轨时回退主画轨。 */
 export function insertSceneTemplate(
   editor: WorkEditor,
   req: Extract<DesktopRequest, { type: 'insert_scene_template' }>,
 ) {
   const { repo } = editor;
   const before = repo.work;
-  const track = before.tracks.find((t) => (req.trackId ? t.id === req.trackId : t.kind === 'main'));
-  if (!track) throw new Error('找不到目标轨道');
   const { meta, code, defaultProps } = buildSceneTemplate(req.templateId);
+  const preferredKind = meta.category === 'overlay' ? 'overlay' : 'main';
+  const track = req.trackId
+    ? before.tracks.find((t) => t.id === req.trackId)
+    : (before.tracks.find((t) => t.kind === preferredKind) ??
+      before.tracks.find((t) => t.kind === 'main'));
+  if (!track) throw new Error('找不到目标轨道');
   // 以调用方落点为起点。若轨道已变化，顺延到本轨首个能容纳整段的空位。
   let startTick = req.startTick;
   const occupied = editor.domain

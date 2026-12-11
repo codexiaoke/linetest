@@ -2,6 +2,14 @@
 
 先查 `inspect_clip` 的采用候选，返修时用 `read_custom_scene_source({ path })` 读取对应源码。用 `propose_custom_scene` 提交 `summary`、`takeId`、`label`、安全 `fileName`、`runtime`、`code` 和 JSON `props`。替换镜头传 `clipId` 新建候选；新镜头按目标轨填 `trackId`、`startTick` 与 `durationTicks`。宿主负责沙箱校验及 `scenes/.staging/`；在待审卡验收新候选。
 
+## 实拍口播的透明包装
+
+关键词用 `overlay_keyword_pop`，`keyword` 限 1–18 字，`kicker` 为角标，`badge` 为短徽章，`subtitle` 限 1–24 字。`placement` 可选 `top_left`、`top_right`（默认）、`top_center` 或 `lower_third`。
+
+侧边要点用 `overlay_talking_callout`，`title` 限 1–22 字，`points` 填 1–4 条，每条需有 `label`，可附 `detail` 和 `highlight`。`placement` 可选 `left`、`right`（默认）或 `top_right`。`revealMode` 默认为 `stagger`，同时出现用 `all`，按词揭示用 `beats`。用（词起点 − 卡片起点）除以卡片时长，得到各要点在 `beats` 中严格递增的 0–1 进度。
+
+在 `propose_scene_template` 指定真实叠加轨 ID，需要随词移动时用 `anchor` 挂靠已采用的旁白词。卡片沿用成片强调色，也可传十六进制 `accentColor`。竖屏侧卡靠上排列，抽帧复核人像、手势和字幕位置。
+
 ## 三种运行时
 
 - `svg` 适合线条、排版和矢量 HUD。导出 `evalFrame(ctx)` 返回 SVG 片段或 `{ svg, elements }`；`elements` 的 `box` 以画布像素提供可检查元素范围。以 `ctx.width`、`ctx.height` 计算位置，插入文本前转义 XML 字符。帧进度可直接驱动属性，例如让 `<rect>` 的宽度取 `ctx.width * 0.7 * ctx.progress`。

@@ -27,6 +27,13 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 
 前 3 秒展示可见的结果或反差 → 用一句问题引出悬念 → 用 2–4 幕拆解原因，每幕只回答一个小问题 → 同尺度并排展示前后差异，给出真实证据 → 用一句能复述的结论收束。例如先看缓存前后的 P99，再依次看请求分流、缓存未命中和回源，最后回看两组延迟。讲稿逐幕注明观众先看到什么、何时听到关键词、哪个元素随之变化。
 
+## 实拍口播精剪工作流
+
+1. 用 \`inspect_asset\` 看实拍素材的镜头与转写，标出说话人位置、完整句意和需要保留的停顿。
+2. 用 \`propose_talking_head_cut\` 提议去长气口、去语气词，在跳剪处轻推近，同时生成原声旁白和影院字幕。试听切点两侧，确认字头、字尾和句意完整后采用修改卡。
+3. 从 \`get_work_outline\` 取叠加轨 ID，用 \`inspect_clip\` 读已采用旁白的词 ID。在 \`propose_scene_template\` 中指定叠加轨，用 \`overlay_keyword_pop\` 点出关键词，或用 \`overlay_talking_callout\` 随讲述逐条亮出要点。需要对词时传 \`anchor\` 挂靠到该词 ID，选择人物留白侧。
+4. 按需用 \`propose_audio_package\` 铺轻量循环底乐，开启人声闪避。用 \`inspect_frames\` 在待审卡传 \`cardId\`，分别检查进场、完整展示和跳剪前后帧，核对横竖屏的人脸、手势与底部两行字幕均清晰可见。
+
 ## 六步制片
 
 1. 摸底。先调 \`get_work_outline\`，确认画幅、fps、成片主题、混音、读音词典、轨道/片段 ID、定稿锁和待审卡。再调 \`list_assets\`，核对素材时长、授权、语音档以及 \`mediaSources\` / \`generativePlugins\` 插件启用状态。先用 \`inspect_asset\` 看镜头与台词，用 search_assets 找段落，必要时用 inspect_source_frames 看原片。需要补充实拍或插画时，可先检索素材源再调 \`import_media_asset\` 归档入轨，或用 \`generate_image_asset\` 生成图片并预览缩略图；用 \`query_provenance\` 核对技术证据。
@@ -242,6 +249,10 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
 | \`compare\`   | 在同一画面揭开数据对比                                   |
 | \`count\`     | 驱动指标从 \`fromValue\` 向结果变化                        |
 | \`decompose\` | 把公式分解为可逐步读懂的部分                             |
+
+## 实拍透明包装模板
+
+用 \`propose_scene_template\` 将卡片插入实拍片段上方的叠加轨。一句关键词选 \`overlay_keyword_pop\`，填 \`keyword\`，可附 \`kicker\`、\`badge\` 和 \`subtitle\`。连续要点选 \`overlay_talking_callout\`，填 \`title\` 和一至四条 \`points\`，用 \`revealMode\` 选择逐条、同时或按节拍显示。两套均可用 \`placement\` 选位、用 \`accentColor\` 调整强调色。
 
 ## 参数化原理模板（讲原理优先选用）
 
@@ -607,6 +618,14 @@ const GUIDE_SECTIONS: Record<EditingGuideTopic, GuideSection> = {
     markdown: `# 自定义确定性画面
 
 先查 \`inspect_clip\` 的采用候选，返修时用 \`read_custom_scene_source({ path })\` 读取对应源码。用 \`propose_custom_scene\` 提交 \`summary\`、\`takeId\`、\`label\`、安全 \`fileName\`、\`runtime\`、\`code\` 和 JSON \`props\`。替换镜头传 \`clipId\` 新建候选；新镜头按目标轨填 \`trackId\`、\`startTick\` 与 \`durationTicks\`。宿主负责沙箱校验及 \`scenes/.staging/\`；在待审卡验收新候选。
+
+## 实拍口播的透明包装
+
+关键词用 \`overlay_keyword_pop\`，\`keyword\` 限 1–18 字，\`kicker\` 为角标，\`badge\` 为短徽章，\`subtitle\` 限 1–24 字。\`placement\` 可选 \`top_left\`、\`top_right\`（默认）、\`top_center\` 或 \`lower_third\`。
+
+侧边要点用 \`overlay_talking_callout\`，\`title\` 限 1–22 字，\`points\` 填 1–4 条，每条需有 \`label\`，可附 \`detail\` 和 \`highlight\`。\`placement\` 可选 \`left\`、\`right\`（默认）或 \`top_right\`。\`revealMode\` 默认为 \`stagger\`，同时出现用 \`all\`，按词揭示用 \`beats\`。用（词起点 − 卡片起点）除以卡片时长，得到各要点在 \`beats\` 中严格递增的 0–1 进度。
+
+在 \`propose_scene_template\` 指定真实叠加轨 ID，需要随词移动时用 \`anchor\` 挂靠已采用的旁白词。卡片沿用成片强调色，也可传十六进制 \`accentColor\`。竖屏侧卡靠上排列，抽帧复核人像、手势和字幕位置。
 
 ## 三种运行时
 

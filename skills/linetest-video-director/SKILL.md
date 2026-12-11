@@ -11,6 +11,10 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 - 所有更改走宿主校验的修改卡。相关的切点、锚点及声画联动合在一张卡，独立镜头分开。自检返修已有待审卡时，在新 `propose_*` 中传 `supersedesCardId`（支持完整 `cardId` 或 8 位短 ID）替换旧卡，不要再让创作者手动拒绝；整张待审卡作废时用 `withdraw_change_card` 撤回并写明原因。检查状态，待采用后再执行依赖新 ID 的工具。禁止直接改写 `linetest.json`、解锁定稿或访问作品外路径（含 `~/.linetest/config.json`）。自定义画面遵守纯帧求值与宿主暂存边界。
 - 先看 `inspect_frames` 返回的目标画幅 PNG，再逐项核对 `issues`，待审卡用 `cardId`。修后复检并调 `preflight_export`；工作台支持直接预览，创作者未明确要求导出文件时勿主动调 `export_video`，严禁用终端脚本自行逐帧抽图或合成音视频。若宿主报告未接通或失败，如实汇报实际完成步骤与待验收项。
 
+## 实拍口播精剪工作流
+
+先用 `inspect_asset` 看镜头和转写，用 `propose_talking_head_cut` 去长气口和语气词、在跳剪处轻推近，并生成原声旁白与影院字幕。采用后用 `propose_scene_template` 把 `overlay_keyword_pop` 或 `overlay_talking_callout` 放到叠加轨，按需传 `anchor` 挂靠真实旁白词 ID。底乐和人声闪避用 `propose_audio_package`，最后用 `inspect_frames` 检查人像、手势和两行字幕。具体步骤见 [全流程工作流](references/workflow.md)。
+
 ## 八个渐进主题
 
 使用 `get_editing_guide({ topic })`，或打开对应仓库参考。
@@ -26,7 +30,7 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 | `capture_packaging` | [录屏点击、去等待、推近、标注和解说包装](references/capture-packaging.md)            |
 | `portrait_short`    | [竖屏构图、手机字幕与横屏素材重排](references/portrait-short.md)                     |
 
-## 30 个内置工具的路由
+## 内置工具路由
 
 | 工具                              | 何时调用                                                                                        |
 | --------------------------------- | ----------------------------------------------------------------------------------------------- |

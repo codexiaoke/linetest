@@ -1,10 +1,12 @@
 import {
   formatSceneTemplateHeader,
+  isOverlayTemplateId,
   isPrincipleTemplateId,
   SCENE_TEMPLATE_CATALOG,
   type SceneTemplateId,
   type VideoToolInput,
 } from '@linetest/contracts';
+import { buildOverlayTemplate } from './overlay-templates.js';
 import { buildPrincipleTemplate } from './principle-templates.js';
 
 type SceneProps = VideoToolInput<'propose_custom_scene'>['props'];
@@ -795,6 +797,7 @@ const flowPipeline = `export function renderFrame(ctx) {
 /**
  * 从公共目录取运行时和时长，每次插入独立源码与可持久化的默认参数（支持外部覆盖 props）。
  * - 原理模板（`category === 'principle'`）统一委托 `principle-templates.ts`（含公共绘图底座与严格 Zod 校验）；
+ * - 透明包装模板按独立参数契约校验，生成仅覆盖人物周围留白的局部画面；
  * - 舞台模板（`category === 'stage'`）保持原有浅合并行为不变。
  */
 export function buildSceneTemplate(
@@ -806,6 +809,9 @@ export function buildSceneTemplate(
   }
   const meta = SCENE_TEMPLATE_CATALOG.find((entry) => entry.id === templateId);
   if (!meta) throw new Error('未知舞台模板：' + templateId);
+  if (isOverlayTemplateId(templateId)) {
+    return { meta, ...buildOverlayTemplate(templateId, customProps) };
+  }
   const merge = (defaults: SceneProps): SceneProps =>
     customProps ? { ...defaults, ...customProps } : defaults;
   const stamp = (body: string) => `${formatSceneTemplateHeader(templateId)}\n${body}`;

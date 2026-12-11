@@ -19,6 +19,7 @@ it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', ()
     '代码与原理',
     '原理模板',
     '3D 与动效舞台',
+    '实拍透明包装',
     '科幻原语',
   ]);
   expect(
@@ -47,12 +48,13 @@ it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', ()
       'canvas_metric_hero',
       'canvas_flow_pipeline',
     ],
+    ['overlay_keyword_pop', 'overlay_talking_callout'],
     ['wire_sphere', 'dial_gauge', 'terrain_peak', 'formula_card'],
   ]);
   const cards = Array.from(
     html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
-  expect(cards).toHaveLength(32);
+  expect(cards).toHaveLength(34);
   for (const [, , body] of cards) expect(body).toContain('<svg');
   for (const [name, trackId, startTick] of [
     ['数据图表', 'main', 240000],
@@ -134,13 +136,14 @@ it('叠加轨缺失时退回主画面，字幕缺轨和试看均禁用插入', (
     click(name);
     expect(props.send.mock.lastCall?.[0]).toMatchObject({ command: { trackId: 'main' } });
   }
+  expect(() => click('在实拍画面边缘弹出关键词、徽章和简短标注')).toThrow();
   expect(() => click('字幕')).toThrow();
   expect(() =>
     renderActions(<ComponentsTab {...resourceProps('preview')} />).click('代码步进'),
   ).toThrow();
 });
 
-it('舞台模板按各自时长寻找主画轨空位，试看或缺少主画轨时禁用', () => {
+it('模板按各自时长寻找对应轨道空位，试看或缺轨时禁用', () => {
   const props = resourceProps();
   const first = props.view.timeline.clips[0];
   if (!first) throw Error('缺少主画面');
@@ -148,7 +151,16 @@ it('舞台模板按各自时长寻找主画轨空位，试看或缺少主画轨�
     ...props.view,
     timeline: {
       ...props.view.timeline,
-      clips: [first, { ...first, clipId: 'next', range: { startTick: 480000, endTick: 720000 } }],
+      clips: [
+        first,
+        { ...first, clipId: 'next', range: { startTick: 480000, endTick: 720000 } },
+        {
+          ...first,
+          trackId: 'overlay',
+          clipId: 'overlay-first',
+          range: { startTick: 0, endTick: 150000 },
+        },
+      ],
     },
   };
   const ready = renderActions(<ComponentsTab {...props} view={view} />);
@@ -161,15 +173,39 @@ it('舞台模板按各自时长寻找主画轨空位，试看或缺少主画轨�
     expect(ready.html).toContain('>' + runtime + '</small>');
     expect(ready.html).toContain(template.label);
     ready.click(template.description);
+    const mainStartTick = template.durationTicks > 240_000 ? 720000 : 240000;
     expect(props.send).toHaveBeenLastCalledWith({
       type: 'insert_scene_template',
       templateId: template.id,
-      trackId: first.trackId,
-      startTick: template.durationTicks > 240_000 ? 720000 : 240000,
+      trackId: template.category === 'overlay' ? 'overlay' : first.trackId,
+      startTick: template.category === 'overlay' ? props.tick : mainStartTick,
     });
     expect(() => preview.click(template.description)).toThrow();
     expect(() => empty.click(template.description)).toThrow();
   }
+});
+
+it('首条叠加轨占用时，透明包装可投到播放头处空闲的第二条叠加轨', () => {
+  const props = resourceProps();
+  const { work, timeline } = props.view;
+  const overlay = work.tracks.find((t) => t.kind === 'overlay');
+  const timing = timeline.clips[0];
+  if (!overlay || !timing) throw new Error('缺少测试轨道');
+  const view = {
+    ...props.view,
+    work: { ...work, tracks: [...work.tracks, { ...overlay, id: 'overlay-free', clips: [] }] },
+    timeline: {
+      ...timeline,
+      clips: [...timeline.clips, { ...timing, clipId: 'busy', trackId: overlay.id }],
+    },
+  };
+  renderActions(<ComponentsTab {...props} view={view} />).click('在人物身侧随口播节奏逐条展示要点');
+  expect(props.send).toHaveBeenCalledWith({
+    type: 'insert_scene_template',
+    templateId: 'overlay_talking_callout',
+    trackId: 'overlay-free',
+    startTick: props.tick,
+  });
 });
 
 it('特效抽屉按分组展示八种视觉特效，未选片段或锁定片段时禁用', () => {

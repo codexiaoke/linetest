@@ -4,6 +4,13 @@
 
 前 3 秒展示可见的结果或反差 → 用一句问题引出悬念 → 用 2–4 幕拆解原因，每幕只回答一个小问题 → 同尺度并排展示前后差异，给出真实证据 → 用一句能复述的结论收束。例如先看缓存前后的 P99，再依次看请求分流、缓存未命中和回源，最后回看两组延迟。讲稿逐幕注明观众先看到什么、何时听到关键词、哪个元素随之变化。
 
+## 实拍口播精剪工作流
+
+1. 用 `inspect_asset` 看实拍素材的镜头与转写，标出说话人位置、完整句意和需要保留的停顿。
+2. 用 `propose_talking_head_cut` 提议去长气口、去语气词，在跳剪处轻推近，同时生成原声旁白和影院字幕。试听切点两侧，确认字头、字尾和句意完整后采用修改卡。
+3. 从 `get_work_outline` 取叠加轨 ID，用 `inspect_clip` 读已采用旁白的词 ID。在 `propose_scene_template` 中指定叠加轨，用 `overlay_keyword_pop` 点出关键词，或用 `overlay_talking_callout` 随讲述逐条亮出要点。需要对词时传 `anchor` 挂靠到该词 ID，选择人物留白侧。
+4. 按需用 `propose_audio_package` 铺轻量循环底乐，开启人声闪避。用 `inspect_frames` 在待审卡传 `cardId`，分别检查进场、完整展示和跳剪前后帧，核对横竖屏的人脸、手势与底部两行字幕均清晰可见。
+
 ## 六步制片
 
 1. 摸底。先调 `get_work_outline`，确认画幅、fps、成片主题、混音、读音词典、轨道/片段 ID、定稿锁和待审卡。再调 `list_assets`，核对素材时长、授权、语音档以及 `mediaSources` / `generativePlugins` 插件启用状态。先用 `inspect_asset` 看镜头与台词，用 search_assets 找段落，必要时用 inspect_source_frames 看原片。需要补充实拍或插画时，可先检索素材源再调 `import_media_asset` 归档入轨，或用 `generate_image_asset` 生成图片并预览缩略图；用 `query_provenance` 核对技术证据。

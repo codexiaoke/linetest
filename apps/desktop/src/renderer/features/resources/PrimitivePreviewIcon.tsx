@@ -83,6 +83,20 @@ export function SceneTemplatePreviewIcon({ kind }: { kind: SceneTemplateId }) {
           <circle cx="30.5" cy="19" r="1.8" fill="currentColor" />
           <circle cx="57.5" cy="19" r="1.8" fill="currentColor" />
         </>
+      ) : kind === 'overlay_keyword_pop' ? (
+        <>
+          <path d="M8 30h70" opacity=".3" />
+          <rect x="39" y="5" width="38" height="18" rx="4" fill="currentColor" fillOpacity=".12" />
+          <path d="M45 10v9m5-6h20m-20 5h12" />
+          <path d="m33 12-4-2m6 9-5 2" opacity=".65" />
+        </>
+      ) : kind === 'overlay_talking_callout' ? (
+        <>
+          <circle cx="28" cy="13" r="5" opacity=".6" />
+          <path d="M16 30c0-13 24-13 24 0" opacity=".6" />
+          <rect x="47" y="5" width="28" height="27" rx="4" fill="currentColor" fillOpacity=".12" />
+          <path d="M52 11h17m-17 7h2m4 0h10m-16 7h2m4 0h8" />
+        </>
       ) : kind === 'principle_token_stream' ? (
         <>
           <rect x="7" y="10" width="15" height="18" rx="3" fill="currentColor" fillOpacity=".16" />

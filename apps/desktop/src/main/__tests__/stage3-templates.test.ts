@@ -22,8 +22,10 @@ it.each(SCENE_TEMPLATE_CATALOG)('$id 源码可编译，写入后可预检、撤�
   const { code, defaultProps } = buildSceneTemplate(meta.id);
   const compiled = transpileCustomSceneSource(code, meta.id + '.ts', meta.runtime);
   await withMediaWork(async (host, directory) => {
-    const explicit = meta.runtime === 'canvas2d';
-    const track = currentWork(host).tracks.find((t) => t.kind === (explicit ? 'overlay' : 'main'));
+    const explicit = meta.runtime === 'canvas2d' && meta.category !== 'overlay';
+    const track = currentWork(host).tracks.find(
+      (t) => t.kind === (explicit || meta.category === 'overlay' ? 'overlay' : 'main'),
+    );
     if (!track) throw new Error('缺少测试轨道');
     const request = {
       type: 'insert_scene_template',

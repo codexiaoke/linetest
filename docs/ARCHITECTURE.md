@@ -2,7 +2,7 @@
 
 ## 一、ACP 智能体宿主与内联交互架构
 
-Linetest 本身作为 **ACP（Agent Client Protocol）客户端宿主** 运行在 Electron 主进程中，直接拉起并托管用户本机已安装、已登录的编程智能体（如 `opencode acp`、`claude-agent-acp`、`codex-acp`、`gemini --acp` 等），不内置大模型、不绑定单一厂商私有 SDK。
+Linetest 本身作为 **ACP（Agent Client Protocol）客户端宿主** 运行在 Electron 主进程中，直接拉起并托管用户本机已安装、已登录的编程智能体（如 `opencode acp`、`claude-agent-acp`、`codex-acp`、`gemini --acp` 等），不内置大模型、不绑定单一厂商私有 SDK。没有本机智能体的用户使用随包的内置导演（同样经 ACP 接入，使用用户自备的模型 Key），见第八章。
 
 ### 1.1 通信拓扑
 
@@ -300,6 +300,7 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 | 子领域 | 采用方案 | 协议 | 职责与集成防坑规范 |
 |---|---|---|---|
 | **ACP 与工具桥** | `@agentclientprotocol/sdk` + `@modelcontextprotocol/server` (v2) + `zod` + `shell-path` | Apache-2.0 / MIT | 标准 ACP 宿主、内置 `stdio` 工具桥参数校验与 JSON Schema 转换、异步补齐 macOS `PATH` |
+| **内置导演** | `@earendil-works/pi-coding-agent`（精确版本）+ `pi-acp` | MIT | 随包智能体运行时；私有配置目录、关闭遥测与联网命令、不启用订阅登录，详见第八章 |
 | **桌面端内存路由** | `react-router` | MIT | 仅使用 `MemoryRouter` 管理欢迎页、工作台与设置分区，绝不触碰主帧 `file://` URL，保持 IPC 来源鉴权不变 |
 | **预览画布控制框** | `react-moveable` | MIT | 图层拖拽、八向缩放、旋转控制柄与对齐吸附线；松手一次性提交结构化 Command |
 | **时间轴手势** | `@use-gesture/react`（轨道变多时按需加 `@tanstack/react-virtual`） | MIT | 负责拖拽生命周期与取消边界，多轨语义时间轴视图自研 |
@@ -316,3 +317,39 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 - **排除 GSAP**：自定义许可证对可视化动画编辑工具有额外授权限制。
 - **排除启用 `--enable-gpl` / `--enable-nonfree` 的 FFmpeg 构建**：严防 GPL 传染与不可再分发条款。
 - **排除 `elkjs`（含 GPL-3.0 选项）与 `waveform-data`（LGPL-3.0）**：统一由上述 MIT 方案替代。
+
+---
+
+## 八、内置导演
+
+让没有安装任何编程智能体的用户装上就能用导演：桌面端随包内置基于开源 Pi（MIT）的导演，使用用户自己填写的模型厂商 Key。它与第一章的本机智能体走同一套 ACP 宿主、工具桥、修改卡与安全围栏。产品要求见 [产品文档](PRODUCT-SPEC.md) FR-18。
+
+### 8.1 通信拓扑
+
+```text
+[ 渲染进程 · 智能体侧栏 / 设置「内置导演」 ]
+        │  ▲  Electron IPC（模型厂商与模型选择、Key 是否已配置；快照中从不出现 Key 明文）
+        ▼  │
+[ Electron 主进程 · AcpHostManager ]
+   └── stdio ──▶ 内置导演（随包 Pi + pi-acp，ELECTRON_RUN_AS_NODE）
+                    └── HTTPS ──▶ 用户所选模型厂商（OpenAI 兼容接口）
+```
+
+### 8.2 随包 Pi
+
+- **依赖与打包**：`apps/desktop` 以精确版本固定依赖 `@earendil-works/pi-coding-agent`（MIT，版权 Earendil Inc.），构建时与现有 `pi-acp` 一起放入 `extraResources`，经 `ELECTRON_RUN_AS_NODE=1` 用 Electron 自带运行时启动，不要求用户安装 Node 或 Pi。升级 Pi 版本属于依赖变更，需单独评估。
+- **接入方式**：首选沿用现有 Pi 通道的 `pi-acp` 适配与工具注入（第 1.3 节：独占临时目录、`.pi/mcp.json`、关闭内置文件工具与扩展发现），只把 `pi` 命令指向随包入口；若 `pi-acp` 无法可靠指定随包入口，再评估用 Pi TypeScript SDK 在宿主内实现 ACP 适配。两种方式对渲染进程与修改卡流程完全透明。
+- **私有配置目录**：通过 `PI_CODING_AGENT_DIR` 指向 `<configDir>/agents/builtin/`，宿主在每次启动前生成其中的 `models.json` 与 `settings.json`：只声明用户选定的一个模型厂商，Key 经环境变量注入、在 `models.json` 中以变量引用，不写 `auth.json`；会话记录同样存放在私有目录。用户全局的 `~/.pi` 不参与内置导演。
+- **对外联网只走模型请求**：启动环境固定设置 `PI_OFFLINE=1`、`PI_TELEMETRY=0`、`PI_SKIP_VERSION_CHECK=1`，`settings.json` 关闭安装遥测；内置导演不提供 Pi 的 `/login`、`/share`、`/bug`、`/update` 等会联网或上传的命令。
+- **订阅登录不可用**：Pi 自带的 Claude 订阅登录与 Google AI Ultra 登录不得在内置导演中出现（Anthropic 不允许第三方应用使用其订阅凭证；Google 的 OAuth 客户端只批给 Pi 本身）。
+- **命名与署名**：界面统一称“内置导演”，不使用 Pi 的名称与标识做产品品牌；「关于 / 第三方许可」列出 Pi 及其依赖的许可证全文。
+
+### 8.3 模型厂商配置
+
+- 预设首批国内厂商（DeepSeek、通义千问、Kimi、智谱）的 OpenAI 兼容地址与推荐模型，另提供“自定义 OpenAI 兼容接口”（地址 + 模型名）。
+- Key 保存在 `config.json`，与配音等服务凭据同一套保护规则（`0600`、原子写入、快照只暴露“是否已配置”、更换地址时校验凭据绑定）。智能体禁止访问配置目录，因此读不到 Key 文件；Key 只以环境变量形式出现在内置导演进程中。
+- 首次使用内置导演前，侧栏展示一次说明卡：对话文字与导演查看的抽帧截图会直接发给所选厂商，原始素材、作品文件与配置不会发送。
+
+### 8.4 暂缓：Linetest 云中转、账号与积分
+
+由 Linetest 提供模型中转、手机号账号与按积分计费的方案已写成草案 [云服务接口协议](CLOUD-API.md)，包括本机模型网关（账号令牌不进入智能体进程）与独立云服务仓库的设想。该方案暂缓、未排期；重新启动前需与用户重新确认定价原则与合规前提。

@@ -1,0 +1,282 @@
+import {
+  IdSchema,
+  SpeechProfileSchema,
+  type AppConfig,
+  type SpeechProfile,
+  type SpeechProfileSummary,
+} from '@linetest/contracts';
+import { McpSpeechClient, type McpSpeechConfig } from './mcp-speech-client.js';
+import {
+  canExposeSpeechProfileToAcp,
+  hasSpeechExtraSecrets,
+  speechProfileEndpointOrigin,
+  summarizeBaseUrl,
+  summarizeSpeechProfile,
+  summarizeSpeechProfileForAcp,
+  synthesizeWithSpeechGateway,
+  type SpeechGatewayDependencies,
+} from './speech-gateway.js';
+import type { GenerateNarrationOptions, TtsSynthesizer } from './tts-service.js';
+
+const defaultSpeechSample = '你好，这是 Linetest 语音配置试听效果。';
+
+type SpeechExtra = NonNullable<SpeechProfile['extra']>;
+
+function mergeSpeechExtra(previous: SpeechExtra, input: SpeechExtra): SpeechExtra {
+  const fields = new Map(Object.entries(input));
+  for (const [key, old] of Object.entries(previous)) {
+    const value = fields.get(key);
+    const oldObject = old && typeof old === 'object' && !Array.isArray(old) ? old : undefined;
+    if (oldObject && value && typeof value === 'object' && !Array.isArray(value)) {
+      fields.set(key, mergeSpeechExtra(oldObject, value));
+    } else if (value === undefined || (typeof value === 'string' && !value.trim())) {
+      fields.set(key, old);
+    }
+  }
+  return Object.fromEntries(fields);
+}
+
+/** 设置页只持有脱敏摘要，编辑时空白凭据保留当前值，非空字段按项替换。 */
+function retainSpeechSecrets(previous: SpeechProfile, input: SpeechProfile): SpeechProfile {
+  const headers = new Map(
+    Object.entries(previous.headers ?? {}).map(([key, value]) => [
+      key.toLowerCase(),
+      [key, value] as const,
+    ]),
+  );
+  for (const [key, value] of Object.entries(input.headers ?? {})) {
+    if (value.trim()) headers.set(key.toLowerCase(), [key, value]);
+    else headers.delete(key.toLowerCase());
+  }
+  return SpeechProfileSchema.parse({
+    ...input,
+    apiKey: input.apiKey?.trim() ? input.apiKey : previous.apiKey,
+    accessToken: input.accessToken?.trim() ? input.accessToken : previous.accessToken,
+    headers: headers.size ? Object.fromEntries(headers.values()) : undefined,
+    bodyTemplate: input.bodyTemplate?.trim() ? input.bodyTemplate : previous.bodyTemplate,
+    extra: input.extra ? mergeSpeechExtra(previous.extra ?? {}, input.extra) : previous.extra,
+  });
+}
+
+function comparableSpeechUrl(value: string | undefined) {
+  const text = value?.trim();
+  const url = text ? URL.parse(text) : null;
+  if (!url) return text || undefined;
+  url.hash = '';
+  return url.href;
+}
+
+/** 只有同一请求目的地可复用旧凭据；摘要原样回填代表保留原完整地址。 */
+export function updateSpeechProfile(
+  previous: SpeechProfile,
+  input: SpeechProfile,
+  preserve: boolean,
+) {
+  if (previous.driver !== input.driver) throw new Error('已有语音配置不能更换服务驱动，请新建配置');
+  if (previous.driver === 'mcp_speech') {
+    const prevCommand =
+      typeof previous.extra?.command === 'string' ? previous.extra.command.trim() : '';
+    const nextCommand = typeof input.extra?.command === 'string' ? input.extra.command.trim() : '';
+    const commandChanged = Boolean(nextCommand) && nextCommand !== prevCommand;
+    if (commandChanged && hasSpeechExtraSecrets(previous)) {
+      const nextArgs = input.extra?.args;
+      const suppliedArgs =
+        (typeof nextArgs === 'string' && nextArgs.trim().length > 0) ||
+        (Array.isArray(nextArgs) && nextArgs.length > 0);
+      if (preserve && !suppliedArgs) {
+        throw new Error('修改本地 MCP 启动命令后请重新填写含凭据的参数');
+      }
+      return input;
+    }
+  }
+  const summaryUrl = summarizeBaseUrl(previous.baseUrl);
+  if (summaryUrl !== undefined && input.baseUrl?.trim() === summaryUrl)
+    input = { ...input, baseUrl: previous.baseUrl };
+  const addressChanged =
+    speechProfileEndpointOrigin(previous) !== speechProfileEndpointOrigin(input) ||
+    comparableSpeechUrl(previous.baseUrl) !== comparableSpeechUrl(input.baseUrl) ||
+    (previous.region?.trim().toLowerCase() || undefined) !==
+      (input.region?.trim().toLowerCase() || undefined);
+  if (!addressChanged && preserve) return retainSpeechSecrets(previous, input);
+  const headers = Object.fromEntries(
+    Object.entries(input.headers ?? {}).filter(([, value]) => value.trim()),
+  );
+  if (
+    addressChanged &&
+    preserve &&
+    !input.apiKey?.trim() &&
+    !input.accessToken?.trim() &&
+    !Object.keys(headers).length
+  )
+    throw new Error('修改语音服务地址或区域后请重新填写密钥或请求头');
+  return { ...input, headers: Object.keys(headers).length ? headers : undefined };
+}
+
+/** 保存（新增或编辑）语音配置档后的全局配置；编辑时按 `updateSpeechProfile` 规则保留或要求重填凭据。 */
+export function withSavedSpeechProfile(
+  config: AppConfig,
+  input: SpeechProfile,
+  preserveSecret: boolean,
+): { config: AppConfig; profile: SpeechProfile } {
+  const previous = config.speechProfiles.find(({ id }) => id === input.id);
+  const profile = previous ? updateSpeechProfile(previous, input, preserveSecret) : input;
+  const speechProfiles = previous
+    ? config.speechProfiles.map((item) => (item.id === profile.id ? profile : item))
+    : [...config.speechProfiles, profile];
+  // 只有首次新增启用配置时自动选中，保留创作者主动清除默认配置后的选择。
+  const activate =
+    !config.speechProfiles.length && profile.enabled && !config.activeSpeechProfileId;
+  return {
+    config: { ...config, speechProfiles, ...(activate && { activeSpeechProfileId: profile.id }) },
+    profile,
+  };
+}
+
+/** 删除语音配置档后的全局配置；删除的是默认档时清空默认选择。 */
+export function withoutSpeechProfile(
+  config: AppConfig,
+  profileId: string,
+): { config: AppConfig; deleted: SpeechProfile | undefined } {
+  const deleted = config.speechProfiles.find(({ id }) => id === profileId);
+  const next = {
+    ...config,
+    speechProfiles: config.speechProfiles.filter(({ id }) => id !== profileId),
+  };
+  if (next.activeSpeechProfileId === profileId) next.activeSpeechProfileId = null;
+  return { config: next, deleted };
+}
+
+export interface SpeechServiceOptions {
+  /** 每次调用都读取最新的全局配置，配置档凭据只在主进程内使用。 */
+  config: () => Pick<AppConfig, 'speechProfiles' | 'activeSpeechProfileId'>;
+  /** 宿主退出时中止试听。 */
+  shutdown: AbortSignal;
+  pluginFetch?: typeof fetch;
+  /** 试听与旁白共用网关，测试可注入网络或本机合成替身。 */
+  speechGateway?: SpeechGatewayDependencies;
+  ttsSynthesizer?: TtsSynthesizer;
+}
+
+/**
+ * 宿主级配音服务：解析语音配置档、复用长驻本地 MCP 语音子进程、提供设置页试听，
+ * 并向智能体工具只暴露脱敏摘要。配置档变更或宿主退出时须调用 `disposeMcpClient` 释放子进程。
+ */
+export class SpeechService {
+  private preview: { profileId: string; abort: AbortController } | undefined;
+  private mcpClient: { key: string; client: McpSpeechClient } | undefined;
+  constructor(private readonly options: SpeechServiceOptions) {}
+
+  requireProfile(id: string) {
+    const profile = this.options.config().speechProfiles.find((entry) => entry.id === id);
+    if (!profile) throw new Error('找不到指定的语音配置档');
+    return profile;
+  }
+  activeProfile() {
+    const { speechProfiles, activeSpeechProfileId } = this.options.config();
+    return speechProfiles.find(({ id, enabled }) => enabled && id === activeSpeechProfileId);
+  }
+  /** 回收长驻本地 MCP 语音子进程，配置变更或宿主退出时释放底层模型进程。 */
+  disposeMcpClient() {
+    this.mcpClient?.client.dispose();
+    this.mcpClient = undefined;
+  }
+  /** 复用同一套本地 MCP 配置的长驻子进程，避免逐句配音反复冷加载本地大模型。 */
+  private synthesizeWithPooledMcp = (
+    text: string,
+    config: McpSpeechConfig,
+    signal?: AbortSignal,
+  ) => {
+    const key = JSON.stringify(config);
+    if (this.mcpClient?.key !== key) {
+      this.disposeMcpClient();
+      this.mcpClient = { key, client: new McpSpeechClient(config) };
+    }
+    return this.mcpClient.client.synthesize(text, signal);
+  };
+  gateway(): SpeechGatewayDependencies {
+    return {
+      mcpSynthesizer: this.synthesizeWithPooledMcp,
+      ...(this.options.pluginFetch ? { fetch: this.options.pluginFetch } : {}),
+      ...this.options.speechGateway,
+    };
+  }
+  /** 配音调用链统一只走语音配置档，未设默认档时回退系统朗读；不再读取插件层旧配音入口。 */
+  narrationOptions(
+    {
+      profileId,
+      voice,
+      speed,
+    }: { profileId?: string | undefined; voice?: string | undefined; speed?: number | undefined },
+    signal: AbortSignal,
+  ) {
+    const options: GenerateNarrationOptions = {
+      voice,
+      signal,
+      gateway: this.gateway(),
+      ...(speed !== undefined && { speed }),
+    };
+    if (profileId === undefined && this.options.ttsSynthesizer)
+      return { options, synthesizer: this.options.ttsSynthesizer };
+    const profile = profileId === undefined ? this.activeProfile() : this.requireProfile(profileId);
+    if (profile && !profile.enabled) throw new Error('指定的语音配置档已停用');
+    if (profile) return { options: { ...options, profile } };
+    return { options };
+  }
+  /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节；示例文本为 NUL 时取消该配置正在进行的试听。 */
+  async previewProfile(rawProfileId: unknown, rawSampleText?: unknown) {
+    const profileId = IdSchema.parse(rawProfileId);
+    // NUL 不是朗读文本，经既有试听入口取消指定配置的请求。
+    if (rawSampleText === '\0') {
+      if (this.preview?.profileId === profileId) this.preview.abort.abort();
+      throw new Error('已停止试听');
+    }
+    const profile = this.requireProfile(profileId);
+    if (rawSampleText !== undefined && typeof rawSampleText !== 'string')
+      throw new Error('试听示例必须是文本');
+    const text = Array.from(rawSampleText?.trim().slice(0, 400) ?? '')
+      .slice(0, 200)
+      .join('');
+    this.preview?.abort.abort();
+    const preview = { profileId, abort: new AbortController() };
+    this.preview = preview;
+    const signal = AbortSignal.any([this.options.shutdown, preview.abort.signal]);
+    try {
+      const { wav } = await synthesizeWithSpeechGateway(
+        { profile, text: text || defaultSpeechSample, signal },
+        this.gateway(),
+      );
+      return { mimeType: 'audio/wav' as const, bytes: new Uint8Array(wav) };
+    } finally {
+      if (this.preview === preview) this.preview = undefined;
+    }
+  }
+  /** 向智能体公开的当前配音引擎摘要；不可安全公开的配置档只显示通用名称。 */
+  engineSummary(): { provider: string; label: string; configured: boolean } {
+    if (this.options.ttsSynthesizer)
+      return { provider: 'injected', label: '自定义测试配音', configured: true };
+    const profile = this.activeProfile();
+    if (profile) {
+      const profiles = this.options.config().speechProfiles;
+      const { name, driver, configured } = canExposeSpeechProfileToAcp(profile, profiles)
+        ? summarizeSpeechProfileForAcp(profile, profiles)
+        : { ...summarizeSpeechProfile(profile), name: '本机语音配置' };
+      return { provider: driver, label: name, configured };
+    }
+    return {
+      provider: 'system',
+      label: process.platform === 'darwin' ? 'macOS 系统语音' : '未配置外部配音服务',
+      configured: process.platform === 'darwin',
+    };
+  }
+  /** 向智能体公开的配置档列表：严格跨档脱敏，只列出可安全公开的配置档。 */
+  acpProfiles(): { profiles: SpeechProfileSummary[]; activeProfileId: string | null } {
+    const { speechProfiles, activeSpeechProfileId } = this.options.config();
+    const profiles = speechProfiles
+      .filter((profile) => canExposeSpeechProfileToAcp(profile, speechProfiles))
+      .map((profile) => summarizeSpeechProfileForAcp(profile, speechProfiles));
+    return {
+      profiles,
+      activeProfileId: profiles.find(({ id }) => id === activeSpeechProfileId)?.id ?? null,
+    };
+  }
+}

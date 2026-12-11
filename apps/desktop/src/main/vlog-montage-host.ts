@@ -1,0 +1,279 @@
+import { randomUUID } from 'node:crypto';
+import { lstatSync, readFileSync, unlinkSync } from 'node:fs';
+import {
+  BGM_PRESET_CATALOG,
+  ClipSchema,
+  CustomSceneSchema,
+  EditProposalSchema,
+  VlogMontageOptionsSchema,
+  type AssetRecord,
+  type BgmPresetId,
+  type VlogMontageOptions,
+  type WorkDocument,
+} from '@linetest/contracts';
+import {
+  analyzeVlogMontage,
+  planVlogMontage,
+  type PlannedVlogOverlay,
+  type VlogMontageAnalysisInput,
+} from '@linetest/core';
+import { workPath } from './acp-policy.js';
+import type { AssetAnalysisService } from './asset-analysis-service.js';
+import { createFileAtomic } from './atomic-fs.js';
+import { bgmPresetBeatTicks, synthesizeBgmPreset } from './bgm-synth.js';
+import { transpileCustomSceneSource } from './custom-scene-compiler.js';
+import { buildSceneTemplate } from './scene-templates.js';
+import { discardUnownedStagingFiles, nextStagingPath } from './video-tools/tool-context.js';
+import type { WorkEditor } from './work-editor.js';
+
+type Analysis = Pick<AssetAnalysisService, 'understanding'> | undefined;
+type Mode = 'card' | 'direct';
+
+function musicInput(work: WorkDocument, analysis: Analysis, options: VlogMontageOptions) {
+  if (options.bgmAssetId) {
+    const asset = work.assets.find(({ id }) => id === options.bgmAssetId);
+    if (asset?.kind !== 'audio') throw new Error('请选择当前作品已登记的音乐素材');
+    const cached = analysis?.understanding(asset.id);
+    const durationTicks = asset.durationTicks ?? cached?.durationTicks;
+    if (!durationTicks) throw new Error('无法确定音乐素材时长');
+    const audio = cached?.audio;
+    return {
+      asset,
+      durationTicks,
+      label: asset.location.path,
+      ...(audio?.hasAudio && audio.bpm !== undefined && { bpm: audio.bpm }),
+      ...(audio?.hasAudio && audio.beats && { beats: audio.beats }),
+    };
+  }
+  if (!options.bgmPresetId) return;
+  const preset = BGM_PRESET_CATALOG.find(({ id }) => id === options.bgmPresetId);
+  if (!preset) throw new Error('找不到底乐预设');
+  return {
+    label: preset.label,
+    durationTicks: preset.durationTicks,
+    ...bgmPresetBeatTicks(preset.id, preset.durationTicks),
+  };
+}
+
+function montageInput(
+  work: WorkDocument,
+  analysis: Analysis,
+  rawOptions: unknown,
+): VlogMontageAnalysisInput {
+  const options = VlogMontageOptionsSchema.parse(rawOptions);
+  const clips = options.clips.map((spec) => {
+    const asset = work.assets.find(({ id }) => id === spec.assetId);
+    if (asset?.kind !== 'video') throw new Error('请选择当前作品已登记的视频素材');
+    const understanding = analysis?.understanding(asset.id);
+    return { spec, asset, ...(understanding && { understanding }) };
+  });
+  const bgm = musicInput(work, analysis, options);
+  return { clips, options, ...(bgm && { bgm }) };
+}
+
+/** 只用当前作品与可选镜头、节拍缓存计算剪辑摘要，不合成音频或生成暂存文件。 */
+export function previewVlogMontage(work: WorkDocument, analysis: Analysis, rawOptions: unknown) {
+  return analyzeVlogMontage(work, montageInput(work, analysis, rawOptions));
+}
+
+function materializeOverlays(
+  editor: WorkEditor,
+  plan: ReturnType<typeof planVlogMontage>,
+  options: VlogMontageOptions,
+  mode: Mode,
+) {
+  const scenes = new Map<string, string>();
+  if (!plan.overlays.length) return scenes;
+  const work = editor.repo.work;
+  const occupied = new Set(
+    editor.domain
+      .resolve(work)
+      .clips.filter(
+        ({ range }) =>
+          range.startTick < plan.summary.endTick && range.endTick > plan.summary.startTick,
+      )
+      .map(({ trackId }) => trackId),
+  );
+  const tracks = new Map<PlannedVlogOverlay['trackSlot'], string>();
+  for (const overlay of plan.overlays) {
+    const slot = overlay.trackSlot;
+    let trackId = tracks.get(slot);
+    if (!trackId) {
+      const preferred = slot === 'captions' ? options.overlayTrackId : undefined;
+      const track = work.tracks.find(
+        (t) => t.kind === 'overlay' && !occupied.has(t.id) && (!preferred || t.id === preferred),
+      );
+      if (preferred && !track) throw new Error('指定的叠加轨不存在或目标区间已占用（含定稿片段）');
+      trackId = track?.id ?? randomUUID();
+      if (!track)
+        plan.commands.push({
+          type: 'add_track',
+          track: {
+            id: trackId,
+            kind: 'overlay',
+            title: slot === 'letterbox' ? '宽银幕黑边' : 'Vlog 包装',
+          },
+        });
+      tracks.set(slot, trackId);
+      occupied.add(trackId);
+    }
+    const props = CustomSceneSchema.shape.props.parse(overlay.props);
+    const { code, defaultProps } = buildSceneTemplate(overlay.templateId, props);
+    const filename = `vlog-${overlay.templateId}-${randomUUID().slice(0, 8)}-${scenes.size}.ts`;
+    const path = mode === 'card' ? nextStagingPath(editor, filename) : 'scenes/' + filename;
+    transpileCustomSceneSource(code, path, 'canvas2d');
+    scenes.set(path, code);
+    plan.commands.push({
+      type: 'add_clip',
+      trackId,
+      clip: ClipSchema.parse({
+        id: randomUUID(),
+        title: overlay.title,
+        range: overlay.range,
+        activeTakeId: 'original',
+        takes: [
+          {
+            id: 'original',
+            label: overlay.title,
+            payload: {
+              kind: 'custom_scene',
+              path,
+              runtime: 'canvas2d',
+              templateId: overlay.templateId,
+              props: defaultProps,
+            },
+          },
+        ],
+      }),
+    });
+  }
+  return scenes;
+}
+
+function prepareMontage(editor: WorkEditor, analysis: Analysis, rawOptions: unknown, mode: Mode) {
+  const work = editor.repo.work;
+  const input = montageInput(work, analysis, rawOptions);
+  const { options } = input;
+  const audioDrafts = new Map<string, Buffer>();
+  const audioFiles = new Map<string, Buffer>();
+  const drafts: AssetRecord[] = [];
+  const presets = new Map<BgmPresetId, AssetRecord>();
+  function presetAsset(presetId: BgmPresetId) {
+    const prepared = presets.get(presetId);
+    if (prepared) return prepared;
+    const music = synthesizeBgmPreset(presetId);
+    const existing = work.assets.find((a) => a.sha256 === music.sha256);
+    if (existing && existing.kind !== 'audio') throw new Error('底乐指纹已被非音频素材占用');
+    const path = 'assets/' + music.filename;
+    if (
+      !existing &&
+      mode === 'direct' &&
+      work.assets.some((a) => a.location.kind === 'archived' && a.location.path === path)
+    )
+      throw new Error('底乐归档路径已由其他素材登记');
+    const asset: AssetRecord = existing ?? {
+      id: mode === 'card' ? `audio-package-draft-${randomUUID()}-${music.sha256}` : randomUUID(),
+      kind: 'audio',
+      sha256: music.sha256,
+      durationTicks: music.durationTicks,
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path },
+    };
+    if (!existing && mode === 'card') {
+      drafts.push(asset);
+      audioDrafts.set(asset.id, music.wav);
+    } else if (mode === 'direct' && asset.location.kind === 'archived') {
+      audioFiles.set(asset.location.path, music.wav);
+    }
+    presets.set(presetId, asset);
+    return asset;
+  }
+  if (input.bgm && options.bgmPresetId)
+    input.bgm = {
+      ...input.bgm,
+      asset: presetAsset(options.bgmPresetId),
+      registerAsset: mode === 'direct',
+    };
+  if (options.includeOceanAmbience)
+    input.ambience = {
+      asset: presetAsset('ocean_ambience'),
+      label: '海浪环境音',
+      registerAsset: mode === 'direct',
+    };
+  // 草稿只在规划视图中登记。WorkEditor 依据片段中的草稿 ID 管理 WAV 和接受时的正式素材登记。
+  const planningWork = drafts.length ? { ...work, assets: [...work.assets, ...drafts] } : work;
+  const plan = planVlogMontage(planningWork, { ...input, idFactory: randomUUID });
+  const scenes = materializeOverlays(editor, plan, options, mode);
+  return { plan, audioDrafts, audioFiles, scenes };
+}
+
+/** 以一张卡托管全部暂存音频与模板。卡尚未接管的文件在制卡失败时由调用方回收。 */
+export function proposeVlogMontageCard(
+  editor: WorkEditor,
+  analysis: Analysis,
+  rawOptions: unknown,
+  summary: string,
+  supersedesCardId?: string,
+) {
+  if (supersedesCardId !== undefined) editor.resolveOpenCard(supersedesCardId, 'supersede');
+  const { plan, audioDrafts, scenes } = prepareMontage(editor, analysis, rawOptions, 'card');
+  const stagingScenePaths = [...scenes.keys()];
+  const proposal = EditProposalSchema.parse({
+    summary,
+    commands: plan.commands,
+    stagingScenePaths,
+  });
+  const created: string[] = [];
+  try {
+    for (const [path, code] of scenes) {
+      const full = workPath(editor.repo.directory, path);
+      createFileAtomic(full, code);
+      created.push(full);
+    }
+    const card = editor.propose(proposal, { audioDrafts, supersedesCardId });
+    return { card, ...plan.summary };
+  } catch (error) {
+    discardUnownedStagingFiles(editor, stagingScenePaths, created);
+    throw error;
+  }
+}
+
+/** 创作者直接应用时整批过锁后才写资源，一次清单提交对应一个可撤销步骤。 */
+export function applyVlogMontageDirect(
+  editor: WorkEditor,
+  analysis: Analysis,
+  rawOptions: unknown,
+) {
+  if (editor.view().status !== 'base') throw new Error('请先结束修改卡试看再应用剪辑');
+  const { repo } = editor;
+  if (repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+  const before = repo.work;
+  const { plan, audioFiles, scenes } = prepareMontage(editor, analysis, rawOptions, 'direct');
+  const created: string[] = [];
+  try {
+    editor.command(plan.commands, () => {
+      for (const [path, content] of [...audioFiles, ...scenes]) {
+        const full = workPath(repo.directory, path);
+        const existing = lstatSync(full, { throwIfNoEntry: false });
+        if (existing) {
+          const bytes = typeof content === 'string' ? Buffer.from(content) : content;
+          if (
+            !existing.isFile() ||
+            existing.nlink !== 1 ||
+            existing.size !== bytes.length ||
+            !readFileSync(full).equals(bytes)
+          )
+            throw new Error('归档文件内容与预期不符');
+        } else {
+          createFileAtomic(full, content);
+          created.push(full);
+        }
+      }
+    });
+  } catch (error) {
+    // 仓库在清单原子替换后即更新 work，早于索引同步。只有替换前的失败才回收本批新建原件。
+    if (repo.work === before) for (const path of created) unlinkSync(path);
+    throw error;
+  }
+  return plan.summary;
+}

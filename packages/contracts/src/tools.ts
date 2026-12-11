@@ -6,6 +6,7 @@ import {
   StagingScenePathSchema,
 } from './fields.js';
 import { AssetAnalysisStatusSchema, ShotSchema, StoredAudioAnalysisSchema } from './analysis.js';
+import { VlogMontageOptionsSchema, VlogMontagePreviewSchema } from './vlog-montage.js';
 import { RecognitionEngineSchema, RecognitionWordSchema } from './recognition.js';
 import { CaptureClickSchema } from './capture.js';
 import { FrameImageSchema } from './acp.js';
@@ -619,6 +620,15 @@ export const VideoToolSchemas = {
       createdVoiceClipIds: z.array(IdSchema),
       wordLevelAvailable: z.boolean(),
     }),
+  },
+  propose_vlog_montage: {
+    description:
+      '将多段旅行、海边或生活实拍素材剪成踩点 Vlog，加入电影调色、海风底乐与海浪环境音，可选开场片名、地点邮戳和宽银幕黑边，生成一张修改卡。',
+    input: VlogMontageOptionsSchema.safeExtend({
+      summary: z.string().trim().min(1).max(200),
+      ...optionalSupersedes,
+    }),
+    output: VlogMontagePreviewSchema.safeExtend({ card: proposedCard.shape.card }),
   },
   propose_audio_package: {
     description: '用内置底乐、微音效或作品混音配置生成一张音频包装修改卡。',

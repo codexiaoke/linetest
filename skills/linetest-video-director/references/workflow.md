@@ -11,6 +11,12 @@
 3. 从 `get_work_outline` 取叠加轨 ID，用 `inspect_clip` 读已采用旁白的词 ID。在 `propose_scene_template` 中指定叠加轨，用 `overlay_keyword_pop` 点出关键词，或用 `overlay_talking_callout` 随讲述逐条亮出要点。需要对词时传 `anchor` 挂靠到该词 ID，选择人物留白侧。
 4. 按需用 `propose_audio_package` 铺轻量循环底乐，开启人声闪避。用 `inspect_frames` 在待审卡传 `cardId`，分别检查进场、完整展示和跳剪前后帧，核对横竖屏的人脸、手势与底部两行字幕均清晰可见。
 
+## 实拍旅行与海边 Vlog 踩点剪辑
+
+1. 逐段用 `inspect_asset` 和 `inspect_source_frames` 看清实拍镜头，挑出动作完整、主体清楚的精彩段。按「出发 → 抵达 → 细节或漫步 → 日落或高潮 → 尾声」排列 `clips`，需要保留的源区间填入 `sourceRange`。
+2. 一次调用 `propose_vlog_montage` 做踩点剪辑。海岸白天用 `coastal_film`，日落用 `golden_hour`，夜景用 `night_glow`。默认搭配海风底乐和海浪环境音，按需用 `openingTitle`、每镜的 `locationStamp` 和 `letterbox` 加入片名、地点邮戳和宽银幕黑边。
+3. 采用修改卡后，用 `inspect_frames` 检查切点两侧的动作衔接、肤色和地平线，确认邮戳与黑边留出主体。
+
 ## 六步制片
 
 1. 摸底。先调 `get_work_outline`，确认画幅、fps、成片主题、混音、读音词典、轨道/片段 ID、定稿锁和待审卡。再调 `list_assets`，核对素材时长、授权、语音档以及 `mediaSources` / `generativePlugins` 插件启用状态。先用 `inspect_asset` 看镜头与台词，用 search_assets 找段落，必要时用 inspect_source_frames 看原片。需要补充实拍或插画时，可先检索素材源再调 `import_media_asset` 归档入轨，或用 `generate_image_asset` 生成图片并预览缩略图；用 `query_provenance` 核对技术证据。

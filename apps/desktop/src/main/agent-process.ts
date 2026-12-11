@@ -1,7 +1,7 @@
 import { spawn, execFile, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, delimiter, extname, isAbsolute, join } from 'node:path';
+import { basename, dirname, delimiter, extname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { shellPath } from 'shell-path';
 import { BUILTIN_DIRECTOR } from '@linetest/contracts';
@@ -57,6 +57,30 @@ export async function agentSearchDirs() {
     ),
   ];
 }
+/**
+ * macOS 上直接以主包 `Contents/MacOS/<App>` + `ELECTRON_RUN_AS_NODE=1` 拉起后台脚本会触发
+ * LaunchServices 在 Dock 栏弹出额外的 `exec` 图标；改用同包内声明了 `LSUIElement=true` 的
+ * `<App> Helper.app` 可执行文件运行 Node 兼容模式，既保持随包内置又不会弹出多余 Dock 图标。
+ */
+export function electronNodeExecutable(
+  execPath = process.execPath,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  if (platform === 'darwin' && basename(dirname(execPath)) === 'MacOS') {
+    const appName = basename(execPath);
+    const helper = join(
+      dirname(dirname(execPath)),
+      'Frameworks',
+      `${appName} Helper.app`,
+      'Contents',
+      'MacOS',
+      `${appName} Helper`,
+    );
+    if (statSync(helper, { throwIfNoEntry: false })?.isFile()) return helper;
+  }
+  return execPath;
+}
+
 /** 解析普通可执行文件或可读 JS 入口；Windows 的 npm 命令垫片直接解析到脚本，参数不经 cmd 求值。 */
 export function resolveExecutable(command: string, dirs: string[]) {
   const paths = isAbsolute(command) ? [command] : dirs.map((dir) => join(dir, command));
@@ -77,7 +101,11 @@ export function resolveExecutable(command: string, dirs: string[]) {
         }
         const js = /\.[cm]?js$/i.test(entry) || /\.[cm]?js$/i.test(file);
         accessSync(entry, js ? constants.R_OK : constants.X_OK);
-        return { file, command: js ? process.execPath : file, prefix: js ? [entry] : [] };
+        return {
+          file,
+          command: js ? electronNodeExecutable() : file,
+          prefix: js ? [entry] : [],
+        };
       } catch {
         // 当前目录的候选可能不可读、不是可执行文件，继续探测后续安装位置。
       }
@@ -209,7 +237,7 @@ export function resolveAgent(
         throw new Error('内置导演仅支持随包启动命令');
       return {
         file: files.adapter,
-        command: process.execPath,
+        command: electronNodeExecutable(),
         prefix: [files.adapter],
         id: BUILTIN_DIRECTOR.id,
         args: [],

@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import { it, expect } from 'vitest';
 import {
   detectInstalledAgents,
+  electronNodeExecutable,
   inspectAgentAvailability,
   resolveAgent,
   resolveExecutable,
@@ -164,6 +165,49 @@ it('仅有本机 claude CLI 时诊断为待准备适配器，私有目录原子�
       }),
     ).rejects.toThrow('模拟网络中断');
     expect(readFileSync(prepared.binPath, 'utf8')).toContain('v1');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it('macOS 后台 Node 兼容子进程优先选用同包 LSUIElement Helper，避免弹出多余 Dock 图标', () => {
+  const root = mkdtempSync(join(tmpdir(), 'linetest-helper-'));
+  try {
+    const appMain = join(root, 'Linetest.app', 'Contents', 'MacOS', 'Linetest');
+    const appHelper = join(
+      root,
+      'Linetest.app',
+      'Contents',
+      'Frameworks',
+      'Linetest Helper.app',
+      'Contents',
+      'MacOS',
+      'Linetest Helper',
+    );
+    mkdirSync(join(root, 'Linetest.app', 'Contents', 'MacOS'), { recursive: true });
+    writeFileSync(appMain, '');
+    // Helper 尚未存在时安全回退到主可执行文件。
+    expect(electronNodeExecutable(appMain, 'darwin')).toBe(appMain);
+
+    mkdirSync(
+      join(
+        root,
+        'Linetest.app',
+        'Contents',
+        'Frameworks',
+        'Linetest Helper.app',
+        'Contents',
+        'MacOS',
+      ),
+      {
+        recursive: true,
+      },
+    );
+    writeFileSync(appHelper, '');
+    expect(electronNodeExecutable(appMain, 'darwin')).toBe(appHelper);
+    // 非 macOS 或普通 node 二进制保持原样返回。
+    expect(electronNodeExecutable(appMain, 'win32')).toBe(appMain);
+    expect(electronNodeExecutable('/usr/local/bin/node', 'darwin')).toBe('/usr/local/bin/node');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

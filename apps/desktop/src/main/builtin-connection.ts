@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { BuiltinDirectorConfig } from '@linetest/contracts';
 import { builtinEnvironment, type builtinFiles } from './builtin-director.js';
 import { builtinModel } from './builtin-provider-catalog.js';
-import { builtinSystemEnvironment } from './agent-process.js';
+import { builtinSystemEnvironment, electronNodeExecutable } from './agent-process.js';
 import { redactBuiltinText } from './builtin-director-redaction.js';
 
 /** 最小连接测试不传作品内容。拒绝重定向，防止凭据随请求转往未确认端点。 */
@@ -52,7 +52,7 @@ export async function testBuiltinConnection(
   try {
     await new Promise<void>((resolve, reject) => {
       execFile(
-        process.execPath,
+        electronNodeExecutable(),
         [files.probe, config.provider, config.model],
         {
           cwd: directory,

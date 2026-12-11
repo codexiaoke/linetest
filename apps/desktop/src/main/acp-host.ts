@@ -35,6 +35,7 @@ import { ToolBridgeServer } from './tool-bridge-server.js';
 import { createFileAtomic } from './atomic-fs.js';
 import {
   agentSearchDirs,
+  electronNodeExecutable,
   resolveAgent,
   resolveClaudeCli,
   resolveCodexCli,
@@ -416,7 +417,7 @@ export class AcpHostManager {
       this.lifetime.signal.throwIfAborted();
       const mcp = {
         name: 'linetest',
-        command: process.execPath,
+        command: electronNodeExecutable(),
         args: [host.bridgeEntry ?? fileURLToPath(new URL('./acp-bridge.js', import.meta.url))],
         env: [
           { name: 'ELECTRON_RUN_AS_NODE', value: '1' },

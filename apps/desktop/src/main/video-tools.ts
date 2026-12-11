@@ -3,6 +3,7 @@ import { parseVideoToolInput } from '../acp-bridge/compact-tools.js';
 import type { JobQueue } from './job-queue.js';
 import type { WorkEditor } from './work-editor.js';
 import { proposeTalkingHeadCutTool } from './video-tools/talking-head-tools.js';
+import { proposeVlogMontageTool } from './video-tools/vlog-montage-tools.js';
 import { proposeAudioPackage } from './video-tools/audio-package.js';
 import {
   exportSubtitlesTool,
@@ -66,6 +67,8 @@ const TOOL_HANDLERS: ToolHandlers = {
     switch (input.kind) {
       case 'talking_head_cut':
         return proposeTalkingHeadCutTool(ctx, input);
+      case 'vlog_montage':
+        return proposeVlogMontageTool(ctx, input);
       case 'audio_package':
         return proposeAudioPackage(ctx.editor, input);
       case 'portrait_reflow':

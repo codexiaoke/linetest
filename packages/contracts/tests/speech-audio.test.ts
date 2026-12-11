@@ -185,14 +185,30 @@ describe('语音配置', () => {
 });
 
 describe('作品混音', () => {
-  it('四套底乐对应唯一预设 ID，每套循环恰好 960000 刻度', () => {
+  it('七套底乐对应唯一预设 ID，每套循环恰好 960000 刻度', () => {
     expect(BGM_PRESET_CATALOG.map(({ id }) => id)).toEqual(BgmPresetIdSchema.options);
     expect(BgmPresetIdSchema.options).toEqual([
       'cosmic_pad',
       'tech_pulse',
       'minimal_focus',
       'documentary_bass',
+      'coastal_breeze',
+      'sunset_lofi',
+      'ocean_ambience',
     ]);
+    expect(BGM_PRESET_CATALOG.map(({ bpm }) => bpm)).toEqual([
+      undefined,
+      120,
+      undefined,
+      120,
+      120,
+      90,
+      undefined,
+    ]);
+    for (const preset of BGM_PRESET_CATALOG) {
+      expect(preset.beatsPerBar).toBe(preset.bpm ? 4 : undefined);
+      expect(preset.ambience).toBe(preset.id === 'ocean_ambience' ? true : undefined);
+    }
     for (const { id, label, description, durationTicks } of BGM_PRESET_CATALOG) {
       expect(BgmPresetIdSchema.parse(id)).toBe(id);
       expect(label.trim()).not.toBe('');

@@ -33,3 +33,4 @@ export * from './capture.js';
 export * from './ipc.js';
 export * from './audio-mix.js';
 export * from './media-clip.js';
+export * from './vlog-montage.js';

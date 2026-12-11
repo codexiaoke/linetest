@@ -26,6 +26,7 @@ const STAGES = [
       'propose_narration.text',
       'propose_auto_edit.silent_pacing',
       'propose_auto_edit.trim_capture_idles',
+      'propose_auto_edit.vlog_montage',
       'propose_auto_edit.talking_head_cut',
     ],
   },

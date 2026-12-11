@@ -1,5 +1,7 @@
 import {
+  ColorGradePresetIdSchema,
   TICKS_PER_SECOND,
+  type ColorGradePresetId,
   type EffectSpec,
   type PrimitiveObject,
   type TrackKind,
@@ -29,8 +31,13 @@ export const ELEMENT_CLIP_NAMES = {
 
 export type ElementClipKind = keyof typeof ELEMENT_CLIP_NAMES;
 
-/** 资源卡可以代表同一种标注特效的不同形状，落入片段时再生成正式特效。 */
-export type EffectPresetKind = EffectSpec['kind'] | 'highlighter' | 'brace' | 'stamp';
+/** 资源卡按标注形状或调色预设区分，落入片段时生成正式特效。 */
+export type EffectPresetKind =
+  | Exclude<EffectSpec['kind'], 'color_grade'>
+  | 'highlighter'
+  | 'brace'
+  | 'stamp'
+  | `grade_${ColorGradePresetId}`;
 
 /** 从左侧资源面板拖向时间轴的结构化载荷。 */
 export type TimelineDragPayload =
@@ -271,7 +278,7 @@ export function buildAddEffectCommand(
   kind: EffectPresetKind,
   clip: ClipView,
   id: string,
-): WorkCommand {
+): Extract<WorkCommand, { type: 'add_effect' }> {
   const base = { id, range: { startTick: 0, endTick: clip.range.endTick - clip.range.startTick } };
   const region = { x: 0.2, y: 0.2, width: 0.6, height: 0.6 };
   function effect(): EffectSpec {
@@ -301,6 +308,17 @@ export function buildAddEffectCommand(
         return { ...base, kind, smoothing: 0.5, showClicks: true };
       case 'gain':
         return { ...base, kind, gainDb: -3 };
+      case 'grade_coastal_film':
+      case 'grade_golden_hour':
+      case 'grade_fuji_fresh':
+      case 'grade_cinematic_teal':
+      case 'grade_night_glow':
+        return {
+          ...base,
+          kind: 'color_grade',
+          preset: ColorGradePresetIdSchema.parse(kind.slice('grade_'.length)),
+          intensity: 1,
+        };
     }
   }
   return { type: 'add_effect', clipId: clip.id, effect: effect() };

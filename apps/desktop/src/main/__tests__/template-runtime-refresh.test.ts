@@ -90,6 +90,9 @@ const RECORDED_TEMPLATE_RUNTIME_VERSION = 2;
 const RECORDED_TEMPLATE_BODY_HASHES: Readonly<Record<SceneTemplateId, string>> = {
   overlay_keyword_pop: '7e0cbdf5bd1db2f4d27cd107d3066d8de27327aceb3bfca22e3ac3c3979c1c9d',
   overlay_talking_callout: 'da78adf349cf0de348fc9a429a433efa51b6f9183fc1c2171de587d0af334e6e',
+  overlay_vlog_title: 'eb2616b7739acf4e780be842c9bee6ba8f036b8a78f15d7aa055564abbfd91d7',
+  overlay_location_stamp: '729236188b476d09af15afbbf7ca49776f6621189a0c8f63a6e30e398716b87a',
+  overlay_letterbox_caption: 'f24a86f9a2363286c667f30a8dd381855e0da2b643a01f8f1d752c499d92aa09',
   three_hero_stage: 'c9f89ab581e1ce514edf39cb979940e0368c7683de825f97d46d6c0a95bcead2',
   canvas_blueprint_orbit: 'eb4530683a197bc6479fa27bdfb942c9f87cb5e0a3b5c5b17a4f2113ca2a8001',
   canvas_corkboard_stage: '71e9ce34014e69d7c09b828b4a18cea881b668e83937219e247fec793fbd1915',

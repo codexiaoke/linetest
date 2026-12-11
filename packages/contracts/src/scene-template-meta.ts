@@ -13,7 +13,13 @@ export const STAGE_TEMPLATE_IDS = [
 ] as const;
 
 /** 实拍主画上使用的透明包装模板。 */
-export const OVERLAY_TEMPLATE_IDS = ['overlay_keyword_pop', 'overlay_talking_callout'] as const;
+export const OVERLAY_TEMPLATE_IDS = [
+  'overlay_keyword_pop',
+  'overlay_talking_callout',
+  'overlay_vlog_title',
+  'overlay_location_stamp',
+  'overlay_letterbox_caption',
+] as const;
 /** 透明包装模板标识。 */
 export type OverlayTemplateId = (typeof OVERLAY_TEMPLATE_IDS)[number];
 

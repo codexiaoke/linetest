@@ -163,8 +163,8 @@ it('四个音频分段只显示当前内容，支持筛选、试听、导入、�
 
     choose('音频分段', 'bgm');
     const bgm = show('氛围底乐');
-    expect(bgm.match(/16s 循环/g)).toHaveLength(4);
-    expect(bgm.match(/铺满全片/g)).toHaveLength(4);
+    expect(bgm.match(/16s 循环/g)).toHaveLength(BGM_PRESET_CATALOG.length);
+    expect(bgm.match(/铺满全片/g)).toHaveLength(BGM_PRESET_CATALOG.length);
     for (const preset of BGM_PRESET_CATALOG) {
       expect(bgm).toContain(preset.description);
       click('试听：' + preset.label);

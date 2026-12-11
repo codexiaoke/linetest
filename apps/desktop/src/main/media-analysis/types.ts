@@ -84,6 +84,8 @@ export interface ExtractShotKeyframesOptions {
 
 /** `analyzeAudio` 可选配置项。 */
 export interface AnalyzeAudioOptions {
+  /** 稳定拍速与素材内拍点检测，默认关闭。 */
+  readonly detectBeats?: boolean;
   /** 静音判定阈值（dBFS，<= 0 的有限数值，默认 -38）。 */
   readonly silenceThresholdDb?: number;
   /** 最短静音时长（秒，> 0 的有限数值，默认 0.8）。 */

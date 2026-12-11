@@ -36,6 +36,7 @@ const TRANSITION_LABELS = {
 };
 
 const EFFECT_LABELS = {
+  color_grade: '电影调色',
   zoom: '局部缩放',
   focus: '聚光高亮',
   privacy: '隐私打码',

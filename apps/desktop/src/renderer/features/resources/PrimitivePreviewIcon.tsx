@@ -97,6 +97,26 @@ export function SceneTemplatePreviewIcon({ kind }: { kind: SceneTemplateId }) {
           <rect x="47" y="5" width="28" height="27" rx="4" fill="currentColor" fillOpacity=".12" />
           <path d="M52 11h17m-17 7h2m4 0h10m-16 7h2m4 0h8" />
         </>
+      ) : kind === 'overlay_vlog_title' ? (
+        <>
+          <path d="M9 13V5h13m44 0h13v8M9 25v8h13m44 0h13v-8" opacity=".45" />
+          <path d="M38 9h12m-21 6h13m-6.5 0v9m8-1 4.5-9 4.5 9m-7-3h5" />
+          <path d="M34 28h20" opacity=".65" />
+        </>
+      ) : kind === 'overlay_location_stamp' ? (
+        <>
+          <rect x="10" y="6" width="68" height="26" rx="13" fill="currentColor" fillOpacity=".10" />
+          <path d="M21 16a5 5 0 1 1 10 0c0 4-5 9-5 9s-5-5-5-9Z" />
+          <circle cx="26" cy="16" r="1.4" fill="currentColor" />
+          <path d="M38 14h6m3 0h4m-13 7h27" />
+        </>
+      ) : kind === 'overlay_letterbox_caption' ? (
+        <>
+          <rect x="8" y="4" width="72" height="30" rx="2" opacity=".5" />
+          <path d="M9 5h70v4H9zM9 28h70v5H9z" fill="currentColor" fillOpacity=".32" />
+          <path d="m18 24 10-8 6 5 7-6 12 9" opacity=".6" />
+          <path d="M35 30.5h18m14 0h5" />
+        </>
       ) : kind === 'principle_token_stream' ? (
         <>
           <rect x="7" y="10" width="15" height="18" rx="3" fill="currentColor" fillOpacity=".16" />
@@ -392,7 +412,31 @@ const PREVIEWS = {
   ),
 };
 
+/** 三块并排色样依次表示暗部、中间调和高光，随工作台的明暗主题取色。 */
+function gradeSwatches(shadow: string, midtone: string, highlight: string) {
+  return (
+    <g stroke="none">
+      {[shadow, midtone, highlight].map((token, index) => (
+        <rect
+          key={token}
+          x={15 + 20 * index}
+          y="8"
+          width="18"
+          height="22"
+          rx="3"
+          fill={`var(--ui-${token})`}
+        />
+      ))}
+    </g>
+  );
+}
+
 const EFFECT_PREVIEWS: Record<EffectPresetKind, React.ReactNode> = {
+  grade_coastal_film: gradeSwatches('accent', 'main-track', 'warning'),
+  grade_golden_hour: gradeSwatches('danger', 'warning', 'main-track'),
+  grade_fuji_fresh: gradeSwatches('main-track', 'success', 'muted'),
+  grade_cinematic_teal: gradeSwatches('success', 'accent', 'warning'),
+  grade_night_glow: gradeSwatches('audio', 'overlay', 'accent'),
   zoom: (
     <>
       <rect x="18" y="6" width="52" height="26" rx="4" opacity=".35" />

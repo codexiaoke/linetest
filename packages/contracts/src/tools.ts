@@ -6,6 +6,7 @@ import {
   StagingScenePathSchema,
 } from './fields.js';
 import { AssetAnalysisStatusSchema, ShotSchema, StoredAudioAnalysisSchema } from './analysis.js';
+import { VlogMontageOptionsSchema, VlogMontagePreviewSchema } from './vlog-montage.js';
 import { RecognitionEngineSchema, RecognitionWordSchema } from './recognition.js';
 import { CaptureClickSchema } from './capture.js';
 import { FrameImageSchema } from './acp.js';
@@ -539,6 +540,14 @@ export const AutoEditBranches = {
       wordLevelAvailable: z.boolean(),
     }),
   },
+  /** 多段实拍按拍点剪成 Vlog，合并调色、底乐、环境音与可选片名、邮戳、宽银幕黑边为一张卡。 */
+  vlog_montage: {
+    input: VlogMontageOptionsSchema.safeExtend({
+      summary: z.string().trim().min(1).max(200),
+      ...optionalSupersedes,
+    }),
+    output: VlogMontagePreviewSchema.safeExtend({ card: proposedCard.shape.card }),
+  },
   portrait_reflow: {
     input: z.strictObject({
       summary: IdSchema.optional(),
@@ -974,9 +983,10 @@ export const VideoToolSchemas = {
   },
   propose_auto_edit: {
     description:
-      '一键剪辑，生成一张修改卡。kind：talking_head_cut 口播精剪，portrait_reflow 竖屏重排，silent_pacing 按阅读速度排时，trim_capture_idles 录屏去等待，audio_package 底乐、音效与人声闪避，storyboard_draft 按风格套件出整片粗剪。',
+      '一键剪辑，生成一张修改卡。kind：talking_head_cut 口播精剪，vlog_montage 多段实拍按拍点剪成 Vlog（含调色、底乐与环境音），portrait_reflow 竖屏重排，silent_pacing 按阅读速度排时，trim_capture_idles 录屏去等待，audio_package 底乐、音效与人声闪避，storyboard_draft 按风格套件出整片粗剪。',
     input: z.discriminatedUnion('kind', [
       AutoEditBranches.talking_head_cut.input.safeExtend({ kind: z.literal('talking_head_cut') }),
+      AutoEditBranches.vlog_montage.input.safeExtend({ kind: z.literal('vlog_montage') }),
       AutoEditBranches.portrait_reflow.input.safeExtend({ kind: z.literal('portrait_reflow') }),
       AutoEditBranches.silent_pacing.input.safeExtend({ kind: z.literal('silent_pacing') }),
       AutoEditBranches.trim_capture_idles.input.safeExtend({
@@ -987,6 +997,7 @@ export const VideoToolSchemas = {
     ]),
     output: z.union([
       AutoEditBranches.talking_head_cut.output,
+      AutoEditBranches.vlog_montage.output,
       AutoEditBranches.portrait_reflow.output,
       AutoEditBranches.silent_pacing.output,
       AutoEditBranches.trim_capture_idles.output,

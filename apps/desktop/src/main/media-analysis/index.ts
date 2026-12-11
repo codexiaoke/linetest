@@ -1,4 +1,5 @@
 export { analyzeAudio } from './audio-analysis.js';
+export { detectAudioBeats, detectBeatsFromPcm } from './beat-detection.js';
 export { extractShotKeyframes } from './keyframe-extractor.js';
 export { detectShots } from './shot-detection.js';
 export {

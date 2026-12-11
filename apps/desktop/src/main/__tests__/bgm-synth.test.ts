@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { BGM_PRESET_CATALOG, TICKS_PER_SECOND } from '@linetest/contracts';
 import { expect, it } from 'vitest';
-import { synthesizeBgmPreset } from '../bgm-synth.js';
+import { bgmPresetBeatTicks, synthesizeBgmPreset } from '../bgm-synth.js';
 
 const frames = 16 * 48_000;
 const hashes = new Set<string>();
@@ -51,4 +51,20 @@ it.each(BGM_PRESET_CATALOG)('$id 固定合成立体声 WAV，音量适合铺底�
     expect(Math.abs(wrap - before)).toBeLessThan(12);
     expect(Math.abs(wrap - after)).toBeLessThan(12);
   }
+});
+
+it('内置乐曲按整数刻度跨循环给出精确拍点，环境声无固定拍速', () => {
+  for (const [id, bpm, step] of [
+    ['coastal_breeze', 120, 30_000],
+    ['sunset_lofi', 90, 40_000],
+  ] as const) {
+    for (const duration of [0, 1, 16 * TICKS_PER_SECOND, 16 * TICKS_PER_SECOND + 1]) {
+      expect(bgmPresetBeatTicks(id, duration)).toEqual({
+        bpm,
+        beatsPerBar: 4,
+        beats: Array.from({ length: Math.ceil(duration / step) }, (_, i) => i * step),
+      });
+    }
+  }
+  expect(bgmPresetBeatTicks('ocean_ambience', 16 * TICKS_PER_SECOND)).toBeUndefined();
 });

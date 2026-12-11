@@ -1,3 +1,8 @@
+import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
 import {
   DEFAULT_WORK_VISUAL_THEME,
   OVERLAY_TEMPLATE_IDS,
@@ -58,6 +63,46 @@ it('拒绝越界、未知字段和非递增节拍，报错定位到字段或数�
   ] as Array<[Parameters<typeof buildSceneTemplate>[1], string]>) {
     expect(() => buildSceneTemplate('overlay_talking_callout', { ...callout, ...props })).toThrow(
       field,
+    );
+  }
+});
+
+it('旅行模板接受最小参数，拒绝越界和不属于该模板的字段', () => {
+  expect(buildSceneTemplate('overlay_vlog_title', { title: '片名' }).defaultProps).toEqual({
+    title: '片名',
+    placement: 'center',
+  });
+  expect(buildSceneTemplate('overlay_location_stamp', { location: '海湾' }).defaultProps).toEqual({
+    location: '海湾',
+    placement: 'top_left',
+  });
+  expect(buildSceneTemplate('overlay_letterbox_caption', {}).defaultProps).toEqual({});
+  for (const [id, fields, key] of [
+    ['overlay_vlog_title', { title: ' ' }, 'title'],
+    ['overlay_vlog_title', { title: '片'.repeat(19) }, 'title'],
+    ['overlay_vlog_title', { subtitle: '字'.repeat(37) }, 'subtitle'],
+    ['overlay_vlog_title', { meta: '字'.repeat(29) }, 'meta'],
+    ['overlay_vlog_title', { placement: 'top_right' }, 'placement'],
+    ['overlay_location_stamp', { location: ' ' }, 'location'],
+    ['overlay_location_stamp', { location: '地'.repeat(21) }, 'location'],
+    ['overlay_location_stamp', { timeLabel: '字'.repeat(17) }, 'timeLabel'],
+    ['overlay_location_stamp', { caption: '字'.repeat(25) }, 'caption'],
+    ['overlay_location_stamp', { placement: 'center' }, 'placement'],
+    ['overlay_letterbox_caption', { caption: '字'.repeat(33) }, 'caption'],
+    ['overlay_letterbox_caption', { dateStamp: '字'.repeat(19) }, 'dateStamp'],
+    ['overlay_letterbox_caption', { barHeightRatio: 0.059 }, 'barHeightRatio'],
+    ['overlay_letterbox_caption', { barHeightRatio: 0.141 }, 'barHeightRatio'],
+    ['overlay_letterbox_caption', { barOpacity: 0.54 }, 'barOpacity'],
+    ['overlay_letterbox_caption', { barOpacity: 1.01 }, 'barOpacity'],
+  ] as const) {
+    const defaults = buildSceneTemplate(id).defaultProps;
+    expect(() => buildSceneTemplate(id, { ...defaults, ...fields })).toThrow(key);
+  }
+  for (const id of OVERLAY_TEMPLATE_IDS) {
+    const defaults = buildSceneTemplate(id).defaultProps;
+    expect(() => buildSceneTemplate(id, { ...defaults, extra: true })).toThrow('extra');
+    expect(() => buildSceneTemplate(id, { ...defaults, accentColor: 'blue' })).toThrow(
+      'accentColor',
     );
   }
 });
@@ -147,7 +192,7 @@ it.each([
         { mainLines: 2 },
       ).topPx -
       height * 0.04;
-    for (const id of OVERLAY_TEMPLATE_IDS) {
+    for (const id of ['overlay_keyword_pop', 'overlay_talking_callout'] as const) {
       const keyword = id === 'overlay_keyword_pop';
       for (const placement of keyword
         ? ['top_left', 'top_right', 'top_center', 'lower_third']
@@ -210,6 +255,209 @@ it.each([
   },
 );
 
+const vlogCases = [
+  ...['center', 'top_left', 'bottom_left'].map((placement) => ({
+    id: 'overlay_vlog_title' as const,
+    props: { placement, title: '盛'.repeat(18), subtitle: '海'.repeat(36), meta: '岸'.repeat(28) },
+  })),
+  ...['top_left', 'top_right', 'bottom_left'].map((placement) => ({
+    id: 'overlay_location_stamp' as const,
+    props: {
+      placement,
+      location: '湾'.repeat(20),
+      timeLabel: '时'.repeat(16),
+      caption: '风'.repeat(24),
+    },
+  })),
+];
+
+it.each([
+  { width: 1920, height: 1080, aspectRatio: '16:9' },
+  { width: 1080, height: 1920, aspectRatio: '9:16' },
+] as const)(
+  '$aspectRatio 片名和邮戳的全部位置留足两行字幕，宽银幕黑边仅占上下沿',
+  ({ width, height, aspectRatio }) => {
+    const subtitleLimit =
+      computeSubtitleOccupiedBounds(
+        { widthPx: width, heightPx: height, aspectRatio },
+        { mainLines: 2 },
+      ).topPx -
+      height * 0.04;
+    const cases = [...vlogCases, { id: 'overlay_letterbox_caption' as const, props: {} }];
+    for (const { id, props } of cases) {
+      const built = buildSceneTemplate(id, props);
+      const mod = compileCustomSceneModule(
+        transpileCustomSceneSource(built.code, id + '.ts', 'canvas2d'),
+        'canvas2d',
+      );
+      for (const frame of [65, 0, 3, 8, 25, 95, 100, 65]) {
+        const ctx = {
+          frameIndex: frame,
+          localFrame: frame,
+          totalFrames: 101,
+          progress: frame / 100,
+          width,
+          height,
+          props: built.defaultProps,
+          theme: DEFAULT_WORK_VISUAL_THEME,
+          fps: { numerator: 30, denominator: 1 },
+        };
+        const boxes = mod.measureElements?.(ctx) as {
+          box: { x: number; y: number; width: number; height: number };
+          opaqueBackdrop: boolean;
+        }[];
+        if (frame === 0 || frame === 100) {
+          expect(boxes).toEqual([]);
+          continue;
+        }
+        expect(boxes).toHaveLength(id === 'overlay_letterbox_caption' ? 2 : 1);
+        for (const { box, opaqueBackdrop } of boxes) {
+          expect(opaqueBackdrop).toBe(false);
+          expect(box.x).toBeGreaterThanOrEqual(0);
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+          expect(box.y).toBeGreaterThanOrEqual(0);
+          if (id === 'overlay_letterbox_caption') {
+            const ratio = height > width ? 0.065 : 0.095;
+            expect(box.x).toBe(0);
+            expect(box.width).toBe(width);
+            expect(box.height).toBeLessThanOrEqual(height * ratio);
+            if (frame >= 8 && frame <= 92) expect(box.height).toBeCloseTo(height * ratio);
+            expect(box.y === 0 || box.y + box.height === height).toBe(true);
+          } else {
+            expect(box.y + box.height).toBeLessThanOrEqual(subtitleLimit + 1e-8);
+            if ('placement' in props && props.placement === 'center')
+              expect(box.x + box.width / 2).toBeCloseTo(width / 2);
+            if ('placement' in props && props.placement === 'top_right')
+              expect(box.x + box.width).toBeCloseTo(width * 0.94);
+          }
+        }
+      }
+    }
+  },
+);
+
+// 与其他桌面实测共用 Electron 开关。在同一块真实画布上反复跳帧，
+// 读取 RGBA，并用 Chromium 的实际字形度量检查长文本及黑边动画中途的位置。
+const electron = process.env.LINETEST_TEST_DESKTOP_ELECTRON;
+it.skipIf(!electron)(
+  '真实 Canvas 横竖屏逐像素验证留白、字形边界与乱序抽帧',
+  async () => {
+    if (!electron) return;
+    const root = mkdtempSync(join(tmpdir(), 'lt-vlog-pixels-'));
+    try {
+      const cases = [
+        ...OVERLAY_TEMPLATE_IDS.map((id) => ({ id, props: undefined })),
+        ...vlogCases,
+        {
+          id: 'overlay_letterbox_caption' as const,
+          props: {
+            barHeightRatio: 0.06,
+            barOpacity: 0.55,
+            caption: '沙'.repeat(32),
+            dateStamp: '日'.repeat(18),
+          },
+        },
+        {
+          id: 'overlay_letterbox_caption' as const,
+          props: { barHeightRatio: 0.14, barOpacity: 1 },
+        },
+        { id: 'overlay_letterbox_caption' as const, props: { dateStamp: '2026.07.18' } },
+        { id: 'overlay_letterbox_caption' as const, props: { caption: '只有短句' } },
+      ].map(({ id, props }) => {
+        const built = buildSceneTemplate(id, props);
+        const source = transpileCustomSceneSource(built.code, id + '.ts', 'canvas2d');
+        return {
+          id,
+          props: built.defaultProps,
+          url: 'data:text/javascript;base64,' + Buffer.from(source).toString('base64'),
+        };
+      });
+      writeFileSync(
+        join(root, 'frames.html'),
+        `<script>
+    window.run = async () => {
+      for (const {id, props, url} of ${JSON.stringify(cases)}) {
+        const {renderFrame,measureElements} = await import(url);
+        for (const [width,height] of [[640,360],[360,640]]) {
+          const g = new OffscreenCanvas(width,height).getContext('2d',{willReadFrequently:true});
+          const ctx = {width,height,props,ctx2d:g,clear:()=>g.clearRect(0,0,width,height),theme:${JSON.stringify(DEFAULT_WORK_VISUAL_THEME)}};
+          let boxes, drawn;
+          function check(ok, reason) {
+            if (!ok) throw Error([id, props.placement, width, ctx.progress, reason].join(' / '));
+          }
+          const inside = (x,y,b,pad=0) => x >= Math.floor(b.x)-pad && x <= Math.ceil(b.x+b.width)+pad && y >= Math.floor(b.y)-pad && y <= Math.ceil(b.y+b.height)+pad;
+          const fillText = g.fillText.bind(g);
+          g.fillText = (value,x,y,limit) => {
+            if (g.globalAlpha > 0) {
+              const m = g.measureText(value), scale = Math.min(1,limit/m.width);
+              const transform = g.getTransform();
+              const left = transform.transformPoint({x:x-m.actualBoundingBoxLeft*scale,y:y-m.actualBoundingBoxAscent});
+              const right = transform.transformPoint({x:x+m.actualBoundingBoxRight*scale,y:y+m.actualBoundingBoxDescent});
+              check(boxes.some(b => inside(left.x,left.y,b) && inside(right.x,right.y,b)), '字形超出上报范围 ' + value);
+              drawn.push(value);
+            }
+            fillText(value,x,y,limit);
+          };
+          let reference;
+          for (const frame of [50,0,4,97,100,14,6,50]) {
+            ctx.progress = frame/100;
+            boxes = measureElements(ctx).map(e=>e.box);
+            drawn = [];
+            renderFrame(ctx);
+            const pixels = g.getImageData(0,0,width,height).data;
+            let count = 0;
+            for (let y=0;y<height;y++) for (let x=0;x<width;x++) {
+              if (!pixels[(y*width+x)*4+3]) continue;
+              count++;
+              // Chromium 描边抗锯齿可能覆盖几何边界外一个低透明度像素。
+              const fringe = pixels[(y*width+x)*4+3] < 32 ? 1 : 0;
+              check(boxes.some(b=>inside(x,y,b,fringe)), '非透明像素超出测量框');
+              if (id === 'overlay_letterbox_caption') check(y < height*0.15 || y >= height*0.85,'中央区域被绘制');
+            }
+            if (frame === 0 || frame === 100) check(count === 0,'首尾帧有残影');
+            if (frame === 50) {
+              check(count > 0 && count < width*height*0.5,'未保留实拍留白');
+              if (id === 'overlay_letterbox_caption') {
+                check(pixels[3] === Math.round(255*(props.barOpacity ?? 0.92)),'黑边不透明度');
+                check(drawn.length === Number(Boolean(props.caption))+Number(Boolean(props.dateStamp)), '边带文字缺失');
+              } else check(drawn.length > 0,'未绘制标题文字');
+              if (reference) check(pixels.every((v,i)=>v===reference[i]),'乱序回看像素变化');
+              reference = pixels;
+            }
+          }
+        }
+      }
+    };
+    </script>`,
+      );
+      const script = join(root, 'pixel-check.cjs');
+      writeFileSync(
+        script,
+        `
+      const {app,BrowserWindow} = require('electron');
+      app.setPath('userData',__dirname);
+      app.whenReady().then(async () => {
+        const window = new BrowserWindow({show:false});
+        await window.loadFile(require('node:path').join(__dirname,'frames.html'));
+        await window.webContents.executeJavaScript('window.run()');
+        app.exit(0);
+      }).catch(error=>{console.error(error);app.exit(1);});
+    `,
+      );
+      const env = { ...process.env };
+      delete env.ELECTRON_RUN_AS_NODE;
+      await promisify(execFile)(electron, [script], {
+        env,
+        timeout: 30_000,
+        killSignal: 'SIGKILL',
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  35_000,
+);
+
 it('各要点可随片段进度、默认节奏或同时亮出', () => {
   const beats = frameRenderer(
     'overlay_talking_callout',
@@ -238,13 +486,19 @@ it('桌面端缺省投放叠加轨，缺轨后回退主画轨', async () => {
   await withMediaWork(async (host) => {
     const insert = (templateId: OverlayTemplateId) =>
       host.dispatch({ type: 'insert_scene_template', templateId, startTick: 0 });
-    await insert('overlay_keyword_pop');
+
     const overlay = currentWork(host).tracks.find((t) => t.kind === 'overlay');
     if (!overlay) throw new Error('缺少叠加轨');
-    expect(overlay.clips[0]?.takes[0]?.payload).toMatchObject({
-      templateId: 'overlay_keyword_pop',
-    });
-    await host.dispatch({ type: 'undo' });
+    for (const id of OVERLAY_TEMPLATE_IDS) {
+      await insert(id);
+      const clip = currentWork(host).tracks.find((t) => t.id === overlay.id)?.clips[0];
+      expect(clip?.takes[0]?.payload).toMatchObject({ templateId: id, runtime: 'canvas2d' });
+      expect(clip?.range).toEqual({
+        startTick: 0,
+        endTick: buildSceneTemplate(id).meta.durationTicks,
+      });
+      await host.dispatch({ type: 'undo' });
+    }
     await host.dispatch({
       type: 'command',
       command: { type: 'remove_track', trackId: overlay.id },

@@ -158,6 +158,7 @@ linetest/
 4. **随包 FFmpeg（纯 LGPL）**
    - `scripts/build-ffmpeg-lgpl.sh`（`pnpm build:ffmpeg`）下载固定版本源码，校验 sha256 与 GPG 签名后以 `--disable-gpl --disable-nonfree --disable-version3 --disable-autodetect` 静态编译 `ffmpeg` / `ffprobe`。只启用 `file` / `pipe` / `fd` 协议（FFmpeg 9 把 `-i -` 映射为 `fd:`，导出经 stdin 送帧依赖它）、`lavfi`、VideoToolbox / AudioToolbox 与 zlib，最低 macOS 13.0。产物写入 `apps/desktop/vendor/ffmpeg/<platform>-<arch>/`（不入库），含许可证与构建信息，构建末尾自检许可证与 stdin 管道编码。
    - `electron-builder.yml` 的 `extraResources` 把产物放进 `Resources/ffmpeg`；`pack:mac:*` 先跑 `scripts/verify-ffmpeg-bundle.mjs`，缺失或不合规即中止打包。正式签名公证时随包二进制同样需要 hardened runtime 签名。
+   - Windows x64：`scripts/build-ffmpeg-lgpl-win.sh` 在 Linux 上用 `mingw-w64` 交叉编译同一份已校验源码（与 macOS 共用 `scripts/ffmpeg-source-common.sh`），使用 Windows 原生线程、静态 MinGW 运行时与静态 zlib，启用 Media Foundation（`h264_mf`），产物写入 `vendor/ffmpeg/win32-x64/`；`verify-ffmpeg-bundle.mjs` 以纯 JS 解析 PE 导入表（含延迟导入），只允许 Windows 系统 DLL。`electron-builder.yml` 按平台拆分 `mac.extraResources` / `win.extraResources`，`pack:win` 产出未签名的 `Linetest-<version>-win-x64.exe`（NSIS，可选安装目录）与 `.zip`。导出在 Windows 上先试编码一帧 `h264_mf`（按画幅 6/10/24 Mbps），失败回退 `mpeg4`。CI 打包与发布流程见 `docs/RELEASING.md`。
    - 查找顺序：设置 `ffmpegPath` → `LINETEST_FFMPEG_PATH` → 随包 → `PATH` → 登录 shell `PATH`。随包二进制许可证校验不合规时直接报错，不静默回退。`ffprobe` 优先取与已选 `ffmpeg` 同目录的，其次随包，最后 `PATH`。
 
 ### 3.1 原理模板库（参数化教学动画底座）

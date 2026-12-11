@@ -19,7 +19,7 @@ import {
   WorkVisualThemeSchema,
 } from './work.js';
 import { CustomSceneRuntimeSchema, NarrationPayloadSchema } from './payload.js';
-import { PrimitiveSceneSchema } from './scene.js';
+import { AnchorSpecSchema, PrimitiveSceneSchema } from './scene.js';
 import {
   BgmPresetIdSchema,
   NarrationRetimeStrategySchema,
@@ -587,6 +587,39 @@ export const VideoToolSchemas = {
       message: z.string().min(1).optional(),
     }),
   },
+  propose_talking_head_cut: {
+    description:
+      '从已转写的视频生成口播精剪修改卡，主画与原声逐段同步，可选去长气口、独立语气词、重复词和跳剪轻推近。',
+    input: z.strictObject({
+      summary: IdSchema,
+      assetId: IdSchema,
+      selectedSegmentIndices: z.array(z.int().nonnegative()).optional(),
+      trimLongPauses: z.boolean().optional(),
+      maxPauseSeconds: z.number().nonnegative().optional(),
+      keepPauseSeconds: z.number().nonnegative().optional(),
+      removeFillers: z.boolean().optional(),
+      jumpCutPunchIn: z.boolean().optional(),
+      punchInScale: z.number().min(1.03).max(1.2).optional(),
+      subtitleStyle: z.enum(['cinema', 'bar', 'pill']).optional(),
+      startTick: TickSchema.nonnegative().optional(),
+      mainTrackId: IdSchema.optional(),
+      voiceTrackId: IdSchema.optional(),
+      ...optionalSupersedes,
+    }),
+    output: proposedCard.extend({
+      keptSegmentCount: z.int().positive(),
+      removedPauseCount: z.int().nonnegative(),
+      removedFillerCount: z.int().nonnegative(),
+      removedRepeatCount: z.int().nonnegative().optional(),
+      punchInCount: z.int().nonnegative(),
+      originalDurationTicks: TickSchema.positive(),
+      editedDurationTicks: TickSchema.positive(),
+      savedDurationTicks: TickSchema.nonnegative(),
+      createdMainClipIds: z.array(IdSchema),
+      createdVoiceClipIds: z.array(IdSchema),
+      wordLevelAvailable: z.boolean(),
+    }),
+  },
   propose_audio_package: {
     description: '用内置底乐、微音效或作品混音配置生成一张音频包装修改卡。',
     input: z
@@ -622,7 +655,7 @@ export const VideoToolSchemas = {
   },
   propose_scene_template: {
     description:
-      '暂存一个内置舞台或原理画面模板并生成待审修改卡（原理模板按注册表严格校验 props，舞台模板行为不变）。支持两种目标：1）插入新片段：传 startTick（可选 trackId 指向主画面轨或叠加轨，以及 clipTitle / durationTicks）；2）原位替换已有片段：传 clipId（主画面轨或叠加轨均可，可选 takeId / takeLabel），为该片段新增模板 take 并切换为当前 take，时间范围不变且保留原 take。clipId 与 startTick / trackId / clipTitle / durationTicks 互斥。',
+      '暂存一个内置舞台或原理画面模板并生成待审修改卡（原理模板按注册表严格校验 props，舞台模板行为不变）。支持两种目标：1）插入新片段：传 startTick 或 anchor 词锚（可选 trackId 指向主画面轨或叠加轨，以及 clipTitle / durationTicks）；2）原位替换已有片段：传 clipId（主画面轨或叠加轨均可，可选 takeId / takeLabel），为该片段新增模板 take 并切换为当前 take，时间范围不变且保留原 take。clipId 与 anchor / startTick / trackId / clipTitle / durationTicks 互斥。',
     input: z
       .strictObject({
         summary: IdSchema,
@@ -631,7 +664,9 @@ export const VideoToolSchemas = {
         clipId: IdSchema.describe(
           '原位替换已有片段 ID（主画面轨或叠加轨均可，保留时间范围与原 take）；与 startTick / trackId / clipTitle / durationTicks 互斥',
         ).optional(),
-        /** 插入新片段的起始刻度（60,000 ticks/s）；未传 clipId 时必填，与 clipId 互斥。 */
+        /** 插入时可用采用候选中的词或具名节点定位。 */
+        anchor: AnchorSpecSchema.optional(),
+        /** 未指定词锚时以显式起点定位。 */
         startTick: TickSchema.nonnegative()
           .describe('插入新片段的起始刻度（60,000 ticks/s）；与 clipId 互斥')
           .optional(),
@@ -660,16 +695,19 @@ export const VideoToolSchemas = {
       .superRefine((value, ctx) => {
         const hasClipId = value.clipId !== undefined;
         const hasStartTick = value.startTick !== undefined;
-        if (!hasClipId && !hasStartTick) {
+        if (!hasClipId && !hasStartTick && !value.anchor) {
           ctx.addIssue({
             code: 'custom',
             path: ['startTick'],
             message:
-              '缺少投放目标：插入新片段请传 startTick（可选 trackId），原位替换已有片段请传 clipId',
+              '缺少投放目标：插入新片段请传 startTick 或 anchor（可选 trackId），原位替换已有片段请传 clipId',
           });
         }
         if (hasClipId) {
-          const conflicting: ('startTick' | 'trackId' | 'clipTitle' | 'durationTicks')[] = [];
+          const conflicting: (
+            'startTick' | 'trackId' | 'clipTitle' | 'durationTicks' | 'anchor'
+          )[] = [];
+          if (value.anchor !== undefined) conflicting.push('anchor');
           if (value.startTick !== undefined) conflicting.push('startTick');
           if (value.trackId !== undefined) conflicting.push('trackId');
           if (value.clipTitle !== undefined) conflicting.push('clipTitle');

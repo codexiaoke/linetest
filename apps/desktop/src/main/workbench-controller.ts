@@ -66,7 +66,7 @@ import {
   withNarrationDrafts,
   type TtsSynthesizer,
 } from './tts-service.js';
-import { isDraftNarrationAsset } from './work-index-db.js';
+import { isDraftNarrationAsset, voiceExtractDraftId } from './work-index-db.js';
 import { exportSubtitles } from './subtitle-exporter.js';
 import { AppConfigStore } from './config-store.js';
 import { type AgentResolutionOptions } from './agent-process.js';
@@ -550,6 +550,8 @@ export class WorkbenchHostController {
           signal,
           {
             analysis: current.analysis,
+            mediaSession: current.mediaSession,
+            ffmpegPath: ffmpegPath ?? undefined,
             getGuide: (topic) => this.skills.getGuide(topic),
             speechProfiles: () => this.speech.acpProfiles(),
             mediaPlugins: () => {
@@ -1105,6 +1107,8 @@ export class WorkbenchHostController {
     const { repo } = editor;
     const asset = opened.mediaSession.findActiveAsset(id);
     if (!asset) throw new Error('素材未登记');
+    if (voiceExtractDraftId.test(id) && !repo.work.assets.some((item) => item.id === id))
+      return { mimeType: 'audio/wav', bytes: new Uint8Array(editor.readPreviewVoice(id)) };
     if (isDraftNarrationAsset(id) && !repo.work.assets.some((item) => item.id === id)) {
       const { wav } = readNarrationDraft(repo.directory, id);
       return { mimeType: 'audio/wav', bytes: new Uint8Array(wav) };

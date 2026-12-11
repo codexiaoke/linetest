@@ -1,34 +1,25 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, realpathSync, unlinkSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { lstatSync, realpathSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   AbsolutePathSchema,
-  AGENT_PRESETS,
   agentCacheKey,
   AspectRatioSchema,
-  AssetRecordSchema,
-  BGM_PRESET_CATALOG,
   BgmPresetIdSchema,
-  ClipSchema,
-  createMediaClip,
   DesktopRequestSchema,
   EditProposalSchema,
   IdSchema,
-  mediaTrackKind,
-  NarrationPayloadSchema,
   ProjectCoverKindSchema,
   ProxyDecodeFailureReportSchema,
   PublishedScenePathSchema,
   SafeExternalUrlSchema,
   SafeHttpsUrlSchema,
   SfxPresetIdSchema,
-  SpeechProfileSchema,
   WorkbenchSnapshotSchema,
   WorkDocumentSchema,
   type AgentChannelAvailability,
   type AppConfig,
   type AppUpdateState,
-  type AssetRecord,
   type DesktopRequest,
   type DirectorSkillsState,
   type ExportPreset,
@@ -36,11 +27,8 @@ import {
   type PortraitReflowWarning,
   type ProjectCover,
   type ProjectCoverKind,
-  type ProposedCommand,
   type SessionConfigItem,
-  type SpeechProfile,
   type VideoProxyIndex,
-  type WorkCommand,
   type WorkbenchSnapshot,
   type WorkDocument,
   type WorkSnapshotEntry,
@@ -55,9 +43,8 @@ import {
   readAssetBytes,
 } from './asset-ingest.js';
 import { alignVoiceClipWithAsr } from './asr-align.js';
-import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
+import { writeFileAtomic } from './atomic-fs.js';
 import { synthesizeBgmPreset } from './bgm-synth.js';
-import { buildSceneTemplate } from './scene-templates.js';
 import { synthesizeSfxPreset } from './sfx-synth.js';
 import {
   loadCompiledCustomScene,
@@ -67,42 +54,17 @@ import {
 } from './custom-scene-compiler.js';
 import { runExportPreflight } from './export-preflight.js';
 import { mergePortraitWarnings, samplePortraitLayoutWarnings } from './portrait-layout-audit.js';
-import { sha256 } from './scene-files.js';
-import { McpSpeechClient, type McpSpeechConfig } from './mcp-speech-client.js';
-import {
-  canExposeSpeechProfileToAcp,
-  hasSpeechExtraSecrets,
-  speechProfileEndpointOrigin,
-  summarizeBaseUrl,
-  summarizeSpeechProfile,
-  summarizeSpeechProfileForAcp,
-  synthesizeWithSpeechGateway,
-  type SpeechGatewayDependencies,
-} from './speech-gateway.js';
+import { summarizeSpeechProfile, type SpeechGatewayDependencies } from './speech-gateway.js';
 import {
   generateNarration,
-  narrationCommands,
   readNarrationDraft,
-  retimeNarration,
   withNarrationDrafts,
-  type GenerateNarrationOptions,
   type TtsSynthesizer,
 } from './tts-service.js';
 import { isDraftNarrationAsset } from './work-index-db.js';
 import { exportSubtitles } from './subtitle-exporter.js';
 import { AppConfigStore } from './config-store.js';
-import {
-  AgentCacheStore,
-  mergeCachedSelection,
-  type AgentCatalogCache,
-} from './agent-cache-store.js';
-import { probeAgentConfigs } from './agent-catalog-probe.js';
-import { prepareManagedAgentAdapter } from './agent-adapters.js';
-import {
-  agentSearchDirs,
-  resolveExecutable,
-  type AgentResolutionOptions,
-} from './agent-process.js';
+import { type AgentResolutionOptions } from './agent-process.js';
 import { EXPORT_STALL_TIMEOUT_MS, GENERATE_MEDIA_TIMEOUT_MS, JobQueue } from './job-queue.js';
 import { OPENAI_SPEECH_PLUGIN_ID, PluginHost } from './plugin-host.js';
 import {
@@ -112,8 +74,17 @@ import {
   type WorkDomainPort,
 } from './ports.js';
 import { SessionLog } from './session-log.js';
+import { SpeechService, withoutSpeechProfile, withSavedSpeechProfile } from './speech-service.js';
+import { AgentChannelCatalog, isMissingPresetAgent } from './agent-channel-catalog.js';
 import { WorkMediaSession } from './work-media-session.js';
-import { availableAudioTrack, videoTool } from './video-tools.js';
+import {
+  generatedMediaCommands,
+  insertBgmPreset,
+  insertSceneTemplate,
+  insertSfxPreset,
+  saveRecordedVoiceClip,
+} from './work-inserts.js';
+import { videoTool } from './video-tools.js';
 import { WorkEditor } from './work-editor.js';
 import { WorkRepository } from './work-repository.js';
 import { MacCaptureHost } from './mac-capture-host.js';
@@ -132,114 +103,6 @@ import { ensureVideoProxy, readReadyVideoProxy } from './proxy-manager.js';
 import { openProxyFileForRead, type MediaStreamResolution } from './media-protocol.js';
 import { DirectorSkillsLoader } from './skills-loader.js';
 import { UpdateService } from './update-service.js';
-import { cleanNarrationWav } from './wav.js';
-
-const maxRecordingBytes = 50 * 1024 * 1024;
-const defaultSpeechSample = '你好，这是 Linetest 语音配置试听效果。';
-const base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-
-/** 在分配缓冲前校验编码与精确字节上限；禁止解码器忽略无效字符或多余数据。 */
-function decodeVoiceWav(value: string) {
-  if (value.length > 4 * Math.ceil(maxRecordingBytes / 3)) throw new Error('录音不能超过 50 MiB');
-  const padding = value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0;
-  if (value.length % 4 !== 0 || /[^A-Za-z0-9+/]/u.test(value.slice(0, value.length - padding)))
-    throw new Error('录音 Base64 编码无效');
-  if ((value.length / 4) * 3 - padding > maxRecordingBytes) throw new Error('录音不能超过 50 MiB');
-  if (
-    padding &&
-    base64Alphabet.indexOf(value.charAt(value.length - padding - 1)) & (padding === 2 ? 15 : 3)
-  )
-    throw new Error('录音 Base64 填充位无效');
-  return cleanNarrationWav(Buffer.from(value, 'base64'));
-}
-
-type SpeechExtra = NonNullable<SpeechProfile['extra']>;
-
-function mergeSpeechExtra(previous: SpeechExtra, input: SpeechExtra): SpeechExtra {
-  const fields = new Map(Object.entries(input));
-  for (const [key, old] of Object.entries(previous)) {
-    const value = fields.get(key);
-    const oldObject = old && typeof old === 'object' && !Array.isArray(old) ? old : undefined;
-    if (oldObject && value && typeof value === 'object' && !Array.isArray(value)) {
-      fields.set(key, mergeSpeechExtra(oldObject, value));
-    } else if (value === undefined || (typeof value === 'string' && !value.trim())) {
-      fields.set(key, old);
-    }
-  }
-  return Object.fromEntries(fields);
-}
-
-/** 设置页只持有脱敏摘要，编辑时空白凭据保留当前值，非空字段按项替换。 */
-function retainSpeechSecrets(previous: SpeechProfile, input: SpeechProfile): SpeechProfile {
-  const headers = new Map(
-    Object.entries(previous.headers ?? {}).map(([key, value]) => [
-      key.toLowerCase(),
-      [key, value] as const,
-    ]),
-  );
-  for (const [key, value] of Object.entries(input.headers ?? {})) {
-    if (value.trim()) headers.set(key.toLowerCase(), [key, value]);
-    else headers.delete(key.toLowerCase());
-  }
-  return SpeechProfileSchema.parse({
-    ...input,
-    apiKey: input.apiKey?.trim() ? input.apiKey : previous.apiKey,
-    accessToken: input.accessToken?.trim() ? input.accessToken : previous.accessToken,
-    headers: headers.size ? Object.fromEntries(headers.values()) : undefined,
-    bodyTemplate: input.bodyTemplate?.trim() ? input.bodyTemplate : previous.bodyTemplate,
-    extra: input.extra ? mergeSpeechExtra(previous.extra ?? {}, input.extra) : previous.extra,
-  });
-}
-
-function comparableSpeechUrl(value: string | undefined) {
-  const text = value?.trim();
-  const url = text ? URL.parse(text) : null;
-  if (!url) return text || undefined;
-  url.hash = '';
-  return url.href;
-}
-
-/** 只有同一请求目的地可复用旧凭据；摘要原样回填代表保留原完整地址。 */
-function updateSpeechProfile(previous: SpeechProfile, input: SpeechProfile, preserve: boolean) {
-  if (previous.driver !== input.driver) throw new Error('已有语音配置不能更换服务驱动，请新建配置');
-  if (previous.driver === 'mcp_speech') {
-    const prevCommand =
-      typeof previous.extra?.command === 'string' ? previous.extra.command.trim() : '';
-    const nextCommand = typeof input.extra?.command === 'string' ? input.extra.command.trim() : '';
-    const commandChanged = Boolean(nextCommand) && nextCommand !== prevCommand;
-    if (commandChanged && hasSpeechExtraSecrets(previous)) {
-      const nextArgs = input.extra?.args;
-      const suppliedArgs =
-        (typeof nextArgs === 'string' && nextArgs.trim().length > 0) ||
-        (Array.isArray(nextArgs) && nextArgs.length > 0);
-      if (preserve && !suppliedArgs) {
-        throw new Error('修改本地 MCP 启动命令后请重新填写含凭据的参数');
-      }
-      return input;
-    }
-  }
-  const summaryUrl = summarizeBaseUrl(previous.baseUrl);
-  if (summaryUrl !== undefined && input.baseUrl?.trim() === summaryUrl)
-    input = { ...input, baseUrl: previous.baseUrl };
-  const addressChanged =
-    speechProfileEndpointOrigin(previous) !== speechProfileEndpointOrigin(input) ||
-    comparableSpeechUrl(previous.baseUrl) !== comparableSpeechUrl(input.baseUrl) ||
-    (previous.region?.trim().toLowerCase() || undefined) !==
-      (input.region?.trim().toLowerCase() || undefined);
-  if (!addressChanged && preserve) return retainSpeechSecrets(previous, input);
-  const headers = Object.fromEntries(
-    Object.entries(input.headers ?? {}).filter(([, value]) => value.trim()),
-  );
-  if (
-    addressChanged &&
-    preserve &&
-    !input.apiKey?.trim() &&
-    !input.accessToken?.trim() &&
-    !Object.keys(headers).length
-  )
-    throw new Error('修改语音服务地址或区域后请重新填写密钥或请求头');
-  return { ...input, headers: Object.keys(headers).length ? headers : undefined };
-}
 
 interface HostOptions {
   captureRunner?: CaptureRunner;
@@ -329,7 +192,7 @@ export class WorkbenchHostController {
   private current: OpenWork | undefined;
   private readonly course: CourseService;
   private readonly config: AppConfigStore;
-  private readonly agentCacheStore: AgentCacheStore;
+  private readonly agents: AgentChannelCatalog;
   private readonly appVersion: string;
   private readonly updateService: UpdateService;
   private readonly skills: DirectorSkillsLoader;
@@ -338,13 +201,7 @@ export class WorkbenchHostController {
   private updateCheck: AbortController | undefined;
   private skillsState: DirectorSkillsState;
   readonly pluginHost: PluginHost;
-  private agentCache: AgentCatalogCache;
   private preferences: AppConfig;
-  private detectedAgents: readonly PreferredAgent[] = [];
-  private agentAvailability: readonly AgentChannelAvailability[] = [];
-  private readonly preparingAdapters = new Set<string>();
-  private readonly prepareAdapterErrors = new Map<string, string>();
-  private readonly probingKeys = new Set<string>();
   private readonly listeners = new Set<(snapshot: WorkbenchSnapshot) => void>();
   private readonly presetAudio = new Map<string, { mimeType: 'audio/wav'; bytes: Uint8Array }>();
   private lifecycle: Promise<void> = Promise.resolve();
@@ -352,9 +209,8 @@ export class WorkbenchHostController {
   private readonly shutdown = new AbortController();
   private readonly covers: ProjectCoverService;
   private coverRevision = 0;
-  private speechPreview: { profileId: string; abort: AbortController } | undefined;
   private readonly speechMigrationWarning: string | undefined;
-  private mcpSpeechClient: { key: string; client: McpSpeechClient } | undefined;
+  private readonly speech: SpeechService;
   constructor(private readonly options: HostOptions = {}) {
     this.config = options.config ?? new AppConfigStore();
     this.covers = new ProjectCoverService({
@@ -378,18 +234,33 @@ export class WorkbenchHostController {
         overridesDir: join(this.config.configDir, 'skills', 'linetest-video-director'),
       });
     this.skillsState = this.skills.reload();
+    this.speech = new SpeechService({
+      config: () => this.preferences,
+      shutdown: this.shutdown.signal,
+      ...(options.pluginFetch && { pluginFetch: options.pluginFetch }),
+      ...(options.speechGateway && { speechGateway: options.speechGateway }),
+      ...(options.ttsSynthesizer && { ttsSynthesizer: options.ttsSynthesizer }),
+    });
     this.pluginHost = new PluginHost(this.preferences.plugins, options.pluginFetch);
-    this.agentCacheStore = new AgentCacheStore(this.config.configDir);
-    const diskCache = this.agentCacheStore.read();
-    // 兼容旧版 config.json 中的 agentConfigCache，同时以独立 agent-cache.json 为主缓存。
-    this.agentCache = {
-      ...diskCache,
-      configs: { ...this.preferences.agentConfigCache, ...diskCache.configs },
-    };
-    if (options.autoConnectAgent && this.agentCache.detectedAgents.length > 0) {
-      this.detectedAgents = this.agentCache.detectedAgents;
-    }
-    if (options.inspectAgentAvailability || options.detectAgents) {
+    this.agents = new AgentChannelCatalog({
+      configDir: this.config.configDir,
+      legacyConfigs: this.preferences.agentConfigCache,
+      preferredAgent: () => this.preferences.preferredAgent,
+      isClosed: () => this.closed,
+      shutdown: this.shutdown.signal,
+      broadcast: this.broadcast,
+      hasOpenWork: () => Boolean(this.current),
+      onCatalogRefreshed: (agent, configs) => this.applyRefreshedCatalog(agent, configs),
+      autoConnect: Boolean(options.autoConnectAgent),
+      ...(options.detectAgents && { detectAgents: options.detectAgents }),
+      ...(options.inspectAgentAvailability && {
+        inspectAgentAvailability: options.inspectAgentAvailability,
+      }),
+      ...(options.prepareAgentAdapter && { prepareAgentAdapter: options.prepareAgentAdapter }),
+      ...(options.agentResolution && { agentResolution: options.agentResolution }),
+      ...(options.probeAgent && { probeAgent: options.probeAgent }),
+    });
+    if (this.agents.canDetect) {
       void this.refreshAgentDetection().catch(() => {});
     }
     if (options.enableAutoUpdateCheck && this.preferences.desktopPrefs.updates.autoCheck) {
@@ -441,9 +312,9 @@ export class WorkbenchHostController {
         : false,
       preferredAgent: this.preferences.preferredAgent,
       agentPermissionMode: this.preferences.agentPermissionMode,
-      detectedAgents: this.detectedAgents,
-      agentAvailability: this.agentAvailabilitySnapshot(),
-      agentConfigs: this.agentCache.configs,
+      detectedAgents: this.agents.detectedAgents,
+      agentAvailability: this.agents.availabilitySnapshot(),
+      agentConfigs: this.agents.configs,
       plugins: this.pluginHost.summaries(),
       speechProfiles: this.preferences.speechProfiles.map(summarizeSpeechProfile),
       activeSpeechProfileId: this.preferences.activeSpeechProfileId ?? null,
@@ -516,117 +387,11 @@ export class WorkbenchHostController {
     this.skillsState = this.skills.reload();
     this.broadcast();
   }
-  private requireSpeechProfile(id: string) {
-    const profile = this.preferences.speechProfiles.find((entry) => entry.id === id);
-    if (!profile) throw new Error('找不到指定的语音配置档');
-    return profile;
-  }
-  private activeSpeechProfile() {
-    return this.preferences.speechProfiles.find(
-      ({ id, enabled }) => enabled && id === this.preferences.activeSpeechProfileId,
-    );
-  }
-  /** 回收长驻本地 MCP 语音子进程，配置变更或宿主退出时释放底层模型进程。 */
-  private disposeMcpSpeechClient() {
-    this.mcpSpeechClient?.client.dispose();
-    this.mcpSpeechClient = undefined;
-  }
-  /** 复用同一套本地 MCP 配置的长驻子进程，避免逐句配音反复冷加载本地大模型。 */
-  private synthesizeWithPooledMcp = (
-    text: string,
-    config: McpSpeechConfig,
-    signal?: AbortSignal,
-  ) => {
-    const key = JSON.stringify(config);
-    if (this.mcpSpeechClient?.key !== key) {
-      this.disposeMcpSpeechClient();
-      this.mcpSpeechClient = { key, client: new McpSpeechClient(config) };
-    }
-    return this.mcpSpeechClient.client.synthesize(text, signal);
-  };
-  private speechGateway(): SpeechGatewayDependencies {
-    return {
-      mcpSynthesizer: this.synthesizeWithPooledMcp,
-      ...(this.options.pluginFetch ? { fetch: this.options.pluginFetch } : {}),
-      ...this.options.speechGateway,
-    };
-  }
-  /** 配音调用链统一只走语音配置档，未设默认档时回退系统朗读；不再读取插件层旧配音入口。 */
-  private narrationOptions(
-    {
-      profileId,
-      voice,
-      speed,
-    }: { profileId?: string | undefined; voice?: string | undefined; speed?: number | undefined },
-    signal: AbortSignal,
-  ) {
-    const options: GenerateNarrationOptions = {
-      voice,
-      signal,
-      gateway: this.speechGateway(),
-      ...(speed !== undefined && { speed }),
-    };
-    if (profileId === undefined && this.options.ttsSynthesizer)
-      return { options, synthesizer: this.options.ttsSynthesizer };
-    const profile =
-      profileId === undefined ? this.activeSpeechProfile() : this.requireSpeechProfile(profileId);
-    if (profile && !profile.enabled) throw new Error('指定的语音配置档已停用');
-    if (profile) return { options: { ...options, profile } };
-    return { options };
-  }
-  private writeAgentCache(cache: AgentCatalogCache) {
-    this.agentCache = cache;
-    try {
-      this.agentCacheStore.write(cache);
-    } catch (e) {
-      console.error('写入智能体目录缓存失败', e);
-    }
-  }
-  private resolvedAgentResolution(): AgentResolutionOptions {
-    return (
-      this.options.agentResolution ?? {
-        managedAdaptersDir: join(this.config.configDir, 'agents'),
-      }
-    );
-  }
-  private agentAvailabilitySnapshot(): AgentChannelAvailability[] {
-    return this.agentAvailability.map((item) => {
-      const prepareError = this.prepareAdapterErrors.get(item.id);
-      return {
-        ...item,
-        preparing: this.preparingAdapters.has(item.id),
-        ...(prepareError ? { prepareError } : {}),
-      };
-    });
-  }
   /** 刷新本机 CLI 与 ACP 适配器探测结果，同步更新缓存并按需触发后台预热与目录拉取。 */
   private async refreshAgentDetection() {
-    let found: readonly PreferredAgent[];
-    if (this.options.inspectAgentAvailability) {
-      const availability = await this.options.inspectAgentAvailability();
-      if (this.closed) return;
-      this.agentAvailability = availability;
-      found = availability.filter((item) => item.status === 'ready').map((item) => item.agent);
-    } else if (this.options.detectAgents) {
-      found = await this.options.detectAgents();
-      if (this.closed) return;
-    } else {
-      return;
-    }
-    this.detectedAgents = found;
-    this.writeAgentCache({ ...this.agentCache, detectedAgents: [...found] });
-    const pref = this.preferences.preferredAgent;
-    const isStalePreset =
-      pref !== null &&
-      AGENT_PRESETS.some(
-        (p) =>
-          p.id === pref.id &&
-          p.command === pref.command &&
-          p.args.length === pref.args.length &&
-          p.args.every((a, i) => a === pref.args[i]),
-      ) &&
-      !found.some((f) => f.id === pref.id && f.command === pref.command);
-    if (isStalePreset && found.length > 0) {
+    const found = await this.agents.detect();
+    if (!found) return;
+    if (isMissingPresetAgent(this.preferences.preferredAgent, found)) {
       // 上次选中的预设通道在本机不存在时，自动回落为按本机已装通道探测。
       this.writeConfig({ ...this.preferences, preferredAgent: null });
       if (this.current) {
@@ -642,73 +407,28 @@ export class WorkbenchHostController {
       this.hydrateAndWarmup(this.current);
     }
     if (this.options.autoConnectAgent) {
-      void this.probeMissingCatalogs(found);
+      void this.agents.probeMissing(found);
     }
     this.broadcast();
   }
-  private effectiveAgent(): PreferredAgent | null {
-    return this.preferences.preferredAgent ?? this.detectedAgents[0] ?? null;
-  }
-  private cachedConfigsFor(agent: PreferredAgent): readonly SessionConfigItem[] | undefined {
-    return this.agentCache.configs[agentCacheKey(agent)];
-  }
-  private saveAgentConfigs(agent: PreferredAgent, options: SessionConfigItem[]) {
-    const key = agentCacheKey(agent);
-    const prev = this.agentCache.configs[key];
-    const now = new Date().toISOString();
-    const unchanged = prev && JSON.stringify(prev) === JSON.stringify(options);
-    if (unchanged && this.agentCache.updatedAt[key]) return;
-    this.writeAgentCache({
-      ...this.agentCache,
-      configs: { ...this.agentCache.configs, [key]: options },
-      updatedAt: { ...this.agentCache.updatedAt, [key]: now },
-    });
-    if (!unchanged) this.broadcast();
-  }
-  /** 静默探测尚无本地缓存（或已过期）的其它已装通道，写入 agent-cache.json 后立刻回收探测进程。 */
-  private async probeMissingCatalogs(agents: readonly PreferredAgent[], force = false) {
-    const active = this.effectiveAgent();
-    const activeKey = active ? agentCacheKey(active) : undefined;
-    for (const agent of agents) {
-      if (this.closed || this.shutdown.signal.aborted) return;
-      const key = agentCacheKey(agent);
-      if (!force && this.current && key === activeKey) continue;
-      if (!force && !this.agentCacheStore.isStale(this.agentCache, agent)) continue;
-      await this.refreshAgentCatalog(agent);
-    }
-  }
-  private async refreshAgentCatalog(agent: PreferredAgent) {
-    const key = agentCacheKey(agent);
-    if (this.probingKeys.has(key) || this.closed) return;
-    this.probingKeys.add(key);
-    try {
-      const fresh = await (this.options.probeAgent
-        ? this.options.probeAgent(agent, this.shutdown.signal)
-        : probeAgentConfigs(agent, this.shutdown.signal, 15_000, this.resolvedAgentResolution()));
-      if (this.closed || !fresh.length) return;
-      const merged = mergeCachedSelection(fresh, this.agentCache.configs[key]);
-      this.saveAgentConfigs(agent, merged);
-      const active = this.effectiveAgent();
-      if (
-        this.current &&
-        active &&
-        agentCacheKey(active) === key &&
-        this.current.editor.log.state.connection.status !== 'ready'
-      ) {
-        this.current.editor.log.configure(merged);
-      }
-    } catch {
-      // 单个通道后台探测失败时保留旧缓存，不影响主工作台与其它通道。
-    } finally {
-      this.probingKeys.delete(key);
+  /** 后台拿到当前通道的新目录且会话尚未连接时，先用它填充配置栏。 */
+  private applyRefreshedCatalog(agent: PreferredAgent, configs: SessionConfigItem[]) {
+    const active = this.agents.effectiveAgent();
+    if (
+      this.current &&
+      active &&
+      agentCacheKey(active) === agentCacheKey(agent) &&
+      this.current.editor.log.state.connection.status !== 'ready'
+    ) {
+      this.current.editor.log.configure(configs);
     }
   }
   /** 仅在启用自动预热时，先用本机缓存秒显上次模型配置，再在后台建立 ACP 会话。 */
   private hydrateAndWarmup(opened: OpenWork) {
     if (!this.options.autoConnectAgent) return;
     if (opened.editor.log.state.configOptions.length === 0) {
-      const target = this.effectiveAgent();
-      const cached = target ? this.cachedConfigsFor(target) : undefined;
+      const target = this.agents.effectiveAgent();
+      const cached = target ? this.agents.cachedConfigsFor(target) : undefined;
       if (cached?.length) {
         opened.editor.log.configure(
           cached.map((item) => ({ ...item, options: [...item.options] })),
@@ -722,7 +442,7 @@ export class WorkbenchHostController {
     return new AcpHostManager({
       directory,
       preferredAgent: this.preferences.preferredAgent,
-      agentResolution: this.resolvedAgentResolution(),
+      agentResolution: this.agents.resolution(),
       permissionMode: () => this.preferences.agentPermissionMode,
       log: editor.log,
       directorBootstrap: () => this.skills.buildBootstrapPrompt(),
@@ -731,8 +451,8 @@ export class WorkbenchHostController {
         this.options.authorizedSources?.(directory),
         this.config.path,
       ),
-      cachedConfigs: (agent) => this.cachedConfigsFor(agent),
-      onConfigs: (agent, options) => this.saveAgentConfigs(agent, options),
+      cachedConfigs: (agent) => this.agents.cachedConfigsFor(agent),
+      onConfigs: (agent, options) => this.agents.saveConfigs(agent, options),
       pluginTools: () => this.pluginHost.listAgentTools(),
       ...(this.options.bridgeEntry ? { bridgeEntry: this.options.bridgeEntry } : {}),
       tool: (name, input, signal) => {
@@ -749,17 +469,7 @@ export class WorkbenchHostController {
           signal,
           {
             getGuide: (topic) => this.skills.getGuide(topic),
-            speechProfiles: () => {
-              const { speechProfiles, activeSpeechProfileId } = this.preferences;
-              const profiles = speechProfiles
-                .filter((profile) => canExposeSpeechProfileToAcp(profile, speechProfiles))
-                .map((profile) => summarizeSpeechProfileForAcp(profile, speechProfiles));
-              return {
-                profiles,
-                activeProfileId:
-                  profiles.find(({ id }) => id === activeSpeechProfileId)?.id ?? null,
-              };
-            },
+            speechProfiles: () => this.speech.acpProfiles(),
             mediaPlugins: () => {
               const all = this.pluginHost.summaries();
               const pick = (item: (typeof all)[number]) => ({
@@ -802,25 +512,12 @@ export class WorkbenchHostController {
             onMediaIngested: () => {
               current.mediaSession.reconcileVideoProxies(true, true);
             },
-            speechEngine: () => {
-              if (this.options.ttsSynthesizer)
-                return { provider: 'injected', label: '自定义测试配音', configured: true };
-              const profile = this.activeSpeechProfile();
-              if (profile) {
-                const profiles = this.preferences.speechProfiles;
-                const { name, driver, configured } = canExposeSpeechProfileToAcp(profile, profiles)
-                  ? summarizeSpeechProfileForAcp(profile, profiles)
-                  : { ...summarizeSpeechProfile(profile), name: '本机语音配置' };
-                return { provider: driver, label: name, configured };
-              }
-              return {
-                provider: 'system',
-                label: process.platform === 'darwin' ? 'macOS 系统语音' : '未配置外部配音服务',
-                configured: process.platform === 'darwin',
-              };
-            },
+            speechEngine: () => this.speech.engineSummary(),
             narrationOptions: (input, jobSignal) =>
-              this.narrationOptions(input, AbortSignal.any([jobSignal, current.media.signal])),
+              this.speech.narrationOptions(
+                input,
+                AbortSignal.any([jobSignal, current.media.signal]),
+              ),
             defaultExportPreset: () => this.preferences.defaultExportPreset,
             saveExportSnapshot: (label) => {
               current.snapshots.unshift(editor.repo.saveSnapshot(label));
@@ -1054,181 +751,12 @@ export class WorkbenchHostController {
     if (this.closed || this.current !== current) throw new Error('原作品已关闭');
     if (current.editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
   }
-  /** 内置音乐和自录口播按指纹复用登记，归档与入轨共用一次提交和撤销。 */
-  private commitAudio(
-    editor: WorkEditor,
-    wav: Uint8Array,
-    digest: string,
-    durationTicks: number,
-    relativePath: string,
-    placement: (assetId: string) => WorkCommand[],
-  ) {
-    const { repo } = editor;
-    const before = repo.work;
-    const existing = before.assets.find((asset) => asset.sha256 === digest);
-    if (existing && existing.kind !== 'audio') throw new Error('录音指纹与非音频素材冲突');
-    if (
-      existing &&
-      (existing.location.kind !== 'archived' || existing.location.path !== relativePath)
-    )
-      return editor.command(placement(existing.id));
-    const path = workPath(repo.directory, relativePath);
-    const asset: AssetRecord = existing ?? {
-      id: randomUUID(),
-      kind: 'audio',
-      durationTicks,
-      sha256: digest,
-      licenseStatus: 'owned',
-      location: { kind: 'archived', path: relativePath },
-    };
-    const commands = placement(asset.id);
-    if (!existing) commands.unshift({ type: 'register_asset', asset });
-    let created = false;
-    try {
-      editor.command(commands, () => {
-        const stat = lstatSync(path, { throwIfNoEntry: false });
-        if (stat) {
-          if (!stat.isFile() || stat.nlink !== 1 || sha256(readFileSync(path)) !== digest)
-            throw new Error('音频归档路径已被其他内容占用：' + asset.location.path);
-          return;
-        }
-        mkdirSync(dirname(path), { recursive: true });
-        createFileAtomic(workPath(repo.directory, asset.location.path), wav);
-        created = true;
-      });
-    } catch (error) {
-      // 清单未提交时回收本次新文件；成功后保留原件，供撤销与重做继续引用。
-      if (created && repo.work === before) unlinkSync(path);
-      throw error;
-    }
-  }
-  private insertBgm(
-    editor: WorkEditor,
-    req: Extract<DesktopRequest, { type: 'insert_bgm_preset' }>,
-  ) {
-    const { work } = editor.repo;
-    if (req.trackId && !work.tracks.some(({ id, kind }) => id === req.trackId && kind === 'audio'))
-      throw new Error('找不到目标音频轨道');
-    const { wav, durationTicks, sha256: digest } = synthesizeBgmPreset(req.presetId);
-    const label = BGM_PRESET_CATALOG.find(({ id }) => id === req.presetId)?.label ?? '背景音乐';
-    const loop = req.loopToEnd !== false;
-    const timeline = editor.domain.resolve(work);
-    const workEndTicks = timeline.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0);
-    const range = { startTick: 0, endTick: (loop && workEndTicks) || durationTicks };
-    const track = availableAudioTrack(work, timeline.clips, 'audio', range, req.trackId);
-    const trackId = track?.id ?? randomUUID();
-    this.commitAudio(
-      editor,
-      wav,
-      digest,
-      durationTicks,
-      `assets/bgm-${req.presetId}-${digest.slice(0, 12)}.wav`,
-      (assetId) => {
-        const commands: WorkCommand[] = [];
-        if (!track)
-          commands.push({
-            type: 'add_track',
-            track: { id: trackId, kind: 'audio', title: '背景音乐' },
-          });
-        commands.push({
-          type: 'add_clip',
-          trackId,
-          clip: ClipSchema.parse({
-            id: randomUUID(),
-            title: label,
-            range,
-            activeTakeId: 'original',
-            takes: [
-              {
-                id: 'original',
-                label,
-                payload: {
-                  kind: 'media',
-                  assetId,
-                  stream: 'audio',
-                  playback: { mode: 'play', speed: 1, reverse: false, loop },
-                },
-              },
-            ],
-          }),
-        });
-        return commands;
-      },
-    );
-  }
   private async saveRecordedVoice(
     current: OpenWork,
     req: Extract<DesktopRequest, { type: 'save_recorded_voice' }>,
   ) {
     const { editor } = current;
-    const { work } = editor.repo;
-    const { wav, durationTicks } = decodeVoiceWav(req.wavBase64);
-    const digest = sha256(wav);
-    const requestedTrack = work.tracks.find((item) =>
-      req.clipId ? item.clips.some(({ id }) => id === req.clipId) : item.id === req.trackId,
-    );
-    if ((req.trackId || req.clipId) && requestedTrack?.kind !== 'voice')
-      throw new Error('请选择人声轨或旁白片段');
-    const range = { startTick: req.startTick, endTick: req.startTick + durationTicks };
-    const track = req.clipId
-      ? requestedTrack
-      : availableAudioTrack(work, editor.domain.resolve(work).clips, 'voice', range, req.trackId);
-    const trackId = track?.id ?? randomUUID();
-    const clipId = req.clipId ?? randomUUID();
-    this.commitAudio(
-      editor,
-      wav,
-      digest,
-      durationTicks,
-      `assets/voice-rec-${digest.slice(0, 12)}.wav`,
-      (assetId) => {
-        const clip = track?.clips.find(({ id }) => id === req.clipId);
-        if (clip) {
-          if (clip.locks.locked || clip.locks.elementIds.length)
-            throw new Error('旁白已定稿，无法绑定录音');
-          const old = clip.takes.find(({ id }) => id === clip.activeTakeId)?.payload;
-          if (old?.kind !== 'narration') throw new Error('请选择人声轨上的旁白片段');
-          const take = {
-            id: randomUUID(),
-            label: '自录口播',
-            payload: NarrationPayloadSchema.parse({
-              ...old,
-              assetId,
-              words: old.words.filter(({ endTick }) => endTick <= durationTicks),
-            }),
-          };
-          const retime = retimeNarration(editor, clip, take, durationTicks, {
-            retimeStrategy: 'ripple',
-          });
-          return narrationCommands(clip, take, retime);
-        }
-        const text = req.text?.trim() || '自录口播';
-        const commands: WorkCommand[] = [];
-        if (!track)
-          commands.push({
-            type: 'add_track',
-            track: { id: trackId, kind: 'voice', title: '人声' },
-          });
-        commands.push({
-          type: 'add_clip',
-          trackId,
-          clip: ClipSchema.parse({
-            id: clipId,
-            title: text,
-            activeTakeId: 'original',
-            range,
-            takes: [
-              {
-                id: 'original',
-                label: '自录口播',
-                payload: { kind: 'narration', text, assetId, words: [] },
-              },
-            ],
-          }),
-        });
-        return commands;
-      },
-    );
+    const { clipId } = saveRecordedVoiceClip(editor, req);
     // 本地 MCP 配音插件没有 ASR；只调用明确启用且已配置的词级转写服务。
     if (
       !req.autoAlign ||
@@ -1389,7 +917,7 @@ export class WorkbenchHostController {
             if (repo.work !== work) throw new Error('素材登记期间作品已修改，请重试');
             const proposal = EditProposalSchema.parse({
               summary: req.clipId ? '添加生成素材候选' : '将生成素材加入时间轴',
-              commands: this.generatedMediaCommands(editor, ingested.asset, req.clipId),
+              commands: generatedMediaCommands(editor, ingested.asset, req.clipId),
             });
             const withAsset = WorkDocumentSchema.parse(
               editor.domain.apply(work, ingested.commands),
@@ -1410,37 +938,6 @@ export class WorkbenchHostController {
       },
       { timeout: { kind: 'total', ms: GENERATE_MEDIA_TIMEOUT_MS } },
     );
-  }
-  private generatedMediaCommands(
-    editor: WorkEditor,
-    asset: AssetRecord,
-    clipId?: string,
-  ): ProposedCommand[] {
-    const { work } = editor.repo;
-    const trackKind = mediaTrackKind(asset.kind);
-    if (!trackKind) throw new Error('生成素材类型不可入轨');
-    const track = work.tracks.find((item) =>
-      clipId ? item.clips.some((clip) => clip.id === clipId) : item.kind === trackKind,
-    );
-    if (clipId && (!track || track.kind === 'audio' || track.kind === 'voice'))
-      throw new Error('生成图片需要目标画面片段');
-    const startTick = track
-      ? editor.domain
-          .resolve(work)
-          .clips.reduce(
-            (end, clip) => (clip.trackId === track.id ? Math.max(end, clip.range.endTick) : end),
-            0,
-          )
-      : 0;
-    const clip = createMediaClip(asset, '生成素材', startTick, randomUUID(), randomUUID());
-    const take = clip.takes[0];
-    if (clipId && take) return [{ type: 'add_take', clipId, take }];
-    if (track) return [{ type: 'add_clip', trackId: track.id, clip }];
-    const trackId = randomUUID();
-    return [
-      { type: 'add_track', track: { id: trackId, kind: trackKind, title: '生成素材' } },
-      { type: 'add_clip', trackId, clip },
-    ];
   }
   private sequence(action: () => Promise<void>) {
     const result = this.lifecycle.then(action);
@@ -1552,31 +1049,7 @@ export class WorkbenchHostController {
   /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节。 */
   async previewSpeechProfile(rawProfileId: unknown, rawSampleText?: unknown) {
     if (this.closed) throw new Error('工作台已关闭');
-    const profileId = IdSchema.parse(rawProfileId);
-    // NUL 不是朗读文本，经既有试听入口取消指定配置的请求。
-    if (rawSampleText === '\0') {
-      if (this.speechPreview?.profileId === profileId) this.speechPreview.abort.abort();
-      throw new Error('已停止试听');
-    }
-    const profile = this.requireSpeechProfile(profileId);
-    if (rawSampleText !== undefined && typeof rawSampleText !== 'string')
-      throw new Error('试听示例必须是文本');
-    const text = Array.from(rawSampleText?.trim().slice(0, 400) ?? '')
-      .slice(0, 200)
-      .join('');
-    this.speechPreview?.abort.abort();
-    const preview = { profileId, abort: new AbortController() };
-    this.speechPreview = preview;
-    const signal = AbortSignal.any([this.shutdown.signal, preview.abort.signal]);
-    try {
-      const { wav } = await synthesizeWithSpeechGateway(
-        { profile, text: text || defaultSpeechSample, signal },
-        this.speechGateway(),
-      );
-      return { mimeType: 'audio/wav' as const, bytes: new Uint8Array(wav) };
-    } finally {
-      if (this.speechPreview === preview) this.speechPreview = undefined;
-    }
+    return this.speech.previewProfile(rawProfileId, rawSampleText);
   }
   /** 内置预设在进程内按枚举缓存，调用方只收到独立字节副本。 */
   previewAudioPreset(rawKind: unknown, rawPresetId: unknown) {
@@ -1765,7 +1238,7 @@ export class WorkbenchHostController {
       // 同一作品的配音保持串行，切换作品可独立取消这些请求。
       const result = current.narration.then(() => {
         this.assertOpen(current, signal);
-        const { options, synthesizer } = this.narrationOptions(req, signal);
+        const { options, synthesizer } = this.speech.narrationOptions(req, signal);
         return generateNarration(
           current.editor,
           req.clipId,
@@ -1899,26 +1372,12 @@ export class WorkbenchHostController {
         }
       });
     if (req.type === 'prepare_agent_adapter') {
-      if (this.preparingAdapters.has(req.agentId)) return;
-      this.preparingAdapters.add(req.agentId);
-      this.prepareAdapterErrors.delete(req.agentId);
+      if (!this.agents.beginPrepare(req.agentId)) return;
       this.broadcast();
       try {
-        if (this.options.prepareAgentAdapter) {
-          await this.options.prepareAgentAdapter(req.agentId, this.shutdown.signal);
-        } else {
-          const dirs = await agentSearchDirs();
-          const resolution = this.resolvedAgentResolution();
-          await prepareManagedAgentAdapter(req.agentId, {
-            managedDir: resolution.managedAdaptersDir ?? join(this.config.configDir, 'agents'),
-            dirs,
-            resolveExecutable,
-            signal: this.shutdown.signal,
-          });
-        }
+        await this.agents.installAdapter(req.agentId);
         if (this.closed) return;
-        this.preparingAdapters.delete(req.agentId);
-        this.prepareAdapterErrors.delete(req.agentId);
+        this.agents.finishPrepare(req.agentId);
         await this.refreshAgentDetection();
         const shouldReconnect =
           !this.preferences.preferredAgent || this.preferences.preferredAgent.id === req.agentId;
@@ -1935,15 +1394,11 @@ export class WorkbenchHostController {
           });
         }
       } catch (error) {
-        this.preparingAdapters.delete(req.agentId);
-        this.prepareAdapterErrors.set(
-          req.agentId,
-          error instanceof Error ? error.message : String(error),
-        );
+        this.agents.failPrepare(req.agentId, error);
         this.broadcast();
         throw error;
       } finally {
-        if (this.preparingAdapters.delete(req.agentId)) {
+        if (this.agents.stopPreparing(req.agentId)) {
           this.broadcast();
         }
       }
@@ -1985,43 +1440,27 @@ export class WorkbenchHostController {
         return this.options.openPathInExplorer(directory);
       }
       case 'save_speech_profile': {
-        const previous = this.preferences.speechProfiles.find(({ id }) => id === req.profile.id);
-        const profile = previous
-          ? updateSpeechProfile(previous, req.profile, req.preserveSecret === true)
-          : req.profile;
-        const speechProfiles = previous
-          ? this.preferences.speechProfiles.map((item) => (item.id === profile.id ? profile : item))
-          : [...this.preferences.speechProfiles, profile];
-        // 只有首次新增启用配置时自动选中，保留创作者主动清除默认配置后的选择。
-        const activate =
-          !this.preferences.speechProfiles.length &&
-          profile.enabled &&
-          !this.preferences.activeSpeechProfileId;
-        this.writeConfig({
-          ...this.preferences,
-          speechProfiles,
-          ...(activate && { activeSpeechProfileId: profile.id }),
-        });
-        if (profile.driver === 'mcp_speech') this.disposeMcpSpeechClient();
+        const saved = withSavedSpeechProfile(
+          this.preferences,
+          req.profile,
+          req.preserveSecret === true,
+        );
+        this.writeConfig(saved.config);
+        if (saved.profile.driver === 'mcp_speech') this.speech.disposeMcpClient();
         this.broadcast();
         return;
       }
       case 'delete_speech_profile': {
-        const deleted = this.preferences.speechProfiles.find(({ id }) => id === req.profileId);
-        const next = {
-          ...this.preferences,
-          speechProfiles: this.preferences.speechProfiles.filter(({ id }) => id !== req.profileId),
-        };
-        if (next.activeSpeechProfileId === req.profileId) next.activeSpeechProfileId = null;
-        this.writeConfig(next);
-        if (deleted?.driver === 'mcp_speech') this.disposeMcpSpeechClient();
+        const { config, deleted } = withoutSpeechProfile(this.preferences, req.profileId);
+        this.writeConfig(config);
+        if (deleted?.driver === 'mcp_speech') this.speech.disposeMcpClient();
         this.broadcast();
         return;
       }
       case 'set_active_speech_profile': {
         const next = { ...this.preferences };
         next.activeSpeechProfileId =
-          req.profileId === null ? null : this.requireSpeechProfile(req.profileId).id;
+          req.profileId === null ? null : this.speech.requireProfile(req.profileId).id;
         this.writeConfig(next);
         this.broadcast();
         return;
@@ -2086,12 +1525,12 @@ export class WorkbenchHostController {
     if (req.type === 'refresh_agent_catalog') {
       const targets = req.agent
         ? [req.agent]
-        : this.detectedAgents.length > 0
-          ? this.detectedAgents
+        : this.agents.detectedAgents.length > 0
+          ? this.agents.detectedAgents
           : this.preferences.preferredAgent
             ? [this.preferences.preferredAgent]
             : [];
-      await this.probeMissingCatalogs(targets, true);
+      await this.agents.probeMissing(targets, true);
       return;
     }
     if (req.type === 'remove_recent_work') {
@@ -2184,7 +1623,7 @@ export class WorkbenchHostController {
       case 'align_voice_asr':
         return this.alignVoice(current, req);
       case 'insert_bgm_preset':
-        return this.insertBgm(editor, req);
+        return insertBgmPreset(editor, req);
       case 'save_recorded_voice':
         return this.saveRecordedVoice(current, req);
       case 'export_subtitles':
@@ -2218,136 +1657,10 @@ export class WorkbenchHostController {
         return this.searchMedia(current, req);
       case 'invoke_plugin_generate_media':
         return this.generateMedia(current, req);
-      case 'insert_scene_template': {
-        const before = repo.work;
-        const track = before.tracks.find((t) =>
-          req.trackId ? t.id === req.trackId : t.kind === 'main',
-        );
-        if (!track) throw new Error('找不到目标轨道');
-        const { meta, code, defaultProps } = buildSceneTemplate(req.templateId);
-        // 以调用方落点为起点。若轨道已变化，顺延到本轨首个能容纳整段的空位。
-        let startTick = req.startTick;
-        const occupied = editor.domain
-          .resolve(before)
-          .clips.filter((c) => c.trackId === track.id)
-          .sort((a, b) => a.range.startTick - b.range.startTick);
-        for (const { range } of occupied) {
-          if (startTick + meta.durationTicks <= range.startTick) break;
-          startTick = Math.max(startTick, range.endTick);
-        }
-        const id = randomUUID();
-        const relativePath = 'scenes/' + meta.id + '-' + id.slice(0, 13) + '.ts';
-        const fullPath = workPath(repo.directory, relativePath);
-        transpileCustomSceneSource(code, relativePath, meta.runtime);
-        const clip = ClipSchema.parse({
-          id,
-          title: meta.label,
-          range: { startTick, endTick: startTick + meta.durationTicks },
-          activeTakeId: 'original',
-          takes: [
-            {
-              id: 'original',
-              label: meta.label,
-              payload: {
-                kind: 'custom_scene',
-                path: relativePath,
-                runtime: meta.runtime,
-                templateId: meta.id,
-                props: defaultProps,
-              },
-            },
-          ],
-        });
-        let created = false;
-        try {
-          editor.command([{ type: 'add_clip', trackId: track.id, clip }], () => {
-            mkdirSync(dirname(fullPath), { recursive: true });
-            createFileAtomic(fullPath, code);
-            created = true;
-          });
-        } catch (error) {
-          // 清单提交失败时移除本次新文件；提交成功后的撤销保留源码，以供重做。
-          if (created && repo.work === before) unlinkSync(workPath(repo.directory, relativePath));
-          throw error;
-        }
-        return;
-      }
-      case 'insert_sfx': {
-        const before = repo.work;
-        const { meta, wav, durationTicks, sha256 } = synthesizeSfxPreset(req.sfxId);
-        const existingTrack = req.trackId
-          ? before.tracks.find((t) => t.id === req.trackId)
-          : before.tracks.find((t) => t.kind === 'audio');
-        if (req.trackId && (!existingTrack || existingTrack.kind !== 'audio')) {
-          throw new Error('找不到目标音频轨道');
-        }
-        const trackId = existingTrack?.id ?? 'track-sfx-' + randomUUID().slice(0, 8);
-        const commands: WorkCommand[] = [];
-        if (!existingTrack) {
-          commands.push({
-            type: 'add_track',
-            track: { id: trackId, kind: 'audio', title: '音效轨' },
-          });
-        }
-        // 相同指纹的内置音效复用已登记素材，避免重复落盘多份一致 WAV。
-        const existingAsset = before.assets.find(
-          (asset) => asset.kind === 'audio' && asset.sha256 === sha256,
-        );
-        const assetId = existingAsset?.id ?? 'sfx-' + meta.id + '-' + sha256.slice(0, 8);
-        const relativePath = 'assets/sfx-' + meta.id + '-' + sha256.slice(0, 8) + '.wav';
-        let needsWrite = false;
-        if (!existingAsset) {
-          const asset = AssetRecordSchema.parse({
-            id: assetId,
-            kind: 'audio',
-            sha256,
-            durationTicks,
-            location: { kind: 'archived', path: relativePath },
-            licenseStatus: 'owned',
-          });
-          commands.push({ type: 'register_asset', asset });
-          needsWrite = true;
-        }
-        let startTick = req.startTick;
-        if (existingTrack) {
-          const occupied = editor.domain
-            .resolve(before)
-            .clips.filter((c) => c.trackId === existingTrack.id)
-            .sort((a, b) => a.range.startTick - b.range.startTick);
-          for (const { range } of occupied) {
-            if (startTick + durationTicks <= range.startTick) break;
-            startTick = Math.max(startTick, range.endTick);
-          }
-        }
-        const clip = ClipSchema.parse({
-          id: randomUUID(),
-          title: '音效 · ' + meta.label,
-          range: { startTick, endTick: startTick + durationTicks },
-          activeTakeId: 'original',
-          takes: [
-            {
-              id: 'original',
-              label: meta.label,
-              payload: { kind: 'media', assetId, stream: 'audio' },
-            },
-          ],
-        });
-        commands.push({ type: 'add_clip', trackId, clip });
-        const fullPath = workPath(repo.directory, relativePath);
-        let written = false;
-        try {
-          editor.command(commands, () => {
-            if (!needsWrite) return;
-            mkdirSync(dirname(fullPath), { recursive: true });
-            createFileAtomic(fullPath, wav);
-            written = true;
-          });
-        } catch (error) {
-          if (written && repo.work === before) unlinkSync(fullPath);
-          throw error;
-        }
-        return;
-      }
+      case 'insert_scene_template':
+        return insertSceneTemplate(editor, req);
+      case 'insert_sfx':
+        return insertSfxPreset(editor, req);
       case 'start_export': {
         const run = this.options.exportWork;
         if (!run) throw new Error('导出编码器尚未接通');
@@ -2397,21 +1710,21 @@ export class WorkbenchHostController {
         return current.acp.interactions.respondClarification(req.requestId, req.answers);
       case 'set_session_config': {
         const targetAgent = req.agent;
-        const active = this.effectiveAgent();
+        const active = this.agents.effectiveAgent();
         const switching =
           Boolean(targetAgent) &&
           (!active || agentCacheKey(targetAgent as PreferredAgent) !== agentCacheKey(active));
         if (targetAgent && switching) {
           // 跨通道点选模型时：先乐观更新目标通道缓存，再原子切通道，后台预热会自动应用该模型。
           const key = agentCacheKey(targetAgent);
-          const cached = this.agentCache.configs[key];
+          const cached = this.agents.configs[key];
           if (cached?.length) {
             const updated = cached.map((item) =>
               item.id === req.id && item.options.some((o) => o.id === req.value)
                 ? { ...item, value: req.value, options: [...item.options] }
                 : { ...item, options: [...item.options] },
             );
-            this.saveAgentConfigs(targetAgent, updated);
+            this.agents.saveConfigs(targetAgent, updated);
           }
           await this.dispatch({ type: 'set_preferred_agent', preferredAgent: targetAgent });
           return;
@@ -2424,7 +1737,7 @@ export class WorkbenchHostController {
     this.closed = true;
     this.invalidateUpdateCheck();
     this.shutdown.abort();
-    this.disposeMcpSpeechClient();
+    this.speech.disposeMcpClient();
     this.pluginHost.dispose();
     return this.sequence(async () => {
       try {

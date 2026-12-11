@@ -185,8 +185,9 @@ function layout(ctx) {
   const entry = ease(progress / 0.14);
   const alpha = Math.min(entry, ease((1 - progress) / 0.14));
   const margin = width * 0.06;
+  // 顶部留白避开宽银幕默认黑边（9.5%），叠加电影黑边时邮戳与片名不压线。
   let x = margin;
-  let y = height * 0.08;
+  let y = height * 0.125;
   if (props.placement === 'center') {
     x = (width - w * unit) / 2;
     y = (height - h * unit) / 2;

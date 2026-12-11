@@ -14,6 +14,7 @@ import { isDarkBackground } from './theme.js';
 import { clamp, hashStableSeed, sampleSpring } from './math-sampling.js';
 import { FORMULA_STYLE } from './formula-style.js';
 import { escapeMarkup as escape } from './escape-markup.js';
+import { IDENTITY_COLOR_MATRIX } from './color-grade.js';
 
 type Theme = EvaluatedFrame['theme'];
 const attrs = (b: Box) => `x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}"`;
@@ -317,6 +318,23 @@ function composite(
   id: string,
 ): string {
   switch (effect.kind) {
+    case 'color_grade': {
+      const identity = effect.matrix.every((value, i) => value === IDENTITY_COLOR_MATRIX[i]);
+      const graded = identity
+        ? content
+        : `<defs><filter id="${id}cg" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="${effect.matrix.join(' ')}"/></filter></defs><g filter="url(#${id}cg)">${content}</g>`;
+      if (effect.vignette === 0) return graded;
+      const gradient = `<radialGradient id="${id}vg" r="70%"><stop offset="36%" stop-color="black" stop-opacity="0"/><stop offset="100%" stop-color="black" stop-opacity="${effect.vignette}"/></radialGradient>`;
+      return (
+        graded +
+        `<defs>${gradient}</defs>` +
+        clipTo(
+          id + 'vbox',
+          layer.box,
+          rect(layer.box, `fill="url(#${id}vg)" pointer-events="none"`),
+        )
+      );
+    }
     case 'zoom': {
       const { scale, center: c } = effect;
       return `<g transform="matrix(${scale} 0 0 ${scale} ${c.x * (1 - scale)} ${c.y * (1 - scale)})">${content}</g>`;

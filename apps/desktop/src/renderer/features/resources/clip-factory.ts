@@ -7,10 +7,18 @@ import {
   type ElementClipKind,
   type TrackView,
 } from '../../shared/model';
-import { ClipSchema, type WorkCommand } from '@linetest/contracts';
+import {
+  ClipSchema,
+  COLOR_GRADE_PRESETS,
+  type ColorGradePresetId,
+  type WorkCommand,
+} from '@linetest/contracts';
 
 export const CLIP_NAMES = ELEMENT_CLIP_NAMES;
 export const VISUAL_EFFECT_NAMES = {
+  ...(Object.fromEntries(
+    COLOR_GRADE_PRESETS.map(({ id, label }) => [`grade_${id}`, label]),
+  ) as Record<`grade_${ColorGradePresetId}`, string>),
   zoom: '镜头放大',
   focus: '聚光',
   cursor: '光标强调',
@@ -50,7 +58,7 @@ export function addClip(
   };
 }
 
-export function addEffect(kind: EffectPresetKind, clip: ClipView, id: string): WorkCommand {
+export function addEffect(kind: EffectPresetKind, clip: ClipView, id: string) {
   return buildAddEffectCommand(kind, clip, id);
 }
 

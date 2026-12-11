@@ -392,7 +392,31 @@ const PREVIEWS = {
   ),
 };
 
+/** 三块并排色样依次表示暗部、中间调和高光，随工作台的明暗主题取色。 */
+function gradeSwatches(shadow: string, midtone: string, highlight: string) {
+  return (
+    <g stroke="none">
+      {[shadow, midtone, highlight].map((token, index) => (
+        <rect
+          key={token}
+          x={15 + 20 * index}
+          y="8"
+          width="18"
+          height="22"
+          rx="3"
+          fill={`var(--ui-${token})`}
+        />
+      ))}
+    </g>
+  );
+}
+
 const EFFECT_PREVIEWS: Record<EffectPresetKind, React.ReactNode> = {
+  grade_coastal_film: gradeSwatches('accent', 'main-track', 'warning'),
+  grade_golden_hour: gradeSwatches('danger', 'warning', 'main-track'),
+  grade_fuji_fresh: gradeSwatches('main-track', 'success', 'muted'),
+  grade_cinematic_teal: gradeSwatches('success', 'accent', 'warning'),
+  grade_night_glow: gradeSwatches('audio', 'overlay', 'accent'),
   zoom: (
     <>
       <rect x="18" y="6" width="52" height="26" rx="4" opacity=".35" />

@@ -1,12 +1,26 @@
-import { DesktopRequestSchema, SCENE_TEMPLATE_CATALOG } from '@linetest/contracts';
-import { expect, it } from 'vitest';
+import {
+  COLOR_GRADE_PRESETS,
+  DesktopRequestSchema,
+  SCENE_TEMPLATE_CATALOG,
+} from '@linetest/contracts';
+import { isValidElement, type ComponentProps } from 'react';
+import { jsxDEV } from 'react/jsx-dev-runtime';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it, vi } from 'vitest';
 import { ComponentsTab } from '../ComponentsTab';
 import { EffectsTab } from '../EffectsTab';
 import { TransitionsTab } from '../TransitionsTab';
 import { AudioTab } from '../AudioTab';
-import { TRANSITIONS } from '../../../shared/model';
+import {
+  buildAddEffectCommand,
+  peekActiveTimelineDrag,
+  TIMELINE_DRAG_MIME,
+  TRANSITIONS,
+} from '../../../shared/model';
 import { addClip } from '../clip-factory';
 import { renderActions, resourceProps } from './resource-fixture';
+
+vi.mock('react/jsx-dev-runtime', { spy: true });
 
 it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', () => {
   const props = resourceProps();
@@ -208,7 +222,7 @@ it('首条叠加轨占用时，透明包装可投到播放头处空闲的第二�
   });
 });
 
-it('特效抽屉按分组展示八种视觉特效，未选片段或锁定片段时禁用', () => {
+it('特效抽屉按分组展示视觉特效，未选片段或锁定片段时禁用', () => {
   const props = resourceProps();
   const idle = renderActions(<EffectsTab {...props} />);
   expect(() => idle.click('镜头放大')).toThrow();
@@ -219,8 +233,26 @@ it('特效抽屉按分组展示八种视觉特效，未选片段或锁定片段�
   const cards = Array.from(
     active.html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
-  expect(cards).toHaveLength(8);
+  expect(cards).toHaveLength(13);
+  expect(active.html).toContain('<h3>电影调色</h3>');
   for (const [, , body] of cards) expect(body).toContain('<svg');
+  for (const { label, id } of COLOR_GRADE_PRESETS) {
+    active.click(label);
+    expect(DesktopRequestSchema.parse(props.send.mock.lastCall?.[0])).toMatchObject({
+      type: 'command',
+      command: {
+        type: 'add_effect',
+        clipId: clip.id,
+        effect: {
+          kind: 'color_grade',
+          preset: id,
+          intensity: 1,
+          range: { startTick: 0, endTick: clip.range.endTick - clip.range.startTick },
+        },
+      },
+    });
+  }
+  expect(() => active.click('同步到全部主画')).toThrow();
   for (const [label, effect] of [
     ['镜头放大', { kind: 'zoom', enterFraction: 0.22, exitFraction: 0.22 }],
     ['聚光', { kind: 'focus', enterFraction: 0.22, exitFraction: 0.22 }],
@@ -236,6 +268,156 @@ it('特效抽屉按分组展示八种视觉特效，未选片段或锁定片段�
   }
   const locked = { ...clip, locks: { ...clip.locks, locked: true } };
   expect(() => renderActions(<EffectsTab {...props} clip={locked} />).click('镜头放大')).toThrow();
+});
+
+it('切换调色一次移除全部旧调色，其他特效留在原片段', () => {
+  const props = resourceProps();
+  const clip = addClip('code_stepper', 'main', 60000, 'shot').clip;
+  const grade = { ...buildAddEffectCommand('grade_fuji_fresh', clip, 'first').effect };
+  const zoom = buildAddEffectCommand('zoom', clip, 'zoom').effect;
+  const selected = { ...clip, effects: [grade, zoom, { ...grade, id: 'second' }] };
+  renderActions(<EffectsTab {...props} clip={selected} />).click('落日余晖');
+  expect(props.send).toHaveBeenCalledTimes(1);
+  expect(DesktopRequestSchema.parse(props.send.mock.lastCall?.[0])).toMatchObject({
+    type: 'commands',
+    commands: [
+      { type: 'remove_effect', clipId: 'shot', effectId: 'first' },
+      { type: 'remove_effect', clipId: 'shot', effectId: 'second' },
+      {
+        type: 'add_effect',
+        clipId: 'shot',
+        effect: { kind: 'color_grade', preset: 'golden_hour', intensity: 1 },
+      },
+    ],
+  });
+});
+
+it('同步沿用源调色和微调，按各主画时长批量替换并跳过定稿、元素锁及叠加轨', () => {
+  const props = resourceProps();
+  const clip = addClip('code_stepper', 'main', 0, 'source').clip;
+  const grade = {
+    kind: 'color_grade',
+    id: 'sample',
+    preset: 'night_glow',
+    intensity: 0.6,
+    exposure: 0.15,
+    contrast: -0.1,
+    saturation: 0.2,
+    temperature: -0.1,
+    vignette: 0.1,
+    range: { startTick: 100, endTick: 2000 },
+    targetElementId: 'source-object',
+  } as const;
+  const selected = { ...clip, effects: [grade], locks: { locked: true, elementIds: [] } };
+  const target = {
+    ...clip,
+    id: 'target',
+    range: { startTick: 5000, endTick: 75000 },
+    effects: [{ ...grade, id: 'old' }],
+  };
+  const other = { ...clip, id: 'other', range: { startTick: 75000, endTick: 100000 } };
+  const protectedClip = {
+    ...target,
+    id: 'protected',
+    locks: { locked: false, elementIds: ['old'] },
+  };
+  const locked = { ...selected, id: 'locked' };
+  const view = {
+    ...props.view,
+    work: {
+      ...props.view.work,
+      tracks: props.view.work.tracks.map((track) => ({
+        ...track,
+        clips:
+          track.kind === 'main'
+            ? [selected, locked, protectedClip, target, other]
+            : [{ ...target, id: track.id + '-clip' }],
+      })),
+    },
+  };
+  renderActions(<EffectsTab {...props} view={view} clip={selected} />).click('同步到全部主画');
+  expect(props.send).toHaveBeenCalledTimes(1);
+  const request = DesktopRequestSchema.parse(props.send.mock.lastCall?.[0]);
+  if (request.type !== 'commands') throw Error('应一次提交全部主画调色');
+  const settings = {
+    kind: grade.kind,
+    preset: grade.preset,
+    intensity: grade.intensity,
+    exposure: grade.exposure,
+    contrast: grade.contrast,
+    saturation: grade.saturation,
+    temperature: grade.temperature,
+    vignette: grade.vignette,
+  };
+  expect(request.commands).toEqual([
+    { type: 'remove_effect', clipId: target.id, effectId: 'old' },
+    {
+      type: 'add_effect',
+      clipId: target.id,
+      effect: { ...settings, id: expect.any(String), range: { startTick: 0, endTick: 70000 } },
+    },
+    {
+      type: 'add_effect',
+      clipId: other.id,
+      effect: { ...settings, id: expect.any(String), range: { startTick: 0, endTick: 25000 } },
+    },
+  ]);
+  const ids = request.commands.flatMap((cmd) => (cmd.type === 'add_effect' ? [cmd.effect.id] : []));
+  expect(new Set([grade.id, ...ids]).size).toBe(3);
+  expect(() =>
+    renderActions(<EffectsTab {...resourceProps('preview')} clip={selected} />).click(
+      '同步到全部主画',
+    ),
+  ).toThrow();
+  expect(() =>
+    renderActions(<EffectsTab {...props} clip={protectedClip} />).click('海风胶片'),
+  ).toThrow();
+});
+
+it('五套调色可在未选片段时拖动，落点生成单条铺满目标片段的命令', () => {
+  const factory = vi.mocked(jsxDEV);
+  factory.mockClear();
+  renderToStaticMarkup(<EffectsTab {...resourceProps()} />);
+  const hosts = factory.mock.results
+    .map(({ value }) => value)
+    .filter(
+      (el) => isValidElement<ComponentProps<'div'>>(el) && el.type === 'div' && el.props.draggable,
+    );
+  const target = addClip('terminal_box', 'main', 60000, 'target').clip;
+  for (const { id } of COLOR_GRADE_PRESETS) {
+    const kind = `grade_${id}` as const;
+    const host = hosts.find((el) => el.key === kind);
+    if (
+      !isValidElement<ComponentProps<'div'>>(host) ||
+      !host.props.onDragStart ||
+      !host.props.onDragEnd
+    )
+      throw Error('缺少调色拖拽事件');
+    const dataTransfer = { setData: vi.fn() };
+    Reflect.apply(host.props.onDragStart, undefined, [{ dataTransfer }]);
+    try {
+      const payload = peekActiveTimelineDrag();
+      expect(dataTransfer.setData).toHaveBeenCalledWith(
+        TIMELINE_DRAG_MIME,
+        JSON.stringify({ kind: 'effect', effectKind: kind }),
+      );
+      if (payload?.kind !== 'effect') throw Error('缺少特效拖拽载荷');
+      expect(buildAddEffectCommand(payload.effectKind, target, 'drop')).toEqual({
+        type: 'add_effect',
+        clipId: target.id,
+        effect: {
+          id: 'drop',
+          kind: 'color_grade',
+          preset: id,
+          intensity: 1,
+          range: { startTick: 0, endTick: 240000 },
+        },
+      });
+    } finally {
+      Reflect.apply(host.props.onDragEnd, undefined, []);
+    }
+    expect(peekActiveTimelineDrag()).toBeUndefined();
+  }
 });
 
 it('转场抽屉同轨相接时可添加九种转场，无相邻片段时禁用', () => {

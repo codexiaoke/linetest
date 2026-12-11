@@ -31,6 +31,8 @@ export interface ResourcePanelProps {
   tick: number;
   seek: (frame: number) => void;
   select: (id: string, frame: number) => void;
+  assetAnalysis?: WorkbenchSnapshot['assetAnalysis'] | undefined;
+  openRecognitionSettings?: (() => void) | undefined;
   onOpenCapture?: () => void;
   plugins?: WorkbenchSnapshot['plugins'];
   speechProfiles?: WorkbenchSnapshot['speechProfiles'];

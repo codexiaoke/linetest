@@ -27,6 +27,7 @@ import {
 } from '../../shared/model';
 import { Button, Icon, SegmentedControl, Slider, Switch } from '../../shared/ui';
 import { addEffect, EFFECT_NAMES } from './clip-factory';
+import { AssetAnalysisBadge, AssetAnalysisDetail } from './AssetAnalysis';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { useAudioPreview } from './useAudioPreview';
 import s from './AudioTab.module.css';
@@ -374,9 +375,17 @@ function DuckingControls({ view, send }: Pick<ResourcePanelProps, 'view' | 'send
 }
 
 /** 音频抽屉管理音乐音效和人声素材的试听、入轨及混音。 */
-export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
+export function AudioTab({
+  view,
+  clip,
+  tick,
+  send,
+  assetAnalysis,
+  openRecognitionSettings,
+}: ResourcePanelProps) {
   const [section, setSection] = useState<AudioSection>('assets');
   const [category, setCategory] = useState<AudioCategory>('music');
+  const [expanded, setExpanded] = useState<string>();
   const preview = useAudioPreview();
   const editable = view.status === 'base';
   const audioTrack = view.work.tracks.find((t) => t.kind === mediaTrackKind('audio'));
@@ -473,6 +482,7 @@ export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
               const title =
                 category === 'voice' ? (voiceLabels.get(asset.id) ?? fileName) : fileName;
               const durationTicks = asset.durationTicks ?? 4 * TICKS_PER_SECOND;
+              const analysis = assetAnalysis?.[asset.id];
               return (
                 <div className={s.trackRow} key={asset.id} data-category={category}>
                   <div
@@ -536,6 +546,19 @@ export function AudioTab({ view, clip, tick, send }: ResourcePanelProps) {
                   >
                     <Icon icon={Add01Icon} size={14} />
                   </Button>
+                  <AssetAnalysisBadge
+                    asset={asset}
+                    analysis={analysis}
+                    send={send}
+                    expanded={expanded === asset.id}
+                    toggle={() => setExpanded(expanded === asset.id ? undefined : asset.id)}
+                  />
+                  {expanded === asset.id && analysis?.status === 'done' && (
+                    <AssetAnalysisDetail
+                      key={asset.sha256}
+                      {...{ asset, view, tick, send, analysis, openRecognitionSettings }}
+                    />
+                  )}
                 </div>
               );
             })}

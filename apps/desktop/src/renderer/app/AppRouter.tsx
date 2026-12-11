@@ -100,6 +100,7 @@ function DesktopRoutes({ snapshot, send, report, session }: Props) {
               report={report}
               session={session}
               openSettings={openSettings}
+              openRecognitionSettings={() => void navigate(ROUTES.settings + '/recognition')}
               captureOpen={search === '?capture=1'}
               onCaptureOpenChange={(open) =>
                 void navigate(open ? capturePath : ROUTES.workbench, { replace: true })

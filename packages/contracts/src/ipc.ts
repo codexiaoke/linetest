@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AssetAnalysisStatusSchema } from './analysis.js';
+import { AssetAnalysisStatusSchema, type AssetUnderstandingDetail } from './analysis.js';
 import { AcpSessionSchema, CanvasSelectionContextSchema, SessionConfigItemSchema } from './acp.js';
 import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
 import { WorkCommandSchema } from './commands.js';
@@ -821,6 +821,11 @@ export interface DesktopBridgeApi {
   readCaptureEvents?(assetId: string): Promise<CaptureEvents>;
   /** 只按当前作品登记 ID 读取，失效引用或不可读的文件会被拒绝。 */
   readAsset?(assetId: string): Promise<{ mimeType: string; bytes: Uint8Array }>;
+  /** 读取登记素材的镜头与句段；展开详情时可同时取回关键帧。 */
+  readAssetUnderstanding?(
+    assetId: string,
+    includeKeyframes?: boolean,
+  ): Promise<AssetUnderstandingDetail>;
   /** 读取当前作品已就绪视频代理的 v2 帧映射与原件分辨率索引；未就绪或失效时拒绝。 */
   readVideoProxyIndex?(assetId: string): Promise<VideoProxyIndex>;
   /** 渲染进程遇到代理永久解码失败时通知主进程强制复核代理指纹；无效或过期上报静默忽略。 */

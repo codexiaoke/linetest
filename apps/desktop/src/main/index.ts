@@ -333,6 +333,7 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:snapshot');
   ipcMain.removeHandler('workbench:dispatch');
   ipcMain.removeHandler('workbench:asset');
+  ipcMain.removeHandler('workbench:asset-understanding');
   ipcMain.removeHandler('workbench:video-proxy-index');
   ipcMain.removeHandler('workbench:report-proxy-decode-failure');
   ipcMain.removeHandler('workbench:project-cover');
@@ -488,6 +489,13 @@ if (!app.requestSingleInstanceLock()) {
         authorize(event);
         return host.readAsset(raw);
       });
+      ipcMain.handle(
+        'workbench:asset-understanding',
+        (event, raw: unknown, includeKeyframes: unknown) => {
+          authorize(event);
+          return host.readAssetUnderstanding(raw, includeKeyframes);
+        },
+      );
       ipcMain.handle('workbench:video-proxy-index', (event, raw: unknown) => {
         authorize(event);
         return host.readVideoProxyIndex(raw);

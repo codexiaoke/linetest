@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   AspectRatioSchema,
   AssetBinarySchema,
+  AssetUnderstandingDetailSchema,
   BgmPresetIdSchema,
   CaptureEventsSchema,
   CaptureWindowSchema,
@@ -39,6 +40,14 @@ const bridge: DesktopBridgeApi = {
   async readAsset(assetId) {
     const raw: unknown = await ipcRenderer.invoke('workbench:asset', IdSchema.parse(assetId));
     return AssetBinarySchema.parse(raw);
+  },
+  async readAssetUnderstanding(assetId, includeKeyframes = true) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:asset-understanding',
+      IdSchema.parse(assetId),
+      includeKeyframes,
+    );
+    return AssetUnderstandingDetailSchema.parse(raw);
   },
   async readVideoProxyIndex(assetId) {
     const raw: unknown = await ipcRenderer.invoke(

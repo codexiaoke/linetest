@@ -9,6 +9,7 @@ import {
   useEditorSession,
   workKey,
   AssetReaderContext,
+  AssetUnderstandingContext,
   AssetCache,
   AudioPreviewBridge,
   AudioPreviewBridgeContext,
@@ -122,21 +123,23 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
           <CaptureBridgeContext.Provider value={capture}>
             <SceneBridgeContext.Provider value={sceneBridge}>
               <AssetReaderContext.Provider value={cache}>
-                <WorkbenchRoot snapshot={snapshot} hud={hud}>
-                  {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
-                  {!hud &&
-                    (snapshot ? (
-                      <AppRouter
-                        session={session}
-                        snapshot={snapshot}
-                        send={send}
-                        report={report}
-                      />
-                    ) : (
-                      <StartupSplash error={error} onReload={() => window.location.reload()} />
-                    ))}
-                  <ErrorBanner />
-                </WorkbenchRoot>
+                <AssetUnderstandingContext.Provider value={bridge.readAssetUnderstanding}>
+                  <WorkbenchRoot snapshot={snapshot} hud={hud}>
+                    {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
+                    {!hud &&
+                      (snapshot ? (
+                        <AppRouter
+                          session={session}
+                          snapshot={snapshot}
+                          send={send}
+                          report={report}
+                        />
+                      ) : (
+                        <StartupSplash error={error} onReload={() => window.location.reload()} />
+                      ))}
+                    <ErrorBanner />
+                  </WorkbenchRoot>
+                </AssetUnderstandingContext.Provider>
               </AssetReaderContext.Provider>
             </SceneBridgeContext.Provider>
           </CaptureBridgeContext.Provider>

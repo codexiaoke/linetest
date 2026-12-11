@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+  normalizeTranscriptText,
   AssetAnalysisStatusSchema,
   AssetUnderstandingSchema,
   AudioAnalysisResultSchema,
@@ -103,4 +104,10 @@ it('已完成素材可单独转写，口播录音可标明无需转写', () => {
       }).success,
     ).toBe(true);
   }
+});
+
+it('台词搜索统一全半角、大小写、空白与标点，保留无点小写 i 的区别', () => {
+  expect(normalizeTranscriptText(' Ｓtraße； ΟΣ？')).toBe(normalizeTranscriptText('STRASSE ος'));
+  expect(normalizeTranscriptText(' 小孔， 成像！')).toBe('小孔成像');
+  expect(normalizeTranscriptText('ı')).not.toBe(normalizeTranscriptText('I'));
 });

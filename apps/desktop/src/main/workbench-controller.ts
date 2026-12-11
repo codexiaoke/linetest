@@ -1059,6 +1059,14 @@ export class WorkbenchHostController {
     const directory = this.authorizeCoverDirectory(kind, IdSchema.parse(rawDirectory));
     return this.covers.readCover(kind, directory);
   }
+  /** 固定只读桥只接受当前作品的登记 ID，关键帧使用服务已核验的缓存键。 */
+  async readAssetUnderstanding(raw: unknown, includeKeyframes: unknown = true) {
+    const id = IdSchema.parse(raw);
+    if (typeof includeKeyframes !== 'boolean') throw new Error('关键帧读取选项无效');
+    await this.lifecycle;
+    if (!this.current || this.closed) throw new Error('请先打开作品');
+    return this.current.analysis.readDetail(id, includeKeyframes);
+  }
   /** 正式素材按清单寻址；待审配音仅在工作台正在试看该卡时可读取。 */
   async readAsset(raw: unknown) {
     const id = IdSchema.parse(raw);

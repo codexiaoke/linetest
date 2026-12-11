@@ -17,6 +17,7 @@ import * as wav from '../speech-recognition-wav.js';
 import * as images from '../asset-analysis-images.js';
 import { AssetAnalysisCache, ANALYZER_REVISION } from '../asset-analysis-cache.js';
 import {
+  AssetUnderstandingDetailSchema,
   DEFAULT_SPEECH_RECOGNITION_SUMMARY,
   type AssetRecord,
   type AssetUnderstanding,
@@ -631,4 +632,54 @@ it.skipIf(!testFfmpeg)('视频轨缺少 duration 的容器在 EOF 准确报告�
   await expect(
     images.extractSourceFrames(testFfmpeg, path, [3], undefined, new AbortController().signal),
   ).rejects.toThrow('抽帧时间超出素材画面时长');
+});
+
+it.skipIf(!testFfmpeg)(
+  '抽屉只投影镜头与台词，坏帧和缺帧不遮住其余结果，读取不会重新排队',
+  async () => {
+    const root = rootDir(),
+      f = setup(root);
+    const path = join(root, 'drawer.mp4');
+    makeAnalysisVideo(path);
+    const asset = record(path, 'drawer', 'video');
+    Object.assign(f.config, { configured: true, driver: 'mcp' });
+    const line = { text: '合成台词', startTick: 0, endTick: 60000 };
+    f.transcribe.mockResolvedValueOnce({
+      protocol: 'linetest-asr/1',
+      engine: { name: path, model: join(root, 'model') },
+      segments: [{ ...line, words: [{ ...line }] }],
+    });
+    await expect(f.service.readDetail('unknown', true)).rejects.toThrow('素材未登记');
+    f.service.reconcile([asset]);
+    await expect(f.service.readDetail(asset.id, true)).rejects.toThrow('尚未完成');
+    await f.service.settled();
+    const detail = await f.service.readDetail(asset.id, true);
+    expect(AssetUnderstandingDetailSchema.safeParse(detail).success).toBe(true);
+    expect(detail.transcript).toEqual({ status: 'done', segments: [line] });
+    expect(detail.shots).toHaveLength(2);
+    expect(detail.shots.every((shot) => shot.jpeg instanceof Uint8Array)).toBe(true);
+    const text = await f.service.readDetail(asset.id, false);
+    expect(text.shots.every((shot) => !('jpeg' in shot))).toBe(true);
+    expect(JSON.stringify(text)).not.toMatch(/keyframes|drawer\.mp4|model|words|sha256|engine/);
+    const dir = dirname(cacheFile(f.directory, asset));
+    writeFileSync(join(dir, 'keyframes', 'shot-0000.jpg'), '坏图');
+    const partial = await f.service.readDetail(asset.id, true);
+    expect(partial.shots[0]?.jpeg).toBeNull();
+    expect(partial.shots[1]?.jpeg).toBeInstanceOf(Uint8Array);
+    rmSync(dir, { recursive: true });
+    const missing = await f.service.readDetail(asset.id, true);
+    expect(missing.shots.map((shot) => shot.jpeg)).toEqual([null, null]);
+    expect(missing.transcript).toEqual(detail.transcript);
+    expect(f.service.status(asset.id)?.status).toBe('done');
+  },
+);
+
+it('宿主详情读取拒绝非法参数、陌生素材和已关闭的作品', async () => {
+  await withMediaWork(async (host) => {
+    await expect(host.readAssetUnderstanding('')).rejects.toThrow();
+    await expect(host.readAssetUnderstanding('missing', 'true')).rejects.toThrow('读取选项无效');
+    await expect(host.readAssetUnderstanding('missing')).rejects.toThrow('素材未登记');
+    await host.dispatch({ type: 'close_work' });
+    await expect(host.readAssetUnderstanding('missing')).rejects.toThrow('打开作品');
+  });
 });

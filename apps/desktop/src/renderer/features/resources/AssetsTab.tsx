@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from 'react';
+import { Fragment, useContext, useEffect, useState } from 'react';
 import {
   createMediaClip,
   mediaTrackKind,
@@ -15,7 +15,9 @@ import {
 } from '../../shared/model';
 import { AssetReaderContext } from '../../shared/state';
 import { Button, Icon, SegmentedControl } from '../../shared/ui';
+import { AssetAnalysisBadge, AssetAnalysisDetail } from './AssetAnalysis';
 import type { ResourcePanelProps } from './ResourcePanel';
+import { TranscriptSearch } from './TranscriptSearch';
 import { OnlineMediaPanel } from './OnlineMediaPanel';
 import s from './AssetsTab.module.css';
 
@@ -75,7 +77,16 @@ function AssetThumbnail({ asset }: { asset: AssetRecord }) {
 }
 
 /** 素材抽屉以双列缩略图网格展示视觉素材与录屏；音频归入音频面板，授权与出处归入批注审校。 */
-export function AssetsTab({ view, send, tick, onOpenCapture, plugins }: ResourcePanelProps) {
+export function AssetsTab({
+  view,
+  send,
+  tick,
+  onOpenCapture,
+  plugins,
+  assetAnalysis,
+  openRecognitionSettings,
+}: ResourcePanelProps) {
+  const [expanded, setExpanded] = useState<string>();
   const [filter, setFilter] = useState<AssetFilter>('all');
   const editable = view.status === 'base';
   const captureSupported = isMacPlatform();
@@ -105,6 +116,7 @@ export function AssetsTab({ view, send, tick, onOpenCapture, plugins }: Resource
 
   return (
     <>
+      <TranscriptSearch {...{ view, tick, send, assetAnalysis }} />
       <div className={s.toolbar}>
         <Button
           variant="primary"
@@ -163,68 +175,83 @@ export function AssetsTab({ view, send, tick, onOpenCapture, plugins }: Resource
             const kind = mediaTrackKind(asset.kind);
             const track = view.work.tracks.find((t) => t.kind === kind);
             const durationTicks = asset.durationTicks ?? 4 * TICKS_PER_SECOND;
+            const analysis = assetAnalysis?.[asset.id];
             return (
-              <article
-                className={s.tile}
-                key={asset.id}
-                draggable={editable && Boolean(track && kind)}
-                onDragStart={(e) => {
-                  if (!editable || !track || !kind) return;
-                  writeTimelineDrag(e.dataTransfer, {
-                    kind: 'asset',
-                    assetId: asset.id,
-                    title,
-                    preferredTrackKind: kind,
-                    durationTicks,
-                  });
-                }}
-                onDragEnd={() => clearActiveTimelineDrag()}
-              >
-                <div className={s.thumb}>
-                  <AssetThumbnail asset={asset} />
-                  <span className={s.kindTag} data-capture={capture || undefined}>
-                    {capture ? '录屏' : MEDIA_TYPES[asset.kind]}
-                  </span>
-                  {asset.durationTicks !== undefined && (
-                    <span className={s.duration}>{timecode(asset.durationTicks)}</span>
-                  )}
-                  <Button
-                    iconOnly
-                    className={s.insertBtn}
-                    aria-label={'插入时间轴：' + title}
-                    title="插入时间轴"
-                    disabled={!editable || !track || !kind}
-                    onClick={() =>
-                      track &&
-                      kind &&
-                      void insertClipNonOverlapping(
-                        view,
-                        send,
-                        kind,
-                        tick,
-                        durationTicks,
-                        (resolvedStart) =>
-                          createMediaClip(
-                            asset,
-                            title,
-                            resolvedStart,
-                            crypto.randomUUID(),
-                            crypto.randomUUID(),
-                          ),
-                        track.id,
-                      )
-                    }
-                  >
-                    <Icon icon={Add01Icon} size={13} />
-                  </Button>
-                </div>
-                <div className={s.caption}>
-                  <strong title={title + ' · ' + asset.location.path}>{title}</strong>
-                  {asset.licenseStatus === 'unconfirmed' && (
-                    <span className={s.licenseDot} title="授权待确认" aria-label="授权待确认" />
-                  )}
-                </div>
-              </article>
+              <Fragment key={asset.id}>
+                <article
+                  className={s.tile}
+                  draggable={editable && Boolean(track && kind)}
+                  onDragStart={(e) => {
+                    if (!editable || !track || !kind) return;
+                    writeTimelineDrag(e.dataTransfer, {
+                      kind: 'asset',
+                      assetId: asset.id,
+                      title,
+                      preferredTrackKind: kind,
+                      durationTicks,
+                    });
+                  }}
+                  onDragEnd={() => clearActiveTimelineDrag()}
+                >
+                  <div className={s.thumb}>
+                    <AssetThumbnail asset={asset} />
+                    <span className={s.kindTag} data-capture={capture || undefined}>
+                      {capture ? '录屏' : MEDIA_TYPES[asset.kind]}
+                    </span>
+                    {asset.durationTicks !== undefined && (
+                      <span className={s.duration}>{timecode(asset.durationTicks)}</span>
+                    )}
+                    <Button
+                      iconOnly
+                      className={s.insertBtn}
+                      aria-label={'插入时间轴：' + title}
+                      title="插入时间轴"
+                      disabled={!editable || !track || !kind}
+                      onClick={() =>
+                        track &&
+                        kind &&
+                        void insertClipNonOverlapping(
+                          view,
+                          send,
+                          kind,
+                          tick,
+                          durationTicks,
+                          (resolvedStart) =>
+                            createMediaClip(
+                              asset,
+                              title,
+                              resolvedStart,
+                              crypto.randomUUID(),
+                              crypto.randomUUID(),
+                            ),
+                          track.id,
+                        )
+                      }
+                    >
+                      <Icon icon={Add01Icon} size={13} />
+                    </Button>
+                  </div>
+                  <div className={s.caption}>
+                    <strong title={title + ' · ' + asset.location.path}>{title}</strong>
+                    {asset.licenseStatus === 'unconfirmed' && (
+                      <span className={s.licenseDot} title="授权待确认" aria-label="授权待确认" />
+                    )}
+                  </div>
+                  <AssetAnalysisBadge
+                    asset={asset}
+                    analysis={analysis}
+                    send={send}
+                    expanded={expanded === asset.id}
+                    toggle={() => setExpanded(expanded === asset.id ? undefined : asset.id)}
+                  />
+                </article>
+                {expanded === asset.id && analysis?.status === 'done' && (
+                  <AssetAnalysisDetail
+                    key={asset.sha256}
+                    {...{ asset, view, tick, send, analysis, openRecognitionSettings }}
+                  />
+                )}
+              </Fragment>
             );
           })}
         </div>

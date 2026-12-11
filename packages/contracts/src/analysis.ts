@@ -67,14 +67,18 @@ const publicAnalysisError = z
   .min(1)
   .regex(/^[^/\\]+$/, '公开分析错误不能包含文件路径');
 
-/** 识别独立于画面与音频统计失败；云端待同意状态不会触发上传。 */
-export const AssetTranscriptSchema = z.discriminatedUnion('status', [
-  z.strictObject({ status: z.literal('done'), result: RecognitionTranscriptSchema }),
+const transcriptUnavailable = [
   z.strictObject({ status: z.literal('no_audio') }),
   z.strictObject({ status: z.literal('not_applicable') }),
   z.strictObject({ status: z.literal('not_configured') }),
   z.strictObject({ status: z.literal('awaiting_consent') }),
   z.strictObject({ status: z.literal('failed'), error: publicAnalysisError }),
+] as const;
+
+/** 识别独立于画面与音频统计失败；云端待同意状态不会触发上传。 */
+export const AssetTranscriptSchema = z.discriminatedUnion('status', [
+  z.strictObject({ status: z.literal('done'), result: RecognitionTranscriptSchema }),
+  ...transcriptUnavailable,
 ]);
 
 /** 同一内容与算法版本共用一份理解；每个视频镜头恰好对应一张镜头内的代表帧。 */
@@ -160,3 +164,28 @@ export const AssetAnalysisStatusSchema = z
     '分析状态与阶段或进度不一致',
   );
 export type AssetAnalysisStatus = z.infer<typeof AssetAnalysisStatusSchema>;
+
+/** 抽屉只读句段仅包含素材本地的起止刻度与台词。 */
+const AssetTranscriptLineSchema = TickRangeSchema.safeExtend({
+  text: z.string().trim().min(1),
+});
+
+/** 已核验的镜头与句段投影。搜索省略图片，详情中的 null 表示该镜头的关键帧不可用。 */
+export const AssetUnderstandingDetailSchema = z.strictObject({
+  shots: z.array(ShotSchema.safeExtend({ jpeg: z.instanceof(Uint8Array).nullable().optional() })),
+  transcript: z.discriminatedUnion('status', [
+    ...transcriptUnavailable,
+    z.strictObject({ status: z.literal('done'), segments: z.array(AssetTranscriptLineSchema) }),
+  ]),
+});
+/** 当前作品已登记素材可公开给工作台的理解结果。 */
+export type AssetUnderstandingDetail = z.infer<typeof AssetUnderstandingDetailSchema>;
+
+/** 抽屉与导演共用的台词检索键，忽略大小写、空白和标点。 */
+export function normalizeTranscriptText(text: string) {
+  // 大写再小写可折叠 ß/SS 与希腊词尾 sigma，NFKC 统一兼容字符与全半角。
+  return text
+    .normalize('NFKC')
+    .replace(/[^ı]+/gu, (part) => part.toUpperCase().toLowerCase().replace(/ς/g, 'σ'))
+    .replace(/[\s\p{P}]/gu, '');
+}

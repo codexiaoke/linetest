@@ -336,6 +336,37 @@ syncBuiltinESMExports();
     expect(JSON.stringify(snap.session.configOptions)).not.toMatch(
       /foreign-model|\/login|\/logout|\/share|\/bug|\/update/,
     );
+    const modelOption = snap.session.configOptions.find((o) => o.id === 'model');
+    expect(modelOption).toBeDefined();
+    if (native) {
+      expect(modelOption?.value).toBe('deepseek/deepseek-v4-pro');
+      expect(modelOption?.options.map((o) => o.id)).toEqual(
+        expect.arrayContaining(['deepseek/deepseek-flash', 'deepseek/deepseek-v4-pro']),
+      );
+      expect(modelOption?.options.every((o) => o.id.startsWith('deepseek/'))).toBe(true);
+      await expect(
+        active.dispatch({
+          type: 'set_session_config',
+          id: 'model',
+          value: 'anthropic/claude-sonnet-4-5',
+        }),
+      ).rejects.toThrow('无效的会话配置');
+      await active.dispatch({
+        type: 'set_session_config',
+        id: 'model',
+        value: 'deepseek/deepseek-flash',
+      });
+      expect(active.getSnapshot().builtinDirector).toMatchObject({
+        provider: 'deepseek',
+        model: 'deepseek-flash',
+        supportsImages: true,
+      });
+    } else {
+      expect(modelOption?.value).toBe('linetest-openai_compatible/local-vision');
+      expect(modelOption?.options.map((o) => o.id)).toEqual([
+        'linetest-openai_compatible/local-vision',
+      ]);
+    }
     const error = await active
       .dispatch({ type: 'send_prompt', text: '触发厂商的合成鉴权错误' })
       .catch((reason) => String(reason));

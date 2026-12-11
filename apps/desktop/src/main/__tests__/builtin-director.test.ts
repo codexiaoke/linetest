@@ -290,6 +290,44 @@ it('内置子进程仅透传已设置的代理、CA 和系统变量，认证只�
       defaultModel: 'test-vision',
       enabledModels: ['anthropic/test-vision'],
     });
+    const multiModelCatalog = {
+      ...catalog,
+      providers: [
+        ...catalog.providers,
+        {
+          id: 'deepseek',
+          name: 'DeepSeek',
+          group: 'domestic' as const,
+          keyEnv: 'DEEPSEEK_API_KEY',
+          models: [
+            {
+              id: 'deepseek-flash',
+              name: 'DeepSeek V4.1 Flash',
+              supportsImages: true,
+              contextWindow: 1_000_000,
+              reasoning: true,
+            },
+            {
+              id: 'deepseek-v4-pro',
+              name: 'DeepSeek V4 Pro',
+              supportsImages: false,
+              contextWindow: 1_000_000,
+              reasoning: true,
+            },
+          ],
+        },
+      ],
+    };
+    prepareBuiltinProfile(
+      root,
+      { provider: 'deepseek', model: 'deepseek-v4-pro', apiKey: 'demo-key' },
+      multiModelCatalog,
+    );
+    expect(JSON.parse(readFileSync(join(root, 'settings.json'), 'utf8'))).toMatchObject({
+      defaultProvider: 'deepseek',
+      defaultModel: 'deepseek-v4-pro',
+      enabledModels: ['deepseek/deepseek-flash', 'deepseek/deepseek-v4-pro'],
+    });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

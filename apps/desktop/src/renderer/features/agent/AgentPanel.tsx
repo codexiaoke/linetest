@@ -38,7 +38,7 @@ import s from './AgentPanel.module.css';
 import cards from './ChatCards.module.css';
 
 const AGENT_DISPLAY_NAMES: Record<string, string> = {
-  builtin: '内置导演',
+  builtin: 'Linetest',
   codex: 'Codex',
   pi: 'Pi',
   claude: 'Claude',
@@ -620,10 +620,10 @@ function ConversationPanel({
           </div>
         ) : (
           needsDisclosure && (
-            <section className={s.settingsCard} aria-label="首次使用内置导演">
+            <section className={s.settingsCard} aria-label="首次使用 Linetest">
               <span>{BUILTIN_DISCLOSURE}</span>
               <Button onClick={() => void send({ type: 'accept_builtin_disclosure' })}>
-                确认使用内置导演
+                确认使用 Linetest
               </Button>
             </section>
           )

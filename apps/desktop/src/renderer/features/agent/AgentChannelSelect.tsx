@@ -11,7 +11,7 @@ import type { Send } from '../../shared/model';
 import { primitives as s } from '../../shared/styles';
 
 const LABELS: Record<string, string> = {
-  builtin: '内置导演',
+  builtin: 'Linetest',
   codex: 'Codex ACP (codex-acp)',
   pi: 'Pi ACP (pi-acp)',
   claude: 'Claude ACP',
@@ -20,7 +20,7 @@ const LABELS: Record<string, string> = {
 };
 
 const SHORT_LABELS: Record<string, string> = {
-  builtin: '内置导演',
+  builtin: 'Linetest',
   codex: 'Codex',
   pi: 'Pi',
   claude: 'Claude',

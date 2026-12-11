@@ -26,6 +26,19 @@ export function ProviderGlyph({ id, size = 15 }: { id: string; size?: number }) 
 }
 
 const GLYPHS: Record<string, GlyphSpec> = {
+  // Linetest 品牌「时轨光标」徽标（与桌面端托盘矢量同源，使用 currentColor 跟随明暗主题）。
+  builtin: {
+    viewBox: '0 0 18 18',
+    content: (
+      <>
+        <rect x="2" y="6" width="14" height="1" rx=".5" />
+        <rect x="1" y="9" width="16" height="2" rx="1" />
+        <rect x="2" y="13" width="14" height="1" rx=".5" />
+        <rect x="7" y="4" width="1" height="12" rx=".5" />
+        <path d="M5 2h5v2L7.5 6 5 4Z" />
+      </>
+    ),
+  },
   // 自动探测 / 推荐：与 T3 Code 侧轨顶部一致的实心圆角五角星。
   auto: {
     viewBox: '0 0 24 24',

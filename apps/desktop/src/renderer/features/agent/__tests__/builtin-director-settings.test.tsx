@@ -133,7 +133,9 @@ it('展示模型能力与目录日期，换厂商选首个看图模型且清空 
   const component = <BuiltinDirectorSettings catalog={catalog} saved={saved} send={vi.fn()} />;
   const html = renderToStaticMarkup(component);
   expect(html).toContain('该模型不能查看画面截图，导演的视觉自检会受限');
-  expect(html).toContain('当前 Pi 1.9.0，目录生成于 2026-12-09');
+  expect(html).toContain('Linetest');
+  expect(html).not.toContain('当前 Pi 1.9.0');
+  expect(html).not.toContain('内置导演');
   const picker = vi
     .mocked(jsxDEV)
     .mock.results.map((r) => r.value)
@@ -194,7 +196,7 @@ it('侧栏引导配置 Key，首次使用显示说明，确认后隐藏', () => 
       </MemoryRouter>,
     ),
   ).toContain('抽帧截图');
-  const accept = buttons.mock.calls.find(([props]) => props.children === '确认使用内置导演')?.[0]
+  const accept = buttons.mock.calls.find(([props]) => props.children === '确认使用 Linetest')?.[0]
     .onClick;
   if (!accept) throw new Error('缺少首次确认入口');
   Reflect.apply(accept, undefined, []);
@@ -205,5 +207,5 @@ it('侧栏引导配置 Key，首次使用显示说明，确认后隐藏', () => 
         <AgentPanel {...props} snapshot={{ ...ready, builtinDisclosureAccepted: true }} />
       </MemoryRouter>,
     ),
-  ).not.toContain('确认使用内置导演');
+  ).not.toContain('确认使用 Linetest');
 });

@@ -74,9 +74,9 @@ export function BuiltinDirectorSettings({
     }
   }
   return (
-    <section className={s.settingsCard} aria-label="内置导演配置">
+    <section className={s.settingsCard} aria-label="Linetest 配置">
       <div className={s.settingsCopy}>
-        <strong>内置导演</strong>
+        <strong>Linetest</strong>
         <small>{BUILTIN_DISCLOSURE}</small>
       </div>
       <form
@@ -207,10 +207,6 @@ export function BuiltinDirectorSettings({
         </div>
         {message && <span role="status">{message}</span>}
       </form>
-      <small>
-        厂商与模型目录随内置导演版本更新（当前 Pi {catalog.piVersion}，目录生成于{' '}
-        {catalog.generatedAt.slice(0, 10)}）
-      </small>
     </section>
   );
 }

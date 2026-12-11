@@ -24,7 +24,7 @@ import { ProviderGlyph } from './ProviderGlyph';
 import s from './AgentPanel.module.css';
 
 const AGENT_NAMES: Record<string, string> = {
-  builtin: '内置导演',
+  builtin: 'Linetest',
   codex: 'Codex',
   claude: 'Claude',
   gemini: 'Gemini',
@@ -268,12 +268,12 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
       {catalog ? (
         <BuiltinDirectorSettings saved={snapshot.builtinDirector} send={send} catalog={catalog} />
       ) : (
-        <section className={s.settingsCard} aria-label="内置导演配置">
-          <strong>内置导演</strong>
+        <section className={s.settingsCard} aria-label="Linetest 配置">
+          <strong>Linetest</strong>
           <small>
             {catalog === undefined
               ? '正在读取模型目录…'
-              : '内置导演目录缺失或损坏，请重新安装 Linetest。'}
+              : '模型目录缺失或损坏，请重新安装 Linetest。'}
           </small>
         </section>
       )}

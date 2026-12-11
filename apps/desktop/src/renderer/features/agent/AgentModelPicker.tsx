@@ -35,7 +35,7 @@ type AgentLike = NonNullable<WorkbenchSnapshot['preferredAgent']>;
 type SessionConfig = WorkbenchSnapshot['session']['configOptions'][number];
 
 const LABELS: Record<string, string> = {
-  builtin: '内置导演',
+  builtin: 'Linetest',
   codex: 'Codex ACP (codex-acp)',
   pi: 'Pi ACP (pi-acp)',
   claude: 'Claude ACP',
@@ -44,7 +44,7 @@ const LABELS: Record<string, string> = {
 };
 
 const SHORT_LABELS: Record<string, string> = {
-  builtin: '内置导演',
+  builtin: 'Linetest',
   codex: 'Codex',
   pi: 'Pi',
   claude: 'Claude',

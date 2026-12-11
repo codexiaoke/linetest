@@ -7,6 +7,7 @@ import {
   AspectRatioSchema,
   BgmPresetIdSchema,
   DesktopRequestSchema,
+  BUILTIN_DIRECTOR,
   EditProposalSchema,
   IdSchema,
   ProjectCoverKindSchema,
@@ -37,7 +38,7 @@ import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
 import { AcpHostManager } from './acp-host.js';
 import { bindBuiltinConfig, builtinFiles, summarizeBuiltinConfig } from './builtin-director.js';
 import { testBuiltinConnection } from './builtin-connection.js';
-import { publicBuiltinCatalog } from './builtin-provider-catalog.js';
+import { builtinModel, publicBuiltinCatalog } from './builtin-provider-catalog.js';
 import { AcpPolicy, workPath } from './acp-policy.js';
 import {
   hashFileHandle,
@@ -1449,6 +1450,27 @@ export class WorkbenchHostController {
     }
     this.broadcast();
   }
+  /** 仅允许在当前已配置厂商的目录内同步切换内置模型，复用既有 Key 且绝不跨厂商修改。 */
+  private syncBuiltinModel(rawModelValue: string): boolean {
+    const saved = this.agents.builtinConfig;
+    if (!saved) return false;
+    const prefix =
+      (saved.provider === 'openai_compatible' ? 'linetest-openai_compatible' : saved.provider) +
+      '/';
+    if (!rawModelValue.startsWith(prefix)) return false;
+    const model = rawModelValue.slice(prefix.length);
+    if (!model) return false;
+    const next = { ...saved, model };
+    try {
+      builtinModel(next, this.agents.builtinBundle?.catalog);
+    } catch {
+      return false;
+    }
+    if (saved.model !== model) {
+      this.writeConfig({ ...this.preferences, builtinDirector: next });
+    }
+    return true;
+  }
   private async setPreferredAgent(req: Extract<HostRequest, { type: 'set_preferred_agent' }>) {
     const current = this.current;
     await current?.acp.close();
@@ -1832,18 +1854,38 @@ export class WorkbenchHostController {
           Boolean(targetAgent) &&
           (!active || agentCacheKey(targetAgent as PreferredAgent) !== agentCacheKey(active));
         if (targetAgent && switching) {
-          // 跨通道点选模型时：先乐观更新目标通道缓存，再原子切通道，后台预热会自动应用该模型。
-          const key = agentCacheKey(targetAgent);
-          const cached = this.agents.configs[key];
-          if (cached?.length) {
-            const updated = cached.map((item) =>
-              item.id === req.id && item.options.some((o) => o.id === req.value)
-                ? { ...item, value: req.value, options: [...item.options] }
-                : { ...item, options: [...item.options] },
-            );
-            this.agents.saveConfigs(targetAgent, updated);
+          // 跨通道点选内置模型时，先同步到同厂商的模型配置，切换后即以目标模型启动。
+          if (targetAgent.id === BUILTIN_DIRECTOR.id && req.id === 'model') {
+            this.syncBuiltinModel(req.value);
+          } else {
+            // 跨通道点选模型时：先乐观更新目标通道缓存，再原子切通道，后台预热会自动应用该模型。
+            const key = agentCacheKey(targetAgent);
+            const cached = this.agents.configs[key];
+            if (cached?.length) {
+              const updated = cached.map((item) =>
+                item.id === req.id && item.options.some((o) => o.id === req.value)
+                  ? { ...item, value: req.value, options: [...item.options] }
+                  : { ...item, options: [...item.options] },
+              );
+              this.agents.saveConfigs(targetAgent, updated);
+            }
           }
           await this.dispatch({ type: 'set_preferred_agent', preferredAgent: targetAgent });
+          return;
+        }
+        if (active?.id === BUILTIN_DIRECTOR.id && req.id === 'model') {
+          if (editor.log.state.connection.status === 'ready') {
+            await current.acp.configure(req.id, req.value);
+            this.syncBuiltinModel(req.value);
+            this.broadcast();
+            return;
+          }
+          // 尚未建连（例如未确认首次说明或未预热）时，直接更新同厂商默认模型并刷新侧栏显示。
+          if (!this.syncBuiltinModel(req.value)) throw new Error('无效的会话配置');
+          const nextConfigs = this.agents.cachedConfigsFor(BUILTIN_DIRECTOR);
+          if (nextConfigs) editor.log.configure([...nextConfigs]);
+          current.acp = this.makeHost(editor, queue);
+          this.broadcast();
           return;
         }
         return current.acp.configure(req.id, req.value);
@@ -1910,6 +1952,7 @@ export class WorkbenchHostController {
         );
       case 'save_builtin_director':
         return this.sequence(async () => {
+          const prevProvider = this.agents.builtinConfig?.provider;
           const config = bindBuiltinConfig(
             req.config,
             this.agents.builtinConfig,
@@ -1918,6 +1961,7 @@ export class WorkbenchHostController {
           const opened = this.agents.selectedAgent()?.id === 'builtin' ? this.current : undefined;
           await opened?.acp.close();
           try {
+            if (prevProvider !== config.provider) this.agents.clearConfigs(BUILTIN_DIRECTOR);
             this.writeConfig({ ...this.preferences, builtinDirector: config });
           } finally {
             if (opened) this.rebuildAgentHost(opened, true);

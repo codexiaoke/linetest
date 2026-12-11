@@ -249,12 +249,37 @@ export class AcpHostManager {
     if (this.lifetime.signal.aborted || !this.sessionId || this.sessionId !== id)
       throw new Error('ACP 会话已失效');
   }
+  /** 内置通道仅放行当前已配置厂商的模型与思考深度，绝不透出跨厂商或订阅模型。 */
+  private filterBuiltinConfigs(options: SessionConfigOption[]): SessionConfigOption[] {
+    const cfg = this.host.builtinDirector;
+    const allowedPrefix = cfg
+      ? (cfg.provider === 'openai_compatible' ? 'linetest-openai_compatible' : cfg.provider) + '/'
+      : undefined;
+    const out: SessionConfigOption[] = [];
+    for (const item of options) {
+      if (item.id === 'thought_level') {
+        out.push(item);
+        continue;
+      }
+      if (item.id !== 'model' || item.type !== 'select' || !allowedPrefix) continue;
+      const options = item.options
+        .flatMap((entry) => ('group' in entry ? entry.options : [entry]))
+        .filter((opt) => opt.value.startsWith(allowedPrefix))
+        .map((opt) => ({
+          ...opt,
+          name: opt.name.startsWith(allowedPrefix)
+            ? opt.name.slice(allowedPrefix.length)
+            : opt.name,
+        }));
+      if (options.length > 0 && String(item.currentValue).startsWith(allowedPrefix)) {
+        out.push({ ...item, options });
+      }
+    }
+    return out;
+  }
   private configs(options: SessionConfigOption[]) {
-    // 内置通道的模型只能由设置页改动，ACP 不得切到订阅模型或暴露登录命令。
     this.options =
-      this.resolvedAgent?.id === 'builtin'
-        ? options.filter((o) => o.id === 'thought_level')
-        : options;
+      this.resolvedAgent?.id === 'builtin' ? this.filterBuiltinConfigs(options) : options;
     const normalized = normalizeSessionConfigs(this.options);
     this.host.log.configure(normalized);
     if (this.resolvedAgent && normalized.length > 0)

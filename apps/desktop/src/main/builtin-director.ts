@@ -4,6 +4,7 @@ import {
   BUILTIN_DIRECTOR,
   type BuiltinDirectorConfig,
   type AgentChannelAvailability,
+  type SessionConfigItem,
 } from '@linetest/contracts';
 import { defaultBundledAdaptersDir } from './agent-adapters.js';
 import { writeFileAtomic } from './atomic-fs.js';
@@ -100,6 +101,31 @@ export function summarizeBuiltinConfig(
   };
 }
 
+/** 生成当前已配置厂商在会话侧栏可切换的模型目录（仅限同一 Key 所属厂商，不跨厂商暴露）。 */
+export function builtinSessionModelConfig(
+  config: BuiltinDirectorConfig,
+  catalog: BuiltinCatalog | undefined,
+): SessionConfigItem {
+  const { provider } = builtinModel(config, catalog);
+  const catalogProvider =
+    config.provider === 'openai_compatible'
+      ? undefined
+      : catalog?.providers.find((p) => p.id === config.provider);
+  const models = catalogProvider
+    ? catalogProvider.models.map((m) => ({
+        id: provider + '/' + m.id,
+        label: m.name === m.id ? m.id : m.name,
+      }))
+    : [{ id: provider + '/' + config.model, label: config.model }];
+  return {
+    kind: 'session_config',
+    id: 'model',
+    label: '模型',
+    value: provider + '/' + config.model,
+    options: models,
+  };
+}
+
 /** 每次启动前原子生成无凭据的模型配置；适配器也有自己的 HOME，避免读取全局命令、扩展和会话索引。 */
 export function prepareBuiltinProfile(
   directory: string,
@@ -109,6 +135,7 @@ export function prepareBuiltinProfile(
   if (!config.apiKey) throw new Error('未配置模型 Key，请前往「设置 → AI 导演」');
   const home = join(directory, 'home');
   const { provider, keyEnv, supportsImages } = builtinModel(config, catalog);
+  const modelConfig = builtinSessionModelConfig(config, catalog);
   const env = builtinEnvironment(home, directory, keyEnv, config.apiKey);
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const modelsFile = join(directory, 'models.json');
@@ -133,7 +160,7 @@ export function prepareBuiltinProfile(
     JSON.stringify({
       defaultProvider: provider,
       defaultModel: config.model,
-      enabledModels: [provider + '/' + config.model],
+      enabledModels: modelConfig.options.map((option) => option.id),
       enableAnalytics: false,
       quietStartup: true,
       enableSkillCommands: false,

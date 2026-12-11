@@ -15,7 +15,11 @@ import {
   type AgentCatalogCache,
 } from './agent-cache-store.js';
 import { probeAgentConfigs } from './agent-catalog-probe.js';
-import { builtinAvailability, builtinFiles } from './builtin-director.js';
+import {
+  builtinAvailability,
+  builtinFiles,
+  builtinSessionModelConfig,
+} from './builtin-director.js';
 import {
   agentSearchDirs,
   resolveExecutable,
@@ -94,8 +98,25 @@ export class AgentChannelCatalog {
   get detectedAgents(): readonly PreferredAgent[] {
     return this.detected;
   }
+  /** 内置通道的模型目录直接从已配置厂商的随包目录派生，与已缓存的思考深度合并后供侧栏 0ms 展示。 */
+  private builtinConfigs(): SessionConfigItem[] | undefined {
+    const config = this.builtinConfig;
+    if (!config) return undefined;
+    const model = builtinSessionModelConfig(config, this.bundle?.catalog);
+    const cached = this.cache.configs[agentCacheKey(BUILTIN_DIRECTOR)] ?? [];
+    const thought = cached.filter((item) => item.id === 'thought_level');
+    return [model, ...thought];
+  }
   get configs(): AgentCatalogCache['configs'] {
-    return this.cache.configs;
+    const builtinKey = agentCacheKey(BUILTIN_DIRECTOR);
+    const builtin = this.builtinConfigs();
+    if (!builtin) {
+      if (!(builtinKey in this.cache.configs)) return this.cache.configs;
+      const rest = { ...this.cache.configs };
+      delete rest[builtinKey];
+      return rest;
+    }
+    return { ...this.cache.configs, [builtinKey]: builtin };
   }
   /** 是否注入了本机通道探测能力（桌面入口与测试替身）。 */
   get canDetect(): boolean {
@@ -171,7 +192,18 @@ export class AgentChannelCatalog {
     return this.selectedAgent() ?? this.detected[0] ?? null;
   }
   cachedConfigsFor(agent: PreferredAgent): readonly SessionConfigItem[] | undefined {
+    if (agent.id === BUILTIN_DIRECTOR.id) return this.builtinConfigs();
     return this.cache.configs[agentCacheKey(agent)];
+  }
+  /** 切换内置通道厂商时清空旧厂商遗留的思考深度缓存，避免显示无效档位。 */
+  clearConfigs(agent: PreferredAgent) {
+    const key = agentCacheKey(agent);
+    if (!(key in this.cache.configs)) return;
+    const configs = { ...this.cache.configs };
+    const updatedAt = { ...this.cache.updatedAt };
+    delete configs[key];
+    delete updatedAt[key];
+    this.writeCache({ ...this.cache, configs, updatedAt });
   }
   /** 记录某通道的最新配置目录；内容变化时广播，未变化只补齐更新时间。 */
   saveConfigs(agent: PreferredAgent, options: SessionConfigItem[]) {

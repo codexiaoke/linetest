@@ -54,8 +54,9 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 | `propose_narration`               | 给已有旁白片段提议新文案、双语副行与词级时间                                                    |
 | `synthesize_narration`            | 给单句生成或重配真实语音候选                                                                    |
 | `batch_synthesize_narration`      | 批量合成旁白并按需对齐主画                                                                      |
+| `propose_talking_head_cut`        | 从已转写实拍素材抽取原声并去长气口、去语气词与跳剪轻推近，生成同步主画与原声旁白精剪卡          |
 | `propose_audio_package`           | 为循环底乐、微音效和人声闪避提交包装卡                                                          |
-| `propose_scene_template`          | 插入主画/叠加轨或传 `clipId` 原位替换已有片段为内置舞台/原理模板（严格校验 `props` 与 `beats`） |
+| `propose_scene_template`          | 插入主画/叠加轨（支持 `anchor` 词锚）或传 `clipId` 原位替换已有片段为内置舞台/原理/透明包装模板 |
 | `propose_refresh_scene_templates` | 扫描并一键刷新落后运行时版本的模板片段为单张修改卡（保留原 `props`/`stages` 与旧 take 可切回）  |
 | `propose_storyboard_draft`        | 按风格套件一步生成多幕动效模板/原语、同步旁白、转场与循环底乐粗剪卡                             |
 | `import_media_asset`              | 从已启用的素材源拉取检索项原件并原子归档，可选同时生成入轨修改卡                                |

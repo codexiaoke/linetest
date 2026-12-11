@@ -23,6 +23,11 @@ import { AssetRecordSchema } from './provenance.js';
 import type { SceneTemplateCategory } from './principle-templates.js';
 import { freezeTree } from './readonly-tree.js';
 import {
+  DEFAULT_SPEECH_RECOGNITION_SUMMARY,
+  SpeechRecognitionConfigSchema,
+  SpeechRecognitionSummarySchema,
+} from './recognition.js';
+import {
   BgmPresetIdSchema,
   NarrationRetimeStrategySchema,
   SpeechProfileSchema,
@@ -467,6 +472,8 @@ export const WorkbenchSnapshotSchema = z
     activeSpeechProfileId: IdSchema.nullable().default(null),
     /** 旧版 mcp_speech 插件配置自动迁移失败时的只读告警（绝不含凭据）。 */
     speechMigrationWarning: z.string().optional(),
+    /** 语音识别后端的脱敏公开摘要与最近一次连接测试状态，绝不含密钥明文。 */
+    speechRecognition: SpeechRecognitionSummarySchema.default(DEFAULT_SPEECH_RECOGNITION_SUMMARY),
     jobs: z.array(JobRecordSchema),
     /** 作品或课程封面发生变化时递增，供首页与课程总览即时刷新缩略图缓存。 */
     coverRevision: z.int().nonnegative().default(0),
@@ -643,6 +650,13 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('delete_speech_profile'), profileId: IdSchema }),
   z.strictObject({ type: z.literal('set_active_speech_profile'), profileId: IdSchema.nullable() }),
+  /** 保存本机语音识别后端配置（本地 MCP 或沿用插件页云端识别），变更时回收旧 MCP 进程。 */
+  z.strictObject({
+    type: z.literal('save_speech_recognition'),
+    config: SpeechRecognitionConfigSchema,
+  }),
+  /** 测试当前语音识别配置连通性（本地 MCP 仅检查 tools/list 与 audio_path，不实际识别）。 */
+  z.strictObject({ type: z.literal('test_speech_recognition') }),
   z.strictObject({
     type: z.literal('insert_bgm_preset'),
     presetId: BgmPresetIdSchema,
@@ -799,6 +813,7 @@ export type DesktopRequest =
           | 'reset_session'
           | 'configure_plugin'
           | 'save_speech_profile'
+          | 'save_speech_recognition'
           | 'set_desktop_prefs';
       }
     >;

@@ -179,3 +179,43 @@ it('文字精剪选项、直接编辑与预览投影各自校验边界', () => {
   ])
     expect(TalkingHeadPreviewSchema.safeParse({ ...preview, ...invalid }).success).toBe(false);
 });
+
+it('一版音频缓存可省略拍点；拍速和至少四个非负递增整数拍点必须成组出现', () => {
+  const audio = {
+    hasAudio: true,
+    silences: [],
+    integratedLoudnessLufs: -20,
+    loudnessRangeLu: 5,
+    truePeakDbtp: -12,
+  };
+  const beats = [0, 30_000, 60_000, 90_000];
+  const check = (fields: object, valid: boolean) => {
+    const record = { ...audio, ...fields };
+    expect(AudioAnalysisResultSchema.safeParse(record).success).toBe(valid);
+    const stored = {
+      ...result,
+      kind: 'audio',
+      shots: [],
+      keyframes: [],
+      audio: record,
+      transcript: { status: 'not_configured' },
+    };
+    expect(AssetUnderstandingSchema.safeParse(JSON.parse(JSON.stringify(stored))).success).toBe(
+      valid,
+    );
+  };
+  check({}, true);
+  check({ bpm: 120, beats }, true);
+  for (const invalid of [
+    { bpm: 120 },
+    { beats },
+    { bpm: 59, beats },
+    { bpm: 181, beats },
+    { bpm: 120, beats: beats.slice(1) },
+    { bpm: 120, beats: [-1, 0, 1, 2] },
+    { bpm: 120, beats: [0, 1, 1, 2] },
+    { bpm: 120, beats: [0, 2, 1, 3] },
+    { bpm: 120, beats: [0, 1.5, 3, 4] },
+  ])
+    check(invalid, false);
+});

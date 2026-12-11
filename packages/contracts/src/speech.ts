@@ -80,10 +80,23 @@ export const BgmPresetIdSchema = z.enum([
   'tech_pulse',
   'minimal_focus',
   'documentary_bass',
+  'coastal_breeze',
+  'sunset_lofi',
+  'ocean_ambience',
 ]);
 
 /** 内置氛围底乐目录，每款以固定的 16 秒为一轮无缝循环。 */
-export const BGM_PRESET_CATALOG = [
+export const BGM_PRESET_CATALOG: readonly {
+  readonly id: BgmPresetId;
+  readonly label: string;
+  readonly description: string;
+  readonly durationTicks: number;
+  /** 有固定拍速的底乐同时提供每分钟拍数和每小节拍数。 */
+  readonly bpm?: number;
+  readonly beatsPerBar?: number;
+  /** 纯环境铺底音。 */
+  readonly ambience?: boolean;
+}[] = [
   {
     id: 'cosmic_pad',
     label: '宇宙氛围',
@@ -94,6 +107,8 @@ export const BGM_PRESET_CATALOG = [
     id: 'tech_pulse',
     label: '科技脉冲',
     description: '规律的电子节拍，适合流程演示和技术拆解',
+    bpm: 120,
+    beatsPerBar: 4,
     durationTicks: 16 * TICKS_PER_SECOND,
   },
   {
@@ -106,14 +121,34 @@ export const BGM_PRESET_CATALOG = [
     id: 'documentary_bass',
     label: '纪实低音',
     description: '沉稳的低频节奏，适合案例回顾与纪实叙述',
+    bpm: 120,
+    beatsPerBar: 4,
     durationTicks: 16 * TICKS_PER_SECOND,
   },
-] as const satisfies readonly {
-  readonly id: BgmPresetId;
-  readonly label: string;
-  readonly description: string;
-  readonly durationTicks: number;
-}[];
+  {
+    id: 'coastal_breeze',
+    label: '海风轻律动',
+    description: '清亮拨弦搭配柔和低音，适合海边漫步、自驾与航拍',
+    durationTicks: 16 * TICKS_PER_SECOND,
+    bpm: 120,
+    beatsPerBar: 4,
+  },
+  {
+    id: 'sunset_lofi',
+    label: '日落微醺',
+    description: '温暖电钢七和弦搭配舒缓节拍，适合日落与慢节奏旅行片段',
+    durationTicks: 16 * TICKS_PER_SECOND,
+    bpm: 90,
+    beatsPerBar: 4,
+  },
+  {
+    id: 'ocean_ambience',
+    label: '海浪潮汐',
+    description: '柔和的双声道海浪起伏，适合铺在海边空镜底层',
+    durationTicks: 16 * TICKS_PER_SECOND,
+    ambience: true,
+  },
+];
 
 /** 语音服务驱动标识。 */
 export type SpeechDriverKind = z.infer<typeof SpeechDriverKindSchema>;

@@ -21,3 +21,4 @@ export {
   useProjectCover,
   type LoadedProjectCover,
 } from './cover-bridge';
+export { AssetUnderstandingContext } from './asset-understanding';

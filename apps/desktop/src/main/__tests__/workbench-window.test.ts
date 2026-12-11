@@ -104,6 +104,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     show = vi.fn(() => (this.visible = true));
   }
   const readAsset = vi.fn(),
+    readAssetUnderstanding = vi.fn(),
     readVideoProxyIndex = vi.fn(),
     reportProxyDecodeFailure = vi.fn(async () => {}),
     resolveMediaStream = vi.fn(async () => ({ status: 'not_found' as const })),
@@ -192,6 +193,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
       dispatch = dispatch;
       getSnapshot = getSnapshot;
       readAsset = readAsset;
+      readAssetUnderstanding = readAssetUnderstanding;
       readVideoProxyIndex = readVideoProxyIndex;
       reportProxyDecodeFailure = reportProxyDecodeFailure;
       resolveMediaStream = resolveMediaStream;
@@ -215,6 +217,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     broadcast,
     unsubscribe,
     readAsset,
+    readAssetUnderstanding,
     readVideoProxyIndex,
     reportProxyDecodeFailure,
     resolveMediaStream,
@@ -851,4 +854,35 @@ it('在 app ready 前声明只读媒体特权协议，仅在工作台专用会�
   expect(removeHandler).toHaveBeenCalledWith('workbench:video-proxy-index');
   expect(removeHandler).toHaveBeenCalledWith('workbench:report-proxy-decode-failure');
   expect(protocolUnhandle).toHaveBeenCalledExactlyOnceWith('linetest-media');
+});
+
+it('素材详情只接受工作台主帧，预加载验证素材 ID 与返回投影，退出时注销', async () => {
+  const { app, contents, handle, removeHandler, exposeInMainWorld, readAssetUnderstanding } =
+    await start(true);
+  await import('../../preload/index.js');
+  const bridge = exposeInMainWorld.mock.calls[0]?.[1];
+  const channel = 'workbench:asset-understanding';
+  const handler = handle.mock.calls.find(([name]) => name === channel)?.[1];
+  if (!handler || typeof bridge !== 'object' || !bridge.readAssetUnderstanding)
+    throw Error('缺少素材详情桥');
+  for (const event of [
+    { sender: {}, senderFrame: contents.mainFrame },
+    { sender: contents, senderFrame: { ...contents.mainFrame } },
+  ])
+    expect(() => handler(event, 'asset', true)).toThrow('拒绝');
+  await expect(bridge.readAssetUnderstanding('')).rejects.toThrow();
+  expect(readAssetUnderstanding).not.toHaveBeenCalled();
+  const valid = { shots: [], transcript: { status: 'no_audio' } };
+  readAssetUnderstanding
+    .mockResolvedValueOnce(valid)
+    .mockResolvedValueOnce({ ...valid, file: '/private/path' });
+  await expect(bridge.readAssetUnderstanding('asset', true)).resolves.toEqual(valid);
+  expect(readAssetUnderstanding).toHaveBeenCalledExactlyOnceWith('asset', true);
+  await expect(bridge.readAssetUnderstanding('asset')).rejects.toThrow();
+  contents.mainFrame.url = 'about:blank';
+  expect(() => handler({ sender: contents, senderFrame: contents.mainFrame }, 'asset')).toThrow(
+    '拒绝',
+  );
+  app.emit('before-quit', { preventDefault() {} });
+  expect(removeHandler).toHaveBeenCalledWith(channel);
 });

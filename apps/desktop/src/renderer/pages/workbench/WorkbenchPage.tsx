@@ -81,6 +81,7 @@ export function WorkbenchPage({
   report,
   session,
   openSettings,
+  openRecognitionSettings,
   captureOpen,
   onCaptureOpenChange,
 }: {
@@ -90,6 +91,7 @@ export function WorkbenchPage({
   report: (e: unknown) => void;
   session: EditorSession;
   openSettings: () => void;
+  openRecognitionSettings?: () => void;
   captureOpen: boolean;
   onCaptureOpenChange: (open: boolean) => void;
 }) {
@@ -186,6 +188,8 @@ export function WorkbenchPage({
         onCaptureOpenChange={onCaptureOpenChange}
       />
       <ResourcePanel
+        assetAnalysis={snapshot.assetAnalysis}
+        openRecognitionSettings={openRecognitionSettings}
         view={view}
         clip={clip}
         tick={tick}

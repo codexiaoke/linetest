@@ -1,4 +1,4 @@
-import { TICKS_PER_SECOND, VideoToolSchemas } from '@linetest/contracts';
+import { normalizeTranscriptText, TICKS_PER_SECOND, VideoToolSchemas } from '@linetest/contracts';
 import { awaitToolJob, type ToolContext } from './tool-context.js';
 
 /** 查询只使用已经完成的分析，不等待后台队列。宿主文件名与缓存位置均不进入返回值。 */
@@ -62,18 +62,10 @@ export async function inspectSourceFramesTool(ctx: ToolContext, input: unknown) 
   return VideoToolSchemas.inspect_source_frames.output.parse({ assetId, sourceFrames });
 }
 
-function normalize(text: string) {
-  // 大写再小写可折叠 ß/SS 与希腊词尾 sigma，NFKC 统一兼容字符与全半角。
-  return text
-    .normalize('NFKC')
-    .replace(/[^ı]+/gu, (part) => part.toUpperCase().toLowerCase().replace(/ς/g, 'σ'))
-    .replace(/[\s\p{P}]/gu, '');
-}
-
 /** 在当前选定素材中统计转写覆盖范围，即使命中数已达上限也计入后续已转写素材。 */
 export function searchAssetsTool(ctx: ToolContext, input: unknown) {
   const { assetIds, query, limit } = VideoToolSchemas.search_assets.input.parse(input);
-  const needle = normalize(query);
+  const needle = normalizeTranscriptText(query);
   if (!needle) throw new Error('查询需包含空白和标点以外的文字');
   const selected = assetIds && new Set(assetIds);
   const matches = [];
@@ -89,7 +81,7 @@ export function searchAssetsTool(ctx: ToolContext, input: unknown) {
     const { segments } = result.transcript.result;
     for (const [i, s] of segments.entries()) {
       if (matches.length >= limit) break;
-      if (normalize(s.text).includes(needle))
+      if (normalizeTranscriptText(s.text).includes(needle))
         matches.push({
           assetId: asset.id,
           segmentIndex: i,

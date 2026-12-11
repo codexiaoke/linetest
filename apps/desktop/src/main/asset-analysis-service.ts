@@ -1,6 +1,8 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  AssetUnderstandingDetailSchema,
+  type AssetUnderstandingDetail,
   type AssetAnalysisStatus,
   type AssetRecord,
   type AssetUnderstanding,
@@ -200,6 +202,42 @@ export class AssetAnalysisService {
     } finally {
       this.inspections.delete(task);
     }
+  }
+
+  /** 只投影当前登记代已验证的结果。单帧读取失败仅标记该帧，由用户决定是否重算。 */
+  async readDetail(id: string, includeKeyframes: boolean): Promise<AssetUnderstandingDetail> {
+    const entry = this.entries.get(id);
+    if (!entry) throw new Error('素材未登记');
+    if (entry.status.status !== 'done') throw new Error('素材分析尚未完成');
+    const result = this.understanding(id);
+    if (!result) throw new Error('素材理解缓存不可用');
+    const shots: AssetUnderstandingDetail['shots'] = [];
+    for (const shot of result.shots) {
+      const key = result.keyframes[shot.index];
+      if (entry.lifetime.signal.aborted || this.options.signal.aborted)
+        throw new Error('读取期间作品或素材登记已变更');
+      if (includeKeyframes && key) {
+        const jpeg = await this.cache.frame(result.sha256, key).catch(() => null);
+        shots.push({ ...shot, jpeg });
+      } else shots.push(shot);
+    }
+    if (entry.lifetime.signal.aborted || this.options.signal.aborted)
+      throw new Error('读取期间作品或素材登记已变更');
+    const transcript = result.transcript;
+    return AssetUnderstandingDetailSchema.parse({
+      shots,
+      transcript:
+        transcript.status === 'done'
+          ? {
+              status: 'done',
+              segments: transcript.result.segments.map(({ startTick, endTick, text }) => ({
+                startTick,
+                endTick,
+                text,
+              })),
+            }
+          : transcript,
+    });
   }
 
   sourceFrames(id: string, times: readonly number[], request: AbortSignal) {

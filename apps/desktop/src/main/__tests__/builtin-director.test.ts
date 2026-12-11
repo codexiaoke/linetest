@@ -267,6 +267,7 @@ it('内置子进程仅透传已设置的代理、CA 和系统变量，认证只�
         root,
         { ...custom, ...(value !== undefined && { supportsImages: value }) },
         catalog,
+        '合成导演测试提示',
       );
       const models = JSON.parse(readFileSync(modelFile, 'utf8')).providers[
         'linetest-openai_compatible'
@@ -279,6 +280,7 @@ it('内置子进程仅透传已设置的代理、CA 和系统变量，认证只�
         root,
         { provider: 'anthropic', model: 'test-vision', apiKey: 'demo-key' },
         catalog,
+        '合成导演测试提示',
       ),
     };
     expect(Object.keys(env).filter((k) => /_KEY$|_TOKEN$/.test(k))).toEqual(['ANTHROPIC_API_KEY']);
@@ -322,6 +324,7 @@ it('内置子进程仅透传已设置的代理、CA 和系统变量，认证只�
       root,
       { provider: 'deepseek', model: 'deepseek-v4-pro', apiKey: 'demo-key' },
       multiModelCatalog,
+      '合成导演测试提示',
     );
     expect(JSON.parse(readFileSync(join(root, 'settings.json'), 'utf8'))).toMatchObject({
       defaultProvider: 'deepseek',

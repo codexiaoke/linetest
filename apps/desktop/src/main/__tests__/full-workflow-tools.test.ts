@@ -9,7 +9,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
-import { EditingGuideTopicSchema, VideoToolSchemas } from '@linetest/contracts';
+import { VideoToolSchemas } from '@linetest/contracts';
 import { AppConfigStore } from '../config-store.js';
 import { JobQueue } from '../job-queue.js';
 import { coreDomain, unavailableFrames } from '../ports.js';
@@ -72,33 +72,34 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
   };
 
   try {
-    // 1. 渐进式查阅全部 5 个导演规范主题。
-    for (const topic of EditingGuideTopicSchema.options) {
-      const guide = (await videoTool(
-        editor,
-        queue,
-        unavailableFrames,
-        'get_editing_guide',
-        { topic },
-        controller.signal,
-        services,
-      )) as { topic: string; title: string; markdown: string };
-      expect(guide.topic).toBe(topic);
-      expect(guide.markdown.length).toBeGreaterThan(80);
-    }
+    const skills = await videoTool(
+      editor,
+      queue,
+      unavailableFrames,
+      'read_skill',
+      {},
+      controller.signal,
+      services,
+    );
+    expect(skills).toMatchObject({ markdown: expect.stringContaining('style-packs：') });
 
     // 2. 查看资产与配音引擎状态。
     const assetsRes = (await videoTool(
       editor,
       queue,
       unavailableFrames,
-      'list_assets',
-      {},
+      'get_work_outline',
+      { includeAssets: true },
       controller.signal,
       services,
-    )) as { assets: unknown[]; speechEngine: { provider: string; configured: boolean } };
-    expect(assetsRes.assets).toEqual([]);
-    expect(assetsRes.speechEngine).toMatchObject({ provider: 'mcp_speech', configured: true });
+    )) as {
+      inventory: { assets: unknown[]; speechEngine: { provider: string; configured: boolean } };
+    };
+    expect(assetsRes.inventory.assets).toEqual([]);
+    expect(assetsRes.inventory.speechEngine).toMatchObject({
+      provider: 'mcp_speech',
+      configured: true,
+    });
 
     // 3. 在提案修改卡中新增人声轨 + 旁白片段（未接受前不改正式作品）。
     const trackCardRes = (await videoTool(
@@ -190,13 +191,13 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
     expect(existsSync(join(dir, customRes.stagingPath))).toBe(true);
     editor.review(customRes.card.cardId, 'accept');
 
-    // 6. synthesize_narration 合成真实 WAV 并产出可试听修改卡，接受后更新旁白与时长。
+    // 6. propose_narration(synthesize) 合成真实 WAV 并产出可试听修改卡，接受后更新旁白与时长。
     const ttsRes = (await videoTool(
       editor,
       queue,
       unavailableFrames,
-      'synthesize_narration',
-      { clipId: 'nar-1', summary: '为开场旁白合成克隆音色' },
+      'propose_narration',
+      { mode: 'synthesize', clipIds: ['nar-1'], summary: '为开场旁白合成克隆音色' },
       controller.signal,
       services,
     )) as unknown as {
@@ -217,14 +218,14 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
     const updatedNar = repo.work.tracks.flatMap((t) => t.clips).find((c) => c.id === 'nar-1');
     expect(updatedNar?.range.endTick).toBe(120_000);
 
-    // 7. 锁定旁白片段后，synthesize_narration 不触发 TTS 并返回 blocked_by_lock 修改卡。
+    // 7. 锁定旁白片段后，propose_narration(synthesize) 不触发 TTS 并返回 blocked_by_lock 修改卡。
     editor.command({ type: 'lock_clip', clipId: 'nar-1' });
     const blockedTts = (await videoTool(
       editor,
       queue,
       unavailableFrames,
-      'synthesize_narration',
-      { clipId: 'nar-1', text: '尝试改写已锁旁白' },
+      'propose_narration',
+      { mode: 'synthesize', clipIds: ['nar-1'], text: '尝试改写已锁旁白' },
       controller.signal,
       services,
     )) as { card: { status: string } };
@@ -236,8 +237,8 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
       editor,
       queue,
       unavailableFrames,
-      'preflight_export',
-      {},
+      'export',
+      { kind: 'preflight' },
       controller.signal,
       services,
     )) as { ok: boolean };
@@ -247,8 +248,8 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
       editor,
       queue,
       unavailableFrames,
-      'export_subtitles',
-      { format: 'srt', outputPath: '../../escape.srt' },
+      'export',
+      { kind: 'subtitles', format: 'srt', outputPath: '../../escape.srt' },
       controller.signal,
       services,
     )) as { outputPath: string; format: string; cueCount: number };
@@ -260,8 +261,8 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
       editor,
       queue,
       unavailableFrames,
-      'export_video',
-      { outputPath: '../demo-final.mp4' },
+      'export',
+      { kind: 'video', outputPath: '../demo-final.mp4' },
       controller.signal,
       services,
     )) as { outputPath: string; preflight: { ok: boolean } };
@@ -316,19 +317,30 @@ await conn.closed;
     });
     await host.dispatch({ type: 'send_prompt', text: '第一句任务' });
     await host.dispatch({ type: 'send_prompt', text: '第二句追问' });
+    await host.dispatch({ type: 'set_agent_permission_mode', mode: 'full_access' });
+    await host.dispatch({ type: 'send_prompt', text: '切换权限' });
 
+    const readPrompt = (name: string) =>
+      readFileSync(
+        new URL('../../../../../skills/linetest-director/prompts/' + name + '.md', import.meta.url),
+        'utf8',
+      ).trim();
     const seen = JSON.parse(readFileSync(receivedPromptsPath, 'utf8')) as { text?: string }[][];
-    expect(seen).toHaveLength(2);
+    expect(seen).toHaveLength(3);
+    expect(seen[2]?.map((block) => block.text)).toEqual([
+      '切换权限',
+      readPrompt('permission-auto'),
+    ]);
     // 首轮 prompt[0] 仍为用户原文，prompt[1] 附带 Linetest 导演上下文，prompt[2] 附带权限档位说明；次轮不再重复注入。
     expect(seen[0]?.[0]?.text).toBe('第一句任务');
-    expect(seen[0]?.[1]?.text).toContain('[Linetest 工作台导演上下文]');
-    expect(seen[0]?.[1]?.text).toContain('get_editing_guide');
-    expect(seen[0]?.[2]?.text).toContain('[当前权限档位：逐项审批]');
+    expect(seen[0]?.[1]?.text).toBe(readPrompt('first-turn'));
+    expect(seen[0]).toHaveLength(3);
+    expect(seen[0]?.[2]?.text).toBe(readPrompt('permission-approval'));
     expect(seen[1]).toHaveLength(1);
     expect(seen[1]?.[0]?.text).toBe('第二句追问');
     // 聊天记录中不污染用户气泡。
     expect(JSON.stringify(host.getSnapshot().session.messages)).not.toContain(
-      '[Linetest 工作台导演上下文]',
+      readPrompt('first-turn'),
     );
 
     // 验证 preparePiSession 将所有内置视频工具与插件工具写入 Pi 启动脚本。

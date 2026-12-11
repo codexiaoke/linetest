@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import { lstatSync, rmSync } from 'node:fs';
 import { z } from 'zod';
 import {
+  ProvenanceQuery,
   AssetRecordSchema,
   ChatMessageSchema,
   JobRecordSchema,
@@ -15,8 +16,6 @@ import {
   type ModificationCard,
   type SessionSummary,
   type WorkDocument,
-  type VideoToolInput,
-  type VideoToolOutput,
 } from '@linetest/contracts';
 import { workPath } from './acp-policy.js';
 import {
@@ -244,7 +243,9 @@ export class WorkIndexDb {
   queryProvenance({
     clipId,
     source,
-  }: VideoToolInput<'query_provenance'>): VideoToolOutput<'query_provenance'> {
+  }: ReturnType<typeof ProvenanceQuery.input.parse>): ReturnType<
+    typeof ProvenanceQuery.output.parse
+  > {
     const clauses: string[] = [];
     const args: string[] = [];
     if (clipId !== undefined) {

@@ -51,7 +51,7 @@ function DirectorSkillsAdvanced({
         </Badge>
       </div>
       <div className={g.directory}>
-        <code>{overridesDir || '~/.linetest/skills/linetest-video-director'}</code>
+        <code>{overridesDir || '~/.linetest/skills/linetest-director'}</code>
       </div>
       {(overriddenTopics.length > 0 || customSkills.length > 0) && (
         <div className={`${g.tags} ${g.statusBadges}`}>
@@ -67,7 +67,7 @@ function DirectorSkillsAdvanced({
       )}
       {errors.length > 0 && (
         <div className={g.notice} data-tone="warning" role="alert">
-          <strong>部分技能文件加载失败，已自动回退内置指南。</strong>
+          <strong>部分导演技能或提示词未能加载。</strong>
           <ul>
             {errors.map((error, index) => (
               <li key={`${index}-${error}`}>{error}</li>

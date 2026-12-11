@@ -100,6 +100,19 @@ const app = agent()
       JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n',
     );
     const list = await request('tools/list', {});
+    const coreNames = ${JSON.stringify(Object.keys(VideoToolSchemas))};
+    const coreTools = list.tools.filter((t) => coreNames.includes(t.name));
+    const chars = coreTools.reduce(
+      (sum, t) => sum + t.name.length + t.description.length + JSON.stringify(t.inputSchema).length, 0,
+    );
+    if (coreTools.length !== 14 || chars > 12000) throw Error('核心工具清单超出预算：' + chars);
+    const old = await request('tools/call', { name: 'inspect_frames', arguments: {} }).catch(String);
+    if (!String(old).includes('未知工具')) throw Error('旧工具名未返回未知工具');
+    const invalid = await request('tools/call', {
+      name: 'inspect_clip', arguments: { clipId: 'a', path: 'scenes/b.ts' },
+    });
+    if (!invalid.isError || !JSON.stringify(invalid.content).includes('单独传 path'))
+      throw Error('缺少中文参数纠错');
     if (list.tools.some((t) => !t.description)) throw Error('缺少视频工具说明');
     if (list.tools.some((t) => t.outputSchema !== undefined))
       throw Error('tools/list 不应展开冗长 outputSchema');
@@ -136,9 +149,9 @@ const app = agent()
       const clipId = outline.tracks.find((t) => t.kind === 'main').clips[0].id;
       const clip = (await call('inspect_clip', { clipId })).structuredContent.clip;
       if (!clip.locks.locked) throw Error('片段定稿状态不一致');
-      const provenance = (await call('query_provenance', { clipId })).structuredContent;
-      if (provenance.matches.length) throw Error('意外的出处记录');
-      const frames = await call('inspect_frames', { frameIndices: [0], aspectRatio: '16:9' });
+      const provenance = (await call('inspect_clip', { clipId, includeProvenance: true })).structuredContent;
+      if (provenance.provenance.length) throw Error('意外的出处记录');
+      const frames = await call('preview', { mode: 'frames', frameIndices: [0], aspectRatio: '16:9' });
       if (
         frames.content[0]?.type !== 'image' ||
         JSON.stringify(JSON.parse(frames.content.find((b) => b.type === 'text').text)) !==
@@ -150,19 +163,20 @@ const app = agent()
       const take = { clipId, takeId: 'new', label: '备选' };
       const proposals = [
         [
-          'propose_primitive_scene',
+          'propose_scene',
           {
+            kind: 'primitive',
             ...take,
             summary: '原语',
             scene: { kind: 'primitive_scene', objects: [], actions: [] },
           },
         ],
         [
-          'propose_effect',
+          'propose_timeline_edit',
           {
             summary: '音量',
-            edit: {
-              kind: 'effect',
+            commands: [{
+              type: 'add_effect',
               clipId,
               effect: {
                 kind: 'gain',
@@ -170,12 +184,12 @@ const app = agent()
                 gainDb: -2,
                 range: { startTick: 0, endTick: 100 },
               },
-            },
+            }],
           },
         ],
         [
           'propose_narration',
-          { ...take, summary: '旁白', narration: { kind: 'narration', text: '测试', words: [] } },
+          { mode: 'text', ...take, summary: '旁白', narration: { kind: 'narration', text: '测试', words: [] } },
         ],
       ];
       for (const [name, args] of proposals) {

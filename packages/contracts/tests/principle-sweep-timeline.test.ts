@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SceneBranches,
   PrincipleParamSweepPropsSchema,
   PrincipleTimelineBarsPropsSchema,
   validatePrincipleTemplateProps,
-  VideoToolSchemas,
 } from '../src/index.js';
 
 describe('P3 原理模板契约：principle_param_sweep 与 principle_timeline_bars', () => {
@@ -267,8 +267,8 @@ describe('P3 原理模板契约：principle_param_sweep 与 principle_timeline_b
     if (!badBeats.ok) expect(badBeats.message).toContain('单调不减');
   });
 
-  it('propose_scene_template 输入 Schema 对 P3 两个模板执行严格校验', () => {
-    const schema = VideoToolSchemas.propose_scene_template.input;
+  it('propose_scene(template) 输入 Schema 对 P3 两个模板执行严格校验', () => {
+    const schema = SceneBranches.template.input;
 
     const badSweep = schema.safeParse({
       summary: '非法曲线',

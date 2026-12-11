@@ -5,7 +5,6 @@ import {
   EditProposalSchema,
   type AssetRecord,
   type ClipPayload,
-  type EditingGuideTopic,
   type EditProposal,
   type ExportPreset,
   type MediaPluginPublicSummary,
@@ -14,7 +13,7 @@ import {
 } from '@linetest/contracts';
 import type { PluginMedia } from '@linetest/plugin-sdk';
 import { workPath } from '../acp-policy.js';
-import type { getEditingGuide } from '../editing-guide.js';
+import type { DirectorSkillsLoader } from '../skills-loader.js';
 import { safeExportTitle } from '../export-path.js';
 import type { JobQueue } from '../job-queue.js';
 import type { FrameInspectorPort } from '../ports.js';
@@ -39,7 +38,7 @@ export interface VideoToolServices {
   analysis?: AssetAnalysisService;
   mediaSession?: AnalysisSourceHost['mediaSession'];
   ffmpegPath?: string | undefined;
-  getGuide?: (topic: EditingGuideTopic) => ReturnType<typeof getEditingGuide>;
+  skills?: Pick<DirectorSkillsLoader, 'readSkill'>;
   speechEngine?: () => { provider: string; label: string; configured: boolean };
   speechProfiles?: () => { profiles: SpeechProfileSummary[]; activeProfileId: string | null };
   mediaPlugins?: () => {

@@ -12,8 +12,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import {
+  SingleNarration,
   ClipSchema,
-  VideoToolSchemas,
   type SpeechProfile,
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
@@ -411,14 +411,18 @@ await app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(pr
         expect((await read()).ready).toBe(true);
         send({
           id: 'narrate',
-          name: 'synthesize_narration',
-          input: { clipId: '第一句', profileId: 'speech-b', speed: 1.6, retimeStrategy: 'ripple' },
+          name: 'propose_narration',
+          input: {
+            mode: 'synthesize',
+            clipIds: ['第一句'],
+            profileId: 'speech-b',
+            speed: 1.6,
+            retimeStrategy: 'ripple',
+          },
         });
         const result = await read();
         expect(result.error).toBeUndefined();
-        const { card, audioAssetId } = VideoToolSchemas.synthesize_narration.output.parse(
-          result.output,
-        );
+        const { card, audioAssetId } = SingleNarration.output.parse(result.output);
         if (!audioAssetId) throw new Error('待审配音缺少素材标识');
         expect(card.status).toBe('pending');
         expect(card.commands).toContainEqual({
@@ -437,6 +441,7 @@ await app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(pr
           id: 'reuse',
           name: 'propose_narration',
           input: {
+            mode: 'text',
             clipId: '第一句',
             summary: '复用待审音频',
             takeId: 'reuse',

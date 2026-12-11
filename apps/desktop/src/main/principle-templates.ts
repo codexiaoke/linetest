@@ -30,12 +30,11 @@
  *
  * 4. 界面图标与导演指南
  *    - 在 `apps/desktop/src/renderer/features/resources/PrimitivePreviewIcon.tsx` 补齐该模板的线稿图标；
- *    - 在 `apps/desktop/src/main/editing-guide.ts` 与 `skills/linetest-video-director/references/primitives-and-scenes.md`
- *      同步补齐参数说明与 JSON 示例（单测会强制校验两者逐字节一致，且独立 JSON 示例必须通过工具 Schema）。
+ *    - 在随包导演技能中补齐模板的参数说明与示例。
  *
  * 5. 测试清单
  *    - 参数 Schema：合法参数通过；缺必填字段、类型错误、数组越界、非单调 `beats` 被拒绝并返回中文字段报错；
- *      通过 `propose_scene_template` 工具调用同样返回中文字段报错；
+ *      通过 `propose_scene` 工具调用同样返回中文字段报错；
  *    - 帧确定性：同一帧重复渲染两次结果一致，乱序/倒序抽帧与顺序抽帧完全一致；
  *    - 布局安全区：16:9 与 9:16 视口下，所有关键元素包围盒均位于 `safe` 内且不侵入底部字幕区；
  *    - 节拍驱动：显式给定 `beats` 时，第 i 步在 `beats[i]` 之前未揭示、之后已揭示；省略 `beats` 时按时长均分；

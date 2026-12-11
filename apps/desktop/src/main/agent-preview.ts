@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  PreviewBranches,
   TICKS_PER_SECOND,
   type AspectRatio,
   type RationalFps,
   type ResolvedTimeline,
-  type VideoToolInput,
   type WorkDocument,
 } from '@linetest/contracts';
 import { workPath } from './acp-policy.js';
@@ -113,7 +113,7 @@ function uniformFrames(startFrame: number, endFrame: number, count: number): num
 export function planStoryboardSamples(
   work: WorkDocument,
   timeline: ResolvedTimeline,
-  input: VideoToolInput<'inspect_storyboard'>,
+  input: ReturnType<typeof PreviewBranches.storyboard.input.parse>,
 ): { mode: 'storyboard' | 'clip' | 'range'; samples: StoryboardSample[] } {
   const clipTitles = new Map<string, string>();
   const trackKinds = new Map<string, string>();
@@ -270,7 +270,7 @@ function toEven(value: number): number {
 export function planPreviewClipWindow(
   work: WorkDocument,
   timeline: ResolvedTimeline,
-  input: VideoToolInput<'render_preview_clip'>,
+  input: ReturnType<typeof PreviewBranches.video.input.parse>,
 ): PreviewClipPlan {
   const aspectRatio = input.aspectRatio ?? work.aspectRatio;
   const portrait = aspectRatio === '9:16';

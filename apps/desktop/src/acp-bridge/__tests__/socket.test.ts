@@ -35,10 +35,13 @@ it('错误令牌和重放连接均拒绝，已认证连接仅接受契约参数'
     expect(received.shift()).toEqual({ ready: true });
     const duplicate = await connect(bridge.token);
     await once(duplicate, 'close');
-    await request({ id: 'invalid', name: 'query_provenance', input: { unexpected: true } });
-    expect(received.shift()).toMatchObject({ id: 'invalid', error: expect.any(String) });
+    await request({ id: 'invalid', name: 'inspect_clip', input: { unexpected: true } });
+    expect(received.shift()).toMatchObject({
+      id: 'invalid',
+      error: expect.stringContaining('参数校验失败'),
+    });
     expect(calls).toBe(0);
-    await request({ id: 'valid', name: 'query_provenance', input: {} });
+    await request({ id: 'valid', name: 'inspect_clip', input: {} });
     expect(received.shift()).toEqual({ id: 'valid', output: { matches: [] } });
     expect(calls).toBe(1);
   } finally {

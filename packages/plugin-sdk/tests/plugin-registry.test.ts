@@ -145,7 +145,7 @@ it('注册冲突不留下部分工具，包括内置工具和停用插件保留�
   expect(() => registry.register({ ...pack, tools: [tool('same'), tool('same')] })).toThrow(
     /工具重名/,
   );
-  expect(() => registry.register({ ...pack, tools: [tool('inspect_frames')] })).toThrow(/工具重名/);
+  expect(() => registry.register({ ...pack, tools: [tool('preview')] })).toThrow(/工具重名/);
   expect(registry.listAgentTools()).toEqual([]);
   registry.register({ ...pack, tools: [tool('new')] });
   expect(registry.listAgentTools()).toHaveLength(1);

@@ -27,7 +27,7 @@ import {
   SpeechProfileSchema,
   SpeechProfileSummarySchema,
 } from './speech.js';
-import { EffectSpecSchema, TransformFitSchema, TransitionSpecSchema } from './composition.js';
+import { TransformFitSchema } from './composition.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
 import {
   AspectRatioSchema,
@@ -38,7 +38,6 @@ import {
 } from './time.js';
 import {
   DirectorPackIdSchema,
-  DirectorPackSchema,
   SceneTemplateIdSchema,
   SfxPresetIdSchema,
   type SceneTemplateId,
@@ -84,7 +83,8 @@ const takeProposal = {
   label: IdSchema,
   ...optionalSupersedes,
 };
-const layoutIssue = z.strictObject({
+/** 抽帧得到的具体排版问题，供运行时和宿主共用。 */
+export const LayoutIssueSchema = z.strictObject({
   kind: z.enum(['text_truncated', 'overlap', 'outside_safe_area', 'font_too_small']),
   elementIds: z.array(IdSchema),
   message: IdSchema,
@@ -120,19 +120,6 @@ const optionalMediaPlacement = {
   takeLabel: z.string().trim().min(1).optional(),
 };
 
-/** 渐进式披露的制作规范主题，供智能体按需读取详细 Schema 与剪辑配方。 */
-export const EditingGuideTopicSchema = z.enum([
-  'workflow',
-  'visual_direction',
-  'primitives',
-  'custom_scene',
-  'timing_audio',
-  'layout_qa',
-  'capture_packaging',
-  'portrait_short',
-]);
-export type EditingGuideTopic = z.infer<typeof EditingGuideTopicSchema>;
-
 const safeSceneFileName = z
   .string()
   .trim()
@@ -144,209 +131,145 @@ const safeSceneFileName = z
 // 源码工具只接受作品内的正式或暂存画面路径，宿主读取前仍须校验真实路径。
 const customSceneSourcePath = z.union([PublishedScenePathSchema, StagingScenePathSchema]);
 
-/**
- * 随包 stdio 工具桥的完整视频创作工具集：
- * - 读取与引导类返回结构化只读数据；
- * - 一切时间轴、画面、旁白与配音改动只产出宿主校验后的待审修改卡；
- * - 导出字幕与导出 MP4 严格限定在作品 exports/ 目录并先经预检门禁。
- */
-export const VideoToolSchemas = {
-  get_editing_guide: {
-    description: `按主题查阅 Linetest 视频导演与剪辑规范（${EditingGuideTopicSchema.options.join(' / ')}）。`,
-    input: z.strictObject({
-      topic: EditingGuideTopicSchema.default('workflow'),
-    }),
-    output: z.strictObject({
-      topic: EditingGuideTopicSchema,
-      title: z.string(),
-      markdown: z.string(),
-    }),
-  },
-  list_director_packs: {
-    description:
-      '列出内置标准化 AI 导演风格套件（Director Packs），包含成片视觉主题、底乐/微音效/闪避、推荐动效模板、转场偏好与节拍规范；搭配 propose_storyboard_draft 可在单轮内完成高颜值全片粗剪。',
-    input: z.strictObject({}),
-    output: z.strictObject({
-      packs: z.array(DirectorPackSchema),
-    }),
-  },
-  get_work_outline: {
-    description:
-      '先读取作品大纲，取得轨道、片段 ID、定稿状态及时间范围（60,000 ticks/s）。再用 inspect_clip 或 inspect_frames 核对目标，最后用 propose_* 提交待审修改卡。',
-    input: z.strictObject({}),
-    output: z.strictObject({
-      workId: IdSchema,
-      title: IdSchema,
-      aspectRatio: AspectRatioSchema,
-      fps: RationalFpsSchema,
-      /** 全片时长取解析后最晚的片段结束刻度，空时间轴为零。 */
-      totalDurationTicks: TickSchema.nonnegative(),
-      visualTheme: WorkVisualThemeSchema,
-      audioMix: WorkAudioMixConfigSchema.optional(),
-      pronunciationDict: z.array(PronunciationRuleSchema).default([]),
-      /** 当前对话中仍处于待审状态的修改卡数量。 */
-      pendingCardCount: z.int().nonnegative().default(0),
-      tracks: z.array(
-        z.strictObject({
-          id: IdSchema,
-          kind: TrackKindSchema,
-          title: z.string(),
-          clips: z.array(
-            z.strictObject({
-              id: IdSchema,
-              title: z.string(),
-              range: TickRangeSchema,
-              locked: z.boolean(),
-              kind: z.enum(['media', 'primitive_scene', 'custom_scene', 'narration']).optional(),
-              activeTakeLabel: z.string().optional(),
-              takeCount: z.int().nonnegative().optional(),
-              preview: z.string().optional(),
-            }),
-          ),
-        }),
-      ),
-    }),
-  },
-  list_assets: {
-    description:
-      '列出当前作品已登记的全部视频、图片、音频资产（含 ID、时长、路径与授权状态）、配音引擎、语音配置档及素材源/图片生成插件公开摘要。',
-    input: z.strictObject({}),
-    output: z.strictObject({
-      assets: z.array(
-        AssetRecordSchema.extend({
-          analysis: z
-            .strictObject({
-              status: AssetAnalysisStatusSchema.shape.status,
-              shotCount: z.int().nonnegative(),
-              transcriptStatus: AssetAnalysisStatusSchema.shape.transcriptStatus,
-            })
-            .optional(),
-        }),
-      ),
-      speechEngine: z.strictObject({
-        provider: z.string(),
-        label: z.string(),
-        configured: z.boolean(),
+/** 片段与来源可以联合过滤。 */
+export const ProvenanceQuery = {
+  input: z.strictObject({ clipId: IdSchema.optional(), source: IdSchema.optional() }),
+  output: z.strictObject({
+    matches: z.array(z.strictObject({ clipId: IdSchema, provenance: ProvenanceSpecSchema })),
+  }),
+};
+/** 读取已发布或待审的源码。 */
+export const SceneSource = {
+  input: z.strictObject({ path: customSceneSourcePath }),
+  output: z.strictObject({ path: customSceneSourcePath, source: z.string() }),
+};
+/** 片段及当前采用候选的详情。 */
+export const ClipDetails = {
+  input: z.strictObject({
+    clipId: IdSchema,
+    includeAllTakes: z.boolean().default(false),
+    includeWords: z.boolean().default(false),
+  }),
+  output: z.strictObject({
+    clip: ClipSchema,
+    clicks: z.array(CaptureClickSchema),
+    otherTakes: z
+      .array(z.strictObject({ id: IdSchema, label: z.string(), kind: z.string() }))
+      .optional(),
+    wordCount: z.int().nonnegative().optional(),
+  }),
+};
+/** 作品素材及服务的公开摘要。 */
+export const AssetInventory = {
+  output: z.strictObject({
+    assets: z.array(
+      AssetRecordSchema.extend({
+        analysis: z
+          .strictObject({
+            status: AssetAnalysisStatusSchema.shape.status,
+            shotCount: z.int().nonnegative(),
+            transcriptStatus: AssetAnalysisStatusSchema.shape.transcriptStatus,
+          })
+          .optional(),
       }),
-      /** ACP 仅能获取严格脱敏的语音配置摘要，凭据与自定义请求参数一律拒绝。 */
-      speechProfiles: z.array(SpeechProfileSummarySchema).default([]),
-      activeSpeechProfileId: IdSchema.nullable().default(null),
-      /** 已登记的素材源插件（本地素材库、Pexels 等）公开状态摘要，不含任何密钥。 */
-      mediaSources: z.array(MediaPluginPublicSummarySchema).default([]),
-      /** 已登记的生成式媒体插件（图片生成等）公开状态摘要，不含任何密钥。 */
-      generativePlugins: z.array(MediaPluginPublicSummarySchema).default([]),
+    ),
+    speechEngine: z.strictObject({
+      provider: z.string(),
+      label: z.string(),
+      configured: z.boolean(),
     }),
-  },
-  inspect_asset: {
-    description:
-      '按素材 ID 查看后台理解进度、镜头、关键帧拼图、静音响度和台词。逐词时间可按需打开。',
-    input: z.strictObject({
-      assetId: IdSchema,
-      include: z
-        .strictObject({ words: z.boolean().optional(), keyframes: z.boolean().optional() })
-        .optional(),
-    }),
-    output: z.strictObject({
-      assetId: IdSchema,
-      analysis: AssetAnalysisStatusSchema,
-      durationTicks: z.int().positive().optional(),
-      shots: z
-        .array(
-          ShotSchema.safeExtend({
-            startSec: z.number().nonnegative(),
-            endSec: z.number().positive(),
-          }),
-        )
-        .optional(),
-      audio: StoredAudioAnalysisSchema.optional(),
-      transcript: z
-        .strictObject({
-          status: AssetAnalysisStatusSchema.shape.transcriptStatus.unwrap(),
-          error: z.string().optional(),
-          engine: RecognitionEngineSchema.optional(),
-          segments: z
-            .array(
-              TickRangeSchema.safeExtend({
-                text: z.string(),
-                words: z.array(RecognitionWordSchema).optional(),
-              }),
-            )
-            .optional(),
-        })
-        .optional(),
-      contactSheet: sourceJpeg.optional(),
-      sampling: z.string().optional(),
-    }),
-  },
-  inspect_source_frames: {
-    description: '按素材自身时间（秒）查看已登记视频原片，返回 1–8 张 JPEG 及实际帧 PTS。',
-    input: z.strictObject({
-      assetId: IdSchema,
-      times: z.array(z.number().nonnegative()).min(1).max(8),
-    }),
-    output: z.strictObject({
-      assetId: IdSchema,
-      sourceFrames: z
-        .array(
-          z.strictObject({
-            requestedSec: z.number().nonnegative(),
-            ptsSec: z.number().nonnegative(),
-            image: sourceJpeg,
-          }),
-        )
-        .min(1)
-        .max(8),
-    }),
-  },
-  search_assets: {
-    description: '在已转写素材中按台词搜索，返回素材顺序、段落时间和相邻上下文，附识别覆盖范围。',
-    input: z.strictObject({
-      query: z.string().trim().min(1),
-      assetIds: z.array(IdSchema).optional(),
-      limit: z.int().min(1).max(100).default(20),
-    }),
-    output: z.strictObject({
-      transcribed: z.int().nonnegative(),
-      total: z.int().nonnegative(),
-      coverage: z.string(),
-      matches: z.array(
-        TickRangeSchema.safeExtend({
-          assetId: IdSchema,
-          segmentIndex: z.int().nonnegative(),
-          text: z.string(),
-          before: z.string().optional(),
-          after: z.string().optional(),
+    /** ACP 仅能获取严格脱敏的语音配置摘要，凭据与自定义请求参数一律拒绝。 */
+    speechProfiles: z.array(SpeechProfileSummarySchema).default([]),
+    activeSpeechProfileId: IdSchema.nullable().default(null),
+    /** 已登记的素材源插件（本地素材库、Pexels 等）公开状态摘要，不含任何密钥。 */
+    mediaSources: z.array(MediaPluginPublicSummarySchema).default([]),
+    /** 已登记的生成式媒体插件（图片生成等）公开状态摘要，不含任何密钥。 */
+    generativePlugins: z.array(MediaPluginPublicSummarySchema).default([]),
+  }),
+};
+/** 单句配音回执。 */
+export const SingleNarration = {
+  output: z.strictObject({
+    card: proposedCard.shape.card,
+    durationTicks: TickSchema.nonnegative(),
+    wordCount: z.int().nonnegative(),
+    audioAssetId: IdSchema.optional(),
+  }),
+};
+/** 批量配音回执。 */
+export const BatchNarration = {
+  output: z.strictObject({
+    card: proposedCard.shape.card,
+    synthesizedClipIds: z.array(IdSchema),
+    durationByClip: z.record(IdSchema, TickSchema.nonnegative()),
+    /** 是否生成了画面/叠加/音效/底乐或旁白钳位回退等联动调整命令；若 clampedMainClips 非空，说明部分主画因安全最小时长未能完全收缩，差值已保留为镜尾停顿以保持全片声画对齐。 */
+    visualSynced: z.boolean(),
+    /** 因最小时长安全边界被钳位、未能完全随旁白收缩的主画列表；未发生钳位时省略。 */
+    clampedMainClips: z
+      .array(
+        z.strictObject({
+          clipId: IdSchema,
+          /** 被钳位主画的片段标题；旧调用方缺省兼容。 */
+          title: z.string().optional(),
+          requestedTicks: TickSchema.positive(),
+          appliedTicks: TickSchema.nonnegative(),
+          unappliedSeconds: z.number().positive(),
+          reason: z.string().min(1),
         }),
-      ),
+      )
+      .optional(),
+    /** 时长或覆盖主画已变化且含显式 beats/stages 的模板/自定义画面片段 ID，建议按新配音词时间戳重新对齐节拍；无此类片段时省略。 */
+    beatsNeedRealign: z.array(IdSchema).optional(),
+    /** 与 beatsNeedRealign 一一对应的片段标题、轨道、模板与同步后起止秒数明细，便于向创作者点名汇报；无此类片段时省略。 */
+    beatsNeedRealignDetails: z
+      .array(
+        z.strictObject({
+          clipId: IdSchema,
+          title: z.string(),
+          trackId: IdSchema,
+          templateId: SceneTemplateIdSchema.optional(),
+          startSeconds: z.number().nonnegative(),
+          endSeconds: z.number().nonnegative(),
+        }),
+      )
+      .optional(),
+    /** 因变更前被满幅不透明原理模板叠加完全遮挡而放开动画时长钳位、且实际因此多收缩的主画片段 ID；无此类片段时省略。 */
+    occlusionRelaxedMainClipIds: z.array(IdSchema).optional(),
+    /** 中途失败或超时的片段及脱敏原因；全部成功时省略。 */
+    failedClips: z
+      .array(
+        z.strictObject({
+          clipId: IdSchema,
+          reason: z.string().min(1),
+        }),
+      )
+      .optional(),
+    /** 因前置失败或超时而停止、尚未合成的剩余片段 ID，便于直接传入 clipIds 续配。 */
+    remainingClipIds: z.array(IdSchema).optional(),
+    /** 面向导演的中文摘要（部分失败、主画发生钳位或存在待重对齐 beats/stages 片段时给出明确说明）。 */
+    message: z.string().min(1).optional(),
+  }),
+};
+/** 旁白文本候选。 */
+export const NarrationText = {
+  input: z.strictObject({ ...takeProposal, narration: NarrationPayloadSchema }),
+  output: proposedCard,
+};
+/** 原片 JPEG 与实际帧时刻。 */
+const sourceFrames = z
+  .array(
+    z.strictObject({
+      requestedSec: z.number().nonnegative(),
+      ptsSec: z.number().nonnegative(),
+      image: sourceJpeg,
     }),
-  },
-  inspect_clip: {
-    description:
-      '按大纲中的片段 ID 读取当前采用候选、定稿锁及录制点击事件（60,000 ticks/s）。默认仅返回采用候选并省略逐词时间表以节省上下文；如需查看历史版本或逐词锚点可传 includeAllTakes / includeWords。',
-    input: z.strictObject({
-      clipId: IdSchema,
-      includeAllTakes: z.boolean().default(false),
-      includeWords: z.boolean().default(false),
-    }),
-    output: z.strictObject({
-      clip: ClipSchema,
-      clicks: z.array(CaptureClickSchema),
-      otherTakes: z
-        .array(z.strictObject({ id: IdSchema, label: z.string(), kind: z.string() }))
-        .optional(),
-      wordCount: z.int().nonnegative().optional(),
-    }),
-  },
-  query_provenance: {
-    description: '按片段 ID 或来源查询出处绑定，核对有哪些镜头引用了指定代码、数据或素材。',
-    input: z.strictObject({ clipId: IdSchema.optional(), source: IdSchema.optional() }),
-    output: z.strictObject({
-      matches: z.array(z.strictObject({ clipId: IdSchema, provenance: ProvenanceSpecSchema })),
-    }),
-  },
-  inspect_frames: {
-    description:
-      '按画幅和从零开始的整数帧号抽取画面并返回每帧布局问题，供提案前检查；请求多帧时自动合成为单张带 #帧号 角标的网格拼图以节省上下文。frameIndices 填帧号，时间轴使用 60,000 ticks/s。',
+  )
+  .min(1)
+  .max(8);
+
+/** 按帧号、分镜或时间范围预览画面。各分支共用宿主校验和结果契约。 */
+export const PreviewBranches = {
+  frames: {
     input: z.strictObject({
       frameIndices: z.array(FrameIndexSchema).min(1),
       aspectRatio: AspectRatioSchema,
@@ -360,7 +283,7 @@ export const VideoToolSchemas = {
             z.strictObject({
               frameIndex: FrameIndexSchema,
               image: FrameImageSchema.optional(),
-              issues: z.array(layoutIssue),
+              issues: z.array(LayoutIssueSchema),
             }),
           )
           .min(1),
@@ -375,9 +298,7 @@ export const VideoToolSchemas = {
         '抽帧结果必须包含拼图或逐帧图像',
       ),
   },
-  inspect_storyboard: {
-    description:
-      '一键采样全片分镜、指定片段或连续时间段（startSec–endSec）的多帧画面，合成为单张带时间码与 #帧号 角标的动态胶片大图并落盘到 .linetest/agent-preview/，让模型一次看懂动效演变与转场衔接；支持传 cardId 检查待审卡，或 saveOnly: true 仅生成临时文件。',
+  storyboard: {
     input: z
       .strictObject({
         aspectRatio: AspectRatioSchema.optional(),
@@ -403,16 +324,14 @@ export const VideoToolSchemas = {
             timeSec: z.number().nonnegative(),
             clipId: IdSchema.optional(),
             clipTitle: z.string().optional(),
-            issues: z.array(layoutIssue),
+            issues: z.array(LayoutIssueSchema),
           }),
         )
         .min(1),
       contactSheet: FrameImageSchema.optional(),
     }),
   },
-  render_preview_clip: {
-    description:
-      '将指定片段、时间段（startSec–endSec）或全片（上限 30 秒）快速渲染为轻量临时 MP4（含可选混音音轨）并写入作品内只读目录 .linetest/agent-preview/，供原生支持视频理解的模型或本地工具直接审看真实动态画面与音画同步；支持传 cardId 预览待审卡。',
+  video: {
     input: z
       .strictObject({
         aspectRatio: AspectRatioSchema.optional(),
@@ -442,253 +361,35 @@ export const VideoToolSchemas = {
       sizeBytes: z.int().positive(),
     }),
   },
-  read_custom_scene_source: {
-    description: '读取当前作品 scenes/ 内的正式或暂存自定义画面源码。',
-    input: z.strictObject({ path: customSceneSourcePath }),
-    output: z.strictObject({ path: customSceneSourcePath, source: z.string() }),
-  },
-  propose_timeline_edit: {
-    description:
-      '检查大纲、片段或画面后，按语义 ID 提交一组剪辑命令（60,000 ticks/s，支持增删移裁拆片段、新增轨道、切换画幅/候选、特效与转场等）。宿主生成待审修改卡，用户接受后才生效；返修旧待审卡时传 supersedesCardId 取代旧卡。',
-    input: EditProposalSchema.safeExtend(optionalSupersedes),
-    output: proposedCard,
-  },
-  propose_primitive_scene: {
-    description:
-      '为已有片段提议新的视觉原语候选，提交对象与动作。宿主生成待审修改卡；返修旧待审卡时传 supersedesCardId 取代旧卡。',
+} as const;
+
+/** 提交原语画面、套用模板或刷新模板。各分支共用宿主校验和结果契约。 */
+export const SceneBranches = {
+  primitive: {
     input: z.strictObject({ ...takeProposal, scene: PrimitiveSceneSchema }),
     output: proposedCard,
   },
-  propose_custom_scene: {
-    description:
-      '一步提交确定性自定义画面源码，支持三种运行时：svg（导出 evalFrame(ctx) 返回 SVG 字符串）、canvas2d（导出 renderFrame(ctx, state) 与可选 setup(env)/dispose(state) 绘制 Canvas 2D）、three（导出 setup(env) + renderFrame(ctx, state) + 可选 dispose(state) 渲染 Three.js 3D 场景）。禁用随机/挂钟/外部 import，内置 ctx.motion 与 env.rand 确定性工具。宿主先做沙箱编译校验，写入 scenes/.staging/ 并打包为待审修改卡；可挂为已有片段新候选，或新建主轨/叠加轨片段。',
-    input: z.strictObject({
-      summary: IdSchema,
-      clipId: IdSchema.optional(),
-      trackId: IdSchema.optional(),
-      clipTitle: z.string().trim().min(1).optional(),
-      startTick: TickSchema.nonnegative().optional(),
-      durationTicks: TickSchema.positive().optional(),
-      takeId: IdSchema,
-      label: IdSchema,
-      fileName: safeSceneFileName,
-      runtime: CustomSceneRuntimeSchema.default('svg'),
-      code: z.string().min(1),
-      props: z.record(z.string(), z.json()).default({}),
-      ...optionalSupersedes,
-    }),
-    output: z.strictObject({
-      stagingPath: StagingScenePathSchema,
-      card: proposedCard.shape.card,
-    }),
-  },
-  propose_effect: {
-    description:
-      '为片段提议特效或为相邻片段提议转场，时间范围和时长以 tick 表示（60,000 ticks/s），结果进入待审修改卡。',
-    input: z.strictObject({
-      summary: IdSchema,
-      edit: z.discriminatedUnion('kind', [
-        z.strictObject({ kind: z.literal('effect'), clipId: IdSchema, effect: EffectSpecSchema }),
-        z.strictObject({ kind: z.literal('transition'), transition: TransitionSpecSchema }),
-      ]),
-      ...optionalSupersedes,
-    }),
-    output: proposedCard,
-  },
-  propose_narration: {
-    description:
-      '为已有片段提议新的旁白候选，提交文本和词级时间信息（60,000 ticks/s），由用户审阅修改卡。',
-    input: z.strictObject({ ...takeProposal, narration: NarrationPayloadSchema }),
-    output: proposedCard,
-  },
-  synthesize_narration: {
-    description:
-      '调用当前已配置的配音服务（本地 MCP TTS / OpenAI TTS / 系统配音）为人声轨旁白片段合成真实 WAV 语音并计算精确词级时间与时长，打包为可试听的待审修改卡（受定稿锁保护）。',
-    input: z.strictObject({
-      summary: IdSchema.optional(),
-      clipId: IdSchema,
-      text: z.string().trim().min(1).optional(),
-      voice: z.string().trim().min(1).optional(),
-      takeLabel: z.string().trim().min(1).optional(),
-      profileId: IdSchema.optional(),
-      speed: SpeechProfileSchema.shape.speed,
-      retimeStrategy: NarrationRetimeStrategySchema.optional(),
-      ...optionalSupersedes,
-    }),
-    output: z.strictObject({
-      card: proposedCard.shape.card,
-      durationTicks: TickSchema.nonnegative(),
-      wordCount: z.int().nonnegative(),
-      audioAssetId: IdSchema.optional(),
-    }),
-  },
-  batch_synthesize_narration: {
-    description:
-      '批量合成旁白，按需同步主画、叠加轨、点状音效与铺满全片底乐时间，生成一张待审修改卡。缺省片段列表时由宿主选择旁白片段；主画受最小时长安全边界钳位时保留镜尾停顿并同步回退后续旁白防整片错位，返回 clampedMainClips 与待重对齐节拍的 beatsNeedRealign；中途单句超时或失败时保留已完成句子并生成修改卡，同时返回失败句子、原因与未处理片段列表。',
-    input: z.strictObject({
-      summary: IdSchema.optional(),
-      clipIds: z.array(IdSchema).min(1).optional(),
-      profileId: IdSchema.optional(),
-      voice: z.string().trim().min(1).optional(),
-      speed: SpeechProfileSchema.shape.speed,
-      retimeStrategy: NarrationRetimeStrategySchema.default('ripple'),
-      syncVisualTrack: z.boolean().default(true),
-      ...optionalSupersedes,
-    }),
-    output: z.strictObject({
-      card: proposedCard.shape.card,
-      synthesizedClipIds: z.array(IdSchema),
-      durationByClip: z.record(IdSchema, TickSchema.nonnegative()),
-      /** 是否生成了画面/叠加/音效/底乐或旁白钳位回退等联动调整命令；若 clampedMainClips 非空，说明部分主画因安全最小时长未能完全收缩，差值已保留为镜尾停顿以保持全片声画对齐。 */
-      visualSynced: z.boolean(),
-      /** 因最小时长安全边界被钳位、未能完全随旁白收缩的主画列表；未发生钳位时省略。 */
-      clampedMainClips: z
-        .array(
-          z.strictObject({
-            clipId: IdSchema,
-            /** 被钳位主画的片段标题；旧调用方缺省兼容。 */
-            title: z.string().optional(),
-            requestedTicks: TickSchema.positive(),
-            appliedTicks: TickSchema.nonnegative(),
-            unappliedSeconds: z.number().positive(),
-            reason: z.string().min(1),
-          }),
-        )
-        .optional(),
-      /** 时长或覆盖主画已变化且含显式 beats/stages 的模板/自定义画面片段 ID，建议按新配音词时间戳重新对齐节拍；无此类片段时省略。 */
-      beatsNeedRealign: z.array(IdSchema).optional(),
-      /** 与 beatsNeedRealign 一一对应的片段标题、轨道、模板与同步后起止秒数明细，便于向创作者点名汇报；无此类片段时省略。 */
-      beatsNeedRealignDetails: z
-        .array(
-          z.strictObject({
-            clipId: IdSchema,
-            title: z.string(),
-            trackId: IdSchema,
-            templateId: SceneTemplateIdSchema.optional(),
-            startSeconds: z.number().nonnegative(),
-            endSeconds: z.number().nonnegative(),
-          }),
-        )
-        .optional(),
-      /** 因变更前被满幅不透明原理模板叠加完全遮挡而放开动画时长钳位、且实际因此多收缩的主画片段 ID；无此类片段时省略。 */
-      occlusionRelaxedMainClipIds: z.array(IdSchema).optional(),
-      /** 中途失败或超时的片段及脱敏原因；全部成功时省略。 */
-      failedClips: z
-        .array(
-          z.strictObject({
-            clipId: IdSchema,
-            reason: z.string().min(1),
-          }),
-        )
-        .optional(),
-      /** 因前置失败或超时而停止、尚未合成的剩余片段 ID，便于直接传入 clipIds 续配。 */
-      remainingClipIds: z.array(IdSchema).optional(),
-      /** 面向导演的中文摘要（部分失败、主画发生钳位或存在待重对齐 beats/stages 片段时给出明确说明）。 */
-      message: z.string().min(1).optional(),
-    }),
-  },
-  propose_talking_head_cut: {
-    description:
-      '从已转写的视频生成口播精剪修改卡，主画与原声逐段同步，可选去长气口、独立语气词、重复词和跳剪轻推近。',
-    input: z.strictObject({
-      summary: IdSchema,
-      assetId: IdSchema,
-      selectedSegmentIndices: z.array(z.int().nonnegative()).optional(),
-      trimLongPauses: z.boolean().optional(),
-      maxPauseSeconds: z.number().nonnegative().optional(),
-      keepPauseSeconds: z.number().nonnegative().optional(),
-      removeFillers: z.boolean().optional(),
-      jumpCutPunchIn: z.boolean().optional(),
-      punchInScale: z.number().min(1.03).max(1.2).optional(),
-      subtitleStyle: z.enum(['cinema', 'bar', 'pill']).optional(),
-      startTick: TickSchema.nonnegative().optional(),
-      mainTrackId: IdSchema.optional(),
-      voiceTrackId: IdSchema.optional(),
-      ...optionalSupersedes,
-    }),
-    output: proposedCard.extend({
-      keptSegmentCount: z.int().positive(),
-      removedPauseCount: z.int().nonnegative(),
-      removedFillerCount: z.int().nonnegative(),
-      removedRepeatCount: z.int().nonnegative().optional(),
-      punchInCount: z.int().nonnegative(),
-      originalDurationTicks: TickSchema.positive(),
-      editedDurationTicks: TickSchema.positive(),
-      savedDurationTicks: TickSchema.nonnegative(),
-      createdMainClipIds: z.array(IdSchema),
-      createdVoiceClipIds: z.array(IdSchema),
-      wordLevelAvailable: z.boolean(),
-    }),
-  },
-  propose_audio_package: {
-    description: '用内置底乐、微音效或作品混音配置生成一张音频包装修改卡。',
-    input: z
-      .strictObject({
-        summary: IdSchema,
-        bgm: z
-          .strictObject({
-            presetId: BgmPresetIdSchema,
-            trackId: IdSchema.optional(),
-            loopToEnd: z.boolean().default(true),
-            gainDb: z.number().min(-48).max(12).optional(),
-          })
-          .optional(),
-        sfx: z
-          .array(
-            z.strictObject({
-              sfxId: SfxPresetIdSchema,
-              startTick: TickSchema.nonnegative(),
-              trackId: IdSchema.optional(),
-              gainDb: z.number().min(-48).max(12).optional(),
-            }),
-          )
-          .max(32)
-          .optional(),
-        audioMix: WorkAudioMixConfigSchema.optional(),
-        ...optionalSupersedes,
-      })
-      .refine(
-        (v) => Boolean(v.bgm || v.sfx?.length || v.audioMix),
-        '音频包装至少需要指定底乐、微音效或混音配置之一',
-      ),
-    output: proposedCard,
-  },
-  propose_scene_template: {
-    description:
-      '暂存一个内置舞台或原理画面模板并生成待审修改卡（原理模板按注册表严格校验 props，舞台模板行为不变）。支持两种目标：1）插入新片段：传 startTick 或 anchor 词锚（可选 trackId 指向主画面轨或叠加轨，以及 clipTitle / durationTicks）；2）原位替换已有片段：传 clipId（主画面轨或叠加轨均可，可选 takeId / takeLabel），为该片段新增模板 take 并切换为当前 take，时间范围不变且保留原 take。clipId 与 anchor / startTick / trackId / clipTitle / durationTicks 互斥。',
+  template: {
     input: z
       .strictObject({
         summary: IdSchema,
         templateId: SceneTemplateIdSchema,
         /** 原位替换目标片段 ID（主画面轨或叠加轨均可）；与 startTick / trackId / clipTitle / durationTicks 互斥。 */
-        clipId: IdSchema.describe(
-          '原位替换已有片段 ID（主画面轨或叠加轨均可，保留时间范围与原 take）；与 startTick / trackId / clipTitle / durationTicks 互斥',
-        ).optional(),
+        clipId: IdSchema.optional(),
         /** 插入时可用采用候选中的词或具名节点定位。 */
         anchor: AnchorSpecSchema.optional(),
         /** 未指定词锚时以显式起点定位。 */
-        startTick: TickSchema.nonnegative()
-          .describe('插入新片段的起始刻度（60,000 ticks/s）；与 clipId 互斥')
-          .optional(),
+        startTick: TickSchema.nonnegative().optional(),
         /** 插入新片段的目标轨道 ID（主画面轨或叠加轨，缺省为首个主画面轨）；仅插入模式可用，与 clipId 互斥。 */
-        trackId: IdSchema.describe(
-          '插入新片段的目标轨道 ID（支持主画面轨或叠加轨，缺省首个主画面轨）；与 clipId 互斥',
-        ).optional(),
+        trackId: IdSchema.optional(),
         /** 插入新片段的标题；仅插入模式可用，与 clipId 互斥。 */
-        clipTitle: z.string().trim().min(1).describe('插入新片段的标题；与 clipId 互斥').optional(),
+        clipTitle: z.string().trim().min(1).optional(),
         /** 插入新片段的时长（tick，缺省使用模板默认时长）；仅插入模式可用，与 clipId 互斥。 */
-        durationTicks: TickSchema.positive()
-          .describe('插入新片段的时长（tick，缺省使用模板默认时长）；与 clipId 互斥')
-          .optional(),
+        durationTicks: TickSchema.positive().optional(),
         /** 可选新候选 ID（缺省由宿主自动生成唯一标识，插入模式缺省为 original）。 */
-        takeId: IdSchema.describe('可选新候选 ID（缺省由宿主自动生成）').optional(),
+        takeId: IdSchema.optional(),
         /** 可选新候选显示名（缺省使用模板名称）。 */
-        takeLabel: z
-          .string()
-          .trim()
-          .min(1)
-          .describe('可选新候选显示名（缺省使用模板名称）')
-          .optional(),
+        takeLabel: z.string().trim().min(1).optional(),
         props: z.record(z.string(), z.json()).optional(),
         ...optionalSupersedes,
       })
@@ -728,7 +429,7 @@ export const VideoToolSchemas = {
           ctx.addIssue({
             code: 'custom',
             path: ['props', ...issue.path],
-            message: issue.message,
+            message: `原理模板 ${value.templateId} 参数校验失败：${issue.message}`,
           });
         }
       }),
@@ -737,9 +438,7 @@ export const VideoToolSchemas = {
       card: proposedCard.shape.card,
     }),
   },
-  propose_refresh_scene_templates: {
-    description:
-      '扫描作品中模板运行时版本落后的片段（含旧版无版本标记但可可靠识别的模板源码），沿用各片段原 props（含多阶段 stages）按当前模板底座重新生成源码，并打包为一张待审修改卡（每个片段新增 take 并切换，保留旧 take 可切回）。已定稿锁定、props 不再通过当前 Schema 或无法可靠识别模板的片段会自动跳过并在结果中写明中文原因；支持传 clipIds 限定范围与 supersedesCardId 取代旧待审卡。',
+  refresh_templates: {
     input: z.strictObject({
       summary: IdSchema.optional(),
       clipIds: z.array(IdSchema).min(1).optional(),
@@ -787,9 +486,108 @@ export const VideoToolSchemas = {
       message: z.string().min(1),
     }),
   },
-  propose_storyboard_draft: {
-    description:
-      '按选定导演风格套件（packId）一步生成完整多幕粗剪修改卡：自动应用套件成片主题与混音、依次排布 1–8 幕动效模板或可编辑原语画面、同步挂载对应旁白字幕轨、按需附带套件循环底乐与转场，显著缩短从构思到可看粗剪的时间。',
+} as const;
+
+/** 按所选类型生成剪辑修改卡。各分支共用宿主校验和结果契约。 */
+export const AutoEditBranches = {
+  talking_head_cut: {
+    input: z.strictObject({
+      summary: IdSchema,
+      assetId: IdSchema,
+      selectedSegmentIndices: z.array(z.int().nonnegative()).optional(),
+      trimLongPauses: z.boolean().optional(),
+      maxPauseSeconds: z.number().nonnegative().optional(),
+      keepPauseSeconds: z.number().nonnegative().optional(),
+      removeFillers: z.boolean().optional(),
+      jumpCutPunchIn: z.boolean().optional(),
+      punchInScale: z.number().min(1.03).max(1.2).optional(),
+      subtitleStyle: z.enum(['cinema', 'bar', 'pill']).optional(),
+      startTick: TickSchema.nonnegative().optional(),
+      mainTrackId: IdSchema.optional(),
+      voiceTrackId: IdSchema.optional(),
+      ...optionalSupersedes,
+    }),
+    output: proposedCard.extend({
+      keptSegmentCount: z.int().positive(),
+      removedPauseCount: z.int().nonnegative(),
+      removedFillerCount: z.int().nonnegative(),
+      removedRepeatCount: z.int().nonnegative().optional(),
+      punchInCount: z.int().nonnegative(),
+      originalDurationTicks: TickSchema.positive(),
+      editedDurationTicks: TickSchema.positive(),
+      savedDurationTicks: TickSchema.nonnegative(),
+      createdMainClipIds: z.array(IdSchema),
+      createdVoiceClipIds: z.array(IdSchema),
+      wordLevelAvailable: z.boolean(),
+    }),
+  },
+  portrait_reflow: {
+    input: z.strictObject({
+      summary: IdSchema.optional(),
+      clipIds: z.array(IdSchema).min(1).optional(),
+      defaultFit: TransformFitSchema.optional(),
+      ...optionalSupersedes,
+    }),
+    output: z.strictObject({
+      card: proposedCard.shape.card,
+      warningCount: z.int().nonnegative(),
+    }),
+  },
+  silent_pacing: {
+    input: z.strictObject({
+      summary: IdSchema.optional(),
+      cpm: SilentReadingCpmSchema.optional(),
+      ...optionalSupersedes,
+    }),
+    output: z.strictObject({
+      card: proposedCard.shape.card,
+      updatedClipCount: z.int().nonnegative(),
+    }),
+  },
+  trim_capture_idles: {
+    input: z.strictObject({
+      summary: IdSchema.optional(),
+      clipId: IdSchema,
+      ...optionalSupersedes,
+    }),
+    output: z.strictObject({
+      card: proposedCard.shape.card,
+      trimmedSpanCount: z.int().nonnegative(),
+    }),
+  },
+  audio_package: {
+    input: z
+      .strictObject({
+        summary: IdSchema,
+        bgm: z
+          .strictObject({
+            presetId: BgmPresetIdSchema,
+            trackId: IdSchema.optional(),
+            loopToEnd: z.boolean().default(true),
+            gainDb: z.number().min(-48).max(12).optional(),
+          })
+          .optional(),
+        sfx: z
+          .array(
+            z.strictObject({
+              sfxId: SfxPresetIdSchema,
+              startTick: TickSchema.nonnegative(),
+              trackId: IdSchema.optional(),
+              gainDb: z.number().min(-48).max(12).optional(),
+            }),
+          )
+          .max(32)
+          .optional(),
+        audioMix: WorkAudioMixConfigSchema.optional(),
+        ...optionalSupersedes,
+      })
+      .refine(
+        (v) => Boolean(v.bgm || v.sfx?.length || v.audioMix),
+        '音频包装至少需要指定底乐、微音效或混音配置之一',
+      ),
+    output: proposedCard,
+  },
+  storyboard_draft: {
     input: z.strictObject({
       summary: IdSchema,
       packId: DirectorPackIdSchema,
@@ -842,9 +640,11 @@ export const VideoToolSchemas = {
       stagingScenePaths: z.array(StagingScenePathSchema),
     }),
   },
-  import_media_asset: {
-    description:
-      '从已启用的素材源插件（如 local_media_library、pexels_stock_media）拉取检索项原件并原子归档到作品 assets/generated/（按 SHA-256 去重）；传入 clipId 或 trackId/startTick 时同步生成待审时间轴修改卡（受定稿锁保护）。',
+} as const;
+
+/** 从插件导入素材或生成图片。各分支共用宿主校验和结果契约。 */
+export const MediaBranches = {
+  plugin: {
     input: z.strictObject({
       pluginId: IdSchema,
       itemId: IdSchema,
@@ -859,9 +659,7 @@ export const VideoToolSchemas = {
       card: proposedCard.shape.card.optional(),
     }),
   },
-  generate_image_asset: {
-    description:
-      '调用已启用的图片生成插件（默认使用当前已配置的生成插件，如 openai_image_gen）按提示词生成图片，原子归档到作品 assets/generated/ 并返回压缩预览缩略图；传入 clipId 或 trackId/startTick 时同步生成待审时间轴修改卡（受定稿锁保护）。',
+  generate: {
     input: z.strictObject({
       prompt: z.string().trim().min(1),
       pluginId: IdSchema.optional(),
@@ -875,68 +673,17 @@ export const VideoToolSchemas = {
       card: proposedCard.shape.card.optional(),
     }),
   },
-  propose_portrait_reflow: {
-    description: '为指定片段或全片生成竖屏重排修改卡，并返回需要复核的布局提醒数量。',
-    input: z.strictObject({
-      summary: IdSchema.optional(),
-      clipIds: z.array(IdSchema).min(1).optional(),
-      defaultFit: TransformFitSchema.optional(),
-      ...optionalSupersedes,
-    }),
-    output: z.strictObject({
-      card: proposedCard.shape.card,
-      warningCount: z.int().nonnegative(),
-    }),
-  },
-  propose_silent_pacing: {
-    description: '按每分钟阅读字数为静音内容排时，生成一张待审修改卡。',
-    input: z.strictObject({
-      summary: IdSchema.optional(),
-      cpm: SilentReadingCpmSchema.optional(),
-      ...optionalSupersedes,
-    }),
-    output: z.strictObject({
-      card: proposedCard.shape.card,
-      updatedClipCount: z.int().nonnegative(),
-    }),
-  },
-  propose_trim_capture_idles: {
-    description: '为指定录屏片段生成等待区间粗剪修改卡，保留原始录屏。',
-    input: z.strictObject({
-      summary: IdSchema.optional(),
-      clipId: IdSchema,
-      ...optionalSupersedes,
-    }),
-    output: z.strictObject({
-      card: proposedCard.shape.card,
-      trimmedSpanCount: z.int().nonnegative(),
-    }),
-  },
-  withdraw_change_card: {
-    description:
-      '主动撤回当前会话中仍处于待审状态的修改卡（支持完整 cardId 或 8 位短 ID）并记录原因。撤回只令待审卡失效，绝不会让任何改动生效。',
-    input: z.strictObject({
-      cardId: IdSchema,
-      reason: z.string().trim().min(1, '撤回原因不能为空').max(400),
-    }),
-    output: z.strictObject({
-      cardId: IdSchema,
-      shortId: z.string().min(1),
-      status: z.literal('withdrawn'),
-      reason: z.string().min(1),
-    }),
-  },
-  preflight_export: {
-    description:
-      '执行导出前全量预检（素材文件存在与指纹、授权状态、自定义画面沙箱编译、关键帧排版溢出/重叠告警），建议导出前先调用。',
+} as const;
+
+/** 预检作品或导出字幕和视频。各分支共用宿主校验和结果契约。 */
+export const ExportBranches = {
+  preflight: {
     input: z.strictObject({
       aspectRatios: z.array(AspectRatioSchema).min(1).optional(),
     }),
     output: ExportPreflightSchema,
   },
-  export_subtitles: {
-    description:
-      '将当前作品人声轨旁白导出为标准 SRT 或 WebVTT 字幕文件，默认写入作品 exports/ 目录。',
+  subtitles: {
     input: z.strictObject({
       format: z.enum(['srt', 'vtt']).default('srt'),
       outputPath: z.string().trim().min(1).optional(),
@@ -948,9 +695,7 @@ export const VideoToolSchemas = {
       cueCount: z.int().nonnegative(),
     }),
   },
-  export_video: {
-    description:
-      '先执行导出预检，确认无阻断错误后通过主进程任务队列逐帧确定性渲染并导出 MP4 成片到作品 exports/ 目录。',
+  video: {
     input: z.strictObject({
       preset: ExportPresetSchema.optional(),
       outputPath: z.string().trim().min(1).optional(),
@@ -959,6 +704,289 @@ export const VideoToolSchemas = {
       outputPath: z.string(),
       preflight: ExportPreflightSchema,
     }),
+  },
+} as const;
+
+/** 缺省片段列表时自动补配。仅一个 ID 且省略 syncVisualTrack 时走单句；显式 true/false、多句或省略 ID 均走批量。 */
+export const NarrationSynthesisInput = z
+  .strictObject({
+    mode: z.literal('synthesize'),
+    summary: IdSchema.optional(),
+    clipIds: z.array(IdSchema).min(1).optional(),
+    voice: z.string().trim().min(1).optional(),
+    profileId: IdSchema.optional(),
+    speed: SpeechProfileSchema.shape.speed,
+    retimeStrategy: NarrationRetimeStrategySchema.optional(),
+    syncVisualTrack: z.boolean().optional(),
+    text: z.string().trim().min(1).optional(),
+    takeLabel: z.string().trim().min(1).optional(),
+    ...optionalSupersedes,
+  })
+  .refine(
+    (p) =>
+      (p.clipIds?.length === 1 && p.syncVisualTrack === undefined) ||
+      (p.text === undefined && p.takeLabel === undefined),
+    'text 和 takeLabel 仅适用于单句配音，请传一个 clipIds 并省略 syncVisualTrack',
+  );
+const clipInspection = ClipDetails.input
+  .extend({
+    includeSource: z.boolean().optional(),
+    includeProvenance: z.boolean().optional(),
+    source: IdSchema.optional(),
+  })
+  .refine((p) => !p.source || p.includeProvenance, '按片段过滤出处请同时传 includeProvenance: true')
+  .refine(
+    (p) => !(p.includeSource && p.includeProvenance),
+    '请分别传 includeSource: true 读采用候选源码，或 includeProvenance: true 查出处',
+  );
+const skillFile = z.string().regex(/^[^/\\\0]+\.md$/u, '请传 references 目录中的 Markdown 文件名');
+const skillRequest = z
+  .strictObject({ name: IdSchema.optional(), file: skillFile.optional() })
+  .refine((p) => !p.file || p.name, '读取参考文件时请同时传 name 和 file');
+
+/** 当前会话注册的全部核心工具。联合分支在宿主执行前严格校验。 */
+export const VideoToolSchemas = {
+  get_work_outline: {
+    description: '读取作品大纲，可附素材与配音配置。',
+    input: z.strictObject({ includeAssets: z.boolean().optional() }),
+    output: z
+      .strictObject({
+        workId: IdSchema,
+        title: IdSchema,
+        aspectRatio: AspectRatioSchema,
+        fps: RationalFpsSchema,
+        /** 全片时长取解析后最晚的片段结束刻度，空时间轴为零。 */
+        totalDurationTicks: TickSchema.nonnegative(),
+        visualTheme: WorkVisualThemeSchema,
+        audioMix: WorkAudioMixConfigSchema.optional(),
+        pronunciationDict: z.array(PronunciationRuleSchema).default([]),
+        /** 当前对话中仍处于待审状态的修改卡数量。 */
+        pendingCardCount: z.int().nonnegative().default(0),
+        tracks: z.array(
+          z.strictObject({
+            id: IdSchema,
+            kind: TrackKindSchema,
+            title: z.string(),
+            clips: z.array(
+              z.strictObject({
+                id: IdSchema,
+                title: z.string(),
+                range: TickRangeSchema,
+                locked: z.boolean(),
+                kind: z.enum(['media', 'primitive_scene', 'custom_scene', 'narration']).optional(),
+                activeTakeLabel: z.string().optional(),
+                takeCount: z.int().nonnegative().optional(),
+                preview: z.string().optional(),
+              }),
+            ),
+          }),
+        ),
+      })
+      .extend({ inventory: AssetInventory.output.optional() }),
+  },
+  inspect_clip: {
+    description: '按片段、来源或源码路径检查作品。',
+    input: z.union(
+      [SceneSource.input, clipInspection, z.strictObject({ source: IdSchema.optional() })],
+      {
+        error:
+          '请单独传 path 读源码，传 clipId 查看片段，或只传 source（可省略）查出处；按片段过滤来源请传 includeProvenance: true',
+      },
+    ),
+    output: z.union([
+      SceneSource.output,
+      ClipDetails.output.extend({
+        source: SceneSource.output.optional(),
+        provenance: ProvenanceQuery.output.shape.matches.optional(),
+      }),
+      ProvenanceQuery.output,
+    ]),
+  },
+  preview: {
+    description: '按帧号、分镜或时间范围预览画面。',
+    input: z.discriminatedUnion('mode', [
+      PreviewBranches.frames.input.safeExtend({ mode: z.literal('frames') }),
+      PreviewBranches.storyboard.input.safeExtend({ mode: z.literal('storyboard') }),
+      PreviewBranches.video.input.safeExtend({ mode: z.literal('video') }),
+    ]),
+    output: z.union([
+      PreviewBranches.frames.output,
+      PreviewBranches.storyboard.output,
+      PreviewBranches.video.output,
+    ]),
+  },
+  inspect_asset: {
+    description: '查看素材分析，可附指定秒数的原片帧。',
+    input: z.strictObject({
+      assetId: IdSchema,
+      frameAtSec: z.array(z.number().nonnegative()).min(1).max(8).optional(),
+      include: z
+        .strictObject({ words: z.boolean().optional(), keyframes: z.boolean().optional() })
+        .optional(),
+    }),
+    output: z
+      .strictObject({
+        assetId: IdSchema,
+        analysis: AssetAnalysisStatusSchema,
+        durationTicks: z.int().positive().optional(),
+        shots: z
+          .array(
+            ShotSchema.safeExtend({
+              startSec: z.number().nonnegative(),
+              endSec: z.number().positive(),
+            }),
+          )
+          .optional(),
+        audio: StoredAudioAnalysisSchema.optional(),
+        transcript: z
+          .strictObject({
+            status: AssetAnalysisStatusSchema.shape.transcriptStatus.unwrap(),
+            error: z.string().optional(),
+            engine: RecognitionEngineSchema.optional(),
+            segments: z
+              .array(
+                TickRangeSchema.safeExtend({
+                  text: z.string(),
+                  words: z.array(RecognitionWordSchema).optional(),
+                }),
+              )
+              .optional(),
+          })
+          .optional(),
+        contactSheet: sourceJpeg.optional(),
+        sampling: z.string().optional(),
+      })
+      .extend({ sourceFrames: sourceFrames.optional() }),
+  },
+  search_assets: {
+    description: '按台词搜索已转写素材。',
+    input: z.strictObject({
+      query: z.string().trim().min(1),
+      assetIds: z.array(IdSchema).optional(),
+      limit: z.int().min(1).max(100).default(20),
+    }),
+    output: z.strictObject({
+      transcribed: z.int().nonnegative(),
+      total: z.int().nonnegative(),
+      coverage: z.string(),
+      matches: z.array(
+        TickRangeSchema.safeExtend({
+          assetId: IdSchema,
+          segmentIndex: z.int().nonnegative(),
+          text: z.string(),
+          before: z.string().optional(),
+          after: z.string().optional(),
+        }),
+      ),
+    }),
+  },
+  read_skill: {
+    description: '列出技能，或读取技能正文与参考文件。',
+    input: skillRequest,
+    output: z.strictObject({ markdown: z.string() }),
+  },
+  propose_timeline_edit: {
+    description: '提交时间轴命令，包括特效和转场。',
+    input: EditProposalSchema.safeExtend(optionalSupersedes),
+    output: proposedCard,
+  },
+  propose_scene: {
+    description: '提交原语画面、套用模板或刷新模板。',
+    input: z.discriminatedUnion('kind', [
+      SceneBranches.primitive.input.safeExtend({ kind: z.literal('primitive') }),
+      SceneBranches.template.input.safeExtend({ kind: z.literal('template') }),
+      SceneBranches.refresh_templates.input.safeExtend({ kind: z.literal('refresh_templates') }),
+    ]),
+    output: z.union([
+      SceneBranches.primitive.output,
+      SceneBranches.template.output,
+      SceneBranches.refresh_templates.output,
+    ]),
+  },
+  propose_custom_scene: {
+    description: '提交自定义画面源码。',
+    input: z.strictObject({
+      summary: IdSchema,
+      clipId: IdSchema.optional(),
+      trackId: IdSchema.optional(),
+      clipTitle: z.string().trim().min(1).optional(),
+      startTick: TickSchema.nonnegative().optional(),
+      durationTicks: TickSchema.positive().optional(),
+      takeId: IdSchema,
+      label: IdSchema,
+      fileName: safeSceneFileName,
+      runtime: CustomSceneRuntimeSchema.default('svg'),
+      code: z.string().min(1),
+      props: z.record(z.string(), z.json()).default({}),
+      ...optionalSupersedes,
+    }),
+    output: z.strictObject({
+      stagingPath: StagingScenePathSchema,
+      card: proposedCard.shape.card,
+    }),
+  },
+  propose_narration: {
+    description: '提交旁白文案或合成配音。',
+    input: z.discriminatedUnion('mode', [
+      NarrationText.input.extend({ mode: z.literal('text') }),
+      NarrationSynthesisInput,
+    ]),
+    output: z.union([NarrationText.output, SingleNarration.output, BatchNarration.output]),
+  },
+  propose_auto_edit: {
+    description: '按所选类型生成剪辑修改卡。',
+    input: z.discriminatedUnion('kind', [
+      AutoEditBranches.talking_head_cut.input.safeExtend({ kind: z.literal('talking_head_cut') }),
+      AutoEditBranches.portrait_reflow.input.safeExtend({ kind: z.literal('portrait_reflow') }),
+      AutoEditBranches.silent_pacing.input.safeExtend({ kind: z.literal('silent_pacing') }),
+      AutoEditBranches.trim_capture_idles.input.safeExtend({
+        kind: z.literal('trim_capture_idles'),
+      }),
+      AutoEditBranches.audio_package.input.safeExtend({ kind: z.literal('audio_package') }),
+      AutoEditBranches.storyboard_draft.input.safeExtend({ kind: z.literal('storyboard_draft') }),
+    ]),
+    output: z.union([
+      AutoEditBranches.talking_head_cut.output,
+      AutoEditBranches.portrait_reflow.output,
+      AutoEditBranches.silent_pacing.output,
+      AutoEditBranches.trim_capture_idles.output,
+      AutoEditBranches.audio_package.output,
+      AutoEditBranches.storyboard_draft.output,
+    ]),
+  },
+  add_media: {
+    description: '从插件导入素材或生成图片。',
+    input: z.discriminatedUnion('source', [
+      MediaBranches.plugin.input.safeExtend({ source: z.literal('plugin') }),
+      MediaBranches.generate.input.safeExtend({ source: z.literal('generate') }),
+    ]),
+    output: z.union([MediaBranches.plugin.output, MediaBranches.generate.output]),
+  },
+  withdraw_change_card: {
+    description: '撤回待审修改卡。',
+    input: z.strictObject({
+      cardId: IdSchema,
+      reason: z.string().trim().min(1, '撤回原因不能为空').max(400),
+    }),
+    output: z.strictObject({
+      cardId: IdSchema,
+      shortId: z.string().min(1),
+      status: z.literal('withdrawn'),
+      reason: z.string().min(1),
+    }),
+  },
+  export: {
+    description: '预检作品或导出字幕和视频。',
+    input: z.discriminatedUnion('kind', [
+      ExportBranches.preflight.input.safeExtend({ kind: z.literal('preflight') }),
+      ExportBranches.subtitles.input.safeExtend({ kind: z.literal('subtitles') }),
+      ExportBranches.video.input.safeExtend({ kind: z.literal('video') }),
+    ]),
+    output: z.union([
+      ExportBranches.preflight.output,
+      ExportBranches.subtitles.output,
+      ExportBranches.video.output,
+    ]),
   },
 } as const;
 /** 工具名称仅限随当前作品会话注入的清单。 */

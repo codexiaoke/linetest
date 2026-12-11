@@ -1,201 +1,86 @@
+import type { Tool } from '@modelcontextprotocol/server';
 import {
   formatShortCardId,
   VideoToolSchemas,
   type ModificationCard,
+  type VideoToolInput,
   type VideoToolName,
 } from '@linetest/contracts';
 import { z } from 'zod';
 
-const TIMELINE_COMMAND_TYPES = [
-  'add_clip',
-  'remove_clip',
-  'move_clip',
-  'trim_clip',
-  'split_clip',
-  'set_aspect_ratio',
-  'set_visual_theme',
-  'add_take',
-  'switch_take',
-  'remove_take',
-  'set_anchor',
-  'set_transform',
-  'add_effect',
-  'update_effect',
-  'remove_effect',
-  'add_transition',
-  'update_transition',
-  'remove_transition',
-  'update_primitive',
-  'add_annotation',
-  'update_annotation',
-  'add_track',
-  'set_track_audio',
-  'set_audio_mix',
-  'set_pronunciation_dict',
-  'set_media_playback',
-] as const;
+type JsonSchema = z.core.JSONSchema.BaseSchema;
 
-const PRIMITIVE_KINDS = [
-  'code_stepper',
-  'terminal_box',
-  'diagram_graph',
-  'matrix_grid',
-  'queue_track',
-  'callout_card',
-  'math_formula',
-  'data_chart',
-  'quote_card',
-  'compare_table',
-  'metric_hud',
-  'pip_frame',
-  'mascot_badge',
-  'kanban_board',
-  'pack_widget',
-] as const;
-
-/**
- * 面向 MCP `tools/list` 的精简输入契约：
- * 仅对深度嵌套展开极庞大的 3 个工具做结构压平，把总 Schema 从 ~106 KB 压至 ~15 KB 以节省每轮上下文；
- * 实际执行仍经 `VideoToolSchemas[name].input` 做 100% 严格校验。
- */
-const COMPACT_MCP_INPUTS: Partial<Record<VideoToolName, z.ZodType>> = {
-  propose_timeline_edit: z.object({
-    summary: z.string().min(1).describe('修改卡摘要'),
-    commands: z
-      .array(
-        z
-          .object({
-            type: z
-              .enum(TIMELINE_COMMAND_TYPES)
-              .describe('结构化编辑命令类型；嵌套原语/特效字段详见 get_editing_guide'),
-          })
-          .passthrough(),
-      )
-      .min(1),
-    tunableParams: z.array(z.record(z.string(), z.unknown())).optional(),
-    stagingScenePaths: z.array(z.string()).optional(),
-    supersedesCardId: z
-      .string()
-      .min(1)
-      .optional()
-      .describe('返修旧待审卡时传入完整 cardId 或 8 位短 ID 取代旧卡'),
-  }),
-  propose_primitive_scene: z.object({
-    summary: z.string().min(1),
-    clipId: z.string().min(1),
-    takeId: z.string().min(1),
-    label: z.string().min(1),
-    supersedesCardId: z
-      .string()
-      .min(1)
-      .optional()
-      .describe('返修旧待审卡时传入完整 cardId 或 8 位短 ID 取代旧卡'),
-    scene: z.object({
-      kind: z.literal('primitive_scene'),
-      objects: z
-        .array(
-          z
-            .object({
-              id: z.string().min(1),
-              kind: z
-                .enum(PRIMITIVE_KINDS)
-                .describe('原语类型；字段示例见 get_editing_guide({ topic: "primitives" })'),
-            })
-            .passthrough(),
-        )
-        .describe('原语对象数组'),
-      actions: z.array(z.record(z.string(), z.unknown())).default([]),
-    }),
-  }),
-  propose_effect: z.object({
-    summary: z.string().min(1),
-    edit: z
-      .object({
-        kind: z.enum(['effect', 'transition']),
-        clipId: z.string().min(1).optional(),
-        effect: z.record(z.string(), z.unknown()).optional(),
-        transition: z.record(z.string(), z.unknown()).optional(),
-      })
-      .describe(
-        'kind="effect" 传 clipId + effect；kind="transition" 传 transition；详细字段见 get_editing_guide({ topic: "primitives" })',
-      ),
-    supersedesCardId: z
-      .string()
-      .min(1)
-      .optional()
-      .describe('返修旧待审卡时传入完整 cardId 或 8 位短 ID 取代旧卡'),
-  }),
-  propose_storyboard_draft: z.object({
-    summary: z.string().min(1).describe('粗剪修改卡摘要'),
-    packId: z
-      .enum([
-        'tech_explainer_scifi',
-        'editorial_paper_essay',
-        'engineering_blueprint',
-        'short_vertical_punch',
-      ])
-      .describe('导演风格套件 ID；详情先调 list_director_packs'),
-    aspectRatio: z.enum(['16:9', '9:16']).optional(),
-    includeBgm: z.boolean().default(true),
-    pronunciationDict: z.array(z.record(z.string(), z.unknown())).optional(),
-    scenes: z
-      .array(
-        z.object({
-          title: z.string().min(1),
-          durationSec: z.number().min(1.5).max(20).optional(),
-          narration: z.string().min(1).optional(),
-          secondaryNarration: z.string().min(1).optional(),
-          visual: z
-            .object({
-              kind: z.enum(['template', 'primitive']),
-              templateId: z.string().optional(),
-              props: z.record(z.string(), z.unknown()).optional(),
-              scene: z.record(z.string(), z.unknown()).optional(),
-            })
-            .passthrough()
-            .describe('kind="template" 传 templateId + props；kind="primitive" 传 PrimitiveScene'),
-        }),
-      )
-      .min(1)
-      .max(8),
-    supersedesCardId: z
-      .string()
-      .min(1)
-      .optional()
-      .describe('返修旧待审卡时传入完整 cardId 或 8 位短 ID 取代旧卡'),
-  }),
-};
-
-/** 取得注册到 MCP `tools/list` 的精简输入 Schema。 */
-export function mcpInputSchemaFor(name: VideoToolName): z.ZodType {
-  return COMPACT_MCP_INPUTS[name] ?? VideoToolSchemas[name].input;
+/** tools/list 仅展示参数名和浅层类型。完整对象和分支约束由同一权威契约验证。 */
+export function mcpInputSchemaFor(name: VideoToolName): Tool['inputSchema'] {
+  const schema = z.toJSONSchema(VideoToolSchemas[name].input, { io: 'input' });
+  const branches = schema.oneOf ?? schema.anyOf ?? [schema];
+  const properties: Record<string, JsonSchema> = {};
+  const required = new Set(branches[0]?.required ?? []);
+  const usage = new Map<string, string[]>();
+  for (const branch of branches) {
+    const tag = Object.values(branch.properties ?? {}).find(
+      (v) => typeof v === 'object' && typeof v.const === 'string',
+    );
+    for (const field of required) if (!branch.required?.includes(field)) required.delete(field);
+    for (const [key, value] of Object.entries(branch.properties ?? {})) {
+      if (tag && typeof tag === 'object' && typeof tag.const === 'string')
+        usage.set(key, [...(usage.get(key) ?? []), tag.const]);
+      if (typeof value !== 'object') continue;
+      const property = value.$ref
+        ? (schema.$defs?.[value.$ref.split('/').at(-1) ?? ''] ?? value)
+        : value;
+      if (typeof property !== 'object') continue;
+      if (property.const !== undefined) {
+        const previous = properties[key]?.enum ?? [];
+        properties[key] = { type: 'string', enum: [...previous, property.const] };
+      } else if (!properties[key]) {
+        if (property.type === 'array') {
+          const item = Array.isArray(property.items) ? undefined : property.items;
+          properties[key] = {
+            type: 'array',
+            items: item && typeof item === 'object' && item.type ? { type: item.type } : {},
+          };
+        } else {
+          properties[key] = property.type ? { type: property.type } : {};
+          if (property.enum) properties[key].enum = property.enum;
+        }
+      }
+    }
+  }
+  for (const [key, tags] of usage) {
+    const description = tags.join(' / ');
+    if (properties[key] && tags.length < branches.length && description.length <= 30)
+      properties[key].description = description;
+  }
+  return {
+    type: 'object',
+    properties: z.record(z.string(), z.json()).parse(properties),
+    ...(required.size ? { required: [...required] } : {}),
+    additionalProperties: false,
+  };
 }
 
-const GUIDE_TOPIC_BY_TOOL: Partial<Record<VideoToolName, string>> = {
-  propose_timeline_edit: 'workflow',
-  propose_primitive_scene: 'primitives',
-  propose_scene_template: 'primitives',
-  propose_refresh_scene_templates: 'primitives',
-  propose_effect: 'primitives',
-  propose_custom_scene: 'custom_scene',
-  propose_storyboard_draft: 'workflow',
-  propose_audio_package: 'timing_audio',
-  propose_portrait_reflow: 'portrait_short',
-  propose_trim_capture_idles: 'capture_packaging',
-};
-
-/** 将 Zod 校验错误转为面向智能体的可执行纠错说明，避免晦涩堆栈造成重试死循环。 */
+/** 提供字段位置及中文纠错说明；错分支和未识别字段同样经此入口返回。 */
 export function formatToolInputError(name: VideoToolName, error: z.ZodError): string {
   const details = error.issues
     .slice(0, 6)
     .map((issue) => {
-      const path = issue.path.length ? issue.path.join('.') : '(root)';
-      return `${path}: ${issue.message}`;
+      const path = issue.path.join('.');
+      if (issue.code === 'invalid_union' && 'options' in issue && Array.isArray(issue.options))
+        return path + ' 请从以下值中选择：' + issue.options.join('、');
+      return path ? path + '：' + issue.message : issue.message;
     })
     .join('；');
-  const topic = GUIDE_TOPIC_BY_TOOL[name];
-  const hint = topic ? ` 可先调用 get_editing_guide({ topic: "${topic}" }) 查阅字段示例。` : '';
-  return `工具 ${name} 参数校验失败：${details}。${hint}`;
+  return '工具 ' + name + ' 参数校验失败：' + details;
+}
+
+/** 桥接端和宿主分别校验完整输入契约，并给出相同的中文纠错说明。 */
+export function parseVideoToolInput<Name extends VideoToolName>(name: Name, input: unknown) {
+  const checked = VideoToolSchemas[name].input.safeParse(input, {
+    error: z.locales.zhCN().localeError,
+  });
+  if (!checked.success) throw new Error(formatToolInputError(name, checked.error));
+  return checked.data as VideoToolInput<Name>;
 }
 
 /** 面向模型上下文的极简修改卡回执，携带与界面一致的短 ID，省略庞大的命令与逐词时间轴回显。 */
@@ -257,32 +142,32 @@ export function compactModificationCard(card: ModificationCard): CompactCardRece
 
 /** 将已校验的宿主工具返回值格式化为低噪点、低 Token 的 MCP 响应。 */
 export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
+  if (typeof parsed.markdown === 'string') {
+    return {
+      structuredContent: parsed,
+      content: [{ type: 'text' as const, text: parsed.markdown }],
+    };
+  }
   // 素材工具的时间与理解数据原样返回，JPEG 只出现在 MCP 图片块中。
-  if (Array.isArray(parsed.sourceFrames)) {
-    const frames = parsed.sourceFrames as {
+  if ('analysis' in parsed || Array.isArray(parsed.sourceFrames)) {
+    const frames = (parsed.sourceFrames ?? []) as {
       requestedSec: number;
       ptsSec: number;
       image: { mimeType: string; data: string };
     }[];
+    const sheet = parsed.contactSheet as { mimeType: string; data: string } | undefined;
     const summary = {
-      assetId: parsed.assetId,
-      sourceFrames: frames.map(({ requestedSec, ptsSec }) => ({ requestedSec, ptsSec })),
+      ...parsed,
+      ...(sheet && { contactSheet: true }),
+      ...(Array.isArray(parsed.sourceFrames) && {
+        sourceFrames: frames.map(({ requestedSec, ptsSec }) => ({ requestedSec, ptsSec })),
+      }),
     };
     return {
       structuredContent: summary,
       content: [
+        ...(sheet ? [{ type: 'image' as const, ...sheet }] : []),
         ...frames.map(({ image }) => ({ type: 'image' as const, ...image })),
-        { type: 'text' as const, text: JSON.stringify(summary) },
-      ],
-    };
-  }
-  if ('analysis' in parsed && parsed.contactSheet) {
-    const image = parsed.contactSheet as { mimeType: string; data: string };
-    const summary = { ...parsed, contactSheet: true };
-    return {
-      structuredContent: summary,
-      content: [
-        { type: 'image' as const, ...image },
         { type: 'text' as const, text: JSON.stringify(summary) },
       ],
     };

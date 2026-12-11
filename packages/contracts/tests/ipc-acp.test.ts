@@ -1,5 +1,10 @@
 import { expect, expectTypeOf, it } from 'vitest';
 import {
+  SceneBranches,
+  ProvenanceQuery,
+  PreviewBranches,
+  NarrationText,
+  ClipDetails,
   AppConfigSchema,
   CaptureEventsSchema,
   CaptureWindowSchema,
@@ -218,14 +223,13 @@ it('工具桥校验四个只读工具的输入与结果', () => {
       totalDurationTicks: 0,
     }).tracks,
   ).toEqual([]);
-  expect(VideoToolSchemas.inspect_clip.input.parse({ clipId: 'intro' }).clipId).toBe('intro');
+  expect(ClipDetails.input.parse({ clipId: 'intro' }).clipId).toBe('intro');
   expect(
-    VideoToolSchemas.inspect_clip.output.parse({ clip, clicks: [{ tick: 100, x: 0, y: 1 }] })
-      .clicks,
+    ClipDetails.output.parse({ clip, clicks: [{ tick: 100, x: 0, y: 1 }] }).clicks,
   ).toHaveLength(1);
-  expect(VideoToolSchemas.query_provenance.input.parse({ source: 'src.ts' }).source).toBe('src.ts');
-  expect(VideoToolSchemas.query_provenance.output.parse({ matches: [] }).matches).toEqual([]);
-  const frames = VideoToolSchemas.inspect_frames;
+  expect(ProvenanceQuery.input.parse({ source: 'src.ts' }).source).toBe('src.ts');
+  expect(ProvenanceQuery.output.parse({ matches: [] }).matches).toEqual([]);
+  const frames = PreviewBranches.frames;
   expect(frames.input.safeParse({ aspectRatio: '16:9', frameIndices: [0, 5] }).success).toBe(true);
   expect(frames.input.safeParse({ aspectRatio: '16:9', frameIndices: [-1] }).success).toBe(false);
   expect(
@@ -242,21 +246,23 @@ it('四种提案输入按领域区分，输出允许待审、受锁阻挡或按�
   const proposals = [
     [VideoToolSchemas.propose_timeline_edit, { summary: '移动', commands: [move] }],
     [
-      VideoToolSchemas.propose_primitive_scene,
+      SceneBranches.primitive,
       { ...take, scene: { kind: 'primitive_scene', objects: [], actions: [] } },
     ],
     [
-      VideoToolSchemas.propose_effect,
+      VideoToolSchemas.propose_timeline_edit,
       {
         summary: '降低音量',
-        edit: {
-          kind: 'effect',
-          clipId: 'intro',
-          effect: { id: 'vol', kind: 'gain', gainDb: -4, range: { startTick: 0, endTick: 600 } },
-        },
+        commands: [
+          {
+            type: 'add_effect',
+            clipId: 'intro',
+            effect: { id: 'vol', kind: 'gain', gainDb: -4, range: { startTick: 0, endTick: 600 } },
+          },
+        ],
       },
     ],
-    [VideoToolSchemas.propose_narration, { ...take, narration }],
+    [NarrationText, { ...take, narration }],
   ] as const;
   for (const [tool, input] of proposals) {
     expect(tool.input.safeParse(input).success).toBe(true);

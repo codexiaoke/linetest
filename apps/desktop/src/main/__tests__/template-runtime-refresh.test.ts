@@ -4,16 +4,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  SceneBranches,
+  PreviewBranches,
   ClipSchema,
   formatSceneTemplateHeader,
   parseSceneTemplateHeader,
   SCENE_TEMPLATE_CATALOG,
   SCENE_TEMPLATE_RUNTIME_VERSION,
   stripSceneTemplateHeader,
-  VideoToolSchemas,
   WorkDocumentSchema,
   type SceneTemplateId,
-  type VideoToolOutput,
 } from '@linetest/contracts';
 import { JobQueue } from '../job-queue.js';
 import { coreDomain, unavailableFrames } from '../ports.js';
@@ -234,7 +234,7 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
     ).toBe('unidentified');
   });
 
-  it('propose_refresh_scene_templates 合并刷新多个落后片段（含 stages）为一张修改卡，跳过锁定/不兼容/无法识别片段，且遵守修改卡铁律', async () => {
+  it('propose_scene(refresh_templates) 合并刷新多个落后片段（含 stages）为一张修改卡，跳过锁定/不兼容/无法识别片段，且遵守修改卡铁律', async () => {
     const { dir, repo, editor, queue } = createTestWork();
     const mainTrack = repo.work.tracks.find((t) => t.kind === 'main');
     if (!mainTrack) throw new Error('缺少主画面轨');
@@ -492,13 +492,13 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
     expect(outdatedWarning?.message).toContain('4 个模板可刷新');
 
     // 调用刷新工具：应生成一张包含 clip-staged-legacy 和 clip-matrix-v1 的修改卡
-    const refreshRes = VideoToolSchemas.propose_refresh_scene_templates.output.parse(
+    const refreshRes = SceneBranches.refresh_templates.output.parse(
       await videoTool(
         editor,
         queue,
         unavailableFrames,
-        'propose_refresh_scene_templates',
-        {},
+        'propose_scene',
+        { kind: 'refresh_templates' },
         new AbortController().signal,
       ),
     );
@@ -690,13 +690,13 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
     ]);
 
     // 1. 仅传已最新片段 + 元素锁定片段 -> 0 刷新，不产生空卡
-    const emptyRes = VideoToolSchemas.propose_refresh_scene_templates.output.parse(
+    const emptyRes = SceneBranches.refresh_templates.output.parse(
       await videoTool(
         editor,
         queue,
         unavailableFrames,
-        'propose_refresh_scene_templates',
-        { clipIds: ['c-fresh', 'c-elem-locked'] },
+        'propose_scene',
+        { kind: 'refresh_templates', clipIds: ['c-fresh', 'c-elem-locked'] },
         new AbortController().signal,
       ),
     );
@@ -710,13 +710,13 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
     );
 
     // 2. 先生成第一张刷新卡
-    const first = VideoToolSchemas.propose_refresh_scene_templates.output.parse(
+    const first = SceneBranches.refresh_templates.output.parse(
       await videoTool(
         editor,
         queue,
         unavailableFrames,
-        'propose_refresh_scene_templates',
-        { summary: '第一次刷新', clipIds: ['c-sweep'] },
+        'propose_scene',
+        { kind: 'refresh_templates', summary: '第一次刷新', clipIds: ['c-sweep'] },
         new AbortController().signal,
       ),
     );
@@ -725,13 +725,14 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
     expect(firstStaged && existsSync(join(dir, firstStaged))).toBe(true);
 
     // 3. 传入 supersedesCardId 取代第一张刷新卡
-    const second = VideoToolSchemas.propose_refresh_scene_templates.output.parse(
+    const second = SceneBranches.refresh_templates.output.parse(
       await videoTool(
         editor,
         queue,
         unavailableFrames,
-        'propose_refresh_scene_templates',
+        'propose_scene',
         {
+          kind: 'refresh_templates',
           summary: '第二次刷新取代旧卡',
           clipIds: ['c-sweep'],
           supersedesCardId: first.card.cardId,
@@ -746,7 +747,7 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
     expect(oldCardRecord.supersededByCardId).toBe(second.card.cardId);
     expect(firstStaged && existsSync(join(dir, firstStaged))).toBe(false);
 
-    // 4. inspect_frames 正式作品时附带 templateNotice；查待审刷新卡投影（且仅刷新了 c-sweep，c-elem-locked 仍落后）仍正确反映投影状态
+    // 4. preview(frames) 正式作品时附带 templateNotice；查待审刷新卡投影（且仅刷新了 c-sweep，c-elem-locked 仍落后）仍正确反映投影状态
     const fakeInspector = {
       inspect: vi.fn().mockResolvedValue({
         frames: [
@@ -758,20 +759,20 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
       editor,
       queue,
       fakeInspector,
-      'inspect_frames',
-      { frameIndices: [0], aspectRatio: '16:9' },
+      'preview',
+      { mode: 'frames', frameIndices: [0], aspectRatio: '16:9' },
       new AbortController().signal,
-    )) as VideoToolOutput<'inspect_frames'>;
+    )) as ReturnType<typeof PreviewBranches.frames.output.parse>;
     expect(beforeInspect.templateNotice).toContain('2 个模板可刷新');
 
     const cardInspect = (await videoTool(
       editor,
       queue,
       fakeInspector,
-      'inspect_frames',
-      { frameIndices: [0], aspectRatio: '16:9', cardId: second.card.cardId },
+      'preview',
+      { mode: 'frames', frameIndices: [0], aspectRatio: '16:9', cardId: second.card.cardId },
       new AbortController().signal,
-    )) as VideoToolOutput<'inspect_frames'>;
+    )) as ReturnType<typeof PreviewBranches.frames.output.parse>;
     // 在该卡投影下 c-sweep 已刷新至最新，仅剩 c-elem-locked 1 个落后模板
     expect(cardInspect.templateNotice).toContain('1 个模板可刷新');
 
@@ -781,8 +782,8 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
         editor,
         queue,
         unavailableFrames,
-        'propose_refresh_scene_templates',
-        { clipIds: ['missing-clip'] },
+        'propose_scene',
+        { kind: 'refresh_templates', clipIds: ['missing-clip'] },
         new AbortController().signal,
       ),
     ).rejects.toThrow('找不到目标片段：missing-clip');

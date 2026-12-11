@@ -85,7 +85,7 @@ it('旧快照缺省空进度，失败需提供原因，素材请求与数量边�
     expect(DesktopRequestSchema.parse({ type, assetId: 'a' })).toEqual({ type, assetId: 'a' });
   for (const times of [[], [-1], Array(9).fill(0)])
     expect(
-      VideoToolSchemas.inspect_source_frames.input.safeParse({ assetId: 'a', times }).success,
+      VideoToolSchemas.inspect_asset.input.safeParse({ assetId: 'a', frameAtSec: times }).success,
     ).toBe(false);
   expect(VideoToolSchemas.search_assets.input.parse({ query: '台词' }).limit).toBe(20);
   expect(

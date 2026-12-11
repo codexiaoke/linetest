@@ -227,46 +227,72 @@ const DIRECTOR_TOOL_LABELS = new Map<
   { action: string; done?: string; icon: ToolIconCategory }
 >([
   [
-    'propose_talking_head_cut',
+    'propose_auto_edit.talking_head_cut',
     { action: '生成口播精剪', done: '提交口播精剪提案', icon: 'propose' },
   ],
   ['inspect_asset', { action: '查看素材分析', icon: 'read' }],
-  ['inspect_source_frames', { action: '抽取素材原片画面', icon: 'read' }],
+  ['inspect_asset.frames', { action: '抽取素材原片画面', icon: 'read' }],
   ['search_assets', { action: '搜索素材台词', icon: 'search' }],
-  ['read_custom_scene_source', { action: '读取自定义画面源码', icon: 'read' }],
-  ['list_director_packs', { action: '查阅导演风格套件目录', icon: 'read' }],
+  ['inspect_clip.source', { action: '读取自定义画面源码', icon: 'read' }],
   [
-    'propose_storyboard_draft',
+    'propose_auto_edit.storyboard_draft',
     { action: '按风格套件生成全片分镜粗剪', done: '提交全片分镜粗剪提案', icon: 'propose' },
   ],
-  ['batch_synthesize_narration', { action: '批量合成旁白并对齐主画', icon: 'propose' }],
   [
-    'propose_audio_package',
+    'propose_auto_edit.audio_package',
     { action: '生成底乐与微音效提案', done: '提交底乐与微音效提案', icon: 'propose' },
   ],
   [
-    'propose_scene_template',
+    'propose_scene.template',
     { action: '生成高光画面模板提案', done: '提交高光画面模板提案', icon: 'propose' },
   ],
-  ['import_media_asset', { action: '引入素材并归档入库', done: '引入并归档素材', icon: 'propose' }],
-  [
-    'generate_image_asset',
-    { action: '生成图片并归档入库', done: '生成并归档图片', icon: 'propose' },
-  ],
+  ['add_media.plugin', { action: '引入素材并归档入库', done: '引入并归档素材', icon: 'propose' }],
+  ['add_media.generate', { action: '生成图片并归档入库', done: '生成并归档图片', icon: 'propose' }],
   ['search_stock_media', { action: '检索在线素材库', done: '检索在线素材库', icon: 'search' }],
   [
-    'propose_portrait_reflow',
+    'propose_auto_edit.portrait_reflow',
     { action: '生成 9:16 竖屏重排提案', done: '提交 9:16 竖屏重排提案', icon: 'propose' },
   ],
   [
-    'propose_silent_pacing',
+    'propose_auto_edit.silent_pacing',
     { action: '生成静音字幕排时提案', done: '提交静音字幕排时提案', icon: 'propose' },
   ],
   [
-    'propose_trim_capture_idles',
+    'propose_auto_edit.trim_capture_idles',
     { action: '生成录屏等待段裁剪提案', done: '提交录屏等待段裁剪提案', icon: 'propose' },
   ],
 ]);
+
+/** 同一工具的不同操作对应不同制作阶段，从真实调用参数选择显示条目。 */
+function directorOperation(name: string, args: Record<string, unknown> | undefined) {
+  switch (name) {
+    case 'preview':
+    case 'propose_narration':
+      return name + '.' + String(args?.mode ?? '');
+    case 'propose_auto_edit':
+    case 'propose_scene':
+    case 'export':
+      return name + '.' + String(args?.kind ?? '');
+    case 'add_media':
+      return name + '.' + String(args?.source ?? '');
+    case 'inspect_asset':
+      return args?.frameAtSec ? 'inspect_asset.frames' : name;
+    case 'get_work_outline':
+      return args?.includeAssets ? 'get_work_outline.assets' : name;
+    case 'inspect_clip':
+      if (args?.path || args?.includeSource) return 'inspect_clip.source';
+      if (!args?.clipId || args.includeProvenance) return 'inspect_clip.provenance';
+      return name;
+    case 'propose_timeline_edit':
+      return Array.isArray(args?.commands) &&
+        args.commands.length &&
+        args.commands.every((cmd) => cmd?.type === 'add_effect' || cmd?.type === 'add_transition')
+        ? 'propose_timeline_edit.effect'
+        : name;
+    default:
+      return name;
+  }
+}
 
 /** 将 ACP 工具调用格式化为可读中文活动行、归类键与语义图标类别。 */
 export function formatToolCallDisplay(item: ToolCallView): {
@@ -281,10 +307,11 @@ export function formatToolCallDisplay(item: ToolCallView): {
   const verb = (ing: string, done: string, err: string) => (failed ? err : running ? ing : done);
   const rawInputObj = tryParseJson(item.inputText);
   const { wrappedToolName, args } = unwrapToolArgs(rawInputObj);
-  const name =
+  const toolName =
     normalizeToolName(wrappedToolName) ||
     normalizeToolName(item.name) ||
     normalizeToolName(item.title);
+  const name = directorOperation(toolName, args);
   const displayInput = unwrapDisplayInput(item.inputText, args);
   const displayOutput = unwrapDisplayOutput(item.outputText);
 
@@ -300,12 +327,12 @@ export function formatToolCallDisplay(item: ToolCallView): {
     };
   }
 
-  if (name === 'get_editing_guide') {
-    const topic = typeof args?.topic === 'string' ? args.topic : 'workflow';
+  if (name === 'read_skill') {
+    const topic = typeof args?.name === 'string' ? args.name : '目录';
     return {
-      label: verb(`正在查阅制作规范（${topic}）`, `已查阅制作规范（${topic}）`, '查阅制作规范失败'),
+      label: verb(`正在查阅导演技能（${topic}）`, `已查阅导演技能（${topic}）`, '查阅导演技能失败'),
       icon: 'read',
-      toolKey: 'get_editing_guide',
+      toolKey: 'read_skill',
       displayInput,
       displayOutput,
     };
@@ -319,11 +346,11 @@ export function formatToolCallDisplay(item: ToolCallView): {
       displayOutput,
     };
   }
-  if (name === 'list_assets') {
+  if (name === 'get_work_outline.assets') {
     return {
       label: verb('正在读取作品素材与配音状态', '已读取作品素材与配音状态', '读取素材清单失败'),
       icon: 'read',
-      toolKey: 'list_assets',
+      toolKey: 'get_work_outline.assets',
       displayInput,
       displayOutput,
     };
@@ -339,7 +366,7 @@ export function formatToolCallDisplay(item: ToolCallView): {
       displayOutput,
     };
   }
-  if (name === 'inspect_frames') {
+  if (name === 'preview.frames') {
     const frames = Array.isArray(args?.frameIndices)
       ? args.frameIndices.length
       : Array.isArray(args?.frames)
@@ -349,12 +376,12 @@ export function formatToolCallDisplay(item: ToolCallView): {
     return {
       label: verb(`正在抽取${target}`, `已抽取${target}`, `抽取${target}失败`),
       icon: 'frame',
-      toolKey: 'inspect_frames',
+      toolKey: 'preview.frames',
       displayInput,
       displayOutput,
     };
   }
-  if (name === 'inspect_storyboard') {
+  if (name === 'preview.storyboard') {
     const target =
       typeof args?.clipId === 'string'
         ? `片段 ${args.clipId} 动态胶片`
@@ -364,25 +391,25 @@ export function formatToolCallDisplay(item: ToolCallView): {
     return {
       label: verb(`正在抽检${target}`, `已抽检${target}`, `抽检${target}失败`),
       icon: 'frame',
-      toolKey: 'inspect_storyboard',
+      toolKey: 'preview.storyboard',
       displayInput,
       displayOutput,
     };
   }
-  if (name === 'render_preview_clip') {
+  if (name === 'preview.video') {
     return {
       label: verb('正在渲染临时动态预览片', '已生成临时动态预览片', '渲染临时动态预览片失败'),
       icon: 'frame',
-      toolKey: 'render_preview_clip',
+      toolKey: 'preview.video',
       displayInput,
       displayOutput,
     };
   }
-  if (name === 'query_provenance') {
+  if (name === 'inspect_clip.provenance') {
     return {
       label: verb('正在查询出处绑定', '已查询出处绑定', '查询出处绑定失败'),
       icon: 'search',
-      toolKey: 'query_provenance',
+      toolKey: 'inspect_clip.provenance',
       displayInput,
       displayOutput,
     };
@@ -396,20 +423,20 @@ export function formatToolCallDisplay(item: ToolCallView): {
       displayOutput,
     };
   }
-  if (name === 'propose_effect') {
+  if (name === 'propose_timeline_edit.effect') {
     return {
       label: verb('正在生成特效与转场提案', '已提交特效与转场提案', '特效与转场提案失败'),
       icon: 'propose',
-      toolKey: 'propose_effect',
+      toolKey: 'propose_timeline_edit.effect',
       displayInput,
       displayOutput,
     };
   }
-  if (name === 'propose_primitive_scene') {
+  if (name === 'propose_scene.primitive') {
     return {
       label: verb('正在生成原理画面提案', '已提交原理画面提案', '原理画面提案失败'),
       icon: 'propose',
-      toolKey: 'propose_primitive_scene',
+      toolKey: 'propose_scene.primitive',
       displayInput,
       displayOutput,
     };
@@ -428,26 +455,26 @@ export function formatToolCallDisplay(item: ToolCallView): {
       displayOutput,
     };
   }
-  if (name === 'propose_refresh_scene_templates') {
+  if (name === 'propose_scene.refresh_templates') {
     return {
       label: verb('正在刷新落后模板运行时', '已提议刷新模板运行时', '刷新模板运行时失败'),
       icon: 'propose',
-      toolKey: 'propose_refresh_scene_templates',
+      toolKey: 'propose_scene.refresh_templates',
       displayInput,
       displayOutput,
     };
   }
-  if (name === 'propose_narration') {
+  if (name === 'propose_narration.text') {
     return {
       label: verb('正在生成旁白提案', '已提交旁白提案', '旁白提案失败'),
       icon: 'propose',
-      toolKey: 'propose_narration',
+      toolKey: 'propose_narration.text',
       displayInput,
       displayOutput,
     };
   }
-  if (name === 'synthesize_narration') {
-    const clipId = typeof args?.clipId === 'string' ? ` ${args.clipId}` : '';
+  if (name === 'propose_narration.synthesize') {
+    const clipId = Array.isArray(args?.clipIds) ? ' ' + args.clipIds.join('、') : '';
     return {
       label: verb(
         `正在合成旁白配音${clipId}`,
@@ -455,7 +482,7 @@ export function formatToolCallDisplay(item: ToolCallView): {
         `合成旁白配音失败${clipId}`,
       ),
       icon: 'propose',
-      toolKey: 'synthesize_narration',
+      toolKey: 'propose_narration.synthesize',
       displayInput,
       displayOutput,
     };
@@ -471,30 +498,30 @@ export function formatToolCallDisplay(item: ToolCallView): {
       displayOutput,
     };
   }
-  if (name === 'preflight_export') {
+  if (name === 'export.preflight') {
     return {
       label: verb('正在执行导出预检', '已完成导出预检', '导出预检失败'),
       icon: 'read',
-      toolKey: 'preflight_export',
+      toolKey: 'export.preflight',
       displayInput,
       displayOutput,
     };
   }
-  if (name === 'export_subtitles') {
+  if (name === 'export.subtitles') {
     const fmt = typeof args?.format === 'string' ? args.format.toUpperCase() : 'SRT';
     return {
       label: verb(`正在导出 ${fmt} 字幕`, `已导出 ${fmt} 字幕`, `导出 ${fmt} 字幕失败`),
       icon: 'tool',
-      toolKey: 'export_subtitles',
+      toolKey: 'export.subtitles',
       displayInput,
       displayOutput,
     };
   }
-  if (name === 'export_video') {
+  if (name === 'export.video') {
     return {
       label: verb('正在渲染并导出 MP4 成片', '已导出 MP4 成片', '导出 MP4 成片失败'),
       icon: 'tool',
-      toolKey: 'export_video',
+      toolKey: 'export.video',
       displayInput,
       displayOutput,
     };
@@ -587,11 +614,11 @@ export function summarizeToolGroup(tools: readonly ToolWorkEntry[]): string {
   for (const t of tools) {
     if (t.toolKey === 'get_work_outline') outlines++;
     else if (t.toolKey === 'inspect_clip') clips++;
-    else if (t.toolKey === 'get_editing_guide') guides++;
-    else if (t.toolKey === 'list_assets') assets++;
-    else if (t.toolKey === 'preflight_export') preflights++;
-    else if (t.toolKey === 'synthesize_narration') voices++;
-    else if (t.toolKey === 'export_video' || t.toolKey === 'export_subtitles') exports++;
+    else if (t.toolKey === 'read_skill') guides++;
+    else if (t.toolKey === 'get_work_outline.assets') assets++;
+    else if (t.toolKey === 'export.preflight') preflights++;
+    else if (t.toolKey === 'propose_narration.synthesize') voices++;
+    else if (t.toolKey === 'export.video' || t.toolKey === 'export.subtitles') exports++;
     else if (t.icon === 'read') reads++;
     else if (t.icon === 'frame') frames++;
     else if (t.icon === 'search') searches++;

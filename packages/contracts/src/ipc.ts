@@ -50,7 +50,6 @@ import {
   type AspectRatio,
 } from './time.js';
 import {
-  EditingGuideTopicSchema,
   SceneTemplateIdSchema,
   SfxPresetIdSchema,
   type ExportPreflight,
@@ -425,7 +424,7 @@ export type AppUpdateState = z.infer<typeof AppUpdateStateSchema>;
 /** 导演技能热加载的目录、覆盖主题、自定义技能与最近刷新结果。 */
 export const DirectorSkillsStateSchema = z.strictObject({
   overridesDir: z.string(),
-  overriddenTopics: z.array(EditingGuideTopicSchema).default([]),
+  overriddenTopics: z.array(z.string().min(1)).default([]),
   customSkills: z.array(z.string().min(1)).default([]),
   lastReloadedAt: z.string().min(1).nullable().default(null),
   errors: z.array(z.string()).default([]),

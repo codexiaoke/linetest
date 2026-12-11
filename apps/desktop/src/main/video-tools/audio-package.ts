@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AutoEditBranches,
   BGM_PRESET_CATALOG,
   ClipSchema,
   EditProposalSchema,
   type TickRange,
-  type VideoToolInput,
   type WorkCommand,
 } from '@linetest/contracts';
 import { availableAudioTrack } from '../audio-track-planning.js';
@@ -15,7 +15,7 @@ import type { WorkEditor } from '../work-editor.js';
 /** 底乐、微音效与闪避一键包装：待审 WAV 暂存随卡生命周期管理，接受前不登记素材。 */
 export function proposeAudioPackage(
   editor: WorkEditor,
-  input: VideoToolInput<'propose_audio_package'>,
+  input: ReturnType<typeof AutoEditBranches.audio_package.input.parse>,
 ) {
   if (input.supersedesCardId !== undefined) {
     editor.resolveOpenCard(input.supersedesCardId, 'supersede');

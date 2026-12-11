@@ -3,9 +3,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import {
+  SceneBranches,
   ClipSchema,
   SCENE_TEMPLATE_CATALOG,
-  VideoToolSchemas,
   WorkDocumentSchema,
 } from '@linetest/contracts';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
@@ -93,16 +93,13 @@ it('五类新原语均经修改卡接受落盘，导演工具列出十二类', a
   const repo = WorkRepository.create(directory, work);
   const queue = new JobQueue();
   const editor = new WorkEditor(repo, new SessionLog(repo.index, () => {}), coreDomain, () => {});
-  const call = (name: 'get_editing_guide' | 'propose_primitive_scene', input: unknown) =>
+  const call = (name: 'propose_scene', input: unknown) =>
     videoTool(editor, queue, unavailableFrames, name, input, new AbortController().signal);
   const diskClip = () =>
     WorkDocumentSchema.parse(
       JSON.parse(readFileSync(join(directory, 'linetest.json'), 'utf8')),
     ).tracks.find((t) => t.id === track.id)?.clips[0];
   try {
-    const { markdown } = VideoToolSchemas.get_editing_guide.output.parse(
-      await call('get_editing_guide', { topic: 'primitives' }),
-    );
     const objects = [
       {
         kind: 'data_chart',
@@ -126,8 +123,9 @@ it('五类新原语均经修改卡接受落盘，导演工具列出十二类', a
         objects: [{ id: 'subject', ...object }],
         actions: [],
       };
-      const { card } = VideoToolSchemas.propose_primitive_scene.output.parse(
-        await call('propose_primitive_scene', {
+      const { card } = SceneBranches.primitive.output.parse(
+        await call('propose_scene', {
+          kind: 'primitive',
           clipId: 'clip',
           takeId: object.kind,
           label: object.kind,
@@ -142,17 +140,6 @@ it('五类新原语均经修改卡接受落盘，导演工具列出十二类', a
       expect(clip?.activeTakeId).toBe(object.kind);
       expect(clip?.takes.find((t) => t.id === object.kind)?.payload).toMatchObject(scene);
     }
-    for (const kind of [
-      'code_stepper',
-      'terminal_box',
-      'diagram_graph',
-      'matrix_grid',
-      'queue_track',
-      'callout_card',
-      'math_formula',
-      ...objects.map((o) => o.kind),
-    ])
-      expect(markdown).toContain(kind);
   } finally {
     queue.close();
     repo.close();

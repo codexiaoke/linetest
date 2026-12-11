@@ -1,3 +1,4 @@
+import { parseVideoToolInput } from '../acp-bridge/compact-tools.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Socket } from 'node:net';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -106,11 +107,8 @@ export class ToolBridgeServer {
           let output: unknown;
           if (coreToolNames.has(name)) {
             const toolName = name as VideoToolName;
-            const result = await this.call(
-              toolName,
-              VideoToolSchemas[toolName].input.parse(input),
-              request.signal,
-            );
+            const checked = parseVideoToolInput(toolName, input);
+            const result = await this.call(toolName, checked, request.signal);
             output = VideoToolSchemas[toolName].output.parse(result);
           } else {
             const pluginTool = this.extraTools.get(name);

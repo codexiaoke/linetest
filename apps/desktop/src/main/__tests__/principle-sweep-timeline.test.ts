@@ -9,7 +9,7 @@ import {
   MOTION_TOOLKIT,
 } from '@linetest/scene-runtime';
 import {
-  VideoToolSchemas,
+  SceneBranches,
   type PrincipleParamSweepProps,
   type PrincipleTimelineBarsProps,
   type WorkVisualTheme,
@@ -643,7 +643,7 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
     expect(secondLaneWideSeg?.labelMode).toBe('inside');
   });
 
-  it('propose_scene_template 工具对 P3 两个模板返回字段级中文报错并在合法参数下产出待审修改卡', async () => {
+  it('propose_scene(template) 工具对 P3 两个模板返回字段级中文报错并在合法参数下产出待审修改卡', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'lt-principle-p3-'));
     const work = coreDomain.create('P3 原理模板工具测试', '16:9');
     const repo = WorkRepository.create(dir, work);
@@ -653,13 +653,13 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
       inspect: vi.fn(),
       smokeRenderSurface: vi.fn(async () => undefined),
     };
-    const call = (input: unknown) =>
+    const call = (input: object) =>
       videoTool(
         editor,
         queue,
         inspector,
-        'propose_scene_template',
-        input,
+        'propose_scene',
+        { kind: 'template', ...input },
         new AbortController().signal,
       );
 
@@ -684,7 +684,7 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
 
       expect(inspector.smokeRenderSurface).not.toHaveBeenCalled();
 
-      const okSweep = VideoToolSchemas.propose_scene_template.output.parse(
+      const okSweep = SceneBranches.template.output.parse(
         await call({
           summary: '插入参数扫描曲线',
           templateId: 'principle_param_sweep',
@@ -695,7 +695,7 @@ describe('P3 原理模板：参数扫描曲线与时间线/甘特条', () => {
       expect(okSweep.card.status).toBe('pending');
       expect(okSweep.stagingPath).toMatch(/^scenes\/\.staging\/principle_param_sweep-/);
 
-      const okTimeline = VideoToolSchemas.propose_scene_template.output.parse(
+      const okTimeline = SceneBranches.template.output.parse(
         await call({
           summary: '插入时间线对比',
           templateId: 'principle_timeline_bars',

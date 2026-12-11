@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SceneBranches,
   PrincipleDistributionComparePropsSchema,
   PrincipleMatrixGridPropsSchema,
   validatePrincipleTemplateProps,
-  VideoToolSchemas,
 } from '../src/index.js';
 
 describe('principle_matrix_grid 与 principle_distribution_compare 严格参数契约', () => {
@@ -219,8 +219,8 @@ describe('principle_matrix_grid 与 principle_distribution_compare 严格参数�
       expect(badHighlight.message).toContain('雾');
     }
 
-    // propose_scene_template 工具校验透传中文报错
-    const toolSchema = VideoToolSchemas.propose_scene_template.input;
+    // propose_scene(template) 工具校验透传中文报错
+    const toolSchema = SceneBranches.template.input;
     const toolFail = toolSchema.safeParse({
       summary: '坏概率和',
       templateId: 'principle_distribution_compare',

@@ -11,7 +11,7 @@ import type {
   TrackKind,
   Transform,
   TransitionSpec,
-  VideoToolOutput,
+  LayoutIssueSchema,
   WorkbenchSnapshot,
   WorkVisualTheme,
 } from '@linetest/contracts';
@@ -293,4 +293,4 @@ export interface EvaluatedFrame {
   dipOverlays?: { color: string; opacity: number }[];
 }
 /** 与帧质检工具返回的单条问题使用同一契约。 */
-export type LayoutIssue = VideoToolOutput<'inspect_frames'>['frames'][number]['issues'][number];
+export type LayoutIssue = ReturnType<typeof LayoutIssueSchema.parse>;

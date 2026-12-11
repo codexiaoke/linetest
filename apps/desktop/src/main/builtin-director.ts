@@ -131,6 +131,7 @@ export function prepareBuiltinProfile(
   directory: string,
   config: BuiltinDirectorConfig,
   catalog: BuiltinCatalog | undefined,
+  systemPrompt: string,
 ): NodeJS.ProcessEnv {
   if (!config.apiKey) throw new Error('未配置模型 Key，请前往「设置 → AI 导演」');
   const home = join(directory, 'home');
@@ -138,6 +139,7 @@ export function prepareBuiltinProfile(
   const modelConfig = builtinSessionModelConfig(config, catalog);
   const env = builtinEnvironment(home, directory, keyEnv, config.apiKey);
   mkdirSync(home, { recursive: true, mode: 0o700 });
+  writeFileAtomic(join(directory, 'SYSTEM.md'), systemPrompt);
   const modelsFile = join(directory, 'models.json');
   if (config.provider === 'openai_compatible')
     writeFileAtomic(

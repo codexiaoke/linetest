@@ -1202,7 +1202,7 @@ export async function batchSynthesizeNarrationDraft(
       })
       .join('；');
     messageParts.push(
-      `以下 ${beatsNeedRealignDetails.length} 个含 beats/stages 的模板或自定义画面时长已变化，建议采用后结合新词时间戳重算节拍（可用 propose_scene_template({ clipId }) 原位替换）：${realignSummary}`,
+      `以下 ${beatsNeedRealignDetails.length} 个含 beats/stages 的模板或自定义画面时长已变化，建议采用后结合新词时间戳重算节拍（可用 propose_scene({ kind: "template", clipId }) 原位替换）：${realignSummary}`,
     );
   }
   const message = messageParts.length > 0 ? messageParts.join('\n') : undefined;

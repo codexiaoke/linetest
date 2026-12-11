@@ -1,4 +1,4 @@
-import { VideoToolSchemas } from '@linetest/contracts';
+import { SingleNarration, BatchNarration, type VideoToolInput } from '@linetest/contracts';
 import { BATCH_NARRATION_SENTENCE_TIMEOUT_MS } from '../job-queue.js';
 import { batchSynthesizeNarrationDraft, synthesizeNarrationDraft } from '../tts-service.js';
 import { awaitToolJob, type ToolContext } from './tool-context.js';
@@ -6,12 +6,13 @@ import { awaitToolJob, type ToolContext } from './tool-context.js';
 /** 单句或批量配音：在任务队列中合成并生成非破坏性候选修改卡。 */
 export async function synthesizeNarrationTool(
   ctx: ToolContext,
-  input: unknown,
-  name: 'synthesize_narration' | 'batch_synthesize_narration',
+  p: Extract<VideoToolInput<'propose_narration'>, { mode: 'synthesize' }>,
 ) {
   const { editor, queue, services } = ctx;
-  const p = VideoToolSchemas[name].input.parse(input);
-  const isSingle = 'clipId' in p;
+  // 省略 clipIds 时批量补配，多个 ID 时批量指定配音。显式传 syncVisualTrack（含 false）也走批量。
+  // 只有恰好一个 ID 且省略同步选项时走单句，支持 text、takeLabel 和锁定卡。批量契约拒绝这两个单句字段。
+  const singleId =
+    p.clipIds?.length === 1 && p.syncVisualTrack === undefined ? p.clipIds[0] : undefined;
   const sentenceTimeoutMs =
     services.narrationSentenceTimeoutMs ?? BATCH_NARRATION_SENTENCE_TIMEOUT_MS;
   // 队列无进展看门狗略宽于单句超时，确保单句卡死时由单句超时先触发并保留已完成句子的修改卡。
@@ -19,7 +20,7 @@ export async function synthesizeNarrationTool(
   const job = queue.enqueue(
     {
       kind: 'generate',
-      title: isSingle ? `合成旁白配音 ${p.clipId}` : '批量合成旁白配音',
+      title: singleId ? `合成旁白配音 ${singleId}` : '批量合成旁白配音',
     },
     async (signal, progress, heartbeat) => {
       if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
@@ -38,11 +39,11 @@ export async function synthesizeNarrationTool(
         ...(p.retimeStrategy && { retimeStrategy: p.retimeStrategy }),
         ...(p.supersedesCardId !== undefined && { supersedesCardId: p.supersedesCardId }),
       };
-      return isSingle
-        ? VideoToolSchemas.synthesize_narration.output.parse(
+      return singleId
+        ? SingleNarration.output.parse(
             await synthesizeNarrationDraft(
               editor,
-              p.clipId,
+              singleId,
               {
                 ...synthOptions,
                 text: p.text,
@@ -52,13 +53,13 @@ export async function synthesizeNarrationTool(
               synthesizer,
             ),
           )
-        : VideoToolSchemas.batch_synthesize_narration.output.parse(
+        : BatchNarration.output.parse(
             await batchSynthesizeNarrationDraft(
               editor,
               {
                 ...synthOptions,
                 clipIds: p.clipIds,
-                syncVisualTrack: p.syncVisualTrack,
+                ...(p.syncVisualTrack !== undefined && { syncVisualTrack: p.syncVisualTrack }),
                 onProgress: progress,
                 onHeartbeat: heartbeat,
               },
@@ -74,7 +75,7 @@ export async function synthesizeNarrationTool(
           policy.ms >= 1000
             ? `${Math.max(1, Math.round(policy.ms / 1000))} 秒`
             : `${policy.ms} 毫秒`;
-        return isSingle ? `语音合成 ${duration}无进展` : `批量配音 ${duration}无进展`;
+        return singleId ? `语音合成 ${duration}无进展` : `批量配音 ${duration}无进展`;
       },
     },
   );

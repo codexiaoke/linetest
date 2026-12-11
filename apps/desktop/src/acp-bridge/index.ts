@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
-import { McpServer } from '@modelcontextprotocol/server';
+import { Server, ProtocolError, ProtocolErrorCode, type Tool } from '@modelcontextprotocol/server';
 import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
 import { z } from 'zod';
 import {
   buildCompactMcpToolResult,
-  formatToolInputError,
+  parseVideoToolInput,
   mcpInputSchemaFor,
   restoreExtraToolInputSchema,
   sanitizeExtraToolOutput,
@@ -19,7 +19,10 @@ async function serve() {
   if (!address || !token) throw new Error('缺少宿主会话');
   delete process.env.LINETEST_TOKEN;
   const socket = createConnection(address);
-  const server = new McpServer({ name: 'linetest', version: '1.0.0' });
+  const server = new Server(
+    { name: 'linetest', version: '1.0.0' },
+    { capabilities: { tools: { listChanged: true } } },
+  );
   const pending = new Map<
     string,
     { resolve: (value: unknown) => void; reject: (error: Error) => void }
@@ -68,51 +71,65 @@ async function serve() {
   );
   try {
     const extraTools = await ready;
-    for (const [rawName, schemas] of Object.entries(VideoToolSchemas)) {
-      const name = rawName as VideoToolName;
-      // 仅向 MCP tools/list 暴露精简输入契约，避免巨型输入/输出 JSON Schema 挤占代理上下文；
-      // 每次调用仍严格执行 schemas.input/output 校验并向模型返回低噪点紧凑回执。
-      server.registerTool(
-        name,
-        {
-          description: schemas.description,
-          inputSchema: mcpInputSchemaFor(name),
-        },
-        async (input: unknown) => {
-          const checked = schemas.input.safeParse(input);
-          if (!checked.success) throw new Error(formatToolInputError(name, checked.error));
-          const id = randomUUID();
-          const output = await new Promise<unknown>((resolve, reject) => {
-            pending.set(id, { resolve, reject });
-            socket.write(JSON.stringify({ id, name, input: checked.data }) + '\n');
-          });
-          const parsed = schemas.output.parse(output) as Record<string, unknown>;
-          return buildCompactMcpToolResult(parsed);
-        },
-      );
-    }
-    for (const tool of extraTools) {
-      server.registerTool(
+    const plugins = new Map(
+      extraTools.map((tool) => [
         tool.name,
-        {
-          description: tool.description,
-          inputSchema: restoreExtraToolInputSchema(tool.inputJsonSchema),
-        },
-        async (input: unknown) => {
-          const id = randomUUID();
-          const output = await new Promise<unknown>((resolve, reject) => {
-            pending.set(id, { resolve, reject });
-            socket.write(JSON.stringify({ id, name: tool.name, input }) + '\n');
-          });
-          return {
-            content: [
-              { type: 'text' as const, text: JSON.stringify(sanitizeExtraToolOutput(output)) },
-            ],
-          };
-        },
-      );
+        { ...tool, schema: restoreExtraToolInputSchema(tool.inputJsonSchema) },
+      ]),
+    );
+    const tools: Tool[] = Object.entries(VideoToolSchemas).map(([name, { description }]) => ({
+      name,
+      description,
+      inputSchema: mcpInputSchemaFor(name as VideoToolName),
+    }));
+    for (const { name, description, schema } of plugins.values()) {
+      const json = z.toJSONSchema(schema, { io: 'input' });
+      if (json.type !== undefined && json.type !== 'object')
+        throw new Error('插件工具参数必须是对象：' + name);
+      tools.push({
+        name,
+        description,
+        inputSchema: { ...z.record(z.string(), z.json()).parse(json), type: 'object' },
+      });
     }
-    server.server.onclose = () => socket.destroy();
+    server.setRequestHandler('tools/list', () => ({ tools }));
+    const invoke = (name: string, input: unknown) =>
+      new Promise<unknown>((resolve, reject) => {
+        const id = randomUUID();
+        pending.set(id, { resolve, reject });
+        socket.write(JSON.stringify({ id, name, input }) + '\n');
+      });
+    server.setRequestHandler('tools/call', async ({ params }) => {
+      const { name } = params;
+      const input = params.arguments ?? {};
+      const plugin = plugins.get(name);
+      if (!plugin && !Object.hasOwn(VideoToolSchemas, name))
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, '未知工具：' + name);
+      try {
+        if (plugin) {
+          const checked = await plugin.schema.parseAsync(input);
+          const output = await invoke(name, checked);
+          return server.projectCallToolResult(
+            {
+              content: [{ type: 'text', text: JSON.stringify(sanitizeExtraToolOutput(output)) }],
+            },
+            undefined,
+          );
+        }
+        const toolName = name as VideoToolName;
+        const checked = parseVideoToolInput(toolName, input);
+        const output = VideoToolSchemas[toolName].output.parse(await invoke(name, checked));
+        return server.projectCallToolResult(buildCompactMcpToolResult(output), undefined);
+      } catch (error) {
+        return {
+          isError: true,
+          content: [
+            { type: 'text', text: error instanceof Error ? error.message : '工具调用失败' },
+          ],
+        };
+      }
+    });
+    server.onclose = () => socket.destroy();
     await server.connect(new StdioServerTransport());
   } catch (error) {
     socket.destroy();

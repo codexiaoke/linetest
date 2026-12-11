@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AutoEditBranches,
   BGM_PRESET_CATALOG,
   ClipSchema,
   EditProposalSchema,
   findDirectorPack,
   TICKS_PER_SECOND,
-  VideoToolSchemas,
   type ClipPayload,
   type ProposedCommand,
   type TickRange,
@@ -20,9 +20,12 @@ import { buildSceneTemplate } from '../scene-templates.js';
 import { discardUnownedStagingFiles, nextStagingPath, type ToolContext } from './tool-context.js';
 
 /** 按导演风格套件把分镜脚本展开为主画、旁白、转场与可选底乐的单张修改卡。 */
-export function proposeStoryboardDraftTool(ctx: ToolContext, input: unknown) {
+export function proposeStoryboardDraftTool(
+  ctx: ToolContext,
+  p: ReturnType<typeof AutoEditBranches.storyboard_draft.input.parse>,
+) {
   const { editor, work } = ctx;
-  const p = VideoToolSchemas.propose_storyboard_draft.input.parse(input);
+
   if (p.supersedesCardId !== undefined) editor.resolveOpenCard(p.supersedesCardId, 'supersede');
   const pack = findDirectorPack(p.packId);
   if (!pack) throw new Error('未知导演风格套件：' + p.packId);
@@ -263,7 +266,7 @@ export function proposeStoryboardDraftTool(ctx: ToolContext, input: unknown) {
         supersedesCardId: p.supersedesCardId,
       },
     );
-    return VideoToolSchemas.propose_storyboard_draft.output.parse({
+    return AutoEditBranches.storyboard_draft.output.parse({
       packId: p.packId,
       card,
       createdMainClipIds,

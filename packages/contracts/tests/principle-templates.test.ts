@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  SceneBranches,
   isPrincipleTemplateId,
   PRINCIPLE_TEMPLATE_PROP_SCHEMAS,
   PrincipleBeatsSchema,
@@ -7,7 +8,6 @@ import {
   PrincipleTokenStreamPropsSchema,
   SCENE_TEMPLATE_CATALOG,
   validatePrincipleTemplateProps,
-  VideoToolSchemas,
 } from '../src/index.js';
 
 describe('原理模板目录分组与严格参数契约', () => {
@@ -241,8 +241,8 @@ describe('原理模板目录分组与严格参数契约', () => {
     }
   });
 
-  it('propose_scene_template 输入 Schema 对原理模板严格校验 props，舞台模板行为不变', () => {
-    const schema = VideoToolSchemas.propose_scene_template.input;
+  it('propose_scene(template) 输入 Schema 对原理模板严格校验 props，舞台模板行为不变', () => {
+    const schema = SceneBranches.template.input;
     // 舞台模板仍允许省略 props 或自由传 JSON props
     expect(
       schema.safeParse({

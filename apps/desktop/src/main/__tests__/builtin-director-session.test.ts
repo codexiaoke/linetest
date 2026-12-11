@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createServer, type ServerResponse } from 'node:http';
 import {
@@ -5,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -34,8 +36,12 @@ function streamReply(res: ServerResponse, tool: boolean, key: string, inspect: b
             type: 'function',
             function: inspect
               ? {
-                  name: 'mcp__linetest__inspect_frames',
-                  arguments: JSON.stringify({ frameIndices: [0], aspectRatio: '16:9' }),
+                  name: 'mcp__linetest__preview',
+                  arguments: JSON.stringify({
+                    mode: 'frames',
+                    frameIndices: [0],
+                    aspectRatio: '16:9',
+                  }),
                 }
               : { name: 'mcp__linetest__get_work_outline', arguments: '{}' },
           },
@@ -75,7 +81,7 @@ async function verifySession(provider: string) {
     mimeType: 'image/png' as const,
     data: 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAEElEQVR4nGNw+F8ARwzEcQC5shrxw5yqGAAAAABJRU5ErkJggg==',
   };
-  const root = mkdtempSync(join(tmpdir(), 'lt-builtin-'));
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-builtin-')));
   const config = new AppConfigStore(join(root, 'config'));
   const privateDir = join(config.configDir, 'agents', 'builtin');
   const bundle = join(root, 'bundle');
@@ -214,7 +220,16 @@ syncBuiltinESMExports();
     vi.stubEnv('USERPROFILE', fixtureHome);
     vi.stubEnv('PI_CODING_AGENT_DIR', fakeGlobal);
     const reveal = vi.fn().mockResolvedValue(undefined);
+    const builtinSkillsDir = join(bundle, 'skills', 'linetest-director');
+    const prompts = join(builtinSkillsDir, 'prompts');
+    mkdirSync(prompts, { recursive: true });
+    const systemOpening = '本地测试导演系统提示。';
+    writeFileSync(join(prompts, 'system.md'), systemOpening + '\n{{SKILLS}}');
+    writeFileSync(join(prompts, 'first-turn.md'), '外部通道专用引导');
+    writeFileSync(join(prompts, 'permission-approval.md'), '测试逐项审批');
+    writeFileSync(join(prompts, 'permission-auto.md'), '测试自动接受');
     const active = new WorkbenchHostController({
+      builtinSkillsDir,
       revealFileInExplorer: reveal,
       config,
       bridgeEntry,
@@ -222,6 +237,17 @@ syncBuiltinESMExports();
       agentResolution: { bundledAdaptersDir: adapters },
       detectAgents: async () => [],
     });
+    vi.spyOn(active.pluginHost, 'listAgentTools').mockReturnValue([
+      {
+        pluginId: 'synthetic',
+        name: 'fixture_lookup',
+        description: '合成插件查询',
+        inputSchema: z.strictObject({}),
+        outputSchema: z.strictObject({}),
+        requiresConfirmation: false,
+        invoke: async () => ({}),
+      },
+    ]);
     host = active;
     const catalog = active.readBuiltinProviderCatalog();
     expect(catalog?.piVersion).toBe('1.9.0');
@@ -312,12 +338,22 @@ syncBuiltinESMExports();
     ).toBe(true);
     const first = JSON.parse(requests[0]?.body ?? '{}');
     expect(first.model).toBe(model);
+    const system = first.messages.find(
+      (message: { role: string }) => message.role === 'system',
+    )?.content;
+    const systemFile = readFileSync(join(privateDir, 'SYSTEM.md'), 'utf8');
+    expect(systemFile.startsWith(systemOpening)).toBe(true);
+    expect(system).toContain(systemOpening);
+    expect(requests[0]?.body).toContain('测试逐项审批');
+    expect(requests[0]?.body).not.toContain('外部通道专用引导');
+    expect(systemFile).toContain('style-packs：');
+    expect(systemFile).not.toContain('{{SKILLS}}');
+    expect(system).not.toContain('You are a coding assistant running inside pi');
+    expect(Object.keys(VideoToolSchemas)).toHaveLength(14);
     expect(
       first.tools.map((tool: { function: { name: string } }) => tool.function.name).sort(),
     ).toEqual(
-      Object.keys(VideoToolSchemas)
-        .map((n) => 'mcp__linetest__' + n)
-        .sort(),
+      [...Object.keys(VideoToolSchemas), 'fixture_lookup'].map((n) => 'mcp__linetest__' + n).sort(),
     );
     if (native) {
       expect(requests[0]?.body).toContain('image omitted: model does not support images');

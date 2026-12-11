@@ -1,7 +1,13 @@
 import { expect, it } from 'vitest';
 import {
+  SceneSource,
+  SceneBranches,
+  PreviewBranches,
+  ExportBranches,
+  AutoEditBranches,
+  AssetInventory,
   CustomSceneSchema,
-  EditingGuideTopicSchema,
+  BatchNarration,
   ExportPreflightIssueSchema,
   formatSceneTemplateHeader,
   parseSceneTemplateHeader,
@@ -15,27 +21,6 @@ import { asset, card, clip, work } from './fixtures.js';
 
 const audioMix = { duckingEnabled: false, duckingGainDb: -8 };
 const rule = { id: 'cache', term: 'Cache', reading: '缓存' };
-
-it('导演指南支持新增主题，旧调用仍默认读取工作流', () => {
-  const { input, output } = VideoToolSchemas.get_editing_guide;
-  expect(EditingGuideTopicSchema.options).toEqual([
-    'workflow',
-    'visual_direction',
-    'primitives',
-    'custom_scene',
-    'timing_audio',
-    'layout_qa',
-    'capture_packaging',
-    'portrait_short',
-  ]);
-  expect(input.parse({})).toEqual({ topic: 'workflow' });
-  for (const topic of EditingGuideTopicSchema.options) {
-    expect(input.parse({ topic })).toEqual({ topic });
-    const guide = { topic, title: '指南', markdown: '制作规范' };
-    expect(output.parse(guide)).toEqual(guide);
-  }
-  expect(input.safeParse({ topic: 'unknown' }).success).toBe(false);
-});
 
 it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、帧率、时长和配置', () => {
   const { output } = VideoToolSchemas.get_work_outline;
@@ -74,7 +59,7 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
 });
 
 it('素材列表默认返回空配置档清单，已配置时仅接受严格脱敏的摘要', () => {
-  const { output } = VideoToolSchemas.list_assets;
+  const { output } = AssetInventory;
   const legacy = {
     assets: [asset],
     speechEngine: { provider: 'system', label: '系统语音', configured: true },
@@ -118,7 +103,7 @@ it('素材列表默认返回空配置档清单，已配置时仅接受严格脱�
 });
 
 it('抽帧可选待审卡 ID，字幕导出可选双语且保持原默认格式', () => {
-  const frames = VideoToolSchemas.inspect_frames.input;
+  const frames = PreviewBranches.frames.input;
   const request = { frameIndices: [0, 5], aspectRatio: '9:16' };
   expect(frames.parse(request)).toEqual(request);
   expect(frames.parse({ ...request, cardId: card.cardId })).toEqual({
@@ -128,7 +113,7 @@ it('抽帧可选待审卡 ID，字幕导出可选双语且保持原默认格式'
   expect(frames.safeParse({ ...request, cardId: ' ' }).success).toBe(false);
   expect(frames.safeParse({ ...request, cardId: 1 }).success).toBe(false);
 
-  const subtitles = VideoToolSchemas.export_subtitles.input;
+  const subtitles = ExportBranches.subtitles.input;
   expect(subtitles.parse({})).toEqual({ format: 'srt' });
   expect(subtitles.parse({ bilingual: true })).toEqual({ format: 'srt', bilingual: true });
   expect(subtitles.parse({ format: 'vtt', bilingual: false })).toEqual({
@@ -139,7 +124,7 @@ it('抽帧可选待审卡 ID，字幕导出可选双语且保持原默认格式'
 });
 
 it('自定义画面源码工具仅接受作品内正式和暂存的 TypeScript 画面路径', () => {
-  const { input, output } = VideoToolSchemas.read_custom_scene_source;
+  const { input, output } = SceneSource;
   const source = 'export const props = {};';
   for (const path of ['scenes/章节/镜头.ts', 'scenes/.staging/镜头.take-b.tsx']) {
     expect(input.parse({ path })).toEqual({ path });
@@ -182,9 +167,11 @@ it('新建自定义画面只接受能写入暂存目录的 TypeScript 文件名'
 });
 
 it('批量配音默认顺延并同步画面，按片段返回非负整数时长', () => {
-  const { input, output } = VideoToolSchemas.batch_synthesize_narration;
-  const defaults = { retimeStrategy: 'ripple', syncVisualTrack: true };
+  const input = VideoToolSchemas.propose_narration.input;
+  const { output } = BatchNarration;
+  const defaults = { mode: 'synthesize' };
   const request = {
+    mode: 'synthesize',
     summary: '批量配音',
     clipIds: ['intro'],
     profileId: 'local-demo',
@@ -193,7 +180,7 @@ it('批量配音默认顺延并同步画面，按片段返回非负整数时长'
     retimeStrategy: 'compress_gaps',
     syncVisualTrack: false,
   };
-  expect(input.parse({})).toEqual(defaults);
+  expect(input.parse(defaults)).toEqual(defaults);
   expect(input.parse(request)).toEqual({ ...request, voice: 'demo' });
   for (const invalid of [
     { clipIds: [] },
@@ -290,7 +277,7 @@ it('批量配音默认顺延并同步画面，按片段返回非负整数时长'
 });
 
 it('音频包装至少有一项有效内容，校验预设、增益、音效数量与起点', () => {
-  const { input, output } = VideoToolSchemas.propose_audio_package;
+  const { input, output } = AutoEditBranches.audio_package;
   const summary = '音频包装';
   const bgm = { presetId: 'cosmic_pad', trackId: 'music', gainDb: -48 };
   const sfx = { sfxId: 'pop', startTick: 0, trackId: 'audio', gainDb: 12 };
@@ -315,7 +302,7 @@ it('音频包装至少有一项有效内容，校验预设、增益、音效数�
 });
 
 it('舞台模板提案校验模板标识、片段起点及暂存路径', () => {
-  const { input, output } = VideoToolSchemas.propose_scene_template;
+  const { input, output } = SceneBranches.template;
   const request = {
     summary: '插入舞台',
     templateId: 'three_hero_stage',
@@ -332,7 +319,7 @@ it('舞台模板提案校验模板标识、片段起点及暂存路径', () => {
 });
 
 it('竖屏重排校验片段列表和填充方式，返回布局提醒数', () => {
-  const { input, output } = VideoToolSchemas.propose_portrait_reflow;
+  const { input, output } = AutoEditBranches.portrait_reflow;
   const request = { summary: '重排', clipIds: ['intro'], defaultFit: 'blur_background' };
   expect(input.parse({})).toEqual({});
   expect(input.parse(request)).toEqual(request);
@@ -343,7 +330,7 @@ it('竖屏重排校验片段列表和填充方式，返回布局提醒数', () =
 });
 
 it('静音排时复用阅读语速范围，返回更新的片段数', () => {
-  const { input, output } = VideoToolSchemas.propose_silent_pacing;
+  const { input, output } = AutoEditBranches.silent_pacing;
   const request = { summary: '静音排时', cpm: 220 };
   expect(input.parse({})).toEqual({});
   expect(input.parse(request)).toEqual(request);
@@ -354,7 +341,7 @@ it('静音排时复用阅读语速范围，返回更新的片段数', () => {
 });
 
 it('录屏粗剪必须指定片段，返回裁掉的等待区间数', () => {
-  const { input, output } = VideoToolSchemas.propose_trim_capture_idles;
+  const { input, output } = AutoEditBranches.trim_capture_idles;
   expect(input.parse({ clipId: 'capture' })).toEqual({ clipId: 'capture' });
   expect(input.safeParse({}).success).toBe(false);
   expect(input.safeParse({ clipId: ' ' }).success).toBe(false);
@@ -424,7 +411,7 @@ it('智能体不能借新增片段设置定稿锁或指定素材授权状态', (
 });
 
 it('口播精剪校验推近比例与选句，模板允许锚点插入并排斥原位替换', () => {
-  const cut = VideoToolSchemas.propose_talking_head_cut.input;
+  const cut = AutoEditBranches.talking_head_cut.input;
   const input = {
     summary: '精剪',
     assetId: 'video',
@@ -439,7 +426,7 @@ it('口播精剪校验推近比例与选句，模板允许锚点插入并排斥�
     { selectedSegmentIndices: [1.5] },
   ])
     expect(cut.safeParse({ ...input, ...invalid }).success).toBe(false);
-  const template = VideoToolSchemas.propose_scene_template.input;
+  const template = SceneBranches.template.input;
   const anchored = {
     summary: '词上插入',
     templateId: 'canvas_blueprint_orbit',
@@ -452,8 +439,8 @@ it('口播精剪校验推近比例与选句，模板允许锚点插入并排斥�
 
 it('全部 propose_* 工具均接受可选 supersedesCardId，withdraw_change_card 校验卡号和撤回原因', () => {
   const proposeTools = Object.keys(VideoToolSchemas).filter((name) => name.startsWith('propose_'));
-  expect(proposeTools).toHaveLength(13);
-  expect(Object.keys(VideoToolSchemas)).toHaveLength(34);
+  expect(proposeTools).toHaveLength(5);
+  expect(Object.keys(VideoToolSchemas)).toHaveLength(14);
   expect(
     VideoToolSchemas.propose_timeline_edit.input.parse({
       summary: '替换旧卡',
@@ -462,12 +449,12 @@ it('全部 propose_* 工具均接受可选 supersedesCardId，withdraw_change_ca
     }).supersedesCardId,
   ).toBe('84152d98');
   expect(
-    VideoToolSchemas.propose_portrait_reflow.input.parse({
+    AutoEditBranches.portrait_reflow.input.parse({
       supersedesCardId: '#84152d98',
     }).supersedesCardId,
   ).toBe('#84152d98');
   expect(
-    VideoToolSchemas.propose_silent_pacing.input.parse({
+    AutoEditBranches.silent_pacing.input.parse({
       supersedesCardId: '84152d98-1111-4000-8000-000000000001',
     }).supersedesCardId,
   ).toBe('84152d98-1111-4000-8000-000000000001');
@@ -489,8 +476,8 @@ it('全部 propose_* 工具均接受可选 supersedesCardId，withdraw_change_ca
   ).toBe('withdrawn');
 });
 
-it('propose_scene_template 校验插入与原位替换参数及互斥中文报错', () => {
-  const schema = VideoToolSchemas.propose_scene_template.input;
+it('propose_scene(template) 校验插入与原位替换参数及互斥中文报错', () => {
+  const schema = SceneBranches.template.input;
 
   // 合法插入（主画或叠加轨）
   expect(
@@ -570,7 +557,7 @@ it('propose_scene_template 校验插入与原位替换参数及互斥中文报�
   }
 });
 
-it('模板版本标记、CustomSceneSchema.templateId 与 propose_refresh_scene_templates 契约向后兼容', () => {
+it('模板版本标记、CustomSceneSchema.templateId 与 propose_scene(refresh_templates) 契约向后兼容', () => {
   expect(SCENE_TEMPLATE_RUNTIME_VERSION).toBeGreaterThanOrEqual(2);
   const header = formatSceneTemplateHeader('principle_matrix_grid');
   expect(header).toBe(
@@ -618,7 +605,7 @@ it('模板版本标记、CustomSceneSchema.templateId 与 propose_refresh_scene_
     }).category,
   ).toBe('outdated_template');
 
-  const refresh = VideoToolSchemas.propose_refresh_scene_templates;
+  const refresh = SceneBranches.refresh_templates;
   expect(refresh.input.parse({})).toEqual({});
   expect(
     refresh.input.parse({

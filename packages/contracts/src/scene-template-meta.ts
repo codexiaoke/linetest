@@ -48,8 +48,8 @@ export function isSceneTemplateId(id: string): id is SceneTemplateId {
  *
  * 规则：每当共享底座（`PRINCIPLE_SHARED_PRELUDE` / 阶段过渡 / 字幕净空 / `measureElements`）
  * 或任一已有模板渲染源码发生变更时，必须严格递增本版本号，
- * 以便旧作品通过 `preflight_export` / `inspect_frames` 获知升级提醒，
- * 并通过 `propose_refresh_scene_templates` 一键刷新物化源码。
+ * 以便旧作品通过 `export` / `preview` 获知升级提醒，
+ * 并通过 `propose_scene` 一键刷新物化源码。
  * 对应单测会校验模板源码内容哈希快照与本版本号同步。
  */
 export const SCENE_TEMPLATE_RUNTIME_VERSION = 2;

@@ -1,6 +1,7 @@
-import { DIRECTOR_PACK_CATALOG, VideoToolSchemas, type ClipPayload } from '@linetest/contracts';
+import type { VideoToolInput } from '@linetest/contracts';
+import { AssetInventory, VideoToolSchemas, type ClipPayload } from '@linetest/contracts';
 import { captureEventsForPath } from '../capture-events.js';
-import { getEditingGuide } from '../editing-guide.js';
+import { builtInDirectorSkills } from '../skills-loader.js';
 import { readSceneSource } from './scene-source-reader.js';
 import type { ToolContext } from './tool-context.js';
 
@@ -23,26 +24,16 @@ function clipOutlinePreview(payload: ClipPayload | undefined): string | undefine
   }
 }
 
-/** 按主题渐进返回导演制作规范。 */
-export function getEditingGuideTool(ctx: ToolContext, input: unknown) {
-  const { services } = ctx;
-  const { topic } = VideoToolSchemas.get_editing_guide.input.parse(input);
-  return VideoToolSchemas.get_editing_guide.output.parse(
-    (services.getGuide ?? getEditingGuide)(topic),
-  );
-}
-
-/** 列出内置导演风格套件目录。 */
-export function listDirectorPacksTool(_ctx: ToolContext, input: unknown) {
-  VideoToolSchemas.list_director_packs.input.parse(input);
-  return VideoToolSchemas.list_director_packs.output.parse({
-    packs: [...DIRECTOR_PACK_CATALOG],
-  });
+/** 从当前作品宿主的技能快照按需读取。 */
+export function readSkillTool(ctx: ToolContext, input: VideoToolInput<'read_skill'>) {
+  const { name, file } = input;
+  return { markdown: (ctx.services.skills ?? builtInDirectorSkills()).readSkill(name, file) };
 }
 
 /** 返回全片轨道、片段摘要与待审卡数量，供智能体一次看全片。 */
-export function getWorkOutlineTool(ctx: ToolContext) {
+export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_work_outline'>) {
   const { editor, work } = ctx;
+  const { includeAssets } = input;
   const { clips } = editor.domain.resolve(work);
   const resolved = new Map(clips.map((c) => [c.clipId, c.range]));
   const pendingCardCount = editor.log.state.messages
@@ -58,6 +49,7 @@ export function getWorkOutlineTool(ctx: ToolContext) {
     ...(work.audioMix && { audioMix: work.audioMix }),
     pronunciationDict: work.pronunciationDict,
     pendingCardCount,
+    ...(includeAssets && { inventory: assetInventory(ctx) }),
     tracks: work.tracks.map((t) => ({
       id: t.id,
       kind: t.kind,
@@ -80,9 +72,8 @@ export function getWorkOutlineTool(ctx: ToolContext) {
 }
 
 /** 返回已登记素材与跨档脱敏后的配音、插件公开状态。 */
-export function listAssetsTool(ctx: ToolContext, input: unknown) {
+function assetInventory(ctx: ToolContext) {
   const { services, work } = ctx;
-  VideoToolSchemas.list_assets.input.parse(input);
   const speechEngine = services.speechEngine?.() ?? {
     provider: 'system',
     label: process.platform === 'darwin' ? 'macOS 系统语音' : '未配置外部配音服务',
@@ -90,7 +81,7 @@ export function listAssetsTool(ctx: ToolContext, input: unknown) {
   };
   const speech = services.speechProfiles?.();
   const plugins = services.mediaPlugins?.();
-  return VideoToolSchemas.list_assets.output.parse({
+  return AssetInventory.output.parse({
     assets: work.assets.map((asset) => {
       const state = services.analysis?.status(asset.id);
       return state
@@ -112,18 +103,14 @@ export function listAssetsTool(ctx: ToolContext, input: unknown) {
   });
 }
 
-/** 出处反查：按代码或数据来源查询引用它的片段。 */
-export function queryProvenanceTool(ctx: ToolContext, input: unknown) {
-  return ctx.editor.repo.index.queryProvenance(
-    VideoToolSchemas.query_provenance.input.parse(input),
-  );
-}
-
 /** 返回单个片段详情与录屏点击事件，默认省略非采用候选与词表。 */
-export async function inspectClipTool(ctx: ToolContext, input: unknown) {
+export async function inspectClipTool(ctx: ToolContext, query: VideoToolInput<'inspect_clip'>) {
   const { editor, request, work } = ctx;
-  const { clipId, includeAllTakes, includeWords } =
-    VideoToolSchemas.inspect_clip.input.parse(input);
+
+  if ('path' in query)
+    return { path: query.path, source: readSceneSource(editor.repo.directory, query.path) };
+  if (!('clipId' in query)) return editor.repo.index.queryProvenance(query);
+  const { clipId, includeAllTakes, includeWords, includeSource, includeProvenance, source } = query;
   const rawClip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
   if (!rawClip) throw new Error('片段不存在');
   const activeTakeObj = rawClip.takes.find((t) => t.id === rawClip.activeTakeId);
@@ -152,18 +139,15 @@ export async function inspectClipTool(ctx: ToolContext, input: unknown) {
         .map((t) => ({ id: t.id, label: t.label, kind: t.payload.kind }));
   return VideoToolSchemas.inspect_clip.output.parse({
     clip: { ...rawClip, takes },
+    ...(includeProvenance && {
+      provenance: editor.repo.index.queryProvenance({ clipId, source }).matches,
+    }),
+    ...(includeSource &&
+      active?.kind === 'custom_scene' && {
+        source: { path: active.path, source: readSceneSource(editor.repo.directory, active.path) },
+      }),
     clicks,
     ...(otherTakes && otherTakes.length > 0 ? { otherTakes } : {}),
     ...(wordCount !== undefined ? { wordCount } : {}),
-  });
-}
-
-/** 无跟随读取作品 `scenes/` 内的自定义画面源码。 */
-export function readCustomSceneSourceTool(ctx: ToolContext, input: unknown) {
-  const { editor } = ctx;
-  const { path } = VideoToolSchemas.read_custom_scene_source.input.parse(input);
-  return VideoToolSchemas.read_custom_scene_source.output.parse({
-    path,
-    source: readSceneSource(editor.repo.directory, path),
   });
 }

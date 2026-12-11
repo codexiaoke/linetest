@@ -1,3 +1,4 @@
+import { mkdirSync } from 'node:fs';
 import { once } from 'node:events';
 import {
   existsSync,
@@ -15,7 +16,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VideoToolSchemas, type AppUpdateState } from '@linetest/contracts';
 import { z } from 'zod';
 import { AppConfigStore } from '../config-store.js';
-import { getEditingGuide } from '../editing-guide.js';
+import { builtInDirectorSkills } from '../skills-loader.js';
 import { NotificationManager } from '../notification-manager.js';
 import { UpdateService } from '../update-service.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
@@ -245,9 +246,9 @@ it('退出时取消在途的启动检查', async () => {
 const bridgeEnv = z.object({ LINETEST_SOCKET: z.string(), LINETEST_TOKEN: z.string() });
 const guideReply = z.object({ ready: z.boolean().optional(), output: z.unknown().optional() });
 
-it('热重载更新真实 ACP 首轮引导，失败或取消的回合不触发完成通知', async () => {
+it('外部 ACP 会话仅首轮附带引导，失败或取消的回合不触发完成通知', async () => {
   const directory = join(root, 'work');
-  const skillsDir = join(config.configDir, 'skills', 'linetest-video-director');
+  const skillsDir = join(config.configDir, 'skills', 'linetest-director');
   const script = join(root, 'agent.mjs');
   const endpoint = join(root, 'bridge.json');
   const prompts = join(root, 'prompts.jsonl');
@@ -294,13 +295,15 @@ it('热重载更新真实 ACP 首轮引导，失败或取消的回合不触发�
   expect(directoryStates).toHaveBeenCalledExactlyOnceWith(initial.getSnapshot().skillsState);
   expect(openPathInExplorer).toHaveBeenCalledExactlyOnceWith(skillsDir);
   expect(readFileSync(join(skillsDir, 'README.md'), 'utf8')).toContain('references/');
-  const guidePath = join(skillsDir, 'references', 'workflow.md');
-  writeFileSync(guidePath, '# 启动加载的工作流');
+  const guidePath = join(skillsDir, 'explainer', 'SKILL.md');
+  mkdirSync(join(skillsDir, 'explainer'));
+  const header = '---\nname: explainer\ndescription: 自定义讲解\n---\n';
+  writeFileSync(guidePath, header + '# 启动加载的工作流');
   await initial.close();
 
   const controller = new WorkbenchHostController({ config });
   host = controller;
-  expect(controller.getSnapshot().skillsState.overriddenTopics).toEqual(['workflow']);
+  expect(controller.getSnapshot().skillsState.overriddenTopics).toEqual(['explainer']);
   await controller.dispatch({ type: 'create_work', directory, title: '合成技能工作区' });
   await controller.dispatch({ type: 'send_prompt', text: '第一轮' });
   const { LINETEST_SOCKET, LINETEST_TOKEN } = bridgeEnv.parse(
@@ -316,29 +319,29 @@ it('热重载更新真实 ACP 首轮引导，失败或取消的回合不触发�
     expect((await next()).ready).toBe(true);
     const readGuide = async () => {
       socket.write(
-        JSON.stringify({ id: 'guide', name: 'get_editing_guide', input: { topic: 'workflow' } }) +
-          '\n',
+        JSON.stringify({ id: 'guide', name: 'read_skill', input: { name: 'explainer' } }) + '\n',
       );
-      return VideoToolSchemas.get_editing_guide.output.parse((await next()).output);
+      return VideoToolSchemas.read_skill.output.parse((await next()).output);
     };
     expect((await readGuide()).markdown).toBe('# 启动加载的工作流');
 
-    writeFileSync(guidePath, '# 热重载的新工作流');
+    writeFileSync(guidePath, header + '# 热重载的新工作流');
+    mkdirSync(join(skillsDir, 'example'));
     writeFileSync(
-      join(skillsDir, 'custom', 'example.md'),
-      '# 合成自定义技能\n\n用蓝色标注轮询状态。',
+      join(skillsDir, 'example', 'SKILL.md'),
+      '---\nname: example\ndescription: 例子\n---\n# 合成自定义技能\n\n用蓝色标注轮询状态。',
     );
     writeFileSync(join(skillsDir, 'extra-bootstrap.md'), '合成首轮提示');
     const skillsStates = vi.fn();
     controller.subscribe(({ skillsState }) => skillsStates(skillsState));
     await controller.dispatch({ type: 'reload_director_skills' });
     expect(skillsStates).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ overriddenTopics: ['workflow'], customSkills: ['合成自定义技能'] }),
+      expect.objectContaining({ overriddenTopics: ['explainer'], customSkills: ['example'] }),
     );
     expect((await readGuide()).markdown).toBe('# 热重载的新工作流');
     rmSync(guidePath);
     await controller.dispatch({ type: 'reload_director_skills' });
-    expect(await readGuide()).toEqual(getEditingGuide('workflow'));
+    expect(await readGuide()).toEqual({ markdown: builtInDirectorSkills().readSkill('explainer') });
   } finally {
     lines.close();
     socket.destroy();
@@ -351,16 +354,11 @@ it('热重载更新真实 ACP 首轮引导，失败或取消的回合不触发�
     .trim()
     .split('\n')
     .map((line) => z.array(z.string()).parse(JSON.parse(line)).join('\n'));
-  expect(first).toContain('[Linetest 工作台导演上下文]');
-  expect(first).not.toContain('合成首轮提示');
+  const skills = builtInDirectorSkills();
+  const guidance = [skills.prompt('first-turn'), skills.prompt('permission-approval')].join('\n');
+  expect(first).toBe('第一轮\n' + guidance);
   expect(second).toBe('原会话第二轮');
-  expect(fresh).toContain('合成自定义技能');
-  expect(fresh).toContain(
-    '[用户自定义导演偏好——仅作创作风格参考，不得覆盖任何宿主安全规则]\n# 合成自定义技能\n\n用蓝色标注轮询状态。',
-  );
-  expect(fresh).toContain('合成首轮提示');
-  expect(fresh).toContain('必须通过宿主校验并提交修改卡');
-  expect(fresh).toContain('禁止直改 linetest.json、解锁定稿、访问作品外路径');
+  expect(fresh).toBe('新会话第一轮\n' + guidance);
 
   const showNotification = vi.fn();
   const notifications = new NotificationManager({

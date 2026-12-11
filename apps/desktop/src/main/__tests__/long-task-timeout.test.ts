@@ -3,10 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  BatchNarration,
   ClipSchema,
   SpeechProfileSchema,
   type ExportPreset,
-  type VideoToolOutput,
 } from '@linetest/contracts';
 import type { OffscreenControls } from '../../offscreen/protocol.js';
 import { buildCompactMcpToolResult } from '../../acp-bridge/compact-tools.js';
@@ -291,11 +291,11 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
       editor,
       queue,
       unavailableFrames,
-      'batch_synthesize_narration',
-      { syncVisualTrack: false },
+      'propose_narration',
+      { mode: 'synthesize', syncVisualTrack: false },
       request.signal,
       { speechSynthesizer: () => driver },
-    ) as Promise<VideoToolOutput<'batch_synthesize_narration'>>;
+    ) as Promise<ReturnType<typeof BatchNarration.output.parse>>;
 
     // 推进前两句（30s）+ 第 3 句 120s 单句超时。
     await vi.advanceTimersByTimeAsync(150_000);
@@ -363,11 +363,11 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
       editor,
       queue,
       unavailableFrames,
-      'batch_synthesize_narration',
-      { syncVisualTrack: false },
+      'propose_narration',
+      { mode: 'synthesize', syncVisualTrack: false },
       new AbortController().signal,
       { speechSynthesizer: () => driver },
-    ) as Promise<VideoToolOutput<'batch_synthesize_narration'>>;
+    ) as Promise<ReturnType<typeof BatchNarration.output.parse>>;
 
     await vi.advanceTimersByTimeAsync(200_000);
     const result = await pendingCall;
@@ -415,8 +415,8 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
       editor,
       queue,
       unavailableFrames,
-      'batch_synthesize_narration',
-      { syncVisualTrack: false },
+      'propose_narration',
+      { mode: 'synthesize', syncVisualTrack: false },
       new AbortController().signal,
       {
         narrationOptions: (_input, signal) => ({
@@ -428,7 +428,7 @@ describe('批量配音看门狗、取消传播与部分完成', () => {
           },
         }),
       },
-    ) as Promise<VideoToolOutput<'batch_synthesize_narration'>>;
+    ) as Promise<ReturnType<typeof BatchNarration.output.parse>>;
 
     await vi.advanceTimersByTimeAsync(120_000);
     const result = await pendingCall;
@@ -501,8 +501,8 @@ rl.on('line', (line) => {
       editor,
       queue,
       unavailableFrames,
-      'batch_synthesize_narration',
-      { syncVisualTrack: false },
+      'propose_narration',
+      { mode: 'synthesize', syncVisualTrack: false },
       new AbortController().signal,
       {
         narrationSentenceTimeoutMs: 250,
@@ -511,7 +511,7 @@ rl.on('line', (line) => {
           return (await client.synthesize(text, active)).wav;
         },
       },
-    )) as VideoToolOutput<'batch_synthesize_narration'>;
+    )) as ReturnType<typeof BatchNarration.output.parse>;
 
     expect(result.synthesizedClipIds).toEqual(['m1']);
     expect(result.failedClips).toEqual([{ clipId: 'm2', reason: expect.stringContaining('超时') }]);

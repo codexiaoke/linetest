@@ -47,7 +47,7 @@ import { preparePiSession } from './pi-session.js';
 import { builtinFiles } from './builtin-director.js';
 import { redactBuiltinText } from './builtin-director-redaction.js';
 import { normalizeSessionConfigs } from './agent-catalog-probe.js';
-import { ACP_DIRECTOR_BOOTSTRAP } from './editing-guide.js';
+import { builtInDirectorSkills, type DirectorSkillsLoader } from './skills-loader.js';
 
 /** 展开 ACP JSON-RPC RequestError 中的服务端详情，避免界面仅显示笼统的 Internal error。 */
 function formatAcpError(error: unknown, fallback: string): Error {
@@ -216,8 +216,8 @@ interface HostOptions {
   cachedConfigs?: (agent: PreferredAgent) => readonly SessionConfigItem[] | undefined;
   onConfigs?: (agent: PreferredAgent, options: SessionConfigItem[]) => void;
   pluginTools?: () => readonly AgentToolDefinition[];
-  /** 新会话发出首轮提示时读取引导，默认使用宿主内置版本。 */
-  directorBootstrap?: () => string;
+  /** 提供内置会话系统提示、外部会话首轮说明与权限提示。 */
+  skills?: Pick<DirectorSkillsLoader, 'prompt'>;
   tool: (name: VideoToolName, input: unknown, signal: AbortSignal) => Promise<unknown>;
   staged: (path: string, selection: CanvasSelectionContext | undefined) => void;
 }
@@ -577,7 +577,12 @@ export class AcpHostManager {
     const files = builtinFiles(this.host.agentResolution?.bundledAdaptersDir);
     const config = this.host.builtinDirector;
     if (!files || !config || !this.host.configDir) throw new Error('内置导演配置不完整');
-    return { ...files, config, directory: join(this.host.configDir, 'agents', 'builtin') };
+    return {
+      ...files,
+      config,
+      systemPrompt: (this.host.skills ?? builtInDirectorSkills()).prompt('system'),
+      directory: join(this.host.configDir, 'agents', 'builtin'),
+    };
   }
   /** 后台预热会话连接，提前拉取模型与配置，与后续 prompt/configure 共享同一次握手。 */
   warmup(): Promise<void> {
@@ -614,19 +619,18 @@ export class AcpHostManager {
       if (!connection || !sessionId) throw new Error('ACP 尚未连接');
       const prompt: ContentBlock[] = [{ type: 'text', text }];
       const mode = this.host.permissionMode?.() ?? 'approval_required';
-      if (!this.primedGuide) {
+      if (!this.primedGuide && this.host.preferredAgent?.id !== 'builtin') {
         // 新会话首轮附带精简的 Linetest 导演操作引导，后续轮次不再重复发送；聊天记录仅保留用户原文。
         prompt.push({
           type: 'text',
-          text: this.host.directorBootstrap?.() ?? ACP_DIRECTOR_BOOTSTRAP,
+          text: (this.host.skills ?? builtInDirectorSkills()).prompt('first-turn'),
         });
       }
       if (mode !== this.lastInformedPermissionMode) {
         this.lastInformedPermissionMode = mode;
-        const modeHint =
-          mode === 'approval_required'
-            ? '[当前权限档位：逐项审批] 每次提交修改卡后由创作者手动试看并决定接受或拒绝；若后续步骤依赖新建片段 ID，请先等创作者接受。'
-            : '[当前权限档位：自动接受修改卡] 所有无定稿锁冲突的修改卡提交后会自动生效（返回 status: "accepted"），你可以直接连续完成建轨、写画面、合成配音、抽帧质检与导出，无需每步停下等待手动接受；遇定稿锁拦截时仍需告知创作者手动解锁。';
+        const modeHint = (this.host.skills ?? builtInDirectorSkills()).prompt(
+          mode === 'approval_required' ? 'permission-approval' : 'permission-auto',
+        );
         prompt.push({ type: 'text', text: modeHint });
       }
       if (selection) {

@@ -10,6 +10,14 @@
 
 在 `propose_scene_template` 指定真实叠加轨 ID，需要随词移动时用 `anchor` 挂靠已采用的旁白词。卡片沿用成片强调色，也可传十六进制 `accentColor`。竖屏侧卡靠上排列，抽帧复核人像、手势和字幕位置。
 
+## 旅行与生活 Vlog
+
+- 开场片名用 `overlay_vlog_title`（4 秒）。`title` 限 18 字，可附 36 字以内的 `subtitle` 和 28 字以内的 `meta`。`placement` 默认为 `center`，也可选 `top_left` 或 `bottom_left`。
+- 转场交代地点用 `overlay_location_stamp`（3.5 秒）。`location` 限 20 字，可附 16 字以内的 `timeLabel` 和 24 字以内的 `caption`。`placement` 默认为 `top_left`，也可选 `top_right` 或 `bottom_left`。
+- 无旁白段落用 `overlay_letterbox_caption`（5 秒）。底部居中的 `caption` 限 32 字，右侧的 `dateStamp` 限 18 字，两者均可省略。单侧黑边高度 `barHeightRatio` 为 0.06–0.14，横屏默认 0.095、竖屏默认 0.065，16:9 素材设为约 0.12175 可得到 2.35:1 的中央画幅；不透明度 `barOpacity` 为 0.55–1，默认 0.92。
+
+三套均可用 `accentColor`（`#RGB` 或 `#RRGGBB`）覆盖成片强调色。片名与邮戳避开两行字幕；宽银幕模板将短句和日期放在底部黑边内。
+
 ## 三种运行时
 
 - `svg` 适合线条、排版和矢量 HUD。导出 `evalFrame(ctx)` 返回 SVG 片段或 `{ svg, elements }`；`elements` 的 `box` 以画布像素提供可检查元素范围。以 `ctx.width`、`ctx.height` 计算位置，插入文本前转义 XML 字符。帧进度可直接驱动属性，例如让 `<rect>` 的宽度取 `ctx.width * 0.7 * ctx.progress`。

@@ -321,6 +321,30 @@ export const SCENE_TEMPLATE_CATALOG = [
     runtime: 'canvas2d',
     durationTicks: 300_000,
   },
+  {
+    id: 'overlay_vlog_title',
+    category: 'overlay',
+    label: 'Vlog 电影片名',
+    description: '在实拍片头叠加电影片名、副标与章节信息',
+    runtime: 'canvas2d',
+    durationTicks: 4 * TICKS_PER_SECOND,
+  },
+  {
+    id: 'overlay_location_stamp',
+    category: 'overlay',
+    label: '旅行地点邮戳',
+    description: '用小邮戳标出拍摄地点、时间和沿途注记',
+    runtime: 'canvas2d',
+    durationTicks: 3.5 * TICKS_PER_SECOND,
+  },
+  {
+    id: 'overlay_letterbox_caption',
+    category: 'overlay',
+    label: '宽银幕电影黑边',
+    description: '沿画面上下边缘升起黑边，在下沿显示短句和日期',
+    runtime: 'canvas2d',
+    durationTicks: 5 * TICKS_PER_SECOND,
+  },
 ] as const satisfies readonly {
   readonly id: SceneTemplateId;
   readonly category: SceneTemplateCategory;

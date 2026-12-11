@@ -449,6 +449,8 @@ export const VideoToolSchemas = {
         .array(
           z.strictObject({
             clipId: IdSchema,
+            /** 被钳位主画的片段标题；旧调用方缺省兼容。 */
+            title: z.string().optional(),
             requestedTicks: TickSchema.positive(),
             appliedTicks: TickSchema.nonnegative(),
             unappliedSeconds: z.number().positive(),
@@ -458,6 +460,21 @@ export const VideoToolSchemas = {
         .optional(),
       /** 时长或覆盖主画已变化且含显式 beats/stages 的模板/自定义画面片段 ID，建议按新配音词时间戳重新对齐节拍；无此类片段时省略。 */
       beatsNeedRealign: z.array(IdSchema).optional(),
+      /** 与 beatsNeedRealign 一一对应的片段标题、轨道、模板与同步后起止秒数明细，便于向创作者点名汇报；无此类片段时省略。 */
+      beatsNeedRealignDetails: z
+        .array(
+          z.strictObject({
+            clipId: IdSchema,
+            title: z.string(),
+            trackId: IdSchema,
+            templateId: SceneTemplateIdSchema.optional(),
+            startSeconds: z.number().nonnegative(),
+            endSeconds: z.number().nonnegative(),
+          }),
+        )
+        .optional(),
+      /** 因变更前被满幅不透明原理模板叠加完全遮挡而放开动画时长钳位、且实际因此多收缩的主画片段 ID；无此类片段时省略。 */
+      occlusionRelaxedMainClipIds: z.array(IdSchema).optional(),
       /** 中途失败或超时的片段及脱敏原因；全部成功时省略。 */
       failedClips: z
         .array(

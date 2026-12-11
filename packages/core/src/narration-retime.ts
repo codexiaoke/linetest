@@ -14,6 +14,7 @@ export {
   MIN_MAIN_CLIP_DURATION_TICKS,
   POINT_SFX_MAX_DURATION_TICKS,
   planVisualSyncToNarration,
+  type BeatsNeedRealignDetail,
   type ClampedMainClip,
   type VisualSyncOptions,
   type VisualSyncPlan,

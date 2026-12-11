@@ -22,6 +22,7 @@ import {
 import {
   planNarrationRetime,
   planVisualSyncToNarration,
+  type BeatsNeedRealignDetail,
   type ClampedMainClip,
 } from '@linetest/core';
 import { workPath } from './acp-policy.js';
@@ -1112,6 +1113,8 @@ export async function batchSynthesizeNarrationDraft(
   let visualSynced = false;
   let clampedMainClips: ClampedMainClip[] = [];
   let beatsNeedRealign: string[] = [];
+  let beatsNeedRealignDetails: BeatsNeedRealignDetail[] = [];
+  let occlusionRelaxedMainClipIds: string[] = [];
   if (input.syncVisualTrack !== false) {
     // 仅在 ripple 策略下随旁白收缩收拢主画；compress_gaps 保持总长不变，只响应溢出延展。
     const sync = planVisualSyncToNarration(work, draft, synthesizedClipIds, {
@@ -1126,6 +1129,8 @@ export async function batchSynthesizeNarrationDraft(
     visualSynced = sync.commands.length > 0;
     clampedMainClips = sync.clampedMainClips;
     beatsNeedRealign = sync.beatsNeedRealign;
+    beatsNeedRealignDetails = sync.beatsNeedRealignDetails;
+    occlusionRelaxedMainClipIds = sync.occlusionRelaxedMainClipIds;
   }
   const defaultSummary =
     failedClips.length > 0
@@ -1139,6 +1144,12 @@ export async function batchSynthesizeNarrationDraft(
     audioDrafts,
     supersedesCardId: input.supersedesCardId,
   });
+
+  const formatClipHeading = (title: string, clipId: string) => `「${title.trim() || clipId}」`;
+  const workClipsById = new Map(
+    work.tracks.flatMap(({ clips }) => clips.map((clip) => [clip.id, clip] as const)),
+  );
+  const trackKindById = new Map(draft.tracks.map(({ id, kind }) => [id, kind] as const));
 
   const messageParts: string[] = [];
   if (failedClips.length > 0) {
@@ -1154,16 +1165,40 @@ export async function batchSynthesizeNarrationDraft(
   if (clampedMainClips.length > 0) {
     const clampedSummary = clampedMainClips
       .map(
-        (item) => `${item.clipId}（未收拢 ${item.unappliedSeconds.toFixed(2)}s，${item.reason}）`,
+        (item) =>
+          `${formatClipHeading(item.title, item.clipId)}（未收拢 ${item.unappliedSeconds.toFixed(2)}s，${item.reason}，clipId ${item.clipId}）`,
       )
       .join('；');
     messageParts.push(
       `有 ${clampedMainClips.length} 个主画受最小时长安全边界钳位，未能收拢的时长已保留为镜头内尾部停顿并同步回退后续旁白以防整片错位：${clampedSummary}`,
     );
   }
-  if (beatsNeedRealign.length > 0) {
+  if (occlusionRelaxedMainClipIds.length > 0) {
+    const relaxedSummary = occlusionRelaxedMainClipIds
+      .map((clipId) => {
+        const title = workClipsById.get(clipId)?.title ?? '';
+        return `${formatClipHeading(title, clipId)}（clipId ${clipId}）`;
+      })
+      .join('、');
     messageParts.push(
-      `以下 ${beatsNeedRealign.length} 个含 beats/stages 的模板或自定义画面时长已变化，建议采用后结合新词时间戳重算节拍（可用 propose_scene_template({ clipId }) 原位替换）：${beatsNeedRealign.join('、')}`,
+      `以下 ${occlusionRelaxedMainClipIds.length} 个主画被原理模板完全遮挡，已按画面不可见放开动画时长限制以充分收拢镜头：${relaxedSummary}`,
+    );
+  }
+  if (beatsNeedRealignDetails.length > 0) {
+    const realignSummary = beatsNeedRealignDetails
+      .map((detail) => {
+        const kind = trackKindById.get(detail.trackId);
+        const layerLabel = kind === 'overlay' ? '叠加层' : kind === 'main' ? '主画轨' : '画面轨';
+        const metaParts = [
+          ...(detail.templateId ? [detail.templateId] : []),
+          `${layerLabel} ${detail.startSeconds.toFixed(2)}–${detail.endSeconds.toFixed(2)}s`,
+          `clipId ${detail.clipId}`,
+        ];
+        return `${formatClipHeading(detail.title, detail.clipId)}（${metaParts.join('，')}）`;
+      })
+      .join('；');
+    messageParts.push(
+      `以下 ${beatsNeedRealignDetails.length} 个含 beats/stages 的模板或自定义画面时长已变化，建议采用后结合新词时间戳重算节拍（可用 propose_scene_template({ clipId }) 原位替换）：${realignSummary}`,
     );
   }
   const message = messageParts.length > 0 ? messageParts.join('\n') : undefined;
@@ -1175,6 +1210,8 @@ export async function batchSynthesizeNarrationDraft(
     visualSynced,
     ...(clampedMainClips.length > 0 ? { clampedMainClips } : {}),
     ...(beatsNeedRealign.length > 0 ? { beatsNeedRealign } : {}),
+    ...(beatsNeedRealignDetails.length > 0 ? { beatsNeedRealignDetails } : {}),
+    ...(occlusionRelaxedMainClipIds.length > 0 ? { occlusionRelaxedMainClipIds } : {}),
     ...(failedClips.length > 0 ? { failedClips } : {}),
     ...(remainingClipIds.length > 0 ? { remainingClipIds } : {}),
     ...(message !== undefined ? { message } : {}),

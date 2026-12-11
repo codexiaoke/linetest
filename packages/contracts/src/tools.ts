@@ -661,7 +661,7 @@ export const AutoEditBranches = {
         .min(1)
         .max(8)
         .describe(
-          '1–8 幕：{ title, durationSec, narration, visual }；visual 为 { kind: "template", templateId, props } 或 { kind: "primitive", scene }',
+          '1–8 幕：{ title, durationSec, narration, visual }；visual 为 { kind: "template", templateId, props }（beats 写在 props 里）或 { kind: "primitive", scene }（scene 必须含 objects 和 actions）',
         ),
       ...optionalSupersedes,
     }),
@@ -865,7 +865,10 @@ export const VideoToolSchemas = {
         .describe('原片秒数，1 到 8 个。'),
       include: z
         .strictObject({ words: z.boolean().optional(), keyframes: z.boolean().optional() })
-        .optional(),
+        .optional()
+        .describe(
+          '只有 words（逐词时间）和 keyframes（关键帧拼图）；镜头、静音响度和转写默认就返回',
+        ),
     }),
     output: z
       .strictObject({

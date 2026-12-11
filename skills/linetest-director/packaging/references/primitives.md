@@ -2,7 +2,7 @@
 
 ## 14 类内置原语（`PrimitiveObject`）
 
-已有片段用 `propose_scene`（`kind: primitive`）新增原语候选，`scene` 形如 `{ kind: "primitive_scene", objects: [...], actions: [...] }`。新片段可以经 `propose_timeline_edit` 把同一结构放进候选。
+已有片段用 `propose_scene`（`kind: primitive`）新增原语候选，`scene` 形如 `{ kind: "primitive_scene", objects: [...], actions: [...] }`。新片段可以经 `propose_timeline_edit` 把同一结构放进候选。`actions` 必须写，没有动作时写空数组 `[]`。
 
 所有原语均拥有公共字段：`id`（必填，场景内唯一）、`label`（可选标题）、`morphId`（可选，供相邻片段 `semantic_morph` 对应）。
 

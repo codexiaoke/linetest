@@ -9,7 +9,7 @@ vlog 的魅力是“和我一起经历这一天”。观众要的是氛围、节
 
 ## 1. 看懂素材
 
-- 用 `get_work_outline`（`includeAssets: true`）列出全部素材，再用 `inspect_asset` 逐个看镜头切分和关键帧拼图，判断每个镜头拍了什么、能不能用。
+- 用 `get_work_outline`（`includeAssets: true`）列出全部素材，再用 `inspect_asset` 逐个看镜头切分和关键帧拼图（镜头默认就会返回，`include` 只用来额外要逐词时间或关键帧拼图），判断每个镜头拍了什么、能不能用。
 - 要确认细节（是否虚焦、是否晃动、主体是否入画）时，用 `inspect_asset` 的 `frameAtSec` 抽原片帧看。
 - 有人声的素材看转写，找出值得保留的现场原声（笑声、感叹、一句有意思的话）。
 - 音乐或带节奏的素材，分析结果里会有拍速 `bpm` 和拍点 `beats`。
@@ -25,7 +25,7 @@ vlog 的魅力是“和我一起经历这一天”。观众要的是氛围、节
 
 多段实拍剪成踩点 vlog，用 `propose_auto_edit`（`kind: vlog_montage`），一次生成剪辑、调色、底乐、环境音和包装：
 
-- **`clips`**：按顺序列出镜头，每项 `{ assetId, sourceRange, role }`。`sourceRange` 是要用的那一段；`role` 为 `establish`（交代环境）/ `detail`（细节）/ `action`（动作）/ `climax`（高潮）/ `closing`（收尾），决定镜头时长和入场方式，不填就按顺序推断。单个镜头还可以设 `speed`、`gentleZoom`、`colorGrade`、`locationStamp`。
+- **`clips`**：按顺序列出镜头，每项 `{ assetId, sourceRange, role }`。`sourceRange` 是要用的那一段，单位是 tick：`{ startTick, endTick }`（60,000 = 1 秒，不要写成秒）；素材开头带时间码或晃动的部分避开；`role` 为 `establish`（交代环境）/ `detail`（细节）/ `action`（动作）/ `climax`（高潮）/ `closing`（收尾），决定镜头时长和入场方式，不填就按顺序推断。单个镜头还可以设 `speed`、`gentleZoom`、`colorGrade`、`locationStamp`。
 - **节奏 `pace`**：`relaxed` 舒缓、`coastal_vlog` 默认、`highlight_fast` 高光快剪。`targetDurationTicks` 指定总长（3–180 秒）。
 - **调色 `colorGrade`**：海岸白天用 `coastal_film`，日落用 `golden_hour`，夜景用 `night_glow`，清新日常用 `fuji_fresh`，电影感用 `cinematic_teal`。`colorIntensity` 调强度。
 - **转场 `transitionStyle`**：`clean` 硬切为主，`smooth` 默认，`cinema` 更多叠化。

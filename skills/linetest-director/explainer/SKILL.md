@@ -37,7 +37,7 @@ description: 技术讲解与原理视频：用图解、原理动画、代码和�
 
 用户只给了主题或讲稿时，可以先用风格套件一键出粗剪：
 
-1. `read_skill`（`name: style-packs`）选一套风格（深空科技、纸稿手绘、工程蓝图、竖屏短视频）。
+1. `read_skill`（`name: style-packs`）选一套风格（深空科技、纸稿手绘、工程蓝图、竖屏短视频）。填模板参数时再读 `packaging` 技能的 `templates.md`，不需要把所有参考文件都读一遍。
 2. 用 `propose_auto_edit`（`kind: storyboard_draft`）生成 1–8 幕的整片粗剪，自带主题、模板、旁白字幕、转场和底乐。
 3. 粗剪被接受后再逐幕精修：换更贴切的原理模板、补录屏、调节拍。
 

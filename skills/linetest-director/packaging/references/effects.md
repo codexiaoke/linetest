@@ -1,6 +1,34 @@
 # 特效与转场
 
-特效和转场都用 `propose_timeline_edit` 提交（`add_effect`、`update_effect`、`remove_effect`、`add_transition` 等命令）。特效的 `range` 是相对宿主片段起点的整数 tick，`region` 是归一化区域。需要跟词或对象时加 `anchor` 或 `targetElementId`。
+特效和转场都用 `propose_timeline_edit` 提交（`add_effect`、`update_effect`、`remove_effect`、`add_transition` 等命令）。
+
+- 每个特效都要有 `id`、`kind`、`range`。`range` 是相对**宿主片段起点**的整数 tick `{ startTick, endTick }`，不是全片时间。
+- `zoom`、`focus`、`annotation`、`privacy` 必须带 `region`：`{ x, y, width, height }`，都是 0–1 的画幅比例，且 `x + width ≤ 1`、`y + height ≤ 1`，超出画幅会被拒绝。
+- `kind` 只有这几种：`color_grade`、`zoom`、`focus`、`annotation`、`privacy`、`cursor`、`gain`。慢推、缓推都是 `zoom`。
+- 需要跟词或对象走时加 `anchor` 或 `targetElementId`。
+
+缓推近示例（片段内第 1–4 秒，推近画面中央偏右的产品）：
+
+```json
+{
+  "type": "add_effect",
+  "clipId": "watch-01",
+  "effect": {
+    "id": "watch-01-zoom",
+    "kind": "zoom",
+    "range": { "startTick": 60000, "endTick": 240000 },
+    "region": { "x": 0.35, "y": 0.2, "width": 0.5, "height": 0.5 },
+    "scale": 1.25,
+    "enterFraction": 0.3,
+    "exitFraction": 0,
+    "easing": "smooth"
+  }
+}
+```
+
+`exitFraction: 0` 表示推近后保持到特效结束，适合产品片的缓推。
+
+## 各种特效
 
 - `zoom` 带 `scale`，`focus` 带 `dim`。两者可用 `enterFraction` 与 `exitFraction` 指定进出比例（各 0–0.5），中段保持。`zoom` 的 `easing` 可选 `smooth`、`snappy`、`linear`。
 - `annotation` 的 `shape` 可用 `circle`、`underline`、`leader`、`highlighter`、`brace`、`stamp`。引线、花括号、印章可带 1–32 字 `label`。缺省颜色沿用成片强调色，`color` 可传 #RRGGBB 或 #RRGGBBAA。

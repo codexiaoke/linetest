@@ -58,7 +58,13 @@ export const VlogMontageClipInputSchema = z.strictObject({
 /** 拍点相对音乐起点，startTick 位于作品时间轴。外部音乐优先于缺省预设。 */
 export const VlogMontageOptionsSchema = z
   .strictObject({
-    clips: z.array(VlogMontageClipInputSchema).min(1).max(40),
+    clips: z
+      .array(VlogMontageClipInputSchema)
+      .min(1)
+      .max(40)
+      .describe(
+        '按播放顺序：[{ assetId, sourceRange: { startTick, endTick }, role }]，时间用 tick',
+      ),
     pace: VlogMontagePaceSchema.default('coastal_vlog'),
     targetDurationTicks: TickSchema.min(3 * TICKS_PER_SECOND)
       .max(180 * TICKS_PER_SECOND)

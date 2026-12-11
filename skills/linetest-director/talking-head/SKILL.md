@@ -22,6 +22,8 @@ description: 口播与知识分享：把对镜讲话剪干净（去气口、语�
 - `jumpCutPunchIn` 在跳剪处交替轻推近，掩盖画面跳动；`punchInScale` 推近倍率，1.08–1.12 不显眼又有效。
 - `selectedSegmentIndices` 只保留指定的句子；`subtitleStyle` 一般用 `cinema`。
 
+**原片已经在时间轴上时**：精剪卡默认把剪好的版本接在现有内容后面，原片还在前面。精剪卡被接受后，用 `propose_timeline_edit` 的 `remove_clip` 删掉原片（主画面和对应的原声各一段），并告诉用户你会这样做；不要让用户以为原片已经被替换。
+
 拿到结果后，把节省了多少时长、去掉了几处气口和语气词，用一句话告诉用户。如果返回只有句级转写（`wordLevelAvailable: false`），说明这次只能按整句剪，去语气词会不够精细。
 
 ## 3. 检查切点

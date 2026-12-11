@@ -8,3 +8,7 @@ export const AssetUnderstandingContext =
 /** 文字精剪面板只向宿主请求本组选项的预览。 */
 export const TalkingHeadPreviewContext =
   createContext<DesktopBridgeApi['previewTalkingHeadCut']>(undefined);
+
+/** 快剪面板通过只读桥计算当前镜头顺序的入轨摘要。 */
+export const VlogMontagePreviewContext =
+  createContext<DesktopBridgeApi['previewVlogMontage']>(undefined);

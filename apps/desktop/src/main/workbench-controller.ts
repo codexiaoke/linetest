@@ -18,6 +18,7 @@ import {
   SfxPresetIdSchema,
   TalkingHeadPreviewOptionsSchema,
   TalkingHeadPreviewSchema,
+  VlogMontagePreviewSchema,
   WorkbenchSnapshotSchema,
   WorkDocumentSchema,
   type AgentChannelAvailability,
@@ -36,6 +37,7 @@ import {
   type WorkDocument,
   type WorkSnapshotEntry,
 } from '@linetest/contracts';
+import { applyVlogMontageDirect, previewVlogMontage } from './vlog-montage-host.js';
 import { extractVideoVoice, archiveVoiceExtract } from './voice-extract.js';
 import {
   analyzeTalkingHeadTranscript,
@@ -1118,6 +1120,15 @@ export class WorkbenchHostController {
       throw new Error('素材尚未完成转写');
     return { videoAsset, understanding };
   }
+  /** 预览使用已打开作品的素材分析缓存，只向工作台返回不含文件路径的摘要。 */
+  async previewVlogMontage(rawOptions: unknown) {
+    await this.lifecycle;
+    if (!this.current || this.closed) throw new Error('请先打开作品');
+    const { editor, analysis } = this.current;
+    return VlogMontagePreviewSchema.parse(
+      previewVlogMontage(editor.repo.work, analysis, rawOptions),
+    );
+  }
   /** 只投影公开统计与逐句标记，素材路径和内部词级入轨计划均留在主进程。 */
   async previewTalkingHeadCut(rawAssetId: unknown, rawOptions: unknown = {}) {
     await this.lifecycle;
@@ -1746,6 +1757,14 @@ export class WorkbenchHostController {
     const { editor, queue } = current,
       repo = editor.repo;
     switch (req.type) {
+      case 'apply_vlog_montage': {
+        if (editor.view().status !== 'base') throw new Error('请先退出试看再生成粗剪');
+        // 宿主选项使用严格契约；IPC 分派标识不能作为剪辑参数传入。
+        const { type, ...options } = req;
+        void type;
+        applyVlogMontageDirect(editor, current.analysis, options);
+        return;
+      }
       case 'apply_talking_head_cut': {
         const { assetId } = req;
         const work = repo.work;

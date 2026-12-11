@@ -5,6 +5,8 @@ import {
   AssetUnderstandingDetailSchema,
   TalkingHeadPreviewOptionsSchema,
   TalkingHeadPreviewSchema,
+  VlogMontageOptionsSchema,
+  VlogMontagePreviewSchema,
   BgmPresetIdSchema,
   BuiltinProviderCatalogSchema,
   CaptureEventsSchema,
@@ -51,6 +53,13 @@ const bridge: DesktopBridgeApi = {
       includeKeyframes,
     );
     return AssetUnderstandingDetailSchema.parse(raw);
+  },
+  async previewVlogMontage(options) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:vlog-montage-preview',
+      VlogMontageOptionsSchema.parse(options),
+    );
+    return VlogMontagePreviewSchema.parse(raw);
   },
   async previewTalkingHeadCut(assetId, options = {}) {
     const raw: unknown = await ipcRenderer.invoke(

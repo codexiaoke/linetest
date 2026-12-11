@@ -257,6 +257,36 @@ export function compactModificationCard(card: ModificationCard): CompactCardRece
 
 /** 将已校验的宿主工具返回值格式化为低噪点、低 Token 的 MCP 响应。 */
 export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
+  // 素材工具的时间与理解数据原样返回，JPEG 只出现在 MCP 图片块中。
+  if (Array.isArray(parsed.sourceFrames)) {
+    const frames = parsed.sourceFrames as {
+      requestedSec: number;
+      ptsSec: number;
+      image: { mimeType: string; data: string };
+    }[];
+    const summary = {
+      assetId: parsed.assetId,
+      sourceFrames: frames.map(({ requestedSec, ptsSec }) => ({ requestedSec, ptsSec })),
+    };
+    return {
+      structuredContent: summary,
+      content: [
+        ...frames.map(({ image }) => ({ type: 'image' as const, ...image })),
+        { type: 'text' as const, text: JSON.stringify(summary) },
+      ],
+    };
+  }
+  if ('analysis' in parsed && parsed.contactSheet) {
+    const image = parsed.contactSheet as { mimeType: string; data: string };
+    const summary = { ...parsed, contactSheet: true };
+    return {
+      structuredContent: summary,
+      content: [
+        { type: 'image' as const, ...image },
+        { type: 'text' as const, text: JSON.stringify(summary) },
+      ],
+    };
+  }
   // 抽帧 / 故事板返回：只通过独立 image 块传图，绝不向 structuredContent 或文本块塞入 Base64。
   if ('frames' in parsed && Array.isArray(parsed.frames)) {
     const frames = parsed.frames as {

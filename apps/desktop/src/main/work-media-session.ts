@@ -174,6 +174,11 @@ export class WorkMediaSession {
     private readonly deps: WorkMediaSessionDeps = {},
   ) {}
 
+  /** 素材后台理解在各计算阶段前让已排队的预览代理先完成；关闭作品时取消等待。 */
+  waitForVideoProxies(signal: AbortSignal) {
+    return awaitWithAbort(this.proxyQueue, signal);
+  }
+
   /** 只输出与当前作品（含试看投影）登记指纹一致的代理状态，供工作台快照使用。 */
   proxyStates(work: WorkDocument | undefined): Record<string, VideoProxyState> {
     if (!work) return {};

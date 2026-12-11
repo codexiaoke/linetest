@@ -426,7 +426,7 @@ it('智能体不能借新增片段设置定稿锁或指定素材授权状态', (
 it('全部 propose_* 工具均接受可选 supersedesCardId，withdraw_change_card 校验卡号和撤回原因', () => {
   const proposeTools = Object.keys(VideoToolSchemas).filter((name) => name.startsWith('propose_'));
   expect(proposeTools).toHaveLength(12);
-  expect(Object.keys(VideoToolSchemas)).toHaveLength(30);
+  expect(Object.keys(VideoToolSchemas)).toHaveLength(33);
   expect(
     VideoToolSchemas.propose_timeline_edit.input.parse({
       summary: '替换旧卡',

@@ -226,6 +226,9 @@ const DIRECTOR_TOOL_LABELS = new Map<
   string,
   { action: string; done?: string; icon: ToolIconCategory }
 >([
+  ['inspect_asset', { action: '查看素材分析', icon: 'read' }],
+  ['inspect_source_frames', { action: '抽取素材原片画面', icon: 'read' }],
+  ['search_assets', { action: '搜索素材台词', icon: 'search' }],
   ['read_custom_scene_source', { action: '读取自定义画面源码', icon: 'read' }],
   ['list_director_packs', { action: '查阅导演风格套件目录', icon: 'read' }],
   [

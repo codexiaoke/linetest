@@ -5,6 +5,8 @@ import {
   PublishedScenePathSchema,
   StagingScenePathSchema,
 } from './fields.js';
+import { AssetAnalysisStatusSchema, ShotSchema, StoredAudioAnalysisSchema } from './analysis.js';
+import { RecognitionEngineSchema, RecognitionWordSchema } from './recognition.js';
 import { CaptureClickSchema } from './capture.js';
 import { FrameImageSchema } from './acp.js';
 import { EditProposalSchema, ModificationCardSchema } from './commands.js';
@@ -45,6 +47,8 @@ import {
 import { isPrincipleTemplateId, validatePrincipleTemplateProps } from './principle-templates.js';
 
 export { SceneTemplateIdSchema, SfxPresetIdSchema, type SceneTemplateId, type SfxPresetId };
+
+const sourceJpeg = FrameImageSchema.extend({ mimeType: z.literal('image/jpeg') });
 
 /** 导出前预检返回的单条阻塞错误或提醒项。 */
 export const ExportPreflightIssueSchema = z.strictObject({
@@ -208,7 +212,17 @@ export const VideoToolSchemas = {
       '列出当前作品已登记的全部视频、图片、音频资产（含 ID、时长、路径与授权状态）、配音引擎、语音配置档及素材源/图片生成插件公开摘要。',
     input: z.strictObject({}),
     output: z.strictObject({
-      assets: z.array(AssetRecordSchema),
+      assets: z.array(
+        AssetRecordSchema.extend({
+          analysis: z
+            .strictObject({
+              status: AssetAnalysisStatusSchema.shape.status,
+              shotCount: z.int().nonnegative(),
+              transcriptStatus: AssetAnalysisStatusSchema.shape.transcriptStatus,
+            })
+            .optional(),
+        }),
+      ),
       speechEngine: z.strictObject({
         provider: z.string(),
         label: z.string(),
@@ -221,6 +235,89 @@ export const VideoToolSchemas = {
       mediaSources: z.array(MediaPluginPublicSummarySchema).default([]),
       /** 已登记的生成式媒体插件（图片生成等）公开状态摘要，不含任何密钥。 */
       generativePlugins: z.array(MediaPluginPublicSummarySchema).default([]),
+    }),
+  },
+  inspect_asset: {
+    description:
+      '按素材 ID 查看后台理解进度、镜头、关键帧拼图、静音响度和台词。逐词时间可按需打开。',
+    input: z.strictObject({
+      assetId: IdSchema,
+      include: z
+        .strictObject({ words: z.boolean().optional(), keyframes: z.boolean().optional() })
+        .optional(),
+    }),
+    output: z.strictObject({
+      assetId: IdSchema,
+      analysis: AssetAnalysisStatusSchema,
+      durationTicks: z.int().positive().optional(),
+      shots: z
+        .array(
+          ShotSchema.safeExtend({
+            startSec: z.number().nonnegative(),
+            endSec: z.number().positive(),
+          }),
+        )
+        .optional(),
+      audio: StoredAudioAnalysisSchema.optional(),
+      transcript: z
+        .strictObject({
+          status: AssetAnalysisStatusSchema.shape.transcriptStatus.unwrap(),
+          error: z.string().optional(),
+          engine: RecognitionEngineSchema.optional(),
+          segments: z
+            .array(
+              TickRangeSchema.safeExtend({
+                text: z.string(),
+                words: z.array(RecognitionWordSchema).optional(),
+              }),
+            )
+            .optional(),
+        })
+        .optional(),
+      contactSheet: sourceJpeg.optional(),
+      sampling: z.string().optional(),
+    }),
+  },
+  inspect_source_frames: {
+    description: '按素材自身时间（秒）查看已登记视频原片，返回 1–8 张 JPEG 及实际帧 PTS。',
+    input: z.strictObject({
+      assetId: IdSchema,
+      times: z.array(z.number().nonnegative()).min(1).max(8),
+    }),
+    output: z.strictObject({
+      assetId: IdSchema,
+      sourceFrames: z
+        .array(
+          z.strictObject({
+            requestedSec: z.number().nonnegative(),
+            ptsSec: z.number().nonnegative(),
+            image: sourceJpeg,
+          }),
+        )
+        .min(1)
+        .max(8),
+    }),
+  },
+  search_assets: {
+    description: '在已转写素材中按台词搜索，返回素材顺序、段落时间和相邻上下文，附识别覆盖范围。',
+    input: z.strictObject({
+      query: z.string().trim().min(1),
+      assetIds: z.array(IdSchema).optional(),
+      limit: z.int().min(1).max(100).default(20),
+    }),
+    output: z.strictObject({
+      transcribed: z.int().nonnegative(),
+      total: z.int().nonnegative(),
+      coverage: z.string(),
+      matches: z.array(
+        TickRangeSchema.safeExtend({
+          assetId: IdSchema,
+          segmentIndex: z.int().nonnegative(),
+          text: z.string(),
+          before: z.string().optional(),
+          after: z.string().optional(),
+        }),
+      ),
     }),
   },
   inspect_clip: {

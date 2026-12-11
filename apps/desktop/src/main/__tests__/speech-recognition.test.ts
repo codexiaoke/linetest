@@ -1107,3 +1107,37 @@ describe('WorkbenchHostController alignVoice 统一识别服务接线', () => {
     );
   });
 });
+
+it.skipIf(!resolveTestFfmpegPath()).each(['close_work', 'exit'] as const)(
+  '素材自动转写处于在途时，%s 回收本地 MCP 进程与识别 WAV',
+  async (action) => {
+    await withMediaWork(async (host, _directory, root) => {
+      const logFile = join(root, 'slow-asset.jsonl');
+      const script = writeFakeAsrMcpServer(root, { mode: 'slow', logFile });
+      await host.dispatch({ type: 'set_ffmpeg_path', path: resolveTestFfmpegPath() ?? null });
+      await host.dispatch({
+        type: 'save_speech_recognition',
+        config: {
+          driver: 'mcp',
+          command: process.execPath,
+          args: JSON.stringify(script),
+          toolName: 'transcribe_audio',
+          language: 'zh',
+        },
+      });
+      const path = join(root, 'asset.wav');
+      writeFileSync(path, tone());
+      await host.dispatch({ type: 'import_asset', filePath: path });
+      await vi.waitFor(
+        () => expect(readJsonLines(logFile).some((row) => row.event === 'tools/call')).toBe(true),
+        { timeout: 5000 },
+      );
+      const call = readJsonLines(logFile).find((row) => row.event === 'tools/call');
+      const wav = (call?.args as Record<string, string>).audio_path;
+      if (action === 'exit') await host.close();
+      else await host.dispatch({ type: 'close_work' });
+      await expectProcessExited(call?.pid);
+      expect(wav && existsSync(wav)).toBe(false);
+    });
+  },
+);

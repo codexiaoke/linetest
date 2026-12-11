@@ -34,6 +34,9 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 | `list_director_packs`             | 查内置 4 套标准化 AI 导演风格套件（主题、声音、推荐模板与节拍规范）                             |
 | `get_work_outline`                | 取轨道、片段摘要及锁、时长、画幅、fps、成片主题、混音和读音词典                                 |
 | `list_assets`                     | 核对已登记素材、授权、配音引擎、语音配置档及素材源/图片生成插件状态                             |
+| `inspect_asset`                   | 查看素材镜头、关键帧拼图、音频与转写                                                            |
+| `inspect_source_frames`           | 按素材时间查看已登记视频的原片                                                                  |
+| `search_assets`                   | 按台词检索已转写素材及上下文                                                                    |
 | `inspect_clip`                    | 核对当前采用候选、效果和锁，读取录屏点击（按需展开历史版或逐词表）                              |
 | `query_provenance`                | 按片段或来源查代码、数据与素材出处                                                              |
 | `inspect_frames`                  | 按画幅和精确帧号看高清单帧或网格拼图与布局问题，待审卡传 `cardId`                               |

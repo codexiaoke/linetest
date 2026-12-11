@@ -1,3 +1,4 @@
+export type { Shot, SilenceRange, AudioAnalysisResult } from '@linetest/contracts';
 import { TICKS_PER_SECOND } from '@linetest/contracts';
 
 /** 缩至宽 320 时用 12 过滤烟花样片中 10～12 分的闪光，并保留新闻样片中 13 分的切点。 */
@@ -44,24 +45,6 @@ export class MediaAnalysisError extends Error {
   }
 }
 
-/**
- * 单个镜头区间（素材本地时间轴，单位为整数 ticks，`1 秒 = 60,000 ticks`）。
- *
- * 领域不变量：
- * 1. `index` 从 0 开始严格递增（`0, 1, ..., shots.length - 1`）；
- * 2. 左闭右开区间，满足 `0 <= startTick < endTick`；
- * 3. 相邻镜头无缝首尾相接：`shots[i].endTick === shots[i + 1].startTick`；
- * 4. 首镜头 `startTick === 0`，末镜头 `endTick` 等于完整视频时长（ticks）；
- * 5. `shots[0].score === 0`（片头非切点），其余镜头的 `score` 为该镜头起点的 `scdet` 分数；
- * 6. 当视频总时长不短于 `minShotDurationTicks` 时，所有镜头时长均不短于 `minShotDurationTicks`。
- */
-export interface Shot {
-  readonly index: number;
-  readonly startTick: number;
-  readonly endTick: number;
-  readonly score: number;
-}
-
 /** `detectShots` 可选配置项。 */
 export interface DetectShotsOptions {
   /** `scdet` 场景变化检测阈值（0~100，默认 12）。 */
@@ -98,34 +81,6 @@ export interface ExtractShotKeyframesOptions {
   /** 取消信号；触发后立即终止所有在途 FFmpeg 子进程，待全部回收后抛出取消错误。 */
   readonly signal?: AbortSignal;
 }
-
-/**
- * 音频静音区间（素材本地时间轴，单位为整数 ticks，`1 秒 = 60,000 ticks`）。
- *
- * 领域不变量：左闭右开区间，`0 <= startTick < endTick`，数组按 `startTick` 严格升序且互不重叠。
- */
-export interface SilenceRange {
-  readonly startTick: number;
-  readonly endTick: number;
-}
-
-/**
- * 音频统计结果（可区分联合类型）：
- * - 源文件不包含音轨时返回 `{ hasAudio: false }`；
- * - 包含音轨时返回静音区间列表与 EBU R128 响度指标：
- *   - `integratedLoudnessLufs`：整体响度（LUFS）；
- *   - `loudnessRangeLu`：响度范围（LU）；
- *   - `truePeakDbtp`：真峰值（dBTP，全数字静音信号时为 `-Infinity`）。
- */
-export type AudioAnalysisResult =
-  | { readonly hasAudio: false }
-  | {
-      readonly hasAudio: true;
-      readonly silences: readonly SilenceRange[];
-      readonly integratedLoudnessLufs: number;
-      readonly loudnessRangeLu: number;
-      readonly truePeakDbtp: number;
-    };
 
 /** `analyzeAudio` 可选配置项。 */
 export interface AnalyzeAudioOptions {

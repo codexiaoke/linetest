@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import {
   existsSync,
@@ -30,6 +31,15 @@ import {
   type VideoToolName,
   type WorkCommand,
 } from '@linetest/contracts';
+import { buildCompactMcpToolResult } from '../../acp-bridge/compact-tools.js';
+import {
+  expectReaped,
+  fakeAnalysisBinary,
+  makeAnalysisVideo,
+  testFfmpeg,
+} from './asset-analysis-fixtures.js';
+import { parseJpegDimensions } from '../media-analysis/keyframe-extractor.js';
+import { SpeechRecognitionService } from '../speech-recognition.js';
 import { synthesizeBgmPreset } from '../bgm-synth.js';
 import { AppConfigStore } from '../config-store.js';
 import { OffscreenFrameInspector, type FrameRasterizer } from '../offscreen-renderer.js';
@@ -114,7 +124,13 @@ afterEach(async () => {
 });
 
 /** 合成 ACP 握手开放真实宿主工具套接字，生产端口负责权限、参数校验、卡片和落盘。 */
-async function openWork(mode: AppConfig['agentPermissionMode'] = 'approval_required') {
+async function openWork(
+  mode: AppConfig['agentPermissionMode'] = 'approval_required',
+  options: Pick<
+    ConstructorParameters<typeof WorkbenchHostController>[0] & object,
+    'ensureVideoProxy'
+  > = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'lt-director-'));
   const directory = join(root, 'work');
   const endpoint = join(root, 'bridge.json');
@@ -155,6 +171,7 @@ async function openWork(mode: AppConfig['agentPermissionMode'] = 'approval_requi
   const rasterizer = baseRasterizer();
   const synthesizer = vi.fn(async (text: string) => wave((text.codePointAt(0) ?? 0) % 32_768));
   const host = new WorkbenchHostController({
+    ...options,
     config,
     autoConnectAgent: true,
     frames: rasterizer.inspector,
@@ -199,7 +216,7 @@ async function openWork(mode: AppConfig['agentPermissionMode'] = 'approval_requi
     await once(socket, 'connect');
     socket.write(JSON.stringify({ token }) + '\n');
     expect((await next()).ready).toBe(true);
-    return { socket, next };
+    return { socket, next, lines };
   }
   let bridge = await connect();
   let callId = 0;
@@ -232,6 +249,10 @@ async function openWork(mode: AppConfig['agentPermissionMode'] = 'approval_requi
     manifest,
     command,
     work,
+    disconnect() {
+      bridge.lines.close();
+      bridge.socket.destroy();
+    },
     async newConversation() {
       await host.dispatch({ type: 'create_conversation' });
       bridge = await connect();
@@ -1558,3 +1579,170 @@ it('真实导演工具链路：原位模板替换 → inspect_frames 投影抽�
     path: promoted,
   });
 });
+
+it.skipIf(!testFfmpeg)(
+  '素材理解经真实工具桥读取：代理优先、原片 PTS、逐素材云端同意、拼图与台词检索',
+  async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const proxy = vi.fn(async () => {
+      await gate;
+      return { status: 'unavailable' as const, reason: '本用例主动暂停代理生成' };
+    });
+    const f = await openWork('approval_required', { ensureVideoProxy: proxy });
+    const path = join(f.root, 'external.mp4');
+    makeAnalysisVideo(path);
+    const calls = vi.spyOn(SpeechRecognitionService.prototype, 'transcribe').mockResolvedValue({
+      protocol: 'linetest-asr/1',
+      engine: { name: '测试识别', model: '/private/analysis-models/测试模型' },
+      segments: [
+        { startTick: 0, endTick: 24000, text: '前文', words: [] },
+        {
+          startTick: 24000,
+          endTick: 60000,
+          text: 'ＡＩ，剪 辑。',
+          words: [{ startTick: 25000, endTick: 30000, text: 'ＡＩ' }],
+        },
+        { startTick: 60000, endTick: 90000, text: 'ai剪辑', words: [] },
+      ],
+    });
+    try {
+      await f.host.dispatch({ type: 'import_asset', filePath: path });
+      const a = f.work().assets[0];
+      assert(a);
+      expect(a.location.kind).toBe('external');
+      expect(f.work().tracks.every((t) => t.clips.length === 0)).toBe(true);
+      const manifest = f.manifest();
+      await vi.waitFor(() => expect(proxy).toHaveBeenCalled());
+      const waiting = await f.call('inspect_asset', { assetId: a.id });
+      expect(waiting.analysis.status).toBe('queued');
+      expect(waiting).not.toHaveProperty('shots');
+      const frames = await f.call('inspect_source_frames', {
+        assetId: a.id,
+        times: [1.25, 0.05, 1.999],
+      });
+      expect(frames.sourceFrames.map((f) => f.ptsSec)).toEqual([1.2, 0, 1.9]);
+      const images = buildCompactMcpToolResult(frames);
+      expect(images.content.filter((c) => c.type === 'image')).toHaveLength(3);
+      for (const { image } of frames.sourceFrames) {
+        expect(image.mimeType).toBe('image/jpeg');
+        const size = parseJpegDimensions(Buffer.from(image.data, 'base64'));
+        expect(Math.max(size.widthPx, size.heightPx)).toBeLessThanOrEqual(960);
+        expect(JSON.stringify(images.structuredContent)).not.toContain(image.data);
+      }
+      expect(f.host.getSnapshot().assetAnalysis[a.id]?.status).toBe('queued');
+      await expect(f.call('inspect_source_frames', { assetId: a.id, times: [2] })).rejects.toThrow(
+        '超出',
+      );
+      release();
+      await vi.waitFor(
+        () => expect(f.host.getSnapshot().assetAnalysis[a.id]?.status).toBe('done'),
+        { timeout: 5000 },
+      );
+      expect(calls).not.toHaveBeenCalled();
+      await f.host.dispatch({
+        type: 'configure_plugin',
+        pluginId: 'openai_speech',
+        enabled: true,
+        settings: { baseUrl: 'https://asr.example.test', apiKey: 'synthetic-only' },
+      });
+      await vi.waitFor(() =>
+        expect(f.host.getSnapshot().assetAnalysis[a.id]?.transcriptStatus).toBe('awaiting_consent'),
+      );
+      expect(calls).not.toHaveBeenCalled();
+      await f.host.dispatch({ type: 'transcribe_asset', assetId: a.id });
+      await vi.waitFor(() =>
+        expect(f.host.getSnapshot().assetAnalysis[a.id]?.transcriptStatus).toBe('done'),
+      );
+      expect(calls).toHaveBeenCalledTimes(1);
+      const inspected = await f.call('inspect_asset', { assetId: a.id });
+      const sheet = inspected.contactSheet;
+      assert(sheet);
+      const compact = buildCompactMcpToolResult(inspected);
+      expect(compact.content.filter((c) => c.type === 'image')).toHaveLength(1);
+      expect(JSON.stringify(compact.structuredContent)).not.toContain(sheet.data);
+      expect(
+        Math.max(...Object.values(parseJpegDimensions(Buffer.from(sheet.data, 'base64')))),
+      ).toBeLessThanOrEqual(1280);
+      expect(inspected.transcript?.engine).toEqual({ name: '测试识别', model: '测试模型' });
+      expect(inspected.shots).toHaveLength(2);
+      expect(inspected.shots?.[1]).toMatchObject({ startTick: 60000, startSec: 1, endSec: 2 });
+      expect(inspected.transcript?.segments?.[1]).not.toHaveProperty('words');
+      const withWords = await f.call('inspect_asset', {
+        assetId: a.id,
+        include: { keyframes: false, words: true },
+      });
+      expect(withWords.transcript?.segments?.[1]?.words).toHaveLength(1);
+      expect(withWords).not.toHaveProperty('contactSheet');
+      expect(f.manifest()).toBe(manifest);
+
+      // 再登记一份不同指纹的有声素材，覆盖率只把已完成识别的原片计入分子。
+      const wavePath = join(f.root, 'unconfirmed.wav');
+      writeFileSync(wavePath, wave());
+      await f.host.dispatch({ type: 'import_asset', filePath: wavePath });
+      const search = await f.call('search_assets', { query: 'aI-剪辑', limit: 1 });
+      expect(search).toMatchObject({
+        coverage: '已转写 1 个素材 / 共 2 个视听素材',
+        matches: [
+          { assetId: a.id, segmentIndex: 1, startTick: 24000, before: '前文', after: 'ai剪辑' },
+        ],
+      });
+      expect(
+        (await f.call('search_assets', { query: 'ＡＩ，剪辑', assetIds: [a.id] })).matches.map(
+          (m) => m.segmentIndex,
+        ),
+      ).toEqual([1, 2]);
+      const listed = await f.call('list_assets', {});
+      expect(listed.assets[0]?.analysis).toMatchObject({ shotCount: 2, transcriptStatus: 'done' });
+      const exposed = JSON.stringify([
+        frames,
+        inspected,
+        search,
+        listed.assets[0]?.analysis,
+        f.host.getSnapshot().assetAnalysis,
+      ]);
+      for (const p of [a.location.path, f.root, '.linetest/analysis', 'keyframes/shot-'])
+        expect(exposed).not.toContain(p);
+      expect((await f.call('get_work_outline', {})).pendingCardCount).toBe(0);
+    } finally {
+      release();
+      calls.mockRestore();
+    }
+  },
+);
+
+it
+  .skipIf(!testFfmpeg || process.platform === 'win32')
+  .each(['cancel_job', 'disconnect', 'close_work'] as const)(
+  '原片抽帧遇到 %s 实际回收子进程',
+  async (mode) => {
+    const f = await openWork();
+    const path = join(f.root, 'source.mp4');
+    makeAnalysisVideo(path, false);
+    await f.host.dispatch({ type: 'import_asset', filePath: path });
+    const asset = f.work().assets[0];
+    assert(asset);
+    await vi.waitFor(
+      () => expect(f.host.getSnapshot().assetAnalysis[asset.id]?.status).toBe('done'),
+      { timeout: 5000 },
+    );
+    const fake = fakeAnalysisBinary(f.root, 'hold');
+    await f.host.dispatch({ type: 'set_ffmpeg_path', path: fake.command });
+    const response = f
+      .call('inspect_source_frames', { assetId: asset.id, times: [0] })
+      .catch(() => undefined);
+    const pid = await fake.pid();
+    if (mode === 'cancel_job') {
+      const job = f.host
+        .getSnapshot()
+        .jobs.find((j) => j.title === '抽取素材原片画面' && j.state.status === 'running');
+      assert(job);
+      await f.host.dispatch({ type: 'cancel_job', jobId: job.id });
+    } else if (mode === 'disconnect') f.disconnect();
+    else await f.host.dispatch({ type: 'close_work' });
+    await expectReaped(pid);
+    await response;
+  },
+);

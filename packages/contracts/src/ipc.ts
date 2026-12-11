@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { AssetAnalysisStatusSchema } from './analysis.js';
 import { AcpSessionSchema, CanvasSelectionContextSchema, SessionConfigItemSchema } from './acp.js';
 import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
 import { WorkCommandSchema } from './commands.js';
@@ -449,6 +450,8 @@ export const WorkbenchSnapshotSchema = z
     pendingSeekId: IdSchema.optional(),
     /** 竖屏自动重排留下的待复核条目。 */
     portraitWarnings: z.array(PortraitReflowWarningSchema).default([]),
+    /** 正式登记素材的后台分析进度；旧快照缺省为空。 */
+    assetAnalysis: z.record(IdSchema, AssetAnalysisStatusSchema).default({}),
     /** 当前打开作品中各视频素材的 720p 预览代理状态，键为已登记素材 ID。 */
     videoProxies: z.record(IdSchema, VideoProxyStateSchema).default({}),
     undoCount: z.int().nonnegative(),
@@ -519,6 +522,8 @@ export const AssetBinarySchema = z.strictObject({
 
 /** 渲染进程通过固定结构化请求发起用户操作；卡审阅与直接编辑拥有不同的命令入口。 */
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
+  z.strictObject({ type: z.literal('retry_asset_analysis'), assetId: IdSchema }),
+  z.strictObject({ type: z.literal('transcribe_asset'), assetId: IdSchema }),
   z.strictObject({
     type: z.literal('create_work'),
     directory: IdSchema.optional(),

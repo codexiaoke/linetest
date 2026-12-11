@@ -231,9 +231,10 @@
 
 .cta-desc {
   margin: 0 auto 34px;
-  max-width: 560px;
+  max-width: 600px;
   font-size: 16.5px;
   color: var(--text-secondary);
+  text-wrap: balance;
 }
 
 .cta-buttons {

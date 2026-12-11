@@ -6,7 +6,7 @@
     <title>Linetest | 会说话，就会做视频</title>
     <meta
       name="description"
-      content="Linetest（线拍）：会说话，就会做视频。说出你想讲的，画面、旁白、字幕和配乐一起做好；每一处修改都由你点头才生效，全部在你的 Mac 上完成。"
+      content="Linetest（线拍）：会说话，就会做视频。说出你想讲的，画面、旁白、字幕和配乐一起做好；每一处修改都由你点头才生效，支持 macOS 与 Windows，全部在本机完成。"
     />
     <meta name="theme-color" content="#000000" />
     <link rel="icon" href="./favicon.ico" sizes="any" />
@@ -184,24 +184,30 @@
             <div class="hero-cta-wrap hero-enter d2">
               <a
                 class="btn-blue"
-                href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.2/Linetest-0.1.2-arm64.dmg"
+                id="hero-dl-btn"
+                href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.3/Linetest-0.1.3-arm64.dmg"
                 download
               >
-                <svg
-                  width="15"
-                  height="15"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"
-                  />
-                </svg>
-                <span data-i18n="hero.btn">下载 macOS 版</span>
+                <span class="dl-os-icon" data-dl-icon="primary" aria-hidden="true">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                    <path
+                      d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"
+                    />
+                  </svg>
+                </span>
+                <span id="hero-dl-label" data-i18n="hero.btn.mac">下载 macOS 版</span>
               </a>
-              <p class="hero-meta" data-i18n="hero.meta">
-                买断制 · 不卖积分 · 支持 macOS（Apple Silicon）
+              <p class="hero-meta">
+                <span data-i18n="hero.meta">买断制 · 不卖积分 · 支持 macOS 与 Windows</span>
+                <span aria-hidden="true"> · </span>
+                <a
+                  class="hero-meta-link"
+                  id="hero-alt-dl"
+                  href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.3/Linetest-0.1.3-win-x64.exe"
+                  download
+                  data-i18n="hero.alt.win"
+                  >下载 Windows 版</a
+                >
               </p>
             </div>
           </div>
@@ -851,7 +857,7 @@
           <h2 class="sec-title" data-i18n="stack.title">不卖积分，用你已有的 AI。</h2>
           <p class="sec-desc" data-i18n="stack.desc">
             Linetest 不转卖 AI 额度，而是直接连上你电脑里已经登录的 AI
-            助手。录屏、配音、渲染和导出都在你的 Mac 上完成，作品只保存在你自己的电脑里。
+            助手。录屏、配音、渲染和导出都在本机完成，作品只保存在你自己的电脑里。
           </p>
 
           <div class="strip-6" id="spotlight-strip">
@@ -929,7 +935,7 @@
               </div>
               <div>
                 <div class="cell-name" data-i18n="stack.n4">一键录屏</div>
-                <div class="cell-sub" data-i18n="stack.s4">录下任意一个窗口</div>
+                <div class="cell-sub" data-i18n="stack.s4">录下屏幕与应用画面</div>
               </div>
             </div>
             <div class="strip-cell">
@@ -1146,7 +1152,8 @@
               <div class="points-foot">
                 <a
                   class="btn-blue"
-                  href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.2/Linetest-0.1.2-arm64.dmg"
+                  id="open-dl-btn"
+                  href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.3/Linetest-0.1.3-arm64.dmg"
                   download
                   style="height: 40px; padding: 0 18px; font-size: 14px"
                   data-i18n="open.cta"
@@ -1164,27 +1171,38 @@
         <div class="container">
           <h2 class="cta-title" data-i18n-html="cta.title">有想讲的事，<br />就把它做成视频。</h2>
           <p class="cta-desc" data-i18n="cta.desc">
-            买断制，不卖积分，所有处理都在你的 Mac 上完成。打开它，说出你想讲的第一句话。
+            买断制，不卖积分，所有处理都在本机完成。打开它，说出你想讲的第一句话。
           </p>
           <div class="cta-buttons">
             <a
               class="btn-blue"
-              href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.2/Linetest-0.1.2-arm64.dmg"
+              href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.3/Linetest-0.1.3-arm64.dmg"
               download
               id="dl-btn"
             >
-              <svg
-                width="15"
-                height="15"
-                viewBox="0 0 24 24"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path
-                  d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"
-                />
-              </svg>
-              <span data-i18n="cta.mac">下载 macOS 版（v0.1.2）</span>
+              <span class="dl-os-icon" data-dl-icon="primary" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor">
+                  <path
+                    d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"
+                  />
+                </svg>
+              </span>
+              <span id="dl-btn-label" data-i18n="cta.mac">下载 macOS 版（v0.1.3）</span>
+            </a>
+            <a
+              class="btn-outline"
+              href="https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.3/Linetest-0.1.3-win-x64.exe"
+              download
+              id="dl-alt-btn"
+            >
+              <span class="dl-os-icon" data-dl-icon="alt" aria-hidden="true">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                  <path
+                    d="M3 3h8.4v8.4H3V3zm9.6 0H21v8.4h-8.4V3zM3 12.6h8.4V21H3v-8.4zm9.6 0H21V21h-8.4v-8.4z"
+                  />
+                </svg>
+              </span>
+              <span id="dl-alt-label" data-i18n="cta.alt.win">下载 Windows 版</span>
             </a>
             <a
               class="btn-outline"
@@ -1195,8 +1213,9 @@
               >查看全部发行版 ↗</a
             >
           </div>
-          <p class="cta-note" id="dl-note" data-i18n="cta.note">
-            需要 macOS 13+（Apple Silicon · arm64）· Linetest-0.1.2-arm64.dmg
+          <p class="cta-note" id="dl-note" data-i18n="cta.note.mac">
+            支持 macOS 13+（Apple Silicon）与 Windows 10/11（x64）·
+            当前推荐：Linetest-0.1.3-arm64.dmg
           </p>
         </div>
       </section>

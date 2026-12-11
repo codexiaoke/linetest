@@ -1,9 +1,54 @@
-/* global window, document, setTimeout, clearTimeout, IntersectionObserver */
+/* global window, document, navigator, URLSearchParams, setTimeout, clearTimeout, IntersectionObserver */
 (function () {
   'use strict';
 
+  /** 最新桌面端发行版下载配置（与 codexiaoke/linetest-releases 保持同步）。 */
+  const RELEASES = {
+    mac: {
+      url: 'https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.3/Linetest-0.1.3-arm64.dmg',
+      heroKey: 'hero.btn.mac',
+      altKey: 'hero.alt.mac',
+      ctaKey: 'cta.mac',
+      ctaAltKey: 'cta.alt.mac',
+      noteKey: 'cta.note.mac',
+      icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" /></svg>',
+    },
+    win: {
+      url: 'https://github.com/codexiaoke/linetest-releases/releases/download/v0.1.3/Linetest-0.1.3-win-x64.exe',
+      heroKey: 'hero.btn.win',
+      altKey: 'hero.alt.win',
+      ctaKey: 'cta.win',
+      ctaAltKey: 'cta.alt.win',
+      noteKey: 'cta.note.win',
+      icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h8.4v8.4H3V3zm9.6 0H21v8.4h-8.4V3zM3 12.6h8.4V21H3v-8.4zm9.6 0H21V21h-8.4v-8.4z" /></svg>',
+    },
+  };
+
+  /**
+   * 识别访客操作系统，决定主下载按钮指向 Windows 或 macOS。
+   * 支持 `?os=win` / `?os=mac` 覆盖以便验收测试。
+   */
+  function detectPlatform() {
+    try {
+      const override = (new URLSearchParams(window.location.search).get('os') || '').toLowerCase();
+      if (override === 'win' || override === 'windows') return 'win';
+      if (override === 'mac' || override === 'macos') return 'mac';
+    } catch {
+      // 忽略异常 URL 查询参数
+    }
+
+    const uaDataPlatform =
+      navigator.userAgentData && typeof navigator.userAgentData.platform === 'string'
+        ? navigator.userAgentData.platform
+        : '';
+    const platformHint = `${uaDataPlatform} ${navigator.platform || ''} ${navigator.userAgent || ''}`;
+    if (/windows|win32|win64|wow64/i.test(platformHint)) return 'win';
+    return 'mac';
+  }
+
   /**
    * 页面主控制器：
+   * - 按访客操作系统自动切换 Windows / macOS 下载链接、图标与说明；
    * - 串联 3D Canvas 引擎与 5 轨时间轴走带；
    * - 驱动右侧 Codex 面板 1:1 真实自动轻演（工作时长折叠行 + 分段回复 + 透明已应用条）；
    * - 管理 6 格追光、开放工程结构树逐行显现与下载交互。
@@ -11,6 +56,55 @@
   function boot() {
     const i18n = window.LinetestI18n;
     i18n.init();
+
+    const detectedOs = detectPlatform();
+    const primaryRel = RELEASES[detectedOs];
+    const altRel = RELEASES[detectedOs === 'win' ? 'mac' : 'win'];
+
+    function syncDownloadTargets() {
+      const heroBtn = document.getElementById('hero-dl-btn');
+      const heroLabel = document.getElementById('hero-dl-label');
+      const heroAlt = document.getElementById('hero-alt-dl');
+      const openBtn = document.getElementById('open-dl-btn');
+      const dlBtn = document.getElementById('dl-btn');
+      const dlLabel = document.getElementById('dl-btn-label');
+      const dlAltBtn = document.getElementById('dl-alt-btn');
+      const dlAltLabel = document.getElementById('dl-alt-label');
+      const dlNote = document.getElementById('dl-note');
+
+      if (heroBtn) heroBtn.href = primaryRel.url;
+      if (heroLabel) {
+        heroLabel.setAttribute('data-i18n', primaryRel.heroKey);
+        heroLabel.textContent = i18n.t(primaryRel.heroKey);
+      }
+      if (heroAlt) {
+        heroAlt.href = altRel.url;
+        heroAlt.setAttribute('data-i18n', altRel.altKey);
+        heroAlt.textContent = i18n.t(altRel.altKey);
+      }
+      if (openBtn) openBtn.href = primaryRel.url;
+      if (dlBtn) dlBtn.href = primaryRel.url;
+      if (dlLabel) {
+        dlLabel.setAttribute('data-i18n', primaryRel.ctaKey);
+        dlLabel.textContent = i18n.t(primaryRel.ctaKey);
+      }
+      if (dlAltBtn) dlAltBtn.href = altRel.url;
+      if (dlAltLabel) {
+        dlAltLabel.setAttribute('data-i18n', altRel.ctaAltKey);
+        dlAltLabel.textContent = i18n.t(altRel.ctaAltKey);
+      }
+      if (dlNote) {
+        dlNote.setAttribute('data-i18n', primaryRel.noteKey);
+        dlNote.textContent = i18n.t(primaryRel.noteKey);
+      }
+      document.querySelectorAll('[data-dl-icon="primary"]').forEach((el) => {
+        el.innerHTML = primaryRel.icon;
+      });
+      document.querySelectorAll('[data-dl-icon="alt"]').forEach((el) => {
+        el.innerHTML = altRel.icon;
+      });
+    }
+    syncDownloadTargets();
 
     const tlPlayhead = document.getElementById('tl-playhead');
     const wbTc = document.getElementById('wb-tc');

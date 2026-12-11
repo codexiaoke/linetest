@@ -164,10 +164,26 @@
   gap: 14px;
 }
 
+.dl-os-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
 .hero-meta {
   margin: 0;
   font-size: 13px;
   color: var(--text-muted);
+}
+
+.hero-meta-link {
+  color: var(--text-secondary);
+  transition: color 160ms ease;
+}
+
+.hero-meta-link:hover {
+  color: var(--text);
 }
 
 /* ==========================================================================

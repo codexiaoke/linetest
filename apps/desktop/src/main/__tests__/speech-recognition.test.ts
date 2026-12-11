@@ -1045,7 +1045,8 @@ describe('WorkbenchHostController alignVoice 统一识别服务接线', () => {
         });
 
         const wav = tone(24_000);
-        const filePath = join(directory, 'assets', 'mcp-voice.wav');
+        // 使用口播录音归档前缀，避免后台素材理解队列并行调用同一本地 MCP 干扰调用计数。
+        const filePath = join(directory, 'assets', 'voice-rec-mcp.wav');
         writeFileSync(filePath, wav);
         await host.dispatch({ type: 'import_asset', filePath });
         const asset = currentWork(host).assets[0];

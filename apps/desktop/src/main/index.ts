@@ -17,7 +17,6 @@ import {
   type DesktopRequest,
 } from '@linetest/contracts';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CaptureHud } from './capture-hud.js';
 import { MEDIA_EXTENSIONS } from './asset-ingest.js';
@@ -29,7 +28,7 @@ import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-re
 import { WorkbenchHostController } from './workbench-controller.js';
 import { agentSearchDirs, inspectAgentAvailability } from './agent-process.js';
 import { NotificationManager } from './notification-manager.js';
-import { canSwitchRecentWork, TrayManager } from './tray-manager.js';
+import { canSwitchRecentWork, resolveTrayIconPath, TrayManager } from './tray-manager.js';
 
 const MAX_ACTIVE_NOTIFICATIONS = 16;
 const NOTIFICATION_TIMEOUT_MS = 30_000;
@@ -213,9 +212,10 @@ function requestQuit() {
 function connectDesktopEvents(host: WorkbenchHostController) {
   const dispatch = (request: DesktopRequest) => runDesktopAction(() => host.dispatch(request));
   const openSettings = () => showWorkbenchAction('open_settings');
-  const trayPath = app.isPackaged
-    ? join(process.resourcesPath, 'tray', 'trayTemplate.png')
-    : fileURLToPath(new URL('../../build/trayTemplate.png', import.meta.url));
+  const trayPath = resolveTrayIconPath({
+    isPackaged: app.isPackaged,
+    resourcesPath: process.resourcesPath,
+  });
   const tray =
     'Tray' in electron && typeof electron.Tray === 'function' && existsSync(trayPath)
       ? new TrayManager({

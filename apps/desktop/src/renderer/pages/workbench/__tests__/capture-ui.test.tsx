@@ -7,6 +7,7 @@ import * as catalog from '../useCaptureWindows';
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   vi.useRealTimers();
 });
 const options = { autoCursor: true, autoZoom: false };
@@ -84,4 +85,17 @@ it('录制状态显示计时与播放头对应的旁白，离开句尾即清空�
   expect(idle).toMatch(
     /aria-label="首页"[\s\S]*aria-label="切换资源面板"[\s\S]*aria-label="撤销"[\s\S]*aria-label="成片画幅"[\s\S]*aria-label="更多"[\s\S]*aria-label="设置"[\s\S]*aria-label="切换智能体侧栏"[\s\S]*导出 MP4/,
   );
+});
+
+it('Windows 上打开拍演示弹窗展示仅 macOS 可用说明且不调用窗口枚举', () => {
+  vi.stubGlobal('navigator', {
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    platform: 'Win32',
+  });
+  const spy = vi.spyOn(catalog, 'useCaptureWindows');
+  const html = dialog();
+  expect(spy).not.toHaveBeenCalled();
+  expect(html).toContain('仅 macOS 可用');
+  expect(html).toContain('导入素材');
+  expect(html).not.toContain('role="alert"');
 });

@@ -244,10 +244,37 @@ export function audioArgs(inputs: AudioInput[], targetLufs: number | undefined) 
   ];
 }
 
-async function videoEncoder(ffmpeg: Ffmpeg, preset: ExportPreset, signal: AbortSignal) {
-  if (process.platform === 'darwin') {
-    // 实际试编码一帧可同时发现未编入 VideoToolbox 和当前硬件无法创建编码会话的情况。
-    const hardware = ['-c:v', 'h264_videotoolbox', '-q:v', '65'];
+/**
+ * 根据目标画幅推导 Windows Media Foundation H.264 编码参数。
+ * 使用 `-b:v` 控制目标码率（兼容硬件与软件 MFT 实现，与 proxy-manager 的 h264_mf 风格一致）：
+ * 4K 及以上 24 Mbps，1080p 及以上 10 Mbps，720p 及以下 6 Mbps。
+ */
+function windowsMediaFoundationArgs(preset: ExportPreset): string[] {
+  const pixels = preset.widthPx * preset.heightPx;
+  const bitrateMbps = pixels >= 3840 * 2160 ? 24 : pixels >= 1920 * 1080 ? 10 : 6;
+  return ['-c:v', 'h264_mf', '-b:v', `${bitrateMbps}M`];
+}
+
+/**
+ * 探测并选择当前平台的视频编码器参数：
+ * - darwin：先试编码 1 帧 `h264_videotoolbox -q:v 65`，失败回退 `mpeg4 -q:v 3`；
+ * - win32：先试编码 1 帧 `h264_mf`（按画幅设合理码率），失败回退 `mpeg4 -q:v 3`；
+ * - 其他平台：直接回退 `mpeg4 -q:v 3`。
+ */
+export async function resolveVideoEncoderArgs(
+  ffmpeg: Ffmpeg,
+  preset: ExportPreset,
+  signal: AbortSignal,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string[]> {
+  const hardware =
+    platform === 'darwin'
+      ? ['-c:v', 'h264_videotoolbox', '-q:v', '65']
+      : platform === 'win32'
+        ? windowsMediaFoundationArgs(preset)
+        : undefined;
+  if (hardware) {
+    // 实际试编码一帧可同时发现未编入系统硬件编码器和当前硬件无法创建编码会话的情况。
     try {
       await run(
         ffmpeg.command,
@@ -273,6 +300,10 @@ async function videoEncoder(ffmpeg: Ffmpeg, preset: ExportPreset, signal: AbortS
     }
   }
   return ['-c:v', 'mpeg4', '-q:v', '3'];
+}
+
+async function videoEncoder(ffmpeg: Ffmpeg, preset: ExportPreset, signal: AbortSignal) {
+  return resolveVideoEncoderArgs(ffmpeg, preset, signal);
 }
 
 /** 按预设区间裁剪并平移混音计划，使局部临时预览片保留精确人声与闪避对齐。 */

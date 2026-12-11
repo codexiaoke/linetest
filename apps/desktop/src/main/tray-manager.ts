@@ -1,5 +1,25 @@
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as electron from 'electron';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
+
+/**
+ * 按运行平台与打包态解析托盘图标绝对路径：
+ * - macOS 使用单色 Template 图（`trayTemplate.png`，Electron 自动读取同目录 `@2x`）；
+ * - Windows 等其他平台使用彩色图标（`tray-win.png`）。
+ */
+export function resolveTrayIconPath(options: {
+  readonly isPackaged: boolean;
+  readonly resourcesPath?: string | undefined;
+  readonly platform?: NodeJS.Platform;
+}): string {
+  const platform = options.platform ?? process.platform;
+  const fileName = platform === 'darwin' ? 'trayTemplate.png' : 'tray-win.png';
+  if (options.isPackaged && options.resourcesPath) {
+    return join(options.resourcesPath, 'tray', fileName);
+  }
+  return fileURLToPath(new URL(`../../build/${fileName}`, import.meta.url));
+}
 
 /** 菜单点击由主进程入口处理，退出操作应走实际退出流程。 */
 export interface TrayActions {
@@ -60,8 +80,10 @@ export function canSwitchRecentWork({ capture, jobs }: WorkbenchSnapshot): boole
 export function buildTrayPresentation(
   snapshot: WorkbenchSnapshot,
   nowMs?: number,
+  platform: NodeJS.Platform = process.platform,
 ): TrayPresentation {
   const { capture, recentWorks, updateState, view } = snapshot;
+  const captureSupported = platform === 'darwin';
   const menu: TrayMenuItem[] = [{ label: statusLabel(snapshot), enabled: false }];
   if (capture.status === 'recording') menu.push({ label: '停止录屏', action: 'stopCapture' });
   if (capture.status !== 'idle') menu.push({ label: '取消录屏', action: 'cancelCapture' });
@@ -81,8 +103,12 @@ export function buildTrayPresentation(
     { type: 'separator' },
     { label: '打开主窗口', action: 'showWindow' },
     {
-      label: view.status === 'empty' ? '快速开始录屏（需先打开作品）' : '快速开始录屏',
-      enabled: view.status === 'base' && capture.status === 'idle',
+      label: !captureSupported
+        ? '快速开始录屏（仅 macOS 可用）'
+        : view.status === 'empty'
+          ? '快速开始录屏（需先打开作品）'
+          : '快速开始录屏',
+      enabled: captureSupported && view.status === 'base' && capture.status === 'idle',
       action: 'startCapture',
     },
     recent.length
@@ -107,16 +133,19 @@ interface TrayHandle {
   destroy(): void;
 }
 
-/** 图标路径应指向 1x Template PNG，Electron 从同目录读取 @2x 版本。 */
+/** 图标路径在 macOS 指向 1x Template PNG（自动读取 @2x），在 Windows 指向彩色图标。 */
 export interface TrayManagerOptions {
   iconPath: string;
   actions: TrayActions;
+  platform?: NodeJS.Platform;
   electronApi?: { createTray(iconPath: string): TrayHandle };
 }
 
-function createNativeTray(iconPath: string): TrayHandle {
+function createNativeTray(iconPath: string, platform: NodeJS.Platform): TrayHandle {
   const image = electron.nativeImage.createFromPath(iconPath);
-  image.setTemplateImage(true);
+  if (platform === 'darwin') {
+    image.setTemplateImage(true);
+  }
   const tray = new electron.Tray(image);
   tray.setToolTip('Linetest');
   return {
@@ -153,14 +182,20 @@ export class TrayManager {
   private clock: ReturnType<typeof setInterval> | undefined;
 
   constructor(private readonly options: TrayManagerOptions) {
+    const platform = options.platform ?? process.platform;
     this.tray =
-      options.electronApi?.createTray(options.iconPath) ?? createNativeTray(options.iconPath);
+      options.electronApi?.createTray(options.iconPath) ??
+      createNativeTray(options.iconPath, platform);
   }
 
   /** 录屏秒数独立刷新原生标题，同一菜单内容在高频快照下复用。 */
   update(snapshot: WorkbenchSnapshot): void {
     if (!this.tray) return;
-    const { menu, title } = buildTrayPresentation(snapshot, Date.now());
+    const { menu, title } = buildTrayPresentation(
+      snapshot,
+      Date.now(),
+      this.options.platform ?? process.platform,
+    );
     const signature = JSON.stringify(menu);
     if (signature !== this.menuSignature) {
       this.tray.setContextMenu(toNativeMenu(menu, this.options.actions));

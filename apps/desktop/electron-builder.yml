@@ -10,23 +10,44 @@ extraResources:
     to: skills/linetest-video-director
   - from: out/acp-adapters
     to: acp-adapters
-  - from: build/trayTemplate.png
-    to: tray/trayTemplate.png
-  - from: build/trayTemplate@2x.png
-    to: tray/trayTemplate@2x.png
-  # Swift 工具可选。缺少 release 可执行文件时仍可打包工作台。
-  - from: ../../native/mac-capture/.build/release/mac-capture
-    to: native/mac-capture/mac-capture
-  # 随包 LGPL FFmpeg 可选，缺失时仍可打包，运行时回退到 PATH。
-  - from: vendor/ffmpeg/darwin-arm64
-    to: ffmpeg
 mac:
   icon: build/icon.icns
   target: [dmg, zip, dir]
   # 本机默认跳过签名。发布调用可覆盖 identity，并由环境提供签名及公证凭据。
   identity: null
+  extraResources:
+    - from: build/trayTemplate.png
+      to: tray/trayTemplate.png
+    - from: build/trayTemplate@2x.png
+      to: tray/trayTemplate@2x.png
+    # Swift 工具可选。缺少 release 可执行文件时仍可打包工作台。
+    - from: ../../native/mac-capture/.build/release/mac-capture
+      to: native/mac-capture/mac-capture
+    # 随包 LGPL FFmpeg 可选，缺失时仍可打包，运行时回退到 PATH。
+    - from: vendor/ffmpeg/darwin-arm64
+      to: ffmpeg
+win:
+  icon: build/icon.ico
+  artifactName: Linetest-${version}-win-${arch}.${ext}
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: zip
+      arch: [x64]
+  extraResources:
+    - from: build/tray-win.png
+      to: tray/tray-win.png
+    # 随包 LGPL FFmpeg 可选，缺失时仍可打包，运行时回退到 PATH。
+    - from: vendor/ffmpeg/win32-x64
+      to: ffmpeg
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  perMachine: false
 electronFuses:
   # 内置 stdio MCP 桥在 Electron 的 Node 模式下运行。
   runAsNode: true
-  # 刷新本机运行所需的 ad-hoc 签名，不使用开发者证书。
+  # 刷新本机运行所需的 ad-hoc 签名，不使用开发者证书（@electron/fuses 仅对 .app 生效，不影响 Windows）。
   resetAdHocDarwinSignature: true

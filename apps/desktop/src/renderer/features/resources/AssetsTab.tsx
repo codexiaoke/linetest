@@ -9,6 +9,7 @@ import { Add01Icon, Film02Icon, Image02Icon, RecordIcon } from '@hugeicons/core-
 import {
   clearActiveTimelineDrag,
   insertClipNonOverlapping,
+  isMacPlatform,
   timecode,
   writeTimelineDrag,
 } from '../../shared/model';
@@ -77,6 +78,7 @@ function AssetThumbnail({ asset }: { asset: AssetRecord }) {
 export function AssetsTab({ view, send, tick, onOpenCapture, plugins }: ResourcePanelProps) {
   const [filter, setFilter] = useState<AssetFilter>('all');
   const editable = view.status === 'base';
+  const captureSupported = isMacPlatform();
 
   // 反查时间轴片段标题，录屏优先显示可读窗口名而非随机哈希文件名。
   const clipTitles = new Map<string, string>();
@@ -112,9 +114,14 @@ export function AssetsTab({ view, send, tick, onOpenCapture, plugins }: Resource
           导入素材
         </Button>
         {onOpenCapture && (
-          <Button variant="subtle" disabled={!editable} onClick={onOpenCapture}>
+          <Button
+            variant="subtle"
+            disabled={!editable || !captureSupported}
+            title={captureSupported ? undefined : '单窗口录屏目前仅 macOS 可用'}
+            onClick={onOpenCapture}
+          >
             <Icon icon={RecordIcon} size={13} />
-            拍演示
+            {captureSupported ? '拍演示' : '拍演示（仅 macOS）'}
           </Button>
         )}
       </div>
@@ -139,7 +146,9 @@ export function AssetsTab({ view, send, tick, onOpenCapture, plugins }: Resource
           <p>
             {visualAssets.length
               ? '该分类下暂无素材'
-              : '暂无视频或图片素材，可导入本地文件或点击「拍演示」'}
+              : captureSupported
+                ? '暂无视频或图片素材，可导入本地文件或点击「拍演示」'
+                : '暂无视频或图片素材，可导入本地视频或图片文件（单窗口录屏目前仅 macOS 可用）'}
           </p>
         </div>
       ) : (

@@ -275,3 +275,44 @@ it.each([
   expect(profile.sampleRate).toBe(44_100);
   expect(profile.responseAudioPath).toBeUndefined();
 });
+
+it('Windows 上系统免费朗读（macOS say）入口与表单项均按仅 macOS 可用降级禁用', () => {
+  vi.stubGlobal('navigator', {
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    platform: 'Win32',
+  });
+  try {
+    const emptyHtml = renderSettings(fixture('empty'));
+    expect(emptyHtml).toContain('系统免费朗读（仅 macOS 可用）');
+    expect(emptyHtml).toContain('配置云端配音');
+    expect(emptyHtml).not.toContain('一键启用系统免费朗读');
+
+    const formHtml = renderToStaticMarkup(<SpeechProfileForm send={send} close={close} />);
+    expect(formHtml).toMatch(
+      /<button(?=[^>]*role="radio")(?=[^>]*disabled="")[^>]*><strong>系统免费朗读<\/strong><small>仅 macOS 可用<\/small><\/button>/,
+    );
+    // 默认不再选中 system_say，改为默认云端驱动（豆包语音）。
+    expect(formHtml).toContain('value="豆包语音"');
+
+    const sayProfile = SpeechProfileSummarySchema.parse({
+      id: 'say-1',
+      driver: 'system_say',
+      name: '系统免费朗读',
+      voice: 'Tingting',
+      enabled: true,
+      configured: false,
+      hasSecret: false,
+      supportsTimestamps: false,
+    });
+    const listHtml = renderSettings({
+      ...fixture('empty'),
+      speechProfiles: [sayProfile],
+      activeSpeechProfileId: null,
+    });
+    expect(listHtml).toContain('仅 macOS 可用');
+    expect(listHtml).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>试听<\/button>/);
+    expect(listHtml).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>设为默认<\/button>/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

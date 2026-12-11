@@ -446,3 +446,57 @@ it('复用同次检查，渠道变更时取消旧请求', async () => {
   expect(await first).toMatchObject({ status: 'error', message: '检查更新已取消' });
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+it('Windows 平台从 GitHub Release 优先选取 -win-x64.exe，缺失时回退发布页且保持手动安装', async () => {
+  const macAsset = dmg('Linetest-0.2.0-arm64.dmg');
+  const winZip = dmg('Linetest-0.2.0-win-x64.zip');
+  const winExe = dmg('Linetest-0.2.0-win-x64.exe');
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(
+      Response.json([release('v0.2.0', { assets: [macAsset, winZip, winExe] })]),
+    )
+    .mockResolvedValueOnce(Response.json([release('v0.2.0', { assets: [macAsset, winZip] })]));
+  const updater = new UpdateService({
+    currentVersion: '0.1.0',
+    fetch,
+    now: () => new Date(NOW),
+    platform: 'win32',
+  });
+  expect(await updater.checkForUpdates(STABLE)).toEqual({
+    status: 'available',
+    checkedAt: NOW,
+    source: 'github',
+    latestVersion: '0.2.0',
+    publishedAt: NOW,
+    releaseNotes: '更新说明',
+    downloadUrl: winExe.browser_download_url,
+    releasePageUrl: RELEASE_PAGE,
+    canAutoInstall: false,
+  });
+  expect(await updater.checkForUpdates(STABLE)).toMatchObject({
+    status: 'available',
+    downloadUrl: RELEASE_PAGE,
+    canAutoInstall: false,
+  });
+});
+
+it('Windows 平台通用更新源读取 beta.yml / latest.yml 并保持 canAutoInstall 为 false', async () => {
+  const fetch = vi
+    .fn<typeof globalThis.fetch>()
+    .mockResolvedValueOnce(new Response('missing', { status: 404 }))
+    .mockResolvedValueOnce(new Response('version: 0.2.0\npath: Linetest-0.2.0-win-x64.exe\n'));
+  const updater = new UpdateService({
+    currentVersion: '0.1.0',
+    fetch,
+    now: () => new Date(NOW),
+    platform: 'win32',
+  });
+  expect(await updater.checkForUpdates({ ...GENERIC, channel: 'beta' })).toMatchObject({
+    status: 'available',
+    latestVersion: '0.2.0',
+    downloadUrl: `${FEED}/Linetest-0.2.0-win-x64.exe`,
+    canAutoInstall: false,
+  });
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([`${FEED}/beta.yml`, `${FEED}/latest.yml`]);
+});

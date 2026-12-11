@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { RefreshIcon } from '@hugeicons/core-free-icons';
 import { BrandMark, Button, ErrorBanner, ErrorContext, Icon } from '../shared/ui';
+import { isMacPlatform } from '../shared/model';
 import type { WorkbenchSnapshot, DesktopBridgeApi } from '@linetest/contracts';
 
 import {
@@ -32,9 +33,7 @@ export function WorkbenchRoot({
   children: React.ReactNode;
   hud?: boolean;
 }) {
-  const isMac =
-    typeof navigator !== 'undefined' &&
-    /Macintosh|MacIntel/i.test(navigator.userAgent + ' ' + navigator.platform);
+  const isMac = isMacPlatform();
   return (
     <main
       id="workbench"

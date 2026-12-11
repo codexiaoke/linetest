@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { SessionConfigItemSchema } from './acp.js';
 import { IdSchema } from './fields.js';
+import { DEFAULT_SPEECH_RECOGNITION_CONFIG, SpeechRecognitionConfigSchema } from './recognition.js';
 import { SpeechProfileSchema } from './speech.js';
 import { AspectRatioSchema, RationalFpsSchema } from './time.js';
 
@@ -220,6 +221,8 @@ export const AppConfigSchema = z.strictObject({
     .default({}),
   speechProfiles: z.array(SpeechProfileSchema).default([]),
   activeSpeechProfileId: IdSchema.nullable().default(null),
+  /** 语音识别配置；缺省沿用插件页 OpenAI 兼容识别，保证老配置无需迁移。 */
+  speechRecognition: SpeechRecognitionConfigSchema.default(DEFAULT_SPEECH_RECOGNITION_CONFIG),
   defaultExportPreset: ExportPresetSchema.default((): ExportPreset => ({
     aspectRatio: '16:9',
     widthPx: 1920,

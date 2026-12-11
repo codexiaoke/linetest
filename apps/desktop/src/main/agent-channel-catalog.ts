@@ -1,8 +1,10 @@
 import { join } from 'node:path';
 import {
   AGENT_PRESETS,
+  BUILTIN_DIRECTOR,
   agentCacheKey,
   type AgentChannelAvailability,
+  type BuiltinDirectorConfig,
   type PreferredAgent,
   type SessionConfigItem,
 } from '@linetest/contracts';
@@ -13,6 +15,7 @@ import {
   type AgentCatalogCache,
 } from './agent-cache-store.js';
 import { probeAgentConfigs } from './agent-catalog-probe.js';
+import { builtinAvailability, builtinFiles } from './builtin-director.js';
 import {
   agentSearchDirs,
   resolveExecutable,
@@ -25,6 +28,8 @@ export interface AgentChannelCatalogOptions {
   legacyConfigs: AgentCatalogCache['configs'];
   /** 创作者显式选中的通道；未选中时取本机探测到的第一个通道。 */
   preferredAgent: () => PreferredAgent | null;
+  selectionExplicit: () => boolean;
+  builtinConfig: () => BuiltinDirectorConfig | undefined;
   isClosed: () => boolean;
   shutdown: AbortSignal;
   broadcast: () => void;
@@ -68,12 +73,15 @@ export class AgentChannelCatalog {
   private readonly store: AgentCacheStore;
   private cache: AgentCatalogCache;
   private detected: readonly PreferredAgent[] = [];
+  private detectionComplete = false;
+  private builtinFilesPresent: boolean;
   private availability: readonly AgentChannelAvailability[] = [];
   private readonly preparing = new Set<string>();
   private readonly prepareErrors = new Map<string, string>();
   private readonly probingKeys = new Set<string>();
 
   constructor(private readonly options: AgentChannelCatalogOptions) {
+    this.builtinFilesPresent = Boolean(builtinFiles(this.resolution().bundledAdaptersDir));
     this.store = new AgentCacheStore(options.configDir);
     const diskCache = this.store.read();
     // 兼容旧版 config.json 中的 agentConfigCache，同时以独立 agent-cache.json 为主缓存。
@@ -110,7 +118,8 @@ export class AgentChannelCatalog {
     );
   }
   availabilitySnapshot(): AgentChannelAvailability[] {
-    return this.availability.map((item) => {
+    const builtin = builtinAvailability(this.options.builtinConfig(), this.builtinFilesPresent);
+    return [...this.availability, builtin].map((item) => {
       const prepareError = this.prepareErrors.get(item.id);
       return {
         ...item,
@@ -133,12 +142,23 @@ export class AgentChannelCatalog {
     } else {
       return undefined;
     }
+    this.builtinFilesPresent = Boolean(builtinFiles(this.resolution().bundledAdaptersDir));
     this.detected = found;
+    this.detectionComplete = true;
     this.writeCache({ ...this.cache, detectedAgents: [...found] });
     return found;
   }
+  /** 只有本次已确认没有本机通道且用户从未指定时，才在界面和启动入口使用内置导演。 */
+  selectedAgent(): PreferredAgent | null {
+    return (
+      this.options.preferredAgent() ??
+      (this.detectionComplete && !this.detected.length && !this.options.selectionExplicit()
+        ? BUILTIN_DIRECTOR
+        : null)
+    );
+  }
   effectiveAgent(): PreferredAgent | null {
-    return this.options.preferredAgent() ?? this.detected[0] ?? null;
+    return this.selectedAgent() ?? this.detected[0] ?? null;
   }
   cachedConfigsFor(agent: PreferredAgent): readonly SessionConfigItem[] | undefined {
     return this.cache.configs[agentCacheKey(agent)];
@@ -162,6 +182,7 @@ export class AgentChannelCatalog {
     const active = this.effectiveAgent();
     const activeKey = active ? agentCacheKey(active) : undefined;
     for (const agent of agents) {
+      if (agent.id === 'builtin') continue;
       if (this.options.isClosed() || this.options.shutdown.aborted) return;
       const key = agentCacheKey(agent);
       if (!force && this.options.hasOpenWork() && key === activeKey) continue;

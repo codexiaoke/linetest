@@ -234,17 +234,20 @@ export class SessionLog {
     return last;
   }
 
-  chunk(kind: 'text' | 'thought', text: string) {
+  chunk(kind: 'text' | 'thought', text: string, redact?: (value: string) => string) {
     if (!text) return;
     const now = new Date().toISOString();
     const last = this.currentAgentMessage();
     const tail = last?.items.at(-1);
+    // 合并后再脱敏，覆盖厂商将凭据拆成多个流式片段回显的情况。
+    const joined = (tail?.kind === kind ? tail.text : '') + text;
+    const safeText = redact ? redact(joined) : joined;
     if (last && tail?.kind === kind) {
       this.replace({
         ...last,
         items: [
           ...last.items.slice(0, -1),
-          { kind, text: tail.text + text, createdAt: tail.createdAt ?? now },
+          { kind, text: safeText, createdAt: tail.createdAt ?? now },
         ],
       });
       return;
@@ -252,11 +255,11 @@ export class SessionLog {
     if (last && this.activeTurnId && last.turnId === this.activeTurnId) {
       this.replace({
         ...last,
-        items: [...last.items, { kind, text, createdAt: now }],
+        items: [...last.items, { kind, text: safeText, createdAt: now }],
       });
       return;
     }
-    this.add('agent', { kind, text, createdAt: now });
+    this.add('agent', { kind, text: safeText, createdAt: now });
   }
 
   /** 原地创建或合并同 `toolCallId` 的工具调用状态，保留调用先后顺序。 */

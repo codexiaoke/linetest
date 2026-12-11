@@ -1,3 +1,4 @@
+import { BuiltinDirectorSettings } from './BuiltinDirectorSettings';
 import { useState } from 'react';
 import { AGENT_PRESETS, type WorkbenchSnapshot } from '@linetest/contracts';
 import { CheckmarkCircle02Icon } from '@hugeicons/core-free-icons';
@@ -19,6 +20,7 @@ import { ProviderGlyph } from './ProviderGlyph';
 import s from './AgentPanel.module.css';
 
 const AGENT_NAMES: Record<string, string> = {
+  builtin: '内置导演',
   codex: 'Codex',
   claude: 'Claude',
   gemini: 'Gemini',
@@ -49,6 +51,12 @@ type AvailabilityLike = WorkbenchSnapshot['agentAvailability'][number];
 
 function availabilityHint(item: AvailabilityLike | undefined, installed: boolean): string {
   if (!item) return installed ? '已安装' : '预设';
+  if (item.id === 'builtin')
+    return item.status === 'missing_key'
+      ? '未配置模型 Key'
+      : item.status === 'missing_bundle'
+        ? '随包文件缺失'
+        : '已就绪';
   if (item.preparing) return '正在准备适配器…';
   if (item.status === 'ready') {
     switch (item.adapterSource) {
@@ -80,7 +88,12 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
       ? [
           ...availability.filter((item) => item.status === 'ready'),
           ...availability.filter((item) => item.status === 'needs_adapter'),
-          ...availability.filter((item) => item.status === 'missing_cli'),
+          ...availability.filter(
+            (item) =>
+              item.status === 'missing_cli' ||
+              item.status === 'missing_key' ||
+              item.status === 'missing_bundle',
+          ),
         ].map((item) => item.agent)
       : detected.length > 0
         ? detected
@@ -232,6 +245,7 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
         )}
       </section>
 
+      <BuiltinDirectorSettings saved={snapshot.builtinDirector} send={send} />
       <section className={s.settingsCard} aria-label="协作方式">
         <div className={s.settingsCopy}>
           <strong>协作方式</strong>

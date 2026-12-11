@@ -1,5 +1,10 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import { AGENT_PRESETS, agentCacheKey, type WorkbenchSnapshot } from '@linetest/contracts';
+import {
+  AGENT_PRESETS,
+  BUILTIN_DIRECTOR,
+  agentCacheKey,
+  type WorkbenchSnapshot,
+} from '@linetest/contracts';
 import {
   ArrowDown01Icon,
   ArrowUp01Icon,
@@ -30,6 +35,7 @@ type AgentLike = NonNullable<WorkbenchSnapshot['preferredAgent']>;
 type SessionConfig = WorkbenchSnapshot['session']['configOptions'][number];
 
 const LABELS: Record<string, string> = {
+  builtin: '内置导演',
   codex: 'Codex ACP (codex-acp)',
   pi: 'Pi ACP (pi-acp)',
   claude: 'Claude ACP',
@@ -38,6 +44,7 @@ const LABELS: Record<string, string> = {
 };
 
 const SHORT_LABELS: Record<string, string> = {
+  builtin: '内置导演',
   codex: 'Codex',
   pi: 'Pi',
   claude: 'Claude',
@@ -116,7 +123,10 @@ export function AgentModelPicker({
   const [refreshing, setRefreshing] = useState(false);
   const popupId = useId();
 
-  const visiblePresets = detected.length > 0 ? detected : AGENT_PRESETS;
+  const visiblePresets = useMemo(
+    () => [...(detected.length ? detected : AGENT_PRESETS), BUILTIN_DIRECTOR],
+    [detected],
+  );
   const matchedPreset = visiblePresets.find((agent) => sameAgent(agent, preferred));
   const current = matchedPreset?.id ?? (preferred ? 'current' : 'auto');
   const effectiveAgent = preferred ?? detected[0] ?? null;

@@ -1,11 +1,17 @@
 import { Button, Dialog, FieldLabel, Select, TextArea, TextField } from '../../shared/ui';
 import { useState } from 'react';
-import { AGENT_PRESETS, type DesktopRequest, type WorkbenchSnapshot } from '@linetest/contracts';
+import {
+  AGENT_PRESETS,
+  BUILTIN_DIRECTOR,
+  type DesktopRequest,
+  type WorkbenchSnapshot,
+} from '@linetest/contracts';
 
 import type { Send } from '../../shared/model';
 import { primitives as s } from '../../shared/styles';
 
 const LABELS: Record<string, string> = {
+  builtin: '内置导演',
   codex: 'Codex ACP (codex-acp)',
   pi: 'Pi ACP (pi-acp)',
   claude: 'Claude ACP',
@@ -14,6 +20,7 @@ const LABELS: Record<string, string> = {
 };
 
 const SHORT_LABELS: Record<string, string> = {
+  builtin: '内置导演',
   codex: 'Codex',
   pi: 'Pi',
   claude: 'Claude',
@@ -59,7 +66,7 @@ export function AgentChannelSelect({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const visiblePresets = detected.length > 0 ? detected : AGENT_PRESETS;
+  const visiblePresets = [...(detected.length ? detected : AGENT_PRESETS), BUILTIN_DIRECTOR];
   const preset = visiblePresets.find((agent) => sameAgent(agent, preferred));
   const current = preset?.id ?? (preferred ? 'current' : 'auto');
   const firstDetected = detected[0];

@@ -4,6 +4,8 @@ import { homedir } from 'node:os';
 import { dirname, delimiter, extname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { shellPath } from 'shell-path';
+import { BUILTIN_DIRECTOR } from '@linetest/contracts';
+import { builtinFiles } from './builtin-director.js';
 import type {
   AgentAdapterSource,
   AgentChannelAvailability,
@@ -200,6 +202,21 @@ export function resolveAgent(
 ) {
   const resolvedDirs = resolveDirsOption(options);
   if (preferred) {
+    if (preferred.id === BUILTIN_DIRECTOR.id) {
+      const files = builtinFiles(options?.bundledAdaptersDir);
+      if (!files) throw new Error('内置导演随包文件缺失，请重新安装 Linetest');
+      if (preferred.command !== BUILTIN_DIRECTOR.command || preferred.args.length)
+        throw new Error('内置导演仅支持随包启动命令');
+      return {
+        file: files.adapter,
+        command: process.execPath,
+        prefix: [files.adapter],
+        id: BUILTIN_DIRECTOR.id,
+        args: [],
+        spec: BUILTIN_DIRECTOR,
+        adapterSource: 'bundled' as const,
+      };
+    }
     const presetSpec = matchAgentPresetSpec(preferred);
     if (presetSpec) {
       const resolved = resolvePresetExecutable(presetSpec, dirs, resolvedDirs);
@@ -274,7 +291,17 @@ export function launchAgent(
   return spawn(agent.command, [...agent.prefix, ...agent.args], {
     cwd,
     env: {
-      ...process.env,
+      // 内置进程仅继承操作系统启动所需环境，用户的模型 Key、Pi 覆盖和 Node 启动选项均不进入会话。
+      ...(agent.id === BUILTIN_DIRECTOR.id
+        ? {
+            SystemRoot: process.env.SystemRoot,
+            ComSpec: process.env.ComSpec,
+            TEMP: process.env.TEMP,
+            TMP: process.env.TMP,
+            TMPDIR: process.env.TMPDIR,
+            LANG: process.env.LANG,
+          }
+        : process.env),
       PATH: dirs.join(delimiter),
       ...extraEnv,
       ...(agent.prefix.length ? { ELECTRON_RUN_AS_NODE: '1' } : {}),

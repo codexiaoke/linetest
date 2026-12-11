@@ -35,6 +35,12 @@ import {
 } from '@linetest/contracts';
 import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
 import { AcpHostManager } from './acp-host.js';
+import {
+  bindBuiltinConfig,
+  builtinFiles,
+  summarizeBuiltinConfig,
+  testBuiltinConnection,
+} from './builtin-director.js';
 import { AcpPolicy, workPath } from './acp-policy.js';
 import {
   hashFileHandle,
@@ -277,6 +283,8 @@ export class WorkbenchHostController {
       configDir: this.config.configDir,
       legacyConfigs: this.preferences.agentConfigCache,
       preferredAgent: () => this.preferences.preferredAgent,
+      selectionExplicit: () => this.preferences.agentSelectionExplicit === true,
+      builtinConfig: () => this.preferences.builtinDirector,
       isClosed: () => this.closed,
       shutdown: this.shutdown.signal,
       broadcast: this.broadcast,
@@ -341,7 +349,11 @@ export class WorkbenchHostController {
       currentWorkHasCustomCover: editor
         ? this.covers.hasCustomCover('work', editor.repo.directory)
         : false,
-      preferredAgent: this.preferences.preferredAgent,
+      preferredAgent: this.agents.selectedAgent(),
+      ...(this.preferences.builtinDirector && {
+        builtinDirector: summarizeBuiltinConfig(this.preferences.builtinDirector),
+      }),
+      ...(this.preferences.builtinDisclosureAccepted && { builtinDisclosureAccepted: true }),
       agentPermissionMode: this.preferences.agentPermissionMode,
       detectedAgents: this.agents.detectedAgents,
       agentAvailability: this.agents.availabilitySnapshot(),
@@ -420,11 +432,13 @@ export class WorkbenchHostController {
   }
   /** 刷新本机 CLI 与 ACP 适配器探测结果，同步更新缓存并按需触发后台预热与目录拉取。 */
   private async refreshAgentDetection() {
+    const previousSelection = this.agents.selectedAgent();
     const found = await this.agents.detect();
     if (!found) return;
-    if (isMissingPresetAgent(this.preferences.preferredAgent, found)) {
+    const missingPreset = isMissingPresetAgent(this.preferences.preferredAgent, found);
+    if (missingPreset || previousSelection?.id !== this.agents.selectedAgent()?.id) {
       // 上次选中的预设通道在本机不存在时，自动回落为按本机已装通道探测。
-      this.writeConfig({ ...this.preferences, preferredAgent: null });
+      if (missingPreset) this.writeConfig({ ...this.preferences, preferredAgent: null });
       if (this.current) {
         const opened = this.current;
         void this.sequence(async () => {
@@ -456,6 +470,11 @@ export class WorkbenchHostController {
   /** 仅在启用自动预热时，先用本机缓存秒显上次模型配置，再在后台建立 ACP 会话。 */
   private hydrateAndWarmup(opened: OpenWork) {
     if (!this.options.autoConnectAgent) return;
+    if (
+      this.agents.selectedAgent()?.id === 'builtin' &&
+      (!this.preferences.builtinDirector?.apiKey || !this.preferences.builtinDisclosureAccepted)
+    )
+      return;
     if (opened.editor.log.state.configOptions.length === 0) {
       const target = this.agents.effectiveAgent();
       const cached = target ? this.agents.cachedConfigsFor(target) : undefined;
@@ -471,7 +490,12 @@ export class WorkbenchHostController {
     const directory = editor.repo.directory;
     return new AcpHostManager({
       directory,
-      preferredAgent: this.preferences.preferredAgent,
+      preferredAgent: this.agents.selectedAgent(),
+      configDir: this.config.configDir,
+      ...(this.preferences.builtinDirector && {
+        builtinDirector: this.preferences.builtinDirector,
+      }),
+      builtinDisclosureAccepted: () => Boolean(this.preferences.builtinDisclosureAccepted),
       agentResolution: this.agents.resolution(),
       permissionMode: () => this.preferences.agentPermissionMode,
       log: editor.log,
@@ -1372,7 +1396,11 @@ export class WorkbenchHostController {
     const current = this.current;
     await current?.acp.close();
     try {
-      this.writeConfig({ ...this.preferences, preferredAgent: req.preferredAgent });
+      this.writeConfig({
+        ...this.preferences,
+        preferredAgent: req.preferredAgent,
+        agentSelectionExplicit: true,
+      });
     } finally {
       // 偏好落盘失败时仍可按旧偏好重连；作品、消息和待审卡继续使用原编辑器。
       if (current) {
@@ -1784,6 +1812,31 @@ export class WorkbenchHostController {
       case 'cancel_prompt':
         await this.current?.acp.cancelPrompt();
         return;
+      case 'reveal_builtin_notices': {
+        const files = builtinFiles(this.agents.resolution().bundledAdaptersDir);
+        if (!files || !this.options.revealFileInExplorer) throw new Error('无法定位随包第三方许可');
+        return this.options.revealFileInExplorer(files.notices);
+      }
+      case 'accept_builtin_disclosure':
+        this.writeConfig({ ...this.preferences, builtinDisclosureAccepted: true });
+        this.broadcast();
+        return;
+      case 'test_builtin_director':
+        return testBuiltinConnection(
+          bindBuiltinConfig(req.config, this.preferences.builtinDirector),
+        );
+      case 'save_builtin_director':
+        return this.sequence(async () => {
+          const config = bindBuiltinConfig(req.config, this.preferences.builtinDirector);
+          const opened = this.agents.selectedAgent()?.id === 'builtin' ? this.current : undefined;
+          await opened?.acp.close();
+          try {
+            this.writeConfig({ ...this.preferences, builtinDirector: config });
+          } finally {
+            if (opened) this.rebuildAgentHost(opened, true);
+            this.broadcast();
+          }
+        });
       case 'set_preferred_agent':
         return this.sequence(() => this.setPreferredAgent(req));
       case 'prepare_agent_adapter':

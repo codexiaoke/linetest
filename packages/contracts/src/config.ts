@@ -47,6 +47,68 @@ export const AGENT_PRESETS = [
   { id: 'gemini', command: 'gemini', args: ['--acp'] },
 ] satisfies PreferredAgent[];
 
+/** 内置通道只允许宿主解析到随包入口，不参与本机 PATH 搜索。 */
+export const BUILTIN_DIRECTOR: PreferredAgent = { id: 'builtin', command: 'pi-acp', args: [] };
+
+/** 以厂商官方文档为准，更新时只改此表。千问默认采用北京地域公共地址。 */
+export const BUILTIN_MODEL_PROVIDERS = {
+  deepseek: { label: 'DeepSeek', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' },
+  qwen: {
+    label: '通义千问',
+    model: 'qwen3.7-plus',
+    baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  },
+  kimi: { label: 'Kimi', model: 'kimi-k3', baseUrl: 'https://api.moonshot.cn/v1' },
+  zhipu: { label: '智谱', model: 'glm-4.6v', baseUrl: 'https://open.bigmodel.cn/api/paas/v4' },
+  openai_compatible: { label: '自定义 OpenAI 兼容接口', model: '', baseUrl: '' },
+} as const;
+
+/** 仅接受无凭据、查询串和片段的接口根地址；本地服务可使用明文 HTTP。 */
+const modelEndpoint = z
+  .string()
+  .trim()
+  .refine((value) => {
+    const url = URL.parse(value);
+    return (
+      url &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      !/[\s\\$]/u.test(value) &&
+      (url.protocol === 'https:' ||
+        (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
+    );
+  }, '请输入有效的 HTTPS 接口地址，本机服务可使用 HTTP');
+
+/** 保存与连接测试使用同一配置约束；自定义地址必填，预设地址由宿主固定。 */
+const builtinDirectorFields = z.strictObject({
+  provider: z.enum(['deepseek', 'qwen', 'kimi', 'zhipu', 'openai_compatible']),
+  model: z.string().trim().min(1).max(256),
+  baseUrl: modelEndpoint.optional(),
+  apiKey: z
+    .string()
+    .trim()
+    .min(1)
+    .max(8192)
+    .regex(/^[^\s\p{Cc}]+$/u)
+    .optional(),
+});
+/** 自定义厂商须提供根地址；预设厂商只使用表中已核对的接口。 */
+export const BuiltinDirectorConfigSchema = builtinDirectorFields.refine(
+  (value) =>
+    value.provider === 'openai_compatible'
+      ? Boolean(value.baseUrl)
+      : !value.baseUrl || value.baseUrl === BUILTIN_MODEL_PROVIDERS[value.provider].baseUrl,
+  { message: '请检查所选厂商的接口地址', path: ['baseUrl'] },
+);
+/** 主进程持有的内置导演模型配置，严禁向渲染进程回传此对象。 */
+export type BuiltinDirectorConfig = z.infer<typeof BuiltinDirectorConfigSchema>;
+/** 快照只展示公开的连接参数和 Key 配置状态。 */
+export const BuiltinDirectorSummarySchema = builtinDirectorFields.omit({ apiKey: true }).extend({
+  apiKeyConfigured: z.boolean(),
+});
+
 /** 就绪的 ACP 通道实际采用的适配器来源：系统 PATH、应用私有目录托管、应用内置或 CLI 原生内置 ACP。 */
 export const AgentAdapterSourceSchema = z.enum(['system', 'managed', 'bundled', 'native']);
 /** ACP 适配器来源枚举。 */
@@ -60,8 +122,8 @@ export const AgentChannelAvailabilitySchema = z.strictObject({
   cliCommand: IdSchema,
   /** 本机是否检测到该 CLI 本体。 */
   cliInstalled: z.boolean(),
-  /** ready 可直接连接；needs_adapter 已有本机 CLI 但缺少适配器；missing_cli 未检测到本机 CLI。 */
-  status: z.enum(['ready', 'needs_adapter', 'missing_cli']),
+  /** ready 可直接连接；needs_adapter 已有本机 CLI 但缺少适配器；missing_cli 未检测到本机 CLI。内置导演另诊断缺少随包文件或模型 Key。 */
+  status: z.enum(['ready', 'needs_adapter', 'missing_cli', 'missing_bundle', 'missing_key']),
   /** 就绪时生效的适配器来源。 */
   adapterSource: AgentAdapterSourceSchema.optional(),
   /** 处于 needs_adapter 时是否支持由应用私有目录一键准备适配器。 */
@@ -207,6 +269,10 @@ export const AppConfigSchema = z.strictObject({
   /** 用户显式指定的 FFmpeg 路径，是否为纯 LGPL 构建由宿主检查。 */
   ffmpegPath: z.string().min(1).optional(),
   preferredAgent: PreferredAgentSchema.nullable().default(null),
+  /** 区分用户明确选了「自动选择」与从未选择，兼容旧配置缺省。 */
+  agentSelectionExplicit: z.boolean().optional(),
+  builtinDirector: BuiltinDirectorConfigSchema.optional(),
+  builtinDisclosureAccepted: z.literal(true).optional(),
   /** 按通道缓存最近一次协商到的模型与思考深度配置，启动时立即可见并自动恢复上次选择。 */
   agentConfigCache: z.record(z.string(), z.array(SessionConfigItemSchema)).default({}),
   plugins: z

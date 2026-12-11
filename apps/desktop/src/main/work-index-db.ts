@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import { lstatSync, rmSync } from 'node:fs';
 import { z } from 'zod';
 import {
+  AssetRecordSchema,
   ChatMessageSchema,
   JobRecordSchema,
   ProvenanceSpecSchema,
@@ -29,10 +30,12 @@ import {
 const narrationDraftId = /^tts-draft-(?:[a-f0-9-]{36}-)?[a-f0-9]{64}$/u;
 const pendingNarrationId = /^tts-draft-[a-f0-9-]{36}-([a-f0-9]{64})$/u;
 export const isDraftNarrationAsset = (id: string) => narrationDraftId.test(id);
+export const voiceExtractDraftId = /^voice-extract-draft-[a-f0-9-]{36}-([a-f0-9]{64})$/u;
 export const audioPackageDraftId = /^audio-package-draft-[a-f0-9-]{36}-([a-f0-9]{64})$/u;
 /** 路径由宿主受控的录音标识派生，旧版正式素材 ID 不会指向暂存区。 */
 export function pendingAudioPath(id: string) {
-  if (pendingNarrationId.test(id)) return `.linetest/pending-audio/${id}.wav`;
+  if (pendingNarrationId.test(id) || voiceExtractDraftId.test(id))
+    return `.linetest/pending-audio/${id}.wav`;
   if (audioPackageDraftId.test(id)) return `assets/generated/${id}.wav`;
 }
 
@@ -79,6 +82,10 @@ const cardConditionsSchema = z.strictObject({
     .nullable()
     .optional(),
   exclusiveMainClipId: z.string().optional(),
+  /** 固化制卡时的视频指纹和原声登记；重开作品仍可核对来源、重新检查两轨空位。 */
+  talkingHead: z
+    .strictObject({ videoId: z.string(), videoSha256: z.hash('sha256'), voice: AssetRecordSchema })
+    .optional(),
 });
 export type CardConditions = z.infer<typeof cardConditionsSchema>;
 

@@ -19,6 +19,7 @@ import { safeExportTitle } from '../export-path.js';
 import type { JobQueue } from '../job-queue.js';
 import type { FrameInspectorPort } from '../ports.js';
 import type { GenerateNarrationOptions, TtsSynthesizer } from '../tts-service.js';
+import type { AnalysisSourceHost } from '../asset-analysis-source.js';
 import type { AssetAnalysisService } from '../asset-analysis-service.js';
 import type { WorkEditor } from '../work-editor.js';
 import { isDraftNarrationAsset } from '../work-index-db.js';
@@ -36,6 +37,8 @@ export type DirectorFrameInspector = FrameInspectorPort & {
 /** 视频工具按调用读取宿主当前的指南、配音、素材插件和导出服务。 */
 export interface VideoToolServices {
   analysis?: AssetAnalysisService;
+  mediaSession?: AnalysisSourceHost['mediaSession'];
+  ffmpegPath?: string | undefined;
   getGuide?: (topic: EditingGuideTopic) => ReturnType<typeof getEditingGuide>;
   speechEngine?: () => { provider: string; label: string; configured: boolean };
   speechProfiles?: () => { profiles: SpeechProfileSummary[]; activeProfileId: string | null };

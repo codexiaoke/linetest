@@ -1,5 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+} from 'node:fs';
 import { basename } from 'node:path';
 import {
   EditProposalSchema,
@@ -24,12 +34,14 @@ import {
   assertNarrationAnchorsPreserved,
   draftNarrationTargets,
 } from './tts-service.js';
+import { MAX_VOICE_BYTES, prepareVoiceExtract } from './voice-extract.js';
 import { narrationPcm } from './wav.js';
 import {
   audioPackageDraftId,
   cardAudioIds,
   isDraftNarrationAsset,
   pendingAudioPath,
+  voiceExtractDraftId,
   type CardConditions,
 } from './work-index-db.js';
 import { WorkRepository } from './work-repository.js';
@@ -236,28 +248,143 @@ export class WorkEditor {
     trackId: string,
     range: TickRange,
     work = this.repo.work,
-    templateClipId?: string,
+    { templateClipId, anchored = false }: { templateClipId?: string; anchored?: boolean } = {},
   ) {
     const track = work.tracks.find(({ id }) => id === trackId);
     if (!track || (track.kind !== 'main' && track.kind !== 'overlay'))
       throw new Error('模板须插入主画面轨或叠加轨');
-    if (
-      track.kind === 'main' &&
-      this.domain
-        .resolve(work)
-        .clips.some(
-          (clip) =>
-            clip.trackId === trackId &&
-            clip.clipId !== templateClipId &&
-            clip.range.startTick < range.endTick &&
-            range.startTick < clip.range.endTick,
-        )
-    )
-      throw new Error('模板目标区间已占用，请选择主画面轨上的空位，或传 clipId 原位替换已有片段');
+    if (track.kind === 'overlay' && !anchored) return;
+    const locked = new Set(
+      track.clips.filter((c) => c.locks.locked || c.locks.elementIds.length).map((c) => c.id),
+    );
+    for (const clip of this.domain.resolve(work).clips) {
+      if (
+        clip.trackId !== trackId ||
+        clip.clipId === templateClipId ||
+        clip.range.startTick >= range.endTick ||
+        range.startTick >= clip.range.endTick
+      )
+        continue;
+      if (anchored && locked.has(clip.clipId)) throw new Error('模板词锚落点与定稿片段冲突');
+      if (track.kind === 'main')
+        throw new Error('模板目标区间已占用，请选择主画面轨上的空位，或传 clipId 原位替换已有片段');
+    }
+  }
+
+  /** 文件句柄固定物理原件，校验链接数、上限和卡中的指纹后才提供 WAV。 */
+  private readExtractFile(relative: string, digest: string) {
+    const path = workPath(this.repo.directory, relative);
+    const fd = openSync(
+      path,
+      constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+    );
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_VOICE_BYTES)
+        throw new Error('原声文件不是有效的单链接 WAV 或已超过大小上限');
+      // 固定初始分配大小，即使读取时文件增长也不会突破内存上限。
+      const bytes = Buffer.allocUnsafe(stat.size);
+      let offset = 0;
+      while (offset < bytes.length) {
+        const count = readSync(fd, bytes, offset, bytes.length - offset, null);
+        if (!count) break;
+        offset += count;
+      }
+      const after = fstatSync(fd);
+      if (
+        offset !== stat.size ||
+        after.nlink !== 1 ||
+        after.size !== stat.size ||
+        sha256(bytes) !== digest
+      )
+        throw new Error('原声文件指纹已变化，请重新生成精剪卡');
+      return bytes;
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  /** 只有当前正在试看的卡可读取自己的暂存原声，不能凭猜测的草稿 ID 读取其他卡。 */
+  readPreviewVoice(id: string) {
+    const path = pendingAudioPath(id);
+    if (!voiceExtractDraftId.test(id) || !path || !this.previewId)
+      throw new Error('原声修改卡未在试看');
+    const { card } = this.log.card(this.previewId);
+    if (card.status !== 'pending' || !cardAudioIds(card).has(id))
+      throw new Error('原声不属于当前试看卡');
+    return this.readExtractFile(path, id.slice(-64));
+  }
+
+  /** 待审原声仅在内存清单登记草稿。接受时用最新归档登记去重，改写所有同步旁白的素材引用。 */
+  private prepareTalkingHead(
+    work: WorkDocument,
+    proposal: EditProposal,
+    cut: NonNullable<CardConditions['talkingHead']>,
+    accepting: boolean,
+  ) {
+    const video = work.assets.find((a) => a.id === cut.videoId);
+    if (video?.kind !== 'video' || video.sha256 !== cut.videoSha256)
+      throw new Error('口播视频登记已变化，请重新生成精剪卡');
+    const draft = cut.voice;
+    const clips = new Set(
+      proposal.commands.flatMap((c) => (c.type === 'add_clip' ? [c.clip.id] : [])),
+    );
+    const staged = new Map<string, Buffer>();
+    let asset = work.assets.find((a) => a.sha256 === draft.sha256);
+    if (asset && (asset.kind !== 'audio' || asset.location.kind !== 'archived'))
+      throw new Error('原声归档登记已变化');
+    const pending = voiceExtractDraftId.test(draft.id) && pendingAudioPath(draft.id);
+    if (accepting && pending) {
+      const bytes = this.readExtractFile(pending, draft.sha256);
+      const prepared = prepareVoiceExtract(work, {
+        bytes,
+        sha256: draft.sha256,
+        durationTicks: narrationPcm(bytes).durationTicks,
+        licenseStatus: video.licenseStatus,
+      });
+      asset = prepared.asset;
+      if (prepared.bytes) staged.set(asset.id, prepared.bytes);
+    }
+    if (!asset && !pending) throw new Error('原声归档已移除，请重新生成精剪卡');
+    if (!asset) asset = draft;
+    const voice = asset;
+    if (accepting && !staged.size) this.readExtractFile(voice.location.path, voice.sha256);
+    const commands = proposal.commands.map((command) => {
+      if (command.type === 'set_visual_theme')
+        return {
+          ...command,
+          visualTheme: { ...work.visualTheme, subtitleStyle: command.visualTheme.subtitleStyle },
+        };
+      if (command.type !== 'add_clip') return command;
+      const target = work.tracks.find((track) => track.id === command.trackId);
+      const kind = command.clip.takes[0]?.payload.kind === 'narration' ? 'voice' : 'main';
+      if (target && target.kind !== kind)
+        throw new Error('口播精剪的目标轨道类型已变化，请重新生成');
+      if (voice.id === draft.id) return command;
+      const takes = command.clip.takes.map((take) =>
+        take.payload.kind === 'narration' && take.payload.assetId === draft.id
+          ? { ...take, payload: { ...take.payload, assetId: voice.id } }
+          : take,
+      );
+      return { ...command, clip: { ...command.clip, takes } };
+    });
+    return {
+      work: work.assets.includes(voice) ? work : { ...work, assets: [...work.assets, voice] },
+      proposal: { ...proposal, commands },
+      clips,
+      staged,
+    };
   }
 
   /** 每个音频包装卡拥有独立暂存文件。投影按最新清单去重并保留原资产的授权状态。 */
-  private prepareAudio(work: WorkDocument, proposal: EditProposal) {
+  private prepareAudio(
+    work: WorkDocument,
+    proposal: EditProposal,
+    conditions: CardConditions = {},
+    accepting = false,
+  ) {
+    if (conditions.talkingHead)
+      return this.prepareTalkingHead(work, proposal, conditions.talkingHead, accepting);
     const clips = new Set<string>();
     const staged = new Map<string, Buffer>();
     if (![...cardAudioIds(proposal)].some((id) => audioPackageDraftId.test(id)))
@@ -317,7 +444,7 @@ export class WorkEditor {
     conditions = this.repo.index.cardConditions(card.cardId) ?? {},
   ) {
     this.verifyConditions(card, conditions);
-    const audio = this.prepareAudio(this.repo.work, proposalOf(card));
+    const audio = this.prepareAudio(this.repo.work, proposalOf(card), conditions);
     return this.applyCard(audio, conditions);
   }
 
@@ -333,11 +460,20 @@ export class WorkEditor {
         new Set(conditions.narration.targets.map(({ clipId }) => clipId)),
       );
     if (conditions.exclusiveMainClipId) {
-      const template = this.domain
-        .resolve(work)
-        .clips.find(({ clipId }) => clipId === conditions.exclusiveMainClipId);
+      const timeline = this.domain.resolve(work);
+      if (timeline.unresolved.some((c) => c.clipId === conditions.exclusiveMainClipId))
+        throw new Error('模板词锚失效，请重新选择目标词或节点');
+      const template = timeline.clips.find(
+        ({ clipId }) => clipId === conditions.exclusiveMainClipId,
+      );
       if (!template) throw new Error('模板片段不在目标轨道');
-      this.assertTemplateSlot(template.trackId, template.range, work, template.clipId);
+      const inserted = work.tracks
+        .find((t) => t.id === template.trackId)
+        ?.clips.find((c) => c.id === template.clipId);
+      this.assertTemplateSlot(template.trackId, template.range, work, {
+        templateClipId: template.clipId,
+        anchored: !!inserted?.anchor,
+      });
     }
     if (audio.clips.size) {
       const { clips } = this.domain.resolve(work);
@@ -353,7 +489,11 @@ export class WorkEditor {
               range.startTick < other.range.endTick,
           )
         )
-          throw new Error('音频轨道已被占用，请重新生成音频包装');
+          throw new Error(
+            conditions.talkingHead
+              ? '口播精剪的目标轨道已被占用或定稿，请重新生成'
+              : '音频轨道已被占用，请重新生成音频包装',
+          );
       }
     }
     return work;
@@ -375,12 +515,14 @@ export class WorkEditor {
       requireReview = false,
       audioDrafts = new Map<string, Buffer>(),
       narrationClipIds,
+      talkingHead,
       exclusiveMainClipId,
       supersedesCardId,
     }: {
       requireReview?: boolean;
       audioDrafts?: ReadonlyMap<string, Buffer>;
       narrationClipIds?: readonly string[];
+      talkingHead?: CardConditions['talkingHead'];
       exclusiveMainClipId?: string;
       supersedesCardId?: string | undefined;
     } = {},
@@ -437,7 +579,7 @@ export class WorkEditor {
       for (const [id, bytes] of audioDrafts) {
         const path = pendingAudioPath(id);
         if (!path) throw new Error('待审音频标识不合法');
-        if (isDraftNarrationAsset(id))
+        if (isDraftNarrationAsset(id) || voiceExtractDraftId.test(id))
           mkdirSync(workPath(this.repo.directory, '.linetest/pending-audio'), {
             recursive: true,
             mode: 0o700,
@@ -445,7 +587,8 @@ export class WorkEditor {
         createFileAtomic(workPath(this.repo.directory, path), bytes);
         created.push(path);
       }
-      const audio = this.prepareAudio(this.repo.work, input);
+      const conditions: CardConditions = { exclusiveMainClipId, talkingHead };
+      const audio = this.prepareAudio(this.repo.work, input, conditions);
       card = ModificationCardSchema.parse({
         ...this.domain.propose(audio.work, audio.proposal),
         commands: input.commands,
@@ -453,7 +596,6 @@ export class WorkEditor {
       });
       if (card.status !== 'pending' && card.status !== 'blocked_by_lock')
         throw new Error('内核返回了无效审阅状态');
-      const conditions: CardConditions = { exclusiveMainClipId };
       if (narrationClipIds) {
         const projected = card.status === 'pending' ? this.applyCard(audio, conditions) : undefined;
         conditions.narration = this.narrationConditions(card, narrationClipIds, projected);
@@ -468,7 +610,11 @@ export class WorkEditor {
         // 新提案可复用已经登记的旧录音；没有源稿基线的历史待审配音仍须重新生成。
         conditions.narration = null;
       }
-      if (card.status === 'pending' && !narrationClipIds && (ids.size || exclusiveMainClipId))
+      if (
+        card.status === 'pending' &&
+        !narrationClipIds &&
+        (ids.size || exclusiveMainClipId || talkingHead)
+      )
         this.applyCard(audio, conditions);
       supersededCard = supersedeTarget
         ? ModificationCardSchema.parse({
@@ -482,7 +628,8 @@ export class WorkEditor {
           ? this.log.withCard(supersedeTarget.message, supersededCard)
           : undefined;
       this.log.add('agent', { kind: 'modification', card }, (message, conversationId) => {
-        const hasConditions = conditions.narration !== undefined || !!exclusiveMainClipId;
+        const hasConditions =
+          conditions.narration !== undefined || !!exclusiveMainClipId || !!talkingHead;
         const extraMessages = updatedOldMessage ? [updatedOldMessage] : [];
         if (!card.stagingScenePaths.length) {
           if (hasConditions || extraMessages.length > 0) {
@@ -591,7 +738,11 @@ export class WorkEditor {
         else {
           // 目标被删除的旧卡仍可拒绝，接受时必须针对最新作品重新校验。
           try {
-            const audio = this.prepareAudio(next, proposalOf(card));
+            const audio = this.prepareAudio(
+              next,
+              proposalOf(card),
+              this.repo.index.cardConditions(card.cardId) ?? {},
+            );
             const status = this.domain.propose(audio.work, audio.proposal).status;
             if (status !== card.status) card = { ...card, status };
           } catch {
@@ -679,7 +830,7 @@ export class WorkEditor {
     const before = this.repo.work;
     const conditions = this.repo.index.cardConditions(card.cardId) ?? {};
     this.verifyConditions(card, conditions);
-    const audio = this.prepareAudio(before, proposalOf(card));
+    const audio = this.prepareAudio(before, proposalOf(card), conditions, action === 'accept');
     if (this.domain.propose(audio.work, audio.proposal).status !== 'pending')
       throw new Error('定稿锁阻挡了修改');
     const next = this.applyCard(audio, conditions);
@@ -715,12 +866,16 @@ export class WorkEditor {
         next.assets = next.assets.map((asset) => {
           const bytes = audio.staged.get(asset.id);
           if (!bytes) return asset;
-          const path = `assets/generated/audio-package-${asset.sha256}.wav`;
+          const path = conditions.talkingHead
+            ? asset.location.path
+            : `assets/generated/audio-package-${asset.sha256}.wav`;
           const full = workPath(this.repo.directory, path);
           const stat = lstatSync(full, { throwIfNoEntry: false });
           if (!stat) {
             createFileAtomic(full, bytes);
             archives.push(path);
+          } else if (conditions.talkingHead) {
+            this.readExtractFile(path, asset.sha256);
           } else if (
             !stat.isFile() ||
             stat.nlink !== 1 ||
@@ -731,7 +886,11 @@ export class WorkEditor {
           return { ...asset, location: { kind: 'archived', path } };
         });
       }
-      this.edit(WorkDocumentSchema.parse(next), { ...card, status: 'accepted' });
+      this.edit(WorkDocumentSchema.parse(next), {
+        ...card,
+        ...(conditions.talkingHead && { commands: audio.proposal.commands }),
+        status: 'accepted',
+      });
     } catch (error) {
       // 已提交的清单可能只缺索引恢复。保留它引用的原件，未提交时才移除本次新归档。
       if (this.repo.work === before && !this.repo.requiresReopen) this.removeAudioFiles(archives);

@@ -6,12 +6,14 @@ import {
   SCENE_TEMPLATE_RUNTIME_VERSION,
   validatePrincipleTemplateProps,
   VideoToolSchemas,
+  type AnchorSpec,
   type ClipPayload,
   type ProposedCommand,
   type SceneTemplateId,
   type VideoToolInput,
   type VideoToolOutput,
 } from '@linetest/contracts';
+import { cueOffset } from '@linetest/core';
 import { compileCustomSceneModule, evaluateCustomScene } from '@linetest/scene-runtime';
 import { workPath } from '../acp-policy.js';
 import { createFileAtomic } from '../atomic-fs.js';
@@ -28,6 +30,8 @@ export async function proposeCustomSceneTool(
 ) {
   const { editor, inspector, request, work, take } = ctx;
   let sceneInput = input;
+  let anchor: AnchorSpec | undefined;
+  let anchorStartTick: number | undefined;
   let resolvedTemplateId: SceneTemplateId | undefined;
   if (name === 'propose_scene_template') {
     const parsedTemplate = VideoToolSchemas[name].input.safeParse(input);
@@ -53,8 +57,27 @@ export async function proposeCustomSceneTool(
       durationTicks,
       takeId,
       takeLabel,
+      anchor: templateAnchor,
       ...rest
     } = parsedTemplate.data;
+    anchor = templateAnchor;
+    if (anchor) {
+      const { targetClipId, cueId, offsetTicks } = anchor;
+      const target = work.tracks.flatMap((t) => t.clips).find((c) => c.id === targetClipId);
+      if (!target) throw new Error('词锚目标片段不存在：' + targetClipId);
+      const offset = cueOffset(target, cueId);
+      if (offset === undefined) throw new Error('词锚节点或当前采用的旁白词不存在：' + cueId);
+      const timeline = editor.domain.resolve(work);
+      const timing = timeline.clips.find((c) => c.clipId === targetClipId);
+      if (!timing || timeline.unresolved.some((c) => c.clipId === targetClipId))
+        throw new Error('词锚目标片段的起点无法解析');
+      const resolved = timing.range.startTick + offset + offsetTicks;
+      if (!Number.isSafeInteger(resolved) || resolved < 0)
+        throw new Error('词锚解析起点超出有效时间范围');
+      // 显式起点保留为作品的基础区间，当前占位按真实词锚求值。
+      anchorStartTick = resolved;
+      rest.startTick ??= resolved;
+    }
     const { meta, code, defaultProps } = buildSceneTemplate(templateId, customProps);
     resolvedTemplateId = meta.id;
     let resolvedTakeId =
@@ -108,8 +131,15 @@ export async function proposeCustomSceneTool(
   const startTick =
     p.startTick ?? track?.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0) ?? 0;
   const range = { startTick, endTick: startTick + (p.durationTicks ?? 300_000) };
-  if (name === 'propose_scene_template' && !p.clipId && track)
-    editor.assertTemplateSlot(track.id, range);
+  if (name === 'propose_scene_template' && !p.clipId && track) {
+    const start = anchorStartTick ?? startTick;
+    editor.assertTemplateSlot(
+      track.id,
+      { startTick: start, endTick: start + (p.durationTicks ?? 300_000) },
+      work,
+      { anchored: !!anchor },
+    );
+  }
   let stagingPath = nextStagingPath(editor, p.fileName);
   const width = work.aspectRatio === '9:16' ? 1080 : 1920;
   const height = work.aspectRatio === '9:16' ? 1920 : 1080;
@@ -195,13 +225,14 @@ export async function proposeCustomSceneTool(
               takes: [{ id: p.takeId, label: p.label, payload }],
               activeTakeId: p.takeId,
               range,
+              ...(anchor && { anchor }),
             },
           },
         ],
         stagingScenePaths: [stagingPath],
       }),
       {
-        ...(name === 'propose_scene_template' && track.kind === 'main'
+        ...(name === 'propose_scene_template' && (track.kind === 'main' || anchor)
           ? { exclusiveMainClipId: clipId }
           : {}),
         supersedesCardId: p.supersedesCardId,

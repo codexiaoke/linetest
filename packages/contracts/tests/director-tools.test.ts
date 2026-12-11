@@ -423,10 +423,37 @@ it('智能体不能借新增片段设置定稿锁或指定素材授权状态', (
   );
 });
 
+it('口播精剪校验推近比例与选句，模板允许锚点插入并排斥原位替换', () => {
+  const cut = VideoToolSchemas.propose_talking_head_cut.input;
+  const input = {
+    summary: '精剪',
+    assetId: 'video',
+    selectedSegmentIndices: [1],
+    supersedesCardId: 'old',
+  };
+  expect(cut.parse(input)).toEqual(input);
+  for (const invalid of [
+    { punchInScale: 1.21 },
+    { punchInScale: 1.02 },
+    { startTick: -1 },
+    { selectedSegmentIndices: [1.5] },
+  ])
+    expect(cut.safeParse({ ...input, ...invalid }).success).toBe(false);
+  const template = VideoToolSchemas.propose_scene_template.input;
+  const anchored = {
+    summary: '词上插入',
+    templateId: 'canvas_blueprint_orbit',
+    anchor: { targetClipId: 'n', cueId: 'word', offsetTicks: -100 },
+  };
+  expect(template.parse(anchored)).toEqual(anchored);
+  expect(template.safeParse({ ...anchored, startTick: 0 }).success).toBe(true);
+  expect(template.safeParse({ ...anchored, clipId: 'other' }).success).toBe(false);
+});
+
 it('全部 propose_* 工具均接受可选 supersedesCardId，withdraw_change_card 校验卡号和撤回原因', () => {
   const proposeTools = Object.keys(VideoToolSchemas).filter((name) => name.startsWith('propose_'));
-  expect(proposeTools).toHaveLength(12);
-  expect(Object.keys(VideoToolSchemas)).toHaveLength(33);
+  expect(proposeTools).toHaveLength(13);
+  expect(Object.keys(VideoToolSchemas)).toHaveLength(34);
   expect(
     VideoToolSchemas.propose_timeline_edit.input.parse({
       summary: '替换旧卡',

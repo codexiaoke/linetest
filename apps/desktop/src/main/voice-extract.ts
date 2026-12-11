@@ -28,7 +28,7 @@ import type { WorkEditor } from './work-editor.js';
 export const VOICE_EXTRACT_PREFIX = 'assets/voice-extract-';
 
 // 抽取结果须整份交给归档或修改卡；512 MiB 可容纳约 93 分钟单声道或 46 分钟立体声。
-const MAX_VOICE_BYTES = 512 * 1024 * 1024;
+export const MAX_VOICE_BYTES = 512 * 1024 * 1024;
 
 type WorkAssets = Pick<WorkDocument, 'assets'>;
 

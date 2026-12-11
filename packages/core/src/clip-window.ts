@@ -81,17 +81,20 @@ export function cropClipWindow(
     if (payload.kind === 'narration') {
       const oldDuration = oldRange.endTick - oldRange.startTick;
       const source = payload.sourceRange;
-      if (payload.assetId && (start > 0 || end < oldDuration || (source && start < 0))) {
-        const origin = source?.startTick ?? 0;
+      const origin = source?.startTick ?? 0;
+      if (payload.assetId && origin + start < 0) throw new Error('旁白无法向左超出原录音起点');
+      // 旧旁白只改出点时由片段时长限播，保留隐式源尾供再次拉长；左裁才记录取段。
+      if (payload.assetId && (start > 0 || (source && (start !== 0 || end !== oldDuration)))) {
+        const assetEnd =
+          work.assets.find(({ id }) => id === payload.assetId)?.durationTicks ?? Infinity;
+        // 扩展出点时可以找回原录音；裁空时停在原取段最后一刻度，维持非空区间。
         const limit =
-          source?.endTick ??
-          work.assets.find(({ id }) => id === payload.assetId)?.durationTicks ??
-          Infinity;
-        // 裁空时停在原区间的最后一刻度，维持合法非空区间；向前扩展最多追溯到原件零点。
-        const startTick = Math.max(0, Math.min(origin + start, limit - 1));
-        const endTick = Math.max(startTick + 1, Math.min(origin + end, limit));
-        // 旧旁白只缩去录音后的空白时保留隐式全长；真正切入录音才需要记录源位置。
-        if (source || start > 0 || endTick < limit) payload.sourceRange = { startTick, endTick };
+          end > oldDuration ? assetEnd : Math.min(source?.endTick ?? Infinity, assetEnd);
+        const startTick = Math.min(origin + start, limit - 1);
+        payload.sourceRange = {
+          startTick,
+          endTick: Math.max(startTick + 1, Math.min(origin + end, limit)),
+        };
       }
       payload.words = payload.words.flatMap((word) => {
         const range = intersect(word, start, end);

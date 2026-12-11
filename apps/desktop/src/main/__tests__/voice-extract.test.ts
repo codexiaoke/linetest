@@ -2,12 +2,14 @@ import { execFileSync, spawn } from 'node:child_process';
 import {
   copyFileSync,
   existsSync,
+  linkSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  truncateSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -15,6 +17,8 @@ import { dirname, join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { analysisEligibility } from '../asset-analysis-service.js';
 import * as runner from '../media-analysis/ffmpeg-runner.js';
+import { audioArgs } from '../media-exporter.js';
+import { prepareRecognitionWav } from '../speech-recognition-wav.js';
 import { coreDomain } from '../ports.js';
 import { sha256 } from '../scene-files.js';
 import { SessionLog } from '../session-log.js';
@@ -30,7 +34,11 @@ vi.mock('node:child_process', async (load) => {
   return { ...actual, spawn: vi.fn(actual.spawn) };
 });
 
-function setup(withAudio = true) {
+function monoInput(sampleRate: number) {
+  return ['-f', 'lavfi', '-i', `sine=frequency=440:sample_rate=${sampleRate}:duration=2`];
+}
+
+function setup(audioInputs: string[] = monoInput(24_000)) {
   if (!testFfmpeg) throw Error('缺少随包 FFmpeg');
   const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-voice-test-')));
   const path = join(root, 'video.mov');
@@ -41,16 +49,9 @@ function setup(withAudio = true) {
     'lavfi',
     '-i',
     'color=s=64x64:r=10:d=2',
-    ...(withAudio
-      ? [
-          '-f',
-          'lavfi',
-          '-i',
-          'sine=frequency=440:sample_rate=24000:duration=2',
-          '-c:a',
-          'pcm_s16le',
-        ]
-      : []),
+    ...audioInputs,
+    '-c:a',
+    'pcm_s16le',
     '-c:v',
     'mpeg4',
     path,
@@ -90,14 +91,14 @@ function setup(withAudio = true) {
 }
 
 it.skipIf(!testFfmpeg)(
-  '只暂存确定性的 48 kHz 立体声 PCM，显式归档后跨次抽取复用原登记',
+  '只暂存确定性的 48 kHz 单声道 PCM，显式归档后跨次抽取复用原登记',
   async () => {
     const f = setup();
     try {
       const first = await f.extract();
       expect(narrationPcm(first.bytes)).toMatchObject({
         sampleRate: 48_000,
-        channels: 2,
+        channels: 1,
         bits: 16,
         frames: 96_000,
       });
@@ -149,7 +150,7 @@ it.skipIf(!testFfmpeg)(
 );
 
 it.skipIf(!testFfmpeg)('无音轨视频返回明确错误', async () => {
-  const f = setup(false);
+  const f = setup([]);
   try {
     await expect(f.extract()).rejects.toThrow('该视频素材没有音轨');
   } finally {
@@ -203,3 +204,178 @@ it.skipIf(!testFfmpeg).each(['替换原片', '取消抽取'])(
     }
   },
 );
+
+it.skipIf(!testFfmpeg)('识别与抽取均选择晚入一秒的第一音轨，保留容器前导静音', async () => {
+  const f = setup([
+    '-itsoffset',
+    '1',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:sample_rate=48000:duration=1',
+    ...monoInput(48_000),
+    '-map',
+    '0:v:0',
+    '-map',
+    '1:a:0',
+    '-map',
+    '2:a:0',
+    '-disposition:a:0',
+    '0',
+    '-disposition:a:1',
+    'default',
+  ]);
+  try {
+    const wav = join(dirname(f.path), 'recognition.wav');
+    await prepareRecognitionWav(
+      { kind: 'file', filePath: f.path },
+      wav,
+      f.abort.signal,
+      testFfmpeg,
+    );
+    for (const [bytes, sampleRate] of [
+      [readFileSync(wav), 16_000],
+      [(await f.extract()).bytes, 48_000],
+    ] as const) {
+      const pcm = narrationPcm(bytes);
+      expect(pcm.sampleRate).toBe(sampleRate);
+      expect(pcm.frames).toBe(2 * sampleRate);
+      let frame = 0;
+      while (frame < pcm.frames && !pcm.samples.readInt16LE(frame * pcm.blockAlign)) frame++;
+      // 48 → 16 kHz 重采样的滤波器可在信号边沿产生亚毫秒预振铃。
+      expect(Math.abs(frame / sampleRate - 1)).toBeLessThan(0.001);
+    }
+  } finally {
+    f.close();
+  }
+});
+
+it.skipIf(!testFfmpeg)('48 kHz 单声道原声抽取和 FFmpeg 导出的左右声道都保持原幅', async () => {
+  if (!testFfmpeg) return;
+  const f = setup(monoInput(48_000));
+  try {
+    const raw = execFileSync(testFfmpeg, [
+      '-v',
+      'error',
+      '-i',
+      f.path,
+      '-map',
+      '0:a:0',
+      '-f',
+      's16le',
+      '-',
+    ]);
+    const voice = await f.extract();
+    const pcm = narrationPcm(voice.bytes);
+    expect(pcm.channels).toBe(1);
+    expect(pcm.samples.equals(raw)).toBe(true);
+    const path = join(dirname(f.path), 'voice.wav');
+    writeFileSync(path, voice.bytes);
+    const args = audioArgs(
+      [
+        {
+          path,
+          clip: {
+            startSeconds: 0,
+            durationSeconds: 2,
+            sourceStartSeconds: 0,
+            sourceDurationSeconds: 2,
+            gains: [],
+            voice: true,
+          },
+        },
+      ],
+      undefined,
+    );
+    const stereo = execFileSync(testFfmpeg, [
+      '-v',
+      'error',
+      '-i',
+      f.path,
+      ...args.slice(0, args.indexOf('-map')),
+      '-map',
+      '[mix]',
+      '-f',
+      's16le',
+      '-',
+    ]);
+    const expected = Buffer.alloc(raw.length * 2);
+    for (let at = 0; at < raw.length; at += 2) {
+      const sample = raw.readInt16LE(at);
+      expected.writeInt16LE(sample, at * 2);
+      expected.writeInt16LE(sample, at * 2 + 2);
+    }
+    expect(stereo.equals(expected)).toBe(true);
+  } finally {
+    f.close();
+  }
+});
+
+it.skipIf(!testFfmpeg).each([
+  ['stereo', '0.25|-0.125', 8192, -4096],
+  ['quad', '0.25|-0.125|0.125|0.25', 6144, 2048],
+] as const)('抽取 %s 沿用混音扬声器布局', async (layout, samples, left, right) => {
+  const f = setup(['-f', 'lavfi', '-i', `aevalsrc=${samples}:c=${layout}:s=48000:d=0.1`]);
+  try {
+    const pcm = narrationPcm((await f.extract()).bytes);
+    expect(pcm.channels).toBe(2);
+    expect([pcm.samples.readInt16LE(0), pcm.samples.readInt16LE(2)]).toEqual([left, right]);
+  } finally {
+    f.close();
+  }
+});
+
+it.skipIf(!testFfmpeg)(
+  '复用已登记的归档时恢复丢失文件，提交失败回滚，拒绝篡改及硬链接',
+  async () => {
+    const f = setup();
+    try {
+      const voice = await f.extract();
+      const asset = archiveVoiceExtract(f.editor, voice);
+      const path = join(f.repo.directory, asset.location.path);
+      rmSync(path);
+      vi.spyOn(f.repo, 'save').mockImplementationOnce(() => {
+        throw new Error('清单写入失败');
+      });
+      const place = () => [{ type: 'set_aspect_ratio' as const, aspectRatio: '9:16' as const }];
+      expect(() => archiveVoiceExtract(f.editor, voice, place)).toThrow('清单写入失败');
+      expect(existsSync(path)).toBe(false);
+      expect(archiveVoiceExtract(f.editor, voice, place)).toEqual(asset);
+      expect(readFileSync(path).equals(voice.bytes)).toBe(true);
+      expect(f.repo.work.assets).toHaveLength(2);
+      linkSync(path, path + '.link');
+      expect(() => archiveVoiceExtract(f.editor, voice)).toThrow('其他内容占用');
+      rmSync(path + '.link');
+      const changed = Buffer.from(voice.bytes);
+      changed.writeInt16LE(42, changed.length - 2);
+      writeFileSync(path, changed);
+      expect(() => archiveVoiceExtract(f.editor, voice)).toThrow('其他内容占用');
+      expect(readFileSync(path).equals(changed)).toBe(true);
+    } finally {
+      f.close();
+    }
+  },
+);
+
+it.skipIf(!testFfmpeg)('读入内存前拒绝超过 512 MiB 的原声并清理临时目录', async () => {
+  const f = setup();
+  let wav: string | undefined;
+  const run = runner.runFfmpegProcess;
+  const spy = vi.spyOn(runner, 'runFfmpegProcess').mockImplementation(async (...args) => {
+    const result = await run(...args);
+    const output = args[1].at(-1);
+    if (output?.endsWith('voice.wav')) {
+      wav = output;
+      truncateSync(wav, 512 * 1024 * 1024 + 1);
+    }
+    return result;
+  });
+  try {
+    await expect(f.extract()).rejects.toThrow('原声超过 512 MiB');
+    if (!wav) throw new Error('没有生成临时 WAV');
+    expect(existsSync(dirname(wav))).toBe(false);
+  } finally {
+    spy.mockRestore();
+    f.close();
+  }
+});

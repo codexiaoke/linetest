@@ -69,7 +69,10 @@ export interface OffscreenControls {
     /** 仅启用响度归一化时传入目标 LUFS，离屏页对全片混音 PCM 执行近似计算。 */
     targetLufs?: number;
   }): Promise<void>;
-  addAudioClip(clip: AudioMixClip, bytesBase64: string): Promise<void>;
+  /** 宿主顺序传输同一源的二进制块，最后一块到达后完成解码并按本次导出的编号缓存。 */
+  loadAudioSourceChunk(sourceId: number, totalBytes: number, bytes: Uint8Array): Promise<void>;
+  /** 多段旁白可以分别取样同一个已解码音频源。 */
+  addAudioClip(clip: AudioMixClip, sourceId: number): Promise<void>;
   /** 支持直接传入二进制 PNG 字节（零 base64 往返）或兼容旧调用的 base64 字符串。 */
   addVideoFrame(frameIndex: number, png?: Uint8Array | string): Promise<void>;
   /** 全不透明画布按绝对帧号直接编码。若仍需合成作品底板，返回表面 PNG 且保留当前编码帧号。 */

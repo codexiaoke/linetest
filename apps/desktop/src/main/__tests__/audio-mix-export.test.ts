@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { serialize } from 'node:v8';
 import { promisify } from 'node:util';
 import { ClipSchema, type WorkAudioMixConfig, type WorkDocument } from '@linetest/contracts';
 import { executeWorkCommand } from '@linetest/core';
@@ -14,6 +15,8 @@ import {
   audioArgs,
   audioInputs,
   planAudioInputs,
+  sliceAudioInputsForWindow,
+  uploadAudioClips,
   verifyFfmpegLicenseBanner,
 } from '../media-exporter.js';
 import { coreDomain } from '../ports.js';
@@ -238,54 +241,85 @@ async function expectWebCodecsPcm(
   ffmpegPcm: Buffer,
 ) {
   if (!electron) return;
-  const manifest = join(root, 'offscreen-input.json');
+  const manifest = join(root, 'offscreen-input.bin');
   const result = join(root, 'offscreen-pcm.bin');
   const html = fileURLToPath(
     new URL('../../../out/renderer/offscreen/index.html', import.meta.url),
   );
-  const clips = inputs.map(({ clip, path }) => [clip, readFileSync(path).toString('base64')]);
-  writeFileSync(manifest, JSON.stringify({ clips, duckGainDb, html, result }));
+  const preload = fileURLToPath(new URL('../../../out/preload/offscreen.cjs', import.meta.url));
+  const packets: unknown[][] = [];
+  // 记录生产上传器产生的二进制消息，再通过真实 Electron 预加载桥逐个回放。
+  await uploadAudioClips(
+    inputs,
+    async (method, ...args) => {
+      packets.push(structuredClone([method, ...args]));
+    },
+    new AbortController().signal,
+  );
+  const expectedDecodes = new Set(inputs.map((input) => input.path)).size;
+  writeFileSync(
+    manifest,
+    serialize({ packets, duckGainDb, html, preload, result, expectedDecodes }),
+  );
   const script = join(root, 'offscreen-audio.cjs');
   writeFileSync(
     script,
     `
-    const { app, BrowserWindow } = require('electron');
+    const { app, BrowserWindow, ipcMain } = require('electron');
     const { readFileSync, writeFileSync } = require('node:fs');
+    const { deserialize } = require('node:v8');
     const { dirname } = require('node:path');
     const manifest = process.argv.at(-1);
-    const { html, result, clips, duckGainDb } = JSON.parse(readFileSync(manifest));
+    const { html, preload, result, packets, duckGainDb, expectedDecodes } = deserialize(readFileSync(manifest));
     app.setPath('userData', dirname(manifest));
     app.whenReady().then(async () => {
-      const window = new BrowserWindow({ show: false, webPreferences: { backgroundThrottling: false } });
+      const window = new BrowserWindow({ show: false, webPreferences: { preload, sandbox: true, backgroundThrottling: false } });
       await window.loadFile(html);
-      const bytes = await window.webContents.executeJavaScript('(' + String(async (clips, duckGainDb) => {
+      const page = window.webContents;
+      let nextId = 0;
+      const call = (method, ...args) => new Promise((resolve, reject) => {
+        const id = ++nextId;
+        ipcMain.once('linetest:offscreen:reply', (_, reply) => {
+          if (reply.ok && reply.id === id) resolve(reply.value);
+          else reject(new Error(reply.error || '回执编号错误'));
+        });
+        page.send('linetest:offscreen:call', { id, method, args });
+      });
+      const png = await page.executeJavaScript('(' + String(() => {
         let mixed;
+        let decodes = 0;
+        const decode = OfflineAudioContext.prototype.decodeAudioData;
+        OfflineAudioContext.prototype.decodeAudioData = function (bytes) {
+          decodes++;
+          return decode.call(this, bytes);
+        };
         const render = OfflineAudioContext.prototype.startRendering;
         OfflineAudioContext.prototype.startRendering = async function () {
           mixed = await render.call(this);
           return mixed;
         };
-        const encoder = globalThis.__linetestOffscreen;
-        await encoder.encodeMp4WebCodecs({
-          widthPx: 320, heightPx: 180, fpsNumerator: 10, fpsDenominator: 1,
-          totalFrames: 25, hasAudio: true, duckGainDb,
-        });
-        // 先上传所有视频帧，再按宿主的实际上传顺序传入音频。
+        window.readTestMix = () => {
+          const output = new Float32Array(mixed.length * 2);
+          const [left, right] = [mixed.getChannelData(0), mixed.getChannelData(1)];
+          for (let i = 0; i < mixed.length; i++) {
+            output[2 * i] = left[i];
+            output[2 * i + 1] = right[i];
+          }
+          return { decodes, bytes: new Uint8Array(output.buffer) };
+        };
         const canvas = document.createElement('canvas');
         canvas.width = 320;
         canvas.height = 180;
-        await encoder.addVideoFrame(0, canvas.toDataURL().split(',')[1]);
-        for (let index = 1; index < 25; index++) await encoder.addVideoFrame(index);
-        for (const [clip, wav] of clips) await encoder.addAudioClip(clip, wav);
-        if (!await encoder.finishMp4() || !mixed) throw new Error('离屏编码未产出混音');
-        const output = new Float32Array(mixed.length * 2);
-        const [left, right] = [mixed.getChannelData(0), mixed.getChannelData(1)];
-        for (let i = 0; i < mixed.length; i++) {
-          output[2 * i] = left[i];
-          output[2 * i + 1] = right[i];
-        }
-        return new Uint8Array(output.buffer);
-      }) + ')(' + JSON.stringify(clips) + ',' + JSON.stringify(duckGainDb) + ')');
+        return canvas.toDataURL().split(',')[1];
+      }) + ')()');
+      await call('encodeMp4WebCodecs', { widthPx: 320, heightPx: 180, fpsNumerator: 10,
+        fpsDenominator: 1, totalFrames: 25, hasAudio: true, duckGainDb });
+      await call('addVideoFrame', 0, png);
+      for (let index = 1; index < 25; index++) await call('addVideoFrame', index);
+      for (const packet of packets) await call(...packet);
+      if (!await call('finishMp4')) throw new Error('离屏编码未产出混音');
+      const { bytes, decodes } = await page.executeJavaScript('window.readTestMix()');
+      if (decodes !== expectedDecodes) throw new Error('实际解码次数 ' + decodes + '，预期 ' + expectedDecodes);
       writeFileSync(result, bytes);
       app.exit(0);
     }).catch(error => { console.error(error); app.exit(1); });
@@ -577,6 +611,91 @@ it.skipIf(!ffmpeg)(
       ] as const)
         expect(pcm.readFloatLE(frame * 8 + 4)).toBeCloseTo(0.25 * gain, 6);
       await expectWebCodecsPcm(root, await audioInputs(work, prepared, root, signal), -12, pcm);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  25_000,
+);
+
+it.skipIf(!ffmpeg)(
+  '原声尾部可拉回，非整样本切点前后 PCM 连续且共享录音仅上传解码一次',
+  async () => {
+    if (!ffmpeg) return;
+    const root = mkdtempSync(join(tmpdir(), 'lt-voice-sample-cut-'));
+    try {
+      const work = mixWork({ voiceSolo: true });
+      const track = work.tracks.find((t) => t.kind === 'voice');
+      const voice = track?.clips[0];
+      const payload = voice?.takes[0]?.payload;
+      const asset = work.assets.find((a) => a.id === 'voice');
+      if (!track || !voice || payload?.kind !== 'narration' || !asset) throw Error('缺少旁白夹具');
+      delete track.gainDb;
+      const endTick = 150_000;
+      voice.range = { startTick: 0, endTick };
+      const sample = (i: number) => (i % 8_191) + 1;
+      const wav = pcmWav(1, 1_100_000, sample);
+      asset.durationTicks = 1_375_000;
+      mkdirSync(join(root, 'assets'));
+      writeFileSync(join(root, asset.location.path), wav);
+      const signal = new AbortController().signal;
+      const input = async (doc: WorkDocument) => audioInputs(doc, await prepare(doc), root, signal);
+      const render = async (doc: WorkDocument) =>
+        renderPcm(ffmpeg, audioArgs(await input(doc), undefined));
+      for (const origin of [0, 1]) {
+        if (origin) payload.sourceRange = { startTick: origin, endTick: origin + endTick };
+        const whole = await render(work);
+        expect(whole.length).toBe(120_000 * 8);
+        const trim = (doc: WorkDocument, end: number) =>
+          executeWorkCommand(doc, {
+            type: 'trim_clip',
+            clipId: voice.id,
+            range: { startTick: 0, endTick: end },
+          });
+        expect((await render(trim(trim(work, 30_002), endTick))).equals(whole)).toBe(true);
+        const split = executeWorkCommand(work, {
+          type: 'split_clip',
+          clipId: voice.id,
+          atTick: 30_002,
+          newClipId: 'right',
+        });
+        const inputs = await input(split);
+        const plans = inputs.map(({ clip }) => scheduleClip(clip, 0));
+        expect(Math.ceil((plans[0]?.duration ?? 0) * 48_000)).toBe(24_002);
+        const right = plans[1];
+        if (!right) throw Error('缺少切点后的旁白计划');
+        expect(right.start).toBe(24_002 / 48_000);
+        expect(right.offset).toBe((origin + 24_002) / 48_000);
+        const pcm = renderPcm(ffmpeg, audioArgs(inputs, undefined));
+        expect(pcm.equals(whole)).toBe(true);
+        expect(pcm.readFloatLE(24_002 * 8)).toBe(sample(origin + 24_002) / 32_768);
+        // 窗口从切点前两刻度开始，左段最后两个样本仍属于这次区间导出。
+        for (const start of [0.5, (7 * 1001) / 30_000]) {
+          const window = sliceAudioInputsForWindow(inputs, start, 1);
+          const expected = whole.subarray(Math.round(start * 48_000) * 8, 48_000 * 8);
+          expect(renderPcm(ffmpeg, audioArgs(window, undefined)).equals(expected)).toBe(true);
+        }
+        if (origin) {
+          const chunks: Uint8Array[] = [];
+          const ids: number[] = [];
+          await uploadAudioClips(
+            inputs,
+            async (method, ...args) => {
+              if (method === 'loadAudioSourceChunk' && args[2] instanceof Uint8Array)
+                chunks.push(args[2].slice());
+              if (method === 'addAudioClip' && typeof args[1] === 'number') ids.push(args[1]);
+            },
+            signal,
+          );
+          expect(chunks.map((c) => c.byteLength)).toEqual([
+            2 * 1024 * 1024,
+            wav.length - 2 * 1024 * 1024,
+          ]);
+          expect(Buffer.concat(chunks).equals(wav)).toBe(true);
+          expect(ids).toEqual([0, 0]);
+          await expectWebCodecsPcm(root, inputs, 0, pcm);
+        }
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

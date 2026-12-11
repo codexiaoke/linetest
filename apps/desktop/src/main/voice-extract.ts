@@ -1,5 +1,5 @@
 import { lstatSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { AssetRecord, WorkCommand, WorkDocument } from '@linetest/contracts';
@@ -18,6 +18,7 @@ import {
   detectUnsupportedCodecError,
   runFfmpegProcess,
 } from './media-analysis/ffmpeg-runner.js';
+import { STEREO_MIX_FILTER } from './media-exporter.js';
 import { MediaAnalysisError } from './media-analysis/types.js';
 import { sha256 } from './scene-files.js';
 import { wavFileDuration } from './wav.js';
@@ -25,6 +26,9 @@ import type { WorkEditor } from './work-editor.js';
 
 /** 宿主抽取原声的正式归档前缀，供分析队列识别派生资产。 */
 export const VOICE_EXTRACT_PREFIX = 'assets/voice-extract-';
+
+// 抽取结果须整份交给归档或修改卡；512 MiB 可容纳约 93 分钟单声道或 46 分钟立体声。
+const MAX_VOICE_BYTES = 512 * 1024 * 1024;
 
 type WorkAssets = Pick<WorkDocument, 'assets'>;
 
@@ -45,44 +49,55 @@ export async function extractVideoVoice(
     const temp = await mkdtemp(join(tmpdir(), 'linetest-voice-extract-'));
     try {
       const wav = join(temp, 'voice.wav');
-      const run = await runFfmpegProcess(
-        ffmpeg,
-        [
-          ...ANALYSIS_INPUT_ARGS,
-          '-format_whitelist',
-          ANALYSIS_FORMATS,
-          '-i',
-          path,
-          '-map',
-          '0:a:0',
-          '-map_metadata',
-          '-1',
-          // 以视频时间零点对齐首样本，音轨晚入时保留前导静音。
-          '-af',
-          `aresample=${AUDIO_MIX_SAMPLE_RATE}:async=1:first_pts=0`,
-          '-ac',
-          '2',
-          '-c:a',
-          'pcm_s16le',
-          '-fflags',
-          '+bitexact',
-          '-f',
-          'wav',
-          '-n',
-          wav,
-        ],
-        { signal },
-      );
-      if (run.exitCode !== 0) {
-        const log = run.stderrHead + '\n' + run.stderrTail;
+      const input = [
+        ...ANALYSIS_INPUT_ARGS,
+        '-format_whitelist',
+        ANALYSIS_FORMATS,
+        '-i',
+        path,
+        '-map',
+        '0:a:0',
+      ];
+      const runAudio = async (args: string[], onStderrLine?: (line: string) => void) => {
+        const result = await runFfmpegProcess(ffmpeg, [...input, ...args], {
+          signal,
+          ...(onStderrLine && { onStderrLine }),
+        });
+        if (result.exitCode === 0) return;
+        const log = result.stderrHead + '\n' + result.stderrTail;
         if (/^Stream map .* matches no streams/m.test(log))
           throw new Error('该视频素材没有音轨，无法抽取原声');
         throw (
           detectUnsupportedCodecError(log, 'audio') ??
           new MediaAnalysisError('FFMPEG_FAILED', '视频原声音轨解码失败')
         );
-      }
+      };
+      // 首个解码帧给出实际声道数。单声道和立体声保持原幅，多声道沿用成片的扬声器矩阵。
+      let channels = 0;
+      await runAudio(['-af', 'ashowinfo', '-frames:a', '1', '-f', 'null', '-'], (line) => {
+        const count = /^\[Parsed_ashowinfo_.*?\bchannels:(\d+)/.exec(line);
+        if (count) channels = Number(count[1]);
+      });
+      if (!channels) throw new Error('无法识别视频原声音轨的声道数');
+      const resample = `aresample=${AUDIO_MIX_SAMPLE_RATE}:async=1:first_pts=0`;
+      await runAudio([
+        '-map_metadata',
+        '-1',
+        // 以视频时间零点对齐首样本，音轨晚入时保留前导静音。
+        '-af',
+        channels > 2 ? resample + ',' + STEREO_MIX_FILTER : resample,
+        '-c:a',
+        'pcm_s16le',
+        '-fflags',
+        '+bitexact',
+        '-f',
+        'wav',
+        '-n',
+        wav,
+      ]);
       await verifyUnchanged();
+      if ((await stat(wav)).size > MAX_VOICE_BYTES)
+        throw new Error('抽取的原声超过 512 MiB，请缩短视频后再试');
       const durationTicks = wavFileDuration(wav);
       const bytes = await readFile(wav, { signal });
       return { bytes, durationTicks, sha256: sha256(bytes), licenseStatus: video.licenseStatus };
@@ -138,24 +153,26 @@ export function archiveVoiceExtract(
   const { repo } = editor;
   const before = repo.work;
   const { asset, bytes } = prepareVoiceExtract(before, voice);
-  const commands = placement?.(asset) ?? [];
-  if (!bytes) {
-    editor.command(commands);
-    return asset;
-  }
+  const commands: WorkCommand[] = bytes ? [{ type: 'register_asset', asset }] : [];
+  commands.push(...(placement?.(asset) ?? []));
   const path = workPath(repo.directory, asset.location.path);
   let created = false;
   try {
-    editor.command([{ type: 'register_asset', asset }, ...commands], () => {
+    editor.command(commands, () => {
       const stat = lstatSync(path, { throwIfNoEntry: false });
       if (stat) {
-        if (!stat.isFile() || stat.nlink !== 1 || sha256(readFileSync(path)) !== asset.sha256)
+        if (
+          !stat.isFile() ||
+          stat.nlink !== 1 ||
+          stat.size !== voice.bytes.length ||
+          sha256(readFileSync(path)) !== asset.sha256
+        )
           throw new Error('原声归档路径已被其他内容占用');
         return;
       }
-      if (sha256(bytes) !== asset.sha256) throw new Error('抽取的原声内容指纹已变化');
+      if (sha256(voice.bytes) !== asset.sha256) throw new Error('抽取的原声内容指纹已变化');
       mkdirSync(dirname(path), { recursive: true });
-      createFileAtomic(path, bytes);
+      createFileAtomic(path, voice.bytes);
       created = true;
     });
   } catch (error) {

@@ -279,8 +279,16 @@ it('共享录音的旁白 J-cut 最多提前到源头，L-cut 可延长至源尾
   });
 });
 
-it('旁白短取段在切点前已结束，L-cut 保留原有静音尾部', async () => {
-  const plan = await audioPlan(18_000, 15_000, 180_000, 'voice', 60_000, true, 30_000);
+it.each(['media', 'narration'])('%s 短取段在切点前已结束，L-cut 保留原有静音尾部', async (kind) => {
+  const plan = await audioPlan(
+    18_000,
+    15_000,
+    180_000,
+    'voice',
+    60_000,
+    kind === 'narration',
+    30_000,
+  );
   expect(plan[0]).toMatchObject({
     durationSeconds: 1,
     sourceStartSeconds: 0.25,

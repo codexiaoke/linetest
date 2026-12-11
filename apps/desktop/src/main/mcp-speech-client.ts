@@ -9,6 +9,8 @@ export interface McpSpeechConfig {
   readonly command: string;
   readonly args: readonly string[];
   readonly toolName: string;
+  /** 本地识别在取消或超时时直接回收模型进程，配音继续使用现有取消通知。 */
+  readonly purpose?: 'recognition';
   readonly voice?: string | undefined;
   readonly processing?: string | undefined;
   readonly language?: string | undefined;
@@ -154,19 +156,72 @@ export class McpSpeechClient {
   }
 
   /** 串行执行指定 MCP 工具，默认超时 5 分钟以覆盖本地大模型冷启动与推理。 */
-  callTool(
+  async callTool(
     toolName: string,
     args: Record<string, unknown>,
     signal?: AbortSignal,
     timeoutMs = 300_000,
-  ): Promise<Record<string, unknown>> {
-    if (signal?.aborted) return Promise.reject(mcpAbortError(signal));
-    const task = this.queue.then(() => this.runToolCall(toolName, args, signal, timeoutMs));
+  ) {
+    return extractToolPayload(await this.callToolRaw(toolName, args, signal, timeoutMs));
+  }
+
+  /** 返回原始 MCP 响应，由识别协议解析结构化内容、文本 JSON 和服务错误。 */
+  callToolRaw(
+    toolName: string,
+    args: Record<string, unknown>,
+    signal?: AbortSignal,
+    timeoutMs = 300_000,
+  ) {
+    return this.enqueue('tools/call', { name: toolName, arguments: args }, signal, timeoutMs);
+  }
+
+  /** 连接测试与识别共用握手和串行队列，列举工具不会触发推理。 */
+  listTools(signal: AbortSignal, timeoutMs = 30_000, cursor?: string) {
+    return this.enqueue('tools/list', cursor ? { cursor } : {}, signal, timeoutMs);
+  }
+
+  private enqueue(
+    method: string,
+    params: Record<string, unknown>,
+    signal: AbortSignal | undefined,
+    timeoutMs: number,
+  ) {
+    if (signal?.aborted) return Promise.reject(this.abortError(signal));
+    const task = this.queue.then(async () => {
+      if (this.disposed) throw new Error('本地 MCP 语音客户端已关闭');
+      if (signal?.aborted) throw this.abortError(signal);
+      const recognition = this.config.purpose === 'recognition';
+      // 识别预算包含冷启动握手。只有实际占用进程的请求才可以回收它。
+      const deadline = recognition ? AbortSignal.timeout(timeoutMs) : undefined;
+      const active =
+        deadline && signal ? AbortSignal.any([signal, deadline]) : (deadline ?? signal);
+      try {
+        await this.ensureConnected(active, recognition ? timeoutMs : 30_000);
+        if (active?.aborted) throw this.abortError(active);
+        return await this.request(method, params, active, timeoutMs);
+      } catch (error) {
+        if (
+          recognition &&
+          (active?.aborted || (error instanceof Error && error.name === 'TimeoutError'))
+        ) {
+          this.teardown(new Error('识别调用中止'));
+          if (deadline?.aborted)
+            throw Object.assign(new Error('本地 MCP 识别调用超时'), { name: 'TimeoutError' });
+        }
+        throw error;
+      }
+    });
     this.queue = task.then(
       () => undefined,
       () => undefined,
     );
-    return task;
+    if (!signal || this.config.purpose !== 'recognition') return task;
+    // 排队期间取消也应立即释放该调用的临时 WAV，无需等待前一个服务请求结束。
+    return new Promise<unknown>((resolve, reject) => {
+      const cancel = () => reject(this.abortError(signal));
+      signal.addEventListener('abort', cancel, { once: true });
+      void task.then(resolve, reject).finally(() => signal.removeEventListener('abort', cancel));
+    });
   }
 
   /** 调用配置的配音工具生成单段 WAV，读取后立即清理临时目录。 */
@@ -209,26 +264,13 @@ export class McpSpeechClient {
     this.teardown(new Error('本地 MCP 语音客户端已关闭'));
   }
 
-  private async runToolCall(
-    toolName: string,
-    args: Record<string, unknown>,
-    signal?: AbortSignal,
-    timeoutMs = 300_000,
-  ): Promise<Record<string, unknown>> {
-    if (this.disposed) throw new Error('本地 MCP 语音客户端已关闭');
-    if (signal?.aborted) throw mcpAbortError(signal);
-    await this.ensureConnected(signal);
-    if (signal?.aborted) throw mcpAbortError(signal);
-    const raw = await this.request(
-      'tools/call',
-      { name: toolName, arguments: args },
-      signal,
-      timeoutMs,
-    );
-    return extractToolPayload(raw);
+  private abortError(signal?: AbortSignal): Error {
+    if (this.config.purpose === 'recognition' && signal?.reason?.name !== 'TimeoutError')
+      return new Error('语音识别已取消');
+    return mcpAbortError(signal);
   }
 
-  private ensureConnected(signal?: AbortSignal): Promise<void> {
+  private ensureConnected(signal: AbortSignal | undefined, timeoutMs: number): Promise<void> {
     if (this.initialized && this.child && !this.child.killed && this.child.exitCode === null) {
       return this.initialized;
     }
@@ -243,7 +285,7 @@ export class McpSpeechClient {
           clientInfo: { name: 'linetest', version: '0.1.0' },
         },
         signal,
-        30_000,
+        timeoutMs,
       );
       this.notify('notifications/initialized', {});
     })().catch((cause: unknown) => {
@@ -298,7 +340,7 @@ export class McpSpeechClient {
       } catch {
         continue;
       }
-      if (typeof msg.id !== 'number') continue;
+      if (!msg || typeof msg.id !== 'number') continue;
       const entry = this.pending.get(msg.id);
       if (!entry) continue;
       this.pending.delete(msg.id);
@@ -338,13 +380,13 @@ export class McpSpeechClient {
         if (!entry) return;
         this.pending.delete(id);
         clearTimeout(entry.timer);
-        const reasonError = mcpAbortError(signal);
+        const reasonError = this.abortError(signal);
         // 遵循 MCP 标准发送取消通知，促使远端/本地语音服务立即中止当前句推理。
         this.notify('notifications/cancelled', { requestId: id, reason: reasonError.message });
         reject(reasonError);
       };
       if (signal?.aborted) {
-        reject(mcpAbortError(signal));
+        reject(this.abortError(signal));
         return;
       }
       const timer = setTimeout(() => {
@@ -386,7 +428,7 @@ export class McpSpeechClient {
       // 忽略已关闭流
     }
     if (child.exitCode === null && !child.killed) {
-      child.kill('SIGTERM');
+      child.kill(this.config.purpose === 'recognition' ? 'SIGKILL' : 'SIGTERM');
     }
   }
 }

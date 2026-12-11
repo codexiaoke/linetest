@@ -43,6 +43,7 @@ import {
   readAssetBytes,
 } from './asset-ingest.js';
 import { alignVoiceClipWithAsr } from './asr-align.js';
+import { transcriptToNarrationWords } from './asr-protocol.js';
 import { writeFileAtomic } from './atomic-fs.js';
 import { synthesizeBgmPreset } from './bgm-synth.js';
 import { synthesizeSfxPreset } from './sfx-synth.js';
@@ -74,6 +75,11 @@ import {
   type WorkDomainPort,
 } from './ports.js';
 import { SessionLog } from './session-log.js';
+import {
+  SpeechRecognitionService,
+  type SpeechRecognitionDependencies,
+} from './speech-recognition.js';
+import { resolveSavedSpeechRecognitionConfig } from './speech-recognition-config.js';
 import { SpeechService, withoutSpeechProfile, withSavedSpeechProfile } from './speech-service.js';
 import { AgentChannelCatalog, isMissingPresetAgent } from './agent-channel-catalog.js';
 import { WorkMediaSession } from './work-media-session.js';
@@ -142,6 +148,8 @@ interface HostOptions {
   pluginFetch?: typeof fetch;
   /** 试听与旁白共用网关，测试可注入网络或本机合成替身。 */
   speechGateway?: SpeechGatewayDependencies;
+  /** 语音识别服务的可替换测试替身（如无随包 FFmpeg 时的 WAV 准备器与短超时）。 */
+  speechRecognition?: SpeechRecognitionDependencies;
   ttsSynthesizer?: TtsSynthesizer;
   authorizedSources?: (workDir: string) => readonly string[];
   bridgeEntry?: string;
@@ -200,6 +208,8 @@ const APP_REQUEST_TYPES = [
   'save_speech_profile',
   'delete_speech_profile',
   'set_active_speech_profile',
+  'save_speech_recognition',
+  'test_speech_recognition',
   'create_course_episode',
   'save_course_style_template',
   'scan_course_provenance',
@@ -232,6 +242,7 @@ export class WorkbenchHostController {
   private updateCheck: AbortController | undefined;
   private skillsState: DirectorSkillsState;
   readonly pluginHost: PluginHost;
+  private readonly speechRecognition: SpeechRecognitionService;
   private preferences: AppConfig;
   private readonly listeners = new Set<(snapshot: WorkbenchSnapshot) => void>();
   private readonly presetAudio = new Map<string, { mimeType: 'audio/wav'; bytes: Uint8Array }>();
@@ -273,6 +284,13 @@ export class WorkbenchHostController {
       ...(options.ttsSynthesizer && { ttsSynthesizer: options.ttsSynthesizer }),
     });
     this.pluginHost = new PluginHost(this.preferences.plugins, options.pluginFetch);
+    this.speechRecognition = new SpeechRecognitionService({
+      config: () => this.preferences,
+      pluginHost: this.pluginHost,
+      shutdown: this.shutdown.signal,
+      onStateChange: this.broadcast,
+      ...(options.speechRecognition && { dependencies: options.speechRecognition }),
+    });
     this.agents = new AgentChannelCatalog({
       configDir: this.config.configDir,
       legacyConfigs: this.preferences.agentConfigCache,
@@ -314,6 +332,7 @@ export class WorkbenchHostController {
     const editorView = editor?.view();
     if (opened && editorView?.status === 'base') opened.mediaSession.mayHavePreview = false;
     const view = editorView ?? { status: 'empty' as const };
+    const plugins = this.pluginHost.summaries();
     return WorkbenchSnapshotSchema.parse({
       appVersion: this.appVersion,
       desktopPrefs: this.preferences.desktopPrefs,
@@ -346,12 +365,13 @@ export class WorkbenchHostController {
       detectedAgents: this.agents.detectedAgents,
       agentAvailability: this.agents.availabilitySnapshot(),
       agentConfigs: this.agents.configs,
-      plugins: this.pluginHost.summaries(),
+      plugins,
       speechProfiles: this.preferences.speechProfiles.map(summarizeSpeechProfile),
       activeSpeechProfileId: this.preferences.activeSpeechProfileId ?? null,
       ...(this.speechMigrationWarning
         ? { speechMigrationWarning: this.speechMigrationWarning }
         : {}),
+      speechRecognition: this.speechRecognition.summary(plugins),
       session: editor?.log.state ?? {
         connection: { status: 'disconnected' },
         messages: [],
@@ -787,16 +807,8 @@ export class WorkbenchHostController {
   ) {
     const { editor } = current;
     const { clipId } = saveRecordedVoiceClip(editor, req);
-    // 本地 MCP 配音插件没有 ASR；只调用明确启用且已配置的词级转写服务。
-    if (
-      !req.autoAlign ||
-      !this.pluginHost
-        .summaries()
-        .some(
-          ({ id, enabled, configured }) => id === OPENAI_SPEECH_PLUGIN_ID && enabled && configured,
-        )
-    )
-      return;
+    // 仅在当前语音识别后端（本地 MCP 或云端 OpenAI 兼容插件）已配置时自动发起词级对齐。
+    if (!req.autoAlign || !this.speechRecognition.summary().configured) return;
     try {
       await this.alignVoice(current, { type: 'align_voice_asr', clipId, detectSilences: true });
     } catch {
@@ -820,7 +832,17 @@ export class WorkbenchHostController {
       before,
       repo.directory,
       req.clipId,
-      (audio, signal) => this.pluginHost.alignAudio(audio, signal, req.pluginId),
+      async (audio, alignSignal) => {
+        if (req.pluginId) {
+          return this.pluginHost.alignAudio(audio, alignSignal, req.pluginId);
+        }
+        const transcript = await this.speechRecognition.transcribe(
+          { kind: 'bytes', filename: audio.filename, bytes: audio.bytes },
+          { pronunciationDict: before.pronunciationDict },
+          alignSignal,
+        );
+        return transcriptToNarrationWords(transcript);
+      },
       {
         signal,
         ...(req.detectSilences === undefined ? {} : { detectSilences: req.detectSilences }),
@@ -1356,6 +1378,12 @@ export class WorkbenchHostController {
     const nextPlugins = this.pluginHost.mergeSettings(req.pluginId, req.enabled, req.settings);
     this.writeConfig({ ...this.preferences, plugins: nextPlugins });
     this.pluginHost.reload(nextPlugins);
+    if (
+      req.pluginId === OPENAI_SPEECH_PLUGIN_ID &&
+      this.preferences.speechRecognition.driver === 'openai_plugin'
+    ) {
+      this.speechRecognition.onConfigChanged();
+    }
     const nextTools = this.pluginHost
       .listAgentTools()
       .map((t) => t.name)
@@ -1471,6 +1499,22 @@ export class WorkbenchHostController {
           req.profileId === null ? null : this.speech.requireProfile(req.profileId).id;
         this.writeConfig(next);
         this.broadcast();
+        return;
+      }
+      case 'save_speech_recognition': {
+        const previous = this.preferences.speechRecognition;
+        const next = resolveSavedSpeechRecognitionConfig(previous, req.config, (text) =>
+          this.pluginHost.redactSecrets(text),
+        );
+        this.writeConfig({ ...this.preferences, speechRecognition: next });
+        if (JSON.stringify(previous) !== JSON.stringify(next)) {
+          this.speechRecognition.onConfigChanged();
+        }
+        this.broadcast();
+        return;
+      }
+      case 'test_speech_recognition': {
+        await this.speechRecognition.testConnection();
         return;
       }
       case 'create_course_episode':
@@ -1799,6 +1843,7 @@ export class WorkbenchHostController {
     this.invalidateUpdateCheck();
     this.shutdown.abort();
     this.speech.disposeMcpClient();
+    this.speechRecognition.dispose();
     this.pluginHost.dispose();
     return this.sequence(async () => {
       try {

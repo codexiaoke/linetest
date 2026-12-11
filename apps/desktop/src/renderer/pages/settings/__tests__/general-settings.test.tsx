@@ -75,12 +75,13 @@ function renderGeneral(snapshot: WorkbenchSnapshot = DEFAULT_SNAPSHOT) {
   };
 }
 
-it('设置侧栏精简为五个分区，通用页整合外观、提醒、更新与折叠高级选项', () => {
+it('设置侧栏包含六个分区，通用页整合外观、提醒、更新与折叠高级选项', () => {
   const { html } = renderGeneral();
   const nav = html.match(/<nav\b[^>]*>(.*?)<\/nav>/)?.[1] ?? '';
-  expect(nav.match(/<button\b/g)).toHaveLength(5);
+  expect(nav.match(/<button\b/g)).toHaveLength(6);
   expect(nav).toMatch(/aria-current="page"[^>]*>.*?<span>通用<\/span>/);
-  for (const label of ['AI 导演', '配音', '扩展能力', '快捷键']) expect(nav).toContain(label);
+  for (const label of ['AI 导演', '配音', '语音识别', '扩展能力', '快捷键'])
+    expect(nav).toContain(label);
   expect(html).toContain('>软件更新</h3>');
   expect(html).toContain('作品库位置');
   expect(html).toContain('~/Movies/Linetest');

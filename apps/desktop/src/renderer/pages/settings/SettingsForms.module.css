@@ -252,3 +252,9 @@
     grid-template-columns: 1fr;
   }
 }
+
+.recognitionError {
+  composes: formError;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

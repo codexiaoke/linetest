@@ -4,6 +4,7 @@ import type { UiTheme, WorkbenchSnapshot } from '@linetest/contracts';
 import {
   AiChat02Icon,
   ArrowLeft01Icon,
+  AudioWave01Icon,
   KeyboardIcon,
   Mic01Icon,
   PuzzleIcon,
@@ -16,12 +17,14 @@ import { ExportSettings } from './ExportSettings';
 import { GeneralSettings } from './GeneralSettings';
 import { PluginSettings, settingsPlugins } from './PluginSettings';
 import { SpeechProfileSettings } from './SpeechProfileSettings';
+import { SpeechRecognitionSettings } from './SpeechRecognitionSettings';
 import s from './SettingsPage.module.css';
 
 const SECTIONS = [
   { id: 'general', label: '通用', icon: Settings02Icon },
   { id: 'agent', label: 'AI 导演', icon: AiChat02Icon },
   { id: 'speech', label: '配音', icon: Mic01Icon },
+  { id: 'recognition', label: '语音识别', icon: AudioWave01Icon },
   { id: 'plugins', label: '扩展能力', icon: PuzzleIcon },
   { id: 'shortcuts', label: '快捷键', icon: KeyboardIcon },
 ] as const;
@@ -127,6 +130,13 @@ export function SettingsPage({
                 profiles={snapshot.speechProfiles}
                 activeProfileId={snapshot.activeSpeechProfileId}
                 migrationWarning={snapshot.speechMigrationWarning}
+                send={send}
+              />
+            )}
+            {tab === 'recognition' && (
+              <SpeechRecognitionSettings
+                recognition={snapshot.speechRecognition}
+                onOpenPluginSettings={() => void navigate('../plugins', { relative: 'path' })}
                 send={send}
               />
             )}

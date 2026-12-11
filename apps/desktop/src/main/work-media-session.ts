@@ -300,7 +300,7 @@ export class WorkMediaSession {
    * 同一“素材 ID + sha256 + 物理身份五元组”的并发请求与代理生成复用同一独立句柄哈希任务；
    * 共享哈希仅随 this.signal（作品关闭/切换）中止，单个请求中止只停止等待而不打断共享哈希。
    */
-  private async verifyAssetIdentity(
+  async verifyAssetIdentity(
     asset: AssetRecord,
     identity: FileIdentity,
     requestSignal?: AbortSignal,

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readFile, rename, rm } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm } from 'node:fs/promises';
+import { basename, join } from 'node:path';
 import { AssetUnderstandingSchema, type AssetUnderstanding } from '@linetest/contracts';
 import { workPath } from './acp-policy.js';
 import { writeFileAtomic } from './atomic-fs.js';
@@ -14,20 +14,45 @@ export const ANALYZER_REVISION = 1;
 export class AssetAnalysisCache {
   constructor(private readonly directory: string) {}
 
-  private path(sha: string, file = '') {
-    return workPath(this.directory, join('.linetest/analysis', sha.slice(0, 16), file));
+  private path(name: string, file = '') {
+    return workPath(this.directory, join('.linetest/analysis', name, file));
   }
 
-  /** 在同卷暂存整组关键帧，成功后才发布；中断不会留下可命中的半份结果。 */
-  async stage(sha: string) {
-    const parent = dirname(this.path(sha));
+  /** 碰撞后完整指纹目录优先，即使占用短前缀的老缓存后来被移除也能命中。 */
+  private async name(sha: string) {
+    try {
+      await lstat(this.path(sha));
+      return sha;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      return sha.slice(0, 16);
+    }
+  }
+
+  /** 作品打开时回收上次中断的同卷暂存目录，保留正式缓存。 */
+  async cleanStaging() {
+    const parent = this.path('');
+    const entries = await readdir(parent, { withFileTypes: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      },
+    );
+    for (const entry of entries)
+      if (entry.isDirectory() && entry.name.startsWith('.building-'))
+        await rm(this.path(entry.name), { recursive: true, force: true });
+  }
+
+  /** 在作品内独占暂存派生文件；只有完成核验的理解结果会从这里整体发布。 */
+  async stage() {
+    const parent = this.path('');
     await mkdir(parent, { recursive: true });
     return mkdtemp(join(parent, '.building-'));
   }
 
   /** 打开缓存文件时拒绝链接和非常规文件，防止把作品外文件带进图片回执。 */
-  private async read(sha: string, file: string) {
-    const path = this.path(sha, file);
+  private async read(name: string, file: string) {
+    const path = this.path(name, file);
     const before = await lstat(path);
     if (!before.isFile() || before.nlink !== 1) throw new Error('理解缓存文件身份无效');
     const handle = await open(
@@ -59,23 +84,36 @@ export class AssetAnalysisCache {
   }
 
   async frame(sha: string, key: AssetUnderstanding['keyframes'][number]) {
-    const bytes = await this.read(sha, key.file);
+    const bytes = await this.read(await this.name(sha), key.file);
     if (createHash('sha256').update(bytes).digest('hex') !== key.sha256)
       throw new Error('关键帧指纹不符');
     parseJpegDimensions(bytes);
     return bytes;
   }
 
-  async load(sha: string, kind: string, signal: AbortSignal) {
+  private async manifest(name: string): Promise<unknown> {
+    return JSON.parse((await this.read(name, 'understanding.json')).toString());
+  }
+
+  private foreign(data: unknown, sha: string) {
+    return (
+      typeof data === 'object' &&
+      data !== null &&
+      'sha256' in data &&
+      typeof data.sha256 === 'string' &&
+      /^[a-f0-9]{64}$/.test(data.sha256) &&
+      data.sha256 !== sha
+    );
+  }
+
+  /** 重算只清理本指纹的缓存；同前缀的其他内容即使版本过旧也保留。 */
+  async load(sha: string, kind: string, signal: AbortSignal, invalidate = false) {
+    const name = await this.name(sha);
     try {
-      const result = AssetUnderstandingSchema.parse(
-        JSON.parse((await this.read(sha, 'understanding.json')).toString()),
-      );
-      if (
-        result.sha256 !== sha ||
-        result.kind !== kind ||
-        result.analyzerRevision !== ANALYZER_REVISION
-      )
+      const data = await this.manifest(name);
+      if (this.foreign(data, sha)) return undefined;
+      const result = AssetUnderstandingSchema.parse(data);
+      if (invalidate || result.kind !== kind || result.analyzerRevision !== ANALYZER_REVISION)
         throw new Error('理解缓存过期');
       for (const key of result.keyframes) {
         signal.throwIfAborted();
@@ -87,7 +125,7 @@ export class AssetAnalysisCache {
       // 暂时性磁盘/权限错误交给重试；只丢弃可重建的坏缓存。
       const code = (error as NodeJS.ErrnoException).code;
       if (code && !['ENOENT', 'ENOTDIR', 'ELOOP'].includes(code)) throw error;
-      await rm(this.path(sha), { recursive: true, force: true });
+      await rm(this.path(name), { recursive: true, force: true });
       return undefined;
     }
   }
@@ -101,11 +139,22 @@ export class AssetAnalysisCache {
     if (keyframesDir) await rename(keyframesDir, join(staging, 'keyframes'));
     this.write(join(staging, 'understanding.json'), result, signal);
     signal.throwIfAborted();
-    await rename(staging, this.path(result.sha256));
+    const prefix = result.sha256.slice(0, 16);
+    const data = await this.manifest(prefix).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== 'ENOENT') throw error;
+      return undefined;
+    });
+    const name = this.foreign(data, result.sha256) ? result.sha256 : prefix;
+    signal.throwIfAborted();
+    await rename(staging, this.path(name));
   }
 
-  update(result: AssetUnderstanding, signal: AbortSignal) {
-    this.write(this.path(result.sha256, 'understanding.json'), result, signal);
+  async update(result: AssetUnderstanding, signal: AbortSignal) {
+    const name = await this.name(result.sha256);
+    // 更新既有结果不能占用别的指纹的目录。
+    if (this.foreign(await this.manifest(name), result.sha256))
+      throw new Error('理解缓存指纹已变化');
+    this.write(this.path(name, 'understanding.json'), result, signal);
   }
 
   private write(path: string, result: AssetUnderstanding, signal: AbortSignal) {

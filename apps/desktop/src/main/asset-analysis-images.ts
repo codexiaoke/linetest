@@ -11,7 +11,7 @@ import type { AssetAnalysisCache } from './asset-analysis-cache.js';
 
 const run = promisify(execFile);
 
-/** 旧登记可能缺时长，按同一已校验原片探测，不必等待后台镜头切分。 */
+/** 分析完成前优先探测真实视频轨；容器时长可能还含有画面结束后的音频。 */
 async function sourceDuration(ffmpeg: string, path: string, signal: AbortSignal) {
   const probe = await findVerifiedFfprobe(ffmpeg, signal);
   if (!probe) throw new Error('无法确定素材时长');
@@ -24,16 +24,22 @@ async function sourceDuration(ffmpeg: string, path: string, signal: AbortSignal)
       'file',
       '-format_whitelist',
       ANALYSIS_FORMATS,
+      '-select_streams',
+      'V:0',
       '-show_entries',
-      'format=duration',
+      'stream=duration:format=duration',
       '-of',
-      'csv=p=0',
+      'default=noprint_wrappers=1:nokey=1',
       path,
     ],
     { signal, killSignal: 'SIGKILL', env: probe.env },
   );
-  const duration = Number(stdout.trim());
-  if (!Number.isFinite(duration) || duration <= 0) throw new Error('无法确定素材时长');
+  const duration = stdout
+    .trim()
+    .split(/\s+/)
+    .map(Number)
+    .find((value) => Number.isFinite(value) && value > 0);
+  if (duration === undefined) throw new Error('无法确定素材时长');
   return duration;
 }
 
@@ -49,7 +55,8 @@ export async function extractSourceFrames(
     durationTicks === undefined
       ? await sourceDuration(ffmpeg, path, signal)
       : durationTicks / TICKS_PER_SECOND;
-  if (times.some((time) => time < 0 || time >= duration)) throw new Error('抽帧时间超出素材时长');
+  if (times.some((time) => time < 0 || time >= duration))
+    throw new Error('抽帧时间超出素材画面时长');
   const temp = await mkdtemp(join(tmpdir(), 'linetest-source-frames-'));
   try {
     const frames = [];
@@ -58,6 +65,7 @@ export async function extractSourceFrames(
       const seconds = (tick / TICKS_PER_SECOND).toFixed(9);
       const output = join(temp, i + '.jpg');
       let pts: number | undefined;
+      let lastFrameEnd: number | undefined;
       const result = await runFfmpegProcess(
         ffmpeg,
         [
@@ -97,17 +105,34 @@ export async function extractSourceFrames(
             const match = /^\[Parsed_showinfo_\d+ @ [^\]]+\]\s+n:\s*\d+\s+pts:\s*(-?\d+)/.exec(
               line,
             );
-            if (match && (pts === undefined || Number(match[1]) <= tick)) pts = Number(match[1]);
+            if (match) {
+              const frameTick = Number(match[1]);
+              lastFrameEnd = frameTick + Number(/\bduration:\s*(\d+)/.exec(line)?.[1] ?? 1);
+              if (pts === undefined || frameTick <= tick) pts = frameTick;
+            }
           },
         },
       );
-      if (result.exitCode !== 0 || pts === undefined) throw new Error('无法解码所选素材帧');
+      const beyondLastFrame = time > 0 && (lastFrameEnd === undefined || tick >= lastFrameEnd);
+      // 空输出可被 -abort_on 或 JPEG 编码器报告为非零退出；结合画面末端区分越界与解码失败。
+      if (
+        beyondLastFrame &&
+        /No filtered frames for output stream|Output file is empty/i.test(result.stderrTail)
+      )
+        throw new Error('抽帧时间超出素材画面时长');
+      if (result.exitCode !== 0) throw new Error('无法解码所选素材帧');
+      const bytes = await readFile(output, { signal }).catch((error: NodeJS.ErrnoException) => {
+        // 部分容器只提供音视频总时长。FFmpeg 成功到达 EOF 却没有目标帧，说明时间已越过画面。
+        if (error.code === 'ENOENT' && beyondLastFrame) throw new Error('抽帧时间超出素材画面时长');
+        throw error;
+      });
+      if (pts === undefined) throw new Error('无法解码所选素材帧');
       frames.push({
         requestedSec: time,
         ptsSec: pts / TICKS_PER_SECOND,
         image: {
           mimeType: 'image/jpeg' as const,
-          data: (await readFile(output, { signal })).toString('base64'),
+          data: bytes.toString('base64'),
         },
       });
     }

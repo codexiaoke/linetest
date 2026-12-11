@@ -71,6 +71,7 @@ const publicAnalysisError = z
 export const AssetTranscriptSchema = z.discriminatedUnion('status', [
   z.strictObject({ status: z.literal('done'), result: RecognitionTranscriptSchema }),
   z.strictObject({ status: z.literal('no_audio') }),
+  z.strictObject({ status: z.literal('not_applicable') }),
   z.strictObject({ status: z.literal('not_configured') }),
   z.strictObject({ status: z.literal('awaiting_consent') }),
   z.strictObject({ status: z.literal('failed'), error: publicAnalysisError }),
@@ -139,7 +140,15 @@ export const AssetAnalysisStatusSchema = z
     error: publicAnalysisError.optional(),
     shotCount: z.int().nonnegative(),
     transcriptStatus: z
-      .enum(['done', 'no_audio', 'not_configured', 'awaiting_consent', 'failed'])
+      .enum([
+        'done',
+        'no_audio',
+        'not_applicable',
+        'not_configured',
+        'awaiting_consent',
+        'transcribing',
+        'failed',
+      ])
       .optional(),
     segmentCount: z.int().nonnegative(),
   })

@@ -8,7 +8,7 @@ export async function inspectAssetTool(ctx: ToolContext, input: unknown) {
   const analysis = service?.status(assetId);
   const asset = ctx.work.assets.find((a) => a.id === assetId);
   if (!analysis || !asset || !service) throw new Error('素材未登记或理解服务未就绪');
-  const result = analysis.status === 'done' ? service.understanding(assetId) : undefined;
+  const result = service.understanding(assetId);
   const base = { assetId, analysis, durationTicks: result?.durationTicks ?? asset.durationTicks };
   if (!result) return VideoToolSchemas.inspect_asset.output.parse(base);
   const transcript = result.transcript;

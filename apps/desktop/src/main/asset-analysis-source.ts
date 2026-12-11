@@ -1,71 +1,57 @@
-import { createHash } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { extname, join } from 'node:path';
-import { pipeline } from 'node:stream/promises';
 import type { AssetRecord } from '@linetest/contracts';
-import { hashFileHandle, openRegisteredAssetForRead, sameFileIdentity } from './asset-ingest.js';
+import { workPath } from './acp-policy.js';
+import { openRegisteredAssetForRead, sameFileIdentity } from './asset-ingest.js';
+import type { WorkMediaSession } from './work-media-session.js';
 import { detectUnsupportedCodecError, runFfmpegProcess } from './media-analysis/ffmpeg-runner.js';
 import { findVerifiedFfmpeg } from './ffmpeg-bin.js';
 
-/** 仅宿主可按登记项读取 external 原件。把同一只读句柄的内容固化并校验后才交给按路径重开的 FFmpeg/ASR；
- * 智能体只能提供素材 ID，既拿不到此路径，也不能用路径替换把其他文件送进云端。 */
-export async function withAnalysisSource<T>(
-  directory: string,
-  asset: AssetRecord,
-  signal: AbortSignal,
-  consume: (path: string) => Promise<T>,
-) {
-  const source = await openRegisteredAssetForRead(directory, asset).catch(() => {
-    throw new Error('登记的素材文件无法读取或身份已变化');
-  });
-  try {
-    const temp = await mkdtemp(join(tmpdir(), 'linetest-analysis-source-'));
-    try {
-      const path = join(temp, 'source' + extname(asset.location.path));
-      const hash = createHash('sha256');
-      await pipeline(
-        source.handle.createReadStream({ autoClose: false }),
-        async function* (stream) {
-          for await (const chunk of stream) {
-            hash.update(chunk);
-            yield chunk;
-          }
-        },
-        createWriteStream(path, { flags: 'wx', mode: 0o600 }),
-        { signal },
-      );
-      if (
-        hash.digest('hex') !== asset.sha256 ||
-        !sameFileIdentity(source.identity, await source.handle.stat({ bigint: true }))
-      )
-        throw new Error('登记的素材内容指纹不符或文件已变化');
-      signal.throwIfAborted();
-      return await consume(path);
-    } finally {
-      await rm(temp, { recursive: true, force: true });
-    }
-  } finally {
-    await source.handle.close();
-  }
+/** 正式作品的登记根目录及共享原件身份核验入口。 */
+export interface AnalysisSourceHost {
+  directory: string;
+  mediaSession: Pick<WorkMediaSession, 'verifyAssetIdentity'>;
 }
 
-/** 缓存命中也须核对当前登记原件，不调用解码器。 */
-export async function verifyCachedSource(
-  directory: string,
+/** 与预览代理、导出一样，只有宿主能按登记路径读取原片。共用媒体会话的指纹核验和在途哈希；
+ * FFmpeg 会按路径重新打开文件，读取结束须重新打开登记路径并比对物理身份，核验通过才交付结果。 */
+export async function withAnalysisSource<T>(
+  host: AnalysisSourceHost,
   asset: AssetRecord,
   signal: AbortSignal,
+  consume: (path: string, verifyUnchanged: () => Promise<void>) => Promise<T>,
 ) {
-  const source = await openRegisteredAssetForRead(directory, asset).catch(() => {
-    throw new Error('登记的素材文件无法读取或身份已变化');
-  });
+  signal.throwIfAborted();
+  const openSource = () =>
+    openRegisteredAssetForRead(host.directory, asset).catch(() => {
+      throw new Error('登记的素材文件无法读取或身份已变化');
+    });
+  const source = await openSource();
   try {
-    if (
-      (await hashFileHandle(source.handle, signal)) !== asset.sha256 ||
-      !sameFileIdentity(source.identity, await source.handle.stat({ bigint: true }))
-    )
-      throw new Error('登记的素材内容指纹不符或文件已变化');
+    const verified = await host.mediaSession
+      .verifyAssetIdentity(asset, source.identity, signal)
+      .catch(() => {
+        signal.throwIfAborted();
+        throw new Error('登记的素材文件无法读取或身份已变化');
+      });
+    if (verified !== 'verified') throw new Error('登记的素材内容指纹不符或文件已变化');
+    const verifyUnchanged = async () => {
+      signal.throwIfAborted();
+      const current = await openSource();
+      try {
+        if (!sameFileIdentity(source.identity, current.identity))
+          throw new Error('登记的素材内容指纹不符或文件已变化');
+      } finally {
+        await current.handle.close();
+      }
+    };
+    const path =
+      asset.location.kind === 'archived'
+        ? workPath(host.directory, asset.location.path)
+        : asset.location.path;
+    try {
+      return await consume(path, verifyUnchanged);
+    } finally {
+      await verifyUnchanged();
+    }
   } finally {
     await source.handle.close();
   }

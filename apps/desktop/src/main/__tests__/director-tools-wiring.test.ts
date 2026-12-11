@@ -8,12 +8,17 @@ import {
   openSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { mkdtemp } from 'node:fs/promises';
+import { hashFileHandle } from '../asset-ingest.js';
+import * as analysisImages from '../asset-analysis-images.js';
+import * as analysisMedia from '../media-analysis/index.js';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -35,6 +40,7 @@ import { buildCompactMcpToolResult } from '../../acp-bridge/compact-tools.js';
 import {
   expectReaped,
   fakeAnalysisBinary,
+  analysisGate,
   makeAnalysisVideo,
   testFfmpeg,
 } from './asset-analysis-fixtures.js';
@@ -45,6 +51,11 @@ import { AppConfigStore } from '../config-store.js';
 import { OffscreenFrameInspector, type FrameRasterizer } from '../offscreen-renderer.js';
 import { synthesizeSfxPreset } from '../sfx-synth.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, mkdtemp: vi.fn(fs.mkdtemp) };
+});
 
 vi.mock('node:fs', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs')>();
@@ -128,7 +139,7 @@ async function openWork(
   mode: AppConfig['agentPermissionMode'] = 'approval_required',
   options: Pick<
     ConstructorParameters<typeof WorkbenchHostController>[0] & object,
-    'ensureVideoProxy'
+    'ensureVideoProxy' | 'hashFileHandle'
   > = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'lt-director-'));
@@ -1746,3 +1757,146 @@ it
     await response;
   },
 );
+
+it.skipIf(!testFfmpeg)('分析、原片抽帧与缓存命中共享媒体核验，直接读取登记路径', async () => {
+  const hash = vi.fn(hashFileHandle);
+  const gate = analysisGate();
+  const proxy = vi.fn(async () => ({ status: 'unavailable' as const, reason: '测试代理' }));
+  const f = await openWork('approval_required', { ensureVideoProxy: proxy, hashFileHandle: hash });
+  const path = join(f.root, 'original.mp4');
+  makeAnalysisVideo(path, false);
+  const detect = vi.spyOn(analysisMedia, 'detectShots'),
+    extract = vi.spyOn(analysisImages, 'extractSourceFrames');
+  vi.mocked(mkdtemp).mockClear();
+  try {
+    await f.host.dispatch({ type: 'import_asset', filePath: path });
+    const asset = f.work().assets[0];
+    assert(asset);
+    const state = () => f.host.getSnapshot().assetAnalysis[asset.id]?.status;
+    await vi.waitFor(() => expect(state()).toBe('done'), { timeout: 5000 });
+    expect(detect).toHaveBeenCalledTimes(1);
+    expect(detect.mock.calls[0]?.[1]).toBe(realpathSync.native(path));
+    await f.call('inspect_source_frames', { assetId: asset.id, times: [0.3] });
+    expect(extract.mock.calls[0]?.[1]).toBe(realpathSync.native(path));
+    expect(hash).not.toHaveBeenCalled();
+    await f.host.dispatch({ type: 'close_work' });
+    proxy.mockImplementationOnce(async () => {
+      await gate.promise;
+      return { status: 'unavailable', reason: '测试代理' };
+    });
+    await f.host.dispatch({ type: 'open_work', directory: f.directory });
+    await f.newConversation();
+    expect(state()).toBe('queued');
+    expect(hash).not.toHaveBeenCalled();
+    await f.call('inspect_source_frames', { assetId: asset.id, times: [0.3] });
+    expect(hash).toHaveBeenCalledTimes(1);
+    gate.resolve();
+    await vi.waitFor(() => expect(state()).toBe('done'), { timeout: 5000 });
+    await f.call('inspect_source_frames', { assetId: asset.id, times: [0.3] });
+    expect(hash).toHaveBeenCalledTimes(1);
+    expect(detect).toHaveBeenCalledTimes(1);
+    expect(
+      vi
+        .mocked(mkdtemp)
+        .mock.calls.map(([prefix]) => String(prefix))
+        .filter((prefix) => prefix.includes('linetest-analysis-source-')),
+    ).toEqual([]);
+  } finally {
+    gate.resolve();
+    detect.mockRestore();
+    extract.mockRestore();
+  }
+});
+
+it.skipIf(!testFfmpeg)('补转写和重排时仍可查镜头与台词，拼图损坏后自动或手动重建', async () => {
+  const f = await openWork();
+  const config = {
+    driver: 'mcp' as const,
+    command: 'fixture',
+    args: '',
+    language: 'zh' as const,
+    toolName: 'transcribe_audio',
+  };
+  const reply = {
+    protocol: 'linetest-asr/1' as const,
+    segments: [{ text: '既有台词', startTick: 0, endTick: 12000, words: [] }],
+  };
+  const asr = vi.spyOn(SpeechRecognitionService.prototype, 'transcribe').mockResolvedValue(reply);
+  const gate = analysisGate();
+  try {
+    await f.host.dispatch({ type: 'save_speech_recognition', config });
+    const importVideo = async (name: string, seconds: number) => {
+      const path = join(f.root, name);
+      makeAnalysisVideo(path, true, seconds);
+      await f.host.dispatch({ type: 'import_asset', filePath: path });
+      const asset = f
+        .work()
+        .assets.find((item) => item.location.path === realpathSync.native(path));
+      assert(asset);
+      await vi.waitFor(
+        () => expect(f.host.getSnapshot().assetAnalysis[asset.id]?.status).toBe('done'),
+        { timeout: 5000 },
+      );
+      return asset;
+    };
+    const a = await importVideo('first.mp4', 2);
+    await f.host.dispatch({ type: 'save_speech_recognition', config: { driver: 'openai_plugin' } });
+    const b = await importVideo('second.mp4', 3);
+    asr.mockImplementationOnce(async () => {
+      await gate.promise;
+      return reply;
+    });
+    await f.host.dispatch({ type: 'save_speech_recognition', config });
+    const pending = await f.call('inspect_asset', { assetId: b.id, include: { keyframes: false } });
+    expect(pending.analysis).toMatchObject({ status: 'done', transcriptStatus: 'transcribing' });
+    expect(pending.shots).toHaveLength(2);
+    const frame = join(
+      f.directory,
+      '.linetest',
+      'analysis',
+      a.sha256.slice(0, 16),
+      'keyframes',
+      'shot-0000.jpg',
+    );
+    rmSync(frame);
+    const degraded = await f.call('inspect_asset', { assetId: a.id });
+    expect(degraded.analysis).toMatchObject({
+      status: 'queued',
+      error: '关键帧拼图不可用，已重新排队分析',
+    });
+    expect(degraded.contactSheet).toBeUndefined();
+    expect(degraded.shots).toHaveLength(2);
+    expect(degraded.transcript?.segments?.[0]?.text).toBe('既有台词');
+    const compact = buildCompactMcpToolResult(degraded);
+    expect(compact.content.map((block) => block.type)).toEqual(['text']);
+    expect(JSON.stringify(compact.content)).toContain('关键帧拼图不可用，已重新排队分析');
+    const queued = await f.call('inspect_asset', { assetId: a.id, include: { keyframes: false } });
+    expect(queued.analysis.status).toBe('queued');
+    expect(queued.shots).toHaveLength(2);
+    expect(
+      (await f.call('search_assets', { query: '既有台词' })).matches.map((m) => m.assetId),
+    ).toEqual([a.id]);
+    gate.resolve();
+    const recovered = () =>
+      vi.waitFor(
+        () => {
+          expect(f.host.getSnapshot().assetAnalysis[a.id]?.status).toBe('done');
+          expect(existsSync(frame)).toBe(true);
+        },
+        { timeout: 5000 },
+      );
+    await recovered();
+    expect((await f.call('inspect_asset', { assetId: a.id })).contactSheet?.mimeType).toBe(
+      'image/jpeg',
+    );
+    writeFileSync(frame, 'bad fingerprint');
+    await f.host.dispatch({ type: 'retry_asset_analysis', assetId: a.id });
+    await recovered();
+    expect((await f.call('inspect_asset', { assetId: a.id })).contactSheet?.mimeType).toBe(
+      'image/jpeg',
+    );
+  } finally {
+    gate.resolve();
+    asr.mockRestore();
+  }
+});

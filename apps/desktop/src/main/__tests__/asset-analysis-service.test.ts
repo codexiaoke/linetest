@@ -7,22 +7,29 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
+  renameSync,
   statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
+import * as wav from '../speech-recognition-wav.js';
+import * as images from '../asset-analysis-images.js';
+import { AssetAnalysisCache, ANALYZER_REVISION } from '../asset-analysis-cache.js';
 import {
   DEFAULT_SPEECH_RECOGNITION_SUMMARY,
   type AssetRecord,
+  type AssetUnderstanding,
   type RecognitionTranscript,
 } from '@linetest/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
-import { AssetAnalysisService } from '../asset-analysis-service.js';
+import { hashFileHandle, openRegisteredAssetForRead } from '../asset-ingest.js';
+import { AssetAnalysisService, analysisEligibility } from '../asset-analysis-service.js';
 import { withMediaWork, tone } from './media-fixtures.js';
 import {
   expectReaped,
   fakeAnalysisBinary,
+  analysisGate,
   makeAnalysisVideo,
   makeManyShots,
   testFfmpeg,
@@ -35,6 +42,7 @@ afterEach(async () => {
     abort.abort();
     await service.settled();
   }
+  vi.restoreAllMocks();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 function rootDir() {
@@ -69,6 +77,18 @@ function setup(root: string, binary = testFfmpeg) {
     directory,
     signal: abort.signal,
     ffmpegPath,
+    mediaSession: {
+      async verifyAssetIdentity(asset, _identity, signal) {
+        const source = await openRegisteredAssetForRead(directory, asset);
+        try {
+          return (await hashFileHandle(source.handle, signal)) === asset.sha256
+            ? 'verified'
+            : 'mismatch';
+        } finally {
+          await source.handle.close();
+        }
+      },
+    },
     recognition: { summary: () => config, transcribe },
     dictionary: () => [{ id: 'p', term: '术语', reading: '读音' }],
     waitForProxies,
@@ -174,7 +194,7 @@ it.skipIf(!testFfmpeg)(
       path = join(root, 'silent.mp4');
     makeAnalysisVideo(path, false);
     const a = record(path, 'a', 'video');
-    for (const damage of ['initial', 'json', 'old', 'collision', 'missingFrame', 'corruptFrame']) {
+    for (const damage of ['initial', 'json', 'old', 'missingFrame', 'corruptFrame', 'collision']) {
       const f = setup(root),
         file = cacheFile(f.directory, a);
       if (damage === 'json') writeFileSync(file, '{');
@@ -289,6 +309,7 @@ it.skipIf(!testFfmpeg)('超过 24 镜时只生成一张有首尾镜头与抽样�
   await f.service.settled();
   expect(f.service.status('many')?.shotCount).toBe(26);
   const sheet = await f.service.contactSheet('many', new AbortController().signal);
+  assert('contactSheet' in sheet && sheet.contactSheet);
   expect(sheet.sampling).toContain('26 个镜头，拼图均匀抽取 24 个（含首尾）');
   expect(sheet.contactSheet.mimeType).toBe('image/jpeg');
   expect(Buffer.from(sheet.contactSheet.data, 'base64').readUInt16BE(0)).toBe(0xffd8);
@@ -335,4 +356,279 @@ it.skipIf(process.platform === 'win32')('短时间连续阶段与重试合并为
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('打开作品时只清理遗留的分析暂存目录', async () => {
+  const root = rootDir(),
+    base = join(root, 'work', '.linetest', 'analysis');
+  for (const name of ['.building-abandoned', 'valid-cache'])
+    mkdirSync(join(base, name), { recursive: true });
+  writeFileSync(join(base, '.building-abandoned', 'partial.jpg'), 'partial');
+  const f = setup(root);
+  await f.service.settled();
+  expect(readdirSync(base)).toEqual(['valid-cache']);
+});
+
+it.skipIf(!testFfmpeg)('补转写时整个队列保留已有镜头，原片暂时缺失只令转写失败', async () => {
+  const root = rootDir(),
+    f = setup(root),
+    path = join(root, 'source.mp4');
+  makeAnalysisVideo(path);
+  const a = record(path, 'a', 'video'),
+    b = { ...a, id: 'b' };
+  f.service.reconcile([a, b]);
+  await f.service.settled();
+  Object.assign(f.config, { configured: true, driver: 'mcp' });
+  rmSync(path);
+  f.service.configChanged();
+  for (const id of ['a', 'b']) {
+    expect(f.service.status(id)).toMatchObject({
+      status: 'done',
+      transcriptStatus: 'transcribing',
+    });
+    expect(f.service.understanding(id)?.shots).toHaveLength(2);
+  }
+  await f.service.settled();
+  for (const id of ['a', 'b']) {
+    expect(f.service.status(id)).toMatchObject({ status: 'done', transcriptStatus: 'failed' });
+    expect(f.service.understanding(id)?.transcript).toMatchObject({
+      status: 'failed',
+      error: expect.stringContaining('素材'),
+    });
+  }
+});
+
+it('按归档来源决定分析范围，采集、生成和外部同名素材照常分析', () => {
+  const asset: AssetRecord = {
+    id: 'a',
+    kind: 'audio',
+    sha256: 'a'.repeat(64),
+    licenseStatus: 'unconfirmed',
+    location: { kind: 'external', path: '/tmp/tts-user.wav' },
+  };
+  expect(analysisEligibility(asset)).toBe('full');
+  for (const [path, expected] of [
+    ['assets/tts-a.wav', 'skip'],
+    ['assets/bgm-a.wav', 'skip'],
+    ['assets/sfx-a.wav', 'skip'],
+    ['assets/voice-rec-a.wav', 'audio_only'],
+    ['assets/captures/tts-a.wav', 'full'],
+    ['assets/generated/a.wav', 'full'],
+  ]) {
+    assert(path);
+    expect(analysisEligibility({ ...asset, location: { kind: 'archived', path } })).toBe(expected);
+  }
+});
+
+it.skipIf(!testFfmpeg)('宿主合成音频跳过，口播只做统计，同指纹外部录音仍可转写', async () => {
+  const f = setup(rootDir());
+  Object.assign(f.config, { configured: true, driver: 'mcp' });
+  const name = 'assets/voice-rec-a.wav',
+    path = join(f.directory, name);
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, tone());
+  const imported = record(path, 'external', 'audio');
+  const voice: AssetRecord = {
+    ...imported,
+    id: 'recording',
+    location: { kind: 'archived', path: name },
+  };
+  const generated = ['tts', 'bgm', 'sfx'].map((id) => ({
+    ...voice,
+    id,
+    location: { kind: 'archived' as const, path: 'assets/' + id + '-a.wav' },
+  }));
+  f.service.reconcile([...generated, voice]);
+  await f.service.settled();
+  for (const { id } of generated) expect(f.service.status(id)?.status).toBe('skipped');
+  expect(f.service.understanding(voice.id)).toMatchObject({
+    audio: { hasAudio: true },
+    transcript: { status: 'not_applicable' },
+  });
+  expect(f.transcribe).not.toHaveBeenCalled();
+  f.service.reconcile([...generated, voice, imported]);
+  await f.service.settled();
+  expect(f.transcribe).toHaveBeenCalledTimes(1);
+  expect(f.service.status(imported.id)?.transcriptStatus).toBe('done');
+  expect(f.service.status(voice.id)?.transcriptStatus).toBe('not_applicable');
+  f.service.reconcile([imported]);
+  f.service.reconcile([imported, voice]);
+  await f.service.settled();
+  expect(f.service.status(voice.id)?.transcriptStatus).toBe('not_applicable');
+  expect(f.service.status(imported.id)?.transcriptStatus).toBe('done');
+  expect(f.transcribe).toHaveBeenCalledTimes(1);
+});
+
+it('前缀碰撞的两份缓存独立发布、读取和更新', async () => {
+  const root = rootDir(),
+    cache = new AssetAnalysisCache(root),
+    signal = new AbortController().signal;
+  const first: AssetUnderstanding = {
+    sha256: 'a'.repeat(64),
+    analyzerRevision: ANALYZER_REVISION,
+    kind: 'audio',
+    shots: [],
+    keyframes: [],
+    audio: {
+      hasAudio: true,
+      silences: [],
+      integratedLoudnessLufs: -24,
+      loudnessRangeLu: 1,
+      truePeakDbtp: -8,
+    },
+    transcript: { status: 'not_configured' },
+    analyzedAt: new Date().toISOString(),
+  };
+  const second: AssetUnderstanding = {
+    ...first,
+    sha256: first.sha256.slice(0, 16) + 'b'.repeat(48),
+    transcript: { status: 'awaiting_consent' },
+  };
+  await cache.publish(await cache.stage(), first, undefined, signal);
+  expect(await cache.load(second.sha256, 'audio', signal)).toBeUndefined();
+  await cache.publish(await cache.stage(), second, undefined, signal);
+  expect(readdirSync(join(root, '.linetest', 'analysis')).sort()).toEqual([
+    first.sha256.slice(0, 16),
+    second.sha256,
+  ]);
+  const updated: AssetUnderstanding = {
+    ...second,
+    transcript: { status: 'failed', error: '测试失败' },
+  };
+  await cache.update(updated, signal);
+  for (const expected of [updated, first])
+    expect(await cache.load(expected.sha256, 'audio', signal)).toEqual(expected);
+});
+
+it.skipIf(!testFfmpeg)('直接读原片，分析中换片不发布缓存', async () => {
+  const root = rootDir(),
+    f = setup(root),
+    path = join(root, 'recording.wav');
+  writeFileSync(path, tone());
+  const asset = record(path, 'a', 'audio');
+  Object.assign(f.config, { configured: true, driver: 'mcp' });
+
+  f.transcribe.mockImplementationOnce(async () => {
+    const replacement = join(root, 'other.wav');
+    writeFileSync(replacement, tone(1500));
+    renameSync(replacement, path);
+    return { protocol: 'linetest-asr/1', segments: [] };
+  });
+  f.service.reconcile([asset]);
+  await f.service.settled();
+  expect(f.transcribe).toHaveBeenCalledWith(
+    { kind: 'file', filePath: path },
+    expect.objectContaining({ pronunciationDict: expect.anything() }),
+    expect.anything(),
+  );
+  expect(f.service.status('a')).toMatchObject({
+    status: 'failed',
+    error: expect.stringContaining('文件已变化'),
+  });
+  expect(f.service.understanding('a')).toBeUndefined();
+  expect(existsSync(cacheFile(f.directory, asset))).toBe(false);
+});
+
+it.skipIf(!testFfmpeg)('原片抽帧过程中路径被换掉时丢弃图片', async () => {
+  const root = rootDir(),
+    f = setup(root),
+    path = join(root, 'source.mp4');
+  makeAnalysisVideo(path, false);
+  f.service.reconcile([record(path, 'a', 'video')]);
+  await f.service.settled();
+  const extract = images.extractSourceFrames;
+  vi.spyOn(images, 'extractSourceFrames').mockImplementationOnce(async (...args) => {
+    expect(args[1]).toBe(path);
+    const frames = await extract(...args);
+    renameSync(path, join(root, 'previous.mp4'));
+    writeFileSync(path, 'other file');
+    return frames;
+  });
+  await expect(f.service.sourceFrames('a', [0], new AbortController().signal)).rejects.toThrow(
+    '文件已变化',
+  );
+});
+
+it.skipIf(!testFfmpeg)('云端转码后换片不发送 WAV，转写失败保留原镜头', async () => {
+  const root = rootDir(),
+    f = setup(root),
+    path = join(root, 'source.mp4');
+  makeAnalysisVideo(path);
+  f.config.configured = true;
+  f.service.reconcile([record(path, 'a', 'video')]);
+  await f.service.settled();
+  const prepare = wav.prepareRecognitionWav;
+  let wavPath = '';
+  vi.spyOn(wav, 'prepareRecognitionWav').mockImplementationOnce(async (...args) => {
+    expect(args[0]).toEqual({ kind: 'file', filePath: path });
+    const converted = await prepare(...args);
+    wavPath = args[1];
+    renameSync(path, join(root, 'old.mp4'));
+    writeFileSync(path, 'changed');
+    return converted;
+  });
+  f.service.transcribe('a');
+  await f.service.settled();
+  expect(f.transcribe).not.toHaveBeenCalled();
+  expect(wavPath).toBeTruthy();
+  expect(existsSync(dirname(wavPath))).toBe(false);
+  expect(f.service.status('a')).toMatchObject({
+    status: 'done',
+    shotCount: 2,
+    transcriptStatus: 'failed',
+  });
+  expect(f.service.understanding('a')?.transcript).toMatchObject({
+    error: expect.stringContaining('文件已变化'),
+  });
+});
+
+it.skipIf(!testFfmpeg)('转写写盘失败仍保留已完成的画面和音频', async () => {
+  const root = rootDir(),
+    f = setup(root),
+    path = join(root, 'source.mp4');
+  makeAnalysisVideo(path);
+  f.service.reconcile([record(path, 'a', 'video')]);
+  await f.service.settled();
+  vi.spyOn(AssetAnalysisCache.prototype, 'update').mockRejectedValue(new Error('/private/disk'));
+  Object.assign(f.config, { configured: true, driver: 'mcp' });
+  f.service.configChanged();
+  await f.service.settled();
+  expect(f.service.status('a')).toMatchObject({
+    status: 'done',
+    shotCount: 2,
+    transcriptStatus: 'failed',
+  });
+  expect(f.service.understanding('a')).toMatchObject({
+    audio: { hasAudio: true },
+    transcript: { status: 'failed', error: '无法保存转写结果' },
+  });
+});
+
+it.skipIf(!testFfmpeg)('分析前按视频轨时长抽帧，两秒画面四秒音轨拒绝第三秒', async () => {
+  const root = rootDir(),
+    f = setup(root),
+    path = join(root, 'short-video.mp4');
+  makeAnalysisVideo(path, true, 4);
+  const gate = analysisGate();
+  f.waitForProxies.mockImplementationOnce(() => gate.promise);
+  f.service.reconcile([{ ...record(path, 'a', 'video'), durationTicks: 240000 }]);
+  try {
+    const signal = new AbortController().signal;
+    const frames = await f.service.sourceFrames('a', [1.9], signal);
+    expect(frames[0]?.ptsSec).toBe(1.9);
+    await expect(f.service.sourceFrames('a', [3], signal)).rejects.toThrow(
+      '抽帧时间超出素材画面时长',
+    );
+  } finally {
+    gate.resolve();
+  }
+});
+
+it.skipIf(!testFfmpeg)('视频轨缺少 duration 的容器在 EOF 准确报告越界', async () => {
+  assert(testFfmpeg);
+  const path = join(rootDir(), 'duration.mkv');
+  makeAnalysisVideo(path, true, 4);
+  await expect(
+    images.extractSourceFrames(testFfmpeg, path, [3], undefined, new AbortController().signal),
+  ).rejects.toThrow('抽帧时间超出素材画面时长');
 });

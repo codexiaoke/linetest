@@ -89,3 +89,18 @@ it('旧快照缺省空进度，失败需提供原因，素材请求与数量边�
     VideoToolSchemas.search_assets.input.safeParse({ query: '台词', limit: 101 }).success,
   ).toBe(false);
 });
+
+it('已完成素材可单独转写，口播录音可标明无需转写', () => {
+  for (const transcriptStatus of ['transcribing', 'not_applicable']) {
+    expect(
+      AssetAnalysisStatusSchema.safeParse({
+        status: 'done',
+        stage: 'transcript',
+        progress: 1,
+        shotCount: 1,
+        segmentCount: 0,
+        transcriptStatus,
+      }).success,
+    ).toBe(true);
+  }
+});

@@ -20,7 +20,7 @@ const candidate = process.env.LINETEST_FFMPEG_PATH ?? bundled;
 export const testFfmpeg = existsSync(candidate) ? candidate : undefined;
 
 /** 合成一秒黑场和一秒白场，按需加入正弦音，原片位于测试临时目录。 */
-export function makeAnalysisVideo(path: string, withAudio = true) {
+export function makeAnalysisVideo(path: string, withAudio = true, audioSeconds = 2) {
   if (!testFfmpeg) throw new Error('缺少随包 FFmpeg');
   execFileSync(testFfmpeg, [
     '-nostdin',
@@ -35,7 +35,7 @@ export function makeAnalysisVideo(path: string, withAudio = true) {
     'lavfi',
     '-i',
     'color=white:s=96x64:r=10:d=1',
-    ...(withAudio ? ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=2'] : []),
+    ...(withAudio ? ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=' + audioSeconds] : []),
     '-filter_complex',
     '[0:v][1:v]concat=n=2:v=1:a=0[v]',
     '-map',
@@ -93,4 +93,13 @@ export async function expectReaped(pid: number) {
   await vi.waitFor(() =>
     expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: 'ESRCH' })),
   );
+}
+
+/** 在测试中暂停代理或识别，让工具能确定性地查询排队中的状态。 */
+export function analysisGate() {
+  let release = () => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, resolve: release };
 }

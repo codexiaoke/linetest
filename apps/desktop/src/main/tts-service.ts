@@ -410,7 +410,9 @@ async function assembleNarration(
   return { bytes, durationTicks, words };
 }
 
-const narrationAudioPath = (digest: string) => 'assets/tts-' + digest.slice(0, 12) + '.wav';
+/** 宿主合成配音在作品内的归档前缀。 */
+export const TTS_ASSET_PREFIX = 'assets/tts-';
+const narrationAudioPath = (digest: string) => TTS_ASSET_PREFIX + digest.slice(0, 12) + '.wav';
 const draftNarrationId = (batchId: string, digest: string) => `tts-draft-${batchId}-${digest}`;
 
 function ensureNarrationArchive(

@@ -752,6 +752,7 @@ export class WorkbenchHostController {
         media,
         mediaSession,
         analysis: new AssetAnalysisService({
+          mediaSession,
           directory: repository.directory,
           signal: media.signal,
           recognition: this.speechRecognition,
@@ -1334,8 +1335,8 @@ export class WorkbenchHostController {
       this.assertOpen(current, this.shutdown.signal);
       if (editor.repo.work !== work) throw new Error('导入期间作品已修改，请重试');
       editor.command(commands);
-      // 导入已对原件做过流式 SHA-256，且前后两次 stat 一致时预热身份缓存，避免首播与代理生成重复整段哈希。
-      if (verifiedIdentity && asset.kind === 'video')
+      // 导入已对原件做过流式 SHA-256，且前后两次 stat 一致时预热身份缓存，避免首播、代理和素材分析重复整段哈希。
+      if (verifiedIdentity && (asset.kind === 'video' || asset.kind === 'audio'))
         current.mediaSession.rememberVerifiedAsset(asset.id, asset.sha256, verifiedIdentity);
     }
   }

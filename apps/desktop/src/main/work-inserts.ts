@@ -31,6 +31,11 @@ import type { WorkEditor } from './work-editor.js';
  * 清单提交失败时回收本次新文件；提交成功后保留原件，供撤销与重做继续引用。
  */
 
+/** 宿主归档路径同时用于区分底乐、音效与已有专用对齐流程的口播。 */
+export const BGM_ASSET_PREFIX = 'assets/bgm-';
+export const SFX_ASSET_PREFIX = 'assets/sfx-';
+export const VOICE_RECORDING_PREFIX = 'assets/voice-rec-';
+
 const maxRecordingBytes = 50 * 1024 * 1024;
 const base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
@@ -118,7 +123,7 @@ export function insertBgmPreset(
     wav,
     digest,
     durationTicks,
-    `assets/bgm-${req.presetId}-${digest.slice(0, 12)}.wav`,
+    `${BGM_ASSET_PREFIX}${req.presetId}-${digest.slice(0, 12)}.wav`,
     (assetId) => {
       const commands: WorkCommand[] = [];
       if (!track)
@@ -177,7 +182,7 @@ export function saveRecordedVoiceClip(
     wav,
     digest,
     durationTicks,
-    `assets/voice-rec-${digest.slice(0, 12)}.wav`,
+    `${VOICE_RECORDING_PREFIX}${digest.slice(0, 12)}.wav`,
     (assetId) => {
       const clip = track?.clips.find(({ id }) => id === req.clipId);
       if (clip) {
@@ -346,7 +351,7 @@ export function insertSfxPreset(
     (asset) => asset.kind === 'audio' && asset.sha256 === sha256,
   );
   const assetId = existingAsset?.id ?? 'sfx-' + meta.id + '-' + sha256.slice(0, 8);
-  const relativePath = 'assets/sfx-' + meta.id + '-' + sha256.slice(0, 8) + '.wav';
+  const relativePath = SFX_ASSET_PREFIX + meta.id + '-' + sha256.slice(0, 8) + '.wav';
   let needsWrite = false;
   if (!existingAsset) {
     const asset = AssetRecordSchema.parse({

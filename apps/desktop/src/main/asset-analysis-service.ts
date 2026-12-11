@@ -1,0 +1,496 @@
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import {
+  type AssetAnalysisStatus,
+  type AssetRecord,
+  type AssetUnderstanding,
+  type PronunciationRule,
+} from '@linetest/contracts';
+import { extractSourceFrames, renderAssetContactSheet } from './asset-analysis-images.js';
+import { analyzeRegisteredMedia } from './asset-analysis-pipeline.js';
+import { AssetAnalysisCache } from './asset-analysis-cache.js';
+import {
+  analysisFfmpeg,
+  checkAnalysisContainer,
+  type AnalysisSourceHost,
+  withAnalysisSource,
+} from './asset-analysis-source.js';
+import { MediaAnalysisError } from './media-analysis/index.js';
+import { prepareRecognitionWav } from './speech-recognition-wav.js';
+import type { SpeechRecognitionService } from './speech-recognition.js';
+import { TTS_ASSET_PREFIX } from './tts-service.js';
+import { BGM_ASSET_PREFIX, SFX_ASSET_PREFIX, VOICE_RECORDING_PREFIX } from './work-inserts.js';
+
+/** 只有宿主归档的专用音频按来源分流；外部引用、采集和生成素材照常分析。 */
+export function analysisEligibility(asset: AssetRecord) {
+  if (asset.kind === 'video') return 'full';
+  if (asset.kind !== 'audio') return 'skip';
+  if (asset.location.kind === 'archived') {
+    const path = asset.location.path;
+    if (
+      [TTS_ASSET_PREFIX, BGM_ASSET_PREFIX, SFX_ASSET_PREFIX].some((prefix) =>
+        path.startsWith(prefix),
+      )
+    )
+      return 'skip';
+    if (path.startsWith(VOICE_RECORDING_PREFIX)) return 'audio_only';
+  }
+  return 'full';
+}
+
+type AnalysisJob = 'load' | 'rebuild' | 'transcript';
+interface Entry {
+  asset: AssetRecord;
+  status: AssetAnalysisStatus;
+  lifetime: AbortController;
+  result?: AssetUnderstanding;
+  consent?: number;
+}
+const initialStatus = (asset: AssetRecord): AssetAnalysisStatus => ({
+  status: analysisEligibility(asset) === 'skip' ? 'skipped' : 'queued',
+  progress: 0,
+  shotCount: 0,
+  segmentCount: 0,
+});
+interface Options extends AnalysisSourceHost {
+  signal: AbortSignal;
+  recognition: Pick<SpeechRecognitionService, 'summary' | 'transcribe'>;
+  dictionary: () => readonly PronunciationRule[] | undefined;
+  ffmpegPath: () => string | undefined;
+  waitForProxies: (signal: AbortSignal) => Promise<void>;
+  changed: () => void;
+}
+function publicError(error: unknown, stage: Entry['status']['stage']) {
+  if (error instanceof MediaAnalysisError && error.code === 'UNSUPPORTED_CODEC')
+    return (
+      '该' +
+      (stage === 'audio' ? '音频' : '视频') +
+      '编码' +
+      (error.codec && /^[\w+-]+$/.test(error.codec) ? '（' + error.codec + '）' : '') +
+      '当前无法解码'
+    );
+  if (
+    error instanceof Error &&
+    [
+      '登记的素材文件无法读取或身份已变化',
+      '登记的素材内容指纹不符或文件已变化',
+      '未找到可用的 LGPL FFmpeg',
+    ].includes(error.message)
+  )
+    return error.message;
+  return {
+    shots: '无法读取或切分视频镜头',
+    keyframes: '无法生成镜头关键帧',
+    audio: '无法完成音频分析',
+    transcript: '无法保存转写结果',
+  }[stage ?? 'shots'];
+}
+
+/** 只返回允许公开的诊断，原始磁盘错误中可能含有作品外路径。 */
+function inspectionError(error: unknown, signal: AbortSignal) {
+  if (signal.aborted) return new Error('素材抽帧已取消');
+  if (
+    error instanceof Error &&
+    [
+      '抽帧时间超出素材画面时长',
+      '无法确定素材时长',
+      '登记的素材内容指纹不符或文件已变化',
+      '登记的素材文件无法读取或身份已变化',
+      '未找到可用的 LGPL FFmpeg',
+    ].includes(error.message)
+  )
+    return error;
+  return new Error('素材抽帧失败，请检查原件或重试分析');
+}
+
+/** 每个正式作品独占一个串行队列。素材取消/替换后旧代不能写缓存或发布快照。 */
+export class AssetAnalysisService {
+  private readonly entries = new Map<string, Entry>();
+  private readonly pending = new Map<Entry, AnalysisJob>();
+  private readonly ready: Promise<void>;
+  private readonly cache: AssetAnalysisCache;
+  private draining: Promise<void> | undefined;
+  private notification: ReturnType<typeof setTimeout> | undefined;
+  private configVersion = 0;
+  private readonly inspections = new Set<Promise<unknown>>();
+  private assets: readonly AssetRecord[] | undefined;
+
+  constructor(private readonly options: Options) {
+    this.cache = new AssetAnalysisCache(options.directory);
+    this.ready = this.cache.cleanStaging().catch(() => console.warn('未能清理分析暂存目录'));
+    options.signal.addEventListener(
+      'abort',
+      () => {
+        this.pending.clear();
+        clearTimeout(this.notification);
+      },
+      { once: true },
+    );
+  }
+
+  /** 作品关闭方先中止共享信号，再等待临时目录和在途进程释放。 */
+  async settled() {
+    await Promise.allSettled([this.ready, this.draining, ...this.inspections]);
+  }
+
+  private notify() {
+    if (!this.notification && !this.options.signal.aborted)
+      this.notification = setTimeout(() => {
+        this.notification = undefined;
+        if (!this.options.signal.aborted) this.options.changed();
+      }, 250);
+  }
+
+  reconcile(assets: readonly AssetRecord[]) {
+    if (this.assets === assets || this.options.signal.aborted) return;
+    this.assets = assets;
+    const next = new Map(assets.map((a) => [a.id, a]));
+    for (const [id, entry] of this.entries) {
+      const asset = next.get(id);
+      if (
+        asset &&
+        asset.sha256 === entry.asset.sha256 &&
+        asset.kind === entry.asset.kind &&
+        asset.location.path === entry.asset.location.path &&
+        asset.location.kind === entry.asset.location.kind
+      )
+        continue;
+      entry.lifetime.abort();
+      this.pending.delete(entry);
+      this.entries.delete(id);
+    }
+    for (const asset of assets) {
+      if (this.entries.has(asset.id)) continue;
+      const entry: Entry = { asset, lifetime: new AbortController(), status: initialStatus(asset) };
+      this.entries.set(asset.id, entry);
+      if (entry.status.status === 'queued') this.pending.set(entry, 'load');
+    }
+    this.start();
+  }
+
+  states() {
+    return Object.fromEntries(Array.from(this.entries, ([id, entry]) => [id, entry.status]));
+  }
+  status(id: string) {
+    return this.entries.get(id)?.status;
+  }
+  understanding(id: string) {
+    const entry = this.entries.get(id);
+    return entry && entry.result?.sha256 === entry.asset.sha256 ? entry.result : undefined;
+  }
+
+  /** 工具任务与素材、作品三者任一取消都须终止 FFmpeg；作品关闭方等待资源实际回收。 */
+  private async inspect<T>(
+    id: string,
+    request: AbortSignal,
+    fn: (entry: Entry, ffmpeg: string, signal: AbortSignal) => Promise<T>,
+  ) {
+    const entry = this.entries.get(id);
+    if (!entry || entry.asset.kind !== 'video') throw new Error('请指定已登记的视频素材');
+    const signal = AbortSignal.any([request, entry.lifetime.signal, this.options.signal]);
+    const task = (async () => {
+      const ffmpeg = await analysisFfmpeg(this.options.ffmpegPath(), signal);
+      return fn(entry, ffmpeg, signal);
+    })();
+    this.inspections.add(task);
+    try {
+      return await task;
+    } catch (error) {
+      throw inspectionError(error, signal);
+    } finally {
+      this.inspections.delete(task);
+    }
+  }
+
+  sourceFrames(id: string, times: readonly number[], request: AbortSignal) {
+    return this.inspect(id, request, (entry, ffmpeg, signal) =>
+      withAnalysisSource(this.options, entry.asset, signal, (path) =>
+        extractSourceFrames(ffmpeg, path, times, entry.result?.durationTicks, signal),
+      ),
+    );
+  }
+
+  async contactSheet(id: string, request: AbortSignal) {
+    const entry = this.entries.get(id);
+    const result = entry?.result;
+    if (!entry || !result) throw new Error('素材分析尚未完成');
+    try {
+      return await this.inspect(id, request, (_entry, ffmpeg, signal) =>
+        renderAssetContactSheet(ffmpeg, this.cache, result, signal),
+      );
+    } catch (error) {
+      if (request.aborted || this.options.signal.aborted || entry.lifetime.signal.aborted)
+        throw error;
+      this.rebuild(entry);
+      return { analysis: { ...entry.status, error: '关键帧拼图不可用，已重新排队分析' } };
+    }
+  }
+
+  private enqueue(entry: Entry, job: AnalysisJob) {
+    if (job === 'transcript') {
+      if (this.pending.get(entry) === 'rebuild') return;
+      entry.status = {
+        ...entry.status,
+        status: 'done',
+        stage: 'transcript',
+        progress: 1,
+        transcriptStatus: 'transcribing',
+      };
+    } else {
+      entry.status = { ...entry.status, status: 'queued', progress: 0 };
+      delete entry.status.error;
+    }
+    this.pending.set(entry, job);
+    this.notify();
+    this.start();
+  }
+
+  private rebuild(entry: Entry) {
+    if (entry.status.status !== 'queued' && entry.status.status !== 'running')
+      this.enqueue(entry, 'rebuild');
+  }
+
+  async retry(id: string) {
+    const entry = this.entries.get(id);
+    if (!entry) throw new Error('素材未登记');
+    if (entry.status.status === 'failed' || entry.status.status === 'unsupported') {
+      this.enqueue(entry, entry.result ? 'rebuild' : 'load');
+      return;
+    }
+    const result = entry.result;
+    if (entry.status.status !== 'done' || !result) return;
+    try {
+      for (const key of result.keyframes) await this.cache.frame(result.sha256, key);
+    } catch {
+      if (!entry.lifetime.signal.aborted && entry.result === result) this.rebuild(entry);
+      return;
+    }
+    if (entry.result === result && entry.status.transcriptStatus === 'failed')
+      this.enqueue(entry, 'transcript');
+  }
+
+  /** 同意只绑定当前作品、素材登记代与识别配置代，读取原件后再次检查。 */
+  transcribe(id: string) {
+    const entry = this.entries.get(id);
+    const config = this.options.recognition.summary();
+    if (
+      !entry ||
+      entry.status.status !== 'done' ||
+      entry.status.transcriptStatus === 'transcribing' ||
+      !entry.result?.audio.hasAudio ||
+      !['awaiting_consent', 'failed'].includes(entry.result.transcript.status) ||
+      !config.configured ||
+      config.driver !== 'openai_plugin'
+    )
+      throw new Error('此素材当前无需云端转写或识别尚未配置');
+    entry.consent = this.configVersion;
+    this.enqueue(entry, 'transcript');
+  }
+
+  private waitingForRecognition(entry: Entry, config = this.options.recognition.summary()) {
+    if (!config.configured) return 'not_configured';
+    if (config.driver === 'openai_plugin' && entry.consent !== this.configVersion)
+      return 'awaiting_consent';
+    return undefined;
+  }
+
+  private needsTranscript(result: AssetUnderstanding) {
+    const config = this.options.recognition.summary();
+    return (
+      result.audio.hasAudio &&
+      ((result.transcript.status === 'not_configured' && config.configured) ||
+        (result.transcript.status === 'awaiting_consent' &&
+          (!config.configured || config.driver === 'mcp')))
+    );
+  }
+
+  configChanged() {
+    this.configVersion++;
+    for (const entry of this.entries.values())
+      if (
+        entry.status.status === 'done' &&
+        entry.status.transcriptStatus !== 'transcribing' &&
+        entry.result &&
+        this.needsTranscript(entry.result)
+      )
+        this.enqueue(entry, 'transcript');
+  }
+
+  private start() {
+    if (this.draining || !this.pending.size || this.options.signal.aborted) return;
+    this.draining = this.ready
+      .then(async () => {
+        for (const [entry, job] of this.pending) {
+          this.pending.delete(entry);
+          const signal = AbortSignal.any([this.options.signal, entry.lifetime.signal]);
+          if (signal.aborted) continue;
+          try {
+            await this.run(entry, job, signal);
+          } catch (error) {
+            if (signal.aborted) continue;
+            if (job === 'transcript' && entry.result) {
+              const failed: AssetUnderstanding = {
+                ...entry.result,
+                transcript: { status: 'failed', error: publicError(error, 'transcript') },
+              };
+              // 即使磁盘不可写，本次会话仍保留已验证的镜头及转写失败原因。
+              await this.cache.update(failed, signal).catch(() => {});
+              if (!signal.aborted) this.complete(entry, failed);
+            } else
+              entry.status = {
+                ...entry.status,
+                status:
+                  error instanceof MediaAnalysisError && error.code === 'UNSUPPORTED_CODEC'
+                    ? 'unsupported'
+                    : 'failed',
+                error: publicError(error, entry.status.stage),
+              };
+          } finally {
+            delete entry.consent;
+            if (!signal.aborted) this.notify();
+          }
+        }
+      })
+      .finally(() => {
+        this.draining = undefined;
+        this.start();
+      });
+  }
+
+  private stage(
+    entry: Entry,
+    stage: NonNullable<AssetAnalysisStatus['stage']>,
+    progress: number,
+    shotCount = entry.status.shotCount,
+  ) {
+    entry.status = { ...entry.status, status: 'running', stage, progress, shotCount };
+    this.notify();
+  }
+
+  private complete(entry: Entry, result: AssetUnderstanding) {
+    entry.result = result;
+    entry.status = {
+      status: 'done',
+      progress: 1,
+      stage:
+        result.audio.hasAudio && result.transcript.status !== 'not_applicable'
+          ? 'transcript'
+          : 'audio',
+      shotCount: result.shots.length,
+      transcriptStatus: result.transcript.status,
+      segmentCount:
+        result.transcript.status === 'done' ? result.transcript.result.segments.length : 0,
+    };
+  }
+
+  private async transcript(
+    entry: Entry,
+    path: string,
+    signal: AbortSignal,
+    verifyUnchanged: () => Promise<void>,
+    cachedKind?: 'audio' | 'video',
+  ): Promise<AssetUnderstanding['transcript']> {
+    if (analysisEligibility(entry.asset) === 'audio_only') return { status: 'not_applicable' };
+    if (!cachedKind) this.stage(entry, 'transcript', 0.8);
+    const config = this.options.recognition.summary();
+    const waiting = this.waitingForRecognition(entry, config);
+    if (waiting) return { status: waiting };
+    const version = this.configVersion;
+    let wavDir: string | undefined;
+    try {
+      if (cachedKind) {
+        const binary = await analysisFfmpeg(this.options.ffmpegPath(), signal);
+        await checkAnalysisContainer(binary, path, cachedKind, signal);
+        if (version !== this.configVersion) return { status: 'not_configured' };
+      }
+      let filePath = path;
+      if (config.driver === 'openai_plugin') {
+        // 云端只接收独占暂存的 WAV。转码后再核对原件及授权代，崩溃残留由作品下次打开清理。
+        wavDir = await this.cache.stage();
+        filePath = join(wavDir, 'recognition.wav');
+        await prepareRecognitionWav(
+          { kind: 'file', filePath: path },
+          filePath,
+          signal,
+          this.options.ffmpegPath(),
+        );
+        await verifyUnchanged();
+        if (version !== this.configVersion) return { status: 'not_configured' };
+      }
+      signal.throwIfAborted();
+      const result = await this.options.recognition.transcribe(
+        { kind: 'file', filePath },
+        { pronunciationDict: this.options.dictionary() },
+        signal,
+      );
+      signal.throwIfAborted();
+      if (version === this.configVersion) return { status: 'done', result };
+    } catch {
+      signal.throwIfAborted();
+      if (version === this.configVersion)
+        return { status: 'failed', error: '语音识别失败，请检查识别配置后重试' };
+    } finally {
+      if (wavDir) await rm(wavDir, { recursive: true, force: true });
+    }
+    // 配置在识别中切换，重新按新驱动的授权规则处理。
+    return { status: 'not_configured' };
+  }
+
+  private async run(entry: Entry, job: AnalysisJob, signal: AbortSignal) {
+    const { asset } = entry;
+    if (asset.kind !== 'video' && asset.kind !== 'audio') return;
+    const { waitForProxies } = this.options;
+    await waitForProxies(signal);
+    signal.throwIfAborted();
+    let result: AssetUnderstanding;
+    if (job === 'transcript' && entry.result) {
+      const base = entry.result;
+      result = await withAnalysisSource(this.options, asset, signal, async (path, verify) => {
+        // 同指纹的另一登记可能已完成识别；本登记仍独立核验原件。
+        if (base.transcript.status === 'done') return base;
+        return {
+          ...base,
+          transcript: await this.transcript(entry, path, signal, verify, base.kind),
+        };
+      });
+      if (result !== base) await this.cache.update(result, signal);
+    } else {
+      const cached = await this.cache.load(asset.sha256, asset.kind, signal, job === 'rebuild');
+      if (cached) {
+        result = await withAnalysisSource(this.options, asset, signal, async () => cached);
+        // 转写适用性属于登记来源；同指纹的导入录音仍可复用统计并独立补转写。
+        if (result.audio.hasAudio && analysisEligibility(asset) === 'audio_only')
+          result = { ...result, transcript: { status: 'not_applicable' } };
+        else if (result.transcript.status === 'not_applicable')
+          result = { ...result, transcript: { status: 'not_configured' } };
+      } else {
+        result = await analyzeRegisteredMedia({
+          kind: asset.kind,
+          asset,
+          host: this.options,
+          signal,
+          cache: this.cache,
+          ffmpegPath: this.options.ffmpegPath(),
+          waitForProxies,
+          stage: (stage, progress, shotCount) => this.stage(entry, stage, progress, shotCount),
+          transcribe: (path, verify) => this.transcript(entry, path, signal, verify),
+        });
+      }
+    }
+    signal.throwIfAborted();
+    this.complete(entry, result);
+    // 重复登记共用转写与关键帧，但各登记仍单独核验过源文件并拥有独立的云端授权。
+    for (const other of this.entries.values())
+      if (
+        other !== entry &&
+        other.status.status === 'done' &&
+        other.result?.sha256 === result.sha256 &&
+        analysisEligibility(other.asset) === analysisEligibility(asset)
+      ) {
+        if (this.pending.get(other) === 'transcript') {
+          if (result.transcript.status === 'done') other.result = result;
+        } else this.complete(other, result);
+      }
+    if (this.needsTranscript(result)) this.enqueue(entry, 'transcript');
+  }
+}

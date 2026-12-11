@@ -26,6 +26,7 @@ export * from './principle-template-timeline-bars.js';
 export * from './director-packs.js';
 export * from './speech.js';
 export * from './recognition.js';
+export * from './analysis.js';
 export * from './config.js';
 export * from './capture.js';
 export * from './ipc.js';

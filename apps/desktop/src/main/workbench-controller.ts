@@ -82,6 +82,7 @@ import {
 import { resolveSavedSpeechRecognitionConfig } from './speech-recognition-config.js';
 import { SpeechService, withoutSpeechProfile, withSavedSpeechProfile } from './speech-service.js';
 import { AgentChannelCatalog, isMissingPresetAgent } from './agent-channel-catalog.js';
+import { AssetAnalysisService } from './asset-analysis-service.js';
 import { WorkMediaSession } from './work-media-session.js';
 import {
   generatedMediaCommands,
@@ -190,6 +191,7 @@ interface OpenWork {
   media: AbortController;
   /** 视频代理、素材身份缓存与媒体流读取，生命周期随 media.signal。 */
   mediaSession: WorkMediaSession;
+  analysis: AssetAnalysisService;
   narration: Promise<void>;
   portraitWarnings: PortraitReflowWarning[];
   pendingSeek?: { id: string; tick: number };
@@ -352,6 +354,7 @@ export class WorkbenchHostController {
       projectsDirectory: this.resolvedProjectsDirectory(),
       ffmpegPath: this.preferences.ffmpegPath ?? null,
       portraitWarnings: opened?.portraitWarnings,
+      assetAnalysis: opened?.analysis.states() ?? {},
       videoProxies: opened?.mediaSession.proxyStates(editorView?.work) ?? {},
       pendingSeekTick: opened?.pendingSeek?.tick,
       pendingSeekId: opened?.pendingSeek?.id,
@@ -518,6 +521,7 @@ export class WorkbenchHostController {
           input,
           signal,
           {
+            analysis: current.analysis,
             getGuide: (topic) => this.skills.getGuide(topic),
             speechProfiles: () => this.speech.acpProfiles(),
             mediaPlugins: () => {
@@ -602,6 +606,7 @@ export class WorkbenchHostController {
       current.mediaSession.clearAllProxyTransientRetryTimers();
       current.media.abort();
       current.queue.close();
+      await current.analysis.settled();
       try {
         await current.capture.cancel();
       } finally {
@@ -674,6 +679,7 @@ export class WorkbenchHostController {
       const onEditorChanged = () => {
         if (editor && this.current?.editor === editor) {
           this.current.mediaSession.reconcileVideoProxies(false);
+          this.current.analysis.reconcile(editor.repo.work.assets);
         }
         this.broadcast();
       };
@@ -745,11 +751,22 @@ export class WorkbenchHostController {
         capture,
         media,
         mediaSession,
+        analysis: new AssetAnalysisService({
+          mediaSession,
+          directory: repository.directory,
+          signal: media.signal,
+          recognition: this.speechRecognition,
+          dictionary: () => repository.work.pronunciationDict,
+          ffmpegPath: () => this.preferences.ffmpegPath,
+          waitForProxies: (signal) => mediaSession.waitForVideoProxies(signal),
+          changed: this.broadcast,
+        }),
         portraitWarnings: [],
         ...(pendingSeek && { pendingSeek }),
       };
       // 打开作品时在后台串行补生成缺失或过期的视频代理，不阻塞打开；切换或关闭作品时随 media.signal 中止。
       this.current.mediaSession.reconcileVideoProxies(false);
+      this.current.analysis.reconcile(repository.work.assets);
       this.hydrateAndWarmup(this.current);
     } catch (e) {
       this.current = undefined;
@@ -1318,8 +1335,8 @@ export class WorkbenchHostController {
       this.assertOpen(current, this.shutdown.signal);
       if (editor.repo.work !== work) throw new Error('导入期间作品已修改，请重试');
       editor.command(commands);
-      // 导入已对原件做过流式 SHA-256，且前后两次 stat 一致时预热身份缓存，避免首播与代理生成重复整段哈希。
-      if (verifiedIdentity && asset.kind === 'video')
+      // 导入已对原件做过流式 SHA-256，且前后两次 stat 一致时预热身份缓存，避免首播、代理和素材分析重复整段哈希。
+      if (verifiedIdentity && (asset.kind === 'video' || asset.kind === 'audio'))
         current.mediaSession.rememberVerifiedAsset(asset.id, asset.sha256, verifiedIdentity);
     }
   }
@@ -1383,6 +1400,7 @@ export class WorkbenchHostController {
       this.preferences.speechRecognition.driver === 'openai_plugin'
     ) {
       this.speechRecognition.onConfigChanged();
+      this.current?.analysis.configChanged();
     }
     const nextTools = this.pluginHost
       .listAgentTools()
@@ -1509,6 +1527,7 @@ export class WorkbenchHostController {
         this.writeConfig({ ...this.preferences, speechRecognition: next });
         if (JSON.stringify(previous) !== JSON.stringify(next)) {
           this.speechRecognition.onConfigChanged();
+          this.current?.analysis.configChanged();
         }
         this.broadcast();
         return;
@@ -1619,6 +1638,10 @@ export class WorkbenchHostController {
     const { editor, queue } = current,
       repo = editor.repo;
     switch (req.type) {
+      case 'retry_asset_analysis':
+        return current.analysis.retry(req.assetId);
+      case 'transcribe_asset':
+        return current.analysis.transcribe(req.assetId);
       case 'start_capture':
         return current.capture.start(req);
       case 'retake_capture':

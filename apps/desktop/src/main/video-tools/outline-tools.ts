@@ -91,7 +91,19 @@ export function listAssetsTool(ctx: ToolContext, input: unknown) {
   const speech = services.speechProfiles?.();
   const plugins = services.mediaPlugins?.();
   return VideoToolSchemas.list_assets.output.parse({
-    assets: work.assets,
+    assets: work.assets.map((asset) => {
+      const state = services.analysis?.status(asset.id);
+      return state
+        ? {
+            ...asset,
+            analysis: {
+              status: state.status,
+              shotCount: state.shotCount,
+              transcriptStatus: state.transcriptStatus,
+            },
+          }
+        : asset;
+    }),
     speechEngine,
     speechProfiles: speech?.profiles ?? [],
     activeSpeechProfileId: speech?.activeProfileId ?? null,

@@ -174,6 +174,11 @@ export class WorkMediaSession {
     private readonly deps: WorkMediaSessionDeps = {},
   ) {}
 
+  /** 素材后台理解在各计算阶段前让已排队的预览代理先完成；关闭作品时取消等待。 */
+  waitForVideoProxies(signal: AbortSignal) {
+    return awaitWithAbort(this.proxyQueue, signal);
+  }
+
   /** 只输出与当前作品（含试看投影）登记指纹一致的代理状态，供工作台快照使用。 */
   proxyStates(work: WorkDocument | undefined): Record<string, VideoProxyState> {
     if (!work) return {};
@@ -295,7 +300,7 @@ export class WorkMediaSession {
    * 同一“素材 ID + sha256 + 物理身份五元组”的并发请求与代理生成复用同一独立句柄哈希任务；
    * 共享哈希仅随 this.signal（作品关闭/切换）中止，单个请求中止只停止等待而不打断共享哈希。
    */
-  private async verifyAssetIdentity(
+  async verifyAssetIdentity(
     asset: AssetRecord,
     identity: FileIdentity,
     requestSignal?: AbortSignal,

@@ -12,6 +12,11 @@ import {
   inspectStoryboardTool,
   renderPreviewClipTool,
 } from './video-tools/inspection-tools.js';
+import {
+  inspectAssetTool,
+  inspectSourceFramesTool,
+  searchAssetsTool,
+} from './video-tools/analysis-tools.js';
 import { importOrGenerateMediaTool } from './video-tools/media-assets.js';
 import { synthesizeNarrationTool } from './video-tools/narration-tools.js';
 import {
@@ -59,6 +64,9 @@ const TOOL_HANDLERS = {
   list_director_packs: listDirectorPacksTool,
   get_work_outline: getWorkOutlineTool,
   list_assets: listAssetsTool,
+  inspect_asset: inspectAssetTool,
+  inspect_source_frames: inspectSourceFramesTool,
+  search_assets: searchAssetsTool,
   inspect_clip: inspectClipTool,
   query_provenance: queryProvenanceTool,
   read_custom_scene_source: readCustomSceneSourceTool,

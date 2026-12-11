@@ -834,6 +834,121 @@ it('主进程集成：真实多幕短 WAV 批量配音时钳位防错位、整�
   expect(f.manifest()).toBe(before);
 });
 
+it('主进程集成：原理模板完全遮挡主画放开动画钳位，返回点名标题、beatsNeedRealignDetails 与 occlusionRelaxedMainClipIds', async () => {
+  const f = await openWork();
+  const sec = (s: number) => Math.round(s * 60_000);
+  const primitiveWithAction = (
+    id: string,
+    title: string,
+    startSec: number,
+    endSec: number,
+    actionEndSec: number,
+  ) => ({
+    ...clip(
+      id,
+      {
+        kind: 'primitive_scene',
+        objects: [{ id: `${id}-box`, kind: 'callout_card', title, body: '说明' }],
+        actions: [
+          {
+            id: `${id}-act`,
+            targetId: `${id}-box`,
+            kind: 'highlight',
+            timing: { atTick: sec(actionEndSec - 0.5) },
+            durationTicks: sec(0.5),
+            params: {},
+          },
+        ],
+      },
+      sec(startSec),
+      sec(endSec),
+    ),
+    title,
+  });
+
+  await f.command([
+    // 第一幕被原理模板整幕覆盖；第二幕无叠加遮挡
+    add('main', primitiveWithAction('m1-1', '第一幕 · 镜1 逐词生成', 0, 6.8, 3.5)),
+    add('main', primitiveWithAction('m1-2', '第一幕 · 镜2 显存带宽', 6.8, 15.2, 6.7)),
+    add('main', primitiveWithAction('m1-3', '第一幕 · 镜3 瓶颈根因', 15.2, 23.8, 7.2)),
+    add('main', primitiveWithAction('m2-1', '第二幕 · 镜1 草稿模型', 23.8, 30.8, 5.0)),
+    narration('n1-1', '短句一。', sec(0), sec(6.5)),
+    narration('n1-2', '短句二。', sec(6.8), sec(14.9)),
+    narration('n1-3', '短句三。', sec(15.2), sec(23.2)),
+    narration('n2-1', '第二幕短句。', sec(23.8), sec(30.5)),
+    add('overlay', {
+      ...clip(
+        'ov-act1',
+        {
+          kind: 'custom_scene',
+          path: 'scenes/ov-act1.ts',
+          runtime: 'canvas2d',
+          templateId: 'principle_timeline_bars',
+          props: {
+            stages: [
+              { at: 0, props: { title: '第一幕阶段一' } },
+              { at: 7, props: { title: '第一幕阶段二', beats: [0.5, 2.0] } },
+            ],
+          },
+        },
+        sec(0),
+        sec(23.8),
+      ),
+      title: '第一幕 · 逐词解码与显存带宽',
+    }),
+  ]);
+
+  const durationsByText: Record<string, number> = {
+    '短句一。': 3.0,
+    '短句二。': 3.6,
+    '短句三。': 3.0,
+    '第二幕短句。': 3.2,
+  };
+  f.synthesizer.mockImplementation(async (text: string) =>
+    wave((text.codePointAt(0) ?? 0) % 32_768, durationsByText[text] ?? 2),
+  );
+
+  const result = await f.call('batch_synthesize_narration', {
+    clipIds: ['n1-1', 'n1-2', 'n1-3', 'n2-1'],
+    retimeStrategy: 'ripple',
+    syncVisualTrack: true,
+  });
+
+  expect(result.visualSynced).toBe(true);
+  // 第一幕 3 个被遮挡主画全部放开动画钳位，不进入 clampedMainClips
+  expect(result.occlusionRelaxedMainClipIds).toEqual(['m1-1', 'm1-2', 'm1-3']);
+  // 第二幕无遮挡主画仍按动画钳位并带标题
+  expect(result.clampedMainClips).toEqual([
+    expect.objectContaining({
+      clipId: 'm2-1',
+      title: '第二幕 · 镜1 草稿模型',
+      unappliedSeconds: 1.5,
+    }),
+  ]);
+  // 第一幕叠加从 [0, 23.8] 缩至 [0, 10.8]（3.3 + 3.9 + 3.6 = 10.8s）
+  expect(result.beatsNeedRealign).toEqual(['ov-act1']);
+  expect(result.beatsNeedRealignDetails).toEqual([
+    {
+      clipId: 'ov-act1',
+      title: '第一幕 · 逐词解码与显存带宽',
+      trackId: 'overlay',
+      templateId: 'principle_timeline_bars',
+      startSeconds: 0,
+      endSeconds: 10.8,
+    },
+  ]);
+  // message 三段均点名片段标题
+  expect(result.message).toContain(
+    '「第二幕 · 镜1 草稿模型」（未收拢 1.50s，保护原语动画最晚动作时刻（5s），clipId m2-1）',
+  );
+  expect(result.message).toContain('「第一幕 · 镜1 逐词生成」（clipId m1-1）');
+  expect(result.message).toContain('「第一幕 · 镜2 显存带宽」（clipId m1-2）');
+  expect(result.message).toContain('「第一幕 · 镜3 瓶颈根因」（clipId m1-3）');
+  expect(result.message).toContain(
+    '「第一幕 · 逐词解码与显存带宽」（principle_timeline_bars，叠加层 0.00–10.80s，clipId ov-act1）',
+  );
+});
+
 it('抽取待审帧使用已校验源码，磁盘上缺失的正式画面明确报错', async () => {
   const f = await openWork();
   const scene = await f.call('propose_custom_scene', {

@@ -230,6 +230,47 @@ it('批量配音默认顺延并同步画面，按片段返回非负整数时长'
     message: '已完成 1 句，失败 1 句：scene-2（单句配音超时（超过 120 秒无响应））',
   };
   expect(output.parse(partialResult)).toMatchObject(partialResult);
+  const namedResult = {
+    ...result,
+    clampedMainClips: [
+      {
+        clipId: 'main-2',
+        title: '第二幕 · 主画',
+        requestedTicks: 240_000,
+        appliedTicks: 120_000,
+        unappliedSeconds: 2,
+        reason: '保护原语动画最晚动作时刻（4s）',
+      },
+    ],
+    beatsNeedRealign: ['overlay-act1'],
+    beatsNeedRealignDetails: [
+      {
+        clipId: 'overlay-act1',
+        title: '第一幕 · 逐词解码与显存带宽',
+        trackId: 'overlay',
+        templateId: 'principle_timeline_bars',
+        startSeconds: 0,
+        endSeconds: 9.82,
+      },
+    ],
+    occlusionRelaxedMainClipIds: ['main-1'],
+    message: '点名摘要',
+  };
+  expect(output.parse(namedResult)).toMatchObject(namedResult);
+  expect(
+    output.safeParse({
+      ...result,
+      beatsNeedRealignDetails: [
+        {
+          clipId: 'overlay-act1',
+          title: '非法时间',
+          trackId: 'overlay',
+          startSeconds: -1,
+          endSeconds: 2,
+        },
+      ],
+    }).success,
+  ).toBe(false);
   expect(
     output.safeParse({
       ...result,

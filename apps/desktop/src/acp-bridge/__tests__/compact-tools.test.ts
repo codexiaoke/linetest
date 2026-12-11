@@ -117,6 +117,25 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
       clampedMainClips: [{ clipId: 'main-1', unappliedSeconds: 2.74 }],
       beatsNeedRealign: ['overlay-act1'],
     });
+
+    const relaxedOnly = buildCompactMcpToolResult({
+      card,
+      synthesizedClipIds: ['voice-1'],
+      durationByClip: { 'voice-1': 180000 },
+      visualSynced: true,
+      occlusionRelaxedMainClipIds: ['main-1'],
+      message:
+        '以下 1 个主画被原理模板完全遮挡，已按画面不可见放开动画时长限制以充分收拢镜头：「第一幕主画」（clipId main-1）',
+    });
+    const relaxedText = relaxedOnly.content[0]?.type === 'text' ? relaxedOnly.content[0].text : '';
+    expect(
+      relaxedText.startsWith(
+        '以下 1 个主画被原理模板完全遮挡，已按画面不可见放开动画时长限制以充分收拢镜头：「第一幕主画」（clipId main-1）\n',
+      ),
+    ).toBe(true);
+    expect(relaxedOnly.structuredContent).toMatchObject({
+      occlusionRelaxedMainClipIds: ['main-1'],
+    });
   });
 
   it('故事板响应分离图像块与结构化摘要，saveOnly 时不发送图像块', () => {

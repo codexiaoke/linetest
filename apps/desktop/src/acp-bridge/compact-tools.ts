@@ -331,7 +331,7 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
       ...parsed,
       card: compactModificationCard(parsed.card as ModificationCard),
     };
-    // 批量配音部分完成、主画被钳位或存在待重对齐 beats/stages 片段时，在文本首行显式输出中文摘要供导演核对与汇报。
+    // 批量配音部分完成、主画被钳位、因完全遮挡放开动画钳位或存在待重对齐 beats/stages 片段时，在文本首行显式输出中文摘要供导演核对与汇报。
     const hasBatchNotice =
       ('failedClips' in parsed &&
         Array.isArray(parsed.failedClips) &&
@@ -339,6 +339,9 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
       ('clampedMainClips' in parsed &&
         Array.isArray(parsed.clampedMainClips) &&
         parsed.clampedMainClips.length > 0) ||
+      ('occlusionRelaxedMainClipIds' in parsed &&
+        Array.isArray(parsed.occlusionRelaxedMainClipIds) &&
+        parsed.occlusionRelaxedMainClipIds.length > 0) ||
       ('beatsNeedRealign' in parsed &&
         Array.isArray(parsed.beatsNeedRealign) &&
         parsed.beatsNeedRealign.length > 0);

@@ -1,9 +1,12 @@
 import {
+  isPrincipleTemplateId,
   ProposedCommandSchema,
   TICKS_PER_SECOND,
   type Clip,
   type ProposedCommand,
+  type SceneTemplateId,
   type TickRange,
+  type Transform,
   type TransitionSpec,
   type WorkDocument,
 } from '@linetest/contracts';
@@ -36,6 +39,8 @@ export interface VisualSyncOptions {
 /** 因最小时长安全边界被钳位、未能完全随旁白收缩的主画片段记录。 */
 export interface ClampedMainClip {
   clipId: string;
+  /** 被钳位主画的片段标题（未设标题时为空字符串）。 */
+  title: string;
   /** 按旁白收缩推导出的期望收缩时长（刻度）。 */
   requestedTicks: number;
   /** 受最小时长安全边界限制后实际收缩的时长（刻度）。 */
@@ -44,6 +49,21 @@ export interface ClampedMainClip {
   unappliedSeconds: number;
   /** 触发钳位的安全边界中文原因。 */
   reason: string;
+}
+
+/** 时长或覆盖主画已变化且含显式 beats/stages 的自定义画面/模板明细（位置取同步后时间轴，秒保留 2 位小数）。 */
+export interface BeatsNeedRealignDetail {
+  clipId: string;
+  /** 片段标题（未设标题时为空字符串）。 */
+  title: string;
+  /** 所属轨道 ID。 */
+  trackId: string;
+  /** 内置模板标识（手写自定义画面或旧作品无标记时省略）。 */
+  templateId?: SceneTemplateId;
+  /** 同步后在时间轴上的起始秒数（保留 2 位小数）。 */
+  startSeconds: number;
+  /** 同步后在时间轴上的结束秒数（保留 2 位小数）。 */
+  endSeconds: number;
 }
 
 /** 批量配音完成后的声画联动排时提案。 */
@@ -60,6 +80,13 @@ export interface VisualSyncPlan {
   clampedMainClips: ClampedMainClip[];
   /** 时长或覆盖主画已变化且含显式 beats/stages 的自定义画面/模板片段 ID，建议按新配音词时间重算节拍。 */
   beatsNeedRealign: string[];
+  /** 与 beatsNeedRealign 一一对应的片段标题、轨道、模板与同步后起止秒数明细，便于向创作者点名汇报。 */
+  beatsNeedRealignDetails: BeatsNeedRealignDetail[];
+  /**
+   * 因变更前被叠加轨满幅不透明原理模板完全遮挡而放开原语/自定义动画时长钳位、
+   * 且确实因此多收缩了的主画片段 ID（未被遮挡或放开后并未带来额外收缩的主画不列入）。
+   */
+  occlusionRelaxedMainClipIds: string[];
 }
 
 type VoiceMove = { clipId: string; trackId: string; startTick: number };
@@ -144,12 +171,156 @@ function referencedCueFloorByClip(work: WorkDocument): Map<string, number> {
   return floors;
 }
 
+/** 叠加片段未显式配置 transform 时的默认满幅不透明画布变换。 */
+const DEFAULT_FULL_FRAME_TRANSFORM: Transform = {
+  x: 0,
+  y: 0,
+  width: 1,
+  height: 1,
+  rotationDegrees: 0,
+  opacity: 1,
+  blendMode: 'normal',
+  fit: 'contain',
+};
+
+function roundSecondsTwoDecimals(ticks: number): number {
+  return Number((ticks / TICKS_PER_SECOND).toFixed(2));
+}
+
+/**
+ * 保守判定给定图层变换是否覆盖整幅画面且完全不透明：
+ * 只要存在偏移留边、缩小、旋转、半透明、非 normal 混合或裁剪，均视为不构成完全遮挡。
+ */
+function isFullFrameOpaqueTransform(transform: Transform): boolean {
+  return (
+    transform.x <= 0 &&
+    transform.y <= 0 &&
+    transform.x + transform.width >= 1 &&
+    transform.y + transform.height >= 1 &&
+    transform.rotationDegrees === 0 &&
+    transform.opacity === 1 &&
+    transform.blendMode === 'normal' &&
+    transform.crop === undefined
+  );
+}
+
+/**
+ * 保守判定单个叠加片段是否具备「满幅不透明原理模板」遮挡资格：
+ * 1. 当前采用候选必须为 custom_scene 且 templateId 属于内置原理模板（舞台模板与无 templateId 画面一律不算）；
+ * 2. 横屏基础 transform（缺省视为满幅不透明）必须完全覆盖整幅画布且不透明、无旋转/混合/裁剪；
+ * 3. 若存在竖屏覆盖 aspectOverrides['9:16']，合并后同样必须满足满幅不透明条件（保证横竖双画幅均不可见）。
+ */
+function isOpaquePrincipleOverlayClip(clip: Clip): boolean {
+  const payload = clip.takes.find(({ id }) => id === clip.activeTakeId)?.payload;
+  if (payload?.kind !== 'custom_scene') return false;
+  if (!payload.templateId || !isPrincipleTemplateId(payload.templateId)) return false;
+
+  const baseTransform = clip.transform ?? DEFAULT_FULL_FRAME_TRANSFORM;
+  if (!isFullFrameOpaqueTransform(baseTransform)) return false;
+
+  const portraitOverride = clip.aspectOverrides['9:16'];
+  if (portraitOverride) {
+    const crop = portraitOverride.crop ?? baseTransform.crop;
+    const mergedPortrait: Transform = {
+      x: portraitOverride.x ?? baseTransform.x,
+      y: portraitOverride.y ?? baseTransform.y,
+      width: portraitOverride.width ?? baseTransform.width,
+      height: portraitOverride.height ?? baseTransform.height,
+      rotationDegrees: portraitOverride.rotationDegrees ?? baseTransform.rotationDegrees,
+      opacity: portraitOverride.opacity ?? baseTransform.opacity,
+      blendMode: portraitOverride.blendMode ?? baseTransform.blendMode,
+      fit: portraitOverride.fit ?? baseTransform.fit,
+      ...(crop !== undefined ? { crop } : {}),
+    };
+    if (!isFullFrameOpaqueTransform(mergedPortrait)) return false;
+  }
+  return true;
+}
+
+/**
+ * 收集变更前时间轴上所有合格「满幅不透明原理模板」叠加片段的区间并合并首尾相接/重叠区间。
+ * 轨道目前仅有音频语义的 muted/solo/gainDb 而无视觉隐藏开关，因此 overlay 轨道的 muted 不影响画面遮挡判定。
+ */
+function collectOpaquePrincipleOverlayIntervals(
+  workBefore: WorkDocument,
+  beforeClips: readonly TimelineClip[],
+): TickRange[] {
+  const beforeRangeByClipId = new Map(beforeClips.map((item) => [item.clipId, item.range]));
+  const rawIntervals: TickRange[] = [];
+  for (const track of workBefore.tracks) {
+    if (track.kind !== 'overlay') continue;
+    for (const clip of track.clips) {
+      if (!isOpaquePrincipleOverlayClip(clip)) continue;
+      const range = beforeRangeByClipId.get(clip.id);
+      if (!range || range.endTick <= range.startTick) continue;
+      rawIntervals.push(range);
+    }
+  }
+  if (rawIntervals.length <= 1) return rawIntervals;
+
+  rawIntervals.sort((a, b) => a.startTick - b.startTick || a.endTick - b.endTick);
+  const merged: TickRange[] = [];
+  for (const interval of rawIntervals) {
+    const last = merged[merged.length - 1];
+    if (last && interval.startTick <= last.endTick) {
+      last.endTick = Math.max(last.endTick, interval.endTick);
+    } else {
+      merged.push({ startTick: interval.startTick, endTick: interval.endTick });
+    }
+  }
+  return merged;
+}
+
+/** 判断目标主画区间是否被单个或多个首尾相接/重叠的合格不透明原理模板区间连续完整覆盖。 */
+function isRangeCoveredByIntervals(
+  range: TickRange,
+  mergedIntervals: readonly TickRange[],
+): boolean {
+  for (const interval of mergedIntervals) {
+    if (interval.startTick > range.startTick) return false;
+    if (interval.endTick >= range.endTick) return true;
+  }
+  return false;
+}
+
+/** 基于同步完成后的最终时间轴为待重对齐片段生成带标题、轨道、模板与秒级起止位置的明细。 */
+function buildBeatsNeedRealignDetails(
+  workAfter: WorkDocument,
+  finalRanges: ReadonlyMap<string, TickRange>,
+  clipIds: readonly string[],
+): BeatsNeedRealignDetail[] {
+  if (!clipIds.length) return [];
+  const metaByClipId = new Map<string, { clip: Clip; trackId: string }>();
+  for (const track of workAfter.tracks) {
+    for (const clip of track.clips) {
+      metaByClipId.set(clip.id, { clip, trackId: track.id });
+    }
+  }
+  const details: BeatsNeedRealignDetail[] = [];
+  for (const clipId of clipIds) {
+    const meta = metaByClipId.get(clipId);
+    const range = finalRanges.get(clipId);
+    if (!meta || !range) continue;
+    const payload = meta.clip.takes.find(({ id }) => id === meta.clip.activeTakeId)?.payload;
+    const templateId = payload?.kind === 'custom_scene' ? payload.templateId : undefined;
+    details.push({
+      clipId,
+      title: meta.clip.title,
+      trackId: meta.trackId,
+      ...(templateId !== undefined ? { templateId } : {}),
+      startSeconds: roundSecondsTwoDecimals(range.startTick),
+      endSeconds: roundSecondsTwoDecimals(range.endTick),
+    });
+  }
+  return details;
+}
+
 /**
  * 计算主画片段在收缩分支允许的最短安全时长及其主导原因：
  * 1. 基础下限 0.5 秒；
  * 2. 保护进出转场重叠与相邻不发生三段重叠；
  * 3. 保护被跨片段挂靠引用的具名节点不被裁掉；
- * 4. 保护原语局部动作与自定义画面显式 stages/beats 动画不被截断；
+ * 4. 保护原语局部动作与自定义画面显式 stages/beats 动画不被截断（被不透明原理模板完全遮挡的主画跳过此项）；
  * 5. 不超过原时长本身，避免收缩分支反过来拉长原本就很短的片段。
  */
 function minSafeMainDuration(
@@ -159,6 +330,7 @@ function minSafeMainDuration(
   outOverlap: number,
   transitions: readonly TransitionSpec[],
   cueFloor: number,
+  ignoreAnimationFloor = false,
 ): { ticks: number; reason: string } {
   let floor = MIN_MAIN_CLIP_DURATION_TICKS;
   let reason = '主画最小时长下限（0.5 秒）';
@@ -185,7 +357,7 @@ function minSafeMainDuration(
   applyFloor(transitionFloor, `保留转场重叠与时长（${formatSecondsLabel(transitionFloor)}s）`);
   applyFloor(cueFloor, `保护跨片段挂靠节点（${formatSecondsLabel(cueFloor)}s）`);
 
-  if (clip) {
+  if (clip && !ignoreAnimationFloor) {
     const payload = clip.takes.find(({ id }) => id === clip.activeTakeId)?.payload;
     if (payload?.kind === 'primitive_scene') {
       let actionFloor = 0;
@@ -236,6 +408,7 @@ function findMainOwner(range: TickRange, orderedMain: readonly TimelineClip[]) {
  */
 function planMainRanges(
   workBefore: WorkDocument,
+  beforeClips: readonly TimelineClip[],
   mainTracks: readonly TimelineClip[][],
   ownedVoicesByMain: ReadonlyMap<string, OwnedVoice[]>,
   unownedVoices: readonly { before: TimelineClip; after: TimelineClip }[],
@@ -246,9 +419,13 @@ function planMainRanges(
     workBefore.tracks.flatMap(({ clips }) => clips.map((clip) => [clip.id, clip] as const)),
   );
   const cueFloors = referencedCueFloorByClip(workBefore);
+  const opaquePrincipleIntervals = allowShrink
+    ? collectOpaquePrincipleOverlayIntervals(workBefore, beforeClips)
+    : [];
   const placements: MainPlacement[] = [];
   const transitionOverlaps = new Map<string, TransitionOverlap>();
   const clampedMainClips: ClampedMainClip[] = [];
+  const occlusionRelaxedMainClipIds: string[] = [];
   const voiceTargetStarts = new Map<string, VoiceMove>();
   const clampEventsByVoiceTrack = new Map<string, ClampEvent[]>();
 
@@ -400,13 +577,18 @@ function planMainRanges(
         const tailMargin = Math.max(0, oldEndTick - origMaxVoiceEnd);
         const desiredEnd = afterMaxVoiceEnd + tailMargin;
         if (desiredEnd < baseEnd) {
+          const mainClip = clipsById.get(main.clipId);
+          const cueFloor = cueFloors.get(main.clipId) ?? 0;
+          // 变更前被叠加轨满幅不透明原理模板完全遮挡的主画画面不可见，放开动画时长下限但仍守护结构下限。
+          const isOccluded = isRangeCoveredByIntervals(main.range, opaquePrincipleIntervals);
           const minSafe = minSafeMainDuration(
-            clipsById.get(main.clipId),
+            mainClip,
             oldDuration,
             inOverlap,
             outOverlap,
             workBefore.transitions,
-            cueFloors.get(main.clipId) ?? 0,
+            cueFloor,
+            isOccluded,
           );
           const nextFloor = effectiveMinStarts[index + 1] ?? 0;
           const nextFloorEnd =
@@ -419,12 +601,33 @@ function planMainRanges(
           );
           endTick = Math.min(baseEnd, Math.max(startTick + minSafe.ticks, unclampedEnd));
 
+          if (isOccluded) {
+            const minSafeWithAnimation = minSafeMainDuration(
+              mainClip,
+              oldDuration,
+              inOverlap,
+              outOverlap,
+              workBefore.transitions,
+              cueFloor,
+              false,
+            );
+            const endTickWithAnimation = Math.min(
+              baseEnd,
+              Math.max(startTick + minSafeWithAnimation.ticks, unclampedEnd),
+            );
+            // 仅当放开动画下限确实让该主画比原先多收缩了时，才列入 occlusionRelaxedMainClipIds。
+            if (endTick < endTickWithAnimation) {
+              occlusionRelaxedMainClipIds.push(main.clipId);
+            }
+          }
+
           const clampDelta = endTick - unclampedEnd;
           if (clampDelta > 0) {
             const requestedTicks = baseEnd - unclampedEnd;
             const appliedTicks = baseEnd - endTick;
             clampedMainClips.push({
               clipId: main.clipId,
+              title: mainClip?.title ?? '',
               requestedTicks,
               appliedTicks,
               unappliedSeconds: ticksToSeconds(clampDelta),
@@ -531,6 +734,7 @@ function planMainRanges(
     placements,
     transitionOverlaps,
     clampedMainClips,
+    occlusionRelaxedMainClipIds,
     voiceMoves: [...voiceTargetStarts.values()],
   };
 }
@@ -681,8 +885,15 @@ export function planVisualSyncToNarration(
     else ownedVoicesByMain.set(owner.clipId, [entry]);
   }
 
-  const { placements, transitionOverlaps, clampedMainClips, voiceMoves } = planMainRanges(
+  const {
+    placements,
+    transitionOverlaps,
+    clampedMainClips,
+    occlusionRelaxedMainClipIds,
+    voiceMoves,
+  } = planMainRanges(
     workBeforeVoiceRetime,
+    before,
     mainTracks,
     ownedVoicesByMain,
     unownedVoices,
@@ -731,6 +942,7 @@ export function planVisualSyncToNarration(
     audioEdits,
     clampedMainClips,
     [...beatsNeedRealignSet],
+    occlusionRelaxedMainClipIds,
   );
 }
 
@@ -746,6 +958,7 @@ function applyVisualSyncPlan(
   audioEdits: readonly AudioFollowEdit[],
   clampedMainClips: readonly ClampedMainClip[],
   beatsNeedRealign: readonly string[],
+  occlusionRelaxedMainClipIds: readonly string[],
 ): VisualSyncPlan {
   const commands: ProposedCommand[] = [];
   const blockedByLockedClipIds: string[] = [];
@@ -758,6 +971,8 @@ function applyVisualSyncPlan(
     shrunkMainClipIds: [],
     clampedMainClips: [],
     beatsNeedRealign: [],
+    beatsNeedRealignDetails: [],
+    occlusionRelaxedMainClipIds: [],
   });
   const result: VisualSyncPlan = {
     commands,
@@ -766,6 +981,8 @@ function applyVisualSyncPlan(
     shrunkMainClipIds,
     clampedMainClips: [...clampedMainClips],
     beatsNeedRealign: [...beatsNeedRealign],
+    beatsNeedRealignDetails: [],
+    occlusionRelaxedMainClipIds: [...occlusionRelaxedMainClipIds],
   };
   if (!placements.length) return result;
 
@@ -883,5 +1100,10 @@ function applyVisualSyncPlan(
         throw new Error(`主画顺延导致挂靠的旁白超出镜头尾点 ${after.clipId}`);
     }
   }
+  result.beatsNeedRealignDetails = buildBeatsNeedRealignDetails(
+    draft,
+    finalRanges,
+    beatsNeedRealign,
+  );
   return result;
 }

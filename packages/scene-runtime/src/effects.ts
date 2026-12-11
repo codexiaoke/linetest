@@ -1,4 +1,5 @@
 import { TICKS_PER_SECOND } from '@linetest/contracts';
+import { resolveColorGrade } from './color-grade.js';
 import type {
   Box,
   FrameEffect,
@@ -65,6 +66,14 @@ export function evaluateEffects(
     const time = (tick - startTick) / (endTick - startTick);
     const region = 'region' in effect ? relativeBox(base, effect.region) : base;
     switch (effect.kind) {
+      case 'color_grade':
+        effects.push({
+          ...common,
+          kind: effect.kind,
+          preset: effect.preset,
+          ...resolveColorGrade(effect),
+        });
+        break;
       case 'zoom':
         effects.push({
           ...common,

@@ -2,6 +2,7 @@ import type {
   AspectRatio,
   AssetRecord,
   ClipPayload,
+  ColorGradePresetId,
   FrameIndex,
   EffectSpec,
   NormalizedRect,
@@ -219,7 +220,14 @@ export interface FrameElement {
   parts: Part[];
   actions: { id: string; kind: SemanticAction['kind']; progress: number }[];
 }
+/** 求值帧只携带当前可见的特效，调色已折为可直接合成的 4×5 sRGB 矩阵与图层暗角。 */
 export type FrameEffect = { id: string; targetElementId?: string } & (
+  | {
+      kind: 'color_grade';
+      preset: ColorGradePresetId;
+      matrix: readonly number[];
+      vignette: number;
+    }
   | { kind: 'zoom'; scale: number; center: Point }
   | { kind: 'focus'; box: Box; dim: number }
   | { kind: 'privacy'; box: Box; mode: 'blur' | 'mask' }

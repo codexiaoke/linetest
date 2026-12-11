@@ -45,8 +45,84 @@ export const EffectEasingSchema = z.enum(['smooth', 'snappy', 'linear']);
 /** 方向性转场（推进、滑入、擦除）的运动方向。 */
 export const TransitionDirectionSchema = z.enum(['left', 'right', 'up', 'down']);
 
+/** 电影调色目录。曝光以档计，反差与饱和度以零为中性，色偏按 RGB 顺序调整暗部。 */
+export const COLOR_GRADE_PRESETS = [
+  {
+    id: 'coastal_film',
+    label: '海风胶片',
+    description: '清透青蓝与暖金高光',
+    exposure: 0.06,
+    contrast: 0.04,
+    saturation: 0.08,
+    temperature: 0.12,
+    tint: [-0.026, 0.012, 0.032],
+    vignette: 0.1,
+  },
+  {
+    id: 'golden_hour',
+    label: '落日余晖',
+    description: '琥珀橙金暖调',
+    exposure: 0.04,
+    contrast: -0.04,
+    saturation: 0.08,
+    temperature: 0.32,
+    tint: [0.025, 0.006, -0.02],
+    vignette: 0.22,
+  },
+  {
+    id: 'fuji_fresh',
+    label: '日系清新',
+    description: '柔和低对比青绿',
+    exposure: 0.08,
+    contrast: -0.14,
+    saturation: -0.14,
+    temperature: -0.06,
+    tint: [-0.014, 0.024, 0.005],
+    vignette: 0.05,
+  },
+  {
+    id: 'cinematic_teal',
+    label: '电影青橙',
+    description: '胶片反差与青橙分离',
+    exposure: 0,
+    contrast: 0.16,
+    saturation: 0.1,
+    temperature: 0.25,
+    tint: [-0.064, 0.048, 0.075],
+    vignette: 0.32,
+  },
+  {
+    id: 'night_glow',
+    label: '夜色流光',
+    description: '偏冷夜色与通透高光',
+    exposure: -0.08,
+    contrast: 0.12,
+    saturation: 0.22,
+    temperature: -0.14,
+    tint: [0.008, 0.01, 0.02],
+    vignette: 0.12,
+  },
+] as const;
+/** 作品仅保存目录中的预设 ID，使各渲染入口使用相同的基础参数。 */
+export const ColorGradePresetIdSchema = z.enum(COLOR_GRADE_PRESETS.map(({ id }) => id));
+/** 电影调色预设的稳定标识。 */
+export type ColorGradePresetId = z.infer<typeof ColorGradePresetIdSchema>;
+
 /** 特效按数组顺序叠加，参数随种类校验，时间相对宿主片段。 */
 export const EffectSpecSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    ...effect,
+    kind: z.literal('color_grade'),
+    preset: ColorGradePresetIdSchema,
+    /** 强度缺省为 1，零强度保留原始像素。 */
+    intensity: z.number().min(0).max(1).optional(),
+    /** 微调叠加在预设参数之上，渲染前统一钳位。 */
+    exposure: z.number().min(-0.5).max(0.5).optional(),
+    contrast: z.number().min(-0.4).max(0.4).optional(),
+    saturation: z.number().min(-0.6).max(0.6).optional(),
+    temperature: z.number().min(-0.5).max(0.5).optional(),
+    vignette: z.number().min(0).max(0.75).optional(),
+  }),
   z.strictObject({
     ...effect,
     kind: z.literal('zoom'),

@@ -2,8 +2,8 @@ import type { SpeechRecognitionConfig } from '@linetest/contracts';
 import { parseArgsString } from './mcp-speech-client.js';
 
 const MASK = '[已隐藏]';
-// 与配音网关的 api-key、token、secret、-k 规则一致，也处理本地识别服务常用的密码参数。
-const secretFlag = /^(?:--(?:api[-_]?key|(?:auth[-_]?)?token|secret|password)|-k)(?:=(.*))?$/is;
+// 识别服务的参数由用户指定，比配音网关匹配更多长参数名，也保护普通参数中携带的认证头。
+const secretFlag = /^(?:--[\w-]*(?:key|token|secret|password)[\w-]*|-k)(?:=(.*))?$/is;
 
 function quoteArg(token: string) {
   return /[\s"'\\]/.test(token) ? '"' + token.replace(/["\\]/g, '\\$&') + '"' : token;
@@ -18,7 +18,15 @@ export function recognitionPrivacy(args: string, redactPlugin: (text: string) =>
     const previous = secretFlag.exec(tokens[index - 1] ?? '');
     const isValue = previous && previous[1] === undefined;
     const secret = flag?.[1] ?? (isValue ? token : '');
-    if (!secret) return token;
+    // 服务可能只回显认证头中的凭据；在 argv 重新加引号前取出并遮住凭据本身。
+    const publicToken = token.replace(
+      /\b((?:Bearer|Basic)[\s;]+)([^\s;,]+)/gi,
+      (_match, scheme: string, credential: string) => {
+        secrets.add(credential);
+        return scheme + MASK;
+      },
+    );
+    if (!secret) return publicToken;
     secrets.add(secret);
     const credential = /^(?:Bearer|Basic)[\s;]+(.+)$/i.exec(secret)?.[1];
     if (credential) secrets.add(credential);

@@ -195,6 +195,28 @@ describe('ASR 协议宽容解析（linetest-asr/1）', () => {
     });
   });
 
+  it('空词表和空字幕列表继续回退，直到找到句子或 SRT', () => {
+    const cue = { start: 0, end: 1, text: '你好' };
+    const expected = [{ startTick: 0, endTick: 60_000, text: '你好', words: [] }];
+    expect(parseAsrPayload({ words: [], sentences: [cue] }).segments).toEqual(expected);
+    expect(parseAsrPayload({ sentences: [], subtitle_cues: [cue] }).segments).toEqual(expected);
+    expect(
+      parseAsrPayload({ sentences: [], srt: '1\n00:00:00,000 --> 00:00:01,000\n你好' }).segments,
+    ).toEqual(expected);
+  });
+
+  it('已有的候选格式全部为空才返回空结果，缺少格式或格式损坏时报错', () => {
+    expect(
+      parseAsrPayload({ words: [], sentences: [], subtitle_cues: [], srt: [] }).segments,
+    ).toEqual([]);
+    expect(
+      parseAsrPayload({ words: [], sentences: [], subtitle_cues: [], srt: '' }).segments,
+    ).toEqual([]);
+    expect(parseAsrPayload({ sentences: [] }).segments).toEqual([]);
+    expect(() => parseAsrPayload({})).toThrow('服务返回格式无法识别');
+    expect(() => parseAsrPayload({ words: [], srt: '损坏的字幕' })).toThrow('服务返回格式无法识别');
+  });
+
   it('修正乱序、重叠、负起点、超总时长和非法条目（含句段内词级修正）', () => {
     const result = parseAsrPayload({
       duration_seconds: 5.0,
@@ -250,6 +272,32 @@ describe('ASR 协议宽容解析（linetest-asr/1）', () => {
     expect(result.durationTicks).toBe(60_000);
     expect(result.segments[0]?.endTick).toBe(60_000);
     expect(result.segments[0]?.words[0]?.endTick).toBe(60_000);
+  });
+
+  it.each([0, 0.5])('上报时长 %s 秒偏短时按实测 WAV 时长保留句段', (reported) => {
+    const transcript = parseAsrPayload(
+      { duration_seconds: reported, segments: [{ start: 1, end: 3, text: '尾句' }] },
+      { maxDurationTicks: 120_000 },
+    );
+    expect(transcript.durationTicks).toBe(120_000);
+    expect(transcript.segments).toEqual([
+      { startTick: 60_000, endTick: 120_000, text: '尾句', words: [] },
+    ]);
+  });
+
+  it('候选列表时间全部越界时报格式错误', () => {
+    const milliseconds = [{ start: 500, end: 1000, text: '错用毫秒' }];
+    for (const payload of [
+      { segments: milliseconds },
+      { words: milliseconds },
+      { sentences: milliseconds },
+      { subtitle_cues: milliseconds },
+      { srt: '1\n00:08:20,000 --> 00:16:40,000\n越界' },
+    ]) {
+      expect(() => parseAsrPayload(payload, { maxDurationTicks: 120_000 })).toThrow(
+        '服务返回格式无法识别',
+      );
+    }
   });
 
   it('前一格式损坏时尝试下一格式，明确的静音结果优先', () => {

@@ -149,6 +149,7 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
     );
     expect(testingHtml).toContain('测试中…');
     expect(testingHtml).toMatch(/<button[^>]*disabled[^>]*>测试中…<\/button>/);
+    expect(testingHtml).toContain('首次启动可能需要加载模型，请稍候。');
 
     const okHtml = renderToStaticMarkup(
       <SpeechRecognitionSettings

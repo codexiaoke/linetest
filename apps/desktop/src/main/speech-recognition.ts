@@ -42,12 +42,12 @@ const toolListSchema = z.object({
 });
 const toolInputSchema = z.object({ properties: z.record(z.string(), z.unknown()) });
 
-/** 经 stdio 列举工具，不发送音频。含有分页游标时继续查找目标工具。 */
+/** 经 stdio 列举工具，不发送音频。首次查询的 120 秒预算同时覆盖握手期间的模型加载。 */
 async function checkMcpTool(client: McpSpeechClient, toolName: string, signal: AbortSignal) {
   const seen = new Set<string>();
   let cursor: string | undefined;
   do {
-    const page = toolListSchema.safeParse(await client.listTools(signal, 30_000, cursor));
+    const page = toolListSchema.safeParse(await client.listTools(signal, 120_000, cursor));
     if (!page.success) throw new Error('服务返回的 tools/list 格式无效');
     const tool = page.data.tools.find((entry) => entry.name === toolName);
     if (tool) {
@@ -206,7 +206,7 @@ export class SpeechRecognitionService {
         // 插件已按时间顺序返回合法词表；不重复校时，也不为未上报的引擎猜测模型名。
         const segments = groupWordsIntoSegments(
           words.map(({ text, startTick, endTick }) => ({
-            text: redact(text),
+            text,
             startTick,
             endTick,
           })),
@@ -240,7 +240,10 @@ export class SpeechRecognitionService {
         active.throwIfAborted();
         return parseAsrToolResult(result, { maxDurationTicks: durationTicks, redact });
       } finally {
-        await rm(tempDir, { recursive: true, force: true });
+        // Windows 上被取消的子进程可能稍后才释放 WAV 句柄；清理失败时保留原识别结果或异常。
+        await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(
+          () => console.warn('语音识别临时目录清理失败', tempDir),
+        );
       }
     } catch (error) {
       // 错误可能夹带 argv、stderr 或第三方响应；不要把含明文的原始异常挂入 cause。

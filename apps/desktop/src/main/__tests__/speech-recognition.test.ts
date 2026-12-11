@@ -6,6 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,11 @@ import { pcm16ToWav } from '../speech-gateway.js';
 import { narrationPcm } from '../wav.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 import { currentWork, tone, voiceClip, withMediaWork } from './media-fixtures.js';
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const fs = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...fs, rm: vi.fn(fs.rm) };
+});
 
 function cards(host: WorkbenchHostController) {
   return host
@@ -317,7 +323,7 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
     }
   });
 
-  it('按实际时长分配冷启动和识别预算；回显凭据的响应与异常只以脱敏形式离开主进程', async () => {
+  it('按实测时长分配预算，保留 -k 5 对应的转写数字并隐藏元数据和错误中的凭据', async () => {
     let seconds = 1;
     const token = 'synthetic secret+value';
     const pluginHost = new PluginHost({});
@@ -326,7 +332,7 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
         speechRecognition: {
           driver: 'mcp',
           command: 'node',
-          args: 'server --token "Bearer ' + token + '"',
+          args: 'server -k 5 --token "Bearer ' + token + '"',
           language: 'auto',
           toolName: 'transcribe_audio',
         },
@@ -337,14 +343,14 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
     });
     const call = vi.spyOn(McpSpeechClient.prototype, 'callToolRaw').mockResolvedValue({
       structuredContent: {
-        language: 'zh',
-        engine: { name: 'fixture', model: token },
+        language: 'zh-5',
+        engine: { name: 'fixture-5', model: token },
         segments: [
           {
             start: 0,
             end: 1,
-            text: token,
-            words: [{ start: 0, end: 1, text: token }],
+            text: '我有 5 个苹果，2025 年',
+            words: [{ start: 0, end: 1, text: '2025' }],
           },
         ],
       },
@@ -352,20 +358,89 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
     const audio = { kind: 'bytes', filename: 'voice.wav', bytes: make16kMonoWav() } as const;
     try {
       const transcript = await service.transcribe(audio);
-      expect(transcript.engine?.model).toBe('[已隐藏]');
-      expect(transcript.segments[0]?.words[0]?.text).toBe('[已隐藏]');
+      expect(transcript.engine).toEqual({ name: 'fixture-[已隐藏]', model: '[已隐藏]' });
+      expect(transcript.language).toBe('zh-[已隐藏]');
+      expect(transcript.segments[0]?.text).toBe('我有 5 个苹果，2025 年');
+      expect(transcript.segments[0]?.words[0]?.text).toBe('2025');
       expect(JSON.stringify(transcript)).not.toContain(token);
       expect(call.mock.lastCall?.[3]).toBe(300_000);
       seconds = 180;
-      call.mockRejectedValueOnce(new Error('服务错误 ' + encodeURIComponent(token)));
+      call.mockRejectedValueOnce(new Error('服务错误 -k 5 ' + encodeURIComponent(token)));
       const error: unknown = await service.transcribe(audio).catch((cause: unknown) => cause);
       expect(error).toBeInstanceOf(Error);
       if (!(error instanceof Error)) throw new Error('缺少服务错误');
-      expect(error.message).toBe('服务错误 [已隐藏]');
+      expect(error.message).toBe('服务错误 -k [已隐藏] [已隐藏]');
       expect(error.cause).toBeUndefined();
       expect(call.mock.lastCall?.[3]).toBe(360_000);
     } finally {
       call.mockRestore();
+      service.dispose();
+      pluginHost.dispose();
+    }
+  });
+
+  it.each([
+    { label: '占用两次后释放', releasesLock: true, serviceFails: false },
+    { label: '持续占用时保留成功结果', releasesLock: false, serviceFails: false },
+    { label: '持续占用时保留识别错误', releasesLock: false, serviceFails: true },
+  ])('临时 WAV 清理：$label', async ({ releasesLock, serviceFails }) => {
+    let attempts = 0;
+    let directory = '';
+    // 按 fs.rm 收到的重试预算模拟 Windows 文件锁，两次忙碌后释放或持续占用。
+    const remove = vi.mocked(rm).mockImplementationOnce(async (path, options) => {
+      directory = String(path);
+      tempRoots.push(directory);
+      for (let retry = 0; retry <= (options?.maxRetries ?? 0); retry++) {
+        attempts++;
+        if (releasesLock && attempts > 2) {
+          rmSync(directory, { recursive: true, force: true });
+          return;
+        }
+      }
+      throw Object.assign(new Error('临时 WAV 仍被占用'), { code: 'EBUSY' });
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const call = vi.spyOn(McpSpeechClient.prototype, 'callToolRaw');
+    if (serviceFails) call.mockRejectedValue(new Error('模型不可用'));
+    else
+      call.mockResolvedValue({
+        structuredContent: { segments: [{ start: 0, end: 1, text: '完成' }] },
+      });
+    const pluginHost = new PluginHost({});
+    const service = new SpeechRecognitionService({
+      config: () => ({
+        speechRecognition: {
+          driver: 'mcp',
+          command: 'node',
+          args: '',
+          toolName: 'transcribe_audio',
+          language: 'zh',
+        },
+      }),
+      pluginHost,
+      shutdown: new AbortController().signal,
+      dependencies: { prepareWav: fakePrepareWav },
+    });
+    try {
+      const result = service.transcribe({
+        kind: 'bytes',
+        filename: 'voice.wav',
+        bytes: make16kMonoWav(),
+      });
+      if (serviceFails) await expect(result).rejects.toThrow('模型不可用');
+      else expect((await result).segments[0]?.text).toBe('完成');
+      expect(remove).toHaveBeenCalledWith(directory, {
+        recursive: true,
+        force: true,
+        maxRetries: 5,
+        retryDelay: 100,
+      });
+      expect(attempts).toBe(releasesLock ? 3 : 6);
+      expect(existsSync(directory)).toBe(!releasesLock);
+      expect(warn).toHaveBeenCalledTimes(releasesLock ? 0 : 1);
+    } finally {
+      call.mockRestore();
+      warn.mockRestore();
       service.dispose();
       pluginHost.dispose();
     }
@@ -646,6 +721,97 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
     }
   });
 
+  it('扩展密钥参数和认证头在快照与服务错误中均隐藏凭据', async () => {
+    const rawArgs =
+      '--hf-token hf_example --access-token access-value --key key-value --header "Authorization: Bearer header-value" --header="Authorization: Basic basic-value" --max-tokens 4096';
+    const pluginHost = new PluginHost({});
+    const service = new SpeechRecognitionService({
+      config: () => ({
+        speechRecognition: {
+          driver: 'mcp',
+          command: 'node',
+          args: rawArgs,
+          toolName: 'transcribe_audio',
+          language: 'zh',
+        },
+      }),
+      pluginHost,
+      shutdown: new AbortController().signal,
+    });
+    const list = vi
+      .spyOn(McpSpeechClient.prototype, 'listTools')
+      .mockRejectedValue(
+        new Error('参数错误 hf_example access-value key-value header-value basic-value 4096'),
+      );
+    try {
+      const snapshot = service.summary();
+      expect(snapshot.hasSecret).toBe(true);
+      for (const secret of [
+        'hf_example',
+        'access-value',
+        'key-value',
+        'header-value',
+        'basic-value',
+        '4096',
+      ]) {
+        expect(snapshot.args).not.toContain(secret);
+      }
+      const error = {
+        ok: false,
+        message: '参数错误 [已隐藏] [已隐藏] [已隐藏] [已隐藏] [已隐藏] [已隐藏]',
+      };
+      expect(await service.testConnection()).toEqual(error);
+      expect(service.summary().testState).toMatchObject({
+        status: 'error',
+        message: error.message,
+      });
+    } finally {
+      list.mockRestore();
+      service.dispose();
+      pluginHost.dispose();
+    }
+  });
+
+  it('连接测试允许首次握手耗时 60 秒，并使用 120 秒预算', async () => {
+    const dir = makeTempDir();
+    const logFile = join(dir, 'cold-start.jsonl');
+    const script = writeFakeAsrMcpServer(dir, { logFile });
+    const pluginHost = new PluginHost({});
+    const service = new SpeechRecognitionService({
+      config: () => ({
+        speechRecognition: {
+          driver: 'mcp',
+          command: process.execPath,
+          args: JSON.stringify(script),
+          toolName: 'transcribe_audio',
+          language: 'zh',
+        },
+      }),
+      pluginHost,
+      shutdown: new AbortController().signal,
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const deadline = vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException('超时', 'TimeoutError')), ms);
+      return controller.signal;
+    });
+    try {
+      const connection = service.testConnection();
+      // 让串行队列发出 initialize，然后在事件循环读取子进程回复前推进宿主时钟。
+      await Promise.resolve();
+      vi.advanceTimersByTime(60_000);
+      expect(await connection).toMatchObject({ ok: true });
+      expect(deadline).toHaveBeenCalledWith(120_000);
+      expect(readJsonLines(logFile).map(({ event }) => event)).toEqual(['tools/list']);
+    } finally {
+      deadline.mockRestore();
+      vi.useRealTimers();
+      service.dispose();
+      pluginHost.dispose();
+    }
+  });
+
   it('云端驱动区分未填写与已填写但停用，连接测试只检查插件配置', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     await withMediaWork(
@@ -674,13 +840,14 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
     );
   });
 
-  it('openai_plugin 驱动经统一服务将词表按标点与停顿切句为 RecognitionTranscript', async () => {
+  it('openai_plugin 按标点与停顿切句，词文本与插件凭据相同时保留原文', async () => {
     const pluginFetch = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({
         words: [
           { word: '第一', start: 0.0, end: 0.3 },
           { word: '句。', start: 0.3, end: 0.6 },
           { word: '第二句', start: 1.6, end: 2.0 },
+          { word: '4096', start: 3.0, end: 3.2 },
         ],
       }),
     );
@@ -688,7 +855,7 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
       {
         [OPENAI_SPEECH_PLUGIN_ID]: {
           enabled: true,
-          settings: { baseUrl: 'https://speech.example.test/v1', apiKey: 'test-cloud-key' },
+          settings: { baseUrl: 'https://speech.example.test/v1', apiKey: '4096' },
         },
       },
       pluginFetch,
@@ -702,10 +869,11 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
     try {
       const check = await service.testConnection();
       expect(check.ok).toBe(true);
+      expect(pluginHost.redactSecrets('4096')).not.toBe('4096');
       const transcript = await service.transcribe({
         kind: 'bytes',
         filename: 'voice.wav',
-        bytes: make16kMonoWav(2),
+        bytes: make16kMonoWav(4),
       });
       expect(transcript.engine).toBeUndefined();
       expect(transcript.segments).toEqual([
@@ -723,6 +891,12 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
           endTick: 120_000,
           text: '第二句',
           words: [{ text: '第二句', startTick: 96_000, endTick: 120_000 }],
+        },
+        {
+          startTick: 180_000,
+          endTick: 192_000,
+          text: '4096',
+          words: [{ text: '4096', startTick: 180_000, endTick: 192_000 }],
         },
       ]);
     } finally {

@@ -15,9 +15,9 @@ const FORMAT_ERROR = '服务返回格式无法识别';
 const PAUSE_TICKS = 0.8 * TICKS_PER_SECOND;
 
 interface AsrParseOptions {
-  /** 转码后实际音频的长度，与服务上报时长共同约束所有返回区间。 */
+  /** 转码后实测的 WAV 长度，缺省时才采用服务上报的音频长度。 */
   maxDurationTicks?: number;
-  /** 服务回显的错误、文本和元数据进入宿主前均经过同一个脱敏器。 */
+  /** 仅脱敏错误、语言和引擎名称/模型。句段和词是转写原文，可能恰好含有与凭据相同的数字。 */
   redact?: (text: string) => string;
 }
 
@@ -58,9 +58,9 @@ function cropRanges<T extends Range>(items: T[], start: number, end: number): T[
     });
 }
 
-function readEntries(list: unknown, wordLevel: boolean, clean: (text: string) => string) {
-  if (!Array.isArray(list)) return undefined;
-  const entries = list.flatMap((raw: unknown) => {
+function readEntries(list: unknown, wordLevel: boolean) {
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((raw: unknown) => {
     const parsed = timedEntrySchema.safeParse(raw);
     if (!parsed.success) return [];
     const { start, end, words, text, word } = parsed.data;
@@ -75,22 +75,8 @@ function readEntries(list: unknown, wordLevel: boolean, clean: (text: string) =>
       startTick >= endTick
     )
       return [];
-    return [{ text: clean(value.trim()), startTick, endTick, rawWords: words }];
+    return [{ text: value.trim(), startTick, endTick, ...(!wordLevel && { rawWords: words }) }];
   });
-  // 明确的空数组表示静音；损坏的非空列表允许回退到下一种载体。
-  return list.length && !entries.length ? undefined : entries;
-}
-
-function readWords(list: unknown, start: number, end: number, clean: (text: string) => string) {
-  const entries = readEntries(list, true, clean);
-  return (
-    entries &&
-    cropRanges(entries, start, end).map(({ text, startTick, endTick }) => ({
-      text,
-      startTick,
-      endTick,
-    }))
-  );
 }
 
 /** 字词级服务没有显式句段时，在句末标点及 0.8 秒以上的停顿处分句，保留原始用词。 */
@@ -148,7 +134,37 @@ function srtCues(srt: unknown) {
   return cues.length ? cues : undefined;
 }
 
-/** 按协议顺序尝试句段、词表、字幕条目和 SRT，所有格式共用排序、裁剪与非法项处理。 */
+/** 只有协议原生的空 segments 可立即判为静音。其余空格式须等后续格式也查完。 */
+function readSegments(payload: Record<string, unknown>, bound: number) {
+  const formats = (['segments', 'words', 'sentences', 'subtitle_cues', 'srt'] as const).filter(
+    (format) => payload[format] !== undefined,
+  );
+  let emptyFormats = 0;
+  for (const format of formats) {
+    const value = payload[format];
+    const empty = Array.isArray(value) && value.length === 0;
+    if (empty || (format === 'srt' && typeof value === 'string' && !value.trim())) {
+      if (format === 'segments') return [];
+      emptyFormats++;
+      continue;
+    }
+    const entries = readEntries(format === 'srt' ? srtCues(value) : value, format === 'words');
+    if (!entries.length) continue;
+    const cropped = cropRanges(entries, 0, bound);
+    if (!cropped.length) throw new Error(FORMAT_ERROR);
+    if (format === 'words') return groupWordsIntoSegments(cropped);
+    return cropped.map(({ text, startTick, endTick, rawWords }) => ({
+      text,
+      startTick,
+      endTick,
+      words:
+        format === 'segments' ? cropRanges(readEntries(rawWords, true), startTick, endTick) : [],
+    }));
+  }
+  return emptyFormats > 0 && emptyFormats === formats.length ? [] : undefined;
+}
+
+/** 按同一音频时长裁剪句段并写入结果，避免上报时长偏小导致有效语音被截断。 */
 function readAsrPayload(
   payload: Record<string, unknown>,
   options: AsrParseOptions = {},
@@ -156,30 +172,10 @@ function readAsrPayload(
   if (payload.protocol !== undefined && payload.protocol !== ASR_PROTOCOL_VERSION)
     throw new Error(FORMAT_ERROR);
   const reported = toTicks(payload.duration_seconds);
-  const measured = options.maxDurationTicks ?? Infinity;
-  const bound = reported !== undefined && reported >= 0 ? Math.min(reported, measured) : measured;
+  const bound =
+    options.maxDurationTicks ?? (reported !== undefined && reported >= 0 ? reported : Infinity);
   const clean = options.redact ?? ((text: string) => text);
-  function readSegments(list: unknown, includeWords = false) {
-    const entries = readEntries(list, false, clean);
-    return (
-      entries &&
-      cropRanges(entries, 0, bound).map(({ text, startTick, endTick, rawWords }) => ({
-        text,
-        startTick,
-        endTick,
-        words: includeWords ? (readWords(rawWords, startTick, endTick, clean) ?? []) : [],
-      }))
-    );
-  }
-  let segments = readSegments(payload.segments, true);
-  if (!segments) {
-    const words = readWords(payload.words, 0, bound, clean);
-    if (words) segments = groupWordsIntoSegments(words);
-  }
-  segments ??=
-    readSegments(payload.sentences) ??
-    readSegments(payload.subtitle_cues) ??
-    readSegments(srtCues(payload.srt));
+  const segments = readSegments(payload, bound);
   if (!segments) return undefined;
   const engine = RecognitionEngineSchema.safeParse(payload.engine);
   return RecognitionTranscriptSchema.parse({

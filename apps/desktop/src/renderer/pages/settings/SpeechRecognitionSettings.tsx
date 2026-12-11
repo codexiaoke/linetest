@@ -215,12 +215,17 @@ function RecognitionForm({
             保存
           </Button>
         </div>
-        {!dirty && recognition.testState.status === 'error' && (
+        {!dirty && testing && driver === 'mcp' && (
+          <p role="status" className={s.cardDesc}>
+            首次启动可能需要加载模型，请稍候。
+          </p>
+        )}
+        {!dirty && !testing && recognition.testState.status === 'error' && (
           <p role="alert" className={f.recognitionError}>
             {recognition.testState.message}
           </p>
         )}
-        {!dirty && recognition.testState.status === 'ok' && (
+        {!dirty && !testing && recognition.testState.status === 'ok' && (
           <p role="status" className={f.savedHint}>
             {recognition.testState.message}
           </p>

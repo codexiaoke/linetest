@@ -182,7 +182,7 @@ export const PluginStatusSummarySchema = z.strictObject({
 /** 单个插件的安全摘要类型。 */
 export type PluginStatusSummary = z.infer<typeof PluginStatusSummarySchema>;
 
-/** 内置 3D / Canvas 2D 舞台与原理模板元数据目录，供左侧元素库分组展示与主进程生成代码复用。 */
+/** 内置 3D / Canvas 2D 场景模板元数据目录，供左侧元素库分组展示与主进程生成代码复用。 */
 export const SCENE_TEMPLATE_CATALOG = [
   {
     id: 'three_hero_stage',
@@ -293,6 +293,22 @@ export const SCENE_TEMPLATE_CATALOG = [
       '参数化多泳道执行时序与上下同比例尺对比：自动算总时长与加速比、防溢出段标、时间游标与横竖屏适配',
     runtime: 'canvas2d',
     durationTicks: 360_000,
+  },
+  {
+    id: 'overlay_keyword_pop',
+    category: 'overlay',
+    label: '关键词跳字弹卡',
+    description: '在实拍画面边缘弹出关键词、徽章和简短标注',
+    runtime: 'canvas2d',
+    durationTicks: 150_000,
+  },
+  {
+    id: 'overlay_talking_callout',
+    category: 'overlay',
+    label: '口播侧边要点卡',
+    description: '在人物身侧随口播节奏逐条展示要点',
+    runtime: 'canvas2d',
+    durationTicks: 300_000,
   },
 ] as const satisfies readonly {
   readonly id: SceneTemplateId;

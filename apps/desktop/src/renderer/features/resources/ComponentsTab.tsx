@@ -1,4 +1,8 @@
-import { SCENE_TEMPLATE_CATALOG, TICKS_PER_SECOND } from '@linetest/contracts';
+import {
+  SCENE_TEMPLATE_CATALOG,
+  TICKS_PER_SECOND,
+  type SceneTemplateCategory,
+} from '@linetest/contracts';
 import {
   DashboardSpeed02Icon,
   FunctionIcon,
@@ -45,17 +49,19 @@ const COSMIC_WIDGETS = [
 ] as const;
 
 const TEMPLATE_SECTIONS: readonly {
-  readonly category: 'principle' | 'stage';
+  readonly category: SceneTemplateCategory;
   readonly title: string;
 }[] = [
   { category: 'principle', title: '原理模板' },
   { category: 'stage', title: '3D 与动效舞台' },
+  { category: 'overlay', title: '实拍透明包装' },
 ];
 
-/** 原语与字幕可点击或拖入时间轴，原理与舞台模板由宿主按主画轨空位插入。 */
+/** 原语与字幕可点击或拖入时间轴，模板按类别在主画轨或叠加轨寻找空位。 */
 export function ComponentsTab({ view, tick, send, plugins }: ResourcePanelProps) {
   const editable = view.status === 'base';
   const main = view.work.tracks.find((track) => track.kind === 'main');
+  const overlay = view.work.tracks.find((track) => track.kind === 'overlay');
   return (
     <>
       {editable && <OnlineMediaPanel plugins={plugins} send={send} />}
@@ -115,6 +121,7 @@ export function ComponentsTab({ view, tick, send, plugins }: ResourcePanelProps)
         </div>
       ))}
       {TEMPLATE_SECTIONS.map((section) => {
+        const track = section.category === 'overlay' ? overlay : main;
         const templates = SCENE_TEMPLATE_CATALOG.filter(
           (template) => template.category === section.category,
         );
@@ -128,22 +135,23 @@ export function ComponentsTab({ view, tick, send, plugins }: ResourcePanelProps)
                   key={template.id}
                   data-kind={template.id}
                   className={s.primitive}
-                  disabled={!editable || !main}
+                  disabled={!editable || !track}
                   title={template.description}
                   onClick={() => {
-                    if (!editable || !main) return;
-                    const { trackId, startTick } = planClipInsertion(
+                    if (!editable || !track) return;
+                    const plan = planClipInsertion(
                       view,
-                      'main',
+                      track.kind,
                       tick,
                       template.durationTicks,
-                      main.id,
+                      track.id,
                     );
                     void send({
                       type: 'insert_scene_template',
                       templateId: template.id,
-                      startTick,
-                      trackId,
+                      // 模板命令只接收已有轨道。全满时由宿主在首轨顺延，插入仍可一步撤销。
+                      startTick: plan.createTrack ? tick : plan.startTick,
+                      trackId: plan.createTrack ? track.id : plan.trackId,
                     });
                   }}
                 >

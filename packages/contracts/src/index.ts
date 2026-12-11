@@ -18,6 +18,7 @@ export * from './commands.js';
 export * from './acp.js';
 export * from './tools.js';
 export * from './scene-template-meta.js';
+export * from './overlay-templates.js';
 export * from './principle-templates.js';
 export * from './principle-template-matrix-grid.js';
 export * from './principle-template-distribution-compare.js';

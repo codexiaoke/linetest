@@ -151,6 +151,10 @@
 | `count`     | 驱动指标从 `fromValue` 向结果变化                        |
 | `decompose` | 把公式分解为可逐步读懂的部分                             |
 
+## 实拍透明包装模板
+
+用 `propose_scene_template` 将卡片插入实拍片段上方的叠加轨。一句关键词选 `overlay_keyword_pop`，填 `keyword`，可附 `kicker`、`badge` 和 `subtitle`。连续要点选 `overlay_talking_callout`，填 `title` 和一至四条 `points`，用 `revealMode` 选择逐条、同时或按节拍显示。两套均可用 `placement` 选位、用 `accentColor` 调整强调色。
+
 ## 参数化原理模板（讲原理优先选用）
 
 讲解算法流程、逐词推演或数学公式时，**优先使用 `propose_scene_template` 的原理模板（`category: "principle"`）**，只需填写结构化 `props` 即可自动获得大字号层级、明暗主题适配、横竖屏自适应与由字幕实际 2 行排版推导的底部净空保护（含 `measureElements` 内容框上报）；**只有内置原理模板和 14 类原语都无法覆盖的独有机制时，才改用 `propose_custom_scene` 手写代码**。原理模板的 `props` 会按注册表严格校验，缺字段或类型不合法时宿主会返回字段级中文报错供即时修正。

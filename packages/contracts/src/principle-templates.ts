@@ -21,8 +21,8 @@ export {
   type PrincipleTemplateStagedProps,
 };
 
-/** 场景模板分类：stage 为舞台/片头类模板，principle 为结构化参数驱动的原理教学模板。 */
-export const SceneTemplateCategorySchema = z.enum(['stage', 'principle']);
+/** 场景模板分类：stage 为舞台/片头类模板，principle 为结构化参数驱动的原理教学模板，overlay 为实拍透明包装。 */
+export const SceneTemplateCategorySchema = z.enum(['stage', 'principle', 'overlay']);
 /** 场景模板分类枚举类型。 */
 export type SceneTemplateCategory = z.infer<typeof SceneTemplateCategorySchema>;
 

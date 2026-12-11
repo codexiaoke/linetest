@@ -88,6 +88,8 @@ function assertTemplateRuntimeVersionSynced(
 const RECORDED_TEMPLATE_RUNTIME_VERSION = 2;
 
 const RECORDED_TEMPLATE_BODY_HASHES: Readonly<Record<SceneTemplateId, string>> = {
+  overlay_keyword_pop: '7e0cbdf5bd1db2f4d27cd107d3066d8de27327aceb3bfca22e3ac3c3979c1c9d',
+  overlay_talking_callout: 'da78adf349cf0de348fc9a429a433efa51b6f9183fc1c2171de587d0af334e6e',
   three_hero_stage: 'c9f89ab581e1ce514edf39cb979940e0368c7683de825f97d46d6c0a95bcead2',
   canvas_blueprint_orbit: 'eb4530683a197bc6479fa27bdfb942c9f87cb5e0a3b5c5b17a4f2113ca2a8001',
   canvas_corkboard_stage: '71e9ce34014e69d7c09b828b4a18cea881b668e83937219e247fec793fbd1915',
@@ -114,7 +116,7 @@ afterEach(() => {
 });
 
 describe('原理与舞台模板运行时版本标记与一键刷新', () => {
-  it('全部 13 套模板均在源码首行写入标准 @linetest-template 版本标记，并可精确解析与剥离', () => {
+  it('全部内置模板均在源码首行写入标准 @linetest-template 版本标记，并可精确解析与剥离', () => {
     for (const meta of SCENE_TEMPLATE_CATALOG) {
       const built = buildSceneTemplate(meta.id);
       const firstLine = built.code.split('\n', 1)[0];

@@ -108,6 +108,10 @@ function hasPrinciplePrelude(source: string): boolean {
  * 原理模板均要求同时存在原理共享底座特征与该模板独有标识符，避免与普通手写 Canvas 冲突。
  */
 const TEMPLATE_BODY_MATCHERS: Readonly<Record<SceneTemplateId, (source: string) => boolean>> = {
+  overlay_keyword_pop: (src) =>
+    src.includes("id: 'overlay_keyword_pop'") && src.includes('props.keyword'),
+  overlay_talking_callout: (src) =>
+    src.includes("id: 'overlay_talking_callout'") && src.includes('props.points.forEach'),
   principle_token_stream: (src) =>
     hasPrinciplePrelude(src) &&
     (src.includes("'Token 序列流水线'") ||

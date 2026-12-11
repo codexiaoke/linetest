@@ -17,6 +17,7 @@ import { AssetReaderContext } from '../../shared/state';
 import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import { AssetAnalysisBadge, AssetAnalysisDetail } from './AssetAnalysis';
 import type { ResourcePanelProps } from './ResourcePanel';
+import { VlogMontageEditor } from './VlogMontageEditor';
 import { TranscriptSearch } from './TranscriptSearch';
 import { OnlineMediaPanel } from './OnlineMediaPanel';
 import s from './AssetsTab.module.css';
@@ -88,6 +89,33 @@ export function AssetsTab({
 }: ResourcePanelProps) {
   const [expanded, setExpanded] = useState<string>();
   const [filter, setFilter] = useState<AssetFilter>('all');
+  const [mode, setMode] = useState<'list' | 'montage'>('list');
+  const hasVideo = view.work.assets.some((asset) => asset.kind === 'video');
+  if (!hasVideo && mode === 'montage') setMode('list');
+  const modes = hasVideo && (
+    <div className={s.filter}>
+      <SegmentedControl
+        label="素材模式"
+        value={mode}
+        onChange={setMode}
+        options={[
+          { value: 'list', label: '素材列表' },
+          { value: 'montage', label: 'Vlog 快剪' },
+        ]}
+      />
+    </div>
+  );
+  if (hasVideo && mode === 'montage')
+    return (
+      <>
+        {modes}
+        <VlogMontageEditor
+          key={view.work.metadata.id}
+          {...{ view, send, assetAnalysis }}
+          onApplied={() => setMode('list')}
+        />
+      </>
+    );
   const editable = view.status === 'base';
   const captureSupported = isMacPlatform();
 
@@ -116,6 +144,7 @@ export function AssetsTab({
 
   return (
     <>
+      {modes}
       <TranscriptSearch {...{ view, tick, send, assetAnalysis }} />
       <div className={s.toolbar}>
         <Button

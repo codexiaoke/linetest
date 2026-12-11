@@ -106,6 +106,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
   const readAsset = vi.fn(),
     readAssetUnderstanding = vi.fn(),
     previewTalkingHeadCut = vi.fn(),
+    previewVlogMontage = vi.fn(),
     readVideoProxyIndex = vi.fn(),
     reportProxyDecodeFailure = vi.fn(async () => {}),
     resolveMediaStream = vi.fn(async () => ({ status: 'not_found' as const })),
@@ -196,6 +197,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
       readAsset = readAsset;
       readAssetUnderstanding = readAssetUnderstanding;
       previewTalkingHeadCut = previewTalkingHeadCut;
+      previewVlogMontage = previewVlogMontage;
       readVideoProxyIndex = readVideoProxyIndex;
       reportProxyDecodeFailure = reportProxyDecodeFailure;
       resolveMediaStream = resolveMediaStream;
@@ -221,6 +223,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     readAsset,
     readAssetUnderstanding,
     previewTalkingHeadCut,
+    previewVlogMontage,
     readVideoProxyIndex,
     reportProxyDecodeFailure,
     resolveMediaStream,
@@ -931,6 +934,69 @@ it('文字精剪预览校验主帧来源、入参与返回字段，退出时注�
   await expect(bridge.previewTalkingHeadCut('asset')).rejects.toThrow();
   contents.mainFrame.url = 'about:blank';
   expect(() => handler({ sender: contents, senderFrame: contents.mainFrame }, 'asset')).toThrow(
+    '拒绝',
+  );
+  app.emit('before-quit', { preventDefault() {} });
+  expect(removeHandler).toHaveBeenCalledWith(channel);
+});
+
+it('快剪预览仅允许工作台主帧，预加载校验双向字段并随应用退出注销', async () => {
+  const { app, contents, handle, removeHandler, exposeInMainWorld, previewVlogMontage } =
+    await start(true);
+  await import('../../preload/index.js');
+  const bridge = exposeInMainWorld.mock.calls[0]?.[1];
+  const channel = 'workbench:vlog-montage-preview';
+  const handler = handle.mock.calls.find(([name]) => name === channel)?.[1];
+  if (!handler || typeof bridge !== 'object' || !bridge.previewVlogMontage)
+    throw Error('缺少快剪预览桥');
+  const options = { clips: [{ assetId: 'sea' }] };
+  for (const event of [
+    { sender: {}, senderFrame: contents.mainFrame },
+    { sender: contents, senderFrame: { ...contents.mainFrame } },
+  ])
+    expect(() => handler(event, options)).toThrow('拒绝');
+  await expect(bridge.previewVlogMontage({ clips: [] })).rejects.toThrow();
+  expect(previewVlogMontage).not.toHaveBeenCalled();
+  const range = { startTick: 0, endTick: 120000 };
+  const valid = {
+    ...range,
+    clipCount: 1,
+    totalDurationTicks: 120000,
+    bpm: 120,
+    beatSynced: true,
+    colorGrade: null,
+    transitionCount: 0,
+    overlayCount: 0,
+    bgmLabel: '海风',
+    ambienceEnabled: true,
+    clips: [
+      {
+        index: 0,
+        assetId: 'sea',
+        title: '海',
+        role: 'establish',
+        sourceRange: range,
+        timelineRange: range,
+        speed: 1,
+        colorGrade: null,
+        gentleZoom: true,
+        transitionKind: null,
+      },
+    ],
+  };
+  previewVlogMontage
+    .mockResolvedValueOnce(valid)
+    .mockResolvedValueOnce({ ...valid, bgmLabel: '/private/海.wav' });
+  await expect(bridge.previewVlogMontage(options)).resolves.toEqual(valid);
+  expect(previewVlogMontage).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({
+      clips: [{ assetId: 'sea', speed: 1 }],
+      bgmPresetId: 'coastal_breeze',
+    }),
+  );
+  await expect(bridge.previewVlogMontage(options)).rejects.toThrow();
+  contents.mainFrame.url = 'about:blank';
+  expect(() => handler({ sender: contents, senderFrame: contents.mainFrame }, options)).toThrow(
     '拒绝',
   );
   app.emit('before-quit', { preventDefault() {} });

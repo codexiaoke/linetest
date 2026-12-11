@@ -21,4 +21,8 @@ export {
   useProjectCover,
   type LoadedProjectCover,
 } from './cover-bridge';
-export { AssetUnderstandingContext, TalkingHeadPreviewContext } from './asset-understanding';
+export {
+  AssetUnderstandingContext,
+  TalkingHeadPreviewContext,
+  VlogMontagePreviewContext,
+} from './asset-understanding';

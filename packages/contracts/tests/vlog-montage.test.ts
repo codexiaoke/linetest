@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import {
+  DesktopRequestSchema,
   VlogLetterboxSpecSchema,
   VlogLocationStampSpecSchema,
   VlogMontageClipInputSchema,
@@ -219,4 +220,22 @@ it('摘要与每镜只接受公开字段，拒绝素材路径、关键帧文件�
     { overlayCount: 0.3 },
   ])
     expect(VlogMontagePreviewSchema.safeParse({ ...preview, ...invalid }).success).toBe(false);
+});
+
+it('工作台直接粗剪保留默认值、严格字段和音乐互斥校验', () => {
+  const request = { type: 'apply_vlog_montage', clips };
+  expect(DesktopRequestSchema.parse(request)).toEqual({
+    ...VlogMontageOptionsSchema.parse({ clips }),
+    type: request.type,
+  });
+  expect(DesktopRequestSchema.parse({ ...request, bgmAssetId: 'song' })).not.toHaveProperty(
+    'bgmPresetId',
+  );
+  for (const invalid of [
+    { clips: [] },
+    { bgmPresetId: 'sunset_lofi', bgmAssetId: 'song' },
+    { path: '/private/file' },
+  ]) {
+    expect(DesktopRequestSchema.safeParse({ ...request, ...invalid }).success).toBe(false);
+  }
 });

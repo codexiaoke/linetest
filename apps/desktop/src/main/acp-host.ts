@@ -1,5 +1,5 @@
 import { readFileSync, existsSync, unlinkSync } from 'node:fs';
-import { basename, dirname, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, sep } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
@@ -19,6 +19,7 @@ import {
   agentCacheKey,
   type AgentPermissionMode,
   type AppConfig,
+  type BuiltinDirectorConfig,
   type CanvasSelectionContext,
   type PlanItem,
   type PreferredAgent,
@@ -42,6 +43,8 @@ import {
   type AgentResolutionOptions,
 } from './agent-process.js';
 import { preparePiSession } from './pi-session.js';
+import { builtinFiles } from './builtin-director.js';
+import { redactBuiltinText } from './builtin-director-redaction.js';
 import { normalizeSessionConfigs } from './agent-catalog-probe.js';
 import { ACP_DIRECTOR_BOOTSTRAP } from './editing-guide.js';
 
@@ -145,17 +148,20 @@ function extractToolLocations(
   return paths.size > 0 ? [...paths] : undefined;
 }
 
-function toToolCallPatch(update: {
-  toolCallId: string;
-  title?: string | null | undefined;
-  name?: string | null | undefined;
-  kind?: string | null | undefined;
-  status?: string | null | undefined;
-  rawInput?: unknown;
-  rawOutput?: unknown;
-  content?: readonly ToolCallContent[] | null | undefined;
-  locations?: readonly ToolCallLocation[] | null | undefined;
-}): ToolCallPatch {
+function toToolCallPatch(
+  update: {
+    toolCallId: string;
+    title?: string | null | undefined;
+    name?: string | null | undefined;
+    kind?: string | null | undefined;
+    status?: string | null | undefined;
+    rawInput?: unknown;
+    rawOutput?: unknown;
+    content?: readonly ToolCallContent[] | null | undefined;
+    locations?: readonly ToolCallLocation[] | null | undefined;
+  },
+  key?: string,
+): ToolCallPatch {
   const title =
     typeof update.title === 'string' && update.title.trim() ? update.title.trim() : undefined;
   const name =
@@ -167,18 +173,18 @@ function toToolCallPatch(update: {
   const outputText = extractToolContentText(update.content, update.rawOutput);
   const locations = extractToolLocations(update.locations, update.rawInput);
   return {
-    toolCallId: update.toolCallId,
-    ...(title ? { title } : {}),
-    ...(name ? { name } : {}),
-    ...(toolKind ? { toolKind } : {}),
+    toolCallId: redactBuiltinText(update.toolCallId, key),
+    ...(title ? { title: redactBuiltinText(title, key) } : {}),
+    ...(name ? { name: redactBuiltinText(name, key) } : {}),
+    ...(toolKind ? { toolKind: redactBuiltinText(toolKind, key) } : {}),
     ...(status ? { status } : {}),
-    ...(inputText ? { inputText } : {}),
-    ...(outputText ? { outputText } : {}),
-    ...(locations ? { locations } : {}),
+    ...(inputText ? { inputText: redactBuiltinText(inputText, key) } : {}),
+    ...(outputText ? { outputText: redactBuiltinText(outputText, key) } : {}),
+    ...(locations ? { locations: locations.map((path) => redactBuiltinText(path, key)) } : {}),
   };
 }
 
-function normalizePlanEntries(entries: readonly PlanEntry[]): PlanItem['entries'] {
+function normalizePlanEntries(entries: readonly PlanEntry[], key?: string): PlanItem['entries'] {
   const out: PlanItem['entries'] = [];
   for (const entry of entries) {
     const content = entry.content.trim();
@@ -189,7 +195,7 @@ function normalizePlanEntries(entries: readonly PlanEntry[]): PlanItem['entries'
         : entry.status === 'in_progress'
           ? 'in_progress'
           : 'pending';
-    out.push({ content, status });
+    out.push({ content: redactBuiltinText(content, key), status });
   }
   return out;
 }
@@ -199,6 +205,9 @@ interface HostOptions {
   preferredAgent: AppConfig['preferredAgent'];
   /** 可选覆盖内置与私有托管适配器查找目录（便于按配置目录隔离测试）。 */
   agentResolution?: AgentResolutionOptions;
+  builtinDirector?: BuiltinDirectorConfig;
+  configDir?: string;
+  builtinDisclosureAccepted?: () => boolean;
   permissionMode?: () => AgentPermissionMode;
   log: SessionLog;
   policy: AcpPolicy;
@@ -241,8 +250,12 @@ export class AcpHostManager {
       throw new Error('ACP 会话已失效');
   }
   private configs(options: SessionConfigOption[]) {
-    this.options = options;
-    const normalized = normalizeSessionConfigs(options);
+    // 内置通道的模型只能由设置页改动，ACP 不得切到订阅模型或暴露登录命令。
+    this.options =
+      this.resolvedAgent?.id === 'builtin'
+        ? options.filter((o) => o.id === 'thought_level')
+        : options;
+    const normalized = normalizeSessionConfigs(this.options);
     this.host.log.configure(normalized);
     if (this.resolvedAgent && normalized.length > 0)
       this.host.onConfigs?.(this.resolvedAgent, normalized);
@@ -337,6 +350,7 @@ export class AcpHostManager {
         // 仅在活跃 session/prompt 执行期间接收消息、思考、工具与计划流；
         // 连接/预热/session/new 阶段屏蔽 pi-acp 等适配器发出的启动横幅（如 Skills/Extensions 列表），避免污染对话。
         if (!this.acceptStreamUpdates) return;
+        const key = this.builtinKey();
         if (
           (u.sessionUpdate === 'agent_message_chunk' ||
             u.sessionUpdate === 'agent_thought_chunk') &&
@@ -345,16 +359,17 @@ export class AcpHostManager {
           this.host.log.chunk(
             u.sessionUpdate === 'agent_message_chunk' ? 'text' : 'thought',
             u.content.text,
+            key ? (text) => redactBuiltinText(text, key) : undefined,
           );
         if (u.sessionUpdate === 'tool_call') {
-          this.host.log.upsertToolCall(toToolCallPatch(u));
+          this.host.log.upsertToolCall(toToolCallPatch(u, key));
         }
         if (u.sessionUpdate === 'tool_call_update') {
-          this.host.log.upsertToolCall(toToolCallPatch(u));
+          this.host.log.upsertToolCall(toToolCallPatch(u, key));
           if (u.status === 'completed') this.finishNative(u.toolCallId);
         }
         if (u.sessionUpdate === 'plan') {
-          const entries = normalizePlanEntries(u.entries);
+          const entries = normalizePlanEntries(u.entries, key);
           if (entries.length > 0) this.host.log.setPlan(entries);
         }
       });
@@ -363,9 +378,12 @@ export class AcpHostManager {
     const { host } = this;
     host.log.connect({ status: 'connecting' });
     try {
-      const dirs = await agentSearchDirs();
+      const builtin = host.preferredAgent?.id === 'builtin';
+      const dirs = builtin ? [] : await agentSearchDirs();
       this.lifetime.signal.throwIfAborted();
       const agent = resolveAgent(host.preferredAgent, dirs, host.agentResolution);
+      if (builtin && !host.builtinDirector?.apiKey)
+        throw new Error('未配置模型 Key，请前往「设置 → AI 导演」');
       this.resolvedAgent = agent.spec;
       const pluginTools = host.pluginTools?.() ?? [];
       this.bridge = new ToolBridgeServer(host.tool, pluginTools);
@@ -401,6 +419,7 @@ export class AcpHostManager {
             dirs,
             mcp,
             pluginTools.map((t) => t.name),
+            builtin ? this.builtinSession() : undefined,
           )
         : codexCli
           ? { CODEX_PATH: codexCli }
@@ -479,6 +498,7 @@ export class AcpHostManager {
       const cached = this.resolvedAgent ? host.cachedConfigs?.(this.resolvedAgent) : undefined;
       if (cached?.length && currentOptions.length) {
         for (const prev of cached) {
+          if (builtin && prev.id !== 'thought_level') continue;
           const live = currentOptions.find((o) => o.id === prev.id);
           if (!live || String(live.currentValue) === prev.value) continue;
           const allowed =
@@ -511,10 +531,27 @@ export class AcpHostManager {
       this.configs(currentOptions);
       host.log.connect({ status: 'ready', sessionId, agentId: agent.id });
     } catch (e) {
-      const err = formatAcpError(e, 'ACP 握手失败');
+      const err = this.acpError(e, 'ACP 握手失败');
       await this.close(err);
       throw err;
     }
+  }
+  private builtinKey() {
+    return this.host.preferredAgent?.id === 'builtin'
+      ? this.host.builtinDirector?.apiKey
+      : undefined;
+  }
+  private acpError(error: unknown, fallback: string) {
+    const formatted = formatAcpError(error, fallback);
+    return this.builtinKey()
+      ? new Error(redactBuiltinText(formatted.message, this.builtinKey()))
+      : formatted;
+  }
+  private builtinSession() {
+    const files = builtinFiles(this.host.agentResolution?.bundledAdaptersDir);
+    const config = this.host.builtinDirector;
+    if (!files || !config || !this.host.configDir) throw new Error('内置导演配置不完整');
+    return { ...files, config, directory: join(this.host.configDir, 'agents', 'builtin') };
   }
   /** 后台预热会话连接，提前拉取模型与配置，与后续 prompt/configure 共享同一次握手。 */
   warmup(): Promise<void> {
@@ -523,6 +560,19 @@ export class AcpHostManager {
   }
   async prompt(text: string, selection?: CanvasSelectionContext) {
     this.lifetime.signal.throwIfAborted();
+    if (this.host.preferredAgent?.id === 'builtin') {
+      if (!this.host.builtinDirector?.apiKey)
+        throw new Error('未配置模型 Key，请前往「设置 → AI 导演」');
+      if (!this.host.builtinDisclosureAccepted?.())
+        throw new Error('请先确认内置导演的数据发送说明');
+      const command = /^\s*\/([\w:-]+)(?:\s|$)/u.exec(text)?.[1];
+      if (
+        command &&
+        !['compact', 'autocompact', 'session', 'steering', 'follow-up', 'name'].includes(command)
+      )
+        throw new Error('内置导演不支持此斜杠命令，请直接描述剪辑需求');
+      text = redactBuiltinText(text, this.host.builtinDirector.apiKey);
+    }
     if (this.prompting) throw new Error('请等待当前回合结束');
     this.prompting = true;
     this.selection = selection;
@@ -580,7 +630,7 @@ export class AcpHostManager {
           return;
         }
         turnOutcome = 'failed';
-        throw formatAcpError(e, '智能体请求失败');
+        throw this.acpError(e, '智能体请求失败');
       } finally {
         this.acceptStreamUpdates = false;
         this.host.log.finishTurn(turnOutcome);

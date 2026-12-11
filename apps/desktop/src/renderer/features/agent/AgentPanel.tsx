@@ -1,3 +1,5 @@
+import { Link } from 'react-router';
+import { BUILTIN_DISCLOSURE } from './BuiltinDirectorSettings';
 import { Button, Icon, TextArea } from '../../shared/ui';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
@@ -36,6 +38,7 @@ import s from './AgentPanel.module.css';
 import cards from './ChatCards.module.css';
 
 const AGENT_DISPLAY_NAMES: Record<string, string> = {
+  builtin: '内置导演',
   codex: 'Codex',
   pi: 'Pi',
   claude: 'Claude',
@@ -247,7 +250,16 @@ function ConversationPanel({
     return () => observer.disconnect();
   }, [messages.length]);
 
-  const canSend = !busy && !capturing && Boolean(draft.trim()) && view.status !== 'empty';
+  const builtin = headerAgentId === 'builtin';
+  const missingKey = builtin && !snapshot.builtinDirector?.apiKeyConfigured;
+  const needsDisclosure = builtin && !snapshot.builtinDisclosureAccepted;
+  const canSend =
+    !missingKey &&
+    !needsDisclosure &&
+    !busy &&
+    !capturing &&
+    Boolean(draft.trim()) &&
+    view.status !== 'empty';
   const canReconnect =
     view.status !== 'empty' &&
     !busy &&
@@ -265,7 +277,16 @@ function ConversationPanel({
   async function submitPrompt(rawText: string, source: 'draft' | 'shortcut') {
     const fromDraft = source === 'draft';
     const text = formatDirectorPrompt(rawText, fromDraft ? directorStyle : undefined);
-    if (!text || submittingRef.current || busy || capturing || view.status === 'empty') return;
+    if (
+      missingKey ||
+      needsDisclosure ||
+      !text ||
+      submittingRef.current ||
+      busy ||
+      capturing ||
+      view.status === 'empty'
+    )
+      return;
     // 两次触发可能发生在同一次渲染提交前，直接在发 IPC 前关闭闸门。
     submittingRef.current = true;
     const ctx = fromDraft ? latestSelection.current : undefined;
@@ -593,6 +614,20 @@ function ConversationPanel({
       </div>
 
       <div className={s.composerDock}>
+        {missingKey ? (
+          <div className={s.errorBanner}>
+            未配置模型 Key <Link to="/settings/agent">前往设置</Link>
+          </div>
+        ) : (
+          needsDisclosure && (
+            <section className={s.settingsCard} aria-label="首次使用内置导演">
+              <span>{BUILTIN_DISCLOSURE}</span>
+              <Button onClick={() => void send({ type: 'accept_builtin_disclosure' })}>
+                确认使用内置导演
+              </Button>
+            </section>
+          )
+        )}
         {connection.status === 'failed' && (
           <div className={s.errorBanner} role="alert">
             <span>{connection.message}</span>

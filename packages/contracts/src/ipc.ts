@@ -7,6 +7,9 @@ import { PortraitReflowWarningSchema, TransformFitSchema } from './composition.j
 import {
   AgentChannelAvailabilitySchema,
   AgentPermissionModeSchema,
+  BuiltinDirectorConfigSchema,
+  BuiltinDirectorSummarySchema,
+  type BuiltinProviderCatalog,
   DEFAULT_DESKTOP_PREFS,
   DesktopPrefsSchema,
   ExportPresetSchema,
@@ -458,6 +461,8 @@ export const WorkbenchSnapshotSchema = z
     redoCount: z.int().nonnegative(),
     session: AcpSessionSchema,
     preferredAgent: PreferredAgentSchema.nullable().default(null),
+    builtinDirector: BuiltinDirectorSummarySchema.optional(),
+    builtinDisclosureAccepted: z.literal(true).optional(),
     agentPermissionMode: AgentPermissionModeSchema.default('approval_required'),
     detectedAgents: z.array(PreferredAgentSchema).default([]),
     /** 各预设 ACP 通道的本机 CLI 与适配器就绪诊断（含内置接管与待一键准备状态）。 */
@@ -781,6 +786,11 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('open_external_url'), url: SafeExternalUrlSchema }),
   /** 重新读取本机导演技能及主题覆盖。 */
   z.strictObject({ type: z.literal('reload_director_skills') }),
+  /** 空 Key 只允许沿用同一厂商与同一地址的既有凭据。 */
+  z.strictObject({ type: z.literal('save_builtin_director'), config: BuiltinDirectorConfigSchema }),
+  z.strictObject({ type: z.literal('test_builtin_director'), config: BuiltinDirectorConfigSchema }),
+  z.strictObject({ type: z.literal('accept_builtin_disclosure') }),
+  z.strictObject({ type: z.literal('reveal_builtin_notices') }),
   /** 在系统文件管理器中打开本机导演技能目录。 */
   z.strictObject({ type: z.literal('open_skills_directory') }),
   z.strictObject({
@@ -815,6 +825,8 @@ export type DesktopRequest =
     >;
 /** 预加载层只暴露结构化请求与只读订阅；调用方卸载时须调用订阅返回的清理函数。 */
 export interface DesktopBridgeApi {
+  /** 设置页单次读取随包模型目录；随包文件缺失或损坏时返回 null。 */
+  readBuiltinProviderCatalog?(): Promise<BuiltinProviderCatalog | null>;
   /** 枚举可单独采集的窗口，权限错误原样传回。 */
   listCaptureWindows?(): Promise<CaptureWindow[]>;
   /** 仅凭登记素材 ID 读取当前作品内的点击和静止区间。 */

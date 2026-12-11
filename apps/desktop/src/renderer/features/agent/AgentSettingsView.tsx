@@ -1,5 +1,10 @@
-import { useState } from 'react';
-import { AGENT_PRESETS, type WorkbenchSnapshot } from '@linetest/contracts';
+import { BuiltinDirectorSettings } from './BuiltinDirectorSettings';
+import { useEffect, useState } from 'react';
+import {
+  AGENT_PRESETS,
+  type BuiltinProviderCatalog,
+  type WorkbenchSnapshot,
+} from '@linetest/contracts';
 import { CheckmarkCircle02Icon } from '@hugeicons/core-free-icons';
 import {
   Badge,
@@ -19,6 +24,7 @@ import { ProviderGlyph } from './ProviderGlyph';
 import s from './AgentPanel.module.css';
 
 const AGENT_NAMES: Record<string, string> = {
+  builtin: '内置导演',
   codex: 'Codex',
   claude: 'Claude',
   gemini: 'Gemini',
@@ -49,6 +55,12 @@ type AvailabilityLike = WorkbenchSnapshot['agentAvailability'][number];
 
 function availabilityHint(item: AvailabilityLike | undefined, installed: boolean): string {
   if (!item) return installed ? '已安装' : '预设';
+  if (item.id === 'builtin')
+    return item.status === 'missing_key'
+      ? '未配置模型 Key'
+      : item.status === 'missing_bundle'
+        ? '随包文件缺失'
+        : '已就绪';
   if (item.preparing) return '正在准备适配器…';
   if (item.status === 'ready') {
     switch (item.adapterSource) {
@@ -68,6 +80,22 @@ function availabilityHint(item: AvailabilityLike | undefined, installed: boolean
 
 /** 面向 C 端创作者的 AI 导演设置：直接点选本机 AI 与协作方式，自定义命令收入高级选项。 */
 export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Send }) {
+  const [catalog, setCatalog] = useState<BuiltinProviderCatalog | null>();
+  useEffect(() => {
+    let active = true;
+    const request = window.linetest.readBuiltinProviderCatalog?.() ?? Promise.resolve(null);
+    void request.then(
+      (value) => {
+        if (active) setCatalog(value);
+      },
+      () => {
+        if (active) setCatalog(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
   const [saving, setSaving] = useState(false);
   const [editingCustom, setEditingCustom] = useState(false);
   const { connection } = snapshot.session;
@@ -80,7 +108,12 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
       ? [
           ...availability.filter((item) => item.status === 'ready'),
           ...availability.filter((item) => item.status === 'needs_adapter'),
-          ...availability.filter((item) => item.status === 'missing_cli'),
+          ...availability.filter(
+            (item) =>
+              item.status === 'missing_cli' ||
+              item.status === 'missing_key' ||
+              item.status === 'missing_bundle',
+          ),
         ].map((item) => item.agent)
       : detected.length > 0
         ? detected
@@ -232,6 +265,18 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
         )}
       </section>
 
+      {catalog ? (
+        <BuiltinDirectorSettings saved={snapshot.builtinDirector} send={send} catalog={catalog} />
+      ) : (
+        <section className={s.settingsCard} aria-label="内置导演配置">
+          <strong>内置导演</strong>
+          <small>
+            {catalog === undefined
+              ? '正在读取模型目录…'
+              : '内置导演目录缺失或损坏，请重新安装 Linetest。'}
+          </small>
+        </section>
+      )}
       <section className={s.settingsCard} aria-label="协作方式">
         <div className={s.settingsCopy}>
           <strong>协作方式</strong>

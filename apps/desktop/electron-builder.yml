@@ -5,11 +5,16 @@ directories:
   output: dist
 files:
   - out/**/*
+  - '!out/builtin-agent/**/*'
 extraResources:
   - from: ../../skills/linetest-video-director
     to: skills/linetest-video-director
   - from: out/acp-adapters
     to: acp-adapters
+  # 从父目录匹配，避免 electron-builder 丢弃复制源根部的 node_modules。
+  - from: out
+    to: .
+    filter: ['builtin-agent/**/*']
 mac:
   icon: build/icon.icns
   target: [dmg, zip, dir]

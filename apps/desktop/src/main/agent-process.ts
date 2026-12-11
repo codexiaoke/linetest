@@ -4,6 +4,8 @@ import { homedir } from 'node:os';
 import { dirname, delimiter, extname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { shellPath } from 'shell-path';
+import { BUILTIN_DIRECTOR } from '@linetest/contracts';
+import { builtinFiles } from './builtin-director.js';
 import type {
   AgentAdapterSource,
   AgentChannelAvailability,
@@ -200,6 +202,21 @@ export function resolveAgent(
 ) {
   const resolvedDirs = resolveDirsOption(options);
   if (preferred) {
+    if (preferred.id === BUILTIN_DIRECTOR.id) {
+      const files = builtinFiles(options?.bundledAdaptersDir);
+      if (!files) throw new Error('内置导演随包文件缺失，请重新安装 Linetest');
+      if (preferred.command !== BUILTIN_DIRECTOR.command || preferred.args.length)
+        throw new Error('内置导演仅支持随包启动命令');
+      return {
+        file: files.adapter,
+        command: process.execPath,
+        prefix: [files.adapter],
+        id: BUILTIN_DIRECTOR.id,
+        args: [],
+        spec: BUILTIN_DIRECTOR,
+        adapterSource: 'bundled' as const,
+      };
+    }
     const presetSpec = matchAgentPresetSpec(preferred);
     if (presetSpec) {
       const resolved = resolvePresetExecutable(presetSpec, dirs, resolvedDirs);
@@ -264,6 +281,34 @@ export function resolveAgent(
     '未找到可运行的 ACP 智能体（未检测到本机 codex / claude / gemini / opencode / pi CLI）',
   );
 }
+/** 内置进程只继承操作系统启动所需变量，绝不透传 shell 中的凭据或 Node 选项。 */
+export function builtinSystemEnvironment() {
+  const env: NodeJS.ProcessEnv = {};
+  // 企业代理与私有 CA 影响厂商 HTTPS 连接，保持会话和探测进程的网络配置一致。
+  for (const name of [
+    'SystemRoot',
+    'ComSpec',
+    'TEMP',
+    'TMP',
+    'TMPDIR',
+    'LANG',
+    'HTTP_PROXY',
+    'HTTPS_PROXY',
+    'ALL_PROXY',
+    'NO_PROXY',
+    'http_proxy',
+    'https_proxy',
+    'all_proxy',
+    'no_proxy',
+    'NODE_EXTRA_CA_CERTS',
+    'SSL_CERT_FILE',
+    'SSL_CERT_DIR',
+  ]) {
+    const value = process.env[name];
+    if (value !== undefined) env[name] = value;
+  }
+  return env;
+}
 /** 同步登记子进程所有权，JS 入口借用 Electron 的 Node 模式；命令与参数始终分别传递。 */
 export function launchAgent(
   cwd: string,
@@ -274,7 +319,8 @@ export function launchAgent(
   return spawn(agent.command, [...agent.prefix, ...agent.args], {
     cwd,
     env: {
-      ...process.env,
+      // 内置进程仅继承操作系统启动所需环境，用户的模型 Key、Pi 覆盖和 Node 启动选项均不进入会话。
+      ...(agent.id === BUILTIN_DIRECTOR.id ? builtinSystemEnvironment() : process.env),
       PATH: dirs.join(delimiter),
       ...extraEnv,
       ...(agent.prefix.length ? { ELECTRON_RUN_AS_NODE: '1' } : {}),

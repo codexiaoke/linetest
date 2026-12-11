@@ -527,3 +527,44 @@ it('视频代理索引 v2 与快照代理状态严格校验并兼容缺省值', 
   expect(snapshot.videoProxies['video-1']).toEqual(readyState);
   expect(Object.isFrozen(snapshot.videoProxies['video-1'])).toBe(true);
 });
+
+it('旧配置默认未配置内置导演，预设可省略地址，自定义必须填写有效接口', () => {
+  expect(AppConfigSchema.parse({ preferredAgent: { id: 'pi', command: 'pi-acp' } })).toMatchObject({
+    preferredAgent: { id: 'pi', command: 'pi-acp', args: [] },
+  });
+  expect(AppConfigSchema.parse({}).builtinDirector).toBeUndefined();
+  const config = { provider: 'qwen', model: 'qwen3.7-plus' };
+  expect(AppConfigSchema.parse({ builtinDirector: config }).builtinDirector).toEqual(config);
+  for (const invalid of [
+    { ...config, provider: 'openai_compatible' },
+    { ...config, supportsImages: true },
+    {
+      provider: 'deepseek',
+      model: 'deepseek-flash',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'legacy-key',
+    },
+    { ...config, baseUrl: 'https://wrong.example' },
+    { ...config, provider: 'openai_compatible', baseUrl: 'https://user:password@host.example/v1' },
+    { ...config, provider: 'openai_compatible', baseUrl: 'https://host.example/v1?key=secret' },
+  ]) {
+    expect(AppConfigSchema.parse({ builtinDirector: invalid, uiTheme: 'light' })).toMatchObject({
+      builtinDirector: undefined,
+      uiTheme: 'light',
+    });
+    expect(
+      DesktopRequestSchema.safeParse({ type: 'test_builtin_director', config: invalid }).success,
+    ).toBe(false);
+  }
+  expect(
+    WorkbenchSnapshotSchema.safeParse({
+      ...emptySnapshot,
+      builtinDirector: {
+        ...config,
+        apiKeyConfigured: true,
+        supportsImages: false,
+        apiKey: 'should-never-cross',
+      },
+    }).success,
+  ).toBe(false);
+});

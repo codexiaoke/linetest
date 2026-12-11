@@ -4,6 +4,7 @@ import {
   AssetBinarySchema,
   AssetUnderstandingDetailSchema,
   BgmPresetIdSchema,
+  BuiltinProviderCatalogSchema,
   CaptureEventsSchema,
   CaptureWindowSchema,
   ExportPreflightSchema,
@@ -116,6 +117,10 @@ const bridge: DesktopBridgeApi = {
       aspectRatios ? AspectRatioSchema.array().parse(aspectRatios) : undefined,
     );
     return ExportPreflightSchema.parse(raw);
+  },
+  async readBuiltinProviderCatalog() {
+    const value: unknown = await ipcRenderer.invoke('workbench:builtin-provider-catalog');
+    return BuiltinProviderCatalogSchema.nullable().parse(value);
   },
   async getSnapshot() {
     const value: unknown = await ipcRenderer.invoke('workbench:snapshot');

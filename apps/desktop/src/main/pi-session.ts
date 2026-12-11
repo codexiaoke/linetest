@@ -6,6 +6,9 @@ import { z } from 'zod';
 import { VideoToolSchemas } from '@linetest/contracts';
 import { resolveExecutable } from './agent-process.js';
 import { writeFileAtomic } from './atomic-fs.js';
+import type { BuiltinCatalog } from './builtin-provider-catalog.js';
+import { prepareBuiltinProfile } from './builtin-director.js';
+import type { BuiltinDirectorConfig } from '@linetest/contracts';
 
 function disabledGlobalServers() {
   // Pi 会在启动时连接全局 MCP。仅取名称生成本次禁用项，不复制用户的命令、环境或凭据。
@@ -30,8 +33,15 @@ export function preparePiSession(
   dirs: string[],
   bridge: McpServerStdio,
   extraToolNames: readonly string[] = [],
+  builtin?: {
+    cli: string;
+    redaction: string;
+    directory: string;
+    config: BuiltinDirectorConfig;
+    catalog: BuiltinCatalog;
+  },
 ) {
-  const pi = resolveExecutable('pi', dirs);
+  const pi = resolveExecutable(builtin?.cli ?? 'pi', builtin ? [] : dirs);
   if (!pi) throw new Error('未找到 Pi 可执行文件');
   mkdirSync(join(directory, '.pi'), { mode: 0o700 });
   writeFileAtomic(
@@ -39,7 +49,7 @@ export function preparePiSession(
     JSON.stringify({
       autoEnableCodemode: false,
       mcpServers: {
-        ...disabledGlobalServers(),
+        ...(builtin ? {} : disabledGlobalServers()),
         linetest: {
           command: bridge.command,
           args: bridge.args,
@@ -56,16 +66,21 @@ export function preparePiSession(
   const argv = [
     pi.command,
     ...pi.prefix,
+    ...(builtin
+      ? ['--no-session', '--no-skills', '--no-context-files', '--no-prompt-templates']
+      : []),
     '--approve',
     '--no-builtin-tools',
     '--no-extensions',
     '-e',
     'builtin:mcp',
+    ...(builtin ? ['-e', builtin.redaction] : []),
     '--tools',
     tools,
   ];
   const windows = process.platform === 'win32';
-  const wrapper = join(directory, windows ? 'pi.cmd' : 'pi');
+  const name = builtin ? 'linetest-pi' : 'pi';
+  const wrapper = join(directory, windows ? name + '.cmd' : name);
   const quote = (arg: string) =>
     windows ? '"' + arg.replaceAll('%', '%%') + '"' : "'" + arg.replaceAll("'", "'\\''") + "'";
   const command = argv.map(quote).join(' ');
@@ -76,5 +91,9 @@ export function preparePiSession(
       : '#!/bin/sh\nexec ' + command + ' "$@"\n',
     { mode: 0o700 },
   );
-  return { PI_ACP_PI_COMMAND: wrapper, ...(pi.prefix.length ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
+  return {
+    ...(builtin ? prepareBuiltinProfile(builtin.directory, builtin.config, builtin.catalog) : {}),
+    PI_ACP_PI_COMMAND: wrapper,
+    ...(pi.prefix.length ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
+  };
 }

@@ -2,7 +2,7 @@
 
 ## 一、ACP 智能体宿主与内联交互架构
 
-Linetest 本身作为 **ACP（Agent Client Protocol）客户端宿主** 运行在 Electron 主进程中，直接拉起并托管用户本机已安装、已登录的编程智能体（如 `opencode acp`、`claude-agent-acp`、`codex-acp`、`gemini --acp` 等），不内置大模型、不绑定单一厂商私有 SDK。
+Linetest 本身作为 **ACP（Agent Client Protocol）客户端宿主** 运行在 Electron 主进程中，直接拉起并托管用户本机已安装、已登录的编程智能体（如 `opencode acp`、`claude-agent-acp`、`codex-acp`、`gemini --acp` 等），不内置大模型、不绑定单一厂商私有 SDK。没有本机智能体的用户使用随包的内置导演（同样经 ACP 接入，使用用户自备的模型 Key），见第八章。
 
 ### 1.1 通信拓扑
 
@@ -300,6 +300,7 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 | 子领域 | 采用方案 | 协议 | 职责与集成防坑规范 |
 |---|---|---|---|
 | **ACP 与工具桥** | `@agentclientprotocol/sdk` + `@modelcontextprotocol/server` (v2) + `zod` + `shell-path` | Apache-2.0 / MIT | 标准 ACP 宿主、内置 `stdio` 工具桥参数校验与 JSON Schema 转换、异步补齐 macOS `PATH` |
+| **内置导演** | `@earendil-works/pi-coding-agent`（精确版本）+ `pi-acp` | MIT | 随包智能体运行时；私有配置目录、关闭遥测与联网命令、不启用订阅登录，详见第八章 |
 | **桌面端内存路由** | `react-router` | MIT | 仅使用 `MemoryRouter` 管理欢迎页、工作台与设置分区，绝不触碰主帧 `file://` URL，保持 IPC 来源鉴权不变 |
 | **预览画布控制框** | `react-moveable` | MIT | 图层拖拽、八向缩放、旋转控制柄与对齐吸附线；松手一次性提交结构化 Command |
 | **时间轴手势** | `@use-gesture/react`（轨道变多时按需加 `@tanstack/react-virtual`） | MIT | 负责拖拽生命周期与取消边界，多轨语义时间轴视图自研 |
@@ -316,3 +317,43 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 - **排除 GSAP**：自定义许可证对可视化动画编辑工具有额外授权限制。
 - **排除启用 `--enable-gpl` / `--enable-nonfree` 的 FFmpeg 构建**：严防 GPL 传染与不可再分发条款。
 - **排除 `elkjs`（含 GPL-3.0 选项）与 `waveform-data`（LGPL-3.0）**：统一由上述 MIT 方案替代。
+
+---
+
+## 八、内置导演
+
+让没有安装任何编程智能体的用户装上就能用导演：桌面端随包内置基于开源 Pi（MIT）的导演，使用用户自己填写的模型厂商 Key。它与第一章的本机智能体走同一套 ACP 宿主、工具桥、修改卡与安全围栏。产品要求见 [产品文档](PRODUCT-SPEC.md) FR-18。
+
+### 8.1 通信拓扑
+
+```text
+[ 渲染进程 · 智能体侧栏 / 设置「内置导演」 ]
+        │  ▲  Electron IPC（窄桥按需读取离线模型目录；快照只含公开配置与看图能力，从不出现 Key 明文）
+        ▼  │
+[ Electron 主进程 · AcpHostManager ]
+   └── stdio ──▶ 内置导演（随包 Pi + pi-acp，ELECTRON_RUN_AS_NODE）
+                    └── HTTPS ──▶ 用户所选模型厂商（随包 Pi 原生厂商实现或自定义 OpenAI 兼容接口）
+```
+
+### 8.2 随包 Pi
+
+- **依赖、目录快照与打包**：`apps/desktop` 以精确版本固定依赖 `@earendil-works/pi-coding-agent@1.9.0`（MIT，版权 Earendil Inc.）。`scripts/bundle-builtin-agent.mjs` 在构建时把 Pi 的生产依赖树（保留动态模块、Worker 与 WASM）、连接探测入口 `connection-probe.mjs`，以及由 `scripts/builtin-provider-catalog.mjs` 从随包 `@earendil-works/pi-ai` 离线生成的厂商与模型目录快照 `provider-catalog.json`（当前 34 家单 Key 厂商、1,280 个模型，其中 978 个支持看图）输出到 `out/builtin-agent/`，随 `extraResources` 打入 `Resources/builtin-agent/`，经 `ELECTRON_RUN_AS_NODE=1` 用 Electron 自带运行时启动，不要求用户安装 Node 或 Pi；macOS arm64 安装包总增量约 146 MiB（目录快照约 0.17 MiB）。主进程不加载 `pi-ai`，仅在设置页打开时通过只读 IPC `workbench:builtin-provider-catalog` 读取快照；快照缺失或损坏时诊断为 `missing_bundle`。升级 Pi 版本属于依赖变更，需单独评估。
+- **许可证闸门**：打包脚本逐包核对生产依赖（当前 122 项，均为 MIT / Apache-2.0 / BSD-3-Clause / ISC / 0BSD / BlueOak-1.0.0），出现 GPL 选项或声明即中止构建。唯一的双许可例外是 `quickjs-wasi@3.6.2` 内嵌的 Mbed TLS 4.0.0（上游 Apache-2.0 OR GPL-2.0-or-later），本发行版选用 Apache-2.0，白名单绑定组件、版本、许可表达式与二进制 SHA-256。全部许可文本汇总为随包 `THIRD_PARTY_NOTICES.txt`，设置页可直接定位。
+- **接入方式与禁落盘会话**：沿用现有 Pi 通道的 `pi-acp` 适配与工具注入（第 1.3 节：独占临时目录、`.pi/mcp.json`、关闭内置文件工具与扩展发现），经 `PI_ACP_PI_COMMAND` 指向随包 Pi 入口；内置通道只从随包位置解析，绝不在 PATH 上查找同名程序。同时传入 `--no-session`、`--no-skills`、`--no-context-files`、`--no-prompt-templates`（因宿主已对 Pi 禁用 `loadSession`，关闭会话落盘可避免含 base64 截图的 JSONL 在本地无限堆积），并加载宿主随包的 `protect-history` 扩展，在完成消息进入后续对话前清除厂商回显的 Key。对渲染进程与修改卡流程完全透明。
+- **私有配置目录与最小环境**：通过 `PI_CODING_AGENT_DIR` 指向 `<configDir>/agents/builtin/`，宿主在每次启动前原子生成 `settings.json`（`defaultProvider`、`defaultModel`、`enabledModels`）。选择随包目录中的原生厂商时，不写 `models.json`（并清理旧的自定义 `models.json`），仅通过该厂商在目录中记录的单个环境变量名注入 Key（通过 `LINETEST_BUILTIN_KEY_ENV` 告知脱敏扩展，其余厂商环境变量绝不出现）；选择 `openai_compatible` 时生成 `models.json` 并按用户勾选写入 `input`（默认仅 `['text']`），Key 经 `LINETEST_BUILTIN_MODEL_KEY` 注入。宿主从不写入 `auth.json`；Pi 握手时会自行创建内容为 `{}` 的 `auth.json`（`0600`），回归测试保证它始终为空或不存在、私有目录内所有文件不含 Key 且无 `.jsonl` 会话文件。`HOME` / `USERPROFILE` 指向私有目录下的 `home/`。子进程仅继承操作系统启动必需变量以及企业代理 / 自定义 CA 变量（`HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY`、`NO_PROXY` 及其小写、`NODE_EXTRA_CA_CERTS`、`SSL_CERT_FILE`、`SSL_CERT_DIR`），不继承用户 shell 中的凭据、`NODE_OPTIONS`、`PI_*` 与全局 `~/.pi` / 全局 MCP 配置。
+- **对外联网只走模型请求**：启动环境固定设置 `PI_OFFLINE=1` 与 `PI_SKIP_VERSION_CHECK=1`（Pi 1.9.0 通过离线模式关闭联网模型目录刷新与版本检查），`settings.json` 关闭统计。宿主只放行 6 个本地斜杠命令（`compact`、`autocompact`、`session`、`steering`、`follow-up`、`name`），其余一律拒绝，`/login`、`/share`、`/bug`、`/update`、`/changelog` 等联网或依赖 `PATH` 的命令均不可用；ACP 会话配置只透出思考深度，模型只能在设置页切换。端到端测试以子进程 TCP 探针确认整个会话只连接所配置的模型地址。
+- **严格禁止订阅登录与多凭据云网关**：构建期目录策略显式排除 `openai-codex`、`google-ai-ultra`、`github-copilot`、`radius`、需要多凭据字段的云网关（`amazon-bedrock`、`azure`、`google-vertex`、`cloudflare-workers-ai`、`cloudflare-ai-gateway`）及无对话模型的 `typesafe`。同时支持 API Key 与 OAuth 的厂商仅走单 Key（Anthropic 强制只用 `ANTHROPIC_API_KEY`）；宿主在保存和启动/探测阶段拦截非 `sk-` 前缀的 OpenAI 令牌与 Anthropic `sk-ant-oat` 订阅令牌，防止 Pi 按订阅协议发请求。
+- **命名与署名**：界面统一称“内置导演”，不使用 Pi 的名称与标识做产品品牌；「关于 / 第三方许可」列出 Pi 及其依赖的许可证全文。
+
+### 8.3 模型厂商配置
+
+- 厂商与模型来自随包离线快照 `provider-catalog.json`（当前 11 家国内厂商、23 家海外厂商，设置页按国内 / 海外分组并提供搜索与常见中文别名，切换厂商默认选中首个支持看图的模型），末尾保留“自定义 OpenAI 兼容接口”（地址须为 HTTPS，本机服务可用 HTTP，不得带凭据、查询串或片段；“支持图片输入”默认关闭，由用户按实际模型勾选）。
+- 图片能力按目录与用户声明生效：对不支持图片的模型（实测 `deepseek-v4-pro`），Pi 会将用户附图与 `inspect_frames` 返回的截图自动降级为文字占位，不向纯文本上游发送 `image_url`；设置页同时在模型旁提示“该模型不能查看画面截图，导演的视觉自检会受限”。
+- Key 保存在 `config.json` 的 `builtinDirector` 字段，与配音等服务凭据同一套保护规则（`0600`、原子写入）。契约层仅校验结构并在 `AppConfigSchema` 中对单项失效宽容回退为 `undefined`，主进程在加载阶段过滤已下架厂商或模型、在保存与连接阶段按随包目录严格校验，确保历史配置或目录更新绝不导致应用启动崩溃。快照只暴露厂商、模型、可选地址、`supportsImages` 与 `apiKeyConfigured`；Key 与厂商加完整地址绑定，换厂商或地址必须重新输入。
+- **连接测试**：原生目录厂商由主进程拉起隔离子进程（`ELECTRON_RUN_AS_NODE=1` + 最小环境 + 独立临时 `HOME` + 20 秒强杀超时）执行随包 `connection-probe.mjs`，调用 Pi 原生厂商实现发送最小探测请求（传入 `maxTokens: 1`；OpenAI Responses 协议强制下限为 16，由 Pi 1.9.0 自动夹紧至 `max_output_tokens: 16`，其他支持 1 的厂商保持 1），错误输出经脱敏；`openai_compatible` 沿用 `GET /models` 且 `redirect: 'error'`。
+- 就绪诊断在原有状态之外新增 `missing_bundle`（随包文件或目录快照缺失/损坏）与 `missing_key`（未配置 Key）。用户从未手动选过通道（`agentSelectionExplicit` 未记录）且本机探测完成后没有可用智能体时，默认选中内置导演；已有选择的用户不受影响。
+- 首次使用内置导演前，侧栏展示一次说明卡：对话文字与导演查看的抽帧截图会直接发给所选厂商，原始素材、作品文件与配置不会发送，用量由厂商直接计费。确认记为 `builtinDisclosureAccepted`；确认之前不预热、不发送消息。
+
+### 8.4 暂缓：Linetest 云中转、账号与积分
+
+由 Linetest 提供模型中转、手机号账号与按积分计费的方案已写成草案 [云服务接口协议](CLOUD-API.md)，包括本机模型网关（账号令牌不进入智能体进程）与独立云服务仓库的设想。该方案暂缓、未排期；重新启动前需与用户重新确认定价原则与合规前提。

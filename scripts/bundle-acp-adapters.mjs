@@ -9,10 +9,12 @@ import {
 import { builtinModules, createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL, URL } from 'node:url';
+import { bundleBuiltinAgent } from './bundle-builtin-agent.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const desktopDir = join(root, 'apps', 'desktop');
-const outDir = join(desktopDir, 'out', 'acp-adapters');
+const outputRoot = process.argv[2] ?? join(desktopDir, 'out');
+const outDir = join(outputRoot, 'acp-adapters');
 const desktopRequire = createRequire(join(desktopDir, 'package.json'));
 
 /** 供打包后校验单文件适配器仅依赖 Node 内置模块，不引用外部 node_modules。 */
@@ -102,6 +104,7 @@ async function main() {
   const piOut = join(outDir, 'pi-acp.mjs');
   await bundlePiAcp(piPkgDir, piOut);
   copyLicense(piPkgDir, join(outDir, 'pi-acp.LICENSE.txt'), 'pi-acp (MIT)\n');
+  await bundleBuiltinAgent(desktopDir, join(outputRoot, 'builtin-agent'));
 
   console.log(`已生成内置 ACP 适配器：${outDir}`);
 }

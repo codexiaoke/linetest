@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  PreviewBranches,
   DEFAULT_WORK_VISUAL_THEME,
   EditProposalSchema,
   ModificationCardSchema,
@@ -10,8 +11,6 @@ import {
   type EditProposal,
   type ModificationCard,
   type ResolvedTimeline,
-  type VideoToolInput,
-  type VideoToolOutput,
   type WorkCommand,
   type WorkDocument,
 } from '@linetest/contracts';
@@ -46,10 +45,10 @@ export interface WorkDomainPort {
 export interface FrameInspectorPort {
   inspect(
     work: WorkDocument,
-    input: VideoToolInput<'inspect_frames'>,
+    input: ReturnType<typeof PreviewBranches.frames.input.parse>,
     signal: AbortSignal,
     workDirectory?: string,
-  ): Promise<VideoToolOutput<'inspect_frames'>>;
+  ): Promise<ReturnType<typeof PreviewBranches.frames.output.parse>>;
   /** 可选：在离屏浏览器中对 Canvas 2D / Three.js 暂存脚本做真实单帧冒烟渲染校验。 */
   smokeRenderSurface?: (
     surface: FrameSurface,

@@ -9,7 +9,7 @@ import {
   MOTION_TOOLKIT,
 } from '@linetest/scene-runtime';
 import {
-  VideoToolSchemas,
+  SceneBranches,
   type PrincipleDistributionCompareProps,
   type PrincipleMatrixGridProps,
   type WorkVisualTheme,
@@ -740,7 +740,7 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
     }
   });
 
-  it('propose_scene_template 工具对两个新模板严格校验并在合法时产出待审修改卡', async () => {
+  it('propose_scene(template) 工具对两个新模板严格校验并在合法时产出待审修改卡', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'lt-principle-p2-tool-'));
     const work = coreDomain.create('P2 原理模板工具测试', '16:9');
     const repo = WorkRepository.create(dir, work);
@@ -750,13 +750,13 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
       inspect: vi.fn(),
       smokeRenderSurface: vi.fn(async () => undefined),
     };
-    const call = (input: unknown) =>
+    const call = (input: object) =>
       videoTool(
         editor,
         queue,
         inspector,
-        'propose_scene_template',
-        input,
+        'propose_scene',
+        { kind: 'template', ...input },
         new AbortController().signal,
       );
 
@@ -790,7 +790,7 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
 
       expect(inspector.smokeRenderSurface).not.toHaveBeenCalled();
 
-      const okMatrix = VideoToolSchemas.propose_scene_template.output.parse(
+      const okMatrix = SceneBranches.template.output.parse(
         await call({
           summary: '插入矩阵掩码模板',
           templateId: 'principle_matrix_grid',
@@ -807,7 +807,7 @@ describe('P2 原理模板：矩阵/掩码网格与分布对比残差', () => {
       expect(okMatrix.card.status).toBe('pending');
       expect(okMatrix.stagingPath).toMatch(/^scenes\/\.staging\/principle_matrix_grid-/);
 
-      const okDist = VideoToolSchemas.propose_scene_template.output.parse(
+      const okDist = SceneBranches.template.output.parse(
         await call({
           summary: '插入分布对比模板',
           templateId: 'principle_distribution_compare',

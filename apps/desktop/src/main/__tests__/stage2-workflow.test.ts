@@ -49,7 +49,7 @@ it.each([
     videoTool(editor, queue, unavailableFrames, name, input, new AbortController().signal);
   const disk = () =>
     WorkDocumentSchema.parse(JSON.parse(readFileSync(join(root, 'linetest.json'), 'utf8')));
-  const propose = async (name: 'propose_effect' | 'propose_timeline_edit', input: unknown) => {
+  const propose = async (name: 'propose_timeline_edit', input: unknown) => {
     const { card } = VideoToolSchemas[name].output.parse(await call(name, input));
     expect(card.status).toBe('pending');
     return card.cardId;
@@ -88,9 +88,9 @@ it.each([
     ];
     for (const effect of effects)
       editor.review(
-        await propose('propose_effect', {
+        await propose('propose_timeline_edit', {
           summary: '强化细节',
-          edit: { kind: 'effect', clipId: 'c0', effect },
+          commands: [{ type: 'add_effect', clipId: 'c0', effect }],
         }),
         'accept',
       );
@@ -105,42 +105,14 @@ it.each([
     }));
     for (const transition of transitions)
       editor.review(
-        await propose('propose_effect', {
+        await propose('propose_timeline_edit', {
           summary: '镜间转场',
-          edit: { kind: 'transition', transition },
+          commands: [{ type: 'add_transition', transition }],
         }),
         'accept',
       );
     expect(disk().tracks.find((t) => t.id === main.id)?.clips[0]?.effects).toEqual(effects);
     expect(disk().transitions).toEqual(transitions);
-    for (const [topic, tokens] of Object.entries({
-      workflow: [
-        'set_visual_theme',
-        'propose_timeline_edit',
-        ...WORK_VISUAL_THEME_PRESETS.map((t) => t.id),
-        'surfacePattern',
-      ],
-      primitives: [
-        'enterFraction',
-        'exitFraction',
-        'easing',
-        'highlighter',
-        'brace',
-        'stamp',
-        'label',
-        'color',
-        'zoom_dissolve',
-        'dip_black',
-        'dip_white',
-        'direction',
-      ],
-      timing_audio: ['audioOffsetTicks', 'J-cut', 'L-cut'],
-    })) {
-      const { markdown } = VideoToolSchemas.get_editing_guide.output.parse(
-        await call('get_editing_guide', { topic }),
-      );
-      for (const token of tokens) expect(markdown).toContain(token);
-    }
   } finally {
     queue.close();
     repo.close();

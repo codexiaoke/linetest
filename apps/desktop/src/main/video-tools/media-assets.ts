@@ -1,14 +1,14 @@
+import type { VideoToolInput } from '@linetest/contracts';
 import { randomUUID } from 'node:crypto';
 import {
+  MediaBranches,
   ClipSchema,
   createMediaClip,
   EditProposalSchema,
   mediaTrackKind,
-  VideoToolSchemas,
   WorkDocumentSchema,
   type EditProposal,
   type ProposedCommand,
-  type VideoToolInput,
 } from '@linetest/contracts';
 import type { PluginMedia } from '@linetest/plugin-sdk';
 import { ingestGeneratedMedia } from '../asset-ingest.js';
@@ -18,14 +18,10 @@ import type { ToolContext } from './tool-context.js';
 /** 经插件拉取或生成媒体，统一归档登记后按需生成入轨修改卡。 */
 export async function importOrGenerateMediaTool(
   ctx: ToolContext,
-  input: unknown,
-  name: 'import_media_asset' | 'generate_image_asset',
+  parsed: VideoToolInput<'add_media'>,
 ) {
   const { editor, request, services, work } = ctx;
-  const isGenerate = name === 'generate_image_asset';
-  const parsed = isGenerate
-    ? VideoToolSchemas.generate_image_asset.input.parse(input)
-    : VideoToolSchemas.import_media_asset.input.parse(input);
+  const isGenerate = parsed.source === 'generate';
 
   // 拉取或生成前先验证用户指定的目标片段或轨道是否存在及定稿锁，避免浪费外部调用或污染资产表。
   if (parsed.clipId) {
@@ -59,13 +55,11 @@ export async function importOrGenerateMediaTool(
   if (isGenerate) {
     if (!services.generatePluginImage)
       throw new Error('尚未接入图片生成服务，请在「设置 → 扩展插件」中启用并配置');
-    const genInput = parsed as VideoToolInput<'generate_image_asset'>;
-    media = await services.generatePluginImage(genInput.pluginId, genInput.prompt, request);
+    media = await services.generatePluginImage(parsed.pluginId, parsed.prompt, request);
   } else {
     if (!services.fetchPluginMedia)
       throw new Error('尚未接入素材源拉取服务，请在「设置 → 扩展插件」中启用并配置');
-    const impInput = parsed as VideoToolInput<'import_media_asset'>;
-    media = await services.fetchPluginMedia(impInput.pluginId, impInput.itemId, request);
+    media = await services.fetchPluginMedia(parsed.pluginId, parsed.itemId, request);
   }
   request.throwIfAborted();
 
@@ -188,7 +182,7 @@ export async function importOrGenerateMediaTool(
       const thumbnail = services.encodeThumbnail
         ? await services.encodeThumbnail(media.bytes, media.filename)
         : await encodeInspectionImage(media.bytes, 640, fallbackMime);
-      return VideoToolSchemas.generate_image_asset.output.parse({
+      return MediaBranches.generate.output.parse({
         assetId: ingested.asset.id,
         path: archivedPath,
         deduplicated,
@@ -196,7 +190,7 @@ export async function importOrGenerateMediaTool(
         ...(card ? { card } : {}),
       });
     }
-    return VideoToolSchemas.import_media_asset.output.parse({
+    return MediaBranches.plugin.output.parse({
       assetId: ingested.asset.id,
       kind: ingested.asset.kind,
       path: archivedPath,

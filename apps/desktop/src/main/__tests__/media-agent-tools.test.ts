@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TICKS_PER_SECOND, type VideoToolOutput } from '@linetest/contracts';
+import { AssetInventory, MediaBranches, TICKS_PER_SECOND } from '@linetest/contracts';
 import { JobQueue } from '../job-queue.js';
 import { buildContactSheetHtml } from '../offscreen-renderer.js';
 import { coreDomain } from '../ports.js';
@@ -66,14 +66,14 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
     expect(html).toContain('00:01.5 · #45');
   });
 
-  it('list_assets 返回素材源与生图插件公开摘要且不含任何密钥字段', async () => {
+  it('get_work_outline(includeAssets) 返回素材源与生图插件公开摘要且不含任何密钥字段', async () => {
     const { editor, queue } = createTempWork();
     const result = (await videoTool(
       editor,
       queue,
       dummyInspector,
-      'list_assets',
-      {},
+      'get_work_outline',
+      { includeAssets: true },
       new AbortController().signal,
       {
         mediaPlugins: () => ({
@@ -99,16 +99,16 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
           ],
         }),
       },
-    )) as VideoToolOutput<'list_assets'>;
+    )) as { inventory: ReturnType<typeof AssetInventory.output.parse> };
 
-    expect(result.mediaSources).toHaveLength(1);
-    expect(result.mediaSources[0]?.id).toBe('pexels_stock_media');
-    expect(result.generativePlugins).toHaveLength(1);
-    expect(result.generativePlugins[0]?.id).toBe('openai_image_gen');
+    expect(result.inventory.mediaSources).toHaveLength(1);
+    expect(result.inventory.mediaSources[0]?.id).toBe('pexels_stock_media');
+    expect(result.inventory.generativePlugins).toHaveLength(1);
+    expect(result.inventory.generativePlugins[0]?.id).toBe('openai_image_gen');
     expect(JSON.stringify(result)).not.toContain('apiKey');
   });
 
-  it('import_media_asset 支持纯入库去重、可选入轨修改卡以及定稿锁拦截', async () => {
+  it('add_media(plugin) 支持纯入库去重、可选入轨修改卡以及定稿锁拦截', async () => {
     const { dir, editor, queue } = createTempWork();
     const fetchPluginMedia = vi.fn(async () => ({
       kind: 'image' as const,
@@ -121,11 +121,11 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
       editor,
       queue,
       dummyInspector,
-      'import_media_asset',
-      { pluginId: 'pexels_stock_media', itemId: 'image:42' },
+      'add_media',
+      { source: 'plugin', pluginId: 'pexels_stock_media', itemId: 'image:42' },
       new AbortController().signal,
       { fetchPluginMedia },
-    )) as VideoToolOutput<'import_media_asset'>;
+    )) as ReturnType<typeof MediaBranches.plugin.output.parse>;
 
     expect(first.kind).toBe('image');
     expect(first.deduplicated).toBe(false);
@@ -139,8 +139,9 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
       editor,
       queue,
       dummyInspector,
-      'import_media_asset',
+      'add_media',
       {
+        source: 'plugin',
         pluginId: 'pexels_stock_media',
         itemId: 'image:42',
         trackId: overlayTrackId,
@@ -151,7 +152,7 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
       },
       new AbortController().signal,
       { fetchPluginMedia },
-    )) as VideoToolOutput<'import_media_asset'>;
+    )) as ReturnType<typeof MediaBranches.plugin.output.parse>;
 
     expect(second.deduplicated).toBe(true);
     expect(second.assetId).toBe(first.assetId);
@@ -173,8 +174,13 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
         editor,
         queue,
         dummyInspector,
-        'import_media_asset',
-        { pluginId: 'pexels_stock_media', itemId: 'image:99', clipId: addedClip.id },
+        'add_media',
+        {
+          source: 'plugin',
+          pluginId: 'pexels_stock_media',
+          itemId: 'image:99',
+          clipId: addedClip.id,
+        },
         new AbortController().signal,
         { fetchPluginMedia },
       ),
@@ -182,7 +188,7 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
     expect(fetchPluginMedia).not.toHaveBeenCalled();
   });
 
-  it('generate_image_asset 原子归档生成图片、返回压缩缩略图并可同步生成入轨修改卡', async () => {
+  it('add_media(generate) 原子归档生成图片、返回压缩缩略图并可同步生成入轨修改卡', async () => {
     const { dir, editor, queue } = createTempWork();
     const generatePluginImage = vi.fn(async () => ({
       kind: 'image' as const,
@@ -198,8 +204,9 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
       editor,
       queue,
       dummyInspector,
-      'generate_image_asset',
+      'add_media',
       {
+        source: 'generate',
         prompt: '深空 GPU 芯片电路蓝图',
         clipTitle: 'AI 芯片插画',
         durationTicks: 4 * TICKS_PER_SECOND,
@@ -207,7 +214,7 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
       },
       new AbortController().signal,
       { generatePluginImage, encodeThumbnail },
-    )) as VideoToolOutput<'generate_image_asset'>;
+    )) as ReturnType<typeof MediaBranches.generate.output.parse>;
 
     expect(generatePluginImage).toHaveBeenCalledWith(
       undefined,
@@ -228,8 +235,8 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
         editor,
         queue,
         dummyInspector,
-        'generate_image_asset',
-        { prompt: '测试', trackId: voiceTrackId },
+        'add_media',
+        { source: 'generate', prompt: '测试', trackId: voiceTrackId },
         new AbortController().signal,
         { generatePluginImage },
       ),

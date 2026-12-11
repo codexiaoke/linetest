@@ -36,6 +36,7 @@ export function preparePiSession(
   builtin?: {
     cli: string;
     redaction: string;
+    systemPrompt: string;
     directory: string;
     config: BuiltinDirectorConfig;
     catalog: BuiltinCatalog;
@@ -92,7 +93,14 @@ export function preparePiSession(
     { mode: 0o700 },
   );
   return {
-    ...(builtin ? prepareBuiltinProfile(builtin.directory, builtin.config, builtin.catalog) : {}),
+    ...(builtin
+      ? prepareBuiltinProfile(
+          builtin.directory,
+          builtin.config,
+          builtin.catalog,
+          builtin.systemPrompt,
+        )
+      : {}),
     PI_ACP_PI_COMMAND: wrapper,
     ...(pi.prefix.length ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
   };

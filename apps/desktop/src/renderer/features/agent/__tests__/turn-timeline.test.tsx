@@ -147,19 +147,19 @@ describe('turn-timeline & WorkLogGroup', () => {
     const display = formatToolCallDisplay({
       kind: 'tool_call',
       toolCallId: 'f1',
-      title: 'linetest: inspect_frames',
+      title: 'linetest: preview',
       toolKind: 'execute',
       status: 'failed',
       inputText: JSON.stringify({
         server: 'linetest',
-        tool: 'inspect_frames',
-        arguments: { frameIndices: [0, 30] },
+        tool: 'preview',
+        arguments: { mode: 'frames', frameIndices: [0, 30] },
       }),
     });
     expect(display).toMatchObject({
       label: '抽取 2 帧画面失败',
       icon: 'frame',
-      toolKey: 'inspect_frames',
+      toolKey: 'preview.frames',
     });
     expect(display.displayInput).toContain('"frameIndices"');
   });
@@ -198,10 +198,15 @@ describe('turn-timeline & WorkLogGroup', () => {
   });
 });
 
-function videoTool(name: string, status: ToolCallItem['status'], toolCallId = name): ToolCallItem {
+function videoTool(
+  name: string,
+  status: ToolCallItem['status'],
+  args: Record<string, unknown> = {},
+): ToolCallItem {
   return {
     kind: 'tool_call',
-    toolCallId,
+    toolCallId: name + JSON.stringify(args),
+    inputText: JSON.stringify(args),
     title: 'linetest: ' + name,
     toolKind: 'execute',
     status,
@@ -209,27 +214,37 @@ function videoTool(name: string, status: ToolCallItem['status'], toolCallId = na
 }
 
 it.each([
-  ['read_custom_scene_source', '读取自定义画面源码', '读取自定义画面源码'],
-  ['batch_synthesize_narration', '批量合成旁白并对齐主画', '批量合成旁白并对齐主画'],
-  ['propose_audio_package', '生成底乐与微音效提案', '提交底乐与微音效提案'],
-  ['propose_scene_template', '生成高光画面模板提案', '提交高光画面模板提案'],
-  ['propose_portrait_reflow', '生成 9:16 竖屏重排提案', '提交 9:16 竖屏重排提案'],
-  ['propose_silent_pacing', '生成静音字幕排时提案', '提交静音字幕排时提案'],
-  ['propose_trim_capture_idles', '生成录屏等待段裁剪提案', '提交录屏等待段裁剪提案'],
-])('为 %s 区分运行、完成与失败的中文文案', (name, action, done) => {
-  expect(formatToolCallDisplay(videoTool(name, 'pending')).label).toBe('正在' + action);
-  expect(formatToolCallDisplay(videoTool(name, 'in_progress')).label).toBe('正在' + action);
-  expect(formatToolCallDisplay(videoTool(name, 'completed')).label).toBe('已' + done);
-  expect(formatToolCallDisplay(videoTool(name, 'failed')).label).toBe(action + '失败');
+  ['inspect_clip', { path: 'scenes/test.ts' }, '读取自定义画面源码', '读取自定义画面源码'],
+  ['propose_narration', { mode: 'synthesize' }, '合成旁白配音', '合成旁白配音'],
+  ['propose_auto_edit', { kind: 'audio_package' }, '生成底乐与微音效提案', '提交底乐与微音效提案'],
+  ['propose_scene', { kind: 'template' }, '生成高光画面模板提案', '提交高光画面模板提案'],
+  [
+    'propose_auto_edit',
+    { kind: 'portrait_reflow' },
+    '生成 9:16 竖屏重排提案',
+    '提交 9:16 竖屏重排提案',
+  ],
+  ['propose_auto_edit', { kind: 'silent_pacing' }, '生成静音字幕排时提案', '提交静音字幕排时提案'],
+  [
+    'propose_auto_edit',
+    { kind: 'trim_capture_idles' },
+    '生成录屏等待段裁剪提案',
+    '提交录屏等待段裁剪提案',
+  ],
+] as const)('为 %s 区分运行、完成与失败的中文文案', (name, args, action, done) => {
+  expect(formatToolCallDisplay(videoTool(name, 'pending', args)).label).toBe('正在' + action);
+  expect(formatToolCallDisplay(videoTool(name, 'in_progress', args)).label).toBe('正在' + action);
+  expect(formatToolCallDisplay(videoTool(name, 'completed', args)).label).toBe('已' + done);
+  expect(formatToolCallDisplay(videoTool(name, 'failed', args)).label).toBe(action + '失败');
 });
 
 it('导演进度允许跳步，并从真实调用推导活跃、成功、失败和中止', () => {
   const calls = [
-    videoTool('read_custom_scene_source', 'completed'),
+    videoTool('inspect_clip', 'completed', { path: 'scenes/test.ts' }),
     videoTool('propose_timeline_edit', 'completed'),
-    videoTool('propose_scene_template', 'failed'),
-    videoTool('batch_synthesize_narration', 'in_progress'),
-    videoTool('inspect_frames', 'completed'),
+    videoTool('propose_scene', 'failed', { kind: 'template' }),
+    videoTool('propose_narration', 'in_progress', { mode: 'synthesize' }),
+    videoTool('preview', 'completed', { mode: 'frames' }),
   ];
   const messages: ChatMessageView[] = [{ id: 'turn', role: 'agent', items: calls }];
   const [running] = groupTimelineBlocks(messages, true);
@@ -257,8 +272,8 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
         id: 'done',
         role: 'agent',
         items: [
-          videoTool('batch_synthesize_narration', 'completed'),
-          videoTool('propose_audio_package', 'completed'),
+          videoTool('propose_narration', 'completed', { mode: 'synthesize' }),
+          videoTool('propose_auto_edit', 'completed', { kind: 'audio_package' }),
         ],
       },
     ],
@@ -272,16 +287,22 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
   expect(html).toContain('aria-expanded="false"');
 
   const [single] = groupTimelineBlocks(
-    [{ id: 'one', role: 'agent', items: [calls[0] ?? videoTool('inspect_frames', 'completed')] }],
+    [
+      {
+        id: 'one',
+        role: 'agent',
+        items: [calls[0] ?? videoTool('preview', 'completed', { mode: 'frames' })],
+      },
+    ],
     false,
   );
   if (single?.kind !== 'agent_turn') throw new Error('缺少单工具回合');
   expect(deriveDirectorStages(single)).toEqual([]);
 
   const refreshDisplay = formatToolCallDisplay(
-    videoTool('propose_refresh_scene_templates', 'completed'),
+    videoTool('propose_scene', 'completed', { kind: 'refresh_templates' }),
   );
-  expect(refreshDisplay.toolKey).toBe('propose_refresh_scene_templates');
+  expect(refreshDisplay.toolKey).toBe('propose_scene.refresh_templates');
   expect(refreshDisplay.label).toBe('已提议刷新模板运行时');
   const [refreshTurn] = groupTimelineBlocks(
     [
@@ -289,8 +310,8 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
         id: 'refresh-turn',
         role: 'agent',
         items: [
-          videoTool('preflight_export', 'completed'),
-          videoTool('propose_refresh_scene_templates', 'completed'),
+          videoTool('export', 'completed', { kind: 'preflight' }),
+          videoTool('propose_scene', 'completed', { kind: 'refresh_templates' }),
         ],
       },
     ],

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { ModificationCardSchema, VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
+import {
+  SceneBranches,
+  ModificationCardSchema,
+  VideoToolSchemas,
+  type VideoToolName,
+} from '@linetest/contracts';
 import { z } from 'zod';
 import {
   buildCompactMcpToolResult,
@@ -16,7 +21,7 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
     for (const rawName of Object.keys(VideoToolSchemas)) {
       const name = rawName as VideoToolName;
       rawChars += JSON.stringify(z.toJSONSchema(VideoToolSchemas[name].input)).length;
-      compactChars += JSON.stringify(z.toJSONSchema(mcpInputSchemaFor(name))).length;
+      compactChars += JSON.stringify(mcpInputSchemaFor(name)).length;
     }
     expect(rawChars).toBeGreaterThan(90_000);
     expect(compactChars).toBeLessThan(rawChars * 0.25);
@@ -167,7 +172,7 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
   });
 
   it('校验错误给出字段路径与指南主题提示，插件 JSON Schema 可无损恢复', () => {
-    const parsed = VideoToolSchemas.propose_primitive_scene.input.safeParse({
+    const parsed = SceneBranches.primitive.input.safeParse({
       summary: '坏入参',
       clipId: 'c1',
       takeId: 't1',
@@ -176,9 +181,9 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
     });
     expect(parsed.success).toBe(false);
     if (!parsed.success) {
-      const msg = formatToolInputError('propose_primitive_scene', parsed.error);
-      expect(msg).toContain('propose_primitive_scene');
-      expect(msg).toContain('get_editing_guide({ topic: "primitives" })');
+      const msg = formatToolInputError('propose_scene', parsed.error);
+      expect(msg).toContain('propose_scene 参数校验失败');
+      expect(msg).toContain('scene.objects');
     }
 
     const pluginSchema = z.strictObject({
@@ -191,7 +196,7 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
     expect(restoreExtraToolInputSchema(null).safeParse({ anything: true }).success).toBe(true);
   });
 
-  it('generate_image_asset 返回分离缩略图块并同步压缩可选修改卡', () => {
+  it('add_media(generate) 返回分离缩略图块并同步压缩可选修改卡', () => {
     const card = ModificationCardSchema.parse({
       cardId: 'card-img-1',
       status: 'pending',
@@ -294,16 +299,15 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
 
     for (const toolName of [
       'propose_timeline_edit',
-      'propose_primitive_scene',
-      'propose_effect',
-      'propose_storyboard_draft',
+      'propose_scene',
+      'propose_auto_edit',
     ] as const) {
-      const schema = z.toJSONSchema(mcpInputSchemaFor(toolName)) as {
+      const schema = mcpInputSchemaFor(toolName) as {
         properties?: Record<string, unknown>;
       };
       expect(schema.properties).toHaveProperty('supersedesCardId');
     }
-    const withdrawSchema = z.toJSONSchema(mcpInputSchemaFor('withdraw_change_card')) as {
+    const withdrawSchema = mcpInputSchemaFor('withdraw_change_card') as {
       properties?: Record<string, unknown>;
     };
     expect(withdrawSchema.properties).toHaveProperty('cardId');

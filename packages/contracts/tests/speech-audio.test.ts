@@ -356,9 +356,10 @@ it('旧作品、全局配置、快照及两个配音入口仍能解析原字段'
   });
   const generate = { type: 'generate_tts', clipId: 'intro', voice: 'demo' };
   expect(DesktopRequestSchema.parse(generate)).toEqual(generate);
-  const acp = VideoToolSchemas.synthesize_narration.input;
+  const acp = VideoToolSchemas.propose_narration.input;
   const legacyAcp = {
-    clipId: 'intro',
+    mode: 'synthesize',
+    clipIds: ['intro'],
     text: '试录',
     voice: 'demo',
     takeLabel: '新版本',

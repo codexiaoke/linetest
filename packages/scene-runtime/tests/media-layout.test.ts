@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import {
-  VideoToolSchemas,
+  LayoutIssueSchema,
   type MediaPayload,
   type Transform,
   type TransitionSpec,
@@ -123,7 +123,7 @@ it('同轨独立片段重叠、超框和竖屏小字号均给出符合工具契�
     new Set(['text_truncated', 'overlap', 'outside_safe_area', 'font_too_small']),
   );
   expect(issues.find((i) => i.kind === 'overlap')?.elementIds).toEqual(['texta', 'textb']);
-  const issueSchema = VideoToolSchemas.inspect_frames.output.shape.frames.element.shape.issues;
+  const issueSchema = LayoutIssueSchema.array();
   expect(issueSchema.safeParse(issues).success).toBe(true);
 });
 it('同一画面中分栏、铺满背景和透明元素不误报', async () => {

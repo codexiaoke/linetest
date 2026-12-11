@@ -89,7 +89,7 @@ it('设置侧栏包含六个分区，通用页整合外观、提醒、更新与�
   expect(html).not.toContain('>窗口与提醒</h3>');
   expect(html).toContain('高级选项');
   expect(html).toContain('内置默认');
-  expect(html).toContain('~/.linetest/skills/linetest-video-director');
+  expect(html).toContain('~/.linetest/skills/linetest-director');
 });
 
 it('作品库位置展示当前解析路径，点击「更改…」发送目录选择请求', async () => {
@@ -171,7 +171,7 @@ it('高级选项内的导演技能模块显示目录、主题、自定义技能�
     '已覆写 1 项 / 1 个自定义',
     'timing_audio',
     '片头动效',
-    '已自动回退内置指南',
+    '部分导演技能或提示词未能加载',
     'layout_qa.md 格式错误',
   ])
     expect(html).toContain(label);

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, unlinkSync } from 'node:fs';
 import {
+  SceneBranches,
   EditProposalSchema,
   isPrincipleTemplateId,
   SCENE_TEMPLATE_RUNTIME_VERSION,
@@ -11,7 +12,6 @@ import {
   type ProposedCommand,
   type SceneTemplateId,
   type VideoToolInput,
-  type VideoToolOutput,
 } from '@linetest/contracts';
 import { cueOffset } from '@linetest/core';
 import { compileCustomSceneModule, evaluateCustomScene } from '@linetest/scene-runtime';
@@ -25,41 +25,26 @@ import { discardUnownedStagingFiles, nextStagingPath, type ToolContext } from '.
 /** 自定义画面与场景模板提案：先内存转译、静态门禁与试跑，通过后才写入暂存区并制卡。 */
 export async function proposeCustomSceneTool(
   ctx: ToolContext,
-  input: unknown,
-  name: 'propose_scene_template' | 'propose_custom_scene',
+  input:
+    | VideoToolInput<'propose_custom_scene'>
+    | Extract<VideoToolInput<'propose_scene'>, { kind: 'template' }>,
 ) {
   const { editor, inspector, request, work, take } = ctx;
-  let sceneInput = input;
+  const isTemplate = 'kind' in input;
+  let sceneInput: unknown = input;
   let anchor: AnchorSpec | undefined;
   let anchorStartTick: number | undefined;
   let resolvedTemplateId: SceneTemplateId | undefined;
-  if (name === 'propose_scene_template') {
-    const parsedTemplate = VideoToolSchemas[name].input.safeParse(input);
-    if (!parsedTemplate.success) {
-      const raw = input as { templateId?: unknown; props?: unknown } | null | undefined;
-      const onlyPropsFailed = parsedTemplate.error.issues.every(
-        (issue) => issue.path[0] === 'props',
-      );
-      if (
-        onlyPropsFailed &&
-        raw &&
-        typeof raw.templateId === 'string' &&
-        isPrincipleTemplateId(raw.templateId)
-      ) {
-        const propsCheck = validatePrincipleTemplateProps(raw.templateId, raw.props);
-        if (!propsCheck.ok) throw new Error(propsCheck.message);
-      }
-      throw parsedTemplate.error;
-    }
+  if (isTemplate) {
     const {
+      clipId,
       templateId,
       props: customProps,
       durationTicks,
       takeId,
       takeLabel,
       anchor: templateAnchor,
-      ...rest
-    } = parsedTemplate.data;
+    } = input;
     anchor = templateAnchor;
     if (anchor) {
       const { targetClipId, cueId, offsetTicks } = anchor;
@@ -76,27 +61,31 @@ export async function proposeCustomSceneTool(
         throw new Error('词锚解析起点超出有效时间范围');
       // 显式起点保留为作品的基础区间，当前占位按真实词锚求值。
       anchorStartTick = resolved;
-      rest.startTick ??= resolved;
     }
     const { meta, code, defaultProps } = buildSceneTemplate(templateId, customProps);
     resolvedTemplateId = meta.id;
     let resolvedTakeId =
-      takeId ?? (rest.clipId ? `template-${meta.id}-${randomUUID().slice(0, 8)}` : 'original');
-    if (!takeId && rest.clipId) {
-      const existingClip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === rest.clipId);
+      takeId ?? (clipId ? `template-${meta.id}-${randomUUID().slice(0, 8)}` : 'original');
+    if (!takeId && clipId) {
+      const existingClip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
       while (existingClip?.takes.some((t) => t.id === resolvedTakeId)) {
         resolvedTakeId = `template-${meta.id}-${randomUUID().slice(0, 8)}`;
       }
     }
     sceneInput = {
-      ...rest,
+      summary: input.summary,
+      clipId,
+      trackId: input.trackId,
+      clipTitle: input.clipTitle,
+      startTick: input.startTick ?? anchorStartTick,
+      supersedesCardId: input.supersedesCardId,
       takeId: resolvedTakeId,
       label: takeLabel ?? meta.label,
       runtime: meta.runtime,
       code,
       fileName: `${meta.id}-${randomUUID()}.ts`,
       props: defaultProps,
-      ...(rest.clipId ? {} : { durationTicks: durationTicks ?? meta.durationTicks }),
+      ...(clipId ? {} : { durationTicks: durationTicks ?? meta.durationTicks }),
     };
   }
   const p = VideoToolSchemas.propose_custom_scene.input.parse(sceneInput);
@@ -107,7 +96,7 @@ export async function proposeCustomSceneTool(
       ? work.tracks.find((t) => t.id === p.trackId)
       : work.tracks.find((t) => t.kind === 'main');
   if (p.clipId) {
-    if (name === 'propose_scene_template') {
+    if (isTemplate) {
       const targetTrack = work.tracks.find((t) => t.clips.some((c) => c.id === p.clipId));
       const targetClip = targetTrack?.clips.find((c) => c.id === p.clipId);
       if (!targetTrack || !targetClip) throw new Error('找不到目标片段：' + p.clipId);
@@ -131,7 +120,7 @@ export async function proposeCustomSceneTool(
   const startTick =
     p.startTick ?? track?.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0) ?? 0;
   const range = { startTick, endTick: startTick + (p.durationTicks ?? 300_000) };
-  if (name === 'propose_scene_template' && !p.clipId && track) {
+  if (isTemplate && !p.clipId && track) {
     const start = anchorStartTick ?? startTick;
     editor.assertTemplateSlot(
       track.id,
@@ -180,7 +169,7 @@ export async function proposeCustomSceneTool(
       editor.repo.directory,
       request,
     );
-  } else if (name === 'propose_scene_template') {
+  } else if (isTemplate) {
     throw new Error('画面模板需要离屏渲染校验');
   }
   request.throwIfAborted();
@@ -208,7 +197,7 @@ export async function proposeCustomSceneTool(
         payload,
         [stagingPath],
       );
-      return VideoToolSchemas[name].output.parse({ stagingPath, card });
+      return VideoToolSchemas.propose_custom_scene.output.parse({ stagingPath, card });
     }
     if (!track) throw new Error('目标轨道不存在');
     const clipId = randomUUID();
@@ -232,13 +221,11 @@ export async function proposeCustomSceneTool(
         stagingScenePaths: [stagingPath],
       }),
       {
-        ...(name === 'propose_scene_template' && (track.kind === 'main' || anchor)
-          ? { exclusiveMainClipId: clipId }
-          : {}),
+        ...(isTemplate && (track.kind === 'main' || anchor) ? { exclusiveMainClipId: clipId } : {}),
         supersedesCardId: p.supersedesCardId,
       },
     );
-    return VideoToolSchemas[name].output.parse({ stagingPath, card });
+    return VideoToolSchemas.propose_custom_scene.output.parse({ stagingPath, card });
   } catch (error) {
     try {
       const saved = editor.repo.index
@@ -254,9 +241,12 @@ export async function proposeCustomSceneTool(
 }
 
 /** 扫描落后运行时版本的模板片段，沿用原参数重新生成源码并打包为单张修改卡。 */
-export function proposeRefreshSceneTemplatesTool(ctx: ToolContext, input: unknown) {
+export function proposeRefreshSceneTemplatesTool(
+  ctx: ToolContext,
+  p: ReturnType<typeof SceneBranches.refresh_templates.input.parse>,
+) {
   const { editor, request, work } = ctx;
-  const p = VideoToolSchemas.propose_refresh_scene_templates.input.parse(input);
+
   if (p.supersedesCardId !== undefined) editor.resolveOpenCard(p.supersedesCardId, 'supersede');
   const audit = auditWorkSceneTemplates(
     work,
@@ -264,7 +254,7 @@ export function proposeRefreshSceneTemplatesTool(ctx: ToolContext, input: unknow
     p.clipIds ? { clipIds: p.clipIds } : {},
   );
 
-  type RefreshOutput = VideoToolOutput<'propose_refresh_scene_templates'>;
+  type RefreshOutput = ReturnType<typeof SceneBranches.refresh_templates.output.parse>;
   const skippedClips: RefreshOutput['skippedClips'] = [];
   const unidentifiedClips: RefreshOutput['unidentifiedClips'] = audit.unidentified.map((item) => ({
     clipId: item.clipId,
@@ -384,7 +374,7 @@ export function proposeRefreshSceneTemplatesTool(ctx: ToolContext, input: unknow
     const parts: string[] = ['没有需要刷新的模板片段'];
     if (skippedClips.length > 0) parts.push(`跳过 ${skippedClips.length} 个`);
     if (unidentifiedClips.length > 0) parts.push(`无法识别 ${unidentifiedClips.length} 个`);
-    return VideoToolSchemas.propose_refresh_scene_templates.output.parse({
+    return SceneBranches.refresh_templates.output.parse({
       currentRuntimeVersion: SCENE_TEMPLATE_RUNTIME_VERSION,
       refreshedClips: [],
       skippedClips,
@@ -449,7 +439,7 @@ export function proposeRefreshSceneTemplatesTool(ctx: ToolContext, input: unknow
     ];
     if (skippedClips.length > 0) msgParts.push(`跳过 ${skippedClips.length} 个`);
     if (unidentifiedClips.length > 0) msgParts.push(`无法识别 ${unidentifiedClips.length} 个`);
-    return VideoToolSchemas.propose_refresh_scene_templates.output.parse({
+    return SceneBranches.refresh_templates.output.parse({
       card,
       currentRuntimeVersion: SCENE_TEMPLATE_RUNTIME_VERSION,
       refreshedClips,

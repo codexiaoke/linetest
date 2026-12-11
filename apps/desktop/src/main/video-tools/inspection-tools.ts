@@ -1,5 +1,5 @@
 import { statSync } from 'node:fs';
-import { VideoToolSchemas, type ExportPreset } from '@linetest/contracts';
+import { PreviewBranches, type ExportPreset } from '@linetest/contracts';
 import {
   allocateAgentPreviewMp4,
   planPreviewClipWindow,
@@ -10,9 +10,12 @@ import { auditWorkSceneTemplates, formatOutdatedTemplatesNotice } from '../templ
 import { awaitToolJob, type ToolContext } from './tool-context.js';
 
 /** 在任务队列中抽取指定帧（可投影待审卡），并附带落后模板提醒。 */
-export async function inspectFramesTool(ctx: ToolContext, input: unknown) {
+export async function inspectFramesTool(
+  ctx: ToolContext,
+  args: ReturnType<typeof PreviewBranches.frames.input.parse>,
+) {
   const { editor, queue, inspector, work } = ctx;
-  const args = VideoToolSchemas.inspect_frames.input.parse(input);
+
   const job = queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) => {
     const preview = args.cardId === undefined ? undefined : editor.previewCard(args.cardId);
     const targetWork = preview?.work ?? work;
@@ -32,7 +35,7 @@ export async function inspectFramesTool(ctx: ToolContext, input: unknown) {
       templateAudit.outdated.length > 0
         ? formatOutdatedTemplatesNotice(templateAudit.outdated)
         : undefined;
-    return VideoToolSchemas.inspect_frames.output.parse({
+    return PreviewBranches.frames.output.parse({
       ...inspected,
       ...(templateNotice ? { templateNotice } : {}),
     });
@@ -42,9 +45,12 @@ export async function inspectFramesTool(ctx: ToolContext, input: unknown) {
 }
 
 /** 在任务队列中生成动态分镜胶片并写入作品预览目录。 */
-export async function inspectStoryboardTool(ctx: ToolContext, input: unknown) {
+export async function inspectStoryboardTool(
+  ctx: ToolContext,
+  args: ReturnType<typeof PreviewBranches.storyboard.input.parse>,
+) {
   const { editor, queue, inspector, work } = ctx;
-  const args = VideoToolSchemas.inspect_storyboard.input.parse(input);
+
   const job = queue.enqueue(
     { kind: 'inspect_frames', title: '抽检动态分镜胶片' },
     async (signal) => {
@@ -71,7 +77,7 @@ export async function inspectStoryboardTool(ctx: ToolContext, input: unknown) {
       const issuesByFrame = new Map(
         inspected.frames.map((frame) => [frame.frameIndex, frame.issues]),
       );
-      return VideoToolSchemas.inspect_storyboard.output.parse({
+      return PreviewBranches.storyboard.output.parse({
         mode,
         aspectRatio,
         ...(previewPath ? { previewPath } : {}),
@@ -91,9 +97,12 @@ export async function inspectStoryboardTool(ctx: ToolContext, input: unknown) {
 }
 
 /** 在任务队列中渲染临时动态预览 MP4。 */
-export async function renderPreviewClipTool(ctx: ToolContext, input: unknown) {
+export async function renderPreviewClipTool(
+  ctx: ToolContext,
+  args: ReturnType<typeof PreviewBranches.video.input.parse>,
+) {
   const { editor, queue, services, work } = ctx;
-  const args = VideoToolSchemas.render_preview_clip.input.parse(input);
+
   if (!services.exportWork) throw new Error('预览视频编码器尚未接通');
   const runExport = services.exportWork;
   const job = queue.enqueue(
@@ -132,7 +141,7 @@ export async function renderPreviewClipTool(ctx: ToolContext, input: unknown) {
         },
       );
       const sizeBytes = Math.max(1, statSync(written).size);
-      return VideoToolSchemas.render_preview_clip.output.parse({
+      return PreviewBranches.video.output.parse({
         previewPath: relativePath,
         mimeType: 'video/mp4',
         aspectRatio: plan.aspectRatio,

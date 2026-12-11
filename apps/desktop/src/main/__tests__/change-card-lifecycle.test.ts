@@ -1,3 +1,4 @@
+import { SceneBranches, AutoEditBranches } from '@linetest/contracts';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -438,39 +439,45 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
   it('多种 propose_* 工具均可链式传 supersedesCardId 取代旧待审卡', async () => {
     const { repo, log, call } = createHarness('work-propose-chain');
     try {
-      const c1 = await call('propose_primitive_scene', {
-        summary: '原语候选',
-        clipId: 'intro',
-        takeId: 'prim-2',
-        label: '原语 v2',
-        scene: {
-          kind: 'primitive_scene',
-          objects: [{ id: 'box', kind: 'callout_card', title: '标题', body: '正文' }],
-          actions: [],
-        },
-      });
-
-      const c2 = await call('propose_effect', {
-        summary: '加局部缩放取代原语卡',
-        edit: {
-          kind: 'effect',
+      const c1 = SceneBranches.primitive.output.parse(
+        await call('propose_scene', {
+          kind: 'primitive',
+          summary: '原语候选',
           clipId: 'intro',
-          effect: {
-            kind: 'zoom',
-            id: 'z-1',
-            range: { startTick: 0, endTick: 60_000 },
-            region: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
-            scale: 1.3,
-            enterFraction: 0.2,
-            exitFraction: 0.2,
-            easing: 'smooth',
+          takeId: 'prim-2',
+          label: '原语 v2',
+          scene: {
+            kind: 'primitive_scene',
+            objects: [{ id: 'box', kind: 'callout_card', title: '标题', body: '正文' }],
+            actions: [],
           },
-        },
+        }),
+      );
+
+      const c2 = await call('propose_timeline_edit', {
+        summary: '加局部缩放取代原语卡',
+        commands: [
+          {
+            type: 'add_effect',
+            clipId: 'intro',
+            effect: {
+              kind: 'zoom',
+              id: 'z-1',
+              range: { startTick: 0, endTick: 60_000 },
+              region: { x: 0.2, y: 0.2, width: 0.5, height: 0.5 },
+              scale: 1.3,
+              enterFraction: 0.2,
+              exitFraction: 0.2,
+              easing: 'smooth',
+            },
+          },
+        ],
         supersedesCardId: c1.card.cardId,
       });
       expect(log.card(c1.card.cardId).card.status).toBe('superseded');
 
       const c3 = await call('propose_narration', {
+        mode: 'text',
         summary: '新旁白取代特效卡',
         clipId: 'nar-1',
         takeId: 'nar-2',
@@ -480,54 +487,69 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
       });
       expect(log.card(c2.card.cardId).card.status).toBe('superseded');
 
-      const c4 = await call('propose_audio_package', {
-        summary: '音频包装取代旁白卡',
-        bgm: { presetId: 'minimal_focus', loopToEnd: true, gainDb: -16 },
-        supersedesCardId: c3.card.cardId,
-      });
+      const c4 = AutoEditBranches.audio_package.output.parse(
+        await call('propose_auto_edit', {
+          kind: 'audio_package',
+          summary: '音频包装取代旁白卡',
+          bgm: { presetId: 'minimal_focus', loopToEnd: true, gainDb: -16 },
+          supersedesCardId: c3.card.cardId,
+        }),
+      );
       expect(log.card(c3.card.cardId).card.status).toBe('superseded');
 
-      const c5 = await call('propose_scene_template', {
-        summary: '舞台模板取代音频卡',
-        templateId: 'canvas_blueprint_orbit',
-        startTick: 360_000,
-        supersedesCardId: c4.card.cardId,
-      });
+      const c5 = SceneBranches.template.output.parse(
+        await call('propose_scene', {
+          kind: 'template',
+          summary: '舞台模板取代音频卡',
+          templateId: 'canvas_blueprint_orbit',
+          startTick: 360_000,
+          supersedesCardId: c4.card.cardId,
+        }),
+      );
       expect(log.card(c4.card.cardId).card.status).toBe('superseded');
 
-      const c6 = await call('propose_storyboard_draft', {
-        summary: '分镜粗剪取代舞台卡',
-        packId: 'tech_explainer_scifi',
-        includeBgm: false,
-        scenes: [
-          {
-            title: '第一幕',
-            durationSec: 3,
-            visual: {
-              kind: 'primitive',
-              scene: {
-                kind: 'primitive_scene',
-                objects: [{ id: 's1', kind: 'callout_card', title: '开场', body: '结论' }],
-                actions: [],
+      const c6 = AutoEditBranches.storyboard_draft.output.parse(
+        await call('propose_auto_edit', {
+          kind: 'storyboard_draft',
+          summary: '分镜粗剪取代舞台卡',
+          packId: 'tech_explainer_scifi',
+          includeBgm: false,
+          scenes: [
+            {
+              title: '第一幕',
+              durationSec: 3,
+              visual: {
+                kind: 'primitive',
+                scene: {
+                  kind: 'primitive_scene',
+                  objects: [{ id: 's1', kind: 'callout_card', title: '开场', body: '结论' }],
+                  actions: [],
+                },
               },
             },
-          },
-        ],
-        supersedesCardId: c5.card.cardId,
-      });
+          ],
+          supersedesCardId: c5.card.cardId,
+        }),
+      );
       expect(log.card(c5.card.cardId).card.status).toBe('superseded');
 
-      const c7 = await call('propose_portrait_reflow', {
-        summary: '竖屏重排取代粗剪卡',
-        supersedesCardId: c6.card.cardId,
-      });
+      const c7 = AutoEditBranches.portrait_reflow.output.parse(
+        await call('propose_auto_edit', {
+          kind: 'portrait_reflow',
+          summary: '竖屏重排取代粗剪卡',
+          supersedesCardId: c6.card.cardId,
+        }),
+      );
       expect(log.card(c6.card.cardId).card.status).toBe('superseded');
 
-      const c8 = await call('propose_silent_pacing', {
-        summary: '静音排时取代竖屏卡',
-        cpm: 200,
-        supersedesCardId: c7.card.cardId,
-      });
+      const c8 = AutoEditBranches.silent_pacing.output.parse(
+        await call('propose_auto_edit', {
+          kind: 'silent_pacing',
+          summary: '静音排时取代竖屏卡',
+          cpm: 200,
+          supersedesCardId: c7.card.cardId,
+        }),
+      );
       expect(log.card(c7.card.cardId).card.status).toBe('superseded');
       expect(log.card(c8.card.cardId).card.status).toBe('pending');
 
@@ -545,18 +567,21 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
       const snapshotsDir = join(dir, '.linetest/staged-snapshots');
 
       // 1. 插入叠加轨（允许与主画轨时间重合）；音频/人声轨仍拒绝
-      const overlayInsert = await call('propose_scene_template', {
-        summary: '在叠加轨插入公式模板',
-        templateId: 'principle_formula_stage',
-        trackId: 'overlay',
-        startTick: 0,
-        durationTicks: 120_000,
-        props: {
-          title: '叠加公式',
-          terms: [{ text: 'E = mc^2', tone: 'accent' }],
-          beats: [0.2, 1.0],
-        },
-      });
+      const overlayInsert = SceneBranches.template.output.parse(
+        await call('propose_scene', {
+          kind: 'template',
+          summary: '在叠加轨插入公式模板',
+          templateId: 'principle_formula_stage',
+          trackId: 'overlay',
+          startTick: 0,
+          durationTicks: 120_000,
+          props: {
+            title: '叠加公式',
+            terms: [{ text: 'E = mc^2', tone: 'accent' }],
+            beats: [0.2, 1.0],
+          },
+        }),
+      );
       expect(overlayInsert.card.status).toBe('pending');
       editor.review(overlayInsert.card.cardId, 'accept');
       const overlayClipsAfterInsert = repo.work.tracks.find((t) => t.id === 'overlay')?.clips ?? [];
@@ -564,7 +589,8 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
       expect(overlayClipsAfterInsert[1]?.range).toEqual({ startTick: 0, endTick: 120_000 });
 
       await expect(
-        call('propose_scene_template', {
+        call('propose_scene', {
+          kind: 'template',
           summary: '非法插入人声轨',
           templateId: 'canvas_blueprint_orbit',
           trackId: 'voice',
@@ -577,16 +603,19 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
         .find((t) => t.id === 'main')
         ?.clips.find((c) => c.id === 'intro');
       if (!mainBefore) throw new Error('缺少主画测试片段');
-      const mainReplace = await call('propose_scene_template', {
-        summary: '原位替换片头为公式舞台',
-        clipId: 'intro',
-        templateId: 'principle_formula_stage',
-        props: {
-          title: '核心公式',
-          terms: [{ text: 'p(x)/q(x)', tone: 'positive' }],
-          beats: [0.3, 1.2],
-        },
-      });
+      const mainReplace = SceneBranches.template.output.parse(
+        await call('propose_scene', {
+          kind: 'template',
+          summary: '原位替换片头为公式舞台',
+          clipId: 'intro',
+          templateId: 'principle_formula_stage',
+          props: {
+            title: '核心公式',
+            terms: [{ text: 'p(x)/q(x)', tone: 'positive' }],
+            beats: [0.3, 1.2],
+          },
+        }),
+      );
       expect(mainReplace.card.status).toBe('pending');
       expect(mainReplace.card.commands.map((c) => c.type)).toEqual(['add_take', 'switch_take']);
       expect(existsSync(join(dir, mainReplace.stagingPath))).toBe(true);
@@ -631,12 +660,15 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
       const overlayBefore = repo.work.tracks
         .find((t) => t.id === 'overlay')
         ?.clips.find((c) => c.id === 'overlay-badge');
-      const overlayReplace = await call('propose_scene_template', {
-        summary: '原位替换叠加角标',
-        clipId: 'overlay-badge',
-        templateId: 'canvas_blueprint_orbit',
-        takeLabel: '蓝图叠加版',
-      });
+      const overlayReplace = SceneBranches.template.output.parse(
+        await call('propose_scene', {
+          kind: 'template',
+          summary: '原位替换叠加角标',
+          clipId: 'overlay-badge',
+          templateId: 'canvas_blueprint_orbit',
+          takeLabel: '蓝图叠加版',
+        }),
+      );
       editor.review(overlayReplace.card.cardId, 'accept');
       const overlayAfter = repo.work.tracks
         .find((t) => t.id === 'overlay')
@@ -651,20 +683,26 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
         repo.work.tracks.find((t) => t.id === 'main')?.clips.find((c) => c.id === 'intro')?.takes
           .length ?? 0;
 
-      const toReject = await call('propose_scene_template', {
-        summary: '待拒绝替换',
-        clipId: 'intro',
-        templateId: 'canvas_chapter_title',
-      });
+      const toReject = SceneBranches.template.output.parse(
+        await call('propose_scene', {
+          kind: 'template',
+          summary: '待拒绝替换',
+          clipId: 'intro',
+          templateId: 'canvas_chapter_title',
+        }),
+      );
       expect(existsSync(join(dir, toReject.stagingPath))).toBe(true);
       editor.review(toReject.card.cardId, 'reject');
       expect(existsSync(join(dir, toReject.stagingPath))).toBe(false);
 
-      const toWithdraw = await call('propose_scene_template', {
-        summary: '待撤回替换',
-        clipId: 'intro',
-        templateId: 'canvas_chapter_title',
-      });
+      const toWithdraw = SceneBranches.template.output.parse(
+        await call('propose_scene', {
+          kind: 'template',
+          summary: '待撤回替换',
+          clipId: 'intro',
+          templateId: 'canvas_chapter_title',
+        }),
+      );
       expect(existsSync(join(dir, toWithdraw.stagingPath))).toBe(true);
       await call('withdraw_change_card', {
         cardId: toWithdraw.card.cardId,
@@ -672,17 +710,23 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
       });
       expect(existsSync(join(dir, toWithdraw.stagingPath))).toBe(false);
 
-      const toSupersede = await call('propose_scene_template', {
-        summary: '初版替换',
-        clipId: 'intro',
-        templateId: 'canvas_chapter_title',
-      });
-      const superseder = await call('propose_scene_template', {
-        summary: '新版替换取代初版',
-        clipId: 'intro',
-        templateId: 'canvas_metric_hero',
-        supersedesCardId: toSupersede.card.cardId.slice(0, 8),
-      });
+      const toSupersede = SceneBranches.template.output.parse(
+        await call('propose_scene', {
+          kind: 'template',
+          summary: '初版替换',
+          clipId: 'intro',
+          templateId: 'canvas_chapter_title',
+        }),
+      );
+      const superseder = SceneBranches.template.output.parse(
+        await call('propose_scene', {
+          kind: 'template',
+          summary: '新版替换取代初版',
+          clipId: 'intro',
+          templateId: 'canvas_metric_hero',
+          supersedesCardId: toSupersede.card.cardId.slice(0, 8),
+        }),
+      );
       expect(log.card(toSupersede.card.cardId).card.status).toBe('superseded');
       expect(existsSync(join(dir, toSupersede.stagingPath))).toBe(false);
       expect(existsSync(join(dir, superseder.stagingPath))).toBe(true);
@@ -698,7 +742,8 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
       // 5. 锁定片段（整段锁与元素锁）及人声轨片段拒绝原位替换并给中文原因
       editor.command({ type: 'lock_clip', clipId: 'screen-demo' });
       await expect(
-        call('propose_scene_template', {
+        call('propose_scene', {
+          kind: 'template',
           summary: '替换已锁片段',
           clipId: 'screen-demo',
           templateId: 'canvas_blueprint_orbit',
@@ -707,7 +752,8 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
 
       editor.command({ type: 'lock_clip', clipId: 'intro', elementId: 'card' });
       await expect(
-        call('propose_scene_template', {
+        call('propose_scene', {
+          kind: 'template',
           summary: '替换含锁定元素片段',
           clipId: 'intro',
           templateId: 'canvas_blueprint_orbit',
@@ -715,7 +761,8 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
       ).rejects.toThrow(/定稿锁定元素.*card/);
 
       await expect(
-        call('propose_scene_template', {
+        call('propose_scene', {
+          kind: 'template',
           summary: '替换人声轨片段',
           clipId: 'nar-1',
           templateId: 'canvas_blueprint_orbit',
@@ -733,11 +780,14 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
       const snapshotsDir = join(dir, '.linetest/staged-snapshots');
 
       // 1. 场景 A：新卡传 supersedesCardId 接管旧卡暂存文件并接受转正
-      const oldCard = await call('propose_scene_template', {
-        summary: '先暂存到片尾的模板',
-        templateId: 'canvas_blueprint_orbit',
-        startTick: 360_000,
-      });
+      const oldCard = SceneBranches.template.output.parse(
+        await call('propose_scene', {
+          kind: 'template',
+          summary: '先暂存到片尾的模板',
+          templateId: 'canvas_blueprint_orbit',
+          startTick: 360_000,
+        }),
+      );
       const oldShortId = formatShortCardId(oldCard.card.cardId);
 
       // 未传 supersedesCardId -> 拒绝，并明确提示可用 supersedesCardId 取代 #xxxxxxxx

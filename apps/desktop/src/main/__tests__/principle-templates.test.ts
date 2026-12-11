@@ -9,9 +9,9 @@ import {
   prepareWorkScenes,
 } from '@linetest/scene-runtime';
 import {
+  SceneBranches,
   PRINCIPLE_TEMPLATE_IDS,
   validatePrincipleTemplateProps,
-  VideoToolSchemas,
   type PrincipleFormulaStageProps,
   type PrincipleTemplateId,
   type PrincipleTokenStreamProps,
@@ -779,7 +779,7 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
     }
   });
 
-  it('propose_scene_template 工具对原理模板严格校验 props，非法参数被拒绝并返回中文字段报错', async () => {
+  it('propose_scene(template) 工具对原理模板严格校验 props，非法参数被拒绝并返回中文字段报错', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'lt-principle-tool-'));
     const work = coreDomain.create('原理模板工具测试', '16:9');
     const repo = WorkRepository.create(dir, work);
@@ -789,13 +789,13 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
       inspect: vi.fn(),
       smokeRenderSurface: vi.fn(async () => undefined),
     };
-    const call = (input: unknown) =>
+    const call = (input: object) =>
       videoTool(
         editor,
         queue,
         inspector,
-        'propose_scene_template',
-        input,
+        'propose_scene',
+        { kind: 'template', ...input },
         new AbortController().signal,
       );
 
@@ -841,7 +841,7 @@ describe('原理模板底座、帧确定性、安全区布局与节拍驱动', (
       expect(inspector.smokeRenderSurface).not.toHaveBeenCalled();
 
       // 合法调用成功生成待审修改卡
-      const ok = VideoToolSchemas.propose_scene_template.output.parse(
+      const ok = SceneBranches.template.output.parse(
         await call({
           summary: '插入投机解码公式舞台',
           templateId: 'principle_formula_stage',

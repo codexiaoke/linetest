@@ -136,7 +136,7 @@ it('导出预检列表展示「N 个模板可刷新」非阻塞提醒，不标�
             severity: 'warning',
             category: 'outdated_template',
             message:
-              '2 个模板可刷新（「第3幕」（principle_matrix_grid · 旧版无标记）、「第6幕」（principle_distribution_compare · v1），可调用 propose_refresh_scene_templates 升级至当前运行时 v2）',
+              '2 个模板可刷新（「第3幕」（principle_matrix_grid · 旧版无标记）、「第6幕」（principle_distribution_compare · v1），可调用 propose_scene({ kind: "refresh_templates" }) 升级至当前运行时 v2）',
           },
         ],
       }}

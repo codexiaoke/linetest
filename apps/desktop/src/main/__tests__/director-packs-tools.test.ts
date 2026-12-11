@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  AutoEditBranches,
   DIRECTOR_PACK_CATALOG,
   DirectorPackSchema,
   SCENE_TEMPLATE_CATALOG,
@@ -73,18 +74,22 @@ describe('阶段 P3：标准化导演风格套件、新动效模板与一键分�
     }
   });
 
-  it('list_director_packs 与 propose_storyboard_draft 单卡完成多幕粗剪、同步旁白、转场与循环底乐', async () => {
+  it('read_skill(style-packs) 与 propose_auto_edit(storyboard_draft) 单卡完成多幕粗剪、同步旁白、转场与循环底乐', async () => {
     const { dir, editor, queue } = createTempWork();
 
     const listed = (await videoTool(
       editor,
       queue,
       dummyInspector,
-      'list_director_packs',
-      {},
+      'read_skill',
+      { name: 'style-packs' },
       new AbortController().signal,
-    )) as VideoToolOutput<'list_director_packs'>;
-    expect(listed.packs.map((p) => p.id)).toEqual([
+    )) as VideoToolOutput<'read_skill'>;
+    expect(
+      DirectorPackSchema.array()
+        .parse(JSON.parse(listed.markdown))
+        .map((p) => p.id),
+    ).toEqual([
       'tech_explainer_scifi',
       'editorial_paper_essay',
       'engineering_blueprint',
@@ -95,8 +100,9 @@ describe('阶段 P3：标准化导演风格套件、新动效模板与一键分�
       editor,
       queue,
       dummyInspector,
-      'propose_storyboard_draft',
+      'propose_auto_edit',
       {
+        kind: 'storyboard_draft',
         summary: '生成三幕深空科技科普粗剪',
         packId: 'tech_explainer_scifi',
         includeBgm: true,
@@ -153,7 +159,7 @@ describe('阶段 P3：标准化导演风格套件、新动效模板与一键分�
         ],
       },
       new AbortController().signal,
-    )) as VideoToolOutput<'propose_storyboard_draft'>;
+    )) as ReturnType<typeof AutoEditBranches.storyboard_draft.output.parse>;
 
     expect(draft.card.status).toBe('pending');
     expect(draft.createdMainClipIds).toHaveLength(3);
@@ -174,13 +180,14 @@ describe('阶段 P3：标准化导演风格套件、新动效模板与一键分�
     expect(updated.tracks.find((t) => t.kind === 'audio')?.clips).toHaveLength(1);
     expect(updated.transitions).toHaveLength(2);
 
-    // 再次调用 propose_storyboard_draft 时顺延在已有片段后追加，不发生重叠；同时支持切 9:16 且不附带底乐。
+    // 再次调用 propose_auto_edit(storyboard_draft) 时顺延在已有片段后追加，不发生重叠；同时支持切 9:16 且不附带底乐。
     const appended = (await videoTool(
       editor,
       queue,
       dummyInspector,
-      'propose_storyboard_draft',
+      'propose_auto_edit',
       {
+        kind: 'storyboard_draft',
         summary: '追加竖屏反差对比幕',
         packId: 'short_vertical_punch',
         aspectRatio: '9:16',
@@ -198,7 +205,7 @@ describe('阶段 P3：标准化导演风格套件、新动效模板与一键分�
         ],
       },
       new AbortController().signal,
-    )) as VideoToolOutput<'propose_storyboard_draft'>;
+    )) as ReturnType<typeof AutoEditBranches.storyboard_draft.output.parse>;
 
     expect(appended.totalDurationTicks).toBe(Math.round(13.5 * TICKS_PER_SECOND));
     editor.review(appended.card.cardId, 'accept');

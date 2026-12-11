@@ -1,15 +1,18 @@
 import { randomUUID } from 'node:crypto';
-import { EditProposalSchema, TICKS_PER_SECOND, VideoToolSchemas } from '@linetest/contracts';
+import { AutoEditBranches, EditProposalSchema, TICKS_PER_SECOND } from '@linetest/contracts';
 import { planTalkingHeadCut } from '@linetest/core';
 import { extractVideoVoice, prepareVoiceExtract } from '../voice-extract.js';
 import { awaitToolJob, type ToolContext } from './tool-context.js';
 
 /** 一次抽取只服务一次精剪卡。任务结束复核正式作品与连接，再由宿主接管待审 WAV。 */
-export async function proposeTalkingHeadCutTool(ctx: ToolContext, input: unknown) {
+export async function proposeTalkingHeadCutTool(
+  ctx: ToolContext,
+  input: ReturnType<typeof AutoEditBranches.talking_head_cut.input.parse>,
+) {
   const { editor, work, services, request } = ctx;
-  const schema = VideoToolSchemas.propose_talking_head_cut;
+  const schema = AutoEditBranches.talking_head_cut;
   const { summary, assetId, supersedesCardId, maxPauseSeconds, keepPauseSeconds, ...options } =
-    schema.input.parse(input);
+    input;
   if (supersedesCardId) editor.resolveOpenCard(supersedesCardId, 'supersede');
   const videoAsset = work.assets.find((a) => a.id === assetId);
   if (videoAsset?.kind !== 'video') throw new Error('请选择作品内已登记的视频素材');

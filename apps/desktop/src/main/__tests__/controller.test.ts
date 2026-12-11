@@ -49,7 +49,7 @@ it('桌面偏好在临时配置目录原子替换，落盘后才广播', async (
       desktopPrefs: { closeToTray: true },
       updateState: { status: 'idle' },
       skillsState: {
-        overridesDir: join(root, 'skills', 'linetest-video-director'),
+        overridesDir: join(root, 'skills', 'linetest-director'),
         lastReloadedAt: expect.any(String),
         errors: [],
       },

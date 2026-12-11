@@ -1,3 +1,11 @@
+import {
+  SceneBranches,
+  SceneSource,
+  PreviewBranches,
+  BatchNarration,
+  SingleNarration,
+  AutoEditBranches,
+} from '@linetest/contracts';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -293,10 +301,81 @@ const add = (trackId: string, clip: Clip): WorkCommand => ({ type: 'add_clip', t
 const narration = (id: string, text: string, start: number, end: number, assetId?: string) =>
   add('voice', clip(id, { kind: 'narration', text, words: [], assetId }, start, end));
 
+it('按路径、采用候选或出处查看片段，冲突的参数返回可执行的中文提示', async () => {
+  const f = await openWork();
+  const path = 'scenes/current.ts';
+  const source = 'export function evalFrame(){return "<svg/>"}';
+  writeFileSync(join(f.directory, path), source);
+  const entry = {
+    id: 'binding',
+    licenseStatus: 'unconfirmed',
+    source: { kind: 'code', file: 'src/demo.ts', startLine: 1, endLine: 1 },
+  };
+  await f.command(
+    add(
+      'main',
+      clip('example', { kind: 'custom_scene', path, props: {} }, 0, 60_000, {
+        provenance: [entry],
+      }),
+    ),
+  );
+  expect(await f.call('inspect_clip', { clipId: 'example', includeSource: true })).toMatchObject({
+    source: { path, source },
+  });
+  for (const lookup of [{}, { source: 'demo.ts' }])
+    expect(await f.call('inspect_clip', lookup)).toMatchObject({
+      matches: [{ clipId: 'example', provenance: entry }],
+    });
+  expect(
+    await f.call('inspect_clip', { clipId: 'example', includeProvenance: true, source: 'demo.ts' }),
+  ).toMatchObject({ provenance: [{ clipId: 'example', provenance: entry }] });
+  expect(
+    await f.call('inspect_clip', { clipId: 'example', includeProvenance: true, source: 'else.ts' }),
+  ).toMatchObject({ provenance: [] });
+  for (const conflict of [
+    { path, clipId: 'example' },
+    { path, source: 'demo.ts' },
+    { clipId: 'example', includeSource: true, includeProvenance: true },
+    { clipId: 'example', source: 'demo.ts' },
+  ])
+    await expect(f.call('inspect_clip', conflict)).rejects.toThrow(/请.*(path|includeProvenance)/);
+});
+
+it('批量配音拒绝单句专用参数，单句路径支持文案与候选名称', async () => {
+  const f = await openWork();
+  await f.command(narration('voice', '初稿', 0, 60_000));
+  for (const args of [
+    { text: '重读' },
+    { clipIds: ['voice'], syncVisualTrack: false, takeLabel: '重读' },
+    { clipIds: ['a', 'b'], text: '重读' },
+  ]) {
+    await expect(f.call('propose_narration', { mode: 'synthesize', ...args })).rejects.toThrow(
+      '仅适用于单句配音',
+    );
+  }
+  const single = SingleNarration.output.parse(
+    await f.call('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['voice'],
+      text: '重读',
+      takeLabel: '新录音',
+    }),
+  );
+  expect(single.card.commands).toContainEqual(
+    expect.objectContaining({
+      type: 'add_take',
+      take: expect.objectContaining({
+        label: '新录音',
+        payload: expect.objectContaining({ text: '重读' }),
+      }),
+    }),
+  );
+});
+
 it('大纲给出作品、时长和待审状态，语音档只输出公开摘要', async () => {
   const f = await openWork();
   await f.command(narration('hello', '你好。', 0, 60_000));
-  await f.call('propose_silent_pacing', {});
+  await f.call('propose_auto_edit', { kind: 'silent_pacing' });
   const outline = await f.call('get_work_outline', {});
   expect(outline).toMatchObject({
     title: '导演工具工作区',
@@ -306,7 +385,8 @@ it('大纲给出作品、时长和待审状态，语音档只输出公开摘要'
   expect(outline.tracks.find(({ id }) => id === 'voice')?.clips).toMatchObject([
     { id: 'hello', locked: false },
   ]);
-  const listed = await f.call('list_assets', {});
+  const { inventory: listed } = await f.call('get_work_outline', { includeAssets: true });
+  assert(listed);
   expect(listed).toMatchObject({
     assets: [],
     activeSpeechProfileId: speechProfile.id,
@@ -341,21 +421,13 @@ it('源码只读取正式或暂存文件，拒绝不存在、越界、软链接�
   const before = f.manifest();
   for (const path of ['scenes/published.ts', 'scenes/.staging/candidate.ts']) {
     writeFileSync(join(f.directory, path), source);
-    expect(await f.call('read_custom_scene_source', { path })).toEqual({ path, source });
+    expect(await f.call('inspect_clip', { path })).toEqual({ path, source });
   }
-  await expect(f.call('read_custom_scene_source', { path: 'scenes/missing.ts' })).rejects.toThrow(
-    '文件不存在',
-  );
-  await expect(f.call('read_custom_scene_source', { path: 'scenes/link.ts' })).rejects.toThrow(
-    '链接或越界',
-  );
-  await expect(
-    f.call('read_custom_scene_source', { path: 'scenes/../outside.ts' }),
-  ).rejects.toThrow();
+  await expect(f.call('inspect_clip', { path: 'scenes/missing.ts' })).rejects.toThrow('文件不存在');
+  await expect(f.call('inspect_clip', { path: 'scenes/link.ts' })).rejects.toThrow('链接或越界');
+  await expect(f.call('inspect_clip', { path: 'scenes/../outside.ts' })).rejects.toThrow();
   linkSync(outside, join(f.directory, 'scenes/hard.ts'));
-  await expect(f.call('read_custom_scene_source', { path: 'scenes/hard.ts' })).rejects.toThrow(
-    '独立源码文件',
-  );
+  await expect(f.call('inspect_clip', { path: 'scenes/hard.ts' })).rejects.toThrow('独立源码文件');
   expect(f.manifest()).toBe(before);
 });
 
@@ -365,13 +437,11 @@ it('源码读取拒绝目录别名、过大文件和校验后被换入的普通�
   mkdirSync(external);
   writeFileSync(join(external, 'same.ts'), '外部内容');
   symlinkSync(external, join(f.directory, 'scenes/alias'));
-  await expect(
-    f.call('read_custom_scene_source', { path: 'scenes/alias/same.ts' }),
-  ).rejects.toThrow('链接或越界');
-  writeFileSync(join(f.directory, 'scenes/large.ts'), Buffer.alloc(2 * 1024 * 1024 + 1));
-  await expect(f.call('read_custom_scene_source', { path: 'scenes/large.ts' })).rejects.toThrow(
-    '超过 2 MiB',
+  await expect(f.call('inspect_clip', { path: 'scenes/alias/same.ts' })).rejects.toThrow(
+    '链接或越界',
   );
+  writeFileSync(join(f.directory, 'scenes/large.ts'), Buffer.alloc(2 * 1024 * 1024 + 1));
+  await expect(f.call('inspect_clip', { path: 'scenes/large.ts' })).rejects.toThrow('超过 2 MiB');
 
   const relative = 'scenes/swapped.ts';
   const path = join(f.directory, relative);
@@ -387,7 +457,7 @@ it('源码读取拒绝目录别名、过大文件和校验后被换入的普通�
     return fs.openSync(name, ...args);
   });
   try {
-    await expect(f.call('read_custom_scene_source', { path: relative })).rejects.toThrow(
+    await expect(f.call('inspect_clip', { path: relative })).rejects.toThrow(
       '自定义画面路径已变化',
     );
     expect(replaced).toBe(true);
@@ -421,17 +491,24 @@ it('暂存模板通过编译和冒烟渲染，且可独立抽取投影帧和报�
     commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
   });
   await f.review(other.card.cardId, 'preview');
-  const template = await f.call('propose_scene_template', {
-    templateId: 'canvas_blueprint_orbit',
-    summary: '加入舞台',
-    startTick: 0,
-  });
+  const template = SceneBranches.template.output.parse(
+    await f.call('propose_scene', {
+      kind: 'template',
+      templateId: 'canvas_blueprint_orbit',
+      summary: '加入舞台',
+      startTick: 0,
+    }),
+  );
   expect(template.card.status).toBe('pending');
   expect(f.surface).toHaveBeenCalledTimes(2);
-  const source = await f.call('read_custom_scene_source', { path: template.stagingPath });
+  const source = SceneSource.output.parse(
+    await f.call('inspect_clip', { path: template.stagingPath }),
+  );
   expect(source.source).toContain('renderFrame');
   const input = { aspectRatio: '16:9', frameIndices: [0] };
-  const projection = await f.call('inspect_frames', { ...input, cardId: template.card.cardId });
+  const projection = PreviewBranches.frames.output.parse(
+    await f.call('preview', { mode: 'frames', ...input, cardId: template.card.cardId }),
+  );
   expect(f.surface).toHaveBeenCalledTimes(3);
   expect(f.surface.mock.lastCall?.[0]).toMatchObject({ path: template.stagingPath });
   expect(f.capture.mock.lastCall?.[0]).toContain('data-surface-runtime="canvas2d"');
@@ -443,10 +520,10 @@ it('暂存模板通过编译和冒烟渲染，且可独立抽取投影帧和报�
     expect.objectContaining({ kind: 'outside_safe_area', elementIds: ['note'] }),
   );
   expect(f.host.getSnapshot().view).toMatchObject({ status: 'preview', cardId: other.card.cardId });
-  await f.call('inspect_frames', input);
+  await f.call('preview', { mode: 'frames', ...input });
   expect(f.capture.mock.lastCall?.[0]).not.toContain('data-surface-runtime');
   expect(f.manifest()).toBe(before);
-  await expect(f.call('inspect_frames', { ...input, cardId: 'missing' })).rejects.toThrow(
+  await expect(f.call('preview', { mode: 'frames', ...input, cardId: 'missing' })).rejects.toThrow(
     '修改卡不存在',
   );
   await f.review(template.card.cardId, 'accept');
@@ -455,7 +532,7 @@ it('暂存模板通过编译和冒烟渲染，且可独立抽取投影帧和报�
   expect(readFileSync(join(f.directory, promoted), 'utf8')).toBe(source.source);
   expect(f.manifest()).toContain(promoted);
   await expect(
-    f.call('inspect_frames', { ...input, cardId: template.card.cardId }),
+    f.call('preview', { mode: 'frames', ...input, cardId: template.card.cardId }),
   ).rejects.toThrow('待审修改卡');
 });
 
@@ -471,10 +548,13 @@ it('批量配音保留旧稿，逐句排时并同步主画，只提交一张可�
   ]);
   const before = f.manifest();
   const beforeUndo = f.host.getSnapshot().undoCount;
-  const result = await f.call('batch_synthesize_narration', {
-    clipIds: ['b', 'a'],
-    syncVisualTrack: true,
-  });
+  const result = BatchNarration.output.parse(
+    await f.call('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['b', 'a'],
+      syncVisualTrack: true,
+    }),
+  );
   expect(result).toMatchObject({
     card: { status: 'pending' },
     synthesizedClipIds: ['a', 'b'],
@@ -561,11 +641,14 @@ it('批量配音真实 WAV 短于占位时，ripple 收拢空白并同步收缩�
 
   // 先验证 compress_gaps：旁白各自缩短但后段不前移，主画不收缩以保持总长，拒绝后恢复原状
   const before = f.manifest();
-  const compress = await f.call('batch_synthesize_narration', {
-    clipIds: ['v1', 'v2', 'v3'],
-    retimeStrategy: 'compress_gaps',
-    syncVisualTrack: true,
-  });
+  const compress = BatchNarration.output.parse(
+    await f.call('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['v1', 'v2', 'v3'],
+      retimeStrategy: 'compress_gaps',
+      syncVisualTrack: true,
+    }),
+  );
   expect(compress).toMatchObject({
     card: { status: 'pending' },
     synthesizedClipIds: ['v1', 'v2', 'v3'],
@@ -590,11 +673,14 @@ it('批量配音真实 WAV 短于占位时，ripple 收拢空白并同步收缩�
 
   // 再验证默认 ripple + syncVisualTrack: true：单卡收拢空白并同步收缩主画与所属叠加轨
   const beforeUndo = f.host.getSnapshot().undoCount;
-  const result = await f.call('batch_synthesize_narration', {
-    clipIds: ['v1', 'v2', 'v3'],
-    retimeStrategy: 'ripple',
-    syncVisualTrack: true,
-  });
+  const result = BatchNarration.output.parse(
+    await f.call('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['v1', 'v2', 'v3'],
+      retimeStrategy: 'ripple',
+      syncVisualTrack: true,
+    }),
+  );
   expect(result).toMatchObject({
     card: { status: 'pending' },
     synthesizedClipIds: ['v1', 'v2', 'v3'],
@@ -780,11 +866,14 @@ it('主进程集成：真实多幕短 WAV 批量配音时钳位防错位、整�
   );
 
   const before = f.manifest();
-  const result = await f.call('batch_synthesize_narration', {
-    clipIds: ['n1-1', 'n1-2', 'n1-3'],
-    retimeStrategy: 'ripple',
-    syncVisualTrack: true,
-  });
+  const result = BatchNarration.output.parse(
+    await f.call('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['n1-1', 'n1-2', 'n1-3'],
+      retimeStrategy: 'ripple',
+      syncVisualTrack: true,
+    }),
+  );
 
   expect(result.card.status).toBe('pending');
   expect(result.visualSynced).toBe(true);
@@ -944,11 +1033,14 @@ it('主进程集成：原理模板完全遮挡主画放开动画钳位，返回�
     wave((text.codePointAt(0) ?? 0) % 32_768, durationsByText[text] ?? 2),
   );
 
-  const result = await f.call('batch_synthesize_narration', {
-    clipIds: ['n1-1', 'n1-2', 'n1-3', 'n2-1'],
-    retimeStrategy: 'ripple',
-    syncVisualTrack: true,
-  });
+  const result = BatchNarration.output.parse(
+    await f.call('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['n1-1', 'n1-2', 'n1-3', 'n2-1'],
+      retimeStrategy: 'ripple',
+      syncVisualTrack: true,
+    }),
+  );
 
   expect(result.visualSynced).toBe(true);
   // 第一幕 3 个被遮挡主画全部放开动画钳位，不进入 clampedMainClips
@@ -1004,7 +1096,8 @@ it('抽取待审帧使用已校验源码，磁盘上缺失的正式画面明确�
     );
     return inspect(...args);
   });
-  await f.call('inspect_frames', {
+  await f.call('preview', {
+    mode: 'frames',
     aspectRatio: '16:9',
     frameIndices: [0],
     cardId: scene.card.cardId,
@@ -1017,7 +1110,7 @@ it('抽取待审帧使用已校验源码，磁盘上缺失的正式画面明确�
   await f.review(scene.card.cardId, 'accept');
   rmSync(join(f.directory, 'scenes/frozen.ts'));
   await expect(
-    f.call('inspect_frames', { aspectRatio: '16:9', frameIndices: [0] }),
+    f.call('preview', { mode: 'frames', aspectRatio: '16:9', frameIndices: [0] }),
   ).rejects.toThrow('自定义画面无法抽帧');
 });
 
@@ -1038,7 +1131,7 @@ it('暂存名跨会话保留，拒绝与删除只清理所属卡，清单 inode 
   const first = await f.call('propose_custom_scene', scene);
   const firstConv = f.host.getSnapshot().session.activeConversationId;
   if (!firstConv) throw Error('缺少首个会话');
-  await f.call('synthesize_narration', { clipId: 'voice' });
+  await f.call('propose_narration', { mode: 'synthesize', clipIds: ['voice'] });
   const firstWav = readdirSync(audio)[0];
   if (!firstWav) throw Error('缺少待审配音');
   const firstPath = join(f.directory, first.stagingPath);
@@ -1056,7 +1149,9 @@ it('暂存名跨会话保留，拒绝与删除只清理所属卡，清单 inode 
       stagingScenePaths: [first.stagingPath],
     }),
   ).rejects.toThrow('暂存文件已关联待审卡');
-  const secondNarration = await f.call('synthesize_narration', { clipId: 'voice' });
+  const secondNarration = SingleNarration.output.parse(
+    await f.call('propose_narration', { mode: 'synthesize', clipIds: ['voice'] }),
+  );
   const secondWav = readdirSync(audio).find((name) => name !== firstWav);
   if (!secondWav) throw Error('第二张配音卡须有独立暂存文件');
   await f.host.dispatch({ type: 'delete_conversation', conversationId: firstConv });
@@ -1090,12 +1185,13 @@ it('模板按解析时间判断重叠，也拦截制卡后抢占的主画区间'
     ),
   ]);
   const input = { summary: '插入舞台', templateId: 'canvas_blueprint_orbit', startTick: 50_000 };
-  await expect(f.call('propose_scene_template', input)).rejects.toThrow('目标区间已占用');
+  await expect(f.call('propose_scene', { kind: 'template', ...input })).rejects.toThrow(
+    '目标区间已占用',
+  );
   expect(f.surface).not.toHaveBeenCalled();
-  const { card, stagingPath } = await f.call('propose_scene_template', {
-    ...input,
-    startTick: 62_000,
-  });
+  const { card, stagingPath } = SceneBranches.template.output.parse(
+    await f.call('propose_scene', { kind: 'template', ...input, startTick: 62_000 }),
+  );
   await f.command(add('main', clip('manual', primitive, 63_000, 64_000)));
   const before = f.manifest();
   await expect(f.review(card.cardId, 'accept')).rejects.toThrow('目标区间已占用');
@@ -1112,19 +1208,22 @@ it('片尾微音效截断到原片长，竖屏空结果区分未知片段、定�
       clip('locked', primitive, 0, 30_000, { locks: { locked: true, elementIds: [] } }),
     ),
   ]);
-  await expect(f.call('propose_portrait_reflow', { clipIds: ['full', 'typo'] })).rejects.toThrow(
-    '找不到竖屏重排片段：typo',
+  await expect(
+    f.call('propose_auto_edit', { kind: 'portrait_reflow', clipIds: ['full', 'typo'] }),
+  ).rejects.toThrow('找不到竖屏重排片段：typo');
+  await expect(
+    f.call('propose_auto_edit', { kind: 'portrait_reflow', clipIds: ['locked'] }),
+  ).rejects.toThrow('片段已定稿锁定：locked（warningCount: 1）');
+  await expect(
+    f.call('propose_auto_edit', { kind: 'portrait_reflow', clipIds: ['full'] }),
+  ).rejects.toThrow('无需调整（warningCount: 0）');
+  const { card } = AutoEditBranches.audio_package.output.parse(
+    await f.call('propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '片尾轻响',
+      sfx: [{ sfxId: 'pop', startTick: 59_900, gainDb: -6 }],
+    }),
   );
-  await expect(f.call('propose_portrait_reflow', { clipIds: ['locked'] })).rejects.toThrow(
-    '片段已定稿锁定：locked（warningCount: 1）',
-  );
-  await expect(f.call('propose_portrait_reflow', { clipIds: ['full'] })).rejects.toThrow(
-    '无需调整（warningCount: 0）',
-  );
-  const { card } = await f.call('propose_audio_package', {
-    summary: '片尾轻响',
-    sfx: [{ sfxId: 'pop', startTick: 59_900, gainDb: -6 }],
-  });
   await f.review(card.cardId, 'accept');
   expect(f.work().tracks.find(({ kind }) => kind === 'audio')?.clips[0]).toMatchObject({
     range: { startTick: 59_900, endTick: 60_000 },
@@ -1138,7 +1237,9 @@ it.each(['auto', 'full_access'] as const)('%s 单句配音自动接受并可撤�
   await f.command(narration('solo', '自动配音。', 0, 60_000));
   const before = f.manifest();
   const undoCount = f.host.getSnapshot().undoCount;
-  const { card } = await f.call('synthesize_narration', { clipId: 'solo' });
+  const { card } = SingleNarration.output.parse(
+    await f.call('propose_narration', { mode: 'synthesize', clipIds: ['solo'] }),
+  );
   expect(card.status).toBe('accepted');
   expect(f.work().assets).toHaveLength(1);
   expect(f.host.getSnapshot().undoCount).toBe(undoCount + 1);
@@ -1167,7 +1268,13 @@ it.each(['switch', 'trim', 'move'] as const)(
       add('main', clip('visual', primitive, 0, 60_000)),
       add('main', clip('tail', primitive, 60_000, 120_000)),
     ]);
-    const { card } = await f.call('batch_synthesize_narration', { clipIds: ['voice-first'] });
+    const { card } = BatchNarration.output.parse(
+      await f.call('propose_narration', {
+        mode: 'synthesize',
+        syncVisualTrack: true,
+        clipIds: ['voice-first'],
+      }),
+    );
     const change: Record<typeof operation, WorkCommand> = {
       switch: { type: 'switch_take', clipId: 'voice-first', takeId: 'manual' },
       trim: {
@@ -1180,7 +1287,12 @@ it.each(['switch', 'trim', 'move'] as const)(
     await f.command(change[operation]);
     const before = f.manifest();
     await expect(
-      f.call('inspect_frames', { aspectRatio: '16:9', frameIndices: [0], cardId: card.cardId }),
+      f.call('preview', {
+        mode: 'frames',
+        aspectRatio: '16:9',
+        frameIndices: [0],
+        cardId: card.cardId,
+      }),
     ).rejects.toThrow('旁白原稿或时间轴已变更');
     for (const action of ['preview', 'accept'] as const)
       await expect(f.review(card.cardId, action)).rejects.toThrow('旁白原稿或时间轴已变更');
@@ -1257,7 +1369,9 @@ it('批量配音拒绝造成片段、特效或原语动作的跨轨词锚失效'
     ),
   ]);
   const before = f.manifest();
-  await expect(f.call('batch_synthesize_narration', { syncVisualTrack: false })).rejects.toThrow(
+  await expect(
+    f.call('propose_narration', { mode: 'synthesize', syncVisualTrack: false }),
+  ).rejects.toThrow(
     /anchored-clip（词锚 lost-clip）.*with-effect（词锚 lost-fx）.*with-action（词锚 lost-action）/u,
   );
   expect(f.manifest()).toBe(before);
@@ -1273,7 +1387,7 @@ it('批量合成首句失败未留下待审 WAV；中途部分失败保留已完
   const original = f.manifest();
   const pending = join(f.directory, '.linetest/pending-audio');
   f.synthesizer.mockRejectedValueOnce(new Error('首句合成失败'));
-  await expect(f.call('batch_synthesize_narration', {})).rejects.toThrow(
+  await expect(f.call('propose_narration', { mode: 'synthesize' })).rejects.toThrow(
     '已完成 0 句，失败 1 句：a（首句合成失败）',
   );
   expect(existsSync(pending)).toBe(false);
@@ -1281,7 +1395,9 @@ it('批量合成首句失败未留下待审 WAV；中途部分失败保留已完
 
   // 首句成功、第二句失败时保留第一句并产出待审修改卡，同时返回失败句子与原因。
   f.synthesizer.mockResolvedValueOnce(wave(12)).mockRejectedValueOnce(new Error('第二句合成失败'));
-  const partial = await f.call('batch_synthesize_narration', {});
+  const partial = BatchNarration.output.parse(
+    await f.call('propose_narration', { mode: 'synthesize' }),
+  );
   expect(partial.synthesizedClipIds).toEqual(['a']);
   expect(partial.failedClips).toEqual([{ clipId: 'b', reason: '第二句合成失败' }]);
   expect(partial.message).toContain('已完成 1 句，失败 1 句：b（第二句合成失败）');
@@ -1292,7 +1408,9 @@ it('批量合成首句失败未留下待审 WAV；中途部分失败保留已完
   expect(f.work().assets).toHaveLength(1);
 
   // 接受第一句后再次不传 clipIds，默认自动续配剩余未配音的第二句。
-  const rest = await f.call('batch_synthesize_narration', {});
+  const rest = BatchNarration.output.parse(
+    await f.call('propose_narration', { mode: 'synthesize' }),
+  );
   expect(rest.synthesizedClipIds).toEqual(['b']);
   expect(rest.failedClips).toBeUndefined();
   await f.review(rest.card.cardId, 'accept');
@@ -1318,25 +1436,36 @@ it('批量配音默认先补缺，全部有声后重配，定稿锁拦截主画�
     { type: 'lock_clip', clipId: 'locked-voice' },
   ]);
   const before = f.manifest();
-  await expect(f.call('batch_synthesize_narration', { clipIds: ['locked-voice'] })).rejects.toThrow(
-    '已定稿',
-  );
+  await expect(
+    f.call('propose_narration', {
+      mode: 'synthesize',
+      syncVisualTrack: true,
+      clipIds: ['locked-voice'],
+    }),
+  ).rejects.toThrow('已定稿');
   expect(f.synthesizer).not.toHaveBeenCalled();
-  await expect(f.call('batch_synthesize_narration', {})).rejects.toThrow(
+  await expect(f.call('propose_narration', { mode: 'synthesize' })).rejects.toThrow(
     '主画同步受定稿锁阻挡，请先解锁片段：locked-main',
   );
   expect(f.manifest()).toBe(before);
   expect((await f.call('get_work_outline', {})).pendingCardCount).toBe(0);
-  const first = await f.call('batch_synthesize_narration', {
-    clipIds: ['a'],
-    syncVisualTrack: false,
-  });
+  const first = BatchNarration.output.parse(
+    await f.call('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['a'],
+      syncVisualTrack: false,
+    }),
+  );
   expect(first.visualSynced).toBe(false);
   await f.review(first.card.cardId, 'accept');
-  const missing = await f.call('batch_synthesize_narration', { syncVisualTrack: false });
+  const missing = BatchNarration.output.parse(
+    await f.call('propose_narration', { mode: 'synthesize', syncVisualTrack: false }),
+  );
   expect(missing.synthesizedClipIds).toEqual(['b']);
   await f.review(missing.card.cardId, 'accept');
-  const redo = await f.call('batch_synthesize_narration', { syncVisualTrack: false });
+  const redo = BatchNarration.output.parse(
+    await f.call('propose_narration', { mode: 'synthesize', syncVisualTrack: false }),
+  );
   expect(redo.synthesizedClipIds).toEqual(['a', 'b']);
   expect(f.synthesizer.mock.calls.map(([text]) => text)).toEqual(['第一句。', '第二句。']);
 });
@@ -1353,7 +1482,7 @@ it('批量配音从工作台取消后停止后续合成，保留原稿且没有�
     finishVoice = () => resolve(wave());
   });
   f.synthesizer.mockReturnValueOnce(pendingVoice);
-  const result = f.call('batch_synthesize_narration', {});
+  const result = f.call('propose_narration', { mode: 'synthesize' });
   const cancelled = expect(result).rejects.toThrow('任务已取消');
   try {
     await vi.waitFor(() => expect(f.synthesizer).toHaveBeenCalledTimes(1));
@@ -1395,11 +1524,15 @@ it('音频包装可待审试听和拒绝，接受时归档并复用既有授权�
     sfx: [{ sfxId: 'pop', startTick: 12_000, trackId: 'audio', gainDb: -3 }],
     audioMix: { duckingEnabled: true, duckingGainDb: -14 },
   };
-  const rejected = await f.call('propose_audio_package', audio);
+  const rejected = AutoEditBranches.audio_package.output.parse(
+    await f.call('propose_auto_edit', { kind: 'audio_package', ...audio }),
+  );
   expect(readdirSync(join(f.directory, 'assets/generated'))).toHaveLength(2);
   await f.review(rejected.card.cardId, 'reject');
   expect(readdirSync(join(f.directory, 'assets/generated'))).toEqual([]);
-  const { card } = await f.call('propose_audio_package', audio);
+  const { card } = AutoEditBranches.audio_package.output.parse(
+    await f.call('propose_auto_edit', { kind: 'audio_package', ...audio }),
+  );
   expect(f.manifest()).toBe(before);
   await f.review(card.cardId, 'preview');
   const view = f.host.getSnapshot().view;
@@ -1440,8 +1573,12 @@ it('音频包装可待审试听和拒绝，接受时归档并复用既有授权�
 it('两张待审音效卡争用同一轨道时拒绝冲突的接受', async () => {
   const f = await openWork();
   const input = { summary: '插入提示音', sfx: [{ sfxId: 'pop', startTick: 0 }] };
-  const first = await f.call('propose_audio_package', input);
-  const next = await f.call('propose_audio_package', input);
+  const first = AutoEditBranches.audio_package.output.parse(
+    await f.call('propose_auto_edit', { kind: 'audio_package', ...input }),
+  );
+  const next = AutoEditBranches.audio_package.output.parse(
+    await f.call('propose_auto_edit', { kind: 'audio_package', ...input }),
+  );
   await f.review(first.card.cardId, 'accept');
   const before = f.manifest();
   await expect(f.review(next.card.cardId, 'accept')).rejects.toThrow('音频轨道已被占用');
@@ -1486,21 +1623,28 @@ it('自动模式下导演编辑沿宿主接受流程逐张落盘，并可逐步�
     checkpoints.push(f.manifest());
     expect(f.host.getSnapshot().undoCount).toBe(initialUndo + checkpoints.length - 1);
   };
-  const pace = await f.call('propose_silent_pacing', { cpm: 360 });
+  const pace = AutoEditBranches.silent_pacing.output.parse(
+    await f.call('propose_auto_edit', { kind: 'silent_pacing', cpm: 360 }),
+  );
   expect(pace.updatedClipCount).toBe(1);
   checkAccepted(pace.card);
 
-  const portrait = await f.call('propose_portrait_reflow', {
-    clipIds: ['record'],
-    defaultFit: 'blur_background',
-  });
+  const portrait = AutoEditBranches.portrait_reflow.output.parse(
+    await f.call('propose_auto_edit', {
+      kind: 'portrait_reflow',
+      clipIds: ['record'],
+      defaultFit: 'blur_background',
+    }),
+  );
   expect(portrait.card.commands).toMatchObject([
     { type: 'set_transform', aspectRatio: '9:16', transform: { fit: 'blur_background' } },
   ]);
   expect(portrait.warningCount).toBeGreaterThanOrEqual(0);
   checkAccepted(portrait.card);
 
-  const trim = await f.call('propose_trim_capture_idles', { clipId: 'record' });
+  const trim = AutoEditBranches.trim_capture_idles.output.parse(
+    await f.call('propose_auto_edit', { kind: 'trim_capture_idles', clipId: 'record' }),
+  );
   expect(trim.trimmedSpanCount).toBe(1);
   expect(f.work().tracks[0]?.clips.map(({ range }) => range)).toEqual([
     { startTick: 0, endTick: 60_000 },
@@ -1508,20 +1652,28 @@ it('自动模式下导演编辑沿宿主接受流程逐张落盘，并可逐步�
   ]);
   checkAccepted(trim.card);
 
-  const template = await f.call('propose_scene_template', {
-    summary: '新舞台',
-    templateId: 'canvas_blueprint_orbit',
-    startTick: 240_000,
-  });
+  const template = SceneBranches.template.output.parse(
+    await f.call('propose_scene', {
+      kind: 'template',
+      summary: '新舞台',
+      templateId: 'canvas_blueprint_orbit',
+      startTick: 240_000,
+    }),
+  );
   expect(existsSync(join(f.directory, template.stagingPath))).toBe(false);
   checkAccepted(template.card);
 
-  const speech = await f.call('batch_synthesize_narration', { syncVisualTrack: false });
+  const speech = BatchNarration.output.parse(
+    await f.call('propose_narration', { mode: 'synthesize', syncVisualTrack: false }),
+  );
   checkAccepted(speech.card);
-  const packaging = await f.call('propose_audio_package', {
-    summary: '添加音效',
-    sfx: [{ sfxId: 'pop', startTick: 0 }],
-  });
+  const packaging = AutoEditBranches.audio_package.output.parse(
+    await f.call('propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '添加音效',
+      sfx: [{ sfxId: 'pop', startTick: 0 }],
+    }),
+  );
   checkAccepted(packaging.card);
   for (const original of checkpoints.slice(0, -1).reverse()) {
     await f.host.dispatch({ type: 'undo' });
@@ -1529,7 +1681,7 @@ it('自动模式下导演编辑沿宿主接受流程逐张落盘，并可逐步�
   }
 });
 
-it('真实导演工具链路：原位模板替换 → inspect_frames 投影抽帧 → 接受落盘并保留原 take', async () => {
+it('真实导演工具链路：原位模板替换 → preview(frames) 投影抽帧 → 接受落盘并保留原 take', async () => {
   const f = await openWork();
   await f.command([
     add('main', clip('scene-formula', primitive, 0, 180_000)),
@@ -1537,29 +1689,35 @@ it('真实导演工具链路：原位模板替换 → inspect_frames 投影抽�
   ]);
   const before = f.manifest();
 
-  // 1. 原位替换已有主画片段，无需先插片尾再 read_custom_scene_source
-  const replaced = await f.call('propose_scene_template', {
-    summary: '原位替换为公式推演原理模板',
-    clipId: 'scene-formula',
-    templateId: 'principle_formula_stage',
-    props: {
-      title: '投机解码接受概率',
-      lhs: 'P_{acc}(x) =',
-      terms: [{ text: 'min(1, p(x) ÷ q(x))', note: '概率上限 100%', tone: 'accent' }],
-      beats: [0.2, 1.0, 2.0],
-    },
-  });
+  // 1. 原位替换已有主画片段，无需先插片尾再 inspect_clip(path)
+  const replaced = SceneBranches.template.output.parse(
+    await f.call('propose_scene', {
+      kind: 'template',
+      summary: '原位替换为公式推演原理模板',
+      clipId: 'scene-formula',
+      templateId: 'principle_formula_stage',
+      props: {
+        title: '投机解码接受概率',
+        lhs: 'P_{acc}(x) =',
+        terms: [{ text: 'min(1, p(x) ÷ q(x))', note: '概率上限 100%', tone: 'accent' }],
+        beats: [0.2, 1.0, 2.0],
+      },
+    }),
+  );
   expect(replaced.card.status).toBe('pending');
   expect(replaced.card.commands.map((c) => c.type)).toEqual(['add_take', 'switch_take']);
   expect(existsSync(join(f.directory, replaced.stagingPath))).toBe(true);
   expect(f.manifest()).toBe(before);
 
-  // 2. 用 inspect_frames(cardId) 抽取待审替换卡的投影帧，验证走暂存 canvas2d 表面且不污染正式作品
-  const projection = await f.call('inspect_frames', {
-    aspectRatio: '16:9',
-    frameIndices: [15],
-    cardId: replaced.card.cardId,
-  });
+  // 2. 用 preview(frames)(cardId) 抽取待审替换卡的投影帧，验证走暂存 canvas2d 表面且不污染正式作品
+  const projection = PreviewBranches.frames.output.parse(
+    await f.call('preview', {
+      mode: 'frames',
+      aspectRatio: '16:9',
+      frameIndices: [15],
+      cardId: replaced.card.cardId,
+    }),
+  );
   expect(f.surface.mock.lastCall?.[0]).toMatchObject({
     clipId: 'scene-formula',
     path: replaced.stagingPath,
@@ -1588,7 +1746,7 @@ it('真实导演工具链路：原位模板替换 → inspect_frames 投影抽�
   });
 
   // 接受后正式作品直接抽帧也命中已转正的模板源码
-  await f.call('inspect_frames', { aspectRatio: '16:9', frameIndices: [15] });
+  await f.call('preview', { mode: 'frames', aspectRatio: '16:9', frameIndices: [15] });
   expect(f.surface.mock.lastCall?.[0]).toMatchObject({
     clipId: 'scene-formula',
     path: promoted,
@@ -1644,13 +1802,16 @@ it.skipIf(!testFfmpeg)(
       await f.host.dispatch({ type: 'import_asset', filePath: path });
       const video = f.work().assets[0];
       assert(video);
-      const propose = (supersedesCardId?: string) =>
-        f.call('propose_talking_head_cut', {
-          summary: '剪口播',
-          assetId: video.id,
-          keepPauseSeconds: 0.1,
-          supersedesCardId,
-        });
+      const propose = async (supersedesCardId?: string) =>
+        AutoEditBranches.talking_head_cut.output.parse(
+          await f.call('propose_auto_edit', {
+            kind: 'talking_head_cut',
+            summary: '剪口播',
+            assetId: video.id,
+            keepPauseSeconds: 0.1,
+            supersedesCardId,
+          }),
+        );
       await expect(propose()).rejects.toThrow('转写');
       await f.host.dispatch({
         type: 'save_speech_recognition',
@@ -1852,15 +2013,22 @@ it.skipIf(!testFfmpeg)(
         anchor,
       };
       await expect(
-        f.call('propose_scene_template', { ...template, anchor: { ...anchor, cueId: 'missing' } }),
+        f.call('propose_scene', {
+          kind: 'template',
+          ...template,
+          anchor: { ...anchor, cueId: 'missing' },
+        }),
       ).rejects.toThrow('旁白词不存在');
       await expect(
-        f.call('propose_scene_template', {
+        f.call('propose_scene', {
+          kind: 'template',
           ...template,
           anchor: { ...anchor, offsetTicks: -120000 },
         }),
       ).rejects.toThrow('起点');
-      const occupied = await f.call('propose_scene_template', { ...template, startTick: 0 });
+      const occupied = SceneBranches.template.output.parse(
+        await f.call('propose_scene', { kind: 'template', ...template, startTick: 0 }),
+      );
       await f.command(
         add(
           'overlay',
@@ -1876,7 +2044,9 @@ it.skipIf(!testFfmpeg)(
       await expect(f.review(occupied.card.cardId, 'accept')).rejects.toThrow('定稿');
       await f.review(occupied.card.cardId, 'reject');
       await f.host.dispatch({ type: 'undo' });
-      const overlay = await f.call('propose_scene_template', template);
+      const overlay = SceneBranches.template.output.parse(
+        await f.call('propose_scene', { kind: 'template', ...template }),
+      );
       await f.review(overlay.card.cardId, 'accept');
       expect(f.work().tracks.find((t) => t.kind === 'overlay')?.clips[0]).toMatchObject({
         anchor,
@@ -1929,7 +2099,11 @@ it.skipIf(!testFfmpeg || process.platform === 'win32')(
         { timeout: 10000 },
       );
       const propose = () =>
-        f.call('propose_talking_head_cut', { summary: '精剪', assetId: video.id });
+        f.call('propose_auto_edit', {
+          kind: 'talking_head_cut',
+          summary: '精剪',
+          assetId: video.id,
+        });
       const stale = expect(propose()).rejects.toThrow('作品已变化');
       await extracted.promise;
       await f.command({ type: 'set_aspect_ratio', aspectRatio: '9:16' });
@@ -1992,10 +2166,11 @@ it.skipIf(!testFfmpeg)(
       const waiting = await f.call('inspect_asset', { assetId: a.id });
       expect(waiting.analysis.status).toBe('queued');
       expect(waiting).not.toHaveProperty('shots');
-      const frames = await f.call('inspect_source_frames', {
+      const frames = await f.call('inspect_asset', {
         assetId: a.id,
-        times: [1.25, 0.05, 1.999],
+        frameAtSec: [1.25, 0.05, 1.999],
       });
+      assert(frames.sourceFrames);
       expect(frames.sourceFrames.map((f) => f.ptsSec)).toEqual([1.2, 0, 1.9]);
       const images = buildCompactMcpToolResult(frames);
       expect(images.content.filter((c) => c.type === 'image')).toHaveLength(3);
@@ -2006,7 +2181,7 @@ it.skipIf(!testFfmpeg)(
         expect(JSON.stringify(images.structuredContent)).not.toContain(image.data);
       }
       expect(f.host.getSnapshot().assetAnalysis[a.id]?.status).toBe('queued');
-      await expect(f.call('inspect_source_frames', { assetId: a.id, times: [2] })).rejects.toThrow(
+      await expect(f.call('inspect_asset', { assetId: a.id, frameAtSec: [2] })).rejects.toThrow(
         '超出',
       );
       release();
@@ -2067,7 +2242,8 @@ it.skipIf(!testFfmpeg)(
           (m) => m.segmentIndex,
         ),
       ).toEqual([1, 2]);
-      const listed = await f.call('list_assets', {});
+      const { inventory: listed } = await f.call('get_work_outline', { includeAssets: true });
+      assert(listed);
       expect(listed.assets[0]?.analysis).toMatchObject({ shotCount: 2, transcriptStatus: 'done' });
       const exposed = JSON.stringify([
         frames,
@@ -2104,7 +2280,7 @@ it
     const fake = fakeAnalysisBinary(f.root, 'hold');
     await f.host.dispatch({ type: 'set_ffmpeg_path', path: fake.command });
     const response = f
-      .call('inspect_source_frames', { assetId: asset.id, times: [0] })
+      .call('inspect_asset', { assetId: asset.id, frameAtSec: [0] })
       .catch(() => undefined);
     const pid = await fake.pid();
     if (mode === 'cancel_job') {
@@ -2138,7 +2314,7 @@ it.skipIf(!testFfmpeg)('分析、原片抽帧与缓存命中共享媒体核验�
     await vi.waitFor(() => expect(state()).toBe('done'), { timeout: 5000 });
     expect(detect).toHaveBeenCalledTimes(1);
     expect(detect.mock.calls[0]?.[1]).toBe(realpathSync.native(path));
-    await f.call('inspect_source_frames', { assetId: asset.id, times: [0.3] });
+    await f.call('inspect_asset', { assetId: asset.id, frameAtSec: [0.3] });
     expect(extract.mock.calls[0]?.[1]).toBe(realpathSync.native(path));
     expect(hash).not.toHaveBeenCalled();
     await f.host.dispatch({ type: 'close_work' });
@@ -2150,11 +2326,11 @@ it.skipIf(!testFfmpeg)('分析、原片抽帧与缓存命中共享媒体核验�
     await f.newConversation();
     expect(state()).toBe('queued');
     expect(hash).not.toHaveBeenCalled();
-    await f.call('inspect_source_frames', { assetId: asset.id, times: [0.3] });
+    await f.call('inspect_asset', { assetId: asset.id, frameAtSec: [0.3] });
     expect(hash).toHaveBeenCalledTimes(1);
     gate.resolve();
     await vi.waitFor(() => expect(state()).toBe('done'), { timeout: 5000 });
-    await f.call('inspect_source_frames', { assetId: asset.id, times: [0.3] });
+    await f.call('inspect_asset', { assetId: asset.id, frameAtSec: [0.3] });
     expect(hash).toHaveBeenCalledTimes(1);
     expect(detect).toHaveBeenCalledTimes(1);
     expect(

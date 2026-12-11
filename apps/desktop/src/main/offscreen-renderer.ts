@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { statSync } from 'node:fs';
 import { isAbsolute, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { VideoToolInput, VideoToolOutput, WorkDocument } from '@linetest/contracts';
+import { PreviewBranches, type WorkDocument } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
 import {
   composeFrame,
@@ -820,11 +820,11 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
   constructor(private readonly factory?: RasterizerFactory) {}
   async inspect(
     work: WorkDocument,
-    input: VideoToolInput<'inspect_frames'>,
+    input: ReturnType<typeof PreviewBranches.frames.input.parse>,
     signal: AbortSignal,
     workDirectory?: string,
     stagedSources?: ReadonlyMap<string, string>,
-  ): Promise<VideoToolOutput<'inspect_frames'>> {
+  ): Promise<ReturnType<typeof PreviewBranches.frames.output.parse>> {
     const aspectRatio = input.aspectRatio ?? work.aspectRatio;
     const portrait = aspectRatio === '9:16';
     const viewport = {
@@ -865,7 +865,9 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
         const captured: {
           frameIndex: number;
           png: Buffer;
-          issues: VideoToolOutput<'inspect_frames'>['frames'][number]['issues'];
+          issues: ReturnType<
+            typeof PreviewBranches.frames.output.parse
+          >['frames'][number]['issues'];
         }[] = [];
         for (const frameIndex of input.frameIndices) {
           const { html, issues } = await scenes.at(frameIndex, 'inspect', rasterizer.callPage);

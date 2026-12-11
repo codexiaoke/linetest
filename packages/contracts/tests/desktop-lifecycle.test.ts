@@ -126,7 +126,7 @@ it('更新状态按阶段区分字段，通过同一 HTTPS 规则校验下载和
   }
 });
 
-it('导演技能状态填充默认列表、校验主题枚举及非空技能名', () => {
+it('导演技能状态填充默认列表、校验非空覆盖名称及新增技能名', () => {
   expect(DirectorSkillsStateSchema.parse({ overridesDir: '' })).toEqual(emptySkills);
   const state = {
     overridesDir: '/synthetic/skills',
@@ -138,7 +138,7 @@ it('导演技能状态填充默认列表、校验主题枚举及非空技能名'
   expect(DirectorSkillsStateSchema.parse(state)).toEqual(state);
   for (const input of [
     {},
-    { ...state, overriddenTopics: ['unknown'] },
+    { ...state, overriddenTopics: [''] },
     { ...state, customSkills: [''] },
     { ...state, lastReloadedAt: '' },
     { ...state, extra: true },

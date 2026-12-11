@@ -1,14 +1,17 @@
-import { VideoToolSchemas, type ExportPreset } from '@linetest/contracts';
+import { ExportBranches, type ExportPreset } from '@linetest/contracts';
 import { runExportPreflight } from '../export-preflight.js';
 import { EXPORT_STALL_TIMEOUT_MS } from '../job-queue.js';
 import { collectSubtitleCues, exportSubtitles } from '../subtitle-exporter.js';
 import { awaitToolJob, confinedExportPath, type ToolContext } from './tool-context.js';
 
 /** 导出前只读预检。 */
-export async function preflightExportTool(ctx: ToolContext, input: unknown) {
+export async function preflightExportTool(
+  ctx: ToolContext,
+  input: ReturnType<typeof ExportBranches.preflight.input.parse>,
+) {
   const { editor, request, work } = ctx;
-  const { aspectRatios } = VideoToolSchemas.preflight_export.input.parse(input);
-  return VideoToolSchemas.preflight_export.output.parse(
+  const { aspectRatios } = input;
+  return ExportBranches.preflight.output.parse(
     await runExportPreflight(
       work,
       editor.repo.directory,
@@ -19,13 +22,16 @@ export async function preflightExportTool(ctx: ToolContext, input: unknown) {
 }
 
 /** 导出字幕，输出路径限定在作品 `exports/` 内。 */
-export function exportSubtitlesTool(ctx: ToolContext, input: unknown) {
+export function exportSubtitlesTool(
+  ctx: ToolContext,
+  input: ReturnType<typeof ExportBranches.subtitles.input.parse>,
+) {
   const { editor, work } = ctx;
-  const { format, outputPath, bilingual } = VideoToolSchemas.export_subtitles.input.parse(input);
+  const { format, outputPath, bilingual } = input;
   const target = confinedExportPath(editor.repo.directory, outputPath, work.metadata.title, format);
   const written = exportSubtitles(work, editor.repo.directory, format, target, { bilingual });
   const cueCount = collectSubtitleCues(work, { bilingual }).length;
-  return VideoToolSchemas.export_subtitles.output.parse({
+  return ExportBranches.subtitles.output.parse({
     outputPath: written,
     format,
     cueCount,
@@ -33,9 +39,12 @@ export function exportSubtitlesTool(ctx: ToolContext, input: unknown) {
 }
 
 /** 预检通过后入队导出成片，输出路径限定在作品 `exports/` 内。 */
-export async function exportVideoTool(ctx: ToolContext, input: unknown) {
+export async function exportVideoTool(
+  ctx: ToolContext,
+  input: ReturnType<typeof ExportBranches.video.input.parse>,
+) {
   const { editor, queue, request, services, work } = ctx;
-  const { preset: requestedPreset, outputPath } = VideoToolSchemas.export_video.input.parse(input);
+  const { preset: requestedPreset, outputPath } = input;
   const preset: ExportPreset = requestedPreset ??
     services.defaultExportPreset?.() ?? {
       aspectRatio: work.aspectRatio,
@@ -69,5 +78,5 @@ export async function exportVideoTool(ctx: ToolContext, input: unknown) {
     { timeout: { kind: 'stall', ms: EXPORT_STALL_TIMEOUT_MS } },
   );
   const written = await awaitToolJob(ctx, job);
-  return VideoToolSchemas.export_video.output.parse({ outputPath: written, preflight });
+  return ExportBranches.video.output.parse({ outputPath: written, preflight });
 }

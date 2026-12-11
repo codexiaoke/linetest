@@ -7,8 +7,8 @@ files:
   - out/**/*
   - '!out/builtin-agent/**/*'
 extraResources:
-  - from: ../../skills/linetest-video-director
-    to: skills/linetest-video-director
+  - from: ../../skills/linetest-director
+    to: skills/linetest-director
   - from: out/acp-adapters
     to: acp-adapters
   # 从父目录匹配，避免 electron-builder 丢弃复制源根部的 node_modules。

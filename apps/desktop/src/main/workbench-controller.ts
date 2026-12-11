@@ -131,6 +131,7 @@ interface HostOptions {
   enableAutoUpdateCheck?: boolean;
   updateService?: UpdateService;
   updateFetch?: typeof fetch;
+  builtinSkillsDir?: string;
   skillsLoader?: DirectorSkillsLoader;
   openExternalUrl?: (url: string) => Promise<void>;
   openPathInExplorer?: (path: string) => Promise<void>;
@@ -287,7 +288,8 @@ export class WorkbenchHostController {
     this.skills =
       options.skillsLoader ??
       new DirectorSkillsLoader({
-        overridesDir: join(this.config.configDir, 'skills', 'linetest-video-director'),
+        ...(options.builtinSkillsDir && { builtinDir: options.builtinSkillsDir }),
+        overridesDir: join(this.config.configDir, 'skills', 'linetest-director'),
       });
     this.skillsState = this.skills.reload();
     this.speech = new SpeechService({
@@ -534,7 +536,7 @@ export class WorkbenchHostController {
       agentResolution: this.agents.resolution(),
       permissionMode: () => this.preferences.agentPermissionMode,
       log: editor.log,
-      directorBootstrap: () => this.skills.buildBootstrapPrompt(),
+      skills: this.skills,
       policy: new AcpPolicy(
         directory,
         this.options.authorizedSources?.(directory),
@@ -560,7 +562,7 @@ export class WorkbenchHostController {
             analysis: current.analysis,
             mediaSession: current.mediaSession,
             ffmpegPath: ffmpegPath ?? undefined,
-            getGuide: (topic) => this.skills.getGuide(topic),
+            skills: this.skills,
             speechProfiles: () => this.speech.acpProfiles(),
             mediaPlugins: () => {
               const all = this.pluginHost.summaries();

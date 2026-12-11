@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import {
   app,
   BrowserWindow,
@@ -379,6 +380,9 @@ if (!app.requestSingleInstanceLock()) {
         if (existsSync(devIconPath)) app.dock?.setIcon?.(devIconPath);
       }
       const host = new WorkbenchHostController({
+        ...(app.isPackaged && {
+          builtinSkillsDir: join(process.resourcesPath, 'skills', 'linetest-director'),
+        }),
         appVersion: app.getVersion?.() || '0.1.0',
         enableAutoUpdateCheck: true,
         openExternalUrl: (url) => shell.openExternal(SafeExternalUrlSchema.parse(url)),

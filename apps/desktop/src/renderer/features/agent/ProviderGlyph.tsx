@@ -25,18 +25,22 @@ export function ProviderGlyph({ id, size = 15 }: { id: string; size?: number }) 
   );
 }
 
-const LINETEST_BLADE =
-  'M 10.60 7.25 Q 10.60 8.25 11.47 8.75 L 21.14 14.33 Q 22.10 14.88 22.34 13.81 A 10.50 10.50 0 0 0 11.70 1.50 Q 10.60 1.59 10.60 2.69 Z M 12.60 6.39 Q 12.60 7.09 13.21 7.44 L 19.89 11.30 Q 20.49 11.65 20.44 10.95 A 8.50 8.50 0 0 0 13.30 3.60 Q 12.60 3.52 12.60 4.22 Z';
+// Linetest 三弧镂空关键帧徽标（120° 对称圆头三弧 + 居中镂空圆角关键帧菱框，与 Codex / Claude 留白密度齐平）。
+const LINETEST_ARC =
+  'M 14.61 2.24 A 10.1 10.1 0 0 1 21.76 14.61 A 1.27 1.27 0 0 1 19.29 13.95 A 7.55 7.55 0 0 0 13.95 4.71 A 1.27 1.27 0 0 1 14.61 2.24 Z';
+const LINETEST_KEYFRAME =
+  'M 11.33 7.77 Q 12 7.1 12.67 7.77 L 16.23 11.33 Q 16.9 12 16.23 12.67 L 12.67 16.23 Q 12 16.9 11.33 16.23 L 7.77 12.67 Q 7.1 12 7.77 11.33 Z M 11.68 10.07 Q 12 9.75 12.32 10.07 L 13.93 11.68 Q 14.25 12 13.93 12.32 L 12.32 13.93 Q 12 14.25 11.68 13.93 L 10.07 12.32 Q 9.75 12 10.07 11.68 Z';
 
 const GLYPHS: Record<string, GlyphSpec> = {
-  // Linetest 镂空三瓣播放光圈徽标（与 Codex / Claude 保持一致的几何体量与留白节奏，中心负形呈向右播放三角）。
+  // Linetest 品牌徽标：三弧环抱镂空关键帧，全单色 currentColor 跟随明暗主题。
   builtin: {
     viewBox: '0 0 24 24',
     content: (
-      <g fillRule="evenodd" clipRule="evenodd">
-        <path d={LINETEST_BLADE} />
-        <path transform="rotate(120 12 12)" d={LINETEST_BLADE} />
-        <path transform="rotate(240 12 12)" d={LINETEST_BLADE} />
+      <g>
+        <path d={LINETEST_ARC} />
+        <path transform="rotate(120 12 12)" d={LINETEST_ARC} />
+        <path transform="rotate(240 12 12)" d={LINETEST_ARC} />
+        <path fillRule="evenodd" clipRule="evenodd" d={LINETEST_KEYFRAME} />
       </g>
     ),
   },

@@ -25,18 +25,19 @@ export function ProviderGlyph({ id, size = 15 }: { id: string; size?: number }) 
   );
 }
 
+const LINETEST_BLADE =
+  'M 10.60 7.25 Q 10.60 8.25 11.47 8.75 L 21.14 14.33 Q 22.10 14.88 22.34 13.81 A 10.50 10.50 0 0 0 11.70 1.50 Q 10.60 1.59 10.60 2.69 Z M 12.60 6.39 Q 12.60 7.09 13.21 7.44 L 19.89 11.30 Q 20.49 11.65 20.44 10.95 A 8.50 8.50 0 0 0 13.30 3.60 Q 12.60 3.52 12.60 4.22 Z';
+
 const GLYPHS: Record<string, GlyphSpec> = {
-  // Linetest 品牌「时轨光标」徽标（与桌面端托盘矢量同源，使用 currentColor 跟随明暗主题）。
+  // Linetest 镂空三瓣播放光圈徽标（与 Codex / Claude 保持一致的几何体量与留白节奏，中心负形呈向右播放三角）。
   builtin: {
-    viewBox: '0 0 18 18',
+    viewBox: '0 0 24 24',
     content: (
-      <>
-        <rect x="2" y="6" width="14" height="1" rx=".5" />
-        <rect x="1" y="9" width="16" height="2" rx="1" />
-        <rect x="2" y="13" width="14" height="1" rx=".5" />
-        <rect x="7" y="4" width="1" height="12" rx=".5" />
-        <path d="M5 2h5v2L7.5 6 5 4Z" />
-      </>
+      <g fillRule="evenodd" clipRule="evenodd">
+        <path d={LINETEST_BLADE} />
+        <path transform="rotate(120 12 12)" d={LINETEST_BLADE} />
+        <path transform="rotate(240 12 12)" d={LINETEST_BLADE} />
+      </g>
     ),
   },
   // 自动探测 / 推荐：与 T3 Code 侧轨顶部一致的实心圆角五角星。

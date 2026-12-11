@@ -150,7 +150,7 @@ export class AgentChannelCatalog {
   }
   availabilitySnapshot(): AgentChannelAvailability[] {
     const builtin = builtinAvailability(this.builtinConfig, Boolean(this.bundle));
-    return [...this.availability, builtin].map((item) => {
+    return [builtin, ...this.availability].map((item) => {
       const prepareError = this.prepareErrors.get(item.id);
       return {
         ...item,

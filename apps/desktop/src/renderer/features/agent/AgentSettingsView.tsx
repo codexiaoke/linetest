@@ -2,6 +2,7 @@ import { BuiltinDirectorSettings } from './BuiltinDirectorSettings';
 import { useEffect, useState } from 'react';
 import {
   AGENT_PRESETS,
+  BUILTIN_DIRECTOR,
   type BuiltinProviderCatalog,
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
@@ -103,21 +104,19 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
   const detected = snapshot.detectedAgents ?? [];
   const availability = snapshot.agentAvailability ?? [];
   const availabilityById = new Map(availability.map((item) => [item.id, item]));
-  const visibleAgents =
-    availability.length > 0
+  const otherAvailability = availability.filter((item) => item.id !== BUILTIN_DIRECTOR.id);
+  const otherAgents =
+    otherAvailability.length > 0
       ? [
-          ...availability.filter((item) => item.status === 'ready'),
-          ...availability.filter((item) => item.status === 'needs_adapter'),
-          ...availability.filter(
-            (item) =>
-              item.status === 'missing_cli' ||
-              item.status === 'missing_key' ||
-              item.status === 'missing_bundle',
-          ),
+          ...otherAvailability.filter((item) => item.status === 'ready'),
+          ...otherAvailability.filter((item) => item.status === 'needs_adapter'),
+          ...otherAvailability.filter((item) => item.status === 'missing_cli'),
         ].map((item) => item.agent)
       : detected.length > 0
-        ? detected
+        ? detected.filter((agent) => agent.id !== BUILTIN_DIRECTOR.id)
         : AGENT_PRESETS;
+  const builtinAgent = availabilityById.get(BUILTIN_DIRECTOR.id)?.agent ?? BUILTIN_DIRECTOR;
+  const visibleAgents = [builtinAgent, ...otherAgents];
   const preparableAdapters = availability.filter(
     (item) => item.status === 'needs_adapter' && item.canPrepareAdapter,
   );
@@ -169,6 +168,39 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
         </div>
 
         <div className={s.agentGrid} role="radiogroup" aria-label="选择 AI 助手">
+          {[builtinAgent].map((agent) => {
+            const selected = sameAgent(agent, preferred);
+            const info = availabilityById.get(agent.id);
+            const name = AGENT_NAMES[agent.id] ?? agent.id;
+            return (
+              <button
+                key={agent.id}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                data-status={info?.status}
+                disabled={saving}
+                className={s.agentTile}
+                onClick={() =>
+                  void selectAgent({ id: agent.id, command: agent.command, args: [...agent.args] })
+                }
+              >
+                <span className={s.agentTileIcon}>
+                  <ProviderGlyph id={agent.id} size={16} />
+                </span>
+                <span className={s.agentTileBody}>
+                  <strong>{name}</strong>
+                  <small>{availabilityHint(info, false)}</small>
+                </span>
+                {selected && (
+                  <span className={s.agentTileCheck} aria-hidden="true">
+                    <Icon icon={CheckmarkCircle02Icon} size={16} />
+                  </span>
+                )}
+              </button>
+            );
+          })}
+
           <button
             type="button"
             role="radio"
@@ -195,7 +227,7 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
             )}
           </button>
 
-          {visibleAgents.map((agent) => {
+          {otherAgents.map((agent) => {
             const selected = sameAgent(agent, preferred);
             const installed = detected.some((item) => item.id === agent.id);
             const info = availabilityById.get(agent.id);

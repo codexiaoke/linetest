@@ -66,7 +66,10 @@ export function AgentChannelSelect({
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const visiblePresets = [...(detected.length ? detected : AGENT_PRESETS), BUILTIN_DIRECTOR];
+  const otherPresets = (detected.length ? detected : AGENT_PRESETS).filter(
+    (agent) => agent.id !== BUILTIN_DIRECTOR.id,
+  );
+  const visiblePresets = [BUILTIN_DIRECTOR, ...otherPresets];
   const preset = visiblePresets.find((agent) => sameAgent(agent, preferred));
   const current = preset?.id ?? (preferred ? 'current' : 'auto');
   const firstDetected = detected[0];
@@ -81,8 +84,9 @@ export function AgentChannelSelect({
         value={current}
         disabled={saving}
         options={[
+          { value: BUILTIN_DIRECTOR.id, label: LABELS[BUILTIN_DIRECTOR.id] ?? BUILTIN_DIRECTOR.id },
           { value: 'auto', label: autoLabel },
-          ...visiblePresets.map((agent) => ({
+          ...otherPresets.map((agent) => ({
             value: agent.id,
             label: LABELS[agent.id] ?? agent.id,
           })),

@@ -123,10 +123,11 @@ export function AgentModelPicker({
   const [refreshing, setRefreshing] = useState(false);
   const popupId = useId();
 
-  const visiblePresets = useMemo(
-    () => [...(detected.length ? detected : AGENT_PRESETS), BUILTIN_DIRECTOR],
+  const otherPresets = useMemo(
+    () => (detected.length ? detected : AGENT_PRESETS).filter((a) => a.id !== BUILTIN_DIRECTOR.id),
     [detected],
   );
+  const visiblePresets = useMemo(() => [BUILTIN_DIRECTOR, ...otherPresets], [otherPresets]);
   const matchedPreset = visiblePresets.find((agent) => sameAgent(agent, preferred));
   const current = matchedPreset?.id ?? (preferred ? 'current' : 'auto');
   const effectiveAgent = preferred ?? detected[0] ?? null;
@@ -336,6 +337,19 @@ export function AgentModelPicker({
                 <Button
                   iconOnly
                   className={s.railBtn}
+                  data-active={browsingId === BUILTIN_DIRECTOR.id || undefined}
+                  aria-label={LABELS[BUILTIN_DIRECTOR.id] ?? BUILTIN_DIRECTOR.id}
+                  title={LABELS[BUILTIN_DIRECTOR.id] ?? BUILTIN_DIRECTOR.id}
+                  onClick={() => {
+                    setBrowsingId(BUILTIN_DIRECTOR.id);
+                    setQuery('');
+                  }}
+                >
+                  <ProviderGlyph id={BUILTIN_DIRECTOR.id} size={16} />
+                </Button>
+                <Button
+                  iconOnly
+                  className={s.railBtn}
                   data-active={browsingId === 'auto' || undefined}
                   aria-label={autoLabel}
                   title={autoLabel}
@@ -346,7 +360,7 @@ export function AgentModelPicker({
                 >
                   <ProviderGlyph id="auto" size={16} />
                 </Button>
-                {visiblePresets.map((agent) => {
+                {otherPresets.map((agent) => {
                   const active = browsingId === agent.id;
                   const title = LABELS[agent.id] ?? agent.id;
                   return (

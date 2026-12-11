@@ -3,6 +3,8 @@ import {
   AspectRatioSchema,
   AssetBinarySchema,
   AssetUnderstandingDetailSchema,
+  TalkingHeadPreviewOptionsSchema,
+  TalkingHeadPreviewSchema,
   BgmPresetIdSchema,
   BuiltinProviderCatalogSchema,
   CaptureEventsSchema,
@@ -49,6 +51,14 @@ const bridge: DesktopBridgeApi = {
       includeKeyframes,
     );
     return AssetUnderstandingDetailSchema.parse(raw);
+  },
+  async previewTalkingHeadCut(assetId, options = {}) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:talking-head-preview',
+      IdSchema.parse(assetId),
+      TalkingHeadPreviewOptionsSchema.parse(options),
+    );
+    return TalkingHeadPreviewSchema.parse(raw);
   },
   async readVideoProxyIndex(assetId) {
     const raw: unknown = await ipcRenderer.invoke(

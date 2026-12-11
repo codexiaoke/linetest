@@ -16,6 +16,8 @@ import {
   SafeExternalUrlSchema,
   SafeHttpsUrlSchema,
   SfxPresetIdSchema,
+  TalkingHeadPreviewOptionsSchema,
+  TalkingHeadPreviewSchema,
   WorkbenchSnapshotSchema,
   WorkDocumentSchema,
   type AgentChannelAvailability,
@@ -34,7 +36,13 @@ import {
   type WorkDocument,
   type WorkSnapshotEntry,
 } from '@linetest/contracts';
-import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
+import { extractVideoVoice, archiveVoiceExtract } from './voice-extract.js';
+import {
+  analyzeTalkingHeadTranscript,
+  planTalkingHeadCut,
+  buildSilentPacingCommands,
+  planPortraitReflow,
+} from '@linetest/core';
 import { AcpHostManager } from './acp-host.js';
 import { bindBuiltinConfig, builtinFiles, summarizeBuiltinConfig } from './builtin-director.js';
 import { testBuiltinConnection } from './builtin-connection.js';
@@ -1097,6 +1105,41 @@ export class WorkbenchHostController {
     if (!this.current || this.closed) throw new Error('请先打开作品');
     return this.current.analysis.readDetail(id, includeKeyframes);
   }
+  private talkingHeadSource(current: OpenWork, assetId: string) {
+    const videoAsset = current.editor.repo.work.assets.find((a) => a.id === assetId);
+    if (videoAsset?.kind !== 'video') throw new Error('请选择作品内已登记的视频素材');
+    const understanding = current.analysis.understanding(assetId);
+    const status = current.analysis.status(assetId);
+    if (
+      status?.status !== 'done' ||
+      status.transcriptStatus !== 'done' ||
+      understanding?.transcript.status !== 'done'
+    )
+      throw new Error('素材尚未完成转写');
+    return { videoAsset, understanding };
+  }
+  /** 只投影公开统计与逐句标记，素材路径和内部词级入轨计划均留在主进程。 */
+  async previewTalkingHeadCut(rawAssetId: unknown, rawOptions: unknown = {}) {
+    await this.lifecycle;
+    if (!this.current || this.closed) throw new Error('请先打开作品');
+    const { understanding } = this.talkingHeadSource(this.current, IdSchema.parse(rawAssetId));
+    const analysis = analyzeTalkingHeadTranscript(
+      understanding,
+      TalkingHeadPreviewOptionsSchema.parse(rawOptions),
+    );
+    return TalkingHeadPreviewSchema.parse({
+      sentences: analysis.sentences,
+      keptSegmentCount: analysis.keptSegmentCount,
+      removedPauseCount: analysis.removedPauseCount,
+      removedFillerCount: analysis.removedFillerCount,
+      removedRepeatCount: analysis.removedRepeatCount,
+      punchInCount: analysis.punchInCount,
+      originalDurationTicks: analysis.originalDurationTicks,
+      editedDurationTicks: analysis.editedDurationTicks,
+      savedDurationTicks: analysis.savedDurationTicks,
+      wordLevelAvailable: analysis.wordLevelAvailable,
+    });
+  }
   /** 正式素材按清单寻址；待审配音仅在工作台正在试看该卡时可读取。 */
   async readAsset(raw: unknown) {
     const id = IdSchema.parse(raw);
@@ -1703,6 +1746,36 @@ export class WorkbenchHostController {
     const { editor, queue } = current,
       repo = editor.repo;
     switch (req.type) {
+      case 'apply_talking_head_cut': {
+        const { assetId } = req;
+        const work = repo.work;
+        if (editor.view().status !== 'base') throw new Error('请先退出试看再生成粗剪');
+        const { videoAsset, understanding } = this.talkingHeadSource(current, assetId);
+        return queue.enqueue({ kind: 'prepare', title: '生成口播粗剪' }, async (signal) => {
+          const extracted = await extractVideoVoice(
+            { directory: repo.directory, mediaSession: current.mediaSession },
+            work,
+            assetId,
+            signal,
+            this.preferences.ffmpegPath,
+          );
+          this.assertOpen(current, signal);
+          if (editor.view().status !== 'base') throw new Error('请先退出试看再生成粗剪');
+          if (repo.work !== work) throw new Error('抽取原声期间作品已修改，请重新生成粗剪');
+          archiveVoiceExtract(
+            editor,
+            extracted,
+            (voiceAsset) =>
+              planTalkingHeadCut(work, {
+                videoAsset,
+                voiceAsset,
+                understanding,
+                options: req,
+                idFactory: randomUUID,
+              }).commands,
+          );
+        }).result;
+      }
       case 'retry_asset_analysis':
         return current.analysis.retry(req.assetId);
       case 'transcribe_asset':

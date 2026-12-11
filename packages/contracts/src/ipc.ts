@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { AssetAnalysisStatusSchema, type AssetUnderstandingDetail } from './analysis.js';
+import {
+  AssetAnalysisStatusSchema,
+  TalkingHeadPreviewOptionsSchema,
+  type TalkingHeadPreview,
+  type TalkingHeadPreviewOptions,
+  type AssetUnderstandingDetail,
+} from './analysis.js';
 import { AcpSessionSchema, CanvasSelectionContextSchema, SessionConfigItemSchema } from './acp.js';
 import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
 import { WorkCommandSchema } from './commands.js';
@@ -51,7 +57,12 @@ import {
   type SceneTemplateId,
   type SfxPresetId,
 } from './tools.js';
-import { ProjectedWorkSchema, SilentReadingCpmSchema, WorkDocumentSchema } from './work.js';
+import {
+  ProjectedWorkSchema,
+  SilentReadingCpmSchema,
+  WorkDocumentSchema,
+  WorkSubtitleStyleSchema,
+} from './work.js';
 
 export {
   ExportPreflightIssueSchema,
@@ -543,6 +554,14 @@ export const AssetBinarySchema = z.strictObject({
 
 /** 渲染进程通过固定结构化请求发起用户操作；卡审阅与直接编辑拥有不同的命令入口。 */
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
+  TalkingHeadPreviewOptionsSchema.safeExtend({
+    type: z.literal('apply_talking_head_cut'),
+    assetId: IdSchema,
+    startTick: TickSchema.nonnegative().optional(),
+    subtitleStyle: WorkSubtitleStyleSchema.optional(),
+    mainTrackId: IdSchema.optional(),
+    voiceTrackId: IdSchema.optional(),
+  }),
   z.strictObject({ type: z.literal('retry_asset_analysis'), assetId: IdSchema }),
   z.strictObject({ type: z.literal('transcribe_asset'), assetId: IdSchema }),
   z.strictObject({
@@ -854,6 +873,11 @@ export interface DesktopBridgeApi {
     assetId: string,
     includeKeyframes?: boolean,
   ): Promise<AssetUnderstandingDetail>;
+  /** 只读分析已登记视频的转写，按当前选项返回预计入轨时长。 */
+  previewTalkingHeadCut?(
+    assetId: string,
+    options?: TalkingHeadPreviewOptions,
+  ): Promise<TalkingHeadPreview>;
   /** 读取当前作品已就绪视频代理的 v2 帧映射与原件分辨率索引；未就绪或失效时拒绝。 */
   readVideoProxyIndex?(assetId: string): Promise<VideoProxyIndex>;
   /** 渲染进程遇到代理永久解码失败时通知主进程强制复核代理指纹；无效或过期上报静默忽略。 */

@@ -335,6 +335,7 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:dispatch');
   ipcMain.removeHandler('workbench:asset');
   ipcMain.removeHandler('workbench:asset-understanding');
+  ipcMain.removeHandler('workbench:talking-head-preview');
   ipcMain.removeHandler('workbench:video-proxy-index');
   ipcMain.removeHandler('workbench:report-proxy-decode-failure');
   ipcMain.removeHandler('workbench:project-cover');
@@ -499,6 +500,13 @@ if (!app.requestSingleInstanceLock()) {
         (event, raw: unknown, includeKeyframes: unknown) => {
           authorize(event);
           return host.readAssetUnderstanding(raw, includeKeyframes);
+        },
+      );
+      ipcMain.handle(
+        'workbench:talking-head-preview',
+        (event, assetId: unknown, options: unknown) => {
+          authorize(event);
+          return host.previewTalkingHeadCut(assetId, options);
         },
       );
       ipcMain.handle('workbench:video-proxy-index', (event, raw: unknown) => {

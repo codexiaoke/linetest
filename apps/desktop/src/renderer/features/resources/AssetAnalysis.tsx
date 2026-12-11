@@ -5,6 +5,7 @@ import { Button, ProgressBar } from '../../shared/ui';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { TranscriptLines, type AssetEditProps } from './AssetTranscript';
 import { useAssetUnderstanding } from './useAssetUnderstanding';
+import { TalkingHeadEditor } from './TalkingHeadEditor';
 import s from './AssetAnalysis.module.css';
 
 const stages = { shots: '镜头', keyframes: '关键帧', audio: '音频', transcript: '转写' };
@@ -96,7 +97,10 @@ function AssetDetailContent({
   tick,
   openRecognitionSettings,
 }: DetailsProps & { detail: AssetUnderstandingDetail }) {
+  const [editing, setEditing] = useState(false);
   const transcript = detail.transcript;
+  const canEdit =
+    asset.kind === 'video' && transcript.status === 'done' && analysis.transcriptStatus === 'done';
   const status = analysis.transcriptStatus ?? transcript.status;
   const retry = (
     <Button
@@ -154,15 +158,38 @@ function AssetDetailContent({
       )}
       {status === 'no_audio' && <p>无声音</p>}
       {status === 'not_applicable' && <p>口播录音沿用原有对齐流程，不在此转写</p>}
-      {transcript.status === 'done' && (
-        <TranscriptLines
-          asset={asset}
-          view={view}
-          send={send}
-          tick={tick}
-          lines={transcript.segments}
-        />
+      {canEdit && (
+        <div className={s.mode} role="group" aria-label="转写模式">
+          <Button
+            size="xs"
+            variant={!editing ? 'subtle' : 'ghost'}
+            aria-pressed={!editing}
+            onClick={() => setEditing(false)}
+          >
+            逐句列表
+          </Button>
+          <Button
+            size="xs"
+            variant={editing ? 'subtle' : 'ghost'}
+            aria-pressed={editing}
+            onClick={() => setEditing(true)}
+          >
+            文字精剪
+          </Button>
+        </div>
       )}
+      {transcript.status === 'done' &&
+        (canEdit && editing ? (
+          <TalkingHeadEditor asset={asset} view={view} send={send} lines={transcript.segments} />
+        ) : (
+          <TranscriptLines
+            asset={asset}
+            view={view}
+            send={send}
+            tick={tick}
+            lines={transcript.segments}
+          />
+        ))}
     </>
   );
 }

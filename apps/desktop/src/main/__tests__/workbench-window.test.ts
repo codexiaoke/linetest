@@ -105,6 +105,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
   }
   const readAsset = vi.fn(),
     readAssetUnderstanding = vi.fn(),
+    previewTalkingHeadCut = vi.fn(),
     readVideoProxyIndex = vi.fn(),
     reportProxyDecodeFailure = vi.fn(async () => {}),
     resolveMediaStream = vi.fn(async () => ({ status: 'not_found' as const })),
@@ -194,6 +195,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
       getSnapshot = getSnapshot;
       readAsset = readAsset;
       readAssetUnderstanding = readAssetUnderstanding;
+      previewTalkingHeadCut = previewTalkingHeadCut;
       readVideoProxyIndex = readVideoProxyIndex;
       reportProxyDecodeFailure = reportProxyDecodeFailure;
       resolveMediaStream = resolveMediaStream;
@@ -218,6 +220,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     unsubscribe,
     readAsset,
     readAssetUnderstanding,
+    previewTalkingHeadCut,
     readVideoProxyIndex,
     reportProxyDecodeFailure,
     resolveMediaStream,
@@ -879,6 +882,53 @@ it('素材详情只接受工作台主帧，预加载验证素材 ID 与返回投
   await expect(bridge.readAssetUnderstanding('asset', true)).resolves.toEqual(valid);
   expect(readAssetUnderstanding).toHaveBeenCalledExactlyOnceWith('asset', true);
   await expect(bridge.readAssetUnderstanding('asset')).rejects.toThrow();
+  contents.mainFrame.url = 'about:blank';
+  expect(() => handler({ sender: contents, senderFrame: contents.mainFrame }, 'asset')).toThrow(
+    '拒绝',
+  );
+  app.emit('before-quit', { preventDefault() {} });
+  expect(removeHandler).toHaveBeenCalledWith(channel);
+});
+
+it('文字精剪预览校验主帧来源、入参与返回字段，退出时注销', async () => {
+  const { app, contents, handle, removeHandler, exposeInMainWorld, previewTalkingHeadCut } =
+    await start(true);
+  await import('../../preload/index.js');
+  const bridge = exposeInMainWorld.mock.calls[0]?.[1];
+  const channel = 'workbench:talking-head-preview';
+  const handler = handle.mock.calls.find(([name]) => name === channel)?.[1];
+  if (!handler || typeof bridge !== 'object' || !bridge.previewTalkingHeadCut)
+    throw Error('缺少精剪桥');
+  for (const event of [
+    { sender: {}, senderFrame: contents.mainFrame },
+    { sender: contents, senderFrame: { ...contents.mainFrame } },
+  ])
+    expect(() => handler(event, 'asset', {})).toThrow('拒绝');
+  await expect(bridge.previewTalkingHeadCut('')).rejects.toThrow();
+  await expect(bridge.previewTalkingHeadCut('asset', { punchInScale: 100 })).rejects.toThrow();
+  expect(previewTalkingHeadCut).not.toHaveBeenCalled();
+  const valid = {
+    sentences: [],
+    keptSegmentCount: 0,
+    removedPauseCount: 0,
+    removedFillerCount: 0,
+    removedRepeatCount: 0,
+    punchInCount: 0,
+    originalDurationTicks: 5,
+    editedDurationTicks: 0,
+    savedDurationTicks: 5,
+    wordLevelAvailable: false,
+  };
+  previewTalkingHeadCut
+    .mockResolvedValueOnce(valid)
+    .mockResolvedValueOnce({ ...valid, bytes: new Uint8Array(1) });
+  await expect(
+    bridge.previewTalkingHeadCut('asset', { selectedSegmentIndices: [] }),
+  ).resolves.toEqual(valid);
+  expect(previewTalkingHeadCut).toHaveBeenCalledExactlyOnceWith('asset', {
+    selectedSegmentIndices: [],
+  });
+  await expect(bridge.previewTalkingHeadCut('asset')).rejects.toThrow();
   contents.mainFrame.url = 'about:blank';
   expect(() => handler({ sender: contents, senderFrame: contents.mainFrame }, 'asset')).toThrow(
     '拒绝',

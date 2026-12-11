@@ -1,6 +1,8 @@
 import { expect, it } from 'vitest';
 import {
   normalizeTranscriptText,
+  TalkingHeadPreviewOptionsSchema,
+  TalkingHeadPreviewSchema,
   AssetAnalysisStatusSchema,
   AssetUnderstandingSchema,
   AudioAnalysisResultSchema,
@@ -110,4 +112,70 @@ it('台词搜索统一全半角、大小写、空白与标点，保留无点小�
   expect(normalizeTranscriptText(' Ｓtraße； ΟΣ？')).toBe(normalizeTranscriptText('STRASSE ος'));
   expect(normalizeTranscriptText(' 小孔， 成像！')).toBe('小孔成像');
   expect(normalizeTranscriptText('ı')).not.toBe(normalizeTranscriptText('I'));
+});
+
+it('文字精剪选项、直接编辑与预览投影各自校验边界', () => {
+  const options = {
+    selectedSegmentIndices: [1, 0],
+    trimLongPauses: false,
+    keepPauseTicks: 0,
+    maxPauseTicks: 0,
+    removeFillers: false,
+    jumpCutPunchIn: true,
+    punchInScale: 1.12,
+  };
+  const request = {
+    type: 'apply_talking_head_cut',
+    assetId: '采访',
+    ...options,
+    subtitleStyle: 'cinema',
+    startTick: 0,
+    mainTrackId: 'main',
+    voiceTrackId: 'voice',
+  };
+  expect(TalkingHeadPreviewOptionsSchema.parse(options)).toEqual(options);
+  expect(DesktopRequestSchema.parse(request)).toEqual(request);
+  for (const invalid of [
+    { selectedSegmentIndices: [-1] },
+    { punchInScale: 1.4 },
+    { keepPauseTicks: 1 },
+    { maxPauseTicks: 0.5 },
+    { file: '/private' },
+  ]) {
+    expect(TalkingHeadPreviewOptionsSchema.safeParse({ ...options, ...invalid }).success).toBe(
+      false,
+    );
+    expect(DesktopRequestSchema.safeParse({ ...request, ...invalid }).success).toBe(false);
+  }
+  const sentence = {
+    segmentIndex: 0,
+    sourceRange: { startTick: 0, endTick: 3000 },
+    text: '嗯',
+    selected: true,
+    kept: false,
+    removedRanges: [{ startTick: 0, endTick: 3000, reason: 'filler' }],
+  };
+  const preview = {
+    sentences: [sentence],
+    keptSegmentCount: 0,
+    removedPauseCount: 0,
+    removedFillerCount: 1,
+    removedRepeatCount: 0,
+    punchInCount: 0,
+    originalDurationTicks: 3000,
+    editedDurationTicks: 0,
+    savedDurationTicks: 3000,
+    wordLevelAvailable: true,
+  };
+  expect(TalkingHeadPreviewSchema.parse(preview)).toEqual(preview);
+  for (const invalid of [
+    { bytes: new Uint8Array(4) },
+    { sentences: [{ ...sentence, file: '/private' }] },
+    {
+      sentences: [
+        { ...sentence, removedRanges: [{ reason: 'unknown', startTick: 0, endTick: 1 }] },
+      ],
+    },
+  ])
+    expect(TalkingHeadPreviewSchema.safeParse({ ...preview, ...invalid }).success).toBe(false);
 });

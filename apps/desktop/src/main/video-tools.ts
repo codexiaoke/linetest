@@ -2,6 +2,7 @@ import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
 import type { JobQueue } from './job-queue.js';
 import type { WorkEditor } from './work-editor.js';
 import { proposeTalkingHeadCutTool } from './video-tools/talking-head-tools.js';
+import { proposeVlogMontageTool } from './video-tools/vlog-montage-tools.js';
 import { proposeAudioPackage } from './video-tools/audio-package.js';
 import {
   exportSubtitlesTool,
@@ -75,6 +76,7 @@ const TOOL_HANDLERS = {
   inspect_storyboard: inspectStoryboardTool,
   render_preview_clip: renderPreviewClipTool,
   propose_talking_head_cut: proposeTalkingHeadCutTool,
+  propose_vlog_montage: proposeVlogMontageTool,
   propose_audio_package: (ctx, input) =>
     VideoToolSchemas.propose_audio_package.output.parse(
       proposeAudioPackage(ctx.editor, VideoToolSchemas.propose_audio_package.input.parse(input)),

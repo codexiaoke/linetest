@@ -452,8 +452,8 @@ it('口播精剪校验推近比例与选句，模板允许锚点插入并排斥�
 
 it('全部 propose_* 工具均接受可选 supersedesCardId，withdraw_change_card 校验卡号和撤回原因', () => {
   const proposeTools = Object.keys(VideoToolSchemas).filter((name) => name.startsWith('propose_'));
-  expect(proposeTools).toHaveLength(13);
-  expect(Object.keys(VideoToolSchemas)).toHaveLength(34);
+  expect(proposeTools).toHaveLength(14);
+  expect(Object.keys(VideoToolSchemas)).toHaveLength(35);
   expect(
     VideoToolSchemas.propose_timeline_edit.input.parse({
       summary: '替换旧卡',
@@ -632,4 +632,62 @@ it('模板版本标记、CustomSceneSchema.templateId 与 propose_refresh_scene_
     supersedesCardId: '84152d98',
   });
   expect(refresh.input.safeParse({ clipIds: [] }).success).toBe(false);
+});
+
+it('Vlog 蒙太奇保留音乐默认值、互斥约束和修改卡摘要契约', () => {
+  const { input, output } = VideoToolSchemas.propose_vlog_montage;
+  const value = {
+    summary: ' 海边剪辑 ',
+    clips: [{ assetId: 'shore' }],
+    supersedesCardId: '#12345678',
+  };
+  expect(input.parse(value)).toMatchObject({
+    ...value,
+    summary: '海边剪辑',
+    bgmPresetId: 'coastal_breeze',
+  });
+  expect(input.parse({ ...value, bgmAssetId: 'music' }).bgmPresetId).toBeUndefined();
+  expect(input.parse({ ...value, bgmPresetId: null }).bgmPresetId).toBeNull();
+  for (const invalid of [
+    { summary: ' ' },
+    { summary: '字'.repeat(201) },
+    { bgmAssetId: 'music', bgmPresetId: 'coastal_breeze' },
+  ])
+    expect(input.safeParse({ ...value, ...invalid }).success).toBe(false);
+  const range = { startTick: 0, endTick: 60000 };
+  const preview = {
+    card,
+    clipCount: 1,
+    totalDurationTicks: 60000,
+    ...range,
+    bpm: 120,
+    beatSynced: true,
+    colorGrade: 'coastal_film',
+    transitionCount: 0,
+    overlayCount: 0,
+    bgmLabel: '海风',
+    ambienceEnabled: true,
+    clips: [
+      {
+        index: 0,
+        assetId: 'shore',
+        title: '潮汐',
+        role: 'establish',
+        sourceRange: range,
+        timelineRange: range,
+        speed: 1,
+        colorGrade: 'coastal_film',
+        gentleZoom: true,
+        transitionKind: null,
+      },
+    ],
+  };
+  expect(output.parse(preview)).toMatchObject(preview);
+  for (const invalid of [
+    { card: undefined },
+    { card: { ...card, status: 'rejected' } },
+    { clipCount: 0 },
+    { path: '/private/source' },
+  ])
+    expect(output.safeParse({ ...preview, ...invalid }).success).toBe(false);
 });

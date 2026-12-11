@@ -15,6 +15,10 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 
 先用 `inspect_asset` 看镜头和转写，用 `propose_talking_head_cut` 去长气口和语气词、在跳剪处轻推近，并生成原声旁白与影院字幕。采用后用 `propose_scene_template` 把 `overlay_keyword_pop` 或 `overlay_talking_callout` 放到叠加轨，按需传 `anchor` 挂靠真实旁白词 ID。底乐和人声闪避用 `propose_audio_package`，最后用 `inspect_frames` 检查人像、手势和两行字幕。具体步骤见 [全流程工作流](references/workflow.md)。
 
+## 实拍旅行与海边 Vlog
+
+用 `inspect_asset` 和 `inspect_source_frames` 逐段查看实拍素材，按出发、抵达、漫步、日落、尾声选镜。用 `propose_vlog_montage` 一次生成踩点剪辑、电影调色、海风底乐和海浪环境音，可加片名、地点邮戳与宽银幕黑边。采用后用 `inspect_frames` 检查切点与主体构图。
+
 ## 八个渐进主题
 
 使用 `get_editing_guide({ topic })`，或打开对应仓库参考。
@@ -55,6 +59,7 @@ description: 为 Linetest（线拍）技术视频做分镜、美术指导、画�
 | `synthesize_narration`            | 给单句生成或重配真实语音候选                                                                    |
 | `batch_synthesize_narration`      | 批量合成旁白并按需对齐主画                                                                      |
 | `propose_talking_head_cut`        | 从已转写实拍素材抽取原声并去长气口、去语气词与跳剪轻推近，生成同步主画与原声旁白精剪卡          |
+| `propose_vlog_montage`            | 将实拍镜头按拍点剪辑，合并调色、底乐、海浪与透明包装为一张修改卡                                |
 | `propose_audio_package`           | 为循环底乐、微音效和人声闪避提交包装卡                                                          |
 | `propose_scene_template`          | 插入主画/叠加轨（支持 `anchor` 词锚）或传 `clipId` 原位替换已有片段为内置舞台/原理/透明包装模板 |
 | `propose_refresh_scene_templates` | 扫描并一键刷新落后运行时版本的模板片段为单张修改卡（保留原 `props`/`stages` 与旧 take 可切回）  |

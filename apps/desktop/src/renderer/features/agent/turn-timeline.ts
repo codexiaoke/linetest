@@ -230,6 +230,10 @@ const DIRECTOR_TOOL_LABELS = new Map<
     'propose_talking_head_cut',
     { action: '生成口播精剪', done: '提交口播精剪提案', icon: 'propose' },
   ],
+  [
+    'propose_vlog_montage',
+    { action: '生成 Vlog 踩点剪辑', done: '提交 Vlog 蒙太奇提案', icon: 'propose' },
+  ],
   ['inspect_asset', { action: '查看素材分析', icon: 'read' }],
   ['inspect_source_frames', { action: '抽取素材原片画面', icon: 'read' }],
   ['search_assets', { action: '搜索素材台词', icon: 'search' }],

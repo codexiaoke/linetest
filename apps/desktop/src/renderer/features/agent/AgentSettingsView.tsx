@@ -1,4 +1,3 @@
-import { BuiltinDirectorSettings } from './BuiltinDirectorSettings';
 import { useEffect, useState } from 'react';
 import {
   AGENT_PRESETS,
@@ -6,23 +5,15 @@ import {
   type BuiltinProviderCatalog,
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
-import { CheckmarkCircle02Icon } from '@hugeicons/core-free-icons';
-import {
-  Badge,
-  Button,
-  Dialog,
-  Disclosure,
-  FieldLabel,
-  Icon,
-  TextArea,
-  TextField,
-} from '../../shared/ui';
+import { Add01Icon, CheckmarkCircle02Icon } from '@hugeicons/core-free-icons';
+import { Badge, Button, Icon, Switch, TextArea, TextField } from '../../shared/ui';
 import type { Send } from '../../shared/model';
-import { primitives as p } from '../../shared/styles';
 import { customAgentRequest } from './AgentChannelSelect';
 import { PERMISSION_OPTIONS } from './AgentPermissionPicker';
+import { BuiltinDirectorSettings } from './BuiltinDirectorSettings';
 import { ProviderGlyph } from './ProviderGlyph';
 import s from './AgentPanel.module.css';
+import a from './AgentSettings.module.css';
 
 const AGENT_NAMES: Record<string, string> = {
   builtin: 'Linetest',
@@ -40,19 +31,33 @@ const CONNECTION_LABELS = {
   failed: '连接失败',
 } as const;
 
-type AgentLike = NonNullable<WorkbenchSnapshot['preferredAgent']>;
+const CUSTOM_ID = '__custom__';
 
-function sameAgent(a: AgentLike, b: AgentLike | null | undefined): boolean {
+type AgentLike = NonNullable<WorkbenchSnapshot['preferredAgent']>;
+type AvailabilityLike = WorkbenchSnapshot['agentAvailability'][number];
+
+function sameAgent(aItem: AgentLike, bItem: AgentLike | null | undefined): boolean {
   return (
-    Boolean(b) &&
-    a.id === b?.id &&
-    a.command === b.command &&
-    a.args.length === b.args.length &&
-    a.args.every((arg, i) => arg === b.args[i])
+    Boolean(bItem) &&
+    aItem.id === bItem?.id &&
+    aItem.command === bItem.command &&
+    aItem.args.length === bItem.args.length &&
+    aItem.args.every((arg, i) => arg === bItem.args[i])
   );
 }
 
-type AvailabilityLike = WorkbenchSnapshot['agentAvailability'][number];
+function adapterSourceLabel(source: AvailabilityLike['adapterSource']): string {
+  switch (source) {
+    case 'bundled':
+      return '内置适配';
+    case 'managed':
+      return '托管适配';
+    case 'native':
+      return '原生支持';
+    default:
+      return '已安装';
+  }
+}
 
 function availabilityHint(item: AvailabilityLike | undefined, installed: boolean): string {
   if (!item) return installed ? '已安装' : '预设';
@@ -63,23 +68,25 @@ function availabilityHint(item: AvailabilityLike | undefined, installed: boolean
         ? '随包文件缺失'
         : '已就绪';
   if (item.preparing) return '正在准备适配器…';
-  if (item.status === 'ready') {
-    switch (item.adapterSource) {
-      case 'bundled':
-        return '已就绪 · 内置适配';
-      case 'managed':
-        return '已就绪 · 托管适配';
-      case 'native':
-        return '已就绪 · 原生支持';
-      default:
-        return '已安装';
-    }
-  }
+  if (item.status === 'ready') return `已就绪 · ${adapterSourceLabel(item.adapterSource)}`;
   if (item.status === 'needs_adapter') return '已装 CLI · 待准备适配器';
   return `未检测到 ${item.cliCommand} CLI`;
 }
 
-/** 面向 C 端创作者的 AI 导演设置：直接点选本机 AI 与协作方式，自定义命令收入高级选项。 */
+function statusBadge(
+  info: AvailabilityLike | undefined,
+  installed: boolean,
+): { label: string; tone: 'default' | 'accent' | 'warning' | 'danger' | 'success' } {
+  if (!info)
+    return installed ? { label: '已安装', tone: 'success' } : { label: '预设', tone: 'default' };
+  if (info.status === 'ready') return { label: '已就绪', tone: 'success' };
+  if (info.status === 'missing_key') return { label: '未配置 Key', tone: 'warning' };
+  if (info.status === 'missing_bundle') return { label: '文件缺失', tone: 'danger' };
+  if (info.status === 'needs_adapter') return { label: '待准备适配', tone: 'warning' };
+  return { label: '未安装 CLI', tone: 'default' };
+}
+
+/** 面向 C 端创作者的 AI 导演设置：采用「左提供方列表 + 右详情配置」分栏，双主题一致。 */
 export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Send }) {
   const [catalog, setCatalog] = useState<BuiltinProviderCatalog | null>();
   useEffect(() => {
@@ -97,8 +104,8 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
       active = false;
     };
   }, []);
+
   const [saving, setSaving] = useState(false);
-  const [editingCustom, setEditingCustom] = useState(false);
   const { connection } = snapshot.session;
   const preferred = snapshot.preferredAgent;
   const detected = snapshot.detectedAgents ?? [];
@@ -117,17 +124,30 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
         : AGENT_PRESETS;
   const builtinAgent = availabilityById.get(BUILTIN_DIRECTOR.id)?.agent ?? BUILTIN_DIRECTOR;
   const visibleAgents = [builtinAgent, ...otherAgents];
-  const preparableAdapters = availability.filter(
-    (item) => item.status === 'needs_adapter' && item.canPrepareAdapter,
-  );
   const matchedPreset = visibleAgents.find((agent) => sameAgent(agent, preferred));
   const isCustom = Boolean(preferred && !matchedPreset);
   const firstDetected = detected[0];
+
+  const [inspectedId, setInspectedId] = useState<string>(() =>
+    isCustom ? CUSTOM_ID : (matchedPreset?.id ?? BUILTIN_DIRECTOR.id),
+  );
 
   const activeName =
     connection.status === 'ready' && connection.agentId
       ? (AGENT_NAMES[connection.agentId] ?? connection.agentId)
       : undefined;
+
+  const inspectedAgent =
+    inspectedId === CUSTOM_ID
+      ? undefined
+      : (visibleAgents.find((agent) => agent.id === inspectedId) ?? builtinAgent);
+
+  const savedProviderLabel = snapshot.builtinDirector
+    ? (catalog?.providers.find((p) => p.id === snapshot.builtinDirector?.provider)?.name ??
+      (snapshot.builtinDirector.provider === 'openai_compatible'
+        ? '自定义接口'
+        : snapshot.builtinDirector.provider))
+    : undefined;
 
   async function selectAgent(next: AgentLike | null) {
     if (saving) return;
@@ -152,13 +172,51 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
     }
   }
 
+  const inspectedInfo = inspectedAgent ? availabilityById.get(inspectedAgent.id) : undefined;
+  const inspectedInstalled = inspectedAgent
+    ? detected.some((item) => item.id === inspectedAgent.id)
+    : false;
+  const inspectedIsDefault = inspectedAgent ? sameAgent(inspectedAgent, preferred) : false;
+  const inspectedBadge = statusBadge(inspectedInfo, inspectedInstalled);
+  const externalPreparableAdapters = availability.filter(
+    (item) =>
+      item.status === 'needs_adapter' &&
+      item.canPrepareAdapter &&
+      item.id !== (inspectedId === CUSTOM_ID ? undefined : inspectedAgent?.id),
+  );
+
   return (
-    <div className={s.settingsStack}>
-      <section className={s.settingsCard} aria-label="AI 助手">
-        <div className={s.settingsRow}>
-          <div className={s.settingsCopy}>
-            <strong>AI 助手</strong>
-          </div>
+    <div className={a.root}>
+      <div className={a.topBar}>
+        <div className={a.topTitleGroup}>
+          <h3 className={a.topTitle}>AI 助手提供方</h3>
+        </div>
+        <div className={a.topMeta}>
+          <span className={a.autoToggle}>
+            <span>
+              <strong>自动选择</strong>
+              {!preferred && firstDetected
+                ? ` · ${AGENT_NAMES[firstDetected.id] ?? firstDetected.id}`
+                : ''}
+            </span>
+            <Switch
+              aria-label="自动选择 AI 助手"
+              checked={!preferred}
+              disabled={saving}
+              onChange={(checked) => {
+                if (checked) {
+                  void selectAgent(null);
+                } else {
+                  const target = inspectedAgent ?? builtinAgent;
+                  void selectAgent({
+                    id: target.id,
+                    command: target.command,
+                    args: [...target.args],
+                  });
+                }
+              }}
+            />
+          </span>
           <span className={s.statusPill} data-status={connection.status}>
             <i aria-hidden="true" />
             {activeName
@@ -166,152 +224,378 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
               : CONNECTION_LABELS[connection.status]}
           </span>
         </div>
+      </div>
 
-        <div className={s.agentGrid} role="radiogroup" aria-label="选择 AI 助手">
-          {[builtinAgent].map((agent) => {
-            const selected = sameAgent(agent, preferred);
-            const info = availabilityById.get(agent.id);
-            const name = AGENT_NAMES[agent.id] ?? agent.id;
-            return (
-              <button
-                key={agent.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                data-status={info?.status}
-                disabled={saving}
-                className={s.agentTile}
-                onClick={() =>
-                  void selectAgent({ id: agent.id, command: agent.command, args: [...agent.args] })
-                }
-              >
-                <span className={s.agentTileIcon}>
-                  <ProviderGlyph id={agent.id} size={16} />
-                </span>
-                <span className={s.agentTileBody}>
-                  <strong>{name}</strong>
-                  <small>{availabilityHint(info, false)}</small>
-                </span>
-                {selected && (
-                  <span className={s.agentTileCheck} aria-hidden="true">
-                    <Icon icon={CheckmarkCircle02Icon} size={16} />
-                  </span>
-                )}
-              </button>
-            );
-          })}
-
-          <button
-            type="button"
-            role="radio"
-            aria-checked={!preferred}
-            disabled={saving}
-            className={s.agentTile}
-            onClick={() => void selectAgent(null)}
+      <div className={a.splitCard} aria-label="AI 助手提供方配置">
+        <div className={a.rail}>
+          <div
+            className={a.railList}
+            role="tablist"
+            aria-label="提供方列表"
+            aria-orientation="vertical"
           >
-            <span className={s.agentTileIcon}>
-              <ProviderGlyph id="auto" size={16} />
-            </span>
-            <span className={s.agentTileBody}>
-              <strong>自动选择</strong>
-              <small>
-                {firstDetected
-                  ? `当前可用 ${AGENT_NAMES[firstDetected.id] ?? firstDetected.id}`
-                  : '自动识别本机 AI'}
-              </small>
-            </span>
-            {!preferred && (
-              <span className={s.agentTileCheck} aria-hidden="true">
-                <Icon icon={CheckmarkCircle02Icon} size={16} />
-              </span>
-            )}
-          </button>
-
-          {otherAgents.map((agent) => {
-            const selected = sameAgent(agent, preferred);
-            const installed = detected.some((item) => item.id === agent.id);
-            const info = availabilityById.get(agent.id);
-            const name = AGENT_NAMES[agent.id] ?? agent.id;
-            return (
-              <button
-                key={agent.id}
-                type="button"
-                role="radio"
-                aria-checked={selected}
-                data-status={info?.status}
-                disabled={saving}
-                className={s.agentTile}
-                onClick={() =>
-                  void selectAgent({ id: agent.id, command: agent.command, args: [...agent.args] })
-                }
-              >
-                <span className={s.agentTileIcon}>
-                  <ProviderGlyph id={agent.id} size={16} />
-                </span>
-                <span className={s.agentTileBody}>
-                  <strong>{name}</strong>
-                  <small>{availabilityHint(info, installed)}</small>
-                </span>
-                {selected && (
-                  <span className={s.agentTileCheck} aria-hidden="true">
-                    <Icon icon={CheckmarkCircle02Icon} size={16} />
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {preparableAdapters.length > 0 && (
-          <div className={s.adapterPrepareList}>
-            {preparableAdapters.map((item) => {
-              const name = AGENT_NAMES[item.id] ?? item.id;
+            {visibleAgents.map((agent) => {
+              const info = availabilityById.get(agent.id);
+              const installed = detected.some((item) => item.id === agent.id);
+              const isDefault = sameAgent(agent, preferred);
+              const isSelected = inspectedId !== CUSTOM_ID && inspectedAgent?.id === agent.id;
+              const name = AGENT_NAMES[agent.id] ?? agent.id;
+              const subtitle =
+                agent.id === BUILTIN_DIRECTOR.id && snapshot.builtinDirector?.apiKeyConfigured
+                  ? `已就绪 · ${savedProviderLabel ?? snapshot.builtinDirector.provider}`
+                  : availabilityHint(info, installed);
+              const tone =
+                info?.status === 'ready'
+                  ? 'ready'
+                  : info?.status === 'missing_key' || info?.status === 'needs_adapter'
+                    ? 'warning'
+                    : undefined;
               return (
-                <div key={item.id} className={s.adapterPrepareRow}>
-                  <div className={s.adapterPrepareCopy}>
-                    <strong>已检测到本机 {item.cliCommand} CLI</strong>
-                    <small>
-                      {item.prepareError
-                        ? item.prepareError
-                        : `点击在应用私有目录准备 ${name} ACP 适配器，不修改全局环境。`}
-                    </small>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={saving || item.preparing}
-                    onClick={() => void prepareAdapter(item.id)}
+                <div
+                  key={agent.id}
+                  className={a.railRow}
+                  data-selected={isSelected}
+                  data-status={info?.status}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    className={a.railSelectBtn}
+                    onClick={() => setInspectedId(agent.id)}
                   >
-                    {item.preparing ? '准备中…' : `准备 ${name} 适配器`}
-                  </Button>
+                    <span className={a.railIcon}>
+                      <ProviderGlyph id={agent.id} size={18} />
+                    </span>
+                    <span className={a.railCopy}>
+                      <span className={a.railNameLine}>
+                        <span className={a.railName}>{name}</span>
+                        {agent.id === BUILTIN_DIRECTOR.id && snapshot.builtinDirector?.model && (
+                          <span className={a.railMetaTag}>{snapshot.builtinDirector.model}</span>
+                        )}
+                      </span>
+                      <span className={a.railSub} data-tone={tone}>
+                        {subtitle}
+                      </span>
+                    </span>
+                  </button>
+                  <span className={a.railSwitch}>
+                    <Switch
+                      aria-label={`设为默认 AI 助手 · ${name}`}
+                      checked={isDefault}
+                      disabled={saving}
+                      onChange={(checked) => {
+                        setInspectedId(agent.id);
+                        void selectAgent(
+                          checked
+                            ? { id: agent.id, command: agent.command, args: [...agent.args] }
+                            : null,
+                        );
+                      }}
+                    />
+                  </span>
                 </div>
               );
             })}
           </div>
-        )}
 
-        {connection.status === 'failed' && (
-          <p className={s.settingsAlert} role="alert">
-            {connection.message}
-          </p>
-        )}
-      </section>
+          <button
+            type="button"
+            className={a.railAddBtn}
+            data-selected={inspectedId === CUSTOM_ID}
+            onClick={() => setInspectedId(CUSTOM_ID)}
+          >
+            <Icon icon={Add01Icon} size={15} />
+            <span>自定义启动命令</span>
+            {isCustom && (
+              <span className={a.railAddBadge}>
+                <Badge tone="accent">已启用</Badge>
+              </span>
+            )}
+          </button>
+        </div>
 
-      {catalog ? (
-        <BuiltinDirectorSettings saved={snapshot.builtinDirector} send={send} catalog={catalog} />
-      ) : (
-        <section className={s.settingsCard} aria-label="Linetest 配置">
-          <strong>Linetest</strong>
-          <small>
-            {catalog === undefined
-              ? '正在读取模型目录…'
-              : '模型目录缺失或损坏，请重新安装 Linetest。'}
-          </small>
-        </section>
+        <div className={a.detail} role="tabpanel">
+          {inspectedId === CUSTOM_ID ? (
+            <>
+              <div className={a.detailHead}>
+                <div className={a.detailTitle}>
+                  <ProviderGlyph id="custom" size={20} />
+                  <h3>自定义启动命令</h3>
+                  {isCustom && <Badge tone="accent">当前默认</Badge>}
+                </div>
+              </div>
+              <form
+                className={a.customForm}
+                onSubmit={async (event) => {
+                  event.preventDefault();
+                  if (saving) return;
+                  const request = customAgentRequest(new FormData(event.currentTarget));
+                  setSaving(true);
+                  try {
+                    await send(request);
+                  } finally {
+                    setSaving(false);
+                  }
+                }}
+              >
+                <div className={a.detailRowStacked}>
+                  <div className={a.rowLabel}>
+                    <strong>高级选项</strong>
+                    <small>接入任意兼容 ACP 协议的本地可执行命令，保存后自动设为默认导演。</small>
+                  </div>
+                </div>
+                <div className={a.customFieldCol}>
+                  <label>
+                    名称标识
+                    <TextField
+                      name="id"
+                      defaultValue={isCustom ? preferred?.id : ''}
+                      placeholder="例如 my-agent"
+                      required
+                      pattern=".*\S.*"
+                    />
+                  </label>
+                </div>
+                <div className={a.customFieldCol}>
+                  <label>
+                    启动命令
+                    <TextField
+                      name="command"
+                      defaultValue={isCustom ? preferred?.command : ''}
+                      placeholder="例如 /usr/local/bin/my-acp-agent"
+                      required
+                      pattern=".*\S.*"
+                    />
+                  </label>
+                </div>
+                <div className={a.customFieldCol}>
+                  <label>
+                    启动参数（每行一个，可选）
+                    <TextArea
+                      name="args"
+                      defaultValue={isCustom ? preferred?.args.join('\n') : ''}
+                      placeholder="--acp"
+                    />
+                  </label>
+                </div>
+                <div className={a.actionFooter}>
+                  <div className={a.actionPrimaryGroup}>
+                    <Button type="submit" variant="primary" disabled={saving}>
+                      保存并设为默认
+                    </Button>
+                    {isCustom && (
+                      <Button
+                        type="button"
+                        variant="subtle"
+                        disabled={saving}
+                        onClick={() => void selectAgent(null)}
+                      >
+                        恢复自动选择
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              </form>
+            </>
+          ) : inspectedAgent?.id === BUILTIN_DIRECTOR.id ? (
+            <>
+              <div className={a.detailHead}>
+                <div className={a.detailTitle}>
+                  <ProviderGlyph id={BUILTIN_DIRECTOR.id} size={20} />
+                  <h3>Linetest</h3>
+                  <Badge tone={inspectedBadge.tone}>{inspectedBadge.label}</Badge>
+                </div>
+                <div className={a.detailHeadRight}>
+                  {inspectedIsDefault ? (
+                    <Badge tone="accent">当前默认</Badge>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="subtle"
+                      disabled={saving}
+                      onClick={() =>
+                        void selectAgent({
+                          id: builtinAgent.id,
+                          command: builtinAgent.command,
+                          args: [...builtinAgent.args],
+                        })
+                      }
+                    >
+                      设为默认
+                    </Button>
+                  )}
+                </div>
+              </div>
+              {catalog ? (
+                <BuiltinDirectorSettings
+                  embedded
+                  saved={snapshot.builtinDirector}
+                  send={send}
+                  catalog={catalog}
+                />
+              ) : (
+                <div className={a.detailRowStacked}>
+                  <div className={a.rowLabel}>
+                    <strong>模型目录</strong>
+                    <small>
+                      {catalog === undefined
+                        ? '正在读取模型目录…'
+                        : '模型目录缺失或损坏，请重新安装 Linetest。'}
+                    </small>
+                  </div>
+                </div>
+              )}
+            </>
+          ) : (
+            inspectedAgent && (
+              <>
+                <div className={a.detailHead}>
+                  <div className={a.detailTitle}>
+                    <ProviderGlyph id={inspectedAgent.id} size={20} />
+                    <h3>{AGENT_NAMES[inspectedAgent.id] ?? inspectedAgent.id}</h3>
+                    <Badge tone={inspectedBadge.tone}>{inspectedBadge.label}</Badge>
+                  </div>
+                  <div className={a.detailHeadRight}>
+                    {inspectedIsDefault ? (
+                      <Badge tone="accent">当前默认</Badge>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="subtle"
+                        disabled={saving}
+                        onClick={() =>
+                          void selectAgent({
+                            id: inspectedAgent.id,
+                            command: inspectedAgent.command,
+                            args: [...inspectedAgent.args],
+                          })
+                        }
+                      >
+                        设为默认
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                <div className={a.detailRows}>
+                  <div className={a.detailRow}>
+                    <div className={a.rowLabel}>
+                      <strong>状态</strong>
+                      <small>{availabilityHint(inspectedInfo, inspectedInstalled)}</small>
+                    </div>
+                    <div className={a.rowControl}>
+                      <Badge tone={inspectedBadge.tone}>{inspectedBadge.label}</Badge>
+                    </div>
+                  </div>
+
+                  <h4 className={a.detailSectionTitle}>运行环境</h4>
+
+                  <div className={a.detailRow}>
+                    <div className={a.rowLabel}>
+                      <strong>本机 CLI 命令</strong>
+                      <small>通过本机已登录的命令行直接拉起，复用现有账户</small>
+                    </div>
+                    <div className={a.rowControl}>
+                      <code className={a.monoValue}>
+                        {inspectedInfo?.cliCommand ?? inspectedAgent.command}
+                      </code>
+                    </div>
+                  </div>
+
+                  {inspectedInfo?.status === 'ready' && (
+                    <div className={a.detailRow}>
+                      <div className={a.rowLabel}>
+                        <strong>协议适配</strong>
+                        <small>用于与 Linetest 工作台工具桥接通信</small>
+                      </div>
+                      <div className={a.rowControl}>
+                        <Badge tone="default">
+                          {adapterSourceLabel(inspectedInfo.adapterSource)}
+                        </Badge>
+                      </div>
+                    </div>
+                  )}
+
+                  {inspectedInfo?.status === 'needs_adapter' && inspectedInfo.canPrepareAdapter && (
+                    <div className={a.detailRow}>
+                      <div className={a.rowLabel}>
+                        <strong>准备适配器</strong>
+                        <small>
+                          {inspectedInfo.prepareError ??
+                            `在应用私有目录准备 ${AGENT_NAMES[inspectedAgent.id] ?? inspectedAgent.id} ACP 适配器，不修改全局环境。`}
+                        </small>
+                      </div>
+                      <div className={a.rowControl}>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={saving || inspectedInfo.preparing}
+                          onClick={() => void prepareAdapter(inspectedAgent.id)}
+                        >
+                          {inspectedInfo.preparing
+                            ? '准备中…'
+                            : `准备 ${AGENT_NAMES[inspectedAgent.id] ?? inspectedAgent.id} 适配器`}
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {inspectedInfo?.status === 'missing_cli' && (
+                    <div className={a.detailRowStacked}>
+                      <div className={a.rowLabel}>
+                        <strong>未检测到本机 CLI</strong>
+                        <small>
+                          安装并登录 <code>{inspectedInfo.cliCommand}</code>{' '}
+                          后重启或重新打开设置即可自动识别。
+                        </small>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </>
+            )
+          )}
+        </div>
+      </div>
+
+      {connection.status === 'failed' && (
+        <p className={s.settingsAlert} role="alert">
+          {connection.message}
+        </p>
       )}
-      <section className={s.settingsCard} aria-label="协作方式">
-        <div className={s.settingsCopy}>
+
+      {externalPreparableAdapters.length > 0 && (
+        <div className={s.adapterPrepareList}>
+          {externalPreparableAdapters.map((item) => {
+            const name = AGENT_NAMES[item.id] ?? item.id;
+            return (
+              <div key={item.id} className={s.adapterPrepareRow}>
+                <div className={s.adapterPrepareCopy}>
+                  <strong>已检测到本机 {item.cliCommand} CLI</strong>
+                  <small>
+                    {item.prepareError ??
+                      `点击在应用私有目录准备 ${name} ACP 适配器，不修改全局环境。`}
+                  </small>
+                </div>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={saving || item.preparing}
+                  onClick={() => void prepareAdapter(item.id)}
+                >
+                  {item.preparing ? '准备中…' : `准备 ${name} 适配器`}
+                </Button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      <section className={a.collabCard} aria-label="协作方式">
+        <div className={a.collabHead}>
           <strong>协作方式</strong>
+          <small>决定 AI 导演提议的剪辑与画面修改如何生效</small>
         </div>
         <div className={s.permissionGrid} role="radiogroup" aria-label="默认协作方式">
           {PERMISSION_OPTIONS.map((opt) => {
@@ -342,74 +626,6 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
           })}
         </div>
       </section>
-
-      <div className={s.advancedCard}>
-        <Disclosure title="高级选项">
-          <div className={s.advancedBody}>
-            <div className={s.settingsRow}>
-              <div className={s.settingsCopy}>
-                <strong>自定义启动命令</strong>
-                {isCustom && preferred && (
-                  <small>
-                    当前：{preferred.id}（{preferred.command}）
-                  </small>
-                )}
-              </div>
-              <div className={s.advancedActions}>
-                {isCustom && <Badge tone="accent">已自定义</Badge>}
-                <Button
-                  size="sm"
-                  variant="subtle"
-                  disabled={saving}
-                  onClick={() => setEditingCustom(true)}
-                >
-                  配置命令…
-                </Button>
-              </div>
-            </div>
-          </div>
-        </Disclosure>
-      </div>
-
-      {editingCustom && (
-        <Dialog title="自定义 AI 启动命令" close={() => setEditingCustom(false)}>
-          <form
-            className={p.form}
-            onSubmit={async (event) => {
-              event.preventDefault();
-              if (saving) return;
-              const request = customAgentRequest(new FormData(event.currentTarget));
-              setSaving(true);
-              try {
-                if (await send(request)) setEditingCustom(false);
-              } finally {
-                setSaving(false);
-              }
-            }}
-          >
-            <FieldLabel>
-              名称标识
-              <TextField name="id" defaultValue={preferred?.id} required pattern=".*\S.*" />
-            </FieldLabel>
-            <FieldLabel>
-              启动命令
-              <TextField
-                name="command"
-                defaultValue={preferred?.command}
-                required
-                pattern=".*\S.*"
-              />
-            </FieldLabel>
-            <FieldLabel>
-              启动参数（每行一个，可选）
-              <TextArea name="args" defaultValue={preferred?.args.join('\n')} />
-            </FieldLabel>
-            <Button type="submit" variant="primary" disabled={saving}>
-              保存
-            </Button>
-          </form>
-        </Dialog>
-      )}
     </div>
   );
 }

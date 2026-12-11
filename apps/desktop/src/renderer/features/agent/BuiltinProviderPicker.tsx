@@ -1,8 +1,10 @@
 import { useId, useLayoutEffect, useState } from 'react';
 import type { BuiltinProviderCatalog } from '@linetest/contracts';
-import { Button, TextField } from '../../shared/ui';
+import { Tick02Icon } from '@hugeicons/core-free-icons';
+import { Button, Icon, TextField } from '../../shared/ui';
 import { usePopup } from '../../shared/ui/usePopup';
 import popup from '../../shared/ui/Popup.module.css';
+import a from './AgentSettings.module.css';
 
 const CUSTOM = { id: 'openai_compatible', name: '自定义 OpenAI 兼容接口', group: 'custom' };
 
@@ -39,6 +41,8 @@ export function BuiltinProviderPicker({
         variant="subtle"
         ref={trigger}
         disabled={disabled}
+        data-picker-trigger="true"
+        className={a.pickerTrigger}
         aria-label="模型厂商"
         aria-expanded={open}
         aria-haspopup="dialog"
@@ -47,12 +51,17 @@ export function BuiltinProviderPicker({
           setOpen(!open);
         }}
       >
-        {all.find((p) => p.id === value)?.name ?? '选择厂商'} ▾
+        <span className={a.pickerTriggerLabel}>
+          {all.find((p) => p.id === value)?.name ?? '选择厂商'}
+        </span>
+        <span className={a.pickerChevron} aria-hidden="true">
+          ▾
+        </span>
       </Button>
       {open && (
         <div
           ref={panel}
-          className={popup.popup}
+          className={`${popup.popup} ${a.pickerPanel}`}
           popover="manual"
           role="dialog"
           aria-label="选择模型厂商"
@@ -73,15 +82,17 @@ export function BuiltinProviderPicker({
             ]?.focus();
           }}
         >
-          <TextField
-            type="search"
-            aria-label="搜索厂商"
-            placeholder="搜索厂商"
-            aria-controls={listId}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <div id={listId} role="listbox" aria-label="模型厂商">
+          <div className={a.pickerSearchRow}>
+            <TextField
+              type="search"
+              aria-label="搜索厂商"
+              placeholder="搜索厂商名称或 ID"
+              aria-controls={listId}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          <div id={listId} role="listbox" aria-label="模型厂商" className={a.pickerScroll}>
             {(['domestic', 'international', 'custom'] as const).map((group) => {
               const items = filtered.filter((p) => p.group === group);
               if (!items.length) return null;
@@ -92,23 +103,35 @@ export function BuiltinProviderPicker({
               }[group];
               return (
                 <div key={group} role="group" aria-label={label}>
-                  {group !== 'custom' && <strong>{label}</strong>}
-                  {items.map((p) => (
-                    <Button
-                      key={p.id}
-                      className={popup.item}
-                      role="option"
-                      aria-selected={p.id === value}
-                      onClick={() => choose(p.id)}
-                    >
-                      {p.name}
-                    </Button>
-                  ))}
+                  {group !== 'custom' && <strong className={a.pickerGroupLabel}>{label}</strong>}
+                  {items.map((p) => {
+                    const selected = p.id === value;
+                    return (
+                      <Button
+                        key={p.id}
+                        className={`${popup.item} ${a.pickerOption}`}
+                        role="option"
+                        aria-selected={selected}
+                        onClick={() => choose(p.id)}
+                      >
+                        <span className={a.pickerOptionTitle}>{p.name}</span>
+                        {selected && (
+                          <span className={a.pickerCheck} aria-hidden="true">
+                            <Icon icon={Tick02Icon} size={14} />
+                          </span>
+                        )}
+                      </Button>
+                    );
+                  })}
                 </div>
               );
             })}
+            {!filtered.length && (
+              <span role="status" className={a.pickerEmpty}>
+                没有匹配的厂商
+              </span>
+            )}
           </div>
-          {!filtered.length && <span role="status">没有匹配的厂商</span>}
         </div>
       )}
     </>

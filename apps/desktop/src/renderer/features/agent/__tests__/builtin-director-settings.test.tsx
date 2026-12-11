@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BUILTIN_DIRECTOR, type BuiltinProviderCatalog } from '@linetest/contracts';
 import { BuiltinDirectorSettings } from '../BuiltinDirectorSettings';
+import { BuiltinModelPicker } from '../BuiltinModelPicker';
 import { BuiltinProviderPicker } from '../BuiltinProviderPicker';
 import { AgentPanel } from '../AgentPanel';
 import { fixture } from '../../../shared/testing';
@@ -150,7 +151,9 @@ it('展示模型能力与目录日期，换厂商选首个看图模型且清空 
   const initial = renderToStaticMarkup(
     <BuiltinDirectorSettings catalog={catalog} saved={undefined} send={vi.fn()} />,
   );
-  expect(initial).toContain('支持看图 · 推理 · 上下文 128,000');
+  expect(initial).toContain('支持看图');
+  expect(initial).toContain('推理');
+  expect(initial).toContain('上下文 128K');
   expect(
     renderToStaticMarkup(
       <BuiltinDirectorSettings
@@ -168,6 +171,39 @@ it('展示模型能力与目录日期，换厂商选首个看图模型且清空 
     />,
   );
   expect(custom).toMatch(/role="switch"[^>]*aria-checked="false"/);
+});
+
+it('可搜索模型选择器支持按名称/ID 搜索并按看图能力筛选', () => {
+  const models = [
+    visionModel,
+    textModel,
+    { ...textModel, id: 'm3', name: '模型 3' },
+    { ...textModel, id: 'm4', name: '模型 4' },
+    { ...textModel, id: 'm5', name: '模型 5' },
+  ];
+  function opened(query: string, visionOnly = false) {
+    vi.mocked(React.useState)
+      .mockReturnValueOnce([true, vi.fn()])
+      .mockReturnValueOnce([query, vi.fn()])
+      .mockReturnValueOnce([visionOnly, vi.fn()]);
+    return renderToStaticMarkup(
+      <BuiltinModelPicker
+        models={models}
+        value="deepseek-flash"
+        disabled={false}
+        onChange={vi.fn()}
+      />,
+    );
+  }
+  const allHtml = opened('');
+  expect(allHtml).toContain('仅看图');
+  expect(allHtml).toContain('视觉模型');
+  expect(allHtml).toContain('文字模型');
+  const visionHtml = opened('', true);
+  expect(visionHtml).toContain('视觉模型');
+  expect(visionHtml).not.toContain('文字模型');
+  expect(opened('deepseek-flash')).toContain('视觉模型');
+  expect(opened('no-such-model')).toContain('没有匹配的模型');
 });
 it('侧栏引导配置 Key，首次使用显示说明，确认后隐藏', () => {
   const snapshot = { ...fixture('base'), preferredAgent: BUILTIN_DIRECTOR };

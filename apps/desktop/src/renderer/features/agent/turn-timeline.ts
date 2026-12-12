@@ -70,6 +70,7 @@ export type TimelineBlock =
   | {
       readonly id: string;
       readonly kind: 'user';
+      readonly references?: ChatMessageView['references'];
       readonly text: string;
       readonly createdAt?: string | undefined;
     }
@@ -910,7 +911,13 @@ export function groupTimelineBlocks(
       .trim();
     if (msg.role === 'user') {
       lastUserCreatedAt = msg.createdAt;
-      blocks.push({ id: msg.id, kind: 'user', text, createdAt: msg.createdAt });
+      blocks.push({
+        id: msg.id,
+        kind: 'user',
+        text,
+        createdAt: msg.createdAt,
+        ...(msg.references && { references: msg.references }),
+      });
     } else if (text) {
       blocks.push({ id: msg.id, kind: 'system', text, createdAt: msg.createdAt });
     }

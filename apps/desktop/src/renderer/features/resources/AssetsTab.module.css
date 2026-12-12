@@ -23,6 +23,9 @@
   overflow: hidden;
   background: var(--ui-background);
 }
+.tile > button {
+  margin: 0 5px 5px;
+}
 .tile:hover {
   border-color: var(--ui-border);
 }

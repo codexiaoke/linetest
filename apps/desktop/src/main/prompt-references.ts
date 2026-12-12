@@ -1,0 +1,109 @@
+import {
+  promptReferenceKey,
+  promptReferenceLabel,
+  TICKS_PER_SECOND,
+  type PromptReference,
+  type ResolvedTimeline,
+  type TickRange,
+  type WorkDocument,
+} from '@linetest/contracts';
+import type { AssetAnalysisService } from './asset-analysis-service.js';
+import { redactBuiltinText } from './builtin-director-redaction.js';
+
+/** 发送时读取当前工作台所见的作品投影、锚点展开后的时间和本作品的素材缓存。 */
+export interface ReferenceSource {
+  work: WorkDocument;
+  timeline: ResolvedTimeline;
+  analysis: Pick<AssetAnalysisService, 'understanding'>;
+}
+
+function seconds(tick: number) {
+  return (tick / TICKS_PER_SECOND).toFixed(1);
+}
+
+function interval(range: TickRange) {
+  return seconds(range.startTick) + '–' + seconds(range.endTick) + ' 秒';
+}
+
+function resolveOne(
+  ref: PromptReference,
+  { work, timeline, analysis }: ReferenceSource,
+  key?: string,
+) {
+  // 先脱敏再截断，防止短标签保留部分密钥；用户文本不能换行伪造另一条引用。
+  const clean = (value: string) =>
+    redactBuiltinText(value.replace(/[\r\n\u2028\u2029]+/gu, ' '), key);
+  if (ref.kind === 'range') {
+    if (!timeline.clips.some((clip) => clip.range.endTick >= ref.range.endTick)) return;
+    const label = promptReferenceLabel(ref, '');
+    return { label, line: '时间轴 ' + label };
+  }
+  if (ref.kind === 'annotation') {
+    const note = work.annotations.find((item) => item.id === ref.annotationId);
+    if (!note) return;
+    const text = clean(note.text);
+    return {
+      label: promptReferenceLabel(ref, text),
+      line: `批注「${text}」，时间轴 ${seconds(note.atTick)} 秒（annotationId: ${note.id}）`,
+    };
+  }
+  if (ref.kind === 'clip') {
+    const clip = work.tracks.flatMap((track) => track.clips).find((item) => item.id === ref.clipId);
+    const timing = timeline.clips.find((item) => item.clipId === ref.clipId);
+    if (!clip || !timing) return;
+    const label = promptReferenceLabel(ref, clean(clip.title));
+    return {
+      label,
+      line: `片段「${label}」，时间轴 ${interval(timing.range)}（clipId: ${clip.id}）`,
+    };
+  }
+  const asset = work.assets.find((item) => item.id === ref.assetId);
+  if (!asset) return;
+  const name = clean(asset.location.path.split(/[\\/]/).at(-1) || '未命名素材');
+  // 图片、尚未完成分析的原片也可按登记 ID 引用；镜头与句段必须匹配当前指纹的缓存。
+  const detail = analysis.understanding(asset.id);
+  if (detail && detail.sha256 !== asset.sha256) return;
+  if (ref.kind === 'asset') return { label: name, line: `素材「${name}」（assetId: ${asset.id}）` };
+  if (!detail) return;
+  if (ref.kind === 'shot') {
+    const shot = detail.shots[ref.shotIndex];
+    if (!shot) return;
+    return {
+      label: promptReferenceLabel(ref, name),
+      line: `素材「${name}」第 ${ref.shotIndex + 1} 个镜头，素材时间 ${interval(shot)}（assetId: ${asset.id}, shotIndex: ${ref.shotIndex}）`,
+    };
+  }
+  if (detail.transcript.status !== 'done') return;
+  const segment = detail.transcript.result.segments[ref.segmentIndex];
+  if (!segment) return;
+  const text = clean(segment.text);
+  const chars = Array.from(text);
+  const excerpt = chars.length > 60 ? chars.slice(0, 60).join('') + '…' : text;
+  return {
+    label: promptReferenceLabel(ref, text),
+    line: `台词「${excerpt}」，出自素材「${name}」${interval(segment)}（assetId: ${asset.id}, segmentIndex: ${ref.segmentIndex}）`,
+  };
+}
+
+/** 保留首次出现顺序。已删除或缓存失效的项同时从提示和用户消息剔除，不信任客户端标签。 */
+export function resolvePromptReferences(
+  input: PromptReference[],
+  source: ReferenceSource,
+  key?: string,
+) {
+  const seen = new Set<string>();
+  const references: PromptReference[] = [];
+  const lines: string[] = [];
+  for (const ref of input) {
+    const id = promptReferenceKey(ref);
+    // 标识必须原样可寻址，含凭据时不能将其原文落库，也不能发送替换后的无效标识。
+    if (seen.has(id) || (key && redactBuiltinText(id, key) !== id)) continue;
+    seen.add(id);
+    const resolved = resolveOne(ref, source, key);
+    if (!resolved) continue;
+    references.push({ ...ref, label: resolved.label });
+    lines.push('- ' + resolved.line);
+  }
+  const text = lines.length ? redactBuiltinText('【用户引用】\n' + lines.join('\n'), key) : '';
+  return { references, text };
+}

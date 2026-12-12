@@ -2,7 +2,13 @@ import { Link } from 'react-router';
 import { BUILTIN_DISCLOSURE } from './BuiltinDirectorSettings';
 import { Button, Icon, TextArea } from '../../shared/ui';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
+import type { useDirectorComposer } from './useDirectorComposer';
+import { ReferenceChips } from './ReferenceChips';
+import {
+  MAX_PROMPT_REFERENCES,
+  type CanvasSelectionContext,
+  type WorkbenchSnapshot,
+} from '@linetest/contracts';
 import {
   AiChat02Icon,
   ArrowDown01Icon,
@@ -74,6 +80,7 @@ const CONNECTION_LABELS = {
 };
 
 interface Props {
+  composer?: ReturnType<typeof useDirectorComposer>;
   snapshot: WorkbenchSnapshot;
   send: Send;
   clip?: ClipView | undefined;
@@ -108,6 +115,7 @@ function CopyMessageButton({ text }: { text: string }) {
 
 /** 参考 T3 Code 聊天面板布局：极简顶栏、无噪点消息流、底部圆角悬浮输入卡与内嵌通道/发送区。 */
 function ConversationPanel({
+  composer,
   snapshot,
   send,
   selection,
@@ -253,7 +261,17 @@ function ConversationPanel({
   const builtin = headerAgentId === 'builtin';
   const missingKey = builtin && !snapshot.builtinDirector?.apiKeyConfigured;
   const needsDisclosure = builtin && !snapshot.builtinDisclosureAccepted;
+  const focusRequest = composer?.focusRequest ?? 0;
+  const focused = useRef(0);
+  useLayoutEffect(() => {
+    if (!busy && focusRequest !== focused.current) {
+      composerInput.current?.focus();
+      focused.current = focusRequest;
+    }
+  }, [busy, focusRequest]);
+  const tooMany = (composer?.references.length ?? 0) > MAX_PROMPT_REFERENCES;
   const canSend =
+    !tooMany &&
     !missingKey &&
     !needsDisclosure &&
     !busy &&
@@ -278,6 +296,7 @@ function ConversationPanel({
     const fromDraft = source === 'draft';
     const text = formatDirectorPrompt(rawText, fromDraft ? directorStyle : undefined);
     if (
+      (fromDraft && tooMany) ||
       missingKey ||
       needsDisclosure ||
       !text ||
@@ -293,8 +312,15 @@ function ConversationPanel({
     setSending(true);
     scrollToBottom('auto');
     try {
-      const sent = await send({ type: 'send_prompt', text, ...(ctx ? { selection: ctx } : {}) });
+      const references = fromDraft ? composer?.references : undefined;
+      const sent = await send({
+        type: 'send_prompt',
+        text,
+        ...(ctx ? { selection: ctx } : {}),
+        ...(references?.length ? { references } : {}),
+      });
       if (sent && fromDraft) {
+        composer?.sent();
         setDraft('');
         setDraftPlaceholder(undefined);
         if (ctx && latestSelection.current === ctx) clearSelection();
@@ -509,6 +535,7 @@ function ConversationPanel({
                     <section key={block.id} className={cards.message} data-role="user">
                       <div className={cards.messageBody}>
                         <div className={cards.userBubble}>
+                          <ReferenceChips references={block.references} />
                           <ChatMarkdown
                             text={userText}
                             variant="bubble"
@@ -705,6 +732,16 @@ function ConversationPanel({
               </div>
             )}
 
+            {composer && (
+              <ReferenceChips
+                references={composer.references}
+                selectedKeys={composer.selectedKeys}
+                remove={composer.remove}
+              />
+            )}
+            {tooMany && (
+              <span role="alert">每次最多引用 {MAX_PROMPT_REFERENCES} 项，请移除多余引用。</span>
+            )}
             <TextArea
               ref={composerInput}
               className={s.composerInput}

@@ -1306,3 +1306,33 @@ it('折叠修改卡在拒绝或接受其中一张后保持原创建顺序，绝�
   expect(m2).toBeGreaterThan(m1);
   expect(m3).toBeGreaterThan(m2);
 });
+
+it('历史用户气泡只读展示引用名，正文及悬停信息均不含引用标识', () => {
+  const snapshot = fixture('base');
+  const html = renderDirector({
+    ...snapshot,
+    session: {
+      ...snapshot.session,
+      messages: [
+        {
+          id: 'message',
+          role: 'user',
+          items: [{ kind: 'text', text: '保留这句' }],
+          references: [
+            {
+              kind: 'transcript',
+              assetId: 'private-source',
+              segmentIndex: 53,
+              label: '“第一句话”',
+            },
+            { kind: 'clip', clipId: 'private-clip', label: '片头' },
+          ],
+        },
+      ],
+    },
+  });
+  expect(html).toContain('aria-label="用户引用"');
+  expect(html).toContain('title="“第一句话”"');
+  expect(html).toContain('title="片头"');
+  expect(html).not.toMatch(/private-source|private-clip|segmentIndex|移除引用/);
+});

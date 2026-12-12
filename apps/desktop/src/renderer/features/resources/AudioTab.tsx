@@ -30,6 +30,7 @@ import { addEffect, EFFECT_NAMES } from './clip-factory';
 import { AssetAnalysisBadge, AssetAnalysisDetail } from './AssetAnalysis';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { useAudioPreview } from './useAudioPreview';
+import { ReferenceButton } from './ReferenceButton';
 import s from './AudioTab.module.css';
 
 type AudioCategory = 'music' | 'voice';
@@ -510,6 +511,11 @@ export function AudioTab({
                       </span>
                     </div>
                   </div>
+                  <ReferenceButton
+                    target={{ kind: 'asset', assetId: asset.id }}
+                    text={fileName}
+                    name={'素材 ' + title}
+                  />
                   <PreviewButton
                     preview={preview}
                     itemKey={'asset:' + asset.id}

@@ -23,7 +23,9 @@ function SearchGroup({
   const transcript = result.detail.transcript;
   const lines =
     transcript.status === 'done'
-      ? transcript.segments.filter((line) => normalizeTranscriptText(line.text).includes(needle))
+      ? transcript.segments.flatMap((line, segmentIndex) =>
+          normalizeTranscriptText(line.text).includes(needle) ? [{ ...line, segmentIndex }] : [],
+        )
       : [];
   if (!lines.length) return null;
   return (

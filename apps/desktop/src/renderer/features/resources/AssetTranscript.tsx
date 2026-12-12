@@ -7,6 +7,7 @@ import {
 import { insertClipNonOverlapping, timecode, trackRanges } from '../../shared/model';
 import { Button } from '../../shared/ui';
 import type { ResourcePanelProps } from './ResourcePanel';
+import { ReferenceButton } from './ReferenceButton';
 import s from './AssetAnalysis.module.css';
 
 type TranscriptLine = Extract<
@@ -24,7 +25,7 @@ export function TranscriptLines({
   tick,
   send,
   lines,
-}: AssetEditProps & { lines: TranscriptLine[] }) {
+}: AssetEditProps & { lines: (TranscriptLine & { segmentIndex?: number })[] }) {
   const kind = mediaTrackKind(asset.kind);
   const track = view.work.tracks.find((item) => item.kind === kind);
   function insert(line: TranscriptLine) {
@@ -65,9 +66,18 @@ export function TranscriptLines({
   }
   return (
     <ul className={s.lines}>
-      {lines.map((line) => (
+      {lines.map((line, index) => (
         <li key={line.startTick}>
           <time>{timecode(line.startTick)}</time>
+          <ReferenceButton
+            target={{
+              kind: 'transcript',
+              assetId: asset.id,
+              segmentIndex: line.segmentIndex ?? index,
+            }}
+            text={line.text}
+            name={'台词 第 ' + ((line.segmentIndex ?? index) + 1) + ' 句'}
+          />
           <Button
             size="xs"
             variant="subtle"

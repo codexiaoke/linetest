@@ -100,8 +100,34 @@ export class AcpPolicy {
       return 'deny';
     }
   }
+  /**
+   * Codex 常只上报 command 和 cwd。尽力拦截命令里明示的受保护路径，无法识别动态拼接的路径，
+   * 因此即使工作目录合法，普通命令也必须由用户逐次确认。没有命令的 MCP 请求仍按档位处理。
+   */
+  private codexCommand(input: unknown): 'confirm' | 'deny' | undefined {
+    if (!input || typeof input !== 'object') return;
+    const command: unknown = Reflect.get(input, 'command');
+    const args: unknown = Reflect.get(input, 'args');
+    if (typeof command !== 'string' && !Array.isArray(command)) return;
+    const text = [command, args]
+      .flat()
+      .filter((part) => typeof part === 'string')
+      .join(' ');
+    if (/(?:^|[^\w.-])(?:linetest\.json|\.linetest|\.pi)(?![\w.-])/iu.test(text)) return 'deny';
+    // 带引号的绝对路径按整体校验，避免含空格的作品目录被截成外部父目录。
+    const words = text.matchAll(/(["'])((?:[a-z]:)?[\\/].*?)\1|[^\s"'`=<>|&;(),]+/giu);
+    for (const word of words) {
+      const part = word[2] ?? word[0];
+      if (!isAbsolute(part) && !/^(?:~|\.\.)[\\/]/u.test(part)) continue;
+      if (this.decide('execute', part) === 'deny') return 'deny';
+    }
+    return 'confirm';
+  }
   /** 收集结构化编辑中所有声明的路径；批量操作只要有一项越界便整体拒绝。 */
-  permission(call: ToolCallUpdate): { decision: 'ask' | 'allow' | 'deny'; staging: string[] } {
+  permission(
+    call: ToolCallUpdate,
+    isCodex = false,
+  ): { decision: 'ask' | 'confirm' | 'allow' | 'deny'; staging: string[] } {
     const deny = { decision: 'deny' as const, staging: [] };
     if (call.kind === 'delete' || call.kind === 'move') return deny;
     const paths = pathsOf(call);
@@ -115,6 +141,10 @@ export class AcpPolicy {
             : 'sensitive';
     const decisions = (paths.length ? paths : [undefined]).map((path) => this.decide(action, path));
     if (decisions.includes('deny')) return deny;
+    if (isCodex && action !== 'write') {
+      const decision = this.codexCommand(call.rawInput);
+      if (decision) return { decision, staging: [] };
+    }
     if (decisions.includes('ask')) return { decision: 'ask', staging: [] };
     const staging = action === 'write' ? paths.map((path) => this.file('write', path)) : [];
     // 已存在的暂存字节可能被待审卡引用，新提案使用独立文件名。

@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import {
   AGENT_PRESETS,
   BUILTIN_DIRECTOR,
@@ -50,6 +50,11 @@ export interface AgentChannelCatalogOptions {
   probeAgent?: (agent: PreferredAgent, signal: AbortSignal) => Promise<SessionConfigItem[]>;
 }
 
+/** 预设和自定义启动命令沿用同一套 Codex 识别规则，避免预热前后暴露不同的配置项。 */
+export function isCodexAgent(id: string, command: string): boolean {
+  return id === 'codex' || /^codex-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(command));
+}
+
 /** 上次选中的内置预设通道在本机已不存在（且本机另有可用通道）时，应回落为自动探测。 */
 export function isMissingPresetAgent(
   preferred: PreferredAgent | null,
@@ -90,6 +95,15 @@ export class AgentChannelCatalog {
     const diskCache = this.store.read();
     // 兼容旧版 config.json 中的 agentConfigCache，同时以独立 agent-cache.json 为主缓存。
     this.cache = { ...diskCache, configs: { ...options.legacyConfigs, ...diskCache.configs } };
+    // 预热和跨通道列表直接消费缓存。按 agentCacheKey 的前两段识别尚未探测的自定义通道。
+    let staleModeOnDisk = false;
+    for (const [key, items] of Object.entries(this.cache.configs)) {
+      const [id = '', command = ''] = key.split('\0', 2);
+      if (!isCodexAgent(id, command) || !items.some((o) => o.id === 'mode')) continue;
+      this.cache.configs[key] = items.filter((o) => o.id !== 'mode');
+      staleModeOnDisk ||= key in diskCache.configs;
+    }
+    if (staleModeOnDisk) this.writeCache(this.cache);
     if (options.autoConnect && this.cache.detectedAgents.length > 0) {
       this.detected = this.cache.detectedAgents;
     }
@@ -241,7 +255,10 @@ export class AgentChannelCatalog {
         ? this.options.probeAgent(agent, this.options.shutdown)
         : probeAgentConfigs(agent, this.options.shutdown, 15_000, this.resolution()));
       if (this.options.isClosed() || !fresh.length) return;
-      const merged = mergeCachedSelection(fresh, this.cache.configs[key]);
+      const visible = isCodexAgent(agent.id, agent.command)
+        ? fresh.filter((o) => o.id !== 'mode')
+        : fresh;
+      const merged = mergeCachedSelection(visible, this.cache.configs[key]);
       this.saveConfigs(agent, merged);
       this.options.onCatalogRefreshed(agent, merged);
     } catch {

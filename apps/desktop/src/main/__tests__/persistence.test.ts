@@ -105,6 +105,51 @@ describe('磁盘边界', () => {
     symlinkSync(src, join(work, 'scenes/.staging'), 'dir');
     expect(policy.decide('write', 'scenes/.staging/new.ts')).toBe('deny');
   });
+  it('Codex 命令逐次确认，明示清单、私有目录和作品外路径时硬拒绝，结构化编辑仍按路径审批', () => {
+    const cwd = join(root, 'work files');
+    mkdirSync(cwd);
+    const policy = new AcpPolicy(cwd, [], join(root, 'config.json'));
+    const call = { toolCallId: 'cmd', kind: 'execute' as const };
+    const decision = (command: string, args?: string[]) =>
+      policy.permission({ ...call, rawInput: { command, args, cwd } }, true).decision;
+    for (const command of [
+      'echo x>./linetest.json',
+      'cat ".linetest/index.sqlite"',
+      'cat ~/.linetest/config.json',
+      'ls ~/Documents',
+      'touch ../a.txt',
+      'touch "' + join(root, 'outside.txt') + '"',
+      'touch --reference=' + join(root, 'outside.txt'),
+    ])
+      expect(decision(command)).toBe('deny');
+    expect(decision('touch', ['linetest.json'])).toBe('deny');
+    expect(decision('touch "' + join(cwd, 'a.txt') + '"')).toBe('confirm');
+    expect(decision('touch linetest.json.bak')).toBe('confirm');
+    expect(policy.permission({ ...call, title: 'MCP tool call approval' }, true).decision).toBe(
+      'ask',
+    );
+    const edit = { toolCallId: 'edit', kind: 'edit' as const };
+    expect(
+      policy.permission({ ...edit, locations: [{ path: 'linetest.json' }] }, true).decision,
+    ).toBe('deny');
+    expect(
+      policy.permission({ ...edit, locations: [{ path: 'scenes/.staging/test.tsx' }] }, true),
+    ).toEqual({ decision: 'allow', staging: [join(cwd, 'scenes/.staging/test.tsx')] });
+  });
+  it('旧对话只剩通道名时不续接，含 NUL 和中文参数的完整旧键按原值读回', () => {
+    const repo = WorkRepository.create(join(root, 'work'), basicDomain.create('旧对话', '16:9'));
+    try {
+      const log = new SessionLog(repo.index, () => {});
+      log.createConversation();
+      log.saveSession('old', 'codex');
+      expect(log.savedSession()).toBeUndefined();
+      const agentKey = 'codex\0codex-acp\0--profile\0配置一';
+      log.saveSession('saved', agentKey);
+      expect(log.savedSession()).toEqual({ sessionId: 'saved', agentKey });
+    } finally {
+      repo.close();
+    }
+  });
   it('仓库校验正式清单，转正时防重名覆盖、多文件回滚，删除索引后自动重建出处和素材引用', () => {
     const directory = join(root, 'work');
     const work: WorkDocument = basicDomain.create('合成作品', '16:9');

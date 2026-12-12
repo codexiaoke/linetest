@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
-import { it, expect, vi } from 'vitest';
+import { it, expect, onTestFinished, vi } from 'vitest';
 import { agentCacheKey, VideoToolSchemas, type WorkbenchSnapshot } from '@linetest/contracts';
 import { AppConfigStore } from '../config-store.js';
 import { AgentCacheStore } from '../agent-cache-store.js';
@@ -40,16 +40,31 @@ const option = {
   ],
   currentValue: 'a',
 };
+// 权限用例只握手和记录宿主回包，不启动工具桥子进程，也不实际执行命令。
+const testMode = process.argv.includes('--test-mode');
+const mode = {
+  id: 'mode', name: '模式', type: 'select',
+  options: ['read-only', 'agent', 'agent-full-access'].map(value => ({ value, name: value })),
+  currentValue: process.argv.includes('--readonly') ? 'read-only' : 'agent',
+};
+const record = line => writeFileSync(join(cwd, 'calls.txt'), line + '\n', { flag: 'a' });
+const notifyOptions = client => client.notify('session/update', {
+  sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [mode, option] },
+});
 const app = agent()
   .onRequest('initialize', ({ params }) => {
     if (!params.clientCapabilities?.fs?.writeTextFile) throw Error('宿主未声明文件代理');
     return {
       protocolVersion: PROTOCOL_VERSION,
-      agentCapabilities: { promptCapabilities: { image: true } },
+      agentCapabilities: { promptCapabilities: { image: true }, loadSession: testMode },
     };
   })
   .onRequest('session/new', async ({ params }) => {
     cwd = params.cwd;
+    if (testMode) {
+      record('new');
+      return { sessionId, configOptions: process.argv.includes('--no-mode') ? [option] : [mode, option] };
+    }
     const wrapper = process.env.PI_ACP_PI_COMMAND;
     let spec = params.mcpServers[0];
     let env, pi;
@@ -129,11 +144,49 @@ const app = agent()
     if (process.argv.includes('--fail-session')) throw Error('合成握手失败');
     return { sessionId, configOptions: [option] };
   })
-  .onRequest('session/set_config_option', ({ params }) => ({
-    configOptions: [{ ...option, currentValue: params.value }],
-  }))
+  .onRequest('session/load', async ({ params, client }) => {
+    cwd = params.cwd;
+    record('load');
+    await notifyOptions(client);
+    return { configOptions: [mode, option] };
+  })
+  .onRequest('session/set_config_option', async ({ params, client }) => {
+    if (!testMode) return { configOptions: [{ ...option, currentValue: params.value }] };
+    record(params.configId + '=' + params.value);
+    if (params.configId === 'mode' && process.argv.includes('--refuse'))
+      throw Error('synthetic-secret');
+    if (params.configId === 'mode' && process.argv.includes('--slow'))
+      await new Promise(resolve => setTimeout(resolve, 100));
+    const target = params.configId === 'mode' ? mode : option;
+    target.currentValue = params.value;
+    // 真实 codex-acp 在请求回包前先发配置通知。
+    await notifyOptions(client);
+    return { configOptions: [mode, option] };
+  })
   .onRequest('session/prompt', async ({ params, client }) => {
     const text = params.prompt[0].text;
+    if (testMode) {
+      record('prompt:' + mode.currentValue);
+      if (text === '切模式') {
+        mode.currentValue = 'agent';
+        await notifyOptions(client);
+      }
+      if (text.startsWith('执行 ')) {
+        const reply = await client.request('session/request_permission', {
+          sessionId,
+          toolCall: {
+            toolCallId: 'exec-' + ++count, kind: 'execute',
+            rawInput: { command: text.slice(3), cwd },
+          },
+          options: [
+            { kind: 'allow_once', name: '允许', optionId: 'allow' },
+            { kind: 'reject_once', name: '拒绝', optionId: 'deny' },
+          ],
+        });
+        record('reply:' + reply.outcome.optionId);
+      }
+      return { stopReason: 'end_turn' };
+    }
     if (text === '读取私有会话作品') {
       const outline = await request('tools/call', { name: 'get_work_outline', arguments: {} });
       if (JSON.parse(outline.content[0].text).title !== '合成工程') throw Error('未连接到当前作品');
@@ -779,3 +832,207 @@ await conn.closed;
     rmSync(root, { recursive: true, force: true });
   }
 }, 40000);
+
+function modeFixture(id = 'codex', script = 'agent.mjs', ...flags: string[]) {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-acp-mode-')));
+  const directory = join(root, 'work');
+  const command = join(root, script);
+  writeFileSync(
+    command,
+    agentScript.replace('ACP_SDK', import.meta.resolve('@agentclientprotocol/sdk')),
+  );
+  const agent = { id, command, args: ['--test-mode', ...flags] };
+  const key = agentCacheKey(agent);
+  const config = new AppConfigStore(join(root, 'config'));
+  const store = new AgentCacheStore(config.configDir);
+  config.write({ ...config.read(), preferredAgent: agent });
+  vi.stubEnv('CODEX_PATH', process.execPath);
+  const hosts: WorkbenchHostController[] = [];
+  onTestFinished(async () => {
+    for (const host of hosts) await host.close();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const start = (autoConnectAgent = false) => {
+    const host = new WorkbenchHostController({
+      config,
+      autoConnectAgent,
+      probeAgent: async () => [cachedMode, cachedModel],
+    });
+    hosts.push(host);
+    return host;
+  };
+  const create = { type: 'create_work', directory, title: '权限测试' };
+  const calls = () => readFileSync(join(directory, 'calls.txt'), 'utf8').trim().split('\n');
+  return { start, create, calls, key, config, store, agent };
+}
+
+const cachedMode = {
+  kind: 'session_config' as const,
+  id: 'mode',
+  label: '模式',
+  value: 'agent-full-access',
+  options: [{ id: 'agent-full-access', label: '完全访问' }],
+};
+const cachedModel = {
+  kind: 'session_config' as const,
+  id: 'model',
+  label: '模型',
+  value: 'b',
+  options: [
+    { id: 'a', label: 'A' },
+    { id: 'b', label: 'B' },
+  ],
+};
+
+it('Codex 新建和恢复会话先设只读，再恢复模型，旧缓存和配置通知都不暴露模式', async () => {
+  const f = modeFixture();
+  f.store.write({ ...f.store.read(), configs: { [f.key]: [cachedMode, cachedModel] } });
+  const first = f.start(true);
+  expect(f.store.read().configs[f.key]).toEqual([cachedModel]);
+  await first.dispatch(f.create);
+  expect(first.getSnapshot().session.configOptions).toEqual([cachedModel]);
+  await vi.waitFor(() => expect(first.getSnapshot().session.connection.status).toBe('ready'), {
+    timeout: 10000,
+  });
+  expect(f.calls()).toEqual(['new', 'mode=read-only', 'model=b']);
+  expect(first.getSnapshot().agentConfigs[f.key]).toEqual([cachedModel]);
+  expect(f.store.read().configs[f.key]).toEqual([cachedModel]);
+  await first.close();
+
+  const next = f.start();
+  await next.dispatch({ type: 'open_work', directory: f.create.directory });
+  await next.dispatch({ type: 'send_prompt', text: '继续' });
+  expect(f.calls().slice(3)).toEqual(['load', 'mode=read-only', 'model=b', 'prompt:read-only']);
+  await expect(
+    next.dispatch({ type: 'set_session_config', id: 'mode', value: 'agent' }),
+  ).rejects.toThrow();
+  await next.dispatch({ type: 'set_session_config', id: 'model', value: 'a' });
+  expect(f.calls().slice(6)).toEqual(['prompt:read-only', 'model=a']);
+  expect(next.getSnapshot().session.configOptions).toEqual([{ ...cachedModel, value: 'a' }]);
+  expect(f.store.read().configs[f.key]).toEqual([{ ...cachedModel, value: 'a' }]);
+});
+
+it('自定义 codex-acp 已只读时不重复设置，回合中自行切换后恢复只读', async () => {
+  const f = modeFixture('local', 'codex-acp.mjs', '--readonly', '--slow');
+  const host = f.start();
+  await host.dispatch(f.create);
+  await host.dispatch({ type: 'send_prompt', text: '切模式' });
+  await host.dispatch({ type: 'send_prompt', text: '继续' });
+  expect(f.calls()).toEqual(['new', 'prompt:read-only', 'mode=read-only', 'prompt:read-only']);
+  expect(host.getSnapshot().session.configOptions.map((o) => o.id)).toEqual(['model']);
+});
+
+it('重开已有对话时按完整通道键续接，同 ID 不同启动参数必须新建会话', async () => {
+  const f = modeFixture('codex', '合成适配器.mjs', '--profile', '配置一');
+  const first = f.start();
+  await first.dispatch(f.create);
+  await first.dispatch({ type: 'create_conversation' });
+  await first.dispatch({ type: 'send_prompt', text: '开始' });
+  await first.close();
+
+  const open = { type: 'open_work', directory: f.create.directory };
+  const second = f.start();
+  await second.dispatch(open);
+  await second.dispatch({ type: 'send_prompt', text: '继续' });
+  expect(f.calls().slice(3)).toEqual(['load', 'mode=read-only', 'prompt:read-only']);
+  await second.close();
+
+  f.config.write({
+    ...f.config.read(),
+    preferredAgent: { ...f.agent, args: ['--test-mode', '--profile', '配置二'] },
+  });
+  const third = f.start();
+  await third.dispatch(open);
+  await third.dispatch({ type: 'send_prompt', text: '另一通道' });
+  expect(f.calls().slice(6)).toEqual(['new', 'mode=read-only', 'prompt:read-only']);
+});
+
+it('Codex 未声明模式时不发送设置请求', async () => {
+  const f = modeFixture('codex', 'agent.mjs', '--no-mode');
+  const host = f.start();
+  await host.dispatch(f.create);
+  await host.dispatch({ type: 'send_prompt', text: '继续' });
+  expect(f.calls()).toEqual(['new', 'prompt:agent']);
+  expect(host.getSnapshot().session.messages.some((m) => m.role === 'system')).toBe(false);
+});
+
+it('Codex 设置只读失败时仅记录固定提示，保留可用连接', async () => {
+  const f = modeFixture('codex', 'agent.mjs', '--refuse');
+  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const host = f.start();
+  await host.dispatch(f.create);
+  await host.dispatch({ type: 'send_prompt', text: '继续' });
+  expect(host.getSnapshot().session.connection.status).toBe('ready');
+  expect(f.calls()).toEqual(['new', 'mode=read-only', 'prompt:agent']);
+  const warning = '没能把 Codex 切到只读模式，它可能会直接运行本机命令。';
+  expect(warn).toHaveBeenCalledWith(warning);
+  expect(host.getSnapshot().session.messages[0]).toMatchObject({
+    role: 'system',
+    items: [{ kind: 'text', text: warning }],
+  });
+  expect(JSON.stringify([warn.mock.calls, host.getSnapshot().session])).not.toContain(
+    'synthetic-secret',
+  );
+});
+
+it('旧版缓存和后台探测滤除 Codex 模式，跨通道切换也不能写入模式，其他通道保持原行为', async () => {
+  const f = modeFixture('other');
+  const codex = { id: 'local', command: join(f.config.configDir, 'codex-acp.mjs'), args: [] };
+  const key = agentCacheKey(codex);
+  f.config.write({ ...f.config.read(), agentConfigCache: { [key]: [cachedMode] } });
+  const host = f.start();
+  expect(host.getSnapshot().agentConfigs[key]).toEqual([]);
+  await host.dispatch(f.create);
+  await host.dispatch({ type: 'refresh_agent_catalog', agent: codex });
+  expect(host.getSnapshot().agentConfigs[key]).toEqual([cachedModel]);
+  expect(f.store.read().configs[key]).toEqual([cachedModel]);
+  await expect(
+    host.dispatch({
+      type: 'set_session_config',
+      agent: codex,
+      id: 'mode',
+      value: 'agent-full-access',
+    }),
+  ).rejects.toThrow();
+  expect(host.getSnapshot().preferredAgent).toEqual(f.agent);
+  await host.dispatch({ type: 'set_agent_permission_mode', mode: 'auto' });
+  await host.dispatch({ type: 'send_prompt', text: '执行 touch linetest.json' });
+  await host.dispatch({ type: 'set_session_config', id: 'mode', value: 'agent-full-access' });
+  expect(f.calls()).toEqual(['new', 'prompt:agent', 'reply:allow', 'mode=agent-full-access']);
+  expect(f.store.read().configs[f.key]?.[0]?.id).toBe('mode');
+});
+
+it.each(['approval_required', 'auto_accept_edits', 'auto', 'full_access'])(
+  'Codex 在 %s 档仍逐次确认命令，明确的清单路径直接拒绝',
+  async (mode) => {
+    const f = modeFixture();
+    const host = f.start();
+    await host.dispatch(f.create);
+    await host.dispatch({ type: 'set_agent_permission_mode', mode });
+    const cards = () =>
+      host
+        .getSnapshot()
+        .session.messages.flatMap((m) => m.items)
+        .filter((i) => i.kind === 'permission');
+    const pending = host.dispatch({ type: 'send_prompt', text: '执行 touch a.txt' });
+    await Promise.race([
+      pending,
+      vi.waitFor(() => expect(cards()).toHaveLength(1), { timeout: 10000 }),
+    ]);
+    const card = cards()[0];
+    if (!card) throw Error('缺少命令权限卡');
+    expect(card.description).toContain('touch a.txt');
+    await host.dispatch({
+      type: 'permission_response',
+      requestId: card.requestId,
+      optionId: 'allow',
+    });
+    await pending;
+    expect(f.calls().at(-1)).toBe('reply:allow');
+    await host.dispatch({ type: 'send_prompt', text: '执行 touch linetest.json' });
+    expect(f.calls().at(-1)).toBe('reply:deny');
+    expect(cards()).toHaveLength(1);
+  },
+);

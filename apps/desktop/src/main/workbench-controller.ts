@@ -96,7 +96,11 @@ import {
 } from './speech-recognition.js';
 import { resolveSavedSpeechRecognitionConfig } from './speech-recognition-config.js';
 import { SpeechService, withoutSpeechProfile, withSavedSpeechProfile } from './speech-service.js';
-import { AgentChannelCatalog, isMissingPresetAgent } from './agent-channel-catalog.js';
+import {
+  AgentChannelCatalog,
+  isCodexAgent,
+  isMissingPresetAgent,
+} from './agent-channel-catalog.js';
 import { AssetAnalysisService } from './asset-analysis-service.js';
 import { WorkMediaSession } from './work-media-session.js';
 import {
@@ -2005,6 +2009,10 @@ export class WorkbenchHostController {
       case 'set_session_config': {
         const targetAgent = req.agent;
         const active = this.agents.effectiveAgent();
+        // 跨通道切换会先写目标缓存，不经过当前 ACP 连接的配置校验。
+        const target = targetAgent ?? active;
+        if (req.id === 'mode' && target && isCodexAgent(target.id, target.command))
+          throw new Error('Codex 的只读模式由 Linetest 管理');
         const switching =
           Boolean(targetAgent) &&
           (!active || agentCacheKey(targetAgent as PreferredAgent) !== agentCacheKey(active));

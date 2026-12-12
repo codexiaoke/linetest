@@ -415,6 +415,41 @@ function webCodecsRasterizer(transparentFrame?: number) {
   return { capture, dispatch, rasterizer };
 }
 
+it('即使启用画布直出，全幅 HTML 也逐帧经截图合成送入 WebCodecs', async () => {
+  const root = temporary();
+  mkdirSync(join(root, 'scenes'));
+  const path = 'scenes/demo.ts';
+  writeFileSync(
+    join(root, path),
+    `
+    export function renderFrame({localFrame}) {
+      return '<div style="width:100%;height:100%;background:white">界面' + localFrame + '</div>';
+    }`,
+  );
+  const work = coreDomain.create('界面导出', '16:9');
+  work.tracks[0]?.clips.push(
+    clip('ui', { kind: 'custom_scene', runtime: 'html', path, props: {} }, 0, 6000),
+  );
+  const { capture, dispatch, rasterizer } = webCodecsRasterizer();
+  await exportWorkToMp4(
+    work,
+    { ...preset, fps: work.fps, preferFastCanvasEncode: true },
+    join(root, 'out.mp4'),
+    new AbortController().signal,
+    () => {},
+    root,
+    { ffmpegPath: join(root, 'missing'), rasterizer },
+  );
+  expect(capture).toHaveBeenCalledTimes(3);
+  for (const [index, [html]] of capture.mock.calls.entries()) {
+    expect(html).toContain('<foreignObject');
+    expect(html).toContain('界面' + index);
+    expect(html).not.toContain('data-surface-runtime');
+  }
+  expect(dispatch.mock.calls.filter(([method]) => method === 'addVideoFrame')).toHaveLength(3);
+  expect(dispatch.mock.calls.map(([method]) => method)).not.toContain('addSurfaceVideoFrame');
+});
+
 it.each([
   { preferFastCanvasEncode: undefined, transparentFrame: undefined },
   { preferFastCanvasEncode: undefined, transparentFrame: 2 },

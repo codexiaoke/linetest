@@ -93,10 +93,11 @@ export function useCustomSceneSources(
   }, [bridge]);
 
   const signature = `${revision}:${JSON.stringify(paths)}`;
-  const [loaded, setLoaded] = useState<{ signature: string; sources: CustomSceneSources }>({
-    signature: '0:[]',
-    sources: {},
-  });
+  const [loaded, setLoaded] = useState<{
+    bridge: SceneBridge;
+    signature: string;
+    sources: CustomSceneSources;
+  }>();
 
   const syncSources = useMemo<CustomSceneSources | undefined>(() => {
     void revision;
@@ -126,7 +127,7 @@ export function useCustomSceneSources(
         }
       }),
     ).then(() => {
-      if (active) setLoaded({ signature, sources: next });
+      if (active) setLoaded({ bridge, signature, sources: next });
     });
     return () => {
       active = false;
@@ -134,6 +135,7 @@ export function useCustomSceneSources(
   }, [bridge, signature, syncSources, report]);
 
   if (syncSources) return { sources: syncSources, pending: false };
-  if (loaded.signature === signature) return { sources: loaded.sources, pending: false };
+  if (loaded && loaded.bridge === bridge && loaded.signature === signature)
+    return { sources: loaded.sources, pending: false };
   return { sources: {}, pending: Boolean(bridge && paths.length > 0) };
 }

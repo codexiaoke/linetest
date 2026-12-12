@@ -128,7 +128,12 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
     () => (key ? new CaptureBridge(bridge, report) : undefined),
     [key, bridge, report],
   );
-  const sceneBridge = useMemo(() => (key ? new SceneBridge(bridge) : undefined), [key, bridge]);
+  // 拒绝或撤回后，新卡可复用同一暂存文件名。源码缓存只在同一作品的同一张试看卡内有效。
+  const sceneKey = snapshot?.view.status === 'preview' ? key + ':' + snapshot.view.cardId : key;
+  const sceneBridge = useMemo(
+    () => (sceneKey ? new SceneBridge(bridge) : undefined),
+    [sceneKey, bridge],
+  );
   const audioPreview = useMemo(() => new AudioPreviewBridge(bridge), [bridge]);
   const coverBridge = useMemo(() => new CoverBridge(bridge), [bridge]);
   useEffect(() => () => coverBridge.dispose(), [coverBridge]);

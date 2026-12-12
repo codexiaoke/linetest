@@ -7,6 +7,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import type { CaptureState, DesktopBridgeApi, WorkbenchSnapshot } from '@linetest/contracts';
 import type { MenuItemConstructorOptions, NotificationConstructorOptions } from 'electron';
 import { fixture } from '../../renderer/shared/testing/fixture.js';
+import type { WorkbenchHostController } from '../workbench-controller.js';
 import { pcm16ToWav } from '../speech-gateway.js';
 
 const idle = fixture('empty');
@@ -19,6 +20,8 @@ const captureTarget = {
 function captureSnapshot(capture: CaptureState): WorkbenchSnapshot {
   return { ...idle, capture };
 }
+
+type DesktopOptions = NonNullable<ConstructorParameters<typeof WorkbenchHostController>[0]>;
 
 type SubscribeDesktopAction = (listener: (action: string) => void) => () => void;
 
@@ -164,15 +167,15 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
   }
   const showItemInFolder = vi.fn();
   const openPath = vi.fn<(directory: string) => Promise<string>>().mockResolvedValue('');
-  const hostOptions =
-    vi.fn<(options: { openPathInExplorer(path: string): Promise<void> }) => void>();
+  const hostOptions = vi.fn<(options: DesktopOptions) => void>();
+  const showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
   vi.doMock('electron', () => ({
     app,
     BrowserWindow,
     nativeTheme: new EventEmitter(),
     protocol: { registerSchemesAsPrivileged },
     session: { fromPartition },
-    dialog: {},
+    dialog: { showMessageBox },
     globalShortcut: { register, unregister },
     screen: { getPrimaryDisplay: () => ({ workArea: { x: 10, y: 20, width: 1000, height: 800 } }) },
     ipcMain: { handle, removeHandler },
@@ -188,7 +191,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
   }));
   vi.doMock('../workbench-controller.js', () => ({
     WorkbenchHostController: class {
-      constructor(options: { openPathInExplorer(path: string): Promise<void> }) {
+      constructor(options: DesktopOptions) {
         hostOptions(options);
       }
       subscribe = subscribe;
@@ -255,6 +258,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     showItemInFolder,
     openPath,
     hostOptions,
+    showMessageBox,
     ipcRenderer,
   };
 }
@@ -498,6 +502,35 @@ function clickTrayItem(
   Reflect.apply(action, undefined, []);
 }
 
+it('中断确认先恢复并聚焦工作台，默认和取消均留下，只有第二个按钮允许切换', async () => {
+  const { app, windows, hostOptions, showMessageBox } = await start(true);
+  const main = [...windows.values()][0];
+  const confirm = hostOptions.mock.lastCall?.[0].confirmInterruptWork;
+  if (!main || !confirm) throw Error('缺少工作台或中断确认回调');
+  main.hide();
+  main.focus.mockClear();
+  const work = { title: '示例', reasons: ['导演正在工作', '正在导出 63%'] };
+  expect(await confirm(work)).toBe('stay');
+  expect(main.isVisible()).toBe(true);
+  expect(main.restore).toHaveBeenCalledBefore(showMessageBox);
+  expect(main.focus).toHaveBeenCalledBefore(showMessageBox);
+  expect(showMessageBox).toHaveBeenCalledExactlyOnceWith(main, {
+    type: 'warning',
+    title: '《示例》还没做完',
+    message: process.platform === 'darwin' ? '《示例》还没做完' : '导演正在工作\n正在导出 63%',
+    detail:
+      process.platform === 'darwin'
+        ? '导演正在工作\n正在导出 63%\n\n切换后这些会被中断，导出和录屏需要重新开始。'
+        : '切换后这些会被中断，导出和录屏需要重新开始。',
+    buttons: ['留下', '中断并切换'],
+    defaultId: 0,
+    cancelId: 0,
+  });
+  showMessageBox.mockResolvedValueOnce({ response: 1 });
+  expect(await confirm(work)).toBe('interrupt');
+  app.quit();
+});
+
 it('关闭时隐藏工作台并保留录屏，应用激活和托盘动作复用现有窗口', async () => {
   const initial = {
     ...fixture('base'),
@@ -545,12 +578,20 @@ it('关闭时隐藏工作台并保留录屏，应用激活和托盘动作复用�
   hud.showInactive.mockClear();
   app.emit('activate');
   app.emit('second-instance');
-  clickTrayItem(staleMenu, '合成作品', '最近作品');
   await Promise.resolve();
   expect(hud.showInactive).toHaveBeenCalledTimes(2);
   expect(main.focus).not.toHaveBeenCalled();
   expect(main.isVisible()).toBe(false);
   expect(dispatch).not.toHaveBeenCalled();
+  // 已展开的旧菜单也交给宿主按点击时的作品状态确认。
+  clickTrayItem(staleMenu, '合成作品', '最近作品');
+  await vi.waitFor(() =>
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({
+      type: 'open_work',
+      directory: '/synthetic/work',
+    }),
+  );
+  dispatch.mockClear();
   click('打开主窗口');
   click('停止录屏');
   click('取消录屏');

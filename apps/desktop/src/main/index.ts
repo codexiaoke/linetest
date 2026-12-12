@@ -29,7 +29,7 @@ import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-re
 import { WorkbenchHostController } from './workbench-controller.js';
 import { agentSearchDirs, inspectAgentAvailability } from './agent-process.js';
 import { NotificationManager } from './notification-manager.js';
-import { canSwitchRecentWork, resolveTrayIconPath, TrayManager } from './tray-manager.js';
+import { resolveTrayIconPath, TrayManager } from './tray-manager.js';
 
 const MAX_ACTIVE_NOTIFICATIONS = 16;
 const NOTIFICATION_TIMEOUT_MS = 30_000;
@@ -228,10 +228,8 @@ function connectDesktopEvents(host: WorkbenchHostController) {
             cancelCapture: () => dispatch({ type: 'cancel_capture' }),
             openRecentWork: (directory) =>
               runDesktopAction(async () => {
-                if (!canSwitchRecentWork(host.getSnapshot())) return;
                 await showOrCreateWorkbench();
-                if (!quitting && canSwitchRecentWork(host.getSnapshot()))
-                  await host.dispatch({ type: 'open_work', directory });
+                if (!quitting) await host.dispatch({ type: 'open_work', directory });
               }),
             checkForUpdates: () => dispatch({ type: 'check_for_updates' }),
             openSettings,
@@ -460,6 +458,24 @@ if (!app.requestSingleInstanceLock()) {
             properties: ['openDirectory', 'createDirectory'],
           });
           return result.canceled ? undefined : result.filePaths[0];
+        },
+        confirmInterruptWork: async ({ title, reasons }) => {
+          const window = await showOrCreateWorkbench();
+          if (quitting || !window || window.isDestroyed()) return 'stay';
+          const heading = `《${title}》还没做完`;
+          const message = reasons.join('\n');
+          const detail = '切换后这些会被中断，导出和录屏需要重新开始。';
+          // macOS 原生对话框不显示标题栏，改用主消息展示作品标题。
+          const result = await dialog.showMessageBox(window, {
+            type: 'warning',
+            title: heading,
+            message: process.platform === 'darwin' ? heading : message,
+            detail: process.platform === 'darwin' ? `${message}\n\n${detail}` : detail,
+            buttons: ['留下', '中断并切换'],
+            defaultId: 0,
+            cancelId: 0,
+          });
+          return result.response === 1 ? 'interrupt' : 'stay';
         },
         confirmTemporaryLocation: async (directory) => {
           const result = await dialog.showMessageBox({

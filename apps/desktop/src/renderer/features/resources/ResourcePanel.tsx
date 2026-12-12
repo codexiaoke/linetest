@@ -53,7 +53,7 @@ const CREATIVE_GROUPS = [
   },
   {
     name: '音频',
-    example: '想换底乐或加音效？告诉导演，例如“底乐换成海边微风，人声出来时压低一点”。',
+    example: '想换底乐或加音效？告诉导演，例如“底乐换成轻快一点的，人声出来时压低一点”。',
     icon: AudioWave01Icon,
     Panel: AudioTab,
   },
@@ -87,7 +87,7 @@ export function ResourcePanel({
   onToggleCollapse,
   ...props
 }: ResourcePanelProps & { collapsed: boolean; onToggleCollapse: () => void }) {
-  const [tab, setTab] = useState<ResourceGroup>(CREATIVE_GROUPS[1]);
+  const [tab, setTab] = useState<ResourceGroup>(CREATIVE_GROUPS[0]);
   const activeButton = useRef<HTMLButtonElement>(null);
   const openNotes = props.view.work.annotations.filter((n) => n.status === 'open').length;
   const unconfirmedLicenses = props.view.work.assets.filter(

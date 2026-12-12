@@ -9,7 +9,7 @@ vi.mock('react/jsx-dev-runtime', { spy: true });
 const examples = new Map([
   ['素材', '素材导入后会自动分析。想用哪段，点「引用」或直接告诉导演。'],
   ['元素', '想加片名、地点邮戳、要点卡？告诉导演，例如“开头加一个地点邮戳，写‘青岛 · 第一天’”。'],
-  ['音频', '想换底乐或加音效？告诉导演，例如“底乐换成海边微风，人声出来时压低一点”。'],
+  ['音频', '想换底乐或加音效？告诉导演，例如“底乐换成轻快一点的，人声出来时压低一点”。'],
   ['字幕', '要改字、重新配音或换字幕样式，引用那一句告诉导演，例如“这句改成……”。'],
   ['特效', '想调色或加特效？告诉导演，例如“全片用通透的胶片调色”。'],
   ['转场', '想换转场？告诉导演，例如“第二段和第三段之间用甩镜转场”。'],
@@ -45,9 +45,9 @@ describe('资源导航轨', () => {
     }
     const allGroups = ['素材', '元素', '音频', '字幕', '特效', '转场', '批注'];
     const initialHtml = draw().html;
-    expect(initialHtml).toContain('<h2>元素</h2>');
+    expect(initialHtml).toContain('<h2>素材</h2>');
     for (const group of allGroups) expect(initialHtml).toContain('>' + group + '</span>');
-    for (const group of ['素材', '音频', '字幕', '特效', '转场', '批注', '元素']) {
+    for (const group of ['元素', '音频', '字幕', '特效', '转场', '批注', '素材']) {
       draw().click(group);
       const { html } = draw();
       expect(html).toContain('<h2>' + group + '</h2>');
@@ -55,7 +55,7 @@ describe('资源导航轨', () => {
       if (group !== '批注') expect(html).toContain(examples.get(group));
       expect(collapsed).toBe(false);
     }
-    draw().click('元素');
+    draw().click('素材');
     expect(draw().html).toMatch(/id="resource-drawer"[^>]*hidden/);
     draw().click('批注');
     expect(collapsed).toBe(false);

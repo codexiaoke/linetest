@@ -33,7 +33,7 @@
 }
 .trackRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(2, 24px);
+  grid-template-columns: minmax(0, 1fr) auto repeat(2, 24px);
   align-items: center;
   gap: 5px;
   padding: 6px 7px;

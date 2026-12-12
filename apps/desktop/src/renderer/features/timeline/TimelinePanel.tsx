@@ -8,7 +8,16 @@ import {
   Slider,
   TransitionGlyph,
 } from '../../shared/ui';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useContext,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useDrag } from '@use-gesture/react';
 import {
   ArrowDown01Icon,
@@ -21,6 +30,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import {
   createMediaClip,
+  promptReferenceLabel,
   TICKS_PER_SECOND,
   type TrackKind,
   type TransitionSpec,
@@ -28,6 +38,7 @@ import {
 } from '@linetest/contracts';
 import {
   activeTake,
+  DirectorComposerContext,
   buildAddEffectCommand,
   buildElementClip,
   clearActiveTimelineDrag,
@@ -338,6 +349,20 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
       }),
     [selectedIds, allClipMap],
   );
+  const composer = useContext(DirectorComposerContext);
+  useLayoutEffect(() => {
+    composer?.setSelectionReferences(
+      selectedClips.map((item) => {
+        const ref = { kind: 'clip', clipId: item.id } as const;
+        return { ...ref, label: promptReferenceLabel(ref, item.title) };
+      }),
+    );
+  }, [composer, selectedClips]);
+  // 主选区与多选集合一起清空，避免最后一枚引用从主选片段回填。
+  const deselect = useCallback(() => {
+    setMultiIds([]);
+    select('');
+  }, [select]);
   const unlockedSelectedCount = selectedClips.filter((c) => !c.locks.locked).length;
   const allSelectedLocked = selectedClips.length > 0 && unlockedSelectedCount === 0;
 
@@ -562,7 +587,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
         }
       } else if (e.key === 'Escape') {
         setContextMenu(null);
-        if (multiIds.length) setMultiIds([]);
+        if (selectedIds.size) deselect();
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -576,7 +601,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
     handleDuplicate,
     handlePasteAt,
     handleSplitAtPlayhead,
-    multiIds.length,
+    deselect,
     select,
     selectedIds.size,
     tick,
@@ -599,7 +624,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
         else next.add(id);
         const list = [...next];
         setMultiIds(list);
-        if (list[0]) select(next.has(id) ? id : list[0]);
+        select(next.has(id) ? id : (list[0] ?? ''));
         return;
       }
       if (event.shiftKey && clip && allClipMap.has(clip.id)) {
@@ -671,20 +696,20 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
         }
         const list = [...hit];
         setMultiIds(list);
-        if (list[0]) select(list[0]);
+        select(list[0] ?? '');
       };
 
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         setMarquee(null);
-        if (!dragging && !additive) setMultiIds([]);
+        if (!dragging && !additive) deselect();
       };
 
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
     },
-    [select, selectedIds],
+    [deselect, select, selectedIds],
   );
 
   const rangesForTrack = useCallback(
@@ -1166,7 +1191,7 @@ export function TimelinePanel({ view, clip, tick, seek, select, onOpenClipSource
             >
               删除 ({unlockedSelectedCount})
             </Button>
-            <Button size="xs" onClick={() => setMultiIds([])}>
+            <Button size="xs" onClick={deselect}>
               取消选择
             </Button>
           </div>

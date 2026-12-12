@@ -120,7 +120,7 @@ export class SessionLog {
   }
 
   /** 开启新一轮对话：持久化用户消息、自动命名新对话并记录本轮 `turnId` 与起始时间戳。 */
-  startTurn(text: string): string {
+  startTurn(text: string, references?: ChatMessage['references']): string {
     const turnId = randomUUID();
     const now = new Date().toISOString();
     const convId = this.ensureConversation(text);
@@ -135,6 +135,7 @@ export class SessionLog {
     const message = ChatMessageSchema.parse({
       id: randomUUID(),
       role: 'user',
+      ...(references?.length ? { references } : {}),
       items: [{ kind: 'text', text, createdAt: now }],
       createdAt: now,
       turnId,

@@ -7,6 +7,9 @@ import {
   type AssetUnderstandingDetail,
   type TalkingHeadPreview,
 } from '@linetest/contracts';
+import { DirectorComposerContext } from '../../../shared/model';
+import { AssetsTab } from '../AssetsTab';
+import { NotesTab } from '../NotesTab';
 import { TalkingHeadPreviewContext } from '../../../shared/state';
 import * as ui from '../../../shared/ui';
 import { TalkingHeadEditor } from '../TalkingHeadEditor';
@@ -456,4 +459,47 @@ it('选句与开关重算预览，过期统计不能启用提交，按当前设�
   empty.click('全选');
   draw();
   expect(read).toHaveBeenLastCalledWith(video.id, { ...options, selectedSegmentIndices: [0, 1] });
+});
+
+it('视觉、音频、批注、镜头和转写引用原始标识，搜索过滤后仍使用素材内的句序号', () => {
+  const props = resourceProps();
+  const view = {
+    ...props.view,
+    work: {
+      ...props.view.work,
+      assets: [video, audio],
+      annotations: [{ id: 'note', atTick: 100, text: '放慢这里', status: 'open' as const }],
+    },
+  };
+  const api = { addReference: vi.fn(), setSelectionReferences: vi.fn() };
+  const draw = (child: React.ReactElement) =>
+    renderActions(<DirectorComposerContext value={api}>{child}</DirectorComposerContext>);
+  draw(<AssetsTab {...props} view={view} />).click('引用素材 采访.webm');
+  draw(<AudioTab {...props} view={view} />).click('引用素材 采访.wav');
+  draw(<NotesTab {...props} view={view} />).click('交给导演 批注 放慢这里');
+  vi.spyOn(understanding, 'useAssetUnderstanding').mockReturnValue({
+    detail: {
+      ...detail,
+      transcript: {
+        status: 'done',
+        segments: [{ startTick: 0, endTick: 30000, text: '开场' }, line],
+      },
+    },
+  });
+  const expanded = draw(<AssetAnalysisDetail {...props} asset={video} analysis={done} />);
+  expanded.click('引用镜头 2');
+  expanded.click('引用台词 第 1 句');
+  vi.mocked(React.useState).mockImplementationOnce(() => ['strasse', vi.fn()]);
+  const results = draw(<TranscriptSearch {...props} view={view} assetAnalysis={{ video: done }} />);
+  expect(results.html).not.toContain('开场');
+  results.click('引用台词 第 2 句');
+  expect(api.addReference.mock.calls).toEqual([
+    [{ kind: 'asset', assetId: 'video', label: '采访.webm' }],
+    [{ kind: 'asset', assetId: 'audio', label: '采访.wav' }],
+    [{ kind: 'annotation', annotationId: 'note', label: '批注：放慢这里' }],
+    [{ kind: 'shot', assetId: 'video', shotIndex: 1, label: '采访.webm · 镜头 2' }],
+    [{ kind: 'transcript', assetId: 'video', segmentIndex: 0, label: '“开场”' }],
+    [{ kind: 'transcript', assetId: 'video', segmentIndex: 1, label: '“' + line.text + '”' }],
+  ]);
+  expect(props.send).not.toHaveBeenCalled();
 });

@@ -4,6 +4,7 @@ import { command, sourceText, tickFrame, timecode } from '../../shared/model';
 import { Badge, Button, FieldLabel, SegmentedControl, Select, TextField } from '../../shared/ui';
 import { primitives as ui } from '../../shared/styles';
 import type { ResourcePanelProps } from './ResourcePanel';
+import { ReferenceButton } from './ReferenceButton';
 import s from './NotesTab.module.css';
 
 const LICENSES = {
@@ -121,6 +122,11 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
                   >
                     {timecode(note.atTick)}
                   </Button>
+                  <ReferenceButton
+                    target={{ kind: 'annotation', annotationId: note.id }}
+                    text={note.text}
+                    name={' 批注 ' + note.text}
+                  />
                   <Button
                     size="xs"
                     aria-pressed={resolved}

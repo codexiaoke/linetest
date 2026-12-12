@@ -1,6 +1,6 @@
 import { Activity, useState, useCallback, useRef, useEffect, useEffectEvent } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
-import { AgentPanel } from '../../features/agent';
+import { AgentPanel, useDirectorComposer } from '../../features/agent';
 import { ResourcePanel } from '../../features/resources';
 import { TimelinePanel } from '../../features/timeline';
 import { PreviewMonitor, frameImage, type PreviewMonitorHandle } from '../../features/preview';
@@ -9,6 +9,7 @@ import { ClipConfigDialog } from './ClipConfigDialog';
 import { ClipSourceDialog } from './ClipSourceDialog';
 import {
   activeTake,
+  DirectorComposerContext,
   type Send,
   type WorkView,
   viewport,
@@ -102,6 +103,10 @@ export function WorkbenchPage({
   const monitor = useRef<PreviewMonitorHandle>(null);
   const frameCount = view.timeline.clips.reduce((end, c) => Math.max(end, c.endFrame), 0);
   const { position, update } = session;
+  const revealDirector = useCallback(() => {
+    if (position.agentCollapsed) update({ agentCollapsed: false });
+  }, [position.agentCollapsed, update]);
+  const composer = useDirectorComposer(revealDirector);
   const setFrame = useCallback((frame: number) => update({ frame }), [update]);
   const frame = Math.min(position.frame, Math.max(0, frameCount - 1));
   const clip = view.work.tracks
@@ -116,7 +121,6 @@ export function WorkbenchPage({
     setCapturing(false);
   }, []);
   function select(id: string, frame?: number) {
-    clearSelection();
     update({ selectedClipId: id });
     if (frame !== undefined) monitor.current?.seek(frame);
   }
@@ -168,7 +172,7 @@ export function WorkbenchPage({
     }
   }
   const tick = frameTick(frame, view.work.fps);
-  return (
+  const editor = (
     <div
       className={s.editor}
       data-resources-collapsed={position.resourcesCollapsed}
@@ -246,6 +250,7 @@ export function WorkbenchPage({
         ))}
       <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
         <AgentPanel
+          composer={composer}
           snapshot={snapshot}
           send={send}
           clip={clip}
@@ -257,4 +262,5 @@ export function WorkbenchPage({
       </Activity>
     </div>
   );
+  return <DirectorComposerContext value={composer.api}>{editor}</DirectorComposerContext>;
 }

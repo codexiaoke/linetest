@@ -23,11 +23,13 @@ import {
   type CanvasSelectionContext,
   type PlanItem,
   type PreferredAgent,
+  type PromptReference,
   type SessionConfigItem,
   type ToolCallItem,
   type VideoToolName,
 } from '@linetest/contracts';
 import type { AgentToolDefinition } from '@linetest/plugin-sdk';
+import { resolvePromptReferences, type ReferenceSource } from './prompt-references.js';
 import { AcpPolicy } from './acp-policy.js';
 import { AcpInteractions } from './acp-interactions.js';
 import { SessionLog, type ToolCallPatch } from './session-log.js';
@@ -211,6 +213,7 @@ interface HostOptions {
   builtinDisclosureAccepted?: () => boolean;
   permissionMode?: () => AgentPermissionMode;
   log: SessionLog;
+  referenceSource: () => ReferenceSource;
   policy: AcpPolicy;
   bridgeEntry?: string;
   cachedConfigs?: (agent: PreferredAgent) => readonly SessionConfigItem[] | undefined;
@@ -589,7 +592,8 @@ export class AcpHostManager {
     if (this.lifetime.signal.aborted) return Promise.resolve();
     return (this.starting ??= this.connect()).catch(() => {});
   }
-  async prompt(text: string, selection?: CanvasSelectionContext) {
+  /** 连接就绪后再按当前作品解析引用，避免握手期间已删除的对象进入本轮消息。 */
+  async prompt(text: string, selection?: CanvasSelectionContext, references?: PromptReference[]) {
     this.lifetime.signal.throwIfAborted();
     if (this.host.preferredAgent?.id === 'builtin') {
       if (!this.host.builtinDirector?.apiKey)
@@ -641,7 +645,11 @@ export class AcpHostManager {
           prompt.push({ type: 'image', ...image });
         }
       }
-      this.host.log.startTurn(text);
+      const resolved = references?.length
+        ? resolvePromptReferences(references, this.host.referenceSource(), this.builtinKey())
+        : undefined;
+      if (resolved?.text) prompt.push({ type: 'text', text: resolved.text });
+      this.host.log.startTurn(text, resolved?.references);
       startedTurn = true;
       let turnOutcome: 'completed' | 'interrupted' | 'failed' = 'completed';
       this.acceptStreamUpdates = true;

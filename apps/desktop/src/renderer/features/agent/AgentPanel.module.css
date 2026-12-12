@@ -892,3 +892,29 @@
     transform: rotate(360deg);
   }
 }
+.referenceStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.composerCard .referenceStrip {
+  margin-bottom: 0;
+  overflow-y: auto;
+  max-height: 112px;
+}
+.referenceStrip .contextChip {
+  min-width: 0;
+  box-sizing: border-box;
+}
+.referenceStrip .contextChip:not([data-selected]) {
+  border-color: var(--ui-border);
+  background: var(--ui-panel);
+}
+.referenceStrip :is(svg, button),
+.selected {
+  flex: none;
+}
+.selected {
+  color: var(--ui-accent);
+}

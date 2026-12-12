@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { IdSchema, NormalizedRectSchema } from './fields.js';
-import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema } from './time.js';
+import { AspectRatioSchema, FrameIndexSchema, TickRangeSchema, TICKS_PER_SECOND } from './time.js';
 import { ModificationCardSchema } from './commands.js';
 
 /** 帧图像内容块直接传输 Base64 数据（PNG 或 JPEG），不接受任意本地文件路径。 */
@@ -20,6 +20,71 @@ export const CanvasSelectionContextSchema = z
     image: FrameImageSchema.optional(),
   })
   .refine((s) => s.elementId === undefined || s.clipId !== undefined, '选中元素必须关联片段');
+/** 单轮对话的引用上限，手动添加和时间轴选中项共用。 */
+export const MAX_PROMPT_REFERENCES = 12;
+const reference = z.strictObject({ label: z.string().optional() });
+const referenceId = IdSchema.regex(/^[^\r\n\u2028\u2029]+$/u);
+/** 只按作品内标识寻址，镜头和转写序号从零开始。发送端可省略标签，宿主始终重新解析。 */
+export const PromptReferenceSchema = z.discriminatedUnion('kind', [
+  reference.extend({ kind: z.literal('asset'), assetId: referenceId }),
+  reference.extend({
+    kind: z.literal('shot'),
+    assetId: referenceId,
+    shotIndex: z.int().nonnegative(),
+  }),
+  reference.extend({
+    kind: z.literal('transcript'),
+    assetId: referenceId,
+    segmentIndex: z.int().nonnegative(),
+  }),
+  reference.extend({ kind: z.literal('clip'), clipId: referenceId }),
+  reference.extend({ kind: z.literal('range'), range: TickRangeSchema }),
+  reference.extend({ kind: z.literal('annotation'), annotationId: referenceId }),
+]);
+/** 输入草稿与消息记录共用的结构化引用。 */
+export type PromptReference = z.infer<typeof PromptReferenceSchema>;
+/** 引用身份与显示名无关，同一素材的不同句段、镜头可同时引用。 */
+export function promptReferenceKey(ref: PromptReference): string {
+  switch (ref.kind) {
+    case 'asset':
+      return 'asset:' + ref.assetId;
+    case 'shot':
+      return 'shot:' + ref.assetId + ':' + ref.shotIndex;
+    case 'transcript':
+      return 'transcript:' + ref.assetId + ':' + ref.segmentIndex;
+    case 'clip':
+      return 'clip:' + ref.clipId;
+    case 'annotation':
+      return 'annotation:' + ref.annotationId;
+    case 'range':
+      return 'range:' + ref.range.startTick + ':' + ref.range.endTick;
+  }
+}
+/** 草稿和历史气泡共用显示规则。传入素材文件名、片段标题、原句或批注正文，按 Unicode 码点截字。 */
+export function promptReferenceLabel(ref: PromptReference, text: string): string {
+  const line = text.replace(/[\r\n\u2028\u2029]+/gu, ' ');
+  switch (ref.kind) {
+    case 'shot':
+      return line + ' · 镜头 ' + (ref.shotIndex + 1);
+    case 'transcript': {
+      const chars = Array.from(line);
+      return '“' + chars.slice(0, 20).join('') + (chars.length > 20 ? '…' : '') + '”';
+    }
+    case 'annotation':
+      return '批注：' + Array.from(line).slice(0, 20).join('');
+    case 'range':
+      return (
+        (ref.range.startTick / TICKS_PER_SECOND).toFixed(1) +
+        '–' +
+        (ref.range.endTick / TICKS_PER_SECOND).toFixed(1) +
+        ' 秒'
+      );
+    case 'clip':
+      return line || '未命名片段';
+    case 'asset':
+      return line;
+  }
+}
 /** 智能体声明的选项标识需原样回传，界面只显示标签。 */
 const option = z.strictObject({ id: IdSchema, label: IdSchema });
 const options = z
@@ -134,6 +199,15 @@ export const ChatMessageSchema = z.strictObject({
   id: IdSchema,
   role: z.enum(['user', 'agent', 'system']),
   items: z.array(ChatItemSchema),
+  references: z
+    .array(
+      PromptReferenceSchema.refine(
+        (ref) => ref.label !== undefined,
+        '历史引用必须包含宿主解析的标签',
+      ),
+    )
+    .max(MAX_PROMPT_REFERENCES)
+    .optional(),
   createdAt: z.string().optional(),
   completedAt: z.string().optional(),
   turnId: IdSchema.optional(),

@@ -20,6 +20,7 @@ import type { ResourcePanelProps } from './ResourcePanel';
 import { VlogMontageEditor } from './VlogMontageEditor';
 import { TranscriptSearch } from './TranscriptSearch';
 import { OnlineMediaPanel } from './OnlineMediaPanel';
+import { ReferenceButton } from './ReferenceButton';
 import s from './AssetsTab.module.css';
 
 const MEDIA_TYPES = {
@@ -266,6 +267,11 @@ export function AssetsTab({
                       <span className={s.licenseDot} title="授权待确认" aria-label="授权待确认" />
                     )}
                   </div>
+                  <ReferenceButton
+                    target={{ kind: 'asset', assetId: asset.id }}
+                    text={fileName}
+                    name={'素材 ' + title}
+                  />
                   <AssetAnalysisBadge
                     asset={asset}
                     analysis={analysis}

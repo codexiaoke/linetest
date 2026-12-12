@@ -403,10 +403,30 @@ syncBuiltinESMExports();
         'linetest-openai_compatible/local-vision',
       ]);
     }
+    await active.dispatch({
+      type: 'command',
+      command: {
+        type: 'add_annotation',
+        annotation: { id: 'test-note', atTick: 0, text: '检查 ' + key, status: 'open' },
+      },
+    });
     const error = await active
-      .dispatch({ type: 'send_prompt', text: '触发厂商的合成鉴权错误' })
+      .dispatch({
+        type: 'send_prompt',
+        text: '触发厂商的合成鉴权错误',
+        references: [{ kind: 'annotation', annotationId: 'test-note' }],
+      })
       .catch((reason) => String(reason));
     expect(requests.length).toBeGreaterThan(2);
+    expect(requests[2]?.body).toContain('【用户引用】');
+    expect(requests[2]?.body).toContain('批注「检查 [已隐藏]」');
+    expect(requests[2]?.body).not.toContain(key);
+    expect(
+      active.getSnapshot().session.messages.findLast((message) => message.role === 'user')
+        ?.references,
+    ).toEqual([{ kind: 'annotation', annotationId: 'test-note', label: '批注：检查 [已隐藏]' }]);
+    // 恢复不含合成密钥的作品，继续检查会话快照与数据库。
+    await active.dispatch({ type: 'undo' });
     expect(JSON.stringify([error, active.getSnapshot()])).not.toContain(key);
     await active.close();
     host = undefined;

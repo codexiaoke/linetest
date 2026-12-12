@@ -30,6 +30,9 @@
   font: 10px/1.5 var(--ui-mono);
   color: var(--ui-muted);
 }
+.note .actions {
+  flex-wrap: wrap;
+}
 .note {
   padding: 8px 0;
   border-bottom: 1px solid var(--ui-line);

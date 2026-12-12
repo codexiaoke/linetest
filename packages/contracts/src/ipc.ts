@@ -7,7 +7,13 @@ import {
   type TalkingHeadPreviewOptions,
   type AssetUnderstandingDetail,
 } from './analysis.js';
-import { AcpSessionSchema, CanvasSelectionContextSchema, SessionConfigItemSchema } from './acp.js';
+import {
+  AcpSessionSchema,
+  CanvasSelectionContextSchema,
+  SessionConfigItemSchema,
+  PromptReferenceSchema,
+  MAX_PROMPT_REFERENCES,
+} from './acp.js';
 import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
 import { WorkCommandSchema } from './commands.js';
 import { PortraitReflowWarningSchema, TransformFitSchema } from './composition.js';
@@ -807,6 +813,7 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('send_prompt'),
     text: z.string(),
     selection: CanvasSelectionContextSchema.optional(),
+    references: z.array(PromptReferenceSchema).max(MAX_PROMPT_REFERENCES).optional(),
   }),
   z.strictObject({ type: z.literal('cancel_prompt') }),
   z.strictObject({

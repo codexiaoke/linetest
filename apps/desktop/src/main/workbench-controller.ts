@@ -538,6 +538,10 @@ export class WorkbenchHostController {
       agentResolution: this.agents.resolution(),
       permissionMode: () => this.preferences.agentPermissionMode,
       log: editor.log,
+      referenceSource: () => {
+        if (this.current?.editor !== editor) throw new Error('作品已关闭');
+        return { ...editor.view(), analysis: this.current.analysis };
+      },
       skills: this.skills,
       policy: new AcpPolicy(
         directory,
@@ -1940,7 +1944,7 @@ export class WorkbenchHostController {
       case 'send_prompt':
         if (editor.log.state.connection.status === 'failed')
           current.acp = this.makeHost(editor, queue);
-        return current.acp.prompt(req.text, req.selection);
+        return current.acp.prompt(req.text, req.selection, req.references);
       case 'permission_response':
         return current.acp.respondPermission(req.requestId, req.optionId);
       case 'clarification_response':

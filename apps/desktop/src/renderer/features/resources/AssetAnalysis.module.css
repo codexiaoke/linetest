@@ -87,8 +87,12 @@
   padding: 6px 0;
   border-top: 1px solid var(--ui-line);
 }
+.lines time,
 .lines p {
   grid-column: 1 / -1;
+}
+.lines p {
+  grid-row: 2;
   white-space: pre-wrap;
 }
 .shots time,

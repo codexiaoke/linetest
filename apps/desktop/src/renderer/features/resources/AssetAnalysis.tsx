@@ -6,6 +6,7 @@ import type { ResourcePanelProps } from './ResourcePanel';
 import { TranscriptLines, type AssetEditProps } from './AssetTranscript';
 import { useAssetUnderstanding } from './useAssetUnderstanding';
 import { TalkingHeadEditor } from './TalkingHeadEditor';
+import { ReferenceButton } from './ReferenceButton';
 import s from './AssetAnalysis.module.css';
 
 const stages = { shots: '镜头', keyframes: '关键帧', audio: '音频', transcript: '转写' };
@@ -124,6 +125,11 @@ function AssetDetailContent({
                   <span>关键帧不可用</span>
                 )}
                 <time>{timecode(shot.startTick)}</time>
+                <ReferenceButton
+                  target={{ kind: 'shot', assetId: asset.id, shotIndex: shot.index }}
+                  text={asset.location.path.split(/[\\/]/).at(-1) || '未命名素材'}
+                  name={'镜头 ' + (shot.index + 1)}
+                />
               </li>
             ))}
           </ol>

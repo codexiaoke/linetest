@@ -20,8 +20,8 @@ const paces = [
   { value: 'highlight_fast', label: '高燃快剪' },
 ] as const;
 const transitions = [
-  { value: 'smooth', label: '柔和溶图' },
-  { value: 'cinema', label: '电影感' },
+  { value: 'smooth', label: '海岸电影感' },
+  { value: 'cinema', label: '文艺胶片' },
   { value: 'clean', label: '干脆硬切' },
 ] as const;
 const grades = [
@@ -31,8 +31,38 @@ const grades = [
 const presets = BGM_PRESET_CATALOG.filter((preset) => !preset.ambience);
 const maxClips = 40;
 const fileName = (asset: AssetRecord) => asset.location.path.split(/[\\/]/).at(-1) || asset.id;
-type Shot = { id: string; selected: boolean; location: string };
-const shot = (id: string, selected: boolean): Shot => ({ id, selected, location: '' });
+const decorations = [
+  { value: 'none', label: '无装饰' },
+  { value: 'locationStamp', label: '地点标' },
+  { value: 'polaroidNote', label: '拍立得便签' },
+  { value: 'chapterCard', label: '章节卡' },
+  { value: 'cameraRec', label: '取景框' },
+] as const;
+type Decoration = (typeof decorations)[number]['value'];
+type Shot = { id: string; selected: boolean; decoration: Decoration; text: string };
+type ShotPatch = Partial<Omit<Shot, 'id'>>;
+const shot = (id: string, selected: boolean): Shot => ({
+  id,
+  selected,
+  decoration: 'none',
+  text: '',
+});
+
+function clipOptions(row: Shot, index: number): Options['clips'][number] {
+  const assetId = row.id;
+  const title = row.text.trim();
+  if (row.decoration === 'cameraRec') return { assetId, cameraRec: {} };
+  if (title) {
+    if (row.decoration === 'locationStamp') return { assetId, locationStamp: { location: title } };
+    if (row.decoration === 'polaroidNote') return { assetId, polaroidNote: { title } };
+    if (row.decoration === 'chapterCard')
+      return {
+        assetId,
+        chapterCard: { chapter: 'PART ' + String(index + 1).padStart(2, '0'), title },
+      };
+  }
+  return { assetId };
+}
 
 const defaultStyle = {
   pace: 'coastal_vlog',
@@ -44,7 +74,9 @@ const defaultStyle = {
   bars: true,
   title: '盛夏海岸线',
   subtitle: 'SUMMER BY THE SEA',
-  caption: '把烦恼留在涨潮前的沙滩上',
+  caption: '',
+  filmStock: 'KODAK 5207 · 24FPS',
+  transitionSfx: true,
   date: '2026.07.18',
 };
 
@@ -76,12 +108,7 @@ export function VlogMontageEditor({
     change('music', 'none');
   const options = useMemo<Options>(
     () => ({
-      clips: shots
-        .filter((r) => r.selected)
-        .map(({ id, location }) => ({
-          assetId: id,
-          ...(location.trim() && { locationStamp: { location: location.trim() } }),
-        })),
+      clips: shots.filter((r) => r.selected).map(clipOptions),
       pace: paces.find((p) => p.value === style.pace)?.value ?? 'coastal_vlog',
       colorGrade: COLOR_GRADE_PRESETS.find((p) => p.id === style.grade)?.id ?? null,
       transitionStyle: transitions.find((t) => t.value === style.transition)?.value ?? 'smooth',
@@ -90,6 +117,7 @@ export function VlogMontageEditor({
         : { bgmPresetId: presets.find((p) => p.id === style.music)?.id ?? null }),
       gentleMotion: style.motion,
       includeOceanAmbience: style.ocean,
+      includeTransitionSfx: style.transitionSfx,
       ...(style.title.trim() && {
         openingTitle: {
           title: style.title.trim(),
@@ -98,6 +126,7 @@ export function VlogMontageEditor({
       }),
       ...(style.bars && {
         letterbox: {
+          ...(style.filmStock.trim() && { filmStock: style.filmStock.trim() }),
           ...(style.caption.trim() && { caption: style.caption.trim() }),
           ...(style.date.trim() && { dateStamp: style.date.trim() }),
         },
@@ -132,7 +161,7 @@ export function VlogMontageEditor({
     next[index + offset] = row;
     setShots(next);
   }
-  function updateShot(id: string, patch: Partial<Pick<Shot, 'selected' | 'location'>>) {
+  function updateShot(id: string, patch: ShotPatch) {
     setShots((old) => old.map((row) => (row.id === id ? { ...row, ...patch } : row)));
   }
   const music = [
@@ -216,6 +245,7 @@ function StyleControls({
         {(
           [
             ['ocean', '海浪潮汐氛围'],
+            ['transitionSfx', '转场微音效'],
             ['motion', '空镜柔和慢推'],
             ['bars', '宽银幕电影黑边'],
           ] as const
@@ -232,10 +262,11 @@ function StyleControls({
             ['title', '开场片名', 18],
             ['subtitle', '副标', 36],
             ['caption', '底部心情短句', 32],
+            ['filmStock', '胶片角标', 24],
             ['date', '日期码', 18],
           ] as const
         ).map(([key, label, max]) =>
-          (key === 'caption' || key === 'date') && !style.bars ? null : (
+          (key === 'caption' || key === 'date' || key === 'filmStock') && !style.bars ? null : (
             <FieldLabel key={key}>
               {label}
               <TextField
@@ -263,7 +294,7 @@ function ShotList({
   videos: ReadonlyMap<string, AssetRecord>;
   count: number;
   move: (index: number, offset: number) => void;
-  updateShot: (id: string, patch: Partial<Pick<Shot, 'selected' | 'location'>>) => void;
+  updateShot: (id: string, patch: ShotPatch) => void;
 }) {
   return (
     <ol className={s.shots}>
@@ -305,14 +336,30 @@ function ShotList({
             </div>
             <div className={s.stamp}>
               <time>{asset.durationTicks ? timecode(asset.durationTicks) : '时长待分析'}</time>
-              <TextField
-                aria-label={name + ' 地点邮戳'}
-                placeholder="地点邮戳"
-                maxLength={20}
-                value={row.location}
-                onChange={(e) => updateShot(row.id, { location: e.target.value })}
+              <Select
+                aria-label={name + ' 装饰'}
+                options={decorations}
+                value={row.decoration}
+                onChange={(value) => {
+                  const decoration = decorations.find((d) => d.value === value)?.value ?? 'none';
+                  const limit = decoration === 'locationStamp' ? 20 : 16;
+                  const title =
+                    decoration === 'polaroidNote' || decoration === 'chapterCard'
+                      ? name.replace(/\.[^.]+$/u, '')
+                      : '';
+                  updateShot(row.id, { decoration, text: (row.text || title).slice(0, limit) });
+                }}
               />
             </div>
+            {['locationStamp', 'polaroidNote', 'chapterCard'].includes(row.decoration) && (
+              <TextField
+                aria-label={name + ' 装饰文字'}
+                placeholder={row.decoration === 'locationStamp' ? '地点名称' : '标题'}
+                maxLength={row.decoration === 'locationStamp' ? 20 : 16}
+                value={row.text}
+                onChange={(e) => updateShot(row.id, { text: e.target.value })}
+              />
+            )}
           </li>
         );
       })}

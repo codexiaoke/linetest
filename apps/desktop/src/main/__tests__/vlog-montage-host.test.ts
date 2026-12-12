@@ -12,6 +12,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { JobQueue } from '../job-queue.js';
 import { coreDomain, unavailableFrames } from '../ports.js';
 import { sha256 } from '../scene-files.js';
+import { synthesizeSfxPreset } from '../sfx-synth.js';
 import { SessionLog } from '../session-log.js';
 import { videoTool } from '../video-tools.js';
 import { applyVlogMontageDirect, previewVlogMontage } from '../vlog-montage-host.js';
@@ -19,9 +20,14 @@ import { WorkEditor } from '../work-editor.js';
 import { WorkRepository } from '../work-repository.js';
 
 const options = {
-  clips: [{ assetId: 'sea' }, { assetId: 'pier', locationStamp: { location: '渔港' } }],
+  clips: [
+    { assetId: 'sea', cameraRec: {} },
+    { assetId: 'pier', locationStamp: { location: '渔港' } },
+    { assetId: 'sea', polaroidNote: { title: '日落' }, transitionKind: 'cut' },
+    { assetId: 'pier', chapterCard: { chapter: '02', title: '归途' } },
+  ],
   openingTitle: { title: '沿海散步' },
-  letterbox: { caption: '海风' },
+  letterbox: { filmStock: 'KODAK 5207 · 24FPS' },
   overlayTrackId: 'overlay',
 };
 const repos: WorkRepository[] = [];
@@ -90,7 +96,7 @@ it('无分析可按素材时长预览，有缓存则采用镜头与外部音乐�
   });
   const before = files(dir).map((path) => [path, sha256(readFileSync(path))]);
   const preview = previewVlogMontage(repo.work, undefined, options);
-  expect(preview).toMatchObject({ clipCount: 2, bpm: 120, overlayCount: 3, ambienceEnabled: true });
+  expect(preview).toMatchObject({ clipCount: 4, bpm: 120, overlayCount: 6, ambienceEnabled: true });
   const understanding = (id: string): AssetUnderstanding | undefined => {
     const base = {
       analyzerRevision: 1,
@@ -147,14 +153,14 @@ it('无分析可按素材时长预览，有缓存则采用镜头与外部音乐�
   expect(files(dir).map((path) => [path, sha256(readFileSync(path))])).toEqual(before);
 });
 
-it('导演单卡可试看全部模板与双音轨，接受后文件归档、清单有效且同指纹复用', async () => {
+it('导演单卡可试看全部模板与微音效，接受后文件归档、清单有效且同指纹复用', async () => {
   const { dir, repo, editor, propose } = fixture();
   const before = repo.work;
   const { card, ...summary } = await propose();
   expect(summary).toEqual(previewVlogMontage(before, undefined, options));
   expect(card.status).toBe('pending');
   expect(repo.work).toBe(before);
-  expect(card.stagingScenePaths).toHaveLength(3);
+  expect(card.stagingScenePaths).toHaveLength(6);
   const { stagedSources, work } = editor.previewCard(card.cardId);
   expect([...stagedSources.keys()]).toEqual(card.stagingScenePaths);
   for (const path of card.stagingScenePaths)
@@ -163,26 +169,26 @@ it('导演单卡可试看全部模板与双音轨，接受后文件归档、清�
   expect(editor.view().work).toEqual(work);
   expect(() => applyVlogMontageDirect(editor, undefined, options)).toThrow('试看');
   const audio = work.assets.filter((a) => a.kind === 'audio');
-  expect(audio).toHaveLength(2);
+  expect(audio).toHaveLength(4);
   for (const a of audio) {
     expect(a.location.path).toMatch(/^assets\/generated\/audio-package-draft-/);
     expect(sha256(readFileSync(join(dir, a.location.path)))).toBe(a.sha256);
   }
-  expect(work.tracks.filter((t) => t.kind === 'audio' && t.clips.length)).toHaveLength(2);
+  expect(work.tracks.filter((t) => t.kind === 'audio' && t.clips.length)).toHaveLength(3);
   expect(work.tracks.find((t) => t.id === 'main')?.clips[0]?.effects.map((e) => e.kind)).toEqual([
     'color_grade',
     'zoom',
   ]);
-  expect(work.transitions).toHaveLength(1);
+  expect(work.transitions).toHaveLength(2);
   expect(
     work.tracks.filter((t) => t.kind === 'overlay').map((t) => t.clips.map((c) => c.title)),
-  ).toEqual([['沿海散步', '渔港'], ['宽银幕黑边']]);
+  ).toEqual([['沿海散步', '渔港', '日落', '归途'], ['取景框'], ['宽银幕黑边']]);
   editor.review(card.cardId, 'accept');
   expect(
     WorkDocumentSchema.parse(JSON.parse(readFileSync(join(dir, 'linetest.json'), 'utf8'))),
   ).toEqual(repo.work);
   const archived = repo.work.assets.filter((a) => a.kind === 'audio');
-  expect(archived).toHaveLength(2);
+  expect(archived).toHaveLength(4);
   for (const a of archived) {
     expect(a.location.path).toBe(`assets/generated/audio-package-${a.sha256}.wav`);
     expect(sha256(readFileSync(join(dir, a.location.path)))).toBe(a.sha256);
@@ -197,7 +203,7 @@ it('导演单卡可试看全部模板与双音轨，接受后文件归档、清�
     expect(existsSync(join(dir, path))).toBe(false);
   const next = await propose();
   expect(editor.previewCard(next.card.cardId).work.assets).toEqual(repo.work.assets);
-  expect(readdirSync(join(dir, 'assets/generated'))).toHaveLength(2);
+  expect(readdirSync(join(dir, 'assets/generated'))).toHaveLength(4);
 });
 
 it.each(['reject', 'withdraw', 'supersede'] as const)(
@@ -210,13 +216,13 @@ it.each(['reject', 'withdraw', 'supersede'] as const)(
     const owned = ['assets/generated', 'scenes/.staging', '.linetest/staged-snapshots'].flatMap(
       (p) => files(join(dir, p)),
     );
-    expect(owned).toHaveLength(8);
+    expect(owned).toHaveLength(16);
     if (action === 'reject') editor.review(card.cardId, 'reject');
     else if (action === 'withdraw') editor.withdraw(card.cardId, '重排镜头');
     else {
       const next = await propose({ supersedesCardId: card.cardId });
       expect(next.card.supersedesCardId).toBe(card.cardId);
-      expect(editor.previewCard(next.card.cardId).stagedSources.size).toBe(3);
+      expect(editor.previewCard(next.card.cardId).stagedSources.size).toBe(6);
       editor.review(next.card.cardId, 'reject');
     }
     expect(editor.view().status).toBe('base');
@@ -239,7 +245,9 @@ it('直接应用一次提交，单步撤销与重做保留可读原件；定稿�
     ...scenePaths(after),
     ...after.assets.filter((a) => a.kind === 'audio').map((a) => a.location.path),
   ];
-  expect(paths).toHaveLength(5);
+  expect(paths).toHaveLength(10);
+  expect(paths).toContain('assets/sfx-whoosh.wav');
+  expect(paths).toContain('assets/sfx-pop.wav');
   expect(paths).toContain('assets/bgm-coastal_breeze.wav');
   expect(paths).toContain('assets/bgm-ocean_ambience.wav');
   editor.history('undo');
@@ -281,7 +289,7 @@ it('直接应用遇到同名异内容文件或清单写入失败时回收本批�
 
 it('底乐与环境音选择同一预设时只归档一份，后续剪辑复用素材并避开占用的叠加轨', async () => {
   const { repo, dir, editor, propose } = fixture();
-  const ocean = { ...options, bgmPresetId: 'ocean_ambience' };
+  const ocean = { ...options, includeTransitionSfx: false, bgmPresetId: 'ocean_ambience' };
   applyVlogMontageDirect(editor, undefined, ocean);
   const assets = repo.work.assets;
   expect(assets.filter((a) => a.kind === 'audio')).toHaveLength(1);
@@ -292,7 +300,7 @@ it('底乐与环境音选择同一预设时只归档一份，后续剪辑复用�
   const { card } = await propose({ ...overlapping, overlayTrackId: undefined });
   expect(
     card.commands.filter((c) => c.type === 'add_track' && c.track.kind === 'overlay'),
-  ).toHaveLength(2);
+  ).toHaveLength(3);
   expect(files(join(dir, 'assets/generated'))).toEqual([]);
   editor.review(card.cardId, 'accept');
   expect(repo.work.assets).toEqual(assets);
@@ -308,4 +316,44 @@ it('清单被外部修改时保留外部清单并回收直接应用刚写的文�
   expect(readFileSync(manifest, 'utf8')).toBe(changed);
   expect(editor.undoCount).toBe(0);
   for (const path of ['assets', 'scenes']) expect(files(join(dir, path))).toEqual([]);
+});
+
+it('极短收尾把气流声裁到片尾，复用无时长的同指纹旧素材与空闲音轨', () => {
+  const { editor, repo, dir } = fixture();
+  const effect = synthesizeSfxPreset('whoosh');
+  writeFileSync(join(dir, 'assets/旧音效.wav'), effect.wav);
+  editor.command({
+    type: 'register_asset',
+    asset: {
+      id: 'old-whoosh',
+      kind: 'audio',
+      sha256: effect.sha256,
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: 'assets/旧音效.wav' },
+    },
+  });
+  const before = repo.work;
+  const summary = applyVlogMontageDirect(editor, undefined, {
+    clips: [
+      { assetId: 'sea' },
+      {
+        assetId: 'pier',
+        sourceRange: { startTick: 0, endTick: 3000 },
+        transitionKind: 'film_flash',
+      },
+    ],
+    bgmPresetId: null,
+    includeOceanAmbience: false,
+  });
+  const tracks = repo.work.tracks.filter((t) => t.kind === 'audio');
+  expect(tracks.map((t) => t.id)).toEqual(
+    before.tracks.filter((t) => t.kind === 'audio').map((t) => t.id),
+  );
+  const clip = tracks.flatMap((t) => t.clips)[0];
+  expect(clip).toMatchObject({
+    range: { startTick: summary.endTick - 13_800, endTick: summary.endTick },
+    effects: [{ kind: 'gain', gainDb: -5, range: { startTick: 0, endTick: 13_800 } }],
+    takes: [{ payload: { assetId: 'old-whoosh', sourceRange: { startTick: 0, endTick: 13_800 } } }],
+  });
+  expect(files(join(dir, 'assets'))).toEqual([join(dir, 'assets/旧音效.wav')]);
 });

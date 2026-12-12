@@ -134,6 +134,11 @@ it('选镜排序、邮戳与风格驱动预览，只允许提交就绪的当前�
   const initial = draw();
   expect(initial.html).not.toContain('/private/source');
   expect(read.mock.lastCall?.[0].clips).toHaveLength(12);
+  expect(read.mock.lastCall?.[0]).toMatchObject({
+    includeTransitionSfx: true,
+    letterbox: { filmStock: 'KODAK 5207 · 24FPS' },
+  });
+  expect(read.mock.lastCall?.[0].letterbox).not.toHaveProperty('caption');
   expect(() => initial.click('生成 Vlog 粗剪')).toThrow();
   initial.click('全选');
   draw();
@@ -149,9 +154,6 @@ it('选镜排序、邮戳与风格驱动预览，只允许提交就绪的当前�
   expect(read.mock.lastCall?.[0].clips.map((c) => c.assetId)).toEqual(['镜头2', '镜头1']);
   draw().click('下移 镜头2');
   draw();
-  const field = fields.mock.calls.find(([p]) => p['aria-label'] === '镜头2 地点邮戳')?.[0];
-  if (!field?.onChange) throw Error('缺少地点邮戳输入框');
-  Reflect.apply(field.onChange, undefined, [{ target: { value: '  海岸  ' } }]);
   const choose = (label: string, value: string) => {
     const control = selects.mock.calls.find(([p]) => p['aria-label'] === label)?.[0];
     expect(control?.options.some((o) => o.value === value)).toBe(true);
@@ -161,6 +163,22 @@ it('选镜排序、邮戳与风格驱动预览，只允许提交就绪的当前�
   expect(
     selects.mock.calls.find(([p]) => p['aria-label'] === '底乐')?.[0].options.map((o) => o.label),
   ).not.toContain('bgm-coastal_breeze.wav');
+  choose('镜头2 装饰', 'cameraRec');
+  expect(read.mock.lastCall?.[0].clips[1]).toHaveProperty('cameraRec');
+  choose('镜头2 装饰', 'polaroidNote');
+  const field = fields.mock.calls.find(([p]) => p['aria-label'] === '镜头2 装饰文字')?.[0];
+  if (!field?.onChange) throw Error('缺少装饰文字输入框');
+  Reflect.apply(field.onChange, undefined, [{ target: { value: '  海岸  ' } }]);
+  draw();
+  expect(read.mock.lastCall?.[0].clips[1]).toMatchObject({ polaroidNote: { title: '海岸' } });
+  choose('镜头2 装饰', 'chapterCard');
+  expect(read.mock.lastCall?.[0].clips[1]).toMatchObject({
+    chapterCard: { chapter: 'PART 02', title: '海岸' },
+  });
+  choose('镜头2 装饰', 'none');
+  expect(read.mock.lastCall?.[0].clips[1]).toEqual({ assetId: '镜头2' });
+  choose('镜头2 装饰', 'locationStamp');
+  switches.mock.calls.find(([p]) => p['aria-label'] === '转场微音效')?.[0].onChange(false);
   choose('底乐', 'sunset_lofi');
   choose('底乐', 'none');
   choose('底乐', 'asset:原声');
@@ -187,6 +205,7 @@ it('选镜排序、邮戳与风格驱动预览，只允许提交就绪的当前�
     colorGrade: null,
     transitionStyle: 'clean',
     gentleMotion: true,
+    includeTransitionSfx: false,
     includeOceanAmbience: true,
   });
   expect(request).not.toHaveProperty('letterbox');

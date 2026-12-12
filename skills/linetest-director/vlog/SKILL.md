@@ -25,12 +25,14 @@ vlog 的魅力是“和我一起经历这一天”。观众要的是氛围、节
 
 多段实拍剪成踩点 vlog，用 `propose_auto_edit`（`kind: vlog_montage`），一次生成剪辑、调色、底乐、环境音和包装：
 
-- **`clips`**：按顺序列出镜头，每项 `{ assetId, sourceRange, role }`。`sourceRange` 是要用的那一段，单位是 tick：`{ startTick, endTick }`（60,000 = 1 秒，不要写成秒）；素材开头带时间码或晃动的部分避开；`role` 为 `establish`（交代环境）/ `detail`（细节）/ `action`（动作）/ `climax`（高潮）/ `closing`（收尾），决定镜头时长和入场方式，不填就按顺序推断。单个镜头还可以设 `speed`、`gentleZoom`、`colorGrade`、`locationStamp`。
+- **`clips`**：按顺序列出镜头，每项 `{ assetId, sourceRange, role }`。`sourceRange` 是要用的那一段，单位是 tick：`{ startTick, endTick }`（60,000 = 1 秒，不要写成秒）；素材开头带时间码或晃动的部分避开；`role` 为 `establish`（交代环境）/ `detail`（细节）/ `action`（动作）/ `climax`（高潮）/ `closing`（收尾），决定镜头时长和入场方式，不填就按顺序推断。单个镜头还可以设 `speed`、`gentleZoom`、`colorGrade`。
 - **节奏 `pace`**：`relaxed` 舒缓、`coastal_vlog` 默认、`highlight_fast` 高光快剪。`targetDurationTicks` 指定总长（3–180 秒）。
 - **调色 `colorGrade`**：海岸白天用 `coastal_film`，日落用 `golden_hour`，夜景用 `night_glow`，清新日常用 `fuji_fresh`，电影感用 `cinematic_teal`。`colorIntensity` 调强度。
-- **转场 `transitionStyle`**：`clean` 硬切为主，`smooth` 默认，`cinema` 更多叠化。
-- **音乐**：默认用海风底乐 `coastal_breeze`；日落、慢镜头可换 `sunset_lofi`。用户有自己的音乐时，传 `bgmAssetId`，剪辑会踩用户音乐的拍点。`includeOceanAmbience` 叠加海浪环境音，非海边题材关掉。
-- **包装**：`openingTitle` 开场片名，每个镜头的 `locationStamp` 地点邮戳，`letterbox` 宽银幕黑边加底部短句和日期。
+- 默认海风节奏在 120 BPM 时给建立镜 3 秒，细节和动作各 2 秒，高潮与收尾各 4 秒。需要贴合特定鼓点时用单镜 `transitionKind` 指定入场方式，`cut` 保留硬切。
+- `transitionStyle: smooth` 在动作与换景时交替使用甩镜（`whip_pan`）和硬切，跨角色切入细节用焦外合焦（`blur_dissolve`），高潮进暖光漏光（`light_leak`），收尾用胶片闪光（`film_flash`）。`clean` 只在高潮和收尾设转场，`cinema` 偏向漏光、柔焦和淡黑收尾。
+- 默认底乐 `coastal_breeze`，日落慢镜可换 `sunset_lofi`。底乐增益 `bgmGainDb` 默认 +8 dB，海浪 `ambienceGainDb` 默认 −2 dB。海边预设的成片响度目标约 −16 至 −14 LUFS。外部音乐用 `bgmAssetId`，按素材实际响度调增益；非海边题材可关闭 `includeOceanAmbience`。
+- `includeTransitionSfx` 默认开启。甩镜与胶片闪光配轻气流声，拍立得入场配弹出声，自动音效至少间隔 2 秒。现场原声重要时可关闭。
+- 全段 `letterbox` 加宽银幕黑边，可选 `filmStock` 胶片角标、日期和底部短句，纯黑边传 `{}`。首镜 `openingTitle` 显示片名；单镜用 `locationStamp: { location }` 标坐标、`polaroidNote: { title, note }` 留手帐便签、`chapterCard: { chapter, title }` 分章，或 `cameraRec: {}` 加复古取景框。片名优先占用首镜文字位置，取景框和黑边各有独立轨道。单镜包装在下一次转场前退场，短镜没有足够展示时间时会跳过。
 
 提交前把挑了哪几段、为什么这样排，用一两句话告诉用户。
 

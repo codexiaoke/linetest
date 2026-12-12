@@ -1,5 +1,11 @@
 import { z } from 'zod';
 import { ColorGradePresetIdSchema, TransitionSpecSchema } from './composition.js';
+import {
+  OverlayCameraRecPropsSchema,
+  OverlayChapterCardPropsSchema,
+  OverlayLetterboxCaptionPropsSchema,
+  OverlayPolaroidNotePropsSchema,
+} from './overlay-templates.js';
 import { IdSchema } from './fields.js';
 import { BgmPresetIdSchema } from './speech.js';
 import { TICKS_PER_SECOND, TickRangeSchema, TickSchema } from './time.js';
@@ -38,11 +44,28 @@ export const VlogOpeningTitleSpecSchema = z.strictObject({
   placement: z.enum(['center', 'bottom_left', 'top_left']).optional(),
 });
 /** 宽银幕上下黑边共用高度与透明度，覆盖整段蒙太奇。 */
-export const VlogLetterboxSpecSchema = z.strictObject({
-  caption: label(32).optional(),
-  dateStamp: label(18).optional(),
-  barHeightRatio: z.number().min(0.06).max(0.14).optional(),
-  barOpacity: z.number().min(0.55).max(1).optional(),
+export const VlogLetterboxSpecSchema = OverlayLetterboxCaptionPropsSchema.omit({
+  accentColor: true,
+});
+/** 单镜取景框只保存显式覆盖，缺省值交给模板。 */
+export const VlogCameraRecSpecSchema = OverlayCameraRecPropsSchema.omit({
+  accentColor: true,
+}).extend({
+  timecodeOffsetSec: OverlayCameraRecPropsSchema.shape.timecodeOffsetSec.removeDefault().optional(),
+  showCrosshair: OverlayCameraRecPropsSchema.shape.showCrosshair.removeDefault().optional(),
+});
+/** 拍立得便签的标题必填，位置和倾斜角按需覆盖。 */
+export const VlogPolaroidNoteSpecSchema = OverlayPolaroidNotePropsSchema.omit({
+  accentColor: true,
+}).extend({
+  placement: OverlayPolaroidNotePropsSchema.shape.placement.removeDefault().optional(),
+  tiltDegrees: OverlayPolaroidNotePropsSchema.shape.tiltDegrees.removeDefault().optional(),
+});
+/** 章节卡由章节号与标题识别，单镜可覆盖展示位置。 */
+export const VlogChapterCardSpecSchema = OverlayChapterCardPropsSchema.omit({
+  accentColor: true,
+}).extend({
+  placement: OverlayChapterCardPropsSchema.shape.placement.removeDefault().optional(),
 });
 /** 源区间相对素材起点；调色缺省继承作品选项，显式 null 关闭。 */
 export const VlogMontageClipInputSchema = z.strictObject({
@@ -53,6 +76,10 @@ export const VlogMontageClipInputSchema = z.strictObject({
   gentleZoom: z.boolean().optional(),
   colorGrade: grade.optional(),
   locationStamp: VlogLocationStampSpecSchema.optional(),
+  cameraRec: VlogCameraRecSpecSchema.optional(),
+  polaroidNote: VlogPolaroidNoteSpecSchema.optional(),
+  chapterCard: VlogChapterCardSpecSchema.optional(),
+  transitionKind: TransitionSpecSchema.shape.kind.optional(),
   title: label(40).optional(),
 });
 /** 拍点相对音乐起点，startTick 位于作品时间轴。外部音乐优先于缺省预设。 */
@@ -62,9 +89,7 @@ export const VlogMontageOptionsSchema = z
       .array(VlogMontageClipInputSchema)
       .min(1)
       .max(40)
-      .describe(
-        '按播放顺序：[{ assetId, sourceRange: { startTick, endTick }, role }]，时间用 tick',
-      ),
+      .describe('播放顺序：[{assetId,sourceRange:{startTick,endTick},role}]，单位 tick'),
     pace: VlogMontagePaceSchema.default('coastal_vlog'),
     targetDurationTicks: TickSchema.min(3 * TICKS_PER_SECOND)
       .max(180 * TICKS_PER_SECOND)
@@ -78,8 +103,9 @@ export const VlogMontageOptionsSchema = z
     bgmPresetId: BgmPresetIdSchema.nullable().optional(),
     bgmAssetId: IdSchema.optional(),
     includeOceanAmbience: z.boolean().default(true),
-    bgmGainDb: z.number().min(-30).max(6).default(-6),
-    ambienceGainDb: z.number().min(-36).max(0).default(-16),
+    includeTransitionSfx: z.boolean().default(true),
+    bgmGainDb: z.number().min(-30).max(14).default(8),
+    ambienceGainDb: z.number().min(-36).max(6).default(-2),
     startTick: TickSchema.nonnegative().optional(),
     mainTrackId: IdSchema.optional(),
     audioTrackId: IdSchema.optional(),

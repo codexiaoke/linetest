@@ -12,6 +12,7 @@ import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'vite';
 import { it, expect, onTestFinished, vi } from 'vitest';
+import type { RequestPermissionRequest, SessionUpdate } from '@agentclientprotocol/sdk';
 import { agentCacheKey, VideoToolSchemas, type WorkbenchSnapshot } from '@linetest/contracts';
 import { AppConfigStore } from '../config-store.js';
 import { AgentCacheStore } from '../agent-cache-store.js';
@@ -170,6 +171,14 @@ const app = agent()
       if (text === '切模式') {
         mode.currentValue = 'agent';
         await notifyOptions(client);
+      }
+      if (text.startsWith('MCP ')) {
+        const { updates, toolCall, options } = JSON.parse(text.slice(4));
+        for (const update of updates) await client.notify('session/update', { sessionId, update });
+        const reply = await client.request('session/request_permission', {
+          sessionId, toolCall, options, _meta: { is_mcp_tool_approval: true },
+        });
+        record('reply:' + reply.outcome.optionId);
       }
       if (text.startsWith('执行 ')) {
         const reply = await client.request('session/request_permission', {
@@ -1036,3 +1045,179 @@ it.each(['approval_required', 'auto_accept_edits', 'auto', 'full_access'])(
     expect(cards()).toHaveLength(1);
   },
 );
+
+const outlineInput = { server: 'linetest', tool: 'get_work_outline', arguments: {} };
+const outlineCall = {
+  sessionUpdate: 'tool_call',
+  toolCallId: 'exec-outline',
+  title: 'linetest: get_work_outline',
+  kind: 'execute',
+  rawInput: outlineInput,
+} as const;
+const mcpOptions: RequestPermissionRequest['options'] = [
+  { kind: 'allow_once', optionId: 'allow_once', name: 'Allow' },
+  { kind: 'allow_always', optionId: 'allow_session', name: 'Allow for this session' },
+  { kind: 'allow_always', optionId: 'allow_always', name: 'Always allow' },
+  { kind: 'reject_once', optionId: 'cancel', name: 'Cancel' },
+];
+
+/** 模拟 Codex 先报告工具、再用同一 ID 无标题申请权限。只要弹卡就取消，区分人工取消和宿主拒绝。 */
+async function mcpApproval(
+  host: WorkbenchHostController,
+  calls: () => string[],
+  {
+    updates = [outlineCall],
+    toolCallId = outlineCall.toolCallId,
+    rawInput,
+    options = mcpOptions,
+  }: {
+    updates?: SessionUpdate[];
+    toolCallId?: string;
+    rawInput?: unknown;
+    options?: RequestPermissionRequest['options'];
+  } = {},
+) {
+  const toolCall = { toolCallId, kind: 'execute', status: 'pending', rawInput };
+  const text = 'MCP ' + JSON.stringify({ updates, toolCall, options });
+  let unsubscribe: (() => void) | undefined;
+  const card = new Promise<string>((resolve) => {
+    unsubscribe = host.subscribe(({ session }) => {
+      for (const item of session.messages.flatMap((m) => m.items))
+        if (item.kind === 'permission' && item.response.status === 'pending')
+          resolve(item.requestId);
+    });
+  });
+  try {
+    const prompt = host.dispatch({ type: 'send_prompt', text });
+    const requestId = await Promise.race([card, prompt]);
+    if (requestId)
+      await host.dispatch({ type: 'permission_response', requestId, optionId: 'cancel' });
+    await prompt;
+    return { card: Boolean(requestId), reply: calls().at(-1) };
+  } finally {
+    unsubscribe?.();
+  }
+}
+
+it.each(['approval_required', 'auto_accept_edits', 'auto', 'full_access'])(
+  'Codex 在 %s 档按本轮调用 ID 仅允许一次 Linetest 工具，无单次选项时弹卡',
+  async (mode) => {
+    const f = modeFixture();
+    const host = f.start();
+    await host.dispatch(f.create);
+    await host.dispatch({ type: 'set_agent_permission_mode', mode });
+    expect(await mcpApproval(host, f.calls)).toEqual({ card: false, reply: 'reply:allow_once' });
+    const persistent = mcpOptions.slice(1);
+    expect(await mcpApproval(host, f.calls, { options: persistent })).toEqual({
+      card: true,
+      reply: 'reply:cancel',
+    });
+    // 即使适配器误标类型，两个记忆授权的 ID 也不能被自动选中。
+    const mislabeled = persistent.map((o) =>
+      o.kind === 'allow_always' ? { ...o, kind: 'allow_once' as const } : o,
+    );
+    expect(await mcpApproval(host, f.calls, { options: mislabeled })).toEqual({
+      card: true,
+      reply: 'reply:cancel',
+    });
+  },
+);
+
+it.each(['approval_required', 'auto'])(
+  'Codex 在 %s 档对其他服务、未知工具、ID 不匹配及跨回合请求保留原审批策略',
+  async (mode) => {
+    const f = modeFixture();
+    const host = f.start();
+    await host.dispatch(f.create);
+    await host.dispatch({ type: 'set_agent_permission_mode', mode });
+    const expected =
+      mode === 'auto'
+        ? { card: false, reply: 'reply:allow_once' }
+        : { card: true, reply: 'reply:cancel' };
+    for (const rawInput of [
+      { ...outlineInput, server: 'cua_repl' },
+      { ...outlineInput, tool: 'unknown' },
+      { tool: 'get_work_outline' },
+    ])
+      expect(await mcpApproval(host, f.calls, { updates: [{ ...outlineCall, rawInput }] })).toEqual(
+        expected,
+      );
+    expect(await mcpApproval(host, f.calls, { toolCallId: 'exec-other' })).toEqual(expected);
+    expect(await mcpApproval(host, f.calls, { updates: [] })).toEqual(expected);
+  },
+);
+
+it('Codex 逐项审批档支持更新和请求自带的工具信息，单次选项优先按类型、再按 ID', async () => {
+  const f = modeFixture();
+  const host = f.start();
+  await host.dispatch(f.create);
+  const rawInput = { server: 'linetest', tool: 'read_skill' };
+  const updates: SessionUpdate[] = [
+    { ...outlineCall, rawInput: {} },
+    { sessionUpdate: 'tool_call_update', toolCallId: outlineCall.toolCallId, rawInput },
+    { sessionUpdate: 'tool_call_update', toolCallId: outlineCall.toolCallId, status: 'pending' },
+  ];
+  const options: RequestPermissionRequest['options'] = [
+    { kind: 'allow_always', optionId: 'allow_once', name: 'Allow' },
+    ...mcpOptions.slice(1),
+  ];
+  expect(
+    await mcpApproval(host, f.calls, {
+      updates,
+      options: [...options, { kind: 'allow_once', optionId: 'once', name: '允许一次' }],
+    }),
+  ).toEqual({ card: false, reply: 'reply:once' });
+  expect(await mcpApproval(host, f.calls, { updates: [], rawInput, options })).toEqual({
+    card: false,
+    reply: 'reply:allow_once',
+  });
+  expect(await mcpApproval(host, f.calls, { rawInput: { ...rawInput, server: 'other' } })).toEqual({
+    card: true,
+    reply: 'reply:cancel',
+  });
+});
+
+it('Codex 逐项审批档只放行工具桥实际公开的插件工具', async () => {
+  const f = modeFixture();
+  f.config.write({
+    ...f.config.read(),
+    plugins: {
+      pexels_stock_media: { enabled: true, settings: { apiKey: 'synthetic' } },
+      openai_image_gen: { enabled: true, settings: { apiKey: 'synthetic' } },
+    },
+  });
+  const host = f.start();
+  await host.dispatch(f.create);
+  const plugin = (tool: string) =>
+    mcpApproval(host, f.calls, {
+      updates: [],
+      rawInput: { server: 'linetest', tool },
+    });
+  expect(await plugin('search_stock_media')).toEqual({ card: false, reply: 'reply:allow_once' });
+  expect(await plugin('generate_image')).toEqual({ card: true, reply: 'reply:cancel' });
+  await host.dispatch({
+    type: 'configure_plugin',
+    pluginId: 'pexels_stock_media',
+    enabled: false,
+    settings: {},
+  });
+  expect(await plugin('search_stock_media')).toEqual({ card: true, reply: 'reply:cancel' });
+});
+
+it('Codex 完全访问档不会因调用 ID 与 Linetest 工具一致而放行命令或受保护路径', async () => {
+  const f = modeFixture();
+  const host = f.start();
+  await host.dispatch(f.create);
+  await host.dispatch({ type: 'set_agent_permission_mode', mode: 'full_access' });
+  const command = (command: string) =>
+    mcpApproval(host, f.calls, { rawInput: { ...outlineInput, command } });
+  expect(await command('touch a.txt')).toEqual({ card: true, reply: 'reply:cancel' });
+  expect(await command('touch linetest.json')).toEqual({ card: false, reply: 'reply:cancel' });
+});
+
+it('非 Codex 通道在逐项审批档仍为 Linetest 工具弹卡', async () => {
+  const f = modeFixture('other');
+  const host = f.start();
+  await host.dispatch(f.create);
+  expect(await mcpApproval(host, f.calls)).toEqual({ card: true, reply: 'reply:cancel' });
+});

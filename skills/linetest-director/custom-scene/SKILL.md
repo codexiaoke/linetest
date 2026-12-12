@@ -16,6 +16,8 @@ description: 自定义画面：内置元素和模板做不到时，用 SVG、Can
 
 ## 三种运行时
 
+要复刻软件或网页界面、演示点击操作时，不用这里的三种，改用 `html` 运行时，写法见 `ui-replica` 技能。
+
 - `svg` 适合线条、排版和矢量 HUD。导出 `evalFrame(ctx)` 返回 SVG 片段或 `{ svg, elements }`；`elements` 的 `box` 以画布像素提供可检查元素范围。以 `ctx.width`、`ctx.height` 计算位置，插入文本前转义 XML 字符。帧进度可直接驱动属性，例如让 `<rect>` 的宽度取 `ctx.width * 0.7 * ctx.progress`。
 - `canvas2d` 适合多层光晕、数据管线和密集线条。可选 `setup(env)` 固定数据，导出 `renderFrame(ctx, state)`，逐帧使用 `ctx.ctx2d` 和 `ctx.clear()` 重画。
 - `three` 适合空间架构、材质和运镜。用注入的 `env.THREE`、`env.addons` 和 `env.createComposer` 在 `setup(env)` 初始化，在 `renderFrame(ctx, state)` 以绝对帧求出镜头与物件状态。无后处理时可用 `ctx.render()`。使用宿主管理的场景与 composer；自己持有的额外资源可通过 `dispose(state)` 释放。

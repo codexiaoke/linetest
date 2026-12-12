@@ -1,0 +1,90 @@
+.dock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 6px;
+  min-width: 0;
+  border: 1px solid color-mix(in srgb, var(--ui-warning) 42%, var(--ui-border));
+  border-radius: var(--ui-radius-card);
+  background: color-mix(in srgb, var(--ui-warning) 8%, var(--ui-panel));
+  color: var(--ui-muted);
+}
+.header,
+.header strong {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.header {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  font-size: 10.5px;
+}
+.header strong {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--ui-warning);
+}
+.header [role='note'] {
+  cursor: help;
+}
+.dock .command {
+  position: relative;
+  height: auto;
+  padding: 5px 20px 5px 7px;
+  background: var(--ui-panel);
+  text-align: left;
+  line-height: 1.5;
+}
+.dock .command:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.command code {
+  width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--ui-mono);
+  white-space: pre;
+}
+.command svg {
+  position: absolute;
+  right: 5px;
+  top: 8px;
+  color: var(--ui-muted);
+}
+.command[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.command[aria-expanded='true'] code {
+  max-height: 20vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.actions button[data-variant='subtle'] {
+  border-color: var(--ui-border);
+}
+.secondary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  max-height: 16vh;
+  overflow: auto;
+}
+.secondary button[data-size='xs'] {
+  height: auto;
+  min-height: 22px;
+  max-width: 100%;
+  padding-block: 3px;
+  color: var(--ui-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+  line-height: 1.4;
+}

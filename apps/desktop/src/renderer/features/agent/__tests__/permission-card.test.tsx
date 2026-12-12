@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { Permission } from '../card-responses';
 import { PermissionCardView } from '../PermissionCardView';
+import { PermissionDock } from '../PermissionDock';
 import * as ui from '../../../shared/ui';
+import type { Send } from '../../../shared/model';
 
 vi.mock('react', { spy: true });
 afterEach(() => {
@@ -19,64 +21,125 @@ const item: Permission = {
   response: { status: 'pending' },
 };
 const render = (patch: Partial<Permission>) =>
-  renderToStaticMarkup(<PermissionCardView item={{ ...item, ...patch }} send={vi.fn()} />);
+  renderToStaticMarkup(<PermissionCardView item={{ ...item, ...patch }} />);
+
+function dock(patch: Partial<Permission>) {
+  const send = vi.fn<Send>().mockResolvedValue(true);
+  const buttons = vi.spyOn(ui, 'Button');
+  const html = renderToStaticMarkup(
+    <PermissionDock item={{ ...item, ...patch }} remaining={0} send={send} />,
+  );
+  const actions = buttons.mock.calls.map(([props]) => props);
+  buttons.mockRestore();
+  return {
+    html,
+    send,
+    click(label: string) {
+      const button = actions.find((props) => props.children === label);
+      if (!button?.onClick || button.disabled) throw Error('缺少按钮 ' + label);
+      Reflect.apply(button.onClick, undefined, []);
+    },
+  };
+}
 
 it.each([
-  ['execute', '导演想在本机运行命令'],
-  ['edit', '导演想改动文件'],
-  ['delete', '导演想改动文件'],
-  ['move', '导演想改动文件'],
-  ['fetch', '导演想访问网络'],
-  ['读取文件', '导演想使用一个本机工具'],
-])('工具描述 %s 使用中文标题，保留操作说明', (kind, title) => {
-  const html = render({ description: kind + '\n查看视频' });
+  ['execute', '要在本机运行命令', '运行命令'],
+  ['edit', '要改动文件', '改动文件'],
+  ['delete', '要改动文件', '改动文件'],
+  ['move', '要改动文件', '改动文件'],
+  ['fetch', '要访问网络', '访问网络'],
+  ['read', '要使用一个本机工具', '使用本机工具'],
+])('工具类型 %s 优先于描述，待答行只显示短语', (toolKind, title, phrase) => {
+  const { html } = dock({ toolKind });
   expect(html).toContain(title);
-  expect(html).toContain(kind === '读取文件' ? kind : '查看视频');
-  expect(html).toContain('Linetest 的剪辑不需要本机命令，不确定时选拒绝。');
+  expect(html).toContain('查看视频');
+  const hint = 'Linetest 的剪辑用不到本机命令，拿不准就拒绝。';
+  expect(html).toContain('title="' + hint + '"');
+  expect(html).toContain('aria-label="' + hint + '"');
+  expect(html).toContain('>为什么问我<');
+  const row = render({ toolKind });
+  expect(row).toContain('等你确认：' + phrase);
+  expect(row).not.toMatch(/查看视频|为什么问我|<article/);
+});
+
+it('旧卡从首行推断类型，单行未截断的命令不显示展开箭头', () => {
+  expect(dock({}).html).toContain('要在本机运行命令');
+  expect(dock({}).html).toContain('aria-expanded="false"');
+  const { html } = dock({ toolKind: 'execute', description: 'echo ok' });
+  expect(html).toContain('>echo ok</code>');
+  expect(html).not.toContain('aria-expanded');
+  expect(html.match(/<svg/g)).toHaveLength(1);
 });
 
 it.each([
-  ['allow_once', 'Allow', '允许这一次', '已允许'],
-  ['allow_session', 'Allow for this session', '本次对话都允许', '已允许'],
-  ['allow_always', 'Always allow', '总是允许', '已允许'],
-  ['reject_once', 'Reject', '拒绝', '已拒绝'],
-  ['reject_always', 'Always reject', '总是拒绝', '已拒绝'],
-  ['cancel', 'Cancel', '拒绝', '已拒绝'],
-])('按 %s 或厂商标签翻译并显示回答结果', (id, label, text, result) => {
+  ['allow_once', 'Allow', '允许这一次', '已允许一次', 'success'],
+  ['allow_session', 'Allow for this session', '本次对话都允许', '已允许', 'success'],
+  ['allow_always', 'Always allow', '总是允许', '已允许', 'success'],
+  ['reject_once', 'Reject', '拒绝', '已拒绝', 'danger'],
+  ['reject_always', 'Always reject', '总是拒绝', '已拒绝', 'danger'],
+  ['cancel', 'Cancel', '拒绝', '已拒绝', 'danger'],
+  ['custom', 'Ask later', 'Ask later', '已选择 Ask later', 'neutral'],
+])('按 %s 或厂商标签翻译并显示旧卡回答', (id, label, text, result, tone) => {
   for (const option of [
-    { id, label: '自定义' },
+    { id, label: id === 'custom' ? label : '自定义' },
     { id: 'vendor', label },
   ]) {
     const options = [option];
-    expect(render({ options })).toContain('>' + text + '<');
-    expect(render({ options, response: { status: 'answered', optionId: option.id } })).toContain(
-      result,
-    );
+    expect(dock({ options }).html).toContain('>' + text + '<');
+    const row = render({ options, response: { status: 'answered', optionId: option.id } });
+    expect(row).toContain('>' + result + '<');
+    expect(row).toContain('data-tone="' + tone + '"');
+    expect(row).toContain('<code>查看视频</code>');
+    expect(row).not.toMatch(/<article|<h4|assets\/sample/);
   }
 });
 
-it('未知回答显示原选项，取消显示已拒绝，展开可查看完整描述', () => {
-  const options = [{ id: 'custom', label: 'Ask later' }];
-  expect(render({ options })).toContain('Ask later');
-  expect(render({ options, response: { status: 'answered', optionId: 'custom' } })).toContain(
-    '已选择 Ask later',
-  );
-  expect(render({ response: { status: 'cancelled' } })).toContain('已拒绝');
-  expect(render({})).not.toContain('assets/sample.png');
-  vi.mocked(React.useState).mockImplementationOnce(() => [true, vi.fn()]);
-  expect(render({})).toContain(item.description);
+it('取消用中性点，点击单行记录可以展开和收起原文', () => {
+  const buttons = vi.spyOn(ui, 'Button');
+  for (const expanded of [false, true]) {
+    const setExpanded = vi.fn();
+    vi.mocked(React.useState).mockImplementationOnce(() => [expanded, setExpanded]);
+    const html = render({ response: { status: 'cancelled' } });
+    expect(html).toContain('已取消');
+    expect(html).toContain('data-tone="neutral"');
+    expect(html.includes(item.description)).toBe(expanded);
+    const click = buttons.mock.lastCall?.[0].onClick;
+    if (!click) throw Error();
+    Reflect.apply(click, undefined, []);
+    expect(setExpanded).toHaveBeenCalledWith(!expanded);
+  }
 });
 
-it('只有一个拒绝按钮，回传原来的 cancel 选项', () => {
-  const buttons = vi.spyOn(ui, 'Button');
-  const send = vi.fn();
-  renderToStaticMarkup(<PermissionCardView item={item} send={send} />);
-  const reject = buttons.mock.calls.filter(([p]) => p.children === '拒绝');
-  expect(reject).toHaveLength(1);
-  Reflect.apply(reject[0]?.[0].onClick ?? vi.fn(), undefined, []);
-  expect(send).toHaveBeenCalledWith({
+it('拒绝在左，单次允许在右，首个匹配项和次要选项均回传原 ID', () => {
+  const { html, send, click } = dock({
+    options: [
+      { id: 'allow_session', label: 'Allow for this session' },
+      { id: 'vendor', label: 'Allow' },
+      { id: 'cancel', label: 'Cancel' },
+      { id: 'reject_once', label: 'Reject' },
+      { id: 'allow_once', label: 'Allow' },
+    ],
+  });
+  expect(html).toMatch(
+    /data-variant="subtle"[^>]*>拒绝<.*data-variant="primary"[^>]*>允许这一次<.*>本次对话都允许</,
+  );
+  click('允许这一次');
+  click('拒绝');
+  click('本次对话都允许');
+  expect(send.mock.calls).toEqual(
+    ['vendor', 'cancel', 'allow_session'].map((optionId) => [
+      { type: 'permission_response', requestId: item.requestId, optionId },
+    ]),
+  );
+});
+
+it('没有拒绝项时发 null，不能把总是允许当作单次授权', () => {
+  const { html, send, click } = dock({ options: [{ id: 'allow_always', label: 'Always allow' }] });
+  expect(html).toMatch(/<button[^>]*disabled[^>]*>允许这一次</);
+  click('拒绝');
+  expect(send).toHaveBeenCalledExactlyOnceWith({
     type: 'permission_response',
     requestId: item.requestId,
-    optionId: 'cancel',
+    optionId: null,
   });
 });

@@ -79,6 +79,17 @@ export class AcpInteractions {
   private readonly permissions = new Map<string, (option: string | null) => void>();
   private readonly forms = new Map<string, (answers: Answers | null) => void>();
   constructor(private readonly log: SessionLog) {}
+  // 仅回看本轮的工具报告，避免复用历史调用 ID 时错标权限。推断结果不参与权限决策。
+  private reportedKind(toolCallId: string) {
+    const messages = this.log.state.messages;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (!message || message.role === 'user') break;
+      for (const item of message.items) {
+        if (item.kind === 'tool_call' && item.toolCallId === toolCallId) return item.toolKind;
+      }
+    }
+  }
   permission(
     request: RequestPermissionRequest,
     signal: AbortSignal,
@@ -93,12 +104,17 @@ export class AcpInteractions {
         command,
         ...(Array.isArray(args) ? args.filter((arg) => typeof arg === 'string') : []),
       ].join(' ');
-      // Codex 常以命令本身作标题，相同时不重复展示。
-      if (line !== details[0]) details.push(line);
+      // 无标题时命令本身就是摘要，不再为自动补的类型行显示展开箭头。
+      if (!call.title && line.trim()) details[0] = line;
+      else if (line !== details[0]) details.push(line);
     }
     for (const location of call.locations ?? []) details.push(location.path);
+    const toolKind =
+      call.kind ?? (typeof command === 'string' ? 'execute' : this.reportedKind(call.toolCallId));
     const card: PermissionCard = {
       kind: 'permission',
+      toolCallId: call.toolCallId,
+      ...(toolKind ? { toolKind } : {}),
       requestId: randomUUID(),
       description: details.join('\n'),
       options: request.options.map((o) => ({ id: o.optionId, label: o.name })),

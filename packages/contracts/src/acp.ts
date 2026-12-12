@@ -96,6 +96,9 @@ export const PermissionCardSchema = z
   .strictObject({
     kind: z.literal('permission'),
     requestId: IdSchema,
+    // 老会话只有文字描述。工具类型和调用 ID 只用于展示与关联工作记录。
+    toolKind: z.string().optional(),
+    toolCallId: IdSchema.optional(),
     description: IdSchema,
     options,
     response: z.discriminatedUnion('status', [

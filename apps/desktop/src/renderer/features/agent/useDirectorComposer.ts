@@ -8,7 +8,7 @@ export function useDirectorComposer(reveal: () => void) {
   const [selection, setSelection] = useState<DraftReference[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
   const [focusRequest, setFocusRequest] = useState(0);
-  // 折叠或发送期间输入框不可用，按点击顺序留到下次聚焦时再交给草稿。
+  // 侧栏折叠时输入框不可用，按点击顺序留到下次聚焦时再交给草稿。
   const suggestions = useRef<string[]>([]);
   const api = useMemo(() => {
     function focus() {
@@ -67,9 +67,10 @@ export function useDirectorComposer(reveal: () => void) {
       setManual((current) => current.filter((item) => promptReferenceKey(item) !== key));
       if (selectedKeys.has(key)) setHidden((current) => [...current, key]);
     },
-    // 生成过程中仍可继续引用，成功回执只能清除本次实际发出的手动项。
+    // 已发出的选中项按手动移除处理，避免快照刷新后重复附到下一句。
     sent() {
       setManual((current) => current.filter((item) => !manual.includes(item)));
+      if (selectedKeys.size) setHidden((current) => [...current, ...selectedKeys]);
     },
   };
 }

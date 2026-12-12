@@ -1075,18 +1075,20 @@ async function mcpApproval(
   {
     updates = [outlineCall],
     toolCallId = outlineCall.toolCallId,
+    kind = 'execute',
     rawInput,
     options = mcpOptions,
     title,
   }: {
     updates?: SessionUpdate[];
     toolCallId?: string;
+    kind?: RequestPermissionRequest['toolCall']['kind'];
     rawInput?: unknown;
     options?: RequestPermissionRequest['options'];
     title?: string;
   } = {},
 ) {
-  const toolCall = { toolCallId, kind: 'execute', status: 'pending', rawInput, title };
+  const toolCall = { toolCallId, kind: kind ?? undefined, status: 'pending', rawInput, title };
   const text = 'MCP ' + JSON.stringify({ updates, toolCall, options });
   let unsubscribe: (() => void) | undefined;
   let shown: PermissionItem | undefined;
@@ -1281,4 +1283,25 @@ it('非 Codex 通道在逐项审批档仍为 Linetest 工具弹卡', async () =>
   const host = f.start();
   await host.dispatch(f.create);
   expect(await mcpApproval(host, f.calls)).toEqual({ card: true, reply: 'reply:cancel' });
+});
+
+it('权限卡透传调用 ID，优先采用请求类型，缺省时按命令或本轮工具报告补齐', async () => {
+  const f = modeFixture('other');
+  const host = f.start();
+  await host.dispatch(f.create);
+  const toolCallId = 'test-tool';
+  const command = { toolCallId, updates: [], rawInput: { command: 'echo test' } };
+  await mcpApproval(host, f.calls, { ...command, kind: 'fetch' });
+  expect(lastCard).toMatchObject({ toolCallId, toolKind: 'fetch' });
+  await mcpApproval(host, f.calls, { ...command, kind: null });
+  expect(lastCard).toMatchObject({ toolCallId, toolKind: 'execute', description: 'echo test' });
+  await mcpApproval(host, f.calls, {
+    toolCallId,
+    kind: null,
+    updates: [{ sessionUpdate: 'tool_call', title: '访问', toolCallId, kind: 'fetch' }],
+  });
+  expect(lastCard).toMatchObject({ toolCallId, toolKind: 'fetch' });
+  await mcpApproval(host, f.calls, { toolCallId, kind: null, updates: [] });
+  expect(lastCard?.toolCallId).toBe(toolCallId);
+  expect(lastCard).not.toHaveProperty('toolKind');
 });

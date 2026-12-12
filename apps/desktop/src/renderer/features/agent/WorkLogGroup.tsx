@@ -73,6 +73,7 @@ function ToolCallRow({ entry, timeText }: { entry: ToolWorkEntry; timeText: stri
         className={s.entryBtn}
         data-failed={entry.failed || undefined}
         data-active={entry.active || undefined}
+        data-waiting={entry.awaitingPermission || undefined}
         aria-expanded={hasDetail ? expanded : undefined}
         onClick={() => {
           if (hasDetail) setExpanded((v) => !v);

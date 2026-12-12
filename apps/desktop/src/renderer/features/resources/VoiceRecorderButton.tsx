@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Mic01Icon } from '@hugeicons/core-free-icons';
 import type { Send } from '../../shared/model';
 import { Button, Icon } from '../../shared/ui';
-import { bytesToBase64, encodeFloat32MonoToWav } from './wav-recorder';
+import { bytesToBase64, encodeFloat32MonoToWav } from '../../shared/media/wav-recorder';
 import s from './ScriptTab.module.css';
 
 type Capture = {

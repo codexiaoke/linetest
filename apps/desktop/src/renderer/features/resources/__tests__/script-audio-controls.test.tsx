@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import * as React from 'react';
 import { VoiceRecorderButton } from '../VoiceRecorderButton';
-import * as wavRecorder from '../wav-recorder';
+import * as wavRecorder from '../../../shared/media/wav-recorder';
 import { renderActions, resourceProps } from './resource-fixture';
 
 vi.mock('react/jsx-dev-runtime', { spy: true });

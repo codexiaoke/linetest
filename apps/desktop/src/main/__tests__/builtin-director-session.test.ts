@@ -349,7 +349,7 @@ syncBuiltinESMExports();
     expect(systemFile).toContain('style-packs：');
     expect(systemFile).not.toContain('{{SKILLS}}');
     expect(system).not.toContain('You are a coding assistant running inside pi');
-    expect(Object.keys(VideoToolSchemas)).toHaveLength(14);
+    expect(Object.keys(VideoToolSchemas)).toHaveLength(15);
     expect(
       first.tools.map((tool: { function: { name: string } }) => tool.function.name).sort(),
     ).toEqual(

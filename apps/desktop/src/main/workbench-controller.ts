@@ -107,6 +107,7 @@ import {
   saveRecordedVoiceClip,
 } from './work-inserts.js';
 import { videoTool } from './video-tools.js';
+import { chooseRequestFiles, requestFromUser, respondToUserRequest } from './user-requests.js';
 import { WorkEditor } from './work-editor.js';
 import { WorkRepository } from './work-repository.js';
 import { MacCaptureHost } from './mac-capture-host.js';
@@ -149,6 +150,7 @@ interface HostOptions {
   /** 经目录选择框新建作品或课程选到系统临时目录时弹出确认框；未注入时默认直接继续。 */
   confirmTemporaryLocation?: (directory: string) => Promise<TemporaryLocationDecision>;
   chooseAssetFile?: () => Promise<string | undefined>;
+  chooseRequestFiles?: typeof chooseRequestFiles;
   chooseCoverImageFile?: () => Promise<string | undefined>;
   detectAgents?: () => Promise<readonly PreferredAgent[]>;
   /** 可选返回包含本机 CLI 与内置/托管适配器来源的完整诊断列表。 */
@@ -208,6 +210,7 @@ interface OpenWork {
   /** 视频代理、素材身份缓存与媒体流读取，生命周期随 media.signal。 */
   mediaSession: WorkMediaSession;
   analysis: AssetAnalysisService;
+  pickingRequests: Set<string>;
   narration: Promise<void>;
   portraitWarnings: PortraitReflowWarning[];
   pendingSeek?: { id: string; tick: number };
@@ -567,6 +570,13 @@ export class WorkbenchHostController {
           signal,
           {
             analysis: current.analysis,
+            requestFromUser: (input) =>
+              requestFromUser(
+                current,
+                this.speechRecognition.summary(),
+                input,
+                this.preferences.builtinDirector?.apiKey,
+              ),
             alignLocalVoice: this.voiceAligner(editor.repo.work, 'director'),
             mediaSession: current.mediaSession,
             ffmpegPath: ffmpegPath ?? undefined,
@@ -799,6 +809,7 @@ export class WorkbenchHostController {
         capture,
         media,
         mediaSession,
+        pickingRequests: new Set(),
         analysis: new AssetAnalysisService({
           mediaSession,
           directory: repository.directory,
@@ -1434,21 +1445,51 @@ export class WorkbenchHostController {
     if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
     if (!req.filePath && !this.options.chooseAssetFile) throw new Error('素材文件选择器尚未接通');
     const path = req.filePath ?? (await this.options.chooseAssetFile?.());
-    if (path) {
-      const work = editor.repo.work;
-      const { asset, commands, verifiedIdentity } = await ingestAsset(
-        editor.repo.directory,
-        work,
-        path,
-        req,
-      );
-      this.assertOpen(current, this.shutdown.signal);
-      if (editor.repo.work !== work) throw new Error('导入期间作品已修改，请重试');
-      editor.command(commands);
-      // 导入已对原件做过流式 SHA-256，且前后两次 stat 一致时预热身份缓存，避免首播、代理和素材分析重复整段哈希。
-      if (verifiedIdentity && (asset.kind === 'video' || asset.kind === 'audio'))
-        current.mediaSession.rememberVerifiedAsset(asset.id, asset.sha256, verifiedIdentity);
-    }
+    if (path) await this.importAsset(current, path, req);
+  }
+  private async importAsset(
+    current: OpenWork,
+    path: string,
+    req: Extract<HostRequest, { type: 'import_asset' }>,
+  ) {
+    const { editor, acp } = current;
+    const work = editor.repo.work;
+    const { asset, commands, verifiedIdentity } = await ingestAsset(
+      editor.repo.directory,
+      work,
+      path,
+      req,
+    );
+    this.assertOpen(current, this.shutdown.signal);
+    if (current.acp !== acp || editor.repo.work !== work)
+      throw new Error('导入期间作品已修改，请重试');
+    editor.command(commands);
+    // 导入已对原件做过流式 SHA-256，且前后两次 stat 一致时预热身份缓存，避免首播、代理和素材分析重复整段哈希。
+    if (verifiedIdentity && (asset.kind === 'video' || asset.kind === 'audio'))
+      current.mediaSession.rememberVerifiedAsset(asset.id, asset.sha256, verifiedIdentity);
+    return asset.id;
+  }
+
+  private respondToRequest(
+    current: OpenWork,
+    req: Extract<HostRequest, { type: 'user_request_response' }>,
+  ) {
+    const { acp } = current;
+    return respondToUserRequest(
+      current,
+      this.speechRecognition.summary(),
+      req,
+      this.options.chooseRequestFiles ?? chooseRequestFiles,
+      async (paths) => {
+        // 系统选择框不占用生命周期队列。返回时先检查原作品和对话，再按内容指纹逐个登记。
+        this.assertOpen(current, this.shutdown.signal);
+        if (current.acp !== acp) throw new Error('请求卡所属会话已切换');
+        const ids = new Set<string>();
+        for (const path of paths)
+          ids.add(await this.importAsset(current, path, { type: 'import_asset' }));
+        return [...ids];
+      },
+    );
   }
   private async resetAgentSession(req: Extract<HostRequest, { type: 'reset_session' }>) {
     const current = this.current;
@@ -1957,6 +1998,8 @@ export class WorkbenchHostController {
         return current.acp.prompt(req.text, req.selection, req.references);
       case 'permission_response':
         return current.acp.respondPermission(req.requestId, req.optionId);
+      case 'user_request_response':
+        return this.respondToRequest(current, req);
       case 'clarification_response':
         return current.acp.interactions.respondClarification(req.requestId, req.answers);
       case 'set_session_config': {

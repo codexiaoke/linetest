@@ -462,7 +462,7 @@ it('口播精剪校验推近比例与选句，模板允许锚点插入并排斥�
 it('全部 propose_* 工具均接受可选 supersedesCardId，withdraw_change_card 校验卡号和撤回原因', () => {
   const proposeTools = Object.keys(VideoToolSchemas).filter((name) => name.startsWith('propose_'));
   expect(proposeTools).toHaveLength(5);
-  expect(Object.keys(VideoToolSchemas)).toHaveLength(14);
+  expect(Object.keys(VideoToolSchemas)).toHaveLength(15);
   expect(
     VideoToolSchemas.propose_timeline_edit.input.parse({
       summary: '替换旧卡',

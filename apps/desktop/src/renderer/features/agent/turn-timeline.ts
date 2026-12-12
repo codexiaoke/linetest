@@ -236,6 +236,9 @@ const DIRECTOR_TOOL_LABELS = new Map<
     { action: '生成 Vlog 踩点剪辑', done: '提交 Vlog 蒙太奇提案', icon: 'propose' },
   ],
   ['propose_narration.align', { action: '对齐口播词时间', icon: 'propose' }],
+  ['request_from_user.pick_files', { action: '请你选素材', icon: 'tool' }],
+  ['request_from_user.transcribe_consent', { action: '请你确认云端识别', icon: 'tool' }],
+  ['request_from_user.record_voice', { action: '请你录口播', icon: 'tool' }],
   ['inspect_asset', { action: '查看素材分析', icon: 'read' }],
   ['inspect_asset.frames', { action: '抽取素材原片画面', icon: 'read' }],
   ['search_assets', { action: '搜索素材台词', icon: 'search' }],
@@ -275,6 +278,7 @@ function directorOperation(name: string, args: Record<string, unknown> | undefin
     case 'preview':
     case 'propose_narration':
       return name + '.' + String(args?.mode ?? '');
+    case 'request_from_user':
     case 'propose_auto_edit':
     case 'propose_scene':
     case 'export':

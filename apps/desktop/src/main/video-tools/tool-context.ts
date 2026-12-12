@@ -9,6 +9,8 @@ import {
   type ExportPreset,
   type MediaPluginPublicSummary,
   type SpeechProfileSummary,
+  type VideoToolInput,
+  type VideoToolOutput,
   type WorkDocument,
 } from '@linetest/contracts';
 import type { PluginMedia, SpeechPlugin } from '@linetest/plugin-sdk';
@@ -35,6 +37,10 @@ export type DirectorFrameInspector = FrameInspectorPort & {
 
 /** 视频工具按调用读取宿主当前的指南、配音、素材插件和导出服务。 */
 export interface VideoToolServices {
+  /** 导演只能提交请求，具体动作由创作者经工作台确认。 */
+  requestFromUser?: (
+    input: VideoToolInput<'request_from_user'>,
+  ) => VideoToolOutput<'request_from_user'>;
   analysis?: AssetAnalysisService;
   /** 导演没有逐素材云端发送权限，音频只交给已配置的本地识别服务。 */
   alignLocalVoice?: SpeechPlugin['align'];

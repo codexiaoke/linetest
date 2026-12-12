@@ -4,13 +4,13 @@ import { expect, it } from 'vitest';
 import { mcpInputSchemaFor } from '../compact-tools.js';
 import { builtInDirectorSkills } from '../../main/skills-loader.js';
 
-it('14 个核心工具实际注册的名称、说明和 JSON Schema 总计不超过 13000 字符', () => {
+it('15 个核心工具实际注册的名称、说明和 JSON Schema 总计不超过 13000 字符', () => {
   const tools = Object.entries(VideoToolSchemas).map(([name, { description }]) => ({
     name,
     description,
     inputSchema: mcpInputSchemaFor(name as VideoToolName),
   }));
-  expect(tools).toHaveLength(14);
+  expect(tools).toHaveLength(15);
   expect(mcpInputSchemaFor('inspect_asset').properties?.frameAtSec).toMatchObject({
     description: VideoToolSchemas.inspect_asset.input.shape.frameAtSec.description,
   });

@@ -41,6 +41,7 @@ export function TransitionsTab() {
           <div className={s.library}>
             {group.kinds.map((kind) => (
               <GalleryCard
+                suffix="转场"
                 key={kind}
                 kind={kind}
                 label={TRANSITIONS[kind]}

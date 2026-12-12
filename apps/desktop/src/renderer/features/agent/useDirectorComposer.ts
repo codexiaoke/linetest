@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { promptReferenceKey } from '@linetest/contracts';
 import type { DraftReference } from '../../shared/model';
 
@@ -8,15 +8,24 @@ export function useDirectorComposer(reveal: () => void) {
   const [selection, setSelection] = useState<DraftReference[]>([]);
   const [hidden, setHidden] = useState<string[]>([]);
   const [focusRequest, setFocusRequest] = useState(0);
-  const api = useMemo(
-    () => ({
+  // 折叠或发送期间输入框不可用，按点击顺序留到下次聚焦时再交给草稿。
+  const suggestions = useRef<string[]>([]);
+  const api = useMemo(() => {
+    function focus() {
+      reveal();
+      setFocusRequest((value) => value + 1);
+    }
+    return {
+      suggest(text: string) {
+        suggestions.current.push(text);
+        focus();
+      },
       addReference(ref: DraftReference) {
         const key = promptReferenceKey(ref);
         setManual((current) =>
           current.some((item) => promptReferenceKey(item) === key) ? current : [...current, ref],
         );
-        reveal();
-        setFocusRequest((value) => value + 1);
+        focus();
       },
       setSelectionReferences(refs: DraftReference[]) {
         setSelection((current) =>
@@ -38,9 +47,8 @@ export function useDirectorComposer(reveal: () => void) {
             : current,
         );
       },
-    }),
-    [reveal],
-  );
+    };
+  }, [reveal]);
   const selected = selection.filter((item) => !hidden.includes(promptReferenceKey(item)));
   const selectedKeys = new Set(selected.map(promptReferenceKey));
   const references = [
@@ -50,6 +58,9 @@ export function useDirectorComposer(reveal: () => void) {
   return {
     api,
     focusRequest,
+    takeSuggestions() {
+      return suggestions.current.splice(0).join('\n');
+    },
     references,
     selectedKeys,
     remove(key: string) {

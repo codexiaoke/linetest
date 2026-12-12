@@ -19,7 +19,7 @@
   --ink: var(--ui-accent);
   width: 100%;
   display: grid;
-  grid-template-rows: 38px auto;
+  grid-template-rows: 38px 1fr auto;
   gap: 0;
   height: auto;
   padding: 0;
@@ -113,4 +113,7 @@
   overflow-wrap: anywhere;
   text-wrap: balance;
   font-weight: 400;
+}
+.primitive > button {
+  margin: 0 6px 6px;
 }

@@ -14,7 +14,9 @@ function checkGallery(html: string, count: number) {
     expect(card).toContain('<svg');
     expect(card).toMatch(/<small>[^<]+<\/small>/);
   }
-  expect(html).not.toMatch(/<button|draggable="true"|拖入|拖到|点击应用|同步到全部主画/);
+  expect(html.match(/<button\b/g)).toHaveLength(count);
+  expect(html.match(/>让导演用<\/button>/g)).toHaveLength(count);
+  expect(html).not.toMatch(/draggable="true"|拖入|拖到|点击应用|同步到全部主画/);
 }
 
 it('元素库分组展示带 SVG 的只读卡片', () => {

@@ -7,6 +7,7 @@ import { ReferenceChips } from './ReferenceChips';
 import {
   MAX_PROMPT_REFERENCES,
   type CanvasSelectionContext,
+  type PromptReference,
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import {
@@ -26,10 +27,11 @@ import { ChatMarkdown } from './ChatMarkdown';
 import { AgentModelPicker } from './AgentModelPicker';
 import { AgentPermissionPicker } from './AgentPermissionPicker';
 import { AgentSettingsView } from './AgentSettingsView';
-import { DirectorStart } from './DirectorActions';
+import { DirectorStart, DirectorSuggestions } from './DirectorActions';
 import {
   displayDirectorPrompt,
   formatDirectorPrompt,
+  getDirectorSuggestions,
   isDirectorWorkEmpty,
   type DirectorStylePreset,
 } from './director-presets';
@@ -128,7 +130,6 @@ function ConversationPanel({
   const submittingRef = useRef(false);
   const [batchAccepting, setBatchAccepting] = useState(false);
   const [directorStyle, setDirectorStyle] = useState<DirectorStylePreset>();
-  const [draftPlaceholder, setDraftPlaceholder] = useState<string>();
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const latestSelection = useRef(selection);
   useEffect(() => {
@@ -265,10 +266,13 @@ function ConversationPanel({
   const focused = useRef(0);
   useLayoutEffect(() => {
     if (!busy && focusRequest !== focused.current) {
+      const text = composer?.takeSuggestions();
+      if (text) setDraft((current) => (current.trim() ? current + '\n' + text : text));
       composerInput.current?.focus();
       focused.current = focusRequest;
     }
-  }, [busy, focusRequest]);
+  }, [busy, focusRequest, composer]);
+  const showSuggestions = view.status === 'base' && !busy && !pendingCards.length;
   const tooMany = (composer?.references.length ?? 0) > MAX_PROMPT_REFERENCES;
   const canSend =
     !tooMany &&
@@ -292,9 +296,13 @@ function ConversationPanel({
     void send({ type: 'reset_session', clearHistory: false });
   }, [send]);
 
-  async function submitPrompt(rawText: string, source: 'draft' | 'shortcut') {
+  async function submitPrompt(
+    rawText: string,
+    source: 'draft' | 'shortcut',
+    assets?: PromptReference[],
+  ) {
     const fromDraft = source === 'draft';
-    const text = formatDirectorPrompt(rawText, fromDraft ? directorStyle : undefined);
+    const text = formatDirectorPrompt(rawText, directorStyle);
     if (
       (fromDraft && tooMany) ||
       missingKey ||
@@ -312,7 +320,7 @@ function ConversationPanel({
     setSending(true);
     scrollToBottom('auto');
     try {
-      const references = fromDraft ? composer?.references : undefined;
+      const references = fromDraft ? composer?.references : assets;
       const sent = await send({
         type: 'send_prompt',
         text,
@@ -322,7 +330,6 @@ function ConversationPanel({
       if (sent && fromDraft) {
         composer?.sent();
         setDraft('');
-        setDraftPlaceholder(undefined);
         if (ctx && latestSelection.current === ctx) clearSelection();
       }
     } finally {
@@ -492,41 +499,20 @@ function ConversationPanel({
             lastScrollTop.current = currentTop;
           }}
         >
-          {!messages.length && !busy ? (
-            view.status === 'empty' ? (
-              <div className={s.emptyHero}>
-                <span className={s.emptyMark} aria-hidden="true">
-                  <Icon icon={AiChat02Icon} size={22} />
-                </span>
-                <h3>开始对话</h3>
-                <p>打开或新建作品后即可对话。</p>
-              </div>
-            ) : isEmptyWork ? (
-              <DirectorStart
-                mode={snapshot.agentPermissionMode}
-                send={send}
-                style={directorStyle}
-                selectStyle={(style) =>
-                  setDirectorStyle(directorStyle === style ? undefined : style)
-                }
-                startDraft={(placeholder) => {
-                  setDraftPlaceholder(placeholder);
-                  composerInput.current?.focus();
-                }}
-                submit={(prompt) => void submitPrompt(prompt, 'shortcut')}
-                hasVideo={view.work.assets.some((asset) => asset.kind === 'video')}
-                disabled={capturing}
-              />
-            ) : (
-              <div className={s.emptyHero}>
-                <span className={s.emptyMark} aria-hidden="true">
-                  <Icon icon={AiChat02Icon} size={22} />
-                </span>
-                <h3>开始对话</h3>
-                <p>告诉我你想调整的画面、配音、字幕或节奏。</p>
-              </div>
-            )
-          ) : (
+          {!messages.length && !busy && !isEmptyWork && (
+            <div className={s.emptyHero}>
+              <span className={s.emptyMark} aria-hidden="true">
+                <Icon icon={AiChat02Icon} size={22} />
+              </span>
+              <h3>开始对话</h3>
+              <p>
+                {view.status === 'empty'
+                  ? '打开或新建作品后即可对话。'
+                  : '告诉我你想调整的画面、配音、字幕或节奏。'}
+              </p>
+            </div>
+          )}
+          {(messages.length > 0 || busy) && (
             <div ref={timelineRef} className={s.timeline}>
               {blocks.map((block) => {
                 if (block.kind === 'user') {
@@ -626,6 +612,23 @@ function ConversationPanel({
               )}
             </div>
           )}
+          {showSuggestions && isEmptyWork && (
+            <DirectorStart
+              mode={snapshot.agentPermissionMode}
+              send={send}
+              style={directorStyle}
+              selectStyle={(style) => setDirectorStyle(directorStyle === style ? undefined : style)}
+              startDraft={(text) => {
+                setDraft(text);
+                composerInput.current?.focus();
+              }}
+              submit={(prompt, references) => void submitPrompt(prompt, 'shortcut', references)}
+              assets={view.work.assets}
+              analysis={snapshot.assetAnalysis}
+              capturing={capturing}
+              disabled={capturing || missingKey || needsDisclosure}
+            />
+          )}
         </div>
         {showScrollBottom && (
           <Button
@@ -681,6 +684,13 @@ function ConversationPanel({
                   (card) => card.cardId === cardId,
                 )?.status;
             }}
+          />
+        )}
+        {showSuggestions && !isEmptyWork && (
+          <DirectorSuggestions
+            suggestions={getDirectorSuggestions(view.work)}
+            submit={(prompt) => void submitPrompt(prompt, 'shortcut')}
+            disabled={capturing || missingKey || needsDisclosure}
           />
         )}
         <div className={s.composerShell}>
@@ -745,12 +755,13 @@ function ConversationPanel({
             )}
             <TextArea
               ref={composerInput}
+              autoFocus={isEmptyWork}
               className={s.composerInput}
               aria-label="智能体指令"
               placeholder={
                 view.status === 'empty'
                   ? '打开或新建作品后即可提问…'
-                  : (draftPlaceholder ?? '描述想做的视频，或框选画面提问…')
+                  : '描述想做的视频，或框选画面提问…'
               }
               value={draft}
               disabled={busy || view.status === 'empty'}

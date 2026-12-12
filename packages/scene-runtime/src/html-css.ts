@@ -12,10 +12,10 @@ const MESSAGES = {
   unsafe_css: '已移除不安全的样式',
   css_motion: '已移除非逐帧控制的动效',
   css_unbalanced: '样式括号或引号不配对，已忽略整段样式',
-  transform_3d: '三维变换可能使文字模糊',
-  hidden_opacity: '建议直接移除完全透明的元素',
-  will_change: '已移除 will-change，避免推近时文字模糊',
-  canvas: '文字下方的画布可能影响清晰度',
+  transform_3d: '三维变换会让文字发糊，改用平面的平移和缩放',
+  hidden_opacity: '完全透明的元素请直接不输出，或用 display:none',
+  will_change: '已移除 will-change，它会让推近时文字发糊',
+  canvas: '文字下面垫画布会让文字发糊',
 };
 
 /** 同一帧共用一个诊断集合，按首次出现的顺序输出中文提示。 */

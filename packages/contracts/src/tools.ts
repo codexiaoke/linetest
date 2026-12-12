@@ -1005,7 +1005,7 @@ export const VideoToolSchemas = {
   },
   propose_custom_scene: {
     description:
-      '提交用 SVG、Canvas 2D 或 Three.js 写的确定性画面代码，宿主校验后生成修改卡。传 clipId 新增候选，或传 trackId、startTick 建新片段。先确认模板和原语做不到。',
+      '提交确定性画面代码，宿主校验后生成修改卡。runtime 用 svg、canvas2d、three；复刻软件或网页界面演示操作用 html。传 clipId 新增候选，或传 trackId、startTick 建新片段。',
     input: z.strictObject({
       summary: IdSchema,
       clipId: IdSchema.optional(),
@@ -1017,7 +1017,7 @@ export const VideoToolSchemas = {
       label: IdSchema,
       fileName: safeSceneFileName,
       runtime: CustomSceneRuntimeSchema.default('svg'),
-      clickSound: z.boolean().default(true).describe('TODO(负责人)'),
+      clickSound: z.boolean().default(true).describe('html 按点击自动配音效'),
       code: z.string().min(1),
       props: z.record(z.string(), z.json()).default({}),
       ...optionalSupersedes,

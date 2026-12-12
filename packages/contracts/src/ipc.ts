@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { VlogMontageOptionsSchema, type VlogMontagePreview } from './vlog-montage.js';
 import {
   AssetAnalysisStatusSchema,
   TalkingHeadPreviewOptionsSchema,
@@ -577,6 +578,7 @@ export const AssetBinarySchema = z.strictObject({
 
 /** 渲染进程通过固定结构化请求发起用户操作；卡审阅与直接编辑拥有不同的命令入口。 */
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
+  VlogMontageOptionsSchema.safeExtend({ type: z.literal('apply_vlog_montage') }),
   TalkingHeadPreviewOptionsSchema.safeExtend({
     type: z.literal('apply_talking_head_cut'),
     assetId: IdSchema,
@@ -872,6 +874,7 @@ export type DesktopRequest =
       z.input<typeof DesktopRequestSchema>,
       {
         type:
+          | 'apply_vlog_montage'
           | 'export_subtitles'
           | 'start_capture'
           | 'reset_session'
@@ -896,6 +899,10 @@ export interface DesktopBridgeApi {
     assetId: string,
     includeKeyframes?: boolean,
   ): Promise<AssetUnderstandingDetail>;
+  /** 根据已登记的素材与当前选项计算踩点摘要，不写入时间轴。 */
+  previewVlogMontage?(
+    options: z.input<typeof VlogMontageOptionsSchema>,
+  ): Promise<VlogMontagePreview>;
   /** 只读分析已登记视频的转写，按当前选项返回预计入轨时长。 */
   previewTalkingHeadCut?(
     assetId: string,

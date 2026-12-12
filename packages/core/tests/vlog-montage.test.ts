@@ -70,7 +70,7 @@ function applyCommands(doc: WorkDocument, commands: WorkCommand[]) {
 }
 const travel = [6, 10, 14, 18, 22, 26, 30, 34, 38, 42, 46, 50];
 it.each([
-  ['coastal_vlog', 120, 74],
+  ['coastal_vlog', 120, 62],
   ['relaxed', 90, 82],
 ] as const)('%s 的十二镜按叙事角色踩整数拍点并可整组入轨', (pace, bpm, beatCount) => {
   const { doc, input } = scene(travel, { pace });
@@ -88,14 +88,17 @@ it.each([
     'detail',
     'establish',
     'detail',
-    'action',
     'detail',
+    'action',
     'establish',
     'detail',
     'action',
     'climax',
     'closing',
   ]);
+  expect(new Set(first.summary.clips.slice(1).map((c) => c.transitionKind))).toEqual(
+    new Set([null, 'whip_pan', 'blur_dissolve', 'light_leak', 'film_flash']),
+  );
   for (const c of first.summary.clips) {
     expect(c.timelineRange.endTick % Math.round((60 * S) / bpm)).toBe(0);
     expect(c.sourceRange.endTick).toBeLessThanOrEqual((travel[c.index] ?? 0) * S);
@@ -127,9 +130,9 @@ it('带偏移和速度波动的实测拍点优先，末拍之后按中位拍距�
       bgm: { label: '实测', durationTicks: 16 * S, beats, ...(bpm && { bpm }) },
     });
     expect(result.clips.map((c) => c.timelineRange.endTick - result.startTick)).toEqual([
-      249000,
-      435000,
-      435000 + 8 * tail,
+      185000,
+      311000,
+      435000 + 4 * tail,
     ]);
     expect(result.bpm).toBe(bpm ?? 120);
     expect(result.beatSynced).toBe(true);
@@ -185,12 +188,12 @@ it('选最长镜头的稳定段，显式源区间保留原入点，短素材后�
   const clips = input.clips.map((c, i) => (i === 0 ? { ...c, understanding } : c));
   const plan = planVlogMontage(doc, { ...input, clips });
   const [first, second, third, tiny, closing] = plan.summary.clips;
-  expect(first?.sourceRange).toEqual({ startTick: 7.4 * S, endTick: 11.4 * S });
+  expect(first?.sourceRange).toEqual({ startTick: 7.4 * S, endTick: 10.4 * S });
   expect(second?.sourceRange).toEqual({ startTick: S, endTick: S * 8 });
-  expect(third?.timelineRange).toEqual({ startTick: 7 * S, endTick: 8 * S });
+  expect(third?.timelineRange).toEqual({ startTick: 5 * S, endTick: 6 * S });
   expect(third && third.sourceRange.endTick - third.sourceRange.startTick).toBe(1.5 * S);
   expect(tiny?.sourceRange).toEqual({ startTick: 0, endTick: 6000 });
-  expect(closing?.timelineRange.endTick).toBe(12 * S);
+  expect(closing?.timelineRange.endTick).toBe(10 * S);
   const edited = applyCommands(doc, plan.commands);
   expect(edited.tracks[0]?.clips[1]?.takes[0]?.payload).toMatchObject({
     playback: { mode: 'play', speed: 2, reverse: false, loop: false },
@@ -217,7 +220,7 @@ it('全片调色、逐镜覆盖与显式慢推优先，特效覆盖各自片段'
     expect.objectContaining({
       kind: 'color_grade',
       intensity: 0.62,
-      range: { startTick: 0, endTick: 4 * S },
+      range: { startTick: 0, endTick: 3 * S },
     }),
     expect.objectContaining({
       kind: 'zoom',
@@ -242,9 +245,9 @@ it('全片调色、逐镜覆盖与显式慢推优先，特效覆盖各自片段'
   expect(disabled.clips.map((c) => c.gentleZoom)).toEqual([false, true, false, false, false]);
 });
 it.each([
-  ['clean', [null, null, 'fade', 'fade'], [21000, 21000]],
-  ['smooth', [null, 'fade', 'zoom_dissolve', 'fade'], [21000, 27000, 30000]],
-  ['cinema', [null, 'fade', 'dip_black', 'dip_black'], [24000, 30000, 30000]],
+  ['clean', [null, null, 'light_leak', 'film_flash'], [27000, 18000]],
+  ['smooth', [null, 'whip_pan', 'light_leak', 'film_flash'], [21000, 30000, 18000]],
+  ['cinema', [null, 'blur_dissolve', 'light_leak', 'dip_black'], [27000, 33000, 30000]],
 ] as const)('%s 按入镜角色连接，过短镜头缩短或省略转场', (transitionStyle, kinds, durations) => {
   const { doc, input } = scene([8, 8, 8, 8], { transitionStyle });
   const plan = planVlogMontage(doc, input);
@@ -267,11 +270,11 @@ it('底乐与海浪各占一轨，循环音频铺满全段，淡入淡出不超�
   expect(audio.map((t) => t.title)).toEqual(['audio', '环境音']);
   for (const [i, t] of audio.entries()) {
     expect(t.clips[0]).toMatchObject({
-      range: { startTick: S, endTick: 9 * S },
+      range: { startTick: S, endTick: 8 * S },
       effects: [
         {
           kind: 'gain',
-          gainDb: i ? -16 : -6,
+          gainDb: i ? -2 : 8,
           fadeInTicks: i ? 72000 : 48000,
           fadeOutTicks: i ? 120000 : 108000,
         },
@@ -306,7 +309,10 @@ it('同槽片名与邮戳无重叠，超短首镜跳过被遮满的邮戳，黑�
     const captions = plan.overlays.filter((o) => o.trackSlot === 'captions');
     expect(captions[0]).toMatchObject({
       templateId: 'overlay_vlog_title',
-      range: { startTick: length < 1 ? S : S + 24000, endTick: length < 1 ? S + 30000 : 5 * S },
+      range: {
+        startTick: length < 1 ? S : S + 24000,
+        endTick: length < 1 ? S + 20000 : 4 * S - 18000,
+      },
       props: { title: '沿海' },
     });
     expect(captions.at(-1)).toMatchObject({
@@ -322,10 +328,10 @@ it('同槽片名与邮戳无重叠，超短首镜跳过被遮满的邮戳，黑�
     });
   }
   const longer = scene([20], { ...options, targetDurationTicks: 8 * S }, stamps);
-  expect(planVlogMontage(longer.doc, longer.input).overlays[1]).toMatchObject({
-    templateId: 'overlay_location_stamp',
-    range: { startTick: S + 264000, endTick: 9 * S },
-  });
+  expect(planVlogMontage(longer.doc, longer.input).overlays.map((o) => o.templateId)).toEqual([
+    'overlay_vlog_title',
+    'overlay_letterbox_caption',
+  ]);
 });
 
 it('默认追加到主轨末尾，显式落点优先提示定稿冲突，自动音轨避开占用和预留轨', () => {
@@ -403,4 +409,100 @@ it('显式源窗不足整槽时就近降拍，半秒以内的慢放源完整保�
     timelineRange: { startTick: S, endTick: S + 58800 },
   });
   expect(clips[2]?.timelineRange.endTick).toBe(5.5 * S);
+});
+
+it('逐镜转场覆盖风格，连续甩镜左右交替，快速档的全细节序列可均分目标拍数', () => {
+  const { doc, input } = scene(Array(9).fill(10), {}, [
+    {},
+    { role: 'action' },
+    { role: 'action' },
+    { role: 'establish' },
+    { role: 'detail' },
+    { role: 'detail' },
+    { role: 'climax', transitionKind: 'cut' },
+    { role: 'climax' },
+    { role: 'closing' },
+  ]);
+  const plan = planVlogMontage(doc, input);
+  expect(plan.summary.clips.map((c) => c.transitionKind)).toEqual([
+    null,
+    'whip_pan',
+    null,
+    'whip_pan',
+    'blur_dissolve',
+    null,
+    null,
+    'light_leak',
+    'film_flash',
+  ]);
+  expect(
+    applyCommands(doc, plan.commands)
+      .transitions.filter((t) => t.kind === 'whip_pan')
+      .map((t) => t.direction),
+  ).toEqual(['left', 'right']);
+  const fast = scene([10, 10], { pace: 'highlight_fast', targetDurationTicks: 6 * S }, [
+    { role: 'detail' },
+    { role: 'detail', transitionKind: 'dip_white' },
+  ]);
+  const even = planVlogMontage(fast.doc, fast.input);
+  expect(even.summary.totalDurationTicks).toBe(6 * S);
+  expect(applyCommands(fast.doc, even.commands).transitions[0]).toMatchObject({
+    kind: 'dip_white',
+    durationTicks: 30000,
+  });
+});
+
+it('六套包装各守其槽位、避开切点，微音效跟随实际入场并至少相隔两秒', () => {
+  const { doc, input } = scene(
+    Array(6).fill(10),
+    { startTick: S, openingTitle: { title: '出海' }, letterbox: {} },
+    [
+      { locationStamp: { location: '省略' }, chapterCard: { chapter: '01', title: '省略' } },
+      { role: 'action', cameraRec: {}, polaroidNote: { title: '靠岸' } },
+      { transitionKind: 'cut', polaroidNote: { title: '潮线' } },
+      { transitionKind: 'whip_pan', locationStamp: { location: '小岛' } },
+      { chapterCard: { chapter: '02', title: '海风' } },
+      {},
+    ],
+  );
+  const plan = planVlogMontage(doc, input);
+  const work = applyCommands(doc, plan.commands);
+  expect(new Set(plan.overlays.map((o) => o.templateId)).size).toBe(6);
+  expect(plan.summary.overlayCount).toBe(plan.overlays.length);
+  for (const slot of ['captions', 'frame', 'letterbox']) {
+    let end = 0;
+    for (const o of plan.overlays.filter((o) => o.trackSlot === slot)) {
+      expect(o.range.startTick).toBeGreaterThanOrEqual(end);
+      end = o.range.endTick;
+      if (slot === 'letterbox') continue;
+      const clip = work.tracks[0]?.clips.find(
+        (c) => c.range.startTick <= o.range.startTick && c.range.endTick >= end,
+      );
+      expect(clip).toBeDefined();
+      if (!clip) throw Error('缺少包装所属镜头');
+      const incoming = work.transitions.find((t) => t.toClipId === clip.id);
+      const outgoing = work.transitions.find((t) => t.fromClipId === clip.id);
+      expect(o.range.startTick).toBeGreaterThanOrEqual(
+        clip.range.startTick + Math.max(12000, Math.ceil((incoming?.durationTicks ?? 0) / 2)),
+      );
+      expect(end).toBeLessThanOrEqual(
+        clip.range.endTick - Math.max(18000, outgoing?.durationTicks ?? 0),
+      );
+    }
+  }
+  const firstCut = plan.summary.clips[1]?.timelineRange.startTick ?? 0;
+  const note = plan.overlays.find((o) => o.title === '潮线');
+  expect(plan.sfx[0]).toMatchObject({ sfxId: 'whoosh', gainDb: -4, atTick: firstCut - 10800 });
+  expect(plan.sfx).toContainEqual(
+    expect.objectContaining({ sfxId: 'pop', gainDb: -8, atTick: note?.range.startTick }),
+  );
+  expect(plan.sfx.at(-1)).toMatchObject({ sfxId: 'whoosh', gainDb: -5 });
+  for (const [i, sfx] of plan.sfx.entries())
+    expect(sfx.atTick - (plan.sfx[i - 1]?.atTick ?? -Infinity)).toBeGreaterThanOrEqual(120000);
+  expect(
+    planVlogMontage(doc, { ...input, options: { ...input.options, includeTransitionSfx: false } })
+      .sfx,
+  ).toEqual([]);
+  const tiny = scene([0.5], {}, [{ polaroidNote: { title: '略过' }, cameraRec: {} }]);
+  expect(planVlogMontage(tiny.doc, tiny.input)).toMatchObject({ overlays: [], sfx: [] });
 });

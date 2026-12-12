@@ -54,18 +54,32 @@ export interface VlogMontageInput extends VlogMontageAnalysisInput {
 
 /** 宿主按槽位物化透明模板；同槽的绝对半开区间互不重叠。 */
 export interface PlannedVlogOverlay {
-  templateId: 'overlay_vlog_title' | 'overlay_location_stamp' | 'overlay_letterbox_caption';
-  trackSlot: 'captions' | 'letterbox';
+  templateId:
+    | 'overlay_vlog_title'
+    | 'overlay_location_stamp'
+    | 'overlay_letterbox_caption'
+    | 'overlay_camera_rec'
+    | 'overlay_polaroid_note'
+    | 'overlay_chapter_card';
+  trackSlot: 'captions' | 'frame' | 'letterbox';
   range: TickRange;
   title: string;
   props: Record<string, unknown>;
 }
 
+/** 微音效使用作品绝对刻度，增益以 dB 表示；宿主负责裁短末尾并归档。 */
+export interface PlannedVlogSfx {
+  sfxId: 'whoosh' | 'pop' | 'ding';
+  atTick: number;
+  gainDb: number;
+  label: string;
+}
+
 const PACE_BPM = { relaxed: 90, coastal_vlog: 120, highlight_fast: 128 };
 const BEATS_PER_ROLE = {
-  coastal_vlog: { establish: 8, detail: 4, action: 6, climax: 8, closing: 8 },
+  coastal_vlog: { establish: 6, detail: 4, action: 4, climax: 8, closing: 8 },
   relaxed: { establish: 8, detail: 6, action: 6, climax: 8, closing: 8 },
-  highlight_fast: { establish: 6, detail: 4, action: 4, climax: 6, closing: 6 },
+  highlight_fast: { establish: 4, detail: 2, action: 4, climax: 6, closing: 6 },
 };
 const duration = (r: TickRange) => r.endTick - r.startTick;
 const basename = (value: string) => value.split(/[\\/]/u).at(-1) || '未命名素材';
@@ -74,7 +88,17 @@ function defaultRole(i: number, count: number): VlogMontageRole {
   if (i === 0) return 'establish';
   if (i === count - 1) return 'closing';
   if (count >= 4 && i === count - 2) return 'climax';
-  const cycle = ['action', 'detail', 'establish', 'detail'] as const;
+  // 第二组把动作放到偶数索引镜头，让缺省角色也能交替出现甩镜和硬切。
+  const cycle = [
+    'action',
+    'detail',
+    'establish',
+    'detail',
+    'detail',
+    'action',
+    'establish',
+    'detail',
+  ] as const;
   return cycle[(i - 1) % cycle.length] ?? 'detail';
 }
 
@@ -128,8 +152,9 @@ function allocateBeats(weights: number[], targetPairs: number | undefined) {
   let cumulative = 0,
     assigned = 0;
   return weights.map((n) => {
-    cumulative += n - 2;
-    const quota = Math.round((cumulative * extraPairs) / totalWeight);
+    // 全部为两拍细节镜时仍需均分目标时长。
+    cumulative += totalWeight ? n - 2 : 1;
+    const quota = Math.round((cumulative * extraPairs) / (totalWeight || weights.length));
     const pairs = 1 + quota - assigned;
     assigned = quota;
     return 2 * pairs;
@@ -210,58 +235,106 @@ function fitSlot(
   return fullSource;
 }
 
-function transition(style: VlogTransitionStyle, role: VlogMontageRole, prev: number, next: number) {
-  const ending = role === 'climax' || role === 'closing';
-  if (style === 'clean' && !ending) return null;
-  let kind: TransitionSpec['kind'] = 'fade';
-  let desired = 21_000;
-  if (style === 'cinema') {
-    kind = ending ? 'dip_black' : 'fade';
-    desired = ending ? 30_000 : 24_000;
-  } else if (style === 'smooth' && ending) {
-    kind = role === 'climax' ? 'zoom_dissolve' : 'fade';
-    desired = role === 'climax' ? 27_000 : 30_000;
-  }
-  const durationTicks = Math.min(desired, Math.floor(Math.min(prev, next) / 3));
-  return durationTicks < 3_000 ? null : { kind, durationTicks };
+type TransitionKind = TransitionSpec['kind'];
+type ShotTransition = Pick<TransitionSpec, 'kind' | 'durationTicks' | 'direction'> & {
+  toIndex: number;
+};
+const transitionLengths: Partial<Record<TransitionKind, number>> = {
+  film_flash: 18_000,
+  light_leak: 27_000,
+  blur_dissolve: 27_000,
+  dip_black: 30_000,
+  dip_white: 30_000,
+};
+
+function entryKind(
+  style: VlogTransitionStyle,
+  role: VlogMontageRole,
+  previous: VlogMontageRole,
+  index: number,
+): TransitionKind {
+  if (role === 'climax') return 'light_leak';
+  if (role === 'closing') return style === 'cinema' ? 'dip_black' : 'film_flash';
+  if (style === 'clean') return 'cut';
+  if (style === 'cinema') return role === 'establish' ? 'light_leak' : 'blur_dissolve';
+  if (role === 'detail') return previous === 'detail' ? 'cut' : 'blur_dissolve';
+  return role === 'establish' || index % 2 === 1 ? 'whip_pan' : 'cut';
 }
 
 function planOverlays(
   options: VlogMontageOptions,
   clips: VlogMontagePreviewClip[],
   specs: readonly { spec: VlogMontageClipInput }[],
+  transitions: ShotTransition[],
 ) {
   const overlays: PlannedVlogOverlay[] = [];
   const first = clips[0]?.timelineRange,
     last = clips.at(-1)?.timelineRange;
   if (!first || !last) throw new Error('至少选择一个视频镜头');
-  let captionEnd = first.startTick;
-  if (options.openingTitle) {
-    const short = duration(first) < 72_000;
-    const startTick = first.startTick + (short ? 0 : 24_000);
-    captionEnd = Math.min(first.endTick, first.startTick + 264_000);
-    overlays.push({
-      templateId: 'overlay_vlog_title',
-      trackSlot: 'captions',
-      range: { startTick, endTick: captionEnd },
-      title: options.openingTitle.title,
-      props: { ...options.openingTitle },
-    });
-  }
-  for (const clip of clips) {
-    const stamp = specs[clip.index]?.spec.locationStamp;
-    if (!stamp) continue;
-    const { startTick, endTick } = clip.timelineRange;
-    const from = Math.max(startTick, captionEnd);
-    if (from >= endTick) continue;
-    overlays.push({
-      templateId: 'overlay_location_stamp',
-      trackSlot: 'captions',
-      range: { startTick: from, endTick },
-      title: stamp.location,
-      props: { ...stamp },
-    });
-    captionEnd = endTick;
+  const entry = new Map(transitions.map((t) => [t.toIndex, t.durationTicks]));
+  for (const { index, timelineRange } of clips) {
+    const spec = specs[index]?.spec;
+    if (!spec) continue;
+    const { startTick, endTick } = timelineRange;
+    const exit = entry.get(index + 1) ?? 0;
+    const afterTransition = startTick + Math.ceil((entry.get(index) ?? 0) / 2);
+    const end = endTick - Math.max(exit, 18_000);
+    const start = Math.max(startTick + 12_000, afterTransition);
+    const title = index === 0 && options.openingTitle;
+    if (title) {
+      overlays.push({
+        templateId: 'overlay_vlog_title',
+        trackSlot: 'captions',
+        range: {
+          startTick: startTick + (duration(timelineRange) < 72_000 ? 0 : 24_000),
+          endTick: Math.min(endTick - exit, startTick + 264_000),
+        },
+        title: title.title,
+        props: { ...title },
+      });
+    }
+    // 极短镜头可用入场转场之后的全部余量，仍在出场转场前撤下；不足 0.6 秒的装饰略过。
+    let range = { startTick: start, endTick: end };
+    if (duration(timelineRange) < 84_000 && duration(range) < 36_000)
+      range = { startTick: afterTransition, endTick: endTick - exit };
+    if (duration(range) < 36_000) continue;
+    if (spec.cameraRec)
+      overlays.push({
+        templateId: 'overlay_camera_rec',
+        trackSlot: 'frame',
+        range,
+        title: spec.cameraRec.cameraLabel ?? '取景框',
+        props: { ...spec.cameraRec },
+      });
+    if (title) continue;
+    const captions: Pick<PlannedVlogOverlay, 'templateId' | 'title' | 'props'>[] = [];
+    if (spec.chapterCard)
+      captions.push({
+        templateId: 'overlay_chapter_card',
+        title: spec.chapterCard.title,
+        props: { ...spec.chapterCard },
+      });
+    if (spec.locationStamp)
+      captions.push({
+        templateId: 'overlay_location_stamp',
+        title: spec.locationStamp.location,
+        props: { ...spec.locationStamp },
+      });
+    if (spec.polaroidNote)
+      captions.push({
+        templateId: 'overlay_polaroid_note',
+        title: spec.polaroidNote.title,
+        props: { ...spec.polaroidNote },
+      });
+    const count = Math.min(captions.length, Math.floor(duration(range) / 36_000));
+    for (const [i, caption] of captions.slice(0, count).entries()) {
+      const boundary = (n: number) => range.startTick + Math.floor((duration(range) * n) / count);
+      overlays.push({
+        ...caption,
+        trackSlot: 'captions',
+        range: { startTick: boundary(i), endTick: boundary(i + 1) },
+      });
+    }
   }
   if (options.letterbox)
     overlays.push({
@@ -272,6 +345,32 @@ function planOverlays(
       props: { ...options.letterbox },
     });
   return overlays;
+}
+
+/** 按实际切点与便签入场排音，按时间顺序保留相隔至少两秒的重音。 */
+function planSfx(summary: VlogMontagePreview, overlays: PlannedVlogOverlay[]): PlannedVlogSfx[] {
+  const candidates: PlannedVlogSfx[] = [];
+  for (const { transitionKind, timelineRange } of summary.clips) {
+    if (transitionKind === 'whip_pan' || transitionKind === 'film_flash')
+      candidates.push({
+        sfxId: 'whoosh',
+        label: '转场气流',
+        atTick: Math.max(summary.startTick, timelineRange.startTick - 10_800),
+        gainDb: transitionKind === 'whip_pan' ? -4 : -5,
+      });
+  }
+  for (const overlay of overlays)
+    if (overlay.templateId === 'overlay_polaroid_note')
+      candidates.push({
+        sfxId: 'pop',
+        label: '便签弹出',
+        atTick: overlay.range.startTick,
+        gainDb: -8,
+      });
+  const sfx: PlannedVlogSfx[] = [];
+  for (const item of candidates.sort((a, b) => a.atTick - b.atTick))
+    if (item.atTick - (sfx.at(-1)?.atTick ?? -Infinity) >= 120_000) sfx.push(item);
+  return sfx;
 }
 
 function planShots(
@@ -297,8 +396,8 @@ function planShots(
     targetPairs,
   );
   const clips: VlogMontagePreviewClip[] = [];
-  const transitions: { toIndex: number; kind: TransitionSpec['kind']; durationTicks: number }[] =
-    [];
+  const transitions: ShotTransition[] = [];
+  let nextPanLeft = true;
   let elapsed = 0;
   for (const [index, { item, spec, role }] of shots.entries()) {
     const window = sourceWindow(work, item);
@@ -307,9 +406,26 @@ function planShots(
     const sourceRange =
       spec.sourceRange ?? pickBestSourceRange(window, needed, item.understanding?.shots);
     const prev = clips.at(-1);
-    const enter =
-      prev && transition(options.transitionStyle, role, duration(prev.timelineRange), ticks);
-    if (enter) transitions.push({ toIndex: index, ...enter });
+    let enter: ShotTransition | undefined;
+    if (prev) {
+      const kind =
+        spec.transitionKind ?? entryKind(options.transitionStyle, role, prev.role, index);
+      let desired = transitionLengths[kind] ?? 21_000;
+      if (!spec.transitionKind && role === 'climax' && options.transitionStyle !== 'clean')
+        desired = options.transitionStyle === 'cinema' ? 33_000 : 30_000;
+      const durationTicks = Math.min(
+        desired,
+        Math.floor(Math.min(duration(prev.timelineRange), ticks) / 3),
+      );
+      if (kind !== 'cut' && durationTicks >= (spec.transitionKind ? 1 : 3_000)) {
+        enter = { toIndex: index, kind, durationTicks };
+        if (kind === 'whip_pan') {
+          enter.direction = nextPanLeft ? 'left' : 'right';
+          nextPanLeft = !nextPanLeft;
+        }
+        transitions.push(enter);
+      }
+    }
     const timelineRange = { startTick: startTick + elapsed, endTick: startTick + elapsed + ticks };
     clips.push({
       index,
@@ -326,7 +442,7 @@ function planShots(
     });
     elapsed += ticks;
   }
-  const overlays = planOverlays(options, clips, shots);
+  const overlays = planOverlays(options, clips, shots, transitions);
   return { clips, transitions, elapsed, overlays };
 }
 
@@ -500,13 +616,13 @@ export function planVlogMontage(work: WorkDocument, input: VlogMontageInput) {
       effects,
     );
   });
-  for (const { toIndex, kind, durationTicks } of transitions) {
+  for (const { toIndex, ...transition } of transitions) {
     const fromClipId = ids[toIndex - 1],
       toClipId = ids[toIndex];
     if (!fromClipId || !toClipId) throw new Error('缺少转场两端的镜头标识');
     commands.push({
       type: 'add_transition',
-      transition: { id: idFactory(), fromClipId, toClipId, kind, durationTicks },
+      transition: { id: idFactory(), fromClipId, toClipId, ...transition },
     });
   }
   const registered = new Map(work.assets.map((a) => [a.id, a]));
@@ -570,5 +686,10 @@ export function planVlogMontage(work: WorkDocument, input: VlogMontageInput) {
   }
   if (musicEnabled) addAudio(input.bgm, musicTrack, false);
   if (options.includeOceanAmbience) addAudio(input.ambience, oceanTrack, true);
-  return { commands, overlays, summary };
+  return {
+    commands,
+    overlays,
+    summary,
+    sfx: options.includeTransitionSfx !== false ? planSfx(summary, overlays) : [],
+  };
 }

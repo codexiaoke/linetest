@@ -31,8 +31,9 @@ it('解析剪辑与混音默认值，外部音乐只与显式非空预设互斥'
     gentleMotion: true,
     bgmPresetId: 'coastal_breeze',
     includeOceanAmbience: true,
-    bgmGainDb: -6,
-    ambienceGainDb: -16,
+    includeTransitionSfx: true,
+    bgmGainDb: 8,
+    ambienceGainDb: -2,
   });
   for (const choice of [
     { bgmAssetId: 'music' },
@@ -102,6 +103,7 @@ it('限定包装文字、位置及宽银幕黑边上下界', () => {
     { barHeightRatio: 0.141 },
     { barOpacity: 0.54 },
     { barOpacity: 1.1 },
+    { filmStock: '字'.repeat(25) },
     { bytes: [0] },
   ])
     expect(VlogLetterboxSpecSchema.safeParse(bad).success).toBe(false);
@@ -138,9 +140,9 @@ it('拒绝越界的镜头、速率、时长、增益和轨道标识', () => {
     { startTick: -1 },
     { startTick: 0.5 },
     { bgmGainDb: -31 },
-    { bgmGainDb: 7 },
+    { bgmGainDb: 15 },
     { ambienceGainDb: -37 },
-    { ambienceGainDb: 1 },
+    { ambienceGainDb: 7 },
     { colorIntensity: -0.1 },
     { colorIntensity: 1.01 },
     { audioTrackId: ' ' },
@@ -155,8 +157,8 @@ it('拒绝越界的镜头、速率、时长、增益和轨道标识', () => {
       clips: Array(40).fill({ assetId: 'v', speed: 2 }),
       targetDurationTicks: 10800000,
       startTick: 0,
-      bgmGainDb: 6,
-      ambienceGainDb: -36,
+      bgmGainDb: 14,
+      ambienceGainDb: 6,
       mainTrackId: 'main',
       audioTrackId: 'a',
       ambienceTrackId: 'b',
@@ -238,4 +240,31 @@ it('工作台直接粗剪保留默认值、严格字段和音乐互斥校验', (
   ]) {
     expect(DesktopRequestSchema.safeParse({ ...request, ...invalid }).success).toBe(false);
   }
+});
+
+it('导演与桌面端共用单镜包装、转场覆盖及可关闭的微音效', () => {
+  const clip = {
+    assetId: '海边',
+    transitionKind: 'whip_pan',
+    cameraRec: {},
+    polaroidNote: { title: '渡口', tiltDegrees: -6 },
+    chapterCard: { chapter: '02', title: '黄昏' },
+  };
+  const input = {
+    clips: [clip],
+    letterbox: { filmStock: 'KODAK 5207 · 24FPS' },
+    includeTransitionSfx: false,
+  };
+  expect(DesktopRequestSchema.parse({ type: 'apply_vlog_montage', ...input })).toMatchObject(input);
+  for (const invalid of [
+    { transitionKind: 'invalid' },
+    { cameraRec: { timecodeOffsetSec: -1 } },
+    { cameraRec: { path: 'camera.mov' } },
+    { polaroidNote: { title: '渡口', tiltDegrees: 7 } },
+    { chapterCard: { chapter: '02' } },
+    { polaroidNote: { title: '字'.repeat(17) } },
+  ])
+    expect(VlogMontageClipInputSchema.safeParse({ assetId: '海边', ...invalid }).success).toBe(
+      false,
+    );
 });

@@ -8,6 +8,8 @@ import {
   VlogMontageOptionsSchema,
   type AssetRecord,
   type BgmPresetId,
+  SFX_PRESET_CATALOG,
+  type SfxPresetId,
   type VlogMontageOptions,
   type WorkDocument,
 } from '@linetest/contracts';
@@ -19,6 +21,8 @@ import {
 } from '@linetest/core';
 import { workPath } from './acp-policy.js';
 import type { AssetAnalysisService } from './asset-analysis-service.js';
+import { availableAudioTrack } from './audio-track-planning.js';
+import { synthesizeSfxPreset } from './sfx-synth.js';
 import { createFileAtomic } from './atomic-fs.js';
 import { bgmPresetBeatTicks, synthesizeBgmPreset } from './bgm-synth.js';
 import { transpileCustomSceneSource } from './custom-scene-compiler.js';
@@ -95,13 +99,20 @@ function materializeOverlays(
       .map(({ trackId }) => trackId),
   );
   const tracks = new Map<PlannedVlogOverlay['trackSlot'], string>();
+  const captionsTrack = plan.overlays.some((o) => o.trackSlot === 'captions')
+    ? options.overlayTrackId
+    : undefined;
+  const slotTitles = { captions: 'Vlog 包装', frame: '取景框', letterbox: '宽银幕黑边' };
   for (const overlay of plan.overlays) {
     const slot = overlay.trackSlot;
     let trackId = tracks.get(slot);
     if (!trackId) {
       const preferred = slot === 'captions' ? options.overlayTrackId : undefined;
       const track = work.tracks.find(
-        (t) => t.kind === 'overlay' && !occupied.has(t.id) && (!preferred || t.id === preferred),
+        (t) =>
+          t.kind === 'overlay' &&
+          !occupied.has(t.id) &&
+          (preferred ? t.id === preferred : t.id !== captionsTrack),
       );
       if (preferred && !track) throw new Error('指定的叠加轨不存在或目标区间已占用（含定稿片段）');
       trackId = track?.id ?? randomUUID();
@@ -111,7 +122,7 @@ function materializeOverlays(
           track: {
             id: trackId,
             kind: 'overlay',
-            title: slot === 'letterbox' ? '宽银幕黑边' : 'Vlog 包装',
+            title: slotTitles[slot],
           },
         });
       tracks.set(slot, trackId);
@@ -150,6 +161,66 @@ function materializeOverlays(
   return scenes;
 }
 
+function materializeSfx(
+  editor: WorkEditor,
+  plan: ReturnType<typeof planVlogMontage>,
+  presetAsset: (id: SfxPresetId) => AssetRecord,
+  mode: Mode,
+) {
+  if (!plan.sfx.length) return;
+  const work = editor.repo.work;
+  const trackPlan = { ...work, tracks: [...work.tracks] };
+  const occupied = editor.domain
+    .resolve(work)
+    .clips.map(({ trackId, range }) => ({ trackId, range }));
+  const registered = new Set(work.assets.map((a) => a.id));
+  for (const cmd of plan.commands) {
+    if (cmd.type === 'add_clip') occupied.push({ trackId: cmd.trackId, range: cmd.clip.range });
+    if (cmd.type === 'register_asset') registered.add(cmd.asset.id);
+  }
+  for (const { sfxId, atTick, gainDb, label } of plan.sfx) {
+    const asset = presetAsset(sfxId);
+    // 旧素材可只有指纹没有时长，相同指纹的内置 WAV 仍按预设原长裁切。
+    const preset = SFX_PRESET_CATALOG.find((p) => p.id === sfxId);
+    if (!preset) throw new Error('找不到转场音效预设');
+    const endTick = Math.min(atTick + preset.durationTicks, plan.summary.endTick);
+    const range = { startTick: atTick, endTick };
+    const sourceRange = { startTick: 0, endTick: endTick - atTick };
+    if (mode === 'direct' && !registered.has(asset.id)) {
+      plan.commands.push({ type: 'register_asset', asset });
+      registered.add(asset.id);
+    }
+    let track = availableAudioTrack(trackPlan, occupied, 'audio', range);
+    if (!track) {
+      track = { id: randomUUID(), kind: 'audio', title: '转场音效', clips: [] };
+      trackPlan.tracks.push(track);
+      plan.commands.push({
+        type: 'add_track',
+        track: { id: track.id, kind: track.kind, title: track.title },
+      });
+    }
+    plan.commands.push({
+      type: 'add_clip',
+      trackId: track.id,
+      clip: ClipSchema.parse({
+        id: randomUUID(),
+        title: label,
+        range,
+        activeTakeId: 'original',
+        takes: [
+          {
+            id: 'original',
+            label,
+            payload: { kind: 'media', stream: 'audio', assetId: asset.id, sourceRange },
+          },
+        ],
+        effects: [{ id: randomUUID(), kind: 'gain', range: sourceRange, gainDb }],
+      }),
+    });
+    occupied.push({ trackId: track.id, range });
+  }
+}
+
 function prepareMontage(editor: WorkEditor, analysis: Analysis, rawOptions: unknown, mode: Mode) {
   const work = editor.repo.work;
   const input = montageInput(work, analysis, rawOptions);
@@ -157,52 +228,67 @@ function prepareMontage(editor: WorkEditor, analysis: Analysis, rawOptions: unkn
   const audioDrafts = new Map<string, Buffer>();
   const audioFiles = new Map<string, Buffer>();
   const drafts: AssetRecord[] = [];
-  const presets = new Map<BgmPresetId, AssetRecord>();
-  function presetAsset(presetId: BgmPresetId) {
-    const prepared = presets.get(presetId);
+  const presets = new Map<string, AssetRecord>();
+  function presetAsset(
+    filename: string,
+    synthesize: () => Pick<
+      ReturnType<typeof synthesizeBgmPreset>,
+      'wav' | 'sha256' | 'durationTicks'
+    >,
+  ) {
+    const prepared = presets.get(filename);
     if (prepared) return prepared;
-    const music = synthesizeBgmPreset(presetId);
-    const existing = work.assets.find((a) => a.sha256 === music.sha256);
-    if (existing && existing.kind !== 'audio') throw new Error('底乐指纹已被非音频素材占用');
-    const path = 'assets/' + music.filename;
+    const audio = synthesize();
+    const existing = work.assets.find((a) => a.sha256 === audio.sha256);
+    if (existing && existing.kind !== 'audio') throw new Error('预设音频指纹已被非音频素材占用');
+    const path = 'assets/' + filename;
     if (
       !existing &&
       mode === 'direct' &&
       work.assets.some((a) => a.location.kind === 'archived' && a.location.path === path)
     )
-      throw new Error('底乐归档路径已由其他素材登记');
+      throw new Error('预设音频归档路径已由其他素材登记');
     const asset: AssetRecord = existing ?? {
-      id: mode === 'card' ? `audio-package-draft-${randomUUID()}-${music.sha256}` : randomUUID(),
+      id: mode === 'card' ? `audio-package-draft-${randomUUID()}-${audio.sha256}` : randomUUID(),
       kind: 'audio',
-      sha256: music.sha256,
-      durationTicks: music.durationTicks,
+      sha256: audio.sha256,
+      durationTicks: audio.durationTicks,
       licenseStatus: 'owned',
       location: { kind: 'archived', path },
     };
     if (!existing && mode === 'card') {
       drafts.push(asset);
-      audioDrafts.set(asset.id, music.wav);
+      audioDrafts.set(asset.id, audio.wav);
     } else if (mode === 'direct' && asset.location.kind === 'archived') {
-      audioFiles.set(asset.location.path, music.wav);
+      audioFiles.set(asset.location.path, audio.wav);
     }
-    presets.set(presetId, asset);
+    presets.set(filename, asset);
     return asset;
+  }
+  function bgmAsset(id: BgmPresetId) {
+    return presetAsset('bgm-' + id + '.wav', () => synthesizeBgmPreset(id));
   }
   if (input.bgm && options.bgmPresetId)
     input.bgm = {
       ...input.bgm,
-      asset: presetAsset(options.bgmPresetId),
+      asset: bgmAsset(options.bgmPresetId),
       registerAsset: mode === 'direct',
     };
   if (options.includeOceanAmbience)
     input.ambience = {
-      asset: presetAsset('ocean_ambience'),
+      asset: bgmAsset('ocean_ambience'),
       label: '海浪环境音',
       registerAsset: mode === 'direct',
     };
   // 草稿只在规划视图中登记。WorkEditor 依据片段中的草稿 ID 管理 WAV 和接受时的正式素材登记。
   const planningWork = drafts.length ? { ...work, assets: [...work.assets, ...drafts] } : work;
   const plan = planVlogMontage(planningWork, { ...input, idFactory: randomUUID });
+  materializeSfx(
+    editor,
+    plan,
+    (id) => presetAsset('sfx-' + id + '.wav', () => synthesizeSfxPreset(id)),
+    mode,
+  );
   const scenes = materializeOverlays(editor, plan, options, mode);
   return { plan, audioDrafts, audioFiles, scenes };
 }

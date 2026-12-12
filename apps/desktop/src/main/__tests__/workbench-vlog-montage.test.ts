@@ -36,16 +36,19 @@ it('预览不写盘，直接快剪支持单步撤销重做，并整组拒绝定�
         manifest = readFileSync(join(directory, 'linetest.json')),
         prior = files();
       const options = {
-        clips: [{ assetId: 'sea' }],
+        clips: [
+          { assetId: 'sea', cameraRec: {} },
+          { assetId: 'sea', polaroidNote: { title: '海风' } },
+        ],
         openingTitle: { title: '海边旅行' },
         letterbox: {},
       };
       const preview = await host.previewVlogMontage(options);
       expect(preview).toMatchObject({
-        clipCount: 1,
+        clipCount: 2,
         bpm: 120,
-        overlayCount: 2,
-        clips: [{ title: '海岸.mp4' }],
+        overlayCount: 4,
+        clips: [{ title: '海岸.mp4' }, { transitionKind: 'film_flash' }],
       });
       expect(JSON.stringify(preview)).not.toMatch(/private-source|assets\/|scenes\//u);
       expect(files()).toEqual(prior);
@@ -56,8 +59,11 @@ it('预览不写盘，直接快剪支持单步撤销重做，并整组拒绝定�
       const after = currentWork(host);
       const main = after.tracks.find((t) => t.kind === 'main')?.clips[0];
       assert(main);
-      expect(main.range.endTick).toBe(preview.endTick);
-      expect(after.assets.filter((a) => a.kind === 'audio')).toHaveLength(2);
+      expect(after.tracks.find((t) => t.kind === 'main')?.clips.at(-1)?.range.endTick).toBe(
+        preview.endTick,
+      );
+      expect(files()).toContain('sfx-whoosh.wav');
+      expect(after.assets.filter((a) => a.kind === 'audio')).toHaveLength(3);
       await host.dispatch({ type: 'undo' });
       expect(currentWork(host)).toEqual(before);
       await host.dispatch({ type: 'redo' });

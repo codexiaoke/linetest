@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { RefreshIcon } from '@hugeicons/core-free-icons';
 import { BrandMark, Button, ErrorBanner, ErrorContext, Icon } from '../shared/ui';
-import { isMacPlatform } from '../shared/model';
+import { isMacPlatform, type Send } from '../shared/model';
 import type { WorkbenchSnapshot, DesktopBridgeApi } from '@linetest/contracts';
 
 import {
@@ -98,11 +98,26 @@ export function StartupSplash({ error, onReload }: { error: string; onReload: ()
 
 /** 固定预加载桥的 React 入口，所有请求的异常收敛到可关闭的错误条。 */
 export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
-  const { snapshot, send, error, setError, report } = useWorkSnapshot(bridge);
+  const { snapshot, send: dispatch, error, setError, report } = useWorkSnapshot(bridge);
   const hud =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('mode') === 'capture-hud';
   const key = workKey(snapshot?.view);
+  const send = useCallback<Send>(
+    async (request) => {
+      const ok = await dispatch(request);
+      if (!ok || request.type !== 'create_work' || request.directory) return ok;
+      // 取消目录选择也会正常返回。确认已切到新作品，避免把首句发给原作品。
+      try {
+        const { view } = await bridge.getSnapshot();
+        return view.status === 'base' && workKey(view) !== key;
+      } catch (error) {
+        report(error);
+        return false;
+      }
+    },
+    [bridge, dispatch, key, report],
+  );
   const session = useEditorSession(key);
   const assets = snapshot?.view.status !== 'empty' ? snapshot?.view.work.assets : undefined;
   const cache = useMemo(

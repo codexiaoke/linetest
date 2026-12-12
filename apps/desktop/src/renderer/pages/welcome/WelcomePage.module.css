@@ -69,6 +69,7 @@
 }
 .heroCopy p {
   margin-top: 12px;
+  text-wrap: balance;
   color: var(--ui-muted);
   font-size: clamp(12px, 1.4vw, 14px);
 }
@@ -122,22 +123,73 @@
   width: 100%;
   max-width: 352px;
   justify-self: end;
-  padding: 8px 16% 8px 0;
+  aspect-ratio: 2;
   pointer-events: none;
 }
-.heroEditor,
-.heroPortrait {
-  border: 1px solid var(--ui-border);
-  background: var(--ui-panel);
+.heroScreen {
+  display: grid;
+  place-items: center;
+  justify-self: end;
+  width: 70%;
+  aspect-ratio: 16 / 10;
+  transform: rotate(4deg);
+  border: 6px solid var(--ui-panel);
+  border-radius: 14px;
   box-shadow: var(--ui-shadow);
+  background:
+    radial-gradient(ellipse 80% 54% at 90% 108%, var(--ui-audio) 99%, transparent),
+    radial-gradient(ellipse 86% 55% at 10% 92%, var(--ui-overlay) 99%, transparent),
+    radial-gradient(
+      circle at 76% 28%,
+      light-dark(var(--ui-panel), var(--ui-text)) 6%,
+      transparent 6.5%
+    ),
+    linear-gradient(165deg, var(--ui-accent), var(--ui-raised) 84%);
 }
-.heroEditor {
-  padding: 8px;
-  border-radius: 12px;
-  transform: rotate(-5deg);
+.heroScreen::before,
+.heroScreen::after {
+  content: '';
+  grid-area: 1 / 1;
+  aspect-ratio: 1;
 }
-.heroScreen,
-.heroPortrait i,
+.heroScreen::before {
+  width: 21%;
+  border-radius: 50%;
+  background: var(--ui-panel);
+  box-shadow: var(--ui-panel-shadow);
+}
+.heroScreen::after {
+  width: 8%;
+  background: var(--ui-accent);
+  clip-path: polygon(16% 0, 100% 50%, 16% 100%);
+}
+.bubble,
+.reply {
+  position: absolute;
+  box-shadow: var(--ui-panel-shadow);
+}
+.bubble {
+  top: 16%;
+  width: 36%;
+  aspect-ratio: 2.35;
+  border-radius: 14px 14px 14px 3px;
+  background:
+    linear-gradient(currentColor 0 0) 50% 36% / 70% 8% no-repeat,
+    linear-gradient(currentColor 0 0) 27% 64% / 45% 8% no-repeat,
+    var(--ui-accent);
+  color: var(--ui-on-accent);
+}
+.reply {
+  left: 12%;
+  top: 54%;
+  width: 27%;
+  aspect-ratio: 2;
+  border-radius: 14px 14px 3px;
+  background:
+    radial-gradient(circle at 34% 50%, var(--ui-accent) 6%, transparent 7%),
+    radial-gradient(circle at 50% 50%, var(--ui-accent) 6%, transparent 7%),
+    radial-gradient(circle at 66% 50%, var(--ui-accent) 6%, transparent 7%), var(--ui-panel);
+}
 .coverFrame > span {
   display: grid;
   place-items: center;
@@ -153,41 +205,6 @@
       var(--ui-monitor) 16%,
       color-mix(in srgb, var(--ui-overlay) 48%, var(--ui-raised))
     );
-}
-.heroScreen {
-  aspect-ratio: 2;
-  color: var(--ui-text);
-}
-.heroTracks {
-  display: grid;
-  grid-template-columns: 1.5fr 1fr 0.65fr;
-  gap: 4px;
-  padding-top: 8px;
-}
-.heroTracks i,
-.coverTrack {
-  height: 5px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--ui-accent) 53%, var(--ui-raised));
-}
-.heroTracks i:nth-child(2) {
-  background: var(--ui-overlay);
-}
-.heroTracks i:nth-child(3) {
-  background: var(--ui-main-track);
-}
-.heroPortrait {
-  position: absolute;
-  right: 4%;
-  bottom: -5%;
-  width: 25%;
-  aspect-ratio: 9 / 16;
-  padding: 5px;
-  border-radius: 10px;
-  transform: rotate(9deg);
-}
-.heroPortrait i {
-  height: 100%;
 }
 .libraryHead {
   display: flex;
@@ -387,6 +404,7 @@
     var(--ui-hud-shadow);
 }
 .coverTrack {
+  border-radius: 999px;
   width: 100%;
   height: 4px;
   background: linear-gradient(

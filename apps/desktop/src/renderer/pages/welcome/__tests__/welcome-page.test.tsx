@@ -13,6 +13,7 @@ import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { WelcomeLaunch } from '../WelcomeLaunch';
 import { RECENT_PROJECTS_PAGE_SIZE, WelcomePage } from '../WelcomePage';
+import styles from '../WelcomePage.module.css';
 import css from '../WelcomePage.module.css#source?raw';
 
 vi.mock('react', async (importOriginal) => {
@@ -88,7 +89,11 @@ describe('首页创作入口', () => {
     const send = sender();
     vi.mocked(React.useState).mockImplementationOnce(() => [null, openDialog]);
     const { html, click } = renderWelcome(populated, send, openSettings);
-    expect(html).toContain('开始创作你的下一部视频');
+    expect(html).toContain('<h1 id="welcome-heading">会说话，就会做视频</h1>');
+    expect(html).toContain(
+      '<p>把素材交给 AI 导演，说出你想要的片子。剪辑、配音、字幕和包装都由导演来做，你只管审片。</p>',
+    );
+    expect(html).toContain(`class="${styles.heroArt}" aria-hidden="true"`);
     expect(html).toContain('⌘N');
     expect(html).toContain('⌘O');
     expect(html).not.toContain('role="dialog"');

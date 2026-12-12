@@ -89,3 +89,22 @@
   font-size: 12.5px;
   font-weight: 600;
 }
+.message .permissionDetail {
+  width: 100%;
+  height: auto;
+  padding: 4px 0;
+  justify-content: flex-start;
+  text-align: left;
+  line-height: 1.5;
+}
+.permissionDetail span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.permissionDetail[aria-expanded='true'] span {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.permissionDetail[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}

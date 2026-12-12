@@ -150,3 +150,38 @@ it.each([true, false])('定稿状态 %s 时仍能提交批注，定稿后仅按�
     },
   });
 });
+
+it('批注角标的悬停提示和无障碍名称说明待处理组成，已处理和已授权不计入', () => {
+  const props = resourceProps();
+  function draw(open: boolean, unconfirmed: number) {
+    const assets = Array.from({ length: unconfirmed + 1 }, (_, i) => ({
+      id: String(i),
+      kind: 'image' as const,
+      sha256: 'a'.repeat(64),
+      location: { kind: 'archived' as const, path: 'assets/diagram.png' },
+      licenseStatus: i === 0 ? ('owned' as const) : ('unconfirmed' as const),
+    }));
+    const annotations = [
+      {
+        id: 'note',
+        text: '检查字幕',
+        atTick: 0,
+        status: open ? ('open' as const) : ('resolved' as const),
+      },
+    ];
+    const view = { ...props.view, work: { ...props.view.work, assets, annotations } };
+    return renderActions(
+      <ResourcePanel {...props} view={view} collapsed={false} onToggleCollapse={vi.fn()} />,
+    ).html;
+  }
+  for (const [open, count, hint] of [
+    [false, 7, '7 项待处理：0 条批注，7 个素材授权未确认'],
+    [true, 1, '2 项待处理：1 条批注，1 个素材授权未确认'],
+    [true, 0, '1 项待处理：1 条批注，0 个素材授权未确认'],
+  ] as const) {
+    const html = draw(open, count);
+    expect(html).toContain('aria-label="批注，' + hint + '"');
+    expect(html).toContain('>' + hint + '</span>');
+  }
+  expect(draw(false, 0)).not.toMatch(/项待处理|railBadge/);
+});

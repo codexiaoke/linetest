@@ -1,6 +1,10 @@
 import { Disclosure, Select } from '../../shared/ui';
 import type { ReviewView } from './review-labels';
-import { formatToolCallDisplay } from './turn-timeline';
+import {
+  formatToolCallDisplay,
+  stripDirectorDirectives,
+  isInternalNoiseTool,
+} from './turn-timeline';
 import type { ChatItemViewModel } from './card-responses';
 import { UserRequestCardView } from './UserRequestCardView';
 import type { Send, WorkView } from '../../shared/model';
@@ -56,18 +60,19 @@ export function ChatItemView({
       if (role === 'system') {
         return <p className={s.messageText}>{item.text}</p>;
       }
-      return <ChatMarkdown text={item.text} variant="prose" />;
+      return <ChatMarkdown text={stripDirectorDirectives(item.text)} variant="prose" />;
     case 'thought':
       return (
         <div className={s.thoughtBlock}>
           <Disclosure title="思考过程">
             <div className={s.thoughtContent}>
-              <ChatMarkdown text={item.text} variant="muted" />
+              <ChatMarkdown text={stripDirectorDirectives(item.text)} variant="muted" />
             </div>
           </Disclosure>
         </div>
       );
     case 'tool_call':
+      if (isInternalNoiseTool(item)) return null;
       return <p className={s.messageText}>{formatToolCallDisplay(item, view).label}</p>;
     case 'plan':
       return (

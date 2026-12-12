@@ -205,6 +205,8 @@ export function TimelinePanel({
   const span = Math.max(10 * TICKS_PER_SECOND, end);
   // 标尺有最短展示宽度，选区不能越过实际片尾，也不能把过期区间传给导演。
   const range = selection && selection.endTick <= end ? selection : undefined;
+  // 试看或接受后片长可能先缩短再恢复，彻底丢弃越界选区，避免旧引用重新挂回草稿。
+  if (selection && !range) setSelection(undefined);
   const timings = useMemo(
     () => new Map(view.timeline.clips.map((c) => [c.clipId, c])),
     [view.timeline],

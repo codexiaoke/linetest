@@ -6,6 +6,7 @@ import { DirectorComposerContext, type Send } from '../../../shared/model';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { TimelinePanel } from '../TimelinePanel';
+import { TimeRuler } from '../TimeRuler';
 
 vi.mock('react', { spy: true });
 vi.mock('react/jsx-dev-runtime', { spy: true });
@@ -16,7 +17,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-function panel(locked = false) {
+function panel(locked = false, initiallySelected = true) {
   const { view } = fixture('base');
   if (view.status === 'empty') throw Error('缺少作品');
   const first = view.work.tracks[0]?.clips[0],
@@ -52,7 +53,14 @@ function panel(locked = false) {
   vi.stubGlobal('HTMLElement', class {});
   // 静态渲染中保留面板的选区和菜单状态，交互后重新渲染以观察实际引用与按钮。
   const state: unknown[] = [1, [], null, null, undefined];
-  function draw() {
+  function draw(status: 'base' | 'preview' = 'base', shortened = false) {
+    const timeline = shortened
+      ? { ...workView.timeline, clips: clips.slice(0, 1) }
+      : workView.timeline;
+    const current =
+      status === 'preview'
+        ? { ...workView, status, cardId: 'review', timeline }
+        : { ...workView, status, timeline };
     vi.clearAllMocks();
     state.forEach((value, i) =>
       vi.mocked(React.useState).mockImplementationOnce(() => [
@@ -65,8 +73,8 @@ function panel(locked = false) {
     const html = renderToStaticMarkup(
       <DirectorComposerContext value={composer}>
         <TimelinePanel
-          view={workView}
-          clip={clip}
+          view={current}
+          clip={initiallySelected ? clip : undefined}
           tick={120000}
           select={select}
           seek={seek}
@@ -132,8 +140,7 @@ it('无片段拖动、裁切、双击或粘贴入口，快捷键与右键引用�
   expect(send).not.toHaveBeenCalled();
 });
 
-it('反向拖选时间尺夹紧到片尾，与片段引用并存，单击取消时间段，Esc 清空选中', () => {
-  const { composer, draw, select, seek, key } = panel();
+function rulerActions() {
   const ruler = vi
     .mocked(jsxDEV)
     .mock.results.map((r) => r.value)
@@ -145,7 +152,10 @@ it('反向拖选时间尺夹紧到片尾，与片段引用并存，单击取消�
   if (!ruler) throw Error('缺少时间尺');
   const point = (clientX: number) => ({
     clientX,
+    clientY: 50,
     button: 0,
+    pointerId: 1,
+    buttons: 1,
     isPrimary: true,
     currentTarget: {
       setPointerCapture: vi.fn(),
@@ -158,6 +168,63 @@ it('反向拖选时间尺夹紧到片尾，与片段引用并存，单击取消�
     Reflect.apply(p?.onPointerMove ?? vi.fn(), undefined, [point(b)]);
     Reflect.apply(p?.onPointerUp ?? vi.fn(), undefined, [point(b)]);
   }
+  return { drag, point, props: ruler.props };
+}
+
+it('试看、接受和片长变化不会把松键后的移入变成选取', () => {
+  const { composer, draw } = panel(false, false);
+  const { point, props } = rulerActions();
+  Reflect.apply(props.onPointerDown ?? vi.fn(), undefined, [point(140)]);
+  Reflect.apply(props.onPointerMove ?? vi.fn(), undefined, [{ ...point(220), buttons: 0 }]);
+  for (const status of ['preview', 'base'] as const) {
+    expect(draw(status)).not.toContain('2.2–3.5 秒');
+    expect(composer.setSelectionReferences).toHaveBeenCalledExactlyOnceWith([]);
+  }
+  draw('base', true);
+  expect(composer.setSelectionReferences).toHaveBeenCalledExactlyOnceWith([]);
+});
+
+it.each(['pointerup', 'pointercancel', 'blur', 'pointerleave', 'outside'])(
+  '时间尺在 %s 后即使再次按住移动也不沿用旧起点',
+  (event) => {
+    vi.stubGlobal(
+      'window',
+      Object.assign(new EventTarget(), { innerWidth: 800, innerHeight: 600 }),
+    );
+    vi.stubGlobal('document', new EventTarget());
+    vi.clearAllMocks();
+    const select = vi.fn();
+    renderToStaticMarkup(
+      <TimeRuler span={600000} end={480000} zoom={1} select={select} seek={vi.fn()} />,
+    );
+    const { point, props } = rulerActions();
+    const cleanup = vi.mocked(React.useEffect).mock.calls[0]?.[0]();
+    Reflect.apply(props.onPointerDown ?? vi.fn(), undefined, [point(140)]);
+    if (event === 'pointerup') Reflect.apply(props.onPointerUp ?? vi.fn(), undefined, [point(140)]);
+    if (event === 'pointercancel')
+      Reflect.apply(props.onPointerCancel ?? vi.fn(), undefined, [point(140)]);
+    if (event === 'blur') window.dispatchEvent(new Event('blur'));
+    if (event === 'pointerleave') document.dispatchEvent(new Event('pointerleave'));
+    if (event === 'outside') Reflect.apply(props.onPointerMove ?? vi.fn(), undefined, [point(-1)]);
+    Reflect.apply(props.onPointerMove ?? vi.fn(), undefined, [point(220)]);
+    if (cleanup) cleanup();
+    expect(select.mock.calls.flat().filter(Boolean)).toEqual([]);
+  },
+);
+
+it('片长缩短时清空越界选区，恢复片长后不再回填', () => {
+  const { composer, draw } = panel(false, false);
+  const { drag } = rulerActions();
+  drag(70, 480);
+  expect(draw()).toContain('1.0–7.8 秒');
+  expect(draw('base', true)).not.toContain('1.0–7.8 秒');
+  expect(draw()).not.toContain('1.0–7.8 秒');
+  expect(composer.setSelectionReferences).toHaveBeenCalledExactlyOnceWith([]);
+});
+
+it('反向拖选时间尺夹紧到片尾，与片段引用并存，单击取消时间段，Esc 清空选中', () => {
+  const { composer, draw, select, seek, key } = panel();
+  const { drag } = rulerActions();
   const clip = { kind: 'clip', clipId: 'intro', label: '说明卡' };
   drag(600, 70);
   expect(draw()).toContain('1.0–8.0 秒');

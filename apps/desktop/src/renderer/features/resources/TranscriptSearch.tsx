@@ -44,15 +44,34 @@ function SearchGroup({
   );
 }
 
-/** 覆盖率与导演检索口径一致，分母包含尚未分析及跳过的全部视听素材。 */
+/** 快照只区分转写适用性，不能从音轨推断人声。宿主归档的合成音频和提取原声不重复统计。 */
+export function isTranscribable(asset: AssetRecord, analysis: AssetAnalysisStatus | undefined) {
+  if (asset.kind !== 'audio' && asset.kind !== 'video') return false;
+  if (
+    asset.kind === 'audio' &&
+    asset.location.kind === 'archived' &&
+    (asset.location.path.startsWith('assets/generated/') ||
+      /^assets\/(?:tts|bgm|sfx|voice-extract)-/.test(asset.location.path))
+  )
+    return false;
+  const status = analysis?.transcriptStatus;
+  return (
+    analysis?.status === 'done' &&
+    status !== undefined &&
+    status !== 'no_audio' &&
+    status !== 'not_applicable'
+  );
+}
+
+/** 已有转写的素材在补转写期间仍可搜索。 */
 export function TranscriptSearch({
   view,
   assetAnalysis,
 }: Pick<ResourcePanelProps, 'view' | 'assetAnalysis'>) {
   const [query, setQuery] = useState('');
   const needle = normalizeTranscriptText(query);
-  const media = view.work.assets.filter(
-    (asset) => asset.kind === 'audio' || asset.kind === 'video',
+  const media = view.work.assets.filter((asset) =>
+    isTranscribable(asset, assetAnalysis?.[asset.id]),
   );
   const ready = media.flatMap((asset) => {
     const analysis = assetAnalysis?.[asset.id];
@@ -73,9 +92,11 @@ export function TranscriptSearch({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
-      <small>
-        已转写 {ready.length} / {media.length} 个视听素材
-      </small>
+      {media.length > 0 && (
+        <small>
+          已转写 {ready.length} / {media.length} 个视听素材
+        </small>
+      )}
       {needle && (
         <div className={s.results}>
           {ready.map(({ asset, analysis }) => (

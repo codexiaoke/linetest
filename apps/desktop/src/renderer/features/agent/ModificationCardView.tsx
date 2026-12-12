@@ -175,12 +175,15 @@ export function SettledModificationsGroup({
   const [expanded, setExpanded] = useState(false);
   if (cards.length === 0) return null;
 
+  const revisions = cards[0]?.status === 'superseded';
   const acceptedCount = cards.filter((c) => c.status === 'accepted').length;
   const rejectedCount = cards.length - acceptedCount;
   const totalCommands = cards.reduce((sum, c) => sum + c.commands.length, 0);
 
   let label: string;
-  if (cards.length === 1 && cards[0]) {
+  if (revisions) {
+    label = `导演改了 ${cards.length} 版，这是最新一版`;
+  } else if (cards.length === 1 && cards[0]) {
     const only = cards[0];
     const prefix = only.status === 'accepted' ? '已应用修改' : '已拒绝修改';
     label = `${prefix}：${cardSummary(only, view)}`;
@@ -201,15 +204,19 @@ export function SettledModificationsGroup({
         aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
       >
-        <span
-          className={m.compactIcon}
-          data-status={acceptedCount > 0 ? 'accepted' : 'rejected'}
-          aria-hidden="true"
-        >
-          <Icon icon={acceptedCount > 0 ? Tick02Icon : Cancel01Icon} size={12} />
-        </span>
+        {!revisions && (
+          <span
+            className={m.compactIcon}
+            data-status={acceptedCount > 0 ? 'accepted' : 'rejected'}
+            aria-hidden="true"
+          >
+            <Icon icon={acceptedCount > 0 ? Tick02Icon : Cancel01Icon} size={12} />
+          </span>
+        )}
         <span className={m.settledLabel}>{label}</span>
-        {totalCommands > 0 && <span className={m.compactCount}>共 {totalCommands} 处变更</span>}
+        {!revisions && totalCommands > 0 && (
+          <span className={m.compactCount}>共 {totalCommands} 处变更</span>
+        )}
         <span className={m.chevron} aria-hidden="true">
           <Icon icon={ArrowRight01Icon} size={12} />
         </span>

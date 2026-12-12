@@ -9,7 +9,7 @@ import { DirectorComposerContext } from '../../../shared/model';
 import { AssetsTab } from '../AssetsTab';
 import { NotesTab } from '../NotesTab';
 import { AssetAnalysisBadge, AssetAnalysisDetail } from '../AssetAnalysis';
-import { TranscriptSearch } from '../TranscriptSearch';
+import { isTranscribable, TranscriptSearch } from '../TranscriptSearch';
 import { AudioTab } from '../AudioTab';
 import * as understanding from '../useAssetUnderstanding';
 import { renderActions, resourceProps } from './resource-fixture';
@@ -176,7 +176,7 @@ it.each([video, audio])('视听素材按句展示原片时间与引用，不提�
   expect(preview.send).not.toHaveBeenCalled();
 });
 
-it('搜索跨视频和音频分组，归一化匹配，覆盖率包含跳过项，结果行仅可引用', () => {
+it('搜索跨视频和音频分组，归一化匹配，覆盖率排除跳过项，结果行仅可引用', () => {
   const props = resourceProps();
   const skipped = { ...audio, id: 'sfx' };
   const assets = [video, audio, skipped, { ...video, id: 'image', kind: 'image' as const }];
@@ -189,7 +189,7 @@ it('搜索跨视频和音频分组，归一化匹配，覆盖率包含跳过项�
       assetAnalysis={{ video: done, audio: done, sfx: { ...done, status: 'skipped' } }}
     />,
   );
-  expect(html).toContain('已转写 2 / 3 个视听素材');
+  expect(html).toContain('已转写 2 / 2 个视听素材');
   for (const asset of [video, audio]) {
     expect(html).toContain('aria-label="' + asset.location.path.split('/').at(-1) + '"');
     expect(read).toHaveBeenCalledWith(asset.id, done, false);
@@ -277,4 +277,67 @@ it('视觉、音频、批注、镜头和转写引用原始标识，搜索过滤�
     [{ kind: 'transcript', assetId: 'video', segmentIndex: 1, label: '“' + line.text + '”' }],
   ]);
   expect(props.send).not.toHaveBeenCalled();
+});
+
+it('转写适用性只看明确状态，排除宿主归档音频，保留同名外部文件', () => {
+  for (const prefix of ['tts', 'bgm', 'sfx', 'voice-extract']) {
+    const path = 'assets/' + prefix + '-test.wav';
+    expect(isTranscribable({ ...audio, location: { kind: 'archived', path } }, done)).toBe(false);
+    expect(isTranscribable({ ...audio, location: { kind: 'external', path } }, done)).toBe(true);
+  }
+  expect(isTranscribable(video, undefined)).toBe(false);
+  expect(isTranscribable(video, { ...done, transcriptStatus: undefined })).toBe(false);
+  for (const transcriptStatus of ['no_audio', 'not_applicable'] as const)
+    expect(isTranscribable(audio, { ...done, transcriptStatus })).toBe(false);
+  for (const transcriptStatus of [
+    'done',
+    'failed',
+    'not_configured',
+    'awaiting_consent',
+    'transcribing',
+  ] as const)
+    expect(isTranscribable(video, { ...done, transcriptStatus })).toBe(true);
+});
+
+it('无适用素材则隐藏计数，待确认只进分母，补转写保留可用句段', () => {
+  const props = resourceProps();
+  const view = { ...props.view, work: { ...props.view.work, assets: [video, audio] } };
+  function count(transcriptStatus: AssetAnalysisStatus['transcriptStatus']) {
+    return renderActions(
+      <TranscriptSearch
+        view={view}
+        assetAnalysis={{
+          video: { ...done, transcriptStatus: 'no_audio' },
+          audio: { ...done, transcriptStatus },
+        }}
+      />,
+    ).html;
+  }
+  expect(count('not_applicable')).not.toContain('已转写');
+  expect(count('awaiting_consent')).toContain('已转写 0 / 1 个视听素材');
+  expect(count('transcribing')).toContain('已转写 1 / 1 个视听素材');
+});
+
+it('导演卡归档的底乐与音效即使已有转写也不计入，生成目录里的视频照常统计', () => {
+  const props = resourceProps();
+  const path = 'assets/generated/audio-package-' + audio.sha256 + '.wav';
+  const music = { ...audio, location: { kind: 'archived' as const, path } };
+  expect(isTranscribable(music, done)).toBe(false);
+  expect(
+    isTranscribable(
+      { ...music, location: { kind: 'archived', path: 'assets/generated/track.wav' } },
+      done,
+    ),
+  ).toBe(false);
+  expect(
+    isTranscribable(
+      { ...video, location: { kind: 'archived', path: 'assets/generated/movie.mp4' } },
+      done,
+    ),
+  ).toBe(true);
+  const view = { ...props.view, work: { ...props.view.work, assets: [video, music] } };
+  const assetAnalysis = { video: { ...done, transcriptStatus: 'no_audio' as const }, audio: done };
+  expect(
+    renderActions(<TranscriptSearch view={view} assetAnalysis={assetAnalysis} />).html,
+  ).not.toContain('已转写');
 });

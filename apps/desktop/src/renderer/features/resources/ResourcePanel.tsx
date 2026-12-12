@@ -94,12 +94,16 @@ export function ResourcePanel({
     (asset) => asset.licenseStatus === 'unconfirmed',
   ).length;
   const reviewCount = openNotes + unconfirmedLicenses;
+  const reviewHint =
+    reviewCount > 0
+      ? `${reviewCount} 项待处理：${openNotes} 条批注，${unconfirmedLicenses} 个素材授权未确认`
+      : undefined;
   const renderRailButton = (group: ResourceGroup, count?: number) => (
     <Button
       key={group.name}
       ref={group === tab ? activeButton : undefined}
       className={s.railButton}
-      aria-label={group.name}
+      aria-label={count && reviewHint ? group.name + '，' + reviewHint : group.name}
       aria-pressed={group === tab && !collapsed}
       aria-controls="resource-drawer"
       onClick={() => {
@@ -120,7 +124,14 @@ export function ResourcePanel({
     <section className={s.resources} aria-label="资源与大纲">
       <div className={s.rail} role="group" aria-label="资源类别">
         <div className={s.railMain}>{CREATIVE_GROUPS.map((group) => renderRailButton(group))}</div>
-        <div className={s.railFooter}>{renderRailButton(REVIEW_GROUP, reviewCount)}</div>
+        <div className={s.railFooter}>
+          {renderRailButton(REVIEW_GROUP, reviewCount)}
+          {reviewHint && (
+            <span className={s.reviewHint} aria-hidden="true">
+              {reviewHint}
+            </span>
+          )}
+        </div>
       </div>
       <div id="resource-drawer" className={s.drawer} hidden={collapsed}>
         <header>

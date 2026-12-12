@@ -1554,6 +1554,63 @@ it('同链两张旧卡跨回合默认合成一行，保留最新卡和其他链�
   expect(expanded).toMatch(/已被 #22222222 取代.*#11111111.*已被 #33333333 取代.*#22222222/s);
 });
 
+it('仅当本轮工作记录已显示等你确认时省去待答行，保留停靠条和已答记录', () => {
+  const base = fixture('base');
+  const tool = {
+    kind: 'tool_call',
+    toolCallId: 'run',
+    title: 'echo ok',
+    toolKind: 'execute',
+    status: 'in_progress',
+  } as const;
+  const request = {
+    kind: 'permission',
+    requestId: 'approve',
+    toolCallId: 'run',
+    toolKind: 'execute',
+    description: 'echo ok',
+    options: [{ id: 'allow_once', label: 'Allow' }],
+    response: { status: 'pending' },
+  } as const;
+  const render = (messages: WorkbenchSnapshot['session']['messages']) =>
+    renderDirector({ ...base, session: { ...base.session, prompting: true, messages } });
+  const call = { id: 'call', role: 'agent', items: [tool] } as const;
+  const pending = { id: 'request', role: 'agent', items: [request] } as const;
+  for (const messages of [
+    [pending],
+    [call, { id: 'user', role: 'user', items: [{ kind: 'text', text: '下一轮' }] }, pending],
+    [{ ...call, items: [{ ...tool, title: 'Guardian Review' }] }, pending],
+    [call, { ...pending, items: [{ ...request, toolCallId: undefined }] }],
+    [call, { ...pending, items: [{ ...request, toolCallId: 'other' }] }],
+  ] as const) {
+    expect(render(messages)).toContain('等你确认：运行命令');
+  }
+  for (const messages of [
+    [call, pending],
+    [pending, call],
+  ] as const) {
+    const html = render(messages);
+    expect(html).toContain('data-waiting="true"');
+    expect(html.match(/>等你确认</g)).toHaveLength(1);
+    expect(html).not.toContain('等你确认：运行命令');
+    expect(html).toContain('要在本机运行命令');
+  }
+  const answered = { status: 'answered', optionId: 'allow_once' } as const;
+  const history = render([
+    call,
+    {
+      ...pending,
+      items: [
+        { ...request, requestId: 'old', response: answered },
+        { ...request, requestId: 'cancel', response: { status: 'cancelled' } },
+        request,
+      ],
+    },
+  ]);
+  expect(history).toContain('已允许一次');
+  expect(history).toContain('已取消');
+});
+
 it('仅最早的待答权限停在审阅条和输入框之间，点击对话行聚焦允许按钮', () => {
   const base = fixture('base');
   const card = {

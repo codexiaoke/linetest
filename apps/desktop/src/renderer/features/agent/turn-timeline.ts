@@ -788,7 +788,7 @@ export function buildTurnCardSections(
  * 将平铺的会话消息按回合归组（兼容无 turnId/时间戳的历史消息）：
  * - 已完成回合里，最终回复之前的思考、工具调用与中间过渡句统一收进可折叠工作日志；
  * - 过滤 Codex 内部自动审核噪音（Guardian Review）；
- * - 交互卡（修改卡、权限确认、澄清表单）始终保留在工作日志外层可见。
+ * - 交互卡留在工作日志外层，待确认权限仅在本轮已有对应工具行时省去重复提示。
  */
 export function groupTimelineBlocks(
   messages: readonly ChatMessageView[],
@@ -927,7 +927,16 @@ export function groupTimelineBlocks(
       workEntries,
       workSections: buildWorkSections(workEntries),
       finalText,
-      cards,
+      // 等本轮工具行生成后再匹配，避免请求先到或内部工具被过滤时丢失提示。
+      cards: cards.filter((card) => {
+        if (card.kind !== 'permission' || card.response.status !== 'pending') return true;
+        return !workEntries.some(
+          (entry) =>
+            entry.kind === 'tool_call' &&
+            entry.awaitingPermission &&
+            entry.tool.toolCallId === card.toolCallId,
+        );
+      }),
       startedAt,
       completedAt,
       elapsedMs: computeElapsedMs(startedAt, completedAt),

@@ -6,8 +6,8 @@ import { synthesizeSfxPreset } from '../sfx-synth.js';
 import { wavFileDuration } from '../wav.js';
 import { currentWork, withMediaWork } from './media-fixtures.js';
 
-it('全部 8 种内置微音效可确定性合成 48kHz PCM WAV，时长与元数据一致', () => {
-  expect(SFX_PRESET_CATALOG).toHaveLength(8);
+it('全部 9 种内置微音效可确定性合成 48kHz PCM WAV，时长与元数据一致', () => {
+  expect(SFX_PRESET_CATALOG).toHaveLength(9);
   for (const meta of SFX_PRESET_CATALOG) {
     const first = synthesizeSfxPreset(meta.id);
     const second = synthesizeSfxPreset(meta.id);
@@ -17,6 +17,7 @@ it('全部 8 种内置微音效可确定性合成 48kHz PCM WAV，时长与元�
     expect(first.wav.readUInt32LE(24)).toBe(48_000);
     expect(first.wav.readUInt16LE(34)).toBe(16);
     expect(first.durationTicks).toBe(meta.durationTicks);
+    expect((first.wav.length - 44) / 2 / 48_000).toBe(meta.durationTicks / 60_000);
     // 校验柔和峰值电平，避免转场风声或提示音盖过人声旁白。
     let peak = 0;
     for (let offset = 44; offset + 2 <= first.wav.length; offset += 2) {
@@ -25,6 +26,26 @@ it('全部 8 种内置微音效可确定性合成 48kHz PCM WAV，时长与元�
     expect(peak).toBeGreaterThan(0.03);
     expect(peak).toBeLessThanOrEqual(meta.id === 'whoosh' || meta.id === 'swoosh' ? 0.18 : 0.32);
   }
+});
+
+it('鼠标点击在 80 毫秒内有分开的按下和弹起声，峰值接近敲键声', () => {
+  const { wav } = synthesizeSfxPreset('click');
+  expect(wav.equals(synthesizeSfxPreset('click').wav)).toBe(true);
+  expect(wav.length).toBe(44 + 80 * 48 * 2);
+  function peak(bytes: Buffer, fromMs: number, toMs: number) {
+    let max = 0;
+    for (let i = fromMs * 48; i < toMs * 48; i++)
+      max = Math.max(max, Math.abs(bytes.readInt16LE(44 + i * 2)));
+    return max;
+  }
+  const down = peak(wav, 0, 20);
+  const up = peak(wav, 50, 80);
+  const key = peak(synthesizeSfxPreset('type').wav, 0, 20);
+  expect(down / key).toBeGreaterThan(0.7);
+  expect(down / key).toBeLessThan(1.3);
+  expect(up).toBeGreaterThan(down * 0.4);
+  expect(up).toBeLessThan(down);
+  expect(peak(wav, 30, 50)).toBeLessThan(up * 0.05);
 });
 
 it('insert_sfx 自动建音轨归档 WAV、复用同指纹素材、避让冲突并支持撤销重做', async () => {

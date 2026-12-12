@@ -417,6 +417,12 @@ export const SFX_PRESET_CATALOG = [
     durationTicks: 7_200,
   },
   {
+    id: 'click',
+    label: '鼠标点击',
+    description: '鼠标按下和弹起的短促双响',
+    durationTicks: 4_800,
+  },
+  {
     id: 'swoosh',
     label: '荧光笔扫过',
     description: '高频柔和擦划声，适合荧光笔高亮、花括号与下划线绘制',

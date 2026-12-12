@@ -107,7 +107,7 @@ it('三个音频分段只显示当前内容，支持筛选、试听和导入', (
     }
 
     choose('音频分段', 'sfx');
-    expect(show('微音效').match(/data-sfx-id=/g)).toHaveLength(8);
+    expect(show('微音效').match(/data-sfx-id=/g)).toHaveLength(SFX_PRESET_CATALOG.length);
     for (const preset of SFX_PRESET_CATALOG) {
       click('试听：' + preset.label);
       expect(preview.togglePreset).toHaveBeenLastCalledWith('sfx', preset.id);

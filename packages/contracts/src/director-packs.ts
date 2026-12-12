@@ -14,6 +14,7 @@ export const SfxPresetIdSchema = z.enum([
   'ding',
   'check',
   'type',
+  'click',
   'swoosh',
   'stamp',
   'chime',

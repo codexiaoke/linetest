@@ -38,7 +38,7 @@ function makeNoise(seed: number): () => number {
 /**
  * 根据内置音效预设 ID 确定性合成 16-bit 48kHz PCM WAV，零外部依赖。
  * 电平统一按人声旁白配音（约 -16 LUFS）留出安全动态余量：转场气流类（whoosh/swoosh）峰值克制在约 -16 dBFS 以下，
- * 点缀提示音（pop/ding/check/type/stamp/chime）峰值克制在约 -10 dBFS 以下，避免盖过解说人声。
+ * 点缀提示音（pop/ding/check/type/click/stamp/chime）峰值克制在约 -10 dBFS 以下，避免盖过解说人声。
  */
 export function synthesizeSfxPreset(sfxId: SfxPresetId) {
   const meta = SFX_PRESET_CATALOG.find((entry) => entry.id === sfxId);
@@ -104,6 +104,15 @@ export function synthesizeSfxPreset(sfxId: SfxPresetId) {
         const click = rand() * Math.exp(-t * 140) * 0.16;
         const body = Math.sin(2 * Math.PI * 1350 * t) * Math.exp(-t * 75) * 0.14;
         sample = click + body;
+        break;
+      }
+      case 'click': {
+        // 微动开关按下后短暂静止，弹起时音高略高、力度较轻。两次触点共用固定种子的噪声。
+        const release = t >= 0.055;
+        const dt = release ? t - 0.055 : t;
+        const snap = rand() * Math.exp(-dt * 235) * 0.17;
+        const body = Math.sin(2 * Math.PI * (release ? 2450 : 1720) * dt) * Math.exp(-dt * 155);
+        sample = (snap + body * 0.16) * (release ? 0.46 : 1.15);
         break;
       }
       case 'swoosh': {

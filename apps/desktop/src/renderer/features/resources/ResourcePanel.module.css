@@ -111,3 +111,7 @@
   color: var(--ui-muted);
   font-size: 12px;
 }
+.example {
+  margin: 0 0 10px;
+  line-height: 1.6;
+}

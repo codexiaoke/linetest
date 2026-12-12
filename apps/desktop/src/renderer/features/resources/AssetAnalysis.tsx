@@ -1,11 +1,14 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { AssetAnalysisStatus, AssetUnderstandingDetail } from '@linetest/contracts';
+import type {
+  AssetAnalysisStatus,
+  AssetRecord,
+  AssetUnderstandingDetail,
+} from '@linetest/contracts';
 import { timecode } from '../../shared/model';
 import { Button, ProgressBar } from '../../shared/ui';
 import type { ResourcePanelProps } from './ResourcePanel';
-import { TranscriptLines, type AssetEditProps } from './AssetTranscript';
+import { TranscriptLines } from './AssetTranscript';
 import { useAssetUnderstanding } from './useAssetUnderstanding';
-import { TalkingHeadEditor } from './TalkingHeadEditor';
 import { ReferenceButton } from './ReferenceButton';
 import s from './AssetAnalysis.module.css';
 
@@ -26,7 +29,8 @@ export function AssetAnalysisBadge({
   send,
   expanded,
   toggle,
-}: Pick<AssetEditProps, 'asset' | 'send'> & {
+}: Pick<ResourcePanelProps, 'send'> & {
+  asset: AssetRecord;
   analysis: AssetAnalysisStatus | undefined;
   expanded: boolean;
   toggle: () => void;
@@ -83,25 +87,29 @@ function ShotImage({ jpeg, index, retry }: { jpeg: Uint8Array; index: number; re
     return () => URL.revokeObjectURL(next);
   }, [jpeg]);
   if (url && failedUrl === url) return <span>关键帧不可用{retry}</span>;
-  return <img src={url} alt={'镜头 ' + (index + 1)} onError={() => setFailedUrl(url)} />;
+  return (
+    <img
+      draggable={false}
+      src={url}
+      alt={'镜头 ' + (index + 1)}
+      onError={() => setFailedUrl(url)}
+    />
+  );
 }
 
-type DetailsProps = AssetEditProps &
-  Pick<ResourcePanelProps, 'openRecognitionSettings'> & { analysis: AssetAnalysisStatus };
+type DetailsProps = Pick<ResourcePanelProps, 'send' | 'openRecognitionSettings'> & {
+  asset: AssetRecord;
+  analysis: AssetAnalysisStatus;
+};
 
 function AssetDetailContent({
   asset,
   analysis,
   detail,
-  view,
   send,
-  tick,
   openRecognitionSettings,
 }: DetailsProps & { detail: AssetUnderstandingDetail }) {
-  const [editing, setEditing] = useState(false);
   const transcript = detail.transcript;
-  const canEdit =
-    asset.kind === 'video' && transcript.status === 'done' && analysis.transcriptStatus === 'done';
   const status = analysis.transcriptStatus ?? transcript.status;
   const retry = (
     <Button
@@ -164,38 +172,9 @@ function AssetDetailContent({
       )}
       {status === 'no_audio' && <p>无声音</p>}
       {status === 'not_applicable' && <p>口播录音沿用原有对齐流程，不在此转写</p>}
-      {canEdit && (
-        <div className={s.mode} role="group" aria-label="转写模式">
-          <Button
-            size="xs"
-            variant={!editing ? 'subtle' : 'ghost'}
-            aria-pressed={!editing}
-            onClick={() => setEditing(false)}
-          >
-            逐句列表
-          </Button>
-          <Button
-            size="xs"
-            variant={editing ? 'subtle' : 'ghost'}
-            aria-pressed={editing}
-            onClick={() => setEditing(true)}
-          >
-            文字精剪
-          </Button>
-        </div>
+      {transcript.status === 'done' && (
+        <TranscriptLines asset={asset} lines={transcript.segments} />
       )}
-      {transcript.status === 'done' &&
-        (canEdit && editing ? (
-          <TalkingHeadEditor asset={asset} view={view} send={send} lines={transcript.segments} />
-        ) : (
-          <TranscriptLines
-            asset={asset}
-            view={view}
-            send={send}
-            tick={tick}
-            lines={transcript.segments}
-          />
-        ))}
     </>
   );
 }

@@ -21,7 +21,6 @@ import { EffectsTab } from './EffectsTab';
 import { NotesTab } from './NotesTab';
 import { SubtitlesTab } from './ScriptTab';
 import { TransitionsTab } from './TransitionsTab';
-import { useNarrationTasks } from './useNarrationTasks';
 
 /** 各资源分组共享当前作品投影、播放头、宿主命令与拍演示入口。 */
 export interface ResourcePanelProps {
@@ -40,12 +39,42 @@ export interface ResourcePanelProps {
 }
 
 const CREATIVE_GROUPS = [
-  { name: '素材', icon: Image02Icon, Panel: AssetsTab },
-  { name: '元素', icon: GeometricShapes01Icon, Panel: ComponentsTab },
-  { name: '音频', icon: AudioWave01Icon, Panel: AudioTab },
-  { name: '字幕', icon: SubtitleIcon, Panel: SubtitlesTab },
-  { name: '特效', icon: SparklesIcon, Panel: EffectsTab },
-  { name: '转场', icon: BlendIcon, Panel: TransitionsTab },
+  {
+    name: '素材',
+    example: '素材导入后会自动分析。想用哪段，点「引用」或直接告诉导演。',
+    icon: Image02Icon,
+    Panel: AssetsTab,
+  },
+  {
+    name: '元素',
+    example: '想加片名、地点邮戳、要点卡？告诉导演，例如“开头加一个地点邮戳，写‘青岛 · 第一天’”。',
+    icon: GeometricShapes01Icon,
+    Panel: ComponentsTab,
+  },
+  {
+    name: '音频',
+    example: '想换底乐或加音效？告诉导演，例如“底乐换成海边微风，人声出来时压低一点”。',
+    icon: AudioWave01Icon,
+    Panel: AudioTab,
+  },
+  {
+    name: '字幕',
+    example: '要改字、重新配音或换字幕样式，引用那一句告诉导演，例如“这句改成……”。',
+    icon: SubtitleIcon,
+    Panel: SubtitlesTab,
+  },
+  {
+    name: '特效',
+    example: '想调色或加特效？告诉导演，例如“全片用通透的胶片调色”。',
+    icon: SparklesIcon,
+    Panel: EffectsTab,
+  },
+  {
+    name: '转场',
+    example: '想换转场？告诉导演，例如“第二段和第三段之间用甩镜转场”。',
+    icon: BlendIcon,
+    Panel: TransitionsTab,
+  },
 ] as const;
 
 const REVIEW_GROUP = { name: '批注', icon: StickyNote01Icon, Panel: NotesTab } as const;
@@ -59,8 +88,6 @@ export function ResourcePanel({
   ...props
 }: ResourcePanelProps & { collapsed: boolean; onToggleCollapse: () => void }) {
   const [tab, setTab] = useState<ResourceGroup>(CREATIVE_GROUPS[1]);
-  // 配音归属于当前作品，切换抽屉不会打断已经开始的逐句任务。
-  const tasks = useNarrationTasks(props.send, props.view.status === 'base');
   const activeButton = useRef<HTMLButtonElement>(null);
   const openNotes = props.view.work.annotations.filter((n) => n.status === 'open').length;
   const unconfirmedLicenses = props.view.work.assets.filter(
@@ -110,8 +137,9 @@ export function ResourcePanel({
             <Icon icon={PanelLeftCloseIcon} size={14} />
           </Button>
         </header>
-        <div className={s.resourceBody}>
-          <tab.Panel {...props} tasks={tasks} drawerVisible={!collapsed} />
+        <div key={tab.name} className={s.resourceBody}>
+          {'example' in tab && <p className={s.example}>{tab.example}</p>}
+          <tab.Panel {...props} />
         </div>
       </div>
     </section>

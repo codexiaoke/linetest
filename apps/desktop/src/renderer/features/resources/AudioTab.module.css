@@ -4,7 +4,7 @@
 .sectionNav > div {
   display: grid;
   width: 100%;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .sectionNav button {
   min-width: 0;
@@ -33,7 +33,7 @@
 }
 .trackRow {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto repeat(2, 24px);
+  grid-template-columns: minmax(0, 1fr) auto 24px;
   align-items: center;
   gap: 5px;
   padding: 6px 7px;
@@ -45,14 +45,11 @@
   border-color: var(--ui-border);
   background: var(--ui-raised);
 }
-.trackDragBody {
+.trackBody {
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr);
   align-items: center;
   gap: 6px;
-}
-.trackDragBody[draggable='true'] {
-  cursor: grab;
 }
 .trackGlyph {
   display: grid;
@@ -132,8 +129,7 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .bgmCard,
-.sfxCard,
-.mixCard {
+.sfxCard {
   min-width: 0;
   border: 1px solid var(--ui-line);
   border-radius: 9px;
@@ -156,8 +152,7 @@
   font-size: 12px;
   font-weight: 620;
 }
-.bgmCard p,
-.mixCard p {
+.bgmCard p {
   margin: 0;
   color: var(--ui-muted);
   font-size: 11px;
@@ -174,7 +169,7 @@
 .sfxCard {
   position: relative;
 }
-.sfxCard .sfxInsert {
+.sfxCard .sfxInfo {
   display: grid;
   justify-items: start;
   justify-content: stretch;
@@ -186,14 +181,14 @@
   text-align: left;
   border-radius: inherit;
 }
-.sfxInsert strong {
+.sfxInfo strong {
   width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 11px;
   font-weight: 550;
 }
-.sfxInsert small {
+.sfxInfo small {
   color: var(--ui-muted);
   font: 10px/1.2 var(--ui-mono);
 }
@@ -201,48 +196,6 @@
   position: absolute;
   right: 4px;
   bottom: 4px;
-}
-.mixCard {
-  display: grid;
-  gap: 5px;
-  padding: 8px;
-  font-size: 11px;
-}
-.mixCard + .mixCard {
-  margin-top: 8px;
-}
-.mixCard h3 {
-  margin: 0;
-  color: var(--ui-text);
-}
-.gainDrag {
-  justify-self: start;
-}
-.gainDrag[draggable='true'],
-.gainDrag[draggable='true'] button:enabled {
-  cursor: grab;
-}
-.gainDrag[draggable='true'] button:disabled {
-  pointer-events: none;
-}
-.mixSlider,
-.mixToggle {
-  display: grid;
-  align-items: center;
-  gap: 5px;
-  min-height: 22px;
-}
-.mixSlider {
-  grid-template-columns: 4em minmax(0, 1fr) auto;
-}
-.mixValue {
-  color: var(--ui-muted);
-  font-family: var(--ui-mono);
-  text-align: right;
-  white-space: nowrap;
-}
-.mixToggle {
-  grid-template-columns: minmax(0, 1fr) auto;
 }
 .previewError {
   margin: 0 0 8px;

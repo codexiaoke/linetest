@@ -1,25 +1,12 @@
 import { Fragment, useContext, useEffect, useState } from 'react';
-import {
-  createMediaClip,
-  mediaTrackKind,
-  TICKS_PER_SECOND,
-  type AssetRecord,
-} from '@linetest/contracts';
-import { Add01Icon, Film02Icon, Image02Icon, RecordIcon } from '@hugeicons/core-free-icons';
-import {
-  clearActiveTimelineDrag,
-  insertClipNonOverlapping,
-  isMacPlatform,
-  timecode,
-  writeTimelineDrag,
-} from '../../shared/model';
+import type { AssetRecord } from '@linetest/contracts';
+import { Film02Icon, Image02Icon, RecordIcon } from '@hugeicons/core-free-icons';
+import { isMacPlatform, timecode } from '../../shared/model';
 import { AssetReaderContext } from '../../shared/state';
 import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import { AssetAnalysisBadge, AssetAnalysisDetail } from './AssetAnalysis';
 import type { ResourcePanelProps } from './ResourcePanel';
-import { VlogMontageEditor } from './VlogMontageEditor';
 import { TranscriptSearch } from './TranscriptSearch';
-import { OnlineMediaPanel } from './OnlineMediaPanel';
 import { ReferenceButton } from './ReferenceButton';
 import s from './AssetsTab.module.css';
 
@@ -58,7 +45,8 @@ function AssetThumbnail({ asset }: { asset: AssetRecord }) {
     };
   }, [cache, asset, supported]);
 
-  if (url && asset.kind === 'image') return <img className={s.media} src={url} alt="" />;
+  if (url && asset.kind === 'image')
+    return <img draggable={false} className={s.media} src={url} alt="" />;
   if (url && asset.kind === 'video') {
     return (
       <video
@@ -82,41 +70,12 @@ function AssetThumbnail({ asset }: { asset: AssetRecord }) {
 export function AssetsTab({
   view,
   send,
-  tick,
   onOpenCapture,
-  plugins,
   assetAnalysis,
   openRecognitionSettings,
 }: ResourcePanelProps) {
   const [expanded, setExpanded] = useState<string>();
   const [filter, setFilter] = useState<AssetFilter>('all');
-  const [mode, setMode] = useState<'list' | 'montage'>('list');
-  const hasVideo = view.work.assets.some((asset) => asset.kind === 'video');
-  if (!hasVideo && mode === 'montage') setMode('list');
-  const modes = hasVideo && (
-    <div className={s.filter}>
-      <SegmentedControl
-        label="素材模式"
-        value={mode}
-        onChange={setMode}
-        options={[
-          { value: 'list', label: '素材列表' },
-          { value: 'montage', label: 'Vlog 快剪' },
-        ]}
-      />
-    </div>
-  );
-  if (hasVideo && mode === 'montage')
-    return (
-      <>
-        {modes}
-        <VlogMontageEditor
-          key={view.work.metadata.id}
-          {...{ view, send, assetAnalysis }}
-          onApplied={() => setMode('list')}
-        />
-      </>
-    );
   const editable = view.status === 'base';
   const captureSupported = isMacPlatform();
 
@@ -145,13 +104,12 @@ export function AssetsTab({
 
   return (
     <>
-      {modes}
-      <TranscriptSearch {...{ view, tick, send, assetAnalysis }} />
+      <TranscriptSearch {...{ view, assetAnalysis }} />
       <div className={s.toolbar}>
         <Button
           variant="primary"
           disabled={!editable}
-          onClick={() => void send({ type: 'import_asset', insertAtTick: tick })}
+          onClick={() => void send({ type: 'import_asset' })}
         >
           导入素材
         </Button>
@@ -167,7 +125,6 @@ export function AssetsTab({
           </Button>
         )}
       </div>
-      {editable && <OnlineMediaPanel plugins={plugins} send={send} />}
       <div className={s.filter}>
         <SegmentedControl
           label="筛选素材类型"
@@ -189,7 +146,7 @@ export function AssetsTab({
             {visualAssets.length
               ? '该分类下暂无素材'
               : captureSupported
-                ? '暂无视频或图片素材，可导入本地文件或点击「拍演示」'
+                ? '暂无视频或图片素材'
                 : '暂无视频或图片素材，可导入本地视频或图片文件（单窗口录屏目前仅 macOS 可用）'}
           </p>
         </div>
@@ -202,27 +159,10 @@ export function AssetsTab({
               asset.location.kind === 'archived' &&
               asset.location.path.startsWith('assets/captures/');
             const title = (capture ? clipTitles.get(asset.id) : undefined) ?? fileName;
-            const kind = mediaTrackKind(asset.kind);
-            const track = view.work.tracks.find((t) => t.kind === kind);
-            const durationTicks = asset.durationTicks ?? 4 * TICKS_PER_SECOND;
             const analysis = assetAnalysis?.[asset.id];
             return (
               <Fragment key={asset.id}>
-                <article
-                  className={s.tile}
-                  draggable={editable && Boolean(track && kind)}
-                  onDragStart={(e) => {
-                    if (!editable || !track || !kind) return;
-                    writeTimelineDrag(e.dataTransfer, {
-                      kind: 'asset',
-                      assetId: asset.id,
-                      title,
-                      preferredTrackKind: kind,
-                      durationTicks,
-                    });
-                  }}
-                  onDragEnd={() => clearActiveTimelineDrag()}
-                >
+                <article className={s.tile}>
                   <div className={s.thumb}>
                     <AssetThumbnail asset={asset} />
                     <span className={s.kindTag} data-capture={capture || undefined}>
@@ -231,35 +171,6 @@ export function AssetsTab({
                     {asset.durationTicks !== undefined && (
                       <span className={s.duration}>{timecode(asset.durationTicks)}</span>
                     )}
-                    <Button
-                      iconOnly
-                      className={s.insertBtn}
-                      aria-label={'插入时间轴：' + title}
-                      title="插入时间轴"
-                      disabled={!editable || !track || !kind}
-                      onClick={() =>
-                        track &&
-                        kind &&
-                        void insertClipNonOverlapping(
-                          view,
-                          send,
-                          kind,
-                          tick,
-                          durationTicks,
-                          (resolvedStart) =>
-                            createMediaClip(
-                              asset,
-                              title,
-                              resolvedStart,
-                              crypto.randomUUID(),
-                              crypto.randomUUID(),
-                            ),
-                          track.id,
-                        )
-                      }
-                    >
-                      <Icon icon={Add01Icon} size={13} />
-                    </Button>
                   </div>
                   <div className={s.caption}>
                     <strong title={title + ' · ' + asset.location.path}>{title}</strong>
@@ -283,7 +194,7 @@ export function AssetsTab({
                 {expanded === asset.id && analysis?.status === 'done' && (
                   <AssetAnalysisDetail
                     key={asset.sha256}
-                    {...{ asset, view, tick, send, analysis, openRecognitionSettings }}
+                    {...{ asset, send, analysis, openRecognitionSettings }}
                   />
                 )}
               </Fragment>

@@ -25,7 +25,10 @@
   grid-column: 1 / -1;
   padding: 2px 5px 5px;
 }
-.badge button {
+.badge button[data-size='xs'] {
+  min-height: 22px;
+  line-height: 1.4;
+  text-wrap: balance;
   max-width: 100%;
   height: auto;
   white-space: normal;
@@ -87,115 +90,11 @@
   padding: 6px 0;
   border-top: 1px solid var(--ui-line);
 }
-.lines time,
 .lines p {
   grid-column: 1 / -1;
-}
-.lines p {
-  grid-row: 2;
   white-space: pre-wrap;
 }
 .shots time,
 .lines time {
   font-family: var(--ui-mono);
-}
-.mode,
-.selection,
-.summary {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.mode {
-  margin-block: 6px;
-}
-.editor {
-  display: grid;
-  gap: 8px;
-  min-width: 0;
-}
-.options {
-  display: grid;
-  gap: 4px;
-}
-.options label {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  cursor: pointer;
-}
-.cutLines button {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  height: auto;
-  width: 100%;
-  padding: 2px 0;
-  text-align: start;
-  align-items: start;
-  justify-content: start;
-  white-space: normal;
-  line-height: 1.45;
-  font-size: inherit;
-  color: inherit;
-}
-.checkmark {
-  display: grid;
-  place-items: center;
-  width: 13px;
-  height: 13px;
-  border: 1px solid var(--ui-border);
-  border-radius: 3px;
-  margin-top: 1px;
-  line-height: 1;
-}
-.cutLines button[aria-checked='true'] .checkmark {
-  background: var(--ui-accent);
-  color: var(--ui-on-accent);
-  border-color: var(--ui-accent);
-}
-.summary {
-  padding: 6px;
-  border-radius: 4px;
-  background: var(--ui-background);
-}
-.summary strong,
-.cutLines time {
-  font-family: var(--ui-mono);
-}
-.summary p {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--ui-muted);
-}
-.counts {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px 4px;
-}
-.selection > span {
-  margin-inline-end: auto;
-}
-.cutLines {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.cutLines li {
-  border-top: 1px solid var(--ui-line);
-  padding-block: 6px;
-}
-.cutLines time,
-.cutLines li[data-selected='false'] {
-  color: var(--ui-muted);
-}
-.cutLines small {
-  margin-inline-start: 4px;
-  color: var(--ui-accent);
-}
-.lineText {
-  display: block;
-  margin-top: 2px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }

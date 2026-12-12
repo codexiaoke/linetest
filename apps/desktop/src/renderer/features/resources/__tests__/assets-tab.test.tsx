@@ -1,47 +1,8 @@
 import { expect, it, vi } from 'vitest';
-import { PluginStatusSummarySchema } from '@linetest/contracts';
 import { AssetsTab } from '../AssetsTab';
 import { renderActions, resourceProps } from './resource-fixture';
 
-vi.mock('react/jsx-dev-runtime', { spy: true });
-
-it('素材插件表单按宿主状态展示并派发查询与生成请求', async () => {
-  const props = resourceProps();
-  const common = { description: '', enabled: true, configured: true };
-  const plugins = PluginStatusSummarySchema.array().parse([
-    { ...common, id: 'pexels_stock_media', name: 'Pexels 图库', kind: 'media_source' },
-    { ...common, id: 'openai_image_gen', name: 'OpenAI 图像生成', kind: 'generative_media' },
-    {
-      ...common,
-      id: 'another_search',
-      name: '未配置图库',
-      kind: 'media_source',
-      configured: false,
-    },
-  ]);
-  const { html, submit } = renderActions(<AssetsTab {...props} plugins={plugins} />);
-  expect(html).toContain('在线素材与生成');
-  expect(html).toContain('未配置图库');
-  expect(html).toContain('待配置');
-  expect(html).not.toContain('<form aria-label="未配置图库"');
-  const fields = new FormData();
-  fields.set('input', '  蓝色星云  ');
-  await submit('Pexels 图库', fields);
-  expect(props.send).toHaveBeenLastCalledWith({
-    type: 'invoke_plugin_media_search',
-    pluginId: 'pexels_stock_media',
-    query: '蓝色星云',
-  });
-  await submit('OpenAI 图像生成', fields);
-  expect(props.send).toHaveBeenLastCalledWith({
-    type: 'invoke_plugin_generate_media',
-    pluginId: 'openai_image_gen',
-    prompt: '蓝色星云',
-  });
-  expect(renderActions(<AssetsTab {...props} />).html).toContain('设置 → 扩展插件');
-});
-
-it('空素材库可从播放头导入并触发拍演示', () => {
+it('空素材库导入只登记素材，也可触发拍演示', () => {
   const props = resourceProps();
   const onOpenCapture = vi.fn();
   const view = { ...props.view, work: { ...props.view.work, tracks: [] } };
@@ -50,60 +11,35 @@ it('空素材库可从播放头导入并触发拍演示', () => {
   );
   expect(html).toContain('暂无视频或图片素材');
   click('导入素材');
-  expect(props.send).toHaveBeenCalledWith({ type: 'import_asset', insertAtTick: props.tick });
+  expect(props.send).toHaveBeenCalledExactlyOnceWith({ type: 'import_asset' });
   click('拍演示');
   expect(onOpenCapture).toHaveBeenCalledOnce();
 });
 
-it.each([
-  ['image', 'overlay', 90000],
-  ['video', 'main', 240000],
-] as const)(
-  '登记的 %s 素材按真实时长防重叠插入 %s 轨，音频不混入视觉素材抽屉',
-  (kind, trackId, expectedStart) => {
-    const props = resourceProps();
-    const asset = {
-      id: 'original',
-      kind,
-      sha256: 'a'.repeat(64),
-      location: { kind: 'archived', path: 'assets/media' },
-      licenseStatus: 'owned',
-      durationTicks: 120000,
-    } as const;
-    const audio = {
-      id: 'bgm',
-      kind: 'audio',
-      sha256: 'b'.repeat(64),
-      location: { kind: 'archived', path: 'assets/bgm.wav' },
-      licenseStatus: 'owned',
-      durationTicks: 120000,
-    } as const;
-    const view = { ...props.view, work: { ...props.view.work, assets: [asset, audio] } };
-    const { html, click } = renderActions(<AssetsTab {...props} view={view} />);
-    expect(html).toContain('00:02.000');
-    expect(html).not.toContain('bgm.wav');
-    click('插入时间轴');
-    expect(props.send).toHaveBeenCalledWith({
-      type: 'command',
-      command: expect.objectContaining({
-        type: 'add_clip',
-        trackId,
-        clip: expect.objectContaining({
-          range: { startTick: expectedStart, endTick: expectedStart + 120000 },
-          takes: [
-            expect.objectContaining({
-              payload: {
-                kind: 'media',
-                assetId: 'original',
-                stream: 'visual',
-              },
-            }),
-          ],
-        }),
-      }),
-    });
-  },
-);
+it.each(['image', 'video'] as const)('登记的 %s 显示真实时长，音频不混入视觉素材抽屉', (kind) => {
+  const props = resourceProps();
+  const asset = {
+    id: 'original',
+    kind,
+    sha256: 'a'.repeat(64),
+    location: { kind: 'archived', path: 'assets/media' },
+    licenseStatus: 'owned',
+    durationTicks: 120000,
+  } as const;
+  const audio = {
+    id: 'bgm',
+    kind: 'audio',
+    sha256: 'b'.repeat(64),
+    location: { kind: 'archived', path: 'assets/bgm.wav' },
+    licenseStatus: 'owned',
+    durationTicks: 120000,
+  } as const;
+  const view = { ...props.view, work: { ...props.view.work, assets: [asset, audio] } };
+  const { html } = renderActions(<AssetsTab {...props} view={view} />);
+  expect(html).toContain('00:02.000');
+  expect(html).not.toContain('bgm.wav');
+  expect(html).not.toMatch(/插入时间轴|Vlog 快剪|在线素材与生成/);
+});
 
 it('录屏素材优先显示关联片段可读标题，而非随机哈希文件名', () => {
   const props = resourceProps();

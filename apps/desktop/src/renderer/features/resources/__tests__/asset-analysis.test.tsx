@@ -1,18 +1,13 @@
 import * as React from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
-  DesktopRequestSchema,
   type AssetAnalysisStatus,
   type AssetRecord,
   type AssetUnderstandingDetail,
-  type TalkingHeadPreview,
 } from '@linetest/contracts';
 import { DirectorComposerContext } from '../../../shared/model';
 import { AssetsTab } from '../AssetsTab';
 import { NotesTab } from '../NotesTab';
-import { TalkingHeadPreviewContext } from '../../../shared/state';
-import * as ui from '../../../shared/ui';
-import { TalkingHeadEditor } from '../TalkingHeadEditor';
 import { AssetAnalysisBadge, AssetAnalysisDetail } from '../AssetAnalysis';
 import { TranscriptSearch } from '../TranscriptSearch';
 import { AudioTab } from '../AudioTab';
@@ -153,10 +148,7 @@ it('转写失败、无声音、录音及补转写状态各自展示原因，补�
   expect(html).toContain(line.text);
 });
 
-it.each([
-  [video, 'main', 240000],
-  [audio, 'audio', 90000],
-] as const)('按句使用原片区间直接入轨，跳过已占用的播放头', (asset, trackId, startTick) => {
+it.each([video, audio])('视听素材按句展示原片时间与引用，不提供入轨或精剪', (asset) => {
   const props = resourceProps();
   vi.spyOn(understanding, 'useAssetUnderstanding').mockReturnValue({
     detail: asset.kind === 'audio' ? { ...detail, shots: [] } : detail,
@@ -175,40 +167,22 @@ it.each([
     });
   }
   expect(html).toContain(line.text);
-  click('插入到时间轴');
-  const req = DesktopRequestSchema.parse(props.send.mock.calls.at(-1)?.[0]);
-  expect(req).toMatchObject({
-    type: 'command',
-    command: {
-      type: 'add_clip',
-      trackId,
-      clip: {
-        range: { startTick, endTick: startTick + 96000 },
-        takes: [
-          {
-            payload: {
-              kind: 'media',
-              assetId: asset.id,
-              sourceRange: { startTick: 60000, endTick: 156000 },
-            },
-          },
-        ],
-      },
-    },
-  });
+  expect(html).toContain('引用台词 第 1 句');
+  expect(html).toContain('00:01.000');
+  expect(html).not.toMatch(/插入到时间轴|文字精剪/);
   const preview = resourceProps('preview');
   const locked = renderActions(<AssetAnalysisDetail {...preview} asset={asset} analysis={done} />);
   expect(() => locked.click('插入到时间轴')).toThrow('无法点击');
   expect(preview.send).not.toHaveBeenCalled();
 });
 
-it('搜索跨视频和音频分组，归一化匹配，覆盖率包含跳过项，结果行可直接入轨', () => {
+it('搜索跨视频和音频分组，归一化匹配，覆盖率包含跳过项，结果行仅可引用', () => {
   const props = resourceProps();
   const skipped = { ...audio, id: 'sfx' };
   const assets = [video, audio, skipped, { ...video, id: 'image', kind: 'image' as const }];
   const read = vi.spyOn(understanding, 'useAssetUnderstanding').mockReturnValue({ detail });
   vi.mocked(React.useState).mockImplementationOnce(() => ['strAsSe ος', vi.fn()]);
-  const { html, click } = renderActions(
+  const { html } = renderActions(
     <TranscriptSearch
       {...props}
       view={{ ...props.view, work: { ...props.view.work, assets } }}
@@ -221,8 +195,9 @@ it('搜索跨视频和音频分组，归一化匹配，覆盖率包含跳过项�
     expect(read).toHaveBeenCalledWith(asset.id, done, false);
   }
   expect(html.split(line.text)).toHaveLength(3);
-  click('插入到时间轴');
-  expect(props.send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'command' }));
+  expect(html.match(/引用台词 第 1 句/g)).toHaveLength(2);
+  expect(html).not.toContain('插入到时间轴');
+  expect(props.send).not.toHaveBeenCalled();
 });
 
 it('音频素材列表可展开导入音频的详情，跳过的宿主音效只保留常规操作', () => {
@@ -259,206 +234,6 @@ it('音频素材列表可展开导入音频的详情，跳过的宿主音效只�
   expect(collapsed.toggle).toHaveBeenCalledWith(audio.id);
   expect(draw(audio.id).html).toContain(line.text);
   expect(read).toHaveBeenCalledExactlyOnceWith(audio.id, done, true);
-});
-
-it('播放头在定稿片段内时保留原片段位置，跳过前方更近的空位', () => {
-  const props = resourceProps();
-  const occupied = { startTick: 300000, endTick: 540000 };
-  const { work, timeline } = props.view;
-  const view = {
-    ...props.view,
-    work: {
-      ...work,
-      tracks: work.tracks.map((track) => ({
-        ...track,
-        clips: track.clips.map((clip) => ({
-          ...clip,
-          range: occupied,
-          locks: { ...clip.locks, locked: true },
-        })),
-      })),
-    },
-    timeline: { ...timeline, clips: timeline.clips.map((clip) => ({ ...clip, range: occupied })) },
-  };
-  vi.spyOn(understanding, 'useAssetUnderstanding').mockReturnValue({ detail });
-  renderActions(
-    <AssetAnalysisDetail {...props} view={view} tick={310000} asset={video} analysis={done} />,
-  ).click('插入到时间轴');
-  expect(props.send).toHaveBeenCalledExactlyOnceWith({
-    type: 'command',
-    command: expect.objectContaining({
-      type: 'add_clip',
-      trackId: 'main',
-      clip: expect.objectContaining({ range: { startTick: 540000, endTick: 636000 } }),
-    }),
-  });
-});
-
-it('已转写视频可往返两种模式，音频只显示逐句列表', () => {
-  const edit = vi.fn();
-  vi.mocked(React.useState).mockImplementationOnce(() => [false, edit]);
-  const list = expanded(detail.transcript);
-  list.click('文字精剪');
-  expect(edit).toHaveBeenCalledWith(true);
-  vi.mocked(React.useState).mockImplementationOnce(() => [true, edit]);
-  const editor = expanded(detail.transcript);
-  expect(editor.html).toContain('生成口播粗剪');
-  editor.click('逐句列表');
-  expect(edit).toHaveBeenLastCalledWith(false);
-  expect(
-    renderActions(<AssetAnalysisDetail {...resourceProps()} asset={audio} analysis={done} />).html,
-  ).not.toContain('文字精剪');
-});
-
-it('选句与开关重算预览，过期统计不能启用提交，按当前设置生成粗剪', async () => {
-  const props = resourceProps(),
-    lines = [line, { ...line, startTick: 160000, endTick: 180000, text: '第二句' }];
-  const preview: TalkingHeadPreview = {
-    sentences: lines.map((l, i) => ({
-      segmentIndex: i,
-      sourceRange: { startTick: l.startTick, endTick: l.endTick },
-      text: l.text,
-      selected: true,
-      kept: true,
-      removedRanges: (['pause', 'filler', 'repeat'] as const).map((reason, i) => ({
-        startTick: i,
-        endTick: i + 1,
-        reason,
-      })),
-    })),
-    originalDurationTicks: 180000,
-    editedDurationTicks: 90000,
-    savedDurationTicks: 90000,
-    removedPauseCount: 1,
-    removedFillerCount: 2,
-    removedRepeatCount: 3,
-    punchInCount: 4,
-    keptSegmentCount: 2,
-    wordLevelAvailable: true,
-  };
-  const read = vi
-    .fn<NonNullable<React.ContextType<typeof TalkingHeadPreviewContext>>>()
-    .mockResolvedValue(preview);
-  const defaults = {
-    selectedSegmentIndices: [0, 1],
-    trimLongPauses: true,
-    removeFillers: true,
-    jumpCutPunchIn: true,
-  };
-  const options = {
-    selectedSegmentIndices: [0],
-    trimLongPauses: false,
-    removeFillers: false,
-    jumpCutPunchIn: false,
-  };
-  let cleanup: ReturnType<React.EffectCallback> = undefined;
-  let previousDeps: React.DependencyList | undefined;
-  const switches = vi.spyOn(ui, 'Switch');
-  const state: unknown[] = [];
-  // 静态渲染没有提交阶段；保留钩子状态，仅在依赖变化后交接上一轮的 effect。
-  function draw(view = props.view) {
-    let index = 0;
-    const drawState = (initial?: unknown): [unknown, React.Dispatch<unknown>] => {
-      const slot = index++;
-      if (!(slot in state)) state[slot] = typeof initial === 'function' ? initial() : initial;
-      return [
-        state[slot],
-        (update: unknown) => {
-          state[slot] = typeof update === 'function' ? update(state[slot]) : update;
-        },
-      ];
-    };
-    for (let i = 0; i < 4; i++) vi.mocked(React.useState).mockImplementationOnce(drawState);
-    vi.mocked(React.useEffect).mockImplementationOnce((setup, deps) => {
-      if (previousDeps && deps?.every((d, i) => d === previousDeps?.[i])) return;
-      cleanup?.();
-      previousDeps = deps;
-      cleanup = setup();
-    });
-    switches.mockClear();
-    const rendered = renderActions(
-      <TalkingHeadPreviewContext.Provider value={read}>
-        <TalkingHeadEditor {...props} view={view} asset={video} lines={lines} />
-      </TalkingHeadPreviewContext.Provider>,
-    );
-    return rendered;
-  }
-  let resolveFirst: (preview: TalkingHeadPreview) => void = () => {};
-  const first = new Promise<TalkingHeadPreview>((resolve) => {
-    resolveFirst = resolve;
-  });
-  read.mockReturnValueOnce(first);
-  const initial = draw();
-  expect(() => initial.click('生成口播粗剪')).toThrow('无法点击');
-  expect(read).toHaveBeenLastCalledWith(video.id, defaults);
-  initial.click('第二句');
-  draw();
-  expect(read).toHaveBeenLastCalledWith(video.id, { ...defaults, selectedSegmentIndices: [0] });
-  await Promise.resolve();
-  resolveFirst({ ...preview, keptSegmentCount: 0 });
-  await Promise.resolve();
-  const selected = draw();
-  expect(selected.html).toContain('已排除');
-  expect(selected.html).toContain('00:03.0 → 00:01.5');
-  expect(selected.html).toContain('省去 1.5 秒');
-  for (const label of ['停顿', '语气词', '重复'])
-    expect(selected.html).toContain('>' + label + '</small>');
-  const flip = (name: string) => {
-    const control = switches.mock.calls.find(([p]) => p['aria-label'] === name)?.[0];
-    if (!control) throw Error('缺少开关');
-    control.onChange(!control.checked);
-  };
-  flip('去长气口');
-  flip('去语气词与重复');
-  flip('跳剪轻推近');
-  flip('影院字幕');
-  read.mockResolvedValue({ ...preview, wordLevelAvailable: false });
-  draw();
-  await Promise.resolve();
-  const sentence = draw();
-  expect(read).toHaveBeenLastCalledWith(video.id, {
-    selectedSegmentIndices: [0],
-    trimLongPauses: false,
-    removeFillers: false,
-    jumpCutPunchIn: false,
-  });
-  expect(sentence.html).toContain('当前为句级转写，仅支持按句删减与句间气口裁剪');
-  let finish = () => {};
-  props.send.mockReturnValueOnce(
-    new Promise<boolean>((resolve) => {
-      finish = () => resolve(true);
-    }),
-  );
-  sentence.click('生成口播粗剪');
-  expect(DesktopRequestSchema.parse(props.send.mock.calls[0]?.[0])).toEqual({
-    type: 'apply_talking_head_cut',
-    assetId: video.id,
-    ...options,
-  });
-  expect(() => draw().click('正在生成粗剪…')).toThrow('无法点击');
-  finish();
-  await Promise.resolve();
-  expect(() => draw(resourceProps('preview').view).click('生成口播粗剪')).toThrow('无法点击');
-  flip('影院字幕');
-  const ready = draw();
-  ready.click('生成口播粗剪');
-  expect(props.send).toHaveBeenLastCalledWith({
-    type: 'apply_talking_head_cut',
-    assetId: video.id,
-    ...options,
-    subtitleStyle: 'cinema',
-  });
-  await Promise.resolve();
-  ready.click('清空');
-  read.mockResolvedValue({ ...preview, keptSegmentCount: 0 });
-  draw();
-  await Promise.resolve();
-  const empty = draw();
-  expect(read).toHaveBeenLastCalledWith(video.id, { ...options, selectedSegmentIndices: [] });
-  expect(() => empty.click('生成口播粗剪')).toThrow('无法点击');
-  empty.click('全选');
-  draw();
-  expect(read).toHaveBeenLastCalledWith(video.id, { ...options, selectedSegmentIndices: [0, 1] });
 });
 
 it('视觉、音频、批注、镜头和转写引用原始标识，搜索过滤后仍使用素材内的句序号', () => {

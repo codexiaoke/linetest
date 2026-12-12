@@ -79,23 +79,6 @@
   bottom: 4px;
   font-family: var(--ui-mono);
 }
-.thumb .insertBtn {
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  color: var(--ui-text);
-  background: color-mix(in srgb, var(--ui-background) 88%, transparent);
-  border: 1px solid var(--ui-border);
-  backdrop-filter: blur(6px);
-}
-.thumb .insertBtn:hover:enabled {
-  color: var(--ui-on-accent);
-  background: var(--ui-accent);
-  border-color: var(--ui-accent);
-}
 .caption {
   display: flex;
   align-items: center;

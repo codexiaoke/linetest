@@ -15,15 +15,6 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 6px;
 }
-.dragHost {
-  display: grid;
-  min-width: 0;
-  cursor: grab;
-}
-/* 点击入口禁用时仍由外层卡片接收拖动，可直接指定其他目标片段。 */
-.dragHost[draggable='true'] .primitive:disabled {
-  pointer-events: none;
-}
 .library .primitive {
   --ink: var(--ui-accent);
   width: 100%;
@@ -73,8 +64,6 @@
 .primitive[data-kind='pip_frame'],
 .primitive[data-kind='matrix_grid'],
 .primitive[data-kind='privacy'],
-.primitive[data-kind='gain'],
-.primitive[data-kind='sfx'],
 .primitive[data-kind='whip_pan'],
 .primitive[data-kind='slide'] {
   --ink: var(--ui-audio);
@@ -88,14 +77,6 @@
 .primitive[data-kind='film_flash'],
 .primitive[data-kind='dip_white'] {
   --ink: var(--ui-text);
-}
-.primitive:hover:enabled,
-.primitive:focus-visible {
-  border-color: var(--ink);
-}
-.primitive:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 .sample {
   display: grid;
@@ -123,10 +104,13 @@
 .primitive[data-kind='canvas_blueprint_orbit'] {
   --ink: var(--ui-accent);
 }
-.runtime {
+.label small {
   display: block;
   margin-top: 2px;
   color: var(--ui-muted);
-  font-size: 10px;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
   font-weight: 400;
 }

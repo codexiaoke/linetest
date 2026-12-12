@@ -27,6 +27,10 @@ import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import type { FrameInspectorPort } from './ports.js';
 import { OffscreenVideoDecoder } from './video-frame-extractor.js';
 
+type InspectionIssues = ReturnType<
+  typeof PreviewBranches.frames.output.parse
+>['frames'][number]['issues'];
+
 type CallPage = <K extends keyof OffscreenControls>(
   method: K,
   ...args: Parameters<OffscreenControls[K]>
@@ -427,7 +431,8 @@ async function loadFrameAssets(
         : asset.location.path;
     // 导出可读取创作者登记的图片、3D 模型与视频；ACP 只读取作品内独立文件，旁车点击轨迹永不外查。
     const outside = isAbsolute(path) || path === '..' || path.startsWith('../');
-    if (outside && !allowExternal) continue;
+    // 外部视频由解码器按登记指纹查找作品内代理，质检时不向它开放原件权限。
+    if (outside && !allowExternal && asset.kind !== 'video') continue;
     const mime = mediaMime(path);
     if (
       (asset.kind === 'image' && mime?.startsWith('image/')) ||
@@ -611,13 +616,18 @@ export async function prepareOffscreenFrames(
         mediaFrames: frameImages,
         normalizeTimeMetadata: true,
       });
-      const { frame, issues } = composed;
+      const { frame } = composed;
+      const issues: InspectionIssues = composed.issues;
       // 质检可展示运行时的素材空态；成片不能把待解码提示当成已采用的镜头交付。
-      if (purpose === 'export') {
-        for (const layer of frame.layers) {
-          if (layer.media && !frameImages[layer.media.assetId]?.[layer.media.sourceFrame])
-            throw new Error('缺少可渲染的素材帧：' + layer.media.assetId);
-        }
+      for (const layer of frame.layers) {
+        if (!layer.media || frameImages[layer.media.assetId]?.[layer.media.sourceFrame]) continue;
+        if (purpose === 'export') throw new Error('缺少可渲染的素材帧：' + layer.media.assetId);
+        const clip = prepared.clips.find((item) => item.id === layer.clipId);
+        issues.push({
+          kind: 'media_decode_failed',
+          elementIds: [layer.clipId],
+          message: `素材「${clip?.title || layer.clipId}」这一帧没能解码，画面是占位`,
+        });
       }
       const surfaceImages: Record<string, string> = Object.create(null);
       return {
@@ -832,18 +842,16 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
       widthPx: portrait ? 1080 : 1920,
       heightPx: portrait ? 1920 : 1080,
     };
-    const hasArchivedVideo = work.assets.some(
-      (asset) => asset.kind === 'video' && asset.location.kind === 'archived',
-    );
+    const hasVideo = work.assets.some((asset) => asset.kind === 'video');
     let preferredFfmpeg: string | undefined;
-    if (hasArchivedVideo) {
+    if (hasVideo) {
       try {
         preferredFfmpeg = new AppConfigStore().read().ffmpegPath;
       } catch {
         preferredFfmpeg = undefined;
       }
     }
-    const ffmpeg = hasArchivedVideo
+    const ffmpeg = hasVideo
       ? await findVerifiedFfmpeg(preferredFfmpeg, signal).catch(() => undefined)
       : undefined;
     const scenes = await prepareOffscreenFrames(
@@ -865,9 +873,7 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
         const captured: {
           frameIndex: number;
           png: Buffer;
-          issues: ReturnType<
-            typeof PreviewBranches.frames.output.parse
-          >['frames'][number]['issues'];
+          issues: InspectionIssues;
         }[] = [];
         for (const frameIndex of input.frameIndices) {
           const { html, issues } = await scenes.at(frameIndex, 'inspect', rasterizer.callPage);

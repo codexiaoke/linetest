@@ -1,12 +1,14 @@
 import { spawn } from 'node:child_process';
-import { statSync } from 'node:fs';
+import { lstatSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import type { AssetRecord, RationalFps } from '@linetest/contracts';
+import { frameToTickRange } from '@linetest/core';
 import type { MediaSource } from '@linetest/scene-runtime';
 import type { OffscreenControls } from '../offscreen/protocol.js';
-import { workPath } from './acp-policy.js';
-import { fileDigest, mediaMime } from './asset-ingest.js';
+import { canonicalPath, workPath } from './acp-policy.js';
+import { fileDigest, mediaMime, sameFileIdentity, type FileIdentity } from './asset-ingest.js';
 import type { VerifiedFfmpeg } from './ffmpeg-bin.js';
+import { readReadyVideoProxy, verifyVideoProxyFileHash, type ProxyIndex } from './proxy-manager.js';
 
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const PNG_IEND = Buffer.from([
@@ -83,7 +85,30 @@ interface VerifiedVideoAsset {
   readonly asset: AssetRecord;
   readonly file: string;
   readonly mimeType: string;
+  readonly proxy?: { index: ProxyIndex; identity: FileIdentity };
   size?: { widthPx: number; heightPx: number };
+}
+
+/** 代理以首帧归零。按原片显示刻度取不晚于目标的最后一帧，FFmpeg 精确 seek 须落在该帧起点。 */
+function proxyFrameSeconds(index: ProxyIndex, sourceTick: number) {
+  const ticks = index.sourceFrameTicks;
+  const first = ticks[0] ?? 0;
+  let low = 0;
+  let high = ticks.length;
+  while (low + 1 < high) {
+    const mid = Math.floor((low + high) / 2);
+    if ((ticks[mid] ?? first) <= sourceTick) low = mid;
+    else high = mid;
+  }
+  return ((ticks[low] ?? first) - first) / index.ticksPerSecond;
+}
+
+/** 多帧质检期间缓存可能被后台替换，重新打开前只认本次已校验的独立文件。 */
+function proxyUnchanged(entry: VerifiedVideoAsset) {
+  if (!entry.proxy) return true;
+  if (canonicalPath(entry.file) !== entry.file) return false;
+  const stat = lstatSync(entry.file, { bigint: true, throwIfNoEntry: false });
+  return stat?.isFile() && stat.nlink === 1n && sameFileIdentity(stat, entry.proxy.identity);
 }
 
 type CallPage = <K extends keyof OffscreenControls>(
@@ -111,7 +136,32 @@ export class OffscreenVideoDecoder {
     signal: AbortSignal,
   ): Promise<void> {
     if (asset.kind !== 'video') return;
-    if (asset.location.kind === 'external' && !allowExternal) return;
+    if (asset.location.kind === 'external' && !allowExternal) {
+      // 质检只查作品内已有的代理，不探测外部原件，也不触发代理重建。
+      try {
+        const ready = readReadyVideoProxy(directory, asset);
+        if (!ready?.index.proxySha256) return;
+        const { proxyPath, index } = ready;
+        const checked = await verifyVideoProxyFileHash(
+          proxyPath,
+          ready.index.proxySha256,
+          index.proxySizeBytes,
+          { signal },
+        );
+        if (checked.status !== 'ok') return;
+        this.videos.set(asset.id, {
+          asset,
+          file: proxyPath,
+          mimeType: 'video/mp4',
+          proxy: { index, identity: checked.identity },
+          size: { widthPx: index.sourceWidthPx, heightPx: index.sourceHeightPx },
+        });
+      } catch {
+        // 丢失、越界或损坏的代理均由合成时按实际命中的图层报告占位。
+        signal.throwIfAborted();
+      }
+      return;
+    }
     const file =
       asset.location.kind === 'archived'
         ? workPath(directory, asset.location.path)
@@ -164,13 +214,18 @@ export class OffscreenVideoDecoder {
   ): Promise<string | undefined> {
     const entry = this.videos.get(assetId);
     if (!entry) return undefined;
+    // 即使调用方复用同一解码器，质检和导出也不能混用外部原片与代理的缓存。
+    const externalPurpose = entry.proxy ? 'inspect' : 'export';
+    if (entry.asset.location.kind === 'external' && purpose !== externalPurpose) return undefined;
     const key = assetId + ':' + sourceFrame;
     const cached = this.cache.get(key);
     if (cached) {
       this.remember(key, cached);
       return cached;
     }
-    const seconds = (sourceFrame * fps.denominator) / fps.numerator;
+    const seconds = entry.proxy
+      ? proxyFrameSeconds(entry.proxy.index, frameToTickRange(sourceFrame, fps).startTick)
+      : (sourceFrame * fps.denominator) / fps.numerator;
     if (ffmpeg) {
       try {
         if (purpose === 'export') {
@@ -211,6 +266,7 @@ export class OffscreenVideoDecoder {
           }
         }
         // 单帧抽检或批次在片尾不足时，按精确时刻单帧兜底（若超片尾则回退末帧）。
+        if (!proxyUnchanged(entry)) return undefined;
         const single = await runFfmpegPngPipe(
           ffmpeg,
           [
@@ -219,6 +275,7 @@ export class OffscreenVideoDecoder {
             'error',
             '-ss',
             String(Math.max(0, seconds)),
+            ...(entry.proxy ? ['-f', 'mov', '-protocol_whitelist', 'file'] : []),
             '-i',
             entry.file,
             '-frames:v',
@@ -234,7 +291,7 @@ export class OffscreenVideoDecoder {
         const [frame] = splitPngStream(single);
         if (frame) {
           const size = readPngSize(frame);
-          if (size) entry.size = size;
+          if (size && !entry.proxy) entry.size = size;
           const dataUrl = 'data:image/png;base64,' + frame.toString('base64');
           this.remember(key, dataUrl);
           return dataUrl;
@@ -249,12 +306,15 @@ export class OffscreenVideoDecoder {
     if (callPage) {
       try {
         if (!this.uploadedToPage.has(assetId)) {
+          if (!proxyUnchanged(entry)) return undefined;
           const bytes = await readFile(entry.file, { signal });
           await callPage('loadVideoAsset', assetId, entry.mimeType, bytes.toString('base64'));
           this.uploadedToPage.add(assetId);
         }
         const decoded = await callPage('decodeVideoFrame', assetId, seconds);
-        if (decoded.widthPx > 0 && decoded.heightPx > 0) {
+        // 画布超出浏览器上限时 toDataURL 会返回空的 data:,，不能把它当作可合成的帧。
+        if (!decoded.dataUrl.startsWith('data:image/png;base64,')) return undefined;
+        if (!entry.proxy && decoded.widthPx > 0 && decoded.heightPx > 0) {
           entry.size = { widthPx: decoded.widthPx, heightPx: decoded.heightPx };
         }
         this.remember(key, decoded.dataUrl);

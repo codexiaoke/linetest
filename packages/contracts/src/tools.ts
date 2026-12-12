@@ -274,6 +274,11 @@ const sourceFrames = z
   .min(1)
   .max(8);
 
+// 素材占位由宿主在解码后报告，不属于纯画面运行时的排版问题。
+const previewIssueSchema = LayoutIssueSchema.extend({
+  kind: LayoutIssueSchema.shape.kind.or(z.literal('media_decode_failed')),
+});
+
 /** 按帧号、分镜或时间范围预览画面。各分支共用宿主校验和结果契约。 */
 export const PreviewBranches = {
   frames: {
@@ -293,7 +298,7 @@ export const PreviewBranches = {
             z.strictObject({
               frameIndex: FrameIndexSchema,
               image: FrameImageSchema.optional(),
-              issues: z.array(LayoutIssueSchema),
+              issues: z.array(previewIssueSchema),
             }),
           )
           .min(1),
@@ -334,7 +339,7 @@ export const PreviewBranches = {
             timeSec: z.number().nonnegative(),
             clipId: IdSchema.optional(),
             clipTitle: z.string().optional(),
-            issues: z.array(LayoutIssueSchema),
+            issues: z.array(previewIssueSchema),
           }),
         )
         .min(1),

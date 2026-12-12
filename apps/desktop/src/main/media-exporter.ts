@@ -48,6 +48,7 @@ import {
   type RasterizerFactory,
 } from './offscreen-renderer.js';
 import { wavFileDuration } from './wav.js';
+import type { PreviewAudioResolver } from './work-editor.js';
 
 export { verifyFfmpegLicenseBanner } from './ffmpeg-license.js';
 export type { ExportTimingReport } from './export-timing.js';
@@ -139,15 +140,21 @@ export async function audioInputs(
   signal: AbortSignal,
   ffmpeg?: Ffmpeg,
   heartbeat?: () => void,
+  resolvePreviewAudio?: PreviewAudioResolver,
 ): Promise<AudioInput[]> {
+  // 精剪的多段旁白共用同一份原声，每次混音只完整验一次指纹。
+  const paths = new Map<string, string>();
   const entries = audioIntervals(prepared, work.assets, work.tracks, work.audioMix).map(
     ({ asset, timing }) => {
+      const cached = paths.get(asset.id);
+      if (cached) return { timing, path: cached };
       const path =
         asset.location.kind === 'archived'
-          ? workPath(directory, asset.location.path)
+          ? workPath(directory, resolvePreviewAudio?.(asset.id) ?? asset.location.path)
           : asset.location.path;
       if (!statSync(path, { throwIfNoEntry: false })?.isFile())
         throw new Error('音频文件不可用：' + path);
+      paths.set(asset.id, path);
       return { timing, path };
     },
   );
@@ -954,6 +961,7 @@ export async function exportWorkToMp4(
     ffmpegPath?: string | null;
     rasterizer?: RasterizerFactory;
     clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
+    resolvePreviewAudio?: PreviewAudioResolver;
     stagedSources?: ReadonlyMap<string, string>;
     heartbeat?: () => void;
     /** 可选开启阶段计时；开启或设置 `LINETEST_EXPORT_TIMING=1` 后，导出完成时经 `onTiming` 回传耗时分布。 */
@@ -996,7 +1004,15 @@ export async function exportWorkToMp4(
       options.clipWindow?.includeAudio === false
         ? []
         : await withHeartbeat(heartbeat, signal, () =>
-            audioInputs(work, scenes.prepared, workDirectory, signal, ffmpeg, heartbeat),
+            audioInputs(
+              work,
+              scenes.prepared,
+              workDirectory,
+              signal,
+              ffmpeg,
+              heartbeat,
+              options.clipWindow ? options.resolvePreviewAudio : undefined,
+            ),
           );
     const rate = preset.fps.denominator > 0 ? preset.fps.numerator / preset.fps.denominator : 30;
     const audio = options.clipWindow

@@ -15,6 +15,7 @@ import {
   DesktopRequestSchema,
   ExportPresetSchema,
   JobRecordSchema,
+  LayoutIssueSchema,
   PluginStatusSummarySchema,
   VideoProxyIndexSchema,
   VideoProxyStateSchema,
@@ -240,6 +241,32 @@ it('工具桥校验四个只读工具的输入与结果', () => {
     }).success,
   ).toBe(true);
   expect(frames.output.safeParse({ frames: [{ frameIndex: 0, issues: [] }] }).success).toBe(false);
+});
+it('仅预览输出允许逐帧报告素材解码失败，不扩展排版问题或工具输入', () => {
+  const issue = {
+    kind: 'media_decode_failed',
+    elementIds: ['shot'],
+    message: '素材「海边」这一帧没能解码，画面是占位',
+  };
+  const frame = { frameIndex: 5, issues: [issue] };
+  const image = { mimeType: 'image/png', data: 'iVBORw0KGgo=' };
+  const preview = VideoToolSchemas.preview;
+  expect(preview.output.parse({ frames: [{ ...frame, image }] })).toEqual({
+    frames: [{ ...frame, image }],
+  });
+  for (const mode of ['storyboard', 'clip', 'range']) {
+    const result = { mode, aspectRatio: '16:9', frames: [{ ...frame, timeSec: 0.2 }] };
+    expect(preview.output.parse(result)).toEqual(result);
+  }
+  expect(LayoutIssueSchema.safeParse(issue).success).toBe(false);
+  expect(
+    preview.input.safeParse({
+      mode: 'frames',
+      aspectRatio: '16:9',
+      frameIndices: [5],
+      issues: [issue],
+    }).success,
+  ).toBe(false);
 });
 it('四种提案输入按领域区分，输出允许待审、受锁阻挡或按权限自动接受的卡，禁止已拒绝态', () => {
   const take = { summary: '再试一版', clipId: 'intro', takeId: 'b', label: '新候选' };

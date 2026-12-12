@@ -154,7 +154,7 @@ async function openWork(
   mode: AppConfig['agentPermissionMode'] = 'approval_required',
   options: Pick<
     ConstructorParameters<typeof WorkbenchHostController>[0] & object,
-    'ensureVideoProxy' | 'hashFileHandle'
+    'ensureVideoProxy' | 'hashFileHandle' | 'exportWork'
   > = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), 'lt-director-'));
@@ -1940,6 +1940,143 @@ it('真实导演工具链路：原位模板替换 → preview(frames) 投影抽�
     clipId: 'scene-formula',
     path: promoted,
   });
+});
+
+/** 只替换 Electron 光栅化，走真实工具桥、混音、编码，解码小样音轨检查是否有声。 */
+async function openAudioPreview() {
+  assert(testFfmpeg);
+  const ffmpeg = testFfmpeg;
+  const exportWork = vi.fn<typeof exportWorkToMp4>(
+    (work, preset, path, signal, progress, dir, options) =>
+      exportWorkToMp4(work, preset, path, signal, progress, dir, {
+        ...options,
+        ffmpegPath: ffmpeg,
+        rasterizer: () => ({
+          async capture() {
+            return png;
+          },
+          async captureRaw() {
+            return Buffer.alloc(preset.widthPx * preset.heightPx * 4);
+          },
+          dispose() {},
+        }),
+      }),
+  );
+  const f = await openWork('approval_required', { exportWork });
+  async function preview(cardId: string, includeAudio = true) {
+    const result = PreviewBranches.video.output.parse(
+      await f.call('preview', {
+        mode: 'video',
+        cardId,
+        includeAudio,
+        fps: 10,
+        maxEdge: 320,
+        endSec: 0.5,
+      }),
+    );
+    if (includeAudio) {
+      const samples = execFileSync(ffmpeg, [
+        '-v',
+        'error',
+        '-i',
+        join(f.directory, result.previewPath),
+        '-map',
+        '0:a:0',
+        '-ac',
+        '1',
+        '-f',
+        's16le',
+        '-',
+      ]);
+      expect(samples.some((byte) => byte !== 0)).toBe(true);
+    }
+    return exportWork.mock.lastCall?.[6]?.resolvePreviewAudio;
+  }
+  return { ...f, preview };
+}
+
+it.skipIf(!testFfmpeg)(
+  '带声小样只解析指定精剪卡的原声，拒绝跨卡、失效及指纹不符的草稿',
+  async () => {
+    const f = await openAudioPreview();
+    const source = join(f.root, 'interview.mp4');
+    makeAnalysisVideo(source);
+    const transcribe = vi
+      .spyOn(SpeechRecognitionService.prototype, 'transcribe')
+      .mockResolvedValue(recognitionReply);
+    try {
+      await f.host.dispatch({ type: 'save_speech_recognition', config: localRecognition });
+      await f.host.dispatch({ type: 'import_asset', filePath: source });
+      const video = f.work().assets[0];
+      assert(video);
+      await vi.waitFor(
+        () => expect(f.host.getSnapshot().assetAnalysis[video.id]?.transcriptStatus).toBe('done'),
+        { timeout: 10000 },
+      );
+      const before = f.manifest();
+      const propose = async () => {
+        const { card } = AutoEditBranches.talking_head_cut.output.parse(
+          await f.call('propose_auto_edit', {
+            kind: 'talking_head_cut',
+            summary: '精剪口播',
+            assetId: video.id,
+          }),
+        );
+        const command = card.commands.find((c) => c.type === 'add_clip' && c.trackId === 'voice');
+        assert(command?.type === 'add_clip');
+        const payload = command.clip.takes[0]?.payload;
+        assert(payload?.kind === 'narration' && payload.assetId);
+        return { cardId: card.cardId, id: payload.assetId };
+      };
+      const a = await propose();
+      const b = await propose();
+      await f.review(b.cardId, 'preview');
+      const resolveDraft = await f.preview(a.cardId.slice(0, 8));
+      assert(resolveDraft);
+      const relative = '.linetest/pending-audio/' + a.id + '.wav';
+      expect(resolveDraft(a.id)).toBe(relative);
+      expect(() => resolveDraft(b.id)).toThrow('不属于');
+      expect(f.host.getSnapshot().view).toMatchObject({ status: 'preview', cardId: b.cardId });
+      writeFileSync(join(f.directory, relative), '损坏');
+      await expect(f.preview(a.cardId)).rejects.toThrow('指纹');
+      expect(await f.preview(a.cardId, false)).toBeUndefined();
+      await f.call('preview', {
+        mode: 'frames',
+        cardId: a.cardId,
+        frameIndices: [0],
+        aspectRatio: '16:9',
+      });
+      await f.review(a.cardId, 'reject');
+      expect(() => resolveDraft(a.id)).toThrow('待审');
+      expect(f.manifest()).toBe(before);
+      expect(
+        readdirSync(join(f.directory, 'assets')).some((name) => name.startsWith('voice-extract-')),
+      ).toBe(false);
+    } finally {
+      transcribe.mockRestore();
+    }
+  },
+);
+
+it.skipIf(!testFfmpeg)('配音、底乐、音效三种待审卡各自生成有声小样，不提前归档', async () => {
+  const f = await openAudioPreview();
+  f.synthesizer.mockResolvedValue(tone());
+  await f.command(narration('line', '你好', 0, 60000));
+  const before = f.manifest();
+  const { card } = SingleNarration.output.parse(
+    await f.call('propose_narration', { mode: 'synthesize', clipIds: ['line'] }),
+  );
+  await f.preview(card.cardId);
+  for (const input of [
+    { bgm: { presetId: 'tech_pulse' } },
+    { sfx: [{ sfxId: 'pop', startTick: 0 }] },
+  ]) {
+    const { card } = AutoEditBranches.audio_package.output.parse(
+      await f.call('propose_auto_edit', { kind: 'audio_package', summary: '声音包装', ...input }),
+    );
+    await f.preview(card.cardId);
+  }
+  expect(f.manifest()).toBe(before);
 });
 
 it.skipIf(!testFfmpeg)(

@@ -457,7 +457,7 @@ it('过滤独占整行的导演指令，保留冒号、行内示例和用户原�
   expect(turn).toMatchObject({ finalText: '成片完成', workEntries: [{ text: '正在检查' }] });
 });
 
-it('自审仅按标题精确过滤，失败和进行中也不进入工作日志、汇总和阶段进度', () => {
+it('自审按完整标题或 guardian_assessment 前缀过滤，失败和进行中也不进入工作日志、汇总和阶段进度', () => {
   const review: ToolCallItem = {
     kind: 'tool_call',
     toolCallId: 'check',
@@ -467,9 +467,12 @@ it('自审仅按标题精确过滤，失败和进行中也不进入工作日志�
   };
   expect(isInternalNoiseTool(review)).toBe(true);
   expect(isInternalNoiseTool({ ...review, title: 'guardian review' })).toBe(false);
+  expect(
+    isInternalNoiseTool({ ...review, toolCallId: 'guardian_assessment:9', title: '安全审查' }),
+  ).toBe(true);
   const ordinary = {
     ...review,
-    toolCallId: 'guardian_assessment:123',
+    toolCallId: 'tool-123',
     status: 'completed' as const,
     title: 'Guardian Review Notes',
   };

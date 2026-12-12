@@ -215,9 +215,9 @@ function unwrapDisplayInput(
   return raw;
 }
 
-/** 仅按完整标题排除 Codex 自审，工具 ID 前缀、成功与否都不代表工具用途。 */
+/** 排除 Codex 自审：按完整标题或 Codex 为自审条目固定使用的 `guardian_assessment:` ID 前缀识别。 */
 export function isInternalNoiseTool(item: ToolCallView): boolean {
-  return item.title === 'Guardian Review';
+  return item.title === 'Guardian Review' || item.toolCallId.startsWith('guardian_assessment:');
 }
 
 /** 只移除导演文本里独占一行的指令，保留正文、行内冒号及用户原话。 */

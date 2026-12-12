@@ -234,6 +234,8 @@ interface HostOptions {
 export class AcpHostManager {
   readonly interactions: AcpInteractions;
   private readonly lifetime = new AbortController();
+  /** 宿主主动释放（离开作品）时为 true；与智能体意外断开区分，进行中的回合按中断收尾而不报失败。 */
+  private released = false;
   private bridge?: ToolBridgeServer;
   private listening?: Promise<void>;
   private child?: Awaited<ReturnType<typeof launchAgent>>;
@@ -802,6 +804,11 @@ export class AcpHostManager {
           this.host.log.add('system', { kind: 'text', text: '已停止本轮生成。' });
           return;
         }
+        if (this.released) {
+          turnOutcome = 'interrupted';
+          this.host.log.add('system', { kind: 'text', text: '离开作品时中断了本轮。' });
+          return;
+        }
         turnOutcome = 'failed';
         throw this.acpError(e, '智能体请求失败');
       } finally {
@@ -814,6 +821,8 @@ export class AcpHostManager {
         this.host.log.add('system', { kind: 'text', text: '已停止本轮生成。' });
         return;
       }
+      // 用户已确认离开作品，握手阶段被打断的回合不再向界面报错。
+      if (this.released) return;
       if (!startedTurn && !this.lifetime.signal.aborted)
         this.host.log.add('system', { kind: 'text', text: '本轮生成失败。' });
       throw e;
@@ -885,6 +894,7 @@ export class AcpHostManager {
     return (this.closing ??= this.shutdown(failure));
   }
   private async shutdown(failure?: Error) {
+    if (!failure) this.released = true;
     this.lifetime.abort();
     this.codexMcpCalls.clear();
     try {

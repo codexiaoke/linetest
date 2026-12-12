@@ -741,6 +741,17 @@ it('开启自动预热时打开作品即后台连接并缓存模型配置，重�
 
     await host.dispatch({ type: 'reset_session', clearHistory: true });
     expect(host.getSnapshot().session.messages).toEqual([]);
+
+    // 回合进行中离开作品：发送请求按中断收尾而不报错。
+    const leftTurn = host.dispatch({ type: 'send_prompt', text: '挂起' });
+    // 等到回合真正开始（用户消息已入库），覆盖 session/prompt 进行中被释放的路径。
+    await vi.waitFor(
+      () => expect(host?.getSnapshot().session.messages.some((m) => m.role === 'user')).toBe(true),
+      { timeout: 10000 },
+    );
+    await host.dispatch({ type: 'close_work' });
+    // 宿主主动释放时回合按中断收尾，发送请求不再以“ACP connection closed”报错到界面。
+    await expect(leftTurn).resolves.toBeUndefined();
   } finally {
     await host?.close();
     rmSync(root, { recursive: true, force: true });

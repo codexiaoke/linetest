@@ -464,7 +464,13 @@ if (!app.requestSingleInstanceLock()) {
           if (quitting || !window || window.isDestroyed()) return 'stay';
           const heading = `《${title}》还没做完`;
           const message = reasons.join('\n');
-          const detail = '切换后这些会被中断，导出和录屏需要重新开始。';
+          const restart = [
+            reasons.some((reason) => reason.includes('导出')) && '导出',
+            reasons.some((reason) => reason.includes('录屏')) && '录屏',
+          ].filter(Boolean);
+          const detail = restart.length
+            ? `切换后这些会被中断，${restart.join('和')}需要重新开始。`
+            : '切换后这些会被中断。';
           // macOS 原生对话框不显示标题栏，改用主消息展示作品标题。
           const result = await dialog.showMessageBox(window, {
             type: 'warning',

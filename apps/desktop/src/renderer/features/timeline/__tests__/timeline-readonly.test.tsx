@@ -44,7 +44,7 @@ function panel(locked = false) {
   const send = vi.fn<Send>(),
     select = vi.fn(),
     seek = vi.fn();
-  const composer = { addReference: vi.fn(), setSelectionReferences: vi.fn() };
+  const composer = { suggest: vi.fn(), addReference: vi.fn(), setSelectionReferences: vi.fn() };
   const buttons = vi.spyOn(ui, 'Button');
   const events = new EventTarget();
   vi.stubGlobal('window', events);

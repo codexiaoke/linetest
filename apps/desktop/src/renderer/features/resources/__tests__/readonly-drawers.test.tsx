@@ -1,3 +1,4 @@
+import { BGM_PRESET_CATALOG, SFX_PRESET_CATALOG } from '@linetest/contracts';
 import { isValidElement, type ComponentProps } from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -66,7 +67,7 @@ it.each([
       ],
     },
   };
-  const api = { addReference: vi.fn(), setSelectionReferences: vi.fn() };
+  const api = { suggest: vi.fn(), addReference: vi.fn(), setSelectionReferences: vi.fn() };
   const factory = vi.mocked(jsxDEV).mockClear();
   const html = renderToStaticMarkup(
     <DirectorComposerContext value={api}>
@@ -85,6 +86,23 @@ it.each([
       Reflect.apply(value.props.onClick, undefined, []);
   }
   expect(buttons).toBe(html.match(/<button\b/g)?.length ?? 0);
+  const suggestions = api.suggest.mock.calls.map(([text]) => text);
+  if (name === '音频') {
+    expect(suggestions).toEqual([
+      ...BGM_PRESET_CATALOG.map(({ label }) => '底乐用「' + label + '」'),
+      ...SFX_PRESET_CATALOG.map(({ label }) => '加「' + label + '」音效'),
+    ]);
+  } else if (name === '元素' || name === '特效' || name === '转场') {
+    const labels = Array.from(
+      html.matchAll(/<article[^>]*data-kind=[^>]*>.*?<div[^>]*>([^<]+)<small>/gs),
+      (match) => match[1],
+    );
+    expect(labels.length).toBeGreaterThan(0);
+    expect(suggestions).toEqual(
+      labels.map((label) => '用「' + label + '」' + (name === '元素' ? '' : name)),
+    );
+    expect(props.send).not.toHaveBeenCalled();
+  } else expect(suggestions).toEqual([]);
   for (const [request] of props.send.mock.calls) {
     // 审片反馈和素材授权是批注页保留的人工审校操作，均不改变剪辑。
     if (name === '批注' && request.type === 'command') {

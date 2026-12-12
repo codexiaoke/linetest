@@ -6,6 +6,7 @@ import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import { AssetAnalysisBadge, AssetAnalysisDetail } from './AssetAnalysis';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { useAudioPreview } from './useAudioPreview';
+import { SuggestButton } from './GalleryCard';
 import { ReferenceButton } from './ReferenceButton';
 import s from './AudioTab.module.css';
 
@@ -78,6 +79,7 @@ function PresetSection({ kind, preview }: { kind: 'bgm' | 'sfx'; preview: Previe
               <p>{preset.description}</p>
               <div className={s.bgmFooter}>
                 <span className={s.durationBadge}>{seconds}s 循环</span>
+                <SuggestButton text={'底乐用「' + preset.label + '」'} />
               </div>
             </article>
           ) : (
@@ -87,6 +89,7 @@ function PresetSection({ kind, preview }: { kind: 'bgm' | 'sfx'; preview: Previe
                 <small>{seconds.toFixed(2)}s</small>
               </div>
               {audition}
+              <SuggestButton text={'加「' + preset.label + '」音效'} />
             </div>
           );
         })}

@@ -2,12 +2,13 @@ import * as React from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { fixture } from '../../../shared/testing';
+import { captureFixture, fixture } from '../../../shared/testing';
 import {
   DesktopRequestSchema,
   WORK_VISUAL_THEME_PRESETS,
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
+import { useDirectorComposer } from '../useDirectorComposer';
 import { AgentPanel } from '../AgentPanel';
 import { AgentSettingsView } from '../AgentSettingsView';
 import { customAgentRequest } from '../AgentChannelSelect';
@@ -16,6 +17,7 @@ import { describeCommand, describeCommands, ModificationCardView } from '../Modi
 import { clarificationResponse, permissionResponse, tuneCard, type Card } from '../card-responses';
 import {
   DIRECTOR_STYLE_PRESETS,
+  displayDirectorPrompt,
   formatDirectorPrompt,
   getDirectorSuggestions,
   PACKAGE_CAPTURE_PROMPT,
@@ -28,6 +30,7 @@ vi.mock('react', { spy: true });
 vi.mock('react/jsx-dev-runtime', { spy: true });
 afterEach(() => {
   vi.mocked(React.useState).mockReset();
+  vi.mocked(React.useLayoutEffect).mockReset();
   vi.mocked(jsxDEV).mockClear();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -57,7 +60,6 @@ it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令
     expect(html).toContain(
       value === 'auto' ? '自动探测' : value === 'pi' ? 'Pi ACP (pi-acp)' : '（自定义）',
     );
-    expect(html).not.toContain('aria-label="选中片段快捷条"');
   }
   const detectedHtml = renderToStaticMarkup(
     <AgentPanel
@@ -87,7 +89,7 @@ it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令
     },
   });
 });
-it('选中片段时不在 AI 输入栏上方堆积快捷条，画布选区保留可关闭标签', () => {
+it('画布选区保留可关闭标签', () => {
   const snapshot = fixture('base');
   if (snapshot.view.status === 'empty') throw Error();
   const html = renderToStaticMarkup(
@@ -105,7 +107,6 @@ it('选中片段时不在 AI 输入栏上方堆积快捷条，画布选区保留
       clearSelection={() => {}}
     />,
   );
-  expect(html).not.toContain('选中片段快捷条');
   expect(html).toContain('画布选区 · F10 · 16:9');
   expect(html).toContain('移除画布上下文');
 });
@@ -419,11 +420,11 @@ it('修改卡以中文显示成片风格、标注形状和转场方向', () => {
   }
 });
 
-function renderDirector(snapshot: WorkbenchSnapshot) {
+function renderDirector(snapshot: WorkbenchSnapshot, sender: Send = send) {
   return renderToStaticMarkup(
     <AgentPanel
       snapshot={snapshot}
-      send={send}
+      send={sender}
       clip={undefined}
       selection={undefined}
       clearSelection={() => {}}
@@ -432,49 +433,81 @@ function renderDirector(snapshot: WorkbenchSnapshot) {
   );
 }
 
-it('空作品显示四套成片风格和三个入口，有视频素材才可一键包装录屏', () => {
+function emptyDirector() {
   const base = fixture('base');
   if (base.view.status !== 'base') throw new Error('缺少作品');
   const work = {
     ...base.view.work,
     tracks: base.view.work.tracks.map((t) => ({ ...t, clips: [] })),
   };
-  const empty = {
-    ...base,
-    view: { ...base.view, work },
-    session: { ...base.session, messages: [] },
-  };
-  const html = renderDirector(empty);
-  expect(html).toContain('视频导演');
+  return { ...base, view: { ...base.view, work }, session: { ...base.session, messages: [] } };
+}
+
+it('空作品首次聚焦，六种题材只填词并聚焦，不发送', () => {
+  const snapshot = emptyDirector();
+  const setDraft = vi.fn();
+  const sender = vi.fn<Send>();
+  vi.mocked(React.useState).mockImplementationOnce(() => ['', setDraft]);
+  const buttons = vi.spyOn(ui, 'Button');
+  const area = vi.spyOn(ui, 'TextArea');
+  const html = renderDirector(snapshot, sender);
+  expect(html).toContain('想做一条什么样的视频？');
+  expect(html).toContain('素材在电脑里？直接说出来，导演会请你选文件。');
   expect(html).toContain('逐卡审阅');
   for (const { label } of DIRECTOR_STYLE_PRESETS) expect(html).toContain(label);
-  expect(html).toContain('从主题创作视频');
-  expect(html).toContain('把文稿 / 笔记做成视频');
-  expect(html).toMatch(/<button[^>]+disabled=""[^>]*>包装已导入的录屏演示/);
-  expect(html).toContain('先导入视频或拍一段录屏');
+  expect(html).not.toContain('下一步建议');
+  const input = area.mock.calls[0]?.[0];
+  expect(input?.autoFocus).toBe(true);
+  const focus = vi.fn();
+  if (!input?.ref || typeof input.ref === 'function') throw Error('缺少输入框');
+  Object.assign(input.ref, { current: { focus } });
+  for (const [label, prompt] of [
+    ['旅行 Vlog', '我想把旅行拍的素材剪成一条 Vlog。'],
+    ['口播精剪', '我录了一段口播，帮我剪干净。'],
+    ['产品介绍', '我想做一条产品介绍视频。'],
+    ['知识讲解', '我想做一条知识讲解视频，主题是：'],
+    ['录屏演示', '我录了一段软件操作，想做成演示视频。'],
+    ['竖屏短视频', '我想做一条竖屏短视频，发到抖音和小红书。'],
+  ]) {
+    const action = buttons.mock.calls.find(([props]) => props.children === label)?.[0];
+    if (!action?.onClick || action.disabled) throw Error('题材不可用');
+    Reflect.apply(action.onClick, undefined, []);
+    expect(setDraft).toHaveBeenLastCalledWith(prompt);
+  }
+  expect(focus).toHaveBeenCalledTimes(6);
+  expect(sender).not.toHaveBeenCalled();
+});
 
-  const withRecording = renderDirector({
-    ...empty,
-    agentPermissionMode: 'auto',
-    view: {
-      ...empty.view,
-      work: {
-        ...work,
-        assets: [
-          {
-            id: 'capture',
-            kind: 'video',
-            sha256: 'a'.repeat(64),
-            licenseStatus: 'owned',
-            location: { kind: 'archived', path: 'assets/capture.mp4' },
-          },
-        ],
-      },
+it('导入素材后保留对话，等待分析完成后显示对应入口', () => {
+  const snapshot = emptyDirector();
+  const { asset } = captureFixture();
+  const imported = {
+    ...snapshot,
+    agentPermissionMode: 'auto' as const,
+    session: {
+      ...snapshot.session,
+      messages: [
+        {
+          id: 'reply',
+          role: 'agent' as const,
+          items: [{ kind: 'text' as const, text: '已导入录屏' }],
+        },
+      ],
     },
+    view: { ...snapshot.view, work: { ...snapshot.view.work, assets: [asset] } },
+  };
+  const html = renderDirector({
+    ...imported,
+    assetAnalysis: { [asset.id]: { status: 'queued', progress: 0, shotCount: 0, segmentCount: 0 } },
   });
-  expect(withRecording).toContain('自动成片');
-  expect(withRecording).toContain('包装已导入的录屏演示');
-  expect(withRecording).not.toMatch(/<button[^>]+disabled=""[^>]*>包装已导入的录屏演示/);
+  expect(html).toContain('素材已经在素材库里了，想怎么剪？');
+  expect(html).toContain('素材正在分析，好了之后导演能更准确地理解内容。');
+  expect(html).not.toContain(PACKAGE_CAPTURE_PROMPT);
+  const ready = renderDirector(imported);
+  expect(ready).toContain('自动成片');
+  expect(ready).toContain('已导入录屏');
+  expect(ready).toContain(PACKAGE_CAPTURE_PROMPT);
+  expect(ready).not.toContain('下一步建议');
 });
 
 it('下一步建议按采用候选、主画、音轨和画幅更新，生成中收起', () => {
@@ -508,16 +541,19 @@ it('下一步建议按采用候选、主画、音轨和画幅更新，生成中�
     view: { ...base.view, work: { ...work, tracks } },
     session: { ...base.session, messages: [] },
   };
-  const labels = [
-    '全片批量配音并对齐画面',
-    '铺设氛围底乐与转场微音效',
-    '全片抽帧视觉质检并优化',
-    '一键适配 9:16 竖屏',
-  ];
-  expect(getDirectorSuggestions({ ...work, tracks }).map((s) => s.label)).toEqual(labels);
+  const prompts = getDirectorSuggestions({ ...work, tracks }).map((s) => s.prompt);
+  expect(prompts).toEqual([
+    '帮我把还没配音的旁白全部配好语音，让画面节奏跟着声音自动对齐，已配好的和定稿的部分保持不变。',
+    '配一段合适的底乐，人声出来时自动压低。',
+    '从头到尾检查一遍画面和声音，有问题直接改。',
+  ]);
   const html = renderDirector(snapshot);
   expect(html).not.toContain('视频导演');
-  expect(html).not.toContain('下一步建议');
+  expect(html).toContain('下一步建议');
+  expect(
+    renderDirector({ ...snapshot, session: { ...snapshot.session, prompting: true } }),
+  ).not.toContain('下一步建议');
+  expect(renderDirector(base)).not.toContain('下一步建议');
 
   const updatedWork = {
     ...work,
@@ -528,12 +564,88 @@ it('下一步建议按采用候选、主画、音轨和画幅更新，生成中�
       return t;
     }),
   };
-  expect(getDirectorSuggestions(updatedWork).map((s) => s.label)).toEqual([labels[2]]);
+  expect(getDirectorSuggestions(updatedWork).map((s) => s.label)).toEqual(['整体检查']);
   const after = renderDirector({
     ...base,
     view: { ...base.view, work: updatedWork },
   });
   expect(after).not.toContain('下一步建议');
+});
+
+it('回合结束点击下一步时，带上已选风格和完整建议', () => {
+  const base = fixture('base');
+  const sender = vi.fn<Send>().mockResolvedValue(true);
+  const style = DIRECTOR_STYLE_PRESETS[1];
+  vi.mocked(React.useState)
+    .mockImplementationOnce(() => ['', vi.fn()])
+    .mockImplementationOnce(() => [false, vi.fn()])
+    .mockImplementationOnce(() => [false, vi.fn()])
+    .mockImplementationOnce(() => [style, vi.fn()]);
+  const buttons = vi.spyOn(ui, 'Button');
+  renderDirector(
+    {
+      ...base,
+      session: {
+        ...base.session,
+        messages: [{ id: 'done', role: 'agent', items: [{ kind: 'text', text: '已完成' }] }],
+      },
+    },
+    sender,
+  );
+  const action = buttons.mock.calls.find(([props]) => props.children === '配上底乐')?.[0];
+  if (!action?.onClick || action.disabled) throw Error('下一步不可用');
+  Reflect.apply(action.onClick, undefined, []);
+  expect(sender).toHaveBeenCalledExactlyOnceWith({
+    type: 'send_prompt',
+    text: formatDirectorPrompt('配一段合适的底乐，人声出来时自动压低。', style),
+  });
+});
+
+it.each(['', '已有草稿'])('图库建议展开侧栏并聚焦，按行填入「%s」，只消费一次', (draft) => {
+  const reveal = vi.fn();
+  const capture = vi.fn<(value: ReturnType<typeof useDirectorComposer>) => void>();
+  function Probe() {
+    capture(useDirectorComposer(reveal));
+    return null;
+  }
+  renderToStaticMarkup(<Probe />);
+  const composer = capture.mock.calls[0]?.[0];
+  if (!composer) throw Error('缺少草稿');
+  composer.api.suggest('用「数据图表」');
+  expect(reveal).toHaveBeenCalledOnce();
+  const setDraft = vi.fn<React.Dispatch<unknown>>();
+  vi.mocked(React.useState).mockImplementationOnce(() => [draft, setDraft]);
+  const sender = vi.fn<Send>();
+  const area = vi.spyOn(ui, 'TextArea');
+  const effects: React.EffectCallback[] = [];
+  vi.mocked(React.useLayoutEffect).mockImplementationOnce((effect) => {
+    effects.push(effect);
+  });
+  renderToStaticMarkup(
+    <AgentPanel
+      composer={{ ...composer, focusRequest: 1 }}
+      snapshot={emptyDirector()}
+      send={sender}
+      selection={undefined}
+      clearSelection={vi.fn()}
+      frame={0}
+    />,
+  );
+  const ref = area.mock.calls[0]?.[0].ref;
+  if (!ref || typeof ref === 'function') throw Error('缺少输入框');
+  const focus = vi.fn();
+  Object.assign(ref, { current: { focus } });
+  for (const effect of effects) {
+    effect();
+    effect();
+  }
+  expect(setDraft).toHaveBeenCalledOnce();
+  const update = setDraft.mock.calls[0]?.[0];
+  if (typeof update !== 'function') throw Error('缺少草稿更新');
+  expect(update(draft)).toBe(draft ? '已有草稿\n用「数据图表」' : '用「数据图表」');
+  expect(focus).toHaveBeenCalledOnce();
+  expect(composer.takeSuggestions()).toBe('');
+  expect(sender).not.toHaveBeenCalled();
 });
 
 it('结构化风格只附在发送文本前，会话中显示风格名与原文，输入框仍是空草稿', () => {
@@ -546,6 +658,11 @@ it('结构化风格只附在发送文本前，会话中显示风格名与原文�
   expect(request).toBe(draft);
   expect(formatDirectorPrompt(draft)).toBe(draft);
   expect(formatDirectorPrompt('  ', style)).toBe('');
+  expect(
+    displayDirectorPrompt(
+      '[成片风格] {"label":"工程蓝图拆解","visualThemePreset":"blueprint","bgmPreset":"tech_pulse","direction":"用代码与架构原语拆解讲解步骤"}\n\n旧消息',
+    ),
+  ).toBe('风格：工程蓝图拆解\n\n旧消息');
 
   const html = renderDirector({
     ...base,
@@ -554,33 +671,18 @@ it('结构化风格只附在发送文本前，会话中显示风格名与原文�
       messages: [{ id: 'user', role: 'user', items: [{ kind: 'text', text: prompt }] }],
     },
   });
-  expect(html).toContain('风格：深空科技科普');
+  expect(html).toContain('风格：清新旅行 Vlog');
   expect(html).toContain(draft);
-  expect(html).not.toContain('cyber_dark');
+  expect(html).not.toContain('coastal_breeze');
   expect(html).toMatch(/<textarea[^>]*><\/textarea>/);
 });
 
 it('录屏包装快捷动作保留草稿、风格和选区，同次绘制只发一次', async () => {
-  const base = fixture('base');
-  if (base.view.status !== 'base') throw new Error('缺少作品');
-  const work = {
-    ...base.view.work,
-    tracks: base.view.work.tracks.map((track) => ({ ...track, clips: [] })),
-    assets: [
-      {
-        id: 'capture',
-        kind: 'video' as const,
-        sha256: 'a'.repeat(64),
-        licenseStatus: 'owned' as const,
-        location: { kind: 'archived' as const, path: 'assets/capture.mp4' },
-      },
-    ],
-  };
-  const shortcut = { label: '包装已导入的录屏演示', prompt: PACKAGE_CAPTURE_PROMPT };
+  const base = emptyDirector();
+  const { asset } = captureFixture();
   const snapshot = {
     ...base,
-    view: { ...base.view, work },
-    session: { ...base.session, messages: [] },
+    view: { ...base.view, work: { ...base.view.work, assets: [asset] } },
   };
   const draft = '这段草稿还在编辑';
   const style = DIRECTOR_STYLE_PRESETS[0];
@@ -615,7 +717,8 @@ it('录屏包装快捷动作保留草稿、风格和选区，同次绘制只发�
   expect(html).toContain('画布选区截图');
   const action = buttons.mock.calls.find(
     ([{ children }]) =>
-      children === shortcut.label || (Array.isArray(children) && children.includes(shortcut.label)),
+      children === PACKAGE_CAPTURE_PROMPT ||
+      (Array.isArray(children) && children.includes(PACKAGE_CAPTURE_PROMPT)),
   )?.[0];
   const form = vi
     .mocked(jsxDEV)
@@ -629,7 +732,15 @@ it('录屏包装快捷动作保留草稿、风格和选区，同次绘制只发�
 
   Reflect.apply(action.onClick, undefined, []);
   Reflect.apply(action.onClick, undefined, []);
-  expect(review.mock.calls).toEqual([[{ type: 'send_prompt', text: shortcut.prompt }]]);
+  expect(review.mock.calls).toEqual([
+    [
+      {
+        type: 'send_prompt',
+        text: formatDirectorPrompt(PACKAGE_CAPTURE_PROMPT, style),
+        references: [{ kind: 'asset', assetId: asset.id }],
+      },
+    ],
+  ]);
   await vi.waitFor(() => expect(setSending).toHaveBeenLastCalledWith(false));
   expect(setDraft).not.toHaveBeenCalled();
   expect(setStyle).not.toHaveBeenCalled();

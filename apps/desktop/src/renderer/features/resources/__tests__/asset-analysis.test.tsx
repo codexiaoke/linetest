@@ -246,7 +246,7 @@ it('视觉、音频、批注、镜头和转写引用原始标识，搜索过滤�
       annotations: [{ id: 'note', atTick: 100, text: '放慢这里', status: 'open' as const }],
     },
   };
-  const api = { addReference: vi.fn(), setSelectionReferences: vi.fn() };
+  const api = { suggest: vi.fn(), addReference: vi.fn(), setSelectionReferences: vi.fn() };
   const draw = (child: React.ReactElement) =>
     renderActions(<DirectorComposerContext value={api}>{child}</DirectorComposerContext>);
   draw(<AssetsTab {...props} view={view} />).click('引用素材 采访.webm');

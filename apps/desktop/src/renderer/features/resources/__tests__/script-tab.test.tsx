@@ -87,7 +87,7 @@ it('双语字幕展示配音状态，点击跳转和引用分别定位原片段'
   if (payload?.kind !== 'narration') throw Error('缺少测试字幕');
   payload.assetId = 'voice-file';
   payload.secondaryText = 'Next sentence.';
-  const api = { addReference: vi.fn(), setSelectionReferences: vi.fn() };
+  const api = { suggest: vi.fn(), addReference: vi.fn(), setSelectionReferences: vi.fn() };
   const { html, click } = renderActions(
     <DirectorComposerContext value={api}>
       <ScriptTab {...props} />

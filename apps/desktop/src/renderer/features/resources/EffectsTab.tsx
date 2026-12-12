@@ -44,7 +44,13 @@ export function EffectsTab() {
           <h3>{group.title}</h3>
           <div className={s.library}>
             {group.items.map(([kind, label, description]) => (
-              <GalleryCard key={kind} kind={kind} label={label} description={description}>
+              <GalleryCard
+                suffix="特效"
+                key={kind}
+                kind={kind}
+                label={label}
+                description={description}
+              >
                 <EffectPreviewIcon kind={kind} />
               </GalleryCard>
             ))}

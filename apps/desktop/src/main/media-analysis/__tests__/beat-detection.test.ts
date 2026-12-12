@@ -74,7 +74,7 @@ it.skipIf(!testFfmpeg).each([
       expect(result.bpm).toBeUndefined();
       expect(result.beats).toBeUndefined();
     } else {
-      expect(Math.abs((result.bpm ?? 0) - bpm)).toBeLessThanOrEqual(2);
+      expect(Math.abs((result.bpm ?? 0) - bpm)).toBeLessThanOrEqual(1.5);
       expect(result.beats).toHaveLength((16 * bpm) / 60);
       for (const [i, tick] of (result.beats ?? []).entries()) {
         expect(Math.abs(tick - (i * 60 * TICKS_PER_SECOND) / bpm)).toBeLessThan(

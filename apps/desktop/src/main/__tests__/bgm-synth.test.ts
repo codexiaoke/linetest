@@ -5,6 +5,13 @@ import { bgmPresetBeatTicks, synthesizeBgmPreset } from '../bgm-synth.js';
 
 const frames = 16 * 48_000;
 const hashes = new Set<string>();
+// 这四款已发布的 WAV 也用作作品素材的内容标识，连同文件头逐字节回归。
+const legacyHashes: Readonly<Record<string, string>> = {
+  cosmic_pad: 'a5ea681353e24bd8e1dae75660bf86b3695fcc5d31d54245fc0bfb47a73fe07b',
+  tech_pulse: 'feb5319c72f4dcf86bcce978563192c673818cd23bc9a4348ebfee7f1c206067',
+  minimal_focus: '98c4b36e71d95688791a738614d3151fa4a27b8c12be9526eb617f6f15bc03ca',
+  documentary_bass: '51bb43ca2e9e25abd135cde809963047c490746fab4ac87127c94b713268c25d',
+};
 
 it.each(BGM_PRESET_CATALOG)('$id 固定合成立体声 WAV，音量适合铺底且循环接缝连续', ({ id }) => {
   const { wav, durationTicks, sha256, filename } = synthesizeBgmPreset(id);
@@ -12,6 +19,7 @@ it.each(BGM_PRESET_CATALOG)('$id 固定合成立体声 WAV，音量适合铺底�
   expect(second.wav.equals(wav)).toBe(true);
   expect(second.sha256).toBe(sha256);
   expect(sha256).toBe(createHash('sha256').update(wav).digest('hex'));
+  if (id in legacyHashes) expect(sha256).toBe(legacyHashes[id]);
   expect(hashes.has(sha256)).toBe(false);
   hashes.add(sha256);
   expect(filename).toBe('bgm-' + id + '.wav');
@@ -32,17 +40,23 @@ it.each(BGM_PRESET_CATALOG)('$id 固定合成立体声 WAV，音量适合铺底�
 
   const sample = (frame: number, channel: number) => wav.readInt16LE(44 + frame * 4 + channel * 2);
   let peak = 0;
+  let sumSquares = 0;
   let stereo = false;
   for (let i = 0; i < frames; i++) {
     const left = sample(i, 0);
     const right = sample(i, 1);
     peak = Math.max(peak, Math.abs(left), Math.abs(right));
+    sumSquares += left * left + right * right;
     stereo ||= left !== right;
   }
   expect(stereo).toBe(true);
   const dbfs = 20 * Math.log10(peak / 32768);
   expect(dbfs).toBeGreaterThanOrEqual(-22);
   expect(dbfs).toBeLessThanOrEqual(-18);
+  if (id === 'coastal_breeze' || id === 'sunset_lofi') {
+    const rms = Math.sqrt(sumSquares / (frames * 2)) / 32768;
+    expect(20 * Math.log10(rms)).toBeGreaterThanOrEqual(-27);
+  }
   for (const channel of [0, 1]) {
     const wrap = sample(0, channel) - sample(frames - 1, channel);
     const before = sample(frames - 1, channel) - sample(frames - 2, channel);

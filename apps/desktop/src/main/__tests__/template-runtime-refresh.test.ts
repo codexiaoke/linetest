@@ -85,14 +85,17 @@ function assertTemplateRuntimeVersionSynced(
   }
 }
 
-const RECORDED_TEMPLATE_RUNTIME_VERSION = 2;
+const RECORDED_TEMPLATE_RUNTIME_VERSION = 3;
 
 const RECORDED_TEMPLATE_BODY_HASHES: Readonly<Record<SceneTemplateId, string>> = {
   overlay_keyword_pop: '7e0cbdf5bd1db2f4d27cd107d3066d8de27327aceb3bfca22e3ac3c3979c1c9d',
   overlay_talking_callout: 'da78adf349cf0de348fc9a429a433efa51b6f9183fc1c2171de587d0af334e6e',
-  overlay_vlog_title: '5b594fe700ec8b48cecb758b7c46449c3cde3c0def6c6afdeaae915631745cd0',
-  overlay_location_stamp: 'b5886b509bf0b7c0cdfd19d24714756d9581b20f12bfdc007b5e0ee08645aed3',
-  overlay_letterbox_caption: 'f24a86f9a2363286c667f30a8dd381855e0da2b643a01f8f1d752c499d92aa09',
+  overlay_vlog_title: '7b8d387e1ed6e99efa8e64242994b5b8ee42d2eaa6dd8aaee1c0f649bbfb0e7b',
+  overlay_location_stamp: 'bea7dad6945053c5a4dd715419d90760a0e5323174567b42aca7a80f8183e23e',
+  overlay_letterbox_caption: '521e28c8d3ff09c2f56561896de9b5396b79d6aebfeeca187c33ad2cb70b2771',
+  overlay_camera_rec: 'd3854fc095643233d292dd57b032dd002eeee5b2f0aada513bc08ea037172e0d',
+  overlay_polaroid_note: '55dede7e23984f9e8c2ae86bf139ff58a65e096bfa9604aac20380ab4f2c4141',
+  overlay_chapter_card: 'f341eec4617ef94a83a118fe7f71eb358716425721993a61cf87b37e1ef88cc4',
   three_hero_stage: 'c9f89ab581e1ce514edf39cb979940e0368c7683de825f97d46d6c0a95bcead2',
   canvas_blueprint_orbit: 'eb4530683a197bc6479fa27bdfb942c9f87cb5e0a3b5c5b17a4f2113ca2a8001',
   canvas_corkboard_stage: '71e9ce34014e69d7c09b828b4a18cea881b668e83937219e247fec793fbd1915',
@@ -606,10 +609,10 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
     mkdirSync(join(dir, 'scenes'), { recursive: true });
 
     const sweepBuilt = buildSceneTemplate('principle_param_sweep');
-    const v1SweepPath = 'scenes/principle_param_sweep-v1.ts';
+    const v2SweepPath = 'scenes/principle_param_sweep-v2.ts';
     writeFileSync(
-      join(dir, v1SweepPath),
-      `${formatSceneTemplateHeader('principle_param_sweep', 1)}\n${stripSceneTemplateHeader(sweepBuilt.code)}`,
+      join(dir, v2SweepPath),
+      `${formatSceneTemplateHeader('principle_param_sweep', 2)}\n${stripSceneTemplateHeader(sweepBuilt.code)}`,
       'utf8',
     );
 
@@ -633,10 +636,10 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
           takes: [
             {
               id: 't1',
-              label: 'v1',
+              label: 'v2',
               payload: {
                 kind: 'custom_scene',
-                path: v1SweepPath,
+                path: v2SweepPath,
                 runtime: 'canvas2d',
                 props: sweepBuilt.defaultProps,
               },
@@ -678,7 +681,7 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
           takes: [
             {
               id: 't1',
-              label: 'v2',
+              label: '当前版本',
               payload: {
                 kind: 'custom_scene',
                 path: currentStagePath,
@@ -724,6 +727,7 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
       ),
     );
     if (!first.card) throw new Error('预期生成第一张刷新卡');
+    expect(first.refreshedClips[0]).toMatchObject({ fromVersion: 2, toVersion: 3 });
     const firstStaged = first.stagingScenePaths[0];
     expect(firstStaged && existsSync(join(dir, firstStaged))).toBe(true);
 

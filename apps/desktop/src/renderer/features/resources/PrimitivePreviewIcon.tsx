@@ -105,10 +105,9 @@ export function SceneTemplatePreviewIcon({ kind }: { kind: SceneTemplateId }) {
         </>
       ) : kind === 'overlay_location_stamp' ? (
         <>
-          <rect x="10" y="6" width="68" height="26" rx="13" fill="currentColor" fillOpacity=".10" />
-          <path d="M21 16a5 5 0 1 1 10 0c0 4-5 9-5 9s-5-5-5-9Z" />
-          <circle cx="26" cy="16" r="1.4" fill="currentColor" />
-          <path d="M38 14h6m3 0h4m-13 7h27" />
+          <path d="M17 7v24" strokeWidth="2.4" />
+          <circle cx="25" cy="11" r="1.2" fill="currentColor" />
+          <path d="M30 11h12m-18 9h37m-37 6h21" />
         </>
       ) : kind === 'overlay_letterbox_caption' ? (
         <>
@@ -116,6 +115,24 @@ export function SceneTemplatePreviewIcon({ kind }: { kind: SceneTemplateId }) {
           <path d="M9 5h70v4H9zM9 28h70v5H9z" fill="currentColor" fillOpacity=".32" />
           <path d="m18 24 10-8 6 5 7-6 12 9" opacity=".6" />
           <path d="M35 30.5h18m14 0h5" />
+        </>
+      ) : kind === 'overlay_camera_rec' ? (
+        <>
+          <path d="M9 14V6h12m46 0h12v8M9 24v8h12m46 0h12v-8" />
+          <circle cx="18" cy="13" r="2" fill="currentColor" />
+          <path d="M24 13h10m24 0h10m-51 13h14" opacity=".7" />
+        </>
+      ) : kind === 'overlay_polaroid_note' ? (
+        <g transform="rotate(5 44 20)">
+          <path d="M23 7h42v26H23z" fill="currentColor" fillOpacity=".12" />
+          <path d="M37 4h14v6H37z" fill="currentColor" fillOpacity=".4" />
+          <path d="M29 17h22m-22 5h29m-12 6h11" opacity=".7" />
+        </g>
+      ) : kind === 'overlay_chapter_card' ? (
+        <>
+          <path d="M35 7h5m3 0h6m-22 6h34" opacity=".65" />
+          <path d="M27 20h12m-6 0v7m12 0 4-8 4 8m-6.5-3h5" strokeWidth="2" />
+          <path d="M34 32h20" opacity=".55" />
         </>
       ) : kind === 'principle_token_stream' ? (
         <>

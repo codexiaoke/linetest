@@ -174,8 +174,7 @@ function line(g, text, x, y, maxWidth, size, family, color, align) {
 }
 `;
 
-// 片名和邮戳的设计坐标以短边 1080 为单位。测量入口没有画布，
-// 两者均以上报的光晕/胶囊为外框，绘制时使用同一外框布局文字。
+// 短边 1080 为设计坐标系。局部包装在同一测量框内绘制，包括文字阴影和纸片倾角。
 const vlogLocalLayout = `
 function layout(ctx) {
   const { width, height, props, progress } = ctx;
@@ -185,74 +184,117 @@ function layout(ctx) {
   const entry = ease(progress / 0.14);
   const alpha = Math.min(entry, ease((1 - progress) / 0.14));
   const margin = width * 0.06;
-  // 顶部留白避开宽银幕默认黑边（9.5%），叠加电影黑边时邮戳与片名不压线。
   let x = margin;
-  let y = height * 0.125;
+  let y = height * 0.135;
   if (props.placement === 'center') {
     x = (width - w * unit) / 2;
     y = (height - h * unit) / 2;
   }
-  if (props.placement === 'top_right') x = width - margin - w * unit;
-  if (props.placement === 'bottom_left') y = bottom - (h + 16) * unit;
+  if (props.placement.endsWith('_right')) x = width - margin - w * unit;
+  if (props.placement.startsWith('bottom_')) y = bottom - (h + 16) * unit;
   y = Math.min(bottom - h * unit, y + (1 - entry) * 16 * unit);
-  return { box: { x, y, width: w * unit, height: h * unit }, unit, w, h, alpha };
+  return { box: { x, y, width: w * unit, height: h * unit }, unit, w, h, alpha, entry };
 }
 `;
 
 const vlogTitleBody = `
 function contentSize(props, available) {
-  const textWidth = Math.max(props.title.length * 76, (props.subtitle || '').length * 30, (props.meta || '').length * 23);
-  return { w: Math.min(available * 0.86, Math.max(320, textWidth + 128)), h: 182 + (props.subtitle ? 46 : 0) + (props.meta ? 34 : 0) };
+  const textWidth = Math.max(props.title.length * 84, (props.subtitle || '').length * 33, (props.meta || '').length * 23);
+  return { w: Math.min(available * 0.86, Math.max(360, textWidth + 80)), h: 164 + (props.subtitle ? 44 : 0) + (props.meta ? 34 : 0) };
 }
-function drawVlogTitle(g, props, w, h, accent, family) {
-  // 椭圆暗晕渐消在框内，实拍海天上仍能辨认白字，边缘没有矩形底板。
-  g.save();
-  g.translate(w / 2, h / 2);
-  g.scale(w / 2, h / 2);
-  const glow = g.createRadialGradient(0, 0, 0, 0, 0, 1);
-  glow.addColorStop(0, 'rgba(7,13,22,.64)');
-  glow.addColorStop(0.66, 'rgba(7,13,22,.37)');
-  glow.addColorStop(1, 'rgba(7,13,22,0)');
-  g.fillStyle = glow;
-  g.fillRect(-1, -1, 2, 2);
-  g.restore();
+function drawVlogTitle(g, props, w, h, accent, family, entry) {
   const center = props.placement === 'center';
   const align = center ? 'center' : 'left';
-  const x = center ? w / 2 : 64;
-  const limit = w - 128;
+  const x = center ? w / 2 : 40;
+  const ruleCenter = center ? x : x + 46;
+  const half = 46 * entry;
   g.fillStyle = accent;
-  g.fillRect(center ? x - 29 : x, 44, 58, 3);
-  g.shadowColor = 'rgba(0,0,0,.8)';
-  g.shadowBlur = 3;
-  line(g, props.title, x, 105, limit, 76, 'serif', '#fffaf0', align);
-  if (props.subtitle) line(g, props.subtitle, x, 172, limit, 30, family, '#f3ede2', align);
-  if (props.meta) line(g, props.meta, x, h - 49, limit, 23, 'monospace', '#e8e0d3', align);
+  g.fillRect(ruleCenter - half, 29, half * 2, 2);
+  line(g, props.title, x, 96, w - 80, 84, 'serif', '#fffaf0', align);
+  if (props.subtitle) {
+    g.letterSpacing = '4px';
+    line(g, props.subtitle, x, 162, w - 80, 27, family, '#f9f3e9', align);
+    g.letterSpacing = '0px';
+  }
+  if (props.meta) line(g, props.meta, x, h - 34, w - 80, 20, 'monospace', '#efe6d6', align);
 }
 `;
 
 const locationStampBody = `
 function contentSize(props, available) {
-  const labelWidth = Math.max(props['location'].length * 37, (props.timeLabel || '').length * 22, (props.caption || '').length * 23);
-  return { w: Math.min(available * 0.72, Math.max(208, labelWidth + 90)), h: 86 + (props.timeLabel ? 32 : 0) + (props.caption ? 32 : 0) };
+  const textWidth = Math.max(props['location'].length * 36, ((props.timeLabel || '').length + 2) * 20, (props.caption || '').length * 23);
+  return { w: Math.min(available * 0.72, Math.max(182, textWidth + 74)), h: 82 + (props.timeLabel ? 30 : 0) + (props.caption ? 32 : 0) };
 }
-function drawLocationStamp(g, props, w, h, accent, family) {
-  g.beginPath();
-  g.roundRect(1, 1, w - 2, h - 2, Math.min(38, h / 2));
-  g.fillStyle = 'rgba(19,28,35,.74)';
-  g.fill();
-  g.strokeStyle = 'rgba(255,252,237,.52)';
-  g.lineWidth = 1.5;
-  g.stroke();
-  g.beginPath();
-  g.arc(30, h / 2, 6, 0, Math.PI * 2);
+function drawLocationStamp(g, props, w, h, accent, family, entry) {
   g.fillStyle = accent;
-  g.fill();
-  const x = 56;
-  const limit = w - x - 28;
-  const nameY = props.timeLabel ? 74 : 42;
-  if (props.timeLabel) line(g, props.timeLabel, x, 30, limit, 22, 'monospace', '#d6e0de', 'left');
-  line(g, props['location'], x, nameY, limit, 37, family, '#fffff6', 'left');
-  if (props.caption) line(g, props.caption, x, nameY + 42, limit, 23, family, '#d8e3de', 'left');
+  g.fillRect(18, 18, 3, (h - 36) * entry);
+  const x = 39;
+  const nameY = props.timeLabel ? 70 : 40;
+  if (props.timeLabel) line(g, '• ' + props.timeLabel, x, 32, w - 72, 20, 'monospace', '#f1e7d5', 'left');
+  line(g, props['location'], x, nameY, w - 72, 36, family, '#fffaf0', 'left');
+  if (props.caption) line(g, props.caption, x, nameY + 36, w - 72, 23, family, '#eee7db', 'left');
+}
+`;
+
+const polaroidBody = `
+function paperSize(props) {
+  return { width: 384, height: 114 + (props.note ? 40 : 0) + (props.date ? 32 : 0) };
+}
+function contentSize(props) {
+  const paper = paperSize(props);
+  const angle = Math.abs(props.tiltDegrees) * Math.PI / 180;
+  // 留出胶带、投影，再求旋转后的外接框。
+  const w = paper.width + 48;
+  const h = paper.height + 56;
+  return { w: w * Math.cos(angle) + h * Math.sin(angle), h: h * Math.cos(angle) + w * Math.sin(angle) };
+}
+function drawPolaroidNote(g, props, w, h, accent, family, entry, unit) {
+  const paper = paperSize(props);
+  const pw = paper.width;
+  const ph = paper.height;
+  g.translate(w / 2, h / 2);
+  g.rotate(props.tiltDegrees * Math.PI / 180);
+  g.translate(-pw / 2, -ph / 2);
+  g.shadowColor = 'rgba(40,30,20,.30)';
+  g.shadowBlur = 10 * unit;
+  g.shadowOffsetY = 4 * unit;
+  g.fillStyle = '#faf4e7';
+  g.fillRect(0, 0, pw, ph);
+  g.shadowColor = 'transparent';
+  g.fillStyle = 'rgba(205,187,150,.76)';
+  g.fillRect(pw / 2 - 45, -10, 90, 22);
+  line(g, props.title, 26, 53, pw - 52, 35, '"Kaiti SC","STKaiti",cursive', '#3d322b', 'left');
+  g.fillStyle = '#d7cbba';
+  g.fillRect(26, 84, pw - 52, 1.5);
+  if (props.note) line(g, props.note, 26, 112, pw - 52, 22, family, '#65594c', 'left');
+  if (props.date) {
+    g.save();
+    g.fillStyle = accent;
+    g.globalAlpha *= 0.22;
+    g.fillRect(pw - 193, ph - 37, 167, 25);
+    g.restore();
+    line(g, props.date, pw - 32, ph - 24, 154, 16, 'monospace', '#675446', 'right');
+  }
+}
+`;
+
+const chapterBody = `
+function contentSize(props, available) {
+  const textWidth = Math.max(props.title.length * 68, props.chapter.length * 33, (props.subtitle || '').length * 25);
+  return { w: Math.min(available * 0.86, Math.max(360, textWidth + 88)), h: 208 + (props.subtitle ? 37 : 0) };
+}
+function drawChapterCard(g, props, w, h, accent, family, entry) {
+  const center = props.placement === 'center';
+  const x = center ? w / 2 : 44;
+  const align = center ? 'center' : 'left';
+  g.letterSpacing = '5px';
+  line(g, props.chapter.toUpperCase(), x, 38, w - 88, 25, 'monospace', '#f5e8ce', align);
+  g.letterSpacing = '0px';
+  const mid = center ? x : x + 62;
+  g.fillStyle = accent;
+  g.fillRect(mid - 62 * entry, 81, 124 * entry, 2);
+  line(g, props.title, x, 144, w - 88, 68, 'serif', '#fffaf0', align);
+  if (props.subtitle) line(g, props.subtitle, x, 204, w - 88, 24, family, '#f1e7d9', align);
 }
 `;
 
@@ -274,7 +316,7 @@ export function renderFrame(ctx) {
   g.fillStyle = 'rgba(0,0,0,' + (props.barOpacity ?? 0.92) + ')';
   g.fillRect(0, 0, width, shown);
   g.fillRect(0, y, width, shown);
-  // 短句与日期同处下边带时为日期左右对称地预留空间，使短句始终居中。
+  // 下边带两端按需容纳胶片和日期，为居中短句对称预留空间，使短句始终居中。
   g.beginPath();
   g.rect(0, y, width, shown);
   g.clip();
@@ -282,7 +324,8 @@ export function renderFrame(ctx) {
   const unit = Math.min(width, height) / 1080;
   // 边带容得下一行字后再渐显，进退场都能看见完整字形。
   g.globalAlpha = ease((shown / full - 0.65) / 0.35);
-  if (props.caption) line(g, props.caption, width / 2, baseline, width * (props.dateStamp ? 0.52 : 0.90), Math.min(34 * unit, full * 0.43), 'serif', '#f5f1e8', 'center');
+  if (props.caption) line(g, props.caption, width / 2, baseline, width * (props.dateStamp || props.filmStock ? 0.52 : 0.90), Math.min(34 * unit, full * 0.43), 'serif', '#f5f1e8', 'center');
+  if (props.filmStock) line(g, props.filmStock, width * 0.04, baseline, width * 0.18, Math.min(18 * unit, full * 0.29), 'monospace', '#a49f96', 'left');
   if (props.dateStamp) line(g, props.dateStamp, width * 0.96, baseline, width * 0.18, Math.min(22 * unit, full * 0.32), 'monospace', props.accentColor || ctx.theme.accent, 'right');
   g.restore();
 }
@@ -296,6 +339,71 @@ export function measureElements(ctx) {
 }
 `;
 
+const cameraBody = `
+function cameraLayout(ctx) {
+  const { width, height, props } = ctx;
+  const unit = Math.min(width, height) / 1080;
+  const inset = width * 0.06;
+  const top = height * 0.135;
+  const bottom = height * Math.min(0.865, (height > width ? ${subtitleTop.portrait} : ${subtitleTop.landscape}) - 0.04);
+  const cap = (width / 2 - inset) / unit - 12;
+  const rightW = props.cameraLabel ? Math.min(cap, props.cameraLabel.length * 23 + 46) : 32;
+  const metaW = props.meta ? Math.min(cap, props.meta.length * 21 + 46) : 32;
+  const boxes = [
+    { x: inset, y: top, width: 226 * unit, height: 49 * unit },
+    { x: width - inset - rightW * unit, y: top, width: rightW * unit, height: 49 * unit },
+    { x: inset, y: bottom - 49 * unit, width: metaW * unit, height: 49 * unit },
+    { x: width - inset - 32 * unit, y: bottom - 49 * unit, width: 32 * unit, height: 49 * unit }
+  ];
+  if (props.showCrosshair) boxes.push({ x: width / 2 - 12 * unit, y: height / 2 - 12 * unit, width: 24 * unit, height: 24 * unit });
+  return { boxes, unit, alpha: Math.min(ease(ctx.progress / 0.08), ease((1 - ctx.progress) / 0.08)) };
+}
+export function renderFrame(ctx) {
+  ctx.clear();
+  const { boxes, unit, alpha } = cameraLayout(ctx);
+  if (!alpha) return;
+  const g = ctx.ctx2d;
+  const props = ctx.props;
+  // 以片段本地时间驱动闪灯和 24 小时制时间码，逐帧跳转无需保留状态。
+  const seconds = Math.floor(ctx.timeSec + props.timecodeOffsetSec) % 86400;
+  const timecode = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(n => String(n).padStart(2, '0')).join(':');
+  boxes.forEach((box, i) => {
+    g.save();
+    g.translate(box.x, box.y);
+    g.scale(unit, unit);
+    g.globalAlpha = alpha;
+    const w = box.width / unit;
+    const h = box.height / unit;
+    g.fillStyle = props.accentColor || '#f2ead9';
+    if (i === 4) {
+      g.fillRect(0, 11, 24, 2);
+      g.fillRect(11, 0, 2, 24);
+    } else {
+      const left = i % 2 === 0;
+      const top = i < 2;
+      g.fillRect(left ? 0 : w - 30, top ? 0 : h - 2, 30, 2);
+      g.fillRect(left ? 0 : w - 2, top ? 0 : h - 30, 2, 30);
+      if (i === 0) {
+        if (Math.floor(ctx.timeSec * 2) % 2 === 0) {
+          g.beginPath();
+          g.arc(22, 24, 5, 0, Math.PI * 2);
+          g.fillStyle = '#f25e51';
+          g.fill();
+        }
+        line(g, 'REC ' + timecode, 37, 25, w - 42, 22, 'monospace', '#fff8ea', 'left');
+      }
+      if (i === 1 && props.cameraLabel) line(g, props.cameraLabel, w - 20, 25, w - 32, 22, 'monospace', '#fff8ea', 'right');
+      if (i === 2 && props.meta) line(g, props.meta, 20, h - 23, w - 32, 20, 'monospace', '#f2ead9', 'left');
+    }
+    g.restore();
+  });
+}
+export function measureElements(ctx) {
+  const { boxes, alpha } = cameraLayout(ctx);
+  return alpha ? boxes.map((box, i) => ({ id: 'camera-rec-' + i, box, opaqueBackdrop: false })) : [];
+}
+`;
+
 /** 每个模板只物化自身用到的绘制函数，既有口播模板沿用原版正文。 */
 function overlaySource(templateId: OverlayTemplateId) {
   if (templateId === 'overlay_keyword_pop' || templateId === 'overlay_talking_callout')
@@ -303,19 +411,32 @@ function overlaySource(templateId: OverlayTemplateId) {
   const header = formatSceneTemplateHeader(templateId);
   if (templateId === 'overlay_letterbox_caption')
     return header + '\n' + vlogPrelude + letterboxBody;
-  const title = templateId === 'overlay_vlog_title';
+  if (templateId === 'overlay_camera_rec') return header + '\n' + vlogPrelude + cameraBody;
+  const localBodies = {
+    overlay_vlog_title: [vlogTitleBody, 'drawVlogTitle'],
+    overlay_location_stamp: [locationStampBody, 'drawLocationStamp'],
+    overlay_polaroid_note: [polaroidBody, 'drawPolaroidNote'],
+    overlay_chapter_card: [chapterBody, 'drawChapterCard'],
+  } as const;
+  const [body, draw] = localBodies[templateId];
   return `${header}
-${vlogPrelude}${vlogLocalLayout}${title ? vlogTitleBody : locationStampBody}
+${vlogPrelude}${vlogLocalLayout}${body}
 export function renderFrame(ctx) {
   ctx.clear();
-  const { box, unit, w, h, alpha } = layout(ctx);
+  const { box, unit, w, h, alpha, entry } = layout(ctx);
   if (!alpha) return;
   const g = ctx.ctx2d;
   g.save();
   g.translate(box.x, box.y);
   g.scale(unit, unit);
+  // 文字和纸张已留出阴影空间，最外层的模糊采样也限制在上报框内。
+  g.beginPath();
+  g.rect(0, 0, w, h);
+  g.clip();
   g.globalAlpha = alpha;
-  ${title ? 'drawVlogTitle' : 'drawLocationStamp'}(g, ctx.props, w, h, ctx.props.accentColor || ctx.theme.accent, ctx.theme.fontFamily);
+  g.shadowColor = 'rgba(6,10,16,.55)';
+  g.shadowBlur = 18 * unit;
+  ${draw}(g, ctx.props, w, h, ctx.props.accentColor || ctx.theme.accent, ctx.theme.fontFamily, entry, unit);
   g.restore();
 }
 export function measureElements(ctx) {

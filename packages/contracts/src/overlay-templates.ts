@@ -64,12 +64,44 @@ export const OverlayLocationStampPropsSchema = z.strictObject({
 export const OverlayLetterboxCaptionPropsSchema = z.strictObject({
   caption: text.max(32).optional(),
   dateStamp: text.max(18).optional(),
+  filmStock: text.max(24).optional(),
   barHeightRatio: z.number().min(0.06).max(0.14).optional(),
   barOpacity: z.number().min(0.55).max(1).optional(),
   accentColor,
 });
 
+/** 取景框的时间码在片段本地秒数上加偏移，闪灯节拍保持片段本地时间。 */
+export const OverlayCameraRecPropsSchema = z.strictObject({
+  cameraLabel: text.max(24).optional(),
+  meta: text.max(32).optional(),
+  timecodeOffsetSec: z.number().nonnegative().default(0),
+  showCrosshair: z.boolean().default(false),
+  accentColor,
+});
+
+/** 手帐标题必填。倾角按度数设置，正值顺时针。 */
+export const OverlayPolaroidNotePropsSchema = z.strictObject({
+  title: text.max(16),
+  note: text.max(28).optional(),
+  date: text.max(16).optional(),
+  placement: z.enum(['top_right', 'top_left', 'bottom_right', 'bottom_left']).default('top_right'),
+  tiltDegrees: z.number().min(-6).max(6).default(2.4),
+  accentColor,
+});
+
+/** 章节号与标题组成透明章节卡，副标可省略。 */
+export const OverlayChapterCardPropsSchema = z.strictObject({
+  chapter: text.max(16),
+  title: text.max(16),
+  subtitle: text.max(32).optional(),
+  placement: z.enum(['center', 'bottom_left']).default('center'),
+  accentColor,
+});
+
 const schemas = {
+  overlay_camera_rec: OverlayCameraRecPropsSchema,
+  overlay_polaroid_note: OverlayPolaroidNotePropsSchema,
+  overlay_chapter_card: OverlayChapterCardPropsSchema,
   overlay_vlog_title: OverlayVlogTitlePropsSchema,
   overlay_location_stamp: OverlayLocationStampPropsSchema,
   overlay_letterbox_caption: OverlayLetterboxCaptionPropsSchema,
@@ -85,7 +117,14 @@ export const OVERLAY_TEMPLATE_DEFAULTS = {
     meta: 'DAY 01 · 环海公路',
   },
   overlay_location_stamp: { location: '日落海湾', timeLabel: '18:40', caption: '晚风与浪声' },
-  overlay_letterbox_caption: { caption: '把烦恼留在涨潮前的沙滩上', dateStamp: '2026.07.18' },
+  overlay_letterbox_caption: {},
+  overlay_camera_rec: { cameraLabel: 'CAM A · 24FPS', meta: 'ISO 200 · f/2.8 · 1/500' },
+  overlay_polaroid_note: {
+    title: '海风与下午茶',
+    note: '微甜奶油和窗外的海',
+    date: 'JUL 18 · 16:50',
+  },
+  overlay_chapter_card: { chapter: 'PART 02', title: '落日海湾', subtitle: '18:42 · GOLDEN HOUR' },
   overlay_keyword_pop: { keyword: '保留自然停顿', kicker: '口播节奏', badge: '01' },
   overlay_talking_callout: {
     title: '剪好一句口播',

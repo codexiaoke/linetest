@@ -523,7 +523,9 @@ export const AutoEditBranches = {
         punchInScale: z.number().min(1.03).max(1.2).optional(),
         subtitleStyle: z.enum(['cinema', 'bar', 'pill']).optional(),
         startTick: TickSchema.nonnegative().optional(),
-        replaceClipId: IdSchema.optional(),
+        replaceClipId: IdSchema.optional().describe(
+          '原片在主画面轨上的片段 ID。传入后精剪版放在原片位置，原片与原声移除，后面内容前移接上',
+        ),
         mainTrackId: IdSchema.optional(),
         voiceTrackId: IdSchema.optional(),
         ...optionalSupersedes,

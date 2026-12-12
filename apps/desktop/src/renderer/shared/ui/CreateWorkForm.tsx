@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { AspectRatio } from '@linetest/contracts';
 import type { Send } from '../model/workbench-view';
-import { FieldLabel, TextField } from './Field';
+import { FieldLabel, TextArea, TextField } from './Field';
 import { Button } from './Button';
 import { SegmentedControl } from './SegmentedControl';
 import s from '../styles/primitives.module.css';
@@ -29,16 +29,18 @@ export function CreateWorkForm({
         setCreating(true);
         const fields = new FormData(e.currentTarget);
         const title = String(fields.get('title')).trim();
+        const prompt = String(fields.get('prompt') ?? '');
         try {
-          if (
-            await send({
-              type: 'create_work',
-              title,
-              ...(trimmedDir ? { directory: trimmedDir } : {}),
-              aspectRatio: aspect,
-            })
-          )
-            done?.();
+          const created = await send({
+            type: 'create_work',
+            title,
+            ...(trimmedDir ? { directory: trimmedDir } : {}),
+            aspectRatio: aspect,
+          });
+          if (!created) return;
+          // 创建完成就关闭弹窗，首句发送失败由工作台统一提示。
+          done?.();
+          if (prompt.trim()) await send({ type: 'send_prompt', text: prompt });
         } finally {
           setCreating(false);
         }
@@ -46,7 +48,15 @@ export function CreateWorkForm({
     >
       <FieldLabel>
         作品标题
-        <TextField name="title" required autoFocus placeholder="例如：二分查找交互讲解" />
+        <TextField name="title" required autoFocus placeholder="例如：青岛三日游 Vlog" />
+      </FieldLabel>
+      <FieldLabel>
+        想做什么样的视频？（可选）
+        <TextArea
+          name="prompt"
+          rows={3}
+          placeholder="例如：把海边拍的素材剪成 30 秒 Vlog，配轻快的音乐"
+        />
       </FieldLabel>
       <div className={s.fieldGroup}>
         <span>成片画幅</span>

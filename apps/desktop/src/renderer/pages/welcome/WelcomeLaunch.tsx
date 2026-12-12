@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { FolderOpenIcon, Layers01Icon, PlayIcon, PlusSignIcon } from '@hugeicons/core-free-icons';
+import { FolderOpenIcon, Layers01Icon, PlusSignIcon } from '@hugeicons/core-free-icons';
 import type { AspectRatio } from '@linetest/contracts';
 import { CreateCourseDialog } from '../../features/course';
 import type { Send } from '../../shared/model';
@@ -42,8 +42,10 @@ export function WelcomeLaunch({
       <section className={s.launch} aria-labelledby="welcome-heading">
         <div className={s.hero}>
           <div className={s.heroCopy}>
-            <h1 id="welcome-heading">开始创作你的下一部视频</h1>
-            <p>可视化多轨剪辑 · AI 配音与字幕 · 一键高清导出</p>
+            <h1 id="welcome-heading">会说话，就会做视频</h1>
+            <p>
+              把素材交给 AI 导演，说出你想要的片子。剪辑、配音、字幕和包装都由导演来做，你只管审片。
+            </p>
             <div className={s.heroActions}>
               <Button
                 className={s.start}
@@ -69,19 +71,9 @@ export function WelcomeLaunch({
             </div>
           </div>
           <div className={s.heroArt} aria-hidden="true">
-            <div className={s.heroEditor}>
-              <div className={s.heroScreen}>
-                <Icon icon={PlayIcon} size={24} />
-              </div>
-              <div className={s.heroTracks}>
-                <i />
-                <i />
-                <i />
-              </div>
-            </div>
-            <div className={s.heroPortrait}>
-              <i />
-            </div>
+            <div className={s.heroScreen} />
+            <div className={s.bubble} />
+            <div className={s.reply} />
           </div>
         </div>
         <div className={s.launchLinks}>

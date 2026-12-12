@@ -7,10 +7,16 @@ export async function inspectAssetTool(ctx: ToolContext, input: VideoToolInput<'
   const { assetId, include, frameAtSec } = input;
   const service = ctx.services.analysis;
   const asset = ctx.work.assets.find((a) => a.id === assetId);
-  if (!asset || !service) throw new Error('素材未登记或理解服务未就绪');
+  if (!asset || !service)
+    throw new Error(
+      '找不到这个素材，或素材分析服务还没准备好。先用 get_work_outline（includeAssets: true）确认素材 ID。',
+    );
   const message = input.retryAnalysis ? await service.retry(assetId, 'director') : undefined;
   const analysis = service.status(assetId);
-  if (!analysis) throw new Error('素材未登记或理解服务未就绪');
+  if (!analysis)
+    throw new Error(
+      '找不到这个素材，或素材分析服务还没准备好。先用 get_work_outline（includeAssets: true）确认素材 ID。',
+    );
   const result = service.understanding(assetId);
   const sourceFrames = frameAtSec ? await extractFrames(ctx, assetId, frameAtSec) : undefined;
   const base = {

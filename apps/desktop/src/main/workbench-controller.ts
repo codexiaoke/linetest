@@ -613,7 +613,7 @@ export class WorkbenchHostController {
                   )?.id;
               if (!resolvedId)
                 throw new Error(
-                  '尚未启用并配置图片生成插件，请先在「设置 → 扩展插件」中启用并配置',
+                  '还没有接入图片生成服务，请用户在「设置 → 扩展能力」里启用并配置图片生成插件。',
                 );
               return this.pluginHost.generateMedia(
                 resolvedId,

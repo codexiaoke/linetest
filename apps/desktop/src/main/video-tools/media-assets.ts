@@ -54,11 +54,15 @@ export async function importOrGenerateMediaTool(
   let media: PluginMedia;
   if (isGenerate) {
     if (!services.generatePluginImage)
-      throw new Error('尚未接入图片生成服务，请在「设置 → 扩展插件」中启用并配置');
+      throw new Error(
+        '还没有接入图片生成服务，请用户在「设置 → 扩展能力」里启用并配置图片生成插件。',
+      );
     media = await services.generatePluginImage(parsed.pluginId, parsed.prompt, request);
   } else {
     if (!services.fetchPluginMedia)
-      throw new Error('尚未接入素材源拉取服务，请在「设置 → 扩展插件」中启用并配置');
+      throw new Error(
+        '还没有接入素材源服务，请用户在「设置 → 扩展能力」里启用并配置素材源插件；也可以用 request_from_user（kind: pick_files）请用户从电脑里选素材。',
+      );
     media = await services.fetchPluginMedia(parsed.pluginId, parsed.itemId, request);
   }
   request.throwIfAborted();

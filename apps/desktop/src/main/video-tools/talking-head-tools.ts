@@ -22,7 +22,9 @@ export async function proposeTalkingHeadCutTool(
     services.analysis?.status(assetId)?.status !== 'done' ||
     understanding?.transcript.status !== 'done'
   )
-    throw new Error('素材尚未完成转写，请先等待分析完成或配置语音识别');
+    throw new Error(
+      '这段素材还没有转写稿。先用 inspect_asset 看分析状态：还在分析就请用户稍等；在等云端识别同意，就用 request_from_user（kind: transcribe_consent）请用户确认；没有配置识别，就请用户在「设置 → 语音识别」里配置。',
+    );
   const mediaSession = services.mediaSession;
   if (!mediaSession) throw new Error('作品媒体会话未就绪');
   const extracted = await awaitToolJob(

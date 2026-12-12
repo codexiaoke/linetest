@@ -7,11 +7,13 @@ import {
   type WorkAudioMixConfig,
 } from '@linetest/contracts';
 import { prepareWorkScenes } from '@linetest/scene-runtime';
+import { auditionTracks, type Audition } from '../../../shared/model';
 import { fixture } from '../../../shared/testing';
 import { audioIntervals, resolveAudioMix, scheduleClip } from '../audio-schedule';
 
 async function intervals(
   options: {
+    audition?: Audition;
     music?: Pick<Track, 'muted' | 'solo' | 'gainDb'>;
     voice?: Pick<Track, 'muted' | 'solo' | 'gainDb'>;
     audioMix?: WorkAudioMixConfig;
@@ -109,7 +111,7 @@ async function intervals(
   return audioIntervals(
     await prepareWorkScenes({ ...view.work, assets, tracks }, timeline),
     assets,
-    tracks,
+    auditionTracks(tracks, options.audition),
     options.audioMix,
   );
 }
@@ -360,4 +362,22 @@ it.each([
   { mode: 'play', speed: 1, reverse: true, loop: true },
 ])('继续拒绝非正向原速的音频取段 %o', async (playback) => {
   await expect(intervals({ playback })).rejects.toThrow('正向原速');
+});
+
+it('试听静音和独奏先于闪避生效，不覆盖成片静音、独奏和增益', async () => {
+  const solo = new Map([['bgm', { solo: true }]]);
+  const mute = new Map([['voice', { muted: true }]]);
+  for (const audition of [solo, mute]) {
+    const clips = await intervals({ audition, music: { gainDb: -4 } });
+    expect(clips.map((c) => c.asset.id)).toEqual(['tone']);
+    expect(clips[0]?.timing.trackGainDb).toBe(-4);
+    expect(clips[0]?.timing).not.toHaveProperty('duckWindows');
+  }
+  expect(await intervals({ audition: solo, music: { muted: true } })).toEqual([]);
+  expect(await intervals({ audition: solo, voice: { solo: true } })).toEqual([]);
+  expect(await intervals({ audition: mute, voice: { solo: true } })).toEqual([]);
+  expect(await intervals({ audition: new Map([['old', { solo: true }]]) })).toHaveLength(2);
+  expect(await intervals({ audition: new Map([['voice', { solo: true, muted: true }]]) })).toEqual(
+    [],
+  );
 });

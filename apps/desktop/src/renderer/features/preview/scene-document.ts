@@ -1,5 +1,4 @@
-import type { CanvasSelectionContext, NormalizedRect, Transform } from '@linetest/contracts';
-import type { ClipView } from '../../shared/model';
+import type { CanvasSelectionContext, NormalizedRect } from '@linetest/contracts';
 import type { FrameViewport } from '@linetest/scene-runtime';
 
 /** 独立文档只接收画面运行时产生的 SVG；工作台令牌、字体与系统主题均不进入成片。 */
@@ -9,31 +8,6 @@ export function sceneDocument(svg: string) {
     svg +
     '</body></html>'
   );
-}
-export function currentTransform(clip: ClipView, aspect: FrameViewport['aspectRatio']): Transform {
-  const base: Transform = {
-    x: 0,
-    y: 0,
-    width: 1,
-    height: 1,
-    rotationDegrees: 0,
-    opacity: 1,
-    blendMode: 'normal',
-    fit: 'contain',
-  };
-  const t = clip.transform ?? base,
-    o = aspect === '9:16' ? clip.aspectOverrides['9:16'] : undefined;
-  return {
-    x: o?.x ?? t.x,
-    y: o?.y ?? t.y,
-    width: o?.width ?? t.width,
-    height: o?.height ?? t.height,
-    rotationDegrees: o?.rotationDegrees ?? t.rotationDegrees,
-    opacity: o?.opacity ?? t.opacity,
-    blendMode: o?.blendMode ?? t.blendMode,
-    fit: o?.fit ?? t.fit,
-    crop: o?.crop ?? t.crop,
-  };
 }
 export function normalizedPoint(
   x: number,

@@ -20,11 +20,11 @@ it.each([false, true])('片段保留时长、候选与定稿信息，仅为有�
       trackIndex={1}
       duration={600000}
       anchorLost={lost}
-      snapEnabled
       editable
       selected
       select={vi.fn()}
-      send={vi.fn()}
+      toggleLock={vi.fn()}
+      onContextMenuClip={vi.fn()}
     />,
   );
   expect(html).toContain('title="' + (lost ? '锚点失联' : '挂靠') + ' · 第一句旁白 · 中点"');
@@ -76,12 +76,12 @@ it.each([
         duration={600000}
         points={[]}
         trackIndex={0}
-        snapEnabled={false}
         anchorLost={false}
         selected={false}
         editable
         select={vi.fn()}
-        send={vi.fn()}
+        toggleLock={vi.fn()}
+        onContextMenuClip={vi.fn()}
       />,
     );
     expect(html).toContain('data-waveform=""');

@@ -37,6 +37,8 @@ it('时间轴顶栏保持简洁，不展示易误触发片段跳转的词锚点/
   );
   const html = renderToStaticMarkup(
     <TimelinePanel
+      audition={new Map()}
+      toggleAudition={vi.fn()}
       view={{ ...view, work: { ...view.work, tracks } }}
       clip={mainClip}
       tick={0}
@@ -48,6 +50,6 @@ it('时间轴顶栏保持简洁，不展示易误触发片段跳转的词锚点/
   expect(html).not.toContain('对齐台词');
   expect(html).not.toContain('aria-label="词锚点"');
   expect(html).not.toContain('>挂靠</button>');
-  expect(html).toContain('>版本</span>');
+  expect(html).toContain('>版本 · ');
   expect(html).toContain('v1 · 候选 A');
 });

@@ -1,3 +1,5 @@
+import * as React from 'react';
+import * as ui from '../../../shared/ui';
 import { afterEach, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
@@ -5,7 +7,9 @@ import { CaptureDialog } from '../CaptureDialog';
 import { TopToolbar } from '../TopToolbar';
 import * as catalog from '../useCaptureWindows';
 
+vi.mock('react', { spy: true });
 afterEach(() => {
+  vi.mocked(React.useState).mockReset();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
@@ -13,7 +17,7 @@ afterEach(() => {
 const options = { autoCursor: true, autoZoom: false };
 function dialog(value = options) {
   return renderToStaticMarkup(
-    <CaptureDialog tick={3000} options={value} send={vi.fn()} close={vi.fn()} update={vi.fn()} />,
+    <CaptureDialog options={value} send={vi.fn()} close={vi.fn()} update={vi.fn()} />,
   );
 }
 it('窗口列表展示标题、应用和尺寸，两个特效开关反映当前会话选择', () => {
@@ -35,6 +39,38 @@ it('窗口列表展示标题、应用和尺寸，两个特效开关反映当前�
   const changed = dialog({ autoCursor: false, autoZoom: true });
   expect(changed).toMatch(/aria-label="自动重绘平滑光标与点击波纹" aria-checked="false"/);
   expect(changed).toMatch(/aria-label="点击位置自动镜头推近" aria-checked="true"/);
+});
+it('从工作台开录只提交窗口和录制选项，不指定轨道或入点', async () => {
+  vi.spyOn(catalog, 'useCaptureWindows').mockReturnValue({
+    list: {
+      status: 'ready',
+      windows: [{ windowId: 7, pid: 12, title: '窗口', appName: '画图', width: 1280, height: 720 }],
+    },
+    refresh: vi.fn(),
+  });
+  vi.mocked(React.useState)
+    .mockImplementationOnce(() => ['', vi.fn()])
+    .mockImplementationOnce(() => [7, vi.fn()]);
+  const buttons = vi.spyOn(ui, 'Button');
+  const send = vi.fn().mockResolvedValue(true);
+  const close = vi.fn();
+  renderToStaticMarkup(
+    <CaptureDialog options={options} send={send} close={close} update={vi.fn()} />,
+  );
+  const start = buttons.mock.calls.find(
+    ([p]) => Array.isArray(p.children) && p.children.includes('开始录制'),
+  )?.[0];
+  if (!start?.onClick || start.disabled) throw Error('未找到可用的录制按钮');
+  await Reflect.apply(start.onClick, undefined, []);
+  expect(send).toHaveBeenCalledWith({
+    type: 'start_capture',
+    windowId: 7,
+    pid: 12,
+    windowTitle: '窗口',
+    countdownSeconds: 3,
+    ...options,
+  });
+  expect(close).toHaveBeenCalledOnce();
 });
 it('权限失败时在对话框内保留后端错误和重试入口', () => {
   vi.spyOn(catalog, 'useCaptureWindows').mockReturnValue({
@@ -75,7 +111,7 @@ it('录制状态显示计时与播放头对应的旁白，离开句尾即清空�
       />,
     );
   const html = toolbar(1, recording);
-  for (const text of ['录制中', '节点编辑器', '01:05', '完成并入轨', '取消', '备用旁白'])
+  for (const text of ['录制中', '节点编辑器', '01:05', '完成录制', '取消', '备用旁白'])
     expect(html).toContain(text);
   expect(toolbar(clip.range.endTick, recording)).not.toContain('备用旁白');
   const idle = toolbar(1, { status: 'idle' });
@@ -83,7 +119,7 @@ it('录制状态显示计时与播放头对应的旁白，离开句尾即清空�
   expect(idle).not.toContain('Linetest');
   expect(idle).not.toContain('拍演示');
   expect(idle).toMatch(
-    /aria-label="首页"[\s\S]*aria-label="切换资源面板"[\s\S]*aria-label="撤销"[\s\S]*aria-label="成片画幅"[\s\S]*aria-label="更多"[\s\S]*aria-label="设置"[\s\S]*aria-label="切换智能体侧栏"[\s\S]*导出 MP4/,
+    /aria-label="首页"[\s\S]*aria-label="切换资源面板"[\s\S]*aria-label="撤销"[\s\S]*aria-label="更多"[\s\S]*aria-label="设置"[\s\S]*aria-label="切换智能体侧栏"[\s\S]*导出 MP4/,
   );
 });
 

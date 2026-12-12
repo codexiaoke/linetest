@@ -94,10 +94,10 @@ export function RecordingBar({
             <Button
               variant="primary"
               disabled={pending}
-              title="完成入轨（⌘⇧.）"
+              title="完成录制（⌘⇧.）"
               onClick={() => void act('stop_capture')}
             >
-              {floating ? '完成入轨' : '完成并入轨'}
+              完成录制
             </Button>
             <Button
               variant="subtle"

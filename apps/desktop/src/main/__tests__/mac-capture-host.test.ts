@@ -200,7 +200,7 @@ it('枚举或读取只接受窄桥数据，旧数组旁车兼容，拒绝软链�
   const f = synthetic();
   await withMediaWork(
     async (host, dir, root) => {
-      await host.dispatch(start);
+      await host.dispatch({ ...start, insertAtTick: 0 });
       await host.dispatch({ type: 'stop_capture', autoCursor: false });
       const work = currentWork(host),
         asset = work.assets[0];
@@ -249,7 +249,7 @@ it.each(['cancel_capture', 'close_work', 'quit'])('%s 等待进程关闭并删�
   );
 });
 
-it('主轨尾部使用已有片段的结束时刻，停止默认只附加光标', async () => {
+it('未指定入点时只登记录屏和旁车，已有主轨保持不变，显式入轨默认只附加光标', async () => {
   const f = synthetic();
   await withMediaWork(
     async (host) => {
@@ -273,7 +273,18 @@ it('主轨尾部使用已有片段的结束时刻，停止默认只附加光标'
           },
         },
       });
+      const tracks = currentWork(host).tracks;
       await host.dispatch(start);
+      await host.dispatch({ type: 'stop_capture' });
+      expect(currentWork(host).tracks).toEqual(tracks);
+      expect(host.getSnapshot().lastCapturedClipId).toBeUndefined();
+      const [asset] = currentWork(host).assets;
+      if (!asset) throw Error('缺少录制资产');
+      expect(await host.readCaptureEvents(asset.id)).toEqual(events);
+      await host.dispatch({ type: 'undo' });
+      expect(currentWork(host).assets).toEqual([]);
+      expect(currentWork(host).tracks).toEqual(tracks);
+      await host.dispatch({ ...start, insertAtTick: 130100 });
       await host.dispatch({ type: 'stop_capture' });
       const clip = currentWork(host).tracks[0]?.clips[1];
       expect(clip?.range).toEqual({ startTick: 130100, endTick: 850100 });
@@ -493,7 +504,7 @@ it('置前失败仍可不倒数开录，停止覆盖项只改变指定特效', a
   try {
     await withMediaWork(
       async (host) => {
-        await host.dispatch({ ...start, pid: 123, autoZoom: true });
+        await host.dispatch({ ...start, insertAtTick: 0, pid: 123, autoZoom: true });
         expect(focusWindow).toHaveBeenCalledWith(12, 123, expect.any(AbortSignal));
         expect(host.getSnapshot().capture.status).toBe('recording');
         await host.dispatch({ type: 'stop_capture', autoCursor: false });

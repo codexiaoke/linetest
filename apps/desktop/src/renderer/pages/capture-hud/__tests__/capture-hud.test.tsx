@@ -27,7 +27,7 @@ function render(capture: CaptureState, tick = 4200) {
 it('倒计时显示剩余秒数、目标和取消，首帧前不显示完成按钮', () => {
   const html = render({ status: 'countdown', remainingSeconds: 2, ...target });
   for (const text of ['>2<', '合成窗口', '取消', '备用旁白']) expect(html).toContain(text);
-  expect(html).not.toContain('完成入轨');
+  expect(html).not.toContain('完成录制');
   expect(render({ status: 'idle' })).toBe('');
 });
 it('录制显示计时、当前句、折叠开关与三个操作，只在旁白区间内提词', () => {
@@ -42,7 +42,7 @@ it('录制显示计时、当前句、折叠开关与三个操作，只在旁白�
       '合成窗口',
       '备用旁白',
       '收起提词',
-      '完成入轨',
+      '完成录制',
       '重拍',
       '取消',
       '⌘⇧.',

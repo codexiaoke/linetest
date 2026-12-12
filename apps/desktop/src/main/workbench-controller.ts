@@ -24,6 +24,7 @@ import {
   type AgentChannelAvailability,
   type AppConfig,
   type AppUpdateState,
+  type CustomSceneRuntime,
   type DesktopRequest,
   type DirectorSkillsState,
   type ExportPreset,
@@ -1353,7 +1354,7 @@ export class WorkbenchHostController {
     const editor = this.current?.editor;
     if (!editor || this.closed) throw new Error('请先打开作品');
     const view = editor.view();
-    let runtime: 'svg' | 'canvas2d' | 'three' | undefined;
+    let runtime: CustomSceneRuntime | undefined;
     for (const track of view.work.tracks) {
       for (const clip of track.clips) {
         for (const take of clip.takes) {
@@ -1394,7 +1395,7 @@ export class WorkbenchHostController {
     const editor = this.current?.editor;
     if (!editor || this.closed) throw new Error('请先打开作品');
     const work = editor.repo.work;
-    let runtime: 'svg' | 'canvas2d' | 'three' | undefined;
+    let runtime: CustomSceneRuntime | undefined;
     for (const track of work.tracks) {
       for (const clip of track.clips) {
         const matched = clip.takes.find(

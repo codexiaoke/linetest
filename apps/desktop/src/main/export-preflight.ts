@@ -2,6 +2,7 @@ import { statSync } from 'node:fs';
 import {
   ExportPreflightSchema,
   type AspectRatio,
+  type CustomSceneRuntime,
   type ExportPreflight,
   type ExportPreflightIssue,
   type WorkDocument,
@@ -47,7 +48,7 @@ export async function runExportPreflight(
 ): Promise<ExportPreflight> {
   const issues: ExportPreflightIssue[] = [];
   const activeAssetIds = new Set<string>();
-  const customSceneRuntimes = new Map<string, 'svg' | 'canvas2d' | 'three'>();
+  const customSceneRuntimes = new Map<string, CustomSceneRuntime>();
 
   for (const track of work.tracks) {
     for (const clip of track.clips) {

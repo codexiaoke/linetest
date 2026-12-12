@@ -62,8 +62,8 @@ export const MediaPayloadSchema = z
         Number.isSafeInteger(loopOffsetTicks + loopOffsetCarryTicks)),
     { path: ['loopOffsetCarryTicks'], message: '循环相位的累计偏移必须是安全整数刻度' },
   );
-/** 自定义画面支持的确定性渲染运行时：纯 SVG、Canvas 2D 与 Three.js (WebGL2)。 */
-export const CustomSceneRuntimeSchema = z.enum(['svg', 'canvas2d', 'three']);
+/** 自定义画面的确定性运行时，html 表示由宿主净化并合成的 HTML/CSS 界面复刻。 */
+export const CustomSceneRuntimeSchema = z.enum(['svg', 'canvas2d', 'three', 'html']);
 /** 自定义组件可经提案暂存，已保存作品另行拒绝任何暂存路径。 */
 export const CustomSceneSchema = z.strictObject({
   kind: z.literal('custom_scene'),

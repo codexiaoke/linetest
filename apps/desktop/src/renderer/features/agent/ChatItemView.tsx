@@ -1,4 +1,6 @@
 import { Disclosure, Select } from '../../shared/ui';
+import type { ReviewView } from './review-labels';
+import { formatToolCallDisplay } from './turn-timeline';
 import type { ChatItemViewModel } from './card-responses';
 import { UserRequestCardView } from './UserRequestCardView';
 import type { Send, WorkView } from '../../shared/model';
@@ -31,7 +33,7 @@ export function ChatItemView({
   send,
   previewId,
   assets = [],
-  clipTitles,
+  view,
   batchAccepting = false,
 }: {
   item: ChatItemViewModel;
@@ -39,7 +41,7 @@ export function ChatItemView({
   send: Send;
   previewId: string | undefined;
   assets?: WorkView['work']['assets'];
-  clipTitles?: ReadonlyMap<string, string> | undefined;
+  view?: ReviewView;
   batchAccepting?: boolean;
 }) {
   switch (item.kind) {
@@ -66,7 +68,7 @@ export function ChatItemView({
         </div>
       );
     case 'tool_call':
-      return <p className={s.messageText}>{item.title}</p>;
+      return <p className={s.messageText}>{formatToolCallDisplay(item, view).label}</p>;
     case 'plan':
       return (
         <div className={s.thoughtBlock}>
@@ -95,7 +97,7 @@ export function ChatItemView({
           card={item.card}
           previewId={previewId}
           send={send}
-          clipTitles={clipTitles}
+          view={view}
           batchAccepting={batchAccepting}
         />
       );

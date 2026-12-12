@@ -3,7 +3,7 @@ import s from './WorkLogGroup.module.css';
 
 const STAGES = [
   {
-    label: '摸底',
+    label: '准备',
     tools: [
       'read_skill',
       'get_work_outline',
@@ -19,7 +19,7 @@ const STAGES = [
     ],
   },
   {
-    label: '骨架',
+    label: '剪辑',
     tools: [
       'propose_auto_edit.storyboard_draft',
       'propose_timeline_edit',
@@ -44,9 +44,9 @@ const STAGES = [
     ],
   },
   { label: '配音', tools: ['propose_narration.synthesize', 'propose_narration.align'] },
-  { label: '混音', tools: ['propose_auto_edit.audio_package'] },
+  { label: '调音', tools: ['propose_auto_edit.audio_package'] },
   {
-    label: '自检',
+    label: '检查',
     tools: ['preview.frames', 'preview.storyboard', 'preview.video', 'export.preflight'],
   },
 ];
@@ -54,10 +54,10 @@ const STAGES = [
 type StageStatus = 'unseen' | 'active' | 'completed' | 'failed' | 'interrupted';
 
 const STATUS_LABELS: Record<StageStatus, string> = {
-  unseen: '未调用',
+  unseen: '未开始',
   active: '进行中',
   completed: '已完成',
-  failed: '有失败',
+  failed: '有步骤失败',
   interrupted: '未完成',
 };
 

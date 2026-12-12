@@ -8,6 +8,7 @@ import {
   groupTimelineBlocks,
   type ChatMessageView,
 } from '../turn-timeline';
+import { fixture } from '../../../shared/testing';
 import { WorkLogGroup } from '../WorkLogGroup';
 
 describe('turn-timeline & WorkLogGroup', () => {
@@ -128,7 +129,25 @@ describe('turn-timeline & WorkLogGroup', () => {
     expect(collapsedHtml).not.toContain('Guardian Review');
 
     // 展开态下渲染“过程说明 + 分组工具头（已查看作品大纲、已检查 2 个片段）+ 缩进子项”。
-    const runningBlocks = groupTimelineBlocks(messages, true);
+    const { view } = fixture('base');
+    if (view.status === 'empty') throw Error();
+    const first = view.work.tracks[0]?.clips[0];
+    if (!first) throw Error();
+    const tracks = view.work.tracks.map((t) =>
+      t.kind !== 'main'
+        ? t
+        : {
+            ...t,
+            clips: [
+              { ...first, id: 'scene-3-queue', title: '限流缓冲队列' },
+              { ...first, id: 'scene-5-bench', title: '测试结果' },
+            ],
+          },
+    );
+    const runningBlocks = groupTimelineBlocks(messages, true, {
+      ...view,
+      work: { ...view.work, tracks },
+    });
     const runningTurn = runningBlocks[1];
     expect(runningTurn?.kind).toBe('agent_turn');
     if (runningTurn?.kind !== 'agent_turn') return;
@@ -137,8 +156,10 @@ describe('turn-timeline & WorkLogGroup', () => {
     expect(expandedHtml).toContain('我会重新读取当前时间线，核对六段的时长和旁白。');
     expect(expandedHtml).toContain('已查看作品大纲、已检查 2 个片段');
     expect(expandedHtml).toContain('已查看作品大纲');
-    expect(expandedHtml).toContain('已检查片段 scene-3-queue');
-    expect(expandedHtml).toContain('已检查片段 scene-5-bench');
+    expect(expandedHtml).toContain('已查看「限流缓冲队列」 0:00–0:04');
+    expect(expandedHtml).toContain('已查看「测试结果」 0:00–0:04');
+    expect(expandedHtml).toMatch(/aria-expanded="false"[^>]*>[^]*?技术详情/);
+    expect(expandedHtml).not.toMatch(/scene-3-queue|scene-5-bench|输入参数|返回结果|<pre/);
     expect(expandedHtml).not.toContain('Guardian Review');
     expect(expandedHtml).not.toContain('data-variant="subtle"');
   });
@@ -217,8 +238,8 @@ it.each([
   ['request_from_user', { kind: 'pick_files' }, '请你选素材', '请你选素材'],
   ['request_from_user', { kind: 'record_voice' }, '请你录口播', '请你录口播'],
   ['request_from_user', { kind: 'transcribe_consent' }, '请你确认云端识别', '请你确认云端识别'],
-  ['inspect_clip', { path: 'scenes/test.ts' }, '读取自定义画面源码', '读取自定义画面源码'],
-  ['propose_narration', { mode: 'synthesize' }, '合成旁白配音', '合成旁白配音'],
+  ['inspect_clip', { path: 'scenes/test.ts' }, '查看自定义画面', '查看自定义画面'],
+  ['propose_narration', { mode: 'synthesize' }, '为旁白配音', '为旁白配音'],
   ['propose_auto_edit', { kind: 'audio_package' }, '生成底乐与微音效提案', '提交底乐与微音效提案'],
   ['propose_scene', { kind: 'template' }, '生成高光画面模板提案', '提交高光画面模板提案'],
   [
@@ -227,7 +248,7 @@ it.each([
     '生成 9:16 竖屏重排提案',
     '提交 9:16 竖屏重排提案',
   ],
-  ['propose_auto_edit', { kind: 'silent_pacing' }, '生成静音字幕排时提案', '提交静音字幕排时提案'],
+  ['propose_auto_edit', { kind: 'silent_pacing' }, '安排静音字幕的显示时间', '提交字幕时间调整'],
   [
     'propose_auto_edit',
     { kind: 'trim_capture_idles' },
@@ -253,12 +274,12 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
   const [running] = groupTimelineBlocks(messages, true);
   if (running?.kind !== 'agent_turn') throw new Error('缺少进行中的回合');
   expect(deriveDirectorStages(running)).toEqual([
-    { label: '摸底', status: 'completed' },
-    { label: '骨架', status: 'completed' },
+    { label: '准备', status: 'completed' },
+    { label: '剪辑', status: 'completed' },
     { label: '画面', status: 'failed' },
     { label: '配音', status: 'active' },
-    { label: '混音', status: 'unseen' },
-    { label: '自检', status: 'completed' },
+    { label: '调音', status: 'unseen' },
+    { label: '检查', status: 'completed' },
   ]);
   const liveHtml = renderToStaticMarkup(<WorkLogGroup turn={running} showDirectorStages />);
   expect(liveHtml).toContain('处理中 1 项');
@@ -285,8 +306,8 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
   if (done?.kind !== 'agent_turn') throw new Error('缺少完成的回合');
   const html = renderToStaticMarkup(<WorkLogGroup turn={done} showDirectorStages />);
   expect(html).toContain('导演制作进度');
-  expect(html).toContain('5 混音 · 已完成');
-  expect(html).toContain('6 自检 · 未调用');
+  expect(html).toContain('5 调音 · 已完成');
+  expect(html).toContain('6 检查 · 未开始');
   expect(html).toContain('aria-expanded="false"');
 
   const [single] = groupTimelineBlocks(
@@ -306,7 +327,7 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
     videoTool('propose_scene', 'completed', { kind: 'refresh_templates' }),
   );
   expect(refreshDisplay.toolKey).toBe('propose_scene.refresh_templates');
-  expect(refreshDisplay.label).toBe('已提议刷新模板运行时');
+  expect(refreshDisplay.label).toBe('已提交画面模板更新');
   const [refreshTurn] = groupTimelineBlocks(
     [
       {
@@ -323,3 +344,87 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
   if (refreshTurn?.kind !== 'agent_turn') throw new Error('缺少刷新回合');
   expect(deriveDirectorStages(refreshTurn)[2]).toEqual({ label: '画面', status: 'completed' });
 });
+
+it.each([
+  ['get_work_outline', { includeAssets: true }],
+  ['inspect_clip', { clipId: 'private-clip' }],
+  ['inspect_clip', { clipId: 'private-clip', includeProvenance: true }],
+  ['inspect_clip', { path: 'scenes/.staging/private-file.ts' }],
+  ['inspect_asset', { assetId: 'private-asset' }],
+  ['inspect_asset', { assetId: 'private-asset', frameAtSec: [1] }],
+  ['search_assets', { query: 'private-query' }],
+  ['read_skill', { name: 'private-skill' }],
+  ['preview', { mode: 'frames', frameIndices: [5] }],
+  ['preview', { mode: 'storyboard', clipId: 'private-clip' }],
+  ['preview', { mode: 'video' }],
+  ['propose_timeline_edit', { commands: [{ type: 'remove_clip', clipId: 'private-clip' }] }],
+  ['propose_scene', { kind: 'primitive', clipId: 'private-clip' }],
+  ['propose_scene', { kind: 'refresh_templates', clipIds: ['private-clip'] }],
+  ['propose_custom_scene', { fileName: 'private-file.ts' }],
+  ['propose_narration', { mode: 'text', clipId: 'private-clip' }],
+  ['propose_narration', { mode: 'align', clipId: 'private-clip' }],
+  ['propose_narration', { mode: 'synthesize', clipIds: ['private-clip', 'private-other'] }],
+  ['propose_auto_edit', { kind: 'vlog_montage', assetIds: ['private-asset'] }],
+  ['propose_auto_edit', { kind: 'talking_head_cut', assetId: 'private-asset' }],
+  ['propose_auto_edit', { kind: 'storyboard_draft' }],
+  ['add_media', { source: 'plugin', assetId: 'private-asset' }],
+  ['add_media', { source: 'generate' }],
+  ['withdraw_change_card', { cardId: 'ab12cd34-private-card' }],
+  ['export', { kind: 'preflight' }],
+  ['export', { kind: 'subtitles', format: 'vtt' }],
+  ['export', { kind: 'video' }],
+  ['search_media_library', { query: 'private-asset' }],
+  ['search_stock_media', { query: 'private-asset' }],
+] as const)('%s 的各状态只显示中文摘要', (name, args) => {
+  for (const status of ['pending', 'in_progress', 'completed', 'failed'] as const) {
+    const { label } = formatToolCallDisplay(videoTool(name, status, args));
+    expect(label).toMatch(/[一-龥]/);
+    expect(label).not.toMatch(/private-|\.staging|take|\w+_\w+/i);
+    if (name === 'withdraw_change_card') expect(label).toContain('#ab12cd34');
+  }
+});
+
+it('日志用解析后的位置、片名、素材文件名和配音段数说明工作', () => {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw Error();
+  const assets = [
+    {
+      id: 'private-asset',
+      sha256: 'a'.repeat(64),
+      kind: 'video',
+      location: { kind: 'external', path: 'C:\\private-path\\采访.mp4' },
+      licenseStatus: 'owned',
+    },
+  ] as const;
+  const display = (name: string, args: Record<string, unknown>) =>
+    formatToolCallDisplay(videoTool(name, 'in_progress', args), {
+      ...view,
+      work: { ...view.work, assets },
+    }).label;
+  expect(display('inspect_asset', { assetId: 'private-asset' })).toBe('正在看素材「采访.mp4」');
+  expect(display('inspect_clip', { clipId: 'intro' })).toBe('正在查看「说明卡」 0:00–0:04');
+  expect(display('preview', { mode: 'storyboard', clipId: 'intro' })).toBe(
+    '正在预览「说明卡」 0:00–0:04',
+  );
+  expect(display('preview', { mode: 'storyboard', startSec: 13, endSec: 20 })).toBe(
+    '正在预览0:13–0:20 的画面',
+  );
+  expect(display('propose_narration', { mode: 'synthesize', clipIds: ['intro'] })).toBe(
+    '正在为「说明卡」配音 · 0:00–0:04',
+  );
+  expect(
+    display('propose_narration', { mode: 'synthesize', clipIds: ['intro', 'private-clip'] }),
+  ).toBe('正在为 2 段旁白配音');
+});
+
+it.each(['read', 'edit', 'move', 'delete', 'execute', 'search', 'other'])(
+  '外部工具 %s 不直接展示命令或路径',
+  (toolKind) => {
+    const item = {
+      ...videoTool('private-name', 'completed', { command: 'add_clip' }),
+      toolKind,
+      locations: ['scenes/.staging/file.ts'],
+    };
+    expect(formatToolCallDisplay(item).label).not.toMatch(/private-|\.staging|add_clip/);
+  },
+);

@@ -1,354 +1,30 @@
 import { useState } from 'react';
-import {
-  formatShortCardId,
-  SCENE_TEMPLATE_CATALOG,
-  TICKS_PER_SECOND,
-  WORK_VISUAL_THEME_PRESETS,
-} from '@linetest/contracts';
+import { formatShortCardId } from '@linetest/contracts';
+import { cardSummary, describeCommands, type CommandPresentation } from './describe-command';
+import { displayName, optionLabel, type ReviewView } from './review-labels';
 import {
   AlertCircleIcon,
   ArrowRight01Icon,
   Cancel01Icon,
   EyeIcon,
-  FileScriptIcon,
   SparklesIcon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { Badge, Button, Icon, Select, Slider, Switch } from '../../shared/ui';
-import { TRANSITIONS, type Send } from '../../shared/model';
+import type { Send } from '../../shared/model';
 import { tuneCard, type Card } from './card-responses';
 import m from './ModificationCardView.module.css';
 
 const STATUS_LABELS = {
   pending: '待审阅',
-  blocked_by_lock: '定稿锁拦截',
+  blocked_by_lock: '涉及已定稿内容',
   accepted: '已接受',
   rejected: '已拒绝',
   superseded: '已被取代',
   withdrawn: '已撤回',
 } as const;
 
-const TRANSITION_LABELS = {
-  ...TRANSITIONS,
-  fade: '交叉叠化',
-  push: '推移',
-  slide: '滑入',
-};
-
-const EFFECT_LABELS = {
-  color_grade: '电影调色',
-  zoom: '局部缩放',
-  focus: '聚光高亮',
-  privacy: '隐私打码',
-  cursor: '光标平滑',
-  gain: '音量增益',
-};
-
-export interface CommandPresentation {
-  group: string;
-  tag: string;
-  tone?: 'add' | 'remove' | 'accent';
-  /** 核心动作描述：排在片段标题之前且不加省略号截断，窄右栏下始终完整可读。 */
-  action?: string;
-  /** 涉及的目标对象（如片段标题或轨道），空间不足时单行省略并在 title 中保留完整文本。 */
-  target: string;
-  /** 紧凑右对齐元信息（如时间区间、画幅、色值等短标记）。 */
-  detail?: string;
-  /** 独立换行的次级说明（如模板 take 名称、候选/特效 ID、播放与混音细节），不挤占主行宽度。 */
-  subDetail?: string;
-}
-
-function formatSec(ticks: number): string {
-  const sec = ticks / TICKS_PER_SECOND;
-  if (Math.abs(sec - Math.round(sec)) < 0.005) return `${Math.round(sec)}.0s`;
-  return `${sec.toFixed(2).replace(/0$/, '')}s`;
-}
-
-function formatRange(startTick: number, endTick: number): string {
-  return `${formatSec(startTick)}–${formatSec(endTick)}`;
-}
-
-/** 将结构化剪辑命令转换为创作者可读的中文摘要与时间刻度（秒）。 */
-export function describeCommand(
-  cmd: Card['commands'][number],
-  clipTitles?: ReadonlyMap<string, string>,
-): CommandPresentation {
-  const clipName = (id: string) => clipTitles?.get(id) ?? id;
-  switch (cmd.type) {
-    case 'add_clip':
-      return {
-        group: '新增片段',
-        tag: '新增',
-        tone: 'add',
-        target: cmd.clip.title || cmd.clip.id,
-        detail: formatRange(cmd.clip.range.startTick, cmd.clip.range.endTick),
-      };
-    case 'remove_clip':
-      return {
-        group: '删除片段',
-        tag: '删除',
-        tone: 'remove',
-        target: clipName(cmd.clipId),
-      };
-    case 'move_clip':
-      return {
-        group: '移动',
-        tag: '移动',
-        target: clipName(cmd.clipId),
-        detail: `→ ${formatSec(cmd.startTick)}`,
-      };
-    case 'trim_clip':
-      return {
-        group: '裁切',
-        tag: '裁切',
-        tone: 'accent',
-        target: clipName(cmd.clipId),
-        detail: formatRange(cmd.range.startTick, cmd.range.endTick),
-      };
-    case 'split_clip':
-      return {
-        group: '拆分',
-        tag: '拆分',
-        tone: 'accent',
-        target: clipName(cmd.clipId),
-        detail: `@ ${formatSec(cmd.atTick)}`,
-      };
-    case 'set_aspect_ratio':
-      return {
-        group: '画幅',
-        tag: '画幅',
-        tone: 'accent',
-        action: `切换为 ${cmd.aspectRatio}`,
-        target: '',
-      };
-    case 'set_visual_theme':
-      return {
-        group: '成片风格',
-        tag: '风格',
-        tone: 'accent',
-        target:
-          '成片风格 · ' +
-          (WORK_VISUAL_THEME_PRESETS.find((p) => p.id === cmd.visualTheme.presetId)?.label ??
-            '自定义配色'),
-        ...(!cmd.visualTheme.presetId && { detail: cmd.visualTheme.background }),
-      };
-    case 'add_take':
-      return {
-        group: '新候选',
-        tag: '新候选',
-        tone: 'add',
-        action: '新增候选',
-        target: `片段 ${clipName(cmd.clipId)}`,
-        subDetail: cmd.take.label,
-      };
-    case 'switch_take':
-      return {
-        group: '切换候选',
-        tag: '切换候选',
-        tone: 'accent',
-        target: clipName(cmd.clipId),
-        subDetail: cmd.takeId,
-      };
-    case 'remove_take':
-      return {
-        group: '删候选',
-        tag: '删候选',
-        tone: 'remove',
-        target: clipName(cmd.clipId),
-        subDetail: cmd.takeId,
-      };
-    case 'set_anchor':
-      return {
-        group: '锚点',
-        tag: '锚点',
-        target: clipName(cmd.clipId),
-        detail: cmd.anchor ? '已绑定' : '清除',
-      };
-    case 'set_transform':
-      return {
-        group: '构图',
-        tag: '构图',
-        target: clipName(cmd.clipId),
-        detail: cmd.aspectRatio,
-      };
-    case 'add_effect':
-    case 'update_effect': {
-      const { effect } = cmd;
-      const label =
-        effect.kind === 'annotation'
-          ? {
-              circle: '圈注',
-              underline: '下划线',
-              leader: '指示线',
-              highlighter: '荧光笔',
-              brace: '花括号',
-              stamp: '印章',
-            }[effect.shape]
-          : EFFECT_LABELS[effect.kind];
-      const adding = cmd.type === 'add_effect';
-      return {
-        group: '特效',
-        tag: adding ? '特效' : '改特效',
-        tone: adding ? 'add' : 'accent',
-        action: label,
-        target: clipName(cmd.clipId),
-        detail: formatRange(effect.range.startTick, effect.range.endTick),
-      };
-    }
-    case 'remove_effect':
-      return {
-        group: '特效',
-        tag: '删特效',
-        tone: 'remove',
-        target: clipName(cmd.clipId),
-        subDetail: cmd.effectId,
-      };
-    case 'add_transition':
-    case 'update_transition': {
-      const t = cmd.transition;
-      const adding = cmd.type === 'add_transition';
-      const direction =
-        t.direction && ['push', 'slide', 'wipe'].includes(t.kind)
-          ? { left: '向左', right: '向右', up: '向上', down: '向下' }[t.direction]
-          : '';
-      return {
-        group: '转场',
-        tag: adding ? '转场' : '改转场',
-        tone: adding ? 'add' : 'accent',
-        action: `${direction}${TRANSITION_LABELS[t.kind]}`,
-        target: `${clipName(t.fromClipId)} → ${clipName(t.toClipId)}`,
-        detail: formatSec(t.durationTicks),
-      };
-    }
-    case 'remove_transition':
-      return {
-        group: '转场',
-        tag: '删转场',
-        tone: 'remove',
-        target: cmd.transitionId,
-      };
-    case 'update_primitive':
-      return {
-        group: '画面元素',
-        tag: '原语',
-        tone: 'accent',
-        target: clipName(cmd.clipId),
-        subDetail: cmd.object.id,
-      };
-    case 'add_annotation':
-      return {
-        group: '批注',
-        tag: '批注',
-        tone: 'add',
-        target: cmd.annotation.text,
-      };
-    case 'update_annotation':
-      return {
-        group: '批注',
-        tag: '改批注',
-        tone: 'accent',
-        target: cmd.annotation.text,
-      };
-    case 'add_track':
-      return {
-        group: '轨道',
-        tag: '增轨道',
-        tone: 'add',
-        target: cmd.track.title || cmd.track.id,
-        detail: cmd.track.kind,
-      };
-    case 'set_track_audio': {
-      const changes: string[] = [];
-      if (cmd.muted !== undefined) changes.push(cmd.muted ? '静音' : '取消静音');
-      if (cmd.solo !== undefined) changes.push(cmd.solo ? '独奏' : '取消独奏');
-      if (cmd.gainDb !== undefined) changes.push(`${cmd.gainDb} dB`);
-      return {
-        group: '声音',
-        tag: '轨道混音',
-        target: cmd.trackId,
-        ...(changes.length > 0 && { subDetail: changes.join(' · ') }),
-      };
-    }
-    case 'set_audio_mix':
-      return {
-        group: '声音',
-        tag: '作品混音',
-        action: cmd.audioMix.duckingEnabled
-          ? `启用人声闪避 · ${cmd.audioMix.duckingGainDb} dB`
-          : '关闭人声闪避',
-        target: '',
-      };
-    case 'set_pronunciation_dict':
-      return {
-        group: '声音',
-        tag: '读音词典',
-        target: `${cmd.rules.length} 条规则`,
-      };
-    case 'set_media_playback': {
-      const { playback } = cmd;
-      let detail = '恢复默认播放';
-      if (playback?.mode === 'freeze') detail = `定格 · 源帧 ${playback.sourceFrame}`;
-      else if (playback?.mode === 'play') {
-        const parts = [`${playback.speed} 倍速`];
-        if (playback.reverse) parts.push('倒放');
-        if (playback.loop) parts.push('循环');
-        detail = parts.join(' · ');
-      }
-      return {
-        group: '媒体播放',
-        tag: '播放设置',
-        target: clipName(cmd.clipId),
-        subDetail: detail,
-      };
-    }
-  }
-}
-
-function matchSceneTemplateFromPath(path: string) {
-  const fileName = path.split('/').at(-1) ?? '';
-  return SCENE_TEMPLATE_CATALOG.find((meta) => fileName.startsWith(`${meta.id}-`));
-}
-
-/**
- * 将修改卡的命令序列转译为面向创作者的变更明细：
- * 成对的模板原位替换（add_take + switch_take）合并为一条结构化说明，
- * 核心动作「新增模板 take 并切换」置于首行永不截断，片段标题独立截断，模板 take 名称换行展示为次级文字。
- */
-export function describeCommands(
-  commands: readonly Card['commands'][number][],
-  clipTitles?: ReadonlyMap<string, string>,
-): CommandPresentation[] {
-  const clipName = (id: string) => clipTitles?.get(id) ?? id;
-  const rows: CommandPresentation[] = [];
-  for (let i = 0; i < commands.length; i += 1) {
-    const cmd = commands[i];
-    if (!cmd) continue;
-    const next = commands[i + 1];
-    if (
-      cmd.type === 'add_take' &&
-      next?.type === 'switch_take' &&
-      next.clipId === cmd.clipId &&
-      next.takeId === cmd.take.id &&
-      cmd.take.payload.kind === 'custom_scene'
-    ) {
-      const template = matchSceneTemplateFromPath(cmd.take.payload.path);
-      if (template) {
-        rows.push({
-          group: '替换模板',
-          tag: '替换模板',
-          tone: 'accent',
-          action: '新增模板 take 并切换',
-          target: `片段 ${clipName(cmd.clipId)}`,
-          subDetail: cmd.take.label || template.label,
-        });
-        i += 1;
-        continue;
-      }
-    }
-    rows.push(describeCommand(cmd, clipTitles));
-  }
-  return rows;
-}
+const CARD_HINT = '修改卡编号，可以在对话里提到它';
 
 function summarizeCommandGroups(items: readonly CommandPresentation[]) {
   const counts = new Map<string, number>();
@@ -360,84 +36,65 @@ function summarizeCommandGroups(items: readonly CommandPresentation[]) {
 
 function CommandDetailBody({
   described,
-  stagingScenePaths,
+  card,
 }: {
   described: readonly CommandPresentation[];
-  stagingScenePaths: readonly string[];
+  card: Card;
 }) {
+  const [technical, setTechnical] = useState(false);
   return (
-    <div className={m.commandList} role="list">
-      {described.map((row, idx) => (
-        <div
-          key={idx}
-          className={m.commandRow}
-          data-stacked={row.action || row.subDetail ? 'true' : undefined}
-          role="listitem"
-        >
-          <div className={m.cmdPrimary}>
-            <span className={m.cmdTag} data-kind={row.tone}>
-              {row.tag}
-            </span>
-            {row.action ? (
-              <span className={m.cmdAction}>{row.action}</span>
-            ) : (
-              <span className={m.cmdTarget} title={row.target}>
-                {row.target}
+    <div>
+      <div className={m.commandList} role="list">
+        {described.map((row, idx) => (
+          <div key={idx} className={m.commandRow} role="listitem">
+            <div className={m.cmdPrimary}>
+              <span className={m.cmdTag} data-kind={row.tone}>
+                {row.group}
               </span>
-            )}
-            {row.detail && (
-              <span className={m.cmdDetail} title={row.detail}>
-                {row.detail}
-              </span>
-            )}
+              <span className={m.cmdAction}>{row.text}</span>
+            </div>
+            {row.detail && <div className={m.cmdSubDetail}>{row.detail}</div>}
           </div>
-          {row.action && row.target && (
-            <div className={m.cmdTargetLine} title={row.target}>
-              {row.target}
-            </div>
-          )}
-          {row.subDetail && (
-            <div className={m.cmdSubDetail} title={row.subDetail}>
-              {row.subDetail}
-            </div>
-          )}
-        </div>
-      ))}
-      {stagingScenePaths.length > 0 && (
-        <div className={m.stagingList}>
-          {stagingScenePaths.map((path) => (
-            <code key={path} className={m.stagingPath} title={path}>
-              <Icon icon={FileScriptIcon} size={11} />
-              <span className={m.stagingPathText}>{path}</span>
-            </code>
-          ))}
-        </div>
-      )}
+        ))}
+        {card.stagingScenePaths.length > 0 && (
+          <div className={m.cmdSubDetail}>
+            {card.stagingScenePaths.length === 1
+              ? '新建一个画面'
+              : `新建 ${card.stagingScenePaths.length} 个画面`}
+          </div>
+        )}
+      </div>
+      <Button
+        size="xs"
+        variant="ghost"
+        className={m.detailsToggle}
+        aria-expanded={technical}
+        onClick={() => setTechnical((open) => !open)}
+      >
+        <span className={m.chevron} aria-hidden="true">
+          <Icon icon={ArrowRight01Icon} size={12} />
+        </span>
+        技术详情
+      </Button>
+      {technical && <pre className={m.technical}>{JSON.stringify(card, null, 2)}</pre>}
     </div>
   );
 }
 
 /** 单条已处理、被取代或已撤回修改卡的紧凑单行条目：默认仅占一行，点开可回查具体变更明细。 */
-function CompactSettledCardRow({
-  card,
-  clipTitles,
-}: {
-  card: Card;
-  clipTitles?: ReadonlyMap<string, string> | undefined;
-}) {
+function CompactSettledCardRow({ card, view }: { card: Card; view?: ReviewView }) {
   const [open, setOpen] = useState(false);
-  const described = describeCommands(card.commands, clipTitles);
+  const described = describeCommands(card.commands, view);
   const shortId = formatShortCardId(card.cardId);
+  const summary = cardSummary(card, view);
 
   if (card.status === 'superseded' || card.status === 'withdrawn') {
-    const headline =
-      card.status === 'superseded'
-        ? card.supersededByCardId
-          ? `${shortId} 已被 ${formatShortCardId(card.supersededByCardId)} 取代`
-          : `${shortId} 已被取代`
-        : card.withdrawnReason
-          ? `${shortId} 已撤回：${card.withdrawnReason}`
-          : `${shortId} 已撤回`;
+    const reason = displayName(card.withdrawnReason);
+    let headline: string = STATUS_LABELS[card.status];
+    if (card.status === 'superseded' && card.supersededByCardId) {
+      headline = `已被 ${formatShortCardId(card.supersededByCardId)} 取代`;
+    }
+    if (card.status === 'withdrawn' && reason) headline = `已撤回：${reason}`;
     return (
       <article className={m.compactRow} data-status={card.status}>
         <Button
@@ -450,18 +107,21 @@ function CompactSettledCardRow({
           <span className={m.compactIcon} data-status={card.status} aria-hidden="true">
             <Icon icon={Cancel01Icon} size={12} />
           </span>
-          <span className={m.compactSummary} title={`${headline} · ${card.summary}`}>
+          <span className={m.compactSummary} title={`${headline} · ${summary}`}>
             {headline}
           </span>
+          <code className={m.compactShortId} title={CARD_HINT}>
+            {shortId}
+          </code>
           <span className={m.chevron} aria-hidden="true">
             <Icon icon={ArrowRight01Icon} size={11} />
           </span>
         </Button>
         {open && (
           <div className={m.invalidatedDetail}>
-            <div className={m.invalidatedSummary}>原提案：{card.summary}</div>
+            <div className={m.invalidatedSummary}>原提案：{summary}</div>
             {(described.length > 0 || card.stagingScenePaths.length > 0) && (
-              <CommandDetailBody described={described} stagingScenePaths={card.stagingScenePaths} />
+              <CommandDetailBody described={described} card={card} />
             )}
           </div>
         )}
@@ -482,20 +142,20 @@ function CompactSettledCardRow({
         <span className={m.compactIcon} data-status={card.status} aria-hidden="true">
           <Icon icon={accepted ? Tick02Icon : Cancel01Icon} size={12} />
         </span>
-        <code className={m.compactShortId} title={card.cardId}>
-          {shortId}
-        </code>
-        <span className={m.compactSummary} title={card.summary}>
-          {card.summary}
+        <span className={m.compactSummary} title={summary}>
+          {summary}
         </span>
         {described.length > 0 && <span className={m.compactCount}>{described.length} 项</span>}
         <span className={m.compactStatus}>{STATUS_LABELS[card.status]}</span>
+        <code className={m.compactShortId} title={CARD_HINT}>
+          {shortId}
+        </code>
         <span className={m.chevron} aria-hidden="true">
           <Icon icon={ArrowRight01Icon} size={11} />
         </span>
       </Button>
       {open && (described.length > 0 || card.stagingScenePaths.length > 0) && (
-        <CommandDetailBody described={described} stagingScenePaths={card.stagingScenePaths} />
+        <CommandDetailBody described={described} card={card} />
       )}
     </article>
   );
@@ -507,10 +167,10 @@ function CompactSettledCardRow({
  */
 export function SettledModificationsGroup({
   cards,
-  clipTitles,
+  view,
 }: {
   cards: readonly Card[];
-  clipTitles?: ReadonlyMap<string, string> | undefined;
+  view?: ReviewView;
 }) {
   const [expanded, setExpanded] = useState(false);
   if (cards.length === 0) return null;
@@ -523,7 +183,7 @@ export function SettledModificationsGroup({
   if (cards.length === 1 && cards[0]) {
     const only = cards[0];
     const prefix = only.status === 'accepted' ? '已应用修改' : '已拒绝修改';
-    label = `${prefix}：${only.summary}`;
+    label = `${prefix}：${cardSummary(only, view)}`;
   } else if (rejectedCount === 0) {
     label = `已应用 ${acceptedCount} 项修改`;
   } else if (acceptedCount === 0) {
@@ -557,7 +217,7 @@ export function SettledModificationsGroup({
       {expanded && (
         <div className={m.settledList}>
           {cards.map((card) => (
-            <CompactSettledCardRow key={card.cardId} card={card} clipTitles={clipTitles} />
+            <CompactSettledCardRow key={card.cardId} card={card} view={view} />
           ))}
         </div>
       )}
@@ -567,20 +227,20 @@ export function SettledModificationsGroup({
 
 /**
  * 修改提案卡：
- * - 待审阅 / 定稿锁拦截：以瘦身卡片呈现（短 ID、摘要与状态同行，变更明细与暂存路径收在折叠区内，保留试看、调参与审批）；
+ * - 待审阅 / 定稿锁拦截：以瘦身卡片呈现（短 ID、摘要与状态同行，变更明细可展开，原始命令和暂存路径仅在技术详情中显示，保留试看、调参与审批）；
  * - 已接受 / 已拒绝 / 已被取代 / 已撤回：压为紧凑单行条目，默认不占聊天流版面，不显示审批按钮，点开可随时回查明细。
  */
 export function ModificationCardView({
   card,
   send,
   previewId,
-  clipTitles,
+  view,
   batchAccepting = false,
 }: {
   card: Card;
   send: Send;
   previewId: string | undefined;
-  clipTitles?: ReadonlyMap<string, string> | undefined;
+  view?: ReviewView;
   batchAccepting?: boolean;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -589,10 +249,10 @@ export function ModificationCardView({
   const preview = card.cardId === previewId;
 
   if (!pending && !blocked) {
-    return <CompactSettledCardRow card={card} clipTitles={clipTitles} />;
+    return <CompactSettledCardRow card={card} view={view} />;
   }
 
-  const described = describeCommands(card.commands, clipTitles);
+  const described = describeCommands(card.commands, view);
   const groups = summarizeCommandGroups(described);
   const shortId = formatShortCardId(card.cardId);
 
@@ -607,12 +267,14 @@ export function ModificationCardView({
       <header className={m.head}>
         <span className={m.headTitle}>
           <Icon icon={blocked ? AlertCircleIcon : SparklesIcon} size={13} />
-          <code className={m.shortId} title={card.cardId}>
+          <strong className={m.summary}>{cardSummary(card, view)}</strong>
+        </span>
+        <span className={m.headMeta}>
+          <code className={m.shortId} title={CARD_HINT}>
             {shortId}
           </code>
-          <strong className={m.summary}>{card.summary}</strong>
+          <Badge tone={badgeTone}>{badgeText}</Badge>
         </span>
-        <Badge tone={badgeTone}>{badgeText}</Badge>
       </header>
 
       {blocked && (
@@ -641,48 +303,58 @@ export function ModificationCardView({
               </span>
             )}
           </Button>
-          {detailsOpen && (
-            <CommandDetailBody described={described} stagingScenePaths={card.stagingScenePaths} />
-          )}
+          {detailsOpen && <CommandDetailBody described={described} card={card} />}
         </div>
       )}
 
       {card.tunableParams.length > 0 && (
         <fieldset disabled={!pending && !blocked} className={m.params}>
-          {card.tunableParams.map((p) => (
-            <div key={p.id} className={m.param}>
-              <span>{p.label}</span>
-              {p.kind === 'slider' ? (
-                <>
-                  <output>{p.value}</output>
-                  <Slider
-                    aria-label={p.label}
-                    min={p.min}
-                    max={p.max}
-                    step={p.step}
-                    value={p.value}
+          {card.tunableParams.map((p, i) => {
+            const label = displayName(p.label) || `参数 ${i + 1}`;
+            return (
+              <div key={p.id} className={m.param}>
+                <span>{label}</span>
+                {p.kind === 'slider' ? (
+                  <>
+                    <output>{p.value}</output>
+                    <Slider
+                      aria-label={label}
+                      min={p.min}
+                      max={p.max}
+                      step={p.step}
+                      value={p.value}
+                      disabled={!pending && !blocked}
+                      onChange={(v) => tune(p.id, v)}
+                    />
+                  </>
+                ) : p.kind === 'toggle' ? (
+                  <Switch
+                    aria-label={label}
+                    checked={p.value}
                     disabled={!pending && !blocked}
                     onChange={(v) => tune(p.id, v)}
                   />
-                </>
-              ) : p.kind === 'toggle' ? (
-                <Switch
-                  aria-label={p.label}
-                  checked={p.value}
-                  disabled={!pending && !blocked}
-                  onChange={(v) => tune(p.id, v)}
-                />
-              ) : (
-                <Select
-                  aria-label={p.label}
-                  value={p.value}
-                  disabled={!pending && !blocked}
-                  options={p.options.map((value) => ({ value, label: value }))}
-                  onChange={(v) => tune(p.id, v)}
-                />
-              )}
-            </div>
-          ))}
+                ) : (
+                  <Select
+                    aria-label={label}
+                    value={p.value}
+                    disabled={!pending && !blocked}
+                    options={p.options.map((value, index) => ({
+                      value,
+                      label: optionLabel(
+                        p.fieldPath.at(-1),
+                        value,
+                        index,
+                        view,
+                        card.commands[p.commandIndex],
+                      ),
+                    }))}
+                    onChange={(v) => tune(p.id, v)}
+                  />
+                )}
+              </div>
+            );
+          })}
         </fieldset>
       )}
 

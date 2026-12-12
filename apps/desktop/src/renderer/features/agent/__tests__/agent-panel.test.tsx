@@ -13,7 +13,8 @@ import { AgentPanel } from '../AgentPanel';
 import { AgentSettingsView } from '../AgentSettingsView';
 import { customAgentRequest } from '../AgentChannelSelect';
 import { partitionSessionConfigs } from '../AgentModelPicker';
-import { describeCommand, describeCommands, ModificationCardView } from '../ModificationCardView';
+import { describeCommand, describeCommands } from '../describe-command';
+import { ModificationCardView } from '../ModificationCardView';
 import { clarificationResponse, permissionResponse, tuneCard, type Card } from '../card-responses';
 import {
   DIRECTOR_STYLE_PRESETS,
@@ -253,8 +254,23 @@ it('会话配置自动归类为模型、思考深度与折叠高级项，输入�
   expect(busyHtml).toContain('aria-label="停止生成"');
 });
 
-it('修改卡聚合分类统计、将命令转译为中文与秒数，并在默认态折叠明细', () => {
-  const titles = new Map([
+function reviewView(titles: [string, string][]) {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw Error();
+  const track = view.work.tracks[0];
+  const clip = track?.clips[0];
+  if (!track || !clip) throw Error();
+  return {
+    ...view,
+    work: {
+      ...view.work,
+      tracks: [{ ...track, clips: titles.map(([id, title]) => ({ ...clip, id, title })) }],
+    },
+  };
+}
+
+it('修改卡聚合分类统计、将命令转译为中文与分秒，并在默认态折叠明细', () => {
+  const view = reviewView([
     ['scene-1-hero', '01 · 片头总览'],
     ['scene-2-arch', '02 · 架构流转'],
   ]);
@@ -265,13 +281,11 @@ it('修改卡聚合分类统计、将命令转译为中文与秒数，并在默�
         clipId: 'scene-1-hero',
         range: { startTick: 0, endTick: 180_000 },
       },
-      titles,
+      view,
     ),
   ).toMatchObject({
     group: '裁切',
-    tag: '裁切',
-    target: '01 · 片头总览',
-    detail: '0.0s–3.0s',
+    text: '把「01 · 片头总览」调整为 0:00–0:03',
   });
   expect(
     describeCommand(
@@ -285,14 +299,12 @@ it('修改卡聚合分类统计、将命令转译为中文与秒数，并在默�
           durationTicks: 24_000,
         },
       },
-      titles,
+      view,
     ),
   ).toMatchObject({
     group: '转场',
-    tag: '转场',
-    action: '交叉叠化',
-    target: '01 · 片头总览 → 02 · 架构流转',
-    detail: '0.4s',
+    text: '在「01 · 片头总览」和「02 · 架构流转」之间加交叉叠化转场',
+    detail: '持续 0.4 秒',
   });
 
   const html = renderToStaticMarkup(
@@ -323,7 +335,7 @@ it('修改卡聚合分类统计、将命令转译为中文与秒数，并在默�
         tunableParams: [],
       }}
       previewId="card-1"
-      clipTitles={titles}
+      view={view}
       send={send}
     />,
   );
@@ -369,8 +381,8 @@ it('输入栏权限选择器按档位展示对应标签与高亮状态', () => {
 
 it('修改卡以中文显示成片风格、标注形状和转场方向', () => {
   for (const preset of WORK_VISUAL_THEME_PRESETS) {
-    expect(describeCommand({ type: 'set_visual_theme', visualTheme: preset.theme }).target).toBe(
-      '成片风格 · ' + preset.label,
+    expect(describeCommand({ type: 'set_visual_theme', visualTheme: preset.theme }).text).toBe(
+      '把成片风格改为' + preset.label,
     );
   }
   for (const type of ['add_effect', 'update_effect'] as const) {
@@ -387,10 +399,9 @@ it('修改卡以中文显示成片风格、标注形状和转场方向', () => {
         region: { x: 0, y: 0, width: 1, height: 1 },
         range: { startTick: 0, endTick: 60000 },
       } as const;
-      expect(describeCommand({ type, clipId: '片头', effect })).toMatchObject({
-        action: label,
-        target: '片头',
-      });
+      const description = describeCommand({ type, clipId: 'intro', effect }, fixture('base').view);
+      expect(description.text).toContain(label);
+      expect(description.text).toContain('「说明卡」');
     }
   }
   for (const type of ['add_transition', 'update_transition'] as const) {
@@ -399,7 +410,7 @@ it('修改卡以中文显示成片风格、标注形状和转场方向', () => {
       ['dip_black', '黑场过渡'],
       ['dip_white', '白场过渡'],
       ['light_leak', '胶片漏光'],
-      ['whip_pan', '甩镜模糊'],
+      ['whip_pan', '向左甩镜'],
       ['blur_dissolve', '虚化溶解'],
       ['film_flash', '快门闪光'],
       ['push', '向左推移'],
@@ -412,10 +423,13 @@ it('修改卡以中文显示成片风格、标注形状和转场方向', () => {
         durationTicks: 30000,
         direction: 'left',
       } as const;
-      expect(describeCommand({ type, transition })).toMatchObject({
-        action: label,
-        target: 'A → B',
-      });
+      const view = reviewView([
+        ['A', '开场'],
+        ['B', '片尾'],
+      ]);
+      const description = describeCommand({ type, transition }, view);
+      expect(description.text).toContain(label + '转场');
+      expect(description.text).toContain('「开场」和「片尾」');
     }
   }
 });
@@ -780,10 +794,14 @@ it('聚合仅统计待审卡，按会话顺序接受并在宿主拒绝时停下'
     },
   });
   expect(html).toContain('有 2 张待审修改卡');
-  expect(html).toContain('全部接受 (2)');
+  expect(html).toContain('全部接受（2）');
   expect(html).toContain('试看');
   expect(html).toContain('拒绝');
-  expect(renderDirector(base)).not.toContain('全部接受');
+  const one = renderDirector(base);
+  expect(one).not.toContain('全部接受');
+  expect(one).toContain('接受这张修改');
+  expect(one.indexOf('接受这张修改')).toBeGreaterThan(one.lastIndexOf('</section>'));
+  expect(one.indexOf('接受这张修改')).toBeLessThan(one.indexOf('<textarea'));
 
   const review = vi.fn<Send>().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   const pending = [item.card, second, third];
@@ -897,9 +915,7 @@ it('点击全部接受时禁用待审单卡操作，后续卡受定稿阻挡便�
   draw();
   expect(cardButtons()).toHaveLength(6);
   expect(cardButtons().every(({ disabled }) => !disabled)).toBe(true);
-  const batch = buttons.mock.calls.find(
-    ([{ children }]) => Array.isArray(children) && children[0] === '全部接受 (',
-  )?.[0];
+  const batch = buttons.mock.calls.find(([{ children }]) => children === '全部接受（3）')?.[0];
   if (!batch?.onClick || batch.disabled) throw new Error('缺少可用的批量接受按钮');
   Reflect.apply(batch.onClick, undefined, []);
   await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
@@ -1165,11 +1181,14 @@ it('修改卡显示 #8位短ID；被取代和已撤回卡折叠成灰色单行�
       ],
     },
   });
-  expect(singlePendingHtml).toContain('#84152d98 已被 #b84caf67 取代');
-  expect(singlePendingHtml).toContain('#deadbeef 已撤回：与旁白节拍冲突');
+  expect(singlePendingHtml).toContain('#84152d98');
+  expect(singlePendingHtml).toContain('已被 #b84caf67 取代');
+  expect(singlePendingHtml).toContain('#deadbeef');
+  expect(singlePendingHtml).toContain('已撤回：与旁白节拍冲突');
   expect(singlePendingHtml).toContain('#b84caf67');
   expect(singlePendingHtml).toContain('修正版标题排版');
   expect(singlePendingHtml).not.toContain('全部接受');
+  expect(singlePendingHtml).toContain('接受这张修改');
   expect(singlePendingHtml).toContain('data-status="superseded"');
   expect(singlePendingHtml).toContain('data-status="withdrawn"');
 
@@ -1177,7 +1196,8 @@ it('修改卡显示 #8位短ID；被取代和已撤回卡折叠成灰色单行�
   const supersededHtml = renderToStaticMarkup(
     <ModificationCardView card={supersededCard} previewId={undefined} send={send} />,
   );
-  expect(supersededHtml).toContain('#84152d98 已被 #b84caf67 取代');
+  expect(supersededHtml).toContain('#84152d98');
+  expect(supersededHtml).toContain('已被 #b84caf67 取代');
   expect(supersededHtml).toContain('aria-expanded="false"');
   expect(supersededHtml).not.toContain('>接受<');
   expect(supersededHtml).not.toContain('>拒绝<');
@@ -1186,7 +1206,8 @@ it('修改卡显示 #8位短ID；被取代和已撤回卡折叠成灰色单行�
   const withdrawnHtml = renderToStaticMarkup(
     <ModificationCardView card={withdrawnCard} previewId={undefined} send={send} />,
   );
-  expect(withdrawnHtml).toContain('#deadbeef 已撤回：与旁白节拍冲突');
+  expect(withdrawnHtml).toContain('#deadbeef');
+  expect(withdrawnHtml).toContain('已撤回：与旁白节拍冲突');
   expect(withdrawnHtml).toContain('aria-expanded="false"');
   expect(withdrawnHtml).not.toContain('>接受<');
   expect(withdrawnHtml).not.toContain('>拒绝<');
@@ -1221,13 +1242,13 @@ it('修改卡显示 #8位短ID；被取代和已撤回卡折叠成灰色单行�
     },
   });
   expect(twoPendingHtml).toContain('有 2 张待审修改卡');
-  expect(twoPendingHtml).toContain('全部接受 (2)');
+  expect(twoPendingHtml).toContain('全部接受（2）');
   expect(twoPendingHtml).toContain('#11223344');
 });
 
-it('模板原位替换及同类长标题命令将核心动作置前、片段标题独立截断、次级名称换行展示', () => {
+it('模板原位替换显示完整片名与新版本，编号和路径只在技术详情中展示', () => {
   const longTitle = '第一幕·逐词访存瓶颈与四格全过并行验收对比长标题';
-  const titles = new Map([
+  const view = reviewView([
     ['scene-formula', longTitle],
     ['scene-next', '第二幕·正残差归一化重采样长标题'],
   ]);
@@ -1273,46 +1294,39 @@ it('模板原位替换及同类长标题命令将核心动作置前、片段标�
     tunableParams: [],
   };
 
-  expect(describeCommands(card.commands, titles)).toEqual([
+  expect(describeCommands(card.commands, view)).toMatchObject([
     {
-      group: '替换模板',
-      tag: '替换模板',
-      tone: 'accent',
-      action: '新增模板 take 并切换',
-      target: `片段 ${longTitle}`,
-      subDetail: '四格全过与逐词访存',
+      group: '换新版本',
+      text: `给「${longTitle}」做了一个新版本并换上`,
+      detail: '0:00–0:04 · 四格全过与逐词访存',
     },
-    {
-      group: '切换候选',
-      tag: '切换候选',
-      tone: 'accent',
-      target: '第二幕·正残差归一化重采样长标题',
-      subDetail: 'take-custom-very-long-identifier-99887766',
-    },
-    {
-      group: '媒体播放',
-      tag: '播放设置',
-      target: longTitle,
-      subDetail: '2 倍速 · 倒放 · 循环',
-    },
+    { group: '切换版本', text: '把「第二幕·正残差归一化重采样长标题」换成指定版本' },
+    { group: '播放', text: `把「${longTitle}」改为 2 倍速、倒放、循环` },
   ]);
 
+  const draw = () =>
+    renderToStaticMarkup(
+      <ModificationCardView card={card} previewId={undefined} view={view} send={send} />,
+    );
   vi.mocked(React.useState).mockImplementationOnce(() => [true, vi.fn()]);
-  const html = renderToStaticMarkup(
-    <ModificationCardView card={card} previewId={undefined} clipTitles={titles} send={send} />,
-  );
+  const html = draw();
   expect(html).toContain('变更明细 · 3 项');
-  expect(html).toContain('替换模板×1');
-  // 动作描述排在片段标题之前，take 名称与长 ID 放在独立的次级换行节点中。
-  const actionPos = html.indexOf('新增模板 take 并切换');
-  const targetPos = html.indexOf(`片段 ${longTitle}`);
-  const subPos = html.indexOf('四格全过与逐词访存');
-  expect(actionPos).toBeGreaterThan(-1);
-  expect(targetPos).toBeGreaterThan(actionPos);
-  expect(subPos).toBeGreaterThan(targetPos);
-  expect(html).toContain('data-stacked="true"');
-  expect(html).toContain('take-custom-very-long-identifier-99887766');
-  expect(html).toContain('2 倍速 · 倒放 · 循环');
+  expect(html).toContain('换新版本×1');
+  expect(html).toContain(longTitle);
+  expect(html).toContain('做了一个新版本并换上');
+  expect(html).toContain('四格全过与逐词访存');
+  expect(html).toContain('新建一个画面');
+  expect(html).toContain('2 倍速、倒放、循环');
+  expect(html).toContain('title="修改卡编号，可以在对话里提到它">#aa11bb22');
+  expect(html).not.toMatch(/scene-formula|scene-next|take|staging|aa11bb22-|set_media_playback/i);
+  expect(html).toMatch(/aria-expanded="false"[^>]*>[^]*?技术详情/);
+  vi.mocked(React.useState)
+    .mockImplementationOnce(() => [true, vi.fn()])
+    .mockImplementationOnce(() => [true, vi.fn()]);
+  const technical = draw();
+  expect(technical).toContain('take-custom-very-long-identifier-99887766');
+  expect(technical).toContain('scenes/.staging/');
+  expect(technical).toContain('set_media_playback');
 });
 
 it('折叠修改卡在拒绝或接受其中一张后保持原创建顺序，绝不翻转', () => {
@@ -1360,7 +1374,7 @@ it('折叠修改卡在拒绝或接受其中一张后保持原创建顺序，绝�
 
   // 初始顺序：#f5f63c7b（折叠已被取代） -> #be9daca2（待审） -> #33445566（待审）
   const beforeHtml = renderTurn([card1Superseded, card2Pending, card3Pending]);
-  const b1 = beforeHtml.indexOf('#f5f63c7b 已被 #be9daca2 取代');
+  const b1 = beforeHtml.indexOf('#f5f63c7b');
   const b2 = beforeHtml.indexOf('第二张：原位替换开场叠加画面');
   const b3 = beforeHtml.indexOf('第三张：第二幕分布对比卡片');
   expect(b1).toBeGreaterThan(-1);
@@ -1373,7 +1387,7 @@ it('折叠修改卡在拒绝或接受其中一张后保持原创建顺序，绝�
     { ...card2Pending, status: 'rejected' },
     card3Pending,
   ]);
-  const r1 = afterReject2Html.indexOf('#f5f63c7b 已被 #be9daca2 取代');
+  const r1 = afterReject2Html.indexOf('#f5f63c7b');
   const r2 = afterReject2Html.indexOf('已拒绝修改：第二张：原位替换开场叠加画面');
   const r3 = afterReject2Html.indexOf('第三张：第二幕分布对比卡片');
   expect(r1).toBeGreaterThan(-1);
@@ -1386,7 +1400,7 @@ it('折叠修改卡在拒绝或接受其中一张后保持原创建顺序，绝�
     { ...card2Pending, status: 'accepted' },
     card3Pending,
   ]);
-  const a1 = afterAccept2Html.indexOf('#f5f63c7b 已被 #be9daca2 取代');
+  const a1 = afterAccept2Html.indexOf('#f5f63c7b');
   const a2 = afterAccept2Html.indexOf('已应用修改：第二张：原位替换开场叠加画面');
   const a3 = afterAccept2Html.indexOf('第三张：第二幕分布对比卡片');
   expect(a1).toBeGreaterThan(-1);
@@ -1399,7 +1413,7 @@ it('折叠修改卡在拒绝或接受其中一张后保持原创建顺序，绝�
     { ...card2Pending, status: 'rejected' },
     { ...card3Pending, status: 'rejected' },
   ]);
-  const c1 = afterReject3Html.indexOf('#f5f63c7b 已被 #be9daca2 取代');
+  const c1 = afterReject3Html.indexOf('#f5f63c7b');
   const c23 = afterReject3Html.indexOf('已拒绝 2 项修改');
   expect(c1).toBeGreaterThan(-1);
   expect(c23).toBeGreaterThan(c1);
@@ -1446,4 +1460,48 @@ it('历史用户气泡只读展示引用名，正文及悬停信息均不含引�
   expect(html).toContain('title="“第一句话”"');
   expect(html).toContain('title="片头"');
   expect(html).not.toMatch(/private-source|private-clip|segmentIndex|移除引用/);
+});
+
+it('修改卡参数显示轨道和版本名称，仍以原值提交', () => {
+  const { view } = fixture('base');
+  const card: Card = {
+    cardId: 'abcdefgh-1234',
+    status: 'pending',
+    summary: '换一版开场',
+    commands: [
+      { type: 'switch_take', clipId: 'intro', takeId: 'take-b' },
+      { type: 'move_clip', clipId: 'intro', trackId: 'overlay', startTick: 0 },
+    ],
+    stagingScenePaths: [],
+    tunableParams: [
+      {
+        kind: 'enum',
+        label: '切换候选',
+        fieldPath: ['takeId'],
+        commandIndex: 0,
+        id: 'select',
+        options: ['intro-a', 'take-b'],
+        value: 'take-b',
+      },
+      {
+        kind: 'enum',
+        label: '目标轨道',
+        fieldPath: ['trackId'],
+        commandIndex: 1,
+        id: 'destination',
+        options: ['main', 'overlay'],
+        value: 'overlay',
+      },
+    ],
+  };
+  const select = vi.spyOn(ui, 'Select');
+  const submit = vi.fn<Send>().mockResolvedValue(true);
+  const html = renderToStaticMarkup(
+    <ModificationCardView card={card} view={view} send={submit} previewId={undefined} />,
+  );
+  expect(html.replace(/<[^>]*>/g, '')).not.toMatch(/候选|take-b|overlay/);
+  expect(html).toContain('版本 B');
+  expect(html).toContain('叠加');
+  select.mock.calls[0]?.[0].onChange?.('intro-a');
+  expect(submit).toHaveBeenCalledWith(tuneCard(card, 'select', 'intro-a'));
 });

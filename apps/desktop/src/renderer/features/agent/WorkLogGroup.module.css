@@ -160,6 +160,17 @@
   white-space: nowrap;
 }
 
+.entryBtn:has(.technical) .entryLabel {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.technical {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--ui-muted);
+}
+
 .entryTime {
   flex: none;
   font-size: 11px;

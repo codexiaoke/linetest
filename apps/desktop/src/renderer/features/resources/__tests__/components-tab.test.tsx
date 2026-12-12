@@ -68,13 +68,16 @@ it('元素库分组展示带 SVG 的卡片，点击在播放头自动选轨', ()
       'overlay_vlog_title',
       'overlay_location_stamp',
       'overlay_letterbox_caption',
+      'overlay_camera_rec',
+      'overlay_polaroid_note',
+      'overlay_chapter_card',
     ],
     ['wire_sphere', 'dial_gauge', 'terrain_peak', 'formula_card'],
   ]);
   const cards = Array.from(
     html.matchAll(/<button[^>]+data-kind="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g),
   );
-  expect(cards).toHaveLength(37);
+  expect(cards).toHaveLength(40);
   for (const [, , body] of cards) expect(body).toContain('<svg');
   for (const [name, trackId, startTick] of [
     ['数据图表', 'main', 240000],

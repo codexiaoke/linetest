@@ -118,6 +118,12 @@ const TEMPLATE_BODY_MATCHERS: Readonly<Record<SceneTemplateId, (source: string) 
     src.includes("id: 'overlay_location_stamp'") && src.includes('function drawLocationStamp('),
   overlay_letterbox_caption: (src) =>
     src.includes("id: 'letterbox-bottom'") && src.includes('function letterboxLayout('),
+  overlay_camera_rec: (src) =>
+    src.includes("id: 'camera-rec-'") && src.includes('function cameraLayout('),
+  overlay_polaroid_note: (src) =>
+    src.includes("id: 'overlay_polaroid_note'") && src.includes('function drawPolaroidNote('),
+  overlay_chapter_card: (src) =>
+    src.includes("id: 'overlay_chapter_card'") && src.includes('function drawChapterCard('),
   principle_token_stream: (src) =>
     hasPrinciplePrelude(src) &&
     (src.includes("'Token 序列流水线'") ||

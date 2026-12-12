@@ -77,7 +77,38 @@ it('旅行模板接受最小参数，拒绝越界和不属于该模板的字段'
     placement: 'top_left',
   });
   expect(buildSceneTemplate('overlay_letterbox_caption', {}).defaultProps).toEqual({});
+  expect(buildSceneTemplate('overlay_camera_rec', {}).defaultProps).toEqual({
+    timecodeOffsetSec: 0,
+    showCrosshair: false,
+  });
+  expect(buildSceneTemplate('overlay_polaroid_note', { title: '旅途' }).defaultProps).toEqual({
+    title: '旅途',
+    placement: 'top_right',
+    tiltDegrees: 2.4,
+  });
+  expect(
+    buildSceneTemplate('overlay_chapter_card', { chapter: 'II', title: '晚风' }).defaultProps,
+  ).toEqual({
+    chapter: 'II',
+    title: '晚风',
+    placement: 'center',
+  });
   for (const [id, fields, key] of [
+    ['overlay_letterbox_caption', { filmStock: '字'.repeat(25) }, 'filmStock'],
+    ['overlay_camera_rec', { cameraLabel: '字'.repeat(25) }, 'cameraLabel'],
+    ['overlay_camera_rec', { meta: '字'.repeat(33) }, 'meta'],
+    ['overlay_camera_rec', { timecodeOffsetSec: -1 }, 'timecodeOffsetSec'],
+    ['overlay_camera_rec', { timecodeOffsetSec: Infinity }, 'timecodeOffsetSec'],
+    ['overlay_camera_rec', { showCrosshair: 1 }, 'showCrosshair'],
+    ['overlay_polaroid_note', { title: '' }, 'title'],
+    ['overlay_polaroid_note', { note: '字'.repeat(29) }, 'note'],
+    ['overlay_polaroid_note', { date: '字'.repeat(17) }, 'date'],
+    ['overlay_polaroid_note', { tiltDegrees: -6.01 }, 'tiltDegrees'],
+    ['overlay_polaroid_note', { tiltDegrees: 6.01 }, 'tiltDegrees'],
+    ['overlay_chapter_card', { chapter: '字'.repeat(17) }, 'chapter'],
+    ['overlay_chapter_card', { title: ' ' }, 'title'],
+    ['overlay_chapter_card', { subtitle: '字'.repeat(33) }, 'subtitle'],
+    ['overlay_chapter_card', { placement: 'bottom_right' }, 'placement'],
     ['overlay_vlog_title', { title: ' ' }, 'title'],
     ['overlay_vlog_title', { title: '片'.repeat(19) }, 'title'],
     ['overlay_vlog_title', { subtitle: '字'.repeat(37) }, 'subtitle'],
@@ -256,6 +287,29 @@ it.each([
 );
 
 const vlogCases = [
+  ...['top_left', 'top_right', 'bottom_left', 'bottom_right'].map((placement, i) => ({
+    id: 'overlay_polaroid_note' as const,
+    props: {
+      placement,
+      title: '夏'.repeat(16),
+      note: '记'.repeat(28),
+      date: '日'.repeat(16),
+      tiltDegrees: i % 2 === 0 ? -6 : 6,
+    },
+  })),
+  ...['center', 'bottom_left'].map((placement) => ({
+    id: 'overlay_chapter_card' as const,
+    props: {
+      placement,
+      chapter: '章'.repeat(16),
+      title: '海'.repeat(16),
+      subtitle: '潮'.repeat(32),
+    },
+  })),
+  {
+    id: 'overlay_camera_rec' as const,
+    props: { cameraLabel: '机'.repeat(24), meta: '光'.repeat(32), timecodeOffsetSec: 3599 },
+  },
   ...['center', 'top_left', 'bottom_left'].map((placement) => ({
     id: 'overlay_vlog_title' as const,
     props: { placement, title: '盛'.repeat(18), subtitle: '海'.repeat(36), meta: '岸'.repeat(28) },
@@ -275,7 +329,7 @@ it.each([
   { width: 1920, height: 1080, aspectRatio: '16:9' },
   { width: 1080, height: 1920, aspectRatio: '9:16' },
 ] as const)(
-  '$aspectRatio 片名和邮戳的全部位置留足两行字幕，宽银幕黑边仅占上下沿',
+  '$aspectRatio 旅行包装避开黑边及字幕，宽银幕模板仅占上下沿',
   ({ width, height, aspectRatio }) => {
     const subtitleLimit =
       computeSubtitleOccupiedBounds(
@@ -310,7 +364,13 @@ it.each([
           expect(boxes).toEqual([]);
           continue;
         }
-        expect(boxes).toHaveLength(id === 'overlay_letterbox_caption' ? 2 : 1);
+        if (id === 'overlay_camera_rec') {
+          expect(boxes).toHaveLength(4);
+          for (const { box } of boxes) {
+            expect(box.y).toBeGreaterThanOrEqual(height * 0.135);
+            expect(box.y + box.height).toBeLessThanOrEqual(height * 0.87);
+          }
+        } else expect(boxes).toHaveLength(id === 'overlay_letterbox_caption' ? 2 : 1);
         for (const { box, opaqueBackdrop } of boxes) {
           expect(opaqueBackdrop).toBe(false);
           expect(box.x).toBeGreaterThanOrEqual(0);
@@ -324,6 +384,8 @@ it.each([
             if (frame >= 8 && frame <= 92) expect(box.height).toBeCloseTo(height * ratio);
             expect(box.y === 0 || box.y + box.height === height).toBe(true);
           } else {
+            if ('placement' in props && props.placement.startsWith('top_'))
+              expect(box.y).toBeGreaterThanOrEqual(height * 0.135);
             expect(box.y + box.height).toBeLessThanOrEqual(subtitleLimit + 1e-8);
             if ('placement' in props && props.placement === 'center')
               expect(box.x + box.width / 2).toBeCloseTo(width / 2);
@@ -348,6 +410,7 @@ it.skipIf(!electron)(
       const cases = [
         ...OVERLAY_TEMPLATE_IDS.map((id) => ({ id, props: undefined })),
         ...vlogCases,
+        { id: 'overlay_camera_rec' as const, props: { showCrosshair: true } },
         {
           id: 'overlay_letterbox_caption' as const,
           props: {
@@ -355,6 +418,7 @@ it.skipIf(!electron)(
             barOpacity: 0.55,
             caption: '沙'.repeat(32),
             dateStamp: '日'.repeat(18),
+            filmStock: '胶'.repeat(24),
           },
         },
         {
@@ -401,6 +465,7 @@ it.skipIf(!electron)(
           let reference;
           for (const frame of [50,0,4,97,100,14,6,50]) {
             ctx.progress = frame/100;
+            ctx.timeSec = frame/30;
             boxes = measureElements(ctx).map(e=>e.box);
             drawn = [];
             renderFrame(ctx);
@@ -412,14 +477,28 @@ it.skipIf(!electron)(
               // Chromium 描边抗锯齿可能覆盖几何边界外一个低透明度像素。
               const fringe = pixels[(y*width+x)*4+3] < 32 ? 1 : 0;
               check(boxes.some(b=>inside(x,y,b,fringe)), '非透明像素超出测量框');
+              if (id === 'overlay_camera_rec' && !props.showCrosshair) {
+                check(x < width*0.1 || x > width*0.9 || y < height*0.3 || y > height*0.6, '中央不透明');
+              }
               if (id === 'overlay_letterbox_caption') check(y < height*0.15 || y >= height*0.85,'中央区域被绘制');
             }
             if (frame === 0 || frame === 100) check(count === 0,'首尾帧有残影');
+            if (id === 'overlay_camera_rec' && (frame === 14 || frame === 50)) {
+              const box = boxes[0], u = Math.min(width,height)/1080;
+              const idx = 4*(Math.floor(box.y+24*u)*width+Math.floor(box.x+22*u));
+              check((pixels[idx+3] > 0) === (Math.floor(ctx.timeSec*2)%2 === 0), '录制灯节拍错误');
+              const whole = Math.floor(ctx.timeSec + props.timecodeOffsetSec);
+              const stamp = [Math.floor(whole/3600),Math.floor(whole/60)%60,whole%60].map(n=>String(n).padStart(2,'0')).join(':');
+              check(drawn.includes('REC '+stamp), '时间码未按本地帧计时');
+              const center = 4*((height/2)*width+width/2);
+              check((pixels[center+3] > 0) === props.showCrosshair, '准星开关错误');
+            }
             if (frame === 50) {
               check(count > 0 && count < width*height*0.5,'未保留实拍留白');
+              if (id === 'overlay_camera_rec') check(count < width*height*0.2,'取景框占用超过两成画幅');
               if (id === 'overlay_letterbox_caption') {
                 check(pixels[3] === Math.round(255*(props.barOpacity ?? 0.92)),'黑边不透明度');
-                check(drawn.length === Number(Boolean(props.caption))+Number(Boolean(props.dateStamp)), '边带文字缺失');
+                check(drawn.length === Number(Boolean(props.caption))+Number(Boolean(props.dateStamp))+Number(Boolean(props.filmStock)), '边带文字缺失');
               } else check(drawn.length > 0,'未绘制标题文字');
               if (reference) check(pixels.every((v,i)=>v===reference[i]),'乱序回看像素变化');
               reference = pixels;

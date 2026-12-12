@@ -12,9 +12,12 @@
 
 - 开场片名用 `overlay_vlog_title`（4 秒）。`title` 限 18 字，可附 36 字以内的 `subtitle` 和 28 字以内的 `meta`。`placement` 默认 `center`，也可选 `top_left` 或 `bottom_left`。
 - 换地点用 `overlay_location_stamp`（3.5 秒）。`location` 限 20 字，可附 16 字以内的 `timeLabel` 和 24 字以内的 `caption`。`placement` 默认 `top_left`，也可选 `top_right` 或 `bottom_left`。
-- 纯音乐段落用 `overlay_letterbox_caption`（5 秒）加上下黑边。底部居中的 `caption` 限 32 字，右侧 `dateStamp` 限 18 字，两者都可省略。单侧黑边高度 `barHeightRatio` 为 0.06–0.14（横屏默认 0.095、竖屏默认 0.065；16:9 素材设为约 0.12175 可得到 2.35:1 的中央画幅），不透明度 `barOpacity` 为 0.55–1，默认 0.92。
+- 纯音乐段落用 `overlay_letterbox_caption`（5 秒）加上下黑边。底部居中的 `caption` 限 32 字，右侧 `dateStamp` 限 18 字，左侧胶片角标 `filmStock` 限 24 字（如 `KODAK 5207 · 24FPS`）。三项均可省略，默认只显示黑边。单侧黑边高度 `barHeightRatio` 为 0.06–0.14（横屏默认 0.095、竖屏默认 0.065；16:9 素材设为约 0.12175 可得到 2.35:1 的中央画幅），不透明度 `barOpacity` 为 0.55–1，默认 0.92。
+- 拍摄现场感用 `overlay_camera_rec`（4 秒）。可填机型 `cameraLabel`（最多 24 字）与曝光参数 `meta`（最多 32 字）。`timecodeOffsetSec` 从非负秒数起算，默认 0。中间默认留空，需要十字准星时传 `showCrosshair: true`。
+- 旅行随笔用 `overlay_polaroid_note`（3.5 秒）。`title` 限 16 字，可附 28 字以内的 `note` 和 16 字以内的 `date`。胶带便签默认贴在右上，也可用 `placement` 选 `top_left`、`bottom_left` 或 `bottom_right`。`tiltDegrees` 取 −6 至 6 度，默认顺时针 2.4 度。
+- 换章节用 `overlay_chapter_card`（3 秒）。填章节号 `chapter` 和标题 `title`（各限 16 字），可附 `subtitle`（最多 32 字）。`placement` 默认 `center`，人物居中时可用 `bottom_left`。
 
-三套都可以用 `accentColor`（`#RGB` 或 `#RRGGBB`）覆盖成片强调色。片名和邮戳避开两行字幕，宽银幕模板把短句和日期放在底部黑边里；有旁白字幕时抽帧检查下边带。用 `propose_auto_edit`（`kind: vlog_montage`）做整片踩点剪辑时，这三套可以直接通过 `openingTitle`、`locationStamp`、`letterbox` 参数加入。
+六套都可以用 `accentColor`（`#RGB` 或 `#RRGGBB`）覆盖成片强调色。顶部包装从画高 13.5% 处向下排，角落便签和章节标题避开两行字幕。宽银幕模板的文字位于下黑边，有旁白时抽帧检查下边带。用 `propose_auto_edit`（`kind: vlog_montage`）做整片踩点剪辑时，片名、地点、黑边可以分别通过 `openingTitle`、`locationStamp`、`letterbox` 参数加入。
 
 ## 参数化原理模板（讲原理优先选用）
 

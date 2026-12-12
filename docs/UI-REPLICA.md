@@ -72,7 +72,8 @@ export function pointerPath(ctx) {
 `camera` 为归一化中心与缩放（`zoom ≥ 1`），宿主在界面根节点外包一层二维 `translate + scale` 实现。清晰度规则由宿主强制：
 
 - 平移量化到 1/16 设备像素，缩放量化到 0.05%；
-- 只允许二维变换，不做任何 3D 倾斜。
+- 只允许二维变换，不做任何 3D 倾斜；
+- 镜头层与界面内全部元素禁用 `will-change`（宿主强制 `will-change: auto`，净化器剥离作者声明）。实测复用节点连续推近时，`will-change: transform` 会让文字按旧缩放栅格化，清晰度降到约 11%。
 
 镜头运动的缓动由作者用 `ctx.motion` 计算；"读字时段镜头静止"写进导演技能，并在后续可读性检查中提示。
 
@@ -82,6 +83,17 @@ export function pointerPath(ctx) {
 - 作用域样式统一包进 `@scope ([data-lt-scene="<clipId>"])`，宿主再追加强制规则：全部元素 `transition: none; animation: none; caret-color: transparent`。
 - 预览与导出沿用现有 SVG 合成与截图通路；`html` 运行时不走 Canvas 直出快速通道。
 - 导出截图前等待 `document.fonts.ready`，确保排版一致。
+
+### 3.1 技术验证结论（2026-12-13，Electron 45.6.1 / Chromium 156，macOS arm64）
+
+- 普通二维 `scale(3)` 推近与直接用 3 倍字号排版清晰度一致（逐行对齐后像素相同）；
+- CSS 锚点插值、目标隐藏时回退值、3 倍镜头包裹与 flex 换位下光标定位误差均为 0 px；
+- `@scope` 隔离同页两个画面根节点；强制禁用过渡后切换首帧即终态；
+- 同一帧乱序重复渲染 PNG 逐字节一致；
+- 1080p 界面帧挂载并截图平均约 7–12 ms，与同复杂度纯 SVG 帧相当；
+- 系统字体首帧即就绪；动态加载字体首帧会有差异，因此继续禁止作者 `@font-face`。
+
+未验证：Windows、4K、其他设备像素比与跨机器字体一致性。
 
 ## 4. 净化规则
 

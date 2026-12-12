@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { DatabaseSync } from 'node:sqlite';
 import { basename } from 'node:path';
 import { lstatSync, rmSync } from 'node:fs';
@@ -436,17 +437,25 @@ export class WorkIndexDb {
   conversationSessionMeta(
     conversationId: string,
   ): { sessionId: string; agentKey: string } | undefined {
+    // agentCacheKey 以 NUL 分隔通道、命令和参数。Node 24 读取 TEXT 会在首个 NUL 截断，
+    // 按原始字节读取旧库，保留完整键供宿主精确匹配，损坏或只剩通道名时回退新建会话。
     const row = this.db
-      .prepare('SELECT acp_session_id, acp_agent_key FROM conversations WHERE id = ?')
+      .prepare(
+        'SELECT acp_session_id, CAST(acp_agent_key AS BLOB) AS acp_agent_key FROM conversations WHERE id = ?',
+      )
       .get(conversationId);
     if (
       row &&
       typeof row.acp_session_id === 'string' &&
       row.acp_session_id &&
-      typeof row.acp_agent_key === 'string' &&
-      row.acp_agent_key
+      row.acp_agent_key instanceof Uint8Array &&
+      row.acp_agent_key.includes(0) &&
+      isUtf8(row.acp_agent_key)
     ) {
-      return { sessionId: row.acp_session_id, agentKey: row.acp_agent_key };
+      return {
+        sessionId: row.acp_session_id,
+        agentKey: Buffer.from(row.acp_agent_key).toString('utf8'),
+      };
     }
     return undefined;
   }

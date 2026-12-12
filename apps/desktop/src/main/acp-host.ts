@@ -49,6 +49,7 @@ import { preparePiSession } from './pi-session.js';
 import { builtinFiles } from './builtin-director.js';
 import { redactBuiltinText } from './builtin-director-redaction.js';
 import { normalizeSessionConfigs } from './agent-catalog-probe.js';
+import { isCodexAgent } from './agent-channel-catalog.js';
 import { builtInDirectorSkills, type DirectorSkillsLoader } from './skills-loader.js';
 
 /** 展开 ACP JSON-RPC RequestError 中的服务端详情，避免界面仅显示笼统的 Internal error。 */
@@ -234,6 +235,8 @@ export class AcpHostManager {
   private connection?: ClientConnection;
   private sessionId?: string;
   private resolvedAgent?: PreferredAgent;
+  private isCodex = false;
+  private codexModeRequest: Promise<SessionConfigOption[]> | undefined;
   private images = false;
   private options: SessionConfigOption[] = [];
   private starting?: Promise<void>;
@@ -282,7 +285,42 @@ export class AcpHostManager {
     }
     return out;
   }
+  /** Codex 的沙箱独立于修改卡审批档位。适配器会在设置回包前通知配置变化，避免递归设置。 */
+  private ensureCodexReadOnly(options: SessionConfigOption[]) {
+    const { connection, sessionId } = this;
+    if (
+      !this.isCodex ||
+      !connection ||
+      !sessionId ||
+      !options.some((o) => o.id === 'mode' && o.currentValue !== 'read-only')
+    )
+      return options;
+    if (this.codexModeRequest) return this.codexModeRequest;
+    this.codexModeRequest = connection.agent
+      .request(
+        'session/set_config_option',
+        { sessionId, configId: 'mode', value: 'read-only' },
+        { cancellationSignal: AbortSignal.timeout(10_000), stopWaitingOnCancel: true },
+      )
+      // 适配器错误可能含凭据，连接仍可使用，只记录固定提示。
+      .catch(() => undefined)
+      .then((result) => {
+        if (result?.configOptions.find((o) => o.id === 'mode')?.currentValue === 'read-only')
+          return result.configOptions;
+        if (!this.lifetime.signal.aborted) {
+          const text = '没能把 Codex 切到只读模式，它可能会直接运行本机命令。';
+          console.warn(text);
+          this.host.log.add('system', { kind: 'text', text });
+        }
+        return options;
+      })
+      .finally(() => {
+        this.codexModeRequest = undefined;
+      });
+    return this.codexModeRequest;
+  }
   private configs(options: SessionConfigOption[]) {
+    if (this.isCodex) options = options.filter((o) => o.id !== 'mode');
     this.options =
       this.resolvedAgent?.id === 'builtin' ? this.filterBuiltinConfigs(options) : options;
     const normalized = normalizeSessionConfigs(this.options);
@@ -292,7 +330,8 @@ export class AcpHostManager {
   }
   private permission(req: RequestPermissionRequest, signal: AbortSignal) {
     this.assertSession(req.sessionId);
-    const { decision, staging } = this.host.policy.permission(req.toolCall);
+    const { decision, staging } = this.host.policy.permission(req.toolCall, this.isCodex);
+    if (decision === 'confirm') return this.interactions.permission(req, signal);
     if (staging.length && req.options.some((option) => option.kind === 'allow_once'))
       this.nativeWrites.set(req.toolCall.toolCallId, staging);
     const mode = this.host.permissionMode?.() ?? 'approval_required';
@@ -365,8 +404,13 @@ export class AcpHostManager {
           );
         return {};
       })
-      .onNotification('session/update', ({ params }) => {
+      .onNotification('session/update', async ({ params }) => {
         const u = params.update;
+        // 回放期间可能只有配置通知。握手收齐后统一锁定模式，避免提前覆盖待恢复的模型缓存。
+        if (this.isCodex && !this.sessionId && u.sessionUpdate === 'config_option_update') {
+          this.options = u.configOptions;
+          return;
+        }
         // session/load 回放阶段屏蔽历史消息与工具重放，仅同步最新会话配置选项。
         if (this.replayingLoad) {
           if (u.sessionUpdate === 'config_option_update') this.configs(u.configOptions);
@@ -374,7 +418,8 @@ export class AcpHostManager {
         }
         this.assertSession(params.sessionId);
         if (u.sessionUpdate === 'config_option_update') {
-          this.configs(u.configOptions);
+          const options = await this.ensureCodexReadOnly(u.configOptions);
+          if (!this.lifetime.signal.aborted) this.configs(options);
           return;
         }
         // 仅在活跃 session/prompt 执行期间接收消息、思考、工具与计划流；
@@ -431,13 +476,14 @@ export class AcpHostManager {
       };
       const isPi =
         agent.id === 'pi' || /^pi-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
-      const isCodex =
-        agent.id === 'codex' || /^codex-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
+      this.isCodex = isCodexAgent(agent.id, agent.file);
       const isClaude =
         agent.id === 'claude' ||
         /^claude-agent-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
       const codexCli =
-        isCodex && !process.env.CODEX_PATH ? resolveCodexCli(dirs, dirname(agent.file)) : undefined;
+        this.isCodex && !process.env.CODEX_PATH
+          ? resolveCodexCli(dirs, dirname(agent.file))
+          : undefined;
       const claudeCli =
         isClaude && !process.env.CLAUDE_CODE_EXECUTABLE
           ? resolveClaudeCli(dirs, dirname(agent.file))
@@ -511,6 +557,7 @@ export class AcpHostManager {
               ? (loaded.configOptions as SessionConfigOption[])
               : [];
         } catch {
+          if (this.isCodex) this.options = [];
           host.log.clearSavedSession();
         } finally {
           this.replayingLoad = false;
@@ -526,8 +573,15 @@ export class AcpHostManager {
       host.log.saveSession(sessionId, agentKey, agent.id);
       // 握手成功后自动按本机缓存恢复上次选中的模型与思考深度；过期选项静默跳过。
       const cached = this.resolvedAgent ? host.cachedConfigs?.(this.resolvedAgent) : undefined;
+      if (this.isCodex) {
+        currentOptions = await this.ensureCodexReadOnly(
+          currentOptions.length ? currentOptions : this.options,
+        );
+        this.lifetime.signal.throwIfAborted();
+      }
       if (cached?.length && currentOptions.length) {
         for (const prev of cached) {
+          if (this.isCodex && prev.id === 'mode') continue;
           if (builtin && prev.id !== 'thought_level') continue;
           const live = currentOptions.find((o) => o.id === prev.id);
           if (!live || String(live.currentValue) === prev.value) continue;
@@ -552,7 +606,8 @@ export class AcpHostManager {
               timeout,
             );
             this.lifetime.signal.throwIfAborted();
-            currentOptions = res.configOptions;
+            currentOptions = await this.ensureCodexReadOnly(res.configOptions);
+            this.lifetime.signal.throwIfAborted();
           } catch {
             // 适配器拒绝旧缓存值时保留其当前默认值，不影响正常连接。
           }
@@ -652,6 +707,8 @@ export class AcpHostManager {
     let startedTurn = false;
     try {
       await (this.starting ??= this.connect());
+      // 上一回合可能在切回只读的请求完成前结束，下一回合必须等它结算。
+      if (this.codexModeRequest) await this.codexModeRequest;
       turnAbort.signal.throwIfAborted();
       const sessionId = this.sessionId,
         connection = this.connection;
@@ -773,7 +830,9 @@ export class AcpHostManager {
         : { ...args, value },
     );
     this.lifetime.signal.throwIfAborted();
-    this.configs(response.configOptions);
+    const options = await this.ensureCodexReadOnly(response.configOptions);
+    this.lifetime.signal.throwIfAborted();
+    this.configs(options);
   }
   respondPermission(id: string, option: string | null) {
     this.interactions.respondPermission(id, option);

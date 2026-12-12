@@ -46,7 +46,7 @@ function clickZooms(clicks: CaptureClick[], duration: number): EffectSpec[] {
   return zooms;
 }
 
-/** 录制原件和特效随片段一次入栈；主轨尾部取当前已解析的可见位置。 */
+/** 默认只登记录制原件；显式指定入点时才将原件与带特效的片段一次入栈。 */
 export function insertCapture(
   editor: WorkEditor,
   asset: AssetRecord,
@@ -56,19 +56,15 @@ export function insertCapture(
   autoCursor: boolean,
   autoZoom: boolean,
 ) {
+  if (insertAtTick === undefined) {
+    editor.command([{ type: 'register_asset', asset }]);
+    return;
+  }
   const work = editor.repo.work;
   const track = work.tracks.find((t) => t.kind === 'main');
   if (!track || !asset.durationTicks) throw new Error('缺少主画面轨或录制时长');
   const duration = asset.durationTicks;
-  const start =
-    insertAtTick ??
-    editor.domain
-      .resolve(work)
-      .clips.reduce(
-        (end, clip) => (clip.trackId === track.id ? Math.max(end, clip.range.endTick) : end),
-        0,
-      );
-  const clip = createMediaClip(asset, title, start, randomUUID(), randomUUID());
+  const clip = createMediaClip(asset, title, insertAtTick, randomUUID(), randomUUID());
   const media = clip.takes[0]?.payload;
   if (media?.kind === 'media') media.sourceRange = { startTick: 0, endTick: duration };
   if (autoCursor)

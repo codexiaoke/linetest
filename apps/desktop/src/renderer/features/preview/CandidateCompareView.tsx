@@ -60,16 +60,13 @@ export function CandidateCompareView({
         frame={frame}
         playing={playing}
         clip={undefined}
-        editable={false}
         interactive={false}
         onIssueCount={onIssueCount}
         inspect={inspect}
         boxing={false}
-        send={send}
         report={report}
         pick={() => {}}
         attach={() => {}}
-        edit={() => {}}
         pause={() => {}}
       />
       <div className={ui.row}>
@@ -78,12 +75,6 @@ export function CandidateCompareView({
           onClick={() => void send(command({ type: 'switch_take', clipId: clip.id, takeId }))}
         >
           {clip.activeTakeId === takeId ? '已采用' : '采用候选'}
-        </Button>
-        <Button
-          disabled={locked || clip.takes.length < 2}
-          onClick={() => void send(command({ type: 'remove_take', clipId: clip.id, takeId }))}
-        >
-          移除候选
         </Button>
       </div>
     </div>

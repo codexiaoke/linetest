@@ -13,7 +13,6 @@ export interface CaptureOptions {
 
 /** 仅允许录制列表里当前可见且已选中的窗口；非 macOS 平台展示明确空态说明，不触发报错弹窗。 */
 export function CaptureDialog(props: {
-  tick: number;
   send: Send;
   close: () => void;
   options: CaptureOptions;
@@ -25,7 +24,7 @@ export function CaptureDialog(props: {
         <div className={s.windows} role="status">
           <p>
             单窗口纯净录屏目前仅 macOS 可用（依赖系统 ScreenCaptureKit）。Windows
-            请先使用系统或第三方录屏工具录制后，通过「导入素材」加入时间轴。
+            请先使用系统或第三方录屏工具录制后，通过「导入素材」加入素材库。
           </p>
         </div>
         <div className={s.footer}>
@@ -40,13 +39,11 @@ export function CaptureDialog(props: {
 }
 
 function MacCaptureDialog({
-  tick,
   send,
   close,
   options,
   update,
 }: {
-  tick: number;
   send: Send;
   close: () => void;
   options: CaptureOptions;
@@ -75,7 +72,6 @@ function MacCaptureDialog({
           pid: selected.pid,
           countdownSeconds: countdown ? 3 : 0,
           ...options,
-          insertAtTick: tick,
         })
       )
         close();

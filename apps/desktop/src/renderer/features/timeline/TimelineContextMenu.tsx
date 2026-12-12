@@ -4,10 +4,7 @@ import s from './TimelinePanel.module.css';
 
 export interface ContextMenuAction {
   label: string;
-  shortcut?: string;
-  danger?: boolean;
   disabled?: boolean;
-  separatorBefore?: boolean;
   run: () => void;
 }
 
@@ -43,7 +40,7 @@ export function TimelineContextMenu({
   }, [close]);
 
   const maxLeft = typeof window !== 'undefined' ? Math.max(8, window.innerWidth - 196) : x;
-  const maxTop = typeof window !== 'undefined' ? Math.max(8, window.innerHeight - 260) : y;
+  const maxTop = typeof window !== 'undefined' ? Math.max(8, window.innerHeight - 80) : y;
   const left = Math.min(x, maxLeft);
   const top = Math.min(y, maxTop);
 
@@ -56,22 +53,19 @@ export function TimelineContextMenu({
       style={{ left, top }}
     >
       {actions.map((action) => (
-        <div key={action.label}>
-          {action.separatorBefore && <div className={s.contextDivider} role="separator" />}
-          <Button
-            role="menuitem"
-            variant={action.danger ? 'danger' : 'ghost'}
-            className={s.contextItem}
-            disabled={action.disabled}
-            onClick={() => {
-              close();
-              action.run();
-            }}
-          >
-            <span>{action.label}</span>
-            {action.shortcut && <kbd>{action.shortcut}</kbd>}
-          </Button>
-        </div>
+        <Button
+          key={action.label}
+          role="menuitem"
+          variant="ghost"
+          className={s.contextItem}
+          disabled={action.disabled}
+          onClick={() => {
+            close();
+            action.run();
+          }}
+        >
+          <span>{action.label}</span>
+        </Button>
       ))}
     </div>
   );

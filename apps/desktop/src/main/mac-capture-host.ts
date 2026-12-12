@@ -16,7 +16,7 @@ interface Take {
   disposal?: Promise<void>;
 }
 
-/** 每个作品独占当前镜次。重拍沿用开拍参数，只有完成入轨才进入作品历史。 */
+/** 每个作品独占当前镜次。重拍沿用开拍参数，只有完成入库才进入作品历史。 */
 export class MacCaptureHost {
   private current: Take | undefined;
   failure: Error | undefined;

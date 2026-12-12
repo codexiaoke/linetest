@@ -66,12 +66,6 @@
   pointer-events: none;
   transform-origin: top left;
 }
-.stage :global(.moveable-control-box) {
-  --moveable-color: var(--ui-accent);
-}
-.stage :global(.moveable-control) {
-  border-color: var(--ui-panel);
-}
 .hitLayer,
 .hit,
 .issue,
@@ -93,7 +87,7 @@
 }
 .hitLayer[data-passthrough='true'] .hit {
   pointer-events: auto;
-  cursor: grab;
+  cursor: pointer;
 }
 .hit {
   cursor: crosshair;
@@ -233,13 +227,6 @@
 }
 .candidate > div:last-child {
   padding: 0.3rem;
-}
-
-.pane .stage :global(.moveable-control-box) :global(.moveable-rotation) {
-  height: 18px;
-}
-.stage :global(.moveable-rotation-control) {
-  background: var(--ui-panel);
 }
 
 .prompter header {

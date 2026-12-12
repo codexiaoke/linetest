@@ -273,8 +273,6 @@ function Harness(props: {
     props.frame,
     false,
     { aspectRatio: '16:9', widthPx: 1920, heightPx: 1080 },
-    null,
-    undefined,
     vi.fn(),
   );
   props.onState(state);

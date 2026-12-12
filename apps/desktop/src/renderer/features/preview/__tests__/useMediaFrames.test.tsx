@@ -699,8 +699,6 @@ function SceneFrameHarness(props: {
     props.frame,
     false,
     { aspectRatio: '16:9', widthPx: 1920, heightPx: 1080 },
-    null,
-    undefined,
     props.report,
   );
   return <div>{state.svg}</div>;

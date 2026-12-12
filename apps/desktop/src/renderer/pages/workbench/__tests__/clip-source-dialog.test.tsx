@@ -31,7 +31,7 @@ function makeCustomClip(locked = false): ClipView {
 }
 
 describe('ClipSourceDialog 与 SceneBridge 源码读写', () => {
-  it('custom_scene 片段弹出宽幅源码窗口并按锁定态控制编辑入口', () => {
+  it('custom_scene 片段弹出宽幅源码窗口且始终只读', () => {
     const bridge = new SceneBridge({
       readCustomScene: vi.fn(async () => ''),
       readCustomSceneSource: vi.fn(async () => 'export function renderFrame() {}'),
@@ -40,23 +40,24 @@ describe('ClipSourceDialog 与 SceneBridge 源码读写', () => {
 
     const editableHtml = renderToStaticMarkup(
       <SceneBridgeContext.Provider value={bridge}>
-        <ClipSourceDialog clip={makeCustomClip(false)} editable close={vi.fn()} />
+        <ClipSourceDialog clip={makeCustomClip(false)} close={vi.fn()} />
       </SceneBridgeContext.Provider>,
     );
     expect(editableHtml).toContain('画面源码 · 第一世界 · 星夜许愿池');
     expect(editableHtml).toContain('scenes/world1.ts');
     expect(editableHtml).toContain('custom_scene · canvas2d');
-    expect(editableHtml).toContain('编辑源码');
+    expect(editableHtml).toContain('复制源码');
+    expect(editableHtml).not.toMatch(/编辑源码|保存并刷新|textarea/);
 
     const lockedHtml = renderToStaticMarkup(
       <SceneBridgeContext.Provider value={bridge}>
-        <ClipSourceDialog clip={makeCustomClip(true)} editable close={vi.fn()} />
+        <ClipSourceDialog clip={makeCustomClip(true)} close={vi.fn()} />
       </SceneBridgeContext.Provider>,
     );
     expect(lockedHtml).not.toContain('编辑源码');
   });
 
-  it('非 custom_scene 片段直接展示结构化 JSON 定义并支持复制 JSON', () => {
+  it('非 custom_scene 片段不打开源码窗口', () => {
     const narrationClip: ClipView = {
       ...makeCustomClip(false),
       id: 'clip-voice',
@@ -70,12 +71,8 @@ describe('ClipSourceDialog 与 SceneBridge 源码读写', () => {
       ],
       activeTakeId: 'tv',
     };
-    const html = renderToStaticMarkup(
-      <ClipSourceDialog clip={narrationClip} editable close={vi.fn()} />,
-    );
-    expect(html).toContain('片段定义 · 第一句旁白');
-    expect(html).toContain('复制 JSON');
-    expect(html).toContain('测试台词');
+    const html = renderToStaticMarkup(<ClipSourceDialog clip={narrationClip} close={vi.fn()} />);
+    expect(html).toBe('');
   });
 
   it('SceneBridge 保存源码后失效编译缓存并递增修订号通知热刷新', async () => {

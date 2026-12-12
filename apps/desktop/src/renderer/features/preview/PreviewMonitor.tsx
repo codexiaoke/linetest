@@ -1,9 +1,10 @@
 import { Badge, Button, Icon } from '../../shared/ui';
-import { useImperativeHandle, useState, type Ref } from 'react';
+import { useImperativeHandle, useMemo, useState, type Ref } from 'react';
 import { CheckListIcon, CursorRectangleSelection01Icon } from '@hugeicons/core-free-icons';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import {
-  activeTake,
+  auditionTracks,
+  type Audition,
   frameTick,
   timecode,
   viewport,
@@ -18,7 +19,6 @@ import { usePreparedScenes } from './usePreparedScenes';
 import { useAudioPlayback } from './useAudioPlayback';
 import { TransportButtons } from './TransportButtons';
 import { SceneViewport } from './SceneViewport';
-import { PrimitiveQuickEditor } from './PrimitiveQuickEditor';
 import { TeleprompterBar } from './TeleprompterBar';
 import { PortraitControls } from './PortraitControls';
 import s from './PreviewMonitor.module.css';
@@ -30,6 +30,7 @@ export interface PreviewMonitorHandle {
 }
 interface Props {
   view: WorkView;
+  audition?: Audition;
   clip: ClipView | undefined;
   frame: number;
   frameCount: number;
@@ -46,6 +47,7 @@ interface Props {
 /** 单帧、同帧双候选与播放传输栏共用同一播放头，视觉检查只绘制在工作台叠层。 */
 export function PreviewMonitor({
   view,
+  audition,
   clip,
   frame,
   frameCount,
@@ -62,10 +64,14 @@ export function PreviewMonitor({
   const transport = usePlaybackTransport(view, frame, frameCount, setFrame);
   const [muted, setMuted] = useState(false);
   const preparation = usePreparedScenes(view.work, view.timeline, report);
+  const tracks = useMemo(
+    () => auditionTracks(view.work.tracks, audition),
+    [view.work.tracks, audition],
+  );
   useAudioPlayback(
     preparation?.work === view.work ? preparation.scene : null,
     view.work.assets,
-    view.work.tracks,
+    tracks,
     view.work.audioMix,
     transport.origin,
     muted,
@@ -78,10 +84,7 @@ export function PreviewMonitor({
   );
   const [mode, setMode] = useState<'normal' | 'box' | 'compare'>('normal'),
     [inspect, setInspect] = useState(false);
-  const [pair, setPair] = useState<string[]>([]),
-    [editing, setEditing] = useState<{ clipId: string; takeId: string; elementId: string } | null>(
-      null,
-    );
+  const [pair, setPair] = useState<string[]>([]);
   const [normalIssues, setNormalIssues] = useState(0),
     [leftIssues, setLeftIssues] = useState(0),
     [rightIssues, setRightIssues] = useState(0);
@@ -93,23 +96,6 @@ export function PreviewMonitor({
     clip?.takes.find((t) => t.id !== first)?.id;
   const tick = frameTick(transport.frame, view.work.fps),
     v = viewport(view.work.aspectRatio);
-  const payload = clip && activeTake(clip)?.payload;
-  const obj =
-    editing?.clipId === clip?.id &&
-    editing?.takeId === clip?.activeTakeId &&
-    payload?.kind === 'primitive_scene'
-      ? payload.objects.find((o) => o.id === editing?.elementId)
-      : undefined;
-  function edit(clipId: string, id: string | undefined) {
-    const c = view.work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId),
-      p = c && activeTake(c)?.payload;
-    if (!c || c.locks.locked || p?.kind !== 'primitive_scene') return;
-    const object = p.objects.find((o) => o.id === id) ?? p.objects[0];
-    if (!object || object.kind === 'pack_widget' || c.locks.elementIds.includes(object.id)) return;
-    transport.seek(transport.frame);
-    pick(clipId);
-    setEditing({ clipId, takeId: c.activeTakeId, elementId: object.id });
-  }
   return (
     <section className={s.preview} aria-label="成片监看">
       {compare && first && second ? (
@@ -144,26 +130,22 @@ export function PreviewMonitor({
           frame={transport.frame}
           playing={transport.playing}
           clip={clip}
-          editable={view.status === 'base'}
           onIssueCount={setNormalIssues}
           interactive
           inspect={inspect}
           boxing={mode === 'box'}
-          send={send}
           report={report}
           pick={pick}
           attach={(ctx, svg) => {
             setMode('normal');
             attach(ctx, svg);
           }}
-          edit={edit}
           pause={() => transport.seek(transport.frame)}
         />
       )}
       <PortraitControls
         view={view}
         warnings={portraitWarnings}
-        send={send}
         locate={(id, startFrame) => {
           pick(id);
           transport.seek(startFrame);
@@ -217,16 +199,6 @@ export function PreviewMonitor({
           )}
         </div>
       </footer>
-      {obj && clip && view.status === 'base' && (
-        <PrimitiveQuickEditor
-          key={obj.id}
-          obj={obj}
-          clip={clip}
-          send={send}
-          report={report}
-          close={() => setEditing(null)}
-        />
-      )}
       {prompter && <TeleprompterBar view={view} tick={tick} close={closePrompter} />}
     </section>
   );

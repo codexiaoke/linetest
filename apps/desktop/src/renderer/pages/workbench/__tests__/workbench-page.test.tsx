@@ -59,9 +59,8 @@ it.each(['base', 'preview'] as const)('%s 状态展示三栏、五轨与所有�
   ])
     expect(html).toContain(label);
   expect(html).toContain('aria-label="更多"');
-  expect(html).toMatch(
-    /<button[^>]*aria-pressed="true"[^>]*title="吸附到片段边缘和词节点"[^>]*>[\s\S]*?吸附<\/button>[\s\S]*?aria-label="时间轴缩放"/,
-  );
+  expect(html).not.toContain('吸附到片段边缘和词节点');
+  expect(html).toContain('aria-label="时间轴缩放"');
   expect(html).not.toContain('aria-label="片段操作"');
   expect(html).not.toContain('ticks/s');
   expect(html.match(/data-track="/g)).toHaveLength(5);

@@ -5,11 +5,11 @@ import { ResourcePanel } from '../../features/resources';
 import { TimelinePanel } from '../../features/timeline';
 import { PreviewMonitor, frameImage, type PreviewMonitorHandle } from '../../features/preview';
 import { TopToolbar } from './TopToolbar';
-import { ClipConfigDialog } from './ClipConfigDialog';
 import { ClipSourceDialog } from './ClipSourceDialog';
 import {
   activeTake,
   DirectorComposerContext,
+  type Audition,
   type Send,
   type WorkView,
   viewport,
@@ -97,6 +97,15 @@ export function WorkbenchPage({
   onCaptureOpenChange: (open: boolean) => void;
 }) {
   const [selection, setSelection] = useState<CanvasSelectionContext>();
+  const [audition, setAudition] = useState<Audition>(() => new Map());
+  function toggleAudition(id: string, field: 'muted' | 'solo') {
+    setAudition((current) => {
+      const track = current.get(id);
+      const next = new Map(current);
+      next.set(id, { ...track, [field]: !track?.[field] });
+      return next;
+    });
+  }
   const [capturing, setCapturing] = useState(false);
   const [sourceClipId, setSourceClipId] = useState<string | null>(null);
   const capture = useRef(0);
@@ -208,6 +217,7 @@ export function WorkbenchPage({
         onToggleCollapse={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}
       />
       <PreviewMonitor
+        audition={audition}
         view={view}
         clip={clip}
         ref={monitor}
@@ -223,6 +233,8 @@ export function WorkbenchPage({
         closePrompter={() => update({ prompterOpen: false })}
       />
       <TimelinePanel
+        audition={audition}
+        toggleAudition={toggleAudition}
         view={view}
         tick={tick}
         clip={clip}
@@ -231,23 +243,9 @@ export function WorkbenchPage({
         onOpenClipSource={(target) => setSourceClipId(target.id)}
         send={send}
       />
-      {sourceClip &&
-        (activeTake(sourceClip)?.payload.kind === 'custom_scene' ? (
-          <ClipSourceDialog
-            clip={sourceClip}
-            editable={view.status === 'base'}
-            close={() => setSourceClipId(null)}
-          />
-        ) : (
-          <ClipConfigDialog
-            clip={sourceClip}
-            view={view}
-            editable={view.status === 'base'}
-            send={send}
-            report={report}
-            close={() => setSourceClipId(null)}
-          />
-        ))}
+      {sourceClip && activeTake(sourceClip)?.payload.kind === 'custom_scene' && (
+        <ClipSourceDialog clip={sourceClip} close={() => setSourceClipId(null)} />
+      )}
       <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
         <AgentPanel
           composer={composer}

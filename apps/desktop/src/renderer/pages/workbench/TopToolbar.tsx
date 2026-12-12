@@ -4,7 +4,6 @@ import {
   Dialog,
   DropdownMenu,
   Icon,
-  SegmentedControl,
   isShortcutReserved,
 } from '../../shared/ui';
 import { useEffect, useState } from 'react';
@@ -19,8 +18,6 @@ import {
   Redo02Icon,
   RecordIcon,
   ArrowUpRight01Icon,
-  ArrowDown01Icon,
-  Tick02Icon,
   Home01Icon,
   Settings02Icon,
   Time03Icon,
@@ -28,104 +25,16 @@ import {
   TextAlignLeftIcon,
   Film01Icon,
 } from '@hugeicons/core-free-icons';
-import {
-  WORK_VISUAL_THEME_PRESETS,
-  type AspectRatio,
-  type WorkbenchSnapshot,
-} from '@linetest/contracts';
-import { command, type Send, type WorkView } from '../../shared/model';
+import type { WorkbenchSnapshot } from '@linetest/contracts';
+import type { Send, WorkView } from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
 import { CourseSwitcherTrigger } from '../../features/course';
 import s from './TopToolbar.module.css';
-import popup from '../../shared/ui/Popup.module.css';
-import { usePopup } from '../../shared/ui/usePopup';
 import { CaptureDialog } from './CaptureDialog';
 import { RecordingBar } from '../../features/capture';
 import { JobsDrawer } from './JobsDrawer';
 import { ExportDialog } from './ExportDialog';
 import { SnapshotHistoryDialog } from './SnapshotHistoryDialog';
-
-function VisualThemePicker({ view, send }: { view: WorkView; send: Send }) {
-  const { open, setOpen, trigger, panel } = usePopup();
-  const editable = view.status === 'base';
-  const selected = view.work.visualTheme.presetId;
-  const hint = editable ? '仅改变视频成片画面，不影响软件深浅外观' : '退出试看后可切换成片风格';
-  return (
-    <>
-      <Button
-        ref={trigger}
-        size="xs"
-        disabled={!editable}
-        title={hint}
-        aria-expanded={editable && open}
-        onClick={() => setOpen(!open)}
-      >
-        成片风格 <Icon icon={ArrowDown01Icon} size={12} />
-      </Button>
-      {editable && open && (
-        <div
-          ref={panel}
-          className={popup.popup + ' ' + s.themePicker}
-          popover="manual"
-          role="group"
-          aria-label="成片风格"
-        >
-          <p>{hint}</p>
-          {WORK_VISUAL_THEME_PRESETS.map(({ id, label, description, theme }) => (
-            <Button
-              aria-label={label}
-              key={id}
-              className={popup.item}
-              aria-pressed={id === selected}
-              onClick={() => {
-                setOpen(false);
-                trigger.current?.focus();
-                const subtitleStyle = view.work.visualTheme.subtitleStyle;
-                void send(
-                  command({
-                    type: 'set_visual_theme',
-                    visualTheme: subtitleStyle ? { ...theme, subtitleStyle } : theme,
-                  }),
-                );
-              }}
-            >
-              <span className={s.swatches} aria-hidden="true">
-                {[theme.background, theme.foreground, theme.accent].map((color) => (
-                  <i key={color} style={{ backgroundColor: color }} />
-                ))}
-              </span>
-              <span className={s.presetCopy}>
-                <strong>{label}</strong>
-                <small>{description}</small>
-              </span>
-              {id === selected && <Icon icon={Tick02Icon} size={14} />}
-            </Button>
-          ))}
-          <div className={s.subtitleStyleRow}>
-            <span>字幕样式</span>
-            <SegmentedControl
-              label="成片字幕样式"
-              value={view.work.visualTheme.subtitleStyle ?? 'bar'}
-              onChange={(subtitleStyle) =>
-                void send(
-                  command({
-                    type: 'set_visual_theme',
-                    visualTheme: { ...view.work.visualTheme, subtitleStyle },
-                  }),
-                )
-              }
-              options={[
-                { value: 'bar', label: '经典底条' },
-                { value: 'pill', label: '圆角胶囊' },
-                { value: 'cinema', label: '影院高亮' },
-              ]}
-            />
-          </div>
-        </div>
-      )}
-    </>
-  );
-}
 
 /** 全局操作只提交宿主请求；历史与任务列表始终取自当前快照。 */
 export function TopToolbar({
@@ -217,7 +126,7 @@ export function TopToolbar({
           <div className={s.history} role="group" aria-label="编辑历史">
             <Button
               iconOnly
-              title="撤销 (⌘Z)"
+              title="撤回上一次接受的修改"
               aria-label="撤销"
               disabled={!base || !snapshot.undoCount}
               onClick={() => void send({ type: 'undo' })}
@@ -226,7 +135,7 @@ export function TopToolbar({
             </Button>
             <Button
               iconOnly
-              title="重做 (⇧⌘Z)"
+              title="重做"
               aria-label="重做"
               disabled={!base || !snapshot.redoCount}
               onClick={() => void send({ type: 'redo' })}
@@ -249,19 +158,6 @@ export function TopToolbar({
               {view.work.metadata.title}
             </strong>
           )}
-          <SegmentedControl<AspectRatio>
-            label="成片画幅"
-            value={view.work.aspectRatio}
-            disabled={!base}
-            options={[
-              { value: '16:9', label: '16:9' },
-              { value: '9:16', label: '9:16' },
-            ]}
-            onChange={(aspectRatio) =>
-              void send(command({ type: 'set_aspect_ratio', aspectRatio }))
-            }
-          />
-          <VisualThemePicker key={view.status} view={view} send={send} />
         </div>
         <div className={s.right}>
           <DropdownMenu
@@ -277,7 +173,7 @@ export function TopToolbar({
                     {
                       label: '导入素材…',
                       icon: PlusSignIcon,
-                      run: () => void send({ type: 'import_asset', insertAtTick: tick }),
+                      run: () => void send({ type: 'import_asset' }),
                     },
                     ...(['srt', 'vtt'] as const).map((format) => ({
                       label: '导出字幕 (.' + format + ')',
@@ -386,7 +282,7 @@ export function TopToolbar({
       </div>
       {recording && <RecordingBar capture={recording} send={send} tick={captureTick} view={view} />}
       {showCapture && !recording && base && (
-        <CaptureDialog options={options} update={update} send={send} tick={tick} close={close} />
+        <CaptureDialog options={options} update={update} send={send} close={close} />
       )}
       {view.status === 'preview' && (
         <div className={s.previewBanner}>

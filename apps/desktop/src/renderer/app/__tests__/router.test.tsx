@@ -92,8 +92,9 @@ it('从设置返回工作台时重新挂载选中片段、绝对帧与提词器'
   expect(html).toContain('>F17</small>');
   expect(html).not.toContain('aria-label="选中片段快捷条"');
   expect(html).toContain('aria-label="片段操作"');
-  expect(html).toContain('aria-label="采用候选"');
-  expect(html).toContain('锁定片段');
+  expect(html).not.toContain('aria-label="采用候选"');
+  expect(html).toContain('v1 · 候选 A');
+  expect(html).toContain('这段满意，定稿');
   expect(html).toContain('aria-label="片段出处与元素锁"');
   expect(html).toContain('A/B 对比');
   expect(html).toContain('aria-label="关闭提词器"');

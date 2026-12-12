@@ -1,3 +1,5 @@
+import { isValidElement, type ComponentProps } from 'react';
+import { jsxDEV } from 'react/jsx-dev-runtime';
 import * as media from '../useMediaFrames';
 import { expect, it, vi, afterEach } from 'vitest';
 import * as preparation from '../usePreparedScenes';
@@ -10,16 +12,19 @@ import {
   SceneBridgeContext,
 } from '../../../shared/state';
 import { captureFixture, fixture } from '../../../shared/testing';
-import { DesktopRequestSchema } from '@linetest/contracts';
 import { evalFrame, prepareWorkScenes, renderFrameToHtml } from '@linetest/scene-runtime';
-import { currentTransform, frameImage, normalizedPoint, regionBetween } from '../scene-document';
-import { viewport, setTransform } from '../../../shared/model';
+import { frameImage, normalizedPoint, regionBetween } from '../scene-document';
+import { viewport } from '../../../shared/model';
 import { PreviewMonitor } from '../PreviewMonitor';
 import * as ui from '../../../shared/ui';
 
-afterEach(() => vi.restoreAllMocks());
+vi.mock('react/jsx-dev-runtime', { spy: true });
+afterEach(() => {
+  vi.mocked(jsxDEV).mockClear();
+  vi.restoreAllMocks();
+});
 
-it('从竖屏监看派发模糊填边重排，并用提醒定位到对应片段', () => {
+it('竖屏监看只保留复核提醒和定位，不派发自动重排', () => {
   const { view } = fixture('base');
   if (view.status === 'empty') throw Error('缺少作品');
   const timing = view.timeline.clips[0];
@@ -54,20 +59,12 @@ it('从竖屏监看派发模糊填边重排，并用提醒定位到对应片段'
   expect(html).toContain('aria-expanded="false"');
   expect(html).toContain('title="small_text"');
   expect(html).toContain('字号小于竖屏阅读建议');
-  expect(selects.mock.calls[0]?.[0].options.map((option) => option.value)).toEqual([
-    'blur_background',
-    'contain',
-    'cover',
-  ]);
-  for (const label of ['竖屏自动重排', timing.clipId]) {
-    const button = buttons.mock.calls.find(([button]) => button.children === label)?.[0];
-    if (!button?.onClick || button.disabled) throw Error('按钮不可用：' + label);
-    Reflect.apply(button.onClick, undefined, []);
-  }
-  expect(DesktopRequestSchema.parse(send.mock.lastCall?.[0])).toEqual({
-    type: 'auto_reflow_portrait',
-    defaultFit: 'blur_background',
-  });
+  expect(selects).not.toHaveBeenCalled();
+  expect(html).not.toContain('竖屏自动重排');
+  const button = buttons.mock.calls.find(([button]) => button.children === timing.clipId)?.[0];
+  if (!button?.onClick || button.disabled) throw Error('定位按钮不可用');
+  Reflect.apply(button.onClick, undefined, []);
+  expect(send).not.toHaveBeenCalled();
   expect(pick).toHaveBeenCalledWith(timing.clipId);
   expect(setFrame).toHaveBeenCalledWith(timing.startFrame);
   expect(renderToStaticMarkup(<PreviewMonitor {...props} view={view} />)).not.toContain(
@@ -75,17 +72,90 @@ it('从竖屏监看派发模糊填边重排，并用提醒定位到对应片段'
   );
 });
 
-it('竖屏变换只覆盖当前画幅', () => {
-  const view = fixture('base').view;
-  if (view.status === 'empty') throw Error();
-  const original = view.work.tracks[0]?.clips[0];
-  if (!original) throw Error();
-  const clip = { ...original, aspectOverrides: { '9:16': { x: 0.3 } } };
-  expect(currentTransform(clip, '16:9').x).toBe(0);
-  const transform = currentTransform(clip, '9:16');
-  expect(transform.x).toBe(0.3);
-  expect(DesktopRequestSchema.parse(setTransform(clip.id, '9:16', transform))).toMatchObject({
-    command: { clipId: clip.id, aspectRatio: '9:16', transform },
+it('选中原语仍可点击引用，命中图层没有双击编辑和变换手柄', async () => {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw Error('缺少作品');
+  const scene = await prepareWorkScenes(view.work, view.timeline);
+  vi.spyOn(preparation, 'usePreparedScenes').mockReturnValue({
+    scene,
+    work: view.work,
+    timeline: view.timeline,
+  });
+  const send = vi.fn(),
+    pick = vi.fn(),
+    attach = vi.fn();
+  const html = renderToStaticMarkup(
+    <PreviewMonitor
+      view={view}
+      clip={view.work.tracks[0]?.clips[0]}
+      frame={1}
+      frameCount={96}
+      setFrame={vi.fn()}
+      send={send}
+      pick={pick}
+      attach={attach}
+      report={vi.fn()}
+      prompter={false}
+      closePrompter={vi.fn()}
+    />,
+  );
+  expect(html).not.toMatch(/moveable-control|编辑原语|编辑组件/);
+  const hit = vi
+    .mocked(jsxDEV)
+    .mock.results.map((r) => r.value)
+    .find(
+      (item) =>
+        isValidElement<ComponentProps<'div'>>(item) &&
+        item.type === 'div' &&
+        item.props.onClick &&
+        'data-passthrough' in item.props,
+    );
+  if (!isValidElement<ComponentProps<'div'>>(hit) || !hit.props.onClick)
+    throw Error('缺少命中图层');
+  expect(hit.props.onDoubleClick).toBeUndefined();
+  vi.stubGlobal('HTMLElement', class {});
+  try {
+    Reflect.apply(hit.props.onClick, undefined, [{ target: null }]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+  expect(pick).toHaveBeenCalledWith('intro');
+  expect(attach).toHaveBeenCalledWith(
+    expect.objectContaining({ clipId: 'intro' }),
+    expect.any(String),
+  );
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('候选对比只能采用版本，不能移除', () => {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw Error('缺少作品');
+  const clip = view.work.tracks[0]?.clips[0];
+  if (!clip) throw Error('缺少片段');
+  const send = vi.fn();
+  const buttons = vi.spyOn(ui, 'Button');
+  const html = renderToStaticMarkup(
+    <CandidateCompareView
+      view={view}
+      clip={clip}
+      takeId="take-b"
+      slot="B"
+      change={vi.fn()}
+      frame={0}
+      playing={false}
+      report={vi.fn()}
+      send={send}
+      inspect={false}
+      onIssueCount={vi.fn()}
+    />,
+  );
+  expect(html).not.toContain('移除候选');
+  const adopt = buttons.mock.calls.find(([p]) => p.children === '采用候选')?.[0];
+  if (!adopt?.onClick || adopt.disabled) throw Error('缺少采用按钮');
+  Reflect.apply(adopt.onClick, undefined, []);
+  expect(send).toHaveBeenCalledWith({
+    type: 'command',
+    command: { type: 'switch_take', clipId: clip.id, takeId: 'take-b' },
   });
 });
 it('反向框选夹紧边界并忽略空选区', () => {
@@ -287,6 +357,7 @@ it('录制旁车驱动普通预览和候选画布，两者的光标路径和波�
       <CaptureBridgeContext.Provider value={bridge}>{canvas}</CaptureBridgeContext.Provider>,
     );
     expect(html).toContain(encoded);
+    expect(html).not.toMatch(/moveable-control|编辑原语|编辑组件/);
   }
 });
 

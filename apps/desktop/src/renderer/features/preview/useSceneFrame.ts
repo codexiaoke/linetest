@@ -8,7 +8,6 @@ import {
   type MediaSource,
   type MediaClicks,
 } from '@linetest/scene-runtime';
-import type { Transform } from '@linetest/contracts';
 import { useCaptureEvents, useCustomSceneSources } from '../../shared/state';
 import { useMediaFrames } from './useMediaFrames';
 import { useSurfaceFrames } from './useSurfaceFrames';
@@ -31,8 +30,6 @@ export function useSceneFrame(
   playhead: number,
   playing: boolean,
   v: FrameViewport,
-  draft: Transform | null,
-  clipId: string | undefined,
   report: (e: unknown) => void,
 ) {
   const [sampleFrame, setSampleFrame] = useState(playhead);
@@ -61,17 +58,8 @@ export function useSceneFrame(
           heightPx: v.heightPx,
           durationTicks: asset.durationTicks,
         };
-    const clips =
-      !draft || !clipId
-        ? scene.clips
-        : scene.clips.map((c) => {
-            if (c.id !== clipId) return c;
-            return v.aspectRatio === '9:16'
-              ? { ...c, aspectOverrides: { ...c.aspectOverrides, '9:16': draft } }
-              : { ...c, transform: draft };
-          });
-    return { ...scene, clips, mediaSources };
-  }, [scene, work.assets, v, draft, clipId]);
+    return { ...scene, mediaSources };
+  }, [scene, work.assets, v]);
   const assets = useMemo(() => {
     const active = new Set(
       scene?.clips.flatMap(({ payload }) => (payload.kind === 'media' ? [payload.assetId] : [])),

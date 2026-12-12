@@ -18,6 +18,16 @@ it('调色目录与作品契约使用同一组稳定 ID', () => {
     expect(EffectSpecSchema.safeParse({ ...grade, ...invalid }).success).toBe(false);
 });
 
+it('海边及夜景预设保留各自曝光并收轻边缘暗角', () => {
+  expect(COLOR_GRADE_PRESETS.map(({ exposure, vignette }) => [exposure, vignette])).toEqual([
+    [0.12, 0.04],
+    [0.09, 0.12],
+    [0.12, 0.03],
+    [0, 0.2],
+    [-0.02, 0.08],
+  ]);
+});
+
 it.each([
   ['intensity', 0, 1],
   ['exposure', -0.5, 0.5],

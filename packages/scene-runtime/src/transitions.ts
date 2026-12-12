@@ -1,5 +1,11 @@
 import type { TransitionSpec } from '@linetest/contracts';
-import type { FrameElement, FrameLayer, FrameViewport, PreparedClip } from './frame-types.js';
+import type {
+  FrameElement,
+  FrameLayer,
+  FrameViewport,
+  PreparedClip,
+  TransitionOverlay,
+} from './frame-types.js';
 import { stageBox, fromStageBox, cameraBox } from './placement.js';
 import { mixBox, relativeBox } from './geometry.js';
 import { mix, sampleEase } from './math-sampling.js';
@@ -29,7 +35,12 @@ export function transitionAt(
   const start =
     b.startTick < a.endTick ? b.startTick : Math.max(a.startTick, end - spec.durationTicks);
   if (tick < start || tick >= end) return;
-  return { spec, from, to, progress: sampleEase('smooth', (tick - start) / (end - start)) };
+  const elapsed = (tick - start) / (end - start);
+  // 胶片光效与模糊自带包络，使用实际时长比例定位峰值；原有转场沿用平滑进度。
+  const progress = ['whip_pan', 'blur_dissolve', 'light_leak', 'film_flash'].includes(spec.kind)
+    ? elapsed
+    : sampleEase('smooth', elapsed);
+  return { spec, from, to, progress };
 }
 
 function matchElements(from: FrameElement[], to: FrameElement[]) {
@@ -77,17 +88,34 @@ export function applyTransition(
   from: FrameLayer,
   to: FrameLayer,
   { widthPx: width, heightPx: height }: FrameViewport,
-) {
+): TransitionOverlay | undefined {
   const p = t.progress;
   for (const layer of [from, to]) {
     if (layer.transitionId) (layer.precedingTransitionIds ??= []).push(layer.transitionId);
     layer.transitionId = t.spec.id;
   }
   switch (t.spec.kind) {
+    case 'light_leak':
+    case 'blur_dissolve':
     case 'fade':
       from.opacity *= 1 - p;
       to.opacity *= p;
+      if (t.spec.kind === 'light_leak') {
+        return {
+          kind: 'light_leak',
+          color: '#ff9642',
+          opacity: 0.88 * Math.sin(Math.PI * p),
+          progress: p,
+        };
+      }
+      if (t.spec.kind === 'blur_dissolve') {
+        const radius = Math.min(width, height) * 0.018;
+        from.transitionBlur = { x: radius * p, y: radius * p };
+        to.transitionBlur = { x: radius * (1 - p), y: radius * (1 - p) };
+        to.transitionScale *= mix(1.03, 1, p);
+      }
       break;
+    case 'whip_pan':
     case 'push':
     case 'slide': {
       const direction = t.spec.direction ?? 'left';
@@ -95,8 +123,19 @@ export function applyTransition(
       const offset = horizontal ? 'offsetX' : 'offsetY';
       const distance =
         (horizontal ? width : height) * (direction === 'left' || direction === 'up' ? -1 : 1);
-      if (t.spec.kind === 'push') from[offset] = p * distance;
-      to[offset] = (p - 1) * distance;
+      let travel = p;
+      if (t.spec.kind === 'whip_pan') {
+        // 四次缓入缓出使两镜在切点同速掠过，模糊轴始终与画布上的运动方向一致。
+        travel = p < 0.5 ? 8 * p ** 4 : 1 - 8 * (1 - p) ** 4;
+        const peak = Math.sin(Math.PI * p) ** 2;
+        const radius = Math.round(Math.min(width, height) * 0.028 * peak);
+        for (const layer of [from, to]) {
+          layer.transitionBlur = horizontal ? { x: radius, y: 0 } : { x: 0, y: radius };
+          layer.transitionScale *= 1 + 0.03 * peak;
+        }
+      }
+      if (t.spec.kind !== 'slide') from[offset] = travel * distance;
+      to[offset] = (travel - 1) * distance;
       break;
     }
     case 'wipe': {
@@ -117,6 +156,16 @@ export function applyTransition(
       from.opacity *= 1 - p;
       to.opacity *= p;
       break;
+    case 'film_flash': {
+      // 以实际转场时长的 35% 为快门切点，切换底图时高光最亮，之后逐渐回落。
+      const peakAt = 0.35;
+      const pulse = p < peakAt ? p / peakAt : (1 - p) / (1 - peakAt);
+      const visible = p < peakAt ? from : to;
+      const hidden = p < peakAt ? to : from;
+      hidden.opacity = 0;
+      visible.transitionScale *= mix(1, 1.04, pulse);
+      return { kind: 'film_flash', color: '#fff7e8', opacity: 0.92 * pulse, progress: p };
+    }
     case 'dip_black':
     case 'dip_white':
       // 半程处遮罩完全不透明，此时切换底下的镜头。

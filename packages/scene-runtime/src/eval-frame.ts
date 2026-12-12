@@ -328,8 +328,8 @@ export function evalFrame(
       layers.splice(layers.indexOf(to), 1);
       layers.splice(layers.indexOf(from) + 1, 0, to);
     }
-    const dip = applyTransition(t, from, to, viewport);
-    if (dip) dipOverlays.push(dip);
+    const overlay = applyTransition(t, from, to, viewport);
+    if (overlay) dipOverlays.push(overlay);
   }
   return {
     frameIndex,

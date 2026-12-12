@@ -34,5 +34,16 @@
 - `annotation` 的 `shape` 可用 `circle`、`underline`、`leader`、`highlighter`、`brace`、`stamp`。引线、花括号、印章可带 1–32 字 `label`。缺省颜色沿用成片强调色，`color` 可传 #RRGGBB 或 #RRGGBBAA。
 - `color_grade` 电影调色：`preset` 可选 `coastal_film`（清透青蓝与暖金高光）、`golden_hour`（琥珀橙金暖调）、`fuji_fresh`（柔和低对比青绿）、`cinematic_teal`（胶片反差与青橙分离）、`night_glow`（偏冷夜色与通透高光）；`intensity` 为 0–1，另可用 `exposure`、`contrast`、`saturation`、`temperature`、`vignette` 在预设上微调。同一段落的镜头用同一个预设。
 - `privacy` 用 `blur` 或 `mask` 遮盖敏感区域。 `cursor` 用 `smoothing` 与 `showClicks` 呈现点击轨迹。 `gain` 用 `gainDb` 及可选的 `fadeInTicks`、`fadeOutTicks` 控制音量。
-- 转场用 `fromClipId`、`toClipId`、`durationTicks` 指定相邻片段与时长。选 `cut`、`fade`、`push`、`slide`、`wipe`、`semantic_morph`、`zoom_dissolve`、`dip_black`、`dip_white`。推进、滑入、擦除的 `direction` 可用 `left`、`right`、`up`、`down`；语义变形用同一 `morphId` 匹配两幕中的同一对象。
+- 转场用 `fromClipId`、`toClipId`、`durationTicks` 指定相邻片段与时长。选 `cut`、`fade`、`push`、`slide`、`wipe`、`semantic_morph`、`zoom_dissolve`、`dip_black`、`dip_white`，以及下列四种实拍转场。推进、滑入、甩镜、擦除的 `direction` 可用 `left`、`right`、`up`、`down`；语义变形用同一 `morphId` 匹配两幕中的同一对象。
 - 连续操作优先硬切，叠化用于时间流逝或柔和交接，章节切换才考虑过黑或过白。声画交错与音效见 `voice-audio` 技能，画面代码见 `custom-scene` 技能。
+
+## 海边与旅行 Vlog 转场
+
+| 切点                                 | 转场                          | 建议时长                |
+| ------------------------------------ | ----------------------------- | ----------------------- |
+| 逆光海面接落日，暖色漏光顺势扫过     | `light_leak` 胶片漏光         | 30,000 ticks（0.5 秒）  |
+| 沿相同运动方向连接两次摇镜           | `whip_pan` 甩镜模糊，缺省向左 | 21,000 ticks（0.35 秒） |
+| 从近处浪花切到远景，让下一镜逐渐合焦 | `blur_dissolve` 虚化溶解      | 30,000 ticks（0.5 秒）  |
+| 音乐重拍或拍照动作处短促换镜         | `film_flash` 快门闪光         | 18,000 ticks（0.3 秒）  |
+
+转场时长最多取前后两段中较短一段的时长。

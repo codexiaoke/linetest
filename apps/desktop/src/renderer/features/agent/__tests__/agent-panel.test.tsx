@@ -397,6 +397,10 @@ it('修改卡以中文显示成片风格、标注形状和转场方向', () => {
       ['zoom_dissolve', '缩放溶解'],
       ['dip_black', '黑场过渡'],
       ['dip_white', '白场过渡'],
+      ['light_leak', '胶片漏光'],
+      ['whip_pan', '甩镜模糊'],
+      ['blur_dissolve', '虚化溶解'],
+      ['film_flash', '快门闪光'],
       ['push', '向左推移'],
     ] as const) {
       const transition = {

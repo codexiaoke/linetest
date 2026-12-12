@@ -281,6 +281,8 @@ export interface FrameLayer {
   wipeRect?: Box;
   /** 围绕镜头中心的转场缩放，独立于镜头内的推近特效。 */
   transitionScale: number;
+  /** 最终画布水平、垂直两轴的高斯模糊半径，单位为像素。 */
+  transitionBlur?: Point;
   transitionId?: string;
   /** 同帧参与多处转场时保留先前的配对，最后一处仍由 transitionId 给出。 */
   precedingTransitionIds?: string[];
@@ -290,6 +292,10 @@ export interface FrameLayer {
   /** Canvas 2D 或 Three.js 自定义画面的声明式渲染描述符，由预览与离屏宿主按统一协议光栅化。 */
   surface?: FrameSurface;
 }
+/** 全屏光效按作品转场顺序叠放。历史过黑、过白仅携带颜色和不透明度。 */
+export type TransitionOverlay =
+  | { kind?: 'solid'; color: string; opacity: number }
+  | { kind: 'light_leak' | 'film_flash'; color: string; opacity: number; progress: number };
 /** 抽帧结果含渲染与检查共用的几何数据，切换工作台主题无需重新求值。 */
 export interface EvaluatedFrame {
   frameIndex: FrameIndex;
@@ -297,8 +303,7 @@ export interface EvaluatedFrame {
   viewport: FrameViewport;
   theme: Readonly<WorkVisualTheme>;
   layers: FrameLayer[];
-  /** 过黑或过白在所有轨道合成后覆盖整幅画面，同帧遮罩按作品转场顺序叠放。 */
-  dipOverlays?: { color: string; opacity: number }[];
+  dipOverlays?: TransitionOverlay[];
 }
 /** 与帧质检工具返回的单条问题使用同一契约。 */
 export type LayoutIssue = ReturnType<typeof LayoutIssueSchema.parse>;

@@ -355,10 +355,14 @@
   white-space: nowrap;
   box-shadow: var(--ui-hud-shadow);
 }
+.lane .transition[data-transition-kind='light_leak'],
+.transitionDropGhost[data-transition-kind='light_leak'],
 .lane .transition[data-transition-kind='push'],
 .transitionDropGhost[data-transition-kind='push'] {
   --ink: var(--ui-warning);
 }
+.lane .transition[data-transition-kind='whip_pan'],
+.transitionDropGhost[data-transition-kind='whip_pan'],
 .lane .transition[data-transition-kind='slide'],
 .transitionDropGhost[data-transition-kind='slide'] {
   --ink: var(--ui-audio);
@@ -371,6 +375,8 @@
 .transitionDropGhost[data-transition-kind='semantic_morph'] {
   --ink: var(--ui-success);
 }
+.lane .transition[data-transition-kind='blur_dissolve'],
+.transitionDropGhost[data-transition-kind='blur_dissolve'],
 .lane .transition[data-transition-kind='zoom_dissolve'],
 .transitionDropGhost[data-transition-kind='zoom_dissolve'] {
   --ink: var(--ui-overlay);
@@ -379,6 +385,8 @@
 .transitionDropGhost[data-transition-kind='dip_black'] {
   --ink: var(--ui-muted);
 }
+.lane .transition[data-transition-kind='film_flash'],
+.transitionDropGhost[data-transition-kind='film_flash'],
 .lane .transition[data-transition-kind='dip_white'],
 .transitionDropGhost[data-transition-kind='dip_white'] {
   --ink: var(--ui-text);

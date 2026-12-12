@@ -112,6 +112,7 @@ import {
 } from './work-inserts.js';
 import { videoTool } from './video-tools.js';
 import { chooseRequestFiles, requestFromUser, respondToUserRequest } from './user-requests.js';
+import { workInterruptionReasons } from './work-interruption.js';
 import { WorkEditor } from './work-editor.js';
 import { WorkRepository } from './work-repository.js';
 import { MacCaptureHost } from './mac-capture-host.js';
@@ -153,6 +154,11 @@ interface HostOptions {
   chooseProjectsDirectory?: () => Promise<string | undefined>;
   /** 经目录选择框新建作品或课程选到系统临时目录时弹出确认框；未注入时默认直接继续。 */
   confirmTemporaryLocation?: (directory: string) => Promise<TemporaryLocationDecision>;
+  /** 桌面入口注入原生确认框。仅在离开当前作品会中断工作时调用。 */
+  confirmInterruptWork?: (work: {
+    title: string;
+    reasons: string[];
+  }) => Promise<'stay' | 'interrupt'>;
   chooseAssetFile?: () => Promise<string | undefined>;
   chooseRequestFiles?: typeof chooseRequestFiles;
   chooseCoverImageFile?: () => Promise<string | undefined>;
@@ -222,6 +228,19 @@ interface OpenWork {
 
 /** 经 DesktopRequestSchema 校验并补齐默认值后的请求。 */
 type HostRequest = ReturnType<typeof DesktopRequestSchema.parse>;
+type WorkSwitchRequest = Extract<
+  HostRequest,
+  {
+    type:
+      | 'open_work'
+      | 'create_work'
+      | 'close_work'
+      | 'open_course'
+      | 'create_course'
+      | 'close_course'
+      | 'open_course_episode';
+  }
+>;
 /** 不需要打开作品、在生命周期队列空闲后直接处理的应用级请求。 */
 const APP_REQUEST_TYPES = [
   'set_desktop_prefs',
@@ -701,7 +720,69 @@ export class WorkbenchHostController {
       if (decision === 'cancel') return undefined;
     }
   }
-  private async open(
+  /**
+   * 目录选择和无需确认的切换仍按请求顺序执行。普通请求也会等待 lifecycle，
+   * 因此仅把待执行的切换带出队列，等用户确认后再入队核对作品实例，防止误关重开的同名作品。
+   */
+  private async switchWork(req: WorkSwitchRequest) {
+    const confirm = this.options.confirmInterruptWork;
+    let pending: { current: OpenWork; reasons: string[]; proceed: () => Promise<void> } | undefined;
+    await this.sequence(async () => {
+      const proceed = await this.prepareWorkSwitch(req);
+      if (!proceed || this.closed) return;
+      const current = this.current;
+      if (current && confirm) {
+        const reasons = workInterruptionReasons({
+          session: current.editor.log.state,
+          jobs: current.editor.repo.index.jobs(),
+          capture: current.capture.state,
+        });
+        if (reasons.length) {
+          pending = { current, reasons, proceed };
+          return;
+        }
+      }
+      await proceed();
+    });
+    if (!pending || !confirm || this.closed || this.current !== pending.current) return;
+    const { current, reasons, proceed } = pending;
+    const title = current.editor.repo.work.metadata.title;
+    if ((await confirm({ title, reasons })) !== 'interrupt') return;
+    await this.sequence(async () => {
+      if (!this.closed && this.current === current) await proceed();
+    });
+  }
+  /** 只确定去向。清除课节、创建目录和替换课程索引都要等到确认之后。 */
+  private async prepareWorkSwitch(req: WorkSwitchRequest) {
+    switch (req.type) {
+      case 'close_work':
+        return () => this.closeWork();
+      case 'close_course':
+        if (!this.course.activeEpisodeId) return this.closeCourse();
+        return () => this.closeCourse();
+      case 'create_course':
+      case 'open_course': {
+        const directory =
+          req.directory ??
+          (req.type === 'create_course'
+            ? await this.pickDirectoryForCreate(() =>
+                this.options.chooseCourseDirectory?.('create_course'),
+              )
+            : await this.options.chooseCourseDirectory?.('open_course'));
+        if (directory) return () => this.openCourse(req, directory);
+        return;
+      }
+      case 'open_course_episode':
+        return this.prepareOpen(
+          { type: 'open_work', directory: this.course.resolveEpisodeDirectory(req.episodeId) },
+          { id: req.episodeId, seekToTick: req.seekToTick },
+        );
+      case 'create_work':
+      case 'open_work':
+        return this.prepareOpen(req);
+    }
+  }
+  private async prepareOpen(
     req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>,
     episode?: { id: string; seekToTick?: number | undefined },
   ) {
@@ -727,6 +808,14 @@ export class WorkbenchHostController {
       this.broadcast();
       return;
     }
+    return () => this.open(req, directory, episode?.id, pendingSeek);
+  }
+  private async open(
+    req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>,
+    directory: string,
+    episodeId: string | undefined,
+    pendingSeek: OpenWork['pendingSeek'],
+  ) {
     if (this.course.activeEpisodeId) this.course.setActiveEpisode(null);
     let repo: WorkRepository | undefined;
     try {
@@ -782,7 +871,7 @@ export class WorkbenchHostController {
         this.options.captureRunner ?? nativeCaptureRunner,
         this.broadcast,
       );
-      if (episode) this.course.setActiveEpisode(episode.id);
+      if (episodeId) this.course.setActiveEpisode(episodeId);
       const media = new AbortController();
       const mediaSession: WorkMediaSession = new WorkMediaSession(
         createdEditor,
@@ -840,18 +929,10 @@ export class WorkbenchHostController {
       this.broadcast();
     }
   }
-  /** 目录选择和课节切换与作品写锁共用生命周期队列。 */
   private async openCourse(
     req: Extract<DesktopRequest, { type: 'open_course' | 'create_course' }>,
+    directory: string,
   ) {
-    const directory =
-      req.directory ??
-      (req.type === 'create_course'
-        ? await this.pickDirectoryForCreate(() =>
-            this.options.chooseCourseDirectory?.('create_course'),
-          )
-        : await this.options.chooseCourseDirectory?.('open_course'));
-    if (!directory) return;
     const opened =
       req.type === 'create_course'
         ? this.course.createCourse(directory, req)
@@ -2062,21 +2143,12 @@ export class WorkbenchHostController {
     switch (req.type) {
       case 'create_work':
       case 'open_work':
-        return this.sequence(() => this.open(req));
       case 'close_work':
-        return this.sequence(() => this.closeWork());
       case 'create_course':
       case 'open_course':
-        return this.sequence(() => this.openCourse(req));
       case 'close_course':
-        return this.sequence(() => this.closeCourse());
       case 'open_course_episode':
-        return this.sequence(() =>
-          this.open(
-            { type: 'open_work', directory: this.course.resolveEpisodeDirectory(req.episodeId) },
-            { id: req.episodeId, seekToTick: req.seekToTick },
-          ),
-        );
+        return this.switchWork(req);
       case 'apply_course_style':
         return this.sequence(() => this.applyCourseStyle(req));
       case 'generate_tts':

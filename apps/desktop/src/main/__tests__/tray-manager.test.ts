@@ -215,7 +215,7 @@ it('重复快照与录制计时不重建菜单，结束录制和销毁都会释�
   expect(tray.setContextMenu).toHaveBeenCalledTimes(4);
 });
 
-it('最近作品在录制、倒计时和导出运行或排队时不可切换，原生层转义标题中的 &', () => {
+it('录制、倒计时和导出运行或排队时仍可点击最近作品，原生层转义标题中的 &', () => {
   const { manager, tray, actions } = setup();
   const title = 'Node & Electron';
   const path = '/synthetic/amp';
@@ -234,9 +234,9 @@ it('最近作品在录制、倒计时和导出运行或排队时不可切换，�
       submenu: [expect.objectContaining({ label: title })],
     }),
   );
-  expect(recentItem()).toMatchObject({ label: 'Node && Electron', enabled: true });
+  expect(recentItem()?.label).toBe('Node && Electron');
   const exportJob = { kind: 'export', id: 'export-1', title: '导出' } as const;
-  for (const busy of [
+  for (const state of [
     { ...snapshot, capture },
     {
       ...snapshot,
@@ -244,15 +244,16 @@ it('最近作品在录制、倒计时和导出运行或排队时不可切换，�
     },
     { ...snapshot, jobs: [{ ...exportJob, state: { status: 'queued' } } as const] },
     { ...snapshot, jobs: [{ ...exportJob, state: { status: 'running', progress: 0 } } as const] },
+    { ...snapshot, jobs: [{ ...exportJob, state: { status: 'completed' } } as const] },
   ]) {
-    manager.update(busy);
-    expect(recentItem()).toEqual({ label: 'Node && Electron', enabled: false });
+    manager.update(state);
+    const item = recentItem();
+    if (!item) throw Error('缺少最近作品');
+    expect(item.enabled).not.toBe(false);
+    click([item], 'Node && Electron');
+    expect(actions.openRecentWork).toHaveBeenCalledExactlyOnceWith(path);
+    actions.openRecentWork.mockClear();
   }
-  manager.update({ ...snapshot, jobs: [{ ...exportJob, state: { status: 'completed' } }] });
-  const ready = recentItem();
-  if (!ready) throw Error('缺少已解禁的最近作品');
-  click([ready], 'Node && Electron');
-  expect(actions.openRecentWork).toHaveBeenCalledExactlyOnceWith(path);
   manager.dispose();
 });
 

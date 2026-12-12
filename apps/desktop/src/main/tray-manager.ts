@@ -65,17 +65,6 @@ function statusLabel(snapshot: WorkbenchSnapshot): string {
   return 'Linetest · 就绪';
 }
 
-/** 录屏或后台导出期间保留当前作品，避免切换作品释放仍在使用的资源。 */
-export function canSwitchRecentWork({ capture, jobs }: WorkbenchSnapshot): boolean {
-  return (
-    capture.status === 'idle' &&
-    !jobs.some(
-      ({ kind, state }) =>
-        kind === 'export' && (state.status === 'running' || state.status === 'queued'),
-    )
-  );
-}
-
 /** 根据快照与可选的 Unix 毫秒时间生成菜单。未提供时钟时录屏标题显示首帧时刻 00:00。 */
 export function buildTrayPresentation(
   snapshot: WorkbenchSnapshot,
@@ -93,10 +82,8 @@ export function buildTrayPresentation(
       action: 'openSettings',
     });
   }
-  const canSwitch = canSwitchRecentWork(snapshot);
   const recent: TrayMenuItem[] = recentWorks.slice(0, 5).map(({ title, path }) => ({
     label: title,
-    enabled: canSwitch,
     action: { openRecentWork: path },
   }));
   menu.push(

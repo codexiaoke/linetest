@@ -92,6 +92,26 @@ const GLYPHS: Record<TransitionSpec['kind'], ReactNode> = {
       <path d="M6 5 3 2m13 7 3 3" />
     </>
   ),
+  light_leak: (
+    <>
+      <path d="M2 12a10 10 0 0 1 10-10M5 12a7 7 0 0 1 7-7" />
+      <path d="M8 12a4 4 0 0 1 4-4m4-3 2-2m-1 6h3" opacity=".55" />
+    </>
+  ),
+  whip_pan: <path d="M2 4h10M1 7h16M4 10h8m3-8 5 5-5 5" />,
+  blur_dissolve: (
+    <>
+      <circle cx="7" cy="7" r="5" strokeDasharray="1 2" opacity=".6" />
+      <circle cx="14" cy="7" r="4" fill="currentColor" fillOpacity=".24" />
+    </>
+  ),
+  film_flash: (
+    <path
+      d="m11 1 1.8 4.3L18 7l-5.2 1.7L11 13 9.2 8.7 4 7l5.2-1.7Z"
+      fill="currentColor"
+      fillOpacity=".36"
+    />
+  ),
   dip_black: (
     <>
       <rect x="2" y="2.5" width="18" height="9" rx="2" opacity=".45" />

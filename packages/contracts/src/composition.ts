@@ -42,7 +42,7 @@ const effect = {
 const hexColor = z.string().regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i);
 /** 特效进出场缓动曲线名称。 */
 export const EffectEasingSchema = z.enum(['smooth', 'snappy', 'linear']);
-/** 方向性转场（推进、滑入、擦除）的运动方向。 */
+/** 方向性转场（推进、滑入、甩镜、擦除）的运动方向。 */
 export const TransitionDirectionSchema = z.enum(['left', 'right', 'up', 'down']);
 
 /** 电影调色目录。曝光以档计，反差与饱和度以零为中性，色偏按 RGB 顺序调整暗部。 */
@@ -51,34 +51,34 @@ export const COLOR_GRADE_PRESETS = [
     id: 'coastal_film',
     label: '海风胶片',
     description: '清透青蓝与暖金高光',
-    exposure: 0.06,
-    contrast: 0.04,
-    saturation: 0.08,
-    temperature: 0.12,
-    tint: [-0.026, 0.012, 0.032],
-    vignette: 0.1,
+    exposure: 0.12,
+    contrast: 0.06,
+    saturation: 0.14,
+    temperature: 0.08,
+    tint: [-0.022, 0.014, 0.028],
+    vignette: 0.04,
   },
   {
     id: 'golden_hour',
     label: '落日余晖',
     description: '琥珀橙金暖调',
-    exposure: 0.04,
-    contrast: -0.04,
-    saturation: 0.08,
-    temperature: 0.32,
-    tint: [0.025, 0.006, -0.02],
-    vignette: 0.22,
+    exposure: 0.09,
+    contrast: 0.02,
+    saturation: 0.14,
+    temperature: 0.3,
+    tint: [0.022, 0.008, -0.018],
+    vignette: 0.12,
   },
   {
     id: 'fuji_fresh',
     label: '日系清新',
     description: '柔和低对比青绿',
-    exposure: 0.08,
-    contrast: -0.14,
-    saturation: -0.14,
-    temperature: -0.06,
-    tint: [-0.014, 0.024, 0.005],
-    vignette: 0.05,
+    exposure: 0.12,
+    contrast: -0.08,
+    saturation: -0.06,
+    temperature: -0.04,
+    tint: [-0.012, 0.022, 0.008],
+    vignette: 0.03,
   },
   {
     id: 'cinematic_teal',
@@ -89,18 +89,18 @@ export const COLOR_GRADE_PRESETS = [
     saturation: 0.1,
     temperature: 0.25,
     tint: [-0.064, 0.048, 0.075],
-    vignette: 0.32,
+    vignette: 0.2,
   },
   {
     id: 'night_glow',
     label: '夜色流光',
     description: '偏冷夜色与通透高光',
-    exposure: -0.08,
-    contrast: 0.12,
-    saturation: 0.22,
-    temperature: -0.14,
+    exposure: -0.02,
+    contrast: 0.14,
+    saturation: 0.24,
+    temperature: -0.1,
     tint: [0.008, 0.01, 0.02],
-    vignette: 0.12,
+    vignette: 0.08,
   },
 ] as const;
 /** 作品仅保存目录中的预设 ID，使各渲染入口使用相同的基础参数。 */
@@ -189,9 +189,13 @@ export const TransitionSpecSchema = z
       'zoom_dissolve',
       'dip_black',
       'dip_white',
+      'light_leak',
+      'whip_pan',
+      'blur_dissolve',
+      'film_flash',
     ]),
     durationTicks: TickSchema.nonnegative(),
-    /** 定向转场方向（适用于 push / slide / wipe，缺省向左/自左向右）。 */
+    /** 定向转场方向（推进、滑入和甩镜缺省向左，擦除缺省自左向右）。 */
     direction: TransitionDirectionSchema.optional(),
     audioOffsetTicks: TickSchema.optional(),
     soundAssetId: IdSchema.optional(),

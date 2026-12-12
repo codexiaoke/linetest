@@ -8,6 +8,7 @@ import type {
   FrameSurface,
   Part,
   TextPart,
+  TransitionOverlay,
 } from './frame-types.js';
 import { center, intersection, textEm } from './geometry.js';
 import { isDarkBackground } from './theme.js';
@@ -148,7 +149,7 @@ function renderElement(e: FrameElement, theme: Theme, id: string, arrowId: strin
 function clipTo(id: string, b: Box, content: string) {
   return `<defs><clipPath id="${id}">${rect(b, '')}</clipPath></defs><g clip-path="url(#${id})">${content}</g>`;
 }
-function blur(id: string, content: string, radius: number) {
+function blur(id: string, content: string, radius: number | string) {
   return `<defs><filter id="${id}" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="${radius}"/></filter></defs><g filter="url(#${id})">${content}</g>`;
 }
 /** 宿主可提供已解码的指定源帧，键为素材 ID、源帧号，值为内嵌 PNG、JPEG 或 WebP。 */
@@ -401,6 +402,9 @@ function renderLayer(
   const c = center(layer.box);
   const scale = layer.transitionScale;
   content = `<g transform="translate(${layer.offsetX} ${layer.offsetY}) matrix(${scale} 0 0 ${scale} ${c.x * (1 - scale)} ${c.y * (1 - scale)}) rotate(${layer.rotationDegrees} ${c.x} ${c.y})">${content}</g>`;
+  const motion = layer.transitionBlur;
+  if (motion && (motion.x > 0.05 || motion.y > 0.05))
+    content = blur(id + 'tb', content, `${motion.x} ${motion.y}`);
   if (layer.wipeRect) content = clipTo(id + 'wipe', layer.wipeRect, content);
   return `<g data-clip-id="${escape(layer.clipId)}" opacity="${layer.opacity}" style="mix-blend-mode:${layer.blendMode}">${content}</g>`;
 }
@@ -450,6 +454,24 @@ function frameDefs(theme: Theme, prefix: string, unit: number) {
     : '';
   return `<defs><radialGradient id="${prefix}glow" cx="0.48" cy="0" r="0.86"><stop offset="0" stop-color="${glowInk}" stop-opacity="${glow}"/><stop offset="1" stop-color="${glowInk}" stop-opacity="0"/></radialGradient>${texture}<marker id="${prefix}arrow" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0.6 0.8L7.4 4L0.6 7.2L2.1 4Z" fill="context-stroke"/></marker></defs>`;
 }
+/** 漏光的两处光源沿相反方向扫过画面；快门高光保留边缘层次。渐变 ID 限于当前帧与遮罩。 */
+function renderTransitionOverlay(overlay: TransitionOverlay, canvas: Box, id: string) {
+  const { color, opacity } = overlay;
+  if (!overlay.kind || overlay.kind === 'solid')
+    return rect(canvas, `fill="${color}" opacity="${opacity}"`);
+  let gradients: string;
+  let highlights = rect(canvas, `fill="url(#${id})"`);
+  if (overlay.kind === 'light_leak') {
+    const p = overlay.progress;
+    gradients =
+      `<radialGradient id="${id}" cx="${-0.18 + 1.18 * p}" cy="${0.72 - 0.24 * p}" r=".78"><stop stop-color="#ffdf88"/><stop offset=".42" stop-color="${color}" stop-opacity=".84"/><stop offset="1" stop-color="#eb416f" stop-opacity="0"/></radialGradient>` +
+      `<radialGradient id="${id}rim" cx="${1.15 - 0.38 * p}" cy="${0.08 + 0.28 * p}" r=".62"><stop stop-color="#ffbc74" stop-opacity=".8"/><stop offset=".48" stop-color="#d95b87" stop-opacity=".36"/><stop offset="1" stop-color="#d95b87" stop-opacity="0"/></radialGradient>`;
+    highlights += rect(canvas, `fill="url(#${id}rim)"`);
+  } else {
+    gradients = `<radialGradient id="${id}" cx=".5" cy=".48" r=".76"><stop stop-color="${color}"/><stop offset=".52" stop-color="#ffeecf" stop-opacity=".88"/><stop offset="1" stop-color="#ffd5aa" stop-opacity=".54"/></radialGradient>`;
+  }
+  return `<defs>${gradients}</defs><g opacity="${opacity}" style="mix-blend-mode:screen" pointer-events="none">${highlights}</g>`;
+}
 /** 输出独立 SVG 片段。素材与自定义表面只接受已光栅化的内嵌帧，缺帧保留可定位占位；公式与选取属性来自可信求值结果。 */
 export function renderFrameToHtml(
   frame: EvaluatedFrame,
@@ -469,7 +491,7 @@ export function renderFrameToHtml(
     .join('');
   const canvas = { x: 0, y: 0, width: w, height: h };
   const dip = (frame.dipOverlays ?? [])
-    .map(({ color, opacity }) => rect(canvas, `fill="${color}" opacity="${opacity}"`))
+    .map((overlay, i) => renderTransitionOverlay(overlay, canvas, prefix + 'overlay' + i))
     .join('');
   return `<svg class="linetest-frame" xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="all:initial;display:block;isolation:isolate;overflow:hidden;background-color:${theme.background.slice(0, 7)};width:${w}px;height:${h}px;color:${theme.foreground};font-family:${escape(fontName(theme.fontFamily))},sans-serif">${css}${frameDefs(theme, prefix, Math.min(w, h) / 1080)}${backdrop(canvas, theme, prefix)}${layers}${dip}</svg>`;
 }

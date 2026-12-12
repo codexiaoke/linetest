@@ -242,3 +242,97 @@ it('同帧启动的白色遮罩保留此前正在过黑的全屏遮罩', async (
     /fill="#000000" opacity="1"\/><rect [^>]*fill="#ffffff" opacity="0"\/><\/svg>$/,
   );
 });
+
+it.each([undefined, 'left', 'right', 'up', 'down'] as const)(
+  '甩镜方向 %s 使用画布轴向模糊，中段冲刺后恢复清晰',
+  async (direction) => {
+    const sample = await transition('whip_pan', direction);
+    const horizontal = direction !== 'up' && direction !== 'down';
+    const axis = horizontal ? 'offsetX' : 'offsetY';
+    const distance =
+      (horizontal ? wide.widthPx : wide.heightPx) *
+      (direction === 'right' || direction === 'down' ? 1 : -1);
+    const middle = renderFrameToHtml(sample(30));
+    for (const [i, travel, radius] of [
+      [45, 31 / 32, 15],
+      [0, 0, 0],
+      [30, 0.5, 30],
+      [15, 1 / 32, 15],
+    ] as const) {
+      const frame = sample(i);
+      const [a, b] = frame.layers;
+      expect(a?.[axis]).toBeCloseTo(travel * distance);
+      expect(b?.[axis]).toBeCloseTo((travel - 1) * distance);
+      const blur = horizontal ? { x: radius, y: 0 } : { x: 0, y: radius };
+      for (const layer of frame.layers) {
+        expect(layer.transitionBlur).toEqual(blur);
+        expect(layer.transitionScale).toBeCloseTo(1 + 0.03 * Math.sin((Math.PI * i) / 60) ** 2);
+      }
+      const svg = renderFrameToHtml(frame);
+      if (radius) expect(svg.split(`stdDeviation="${blur.x} ${blur.y}"`)).toHaveLength(3);
+      else expect(svg).not.toContain('feGaussianBlur');
+    }
+    expect(sample(60).layers[0]?.transitionBlur).toBeUndefined();
+    expect(renderFrameToHtml(sample(30))).toBe(middle);
+  },
+);
+
+it('虚化溶解逐帧交换焦点与不透明度，来镜轻微回缩', async () => {
+  const sample = await transition('blur_dissolve');
+  const middle = renderFrameToHtml(sample(30));
+  for (const i of [0, 59, 15, 30]) {
+    const p = i / 60;
+    const [a, b] = sample(i).layers;
+    expect([a?.opacity, b?.opacity]).toEqual([1 - p, p]);
+    expect(b?.transitionScale).toBeCloseTo(1.03 - 0.03 * p);
+    for (const [layer, ratio] of [
+      [a, p],
+      [b, 1 - p],
+    ] as const) {
+      expect(layer?.transitionBlur?.x).toBeCloseTo(19.44 * ratio);
+      expect(layer?.transitionBlur?.y).toBeCloseTo(19.44 * ratio);
+    }
+  }
+  expect(middle.match(/<g filter="url\(#[^"]+tb\)">/g)).toHaveLength(2);
+  expect(renderFrameToHtml(sample(60))).not.toContain('feGaussianBlur');
+  expect(renderFrameToHtml(sample(30))).toBe(middle);
+});
+
+it('胶片漏光按时长移动两层暖色光晕，并同步交叉溶解', async () => {
+  const sample = await transition('light_leak');
+  const middle = renderFrameToHtml(sample(30));
+  for (const i of [30, 59, 0, 15]) {
+    const p = i / 60;
+    const frame = sample(i);
+    expect(frame.layers.map((l) => l.opacity)).toEqual([1 - p, p]);
+    expect(frame.dipOverlays).toEqual([
+      { kind: 'light_leak', progress: p, color: '#ff9642', opacity: 0.88 * Math.sin(Math.PI * p) },
+    ]);
+    const svg = renderFrameToHtml(frame);
+    expect(svg).toContain('style="mix-blend-mode:screen" pointer-events="none"');
+    expect(svg).toMatch(/<radialGradient id="[^"]+overlay0rim"/);
+    expect(svg).toContain(`cx="${-0.18 + 1.18 * p}"`);
+    expect(svg).toContain('#ff9642');
+  }
+  expect(sample(60).dipOverlays).toBeUndefined();
+  expect(renderFrameToHtml(sample(30))).toBe(middle);
+});
+
+it('快门闪光在时长 35% 处换镜，暖白高光与镜头缩放同步回落', async () => {
+  const sample = await transition('film_flash');
+  const peak = renderFrameToHtml(sample(21));
+  for (const i of [0, 21, 59, 20, 40]) {
+    const p = i / 60;
+    const pulse = i < 21 ? p / 0.35 : (1 - p) / 0.65;
+    const frame = sample(i);
+    expect(frame.layers.map((l) => l.opacity)).toEqual(i < 21 ? [1, 0] : [0, 1]);
+    expect(frame.layers[i < 21 ? 0 : 1]?.transitionScale).toBeCloseTo(1 + 0.04 * pulse);
+    expect(frame.dipOverlays).toEqual([
+      { kind: 'film_flash', color: '#fff7e8', opacity: expect.closeTo(0.92 * pulse), progress: p },
+    ]);
+  }
+  expect(peak).toMatch(/<radialGradient id="[^"]+overlay0"[^>]*><stop stop-color="#fff7e8"/);
+  expect(peak).toContain('opacity="0.92" style="mix-blend-mode:screen" pointer-events="none"');
+  expect(sample(60).dipOverlays).toBeUndefined();
+  expect(renderFrameToHtml(sample(21))).toBe(peak);
+});

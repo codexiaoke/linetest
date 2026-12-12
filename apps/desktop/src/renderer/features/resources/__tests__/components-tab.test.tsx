@@ -426,7 +426,7 @@ it('五套调色可在未选片段时拖动，落点生成单条铺满目标片�
   }
 });
 
-it('转场抽屉同轨相接时可添加九种转场，无相邻片段时禁用', () => {
+it('转场抽屉同轨相接时可添加十三种转场，无相邻片段时禁用', () => {
   const props = resourceProps();
   const clip = props.view.work.tracks[0]?.clips[0];
   const timing = props.view.timeline.clips[0];
@@ -447,7 +447,7 @@ it('转场抽屉同轨相接时可添加九种转场，无相邻片段时禁用'
     timeline: { ...props.view.timeline, clips: [nextTime, timing] },
   };
   const ready = renderActions(<TransitionsTab {...props} view={view} clip={clip} />);
-  expect(Object.keys(TRANSITIONS)).toHaveLength(9);
+  expect(Object.keys(TRANSITIONS)).toHaveLength(13);
   for (const [kind, name] of Object.entries(TRANSITIONS)) {
     ready.click(name);
     expect(props.send.mock.calls.at(-1)?.[0]).toMatchObject({
@@ -456,6 +456,36 @@ it('转场抽屉同轨相接时可添加九种转场，无相邻片段时禁用'
         transition: { kind, fromClipId: clip.id, toClipId: next.id },
       },
     });
+  }
+  for (const [label, duration] of [
+    ['快门闪光', 18_000],
+    ['甩镜模糊', 21_000],
+    ['胶片漏光', 30_000],
+    ['虚化溶解', 30_000],
+  ] as const) {
+    ready.click(label);
+    expect(props.send.mock.lastCall?.[0]).toMatchObject({
+      command: { transition: { durationTicks: duration } },
+    });
+  }
+  for (const shorter of [timing, nextTime]) {
+    const range =
+      shorter === timing
+        ? { ...timing.range, startTick: timing.range.endTick - 6_000 }
+        : { ...nextTime.range, endTick: nextTime.range.startTick + 6_000 };
+    const timeline = {
+      ...view.timeline,
+      clips: view.timeline.clips.map((c) => (c === shorter ? { ...c, range } : c)),
+    };
+    const short = renderActions(
+      <TransitionsTab {...props} view={{ ...view, timeline }} clip={clip} />,
+    );
+    for (const label of ['快门闪光', '甩镜模糊', '胶片漏光', '虚化溶解']) {
+      short.click(label);
+      expect(props.send.mock.lastCall?.[0]).toMatchObject({
+        command: { transition: { durationTicks: 6_000 } },
+      });
+    }
   }
 });
 

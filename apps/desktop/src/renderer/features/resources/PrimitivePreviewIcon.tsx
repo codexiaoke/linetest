@@ -588,6 +588,36 @@ const TRANSITION_PREVIEWS: Record<keyof typeof TRANSITIONS, React.ReactNode> = {
       <path d="M25 15l-5-5m0 4v-4h4m39 13 5 5m-4 0h4v-4" />
     </>
   ),
+  light_leak: (
+    <>
+      <rect x="18" y="8" width="52" height="22" rx="3" opacity=".4" />
+      <path d="M22 28q2-16 21-18M27 28q1-11 15-14M32 28q2-7 9-9" />
+      <path d="M48 12q12 1 17 12m-12-13q8 0 12 6" opacity=".52" />
+    </>
+  ),
+  whip_pan: (
+    <>
+      <path d="M16 12h31M12 19h45M20 26h27" opacity=".55" />
+      <path d="m50 8 14 11-14 11m11-19 10 8-10 8" />
+    </>
+  ),
+  blur_dissolve: (
+    <>
+      <circle cx="32" cy="19" r="12" strokeDasharray="2 3" opacity=".45" />
+      <circle cx="39" cy="19" r="9" opacity=".5" />
+      <circle cx="51" cy="19" r="7" fill="currentColor" fillOpacity=".22" />
+    </>
+  ),
+  film_flash: (
+    <>
+      <rect x="18" y="8" width="52" height="22" rx="3" opacity=".4" />
+      <path
+        d="m44 5 3.5 10 11 4-11 3.5L44 33l-3.5-10.5L30 19l10.5-4Z"
+        fill="currentColor"
+        fillOpacity=".32"
+      />
+    </>
+  ),
   dip_black: (
     <>
       <rect x="18" y="8" width="52" height="22" rx="3.5" opacity=".45" />

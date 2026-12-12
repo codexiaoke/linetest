@@ -11,10 +11,19 @@ import s from './ComponentsTab.module.css';
 
 type TransitionKind = keyof typeof TRANSITIONS;
 
+const SHORT_TRANSITION_TICKS: Partial<Record<TransitionKind, number>> = {
+  cut: 0,
+  film_flash: 18_000,
+  whip_pan: 21_000,
+};
+
 const TRANSITION_GROUPS: readonly { title: string; kinds: readonly TransitionKind[] }[] = [
   { title: '基础过渡', kinds: ['fade', 'cut'] },
-  { title: '动势切换', kinds: ['push', 'slide', 'wipe'] },
-  { title: '电影感转场', kinds: ['zoom_dissolve', 'dip_black', 'dip_white'] },
+  { title: '动势切换', kinds: ['push', 'slide', 'wipe', 'whip_pan'] },
+  {
+    title: '电影感转场',
+    kinds: ['zoom_dissolve', 'dip_black', 'dip_white', 'light_leak', 'blur_dissolve', 'film_flash'],
+  },
   { title: '语义衔接', kinds: ['semantic_morph'] },
 ];
 
@@ -52,14 +61,11 @@ export function TransitionsTab({ view, clip, send }: ResourcePanelProps) {
       kind,
       fromClipId: timing.clipId,
       toClipId: adjacent.clipId,
-      durationTicks:
-        kind === 'cut'
-          ? 0
-          : Math.min(
-              30000,
-              timing.range.endTick - timing.range.startTick,
-              adjacent.range.endTick - adjacent.range.startTick,
-            ),
+      durationTicks: Math.min(
+        SHORT_TRANSITION_TICKS[kind] ?? 30_000,
+        timing.range.endTick - timing.range.startTick,
+        adjacent.range.endTick - adjacent.range.startTick,
+      ),
     };
     void send(command({ type: existing ? 'update_transition' : 'add_transition', transition }));
   }

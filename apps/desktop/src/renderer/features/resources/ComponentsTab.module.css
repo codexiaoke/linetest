@@ -53,6 +53,7 @@
 .primitive[data-kind='math_formula'],
 .primitive[data-kind='annotation'],
 .primitive[data-kind='brace'],
+.primitive[data-kind='blur_dissolve'],
 .primitive[data-kind='zoom_dissolve'],
 .primitive[data-kind='wipe'] {
   --ink: var(--ui-overlay);
@@ -63,6 +64,7 @@
 .primitive[data-kind='queue_track'],
 .primitive[data-kind='focus'],
 .primitive[data-kind='highlighter'],
+.primitive[data-kind='light_leak'],
 .primitive[data-kind='push'] {
   --ink: var(--ui-warning);
 }
@@ -73,6 +75,7 @@
 .primitive[data-kind='privacy'],
 .primitive[data-kind='gain'],
 .primitive[data-kind='sfx'],
+.primitive[data-kind='whip_pan'],
 .primitive[data-kind='slide'] {
   --ink: var(--ui-audio);
 }
@@ -82,6 +85,7 @@
 .primitive[data-kind='dip_black'] {
   --ink: var(--ui-muted);
 }
+.primitive[data-kind='film_flash'],
 .primitive[data-kind='dip_white'] {
   --ink: var(--ui-text);
 }

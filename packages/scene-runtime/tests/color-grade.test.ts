@@ -73,7 +73,9 @@ it('素材帧在滤镜组内合成，暗角限于图层，乱序重复抽帧逐�
   );
   expect(svg).toMatch(/<g filter="url\(#[^"]+cg\)">.*?<image /);
   expect(svg).toContain(image);
-  expect(svg).toMatch(/<radialGradient id="[^"]+vg"[^>]*>.*?stop-opacity="0".*?stop-opacity="0.1"/);
+  expect(svg).toMatch(
+    /<radialGradient id="[^"]+vg"[^>]*>.*?stop-opacity="0".*?stop-opacity="0\.04"/,
+  );
   expect(svg).toMatch(
     /<g clip-path="url\(#[^"]+vbox\)"><rect [^>]*fill="url\(#[^"]+vg\)" pointer-events="none"/,
   );

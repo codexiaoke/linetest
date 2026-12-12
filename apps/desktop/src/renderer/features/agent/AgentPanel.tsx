@@ -39,7 +39,12 @@ import { SettledModificationsGroup } from './ModificationCardView';
 import { ModificationReviewBar } from './ModificationReviewBar';
 import type { Card } from './card-responses';
 import { ProviderGlyph } from './ProviderGlyph';
-import { buildTurnCardSections, formatClockTime, groupTimelineBlocks } from './turn-timeline';
+import {
+  buildTurnCardSections,
+  formatClockTime,
+  groupTimelineBlocks,
+  supersededChains,
+} from './turn-timeline';
 import { WorkLogGroup } from './WorkLogGroup';
 
 import s from './AgentPanel.module.css';
@@ -176,9 +181,11 @@ function ConversationPanel({
   const latestTurn = blocks.findLast((block) => block.kind !== 'system');
   const tailHasLiveWork =
     busy && latestTurn?.kind === 'agent_turn' && latestTurn.workEntries.length > 0;
+  const allCards = useMemo(() => modificationCards(messages), [messages]);
+  const chains = useMemo(() => supersededChains(allCards), [allCards]);
   const pendingCards = useMemo(
-    () => modificationCards(messages).filter(({ status }) => status === 'pending'),
-    [messages],
+    () => allCards.filter(({ status }) => status === 'pending'),
+    [allCards],
   );
   const isEmptyWork = view.status !== 'empty' && isDirectorWorkEmpty(view.work);
   const state =
@@ -549,8 +556,8 @@ function ConversationPanel({
                   );
                 }
                 const copyText = block.finalText.trim();
-                // 按原创建顺序分段渲染：仅合并连续相邻的已接受/已拒绝卡，避免拒绝或接受后与早先的折叠卡顺序翻转。
-                const cardSections = buildTurnCardSections(block.cards);
+                // 按原创建顺序分段渲染：合并同链旧版及连续相邻的已接受/已拒绝卡，避免拒绝或接受后与早先的折叠卡顺序翻转。
+                const cardSections = buildTurnCardSections(block.cards, chains);
                 return (
                   <section key={block.id} className={cards.message} data-role="agent">
                     <div className={cards.messageBody}>

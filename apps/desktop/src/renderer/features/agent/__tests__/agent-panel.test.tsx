@@ -14,7 +14,7 @@ import { AgentSettingsView } from '../AgentSettingsView';
 import { customAgentRequest } from '../AgentChannelSelect';
 import { partitionSessionConfigs } from '../AgentModelPicker';
 import { describeCommand, describeCommands } from '../describe-command';
-import { ModificationCardView } from '../ModificationCardView';
+import { ModificationCardView, SettledModificationsGroup } from '../ModificationCardView';
 import { clarificationResponse, permissionResponse, tuneCard, type Card } from '../card-responses';
 import {
   DIRECTOR_STYLE_PRESETS,
@@ -1504,4 +1504,52 @@ it('修改卡参数显示轨道和版本名称，仍以原值提交', () => {
   expect(html).toContain('叠加');
   select.mock.calls[0]?.[0].onChange?.('intro-a');
   expect(submit).toHaveBeenCalledWith(tuneCard(card, 'select', 'intro-a'));
+});
+
+it('同链两张旧卡跨回合默认合成一行，保留最新卡和其他链，展开按原顺序列出旧卡', () => {
+  const base = fixture('base');
+  const sample = base.session.messages
+    .flatMap((m) => m.items)
+    .find((it) => it.kind === 'modification');
+  if (!sample) throw Error('缺少示例修改卡');
+  const original = sample.card;
+  function old(cardId: string, supersededByCardId: string): Card {
+    return { ...original, status: 'superseded', cardId, supersededByCardId };
+  }
+  const first = old('11111111', '22222222');
+  const second = old('22222222', '33333333');
+  const html = renderDirector({
+    ...base,
+    session: {
+      ...base.session,
+      messages: [
+        {
+          id: 'one',
+          role: 'agent',
+          items: [
+            { kind: 'modification', card: first },
+            { kind: 'modification', card: old('44444444', '55555555') },
+          ],
+        },
+        { id: 'user', role: 'user', items: [{ kind: 'text', text: '再调整一下' }] },
+        {
+          id: 'two',
+          role: 'agent',
+          items: [
+            { kind: 'modification', card: second },
+            { kind: 'modification', card: { ...sample.card, cardId: '33333333' } },
+          ],
+        },
+      ],
+    },
+  });
+  expect(html.match(/导演改了 2 版，这是最新一版/g)).toHaveLength(1);
+  expect(html).not.toMatch(/#11111111|#22222222/);
+  expect(html).toContain('已被 #55555555 取代');
+  expect(html).toContain('#33333333');
+  expect(html).toContain('接受这张修改');
+  vi.mocked(React.useState).mockImplementationOnce(() => [true, vi.fn()]);
+  const expanded = renderToStaticMarkup(<SettledModificationsGroup cards={[first, second]} />);
+  expect(expanded.match(/<article[^>]+data-status="superseded"/g)).toHaveLength(2);
+  expect(expanded).toMatch(/已被 #22222222 取代.*#11111111.*已被 #33333333 取代.*#22222222/s);
 });

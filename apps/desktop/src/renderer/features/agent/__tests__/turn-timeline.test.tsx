@@ -6,6 +6,8 @@ import {
   formatToolCallDisplay,
   formatWorkDuration,
   groupTimelineBlocks,
+  isInternalNoiseTool,
+  stripDirectorDirectives,
   type ChatMessageView,
 } from '../turn-timeline';
 import { fixture } from '../../../shared/testing';
@@ -428,3 +430,69 @@ it.each(['read', 'edit', 'move', 'delete', 'execute', 'search', 'other'])(
     expect(formatToolCallDisplay(item).label).not.toMatch(/private-|\.staging|add_clip/);
   },
 );
+
+it('过滤独占整行的导演指令，保留冒号、行内示例和用户原文', () => {
+  const directive = '::browser-complete{title="x"}';
+  const prose = '时间：12:30，示例 ' + directive;
+  expect(stripDirectorDirectives('  ' + directive + '\r\n' + prose + '\n::名称{}')).toBe(
+    prose + '\n',
+  );
+  expect(stripDirectorDirectives(directive + ' 在正文里')).toBe(directive + ' 在正文里');
+  const [user, turn] = groupTimelineBlocks(
+    [
+      { id: 'u', role: 'user', items: [{ kind: 'text', text: directive }] },
+      {
+        id: 'a',
+        role: 'agent',
+        items: [
+          { kind: 'text', text: directive + '\n正在检查' },
+          { kind: 'text', text: '成片完成' },
+          { kind: 'text', text: directive },
+        ],
+      },
+    ],
+    false,
+  );
+  expect(user).toMatchObject({ text: directive });
+  expect(turn).toMatchObject({ finalText: '成片完成', workEntries: [{ text: '正在检查' }] });
+});
+
+it('自审仅按标题精确过滤，失败和进行中也不进入工作日志、汇总和阶段进度', () => {
+  const review: ToolCallItem = {
+    kind: 'tool_call',
+    toolCallId: 'check',
+    title: 'Guardian Review',
+    status: 'failed',
+    inputText: JSON.stringify({ tool: 'get_work_outline', arguments: {} }),
+  };
+  expect(isInternalNoiseTool(review)).toBe(true);
+  expect(isInternalNoiseTool({ ...review, title: 'guardian review' })).toBe(false);
+  const ordinary = {
+    ...review,
+    toolCallId: 'guardian_assessment:123',
+    status: 'completed' as const,
+    title: 'Guardian Review Notes',
+  };
+  expect(isInternalNoiseTool(ordinary)).toBe(false);
+  const [turn] = groupTimelineBlocks(
+    [
+      {
+        id: 'a',
+        role: 'agent',
+        items: [
+          ordinary,
+          review,
+          { kind: 'text', text: '完成' },
+          { ...review, toolCallId: 'next', status: 'in_progress' },
+        ],
+      },
+    ],
+    true,
+  );
+  if (turn?.kind !== 'agent_turn') throw Error('缺少导演回复');
+  expect(turn.finalText).toBe('完成');
+  expect(turn.workEntries).toHaveLength(1);
+  expect(turn.hasFailure).toBe(false);
+  expect(turn.summaryText).toBe('已查看作品大纲');
+  expect(deriveDirectorStages(turn)[0]?.status).toBe('completed');
+});

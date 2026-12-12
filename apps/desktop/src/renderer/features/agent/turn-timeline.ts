@@ -215,12 +215,14 @@ function unwrapDisplayInput(
   return raw;
 }
 
-/** 过滤 Codex Auto Review 模式产生的内部安全审核噪音（如通过的 Guardian Review）；拒绝/失败时仍保留提示。 */
-function isInternalNoiseTool(item: ToolCallView): boolean {
-  if (item.status === 'failed') return false;
-  if (item.toolCallId.startsWith('guardian_assessment:')) return true;
-  if (item.title.trim().toLowerCase() === 'guardian review') return true;
-  return false;
+/** 仅按完整标题排除 Codex 自审，工具 ID 前缀、成功与否都不代表工具用途。 */
+export function isInternalNoiseTool(item: ToolCallView): boolean {
+  return item.title === 'Guardian Review';
+}
+
+/** 只移除导演文本里独占一行的指令，保留正文、行内冒号及用户原话。 */
+export function stripDirectorDirectives(text: string): string {
+  return text.replace(/^[ \t]*::[\p{L}_][\p{L}\d_-]*\{.*\}[ \t]*(?:\r?\n|$)/gmu, '');
 }
 
 const DIRECTOR_TOOL_LABELS = new Map<
@@ -695,7 +697,20 @@ function computeElapsedMs(startIso?: string, endIso?: string): number | undefine
 
 export type ModificationCardData = Extract<InteractiveCardView, { kind: 'modification' }>['card'];
 
-/** 单回合内交互卡的保序分段：仅折叠连续相邻的已接受/已拒绝修改卡，绝不跨卡重排。 */
+/** 会话中返修可以跨回合；只沿宿主记录的取代关系串联旧卡，不按标题或相邻位置猜测。 */
+export function supersededChains(cards: readonly ModificationCardData[]) {
+  const chains = new Map<string, ModificationCardData[]>();
+  for (const card of cards) {
+    if (card.status !== 'superseded' || !card.supersededByCardId) continue;
+    const chain = chains.get(card.cardId) ?? [];
+    chain.push(card);
+    chains.set(card.cardId, chain);
+    chains.set(card.supersededByCardId, chain);
+  }
+  return chains;
+}
+
+/** 单回合内交互卡的保序分段：折叠连续相邻的已接受/已拒绝修改卡，同链旧版共用一行。 */
 export type TurnCardSection =
   | {
       readonly kind: 'settled_group';
@@ -711,10 +726,14 @@ export type TurnCardSection =
 /**
  * 将单回合内的交互卡按原创建顺序切分为展示分段：
  * - 仅将**连续相邻**的 `accepted` / `rejected` 修改卡合并为一个 `settled_group`，保留自动接受时的紧凑摘要体验；
+ * - 同一取代链至少两张旧卡时在最后一张旧卡处显示折叠行，最新卡仍按自身状态展示；
  * - 绝不把后创建的已处理卡提到早先创建的 `superseded` / `withdrawn` / `pending` 卡之前，
  *   保证拒绝或接受任意卡片后，所有折叠行与待审卡的相对顺序始终稳定不翻转。
  */
-export function buildTurnCardSections(cards: readonly InteractiveCardView[]): TurnCardSection[] {
+export function buildTurnCardSections(
+  cards: readonly InteractiveCardView[],
+  chains: ReadonlyMap<string, readonly ModificationCardData[]>,
+): TurnCardSection[] {
   const sections: TurnCardSection[] = [];
   let pendingSettled: ModificationCardData[] = [];
 
@@ -739,6 +758,19 @@ export function buildTurnCardSections(cards: readonly InteractiveCardView[]): Tu
       return;
     }
     flushSettled();
+    if (item.kind === 'modification' && item.card.status === 'superseded') {
+      const chain = chains.get(item.card.cardId);
+      if (chain && chain.length > 1) {
+        if (chain.at(-1)?.cardId === item.card.cardId) {
+          sections.push({
+            kind: 'settled_group',
+            key: 'versions:' + item.card.cardId,
+            cards: chain,
+          });
+        }
+        return;
+      }
+    }
     const key =
       'requestId' in item
         ? item.requestId
@@ -754,7 +786,7 @@ export function buildTurnCardSections(cards: readonly InteractiveCardView[]): Tu
 /**
  * 将平铺的会话消息按回合归组（兼容无 turnId/时间戳的历史消息）：
  * - 已完成回合里，最终回复之前的思考、工具调用与中间过渡句统一收进可折叠工作日志；
- * - 过滤 Codex 内部自动审核噪音（通过的 Guardian Review）；
+ * - 过滤 Codex 内部自动审核噪音（Guardian Review）；
  * - 交互卡（修改卡、权限确认、澄清表单）始终保留在工作日志外层可见。
  */
 export function groupTimelineBlocks(
@@ -775,6 +807,13 @@ export function groupTimelineBlocks(
       [];
     for (const msg of group) {
       msg.items.forEach((item, index) => {
+        // 先过滤再定位最终回复，避免末尾的自审或指令把正文挤入工作日志。
+        if (item.kind === 'tool_call' && isInternalNoiseTool(item)) return;
+        if (item.kind === 'text' || item.kind === 'thought') {
+          const text = stripDirectorDirectives(item.text);
+          if (!text.trim()) return;
+          item = { ...item, text };
+        }
         flatItems.push({
           msgId: msg.id,
           index,
@@ -819,7 +858,6 @@ export function groupTimelineBlocks(
           }
           break;
         case 'tool_call': {
-          if (isInternalNoiseTool(item)) break;
           const display = formatToolCallDisplay(item, view);
           workEntries.push({
             id: `${msgId}:${item.toolCallId}`,

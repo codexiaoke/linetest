@@ -115,3 +115,24 @@
   margin: 0 0 10px;
   line-height: 1.6;
 }
+.railFooter .railButton {
+  anchor-name: --review-button;
+}
+.reviewHint {
+  display: none;
+  position: fixed;
+  position-anchor: --review-button;
+  z-index: 2;
+  left: calc(anchor(right) + 6px);
+  bottom: anchor(bottom);
+  padding: 6px 10px;
+  white-space: nowrap;
+  color: var(--ui-text);
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  pointer-events: none;
+}
+.railButton:is(:hover, :focus-visible) + .reviewHint {
+  display: block;
+}

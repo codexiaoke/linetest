@@ -15,6 +15,7 @@ import {
   electronNodeExecutable,
   inspectAgentAvailability,
   resolveAgent,
+  resolveCliExecutable,
   resolveExecutable,
 } from '../agent-process.js';
 import { prepareManagedAgentAdapter } from '../agent-adapters.js';
@@ -211,4 +212,24 @@ it('macOS 后台 Node 兼容子进程优先选用同包 LSUIElement Helper，避
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it('codex 与 codex-acp 同在 npm 全局 bin 时，跑得通的同目录 CLI 仍被选用；其他目录优先，残缺垫片不选', () => {
+  const global = mkdtempSync(join(tmpdir(), 'lt-global-bin-'));
+  const other = mkdtempSync(join(tmpdir(), 'lt-other-bin-'));
+  const sibling = makeExe(global, 'codex');
+  // 只有适配器同目录有 codex：试跑通过就用它，不让适配器退回自带的旧版。
+  expect(resolveCliExecutable('codex', [global], global, () => true)).toBe(sibling);
+  // 同目录是残缺垫片：试跑失败时不选。
+  expect(resolveCliExecutable('codex', [global], global, () => false)).toBeUndefined();
+  // 其他目录也有：优先其他目录，不需要试跑同目录候选。
+  const elsewhere = makeExe(other, 'codex');
+  let probed = false;
+  const pick = resolveCliExecutable('codex', [global, other], global, () => (probed = true));
+  expect(pick).toBe(elsewhere);
+  expect(probed).toBe(false);
+  // 适配器目录不在搜索路径里时，不回退到它。
+  expect(resolveCliExecutable('codex', [], global, () => true)).toBeUndefined();
+  rmSync(global, { recursive: true, force: true });
+  rmSync(other, { recursive: true, force: true });
 });

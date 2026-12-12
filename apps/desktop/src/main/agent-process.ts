@@ -1,4 +1,4 @@
-import { spawn, execFile, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, execFile, type ChildProcess } from 'node:child_process';
 import { accessSync, constants, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, delimiter, extname, isAbsolute, join } from 'node:path';
@@ -112,13 +112,35 @@ export function resolveExecutable(command: string, dirs: string[]) {
     }
   }
 }
-/** 按搜索路径解析指定本机 CLI（可选跳过适配器所在目录，避开残缺垫片）。 */
-export function resolveCliExecutable(command: string, dirs: string[], skipDir?: string) {
+/**
+ * 按搜索路径解析指定本机 CLI。适配器所在目录可能只有缺失平台二进制的残缺垫片，因此优先用其他目录；
+ * 但 npm 全局安装会把适配器和 CLI 放进同一个 bin 目录，其他目录都没有时，该目录里能跑通 `--version`
+ * 的 CLI 仍然可用。否则适配器会退回自带的旧版 CLI，用户本机新版支持的模型会被拒绝。
+ */
+export function resolveCliExecutable(
+  command: string,
+  dirs: string[],
+  skipDir?: string,
+  runs: (found: NonNullable<ReturnType<typeof resolveExecutable>>) => boolean = cliRuns,
+) {
   for (const dir of dirs) {
     if (skipDir && dir === skipDir) continue;
     const found = resolveExecutable(command, [dir]);
     if (found) return found.file;
   }
+  if (!skipDir || !dirs.includes(skipDir)) return undefined;
+  const sibling = resolveExecutable(command, [skipDir]);
+  return sibling && runs(sibling) ? sibling.file : undefined;
+}
+/** 同步试跑 `--version`，确认候选 CLI 不是残缺垫片；只在回退到适配器同目录时调用。 */
+function cliRuns(found: NonNullable<ReturnType<typeof resolveExecutable>>) {
+  const result = spawnSync(found.command, [...found.prefix, '--version'], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    stdio: 'ignore',
+    timeout: 5_000,
+    windowsHide: true,
+  });
+  return result.status === 0;
 }
 /** 为外部或内置 codex-acp 解析可用的本机 codex CLI 路径（跳过缺失平台可选二进制的残缺垫片）。 */
 export function resolveCodexCli(dirs: string[], skipDir?: string) {

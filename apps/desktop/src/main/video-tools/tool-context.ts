@@ -22,7 +22,7 @@ import type { FrameInspectorPort } from '../ports.js';
 import type { GenerateNarrationOptions, TtsSynthesizer } from '../tts-service.js';
 import type { AnalysisSourceHost } from '../asset-analysis-source.js';
 import type { AssetAnalysisService } from '../asset-analysis-service.js';
-import type { WorkEditor } from '../work-editor.js';
+import type { PreviewAudioResolver, WorkEditor } from '../work-editor.js';
 import { isDraftNarrationAsset } from '../work-index-db.js';
 
 /** 导演抽帧检查器额外接受待审卡暂存源码，使智能体可在接受前检查投影画面。 */
@@ -91,6 +91,7 @@ export interface VideoToolServices {
     workDirectory: string,
     options?: {
       clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
+      resolvePreviewAudio?: PreviewAudioResolver;
       stagedSources?: ReadonlyMap<string, string>;
       heartbeat?: () => void;
     },

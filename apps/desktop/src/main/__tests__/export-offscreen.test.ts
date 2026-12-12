@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
   existsSync,
@@ -6,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -16,16 +18,24 @@ import { afterEach, expect, it, vi } from 'vitest';
 import {
   AppConfigSchema,
   ClipSchema,
+  PreviewBranches,
   WorkDocumentSchema,
   type ExportPreset,
 } from '@linetest/contracts';
+import { buildCompactMcpToolResult } from '../../acp-bridge/compact-tools.js';
 import { normalizeMixedAudio } from '../../offscreen/audio-loudness.js';
 import type { OffscreenControls } from '../../offscreen/protocol.js';
 import { AppConfigStore } from '../config-store.js';
 import { exportWorkToMp4, verifyFfmpegLicenseBanner } from '../media-exporter.js';
-import { OffscreenFrameInspector, type FrameRasterizer } from '../offscreen-renderer.js';
+import {
+  OffscreenFrameInspector,
+  prepareOffscreenFrames,
+  type FrameRasterizer,
+} from '../offscreen-renderer.js';
 import { coreDomain } from '../ports.js';
+import { readPngSize } from '../video-frame-extractor.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
+import { makeAnalysisVideo, testFfmpeg } from './asset-analysis-fixtures.js';
 
 const roots: string[] = [];
 function temporary() {
@@ -725,6 +735,158 @@ it('外部登记图片只在用户主动导出时送入离屏页，ACP 质检不
   });
   expect(capture.mock.calls[0]?.[0]).toContain('data:image/png;base64,' + png.toString('base64'));
 });
+
+function externalVideo(source: string, proxy: Buffer) {
+  const root = temporary();
+  const work = coreDomain.create('外部视频', '16:9');
+  const sourceSha256 = createHash('sha256').update(readFileSync(source)).digest('hex');
+  work.assets.push({
+    id: 'footage',
+    kind: 'video',
+    sha256: sourceSha256,
+    licenseStatus: 'owned',
+    location: { kind: 'external', path: source },
+  });
+  work.tracks[0]?.clips.push(
+    clip('shot', { kind: 'media', assetId: 'footage' }, 0, 120000, { title: '海边' }),
+  );
+  const dir = join(root, '.linetest/proxies');
+  mkdirSync(dir, { recursive: true });
+  const stem = join(dir, sourceSha256.slice(0, 16));
+  const path = stem + '.720p.mp4';
+  writeFileSync(path, proxy);
+  const index = {
+    version: 2,
+    sourceSha256,
+    sourceWidthPx: 96,
+    sourceHeightPx: 64,
+    ticksPerSecond: 60000,
+    sourceFrameTicks: Array.from({ length: 20 }, (_, i) => 3000 + i * 6000),
+    proxySha256: createHash('sha256').update(proxy).digest('hex'),
+    proxySizeBytes: proxy.length,
+  };
+  writeFileSync(stem + '.index.json', JSON.stringify(index));
+  return { work, root, path, index };
+}
+
+it.skipIf(!testFfmpeg)('外部视频抽检按原件尺寸合成代理位图，导出仍读原件', async () => {
+  if (!testFfmpeg) throw Error('缺少随包 FFmpeg');
+  const source = join(temporary(), 'original.mp4');
+  const proxy = join(temporary(), 'small.mp4');
+  makeAnalysisVideo(source, false);
+  // 故意使代理的存储宽高比与原件不同，验证布局不会被解码器回报的小图尺寸覆盖。
+  execFileSync(testFfmpeg, [
+    '-v',
+    'error',
+    '-i',
+    source,
+    '-vf',
+    'scale=48:30',
+    '-c:v',
+    'mpeg4',
+    proxy,
+  ]);
+  const { work, root, path } = externalVideo(source, readFileSync(proxy));
+  const signal = new AbortController().signal;
+  const ffmpeg = { command: testFfmpeg, env: process.env, source: 'env' as const };
+  const bitmap = (html: string) => {
+    const encoded = /data:image\/png;base64,([A-Za-z0-9+/=]+)/u.exec(html)?.[1];
+    return Buffer.from(encoded ?? '', 'base64');
+  };
+  const original = await prepareOffscreenFrames(work, preset, signal, root, true, ffmpeg);
+  const exported = await original.at(0, 'export');
+  expect(readPngSize(bitmap(exported.html))).toEqual({ widthPx: 96, heightPx: 64 });
+  rmSync(source);
+  const scenes = await prepareOffscreenFrames(work, preset, signal, root, false, ffmpeg);
+  const inspected = await scenes.at(0, 'inspect');
+  expect(inspected.html).not.toContain('素材帧待解码');
+  expect(readPngSize(bitmap(inspected.html))).toEqual({ widthPx: 48, heightPx: 30 });
+  expect(inspected.frame.layers[0]?.media?.imageBox).toEqual(
+    exported.frame.layers[0]?.media?.imageBox,
+  );
+  expect(inspected.issues).toEqual([]);
+  await expect(scenes.at(0, 'export')).rejects.toThrow('缺少可渲染的素材帧');
+  const capture = vi.fn<FrameRasterizer['capture']>(async () => png);
+  const inspector = new OffscreenFrameInspector(() => ({ capture, dispose() {} }));
+  await inspector.inspect(work, { frameIndices: [30, 32], aspectRatio: '16:9' }, signal, root);
+  // 第 30 帧为 1 秒，原片首帧偏移 50 毫秒，此时仍应看到黑场，下一次采样已是白场。
+  const black = bitmap(capture.mock.calls[0]?.[0] ?? '');
+  const white = bitmap(capture.mock.calls[1]?.[0] ?? '');
+  expect(black).toEqual(bitmap(inspected.html));
+  expect(readPngSize(white)).toEqual({ widthPx: 48, heightPx: 30 });
+  expect(white).not.toEqual(black);
+  // 哈希校验后代理被替换，旧解码器不得重新打开另一份内容。
+  renameSync(proxy, path);
+  expect((await scenes.at(1, 'inspect')).issues[0]?.kind).toBe('media_decode_failed');
+});
+
+it('离屏页回退解码仅上传已校验的代理，空画布按占位报告', async () => {
+  const source = join(temporary(), 'original.mp4');
+  writeFileSync(source, 'original');
+  const proxy = Buffer.from('proxy');
+  const { work, root } = externalVideo(source, proxy);
+  const scenes = await prepareOffscreenFrames(work, preset, new AbortController().signal, root);
+  const dispatch = vi.fn(async (method: keyof OffscreenControls, ...args: unknown[]) => {
+    if (method === 'loadVideoAsset') return;
+    if (method !== 'decodeVideoFrame') throw Error('意外的离屏调用');
+    const dataUrl = args[1] === 0 ? 'data:image/png;base64,' + png.toString('base64') : 'data:,';
+    return { dataUrl, widthPx: 1, heightPx: 1 };
+  });
+  const callPage = dispatch as NonNullable<FrameRasterizer['callPage']>;
+  const first = await scenes.at(0, 'inspect', callPage);
+  expect(dispatch).toHaveBeenCalledWith(
+    'loadVideoAsset',
+    'footage',
+    'video/mp4',
+    proxy.toString('base64'),
+  );
+  expect(first.frame.layers[0]?.media?.imageBox).toMatchObject({ width: 270, height: 180 });
+  expect(first.issues).toEqual([]);
+  expect((await scenes.at(6, 'inspect', callPage)).issues[0]?.kind).toBe('media_decode_failed');
+});
+
+it.each(['缺失', '指纹不符', '原件不符', '越界软链', '解码失败'])(
+  '外部视频代理%s时逐帧报告占位，MCP 摘要保留帧号和原因',
+  async (failure) => {
+    const source = join(temporary(), 'outside.mp4');
+    writeFileSync(source, 'original');
+    const { work, root, path, index } = externalVideo(source, Buffer.from('broken'));
+    if (failure === '缺失') rmSync(path);
+    if (failure === '指纹不符') writeFileSync(path, 'change');
+    if (failure === '原件不符') {
+      index.sourceSha256 = index.sourceSha256.slice(0, 16) + '0'.repeat(48);
+      writeFileSync(path.replace('.720p.mp4', '.index.json'), JSON.stringify(index));
+    }
+    if (failure === '越界软链') {
+      rmSync(path);
+      writeFileSync(source, 'broken');
+      symlinkSync(source, path);
+    }
+    vi.stubEnv('LINETEST_FFMPEG_PATH', join(root, 'missing'));
+    const capture = vi.fn<FrameRasterizer['capture']>(async () => png);
+    const callPage = vi.fn(async () => {
+      throw Error('无法解码');
+    });
+    const inspector = new OffscreenFrameInspector(() => ({ capture, callPage, dispose() {} }));
+    const result = PreviewBranches.frames.output.parse(
+      await inspector.inspect(
+        work,
+        { frameIndices: [7], aspectRatio: '16:9' },
+        new AbortController().signal,
+        root,
+      ),
+    );
+    expect(callPage).toHaveBeenCalledTimes(failure === '解码失败' ? 1 : 0);
+    expect(capture.mock.calls[0]?.[0]).toContain('素材帧待解码');
+    expect(result.frames[0]?.issues).toContainEqual({
+      kind: 'media_decode_failed',
+      elementIds: ['shot'],
+      message: expect.stringMatching(/海边.*没能解码.*占位/),
+    });
+    const text = buildCompactMcpToolResult(result).content.find((item) => item.type === 'text');
+    expect(text).toMatchObject({ text: expect.stringMatching(/"frameIndex":7.*没能解码.*占位/) });
+  },
+);
 
 it('录屏/视频素材与 custom_scene 均可经离屏管线真实解码、渲染并完成 MP4 导出', async () => {
   const root = temporary();

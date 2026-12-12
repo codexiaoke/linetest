@@ -34,6 +34,7 @@ import {
   archiveNarrationDraft,
   assertNarrationAnchorsPreserved,
   draftNarrationTargets,
+  readNarrationDraft,
 } from './tts-service.js';
 import { MAX_VOICE_BYTES, prepareVoiceExtract } from './voice-extract.js';
 import { narrationPcm } from './wav.js';
@@ -63,6 +64,9 @@ const staleReplacement = '原片或后续片段已变更，请重新生成精剪
 
 /** 把替换卡标记保留在生成片段的身份中，整行审阅条件遗失时仍能拒绝危险的旧卡。 */
 export const TALKING_HEAD_REPLACEMENT_PREFIX = 'talking-head-replace-';
+
+/** 仅供带声小样混音。返回本卡校验过的暂存相对路径，正式素材仍走原登记。 */
+export type PreviewAudioResolver = (assetId: string) => string | undefined;
 
 function replacementHash(work: WorkDocument, commands: EditProposal['commands']) {
   const ids = commands.flatMap((c) => (c.type === 'remove_clip' ? [c.clipId] : []));
@@ -123,13 +127,33 @@ export class WorkEditor {
   previewCard(cardId: string) {
     const { card } = this.log.resolveCard(cardId);
     if (card.status !== 'pending') throw new Error('只能抽取未受定稿锁阻挡的待审修改卡');
+    const base = this.repo.work;
     const work = this.projectCard(card);
     const stagedSources: ReadonlyMap<string, string> = new Map(
       this.repo
         .verifyCard(card)
         .map((file) => [file.name, readReviewedSource(this.repo.directory, file).toString('utf8')]),
     );
-    return { work, stagedSources };
+    // 导演可以抽检工作台正在试看的另一张卡，权限只绑定本次投影的完整卡号。
+    const resolvePreviewAudio: PreviewAudioResolver = (id) => {
+      const path = pendingAudioPath(id);
+      if (!path || audioPackageDraftId.test(id)) return;
+      // 已接受的配音可能沿用草稿 ID，不能凭前缀把正式素材重定向到暂存区。
+      if (base.assets.some((asset) => asset.id === id)) return;
+      const current = this.log.card(card.cardId).card;
+      if (current.status !== 'pending') throw new Error('只能读取待审修改卡的音频');
+      const asset = work.assets.find((item) => item.id === id);
+      if (
+        !cardAudioIds(current).has(id) ||
+        asset?.kind !== 'audio' ||
+        asset.sha256 !== id.slice(-64)
+      )
+        throw new Error('音频草稿不属于当前待审卡');
+      if (voiceExtractDraftId.test(id)) this.readExtractFile(path, asset.sha256);
+      else readNarrationDraft(this.repo.directory, id);
+      return path;
+    };
+    return { work, stagedSources, resolvePreviewAudio };
   }
 
   /**

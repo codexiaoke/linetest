@@ -137,6 +137,7 @@ export async function renderPreviewClipTool(
             endFrame: plan.endFrame,
             includeAudio: args.includeAudio,
           },
+          ...(preview && args.includeAudio && { resolvePreviewAudio: preview.resolvePreviewAudio }),
           ...(preview?.stagedSources ? { stagedSources: preview.stagedSources } : {}),
         },
       );

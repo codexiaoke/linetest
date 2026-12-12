@@ -1,0 +1,172 @@
+/** 净化时按类别报告，避免逐帧重复罗列同一种问题。 */
+export interface HtmlSceneDiagnostic {
+  readonly code: keyof typeof MESSAGES;
+  readonly message: string;
+}
+
+const MESSAGES = {
+  unsafe_tag: '已移除危险标签及其内容',
+  unsafe_svg: '已移除矢量图中的脚本或不安全引用',
+  unsafe_attribute: '已移除事件或不支持的属性',
+  external_resource: '已移除外部资源或不安全的链接',
+  unsafe_css: '已移除不安全的样式',
+  css_motion: '已移除非逐帧控制的动效',
+  css_unbalanced: '样式括号或引号不配对，已忽略整段样式',
+  transform_3d: '三维变换可能使文字模糊',
+  hidden_opacity: '建议直接移除完全透明的元素',
+  will_change: '已移除 will-change，避免推近时文字模糊',
+  canvas: '文字下方的画布可能影响清晰度',
+};
+
+/** 同一帧共用一个诊断集合，按首次出现的顺序输出中文提示。 */
+export class HtmlDiagnostics extends Set<HtmlSceneDiagnostic['code']> {
+  toList(): HtmlSceneDiagnostic[] {
+    return Array.from(this, (code) => ({ code, message: MESSAGES[code] }));
+  }
+}
+
+/** 只允许页内片段和内嵌图片，SVG 数据仅供图片解码，不能作为文档打开。 */
+export function isSceneImage(value: string): boolean {
+  return (
+    /^#[\w-]+$/.test(value) ||
+    /^data:image\/(?:png|jpeg|webp|svg\+xml);base64,[\da-z+/]+={0,2}$/i.test(value) ||
+    /^data:image\/svg\+xml(?:;charset=utf-8)?,(?:%[\da-f]{2}|[\w.,:/=+~-])+$/i.test(value)
+  );
+}
+
+type CssPart = { text: string; end: string };
+
+/**
+ * 只在字符串、函数、属性选择器之外断句。先校验完整输入再输出任何规则，
+ * 防止多余右括号提前结束宿主的 @scope，或残缺注释吞掉后面的强制样式。
+ */
+function tokenizeCss(source: string): CssPart[] | undefined {
+  const parts: CssPart[] = [];
+  const stack: string[] = [];
+  let quote = '';
+  let text = '';
+  let depth = 0;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source.charAt(i);
+    if (ch === '\\') {
+      text += ch + source.charAt(++i);
+      continue;
+    }
+    if (quote) {
+      if (/[\r\n\f]/.test(ch)) return;
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      if (end < 0) return;
+      i = end + 1;
+      continue;
+    } else if (ch === '(' || ch === '[') {
+      stack.push(ch === '(' ? ')' : ']');
+    } else if (ch === ')' || ch === ']') {
+      if (stack.pop() !== ch) return;
+    } else if (ch === '{' || ch === '}' || (ch === ';' && !stack.length)) {
+      if (stack.length) return;
+      if (ch === '{') depth++;
+      if (ch === '}' && --depth < 0) return;
+      parts.push({ text: text.trim(), end: ch });
+      text = '';
+      continue;
+    }
+    text += ch;
+  }
+  if (quote || stack.length || depth) return;
+  if (text.trim()) parts.push({ text: text.trim(), end: '' });
+  return parts;
+}
+
+function hasUnsafeResource(value: string): boolean {
+  // image-set 等接受裸字符串地址，不能仅检查 url()。未完整匹配的 url 一律拒绝。
+  if (/(?:image(?:-set)?|src|paint)\s*\(|(?:java|vb)script\s*:/i.test(value)) return true;
+  const rest = value.replace(
+    /url\s*\([ \r\n\t\f]*(?:"([^"()]*)"|'([^'()]*)'|([^\s"'()]*))[ \r\n\t\f]*\)/gi,
+    (original, double?: string, single?: string, bare?: string) =>
+      isSceneImage(double ?? single ?? bare ?? '') ? '' : original,
+  );
+  return /url\s*\(/i.test(rest);
+}
+
+function unsafeSyntax(text: string): boolean {
+  // 同一帧还可能按 XML 解码为截图，不透传实体、转义、重新拼成的注释或 style 终止符。
+  return /[\\<&@{}]|\/\*|\]\]>/.test(text);
+}
+
+function declaration(text: string, diagnostics: HtmlDiagnostics): string {
+  if (!text) return '';
+  const colon = text.indexOf(':');
+  const key = text.slice(0, colon).trim();
+  const value = text.slice(colon + 1).trim();
+  if (/^will-change$/i.test(key)) {
+    diagnostics.add('will_change');
+  } else if (/^(?:-\w+-)?(?:transition|animation)/i.test(key)) {
+    diagnostics.add('css_motion');
+  } else if (
+    colon <= 0 ||
+    !/^[-a-z][\w-]*$/i.test(key) ||
+    unsafeSyntax(text) ||
+    /^(?:behavior|-moz-binding|caret-color|anchor-name|anchor-scope)$/i.test(key) ||
+    /expression\s*\(/i.test(value)
+  ) {
+    diagnostics.add('unsafe_css');
+  } else if (hasUnsafeResource(value)) {
+    diagnostics.add('external_resource');
+  } else {
+    if (
+      /(?:rotate[xy]|(?:rotate|translate|scale|matrix)3d|(?:translate|scale)z|perspective)\s*[( :]/i.test(
+        text,
+      )
+    )
+      diagnostics.add('transform_3d');
+    if (/^opacity$/i.test(key) && /^[+-]?(?:0+(?:\.0*)?|\.0+)%?\s*(?:!important)?$/i.test(value))
+      diagnostics.add('hidden_opacity');
+    return key + ':' + value;
+  }
+  return '';
+}
+
+/** 内联样式和样式表走同一声明过滤器。仅重建普通规则，整块跳过所有 at 规则及嵌套规则。 */
+export function sanitizeSceneCss(
+  source: string,
+  diagnostics: HtmlDiagnostics,
+  sheet = false,
+): string {
+  const parts = tokenizeCss(source);
+  if (!parts) {
+    diagnostics.add('css_unbalanced');
+    return '';
+  }
+  let selector = '';
+  let depth = 0;
+  const declarations: string[] = [];
+  const rules: string[] = [];
+  for (const { text, end } of parts) {
+    if (end === '{') {
+      if (depth === 0 && sheet && text && !unsafeSyntax(text) && !hasUnsafeResource(text)) {
+        selector = text;
+      } else {
+        diagnostics.add('unsafe_css');
+      }
+      depth++;
+      continue;
+    }
+    if ((sheet && depth === 1 && selector) || (!sheet && depth === 0)) {
+      const safe = declaration(text, diagnostics);
+      if (safe) declarations.push(safe);
+    } else if (!depth && text) {
+      diagnostics.add('unsafe_css');
+    }
+    if (end === '}' && --depth === 0 && sheet) {
+      if (selector && declarations.length)
+        rules.push(selector + '{' + declarations.join(';') + '}');
+      selector = '';
+      declarations.length = 0;
+    }
+  }
+  return sheet ? rules.join('') : declarations.join(';');
+}

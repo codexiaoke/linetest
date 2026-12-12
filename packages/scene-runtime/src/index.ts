@@ -56,7 +56,24 @@ export {
   type CustomSceneElementBox,
   type CustomSceneResult,
   type CustomSceneSources,
+  type HtmlScenePointerContext,
 } from './custom-scene.js';
+export { sanitizeCustomSceneHtml, type SanitizedSceneHtml } from './html-sanitizer.js';
+export type { HtmlSceneDiagnostic } from './html-css.js';
+export {
+  evaluateHtmlCustomScene,
+  evaluateHtmlScenePointerClicks,
+  type HtmlSceneContext,
+  type HtmlSceneFrame,
+  type HtmlSceneRenderContext,
+  type HtmlSceneResult,
+} from './html-scene.js';
+export type {
+  HtmlSceneClick,
+  HtmlSceneHighlight,
+  HtmlScenePointerStep,
+  HtmlSceneUi,
+} from './ui-replica.js';
 export { freehandOutline } from './prepare-primitives.js';
 export {
   SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS,

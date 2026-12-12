@@ -1,0 +1,253 @@
+import { describe, expect, it } from 'vitest';
+import { CustomSceneRuntimeSchema } from '@linetest/contracts';
+import {
+  compileCustomSceneModule,
+  evalFrame,
+  evaluateHtmlCustomScene,
+  evaluateHtmlScenePointerClicks,
+  prepareWorkScenes,
+  renderFrameToHtml,
+  type HtmlSceneContext,
+} from '../src/index.js';
+import { clip, theme, timelineFor, track, wide, workFor } from './fixtures.js';
+
+const ctx: HtmlSceneContext = {
+  clipId: 'demo',
+  frameIndex: 0,
+  localFrame: 0,
+  totalFrames: 120,
+  progress: 0,
+  width: 1000,
+  height: 500,
+  durationSec: 4,
+  fps: { numerator: 30, denominator: 1 },
+  theme,
+  props: { label: '保存' },
+};
+
+const path = `
+  export function pointerPath() {
+    return [
+      { at: 0.5, x: 0.2, y: 0.8 },
+      { at: 1, target: "save", click: true, ease: "linear" },
+      { at: 2, target: "ok", ease: "linear" },
+      { at: 3, target: "save", click: true },
+    ];
+  }
+`;
+
+const source = `${path}
+  export function renderFrame({props}) {
+    return {
+      html: '<button data-lt-id="save">' + props.label + '</button><span data-lt-id="ok">确定</span>',
+      css: "button{transition:all 2s;animation:pulse 1s;will-change:transform;color:red}",
+      highlights: [
+        { target:"save", kind:"glow", from:1, to:2 },
+        { target:"ok", kind:"sweep", from:1, to:2 },
+      ],
+      elements: [{id:"box",box:{x:4,y:5,width:20,height:30},opaqueBackdrop:true},{id:"invalid"}],
+    };
+  }
+`;
+
+function at(timeSec: number, code = source) {
+  return evaluateHtmlCustomScene(code, { ...ctx, timeSec }).svg;
+}
+
+describe('界面复刻 · 静态轨迹与交互', () => {
+  it('只传静态输入，不调用渲染入口，排除非法步并按时间生成只读点击表', () => {
+    const code = `
+      export function renderFrame(){ throw new Error("不应调用") }
+      export function pointerPath(ctx) {
+        if (Object.keys(ctx).sort().join() !== "durationSec,height,props,width") throw new Error("泄露帧位置");
+        return [
+          null, {}, {at:3,target:"ok",click:true},
+          {at:0.5,x:100/ctx.width,y:250/ctx.height,click:true}, {at:0,target:"first",click:true},
+          {at:-1,x:0,y:0,click:true}, {at:0,x:2,y:0,click:true}, {at:1,x:0,y:NaN,click:true},
+          {at:2,target:"bad id",click:true}, {at:2,target:"",click:true}, {at:1,target:42,click:true},
+          {at:2,target:"ambiguous",x:0,y:0,click:true}, {at:1,target:"bad",click:1},
+          {at:Infinity,target:"bad",click:true}, {at:ctx.durationSec,target:"late",click:true},
+        ];
+      }
+    `;
+    const clicks = evaluateHtmlScenePointerClicks(code, { ...ctx, durationSec: 4 });
+    expect(clicks).toEqual([
+      { at: 0, target: 'first', x: 0.5, y: 0.5 },
+      { at: 0.5, x: 0.1, y: 0.5 },
+      { at: 3, target: 'ok', x: 0.1, y: 0.5 },
+    ]);
+    expect(Object.isFrozen(clicks)).toBe(true);
+    expect(clicks.every(Object.isFrozen)).toBe(true);
+    expect(
+      evaluateHtmlScenePointerClicks('export default () => ""', { ...ctx, durationSec: 4 }),
+    ).toEqual([]);
+  });
+
+  it('重复抽帧和单独取点击表不会共享模块变量，目标访问器只读取一次', () => {
+    const code = `
+      let count = 0;
+      export function pointerPath() {
+        return [{ at: 0, get target() { return ++count === 1 ? "save" : "changed" }, click: true }];
+      }
+      export function renderFrame({ui}) {
+        return '<b data-lt-id="save">' + ui.clicks[0].target + '</b>';
+      }
+    `;
+    const first = at(0, code);
+    expect(first).toContain('anchor(--lt-save center, 500px)');
+    expect(evaluateHtmlScenePointerClicks(code, { ...ctx, durationSec: 4 })[0]?.target).toBe(
+      'save',
+    );
+    expect(at(0, code)).toBe(first);
+  });
+
+  it.each([
+    [0.999, 'false|undefined|-1.000|2'],
+    [1, 'true|1|0.000|2'],
+    [1.074, 'true|1|0.074|2'],
+    [1.075, 'false|1|0.075|2'],
+    [2.5, 'false|1|1.500|2'],
+    [3.01, 'true|3|0.010|2'],
+  ] as const)('时间 %s 秒按最近点击还原状态', (time, expected) => {
+    const code =
+      path +
+      'export function renderFrame({ui}){return "<b>"+[ui.pressed("save"),String(ui.clickedAt("save")),ui.since("save").toFixed(3),ui.clicks.length].join("|")+"</b>";}';
+    expect(at(time, code)).toContain('<b>' + expected + '</b>');
+  });
+
+  it('光标首步前隐藏，坐标和目标步按目的步缓动插值，目标缺席时回退', () => {
+    expect(at(0.49)).not.toContain('data-lt-pointer');
+    expect(at(0.5)).toContain('left:200px;top:400px');
+    expect(at(0.625)).toContain(
+      'left:calc(200px * (1 - 0.25) + anchor(--lt-save center, 200px) * 0.25)',
+    );
+    expect(at(1)).toContain('top:anchor(--lt-save center, 400px)');
+    expect(at(1.5)).toContain(
+      'left:calc(anchor(--lt-save center, 200px) * (1 - 0.5) + anchor(--lt-ok center, anchor(--lt-save center, 200px)) * 0.5)',
+    );
+    expect(at(2.25)).toContain(' * 0.0625)');
+    expect(at(1.07)).toContain('data-lt-ripple');
+    expect(at(1.07)).toContain('transform="scale(0.85)"');
+    expect(at(1.5)).not.toContain('data-lt-ripple');
+  });
+
+  it('目标按下、松开与高亮阶段无挂钟依赖，支持按元素关闭按压反馈', () => {
+    expect(at(1.04)).toContain(
+      '[data-lt-id="save"]:not([data-lt-press="none"]){filter:brightness(',
+    );
+    expect(at(1.075)).not.toContain('brightness(');
+    expect(at(1.1)).toContain('rgba(56,189,248,0.5');
+    expect(at(1.5)).toContain('outline:3px solid rgba(56,189,248,1)');
+    expect(at(1.5)).toContain('linear-gradient(to right,#facc1566 50%,transparent 0)');
+    expect(at(2)).not.toContain('outline:');
+    expect(at(2)).not.toContain('linear-gradient(');
+  });
+});
+
+describe('界面复刻 · 纯帧求值', () => {
+  it('隔离作者样式，强制静止、禁用 will-change，保留诊断和内容框', () => {
+    const result = evaluateHtmlCustomScene(source, ctx);
+    expect(result.svg).toContain('@scope ([data-lt-scene="demo"])');
+    expect(result.svg).toContain('button{color:red}');
+    expect(result.svg).toContain('[data-lt-id="save"]{anchor-name:--lt-save');
+    expect(result.svg).toContain(
+      'transition:none!important;animation:none!important;caret-color:transparent!important;will-change:auto!important',
+    );
+    expect(result.svg).not.toMatch(/will-change:transform|<div data-lt-camera[^>]*will-change/i);
+    expect(result.diagnostics.map((item) => item.code)).toEqual(['css_motion', 'will_change']);
+    expect(result.elements).toEqual([
+      { id: 'box', box: { x: 4, y: 5, width: 20, height: 30 }, opaqueBackdrop: true },
+    ]);
+  });
+
+  it('片段 ID 和交互目标不能逃出属性与样式表', () => {
+    const bad = 'x"]{}</style><script>bad</script>';
+    const code =
+      'export function renderFrame({props}){return {html:"<b>安全</b>",highlights:[{target:props.bad,kind:"glow",from:0,to:1}]}}' +
+      'export function pointerPath({props}){return [{at:0,target:props.bad,click:true}]}';
+    const { svg } = evaluateHtmlCustomScene(code, { ...ctx, clipId: bad, props: { bad } });
+    expect(svg).not.toContain('<script>');
+    expect(svg.match(/<\/style>/g)).toHaveLength(1);
+    expect(svg).not.toContain('data-lt-pointer');
+    expect(svg).not.toContain('outline:');
+  });
+
+  it('镜头二维平移量化到 1/16 输出像素，缩放到 0.05%，最低 1 倍', () => {
+    const code = 'export default ({props}) => ({html:"文字",camera:props})';
+    const camera = (zoom: number) =>
+      evaluateHtmlCustomScene(code, { ...ctx, props: { x: 0.32147, y: 0.61221, zoom } }).svg;
+    const match = camera(3.00047).match(
+      /transform:translate\(([-.\d]+)px,([-.\d]+)px\) scale\(([\d.]+)\)/,
+    );
+    expect(Number(match?.[3])).toBe(3.0005);
+    expect(Number(match?.[1]) * 16).toBe(Math.round((0.5 - 0.32147 * 3.0005) * 1000 * 16));
+    expect(Number(match?.[2]) * 16).toBe(Math.round((0.5 - 0.61221 * 3.0005) * 500 * 16));
+    expect(camera(0.3)).toContain('scale(1)');
+    expect(camera(3)).not.toMatch(/3d|perspective/i);
+  });
+
+  it('同帧乱序重复逐字节一致，帧时间、动效、属性与确定性随机序列可用', () => {
+    const code =
+      path +
+      'export function renderFrame(ctx){return "<p>"+ctx.props.label+" "+ctx.motion.clamp(ctx.timeSec)+" "+ctx.rand.next()+"</p>"}';
+    const frame = (localFrame: number) => evaluateHtmlCustomScene(code, { ...ctx, localFrame }).svg;
+    const first = frame(15);
+    expect(first).toContain('<p>保存 0.5 ');
+    expect(frame(30)).toContain('<p>保存 1 ');
+    expect(frame(15)).toBe(first);
+    expect(() => at(0, 'export default () => ({svg:""})')).toThrow(/HTML/);
+  });
+
+  it.each(['export * from "bad"', 'export { renderFrame }\n from "bad"'])(
+    '支持同一行的 from 字段仍拒绝模块转出 %s',
+    (code) => {
+      expect(() => compileCustomSceneModule(code, 'html')).toThrow(/转出/);
+    },
+  );
+
+  it.each(['Math.random()', 'Date.now()', 'document.body'])(
+    '拒绝 %s，轨迹和渲染共用词法沙箱',
+    (bad) => {
+      const code = 'export function pointerPath(){return [' + bad + ']} export default () => ""';
+      expect(() => compileCustomSceneModule(code, 'html')).toThrow();
+      expect(() => evaluateHtmlScenePointerClicks(code, { ...ctx, durationSec: 4 })).toThrow();
+      expect(() => at(0, 'export default () => ' + bad)).toThrow();
+    },
+  );
+
+  it('契约、准备、求帧与 SVG 合成贯通，保留宿主 foreignObject，过滤作者脚本，跳过 surface', async () => {
+    expect(CustomSceneRuntimeSchema.parse('html')).toBe('html');
+    const work = workFor(
+      track(
+        'main',
+        clip(
+          'html-1',
+          {
+            kind: 'custom_scene',
+            runtime: 'html',
+            path: 'scenes/ui.ts',
+            props: { label: '提交' },
+          },
+          0,
+          120001,
+        ),
+      ),
+    );
+    const prepared = await prepareWorkScenes(work, timelineFor(work));
+    const sources = {
+      'scenes/ui.ts': source.replace('props.label', 'props.label + "<script>bad</script>"'),
+    };
+    const frame = evalFrame(prepared, 30, wide, {}, sources);
+    expect(frame.layers[0]?.surface).toBeUndefined();
+    expect(frame.layers[0]?.elements[1]).toMatchObject({ id: 'box', opaqueBackdrop: true });
+    const html = renderFrameToHtml(frame);
+    expect(html).toContain('<foreignObject width="1920" height="1080">');
+    expect(html).toContain('xmlns="http://www.w3.org/1999/xhtml"');
+    expect(html).toContain('data-lt-scene="html-1"');
+    expect(html).toContain('contain:strict;overflow:hidden');
+    expect(html).toContain('>提交</button>');
+    expect(html).not.toContain('<script');
+    expect(html).toBe(renderFrameToHtml(evalFrame(prepared, 30, wide, {}, sources)));
+    expect(html).not.toBe(renderFrameToHtml(evalFrame(prepared, 31, wide, {}, sources)));
+  });
+});

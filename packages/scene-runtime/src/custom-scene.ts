@@ -33,10 +33,20 @@ export interface CustomSceneContext {
   readonly icons?: readonly VectorIconName[];
 }
 
-/** 经词法沙箱编译后的自定义画面模块接口，统一承载 SVG / Canvas 2D / Three.js 三类运行时。 */
+/** 光标路径只读取静态输入，时长单位为秒，与当前抽帧位置无关。 */
+export interface HtmlScenePointerContext {
+  readonly width: number;
+  readonly height: number;
+  readonly durationSec: number;
+  readonly props: Readonly<Record<string, unknown>>;
+}
+
+/** 经词法沙箱编译后的自定义画面模块接口，统一承载 SVG、HTML 和画布运行时。 */
 export interface CompiledCustomSceneModule {
   readonly setup?: (env: unknown) => unknown;
   readonly renderFrame: (ctx: unknown, state?: unknown) => unknown;
+  /** 界面复刻可选导出整段光标轨迹，宿主校验后用于绘制和排点击音效。 */
+  readonly pointerPath?: (ctx: HtmlScenePointerContext) => unknown;
   /** 可选纯函数：上报当前帧真实前景内容的局部包围盒，供 `inspectFrameLayout` 做精准安全区与字幕重叠检查。 */
   readonly measureElements?: (ctx: CustomSceneContext) => unknown;
   readonly dispose?: (state: unknown) => void;
@@ -134,7 +144,8 @@ function stripCommentsAndLiterals(source: string): string {
 
 const FORBIDDEN_PATTERNS: readonly [RegExp, string][] = [
   [/\bimport\s*(?:[\w*{('"`]|\()/, '自定义画面禁止 import 外部或动态模块'],
-  [/\bexport\b[^;\n]*\bfrom\b/, '自定义画面禁止转出外部模块'],
+  // 只识别转出语法，避免把同一行 renderFrame 中的 highlights[].from 误判成模块来源。
+  [/\bexport\s*(?:type\s*)?(?:\*|\{[^}]*\}\s*from\b)/, '自定义画面禁止转出外部模块'],
   [/\brequire\s*\(/, '自定义画面禁止调用 require'],
   [/\bMath\s*\.\s*random\b/, '自定义画面禁止使用 Math.random，请改用基于帧号的确定性计算'],
   [
@@ -235,10 +246,10 @@ const SAFE_MATH = Object.freeze({
 });
 
 type CompiledEvaluator = (ctx: CustomSceneContext) => CustomSceneResult;
-const compiledModuleCache = new Map<string, CompiledCustomSceneModule>();
+const compiledModuleCache = new Map<string, () => CompiledCustomSceneModule>();
 const compiledCache = new Map<string, CompiledEvaluator>();
 
-/** 将无外部导入的 ES 模块转写为返回入口句柄集合（setup / renderFrame / dispose）的封闭脚本体。 */
+/** 将无外部导入的 ES 模块转写为返回入口句柄集合的封闭脚本体。 */
 function rewriteModuleExports(source: string): string {
   let body = source;
   body = body.replace(
@@ -252,6 +263,7 @@ function rewriteModuleExports(source: string): string {
     body +
     '\nreturn {\n' +
     '  setup: typeof setup === "function" ? setup : undefined,\n' +
+    '  pointerPath: typeof pointerPath === "function" ? pointerPath : undefined,\n' +
     '  renderFrame: typeof renderFrame === "function" ? renderFrame : typeof evalFrame === "function" ? evalFrame : typeof __defaultExport === "function" ? __defaultExport : undefined,\n' +
     '  measureElements: typeof measureElements === "function" ? measureElements : undefined,\n' +
     '  dispose: typeof dispose === "function" ? dispose : undefined,\n' +
@@ -260,7 +272,7 @@ function rewriteModuleExports(source: string): string {
 }
 
 /**
- * 在受限词法沙箱中编译并缓存已去除 TS 类型的自定义画面模块（支持 svg / canvas2d / three）：
+ * 在受限词法沙箱中编译并缓存已去除 TS 类型的自定义画面模块（支持 svg / html / canvas2d / three）：
  * 屏蔽所有挂钟、网络、DOM 与全局对象，并用冻结版 SAFE_MATH 阻断随机数。
  */
 export function compileCustomSceneModule(
@@ -269,7 +281,7 @@ export function compileCustomSceneModule(
 ): CompiledCustomSceneModule {
   const cacheKey = runtime + '\0' + jsSource;
   const cached = compiledModuleCache.get(cacheKey);
-  if (cached) return cached;
+  if (cached) return cached();
   validateCustomSceneCode(jsSource);
   const body = rewriteModuleExports(jsSource);
   const shadowed = [
@@ -297,22 +309,11 @@ export function compileCustomSceneModule(
     math: typeof SAFE_MATH,
     ...rest: undefined[]
   ) => unknown;
-  const exported = factory(SAFE_MATH, ...shadowed.slice(1).map(() => undefined)) as
-    Partial<CompiledCustomSceneModule> | undefined;
-  if (!exported || typeof exported.renderFrame !== 'function') {
-    throw new Error(
-      runtime === 'svg'
-        ? '自定义画面必须导出 renderFrame(ctx)、evalFrame(ctx) 或默认纯函数'
-        : `自定义 ${runtime} 画面必须导出 renderFrame(ctx, state) 或 evalFrame(ctx, state) 纯函数`,
-    );
-  }
-  const mod: CompiledCustomSceneModule = Object.freeze({
-    ...(exported.setup ? { setup: exported.setup } : {}),
-    renderFrame: exported.renderFrame,
-    ...(exported.measureElements ? { measureElements: exported.measureElements } : {}),
-    ...(exported.dispose ? { dispose: exported.dispose } : {}),
-  });
-  compiledModuleCache.set(cacheKey, mod);
+  const create = () =>
+    readCustomSceneModule(factory(SAFE_MATH, ...shadowed.slice(1).map(() => undefined)), runtime);
+  const mod = create();
+  // HTML 的点击表也在渲染之外单独求值。只缓存编译产物，避免跨次复用模块变量让声音与画面分叉。
+  compiledModuleCache.set(cacheKey, runtime === 'html' ? create : () => mod);
   if (compiledModuleCache.size > 48) {
     const oldest = compiledModuleCache.keys().next();
     if (!oldest.done) compiledModuleCache.delete(oldest.value);
@@ -320,7 +321,29 @@ export function compileCustomSceneModule(
   return mod;
 }
 
-function parseCustomSceneElementBoxes(raw: unknown): CustomSceneElementBox[] | undefined {
+function readCustomSceneModule(
+  raw: unknown,
+  runtime: CustomSceneRuntime,
+): CompiledCustomSceneModule {
+  const exported = raw as Partial<CompiledCustomSceneModule> | undefined;
+  if (!exported || typeof exported.renderFrame !== 'function') {
+    throw new Error(
+      runtime === 'svg' || runtime === 'html'
+        ? '自定义画面必须导出 renderFrame(ctx)、evalFrame(ctx) 或默认纯函数'
+        : `自定义 ${runtime} 画面必须导出 renderFrame(ctx, state) 或 evalFrame(ctx, state) 纯函数`,
+    );
+  }
+  return Object.freeze({
+    ...(exported.setup ? { setup: exported.setup } : {}),
+    renderFrame: exported.renderFrame,
+    ...(exported.pointerPath ? { pointerPath: exported.pointerPath } : {}),
+    ...(exported.measureElements ? { measureElements: exported.measureElements } : {}),
+    ...(exported.dispose ? { dispose: exported.dispose } : {}),
+  });
+}
+
+/** SVG 与 HTML 只上报局部坐标有限、面积为正的内容框。 */
+export function parseCustomSceneElementBoxes(raw: unknown): CustomSceneElementBox[] | undefined {
   if (!Array.isArray(raw)) return undefined;
   const valid: CustomSceneElementBox[] = [];
   for (const item of raw) {
@@ -388,12 +411,12 @@ export function compileCustomScene(jsSource: string): CompiledEvaluator {
   return evaluator;
 }
 
-/** 对已转译的 SVG 自定义画面模块按帧求值，自动注入确定性 timeSec、motion、rand 与内置矢量图标助手。 */
-export function evaluateCustomScene(jsSource: string, ctx: CustomSceneContext): CustomSceneResult {
+/** 各运行时按绝对帧号重建只读上下文，动效与确定性随机序列不依赖上一帧。 */
+export function freezeCustomSceneContext(ctx: CustomSceneContext) {
   const timeSec =
     ctx.timeSec ??
     (ctx.fps.numerator > 0 ? (ctx.localFrame * ctx.fps.denominator) / ctx.fps.numerator : 0);
-  const frozenCtx: CustomSceneContext = Object.freeze({
+  return Object.freeze({
     ...ctx,
     timeSec,
     fps: Object.freeze({ ...ctx.fps }),
@@ -404,7 +427,11 @@ export function evaluateCustomScene(jsSource: string, ctx: CustomSceneContext): 
     icon: ctx.icon ?? renderVectorIconSvg,
     icons: ctx.icons ?? VECTOR_ICON_NAMES,
   });
-  return compileCustomScene(jsSource)(frozenCtx);
+}
+
+/** 对已转译的 SVG 自定义画面模块按帧求值，自动注入确定性 timeSec、motion、rand 与内置矢量图标助手。 */
+export function evaluateCustomScene(jsSource: string, ctx: CustomSceneContext): CustomSceneResult {
+  return compileCustomScene(jsSource)(freezeCustomSceneContext(ctx));
 }
 
 /**
@@ -418,21 +445,7 @@ export function evaluateCustomSceneElements(
 ): CustomSceneElementBox[] | undefined {
   const mod = compileCustomSceneModule(jsSource, runtime);
   if (!mod.measureElements) return undefined;
-  const timeSec =
-    ctx.timeSec ??
-    (ctx.fps.numerator > 0 ? (ctx.localFrame * ctx.fps.denominator) / ctx.fps.numerator : 0);
-  const frozenCtx: CustomSceneContext = Object.freeze({
-    ...ctx,
-    timeSec,
-    fps: Object.freeze({ ...ctx.fps }),
-    theme: Object.freeze({ ...ctx.theme }),
-    props: Object.freeze({ ...ctx.props }),
-    motion: ctx.motion ?? MOTION_TOOLKIT,
-    rand: ctx.rand ?? createDeterministicRng('linetest-scene'),
-    icon: ctx.icon ?? renderVectorIconSvg,
-    icons: ctx.icons ?? VECTOR_ICON_NAMES,
-  });
-  const raw = mod.measureElements(frozenCtx);
+  const raw = mod.measureElements(freezeCustomSceneContext(ctx));
   // 若 measureElements 显式返回空数组（例如多阶段 dip 过渡谷底无可见前景），保留 [] 而非退回 undefined，
   // 以便 evalFrame 区分「当前帧无前景元素」与「模板未导出 measureElements」。
   if (Array.isArray(raw) && raw.length === 0) return [];

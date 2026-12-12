@@ -146,7 +146,7 @@ export async function proposeCustomSceneTool(
       theme: work.visualTheme,
       props: p.props,
     });
-  } else if (inspector.smokeRenderSurface) {
+  } else if (inspector.smokeRenderSurface && (p.runtime === 'canvas2d' || p.runtime === 'three')) {
     const timeSec = work.fps.numerator > 0 ? (45 * work.fps.denominator) / work.fps.numerator : 0;
     await inspector.smokeRenderSurface(
       {

@@ -1,4 +1,4 @@
-import type { FrameIndex } from '@linetest/contracts';
+import { TICKS_PER_SECOND, type FrameIndex } from '@linetest/contracts';
 import type {
   EvaluatedFrame,
   FrameLayer,
@@ -13,6 +13,7 @@ import {
   evaluateCustomSceneElements,
   type CustomSceneSources,
 } from './custom-scene.js';
+import { evaluateHtmlCustomScene } from './html-scene.js';
 import { clamp } from './math-sampling.js';
 import { clipLayout, evaluateMedia, frameTick } from './media.js';
 import { evaluatePrimitives } from './primitives/index.js';
@@ -158,7 +159,7 @@ function evaluateLayer(
         ? customScenes[payload.path]
         : undefined;
       if (compiled !== undefined) {
-        const evaluated = evaluateCustomScene(compiled, {
+        const context = {
           frameIndex,
           localFrame,
           totalFrames,
@@ -169,7 +170,17 @@ function evaluateLayer(
           fps: work.fps,
           theme: work.theme,
           props: payload.props,
-        });
+        };
+        // HTML 的外壳由宿主在净化后生成，和 SVG 一样交给合成器，不生成画布直出的 surface。
+        const evaluated =
+          runtime === 'html'
+            ? evaluateHtmlCustomScene(compiled, {
+                ...context,
+                clipId: clip.id,
+                durationSec:
+                  (clip.timing.range.endTick - clip.timing.range.startTick) / TICKS_PER_SECOND,
+              })
+            : evaluateCustomScene(compiled, context);
         layer.elements = [
           {
             id: clip.id,

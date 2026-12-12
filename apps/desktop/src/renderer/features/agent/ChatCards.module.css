@@ -105,6 +105,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* 智能体自带的未知选项可能是长英文句子，换行显示，不撑出卡片。 */
+.message .permissionOptions button {
+  height: auto;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
 .permissionDetail[aria-expanded='true'] svg {
   transform: rotate(90deg);
 }

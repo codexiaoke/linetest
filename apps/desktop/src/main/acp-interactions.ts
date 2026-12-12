@@ -88,13 +88,14 @@ export class AcpInteractions {
     const details = [call.title || call.kind || '请求权限'];
     const command: unknown = Reflect.get(input, 'command'),
       args: unknown = Reflect.get(input, 'args');
-    if (typeof command === 'string')
-      details.push(
-        [
-          command,
-          ...(Array.isArray(args) ? args.filter((arg) => typeof arg === 'string') : []),
-        ].join(' '),
-      );
+    if (typeof command === 'string') {
+      const line = [
+        command,
+        ...(Array.isArray(args) ? args.filter((arg) => typeof arg === 'string') : []),
+      ].join(' ');
+      // Codex 常以命令本身作标题，相同时不重复展示。
+      if (line !== details[0]) details.push(line);
+    }
     for (const location of call.locations ?? []) details.push(location.path);
     const card: PermissionCard = {
       kind: 'permission',

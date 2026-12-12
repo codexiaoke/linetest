@@ -71,7 +71,7 @@ export function PermissionCardView({ item, send }: { item: Permission; send: Sen
       {item.response.status === 'pending' ? (
         <>
           <small>Linetest 的剪辑不需要本机命令，不确定时选拒绝。</small>
-          <div className={s.row}>
+          <div className={s.row + ' ' + cards.permissionOptions}>
             {item.options.map((o) => (
               <Button key={o.id} onClick={() => void send(permissionResponse(item, o.id))}>
                 {optionText(o) ?? o.label}

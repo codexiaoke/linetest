@@ -1061,6 +1061,13 @@ const mcpOptions: RequestPermissionRequest['options'] = [
   { kind: 'reject_once', optionId: 'cancel', name: 'Cancel' },
 ];
 
+/** 最近一次 `mcpApproval` 弹出的权限卡，供核对展示给用户的选项与说明。 */
+type PermissionItem = Extract<
+  WorkbenchSnapshot['session']['messages'][number]['items'][number],
+  { kind: 'permission' }
+>;
+let lastCard: PermissionItem | undefined;
+
 /** 模拟 Codex 先报告工具、再用同一 ID 无标题申请权限。只要弹卡就取消，区分人工取消和宿主拒绝。 */
 async function mcpApproval(
   host: WorkbenchHostController,
@@ -1070,21 +1077,26 @@ async function mcpApproval(
     toolCallId = outlineCall.toolCallId,
     rawInput,
     options = mcpOptions,
+    title,
   }: {
     updates?: SessionUpdate[];
     toolCallId?: string;
     rawInput?: unknown;
     options?: RequestPermissionRequest['options'];
+    title?: string;
   } = {},
 ) {
-  const toolCall = { toolCallId, kind: 'execute', status: 'pending', rawInput };
+  const toolCall = { toolCallId, kind: 'execute', status: 'pending', rawInput, title };
   const text = 'MCP ' + JSON.stringify({ updates, toolCall, options });
   let unsubscribe: (() => void) | undefined;
+  let shown: PermissionItem | undefined;
   const card = new Promise<string>((resolve) => {
     unsubscribe = host.subscribe(({ session }) => {
       for (const item of session.messages.flatMap((m) => m.items))
-        if (item.kind === 'permission' && item.response.status === 'pending')
+        if (item.kind === 'permission' && item.response.status === 'pending') {
+          shown = item;
           resolve(item.requestId);
+        }
     });
   });
   try {
@@ -1093,6 +1105,7 @@ async function mcpApproval(
     if (requestId)
       await host.dispatch({ type: 'permission_response', requestId, optionId: 'cancel' });
     await prompt;
+    lastCard = shown;
     return { card: Boolean(requestId), reply: calls().at(-1) };
   } finally {
     unsubscribe?.();
@@ -1213,6 +1226,54 @@ it('Codex 完全访问档不会因调用 ID 与 Linetest 工具一致而放行�
     mcpApproval(host, f.calls, { rawInput: { ...outlineInput, command } });
   expect(await command('touch a.txt')).toEqual({ card: true, reply: 'reply:cancel' });
   expect(await command('touch linetest.json')).toEqual({ card: false, reply: 'reply:cancel' });
+});
+
+/** codex-acp 本机命令审批的完整选项：会话级与前缀规则都标为 allow_always。 */
+const commandOptions: RequestPermissionRequest['options'] = [
+  { kind: 'allow_once', optionId: 'allow_once', name: 'Yes, proceed' },
+  {
+    kind: 'allow_always',
+    optionId: 'allow_for_session',
+    name: "Yes, and don't ask again for this command in this session",
+  },
+  {
+    kind: 'allow_always',
+    optionId: 'accept_execpolicy_amendment',
+    name: "Yes, and don't ask again for commands that start with `touch a.txt`",
+  },
+  { kind: 'reject_always', optionId: 'apply_network_policy_amendment:0', name: 'Block host' },
+  { kind: 'reject_once', optionId: 'decline', name: 'No, continue without running it' },
+  { kind: 'reject_once', optionId: 'cancel', name: 'No, and tell Codex what to do differently' },
+];
+
+it('Codex 本机命令卡只给允许一次与逐次拒绝，命令与标题相同时不重复展示', async () => {
+  const f = modeFixture();
+  const host = f.start();
+  await host.dispatch(f.create);
+  expect(
+    await mcpApproval(host, f.calls, {
+      updates: [],
+      title: 'touch a.txt',
+      rawInput: { command: 'touch a.txt' },
+      options: commandOptions,
+    }),
+  ).toEqual({ card: true, reply: 'reply:cancel' });
+  expect(lastCard?.options.map((o) => o.id)).toEqual(['allow_once', 'decline', 'cancel']);
+  expect(lastCard?.description).toBe('touch a.txt');
+});
+
+it('非 Codex 通道本机命令卡保留智能体给出的全部选项', async () => {
+  const f = modeFixture('other');
+  const host = f.start();
+  await host.dispatch(f.create);
+  await mcpApproval(host, f.calls, {
+    updates: [],
+    title: 'Run command',
+    rawInput: { command: 'touch a.txt' },
+    options: commandOptions,
+  });
+  expect(lastCard?.options.map((o) => o.id)).toEqual(commandOptions.map((o) => o.optionId));
+  expect(lastCard?.description).toBe('Run command\ntouch a.txt');
 });
 
 it('非 Codex 通道在逐项审批档仍为 Linetest 工具弹卡', async () => {

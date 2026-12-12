@@ -344,10 +344,16 @@ export class AcpHostManager {
       return false;
     return Object.hasOwn(VideoToolSchemas, input.tool) || this.codexPluginTools.has(input.tool);
   }
+  /** Codex 本机命令逐次确认：只给用户“允许这一次”和逐次拒绝，去掉会话级、前缀规则与网络白名单等记住授权的选项。 */
+  private ask(req: RequestPermissionRequest, signal: AbortSignal) {
+    if (!this.isCodex) return this.interactions.permission(req, signal);
+    const options = req.options.filter((o) => o.kind === 'allow_once' || o.kind === 'reject_once');
+    return this.interactions.permission({ ...req, options }, signal);
+  }
   private permission(req: RequestPermissionRequest, signal: AbortSignal) {
     this.assertSession(req.sessionId);
     const { decision, staging } = this.host.policy.permission(req.toolCall, this.isCodex);
-    if (decision === 'confirm') return this.interactions.permission(req, signal);
+    if (decision === 'confirm') return this.ask(req, signal);
     if (staging.length && req.options.some((option) => option.kind === 'allow_once'))
       this.nativeWrites.set(req.toolCall.toolCallId, staging);
     // 宿主工具仍由工具桥校验并走修改卡流程，每次只准许本次调用，不让 Codex 记住授权。
@@ -359,7 +365,7 @@ export class AcpHostManager {
             o.optionId !== 'allow_session' &&
             o.optionId !== 'allow_always',
         ) ?? req.options.find((o) => o.optionId === 'allow_once');
-      if (!once) return this.interactions.permission(req, signal);
+      if (!once) return this.ask(req, signal);
       return { outcome: { outcome: 'selected' as const, optionId: once.optionId } };
     }
     const mode = this.host.permissionMode?.() ?? 'approval_required';
@@ -371,7 +377,7 @@ export class AcpHostManager {
           return { outcome: { outcome: 'selected' as const, optionId: allow.optionId } };
         }
       }
-      return this.interactions.permission(req, signal);
+      return this.ask(req, signal);
     }
     const option = req.options.find(
       (o) => o.kind === (decision === 'allow' ? 'allow_once' : 'reject_once'),

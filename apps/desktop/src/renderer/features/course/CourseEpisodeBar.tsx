@@ -39,7 +39,7 @@ function EpisodeCover({
         <>
           <span className={s.coverTime}>{timecode(durationTicks)}</span>
           <span className={s.coverAction} aria-hidden="true">
-            进入剪辑 <Icon icon={ArrowRight01Icon} size={14} />
+            打开这一集 <Icon icon={ArrowRight01Icon} size={14} />
           </span>
         </>
       )}

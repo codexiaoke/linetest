@@ -186,7 +186,7 @@ describe('课程工作区', () => {
     }
     expect(html.indexOf('第一课 基础')).toBeLessThan(html.indexOf(episode.title));
     const query = renderToStaticMarkup(<>{button('02-query')?.children}</>);
-    for (const value of ['第 2 集', '00:02.500', '进入剪辑', '2 待核对', '1 项授权未确认']) {
+    for (const value of ['第 2 集', '00:02.500', '打开这一集', '2 待核对', '1 项授权未确认']) {
       expect(query).toContain(value);
     }
     expect(renderToStaticMarkup(<>{button('04-recap')?.children}</>)).toContain('状态正常');
@@ -195,7 +195,7 @@ describe('课程工作区', () => {
     const missingCard = renderToStaticMarkup(<>{missing?.children}</>);
     expect(missingCard).toContain('第 3 集');
     expect(missingCard).toContain('目录缺失');
-    expect(missingCard).not.toContain('进入剪辑');
+    expect(missingCard).not.toContain('打开这一集');
 
     expect(button('新建课节')?.variant).toBe('primary');
     expect(button('同步模板')).toBeUndefined();

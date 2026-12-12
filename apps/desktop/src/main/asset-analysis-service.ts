@@ -289,7 +289,10 @@ export class AssetAnalysisService {
       this.enqueue(entry, 'rebuild');
   }
 
-  async retry(id: string) {
+  /** 共用原有重试检查。导演可以重建本地缓存，不能代替用户同意发送音频。 */
+  retry(id: string): Promise<undefined>;
+  retry(id: string, source: 'director'): Promise<string | undefined>;
+  async retry(id: string, source: 'user' | 'director' = 'user') {
     const entry = this.entries.get(id);
     if (!entry) throw new Error('素材未登记');
     if (entry.status.status === 'failed' || entry.status.status === 'unsupported') {
@@ -304,8 +307,14 @@ export class AssetAnalysisService {
       if (!entry.lifetime.signal.aborted && entry.result === result) this.rebuild(entry);
       return;
     }
-    if (entry.result === result && entry.status.transcriptStatus === 'failed')
+    if (entry.result !== result || entry.lifetime.signal.aborted) return;
+    if (entry.status.transcriptStatus === 'failed') {
+      if (source === 'director' && this.options.recognition.summary().driver === 'openai_plugin')
+        return '重新转写需要用户确认发送到云端';
       this.enqueue(entry, 'transcript');
+    } else if (source === 'director' && entry.status.transcriptStatus !== 'transcribing') {
+      return '分析正常，无需重试';
+    }
   }
 
   /** 同意只绑定当前作品、素材登记代与识别配置代，读取原件后再次检查。 */

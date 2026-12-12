@@ -36,6 +36,9 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
   const { includeAssets } = input;
   const { clips } = editor.domain.resolve(work);
   const resolved = new Map(clips.map((c) => [c.clipId, c.range]));
+  const annotations = work.annotations
+    .filter(({ status }) => status === 'open')
+    .sort((a, b) => a.atTick - b.atTick);
   const pendingCardCount = editor.log.state.messages
     .flatMap(({ items }) => items)
     .filter((item) => item.kind === 'modification' && item.card.status === 'pending').length;
@@ -49,6 +52,15 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
     ...(work.audioMix && { audioMix: work.audioMix }),
     pronunciationDict: work.pronunciationDict,
     pendingCardCount,
+    ...(annotations.length > 0 && {
+      annotations: annotations.slice(0, 50).map(({ id, atTick, clipId, text }) => ({
+        id,
+        atTick,
+        clipId,
+        text,
+      })),
+    }),
+    ...(annotations.length > 50 && { annotationsTruncated: true }),
     ...(includeAssets && { inventory: assetInventory(ctx) }),
     tracks: work.tracks.map((t) => ({
       id: t.id,

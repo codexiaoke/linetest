@@ -1,7 +1,46 @@
-import { SingleNarration, BatchNarration, type VideoToolInput } from '@linetest/contracts';
+import {
+  EditProposalSchema,
+  SingleNarration,
+  BatchNarration,
+  TICKS_PER_SECOND,
+  type VideoToolInput,
+} from '@linetest/contracts';
+import { alignVoiceClipWithAsr } from '../asr-align.js';
 import { BATCH_NARRATION_SENTENCE_TIMEOUT_MS } from '../job-queue.js';
 import { batchSynthesizeNarrationDraft, synthesizeNarrationDraft } from '../tts-service.js';
 import { awaitToolJob, type ToolContext } from './tool-context.js';
+
+/** 只提交词时间候选，长停顿按片段相对秒数供用户复核，不裁切原录音。 */
+export async function alignNarrationTool(
+  ctx: ToolContext,
+  input: Extract<VideoToolInput<'propose_narration'>, { mode: 'align' }>,
+) {
+  const { editor, work, request, services } = ctx;
+  if (!services.alignLocalVoice) throw new Error('请先配置语音识别服务');
+  const { commands, silences } = await alignVoiceClipWithAsr(
+    work,
+    editor.repo.directory,
+    input.clipId,
+    services.alignLocalVoice,
+    { signal: request, detectSilences: input.detectSilences === true, narrationWordsOnly: true },
+  );
+  request.throwIfAborted();
+  if (work !== editor.repo.work) throw new Error('识别期间作品已修改，请重新发起口播对齐');
+  const pauses = silences.map(
+    ({ startTick, endTick }) =>
+      (startTick / TICKS_PER_SECOND).toFixed(2) +
+      '–' +
+      (endTick / TICKS_PER_SECOND).toFixed(2) +
+      ' 秒',
+  );
+  const summary =
+    '对齐口播词时间' + (pauses.length ? '，片段内长停顿：' + pauses.join('、') + '（未裁剪）' : '');
+  const card = editor.propose(EditProposalSchema.parse({ summary, commands }), {
+    requireReview: true,
+    supersedesCardId: input.supersedesCardId,
+  });
+  return { card };
+}
 
 /** 单句或批量配音：在任务队列中合成并生成非破坏性候选修改卡。 */
 export async function synthesizeNarrationTool(

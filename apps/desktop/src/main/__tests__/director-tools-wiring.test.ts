@@ -55,6 +55,8 @@ import {
   makeAnalysisVideo,
   testFfmpeg,
 } from './asset-analysis-fixtures.js';
+import { tone } from './media-fixtures.js';
+import { narrationPcm } from '../wav.js';
 import { parseJpegDimensions } from '../media-analysis/keyframe-extractor.js';
 import { SpeechRecognitionService } from '../speech-recognition.js';
 import * as voiceExtract from '../voice-extract.js';
@@ -301,6 +303,192 @@ function clip(id: string, payload: unknown, startTick: number, endTick: number, 
 const add = (trackId: string, clip: Clip): WorkCommand => ({ type: 'add_clip', trackId, clip });
 const narration = (id: string, text: string, start: number, end: number, assetId?: string) =>
   add('voice', clip(id, { kind: 'narration', text, words: [], assetId }, start, end));
+
+it('大纲只按时间返回前 50 条未处理批注，接受修改卡后保留圈选并移出待办', async () => {
+  const f = await openWork();
+  const region = { x: 0.1, y: 0.2, width: 0.3, height: 0.4 };
+  await f.command(narration('voice', '文案', 0, 60_000));
+  const notes = Array.from({ length: 51 }, (_, i) => ({
+    id: 'note-' + i,
+    atTick: i + 1,
+    text: '核对 ' + i,
+    ...(i === 0 && { clipId: 'voice' }),
+  }));
+  await f.command([
+    {
+      type: 'add_annotation',
+      annotation: { id: 'past', atTick: 0, text: '已检查', status: 'resolved' },
+    },
+    ...notes.toReversed().map((note): WorkCommand => ({
+      type: 'add_annotation',
+      annotation: { ...note, status: 'open', region },
+    })),
+  ]);
+  const outline = await f.call('get_work_outline', {});
+  expect(outline.annotations).toEqual(notes.slice(0, 50));
+  expect(outline.annotationsTruncated).toBe(true);
+  const first = outline.annotations?.[0];
+  assert(first);
+  const before = f.manifest();
+  const resolved = { ...first, status: 'resolved' };
+  const { card } = await f.call('propose_timeline_edit', {
+    summary: '标记已处理',
+    commands: [{ type: 'update_annotation', annotation: resolved }],
+  });
+  expect(card.status).toBe('pending');
+  expect(f.manifest()).toBe(before);
+  await f.review(card.cardId, 'accept');
+  expect(f.work().annotations).toContainEqual({ ...resolved, region });
+  const after = await f.call('get_work_outline', { includeAssets: true });
+  expect(after.annotations).toEqual(notes.slice(1));
+  expect(after.annotationsTruncated).toBeUndefined();
+});
+
+const localRecognition = { driver: 'mcp', command: 'fixture', language: 'zh' } as const;
+const alignedWords = [
+  { text: '你好', startTick: 0, endTick: 24_000 },
+  { text: '世界', startTick: 90_000, endTick: 120_000 },
+];
+const recognitionReply = {
+  protocol: 'linetest-asr/1' as const,
+  segments: [{ text: '你好世界', startTick: 0, endTick: 120_000, words: alignedWords }],
+};
+
+async function recordedVoice(f: Awaited<ReturnType<typeof openWork>>) {
+  const wav = tone(16_000);
+  const { samples, sampleRate, blockAlign } = narrationPcm(wav);
+  samples.fill(0, 0.5 * sampleRate * blockAlign, 1.5 * sampleRate * blockAlign);
+  await f.host.dispatch({
+    type: 'save_recorded_voice',
+    startTick: 6_000,
+    wavBase64: wav.toString('base64'),
+  });
+  const voice = f.work().tracks.find((track) => track.kind === 'voice')?.clips[0];
+  assert(voice);
+  return voice;
+}
+
+it('导演对齐口播只提交一张待审卡，列出长停顿，接受后替换占位稿并写入词时间', async () => {
+  const f = await openWork('auto_accept_edits');
+  const voice = await recordedVoice(f);
+  await f.host.dispatch({ type: 'save_speech_recognition', config: localRecognition });
+  const asr = vi
+    .spyOn(SpeechRecognitionService.prototype, 'transcribe')
+    .mockResolvedValue(recognitionReply);
+  try {
+    const before = f.manifest();
+    const { card } = await f.call('propose_narration', {
+      mode: 'align',
+      clipId: voice.id,
+      detectSilences: true,
+    });
+    expect(card.status).toBe('pending');
+    expect(card.commands.map((c) => c.type)).toEqual(['add_take', 'switch_take']);
+    expect(card.summary).toContain('长停顿：0.50–1.50 秒');
+    expect(asr).toHaveBeenCalledTimes(1);
+    expect(f.manifest()).toBe(before);
+    expect((await f.call('get_work_outline', {})).pendingCardCount).toBe(1);
+    await f.review(card.cardId, 'accept');
+    const work = f.work();
+    const after = work.tracks.find((track) => track.kind === 'voice')?.clips[0];
+    assert(after);
+    expect(after.range).toEqual(voice.range);
+    expect(work.assets).toHaveLength(1);
+    expect(after.takes.find((take) => take.id === after.activeTakeId)?.payload).toMatchObject({
+      kind: 'narration',
+      text: '你好世界',
+      assetId: work.assets[0]?.id,
+      words: alignedWords,
+    });
+  } finally {
+    asr.mockRestore();
+  }
+});
+
+it('导演对齐保留已有文案、双语副行与同词锚点，仅填充空文案', async () => {
+  const f = await openWork();
+  await recordedVoice(f);
+  const assetId = f.work().assets[0]?.id;
+  assert(assetId);
+  await f.host.dispatch({ type: 'save_speech_recognition', config: localRecognition });
+  const asr = vi
+    .spyOn(SpeechRecognitionService.prototype, 'transcribe')
+    .mockResolvedValue(recognitionReply);
+  try {
+    for (const [i, text] of ['**你好**，世界！', ''].entries()) {
+      const clipId = 'voice-' + i;
+      const payload = {
+        kind: 'narration',
+        assetId,
+        text,
+        secondaryText: 'Hello world!',
+        words: [{ id: 'keep', text: '你好', startTick: 10, endTick: 100 }],
+      };
+      await f.command(
+        add('voice', clip(clipId, payload, 180_000 + i * 120_000, 300_000 + i * 120_000)),
+      );
+      const { card } = await f.call('propose_narration', { mode: 'align', clipId });
+      expect(card.summary).not.toContain('长停顿');
+      expect(card.commands[0]).toMatchObject({
+        type: 'add_take',
+        take: {
+          payload: {
+            ...payload,
+            text: text || '你好世界',
+            words: [{ ...alignedWords[0], id: 'keep' }, alignedWords[1]],
+          },
+        },
+      });
+    }
+  } finally {
+    asr.mockRestore();
+  }
+});
+
+it('导演对齐拒绝无音频、非旁白、定稿、未配置与云端请求，识别失败不出卡', async () => {
+  const f = await openWork();
+  const voice = await recordedVoice(f);
+  const assetId = f.work().assets[0]?.id;
+  assert(assetId);
+  await f.command([
+    add('audio', clip('media', { kind: 'media', assetId, stream: 'audio' }, 0, 120_000)),
+    narration('silent', '字幕', 180_000, 240_000),
+    add('main', clip('scene', primitive, 0, 60_000)),
+  ]);
+  const asr = vi
+    .spyOn(SpeechRecognitionService.prototype, 'transcribe')
+    .mockRejectedValue(new Error('模拟识别失败'));
+  const align = (clipId = voice.id) => f.call('propose_narration', { mode: 'align', clipId });
+  try {
+    await expect(align('silent')).rejects.toThrow('片段未关联录音素材');
+    await expect(align('scene')).rejects.toThrow('旁白片段');
+    await expect(align('media')).rejects.toThrow('旁白片段');
+    await expect(align()).rejects.toThrow('请先配置语音识别服务');
+    await f.host.dispatch({
+      type: 'configure_plugin',
+      pluginId: 'openai_speech',
+      enabled: true,
+      settings: { baseUrl: 'https://asr.example.test', apiKey: 'synthetic-only' },
+    });
+    await expect(align()).rejects.toThrow('这段口播需要发到云端识别，需先请用户确认');
+    await f.host.dispatch({ type: 'save_speech_recognition', config: localRecognition });
+    await f.command({ type: 'lock_clip', clipId: voice.id });
+    await expect(align()).rejects.toThrow('片段受定稿锁保护，无法对齐或粗剪');
+    expect(asr).not.toHaveBeenCalled();
+    await f.command({ type: 'unlock_clip', clipId: voice.id });
+    await expect(align()).rejects.toThrow('模拟识别失败');
+    asr.mockResolvedValueOnce({ protocol: 'linetest-asr/1', segments: [] });
+    await expect(align()).rejects.toThrow('未识别到片段范围内的词');
+    asr.mockImplementationOnce(async () => {
+      await f.command({ type: 'set_aspect_ratio', aspectRatio: '9:16' });
+      return recognitionReply;
+    });
+    await expect(align()).rejects.toThrow('识别期间作品已修改');
+    expect((await f.call('get_work_outline', {})).pendingCardCount).toBe(0);
+  } finally {
+    asr.mockRestore();
+  }
+});
 
 it('按路径、采用候选或出处查看片段，冲突的参数返回可执行的中文提示', async () => {
   const f = await openWork();
@@ -2259,6 +2447,113 @@ it.skipIf(!testFfmpeg || process.platform === 'win32')(
   },
   30000,
 );
+
+it.skipIf(!testFfmpeg)(
+  '导演重试失败、不支持和关键帧损坏的分析，正常时不重排，全程不制卡',
+  async () => {
+    const f = await openWork();
+    const path = join(f.root, 'retry.mp4');
+    makeAnalysisVideo(path, false);
+    const detect = vi
+      .spyOn(analysisMedia, 'detectShots')
+      .mockRejectedValueOnce(new Error('模拟失败'))
+      .mockRejectedValueOnce(
+        new analysisMedia.MediaAnalysisError('UNSUPPORTED_CODEC', '模拟不支持'),
+      );
+    try {
+      await f.host.dispatch({ type: 'import_asset', filePath: path });
+      const asset = f.work().assets[0];
+      assert(asset);
+      const manifest = f.manifest();
+      const retry = () =>
+        f.call('inspect_asset', {
+          assetId: asset.id,
+          retryAnalysis: true,
+          include: { keyframes: false },
+        });
+      const waitFor = (status: string) =>
+        vi.waitFor(
+          () => expect(f.host.getSnapshot().assetAnalysis[asset.id]?.status).toBe(status),
+          { timeout: 5000 },
+        );
+      await waitFor('failed');
+      expect((await retry()).analysis.status).toBe('queued');
+      await waitFor('unsupported');
+      expect((await retry()).analysis.status).toBe('queued');
+      await waitFor('done');
+      expect(await retry()).toMatchObject({
+        analysis: { status: 'done' },
+        message: '分析正常，无需重试',
+      });
+      expect(detect).toHaveBeenCalledTimes(3);
+      const frame = join(
+        f.directory,
+        '.linetest',
+        'analysis',
+        asset.sha256.slice(0, 16),
+        'keyframes',
+        'shot-0000.jpg',
+      );
+      writeFileSync(frame, 'damaged');
+      expect((await retry()).analysis.status).toBe('queued');
+      await waitFor('done');
+      expect(detect).toHaveBeenCalledTimes(4);
+      expect((await f.call('inspect_asset', { assetId: asset.id })).contactSheet?.mimeType).toBe(
+        'image/jpeg',
+      );
+      expect(f.manifest()).toBe(manifest);
+      expect((await f.call('get_work_outline', {})).pendingCardCount).toBe(0);
+    } finally {
+      detect.mockRestore();
+    }
+  },
+);
+
+it.skipIf(!testFfmpeg)('导演重试不代替逐素材云端同意，转写失败只允许本地补转写', async () => {
+  const f = await openWork();
+  const path = join(f.root, 'voice.wav');
+  writeFileSync(path, tone());
+  const asr = vi
+    .spyOn(SpeechRecognitionService.prototype, 'transcribe')
+    .mockRejectedValueOnce(new Error('模拟云端失败'))
+    .mockResolvedValue(recognitionReply);
+  try {
+    await f.host.dispatch({
+      type: 'configure_plugin',
+      pluginId: 'openai_speech',
+      enabled: true,
+      settings: { baseUrl: 'https://asr.example.test', apiKey: 'synthetic-only' },
+    });
+    await f.host.dispatch({ type: 'import_asset', filePath: path });
+    const asset = f.work().assets[0];
+    assert(asset);
+    const manifest = f.manifest();
+    const retry = () => f.call('inspect_asset', { assetId: asset.id, retryAnalysis: true });
+    const waitFor = (status: string) =>
+      vi.waitFor(
+        () => expect(f.host.getSnapshot().assetAnalysis[asset.id]?.transcriptStatus).toBe(status),
+        { timeout: 5000 },
+      );
+    await waitFor('awaiting_consent');
+    expect((await retry()).analysis.transcriptStatus).toBe('awaiting_consent');
+    expect(asr).not.toHaveBeenCalled();
+    await f.host.dispatch({ type: 'transcribe_asset', assetId: asset.id });
+    await waitFor('failed');
+    expect(await retry()).toMatchObject({
+      analysis: { status: 'done', transcriptStatus: 'failed' },
+      message: '重新转写需要用户确认发送到云端',
+    });
+    expect(asr).toHaveBeenCalledTimes(1);
+    await f.host.dispatch({ type: 'save_speech_recognition', config: localRecognition });
+    expect((await retry()).analysis.transcriptStatus).toBe('transcribing');
+    await waitFor('done');
+    expect(asr).toHaveBeenCalledTimes(2);
+    expect(f.manifest()).toBe(manifest);
+    expect((await f.call('get_work_outline', {})).pendingCardCount).toBe(0);
+  } finally {
+    asr.mockRestore();
+  }
+});
 
 it.skipIf(!testFfmpeg)(
   '素材理解经真实工具桥读取：代理优先、原片 PTS、逐素材云端同意、拼图与台词检索',

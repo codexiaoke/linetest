@@ -234,6 +234,7 @@ const DIRECTOR_TOOL_LABELS = new Map<
     'propose_auto_edit.vlog_montage',
     { action: '生成 Vlog 踩点剪辑', done: '提交 Vlog 蒙太奇提案', icon: 'propose' },
   ],
+  ['propose_narration.align', { action: '对齐口播词时间', icon: 'propose' }],
   ['inspect_asset', { action: '查看素材分析', icon: 'read' }],
   ['inspect_asset.frames', { action: '抽取素材原片画面', icon: 'read' }],
   ['search_assets', { action: '搜索素材台词', icon: 'search' }],

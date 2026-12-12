@@ -166,6 +166,28 @@ it('新建自定义画面只接受能写入暂存目录的 TypeScript 文件名'
   }
 });
 
+it('素材重试与口播对齐严格校验开关、单片段目标和分支参数', () => {
+  const inspect = VideoToolSchemas.inspect_asset.input;
+  expect(inspect.parse({ assetId: 'a', retryAnalysis: true }).retryAnalysis).toBe(true);
+  expect(inspect.safeParse({ assetId: 'a', retryAnalysis: 1 }).success).toBe(false);
+  const align = VideoToolSchemas.propose_narration.input;
+  const request = {
+    mode: 'align',
+    clipId: 'voice',
+    detectSilences: true,
+    supersedesCardId: '12345678',
+  };
+  expect(align.parse(request)).toEqual(request);
+  for (const invalid of [
+    { clipId: ' ' },
+    { clipIds: ['voice'] },
+    { detectSilences: 'true' },
+    { text: '新词' },
+    { pluginId: 'cloud' },
+  ])
+    expect(align.safeParse({ ...request, ...invalid }).success).toBe(false);
+});
+
 it('批量配音默认顺延并同步画面，按片段返回非负整数时长', () => {
   const input = VideoToolSchemas.propose_narration.input;
   const { output } = BatchNarration;

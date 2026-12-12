@@ -45,6 +45,7 @@ import {
   buildSilentPacingCommands,
   planPortraitReflow,
 } from '@linetest/core';
+import type { SpeechPlugin } from '@linetest/plugin-sdk';
 import { AcpHostManager } from './acp-host.js';
 import { bindBuiltinConfig, builtinFiles, summarizeBuiltinConfig } from './builtin-director.js';
 import { testBuiltinConnection } from './builtin-connection.js';
@@ -562,6 +563,7 @@ export class WorkbenchHostController {
           signal,
           {
             analysis: current.analysis,
+            alignLocalVoice: this.voiceAligner(editor.repo.work, 'director'),
             mediaSession: current.mediaSession,
             ffmpegPath: ffmpegPath ?? undefined,
             skills: this.skills,
@@ -879,6 +881,22 @@ export class WorkbenchHostController {
         });
     }
   }
+  private voiceAligner(work: WorkDocument, source: 'user' | 'director'): SpeechPlugin['align'] {
+    return async (audio, signal) => {
+      // 读取录音期间可能切换驱动，必须在实际转写前检查，不能把导演请求当作用户同意。
+      if (source === 'director') {
+        const config = this.speechRecognition.summary();
+        if (!config.configured) throw new Error('请先配置语音识别服务');
+        if (config.driver !== 'mcp') throw new Error('这段口播需要发到云端识别，需先请用户确认');
+      }
+      const transcript = await this.speechRecognition.transcribe(
+        { kind: 'bytes', filename: audio.filename, bytes: audio.bytes },
+        { pronunciationDict: work.pronunciationDict },
+        signal,
+      );
+      return transcriptToNarrationWords(transcript);
+    };
+  }
   private async alignVoice(
     current: OpenWork,
     req: Extract<DesktopRequest, { type: 'align_voice_asr' }>,
@@ -891,17 +909,9 @@ export class WorkbenchHostController {
       before,
       repo.directory,
       req.clipId,
-      async (audio, alignSignal) => {
-        if (req.pluginId) {
-          return this.pluginHost.alignAudio(audio, alignSignal, req.pluginId);
-        }
-        const transcript = await this.speechRecognition.transcribe(
-          { kind: 'bytes', filename: audio.filename, bytes: audio.bytes },
-          { pronunciationDict: before.pronunciationDict },
-          alignSignal,
-        );
-        return transcriptToNarrationWords(transcript);
-      },
+      req.pluginId
+        ? (audio, alignSignal) => this.pluginHost.alignAudio(audio, alignSignal, req.pluginId)
+        : this.voiceAligner(before, 'user'),
       {
         signal,
         ...(req.detectSilences === undefined ? {} : { detectSilences: req.detectSilences }),

@@ -13,6 +13,7 @@ import {
 } from '@linetest/contracts';
 import { evaluateProposalLocks, resolveTimeline } from '@linetest/core';
 import type { PluginMedia, SpeechPlugin } from '@linetest/plugin-sdk';
+import { VOICE_RECORDING_PLACEHOLDER } from './work-inserts.js';
 import { readAssetBytes } from './asset-ingest.js';
 import { joinNarrationPcm, narrationPcm } from './wav.js';
 
@@ -77,6 +78,8 @@ export function detectSilenceRanges(
 }
 
 interface AlignOptions {
+  /** 仅对齐已有旁白，保留真实文案，不转换媒体轨或生成粗剪音频。 */
+  narrationWordsOnly?: boolean;
   detectSilences?: boolean;
   minSilenceSeconds?: number;
   signal?: AbortSignal;
@@ -245,6 +248,8 @@ export async function alignVoiceClipWithAsr(
   if (clip.locks.locked || clip.locks.elementIds.length > 0)
     throw new Error('片段受定稿锁保护，无法对齐或粗剪');
   const payload = clip.takes.find((take) => take.id === clip.activeTakeId)?.payload;
+  if (options.narrationWordsOnly && (payload?.kind !== 'narration' || track.kind !== 'voice'))
+    throw new Error('请选择人声轨上的旁白片段');
   const narration =
     payload?.kind === 'narration' && track.kind === 'voice'
       ? payload
@@ -318,6 +323,12 @@ export async function alignVoiceClipWithAsr(
   );
   signal.throwIfAborted();
   const aligned = alignedPayload(clip, narration, words, duration);
+  if (
+    options.narrationWordsOnly &&
+    narration.text.trim() &&
+    narration.text !== VOICE_RECORDING_PLACEHOLDER
+  )
+    aligned.text = narration.text;
   const commands = [...placement, ...takeCommands(clipId, '口播转写', aligned)];
   if (touchesLockedContent(work, commands)) throw new Error('语音对齐会影响定稿锁保护的内容');
   if (!pcm) return { commands, silences: [] };
@@ -329,6 +340,7 @@ export async function alignVoiceClipWithAsr(
   const minSilenceSeconds = options.minSilenceSeconds ?? 0.8;
   const ranges = scanSilences({ ...pcm, frames: durationFrames }, { minSilenceSeconds });
   const silences = ranges.map((range) => sampleRangeToTicks(range, pcm.sampleRate));
+  if (options.narrationWordsOnly) return { commands, silences };
   // 排除与转写词相交的长停顿，宁可保留低声发音，也不裁掉词的一部分。
   const cuts = ranges.filter((range) => {
     const { startTick, endTick } = sampleRangeToTicks(range, pcm.sampleRate);

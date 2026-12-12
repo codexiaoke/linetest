@@ -16,6 +16,7 @@ import {
   ClipSchema,
   SilentReadingCpmSchema,
   TrackKindSchema,
+  WorkAnnotationSchema,
   WorkAudioMixConfigSchema,
   WorkVisualThemeSchema,
 } from './work.js';
@@ -796,7 +797,7 @@ const skillRequest = z
 export const VideoToolSchemas = {
   get_work_outline: {
     description:
-      '读取作品概况：画幅、帧率、成片主题、轨道与片段 ID、定稿锁、读音词典和待审卡数量。includeAssets 为 true 时附上素材、配音配置与插件。开工前先调用。',
+      '读取作品概况：画幅、帧率、成片主题、轨道与片段 ID、定稿锁、读音词典、待审卡数量和用户未处理的批注。includeAssets 为 true 时附上素材、配音配置与插件。开工前先调用。',
     input: z.strictObject({ includeAssets: z.boolean().optional() }),
     output: z
       .strictObject({
@@ -811,6 +812,12 @@ export const VideoToolSchemas = {
         pronunciationDict: z.array(PronunciationRuleSchema).default([]),
         /** 当前对话中仍处于待审状态的修改卡数量。 */
         pendingCardCount: z.int().nonnegative().default(0),
+        /** 只公开按时间排列的前 50 条待办，圈选区域由宿主在更新时保留。 */
+        annotations: z
+          .array(WorkAnnotationSchema.pick({ id: true, atTick: true, clipId: true, text: true }))
+          .max(50)
+          .optional(),
+        annotationsTruncated: z.literal(true).optional(),
         tracks: z.array(
           z.strictObject({
             id: IdSchema,
@@ -868,9 +875,10 @@ export const VideoToolSchemas = {
   },
   inspect_asset: {
     description:
-      '查看素材分析：镜头、关键帧拼图、静音与响度、转写。include.words 带逐词时间，frameAtSec 抽取原片帧。',
+      '查看素材分析：镜头、关键帧拼图、静音与响度、转写。include.words 带逐词时间，frameAtSec 抽取原片帧。分析失败时传 retryAnalysis: true 重新排队。',
     input: z.strictObject({
       assetId: IdSchema,
+      retryAnalysis: z.boolean().optional(),
       frameAtSec: z
         .array(z.number().nonnegative())
         .min(1)
@@ -888,6 +896,7 @@ export const VideoToolSchemas = {
       .strictObject({
         assetId: IdSchema,
         analysis: AssetAnalysisStatusSchema,
+        message: z.string().min(1).optional(),
         durationTicks: z.int().positive().optional(),
         shots: z
           .array(
@@ -991,9 +1000,15 @@ export const VideoToolSchemas = {
   },
   propose_narration: {
     description:
-      '旁白修改卡。mode=text 只改文案、双语副行和词时间。mode=synthesize 合成配音：只传一个 clipId 时重配这一句，可带新 text；传多个、不传 clipIds 或显式传 syncVisualTrack 时批量合成，并让画面跟着配音伸缩。',
+      '旁白修改卡。mode=text 只改文案、双语副行和词时间。mode=align 用语音识别给这段已有音频（例如用户录的口播）对出词时间，可顺带标出长停顿。mode=synthesize 合成配音：只传一个 clipId 时重配这一句，可带新 text；传多个、不传 clipIds 或显式传 syncVisualTrack 时批量合成，并让画面跟着配音伸缩。',
     input: z.discriminatedUnion('mode', [
       NarrationText.input.extend({ mode: z.literal('text') }),
+      z.strictObject({
+        mode: z.literal('align'),
+        clipId: IdSchema,
+        detectSilences: z.boolean().optional(),
+        ...optionalSupersedes,
+      }),
       NarrationSynthesisInput,
     ]),
     output: z.union([NarrationText.output, SingleNarration.output, BatchNarration.output]),

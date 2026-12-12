@@ -6,22 +6,27 @@ import { awaitToolJob, type ToolContext } from './tool-context.js';
 export async function inspectAssetTool(ctx: ToolContext, input: VideoToolInput<'inspect_asset'>) {
   const { assetId, include, frameAtSec } = input;
   const service = ctx.services.analysis;
-  const analysis = service?.status(assetId);
   const asset = ctx.work.assets.find((a) => a.id === assetId);
-  if (!analysis || !asset || !service) throw new Error('素材未登记或理解服务未就绪');
+  if (!asset || !service) throw new Error('素材未登记或理解服务未就绪');
+  const message = input.retryAnalysis ? await service.retry(assetId, 'director') : undefined;
+  const analysis = service.status(assetId);
+  if (!analysis) throw new Error('素材未登记或理解服务未就绪');
   const result = service.understanding(assetId);
   const sourceFrames = frameAtSec ? await extractFrames(ctx, assetId, frameAtSec) : undefined;
   const base = {
     ...(sourceFrames && { sourceFrames }),
     assetId,
     analysis,
+    ...(message && { message }),
     durationTicks: result?.durationTicks ?? asset.durationTicks,
   };
   if (!result) return VideoToolSchemas.inspect_asset.output.parse(base);
   const transcript = result.transcript;
   const engine = transcript.status === 'done' ? transcript.result.engine : undefined;
   const sheet =
-    include?.keyframes !== false && result.keyframes.length
+    include?.keyframes !== false &&
+    result.keyframes.length &&
+    (!input.retryAnalysis || analysis.status === 'done')
       ? await awaitToolJob(
           ctx,
           ctx.queue.enqueue({ kind: 'inspect_frames', title: '查看素材关键帧拼图' }, (signal) =>

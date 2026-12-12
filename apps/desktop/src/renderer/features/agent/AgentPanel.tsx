@@ -171,7 +171,7 @@ function ConversationPanel({
     };
   }, [historyOpen]);
   const busy = sending || prompting;
-  const blocks = useMemo(() => groupTimelineBlocks(messages, busy), [messages, busy]);
+  const blocks = useMemo(() => groupTimelineBlocks(messages, busy, view), [messages, busy, view]);
   const latestTurn = blocks.findLast((block) => block.kind !== 'system');
   const tailHasLiveWork =
     busy && latestTurn?.kind === 'agent_turn' && latestTurn.workEntries.length > 0;
@@ -187,17 +187,6 @@ function ConversationPanel({
     snapshot.preferredAgent?.id ??
     snapshot.detectedAgents?.[0]?.id;
   const headerAgentName = agentDisplayName(headerAgentId);
-  const clipTitles = useMemo(() => {
-    const map = new Map<string, string>();
-    if (view.status === 'empty') return map;
-    for (const track of view.work.tracks) {
-      for (const item of track.clips) {
-        if (item.title) map.set(item.id, item.title);
-      }
-    }
-    return map;
-  }, [view]);
-
   const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const el = list.current;
     if (!el) return;
@@ -592,7 +581,7 @@ function ConversationPanel({
                           <SettledModificationsGroup
                             key={section.key}
                             cards={section.cards}
-                            clipTitles={clipTitles}
+                            view={view}
                           />
                         ) : (
                           <ChatItemView
@@ -601,7 +590,7 @@ function ConversationPanel({
                             assets={view.status === 'empty' ? [] : view.work.assets}
                             role="agent"
                             previewId={view.status === 'preview' ? view.cardId : undefined}
-                            clipTitles={clipTitles}
+                            view={view}
                             batchAccepting={batchAccepting}
                             send={send}
                           />

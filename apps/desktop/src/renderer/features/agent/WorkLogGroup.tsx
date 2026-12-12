@@ -62,7 +62,7 @@ function LiveElapsedText({ startedAt }: { startedAt: string | undefined }) {
 function ToolCallRow({ entry, timeText }: { entry: ToolWorkEntry; timeText: string | undefined }) {
   const [expanded, setExpanded] = useState(false);
   const hasDetail = Boolean(
-    entry.displayInput || entry.displayOutput || entry.tool.locations?.length,
+    entry.tool.inputText || entry.tool.outputText || entry.tool.locations?.length,
   );
   const icon = entry.failed ? AlertCircleIcon : toolCategoryIcon(entry.icon);
 
@@ -82,6 +82,7 @@ function ToolCallRow({ entry, timeText }: { entry: ToolWorkEntry; timeText: stri
           <Icon icon={icon} size={14} />
         </span>
         <span className={s.entryLabel}>{entry.label}</span>
+        {hasDetail && <span className={s.technical}>技术详情</span>}
         {timeText && <span className={s.entryTime}>{timeText}</span>}
         {hasDetail && (
           <span className={s.entryChevron} aria-hidden="true">
@@ -97,16 +98,16 @@ function ToolCallRow({ entry, timeText }: { entry: ToolWorkEntry; timeText: stri
               <pre className={s.toolPre}>{entry.tool.locations.join('\n')}</pre>
             </div>
           )}
-          {entry.displayInput && (
+          {entry.tool.inputText && (
             <div className={s.toolSection}>
               <span className={s.toolSectionLabel}>输入参数</span>
-              <pre className={s.toolPre}>{entry.displayInput}</pre>
+              <pre className={s.toolPre}>{entry.displayInput ?? entry.tool.inputText}</pre>
             </div>
           )}
-          {entry.displayOutput && (
+          {entry.tool.outputText && (
             <div className={s.toolSection}>
               <span className={s.toolSectionLabel}>返回结果</span>
-              <pre className={s.toolPre}>{entry.displayOutput}</pre>
+              <pre className={s.toolPre}>{entry.displayOutput ?? entry.tool.outputText}</pre>
             </div>
           )}
         </div>
@@ -248,7 +249,7 @@ function ToolBatchSection({
 /**
  * T3 Code 风格透明分组工作日志：
  * - 回合完成后默认折叠为“工作了 X 分 X 秒 v”，展开后按“思考/过程说明”与“连续工具组”分层排布；
- * - 无卡片底色、不重复刷同分钟时间戳，点击任意工具组或明细行可就地展开参数与返回结果。
+ * - 无卡片底色、不重复刷同分钟时间戳，展开后先显示各项摘要，点击技术详情才显示原始参数与返回结果。
  */
 export function WorkLogGroup({
   turn,

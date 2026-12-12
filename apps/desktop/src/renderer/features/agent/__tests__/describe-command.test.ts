@@ -1,0 +1,280 @@
+import { expect, it } from 'vitest';
+import {
+  ClipSchema,
+  ProposedCommandSchema,
+  TICKS_PER_SECOND,
+  WORK_VISUAL_THEME_PRESETS,
+  type ProposedCommand,
+} from '@linetest/contracts';
+import { fixture } from '../../../shared/testing';
+import { cardSummary, describeCommand, describeCommands } from '../describe-command';
+import { reviewTime, trackName } from '../review-labels';
+
+it.each([
+  [0, '0:00'],
+  [TICKS_PER_SECOND - 1, '0:00'],
+  [12 * TICKS_PER_SECOND, '0:12'],
+  [60 * TICKS_PER_SECOND, '1:00'],
+  [3600 * TICKS_PER_SECOND - 1, '59:59'],
+  [3600 * TICKS_PER_SECOND, '1:00:00'],
+  [36061 * TICKS_PER_SECOND, '10:01:01'],
+] as const)('把 %i 刻度显示为 %s', (ticks, expected) => {
+  expect(reviewTime(ticks)).toBe(expected);
+});
+
+const clipId = 'private-clip';
+const trackId = 'private-main';
+const takeId = 'private-version';
+const range = { startTick: 720000, endTick: 1080000 };
+const take = {
+  id: takeId,
+  label: '暖色版',
+  payload: { kind: 'narration', text: '海边', words: [] },
+} as const;
+const effect = {
+  id: 'private-effect',
+  kind: 'color_grade',
+  preset: 'coastal_film',
+  range: { startTick: 0, endTick: 360000 },
+} as const;
+const clip = ClipSchema.parse({
+  id: clipId,
+  title: '海边日落',
+  range,
+  activeTakeId: takeId,
+  takes: [take],
+  effects: [effect],
+});
+const transition = {
+  id: 'private-transition',
+  fromClipId: clipId,
+  toClipId: 'private-end',
+  kind: 'whip_pan',
+  durationTicks: 12000,
+} as const;
+const annotation = {
+  id: 'private-note',
+  atTick: 900000,
+  text: '这里慢一点',
+  status: 'open',
+} as const;
+const base = fixture('base').view;
+if (base.status === 'empty') throw Error();
+const view = {
+  ...base,
+  work: {
+    ...base.work,
+    tracks: [
+      {
+        id: trackId,
+        title: 'private-main',
+        kind: 'main',
+        clips: [clip, { ...clip, id: transition.toClipId, title: '晚霞' }],
+      },
+      { id: 'private-bgm', title: '背景音乐', kind: 'audio', clips: [] },
+    ],
+    transitions: [transition],
+    annotations: [annotation],
+  },
+  timeline: {
+    ...base.timeline,
+    clips: [
+      {
+        clipId,
+        trackId,
+        range: { startTick: 780000, endTick: 1140000 },
+        startFrame: 312,
+        endFrame: 456,
+      },
+    ],
+  },
+} as const;
+
+const examples: [ProposedCommand, string][] = [
+  [{ type: 'add_clip', clip, trackId }, '在主画面 0:12 加入「海边日落」'],
+  [{ type: 'remove_clip', clipId }, '删除「海边日落」'],
+  [{ type: 'move_clip', clipId, trackId, startTick: 900000 }, '把「海边日落」移到主画面 0:15'],
+  [{ type: 'trim_clip', clipId, range }, '把「海边日落」调整为 0:12–0:18'],
+  [
+    { type: 'split_clip', clipId, atTick: 900000, newClipId: 'private-split' },
+    '在 0:15 把「海边日落」切成两段',
+  ],
+  [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }, '改为 9:16 竖屏'],
+  [
+    { type: 'set_visual_theme', visualTheme: WORK_VISUAL_THEME_PRESETS[0].theme },
+    '把成片风格改为暗黑流光',
+  ],
+  [
+    { type: 'add_take', clipId, take: { ...take, payload: { ...take.payload, words: [] } } },
+    '给「海边日落」做一个新版本',
+  ],
+  [{ type: 'switch_take', clipId, takeId }, '把「海边日落」换成「暖色版」'],
+  [{ type: 'remove_take', clipId, takeId }, '删除「海边日落」的「暖色版」'],
+  [
+    {
+      type: 'set_anchor',
+      clipId,
+      anchor: { targetClipId: transition.toClipId, cueId: 'private-cue', offsetTicks: 0 },
+    },
+    '让「海边日落」跟随「晚霞」移动',
+  ],
+  [
+    {
+      type: 'set_transform',
+      clipId,
+      aspectRatio: '16:9',
+      transform: {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+        rotationDegrees: 0,
+        opacity: 1,
+        blendMode: 'normal',
+        fit: 'cover',
+      },
+    },
+    '调整「海边日落」在 16:9 画面中的位置和大小',
+  ],
+  [{ type: 'add_effect', clipId, effect }, '给「海边日落」加上调色（海风胶片）'],
+  [{ type: 'update_effect', clipId, effect }, '调整「海边日落」的调色（海风胶片）'],
+  [{ type: 'remove_effect', clipId, effectId: effect.id }, '去掉「海边日落」的调色（海风胶片）'],
+  [{ type: 'add_transition', transition }, '在「海边日落」和「晚霞」之间加甩镜转场'],
+  [{ type: 'update_transition', transition }, '调整「海边日落」和「晚霞」之间的甩镜转场'],
+  [
+    { type: 'remove_transition', transitionId: transition.id },
+    '去掉「海边日落」和「晚霞」之间的甩镜转场',
+  ],
+  [
+    {
+      type: 'update_primitive',
+      clipId,
+      takeId,
+      object: { id: 'private-object', kind: 'callout_card', title: '日落', body: '海边' },
+    },
+    '修改「海边日落」中的画面元素',
+  ],
+  [{ type: 'add_annotation', annotation }, '在 0:15 添加批注“这里慢一点”'],
+  [
+    { type: 'update_annotation', annotation: { ...annotation, status: 'resolved' } },
+    '把批注“这里慢一点”标为已处理',
+  ],
+  [
+    { type: 'add_track', track: { id: 'private-track', kind: 'audio', title: '转场音效' } },
+    '新增一条音效轨',
+  ],
+  [{ type: 'set_track_audio', trackId: 'private-bgm', gainDb: -6 }, '底乐轨音量 −6 dB'],
+  [
+    { type: 'set_audio_mix', audioMix: { duckingEnabled: true, duckingGainDb: -9 } },
+    '有人说话时自动调低底乐（−9 dB）',
+  ],
+  [
+    { type: 'set_pronunciation_dict', rules: [{ id: 'private-rule', term: '行', reading: '航' }] },
+    '更新读音词典，共 1 条读音',
+  ],
+  [
+    {
+      type: 'set_media_playback',
+      clipId,
+      takeId,
+      playback: { mode: 'play', speed: 2, reverse: true, loop: true },
+    },
+    '把「海边日落」改为 2 倍速、倒放、循环',
+  ],
+];
+
+it('覆盖导演可提交的每一种命令', () => {
+  expect(examples.map(([cmd]) => cmd.type).sort()).toEqual(
+    ProposedCommandSchema.options.map((schema) => schema.shape.type.value).sort(),
+  );
+});
+
+it.each(examples)('转译为 %s 对应的人话', (command, text) => {
+  const cmd = ProposedCommandSchema.parse(command);
+  const row = describeCommand(cmd, view);
+  expect(row.text).toBe(text);
+  for (const description of [row, describeCommand(cmd)]) {
+    expect(JSON.stringify(description)).not.toMatch(/private-|take|候选|\.staging|\w+_\w+/i);
+  }
+});
+
+it('优先使用解析时间，标题空白、与编号相同或含路径时按位置说明', () => {
+  const cmd = { type: 'remove_clip', clipId } as const;
+  expect(describeCommand(cmd, view).detail).toBe('0:13–0:19');
+  for (const title of ['', clipId, 'scenes/.staging/draft.ts']) {
+    const tracks = [{ id: trackId, title: '', kind: 'main' as const, clips: [{ ...clip, title }] }];
+    expect(describeCommand(cmd, { ...view, work: { ...view.work, tracks } }).text).toBe(
+      '删除主画面第 1 段（0:13）',
+    );
+  }
+  expect(describeCommand(cmd).text).toBe('删除这段内容');
+});
+
+it('同卡新建轨道和片段后能接着引用，非模板版本也能合并，错配版本保留单独说明', () => {
+  const add = { type: 'add_take', clipId, take } as const;
+  const change = { type: 'switch_take', clipId, takeId } as const;
+  const rows = describeCommands([
+    { type: 'add_track', track: { id: trackId, title: trackId, kind: 'overlay' } },
+    { type: 'add_clip', clip, trackId },
+    add,
+    change,
+  ]);
+  expect(rows.map((row) => row.text)).toEqual([
+    '新增一条叠加轨',
+    '在叠加 0:12 加入「海边日落」',
+    '给「海边日落」做了一个新版本并换上',
+  ]);
+  expect(describeCommands([add, { ...change, takeId: 'other' }])).toHaveLength(2);
+  expect(describeCommands([add, { ...change, clipId: 'other' }])).toHaveLength(2);
+  expect(trackName({ kind: 'cue', title: '' })).toBe('字幕');
+  expect(trackName({ kind: 'voice', title: '' })).toBe('人声');
+});
+
+it('旧卡摘要中的路径、命令和编号不会出现在外层', () => {
+  for (const summary of ['scenes/.staging/draft.ts', 'trim_clip', '调整 private-clip']) {
+    expect(
+      cardSummary(
+        {
+          cardId: 'id',
+          summary,
+          status: 'pending',
+          commands: [{ type: 'trim_clip', clipId, range }],
+          stagingScenePaths: [],
+          tunableParams: [],
+        },
+        view,
+      ),
+    ).toBe('把「海边日落」调整为 0:12–0:18');
+  }
+});
+
+it('两段交错提交新版本时分别配对，删除后的切换不合并', () => {
+  const add = { type: 'add_take', clipId, take } as const;
+  const change = { type: 'switch_take', clipId, takeId } as const;
+  const other = transition.toClipId;
+  expect(
+    describeCommands(
+      [add, { ...add, clipId: other }, change, { ...change, clipId: other }],
+      view,
+    ).map((row) => row.text),
+  ).toEqual(['给「海边日落」做了一个新版本并换上', '给「晚霞」做了一个新版本并换上']);
+  expect(
+    describeCommands([add, { type: 'remove_take', clipId, takeId }, change], view),
+  ).toHaveLength(3);
+});
+
+it('摘要中的转场编号也回退为具体动作', () => {
+  expect(
+    cardSummary(
+      {
+        cardId: 'id',
+        summary: '添加 private-transition',
+        status: 'pending',
+        commands: [{ type: 'add_transition', transition }],
+        stagingScenePaths: [],
+        tunableParams: [],
+      },
+      view,
+    ),
+  ).toBe('在「海边日落」和「晚霞」之间加甩镜转场');
+});

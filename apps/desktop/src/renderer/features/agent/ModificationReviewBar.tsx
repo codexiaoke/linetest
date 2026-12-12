@@ -64,7 +64,7 @@ export function ModificationReviewBar({
   );
 
   async function acceptAll() {
-    if (inFlight.current || cards.length < 2) return;
+    if (inFlight.current || cards.length === 0) return;
     const controller = new AbortController();
     inFlight.current = controller;
     setAccepting(true);
@@ -72,7 +72,11 @@ export function ModificationReviewBar({
     try {
       const failed = await acceptPendingCards(cards, send, controller.signal, readCardStatus);
       if (failed && !controller.signal.aborted) {
-        setError(`「${failed.summary}」未能接受，已停止批量审阅。`);
+        setError(
+          cards.length === 1
+            ? '未能接受这张修改。'
+            : `第 ${cards.indexOf(failed) + 1} 张修改卡未能接受，已停止批量审阅。`,
+        );
       }
     } finally {
       inFlight.current = undefined;
@@ -80,15 +84,14 @@ export function ModificationReviewBar({
     }
   }
 
+  const progress = cards.length === 1 ? '正在接受…' : '正在逐张接受…';
   return (
     <>
-      {(cards.length >= 2 || accepting) && (
+      {cards.length > 0 && (
         <div className={s.reviewBar}>
-          <span role="status">
-            {accepting ? '正在逐张接受…' : `有 ${cards.length} 张待审修改卡`}
-          </span>
+          <span role="status">{accepting ? progress : `有 ${cards.length} 张待审修改卡`}</span>
           <Button variant="primary" size="xs" disabled={accepting} onClick={() => void acceptAll()}>
-            全部接受 ({cards.length})
+            {cards.length === 1 ? '接受这张修改' : `全部接受（${cards.length}）`}
           </Button>
         </div>
       )}

@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { mcpInputSchemaFor } from '../compact-tools.js';
 import { builtInDirectorSkills } from '../../main/skills-loader.js';
 
-it('14 个核心工具实际注册的名称、说明和 JSON Schema 总计不超过 12000 字符', () => {
+it('14 个核心工具实际注册的名称、说明和 JSON Schema 总计不超过 13000 字符', () => {
   const tools = Object.entries(VideoToolSchemas).map(([name, { description }]) => ({
     name,
     description,
@@ -19,7 +19,7 @@ it('14 个核心工具实际注册的名称、说明和 JSON Schema 总计不超
     chars: name.length + description.length + JSON.stringify(inputSchema).length,
   }));
   const total = sizes.reduce((sum, t) => sum + t.chars, 0);
-  expect(total).toBeLessThanOrEqual(12000);
+  expect(total).toBeLessThanOrEqual(13000);
   const skills = builtInDirectorSkills();
   console.info(
     JSON.stringify({

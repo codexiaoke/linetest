@@ -17,7 +17,7 @@ import {
 } from './video-tools/inspection-tools.js';
 import { inspectAssetTool, searchAssetsTool } from './video-tools/analysis-tools.js';
 import { importOrGenerateMediaTool } from './video-tools/media-assets.js';
-import { synthesizeNarrationTool } from './video-tools/narration-tools.js';
+import { alignNarrationTool, synthesizeNarrationTool } from './video-tools/narration-tools.js';
 import { readSkillTool, getWorkOutlineTool, inspectClipTool } from './video-tools/outline-tools.js';
 import {
   proposeCustomSceneTool,
@@ -96,6 +96,7 @@ const TOOL_HANDLERS: ToolHandlers = {
   propose_custom_scene: proposeCustomSceneTool,
   add_media: importOrGenerateMediaTool,
   propose_narration(ctx, input) {
+    if (input.mode === 'align') return alignNarrationTool(ctx, input);
     return input.mode === 'synthesize'
       ? synthesizeNarrationTool(ctx, input)
       : proposeNarrationTool(ctx, input);

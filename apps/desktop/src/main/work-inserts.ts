@@ -35,6 +35,8 @@ import type { WorkEditor } from './work-editor.js';
 export const BGM_ASSET_PREFIX = 'assets/bgm-';
 export const SFX_ASSET_PREFIX = 'assets/sfx-';
 export const VOICE_RECORDING_PREFIX = 'assets/voice-rec-';
+/** 新录音未填写文案时的占位文字，口播对齐可用识别稿替换。 */
+export const VOICE_RECORDING_PLACEHOLDER = '自录口播';
 
 const maxRecordingBytes = 50 * 1024 * 1024;
 const base64Alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -205,7 +207,7 @@ export function saveRecordedVoiceClip(
         });
         return narrationCommands(clip, take, retime);
       }
-      const text = req.text?.trim() || '自录口播';
+      const text = req.text?.trim() || VOICE_RECORDING_PLACEHOLDER;
       const commands: WorkCommand[] = [];
       if (!track)
         commands.push({

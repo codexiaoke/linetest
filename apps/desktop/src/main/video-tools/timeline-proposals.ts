@@ -107,6 +107,13 @@ export function proposeTimelineEditTool(
 ) {
   const { proposeEdit } = ctx;
   const { supersedesCardId, ...proposal } = input;
+  // update_annotation 整条替换，导演按大纲回传时看不到原圈选区域。
+  for (const command of proposal.commands) {
+    if (command.type !== 'update_annotation' || command.annotation.region) continue;
+    const { id } = command.annotation;
+    const region = ctx.work.annotations.find((note) => note.id === id)?.region;
+    if (region) command.annotation.region = region;
+  }
   return proposeEdit(proposal, supersedesCardId);
 }
 

@@ -43,7 +43,7 @@ const STAGES = [
       'propose_auto_edit.portrait_reflow',
     ],
   },
-  { label: '配音', tools: ['propose_narration.synthesize'] },
+  { label: '配音', tools: ['propose_narration.synthesize', 'propose_narration.align'] },
   { label: '混音', tools: ['propose_auto_edit.audio_package'] },
   {
     label: '自检',

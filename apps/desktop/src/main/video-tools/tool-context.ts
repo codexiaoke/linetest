@@ -11,7 +11,7 @@ import {
   type SpeechProfileSummary,
   type WorkDocument,
 } from '@linetest/contracts';
-import type { PluginMedia } from '@linetest/plugin-sdk';
+import type { PluginMedia, SpeechPlugin } from '@linetest/plugin-sdk';
 import { workPath } from '../acp-policy.js';
 import type { DirectorSkillsLoader } from '../skills-loader.js';
 import { safeExportTitle } from '../export-path.js';
@@ -36,6 +36,8 @@ export type DirectorFrameInspector = FrameInspectorPort & {
 /** 视频工具按调用读取宿主当前的指南、配音、素材插件和导出服务。 */
 export interface VideoToolServices {
   analysis?: AssetAnalysisService;
+  /** 导演没有逐素材云端发送权限，音频只交给已配置的本地识别服务。 */
+  alignLocalVoice?: SpeechPlugin['align'];
   mediaSession?: AnalysisSourceHost['mediaSession'];
   ffmpegPath?: string | undefined;
   skills?: Pick<DirectorSkillsLoader, 'readSkill'>;

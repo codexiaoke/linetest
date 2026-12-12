@@ -1266,6 +1266,82 @@ it('主进程集成：原理模板完全遮挡主画放开动画钳位，返回�
   );
 });
 
+it('界面复刻通过导演桥回传跨帧去重诊断，试看和抽帧只渲染净化后的内容', async () => {
+  const f = await openWork();
+  const code = `
+    export function pointerPath(){return [{at:0.2,target:"save",click:true}]}
+    export function renderFrame({ui,progress}) {
+      return {
+        html:'<script>unsafeBody()</script><button onclick="unsafeClick()" data-lt-id="save">保存</button>',
+        css: ui.pressed('save') ? 'button{transform:rotateX(10deg)}' :
+          progress === 1 ? 'button{will-change:transform}' : 'button{opacity:0}'
+      };
+    }`;
+  const result = await f.call('propose_custom_scene', {
+    summary: '界面交互',
+    runtime: 'html',
+    fileName: 'ui.ts',
+    takeId: 'demo',
+    label: '保存',
+    durationTicks: 60_000,
+    code,
+  });
+  const { card, stagingPath, diagnostics } = result;
+  expect(diagnostics?.map((d) => d.code).sort()).toEqual([
+    'hidden_opacity',
+    'transform_3d',
+    'unsafe_attribute',
+    'unsafe_tag',
+    'will_change',
+  ]);
+  expect(diagnostics?.every((d) => d.message.length > 0)).toBe(true);
+  const receipt = buildCompactMcpToolResult(result);
+  expect(receipt.structuredContent).toMatchObject({ diagnostics });
+  expect(readFileSync(join(f.directory, stagingPath), 'utf8')).toBe(code);
+  await f.review(card.cardId, 'preview');
+  const view = f.host.getSnapshot().view;
+  assert(view.status === 'preview');
+  expect(view.work.assets).toHaveLength(1);
+  await f.call('preview', {
+    mode: 'frames',
+    aspectRatio: '16:9',
+    frameIndices: [6],
+    cardId: card.cardId,
+  });
+  const html = f.capture.mock.lastCall?.[0];
+  expect(html).toContain('<foreignObject');
+  expect(html).toContain('data-lt-pointer');
+  expect(html).toContain('保存');
+  expect(html).toContain('will-change:auto!important');
+  expect(f.surface).not.toHaveBeenCalled();
+  const unsafe = /<script>|unsafeBody|onclick|unsafeClick/i;
+  expect(JSON.stringify([result, receipt, view, html, f.manifest()])).not.toMatch(unsafe);
+  await f.review(card.cardId, 'accept');
+  await f.call('preview', { mode: 'frames', aspectRatio: '16:9', frameIndices: [6] });
+  expect(f.capture.mock.lastCall?.[0]).toBe(html);
+  expect(JSON.stringify(f.manifest())).not.toMatch(unsafe);
+
+  const clipId = f.work().tracks.find((t) => t.kind === 'main')?.clips[0]?.id;
+  assert(clipId);
+  const clean = 'export function renderFrame({width}: {width:number}){return "<b>按钮</b>"}';
+  const next = await f.call('propose_custom_scene', {
+    clipId,
+    summary: '修正界面',
+    runtime: 'html',
+    fileName: 'fixed.ts',
+    takeId: 'fixed',
+    label: '按钮',
+    code: clean,
+  });
+  expect(next).not.toHaveProperty('diagnostics');
+  await f.review(next.card.cardId, 'accept');
+  expect(await f.call('inspect_clip', { clipId, includeSource: true })).toMatchObject({
+    source: { path: 'scenes/fixed.ts', source: clean },
+  });
+  await f.call('preview', { mode: 'frames', aspectRatio: '16:9', frameIndices: [0] });
+  expect(f.capture.mock.lastCall?.[0]).toContain('<b>按钮</b>');
+});
+
 it('抽取待审帧使用已校验源码，磁盘上缺失的正式画面明确报错', async () => {
   const f = await openWork();
   const scene = await f.call('propose_custom_scene', {

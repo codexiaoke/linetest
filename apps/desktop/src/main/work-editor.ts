@@ -238,6 +238,21 @@ export class WorkEditor {
   }
 
   private verifyConditions(card: ModificationCard, conditions: CardConditions) {
+    const { htmlTarget } = conditions;
+    if (htmlTarget) {
+      const clip = this.repo.work.tracks
+        .flatMap((t) => t.clips)
+        .find((c) => c.id === htmlTarget.clipId);
+      const current = this.resolvedRanges(this.repo.work).get(htmlTarget.clipId);
+      if (
+        !current?.resolved ||
+        !sameRange(current.range, htmlTarget.range) ||
+        clip?.activeTakeId !== htmlTarget.takeId
+      )
+        throw new Error('目标片段或点击时间已变更，请重新生成界面复刻修改卡');
+      if (clip.locks.locked || clip.locks.elementIds.length)
+        throw new Error('目标片段或元素已定稿，不能切换界面复刻候选');
+    }
     if (
       card.commands.some((c) => c.type === 'remove_clip' && c.closeGap === false) &&
       (conditions.talkingHead ||
@@ -286,21 +301,26 @@ export class WorkEditor {
   }
 
   /**
-   * 校验模板插入目标轨道与时间区间：
+   * 校验模板和界面复刻插入目标轨道与时间区间：
    * - 允许主画面轨（main）或叠加轨（overlay），拒绝音频/人声/标记轨；
    * - 主画面轨使用解析后的半开区间防重叠（投影与接受时均检查最新状态）；
-   * - 叠加轨沿用该轨常规插入规则，允许与主画面轨及其他片段叠放。
+   * - 界面复刻与词锚模板在叠加轨也要避开同轨已定稿的区间。
    */
-  assertTemplateSlot(
+  assertSceneSlot(
     trackId: string,
     range: TickRange,
     work = this.repo.work,
-    { templateClipId, anchored = false }: { templateClipId?: string; anchored?: boolean } = {},
+    {
+      templateClipId,
+      anchored = false,
+      isHtml = false,
+    }: { templateClipId?: string; anchored?: boolean; isHtml?: boolean } = {},
   ) {
     const track = work.tracks.find(({ id }) => id === trackId);
+    const kind = isHtml ? '界面复刻' : '模板';
     if (!track || (track.kind !== 'main' && track.kind !== 'overlay'))
-      throw new Error('模板须插入主画面轨或叠加轨');
-    if (track.kind === 'overlay' && !anchored) return;
+      throw new Error(kind + '须插入主画面轨或叠加轨');
+    if (track.kind === 'overlay' && !anchored && !isHtml) return;
     const locked = new Set(
       track.clips.filter((c) => c.locks.locked || c.locks.elementIds.length).map((c) => c.id),
     );
@@ -312,9 +332,12 @@ export class WorkEditor {
         range.startTick >= clip.range.endTick
       )
         continue;
+      if (isHtml && locked.has(clip.clipId)) throw new Error('界面复刻目标区间与定稿片段冲突');
       if (anchored && locked.has(clip.clipId)) throw new Error('模板词锚落点与定稿片段冲突');
       if (track.kind === 'main')
-        throw new Error('模板目标区间已占用，请选择主画面轨上的空位，或传 clipId 原位替换已有片段');
+        throw new Error(
+          kind + '目标区间已占用，请选择主画面轨上的空位，或传 clipId 原位替换已有片段',
+        );
     }
   }
 
@@ -517,9 +540,11 @@ export class WorkEditor {
       const inserted = work.tracks
         .find((t) => t.id === template.trackId)
         ?.clips.find((c) => c.id === template.clipId);
-      this.assertTemplateSlot(template.trackId, template.range, work, {
+      const payload = inserted?.takes.find((t) => t.id === inserted.activeTakeId)?.payload;
+      this.assertSceneSlot(template.trackId, template.range, work, {
         templateClipId: template.clipId,
         anchored: !!inserted?.anchor,
+        isHtml: payload?.kind === 'custom_scene' && payload.runtime === 'html',
       });
     }
     if (audio.clips.size) {
@@ -563,6 +588,7 @@ export class WorkEditor {
       audioDrafts = new Map<string, Buffer>(),
       narrationClipIds,
       talkingHead,
+      htmlTarget,
       exclusiveMainClipId,
       supersedesCardId,
     }: {
@@ -570,6 +596,7 @@ export class WorkEditor {
       audioDrafts?: ReadonlyMap<string, Buffer>;
       narrationClipIds?: readonly string[];
       talkingHead?: CardConditions['talkingHead'];
+      htmlTarget?: CardConditions['htmlTarget'];
       exclusiveMainClipId?: string;
       supersedesCardId?: string | undefined;
     } = {},
@@ -634,7 +661,7 @@ export class WorkEditor {
         createFileAtomic(workPath(this.repo.directory, path), bytes);
         created.push(path);
       }
-      const conditions: CardConditions = { exclusiveMainClipId, talkingHead };
+      const conditions: CardConditions = { exclusiveMainClipId, talkingHead, htmlTarget };
       if (talkingHead && input.commands.some((c) => c.type === 'remove_clip')) {
         conditions.talkingHead = {
           ...talkingHead,
@@ -682,7 +709,10 @@ export class WorkEditor {
           : undefined;
       this.log.add('agent', { kind: 'modification', card }, (message, conversationId) => {
         const hasConditions =
-          conditions.narration !== undefined || !!exclusiveMainClipId || !!talkingHead;
+          conditions.narration !== undefined ||
+          !!exclusiveMainClipId ||
+          !!talkingHead ||
+          !!htmlTarget;
         const extraMessages = updatedOldMessage ? [updatedOldMessage] : [];
         if (!card.stagingScenePaths.length) {
           if (hasConditions || extraMessages.length > 0) {

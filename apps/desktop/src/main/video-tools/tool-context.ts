@@ -8,6 +8,7 @@ import {
   type EditProposal,
   type ExportPreset,
   type MediaPluginPublicSummary,
+  type ProposedCommand,
   type SpeechProfileSummary,
   type VideoToolInput,
   type VideoToolOutput,
@@ -128,8 +129,20 @@ export interface ToolContext {
       supersedesCardId?: string | undefined;
     },
     payload: ClipPayload,
-    stagingScenePaths?: string[],
   ): ReturnType<typeof proposeCard>;
+}
+
+/** 同卡切换采用态，保证试看与接受看到同一候选；其他关联命令由具体提案追加。 */
+export function takeCommands(
+  clipId: string,
+  id: string,
+  label: string,
+  payload: ClipPayload,
+): ProposedCommand[] {
+  return [
+    { type: 'add_take', clipId, take: { id, label, payload } },
+    { type: 'switch_take', clipId, takeId: id },
+  ];
 }
 
 function proposeCard(
@@ -189,15 +202,11 @@ export function createToolContext(
     work,
     proposeEdit,
     propose,
-    take: (p, payload, stagingScenePaths = []) =>
-      // 提案同时挂载新候选并切换为采用态，保证试看和接受立即可见。
+    take: (p, payload) =>
       propose(
         p.summary,
-        [
-          { type: 'add_take', clipId: p.clipId, take: { id: p.takeId, label: p.label, payload } },
-          { type: 'switch_take', clipId: p.clipId, takeId: p.takeId },
-        ],
-        stagingScenePaths,
+        takeCommands(p.clipId, p.takeId, p.label, payload),
+        [],
         p.supersedesCardId,
       ),
   };
@@ -243,7 +252,12 @@ export function nextStagingPath(editor: WorkEditor, fileName: string): string {
   let path = `scenes/.staging/${fileName}`;
   const ext = extname(fileName);
   const stem = fileName.slice(0, fileName.length - ext.length);
-  while (owned.has(path) || lstatSync(join(staging, basename(path)), { throwIfNoEntry: false })) {
+  // 返修常沿用原文件名。接受时暂存名会直接转为正式名，须提前避开已有候选。
+  while (
+    owned.has(path) ||
+    lstatSync(join(staging, basename(path)), { throwIfNoEntry: false }) ||
+    lstatSync(join(directory, 'scenes', basename(path)), { throwIfNoEntry: false })
+  ) {
     path = `scenes/.staging/${stem}-${randomUUID().slice(0, 6)}${ext}`;
   }
   return path;

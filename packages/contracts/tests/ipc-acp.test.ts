@@ -202,6 +202,9 @@ it('同一对话容纳文本、思考与四种内联交互', () => {
     ],
   };
   expect(ChatMessageSchema.parse(message).items).toHaveLength(6);
+  for (const item of [permission, { ...permission, toolKind: 'execute', toolCallId: 'run' }]) {
+    expect(ChatMessageSchema.parse({ ...message, items: [item] }).items).toEqual([item]);
+  }
   expect(
     ChatMessageSchema.safeParse({
       ...message,

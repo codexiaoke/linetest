@@ -132,6 +132,9 @@
 .entryBtn[data-active='true'] .entryLabel {
   color: var(--ui-text);
 }
+.entryBtn[data-waiting='true'] .entryLabel {
+  color: var(--ui-warning);
+}
 
 .entryIcon {
   display: inline-flex;

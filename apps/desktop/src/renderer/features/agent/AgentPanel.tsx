@@ -22,6 +22,8 @@ import {
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import type { ClipView, Send } from '../../shared/model';
+import { workKey } from '../../shared/state';
+import { PermissionDock } from './PermissionDock';
 import { ChatItemView } from './ChatItemView';
 import { ChatMarkdown } from './ChatMarkdown';
 import { AgentModelPicker } from './AgentModelPicker';
@@ -71,6 +73,20 @@ function reviewScope({ view, session }: WorkbenchSnapshot) {
       view.work.metadata.id,
       session.activeConversationId,
     ]);
+}
+
+// send 返回 false 既可能是拒收，也可能是入库后回合报错。直接查宿主，避免快照推送尚未渲染。
+async function promptWasRejected(before: WorkbenchSnapshot) {
+  const latest = await window.linetest.getSnapshot().catch(() => undefined);
+  if (!latest || workKey(latest.view) !== workKey(before.view)) return false;
+  const { activeConversationId, messages } = before.session;
+  // 首次连接失败也可能因系统提示而创建会话。
+  if (activeConversationId && latest.session.activeConversationId !== activeConversationId)
+    return false;
+  return (
+    latest.session.messages.findLast((m) => m.role === 'user')?.id ===
+    messages.findLast((m) => m.role === 'user')?.id
+  );
 }
 
 function modificationCards(messages: WorkbenchSnapshot['session']['messages']): Card[] {
@@ -136,10 +152,7 @@ function ConversationPanel({
   const [batchAccepting, setBatchAccepting] = useState(false);
   const [directorStyle, setDirectorStyle] = useState<DirectorStylePreset>();
   const composerInput = useRef<HTMLTextAreaElement>(null);
-  const latestSelection = useRef(selection);
-  useEffect(() => {
-    latestSelection.current = selection;
-  }, [selection]);
+  const permissionButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null),
     timelineRef = useRef<HTMLDivElement>(null),
     follow = useRef(true),
@@ -187,6 +200,16 @@ function ConversationPanel({
     () => allCards.filter(({ status }) => status === 'pending'),
     [allCards],
   );
+  const pendingPermissions = useMemo(
+    () =>
+      messages.flatMap(({ items }) =>
+        items.flatMap((item) =>
+          item.kind === 'permission' && item.response.status === 'pending' ? [item] : [],
+        ),
+      ),
+    [messages],
+  );
+  const firstPermission = pendingPermissions[0];
   const isEmptyWork = view.status !== 'empty' && isDirectorWorkEmpty(view.work);
   const state =
     busy && connection.status === 'ready' ? '生成中' : CONNECTION_LABELS[connection.status];
@@ -261,15 +284,16 @@ function ConversationPanel({
   const focusRequest = composer?.focusRequest ?? 0;
   const focused = useRef(0);
   useLayoutEffect(() => {
-    if (!busy && focusRequest !== focused.current) {
+    if (focusRequest !== focused.current) {
       const text = composer?.takeSuggestions();
       if (text) setDraft((current) => (current.trim() ? current + '\n' + text : text));
       composerInput.current?.focus();
       focused.current = focusRequest;
     }
-  }, [busy, focusRequest, composer]);
+  }, [focusRequest, composer]);
   const showSuggestions = view.status === 'base' && !busy && !pendingCards.length;
   const tooMany = (composer?.references.length ?? 0) > MAX_PROMPT_REFERENCES;
+  const workPlaceholder = busy ? '导演在工作，可以先写下一句…' : '描述想做的视频，或框选画面提问…';
   const canSend =
     !tooMany &&
     !missingKey &&
@@ -312,21 +336,24 @@ function ConversationPanel({
       return;
     // 两次触发可能发生在同一次渲染提交前，直接在发 IPC 前关闭闸门。
     submittingRef.current = true;
-    const ctx = fromDraft ? latestSelection.current : undefined;
+    const ctx = fromDraft ? selection : undefined;
     setSending(true);
     scrollToBottom('auto');
     try {
       const references = fromDraft ? composer?.references : assets;
+      if (fromDraft) {
+        setDraft('');
+        composer?.sent();
+        if (ctx) clearSelection();
+      }
       const sent = await send({
         type: 'send_prompt',
         text,
         ...(ctx ? { selection: ctx } : {}),
         ...(references?.length ? { references } : {}),
       });
-      if (sent && fromDraft) {
-        composer?.sent();
-        setDraft('');
-        if (ctx && latestSelection.current === ctx) clearSelection();
+      if (!sent && fromDraft && (await promptWasRejected(snapshot))) {
+        setDraft((current) => current || rawText);
       }
     } finally {
       submittingRef.current = false;
@@ -580,6 +607,7 @@ function ConversationPanel({
                           <ChatItemView
                             key={section.key}
                             item={section.item}
+                            focusPermission={() => permissionButton.current?.focus()}
                             assets={view.status === 'empty' ? [] : view.work.assets}
                             role="agent"
                             previewId={view.status === 'preview' ? view.cardId : undefined}
@@ -689,6 +717,15 @@ function ConversationPanel({
             disabled={capturing || missingKey || needsDisclosure}
           />
         )}
+        {firstPermission && (
+          <PermissionDock
+            key={firstPermission.requestId}
+            item={firstPermission}
+            remaining={pendingPermissions.length - 1}
+            send={send}
+            allowRef={permissionButton}
+          />
+        )}
         <div className={s.composerShell}>
           <form
             className={s.composerCard}
@@ -754,13 +791,9 @@ function ConversationPanel({
               autoFocus={isEmptyWork}
               className={s.composerInput}
               aria-label="智能体指令"
-              placeholder={
-                view.status === 'empty'
-                  ? '打开或新建作品后即可提问…'
-                  : '描述想做的视频，或框选画面提问…'
-              }
+              placeholder={view.status === 'empty' ? '打开或新建作品后即可提问…' : workPlaceholder}
               value={draft}
-              disabled={busy || view.status === 'empty'}
+              disabled={view.status === 'empty'}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
@@ -769,7 +802,7 @@ function ConversationPanel({
                   ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
                 ) {
                   e.preventDefault();
-                  e.currentTarget.form?.requestSubmit();
+                  if (!busy) e.currentTarget.form?.requestSubmit();
                 }
               }}
             />

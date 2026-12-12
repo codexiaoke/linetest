@@ -499,3 +499,45 @@ it('自审按完整标题或 guardian_assessment 前缀过滤，失败和进行�
   expect(turn.summaryText).toBe('已查看作品大纲');
   expect(deriveDirectorStages(turn)[0]?.status).toBe('completed');
 });
+
+it('工作记录只把同调用 ID 的待确认工具标为等你确认', () => {
+  const tool: ToolCallItem = {
+    kind: 'tool_call',
+    title: 'echo ok',
+    toolKind: 'execute',
+    toolCallId: 'run',
+    status: 'in_progress',
+  };
+  for (const [toolCallId, status, waiting] of [
+    ['run', 'pending', true],
+    ['other', 'pending', false],
+    [undefined, 'pending', false],
+    ['run', 'cancelled', false],
+  ] as const) {
+    const [turn] = groupTimelineBlocks(
+      [
+        { id: 'call', role: 'agent', items: [tool] },
+        {
+          id: 'request',
+          role: 'agent',
+          items: [
+            {
+              kind: 'permission',
+              requestId: 'approve',
+              toolCallId,
+              description: 'echo ok',
+              options: [{ id: 'allow_once', label: 'Allow' }],
+              response: { status },
+            },
+          ],
+        },
+      ],
+      true,
+    );
+    if (turn?.kind !== 'agent_turn') throw Error();
+    const html = renderToStaticMarkup(<WorkLogGroup turn={turn} />);
+    expect(html.includes('等你确认')).toBe(waiting);
+    expect(html.includes('data-waiting="true"')).toBe(waiting);
+    expect(html.includes('正在执行操作')).toBe(!waiting);
+  }
+});

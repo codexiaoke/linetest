@@ -39,6 +39,7 @@ export function ChatItemView({
   assets = [],
   view,
   batchAccepting = false,
+  focusPermission,
 }: {
   item: ChatItemViewModel;
   role?: 'user' | 'agent' | 'system';
@@ -47,6 +48,7 @@ export function ChatItemView({
   assets?: WorkView['work']['assets'];
   view?: ReviewView;
   batchAccepting?: boolean;
+  focusPermission?: () => void;
 }) {
   switch (item.kind) {
     case 'text':
@@ -95,7 +97,7 @@ export function ChatItemView({
     case 'user_request':
       return <UserRequestCardView item={item} assets={assets} send={send} />;
     case 'permission':
-      return <PermissionCardView item={item} send={send} />;
+      return <PermissionCardView item={item} focusPermission={focusPermission} />;
     case 'modification':
       return (
         <ModificationCardView

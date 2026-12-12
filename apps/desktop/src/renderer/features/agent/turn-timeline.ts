@@ -37,6 +37,7 @@ export type WorkLogEntry =
       readonly id: string;
       readonly kind: 'tool_call';
       readonly tool: ToolCallView;
+      readonly awaitingPermission?: boolean;
       readonly toolKey: string;
       readonly label: string;
       readonly icon: ToolIconCategory;
@@ -805,8 +806,11 @@ export function groupTimelineBlocks(
 
     const flatItems: { msgId: string; index: number; item: ChatItemViewData; msgTime?: string }[] =
       [];
+    const pendingCalls = new Set<string>();
     for (const msg of group) {
       msg.items.forEach((item, index) => {
+        if (item.kind === 'permission' && item.response.status === 'pending' && item.toolCallId)
+          pendingCalls.add(item.toolCallId);
         // 先过滤再定位最终回复，避免末尾的自审或指令把正文挤入工作日志。
         if (item.kind === 'tool_call' && isInternalNoiseTool(item)) return;
         if (item.kind === 'text' || item.kind === 'thought') {
@@ -859,12 +863,14 @@ export function groupTimelineBlocks(
           break;
         case 'tool_call': {
           const display = formatToolCallDisplay(item, view);
+          const awaitingPermission = pendingCalls.has(item.toolCallId);
           workEntries.push({
             id: `${msgId}:${item.toolCallId}`,
             kind: 'tool_call',
             tool: item,
             toolKey: display.toolKey,
-            label: display.label,
+            awaitingPermission,
+            label: awaitingPermission ? '等你确认' : display.label,
             icon: display.icon,
             displayInput: display.displayInput,
             displayOutput: display.displayOutput,

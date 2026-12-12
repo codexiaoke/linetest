@@ -1553,3 +1553,174 @@ it('同链两张旧卡跨回合默认合成一行，保留最新卡和其他链�
   expect(expanded.match(/<article[^>]+data-status="superseded"/g)).toHaveLength(2);
   expect(expanded).toMatch(/已被 #22222222 取代.*#11111111.*已被 #33333333 取代.*#22222222/s);
 });
+
+it('仅最早的待答权限停在审阅条和输入框之间，点击对话行聚焦允许按钮', () => {
+  const base = fixture('base');
+  const card = {
+    kind: 'permission',
+    requestId: 'first',
+    toolKind: 'execute',
+    description: 'echo ok',
+    options: [{ id: 'allow_once', label: 'Allow' }],
+    response: { status: 'pending' },
+  } as const;
+  const messages = base.session.messages.map((m) => ({
+    ...m,
+    items: [
+      ...m.items.filter((item) => item.kind !== 'permission'),
+      { ...card, requestId: 'old', response: { status: 'cancelled' as const } },
+      card,
+      { ...card, requestId: 'second', toolKind: 'fetch', description: 'later' },
+    ],
+  }));
+  const buttons = vi.spyOn(ui, 'Button');
+  const html = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={{ ...base, session: { ...base.session, messages, prompting: true } }}
+      send={send}
+      selection={undefined}
+      clearSelection={vi.fn()}
+      frame={0}
+    />,
+  );
+  expect(html).toMatch(
+    /接受这张修改.*role="region" aria-label="等你确认".*要在本机运行命令.*还有 1 个.*<textarea/s,
+  );
+  expect(html).not.toContain('要访问网络');
+  expect(html.match(/aria-label="等你确认"/g)).toHaveLength(1);
+  expect(html).toContain('等你确认：运行命令');
+  expect(html).toContain('等你确认：访问网络');
+  const allow = buttons.mock.calls.find(([props]) => props.children === '允许这一次')?.[0].ref;
+  const row = buttons.mock.calls.find(
+    ([props]) => Array.isArray(props.children) && props.children.includes('运行命令'),
+  )?.[0];
+  if (!allow || !row?.onClick) throw Error('缺少权限行或允许按钮');
+  const focus = vi.fn();
+  Object.assign(allow, { current: { focus } });
+  Reflect.apply(row.onClick, undefined, []);
+  expect(focus).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ['拒收', false, '', '  原文  '],
+  ['拒收', false, '下一句', '下一句'],
+  ['取消', true, '', ''],
+  ['回合失败', false, '', ''],
+  ['正常结束', true, '下一句', '下一句'],
+] as const)(
+  '%s 时保留正确草稿，发送后立即清掉选区和引用（返回 %s，新输入「%s」）',
+  async (outcome, ok, next, expected) => {
+    const base = fixture('base');
+    const user = { id: 'old', role: 'user', items: [{ kind: 'text', text: '原文' }] } as const;
+    const snapshot = { ...base, session: { ...base.session, messages: [user] } };
+    const latestMessages =
+      outcome === '回合失败'
+        ? [user, { ...user, id: 'new', status: 'failed' }]
+        : [
+            user,
+            { id: 'system', role: 'system', items: [{ kind: 'text', text: '本轮生成失败。' }] },
+          ];
+    const getSnapshot = vi
+      .fn()
+      .mockResolvedValue({ ...base, session: { ...base.session, messages: latestMessages } });
+    vi.stubGlobal('window', { linetest: { getSnapshot } });
+    let draft = '  原文  ';
+    const setDraft = vi.fn((update: unknown) => {
+      draft = typeof update === 'function' ? update(draft) : update;
+    });
+    const setSending = vi.fn();
+    const clearSelection = vi.fn();
+    const selection = { frameIndex: 1, aspectRatio: '16:9' } as const;
+    const sent = vi.fn();
+    const references = [{ kind: 'asset' as const, assetId: 'asset', label: '素材' }];
+    let finish: ((ok: boolean) => void) | undefined;
+    const sender = vi.fn<Send>().mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    function WithComposer() {
+      const composer = useDirectorComposer(vi.fn());
+      vi.mocked(React.useState)
+        .mockImplementationOnce(() => [draft, setDraft])
+        .mockImplementationOnce(() => [false, setSending]);
+      return (
+        <AgentPanel
+          snapshot={snapshot}
+          send={sender}
+          selection={selection}
+          clearSelection={clearSelection}
+          composer={{ ...composer, references, sent }}
+          frame={0}
+        />
+      );
+    }
+    renderToStaticMarkup(<WithComposer />);
+    const form = vi
+      .mocked(jsxDEV)
+      .mock.results.map(({ value }) => value)
+      .find(
+        (item): item is React.ReactElement<React.ComponentProps<'form'>> =>
+          React.isValidElement(item) && item.type === 'form',
+      );
+    if (!form?.props.onSubmit) throw Error('缺少发送表单');
+    Reflect.apply(form.props.onSubmit, undefined, [{ preventDefault: vi.fn() }]);
+    expect(sender).toHaveBeenCalledExactlyOnceWith({
+      type: 'send_prompt',
+      text: '原文',
+      references,
+      selection,
+    });
+    expect(draft).toBe('');
+    expect(sent).toHaveBeenCalledOnce();
+    expect(clearSelection).toHaveBeenCalledOnce();
+    expect(setSending).toHaveBeenLastCalledWith(true);
+    draft = next;
+    if (!finish) throw Error('缺少发送回执');
+    finish(ok);
+    await vi.waitFor(() => expect(setSending).toHaveBeenLastCalledWith(false));
+    expect(draft).toBe(expected);
+    expect(getSnapshot).toHaveBeenCalledTimes(ok ? 0 : 1);
+  },
+);
+
+it('工作时可写下一句，Enter 不提交或清空，停止按钮仍可用', () => {
+  const base = fixture('base');
+  const sender = vi.fn<Send>().mockResolvedValue(true);
+  const setDraft = vi.fn();
+  vi.mocked(React.useState).mockImplementationOnce(() => ['', setDraft]);
+  const area = vi.spyOn(ui, 'TextArea');
+  const buttons = vi.spyOn(ui, 'Button');
+  renderToStaticMarkup(
+    <AgentPanel
+      snapshot={{ ...base, session: { ...base.session, prompting: true } }}
+      send={sender}
+      selection={undefined}
+      clearSelection={vi.fn()}
+      frame={0}
+    />,
+  );
+  const props = area.mock.calls[0]?.[0];
+  expect(props?.disabled).toBe(false);
+  expect(props?.placeholder).toBe('导演在工作，可以先写下一句…');
+  const stop = buttons.mock.calls.find(([p]) => p['aria-label'] === '停止生成')?.[0];
+  if (!props?.onChange || !props.onKeyDown || !stop?.onClick) throw Error();
+  Reflect.apply(props.onChange, undefined, [{ target: { value: '下一句' } }]);
+  const requestSubmit = vi.fn(),
+    preventDefault = vi.fn();
+  Reflect.apply(props.onKeyDown, undefined, [
+    {
+      key: 'Enter',
+      nativeEvent: {},
+      preventDefault,
+      currentTarget: { form: { requestSubmit } },
+    },
+  ]);
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(requestSubmit).not.toHaveBeenCalled();
+  expect(setDraft).toHaveBeenCalledExactlyOnceWith('下一句');
+  expect(sender).not.toHaveBeenCalled();
+  Reflect.apply(stop.onClick, undefined, []);
+  expect(sender).toHaveBeenCalledExactlyOnceWith({ type: 'cancel_prompt' });
+});

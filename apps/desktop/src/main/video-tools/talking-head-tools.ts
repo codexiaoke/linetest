@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { AutoEditBranches, EditProposalSchema, TICKS_PER_SECOND } from '@linetest/contracts';
 import { planTalkingHeadCut } from '@linetest/core';
 import { extractVideoVoice, prepareVoiceExtract } from '../voice-extract.js';
+import { TALKING_HEAD_REPLACEMENT_PREFIX } from '../work-editor.js';
 import { awaitToolJob, type ToolContext } from './tool-context.js';
 
 /** 一次抽取只服务一次精剪卡。任务结束复核正式作品与连接，再由宿主接管待审 WAV。 */
@@ -40,6 +41,7 @@ export async function proposeTalkingHeadCutTool(
   if (editor.repo.work !== work) throw new Error('抽取原声期间作品已变化，请重新生成精剪卡');
   const prepared = prepareVoiceExtract(work, extracted);
   const batchId = randomUUID();
+  const clipPrefix = options.replaceClipId === undefined ? '' : TALKING_HEAD_REPLACEMENT_PREFIX;
   let nextId = 0;
   const voiceAsset = prepared.bytes
     ? { ...prepared.asset, id: `voice-extract-draft-${batchId}-${extracted.sha256}` }
@@ -48,7 +50,7 @@ export async function proposeTalkingHeadCutTool(
     videoAsset,
     voiceAsset: { ...voiceAsset, durationTicks: extracted.durationTicks },
     understanding,
-    idFactory: () => `${batchId}-${++nextId}`,
+    idFactory: () => `${clipPrefix}${batchId}-${++nextId}`,
     options: {
       ...options,
       maxPauseTicks:

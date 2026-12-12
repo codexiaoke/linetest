@@ -9,7 +9,7 @@ function applyClipEdit(work: ProjectedWork, cmd: ClipEdit) {
   const { clip, track } = locateClip(work, cmd.clipId);
   switch (cmd.type) {
     case 'remove_clip':
-      return removeClip(work, clip, track);
+      return removeClip(work, clip, track, cmd.closeGap);
     case 'move_clip':
       return moveClip(work, clip, track, requireItem(work.tracks, cmd.trackId), cmd.startTick);
     case 'trim_clip':

@@ -83,7 +83,13 @@ const cardConditionsSchema = z.strictObject({
   exclusiveMainClipId: z.string().optional(),
   /** 固化制卡时的视频指纹和原声登记；重开作品仍可核对来源、重新检查两轨空位。 */
   talkingHead: z
-    .strictObject({ videoId: z.string(), videoSha256: z.hash('sha256'), voice: AssetRecordSchema })
+    .strictObject({
+      videoId: z.string(),
+      videoSha256: z.hash('sha256'),
+      voice: AssetRecordSchema,
+      // 旧追加卡没有基线；损坏的替换卡仍可读取、撤回，由审阅入口拒绝应用。
+      replacementHash: z.hash('sha256').optional().catch(undefined),
+    })
     .optional(),
 });
 export type CardConditions = z.infer<typeof cardConditionsSchema>;

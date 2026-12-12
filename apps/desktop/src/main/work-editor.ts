@@ -11,6 +11,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { basename } from 'node:path';
+import { talkingHeadReplacementBaseline } from '@linetest/core';
 import {
   EditProposalSchema,
   formatShortCardId,
@@ -58,6 +59,17 @@ function proposalOf(card: ModificationCard): EditProposal {
 const sameRange = (a: TickRange, b: TickRange) =>
   a.startTick === b.startTick && a.endTick === b.endTick;
 const staleNarration = '旁白原稿或时间轴已变更，请重新生成配音修改卡';
+const staleReplacement = '原片或后续片段已变更，请重新生成精剪卡';
+
+/** 把替换卡标记保留在生成片段的身份中，整行审阅条件遗失时仍能拒绝危险的旧卡。 */
+export const TALKING_HEAD_REPLACEMENT_PREFIX = 'talking-head-replace-';
+
+function replacementHash(work: WorkDocument, commands: EditProposal['commands']) {
+  const ids = commands.flatMap((c) => (c.type === 'remove_clip' ? [c.clipId] : []));
+  const baseline = talkingHeadReplacementBaseline(work, ids);
+  if (!baseline) throw new Error(staleReplacement);
+  return sha256(baseline);
+}
 const terminalStatusLabels: Record<'accepted' | 'rejected' | 'superseded' | 'withdrawn', string> = {
   accepted: '已接受',
   rejected: '已拒绝',
@@ -202,6 +214,17 @@ export class WorkEditor {
   }
 
   private verifyConditions(card: ModificationCard, conditions: CardConditions) {
+    if (
+      card.commands.some((c) => c.type === 'remove_clip' && c.closeGap === false) &&
+      (conditions.talkingHead ||
+        card.commands.some(
+          (c) => c.type === 'add_clip' && c.clip.id.startsWith(TALKING_HEAD_REPLACEMENT_PREFIX),
+        ))
+    ) {
+      const baseline = conditions.talkingHead?.replacementHash;
+      if (!baseline || baseline !== replacementHash(this.repo.work, card.commands))
+        throw new Error(staleReplacement);
+    }
     const { narration } = conditions;
     const targets = draftNarrationTargets(card.commands);
     if (
@@ -588,6 +611,12 @@ export class WorkEditor {
         created.push(path);
       }
       const conditions: CardConditions = { exclusiveMainClipId, talkingHead };
+      if (talkingHead && input.commands.some((c) => c.type === 'remove_clip')) {
+        conditions.talkingHead = {
+          ...talkingHead,
+          replacementHash: replacementHash(this.repo.work, input.commands),
+        };
+      }
       const audio = this.prepareAudio(this.repo.work, input, conditions);
       card = ModificationCardSchema.parse({
         ...this.domain.propose(audio.work, audio.proposal),

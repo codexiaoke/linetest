@@ -678,3 +678,15 @@ it('Vlog 蒙太奇保留音乐默认值、互斥约束和修改卡摘要契约',
   ])
     expect(output.safeParse({ ...preview, ...invalid }).success).toBe(false);
 });
+
+it('导演精剪只接受一个落点，允许按原片身份生成替换卡', () => {
+  const input = VideoToolSchemas.propose_auto_edit.input;
+  const base = { kind: 'talking_head_cut', assetId: 'video', summary: '精剪' };
+  expect(input.parse({ ...base, replaceClipId: 'original' })).toEqual({
+    ...base,
+    replaceClipId: 'original',
+  });
+  expect(() => input.parse({ ...base, replaceClipId: 'original', startTick: 0 })).toThrow(
+    '替换原片时不能再指定 startTick',
+  );
+});

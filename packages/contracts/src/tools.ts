@@ -510,22 +510,28 @@ export const SceneBranches = {
 /** 按所选类型生成剪辑修改卡。各分支共用宿主校验和结果契约。 */
 export const AutoEditBranches = {
   talking_head_cut: {
-    input: z.strictObject({
-      summary: IdSchema,
-      assetId: IdSchema,
-      selectedSegmentIndices: z.array(z.int().nonnegative()).optional(),
-      trimLongPauses: z.boolean().optional(),
-      maxPauseSeconds: z.number().nonnegative().optional(),
-      keepPauseSeconds: z.number().nonnegative().optional(),
-      removeFillers: z.boolean().optional(),
-      jumpCutPunchIn: z.boolean().optional(),
-      punchInScale: z.number().min(1.03).max(1.2).optional(),
-      subtitleStyle: z.enum(['cinema', 'bar', 'pill']).optional(),
-      startTick: TickSchema.nonnegative().optional(),
-      mainTrackId: IdSchema.optional(),
-      voiceTrackId: IdSchema.optional(),
-      ...optionalSupersedes,
-    }),
+    input: z
+      .strictObject({
+        summary: IdSchema,
+        assetId: IdSchema,
+        selectedSegmentIndices: z.array(z.int().nonnegative()).optional(),
+        trimLongPauses: z.boolean().optional(),
+        maxPauseSeconds: z.number().nonnegative().optional(),
+        keepPauseSeconds: z.number().nonnegative().optional(),
+        removeFillers: z.boolean().optional(),
+        jumpCutPunchIn: z.boolean().optional(),
+        punchInScale: z.number().min(1.03).max(1.2).optional(),
+        subtitleStyle: z.enum(['cinema', 'bar', 'pill']).optional(),
+        startTick: TickSchema.nonnegative().optional(),
+        replaceClipId: IdSchema.optional(),
+        mainTrackId: IdSchema.optional(),
+        voiceTrackId: IdSchema.optional(),
+        ...optionalSupersedes,
+      })
+      .refine((input) => input.replaceClipId === undefined || input.startTick === undefined, {
+        path: ['startTick'],
+        message: '替换原片时不能再指定 startTick',
+      }),
     output: proposedCard.extend({
       keptSegmentCount: z.int().positive(),
       removedPauseCount: z.int().nonnegative(),
@@ -538,6 +544,12 @@ export const AutoEditBranches = {
       createdMainClipIds: z.array(IdSchema),
       createdVoiceClipIds: z.array(IdSchema),
       wordLevelAvailable: z.boolean(),
+      replacedClipIds: z.array(IdSchema).optional(),
+      shiftedClipCount: z.int().nonnegative().optional(),
+      shiftDeltaTicks: TickSchema.optional(),
+      misalignedClipIds: z.array(IdSchema).optional(),
+      removedTransitionIds: z.array(IdSchema).optional(),
+      annotationIdsToCheck: z.array(IdSchema).optional(),
     }),
   },
   /** 多段实拍按拍点剪成 Vlog，合并调色、底乐、环境音与可选片名、邮戳、宽银幕黑边为一张卡。 */

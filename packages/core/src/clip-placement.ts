@@ -38,8 +38,8 @@ export function moveClip(
 }
 
 /** 删除关联转场，保留作品绝对时刻上的批注以及失去目标的语义锚点，供创作者复核。 */
-export function removeClip(work: ProjectedWork, clip: Clip, track: Track): void {
-  const ranges = track.kind === 'main' ? resolveClipRanges(work).ranges : undefined;
+export function removeClip(work: ProjectedWork, clip: Clip, track: Track, closeGap = true): void {
+  const ranges = closeGap && track.kind === 'main' ? resolveClipRanges(work).ranges : undefined;
   track.clips.splice(track.clips.indexOf(clip), 1);
   removeClipTransitions(work, clip.id);
   for (const note of work.annotations) if (note.clipId === clip.id) delete note.clipId;

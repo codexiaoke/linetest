@@ -12,6 +12,8 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import { resolveClipRanges } from './timeline-resolver.js';
+import { planReplacementPlacement, replacementSource } from './talking-head-replacement.js';
+export { talkingHeadReplacementBaseline } from './talking-head-replacement.js';
 
 /** 按选择顺序拼接句段；所有时间和区间均为整数刻度。 */
 export interface TalkingHeadCutOptions {
@@ -24,6 +26,8 @@ export interface TalkingHeadCutOptions {
   punchInScale?: number | undefined;
   subtitleStyle?: 'cinema' | 'bar' | 'pill' | undefined;
   startTick?: number | undefined;
+  /** 在所选主画轨上原位替换指定视频片段，并按剪后时长平移后续内容。 */
+  replaceClipId?: string | undefined;
   mainTrackId?: string | undefined;
   voiceTrackId?: string | undefined;
 }
@@ -120,6 +124,7 @@ function speechRemovals(
 function selectedSpeechRemovals(
   segments: readonly RecognitionSegment[],
   selected: readonly number[],
+  window?: TickRange,
 ) {
   const bySentence = new Map<number, Removal[]>();
   let removedFillerCount = 0,
@@ -146,8 +151,11 @@ function selectedSpeechRemovals(
       end++;
     }
     const cuts = speechRemovals(words, firstWords);
-    removedFillerCount += cuts.filter((c) => c.reason === 'filler').length;
-    removedRepeatCount += cuts.filter((c) => c.reason === 'repeat').length;
+    for (const cut of cuts) {
+      if (window && (cut.endTick <= window.startTick || cut.startTick >= window.endTick)) continue;
+      if (cut.reason === 'filler') removedFillerCount++;
+      else removedRepeatCount++;
+    }
     let cursor = 0;
     for (const { index, sentence } of group) {
       const local: Removal[] = [];
@@ -202,8 +210,12 @@ function clippedText(
 }
 
 /** 纯预览分析，不分配作品 ID，不依赖磁盘。句级转写整句保留；空选择可用于面板预览。
- * 原时长取完整素材，选区之外的片头、片尾和未选句段不入轨。 */
-function analyzeTranscript(understanding: AssetUnderstanding, options: TalkingHeadCutOptions = {}) {
+ * 替换裁过的原片时，保留段与源窗口取交集，词戳和统计也限定在同一窗口。 */
+function analyzeTranscript(
+  understanding: AssetUnderstanding,
+  options: TalkingHeadCutOptions = {},
+  window?: TickRange,
+) {
   if (understanding.transcript.status !== 'done')
     throw new Error('素材尚未完成转写，请先等待分析完成或配置语音识别');
   const { segments } = understanding.transcript.result;
@@ -214,12 +226,15 @@ function analyzeTranscript(understanding: AssetUnderstanding, options: TalkingHe
   const keep = options.keepPauseTicks ?? Math.min(7_200, max);
   if (!Number.isSafeInteger(max) || !Number.isSafeInteger(keep) || keep < 0 || max < keep)
     throw new Error('气口保留和裁剪阈值须为非负整数刻度，保留时长不能大于阈值');
-  const originalDurationTicks =
+  const mediaDurationTicks =
     understanding.durationTicks ??
     understanding.shots.at(-1)?.endTick ??
     understanding.transcript.result.durationTicks ??
     segments.at(-1)?.endTick ??
     0;
+  const sourceEnd = window?.endTick ?? mediaDurationTicks;
+  const sourceStart = window?.startTick ?? 0;
+  const originalDurationTicks = sourceEnd - sourceStart;
   const selectedSet = new Set(selected);
   const sentences = segments.map((s, i) => ({
     segmentIndex: i,
@@ -237,17 +252,19 @@ function analyzeTranscript(understanding: AssetUnderstanding, options: TalkingHe
   const { bySentence, removedFillerCount, removedRepeatCount } = selectedSpeechRemovals(
     segments,
     options.removeFillers === false ? [] : selected,
+    window,
   );
   let editedDurationTicks = 0;
   // 每个时间戳间隙只生成一个裁剪窗口，左右各留半口气。句间窗口随后分给相邻两句。
   function pause(start: number, end: number): Removal | undefined {
     if (options.trimLongPauses === false || end - start <= max) return;
-    removedPauseCount++;
-    return {
+    const cut = {
       startTick: start + Math.floor(keep / 2),
       endTick: end - Math.ceil(keep / 2),
-      reason: 'pause',
+      reason: 'pause' as const,
     };
+    if (cut.endTick > sourceStart && cut.startTick < sourceEnd) removedPauseCount++;
+    return cut;
   }
   const speechStart = (s: RecognitionSegment) => s.words[0]?.startTick ?? s.startTick;
   const speechEnd = (s: RecognitionSegment) => s.words.at(-1)?.endTick ?? s.endTick;
@@ -257,7 +274,7 @@ function analyzeTranscript(understanding: AssetUnderstanding, options: TalkingHe
     const s = segments[index];
     const mark = sentences[index];
     if (!s || !mark) continue;
-    if (s.endTick > originalDurationTicks) throw new Error('所选口播语段超出素材时长');
+    if (s.endTick > mediaDurationTicks) throw new Error('所选口播语段超出素材时长');
     const previous = selected[position - 1] === index - 1 ? segments[index - 1] : undefined;
     const next = selected[position + 1] === index + 1 ? segments[index + 1] : undefined;
     const start = previous ? midpoint(speechEnd(previous), speechStart(s)) : s.startTick;
@@ -303,10 +320,16 @@ function analyzeTranscript(understanding: AssetUnderstanding, options: TalkingHe
       if (to <= from) return;
       while (wordIndex < s.words.length && (s.words[wordIndex]?.startTick ?? Infinity) < from)
         wordIndex++;
-      const first = wordIndex;
+      let first = wordIndex;
       while (wordIndex < s.words.length && (s.words[wordIndex]?.endTick ?? Infinity) <= to)
         wordIndex++;
       if (s.words.length && first === wordIndex) return;
+      const left = Math.max(from, sourceStart);
+      const right = Math.min(to, sourceEnd);
+      if (left >= right) return;
+      let last = wordIndex;
+      while (first < last && (s.words[first]?.startTick ?? left) < left) first++;
+      while (last > first && (s.words[last - 1]?.endTick ?? right) > right) last--;
       const prior = keptSegments.at(-1);
       const shot =
         prior &&
@@ -318,18 +341,18 @@ function analyzeTranscript(understanding: AssetUnderstanding, options: TalkingHe
         options.jumpCutPunchIn !== false &&
         !!prior &&
         !prior.punchIn &&
-        from > prior.sourceRange.endTick &&
+        left > prior.sourceRange.endTick &&
         !!shot &&
-        from < shot.endTick;
+        left < shot.endTick;
       keptSegments.push({
         segmentIndex: index,
-        sourceRange: { startTick: from, endTick: to },
-        text: clippedText(s, offsets, first, wordIndex),
-        words: s.words.slice(first, wordIndex),
+        sourceRange: { startTick: left, endTick: right },
+        text: s.words.length && first === last ? '' : clippedText(s, offsets, first, last),
+        words: s.words.slice(first, last),
         punchIn,
       });
       mark.kept = true;
-      editedDurationTicks += to - from;
+      editedDurationTicks += right - left;
     };
     for (const cut of cuts) {
       append(cut.startTick);
@@ -339,7 +362,7 @@ function analyzeTranscript(understanding: AssetUnderstanding, options: TalkingHe
   }
   // 全片省去的区间取实际保留窗口的补集，也涵盖选句外的片头、片尾及无词的残余空白。
   const removedRanges: TickRange[] = [];
-  let cursor = 0;
+  let cursor = sourceStart;
   for (const { sourceRange } of keptSegments.toSorted(
     (a, b) => a.sourceRange.startTick - b.sourceRange.startTick,
   )) {
@@ -347,8 +370,13 @@ function analyzeTranscript(understanding: AssetUnderstanding, options: TalkingHe
       removedRanges.push({ startTick: cursor, endTick: sourceRange.startTick });
     cursor = sourceRange.endTick;
   }
-  if (cursor < originalDurationTicks)
-    removedRanges.push({ startTick: cursor, endTick: originalDurationTicks });
+  if (cursor < sourceEnd) removedRanges.push({ startTick: cursor, endTick: sourceEnd });
+  const selectedInWindow = window
+    ? selected.filter((i) => {
+        const sentence = segments[i];
+        return sentence && sentence.startTick < sourceEnd && sentence.endTick > sourceStart;
+      })
+    : selected;
   return {
     sentences,
     keptSegments,
@@ -362,7 +390,8 @@ function analyzeTranscript(understanding: AssetUnderstanding, options: TalkingHe
       originalDurationTicks,
       editedDurationTicks,
       savedDurationTicks: originalDurationTicks - editedDurationTicks,
-      wordLevelAvailable: selected.length > 0 && selected.every((i) => !!segments[i]?.words.length),
+      wordLevelAvailable:
+        selectedInWindow.length > 0 && selectedInWindow.every((i) => !!segments[i]?.words.length),
     },
   };
 }
@@ -400,8 +429,8 @@ export function planTalkingHeadCut(work: WorkDocument, params: TalkingHeadCutPar
     understanding.sha256 !== videoAsset.sha256
   )
     throw new Error('口播精剪需要同一视频的转写和对应原声音频');
-  const { keptSegments, summary: stats } = analyzeTranscript(understanding, options);
-  if (!keptSegments.length) throw new Error('没有可保留的口播语段，请调整选句或去词选项');
+  if (options.replaceClipId !== undefined && options.startTick !== undefined)
+    throw new Error('替换原片时不能再指定 startTick');
   const scale = options.punchInScale ?? 1.08;
   if (!Number.isFinite(scale) || scale < 1.03 || scale > 1.2)
     throw new Error('跳剪推近比例须在 1.03 至 1.20 之间');
@@ -411,13 +440,28 @@ export function planTalkingHeadCut(work: WorkDocument, params: TalkingHeadCutPar
     voice = track('voice', options.voiceTrackId);
   if (!main || (options.voiceTrackId !== undefined && !voice))
     throw new Error('未找到指定的主画面轨或人声轨');
-  const { ranges } = resolveClipRanges(work);
-  const occupied = [...main.clips, ...(voice?.clips ?? [])].map((clip) => ({
-    clip,
-    range: ranges.get(clip.id) ?? clip.range,
-  }));
+  const resolved = resolveClipRanges(work);
+  const source =
+    options.replaceClipId === undefined
+      ? undefined
+      : replacementSource(main, options.replaceClipId, videoAsset.id, resolved);
+  const { keptSegments, summary: stats } = analyzeTranscript(
+    understanding,
+    options,
+    source?.payload.sourceRange,
+  );
+  if (!keptSegments.length) throw new Error('没有可保留的口播语段，请调整选句或去词选项');
+  const replacement =
+    source && planReplacementPlacement(work, source, resolved, stats.editedDurationTicks);
+  const ranges = replacement?.ranges ?? resolved.ranges;
+  const occupied = [...main.clips, ...(voice?.clips ?? [])].flatMap((clip) => {
+    const range = ranges.get(clip.id);
+    return range ? [{ clip, range }] : [];
+  });
   let startTick =
-    options.startTick ?? occupied.reduce((end, c) => Math.max(end, c.range.endTick), 0);
+    source?.range.startTick ??
+    options.startTick ??
+    occupied.reduce((end, c) => Math.max(end, c.range.endTick), 0);
   const endTick = startTick + stats.editedDurationTicks;
   if (!Number.isSafeInteger(startTick) || startTick < 0 || !Number.isSafeInteger(endTick))
     throw new Error('口播落点超出时间轴范围');
@@ -429,7 +473,7 @@ export function planTalkingHeadCut(work: WorkDocument, params: TalkingHeadCutPar
           : '主画面轨或人声轨的目标区间已占用',
       );
   }
-  const commands: WorkCommand[] = [];
+  const commands: WorkCommand[] = replacement?.commands ?? [];
   const voiceTrackId = voice?.id ?? idFactory();
   if (params.registerVoiceAsset)
     commands.push({ type: 'register_asset', asset: params.voiceAsset });
@@ -502,5 +546,8 @@ export function planTalkingHeadCut(work: WorkDocument, params: TalkingHeadCutPar
     );
     startTick = range.endTick;
   }
-  return { commands, summary: { ...stats, createdMainClipIds, createdVoiceClipIds } };
+  return {
+    commands,
+    summary: { ...stats, createdMainClipIds, createdVoiceClipIds, ...replacement?.summary },
+  };
 }

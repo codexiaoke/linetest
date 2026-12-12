@@ -1,7 +1,19 @@
 import { expect, it } from 'vitest';
-import type { AssetUnderstanding, RecognitionSegment } from '@linetest/contracts';
-import { analyzeTalkingHeadTranscript, planTalkingHeadCut } from '../src/index.js';
-import { asset, clip, track, work } from './fixtures.js';
+import type {
+  AssetUnderstanding,
+  MediaPayload,
+  RecognitionSegment,
+  TickRange,
+} from '@linetest/contracts';
+import {
+  analyzeTalkingHeadTranscript,
+  executeWorkCommand,
+  planTalkingHeadCut,
+  resolveTimeline,
+  talkingHeadReplacementBaseline,
+  type TalkingHeadCutOptions,
+} from '../src/index.js';
+import { asset, clip, getClip, track, work } from './fixtures.js';
 
 function word(text: string, startTick: number, endTick: number) {
   return { text, startTick, endTick };
@@ -250,4 +262,277 @@ it('显式起点保护定稿与已有片段，缺人声轨时与原声登记同�
     'add_track',
     'set_visual_theme',
   ]);
+});
+
+function replacementWork(sourceRange?: TickRange, duration = 240000, startTick = 0) {
+  const doc = work();
+  doc.assets = [asset, { ...asset, kind: 'audio', id: 'voice-source', sha256: '2'.repeat(64) }];
+  const original = clip('original', startTick, {
+    kind: 'media',
+    stream: 'visual',
+    assetId: asset.id,
+    ...(sourceRange && { sourceRange }),
+  });
+  const end = startTick + duration;
+  original.range.endTick = end;
+  const paired = clip('paired', startTick, { kind: 'media', stream: 'audio', assetId: asset.id });
+  paired.range.endTick = end;
+  const later = clip('later', end);
+  doc.tracks = [
+    track('main', 'main', original, later),
+    track('voice', 'voice', paired),
+    track(
+      'overlay',
+      'overlay',
+      clip('packaging', startTick + 20000),
+      clip('next-overlay', end + 3000),
+    ),
+  ];
+  return doc;
+}
+
+function replace(doc: ReturnType<typeof work>, options?: TalkingHeadCutOptions) {
+  return planTalkingHeadCut(doc, {
+    ...params(),
+    options: { replaceClipId: 'original', ...options },
+  });
+}
+
+it('原位删除画面与配套原声，再跨轨前移；包装、转场与批注按原先的引用处理', () => {
+  const doc = replacementWork();
+  const across = clip('across', 200000);
+  across.range.endTick = 245000;
+  doc.tracks.push(track('cue', 'cue', across));
+  const anchored = clip('follower');
+  anchored.anchor = { targetClipId: 'later', cueId: 'first', offsetTicks: 15 };
+  doc.tracks.push(track('follow', 'overlay', anchored));
+  doc.transitions.push({
+    id: 'cut',
+    kind: 'cut',
+    durationTicks: 0,
+    fromClipId: 'original',
+    toClipId: 'later',
+  });
+  const note = { text: '核对', status: 'open' } as const;
+  doc.annotations.push(
+    { id: 'inside', atTick: 4000, ...note },
+    { id: 'old', atTick: 3000, clipId: 'original', ...note },
+    { id: 'next', atTick: 240000, ...note },
+    { id: 'follow', atTick: 240005, clipId: 'later', ...note },
+  );
+  const plan = replace(doc);
+  expect(plan.summary).toMatchObject({
+    replacedClipIds: ['original', 'paired'],
+    shiftedClipCount: 2,
+    shiftDeltaTicks: -141200,
+    misalignedClipIds: ['packaging', 'across'],
+    removedTransitionIds: ['cut'],
+    annotationIdsToCheck: ['inside', 'old'],
+  });
+  expect(plan.commands.slice(0, 4)).toEqual([
+    { type: 'remove_clip', clipId: 'original', closeGap: false },
+    { type: 'remove_clip', clipId: 'paired', closeGap: false },
+    { type: 'move_clip', clipId: 'later', trackId: 'main', startTick: 98800 },
+    { type: 'move_clip', clipId: 'next-overlay', trackId: 'overlay', startTick: 101800 },
+  ]);
+  const next = plan.commands.reduce((w, c) => executeWorkCommand(w, c, { source: 'agent' }), doc);
+  const ranges = Object.fromEntries(resolveTimeline(next).clips.map((c) => [c.clipId, c.range]));
+  expect(ranges).not.toHaveProperty('original');
+  expect(ranges).not.toHaveProperty('paired');
+  expect(ranges).toMatchObject({
+    [String(plan.summary.createdMainClipIds[0])]: { startTick: 0 },
+    later: { startTick: 98800 },
+    follower: { startTick: 98825 },
+    packaging: { startTick: 20000 },
+    across: across.range,
+  });
+  expect(next.transitions).toEqual([]);
+  expect(next.annotations.map((n) => [n.id, n.atTick, n.clipId])).toEqual([
+    ['inside', 4000, undefined],
+    ['old', 3000, undefined],
+    ['next', 98800, undefined],
+    ['follow', 98805, 'later'],
+  ]);
+});
+
+it('按源窗口截取保留段与完整词戳，字幕和时长统计只包括该窗口', () => {
+  const doc = replacementWork({ startTick: 3000, endTick: 68000 }, 65000, 10000);
+  const plan = replace(doc);
+  expect(plan.summary).toMatchObject({
+    originalDurationTicks: 65000,
+    editedDurationTicks: 32200,
+    savedDurationTicks: 32800,
+    removedPauseCount: 1,
+  });
+  const voice = plan.commands.flatMap((c) =>
+    c.type === 'add_clip' && c.trackId === 'voice' ? [c.clip] : [],
+  );
+  expect(voice.map((c) => c.takes[0]?.payload)).toMatchObject([
+    {
+      sourceRange: { startTick: 3000, endTick: 23600 },
+      text: '乙',
+      words: [{ text: '乙', startTick: 7000, endTick: 17000 }],
+    },
+    { sourceRange: { startTick: 56400, endTick: 68000 }, text: '', words: [] },
+  ]);
+  expect(voice[0]?.range.startTick).toBe(10000);
+  expect(() => replace(doc, { selectedSegmentIndices: [3] })).toThrow('没有可保留');
+});
+
+it('解析原片锚点作为落点；向后平移由后到前，等长时不发移动命令', () => {
+  const doc = replacementWork(undefined, 70000, 12000);
+  const marker = clip('marker', 11990);
+  doc.tracks.push(track('mark', 'cue', marker));
+  const original = getClip(doc, 'original');
+  original.anchor = { targetClipId: 'marker', cueId: 'first', offsetTicks: 0 };
+  original.range = { startTick: 0, endTick: 70000 };
+  const plan = replace(doc);
+  expect(plan.commands.filter((c) => c.type === 'move_clip').map((c) => c.clipId)).toEqual([
+    'next-overlay',
+    'later',
+  ]);
+  expect(plan.commands.find((c) => c.type === 'add_clip')).toMatchObject({
+    clip: { range: { startTick: 12000 } },
+  });
+  expect(plan.summary.shiftDeltaTicks).toBe(28800);
+  const equal = replacementWork(undefined, 98800);
+  getClip(equal, 'later').locks.locked = true;
+  const same = replace(equal);
+  expect(same.summary.shiftedClipCount).toBe(0);
+  expect(same.commands.some((c) => c.type === 'move_clip')).toBe(false);
+  expect(
+    getClip(
+      same.commands.reduce((w, c) => executeWorkCommand(w, c), equal),
+      'later',
+    ).range.startTick,
+  ).toBe(98800);
+});
+
+it('原片、配套原声、后续片段或跟随锚点有定稿锁时拒绝整组', () => {
+  for (const [id, hint] of [
+    ['original', '原片已定稿'],
+    ['paired', '配套原声已定稿'],
+    ['later', '原片之后有定稿片段'],
+  ] as const) {
+    const doc = replacementWork();
+    getClip(doc, id).locks.elementIds.push('locked-el');
+    expect(() => replace(doc)).toThrow(hint);
+  }
+  const doc = replacementWork();
+  const follower = clip('locked-follower');
+  follower.locks.locked = true;
+  follower.anchor = { targetClipId: 'later', cueId: 'first', offsetTicks: 0 };
+  doc.tracks.push(track('f', 'overlay', follower));
+  expect(() => replace(doc)).toThrow('原片之后有定稿片段');
+});
+
+it('拒绝不相符的轨道、采用候选、素材、播放方式和显式落点', () => {
+  const doc = replacementWork();
+  expect(() => replace(doc, { replaceClipId: 'paired' })).toThrow('主画面轨');
+  expect(() => replace(doc, { replaceClipId: 'later' })).toThrow('候选');
+  expect(() => replace(doc, { startTick: 0 })).toThrow('替换原片时不能再指定 startTick');
+  const payload = getClip(doc, 'original').takes[0]?.payload;
+  if (payload?.kind !== 'media') throw Error('缺少视频候选');
+  const modes: MediaPayload['playback'][] = [
+    { mode: 'freeze', sourceFrame: 0 },
+    { mode: 'play', speed: 2, reverse: false, loop: false },
+    { mode: 'play', speed: 1, reverse: true, loop: false },
+  ];
+  for (const playback of modes) {
+    payload.playback = playback;
+    expect(() => replace(doc)).toThrow('正常速度');
+  }
+  payload.assetId = 'other';
+  expect(() => replace(doc)).toThrow('本次精剪的视频');
+});
+
+it('拒绝删除被片段、特效或备选动作挂靠的原片和原声，列出所有需要改挂的片段', () => {
+  const doc = replacementWork();
+  const anchor = { targetClipId: 'original', cueId: 'cue', offsetTicks: 0 };
+  const layer = getClip(doc, 'packaging');
+  layer.title = '字幕包装';
+  layer.anchor = anchor;
+  const later = getClip(doc, 'later');
+  later.effects.push({
+    id: 'zoom',
+    kind: 'zoom',
+    anchor: { ...anchor, targetClipId: 'paired' },
+    range: { startTick: 0, endTick: 10 },
+    region: { x: 0, y: 0, width: 1, height: 1 },
+    scale: 1.08,
+  });
+  const action = getClip(doc, 'next-overlay');
+  action.takes.push({
+    id: 'backup',
+    label: '备选',
+    payload: {
+      kind: 'primitive_scene',
+      objects: [{ kind: 'math_formula', id: 'el', latex: 'x' }],
+      actions: [
+        {
+          id: 'show',
+          kind: 'highlight',
+          targetId: 'el',
+          timing: { anchor },
+          durationTicks: 10,
+          params: {},
+        },
+      ],
+    },
+  });
+  expect(() => replace(doc)).toThrow(
+    /later（later）.*字幕包装（packaging）.*next-overlay（next-overlay）.*先移除或改挂这些片段，再替换原片/u,
+  );
+});
+
+it('固定包装和前移片段将形成新的同轨重叠时拒绝制卡', () => {
+  const doc = replacementWork();
+  getClip(doc, 'packaging').range = { startTick: 100000, endTick: 110000 };
+  expect(() => replace(doc)).toThrow('同轨片段重叠');
+});
+
+it('后续镜头的词锚可落在原片以前，制卡后占了它的新位置需要重算', () => {
+  const doc = replacementWork(undefined, 240000, 300000);
+  const follow = clip('follow');
+  follow.anchor = { targetClipId: 'later', cueId: 'first', offsetTicks: -340010 };
+  const layer = track('follow-track', 'overlay', follow);
+  doc.tracks.push(layer);
+  const plan = replace(doc);
+  const ids = plan.summary.replacedClipIds ?? [];
+  const baseline = talkingHeadReplacementBaseline(doc, ids);
+  const next = plan.commands.reduce((w, c) => executeWorkCommand(w, c), doc);
+  expect(resolveTimeline(next).clips.find((c) => c.clipId === 'follow')?.range.startTick).toBe(
+    58800,
+  );
+  layer.clips.push(clip('new', 58800));
+  expect(talkingHeadReplacementBaseline(doc, ids)).not.toBe(baseline);
+  expect(() => replace(doc)).toThrow('同轨片段重叠');
+});
+
+it('存续转场两端等量平移时保留，位移不等时点名转场及两端标题', () => {
+  const doc = replacementWork();
+  const overlay = doc.tracks.find((t) => t.id === 'overlay');
+  if (!overlay) throw Error('缺少叠加轨');
+  const other = clip('other', 243100);
+  overlay.clips.push(other);
+  const cut = {
+    id: 'between',
+    fromClipId: 'next-overlay',
+    toClipId: 'other',
+    kind: 'fade',
+    durationTicks: 50,
+  } as const;
+  doc.transitions.push(cut);
+  const plan = replace(doc);
+  const after = plan.commands.reduce((w, c) => executeWorkCommand(w, c), doc);
+  expect(after.transitions).toEqual([cut]);
+  expect(getClip(after, 'other').range.startTick).toBe(
+    getClip(after, 'next-overlay').range.endTick,
+  );
+  doc.transitions[0] = { ...cut, fromClipId: 'packaging' };
+  getClip(doc, 'packaging').title = '片中题签';
+  other.title = '下幕片名';
+  expect(() => replace(doc)).toThrow(
+    /between.*片中题签.*下幕片名.*先移除这个转场或调整两端片段，再替换原片/u,
+  );
 });

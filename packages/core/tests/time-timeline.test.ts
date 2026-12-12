@@ -115,3 +115,14 @@ it('补位不会把锁定镜头后的两个相邻镜头叠在一起', () => {
   const next = executeWorkCommand(doc, { type: 'remove_clip', clipId: 'a' });
   expect(resolveTimeline(next).clips.map((c) => c.range.startTick)).toEqual([100, 200, 300]);
 });
+
+it('显式关闭删除补位时，后续主画与其锚点维持原坐标', () => {
+  const layer = clip('layer');
+  layer.anchor = { targetClipId: 'b', cueId: 'first', offsetTicks: 2 };
+  const doc = work(track('m', 'main', clip('a'), clip('b', 100)), track('o', 'overlay', layer));
+  const next = executeWorkCommand(doc, { type: 'remove_clip', clipId: 'a', closeGap: false });
+  expect(resolveTimeline(next).clips.map((c) => [c.clipId, c.range.startTick])).toEqual([
+    ['b', 100],
+    ['layer', 112],
+  ]);
+});

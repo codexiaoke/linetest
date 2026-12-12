@@ -21,7 +21,12 @@ const takeTarget = { ...clipTarget, takeId: IdSchema };
 const lockTarget = { ...clipTarget, elementId: IdSchema.optional() };
 const editCommands = [
   z.strictObject({ type: z.literal('add_clip'), trackId: IdSchema, clip: ClipSchema }),
-  z.strictObject({ type: z.literal('remove_clip'), ...clipTarget }),
+  z.strictObject({
+    type: z.literal('remove_clip'),
+    ...clipTarget,
+    /** 默认删除主画后自动补位。整组剪辑自行排时可传 false 保留其他片段的位置。 */
+    closeGap: z.boolean().optional(),
+  }),
   z.strictObject({
     type: z.literal('move_clip'),
     ...clipTarget,

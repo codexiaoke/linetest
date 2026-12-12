@@ -31,6 +31,7 @@ import * as analysisImages from '../asset-analysis-images.js';
 import * as analysisMedia from '../media-analysis/index.js';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -2054,6 +2055,138 @@ it.skipIf(!testFfmpeg)(
       });
     } finally {
       transcribe.mockRestore();
+    }
+  },
+  60000,
+);
+
+it.skipIf(!testFfmpeg)(
+  '导演原位精剪在接受时一次替换与收拢；重开后复核源候选、后续片段与基线',
+  async () => {
+    const f = await openWork();
+    const asr = vi.spyOn(SpeechRecognitionService.prototype, 'transcribe').mockResolvedValue({
+      protocol: 'linetest-asr/1',
+      segments: [{ text: '开场', startTick: 12000, endTick: 42000, words: [] }],
+    });
+    try {
+      const path = join(f.root, 'replace.mp4');
+      makeAnalysisVideo(path);
+      await f.host.dispatch({
+        type: 'save_speech_recognition',
+        config: {
+          driver: 'mcp',
+          command: 'fixture',
+          args: '',
+          language: 'zh',
+          toolName: 'transcribe_audio',
+        },
+      });
+      await f.host.dispatch({ type: 'import_asset', filePath: path });
+      const video = f.work().assets[0];
+      assert(video);
+      await vi.waitFor(
+        () => expect(f.host.getSnapshot().assetAnalysis[video.id]?.transcriptStatus).toBe('done'),
+        { timeout: 10000 },
+      );
+      const payload = { kind: 'media', stream: 'visual', assetId: video.id };
+      await f.command([
+        add('main', clip('original', payload, 10000, 130000)),
+        add('main', clip('next', primitive, 130000, 170000)),
+        add('overlay', clip('later', primitive, 140000, 180000)),
+        {
+          type: 'add_take',
+          clipId: 'original',
+          take: {
+            id: 'other',
+            label: '备用',
+            payload: { kind: 'media', assetId: video.id, stream: 'visual' },
+          },
+        },
+      ]);
+      const before = f.manifest();
+      const propose = async (replaceClipId?: string) =>
+        AutoEditBranches.talking_head_cut.output.parse(
+          await f.call('propose_auto_edit', {
+            kind: 'talking_head_cut',
+            summary: '口播精剪',
+            assetId: video.id,
+            replaceClipId,
+          }),
+        );
+      const good = await propose('original');
+      expect(good).toMatchObject({
+        card: { status: 'pending' },
+        replacedClipIds: ['original'],
+        shiftedClipCount: 2,
+        shiftDeltaTicks: -90000,
+      });
+      expect(f.manifest()).toBe(before);
+      const stale = '原片或后续片段已变更，请重新生成精剪卡';
+      for (const edit of [
+        { type: 'switch_take', clipId: 'original', takeId: 'other' },
+        { type: 'move_clip', clipId: 'next', trackId: 'main', startTick: 190000 },
+        { type: 'lock_clip', clipId: 'later', elementId: 'note' },
+        add('cue', clip('added', primitive, 170000, 180000)),
+        {
+          type: 'add_annotation',
+          annotation: { id: 'added-note', atTick: 160000, text: '核对', status: 'open' },
+        },
+      ] satisfies WorkCommand[]) {
+        await f.command(edit);
+        const changed = f.manifest();
+        await expect(f.review(good.card.cardId, 'preview')).rejects.toThrow(stale);
+        await expect(f.review(good.card.cardId, 'accept')).rejects.toThrow(stale);
+        expect(f.manifest()).toBe(changed);
+        await f.host.dispatch({ type: 'undo' });
+      }
+
+      const append = await propose();
+      expect(append).not.toHaveProperty('replacedClipIds');
+      const badHash = await propose('original');
+      const noConditions = await propose('original');
+      await f.host.dispatch({ type: 'close_work' });
+      // 旧追加卡没有替换指纹；分别模拟新卡指纹损坏及整行条件丢失。
+      const db = new DatabaseSync(join(f.directory, '.linetest/index.sqlite'));
+      try {
+        expect(
+          db
+            .prepare(
+              "SELECT json_type(entry,'$.talkingHead.replacementHash') AS value FROM card_conditions WHERE card_id=?",
+            )
+            .get(append.card.cardId)?.value,
+        ).toBeNull();
+        db.prepare(
+          "UPDATE card_conditions SET entry=json_set(entry,'$.talkingHead.replacementHash','bad') WHERE card_id=?",
+        ).run(badHash.card.cardId);
+        db.prepare('DELETE FROM card_conditions WHERE card_id=?').run(noConditions.card.cardId);
+      } finally {
+        db.close();
+      }
+      await f.host.dispatch({ type: 'open_work', directory: f.directory });
+      await f.review(append.card.cardId, 'preview');
+      await f.host.dispatch({
+        type: 'review_card',
+        cardId: append.card.cardId,
+        action: 'end_preview',
+      });
+      for (const card of [badHash, noConditions]) {
+        await expect(f.review(card.card.cardId, 'preview')).rejects.toThrow(stale);
+        await expect(f.review(card.card.cardId, 'accept')).rejects.toThrow(stale);
+      }
+      await f.review(good.card.cardId, 'preview');
+      expect(f.manifest()).toBe(before);
+      await f.review(good.card.cardId, 'accept');
+      const clips = f.work().tracks.flatMap((t) => t.clips);
+      expect(clips.some((c) => c.id === 'original')).toBe(false);
+      const find = (id?: string) => clips.find((c) => c.id === id)?.range;
+      expect(find(good.createdMainClipIds[0])).toEqual({ startTick: 10000, endTick: 40000 });
+      expect(find(good.createdVoiceClipIds[0])).toEqual(find(good.createdMainClipIds[0]));
+      expect(find('next')?.startTick).toBe(40000);
+      expect(find('later')?.startTick).toBe(50000);
+      await f.host.dispatch({ type: 'undo' });
+      expect(f.manifest()).toBe(before);
+    } finally {
+      asr.mockRestore();
     }
   },
   60000,

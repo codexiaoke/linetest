@@ -82,6 +82,10 @@ const cardConditionsSchema = z.strictObject({
     .nullable()
     .optional(),
   exclusiveMainClipId: z.string().optional(),
+  /** 点击已换算成作品绝对刻度。审阅前目标被移动、裁短或切换候选时必须重新排布。 */
+  htmlTarget: z
+    .strictObject({ clipId: z.string(), range: TickRangeSchema, takeId: z.string() })
+    .optional(),
   /** 固化制卡时的视频指纹和原声登记；重开作品仍可核对来源、重新检查两轨空位。 */
   talkingHead: z
     .strictObject({

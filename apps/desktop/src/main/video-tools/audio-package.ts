@@ -4,27 +4,27 @@ import {
   BGM_PRESET_CATALOG,
   ClipSchema,
   EditProposalSchema,
+  type ProposedCommand,
+  type ResolvedTimeline,
   type TickRange,
-  type WorkCommand,
+  type WorkDocument,
 } from '@linetest/contracts';
 import { availableAudioTrack } from '../audio-track-planning.js';
 import { synthesizeBgmPreset } from '../bgm-synth.js';
 import { synthesizeSfxPreset } from '../sfx-synth.js';
 import type { WorkEditor } from '../work-editor.js';
 
-/** 底乐、微音效与闪避一键包装：待审 WAV 暂存随卡生命周期管理，接受前不登记素材。 */
-export function proposeAudioPackage(
-  editor: WorkEditor,
-  input: ReturnType<typeof AutoEditBranches.audio_package.input.parse>,
+type AudioPackageInput = ReturnType<typeof AutoEditBranches.audio_package.input.parse>;
+
+/** 同卡排布音频，按解析后的占用区间选轨。界面点击只铺到镜头结尾，不能把作品拖长。 */
+export function planAudioPackage(
+  work: WorkDocument,
+  clips: ResolvedTimeline['clips'],
+  input: Pick<AudioPackageInput, 'bgm' | 'sfx' | 'audioMix'>,
+  workEnd = clips.reduce((end, { range }) => Math.max(end, range.endTick), 0),
 ) {
-  if (input.supersedesCardId !== undefined) {
-    editor.resolveOpenCard(input.supersedesCardId, 'supersede');
-  }
-  const work = editor.repo.work;
-  const timeline = editor.domain.resolve(work);
-  const workEnd = timeline.clips.reduce((end, { range }) => Math.max(end, range.endTick), 0);
   const trackPlan = { ...work, tracks: [...work.tracks] };
-  const commands: WorkCommand[] = [];
+  const commands: ProposedCommand[] = [];
   const audioDrafts = new Map<string, Buffer>();
   const assetsByDigest = new Map<string, string>();
   function addAudio(
@@ -86,7 +86,7 @@ export function proposeAudioPackage(
     occupied.push({ trackId: track.id, range });
   }
 
-  const occupied: { trackId: string; range: TickRange }[] = [...timeline.clips];
+  const occupied: { trackId: string; range: TickRange }[] = [...clips];
   if (input.bgm) {
     const { presetId, trackId, loopToEnd, gainDb } = input.bgm;
     const music = synthesizeBgmPreset(presetId);
@@ -110,6 +110,20 @@ export function proposeAudioPackage(
     );
   }
   if (input.audioMix) commands.push({ type: 'set_audio_mix', audioMix: input.audioMix });
+  return { commands, audioDrafts };
+}
+
+/** 底乐、微音效与闪避一键包装：待审 WAV 暂存随卡生命周期管理，接受前不登记素材。 */
+export function proposeAudioPackage(editor: WorkEditor, input: AudioPackageInput) {
+  if (input.supersedesCardId !== undefined) {
+    editor.resolveOpenCard(input.supersedesCardId, 'supersede');
+  }
+  const work = editor.repo.work;
+  const { commands, audioDrafts } = planAudioPackage(
+    work,
+    editor.domain.resolve(work).clips,
+    input,
+  );
   return {
     card: editor.propose(EditProposalSchema.parse({ summary: input.summary, commands }), {
       audioDrafts,

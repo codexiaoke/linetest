@@ -1017,6 +1017,7 @@ export const VideoToolSchemas = {
       label: IdSchema,
       fileName: safeSceneFileName,
       runtime: CustomSceneRuntimeSchema.default('svg'),
+      clickSound: z.boolean().default(true).describe('TODO(负责人)'),
       code: z.string().min(1),
       props: z.record(z.string(), z.json()).default({}),
       ...optionalSupersedes,
@@ -1024,6 +1025,7 @@ export const VideoToolSchemas = {
     output: z.strictObject({
       stagingPath: StagingScenePathSchema,
       card: proposedCard.shape.card,
+      diagnostics: z.array(z.strictObject({ code: z.string(), message: z.string() })).optional(),
     }),
   },
   propose_narration: {

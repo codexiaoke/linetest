@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, unlinkSync } from 'node:fs';
 import {
+  ClipSchema,
   SceneBranches,
   EditProposalSchema,
   isPrincipleTemplateId,
@@ -8,6 +8,7 @@ import {
   validatePrincipleTemplateProps,
   VideoToolSchemas,
   type AnchorSpec,
+  type Clip,
   type ClipPayload,
   type ProposedCommand,
   type SceneTemplateId,
@@ -20,7 +21,13 @@ import { createFileAtomic } from '../atomic-fs.js';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { buildSceneTemplate } from '../scene-templates.js';
 import { auditWorkSceneTemplates } from '../template-versioning.js';
-import { discardUnownedStagingFiles, nextStagingPath, type ToolContext } from './tool-context.js';
+import { planHtmlScene } from './html-scene-proposal.js';
+import {
+  discardUnownedStagingFiles,
+  nextStagingPath,
+  takeCommands,
+  type ToolContext,
+} from './tool-context.js';
 
 /** 自定义画面与场景模板提案：先内存转译、静态门禁与试跑，通过后才写入暂存区并制卡。 */
 export async function proposeCustomSceneTool(
@@ -29,7 +36,7 @@ export async function proposeCustomSceneTool(
     | VideoToolInput<'propose_custom_scene'>
     | Extract<VideoToolInput<'propose_scene'>, { kind: 'template' }>,
 ) {
-  const { editor, inspector, request, work, take } = ctx;
+  const { editor, inspector, request, work } = ctx;
   const isTemplate = 'kind' in input;
   let sceneInput: unknown = input;
   let anchor: AnchorSpec | undefined;
@@ -95,21 +102,27 @@ export async function proposeCustomSceneTool(
     : p.trackId
       ? work.tracks.find((t) => t.id === p.trackId)
       : work.tracks.find((t) => t.kind === 'main');
+  const isHtml = p.runtime === 'html';
+  const clipId = p.clipId ?? randomUUID();
+  let targetClip: Clip | undefined;
   if (p.clipId) {
-    if (isTemplate) {
+    if (isTemplate || isHtml) {
+      const sceneKind = isHtml ? '界面复刻' : '模板';
       const targetTrack = work.tracks.find((t) => t.clips.some((c) => c.id === p.clipId));
-      const targetClip = targetTrack?.clips.find((c) => c.id === p.clipId);
+      targetClip = targetTrack?.clips.find((c) => c.id === p.clipId);
       if (!targetTrack || !targetClip) throw new Error('找不到目标片段：' + p.clipId);
       if (targetTrack.kind !== 'main' && targetTrack.kind !== 'overlay')
-        throw new Error('模板只能原位替换主画面轨或叠加轨上的片段');
+        throw new Error(sceneKind + '只能原位替换主画面轨或叠加轨上的片段');
       const clipLabel = targetClip.title
         ? `「${targetClip.title}」（${targetClip.id}）`
         : targetClip.id;
       if (targetClip.locks.locked)
-        throw new Error(`目标片段${clipLabel}已被定稿锁锁定，无法原位替换为模板，请先解锁后再操作`);
+        throw new Error(
+          `目标片段${clipLabel}已被定稿锁锁定，无法原位替换为${sceneKind}，请先解锁后再操作`,
+        );
       if (targetClip.locks.elementIds.length > 0)
         throw new Error(
-          `目标片段${clipLabel}包含定稿锁定元素（${targetClip.locks.elementIds.join('、')}），无法原位替换为模板，请先解锁后再操作`,
+          `目标片段${clipLabel}包含定稿锁定元素（${targetClip.locks.elementIds.join('、')}），无法原位替换为${sceneKind}，请先解锁后再操作`,
         );
       if (targetClip.takes.some((t) => t.id === p.takeId))
         throw new Error('目标片段已存在同名候选 ID：' + p.takeId);
@@ -120,13 +133,13 @@ export async function proposeCustomSceneTool(
   const startTick =
     p.startTick ?? track?.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0) ?? 0;
   const range = { startTick, endTick: startTick + (p.durationTicks ?? 300_000) };
-  if (isTemplate && !p.clipId && track) {
+  if ((isTemplate || isHtml) && !p.clipId && track) {
     const start = anchorStartTick ?? startTick;
-    editor.assertTemplateSlot(
+    editor.assertSceneSlot(
       track.id,
       { startTick: start, endTick: start + (p.durationTicks ?? 300_000) },
       work,
-      { anchored: !!anchor },
+      { anchored: !!anchor, isHtml },
     );
   }
   let stagingPath = nextStagingPath(editor, p.fileName);
@@ -134,6 +147,7 @@ export async function proposeCustomSceneTool(
   const height = work.aspectRatio === '9:16' ? 1920 : 1080;
   // 先在内存中执行 TS 转译、静态安全门禁、沙箱编译与试跑，失败直接返回明确错误而不写入垃圾文件。
   const transpiled = transpileCustomSceneSource(p.code, stagingPath, p.runtime);
+  const html = isHtml ? planHtmlScene(ctx, p, transpiled, clipId, range, targetClip) : undefined;
   if (p.runtime === 'svg') {
     evaluateCustomScene(transpiled, {
       frameIndex: 0,
@@ -185,57 +199,42 @@ export async function proposeCustomSceneTool(
       ...(resolvedTemplateId !== undefined ? { templateId: resolvedTemplateId } : {}),
       props: p.props,
     };
+    const commands: ProposedCommand[] = [];
     if (p.clipId) {
-      const { card } = take(
-        {
-          summary: p.summary,
-          clipId: p.clipId,
-          takeId: p.takeId,
-          label: p.label,
-          supersedesCardId: p.supersedesCardId,
-        },
-        payload,
-        [stagingPath],
-      );
-      return VideoToolSchemas.propose_custom_scene.output.parse({ stagingPath, card });
+      commands.push(...takeCommands(clipId, p.takeId, p.label, payload));
+    } else {
+      if (!track) throw new Error('目标轨道不存在');
+      commands.push({
+        type: 'add_clip',
+        trackId: track.id,
+        clip: ClipSchema.parse({
+          id: clipId,
+          title: p.clipTitle ?? p.label,
+          takes: [{ id: p.takeId, label: p.label, payload }],
+          activeTakeId: p.takeId,
+          range,
+          ...(anchor && { anchor }),
+        }),
+      });
     }
-    if (!track) throw new Error('目标轨道不存在');
-    const clipId = randomUUID();
+    if (html) commands.push(...html.commands);
     const card = editor.propose(
-      EditProposalSchema.parse({
-        summary: p.summary,
-        commands: [
-          {
-            type: 'add_clip',
-            trackId: track.id,
-            clip: {
-              id: clipId,
-              title: p.clipTitle ?? p.label,
-              takes: [{ id: p.takeId, label: p.label, payload }],
-              activeTakeId: p.takeId,
-              range,
-              ...(anchor && { anchor }),
-            },
-          },
-        ],
-        stagingScenePaths: [stagingPath],
-      }),
+      EditProposalSchema.parse({ summary: p.summary, commands, stagingScenePaths: [stagingPath] }),
       {
-        ...(isTemplate && (track.kind === 'main' || anchor) ? { exclusiveMainClipId: clipId } : {}),
+        ...(track && (isHtml || (isTemplate && (track.kind === 'main' || anchor)))
+          ? { exclusiveMainClipId: clipId }
+          : {}),
+        ...(html && { audioDrafts: html.audioDrafts, htmlTarget: html.target }),
         supersedesCardId: p.supersedesCardId,
       },
     );
-    return VideoToolSchemas.propose_custom_scene.output.parse({ stagingPath, card });
+    return VideoToolSchemas.propose_custom_scene.output.parse({
+      stagingPath,
+      card,
+      ...(html?.diagnostics.length && { diagnostics: html.diagnostics }),
+    });
   } catch (error) {
-    try {
-      const saved = editor.repo.index
-        .pendingCards()
-        .some((card) => card.stagingScenePaths.includes(stagingPath));
-      // 自动接受失败时仍可审阅已保存的卡，只有制卡失败才清理临时文件。
-      if (!saved && existsSync(fullPath)) unlinkSync(fullPath);
-    } catch {
-      // 清理失败时不掩盖原始错误。
-    }
+    discardUnownedStagingFiles(editor, [stagingPath], [fullPath]);
     throw error;
   }
 }

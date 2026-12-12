@@ -20,7 +20,7 @@ export function validateCustomScenePath(path: string): string {
 
 /**
  * 将作品内的自定义画面源文件（`.ts` / `.tsx` / `.js` / `.mjs`）转译为无类型纯 JS，
- * 并按目标运行时（svg / canvas2d / three）通过静态安全门禁与沙箱编译验证。
+ * 并按目标运行时（svg / html / canvas2d / three）通过静态安全门禁与沙箱编译验证。
  */
 export function transpileCustomSceneSource(
   raw: string,

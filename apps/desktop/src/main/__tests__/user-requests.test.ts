@@ -288,7 +288,7 @@ it.skipIf(!testFfmpeg)('只为等待同意的素材出卡，逐个调用原转�
   });
 });
 
-it('打开选择框时切换作品拒绝迟到结果，重开后可离线处理并如实提示', async () => {
+it('打开选择框时切换作品拒绝迟到结果，重开后仍可处理并把回执发给导演', async () => {
   const pending = analysisGate();
   const choose = vi.fn<() => Promise<string[]>>();
   await withMediaWork(
@@ -317,9 +317,12 @@ it('打开选择框时切换作品拒绝迟到结果，重开后可离线处理�
       await host.dispatch(response(id, 'decline'));
       await host.dispatch(response(id, 'decline'));
       expect(cards(host)[0]?.status).toBe('declined');
-      expect(host.getSnapshot().session.messages.filter((m) => m.role === 'system')).toMatchObject([
-        { items: [{ text: expect.stringContaining('智能体未连接') }] },
-      ]);
+      // 重开作品后连接尚未建立时，回执会先连接再发出，不再被丢弃。
+      await vi.waitFor(() =>
+        expect(
+          host.getSnapshot().session.messages.filter((m) => m.role === 'user').at(-1),
+        ).toMatchObject({ items: [{ text: '这次先不选素材。' }] }),
+      );
     },
     { chooseRequestFiles: choose },
   );

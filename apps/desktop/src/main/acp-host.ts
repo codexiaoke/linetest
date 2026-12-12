@@ -601,7 +601,8 @@ export class AcpHostManager {
 
   private sendNextReply() {
     if (!this.userReplies.length || this.prompting) return;
-    if (this.lifetime.signal.aborted || this.host.log.state.connection.status !== 'ready') {
+    // 未连接或握手中时由 prompt 负责建立连接；只有连接已失败或宿主已关闭才放弃发送。
+    if (this.lifetime.signal.aborted || this.host.log.state.connection.status === 'failed') {
       this.discardReplies();
       return;
     }

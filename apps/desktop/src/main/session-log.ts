@@ -7,6 +7,7 @@ import {
   type ModificationCard,
   type PlanItem,
   type ToolCallItem,
+  type UserRequestCard,
 } from '@linetest/contracts';
 import type { WorkIndexDb } from './work-index-db.js';
 
@@ -233,6 +234,24 @@ export class SessionLog {
     }
     if (this.activeTurnId && last.turnId !== this.activeTurnId) return undefined;
     return last;
+  }
+
+  /** 请求卡不挂起调用，直接追加到本轮消息，保留先前已收到的文本和工具活动。 */
+  appendUserRequest(card: UserRequestCard) {
+    const last = this.currentAgentMessage();
+    if (last) this.replace({ ...last, items: [...last.items, card] });
+    else this.add('agent', card);
+  }
+
+  /** 仅允许处理当前作品、当前对话中的请求，异步选择完成后也须重新定位最新消息。 */
+  userRequest(requestId: string) {
+    for (const message of this.state.messages) {
+      if (message.role !== 'agent') continue;
+      for (const item of message.items)
+        if (item.kind === 'user_request' && item.requestId === requestId)
+          return { message, card: item };
+    }
+    throw new Error('请求卡不存在或已失效');
   }
 
   chunk(kind: 'text' | 'thought', text: string, redact?: (value: string) => string) {

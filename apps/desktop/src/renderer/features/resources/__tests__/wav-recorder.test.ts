@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { bytesToBase64, encodeFloat32MonoToWav } from '../wav-recorder';
+import { bytesToBase64, encodeFloat32MonoToWav } from '../../../shared/media/wav-recorder';
 
 it('录制块依次写入带 RIFF/WAVE 头的单声道 PCM，裁剪越界幅值', () => {
   const bytes = encodeFloat32MonoToWav(

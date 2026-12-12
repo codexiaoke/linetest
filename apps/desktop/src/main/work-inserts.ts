@@ -72,8 +72,10 @@ function commitAudio(
   if (
     existing &&
     (existing.location.kind !== 'archived' || existing.location.path !== relativePath)
-  )
-    return editor.command(placement(existing.id));
+  ) {
+    editor.command(placement(existing.id));
+    return existing.id;
+  }
   const path = workPath(repo.directory, relativePath);
   const asset: AssetRecord = existing ?? {
     id: randomUUID(),
@@ -103,6 +105,7 @@ function commitAudio(
     if (created && repo.work === before) unlinkSync(path);
     throw error;
   }
+  return asset.id;
 }
 
 export function insertBgmPreset(
@@ -158,6 +161,21 @@ export function insertBgmPreset(
       return commands;
     },
   );
+}
+
+/** 请求卡只归档口播，复用同一套 WAV 校验、指纹去重与提交失败清理，不生成轨道或片段。 */
+export function saveRecordedVoiceAsset(editor: WorkEditor, wavBase64: string) {
+  const { wav, durationTicks } = decodeVoiceWav(wavBase64);
+  const digest = sha256(wav);
+  const assetId = commitAudio(
+    editor,
+    wav,
+    digest,
+    durationTicks,
+    `${VOICE_RECORDING_PREFIX}${digest.slice(0, 12)}.wav`,
+    () => [],
+  );
+  return { assetId, durationTicks };
 }
 
 /** 归档自录口播并入轨：绑定到已有旁白片段时保留仍匹配的词锚并按 ripple 重排，否则新建人声片段。 */

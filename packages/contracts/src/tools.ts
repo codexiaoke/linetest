@@ -9,7 +9,7 @@ import { AssetAnalysisStatusSchema, ShotSchema, StoredAudioAnalysisSchema } from
 import { VlogMontageOptionsSchema, VlogMontagePreviewSchema } from './vlog-montage.js';
 import { RecognitionEngineSchema, RecognitionWordSchema } from './recognition.js';
 import { CaptureClickSchema } from './capture.js';
-import { FrameImageSchema } from './acp.js';
+import { FrameImageSchema, UserRequestFields } from './acp.js';
 import { EditProposalSchema, ModificationCardSchema } from './commands.js';
 import { ExportPresetSchema } from './config.js';
 import {
@@ -795,6 +795,29 @@ const skillRequest = z
 
 /** 当前会话注册的全部核心工具。联合分支在宿主执行前严格校验。 */
 export const VideoToolSchemas = {
+  request_from_user: {
+    description:
+      '请用户完成只有本人能做的事，右侧会出现一张请求卡。kind=pick_files 请用户从电脑选素材（只进素材库，不入轨）；transcribe_consent 请用户同意把这些素材的音轨发到云端识别；record_voice 请用户录一段口播，script 作提词。发出后结束本轮回复，用户完成后会用新消息告诉你结果和素材 ID。',
+    input: z.discriminatedUnion('kind', [
+      z.strictObject({
+        kind: z.literal('pick_files'),
+        reason: UserRequestFields.reason,
+        accept: UserRequestFields.accept.optional(),
+        multiple: z.boolean().optional(),
+      }),
+      z.strictObject({
+        kind: z.literal('transcribe_consent'),
+        reason: UserRequestFields.reason,
+        assetIds: UserRequestFields.assetIds,
+      }),
+      z.strictObject({
+        kind: z.literal('record_voice'),
+        reason: UserRequestFields.reason,
+        script: UserRequestFields.script,
+      }),
+    ]),
+    output: z.strictObject({ requestId: IdSchema, status: z.literal('pending') }),
+  },
   get_work_outline: {
     description:
       '读取作品概况：画幅、帧率、成片主题、轨道与片段 ID、定稿锁、读音词典、待审卡数量和用户未处理的批注。includeAssets 为 true 时附上素材、配音配置与插件。开工前先调用。',

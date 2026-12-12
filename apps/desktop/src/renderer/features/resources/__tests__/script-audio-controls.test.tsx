@@ -5,7 +5,7 @@ import { ClipSchema, SpeechProfileSummarySchema } from '@linetest/contracts';
 import * as ui from '../../../shared/ui';
 import { PronunciationDialog } from '../PronunciationDialog';
 import { ScriptTab } from '../ScriptTab';
-import * as wavRecorder from '../wav-recorder';
+import * as wavRecorder from '../../../shared/media/wav-recorder';
 import { useNarrationTasks, type NarrationOptions } from '../useNarrationTasks';
 import { renderActions, resourceProps } from './resource-fixture';
 

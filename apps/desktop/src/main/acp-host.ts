@@ -239,6 +239,7 @@ export class AcpHostManager {
   private starting?: Promise<void>;
   private closing?: Promise<void>;
   private prompting = false;
+  private readonly userReplies: { text: string; references: PromptReference[] }[] = [];
   private acceptStreamUpdates = false;
   private replayingLoad = false;
   private primedGuide = false;
@@ -592,6 +593,39 @@ export class AcpHostManager {
     if (this.lifetime.signal.aborted) return Promise.resolve();
     return (this.starting ??= this.connect()).catch(() => {});
   }
+  /** 回执在卡片落库后入队。只向本连接发送，每轮收尾时取出下一条，绝不跨会话重发。 */
+  replyToUserRequest(text: string, references: PromptReference[]) {
+    this.userReplies.push({ text, references });
+    this.sendNextReply();
+  }
+
+  private sendNextReply() {
+    if (!this.userReplies.length || this.prompting) return;
+    if (this.lifetime.signal.aborted || this.host.log.state.connection.status !== 'ready') {
+      this.discardReplies();
+      return;
+    }
+    const next = this.userReplies.shift();
+    if (!next) return;
+    void this.prompt(next.text, undefined, next.references).catch((error: unknown) => {
+      if (this.lifetime.signal.aborted) return;
+      this.host.log.add('system', {
+        kind: 'text',
+        text: '请求卡已处理，回复导演失败。' + this.acpError(error, '发送失败').message,
+      });
+      this.sendNextReply();
+    });
+  }
+
+  private discardReplies() {
+    if (!this.userReplies.length) return;
+    this.userReplies.length = 0;
+    this.host.log.add('system', {
+      kind: 'text',
+      text: '智能体未连接，请求卡已处理，结果未发送给导演。',
+    });
+  }
+
   /** 连接就绪后再按当前作品解析引用，避免握手期间已删除的对象进入本轮消息。 */
   async prompt(text: string, selection?: CanvasSelectionContext, references?: PromptReference[]) {
     this.lifetime.signal.throwIfAborted();
@@ -690,6 +724,7 @@ export class AcpHostManager {
         this.promptAbort = undefined;
         this.selection = undefined;
         this.host.log.setPrompting(false);
+        this.sendNextReply();
       }
     }
   }
@@ -748,6 +783,7 @@ export class AcpHostManager {
   private async shutdown(failure?: Error) {
     this.lifetime.abort();
     try {
+      this.discardReplies();
       this.interactions.close();
     } finally {
       this.connection?.close();

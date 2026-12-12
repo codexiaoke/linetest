@@ -598,6 +598,7 @@ function ConversationPanel({
                           <ChatItemView
                             key={section.key}
                             item={section.item}
+                            assets={view.status === 'empty' ? [] : view.work.assets}
                             role="agent"
                             previewId={view.status === 'preview' ? view.cardId : undefined}
                             clipTitles={clipTitles}

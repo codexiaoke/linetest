@@ -48,6 +48,10 @@ type ToolHandlers = {
   [Name in VideoToolName]: (ctx: ToolContext, input: VideoToolInput<Name>) => unknown;
 };
 const TOOL_HANDLERS: ToolHandlers = {
+  request_from_user(ctx, input) {
+    if (!ctx.services.requestFromUser) throw new Error('当前会话不支持用户请求卡');
+    return ctx.services.requestFromUser(input);
+  },
   read_skill: readSkillTool,
   get_work_outline: getWorkOutlineTool,
   inspect_asset: inspectAssetTool,

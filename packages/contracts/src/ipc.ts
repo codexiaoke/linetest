@@ -845,6 +845,20 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     clipId: IdSchema.optional(),
     params: z.record(z.string(), z.json()).optional(),
   }),
+  /** 素材范围由宿主持有的请求卡决定，界面不能自带路径或改写同意名单。 */
+  z.discriminatedUnion('action', [
+    z.strictObject({
+      type: z.literal('user_request_response'),
+      requestId: IdSchema,
+      action: z.enum(['pick', 'consent', 'decline']),
+    }),
+    z.strictObject({
+      type: z.literal('user_request_response'),
+      requestId: IdSchema,
+      action: z.literal('recorded'),
+      wavBase64: z.string().min(1),
+    }),
+  ]),
   z.strictObject({
     type: z.literal('permission_response'),
     requestId: IdSchema,

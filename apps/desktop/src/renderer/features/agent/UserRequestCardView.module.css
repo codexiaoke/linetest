@@ -1,0 +1,34 @@
+.card,
+.card fieldset {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.files,
+.script {
+  background: var(--ui-raised);
+  border-radius: var(--ui-radius-control);
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+}
+.files {
+  list-style-position: inside;
+}
+.files li::marker {
+  color: var(--ui-accent);
+}
+.script {
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.75;
+}
+.result {
+  color: var(--ui-muted);
+  font-size: 12px;
+}

@@ -142,6 +142,38 @@ export const ClarificationCardSchema = z.strictObject({
     .refine((items) => new Set(items.map((item) => item.id)).size === items.length),
   status: z.enum(['pending', 'answered', 'cancelled']),
 });
+/** 导演工具和持久化请求卡共用的字段。云端同意逐项回传引用，不能超过单轮引用上限。 */
+export const UserRequestFields = {
+  reason: z.string().trim().min(1).max(200),
+  accept: z.array(z.enum(['video', 'audio', 'image'])).min(1),
+  assetIds: z
+    .array(referenceId)
+    .min(1)
+    .max(MAX_PROMPT_REFERENCES)
+    .refine((ids) => new Set(ids).size === ids.length, '请勿重复指定同一素材'),
+  script: z.string().max(2000).optional(),
+};
+
+/** 只有用户能完成的操作。请求随聊天记录保存，回合结束后仍可回答。 */
+export const UserRequestCardSchema = z.strictObject({
+  kind: z.literal('user_request'),
+  requestId: IdSchema,
+  reason: UserRequestFields.reason,
+  request: z.discriminatedUnion('type', [
+    z.strictObject({
+      type: z.literal('pick_files'),
+      accept: UserRequestFields.accept,
+      multiple: z.boolean(),
+    }),
+    z.strictObject({ type: z.literal('transcribe_consent'), assetIds: UserRequestFields.assetIds }),
+    z.strictObject({ type: z.literal('record_voice'), script: UserRequestFields.script }),
+  ]),
+  status: z.enum(['pending', 'done', 'declined']),
+  resultAssetIds: z.array(IdSchema).optional(),
+});
+/** 作品会话中的用户请求与处理结果。 */
+export type UserRequestCard = z.infer<typeof UserRequestCardSchema>;
+
 /** 模型、思考深度等由会话提供，选择值必须属于当前选项。 */
 export const SessionConfigItemSchema = z
   .strictObject({
@@ -192,6 +224,7 @@ export const ChatItemSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('modification'), card: ModificationCardSchema }),
   PermissionCardSchema,
   ClarificationCardSchema,
+  UserRequestCardSchema,
   SessionConfigItemSchema,
 ]);
 /** 会话中的一条有序消息，允许尚在流式填充的内容；可选时间戳与回合标记向后兼容旧库。 */

@@ -214,6 +214,9 @@ function videoTool(
 }
 
 it.each([
+  ['request_from_user', { kind: 'pick_files' }, '请你选素材', '请你选素材'],
+  ['request_from_user', { kind: 'record_voice' }, '请你录口播', '请你录口播'],
+  ['request_from_user', { kind: 'transcribe_consent' }, '请你确认云端识别', '请你确认云端识别'],
   ['inspect_clip', { path: 'scenes/test.ts' }, '读取自定义画面源码', '读取自定义画面源码'],
   ['propose_narration', { mode: 'synthesize' }, '合成旁白配音', '合成旁白配音'],
   ['propose_auto_edit', { kind: 'audio_package' }, '生成底乐与微音效提案', '提交底乐与微音效提案'],

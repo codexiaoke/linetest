@@ -105,7 +105,7 @@ const app = agent()
     const chars = coreTools.reduce(
       (sum, t) => sum + t.name.length + t.description.length + JSON.stringify(t.inputSchema).length, 0,
     );
-    if (coreTools.length !== 14 || chars > 13000) throw Error('核心工具清单超出预算：' + chars);
+    if (coreTools.length !== 15 || chars > 13000) throw Error('核心工具清单超出预算：' + chars);
     const old = await request('tools/call', { name: 'inspect_frames', arguments: {} }).catch(String);
     if (!String(old).includes('未知工具')) throw Error('旧工具名未返回未知工具');
     const invalid = await request('tools/call', {

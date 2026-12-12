@@ -1,6 +1,7 @@
 import { Disclosure, Select } from '../../shared/ui';
 import type { ChatItemViewModel } from './card-responses';
-import type { Send } from '../../shared/model';
+import { UserRequestCardView } from './UserRequestCardView';
+import type { Send, WorkView } from '../../shared/model';
 import { ChatMarkdown } from './ChatMarkdown';
 import s from './ChatCards.module.css';
 import { ClarificationCardView } from './ClarificationCardView';
@@ -29,6 +30,7 @@ export function ChatItemView({
   role = 'agent',
   send,
   previewId,
+  assets = [],
   clipTitles,
   batchAccepting = false,
 }: {
@@ -36,6 +38,7 @@ export function ChatItemView({
   role?: 'user' | 'agent' | 'system';
   send: Send;
   previewId: string | undefined;
+  assets?: WorkView['work']['assets'];
   clipTitles?: ReadonlyMap<string, string> | undefined;
   batchAccepting?: boolean;
 }) {
@@ -82,6 +85,8 @@ export function ChatItemView({
       return <ConfigSelect config={item} send={send} />;
     case 'clarification':
       return <ClarificationCardView item={item} send={send} />;
+    case 'user_request':
+      return <UserRequestCardView item={item} assets={assets} send={send} />;
     case 'permission':
       return <PermissionCardView item={item} send={send} />;
     case 'modification':

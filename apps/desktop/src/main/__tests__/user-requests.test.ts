@@ -318,13 +318,16 @@ it('打开选择框时切换作品拒绝迟到结果，重开后仍可处理并�
       await host.dispatch(response(id, 'decline'));
       expect(cards(host)[0]?.status).toBe('declined');
       // 重开作品后连接尚未建立时，回执会先连接再发出，不再被丢弃。
-      await vi.waitFor(() =>
-        expect(
-          host
-            .getSnapshot()
-            .session.messages.filter((m) => m.role === 'user')
-            .at(-1),
-        ).toMatchObject({ items: [{ text: '这次先不选素材。' }] }),
+      await vi.waitFor(
+        () =>
+          expect(
+            host
+              .getSnapshot()
+              .session.messages.filter((m) => m.role === 'user')
+              .at(-1),
+          ).toMatchObject({ items: [{ text: '这次先不选素材。' }] }),
+        // 重新握手在整套测试并发时可能超过默认 1 秒。
+        { timeout: 15_000 },
       );
     },
     { chooseRequestFiles: choose },

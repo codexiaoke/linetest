@@ -67,10 +67,9 @@ export function useDirectorComposer(reveal: () => void) {
       setManual((current) => current.filter((item) => promptReferenceKey(item) !== key));
       if (selectedKeys.has(key)) setHidden((current) => [...current, key]);
     },
-    // 已发出的选中项按手动移除处理，避免快照刷新后重复附到下一句。
+    // 时间轴选中项随选择状态保留，可继续引用到下一句；发送只清除本次实际发出的手动项。
     sent() {
       setManual((current) => current.filter((item) => !manual.includes(item)));
-      if (selectedKeys.size) setHidden((current) => [...current, ...selectedKeys]);
     },
   };
 }

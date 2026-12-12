@@ -2,6 +2,7 @@ import { readFileSync, existsSync, unlinkSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
 import {
   client,
   ndJsonStream,
@@ -17,6 +18,7 @@ import {
 } from '@agentclientprotocol/sdk';
 import {
   agentCacheKey,
+  VideoToolSchemas,
   type AgentPermissionMode,
   type AppConfig,
   type BuiltinDirectorConfig,
@@ -51,6 +53,9 @@ import { redactBuiltinText } from './builtin-director-redaction.js';
 import { normalizeSessionConfigs } from './agent-catalog-probe.js';
 import { isCodexAgent } from './agent-channel-catalog.js';
 import { builtInDirectorSkills, type DirectorSkillsLoader } from './skills-loader.js';
+
+const LINETEST_MCP_SERVER = 'linetest';
+const mcpToolSchema = z.object({ server: z.string(), tool: z.string() });
 
 /** 展开 ACP JSON-RPC RequestError 中的服务端详情，避免界面仅显示笼统的 Internal error。 */
 function formatAcpError(error: unknown, fallback: string): Error {
@@ -236,6 +241,8 @@ export class AcpHostManager {
   private sessionId?: string;
   private resolvedAgent?: PreferredAgent;
   private isCodex = false;
+  private readonly codexMcpCalls = new Map<string, z.infer<typeof mcpToolSchema>>();
+  private readonly codexPluginTools = new Set<string>();
   private codexModeRequest: Promise<SessionConfigOption[]> | undefined;
   private images = false;
   private options: SessionConfigOption[] = [];
@@ -328,12 +335,33 @@ export class AcpHostManager {
     if (this.resolvedAgent && normalized.length > 0)
       this.host.onConfigs?.(this.resolvedAgent, normalized);
   }
+  /** Codex 审批可能只带调用 ID。只信任本轮结构化输入，显式输入与已记录的服务或工具冲突时不放行。 */
+  private isLinetestTool(call: RequestPermissionRequest['toolCall']) {
+    const recorded = this.codexMcpCalls.get(call.toolCallId);
+    const input = call.rawInput == null ? recorded : mcpToolSchema.safeParse(call.rawInput).data;
+    if (input?.server !== LINETEST_MCP_SERVER) return false;
+    if (recorded && (recorded.server !== input.server || recorded.tool !== input.tool))
+      return false;
+    return Object.hasOwn(VideoToolSchemas, input.tool) || this.codexPluginTools.has(input.tool);
+  }
   private permission(req: RequestPermissionRequest, signal: AbortSignal) {
     this.assertSession(req.sessionId);
     const { decision, staging } = this.host.policy.permission(req.toolCall, this.isCodex);
     if (decision === 'confirm') return this.interactions.permission(req, signal);
     if (staging.length && req.options.some((option) => option.kind === 'allow_once'))
       this.nativeWrites.set(req.toolCall.toolCallId, staging);
+    // 宿主工具仍由工具桥校验并走修改卡流程，每次只准许本次调用，不让 Codex 记住授权。
+    if (decision === 'ask' && this.isCodex && this.isLinetestTool(req.toolCall)) {
+      const once =
+        req.options.find(
+          (o) =>
+            o.kind === 'allow_once' &&
+            o.optionId !== 'allow_session' &&
+            o.optionId !== 'allow_always',
+        ) ?? req.options.find((o) => o.optionId === 'allow_once');
+      if (!once) return this.interactions.permission(req, signal);
+      return { outcome: { outcome: 'selected' as const, optionId: once.optionId } };
+    }
     const mode = this.host.permissionMode?.() ?? 'approval_required';
     // 越界与清单路径仍由 AcpPolicy 硬拒绝（deny）；仅在 auto / full_access 下自动放行可审批项（ask）。
     if (decision === 'ask') {
@@ -436,12 +464,16 @@ export class AcpHostManager {
             u.content.text,
             key ? (text) => redactBuiltinText(text, key) : undefined,
           );
-        if (u.sessionUpdate === 'tool_call') {
+        if (u.sessionUpdate === 'tool_call' || u.sessionUpdate === 'tool_call_update') {
+          // 仅状态更新不覆盖原输入；新调用或替换输入失去身份时清除旧关联。
+          if (this.isCodex && (u.sessionUpdate === 'tool_call' || u.rawInput != null)) {
+            const input = mcpToolSchema.safeParse(u.rawInput).data;
+            if (input) this.codexMcpCalls.set(u.toolCallId, input);
+            else this.codexMcpCalls.delete(u.toolCallId);
+          }
           this.host.log.upsertToolCall(toToolCallPatch(u, key));
-        }
-        if (u.sessionUpdate === 'tool_call_update') {
-          this.host.log.upsertToolCall(toToolCallPatch(u, key));
-          if (u.status === 'completed') this.finishNative(u.toolCallId);
+          if (u.sessionUpdate === 'tool_call_update' && u.status === 'completed')
+            this.finishNative(u.toolCallId);
         }
         if (u.sessionUpdate === 'plan') {
           const entries = normalizePlanEntries(u.entries, key);
@@ -465,7 +497,7 @@ export class AcpHostManager {
       await (this.listening = this.bridge.listen());
       this.lifetime.signal.throwIfAborted();
       const mcp = {
-        name: 'linetest',
+        name: LINETEST_MCP_SERVER,
         command: electronNodeExecutable(),
         args: [host.bridgeEntry ?? fileURLToPath(new URL('./acp-bridge.js', import.meta.url))],
         env: [
@@ -477,6 +509,11 @@ export class AcpHostManager {
       const isPi =
         agent.id === 'pi' || /^pi-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
       this.isCodex = isCodexAgent(agent.id, agent.file);
+      // 与本次 ToolBridgeServer 注册快照一致，需要另行确认的生成工具不在 MCP 清单中。
+      if (this.isCodex) {
+        for (const tool of pluginTools)
+          if (!tool.requiresConfirmation) this.codexPluginTools.add(tool.name);
+      }
       const isClaude =
         agent.id === 'claude' ||
         /^claude-agent-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(basename(agent.file));
@@ -763,6 +800,7 @@ export class AcpHostManager {
         throw this.acpError(e, '智能体请求失败');
       } finally {
         this.acceptStreamUpdates = false;
+        this.codexMcpCalls.clear();
         this.host.log.finishTurn(turnOutcome);
       }
     } catch (e) {
@@ -842,6 +880,7 @@ export class AcpHostManager {
   }
   private async shutdown(failure?: Error) {
     this.lifetime.abort();
+    this.codexMcpCalls.clear();
     try {
       this.discardReplies();
       this.interactions.close();

@@ -44,7 +44,7 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
     event.preventDefault();
     const form = event.currentTarget;
     const text = String(new FormData(form).get('note') ?? '').trim();
-    if (!text || saving || !editable || clip?.locks.locked) return;
+    if (!text || saving || !editable) return;
     setSaving(true);
     try {
       if (
@@ -56,7 +56,8 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
               atTick: tick,
               text,
               status: 'open',
-              ...(clip && { clipId: clip.id }),
+              // 定稿后宿主拒绝关联该片段的批注，新的反馈只记在当前时间点。
+              ...(clip && !clip.locks.locked && { clipId: clip.id }),
             },
           }),
         )
@@ -84,22 +85,17 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
       </div>
       {section === 'notes' ? (
         <>
-          <form className={s.form} onSubmit={addNote}>
+          <form aria-label="添加批注" className={s.form} onSubmit={addNote}>
             <TextField
               name="note"
               required
               aria-label="批注内容"
               placeholder="在当前帧添加批注"
-              disabled={!editable || clip?.locks.locked || saving}
+              disabled={!editable || saving}
             />
             <div className={s.formActions}>
               <span>{timecode(tick)}</span>
-              <Button
-                variant="subtle"
-                size="xs"
-                type="submit"
-                disabled={!editable || clip?.locks.locked || saving}
-              >
+              <Button variant="subtle" size="xs" type="submit" disabled={!editable || saving}>
                 添加批注
               </Button>
             </div>
@@ -107,6 +103,7 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
           {!notes.length && <p>暂无批注</p>}
           {notes.map((note) => {
             const resolved = note.status === 'resolved';
+            const lockedNote = note.clipId !== undefined && locked.has(note.clipId);
             return (
               <article key={note.id} className={s.note} data-resolved={resolved}>
                 <div className={s.actions}>
@@ -131,7 +128,7 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
                     size="xs"
                     aria-pressed={resolved}
                     title={resolved ? '重新打开' : '标为已解决'}
-                    disabled={!editable || (note.clipId !== undefined && locked.has(note.clipId))}
+                    disabled={!editable || lockedNote}
                     onClick={() =>
                       void send(
                         command({
@@ -145,6 +142,7 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
                   </Button>
                 </div>
                 <p>{note.text}</p>
+                {lockedNote && <p>这段已定稿，批注暂时不能修改，可以新加一条。</p>}
               </article>
             );
           })}

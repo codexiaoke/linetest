@@ -1,0 +1,99 @@
+import { isValidElement, type ComponentProps } from 'react';
+import { jsxDEV } from 'react/jsx-dev-runtime';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it, vi } from 'vitest';
+import { buildElementClip, DirectorComposerContext } from '../../../shared/model';
+import { AssetsTab } from '../AssetsTab';
+import { AudioTab } from '../AudioTab';
+import { ComponentsTab } from '../ComponentsTab';
+import { EffectsTab } from '../EffectsTab';
+import { NotesTab } from '../NotesTab';
+import { ScriptTab } from '../ScriptTab';
+import { TransitionsTab } from '../TransitionsTab';
+import { resourceProps } from './resource-fixture';
+
+vi.mock('react/jsx-dev-runtime', { spy: true });
+vi.mock('../useAudioPreview', () => ({
+  useAudioPreview: () => ({
+    canPreviewAsset: true,
+    canPreviewPreset: true,
+    stop: vi.fn(),
+    togglePreset: vi.fn(),
+    toggleAsset: vi.fn(),
+  }),
+}));
+
+it.each([
+  ['素材', AssetsTab],
+  ['元素', ComponentsTab],
+  ['音频', AudioTab],
+  ['字幕', ScriptTab],
+  ['特效', EffectsTab],
+  ['转场', TransitionsTab],
+  ['批注', NotesTab],
+] as const)('%s 抽屉没有拖拽源，逐个点击按钮不发出剪辑命令', (name, Panel) => {
+  const props = resourceProps();
+  const clip = props.view.work.tracks[0]?.clips[0];
+  if (!clip) throw Error('缺少主画面');
+  const sentence = buildElementClip('narration', 0, 'sentence');
+  const assets = (['audio', 'video'] as const).map((kind) => ({
+    kind,
+    id: kind,
+    sha256: 'a'.repeat(64),
+    licenseStatus: 'owned' as const,
+    location: { kind: 'archived' as const, path: 'assets/' + kind },
+  }));
+  const { work, timeline } = props.view;
+  const view = {
+    ...props.view,
+    work: {
+      ...work,
+      assets,
+      tracks: work.tracks.map((t) => (t.kind === 'voice' ? { ...t, clips: [sentence] } : t)),
+      annotations: [{ id: 'note', atTick: 0, text: '开头再短一点', status: 'open' as const }],
+    },
+    timeline: {
+      ...timeline,
+      clips: [
+        ...timeline.clips,
+        {
+          clipId: sentence.id,
+          trackId: 'voice',
+          startFrame: 0,
+          endFrame: 96,
+          range: sentence.range,
+        },
+      ],
+    },
+  };
+  const api = { addReference: vi.fn(), setSelectionReferences: vi.fn() };
+  const factory = vi.mocked(jsxDEV).mockClear();
+  const html = renderToStaticMarkup(
+    <DirectorComposerContext value={api}>
+      <Panel {...props} view={view} clip={clip} onOpenCapture={vi.fn()} />
+    </DirectorComposerContext>,
+  );
+  expect(html).not.toMatch(/draggable="true"|role="slider"|role="switch"/);
+  let buttons = 0;
+  for (const { value } of factory.mock.results) {
+    if (!isValidElement<ComponentProps<'button'>>(value) || typeof value.type !== 'string')
+      continue;
+    expect(value.props.onDragStart).toBeUndefined();
+    if (value.type !== 'button') continue;
+    buttons++;
+    if (!value.props.disabled && value.props.onClick)
+      Reflect.apply(value.props.onClick, undefined, []);
+  }
+  expect(buttons).toBe(html.match(/<button\b/g)?.length ?? 0);
+  for (const [request] of props.send.mock.calls) {
+    // 审片反馈和素材授权是批注页保留的人工审校操作，均不改变剪辑。
+    if (name === '批注' && request.type === 'command') {
+      expect(['add_annotation', 'update_annotation', 'update_asset']).toContain(
+        request.command.type,
+      );
+    } else {
+      expect(['素材', '音频']).toContain(name);
+      expect(request).toStrictEqual({ type: 'import_asset' });
+    }
+  }
+});

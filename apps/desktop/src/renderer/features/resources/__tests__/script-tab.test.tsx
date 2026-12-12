@@ -1,30 +1,13 @@
 import { expect, it, vi } from 'vitest';
-import * as React from 'react';
-import { createMediaClip, DesktopRequestSchema, type AssetRecord } from '@linetest/contracts';
-import * as ui from '../../../shared/ui';
-import type { ResourcePanelProps } from '../ResourcePanel';
-import { NarrationEditor } from '../NarrationEditor';
-import { useNarrationTasks } from '../useNarrationTasks';
-import { ScriptTab as ScriptPanel } from '../ScriptTab';
-import { addClip } from '../clip-factory';
+import { createMediaClip, type AssetRecord } from '@linetest/contracts';
+import { buildElementClip, DirectorComposerContext } from '../../../shared/model';
+import { ScriptTab } from '../ScriptTab';
 import { renderActions, resourceProps } from './resource-fixture';
-
-vi.mock('react/jsx-dev-runtime', { spy: true });
-
-vi.mock('react', async (importOriginal) => {
-  const react = await importOriginal<typeof React>();
-  return { ...react, useState: vi.fn(react.useState) };
-});
-
-function ScriptTab(props: ResourcePanelProps) {
-  const tasks = useNarrationTasks(props.send, props.view.status === 'base');
-  return <ScriptPanel {...props} tasks={tasks} />;
-}
 
 function scriptProps() {
   const props = resourceProps();
   const makeLine = (id: string, start: number, text: string) => {
-    const clip = addClip('narration', 'voice', start, id).clip;
+    const clip = buildElementClip('narration', start, id);
     const payload = clip.takes[0]?.payload;
     if (payload?.kind !== 'narration') throw Error('缺少旁白');
     payload.text = text;
@@ -33,9 +16,9 @@ function scriptProps() {
   };
   const first = makeLine('first', 60000, '先取中点，再决定方向。');
   const second = makeLine('second', 300000, '下一句台词。');
-  const main = addClip('code_stepper', 'main', 60000, 'code').clip;
+  const main = buildElementClip('code_stepper', 60000, 'code');
   const overlay = {
-    ...addClip('callout_card', 'overlay', 0, 'card').clip,
+    ...buildElementClip('callout_card', 0, 'card'),
     anchor: { targetClipId: 'first', cueId: 'mid', offsetTicks: 2000 },
   };
   const tracks = [
@@ -91,89 +74,52 @@ it('跨人声轨串起字幕，保留原文，高亮当前句和局部词时间�
   expect(atBoundary?.[1]).toContain('aria-current="time"');
   expect(atBoundary?.[1]).not.toContain('代码步进');
 });
-it('空作品可在播放头添加首条纯文字字幕', () => {
-  const props = resourceProps();
-  const { html, click } = renderActions(<ScriptTab {...props} />);
+it('空作品只显示空态，不提供手动编辑', () => {
+  const { html } = renderActions(<ScriptTab {...resourceProps()} />);
   expect(html).toContain('暂无字幕');
-  click('新建字幕');
-  expect(props.send.mock.calls[0]?.[0]).toMatchObject({
-    command: { type: 'add_clip', trackId: 'voice', clip: { range: { startTick: 90000 } } },
-  });
+  expect(html).not.toContain('<button');
 });
 
-it('逐句及全部配音通过同一入口，全部配音按时间顺序等待上一句', async () => {
-  const props = scriptProps();
-  props.send.mockResolvedValue(true);
-  const draw = () => renderActions(<ScriptTab {...props} />);
-  draw().click('生成配音');
-  expect(props.send).toHaveBeenLastCalledWith({
-    type: 'generate_tts',
-    clipId: 'first',
-    retimeStrategy: 'ripple',
-  });
-  props.send.mockClear();
-  const { click } = draw();
-  click('全部配音');
-  click('生成配音');
-  expect(props.send).toHaveBeenCalledTimes(1);
-  await Promise.resolve();
-  expect(props.send.mock.calls.map(([r]) => r)).toEqual([
-    { type: 'generate_tts', clipId: 'first', retimeStrategy: 'ripple' },
-    { type: 'generate_tts', clipId: 'second', retimeStrategy: 'ripple' },
-  ]);
-  await draw().submit('字幕导出');
-  expect(props.send).toHaveBeenLastCalledWith({
-    type: 'export_subtitles',
-    format: 'srt',
-    bilingual: false,
-  });
-});
-it('已配音字幕可重配或转为纯字幕，无字幕时批量工具禁用', () => {
+it('双语字幕展示配音状态，点击跳转和引用分别定位原片段', () => {
   const props = scriptProps();
   const clip = props.view.work.tracks[0].clips[0];
   const payload = clip.takes[0]?.payload;
   if (payload?.kind !== 'narration') throw Error('缺少测试字幕');
   payload.assetId = 'voice-file';
-  const { html, click } = renderActions(<ScriptTab {...props} />);
+  payload.secondaryText = 'Next sentence.';
+  const api = { addReference: vi.fn(), setSelectionReferences: vi.fn() };
+  const { html, click } = renderActions(
+    <DirectorComposerContext value={api}>
+      <ScriptTab {...props} />
+    </DirectorComposerContext>,
+  );
   expect(html).toContain('已配音');
-  expect(html).toContain('改词');
-  const openEditor = vi.fn();
-  // 任务进度、配音选项和词典之后才是当前句编辑器。
-  const state = vi.mocked(React.useState);
-  for (const initial of [undefined, { retimeStrategy: 'ripple' }, false])
-    state.mockImplementationOnce(() => [initial, vi.fn()]);
-  state.mockImplementationOnce(() => [undefined, openEditor]);
-  renderActions(<ScriptTab {...props} />).click('改词');
-  expect(openEditor).toHaveBeenCalledWith({ clipId: 'first', takeId: 'first-a' });
-  click('重配');
-  expect(props.send).toHaveBeenCalledWith({
-    type: 'generate_tts',
+  expect(html).toContain('Next sentence.');
+  expect(html).not.toMatch(
+    /改词|重配|识别对齐|仅留字幕|录制口播|新建字幕|全部配音|读音词典|静音自动排时|导出字幕/,
+  );
+  click('00:05.000下一句台词。Next sentence.');
+  expect(props.select).toHaveBeenCalledExactlyOnceWith('second', 150);
+  click('引用字幕 下一句台词。');
+  expect(api.addReference).toHaveBeenCalledExactlyOnceWith({
+    kind: 'clip',
     clipId: 'second',
-    retimeStrategy: 'ripple',
+    label: payload.text,
   });
-  click('识别对齐');
-  expect(props.send).toHaveBeenLastCalledWith({
-    type: 'align_voice_asr',
-    clipId: 'second',
-    detectSilences: true,
-  });
-  click('仅留字幕');
-  expect(props.send).toHaveBeenLastCalledWith({
-    type: 'command',
-    command: {
-      type: 'edit_take',
-      clipId: clip.id,
-      takeId: clip.activeTakeId,
-      text: payload.text,
-      clearAudio: true,
-    },
-  });
-  const empty = renderActions(<ScriptTab {...resourceProps()} />);
-  expect(() => empty.click('全部配音')).toThrow();
-  expect(() => empty.click('静音自动排时')).toThrow();
+  expect(props.select).toHaveBeenCalledTimes(1);
+  expect(props.send).not.toHaveBeenCalled();
 });
 
-it('字幕区可点击已导入音频的识别对齐，定稿后禁用', () => {
+it('挂靠丢失时只解释原因，不显示内部标识', () => {
+  const props = scriptProps();
+  const unresolved = [{ clipId: 'lost-clip', targetClipId: 'lost-target', cueId: 'lost-cue' }];
+  const view = { ...props.view, timeline: { ...props.view.timeline, unresolved } };
+  const { html } = renderActions(<ScriptTab {...props} view={view} />);
+  expect(html).toContain('可以让导演重新对齐');
+  expect(html).not.toMatch(/lost-clip|lost-target|lost-cue/);
+});
+
+it('字幕区保留导入音频跳转，移除识别对齐', () => {
   const props = resourceProps();
   const asset: AssetRecord = {
     id: 'audio',
@@ -199,83 +145,8 @@ it('字幕区可点击已导入音频的识别对齐，定稿后禁用', () => {
   };
   const { html, click } = renderActions(<ScriptTab {...props} view={view} />);
   expect(html).toContain('导入的口播');
-  click('识别对齐');
-  expect(props.send).toHaveBeenCalledWith({
-    type: 'align_voice_asr',
-    clipId: clip.id,
-    detectSilences: true,
-  });
-  clip.locks.locked = true;
-  expect(() => renderActions(<ScriptTab {...props} view={view} />).click('识别对齐')).toThrow();
-});
-
-it('字幕样式修改只覆盖成片字幕样式，并派发静音排时和双语导出请求', async () => {
-  const props = scriptProps();
-  const select = vi.spyOn(ui, 'Select');
-  try {
-    const { html, click, submit } = renderActions(<ScriptTab {...props} />);
-    const style = select.mock.calls.find(([field]) => field['aria-label'] === '成片字幕风格');
-    expect(style?.[0].options).toContainEqual({ value: 'cinema', label: '影院高亮' });
-    style?.[0].onChange?.('cinema');
-    expect(props.send).toHaveBeenLastCalledWith({
-      type: 'command',
-      command: {
-        type: 'set_visual_theme',
-        visualTheme: { ...props.view.work.visualTheme, subtitleStyle: 'cinema' },
-      },
-    });
-    click('静音自动排时');
-    expect(props.send).toHaveBeenLastCalledWith({ type: 'apply_silent_pacing' });
-    expect(html).toContain('role="checkbox"');
-    expect(html).toContain('双语导出');
-    const fields = new FormData();
-    fields.set('bilingual', 'yes');
-    await submit('字幕导出', fields);
-    expect(props.send).toHaveBeenLastCalledWith({
-      type: 'export_subtitles',
-      format: 'srt',
-      bilingual: true,
-    });
-  } finally {
-    select.mockRestore();
-  }
-});
-
-it.each([
-  [' New translation ', 'New translation'],
-  [' ', ''],
-])('只修改双语副文时提交原候选编辑（%j）', async (draft, secondaryText) => {
-  const { send, view } = scriptProps();
-  const clip = view.work.tracks[0].clips[0];
-  const payload = clip.takes[0]?.payload;
-  if (payload?.kind !== 'narration') throw Error('缺少测试字幕');
-  payload.assetId = 'voice-file';
-  payload.secondaryText = 'Original translation';
-  const close = vi.fn();
-  send.mockResolvedValue(true);
-  const state = vi.mocked(React.useState);
-  try {
-    state.mockImplementationOnce(() => [payload.text, vi.fn()]);
-    state.mockImplementationOnce(() => [draft, vi.fn()]);
-    const { html, submit } = renderActions(
-      <NarrationEditor clip={clip} payload={payload} send={send} close={close} disabled={false} />,
-    );
-    expect(html).toContain('双语副文');
-    expect(html).toContain('**关键词**');
-    await submit('编辑字幕');
-  } finally {
-    state.mockClear();
-  }
-  const request = DesktopRequestSchema.parse(send.mock.lastCall?.[0]);
-  expect(request).toEqual({
-    type: 'command',
-    command: {
-      type: 'edit_take',
-      clipId: clip.id,
-      takeId: clip.activeTakeId,
-      text: payload.text,
-      secondaryText,
-    },
-  });
-  expect(close).toHaveBeenCalledOnce();
+  expect(html).not.toContain('识别对齐');
+  click('00:01.000导入的口播');
+  expect(props.select).toHaveBeenCalledExactlyOnceWith('imported', 30);
+  expect(props.send).not.toHaveBeenCalled();
 });

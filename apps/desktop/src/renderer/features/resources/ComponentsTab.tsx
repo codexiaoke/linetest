@@ -1,29 +1,17 @@
-import {
-  SCENE_TEMPLATE_CATALOG,
-  TICKS_PER_SECOND,
-  type SceneTemplateCategory,
-} from '@linetest/contracts';
+import { SCENE_TEMPLATE_CATALOG, type SceneTemplateCategory } from '@linetest/contracts';
 import {
   DashboardSpeed02Icon,
   FunctionIcon,
   MountainIcon,
   Orbit01Icon,
 } from '@hugeicons/core-free-icons';
-import { Button, Icon } from '../../shared/ui';
-import {
-  buildElementClip,
-  clearActiveTimelineDrag,
-  insertClipNonOverlapping,
-  writeTimelineDrag,
-  planClipInsertion,
-} from '../../shared/model';
-import { buildCosmicWidgetClip, CLIP_NAMES, insertionTrack, type ClipKind } from './clip-factory';
+import { Icon } from '../../shared/ui';
+import { ELEMENT_CLIP_NAMES, type ElementClipKind } from '../../shared/model';
+import { GalleryCard } from './GalleryCard';
 import { PrimitivePreviewIcon, SceneTemplatePreviewIcon } from './PrimitivePreviewIcon';
-import type { ResourcePanelProps } from './ResourcePanel';
-import { OnlineMediaPanel } from './OnlineMediaPanel';
 import s from './ComponentsTab.module.css';
 
-const ELEMENT_GROUPS: readonly { title: string; kinds: readonly ClipKind[] }[] = [
+const ELEMENT_GROUPS: readonly { title: string; kinds: readonly ElementClipKind[] }[] = [
   { title: '数据与对比', kinds: ['data_chart', 'compare_table', 'metric_hud'] },
   { title: '贴纸与叙事', kinds: ['mascot_badge', 'kanban_board'] },
   { title: '媒体与引用', kinds: ['quote_card', 'pip_frame', 'callout_card', 'narration'] },
@@ -40,12 +28,34 @@ const ELEMENT_GROUPS: readonly { title: string; kinds: readonly ClipKind[] }[] =
   },
 ];
 
-const DEFAULT_ELEMENT_DURATION = 4 * TICKS_PER_SECOND;
+const DESCRIPTIONS = {
+  data_chart: '呈现数值变化',
+  compare_table: '并排比较多项指标',
+  metric_hud: '突出关键数字',
+  mascot_badge: '用角色提示重点',
+  kanban_board: '分栏梳理故事线',
+  quote_card: '摘录原话与出处',
+  pip_frame: '在主画面中嵌入小窗',
+  callout_card: '标出讲解要点',
+  narration: '随台词显示文字',
+  code_stepper: '逐行高亮代码',
+  terminal_box: '展示命令与输出',
+  diagram_graph: '连线展示节点关系',
+  queue_track: '演示队列进出',
+  matrix_grid: '按行列展示数据',
+  math_formula: '排版数学表达式',
+};
+
 const COSMIC_WIDGETS = [
-  { id: 'wire_sphere', label: '线框球体', icon: Orbit01Icon },
-  { id: 'dial_gauge', label: '刻度仪表', icon: DashboardSpeed02Icon },
-  { id: 'terrain_peak', label: '地形山峰', icon: MountainIcon },
-  { id: 'formula_card', label: '科幻公式卡', icon: FunctionIcon },
+  { id: 'wire_sphere', description: '网格勾勒球面', label: '线框球体', icon: Orbit01Icon },
+  {
+    id: 'dial_gauge',
+    description: '用表盘呈现数值',
+    label: '刻度仪表',
+    icon: DashboardSpeed02Icon,
+  },
+  { id: 'terrain_peak', description: '用线条描绘起伏', label: '地形山峰', icon: MountainIcon },
+  { id: 'formula_card', description: '科技风公式面板', label: '科幻公式卡', icon: FunctionIcon },
 ] as const;
 
 const TEMPLATE_SECTIONS: readonly {
@@ -57,71 +67,28 @@ const TEMPLATE_SECTIONS: readonly {
   { category: 'overlay', title: '实拍透明包装' },
 ];
 
-/** 原语与字幕可点击或拖入时间轴，模板按类别在主画轨或叠加轨寻找空位。 */
-export function ComponentsTab({ view, tick, send, plugins }: ResourcePanelProps) {
-  const editable = view.status === 'base';
-  const main = view.work.tracks.find((track) => track.kind === 'main');
-  const overlay = view.work.tracks.find((track) => track.kind === 'overlay');
+/** 按表达用途展示原语和模板，与时间轴的选中状态无关。 */
+export function ComponentsTab() {
   return (
     <>
-      {editable && <OnlineMediaPanel plugins={plugins} send={send} />}
       {ELEMENT_GROUPS.map((group) => (
         <div key={group.title} className={s.section}>
           <h3>{group.title}</h3>
           <div className={s.library}>
-            {group.kinds.map((kind) => {
-              const track = insertionTrack(kind, view.work.tracks);
-              const tip =
-                kind === 'narration'
-                  ? track
-                    ? '点击或拖入时间轴添加纯文字字幕（可按需配音）'
-                    : '缺少适用轨道'
-                  : track
-                    ? '点击或拖入时间轴添加到' + track.title
-                    : '缺少适用轨道';
-              return (
-                <Button
-                  key={kind}
-                  className={s.primitive}
-                  data-kind={kind}
-                  draggable={editable && Boolean(track)}
-                  disabled={!editable || !track}
-                  title={tip}
-                  onDragStart={(e) => {
-                    if (!editable || !track) return;
-                    writeTimelineDrag(e.dataTransfer, {
-                      kind: 'primitive',
-                      clipKind: kind,
-                      preferredTrackKind: track.kind,
-                      durationTicks: DEFAULT_ELEMENT_DURATION,
-                    });
-                  }}
-                  onDragEnd={() => clearActiveTimelineDrag()}
-                  onClick={() =>
-                    track &&
-                    void insertClipNonOverlapping(
-                      view,
-                      send,
-                      track.kind,
-                      tick,
-                      DEFAULT_ELEMENT_DURATION,
-                      (resolvedStart) => buildElementClip(kind, resolvedStart, crypto.randomUUID()),
-                      track.id,
-                    )
-                  }
-                >
-                  <span className={s.sample}>
-                    <PrimitivePreviewIcon kind={kind} />
-                  </span>
-                  <span className={s.label}>{CLIP_NAMES[kind]}</span>
-                </Button>
-              );
-            })}
+            {group.kinds.map((kind) => (
+              <GalleryCard
+                key={kind}
+                kind={kind}
+                label={ELEMENT_CLIP_NAMES[kind]}
+                description={DESCRIPTIONS[kind]}
+              >
+                <PrimitivePreviewIcon kind={kind} />
+              </GalleryCard>
+            ))}
           </div>
         </div>
       ))}
       {TEMPLATE_SECTIONS.map((section) => {
-        const track = section.category === 'overlay' ? overlay : main;
         const templates = SCENE_TEMPLATE_CATALOG.filter(
           (template) => template.category === section.category,
         );
@@ -131,40 +98,15 @@ export function ComponentsTab({ view, tick, send, plugins }: ResourcePanelProps)
             <h3>{section.title}</h3>
             <div className={s.library}>
               {templates.map((template) => (
-                <Button
+                <GalleryCard
                   key={template.id}
-                  data-kind={template.id}
-                  className={s.primitive}
-                  disabled={!editable || !track}
-                  title={template.description}
-                  onClick={() => {
-                    if (!editable || !track) return;
-                    const plan = planClipInsertion(
-                      view,
-                      track.kind,
-                      tick,
-                      template.durationTicks,
-                      track.id,
-                    );
-                    void send({
-                      type: 'insert_scene_template',
-                      templateId: template.id,
-                      // 模板命令只接收已有轨道。全满时由宿主在首轨顺延，插入仍可一步撤销。
-                      startTick: plan.createTrack ? tick : plan.startTick,
-                      trackId: plan.createTrack ? track.id : plan.trackId,
-                    });
-                  }}
+                  kind={template.id}
+                  label={template.label}
+                  description={template.description}
+                  runtime={template.runtime === 'three' ? 'Three.js' : 'Canvas 2D'}
                 >
-                  <span className={s.sample}>
-                    <SceneTemplatePreviewIcon kind={template.id} />
-                  </span>
-                  <span className={s.label}>
-                    {template.label}
-                    <small className={s.runtime}>
-                      {template.runtime === 'three' ? 'Three.js' : 'Canvas 2D'}
-                    </small>
-                  </span>
-                </Button>
+                  <SceneTemplatePreviewIcon kind={template.id} />
+                </GalleryCard>
               ))}
             </div>
           </div>
@@ -174,29 +116,14 @@ export function ComponentsTab({ view, tick, send, plugins }: ResourcePanelProps)
         <h3>科幻原语</h3>
         <div className={s.library}>
           {COSMIC_WIDGETS.map((widget) => (
-            <Button
+            <GalleryCard
               key={widget.id}
-              data-kind={widget.id}
-              className={s.primitive}
-              disabled={!editable || !main}
-              onClick={() => {
-                if (!editable || !main) return;
-                void insertClipNonOverlapping(
-                  view,
-                  send,
-                  'main',
-                  tick,
-                  DEFAULT_ELEMENT_DURATION,
-                  (startTick) => buildCosmicWidgetClip(widget, startTick, DEFAULT_ELEMENT_DURATION),
-                  main.id,
-                );
-              }}
+              kind={widget.id}
+              label={widget.label}
+              description={widget.description}
             >
-              <span className={s.sample}>
-                <Icon icon={widget.icon} size={23} />
-              </span>
-              <span className={s.label}>{widget.label}</span>
-            </Button>
+              <Icon icon={widget.icon} size={23} />
+            </GalleryCard>
           ))}
         </div>
       </div>

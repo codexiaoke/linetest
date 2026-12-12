@@ -51,7 +51,9 @@ export function renderActions(element: ReactElement) {
         return fields;
       });
       try {
-        await Reflect.apply(form.props.onSubmit, undefined, [{ preventDefault: vi.fn() }]);
+        await Reflect.apply(form.props.onSubmit, undefined, [
+          { preventDefault: vi.fn(), currentTarget: { reset: vi.fn() } },
+        ]);
       } finally {
         formData.mockRestore();
       }

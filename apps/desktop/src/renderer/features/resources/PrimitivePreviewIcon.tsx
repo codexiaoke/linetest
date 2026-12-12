@@ -1,9 +1,8 @@
 import type { SceneTemplateId } from '@linetest/contracts';
-import type { EffectPresetKind, TRANSITIONS } from '../../shared/model';
-import type { ClipKind } from './clip-factory';
+import type { EffectPresetKind, ElementClipKind, TRANSITIONS } from '../../shared/model';
 
 /** 卡片上的矢量示意随工作台主题着色，不使用成片的色板或渲染器。 */
-export function PrimitivePreviewIcon({ kind }: { kind: ClipKind }) {
+export function PrimitivePreviewIcon({ kind }: { kind: ElementClipKind }) {
   return (
     <svg
       viewBox="0 0 88 38"

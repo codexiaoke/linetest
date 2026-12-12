@@ -320,7 +320,10 @@ it('打开选择框时切换作品拒绝迟到结果，重开后仍可处理并�
       // 重开作品后连接尚未建立时，回执会先连接再发出，不再被丢弃。
       await vi.waitFor(() =>
         expect(
-          host.getSnapshot().session.messages.filter((m) => m.role === 'user').at(-1),
+          host
+            .getSnapshot()
+            .session.messages.filter((m) => m.role === 'user')
+            .at(-1),
         ).toMatchObject({ items: [{ text: '这次先不选素材。' }] }),
       );
     },

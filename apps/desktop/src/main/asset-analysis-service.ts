@@ -49,7 +49,8 @@ interface Entry {
   result?: AssetUnderstanding;
   consent?: number;
 }
-const initialStatus = (asset: AssetRecord): AssetAnalysisStatus => ({
+/** 图片等无需后台分析的素材在分析队列建立前也可直接查询。 */
+export const initialAnalysisStatus = (asset: AssetRecord): AssetAnalysisStatus => ({
   status: analysisEligibility(asset) === 'skip' ? 'skipped' : 'queued',
   progress: 0,
   shotCount: 0,
@@ -164,7 +165,11 @@ export class AssetAnalysisService {
     }
     for (const asset of assets) {
       if (this.entries.has(asset.id)) continue;
-      const entry: Entry = { asset, lifetime: new AbortController(), status: initialStatus(asset) };
+      const entry: Entry = {
+        asset,
+        lifetime: new AbortController(),
+        status: initialAnalysisStatus(asset),
+      };
       this.entries.set(asset.id, entry);
       if (entry.status.status === 'queued') this.pending.set(entry, 'load');
     }

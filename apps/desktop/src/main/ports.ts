@@ -49,6 +49,11 @@ export interface FrameInspectorPort {
     signal: AbortSignal,
     workDirectory?: string,
   ): Promise<ReturnType<typeof PreviewBranches.frames.output.parse>>;
+  /** 将已核验的静态图片转成白底 JPEG，宽高仍为原图像素。 */
+  inspectImage?(
+    bytes: Uint8Array,
+    signal: AbortSignal,
+  ): Promise<{ width: number; height: number; data: string }>;
   /** 可选：在离屏浏览器中对 Canvas 2D / Three.js 暂存脚本做真实单帧冒烟渲染校验。 */
   smokeRenderSurface?: (
     surface: FrameSurface,

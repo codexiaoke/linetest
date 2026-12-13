@@ -1,5 +1,7 @@
-import type { VideoToolInput } from '@linetest/contracts';
+import type { AssetRecord, VideoToolInput } from '@linetest/contracts';
 import { normalizeTranscriptText, TICKS_PER_SECOND, VideoToolSchemas } from '@linetest/contracts';
+import { initialAnalysisStatus } from '../asset-analysis-service.js';
+import { readAssetBytes } from '../asset-ingest.js';
 import { awaitToolJob, type ToolContext } from './tool-context.js';
 
 /** 查询只使用已经完成的分析，不等待后台队列。宿主文件名与缓存位置均不进入返回值。 */
@@ -7,6 +9,7 @@ export async function inspectAssetTool(ctx: ToolContext, input: VideoToolInput<'
   const { assetId, include, frameAtSec } = input;
   const service = ctx.services.analysis;
   const asset = ctx.work.assets.find((a) => a.id === assetId);
+  if (asset?.kind === 'image') return inspectImageAsset(ctx, asset);
   if (!asset || !service)
     throw new Error(
       '找不到这个素材，或素材分析服务还没准备好。先用 get_work_outline（includeAssets: true）确认素材 ID。',
@@ -63,6 +66,32 @@ export async function inspectAssetTool(ctx: ToolContext, input: VideoToolInput<'
             ),
           }
         : transcript,
+  });
+}
+
+// 静态图没有时间轴，跳过分析、重试和视频取帧，直接按登记指纹读取。
+async function inspectImageAsset(ctx: ToolContext, asset: AssetRecord) {
+  const job = ctx.queue.enqueue(
+    { kind: 'inspect_frames', title: '查看图片素材' },
+    async (signal) => {
+      if (!ctx.inspector.inspectImage) throw new Error('离屏图片解码尚未接通');
+      try {
+        const { bytes, mimeType } = await readAssetBytes(ctx.editor.repo.directory, asset, signal);
+        if (!mimeType.startsWith('image/')) throw new Error('素材格式不匹配');
+        return await ctx.inspector.inspectImage(bytes, signal);
+      } catch {
+        signal.throwIfAborted();
+        // 磁盘错误可能包含宿主路径，不能原样返回给导演。
+        throw new Error('无法读取图片，请检查原件是否损坏或已更换');
+      }
+    },
+  );
+  const { width, height, data } = await awaitToolJob(ctx, job);
+  return VideoToolSchemas.inspect_asset.output.parse({
+    assetId: asset.id,
+    analysis: ctx.services.analysis?.status(asset.id) ?? initialAnalysisStatus(asset),
+    image: { mimeType: 'image/jpeg', data },
+    imageSize: { width, height },
   });
 }
 

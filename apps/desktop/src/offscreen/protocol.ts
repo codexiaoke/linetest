@@ -47,6 +47,8 @@ export interface OffscreenControls {
     surfaces: readonly SurfaceSlotDescriptor[],
     waitForPaint?: boolean,
   ): Promise<boolean>;
+  /** 解码宿主已核验的图片，返回原图像素尺寸和长边不超过 2000 像素的 JPEG。 */
+  inspectImage(bytes: Uint8Array): Promise<{ width: number; height: number; data: string }>;
   /** 预先注入作品内已登记的图片或 3D 模型字节，供离屏 Canvas 2D / Three.js 离线读取。 */
   loadSurfaceAsset(assetId: string, mimeType: string, bytesBase64: string): Promise<void>;
   /** 在离屏页内复用持久化 SurfaceHost 渲染单帧 Canvas 2D / Three.js 无损 PNG。 */

@@ -653,6 +653,28 @@ async function decodeVideoFrame(assetId: string, seconds: number) {
   return { dataUrl: canvas.toDataURL('image/png'), widthPx, heightPx };
 }
 
+/** 单独绘制到白底，保留原图宽高供导演换算坐标。图片解码、缩放和压缩均不阻塞主进程。 */
+async function inspectImage(bytes: Uint8Array<ArrayBuffer>) {
+  const bitmap = await createImageBitmap(new Blob([bytes]));
+  try {
+    const { width, height } = bitmap;
+    const scale = Math.min(1, 2000 / Math.max(width, height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('无法创建图片画布');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const url = canvas.toDataURL('image/jpeg', 0.9);
+    return { width, height, data: url.slice('data:image/jpeg;base64,'.length) };
+  } finally {
+    bitmap.close();
+  }
+}
+
 const surfaceAssets = new Map<string, { mimeType: string; bytes: Uint8Array }>();
 let surfaceHost: SurfaceHost | undefined;
 
@@ -702,6 +724,7 @@ window.__linetestOffscreen = {
   prepareSceneFrame,
   commitPreparedScene,
   renderSceneWithSurfaces,
+  inspectImage,
   loadSurfaceAsset,
   renderSurfaceFrame,
   loadVideoAsset,

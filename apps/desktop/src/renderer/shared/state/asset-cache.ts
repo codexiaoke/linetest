@@ -18,7 +18,7 @@ export class AssetContent {
   private original?: Promise<Blob>;
   private picture?: Promise<{ image: string; widthPx: number; heightPx: number }>;
   private decoded?: Promise<AudioBuffer>;
-  private peaks?: Promise<readonly number[]>;
+  private peaks?: Promise<ReturnType<typeof audioPeaks>>;
 
   constructor(
     readonly assetId: string,

@@ -1,3 +1,4 @@
+import { userError } from '../../shared/model';
 import { useContext, useEffect, useState } from 'react';
 import type { CaptureWindow } from '@linetest/contracts';
 import { CaptureBridgeContext } from '../../shared/state';
@@ -23,7 +24,7 @@ export function useCaptureWindows() {
         if (active)
           setList({
             status: 'error',
-            message: error instanceof Error ? error.message : String(error),
+            message: userError(error),
           });
       }
     }

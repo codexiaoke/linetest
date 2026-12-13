@@ -36,6 +36,14 @@ export function tickFrame(tick: number, fps: RationalFps) {
       (BigInt(TICKS_PER_SECOND) * BigInt(fps.denominator)),
   );
 }
+/** 素材卡按整秒显示时长，监看和时间轴仍用精确时间码。 */
+export function assetDuration(ticks: number) {
+  const seconds = Math.floor(ticks / TICKS_PER_SECOND);
+  const minutes = Math.floor(seconds / 60);
+  const hours = Math.floor(minutes / 60);
+  const prefix = hours ? hours + ':' + String(minutes % 60).padStart(2, '0') : String(minutes);
+  return prefix + ':' + String(seconds % 60).padStart(2, '0');
+}
 export function timecode(tick: number) {
   const ms = Math.floor((tick * 1000) / TICKS_PER_SECOND);
   return (

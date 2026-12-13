@@ -6,7 +6,7 @@ import {
   type DesktopUpdatePrefs,
 } from '@linetest/contracts';
 import { Download01Icon, RefreshIcon } from '@hugeicons/core-free-icons';
-import type { Send } from '../../shared/model';
+import { userError, type Send } from '../../shared/model';
 import { Badge, Button, FieldLabel, Icon, Select, Switch, TextField } from '../../shared/ui';
 import g from './GeneralSettings.module.css';
 import s from './SettingsPage.module.css';
@@ -127,7 +127,7 @@ export function UpdateSettings({
       {state.status === 'available' && <AvailableUpdate state={state} send={send} />}
       {state.status === 'error' && !isChecking && (
         <p className={g.notice} data-tone="danger" role="alert">
-          {state.message}
+          {userError(state.message, '暂时无法检查更新。')}
         </p>
       )}
     </section>

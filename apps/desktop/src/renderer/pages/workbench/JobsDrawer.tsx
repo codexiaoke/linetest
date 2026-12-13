@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { FolderOpenIcon } from '@hugeicons/core-free-icons';
 import type { JobRecord, WorkbenchSnapshot } from '@linetest/contracts';
 import { Badge, Button, Dialog, Icon, ProgressBar, SegmentedControl } from '../../shared/ui';
-import type { Send } from '../../shared/model';
+import { userError, type Send } from '../../shared/model';
 import styles from './JobsDrawer.module.css';
 
 type JobFilter = 'all' | 'export' | 'other';
@@ -136,7 +136,7 @@ export function JobsDrawer({
 
                 {job.state.status === 'failed' && (
                   <p className={styles.errorText} role="alert">
-                    {job.state.message}
+                    {userError(job.state.message, '任务失败，请重试。')}
                   </p>
                 )}
 

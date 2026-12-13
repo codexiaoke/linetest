@@ -5,7 +5,7 @@ import {
   type ProjectedWork,
 } from '@linetest/scene-runtime';
 import type { WorkView } from '../../shared/model';
-/** 同一作品异步重算画面期间保留上一帧已就绪缓存，避免试看或调参切换瞬间闪白及取消中的 iframe 导航竞态。 */
+/** 场景只属于生成它的作品投影。接受修改后，旧场景的暂存路径不能交给正式作品的源码桥。 */
 export function usePreparedScenes(
   work: ProjectedWork,
   timeline: WorkView['timeline'],
@@ -33,5 +33,5 @@ export function usePreparedScenes(
       version.current = current + 1;
     };
   }, [work, timeline, report]);
-  return result?.work.metadata.id === work.metadata.id ? result : undefined;
+  return result?.work === work && result.timeline === timeline ? result : undefined;
 }

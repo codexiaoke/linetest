@@ -264,12 +264,13 @@ it.each([true, false])('悬停和多选定稿只修改锁，当前锁定 %s', (l
   });
 });
 
-it('空时间轴提示引导到导演', () => {
+it.each([false, true])('空时间轴按对话状态提示（有消息 %s）', (hasMessages) => {
   const { view } = fixture('base');
   if (view.status === 'empty') throw Error('缺少作品');
   const tracks = view.work.tracks.map((t) => ({ ...t, clips: [] }));
   const html = renderToStaticMarkup(
     <TimelinePanel
+      hasMessages={hasMessages}
       view={{ ...view, work: { ...view.work, tracks }, timeline: { clips: [], unresolved: [] } }}
       clip={undefined}
       tick={0}
@@ -281,6 +282,8 @@ it('空时间轴提示引导到导演', () => {
     />,
   );
   expect(html).toContain(
-    '时间轴还是空的。在右侧告诉导演你想做什么，比如“把这几段海边素材剪成 30 秒 Vlog”。',
+    hasMessages
+      ? '导演做好的修改，接受后会出现在这里。'
+      : '时间轴还是空的。在右侧告诉导演你想做什么，比如“把这几段海边素材剪成 30 秒 Vlog”。',
   );
 });

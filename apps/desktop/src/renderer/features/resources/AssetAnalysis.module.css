@@ -28,11 +28,15 @@
 .badge button[data-size='xs'] {
   min-height: 22px;
   line-height: 1.4;
-  text-wrap: balance;
+  padding-inline: 3px;
   max-width: 100%;
   height: auto;
-  white-space: normal;
   text-align: start;
+}
+.badge button > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .detail,
 .results {

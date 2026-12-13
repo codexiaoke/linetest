@@ -136,6 +136,7 @@ function ClipMetaPopover({
 }
 
 interface Props {
+  hasMessages?: boolean;
   audition: Audition;
   toggleAudition: (id: string, field: 'muted' | 'solo') => void;
   view: WorkView;
@@ -187,6 +188,7 @@ function clipReference(clip: ClipView) {
 
 /** 时间轴仅用于审片、引用和定稿。试听与选区不进入作品历史。 */
 export function TimelinePanel({
+  hasMessages = false,
   view,
   clip,
   tick,
@@ -319,6 +321,18 @@ export function TimelinePanel({
       pendingScroll.current = null;
     }
   }, [zoom]);
+
+  // 按轨道实际宽度判断接缝两边能否容纳文字，覆盖窗口缩放和侧栏收放。
+  const [surfaceWidth, setSurfaceWidth] = useState(0);
+  useLayoutEffect(() => {
+    const el = surface.current;
+    if (!el || !view.work.transitions.length) return;
+    const measure = () => setSurfaceWidth(el.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [view.work.transitions.length]);
 
   // 时间轴区域支持 ⌘/Ctrl/Option + 滚轮与触控板双指捏合缩放，以指针所在时间点为锚点保持不漂移。
   useEffect(() => {
@@ -589,9 +603,6 @@ export function TimelinePanel({
                         : undefined;
                     const clipAsset = rawAsset?.kind === 'audio' ? rawAsset : undefined;
                     const isSelected = selectedIds.has(c.id);
-                    const hasRoom =
-                      t !== undefined &&
-                      ((t.range.endTick - t.range.startTick) / span) * zoom >= 0.09;
                     return (
                       t && (
                         <ClipStrip
@@ -605,8 +616,8 @@ export function TimelinePanel({
                           anchorLost={view.timeline.unresolved.some((u) => u.clipId === c.id)}
                           editable={baseEditable}
                           selected={isSelected}
-                          hasIncomingTransition={hasRoom && transitionEdges.incoming.has(c.id)}
-                          hasOutgoingTransition={hasRoom && transitionEdges.outgoing.has(c.id)}
+                          hasIncomingTransition={transitionEdges.incoming.has(c.id)}
+                          hasOutgoingTransition={transitionEdges.outgoing.has(c.id)}
                           select={handleSelectClip}
                           onContextMenuClip={(target, e) =>
                             setContextMenu({ id: target.id, x: e.clientX, y: e.clientY })
@@ -620,6 +631,16 @@ export function TimelinePanel({
                     const from = timings.get(t.fromClipId);
                     const to = timings.get(t.toClipId);
                     if (to?.trackId !== track.id) return null;
+                    const compact =
+                      !from ||
+                      (surfaceWidth > 0 &&
+                        (Math.min(
+                          from.range.endTick - from.range.startTick,
+                          to.range.endTick - to.range.startTick,
+                        ) *
+                          surfaceWidth) /
+                          span <
+                          140);
                     const seamTick = from
                       ? Math.round((from.range.endTick + to.range.startTick) / 2)
                       : to.range.startTick;
@@ -628,6 +649,7 @@ export function TimelinePanel({
                         role="img"
                         key={t.id}
                         className={s.transition}
+                        data-compact={compact || undefined}
                         data-transition-id={t.id}
                         data-transition-kind={t.kind}
                         aria-label={'转场：' + TRANSITIONS[t.kind]}
@@ -635,7 +657,7 @@ export function TimelinePanel({
                         style={{ left: (100 * seamTick) / span + '%' }}
                       >
                         <TransitionGlyph kind={t.kind} />
-                        <span>{TRANSITIONS[t.kind]}</span>
+                        {!compact && <span>{TRANSITIONS[t.kind]}</span>}
                       </span>
                     );
                   })}
@@ -644,7 +666,9 @@ export function TimelinePanel({
             })}
             {!allClipMap.size && (
               <p className={s.empty}>
-                时间轴还是空的。在右侧告诉导演你想做什么，比如“把这几段海边素材剪成 30 秒 Vlog”。
+                {hasMessages
+                  ? '导演做好的修改，接受后会出现在这里。'
+                  : '时间轴还是空的。在右侧告诉导演你想做什么，比如“把这几段海边素材剪成 30 秒 Vlog”。'}
               </p>
             )}
             {marquee && (

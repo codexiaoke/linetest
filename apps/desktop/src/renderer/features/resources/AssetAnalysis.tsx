@@ -6,7 +6,7 @@ import type {
   AssetUnderstandingDetail,
   ShotComposition,
 } from '@linetest/contracts';
-import { timecode } from '../../shared/model';
+import { userError, timecode } from '../../shared/model';
 import { Button, Icon, ProgressBar, Switch } from '../../shared/ui';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { TranscriptLines } from './AssetTranscript';
@@ -64,8 +64,14 @@ export function AssetAnalysisBadge({
         ? analysis.shotCount + ' 个镜头 · '
         : '';
     content = (
-      <Button size="xs" variant="subtle" aria-expanded={expanded} onClick={toggle}>
-        {prefix + suffix}
+      <Button
+        size="xs"
+        variant="subtle"
+        title={prefix + suffix}
+        aria-expanded={expanded}
+        onClick={toggle}
+      >
+        <span>{prefix + suffix}</span>
       </Button>
     );
   } else if (status === 'queued') content = '排队分析';
@@ -82,7 +88,7 @@ export function AssetAnalysisBadge({
     content = (
       <>
         {content}
-        {analysis.error}{' '}
+        {userError(analysis.error, '分析失败，请重试。')}{' '}
         <Button
           size="xs"
           onClick={() => void send({ type: 'retry_asset_analysis', assetId: asset.id })}
@@ -246,7 +252,8 @@ function AssetDetailContent({
       )}
       {status === 'failed' && (
         <p>
-          {transcript.status === 'failed' ? transcript.error : '转写失败'} {retry}
+          {transcript.status === 'failed' ? userError(transcript.error, '转写失败') : '转写失败'}{' '}
+          {retry}
         </p>
       )}
       {status === 'no_audio' && <p>无声音</p>}

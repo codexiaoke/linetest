@@ -1,3 +1,4 @@
+import { userError } from '../model';
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { AssetRecord, CaptureEvents, DesktopBridgeApi } from '@linetest/contracts';
 
@@ -24,15 +25,7 @@ export class CaptureBridge {
     try {
       return await this.api.listCaptureWindows();
     } catch (error) {
-      // Electron 包装 IPC 异常，原生进程失败时还会在诊断前附上启动命令。
-      const message = error instanceof Error ? error.message : String(error);
-      throw new Error(
-        message
-          .replace(/^Error invoking remote method 'workbench:capture-windows': (?:Error: )?/, '')
-          .replace(/^Command failed:[^\n]*\n(?=\S)/, '')
-          .trim(),
-        { cause: error },
-      );
+      throw new Error(userError(error, '无法列出窗口，请检查录屏权限。'), { cause: error });
     }
   }
 

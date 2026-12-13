@@ -1,10 +1,12 @@
 import { Button, Checkbox, FieldLabel, Select, TextField } from '../../shared/ui';
 import { useState } from 'react';
-import type { Send } from '../../shared/model';
-import { clarificationResponse, type Question } from './card-responses';
+import { userError, type Send } from '../../shared/model';
+import { clarificationResponse, clarificationText, type Question } from './card-responses';
 import { primitives as s } from '../../shared/styles';
 export function ClarificationCardView({ item, send }: { item: Question; send: Send }) {
   const [validation, setValidation] = useState('');
+  const prompt = clarificationText(item.prompt);
+  const selected = item.selectedLabels?.map(clarificationText).join('、');
   const pending = item.status === 'pending';
   return (
     <form
@@ -16,42 +18,51 @@ export function ClarificationCardView({ item, send }: { item: Question; send: Se
           setValidation('');
           void send(request);
         } catch (error) {
-          setValidation(error instanceof Error ? error.message : String(error));
+          setValidation(userError(error));
         }
       }}
     >
-      <h4>澄清表单</h4>
-      <p>{item.prompt}</p>
+      <h4>导演想问你</h4>
+      {prompt && <p>{prompt}</p>}
       {pending ? (
         <>
+          <small>回答后导演会接着做</small>
           <fieldset className={s.form}>
             {item.fields.map((f) => (
               <div key={f.id}>
                 {f.kind === 'multiple_choice' ? (
                   <fieldset>
                     <legend>
-                      {f.label}
+                      {clarificationText(f.label)}
                       {f.required ? ' *' : ''}
                     </legend>
                     {f.options.map((o) => (
-                      <Checkbox key={o.id} name={f.id} value={o.id} label={o.label} />
+                      <Checkbox
+                        key={o.id}
+                        name={f.id}
+                        value={o.id}
+                        label={clarificationText(o.label)}
+                      />
                     ))}
                   </fieldset>
                 ) : (
                   <FieldLabel>
-                    {f.label}
+                    {clarificationText(f.label)}
                     {f.required ? ' *' : ''}
                     {f.kind === 'text' ? (
                       <TextField name={f.id} required={f.required} />
                     ) : (
                       <Select
-                        aria-label={f.label}
+                        aria-label={clarificationText(f.label)}
                         name={f.id}
                         defaultValue=""
                         required={f.required}
                         options={[
                           { value: '', label: '请选择' },
-                          ...f.options.map((o) => ({ value: o.id, label: o.label })),
+                          ...f.options.map((o) => ({
+                            value: o.id,
+                            label: clarificationText(o.label),
+                          })),
                         ]}
                       />
                     )}
@@ -66,12 +77,14 @@ export function ClarificationCardView({ item, send }: { item: Question; send: Se
               提交回答
             </Button>
             <Button type="button" onClick={() => void send(clarificationResponse(item, null))}>
-              取消
+              先不回答
             </Button>
           </div>
         </>
       ) : (
-        <small>{item.status === 'answered' ? '已回答' : '已取消'}</small>
+        <small>
+          {item.status === 'answered' ? '已回答' + (selected ? '：' + selected : '') : '已取消'}
+        </small>
       )}
     </form>
   );

@@ -36,7 +36,7 @@ it.each(['image', 'video'] as const)('登记的 %s 显示真实时长，音频�
   } as const;
   const view = { ...props.view, work: { ...props.view.work, assets: [asset, audio] } };
   const { html } = renderActions(<AssetsTab {...props} view={view} />);
-  expect(html).toContain('00:02.000');
+  expect(html).toContain('>0:02<');
   expect(html).not.toContain('bgm.wav');
   expect(html).not.toMatch(/插入时间轴|Vlog 快剪|在线素材与生成/);
 });

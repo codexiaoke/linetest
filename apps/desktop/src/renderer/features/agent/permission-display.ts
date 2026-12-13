@@ -3,7 +3,7 @@ import type { Permission } from './card-responses';
 function action(kind: string) {
   switch (kind) {
     case 'execute':
-      return { title: '要在本机运行命令', phrase: '运行命令' };
+      return { title: '导演想在你的电脑上运行：', phrase: '运行命令' };
     case 'edit':
     case 'delete':
     case 'move':
@@ -13,16 +13,31 @@ function action(kind: string) {
   }
 }
 
-/** 旧卡可能把类型写在首行。摘要跳过类型行，展开始终显示宿主原文。 */
+/** 老卡只有多行说明。新卡必须有明确的命令字段，标题和文件名不能当作命令。 */
 export function permissionDisplay(item: Permission) {
-  const [first = '', second] = item.description.split('\n', 2);
+  const [first = '', ...rest] = item.description.split('\n');
   const head = first.trim().toLowerCase();
   const kind = item.toolKind ?? head;
-  const skipTitle =
-    action(head) || (kind === 'execute' && (head === 'run command' || head === '请求权限'));
+  const generic = (text: string) => /^(?:execute|run command|请求权限)$/i.test(text.trim());
+  const legacy = action(head) || generic(first) ? rest.join('\n') : item.description;
+  const { details } = item;
+  const command = details ? details.command : legacy;
+  const missing = kind === 'execute' && (!command || generic(command));
+  const label = details?.title;
+  const heading = label && label !== command && !generic(label) ? label : undefined;
+  const warning = missing ? '导演没有说明要运行什么，建议拒绝。' : undefined;
+  const paths = details?.paths.map((path) => '涉及文件：' + path) ?? [];
+  const cwd = details?.cwd && '在：' + details.cwd;
+  const lines = [heading, missing ? undefined : command, warning, cwd, ...paths].filter(Boolean);
   return {
     ...(action(kind) ?? { title: '要使用一个本机工具', phrase: '使用本机工具' }),
-    summary: skipTitle && second ? second : first,
+    heading,
+    command: missing ? undefined : command,
+    warning,
+    paths,
+    cwd,
+    summary: (warning || command || heading || cwd || paths[0] || '请求权限').split('\n')[0],
+    description: details || missing ? lines.join('\n') : item.description,
   };
 }
 
@@ -34,6 +49,7 @@ const options = new Map([
   ['allow_always', '总是允许'],
   ['always allow', '总是允许'],
   ['reject_once', '拒绝'],
+  ['decline', '拒绝'],
   ['reject', '拒绝'],
   ['cancel', '拒绝'],
   ['reject_always', '总是拒绝'],

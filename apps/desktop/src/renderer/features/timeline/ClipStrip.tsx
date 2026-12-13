@@ -8,7 +8,7 @@ import {
 import { Button, Icon } from '../../shared/ui';
 import { originalAudioId, TICKS_PER_SECOND, type AssetRecord } from '@linetest/contracts';
 import { type ClipView, type Timing, activeTake, markers } from '../../shared/model';
-import { useClipWaveform } from './useClipWaveform';
+import { useClipWaveform, waveformWindow } from './useClipWaveform';
 import s from './ClipStrip.module.css';
 
 /** 词节点使用绝对刻度；轨道序号用于连回当前呈现顺序中的目标。 */
@@ -54,19 +54,17 @@ export function ClipStrip({
   toggleLock,
 }: StripProps) {
   const range = timing.range;
-  const peaks = useClipWaveform(audioAsset);
+  const waveform = useClipWaveform(audioAsset);
   const durationTicks = range.endTick - range.startTick;
   const payload = activeTake(clip)?.payload;
-  const source =
-    payload?.kind === 'media' || payload?.kind === 'narration' ? payload.sourceRange : undefined;
-  const fullTicks = audioAsset?.durationTicks ?? durationTicks;
-  const sourceStart = source?.startTick ?? 0;
-  const sourceEnd = Math.min(source?.endTick ?? fullTicks, fullTicks, sourceStart + durationTicks);
-  const waveformWidth = (peaks?.length ?? 0) * 2;
-  const waveformPath = useMemo(
-    () => peaks?.map((v, i) => 'M' + (2 * i + 1) + ' ' + (10 - v * 10) + 'v' + v * 20).join(' '),
-    [peaks],
-  );
+  const drawing = useMemo(() => {
+    if (!waveform || (payload?.kind !== 'media' && payload?.kind !== 'narration')) return;
+    const offset =
+      payload.kind === 'media' && payload.playback?.mode === 'play' && payload.playback.loop
+        ? (payload.loopOffsetTicks ?? 0) + (payload.loopOffsetCarryTicks ?? 0)
+        : undefined;
+    return waveformWindow(waveform, range, payload.sourceRange, audioAsset?.durationTicks, offset);
+  }, [waveform, payload, range, audioAsset?.durationTicks]);
   const anchor = clip.anchor;
   const target =
     anchor && points.find((p) => p.owner === anchor.targetClipId && p.cue === anchor.cueId);
@@ -110,21 +108,16 @@ export function ClipStrip({
             onContextMenuClip(clip, e);
           }}
         >
-          {waveformPath && sourceEnd > sourceStart && (
+          {drawing && (
             <svg
               aria-hidden="true"
               data-waveform=""
               className={s.waveform}
-              style={{ width: (100 * (sourceEnd - sourceStart)) / durationTicks + '%' }}
-              viewBox={[
-                (waveformWidth * sourceStart) / fullTicks,
-                0,
-                (waveformWidth * (sourceEnd - sourceStart)) / fullTicks,
-                20,
-              ].join(' ')}
+              style={{ width: drawing.width }}
+              viewBox={drawing.viewBox}
               preserveAspectRatio="none"
             >
-              <path d={waveformPath} vectorEffect="non-scaling-stroke" />
+              <path d={drawing.path} vectorEffect="non-scaling-stroke" />
             </svg>
           )}
           {anchorLabel && (

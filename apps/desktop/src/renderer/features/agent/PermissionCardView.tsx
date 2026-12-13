@@ -31,7 +31,7 @@ export function PermissionCardView({
   focusPermission?: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
-  const { phrase, summary } = permissionDisplay(item);
+  const { phrase, summary, description } = permissionDisplay(item);
   if (item.response.status === 'pending') {
     return (
       <Button className={s.row} data-tone="warning" onClick={focusPermission}>
@@ -48,7 +48,7 @@ export function PermissionCardView({
       onClick={() => setExpanded(!expanded)}
     >
       <span title={text}>{text}</span>
-      <code>{expanded ? item.description : summary}</code>
+      <code>{expanded ? description : summary}</code>
     </Button>
   );
 }

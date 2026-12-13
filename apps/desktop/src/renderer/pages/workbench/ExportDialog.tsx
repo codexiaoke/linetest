@@ -18,7 +18,7 @@ import {
   Switch,
   TextField,
 } from '../../shared/ui';
-import { type WorkView, type Send, timecode, viewport } from '../../shared/model';
+import { userError, type WorkView, type Send, timecode, viewport } from '../../shared/model';
 import { SceneBridgeContext } from '../../shared/state';
 import styles from './ExportDialog.module.css';
 
@@ -80,7 +80,7 @@ export function ExportPreflightSummary({
         <ul className={styles.issueList}>
           {preflight.issues.map((issue, idx) => (
             <li key={idx} data-severity={issue.severity} data-category={issue.category}>
-              {issue.message}
+              {userError(issue.message, '导出前检查未通过。')}
             </li>
           ))}
         </ul>
@@ -153,7 +153,7 @@ export function ExportDialog({
         if (active) setPreflight(result);
       })
       .catch((error) => {
-        if (active) setCheckError(error instanceof Error ? error.message : String(error));
+        if (active) setCheckError(userError(error));
       })
       .finally(() => {
         if (active) setChecking(false);
@@ -394,7 +394,7 @@ export function ExportDialog({
                     )}
                     {job.state.status === 'failed' && (
                       <span className={styles.statusError} role="alert">
-                        {job.state.message}
+                        {userError(job.state.message, '导出失败，请重试。')}
                       </span>
                     )}
                   </div>

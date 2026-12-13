@@ -317,6 +317,9 @@
   color: var(--ui-text);
   z-index: 4;
 }
+.lane .transition[data-compact] {
+  padding-inline: 3px;
+}
 .lane .transition svg {
   color: var(--ink);
   flex-shrink: 0;

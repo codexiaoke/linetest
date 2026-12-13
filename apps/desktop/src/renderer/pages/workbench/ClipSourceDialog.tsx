@@ -1,5 +1,5 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
-import { activeTake, type ClipView } from '../../shared/model';
+import { userError, activeTake, type ClipView } from '../../shared/model';
 import { SceneBridgeContext } from '../../shared/state';
 import { Button, Dialog } from '../../shared/ui';
 import s from './ClipSourceDialog.module.css';
@@ -49,7 +49,7 @@ export function ClipSourceDialog({ clip, close }: ClipSourceDialogProps) {
         setLoading(false);
         setNotice({
           tone: 'error',
-          text: error instanceof Error ? error.message : String(error),
+          text: userError(error),
         });
       },
     );

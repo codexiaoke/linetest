@@ -30,6 +30,7 @@ import { loadCompiledCustomScene, transpileCustomSceneSource } from './custom-sc
 import type { ExportTimingRecorder } from './export-timing.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import type { FrameInspectorPort } from './ports.js';
+import type { OverlayExport } from './overlay-export.js';
 import { OffscreenVideoDecoder } from './video-frame-extractor.js';
 
 type InspectionIssues = ReturnType<
@@ -72,7 +73,7 @@ export function destroyOffscreenWindows() {
 }
 
 const createElectronRasterizer: RasterizerFactory = async (
-  { widthPx, heightPx },
+  { widthPx, heightPx, overlayClipIds },
   signal,
   timing,
 ) => {
@@ -81,6 +82,7 @@ const createElectronRasterizer: RasterizerFactory = async (
   const preloadPath = fileURLToPath(new URL('../preload/offscreen.cjs', import.meta.url));
   const window = new BrowserWindow({
     show: false,
+    transparent: overlayClipIds !== undefined,
     frame: false,
     useContentSize: true,
     enableLargerThanScreen: true,
@@ -528,11 +530,18 @@ export async function prepareOffscreenFrames(
   ffmpeg?: VerifiedFfmpeg,
   stagedSources?: ReadonlyMap<string, string>,
   timing?: ExportTimingRecorder,
+  overlay?: OverlayExport,
 ) {
   signal.throwIfAborted();
-  const timeline = resolveTimeline(work);
+  const timeline = overlay?.timeline ?? resolveTimeline(work);
   const { images, clicks, videoDecoder, customScenes, customSceneErrors, surfaceAssets } =
-    await loadFrameAssets(work, directory, signal, allowExternal, stagedSources);
+    await loadFrameAssets(
+      overlay?.sources ?? work,
+      directory,
+      signal,
+      allowExternal,
+      stagedSources,
+    );
   const prepared = await prepareWorkScenes(work, timeline);
   const uploadedSurfaceAssets = new WeakMap<CallPage, Set<string>>();
   const uploadedCompiledScenes = new WeakMap<CallPage, Set<string>>();
@@ -589,6 +598,8 @@ export async function prepareOffscreenFrames(
         images,
       );
       for (const layer of initial.layers) {
+        if (overlay && layer.elements.some((element) => element.opaqueBackdrop))
+          overlay.opaqueClipIds.add(layer.clipId);
         if (layer.kind === 'custom_scene' && purpose === 'export') {
           const clip = prepared.clips.find((c) => c.id === layer.clipId);
           const scenePath = clip?.payload.kind === 'custom_scene' ? clip.payload.path : undefined;

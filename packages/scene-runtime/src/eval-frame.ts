@@ -304,7 +304,8 @@ export function evalFrame(
   const layers: FrameLayer[] = [];
   let subtitleOffset = 0;
   for (const clip of prepared.clips) {
-    if (!active.has(clip.id)) continue;
+    if (!active.has(clip.id) || (viewport.overlayClipIds && !viewport.overlayClipIds.has(clip.id)))
+      continue;
     const sample = clamp(tick, clip.timing.range.startTick, clip.timing.range.endTick - 1);
     const layer = evaluateLayer(
       prepared,

@@ -859,11 +859,24 @@ export const ExportBranches = {
   video: {
     input: z.strictObject({
       preset: ExportPresetSchema.optional(),
+      /** 仅包装层使用透明 ProRes 4444；字幕默认关闭。 */
+      layer: z.enum(['overlay']).optional(),
+      includeSubtitles: z.boolean().optional(),
       outputPath: z.string().trim().min(1).optional(),
     }),
     output: z.strictObject({
       outputPath: exportPath,
       preflight: ExportPreflightSchema,
+      overlay: z
+        .strictObject({
+          format: z.literal('ProRes 4444 MOV'),
+          encoder: z.literal('FFmpeg prores_ks'),
+          alpha: z.literal('straight'),
+          includeSubtitles: z.boolean(),
+          estimatedBytes: z.int().positive(),
+          warnings: z.array(z.string()),
+        })
+        .optional(),
     }),
   },
 } as const;

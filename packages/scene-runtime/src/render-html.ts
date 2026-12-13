@@ -493,5 +493,6 @@ export function renderFrameToHtml(
   const dip = (frame.dipOverlays ?? [])
     .map((overlay, i) => renderTransitionOverlay(overlay, canvas, prefix + 'overlay' + i))
     .join('');
-  return `<svg class="linetest-frame" xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="all:initial;display:block;isolation:isolate;overflow:hidden;background-color:${theme.background.slice(0, 7)};width:${w}px;height:${h}px;color:${theme.foreground};font-family:${escape(fontName(theme.fontFamily))},sans-serif">${css}${frameDefs(theme, prefix, Math.min(w, h) / 1080)}${backdrop(canvas, theme, prefix)}${layers}${dip}</svg>`;
+  const transparent = frame.viewport.overlayClipIds !== undefined;
+  return `<svg class="linetest-frame" xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" style="all:initial;display:block;isolation:isolate;overflow:hidden;background-color:${transparent ? 'transparent' : theme.background.slice(0, 7)};width:${w}px;height:${h}px;color:${theme.foreground};font-family:${escape(fontName(theme.fontFamily))},sans-serif">${css}${frameDefs(theme, prefix, Math.min(w, h) / 1080)}${transparent ? '' : backdrop(canvas, theme, prefix)}${layers}${dip}</svg>`;
 }

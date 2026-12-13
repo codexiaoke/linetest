@@ -1,6 +1,8 @@
 import { basename } from 'node:path';
 import { ExportBranches, type ExportPreset } from '@linetest/contracts';
 import { runExportPreflight } from '../export-preflight.js';
+import { overlayPreset, planOverlayExport } from '../overlay-export.js';
+import { safeExportTitle } from '../export-path.js';
 import { EXPORT_STALL_TIMEOUT_MS } from '../job-queue.js';
 import { collectSubtitleCues, exportSubtitles } from '../subtitle-exporter.js';
 import { awaitToolJob, confinedExportPath, type ToolContext } from './tool-context.js';
@@ -47,7 +49,9 @@ export async function exportVideoTool(
 ) {
   const { editor, queue, request, services, work } = ctx;
   const { preset: requestedPreset, outputPath } = input;
-  const preset: ExportPreset = requestedPreset ??
+  if (!input.layer && input.includeSubtitles !== undefined)
+    throw new Error('includeSubtitles 仅适用于包装层导出');
+  const base: ExportPreset = requestedPreset ??
     services.defaultExportPreset?.() ?? {
       aspectRatio: work.aspectRatio,
       widthPx: work.aspectRatio === '9:16' ? 1080 : 1920,
@@ -55,12 +59,15 @@ export async function exportVideoTool(
       fps: work.fps,
       format: 'mp4',
     };
+  const preset = input.layer ? overlayPreset(work, base, !!requestedPreset) : base;
+  const overlay = input.layer ? planOverlayExport(work, preset, input.includeSubtitles) : undefined;
   const preflight = await runExportPreflight(
     work,
     editor.repo.directory,
     [preset.aspectRatio],
     request,
-    services.analysis,
+    overlay ? undefined : services.analysis,
+    overlay,
   );
   request.throwIfAborted();
   if (!preflight.ok) {
@@ -71,13 +78,23 @@ export async function exportVideoTool(
     throw new Error('导出预检未通过，请先修复阻断项：' + (reasons || '存在未知错误'));
   }
   if (!services.exportWork) throw new Error('导出编码器尚未接通');
-  const target = confinedExportPath(editor.repo.directory, outputPath, work.metadata.title, 'mp4');
+  const target = overlay
+    ? confinedExportPath(
+        editor.repo.directory,
+        outputPath ?? safeExportTitle(work.metadata.title) + '-包装层.mov',
+        work.metadata.title,
+        'mov',
+      )
+    : confinedExportPath(editor.repo.directory, outputPath, work.metadata.title, 'mp4');
   services.saveExportSnapshot?.('导出 ' + work.metadata.title);
   const runExport = services.exportWork;
   const job = queue.enqueue(
-    { kind: 'export', title: `导出成片 ${work.metadata.title}` },
+    { kind: 'export', title: `导出${overlay ? '包装层' : '成片'} ${work.metadata.title}` },
     (signal, progress, heartbeat) =>
-      runExport(work, preset, target, signal, progress, editor.repo.directory, { heartbeat }),
+      runExport(work, preset, target, signal, progress, editor.repo.directory, {
+        heartbeat,
+        ...(overlay && { overlay }),
+      }),
     (path) => path,
     { timeout: { kind: 'stall', ms: EXPORT_STALL_TIMEOUT_MS } },
   );
@@ -85,5 +102,19 @@ export async function exportVideoTool(
   return ExportBranches.video.output.parse({
     outputPath: 'exports/' + basename(written),
     preflight,
+    ...(overlay && {
+      overlay: {
+        format: 'ProRes 4444 MOV',
+        encoder: 'FFmpeg prores_ks',
+        alpha: 'straight',
+        includeSubtitles: overlay.includeSubtitles,
+        estimatedBytes: overlay.estimatedBytes,
+        warnings: overlay.sources.tracks.flatMap((track) =>
+          track.clips
+            .filter((clip) => overlay.opaqueClipIds.has(clip.id))
+            .map((clip) => `叠加片段「${clip.title || clip.id}」包含不透明底板，已保留。`),
+        ),
+      },
+    }),
   });
 }

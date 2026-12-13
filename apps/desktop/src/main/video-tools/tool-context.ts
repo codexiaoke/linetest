@@ -18,6 +18,7 @@ import type { PluginMedia, SpeechPlugin } from '@linetest/plugin-sdk';
 import { workPath } from '../acp-policy.js';
 import type { DirectorSkillsLoader } from '../skills-loader.js';
 import { safeExportTitle } from '../export-path.js';
+import type { OverlayExport } from '../overlay-export.js';
 import type { JobQueue } from '../job-queue.js';
 import type { FrameInspectorPort } from '../ports.js';
 import type { GenerateNarrationOptions, TtsSynthesizer } from '../tts-service.js';
@@ -92,6 +93,7 @@ export interface VideoToolServices {
     progress: (fraction: number) => void,
     workDirectory: string,
     options?: {
+      overlay?: OverlayExport;
       clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
       resolvePreviewAudio?: PreviewAudioResolver;
       stagedSources?: ReadonlyMap<string, string>;

@@ -1,12 +1,12 @@
 import type { PortraitReflowWarning } from '@linetest/contracts';
 import { resolveTimeline, type ProjectedWork } from '@linetest/core';
+import { evalFrame, type CustomSceneSources, type LayoutIssue } from '@linetest/scene-runtime';
 import {
-  evalFrame,
-  inspectFrameLayout,
-  prepareWorkScenes,
-  type CustomSceneSources,
-  type LayoutIssue,
-} from '@linetest/scene-runtime';
+  compositionSnapshot,
+  prepareLayoutAudit,
+  isCompositionIssue,
+  type CompositionSource,
+} from './composition-audit.js';
 import { loadCompiledCustomScene } from './custom-scene-compiler.js';
 
 const PORTRAIT_VIEWPORT = {
@@ -15,7 +15,9 @@ const PORTRAIT_VIEWPORT = {
   heightPx: 1920,
 };
 
-function mapIssueReason(kind: LayoutIssue['kind']): PortraitReflowWarning['reason'] {
+function mapIssueReason(
+  kind: Exclude<LayoutIssue['kind'], PortraitReflowWarning['compositionKind']>,
+): PortraitReflowWarning['reason'] {
   switch (kind) {
     case 'overlap':
       return 'overlap';
@@ -49,7 +51,7 @@ function collectSampleFrames(
 
 /**
  * 在主进程装配层用 `@linetest/scene-runtime` 对竖屏 9:16 做代表帧排版抽检（保持 `@linetest/core` 零渲染运行时依赖）：
- * - 按选中片段（或缺省全片）采样首帧与中点帧（最多 24 帧），调用 `evalFrame` + `inspectFrameLayout`；
+ * - 按选中片段（或缺省全片）采样首帧与中点帧（常规最多 24 帧，另逐段加测包装遮挡），调用 `evalFrame` + `inspectFrameLayout`；
  * - 将帧级重叠、越界、截断与字号告警归一化为 `PortraitReflowWarning` 并按片段+元素+类型去重；
  * - 单个自定义画面编译或单帧求值异常时跳过该项，避免阻断正常竖屏重排流程。
  */
@@ -57,11 +59,13 @@ export async function samplePortraitLayoutWarnings(
   work: ProjectedWork,
   directory: string | undefined,
   clipIds?: readonly string[],
+  analysis?: CompositionSource,
+  signal?: AbortSignal,
 ): Promise<PortraitReflowWarning[]> {
   const selected = clipIds?.length ? new Set(clipIds) : undefined;
   const timeline = resolveTimeline(work);
-  const sampleFrames = collectSampleFrames(timeline, selected);
-  if (sampleFrames.length === 0) return [];
+  const regular = new Set(collectSampleFrames(timeline, selected));
+  if (!regular.size) return [];
 
   const customScenes: Record<string, string> = Object.create(null);
   if (directory) {
@@ -82,11 +86,19 @@ export async function samplePortraitLayoutWarnings(
     }
   }
 
-  const prepared = await prepareWorkScenes(work, timeline);
+  const { prepared, audit } = await prepareLayoutAudit(
+    work,
+    timeline,
+    directory,
+    compositionSnapshot(work, analysis),
+    signal,
+  );
+  const sampleFrames = audit.sampleFrames(regular);
   const warnings: PortraitReflowWarning[] = [];
   const seen = new Set<string>();
 
   for (const frameIndex of sampleFrames) {
+    signal?.throwIfAborted();
     let frame: ReturnType<typeof evalFrame>;
     try {
       frame = evalFrame(
@@ -109,7 +121,22 @@ export async function samplePortraitLayoutWarnings(
       }
     }
 
-    for (const issue of inspectFrameLayout(frame)) {
+    for (const issue of audit.inspect(frame, { compositionOnly: !regular.has(frameIndex) })) {
+      if (isCompositionIssue(issue.kind)) {
+        // 模板测量 ID 可在多段间重复。构图按实际包装片段、类别去重，保留首次命中帧。
+        const clipId = issue.elementIds[0];
+        if (!clipId || (selected && !issue.elementIds.some((id) => selected.has(id)))) continue;
+        const key = clipId + ':' + issue.kind;
+        if (!seen.has(key))
+          warnings.push({
+            clipId,
+            reason: 'overlap',
+            compositionKind: issue.kind,
+            message: issue.message,
+          });
+        seen.add(key);
+        continue;
+      }
       const owners = issue.elementIds
         .map((id) => ({ elementId: id, owner: elementOwner.get(id) }))
         .filter(
@@ -148,9 +175,11 @@ export function mergePortraitWarnings(
   frameWarnings: readonly PortraitReflowWarning[],
 ): PortraitReflowWarning[] {
   const merged: PortraitReflowWarning[] = [...baseWarnings];
-  const existing = new Set(baseWarnings.map((w) => `${w.clipId}:${w.reason}:${w.elementId ?? ''}`));
+  const existing = new Set(
+    baseWarnings.map((w) => `${w.clipId}:${w.compositionKind ?? w.reason}:${w.elementId ?? ''}`),
+  );
   for (const warning of frameWarnings) {
-    const key = `${warning.clipId}:${warning.reason}:${warning.elementId ?? ''}`;
+    const key = `${warning.clipId}:${warning.compositionKind ?? warning.reason}:${warning.elementId ?? ''}`;
     if (existing.has(key)) continue;
     existing.add(key);
     merged.push(warning);

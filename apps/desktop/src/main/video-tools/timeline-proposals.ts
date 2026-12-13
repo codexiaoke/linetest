@@ -43,12 +43,16 @@ export async function proposePortraitReflowTool(
     projected,
     editor.repo.directory,
     clipIds,
+    ctx.services.analysis,
+    request,
   );
   request.throwIfAborted();
   const mergedWarnings = mergePortraitWarnings(warnings, frameWarnings);
+  const compositionWarnings = mergedWarnings.filter((w) => w.compositionKind).map((w) => w.message);
   return AutoEditBranches.portrait_reflow.output.parse({
     ...propose(summary ?? '竖屏布局重排', commands, [], supersedesCardId),
     warningCount: mergedWarnings.length,
+    ...(compositionWarnings.length && { compositionWarnings }),
   });
 }
 

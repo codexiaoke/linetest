@@ -3,6 +3,7 @@ import {
   ClipSchema,
   SceneBranches,
   EditProposalSchema,
+  isOverlayTemplateId,
   isPrincipleTemplateId,
   SCENE_TEMPLATE_RUNTIME_VERSION,
   validatePrincipleTemplateProps,
@@ -19,6 +20,7 @@ import { compileCustomSceneModule, evaluateCustomScene } from '@linetest/scene-r
 import { workPath } from '../acp-policy.js';
 import { createFileAtomic } from '../atomic-fs.js';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
+import { placeOverlays, placementSummary } from '../overlay-placement.js';
 import { buildSceneTemplate } from '../scene-templates.js';
 import { auditWorkSceneTemplates } from '../template-versioning.js';
 import { planContainer } from './container-proposal.js';
@@ -153,6 +155,50 @@ export async function proposeCustomSceneTool(
   // 先在内存中执行 TS 转译、静态安全门禁、沙箱编译与试跑，失败直接返回明确错误而不写入垃圾文件。
   const transpiled = transpileCustomSceneSource(p.code, stagingPath, p.runtime);
   const html = isHtml ? planHtmlScene(ctx, p, transpiled, clipId, range, targetClip) : undefined;
+  const sceneCommands = () => {
+    const payload: ClipPayload = {
+      kind: 'custom_scene',
+      path: stagingPath,
+      runtime: p.runtime,
+      ...(resolvedTemplateId !== undefined ? { templateId: resolvedTemplateId } : {}),
+      props: p.props,
+    };
+    const commands: ProposedCommand[] = [];
+    if (container?.addTrack) commands.push({ type: 'add_track', track: container.addTrack });
+    if (p.clipId) {
+      commands.push(...takeCommands(clipId, p.takeId, p.label, payload));
+    } else {
+      if (!track) throw new Error('目标轨道不存在');
+      commands.push({
+        type: 'add_clip',
+        trackId: track.id,
+        clip: ClipSchema.parse({
+          id: clipId,
+          title: p.clipTitle ?? p.label,
+          takes: [{ id: p.takeId, label: p.label, payload }],
+          activeTakeId: p.takeId,
+          range,
+          ...(anchor && { anchor }),
+        }),
+      });
+    }
+    if (container) commands.push(...container.commands);
+    if (html) commands.push(...html.commands);
+    return commands;
+  };
+  const placements =
+    isTemplate && isOverlayTemplateId(input.templateId) && typeof p.props.placement === 'string'
+      ? await placeOverlays(
+          editor,
+          sceneCommands(),
+          new Map([
+            [stagingPath, { compiled: transpiled, explicit: input.props?.placement !== undefined }],
+          ]),
+          ctx.services.analysis,
+          request,
+        )
+      : [];
+  if (placements[0]) p.props.placement = placements[0].placement;
   if (p.runtime === 'svg') {
     evaluateCustomScene(transpiled, {
       frameIndex: 0,
@@ -197,36 +243,12 @@ export async function proposeCustomSceneTool(
   const fullPath = workPath(editor.repo.directory, stagingPath);
   createFileAtomic(fullPath, p.code);
   try {
-    const payload: ClipPayload = {
-      kind: 'custom_scene',
-      path: stagingPath,
-      runtime: p.runtime,
-      ...(resolvedTemplateId !== undefined ? { templateId: resolvedTemplateId } : {}),
-      props: p.props,
-    };
-    const commands: ProposedCommand[] = [];
-    if (container?.addTrack) commands.push({ type: 'add_track', track: container.addTrack });
-    if (p.clipId) {
-      commands.push(...takeCommands(clipId, p.takeId, p.label, payload));
-    } else {
-      if (!track) throw new Error('目标轨道不存在');
-      commands.push({
-        type: 'add_clip',
-        trackId: track.id,
-        clip: ClipSchema.parse({
-          id: clipId,
-          title: p.clipTitle ?? p.label,
-          takes: [{ id: p.takeId, label: p.label, payload }],
-          activeTakeId: p.takeId,
-          range,
-          ...(anchor && { anchor }),
-        }),
-      });
-    }
-    if (container) commands.push(...container.commands);
-    if (html) commands.push(...html.commands);
     const card = editor.propose(
-      EditProposalSchema.parse({ summary: p.summary, commands, stagingScenePaths: [stagingPath] }),
+      EditProposalSchema.parse({
+        summary: placementSummary(p.summary, placements),
+        commands: sceneCommands(),
+        stagingScenePaths: [stagingPath],
+      }),
       {
         ...(track && (isHtml || (isTemplate && (track.kind === 'main' || anchor)))
           ? { exclusiveMainClipId: clipId }
@@ -235,6 +257,12 @@ export async function proposeCustomSceneTool(
         supersedesCardId: p.supersedesCardId,
       },
     );
+    if (isTemplate)
+      return SceneBranches.template.output.parse({
+        stagingPath,
+        card,
+        ...(placements.length && { placements }),
+      });
     return VideoToolSchemas.propose_custom_scene.output.parse({
       stagingPath,
       card,

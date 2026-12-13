@@ -10,12 +10,13 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
+import { evalFrame, type CustomSceneSources } from '@linetest/scene-runtime';
 import {
-  evalFrame,
-  inspectFrameLayout,
-  prepareWorkScenes,
-  type CustomSceneSources,
-} from '@linetest/scene-runtime';
+  compositionSnapshot,
+  prepareLayoutAudit,
+  isCompositionIssue,
+  type CompositionSource,
+} from './composition-audit.js';
 import { workPath } from './acp-policy.js';
 import { fileDigest } from './asset-ingest.js';
 import { loadCompiledCustomScene } from './custom-scene-compiler.js';
@@ -47,6 +48,7 @@ export async function runExportPreflight(
   directory: string,
   aspectRatios: readonly AspectRatio[] = [work.aspectRatio],
   signal?: AbortSignal,
+  analysis?: CompositionSource,
 ): Promise<ExportPreflight> {
   const issues: ExportPreflightIssue[] = [];
   const activeAssetIds = new Set<string>();
@@ -164,8 +166,15 @@ export async function runExportPreflight(
   // 3. 按目标画幅抽检关键帧排版（截断 / 重叠 / 安全区溢出）
   const ratios = aspectRatios.length > 0 ? [...new Set(aspectRatios)] : [work.aspectRatio];
   const timeline = resolveTimeline(work);
-  const prepared = await prepareWorkScenes(work, timeline);
-  const sampleFrames = representativeFrames(timeline);
+  const { prepared, audit } = await prepareLayoutAudit(
+    work,
+    timeline,
+    directory,
+    compositionSnapshot(work, analysis),
+    signal,
+  );
+  const regular = new Set(representativeFrames(timeline));
+  const sampleFrames = audit.sampleFrames(regular);
   const reportedLayout = new Set<string>();
   for (const aspectRatio of ratios) {
     const viewport =
@@ -182,14 +191,21 @@ export async function runExportPreflight(
           {},
           customScenes as CustomSceneSources,
         );
-        for (const issue of inspectFrameLayout(frame)) {
-          const dedupeKey = aspectRatio + ':' + issue.kind + ':' + issue.elementIds.join(',');
+        for (const issue of audit.inspect(frame, { compositionOnly: !regular.has(frameIndex) })) {
+          const composition = isCompositionIssue(issue.kind);
+          const target = composition ? issue.elementIds[0] : issue.elementIds.join(',');
+          const dedupeKey = aspectRatio + ':' + issue.kind + ':' + target;
           if (reportedLayout.has(dedupeKey)) continue;
           reportedLayout.add(dedupeKey);
           issues.push({
             severity: 'warning',
             category: 'layout',
-            message: `[${aspectRatio} · F${frameIndex}] ${issue.message}`,
+            ...(composition
+              ? {
+                  message: ratios.length > 1 ? `[${aspectRatio}] ${issue.message}` : issue.message,
+                  targetId: issue.elementIds[0],
+                }
+              : { message: `[${aspectRatio} · F${frameIndex}] ${issue.message}` }),
           });
         }
       } catch (error) {

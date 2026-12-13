@@ -15,3 +15,4 @@ export * from './portrait-reflow.js';
 export * from './narration-retime.js';
 export * from './vlog-montage.js';
 export { shotCompositionAt } from './shot-composition.js';
+export * from './overlay-placement.js';

@@ -18,6 +18,7 @@ export async function preflightExportTool(
       editor.repo.directory,
       aspectRatios ?? [work.aspectRatio],
       request,
+      ctx.services.analysis,
     ),
   );
 }
@@ -59,6 +60,7 @@ export async function exportVideoTool(
     editor.repo.directory,
     [preset.aspectRatio],
     request,
+    services.analysis,
   );
   request.throwIfAborted();
   if (!preflight.ok) {

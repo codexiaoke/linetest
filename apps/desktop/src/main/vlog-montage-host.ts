@@ -26,6 +26,7 @@ import { synthesizeSfxPreset } from './sfx-synth.js';
 import { createFileAtomic } from './atomic-fs.js';
 import { bgmPresetBeatTicks, synthesizeBgmPreset } from './bgm-synth.js';
 import { transpileCustomSceneSource } from './custom-scene-compiler.js';
+import { placeOverlays, placementSummary, type PlacementRequests } from './overlay-placement.js';
 import { buildSceneTemplate } from './scene-templates.js';
 import { discardUnownedStagingFiles, nextStagingPath } from './video-tools/tool-context.js';
 import type { WorkEditor } from './work-editor.js';
@@ -85,6 +86,7 @@ function materializeOverlays(
   plan: ReturnType<typeof planVlogMontage>,
   options: VlogMontageOptions,
   mode: Mode,
+  requests: PlacementRequests,
 ) {
   const scenes = new Map<string, string>();
   if (!plan.overlays.length) return scenes;
@@ -132,7 +134,12 @@ function materializeOverlays(
     const { code, defaultProps } = buildSceneTemplate(overlay.templateId, props);
     const filename = `vlog-${overlay.templateId}-${randomUUID().slice(0, 8)}-${scenes.size}.ts`;
     const path = mode === 'card' ? nextStagingPath(editor, filename) : 'scenes/' + filename;
-    transpileCustomSceneSource(code, path, 'canvas2d');
+    const compiled = transpileCustomSceneSource(code, path, 'canvas2d');
+    if (
+      overlay.templateId === 'overlay_vlog_title' ||
+      overlay.templateId === 'overlay_location_stamp'
+    )
+      requests.set(path, { compiled, explicit: props.placement !== undefined });
     scenes.set(path, code);
     plan.commands.push({
       type: 'add_clip',
@@ -289,23 +296,34 @@ function prepareMontage(editor: WorkEditor, analysis: Analysis, rawOptions: unkn
     (id) => presetAsset('sfx-' + id + '.wav', () => synthesizeSfxPreset(id)),
     mode,
   );
-  const scenes = materializeOverlays(editor, plan, options, mode);
-  return { plan, audioDrafts, audioFiles, scenes };
+  const requests: PlacementRequests = new Map();
+  const scenes = materializeOverlays(editor, plan, options, mode, requests);
+  return { plan, audioDrafts, audioFiles, scenes, requests };
 }
 
 /** 以一张卡托管全部暂存音频与模板。卡尚未接管的文件在制卡失败时由调用方回收。 */
-export function proposeVlogMontageCard(
+export async function proposeVlogMontageCard(
   editor: WorkEditor,
   analysis: Analysis,
   rawOptions: unknown,
   summary: string,
   supersedesCardId?: string,
+  signal?: AbortSignal,
 ) {
   if (supersedesCardId !== undefined) editor.resolveOpenCard(supersedesCardId, 'supersede');
-  const { plan, audioDrafts, scenes } = prepareMontage(editor, analysis, rawOptions, 'card');
+  const base = editor.repo.work;
+  const { plan, audioDrafts, scenes, requests } = prepareMontage(
+    editor,
+    analysis,
+    rawOptions,
+    'card',
+  );
+  const placements = await placeOverlays(editor, plan.commands, requests, analysis, signal);
+  signal?.throwIfAborted();
+  if (editor.repo.work !== base) throw new Error('包装选位期间作品已修改，请重试');
   const stagingScenePaths = [...scenes.keys()];
   const proposal = EditProposalSchema.parse({
-    summary,
+    summary: placementSummary(summary, placements),
     commands: plan.commands,
     stagingScenePaths,
   });
@@ -317,7 +335,7 @@ export function proposeVlogMontageCard(
       created.push(full);
     }
     const card = editor.propose(proposal, { audioDrafts, supersedesCardId });
-    return { card, ...plan.summary };
+    return { card, ...plan.summary, ...(placements.length && { placements }) };
   } catch (error) {
     discardUnownedStagingFiles(editor, stagingScenePaths, created);
     throw error;

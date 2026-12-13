@@ -12,6 +12,23 @@ export const STAGE_TEMPLATE_IDS = [
   'canvas_flow_pipeline',
 ] as const;
 
+/** 新闻与产品包装均通过导演模板入口物化，不依赖元素库目录。 */
+export const NEWS_PRODUCT_OVERLAY_IDS = [
+  'overlay_news_bug',
+  'overlay_news_ticker',
+  'overlay_quote_card',
+  'overlay_part_callout',
+  'overlay_spec_card',
+  'overlay_price_tag',
+] as const;
+/** 具有双画幅占用框的新闻与产品包装标识。 */
+export type NewsProductOverlayId = (typeof NEWS_PRODUCT_OVERLAY_IDS)[number];
+
+/** 判断模板是否使用新闻与产品包装的布局和绘制逻辑。 */
+export function isNewsProductOverlayId(id: string): id is NewsProductOverlayId {
+  return (NEWS_PRODUCT_OVERLAY_IDS as readonly string[]).includes(id);
+}
+
 /** 实拍主画上使用的透明包装模板。 */
 export const OVERLAY_TEMPLATE_IDS = [
   'overlay_keyword_pop',
@@ -22,6 +39,7 @@ export const OVERLAY_TEMPLATE_IDS = [
   'overlay_camera_rec',
   'overlay_polaroid_note',
   'overlay_chapter_card',
+  ...NEWS_PRODUCT_OVERLAY_IDS,
 ] as const;
 /** 透明包装模板标识。 */
 export type OverlayTemplateId = (typeof OVERLAY_TEMPLATE_IDS)[number];

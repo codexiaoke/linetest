@@ -98,6 +98,86 @@ export const OverlayChapterCardPropsSchema = z.strictObject({
   accentColor,
 });
 
+// 按 Unicode 码点计数，避免生僻汉字被当成两个字。超长内容拒绝制卡，不在画面里截断。
+const caption = (limit: number) =>
+  text.refine((value) => Array.from(value).length <= limit, '最多 ' + limit + ' 字');
+
+/** 新闻角标的时间是栏目给出的固定文字，绝不读取系统时间。 */
+export const OverlayNewsBugPropsSchema = z.strictObject({
+  title: caption(8),
+  live: z.boolean().default(false),
+  timeLabel: caption(12).optional(),
+  placement: z.enum(['top_left', 'top_right']).default('top_left'),
+  accentColor,
+});
+
+/** 快讯按短边 1080 像素时的每秒位移循环。 */
+export const OverlayNewsTickerPropsSchema = z.strictObject({
+  label: caption(6).default('快讯'),
+  items: z.array(caption(40)).min(1, '至少 1 条快讯').max(6, '最多 6 条快讯'),
+  speed: z.number().positive().max(1080).default(120),
+  accentColor,
+});
+
+/** 引语、说话人和来源分开排版，保留完整原话。 */
+export const OverlayQuoteCardPropsSchema = z.strictObject({
+  quote: caption(60),
+  author: caption(16),
+  source: caption(24).optional(),
+  placement: z.enum(['left', 'right', 'lower_third']).default('lower_third'),
+  accentColor,
+});
+
+/** 部件位置相对整幅画面归一化，区别于提案中控制出现时间的词锚。 */
+export const OverlayPartCalloutPropsSchema = z.strictObject({
+  x: z.number().min(0).max(1),
+  y: z.number().min(0).max(1),
+  title: caption(10),
+  detail: caption(20).optional(),
+  accentColor,
+});
+
+/** 参数值保留十进制精度，计数时各行共用同一进度。 */
+export const OverlaySpecCardPropsSchema = z.strictObject({
+  title: caption(12),
+  rows: z
+    .array(
+      z.strictObject({
+        name: caption(10),
+        value: z
+          .number()
+          .refine(
+            (value) => /^-?\d+(?:\.\d+)?$/.test(String(value)) && String(value).length <= 12,
+            '请填不超过 12 个字符的十进制数',
+          ),
+        unit: caption(6).optional(),
+      }),
+    )
+    .min(2, '至少 2 行参数')
+    .max(4, '最多 4 行参数'),
+  countUp: z.boolean().default(false),
+  placement: z.enum(['left', 'right', 'top_right']).default('right'),
+  accentColor,
+});
+
+// 校验输入的十进制表示，避免直接乘 100 对 0.29 等正常价格产生浮点误判。
+const amount = z
+  .number()
+  .nonnegative()
+  .refine(
+    (value) => /^\d{1,10}(?:\.\d{1,2})?$/.test(String(value)),
+    '价格最多 10 位整数和 2 位小数',
+  );
+/** 同一货币符号用于成交价与划线原价。 */
+export const OverlayPriceTagPropsSchema = z.strictObject({
+  price: amount,
+  currency: caption(4).default('¥'),
+  originalPrice: amount.optional(),
+  promo: caption(12).optional(),
+  placement: z.enum(['bottom_right', 'top_right', 'center']).default('bottom_right'),
+  accentColor,
+});
+
 /** 设备外壳、分屏标签与小窗参数。所有颜色来自成片主题。 */
 export const ContainerTemplateSchemas = {
   overlay_phone_mockup: z.strictObject({
@@ -120,6 +200,12 @@ export const ContainerTemplateSchemas = {
 } satisfies Record<ContainerTemplateId, z.ZodType>;
 
 const schemas = {
+  overlay_news_bug: OverlayNewsBugPropsSchema,
+  overlay_news_ticker: OverlayNewsTickerPropsSchema,
+  overlay_quote_card: OverlayQuoteCardPropsSchema,
+  overlay_part_callout: OverlayPartCalloutPropsSchema,
+  overlay_spec_card: OverlaySpecCardPropsSchema,
+  overlay_price_tag: OverlayPriceTagPropsSchema,
   overlay_camera_rec: OverlayCameraRecPropsSchema,
   overlay_polaroid_note: OverlayPolaroidNotePropsSchema,
   overlay_chapter_card: OverlayChapterCardPropsSchema,
@@ -132,6 +218,26 @@ const schemas = {
 
 /** 元素库一键插入时采用的示例内容，自定义参数单独按完整契约校验。 */
 export const OVERLAY_TEMPLATE_DEFAULTS = {
+  overlay_news_bug: { title: '城市观察', live: true, timeLabel: '18:30' },
+  overlay_news_ticker: {
+    items: ['滨江步道今日全线开放', '周末增开两条夜间公交线路', '市图书馆延长开放时间至晚九点'],
+  },
+  overlay_quote_card: {
+    quote: '过去要绕过两座桥，现在沿着江边走，十分钟就能到学校。',
+    author: '陈雨',
+    source: '沿江社区居民',
+  },
+  overlay_part_callout: { x: 0.42, y: 0.44, title: '调焦环', detail: '细密滚花，方便单手微调' },
+  overlay_spec_card: {
+    title: '镜头规格',
+    rows: [
+      { name: '焦距', value: 35, unit: 'mm' },
+      { name: '最大光圈', value: 1.8 },
+      { name: '重量', value: 280, unit: 'g' },
+    ],
+    countUp: true,
+  },
+  overlay_price_tag: { price: 1299, originalPrice: 1499, promo: '首发限时优惠' },
   overlay_vlog_title: {
     title: '盛夏海岸线',
     subtitle: 'SUMMER BY THE SEA',

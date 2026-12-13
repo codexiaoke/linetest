@@ -1,11 +1,15 @@
 import {
   formatSceneTemplateHeader,
+  isNewsProductOverlayId,
+  type NewsProductOverlayId,
   OVERLAY_TEMPLATE_DEFAULTS,
+  SCENE_TEMPLATE_CATALOG,
   validateOverlayTemplateProps,
   type OverlayTemplateId,
   type VideoToolInput,
 } from '@linetest/contracts';
 import { computeSubtitleOccupiedBounds } from '@linetest/scene-runtime';
+import { buildNewsProductSource } from './news-product-templates.js';
 
 // 物化源码独立运行。两种画幅的字幕上沿由宿主推导，再按实际帧高等比换算。
 const subtitleTop = {
@@ -405,7 +409,7 @@ export function measureElements(ctx) {
 `;
 
 /** 每个模板只物化自身用到的绘制函数，既有口播模板沿用原版正文。 */
-function overlaySource(templateId: OverlayTemplateId) {
+function overlaySource(templateId: Exclude<OverlayTemplateId, NewsProductOverlayId>) {
   if (templateId === 'overlay_keyword_pop' || templateId === 'overlay_talking_callout')
     return source(templateId);
   const header = formatSceneTemplateHeader(templateId);
@@ -456,8 +460,10 @@ export function buildOverlayTemplate(
     props === undefined ? OVERLAY_TEMPLATE_DEFAULTS[templateId] : props,
   );
   if (!checked.ok) throw new Error(checked.message);
-  return {
-    code: overlaySource(templateId),
-    defaultProps: checked.data as VideoToolInput<'propose_custom_scene'>['props'],
-  };
+  const defaultProps = checked.data as VideoToolInput<'propose_custom_scene'>['props'];
+  if (isNewsProductOverlayId(templateId))
+    return { ...buildNewsProductSource(templateId, defaultProps), defaultProps };
+  const meta = SCENE_TEMPLATE_CATALOG.find((entry) => entry.id === templateId);
+  if (!meta) throw new Error('未知透明包装模板：' + templateId);
+  return { meta, code: overlaySource(templateId), defaultProps };
 }

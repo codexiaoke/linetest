@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, nativeImage } from 'electron';
-import { CONTAINER_TEMPLATE_IDS, type NormalizedRect } from '@linetest/contracts';
+import {
+  CONTAINER_TEMPLATE_IDS,
+  isContainerTemplateId,
+  NEWS_PRODUCT_OVERLAY_IDS,
+  type NormalizedRect,
+} from '@linetest/contracts';
 import { composeFrame, containerLayout, type FrameViewport } from '@linetest/scene-runtime';
 import { loadCompiledCustomScene } from '../custom-scene-compiler.js';
 import { exportWorkToMp4 } from '../media-exporter.js';
@@ -58,21 +63,25 @@ function checkEdges(
 async function run() {
   const ffmpeg = process.env.LINETEST_FFMPEG_PATH;
   assert(ffmpeg);
-  const shots = process.env.LINETEST_CONTAINER_SHOTS;
+  const newsProduct = process.env.LINETEST_TEST_NEWS_PRODUCT === '1';
+  const shots = newsProduct
+    ? process.env.LINETEST_NEWS_PRODUCT_SHOTS
+    : process.env.LINETEST_CONTAINER_SHOTS;
   if (shots) mkdirSync(shots, { recursive: true });
-  for (const id of CONTAINER_TEMPLATE_IDS) {
+  for (const id of newsProduct ? NEWS_PRODUCT_OVERLAY_IDS : CONTAINER_TEMPLATE_IDS) {
     const directory = join(process.cwd(), id);
     const props =
       id === 'overlay_split_screen' ? { firstLabel: '原画', secondLabel: '调色后' } : {};
-    const layout = containerLayout(id, props);
+    const layout = isContainerTemplateId(id) ? containerLayout(id, props) : undefined;
+    const frameIndex = layout ? 0 : 12;
     const fixture = containerFixture(
       directory,
-      images.slice(0, layout['16:9'].length),
+      images.slice(0, layout?.['16:9'].length ?? 1),
       new OffscreenFrameInspector(),
     );
     const { editor, repo, signal } = fixture;
     try {
-      const { card } = await fixture.propose(id, { props });
+      const { card } = await fixture.propose(id, layout ? { props } : {});
       const preview = editor.previewCard(card.cardId);
       editor.review(card.cardId, 'accept');
       for (const aspectRatio of ['16:9', '9:16'] as const) {
@@ -95,16 +104,16 @@ async function run() {
         const base = await prepareOffscreenFrames(repo.work, viewport, signal, directory);
         await withRasterizer(viewport, signal, async (raster) => {
           const inspect = async (frames: typeof base) =>
-            raster.capture((await frames.at(0, 'inspect', raster.callPage)).html);
+            raster.capture((await frames.at(frameIndex, 'inspect', raster.callPage)).html);
           // 预览走 composeFrame 的独立素材帧与表面帧入口，保留真实时间元数据。
-          const selected = await base.at(0, 'inspect', raster.callPage);
+          const selected = await base.at(frameIndex, 'inspect', raster.callPage);
           const surface = selected.frame.layers.at(-1)?.surface;
           assert(surface && raster.callPage);
           const compiled = loadCompiledCustomScene(directory, surface.path, surface.runtime);
           const url = await raster.callPage('renderSurfaceFrame', surface, compiled);
           const previewHtml = composeFrame({
             prepared: base.prepared,
-            frameIndex: 0,
+            frameIndex,
             viewport,
             customScenes: { [surface.path]: compiled },
             surfaceFrames: { [surface.clipId]: url },
@@ -123,19 +132,23 @@ async function run() {
             sha256(nativeImage.createFromBuffer(await raster.capture(selected.html)).toBitmap()),
             expected,
           );
-          layout[aspectRatio].forEach((box, i) => checkEdges(pixels, viewport, box, i));
+          if (!layout) {
+            assert.deepEqual(selected.issues, []);
+            assert(selected.frame.layers.at(-1)?.elements.some((element) => element.id === id));
+          }
+          layout?.[aspectRatio].forEach((box, i) => checkEdges(pixels, viewport, box, i));
           // 直接检查叠加层，避免底板空白或另一槽的像素被误认为外框。
           const overlay = nativeImage.createFromDataURL(url).toBitmap();
           const alpha = (x: number, y: number) =>
             overlay[(Math.round(y) * viewport.widthPx + Math.round(x)) * 4 + 3];
-          for (const box of layout[aspectRatio]) {
+          for (const box of layout?.[aspectRatio] ?? []) {
             if (box.width === 1) continue;
             const left = box.x * viewport.widthPx;
             const midY = (box.y + box.height / 2) * viewport.heightPx;
             assert.equal(alpha(left - 2, midY), 255);
             assert.equal(alpha(left + 1, midY), 0);
           }
-          if (id === 'overlay_laptop_mockup') {
+          if (layout && id === 'overlay_laptop_mockup') {
             const [screen] = layout[aspectRatio];
             assert(screen);
             const { widthPx: w, heightPx: h } = viewport;
@@ -173,7 +186,7 @@ async function run() {
               () => {},
               directory,
               {
-                clipWindow: { startFrame: 0, endFrame: 1 },
+                clipWindow: { startFrame: frameIndex, endFrame: frameIndex + 1 },
                 ffmpegPath: web ? join(directory, 'no-ffmpeg') : ffmpeg,
                 onTiming(report) {
                   pipeline = report.pipeline;

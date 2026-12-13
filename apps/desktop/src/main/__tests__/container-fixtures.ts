@@ -1,6 +1,12 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ClipSchema, SceneBranches, type ContainerTemplateId } from '@linetest/contracts';
+import {
+  ClipSchema,
+  SceneBranches,
+  isContainerTemplateId,
+  type ContainerTemplateId,
+  type NewsProductOverlayId,
+} from '@linetest/contracts';
 import { JobQueue } from '../job-queue.js';
 import { coreDomain, unavailableFrames } from '../ports.js';
 import { sha256 } from '../scene-files.js';
@@ -50,14 +56,22 @@ export function containerFixture(
     editor,
     media,
     signal,
-    async propose(templateId: ContainerTemplateId, options: object = {}) {
+    async propose(templateId: ContainerTemplateId | NewsProductOverlayId, options: object = {}) {
       return SceneBranches.template.output.parse(
         await videoTool(
           editor,
           queue,
           inspector,
           'propose_scene',
-          { kind: 'template', templateId, summary: '放入容器', media, ...options },
+          {
+            kind: 'template',
+            templateId,
+            summary: '添加包装',
+            ...(isContainerTemplateId(templateId)
+              ? { media }
+              : { trackId: 'overlay', startTick: 0, durationTicks: 60000 }),
+            ...options,
+          },
           signal,
         ),
       );

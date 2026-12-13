@@ -97,20 +97,18 @@ export function useSceneFrame(
   const bridge = useContext(SceneBridgeContext);
   const probes = useMemo(
     () =>
-      initial?.evaluated?.layers.flatMap((layer) =>
-        layer.htmlProbe?.required
-          ? [
-              {
-                clipId: layer.clipId,
-                key:
-                  `${v.aspectRatio}/${v.widthPx}x${v.heightPx}/` +
-                  layer.htmlProbe.svg +
-                  JSON.stringify(layer.htmlProbe.scrolls),
-              },
-            ]
-          : [],
-      ) ?? [],
-    [initial, v],
+      initial?.evaluated?.layers.flatMap(({ clipId, htmlProbe }) => {
+        if (!htmlProbe?.required) return [];
+        // 对比窗的 work 已指向该窗候选，不能用作品默认采用的版本代测。
+        const takeId = work.tracks
+          .flatMap((t) => t.clips)
+          .find((c) => c.id === clipId)?.activeTakeId;
+        if (!takeId) return [];
+        const scope = JSON.stringify([clipId, takeId, v.aspectRatio, v.widthPx, v.heightPx]);
+        const input = htmlProbe.svg + JSON.stringify(htmlProbe.scrolls);
+        return [{ clipId, takeId, scope, input, key: scope + input }];
+      }) ?? [],
+    [initial, work, v],
   );
   const [measured, setMeasured] = useState<{
     bridge: typeof bridge;
@@ -130,13 +128,25 @@ export function useSceneFrame(
     if (!measuring) return;
     let active = true;
     void Promise.all(
-      probes.map(
-        async ({ clipId, key }) =>
-          [
+      probes.map(async ({ clipId, takeId, scope, input }) => {
+        try {
+          const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+          const digest = Array.from(new Uint8Array(hash), (b) =>
+            b.toString(16).padStart(2, '0'),
+          ).join('');
+          if (!active || !bridge) return [clipId, null] as const;
+          const layout = await bridge.readHtmlLayout(scope + digest, {
             clipId,
-            (await bridge?.readHtmlLayout(key, { clipId, frameIndex: frame })) ?? null,
-          ] as const,
-      ),
+            takeId,
+            frameIndex: frame,
+            digest,
+          });
+          return [clipId, layout] as const;
+        } catch {
+          // 摘要计算或桥接失败时按测量不可用处理，避免一直保留上一帧。
+          return [clipId, null] as const;
+        }
+      }),
     ).then((entries) => {
       if (active) setMeasured({ bridge, entries, keys: probes.map((p) => p.key) });
     });

@@ -3,6 +3,7 @@ import { CustomSceneRuntimeSchema } from '@linetest/contracts';
 import {
   compileCustomSceneModule,
   evalFrame,
+  inspectFrameLayout,
   evaluateHtmlCustomScene,
   evaluateHtmlScenePointerClicks,
   prepareWorkScenes,
@@ -259,6 +260,8 @@ describe('离屏几何快照的纯帧求值', () => {
     y: 120,
     width: 400,
     height: 200,
+    clips: [],
+    scaleY: 1,
     clientTop: 0,
     clientHeight: 200,
     scrollHeight: 800,
@@ -273,7 +276,7 @@ describe('离屏几何快照的纯帧求值', () => {
     width: 200,
     height: 40,
     ancestors: ['box'],
-    clip: panel,
+    clips: [panel],
   };
   const layout = { nodes: [panel, row], overflow: [] };
   const code = `export function renderFrame({props}){
@@ -336,4 +339,35 @@ describe('离屏几何快照的纯帧求值', () => {
     expect(failed.issues[0]?.message).toContain('界面测量不可用');
     expect(evaluateHtmlCustomScene(source, ctx).probe?.required).toBe(false);
   });
+});
+
+it('二次构图检查不再追加界面截字，排版元数据不改变渲染命名空间', async () => {
+  const work = workFor(
+    track(
+      'main',
+      clip(
+        'ui',
+        {
+          kind: 'custom_scene',
+          runtime: 'html',
+          path: 'scenes/ui.ts',
+          props: {},
+        },
+        0,
+        120000,
+      ),
+    ),
+  );
+  const prepared = await prepareWorkScenes(work, timelineFor(work));
+  const frame = evalFrame(prepared, 0, wide, {}, { 'scenes/ui.ts': source });
+  const layer = frame.layers[0];
+  if (!layer?.htmlProbe) throw new Error('缺少界面');
+  const html = renderFrameToHtml(frame);
+  delete layer.htmlProbe;
+  layer.htmlIssues = [{ kind: 'text_truncated', message: '片段 0 秒，超宽', elementIds: ['save'] }];
+  expect(inspectFrameLayout(frame)).toEqual(layer.htmlIssues);
+  expect(
+    inspectFrameLayout(frame, { clips: new Map(), shots: new Map(), compositionOnly: true }),
+  ).toEqual([]);
+  expect(renderFrameToHtml(frame)).toBe(html);
 });

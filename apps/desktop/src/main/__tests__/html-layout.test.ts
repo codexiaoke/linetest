@@ -50,7 +50,7 @@ it('离屏测量无响应时超时回退并释放窗口，下一次可重试且�
   await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(2));
 }, 8000);
 
-it('预览测量只按片段和帧号读取已核验的暂存快照，未用目标镜头的帧不派发测量', async () => {
+it('预览测量只按片段、候选和帧号读取已核验的暂存快照，未用目标镜头的帧不派发测量', async () => {
   const measureHtml = vi
     .fn<(source: string) => Promise<typeof geometry>>()
     .mockResolvedValue(geometry);
@@ -78,8 +78,10 @@ it('预览测量只按片段和帧号读取已核验的暂存快照，未用目�
       const clipId = host['current']?.editor.view().work.tracks.flatMap((t) => t.clips)[0]?.id;
       expect(clipId).toBeTruthy();
       measureHtml.mockClear();
-      const query = { clipId, frameIndex: 0 };
+      const query = { clipId, takeId: 'first', frameIndex: 0 };
       for (const invalid of [
+        { clipId, frameIndex: 0 },
+        { ...query, takeId: 'other' },
         { ...query, path },
         { ...query, code },
         { ...query, clipId: 'other' },
@@ -90,7 +92,10 @@ it('预览测量只按片段和帧号读取已核验的暂存快照，未用目�
       }
       expect(measureHtml).not.toHaveBeenCalled();
       writeFileSync(join(dir, path), code.replace('ORIGINAL', 'ALTERED'));
-      expect(await host.readCustomScene(query)).toEqual(geometry);
+      expect(await host.readCustomScene(query)).toEqual({
+        layout: geometry,
+        digest: expect.stringMatching(/^[a-f0-9]{64}$/),
+      });
       expect(measureHtml.mock.calls[0]?.[0]).toContain('ORIGINAL');
       writeFileSync(join(dir, path), code);
       await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'reject' });
@@ -100,4 +105,70 @@ it('预览测量只按片段和帧号读取已核验的暂存快照，未用目�
     { frames: { ...unavailableFrames, measureHtml, clearHtmlLayouts: clear } },
   );
   expect(clear).toHaveBeenCalled();
+});
+
+it('排队也计入三秒总期限，队列满时拒绝额外测量，过期请求不再启动', async () => {
+  const callPage = vi.fn(async () => new Promise<never>(() => {}));
+  const inspector = new OffscreenFrameInspector(() => ({
+    capture: async () => Buffer.alloc(0),
+    callPage,
+    dispose() {},
+  }));
+  // 同一时刻发出 18 项，统一触发到期，避免以机器的定时器抖动判断排队先后。
+  const deadline = new AbortController();
+  const timer = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);
+  try {
+    const requests = Array.from({ length: 18 }, (_, i) =>
+      inspector.measureHtml(String(i), viewport, probe, signal),
+    );
+    await vi.waitFor(() => expect(callPage).toHaveBeenCalledOnce());
+    expect(timer).toHaveBeenCalledTimes(18);
+    expect(timer).toHaveBeenCalledWith(3000);
+    expect(await Promise.all(requests.slice(16))).toEqual([null, null]);
+    deadline.abort();
+    expect(await Promise.all(requests)).toEqual(requests.map(() => null));
+    expect(callPage).toHaveBeenCalledOnce();
+  } finally {
+    timer.mockRestore();
+    inspector.clearHtmlLayouts();
+  }
+}, 6000);
+
+it('工作台快速拖动时取消同一候选的旧测量，只有最新帧写回', async () => {
+  const measureHtml = vi
+    .fn<NonNullable<typeof unavailableFrames.measureHtml>>()
+    .mockResolvedValue(geometry);
+  await withMediaWork(
+    async (host) => {
+      const { card } = VideoToolSchemas.propose_custom_scene.output.parse(
+        await callDirector(host, 'propose_custom_scene', {
+          runtime: 'html',
+          summary: '拖动',
+          fileName: 'drag.ts',
+          label: '拖动',
+          takeId: 'drag',
+          durationTicks: 120000,
+          clickSound: false,
+          code: `export function renderFrame({localFrame}){return {html:'<b data-lt-id="save">'+localFrame+'</b>',camera:{target:'save'}}}`,
+        }),
+      );
+      await host.dispatch({ type: 'review_card', action: 'preview', cardId: card.cardId });
+      const clipId = host['current']?.editor.view().work.tracks.flatMap((t) => t.clips)[0]?.id;
+      const query = { clipId, takeId: 'drag' };
+      measureHtml.mockClear();
+      measureHtml.mockImplementationOnce(
+        async (_source, _view, _probe, signal) =>
+          new Promise((_, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+          }),
+      );
+      const pending = host.readCustomScene({ ...query, frameIndex: 0 });
+      await vi.waitFor(() => expect(measureHtml).toHaveBeenCalledOnce());
+      const latest = await host.readCustomScene({ ...query, frameIndex: 1 });
+      expect(measureHtml.mock.calls[0]?.[3].aborted).toBe(true);
+      expect(await pending).toBeNull();
+      expect(latest).toMatchObject({ layout: geometry });
+    },
+    { frames: { ...unavailableFrames, measureHtml } },
+  );
 });

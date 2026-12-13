@@ -21,24 +21,44 @@ function visible(element: Element, root: Element) {
   return true;
 }
 
+// 只遵循视觉层次：背景完全透明且没有文字或图像的空壳不遮挡其下方内容。
+function paintsContent(element: Element) {
+  const style = getComputedStyle(element);
+  // Chromium 会保留透明色的 RGB 分量，广色域颜色则以斜杠分隔透明度。
+  const transparent = /^rgba\(.*,[ ]*0\)$|\/\s*0\)$/;
+  return (
+    !transparent.test(style.backgroundColor) ||
+    style.backgroundImage !== 'none' ||
+    element.matches('img,svg,input,textarea,select,canvas') ||
+    (!transparent.test(style.color) &&
+      [...element.childNodes].some(
+        (child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim(),
+      ))
+  );
+}
+
 function occluder(element: Element, root: Element, shadow: ShadowRoot, rect: Box) {
   const x = rect.x + rect.width / 2,
     y = rect.y + rect.height / 2;
-  // 只检测真正盖在中心点上面的兄弟层。按钮内文字/图标、父级和透明层不算遮挡。
-  const front = shadow
-    .elementsFromPoint(x, y)
-    .find((item) => root.contains(item) && visible(item, root));
-  return front && !element.contains(front) && !front.contains(element)
-    ? front.closest('[data-lt-id]')?.getAttribute('data-lt-id')?.trim() || front.localName
-    : undefined;
+  for (const item of shadow.elementsFromPoint(x, y)) {
+    if (!root.contains(item) || !visible(item, root)) continue;
+    if (element.contains(item) || item.contains(element)) break;
+    if (paintsContent(item))
+      return item.closest('[data-lt-id]')?.getAttribute('data-lt-id')?.trim() || item.localName;
+  }
 }
 
-function measureNode(element: Element, root: Element): HtmlLayout['nodes'][number] | undefined {
+function measureNode(
+  element: Element,
+  root: Element,
+  scrollIds: ReadonlySet<string>,
+): HtmlLayout['nodes'][number] | undefined {
   const id = element.getAttribute('data-lt-id');
   if (!id?.trim() || !visible(element, root)) return;
   const rect = box(element);
   if (!rect.width || !rect.height) return;
   const ancestors: string[] = [];
+  const clips: HtmlLayout['nodes'][number]['clips'] = [];
   let clip: Box | undefined;
   for (
     let parent = element.parentElement;
@@ -47,16 +67,26 @@ function measureNode(element: Element, root: Element): HtmlLayout['nodes'][numbe
   ) {
     const name = parent.getAttribute('data-lt-id');
     if (name?.trim()) ancestors.push(name);
+    // 内部行框随列表内容移动，列表自己的裁切口保持不动。跨越滚动边界后另算交集。
+    if (clip && name && scrollIds.has(name)) {
+      clips.push({ ...clip, scrollId: name });
+      clip = undefined;
+    }
     const style = getComputedStyle(parent);
     if (style.overflowX === 'visible' && style.overflowY === 'visible') continue;
     const bounds = box(parent);
     clip = clip ? (intersection(clip, bounds) ?? { x: 0, y: 0, width: 0, height: 0 }) : bounds;
   }
+  if (clip) clips.push(clip);
   return {
     id,
     ...rect,
     ancestors,
-    ...(clip && { clip }),
+    clips,
+    scaleY:
+      element instanceof HTMLElement && element.offsetHeight
+        ? rect.height / element.offsetHeight
+        : 1,
     singleChild: element.childElementCount === 1,
     clientTop: element.clientTop,
     clientHeight: element.clientHeight,
@@ -81,6 +111,14 @@ function overflowingText(root: Element) {
           (child instanceof HTMLElement && getComputedStyle(child).display === 'inline')),
     );
     if (!text || !visible(el, root)) continue;
+    const style = getComputedStyle(el);
+    if (
+      el.scrollHeight <= el.clientHeight &&
+      style.whiteSpace === 'nowrap' &&
+      style.overflowX === 'hidden' &&
+      style.textOverflow === 'ellipsis'
+    )
+      continue;
     ids.add(
       el.closest('[data-lt-id]')?.getAttribute('data-lt-id')?.trim() ||
         el.id.trim() ||
@@ -109,10 +147,19 @@ export async function measureHtmlLayout({ svg, scrolls }: HtmlLayoutProbe): Prom
       [...root.querySelectorAll('img')].map((image) => image.decode().catch(() => {})),
     );
     await document.fonts.ready;
+    // 只改临时测量树，让不接收点击的遮罩也出现在按绘制顺序返回的命中栈里。
+    const ignored = [...content.querySelectorAll('*')].filter(
+      (el) => getComputedStyle(el).pointerEvents === 'none',
+    );
+    for (const el of ignored) {
+      if (el instanceof HTMLElement || el instanceof SVGElement)
+        el.style.setProperty('pointer-events', 'auto', 'important');
+    }
+    const scrollIds = new Set(scrolls.map((s) => s.id));
     const elements = new Map<string, Element>();
     const nodes = new Map<string, HtmlLayout['nodes'][number]>();
     for (const element of content.querySelectorAll('[data-lt-id]')) {
-      const node = measureNode(element, root);
+      const node = measureNode(element, root, scrollIds);
       if (!node) continue;
       const front = occluder(element, root, shadow, node);
       if (front) node.coveredBy = front;

@@ -485,7 +485,18 @@ export function renderFrameToHtml(
     ? `<style>@scope (.linetest-frame) {${FORMULA_STYLE} .katex,.katex *{font-family:inherit!important}}</style>`
     : '';
   // 快照对照可能在同一文档中显示相同帧号的两个不同画面，SVG 引用按求值内容区分。
-  const prefix = 'lt' + hashStableSeed(JSON.stringify(frame)).toString(36) + 'l';
+  // 测量标记和带真实时刻的排版诊断不绘制，不能让静帧的 SVG 引用逐帧改变。
+  const visual = frame.layers.some((l) => l.htmlIssues || l.htmlProbe)
+    ? {
+        ...frame,
+        layers: frame.layers.map((layer) => ({
+          ...layer,
+          htmlIssues: undefined,
+          htmlProbe: undefined,
+        })),
+      }
+    : frame;
+  const prefix = 'lt' + hashStableSeed(JSON.stringify(visual)).toString(36) + 'l';
   const layers = frame.layers
     .map((l, i) => renderLayer(l, frame, prefix + i, mediaFrames, surfaceFrames, prefix))
     .join('');

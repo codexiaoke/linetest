@@ -119,17 +119,15 @@ export function evaluateHtmlCustomScene(
   const elements = parseCustomSceneElementBoxes(boxes);
   const previous = steps.findLast((step) => step.at <= frame.timeSec);
   const resolved = geometry.resolve(lens, previous?.target, ctx.clipId);
-  const content = `<div data-lt-content="" style="width:100%;height:100%">${clean.html}</div>`;
+  // 阻断首个子元素与镜头层的外边距折叠，保持测量和推近的变换原点一致。
+  const content = `<div data-lt-content="" style="display:flow-root;width:100%;height:100%">${clean.html}</div>`;
+  const { anchors, effects } = interactionStyles(clean.html, highlights, ui, frame.timeSec);
   const envelope = (styles: string, transform: string, pointer: string) =>
     `<foreignObject width="${frame.width}" height="${frame.height}">` +
     `<div xmlns="http://www.w3.org/1999/xhtml" inert="" data-lt-scene="${escapeMarkup(ctx.clipId)}" ` +
     'style="position:relative;width:100%;height:100%;contain:strict;overflow:hidden;anchor-scope:all">' +
-    `${scopedStyles(ctx.clipId, clean.css, styles + geometry.scrollStyles())}${cameraLayer(transform, content + pointer)}</div></foreignObject>`;
-  const svg = envelope(
-    interactionStyles(clean.html, highlights, ui, frame.timeSec),
-    resolved.transform,
-    renderPointer(steps, frame.timeSec, size),
-  );
+    `${scopedStyles(ctx.clipId, clean.css, anchors + styles + geometry.scrollStyles())}${cameraLayer(transform, content + pointer)}</div></foreignObject>`;
+  const svg = envelope(effects, resolved.transform, renderPointer(steps, frame.timeSec, size));
   // 测量只用未推近的净化界面，光标、波纹和镜头变化不改变布局缓存键。
   const probe =
     layout === undefined

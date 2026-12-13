@@ -111,7 +111,7 @@ async function checkDiagnostics(host: WorkbenchHostController) {
 
 async function preview(
   host: WorkbenchHostController,
-  mode: 'manual' | 'target' | 'failure' | 'accepted',
+  mode: 'manual' | 'target' | 'failure' | 'mismatch' | 'accepted',
 ) {
   const win = new BrowserWindow({
     show: false,
@@ -125,10 +125,15 @@ async function preview(
   });
   let requests = 0;
   ipcMain.handle('workbench:snapshot', () => host.getSnapshot());
-  ipcMain.handle('workbench:custom-scene', (_, request: unknown) => {
+  ipcMain.handle('workbench:custom-scene', async (_, request: unknown) => {
     if (typeof request === 'object') {
       requests++;
       if (mode === 'failure') return null;
+      if (mode === 'mismatch') {
+        const result = await host.readCustomScene(request);
+        assert(result && typeof result === 'object');
+        return { ...result, digest: '0'.repeat(64) };
+      }
     }
     return host.readCustomScene(request);
   });
@@ -136,7 +141,8 @@ async function preview(
     await win.loadFile(join(process.cwd(), 'renderer/renderer/index.html'));
     const run = (js: string) => win.webContents.executeJavaScript(js);
     const current = 'document.querySelector("iframe[data-scene-canvas]")?.srcdoc';
-    const transform = mode === 'failure' ? 'translate(0px,0px) scale(1)' : 'scale(1.6)';
+    const fallback = mode === 'failure' || mode === 'mismatch';
+    const transform = fallback ? 'translate(0px,0px) scale(1)' : 'scale(1.6)';
     let html = '';
     for (let i = 0; i < 140; i++) {
       html = (await run(current)) ?? '';
@@ -144,7 +150,7 @@ async function preview(
       await delay(30);
     }
     assert(html.includes(transform), html.slice(-1200));
-    if (mode === 'failure') {
+    if (fallback) {
       await run(`document.querySelector('[aria-label="排版检查"]').click()`);
       await delay(100);
       assert.match(
@@ -207,6 +213,7 @@ async function run() {
         staged.stagedSources,
       );
       await preview(host, 'failure');
+      await preview(host, 'mismatch');
       const previewHtml = await preview(host, 'target');
       await host.dispatch(acceptCardRequest(host, card.cardId));
       const acceptedHtml = await preview(host, 'accepted');

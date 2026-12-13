@@ -326,7 +326,7 @@ export function inspectFrameLayout(
 
   for (const [layerIndex, layer] of frame.layers.entries()) {
     if (layer.opacity <= 0 || layer.wipe <= 0) continue;
-    if (layer.htmlIssues) issues.push(...layer.htmlIssues);
+    if (!composition?.compositionOnly && layer.htmlIssues) issues.push(...layer.htmlIssues);
     const inMotion =
       camera(layer.effects).scale > 1 + EPSILON ||
       Math.abs(layer.offsetX) > EPSILON ||

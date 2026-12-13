@@ -943,7 +943,7 @@ export interface DesktopBridgeApi {
   readProjectCover?(kind: ProjectCoverKind, directory: string): Promise<ProjectCover | null>;
   /** 读取并编译当前作品引用的自定义画面纯 JS 源码，仅限 `scenes/` 与试看暂存区。 */
   readCustomScene?(scenePath: string): Promise<string>;
-  /** 预览只能按当前片段和作品帧号取固化几何数据，不能指定测量标记或源码。 */
+  /** 预览只能按当前片段的候选和作品帧号取固化几何数据，不能指定测量标记或源码。 */
   readHtmlLayout?(request: HtmlLayoutRequest): Promise<HtmlLayout | null>;
   /** 读取当前作品引用的自定义画面原始源码文本（保留 TypeScript 注释与格式），供工作台代码弹框查看。 */
   readCustomSceneSource?(scenePath: string): Promise<string>;
@@ -967,10 +967,13 @@ export interface DesktopBridgeApi {
 }
 
 /** 工作台按当前投影片段请求界面坐标，使用当前画幅的 1080p 视口。 */
-export const HtmlLayoutRequestSchema = z.strictObject({
+export const HtmlLayoutQuerySchema = z.strictObject({
   clipId: IdSchema,
+  takeId: IdSchema,
   frameIndex: FrameIndexSchema,
 });
+/** 预加载桥在写入渲染缓存前核对本帧摘要。主进程只接收候选和帧号，自行计算摘要。 */
+export const HtmlLayoutRequestSchema = HtmlLayoutQuerySchema.extend({ digest: z.hash('sha256') });
 export type HtmlLayoutRequest = z.infer<typeof HtmlLayoutRequestSchema>;
 const layoutRect = z.strictObject({
   x: z.number(),
@@ -984,7 +987,9 @@ export const HtmlLayoutSchema = z.strictObject({
     layoutRect.extend({
       id: IdSchema,
       ancestors: z.array(IdSchema),
-      clip: layoutRect.optional(),
+      // 每个裁切框只随外层列表移动，内部同移的裁切边界可预先相交。
+      clips: z.array(layoutRect.extend({ scrollId: IdSchema.optional() })),
+      scaleY: z.number().positive(),
       clientHeight: z.number().nonnegative(),
       scrollHeight: z.number().nonnegative(),
       clientTop: z.number(),
@@ -996,3 +1001,10 @@ export const HtmlLayoutSchema = z.strictObject({
   overflow: z.array(IdSchema),
 });
 export type HtmlLayout = z.infer<typeof HtmlLayoutSchema>;
+
+/** 净化界面与滚动目标的 SHA-256，用于识别已过期的预览响应。 */
+export const HtmlLayoutResponseSchema = z.strictObject({
+  digest: z.hash('sha256'),
+  layout: HtmlLayoutSchema,
+});
+export type HtmlLayoutResponse = z.infer<typeof HtmlLayoutResponseSchema>;

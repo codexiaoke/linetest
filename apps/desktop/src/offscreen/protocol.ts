@@ -1,3 +1,4 @@
+import type { ShotComposition } from '@linetest/contracts';
 import type { FrameSurface } from '@linetest/scene-runtime';
 import type { AudioClipTiming } from '../renderer/features/preview/audio-schedule.js';
 
@@ -16,8 +17,18 @@ export interface SurfaceSlotDescriptor {
   readonly surface: FrameSurface;
 }
 
+/** 只接受宿主已经校验过的字节，离屏推理不读取磁盘或访问网络。 */
+export interface CompositionModels {
+  runtime: Uint8Array;
+  face: Uint8Array;
+  subject: Uint8Array;
+  text: Uint8Array;
+}
+
 /** 每个离屏页只服务一次任务；相同帧省略 PNG 时继续采样已有画布。仅在封装完成后读取成片分块。 */
 export interface OffscreenControls {
+  loadCompositionModels(models: CompositionModels): void;
+  detectComposition(jpeg: Uint8Array): Promise<ShotComposition>;
   renderSceneHtml(html: string, widthPx: number, heightPx: number): Promise<void>;
   /** 预先缓存在主进程编译好的自定义画面源码，避免逐帧重复通过 IPC 发送大段源码。 */
   loadCompiledScene(path: string, compiledSource: string): Promise<void>;

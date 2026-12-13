@@ -16,6 +16,8 @@ import { join, dirname } from 'node:path';
 import * as wav from '../speech-recognition-wav.js';
 import * as images from '../asset-analysis-images.js';
 import * as media from '../media-analysis/index.js';
+import * as composition from '../media-analysis/shot-composition.js';
+import { CompositionAssetError } from '../media-analysis/composition-assets.js';
 import * as quality from '../media-analysis/shot-quality.js';
 import { AssetAnalysisCache, ANALYZER_REVISION } from '../asset-analysis-cache.js';
 import {
@@ -30,6 +32,7 @@ import { hashFileHandle, openRegisteredAssetForRead } from '../asset-ingest.js';
 import { AssetAnalysisService, analysisEligibility } from '../asset-analysis-service.js';
 import { withMediaWork, tone } from './media-fixtures.js';
 import {
+  fixtureComposition,
   expectReaped,
   fakeAnalysisBinary,
   analysisGate,
@@ -63,6 +66,9 @@ function record(path: string, id: string, kind: AssetRecord['kind']): AssetRecor
   };
 }
 function setup(root: string, binary = testFfmpeg) {
+  const compose = vi
+    .spyOn(composition, 'analyzeShotComposition')
+    .mockImplementation(fixtureComposition);
   const directory = join(root, 'work');
   mkdirSync(directory, { recursive: true });
   const config = DEFAULT_SPEECH_RECOGNITION_SUMMARY();
@@ -98,7 +104,17 @@ function setup(root: string, binary = testFfmpeg) {
     changed,
   });
   active.push({ service, abort });
-  return { directory, config, abort, transcribe, changed, service, ffmpegPath, waitForProxies };
+  return {
+    directory,
+    config,
+    abort,
+    transcribe,
+    changed,
+    service,
+    ffmpegPath,
+    waitForProxies,
+    compose,
+  };
 }
 function cacheFile(dir: string, asset: AssetRecord) {
   return join(dir, '.linetest', 'analysis', asset.sha256.slice(0, 16), 'understanding.json');
@@ -808,3 +824,98 @@ it.skipIf(!testFfmpeg)('导演重试在核查首帧期间取消，停止后续�
   expect(f.changed).not.toHaveBeenCalled();
   expect(f.service.status('a')?.status).toBe('done');
 });
+
+it.skipIf(!testFfmpeg)('构图缺失、过期或损坏均仅补一次构图，保留其他阶段和转写', async () => {
+  const root = rootDir(),
+    first = setup(root);
+  const path = join(root, 'shot.mp4');
+  makeAnalysisVideo(path);
+  const asset = record(path, 'a', 'video');
+  Object.assign(first.config, { configured: true, driver: 'mcp' });
+  first.service.reconcile([asset]);
+  await first.service.settled();
+  first.abort.abort();
+  const original = first.service.understanding('a');
+  assert(
+    original?.shots[0]?.composition &&
+      original.qualityRevision &&
+      original.transcript.status === 'done',
+  );
+  const file = cacheFile(first.directory, asset);
+  const detect = vi.spyOn(media, 'detectShots'),
+    frames = vi.spyOn(media, 'extractShotKeyframes'),
+    audio = vi.spyOn(media, 'analyzeAudio'),
+    grade = vi.spyOn(quality, 'analyzeShotQuality');
+  for (const kind of ['missing', 'stale', 'broken']) {
+    const old = structuredClone(original);
+    if (kind === 'missing') {
+      delete old.compositionRevision;
+      for (const shot of old.shots) delete shot.composition;
+    } else if (kind === 'stale') old.compositionRevision = composition.COMPOSITION_REVISION + 1;
+    else {
+      const face = old.shots[0]?.composition?.faces[0];
+      assert(face);
+      face.confidence = 2;
+    }
+    writeFileSync(file, JSON.stringify(old));
+    const next = setup(root);
+    next.compose.mockClear();
+    next.service.reconcile([asset, { ...asset, id: 'b' }]);
+    await next.service.settled();
+    expect(next.service.understanding('b')).toEqual(original);
+    expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(original);
+    expect(next.compose).toHaveBeenCalledTimes(1);
+    expect(next.transcribe).not.toHaveBeenCalled();
+    expect((await next.service.readDetail('a', true)).shots[0]?.composition).toEqual(
+      original.shots[0].composition,
+    );
+    next.abort.abort();
+  }
+  for (const spy of [detect, frames, audio, grade]) expect(spy).not.toHaveBeenCalled();
+});
+
+it.skipIf(!testFfmpeg)(
+  '模型校验失败保留质量与转写，取消构图不发布半份结果，重开后自愈',
+  async () => {
+    const root = rootDir(),
+      f = setup(root);
+    const path = join(root, 'bad.mp4');
+    makeAnalysisVideo(path);
+    const asset = record(path, 'a', 'video');
+    Object.assign(f.config, { configured: true, driver: 'mcp' });
+    f.compose.mockRejectedValueOnce(new CompositionAssetError());
+    f.service.reconcile([asset]);
+    await f.service.settled();
+    expect(f.service.status('a')).toMatchObject({
+      status: 'done',
+      error: expect.stringContaining('校验失败'),
+      transcriptStatus: 'done',
+    });
+    const file = cacheFile(f.directory, asset);
+    const cached = readFileSync(file, 'utf8');
+    expect(JSON.parse(cached).qualityRevision).toBe(quality.QUALITY_REVISION);
+    expect(JSON.parse(cached).compositionRevision).toBeUndefined();
+    const gate = analysisGate();
+    f.compose.mockImplementationOnce(async (_ffmpeg, _path, _shots, signal, progress) => {
+      progress(1);
+      gate.resolve();
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+      );
+    });
+    await f.service.retry('a');
+    await gate.promise;
+    expect(f.service.status('a')).toMatchObject({ status: 'running', stage: 'composition' });
+    f.abort.abort();
+    await f.service.settled();
+    expect(readFileSync(file, 'utf8')).toBe(cached);
+    const next = setup(root);
+    next.service.reconcile([asset]);
+    await next.service.settled();
+    expect(next.service.status('a')?.error).toBeUndefined();
+    expect(next.service.understanding('a')?.compositionRevision).toBe(
+      composition.COMPOSITION_REVISION,
+    );
+    expect(next.transcribe).not.toHaveBeenCalled();
+  },
+);

@@ -64,6 +64,7 @@ it('排队与各分析阶段使用快照进度，无状态和跳过项保持空�
     ['shots', '镜头'],
     ['keyframes', '关键帧'],
     ['quality', '画面质量'],
+    ['composition', '构图'],
     ['audio', '音频'],
     ['transcript', '转写'],
   ] as const) {
@@ -383,4 +384,31 @@ it('导演卡归档的底乐与音效即使已有转写也不计入，生成目�
   expect(
     renderActions(<TranscriptSearch view={view} assetAnalysis={assetAnalysis} />).html,
   ).not.toContain('已转写');
+});
+
+it('详情默认不画框，打开显示三类占用图例和归一化框，旧结果不出现开关', () => {
+  const props = resourceProps();
+  const read = vi.spyOn(understanding, 'useAssetUnderstanding').mockReturnValue({ detail });
+  const draw = () =>
+    renderActions(<AssetAnalysisDetail {...props} asset={video} analysis={done} />).html;
+  expect(draw()).not.toContain('显示检测框');
+  const box = { x: 0.2, y: 0.1, width: 0.3, height: 0.4, confidence: 0.7 };
+  const composition = {
+    faceCount: 1,
+    faces: [box],
+    subjects: [{ ...box, category: 'person' }],
+    text: [box],
+    emptyArea: null,
+  };
+  read.mockReturnValue({
+    detail: { ...detail, shots: detail.shots.map((s) => ({ ...s, composition })) },
+  });
+  const before = draw();
+  expect(before).toContain('aria-label="显示检测框"');
+  expect(before).not.toContain('non-scaling-stroke');
+  vi.mocked(React.useState).mockImplementationOnce(() => [true, vi.fn()]);
+  const after = draw();
+  for (const name of ['人脸', '主体', '文字']) expect(after).toContain(name);
+  expect(after.match(/non-scaling-stroke/g)).toHaveLength(3);
+  expect(after).toContain('x="0.2" y="0.1" width="0.3" height="0.4"');
 });

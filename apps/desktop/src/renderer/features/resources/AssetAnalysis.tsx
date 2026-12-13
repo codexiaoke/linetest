@@ -4,9 +4,10 @@ import type {
   AssetAnalysisStatus,
   AssetRecord,
   AssetUnderstandingDetail,
+  ShotComposition,
 } from '@linetest/contracts';
 import { timecode } from '../../shared/model';
-import { Button, Icon, ProgressBar } from '../../shared/ui';
+import { Button, Icon, ProgressBar, Switch } from '../../shared/ui';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { TranscriptLines } from './AssetTranscript';
 import { useAssetUnderstanding } from './useAssetUnderstanding';
@@ -19,6 +20,7 @@ const stages = {
   audio: '音频',
   transcript: '转写',
   quality: '画面质量',
+  composition: '构图',
 };
 const issueLabels = {
   blurry: '画面模糊',
@@ -110,7 +112,17 @@ function QualityBadge({ quality }: Pick<AssetUnderstandingDetail['shots'][number
 }
 
 /** 释放替换、收起或切换作品前的 JPEG 对象地址。 */
-function ShotImage({ jpeg, index, retry }: { jpeg: Uint8Array; index: number; retry: ReactNode }) {
+function ShotImage({
+  jpeg,
+  index,
+  retry,
+  composition,
+}: {
+  jpeg: Uint8Array;
+  index: number;
+  retry: ReactNode;
+  composition: ShotComposition | undefined;
+}) {
   const [url, setUrl] = useState<string>();
   const [failedUrl, setFailedUrl] = useState<string>();
   useEffect(() => {
@@ -120,12 +132,27 @@ function ShotImage({ jpeg, index, retry }: { jpeg: Uint8Array; index: number; re
   }, [jpeg]);
   if (url && failedUrl === url) return <span>关键帧不可用{retry}</span>;
   return (
-    <img
-      draggable={false}
-      src={url}
-      alt={'镜头 ' + (index + 1)}
-      onError={() => setFailedUrl(url)}
-    />
+    <div className={s.frame}>
+      <div>
+        <img
+          draggable={false}
+          src={url}
+          alt={'镜头 ' + (index + 1)}
+          onError={() => setFailedUrl(url)}
+        />
+        {composition && (
+          <svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">
+            {(['subjects', 'faces', 'text'] as const).map((kind) => (
+              <g key={kind} className={s[kind]}>
+                {composition[kind].map(({ x, y, width, height }, i) => (
+                  <rect key={i} {...{ x, y, width, height }} vectorEffect="non-scaling-stroke" />
+                ))}
+              </g>
+            ))}
+          </svg>
+        )}
+      </div>
+    </div>
   );
 }
 
@@ -141,6 +168,7 @@ function AssetDetailContent({
   send,
   openRecognitionSettings,
 }: DetailsProps & { detail: AssetUnderstandingDetail }) {
+  const [showBoxes, setShowBoxes] = useState(false);
   const transcript = detail.transcript;
   const status = analysis.transcriptStatus ?? transcript.status;
   const retry = (
@@ -156,11 +184,29 @@ function AssetDetailContent({
       {detail.shots.length > 0 && (
         <>
           <h3>镜头</h3>
-          <ol className={s.shots}>
+          {detail.shots.some((shot) => shot.composition && shot.jpeg) && (
+            <div className={s.toggle}>
+              <Switch aria-label="显示检测框" checked={showBoxes} onChange={setShowBoxes} />
+              显示检测框
+              {showBoxes && (
+                <div className={s.legend}>
+                  <span className={s.faces}>人脸</span>
+                  <span className={s.subjects}>主体</span>
+                  <span className={s.text}>文字</span>
+                </div>
+              )}
+            </div>
+          )}
+          <ol className={s.shots} data-boxes={showBoxes}>
             {detail.shots.map((shot) => (
               <li key={shot.index}>
                 {shot.jpeg ? (
-                  <ShotImage jpeg={shot.jpeg} index={shot.index} retry={retry} />
+                  <ShotImage
+                    jpeg={shot.jpeg}
+                    index={shot.index}
+                    retry={retry}
+                    composition={showBoxes ? shot.composition : undefined}
+                  />
                 ) : (
                   <span>关键帧不可用</span>
                 )}

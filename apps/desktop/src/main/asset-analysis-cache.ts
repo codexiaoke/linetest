@@ -8,15 +8,22 @@ import { workPath } from './acp-policy.js';
 import { writeFileAtomic } from './atomic-fs.js';
 import type { ShotKeyframe } from './media-analysis/index.js';
 import { parseJpegDimensions } from './media-analysis/keyframe-extractor.js';
+import { COMPOSITION_REVISION } from './media-analysis/shot-composition.js';
 import { QUALITY_REVISION } from './media-analysis/shot-quality.js';
 
 export const ANALYZER_REVISION = 1;
 
-// 只在读取缓存时容忍质量子项损坏。基础字段仍严格校验，写回时也必须满足完整契约。
+// 只在读取缓存时容忍质量、构图子项损坏。基础字段仍严格校验，写回时也必须满足完整契约。
 const cachedShot = AssetUnderstandingSchema.shape.shots.element;
 const cachedUnderstanding = AssetUnderstandingSchema.safeExtend({
+  compositionRevision: AssetUnderstandingSchema.shape.compositionRevision.catch(undefined),
   qualityRevision: AssetUnderstandingSchema.shape.qualityRevision.catch(undefined),
-  shots: z.array(cachedShot.safeExtend({ quality: cachedShot.shape.quality.catch(undefined) })),
+  shots: z.array(
+    cachedShot.safeExtend({
+      quality: cachedShot.shape.quality.catch(undefined),
+      composition: cachedShot.shape.composition.catch(undefined),
+    }),
+  ),
 });
 
 /** 目录名仅用于定位，读取时必须核对完整指纹、版本和每张 JPEG。 */
@@ -132,6 +139,13 @@ export class AssetAnalysisCache {
       if (result.qualityRevision !== QUALITY_REVISION || result.shots.some((s) => !s.quality)) {
         delete result.qualityRevision;
         for (const shot of result.shots) delete shot.quality;
+      }
+      if (
+        result.compositionRevision !== COMPOSITION_REVISION ||
+        result.shots.some((s) => !s.composition)
+      ) {
+        delete result.compositionRevision;
+        for (const shot of result.shots) delete shot.composition;
       }
       return result;
     } catch (error) {

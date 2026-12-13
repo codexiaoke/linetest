@@ -104,3 +104,19 @@ export function analysisGate() {
   });
   return { promise, resolve: release };
 }
+
+/** Node 队列测试只替代离屏调用，真实模型和 IPC 由 composition.electron.test 覆盖。 */
+export async function fixtureComposition(
+  _ffmpeg: string,
+  _path: string,
+  shots: readonly unknown[],
+) {
+  const box = { x: 0, y: 0, width: 0.5, height: 0.5, confidence: 0.95 };
+  return shots.map(() => ({
+    faceCount: 1,
+    faces: [box],
+    subjects: [{ ...box, category: 'person' }],
+    text: [box],
+    emptyArea: { x: 0, y: 0.5, width: 1, height: 0.5 },
+  }));
+}

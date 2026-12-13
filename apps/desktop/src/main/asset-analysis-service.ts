@@ -18,6 +18,8 @@ import {
   withAnalysisSource,
 } from './asset-analysis-source.js';
 import { MediaAnalysisError } from './media-analysis/index.js';
+import { CompositionAssetError } from './media-analysis/composition-assets.js';
+import { analyzeShotComposition, COMPOSITION_REVISION } from './media-analysis/shot-composition.js';
 import { analyzeShotQuality, QUALITY_REVISION } from './media-analysis/shot-quality.js';
 import { prepareRecognitionWav } from './speech-recognition-wav.js';
 import type { SpeechRecognitionService } from './speech-recognition.js';
@@ -49,6 +51,7 @@ interface Entry {
   lifetime: AbortController;
   result?: AssetUnderstanding;
   consent?: number;
+  compositionError?: string;
 }
 /** 图片等无需后台分析的素材在分析队列建立前也可直接查询。 */
 export const initialAnalysisStatus = (asset: AssetRecord): AssetAnalysisStatus => ({
@@ -87,6 +90,7 @@ function publicError(error: unknown, stage: Entry['status']['stage']) {
     shots: '无法读取或切分视频镜头',
     keyframes: '无法生成镜头关键帧',
     quality: '无法分析画面质量',
+    composition: '无法分析画面构图',
     audio: '无法完成音频分析',
     transcript: '无法保存转写结果',
   }[stage ?? 'shots'];
@@ -304,8 +308,13 @@ export class AssetAnalysisService {
     const entry = this.entries.get(id);
     if (!entry) throw new Error('素材未登记');
     if (entry.status.status === 'failed' || entry.status.status === 'unsupported') {
-      // 补质量时原件短暂离线也不能作废已付费的转写。
-      this.enqueue(entry, entry.result && entry.status.stage !== 'quality' ? 'rebuild' : 'load');
+      // 补画面分析时原件短暂离线也不能作废已付费的转写。
+      this.enqueue(
+        entry,
+        entry.result && entry.status.stage !== 'quality' && entry.status.stage !== 'composition'
+          ? 'rebuild'
+          : 'load',
+      );
       return;
     }
     const result = entry.result;
@@ -322,8 +331,8 @@ export class AssetAnalysisService {
       return;
     }
     if (entry.result !== result || entry.lifetime.signal.aborted) return;
-    if (result.kind === 'video' && !result.qualityRevision) {
-      // 重新加载既有缓存，只补质量；不得把这次重试解释成转写授权。
+    if (result.kind === 'video' && (!result.qualityRevision || !result.compositionRevision)) {
+      // 重新加载既有缓存，仅补缺失的画面分析；不得把这次重试解释成转写授权。
       if (entry.status.transcriptStatus !== 'transcribing') this.enqueue(entry, 'load');
       return;
     }
@@ -436,10 +445,15 @@ export class AssetAnalysisService {
 
   private complete(entry: Entry, result: AssetUnderstanding) {
     entry.result = result;
+    const warnings = [];
+    if (result.kind === 'video') {
+      if (!result.qualityRevision) warnings.push('无法分析画面质量');
+      if (!result.compositionRevision) warnings.push(entry.compositionError ?? '无法分析画面构图');
+    }
     entry.status = {
       status: 'done',
       progress: 1,
-      ...(result.kind === 'video' && !result.qualityRevision && { error: '无法分析画面质量' }),
+      ...(warnings.length > 0 && { error: warnings.join('，') }),
       stage:
         result.audio.hasAudio && result.transcript.status !== 'not_applicable'
           ? 'transcript'
@@ -451,38 +465,62 @@ export class AssetAnalysisService {
     };
   }
 
-  /** 质量失败保留基础理解。原件核验失败与取消仍向队列抛出，不能交付错片或半份质量。 */
-  private async addQuality(
+  /** 两个阶段分别核验原件并原子发布。任一失败不回滚已完成的阶段，也不阻塞另一阶段。 */
+  private async addVisualAnalysis(
     entry: Entry,
     base: AssetUnderstanding,
     signal: AbortSignal,
     verifiedBinary?: string,
-  ): Promise<AssetUnderstanding> {
-    this.stage(entry, 'quality', 0.9, base.shots.length);
-    await this.options.waitForProxies(signal);
-    const result = await withAnalysisSource(this.options, entry.asset, signal, async (path) => {
+  ) {
+    let result = base;
+    for (const stage of ['quality', 'composition'] as const) {
+      if (stage === 'quality' ? result.qualityRevision : result.compositionRevision) continue;
+      this.stage(entry, stage, stage === 'quality' ? 0.9 : 0.93, result.shots.length);
+      await this.options.waitForProxies(signal);
+      if (stage === 'composition') delete entry.compositionError;
+      const next = await withAnalysisSource(this.options, entry.asset, signal, async (path) => {
+        try {
+          const binary =
+            verifiedBinary ?? (await analysisFfmpeg(this.options.ffmpegPath(), signal));
+          await checkAnalysisContainer(binary, path, 'video', signal);
+          if (stage === 'quality') {
+            const qualities = await analyzeShotQuality(binary, path, result.shots, signal);
+            return {
+              ...result,
+              qualityRevision: QUALITY_REVISION,
+              shots: result.shots.map((shot, i) => ({ ...shot, quality: qualities[i] })),
+            };
+          }
+          const compositions = await analyzeShotComposition(
+            binary,
+            path,
+            result.shots,
+            signal,
+            (done) => {
+              this.stage(entry, stage, 0.93 + (0.06 * done) / result.shots.length);
+            },
+          );
+          if (compositions.length !== result.shots.length) throw new Error('构图检测不完整');
+          return {
+            ...result,
+            compositionRevision: COMPOSITION_REVISION,
+            shots: result.shots.map((shot, i) => ({ ...shot, composition: compositions[i] })),
+          };
+        } catch (error) {
+          signal.throwIfAborted();
+          if (error instanceof CompositionAssetError) entry.compositionError = error.message;
+          return;
+        }
+      });
+      if (!next) continue;
       try {
-        const binary = verifiedBinary ?? (await analysisFfmpeg(this.options.ffmpegPath(), signal));
-        await checkAnalysisContainer(binary, path, 'video', signal);
-        const qualities = await analyzeShotQuality(binary, path, base.shots, signal);
-        return {
-          ...base,
-          qualityRevision: QUALITY_REVISION,
-          shots: base.shots.map((shot, i) => ({ ...shot, quality: qualities[i] })),
-        };
+        await this.cache.update(next, signal);
+        result = next;
       } catch {
         signal.throwIfAborted();
-        return base;
       }
-    });
-    if (result === base) return base;
-    try {
-      await this.cache.update(result, signal);
-      return result;
-    } catch {
-      signal.throwIfAborted();
-      return base;
     }
+    return result;
   }
 
   private async transcript(
@@ -558,8 +596,8 @@ export class AssetAnalysisService {
       if (result !== base) await this.cache.update(result, signal);
     } else {
       const cached = await this.cache.load(asset.sha256, asset.kind, signal, job === 'rebuild');
-      if (cached?.kind === 'video' && !cached.qualityRevision) {
-        result = await this.addQuality(entry, cached, signal);
+      if (cached?.kind === 'video' && (!cached.qualityRevision || !cached.compositionRevision)) {
+        result = await this.addVisualAnalysis(entry, cached, signal);
       } else if (cached) {
         result = await withAnalysisSource(this.options, asset, signal, async () => cached);
         // 转写适用性属于登记来源；同指纹的导入录音仍可复用统计并独立补转写。
@@ -580,7 +618,9 @@ export class AssetAnalysisService {
           transcribe: (path, verify) => this.transcript(entry, path, signal, verify),
         });
         result =
-          fresh.kind === 'video' ? await this.addQuality(entry, fresh, signal, binary) : fresh;
+          fresh.kind === 'video'
+            ? await this.addVisualAnalysis(entry, fresh, signal, binary)
+            : fresh;
       }
     }
     signal.throwIfAborted();

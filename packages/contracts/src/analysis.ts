@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Sha256Schema } from './fields.js';
+import { NormalizedRectSchema, Sha256Schema } from './fields.js';
 import { RecognitionTranscriptSchema } from './recognition.js';
 import { TickRangeSchema, TickSchema, TICKS_PER_SECOND } from './time.js';
 
@@ -46,6 +46,29 @@ export const ShotQualitySchema = z
   );
 /** 单镜头的质量信号，未分析的旧缓存不填，不能视作已确认良好。 */
 export type ShotQuality = z.infer<typeof ShotQualitySchema>;
+
+/** 代表帧左上为原点，坐标与尺寸均按原画幅归一化，不含模型补边。 */
+const box = NormalizedRectSchema.strip();
+const detection = box.safeExtend({ confidence: z.number().min(0).max(1) });
+const subject = box.safeExtend({ category: z.string().regex(/^[a-z ]{1,24}$/) });
+
+/** 导演仅接收人脸数、主体类别和位置、文字框以及空白候选。null 表示无可用空白。 */
+export const ShotCompositionSummarySchema = z.object({
+  faceCount: z.int().min(0).max(64),
+  subjects: z.array(subject).max(64),
+  text: z.array(box).max(128),
+  emptyArea: box.nullable(),
+});
+
+/** 完整检测用于抽屉和时间映射。缺失构图与已分析但没有目标是两种状态。 */
+export const ShotCompositionSchema = ShotCompositionSummarySchema.extend({
+  faces: z.array(detection).max(64),
+  subjects: z.array(subject.safeExtend({ confidence: detection.shape.confidence })).max(64),
+  text: z.array(detection).max(128),
+})
+  .strict()
+  .refine((c) => c.faceCount === c.faces.length, '人脸数与检测框不符');
+export type ShotComposition = z.infer<typeof ShotCompositionSchema>;
 
 /**
  * 音频静音区间（素材本地时间轴，单位为整数 ticks，`1 秒 = 60,000 ticks`）。
@@ -137,7 +160,14 @@ export const AssetUnderstandingSchema = z
     durationTicks: z.int().positive().optional(),
     // 画面质量可独立升级，绝不因缺失此版本重做切镜或转写。
     qualityRevision: z.int().positive().optional(),
-    shots: z.array(ShotSchema.safeExtend({ quality: ShotQualitySchema.optional() })),
+    // 检测模型或预处理版本变化时，仅补构图，不失效基础分析或画面质量。
+    compositionRevision: z.int().positive().optional(),
+    shots: z.array(
+      ShotSchema.safeExtend({
+        quality: ShotQualitySchema.optional(),
+        composition: ShotCompositionSchema.optional(),
+      }),
+    ),
     keyframes: z.array(
       z.strictObject({
         shotIndex: z.int().nonnegative(),
@@ -188,7 +218,9 @@ export type AssetUnderstanding = z.infer<typeof AssetUnderstandingSchema>;
 export const AssetAnalysisStatusSchema = z
   .strictObject({
     status: z.enum(['queued', 'running', 'done', 'failed', 'unsupported', 'skipped']),
-    stage: z.enum(['shots', 'keyframes', 'audio', 'transcript', 'quality']).optional(),
+    stage: z
+      .enum(['shots', 'keyframes', 'audio', 'transcript', 'quality', 'composition'])
+      .optional(),
     progress: z.number().min(0).max(1),
     error: publicAnalysisError.optional(),
     shotCount: z.int().nonnegative(),
@@ -225,6 +257,7 @@ export const AssetUnderstandingDetailSchema = z.strictObject({
     ShotSchema.safeExtend({
       jpeg: z.instanceof(Uint8Array).nullable().optional(),
       quality: ShotQualitySummarySchema.optional(),
+      composition: ShotCompositionSchema.optional(),
     }),
   ),
   transcript: z.discriminatedUnion('status', [

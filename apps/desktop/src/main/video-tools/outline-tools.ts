@@ -2,6 +2,7 @@ import type { VideoToolInput } from '@linetest/contracts';
 import { cutDuration } from '@linetest/core';
 import {
   AssetInventory,
+  formatShortCardId,
   clipVariableReferences,
   hasVariableReference,
   resolvePrimitiveObjects,
@@ -10,6 +11,7 @@ import {
   originalAudioId,
   type ClipPayload,
 } from '@linetest/contracts';
+import { sessionCards } from '../card-plans.js';
 import { captureEventsForPath } from '../capture-events.js';
 import { builtInDirectorSkills } from '../skills-loader.js';
 import { readSceneSource } from './scene-source-reader.js';
@@ -63,15 +65,22 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
   const annotations = work.annotations
     .filter(({ status }) => status === 'open')
     .sort((a, b) => a.atTick - b.atTick);
-  const pendingCardCount = editor
-    .reviewSession()
-    .messages.flatMap(({ items }) => items)
-    .filter(
-      (item) =>
-        item.kind === 'modification' &&
-        item.card.status === 'pending' &&
-        !item.card.undoBlockedReason,
-    ).length;
+  const cards = sessionCards(editor.reviewSession().messages);
+  const pendingCardCount = cards.filter(
+    (c) => c.status === 'pending' && !c.undoBlockedReason && !c.planError,
+  ).length;
+  const planCards = cards.flatMap((card) =>
+    card.plan
+      ? [
+          {
+            shortId: formatShortCardId(card.cardId),
+            plan: { ...card.plan, dependsOn: card.plan.dependsOn.map(formatShortCardId) },
+            status: card.status,
+            reason: card.withdrawnReason ?? card.planError,
+          },
+        ]
+      : [],
+  );
   return VideoToolSchemas.get_work_outline.output.parse({
     workId: work.metadata.id,
     title: work.metadata.title,
@@ -90,6 +99,7 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
     pronunciationDict: work.pronunciationDict,
     variables: work.variables?.map((v) => ({ ...v, clipIds: [...(references.get(v.id) ?? [])] })),
     pendingCardCount,
+    ...(planCards.length && { planCards }),
     ...(annotations.length > 0 && {
       annotations: annotations.slice(0, 50).map(({ id, atTick, clipId, text }) => ({
         id,

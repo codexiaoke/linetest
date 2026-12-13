@@ -6,6 +6,7 @@ import {
   evaluateProposalLocks,
   executeWorkCommand,
   previewModificationCard,
+  pendingPlanCards,
   reconcilePendingCards,
   rejectModificationCard,
   supersedeModificationCard,
@@ -284,4 +285,30 @@ it('取代与撤回仅令待审卡转为终态，不可再试看、调参、接�
   // 作品对象全程未被修改。
   expect(getClip(doc, 'a').range.startTick).toBe(0);
   expect(getClip(doc, 'b').range.startTick).toBe(100);
+});
+
+it('方案按位置投影，已取代卡不再执行，散卡看不到尚未接受的片段', () => {
+  const first = createModificationCard(
+    doc,
+    'first',
+    EditProposalSchema.parse({
+      summary: '加片段',
+      commands: [{ type: 'add_clip', trackId: 'm', clip: clip('new', 400) }],
+    }),
+  );
+  const plan = { id: 'plan', title: '初稿', index: 1, dependsOn: [] };
+  const base = previewModificationCard(doc, first).work;
+  const next = createModificationCard(base, 'next', move('new', 500));
+  expect(() => createModificationCard(doc, 'separate', move('new', 500))).toThrow();
+  const cards = pendingPlanCards(
+    [
+      { ...next, plan: { ...plan, index: 2, dependsOn: ['first'] } },
+      { ...first, plan, cardId: 'old', status: 'superseded' },
+      { ...first, plan },
+    ],
+    'plan',
+  );
+  expect(cards.map((c) => c.cardId)).toEqual(['first', 'next']);
+  const result = cards.reduce((work, card) => previewModificationCard(work, card).work, doc);
+  expect(getClip(result, 'new').range.startTick).toBe(500);
 });

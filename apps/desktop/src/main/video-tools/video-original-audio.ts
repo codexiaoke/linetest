@@ -81,7 +81,7 @@ async function prepareVoice(ctx: ToolContext, video: AssetRecord) {
   try {
     const extracted = await awaitWithAbort(task.result, request);
     if (!extracted) throw new VideoWithoutAudioError();
-    return prepareVoiceExtract(work, extracted);
+    return prepareVoiceExtract(ctx.base.accepted, extracted);
   } finally {
     if (--task.users === 0) {
       extracting.delete(video);
@@ -153,7 +153,7 @@ export async function proposeMediaEdit(
     }
   }
   request.throwIfAborted();
-  if (editor.repo.work !== work) throw new Error('抽取原声期间作品已变化，请重试');
+  if (editor.repo.work !== ctx.base.accepted) throw new Error('抽取原声期间作品已变化，请重试');
   const { card } = ctx.proposeEdit(proposal, supersedesCardId, {
     audioDrafts,
     ...(videoVoices.length && { videoVoices }),

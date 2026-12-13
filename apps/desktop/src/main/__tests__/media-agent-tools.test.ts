@@ -297,3 +297,36 @@ it('外部原件去重后素材清单、插件导入、生图和导出预检只�
   expect(JSON.stringify([inventory, await preflight()])).not.toContain(root);
   expect(repo.work.assets[0]?.location).toEqual(asset.location);
 });
+
+it('素材生成和入轨分开提交，第二次引入素材可给方案前卡新建的片段加候选', async () => {
+  const { editor, queue } = createTempWork();
+  const insert = async (options: object) => {
+    const { card } = MediaBranches.plugin.output.parse(
+      await videoTool(
+        editor,
+        queue,
+        dummyInspector,
+        'add_media',
+        { source: 'plugin', pluginId: 'source', itemId: 'image:1', plan: '样片', ...options },
+        new AbortController().signal,
+        {
+          fetchPluginMedia: async () => ({
+            kind: 'image',
+            filename: 'sample.png',
+            bytes: TINY_PNG,
+          }),
+        },
+      ),
+    );
+    if (!card?.plan) throw Error('没有方案');
+    return card;
+  };
+  const a = await insert({ trackId: 'main', startTick: 0 });
+  const command = a.commands[0];
+  if (command?.type !== 'add_clip') throw Error('没有入轨命令');
+  const b = await insert({ clipId: command.clip.id, takeId: 'next' });
+  expect(b.plan?.dependsOn).toEqual([a.cardId]);
+  expect(editor.repo.work.tracks[0]?.clips).toEqual([]);
+  expect(editor.previewCard(b.cardId).work.tracks[0]?.clips[0]?.activeTakeId).toBe('next');
+  queue.close();
+});

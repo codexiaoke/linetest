@@ -28,8 +28,9 @@ import s from './WorkbenchPage.module.css';
 export function previewStartFrame(
   snapshot: WorkbenchSnapshot,
   view: WorkView,
-  cardId: string,
+  cardId: string | undefined,
 ): number {
+  if (!cardId || (view.status === 'preview' && view.planId)) return 0;
   let card:
     | Extract<
         WorkbenchSnapshot['session']['messages'][number]['items'][number],
@@ -154,7 +155,7 @@ export function WorkbenchPage({
     if (pendingSeekId && pendingSeekTick !== undefined)
       seekCourseHit(pendingSeekId, pendingSeekTick);
   }, [pendingSeekId, pendingSeekTick]);
-  const previewCardId = view.status === 'preview' ? view.cardId : undefined;
+  const previewCardId = view.status === 'preview' ? (view.cardId ?? view.planId) : undefined;
   const previousPreviewCard = useRef(previewCardId);
   const syncPreviewPlayback = useEffectEvent((cardId: string | undefined) => {
     if (cardId) {

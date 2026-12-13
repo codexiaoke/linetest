@@ -717,6 +717,11 @@ export function supersededChains(cards: readonly ModificationCardData[]) {
 /** 单回合内交互卡的保序分段：折叠连续相邻的已接受/已拒绝修改卡，同链旧版共用一行。 */
 export type TurnCardSection =
   | {
+      readonly kind: 'whole_plan';
+      readonly key: string;
+      readonly cards: readonly ModificationCardData[];
+    }
+  | {
       readonly kind: 'settled_group';
       readonly key: string;
       readonly cards: readonly ModificationCardData[];
@@ -726,6 +731,18 @@ export type TurnCardSection =
       readonly key: string;
       readonly item: InteractiveCardView;
     };
+
+/** 方案可跨回合追加，在最后一条成员消息处展示一次。展开顺序与主进程投影顺序一致。 */
+export function groupPlans(cards: readonly ModificationCardData[]) {
+  const groups = new Map<string, ModificationCardData[]>();
+  for (const card of cards) {
+    if (!card.plan) continue;
+    const members = groups.get(card.plan.id) ?? [];
+    members.push(card);
+    groups.set(card.plan.id, members);
+  }
+  return groups;
+}
 
 /**
  * 将单回合内的交互卡按原创建顺序切分为展示分段：
@@ -737,6 +754,7 @@ export type TurnCardSection =
 export function buildTurnCardSections(
   cards: readonly InteractiveCardView[],
   chains: ReadonlyMap<string, readonly ModificationCardData[]>,
+  plans = groupPlans(cards.flatMap((i) => (i.kind === 'modification' ? [i.card] : []))),
 ): TurnCardSection[] {
   const sections: TurnCardSection[] = [];
   let pendingSettled: ModificationCardData[] = [];
@@ -754,6 +772,21 @@ export function buildTurnCardSections(
   };
 
   cards.forEach((item, index) => {
+    if (item.kind === 'modification' && item.card.plan) {
+      const members = plans.get(item.card.plan.id);
+      if (members?.at(-1)?.cardId === item.card.cardId) {
+        flushSettled();
+        const ended = members.every(
+          (c) => c.status !== 'pending' && c.status !== 'blocked_by_lock',
+        );
+        sections.push({
+          kind: 'whole_plan',
+          key: (ended ? 'history:' : 'plan:') + item.card.plan.id,
+          cards: [...members].sort((a, b) => (a.plan?.index ?? 0) - (b.plan?.index ?? 0)),
+        });
+      }
+      return;
+    }
     if (
       item.kind === 'modification' &&
       (item.card.status === 'accepted' || item.card.status === 'rejected')

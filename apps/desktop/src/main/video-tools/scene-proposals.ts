@@ -207,6 +207,7 @@ export async function proposeCustomSceneTool(
           ]),
           ctx.services.analysis,
           request,
+          work,
         )
       : [];
   if (placements[0]) {
@@ -252,7 +253,7 @@ export async function proposeCustomSceneTool(
     throw new Error('画面模板需要离屏渲染校验');
   }
   request.throwIfAborted();
-  if (editor.repo.work !== work) throw new Error('画面校验期间作品已修改，请重试');
+  if (editor.repo.work !== ctx.base.accepted) throw new Error('画面校验期间作品已修改，请重试');
   stagingPath = nextStagingPath(editor, p.fileName);
   const fullPath = workPath(editor.repo.directory, stagingPath);
   createFileAtomic(fullPath, p.code);
@@ -268,6 +269,7 @@ export async function proposeCustomSceneTool(
           ? { exclusiveMainClipId: clipId }
           : {}),
         ...(html && { audioDrafts: html.audioDrafts, htmlTarget: html.target }),
+        base: ctx.base,
         supersedesCardId: p.supersedesCardId,
       },
     );
@@ -438,7 +440,7 @@ export function proposeRefreshSceneTemplatesTool(
   }
 
   request.throwIfAborted();
-  if (editor.repo.work !== work) throw new Error('模板刷新期间作品已修改，请重试');
+  if (editor.repo.work !== ctx.base.accepted) throw new Error('模板刷新期间作品已修改，请重试');
 
   const commands: ProposedCommand[] = [];
   const stagingScenePaths: string[] = [];
@@ -485,7 +487,7 @@ export function proposeRefreshSceneTemplatesTool(
       `刷新 ${refreshedClips.length} 个模板至运行时 v${SCENE_TEMPLATE_RUNTIME_VERSION}`;
     const card = editor.propose(
       EditProposalSchema.parse({ summary, commands, stagingScenePaths }),
-      { supersedesCardId: p.supersedesCardId },
+      { base: ctx.base, supersedesCardId: p.supersedesCardId },
     );
     const msgParts = [
       `已生成修改卡，刷新 ${refreshedClips.length} 个模板至运行时 v${SCENE_TEMPLATE_RUNTIME_VERSION}`,

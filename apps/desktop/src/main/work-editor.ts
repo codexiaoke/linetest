@@ -12,9 +12,16 @@ import {
   rmSync,
 } from 'node:fs';
 import { basename } from 'node:path';
-import { assertCutBase, assertEditBaseText, talkingHeadReplacementBaseline } from '@linetest/core';
+import {
+  pendingPlanCards,
+  blockedProposalDraft,
+  assertCutBase,
+  assertEditBaseText,
+  talkingHeadReplacementBaseline,
+} from '@linetest/core';
 import {
   EditProposalSchema,
+  PlanTitleSchema,
   formatShortCardId,
   variableAffectedClips,
   ModificationCardSchema,
@@ -51,6 +58,14 @@ import {
   type VideoVoice,
 } from './work-index-db.js';
 import { WorkRepository } from './work-repository.js';
+import {
+  sessionCards,
+  cardMessages,
+  refreshPlan,
+  checkPlanCard,
+  recordChange,
+  type ProposalBase,
+} from './card-plans.js';
 import { cardChange, projectCardUndo, type HistoryStep } from './card-history.js';
 
 function proposalOf(card: ModificationCard): EditProposal {
@@ -74,8 +89,27 @@ export const TALKING_HEAD_REPLACEMENT_PREFIX = 'talking-head-replace-';
 /** 仅供带声小样混音。返回本卡校验过的暂存相对路径，正式素材仍走原登记。 */
 export type PreviewAudioResolver = (assetId: string) => string | undefined;
 
-function replacementHash(work: WorkDocument, commands: EditProposal['commands']) {
+function replacementHash(work: WorkDocument, commands: EditProposal['commands'], inPlan: boolean) {
   const ids = commands.flatMap((c) => (c.type === 'remove_clip' ? [c.clipId] : []));
+  // 同方案前卡的原声会从草稿 ID 变为正式 ID。仅替换原片内的原声标识，按实际内容指纹比较。
+  if (inPlan) {
+    const tracks = work.tracks.map((track) => ({
+      ...track,
+      clips: track.clips.map((clip) => {
+        if (!ids.includes(clip.id)) return clip;
+        const source = structuredClone(clip);
+        for (const { payload } of source.takes) {
+          if (payload.kind !== 'media' || payload.sourceAudio?.mode !== 'on') continue;
+          const audio = payload.sourceAudio;
+          const asset = work.assets.find((a) => a.id === audio.assetId);
+          if (!asset || asset.kind !== 'audio') throw new Error(staleReplacement);
+          audio.assetId = asset.sha256;
+        }
+        return source;
+      }),
+    }));
+    work = { ...work, tracks };
+  }
   const baseline = talkingHeadReplacementBaseline(work, ids);
   if (!baseline) throw new Error(staleReplacement);
   return sha256(baseline);
@@ -93,7 +127,8 @@ export class WorkEditor {
   private undoStack: HistoryStep[] = [];
   private redoStack: HistoryStep[] = [];
   private undoReasons = new Map<string, string | undefined>();
-  private previewId: string | undefined;
+  private preview:
+    { cardId: string; planId?: never } | { planId: string; cardId?: never } | undefined;
   constructor(
     readonly repo: WorkRepository,
     readonly log: SessionLog,
@@ -139,46 +174,88 @@ export class WorkEditor {
   }
   /** 切换或清除会话前，先释放当前会话的试看。 */
   endPreview() {
-    this.previewId = undefined;
+    this.preview = undefined;
   }
-  view() {
-    const base = this.repo.work;
-    if (this.previewId) {
-      const card = this.log.card(this.previewId).card;
-      const work = this.projectCard(card);
-      return {
-        status: 'preview',
-        cardId: card.cardId,
-        workDirectory: this.repo.directory,
-        work,
-        timeline: this.domain.resolve(work),
-      };
-    }
-    return {
-      status: 'base',
-      workDirectory: this.repo.directory,
-      work: base,
-      timeline: this.domain.resolve(base),
-    };
+
+  /** 方案成员一旦变化，原有的试看及音频读取权限同时失效。 */
+  private endAffectedPreview(card: ModificationCard) {
+    if (!this.preview) return;
+    if (
+      this.preview.cardId === card.cardId ||
+      (card.plan &&
+        (this.preview.planId === card.plan.id ||
+          (this.preview.cardId &&
+            this.log.card(this.preview.cardId).card.plan?.id === card.plan.id)))
+    )
+      this.endPreview();
   }
-  /** 只为指定卡生成内存投影，保持工作台当前的试看状态；支持完整 ID 或 8 位短 ID。 */
-  previewCard(cardId: string) {
-    const { card } = this.log.resolveCard(cardId);
-    if (card.status !== 'pending') throw new Error('只能抽取未受定稿锁阻挡的待审修改卡');
-    const base = this.repo.work;
-    const work = this.projectCard(card);
-    const stagedSources: ReadonlyMap<string, string> = new Map(
-      this.repo
-        .verifyCard(card)
-        .map((file) => [file.name, readReviewedSource(this.repo.directory, file).toString('utf8')]),
+
+  private previewCards({
+    cardId,
+    planId,
+  }: {
+    cardId?: string | undefined;
+    planId?: string | undefined;
+  }) {
+    const card = cardId ? this.log.resolveCard(cardId).card : undefined;
+    if (card && card.status !== 'pending') throw new Error('只能抽取未受定稿锁阻挡的待审修改卡');
+    if (card && !card.plan) return [card];
+    const id = planId ?? card?.plan?.id;
+    if (!id) throw new Error('未指定要试看的修改卡或方案');
+    const cards = pendingPlanCards(sessionCards(this.log.state.messages), id).filter(
+      (c) => !card?.plan || (c.plan?.index ?? 0) <= card.plan.index,
     );
-    // 导演可以抽检工作台正在试看的另一张卡，权限只绑定本次投影的完整卡号。
+    if (!cards.length) throw new Error('当前会话没有该方案的待审卡');
+    return cards;
+  }
+
+  private projectCards(cards: ModificationCard[]) {
+    return cards.reduce(
+      (work, card) =>
+        checkPlanCard(card, () => {
+          if (card.undoOfCardId) return this.projectUndo(card.undoOfCardId);
+          if (card.status !== 'pending') throw new Error('定稿锁阻挡了修改');
+          if (card.planError) throw new Error(card.planError);
+          return this.projectCard(work, card);
+        }),
+      this.repo.work,
+    );
+  }
+
+  view() {
+    const work = this.preview ? this.projectCards(this.previewCards(this.preview)) : this.repo.work;
+    const view = { workDirectory: this.repo.directory, work, timeline: this.domain.resolve(work) };
+    return this.preview
+      ? { status: 'preview' as const, ...this.preview, ...view }
+      : { status: 'base' as const, ...view };
+  }
+
+  /** 单卡抽帧包含同方案的未决前缀，独立于工作台当前试看。 */
+  previewCard(cardId: string) {
+    return this.previewProjection({ cardId });
+  }
+
+  /** 只给本次实际投影的卡开放暂存源码和音频。异步编码读取时再次检查卡的归属与状态。 */
+  previewProjection(target: { cardId?: string | undefined; planId?: string | undefined }) {
+    const cards = this.previewCards(target);
+    const base = this.repo.work;
+    const work = this.projectCards(cards);
+    const stagedSources = new Map<string, string>();
+    for (const card of cards)
+      checkPlanCard(card, () => {
+        for (const file of this.repo.verifyCard(card))
+          stagedSources.set(
+            file.name,
+            readReviewedSource(this.repo.directory, file).toString('utf8'),
+          );
+      });
     const resolvePreviewAudio: PreviewAudioResolver = (id) => {
       const path = pendingAudioPath(id);
       if (!path || audioPackageDraftId.test(id)) return;
-      // 已接受的配音可能沿用草稿 ID，不能凭前缀把正式素材重定向到暂存区。
       if (base.assets.some((asset) => asset.id === id)) return;
-      const current = this.log.card(card.cardId).card;
+      const owner = cards.find((c) => cardAudioIds(c).has(id));
+      if (!owner) throw new Error('音频草稿不属于当前待审卡');
+      const current = this.log.card(owner.cardId).card;
       if (current.status !== 'pending') throw new Error('只能读取待审修改卡的音频');
       const asset = work.assets.find((item) => item.id === id);
       if (
@@ -238,11 +315,11 @@ export class WorkEditor {
   }
 
   private narrationConditions(
+    before: WorkDocument,
     card: ModificationCard,
     targetIds: readonly string[],
     projected?: WorkDocument,
   ) {
-    const before = this.repo.work;
     const ranges = this.resolvedRanges(before);
     const targets = targetIds.map((clipId) => {
       const clip = before.tracks.flatMap(({ clips }) => clips).find(({ id }) => id === clipId);
@@ -277,13 +354,11 @@ export class WorkEditor {
     };
   }
 
-  private verifyConditions(card: ModificationCard, conditions: CardConditions) {
+  private verifyConditions(work: WorkDocument, card: ModificationCard, conditions: CardConditions) {
     const { htmlTarget } = conditions;
     if (htmlTarget) {
-      const clip = this.repo.work.tracks
-        .flatMap((t) => t.clips)
-        .find((c) => c.id === htmlTarget.clipId);
-      const current = this.resolvedRanges(this.repo.work).get(htmlTarget.clipId);
+      const clip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === htmlTarget.clipId);
+      const current = this.resolvedRanges(work).get(htmlTarget.clipId);
       if (
         !current?.resolved ||
         !sameRange(current.range, htmlTarget.range) ||
@@ -301,7 +376,7 @@ export class WorkEditor {
         ))
     ) {
       const baseline = conditions.talkingHead?.replacementHash;
-      if (!baseline || baseline !== replacementHash(this.repo.work, card.commands))
+      if (!baseline || baseline !== replacementHash(work, card.commands, !!card.plan))
         throw new Error(staleReplacement);
     }
     const { narration } = conditions;
@@ -313,10 +388,11 @@ export class WorkEditor {
     if (narration === undefined && targets.size) throw new Error(staleNarration);
     if (!narration) return;
     const current = this.narrationConditions(
+      work,
       card,
       narration.targets.map(({ clipId }) => clipId),
     );
-    const ranges = this.resolvedRanges(this.repo.work);
+    const ranges = this.resolvedRanges(work);
     if (
       current.targets.some((target, i) => {
         const source = narration.targets[i];
@@ -417,10 +493,13 @@ export class WorkEditor {
   /** 只有当前正在试看的卡可读取自己的暂存原声，不能凭猜测的草稿 ID 读取其他卡。 */
   readPreviewVoice(id: string) {
     const path = pendingAudioPath(id);
-    if (!voiceExtractDraftId.test(id) || !path || !this.previewId)
+    if (!voiceExtractDraftId.test(id) || !path || !this.preview)
       throw new Error('原声修改卡未在试看');
-    const { card } = this.log.card(this.previewId);
-    if (card.status !== 'pending' || !cardAudioIds(card).has(id))
+    if (
+      !this.previewCards(this.preview).some(
+        (card) => card.status === 'pending' && cardAudioIds(card).has(id),
+      )
+    )
       throw new Error('原声不属于当前试看卡');
     return this.readExtractFile(path, id.slice(-64));
   }
@@ -490,7 +569,9 @@ export class WorkEditor {
     }
     if (!asset && !pending) throw new Error('原声归档已移除，请重新生成精剪卡');
     if (!asset) asset = draft;
-    if (accepting && !staged.has(asset.id)) this.readExtractFile(asset.location.path, asset.sha256);
+    // 整片预检期间前卡刚登记的同指纹原声尚未写盘。各自的草稿已经核验，只有原有归档需再读正式文件。
+    if (accepting && !staged.has(asset.id) && this.repo.work.assets.some((a) => a.id === asset.id))
+      this.readExtractFile(asset.location.path, asset.sha256);
     return asset;
   }
 
@@ -619,20 +700,86 @@ export class WorkEditor {
     };
   }
 
-  private projectCard(
-    card: ModificationCard,
-    conditions = this.repo.index.cardConditions(card.cardId) ?? {},
-  ) {
-    if (card.undoOfCardId) return this.projectUndo(card.undoOfCardId);
-    this.verifyConditions(card, conditions);
-    const audio = this.prepareAudio(this.repo.work, proposalOf(card), conditions);
+  private projectCard(work: WorkDocument, card: ModificationCard) {
+    const conditions = this.repo.index.cardConditions(card.cardId) ?? {};
+    this.verifyConditions(work, card, conditions);
+    const audio = this.prepareAudio(work, proposalOf(card), conditions);
     if (
+      card.plan ||
       card.commands.some(
         (c) => c.type === 'edit_take' || c.type === 'set_cut' || c.type === 'remove_cut',
       )
     )
       this.recheck(card, audio);
     return this.applyCard(audio, conditions);
+  }
+
+  /** 只在制卡或刷新时保留被锁的草稿，供后续卡计算依赖。正式试看和提交都不会走此分支。 */
+  private planDraft = (before: WorkDocument, card: ModificationCard) => {
+    this.repo.verifyCard(card);
+    const conditions = this.repo.index.cardConditions(card.cardId) ?? {};
+    const audio = this.prepareAudio(before, proposalOf(card), conditions);
+    const { status, commandContext, summary } = this.recheck(card, audio);
+    const checked = { ...card, status, ...(commandContext && { commandContext }), summary };
+    if (status === 'blocked_by_lock')
+      return { card: checked, work: blockedProposalDraft(audio.work, audio.proposal) };
+    this.verifyConditions(before, card, conditions);
+    return { card: checked, work: this.applyCard(audio, conditions) };
+  };
+
+  /** 先固定本轮位置，再交给模板、配音等规划器；取代不包含被取代卡及其后缀。 */
+  proposalBase({
+    plan: title,
+    supersedesCardId,
+  }: { plan?: string | undefined; supersedesCardId?: string | undefined } = {}): ProposalBase {
+    const accepted = this.repo.work;
+    const target = supersedesCardId
+      ? this.resolveOpenCard(supersedesCardId, 'supersede').card
+      : undefined;
+    if (!target?.plan && title === undefined)
+      return {
+        accepted,
+        work: accepted,
+        changes: [],
+        plan: undefined,
+        assertCurrent: () => undefined,
+      };
+
+    const original = target?.plan;
+    if (original && title && title !== original.title) throw new Error('取代方案卡时不能改换方案');
+    const name = original?.title ?? PlanTitleSchema.parse(title);
+    const conversation = this.log.state.activeConversationId;
+    const list = () => sessionCards(this.log.state.messages).filter((c) => c.plan?.title === name);
+    const members = list();
+    const active =
+      original ??
+      members.find((c) => c.status === 'pending' || c.status === 'blocked_by_lock')?.plan;
+    const id = active?.id ?? randomUUID();
+    const index =
+      original?.index ??
+      1 + members.reduce((last, c) => (c.plan?.id === id ? Math.max(last, c.plan.index) : last), 0);
+    const changes: ProposalBase['changes'] = [];
+    let work = accepted;
+    for (const previous of pendingPlanCards(members, id)) {
+      if ((previous.plan?.index ?? 0) >= index) break;
+      const next = checkPlanCard(previous, () => this.planDraft(work, previous)).work;
+      changes.push({ id: previous.cardId, change: cardChange(work, next) });
+      work = next;
+    }
+    return {
+      accepted,
+      work,
+      changes,
+      plan: { title: name, id, index, dependsOn: [] },
+      assertCurrent: () => {
+        if (
+          conversation !== this.log.state.activeConversationId ||
+          accepted !== this.repo.work ||
+          !isDeepStrictEqual(list(), members)
+        )
+          throw new Error('制卡期间作品或整片方案已变化，请重新制卡');
+      },
+    };
   }
 
   private applyCard(audio: ReturnType<WorkEditor['prepareAudio']>, conditions: CardConditions) {
@@ -642,7 +789,7 @@ export class WorkEditor {
     if (conditions.narration)
       assertNarrationAnchorsPreserved(
         this.domain,
-        this.repo.work,
+        audio.work,
         work,
         new Set(conditions.narration.targets.map(({ clipId }) => clipId)),
       );
@@ -702,6 +849,8 @@ export class WorkEditor {
     value: EditProposal,
     {
       requireReview = false,
+      base,
+      plan,
       audioDrafts = new Map<string, Buffer>(),
       narrationClipIds,
       talkingHead,
@@ -711,6 +860,8 @@ export class WorkEditor {
       supersedesCardId,
     }: {
       requireReview?: boolean;
+      base?: ProposalBase | undefined;
+      plan?: string | undefined;
       audioDrafts?: ReadonlyMap<string, Buffer>;
       narrationClipIds?: readonly string[];
       talkingHead?: CardConditions['talkingHead'];
@@ -728,6 +879,9 @@ export class WorkEditor {
         : undefined;
     if (supersedeTarget && this.repo.requiresReopen)
       throw new Error('请重新打开作品以恢复磁盘状态');
+    const prefix = base ?? this.proposalBase({ plan, supersedesCardId });
+    prefix.assertCurrent();
+    const before = prefix.work;
     if (input.stagingScenePaths.length) {
       // 同一会话内通过 supersedesCardId 明确取代旧卡时，允许新卡接管旧卡持有的暂存文件；
       // 未传 supersedesCardId 或暂存文件归属其他待审卡时仍拒绝，并提示可用 supersedesCardId 取代的具体短 ID。
@@ -768,6 +922,7 @@ export class WorkEditor {
     let saved = false;
     let card: ModificationCard;
     let supersededCard: ModificationCard | undefined;
+    const updates = new Map<string, ModificationCard>();
     try {
       for (const [id, bytes] of audioDrafts) {
         const path = pendingAudioPath(id);
@@ -789,24 +944,26 @@ export class WorkEditor {
       if (talkingHead && input.commands.some((c) => c.type === 'remove_clip')) {
         conditions.talkingHead = {
           ...talkingHead,
-          replacementHash: replacementHash(this.repo.work, input.commands),
+          replacementHash: replacementHash(before, input.commands, !!prefix.plan),
         };
       }
-      const audio = this.prepareAudio(this.repo.work, input, conditions);
+      const audio = this.prepareAudio(before, input, conditions);
       card = ModificationCardSchema.parse({
         ...this.domain.propose(audio.work, audio.proposal),
         commands: input.commands,
+        ...(prefix.plan && { plan: prefix.plan }),
         ...(supersedeTarget ? { supersedesCardId: supersedeTarget.card.cardId } : {}),
       });
       if (card.status !== 'pending' && card.status !== 'blocked_by_lock')
         throw new Error('内核返回了无效审阅状态');
+      let projected: WorkDocument | undefined;
       if (narrationClipIds) {
-        const projected = card.status === 'pending' ? this.applyCard(audio, conditions) : undefined;
-        conditions.narration = this.narrationConditions(card, narrationClipIds, projected);
+        projected = card.status === 'pending' ? this.applyCard(audio, conditions) : undefined;
+        conditions.narration = this.narrationConditions(before, card, narrationClipIds, projected);
         if (projected)
           assertNarrationAnchorsPreserved(
             this.domain,
-            this.repo.work,
+            before,
             projected,
             new Set(narrationClipIds),
           );
@@ -817,9 +974,13 @@ export class WorkEditor {
       if (
         card.status === 'pending' &&
         !narrationClipIds &&
-        (ids.size || exclusiveMainClipId || talkingHead)
+        (card.plan || ids.size || exclusiveMainClipId || talkingHead)
       )
-        this.applyCard(audio, conditions);
+        projected = this.applyCard(audio, conditions);
+      if (card.plan) {
+        projected ??= blockedProposalDraft(audio.work, audio.proposal);
+        card = recordChange(prefix.changes, card, before, projected);
+      }
       supersededCard = supersedeTarget
         ? ModificationCardSchema.parse({
             ...supersedeTarget.card,
@@ -827,10 +988,19 @@ export class WorkEditor {
             supersededByCardId: card.cardId,
           })
         : undefined;
-      const updatedOldMessage =
-        supersedeTarget && supersededCard
-          ? this.log.withCard(supersedeTarget.message, supersededCard)
-          : undefined;
+      if (supersededCard) {
+        updates.set(supersededCard.cardId, supersededCard);
+        if (supersededCard.plan && projected)
+          refreshPlan(
+            sessionCards(this.log.state.messages),
+            supersededCard.plan.id,
+            this.repo.work,
+            this.planDraft,
+            updates,
+            { target: supersededCard, prefix: { work: projected, changes: prefix.changes } },
+          );
+      }
+      const extraMessages = cardMessages(this.log.state.messages, updates);
       this.log.add('agent', { kind: 'modification', card }, (message, conversationId) => {
         const hasConditions =
           conditions.narration !== undefined ||
@@ -838,7 +1008,7 @@ export class WorkEditor {
           !!talkingHead ||
           !!videoVoices ||
           !!htmlTarget;
-        const extraMessages = updatedOldMessage ? [updatedOldMessage] : [];
+
         if (!card.stagingScenePaths.length) {
           if (hasConditions || extraMessages.length > 0) {
             this.repo.index.transaction(() => {
@@ -858,17 +1028,26 @@ export class WorkEditor {
           }
         }
         // 新旧两张卡已在同一事务落盘：在广播前同步旧卡内存状态，并退出对旧卡的试看。
-        if (updatedOldMessage) this.log.applyMessageInMemory(updatedOldMessage);
-        if (supersededCard && this.previewId === supersededCard.cardId) this.endPreview();
+        for (const updated of extraMessages) this.log.applyMessageInMemory(updated);
+        if (supersededCard) this.endAffectedPreview(supersededCard);
+        if (card.plan && this.preview?.planId === card.plan.id) this.endPreview();
         saved = true;
       });
     } catch (error) {
       if (!saved) this.removeAudioFiles(created);
       throw error;
     }
-    if (supersededCard) this.repo.index.releaseCardFiles([supersededCard]);
+    if (updates.size)
+      this.repo.index.releaseCardFiles(
+        [...updates.values()].filter((c) => c.status === 'withdrawn' || c.status === 'superseded'),
+      );
     // 创作者显式开启自动接受档位时，仅对无定稿锁冲突的 pending 修改卡走标准接受流水线（仍保留审计卡与撤销栈）。
-    if (card.status === 'pending' && !requireReview && this.shouldAutoAccept()) {
+    if (
+      card.status === 'pending' &&
+      !requireReview &&
+      this.shouldAutoAccept() &&
+      !this.unacceptedDependency(card)
+    ) {
       this.review(card.cardId, 'accept');
       return this.log.card(card.cardId).card;
     }
@@ -882,7 +1061,7 @@ export class WorkEditor {
     if (this.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
     const trimmedReason = reason.trim();
     if (!trimmedReason) throw new Error('撤回原因不能为空');
-    const { message, card } = this.resolveOpenCard(cardRef, 'withdraw');
+    const { card } = this.resolveOpenCard(cardRef, 'withdraw');
     if (card.status === 'accepted') {
       this.projectUndo(card.cardId);
       const undo = ModificationCardSchema.parse({
@@ -903,16 +1082,58 @@ export class WorkEditor {
       status: 'withdrawn',
       withdrawnReason: trimmedReason,
     });
-    const wasPreview = this.previewId === card.cardId;
-    if (wasPreview) this.endPreview();
-    try {
-      this.log.replace(this.log.withCard(message, withdrawn));
-    } catch (error) {
-      if (wasPreview) this.previewId = card.cardId;
-      throw error;
-    }
-    this.repo.index.releaseCardFiles([withdrawn]);
+    this.reviseCard(withdrawn);
     return withdrawn;
+  }
+
+  /** 重新进入会话时，其他会话可能已经改动作品。按当前正式基线刷新，保留原审阅条件。 */
+  refreshPlans() {
+    const { messages } = this.log.state;
+    const cards = sessionCards(messages);
+    const changed = new Map<string, ModificationCard>();
+    const ids = new Set(
+      cards.flatMap((c) =>
+        c.plan && (c.status === 'pending' || c.status === 'blocked_by_lock') ? [c.plan.id] : [],
+      ),
+    );
+    for (const id of ids) refreshPlan(cards, id, this.repo.work, this.planDraft, changed);
+    if (changed.size) this.saveRevisions(changed);
+  }
+
+  private saveRevisions(updates: Map<string, ModificationCard>) {
+    const { messages, activeConversationId } = this.log.state;
+    const changed = cardMessages(messages, updates);
+    this.repo.index.transaction(() => {
+      for (const msg of changed) this.repo.index.saveMessage(msg, activeConversationId);
+    });
+    for (const msg of changed) this.log.applyMessageInMemory(msg);
+  }
+
+  /** 级联失效与起因在同一个索引事务中落盘，成功后才释放所有失效卡的草稿。 */
+  private reviseCard(card: ModificationCard, prefix?: ProposalBase, projected?: WorkDocument) {
+    if (this.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+    const updates = new Map([[card.cardId, card]]);
+    const { messages } = this.log.state;
+    if (card.plan) {
+      const revision =
+        prefix && projected
+          ? { target: card, prefix: { work: projected, changes: prefix.changes } }
+          : { target: card };
+      refreshPlan(
+        sessionCards(messages),
+        card.plan.id,
+        this.repo.work,
+        this.planDraft,
+        updates,
+        revision,
+      );
+    }
+    this.saveRevisions(updates);
+    if (card.status !== 'pending' || card.plan) this.endAffectedPreview(card);
+    this.repo.index.releaseCardFiles(
+      [...updates.values()].filter((c) => c.status === 'withdrawn' || c.status === 'rejected'),
+    );
+    this.changed();
   }
   staged(path: string, clipId?: string) {
     const take = {
@@ -974,7 +1195,7 @@ export class WorkEditor {
     next: WorkDocument,
     step: HistoryStep,
     direction: 'edit' | 'undo' | 'redo',
-    reviewed?: ModificationCard,
+    reviewed: readonly ModificationCard[] = [],
   ) {
     this.domain.resolve(next);
     const updates: ChatMessage[] = [];
@@ -988,31 +1209,31 @@ export class WorkEditor {
       terminal.size && conversationId && conversationId !== active.activeConversationId
         ? this.repo.index.messages(conversationId)
         : [];
-    for (const message of [...active.messages, ...other]) {
-      let dirty = false;
-      const items = message.items.map((item) => {
-        if (item.kind !== 'modification') return item;
-        let card = item.card;
-        const status = terminal.get(card.cardId);
-        if (reviewed?.cardId === card.cardId) card = reviewed;
-        else if (status) card = { ...card, status };
-        // 与原卡一同落盘，恢复原卡时也不重新激活已经失效的请求。
-        else if (
-          card.undoOfCardId &&
-          card.status === 'pending' &&
-          terminal.get(card.undoOfCardId) === 'undone'
-        )
-          card = { ...card, status: 'withdrawn', withdrawnReason: '原修改已被撤销' };
-        else if (
-          !card.undoOfCardId &&
-          (card.status === 'pending' || card.status === 'blocked_by_lock')
-        )
-          card = this.refreshPending(next, card);
-        dirty ||= card !== item.card;
-        return { kind: 'modification' as const, card };
-      });
-      if (dirty) updates.push({ ...message, items });
-    }
+    const messages = [...active.messages, ...other];
+    const changed = new Map(reviewed.map((card) => [card.cardId, card]));
+    const plans = new Set<string>();
+    const cards = sessionCards(messages).map((original) => {
+      const status = terminal.get(original.cardId);
+      let card = changed.get(original.cardId) ?? original;
+      if (status && card.status !== status) card = { ...card, status };
+      if (
+        card.undoOfCardId &&
+        card.status === 'pending' &&
+        terminal.get(card.undoOfCardId) === 'undone'
+      )
+        card = { ...card, status: 'withdrawn', withdrawnReason: '原修改已被撤销' };
+      else if (
+        !card.undoOfCardId &&
+        (card.status === 'pending' || card.status === 'blocked_by_lock')
+      ) {
+        if (card.plan) plans.add(card.plan.id);
+        else card = this.refreshPending(next, card);
+      }
+      if (card !== original) changed.set(card.cardId, card);
+      return card;
+    });
+    for (const id of plans) refreshPlan(cards, id, next, this.planDraft, changed);
+    updates.push(...cardMessages(messages, changed));
     // 新记录随审阅意图一起恢复。已删除或清空的会话不因快捷键操作被重建。
     const target = undoOfCardId ?? (direction !== 'edit' ? cardId : undefined);
     let notice: { conversationId: string; message: ChatMessage } | undefined;
@@ -1032,7 +1253,7 @@ export class WorkEditor {
       };
       notice = { conversationId, message };
     }
-    this.repo.save(next, updates, reviewed, notice);
+    this.repo.save(next, updates, reviewed.length ? reviewed : undefined, notice);
     for (const message of updates) {
       const i = active.messages.findIndex((m) => m.id === message.id);
       if (i >= 0) active.messages[i] = message;
@@ -1040,7 +1261,7 @@ export class WorkEditor {
     if (notice && conversationId === active.activeConversationId)
       active.messages.push(notice.message);
     this.undoReasons.clear();
-    this.previewId = undefined;
+    this.endPreview();
   }
   edit(next: WorkDocument, reviewed?: ModificationCard, undoOfCardId?: string) {
     const before = this.repo.work;
@@ -1051,7 +1272,7 @@ export class WorkEditor {
       undoOfCardId,
       change: reviewed && !undoOfCardId ? cardChange(before, next) : undefined,
     };
-    this.commit(next, step, 'edit', reviewed);
+    this.commit(next, step, 'edit', reviewed ? [reviewed] : []);
     this.undoStack.push(step);
     this.redoStack = [];
     this.changed();
@@ -1077,17 +1298,18 @@ export class WorkEditor {
     this.changed();
   }
   tune(id: string, param: string, value: string | number | boolean) {
-    const { message, card } = this.log.card(id);
+    const { card } = this.log.card(id);
     if (!['pending', 'blocked_by_lock'].includes(card.status)) {
       if (card.status === 'superseded') throw new Error('修改卡已被取代，无法审阅');
       if (card.status === 'withdrawn') throw new Error('修改卡已撤回，无法审阅');
       throw new Error('修改卡已审阅');
     }
+    const base = this.proposalBase({ supersedesCardId: id });
     const conditions = this.repo.index.cardConditions(id) ?? {};
     // 调参仍以原卡为准，保留其草稿标识。仅在校验时投影本卡已经持有的原声。
     const projected = conditions.videoVoices
-      ? this.prepareAudio(this.repo.work, proposalOf(card), conditions).work
-      : this.repo.work;
+      ? this.prepareAudio(base.work, proposalOf(card), conditions).work
+      : base.work;
     const tuned = this.domain.tune(projected, card, param, value);
     // 文件归属是宿主审批的边界，调参不得转移候选文件所有权。
     if (JSON.stringify(tuned.stagingScenePaths) !== JSON.stringify(card.stagingScenePaths))
@@ -1099,19 +1321,50 @@ export class WorkEditor {
       )
     )
       throw new Error('调参不能引用暂存音频');
-    const audio = this.prepareAudio(this.repo.work, proposalOf(tuned), conditions);
-    const { status, commandContext } = this.recheck(card, audio);
-    if (status === 'blocked_by_lock' && this.previewId === id) this.previewId = undefined;
-    this.log.replace(this.log.withCard(message, { ...tuned, status, commandContext }));
+    const audio = this.prepareAudio(base.work, proposalOf(tuned), conditions);
+    const { status, commandContext, summary } = this.recheck(card, audio);
+    const checked = { ...tuned, status, commandContext, summary };
+    if (!card.plan) return this.reviseCard(checked);
+    const next = this.planDraft(base.work, checked).work;
+    this.reviseCard(recordChange(base.changes, checked, base.work, next), base, next);
+  }
+
+  private unacceptedDependency(card: ModificationCard) {
+    return card.plan?.dependsOn.find((id) => this.log.card(id).card.status !== 'accepted');
+  }
+
+  /** 一次 IPC 只处理用户在快照中实际看到的整组卡，拒绝处理期间新追加或取代的卡。 */
+  reviewPlan(
+    planId: string,
+    action: 'preview' | 'end_preview' | 'accept',
+    cardIds?: readonly string[],
+  ) {
+    if (action === 'end_preview') {
+      if (this.preview?.planId === planId) this.endPreview();
+      this.changed();
+      return;
+    }
+    const cards = this.previewCards({ planId });
+    if (
+      !isDeepStrictEqual(
+        cards.map((c) => c.cardId),
+        cardIds,
+      )
+    )
+      throw new Error('整片方案已变化，请重新审阅');
+    if (action === 'accept') return this.acceptCards(cards);
+    this.previewProjection({ planId });
+    this.preview = { planId };
+    this.changed();
   }
   review(id: string, action: 'preview' | 'end_preview' | 'accept' | 'reject' | 'undo') {
-    const { card, message } = this.log.card(id);
+    const { card } = this.log.card(id);
     if (action === 'undo') {
       this.edit(this.projectUndo(id), undefined, id);
       return;
     }
     if (action === 'end_preview') {
-      if (this.previewId === id) this.previewId = undefined;
+      if (this.preview?.cardId === id) this.endPreview();
       this.changed();
       return;
     }
@@ -1120,28 +1373,35 @@ export class WorkEditor {
       if (card.status === 'withdrawn') throw new Error('修改卡已撤回，无法审阅');
       throw new Error('修改卡已审阅');
     }
-    if (action === 'reject') {
-      if (this.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
-      if (this.previewId === id) this.endPreview();
-      const rejected = { ...card, status: 'rejected' as const };
-      this.log.replace(this.log.withCard(message, rejected));
-      this.repo.index.releaseCardFiles([rejected]);
-      return;
-    }
+    if (action === 'reject') return this.reviseCard({ ...card, status: 'rejected' });
     if (card.undoOfCardId) {
       const restored = this.projectUndo(card.undoOfCardId);
       if (action === 'preview') {
-        this.previewId = id;
+        this.preview = { cardId: id };
         this.changed();
       } else {
         this.edit(restored, { ...card, status: 'accepted' }, card.undoOfCardId);
       }
       return;
     }
-    const before = this.repo.work;
+    if (action === 'preview') {
+      if (card.plan) this.previewProjection({ cardId: id });
+      else this.checkCard(this.repo.work, card, false);
+      this.preview = { cardId: id };
+      this.changed();
+      return;
+    }
+    const missing = this.unacceptedDependency(card);
+    if (missing) throw new Error('需先接受 ' + formatShortCardId(missing));
+    this.acceptCards([card]);
+  }
+
+  private checkCard(before: WorkDocument, card: ModificationCard, accepting: boolean) {
+    if (card.planError) throw new Error(card.planError);
+
     const conditions = this.repo.index.cardConditions(card.cardId) ?? {};
-    this.verifyConditions(card, conditions);
-    const audio = this.prepareAudio(before, proposalOf(card), conditions, action === 'accept');
+    this.verifyConditions(before, card, conditions);
+    const audio = this.prepareAudio(before, proposalOf(card), conditions, accepting);
     const checked = this.recheck(card, audio);
     if (checked.status !== 'pending') {
       const names = variableAffectedClips(checked)
@@ -1154,12 +1414,13 @@ export class WorkEditor {
       throw new Error('待修改的文字或轨道已变化，请重新制卡');
     const next = this.applyCard(audio, conditions);
     this.domain.resolve(next);
-    if (action === 'preview') {
-      this.repo.verifyCard(card);
-      this.previewId = id;
-      this.changed();
-      return;
-    }
+    this.repo.verifyCard(card);
+    return { next, audio, conditions };
+  }
+
+  /** 先在内存中逐张转成可提交的正式作品。每步都保留独立的撤销快照，预检不创建正式文件。 */
+  private prepareAcceptance(before: WorkDocument, card: ModificationCard) {
+    const { next, audio, conditions } = this.checkCard(before, card, true);
     const files = new Set(card.stagingScenePaths);
     for (const track of next.tracks)
       for (const clip of track.clips)
@@ -1167,57 +1428,99 @@ export class WorkEditor {
           if (payload.kind === 'custom_scene' && files.has(payload.path))
             payload.path = publishedName(payload.path);
         }
+    for (const asset of next.assets) {
+      if (audio.staged.has(asset.id) && !asset.location.path.startsWith(VOICE_EXTRACT_PREFIX))
+        asset.location = {
+          kind: 'archived',
+          path: `assets/generated/audio-package-${asset.sha256}.wav`,
+        };
+    }
+    const work = WorkDocumentSchema.parse(next);
+    const accepted: ModificationCard = {
+      ...card,
+      ...((conditions.talkingHead || conditions.videoVoices) && {
+        commands: audio.proposal.commands,
+      }),
+      status: 'accepted',
+    };
+    const step: HistoryStep = {
+      work: before,
+      cardId: card.cardId,
+      conversationId: this.log.state.activeConversationId,
+      change: cardChange(before, work),
+    };
+    return { work, step, accepted, staged: audio.staged, card };
+  }
+
+  private archiveAudio(
+    { work, step, card, staged }: ReturnType<WorkEditor['prepareAcceptance']>,
+    archives: string[],
+  ) {
+    const registered = new Set(step.work.assets.map((asset) => asset.id));
+    const owned = cardAudioIds(card);
+    for (const asset of work.assets) {
+      if (registered.has(asset.id)) continue;
+      if (
+        owned.has(asset.id) &&
+        isDraftNarrationAsset(asset.id) &&
+        asset.location.kind === 'archived' &&
+        archiveNarrationDraft(this.repo.directory, asset)
+      )
+        archives.push(asset.location.path);
+      const bytes = staged.get(asset.id);
+      if (!bytes) continue;
+      const path = asset.location.path;
+      const full = workPath(this.repo.directory, path);
+      const stat = lstatSync(full, { throwIfNoEntry: false });
+      if (!stat) {
+        createFileAtomic(full, bytes);
+        archives.push(path);
+      } else if (path.startsWith(VOICE_EXTRACT_PREFIX)) this.readExtractFile(path, asset.sha256);
+      else if (
+        !stat.isFile() ||
+        stat.nlink !== 1 ||
+        stat.size !== bytes.length ||
+        !readFileSync(full).equals(bytes)
+      )
+        throw new Error('正式音频归档已被其他内容占用');
+    }
+  }
+
+  /** 每张走同一套预检，整组只提交一次。原子替换前失败则回收新建音频，之后由审阅意图恢复全部卡。 */
+  private acceptCards(cards: ModificationCard[]) {
+    const before = this.repo.work;
+    let next = before;
+    const completed = new Set<string>();
+    const batch = cards.map((card) =>
+      checkPlanCard(card, () => {
+        const missing = card.plan?.dependsOn.find(
+          (id) => !completed.has(id) && this.log.card(id).card.status !== 'accepted',
+        );
+        if (missing) throw new Error('需先接受 ' + formatShortCardId(missing));
+        const prepared = this.prepareAcceptance(next, card);
+        next = prepared.work;
+        completed.add(card.cardId);
+        return prepared;
+      }),
+    );
+    const first = batch[0];
+    if (!first) throw new Error('方案没有待审卡');
     const archives: string[] = [];
     try {
-      const registered = new Set(before.assets.map(({ id }) => id));
-      const owned = cardAudioIds(card);
-      for (const asset of next.assets) {
-        if (
-          owned.has(asset.id) &&
-          !registered.has(asset.id) &&
-          isDraftNarrationAsset(asset.id) &&
-          asset.location.kind === 'archived' &&
-          archiveNarrationDraft(this.repo.directory, asset)
-        )
-          archives.push(asset.location.path);
-      }
-      if (audio.staged.size) {
-        next.assets = next.assets.map((asset) => {
-          const bytes = audio.staged.get(asset.id);
-          if (!bytes) return asset;
-          const isVoice = asset.location.path.startsWith(VOICE_EXTRACT_PREFIX);
-          const path = isVoice
-            ? asset.location.path
-            : `assets/generated/audio-package-${asset.sha256}.wav`;
-          const full = workPath(this.repo.directory, path);
-          const stat = lstatSync(full, { throwIfNoEntry: false });
-          if (!stat) {
-            createFileAtomic(full, bytes);
-            archives.push(path);
-          } else if (isVoice) {
-            this.readExtractFile(path, asset.sha256);
-          } else if (
-            !stat.isFile() ||
-            stat.nlink !== 1 ||
-            stat.size !== bytes.length ||
-            !readFileSync(full).equals(bytes)
-          )
-            throw new Error('正式音频归档已被其他内容占用');
-          return { ...asset, location: { kind: 'archived', path } };
-        });
-      }
-      this.edit(WorkDocumentSchema.parse(next), {
-        ...card,
-        ...((conditions.talkingHead || conditions.videoVoices) && {
-          commands: audio.proposal.commands,
-        }),
-        status: 'accepted',
-      });
+      for (const item of batch) checkPlanCard(item.card, () => this.archiveAudio(item, archives));
+      this.commit(
+        next,
+        first.step,
+        'edit',
+        batch.map((item) => item.accepted),
+      );
     } catch (error) {
-      // 已提交的清单可能只缺索引恢复。保留它引用的原件，未提交时才移除本次新归档。
       if (this.repo.work === before && !this.repo.requiresReopen) this.removeAudioFiles(archives);
       throw error;
     }
-    this.repo.index.releaseCardFiles([{ ...card, status: 'accepted' }]);
+    this.undoStack.push(...batch.map((item) => item.step));
+    this.redoStack = [];
+    this.repo.index.releaseCardFiles(cards.map((card) => ({ ...card, status: 'accepted' })));
+    this.changed();
   }
 }

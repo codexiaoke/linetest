@@ -109,10 +109,11 @@ export async function placeOverlays(
   requests: PlacementRequests,
   analysis?: CompositionSource,
   signal?: AbortSignal,
+  base = editor.repo.work,
 ): Promise<Receipt[]> {
   const targets = placementTargets(commands, requests);
   if (!targets.length) return [];
-  const base = editor.repo.work;
+  const accepted = editor.repo.work;
   const snapshot = compositionSnapshot(base, analysis);
   if (!snapshot.size) return targets.map(defaultPlacement);
   const visual = commands.filter((c) => {
@@ -132,7 +133,7 @@ export async function placeOverlays(
     signal,
   );
   signal?.throwIfAborted();
-  if (editor.repo.work !== base) throw new Error('包装选位期间作品已修改，请重试');
+  if (editor.repo.work !== accepted) throw new Error('包装选位期间作品已修改，请重试');
   const sources: Record<string, string> = Object.create(null);
   if (audit.enabled) {
     for (const { payload: p } of prepared.clips) {

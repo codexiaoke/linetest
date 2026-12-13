@@ -116,6 +116,11 @@ function intersects(left: Set<string>, right: Set<string>) {
   return false;
 }
 
+/** 方案依赖只看前卡写入。撤销另查反方向，防止撤回后破坏已生效的引用。 */
+export function dependsOnChange(earlier: Change, later: Change) {
+  return intersects(earlier.writes, later.writes) || intersects(earlier.writes, later.depends);
+}
+
 const manualConflict = '后续手动编辑或其他操作改过同样的内容，无法单独撤销';
 
 /** 仅替换仍与接受时相同的对象。被删对象按原有相邻对象定位，保留无关的后续新增项。 */
@@ -167,9 +172,7 @@ export function projectCardUndo(stack: readonly HistoryStep[], current: WorkDocu
     }
     const blockers = later.filter(
       ({ change: other }) =>
-        intersects(change.writes, other.writes) ||
-        intersects(change.writes, other.depends) ||
-        intersects(change.depends, other.writes),
+        dependsOnChange(change, other) || intersects(change.depends, other.writes),
     );
     if (blockers.length)
       throw new Error(

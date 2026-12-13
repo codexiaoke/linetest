@@ -826,6 +826,7 @@ export class WorkbenchHostController {
       });
       const acp = this.makeHost(createdEditor, queue);
       const snapshots = repo.listSnapshots();
+      createdEditor.refreshPlans();
       createdEditor.view();
       this.writeConfig({
         ...this.preferences,
@@ -1430,6 +1431,7 @@ export class WorkbenchHostController {
         return;
       }
     }
+    current.editor.refreshPlans();
     this.rebuildAgentHost(current);
     this.broadcast();
   }
@@ -1754,10 +1756,13 @@ export class WorkbenchHostController {
       }
       case 'restore_snapshot':
         return editor.edit(repo.readSnapshot(req.snapshotId));
+      case 'review_plan':
       case 'review_card': {
         const hadPreview = current.mediaSession.mayHavePreview;
         if (req.action === 'preview') current.mediaSession.mayHavePreview = true;
         try {
+          if (req.type === 'review_plan')
+            return editor.reviewPlan(req.planId, req.action, req.cardIds);
           return editor.review(req.cardId, req.action);
         } catch (error) {
           current.mediaSession.mayHavePreview = hadPreview;

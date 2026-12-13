@@ -1,3 +1,4 @@
+import type { ProposalBase } from './card-plans.js';
 import { randomUUID } from 'node:crypto';
 import { addAbortListener } from 'node:events';
 import { existsSync, lstatSync, mkdirSync, readFileSync } from 'node:fs';
@@ -886,6 +887,7 @@ type NarrationDraftOptions = GenerateNarrationOptions & {
   text?: string | undefined;
   takeLabel?: string | undefined;
   supersedesCardId?: string | undefined;
+  base?: ProposalBase;
 };
 
 /** ACP 配音入口只将候选和排时打包成待审卡；定稿片段不会触发外部合成。 */
@@ -903,7 +905,9 @@ export async function synthesizeNarrationDraft(
   if (options.supersedesCardId !== undefined) {
     editor.resolveOpenCard(options.supersedesCardId, 'supersede');
   }
-  const { work, directory } = editor.repo;
+  const { directory } = editor.repo;
+  const base = options.base ?? editor.proposalBase({ supersedesCardId: options.supersedesCardId });
+  const work = base.work;
   const { clip, take, payload } = narrationTarget(work, clipId);
   const text = options.text ?? payload.text;
   if (!prepareReadingText(text).trim()) throw new Error('旁白文本为空');
@@ -921,7 +925,7 @@ export async function synthesizeNarrationDraft(
   if (clip.locks.locked) {
     const card = editor.propose(
       EditProposalSchema.parse({ summary, commands: narrationCommands(clip, nextTake, []) }),
-      { narrationClipIds: [clipId], supersedesCardId: options.supersedesCardId },
+      { base, narrationClipIds: [clipId], supersedesCardId: options.supersedesCardId },
     );
     return {
       card,
@@ -939,11 +943,11 @@ export async function synthesizeNarrationDraft(
   );
   options.signal?.throwIfAborted();
   if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
-  if (editor.repo.work !== work) throw new Error('配音期间作品已修改，请重试');
+  if (editor.repo.work !== base.accepted) throw new Error('配音期间作品已修改，请重试');
   const digest = sha256(bytes);
   const assetId = draftNarrationId(randomUUID(), digest);
   nextTake.payload = { ...payload, text, words, assetId, sourceRange: undefined };
-  const retime = retimeNarration(editor, clip, nextTake, durationTicks, options);
+  const retime = retimeNarration(editor, clip, nextTake, durationTicks, options, work);
   const proposal = EditProposalSchema.parse({
     summary,
     commands: narrationCommands(clip, nextTake, retime),
@@ -951,6 +955,7 @@ export async function synthesizeNarrationDraft(
   const card = editor.propose(proposal, {
     narrationClipIds: [clipId],
     audioDrafts: new Map([[assetId, bytes]]),
+    base,
     supersedesCardId: options.supersedesCardId,
   });
   const registered = work.assets.find(({ sha256 }) => sha256 === digest);
@@ -967,6 +972,7 @@ type BatchNarrationOptions = GenerateNarrationOptions & {
   onHeartbeat?: () => void;
   /** 导演返修时取代的旧待审卡（完整 ID 或 8 位短 ID）。 */
   supersedesCardId?: string | undefined;
+  base?: ProposalBase;
 };
 
 /** 批量合成失败条目。 */
@@ -989,7 +995,9 @@ export async function batchSynthesizeNarrationDraft(
   if (input.supersedesCardId !== undefined) {
     editor.resolveOpenCard(input.supersedesCardId, 'supersede');
   }
-  const { work, directory } = editor.repo;
+  const { directory } = editor.repo;
+  const base = input.base ?? editor.proposalBase({ supersedesCardId: input.supersedesCardId });
+  const work = base.work;
   const { domain } = editor;
   const sentenceTimeoutMs = input.sentenceTimeoutMs ?? BATCH_NARRATION_SENTENCE_TIMEOUT_MS;
   const options = {
@@ -1066,7 +1074,7 @@ export async function batchSynthesizeNarrationDraft(
     }
     input.signal?.throwIfAborted();
     if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
-    if (editor.repo.work !== work) throw new Error('配音期间作品已修改，请重试');
+    if (editor.repo.work !== base.accepted) throw new Error('配音期间作品已修改，请重试');
     const { bytes, durationTicks, words } = assembled;
     const digest = sha256(bytes);
     const replacement = {
@@ -1146,6 +1154,7 @@ export async function batchSynthesizeNarrationDraft(
   const card = editor.propose(proposal, {
     narrationClipIds: synthesizedClipIds,
     audioDrafts,
+    base,
     supersedesCardId: input.supersedesCardId,
   });
 

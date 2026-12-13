@@ -14,6 +14,7 @@ export async function proposeTalkingHeadCutTool(
   const schema = AutoEditBranches.talking_head_cut;
   const { summary, assetId, supersedesCardId, maxPauseSeconds, keepPauseSeconds, ...options } =
     input;
+  delete options.plan;
   if (supersedesCardId) editor.resolveOpenCard(supersedesCardId, 'supersede');
   const videoAsset = work.assets.find((a) => a.id === assetId);
   if (videoAsset?.kind !== 'video') throw new Error('请选择作品内已登记的视频素材');
@@ -40,8 +41,9 @@ export async function proposeTalkingHeadCutTool(
     ),
   );
   request.throwIfAborted();
-  if (editor.repo.work !== work) throw new Error('抽取原声期间作品已变化，请重新生成精剪卡');
-  const prepared = prepareVoiceExtract(work, extracted);
+  if (editor.repo.work !== ctx.base.accepted)
+    throw new Error('抽取原声期间作品已变化，请重新生成精剪卡');
+  const prepared = prepareVoiceExtract(ctx.base.accepted, extracted);
   const batchId = randomUUID();
   const clipPrefix = options.replaceClipId === undefined ? '' : TALKING_HEAD_REPLACEMENT_PREFIX;
   let nextId = 0;
@@ -64,6 +66,7 @@ export async function proposeTalkingHeadCutTool(
     },
   });
   const card = editor.propose(EditProposalSchema.parse({ summary, commands: plan.commands }), {
+    base: ctx.base,
     supersedesCardId,
     talkingHead: { videoId: assetId, videoSha256: videoAsset.sha256, voice: voiceAsset },
     audioDrafts: prepared.bytes ? new Map([[voiceAsset.id, prepared.bytes]]) : new Map(),

@@ -18,7 +18,12 @@ import { VlogMontageOptionsSchema, VlogMontagePreviewSchema } from './vlog-monta
 import { RecognitionEngineSchema, RecognitionWordSchema } from './recognition.js';
 import { CaptureClickSchema } from './capture.js';
 import { FrameImageSchema, UserRequestFields } from './acp.js';
-import { TimelineEditInputSchema, ModificationCardSchema, VariableClipSchema } from './commands.js';
+import {
+  TimelineEditInputSchema,
+  PlanTitleSchema,
+  ModificationCardSchema,
+  VariableClipSchema,
+} from './commands.js';
 import { ExportPresetSchema } from './config.js';
 import {
   ClipSchema,
@@ -88,7 +93,8 @@ export type ExportPreflightIssue = z.infer<typeof ExportPreflightIssueSchema>;
 export type ExportPreflight = z.infer<typeof ExportPreflightSchema>;
 
 /** 可选参数：以本次新卡取代当前会话中一张仍待审的旧卡（支持完整 cardId 或 8 位短 ID）。 */
-const optionalSupersedes = {
+const proposalOptions = {
+  plan: PlanTitleSchema.optional(),
   supersedesCardId: IdSchema.optional().describe('返修自己的待审卡时传旧卡 ID，旧卡自动失效'),
 };
 const takeProposal = {
@@ -96,7 +102,7 @@ const takeProposal = {
   clipId: IdSchema,
   takeId: IdSchema,
   label: IdSchema,
-  ...optionalSupersedes,
+  ...proposalOptions,
 };
 /** 抽帧得到的具体排版问题，供运行时和宿主共用。 */
 export const LayoutIssueSchema = z.strictObject({
@@ -142,6 +148,7 @@ export const MediaPluginPublicSummarySchema = z.strictObject({
 export type MediaPluginPublicSummary = z.infer<typeof MediaPluginPublicSummarySchema>;
 
 const optionalMediaPlacement = {
+  plan: PlanTitleSchema.optional(),
   summary: IdSchema.optional(),
   clipId: IdSchema.optional(),
   trackId: IdSchema.optional(),
@@ -358,6 +365,7 @@ export const PreviewBranches = {
       aspectRatio: AspectRatioSchema,
       /** 指定待审卡时抽取该卡的内存投影帧，正式作品保持原样。 */
       cardId: IdSchema.optional(),
+      planId: IdSchema.optional(),
     }),
     output: z
       .strictObject({
@@ -390,6 +398,7 @@ export const PreviewBranches = {
         endSec: z.number().positive().optional(),
         sampleCount: z.int().min(2).max(16).default(9),
         cardId: IdSchema.optional(),
+        planId: IdSchema.optional(),
         saveOnly: z.boolean().default(false),
       })
       .refine(
@@ -426,6 +435,7 @@ export const PreviewBranches = {
         startSec: z.number().nonnegative().optional(),
         endSec: z.number().positive().optional(),
         cardId: IdSchema.optional(),
+        planId: IdSchema.optional(),
         maxEdge: z.int().min(320).max(960).default(640),
         fps: z.int().min(10).max(30).default(15),
         includeAudio: z.boolean().default(true),
@@ -495,7 +505,7 @@ export const SceneBranches = {
           .record(z.string(), z.json())
           .optional()
           .describe('模板参数，按 templateId 校验，见 packaging 技能 templates.md'),
-        ...optionalSupersedes,
+        ...proposalOptions,
       })
       .superRefine((value, ctx) => {
         const hasClipId = value.clipId !== undefined;
@@ -578,7 +588,7 @@ export const SceneBranches = {
     input: z.strictObject({
       summary: IdSchema.optional(),
       clipIds: z.array(IdSchema).min(1).optional(),
-      ...optionalSupersedes,
+      ...proposalOptions,
     }),
     output: z.strictObject({
       /** 存在可刷新片段时生成的单张待审修改卡；无任何可刷新片段时省略（不产生空卡）。 */
@@ -645,7 +655,7 @@ export const AutoEditBranches = {
         ),
         mainTrackId: IdSchema.optional(),
         voiceTrackId: IdSchema.optional(),
-        ...optionalSupersedes,
+        ...proposalOptions,
       })
       .refine((input) => input.replaceClipId === undefined || input.startTick === undefined, {
         path: ['startTick'],
@@ -675,7 +685,7 @@ export const AutoEditBranches = {
   vlog_montage: {
     input: VlogMontageOptionsSchema.safeExtend({
       summary: z.string().trim().min(1).max(200),
-      ...optionalSupersedes,
+      ...proposalOptions,
     }),
     output: VlogMontagePreviewSchema.safeExtend({
       card: proposedCard.shape.card,
@@ -687,7 +697,7 @@ export const AutoEditBranches = {
       summary: IdSchema.optional(),
       clipIds: z.array(IdSchema).min(1).optional(),
       defaultFit: TransformFitSchema.optional(),
-      ...optionalSupersedes,
+      ...proposalOptions,
     }),
     output: z.strictObject({
       card: proposedCard.shape.card,
@@ -699,7 +709,7 @@ export const AutoEditBranches = {
     input: z.strictObject({
       summary: IdSchema.optional(),
       cpm: SilentReadingCpmSchema.optional(),
-      ...optionalSupersedes,
+      ...proposalOptions,
     }),
     output: z.strictObject({
       card: proposedCard.shape.card,
@@ -710,7 +720,7 @@ export const AutoEditBranches = {
     input: z.strictObject({
       summary: IdSchema.optional(),
       clipId: IdSchema,
-      ...optionalSupersedes,
+      ...proposalOptions,
     }),
     output: z.strictObject({
       card: proposedCard.shape.card,
@@ -745,7 +755,7 @@ export const AutoEditBranches = {
         audioMix: WorkAudioMixConfigSchema.optional().describe(
           '人声闪避 { duckingEnabled, duckingGainDb }',
         ),
-        ...optionalSupersedes,
+        ...proposalOptions,
       })
       .refine(
         (v) => Boolean(v.bgm || v.sfx?.length || v.audioMix),
@@ -808,7 +818,7 @@ export const AutoEditBranches = {
         .describe(
           '1–8 幕：{ title, durationSec, narration, visual }；visual 为 { kind: "template", templateId, props }（beats 写在 props 里）、{ kind: "primitive", scene }（须含 objects 和 actions）或视频 { kind: "media", assetId }',
         ),
-      ...optionalSupersedes,
+      ...proposalOptions,
     }),
     output: z.strictObject({
       packId: DirectorPackIdSchema,
@@ -963,7 +973,7 @@ export const NarrationSynthesisInput = z
     syncVisualTrack: z.boolean().optional(),
     text: z.string().trim().min(1).optional(),
     takeLabel: z.string().trim().min(1).optional(),
-    ...optionalSupersedes,
+    ...proposalOptions,
   })
   .refine(
     (p) =>
@@ -1041,6 +1051,17 @@ export const VideoToolSchemas = {
         variables: z.array(WorkVariableSchema.extend({ clipIds: z.array(IdSchema) })).default([]),
         /** 当前对话中仍处于待审状态的修改卡数量。 */
         pendingCardCount: z.int().nonnegative().default(0),
+        /** 仅返回本会话方案卡的简要状态，便于导演定位依赖失效和重做目标。 */
+        planCards: z
+          .array(
+            z.strictObject({
+              shortId: IdSchema,
+              plan: ModificationCardSchema.shape.plan.unwrap(),
+              status: ModificationCardSchema.shape.status,
+              reason: z.string().optional(),
+            }),
+          )
+          .optional(),
         /** 只公开按时间排列的前 50 条待办，圈选区域由宿主在更新时保留。 */
         annotations: z
           .array(WorkAnnotationSchema.pick({ id: true, atTick: true, clipId: true, text: true }))
@@ -1092,11 +1113,13 @@ export const VideoToolSchemas = {
   preview: {
     description:
       '看实际画面。mode=frames 按帧号抽帧并返回排版问题；storyboard 把全片、片段或时间段抽成胶片图；video 渲染 30 秒以内的临时小样。传 cardId 看待审卡生效后的样子。',
-    input: z.discriminatedUnion('mode', [
-      PreviewBranches.frames.input.safeExtend({ mode: z.literal('frames') }),
-      PreviewBranches.storyboard.input.safeExtend({ mode: z.literal('storyboard') }),
-      PreviewBranches.video.input.safeExtend({ mode: z.literal('video') }),
-    ]),
+    input: z
+      .discriminatedUnion('mode', [
+        PreviewBranches.frames.input.safeExtend({ mode: z.literal('frames') }),
+        PreviewBranches.storyboard.input.safeExtend({ mode: z.literal('storyboard') }),
+        PreviewBranches.video.input.safeExtend({ mode: z.literal('video') }),
+      ])
+      .refine((v) => !v.cardId || !v.planId, 'cardId 与 planId 只能指定一个'),
     output: z.union([
       PreviewBranches.frames.output,
       PreviewBranches.storyboard.output,
@@ -1197,7 +1220,7 @@ export const VideoToolSchemas = {
   propose_timeline_edit: {
     description:
       '用结构化命令修改时间轴：片段增删移裁拆、轨道、候选、挂靠、位置、特效、转场、成片主题、混音和读音词典，生成待审修改卡。',
-    input: TimelineEditInputSchema.safeExtend(optionalSupersedes),
+    input: TimelineEditInputSchema.safeExtend(proposalOptions),
     output: proposedCard.extend({
       originalAudioWarnings,
       audioWarnings: z.array(z.string()).optional(),
@@ -1240,7 +1263,7 @@ export const VideoToolSchemas = {
         .record(z.string(), z.json())
         .refine((p) => !hasVariableReference(p), '只有内置模板的 props 可以引用作品变量')
         .default({}),
-      ...optionalSupersedes,
+      ...proposalOptions,
     }),
     output: z.strictObject({
       stagingPath: StagingScenePathSchema,
@@ -1257,7 +1280,7 @@ export const VideoToolSchemas = {
         mode: z.literal('align'),
         clipId: IdSchema,
         detectSilences: z.boolean().optional(),
-        ...optionalSupersedes,
+        ...proposalOptions,
       }),
       NarrationSynthesisInput,
     ]),

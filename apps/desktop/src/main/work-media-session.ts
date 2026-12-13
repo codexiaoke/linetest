@@ -207,7 +207,7 @@ export class WorkMediaSession {
       try {
         const view = editor.view();
         if (view.status === 'preview') {
-          previewCardId = view.cardId;
+          previewCardId = view.cardId ?? view.planId;
           for (const asset of view.work.assets) {
             if (asset.kind === 'video') videos.set(asset.id, asset);
           }

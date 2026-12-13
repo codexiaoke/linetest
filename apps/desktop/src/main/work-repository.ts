@@ -31,6 +31,7 @@ import {
   SceneFileIdentitySchema,
 } from './scene-files.js';
 import { workPath } from './acp-policy.js';
+import { checkPlanCard } from './card-plans.js';
 import { acquireWorkLock } from './work-lock.js';
 import { WorkIndexDb } from './work-index-db.js';
 
@@ -50,6 +51,7 @@ const reviewIntentSchema = z.strictObject({
   previousDigest: z.hash('sha256').optional(),
   previousManifest: fileIdentitySchema.optional(),
   cardId: z.string().optional(),
+  cardIds: z.array(z.string()).optional(),
   messages: z.array(ChatMessageSchema),
   // 新增的撤销记录需要会话归属。旧消息沿用数据库中原有的会话。
   notice: z.strictObject({ message: ChatMessageSchema, conversationId: z.string() }).optional(),
@@ -210,17 +212,27 @@ export class WorkRepository {
       discardFiles(this.directory, review.discard);
       removeSnapshots(this.directory, [...review.promote, ...review.discard]);
     }
+    // 重开恢复时没有原来的编辑器继续回收草稿。先从旧消息取得未转正的音频标识。
+    const accepted = new Set(review.cardIds ?? (review.cardId ? [review.cardId] : []));
+    const recovered =
+      committed && !syncIndex && accepted.size
+        ? this.index.pendingCards().filter((c) => accepted.has(c.cardId))
+        : [];
     const finish = () => {
       if (committed) {
         for (const m of review.messages) this.index.saveMessage(m);
         if (review.notice)
           this.index.saveMessage(review.notice.message, review.notice.conversationId);
         if (review.cardId) this.index.clearStagedSnapshots(review.cardId);
+        for (const id of review.cardIds ?? []) this.index.clearStagedSnapshots(id);
       }
       this.index.clearReviewIntent();
     };
     if (syncIndex) this.index.syncWork(this.work, finish);
-    else this.index.transaction(finish);
+    else {
+      this.index.transaction(finish);
+      this.index.releaseCardFiles(recovered.map((card) => ({ ...card, status: 'accepted' })));
+    }
   }
   private checkManifest() {
     this.lock.assertOwned();
@@ -237,7 +249,7 @@ export class WorkRepository {
   save(
     value: WorkDocument,
     messages: ChatMessage[] = [],
-    card?: ModificationCard,
+    card?: ModificationCard | readonly ModificationCard[],
     notice?: z.infer<typeof reviewIntentSchema>['notice'],
   ) {
     const next = WorkDocumentSchema.parse(value);
@@ -245,7 +257,15 @@ export class WorkRepository {
     const manifest = this.checkManifest();
     const bytes = JSON.stringify(next, null, 2);
     const digest = sha256(bytes);
-    const files = card?.status === 'accepted' ? this.verifyCard(card) : [];
+    // 整片共用一条审阅意图和一次清单替换。重开时，所有候选和消息按同一个提交点恢复。
+    const cards: readonly ModificationCard[] = !card ? [] : Array.isArray(card) ? card : [card];
+    const promotions = cards
+      .filter((item) => item.status === 'accepted' && item.stagingScenePaths.length)
+      .map((item) => ({
+        card: item,
+        files: checkPlanCard(item, () => this.verifyCard(item)),
+      }));
+    const files = promotions.flatMap((item) => item.files);
     const review = messages.length > 0 || !!card || !!notice;
     if (review) {
       const stat = lstatSync(manifest, { bigint: true });
@@ -253,19 +273,25 @@ export class WorkRepository {
         previousDigest: this.manifestDigest,
         previousManifest: { device: String(stat.dev), inode: String(stat.ino) },
         digest,
-        cardId: card?.cardId,
+        cardIds: cards.map((item) => item.cardId),
         messages,
         notice,
         promote: files,
-        discard: card?.status === 'rejected' ? this.discardedScenes(card) : [],
+        discard: cards.flatMap((item) =>
+          item.status === 'rejected' ? this.discardedScenes(item) : [],
+        ),
       });
     }
     try {
-      linkCandidates(this.directory, files);
+      for (const item of promotions)
+        checkPlanCard(item.card, () => linkCandidates(this.directory, item.files));
       // 临时文件刷新后、原子替换前再次核对磁盘原始字节，发现外部编辑则撤销正式链接。
       writeFileAtomic(manifest, bytes, {
         beforeRename: () => {
-          for (const file of files) readReviewedSource(this.directory, file);
+          for (const item of promotions)
+            checkPlanCard(item.card, () => {
+              for (const file of item.files) readReviewedSource(this.directory, file);
+            });
           this.checkManifest();
         },
       });

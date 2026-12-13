@@ -76,7 +76,7 @@ const TOOL_HANDLERS: ToolHandlers = {
       case 'vlog_montage':
         return proposeVlogMontageTool(ctx, input);
       case 'audio_package':
-        return proposeAudioPackage(ctx.editor, input);
+        return proposeAudioPackage(ctx, input);
       case 'portrait_reflow':
         return proposePortraitReflowTool(ctx, input);
       case 'silent_pacing':
@@ -137,7 +137,17 @@ export async function videoTool<Name extends VideoToolName>(
   if (!Object.hasOwn(TOOL_HANDLERS, name)) throw new Error('未知工具：' + String(name));
   const parsed = parseVideoToolInput(name, input);
   return TOOL_HANDLERS[name](
-    createToolContext(editor, queue, inspector, request, services),
+    createToolContext(
+      editor,
+      queue,
+      inspector,
+      request,
+      services,
+      editor.proposalBase({
+        plan: 'plan' in parsed ? parsed.plan : undefined,
+        supersedesCardId: 'supersedesCardId' in parsed ? parsed.supersedesCardId : undefined,
+      }),
+    ),
     parsed,
   );
 }

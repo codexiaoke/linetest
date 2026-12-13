@@ -1,0 +1,83 @@
+.plan {
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.plan[data-preview='true'] {
+  border-color: var(--ui-accent);
+}
+.main {
+  padding: 12px 12px 6px;
+  display: grid;
+  gap: 8px;
+}
+.main header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 14px;
+}
+.main header span {
+  font-size: 11px;
+  flex-shrink: 0;
+  color: var(--ui-muted);
+}
+.main ol {
+  font-size: 12.5px;
+  padding-left: 1.5em;
+  margin: 0;
+  line-height: 1.6;
+}
+.main li {
+  padding: 2px 0 2px 4px;
+}
+.main li::marker {
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--ui-line);
+}
+.actions button:last-child {
+  flex: 1;
+}
+.main > button,
+.history > button {
+  color: var(--ui-muted);
+  min-width: 0;
+  max-width: 100%;
+}
+.history > button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.main > button[aria-expanded='true'] svg,
+.history > button[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.details {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 0 5px 5px;
+  gap: 6px;
+}
+.member {
+  border-radius: 10px;
+  scroll-margin: 10px;
+}
+.member:focus {
+  outline: 2px solid var(--ui-accent);
+}
+.error {
+  color: var(--ui-danger);
+  font-size: 12px;
+}

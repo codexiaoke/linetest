@@ -6,14 +6,14 @@ import {
   createMediaClip,
   EditProposalSchema,
   mediaTrackKind,
-  WorkDocumentSchema,
+  ProjectedWorkSchema,
   type EditProposal,
   type ProposedCommand,
 } from '@linetest/contracts';
 import type { PluginMedia } from '@linetest/plugin-sdk';
 import { ingestGeneratedMedia } from '../asset-ingest.js';
 import { encodeInspectionImage } from '../offscreen-renderer.js';
-import { directorAssetPath, type ToolContext } from './tool-context.js';
+import { createToolContext, directorAssetPath, type ToolContext } from './tool-context.js';
 import { proposeMediaPlacement } from './media-placement.js';
 
 /** 经插件拉取或生成媒体，统一归档登记后按需生成入轨修改卡。 */
@@ -79,9 +79,11 @@ export async function importOrGenerateMediaTool(
   try {
     request.throwIfAborted();
     if (editor.repo.work !== currentWork) throw new Error('素材归档期间作品已修改，请重试');
+    ctx.base.assertCurrent();
+    const placementBase = parsed.plan ? work : currentWork;
     const withAsset = ingested.commands.length
-      ? WorkDocumentSchema.parse(editor.domain.apply(currentWork, ingested.commands))
-      : currentWork;
+      ? ProjectedWorkSchema.parse(editor.domain.apply(placementBase, ingested.commands))
+      : placementBase;
 
     const disabledZooms = new Set<string>();
     let proposal: EditProposal | undefined;
@@ -187,7 +189,18 @@ export async function importOrGenerateMediaTool(
     if (ingested.commands.length) editor.command(ingested.commands);
     services.onMediaIngested?.(ingested.asset);
     const placement = proposal
-      ? await proposeMediaPlacement({ ...ctx, work: editor.repo.work }, proposal, { disabledZooms })
+      ? await proposeMediaPlacement(
+          createToolContext(
+            editor,
+            ctx.queue,
+            ctx.inspector,
+            request,
+            services,
+            editor.proposalBase({ plan: parsed.plan }),
+          ),
+          proposal,
+          { disabledZooms },
+        )
       : {};
     const deduplicated = ingested.commands.length === 0;
     const location = directorAssetPath(ingested.asset);

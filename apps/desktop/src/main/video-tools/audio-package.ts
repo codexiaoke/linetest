@@ -12,7 +12,7 @@ import {
 import { availableAudioTrack } from '../audio-track-planning.js';
 import { synthesizeBgmPreset } from '../bgm-synth.js';
 import { synthesizeSfxPreset } from '../sfx-synth.js';
-import type { WorkEditor } from '../work-editor.js';
+import type { ToolContext } from './tool-context.js';
 
 type AudioPackageInput = ReturnType<typeof AutoEditBranches.audio_package.input.parse>;
 
@@ -114,11 +114,10 @@ export function planAudioPackage(
 }
 
 /** 底乐、微音效与闪避一键包装：待审 WAV 暂存随卡生命周期管理，接受前不登记素材。 */
-export function proposeAudioPackage(editor: WorkEditor, input: AudioPackageInput) {
+export function proposeAudioPackage({ editor, base, work }: ToolContext, input: AudioPackageInput) {
   if (input.supersedesCardId !== undefined) {
     editor.resolveOpenCard(input.supersedesCardId, 'supersede');
   }
-  const work = editor.repo.work;
   const { commands, audioDrafts } = planAudioPackage(
     work,
     editor.domain.resolve(work).clips,
@@ -126,6 +125,7 @@ export function proposeAudioPackage(editor: WorkEditor, input: AudioPackageInput
   );
   return {
     card: editor.propose(EditProposalSchema.parse({ summary: input.summary, commands }), {
+      base,
       audioDrafts,
       supersedesCardId: input.supersedesCardId,
     }),

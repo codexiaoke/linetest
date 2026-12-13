@@ -470,7 +470,7 @@ export const DirectorSkillsStateSchema = z.strictObject({
 /** 已填充默认值的导演技能热加载状态。 */
 export type DirectorSkillsState = z.infer<typeof DirectorSkillsStateSchema>;
 
-/** 空工作台、正式作品与单卡试看互斥；解析后的时间轴始终对应当前展示的作品。 */
+/** 空工作台、正式作品与待审投影互斥；解析后的时间轴始终对应当前展示的作品。 */
 export const WorkbenchSnapshotSchema = z
   .strictObject({
     /** 桌面应用的当前版本，与作品文件版本独立。 */
@@ -491,13 +491,16 @@ export const WorkbenchSnapshotSchema = z
         work: WorkDocumentSchema,
         timeline: ResolvedTimelineSchema,
       }),
-      z.strictObject({
-        status: z.literal('preview'),
-        cardId: IdSchema,
-        workDirectory: IdSchema.optional(),
-        work: ProjectedWorkSchema,
-        timeline: ResolvedTimelineSchema,
-      }),
+      z
+        .strictObject({
+          status: z.literal('preview'),
+          cardId: IdSchema.optional(),
+          planId: IdSchema.optional(),
+          workDirectory: IdSchema.optional(),
+          work: ProjectedWorkSchema,
+          timeline: ResolvedTimelineSchema,
+        })
+        .refine((v) => !!v.cardId !== !!v.planId, '试看须指定一张卡或一个方案'),
     ]),
     capture: CaptureStateSchema.default({ status: 'idle' }),
     // 悬浮窗以开拍时的播放头定位提词。入轨结果供工作台精确选中刚保存的片段。
@@ -725,6 +728,15 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('commands'), commands: z.array(WorkCommandSchema).min(1) }),
   z.strictObject({ type: z.literal('undo') }),
   z.strictObject({ type: z.literal('redo') }),
+  z
+    .strictObject({
+      type: z.literal('review_plan'),
+      planId: IdSchema,
+      action: z.enum(['preview', 'end_preview', 'accept']),
+      // 快照发出后有卡追加、被取代或退出审阅时，不能悄悄接受另一组卡。
+      cardIds: z.array(IdSchema).min(1).optional(),
+    })
+    .refine((v) => v.action === 'end_preview' || !!v.cardIds, '请核对待审卡号'),
   z.strictObject({
     type: z.literal('review_card'),
     cardId: IdSchema,

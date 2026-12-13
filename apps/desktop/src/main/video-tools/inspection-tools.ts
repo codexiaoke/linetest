@@ -17,7 +17,7 @@ export async function inspectFramesTool(
   const { editor, queue, inspector, work } = ctx;
 
   const job = queue.enqueue({ kind: 'inspect_frames', title: '抽取指定帧' }, async (signal) => {
-    const preview = args.cardId === undefined ? undefined : editor.previewCard(args.cardId);
+    const preview = args.planId || args.cardId ? editor.previewProjection(args) : undefined;
     const targetWork = preview?.work ?? work;
     const inspected = await inspector.inspect(
       targetWork,
@@ -55,7 +55,7 @@ export async function inspectStoryboardTool(
   const job = queue.enqueue(
     { kind: 'inspect_frames', title: '抽检动态分镜胶片' },
     async (signal) => {
-      const preview = args.cardId === undefined ? undefined : editor.previewCard(args.cardId);
+      const preview = args.planId || args.cardId ? editor.previewProjection(args) : undefined;
       const targetWork = preview?.work ?? work;
       const aspectRatio = args.aspectRatio ?? targetWork.aspectRatio;
       const resolved = editor.domain.resolve(targetWork);
@@ -111,7 +111,7 @@ export async function renderPreviewClipTool(
   const job = queue.enqueue(
     { kind: 'inspect_frames', title: '渲染临时动态预览片' },
     async (signal, progress) => {
-      const preview = args.cardId === undefined ? undefined : editor.previewCard(args.cardId);
+      const preview = args.planId || args.cardId ? editor.previewProjection(args) : undefined;
       const targetWork = preview?.work ?? work;
       const resolved = editor.domain.resolve(targetWork);
       const plan = planPreviewClipWindow(targetWork, resolved, args);

@@ -24,6 +24,7 @@ import type { FrameInspectorPort } from '../ports.js';
 import type { GenerateNarrationOptions, TtsSynthesizer } from '../tts-service.js';
 import type { AnalysisSourceHost } from '../asset-analysis-source.js';
 import type { AssetAnalysisService } from '../asset-analysis-service.js';
+import type { ProposalBase } from '../card-plans.js';
 import type { PreviewAudioResolver, WorkEditor } from '../work-editor.js';
 import { isDraftNarrationAsset, type VideoVoice } from '../work-index-db.js';
 
@@ -108,10 +109,7 @@ interface PlacementAudio {
   videoVoices?: VideoVoice[];
 }
 
-/**
- * 单次工具调用的上下文。`work` 固定为调用开始时的正式作品引用：
- * 各工具在异步步骤后以 `editor.repo.work !== work` 检测期间是否有其他修改，据此拒绝过期提案。
- */
+/** 制卡规划使用本次投影，异步步骤始终对照 base.accepted 检查正式作品是否变化。 */
 export interface ToolContext {
   readonly editor: WorkEditor;
   readonly queue: JobQueue;
@@ -119,6 +117,7 @@ export interface ToolContext {
   readonly request: AbortSignal;
   readonly services: VideoToolServices;
   readonly work: WorkDocument;
+  readonly base: ProposalBase;
   /** 提交已校验的提案；待审配音素材只能由专用配音卡带入。 */
   proposeEdit(
     proposal: EditProposal,
@@ -160,7 +159,7 @@ export function takeCommands(
 
 function proposeCard(
   editor: WorkEditor,
-  work: WorkDocument,
+  base: ProposalBase,
   proposal: EditProposal,
   supersedesCardId?: string,
   audio?: PlacementAudio,
@@ -178,12 +177,12 @@ function proposeCard(
         payload.kind === 'narration' &&
         payload.assetId &&
         isDraftNarrationAsset(payload.assetId) &&
-        !work.assets.some(({ id }) => id === payload.assetId)
+        !base.accepted.assets.some(({ id }) => id === payload.assetId)
       )
         throw new Error('请先审阅并接受该录音的配音修改卡');
     }
   }
-  return { card: editor.propose(proposal, { supersedesCardId, ...audio }) };
+  return { card: editor.propose(proposal, { base, supersedesCardId, ...audio }) };
 }
 
 /** 为一次工具调用固定作品引用并绑定提案辅助函数。 */
@@ -193,11 +192,11 @@ export function createToolContext(
   inspector: DirectorFrameInspector,
   request: AbortSignal,
   services: VideoToolServices,
+  base: ProposalBase,
 ): ToolContext {
-  const work = editor.repo.work;
   const proposeEdit: ToolContext['proposeEdit'] = (proposal, supersedesCardId, audio) => {
     request.throwIfAborted();
-    return proposeCard(editor, work, proposal, supersedesCardId, audio);
+    return proposeCard(editor, base, proposal, supersedesCardId, audio);
   };
   const propose = (
     summary: string,
@@ -215,7 +214,8 @@ export function createToolContext(
     inspector,
     request,
     services,
-    work,
+    base,
+    work: base.work,
     proposeEdit,
     propose,
     take: (p, payload) =>

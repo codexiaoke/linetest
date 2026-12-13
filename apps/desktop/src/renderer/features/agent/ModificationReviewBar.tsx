@@ -37,7 +37,7 @@ export async function acceptPendingCards(
 }
 
 export function ModificationReviewBar({
-  cards,
+  cards: pending,
   send,
   accepting,
   setAccepting,
@@ -49,6 +49,9 @@ export function ModificationReviewBar({
   setAccepting: (accepting: boolean) => void;
   readCardStatus: ReadCardStatus;
 }) {
+  // 批量入口只接受散卡。方案须按快照上的整组卡号一次提交给宿主预检。
+  const cards = pending.filter((card) => !card.plan);
+  const hasPlans = cards.length !== pending.length;
   const [error, setError] = useState<string>();
   const inFlight = useRef<AbortController>(undefined);
 
@@ -89,9 +92,15 @@ export function ModificationReviewBar({
     <>
       {cards.length > 0 && (
         <div className={s.reviewBar}>
-          <span role="status">{accepting ? progress : `有 ${cards.length} 张待审修改卡`}</span>
+          <span role="status">
+            {accepting ? progress : `有 ${cards.length} 张待审${hasPlans ? '独立' : ''}修改卡`}
+          </span>
           <Button variant="primary" size="xs" disabled={accepting} onClick={() => void acceptAll()}>
-            {cards.length === 1 ? '接受这张修改' : `全部接受（${cards.length}）`}
+            {cards.length === 1
+              ? '接受这张修改'
+              : hasPlans
+                ? `接受独立修改（${cards.length}）`
+                : `全部接受（${cards.length}）`}
           </Button>
         </div>
       )}

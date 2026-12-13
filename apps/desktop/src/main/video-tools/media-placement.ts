@@ -87,7 +87,7 @@ export async function proposeMediaPlacement(
     clip.effects.push(...zooms);
     autoZoomClicks += zooms.length;
   }
-  if (editor.repo.work !== work) throw new Error('读取点击记录期间作品已变化，请重试');
+  if (editor.repo.work !== ctx.base.accepted) throw new Error('读取点击记录期间作品已变化，请重试');
   const placement = await proposeMediaEdit(
     ctx,
     proposal,

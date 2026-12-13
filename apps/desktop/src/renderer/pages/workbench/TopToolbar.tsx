@@ -61,6 +61,15 @@ export function TopToolbar({
   const [panel, setPanel] = useState<'create' | 'history' | 'jobs' | 'export' | null>(null);
   const showCapture = Boolean(captureOpen);
   const base = view.status === 'base';
+  // 方案成员由右侧卡片显示依赖和跳转按钮。顶栏只负责退出方案或成员试看。
+  const planMember =
+    view.status === 'preview' &&
+    !!view.cardId &&
+    snapshot.session.messages.some((m) =>
+      m.items.some(
+        (i) => i.kind === 'modification' && i.card.cardId === view.cardId && i.card.plan,
+      ),
+    );
   const options = { autoCursor: position.autoCursor ?? true, autoZoom: position.autoZoom ?? false };
   const recording = snapshot.capture.status !== 'idle' ? snapshot.capture : undefined;
   const captureTick = snapshot.captureInsertAtTick ?? tick;
@@ -286,22 +295,38 @@ export function TopToolbar({
       )}
       {view.status === 'preview' && (
         <div className={s.previewBanner}>
-          <strong>正在试看修改卡</strong>
-          {(
-            [
-              ['end_preview', '退出试看'],
-              ['accept', '接受修改'],
-              ['reject', '拒绝修改'],
-            ] as const
-          ).map(([action, label]) => (
+          <strong>{view.planId ? '正在试看整片方案' : '正在试看修改卡'}</strong>
+          {view.planId || planMember ? (
             <Button
               size="xs"
-              key={action}
-              onClick={() => void send({ type: 'review_card', action, cardId: view.cardId })}
+              onClick={() => {
+                if (view.planId)
+                  void send({ type: 'review_plan', planId: view.planId, action: 'end_preview' });
+                else if (view.cardId)
+                  void send({ type: 'review_card', cardId: view.cardId, action: 'end_preview' });
+              }}
             >
-              {label}
+              看原片
             </Button>
-          ))}
+          ) : (
+            (
+              [
+                ['end_preview', '退出试看'],
+                ['accept', '接受修改'],
+                ['reject', '拒绝修改'],
+              ] as const
+            ).map(([action, label]) => (
+              <Button
+                size="xs"
+                key={action}
+                onClick={() =>
+                  view.cardId && void send({ type: 'review_card', action, cardId: view.cardId })
+                }
+              >
+                {label}
+              </Button>
+            ))
+          )}
         </div>
       )}
       {panel === 'create' && (

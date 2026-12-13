@@ -4,7 +4,13 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { sha256 } from '../scene-files.js';
 import { AutoEditBranches } from '@linetest/contracts';
-import { applyFixture, callDirector, currentWork, withMediaWork } from './media-fixtures.js';
+import {
+  acceptCardRequest,
+  applyFixture,
+  callDirector,
+  currentWork,
+  withMediaWork,
+} from './media-fixtures.js';
 
 it('快剪提案不改清单，接受后支持单步撤销重做，整组拒绝定稿冲突', async () => {
   await withMediaWork(async (host, directory, root) => {
@@ -56,7 +62,7 @@ it('快剪提案不改清单，接受后支持单步撤销重做，整组拒绝�
     await expect(
       callDirector(host, 'propose_auto_edit', { ...apply, clips: [] }),
     ).rejects.toThrow();
-    await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+    await host.dispatch(acceptCardRequest(host, card.cardId));
     const after = currentWork(host);
     const main = after.tracks.find((t) => t.kind === 'main')?.clips[0];
     assert(main);

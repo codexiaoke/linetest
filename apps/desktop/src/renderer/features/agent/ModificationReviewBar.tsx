@@ -13,6 +13,7 @@ export async function acceptPendingCards(
   signal: AbortSignal,
   readCardStatus: ReadCardStatus,
 ) {
+  const acceptedBefore: string[] = [];
   for (const card of cards) {
     if (signal.aborted) return;
     try {
@@ -24,8 +25,13 @@ export async function acceptPendingCards(
         type: 'review_card',
         cardId: card.cardId,
         action: 'accept',
+        reviewVersion: card.reviewVersion,
+        ...(acceptedBefore.length && { acceptedBefore: [...acceptedBefore] }),
       }).catch(() => false);
-      if (accepted) continue;
+      if (accepted) {
+        acceptedBefore.push(card.cardId);
+        continue;
+      }
       if (signal.aborted) return;
       // 查询与接受之间宿主状态仍可能变化，用最新状态确认该卡是否已被采用。
       if ((await readCardStatus(card.cardId)) === 'accepted') continue;

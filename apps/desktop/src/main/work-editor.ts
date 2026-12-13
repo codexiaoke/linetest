@@ -14,6 +14,7 @@ import {
 import { basename } from 'node:path';
 import {
   pendingPlanCards,
+  resolvedCardAnchors,
   blockedProposalDraft,
   cardLockMessage,
   assertCutBase,
@@ -32,6 +33,7 @@ import {
   type ChatMessage,
   type EditProposal,
   type ModificationCard,
+  type SpeechProfile,
   type TickRange,
   type Take,
   type WorkCommand,
@@ -47,6 +49,7 @@ import {
   archiveNarrationDraft,
   assertNarrationAnchorsPreserved,
   draftNarrationTargets,
+  narrationSettingsHash,
   readNarrationDraft,
 } from './tts-service.js';
 import { MAX_VOICE_BYTES, prepareVoiceExtract, VOICE_EXTRACT_PREFIX } from './voice-extract.js';
@@ -60,7 +63,7 @@ import {
   type CardConditions,
   type VideoVoice,
 } from './work-index-db.js';
-import { WorkRepository } from './work-repository.js';
+import { WorkRepository, audioIdentity, settleAudio, type ReviewAudio } from './work-repository.js';
 import {
   sessionCards,
   cardMessages,
@@ -128,16 +131,68 @@ const terminalStatusLabels = {
 /** 正式作品、单卡投影和撤销栈都归宿主；任何磁盘失败先回滚文件转正，再向调用方抛错。 */
 export class WorkEditor {
   private undoStack: HistoryStep[] = [];
+  // 仓库每次提交（包括撤销、重做）都生成新作品对象。同 ID 重建、同内容重开也不沿用旧版本。
+  private readonly workVersions = new WeakMap<WorkDocument, string>();
+
+  private reviewVersion(cards: readonly ModificationCard[], work = this.repo.work) {
+    const version = this.workVersions.get(work) ?? randomUUID();
+    this.workVersions.set(work, version);
+    return sha256(
+      JSON.stringify([
+        version,
+        this.log.state.activeConversationId,
+        cards.map((card) => [card, this.repo.index.cardConditions(card.cardId)]),
+      ]),
+    );
+  }
+
+  /** 散卡批量操作仍逐张提交。只承认从用户点击时起连续接受的指定散卡，不能自动刷新旧请求。 */
+  private verifyReview(card: ModificationCard, version: string, acceptedBefore: readonly string[]) {
+    const stale = new Error('修改卡或作品已变化，请重新审阅');
+    if (card.plan) {
+      const cards = pendingPlanCards(sessionCards(this.log.state.messages), card.plan.id);
+      if (version !== this.reviewVersion(cards)) throw stale;
+      return;
+    }
+    const steps = acceptedBefore.length ? this.undoStack.slice(-acceptedBefore.length) : [];
+    if (
+      steps.length !== acceptedBefore.length ||
+      steps.some(
+        (step, i) =>
+          !step.cardId ||
+          step.cardId !== acceptedBefore[i] ||
+          step.conversationId !== this.log.state.activeConversationId ||
+          this.log.card(step.cardId).card.plan,
+      )
+    )
+      throw stale;
+    if (version !== this.reviewVersion([card], steps[0]?.work)) throw stale;
+    // 即使同批内也不能把对旧片段的操作应用到已改写或同 ID 重建的新对象上。
+    if (
+      steps.length &&
+      card.commands.some(
+        (command) =>
+          'clipId' in command && steps.some((step) => step.change?.clips.has(command.clipId)),
+      )
+    )
+      throw stale;
+  }
   private redoStack: HistoryStep[] = [];
   private undoReasons = new Map<string, string | undefined>();
   private preview:
-    { cardId: string; planId?: never } | { planId: string; cardId?: never } | undefined;
+    | {
+        target: { cardId: string; planId?: never } | { planId: string; cardId?: never };
+        work: WorkDocument;
+        stagedSources: ReadonlyMap<string, string>;
+      }
+    | undefined;
   constructor(
     readonly repo: WorkRepository,
     readonly log: SessionLog,
     readonly domain: WorkDomainPort,
     private readonly changed: () => void,
     private readonly shouldAutoAccept: () => boolean = () => false,
+    private readonly speechProfile?: (profileId?: string) => SpeechProfile | undefined,
   ) {}
   get undoCount() {
     return this.undoStack.length;
@@ -148,11 +203,37 @@ export class WorkEditor {
   /** 仅在工作台快照上投影撤销资格。作品变更后失效，流式对话广播期间复用检查结果。 */
   reviewSession() {
     const state = this.log.state;
+    const all = sessionCards(state.messages);
+    const versions = new Map<string, string>();
+    const blocked = new Map<string, string>();
+    for (const { plan, status } of all) {
+      if (!plan || (status !== 'pending' && status !== 'blocked_by_lock') || versions.has(plan.id))
+        continue;
+      const members = pendingPlanCards(all, plan.id);
+      versions.set(plan.id, this.reviewVersion(members));
+      for (const card of members) {
+        const dependency = card.plan?.dependsOn.find((id) => blocked.has(id));
+        if (card.status === 'blocked_by_lock' || card.planError)
+          blocked.set(card.cardId, card.planError ?? '涉及已定稿的片段或元素');
+        else if (dependency)
+          blocked.set(
+            card.cardId,
+            '需先处理 ' + formatShortCardId(dependency) + '：' + blocked.get(dependency),
+          );
+      }
+    }
     const messages = state.messages.map((message) => ({
       ...message,
       items: message.items.map((item) => {
         if (item.kind !== 'modification') return item;
-        const { card } = item;
+        let { card } = item;
+        if (card.status === 'pending' || card.status === 'blocked_by_lock') {
+          const reviewVersion = card.plan ? versions.get(card.plan.id) : this.reviewVersion([card]);
+          card = { ...card, reviewVersion };
+          if (card.status === 'pending' && !card.planError && blocked.has(card.cardId))
+            card.previewBlockedReason = blocked.get(card.cardId);
+          if (!card.undoOfCardId) return { ...item, card };
+        }
         if (card.undoOfCardId ? card.status !== 'pending' : card.status !== 'accepted') return item;
         const id = card.undoOfCardId ?? card.cardId;
         if (!this.undoReasons.has(id)) {
@@ -180,15 +261,23 @@ export class WorkEditor {
     this.preview = undefined;
   }
 
+  /** 试看只读进入时核验过的同一份暂存字节；没有归属的暂存路径不得退回磁盘读取。 */
+  previewSource(path: string) {
+    if (!path.startsWith('scenes/.staging/')) return;
+    const source = this.preview?.stagedSources.get(path);
+    if (source === undefined) throw new Error('暂存画面不属于当前试看');
+    return source;
+  }
+
   /** 方案成员一旦变化，原有的试看及音频读取权限同时失效。 */
   private endAffectedPreview(card: ModificationCard) {
     if (!this.preview) return;
     if (
-      this.preview.cardId === card.cardId ||
+      this.preview.target.cardId === card.cardId ||
       (card.plan &&
-        (this.preview.planId === card.plan.id ||
-          (this.preview.cardId &&
-            this.log.card(this.preview.cardId).card.plan?.id === card.plan.id)))
+        (this.preview.target.planId === card.plan.id ||
+          (this.preview.target.cardId &&
+            this.log.card(this.preview.target.cardId).card.plan?.id === card.plan.id)))
     )
       this.endPreview();
   }
@@ -210,7 +299,14 @@ export class WorkEditor {
       (c) => !card?.plan || (c.plan?.index ?? 0) <= card.plan.index,
     );
     if (!cards.length) throw new Error('当前会话没有该方案的待审卡');
-    return cards;
+    if (!card) return cards;
+    // 依赖只指向更早的卡。倒序展开传递依赖，跳过无关的受锁或过期前卡。
+    const needed = new Set([card.cardId]);
+    for (const item of cards.toReversed()) {
+      if (!needed.has(item.cardId)) continue;
+      for (const dependency of item.plan?.dependsOn ?? []) needed.add(dependency);
+    }
+    return cards.filter((item) => needed.has(item.cardId));
   }
 
   private projectCards(cards: ModificationCard[]) {
@@ -227,14 +323,14 @@ export class WorkEditor {
   }
 
   view() {
-    const work = this.preview ? this.projectCards(this.previewCards(this.preview)) : this.repo.work;
+    const work = this.preview?.work ?? this.repo.work;
     const view = { workDirectory: this.repo.directory, work, timeline: this.domain.resolve(work) };
     return this.preview
-      ? { status: 'preview' as const, ...this.preview, ...view }
+      ? { status: 'preview' as const, ...this.preview.target, ...view }
       : { status: 'base' as const, ...view };
   }
 
-  /** 单卡抽帧包含同方案的未决前缀，独立于工作台当前试看。 */
+  /** 单卡抽帧只包含实际依赖的未决前卡，独立于工作台当前试看。 */
   previewCard(cardId: string) {
     return this.previewProjection({ cardId });
   }
@@ -396,6 +492,21 @@ export class WorkEditor {
       card,
       narration.targets.map(({ clipId }) => clipId),
     );
+    if (targets.size) {
+      const baseline = narration.generation;
+      if (
+        !baseline ||
+        (baseline.usesWorkDictionary &&
+          baseline.dictionaryHash !== sha256(JSON.stringify(work.pronunciationDict ?? [])))
+      )
+        throw new Error('读音词典已变化或缺少生成基线，请重新生成配音修改卡');
+      if (
+        this.speechProfile &&
+        baseline.settingsHash !==
+          narrationSettingsHash(this.speechProfile(baseline.profileId), baseline)
+      )
+        throw new Error('配音音色或配置已变化，请重新生成配音修改卡');
+    }
     const ranges = this.resolvedRanges(work);
     if (
       current.targets.some((target, i) => {
@@ -500,7 +611,7 @@ export class WorkEditor {
     if (!voiceExtractDraftId.test(id) || !path || !this.preview)
       throw new Error('原声修改卡未在试看');
     if (
-      !this.previewCards(this.preview).some(
+      !this.previewCards(this.preview.target).some(
         (card) => card.status === 'pending' && cardAudioIds(card).has(id),
       )
     )
@@ -527,6 +638,7 @@ export class WorkEditor {
       }
     }
     for (const card of index.pendingCards()) {
+      if (card.status !== 'pending' || card.planError) continue;
       const conditions = index.cardConditions(card.cardId);
       const match =
         conditions?.videoVoices?.find((v) => v.videoSha256 === video.sha256) ??
@@ -734,10 +846,19 @@ export class WorkEditor {
     const audio = this.prepareAudio(before, proposalOf(card), conditions);
     const { status, commandContext, summary } = this.recheck(card, audio);
     const checked = { ...card, status, ...(commandContext && { commandContext }), summary };
+    const readsDictionary = conditions.narration?.generation?.usesWorkDictionary;
     if (status === 'blocked_by_lock')
-      return { card: checked, work: blockedProposalDraft(audio.work, audio.proposal) };
+      return {
+        card: checked,
+        work: blockedProposalDraft(audio.work, audio.proposal),
+        readsDictionary,
+      };
     this.verifyConditions(before, card, conditions);
-    return { card: checked, work: this.applyCard(audio, conditions) };
+    return {
+      card: checked,
+      work: this.applyCard(audio, conditions),
+      readsDictionary,
+    };
   };
 
   /** 先固定本轮位置，再交给模板、配音等规划器；取代不包含被取代卡及其后缀。 */
@@ -756,6 +877,7 @@ export class WorkEditor {
         changes: [],
         plan: undefined,
         assertCurrent: () => undefined,
+        assertCanGenerate: () => undefined,
       };
 
     const original = target?.plan;
@@ -772,10 +894,20 @@ export class WorkEditor {
       original?.index ??
       1 + members.reduce((last, c) => (c.plan?.id === id ? Math.max(last, c.plan.index) : last), 0);
     const changes: ProposalBase['changes'] = [];
+    // 用本次打开期间的写入集合核对取代或调参后仍在使用的依赖。重开后没有撤销栈，保留原记录。
+    const retained: string[] = [];
+    for (const dep of original?.dependsOn ?? []) {
+      if (this.log.card(dep).card.status !== 'accepted') continue;
+      const change = this.undoStack.findLast((step) => step.cardId === dep)?.change;
+      if (change) changes.push({ id: dep, change });
+      else retained.push(dep);
+    }
     let work = accepted;
+    let blocked: ModificationCard | undefined;
     for (const previous of pendingPlanCards(members, id)) {
       if ((previous.plan?.index ?? 0) >= index) break;
-      const next = checkPlanCard(previous, () => this.planDraft(work, previous)).work;
+      const { card, work: next } = checkPlanCard(previous, () => this.planDraft(work, previous));
+      if (card.status === 'blocked_by_lock' || card.planError) blocked ??= card;
       changes.push({ id: previous.cardId, change: cardChange(work, next) });
       work = next;
     }
@@ -783,7 +915,21 @@ export class WorkEditor {
       accepted,
       work,
       changes,
-      plan: { title: name, id, index, dependsOn: [] },
+      plan: {
+        title: name,
+        id,
+        index,
+        dependsOn: retained,
+      },
+      assertCanGenerate() {
+        this.assertCurrent();
+        if (blocked)
+          throw new Error(
+            '方案前卡 ' +
+              formatShortCardId(blocked.cardId) +
+              ' 受定稿锁阻挡或已过期，请先返修或撤回该卡，再重新生成',
+          );
+      },
       assertCurrent: () => {
         if (
           conversation !== this.log.state.activeConversationId ||
@@ -799,6 +945,20 @@ export class WorkEditor {
     if (conditions.narration && !draftNarrationTargets(audio.proposal.commands).size)
       throw new Error('原配音请求受定稿锁阻挡，请重新生成配音修改卡');
     const work = this.domain.apply(audio.work, audio.proposal.commands, { source: 'agent' });
+    if (conditions.anchors?.length) {
+      const current = resolvedCardAnchors(work, audio.proposal);
+      for (const ref of conditions.anchors)
+        if (!current.some((item) => isDeepStrictEqual(item, ref)))
+          throw new Error(
+            '片段 ' +
+              ref.clipId +
+              ' 的挂靠目标 ' +
+              ref.targetClipId +
+              ' / ' +
+              ref.cueId +
+              ' 已失效，请重新挂靠',
+          );
+    }
     if (conditions.narration)
       assertNarrationAnchorsPreserved(
         this.domain,
@@ -866,6 +1026,7 @@ export class WorkEditor {
       plan,
       audioDrafts = new Map<string, Buffer>(),
       narrationClipIds,
+      generation,
       talkingHead,
       videoVoices,
       htmlTarget,
@@ -877,6 +1038,7 @@ export class WorkEditor {
       plan?: string | undefined;
       audioDrafts?: ReadonlyMap<string, Buffer>;
       narrationClipIds?: readonly string[];
+      generation?: NonNullable<CardConditions['narration']>['generation'];
       talkingHead?: CardConditions['talkingHead'];
       videoVoices?: VideoVoice[];
       htmlTarget?: CardConditions['htmlTarget'];
@@ -890,8 +1052,7 @@ export class WorkEditor {
       supersedesCardId !== undefined
         ? this.resolveOpenCard(supersedesCardId, 'supersede')
         : undefined;
-    if (supersedeTarget && this.repo.requiresReopen)
-      throw new Error('请重新打开作品以恢复磁盘状态');
+    if (this.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
     const prefix = base ?? this.proposalBase({ plan, supersedesCardId });
     prefix.assertCurrent();
     const before = prefix.work;
@@ -937,6 +1098,7 @@ export class WorkEditor {
     let card: ModificationCard;
     let supersededCard: ModificationCard | undefined;
     const updates = new Map<string, ModificationCard>();
+    const previousCards = new Map<string, ModificationCard>();
     try {
       for (const [id, bytes] of audioDrafts) {
         const path = pendingAudioPath(id);
@@ -973,7 +1135,11 @@ export class WorkEditor {
       let projected: WorkDocument | undefined;
       if (narrationClipIds) {
         projected = card.status === 'pending' ? this.applyCard(audio, conditions) : undefined;
-        conditions.narration = this.narrationConditions(before, card, narrationClipIds, projected);
+        conditions.narration = {
+          ...this.narrationConditions(before, card, narrationClipIds, projected),
+          generation,
+        };
+        if (generation) this.verifyConditions(before, card, conditions);
         if (projected)
           assertNarrationAnchorsPreserved(
             this.domain,
@@ -993,7 +1159,16 @@ export class WorkEditor {
         projected = this.applyCard(audio, conditions);
       if (card.plan) {
         projected ??= blockedProposalDraft(audio.work, audio.proposal);
-        card = recordChange(prefix.changes, card, before, projected);
+        const anchors = resolvedCardAnchors(projected, card);
+        if (anchors.length) conditions.anchors = anchors;
+        card = recordChange(
+          prefix.changes,
+          card,
+          before,
+          projected,
+          prefix.plan?.dependsOn,
+          generation?.usesWorkDictionary,
+        );
       }
       supersededCard = supersedeTarget
         ? ModificationCardSchema.parse({
@@ -1014,10 +1189,12 @@ export class WorkEditor {
             { target: supersededCard, prefix: { work: projected, changes: prefix.changes } },
           );
       }
+      for (const id of updates.keys()) previousCards.set(id, this.log.card(id).card);
       const extraMessages = cardMessages(this.log.state.messages, updates);
       this.log.add('agent', { kind: 'modification', card }, (message, conversationId) => {
         const hasConditions =
           conditions.narration !== undefined ||
+          !!conditions.anchors ||
           !!exclusiveMainClipId ||
           !!talkingHead ||
           !!videoVoices ||
@@ -1044,17 +1221,13 @@ export class WorkEditor {
         // 新旧两张卡已在同一事务落盘：在广播前同步旧卡内存状态，并退出对旧卡的试看。
         for (const updated of extraMessages) this.log.applyMessageInMemory(updated);
         if (supersededCard) this.endAffectedPreview(supersededCard);
-        if (card.plan && this.preview?.planId === card.plan.id) this.endPreview();
+        if (card.plan && this.preview?.target.planId === card.plan.id) this.endPreview();
         saved = true;
       });
     } catch (error) {
       if (!saved) this.removeAudioFiles(created);
       throw error;
     }
-    if (updates.size)
-      this.repo.index.releaseCardFiles(
-        [...updates.values()].filter((c) => c.status === 'withdrawn' || c.status === 'superseded'),
-      );
     // 创作者显式开启自动接受档位时，仅对无定稿锁冲突的 pending 修改卡走标准接受流水线（仍保留审计卡与撤销栈）。
     if (
       card.status === 'pending' &&
@@ -1062,9 +1235,30 @@ export class WorkEditor {
       this.shouldAutoAccept() &&
       !this.unacceptedDependency(card)
     ) {
-      this.review(card.cardId, 'accept');
-      return this.log.card(card.cardId).card;
+      try {
+        this.review(card.cardId, 'accept');
+      } catch (error) {
+        // 自动提交在清单替换前失败，不能留下界面上仍可接受的半成品；已提交的卡由审阅日志恢复。
+        if (this.repo.work === prefix.accepted) {
+          const failed = {
+            ...card,
+            status: 'withdrawn' as const,
+            withdrawnReason: '自动接受失败，请重新制卡',
+          };
+          previousCards.set(card.cardId, failed);
+          this.saveRevisions(previousCards);
+          this.repo.index.releaseCardFiles([failed]);
+          this.changed();
+        }
+        throw error;
+      }
+      card = this.log.card(card.cardId).card;
     }
+    // 自动接受有可能回滚取代。确定新卡生效或留待审阅后，才释放被取代卡与失效后卡的草稿。
+    if (updates.size)
+      this.repo.index.releaseCardFiles(
+        [...updates.values()].filter((c) => c.status === 'withdrawn' || c.status === 'superseded'),
+      );
     return card;
   }
 
@@ -1121,7 +1315,10 @@ export class WorkEditor {
       if (refreshed !== card) changed.set(card.cardId, refreshed);
     }
     for (const id of ids) refreshPlan(cards, id, this.repo.work, this.planDraft, changed);
-    if (changed.size) this.saveRevisions(changed);
+    if (changed.size) {
+      this.saveRevisions(changed);
+      for (const card of changed.values()) this.endAffectedPreview(card);
+    }
   }
 
   private saveRevisions(updates: Map<string, ModificationCard>) {
@@ -1154,6 +1351,8 @@ export class WorkEditor {
     }
     this.saveRevisions(updates);
     if (card.status !== 'pending' || card.plan) this.endAffectedPreview(card);
+    else if (this.preview?.target.cardId === card.cardId && projected)
+      this.preview.work = projected;
     this.repo.index.releaseCardFiles(
       [...updates.values()].filter((c) => c.status === 'withdrawn' || c.status === 'rejected'),
     );
@@ -1229,6 +1428,7 @@ export class WorkEditor {
     step: HistoryStep,
     direction: 'edit' | 'undo' | 'redo',
     reviewed: readonly ModificationCard[] = [],
+    audio?: ReviewAudio,
   ) {
     this.domain.resolve(next);
     const updates: ChatMessage[] = [];
@@ -1286,7 +1486,22 @@ export class WorkEditor {
       };
       notice = { conversationId, message };
     }
-    this.repo.save(next, updates, reviewed.length ? reviewed : undefined, notice);
+    const before = this.repo.work;
+    try {
+      this.repo.save(next, updates, reviewed.length ? reviewed : undefined, notice, audio);
+    } catch (error) {
+      // 清单已替换时不能再往新作品上重放旧试看。挂起后续写入，快照仍可供工作台安全读取。
+      if (this.repo.work !== before) {
+        this.endPreview();
+        for (const message of updates) {
+          if (active.messages.some((m) => m.id === message.id))
+            this.log.applyMessageInMemory(message);
+        }
+        this.undoReasons.clear();
+        this.changed();
+      }
+      throw error;
+    }
     for (const message of updates) {
       const i = active.messages.findIndex((m) => m.id === message.id);
       if (i >= 0) active.messages[i] = message;
@@ -1373,9 +1588,26 @@ export class WorkEditor {
     const audio = this.prepareAudio(base.work, proposalOf(tuned), conditions);
     const { status, commandContext, summary } = this.recheck(card, audio);
     const checked = { ...tuned, status, commandContext, summary };
-    if (!card.plan) return this.reviseCard(checked);
+    if (!card.plan) {
+      const preview =
+        this.preview?.target.cardId === id && status === 'pending'
+          ? this.projectCard(base.work, checked)
+          : undefined;
+      return this.reviseCard(checked, undefined, preview);
+    }
     const next = this.planDraft(base.work, checked).work;
-    this.reviseCard(recordChange(base.changes, checked, base.work, next), base, next);
+    this.reviseCard(
+      recordChange(
+        base.changes,
+        checked,
+        base.work,
+        next,
+        base.plan?.dependsOn,
+        conditions.narration?.generation?.usesWorkDictionary,
+      ),
+      base,
+      next,
+    );
   }
 
   private unacceptedDependency(card: ModificationCard) {
@@ -1387,9 +1619,10 @@ export class WorkEditor {
     planId: string,
     action: 'preview' | 'end_preview' | 'accept',
     cardIds?: readonly string[],
+    reviewVersion?: string,
   ) {
     if (action === 'end_preview') {
-      if (this.preview?.planId === planId) this.endPreview();
+      if (this.preview?.target.planId === planId) this.endPreview();
       this.changed();
       return;
     }
@@ -1401,19 +1634,28 @@ export class WorkEditor {
       )
     )
       throw new Error('整片方案已变化，请重新审阅');
-    if (action === 'accept') return this.acceptCards(cards);
-    this.previewProjection({ planId });
-    this.preview = { planId };
+    if (action === 'accept') {
+      if (reviewVersion !== this.reviewVersion(cards))
+        throw new Error('整片方案或作品已变化，请重新审阅');
+      return this.acceptCards(cards);
+    }
+    const { work, stagedSources } = this.previewProjection({ planId });
+    this.preview = { target: { planId }, work, stagedSources };
     this.changed();
   }
-  review(id: string, action: 'preview' | 'end_preview' | 'accept' | 'reject' | 'undo') {
+  review(
+    id: string,
+    action: 'preview' | 'end_preview' | 'accept' | 'reject' | 'undo',
+    reviewVersion?: string,
+    acceptedBefore: readonly string[] = [],
+  ) {
     const { card } = this.log.card(id);
     if (action === 'undo') {
       this.edit(this.projectUndo(id), undefined, id);
       return;
     }
     if (action === 'end_preview') {
-      if (this.preview?.cardId === id) this.endPreview();
+      if (this.preview?.target.cardId === id) this.endPreview();
       this.changed();
       return;
     }
@@ -1422,11 +1664,14 @@ export class WorkEditor {
       if (card.status === 'withdrawn') throw new Error('修改卡已撤回，无法审阅');
       throw new Error('修改卡已审阅');
     }
+    // 内部自动接受在制卡的同一同步调用中执行。工作台请求必须经 IPC 契约带版本。
+    if (action === 'accept' && reviewVersion !== undefined)
+      this.verifyReview(card, reviewVersion, acceptedBefore);
     if (action === 'reject') return this.reviseCard({ ...card, status: 'rejected' });
     if (card.undoOfCardId) {
       const restored = this.projectUndo(card.undoOfCardId);
       if (action === 'preview') {
-        this.preview = { cardId: id };
+        this.preview = { target: { cardId: id }, work: restored, stagedSources: new Map() };
         this.changed();
       } else {
         this.edit(restored, { ...card, status: 'accepted' }, card.undoOfCardId);
@@ -1434,9 +1679,9 @@ export class WorkEditor {
       return;
     }
     if (action === 'preview') {
-      if (card.plan) this.previewProjection({ cardId: id });
-      else this.checkCard(this.repo.work, card, false);
-      this.preview = { cardId: id };
+      if (!card.plan) this.checkCard(this.repo.work, card, false);
+      const { work, stagedSources } = this.previewProjection({ cardId: id });
+      this.preview = { target: { cardId: id }, work, stagedSources };
       this.changed();
       return;
     }
@@ -1490,14 +1735,14 @@ export class WorkEditor {
       work: before,
       cardId: card.cardId,
       conversationId: this.log.state.activeConversationId,
-      change: cardChange(before, work),
+      change: cardChange(before, work, conditions.narration?.generation?.usesWorkDictionary),
     };
     return { work, step, accepted, staged: audio.staged, card };
   }
 
   private archiveAudio(
     { work, step, card, staged }: ReturnType<WorkEditor['prepareAcceptance']>,
-    archives: string[],
+    archives: ReviewAudio['archives'],
   ) {
     const registered = new Set(step.work.assets.map((asset) => asset.id));
     const owned = cardAudioIds(card);
@@ -1506,10 +1751,13 @@ export class WorkEditor {
       if (
         owned.has(asset.id) &&
         isDraftNarrationAsset(asset.id) &&
-        asset.location.kind === 'archived' &&
-        archiveNarrationDraft(this.repo.directory, asset)
-      )
-        archives.push(asset.location.path);
+        asset.location.kind === 'archived'
+      ) {
+        const created = archiveNarrationDraft(this.repo.directory, asset);
+        archives.push(
+          audioIdentity(this.repo.directory, asset.location.path, asset.sha256, created),
+        );
+      }
       const bytes = staged.get(asset.id);
       if (!bytes) continue;
       const path = asset.location.path;
@@ -1517,7 +1765,6 @@ export class WorkEditor {
       const stat = lstatSync(full, { throwIfNoEntry: false });
       if (!stat) {
         createFileAtomic(full, bytes);
-        archives.push(path);
       } else if (path.startsWith(VOICE_EXTRACT_PREFIX)) this.readExtractFile(path, asset.sha256);
       else if (
         !stat.isFile() ||
@@ -1526,6 +1773,7 @@ export class WorkEditor {
         !readFileSync(full).equals(bytes)
       )
         throw new Error('正式音频归档已被其他内容占用');
+      archives.push(audioIdentity(this.repo.directory, path, asset.sha256, !stat));
     }
   }
 
@@ -1548,7 +1796,7 @@ export class WorkEditor {
     );
     const first = batch[0];
     if (!first) throw new Error('方案没有待审卡');
-    const archives: string[] = [];
+    const archives: ReviewAudio['archives'] = [];
     try {
       for (const item of batch) checkPlanCard(item.card, () => this.archiveAudio(item, archives));
       this.commit(
@@ -1556,14 +1804,14 @@ export class WorkEditor {
         first.step,
         'edit',
         batch.map((item) => item.accepted),
+        { archives, drafts: cards.flatMap((c) => [...cardAudioIds(c)]) },
       );
     } catch (error) {
-      if (this.repo.work === before && !this.repo.requiresReopen) this.removeAudioFiles(archives);
+      if (this.repo.work === before) settleAudio(this.repo.directory, archives, true);
       throw error;
     }
     this.undoStack.push(...batch.map((item) => item.step));
     this.redoStack = [];
-    this.repo.index.releaseCardFiles(cards.map((card) => ({ ...card, status: 'accepted' })));
     this.changed();
   }
 }

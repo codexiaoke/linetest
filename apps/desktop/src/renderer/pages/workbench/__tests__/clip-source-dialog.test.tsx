@@ -30,12 +30,11 @@ function makeCustomClip(locked = false): ClipView {
   };
 }
 
-describe('ClipSourceDialog 与 SceneBridge 源码读写', () => {
+describe('ClipSourceDialog 与 SceneBridge 源码读取', () => {
   it('custom_scene 片段弹出宽幅源码窗口且始终只读', () => {
     const bridge = new SceneBridge({
       readCustomScene: vi.fn(async () => ''),
       readCustomSceneSource: vi.fn(async () => 'export function renderFrame() {}'),
-      saveCustomSceneSource: vi.fn(async () => {}),
     });
 
     const editableHtml = renderToStaticMarkup(
@@ -75,27 +74,14 @@ describe('ClipSourceDialog 与 SceneBridge 源码读写', () => {
     expect(html).toBe('');
   });
 
-  it('SceneBridge 保存源码后失效编译缓存并递增修订号通知热刷新', async () => {
-    let version = 1;
+  it('SceneBridge 只开放编译结果和原始源码的读取', async () => {
     const bridge = new SceneBridge({
-      readCustomScene: vi.fn(async () => `compiled-v${version}`),
-      readCustomSceneSource: vi.fn(async () => `raw-v${version}`),
-      saveCustomSceneSource: vi.fn(async () => {
-        version += 1;
-      }),
+      readCustomScene: vi.fn(async () => 'compiled'),
+      readCustomSceneSource: vi.fn(async () => 'raw'),
     });
-    const onRev = vi.fn();
-    const unsub = bridge.subscribeRevision(onRev);
-
-    expect(await bridge.readCustomScene('scenes/world1.ts')).toBe('compiled-v1');
-    expect(bridge.peekCustomScene('scenes/world1.ts')).toBe('compiled-v1');
-    expect(await bridge.readCustomSceneSource('scenes/world1.ts')).toBe('raw-v1');
-
-    await bridge.saveCustomSceneSource('scenes/world1.ts', 'raw-v2');
-    expect(bridge.getRevision()).toBe(1);
-    expect(onRev).toHaveBeenCalledTimes(1);
-    expect(bridge.peekCustomScene('scenes/world1.ts')).toBeUndefined();
-    expect(await bridge.readCustomScene('scenes/world1.ts')).toBe('compiled-v2');
-    unsub();
+    expect(await bridge.readCustomScene('scenes/world1.ts')).toBe('compiled');
+    expect(bridge.peekCustomScene('scenes/world1.ts')).toBe('compiled');
+    expect(await bridge.readCustomSceneSource('scenes/world1.ts')).toBe('raw');
+    expect('saveCustomSceneSource' in bridge).toBe(false);
   });
 });

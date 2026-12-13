@@ -123,7 +123,7 @@ it('音效包装卡自动建音轨归档 WAV、复用同指纹素材、避让冲
   });
 });
 
-it('readCustomSceneSource 与 saveCustomSceneSource 读写原始源码并拦阻非法语法和定稿锁定', async () => {
+it('工作台只提供源码读取，不能绕过修改卡写入正式画面', async () => {
   await withTemplateWork(async (host) => {
     await acceptEdit(host, 'propose_scene', {
       kind: 'template',
@@ -139,19 +139,6 @@ it('readCustomSceneSource 与 saveCustomSceneSource 读写原始源码并拦阻�
     const raw = await host.readCustomSceneSource(payload.path);
     expect(raw).toContain('export function renderFrame');
 
-    const updated = '// 用户手动微调\nexport function renderFrame(ctx) { ctx.clear("#101020"); }\n';
-    await host.saveCustomSceneSource(payload.path, updated);
-    expect(await host.readCustomSceneSource(payload.path)).toBe(updated);
-
-    // 缺少 renderFrame 入口时应拒绝保存并保留原文件内容。
-    await expect(host.saveCustomSceneSource(payload.path, 'const x = 1;')).rejects.toThrow();
-    expect(await host.readCustomSceneSource(payload.path)).toBe(updated);
-
-    // 片段定稿锁定后禁止改写源码。
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'lock_clip', clipId: clip.id },
-    });
-    await expect(host.saveCustomSceneSource(payload.path, updated)).rejects.toThrow('已定稿锁定');
+    expect('saveCustomSceneSource' in host).toBe(false);
   });
 });

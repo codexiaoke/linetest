@@ -79,7 +79,9 @@ export function PlanCardView({
     setAccepting(true);
     setFailed(false);
     try {
-      setFailed(!(await send({ ...request, action: 'accept' })));
+      setFailed(
+        !(await send({ ...request, action: 'accept', reviewVersion: pending[0]?.reviewVersion })),
+      );
     } catch {
       setFailed(true);
     } finally {

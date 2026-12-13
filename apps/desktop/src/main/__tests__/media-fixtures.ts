@@ -106,6 +106,26 @@ export async function acceptEdit(
   const result = await callDirector(host, name, input);
   if (!('card' in result) || !result.card) throw new Error('缺少修改卡');
   if (result.card.status !== 'accepted')
-    await host.dispatch({ type: 'review_card', cardId: result.card.cardId, action: 'accept' });
+    await host.dispatch(acceptCardRequest(host, result.card.cardId));
   return result;
+}
+
+/** 模拟点击时携带工作台快照中的版本，过期待审场景另行保存原请求。 */
+export function reviewVersion(host: WorkbenchHostController, id: string | undefined) {
+  for (const m of host.getSnapshot().session.messages)
+    for (const item of m.items)
+      if (item.kind === 'modification' && item.card.cardId === id && item.card.reviewVersion)
+        return item.card.reviewVersion;
+  // 已结卡或其他会话没有可用版本，仍由实际审阅入口判定状态。
+  return '0'.repeat(64);
+}
+
+/** 从同一次工作台快照取出单卡审阅版本。 */
+export function acceptCardRequest(host: WorkbenchHostController, cardId: string) {
+  return {
+    type: 'review_card',
+    action: 'accept',
+    cardId,
+    reviewVersion: reviewVersion(host, cardId),
+  } as const;
 }

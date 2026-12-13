@@ -25,6 +25,7 @@ import { WorkRepository } from '../work-repository.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 import { narrationPcm } from '../wav.js';
 import {
+  acceptCardRequest,
   applyFixture,
   acceptEdit,
   callDirector,
@@ -371,14 +372,12 @@ it('ASR 转写和去静音 WAV 均先建待审卡，定稿时两个版本都无�
         'blocked_by_lock',
       ]);
       for (const { cardId } of [transcript, rough])
-        await expect(
-          host.dispatch({ type: 'review_card', cardId, action: 'accept' }),
-        ).rejects.toThrow('定稿');
+        await expect(host.dispatch(acceptCardRequest(host, cardId))).rejects.toThrow('定稿');
       await expect(host['alignVoice'](current, clip.id)).rejects.toThrow('定稿');
       expect(pluginFetch).toHaveBeenCalledOnce();
       expect(voice()?.activeTakeId).toBe(clip.activeTakeId);
       await host.dispatch({ type: 'command', command: { type: 'unlock_clip', clipId: clip.id } });
-      await host.dispatch({ type: 'review_card', cardId: transcript.cardId, action: 'accept' });
+      await host.dispatch(acceptCardRequest(host, transcript.cardId));
       expect(voice()?.takes.at(-1)?.payload).toMatchObject({
         text: '你好世界',
         assetId: original.id,
@@ -418,7 +417,7 @@ it('导入音频的识别先生成待审卡，接受后沿用原素材在旁白�
       const [card] = cards(host);
       if (!card) throw new Error('缺少对齐修改卡');
       expect(card.status).toBe('pending');
-      await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+      await host.dispatch(acceptCardRequest(host, card.cardId));
       const after = currentWork(host);
       const narration = after.tracks.find(({ kind }) => kind === 'voice')?.clips[0];
       expect(narration?.range).toEqual(clip.range);
@@ -556,7 +555,7 @@ it('素材搜索展示实际候选，生成经导演工具归档，接受修改�
       expect(readFileSync(join(directory, asset.location.path))).toEqual(
         Buffer.from(png, 'base64'),
       );
-      await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+      await host.dispatch(acceptCardRequest(host, card.cardId));
       const overlay = () =>
         currentWork(host).tracks.find((track) => track.kind === 'overlay')?.clips[0];
       const clip = overlay();
@@ -571,9 +570,9 @@ it('素材搜索展示实际候选，生成经导演工具归档，接受修改�
       const blocked = cards(host)[1];
       if (!blocked) throw new Error('缺少被定稿锁拦住的修改卡');
       expect(blocked.status).toBe('blocked_by_lock');
-      await expect(
-        host.dispatch({ type: 'review_card', cardId: blocked.cardId, action: 'accept' }),
-      ).rejects.toThrow('定稿锁');
+      await expect(host.dispatch(acceptCardRequest(host, blocked.cardId))).rejects.toThrow(
+        '定稿锁',
+      );
       expect(overlay()?.takes).toEqual(clip.takes);
       expect(currentWork(host).assets).toHaveLength(1);
       expect(JSON.stringify(host.getSnapshot())).not.toContain('test-image-secret');

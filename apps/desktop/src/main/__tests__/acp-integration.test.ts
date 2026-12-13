@@ -1,3 +1,4 @@
+import { acceptCardRequest } from './media-fixtures.js';
 import {
   mkdtempSync,
   mkdirSync,
@@ -509,7 +510,7 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     expect(readFileSync(join(directory, 'linetest.json'), 'utf8')).toBe(before);
     await send({ type: 'review_card', action: 'reject', cardId: two.cardId });
     expect(existsSync(join(directory, 'scenes/.staging/two.tsx'))).toBe(false);
-    await send({ type: 'review_card', action: 'accept', cardId: one.cardId });
+    await send(acceptCardRequest(host, one.cardId));
     expect(existsSync(join(directory, 'scenes/one.tsx'))).toBe(true);
     expect(readFileSync(join(directory, 'linetest.json'), 'utf8')).toContain('scenes/one.tsx');
     const current = host.getSnapshot().view;
@@ -651,7 +652,7 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     expect(items().some((i) => i.kind === 'permission' && i.response.status === 'cancelled')).toBe(
       true,
     );
-    await send({ type: 'review_card', action: 'accept', cardId: timeline.cardId });
+    await send(acceptCardRequest(host, timeline.cardId));
     const view = host.getSnapshot().view;
     expect(view.status === 'base' && view.work.aspectRatio).toBe('9:16');
   } finally {

@@ -749,13 +749,20 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
       action: z.enum(['preview', 'end_preview', 'accept']),
       // 快照发出后有卡追加、被取代或退出审阅时，不能悄悄接受另一组卡。
       cardIds: z.array(IdSchema).min(1).optional(),
+      reviewVersion: z.hash('sha256').optional(),
     })
-    .refine((v) => v.action === 'end_preview' || !!v.cardIds, '请核对待审卡号'),
-  z.strictObject({
-    type: z.literal('review_card'),
-    cardId: IdSchema,
-    action: z.enum(['preview', 'end_preview', 'accept', 'reject', 'undo']),
-  }),
+    .refine((v) => v.action === 'end_preview' || !!v.cardIds, '请核对待审卡号')
+    .refine((v) => v.action !== 'accept' || !!v.reviewVersion, '缺少方案版本，请重新审阅'),
+  z
+    .strictObject({
+      type: z.literal('review_card'),
+      cardId: IdSchema,
+      action: z.enum(['preview', 'end_preview', 'accept', 'reject', 'undo']),
+      reviewVersion: z.hash('sha256').optional(),
+      /** 逐张接受散卡时，宿主只允许本批已成功的连续步骤推进正式作品。 */
+      acceptedBefore: z.array(IdSchema).optional(),
+    })
+    .refine((v) => v.action !== 'accept' || !!v.reviewVersion, '缺少修改卡版本，请重新审阅'),
   z.strictObject({
     type: z.literal('tune_card'),
     cardId: IdSchema,
@@ -890,8 +897,6 @@ export interface DesktopBridgeApi {
   readCustomScene?(scenePath: string): Promise<string>;
   /** 读取当前作品引用的自定义画面原始源码文本（保留 TypeScript 注释与格式），供工作台代码弹框查看。 */
   readCustomSceneSource?(scenePath: string): Promise<string>;
-  /** 校验编译后原子保存当前作品引用的正式自定义画面源码（拒绝 `.staging/` 与定稿锁定片段）。 */
-  saveCustomSceneSource?(scenePath: string, source: string): Promise<void>;
   /** 导出前执行素材完整性、授权状态、自定义画面与关键帧排版预检。 */
   preflightExport?(aspectRatios?: AspectRatio[]): Promise<ExportPreflight>;
   /** 试听指定本机语音配置档的一句示例音频，仅返回 WAV 字节，不泄露任何凭据。 */

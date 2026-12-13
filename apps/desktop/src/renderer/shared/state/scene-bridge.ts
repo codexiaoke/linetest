@@ -4,28 +4,14 @@ import type { CustomSceneSources } from '@linetest/scene-runtime';
 
 type SceneApi = Pick<
   DesktopBridgeApi,
-  'readCustomScene' | 'readCustomSceneSource' | 'saveCustomSceneSource' | 'preflightExport'
+  'readCustomScene' | 'readCustomSceneSource' | 'preflightExport'
 >;
 
-/** 同一作品内按路径缓存自定义画面已转译源码（含同步命中表），并提供原始源码读写与导出前预检入口。 */
+/** 同一作品内按路径缓存自定义画面已转译源码（含同步命中表），并提供原始源码读取与导出前预检入口。 */
 export class SceneBridge {
   private readonly scenes = new Map<string, Promise<string>>();
   private readonly resolved = new Map<string, string>();
-  private readonly listeners = new Set<() => void>();
-  private revision = 0;
   constructor(private readonly api: SceneApi) {}
-
-  /** 订阅自定义画面源码修订号，保存新源码后通知预览画布立即重拉编译产物。 */
-  subscribeRevision(listener: () => void): () => void {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  }
-
-  getRevision(): number {
-    return this.revision;
-  }
 
   /** 同步读取已加载完成的自定义画面源码，避免重挂载或切回基准态时首帧闪空。 */
   peekCustomScene(path: string): string | undefined {
@@ -58,15 +44,6 @@ export class SceneBridge {
     return this.api.readCustomScene?.(path);
   }
 
-  async saveCustomSceneSource(path: string, source: string): Promise<void> {
-    if (!this.api.saveCustomSceneSource) throw new Error('当前环境不支持保存自定义画面源码');
-    await this.api.saveCustomSceneSource(path, source);
-    this.scenes.delete(path);
-    this.resolved.delete(path);
-    this.revision += 1;
-    for (const listener of this.listeners) listener();
-  }
-
   preflightExport(aspectRatios?: AspectRatio[]): Promise<ExportPreflight> | undefined {
     return this.api.preflightExport?.(aspectRatios);
   }
@@ -78,21 +55,14 @@ export const SceneBridgeContext = createContext<SceneBridge | undefined>(undefin
  * 按当前作品引用的 custom_scene 路径加载已转译源码映射：
  * - 若所有路径已同步命中缓存，立即返回 `pending: false`，避免首帧闪空；
  * - 首次异步加载期间返回 `pending: true`，供预览画布暂缓切换 iframe `key`，防止 Chromium 导航竞态黑屏；
- * - 当用户在源码弹框中保存修改时自动随 `revision` 失效重拉，实现实时热刷新。
+ * - 每次进入新卡或方案试看，工作台会使用独立的 SceneBridge，避免复用旧的暂存源码。
  */
 export function useCustomSceneSources(
   paths: readonly string[],
   report: (error: unknown) => void,
 ): { sources: CustomSceneSources; pending: boolean } {
   const bridge = useContext(SceneBridgeContext);
-  const [revision, setRevision] = useState(() => bridge?.getRevision() ?? 0);
-  useEffect(() => {
-    if (!bridge) return;
-    setRevision(bridge.getRevision());
-    return bridge.subscribeRevision(() => setRevision(bridge.getRevision()));
-  }, [bridge]);
-
-  const signature = `${revision}:${JSON.stringify(paths)}`;
+  const signature = JSON.stringify(paths);
   const [loaded, setLoaded] = useState<{
     bridge: SceneBridge;
     signature: string;
@@ -100,7 +70,6 @@ export function useCustomSceneSources(
   }>();
 
   const syncSources = useMemo<CustomSceneSources | undefined>(() => {
-    void revision;
     if (!paths.length) return {};
     if (!bridge) return {};
     const out: Record<string, string> = Object.create(null);
@@ -110,10 +79,10 @@ export function useCustomSceneSources(
       out[path] = hit;
     }
     return out;
-  }, [bridge, paths, revision]);
+  }, [bridge, paths]);
 
   useEffect(() => {
-    const list: string[] = JSON.parse(signature.slice(signature.indexOf(':') + 1));
+    const list: string[] = JSON.parse(signature);
     if (!bridge || !list.length || syncSources) return;
     let active = true;
     const next: Record<string, string> = Object.create(null);

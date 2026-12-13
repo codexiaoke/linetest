@@ -14,7 +14,13 @@ import { expect, it, vi } from 'vitest';
 import { samplePortraitLayoutWarnings } from '../portrait-layout-audit.js';
 import { sha256 } from '../scene-files.js';
 import type { WorkbenchHostController } from '../workbench-controller.js';
-import { applyFixture, callDirector, currentWork, withTemplateWork } from './media-fixtures.js';
+import {
+  acceptCardRequest,
+  applyFixture,
+  callDirector,
+  currentWork,
+  withTemplateWork,
+} from './media-fixtures.js';
 
 const right = { x: 0.71, y: 0.074, width: 0.1, height: 0.04, confidence: 0.9 };
 function composition(box = right): ShotComposition {
@@ -143,7 +149,7 @@ it('显式位置保持不变，按片段标题、绝对帧号和类别提示，�
     ]);
     expect(card.summary).toBe(keyword.summary);
     expect(currentWork(host).tracks[1]?.clips).toHaveLength(0);
-    await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+    await host.dispatch(acceptCardRequest(host, card.cardId));
     const preflight = await host.preflightExport();
     expect(preflight.ok).toBe(true);
     expect(preflight.issues.map((i) => i.message)).toEqual(messages);
@@ -164,7 +170,7 @@ it('显式位置保持不变，按片段标题、绝对帧号和类别提示，�
       { clipId, placement: 'top_left', mode: 'auto', warnings: [] },
     ]);
     expect(replacement.card.summary).toBe('加关键词（已避开人物）');
-    await host.dispatch({ type: 'review_card', cardId: replacement.card.cardId, action: 'accept' });
+    await host.dispatch(acceptCardRequest(host, replacement.card.cardId));
     expect((await host.preflightExport()).issues).toEqual([]);
   });
 });
@@ -237,7 +243,7 @@ it('9:16 使用竖版旋转覆盖，帧级审计保留三类提醒，完全不�
       ...keyword,
       props: { ...keyword.props, placement: 'top_right' },
     });
-    await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+    await host.dispatch(acceptCardRequest(host, card.cardId));
     const audit = () =>
       samplePortraitLayoutWarnings(currentWork(host), directory, undefined, analysis);
     expect((await audit()).map((w) => w.compositionKind).filter(Boolean)).toEqual([
@@ -266,7 +272,7 @@ it('9:16 使用竖版旋转覆盖，帧级审计保留三类提醒，完全不�
       templateId: 'canvas_blueprint_orbit',
       props: {},
     });
-    await host.dispatch({ type: 'review_card', cardId: stage.card.cardId, action: 'accept' });
+    await host.dispatch(acceptCardRequest(host, stage.card.cardId));
     expect((await audit()).filter((w) => w.compositionKind)).toEqual([]);
   });
 });
@@ -306,7 +312,7 @@ it('Vlog 按同批新镜头选片名与邮戳位置，并对显式位置返回�
       placement: 'center',
       warnings: expect.arrayContaining([expect.stringContaining('人脸')]),
     });
-    await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+    await host.dispatch(acceptCardRequest(host, card.cardId));
     expect((await host.preflightExport()).issues).toEqual([]);
   });
 });
@@ -340,7 +346,7 @@ it.each([
       { mode: 'auto', placement: both ? 'top_left' : 'top_right', warnings },
     ]);
     expect(card.summary).toBe(both ? keyword.summary : keyword.summary + '（已避开人物）');
-    await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+    await host.dispatch(acceptCardRequest(host, card.cardId));
     expect((await host.preflightExport()).issues.map((i) => i.message)).toEqual(
       both ? [expect.stringContaining('挡住了画面里的人脸')] : [],
     );

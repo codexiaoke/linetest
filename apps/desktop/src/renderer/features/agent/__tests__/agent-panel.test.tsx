@@ -881,7 +881,12 @@ it('聚合仅统计待审卡，按会话顺序接受并在宿主拒绝时停下'
   const base = fixture('base');
   const item = base.session.messages.flatMap((m) => m.items).find((i) => i.kind === 'modification');
   if (!item) throw new Error('缺少修改卡');
-  const second = { ...item.card, cardId: 'second', summary: '添加底乐' };
+  const second = {
+    ...item.card,
+    cardId: 'second',
+    summary: '添加底乐',
+    reviewVersion: 'f'.repeat(64),
+  };
   const third = { ...item.card, cardId: 'third', summary: '竖屏构图' };
   const html = renderDirector({
     ...base,
@@ -917,7 +922,15 @@ it('聚合仅统计待审卡，按会话顺序接受并在宿主拒绝时停下'
   expect(await acceptPendingCards(pending, review, signal, readStatus)).toBe(second);
   expect(review.mock.calls).toEqual([
     [{ type: 'review_card', cardId: item.card.cardId, action: 'accept' }],
-    [{ type: 'review_card', cardId: second.cardId, action: 'accept' }],
+    [
+      {
+        type: 'review_card',
+        cardId: second.cardId,
+        action: 'accept',
+        acceptedBefore: [item.card.cardId],
+        reviewVersion: second.reviewVersion,
+      },
+    ],
   ]);
 
   review.mockReset().mockRejectedValueOnce(new Error('定稿锁阻挡了修改'));
@@ -941,7 +954,14 @@ it('聚合仅统计待审卡，按会话顺序接受并在宿主拒绝时停下'
     .mockResolvedValueOnce('pending');
   expect(await acceptPendingCards(pending, review, signal, latestStatus)).toBeUndefined();
   expect(review.mock.calls).toEqual([
-    [{ type: 'review_card', cardId: second.cardId, action: 'accept' }],
+    [
+      {
+        type: 'review_card',
+        cardId: second.cardId,
+        action: 'accept',
+        reviewVersion: second.reviewVersion,
+      },
+    ],
     [{ type: 'review_card', cardId: third.cardId, action: 'accept' }],
   ]);
 });
@@ -1892,6 +1912,7 @@ it('工作时可写下一句，Enter 不提交或清空，停止按钮仍可用'
 });
 
 const firstPlanCard: Card = {
+  reviewVersion: 'd'.repeat(64),
   cardId: '12345678-a',
   summary: '添加片头',
   commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
@@ -1963,6 +1984,7 @@ it('方案卡试看、依赖跳转与接受状态。错误与锁拦截均显示�
     action: 'accept',
     planId: 'p',
     cardIds: planCards.map((c) => c.cardId),
+    reviewVersion: firstPlanCard.reviewVersion,
   });
   vi.mocked(React.useState).mockImplementationOnce(() => [true, vi.fn()]);
   const expanded = render();
@@ -1977,6 +1999,14 @@ it('方案卡试看、依赖跳转与接受状态。错误与锁拦截均显示�
     .mockImplementationOnce(() => [false, vi.fn()])
     .mockImplementationOnce(() => [true, vi.fn()]);
   expect(render()).toContain('#12345678 暂存候选缺失');
+  vi.mocked(React.useState).mockImplementationOnce(() => [true, vi.fn()]);
+  render([
+    { ...firstPlanCard, status: 'blocked_by_lock' },
+    { ...lastPlanCard, previewBlockedReason: '需先处理 #12345678' },
+  ]);
+  expect(
+    buttons.mock.calls.find(([props]) => props.title === '需先处理 #12345678')?.[0].disabled,
+  ).toBe(true);
   const locked = render([firstPlanCard, { ...lastPlanCard, status: 'blocked_by_lock' }]);
   expect(locked).toContain('涉及已定稿');
   expect(locked).toMatch(/<button[^>]*disabled[^>]*>接受整片方案/);

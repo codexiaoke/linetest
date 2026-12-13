@@ -378,6 +378,10 @@ export const ModificationCardSchema = EditProposalSchema.safeExtend({
     .optional(),
   /** 外部修改导致散卡或方案无法重放时保留原基线，允许撤销外部修改后重新审阅。 */
   planError: z.string().optional(),
+  /** 仅工作台快照携带。方案内所有待审卡共享版本，接受时由宿主重算核对。 */
+  reviewVersion: z.hash('sha256').optional(),
+  /** 当前卡依赖的前卡受锁或过期时，不能单独试看。 */
+  previewBlockedReason: z.string().optional(),
   status: z.enum([
     'pending',
     'blocked_by_lock',

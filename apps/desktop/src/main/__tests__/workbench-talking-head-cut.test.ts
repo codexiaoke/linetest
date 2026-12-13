@@ -7,7 +7,14 @@ import type { WorkbenchHostController } from '../workbench-controller.js';
 import { SpeechRecognitionService } from '../speech-recognition.js';
 import * as voice from '../voice-extract.js';
 import { analysisGate, makeAnalysisVideo, testFfmpeg } from './asset-analysis-fixtures.js';
-import { applyFixture, callDirector, withMediaWork, currentWork } from './media-fixtures.js';
+import {
+  acceptCardRequest,
+  reviewVersion,
+  applyFixture,
+  callDirector,
+  withMediaWork,
+  currentWork,
+} from './media-fixtures.js';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -78,7 +85,7 @@ it.skipIf(!testFfmpeg)(
         callDirector(host, 'propose_auto_edit', { ...input, assetId: 'missing' }),
       ).rejects.toThrow('登记的视频');
       expect(currentWork(host)).toEqual(before);
-      await host.dispatch({ type: 'review_card', cardId: preview.card.cardId, action: 'accept' });
+      await host.dispatch(acceptCardRequest(host, preview.card.cardId));
       const after = currentWork(host);
       const extracted = after.assets.find((a) => a.kind === 'audio');
       expect(extracted?.location.path).toMatch(/^assets\/voice-extract-[a-f0-9]+\.wav$/);
@@ -195,6 +202,7 @@ it.skipIf(!testFfmpeg)(
       expect(card.plan?.dependsOn).toContain(first.card.cardId);
       await host.dispatch({
         type: 'review_plan',
+        reviewVersion: reviewVersion(host, card.cardId),
         action: 'accept',
         planId: first.card.plan.id,
         cardIds: [first.card.cardId, card.cardId],

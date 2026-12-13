@@ -1,4 +1,4 @@
-import { applyFixture } from './media-fixtures.js';
+import { acceptCardRequest, applyFixture } from './media-fixtures.js';
 import {
   existsSync,
   mkdtempSync,
@@ -209,7 +209,7 @@ it('默认装配真实内核与画面引擎：语义锚点重排、主轨自动�
     expect(previewView.status).toBe('preview');
     expect(readFileSync(join(directory, 'linetest.json'), 'utf8')).not.toContain('outro.tsx');
 
-    await host.dispatch({ type: 'review_card', cardId: card.card.cardId, action: 'accept' });
+    await host.dispatch(acceptCardRequest(host, card.card.cardId));
     expect(existsSync(join(directory, 'scenes/outro.tsx'))).toBe(true);
     expect(existsSync(join(directory, 'scenes/.staging/outro.tsx'))).toBe(false);
     expect(readFileSync(join(directory, 'linetest.json'), 'utf8')).toContain('scenes/outro.tsx');

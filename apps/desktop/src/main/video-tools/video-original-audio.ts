@@ -117,6 +117,7 @@ export async function proposeMediaEdit(
   for (const [assetId, payloads] of byVideo) {
     const video = work.assets.find((a) => a.id === assetId);
     if (video?.kind !== 'video') continue;
+    ctx.base.assertCanGenerate();
     const analysis = services.analysis?.understanding(assetId);
     const audible = payloads.filter((p) => p.sourceAudio?.mode !== 'off');
     try {

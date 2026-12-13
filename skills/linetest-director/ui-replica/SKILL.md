@@ -91,6 +91,7 @@ export function renderFrame(ctx) {
 - 推近倍数以“按钮和它的结果能同时在画面里”为准，一般 1.6–2.5 倍；要看清单个输入框时可以到 3 倍。
 - 只用平面的平移和缩放，不要 `rotateX`、`rotateY`、`perspective` 这类 3D 倾斜，带字的平面一倾斜就糊。
 - 不显示的元素直接不输出，或者用 `display: none`，不要用透明度 0 藏起来。
+- 不用 CSS 随机函数（`random()` 等），也不用 `attr(… type(…))` 拼样式：每次画出来都必须一样。宿主会去掉它们，`diagnostics` 里分别报 `css_random`、`unsafe_css`；要变化就在 `renderFrame` 里按时间算出固定值。
 - 字下面不要垫 `<canvas>`。不写 `will-change`，宿主会去掉它：它会让推近时文字按旧尺寸栅格化，糊成原来的十分之一清晰度。
 - 宿主会把镜头位置取整到不抖的精度。提交结果里有 `diagnostics` 时，说明有内容被去掉、有清晰度问题，或者镜头对准的元素找不到（这时退回全景）。按提醒改完，用 `supersedesCardId` 重新提交。
 

@@ -10,7 +10,7 @@ import {
   VideoSampleSource,
 } from 'mediabunny';
 import type { FrameSurface } from '@linetest/scene-runtime';
-import { SurfaceHost } from '@linetest/scene-runtime/browser';
+import { measureHtmlLayout, SurfaceHost } from '@linetest/scene-runtime/browser';
 import {
   AUDIO_MIX_SAMPLE_RATE,
   gainAmplitude,
@@ -720,6 +720,7 @@ window.addEventListener('beforeunload', () => {
 });
 
 window.__linetestOffscreen = {
+  measureHtmlLayout,
   loadCompositionModels,
   detectComposition,
   renderSceneHtml,

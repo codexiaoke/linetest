@@ -356,9 +356,11 @@ syncBuiltinESMExports();
       [...Object.keys(VideoToolSchemas), 'fixture_lookup'].map((n) => 'mcp__linetest__' + n).sort(),
     );
     if (native) {
-      expect(requests[0]?.body).toContain('image omitted: model does not support images');
-      expect(requests[1]?.body).toContain('tool image omitted: model does not support images');
+      expect(requests[1]?.body).toContain('imageNotice');
       for (const r of requests) {
+        expect(r.body).toContain('当前模型看不了图片');
+        expect(r.body).toContain('设置 → AI 导演');
+        expect(r.body).toContain('用文字描述界面');
         expect(r.body).not.toContain(image.data);
         expect(r.body).not.toContain('image_url');
       }

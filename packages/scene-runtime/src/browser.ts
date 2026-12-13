@@ -11,3 +11,5 @@ export {
   type ThreeFrameContext,
   type ThreeSetupEnv,
 } from './surface-host.js';
+
+export { measureHtmlLayout } from './html-measure.js';

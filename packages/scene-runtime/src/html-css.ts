@@ -1,6 +1,13 @@
 /** 净化时按类别报告，避免逐帧重复罗列同一种问题。 */
 export interface HtmlSceneDiagnostic {
-  readonly code: keyof typeof MESSAGES;
+  readonly code:
+    | keyof typeof MESSAGES
+    | 'camera_target'
+    | 'scroll_target'
+    | 'layout_unavailable'
+    | 'text_truncated'
+    | 'outside_safe_area'
+    | 'overlap';
   readonly message: string;
 }
 
@@ -19,7 +26,7 @@ const MESSAGES = {
 };
 
 /** 同一帧共用一个诊断集合，按首次出现的顺序输出中文提示。 */
-export class HtmlDiagnostics extends Set<HtmlSceneDiagnostic['code']> {
+export class HtmlDiagnostics extends Set<keyof typeof MESSAGES> {
   toList(): HtmlSceneDiagnostic[] {
     return Array.from(this, (code) => ({ code, message: MESSAGES[code] }));
   }

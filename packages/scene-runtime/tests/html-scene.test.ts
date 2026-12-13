@@ -251,3 +251,89 @@ describe('界面复刻 · 纯帧求值', () => {
     expect(html).not.toBe(renderFrameToHtml(evalFrame(prepared, 31, wide, {}, sources)));
   });
 });
+
+describe('离屏几何快照的纯帧求值', () => {
+  const panel = {
+    id: 'box',
+    x: 200,
+    y: 120,
+    width: 400,
+    height: 200,
+    clientTop: 0,
+    clientHeight: 200,
+    scrollHeight: 800,
+    singleChild: true,
+    ancestors: [],
+  };
+  const row = {
+    ...panel,
+    id: 'row',
+    x: 220,
+    y: 560,
+    width: 200,
+    height: 40,
+    ancestors: ['box'],
+    clip: panel,
+  };
+  const layout = { nodes: [panel, row], overflow: [] };
+  const code = `export function renderFrame({props}){
+    return {html:'<div data-lt-id="box">试验</div>',camera:props}
+  }`;
+  it('按盒子算中心和比例，明示倍率保留量化，缩放上限为三倍', () => {
+    const camera = (props: Record<string, unknown>) =>
+      evaluateHtmlCustomScene(code, { ...ctx, props }, layout).svg;
+    expect(camera({ target: 'box' })).toContain('translate(-300px,-190px) scale(2)');
+    expect(camera({ target: 'box', padding: 0.2 })).toContain('translate(-100px,-80px) scale(1.5)');
+    expect(camera({ target: 'box', zoom: 1.6001 })).toContain(
+      'translate(-140px,-102px) scale(1.6)',
+    );
+    expect(camera({ target: 'box', zoom: 9 })).toContain('scale(3)');
+  });
+
+  it.each(['gone', 'row'])('目标 %s 不存在或被容器完全裁去时回到全景，指出时刻和元素', (target) => {
+    const result = evaluateHtmlCustomScene(
+      code,
+      { ...ctx, props: { target, zoom: 2 }, localFrame: 15 },
+      layout,
+    );
+    expect(result.svg).toContain('translate(0px,0px) scale(1)');
+    expect(result.diagnostics).toContainEqual({
+      code: 'camera_target',
+      message: expect.stringMatching(new RegExp('0.5 秒.*' + target)),
+    });
+    expect(result.issues[0]?.elementIds).toEqual([target]);
+  });
+
+  it('按片段时间滚向目标，先后乱序和重复求值对偏移、镜头和光标没有影响', () => {
+    const scroll = `export function renderFrame({ui,props}){
+      const offset=ui.scrollTo('box','row',{at:1,duration:2,align:props.align});
+      return {html:'<div data-lt-id="box"><div><b data-lt-id="row">'+offset+'</b></div></div>',camera:{target:'row',zoom:2}};
+    }
+    export function pointerPath(){return [{at:3,target:'row',click:true}]}`;
+    const frame = (timeSec: number, align = 'center') =>
+      evaluateHtmlCustomScene(scroll, { ...ctx, timeSec, props: { align } }, layout).svg;
+    const click = frame(3);
+    expect(click).toContain('top:-360px!important');
+    expect(click).toContain('translate(-140px,-190px) scale(2)');
+    expect(click).toContain('anchor(--lt-row center');
+    expect(frame(2)).toContain('>180</b>');
+    expect(frame(1.5)).toContain('>22.5</b>');
+    expect(frame(0)).toContain('>0</b>');
+    expect(frame(3, 'start')).toContain('>440</b>');
+    expect(frame(3, 'end')).toContain('>280</b>');
+    expect(frame(3)).toBe(click);
+  });
+
+  it('失败快照保留全景和提示，未测量时光标与变焦不影响探测内容', () => {
+    const code =
+      path +
+      `export function renderFrame({timeSec}){return {html:'<b data-lt-id="save">保存</b>',camera:{target:"save",zoom:timeSec+1}}}`;
+    const initial = evaluateHtmlCustomScene(code, ctx);
+    expect(initial.probe?.required).toBe(true);
+    expect(evaluateHtmlCustomScene(code, { ...ctx, timeSec: 1 }).probe).toEqual(initial.probe);
+    const failed = evaluateHtmlCustomScene(code, { ...ctx, timeSec: 1 }, null);
+    expect(failed.svg).toContain('translate(0px,0px) scale(1)');
+    expect(failed.issues[0]?.message).toContain('界面测量不可用');
+    expect(evaluateHtmlCustomScene(source, ctx).probe?.required).toBe(false);
+  });
+});

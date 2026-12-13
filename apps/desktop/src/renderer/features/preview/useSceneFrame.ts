@@ -1,5 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import type { HtmlLayout } from '@linetest/contracts';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  bindHtmlLayouts,
   composeFrame,
   evalFrame,
   type FrameViewport,
@@ -8,7 +10,7 @@ import {
   type MediaSource,
   type MediaClicks,
 } from '@linetest/scene-runtime';
-import { useCaptureEvents, useCustomSceneSources } from '../../shared/state';
+import { SceneBridgeContext, useCaptureEvents, useCustomSceneSources } from '../../shared/state';
 import { useMediaFrames } from './useMediaFrames';
 import { useSurfaceFrames } from './useSurfaceFrames';
 
@@ -39,7 +41,9 @@ export function useSceneFrame(
         (c) =>
           (c.payload.kind === 'media' && c.payload.assetKind === 'video') ||
           (c.payload.kind === 'custom_scene' &&
-            (c.payload.runtime === 'canvas2d' || c.payload.runtime === 'three')),
+            (c.payload.runtime === 'canvas2d' ||
+              c.payload.runtime === 'three' ||
+              c.payload.runtime === 'html')),
       ),
     [scene],
   );
@@ -90,13 +94,63 @@ export function useSceneFrame(
       return { error };
     }
   }, [prepared, customScenesPending, frame, v, clicks, customScenes]);
+  const bridge = useContext(SceneBridgeContext);
+  const probes = useMemo(
+    () =>
+      initial?.evaluated?.layers.flatMap((layer) =>
+        layer.htmlProbe?.required
+          ? [
+              {
+                clipId: layer.clipId,
+                key:
+                  `${v.aspectRatio}/${v.widthPx}x${v.heightPx}/` +
+                  layer.htmlProbe.svg +
+                  JSON.stringify(layer.htmlProbe.scrolls),
+              },
+            ]
+          : [],
+      ) ?? [],
+    [initial, v],
+  );
+  const [measured, setMeasured] = useState<{
+    bridge: typeof bridge;
+    keys: string[];
+    entries: readonly (readonly [string, HtmlLayout | null])[];
+  }>();
+  const layouts =
+    probes.length &&
+    measured &&
+    measured.bridge === bridge &&
+    measured.keys.length === probes.length &&
+    probes.every(({ key }, i) => measured.keys[i] === key)
+      ? measured.entries
+      : undefined;
+  const measuring = Boolean(probes.length && !layouts);
+  useEffect(() => {
+    if (!measuring) return;
+    let active = true;
+    void Promise.all(
+      probes.map(
+        async ({ clipId, key }) =>
+          [
+            clipId,
+            (await bridge?.readHtmlLayout(key, { clipId, frameIndex: frame })) ?? null,
+          ] as const,
+      ),
+    ).then((entries) => {
+      if (active) setMeasured({ bridge, entries, keys: probes.map((p) => p.key) });
+    });
+    return () => {
+      active = false;
+    };
+  }, [bridge, probes, measuring, frame]);
   const media = useMediaFrames(work, initial?.evaluated, report);
   const surface = useSurfaceFrames(work, initial?.evaluated, customScenes, playing, report);
   const result = useMemo(() => {
     if (!prepared || !initial?.evaluated) return initial;
     try {
       const composed = composeFrame({
-        prepared,
+        prepared: layouts ? bindHtmlLayouts(prepared, frame, layouts) : prepared,
         frameIndex: frame,
         viewport: v,
         mediaClicks: clicks,
@@ -114,12 +168,12 @@ export function useSceneFrame(
     } catch (error) {
       return { error };
     }
-  }, [prepared, initial, media, surface, frame, v, clicks, customScenes]);
+  }, [prepared, initial, media, surface, frame, v, clicks, customScenes, layouts]);
   useEffect(() => {
     if (result && 'error' in result) report(result.error);
   }, [result, report]);
   // 视频 seek、自定义源码或 Canvas 2D / Three.js 首帧渲染期间保留同一场景最后一张完整画面，避免闪空或黑屏。
-  const waiting = media.pending || customScenesPending || surface.pending;
+  const waiting = measuring || media.pending || customScenesPending || surface.pending;
   const rendered = result && 'svg' in result ? result : undefined;
   const previous = useRef<
     { scene: typeof scene; rendered: NonNullable<typeof rendered> } | undefined
@@ -139,13 +193,14 @@ export function useSceneFrame(
     if (!waiting) previous.current = rendered ? { scene, rendered } : undefined;
     if (!holdingStaleFrame) setExpiredRequest(undefined);
     // 解码或 3D 渲染慢于时间轴时先完成在途帧，再取最新播放头。手动跳帧则立即取消旧取帧。
-    if (hasAsyncFrame && (!sampling || (!media.pending && !surface.pending)))
+    if (hasAsyncFrame && (!sampling || (!media.pending && !surface.pending && !measuring)))
       setSampleFrame(playhead);
   }, [
     waiting,
     holdingStaleFrame,
     media.pending,
     surface.pending,
+    measuring,
     scene,
     rendered,
     hasAsyncFrame,

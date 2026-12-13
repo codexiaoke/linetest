@@ -1,6 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import {
   AspectRatioSchema,
+  HtmlLayoutRequestSchema,
+  HtmlLayoutSchema,
   AssetBinarySchema,
   AssetUnderstandingDetailSchema,
   BgmPresetIdSchema,
@@ -87,6 +89,13 @@ const bridge: DesktopBridgeApi = {
       kind === 'sfx' ? SfxPresetIdSchema.parse(presetId) : BgmPresetIdSchema.parse(presetId);
     const raw: unknown = await ipcRenderer.invoke('workbench:preview-audio-preset', kind, id);
     return parseWav(raw);
+  },
+  async readHtmlLayout(request) {
+    const raw: unknown = await ipcRenderer.invoke(
+      'workbench:custom-scene',
+      HtmlLayoutRequestSchema.parse(request),
+    );
+    return HtmlLayoutSchema.nullable().parse(raw);
   },
   async readCustomScene(scenePath) {
     const raw: unknown = await ipcRenderer.invoke(

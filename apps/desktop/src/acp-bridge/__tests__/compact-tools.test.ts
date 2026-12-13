@@ -340,3 +340,21 @@ it('精简回执合并改值影响的片段并与直接操作去重', () => {
     card: { affectedClipIds: ['tag', 'spec'] },
   });
 });
+
+it('可看图时拼图和逐帧图的 MCP 回包保持原字节和字段顺序', () => {
+  const image = { mimeType: 'image/jpeg', data: 'AQID' };
+  const frames = [{ frameIndex: 3, issues: [] }];
+  for (const sheet of [true, false]) {
+    const parsed = sheet ? { frames, contactSheet: image } : { frames: [{ ...frames[0], image }] };
+    const structuredContent = sheet ? { frames, contactSheet: true } : { frames };
+    expect(JSON.stringify(buildCompactMcpToolResult(parsed))).toBe(
+      JSON.stringify({
+        structuredContent,
+        content: [
+          { type: 'image', ...image },
+          { type: 'text', text: JSON.stringify(structuredContent) },
+        ],
+      }),
+    );
+  }
+});

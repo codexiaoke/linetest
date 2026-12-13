@@ -8,6 +8,7 @@ import {
   TICKS_PER_SECOND,
   WorkDocumentSchema,
   type AspectRatio,
+  type HtmlLayout,
   type EditProposal,
   type ModificationCard,
   type ResolvedTimeline,
@@ -22,7 +23,7 @@ import {
   type CommandOptions,
   type ProjectedWork,
 } from '@linetest/core';
-import type { FrameSurface } from '@linetest/scene-runtime';
+import type { FrameSurface, FrameViewport, HtmlLayoutProbe } from '@linetest/scene-runtime';
 
 /** 内核端口同步执行，不得就地修改入参。传入正式作品，返回新作品或单卡投影；锁冲突须在每次提案和审阅时重算。 */
 export interface WorkDomainPort {
@@ -49,6 +50,15 @@ export interface FrameInspectorPort {
     signal: AbortSignal,
     workDirectory?: string,
   ): Promise<ReturnType<typeof PreviewBranches.frames.output.parse>>;
+  /** 仅测量宿主净化过的界面，试跑和预览复用同一份离屏布局。 */
+  measureHtml?(
+    source: string,
+    view: FrameViewport,
+    probe: HtmlLayoutProbe,
+    signal: AbortSignal,
+  ): Promise<HtmlLayout | null>;
+  /** 离开作品时释放专用测量窗口和几何缓存。 */
+  clearHtmlLayouts?(): void;
   /** 将已核验的静态图片转成白底 JPEG，宽高仍为原图像素。 */
   inspectImage?(
     bytes: Uint8Array,

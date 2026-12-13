@@ -895,6 +895,8 @@ export interface DesktopBridgeApi {
   readProjectCover?(kind: ProjectCoverKind, directory: string): Promise<ProjectCover | null>;
   /** 读取并编译当前作品引用的自定义画面纯 JS 源码，仅限 `scenes/` 与试看暂存区。 */
   readCustomScene?(scenePath: string): Promise<string>;
+  /** 预览只能按当前片段和作品帧号取固化几何数据，不能指定测量标记或源码。 */
+  readHtmlLayout?(request: HtmlLayoutRequest): Promise<HtmlLayout | null>;
   /** 读取当前作品引用的自定义画面原始源码文本（保留 TypeScript 注释与格式），供工作台代码弹框查看。 */
   readCustomSceneSource?(scenePath: string): Promise<string>;
   /** 导出前执行素材完整性、授权状态、自定义画面与关键帧排版预检。 */
@@ -913,3 +915,34 @@ export interface DesktopBridgeApi {
   dispatch(request: DesktopRequest): Promise<void>;
   subscribeSnapshot(listener: (snapshot: WorkbenchSnapshot) => void): () => void;
 }
+
+/** 工作台按当前投影片段请求界面坐标，使用当前画幅的 1080p 视口。 */
+export const HtmlLayoutRequestSchema = z.strictObject({
+  clipId: IdSchema,
+  frameIndex: FrameIndexSchema,
+});
+export type HtmlLayoutRequest = z.infer<typeof HtmlLayoutRequestSchema>;
+const layoutRect = z.strictObject({
+  x: z.number(),
+  y: z.number(),
+  width: z.number().nonnegative(),
+  height: z.number().nonnegative(),
+});
+/** 离屏测得的镜头变换前 CSS 像素。只返回坐标、容器关系和排版信号，不传 DOM 或界面文本。 */
+export const HtmlLayoutSchema = z.strictObject({
+  nodes: z.array(
+    layoutRect.extend({
+      id: IdSchema,
+      ancestors: z.array(IdSchema),
+      clip: layoutRect.optional(),
+      clientHeight: z.number().nonnegative(),
+      scrollHeight: z.number().nonnegative(),
+      clientTop: z.number(),
+      singleChild: z.boolean(),
+      coveredBy: IdSchema.optional(),
+      coveredAfterScroll: IdSchema.optional(),
+    }),
+  ),
+  overflow: z.array(IdSchema),
+});
+export type HtmlLayout = z.infer<typeof HtmlLayoutSchema>;

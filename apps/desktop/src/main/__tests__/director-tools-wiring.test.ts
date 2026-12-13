@@ -113,6 +113,8 @@ const baseRasterizer = () => {
     method: Method,
     ...args: Parameters<OffscreenControls[Method]>
   ): Promise<Awaited<ReturnType<OffscreenControls[Method]>>> => {
+    if (method === 'measureHtmlLayout')
+      return { nodes: [], overflow: [] } as Awaited<ReturnType<OffscreenControls[Method]>>;
     if (method !== 'renderSurfaceFrame') throw Error('意外的表面渲染调用 ' + method);
     surface(...args);
     // 测试替换光栅化边界，生产离屏管线仍编译暂存源并求值布局。
@@ -167,6 +169,7 @@ async function openWork(
     ConstructorParameters<typeof WorkbenchHostController>[0] & object,
     'ensureVideoProxy' | 'hashFileHandle' | 'exportWork'
   > = {},
+  images = true,
 ) {
   const root = mkdtempSync(join(tmpdir(), 'lt-director-'));
   const directory = join(root, 'work');
@@ -179,7 +182,7 @@ async function openWork(
     import { Readable, Writable } from 'node:stream';
     import { agent, ndJsonStream, PROTOCOL_VERSION } from ${JSON.stringify(import.meta.resolve('@agentclientprotocol/sdk'))};
     const conn = agent()
-      .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION }))
+      .onRequest('initialize', () => ({ protocolVersion: PROTOCOL_VERSION,agentCapabilities:{promptCapabilities:{ image:${images} }} }))
       .onRequest('session/new', ({ params }) => {
         const env = Object.fromEntries(params.mcpServers[0].env.map(({ name, value }) => [name, value]));
         writeFileSync(${JSON.stringify(endpoint)}, JSON.stringify(env));
@@ -362,6 +365,23 @@ it('工具桥隐藏错误中的磁盘路径和出处中的跨平台绝对路径�
       f.call('preview', { mode: 'frames', frameIndices: [0], aspectRatio: '16:9' }),
     ).rejects.toThrow(/^工具调用失败，请检查本地文件和服务配置$/);
   }
+});
+
+it('纯文本 ACP 只收到图片的尺寸、文件名、状态和建议，不携带图片字节', async () => {
+  const f = await openWork('approval_required', {}, false);
+  const asset = await importScreenshot(f);
+  const data = Buffer.from('synthetic-jpeg').toString('base64');
+  vi.spyOn(f.inspector, 'inspectImage').mockResolvedValue({ width: 123, height: 456, data });
+  const result = await f.call('inspect_asset', { assetId: asset.id });
+  const compact = buildCompactMcpToolResult(result);
+  expect(compact.structuredContent).toMatchObject({
+    path: '截图.png',
+    imageSize: { width: 123, height: 456 },
+    analysis: { status: 'skipped' },
+    message: expect.stringMatching(/看不了图片.*设置 → AI 导演.*用文字描述界面/),
+  });
+  expect(compact.content.map((item) => item.type)).toEqual(['text']);
+  expect(JSON.stringify(compact)).not.toContain(data);
 });
 
 it('查看未入轨的图片忽略视频时间，只在 MCP 图片块返回 JPEG，原件改变后拒绝读取', async () => {

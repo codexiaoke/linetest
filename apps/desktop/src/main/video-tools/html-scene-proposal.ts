@@ -44,8 +44,8 @@ function sampleFrames(total: number, fps: RationalFps, clicks: readonly HtmlScen
 }
 
 /** 用与 evalFrame 相同的片段尺寸、解析区间和局部时间试跑，音效和试跑共用静态点击表。 */
-export function planHtmlScene(
-  { editor, work }: ToolContext,
+export async function planHtmlScene(
+  { editor, work, inspector, request }: ToolContext,
   input: VideoToolInput<'propose_custom_scene'>,
   source: string,
   clipId: string,
@@ -73,7 +73,7 @@ export function planHtmlScene(
   for (const localFrame of sampleFrames(totalFrames, fps, clicks)) {
     const frameIndex = startFrame + localFrame;
     try {
-      const result = evaluateHtmlCustomScene(source, {
+      const context = {
         ...size,
         clipId,
         fps,
@@ -82,8 +82,19 @@ export function planHtmlScene(
         localFrame,
         totalFrames,
         progress: totalFrames === 1 ? 1 : localFrame / (totalFrames - 1),
-      });
-      for (const item of result.diagnostics) diagnostics.set(item.code, item);
+      };
+      let result = evaluateHtmlCustomScene(source, context);
+      if (result.probe && (inspector.measureHtml || result.probe.required)) {
+        const viewport = {
+          aspectRatio,
+          widthPx: portrait ? 1080 : 1920,
+          heightPx: portrait ? 1920 : 1080,
+        };
+        const layout =
+          (await inspector.measureHtml?.(source, viewport, result.probe, request)) ?? null;
+        result = evaluateHtmlCustomScene(source, context, layout);
+      }
+      for (const item of result.diagnostics) diagnostics.set(item.code + item.message, item);
     } catch (error) {
       throw new Error(
         `界面复刻第 ${frameIndex} 帧试跑失败：${error instanceof Error ? error.message : String(error)}`,

@@ -1,6 +1,6 @@
 # 界面复刻运行时设计（`html` 运行时）
 
-> **状态：已落地（2026-12-13）**：内核、桌面端修改卡与点击音效、导演技能 `ui-replica` 均已合入并通过本地全量门禁；第 6 节为后续项。 思路来源见 [外部项目借鉴笔记：onetake](REFERENCE-ONETAKE.md) 第 1 节；本文是 Linetest 自己的实现设计，不复制 onetake 任何代码、文案或数值。
+> **2026-12-13**　界面复刻支持按元素取景、列表滚动和界面内排版检查。思路来源见 [外部项目借鉴笔记](REFERENCE-ONETAKE.md) 第 1 节。本文只描述 Linetest 自己的实现。
 
 ## 1. 目标
 
@@ -40,7 +40,7 @@ export function pointerPath(ctx) {
 
 ### 2.1 `ctx.ui` 交互状态助手
 
-宿主在 `ctx` 上注入 `ui`（由 `pointerPath` 的结果固化，纯函数）：
+宿主按片段相对时间、点击表和固化的排版数据提供 `ctx.ui`。
 
 | 助手 | 含义 |
 | --- | --- |
@@ -48,6 +48,25 @@ export function pointerPath(ctx) {
 | `ui.clickedAt(id)` | `id` 最近一次点击时刻（≤ 当前时间），没有则 `undefined` |
 | `ui.since(id)` | 距最近一次点击已过去的秒数，没有点击则 `-1`；用于"界面在几帧内响应" |
 | `ui.clicks` | 全部点击事件表 `[{ at, target? , x, y }]`（只读） |
+
+每帧调用一次 `ui.scrollTo(containerId, targetId, { at, duration, align? })`。两个 ID 都指向 `data-lt-id`。给外层容器固定高度，用唯一一个普通块元素包住列表全部内容。宿主裁切容器并向上移动内容层。返回值是当前向上滚过的 CSS 像素，供进度等附属效果使用，勿再手动移动列表，也不要据此改变被测布局。
+
+`at` 和 `duration` 是片段内起点秒数和持续秒数。时长为 0 时立即到位。目标可按 `start`、`center`（默认）或 `end` 对齐，终点限制在可滚动范围。偏移按 `smooth` 缓动，量化到 1/64 CSS 像素。每个容器每帧只指定一个目标，点击安排在滚动结束之后。
+
+```js
+export function renderFrame({ ui }) {
+  ui.scrollTo('list', 'save', { at: 0.5, duration: 1 });
+  return {
+    html: '<main data-lt-id="list"><div><div style="height:420px">项目设置</div><button data-lt-id="save">保存</button><div style="height:160px"></div></div></main>',
+    css: 'main{width:640px;height:240px;margin:300px auto;background:white}button{width:160px;height:60px}',
+    camera: { target: 'list', padding: 0.1 },
+  };
+}
+
+export function pointerPath() {
+  return [{ at: 1.5, x: 0.5, y: 0.5 }, { at: 2, target: 'save', click: true }];
+}
+```
 
 ### 2.2 点击四步模型
 
@@ -57,7 +76,7 @@ export function pointerPath(ctx) {
 
 - 带 `data-lt-id="x"` 的元素由宿主在作用域样式里注入 `anchor-name: --lt-x`。
 - 宿主把光标元素追加在界面根节点末尾，`left` / `top` 用 `calc(anchor(--lt-a center) * (1 - p) + anchor(--lt-b center) * p)` 在两步之间插值（`p` 为缓动后的进度，坐标步直接写像素长度），`anchor()` 带上一步坐标作为回退值，目标暂时不存在时不跳变。
-- 浏览器排版直接解出目标中心，宿主无需测量 DOM；预览与导出同为 Chromium，结果一致。
+- 光标由 Chromium 的锚点定位直接解出目标中心，自动跟随滚动后的元素。
 - 点击波纹由宿主画在光标处，进度沿用 `samplePointerPath` 的 `clickRipple`。
 
 ### 2.4 局部强调（两种固定形式）
@@ -69,7 +88,9 @@ export function pointerPath(ctx) {
 
 ### 2.5 镜头
 
-`camera` 为归一化中心与缩放（`zoom ≥ 1`），宿主在界面根节点外包一层二维 `translate + scale` 实现。清晰度规则由宿主强制：
+镜头可用归一化中心 `{ x, y, zoom }`（`zoom ≥ 1`），也可用 `{ target, zoom?, padding? }` 对准带 `data-lt-id` 的元素。目标镜头以滚动后的元素盒子中心为焦点。省略 `zoom` 时，倍率取 `(1 - 2 * padding) * min(界面宽 / 元素宽, 界面高 / 元素高)`。单边留白比例默认 0.1，限制在 0 到 0.49。显式倍率优先，目标镜头的倍率限制在 1 到 3 倍。目标缺失、隐藏或完全被裁去时回到全景，并提示 `camera_target`。
+
+宿主在界面根节点外包一层二维 `translate + scale`，执行以下清晰度规则。
 
 - 平移量化到 1/16 设备像素，缩放量化到 0.05%；
 - 只允许二维变换，不做任何 3D 倾斜；
@@ -83,6 +104,12 @@ export function pointerPath(ctx) {
 - 作用域样式统一包进 `@scope ([data-lt-scene="<clipId>"])`，宿主再追加强制规则：全部元素 `transition: none; animation: none; caret-color: transparent`。
 - 预览与导出沿用现有 SVG 合成与截图通路；`html` 运行时不走 Canvas 直出快速通道。
 - 导出截图前等待 `document.fonts.ready`，确保排版一致。
+
+### 几何准备与排版提醒
+
+工作台只在帧使用目标镜头或滚动助手时按片段 ID 和帧号请求几何。主进程从当前作品或已核验的试看暂存快照取源码，在离屏页挂载去掉镜头和光标的净化界面，等待图片解码及 `document.fonts.ready`。按编译源码、视口、画幅、净化布局和滚动目标缓存，最多 256 项，切换作品清空。预览、试看、抽帧与两条导出链路使用同样的固化数据。`evalFrame` 只按帧读几何，不访问 DOM。离屏测量失败或超时时，预览回退全景并提示 `layout_unavailable`。导出需要几何时会报错，避免悄悄改变取景。
+
+提案试跑与 `preview` 抽帧也检查普通镜头。比较文字容器的滚动尺寸与可见尺寸，检查关键元素在当前镜头下是否出画，并检测光标目标中心是否被其他元素挡住。滚动列表检查初始和到位后的遮挡。问题带片段内秒数及元素 ID，分别进入提案 `diagnostics` 与抽帧 `issues`，不阻断提卡。刻意裁切、推近和半透明叠层需要结合抽帧判断。
 
 ### 3.1 技术验证结论（2026-12-13，Electron 45.6.1 / Chromium 156，macOS arm64）
 
@@ -101,7 +128,7 @@ export function pointerPath(ctx) {
 
 - 首轮：`inspect_asset` 不返回图片，导演用 3 张临时卡试图看图失败，最终靠智能体自带的看图工具完成；输入框焦点比按下态早一帧。随后修复图片原图返回与图片片段抽帧占位，并把技能中的反应时间改到按下结束之后。
 - 复验：导演只用 Linetest 工具，`inspect_asset` 返回原图与 `imageSize`，0 张临时卡，20 次工具调用中 3 次参数错误（均自行恢复），约 222 秒出正式卡；三栏布局、文案与配色与原图一致，2.2 倍推近停稳时文字清楚，两次点击的按下、松开、反应顺序正确，点击音效起音与脚本时刻一致，240 帧净化诊断为空。
-- 仍需注意：不支持看图的模型（如当前内置 DeepSeek）只会收到图片省略提示，无法照截图复刻。
+- 当 ACP 通道不支持图片或内置模型没有看图标注时，`inspect_asset` 和 `preview` 返回文本说明和可用的文件名、尺寸、构图框、分析摘要或排版问题。导演应照实转告用户，请在「设置 → AI 导演」换一个支持看图的模型，或用文字描述界面。自定义接口以“支持看图”勾选为准。宿主不做 OCR。
 
 ## 4. 净化规则
 
@@ -117,6 +144,5 @@ HTML 会注入工作台窗口，窗口带 `preload` 桥，净化是硬性安全�
 
 ## 6. 暂不做（后续）
 
-- 由宿主测量 DOM 得到元素框：镜头按目标元素自动对准、`layout-inspector` 读取界面内部元素；
-- 界面内滚动区域助手、多语言时间扭曲、导出运动模糊；
+- 多语言时间扭曲、导出运动模糊；
 - 节奏与衔接体检、计入镜头缩放的可读性检查（见借鉴笔记 §2.1、§2.2）。

@@ -1,5 +1,5 @@
-import type { ShotComposition } from '@linetest/contracts';
-import type { FrameSurface } from '@linetest/scene-runtime';
+import type { HtmlLayout, ShotComposition } from '@linetest/contracts';
+import type { FrameSurface, HtmlLayoutProbe } from '@linetest/scene-runtime';
 import type { AudioClipTiming } from '../renderer/features/preview/audio-schedule.js';
 
 /** 宿主发送的源窗口、累计循环相位与混音参数，离屏端用解码源尾重算闪避。 */
@@ -27,6 +27,8 @@ export interface CompositionModels {
 
 /** 每个离屏页只服务一次任务；相同帧省略 PNG 时继续采样已有画布。仅在封装完成后读取成片分块。 */
 export interface OffscreenControls {
+  /** 测量已净化的静态界面，不改动当前成片。 */
+  measureHtmlLayout(probe: HtmlLayoutProbe): Promise<HtmlLayout>;
   loadCompositionModels(models: CompositionModels): void;
   detectComposition(jpeg: Uint8Array): Promise<ShotComposition>;
   renderSceneHtml(html: string, widthPx: number, heightPx: number): Promise<void>;

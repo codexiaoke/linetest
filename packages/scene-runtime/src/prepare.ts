@@ -5,6 +5,7 @@ import {
   resolveTemplateProps,
   type WorkDocument,
   type ClipPayload,
+  type HtmlLayout,
   type AnchorSpec,
   type AssetRecord,
   type TrackKind,
@@ -196,5 +197,18 @@ export async function prepareWorkScenes(
     clips,
     transitions: input.work.transitions,
     mediaSources: input.mediaSources,
+  });
+}
+
+/** 将当前帧所需的离屏几何固化到临时快照，不覆盖跨帧共享的准备结果。 */
+export function bindHtmlLayouts(
+  prepared: PreparedWorkScenes,
+  frameIndex: number,
+  entries: readonly (readonly [string, HtmlLayout | null])[],
+): PreparedWorkScenes {
+  if (!entries.length) return prepared;
+  return Object.freeze({
+    ...prepared,
+    htmlLayouts: freeze({ frameIndex, byClip: Object.fromEntries(entries) }),
   });
 }

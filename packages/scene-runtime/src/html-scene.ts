@@ -1,3 +1,7 @@
+import type { HtmlLayout } from '@linetest/contracts';
+import type { LayoutIssue } from './frame-types.js';
+import { frameLayout, type HtmlCamera, type HtmlLayoutProbe } from './html-layout.js';
+import { fontName } from './render-html.js';
 import {
   compileCustomSceneModule,
   freezeCustomSceneContext,
@@ -11,7 +15,6 @@ import {
 import { escapeMarkup } from './escape-markup.js';
 import type { HtmlSceneDiagnostic } from './html-css.js';
 import { sanitizeCustomSceneHtml } from './html-sanitizer.js';
-import { clamp } from './math-sampling.js';
 import {
   frameUi,
   interactionStyles,
@@ -40,7 +43,7 @@ export type HtmlSceneRenderContext = ReturnType<typeof freezeCustomSceneContext>
 export interface HtmlSceneFrame {
   readonly html: string;
   readonly css?: string;
-  readonly camera?: { readonly x: number; readonly y: number; readonly zoom: number };
+  readonly camera?: HtmlCamera;
   readonly highlights?: readonly HtmlSceneHighlight[];
   readonly elements?: readonly CustomSceneElementBox[];
 }
@@ -48,6 +51,8 @@ export interface HtmlSceneFrame {
 /** 可直接合成的宿主 SVG 片段，附带本帧的净化与清晰度提示。 */
 export interface HtmlSceneResult extends CustomSceneResult {
   readonly diagnostics: readonly HtmlSceneDiagnostic[];
+  readonly probe?: HtmlLayoutProbe;
+  readonly issues: LayoutIssue[];
 }
 
 function sceneSteps(
@@ -66,20 +71,7 @@ export function evaluateHtmlScenePointerClicks(
   return pointerClicks(sceneSteps(compileCustomSceneModule(jsSource, 'html'), ctx));
 }
 
-function cameraLayer(camera: unknown, size: HtmlScenePointerContext, content: string): string {
-  const { x, y, zoom } = (camera ?? {}) as Partial<NonNullable<HtmlSceneFrame['camera']>>;
-  // 先量化倍率再计算平移，保证焦点在输出像素网格上。禁止 will-change 和三维合成，推近时重新栅格化文字。
-  const scale =
-    typeof zoom === 'number' && Number.isFinite(zoom)
-      ? Math.max(1, Math.round(zoom * 2000) / 2000)
-      : 1;
-  const translate = (center: unknown, length: number) => {
-    const position = typeof center === 'number' && Number.isFinite(center) ? clamp(center) : 0.5;
-    return Math.round(length * (0.5 - position * scale) * 16) / 16;
-  };
-  const dx = translate(x, size.width);
-  const dy = translate(y, size.height);
-  const transform = `translate(${dx}px,${dy}px) scale(${scale})`;
+function cameraLayer(transform: string, content: string): string {
   return `<div data-lt-camera="" style="position:relative;width:100%;height:100%;transform-origin:0 0;transform:${transform}">${content}</div>`;
 }
 
@@ -100,14 +92,19 @@ function scopedStyles(clipId: string, css: string, interactions: string): string
  * 在词法沙箱求值纯帧模块，先净化作者内容，再由宿主构造 foreignObject。
  * 生成的外壳已可信，不能再交给只接受静态 SVG 的净化器。缺少有效 HTML 时抛错。
  */
-export function evaluateHtmlCustomScene(jsSource: string, ctx: HtmlSceneContext): HtmlSceneResult {
+export function evaluateHtmlCustomScene(
+  jsSource: string,
+  ctx: HtmlSceneContext,
+  layout?: HtmlLayout | null,
+): HtmlSceneResult {
   const frame = freezeCustomSceneContext(ctx);
   const durationSec =
     ctx.durationSec ?? (ctx.totalFrames * ctx.fps.denominator) / ctx.fps.numerator;
   const size = { width: frame.width, height: frame.height, props: frame.props, durationSec };
   const mod = compileCustomSceneModule(jsSource, 'html');
   const steps = sceneSteps(mod, size);
-  const ui = frameUi(pointerClicks(steps), frame.timeSec);
+  const geometry = frameLayout(layout, frame.timeSec, { width: frame.width, height: frame.height });
+  const ui = frameUi(pointerClicks(steps), frame.timeSec, geometry.scrollTo);
   const input: HtmlSceneRenderContext = Object.freeze({
     ...frame,
     clipId: ctx.clipId,
@@ -120,17 +117,33 @@ export function evaluateHtmlCustomScene(jsSource: string, ctx: HtmlSceneContext)
   if (typeof html !== 'string') throw new Error('界面复刻必须返回 HTML 字符串或 { html } 对象');
   const clean = sanitizeCustomSceneHtml(html, typeof css === 'string' ? css : '');
   const elements = parseCustomSceneElementBoxes(boxes);
-  const styles = scopedStyles(
-    ctx.clipId,
-    clean.css,
-    interactionStyles(clean.html, highlights, ui, frame.timeSec),
-  );
+  const previous = steps.findLast((step) => step.at <= frame.timeSec);
+  const resolved = geometry.resolve(lens, previous?.target, ctx.clipId);
   const content = `<div data-lt-content="" style="width:100%;height:100%">${clean.html}</div>`;
-  const camera = cameraLayer(lens, size, content + renderPointer(steps, frame.timeSec, size));
-  const svg =
+  const envelope = (styles: string, transform: string, pointer: string) =>
     `<foreignObject width="${frame.width}" height="${frame.height}">` +
     `<div xmlns="http://www.w3.org/1999/xhtml" inert="" data-lt-scene="${escapeMarkup(ctx.clipId)}" ` +
     'style="position:relative;width:100%;height:100%;contain:strict;overflow:hidden;anchor-scope:all">' +
-    `${styles}${camera}</div></foreignObject>`;
-  return { svg, diagnostics: clean.diagnostics, ...(elements?.length ? { elements } : {}) };
+    `${scopedStyles(ctx.clipId, clean.css, styles + geometry.scrollStyles())}${cameraLayer(transform, content + pointer)}</div></foreignObject>`;
+  const svg = envelope(
+    interactionStyles(clean.html, highlights, ui, frame.timeSec),
+    resolved.transform,
+    renderPointer(steps, frame.timeSec, size),
+  );
+  // 测量只用未推近的净化界面，光标、波纹和镜头变化不改变布局缓存键。
+  const probe =
+    layout === undefined
+      ? {
+          required: resolved.required,
+          scrolls: resolved.scrolls,
+          svg: `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width}" height="${frame.height}" style="all:initial;display:block;font-family:${escapeMarkup(fontName(frame.theme.fontFamily))},sans-serif">${envelope('', 'translate(0px,0px) scale(1)', '')}</svg>`,
+        }
+      : undefined;
+  return {
+    svg,
+    diagnostics: [...clean.diagnostics, ...resolved.diagnostics],
+    issues: resolved.issues,
+    ...(probe && { probe }),
+    ...(elements?.length ? { elements } : {}),
+  };
 }

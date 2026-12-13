@@ -52,9 +52,9 @@ export function renderFrame(ctx) {
   const px = (v) => Math.round(v * k * 10) / 10 + 'px';
   const t = ctx.timeSec;
   const since = ctx.ui.since('toggle');
-  const on = since >= 0.06; // 点击后约 4 帧切换状态
-  const knob = on ? ctx.motion.beat(since, 0.06, 0.18, 'easeOutCubic') : 0;
-  const toastIn = on ? ctx.motion.beat(since, 0.25, 0.3, 'easeOutCubic') : 0;
+  const on = since >= 0.1; // 按下约 75 毫秒，松开后再切换状态
+  const knob = on ? ctx.motion.beat(since, 0.1, 0.18, 'easeOutCubic') : 0;
+  const toastIn = on ? ctx.motion.beat(since, 0.3, 0.3, 'easeOutCubic') : 0;
 
   const nav = L.nav
     .map((item, i) => `<div class="nav${i === 0 ? ' active' : ''}">${esc(item)}</div>`)
@@ -185,13 +185,13 @@ export function renderFrame(ctx) {
   const px = (v) => Math.round(v * k * 10) / 10 + 'px';
   const t = ctx.timeSec;
   const chars = Array.from(L.query);
-  const focused = ctx.ui.since('input') >= 0.05;
+  const focused = ctx.ui.since('input') >= 0.1;
   const shown = focused
     ? Math.max(0, Math.min(chars.length, Math.floor((t - TYPE_START) * CHARS_PER_SEC)))
     : 0;
   const submitted = ctx.ui.since('search');
-  const loading = submitted >= 0.05 && submitted < 0.45;
-  const done = submitted >= 0.45;
+  const loading = submitted >= 0.1 && submitted < 0.5;
+  const done = submitted >= 0.5;
   const bestAt = ctx.ui.clickedAt('search');
 
   const field =
@@ -202,7 +202,7 @@ export function renderFrame(ctx) {
   const results = done
     ? L.results
         .map((r, i) => {
-          const enter = ctx.motion.beat(submitted, 0.45 + i * 0.08, 0.25);
+          const enter = ctx.motion.beat(submitted, 0.5 + i * 0.08, 0.25);
           if (enter <= 0) return ''; // 还没出场的行不输出，不用透明度 0 藏着
           return `<div class="item" ${i === L.best ? 'data-lt-id="best"' : ''} style="opacity:${enter};transform:translateY(${px((1 - enter) * 12)})">
             <div class="t">${esc(r.title)}</div><div class="p">${esc(r.path)}</div></div>`;
@@ -216,7 +216,7 @@ export function renderFrame(ctx) {
         <div class="input${focused ? ' focus' : ''}" data-lt-id="input">${field}</div>
         <div class="btn" data-lt-id="search">${esc(L.button)}</div>
       </div>
-      ${loading ? `<div class="bar"><div style="width:${Math.round(((submitted - 0.05) / 0.4) * 100)}%"></div></div>` : ''}
+      ${loading ? `<div class="bar"><div style="width:${Math.round(((submitted - 0.1) / 0.4) * 100)}%"></div></div>` : ''}
       <div class="list">${results}</div>
     </div></div>`,
     css: `

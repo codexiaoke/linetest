@@ -68,12 +68,13 @@ it.skipIf(!testFfmpeg)('真实切镜后按镜头独立识别清晰、近黑、�
 });
 
 it.skipIf(!testFfmpeg)('逐帧伪随机裁切的剧烈抖动达到废片阈值', async () => {
-  const quality = await analyzeSources([randomCrop]);
-  expect(quality.length).toBeGreaterThan(0);
-  for (const shot of quality) {
-    expect(shot).toMatchObject({ grade: 'bad', issues: ['shaky', 'unusable'] });
-    expect(shot.shakePx).toBeGreaterThan(6);
-  }
+  // 切镜器会把剧烈跳变切成不足 15 个样本的短镜头。这里按已知的连续两秒评估持续抖动。
+  const quality = await analyzeSources(
+    [randomCrop],
+    [{ index: 0, startTick: 0, endTick: 120000, score: 0 }],
+  );
+  expect(quality).toMatchObject([{ grade: 'bad', issues: ['shaky', 'unusable'], sampleCount: 20 }]);
+  expect(quality[0]?.shakePx).toBeGreaterThan(6);
 });
 
 it.skipIf(!testFfmpeg)('偏软和模糊分档，偶尔失焦不排除整段', async () => {
@@ -118,4 +119,65 @@ it.skipIf(process.platform === 'win32')('中途取消会回收抽帧进程，不
     abort.abort();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+const flash =
+  stable + ",format=yuv420p,geq=lum='min(235,lum(X,Y)+70*mod(floor(N/3),2))':cb=128:cr=128";
+it.skipIf(!testFfmpeg)('固定机位爆闪、中心方块运动与缓慢加速的摇镜均不报抖动', async () => {
+  const quality = await analyzeSources(
+    [
+      flash,
+      stable +
+        ",format=yuv420p,geq=lum='if(between(abs(X-320-90*sin(N)),0,75)*between(Y,90,270),235,lum(X,Y))':cb=128:cr=128",
+      "testsrc=size=960x360:rate=30:duration=2,crop=640:360:'0.08*n*n':0",
+    ],
+    [0, 1, 2].map((index) => ({
+      index,
+      startTick: index * 120000,
+      endTick: (index + 1) * 120000,
+      score: 0,
+    })),
+  );
+  for (const shot of quality) expect(shot.issues).not.toContain('shaky');
+});
+
+it.skipIf(!testFfmpeg)('白底黑字片尾保留清晰边缘，渐变天空不报失焦', async () => {
+  const quality = await analyzeSources([
+    'color=white:s=640x360:r=30:d=2,drawbox=220:110:18:140:black:t=fill,drawbox=300:110:18:140:black:t=fill,drawbox=220:170:98:20:black:t=fill,drawbox=380:110:18:140:black:t=fill',
+    "nullsrc=s=640x360:r=30:d=2,geq=lum='80+100*Y/H':cb=128:cr=128",
+  ]);
+  expect(quality[0]?.highlightClipRatio).toBeGreaterThan(0.9);
+  expect(quality[0]?.grade).not.toBe('bad');
+  expect(quality[1]?.issues).not.toContain('blurry');
+});
+
+it.skipIf(!testFfmpeg)('有效样本不足时即使随机抖动也最多提醒', async () => {
+  const quality = await analyzeSources(
+    [randomCrop],
+    [0, 1].map((index) => ({
+      index,
+      startTick: 60000 * index,
+      endTick: 60000 * (index + 1),
+      score: 0,
+    })),
+  );
+  for (const shot of quality)
+    expect(shot).toMatchObject({ grade: 'warn', issues: ['shaky'], sampleCount: 10 });
+});
+
+it.skipIf(!testFfmpeg)('多数帧对因闪光剔除，即便余下两秒持续抖动也不判废', async () => {
+  const quality = await analyzeSources(
+    [flash, flash, randomCrop],
+    [{ index: 0, startTick: 0, endTick: 360000, score: 0 }],
+  );
+  expect(quality[0]?.shakePx).toBeGreaterThan(6);
+  expect(quality).toMatchObject([{ grade: 'warn', issues: ['shaky'] }]);
+});
+
+it.skipIf(!testFfmpeg)('天空只有一小段清晰轮廓，全局方差低也不判失焦', async () => {
+  const quality = await analyzeSources([
+    "nullsrc=s=640x360:r=30:d=2,geq=lum='80+100*Y/H':cb=128:cr=128,drawbox=220:180:60:8:0x444444:t=fill",
+  ]);
+  expect(quality[0]?.laplacianVariance).toBeLessThan(64);
+  expect(quality).toMatchObject([{ grade: 'good', issues: [] }]);
 });

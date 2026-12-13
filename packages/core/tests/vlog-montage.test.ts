@@ -274,7 +274,7 @@ it('质量降权与时长共同选镜，剔除废片后重新排角色、包装�
   expect(applyCommands(doc, plan.commands).tracks[0]?.clips).toHaveLength(3);
 });
 
-it('没有足长单镜时回退到连续可用窗口，指定入出点也不跨越废片，bad 仍可用', () => {
+it('没有足长单镜时回退到连续可用窗口，指定区间跨废片只提醒，bad 仍可用', () => {
   const { doc, input } = scene([8, 8, 8], {}, [
     {},
     { sourceRange: { startTick: 3 * S, endTick: 7 * S } },
@@ -293,28 +293,71 @@ it('没有足长单镜时回退到连续可用窗口，指定入出点也不跨�
       [6, 'unusable'],
     ]);
   });
-  expect(
-    analyzeVlogMontage(doc, { ...input, clips }).clips.map((c) => c.sourceRange),
-  ).toMatchObject([
+  const preview = analyzeVlogMontage(doc, { ...input, clips });
+  expect(preview.qualityWarnings).toEqual([
+    {
+      assetId: 'video-1',
+      sourceRange: { startTick: 3 * S, endTick: 6 * S },
+      issues: ['blurry', 'unusable'],
+    },
+  ]);
+  expect(preview.clips.map((c) => c.sourceRange)).toMatchObject([
     { startTick: 0, endTick: 2 * S },
-    { startTick: 6 * S, endTick: 7 * S },
+    { startTick: 3 * S, endTick: 7 * S },
     { startTick: 1.6 * S, endTick: 5.6 * S },
   ]);
 });
 
-it('全为废片时预览与制卡均报错，不从指定区间以外取镜', () => {
-  const { doc, input } = scene([8, 8], {}, [{}, { sourceRange: { startTick: S, endTick: 4 * S } }]);
+it('显式保留烟花最后四秒，提醒仅含重叠的尾段，制卡后源范围与排时均完整', () => {
+  const sourceRange = { startTick: 943200, endTick: 1183200 };
+  const { doc, input } = scene([19.72], { targetDurationTicks: 4 * S }, [{ sourceRange }]);
+  const clips = input.clips.map((item) =>
+    withQuality(item, [
+      [15.72, 'unusable'],
+      [3.16, 'good'],
+      [0.84, 'unusable'],
+    ]),
+  );
+  const plan = planVlogMontage(doc, { ...input, clips });
+  expect(plan.summary.qualityWarnings).toEqual([
+    {
+      assetId: 'video-0',
+      sourceRange: { startTick: 1132800, endTick: 1183200 },
+      issues: ['blurry', 'unusable'],
+    },
+  ]);
+  expect(plan.summary.clips[0]?.sourceRange).toEqual(sourceRange);
+  expect(applyCommands(doc, plan.commands).tracks[0]?.clips[0]).toMatchObject({
+    range: { startTick: 0, endTick: 4 * S },
+    takes: [{ payload: { sourceRange } }],
+  });
+});
+
+it('指定区间全在废片内仍可保留，仅触碰边界不提醒', () => {
+  const sourceRange = { startTick: S, endTick: 4 * S };
+  const { doc, input } = scene([8, 8], {}, [{ sourceRange }, { sourceRange }]);
   const clips = input.clips.map((item, i) =>
     withQuality(
       item,
       i
         ? [
-            [5, 'unusable'],
+            [1, 'unusable'],
             [3, 'good'],
+            [4, 'unusable'],
           ]
         : [[8, 'unusable']],
     ),
   );
+  const preview = analyzeVlogMontage(doc, { ...input, clips });
+  expect(preview.clips.map((c) => c.sourceRange)).toEqual([sourceRange, sourceRange]);
+  expect(preview.qualityWarnings).toEqual([
+    { assetId: 'video-0', sourceRange, issues: ['blurry', 'unusable'] },
+  ]);
+});
+
+it('自动选段全为废片时预览与制卡均报错', () => {
+  const { doc, input } = scene([8]);
+  const clips = input.clips.map((item) => withQuality(item, [[8, 'unusable']]));
   expect(() => analyzeVlogMontage(doc, { ...input, clips })).toThrow('疑似废片');
   expect(() => planVlogMontage(doc, { ...input, clips })).toThrow('没有可用镜头');
 });

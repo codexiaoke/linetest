@@ -205,7 +205,7 @@ it('展示语音指令的服务与临时文件说明，并可独立撤销长期�
   });
   expect(html).toContain('https://voice.example.test');
   expect(html).toContain(
-    '优先用本机识别。录音不会存进作品，识别完立即删除。只配了云端识别时，每次发送前会先问你。',
+    '按上面选的方式识别。录音不会存进作品，识别完立即删除。用云端识别时，发送前会先问你。',
   );
   await click('关闭长期授权');
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'revoke_voice_cloud_consent' });

@@ -21,7 +21,7 @@ export async function inspectFramesTool(
     const targetWork = preview?.work ?? work;
     const inspected = await inspector.inspect(
       targetWork,
-      args,
+      { ...args, aspectRatio: args.aspectRatio ?? targetWork.aspectRatio },
       signal,
       editor.repo.directory,
       preview?.stagedSources,

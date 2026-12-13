@@ -368,7 +368,8 @@ export const PreviewBranches = {
         .array(FrameIndexSchema)
         .min(1)
         .describe('从 0 开始的帧号，多帧会合成一张拼图'),
-      aspectRatio: AspectRatioSchema,
+      /** 省略时按被抽帧作品（含待审投影）的画幅，与分镜、视频预览一致。 */
+      aspectRatio: AspectRatioSchema.optional(),
       /** 指定待审卡时抽取该卡的内存投影帧，正式作品保持原样。 */
       cardId: IdSchema.optional(),
       planId: IdSchema.optional(),

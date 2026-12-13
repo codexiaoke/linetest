@@ -1523,13 +1523,10 @@ it('抽取待审帧使用已校验源码，磁盘上缺失的正式画面明确�
     );
     return inspect(...args);
   });
-  await f.call('preview', {
-    mode: 'frames',
-    aspectRatio: '16:9',
-    frameIndices: [0],
-    cardId: scene.card.cardId,
-  });
+  // 真实导演常省略画幅：抽帧应按被抽作品画幅，而不是报参数校验失败。
+  await f.call('preview', { mode: 'frames', frameIndices: [0], cardId: scene.card.cardId });
   expect(inspectSpy).toHaveBeenCalledOnce();
+  expect(inspectSpy.mock.lastCall?.[1]).toMatchObject({ aspectRatio: '16:9' });
   expect(f.capture.mock.lastCall?.[0]).toContain('ORIGINAL');
   expect(f.capture.mock.lastCall?.[0]).not.toContain('SWAPPED');
   await expect(f.review(scene.card.cardId, 'accept')).rejects.toThrow('制卡后已变化');

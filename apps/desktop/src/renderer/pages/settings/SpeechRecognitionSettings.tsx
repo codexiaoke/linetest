@@ -191,7 +191,7 @@ export function SpeechRecognitionSettings({ recognition, cloud, send }: Settings
       <section className={s.card}>
         <strong>对导演说话</strong>
         <p className={s.cardDesc}>
-          优先用本机识别。录音不会存进作品，识别完立即删除。只配了云端识别时，每次发送前会先问你。
+          按上面选的方式识别。录音不会存进作品，识别完立即删除。用云端识别时，发送前会先问你。
         </p>
         {voiceCloud?.allowed && (
           <div className={f.inlineItems}>

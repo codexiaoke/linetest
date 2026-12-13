@@ -19,6 +19,7 @@ import * as media from '../media-analysis/index.js';
 import * as composition from '../media-analysis/shot-composition.js';
 import { CompositionAssetError } from '../media-analysis/composition-assets.js';
 import * as quality from '../media-analysis/shot-quality.js';
+import { GlobalAnalysisCache } from '../asset-analysis-global-cache.js';
 import { AssetAnalysisCache, ANALYZER_REVISION } from '../asset-analysis-cache.js';
 import {
   AssetUnderstandingDetailSchema,
@@ -51,8 +52,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
-function rootDir() {
-  const root = mkdtempSync(join(tmpdir(), 'lt-asset-analysis-'));
+function rootDir(parent = tmpdir()) {
+  const root = mkdtempSync(join(parent, 'lt-asset-analysis-'));
   roots.push(root);
   return root;
 }
@@ -65,7 +66,7 @@ function record(path: string, id: string, kind: AssetRecord['kind']): AssetRecor
     licenseStatus: 'unconfirmed',
   };
 }
-function setup(root: string, binary = testFfmpeg) {
+function setup(root: string, binary = testFfmpeg, globalCache?: GlobalAnalysisCache) {
   const compose = vi
     .spyOn(composition, 'analyzeShotComposition')
     .mockImplementation(fixtureComposition);
@@ -84,6 +85,7 @@ function setup(root: string, binary = testFfmpeg) {
   const ffmpegPath = vi.fn(() => binary);
   const service = new AssetAnalysisService({
     directory,
+    ...(globalCache && { globalCache }),
     signal: abort.signal,
     ffmpegPath,
     mediaSession: {
@@ -917,5 +919,240 @@ it.skipIf(!testFfmpeg)(
       composition.COMPOSITION_REVISION,
     );
     expect(next.transcribe).not.toHaveBeenCalled();
+  },
+);
+
+function sharedFixture(volume?: string) {
+  const configDir = rootDir(volume);
+  const global = new GlobalAnalysisCache(configDir);
+  return {
+    global,
+    configDir,
+    directory: join(configDir, 'cache', 'analysis'),
+    work: () => setup(rootDir(), testFfmpeg, global),
+  };
+}
+
+it.skipIf(!testFfmpeg)(
+  '全局复用已确认云端转写，复制文件可跨卷，清空后各作品仍可独立读取',
+  async () => {
+    // 可指定另一个临时挂载卷，在独占子目录中验证真实跨设备复制。
+    const volume = process.env.LINETEST_TEST_CACHE_VOLUME;
+    const shared = sharedFixture(volume);
+    const first = shared.work();
+    if (volume) expect(statSync(shared.configDir).dev).not.toBe(statSync(first.directory).dev);
+    const source = join(rootDir(), '私有原片.mp4');
+    makeAnalysisVideo(source);
+    const asset = record(source, 'video', 'video');
+    const shots = vi.spyOn(media, 'detectShots');
+    first.config.configured = true;
+    first.service.reconcile([asset]);
+    await first.service.settled();
+    expect(first.service.status(asset.id)?.transcriptStatus).toBe('awaiting_consent');
+    first.transcribe.mockResolvedValueOnce({
+      protocol: 'linetest-asr/1',
+      engine: { name: source, model: '/private/模型' },
+      segments: [{ startTick: 0, endTick: 60000, text: '跨作品', words: [] }],
+    });
+    first.service.transcribe(asset.id);
+    await first.service.settled();
+    const sharedDir = join(shared.directory, asset.sha256);
+    expect(readdirSync(shared.directory)).toEqual([asset.sha256]);
+    expect(readFileSync(join(sharedDir, 'understanding.json'), 'utf8')).not.toMatch(
+      /私有原片|private/,
+    );
+    expect(first.transcribe).toHaveBeenCalledTimes(1);
+    const next = shared.work();
+    next.config.configured = true;
+    next.service.reconcile([asset]);
+    await next.service.settled();
+    expect(next.service.understanding(asset.id)?.transcript).toMatchObject({
+      status: 'done',
+      result: { segments: [{ text: '跨作品' }] },
+    });
+    expect(next.ffmpegPath).not.toHaveBeenCalled();
+    expect(next.transcribe).not.toHaveBeenCalled();
+    expect(shots).toHaveBeenCalledTimes(1);
+    const frame = 'keyframes/shot-0000.jpg';
+    const other = join(dirname(cacheFile(next.directory, asset)), frame);
+    expect(readFileSync(other)).toEqual(readFileSync(join(sharedDir, frame)));
+    expect(statSync(other).nlink).toBe(1);
+    expect(statSync(join(sharedDir, frame)).nlink).toBe(1);
+    expect(shared.global.bytes).toBeGreaterThan(0);
+    await shared.global.clear();
+    expect(shared.global.bytes).toBe(0);
+    expect(existsSync(sharedDir)).toBe(false);
+    for (const f of [first, next])
+      expect((await f.service.readDetail(asset.id, true)).shots[0]?.jpeg).toBeInstanceOf(
+        Uint8Array,
+      );
+  },
+);
+
+it.skipIf(!testFfmpeg)(
+  '全局过期画质与构图各自补算一次；作品内的缺项直接从完整全局结果补回',
+  async () => {
+    const shared = sharedFixture();
+    const source = join(rootDir(), 'sample.mp4');
+    makeAnalysisVideo(source);
+    const asset = record(source, 'video', 'video');
+    const first = shared.work();
+    const detect = vi.spyOn(media, 'detectShots');
+    const grade = vi.spyOn(quality, 'analyzeShotQuality');
+    Object.assign(first.config, { configured: true, driver: 'mcp' });
+    first.service.reconcile([asset]);
+    await first.service.settled();
+    first.abort.abort();
+    const file = join(shared.directory, asset.sha256, 'understanding.json');
+    const original: AssetUnderstanding = JSON.parse(readFileSync(file, 'utf8'));
+    for (const field of ['qualityRevision', 'compositionRevision'] as const) {
+      const stale = JSON.stringify({ ...original, [field]: 999 });
+      writeFileSync(file, stale);
+      const other = shared.work();
+      grade.mockClear();
+      other.compose.mockClear();
+      other.service.reconcile([asset]);
+      await other.service.settled();
+      expect(grade).toHaveBeenCalledTimes(field === 'qualityRevision' ? 1 : 0);
+      expect(other.compose).toHaveBeenCalledTimes(field === 'compositionRevision' ? 1 : 0);
+      expect(other.transcribe).not.toHaveBeenCalled();
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(original);
+      expect(other.service.status(asset.id)?.transcriptStatus).toBe('done');
+      writeFileSync(cacheFile(first.directory, asset), stale);
+      const reopen = setup(dirname(first.directory), testFfmpeg, shared.global);
+      reopen.service.reconcile([asset]);
+      await reopen.service.settled();
+      expect(reopen.ffmpegPath).not.toHaveBeenCalled();
+      expect(JSON.parse(readFileSync(cacheFile(first.directory, asset), 'utf8'))).toEqual(original);
+      reopen.abort.abort();
+    }
+    expect(detect).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.skipIf(!testFfmpeg)(
+  '全局缓存缺帧、内容损坏、基础版本或完整指纹不符都丢弃重建，未核验原件不落地',
+  async () => {
+    const shared = sharedFixture();
+    const path = join(rootDir(), 'cut.mp4');
+    makeAnalysisVideo(path, false);
+    const asset = record(path, 'video', 'video');
+    const file = join(shared.directory, asset.sha256, 'understanding.json');
+    const frame = join(dirname(file), 'keyframes', 'shot-0000.jpg');
+    for (const damage of ['initial', 'missing', 'corrupt', 'manifest', 'revision', 'sha']) {
+      if (damage === 'missing') rmSync(frame);
+      if (damage === 'corrupt') writeFileSync(frame, 'bad');
+      if (damage === 'manifest') writeFileSync(file, '{');
+      if (damage === 'revision' || damage === 'sha') {
+        const old: AssetUnderstanding = JSON.parse(readFileSync(file, 'utf8'));
+        if (damage === 'revision') old.analyzerRevision++;
+        else old.sha256 = 'a'.repeat(64);
+        writeFileSync(file, JSON.stringify(old));
+      }
+      const f = shared.work();
+      f.service.reconcile([asset]);
+      await f.service.settled();
+      expect(f.ffmpegPath).toHaveBeenCalledTimes(1);
+      expect(f.service.status(asset.id)?.status).toBe('done');
+      expect(readFileSync(frame).length).toBeGreaterThan(10);
+    }
+    writeFileSync(path, 'changed');
+    const rejected = shared.work();
+    rejected.service.reconcile([asset]);
+    await rejected.service.settled();
+    expect(rejected.service.status(asset.id)?.status).toBe('failed');
+    expect(existsSync(cacheFile(rejected.directory, asset))).toBe(false);
+  },
+);
+
+it.skipIf(!testFfmpeg)('两个作品同时导入相同素材只计算一次，等待方关闭不取消首个分析', async () => {
+  const shared = sharedFixture();
+  const [first, second, cancelled] = [shared.work(), shared.work(), shared.work()] as const;
+  const path = join(rootDir(), 'cut.mp4');
+  makeAnalysisVideo(path, false);
+  const asset = record(path, 'video', 'video');
+  const gate = analysisGate();
+  first.waitForProxies.mockImplementationOnce(() => gate.promise);
+  const shots = vi.spyOn(media, 'detectShots');
+  first.service.reconcile([asset]);
+  await vi.waitFor(() => expect(first.waitForProxies).toHaveBeenCalled());
+  second.service.reconcile([asset]);
+  cancelled.service.reconcile([asset]);
+  cancelled.abort.abort();
+  await cancelled.service.settled();
+  gate.resolve();
+  await Promise.all([first.service.settled(), second.service.settled()]);
+  expect(first.service.status(asset.id)?.status).toBe('done');
+  expect(second.service.understanding(asset.id)).toEqual(first.service.understanding(asset.id));
+  expect(shots).toHaveBeenCalledTimes(1);
+  expect(readdirSync(shared.directory)).toEqual([asset.sha256]);
+});
+
+it.skipIf(!testFfmpeg)(
+  '清空与分析并发不回填旧任务，口播录音和宿主合成、抽取音频不共享',
+  async () => {
+    const shared = sharedFixture();
+    const f = shared.work();
+    const path = join(rootDir(), 'music.wav');
+    writeFileSync(path, tone());
+    const asset = record(path, 'music', 'audio');
+    const gate = analysisGate();
+    f.waitForProxies.mockImplementationOnce(() => gate.promise);
+    f.service.reconcile([asset]);
+    await vi.waitFor(() => expect(f.waitForProxies).toHaveBeenCalled());
+    await shared.global.clear();
+    gate.resolve();
+    await f.service.settled();
+    expect(f.service.status(asset.id)?.status).toBe('done');
+    expect(shared.global.bytes).toBe(0);
+    const privateWork = shared.work();
+    mkdirSync(join(privateWork.directory, 'assets'));
+    const privateAssets = ['voice-rec', 'tts', 'bgm', 'sfx', 'voice-extract'].map(
+      (id, i): AssetRecord => {
+        const name = 'assets/' + id + '-a.wav';
+        const file = join(privateWork.directory, name);
+        writeFileSync(file, tone(8100 + i));
+        return { ...record(file, id, 'audio'), location: { kind: 'archived', path: name } };
+      },
+    );
+    privateWork.service.reconcile(privateAssets);
+    await privateWork.service.settled();
+    expect(privateWork.service.status('voice-rec')?.transcriptStatus).toBe('not_applicable');
+    for (const id of ['tts', 'bgm', 'sfx', 'voice-extract'])
+      expect(privateWork.service.status(id)?.status).toBe('skipped');
+    await shared.global.refresh();
+    expect(readdirSync(shared.directory)).toEqual([]);
+  },
+);
+
+it.skipIf(!testFfmpeg)(
+  '重启后按最近访问淘汰共享条目，不删作品缓存，同目录中断暂存一并清理',
+  async () => {
+    const shared = sharedFixture();
+    const f = shared.work();
+    const make = (id: string) => {
+      const path = join(rootDir(), id + '.wav');
+      writeFileSync(path, tone(8000 + id.length * 100));
+      return record(path, id, 'audio');
+    };
+    const a = make('a'),
+      b = make('bb'),
+      c = make('ccc');
+    f.service.reconcile([a, b]);
+    await f.service.settled();
+    const bytes = shared.global.bytes;
+    assert(bytes);
+    const reuse = shared.work();
+    reuse.service.reconcile([a]);
+    await reuse.service.settled();
+    expect(reuse.ffmpegPath).not.toHaveBeenCalled();
+    mkdirSync(join(shared.directory, '.building-dead'));
+    const restarted = new GlobalAnalysisCache(shared.configDir, bytes + 60);
+    const next = setup(rootDir(), testFfmpeg, restarted);
+    next.service.reconcile([c]);
+    await next.service.settled();
+    expect(readdirSync(shared.directory).sort()).toEqual([a.sha256, c.sha256].sort());
+    expect(existsSync(cacheFile(f.directory, b))).toBe(true);
+    expect(restarted.bytes).toBeLessThanOrEqual(bytes + 60);
   },
 );

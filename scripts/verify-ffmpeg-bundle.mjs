@@ -62,6 +62,25 @@ const ALLOWED_WINDOWS_SYSTEM_DLLS = new Set([
 const ALLOWED_WINDOWS_APISET_PATTERN =
   /^(?:api-ms-win-crt-|api-ms-win-core-|ext-ms-win-)[a-z0-9._-]+\.dll$/i;
 
+// 静态链接的库不会出现在 otool 或 PE 导入表里，必须同时限制显式启用项。
+const allowedEnables = new Set([
+  'static',
+  'ffmpeg',
+  'ffprobe',
+  'indev=lavfi',
+  'protocol=file',
+  'protocol=pipe',
+  'protocol=fd',
+  'pthreads',
+  'zlib',
+  'videotoolbox',
+  'audiotoolbox',
+  'cross-compile',
+  'w32threads',
+  'mediafoundation',
+  'libdav1d',
+]);
+
 /**
  * 校验随包 FFmpeg/FFprobe 的 `-version` 横幅：
  * 严禁出现 `--enable-gpl`、`--enable-nonfree`、`--enable-version3`，
@@ -79,6 +98,10 @@ export function verifyBundledLicenseBanner(versionText, binary) {
   ) {
     throw new Error(`无法确认随包 ${binary} 的构建配置及许可证横幅`);
   }
+  const flags = [...versionText.matchAll(/--enable-([^\s'"]+)/gi)].map((match) => match[1]);
+  const illegal = flags.filter((flag) => !allowedEnables.has(flag));
+  if (illegal.length) throw new Error(`随包 ${binary} 含未授权构建项：${illegal.join(', ')}`);
+  if (!flags.includes('libdav1d')) throw new Error(`随包 ${binary} 缺少 libdav1d`);
 }
 
 /** 解析 `otool -L` 输出，返回所有动态库依赖路径（跳过首行二进制自身路径）。 */
@@ -371,6 +394,16 @@ export function verifyFfmpegBundle(options = {}) {
     if (!isNonEmptyFile(filePath)) {
       errors.push(`缺少必需文件或文件为空：${name}`);
     }
+  }
+
+  // 与从固定源码 COPYING 生成的声明逐字比对，交叉构建跳过执行横幅时也必须随包。
+  const notice = 'THIRD_PARTY_NOTICES.txt';
+  try {
+    const expected = readFileSync(join(root, 'scripts/ffmpeg-third-party-notices.txt'), 'utf8');
+    if (readFileSync(join(bundleDir, notice), 'utf8') !== expected.replaceAll('\r\n', '\n'))
+      errors.push(`${notice} 与 dav1d 许可声明不符`);
+  } catch {
+    errors.push(`缺少必需文件或文件为空：${notice}`);
   }
 
   for (const binary of ['ffmpeg', 'ffprobe']) {

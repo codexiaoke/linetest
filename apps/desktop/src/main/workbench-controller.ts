@@ -82,6 +82,7 @@ import {
   isCodexAgent,
   isMissingPresetAgent,
 } from './agent-channel-catalog.js';
+import { GlobalAnalysisCache } from './asset-analysis-global-cache.js';
 import { AssetAnalysisService } from './asset-analysis-service.js';
 import { WorkMediaSession } from './work-media-session.js';
 import { saveRecordedVoiceClip } from './work-inserts.js';
@@ -218,6 +219,8 @@ type WorkSwitchRequest = Extract<
 const APP_REQUEST_TYPES = [
   'set_desktop_prefs',
   'check_for_updates',
+  'refresh_analysis_cache',
+  'clear_analysis_cache',
   'open_update_download',
   'open_external_url',
   'reload_director_skills',
@@ -250,6 +253,7 @@ export class WorkbenchHostController {
   private current: OpenWork | undefined;
   private readonly course: CourseService;
   private readonly config: AppConfigStore;
+  private readonly analysisCache: GlobalAnalysisCache;
   private readonly agents: AgentChannelCatalog;
   private readonly appVersion: string;
   private readonly updateService: UpdateService;
@@ -272,6 +276,7 @@ export class WorkbenchHostController {
   private readonly speech: SpeechService;
   constructor(private readonly options: HostOptions = {}) {
     this.config = options.config ?? new AppConfigStore();
+    this.analysisCache = new GlobalAnalysisCache(this.config.configDir);
     this.covers = new ProjectCoverService({
       frames: options.frames ?? unavailableFrames,
       signal: this.shutdown.signal,
@@ -377,6 +382,7 @@ export class WorkbenchHostController {
       recentCourses: this.preferences.recentCourses,
       projectsDirectory: this.resolvedProjectsDirectory(),
       ffmpegPath: this.preferences.ffmpegPath ?? null,
+      analysisCacheBytes: this.analysisCache.bytes,
       assetAnalysis: opened?.analysis.states() ?? {},
       videoProxies: opened?.mediaSession.proxyStates(editorView?.work) ?? {},
       pendingSeekTick: opened?.pendingSeek?.tick,
@@ -878,6 +884,7 @@ export class WorkbenchHostController {
         mediaSession,
         pickingRequests: new Set(),
         analysis: new AssetAnalysisService({
+          globalCache: this.analysisCache,
           mediaSession,
           directory: repository.directory,
           signal: media.signal,
@@ -1522,6 +1529,17 @@ export class WorkbenchHostController {
         this.writeConfig({ ...this.preferences, desktopPrefs: req.desktopPrefs });
         if (previous.feedUrl !== next.feedUrl || previous.channel !== next.channel)
           this.invalidateUpdateCheck();
+        this.broadcast();
+        return;
+      }
+      case 'refresh_analysis_cache':
+      case 'clear_analysis_cache': {
+        try {
+          if (req.type === 'clear_analysis_cache') await this.analysisCache.clear();
+          else await this.analysisCache.refresh();
+        } catch {
+          throw new Error('无法访问分析缓存，请检查本机目录权限');
+        }
         this.broadcast();
         return;
       }

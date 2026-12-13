@@ -1,6 +1,16 @@
 import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { z } from 'zod';
 import { AssetUnderstandingSchema, type AssetUnderstanding } from '@linetest/contracts';
@@ -28,14 +38,26 @@ const cachedUnderstanding = AssetUnderstandingSchema.safeExtend({
 
 /** 目录名仅用于定位，读取时必须核对完整指纹、版本和每张 JPEG。 */
 export class AssetAnalysisCache {
-  constructor(private readonly directory: string) {}
+  constructor(
+    private readonly directory: string,
+    private readonly scope: 'work' | 'global' = 'work',
+  ) {}
+
+  /** 复用宿主的真实祖先路径校验，全局目录也不允许透过链接跨出配置目录。 */
+  root() {
+    return this.path('');
+  }
 
   private path(name: string, file = '') {
-    return workPath(this.directory, join('.linetest/analysis', name, file));
+    return workPath(
+      this.directory,
+      join(this.scope === 'work' ? '.linetest/analysis' : 'cache/analysis', name, file),
+    );
   }
 
   /** 碰撞后完整指纹目录优先，即使占用短前缀的老缓存后来被移除也能命中。 */
   private async name(sha: string) {
+    if (this.scope === 'global') return sha;
     try {
       await lstat(this.path(sha));
       return sha;
@@ -59,7 +81,7 @@ export class AssetAnalysisCache {
         await rm(this.path(entry.name), { recursive: true, force: true });
   }
 
-  /** 在作品内独占暂存派生文件；只有完成核验的理解结果会从这里整体发布。 */
+  /** 在目标缓存内独占暂存派生文件；只有完成核验的理解结果会从这里整体发布。 */
   async stage() {
     const parent = this.path('');
     await mkdir(parent, { recursive: true });
@@ -127,9 +149,14 @@ export class AssetAnalysisCache {
     const name = await this.name(sha);
     try {
       const data = await this.manifest(name);
-      if (this.foreign(data, sha)) return undefined;
+      if (this.foreign(data, sha) && this.scope === 'work') return undefined;
       const result = cachedUnderstanding.parse(data);
-      if (invalidate || result.kind !== kind || result.analyzerRevision !== ANALYZER_REVISION)
+      if (
+        invalidate ||
+        result.sha256 !== sha ||
+        result.kind !== kind ||
+        result.analyzerRevision !== ANALYZER_REVISION
+      )
         throw new Error('理解缓存过期');
       for (const key of result.keyframes) {
         signal.throwIfAborted();
@@ -167,6 +194,7 @@ export class AssetAnalysisCache {
     if (keyframesDir) await rename(keyframesDir, join(staging, 'keyframes'));
     this.write(join(staging, 'understanding.json'), result, signal);
     signal.throwIfAborted();
+    if (this.scope === 'global') return rename(staging, this.path(result.sha256));
     const prefix = result.sha256.slice(0, 16);
     const data = await this.manifest(prefix).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error;
@@ -175,6 +203,22 @@ export class AssetAnalysisCache {
     const name = this.foreign(data, result.sha256) ? result.sha256 : prefix;
     signal.throwIfAborted();
     await rename(staging, this.path(name));
+  }
+
+  /** 只复制契约内且已核验的字节，不复制原件、附带文件或链接。暂存和提交始终在目标卷内。 */
+  async copyFrom(source: AssetAnalysisCache, result: AssetUnderstanding, signal: AbortSignal) {
+    const staging = await this.stage();
+    try {
+      if (result.keyframes.length) await mkdir(join(staging, 'keyframes'));
+      for (const key of result.keyframes) {
+        signal.throwIfAborted();
+        const bytes = await source.frame(result.sha256, key);
+        await writeFile(workPath(staging, key.file), bytes, { flag: 'wx', mode: 0o600, signal });
+      }
+      await this.publish(staging, result, undefined, signal);
+    } finally {
+      await rm(staging, { recursive: true, force: true });
+    }
   }
 
   async update(result: AssetUnderstanding, signal: AbortSignal) {

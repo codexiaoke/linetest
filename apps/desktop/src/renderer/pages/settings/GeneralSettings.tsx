@@ -8,6 +8,7 @@ import type {
 import { FolderOpenIcon, RefreshIcon } from '@hugeicons/core-free-icons';
 import type { Send } from '../../shared/model';
 import { Badge, Button, Disclosure, FieldLabel, Icon, Switch, TextField } from '../../shared/ui';
+import { AnalysisCacheRow } from './AnalysisCacheRow';
 import { AppearanceSettings } from './AppearanceSettings';
 import { AdvancedUpdateSettings, UpdateSettings } from './UpdateSettings';
 import g from './GeneralSettings.module.css';
@@ -206,6 +207,7 @@ export function GeneralSettings({
             更改…
           </Button>
         </div>
+        <AnalysisCacheRow bytes={snapshot.analysisCacheBytes} send={send} />
         <div className={g.preferenceRow}>
           <span>关闭主窗口时保留在菜单栏</span>
           <Switch

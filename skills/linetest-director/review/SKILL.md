@@ -36,4 +36,5 @@ description: 出片检查：抽帧看画面、排版问题（溢出、重叠、�
 
 - 工作台本身就能实时播放，用户没有明确要导出文件时，检查完就可以交付试看，**不要主动导出**。
 - 用户要导出时，先 `export`（`kind: preflight`）预检：处理所有阻断错误，把未确认授权的素材告诉用户。然后再 `export`（`kind: video` 或 `subtitles`），汇报实际输出的文件路径和画幅。
+- 用户想把包装拿到别的剪辑软件（剪映、Premiere、Final Cut、达芬奇）里叠在自己的素材上时，用 `export`（`kind: video`，`layer: "overlay"`）只导出包装层：输出带透明通道的 ProRes 4444 `.mov`，没有声音，不含主画面；字幕默认不带，用户要才加 `includeSubtitles: true`。导出前告诉用户文件会很大（结果里的 `estimatedBytes`，1080p 每分钟约 2.5 GB）；结果 `warnings` 里点名的不透明底板会把下面的素材挡住，照实转告。这项导出需要随包 FFmpeg，失败时如实说明。
 - 导出失败或编码器不可用时，如实说明，并建议用户点右上角「导出」重试，或在设置里检查 FFmpeg。不要自己用 ffmpeg、Python 等脚本去合成。

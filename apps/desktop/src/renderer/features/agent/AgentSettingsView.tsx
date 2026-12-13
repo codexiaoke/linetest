@@ -7,7 +7,7 @@ import {
 } from '@linetest/contracts';
 import { Add01Icon, CheckmarkCircle02Icon } from '@hugeicons/core-free-icons';
 import { Badge, Button, Icon, Switch, TextArea, TextField } from '../../shared/ui';
-import type { Send } from '../../shared/model';
+import { userError, type Send } from '../../shared/model';
 import { customAgentRequest } from './AgentChannelSelect';
 import { PERMISSION_OPTIONS } from './AgentPermissionPicker';
 import { BuiltinDirectorSettings } from './BuiltinDirectorSettings';
@@ -561,7 +561,7 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
 
       {connection.status === 'failed' && (
         <p className={s.settingsAlert} role="alert">
-          {connection.message}
+          {userError(connection.message, '导演连接失败，请重试。')}
         </p>
       )}
 

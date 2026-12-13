@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BGM_PRESET_CATALOG, SFX_PRESET_CATALOG, TICKS_PER_SECOND } from '@linetest/contracts';
 import { AudioWave01Icon, PlayIcon, PlusSignIcon, StopIcon } from '@hugeicons/core-free-icons';
-import { timecode } from '../../shared/model';
+import { assetDuration } from '../../shared/model';
 import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import { AssetAnalysisBadge, AssetAnalysisDetail } from './AssetAnalysis';
 import type { ResourcePanelProps } from './ResourcePanel';
@@ -207,7 +207,9 @@ export function AudioTab({
                     <div className={s.trackInfo}>
                       <strong title={title}>{title}</strong>
                       <span className={s.trackMeta}>
-                        {asset.durationTicks !== undefined ? timecode(asset.durationTicks) : '音频'}
+                        {asset.durationTicks !== undefined
+                          ? assetDuration(asset.durationTicks)
+                          : '音频'}
                       </span>
                     </div>
                   </div>

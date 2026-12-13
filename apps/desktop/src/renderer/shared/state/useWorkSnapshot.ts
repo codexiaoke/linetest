@@ -1,3 +1,4 @@
+import { userError } from '../model';
 import { useCallback, useEffect, useState } from 'react';
 import type { DesktopBridgeApi, DesktopRequest, WorkbenchSnapshot } from '@linetest/contracts';
 import { attachVideoProxyStore } from './video-proxies';
@@ -55,10 +56,7 @@ export function subscribeWorkbench(
 export function useWorkSnapshot(bridge: DesktopBridgeApi) {
   const [snapshot, setSnapshot] = useState<WorkbenchSnapshot>();
   const [error, setError] = useState('');
-  const report = useCallback(
-    (e: unknown) => setError(e instanceof Error ? e.message : String(e)),
-    [],
-  );
+  const report = useCallback((e: unknown) => setError(userError(e)), []);
   useEffect(() => {
     let lastFailure: string | undefined;
     const proxyStore = attachVideoProxyStore(bridge.readVideoProxyIndex);

@@ -1,7 +1,7 @@
 import { useContext, useState } from 'react';
 import { formatShortCardId } from '@linetest/contracts';
 import { EyeIcon, ArrowRight01Icon } from '@hugeicons/core-free-icons';
-import type { Send } from '../../shared/model';
+import { userError, type Send } from '../../shared/model';
 import { Button, ErrorContext, Icon } from '../../shared/ui';
 import type { Card } from './card-responses';
 import { cardSummary } from './describe-command';
@@ -106,7 +106,8 @@ export function PlanCardView({
               {cardSummary(card, view)}
               {(card.status === 'blocked_by_lock' || card.planError) && (
                 <div className={s.error}>
-                  {formatShortCardId(card.cardId)} {card.planError ?? '涉及已定稿的片段或元素'}
+                  {formatShortCardId(card.cardId)}{' '}
+                  {card.planError ? userError(card.planError) : '涉及已定稿的片段或元素'}
                 </div>
               )}
             </li>

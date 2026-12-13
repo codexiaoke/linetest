@@ -1,3 +1,4 @@
+import { userError } from '../../shared/model';
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   VOICE_INPUT_SAMPLE_RATE,
@@ -98,10 +99,7 @@ export function useVoiceInput(
       delete session.requestId;
       const retry = !session.retried;
       if (!retry) active.current = undefined;
-      const message =
-        error instanceof Error
-          ? error.message.replace(/^Error invoking remote method .*?: Error: /, '')
-          : '语音识别失败';
+      const message = userError(error, '语音识别失败，请重试。');
       setState({ status: 'failed', message, retry });
     }
   }

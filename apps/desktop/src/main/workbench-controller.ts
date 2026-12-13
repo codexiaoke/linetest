@@ -558,6 +558,7 @@ export class WorkbenchHostController {
       builtinDisclosureAccepted: () => Boolean(this.preferences.builtinDisclosureAccepted),
       agentResolution: this.agents.resolution(),
       permissionMode: () => this.preferences.agentPermissionMode,
+      redactSecrets: (value) => this.pluginHost.redactSecrets(value),
       log: editor.log,
       referenceSource: () => {
         if (this.current?.editor !== editor) throw new Error('作品已关闭');

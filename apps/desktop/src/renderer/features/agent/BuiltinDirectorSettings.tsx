@@ -5,7 +5,7 @@ import {
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import { Alert02Icon } from '@hugeicons/core-free-icons';
-import type { Send } from '../../shared/model';
+import { userError, type Send } from '../../shared/model';
 import { Button, Icon, Switch, TextField } from '../../shared/ui';
 import a from './AgentSettings.module.css';
 import { BuiltinModelPicker, formatContextWindow } from './BuiltinModelPicker';
@@ -78,7 +78,7 @@ export function BuiltinDirectorSettings({
         setMessage('已保存');
       }
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : '连接失败');
+      setMessage(userError(error, '连接失败，请检查设置。'));
     } finally {
       setPending(false);
     }

@@ -23,16 +23,22 @@
   flex: none;
 }
 .triggerModel {
+  display: flex;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+.triggerModel > span {
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
 }
 .triggerEffort {
   color: var(--ui-muted);
   font-weight: 480;
   flex: none;
 }
-@container modelActions (max-width: 152px) {
+@container modelActions (max-width: 258px) {
   .triggerEffort {
     display: none;
   }
@@ -41,13 +47,8 @@
     gap: 3px;
   }
 }
-@container modelActions (88px < width <= 120px) {
+@container modelActions (max-width: 205px) {
   .triggerGlyph {
-    display: none;
-  }
-}
-@container modelActions (max-width: 88px) {
-  .triggerModel {
     display: none;
   }
 }

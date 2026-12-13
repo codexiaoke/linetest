@@ -38,13 +38,17 @@ it('WAV 双声道任一声道的真实峰值均可见，静音段保留零', () 
   d.setUint32(16, 16, true);
   d.setUint16(20, 1, true);
   d.setUint16(22, 2, true);
+  d.setUint32(24, 8000, true);
   d.setUint16(32, 4, true);
   d.setUint16(34, 16, true);
   d.setUint32(36, 0x64617461);
   d.setUint32(40, 256, true);
   d.setInt16(46, 8000, true);
   d.setInt16(48, -16000, true);
-  expect(pcm16Peaks(bytes)).toEqual([0.5, 1, ...Array(62).fill(0)]);
+  expect(pcm16Peaks(bytes)).toEqual({
+    peaks: [0.5, 1, ...Array(62).fill(0)],
+    durationSeconds: 64 / 8000,
+  });
   d.setUint16(20, 3, true);
   expect(pcm16Peaks(bytes)).toBeUndefined();
 });

@@ -1,4 +1,5 @@
 .slot {
+  container: clip / inline-size;
   position: absolute;
   top: 0;
   bottom: 0;
@@ -43,10 +44,25 @@
   margin-right: 24px;
 }
 .strip[data-in-transition='true'] {
-  padding-left: 34px;
+  padding-left: 40px;
 }
 .strip[data-out-transition='true'] {
-  padding-right: 34px;
+  padding-right: 40px;
+}
+/* 窄片段两侧只需为转场图标留位。再窄时隐藏放不下的时长，缩放后自动恢复。 */
+@container clip (width < 140px) {
+  .strip[data-in-transition='true'] {
+    padding-left: min(16px, 40%);
+  }
+  .strip[data-out-transition='true'] {
+    padding-right: min(16px, 40%);
+  }
+}
+@container clip (width < 82px) {
+  .strip:is([data-in-transition], [data-out-transition]) small,
+  .strip .takes {
+    display: none;
+  }
 }
 .strip[data-size]:hover:enabled,
 .strip[data-size][aria-pressed='true'] {

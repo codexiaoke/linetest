@@ -1,7 +1,7 @@
 import { Fragment, useContext, useEffect, useState } from 'react';
 import type { AssetRecord } from '@linetest/contracts';
 import { Film02Icon, Image02Icon, RecordIcon } from '@hugeicons/core-free-icons';
-import { isMacPlatform, timecode } from '../../shared/model';
+import { isMacPlatform, assetDuration } from '../../shared/model';
 import { AssetReaderContext } from '../../shared/state';
 import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import { AssetAnalysisBadge, AssetAnalysisDetail } from './AssetAnalysis';
@@ -169,11 +169,11 @@ export function AssetsTab({
                       {capture ? '录屏' : MEDIA_TYPES[asset.kind]}
                     </span>
                     {asset.durationTicks !== undefined && (
-                      <span className={s.duration}>{timecode(asset.durationTicks)}</span>
+                      <span className={s.duration}>{assetDuration(asset.durationTicks)}</span>
                     )}
                   </div>
                   <div className={s.caption}>
-                    <strong title={title + ' · ' + asset.location.path}>{title}</strong>
+                    <strong title={title}>{title}</strong>
                     {asset.licenseStatus === 'unconfirmed' && (
                       <span className={s.licenseDot} title="授权待确认" aria-label="授权待确认" />
                     )}

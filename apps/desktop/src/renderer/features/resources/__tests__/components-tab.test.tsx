@@ -146,7 +146,7 @@ it('音频抽屉默认分离音乐音效与 TTS 配音，导入仅登记素材',
   const { html, click } = renderActions(<AudioTab {...props} view={view} clip={clip} />);
   expect(html).toContain('bgm.wav');
   expect(html).not.toContain('tts-abcdef.wav');
-  expect(html).toContain('00:02.000');
+  expect(html).toContain('0:02');
   click('导入音频');
   expect(props.send).toHaveBeenCalledExactlyOnceWith({ type: 'import_asset' });
   expect(html).toContain('内置微音效');

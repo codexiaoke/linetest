@@ -25,8 +25,22 @@
   font-size: 11.5px;
   color: var(--ui-warning);
 }
-.header [role='note'] {
-  cursor: help;
+.header button[data-size] {
+  font-size: inherit;
+  color: var(--ui-muted);
+}
+.details {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  max-height: 27vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.details strong {
+  color: var(--ui-warning);
 }
 .dock .command {
   position: relative;
@@ -45,7 +59,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: var(--ui-mono);
-  white-space: pre;
+  max-height: 3lh;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .command svg {
   position: absolute;
@@ -57,10 +73,7 @@
   transform: rotate(90deg);
 }
 .command[aria-expanded='true'] code {
-  max-height: 20vh;
-  overflow: auto;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  max-height: none;
 }
 .actions {
   display: grid;

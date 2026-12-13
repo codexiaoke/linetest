@@ -11,7 +11,7 @@ import {
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { Badge, Button, Icon, Select, Slider, Switch } from '../../shared/ui';
-import type { Send } from '../../shared/model';
+import { userError, type Send } from '../../shared/model';
 import { tuneCard, type Card } from './card-responses';
 import m from './ModificationCardView.module.css';
 
@@ -180,12 +180,15 @@ function CompactSettledCardRow({
       {card.undoReason && <div className={m.cmdSubDetail}>{card.undoReason}</div>}
       {accepted && <EditWarnings card={card} />}
       {accepted && !card.undoOfCardId && (
-        <span className={m.undo} title={card.undoBlockedReason}>
+        <span
+          className={m.undo}
+          title={card.undoBlockedReason && userError(card.undoBlockedReason)}
+        >
           <Button
             size="xs"
             variant="ghost"
             disabled={!!card.undoBlockedReason}
-            title={card.undoBlockedReason}
+            title={card.undoBlockedReason && userError(card.undoBlockedReason)}
             onClick={() => void send({ type: 'review_card', cardId: card.cardId, action: 'undo' })}
           >
             撤销这张修改
@@ -342,7 +345,9 @@ export function ModificationCardView({
         <p className={m.blockedNote}>
           <Icon icon={AlertCircleIcon} size={13} />
           <span>
-            {card.planError ?? card.undoBlockedReason ?? '请先解锁涉及的片段或元素，再接受修改。'}
+            {userError(
+              card.planError ?? card.undoBlockedReason ?? '请先解锁涉及的片段或元素，再接受修改。',
+            )}
           </span>
         </p>
       )}

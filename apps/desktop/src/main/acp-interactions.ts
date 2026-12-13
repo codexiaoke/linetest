@@ -13,6 +13,7 @@ import {
   type ChatMessage,
   type PermissionCard,
 } from '@linetest/contracts';
+import { permissionDetails, permissionText } from './permission-details.js';
 import type { SessionLog } from './session-log.js';
 
 type Answers = Record<string, string | string[]>;
@@ -78,7 +79,10 @@ function checkAnswers(card: ClarificationCard, answers: Answers) {
 export class AcpInteractions {
   private readonly permissions = new Map<string, (option: string | null) => void>();
   private readonly forms = new Map<string, (answers: Answers | null) => void>();
-  constructor(private readonly log: SessionLog) {}
+  constructor(
+    private readonly log: SessionLog,
+    private readonly redact: (value: string) => string = (value) => value,
+  ) {}
   // 仅回看本轮的工具报告，避免复用历史调用 ID 时错标权限。推断结果不参与权限决策。
   private reportedKind(toolCallId: string) {
     const messages = this.log.state.messages;
@@ -95,29 +99,20 @@ export class AcpInteractions {
     signal: AbortSignal,
   ): Promise<RequestPermissionResponse> {
     const call = request.toolCall;
-    const input = call.rawInput && typeof call.rawInput === 'object' ? call.rawInput : {};
-    const details = [call.title || call.kind || '请求权限'];
-    const command: unknown = Reflect.get(input, 'command'),
-      args: unknown = Reflect.get(input, 'args');
-    if (typeof command === 'string') {
-      const line = [
-        command,
-        ...(Array.isArray(args) ? args.filter((arg) => typeof arg === 'string') : []),
-      ].join(' ');
-      // 无标题时命令本身就是摘要，不再为自动补的类型行显示展开箭头。
-      if (!call.title && line.trim()) details[0] = line;
-      else if (line !== details[0]) details.push(line);
-    }
-    for (const location of call.locations ?? []) details.push(location.path);
+    const { details, description } = permissionDetails(call, this.redact);
     const toolKind =
-      call.kind ?? (typeof command === 'string' ? 'execute' : this.reportedKind(call.toolCallId));
+      call.kind ?? (details.command ? 'execute' : this.reportedKind(call.toolCallId));
     const card: PermissionCard = {
       kind: 'permission',
       toolCallId: call.toolCallId,
       ...(toolKind ? { toolKind } : {}),
       requestId: randomUUID(),
-      description: details.join('\n'),
-      options: request.options.map((o) => ({ id: o.optionId, label: o.name })),
+      description,
+      details,
+      options: request.options.map((o) => ({
+        id: o.optionId,
+        label: permissionText(o.name, this.redact, 160) || '其他选项',
+      })),
       response: { status: 'pending' },
     };
     return new Promise((resolve, reject) => {
@@ -157,8 +152,21 @@ export class AcpInteractions {
       const cancel = () => this.forms.get(card.requestId)?.(null);
       this.forms.set(card.requestId, (answers) => {
         if (answers) checkAnswers(card, answers);
+        const selectedLabels =
+          answers &&
+          card.fields.flatMap((field) => {
+            if (field.kind === 'text' || !Object.hasOwn(answers, field.id)) return [];
+            const value = answers[field.id];
+            return field.options
+              .filter((o) => (Array.isArray(value) ? value.includes(o.id) : value === o.id))
+              .map((o) => o.label);
+          });
         this.settle(
-          { ...card, status: answers ? 'answered' : 'cancelled' },
+          {
+            ...card,
+            status: answers ? 'answered' : 'cancelled',
+            ...(selectedLabels?.length && { selectedLabels }),
+          },
           answers === null,
           () => {
             this.forms.delete(card.requestId);

@@ -52,6 +52,19 @@ const SHORT_LABELS: Record<string, string> = {
   gemini: 'Gemini',
 };
 
+const EFFORT_LABELS = new Map([
+  ['minimal', '最低'],
+  ['low', '低'],
+  ['medium', '中'],
+  ['high', '高'],
+  ['xhigh', '极高'],
+  ['off', '关闭'],
+  ['none', '关闭'],
+]);
+function effortLabel(label: string) {
+  return EFFORT_LABELS.get(label.toLowerCase()) ?? label;
+}
+
 function sameAgent(a: AgentLike, b: AgentLike | null | undefined): boolean {
   return (
     Boolean(b) &&
@@ -145,6 +158,8 @@ export function AgentModelPicker({
     [triggerConfigs],
   );
   const activeModelLabel = activeModel?.options.find((o) => o.id === activeModel.value)?.label;
+  // 长型号把最后四个字单独保留，避免不同版本被截成相同的前缀。
+  const modelChars = Array.from(activeModelLabel ?? '');
   const activeThinkingLabel = activeThinking?.options.find(
     (o) => o.id === activeThinking.value,
   )?.label;
@@ -277,7 +292,7 @@ export function AgentModelPicker({
             ? (SHORT_LABELS[effectiveProviderId] ?? effectiveProviderId) +
               ' · ' +
               activeModelLabel +
-              (activeThinkingLabel ? ' · ' + activeThinkingLabel : '')
+              (activeThinkingLabel ? ' · ' + effortLabel(activeThinkingLabel) : '')
             : channelFallbackLabel
         }
         onClick={() => {
@@ -293,8 +308,19 @@ export function AgentModelPicker({
         </span>
         {activeModelLabel ? (
           <>
-            <span className={s.triggerModel}>{activeModelLabel}</span>
-            {activeThinkingLabel && <span className={s.triggerEffort}>{activeThinkingLabel}</span>}
+            <span className={s.triggerModel}>
+              {modelChars.length > 10 ? (
+                <>
+                  <span>{modelChars.slice(0, -4).join('')}</span>
+                  {modelChars.slice(-4).join('')}
+                </>
+              ) : (
+                activeModelLabel
+              )}
+            </span>
+            {activeThinkingLabel && (
+              <span className={s.triggerEffort}>{effortLabel(activeThinkingLabel)}</span>
+            )}
           </>
         ) : (
           <span className={s.triggerModel}>{channelFallbackLabel}</span>
@@ -551,7 +577,7 @@ export function AgentModelPicker({
               {thinking && (
                 <div className={s.right}>
                   <div className={s.rightHead}>
-                    <span>Thinking Level</span>
+                    <span>思考深度</span>
                     {modelOptionLabel && <small>{modelOptionLabel}</small>}
                   </div>
                   <div className={s.effortList}>
@@ -564,7 +590,7 @@ export function AgentModelPicker({
                           data-selected={selected || undefined}
                           onClick={() => void applyOption(thinking.id, opt.id)}
                         >
-                          <span className={s.rowLabel}>{opt.label}</span>
+                          <span className={s.rowLabel}>{effortLabel(opt.label)}</span>
                           {selected && (
                             <span className={s.check}>
                               <Icon icon={Tick02Icon} size={13} />

@@ -4,7 +4,7 @@ import {
   type SpeechDriverKind,
   type SpeechProfileSummary,
 } from '@linetest/contracts';
-import { isMacPlatform, type Send } from '../../shared/model';
+import { userError, isMacPlatform, type Send } from '../../shared/model';
 import {
   Badge,
   Button,
@@ -110,7 +110,7 @@ export function SpeechProfileForm({
       if (driver !== 'mcp_speech') formData.set('speed', String(speed));
       request = readSpeechProfile(formData, driver, responseMode, enabled, profile);
     } catch (err) {
-      setError(err instanceof Error ? err.message : '请检查配音设置。');
+      setError(userError(err, '请检查配音设置。'));
       return;
     }
     setSaving(true);

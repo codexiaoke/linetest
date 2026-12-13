@@ -25,7 +25,7 @@ import {
   PlusSignIcon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
-import { frameTick, type ClipView, type Send } from '../../shared/model';
+import { userError, frameTick, type ClipView, type Send } from '../../shared/model';
 import { workKey } from '../../shared/state';
 import { PermissionDock } from './PermissionDock';
 import { ChatItemView } from './ChatItemView';
@@ -717,7 +717,7 @@ function ConversationPanel({
               )}
             </div>
           )}
-          {showSuggestions && isEmptyWork && (
+          {showSuggestions && isEmptyWork && !messages.length && (
             <DirectorStart
               startDraft={(text) => {
                 hasVoiceDraft.current = false;
@@ -764,7 +764,7 @@ function ConversationPanel({
         )}
         {connection.status === 'failed' && (
           <div className={s.errorBanner} role="alert">
-            <span>{connection.message}</span>
+            <span>{userError(connection.message, '导演连接失败，请重试。')}</span>
             {canReconnect && (
               <Button size="xs" variant="subtle" onClick={reconnectAgent}>
                 重试连接
@@ -802,7 +802,7 @@ function ConversationPanel({
             item={firstPermission}
             remaining={pendingPermissions.length - 1}
             send={send}
-            allowRef={permissionButton}
+            primaryRef={permissionButton}
           />
         )}
         <div className={s.composerShell}>

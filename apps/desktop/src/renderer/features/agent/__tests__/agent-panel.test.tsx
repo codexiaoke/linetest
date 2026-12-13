@@ -295,7 +295,7 @@ it('会话配置自动归类为模型、思考深度与折叠高级项，输入�
     />,
   );
   expect(html).toContain('6.2 Astra');
-  expect(html).toContain('Xhigh');
+  expect(html).toContain('极高');
   expect(html).toContain('<h2 title="Codex">Codex</h2>');
   // 额外配置被收敛进浮层底部抽屉，不再平铺占满输入栏底部。
   expect(html).not.toContain('Auto review');
@@ -606,22 +606,30 @@ it('空作品首次聚焦，六种题材只填词并聚焦，不发送', () => {
   expect(sender).not.toHaveBeenCalled();
 });
 
-it('导入素材后保留对话，等待分析完成后显示对应入口', () => {
+it.each(['agent', 'user'] as const)('空作品有 %s 消息后移除起手引导', (role) => {
+  const base = emptyDirector();
+  const session = {
+    ...base.session,
+    messages: [{ id: 'sent', role, items: [{ kind: 'text' as const, text: '已导入录屏' }] }],
+  };
+  const { asset } = captureFixture();
+  for (const assets of [[], [asset]]) {
+    const html = renderDirector({
+      ...base,
+      session,
+      view: { ...base.view, work: { ...base.view.work, assets } },
+    });
+    expect(html).toContain('已导入录屏');
+    expect(html).not.toMatch(/会说话，就会做视频|素材已经在素材库里了|口播精剪/);
+  }
+});
+
+it('对话前导入素材，等待分析完成后显示对应入口', () => {
   const snapshot = emptyDirector();
   const { asset } = captureFixture();
   const imported = {
     ...snapshot,
     agentPermissionMode: 'auto' as const,
-    session: {
-      ...snapshot.session,
-      messages: [
-        {
-          id: 'reply',
-          role: 'agent' as const,
-          items: [{ kind: 'text' as const, text: '已导入录屏' }],
-        },
-      ],
-    },
     view: { ...snapshot.view, work: { ...snapshot.view.work, assets: [asset] } },
   };
   const html = renderDirector({
@@ -635,7 +643,6 @@ it('导入素材后保留对话，等待分析完成后显示对应入口', () =
   expect(ready).toContain('智能体权限：自动模式');
   expect(ready).not.toMatch(/自动成片|说说你想做什么/);
   expect(ready).toMatch(/<ul[^>]*><li><button[^>]*>帮我把刚导入的录屏/);
-  expect(ready).toContain('已导入录屏');
   expect(ready).toContain(PACKAGE_CAPTURE_PROMPT);
   expect(ready).not.toContain('下一步建议');
 });
@@ -1722,7 +1729,7 @@ it('仅当本轮工作记录已显示等你确认时省去待答行，保留停�
     expect(html).toContain('data-waiting="true"');
     expect(html.match(/>等你确认</g)).toHaveLength(1);
     expect(html).not.toContain('等你确认：运行命令');
-    expect(html).toContain('要在本机运行命令');
+    expect(html).toContain('导演想在你的电脑上运行：');
   }
   const answered = { status: 'answered', optionId: 'allow_once' } as const;
   const history = render([
@@ -1770,7 +1777,7 @@ it('仅最早的待答权限停在审阅条和输入框之间，点击对话行�
     />,
   );
   expect(html).toMatch(
-    /接受这张修改.*role="region" aria-label="等你确认".*要在本机运行命令.*还有 1 个.*<textarea/s,
+    /接受这张修改.*role="region" aria-label="等你确认".*导演想在你的电脑上运行：.*还有 1 个.*<textarea/s,
   );
   expect(html).not.toContain('要访问网络');
   expect(html.match(/aria-label="等你确认"/g)).toHaveLength(1);

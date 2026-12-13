@@ -508,6 +508,10 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
       requestId: form.requestId,
       answers: { size: '竖' },
     });
+    expect(items().find((i) => i.kind === 'clarification')).toMatchObject({
+      status: 'answered',
+      selectedLabels: ['竖'],
+    });
     await prompt;
     await send({ type: 'set_session_config', id: 'model', value: 'b' });
     expect(host.getSnapshot().session.configOptions[0]?.value).toBe('b');

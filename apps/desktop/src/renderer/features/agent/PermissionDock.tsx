@@ -6,33 +6,32 @@ import { permissionResponse, type Permission } from './card-responses';
 import { optionText, permissionDisplay } from './permission-display';
 import s from './PermissionDock.module.css';
 
-const WHY = 'Linetest 的剪辑用不到本机命令，拿不准就拒绝。';
+const WHY = '导演自带的工具要在你电脑上执行操作，Linetest 不会替你决定，由你来允许或拒绝。';
 
 /** 摘要宽度随面板变化。只在收起时测量，避免换行后误判为不再截断。 */
-function Command({ summary, description }: { summary: string; description: string }) {
+function Command({ command }: { command: string }) {
   const code = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
-  const multiline = description.includes('\n');
   useLayoutEffect(() => {
     const el = code.current;
-    if (!el || expanded || multiline) return;
-    const measure = () => setClipped(el.scrollWidth > el.clientWidth);
+    if (!el || expanded) return;
+    const measure = () => setClipped(el.scrollHeight > el.clientHeight + 1);
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [summary, expanded, multiline]);
-  const expandable = multiline || clipped;
+  }, [command, expanded]);
   return (
     <Button
       className={s.command}
-      disabled={!expandable}
-      aria-expanded={expandable ? expanded : undefined}
+      disabled={!clipped}
+      title={clipped ? (expanded ? '收起命令' : '展开命令') : undefined}
+      aria-expanded={clipped ? expanded : undefined}
       onClick={() => setExpanded(!expanded)}
     >
-      <code ref={code}>{expanded ? description : summary}</code>
-      {expandable && <Icon icon={ArrowRight01Icon} size={12} />}
+      <code ref={code}>{command}</code>
+      {clipped && <Icon icon={ArrowRight01Icon} size={12} />}
     </Button>
   );
 }
@@ -42,14 +41,15 @@ export function PermissionDock({
   item,
   remaining,
   send,
-  allowRef,
+  primaryRef,
 }: {
   item: Permission;
   remaining: number;
   send: Send;
-  allowRef?: Ref<HTMLButtonElement>;
+  primaryRef?: Ref<HTMLButtonElement>;
 }) {
-  const { title, summary } = permissionDisplay(item);
+  const [explain, setExplain] = useState(false);
+  const { title, heading, command, cwd, paths, warning } = permissionDisplay(item);
   const allow = item.options.find((option) => optionText(option) === '允许这一次');
   const reject = item.options.find((option) => optionText(option) === '拒绝');
   const secondary = item.options.filter((option) => option !== allow && option !== reject);
@@ -61,21 +61,31 @@ export function PermissionDock({
           {title}
         </strong>
         {remaining > 0 && <span>还有 {remaining} 个</span>}
-        <span role="note" title={WHY} aria-label={WHY}>
+        <Button size="xs" aria-expanded={explain} onClick={() => setExplain(!explain)}>
           为什么问我
-        </span>
+        </Button>
       </div>
-      <Command summary={summary} description={item.description} />
+      {explain && <small>{WHY}</small>}
+      <div className={s.details}>
+        {heading && <div>{heading}</div>}
+        {command && <Command command={command} />}
+        {warning && <strong>{warning}</strong>}
+        {cwd && <div>{cwd}</div>}
+        {paths.map((path) => (
+          <div key={path}>{path}</div>
+        ))}
+      </div>
       <div className={s.actions}>
         <Button
-          variant="subtle"
+          ref={warning ? primaryRef : undefined}
+          variant={warning ? 'primary' : 'subtle'}
           onClick={() => void send(permissionResponse(item, reject?.id ?? null))}
         >
           拒绝
         </Button>
         <Button
-          ref={allowRef}
-          variant="primary"
+          ref={warning ? undefined : primaryRef}
+          variant={warning ? 'subtle' : 'primary'}
           disabled={!allow}
           onClick={() => allow && void send(permissionResponse(item, allow.id))}
         >
@@ -90,7 +100,9 @@ export function PermissionDock({
               size="xs"
               onClick={() => void send(permissionResponse(item, option.id))}
             >
-              {optionText(option) ?? option.label}
+              {option.id === 'cancel' && reject?.id === 'decline'
+                ? '拒绝并结束本轮'
+                : (optionText(option) ?? option.label)}
             </Button>
           ))}
         </div>

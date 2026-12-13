@@ -70,7 +70,7 @@ export function PreviewMonitor({
     [view.work.tracks, audition],
   );
   useAudioPlayback(
-    preparation?.work === view.work ? preparation.scene : null,
+    preparation?.scene ?? null,
     view.work.assets,
     tracks,
     view.work.audioMix,

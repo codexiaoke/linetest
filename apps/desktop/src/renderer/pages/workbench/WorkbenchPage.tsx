@@ -234,6 +234,7 @@ export function WorkbenchPage({
         closePrompter={() => update({ prompterOpen: false })}
       />
       <TimelinePanel
+        hasMessages={snapshot.session.messages.length > 0}
         audition={audition}
         toggleAudition={toggleAudition}
         view={view}

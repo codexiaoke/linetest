@@ -221,6 +221,7 @@ interface HostOptions {
   configDir?: string;
   builtinDisclosureAccepted?: () => boolean;
   permissionMode?: () => AgentPermissionMode;
+  redactSecrets?: (text: string) => string;
   log: SessionLog;
   referenceSource: () => ReferenceSource;
   policy: AcpPolicy;
@@ -264,7 +265,10 @@ export class AcpHostManager {
   private selection: CanvasSelectionContext | undefined;
   private readonly nativeWrites = new Map<string, string[]>();
   constructor(private readonly host: HostOptions) {
-    this.interactions = new AcpInteractions(host.log);
+    this.interactions = new AcpInteractions(host.log, (value) => {
+      const safe = redactBuiltinText(value, host.builtinDirector?.apiKey);
+      return host.redactSecrets?.(safe) ?? safe;
+    });
   }
   private assertSession(id: string) {
     if (this.lifetime.signal.aborted || !this.sessionId || this.sessionId !== id)

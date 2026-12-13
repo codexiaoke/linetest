@@ -1,3 +1,4 @@
+import { userError } from '../../shared/model';
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { AssetRecord } from '@linetest/contracts';
 import { AssetReaderContext, AudioPreviewBridgeContext } from '../../shared/state';
@@ -79,7 +80,7 @@ export function useAudioPreview() {
     } catch (error) {
       if (active.current !== request) return;
       active.current = null;
-      const detail = error instanceof Error ? error.message : String(error);
+      const detail = userError(error);
       setState({ status: 'idle', error: '无法试听：' + detail });
     }
   }

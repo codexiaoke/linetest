@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { createContext, useContext, useLayoutEffect, useMemo, useState } from 'react';
 import type {
   AspectRatio,
   DesktopBridgeApi,
@@ -105,7 +105,7 @@ export function useCustomSceneSources(
     return out;
   }, [bridge, paths]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const list: string[] = JSON.parse(signature);
     if (!bridge || !list.length || syncSources) return;
     let active = true;

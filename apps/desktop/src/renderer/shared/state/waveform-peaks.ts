@@ -15,7 +15,7 @@ export function audioPeaks(audio: AudioBuffer) {
       peaks[bar] = Math.max(peaks[bar] ?? 0, Math.abs(samples[i] ?? 0));
     }
   }
-  return normalized(peaks);
+  return { peaks: normalized(peaks), durationSeconds: audio.duration };
 }
 
 /** 系统配音为交错的 PCM16 WAV，可直接取峰；其他编码交给浏览器媒体解码器。 */
@@ -23,7 +23,8 @@ export function pcm16Peaks(bytes: ArrayBuffer) {
   const view = new DataView(bytes);
   if (view.byteLength < 12 || view.getUint32(0) !== 0x52494646 || view.getUint32(8) !== 0x57415645)
     return;
-  let stride = 0;
+  let stride = 0,
+    sampleRate = 0;
   for (let i = 12; i + 8 <= view.byteLength;) {
     const tag = view.getUint32(i),
       size = view.getUint32(i + 4, true),
@@ -31,8 +32,9 @@ export function pcm16Peaks(bytes: ArrayBuffer) {
     if (start + size > view.byteLength) return;
     if (tag === 0x666d7420 && size >= 16) {
       if (view.getUint16(start, true) !== 1 || view.getUint16(start + 14, true) !== 16) return;
+      sampleRate = view.getUint32(start + 4, true);
       stride = view.getUint16(start + 12, true);
-      if (!stride || stride !== 2 * view.getUint16(start + 2, true)) return;
+      if (!sampleRate || !stride || stride !== 2 * view.getUint16(start + 2, true)) return;
     }
     if (tag === 0x64617461 && stride && size >= stride) {
       const peaks = Array<number>(BARS).fill(0);
@@ -46,7 +48,7 @@ export function pcm16Peaks(bytes: ArrayBuffer) {
           );
         }
       }
-      return normalized(peaks);
+      return { peaks: normalized(peaks), durationSeconds: frames / sampleRate };
     }
     i = start + size + (size % 2);
   }

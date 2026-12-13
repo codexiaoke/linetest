@@ -43,7 +43,7 @@ function dock(patch: Partial<Permission>) {
 }
 
 it.each([
-  ['execute', '要在本机运行命令', '运行命令'],
+  ['execute', '导演想在你的电脑上运行：', '运行命令'],
   ['edit', '要改动文件', '改动文件'],
   ['delete', '要改动文件', '改动文件'],
   ['move', '要改动文件', '改动文件'],
@@ -53,9 +53,6 @@ it.each([
   const { html } = dock({ toolKind });
   expect(html).toContain(title);
   expect(html).toContain('查看视频');
-  const hint = 'Linetest 的剪辑用不到本机命令，拿不准就拒绝。';
-  expect(html).toContain('title="' + hint + '"');
-  expect(html).toContain('aria-label="' + hint + '"');
   expect(html).toContain('>为什么问我<');
   const row = render({ toolKind });
   expect(row).toContain('等你确认：' + phrase);
@@ -63,11 +60,11 @@ it.each([
 });
 
 it('旧卡从首行推断类型，单行未截断的命令不显示展开箭头', () => {
-  expect(dock({}).html).toContain('要在本机运行命令');
+  expect(dock({}).html).toContain('导演想在你的电脑上运行：');
   expect(dock({}).html).toContain('aria-expanded="false"');
   const { html } = dock({ toolKind: 'execute', description: 'echo ok' });
   expect(html).toContain('>echo ok</code>');
-  expect(html).not.toContain('aria-expanded');
+  expect(html).not.toContain('展开命令');
   expect(html.match(/<svg/g)).toHaveLength(1);
 });
 
@@ -142,4 +139,24 @@ it('没有拒绝项时发 null，不能把总是允许当作单次授权', () =>
     requestId: item.requestId,
     optionId: null,
   });
+});
+
+it('Codex 两种拒绝意图分别回传原始选项，缺命令提示并优先拒绝', () => {
+  const { html, click, send } = dock({
+    description: 'execute',
+    options: [
+      { id: 'allow_once', label: 'Allow' },
+      { id: 'decline', label: 'No, continue without running it' },
+      { id: 'cancel', label: 'Cancel' },
+    ],
+  });
+  expect(html).not.toMatch(/execute|No, continue/);
+  expect(html).toContain('导演没有说明要运行什么，建议拒绝。');
+  expect(html).toMatch(/data-variant="primary"[^>]*>拒绝</);
+  click('拒绝');
+  click('拒绝并结束本轮');
+  expect(send.mock.calls.map(([req]) => req)).toMatchObject([
+    { optionId: 'decline' },
+    { optionId: 'cancel' },
+  ]);
 });

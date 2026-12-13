@@ -100,6 +100,15 @@ export const PermissionCardSchema = z
     toolKind: z.string().optional(),
     toolCallId: IdSchema.optional(),
     description: IdSchema,
+    // 仅供展示的脱敏摘要。不保存原始参数、文件内容，也不参与授权决策。
+    details: z
+      .strictObject({
+        title: IdSchema.optional(),
+        command: IdSchema.optional(),
+        cwd: IdSchema.optional(),
+        paths: z.array(IdSchema),
+      })
+      .optional(),
     options,
     response: z.discriminatedUnion('status', [
       z.strictObject({ status: z.literal('pending') }),
@@ -144,6 +153,8 @@ export const ClarificationCardSchema = z.strictObject({
     .min(1)
     .refine((items) => new Set(items.map((item) => item.id)).size === items.length),
   status: z.enum(['pending', 'answered', 'cancelled']),
+  // 旧卡只有状态。新卡仅保留选中的标签，补充文本不进入历史。
+  selectedLabels: z.array(IdSchema).optional(),
 });
 /** 导演工具和持久化请求卡共用的字段。云端同意逐项回传引用，不能超过单轮引用上限。 */
 export const UserRequestFields = {

@@ -183,7 +183,9 @@ export function useSceneFrame(
     if (result && 'error' in result) report(result.error);
   }, [result, report]);
   // 视频 seek、自定义源码或 Canvas 2D / Three.js 首帧渲染期间保留同一场景最后一张完整画面，避免闪空或黑屏。
-  const waiting = measuring || media.pending || customScenesPending || surface.pending;
+  // 新投影准备中只保留上一帧成图，不能用新作品重新求值旧场景。null 表示已失败，结束等待。
+  const waiting =
+    scene === undefined || measuring || media.pending || customScenesPending || surface.pending;
   const rendered = result && 'svg' in result ? result : undefined;
   const previous = useRef<
     { scene: typeof scene; rendered: NonNullable<typeof rendered> } | undefined

@@ -1,3 +1,4 @@
+import { userError } from '../../shared/model';
 import { useContext, useEffect, useState } from 'react';
 import type { AssetAnalysisStatus, AssetUnderstandingDetail } from '@linetest/contracts';
 import { AssetUnderstandingContext } from '../../shared/state';
@@ -20,8 +21,7 @@ export function useAssetUnderstanding(
         if (active) setResult({ detail });
       },
       (error: unknown) => {
-        if (active)
-          setResult({ error: error instanceof Error ? error.message : '素材理解缓存不可用' });
+        if (active) setResult({ error: userError(error, '暂时无法查看分析结果，请重试。') });
       },
     );
     return () => {

@@ -61,7 +61,7 @@ export function AssetAnalysisBadge({
         : transcriptLabels[transcriptStatus];
     const prefix =
       asset.kind === 'video' && transcriptStatus !== 'not_applicable'
-        ? analysis.shotCount + ' 个镜头 · '
+        ? analysis.shotCount + ' 镜头 · '
         : '';
     content = (
       <Button

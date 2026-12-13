@@ -25,7 +25,14 @@ export function permissionDisplay(item: Permission) {
   const missing = kind === 'execute' && (!command || generic(command));
   const label = details?.title;
   const heading = label && label !== command && !generic(label) ? label : undefined;
-  const warning = missing ? '导演没有说明要运行什么，建议拒绝。' : undefined;
+  // 只在待决定时给建议；已处理的卡不再提示“建议拒绝”。
+  const pending = item.response.status === 'pending';
+  const warning =
+    missing && pending
+      ? '导演没有说明要运行什么，建议拒绝。'
+      : missing
+        ? '未说明内容的命令'
+        : undefined;
   const paths = details?.paths.map((path) => '涉及文件：' + path) ?? [];
   const cwd = details?.cwd && '在：' + details.cwd;
   const lines = [heading, missing ? undefined : command, warning, cwd, ...paths].filter(Boolean);

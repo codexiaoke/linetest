@@ -84,11 +84,11 @@ it.each([
   ['failed', '转写失败'],
 ] as const)('完成状态 %s 按素材类型显示数量', (transcriptStatus, label) => {
   expect(badge({ ...done, transcriptStatus }).html).toContain(
-    (transcriptStatus === 'not_applicable' ? '' : '2 个镜头 · ') + label,
+    (transcriptStatus === 'not_applicable' ? '' : '2 镜头 · ') + label,
   );
   const { html } = badge({ ...done, transcriptStatus }, audio);
   expect(html).toContain(label);
-  expect(html).not.toContain('个镜头');
+  expect(html).not.toContain(' 镜头 · ');
 });
 
 it.each(['failed', 'unsupported'] as const)('分析 %s 保留原文并按登记 ID 重试', (status) => {
@@ -214,7 +214,7 @@ it.each(['dark', 'light'])('%s 主题镜头有问题才显示角标，合并可�
 
 it('补算质量失败仍可展开详情并单独重试', () => {
   const { html, click, send } = badge({ ...done, error: '无法分析画面质量' });
-  expect(html).toContain('2 个镜头 · 1 句');
+  expect(html).toContain('2 镜头 · 1 句');
   expect(html).toContain('无法分析画面质量');
   click('重试');
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'retry_asset_analysis', assetId: video.id });

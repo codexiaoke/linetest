@@ -90,6 +90,8 @@ export function ResourcePanel({
 }: ResourcePanelProps & { collapsed: boolean; onToggleCollapse: () => void }) {
   const [tab, setTab] = useState<ResourceGroup>(CREATIVE_GROUPS[0]);
   const [dragging, setDragging] = useState(false);
+  // 仅隐藏用户已看过的这一条导入提示，不改主进程快照。
+  const [dismissedNotice, setDismissedNotice] = useState<string>();
   const drawer = useRef<HTMLDivElement>(null);
   const { send } = props;
   useEffect(() => {
@@ -185,9 +187,17 @@ export function ResourcePanel({
             <Icon icon={PanelLeftCloseIcon} size={14} />
           </Button>
         </header>
-        {props.importNotice && (
+        {props.importNotice && props.importNotice !== dismissedNotice && (
           <div role="status" className={s.notice}>
-            {props.importNotice}
+            <span>{props.importNotice}</span>
+            <Button
+              size="xs"
+              variant="ghost"
+              aria-label="关闭提示"
+              onClick={() => setDismissedNotice(props.importNotice)}
+            >
+              知道了
+            </Button>
           </div>
         )}
         <div key={tab.name} className={s.resourceBody}>

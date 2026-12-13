@@ -80,7 +80,12 @@ export function ExportPreflightSummary({
       {issues.length > 0 && (
         <ul className={styles.issueList}>
           {issues.map((issue, idx) => (
-            <li key={idx} data-severity={issue.severity} data-category={issue.category}>
+            <li
+              key={idx}
+              data-severity={issue.severity}
+              data-category={issue.category}
+              data-disclosure={issue.fileNames ? '' : undefined}
+            >
               {issue.fileNames ? (
                 <Disclosure title={issue.message}>
                   {issue.fileNames.map((name, index) => (

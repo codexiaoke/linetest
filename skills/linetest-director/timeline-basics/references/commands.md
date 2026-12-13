@@ -82,6 +82,11 @@
 - 变速（不是 1 倍）、倒放、定格和循环播放的视频没有原声。
 - 工具结果里的 `originalAudioWarnings` 列出没能带上原声的视频和原因（没有音轨、解码失败等），要如实转告用户。
 
+## 录屏点击推近（`media` 的 `autoZoom`）
+
+- 用 `add_clip` 新建录屏片段时，宿主按点击记录自动补推近，结果里 `autoZoomClicks` 是补上的处数。不要自动推近就在采用的候选 `payload` 里写 `"autoZoom": false`。这个字段只在新建片段时有效，不会存进作品。
+- `add_take` 不能写 `autoZoom`，也不会自动推近（结果里 `autoZoomSkipped: "existing_clip"`）。定格和循环播放的片段同样不补。
+
 ## 位置（`set_transform` 的 `transform`）
 
 `{ x, y, width, height, rotationDegrees, opacity, blendMode, fit }`。位置和宽高按画幅比例表示，`0, 0, 1, 1` 即铺满全屏。`fit` 为 `contain` / `cover` / `blur_background`，`blendMode` 通常用 `normal`。竖屏单独调整时传 `aspectRatio: "9:16"`，不会影响横屏。

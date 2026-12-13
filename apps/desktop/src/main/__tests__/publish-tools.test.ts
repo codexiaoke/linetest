@@ -21,6 +21,7 @@ import { sliceAudioInputsForWindow } from '../media-exporter.js';
 import { planCutExport, positionCutAudio } from '../cut-export.js';
 import type { WorkbenchHostController } from '../workbench-controller.js';
 import {
+  acceptCardRequest,
   acceptEdit,
   callDirector,
   currentWork,
@@ -56,7 +57,7 @@ it('清单从待审到按卡撤销，保留独立版本，拦截后来改过同�
     await expect(
       callDirector(host, 'export', { kind: 'subtitles', cutId: cut.id }),
     ).rejects.toThrow('找不到精华版');
-    await host.dispatch({ type: 'review_card', cardId: first.cardId, action: 'accept' });
+    await host.dispatch(acceptCardRequest(host, first.cardId));
     expect(currentWork(host)).toEqual({ ...before, cuts: [cut] });
     const outline = VideoToolSchemas.get_work_outline.output.parse(
       await callDirector(host, 'get_work_outline', {}),
@@ -96,9 +97,7 @@ it('两张卡并发新建同一版本时，旧卡不能变成未经重新确认�
     );
     const newer = { ...cut, title: '后来的版本' };
     await edit(host, { type: 'set_cut', cut: newer });
-    await expect(
-      host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' }),
-    ).rejects.toThrow('精华版');
+    await expect(host.dispatch(acceptCardRequest(host, card.cardId))).rejects.toThrow('精华版');
     expect(currentWork(host).cuts).toEqual([newer]);
   });
 });
@@ -126,7 +125,7 @@ it('待审精华版的局部视频预览和正式导出均传递清单与画幅�
         cutId: 'short',
         clipWindow: { startFrame: 10, endFrame: 50 },
       });
-      await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+      await host.dispatch(acceptCardRequest(host, card.cardId));
       await callDirector(host, 'export', { kind: 'video', cutId: cut.id });
       expect(jobs[1]).toMatchObject({ cutId: 'short', aspectRatio: '9:16' });
       for (const format of ['srt', 'vtt']) {

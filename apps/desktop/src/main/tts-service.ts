@@ -61,6 +61,7 @@ export type NarrationSynthesizer = (
 /** 重配可指定本机配置档、读音和候选策略，排时由调用方规划后与配音一起提交。 */
 export interface GenerateNarrationOptions {
   voice?: string | undefined;
+  profileId?: string | undefined;
   profile?: SpeechProfile;
   speed?: number;
   keepPreviousTake?: boolean;
@@ -73,6 +74,36 @@ export interface GenerateNarrationOptions {
   sentenceTimeoutMs?: number;
   /** 每完成一个自然句后的回调，用于推进看门狗进度或心跳。 */
   onSentenceComplete?: () => void;
+}
+
+// 显式指定的音色和语速覆盖配置档默认值。索引只存指纹，不保存启动参数或凭据。
+export function narrationSettingsHash(
+  profile: SpeechProfile | undefined,
+  overrides: { voiceOverrideHash?: string | undefined; speedOverride?: number | undefined },
+) {
+  return sha256(
+    JSON.stringify([
+      profile && { ...profile, name: undefined, voice: undefined, speed: undefined },
+      overrides.voiceOverrideHash ?? sha256(profile?.voice ?? ''),
+      profile?.driver === 'mcp_speech' ? undefined : (overrides.speedOverride ?? profile?.speed),
+    ]),
+  );
+}
+
+function generationBaseline(options: GenerateNarrationOptions, work: WorkDocument) {
+  const overrides = {
+    voiceOverrideHash: options.voice === undefined ? undefined : sha256(options.voice),
+    speedOverride: options.speed,
+  };
+  return {
+    profileId: options.profileId,
+    ...overrides,
+    settingsHash: narrationSettingsHash(options.profile, overrides),
+    usesWorkDictionary: options.pronunciationDict === undefined,
+    dictionaryHash: sha256(
+      JSON.stringify(options.pronunciationDict ?? work.pronunciationDict ?? []),
+    ),
+  };
 }
 
 const defaultProfile: SpeechProfile = {
@@ -934,6 +965,8 @@ export async function synthesizeNarrationDraft(
     };
   }
 
+  base.assertCanGenerate();
+  const generation = generationBaseline(options, work);
   const { bytes, durationTicks, words } = await assembleNarration(
     directory,
     text,
@@ -954,6 +987,7 @@ export async function synthesizeNarrationDraft(
   });
   const card = editor.propose(proposal, {
     narrationClipIds: [clipId],
+    generation,
     audioDrafts: new Map([[assetId, bytes]]),
     base,
     supersedesCardId: options.supersedesCardId,
@@ -1036,6 +1070,7 @@ export async function batchSynthesizeNarrationDraft(
 
   let draft = work;
   const audioDrafts = new Map<string, Buffer>();
+  const generation = generationBaseline(input, work);
   const batchId = randomUUID();
   const commands: WorkCommand[] = [];
   const durations = new Map<string, number>();
@@ -1046,6 +1081,7 @@ export async function batchSynthesizeNarrationDraft(
     if (!entry) continue;
     const { clip: target } = entry;
     input.signal?.throwIfAborted();
+    base.assertCanGenerate();
     const { clip, take, payload } = narrationTarget(draft, target.id);
     let assembled: Awaited<ReturnType<typeof assembleNarration>>;
     try {
@@ -1153,6 +1189,7 @@ export async function batchSynthesizeNarrationDraft(
   assertNarrationAnchorsPreserved(domain, work, draft, new Set(synthesizedClipIds));
   const card = editor.propose(proposal, {
     narrationClipIds: synthesizedClipIds,
+    generation,
     audioDrafts,
     base,
     supersedesCardId: input.supersedesCardId,

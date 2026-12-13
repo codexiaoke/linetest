@@ -67,9 +67,23 @@ const videoVoiceSchema = z.strictObject({
 });
 export type VideoVoice = z.infer<typeof videoVoiceSchema>;
 
+// 不改表结构。旧卡缺少生成基线时仍可读取和撤回，不能补猜当时的词典与音色。
 const cardConditionsSchema = z.strictObject({
+  anchors: z
+    .array(z.strictObject({ clipId: z.string(), targetClipId: z.string(), cueId: z.string() }))
+    .optional(),
   narration: z
     .strictObject({
+      generation: z
+        .strictObject({
+          dictionaryHash: z.hash('sha256'),
+          usesWorkDictionary: z.boolean(),
+          profileId: z.string().optional(),
+          voiceOverrideHash: z.hash('sha256').optional(),
+          speedOverride: z.number().optional(),
+          settingsHash: z.hash('sha256'),
+        })
+        .optional(),
       targets: z.array(
         z.strictObject({
           clipId: z.string(),
@@ -324,7 +338,7 @@ export class WorkIndexDb {
     this.db.prepare('DELETE FROM card_conditions WHERE card_id=?').run(cardId);
   }
   /** 先确定审阅或会话状态，再移除没有其他待审卡持有的暂存文件。 */
-  releaseCardFiles(cards: ModificationCard[]) {
+  releaseCardFiles(cards: ModificationCard[], reviewedDrafts?: readonly string[]) {
     if (!cards.length) return;
     const remaining = this.pendingCards();
     const audio = new Set(remaining.flatMap((card) => [...cardAudioIds(card)]));
@@ -336,12 +350,16 @@ export class WorkIndexDb {
         console.error('清理待审文件失败', error);
       }
     }
+    const drafts = reviewedDrafts ?? cards.flatMap((card) => [...cardAudioIds(card)]);
+    for (const id of drafts) {
+      const path = pendingAudioPath(id);
+      if (!path || audio.has(id)) continue;
+      const remove = () => rmSync(workPath(this.directory, path), { force: true });
+      // 审阅日志必须等草稿实际回收后再清除。失败交给重开恢复，不吞掉文件系统错误。
+      if (reviewedDrafts) remove();
+      else cleanup(remove);
+    }
     for (const card of cards) {
-      for (const id of cardAudioIds(card)) {
-        const path = pendingAudioPath(id);
-        if (path && !audio.has(id))
-          cleanup(() => rmSync(workPath(this.directory, path), { force: true }));
-      }
       if (card.status !== 'accepted' && card.stagingScenePaths.length) {
         const frozen = this.stagedSnapshots(card.cardId);
         if (frozen !== undefined) {

@@ -428,7 +428,8 @@ export function ModificationCardView({
           size="sm"
           variant="subtle"
           className={preview ? m.previewActive : undefined}
-          disabled={blocked}
+          disabled={blocked || !!card.previewBlockedReason}
+          title={card.previewBlockedReason}
           onClick={() =>
             void send({
               type: 'review_card',
@@ -456,7 +457,12 @@ export function ModificationCardView({
           disabled={(!requiredId && blocked) || batchAccepting}
           onClick={() => {
             if (!requiredId)
-              return void send({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+              return void send({
+                type: 'review_card',
+                cardId: card.cardId,
+                action: 'accept',
+                reviewVersion: card.reviewVersion,
+              });
             const target = document.getElementById('plan-member-' + requiredId);
             target?.focus();
             target?.scrollIntoView({ block: 'nearest' });

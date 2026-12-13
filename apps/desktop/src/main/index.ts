@@ -341,7 +341,6 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:preview-audio-preset');
   ipcMain.removeHandler('workbench:custom-scene');
   ipcMain.removeHandler('workbench:custom-scene-source');
-  ipcMain.removeHandler('workbench:custom-scene-save');
   ipcMain.removeHandler('workbench:preflight-export');
   ipcMain.removeHandler('workbench:capture-windows');
   ipcMain.removeHandler('workbench:capture-events');
@@ -558,13 +557,6 @@ if (!app.requestSingleInstanceLock()) {
         authorize(event);
         return host.readCustomSceneSource(raw);
       });
-      ipcMain.handle(
-        'workbench:custom-scene-save',
-        (event, rawPath: unknown, rawSource: unknown) => {
-          authorize(event);
-          return host.saveCustomSceneSource(rawPath, rawSource);
-        },
-      );
       ipcMain.handle('workbench:preflight-export', (event, raw: unknown) => {
         authorize(event);
         return host.preflightExport(raw);

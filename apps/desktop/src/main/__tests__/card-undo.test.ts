@@ -3,6 +3,7 @@ import { formatShortCardId, VideoToolSchemas } from '@linetest/contracts';
 import { buildCompactMcpToolResult } from '../../acp-bridge/compact-tools.js';
 import type { WorkbenchHostController } from '../workbench-controller.js';
 import {
+  reviewVersion,
   applyFixture,
   callDirector,
   currentWork,
@@ -16,7 +17,12 @@ function harness(host: WorkbenchHostController) {
       await callDirector(host, 'propose_timeline_edit', { summary: '修订台词', commands }),
     );
   const review = (cardId: string, action: 'undo' | 'accept' | 'reject' | 'preview' = 'accept') =>
-    host.dispatch({ type: 'review_card', cardId, action });
+    host.dispatch({
+      type: 'review_card',
+      cardId,
+      action,
+      reviewVersion: reviewVersion(host, cardId),
+    });
   const accept = async (...commands: unknown[]) => {
     const { card } = await edit(...commands);
     await review(card.cardId);

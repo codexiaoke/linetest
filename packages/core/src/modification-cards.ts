@@ -492,3 +492,28 @@ export function pendingPlanCards(cards: readonly ModificationCard[], planId: str
 export function blockedProposalDraft(work: WorkDocument, proposal: EditProposal) {
   return inspectProposal(work, proposal, true).draft;
 }
+
+/** 仅记录制卡时实际可解析的引用，既有的无效挂靠仍遵循原来的告警与回退规则。 */
+export function resolvedCardAnchors(work: WorkDocument, card: EditProposal) {
+  const owners = new Set(
+    card.commands.flatMap((c) =>
+      c.type === 'add_clip' ? [c.clip.id] : 'clipId' in c ? [c.clipId] : [],
+    ),
+  );
+  const clips = new Map(work.tracks.flatMap((t) => t.clips.map((c) => [c.id, c] as const)));
+  const invalid = new Set(resolveTimeline(work).unresolved.map((c) => c.clipId));
+  const references = [];
+  for (const clipId of owners) {
+    const clip = clips.get(clipId);
+    if (!clip) continue;
+    for (const {
+      anchor: { targetClipId, cueId },
+      elementId,
+    } of clipAnchors(clip)) {
+      const target = clips.get(targetClipId);
+      if (!target || invalid.has(targetClipId) || (!elementId && invalid.has(clipId))) continue;
+      if (cueOffset(target, cueId) !== undefined) references.push({ clipId, targetClipId, cueId });
+    }
+  }
+  return references;
+}

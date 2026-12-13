@@ -28,6 +28,7 @@ export async function proposeTalkingHeadCutTool(
     );
   const mediaSession = services.mediaSession;
   if (!mediaSession) throw new Error('作品媒体会话未就绪');
+  ctx.base.assertCanGenerate();
   const extracted = await awaitToolJob(
     ctx,
     ctx.queue.enqueue({ kind: 'prepare', title: '抽取口播原声' }, (signal) =>

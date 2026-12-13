@@ -1,4 +1,4 @@
-import { applyFixture, acceptEdit } from './media-fixtures.js';
+import { acceptCardRequest, applyFixture, acceptEdit } from './media-fixtures.js';
 import {
   mkdtempSync,
   readdirSync,
@@ -469,7 +469,7 @@ await app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(pr
         ).toBe(120_000);
         expect(voice(host, '第二句').range.startTick).toBe(150_000);
         expect(readFileSync(manifest, 'utf8')).toBe(before);
-        await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+        await host.dispatch(acceptCardRequest(host, card.cardId));
         expect(opened(host.getSnapshot()).work.assets).toMatchObject([
           { id: audioAssetId, licenseStatus: 'owned' },
         ]);

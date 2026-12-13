@@ -57,7 +57,7 @@ import {
   makeAnalysisVideo,
   testFfmpeg,
 } from './asset-analysis-fixtures.js';
-import { applyFixture, tone } from './media-fixtures.js';
+import { reviewVersion, applyFixture, tone } from './media-fixtures.js';
 import { narrationPcm } from '../wav.js';
 import { parseJpegDimensions } from '../media-analysis/keyframe-extractor.js';
 import { SpeechRecognitionService } from '../speech-recognition.js';
@@ -270,7 +270,12 @@ async function openWork(
   const manifest = () => readFileSync(join(directory, 'linetest.json'), 'utf8');
   const work = () => WorkDocumentSchema.parse(JSON.parse(manifest()));
   const review = (cardId: string, action: 'accept' | 'preview' | 'reject') =>
-    host.dispatch({ type: 'review_card', cardId, action });
+    host.dispatch({
+      type: 'review_card',
+      cardId,
+      action,
+      reviewVersion: reviewVersion(host, cardId),
+    });
   const command = async (commands: WorkCommand | WorkCommand[]) => {
     for (const command of Array.isArray(commands) ? commands : [commands])
       applyFixture(host, command);

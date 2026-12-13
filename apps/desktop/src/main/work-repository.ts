@@ -1,5 +1,19 @@
-import { randomUUID } from 'node:crypto';
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  openSync,
+  readSync,
+  unlinkSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+} from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { z } from 'zod';
 import {
   StagingScenePathSchema,
@@ -31,9 +45,9 @@ import {
   SceneFileIdentitySchema,
 } from './scene-files.js';
 import { workPath } from './acp-policy.js';
-import { checkPlanCard } from './card-plans.js';
+import { checkPlanCard, sessionCards } from './card-plans.js';
 import { acquireWorkLock } from './work-lock.js';
-import { WorkIndexDb } from './work-index-db.js';
+import { WorkIndexDb, cardAudioIds, pendingAudioPath } from './work-index-db.js';
 
 const snapshotSchema = z.strictObject({ entry: WorkSnapshotEntrySchema, work: WorkDocumentSchema });
 const directories = [
@@ -46,7 +60,106 @@ const directories = [
 function prepareDirectories(root: string) {
   for (const name of directories) mkdirSync(workPath(root, name), { recursive: true });
 }
+// 恢复日志也只能指向宿主按摘要派生的三类正式 WAV，不能把任意相对路径变成清理目标。
+const archiveSchema = fileIdentitySchema
+  .extend({
+    name: z.string(),
+    sha256: z.hash('sha256'),
+    created: z.boolean(),
+    size: z.int().nonnegative(),
+  })
+  .refine((file) =>
+    [
+      'assets/tts-' + file.sha256.slice(0, 12) + '.wav',
+      'assets/voice-extract-' + file.sha256.slice(0, 12) + '.wav',
+      'assets/generated/audio-package-' + file.sha256 + '.wav',
+    ].includes(file.name),
+  );
+type AudioArchive = z.infer<typeof archiveSchema>;
+
+/** 从本次预检的卡取草稿 ID。转正后命令可能已换成去重后的正式素材 ID。 */
+export interface ReviewAudio {
+  archives: AudioArchive[];
+  drafts: string[];
+}
+
+/** 记录独占创建或复用的归档，回滚不动复用文件。 */
+export function audioIdentity(
+  directory: string,
+  name: string,
+  digest: string,
+  created: boolean,
+): AudioArchive {
+  const stat = lstatSync(workPath(directory, name), { bigint: true });
+  if (!stat.isFile() || stat.nlink !== 1n) throw new Error('音频归档必须是独立的普通文件');
+  return archiveSchema.parse({
+    name,
+    sha256: digest,
+    created,
+    device: String(stat.dev),
+    inode: String(stat.ino),
+    size: Number(stat.size),
+  });
+}
+
+// 在同一文件句柄上分块验摘要，避免为大段原声再分配整片缓冲区。
+function matchesAudio(path: string, file: AudioArchive) {
+  if (!matchesFile(path, file)) return false;
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    const stat = fstatSync(fd, { bigint: true });
+    if (
+      !stat.isFile() ||
+      String(stat.dev) !== file.device ||
+      String(stat.ino) !== file.inode ||
+      stat.nlink !== 1n ||
+      Number(stat.size) !== file.size
+    )
+      return false;
+    const hash = createHash('sha256');
+    const buffer = Buffer.allocUnsafe(Math.min(file.size, 1024 * 1024));
+    for (let offset = 0; offset < file.size;) {
+      const count = readSync(fd, buffer, 0, Math.min(file.size - offset, buffer.length), null);
+      if (!count) return false;
+      hash.update(buffer.subarray(0, count));
+      offset += count;
+    }
+    return (
+      hash.digest('hex') === file.sha256 &&
+      fstatSync(fd).size === file.size &&
+      matchesFile(path, file)
+    );
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** 提交前复核全部归档。清单尚未提交时只回收本批创建、物理身份和内容仍一致的文件。 */
+export function settleAudio(
+  directory: string,
+  archives: readonly AudioArchive[],
+  rollback: boolean,
+) {
+  for (const file of archives) {
+    if (rollback && !file.created) continue;
+    const path = join(workPath(directory, dirname(file.name)), basename(file.name));
+    const matches = matchesAudio(path, file);
+    if (rollback) {
+      if (matches) unlinkSync(path);
+    } else if (!matches) throw new Error('音频归档已被替换或内容已变化，请检查文件后重新审阅');
+  }
+}
+
 const reviewIntentSchema = z.strictObject({
+  audio: z
+    .strictObject({
+      archives: z.array(archiveSchema),
+      drafts: z.array(z.string().refine((id) => !!pendingAudioPath(id))),
+    })
+    .optional(),
   digest: z.hash('sha256'),
   previousDigest: z.hash('sha256').optional(),
   previousManifest: fileIdentitySchema.optional(),
@@ -207,17 +320,25 @@ export class WorkRepository {
         );
       }
     }
+    if (!committed && review.audio) settleAudio(this.directory, review.audio.archives, true);
     settleCandidates(this.directory, review.promote, committed);
     if (committed) {
       discardFiles(this.directory, review.discard);
       removeSnapshots(this.directory, [...review.promote, ...review.discard]);
     }
-    // 重开恢复时没有原来的编辑器继续回收草稿。先从旧消息取得未转正的音频标识。
     const accepted = new Set(review.cardIds ?? (review.cardId ? [review.cardId] : []));
-    const recovered =
-      committed && !syncIndex && accepted.size
-        ? this.index.pendingCards().filter((c) => accepted.has(c.cardId))
-        : [];
+    const released = sessionCards(review.messages).filter(
+      (c) => accepted.has(c.cardId) && c.status === 'accepted',
+    );
+    // 旧日志在写入新消息之前，仍可从原待审卡取得转正前的音频标识。
+    const drafts =
+      review.audio?.drafts ??
+      (committed && accepted.size
+        ? this.index
+            .pendingCards()
+            .filter((card) => accepted.has(card.cardId))
+            .flatMap((card) => [...cardAudioIds(card)])
+        : []);
     const finish = () => {
       if (committed) {
         for (const m of review.messages) this.index.saveMessage(m);
@@ -226,13 +347,12 @@ export class WorkRepository {
         if (review.cardId) this.index.clearStagedSnapshots(review.cardId);
         for (const id of review.cardIds ?? []) this.index.clearStagedSnapshots(id);
       }
-      this.index.clearReviewIntent();
     };
     if (syncIndex) this.index.syncWork(this.work, finish);
-    else {
-      this.index.transaction(finish);
-      this.index.releaseCardFiles(recovered.map((card) => ({ ...card, status: 'accepted' })));
-    }
+    else this.index.transaction(finish);
+    // 索引同步后即使中断，重开仍能凭原草稿 ID 重试。最后清日志，所有步骤均可重复执行。
+    if (committed && released.length) this.index.releaseCardFiles(released, drafts);
+    this.index.clearReviewIntent();
   }
   private checkManifest() {
     this.lock.assertOwned();
@@ -251,6 +371,7 @@ export class WorkRepository {
     messages: ChatMessage[] = [],
     card?: ModificationCard | readonly ModificationCard[],
     notice?: z.infer<typeof reviewIntentSchema>['notice'],
+    audio?: ReviewAudio,
   ) {
     const next = WorkDocumentSchema.parse(value);
     if (this.closed || this.requiresReopen) throw new Error('请重新打开作品');
@@ -270,6 +391,7 @@ export class WorkRepository {
     if (review) {
       const stat = lstatSync(manifest, { bigint: true });
       this.index.beginReview({
+        audio,
         previousDigest: this.manifestDigest,
         previousManifest: { device: String(stat.dev), inode: String(stat.ino) },
         digest,
@@ -292,6 +414,7 @@ export class WorkRepository {
             checkPlanCard(item.card, () => {
               for (const file of item.files) readReviewedSource(this.directory, file);
             });
+          if (audio) settleAudio(this.directory, audio.archives, false);
           this.checkManifest();
         },
       });
@@ -299,6 +422,7 @@ export class WorkRepository {
       if (review) {
         try {
           settleCandidates(this.directory, files, false);
+          if (audio) settleAudio(this.directory, audio.archives, true);
           this.index.clearReviewIntent();
         } catch (recoveryError) {
           this.requiresReopen = true;

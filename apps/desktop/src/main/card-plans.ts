@@ -11,7 +11,10 @@ import { cardChange, dependsOnChange } from './card-history.js';
 type Card = ModificationCard;
 type Plan = NonNullable<Card['plan']>;
 type Change = { id: string; change: ReturnType<typeof cardChange> };
-type Project = (work: WorkDocument, card: Card) => { work: WorkDocument; card: Card };
+type Project = (
+  work: WorkDocument,
+  card: Card,
+) => { work: WorkDocument; card: Card; readsDictionary?: boolean | undefined };
 
 /** 每次工具调用只持有自己的方案前缀。异步任务返回时核对同一会话、正式作品和未决前缀。 */
 export interface ProposalBase {
@@ -20,6 +23,8 @@ export interface ProposalBase {
   plan: Plan | undefined;
   changes: Change[];
   assertCurrent(): void;
+  /** 外部合成、识别和抽音不能使用定稿锁阻挡的假设状态。 */
+  assertCanGenerate(): void;
 }
 
 /** 限定在传入会话内。只传卡片引用，不复制消息中的其他内容。 */
@@ -76,12 +81,22 @@ export function recordChange(
   before: WorkDocument,
   after: WorkDocument,
   retained: string[] = [],
+  readsDictionary?: boolean,
 ): Card {
   if (!card.plan) return card;
-  const change = cardChange(before, after);
+  const change = cardChange(before, after, readsDictionary);
+  // 删轨后仍有正式主轨时无需借助前卡。只依赖一条能满足约束的新增主轨。
+  if (change.removedMain) {
+    const added = new Set(changes.flatMap((c) => c.change.addedMain));
+    const remaining = after.tracks.filter((t) => t.kind === 'main');
+    if (remaining[0] && remaining.every((t) => added.has(t.id)))
+      change.depends.add('tracks:' + remaining[0].id);
+  }
   const dependsOn = [
-    ...retained,
-    ...changes.filter((c) => dependsOnChange(c.change, change)).map((c) => c.id),
+    ...new Set([
+      ...retained,
+      ...changes.filter((c) => dependsOnChange(c.change, change, true)).map((c) => c.id),
+    ]),
   ];
   changes.push({ id: card.cardId, change });
   return { ...card, plan: { ...card.plan, dependsOn } };
@@ -103,18 +118,26 @@ export function refreshPlan(
   const changes = revision?.prefix?.changes ?? [];
   let work = revision?.prefix?.work ?? initial;
   const failed = new Map<string, string>();
-  if (revision && !revision.prefix)
+  // 位置靠后并不等于受影响。只沿本次修改前的依赖链传播，区分外部过期与永久失效。
+  const affected = new Set(revision ? [revision.target.cardId] : []);
+  const withdrawn = new Set<string>();
+  if (revision && !revision.prefix) {
+    withdrawn.add(revision.target.cardId);
     failed.set(
       revision.target.cardId,
       revision.target.status === 'rejected' ? '已被拒绝' : '已被撤回',
     );
+  }
   for (const card of pendingPlanCards(cards, planId)) {
     const { plan } = card;
     // 取代和调参带入已经投影的前缀。拒绝和撤回只跳过目标本身，仍须回放更早的未决卡。
     if (!plan || card.cardId === revision?.target.cardId) continue;
     const later = revision && plan.index > (revision.target.plan?.index ?? 0);
     if (revision?.prefix && !later) continue;
-    const missing = plan.dependsOn.find((id) => failed.has(id));
+    const changed = plan.dependsOn.some((id) => affected.has(id));
+    if (changed) affected.add(card.cardId);
+    const missing =
+      plan.dependsOn.find((id) => withdrawn.has(id)) ?? plan.dependsOn.find((id) => failed.has(id));
     let refreshed: Card;
     try {
       if (missing)
@@ -131,12 +154,15 @@ export function refreshPlan(
         work,
         next.work,
         retained,
+        next.readsDictionary,
       );
       work = next.work;
     } catch (error) {
       const reason = errorReason(error);
       // 即使基线过期，仍用可重放的方案前缀复核元素锁，绝不改写原基线。
-      refreshed = later
+      const permanent = missing ? withdrawn.has(missing) : changed && !card.planError;
+      if (permanent) withdrawn.add(card.cardId);
+      refreshed = permanent
         ? withdrawModificationCard(card, reason)
         : { ...(reconcilePendingCards(work, [card])[0] ?? card), planError: reason };
       failed.set(card.cardId, '已失效');

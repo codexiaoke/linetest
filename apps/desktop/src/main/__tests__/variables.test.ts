@@ -3,7 +3,14 @@ import { join } from 'node:path';
 import { buildWorkTemplate } from '../scene-templates.js';
 import { expect, it } from 'vitest';
 import { AutoEditBranches, formatShortCardId, VideoToolSchemas } from '@linetest/contracts';
-import { acceptEdit, callDirector, currentWork, withTemplateWork } from './media-fixtures.js';
+import {
+  acceptCardRequest,
+  reviewVersion,
+  acceptEdit,
+  callDirector,
+  currentWork,
+  withTemplateWork,
+} from './media-fixtures.js';
 
 const ref = { $var: 'price' };
 const price = (value: number | string) => ({
@@ -155,9 +162,9 @@ it('新增引用阻止单独撤销，待审卡随元素定稿复核，事后加�
       command: { type: 'lock_clip', clipId: 'menu', elementId: 'm' },
     });
     await expect(undo(updated)).rejects.toThrow(/定稿.*开场报价/);
-    await expect(
-      host.dispatch({ type: 'review_card', action: 'accept', cardId: pending.card.cardId }),
-    ).rejects.toThrow(/定稿.*开场报价/);
+    await expect(host.dispatch(acceptCardRequest(host, pending.card.cardId))).rejects.toThrow(
+      /定稿.*开场报价/,
+    );
     const blocked = VideoToolSchemas.propose_timeline_edit.output.parse(
       await callDirector(host, 'propose_timeline_edit', edit(price(399))),
     );
@@ -245,7 +252,9 @@ it.each([undefined, '初稿'])('同卡移除再恢复模板无法改动定稿价
       const request = first
         ? { type: 'review_plan', planId: first.plan?.id, cardIds: [first.cardId, blocked.cardId] }
         : { type: 'review_card', cardId: blocked.cardId };
-      await expect(host.dispatch({ ...request, action })).rejects.toThrow(/定稿.*尾屏价签/);
+      await expect(
+        host.dispatch({ ...request, action, reviewVersion: reviewVersion(host, blocked.cardId) }),
+      ).rejects.toThrow(/定稿.*尾屏价签/);
     }
     expect(currentWork(host).variables).toEqual([price(100).variable]);
   });
@@ -300,7 +309,12 @@ it.each(['scenes/', 'scenes/.staging/'])(
       writeFileSync(join(directory, path), code + '\n// 待审期间替换了文件');
       for (const action of ['preview', 'accept'])
         await expect(
-          host.dispatch({ type: 'review_card', cardId: card.cardId, action }),
+          host.dispatch({
+            type: 'review_card',
+            cardId: card.cardId,
+            action,
+            reviewVersion: reviewVersion(host, card.cardId),
+          }),
         ).rejects.toThrow(/模板|暂存候选/);
     });
   },

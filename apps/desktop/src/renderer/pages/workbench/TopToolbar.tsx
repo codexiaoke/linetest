@@ -62,14 +62,13 @@ export function TopToolbar({
   const showCapture = Boolean(captureOpen);
   const base = view.status === 'base';
   // 方案成员由右侧卡片显示依赖和跳转按钮。顶栏只负责退出方案或成员试看。
-  const planMember =
-    view.status === 'preview' &&
-    !!view.cardId &&
-    snapshot.session.messages.some((m) =>
-      m.items.some(
-        (i) => i.kind === 'modification' && i.card.cardId === view.cardId && i.card.plan,
-      ),
-    );
+  const previewCard =
+    view.status === 'preview' && view.cardId
+      ? snapshot.session.messages
+          .flatMap((m) => m.items)
+          .find((i) => i.kind === 'modification' && i.card.cardId === view.cardId)
+      : undefined;
+  const card = previewCard?.kind === 'modification' ? previewCard.card : undefined;
   const options = { autoCursor: position.autoCursor ?? true, autoZoom: position.autoZoom ?? false };
   const recording = snapshot.capture.status !== 'idle' ? snapshot.capture : undefined;
   const captureTick = snapshot.captureInsertAtTick ?? tick;
@@ -296,7 +295,7 @@ export function TopToolbar({
       {view.status === 'preview' && (
         <div className={s.previewBanner}>
           <strong>{view.planId ? '正在试看整片方案' : '正在试看修改卡'}</strong>
-          {view.planId || planMember ? (
+          {view.planId || card?.plan ? (
             <Button
               size="xs"
               onClick={() => {
@@ -320,7 +319,13 @@ export function TopToolbar({
                 size="xs"
                 key={action}
                 onClick={() =>
-                  view.cardId && void send({ type: 'review_card', action, cardId: view.cardId })
+                  view.cardId &&
+                  void send({
+                    type: 'review_card',
+                    action,
+                    cardId: view.cardId,
+                    ...(action === 'accept' && { reviewVersion: card?.reviewVersion }),
+                  })
                 }
               >
                 {label}

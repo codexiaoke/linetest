@@ -12,7 +12,6 @@ import {
   IdSchema,
   ProjectCoverKindSchema,
   ProxyDecodeFailureReportSchema,
-  PublishedScenePathSchema,
   SafeExternalUrlSchema,
   SafeHttpsUrlSchema,
   SfxPresetIdSchema,
@@ -39,7 +38,7 @@ import { AcpHostManager } from './acp-host.js';
 import { bindBuiltinConfig, builtinFiles, summarizeBuiltinConfig } from './builtin-director.js';
 import { testBuiltinConnection } from './builtin-connection.js';
 import { builtinModel, publicBuiltinCatalog } from './builtin-provider-catalog.js';
-import { AcpPolicy, workPath } from './acp-policy.js';
+import { AcpPolicy } from './acp-policy.js';
 import {
   hashFileHandle,
   ingestAsset,
@@ -48,7 +47,6 @@ import {
 } from './asset-ingest.js';
 import { alignVoiceClipWithAsr } from './asr-align.js';
 import { transcriptToNarrationWords } from './asr-protocol.js';
-import { writeFileAtomic } from './atomic-fs.js';
 import { synthesizeBgmPreset } from './bgm-synth.js';
 import { synthesizeSfxPreset } from './sfx-synth.js';
 import {
@@ -817,6 +815,8 @@ export class WorkbenchHostController {
         withNarrationDrafts(domain, repo.directory),
         onEditorChanged,
         () => this.preferences.agentPermissionMode !== 'approval_required',
+        (profileId) =>
+          this.speech.narrationOptions({ profileId }, this.shutdown.signal).options.profile,
       );
       editor = createdEditor;
       const queue = new JobQueue();
@@ -1205,7 +1205,10 @@ export class WorkbenchHostController {
       if (runtime) break;
     }
     if (!runtime) throw new Error('自定义画面未在当前作品中引用：' + scenePath);
-    return loadCompiledCustomScene(editor.repo.directory, scenePath, runtime);
+    const source = editor.previewSource(scenePath);
+    return source === undefined
+      ? loadCompiledCustomScene(editor.repo.directory, scenePath, runtime)
+      : transpileCustomSceneSource(source, scenePath, runtime);
   }
   /** 读取当前作品或试看投影中实际引用的自定义画面原始源码文本（保留注释与 TS 类型）。 */
   async readCustomSceneSource(raw: unknown): Promise<string> {
@@ -1222,35 +1225,7 @@ export class WorkbenchHostController {
       ),
     );
     if (!referenced) throw new Error('自定义画面未在当前作品中引用：' + scenePath);
-    return loadRawCustomScene(editor.repo.directory, scenePath);
-  }
-  /** 校验并原子保存当前作品正式引用的自定义画面源码，禁止改写暂存区或已定稿锁定片段。 */
-  async saveCustomSceneSource(rawPath: unknown, rawSource: unknown): Promise<void> {
-    const scenePath = PublishedScenePathSchema.parse(IdSchema.parse(rawPath));
-    if (typeof rawSource !== 'string') throw new Error('自定义画面源码必须是字符串');
-    await this.lifecycle;
-    const editor = this.current?.editor;
-    if (!editor || this.closed) throw new Error('请先打开作品');
-    const work = editor.repo.work;
-    let runtime: CustomSceneRuntime | undefined;
-    for (const track of work.tracks) {
-      for (const clip of track.clips) {
-        const matched = clip.takes.find(
-          (take) => take.payload.kind === 'custom_scene' && take.payload.path === scenePath,
-        );
-        if (!matched) continue;
-        if (clip.locks.locked) throw new Error('引用该画面的片段已定稿锁定，请先解锁再编辑源码');
-        if (!runtime && matched.payload.kind === 'custom_scene') {
-          runtime = matched.payload.runtime ?? 'svg';
-        }
-      }
-    }
-    if (!runtime) throw new Error('自定义画面未在当前正式作品中引用：' + scenePath);
-    // 先完整通过语法转译、静态安全门禁与沙箱编译验证，再经临时文件原子替换落盘。
-    transpileCustomSceneSource(rawSource, scenePath, runtime);
-    const full = workPath(editor.repo.directory, scenePath);
-    writeFileAtomic(full, rawSource);
-    this.broadcast();
+    return editor.previewSource(scenePath) ?? loadRawCustomScene(editor.repo.directory, scenePath);
   }
   /** 导出前只读预检：检查素材缺失/指纹、授权状态、自定义画面编译与关键帧排版。 */
   async preflightExport(raw?: unknown) {
@@ -1532,6 +1507,12 @@ export class WorkbenchHostController {
     }
     return;
   }
+  /** 更换语音配置后立即同步未决方案的配音基线，恢复配置也能解除过期提示。 */
+  private refreshSpeechPlans() {
+    const editor = this.current?.editor;
+    if (editor && !editor.repo.requiresReopen) editor.refreshPlans();
+    this.broadcast();
+  }
   /** 不依赖打开作品的应用级设置与课程、封面请求。 */
   private async applyAppRequest(req: AppRequest) {
     switch (req.type) {
@@ -1575,14 +1556,14 @@ export class WorkbenchHostController {
         );
         this.writeConfig(saved.config);
         if (saved.profile.driver === 'mcp_speech') this.speech.disposeMcpClient();
-        this.broadcast();
+        this.refreshSpeechPlans();
         return;
       }
       case 'delete_speech_profile': {
         const { config, deleted } = withoutSpeechProfile(this.preferences, req.profileId);
         this.writeConfig(config);
         if (deleted?.driver === 'mcp_speech') this.speech.disposeMcpClient();
-        this.broadcast();
+        this.refreshSpeechPlans();
         return;
       }
       case 'set_active_speech_profile': {
@@ -1590,7 +1571,7 @@ export class WorkbenchHostController {
         next.activeSpeechProfileId =
           req.profileId === null ? null : this.speech.requireProfile(req.profileId).id;
         this.writeConfig(next);
-        this.broadcast();
+        this.refreshSpeechPlans();
         return;
       }
       case 'save_speech_recognition': {
@@ -1761,8 +1742,8 @@ export class WorkbenchHostController {
         if (req.action === 'preview') current.mediaSession.mayHavePreview = true;
         try {
           if (req.type === 'review_plan')
-            return editor.reviewPlan(req.planId, req.action, req.cardIds);
-          return editor.review(req.cardId, req.action);
+            return editor.reviewPlan(req.planId, req.action, req.cardIds, req.reviewVersion);
+          return editor.review(req.cardId, req.action, req.reviewVersion, req.acceptedBefore);
         } catch (error) {
           current.mediaSession.mayHavePreview = hadPreview;
           throw error;

@@ -17,6 +17,7 @@ export async function alignNarrationTool(
 ) {
   const { editor, work, request, services } = ctx;
   if (!services.alignLocalVoice) throw new Error('请先配置语音识别服务');
+  ctx.base.assertCanGenerate();
   const { commands, silences } = await alignVoiceClipWithAsr(
     work,
     editor.repo.directory,
@@ -74,6 +75,7 @@ export async function synthesizeNarrationTool(
       const synthOptions = {
         base: ctx.base,
         ...options,
+        profileId: p.profileId,
         signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
         sentenceTimeoutMs: options.sentenceTimeoutMs ?? sentenceTimeoutMs,
         summary: p.summary,

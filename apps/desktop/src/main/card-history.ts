@@ -56,7 +56,7 @@ function bindings(work: WorkDocument, clips: Set<string>) {
 }
 
 /** 按接受前后实际差异记索引，包含补位、转场清理、归档等隐式变化。不复制作品或媒体。 */
-export function cardChange(before: WorkDocument, after: WorkDocument) {
+export function cardChange(before: WorkDocument, after: WorkDocument, readsDictionary = false) {
   const ids = {
     variables: changedIds(before.variables ?? [], after.variables ?? []),
     tracks: changedIds(before.tracks, after.tracks),
@@ -70,6 +70,7 @@ export function cardChange(before: WorkDocument, after: WorkDocument) {
   for (const [kind, keys] of Object.entries(ids))
     for (const id of keys) writes.add(kind + ':' + id);
   const depends = new Set<string>();
+  if (readsDictionary) depends.add('pronunciationDict');
   const clips = new Set<string>();
   for (const trackId of ids.tracks) {
     const previous = before.tracks.find((t) => t.id === trackId)?.clips ?? [];
@@ -102,7 +103,21 @@ export function cardChange(before: WorkDocument, after: WorkDocument) {
   const removedMain = before.tracks.some(
     (t) => t.kind === 'main' && !after.tracks.some((a) => a.id === t.id && a.kind === 'main'),
   );
-  return { ids, fields, writes, depends, clips, removedMain };
+  const addedMain = after.tracks
+    .filter(
+      (t) => t.kind === 'main' && !before.tracks.some((a) => a.id === t.id && a.kind === 'main'),
+    )
+    .map((t) => t.id);
+  const duration = ids.tracks.size
+    ? {
+        before: timelineDuration(resolveTimeline(before)),
+        after: timelineDuration(resolveTimeline(after)),
+      }
+    : undefined;
+  const cutEnds = (after.cuts ?? [])
+    .filter((c) => ids.cuts.has(c.id))
+    .map((c) => c.segments.at(-1)?.endTick ?? 0);
+  return { ids, fields, writes, depends, clips, removedMain, addedMain, duration, cutEnds };
 }
 
 type Change = ReturnType<typeof cardChange>;
@@ -123,7 +138,13 @@ function intersects(left: Set<string>, right: Set<string>) {
 }
 
 /** 方案依赖只看前卡写入。撤销另查反方向，防止撤回后破坏已生效的引用。 */
-export function dependsOnChange(earlier: Change, later: Change) {
+export function dependsOnChange(earlier: Change, later: Change, inPlan = false) {
+  // 撤销使用还原后的真实轨道数和时长核验，不影响后来已有其他可用主轨或时长的作品。
+  if (inPlan) {
+    const { duration } = earlier;
+    if (duration && later.cutEnds.some((end) => duration.before < end && end <= duration.after))
+      return true;
+  }
   return intersects(earlier.writes, later.writes) || intersects(earlier.writes, later.depends);
 }
 

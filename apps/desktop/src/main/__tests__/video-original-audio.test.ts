@@ -409,12 +409,37 @@ it('整片接受时同一段视频的两张卡共用未落盘原声，仍逐卡�
     const { resolvePreviewAudio } = f.editor.previewCard(b.cardId);
     expect(resolvePreviewAudio(id)).toContain(id);
     expect(f.pending()).toHaveLength(2);
-    f.editor.reviewPlan(a.plan.id, 'accept', ids);
+    const member = f.editor
+      .reviewSession()
+      .messages.flatMap((m) => m.items)
+      .find((i) => i.kind === 'modification' && i.card.cardId === a.cardId);
+    if (member?.kind !== 'modification') throw Error('缺少待审卡');
+    f.editor.reviewPlan(a.plan.id, 'accept', ids, member.card.reviewVersion);
     expect(() => resolvePreviewAudio(id)).toThrow();
     expect(f.pending()).toEqual([]);
     const asset = f.editor.repo.work.assets.find((a) => a.kind === 'audio');
     if (!asset) throw Error('原声未归档');
     expect(f.editor.repo.index.assetReferences(asset.id).sort()).toEqual(['first', 'second']);
+  } finally {
+    f.close();
+  }
+});
+
+it('方案前卡受锁，后卡不抽取视频原声', async () => {
+  const f = setup();
+  const spy = vi.spyOn(extract, 'extractVideoVoice').mockResolvedValue(wav);
+  try {
+    const first = await f.edit([add('first', 'off')]);
+    f.editor.review(first.card.cardId, 'accept');
+    f.editor.command({ type: 'lock_clip', clipId: 'first' });
+    const place = (commands: unknown[]) =>
+      f.call('propose_timeline_edit', { plan: '原声', summary: '编辑', commands });
+    const locked = VideoToolSchemas.propose_timeline_edit.output.parse(
+      await place([{ type: 'remove_clip', clipId: 'first' }]),
+    );
+    expect(locked.card.status).toBe('blocked_by_lock');
+    await expect(place([{ ...add('next'), trackId: 'overlay' }])).rejects.toThrow('定稿');
+    expect(spy).not.toHaveBeenCalled();
   } finally {
     f.close();
   }

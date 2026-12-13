@@ -6,7 +6,7 @@ import { fixture } from '../../renderer/shared/testing/fixture.js';
 import { workInterruptionReasons } from '../work-interruption.js';
 import { WorkEditor } from '../work-editor.js';
 import { fakeAnalysisBinary } from './asset-analysis-fixtures.js';
-import { currentWork, tone, withMediaWork } from './media-fixtures.js';
+import { acceptCardRequest, currentWork, tone, withMediaWork } from './media-fixtures.js';
 import type { WorkbenchHostController } from '../workbench-controller.js';
 
 type Options = NonNullable<ConstructorParameters<typeof WorkbenchHostController>[0]>;
@@ -192,7 +192,7 @@ it('只有待审修改卡时直接切换，重开原作品仍可接受', async (
       await host.dispatch({ type: 'create_work', directory: join(root, 'other'), title: '其他' });
       await host.dispatch({ type: 'open_work', directory });
       expect(confirmInterruptWork).not.toHaveBeenCalled();
-      await host.dispatch({ type: 'review_card', action: 'accept', cardId: card.cardId });
+      await host.dispatch(acceptCardRequest(host, card.cardId));
       expect(currentWork(host).aspectRatio).toBe('9:16');
     },
     { confirmInterruptWork, createWorkEditor: (...args) => (editor = new WorkEditor(...args)) },

@@ -12,7 +12,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { basename } from 'node:path';
-import { talkingHeadReplacementBaseline } from '@linetest/core';
+import { assertEditBaseText, talkingHeadReplacementBaseline } from '@linetest/core';
 import {
   EditProposalSchema,
   formatShortCardId,
@@ -65,6 +65,7 @@ const sameRange = (a: TickRange, b: TickRange) =>
   a.startTick === b.startTick && a.endTick === b.endTick;
 const staleNarration = '旁白原稿或时间轴已变更，请重新生成配音修改卡';
 const staleReplacement = '原片或后续片段已变更，请重新生成精剪卡';
+const undoCardMessage = '撤销卡不能再撤销，如需恢复原修改请让用户用撤销快捷键或重新制卡';
 
 /** 把替换卡标记保留在生成片段的身份中，整行审阅条件遗失时仍能拒绝危险的旧卡。 */
 export const TALKING_HEAD_REPLACEMENT_PREFIX = 'talking-head-replace-';
@@ -113,10 +114,8 @@ export class WorkEditor {
       items: message.items.map((item) => {
         if (item.kind !== 'modification') return item;
         const { card } = item;
-        if (card.status !== 'accepted' && !(card.undoOfCardId && card.status === 'pending'))
-          return item;
-        const id = card.status === 'accepted' ? card.cardId : card.undoOfCardId;
-        if (!id) return item;
+        if (card.undoOfCardId ? card.status !== 'pending' : card.status !== 'accepted') return item;
+        const id = card.undoOfCardId ?? card.cardId;
         if (!this.undoReasons.has(id)) {
           try {
             this.projectUndo(id);
@@ -132,10 +131,9 @@ export class WorkEditor {
   }
   private projectUndo(id: string) {
     const { card } = this.log.card(id);
+    if (card.undoOfCardId) throw new Error(undoCardMessage);
     if (card.status === 'undone') throw new Error('这张修改已撤销');
     if (card.status !== 'accepted') throw new Error('只能撤销已接受的修改');
-    if (card.undoOfCardId && this.undoStack.some((step) => step.cardId === id))
-      throw new Error('撤销操作本身可通过通用撤销恢复');
     return projectCardUndo(this.undoStack, this.repo.work, id);
   }
   /** 切换或清除会话前，先释放当前会话的试看。 */
@@ -217,6 +215,7 @@ export class WorkEditor {
       }
     });
     const { status } = entry.card;
+    if (action === 'withdraw' && entry.card.undoOfCardId) throw new Error(undoCardMessage);
     if (action === 'withdraw' && status === 'accepted') return entry;
     if (status !== 'pending' && status !== 'blocked_by_lock') {
       throw new Error(
@@ -626,6 +625,7 @@ export class WorkEditor {
     if (card.undoOfCardId) return this.projectUndo(card.undoOfCardId);
     this.verifyConditions(card, conditions);
     const audio = this.prepareAudio(this.repo.work, proposalOf(card), conditions);
+    if (card.commands.some((c) => c.type === 'edit_take')) this.recheck(card, audio);
     return this.applyCard(audio, conditions);
   }
 
@@ -882,6 +882,7 @@ export class WorkEditor {
       const undo = ModificationCardSchema.parse({
         cardId: randomUUID(),
         undoOfCardId: card.cardId,
+        undoReason: trimmedReason,
         status: 'pending',
         summary: `撤销 ${formatShortCardId(card.cardId)}：${card.summary}`,
         commands: [],
@@ -937,7 +938,14 @@ export class WorkEditor {
       }),
     );
   }
-  /** 更新锁和配音提醒；目标已删除时保留可拒绝的旧卡，接受时针对最新作品重新校验。 */
+  /** 按同卡内命令顺序试算当前正文。旧稿过期时连同原提示一并保留，不把新稿当作基线。 */
+  private recheck(card: ModificationCard, audio: ReturnType<WorkEditor['prepareAudio']>) {
+    const checked = this.domain.propose(audio.work, audio.proposal);
+    for (const item of checked.commandContext ?? [])
+      if (item.baseText !== undefined) assertEditBaseText(card, item.commandIndex, item.baseText);
+    return checked;
+  }
+  /** 更新锁和改字提醒；目标已删除或正文过期时保留可拒绝的旧卡，接受时重新校验。 */
   private refreshPending(next: WorkDocument, card: ModificationCard) {
     try {
       const audio = this.prepareAudio(
@@ -945,7 +953,7 @@ export class WorkEditor {
         proposalOf(card),
         this.repo.index.cardConditions(card.cardId) ?? {},
       );
-      const { status, commandContext } = this.domain.propose(audio.work, audio.proposal);
+      const { status, commandContext } = this.recheck(card, audio);
       if (status !== card.status || !isDeepStrictEqual(commandContext, card.commandContext))
         return { ...card, status, commandContext };
     } catch {
@@ -980,6 +988,13 @@ export class WorkEditor {
         const status = terminal.get(card.cardId);
         if (reviewed?.cardId === card.cardId) card = reviewed;
         else if (status) card = { ...card, status };
+        // 与原卡一同落盘，恢复原卡时也不重新激活已经失效的请求。
+        else if (
+          card.undoOfCardId &&
+          card.status === 'pending' &&
+          terminal.get(card.undoOfCardId) === 'undone'
+        )
+          card = { ...card, status: 'withdrawn', withdrawnReason: '原修改已被撤销' };
         else if (
           !card.undoOfCardId &&
           (card.status === 'pending' || card.status === 'blocked_by_lock')
@@ -1077,7 +1092,7 @@ export class WorkEditor {
     )
       throw new Error('调参不能引用暂存音频');
     const audio = this.prepareAudio(this.repo.work, proposalOf(tuned), conditions);
-    const { status, commandContext } = this.domain.propose(audio.work, audio.proposal);
+    const { status, commandContext } = this.recheck(card, audio);
     if (status === 'blocked_by_lock' && this.previewId === id) this.previewId = undefined;
     this.log.replace(this.log.withCard(message, { ...tuned, status, commandContext }));
   }
@@ -1119,7 +1134,7 @@ export class WorkEditor {
     const conditions = this.repo.index.cardConditions(card.cardId) ?? {};
     this.verifyConditions(card, conditions);
     const audio = this.prepareAudio(before, proposalOf(card), conditions, action === 'accept');
-    const checked = this.domain.propose(audio.work, audio.proposal);
+    const checked = this.recheck(card, audio);
     if (checked.status !== 'pending') throw new Error('定稿锁阻挡了修改');
     if (!isDeepStrictEqual(checked.commandContext, card.commandContext))
       throw new Error('待修改的文字或轨道已变化，请重新制卡');

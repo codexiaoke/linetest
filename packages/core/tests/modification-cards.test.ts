@@ -63,6 +63,49 @@ it('三张独立卡乱序接受与拒绝；调参仅更新指定卡的投影，�
   expect(() => acceptModificationCard(doc, { ...combined, status: 'accepted' })).toThrow();
 });
 
+it('复核和调参不能接受已被其他人改写的正文，内核直接试看与接受也校验旧稿', () => {
+  const edit = { type: 'edit_take', clipId: 'a', takeId: 'a', text: '甲丙' } as const;
+  const proposal = move('b', 120);
+  const original = createModificationCard(doc, 'correct', {
+    ...proposal,
+    commands: [...proposal.commands, edit],
+  });
+  const changed = executeWorkCommand(doc, { ...edit, text: '甲丁' });
+  const [card] = reconcilePendingCards(changed, [original]);
+  if (!card) throw Error('缺少改字卡');
+  expect(card.commandContext).toEqual([{ commandIndex: 1, baseText: '甲乙' }]);
+  const stale = '这段文字在提卡后被改过，请重新制卡';
+  expect(() => tuneModificationCard(changed, card, 'start', 130)).toThrow(stale);
+  expect(() => previewModificationCard(changed, card)).toThrow(stale);
+  expect(() => acceptModificationCard(changed, card)).toThrow(stale);
+});
+
+it('非采用候选改字和同名具名节点不会误报失去挂靠，已定稿挂靠仍拦截', () => {
+  const line = clip('line');
+  const follower = clip('follower');
+  follower.anchor = { targetClipId: 'line', cueId: 'second', offsetTicks: 0 };
+  const take = line.takes[0];
+  if (!take) throw Error('缺少旁白');
+  line.takes.push({ ...take, id: 'other' });
+  const base = work(track('v', 'voice', line), track('m', 'main', follower));
+  const propose = (takeId: string) =>
+    createModificationCard(
+      base,
+      'edit',
+      EditProposalSchema.parse({
+        summary: '修字',
+        commands: [{ type: 'edit_take', clipId: 'line', takeId, text: '甲' }],
+      }),
+    );
+  expect(propose('other').commandContext?.[0]?.anchorWarning).toBeUndefined();
+  expect(propose('a').commandContext?.[0]?.anchorWarning).toContain('有 1 个元素');
+  getClip(base, 'follower').locks.locked = true;
+  expect(propose('a').status).toBe('blocked_by_lock');
+  getClip(base, 'line').cues.push({ id: 'second', atTick: 55, label: '节点' });
+  expect(propose('a').status).toBe('pending');
+  expect(propose('a').commandContext?.[0]?.anchorWarning).toBeUndefined();
+});
+
 it('嵌套绑定校验布尔值、枚举和命令本身，拒绝错误绑定及越界值', () => {
   const p = EditProposalSchema.parse({
     summary: '光标',

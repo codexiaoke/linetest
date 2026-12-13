@@ -99,7 +99,7 @@ function intersects(left: Set<string>, right: Set<string>) {
   return false;
 }
 
-const stale = '后面的编辑改过同样的内容，无法单独撤销';
+const manualConflict = '后续手动编辑或其他操作改过同样的内容，无法单独撤销';
 
 /** 仅替换仍与接受时相同的对象。被删对象按原有相邻对象定位，保留无关的后续新增项。 */
 function restoreItems<T extends { id: string }>(
@@ -110,7 +110,7 @@ function restoreItems<T extends { id: string }>(
 ) {
   if (!ids.size) return current;
   const get = (items: T[]) => items.filter((item) => ids.has(item.id));
-  if (!equal(get(after), get(current))) throw new Error(stale);
+  if (!equal(get(after), get(current))) throw new Error(manualConflict);
   // 原地改动只占用原槽位，不能把后插到前面的轨道挪到其后。
   const retained = new Set(get(after).map((item) => item.id));
   const originals = get(before).filter((item) => retained.has(item.id));
@@ -184,7 +184,7 @@ function restoreChange(
         throw new Error('定稿锁阻挡了撤销');
   }
   for (const key of change.fields) {
-    if (!equal(current[key], after[key])) throw new Error(stale);
+    if (!equal(current[key], after[key])) throw new Error(manualConflict);
     if (Object.hasOwn(before, key)) Object.assign(next, { [key]: before[key] });
     else delete next[key];
   }
@@ -225,6 +225,9 @@ function restoreChange(
     throw new Error('有后加的批注引用了这个片段，无法单独撤销');
   assertCardRestoreLocks(current, next, change.clips);
   const result = WorkDocumentSchema.safeParse(next);
-  if (!result.success) throw new Error(stale);
+  if (!result.success)
+    throw new Error(
+      '撤销后作品校验失败，' + result.error.issues.map((issue) => issue.message).join('、'),
+    );
   return result.data;
 }

@@ -82,12 +82,12 @@ function CommandDetailBody({
   );
 }
 
-function AudioWarnings({ card }: { card: Card }) {
+function EditWarnings({ card }: { card: Card }) {
   return card.commandContext?.map(
     (c) =>
-      c.audioWarning && (
+      (c.audioWarning || c.anchorWarning) && (
         <p key={c.commandIndex} className={m.blockedNote}>
-          {c.audioWarning}
+          {[c.audioWarning, c.anchorWarning].filter(Boolean).join(' ')}
         </p>
       ),
   );
@@ -140,6 +140,7 @@ function CompactSettledCardRow({
         {open && (
           <div className={m.invalidatedDetail}>
             <div className={m.invalidatedSummary}>原提案：{summary}</div>
+            {card.undoReason && <div className={m.cmdSubDetail}>{card.undoReason}</div>}
             {(described.length > 0 || card.stagingScenePaths.length > 0) && (
               <CommandDetailBody described={described} card={card} />
             )}
@@ -166,7 +167,9 @@ function CompactSettledCardRow({
           {summary}
         </span>
         {described.length > 0 && <span className={m.compactCount}>{described.length} 项</span>}
-        <span className={m.compactStatus}>{STATUS_LABELS[card.status]}</span>
+        {!(card.undoOfCardId && card.status === 'undone') && (
+          <span className={m.compactStatus}>{STATUS_LABELS[card.status]}</span>
+        )}
         <code className={m.compactShortId} title={CARD_HINT}>
           {shortId}
         </code>
@@ -174,8 +177,9 @@ function CompactSettledCardRow({
           <Icon icon={ArrowRight01Icon} size={11} />
         </span>
       </Button>
-      {accepted && <AudioWarnings card={card} />}
-      {accepted && (
+      {card.undoReason && <div className={m.cmdSubDetail}>{card.undoReason}</div>}
+      {accepted && <EditWarnings card={card} />}
+      {accepted && !card.undoOfCardId && (
         <span className={m.undo} title={card.undoBlockedReason}>
           <Button
             size="xs"
@@ -330,7 +334,8 @@ export function ModificationCardView({
           <span>{card.undoBlockedReason ?? '请先解锁涉及的片段或元素，再接受修改。'}</span>
         </p>
       )}
-      <AudioWarnings card={card} />
+      {card.undoReason && <div className={m.cmdSubDetail}>{card.undoReason}</div>}
+      <EditWarnings card={card} />
 
       {(described.length > 0 || card.stagingScenePaths.length > 0) && (
         <div className={m.detailsWrap}>

@@ -1047,6 +1047,7 @@ export const VideoToolSchemas = {
     output: proposedCard.extend({
       originalAudioWarnings,
       audioWarnings: z.array(z.string()).optional(),
+      anchorWarnings: z.array(z.string()).optional(),
       ...clickZoomReceipt,
     }),
   },

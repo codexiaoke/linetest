@@ -139,11 +139,15 @@ export async function proposeTimelineEditTool(
     supersedesCardId,
     disabledZooms,
   });
-  // 工具桥会压缩 card，需把失去配音的提示同时放在顶层回执中。
-  const audioWarnings = result.card.commandContext?.flatMap((c) =>
-    c.audioWarning ? [c.audioWarning] : [],
-  );
-  return audioWarnings?.length ? { ...result, audioWarnings } : result;
+  // 工具桥会压缩 card，改字风险也要放到顶层回执中。
+  const context = result.card.commandContext ?? [];
+  const audioWarnings = context.flatMap((c) => c.audioWarning ?? []);
+  const anchorWarnings = context.flatMap((c) => c.anchorWarning ?? []);
+  return {
+    ...result,
+    ...(audioWarnings.length && { audioWarnings }),
+    ...(anchorWarnings.length && { anchorWarnings }),
+  };
 }
 
 /** 以新候选挂载原语画面并切换采用。 */

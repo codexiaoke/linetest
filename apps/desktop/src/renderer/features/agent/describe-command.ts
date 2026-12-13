@@ -160,13 +160,15 @@ export function describeCommand(
       return describeNewVersion(cmd, name, time, false);
     case 'edit_take': {
       const payload = clip?.takes.find((t) => t.id === cmd.takeId)?.payload;
-      const old = context ?? (payload?.kind === 'narration' ? payload : undefined);
+      const old = payload?.kind === 'narration' ? payload : undefined;
+      const text = context?.baseText ?? old?.text;
+      const secondaryText = context ? context.secondaryText : old?.secondaryText;
       const changes = [];
-      if (old?.text && (old.text.trim() !== cmd.text || cmd.secondaryText === undefined))
-        changes.push(`把「${excerpt(old.text)}」改成「${excerpt(cmd.text)}」`);
-      else if (!old?.text) changes.push(`把正文改成「${excerpt(cmd.text)}」`);
+      if (text && (text.trim() !== cmd.text || cmd.secondaryText === undefined))
+        changes.push(`把「${excerpt(text)}」改成「${excerpt(cmd.text)}」`);
+      else if (!text) changes.push(`把正文改成「${excerpt(cmd.text)}」`);
       if (cmd.secondaryText !== undefined) {
-        const previous = old?.secondaryText ? `「${excerpt(old.secondaryText)}」` : '';
+        const previous = secondaryText ? `「${excerpt(secondaryText)}」` : '';
         changes.push(
           cmd.secondaryText
             ? `把副文${previous}改成「${excerpt(cmd.secondaryText)}」`
@@ -377,7 +379,10 @@ function mentionsId(text: string, cmd: Command) {
 /** 旧卡的摘要可能直接含命令或路径，保留原文供技术详情回查。 */
 export function cardSummary(card: Card, view?: ReviewView): string {
   const summary = displayName(card.summary).replace(/模板至运行时 v\d+/g, '画面模板');
-  if (card.undoOfCardId) return summary || '撤销 ' + formatShortCardId(card.undoOfCardId);
+  if (card.undoOfCardId) {
+    const target = '撤销 ' + formatShortCardId(card.undoOfCardId);
+    return card.status === 'undone' ? target + ' 已恢复' : summary || target;
+  }
   if (summary && !card.commands.some((cmd) => mentionsId(summary, cmd))) return summary;
   if (card.stagingScenePaths.length === 1) return '新建一个画面';
   const rows = describeCommands(card.commands, view, card.commandContext);

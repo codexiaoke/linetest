@@ -336,18 +336,28 @@ export const ModificationCardSchema = EditProposalSchema.safeExtend({
   // 撤销卡只能由宿主生成，依据原卡 ID 查历史，绝不从提案接收反向命令或作品快照。
   commands: z.array(ProposedCommandSchema),
   undoOfCardId: IdSchema.optional(),
+  /** 导演申请撤销时的理由，和撤销卡自身失效的原因分别保存。 */
+  undoReason: z.string().trim().min(1).optional(),
   /** 工作台快照中的实时禁用原因，不作为宿主执行凭证。 */
   undoBlockedReason: z.string().optional(),
   /** 按卡内命令序号保留修改前内容，试看、接受后也能对照。 */
   commandContext: z
     .array(
-      z.strictObject({
-        commandIndex: z.int().nonnegative(),
-        trackTitle: z.string().optional(),
-        text: z.string().optional(),
-        secondaryText: z.string().optional(),
-        audioWarning: z.string().optional(),
-      }),
+      z
+        .strictObject({
+          commandIndex: z.int().nonnegative(),
+          trackTitle: z.string().optional(),
+          /** 制卡时执行到本条改字命令之前的正文，后续刷新不得覆盖。 */
+          baseText: z.string().optional(),
+          // 旧会话把改前正文存为 text。只在读取时迁移，不能用打开作品时的正文补写。
+          text: z.string().optional(),
+          secondaryText: z.string().optional(),
+          audioWarning: z.string().optional(),
+          anchorWarning: z.string().optional(),
+        })
+        .overwrite(({ text, ...context }) =>
+          text === undefined ? context : { baseText: text, ...context },
+        ),
     )
     .optional(),
   /** 本卡提交时取代的旧待审卡完整 ID（若有）。 */

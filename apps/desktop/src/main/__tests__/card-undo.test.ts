@@ -36,6 +36,25 @@ const add = { type: 'add_clip', trackId: 'voice', clip: voiceClip('line', '甲�
 const editText = { type: 'edit_take', clipId: 'line', takeId: 'a', text: '甲丙' };
 const remove = { type: 'remove_track', trackId: 'overlay' };
 const lock = { type: 'lock_clip', clipId: 'line' } as const;
+const words = [
+  { id: 'w1', text: '甲', startTick: 0, endTick: 100 },
+  { id: 'w2', text: '乙', startTick: 110, endTick: 210 },
+];
+const anchor = { targetClipId: 'line', cueId: 'w2', offsetTicks: 0 };
+const asset = {
+  id: 'record',
+  kind: 'audio',
+  sha256: '1'.repeat(64),
+  location: { kind: 'archived', path: 'assets/captures/voice.wav' },
+  licenseStatus: 'owned',
+} as const;
+const addWords = {
+  ...add,
+  clip: {
+    ...add.clip,
+    takes: [{ id: 'a', label: '原稿', payload: { kind: 'narration', text: '甲乙', words } }],
+  },
+};
 
 it('导演只能删空轨，删轨可按原位置撤销，不能删唯一主画或通过先删除片段绕过锁', async () => {
   await withMediaWork(async (host) => {
@@ -61,18 +80,7 @@ it('导演只能删空轨，删轨可按原位置撤销，不能删唯一主画�
 it('导演改字保留匹配的词锚并在卡和工具回执提示解除旧配音，副文不影响录音', async () => {
   await withMediaWork(async (host) => {
     const { edit, review, accept } = harness(host);
-    const asset = {
-      id: 'record',
-      kind: 'audio',
-      sha256: '1'.repeat(64),
-      location: { kind: 'archived', path: 'assets/captures/voice.wav' },
-      licenseStatus: 'owned',
-    } as const;
     await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
-    const words = [
-      { id: 'w1', text: '甲', startTick: 0, endTick: 100 },
-      { id: 'w2', text: '乙', startTick: 110, endTick: 210 },
-    ];
     const payload = {
       kind: 'narration',
       assetId: asset.id,
@@ -95,7 +103,7 @@ it('导演改字保留匹配的词锚并在卡和工具回执提示解除旧配�
       '重新配音',
     );
     expect(card.commandContext?.[0]).toMatchObject({
-      text: '甲乙',
+      baseText: '甲乙',
       audioWarning: audioWarnings?.[0],
     });
     await review(card.cardId);
@@ -112,13 +120,67 @@ it('导演改字保留匹配的词锚并在卡和工具回执提示解除旧配�
   });
 });
 
+it.each(['同一对话', '跨对话'])('%s改变正文都不得覆盖制卡时的基线', async (path) => {
+  await withMediaWork(async (host) => {
+    const { accept, edit, card, review } = harness(host);
+    await accept(add);
+    const pending = (await edit(editText)).card.cardId;
+    const conversationId = host.getSnapshot().session.activeConversationId;
+    if (!conversationId) throw Error('缺少原对话');
+    if (path === '跨对话') await host.dispatch({ type: 'create_conversation' });
+    await accept({ ...editText, text: '新稿' });
+    if (path === '跨对话') await host.dispatch({ type: 'select_conversation', conversationId });
+    const changed = currentWork(host);
+    expect(card(pending).commandContext?.[0]?.baseText).toBe('甲乙');
+    for (const action of ['preview', 'accept'] as const)
+      await expect(review(pending, action)).rejects.toThrow('这段文字在提卡后被改过，请重新制卡');
+    expect(currentWork(host)).toEqual(changed);
+    await host.dispatch({ type: 'undo' });
+    await review(pending);
+    expect(card(pending).status).toBe('accepted');
+  });
+});
+
+it('同卡多次改字按命令顺序固化正文，跨轨删词提示数量和标题，不报告保留或同卡解除的挂靠', async () => {
+  await withMediaWork(async (host) => {
+    const { accept, edit, review } = harness(host);
+    const follow = (id: string, title: string, cueId = 'w2') => ({
+      type: 'add_clip',
+      trackId: 'overlay',
+      clip: { ...voiceClip(id, title), title, anchor: { ...anchor, cueId } },
+    });
+    await accept(addWords, follow('a', '气泡'), follow('b', '图例'), follow('c', '箭头', 'w1'));
+    expect(
+      (await edit({ ...editText, text: '甲乙', secondaryText: 'AB' })).anchorWarnings,
+    ).toBeUndefined();
+    const result = await edit(editText, { ...editText, text: '甲丁' });
+    const warning = result.anchorWarnings?.[0];
+    expect(warning).toContain('有 2 个元素挂在被删的词上，接受后会失去挂靠');
+    expect(warning).toContain('气泡');
+    expect(warning).toContain('图例');
+    expect(warning).not.toContain('箭头');
+    expect(result.card.commandContext).toMatchObject([
+      { baseText: '甲乙', anchorWarning: warning },
+      { baseText: '甲丙' },
+    ]);
+    expect(JSON.stringify(buildCompactMcpToolResult(result))).toContain(warning);
+    const fixed = await edit(editText, { type: 'set_anchor', clipId: 'b', anchor: null });
+    expect(fixed.anchorWarnings?.[0]).toContain('有 1 个元素');
+    expect(fixed.anchorWarnings?.[0]).not.toContain('图例');
+    await review(result.card.cardId);
+    const { view } = host.getSnapshot();
+    if (view.status !== 'base') throw Error('缺少时间轴');
+    expect(view.timeline.unresolved.map((a) => a.clipId)).toEqual(['a', 'b']);
+  });
+});
+
 it('按接受顺序列出全部冲突短号，包括改回原值的卡；撤销不带走无关轨道', async () => {
   await withMediaWork(async (host) => {
     const { edit, review, accept, request, card } = harness(host);
     const before = currentWork(host);
     const first = await accept(add);
-    const third = (await edit({ ...editText, text: '甲乙' })).card.cardId;
     const second = await accept(editText);
+    const third = (await edit({ ...editText, text: '甲乙' })).card.cardId;
     await review(third);
     const independent = await accept(remove);
     const reason =
@@ -149,6 +211,7 @@ it('自动接受档仍需确认撤销卡，试看隔离；制卡后定稿、同�
     await host.dispatch({ type: 'set_agent_permission_mode', mode: 'auto_accept_edits' });
     const undo = await request(original);
     expect(undo).toMatchObject({ status: 'pending', undoOfCardId: original });
+    expect(card(undo.cardId).undoReason).toBe('恢复上一版');
     expect(card(undo.cardId).summary).toBe(`撤销 ${formatShortCardId(original)}：修订台词`);
     const after = currentWork(host);
     await review(undo.cardId, 'preview');
@@ -167,6 +230,9 @@ it('自动接受档仍需确认撤销卡，试看隔离；制卡后定稿、同�
     expect(currentWork(host)).toEqual(before);
     expect(card(original).status).toBe('undone');
     expect(card(undo.cardId).status).toBe('accepted');
+    await expect(request(undo.cardId)).rejects.toThrow(
+      '撤销卡不能再撤销，如需恢复原修改请让用户用撤销快捷键或重新制卡',
+    );
     expect(host.getSnapshot().session.messages.at(-1)?.items[0]).toMatchObject({
       text: '已撤销 ' + formatShortCardId(original),
     });
@@ -180,6 +246,37 @@ it('自动接受档仍需确认撤销卡，试看隔离；制卡后定稿、同�
     expect(card(original).status).toBe('undone');
   });
 });
+
+it.each(['按钮', '跨对话快捷键', '接受另一张撤销卡'])(
+  '%s撤销原卡时让未决撤销卡永久失效并保留导演理由',
+  async (path) => {
+    await withMediaWork(async (host, directory) => {
+      const { accept, review, request, card } = harness(host);
+      const original = await accept(add);
+      const pending = (await request(original)).cardId;
+      const conversationId = host.getSnapshot().session.activeConversationId;
+      if (!conversationId) throw Error('缺少原对话');
+      if (path === '跨对话快捷键') {
+        await host.dispatch({ type: 'create_conversation' });
+        await host.dispatch({ type: 'undo' });
+        await host.dispatch({ type: 'select_conversation', conversationId });
+      } else if (path === '按钮') await review(original, 'undo');
+      else await review((await request(original)).cardId);
+      expect(card(pending)).toMatchObject({
+        status: 'withdrawn',
+        withdrawnReason: '原修改已被撤销',
+        undoReason: '恢复上一版',
+      });
+      await expect(review(pending)).rejects.toThrow('已撤回');
+      await host.dispatch({ type: path === '跨对话快捷键' ? 'redo' : 'undo' });
+      expect(card(original).status).toBe('accepted');
+      await host.dispatch({ type: 'close_work' });
+      await host.dispatch({ type: 'open_work', directory });
+      await host.dispatch({ type: 'select_conversation', conversationId });
+      expect(card(pending)).toMatchObject({ status: 'withdrawn', undoReason: '恢复上一版' });
+    });
+  },
+);
 
 it('通用撤销重做与卡同步，写盘失败不动卡或历史，新分支清空重做，重开只保留记录', async () => {
   await withMediaWork(async (host, directory) => {
@@ -264,6 +361,138 @@ it('还原片段保留后来插到该轨前面的新轨位置，不能留下失�
       },
     });
     await expect(review(original, 'undo')).rejects.toThrow('批注');
+  });
+});
+
+it.each(['片段', '特效', '原语动作', '批注'])(
+  '后卡用%s引用前卡的片段，撤销须准确点名',
+  async (kind) => {
+    await withMediaWork(async (host) => {
+      const { accept, review, card } = harness(host);
+      const original = await accept(addWords);
+      const clip = voiceClip('follower', '提示');
+      if (kind === '片段') clip.anchor = anchor;
+      if (kind === '特效')
+        clip.effects.push({
+          id: 'gain',
+          kind: 'gain',
+          gainDb: -3,
+          range: { startTick: 0, endTick: 2000 },
+          anchor,
+        });
+      if (kind === '原语动作')
+        clip.takes = [
+          {
+            id: 'a',
+            label: '公式',
+            payload: {
+              kind: 'primitive_scene',
+              objects: [{ id: 'eq', kind: 'math_formula', latex: 'x' }],
+              actions: [
+                {
+                  id: 'glow',
+                  kind: 'highlight',
+                  targetId: 'eq',
+                  durationTicks: 2000,
+                  timing: { anchor },
+                  params: {},
+                },
+              ],
+            },
+          },
+        ];
+      const later = await accept(
+        kind === '批注'
+          ? {
+              type: 'add_annotation',
+              annotation: {
+                id: 'note',
+                clipId: 'line',
+                atTick: 30000,
+                text: '核对',
+                status: 'open',
+              },
+            }
+          : { type: 'add_clip', trackId: 'overlay', clip },
+      );
+      expect(card(original).undoBlockedReason).toContain(formatShortCardId(later));
+      await expect(review(original, 'undo')).rejects.toThrow(formatShortCardId(later));
+      await review(later, 'undo');
+      await review(original, 'undo');
+    });
+  },
+);
+
+const transition = {
+  id: 'fade',
+  kind: 'fade',
+  durationTicks: 12000,
+  fromClipId: 'left',
+  toClipId: 'right',
+} as const;
+it.each(['left', 'right'])('转场两端都依赖前卡，阻止单撤 %s 片段', async (id) => {
+  await withMediaWork(async (host) => {
+    const { accept, review } = harness(host);
+    const other = id === 'left' ? 'right' : 'left';
+    const shot = (id: string) => ({
+      ...add,
+      trackId: 'main',
+      clip: voiceClip(id, id, id === 'left' ? 0 : 228000),
+    });
+    await accept(shot(other));
+    const target = await accept(shot(id));
+    const fade = await accept({ type: 'add_transition', transition });
+    await expect(review(target, 'undo')).rejects.toThrow(formatShortCardId(fade));
+    await review(fade, 'undo');
+    await review(target, 'undo');
+  });
+});
+
+it('还原混音会改变后来定稿的音频闪避时拦截', async () => {
+  await withMediaWork(async (host) => {
+    const { accept, review, card } = harness(host);
+    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    await accept({
+      ...add,
+      trackId: 'audio',
+      clip: {
+        ...add.clip,
+        takes: [
+          {
+            id: 'a',
+            label: '底乐',
+            payload: { kind: 'media', stream: 'audio', assetId: asset.id },
+          },
+        ],
+      },
+    });
+    const mix = await accept({
+      type: 'set_audio_mix',
+      audioMix: { duckingEnabled: false, duckingGainDb: -14 },
+    });
+    await host.dispatch({ type: 'command', command: lock });
+    expect(card(mix).undoBlockedReason).toContain('定稿锁');
+    await expect(review(mix, 'undo')).rejects.toThrow('定稿锁');
+    await host.dispatch({ type: 'undo' });
+    await review(mix, 'undo');
+    expect(currentWork(host).audioMix).toBeUndefined();
+  });
+});
+
+it('手动编辑冲突与还原后作品校验失败分别说明原因', async () => {
+  await withMediaWork(async (host) => {
+    const { accept, review, card } = harness(host);
+    await accept({ ...add, trackId: 'main', clip: voiceClip('left', '左', 0) });
+    const id = await accept({ ...add, trackId: 'main', clip: voiceClip('right', '右', 228000) });
+    await host.dispatch({
+      type: 'command',
+      command: { type: 'edit_take', clipId: 'right', takeId: 'a', text: '右边' },
+    });
+    expect(card(id).undoBlockedReason).toContain('手动编辑或其他操作');
+    await host.dispatch({ type: 'undo' });
+    await host.dispatch({ type: 'command', command: { type: 'add_transition', transition } });
+    await expect(review(id, 'undo')).rejects.toThrow(/作品校验失败.*转场引用的片段或音效未登记/);
+    expect(currentWork(host).transitions).toEqual([transition]);
   });
 });
 

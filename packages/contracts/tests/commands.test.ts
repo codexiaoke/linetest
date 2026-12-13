@@ -20,6 +20,18 @@ const transition = {
 };
 const annotation = { id: 'note', atTick: 300, text: '确认', status: 'open' };
 const stagedTake = { id: 'b', label: '候选', payload: staged };
+it('读入旧改字卡时沿用卡内旧稿，重新序列化只保留 baseText', () => {
+  const old = ModificationCardSchema.parse({
+    cardId: 'correct',
+    status: 'pending',
+    summary: '改词',
+    commands: [{ type: 'edit_take', clipId: 'intro', takeId: 'a', text: '甲丙' }],
+    commandContext: [{ commandIndex: 0, text: '甲乙', secondaryText: 'AB' }],
+  });
+  expect(old.commandContext).toEqual([{ commandIndex: 0, baseText: '甲乙', secondaryText: 'AB' }]);
+  expect(ModificationCardSchema.parse(old)).toEqual(old);
+});
+
 it('仅宿主撤销卡能留空编辑命令，导演不能伪造撤销或混入其他命令', () => {
   const undo = {
     summary: '撤销片头',

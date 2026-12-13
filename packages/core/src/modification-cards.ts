@@ -14,12 +14,43 @@ import {
 import { commandLockConflicts, indirectLockConflicts, type LockConflict } from './command-locks.js';
 import { executeProjectedCommand } from './command-executor.js';
 import { applyCommandToCopy } from './command-draft.js';
-import { resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
+import { clipAnchors } from './clip-window.js';
+import { cueOffset, resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
 import { locateClip } from './work-lookup.js';
 
 /** 每处冲突关联本卡的命令序号，供审阅界面准确标红。 */
 export interface ProposalLockConflict extends LockConflict {
   commandIndex: number;
+}
+
+/** 基线以制卡时每条命令执行前的正文为准，重算定稿锁、调参和切换对话都不得改写。 */
+export function assertEditBaseText(card: ModificationCard, commandIndex: number, text: string) {
+  const base = card.commandContext?.find((c) => c.commandIndex === commandIndex)?.baseText;
+  if (base !== undefined && base !== text) throw new Error('这段文字在提卡后被改过，请重新制卡');
+}
+
+/** 只提示整张卡执行完仍然失效的跨轨挂靠，同名具名节点仍可提供有效位置。 */
+function lostAnchorWarning(work: ProjectedWork, targetId: string, removed: Set<string>) {
+  const source = work.tracks.find((track) => track.clips.some((c) => c.id === targetId));
+  const target = source?.clips.find((c) => c.id === targetId);
+  if (!target) return;
+  const titles: string[] = [];
+  let count = 0;
+  for (const track of work.tracks) {
+    if (track === source) continue;
+    for (const clip of track.clips) {
+      if (clip.locks.locked) continue;
+      const previous = count;
+      for (const { anchor, elementId, targetElementId } of clipAnchors(clip)) {
+        if (anchor.targetClipId !== targetId || !removed.has(anchor.cueId)) continue;
+        if (clip.locks.elementIds.some((id) => id === elementId || id === targetElementId))
+          continue;
+        if (cueOffset(target, anchor.cueId) === undefined) count++;
+      }
+      if (count > previous) titles.push('「' + (clip.title || '未命名片段') + '」');
+    }
+  }
+  if (count) return `有 ${count} 个元素挂在被删的词上，接受后会失去挂靠（${titles.join('、')}）`;
 }
 
 /** 按卡还原不能绕过片段定稿或跨轨时间、音量保护。新加的元素锁由宿主比对接受基线。 */
@@ -40,6 +71,7 @@ export function assertCardRestoreLocks(
 function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTargets: boolean) {
   const conflicts: ProposalLockConflict[] = [];
   const context: NonNullable<ModificationCard['commandContext']> = [];
+  const losses: { item: (typeof context)[number]; clipId: string; removed: Set<string> }[] = [];
   let draft = work;
   for (const [commandIndex, command] of proposal.commands.entries()) {
     let next: ProjectedWork | null = null;
@@ -59,15 +91,21 @@ function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTar
         (t) => t.id === command.takeId,
       )?.payload;
       if (payload?.kind === 'narration' && edited?.kind === 'narration') {
-        context.push({
+        const item = {
           commandIndex,
-          text: payload.text,
+          baseText: payload.text,
           ...(payload.secondaryText !== undefined && { secondaryText: payload.secondaryText }),
           ...(payload.assetId &&
             !edited.assetId && {
               audioWarning: `「${clip.title || '这段台词'}」改字后与原配音不符，会解除配音关联，需重新配音。原录音仍在素材库。`,
             }),
-        });
+        };
+        context.push(item);
+        if (clip.activeTakeId === command.takeId && edited.words.length < payload.words.length) {
+          const removed = new Set(payload.words.map((w) => w.id));
+          for (const word of edited.words) removed.delete(word.id);
+          losses.push({ item, clipId: clip.id, removed });
+        }
       }
     }
     if (next && command.type === 'remove_track')
@@ -76,6 +114,10 @@ function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTar
         trackTitle: draft.tracks.find((t) => t.id === command.trackId)?.title,
       });
     if (next) draft = next;
+  }
+  for (const { item, clipId, removed } of losses) {
+    const warning = lostAnchorWarning(draft, clipId, removed);
+    if (warning) item.anchorWarning = warning;
   }
   return { conflicts, context };
 }
@@ -95,15 +137,23 @@ function refreshStatus(
 ): ModificationCard {
   const { conflicts, context } = inspectProposal(work, card, validateTargets);
   const status = conflicts.length ? 'blocked_by_lock' : 'pending';
-  if (context.length) return { ...card, status, commandContext: context };
+  if (validateTargets && context.length) {
+    for (const item of context)
+      if (item.baseText !== undefined) assertEditBaseText(card, item.commandIndex, item.baseText);
+    return { ...card, status, commandContext: context };
+  }
   return status === card.status ? card : { ...card, status };
 }
 
 function project(work: WorkDocument, card: ModificationCard): ProjectedWork {
-  return card.commands.reduce(
-    (draft, command) => executeProjectedCommand(draft, command, { source: 'agent' }),
-    work,
-  );
+  return card.commands.reduce((draft, command, index) => {
+    if (command.type === 'edit_take') {
+      const { clip } = locateClip(draft, command.clipId);
+      const payload = clip.takes.find((take) => take.id === command.takeId)?.payload;
+      if (payload?.kind === 'narration') assertEditBaseText(card, index, payload.text);
+    }
+    return executeProjectedCommand(draft, command, { source: 'agent' });
+  }, work);
 }
 
 /** 验证提案、控件绑定和编辑目标；定稿冲突生成可随解锁恢复的待审卡。 */

@@ -340,7 +340,7 @@ it('试看和接受后仍用卡内旧稿、轨道名，按 12 字截断，撤销
     text: '这是修改以后的台词正文第十三字',
   } as const;
   const context = [
-    { commandIndex: 0, text: '这是修改以前的台词正文第十三字' },
+    { commandIndex: 0, baseText: '这是修改以前的台词正文第十三字' },
     { commandIndex: 1, trackTitle: '临时轨' },
   ];
   expect(

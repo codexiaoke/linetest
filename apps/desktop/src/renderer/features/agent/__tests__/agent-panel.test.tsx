@@ -73,6 +73,57 @@ it('已接受卡可按卡撤销，冲突卡禁用并提示需先撤销的卡号'
     }),
   ).toContain('需重新配音');
 });
+it('撤销卡显示导演理由，接受后不再提供撤销入口，回退显示已恢复，自动撤回说明原因', () => {
+  const card: Card = {
+    cardId: '22222222',
+    undoOfCardId: '11111111',
+    undoReason: '需要保留原句',
+    summary: '撤销 #11111111：调整字幕',
+    status: 'pending',
+    commands: [],
+    stagingScenePaths: [],
+    tunableParams: [],
+  };
+  const render = (props: Partial<Card>) =>
+    renderToStaticMarkup(
+      <ModificationCardView card={{ ...card, ...props }} send={send} previewId={undefined} />,
+    );
+  expect(render({})).toContain('需要保留原句');
+  const accepted = render({ status: 'accepted' });
+  expect(accepted).toContain('需要保留原句');
+  expect(accepted).not.toContain('撤销这张修改');
+  const restored = render({ status: 'undone' });
+  expect(restored).toContain('撤销 #11111111 已恢复');
+  expect(restored).not.toContain('已撤销');
+  expect(render({ status: 'withdrawn', withdrawnReason: '原修改已被撤销' })).toContain(
+    '原修改已被撤销',
+  );
+});
+
+it.each(['pending', 'accepted'] as const)('改字卡 %s 同时显示丢失配音和挂靠风险', (status) => {
+  const card: Card = {
+    cardId: '11111111',
+    status,
+    summary: '修正台词',
+    commands: [{ type: 'edit_take', clipId: 'line', takeId: 'a', text: '甲' }],
+    commandContext: [
+      {
+        commandIndex: 0,
+        baseText: '甲乙',
+        audioWarning: '需重新配音',
+        anchorWarning: '有 1 个元素挂在被删的词上，接受后会失去挂靠（「气泡」）',
+      },
+    ],
+    stagingScenePaths: [],
+    tunableParams: [],
+  };
+  const html = renderToStaticMarkup(
+    <ModificationCardView card={card} send={send} previewId={undefined} />,
+  );
+  expect(html).toContain('需重新配音');
+  expect(html).toContain('接受后会失去挂靠（「气泡」）');
+});
+
 it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令仍单独标记', () => {
   const base = fixture('base');
   for (const [preferredAgent, value] of [

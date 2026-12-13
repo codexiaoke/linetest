@@ -37,6 +37,7 @@ import {
   isDirectorWorkEmpty,
 } from './director-presets';
 import { SettledModificationsGroup } from './ModificationCardView';
+import { PlanCardView } from './PlanCardView';
 import { ModificationReviewBar } from './ModificationReviewBar';
 import type { Card } from './card-responses';
 import { ProviderGlyph } from './ProviderGlyph';
@@ -44,6 +45,7 @@ import {
   buildTurnCardSections,
   formatClockTime,
   groupTimelineBlocks,
+  groupPlans,
   supersededChains,
 } from './turn-timeline';
 import { WorkLogGroup } from './WorkLogGroup';
@@ -193,6 +195,7 @@ function ConversationPanel({
   const tailHasLiveWork =
     busy && latestTurn?.kind === 'agent_turn' && latestTurn.workEntries.length > 0;
   const allCards = useMemo(() => modificationCards(messages), [messages]);
+  const plans = useMemo(() => groupPlans(allCards), [allCards]);
   const chains = useMemo(() => supersededChains(allCards), [allCards]);
   const pendingCards = useMemo(
     () =>
@@ -585,7 +588,7 @@ function ConversationPanel({
                 }
                 const copyText = block.finalText.trim();
                 // 按原创建顺序分段渲染：合并同链旧版及连续相邻的已接受/已拒绝卡，避免拒绝或接受后与早先的折叠卡顺序翻转。
-                const cardSections = buildTurnCardSections(block.cards, chains);
+                const cardSections = buildTurnCardSections(block.cards, chains, plans);
                 return (
                   <section key={block.id} className={cards.message} data-role="agent">
                     <div className={cards.messageBody}>
@@ -598,7 +601,15 @@ function ConversationPanel({
                         />
                       )}
                       {cardSections.map((section) =>
-                        section.kind === 'settled_group' ? (
+                        section.kind === 'whole_plan' ? (
+                          <PlanCardView
+                            key={section.key}
+                            cards={section.cards}
+                            send={send}
+                            view={view}
+                            batchAccepting={batchAccepting}
+                          />
+                        ) : section.kind === 'settled_group' ? (
                           <SettledModificationsGroup
                             key={section.key}
                             cards={section.cards}

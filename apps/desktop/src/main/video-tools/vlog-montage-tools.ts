@@ -11,6 +11,7 @@ export async function proposeVlogMontageTool(
   // 判别字段 kind 只用于工具分派，不进入剪辑规划参数。
   const options = { ...rest };
   delete (options as { kind?: unknown }).kind;
+  delete options.plan;
   return AutoEditBranches.vlog_montage.output.parse(
     await proposeVlogMontageCard(
       ctx.editor,
@@ -19,6 +20,7 @@ export async function proposeVlogMontageTool(
       summary,
       supersedesCardId,
       ctx.request,
+      ctx.base,
     ),
   );
 }

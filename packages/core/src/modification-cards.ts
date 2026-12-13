@@ -177,7 +177,7 @@ function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTar
     const warning = lostAnchorWarning(draft, clipId, removed);
     if (warning) item.anchorWarning = warning;
   }
-  return { conflicts, context };
+  return { conflicts, context, draft };
 }
 
 /** 按当前作品及本卡顺序报告冲突，保留受阻的命令序号与具体定稿元素。 */
@@ -386,4 +386,20 @@ export function reconcilePendingCards(
       ? refreshStatus(work, card)
       : card,
   );
+}
+
+/** 只有仍可审阅的卡参与投影。被取代卡留在原消息上，顺序以宿主分配的位置为准。 */
+export function pendingPlanCards(cards: readonly ModificationCard[], planId: string) {
+  return cards
+    .filter(
+      (card) =>
+        card.plan?.id === planId &&
+        (card.status === 'pending' || card.status === 'blocked_by_lock'),
+    )
+    .sort((a, b) => (a.plan?.index ?? 0) - (b.plan?.index ?? 0));
+}
+
+/** 仅用于计算受锁提案的依赖及后续制卡基线。不能用于试看或提交，两者必须重新执行定稿检查。 */
+export function blockedProposalDraft(work: WorkDocument, proposal: EditProposal) {
+  return inspectProposal(work, proposal, true).draft;
 }

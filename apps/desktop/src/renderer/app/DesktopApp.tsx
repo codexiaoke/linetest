@@ -126,8 +126,11 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
     () => (key ? new CaptureBridge(bridge, report) : undefined),
     [key, bridge, report],
   );
-  // 拒绝或撤回后，新卡可复用同一暂存文件名。源码缓存只在同一作品的同一张试看卡内有效。
-  const sceneKey = snapshot?.view.status === 'preview' ? key + ':' + snapshot.view.cardId : key;
+  // 拒绝或撤回后，新卡可复用同一暂存文件名。源码缓存只在同一作品的同一次单卡或方案试看内有效。
+  const sceneKey =
+    snapshot?.view.status === 'preview'
+      ? key + ':' + (snapshot.view.cardId ?? snapshot.view.planId)
+      : key;
   const sceneBridge = useMemo(
     () => (sceneKey ? new SceneBridge(bridge) : undefined),
     [sceneKey, bridge],

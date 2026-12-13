@@ -283,16 +283,19 @@ export function ModificationCardView({
   previewId,
   view,
   batchAccepting = false,
+  requiredId,
 }: {
   card: Card;
   send: Send;
   previewId: string | undefined;
   view?: ReviewView;
   batchAccepting?: boolean;
+  requiredId?: string | undefined;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const pending = card.status === 'pending';
-  const blocked = card.status === 'blocked_by_lock' || (pending && !!card.undoBlockedReason);
+  const blocked =
+    card.status === 'blocked_by_lock' || (pending && !!(card.undoBlockedReason || card.planError));
   const preview = card.cardId === previewId;
 
   if (!pending && !blocked) {
@@ -304,11 +307,13 @@ export function ModificationCardView({
   const shortId = formatShortCardId(card.cardId);
 
   const badgeTone = blocked ? 'danger' : preview ? 'accent' : 'warning';
-  const badgeText = card.undoBlockedReason
-    ? '暂不可撤销'
-    : preview
-      ? '正在试看'
-      : STATUS_LABELS[card.status];
+  const badgeText = card.planError
+    ? '暂不可接受'
+    : card.undoBlockedReason
+      ? '暂不可撤销'
+      : preview
+        ? '正在试看'
+        : STATUS_LABELS[card.status];
 
   const tune = (paramId: string, value: boolean | string | number) =>
     void send(tuneCard(card, paramId, value));
@@ -328,10 +333,17 @@ export function ModificationCardView({
         </span>
       </header>
 
+      {!!card.plan?.dependsOn.length && (
+        <span className={m.cmdSubDetail}>
+          依赖 {card.plan.dependsOn.map(formatShortCardId).join('、')}
+        </span>
+      )}
       {blocked && (
         <p className={m.blockedNote}>
           <Icon icon={AlertCircleIcon} size={13} />
-          <span>{card.undoBlockedReason ?? '请先解锁涉及的片段或元素，再接受修改。'}</span>
+          <span>
+            {card.planError ?? card.undoBlockedReason ?? '请先解锁涉及的片段或元素，再接受修改。'}
+          </span>
         </p>
       )}
       {card.undoReason && <div className={m.cmdSubDetail}>{card.undoReason}</div>}
@@ -441,10 +453,16 @@ export function ModificationCardView({
           size="sm"
           variant="primary"
           className={m.acceptBtn}
-          disabled={blocked || batchAccepting}
-          onClick={() => void send({ type: 'review_card', cardId: card.cardId, action: 'accept' })}
+          disabled={(!requiredId && blocked) || batchAccepting}
+          onClick={() => {
+            if (!requiredId)
+              return void send({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+            const target = document.getElementById('plan-member-' + requiredId);
+            target?.focus();
+            target?.scrollIntoView({ block: 'nearest' });
+          }}
         >
-          接受
+          {requiredId ? '需先接受 ' + formatShortCardId(requiredId) : '接受'}
         </Button>
       </div>
     </article>

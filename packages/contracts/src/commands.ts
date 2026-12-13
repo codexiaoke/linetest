@@ -351,9 +351,22 @@ export const VariableClipSchema = z.strictObject({
   locked: z.boolean(),
 });
 
+/** 方案标题由导演给出，方案身份、从 1 开始的顺序和依赖完整卡号只由宿主生成。 */
+export const PlanTitleSchema = z.string().trim().min(1).max(24);
+
 /** 卡号和审阅状态由宿主赋值；受锁阻挡、已被取代或已撤回时均保留终态审计信息。 */
 export const ModificationCardSchema = EditProposalSchema.safeExtend({
   cardId: IdSchema,
+  plan: z
+    .strictObject({
+      id: IdSchema,
+      title: PlanTitleSchema,
+      index: z.int().positive(),
+      dependsOn: z.array(IdSchema),
+    })
+    .optional(),
+  /** 外部修改导致方案无法重放时保留原基线，允许撤销外部修改后重新审阅。 */
+  planError: z.string().optional(),
   status: z.enum([
     'pending',
     'blocked_by_lock',

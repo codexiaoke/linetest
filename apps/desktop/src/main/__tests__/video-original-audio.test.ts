@@ -384,3 +384,38 @@ it('并发放置同一原片只抽一次，取消一方不会让另一张卡丢�
     f.close();
   }
 });
+
+it('整片接受时同一段视频的两张卡共用未落盘原声，仍逐卡校验并回收两份草稿', async () => {
+  const f = setup();
+  vi.spyOn(extract, 'extractVideoVoice').mockResolvedValue(wav);
+  try {
+    const place = async (id: string, trackId: string) =>
+      VideoToolSchemas.propose_timeline_edit.output.parse(
+        await f.call('propose_timeline_edit', {
+          plan: '原声',
+          summary: id,
+          commands: [{ ...add(id), trackId }],
+        }),
+      ).card;
+    const a = await place('first', 'main');
+    const b = await place('second', 'overlay');
+    if (!a.plan) throw Error('缺少方案');
+    expect(b.plan?.dependsOn).toEqual([a.cardId]);
+    const [id] = cardAudioIds(a);
+    if (!id) throw Error('没有原声');
+    const ids = [a.cardId, b.cardId];
+    f.editor.reviewPlan(a.plan.id, 'preview', ids);
+    expect(f.editor.readPreviewVoice(id).equals(bytes)).toBe(true);
+    const { resolvePreviewAudio } = f.editor.previewCard(b.cardId);
+    expect(resolvePreviewAudio(id)).toContain(id);
+    expect(f.pending()).toHaveLength(2);
+    f.editor.reviewPlan(a.plan.id, 'accept', ids);
+    expect(() => resolvePreviewAudio(id)).toThrow();
+    expect(f.pending()).toEqual([]);
+    const asset = f.editor.repo.work.assets.find((a) => a.kind === 'audio');
+    if (!asset) throw Error('原声未归档');
+    expect(f.editor.repo.index.assetReferences(asset.id).sort()).toEqual(['first', 'second']);
+  } finally {
+    f.close();
+  }
+});

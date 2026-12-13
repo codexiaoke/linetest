@@ -132,8 +132,9 @@ export async function planCaptureIdleTrim(
   editor: WorkEditor,
   clipId: string,
   signal?: AbortSignal,
+  work = editor.repo.work,
 ) {
-  const work = editor.repo.work;
+  const accepted = editor.repo.work;
   const track = work.tracks.find((t) => t.clips.some((c) => c.id === clipId));
   const clip = track?.clips.find((c) => c.id === clipId);
   if (!clip || !track) throw new Error('找不到待裁剪片段');
@@ -144,7 +145,7 @@ export async function planCaptureIdleTrim(
   if (!asset || media?.kind !== 'media') throw new Error('请选中录制素材片段');
   const { idleSpans } = await registeredCaptureEvents(editor.repo.directory, asset);
   signal?.throwIfAborted();
-  if (editor.repo.work !== work) throw new Error('读取等待区间时作品已更新，请重试');
+  if (editor.repo.work !== accepted) throw new Error('读取等待区间时作品已更新，请重试');
   if (!idleSpans.length) return { commands: [], trimmedSpanCount: 0 };
   const visible =
     editor.domain.resolve(work).clips.find((item) => item.clipId === clipId)?.range ?? clip.range;

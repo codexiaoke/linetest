@@ -162,3 +162,50 @@ it.skipIf(!testFfmpeg).each(['并发修改', '取消'] as const)(
   },
   25000,
 );
+
+it.skipIf(!testFfmpeg)(
+  '同方案先放置带原声的原片再原位精剪，原声归档不改变审阅基线',
+  async () => {
+    await withMediaWork(async (host, _, root) => {
+      const assetId = await importInterview(host, root);
+      const plan = '口播';
+      const first = await callDirector(host, 'propose_timeline_edit', {
+        plan,
+        summary: '原片入轨',
+        commands: [
+          {
+            type: 'add_clip',
+            trackId: 'main',
+            clip: {
+              id: 'interview',
+              title: '采访',
+              range: { startTick: 0, endTick: 120000 },
+              activeTakeId: 'take',
+              takes: [{ id: 'take', label: '采访', payload: { kind: 'media', assetId } }],
+            },
+          },
+        ],
+      });
+      if (!('card' in first) || !first.card?.plan) throw Error('缺少入轨卡');
+      const { card } = AutoEditBranches.talking_head_cut.output.parse(
+        await callDirector(host, 'propose_auto_edit', {
+          plan,
+          kind: 'talking_head_cut',
+          summary: '去掉停顿',
+          assetId,
+          replaceClipId: 'interview',
+        }),
+      );
+      expect(card.plan?.dependsOn).toContain(first.card.cardId);
+      await host.dispatch({
+        type: 'review_plan',
+        action: 'accept',
+        planId: first.card.plan.id,
+        cardIds: [first.card.cardId, card.cardId],
+      });
+      expect(currentWork(host).tracks.find((t) => t.kind === 'main')?.clips).toHaveLength(2);
+      expect(currentWork(host).assets.filter((a) => a.kind === 'audio')).toHaveLength(1);
+    });
+  },
+  25000,
+);

@@ -99,6 +99,7 @@ export interface CompactCardReceipt {
   supersededByCardId?: string;
   supersededByShortId?: string;
   withdrawnReason?: string;
+  plan?: ModificationCard['plan'];
 }
 
 function collectAffectedClipIds(card: ModificationCard): string[] {
@@ -122,6 +123,9 @@ export function compactModificationCard(card: ModificationCard): CompactCardRece
     status: card.status,
     summary: card.summary,
     commandCount: card.commands.length,
+    ...(card.plan && {
+      plan: { ...card.plan, dependsOn: card.plan.dependsOn.map(formatShortCardId) },
+    }),
     affectedClipIds: collectAffectedClipIds(card),
     ...(card.stagingScenePaths.length > 0
       ? { stagingScenePaths: [...card.stagingScenePaths] }

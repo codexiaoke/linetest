@@ -81,8 +81,8 @@ export async function proposeTrimCaptureIdlesTool(
   const { editor, request, work, propose } = ctx;
   const { summary, clipId, supersedesCardId } = input;
   if (supersedesCardId !== undefined) editor.resolveOpenCard(supersedesCardId, 'supersede');
-  const { commands, trimmedSpanCount } = await planCaptureIdleTrim(editor, clipId, request);
-  if (editor.repo.work !== work) throw new Error('读取等待区间时作品已更新，请重试');
+  const { commands, trimmedSpanCount } = await planCaptureIdleTrim(editor, clipId, request, work);
+  if (editor.repo.work !== ctx.base.accepted) throw new Error('读取等待区间时作品已更新，请重试');
   request.throwIfAborted();
   if (!commands.length) throw new Error('当前录屏取段中没有可裁剪的等待区间');
   return AutoEditBranches.trim_capture_idles.output.parse({
@@ -113,7 +113,8 @@ export async function proposeTimelineEditTool(
   ctx: ToolContext,
   input: VideoToolInput<'propose_timeline_edit'>,
 ) {
-  const { supersedesCardId, ...proposal } = input;
+  const { supersedesCardId, summary, commands, tunableParams, stagingScenePaths } = input;
+  const proposal = { summary, commands, tunableParams, stagingScenePaths };
   const disabledZooms = new Set<string>();
   // update_annotation 整条替换，导演按大纲回传时看不到原圈选区域。
   for (const command of proposal.commands) {

@@ -25,7 +25,8 @@ export async function alignNarrationTool(
     { signal: request, detectSilences: input.detectSilences === true, narrationWordsOnly: true },
   );
   request.throwIfAborted();
-  if (work !== editor.repo.work) throw new Error('识别期间作品已修改，请重新发起口播对齐');
+  if (ctx.base.accepted !== editor.repo.work)
+    throw new Error('识别期间作品已修改，请重新发起口播对齐');
   const pauses = silences.map(
     ({ startTick, endTick }) =>
       (startTick / TICKS_PER_SECOND).toFixed(2) +
@@ -37,6 +38,7 @@ export async function alignNarrationTool(
     '对齐口播词时间' + (pauses.length ? '，片段内长停顿：' + pauses.join('、') + '（未裁剪）' : '');
   const card = editor.propose(EditProposalSchema.parse({ summary, commands }), {
     requireReview: true,
+    base: ctx.base,
     supersedesCardId: input.supersedesCardId,
   });
   return { card };
@@ -70,6 +72,7 @@ export async function synthesizeNarrationTool(
         synthesizer: services.speechSynthesizer?.(signal),
       };
       const synthOptions = {
+        base: ctx.base,
         ...options,
         signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
         sentenceTimeoutMs: options.sentenceTimeoutMs ?? sentenceTimeoutMs,

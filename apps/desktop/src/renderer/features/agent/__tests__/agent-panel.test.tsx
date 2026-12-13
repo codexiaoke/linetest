@@ -1,3 +1,5 @@
+import { PlanCardView } from '../PlanCardView';
+import { buildTurnCardSections } from '../turn-timeline';
 import * as React from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -1887,4 +1889,98 @@ it('工作时可写下一句，Enter 不提交或清空，停止按钮仍可用'
   expect(sender).not.toHaveBeenCalled();
   Reflect.apply(stop.onClick, undefined, []);
   expect(sender).toHaveBeenCalledExactlyOnceWith({ type: 'cancel_prompt' });
+});
+
+const firstPlanCard: Card = {
+  cardId: '12345678-a',
+  summary: '添加片头',
+  commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
+  plan: { id: 'p', title: '海岸来信', index: 1, dependsOn: [] },
+  status: 'pending',
+  tunableParams: [],
+  stagingScenePaths: [],
+};
+const lastPlanCard: Card = {
+  ...firstPlanCard,
+  cardId: '23456789-b',
+  summary: '加入片头字',
+  plan: { id: 'p', title: '海岸来信', index: 2, dependsOn: [firstPlanCard.cardId] },
+};
+const planCards = [firstPlanCard, lastPlanCard];
+
+it('同名方案按宿主方案号跨回合收拢，取代后按位置排序；散卡批量接受不包含方案', () => {
+  const base = fixture('base');
+  const separate = { ...firstPlanCard, cardId: 'other', plan: undefined, summary: '单独调整配乐' };
+  const messages: typeof base.session.messages = [firstPlanCard, separate, lastPlanCard].map(
+    (card, i) => ({
+      id: 'm' + i,
+      role: 'agent' as const,
+      turnId: 't' + i,
+      createdAt: new Date(0).toISOString(),
+      items: [{ kind: 'modification' as const, card }],
+    }),
+  );
+  const snapshot = { ...base, session: { ...base.session, messages } };
+  const html = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={snapshot}
+      send={send}
+      frame={0}
+      selection={undefined}
+      clearSelection={() => {}}
+    />,
+  );
+  expect(html.match(/接受整片方案（2 张）/g)).toHaveLength(1);
+  expect(html).toContain('展开细看');
+  expect(html).toContain('接受这张修改');
+  expect(html).not.toContain('全部接受');
+  const replacement = { ...firstPlanCard, cardId: 'new' };
+  const group = buildTurnCardSections(
+    [lastPlanCard, replacement].map((card) => ({ kind: 'modification', card })),
+    new Map(),
+  );
+  expect(group[0]).toMatchObject({ kind: 'whole_plan', cards: [replacement, lastPlanCard] });
+});
+
+it('方案卡试看、依赖跳转与接受状态。错误与锁拦截均显示在卡内，历史收成一行', async () => {
+  const sender = vi.fn<Send>().mockResolvedValue(false);
+  const render = (cards = planCards) =>
+    renderToStaticMarkup(
+      <ui.ErrorContext.Provider value={{ message: '#12345678 暂存候选缺失', dismiss: vi.fn() }}>
+        <PlanCardView cards={cards} send={sender} batchAccepting={false} view={undefined} />
+      </ui.ErrorContext.Provider>,
+    );
+  const buttons = vi.spyOn(ui, 'Button');
+  expect(render()).toContain('试看方案');
+  const accept = buttons.mock.calls.find(
+    ([props]) => props.children === '接受整片方案（2 张）',
+  )?.[0];
+  if (!accept?.onClick || accept.disabled) throw Error('缺少整片接受入口');
+  Reflect.apply(accept.onClick, undefined, []);
+  await Promise.resolve();
+  expect(sender).toHaveBeenCalledWith({
+    type: 'review_plan',
+    action: 'accept',
+    planId: 'p',
+    cardIds: planCards.map((c) => c.cardId),
+  });
+  vi.mocked(React.useState).mockImplementationOnce(() => [true, vi.fn()]);
+  const expanded = render();
+  expect(expanded).toContain('依赖 #12345678');
+  expect(expanded).toContain('需先接受 #12345678');
+  vi.mocked(React.useState)
+    .mockImplementationOnce(() => [false, vi.fn()])
+    .mockImplementationOnce(() => [true, vi.fn()]);
+  expect(render()).toContain('正在接受整片方案');
+  vi.mocked(React.useState)
+    .mockImplementationOnce(() => [false, vi.fn()])
+    .mockImplementationOnce(() => [false, vi.fn()])
+    .mockImplementationOnce(() => [true, vi.fn()]);
+  expect(render()).toContain('#12345678 暂存候选缺失');
+  const locked = render([firstPlanCard, { ...lastPlanCard, status: 'blocked_by_lock' }]);
+  expect(locked).toContain('涉及已定稿');
+  expect(locked).toMatch(/<button[^>]*disabled[^>]*>接受整片方案/);
+  const history = render(planCards.map((card) => ({ ...card, status: 'accepted' })));
+  expect(history).toContain('已接受整片方案「海岸来信」，2 张');
+  expect(history).not.toContain('撤销这张修改');
 });

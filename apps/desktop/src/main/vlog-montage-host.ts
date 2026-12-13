@@ -83,6 +83,7 @@ export function previewVlogMontage(work: WorkDocument, analysis: Analysis, rawOp
 
 function materializeOverlays(
   editor: WorkEditor,
+  work: WorkDocument,
   plan: ReturnType<typeof planVlogMontage>,
   options: VlogMontageOptions,
   mode: Mode,
@@ -90,7 +91,6 @@ function materializeOverlays(
 ) {
   const scenes = new Map<string, string>();
   if (!plan.overlays.length) return scenes;
-  const work = editor.repo.work;
   const occupied = new Set(
     editor.domain
       .resolve(work)
@@ -170,12 +170,12 @@ function materializeOverlays(
 
 function materializeSfx(
   editor: WorkEditor,
+  work: WorkDocument,
   plan: ReturnType<typeof planVlogMontage>,
   presetAsset: (id: SfxPresetId) => AssetRecord,
   mode: Mode,
 ) {
   if (!plan.sfx.length) return;
-  const work = editor.repo.work;
   const trackPlan = { ...work, tracks: [...work.tracks] };
   const occupied = editor.domain
     .resolve(work)
@@ -228,8 +228,13 @@ function materializeSfx(
   }
 }
 
-function prepareMontage(editor: WorkEditor, analysis: Analysis, rawOptions: unknown, mode: Mode) {
-  const work = editor.repo.work;
+function prepareMontage(
+  editor: WorkEditor,
+  analysis: Analysis,
+  rawOptions: unknown,
+  mode: Mode,
+  work = editor.repo.work,
+) {
   const input = montageInput(work, analysis, rawOptions);
   const { options } = input;
   const audioDrafts = new Map<string, Buffer>();
@@ -292,12 +297,13 @@ function prepareMontage(editor: WorkEditor, analysis: Analysis, rawOptions: unkn
   const plan = planVlogMontage(planningWork, { ...input, idFactory: randomUUID });
   materializeSfx(
     editor,
+    work,
     plan,
     (id) => presetAsset('sfx-' + id + '.wav', () => synthesizeSfxPreset(id)),
     mode,
   );
   const requests: PlacementRequests = new Map();
-  const scenes = materializeOverlays(editor, plan, options, mode, requests);
+  const scenes = materializeOverlays(editor, work, plan, options, mode, requests);
   return { plan, audioDrafts, audioFiles, scenes, requests };
 }
 
@@ -309,6 +315,7 @@ export async function proposeVlogMontageCard(
   summary: string,
   supersedesCardId?: string,
   signal?: AbortSignal,
+  prefix = editor.proposalBase({ supersedesCardId }),
 ) {
   if (supersedesCardId !== undefined) editor.resolveOpenCard(supersedesCardId, 'supersede');
   const base = editor.repo.work;
@@ -317,8 +324,16 @@ export async function proposeVlogMontageCard(
     analysis,
     rawOptions,
     'card',
+    prefix.work,
   );
-  const placements = await placeOverlays(editor, plan.commands, requests, analysis, signal);
+  const placements = await placeOverlays(
+    editor,
+    plan.commands,
+    requests,
+    analysis,
+    signal,
+    prefix.work,
+  );
   signal?.throwIfAborted();
   if (editor.repo.work !== base) throw new Error('包装选位期间作品已修改，请重试');
   const stagingScenePaths = [...scenes.keys()];
@@ -334,7 +349,7 @@ export async function proposeVlogMontageCard(
       createFileAtomic(full, code);
       created.push(full);
     }
-    const card = editor.propose(proposal, { audioDrafts, supersedesCardId });
+    const card = editor.propose(proposal, { base: prefix, audioDrafts, supersedesCardId });
     return { card, ...plan.summary, ...(placements.length && { placements }) };
   } catch (error) {
     discardUnownedStagingFiles(editor, stagingScenePaths, created);

@@ -184,7 +184,7 @@ function sourceWindow(
   return spec.sourceRange ?? { startTick: 0, endTick };
 }
 
-/** 即使单镜放不下整槽，回退窗口也不能跨过废片。显式入出点只在与废片相交时收窄。 */
+/** 仅供自动选段。即使单镜放不下整槽，回退窗口也不能跨过废片。 */
 function longestUsableWindow(window: TickRange, shots: AssetUnderstanding['shots'] = []) {
   let best: TickRange | undefined;
   let startTick = window.startTick;
@@ -401,11 +401,28 @@ function planShots(
   startTick: number,
 ) {
   const { options } = input;
+  const qualityWarnings: NonNullable<VlogMontagePreview['qualityWarnings']> = [];
   const usable = input.clips.flatMap((item) => {
     const spec = VlogMontageClipInputSchema.parse(item.spec);
     const bounds = sourceWindow(work, item);
-    const window = longestUsableWindow(bounds, item.understanding?.shots);
-    const candidates = item.understanding?.shots.filter(
+    const shots = item.understanding?.shots;
+    if (spec.sourceRange) {
+      // 导演指定的入出点优先。只提醒实际相交的部分，首尾相接不算重叠。
+      for (const shot of shots ?? []) {
+        if (!shot.quality?.issues.includes('unusable')) continue;
+        const startTick = Math.max(bounds.startTick, shot.startTick);
+        const endTick = Math.min(bounds.endTick, shot.endTick);
+        if (startTick < endTick)
+          qualityWarnings.push({
+            assetId: spec.assetId,
+            sourceRange: { startTick, endTick },
+            issues: shot.quality.issues,
+          });
+      }
+      return [{ item, spec, window: bounds, candidates: undefined }];
+    }
+    const window = longestUsableWindow(bounds, shots);
+    const candidates = shots?.filter(
       (s) => s.startTick >= bounds.startTick && s.endTick <= bounds.endTick,
     );
     return window ? [{ item, spec, window, candidates }] : [];
@@ -434,7 +451,7 @@ function planShots(
   for (const [index, { item, spec, role, window, candidates }] of shots.entries()) {
     const ticks = fitSlot(grid, elapsed, beats[index] ?? 2, duration(window), spec.speed);
     const needed = Math.min(duration(window), Math.max(1, Math.round(ticks * spec.speed)));
-    const sourceRange = spec.sourceRange ? window : pickBestSourceRange(window, needed, candidates);
+    const sourceRange = spec.sourceRange ?? pickBestSourceRange(window, needed, candidates);
     const prev = clips.at(-1);
     let enter: ShotTransition | undefined;
     if (prev) {
@@ -473,7 +490,7 @@ function planShots(
     elapsed += ticks;
   }
   const overlays = planOverlays(options, clips, shots, transitions);
-  return { clips, transitions, elapsed, overlays };
+  return { clips, transitions, elapsed, overlays, qualityWarnings };
 }
 
 /** 占轨使用锚点展开后的绝对区间。指定轨道优先预留，自动分轨仅从剩余空位选择。 */
@@ -542,7 +559,12 @@ function prepare(work: WorkDocument, input: VlogMontageAnalysisInput) {
   const musicEnabled = !!options.bgmAssetId || options.bgmPresetId !== null;
   const bgm = musicEnabled ? input.bgm : undefined;
   const grid = beatGrid(bgm, options.pace);
-  const { clips, transitions, elapsed, overlays } = planShots(work, input, grid, startTick);
+  const { clips, transitions, elapsed, overlays, qualityWarnings } = planShots(
+    work,
+    input,
+    grid,
+    startTick,
+  );
   const endTick = startTick + elapsed;
   const { musicTrack, oceanTrack } = chooseTracks(
     work,
@@ -564,6 +586,7 @@ function prepare(work: WorkDocument, input: VlogMontageAnalysisInput) {
     overlayCount: overlays.length,
     bgmLabel: bgm ? basename(bgm.label) : null,
     ambienceEnabled: options.includeOceanAmbience,
+    ...(qualityWarnings.length && { qualityWarnings }),
     clips,
   });
   return { main, summary, overlays, transitions, musicEnabled, musicTrack, oceanTrack };

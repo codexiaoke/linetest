@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ShotQualitySummarySchema } from './analysis.js';
 import { ColorGradePresetIdSchema, TransitionSpecSchema } from './composition.js';
 import {
   OverlayCameraRecPropsSchema,
@@ -148,6 +149,16 @@ export const VlogMontagePreviewSchema = z.strictObject({
   bgmLabel: publicText.nullable(),
   ambienceEnabled: z.boolean(),
   clips: z.array(VlogMontagePreviewClipSchema).min(1).max(40),
+  // 只列出显式入出点与疑似废片的交集，仍按素材本地刻度表示。
+  qualityWarnings: z
+    .array(
+      z.strictObject({
+        assetId: publicText,
+        sourceRange: TickRangeSchema,
+        issues: ShotQualitySummarySchema.shape.issues,
+      }),
+    )
+    .optional(),
 });
 
 /** 规划使用的节奏档。 */

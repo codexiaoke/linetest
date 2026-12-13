@@ -73,3 +73,46 @@ it.each(['base', 'preview'] as const)(
     expect(tracks.find((t) => t.id === 'audio')?.muted).toBeUndefined();
   },
 );
+
+it('主画面采用带原声的候选后显示原声图标和试听开关，独奏不改成片', () => {
+  const { view } = fixture('base');
+  if (view.status === 'empty') throw Error('缺少作品');
+  const payload = {
+    kind: 'media',
+    stream: 'visual',
+    assetId: 'v',
+    sourceAudio: { mode: 'on', assetId: 'voice' },
+  } as const;
+  const tracks = view.work.tracks.map((track) =>
+    track.kind !== 'main'
+      ? track
+      : {
+          ...track,
+          clips: track.clips.map((clip) => ({
+            ...clip,
+            takes: clip.takes.map((take) =>
+              take.id === clip.activeTakeId ? { ...take, payload } : take,
+            ),
+          })),
+        },
+  );
+  const audition = new Map([['main', { solo: true }]]);
+  const html = renderToStaticMarkup(
+    <TimelinePanel
+      view={{ ...view, work: { ...view.work, tracks } }}
+      clip={undefined}
+      tick={0}
+      select={vi.fn()}
+      seek={vi.fn()}
+      send={vi.fn()}
+      audition={audition}
+      toggleAudition={vi.fn()}
+    />,
+  );
+  expect(html).toContain('aria-label="原声"');
+  expect(html).toContain('静音轨道：main');
+  expect(html).toContain('独奏轨道：main');
+  const mixed = auditionTracks(tracks, audition);
+  expect(mixed.find((t) => t.kind === 'audio')?.muted).toBe(true);
+  expect(tracks.find((t) => t.kind === 'audio')?.muted).toBeUndefined();
+});

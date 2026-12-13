@@ -24,7 +24,7 @@ import type { GenerateNarrationOptions, TtsSynthesizer } from '../tts-service.js
 import type { AnalysisSourceHost } from '../asset-analysis-source.js';
 import type { AssetAnalysisService } from '../asset-analysis-service.js';
 import type { PreviewAudioResolver, WorkEditor } from '../work-editor.js';
-import { isDraftNarrationAsset } from '../work-index-db.js';
+import { isDraftNarrationAsset, type VideoVoice } from '../work-index-db.js';
 
 /** 导演抽帧检查器额外接受待审卡暂存源码，使智能体可在接受前检查投影画面。 */
 export type DirectorFrameInspector = FrameInspectorPort & {
@@ -99,6 +99,11 @@ export interface VideoToolServices {
   ) => Promise<string>;
 }
 
+interface PlacementAudio {
+  audioDrafts: ReadonlyMap<string, Buffer>;
+  videoVoices?: VideoVoice[];
+}
+
 /**
  * 单次工具调用的上下文。`work` 固定为调用开始时的正式作品引用：
  * 各工具在异步步骤后以 `editor.repo.work !== work` 检测期间是否有其他修改，据此拒绝过期提案。
@@ -111,7 +116,11 @@ export interface ToolContext {
   readonly services: VideoToolServices;
   readonly work: WorkDocument;
   /** 提交已校验的提案；待审配音素材只能由专用配音卡带入。 */
-  proposeEdit(proposal: EditProposal, supersedesCardId?: string): ReturnType<typeof proposeCard>;
+  proposeEdit(
+    proposal: EditProposal,
+    supersedesCardId?: string,
+    audio?: PlacementAudio,
+  ): ReturnType<typeof proposeCard>;
   /** 由摘要与命令组装提案并提交。 */
   propose(
     summary: string,
@@ -150,6 +159,7 @@ function proposeCard(
   work: WorkDocument,
   proposal: EditProposal,
   supersedesCardId?: string,
+  audio?: PlacementAudio,
 ) {
   // 普通提案只可引用已登记素材；尚未采用的配音只能由专用待审卡带入。
   for (const command of proposal.commands) {
@@ -169,7 +179,7 @@ function proposeCard(
         throw new Error('请先审阅并接受该录音的配音修改卡');
     }
   }
-  return { card: editor.propose(proposal, { supersedesCardId }) };
+  return { card: editor.propose(proposal, { supersedesCardId, ...audio }) };
 }
 
 /** 为一次工具调用固定作品引用并绑定提案辅助函数。 */
@@ -181,8 +191,8 @@ export function createToolContext(
   services: VideoToolServices,
 ): ToolContext {
   const work = editor.repo.work;
-  const proposeEdit = (proposal: EditProposal, supersedesCardId?: string) =>
-    proposeCard(editor, work, proposal, supersedesCardId);
+  const proposeEdit: ToolContext['proposeEdit'] = (proposal, supersedesCardId, audio) =>
+    proposeCard(editor, work, proposal, supersedesCardId, audio);
   const propose = (
     summary: string,
     commands: unknown[],

@@ -11,16 +11,15 @@ import {
 } from './work.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
 import { EffectSpecSchema, TransformSchema, TransitionSpecSchema } from './composition.js';
-import { MediaPayloadSchema } from './payload.js';
-import { AnchorSpecSchema, PrimitiveObjectSchema } from './scene.js';
+import { CustomSceneSchema, MediaPayloadSchema, NarrationPayloadSchema } from './payload.js';
+import { AnchorSpecSchema, PrimitiveObjectSchema, PrimitiveSceneSchema } from './scene.js';
 import { PronunciationRuleSchema } from './speech.js';
 import { AspectRatioSchema, TickRangeSchema, TickSchema } from './time.js';
 
 const clipTarget = { clipId: IdSchema };
 const takeTarget = { ...clipTarget, takeId: IdSchema };
 const lockTarget = { ...clipTarget, elementId: IdSchema.optional() };
-const editCommands = [
-  z.strictObject({ type: z.literal('add_clip'), trackId: IdSchema, clip: ClipSchema }),
+const otherEdits = [
   z.strictObject({
     type: z.literal('remove_clip'),
     ...clipTarget,
@@ -47,7 +46,6 @@ const editCommands = [
   z.strictObject({ type: z.literal('set_aspect_ratio'), aspectRatio: AspectRatioSchema }),
   /** 切换作品成片视觉主题（色板、字体与底板纹理），与工作台软件界面主题严格隔离。 */
   z.strictObject({ type: z.literal('set_visual_theme'), visualTheme: WorkVisualThemeSchema }),
-  z.strictObject({ type: z.literal('add_take'), ...clipTarget, take: TakeSchema }),
   z.strictObject({ type: z.literal('switch_take'), ...takeTarget }),
   z.strictObject({ type: z.literal('remove_take'), ...takeTarget }),
   z.strictObject({
@@ -101,6 +99,11 @@ const editCommands = [
     ...takeTarget,
     playback: MediaPayloadSchema.shape.playback,
   }),
+] as const;
+const editCommands = [
+  ...otherEdits,
+  z.strictObject({ type: z.literal('add_clip'), trackId: IdSchema, clip: ClipSchema }),
+  z.strictObject({ type: z.literal('add_take'), ...clipTarget, take: TakeSchema }),
 ] as const;
 /** 提案只含可供审阅的编辑动作。新增片段的锁与素材授权状态也由创作者掌控。 */
 export const ProposedCommandSchema = z
@@ -234,6 +237,73 @@ export const EditProposalSchema = z
         message: '暂存清单必须与候选引用的文件一致',
       });
   });
+// 导演请求与持久化修改卡分开校验。开关由导演指定，原声素材只能由宿主核验、绑定。
+const requestedMedia = z
+  .strictObject({
+    ...MediaPayloadSchema.shape,
+    sourceAudio: z
+      .strictObject({
+        mode: z.enum(['on', 'off']),
+        assetId: z.never({ error: '原声 assetId 只能由宿主填写' }).optional(),
+      })
+      .optional(),
+  })
+  .refine((p) => !p.sourceAudio || p.stream === 'visual', {
+    path: ['sourceAudio'],
+    message: '只有视频画面可以设置原声',
+  });
+const requestedTake = TakeSchema.extend({
+  payload: z.discriminatedUnion('kind', [
+    requestedMedia,
+    PrimitiveSceneSchema,
+    CustomSceneSchema,
+    NarrationPayloadSchema,
+  ]),
+});
+const requestedCommand = z.discriminatedUnion('type', [
+  ...otherEdits,
+  z.strictObject({
+    type: z.literal('add_clip'),
+    trackId: IdSchema,
+    clip: z.strictObject({
+      ...ClipSchema.shape,
+      takes: z.array(requestedTake).min(1).refine(haveUniqueIds),
+    }),
+  }),
+  z.strictObject({ type: z.literal('add_take'), ...clipTarget, take: requestedTake }),
+]);
+
+/** 导演只提交原声意图，宿主补全后仍须通过完整的 EditProposalSchema。 */
+export const TimelineEditInputSchema = z
+  .strictObject({
+    ...EditProposalSchema.shape,
+    commands: z
+      .array(requestedCommand)
+      .min(1)
+      .meta(EditProposalSchema.shape.commands.meta() ?? {}),
+  })
+  .superRefine(({ summary, commands, tunableParams, stagingScenePaths }, ctx) => {
+    // 请求尚无归档 ID，按缺省开启校验副本，保留原请求供宿主核对素材类型。
+    // 复用完整提案的锁、授权、裁切窗口、控件、暂存文件等跨字段校验。
+    const edits = structuredClone(commands);
+    for (const command of edits) {
+      if (command.type !== 'add_clip' && command.type !== 'add_take') continue;
+      for (const { payload } of command.type === 'add_clip' ? command.clip.takes : [command.take]) {
+        if (payload.kind === 'media' && payload.sourceAudio?.mode === 'on')
+          delete payload.sourceAudio;
+      }
+    }
+    const result = EditProposalSchema.safeParse({
+      summary,
+      commands: edits,
+      tunableParams,
+      stagingScenePaths,
+    });
+    if (!result.success)
+      for (const issue of result.error.issues)
+        ctx.addIssue({ code: 'custom', path: issue.path, message: issue.message });
+  });
+
 /** 生成与审阅界面和导演回执一致的修改卡短 ID（`#` 加 cardId 前 8 位）。 */
 export function formatShortCardId(cardId: string): string {
   return `#${cardId.slice(0, 8)}`;

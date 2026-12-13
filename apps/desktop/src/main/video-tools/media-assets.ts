@@ -14,6 +14,7 @@ import type { PluginMedia } from '@linetest/plugin-sdk';
 import { ingestGeneratedMedia } from '../asset-ingest.js';
 import { encodeInspectionImage } from '../offscreen-renderer.js';
 import type { ToolContext } from './tool-context.js';
+import { proposeMediaEdit } from './video-original-audio.js';
 
 /** 经插件拉取或生成媒体，统一归档登记后按需生成入轨修改卡。 */
 export async function importOrGenerateMediaTool(
@@ -177,7 +178,9 @@ export async function importOrGenerateMediaTool(
 
     if (ingested.commands.length) editor.command(ingested.commands);
     services.onMediaIngested?.(ingested.asset);
-    const card = proposal ? editor.propose(proposal) : undefined;
+    const placement = proposal
+      ? await proposeMediaEdit({ ...ctx, work: editor.repo.work }, proposal)
+      : {};
     const deduplicated = ingested.commands.length === 0;
     const archivedPath = ingested.asset.location.path;
 
@@ -191,7 +194,7 @@ export async function importOrGenerateMediaTool(
         path: archivedPath,
         deduplicated,
         thumbnail,
-        ...(card ? { card } : {}),
+        ...placement,
       });
     }
     return MediaBranches.plugin.output.parse({
@@ -202,7 +205,7 @@ export async function importOrGenerateMediaTool(
         ? { durationTicks: ingested.asset.durationTicks }
         : {}),
       deduplicated,
-      ...(card ? { card } : {}),
+      ...placement,
     });
   } catch (error) {
     if (

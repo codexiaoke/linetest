@@ -2,6 +2,7 @@ import {
   TICKS_PER_SECOND,
   effectiveDuckGainDb,
   narrationDuckWindows,
+  originalAudioId,
   NARRATION_DUCKING,
   type AssetRecord,
   type Track,
@@ -60,7 +61,13 @@ export function audioIntervals(
   audioMix?: WorkAudioMixConfig,
 ) {
   const registered = new Map(assets.map((a) => [a.id, a]));
-  const soundTracks = tracks.filter((track) => track.kind === 'voice' || track.kind === 'audio');
+  // 以已准备的采用候选为准，试听 A/B 或待审版本时也按当前画面决定哪些轨道参与独奏。
+  const withVoice = new Set(
+    scene.clips.filter((c) => originalAudioId(c.payload)).map((c) => c.trackId),
+  );
+  const soundTracks = tracks.filter(
+    (track) => track.kind === 'voice' || track.kind === 'audio' || withVoice.has(track.id),
+  );
   const hasSolo = soundTracks.some((track) => track.solo === true);
   const audible = new Map(
     soundTracks
@@ -72,18 +79,32 @@ export function audioIntervals(
     if (!track) return [];
     const payload = clip.payload;
     if ((payload.kind !== 'media' && payload.kind !== 'narration') || !payload.assetId) return [];
-    const asset = registered.get(payload.assetId);
-    if (!asset) throw Error('音频素材未登记：' + payload.assetId);
+    const original = originalAudioId(payload);
+    if (!original && track.kind !== 'audio' && track.kind !== 'voice') return [];
+    const assetId = original ?? payload.assetId;
+    const asset = registered.get(assetId);
+    if (!asset) throw Error('音频素材未登记：' + assetId);
     if (asset.kind !== 'audio') return [];
     const playback = payload.kind === 'media' && payload.playback;
     if (playback && (playback.mode !== 'play' || playback.speed !== 1 || playback.reverse))
       throw Error('当前音轨仅支持正向原速取段：' + clip.title);
     const loop = (playback && playback.loop) || false;
-    const source = payload.sourceRange;
-    const sourceStart = source?.startTick ?? 0;
+    // 与 evaluateMedia 一致，隐式窗口从原片零点累计裁切偏移，不能再叠加 sourceRange。
+    const origin =
+      original && payload.kind === 'media' ? payload.implicitPlaybackOrigin : undefined;
+    const source = origin ? undefined : payload.sourceRange;
+    const sourceStart = origin?.offsetTicks ?? source?.startTick ?? 0;
     const { startTick, endTick } = clip.timing.range;
     const defaultEnd = loop ? Infinity : sourceStart + endTick - startTick;
-    const sourceEnd = Math.min(source?.endTick ?? defaultEnd, asset.durationTicks ?? Infinity);
+    const videoEnd = original
+      ? (scene.mediaSources[payload.assetId]?.durationTicks ??
+        registered.get(payload.assetId)?.durationTicks)
+      : undefined;
+    const sourceEnd = Math.min(
+      source?.endTick ?? defaultEnd,
+      asset.durationTicks ?? Infinity,
+      original ? Math.min(videoEnd ?? Infinity, defaultEnd) : Infinity,
+    );
     if (sourceEnd <= sourceStart) return [];
     return [
       { clip, asset, track, loop, startTick, endTick, sourceStart, sourceEnd, lead: 0, tail: 0 },
@@ -147,7 +168,7 @@ export function audioIntervals(
               (payload.loopOffsetTicks + (payload.loopOffsetCarryTicks ?? 0)) / TICKS_PER_SECOND,
           }
         : {}),
-      voice: track.kind === 'voice',
+      voice: track.kind === 'voice' || !!originalAudioId(payload),
       ...(track.gainDb === undefined ? {} : { trackGainDb: track.gainDb }),
       gains,
     };

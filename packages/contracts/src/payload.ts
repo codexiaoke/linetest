@@ -15,6 +15,13 @@ export const MediaPayloadSchema = z
     kind: z.literal('media'),
     assetId: IdSchema,
     stream: z.enum(['visual', 'audio']).default('visual'),
+    /** 原声与画面共用取段。旧作品和没有音轨的视频缺省静音，只有宿主可绑定原声归档。 */
+    sourceAudio: z
+      .discriminatedUnion('mode', [
+        z.strictObject({ mode: z.literal('on'), assetId: IdSchema }),
+        z.strictObject({ mode: z.literal('off') }),
+      ])
+      .optional(),
     sourceRange: TickRangeSchema.optional(),
     /** 循环片段入点相对源区间起点的相位，旧作品缺省为零。 */
     loopOffsetTicks: TickSchema.nonnegative().optional(),
@@ -40,6 +47,10 @@ export const MediaPayloadSchema = z
         z.strictObject({ mode: z.literal('freeze'), sourceFrame: FrameIndexSchema }),
       ])
       .optional(),
+  })
+  .refine(({ sourceAudio, stream }) => !sourceAudio || stream === 'visual', {
+    path: ['sourceAudio'],
+    message: '只有视频画面可以设置原声',
   })
   .refine(
     (payload) =>

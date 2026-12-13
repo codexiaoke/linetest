@@ -278,3 +278,22 @@ it('摘要中的转场编号也回退为具体动作', () => {
     ),
   ).toBe('在「海边日落」和「晚霞」之间加甩镜转场');
 });
+
+it('新增画面和原位换版本都按采用的候选说明原声', () => {
+  const movie = {
+    ...take,
+    payload: {
+      kind: 'media',
+      stream: 'visual',
+      assetId: 'v',
+      sourceAudio: { mode: 'on', assetId: 'voice' },
+    },
+  } as const;
+  const rows = describeCommands([
+    { type: 'add_clip', trackId, clip: { ...clip, takes: [movie] } },
+    { type: 'add_take', clipId, take: movie },
+    { type: 'switch_take', clipId, takeId },
+  ]);
+  expect(rows.map((r) => r.text.endsWith('（含原声）'))).toEqual([true, true]);
+  expect(describeCommand({ type: 'add_clip', trackId, clip }).text).not.toContain('含原声');
+});

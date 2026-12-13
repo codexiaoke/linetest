@@ -1,5 +1,7 @@
 import {
   effectiveDuckGainDb,
+  originalAudioId,
+  participatesInMix,
   type Clip,
   type EffectSpec,
   type Track,
@@ -11,11 +13,11 @@ import { changedLockTimings } from './lock-timing.js';
 import { splitAnchorMoves, visibleRange } from './clip-window.js';
 import type { ProjectedWork } from './timeline-resolver.js';
 
-type AudioTrack = Pick<Track, 'id' | 'kind' | 'muted' | 'solo'>;
+type AudioTrack = Pick<Track, 'id' | 'kind' | 'muted' | 'solo'> & Partial<Pick<Track, 'clips'>>;
 
-/** 只有人声和音频轨参与混音，已静音的独奏轨仍会屏蔽其他非独奏轨。 */
+/** 参与混音的独奏轨即使自身静音，也会屏蔽其他非独奏轨。 */
 export function isTrackAudible(tracks: readonly AudioTrack[], trackId: string): boolean {
-  const audioTracks = tracks.filter(({ kind }) => kind === 'voice' || kind === 'audio');
+  const audioTracks = tracks.filter(participatesInMix);
   const track = audioTracks.find(({ id }) => id === trackId);
   return !!track && !track.muted && (track.solo === true || !audioTracks.some(({ solo }) => solo));
 }
@@ -176,12 +178,22 @@ export function commandLockConflicts(
   const next = draft === undefined ? applyCommandToCopy(work, command) : draft;
   if (next) {
     for (const conflict of changedLockTimings(work, next)) report(conflict);
-    if (command.type === 'set_track_audio' || command.type === 'set_audio_mix') {
+    // 切换候选、移动或删除最后一个带声片段，也能改变画面轨的独奏范围。
+    if (
+      command.type === 'set_track_audio' ||
+      command.type === 'set_audio_mix' ||
+      work.tracks.some((t) => t.solo && t.kind !== 'audio' && t.kind !== 'voice')
+    ) {
       const duckingChanged =
         effectiveDuckGainDb(work.audioMix) !== effectiveDuckGainDb(next.audioMix);
       for (const track of work.tracks) {
-        if (track.kind !== 'voice' && track.kind !== 'audio') continue;
-        const lockedClips = track.clips.filter(({ locks }) => locks.locked);
+        const lockedClips = track.clips.filter(
+          (clip) =>
+            clip.locks.locked &&
+            (track.kind === 'voice' ||
+              track.kind === 'audio' ||
+              originalAudioId(clip.takes.find((t) => t.id === clip.activeTakeId)?.payload)),
+        );
         if (!lockedClips.length) continue;
         // 独奏可能改变其他轨的发声状态，闪避深度只作用于音频轨。
         const gainChanged =

@@ -1,6 +1,7 @@
 import type { VideoToolInput } from '@linetest/contracts';
 import {
   SceneBranches,
+  EditProposalSchema,
   NarrationText,
   AutoEditBranches,
   formatShortCardId,
@@ -10,6 +11,7 @@ import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
 import { planCaptureIdleTrim } from '../capture-edit.js';
 import { mergePortraitWarnings, samplePortraitLayoutWarnings } from '../portrait-layout-audit.js';
 import type { ToolContext } from './tool-context.js';
+import { proposeMediaEdit } from './video-original-audio.js';
 
 /** 竖屏重排提案：先在投影上抽帧审计，再生成修改卡。 */
 export async function proposePortraitReflowTool(
@@ -105,16 +107,25 @@ export function proposeTimelineEditTool(
   ctx: ToolContext,
   input: VideoToolInput<'propose_timeline_edit'>,
 ) {
-  const { proposeEdit } = ctx;
   const { supersedesCardId, ...proposal } = input;
   // update_annotation 整条替换，导演按大纲回传时看不到原圈选区域。
   for (const command of proposal.commands) {
+    if (command.type === 'add_clip' || command.type === 'add_take') {
+      const takes = command.type === 'add_clip' ? command.clip.takes : [command.take];
+      for (const { payload } of takes) {
+        if (payload.kind !== 'media' || !payload.sourceAudio) continue;
+        if (!ctx.work.assets.some((a) => a.id === payload.assetId && a.kind === 'video'))
+          throw new Error('只有视频素材可以设置原声');
+        // 显式开启与缺省采用同一条宿主抽取路径，失败时不留下未绑定的开关。
+        if (payload.sourceAudio.mode === 'on') delete payload.sourceAudio;
+      }
+    }
     if (command.type !== 'update_annotation' || command.annotation.region) continue;
     const { id } = command.annotation;
     const region = ctx.work.annotations.find((note) => note.id === id)?.region;
     if (region) command.annotation.region = region;
   }
-  return proposeEdit(proposal, supersedesCardId);
+  return proposeMediaEdit(ctx, EditProposalSchema.parse(proposal), supersedesCardId);
 }
 
 /** 以新候选挂载原语画面并切换采用。 */

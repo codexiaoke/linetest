@@ -66,6 +66,28 @@ export async function checkAnalysisContainer(
   kind: 'video' | 'audio',
   signal: AbortSignal,
 ) {
+  if (!(await hasStream(ffmpeg, path, kind, signal))) throw new Error('无法读取登记的音视频容器');
+}
+
+/** 明确静音时只查流表，不为关闭原声而解码整条音轨或创建 WAV。 */
+export async function videoHasAudio(
+  host: AnalysisSourceHost,
+  video: AssetRecord,
+  signal: AbortSignal,
+  preferredFfmpeg?: string,
+) {
+  const ffmpeg = await analysisFfmpeg(preferredFfmpeg, signal);
+  return withAnalysisSource(host, video, signal, (path) =>
+    hasStream(ffmpeg, path, 'audio', signal),
+  );
+}
+
+async function hasStream(
+  ffmpeg: string,
+  path: string,
+  kind: 'video' | 'audio',
+  signal: AbortSignal,
+) {
   const run = await runFfmpegProcess(
     ffmpeg,
     [
@@ -91,10 +113,9 @@ export async function checkAnalysisContainer(
     ],
     { signal },
   );
-  if (run.exitCode !== 0)
-    throw (
-      detectUnsupportedCodecError(run.stderrTail, kind) ?? new Error('无法读取登记的音视频容器')
-    );
+  if (run.exitCode === 0) return true;
+  if (/^Stream map .* matches no streams/m.test(run.stderrTail)) return false;
+  throw detectUnsupportedCodecError(run.stderrTail, kind) ?? new Error('无法读取登记的音视频容器');
 }
 
 /** 与预览、导出共用随包路径和 LGPL 校验。 */

@@ -1,5 +1,6 @@
 export { TICKS_PER_SECOND, type TickRange } from '@linetest/contracts';
 export * from './time-math.js';
+export * from './cuts.js';
 export { cueOffset, resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
 export {
   executeProjectedCommand,

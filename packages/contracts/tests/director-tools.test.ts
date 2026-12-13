@@ -41,8 +41,14 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
     totalDurationTicks: clip.range.endTick,
     visualTheme,
   };
-  expect(output.parse(outline)).toEqual({ ...outline, pronunciationDict: [], pendingCardCount: 0 });
-  const configured = { ...outline, audioMix, pronunciationDict: [rule], pendingCardCount: 1 };
+  expect(output.parse(outline)).toEqual({
+    ...outline,
+    cuts: [],
+    pronunciationDict: [],
+    pendingCardCount: 0,
+  });
+  const cuts = [{ id: 'short', title: '回顾', segmentCount: 2, totalDurationTicks: 30000 }];
+  const configured = { ...outline, cuts, audioMix, pronunciationDict: [rule], pendingCardCount: 1 };
   expect(output.parse(configured)).toEqual(configured);
   for (const invalid of [
     { aspectRatio: '1:1' },

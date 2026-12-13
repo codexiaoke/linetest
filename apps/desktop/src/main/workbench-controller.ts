@@ -179,6 +179,7 @@ interface HostOptions {
     workDirectory: string,
     options: {
       ffmpegPath: string | null;
+      cutId?: string;
       clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
       stagedSources?: ReadonlyMap<string, string>;
       heartbeat?: () => void;

@@ -105,6 +105,11 @@ const examples: [ProposedCommand, string][] = [
   ],
   [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }, '改为 9:16 竖屏'],
   [
+    { type: 'set_cut', cut: { id: 'private-cut', title: '海边', segments: [range] } },
+    '保存精华版「海边」',
+  ],
+  [{ type: 'remove_cut', cutId: 'private-cut' }, '删除精华版'],
+  [
     { type: 'set_visual_theme', visualTheme: WORK_VISUAL_THEME_PRESETS[0].theme },
     '把成片风格改为暗黑流光',
   ],

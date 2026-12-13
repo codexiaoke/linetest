@@ -7,6 +7,7 @@ import {
   TrackSchema,
   WorkAnnotationSchema,
   WorkAudioMixConfigSchema,
+  WorkCutSchema,
   WorkVisualThemeSchema,
 } from './work.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
@@ -51,6 +52,8 @@ const otherEdits = [
     newClipId: IdSchema,
   }),
   z.strictObject({ type: z.literal('set_aspect_ratio'), aspectRatio: AspectRatioSchema }),
+  z.strictObject({ type: z.literal('set_cut'), cut: WorkCutSchema }),
+  z.strictObject({ type: z.literal('remove_cut'), cutId: IdSchema }),
   /** 切换作品成片视觉主题（色板、字体与底板纹理），与工作台软件界面主题严格隔离。 */
   z.strictObject({ type: z.literal('set_visual_theme'), visualTheme: WorkVisualThemeSchema }),
   z.strictObject({ type: z.literal('switch_take'), ...takeTarget }),
@@ -347,6 +350,9 @@ export const ModificationCardSchema = EditProposalSchema.safeExtend({
         .strictObject({
           commandIndex: z.int().nonnegative(),
           trackTitle: z.string().optional(),
+          cutSummary: z.string().optional(),
+          /** null 表示制卡时尚未创建，防止新建卡在等待期间变成覆盖卡。 */
+          baseCut: WorkCutSchema.nullable().optional(),
           /** 制卡时执行到本条改字命令之前的正文，后续刷新不得覆盖。 */
           baseText: z.string().optional(),
           // 旧会话把改前正文存为 text。只在读取时迁移，不能用打开作品时的正文补写。

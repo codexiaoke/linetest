@@ -9,6 +9,7 @@ import {
   type ResolvedTimeline,
   type WorkDocument,
 } from '@linetest/contracts';
+import { cutDuration, resolveCut, timelineDuration } from '@linetest/core';
 import { workPath } from './acp-policy.js';
 import { createFileAtomic } from './atomic-fs.js';
 
@@ -272,7 +273,8 @@ export function planPreviewClipWindow(
   timeline: ResolvedTimeline,
   input: ReturnType<typeof PreviewBranches.video.input.parse>,
 ): PreviewClipPlan {
-  const aspectRatio = input.aspectRatio ?? work.aspectRatio;
+  const cut = input.cutId ? resolveCut(work, input.cutId, timeline) : undefined;
+  const aspectRatio = input.aspectRatio ?? cut?.aspectRatio ?? work.aspectRatio;
   const portrait = aspectRatio === '9:16';
   const maxEdge = toEven(input.maxEdge);
   const shortEdge = toEven((maxEdge * 9) / 16);
@@ -280,7 +282,7 @@ export function planPreviewClipWindow(
   const heightPx = portrait ? maxEdge : shortEdge;
   const fps = input.fps;
 
-  const totalTicks = timeline.clips.reduce((max, c) => Math.max(max, c.range.endTick), 0);
+  const totalTicks = cut ? cutDuration(cut) : timelineDuration(timeline);
   const totalSec = Math.max(1 / fps, totalTicks / TICKS_PER_SECOND);
 
   let startSec: number;

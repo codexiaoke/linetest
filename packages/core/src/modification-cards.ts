@@ -5,15 +5,18 @@ import {
   PublishedScenePathSchema,
   TunableParamSchema,
   WorkDocumentSchema,
+  WorkCutSchema,
   type EditProposal,
   type ModificationCard,
   type ResolvedTimeline,
   type TunableParam,
+  type WorkCut,
   type WorkDocument,
 } from '@linetest/contracts';
 import { commandLockConflicts, indirectLockConflicts, type LockConflict } from './command-locks.js';
 import { executeProjectedCommand } from './command-executor.js';
 import { applyCommandToCopy } from './command-draft.js';
+import { describeCut } from './cuts.js';
 import { clipAnchors } from './clip-window.js';
 import { cueOffset, resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
 import { locateClip } from './work-lookup.js';
@@ -27,6 +30,17 @@ export interface ProposalLockConflict extends LockConflict {
 export function assertEditBaseText(card: ModificationCard, commandIndex: number, text: string) {
   const base = card.commandContext?.find((c) => c.commandIndex === commandIndex)?.baseText;
   if (base !== undefined && base !== text) throw new Error('这段文字在提卡后被改过，请重新制卡');
+}
+
+/** 同一清单只允许基于制卡时所见版本覆盖或删除，其他清单的改动不影响本卡。 */
+export function assertCutBase(
+  card: ModificationCard,
+  commandIndex: number,
+  current: WorkCut | null,
+) {
+  const base = card.commandContext?.find((c) => c.commandIndex === commandIndex)?.baseCut;
+  if (JSON.stringify(base) !== JSON.stringify(current && WorkCutSchema.parse(current)))
+    throw new Error('精华版在提卡后已变化，请重新制卡');
 }
 
 /** 只提示整张卡执行完仍然失效的跨轨挂靠，同名具名节点仍可提供有效位置。 */
@@ -108,6 +122,16 @@ function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTar
         }
       }
     }
+    if (next && (command.type === 'set_cut' || command.type === 'remove_cut')) {
+      const id = command.type === 'set_cut' ? command.cut.id : command.cutId;
+      const existing = draft.cuts?.find((c) => c.id === id);
+      const baseCut = existing ? WorkCutSchema.parse(existing) : null;
+      const cutSummary =
+        command.type === 'set_cut'
+          ? describeCut(command.cut, !!baseCut)
+          : '删除精华版「' + baseCut?.title + '」';
+      context.push({ commandIndex, cutSummary, baseCut });
+    }
     if (next && command.type === 'remove_track')
       context.push({
         commandIndex,
@@ -138,15 +162,23 @@ function refreshStatus(
   const { conflicts, context } = inspectProposal(work, card, validateTargets);
   const status = conflicts.length ? 'blocked_by_lock' : 'pending';
   if (validateTargets && context.length) {
-    for (const item of context)
+    for (const item of context) {
       if (item.baseText !== undefined) assertEditBaseText(card, item.commandIndex, item.baseText);
-    return { ...card, status, commandContext: context };
+      if (item.baseCut !== undefined && card.commandContext)
+        assertCutBase(card, item.commandIndex, item.baseCut);
+    }
+    const summary = card.commands.length === 1 ? context[0]?.cutSummary : undefined;
+    return { ...card, status, commandContext: context, summary: summary ?? card.summary };
   }
   return status === card.status ? card : { ...card, status };
 }
 
 function project(work: WorkDocument, card: ModificationCard): ProjectedWork {
   return card.commands.reduce((draft, command, index) => {
+    if (command.type === 'set_cut' || command.type === 'remove_cut') {
+      const id = command.type === 'set_cut' ? command.cut.id : command.cutId;
+      assertCutBase(card, index, draft.cuts?.find((c) => c.id === id) ?? null);
+    }
     if (command.type === 'edit_take') {
       const { clip } = locateClip(draft, command.clipId);
       const payload = clip.takes.find((take) => take.id === command.takeId)?.payload;

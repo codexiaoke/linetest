@@ -16,6 +16,7 @@ export {
   type SurfaceFrameImages,
 } from './render-html.js';
 export { inspectFrameLayout } from './layout-inspector.js';
+export { prepareCoverTitle } from './cover-title.js';
 export {
   hashStableSeed,
   sampleEase,

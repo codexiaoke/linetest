@@ -1,7 +1,8 @@
 import { ProjectedWorkSchema, type WorkCommand } from '@linetest/contracts';
 import { moveClip, removeClip, splitClip } from './clip-placement.js';
 import { cropClipWindow, visibleRange } from './clip-window.js';
-import type { ProjectedWork } from './timeline-resolver.js';
+import { assertCutBounds } from './cuts.js';
+import { resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
 import { locateClip, replaceItem, requireItem } from './work-lookup.js';
 
 type ClipEdit = Extract<WorkCommand, { clipId: string }>;
@@ -147,6 +148,19 @@ function applyCommand(work: ProjectedWork, cmd: WorkCommand): void {
     case 'set_aspect_ratio':
       work.aspectRatio = cmd.aspectRatio;
       return;
+    case 'set_cut': {
+      assertCutBounds(cmd.cut, resolveTimeline(work));
+      const cuts = (work.cuts ??= []);
+      if (cuts.some((c) => c.id === cmd.cut.id)) replaceItem(cuts, cmd.cut);
+      else cuts.push(cmd.cut);
+      return;
+    }
+    case 'remove_cut': {
+      const cuts = work.cuts ?? [];
+      cuts.splice(cuts.indexOf(requireItem(cuts, cmd.cutId)), 1);
+      if (!cuts.length) delete work.cuts;
+      return;
+    }
     case 'set_visual_theme':
       work.visualTheme = cmd.visualTheme;
       return;

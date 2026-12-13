@@ -22,6 +22,8 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import type { PreparedWorkScenes } from '@linetest/scene-runtime';
+import { resolveCut } from '@linetest/core';
+import { planCutExport, positionCutAudio } from './cut-export.js';
 import type { AudioMixClip, OffscreenControls } from '../offscreen/protocol.js';
 import {
   AUDIO_MIX_SAMPLE_RATE,
@@ -220,7 +222,8 @@ export function audioArgs(inputs: AudioInput[], targetLufs: number | undefined) 
       ...(trackGainDb === 0 ? [] : ['volume=' + trackGainDb + 'dB']),
       ...clip.gains.map((gain) => {
         const { startSeconds: start, endSeconds: end, fadeInSeconds, fadeOutSeconds } = gain;
-        const attack = fadeInSeconds ? `clip((t-${start})/${fadeInSeconds},0,1)` : '1';
+        const origin = start < 0 ? `(${start})` : start;
+        const attack = fadeInSeconds ? `clip((t-${origin})/${fadeInSeconds},0,1)` : '1';
         const release = fadeOutSeconds ? `clip((${end}-t)/${fadeOutSeconds},0,1)` : '1';
         // 每个效果窗内从零淡变，窗外保持单位增益；串联后重叠窗逐采样相乘。
         const active = `gte(t,${start})*lt(t,${end})`;
@@ -339,6 +342,14 @@ export function sliceAudioInputsForWindow(
     const durationSeconds = ovEnd - ovStart;
     const gains = clip.gains
       .map((g) => {
+        if (g.endSeconds <= trimHead || g.startSeconds >= trimHead + durationSeconds) return;
+        // 淡变途中截取时保留原包络起止点，按实际相位继续，不从零重新起音。
+        if (g.fadeInSeconds || g.fadeOutSeconds)
+          return {
+            ...g,
+            startSeconds: g.startSeconds - trimHead,
+            endSeconds: g.endSeconds - trimHead,
+          };
         const gStart = Math.max(0, g.startSeconds - trimHead);
         const gEnd = Math.min(durationSeconds, g.endSeconds - trimHead);
         return gEnd > gStart ? { ...g, startSeconds: gStart, endSeconds: gEnd } : undefined;
@@ -960,6 +971,7 @@ export async function exportWorkToMp4(
   options: {
     ffmpegPath?: string | null;
     rasterizer?: RasterizerFactory;
+    cutId?: string;
     clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
     resolvePreviewAudio?: PreviewAudioResolver;
     stagedSources?: ReadonlyMap<string, string>;
@@ -986,7 +998,10 @@ export async function exportWorkToMp4(
     const ffmpeg = await withHeartbeat(heartbeat, signal, () =>
       findVerifiedFfmpeg(preferredFfmpeg ?? undefined, signal),
     );
-    const scenes = await withHeartbeat(heartbeat, signal, () =>
+    const cut = options.cutId
+      ? planCutExport(resolveCut(work, options.cutId), preset.fps, options.clipWindow)
+      : undefined;
+    const original = await withHeartbeat(heartbeat, signal, () =>
       prepareOffscreenFrames(
         { ...work, fps: preset.fps },
         preset,
@@ -998,8 +1013,21 @@ export async function exportWorkToMp4(
         timing,
       ),
     );
+    // 原始帧号只进画面求值，写管、编码时间戳和进度仍用连续的输出帧号。
+    const scenes: Scenes = cut
+      ? {
+          ...original,
+          totalFrames: cut.totalFrames,
+          evaluateAt: (frame, purpose, call) =>
+            original.evaluateAt(cut.sourceFrame(frame), purpose, call),
+        }
+      : original;
     const startFrame = Math.max(0, options.clipWindow?.startFrame ?? 0);
-    const endFrame = Math.max(startFrame + 1, options.clipWindow?.endFrame ?? scenes.totalFrames);
+    const requestedEnd = options.clipWindow?.endFrame ?? scenes.totalFrames;
+    const endFrame = Math.max(
+      startFrame + 1,
+      cut ? Math.min(requestedEnd, cut.totalFrames) : requestedEnd,
+    );
     const rawAudio =
       options.clipWindow?.includeAudio === false
         ? []
@@ -1014,6 +1042,18 @@ export async function exportWorkToMp4(
               options.clipWindow ? options.resolvePreviewAudio : undefined,
             ),
           );
+    if (cut) {
+      const inputs = cut.audio.flatMap((window) => {
+        const part = sliceAudioInputsForWindow(rawAudio, window.startSeconds, window.endSeconds);
+        for (const { clip } of part) positionCutAudio(clip, window);
+        return part.map(({ clip, path }) => ({ timing: clip, path }));
+      });
+      // 与离屏端一致，在精华版的时间坐标上重建人声闪避。
+      const audio = resolveAudioMix(inputs, effectiveDuckGainDb(work.audioMix)).map(
+        ({ timing, path }) => ({ clip: timing, path }),
+      );
+      return { ffmpeg, scenes, startFrame, endFrame, audio };
+    }
     const rate = preset.fps.denominator > 0 ? preset.fps.numerator / preset.fps.denominator : 30;
     const audio = options.clipWindow
       ? sliceAudioInputsForWindow(rawAudio, startFrame / rate, endFrame / rate)
@@ -1030,7 +1070,8 @@ export async function exportWorkToMp4(
   try {
     const ctx: ExportContext = {
       scenes,
-      preset,
+      // 画布直出会把原片帧号用作时间戳；精华版走同一离屏合成器的连续编码入口。
+      preset: options.cutId ? { ...preset, preferFastCanvasEncode: false } : preset,
       audio,
       duckGainDb: effectiveDuckGainDb(work.audioMix),
       temp,

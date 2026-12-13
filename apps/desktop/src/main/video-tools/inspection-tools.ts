@@ -135,6 +135,7 @@ export async function renderPreviewClipTool(
         progress,
         editor.repo.directory,
         {
+          ...(args.cutId && { cutId: args.cutId }),
           clipWindow: {
             startFrame: plan.startFrame,
             endFrame: plan.endFrame,

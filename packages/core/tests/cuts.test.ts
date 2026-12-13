@@ -1,0 +1,75 @@
+import { expect, it } from 'vitest';
+import { EditProposalSchema, WorkDocumentSchema, type WorkCut } from '@linetest/contracts';
+import {
+  acceptModificationCard,
+  createModificationCard,
+  cutDuration,
+  cutWindows,
+  executeWorkCommand,
+  previewModificationCard,
+  resolveCut,
+} from '../src/index.js';
+import { clip, track, work } from './fixtures.js';
+
+const source = clip('source');
+source.range.endTick = 120 * 60000;
+source.locks.locked = true;
+const original = work(track('main', 'main', source));
+const cut: WorkCut = {
+  id: 'short',
+  title: '一分钟',
+  segments: [
+    { startTick: 0, endTick: 20 * 60000 },
+    { startTick: 80 * 60000, endTick: 120 * 60000 },
+  ],
+  aspectRatio: '9:16',
+};
+const propose = (value: WorkCut) =>
+  createModificationCard(
+    original,
+    'card',
+    EditProposalSchema.parse({ summary: '剪辑', commands: [{ type: 'set_cut', cut: value }] }),
+  );
+
+it('清单经修改卡投影和接受，完整保留已定稿主片和时间轴', () => {
+  const card = propose(cut);
+  expect(card.summary).toBe('新建精华版「一分钟」：2 段，共 1:00');
+  expect(previewModificationCard(original, card).work.cuts).toEqual([cut]);
+  expect(original.cuts).toBeUndefined();
+  const accepted = acceptModificationCard(original, card);
+  expect(accepted).toEqual({ ...original, cuts: [cut] });
+  expect(cutDuration(cut)).toBe(3600000);
+  expect(cutWindows(cut).map((s) => s.offsetTick)).toEqual([0, 1200000]);
+  const updated = executeWorkCommand(accepted, { type: 'set_cut', cut: { ...cut, title: '短版' } });
+  expect(updated.cuts).toEqual([{ ...cut, title: '短版' }]);
+  expect(executeWorkCommand(updated, { type: 'remove_cut', cutId: 'short' })).toEqual(original);
+  expect(() => executeWorkCommand(original, { type: 'remove_cut', cutId: 'short' })).toThrow();
+  expect(() => WorkDocumentSchema.parse({ ...original, cuts: [cut, cut] })).toThrow();
+  expect(() => resolveCut({ ...accepted, tracks: [] }, cut.id)).toThrow('超出作品时长');
+});
+it('区间必须非空、按序、不重叠且在作品内，允许相邻', () => {
+  for (const segments of [
+    [],
+    [{ startTick: -1, endTick: 1 }],
+    [{ startTick: 0, endTick: 0 }],
+    [{ startTick: 0, endTick: 7200001 }],
+    [
+      { startTick: 4, endTick: 8 },
+      { startTick: 0, endTick: 4 },
+    ],
+    [
+      { startTick: 0, endTick: 5 },
+      { startTick: 4, endTick: 7 },
+    ],
+  ])
+    expect(() => propose({ ...cut, segments })).toThrow();
+  expect(
+    propose({
+      ...cut,
+      segments: [
+        { startTick: 0, endTick: 4 },
+        { startTick: 4, endTick: 9 },
+      ],
+    }).status,
+  ).toBe('pending');
+});

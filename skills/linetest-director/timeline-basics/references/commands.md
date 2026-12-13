@@ -4,18 +4,19 @@
 
 ## 片段
 
-| `type`                                     | 字段                                 | 说明                                                                         |
-| ------------------------------------------ | ------------------------------------ | ---------------------------------------------------------------------------- |
-| `add_clip`                                 | `trackId`、`clip`                    | 新建片段，`clip` 结构见下方示例                                              |
-| `remove_clip`                              | `clipId`                             | 删除片段；主画面轨后面的片段自动补位                                         |
-| `move_clip`                                | `clipId`、`trackId`、`startTick`     | 移动到某条轨道的某个时刻                                                     |
-| `trim_clip`                                | `clipId`、`range`                    | 改片段在时间轴上的范围 `{ startTick, endTick }`                              |
-| `split_clip`                               | `clipId`、`atTick`、`newClipId`      | 在全片时刻 `atTick` 切成两段，后半段用 `newClipId`                           |
-| `add_take` / `switch_take` / `remove_take` | `clipId`，`take` 或 `takeId`         | 新增、切换、删除候选                                                         |
-| `set_anchor`                               | `clipId`、`anchor`                   | 把片段挂靠到词或节点：`{ targetClipId, cueId, offsetTicks }`，传 `null` 取消 |
-| `set_transform`                            | `clipId`、`aspectRatio`、`transform` | 设置某个画幅下的位置，见下方                                                 |
-| `set_media_playback`                       | `clipId`、`takeId`、`playback`       | 变速、倒放、循环，或定格到某一帧                                             |
-| `update_primitive`                         | `clipId`、`takeId`、`object`         | 替换原语画面里的一个对象（按 `object.id` 对应）                              |
+| `type`                                     | 字段                                             | 说明                                                                         |
+| ------------------------------------------ | ------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `add_clip`                                 | `trackId`、`clip`                                | 新建片段，`clip` 结构见下方示例                                              |
+| `remove_clip`                              | `clipId`                                         | 删除片段；主画面轨后面的片段自动补位                                         |
+| `move_clip`                                | `clipId`、`trackId`、`startTick`                 | 移动到某条轨道的某个时刻                                                     |
+| `trim_clip`                                | `clipId`、`range`                                | 改片段在时间轴上的范围 `{ startTick, endTick }`                              |
+| `split_clip`                               | `clipId`、`atTick`、`newClipId`                  | 在全片时刻 `atTick` 切成两段，后半段用 `newClipId`                           |
+| `add_take` / `switch_take` / `remove_take` | `clipId`，`take` 或 `takeId`                     | 新增、切换、删除候选                                                         |
+| `edit_take`                                | `clipId`、`takeId`、`text`，可选 `secondaryText` | 原地改旁白或字幕的正文、副文（改错字），见下方“原地改字”                     |
+| `set_anchor`                               | `clipId`、`anchor`                               | 把片段挂靠到词或节点：`{ targetClipId, cueId, offsetTicks }`，传 `null` 取消 |
+| `set_transform`                            | `clipId`、`aspectRatio`、`transform`             | 设置某个画幅下的位置，见下方                                                 |
+| `set_media_playback`                       | `clipId`、`takeId`、`playback`                   | 变速、倒放、循环，或定格到某一帧                                             |
+| `update_primitive`                         | `clipId`、`takeId`、`object`                     | 替换原语画面里的一个对象（按 `object.id` 对应）                              |
 
 ## 特效与转场
 
@@ -33,6 +34,7 @@
 | `type`                                 | 字段                                                                                                         |
 | -------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `add_track`                            | `track: { id, kind, title }`，可选插入位置 `index`；`kind` 为 `main` / `overlay` / `cue` / `voice` / `audio` |
+| `remove_track`                         | `trackId`：只能删空轨道，至少保留一条主画面轨                                                                |
 | `set_aspect_ratio`                     | `aspectRatio`：`16:9` 或 `9:16`                                                                              |
 | `set_visual_theme`                     | `visualTheme`，见 `packaging` 技能的 `themes.md`                                                             |
 | `set_track_audio`                      | `trackId`，可选 `muted`、`solo`、`gainDb`（-48 到 12）                                                       |
@@ -73,6 +75,21 @@
   - `custom_scene`：自定义画面，一般用 `propose_custom_scene` 提交，不要手写；
   - `narration`：旁白，`{ kind, text, words: [] }`，正文里可写 `**关键词**`，双语字幕写在 `secondaryText`。
 - 不要设置 `locks` 和素材授权状态，这两项只能由用户操作。
+
+## 原地改字（`edit_take`）
+
+- 用来改错别字、改说法，不新建候选。`secondaryText` 不写就保留原副文，写空字符串清除副文。
+- 没改到的词保留原来的时间和挂靠。改字后已有配音对不上时，结果里的 `audioWarnings` 会提示，原录音仍在素材库，告诉用户需要重新配这一句。
+- 删掉的词上挂着别的元素（关键词卡、要点等）时，结果里的 `anchorWarnings` 会列出这些片段，接受后它们会失去挂靠。提卡前先想清楚，必要时同卡重新挂靠。
+- 提卡后、用户接受前，这段文字又被别的修改改过，接受时会被拦下，要求重新制卡。这时重新读片段，基于最新文字再提。
+- 受定稿锁保护的候选不能改；不能删除用户录的口播。
+
+## 撤销已接受的修改
+
+- 用户说“刚才那步撤回去”“改回来”，用 `withdraw_change_card` 传那张已接受卡的 ID 和原因。工具会生成一张待审的撤销卡（结果 `status: "pending"`，`undoOfCardId` 指向原卡），用户接受后才真正撤销。在那之前只能说“已提交撤销，等你确认”。
+- 之后接受的修改卡改过同一条轨道、同一批素材时，原卡不能单独撤销，工具会点名要先撤销哪几张。按顺序从最新的开始撤，或者直接提一张新的修改卡改回去，先问用户想要哪种。
+- 撤销只在这次打开作品期间有效；作品关掉重开后，旧卡不能再撤销，需要改回去就提新的修改卡。
+- 撤销卡本身不能再撤销。用户也可以直接点修改卡上的“撤销这张修改”按钮。
 
 ## 视频原声（`media` 的 `sourceAudio`）
 

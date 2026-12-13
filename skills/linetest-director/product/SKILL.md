@@ -26,11 +26,11 @@ description: 产品介绍与测评：钩子、痛点、卖点、行动号召的�
 
 ## 包装
 
-- **指向部件**：用 `annotation` 的引线 `leader` 或圈注 `circle`，标签只写两三个字。
-- **参数**：`metric_hud` 或 `compare_table`，只放和卖点直接相关的两三项，不要把整张参数表搬上来。
+- **指向部件**：实拍特写上用 `overlay_part_callout`（锚点对准部件，标签只写两三个字），录屏和静态画面也可以用 `annotation` 的引线 `leader` 或圈注 `circle`。
+- **参数**：叠在产品镜头上用 `overlay_spec_card`；单独一幕用 `metric_hud` 或 `compare_table`。只放和卖点直接相关的两三项，不要把整张参数表搬上来。
 - **前后对比**：两段实拍用分屏容器 `overlay_split_screen`，纯数字对比用 `canvas_metric_hero` 舞台模板。
 - **App 和网页产品**：把录屏放进手机或笔记本样机（`overlay_phone_mockup` / `overlay_laptop_mockup`），写法见 `packaging` 技能的 `templates.md`“素材容器”一节。
-- **价格**：放在片尾，大字、单独一幕。
+- **价格**：放在片尾，用 `overlay_price_tag` 叠在产品镜头上，或大字单独一幕。
 
 用法见 `packaging` 技能。同一个价格或参数在片中多次出现时，必须保持一致；改动时提醒用户检查所有出现的位置。
 

@@ -19,6 +19,24 @@
 
 六套都可以用 `accentColor`（`#RGB` 或 `#RRGGBB`）覆盖成片强调色。顶部包装从画高 13.5% 处向下排，角落便签和章节标题避开两行字幕。宽银幕模板的文字位于下黑边，有旁白时抽帧检查下边带。用 `propose_auto_edit`（`kind: vlog_montage`）做整片踩点剪辑时，片名、地点、黑边可以分别通过 `openingTitle`、`locationStamp`、`letterbox` 参数加入。
 
+### 新闻与资讯
+
+- 栏目角标用 `overlay_news_bug`（默认 10 秒，整段常驻时把时长设成和片段一样长）。`title` 限 8 字；`live: true` 显示直播红点；可加 12 字以内的 `timeLabel`。`placement` 为 `top_left`（默认）或 `top_right`。
+- 滚动快讯用 `overlay_news_ticker`（默认 12 秒），在字幕上方滚动。`items` 填 1–6 条，每条限 40 字；左侧固定标签 `label` 限 6 字，默认“快讯”；`speed` 是滚动速度，默认 120，嫌快就调到 80 左右。
+- 引语卡用 `overlay_quote_card`（6 秒）。`quote` 限 60 字（最多三行），`author` 限 16 字，可加 24 字以内的 `source` 写身份或出处。`placement` 为 `left`、`right` 或 `lower_third`（默认）。引语必须和原话一致，见 `news` 技能。
+
+### 产品介绍
+
+- 指向部件用 `overlay_part_callout`（4 秒）。`x`、`y` 是部件在画面里的位置（0–1），可以取 `inspect_asset` 构图里主体框的中心或你抽帧看到的位置；`title` 限 10 字，`detail` 限 20 字。标签会自动选在远离画面边缘的一侧。
+- 参数卡用 `overlay_spec_card`（5 秒）。`title` 限 12 字；`rows` 填 2–4 行 `{ name, value, unit }`，`name` 限 10 字、`value` 是数字、`unit` 限 6 字；`countUp: true` 让数字从 0 滚到目标值。`placement` 为 `left`、`right`（默认）或 `top_right`。
+- 价格用 `overlay_price_tag`（4 秒）。`price` 是数字（最多两位小数），`currency` 默认 `¥`；可加划线原价 `originalPrice` 和 12 字以内的促销语 `promo`。`placement` 为 `bottom_right`（默认）、`top_right` 或 `center`。
+
+以上六个都可以用 `accentColor` 覆盖强调色。
+
+### 自动选位
+
+带 `placement` 的实拍包装，不写 `placement` 时宿主会按镜头构图自动挑一个不挡人脸、主体和画面原有文字的位置，修改卡说明末尾会写“（已避开人物）”。结果里 `placements` 列出每个包装最终的位置和 `mode`：`auto` 自动选的，`explicit` 你指定的，`default` 没有构图数据、用了默认位置。你指定的位置挡住了人或文字时，`warnings` 会提示，照实告诉用户或改用自动选位。每个包装整段用同一个位置；所有位置都会挡到时选挡得最少的，仍会带提醒。
+
 ## 素材容器：样机、分屏、画中画
 
 把已经在时间轴上的素材放进代码画出的容器。容器是叠加轨上的模板，屏幕或小窗位置是透明洞口；宿主在同一张卡里给素材片段设好横竖屏两个画幅的位置，素材的裁切、原声、调色都不变。

@@ -1199,7 +1199,8 @@ export const VideoToolSchemas = {
     output: z.union([MediaBranches.plugin.output, MediaBranches.generate.output]),
   },
   withdraw_change_card: {
-    description: '撤回你提交的、仍在待审的修改卡，并写明原因。撤回不会让任何改动生效。',
+    description:
+      '撤回修改卡并写明原因。对待审卡直接撤回（status=withdrawn），不会生效；对已接受的卡生成一张待审的撤销卡（status=pending），用户接受后才真正撤销。',
     input: z.strictObject({
       cardId: IdSchema,
       reason: z.string().trim().min(1, '撤回原因不能为空').max(400),

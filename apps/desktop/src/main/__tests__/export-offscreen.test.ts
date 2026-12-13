@@ -744,7 +744,7 @@ it('采用的视频没有源帧时，导出拒绝把质检空态写进成片', a
   expect(readdirSync(root).some((name) => name.endsWith('.tmp.mp4'))).toBe(false);
 });
 
-it('外部登记图片只在用户主动导出时送入离屏页，ACP 质检不读取外部字节', async () => {
+it('外部登记图片在抽检与导出时均可见，替换原件后抽检只报告缺帧', async () => {
   const root = temporary(),
     outside = join(temporary(), 'frame.png');
   writeFileSync(outside, png);
@@ -762,13 +762,27 @@ it('外部登记图片只在用户主动导出时送入离屏页，ACP 质检不
   const factory = () => ({ capture, dispose() {} });
   const inspector = new OffscreenFrameInspector(factory);
   await inspector.inspect(work, { frameIndices: [0], aspectRatio: '16:9' }, signal, root);
-  expect(capture.mock.calls[0]?.[0]).not.toContain(png.toString('base64'));
+  expect(capture.mock.calls[0]?.[0]).toContain('data:image/png;base64,' + png.toString('base64'));
   capture.mockClear();
   await exportWorkToMp4(work, preset, join(root, 'out.mp4'), signal, () => {}, root, {
     ffmpegPath: fakeFfmpeg(root, false),
     rasterizer: factory,
   });
   expect(capture.mock.calls[0]?.[0]).toContain('data:image/png;base64,' + png.toString('base64'));
+  capture.mockClear();
+  const replaced = Buffer.concat([png, Buffer.from('changed')]);
+  writeFileSync(outside, replaced);
+  const inspected = await inspector.inspect(
+    work,
+    { frameIndices: [0], aspectRatio: '16:9' },
+    signal,
+    root,
+  );
+  expect(inspected.frames[0]?.issues).toContainEqual(
+    expect.objectContaining({ kind: 'media_decode_failed' }),
+  );
+  expect(capture.mock.calls[0]?.[0]).not.toContain(replaced.toString('base64'));
+  expect(JSON.stringify(inspected)).not.toContain(outside);
 });
 
 function externalVideo(source: string, proxy: Buffer) {

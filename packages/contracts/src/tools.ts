@@ -903,7 +903,7 @@ export const VideoToolSchemas = {
   },
   inspect_asset: {
     description:
-      '查看素材分析：镜头、关键帧拼图、静音与响度、转写。include.words 带逐词时间，frameAtSec 抽取原片帧。分析失败时传 retryAnalysis: true 重新排队。',
+      '查看素材：图片返回原图，视频返回镜头、关键帧拼图、静音与响度、转写。include.words 带逐词时间，frameAtSec 抽取视频帧。分析失败时传 retryAnalysis: true 重新排队。',
     input: z.strictObject({
       assetId: IdSchema,
       retryAnalysis: z.boolean().optional(),
@@ -949,6 +949,11 @@ export const VideoToolSchemas = {
               )
               .optional(),
           })
+          .optional(),
+        // 图片按原图像素报告尺寸，供导演从缩放后的 JPEG 还原布局坐标。
+        image: sourceJpeg.optional(),
+        imageSize: z
+          .strictObject({ width: z.int().positive(), height: z.int().positive() })
           .optional(),
         contactSheet: sourceJpeg.optional(),
         sampling: z.string().optional(),

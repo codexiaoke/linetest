@@ -157,9 +157,11 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
       ptsSec: number;
       image: { mimeType: string; data: string };
     }[];
+    const image = parsed.image as { mimeType: string; data: string } | undefined;
     const sheet = parsed.contactSheet as { mimeType: string; data: string } | undefined;
     const summary = {
       ...parsed,
+      ...(image && { image: true }),
       ...(sheet && { contactSheet: true }),
       ...(Array.isArray(parsed.sourceFrames) && {
         sourceFrames: frames.map(({ requestedSec, ptsSec }) => ({ requestedSec, ptsSec })),
@@ -168,6 +170,7 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
     return {
       structuredContent: summary,
       content: [
+        ...(image ? [{ type: 'image' as const, ...image }] : []),
         ...(sheet ? [{ type: 'image' as const, ...sheet }] : []),
         ...frames.map(({ image }) => ({ type: 'image' as const, ...image })),
         { type: 'text' as const, text: JSON.stringify(summary) },

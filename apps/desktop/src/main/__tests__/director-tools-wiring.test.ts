@@ -304,6 +304,90 @@ const add = (trackId: string, clip: Clip): WorkCommand => ({ type: 'add_clip', t
 const narration = (id: string, text: string, start: number, end: number, assetId?: string) =>
   add('voice', clip(id, { kind: 'narration', text, words: [], assetId }, start, end));
 
+async function importScreenshot(f: Awaited<ReturnType<typeof openWork>>) {
+  const filePath = join(f.root, '截图.png');
+  writeFileSync(filePath, png);
+  await f.host.dispatch({ type: 'import_asset', filePath });
+  const asset = f.work().assets[0];
+  assert(asset?.location.kind === 'external');
+  return asset;
+}
+
+it('查看未入轨的图片忽略视频时间，只在 MCP 图片块返回 JPEG，原件改变后拒绝读取', async () => {
+  const f = await openWork();
+  const asset = await importScreenshot(f);
+  const data = Buffer.from('synthetic-jpeg').toString('base64');
+  const encode = vi
+    .spyOn(f.inspector, 'inspectImage')
+    .mockResolvedValue({ width: 1, height: 1, data });
+  for (const input of [{}, { frameAtSec: [123], retryAnalysis: true }]) {
+    const result = await f.call('inspect_asset', { assetId: asset.id, ...input });
+    expect(result.analysis.status).toBe('skipped');
+    expect(result.sourceFrames).toBeUndefined();
+    expect(JSON.stringify(result)).not.toContain(asset.location.path);
+    const compact = buildCompactMcpToolResult(result);
+    expect(compact.structuredContent).toMatchObject({
+      image: true,
+      imageSize: { width: 1, height: 1 },
+    });
+    expect(JSON.stringify(compact.structuredContent)).not.toContain(data);
+    expect(compact.content).toEqual([
+      { type: 'image', mimeType: 'image/jpeg', data },
+      { type: 'text', text: JSON.stringify(compact.structuredContent) },
+    ]);
+  }
+  expect(encode).toHaveBeenCalledWith(png, expect.any(AbortSignal));
+  writeFileSync(asset.location.path, '已替换');
+  await expect(f.call('inspect_asset', { assetId: asset.id })).rejects.toThrow(
+    /^无法读取图片，请检查原件是否损坏或已更换$/,
+  );
+  expect(encode).toHaveBeenCalledTimes(2);
+});
+
+it('断线时中止进行中的图片缩放任务', async () => {
+  const f = await openWork();
+  const asset = await importScreenshot(f);
+  const encode = vi
+    .spyOn(f.inspector, 'inspectImage')
+    .mockImplementation(
+      (_bytes, signal) =>
+        new Promise((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        ),
+    );
+  const response = f.call('inspect_asset', { assetId: asset.id }).catch(() => undefined);
+  await vi.waitFor(() => expect(encode).toHaveBeenCalledOnce());
+  f.disconnect();
+  await vi.waitFor(() => expect(encode.mock.calls[0]?.[1].aborted).toBe(true));
+  await response;
+});
+
+it.each(['待审', '接受后'])('%s的外部登记图片在抽帧和分镜中均显示原图', async (state) => {
+  const f = await openWork();
+  const asset = await importScreenshot(f);
+  const { card } = await f.call('propose_timeline_edit', {
+    summary: '查看参考图',
+    commands: [add('main', clip('reference', { kind: 'media', assetId: asset.id }, 0, 60_000))],
+  });
+  if (state === '接受后') await f.review(card.cardId, 'accept');
+  const target = state === '待审' ? { cardId: card.cardId } : {};
+  for (const args of [
+    { mode: 'frames', frameIndices: [28] },
+    { mode: 'storyboard', sampleCount: 2 },
+  ]) {
+    f.capture.mockClear();
+    const result = await f.call('preview', { ...args, ...target, aspectRatio: '16:9' });
+    assert('frames' in result);
+    for (const [index, frame] of result.frames.entries()) {
+      expect
+        .soft(frame.issues)
+        .not.toContainEqual(expect.objectContaining({ kind: 'media_decode_failed' }));
+      const html = f.capture.mock.calls[index]?.[0];
+      expect.soft(html?.includes('data:image/png;base64,' + png.toString('base64'))).toBe(true);
+    }
+  }
+});
+
 it('大纲只按时间返回前 50 条未处理批注，接受修改卡后保留圈选并移出待办', async () => {
   const f = await openWork();
   const region = { x: 0.1, y: 0.2, width: 0.3, height: 0.4 };

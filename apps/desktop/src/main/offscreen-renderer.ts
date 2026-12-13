@@ -364,6 +364,23 @@ export async function withRasterizer<T>(
   }
 }
 
+/** 维持作品内独立文件限制，外部登记图片则通过宿主复核内容指纹。 */
+async function readFrameAsset(
+  directory: string,
+  asset: WorkDocument['assets'][number],
+  path: string,
+  signal: AbortSignal,
+  allowExternal: boolean,
+) {
+  if (asset.location.kind === 'external' && (allowExternal || asset.kind === 'image')) {
+    return (await readAssetBytes(directory, asset, signal)).bytes;
+  }
+  const file = workPath(directory, path);
+  const stat = statSync(file);
+  if (!stat.isFile() || stat.nlink !== 1) throw new Error('素材必须是作品内的独立文件');
+  return readFile(file, { signal });
+}
+
 async function loadFrameAssets(
   work: WorkDocument,
   directory: string | undefined,
@@ -429,23 +446,24 @@ async function loadFrameAssets(
       asset.location.kind === 'external'
         ? relative(directory, asset.location.path).split(sep).join('/')
         : asset.location.path;
-    // 导出可读取创作者登记的图片、3D 模型与视频；ACP 只读取作品内独立文件，旁车点击轨迹永不外查。
+    // 图片仅按创作者登记项读取并核对指纹。外部模型仍限导出，旁车点击轨迹永不外查。
     const outside = isAbsolute(path) || path === '..' || path.startsWith('../');
     // 外部视频由解码器按登记指纹查找作品内代理，质检时不向它开放原件权限。
-    if (outside && !allowExternal && asset.kind !== 'video') continue;
+    if (outside && !allowExternal && asset.kind !== 'video' && asset.kind !== 'image') continue;
     const mime = mediaMime(path);
     if (
       (asset.kind === 'image' && mime?.startsWith('image/')) ||
       (asset.kind === 'model_3d' && mime?.startsWith('model/'))
     ) {
       let bytes: Buffer;
-      if (allowExternal && asset.location.kind === 'external') {
-        bytes = (await readAssetBytes(directory, asset, signal)).bytes;
-      } else {
-        const file = workPath(directory, path);
-        const stat = statSync(file);
-        if (!stat.isFile() || stat.nlink !== 1) throw new Error('素材必须是作品内的独立文件');
-        bytes = await readFile(file, { signal });
+      try {
+        bytes = await readFrameAsset(directory, asset, path, signal, allowExternal);
+      } catch (error) {
+        signal.throwIfAborted();
+        // 抽检沿用缺帧告警，避免失效的外部图片阻断无关画面或泄露路径。导出仍须失败。
+        if (allowExternal || asset.location.kind !== 'external' || asset.kind !== 'image')
+          throw error;
+        continue;
       }
       const bytesBase64 = bytes.toString('base64');
       if (asset.kind === 'image' && activeAssets.has(asset.id)) {
@@ -908,6 +926,19 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
     );
   }
 
+  /** 仅借用可取消的离屏页解码，实际输出大小由原图决定，与窗口尺寸无关。 */
+  inspectImage(bytes: Uint8Array, signal: AbortSignal) {
+    return withRasterizer(
+      { aspectRatio: '16:9', widthPx: 16, heightPx: 9 },
+      signal,
+      async ({ callPage }) => {
+        if (!callPage) throw new Error('离屏图片解码尚未接通');
+        return callPage('inspectImage', bytes);
+      },
+      this.factory,
+    );
+  }
+
   /** 在隐藏离屏页中对 Canvas 2D / Three.js 源码做真实渲染冒烟（首帧与中点帧），及时拦截运行期错误。 */
   async smokeRenderSurface(
     surface: FrameSurface,
@@ -924,18 +955,22 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
     const assets: { id: string; mimeType: string; bytesBase64: string }[] = [];
     for (const asset of work.assets) {
       if (asset.kind !== 'image' && asset.kind !== 'model_3d') continue;
-      if (asset.location.kind !== 'archived') continue;
+      if (asset.kind === 'model_3d' && asset.location.kind !== 'archived') continue;
       signal.throwIfAborted();
       const mime = mediaMime(asset.location.path);
-      if (!mime) continue;
+      if (!mime || (asset.kind === 'image' && !mime.startsWith('image/'))) continue;
       try {
-        const file = workPath(workDirectory, asset.location.path);
-        const stat = statSync(file);
-        if (!stat.isFile() || stat.nlink !== 1) continue;
-        const bytes = await readFile(file, { signal });
+        const bytes = await readFrameAsset(
+          workDirectory,
+          asset,
+          asset.location.path,
+          signal,
+          false,
+        );
         assets.push({ id: asset.id, mimeType: mime, bytesBase64: bytes.toString('base64') });
       } catch {
         // 单个无关素材读取失败不阻断独立自定义画面冒烟。
+        signal.throwIfAborted();
       }
     }
     await withRasterizer(

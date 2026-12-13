@@ -16,9 +16,6 @@ import {
   SafeExternalUrlSchema,
   SafeHttpsUrlSchema,
   SfxPresetIdSchema,
-  TalkingHeadPreviewOptionsSchema,
-  TalkingHeadPreviewSchema,
-  VlogMontagePreviewSchema,
   WorkbenchSnapshotSchema,
   WorkDocumentSchema,
   type AgentChannelAvailability,
@@ -29,7 +26,6 @@ import {
   type DirectorSkillsState,
   type ExportPreset,
   type PreferredAgent,
-  type PortraitReflowWarning,
   type ProjectCover,
   type ProjectCoverKind,
   type SessionConfigItem,
@@ -38,14 +34,6 @@ import {
   type WorkDocument,
   type WorkSnapshotEntry,
 } from '@linetest/contracts';
-import { applyVlogMontageDirect, previewVlogMontage } from './vlog-montage-host.js';
-import { extractVideoVoice, archiveVoiceExtract } from './voice-extract.js';
-import {
-  analyzeTalkingHeadTranscript,
-  planTalkingHeadCut,
-  buildSilentPacingCommands,
-  planPortraitReflow,
-} from '@linetest/core';
 import type { SpeechPlugin } from '@linetest/plugin-sdk';
 import { AcpHostManager } from './acp-host.js';
 import { bindBuiltinConfig, builtinFiles, summarizeBuiltinConfig } from './builtin-director.js';
@@ -70,19 +58,13 @@ import {
   validateCustomScenePath,
 } from './custom-scene-compiler.js';
 import { runExportPreflight } from './export-preflight.js';
-import { mergePortraitWarnings, samplePortraitLayoutWarnings } from './portrait-layout-audit.js';
 import { summarizeSpeechProfile, type SpeechGatewayDependencies } from './speech-gateway.js';
-import {
-  generateNarration,
-  readNarrationDraft,
-  withNarrationDrafts,
-  type TtsSynthesizer,
-} from './tts-service.js';
+import { readNarrationDraft, withNarrationDrafts, type TtsSynthesizer } from './tts-service.js';
 import { isDraftNarrationAsset, voiceExtractDraftId } from './work-index-db.js';
 import { exportSubtitles } from './subtitle-exporter.js';
 import { AppConfigStore } from './config-store.js';
 import { type AgentResolutionOptions } from './agent-process.js';
-import { EXPORT_STALL_TIMEOUT_MS, GENERATE_MEDIA_TIMEOUT_MS, JobQueue } from './job-queue.js';
+import { EXPORT_STALL_TIMEOUT_MS, JobQueue } from './job-queue.js';
 import { OPENAI_SPEECH_PLUGIN_ID, PluginHost } from './plugin-host.js';
 import {
   coreDomain,
@@ -104,13 +86,7 @@ import {
 } from './agent-channel-catalog.js';
 import { AssetAnalysisService } from './asset-analysis-service.js';
 import { WorkMediaSession } from './work-media-session.js';
-import {
-  generatedMediaCommands,
-  insertBgmPreset,
-  insertSceneTemplate,
-  insertSfxPreset,
-  saveRecordedVoiceClip,
-} from './work-inserts.js';
+import { saveRecordedVoiceClip } from './work-inserts.js';
 import { videoTool } from './video-tools.js';
 import { chooseRequestFiles, requestFromUser, respondToUserRequest } from './user-requests.js';
 import { workInterruptionReasons } from './work-interruption.js';
@@ -119,7 +95,6 @@ import { WorkRepository } from './work-repository.js';
 import { MacCaptureHost } from './mac-capture-host.js';
 import { nativeCaptureRunner, type CaptureRunner } from './mac-capture-runner.js';
 import { registeredCaptureEvents } from './capture-events.js';
-import { trimCaptureIdles } from './capture-edit.js';
 import { CourseService } from './course-service.js';
 import { courseEpisodeDirectory } from './course-repository.js';
 import { ProjectCoverService } from './project-cover.js';
@@ -222,8 +197,6 @@ interface OpenWork {
   mediaSession: WorkMediaSession;
   analysis: AssetAnalysisService;
   pickingRequests: Set<string>;
-  narration: Promise<void>;
-  portraitWarnings: PortraitReflowWarning[];
   pendingSeek?: { id: string; tick: number };
 }
 
@@ -405,7 +378,6 @@ export class WorkbenchHostController {
       recentCourses: this.preferences.recentCourses,
       projectsDirectory: this.resolvedProjectsDirectory(),
       ffmpegPath: this.preferences.ffmpegPath ?? null,
-      portraitWarnings: opened?.portraitWarnings,
       assetAnalysis: opened?.analysis.states() ?? {},
       videoProxies: opened?.mediaSession.proxyStates(editorView?.work) ?? {},
       pendingSeekTick: opened?.pendingSeek?.tick,
@@ -898,7 +870,6 @@ export class WorkbenchHostController {
         editor: createdEditor,
         acp,
         queue,
-        narration: Promise.resolve(),
         snapshots,
         capture,
         media,
@@ -914,7 +885,6 @@ export class WorkbenchHostController {
           waitForProxies: (signal) => mediaSession.waitForVideoProxies(signal),
           changed: this.broadcast,
         }),
-        portraitWarnings: [],
         ...(pendingSeek && { pendingSeek }),
       };
       // 打开作品时在后台串行补生成缺失或过期的视频代理，不阻塞打开；切换或关闭作品时随 media.signal 中止。
@@ -972,7 +942,7 @@ export class WorkbenchHostController {
     // 仅在当前语音识别后端（本地 MCP 或云端 OpenAI 兼容插件）已配置时自动发起词级对齐。
     if (!req.autoAlign || !this.speechRecognition.summary().configured) return;
     try {
-      await this.alignVoice(current, { type: 'align_voice_asr', clipId, detectSilences: true });
+      await this.alignVoice(current, clipId);
     } catch {
       // 录音已经提交，转写失败可以从现有旁白再次发起。
       if (this.current === current && !this.closed)
@@ -998,10 +968,7 @@ export class WorkbenchHostController {
       return transcriptToNarrationWords(transcript);
     };
   }
-  private async alignVoice(
-    current: OpenWork,
-    req: Extract<DesktopRequest, { type: 'align_voice_asr' }>,
-  ) {
+  private async alignVoice(current: OpenWork, clipId: string) {
     const { editor, media } = current;
     const { repo } = editor;
     const before = repo.work;
@@ -1009,14 +976,9 @@ export class WorkbenchHostController {
     const alignment = await alignVoiceClipWithAsr(
       before,
       repo.directory,
-      req.clipId,
-      req.pluginId
-        ? (audio, alignSignal) => this.pluginHost.alignAudio(audio, alignSignal, req.pluginId)
-        : this.voiceAligner(before, 'user'),
-      {
-        signal,
-        ...(req.detectSilences === undefined ? {} : { detectSilences: req.detectSilences }),
-      },
+      clipId,
+      this.voiceAligner(before, 'user'),
+      { signal, detectSilences: true },
     );
     await this.sequence(async () => {
       const check = () => {
@@ -1078,89 +1040,6 @@ export class WorkbenchHostController {
       }
     });
   }
-  private async searchMedia(
-    current: OpenWork,
-    req: Extract<DesktopRequest, { type: 'invoke_plugin_media_search' }>,
-  ) {
-    const signal = AbortSignal.any([current.media.signal, this.shutdown.signal]);
-    const items = await this.pluginHost.searchMedia(req.pluginId, req.query, signal);
-    this.assertOpen(current, signal);
-    const results = items
-      .filter((item) => !req.mediaKind || item.kind === req.mediaKind)
-      .slice(0, req.limit ?? 8);
-    const titles = results.map(({ title }) =>
-      this.pluginHost
-        .redactSecrets(title)
-        .replace(/[\r\n]+/g, ' ')
-        .slice(0, 160),
-    );
-    current.editor.log.add('system', {
-      kind: 'text',
-      text: results.length
-        ? '素材搜索返回 ' + results.length + ' 项：' + titles.join('、')
-        : '没有找到匹配的素材',
-    });
-  }
-  private generateMedia(
-    current: OpenWork,
-    req: Extract<DesktopRequest, { type: 'invoke_plugin_generate_media' }>,
-  ) {
-    const { editor, queue } = current;
-    const { repo } = editor;
-    // 当前生成插件是图片槽位，参数由插件设置提供。
-    if ((req.mediaKind && req.mediaKind !== 'image') || Object.keys(req.params ?? {}).length)
-      throw new Error('当前生成插件仅支持图片，请在插件设置中配置生成参数');
-    const assertTargetCanGenerate = () => {
-      if (!req.clipId) return;
-      const targetTrack = repo.work.tracks.find((track) =>
-        track.clips.some((clip) => clip.id === req.clipId),
-      );
-      const target = targetTrack?.clips.find((clip) => clip.id === req.clipId);
-      if (!target) throw new Error('找不到目标片段');
-      if (targetTrack?.kind === 'audio' || targetTrack?.kind === 'voice')
-        throw new Error('生成图片需要目标画面片段');
-      if (target.locks.locked || target.locks.elementIds.length > 0)
-        throw new Error('目标片段已定稿');
-    };
-    assertTargetCanGenerate();
-    // 外部生成式媒体接口为单次请求-响应模型、无增量进度回调，采用 10 分钟总时长上限覆盖慢速排队与高分辨率生成。
-    queue.enqueue(
-      { title: '生成媒体素材', kind: 'generate' },
-      async (signal) => {
-        // 任务排队期间也可能定稿，真正调用生成插件前以当前作品复核。
-        assertTargetCanGenerate();
-        const media = await this.pluginHost.generateMedia(req.pluginId, req.prompt, signal);
-        await this.sequence(async () => {
-          this.assertOpen(current, signal);
-          const work = repo.work;
-          const ingested = await ingestGeneratedMedia(repo.directory, work, media);
-          try {
-            this.assertOpen(current, signal);
-            if (repo.work !== work) throw new Error('素材登记期间作品已修改，请重试');
-            const proposal = EditProposalSchema.parse({
-              summary: req.clipId ? '添加生成素材候选' : '将生成素材加入时间轴',
-              commands: generatedMediaCommands(editor, ingested.asset, req.clipId),
-            });
-            const withAsset = WorkDocumentSchema.parse(
-              editor.domain.apply(work, ingested.commands),
-            );
-            editor.domain.propose(withAsset, proposal);
-            editor.command(ingested.commands);
-            editor.propose(proposal, { requireReview: true });
-          } catch (error) {
-            if (
-              !repo.work.assets.some(
-                (asset) => asset.location.path === ingested.asset.location.path,
-              )
-            )
-              ingested.discard?.();
-            throw error;
-          }
-        });
-      },
-      { timeout: { kind: 'total', ms: GENERATE_MEDIA_TIMEOUT_MS } },
-    );
-  }
   private sequence(action: () => Promise<void>) {
     const result = this.lifecycle.then(action);
     this.lifecycle = result.catch(() => {});
@@ -1219,50 +1098,6 @@ export class WorkbenchHostController {
     await this.lifecycle;
     if (!this.current || this.closed) throw new Error('请先打开作品');
     return this.current.analysis.readDetail(id, includeKeyframes);
-  }
-  private talkingHeadSource(current: OpenWork, assetId: string) {
-    const videoAsset = current.editor.repo.work.assets.find((a) => a.id === assetId);
-    if (videoAsset?.kind !== 'video') throw new Error('请选择作品内已登记的视频素材');
-    const understanding = current.analysis.understanding(assetId);
-    const status = current.analysis.status(assetId);
-    if (
-      status?.status !== 'done' ||
-      status.transcriptStatus !== 'done' ||
-      understanding?.transcript.status !== 'done'
-    )
-      throw new Error('素材尚未完成转写');
-    return { videoAsset, understanding };
-  }
-  /** 预览使用已打开作品的素材分析缓存，只向工作台返回不含文件路径的摘要。 */
-  async previewVlogMontage(rawOptions: unknown) {
-    await this.lifecycle;
-    if (!this.current || this.closed) throw new Error('请先打开作品');
-    const { editor, analysis } = this.current;
-    return VlogMontagePreviewSchema.parse(
-      previewVlogMontage(editor.repo.work, analysis, rawOptions),
-    );
-  }
-  /** 只投影公开统计与逐句标记，素材路径和内部词级入轨计划均留在主进程。 */
-  async previewTalkingHeadCut(rawAssetId: unknown, rawOptions: unknown = {}) {
-    await this.lifecycle;
-    if (!this.current || this.closed) throw new Error('请先打开作品');
-    const { understanding } = this.talkingHeadSource(this.current, IdSchema.parse(rawAssetId));
-    const analysis = analyzeTalkingHeadTranscript(
-      understanding,
-      TalkingHeadPreviewOptionsSchema.parse(rawOptions),
-    );
-    return TalkingHeadPreviewSchema.parse({
-      sentences: analysis.sentences,
-      keptSegmentCount: analysis.keptSegmentCount,
-      removedPauseCount: analysis.removedPauseCount,
-      removedFillerCount: analysis.removedFillerCount,
-      removedRepeatCount: analysis.removedRepeatCount,
-      punchInCount: analysis.punchInCount,
-      originalDurationTicks: analysis.originalDurationTicks,
-      editedDurationTicks: analysis.editedDurationTicks,
-      savedDurationTicks: analysis.savedDurationTicks,
-      wordLevelAvailable: analysis.wordLevelAvailable,
-    });
   }
   /** 正式素材按清单寻址；待审配音仅在工作台正在试看该卡时可读取。 */
   async readAsset(raw: unknown) {
@@ -1496,39 +1331,12 @@ export class WorkbenchHostController {
       this.broadcast();
     }
   }
-  /** 同一作品的配音保持串行，切换作品可独立取消这些请求。 */
-  private async generateTts(req: Extract<HostRequest, { type: 'generate_tts' }>) {
-    await this.lifecycle;
-    const current = this.current;
-    if (!current || this.closed) throw new Error('请先打开作品');
-    const signal = AbortSignal.any([current.media.signal, this.shutdown.signal]);
-    // 同一作品的配音保持串行，切换作品可独立取消这些请求。
-    const result = current.narration.then(() => {
-      this.assertOpen(current, signal);
-      const { options, synthesizer } = this.speech.narrationOptions(req, signal);
-      return generateNarration(
-        current.editor,
-        req.clipId,
-        {
-          ...options,
-          ...(req.retimeStrategy && { retimeStrategy: req.retimeStrategy }),
-          ...(req.keepPreviousTake !== undefined && { keepPreviousTake: req.keepPreviousTake }),
-        },
-        synthesizer,
-      );
-    });
-    current.narration = result.catch(() => {});
-    return result;
-  }
   /** 等待选择器或媒体探测时持有当前作品的生命周期。 */
-  private async importAssetOrTrimIdles(
-    req: Extract<HostRequest, { type: 'import_asset' | 'trim_capture_idles' }>,
-  ) {
+  private async importSelectedAsset(req: Extract<HostRequest, { type: 'import_asset' }>) {
     const current = this.current;
     if (!current) throw new Error('请先打开作品');
     const { editor } = current;
     if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
-    if (req.type === 'trim_capture_idles') return trimCaptureIdles(editor, req.clipId);
     if (!req.filePath && !this.options.chooseAssetFile) throw new Error('素材文件选择器尚未接通');
     const path = req.filePath ?? (await this.options.chooseAssetFile?.());
     if (path) await this.importAsset(current, path, req);
@@ -1900,44 +1708,6 @@ export class WorkbenchHostController {
     const { editor, queue } = current,
       repo = editor.repo;
     switch (req.type) {
-      case 'apply_vlog_montage': {
-        if (editor.view().status !== 'base') throw new Error('请先退出试看再生成粗剪');
-        // 宿主选项使用严格契约；IPC 分派标识不能作为剪辑参数传入。
-        const { type, ...options } = req;
-        void type;
-        applyVlogMontageDirect(editor, current.analysis, options);
-        return;
-      }
-      case 'apply_talking_head_cut': {
-        const { assetId } = req;
-        const work = repo.work;
-        if (editor.view().status !== 'base') throw new Error('请先退出试看再生成粗剪');
-        const { videoAsset, understanding } = this.talkingHeadSource(current, assetId);
-        return queue.enqueue({ kind: 'prepare', title: '生成口播粗剪' }, async (signal) => {
-          const extracted = await extractVideoVoice(
-            { directory: repo.directory, mediaSession: current.mediaSession },
-            work,
-            assetId,
-            signal,
-            this.preferences.ffmpegPath,
-          );
-          this.assertOpen(current, signal);
-          if (editor.view().status !== 'base') throw new Error('请先退出试看再生成粗剪');
-          if (repo.work !== work) throw new Error('抽取原声期间作品已修改，请重新生成粗剪');
-          archiveVoiceExtract(
-            editor,
-            extracted,
-            (voiceAsset) =>
-              planTalkingHeadCut(work, {
-                videoAsset,
-                voiceAsset,
-                understanding,
-                options: req,
-                idFactory: randomUUID,
-              }).commands,
-          );
-        }).result;
-      }
       case 'retry_asset_analysis':
         return current.analysis.retry(req.assetId);
       case 'transcribe_asset':
@@ -1996,12 +1766,6 @@ export class WorkbenchHostController {
         return editor.tune(req.cardId, req.paramId, req.value);
       case 'cancel_job':
         return queue.cancel(req.jobId);
-      case 'apply_silent_pacing':
-        return editor.command(buildSilentPacingCommands(repo.work, req.cpm));
-      case 'align_voice_asr':
-        return this.alignVoice(current, req);
-      case 'insert_bgm_preset':
-        return insertBgmPreset(editor, req);
       case 'save_recorded_voice':
         return this.saveRecordedVoice(current, req);
       case 'export_subtitles':
@@ -2009,36 +1773,6 @@ export class WorkbenchHostController {
           bilingual: req.bilingual,
         });
         return;
-      case 'auto_reflow_portrait': {
-        const { commands, warnings } = planPortraitReflow(repo.work, {
-          ...(req.clipIds && { clipIds: req.clipIds }),
-          ...(req.defaultFit && { defaultFit: req.defaultFit }),
-        });
-        const previous = current.portraitWarnings;
-        try {
-          if (commands.length) editor.command(commands);
-          const frameWarnings = await samplePortraitLayoutWarnings(
-            repo.work,
-            repo.directory,
-            req.clipIds,
-          );
-          if (this.current !== current) return;
-          current.portraitWarnings = mergePortraitWarnings(warnings, frameWarnings);
-          this.broadcast();
-        } catch (error) {
-          current.portraitWarnings = previous;
-          throw error;
-        }
-        return;
-      }
-      case 'invoke_plugin_media_search':
-        return this.searchMedia(current, req);
-      case 'invoke_plugin_generate_media':
-        return this.generateMedia(current, req);
-      case 'insert_scene_template':
-        return insertSceneTemplate(editor, req);
-      case 'insert_sfx':
-        return insertSfxPreset(editor, req);
       case 'start_export': {
         const run = this.options.exportWork;
         if (!run) throw new Error('导出编码器尚未接通');
@@ -2140,7 +1874,7 @@ export class WorkbenchHostController {
   async dispatch(raw: unknown) {
     const req = DesktopRequestSchema.parse(raw);
     if (this.closed) throw new Error('工作台已关闭');
-    // 以下请求自行决定是否进入生命周期队列：作品/课程切换、配音串行、会话重建与适配器安装。
+    // 以下请求自行决定是否进入生命周期队列：作品/课程切换、会话重建与适配器安装。
     switch (req.type) {
       case 'create_work':
       case 'open_work':
@@ -2152,11 +1886,8 @@ export class WorkbenchHostController {
         return this.switchWork(req);
       case 'apply_course_style':
         return this.sequence(() => this.applyCourseStyle(req));
-      case 'generate_tts':
-        return this.generateTts(req);
       case 'import_asset':
-      case 'trim_capture_idles':
-        return this.sequence(() => this.importAssetOrTrimIdles(req));
+        return this.sequence(() => this.importSelectedAsset(req));
       case 'reset_session':
         return this.sequence(() => this.resetAgentSession(req));
       case 'create_conversation':

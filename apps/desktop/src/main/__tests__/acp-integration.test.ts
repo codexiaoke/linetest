@@ -201,6 +201,25 @@ const app = agent()
       if (JSON.parse(outline.content[0].text).title !== '合成工程') throw Error('未连接到当前作品');
       return { stopReason: 'end_turn' };
     }
+    if (text === '取消单次抽帧' || text === '停止抽帧回合') {
+      const task = request('tools/call', {
+        name: 'preview', arguments: { mode: 'frames', frameIndices: [1], aspectRatio: '16:9' },
+      });
+      const requestId = count;
+      if (text === '取消单次抽帧') {
+        // 同一连接后发的查询返回时，前一请求已分派给抽帧器。
+        await request('tools/call', { name: 'get_work_outline', arguments: {} });
+        bridge.stdin.write(JSON.stringify({
+          jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId },
+        }) + '\n');
+        const next = await request('tools/call', { name: 'get_work_outline', arguments: {} });
+        if (!next.structuredContent.title) throw Error('取消导致长连接不可用');
+        void task.catch(() => {});
+      } else {
+        await task;
+      }
+      return { stopReason: 'end_turn' };
+    }
     if (text === '检查工具') {
       async function call(name, args) {
         const result = await request('tools/call', { name, arguments: args });
@@ -397,11 +416,18 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
       mimeType: 'image/png' as const,
       data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSyoAAAAASUVORK5CYII=',
     };
+    const inspections: AbortSignal[] = [];
     let active = new WorkbenchHostController({
       config,
       bridgeEntry,
       frames: {
-        async inspect(_work, input) {
+        async inspect(_work, input, signal) {
+          if (input.frameIndices[0] === 1) {
+            inspections.push(signal);
+            await new Promise<void>((_, reject) =>
+              signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+            );
+          }
           return {
             frames: input.frameIndices.map((frameIndex) => ({ frameIndex, image, issues: [] })),
           };
@@ -490,6 +516,17 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     const clipId = current.status === 'base' && current.work.tracks[0]?.clips[0]?.id;
     if (!clipId) throw Error('缺少已转正片段');
     await send({ type: 'command', command: { type: 'lock_clip', clipId } });
+    await send({ type: 'send_prompt', text: '取消单次抽帧' });
+    await vi.waitFor(() => expect(inspections[0]?.aborted).toBe(true));
+    const turn = send({ type: 'send_prompt', text: '停止抽帧回合' });
+    await vi.waitFor(() => expect(inspections[1]?.aborted).toBe(false));
+    await send({ type: 'cancel_prompt' });
+    await turn;
+    expect(inspections[1]?.aborted).toBe(true);
+    expect(active.getSnapshot().session.prompting).toBe(false);
+    expect(
+      active.getSnapshot().jobs.filter((job) => job.state.status === 'cancelled'),
+    ).toHaveLength(2);
     await send({ type: 'send_prompt', text: '检查工具' });
     expect(
       items().filter((i) => i.kind === 'modification' && i.card.status === 'blocked_by_lock'),

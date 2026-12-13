@@ -123,3 +123,52 @@ it('断开工具桥同时取消运行中及排队的抽帧请求，原会话凭�
     queue.close();
   }
 });
+
+it('长连接单独取消导出保留并行抽帧，停止回合再取消抽帧', async () => {
+  const queue = new JobQueue(2);
+  const editor = new WorkEditor(repo, log, coreDomain, () => {});
+  const turn = new AbortController();
+  const running = new Map<string, AbortSignal>();
+  const wait = (kind: string, signal: AbortSignal) => {
+    running.set(kind, signal);
+    return new Promise<never>((_, reject) =>
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+    );
+  };
+  const inspector: FrameInspectorPort = {
+    inspect: (_work, _input, signal) => wait('frames', signal),
+  };
+  const bridge = new ToolBridgeServer(
+    (name, input, signal) =>
+      videoTool(editor, queue, inspector, name, input, signal, {
+        exportWork: (_work, _preset, _path, signal) => wait('export', signal),
+      }),
+    [],
+    () => turn.signal,
+  );
+  await bridge.listen();
+  const socket = createConnection(bridge.address);
+  const send = (message: unknown) => socket.write(JSON.stringify(message) + '\n');
+  try {
+    await once(socket, 'connect');
+    send({ token: bridge.token });
+    await once(socket, 'data');
+    send({ id: 'a', name: 'export', input: { kind: 'video' } });
+    send({
+      id: 'b',
+      name: 'preview',
+      input: { mode: 'frames', frameIndices: [0], aspectRatio: '16:9' },
+    });
+    await vi.waitFor(() => expect(running.size).toBe(2));
+    send({ cancel: 'a' });
+    send({ cancel: 'a' });
+    await vi.waitFor(() => expect(running.get('export')?.aborted).toBe(true));
+    expect(running.get('frames')?.aborted).toBe(false);
+    turn.abort();
+    await vi.waitFor(() => expect(running.get('frames')?.aborted).toBe(true));
+  } finally {
+    socket.destroy();
+    await bridge.close();
+    queue.close();
+  }
+});

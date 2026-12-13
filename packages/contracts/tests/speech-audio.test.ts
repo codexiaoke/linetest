@@ -286,16 +286,7 @@ it('四条音频编辑命令在桌面请求和提案中共享作品字段校验'
   }
 });
 
-it('桌面窄桥接受语音档管理、背景乐插入和录音，配音支持新选项', () => {
-  const generate = {
-    type: 'generate_tts',
-    clipId: 'intro',
-    voice: 'demo',
-    profileId: profile.id,
-    speed: 0.5,
-    retimeStrategy: 'compress_gaps',
-    keepPreviousTake: true,
-  } as const;
+it('桌面窄桥接受语音档管理和录音', () => {
   const save = {
     type: 'save_speech_profile',
     profile,
@@ -305,12 +296,6 @@ it('桌面窄桥接受语音档管理、背景乐插入和录音，配音支持�
     ...save,
     profile: { ...profile, enabled: true },
   });
-  const bgm = {
-    type: 'insert_bgm_preset',
-    presetId: 'tech_pulse',
-    trackId: 'music',
-    loopToEnd: true,
-  };
   const recording = {
     type: 'save_recorded_voice',
     wavBase64: 'UklGRg==',
@@ -321,26 +306,20 @@ it('桌面窄桥接受语音档管理、背景乐插入和录音，配音支持�
     autoAlign: true,
   };
   for (const request of [
-    generate,
     { type: 'delete_speech_profile', profileId: profile.id },
     { type: 'set_active_speech_profile', profileId: profile.id },
     { type: 'set_active_speech_profile', profileId: null },
-    bgm,
     recording,
   ])
     expect(DesktopRequestSchema.parse(request)).toEqual(request);
   for (const request of [
-    { ...generate, profileId: ' ' },
-    { ...generate, speed: 2.01 },
-    { ...generate, retimeStrategy: 'trim' },
-    { ...bgm, presetId: 'unknown' },
     { ...recording, startTick: -1 },
     { ...recording, wavBase64: '' },
   ])
     expect(DesktopRequestSchema.safeParse(request).success).toBe(false);
 });
 
-it('旧作品、全局配置、快照及两个配音入口仍能解析原字段', () => {
+it('旧作品、全局配置、快照及导演配音入口仍能解析原字段', () => {
   const legacyDocument = {
     schemaVersion: 1,
     metadata: work.metadata,
@@ -370,8 +349,6 @@ it('旧作品、全局配置、快照及两个配音入口仍能解析原字段'
     speechProfiles: [],
     activeSpeechProfileId: null,
   });
-  const generate = { type: 'generate_tts', clipId: 'intro', voice: 'demo' };
-  expect(DesktopRequestSchema.parse(generate)).toEqual(generate);
   const acp = VideoToolSchemas.propose_narration.input;
   const legacyAcp = {
     mode: 'synthesize',

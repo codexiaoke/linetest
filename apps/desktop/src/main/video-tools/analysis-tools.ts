@@ -2,9 +2,9 @@ import type { AssetRecord, VideoToolInput } from '@linetest/contracts';
 import { normalizeTranscriptText, TICKS_PER_SECOND, VideoToolSchemas } from '@linetest/contracts';
 import { initialAnalysisStatus } from '../asset-analysis-service.js';
 import { readAssetBytes } from '../asset-ingest.js';
-import { awaitToolJob, type ToolContext } from './tool-context.js';
+import { awaitToolJob, directorAssetPath, type ToolContext } from './tool-context.js';
 
-/** 查询只使用已经完成的分析，不等待后台队列。宿主文件名与缓存位置均不进入返回值。 */
+/** 查询只使用已经完成的分析，不等待后台队列。外部原件只显示文件名，缓存位置不进入返回值。 */
 export async function inspectAssetTool(ctx: ToolContext, input: VideoToolInput<'inspect_asset'>) {
   const { assetId, include, frameAtSec } = input;
   const service = ctx.services.analysis;
@@ -14,7 +14,10 @@ export async function inspectAssetTool(ctx: ToolContext, input: VideoToolInput<'
     throw new Error(
       '找不到这个素材，或素材分析服务还没准备好。先用 get_work_outline（includeAssets: true）确认素材 ID。',
     );
-  const message = input.retryAnalysis ? await service.retry(assetId, 'director') : undefined;
+  const message = input.retryAnalysis
+    ? await service.retry(assetId, 'director', ctx.request)
+    : undefined;
+  ctx.request.throwIfAborted();
   const analysis = service.status(assetId);
   if (!analysis)
     throw new Error(
@@ -25,6 +28,7 @@ export async function inspectAssetTool(ctx: ToolContext, input: VideoToolInput<'
   const base = {
     ...(sourceFrames && { sourceFrames }),
     assetId,
+    ...directorAssetPath(asset),
     analysis,
     ...(message && { message }),
     durationTicks: result?.durationTicks ?? asset.durationTicks,
@@ -89,6 +93,7 @@ async function inspectImageAsset(ctx: ToolContext, asset: AssetRecord) {
   const { width, height, data } = await awaitToolJob(ctx, job);
   return VideoToolSchemas.inspect_asset.output.parse({
     assetId: asset.id,
+    ...directorAssetPath(asset),
     analysis: ctx.services.analysis?.status(asset.id) ?? initialAnalysisStatus(asset),
     image: { mimeType: 'image/jpeg', data },
     imageSize: { width, height },
@@ -129,6 +134,7 @@ export function searchAssetsTool(ctx: ToolContext, input: VideoToolInput<'search
       if (normalizeTranscriptText(s.text).includes(needle))
         matches.push({
           assetId: asset.id,
+          ...directorAssetPath(asset),
           segmentIndex: i,
           startTick: s.startTick,
           endTick: s.endTick,

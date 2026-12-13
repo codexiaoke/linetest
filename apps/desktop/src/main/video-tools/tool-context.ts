@@ -191,8 +191,10 @@ export function createToolContext(
   services: VideoToolServices,
 ): ToolContext {
   const work = editor.repo.work;
-  const proposeEdit: ToolContext['proposeEdit'] = (proposal, supersedesCardId, audio) =>
-    proposeCard(editor, work, proposal, supersedesCardId, audio);
+  const proposeEdit: ToolContext['proposeEdit'] = (proposal, supersedesCardId, audio) => {
+    request.throwIfAborted();
+    return proposeCard(editor, work, proposal, supersedesCardId, audio);
+  };
   const propose = (
     summary: string,
     commands: unknown[],
@@ -235,6 +237,13 @@ export async function awaitToolJob<T>(
   } finally {
     request.removeEventListener('abort', cancel);
   }
+}
+
+/** 对外只按登记类型投影位置；跨平台打开作品时也同时识别两种分隔符。 */
+export function directorAssetPath({ location }: AssetRecord) {
+  return location.kind === 'external'
+    ? { path: location.path.split(/[\\/]/).at(-1) || '未命名素材', external: true as const }
+    : { path: location.path };
 }
 
 /** 限制智能体请求的导出路径必须落在当前作品 `exports/` 目录内，防止越界写入。 */

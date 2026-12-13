@@ -253,9 +253,11 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
       controller.signal,
       services,
     )) as { outputPath: string; format: string; cueCount: number };
-    expect(srtRes.outputPath).toBe(join(dir, 'exports', 'escape.srt'));
+    expect(srtRes.outputPath).toBe('exports/escape.srt');
     expect(srtRes.cueCount).toBe(1);
-    expect(readFileSync(srtRes.outputPath, 'utf8')).toContain('欢迎来到全流程自动化演示。');
+    expect(readFileSync(join(dir, srtRes.outputPath), 'utf8')).toContain(
+      '欢迎来到全流程自动化演示。',
+    );
 
     const videoRes = (await videoTool(
       editor,
@@ -267,9 +269,9 @@ it('全流程 MCP 工具：查规范、建轨、写自定义画面、合成配�
       services,
     )) as { outputPath: string; preflight: { ok: boolean } };
     expect(videoRes.preflight.ok).toBe(true);
-    expect(videoRes.outputPath).toBe(join(dir, 'exports', 'demo-final.mp4'));
-    expect(existsSync(videoRes.outputPath)).toBe(true);
-    expect(exportedPaths).toEqual([videoRes.outputPath]);
+    expect(videoRes.outputPath).toBe('exports/demo-final.mp4');
+    expect(existsSync(join(dir, videoRes.outputPath))).toBe(true);
+    expect(exportedPaths).toEqual([join(dir, videoRes.outputPath)]);
   } finally {
     queue.close();
     repo.close();

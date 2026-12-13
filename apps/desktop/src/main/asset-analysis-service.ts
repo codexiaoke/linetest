@@ -296,8 +296,9 @@ export class AssetAnalysisService {
 
   /** 共用原有重试检查。导演可以重建本地缓存，不能代替用户同意发送音频。 */
   retry(id: string): Promise<undefined>;
-  retry(id: string, source: 'director'): Promise<string | undefined>;
-  async retry(id: string, source: 'user' | 'director' = 'user') {
+  retry(id: string, source: 'director', signal?: AbortSignal): Promise<string | undefined>;
+  async retry(id: string, source: 'user' | 'director' = 'user', signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const entry = this.entries.get(id);
     if (!entry) throw new Error('素材未登记');
     if (entry.status.status === 'failed' || entry.status.status === 'unsupported') {
@@ -307,8 +308,13 @@ export class AssetAnalysisService {
     const result = entry.result;
     if (entry.status.status !== 'done' || !result) return;
     try {
-      for (const key of result.keyframes) await this.cache.frame(result.sha256, key);
+      for (const key of result.keyframes) {
+        await this.cache.frame(result.sha256, key);
+        signal?.throwIfAborted();
+      }
     } catch {
+      // 本轮取消只中止缓存核查，不能当作缺帧重建，也不打断作品共享分析。
+      signal?.throwIfAborted();
       if (!entry.lifetime.signal.aborted && entry.result === result) this.rebuild(entry);
       return;
     }

@@ -9,8 +9,6 @@ export const EXPORT_STALL_TIMEOUT_MS = 120_000;
 export const BATCH_NARRATION_SENTENCE_TIMEOUT_MS = 120_000;
 /** 批量配音队列级看门狗上限（毫秒），略大于单句超时以便单句超时先触发并保留部分成果。 */
 export const BATCH_NARRATION_STALL_TIMEOUT_MS = BATCH_NARRATION_SENTENCE_TIMEOUT_MS + 15_000;
-/** 外部媒体生成任务总时长上限（毫秒）：单次请求无增量进度，放宽至 10 分钟。 */
-export const GENERATE_MEDIA_TIMEOUT_MS = 600_000;
 
 /**
  * 后台任务超时策略：

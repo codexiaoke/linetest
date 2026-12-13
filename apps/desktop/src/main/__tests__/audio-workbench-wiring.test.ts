@@ -1,3 +1,4 @@
+import { acceptEdit } from './media-fixtures.js';
 import {
   mkdtempSync,
   readdirSync,
@@ -311,12 +312,11 @@ it.each([
         await addVoice(host, '下一句', 90_000, 150_000);
         const before = opened(host.getSnapshot()).work;
         const undoCount = host.getSnapshot().undoCount;
-        await host.dispatch({
-          type: 'generate_tts',
-          clipId: '首句旁白',
+        await acceptEdit(host, 'propose_narration', {
+          mode: 'synthesize',
+          clipIds: ['首句旁白'],
           profileId: 'speech-b',
           speed: 1.5,
-          keepPreviousTake: true,
           retimeStrategy,
         });
         expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
@@ -335,7 +335,11 @@ it.each([
         const manifest = join(directory, 'linetest.json');
         const locked = readFileSync(manifest, 'utf8');
         await expect(
-          host.dispatch({ type: 'generate_tts', clipId: '首句旁白', retimeStrategy }),
+          acceptEdit(host, 'propose_narration', {
+            mode: 'synthesize',
+            clipIds: ['首句旁白'],
+            retimeStrategy,
+          }),
         ).rejects.toThrow(/定稿锁.*下一句/u);
         expect(readFileSync(manifest, 'utf8')).toBe(locked);
         expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({
@@ -343,14 +347,22 @@ it.each([
           speed: 1,
         });
         await expect(
-          host.dispatch({ type: 'generate_tts', clipId: '首句旁白', profileId: 'missing' }),
+          acceptEdit(host, 'propose_narration', {
+            mode: 'synthesize',
+            clipIds: ['首句旁白'],
+            profileId: 'missing',
+          }),
         ).rejects.toThrow('找不到');
         await host.dispatch({
           type: 'save_speech_profile',
           profile: { ...profile('speech-b'), enabled: false },
         });
         await expect(
-          host.dispatch({ type: 'generate_tts', clipId: '首句旁白', profileId: 'speech-b' }),
+          acceptEdit(host, 'propose_narration', {
+            mode: 'synthesize',
+            clipIds: ['首句旁白'],
+            profileId: 'speech-b',
+          }),
         ).rejects.toThrow('已停用');
         expect(fetch).toHaveBeenCalledTimes(2);
       },
@@ -482,7 +494,11 @@ it('BGM 自动建音轨、使用已解析片尾、去重归档并一键撤销', 
     await addVoice(host, '片尾', 1_700_000, 1_800_000);
     await host.dispatch({ type: 'command', command: { type: 'remove_track', trackId: 'audio' } });
     const before = opened(host.getSnapshot()).work;
-    await host.dispatch({ type: 'insert_bgm_preset', presetId: 'minimal_focus' });
+    await acceptEdit(host, 'propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '铺底乐',
+      bgm: { presetId: 'minimal_focus' },
+    });
     const work = opened(host.getSnapshot()).work;
     const track = work.tracks.find(({ kind }) => kind === 'audio');
     const asset = work.assets[0];
@@ -506,22 +522,30 @@ it('BGM 自动建音轨、使用已解析片尾、去重归档并一键撤销', 
         },
       ],
     });
-    await host.dispatch({
-      type: 'insert_bgm_preset',
-      presetId: 'minimal_focus',
-      trackId: track.id,
-      loopToEnd: false,
+    await acceptEdit(host, 'propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '铺底乐',
+      bgm: {
+        presetId: 'minimal_focus',
+        trackId: track.id,
+        loopToEnd: false,
+      },
     });
     const again = opened(host.getSnapshot()).work;
     expect(again.assets).toEqual([asset]);
+    const second = again.tracks.find(({ kind, id }) => kind === 'audio' && id !== track.id)
+      ?.clips[0];
+    expect(second?.takes[0]?.payload).not.toHaveProperty('playback.loop', true);
     expect(
       again.tracks.find(({ kind, id }) => kind === 'audio' && id !== track.id)?.clips[0],
     ).toMatchObject({
       range: { startTick: 0, endTick: 960_000 },
-      takes: [{ payload: { playback: { loop: false } } }],
+      takes: [{ payload: { assetId: asset.id } }],
     });
     expect(
-      readdirSync(join(directory, 'assets')).filter((path) => path.endsWith('.wav')),
+      readdirSync(join(directory, 'assets'), { recursive: true, encoding: 'utf8' }).filter((path) =>
+        path.endsWith('.wav'),
+      ),
     ).toHaveLength(1);
     await host.dispatch({ type: 'undo' });
     expect(opened(host.getSnapshot()).work).toEqual(work);
@@ -529,13 +553,19 @@ it('BGM 自动建音轨、使用已解析片尾、去重归档并一键撤销', 
     expect(opened(host.getSnapshot()).work).toEqual(before);
     await host.dispatch({ type: 'redo' });
     expect(opened(host.getSnapshot()).work).toEqual(work);
+    // 退回未登记状态后模拟归档目标已被占用，验收不能覆盖已有文件。
+    await host.dispatch({ type: 'undo' });
     const filePath = join(directory, asset.location.path);
     const manifest = join(directory, 'linetest.json');
     const state = readFileSync(manifest, 'utf8');
     writeFileSync(filePath, 'synthetic conflicting bytes');
     await expect(
-      host.dispatch({ type: 'insert_bgm_preset', presetId: 'minimal_focus' }),
-    ).rejects.toThrow('归档路径');
+      acceptEdit(host, 'propose_auto_edit', {
+        kind: 'audio_package',
+        summary: '铺底乐',
+        bgm: { presetId: 'minimal_focus' },
+      }),
+    ).rejects.toThrow('正式音频归档已被其他内容占用');
     expect(readFileSync(filePath, 'utf8')).toBe('synthetic conflicting bytes');
     expect(readFileSync(manifest, 'utf8')).toBe(state);
   });
@@ -696,7 +726,11 @@ it('底乐和录音复用受限的外部登记，短片与已占用音轨保持�
   await withHost(async (host, directory, _config, root) => {
     await host.dispatch({ type: 'create_work', directory, title: '五秒短片' });
     await addVoice(host, '五秒', 0, 300_000);
-    await host.dispatch({ type: 'insert_sfx', sfxId: 'pop', startTick: 0, trackId: 'audio' });
+    await acceptEdit(host, 'propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '音效',
+      sfx: [{ sfxId: 'pop', startTick: 0, trackId: 'audio' }],
+    });
     const music = host.previewAudioPreset('bgm', 'minimal_focus').bytes;
     const audio = wav(1);
     for (const [id, bytes] of [
@@ -720,7 +754,11 @@ it('底乐和录音复用受限的外部登记，短片与已占用音轨保持�
       });
     }
     const before = opened(host.getSnapshot()).work;
-    await host.dispatch({ type: 'insert_bgm_preset', presetId: 'minimal_focus', trackId: 'audio' });
+    await acceptEdit(host, 'propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '铺底乐',
+      bgm: { presetId: 'minimal_focus', trackId: 'audio' },
+    });
     await host.dispatch({
       type: 'save_recorded_voice',
       trackId: 'voice',
@@ -743,7 +781,9 @@ it('底乐和录音复用受限的外部登记，短片与已占用音轨保持�
     });
     expect(Math.max(...timeline.clips.map(({ range }) => range.endTick))).toBe(300_000);
     expect(
-      readdirSync(join(directory, 'assets')).filter((path) => /voice-rec-|bgm-/u.test(path)),
+      readdirSync(join(directory, 'assets'), { recursive: true, encoding: 'utf8' }).filter((path) =>
+        /voice-rec-|bgm-/u.test(path),
+      ),
     ).toEqual([]);
   });
 });
@@ -763,9 +803,11 @@ it('绑定长录音会顺延下一句，定稿阻挡时归档与清单均不落�
     const before = opened(host.getSnapshot()).work;
     await expect(host.dispatch(request)).rejects.toThrow(/定稿锁.*后句/u);
     expect(opened(host.getSnapshot()).work).toEqual(before);
-    expect(readdirSync(join(directory, 'assets')).filter((path) => path.endsWith('.wav'))).toEqual(
-      [],
-    );
+    expect(
+      readdirSync(join(directory, 'assets'), { recursive: true, encoding: 'utf8' }).filter((path) =>
+        path.endsWith('.wav'),
+      ),
+    ).toEqual([]);
     await host.dispatch({ type: 'command', command: { type: 'unlock_clip', clipId: '后句' } });
     await host.dispatch(request);
     expect(voice(host, '开头').range.endTick).toBe(120_000);
@@ -805,7 +847,10 @@ it('切换作品取消正在等待 HTTP 响应的配音，旧作品不会写入�
       await addVoice(host, '首句', 0, 60_000);
       const manifest = join(directory, 'linetest.json');
       const before = readFileSync(manifest, 'utf8');
-      const generation = host.dispatch({ type: 'generate_tts', clipId: '首句' });
+      const generation = acceptEdit(host, 'propose_narration', {
+        mode: 'synthesize',
+        clipIds: ['首句'],
+      });
       const cancelled = expect(generation).rejects.toThrow('已取消');
       await vi.waitFor(() => expect(fetch).toHaveBeenCalledOnce());
       const signal = fetch.mock.calls[0]?.[1]?.signal;

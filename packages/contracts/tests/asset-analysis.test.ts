@@ -114,7 +114,7 @@ it('台词搜索统一全半角、大小写、空白与标点，保留无点小�
   expect(normalizeTranscriptText('ı')).not.toBe(normalizeTranscriptText('I'));
 });
 
-it('文字精剪选项、直接编辑与预览投影各自校验边界', () => {
+it('文字精剪选项与预览投影各自校验边界', () => {
   const options = {
     selectedSegmentIndices: [1, 0],
     trimLongPauses: false,
@@ -124,17 +124,7 @@ it('文字精剪选项、直接编辑与预览投影各自校验边界', () => {
     jumpCutPunchIn: true,
     punchInScale: 1.12,
   };
-  const request = {
-    type: 'apply_talking_head_cut',
-    assetId: '采访',
-    ...options,
-    subtitleStyle: 'cinema',
-    startTick: 0,
-    mainTrackId: 'main',
-    voiceTrackId: 'voice',
-  };
   expect(TalkingHeadPreviewOptionsSchema.parse(options)).toEqual(options);
-  expect(DesktopRequestSchema.parse(request)).toEqual(request);
   for (const invalid of [
     { selectedSegmentIndices: [-1] },
     { punchInScale: 1.4 },
@@ -145,7 +135,6 @@ it('文字精剪选项、直接编辑与预览投影各自校验边界', () => {
     expect(TalkingHeadPreviewOptionsSchema.safeParse({ ...options, ...invalid }).success).toBe(
       false,
     );
-    expect(DesktopRequestSchema.safeParse({ ...request, ...invalid }).success).toBe(false);
   }
   const sentence = {
     segmentIndex: 0,

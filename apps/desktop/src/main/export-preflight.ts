@@ -1,3 +1,4 @@
+import { win32 } from 'node:path';
 import { statSync } from 'node:fs';
 import {
   ExportPreflightSchema,
@@ -68,6 +69,10 @@ export async function runExportPreflight(
   for (const asset of work.assets) {
     if (!activeAssetIds.has(asset.id)) continue;
     signal?.throwIfAborted();
+    const displayPath =
+      asset.location.kind === 'external'
+        ? win32.basename(asset.location.path)
+        : asset.location.path;
     let file: string;
     try {
       file =
@@ -75,11 +80,12 @@ export async function runExportPreflight(
           ? workPath(directory, asset.location.path)
           : asset.location.path;
     } catch {
+      signal?.throwIfAborted();
       issues.push({
         severity: 'error',
         category: 'missing_asset',
         targetId: asset.id,
-        message: '素材路径非法或越界：' + asset.location.path,
+        message: '素材路径非法或越界：' + displayPath,
       });
       continue;
     }
@@ -89,26 +95,27 @@ export async function runExportPreflight(
         severity: 'error',
         category: 'missing_asset',
         targetId: asset.id,
-        message: '素材文件缺失：' + asset.location.path,
+        message: '素材文件缺失：' + displayPath,
       });
       continue;
     }
     try {
-      const digest = await fileDigest(file);
+      const digest = await fileDigest(file, signal);
       if (digest !== asset.sha256) {
         issues.push({
           severity: 'error',
           category: 'missing_asset',
           targetId: asset.id,
-          message: '素材内容已变动（指纹不符）：' + asset.location.path,
+          message: '素材内容已变动（指纹不符）：' + displayPath,
         });
       }
     } catch {
+      signal?.throwIfAborted();
       issues.push({
         severity: 'error',
         category: 'missing_asset',
         targetId: asset.id,
-        message: '无法读取素材文件：' + asset.location.path,
+        message: '无法读取素材文件：' + displayPath,
       });
     }
     if (asset.licenseStatus === 'unconfirmed' || asset.licenseStatus === 'restricted') {
@@ -118,7 +125,7 @@ export async function runExportPreflight(
         targetId: asset.id,
         message:
           (asset.licenseStatus === 'restricted' ? '素材授权受限：' : '素材尚未确认授权：') +
-          asset.location.path,
+          displayPath,
       });
     }
   }

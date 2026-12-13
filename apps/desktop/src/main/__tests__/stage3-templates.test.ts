@@ -16,24 +16,26 @@ import { SessionLog } from '../session-log.js';
 import { videoTool } from '../video-tools.js';
 import { WorkEditor } from '../work-editor.js';
 import { WorkRepository } from '../work-repository.js';
-import { currentWork, withMediaWork } from './media-fixtures.js';
+import { acceptEdit, callDirector, currentWork, withTemplateWork } from './media-fixtures.js';
 
 it.each(SCENE_TEMPLATE_CATALOG)('$id 源码可编译，写入后可预检、撤销与重做', async (meta) => {
   const { code, defaultProps } = buildSceneTemplate(meta.id);
   const compiled = transpileCustomSceneSource(code, meta.id + '.ts', meta.runtime);
-  await withMediaWork(async (host, directory) => {
+  await withTemplateWork(async (host, directory) => {
     const explicit = meta.runtime === 'canvas2d' && meta.category !== 'overlay';
     const track = currentWork(host).tracks.find(
       (t) => t.kind === (explicit || meta.category === 'overlay' ? 'overlay' : 'main'),
     );
     if (!track) throw new Error('缺少测试轨道');
     const request = {
-      type: 'insert_scene_template',
+      kind: 'template',
+      summary: '加入模板',
       templateId: meta.id,
+      props: defaultProps,
       startTick: 2000,
-      ...(explicit && { trackId: track.id }),
+      trackId: track.id,
     };
-    await host.dispatch(request);
+    await acceptEdit(host, 'propose_scene', request);
     const clips = () => currentWork(host).tracks.find((t) => t.id === track.id)?.clips;
     const clip = clips()?.[0];
     const payload = clip?.takes.find((take) => take.id === clip.activeTakeId)?.payload;
@@ -49,22 +51,29 @@ it.each(SCENE_TEMPLATE_CATALOG)('$id 源码可编译，写入后可预检、撤�
     await expect(host.readCustomScene(payload.path)).rejects.toThrow('未在当前作品中引用');
     await host.dispatch({ type: 'redo' });
     expect(await host.readCustomScene(payload.path)).toBe(compiled);
-    await host.dispatch(request);
+    if (track.kind === 'main')
+      await expect(callDirector(host, 'propose_scene', request)).rejects.toThrow();
+    await acceptEdit(host, 'propose_scene', { ...request, startTick: clip?.range.endTick });
     expect(clips()?.[1]?.range.startTick).toBe(clip?.range.endTick);
     expect(clips()?.[1]?.takes[0]?.payload).not.toEqual(payload);
   });
 });
 
 it('目标轨道无效或清单并发变更时不残留模板和撤销记录', async () => {
-  await withMediaWork(async (host, directory) => {
-    const request = { type: 'insert_scene_template', templateId: 'three_hero_stage', startTick: 0 };
+  await withTemplateWork(async (host, directory) => {
+    const request = {
+      kind: 'template',
+      summary: '加入模板',
+      templateId: 'three_hero_stage',
+      startTick: 0,
+    };
     const entries = () => readdirSync(join(directory, 'scenes'));
     const initial = entries();
-    await expect(host.dispatch({ ...request, trackId: 'missing' })).rejects.toThrow(
-      '找不到目标轨道',
-    );
+    await expect(
+      callDirector(host, 'propose_scene', { ...request, trackId: 'missing' }),
+    ).rejects.toThrow('目标轨道不存在');
     appendFileSync(join(directory, 'linetest.json'), '\n');
-    await expect(host.dispatch(request)).rejects.toThrow();
+    await expect(acceptEdit(host, 'propose_scene', request)).rejects.toThrow();
     expect(entries()).toEqual(initial);
     expect(host.getSnapshot().undoCount).toBe(0);
   });

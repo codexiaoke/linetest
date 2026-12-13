@@ -39,7 +39,6 @@ it('采集窄桥默认值兼容已有快照，窗口、坐标和等待区间拒�
     { type: 'stop_capture' },
     { type: 'retake_capture' },
     { type: 'cancel_capture' },
-    { type: 'trim_capture_idles', clipId: 'a' },
   ])
     expect(DesktopRequestSchema.parse(request)).toEqual(request);
   for (const request of [
@@ -48,7 +47,6 @@ it('采集窄桥默认值兼容已有快照，窗口、坐标和等待区间拒�
     { ...start, pid: 0 },
     { type: 'start_capture', windowId: 0, windowTitle: 'A' },
     { type: 'stop_capture', path: '/tmp/private' },
-    { type: 'trim_capture_idles', clipId: ' ' },
   ])
     expect(DesktopRequestSchema.safeParse(request).success).toBe(false);
   expect(CaptureEventsSchema.parse({ clicks: [] })).toEqual({
@@ -375,7 +373,6 @@ it('素材、配音和字幕请求封闭校验，字幕缺省为 SRT', () => {
   for (const request of [
     { type: 'import_asset' },
     { type: 'import_asset', filePath: '/tmp/画面.png', insertAtTick: 0, trackId: 'overlay' },
-    { type: 'generate_tts', clipId: 'v', voice: 'Tingting' },
     { type: 'export_subtitles', format: 'vtt', outputPath: '字幕.vtt', bilingual: true },
   ])
     expect(DesktopRequestSchema.parse(request)).toEqual(request);
@@ -386,7 +383,6 @@ it('素材、配音和字幕请求封闭校验，字幕缺省为 SRT', () => {
   for (const request of [
     { type: 'import_asset', insertAtTick: -1 },
     { type: 'import_asset', path: '?' },
-    { type: 'generate_tts', clipId: ' ' },
     { type: 'export_subtitles', format: 'txt' },
     { type: 'export_subtitles', bilingual: 'yes' },
   ])
@@ -447,24 +443,6 @@ it.each([
   { type: 'scan_course_provenance' },
   { type: 'save_course_style_template', episodeId: 'intro' },
   { type: 'remove_recent_course', path: '/tmp/synthetic-course' },
-  { type: 'apply_silent_pacing', cpm: 220 },
-  { type: 'align_voice_asr', clipId: 'voice', pluginId: 'whisper', detectSilences: true },
-  { type: 'auto_reflow_portrait', clipIds: ['intro'], defaultFit: 'blur_background' },
-  {
-    type: 'invoke_plugin_media_search',
-    pluginId: 'media',
-    query: '缓存',
-    mediaKind: 'image',
-    limit: 20,
-  },
-  {
-    type: 'invoke_plugin_generate_media',
-    pluginId: 'gen',
-    prompt: '缓存示意图',
-    mediaKind: 'image',
-    clipId: 'intro',
-    params: { transparent: true },
-  },
 ])('保留 $type 的结构化入参', (request) => {
   expect(DesktopRequestSchema.parse(request)).toEqual(request);
 });
@@ -472,16 +450,6 @@ it.each([
 it.each([
   { type: 'create_course_episode', title: '入门', relativeDir: '../escape' },
   { type: 'open_course_episode', episodeId: 'intro', seekToTick: -1 },
-  { type: 'apply_silent_pacing', cpm: 59 },
-  { type: 'align_voice_asr', clipId: 'voice', detectSilences: 'yes' },
-  { type: 'auto_reflow_portrait', defaultFit: 'stretch' },
-  { type: 'invoke_plugin_media_search', pluginId: 'media', query: '缓存', limit: 51 },
-  {
-    type: 'invoke_plugin_generate_media',
-    pluginId: 'gen',
-    prompt: '缓存示意图',
-    mediaKind: 'font',
-  },
 ])('拒绝 $type 的非法入参', (request) => {
   expect(DesktopRequestSchema.safeParse(request).success).toBe(false);
 });

@@ -4,6 +4,7 @@ import {
   NormalizedRectSchema,
   PublishedScenePathSchema,
   StagingScenePathSchema,
+  WorkAssetPathSchema,
 } from './fields.js';
 import { AssetAnalysisStatusSchema, ShotSchema, StoredAudioAnalysisSchema } from './analysis.js';
 import { VlogMontageOptionsSchema, VlogMontagePreviewSchema } from './vlog-montage.js';
@@ -166,11 +167,28 @@ export const ClipDetails = {
     wordCount: z.int().nonnegative().optional(),
   }),
 };
+// 导演输出与磁盘登记分开校验。外部原件仅允许单个文件名，不授予路径访问能力。
+const externalFilename = z.string().regex(/^[^\\/]+$/);
+const publicAssetPath = {
+  path: z.union([WorkAssetPathSchema, externalFilename]),
+  external: z.literal(true).optional(),
+};
+const publicLocation = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('archived'), path: WorkAssetPathSchema }),
+  z.strictObject({
+    kind: z.literal('external'),
+    path: externalFilename,
+    external: z.literal(true),
+  }),
+]);
+
 /** 作品素材及服务的公开摘要。 */
 export const AssetInventory = {
   output: z.strictObject({
     assets: z.array(
       AssetRecordSchema.extend({
+        location: publicLocation,
+        sourceUrl: z.url({ protocol: /^https?$/ }).optional(),
         analysis: z
           .strictObject({
             status: AssetAnalysisStatusSchema.shape.status,
@@ -336,7 +354,10 @@ export const PreviewBranches = {
     output: z.strictObject({
       mode: z.enum(['storyboard', 'clip', 'range']),
       aspectRatio: AspectRatioSchema,
-      previewPath: z.string().optional(),
+      previewPath: z
+        .string()
+        .regex(/^\.linetest\/agent-preview\/[^\\/]+$/)
+        .optional(),
       frames: z
         .array(
           z.strictObject({
@@ -368,7 +389,7 @@ export const PreviewBranches = {
         'startSec 必须小于 endSec',
       ),
     output: z.strictObject({
-      previewPath: z.string().min(1),
+      previewPath: z.string().regex(/^\.linetest\/agent-preview\/[^\\/]+$/),
       mimeType: z.literal('video/mp4'),
       aspectRatio: AspectRatioSchema,
       startSec: z.number().nonnegative(),
@@ -508,7 +529,7 @@ export const SceneBranches = {
         z.strictObject({
           clipId: IdSchema,
           clipTitle: z.string(),
-          path: z.string(),
+          path: customSceneSourcePath,
           message: z.string().min(1),
         }),
       ),
@@ -719,7 +740,7 @@ export const MediaBranches = {
       assetId: IdSchema,
       kind: AssetRecordSchema.shape.kind,
       originalAudioWarnings,
-      path: z.string(),
+      ...publicAssetPath,
       durationTicks: TickSchema.positive().optional(),
       deduplicated: z.boolean(),
       card: proposedCard.shape.card.optional(),
@@ -733,13 +754,15 @@ export const MediaBranches = {
     }),
     output: z.strictObject({
       assetId: IdSchema,
-      path: z.string(),
+      ...publicAssetPath,
       deduplicated: z.boolean(),
       thumbnail: FrameImageSchema.optional(),
       card: proposedCard.shape.card.optional(),
     }),
   },
 } as const;
+
+const exportPath = z.string().regex(/^exports\/[^\\/]+$/);
 
 /** 预检作品或导出字幕和视频。各分支共用宿主校验和结果契约。 */
 export const ExportBranches = {
@@ -756,7 +779,7 @@ export const ExportBranches = {
       bilingual: z.boolean().optional(),
     }),
     output: z.strictObject({
-      outputPath: z.string(),
+      outputPath: exportPath,
       format: z.enum(['srt', 'vtt']),
       cueCount: z.int().nonnegative(),
     }),
@@ -767,7 +790,7 @@ export const ExportBranches = {
       outputPath: z.string().trim().min(1).optional(),
     }),
     output: z.strictObject({
-      outputPath: z.string(),
+      outputPath: exportPath,
       preflight: ExportPreflightSchema,
     }),
   },
@@ -936,6 +959,7 @@ export const VideoToolSchemas = {
     output: z
       .strictObject({
         assetId: IdSchema,
+        ...publicAssetPath,
         analysis: AssetAnalysisStatusSchema,
         message: z.string().min(1).optional(),
         durationTicks: z.int().positive().optional(),
@@ -987,6 +1011,7 @@ export const VideoToolSchemas = {
       matches: z.array(
         TickRangeSchema.safeExtend({
           assetId: IdSchema,
+          ...publicAssetPath,
           segmentIndex: z.int().nonnegative(),
           text: z.string(),
           before: z.string().optional(),

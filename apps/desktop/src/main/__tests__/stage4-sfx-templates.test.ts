@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { SFX_PRESET_CATALOG } from '@linetest/contracts';
 import { synthesizeSfxPreset } from '../sfx-synth.js';
 import { wavFileDuration } from '../wav.js';
-import { currentWork, withMediaWork } from './media-fixtures.js';
+import { acceptEdit, currentWork, withMediaWork, withTemplateWork } from './media-fixtures.js';
 
 it('全部 9 种内置微音效可确定性合成 48kHz PCM WAV，时长与元数据一致', () => {
   expect(SFX_PRESET_CATALOG).toHaveLength(9);
@@ -48,10 +48,14 @@ it('鼠标点击在 80 毫秒内有分开的按下和弹起声，峰值接近敲
   expect(peak(wav, 30, 50)).toBeLessThan(up * 0.05);
 });
 
-it('insert_sfx 自动建音轨归档 WAV、复用同指纹素材、避让冲突并支持撤销重做', async () => {
+it('音效包装卡自动建音轨归档 WAV、复用同指纹素材、避让冲突并支持撤销重做', async () => {
   await withMediaWork(async (host, directory) => {
-    // 初始作品无音轨，首次插入应自动建音效轨并归档 WAV。
-    await host.dispatch({ type: 'insert_sfx', sfxId: 'pop', startTick: 12_000 });
+    // 首次插入应使用空音轨并归档 WAV。
+    await acceptEdit(host, 'propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '音效',
+      sfx: [{ sfxId: 'pop', startTick: 12_000 }],
+    });
     const afterFirst = currentWork(host);
     const audioTrack = afterFirst.tracks.find((t) => t.kind === 'audio');
     expect(audioTrack).toBeDefined();
@@ -67,13 +71,17 @@ it('insert_sfx 自动建音轨归档 WAV、复用同指纹素材、避让冲突�
       );
     }
 
-    // 同一时间点再次插入相同 pop：复用同一份 WAV 资产并自动顺延到后一段空位。
-    await host.dispatch({ type: 'insert_sfx', sfxId: 'pop', startTick: 12_000 });
+    // 同一时间点再次插入相同 pop：复用同一份 WAV 并在新音轨保持指定落点。
+    await acceptEdit(host, 'propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '音效',
+      sfx: [{ sfxId: 'pop', startTick: 12_000 }],
+    });
     const afterSecond = currentWork(host);
     expect(afterSecond.assets.filter((a) => a.kind === 'audio')).toHaveLength(1);
-    const clips = afterSecond.tracks.find((t) => t.kind === 'audio')?.clips ?? [];
+    const clips = afterSecond.tracks.filter((t) => t.kind === 'audio').flatMap((t) => t.clips);
     expect(clips).toHaveLength(2);
-    expect(clips[1]?.range.startTick).toBe(clips[0]?.range.endTick);
+    expect(clips[1]?.range.startTick).toBe(clips[0]?.range.startTick);
 
     // 导出前预检应无任何错误或授权提醒。
     expect(await host.preflightExport(['16:9'])).toMatchObject({ ok: true, issues: [] });
@@ -85,9 +93,11 @@ it('insert_sfx 自动建音轨归档 WAV、复用同指纹素材、避让冲突�
     expect(currentWork(host).tracks.find((t) => t.kind === 'audio')?.clips).toEqual([]);
     await host.dispatch({ type: 'redo' });
     expect(currentWork(host).tracks.find((t) => t.kind === 'audio')?.clips).toHaveLength(1);
-    expect(readdirSync(join(directory, 'assets')).filter((f) => f.endsWith('.wav'))).toHaveLength(
-      1,
-    );
+    expect(
+      readdirSync(join(directory, 'assets'), { recursive: true, encoding: 'utf8' }).filter((f) =>
+        f.endsWith('.wav'),
+      ),
+    ).toHaveLength(1);
 
     // 移除所有音频轨后再次插入音效，应自动新建音效轨并单步可撤销。
     await host.dispatch({ type: 'undo' });
@@ -99,7 +109,11 @@ it('insert_sfx 自动建音轨归档 WAV、复用同指纹素材、避让冲突�
       });
     }
     expect(currentWork(host).tracks.find((t) => t.kind === 'audio')).toBeUndefined();
-    await host.dispatch({ type: 'insert_sfx', sfxId: 'ding', startTick: 6_000 });
+    await acceptEdit(host, 'propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '音效',
+      sfx: [{ sfxId: 'ding', startTick: 6_000 }],
+    });
     expect(currentWork(host).tracks.find((t) => t.kind === 'audio')?.clips).toHaveLength(1);
     await host.dispatch({ type: 'undo' });
     expect(currentWork(host).tracks.find((t) => t.kind === 'audio')).toBeUndefined();
@@ -107,9 +121,10 @@ it('insert_sfx 自动建音轨归档 WAV、复用同指纹素材、避让冲突�
 });
 
 it('readCustomSceneSource 与 saveCustomSceneSource 读写原始源码并拦阻非法语法和定稿锁定', async () => {
-  await withMediaWork(async (host) => {
-    await host.dispatch({
-      type: 'insert_scene_template',
+  await withTemplateWork(async (host) => {
+    await acceptEdit(host, 'propose_scene', {
+      kind: 'template',
+      summary: '加入舞台',
       templateId: 'canvas_wish_pond_stage',
       startTick: 0,
     });

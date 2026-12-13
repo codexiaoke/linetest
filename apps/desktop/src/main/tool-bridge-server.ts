@@ -1,3 +1,4 @@
+import { publicToolError, publicToolField } from '../acp-bridge/tool-output.js';
 import { parseVideoToolInput } from '../acp-bridge/compact-tools.js';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { createServer, type Socket } from 'node:net';
@@ -16,6 +17,8 @@ const callSchema = z.strictObject({
   name: z.string().min(1),
   input: z.unknown(),
 });
+const cancelSchema = z.strictObject({ cancel: z.string() });
+
 /** 每个会话只允许一条已认证连接；断线后凭同一密钥重连，会话关闭后密钥失效。 */
 export class ToolBridgeServer {
   readonly token = randomBytes(32).toString('hex');
@@ -37,6 +40,7 @@ export class ToolBridgeServer {
       signal: AbortSignal,
     ) => Promise<unknown>,
     pluginTools: readonly AgentToolDefinition[] = [],
+    private readonly turnSignal?: () => AbortSignal | undefined,
   ) {
     for (const tool of pluginTools) {
       if (!coreToolNames.has(tool.name) && !tool.requiresConfirmation) {
@@ -56,10 +60,10 @@ export class ToolBridgeServer {
   private attach(socket: Socket) {
     this.clients.add(socket);
     socket.on('error', () => socket.destroy());
-    const requests = new Set<AbortController>();
+    const requests = new Map<string, AbortController>();
     const disconnect = () => {
       if (this.active === socket) this.active = undefined;
-      for (const request of requests) request.abort();
+      for (const request of requests.values()) request.abort();
       requests.clear();
     };
     socket.once('end', disconnect);
@@ -99,33 +103,46 @@ export class ToolBridgeServer {
         );
         return;
       }
+      // 取消只作用于本条已认证连接的对应调用，迟到或重复的通知不影响其它工具。
+      const cancellation = cancelSchema.safeParse(value);
+      if (cancellation.success) {
+        requests.get(cancellation.data.cancel)?.abort();
+        return;
+      }
       const { id, name, input } = callSchema.parse(value);
+      if (requests.has(id)) return socket.destroy();
       const request = new AbortController();
-      requests.add(request);
+      requests.set(id, request);
+      // 在分派时捕获回合信号，后续回合不会复用已取消的信号。
+      const turn = this.turnSignal?.();
+      const signal = turn ? AbortSignal.any([request.signal, turn]) : request.signal;
       const respond = async () => {
         try {
+          signal.throwIfAborted();
           let output: unknown;
           if (coreToolNames.has(name)) {
             const toolName = name as VideoToolName;
             const checked = parseVideoToolInput(toolName, input);
-            const result = await this.call(toolName, checked, request.signal);
+            const result = await this.call(toolName, checked, signal);
             output = VideoToolSchemas[toolName].output.parse(result);
           } else {
             const pluginTool = this.extraTools.get(name);
             if (!pluginTool) throw new Error('未知工具：' + name);
-            output = await pluginTool.invoke(input, { signal: request.signal });
+            output = await pluginTool.invoke(input, { signal });
           }
-          if (!socket.destroyed) socket.write(JSON.stringify({ id, output }) + '\n');
+          signal.throwIfAborted();
+          if (!socket.destroyed)
+            socket.write(JSON.stringify({ id, output }, publicToolField) + '\n');
         } catch (error) {
           if (!socket.destroyed)
             socket.write(
               JSON.stringify({
                 id,
-                error: error instanceof Error ? error.message : '工具调用失败',
+                error: publicToolError(error),
               }) + '\n',
             );
         } finally {
-          requests.delete(request);
+          requests.delete(id);
         }
       };
       void respond().catch(() => socket.destroy());

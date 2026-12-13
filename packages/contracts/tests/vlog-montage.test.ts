@@ -1,7 +1,6 @@
 import { expect, it } from 'vitest';
 import { z } from 'zod';
 import {
-  DesktopRequestSchema,
   VlogLetterboxSpecSchema,
   VlogLocationStampSpecSchema,
   VlogMontageClipInputSchema,
@@ -224,25 +223,7 @@ it('摘要与每镜只接受公开字段，拒绝素材路径、关键帧文件�
     expect(VlogMontagePreviewSchema.safeParse({ ...preview, ...invalid }).success).toBe(false);
 });
 
-it('工作台直接粗剪保留默认值、严格字段和音乐互斥校验', () => {
-  const request = { type: 'apply_vlog_montage', clips };
-  expect(DesktopRequestSchema.parse(request)).toEqual({
-    ...VlogMontageOptionsSchema.parse({ clips }),
-    type: request.type,
-  });
-  expect(DesktopRequestSchema.parse({ ...request, bgmAssetId: 'song' })).not.toHaveProperty(
-    'bgmPresetId',
-  );
-  for (const invalid of [
-    { clips: [] },
-    { bgmPresetId: 'sunset_lofi', bgmAssetId: 'song' },
-    { path: '/private/file' },
-  ]) {
-    expect(DesktopRequestSchema.safeParse({ ...request, ...invalid }).success).toBe(false);
-  }
-});
-
-it('导演与桌面端共用单镜包装、转场覆盖及可关闭的微音效', () => {
+it('导演粗剪支持单镜包装、转场覆盖及可关闭的微音效', () => {
   const clip = {
     assetId: '海边',
     transitionKind: 'whip_pan',
@@ -255,7 +236,7 @@ it('导演与桌面端共用单镜包装、转场覆盖及可关闭的微音效'
     letterbox: { filmStock: 'KODAK 5207 · 24FPS' },
     includeTransitionSfx: false,
   };
-  expect(DesktopRequestSchema.parse({ type: 'apply_vlog_montage', ...input })).toMatchObject(input);
+  expect(VlogMontageOptionsSchema.parse(input)).toMatchObject(input);
   for (const invalid of [
     { transitionKind: 'invalid' },
     { cameraRec: { timecodeOffsetSec: -1 } },

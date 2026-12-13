@@ -25,7 +25,7 @@ import { saveRecordedVoiceClip } from '../work-inserts.js';
 import { WorkEditor } from '../work-editor.js';
 import { WorkRepository } from '../work-repository.js';
 import { cleanNarrationWav, narrationPcm } from '../wav.js';
-import { currentWork, tone, voiceClip, withMediaWork } from './media-fixtures.js';
+import { acceptEdit, currentWork, tone, voiceClip, withMediaWork } from './media-fixtures.js';
 
 it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并一次撤销、重做', async () => {
   const synth = vi.fn(async (text: string) => tone(text.startsWith('中点') ? 4000 : 2000));
@@ -51,7 +51,9 @@ it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并�
         command: { type: 'add_clip', trackId: 'overlay', clip: overlay },
       });
       const before = currentWork(host);
-      await host.dispatch({ type: 'generate_tts', clipId: 'v', voice: 'Test' });
+      const editor = host['current']?.editor;
+      if (!editor) throw Error('缺少作品');
+      await generateNarration(editor, 'v', 'Test', synth);
       const after = currentWork(host);
       expect(synth.mock.calls.map((c) => c[0])).toEqual(['中点，中点。', 'Hello world!']);
       const sentenceKey = createHash('sha256').update('中点，中点。\0Test').digest('hex');
@@ -94,7 +96,7 @@ it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并�
         view.status === 'base' &&
           view.timeline.clips.find((c) => c.clipId === 'card')?.range.startTick,
       ).toBe(30005 + (p.words.find((w) => w.id === 'w-mid-2')?.startTick ?? -1));
-      await host.dispatch({ type: 'generate_tts', clipId: 'v', voice: 'Test' });
+      await generateNarration(editor, 'v', 'Test', synth);
       expect(synth).toHaveBeenCalledTimes(2);
       expect(host.getSnapshot().undoCount).toBe(3);
       await host.dispatch({ type: 'undo' });
@@ -114,7 +116,7 @@ it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并�
         type: 'command',
         command: { type: 'switch_take', clipId: 'v', takeId: 'b' },
       });
-      await host.dispatch({ type: 'generate_tts', clipId: 'v', voice: 'Test' });
+      await generateNarration(editor, 'v', 'Test', synth);
       expect(synth.mock.calls.map((c) => c[0])).toEqual([
         '中点，中点。',
         'Hello world!',
@@ -142,15 +144,18 @@ it('锁定旁白及无效输出在登记前拒绝，可重试；同指纹外部�
         type: 'command',
         command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试。') },
       });
-      const request = { type: 'generate_tts', clipId: 'v' };
+      const editor = host['current']?.editor;
+      if (!editor) throw Error('缺少作品');
+      const generate = () => generateNarration(editor, 'v', undefined, synth);
       await host.dispatch({ type: 'command', command: { type: 'lock_clip', clipId: 'v' } });
-      await expect(host.dispatch(request)).rejects.toThrow('定稿');
+      await expect(generate()).rejects.toThrow('定稿');
       expect(synth).not.toHaveBeenCalled();
       expect(existsSync(join(directory, '.linetest/tts-cache'))).toBe(false);
       await host.dispatch({ type: 'command', command: { type: 'unlock_clip', clipId: 'v' } });
-      await expect(host.dispatch(request)).rejects.toThrow('WAVE');
+      await expect(generate()).rejects.toThrow('WAVE');
       expect(readdirSync(join(directory, '.linetest/tts-cache'))).toEqual([]);
-      await Promise.all([host.dispatch(request), host.dispatch(request)]);
+      await generate();
+      await generate();
       expect(synth).toHaveBeenCalledTimes(2);
       expect(currentWork(host).assets).toEqual([original]);
       expect(
@@ -419,7 +424,11 @@ it.runIf(process.platform === 'darwin')(
         type: 'command',
         command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试配音。') },
       });
-      await host.dispatch({ type: 'generate_tts', clipId: 'v', voice: 'missing-synthetic-voice' });
+      await acceptEdit(host, 'propose_narration', {
+        mode: 'synthesize',
+        clipIds: ['v'],
+        voice: 'missing-synthetic-voice',
+      });
       const asset = currentWork(host).assets[0];
       if (!asset) throw Error('缺少系统配音');
       const { bytes } = await host.readAsset(asset.id);
@@ -461,12 +470,14 @@ it('级联锁拒绝后只保留句缓存，解锁可重试；缩短时保留其�
           type: 'command',
           command: { type: 'add_clip', trackId, clip: value },
         });
-      const request = { type: 'generate_tts', clipId: clip.id };
-      await expect(host.dispatch(request)).rejects.toThrow('定稿');
+      const editor = host['current']?.editor;
+      if (!editor) throw Error('缺少作品');
+      const generate = () => generateNarration(editor, clip.id, undefined, synth);
+      await expect(generate()).rejects.toThrow('定稿');
       expect(currentWork(host).assets).toHaveLength(0);
       expect(readdirSync(join(directory, 'assets')).filter((f) => f.endsWith('.wav'))).toEqual([]);
       await host.dispatch({ type: 'command', command: { type: 'unlock_clip', clipId: target.id } });
-      await host.dispatch(request);
+      await generate();
       const takes = currentWork(host).tracks.find((t) => t.kind === 'voice')?.clips[0]?.takes;
       expect(takes?.map((t) => t.id)).toEqual(['a', 'b']);
       expect(takes?.[1]).toEqual(alternate);

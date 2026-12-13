@@ -44,7 +44,7 @@
 | `set_track_audio`                      | `trackId`，可选 `muted`、`solo`、`gainDb`（-48 到 12）                                                       |
 | `set_audio_mix`                        | `audioMix: { duckingEnabled, duckingGainDb }`                                                                |
 | `set_pronunciation_dict`               | `rules`：完整的读音规则列表 `{ id, term, reading, caseSensitive? }`                                          |
-| `add_annotation` / `update_annotation` | `annotation: { id, atTick, text, status, clipId?, region? }`                                                 |
+| `add_annotation` / `update_annotation` | `annotation: { id, atTick, text, status, clipId?, region?, durationTicks? }`，标为已处理时原样保留其他字段   |
 
 ## 片段结构（`add_clip` 的 `clip`）
 

@@ -42,7 +42,7 @@ ACP 标准协议负责会话生命周期、流式消息、文件/终端代理与
   - 外部智能体（Codex、Claude、Gemini、OpenCode、本机 Pi 与自定义命令）：系统提示由各家自带，宿主只在新会话首轮附带 `first-turn.md`（约 150 字符）。
   - 权限档位：`permission-approval.md` / `permission-auto.md`，首轮及档位变化时附带一句。
   提示词文件缺失时回退为代码内极简兜底并记录警告，不阻断会话。
-- **15 个核心视频工具 + 插件扩展工具**：工具清单（名称、说明与精简后的输入结构）总量受预算测试约束不超过 15,000 字符（当前 12,998）。`tools/list` 只展示参数名、浅层类型与关键参数说明，执行时仍按完整契约严格校验，参数错误返回中文字段级提示。用 `kind` / `mode` / `source` 区分的工具按判别联合实现：
+- **15 个核心视频工具 + 插件扩展工具**：工具清单（名称、说明与精简后的输入结构）总量受预算测试约束不超过 15,000 字符（当前 13,051）。`tools/list` 只展示参数名、浅层类型与关键参数说明，执行时仍按完整契约严格校验，参数错误返回中文字段级提示。用 `kind` / `mode` / `source` 区分的工具按判别联合实现：
   1. **读取与检查**：`get_work_outline`（作品概况，`includeAssets` 附素材、配音配置与插件）、`inspect_clip`（片段详情、源码与出处，三种用法互斥）、`inspect_asset`（素材理解与原片抽帧）、`search_assets`（按台词检索转写）、`read_skill`（技能目录与正文）。
   2. **画面检查**：`preview`（`frames` 按帧抽检与排版问题，`storyboard` 胶片总览，`video` 临时小样；均支持 `cardId` 待审卡内存投影）。
   3. **提案（全部经 `editor.propose` 输出修改卡，受定稿锁保护）**：`propose_timeline_edit`（结构化命令，含特效与转场）、`propose_scene`（`primitive` / `template` / `refresh_templates`）、`propose_custom_scene`、`propose_narration`（`text` / `synthesize`；只传一个片段且未显式传 `syncVisualTrack` 走单句重配，其余走批量合成与声画联动）、`propose_auto_edit`（`talking_head_cut` / `vlog_montage` / `portrait_reflow` / `silent_pacing` / `trim_capture_idles` / `audio_package` / `storyboard_draft`）、`add_media`（`plugin` / `generate`）。`talking_head_cut` 传 `replaceClipId` 时原位替换原片：同批移除原片与配套原声（`remove_clip` 的 `closeGap: false` 关闭主画面轨默认补位），再按剪后时长跨轨平移后续片段与批注；锚点依赖被删片段、存续转场两端位移不一致或涉及定稿锁时整卡拒绝；修改卡在现有审阅条件 JSON 中固化时间轴基线，接受或试看前不一致即要求重新制卡。所有提案支持 `supersedesCardId` 取代旧卡，`withdraw_change_card` 主动撤回待审卡。
@@ -202,7 +202,7 @@ linetest/
 - **内联交互与异步队列（`JobQueue`）**：查询类插件返回**素材挑选网格卡**；耗费算力或接口额度的生成式插件默认弹出**生成参数确认卡**，确认后进入主进程异步 `JobQueue` 后台运行并流式推送进度，不阻塞剪辑。`JobQueue` 支持按任务声明两种超时策略：总时长上限 `{ kind: 'total', ms }`（默认 120 秒）与无进展看门狗 `{ kind: 'stall', ms }`（每次 `progress()` 或 `heartbeat()` 重置计时器；超时以 `TimeoutError` 记为 `failed`，主动取消记为 `cancelled`，两者严格区分）：
   - **导出（`export`：`start_export` / `export_video`）**：`{ kind: 'stall', ms: 120_000 }`。逐帧渲染按帧刷新进度，不推进帧进度的准备、音频混音、FFmpeg `loudnorm`/`+faststart` 封装与离屏 WebCodecs 收尾阶段定期发送心跳；连续 120 秒既无进度也无心跳时终止子进程并报错「导出 120 秒无进展」。
   - **旁白配音（`batch_synthesize_narration` / `synthesize_narration`）**：单句超时 120 秒 + 队列无进展看门狗 `{ kind: 'stall', ms: 135_000 }`（每完成一句推进进度，长片段内按自然句发送心跳）。取消或超时沿 `AbortSignal` 传至 HTTP / `say` / MCP 驱动（MCP 发送 `notifications/cancelled`）并阻止后续写 `.linetest/tts-cache/`；批量配音中途单句超时或失败时立即停止后续句子，已完成部分照常生成修改卡，并返回 `failedClips`、`remainingClipIds` 与「已完成 N 句，失败 M 句：原因…」摘要供续配。
-  - **外部媒体生成（`generate`：`invoke_plugin_generate_media`）**：`{ kind: 'total', ms: 600_000 }`（10 分钟总时长上限，适配无增量进度回调的外部排队生图/生视频服务）。
+  - **外部媒体生成（`add_media` 的 `source: generate`）**：`{ kind: 'total', ms: 600_000 }`（10 分钟总时长上限，适配无增量进度回调的外部排队生图/生视频服务）。
   - **抽帧与短预览检查（`inspect_frames` / `inspect_storyboard` / `render_preview_clip`）及其他默认任务**：保持默认 `{ kind: 'total', ms: 120_000 }`。
 - **落盘终点统一归一**：本地导入、检索下载或 AI 生成的媒体文件，落盘后统一经同一个 `AssetIngest` 入口完成**内容指纹登记 → 建帧索引、波形峰值与 720p 代理 → 挂载为目标片段的新候选版本（Take）修改卡**。
 
@@ -252,7 +252,7 @@ linetest/
 ```
 
 - **单集与课程独立原则**：课程清单 `linetest-course.json` 独立于各课节的 `linetest.json` 之外，拆出任意课节目录仍可作为标准单集独立打开；被动打开课程仅自动校验课程内来源，跨课节外部源码/数据文件扫描须由用户显式触发并严格拦截 `~/.linetest/config.json` 及其真实软链接目标；单节清单损坏时按缺失降级展示，不阻断其余健康课节索引与保存；课程风格同步前严格检查定稿锁，拒绝静默覆盖含已定稿片段的课节。
-- **默认行为契约**：静音自动阅读排时默认 `220` 字/分钟；影院字幕（`cinema`）行内 `**关键词**` 与 `highlights` 高亮缺省沿用成片 `accent` 色；双语 `secondaryText` 原地编辑保留原录音与词锚；自录音频导入（`media`）与已配音旁白均可经 `align_voice_asr` 产出待审修改卡（转写与去静音分卡审阅）；第三方插件搜索回显及 `speechProfiles`（含本地 `mcp_speech` 启动参数）与未迁移遗留字段进入快照或日志前统一脱敏。
+- **默认行为契约**：静音自动阅读排时默认 `220` 字/分钟；影院字幕（`cinema`）行内 `**关键词**` 与 `highlights` 高亮缺省沿用成片 `accent` 色；双语 `secondaryText` 原地编辑保留原录音与词锚；自录音频导入（`media`）与已配音旁白均可经 `propose_narration`（`mode: align`）产出待审修改卡（转写与去静音分卡审阅）；第三方插件搜索回显及 `speechProfiles`（含本地 `mcp_speech` 启动参数）与未迁移遗留字段进入快照或日志前统一脱敏。
 
 ### 5.3 有理数整数时间刻度与语义锚点求值
 
@@ -294,7 +294,7 @@ Linetest 本体不内置受控浏览器，也不重复造网页或终端自动�
 
 每条旁白片段底层统一维护词级时间表 `words[{ text, startTick, endTick }]`：
 - **统一多云与本地 MCP 配音路径**：所有配音统一收口至 `speechProfiles` 唯一入口（插件层仅保留 OpenAI 兼容 ASR 词级对齐，不再注册或调用独立 `mcp_speech` 配音插件）；启动读取 `config.json` 时由 `speech-config-migration.ts` 将旧 `plugins.mcp_speech` 幂等迁移为 `driver: 'mcp_speech'` 配置档（已有等价档则复用；旧配置为原生效源时自动设为默认档），成功后经临时文件 + 原子 `rename` 写回并移除旧字段以防凭据双存，失败或坏数据时原样保留旧字段并经快照 `speechMigrationWarning` 提示用户。主进程通过 `speech-gateway.ts` 统一适配 11 种云端、本机（含宿主级长驻 `McpSpeechClient` 进程池复用）与自定义 HTTP 语音驱动，全部在网关出口重建干净的 44 字节标准 16-bit PCM WAV（阻断尾块夹带），并在配置摘要中仅公开 URL 来源、严禁凭据（含 `mcp_speech` 启动参数敏感标志）进入渲染进程或作品目录。展示字幕保留 `**关键词**` 高亮标记，朗读文本按作品 `pronunciationDict` 预处理后按句切分并缓存在 `.linetest/tts-cache/`；重配支持 `ripple`（默认双向排时：变长顺延、变短前移收拢多出空白并均保留原有句间停顿）与 `compress_gaps`（压缩句间空白、变短时不前移以维持总长）排时策略及保留上一版候选，ACP `synthesize_narration` 经非破坏性 `add_take` + `switch_take` 修改卡提交，不覆盖后续人工编辑。
-- **自录口播路径**：字幕面板内置麦克风采集（16-bit PCM WAV 编码，抽屉收起自动释放硬件，单次录音限制 48 MiB），经 `save_recorded_voice` 重建标准 WAV 归档并防同轨重叠入轨；若配置了 ASR 语音插件则自动经 `align_voice_asr` 产出词级转写与去长静音待审修改卡。
+- **自录口播路径**：字幕面板内置麦克风采集（16-bit PCM WAV 编码，抽屉收起自动释放硬件，单次录音限制 48 MiB），经 `save_recorded_voice` 重建标准 WAV 归档并防同轨重叠入轨；若配置了 ASR 语音插件则自动经 宿主内部对齐（`save_recorded_voice` 的 `autoAlign`） 产出词级转写与去长静音待审修改卡。
 - **全链路混音一致性**：Web Audio 实时预览、LGPL FFmpeg 导出与 WebCodecs 离屏导出共用同一套轨道静音/独奏/增益、片段连续增益与淡入淡出、循环相位（`loopOffsetTicks` 在拆分/左裁时持续累计）、单声道原幅立体声上混（`center_mix_level=1.0`）及可配置旁白闪避（`effectiveDuckGainDb`）语义；内置 4 款 16 秒确定性立体声无缝循环底乐预设，支持试听只读桥与一键循环铺满至片尾。
 
 ---

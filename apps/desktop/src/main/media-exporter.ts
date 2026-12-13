@@ -32,6 +32,7 @@ import {
   gainAmplitude,
   resolveAudioMix,
 } from '../renderer/features/preview/audio-schedule.js';
+import { OVERLAY_ENCODER_ARGS, publishOverlay, type OverlayExport } from './overlay-export.js';
 import { safeExportTitle } from './export-path.js';
 import {
   ExportTimingRecorder,
@@ -424,6 +425,7 @@ async function writeFrames(
 type ExportContext = {
   scenes: Scenes;
   preset: ExportPreset;
+  overlay?: OverlayExport;
   audio: AudioInput[];
   duckGainDb: number;
   temp: string;
@@ -552,6 +554,7 @@ export function buildFfmpegEncodeArgs(
   audio: AudioInput[],
   videoEncoderArgs: readonly string[],
   tempPath: string,
+  pixelFormat = 'yuv420p',
 ): string[] {
   return [
     '-hide_banner',
@@ -564,7 +567,7 @@ export function buildFfmpegEncodeArgs(
     ...audioArgs(audio, normalizationTarget(preset)),
     ...videoEncoderArgs,
     '-pix_fmt',
-    'yuv420p',
+    pixelFormat,
     '-movflags',
     '+faststart',
     tempPath,
@@ -668,7 +671,14 @@ async function spawnFfmpegAndEncode(
   timing?.setPipeline(pipeFormat === 'raw-bgra' ? 'ffmpeg-raw-bgra' : 'ffmpeg-png');
   const child = spawn(
     ffmpeg.command,
-    buildFfmpegEncodeArgs(preset, pipeFormat, ctx.audio, video, ctx.temp),
+    buildFfmpegEncodeArgs(
+      preset,
+      pipeFormat,
+      ctx.audio,
+      video,
+      ctx.temp,
+      ctx.overlay ? 'yuva444p10le' : undefined,
+    ),
     { env: ffmpeg.env, stdio: ['pipe', 'pipe', 'pipe'] },
   );
   // 消费 FFmpeg 进度输出并顺带触发心跳，避免 stdout 缓冲区写满阻塞子进程。
@@ -766,11 +776,13 @@ async function spawnFfmpegAndEncode(
 
 async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
   const { preset, signal, timing } = ctx;
-  const video = await withHeartbeat(ctx.heartbeat, signal, () =>
-    timing
-      ? timing.measure('prepareMs', () => videoEncoder(ffmpeg, preset, signal))
-      : videoEncoder(ffmpeg, preset, signal),
-  );
+  const video = ctx.overlay
+    ? OVERLAY_ENCODER_ARGS
+    : await withHeartbeat(ctx.heartbeat, signal, () =>
+        timing
+          ? timing.measure('prepareMs', () => videoEncoder(ffmpeg, preset, signal))
+          : videoEncoder(ffmpeg, preset, signal),
+      );
   signal.throwIfAborted();
   let usedRawFastPath = false;
   let pendingChildCleanup: (() => Promise<void>) | undefined;
@@ -787,7 +799,8 @@ async function encodeWithFfmpeg(ffmpeg: Ffmpeg, ctx: ExportContext) {
       preset,
       signal,
       async (rasterizer) => {
-        if (typeof rasterizer.captureRaw === 'function') {
+        // Chromium 位图是预乘 BGRA。透明导出走 NativeImage 的 PNG 编码解除预乘，直通颜色只换算一次。
+        if (!ctx.overlay && typeof rasterizer.captureRaw === 'function') {
           usedRawFastPath = true;
           await spawnFfmpegAndEncode(ffmpeg, ctx, video, rasterizer, 'raw-bgra', registerCleanup);
         } else {
@@ -949,7 +962,7 @@ function defaultOutputPath(directory: string, workTitle: string) {
   return path;
 }
 
-/** 按预设的有理数帧率重新解析时间轴。成功刷新同目录临时文件后 rename 是唯一发布点。 */
+/** 按有理数帧率重新解析时间轴。临时文件刷盘后，成片以 rename 替换，包装层以独占文件名发布。 */
 export async function exportWorkToMp4(
   work: WorkDocument,
   preset: ExportPreset,
@@ -959,6 +972,7 @@ export async function exportWorkToMp4(
   workDirectory: string,
   options: {
     ffmpegPath?: string | null;
+    overlay?: OverlayExport;
     rasterizer?: RasterizerFactory;
     clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
     resolvePreviewAudio?: PreviewAudioResolver;
@@ -978,7 +992,11 @@ export async function exportWorkToMp4(
   const path = outputPath
     ? resolve(outputPath)
     : defaultOutputPath(workDirectory, work.metadata.title);
-  if (extname(path).toLowerCase() !== '.mp4') throw new Error('成片路径必须以 .mp4 结尾');
+  const { overlay } = options;
+  const viewport = overlay ? { ...preset, overlayClipIds: overlay.clipIds } : preset;
+  const extension = overlay ? '.mov' : '.mp4';
+  if (extname(path).toLowerCase() !== extension)
+    throw new Error('成片路径必须以 ' + extension + ' 结尾');
   // 宿主显式传 null 表示已清空偏好，不再次读取磁盘；旧调用方仍可省略配置。
   const preferredFfmpeg =
     options.ffmpegPath === undefined ? new AppConfigStore().read().ffmpegPath : options.ffmpegPath;
@@ -986,22 +1004,25 @@ export async function exportWorkToMp4(
     const ffmpeg = await withHeartbeat(heartbeat, signal, () =>
       findVerifiedFfmpeg(preferredFfmpeg ?? undefined, signal),
     );
+    if (overlay && !ffmpeg)
+      throw new Error('透明包装层需要支持 prores_ks 的 LGPL FFmpeg，WebCodecs 不支持 ProRes 4444');
     const scenes = await withHeartbeat(heartbeat, signal, () =>
       prepareOffscreenFrames(
         { ...work, fps: preset.fps },
-        preset,
+        viewport,
         signal,
         workDirectory,
         true,
         ffmpeg,
         options.stagedSources,
         timing,
+        overlay,
       ),
     );
     const startFrame = Math.max(0, options.clipWindow?.startFrame ?? 0);
     const endFrame = Math.max(startFrame + 1, options.clipWindow?.endFrame ?? scenes.totalFrames);
     const rawAudio =
-      options.clipWindow?.includeAudio === false
+      overlay || options.clipWindow?.includeAudio === false
         ? []
         : await withHeartbeat(heartbeat, signal, () =>
             audioInputs(
@@ -1025,12 +1046,13 @@ export async function exportWorkToMp4(
     : await prepareStage();
   signal.throwIfAborted();
   mkdirSync(dirname(path), { recursive: true });
-  const temp = join(dirname(path), '.' + basename(path) + '.' + randomUUID() + '.tmp.mp4');
+  const temp = join(dirname(path), '.' + basename(path) + '.' + randomUUID() + '.tmp' + extension);
   closeSync(openSync(temp, 'wx', 0o600));
   try {
     const ctx: ExportContext = {
       scenes,
-      preset,
+      preset: viewport,
+      ...(overlay && { overlay }),
       audio,
       duckGainDb: effectiveDuckGainDb(work.audioMix),
       temp,
@@ -1053,7 +1075,8 @@ export async function exportWorkToMp4(
     } finally {
       closeSync(fd);
     }
-    renameSync(temp, path);
+    const written = overlay ? publishOverlay(temp, path) : path;
+    if (!overlay) renameSync(temp, path);
     if (timing) {
       const report = timing.snapshot();
       options.onTiming?.(report);
@@ -1061,9 +1084,9 @@ export async function exportWorkToMp4(
         process.stderr.write('[linetest-export-timing] ' + JSON.stringify(report) + '\n');
       }
     }
-    return path;
+    return written;
   } finally {
-    // 成功后临时名已消失；取消和失败只清理本任务的文件，保留原有成片。
+    // 包装层发布后移除临时名；取消和失败只清理本任务的文件，保留原有成片。
     rmSync(temp, { force: true });
   }
 }

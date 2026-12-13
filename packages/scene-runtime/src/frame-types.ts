@@ -32,6 +32,8 @@ export type SceneAction = Extract<
 >['actions'][number];
 /** 成片视口以实际输出像素指定，横竖版独立求值。 */
 export interface FrameViewport {
+  /** 包装层导出仅绘制指定片段并省去根底板；仍按全片准备锚点和字幕避让。 */
+  readonly overlayClipIds?: ReadonlySet<string>;
   readonly aspectRatio: AspectRatio;
   readonly widthPx: number;
   readonly heightPx: number;

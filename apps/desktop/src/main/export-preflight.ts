@@ -17,6 +17,7 @@ import {
   isCompositionIssue,
   type CompositionSource,
 } from './composition-audit.js';
+import type { OverlayExport } from './overlay-export.js';
 import { workPath } from './acp-policy.js';
 import { fileDigest } from './asset-ingest.js';
 import { loadCompiledCustomScene } from './custom-scene-compiler.js';
@@ -25,10 +26,12 @@ import { auditWorkSceneTemplates, formatOutdatedTemplatesNotice } from './templa
 /** 收集每个片段需要抽检的代表帧号（首帧与中点帧），控制预检耗时在毫秒级。 */
 function representativeFrames(
   timeline: ReturnType<typeof resolveTimeline>,
+  clipIds?: ReadonlySet<string>,
   maxSamples = 24,
 ): number[] {
   const set = new Set<number>([0]);
   for (const clip of timeline.clips) {
+    if (clipIds && !clipIds.has(clip.clipId)) continue;
     set.add(clip.startFrame);
     if (clip.endFrame > clip.startFrame + 1) {
       set.add(Math.floor((clip.startFrame + clip.endFrame) / 2));
@@ -49,17 +52,19 @@ export async function runExportPreflight(
   aspectRatios: readonly AspectRatio[] = [work.aspectRatio],
   signal?: AbortSignal,
   analysis?: CompositionSource,
+  overlay?: OverlayExport,
 ): Promise<ExportPreflight> {
   const issues: ExportPreflightIssue[] = [];
   const activeAssetIds = new Set<string>();
   const customSceneRuntimes = new Map<string, CustomSceneRuntime>();
 
-  for (const track of work.tracks) {
+  const sources = overlay?.sources ?? work;
+  for (const track of sources.tracks) {
     for (const clip of track.clips) {
       const payload = clip.takes.find((t) => t.id === clip.activeTakeId)?.payload;
       if (!payload) continue;
       if (payload.kind === 'media') activeAssetIds.add(payload.assetId);
-      const voice = originalAudioId(payload);
+      const voice = !overlay && originalAudioId(payload);
       if (voice) activeAssetIds.add(voice);
       if (payload.kind === 'narration' && payload.assetId) activeAssetIds.add(payload.assetId);
       if (payload.kind === 'custom_scene')
@@ -154,7 +159,7 @@ export async function runExportPreflight(
 
   // 2.5 场景模板运行时版本体检（温和提醒，绝不阻断导出）
   signal?.throwIfAborted();
-  const templateAudit = auditWorkSceneTemplates(work, directory);
+  const templateAudit = auditWorkSceneTemplates(sources, directory);
   if (templateAudit.outdated.length > 0) {
     issues.push({
       severity: 'warning',
@@ -165,7 +170,7 @@ export async function runExportPreflight(
 
   // 3. 按目标画幅抽检关键帧排版（截断 / 重叠 / 安全区溢出）
   const ratios = aspectRatios.length > 0 ? [...new Set(aspectRatios)] : [work.aspectRatio];
-  const timeline = resolveTimeline(work);
+  const timeline = overlay?.timeline ?? resolveTimeline(work);
   const { prepared, audit } = await prepareLayoutAudit(
     work,
     timeline,
@@ -173,7 +178,7 @@ export async function runExportPreflight(
     compositionSnapshot(work, analysis),
     signal,
   );
-  const regular = new Set(representativeFrames(timeline));
+  const regular = new Set(representativeFrames(timeline, overlay?.clipIds));
   const sampleFrames = audit.sampleFrames(regular);
   const reportedLayout = new Set<string>();
   for (const aspectRatio of ratios) {
@@ -187,7 +192,7 @@ export async function runExportPreflight(
         const frame = evalFrame(
           prepared,
           frameIndex,
-          viewport,
+          overlay ? { ...viewport, overlayClipIds: overlay.clipIds } : viewport,
           {},
           customScenes as CustomSceneSources,
         );

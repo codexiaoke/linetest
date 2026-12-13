@@ -410,3 +410,27 @@ it('模板挂靠前卡词锚，精华版比较前卡基线，部分接受后继�
     expect(currentWork(host).cuts?.[0]?.title).toBe('看点回顾');
   });
 });
+
+it('变量制卡采用前序方案投影，散卡同名创建导致整组过期，外部撤销后恢复', async () => {
+  await withMediaWork(async (host) => {
+    const { edit, review, current, whole } = harness(host);
+    const set = (value: number) => ({
+      type: 'set_variable',
+      variable: { id: 'p', label: '售价', value },
+    });
+    const a = await edit(set(1));
+    const b = await edit(set(2));
+    const c = await edit({ type: 'remove_variable', variableId: 'p' });
+    expect(a.commandContext?.[0]).toMatchObject({ baseVariable: null });
+    expect(b.commandContext?.[0]).toMatchObject({ baseVariable: set(1).variable });
+    expect(c.commandContext?.[0]).toMatchObject({ baseVariable: set(2).variable });
+    await review(await edit(set(8), {}));
+    expect(current(a).planError).toMatch(/变量.*重新制卡/);
+    await expect(whole([a, b, c], 'preview')).rejects.toThrow(/变量.*重新制卡/);
+    await expect(whole([a, b, c])).rejects.toThrow(/变量.*重新制卡/);
+    expect(currentWork(host).variables).toEqual([set(8).variable]);
+    await host.dispatch({ type: 'undo' });
+    await whole([a, b, c]);
+    expect(currentWork(host).variables).toEqual([]);
+  });
+});

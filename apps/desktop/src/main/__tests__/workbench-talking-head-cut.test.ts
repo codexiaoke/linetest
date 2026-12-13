@@ -7,7 +7,7 @@ import type { WorkbenchHostController } from '../workbench-controller.js';
 import { SpeechRecognitionService } from '../speech-recognition.js';
 import * as voice from '../voice-extract.js';
 import { analysisGate, makeAnalysisVideo, testFfmpeg } from './asset-analysis-fixtures.js';
-import { callDirector, withMediaWork, currentWork } from './media-fixtures.js';
+import { applyFixture, callDirector, withMediaWork, currentWork } from './media-fixtures.js';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -145,11 +145,7 @@ it.skipIf(!testFfmpeg).each(['并发修改', '取消'] as const)(
           const job = host.getSnapshot().jobs.find((j) => j.title === '抽取口播原声');
           if (!job) throw Error('缺少粗剪任务');
           await host.dispatch({ type: 'cancel_job', jobId: job.id });
-        } else
-          await host.dispatch({
-            type: 'command',
-            command: { type: 'set_aspect_ratio', aspectRatio: '9:16' },
-          });
+        } else applyFixture(host, { type: 'set_aspect_ratio', aspectRatio: '9:16' });
       } finally {
         gate.resolve();
       }

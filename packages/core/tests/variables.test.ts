@@ -7,6 +7,7 @@ import {
   executeWorkCommand,
   previewModificationCard,
   reconcilePendingCards,
+  tuneModificationCard,
 } from '../src/index.js';
 import { clip, track, work, getClip } from './fixtures.js';
 
@@ -109,4 +110,80 @@ it('整段、原语元素和模板元素定稿均拦截整卡，其他对象的�
   const other = executeWorkCommand(doc, { type: 'lock_clip', clipId: '对比', elementId: 'eq' });
   expect(executeWorkCommand(other, set(299)).variables?.[0]?.value).toBe(299);
   expect(getClip(doc, '对比').locks.elementIds).toEqual([]);
+});
+
+it('元素定稿保护模板的移除、切换和同卡重建，整卡按真实值点名锁定片段', () => {
+  const clipId = tag.id;
+  const original = tag.takes[0];
+  if (!original) throw Error('缺少模板');
+  const two = executeWorkCommand(doc, {
+    type: 'add_take',
+    clipId,
+    take: { ...original, id: 'b', payload: chart },
+  });
+  const locked = executeWorkCommand(two, { type: 'lock_clip', clipId, elementId: 'price' });
+  const drop = { type: 'remove_take', clipId, takeId: 'a' } as const;
+  const replace = proposal(
+    drop,
+    set(199),
+    { type: 'add_take', clipId, take: original },
+    { type: 'switch_take', clipId, takeId: 'a' },
+  );
+  const blocked = createModificationCard(locked, 'replace', replace);
+  expect(blocked.status).toBe('blocked_by_lock');
+  expect(() => acceptModificationCard(locked, blocked)).toThrow(clipId);
+  expect(() =>
+    previewModificationCard(locked, createModificationCard(two, 'old', replace)),
+  ).toThrow(clipId);
+  expect(() => executeWorkCommand(locked, drop)).toThrow(clipId);
+  const inactive = executeWorkCommand(
+    executeWorkCommand(two, { type: 'switch_take', clipId, takeId: 'b' }),
+    { type: 'lock_clip', clipId, elementId: 'price' },
+  );
+  expect(() => executeWorkCommand(inactive, drop)).toThrow(clipId);
+  const removal = createModificationCard(inactive, 'drop', proposal(drop));
+  expect(() => acceptModificationCard(inactive, removal)).toThrow(clipId);
+  expect(() => executeWorkCommand(locked, { type: 'switch_take', clipId, takeId: 'b' })).toThrow(
+    clipId,
+  );
+});
+
+it('变量逐命令固定基线，刷新、调参、试看和接受均不能改写或删除同名新数据', () => {
+  const before = executeWorkCommand(empty, set(12));
+  const rebuild = executeWorkCommand(executeWorkCommand(before, remove), set(30));
+  const update = createModificationCard(before, 'update', {
+    ...proposal(set(13)),
+    tunableParams: [
+      {
+        id: 'n',
+        label: '售价',
+        commandIndex: 0,
+        fieldPath: ['variable', 'value'],
+        kind: 'slider',
+        min: 0,
+        max: 100,
+        step: 1,
+        value: 13,
+      },
+    ],
+  });
+  const deletion = createModificationCard(before, 'remove', proposal(remove));
+  const creation = createModificationCard(empty, 'new', proposal(set(80)));
+  for (const card of [update, deletion, creation]) {
+    const [refreshed] = reconcilePendingCards(rebuild, [card]);
+    if (!refreshed) throw Error('缺少卡');
+    expect(() => previewModificationCard(rebuild, refreshed)).toThrow(/变量.*重新制卡/);
+    expect(() => acceptModificationCard(rebuild, refreshed)).toThrow(/变量.*重新制卡/);
+    expect(refreshed.commandContext?.[0]).toMatchObject({
+      baseVariable: card === creation ? null : set(12).variable,
+    });
+  }
+  expect(() => tuneModificationCard(rebuild, update, 'n', 14)).toThrow(/变量.*重新制卡/);
+  const multi = createModificationCard(before, 'multi', proposal(set(14), remove, set(20)));
+  expect(multi.commandContext).toMatchObject([
+    { baseVariable: set(12).variable },
+    { baseVariable: set(14).variable },
+    { baseVariable: null },
+  ]);
+  expect(acceptModificationCard(before, multi).variables).toEqual([set(20).variable]);
 });

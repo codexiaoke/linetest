@@ -16,6 +16,7 @@ import { EffectSpecSchema, TransformSchema, TransitionSpecSchema } from './compo
 import { CustomSceneSchema, MediaPayloadSchema, NarrationPayloadSchema } from './payload.js';
 import { AnchorSpecSchema, PrimitiveObjectSchema, PrimitiveSceneSchema } from './scene.js';
 import { PronunciationRuleSchema } from './speech.js';
+import { hasVariableReference } from './variables.js';
 import { AspectRatioSchema, TickRangeSchema, TickSchema } from './time.js';
 
 const clipTarget = { clipId: IdSchema };
@@ -122,6 +123,16 @@ const editCommands = [
 /** 提案只含可供审阅的编辑动作。新增片段的锁与素材授权状态也由创作者掌控。 */
 export const ProposedCommandSchema = z
   .discriminatedUnion('type', [...editCommands, editTake])
+  .refine((cmd) => {
+    if (cmd.type !== 'add_clip' && cmd.type !== 'add_take') return true;
+    const takes = cmd.type === 'add_clip' ? cmd.clip.takes : [cmd.take];
+    return !takes.some(
+      ({ payload }) =>
+        payload.kind === 'custom_scene' &&
+        !payload.templateId &&
+        hasVariableReference(payload.props),
+    );
+  }, '只有内置模板的 props 可以引用作品变量')
   .refine(
     (cmd) =>
       cmd.type !== 'add_clip' ||
@@ -365,7 +376,7 @@ export const ModificationCardSchema = EditProposalSchema.safeExtend({
       dependsOn: z.array(IdSchema),
     })
     .optional(),
-  /** 外部修改导致方案无法重放时保留原基线，允许撤销外部修改后重新审阅。 */
+  /** 外部修改导致散卡或方案无法重放时保留原基线，允许撤销外部修改后重新审阅。 */
   planError: z.string().optional(),
   status: z.enum([
     'pending',
@@ -393,6 +404,8 @@ export const ModificationCardSchema = EditProposalSchema.safeExtend({
           cutSummary: z.string().optional(),
           /** null 表示制卡时尚未创建，防止新建卡在等待期间变成覆盖卡。 */
           baseCut: WorkCutSchema.nullable().optional(),
+          /** 本条命令执行前的变量，null 表示尚未创建；旧卡缺少基线时要求重新制卡。 */
+          baseVariable: WorkVariableSchema.nullable().optional(),
           /** 由宿主按实际绑定生成，保留全部片段供审阅和历史回查。 */
           variableLabel: IdSchema.optional(),
           affectedClips: z.array(VariableClipSchema).optional(),

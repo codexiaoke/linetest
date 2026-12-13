@@ -1723,9 +1723,8 @@ export class WorkbenchHostController {
       case 'stop_capture':
         return current.capture.stop(req.autoCursor, req.autoZoom);
       case 'command':
-        return editor.command(req.command);
       case 'commands':
-        return editor.command(req.commands);
+        return editor.reviewCommands(req.type === 'command' ? [req.command] : req.commands);
       case 'undo':
       case 'redo':
         return editor.history(req.type);

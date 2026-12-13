@@ -344,10 +344,7 @@ it('未指定精华版画幅时预览、视频和字幕使用竖屏作品画幅�
   const jobs: unknown[] = [];
   await withMediaWork(
     async (host) => {
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'set_aspect_ratio', aspectRatio: '9:16' },
-      });
+      await edit(host, { type: 'set_aspect_ratio', aspectRatio: '9:16' });
       await edit(host, {
         ...add,
         clip: voiceClip('long', '这是需要切成两屏的竖版字幕测试文本', 0),

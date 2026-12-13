@@ -1,3 +1,4 @@
+import { applyFixture } from './media-fixtures.js';
 import {
   existsSync,
   mkdtempSync,
@@ -166,7 +167,7 @@ it('默认装配真实内核与画面引擎：语义锚点重排、主轨自动�
       ['voice', voice],
       ['overlay', calloutOverlay],
     ] as const) {
-      await host.dispatch({ type: 'command', command: { type: 'add_clip', trackId, clip } });
+      applyFixture(host, { type: 'add_clip', trackId, clip });
     }
 
     const beforeView = host.getSnapshot().view;
@@ -176,7 +177,7 @@ it('默认装配真实内核与画面引擎：语义锚点重排、主轨自动�
     expect(resolvedOverlayBefore?.startFrame).toBe(40);
 
     // 删除片头后，主轨自动左移补位，锚定在主镜头与旁白词上的叠加层同步前移 60,000 ticks。
-    await host.dispatch({ type: 'command', command: { type: 'remove_clip', clipId: 'intro' } });
+    applyFixture(host, { type: 'remove_clip', clipId: 'intro' });
     const afterView = host.getSnapshot().view;
     if (afterView.status !== 'base') throw new Error('应处于正式作品态');
     expect(afterView.work.tracks.find((t) => t.id === 'main')?.clips[0]?.range).toEqual({

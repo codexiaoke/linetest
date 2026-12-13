@@ -4,22 +4,19 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { sha256 } from '../scene-files.js';
 import { AutoEditBranches } from '@linetest/contracts';
-import { callDirector, currentWork, withMediaWork } from './media-fixtures.js';
+import { applyFixture, callDirector, currentWork, withMediaWork } from './media-fixtures.js';
 
 it('快剪提案不改清单，接受后支持单步撤销重做，整组拒绝定稿冲突', async () => {
   await withMediaWork(async (host, directory, root) => {
-    await host.dispatch({
-      type: 'command',
-      command: {
-        type: 'register_asset',
-        asset: {
-          id: 'sea',
-          kind: 'video',
-          sha256: sha256('sea'),
-          location: { kind: 'external', path: join(root, 'private-source', '海岸.mp4') },
-          durationTicks: 960000,
-          licenseStatus: 'owned',
-        },
+    applyFixture(host, {
+      type: 'register_asset',
+      asset: {
+        id: 'sea',
+        kind: 'video',
+        sha256: sha256('sea'),
+        location: { kind: 'external', path: join(root, 'private-source', '海岸.mp4') },
+        durationTicks: 960000,
+        licenseStatus: 'owned',
       },
     });
     const files = () =>

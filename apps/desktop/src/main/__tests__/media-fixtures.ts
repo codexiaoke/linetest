@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   WorkDocumentSchema,
+  WorkCommandSchema,
   ClipSchema,
   VideoToolSchemas,
   type VideoToolName,
@@ -34,6 +35,17 @@ export async function withMediaWork(
 /** 模板接线测试模拟离屏试跑，真实渲染由画布测试覆盖。 */
 export function withTemplateWork(run: Parameters<typeof withMediaWork>[0]) {
   return withMediaWork(run, { frames: { ...unavailableFrames, async smokeRenderSurface() {} } });
+}
+
+/** 宿主内部建立合成测试前态，保留领域校验与撤销记录，不给渲染进程开放编辑权限。 */
+export function applyFixture(host: WorkbenchHostController, input: unknown) {
+  const editor = host['current']?.editor;
+  if (!editor) throw new Error('缺少测试作品');
+  editor.command(
+    Array.isArray(input)
+      ? WorkCommandSchema.array().min(1).parse(input)
+      : WorkCommandSchema.parse(input),
+  );
 }
 
 export function currentWork(host: WorkbenchHostController) {

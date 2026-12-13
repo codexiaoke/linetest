@@ -8,7 +8,7 @@ import { DesktopRequestSchema, formatShortCardId, VideoToolSchemas } from '@line
 import { exportWorkToMp4 } from '../media-exporter.js';
 import { OffscreenFrameInspector } from '../offscreen-renderer.js';
 import { sha256 } from '../scene-files.js';
-import { callDirector, currentWork, withMediaWork } from './media-fixtures.js';
+import { applyFixture, callDirector, currentWork, withMediaWork } from './media-fixtures.js';
 import type { WorkbenchHostController } from '../workbench-controller.js';
 
 const plan = '海岸来信';
@@ -152,17 +152,14 @@ async function run() {
           .toPNG();
         const path = 'assets/sky.png';
         writeFileSync(join(directory, path), image);
-        await host.dispatch({
-          type: 'command',
-          command: {
-            type: 'register_asset',
-            asset: {
-              id: 'sky',
-              kind: 'image',
-              location: { kind: 'archived', path },
-              sha256: sha256(image),
-              licenseStatus: 'owned',
-            },
+        applyFixture(host, {
+          type: 'register_asset',
+          asset: {
+            id: 'sky',
+            kind: 'image',
+            location: { kind: 'archived', path },
+            sha256: sha256(image),
+            licenseStatus: 'owned',
           },
         });
         await host.dispatch({ type: 'set_ui_theme', uiTheme: 'dark' });

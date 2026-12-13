@@ -4,12 +4,12 @@ import { TICKS_PER_SECOND, type NarrationWord } from '@linetest/contracts';
 import { paginateSubtitle } from '@linetest/scene-runtime';
 import { expect, it } from 'vitest';
 import { collectSubtitleCues, exportSubtitles } from '../subtitle-exporter.js';
-import { currentWork, voiceClip, withMediaWork } from './media-fixtures.js';
+import { applyFixture, currentWork, voiceClip, withMediaWork } from './media-fixtures.js';
 
 it('字幕按采用候选与绝对挂靠时间排序，跳过空词和其他轨；SRT/VTT 完整原子落盘', async () => {
   await withMediaWork(async (host, directory, root) => {
     const add = (trackId: string, clip: ReturnType<typeof voiceClip>) =>
-      host.dispatch({ type: 'command', command: { type: 'add_clip', trackId, clip } });
+      applyFixture(host, { type: 'add_clip', trackId, clip });
     const first = voiceClip('first', '**第一句**', 60000);
     const payload = first.takes[0]?.payload;
     if (payload?.kind !== 'narration') throw new Error('缺少旁白测试候选');
@@ -82,10 +82,7 @@ it('长旁白的 SRT/VTT 与双语导出复用同一分屏函数，外挂字幕�
     payload.secondaryText = longSecondary;
     payload.words = words;
 
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'add_clip', trackId: 'voice', clip },
-    });
+    applyFixture(host, { type: 'add_clip', trackId: 'voice', clip });
     const work = currentWork(host);
 
     const expectedPages = paginateSubtitle({

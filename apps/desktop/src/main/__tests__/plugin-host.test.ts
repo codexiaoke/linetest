@@ -13,7 +13,7 @@ import {
   PluginHost,
 } from '../plugin-host.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
-import { acceptEdit, tone, voiceClip } from './media-fixtures.js';
+import { applyFixture, acceptEdit, tone, voiceClip } from './media-fixtures.js';
 
 const roots: string[] = [];
 function tempDir() {
@@ -450,13 +450,10 @@ it('经桌面请求 configure_plugin 持久化 ASR 语音插件配置，密钥�
     });
 
     await host.dispatch({ type: 'create_work', title: '配音插件测试', directory: workDir });
-    await host.dispatch({
-      type: 'command',
-      command: {
-        type: 'add_clip',
-        trackId: 'voice',
-        clip: voiceClip('v1', '你好。'),
-      },
+    applyFixture(host, {
+      type: 'add_clip',
+      trackId: 'voice',
+      clip: voiceClip('v1', '你好。'),
     });
     // 未配置语音配置档时配音回退系统朗读，不再误走 plugins.openai_speech。
     await acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] });
@@ -559,9 +556,10 @@ rl.on('line', (line) => {
     });
 
     await host.dispatch({ type: 'create_work', title: 'MCP 配音测试', directory: workDir });
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v1', '第一句。第二句。') },
+    applyFixture(host, {
+      type: 'add_clip',
+      trackId: 'voice',
+      clip: voiceClip('v1', '第一句。第二句。'),
     });
     await acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] });
 

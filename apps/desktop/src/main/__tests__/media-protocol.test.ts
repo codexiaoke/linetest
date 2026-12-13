@@ -1,3 +1,4 @@
+import { applyFixture } from './media-fixtures.js';
 import { createHash } from 'node:crypto';
 import {
   appendFileSync,
@@ -231,13 +232,10 @@ it('按 Range 流式读取归档视频与已就绪代理，附带 CORS 头、对
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/poster.png' },
     });
-    await host.dispatch({
-      type: 'commands',
-      commands: [
-        { type: 'register_asset', asset: videoAsset },
-        { type: 'register_asset', asset: imageAsset },
-      ],
-    });
+    applyFixture(host, [
+      { type: 'register_asset', asset: videoAsset },
+      { type: 'register_asset', asset: imageAsset },
+    ]);
     await vi.waitFor(() => expect(host.getSnapshot().videoProxies['vid-1']?.status).toBe('ready'));
 
     // 整段读取（200）含 CORS
@@ -323,10 +321,7 @@ it('按 Range 流式读取归档视频与已就绪代理，附带 CORS 头、对
       licenseStatus: 'owned',
       location: { kind: 'external', path: externalPath },
     });
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'register_asset', asset: externalAsset },
-    });
+    applyFixture(host, { type: 'register_asset', asset: externalAsset });
     const extRes = await handle(
       new Request('linetest-media://asset/vid-ext?g=0', { headers: { Range: 'bytes=9-13' } }),
     );
@@ -409,10 +404,7 @@ it('原件流式读取核对内容指纹与身份缓存：同 inode 原地改写
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'register_asset', asset: archivedAsset },
-    });
+    applyFixture(host, { type: 'register_asset', asset: archivedAsset });
 
     const firstRes = await handle(
       new Request('linetest-media://asset/vid-arch', { headers: { Range: 'bytes=0-15' } }),
@@ -454,7 +446,7 @@ it('原件流式读取核对内容指纹与身份缓存：同 inode 原地改写
       licenseStatus: 'owned',
       location: { kind: 'external', path: externalPath },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset: extAsset } });
+    applyFixture(host, { type: 'register_asset', asset: extAsset });
     expect((await handle(new Request('linetest-media://asset/vid-ext'))).status).toBe(200);
 
     rmSync(externalPath);
@@ -473,10 +465,7 @@ it('原件流式读取核对内容指纹与身份缓存：同 inode 原地改写
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/large.mp4' },
     });
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'register_asset', asset: largeAsset },
-    });
+    applyFixture(host, { type: 'register_asset', asset: largeAsset });
 
     const streamRes = await handle(new Request('linetest-media://asset/vid-large'));
     expect(streamRes.status).toBe(200);
@@ -538,7 +527,7 @@ it('代理就绪后连续多次请求复用内存索引缓存，文件被删除�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() =>
       expect(host.getSnapshot().videoProxies['vid-heal']?.status).toBe('ready'),
     );
@@ -744,7 +733,7 @@ it('作品切换、sha256 变更或归档素材被替换为软链/硬链后拒�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
 
     // 1. 开始流式读取，在读取完第一块后变更素材 sha256，后续块必须中止拒绝
     const streamRes = await handle(new Request('linetest-media://asset/vid-a'));
@@ -753,17 +742,11 @@ it('作品切换、sha256 变更或归档素材被替换为软链/硬链后拒�
     if (!reader) throw new Error('缺少响应流');
     const firstChunk = await reader.read();
     expect(firstChunk.done).toBe(false);
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'update_asset', asset: { ...asset, sha256: 'f'.repeat(64) } },
-    });
+    applyFixture(host, { type: 'update_asset', asset: { ...asset, sha256: 'f'.repeat(64) } });
     await expect(reader.read()).rejects.toThrow('已变更');
 
     // 2. 归档素材变成硬链时拒绝（403 空正文 + 错误码头）且不泄露磁盘路径
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'update_asset', asset },
-    });
+    applyFixture(host, { type: 'update_asset', asset });
     linkSync(clipPath, join(root, 'hardlink.mp4'));
     const hardlinkRes = await handle(new Request('linetest-media://asset/vid-a'));
     await expectMediaErrorResponse(hardlinkRes, 403, 'forbidden', [root]);
@@ -870,7 +853,7 @@ it('原件首次哈希在途去重、单请求中止不打断共享哈希、作�
       location: { kind: 'archived', path: 'assets/v1.mp4' },
     });
     releaseHash = () => {};
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset: asset1 } });
+    applyFixture(host, { type: 'register_asset', asset: asset1 });
     // 等待后台代理先进入共享哈希，再并发发起 3 个原件请求，全部共享同一在途哈希 Promise
     await vi.waitFor(() => expect(hashSpy).toHaveBeenCalledTimes(1));
 
@@ -940,7 +923,7 @@ it('原件首次哈希在途去重、单请求中止不打断共享哈希、作�
       location: { kind: 'archived', path: 'assets/v2.mp4' },
     });
     releaseHash = () => {};
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset: asset2 } });
+    applyFixture(host, { type: 'register_asset', asset: asset2 });
     await vi.waitFor(() => expect(hashSpy).toHaveBeenCalledTimes(2));
     const pendingBeforeClose = handle(new Request('linetest-media://asset/vid-close-abort'));
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -999,7 +982,7 @@ it('readVideoProxyIndex 校验失败触发坏损自愈，且自愈重试前删�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() =>
       expect(host.getSnapshot().videoProxies['vid-idx-heal']?.status).toBe('ready'),
     );
@@ -1065,7 +1048,7 @@ it('原件指纹不符记入负缓存：同一身份重复请求直接 403 不�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/tampered.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
 
     // 首次请求哈希 1 次并因不符返回 403（空正文 + forbidden 错误码头）
     const first = await handle(new Request('linetest-media://asset/vid-neg'));
@@ -1131,7 +1114,7 @@ it('代理首次使用校验哈希并按身份缓存；同大小原地改写识�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() =>
       expect(host.getSnapshot().videoProxies['vid-hash']?.status).toBe('ready'),
     );
@@ -1259,7 +1242,7 @@ it('代理遇到 EACCES/EMFILE 等暂时性或权限错误时不删除磁盘文�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() =>
       expect(host.getSnapshot().videoProxies['vid-transient']?.status).toBe('ready'),
     );
@@ -1350,7 +1333,7 @@ it('reportProxyDecodeFailure：哈希不一致触发重建，哈希一致置 fai
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() =>
       expect(host.getSnapshot().videoProxies['vid-report']?.status).toBe('ready'),
     );
@@ -1444,7 +1427,7 @@ it('M1：并发 reportProxyDecodeFailure 去重且 force 哈希入在途表，�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() => expect(host.getSnapshot().videoProxies['vid-m1']?.status).toBe('ready'));
 
     // 场景 1：尚未预热缓存时并发连发 5 次上报 + 2 个普通流请求 -> force 哈希写入在途表，全部复用同一次哈希（总计 1 次）
@@ -1563,7 +1546,7 @@ it('L1：旧代 entry 哈希进行中代理被重新生成为新 entry，旧结�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() => expect(host.getSnapshot().videoProxies['vid-l1']?.status).toBe('ready'));
     expect(ensureProxySpy).toHaveBeenCalledTimes(1);
 
@@ -1647,7 +1630,7 @@ it('L2：哈希期间身份变化先重查一次；连续两次 changed 按暂�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() => expect(host.getSnapshot().videoProxies['vid-l2']?.status).toBe('ready'));
 
     // 1. 第一次哈希期间文件被 touch 一次（changed），自动重查一次成功，正常返回 206，不重建
@@ -1743,7 +1726,7 @@ it('L2：openProxyFileForRead 抛出身份变化时重查再试一次，连续�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() =>
       expect(host.getSnapshot().videoProxies['vid-l2-open']?.status).toBe('ready'),
     );
@@ -1808,7 +1791,7 @@ it('L3：会话中途代理索引被替换成缺 proxySha256 的旧格式索引�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() => expect(host.getSnapshot().videoProxies['vid-l3']?.status).toBe('ready'));
     expect(ensureProxySpy).toHaveBeenCalledTimes(1);
 
@@ -1886,7 +1869,7 @@ it('L4：哈希通过后、打开前代理文件被 touch，重新校验 ok 后�
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() => expect(host.getSnapshot().videoProxies['vid-l4']?.status).toBe('ready'));
 
     const res = await handle(
@@ -1943,7 +1926,7 @@ it('暂时性错误置为 failed 后经 PROXY_TRANSIENT_RETRY_MS 自动复核一
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/clip.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     await vi.waitFor(() =>
       expect(host.getSnapshot().videoProxies['vid-recover']?.status).toBe('ready'),
     );

@@ -135,6 +135,25 @@ const templates = {
   overlay_price_tag: ['价格标签', 4, price],
 } as const;
 
+/** 动态模板仅独立试跑用的布局数字可能落后于变量当前值。只归一化生成器写入的
+ * 规范 JSON 数字，保留结构、版本和全部可执行代码，包括读取 preparedLayouts 的分支。
+ */
+export function boundNewsProductSourceIdentity(source: string) {
+  return source.replace(/^const layouts = (.+);$/m, (line, json: string) => {
+    try {
+      const layout: unknown = JSON.parse(json);
+      if (JSON.stringify(layout) !== json) return line;
+      return (
+        'const layouts = ' +
+        JSON.stringify(layout, (_key, value: unknown) => (typeof value === 'number' ? 0 : value)) +
+        ';'
+      );
+    } catch {
+      return line;
+    }
+  });
+}
+
 /** 与素材容器一样，将两种画幅的几何值写入独立源码，不将用户文字拼入脚本。 */
 export function buildNewsProductSource(
   id: NewsProductOverlayId,

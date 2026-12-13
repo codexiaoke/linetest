@@ -1,3 +1,4 @@
+import { applyFixture } from './media-fixtures.js';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
@@ -1025,46 +1026,34 @@ it('readCustomScene 仅编译作品引用文件；preflightExport 检出缺失�
   const host = new WorkbenchHostController({ config: new AppConfigStore(join(root, 'cfg')) });
   try {
     await host.dispatch({ type: 'create_work', title: '预检', directory });
-    await host.dispatch({
-      type: 'command',
-      command: {
-        type: 'register_asset',
-        asset: {
-          id: 'missing-pic',
-          sha256: '2'.repeat(64),
-          kind: 'image',
-          licenseStatus: 'unconfirmed',
-          location: { kind: 'archived', path: 'assets/missing.png' },
-        },
+    applyFixture(host, {
+      type: 'register_asset',
+      asset: {
+        id: 'missing-pic',
+        sha256: '2'.repeat(64),
+        kind: 'image',
+        licenseStatus: 'unconfirmed',
+        location: { kind: 'archived', path: 'assets/missing.png' },
       },
     });
-    await host.dispatch({
-      type: 'command',
-      command: {
-        type: 'add_clip',
-        trackId: 'main',
-        clip: clip('c1', { kind: 'custom_scene', path: 'scenes/good.ts', props: {} }, 0, 30000),
-      },
+    applyFixture(host, {
+      type: 'add_clip',
+      trackId: 'main',
+      clip: clip('c1', { kind: 'custom_scene', path: 'scenes/good.ts', props: {} }, 0, 30000),
     });
-    await host.dispatch({
-      type: 'command',
-      command: {
-        type: 'add_clip',
-        trackId: 'main',
-        clip: clip('c2', { kind: 'media', assetId: 'missing-pic' }, 30000, 60000),
-      },
+    applyFixture(host, {
+      type: 'add_clip',
+      trackId: 'main',
+      clip: clip('c2', { kind: 'media', assetId: 'missing-pic' }, 30000, 60000),
     });
     const compiled = await host.readCustomScene('scenes/good.ts');
     expect(compiled).toContain('renderFrame');
     await expect(host.readCustomScene('scenes/bad.ts')).rejects.toThrow('未在当前作品中引用');
 
-    await host.dispatch({
-      type: 'command',
-      command: {
-        type: 'add_clip',
-        trackId: 'main',
-        clip: clip('c3', { kind: 'custom_scene', path: 'scenes/bad.ts', props: {} }, 60000, 90000),
-      },
+    applyFixture(host, {
+      type: 'add_clip',
+      trackId: 'main',
+      clip: clip('c3', { kind: 'custom_scene', path: 'scenes/bad.ts', props: {} }, 60000, 90000),
     });
     const report = await host.preflightExport(['16:9', '9:16']);
     expect(report.ok).toBe(false);

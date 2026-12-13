@@ -12,7 +12,13 @@ import {
 import { expect, it } from 'vitest';
 import { coreDomain } from '../ports.js';
 import { buildSceneTemplate } from '../scene-templates.js';
-import { acceptEdit, currentWork, withTemplateWork, voiceClip } from './media-fixtures.js';
+import {
+  applyFixture,
+  acceptEdit,
+  currentWork,
+  withTemplateWork,
+  voiceClip,
+} from './media-fixtures.js';
 
 const chars = (n: number) => '字'.repeat(n);
 const row = { name: chars(10), value: 123456789.12, unit: chars(6) };
@@ -115,13 +121,10 @@ it.each(NEWS_PRODUCT_OVERLAY_IDS)(
   '%s 制卡后双画幅所有位置的占用框与实测一致，避开两行字幕',
   async (id) => {
     await withTemplateWork(async (host) => {
-      await host.dispatch({
-        type: 'command',
-        command: {
-          type: 'add_clip',
-          trackId: 'voice',
-          clip: voiceClip('words', '字幕第一行\n字幕第二行', 0),
-        },
+      applyFixture(host, {
+        type: 'add_clip',
+        trackId: 'voice',
+        clip: voiceClip('words', '字幕第一行\n字幕第二行', 0),
       });
       const overrides = placements[id].map((placement) => ({ placement }));
       const cases =
@@ -131,8 +134,8 @@ it.each(NEWS_PRODUCT_OVERLAY_IDS)(
               { x: 1, y: 1 },
               { x: 0.45, y: 0.46 },
             ]
-          : overrides;
-      for (const fields of cases.length ? cases : [{}]) {
+          : [...overrides, {}];
+      for (const fields of cases) {
         const props = { ...limits[id], ...fields, accentColor: '#ff0' };
         await acceptEdit(host, 'propose_scene', {
           kind: 'template',

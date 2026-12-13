@@ -9,6 +9,8 @@ import {
   TunableParamSchema,
   WorkDocumentSchema,
   WorkCutSchema,
+  WorkVariableSchema,
+  type WorkVariable,
   type EditProposal,
   type ModificationCard,
   type ResolvedTimeline,
@@ -17,6 +19,7 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import {
+  changedLockedValues,
   commandLockConflicts,
   indirectLockConflicts,
   variableLockConflicts,
@@ -24,7 +27,7 @@ import {
 } from './command-locks.js';
 import { executeProjectedCommand } from './command-executor.js';
 import { applyCommandToCopy } from './command-draft.js';
-import { describeCut } from './cuts.js';
+import { assertCutBounds, describeCut } from './cuts.js';
 import { clipAnchors } from './clip-window.js';
 import { cueOffset, resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
 import { locateClip } from './work-lookup.js';
@@ -49,6 +52,44 @@ export function assertCutBase(
   const base = card.commandContext?.find((c) => c.commandIndex === commandIndex)?.baseCut;
   if (JSON.stringify(base) !== JSON.stringify(current && WorkCutSchema.parse(current)))
     throw new Error('精华版在提卡后已变化，请重新制卡');
+}
+
+/** 缺少基线的历史卡不能推断原值，新建时的 null 也必须严格匹配。 */
+export function assertVariableBase(
+  card: ModificationCard,
+  commandIndex: number,
+  current: WorkVariable | null,
+) {
+  const base = card.commandContext?.find((c) => c.commandIndex === commandIndex)?.baseVariable;
+  if (JSON.stringify(base) !== JSON.stringify(current && WorkVariableSchema.parse(current)))
+    throw new Error('变量在提卡后已变化或缺少原值，请重新制卡');
+}
+
+/** 删除目标已消失时也先报基线失效，不把旧卡当成针对当前作品的新提案。 */
+function assertCommandBase(work: ProjectedWork, card: ModificationCard, index: number) {
+  const command = card.commands[index];
+  if (!command) return;
+  if (command.type === 'set_variable' || command.type === 'remove_variable') {
+    const id = command.type === 'set_variable' ? command.variable.id : command.variableId;
+    assertVariableBase(card, index, work.variables?.find((v) => v.id === id) ?? null);
+  }
+  if (command.type === 'set_cut' || command.type === 'remove_cut') {
+    const id = command.type === 'set_cut' ? command.cut.id : command.cutId;
+    assertCutBase(card, index, work.cuts?.find((c) => c.id === id) ?? null);
+  }
+  if (command.type === 'edit_take') {
+    const { clip } = locateClip(work, command.clipId);
+    const payload = clip.takes.find((take) => take.id === command.takeId)?.payload;
+    if (payload?.kind === 'narration') assertEditBaseText(card, index, payload.text);
+  }
+}
+
+/** 同卡后续命令可能缩短原片，只核对本次写入且最终保留的版本。 */
+function assertFinalCuts(work: ProjectedWork, proposal: EditProposal) {
+  const ids = new Set(proposal.commands.flatMap((c) => (c.type === 'set_cut' ? [c.cut.id] : [])));
+  if (!ids.size) return;
+  const timeline = resolveTimeline(work);
+  for (const cut of work.cuts ?? []) if (ids.has(cut.id)) assertCutBounds(cut, timeline);
 }
 
 /** 只提示整张卡执行完仍然失效的跨轨挂靠，同名具名节点仍可提供有效位置。 */
@@ -93,16 +134,32 @@ export function assertCardRestoreLocks(
     for (const { clipId } of variableLockConflicts(work, variable.id))
       throw new Error('定稿锁阻挡了撤销，片段：' + (locateClip(work, clipId).clip.title || clipId));
   }
+  for (const { clipId } of changedLockedValues(work, next))
+    throw new Error('定稿锁阻挡了撤销，片段：' + (locateClip(work, clipId).clip.title || clipId));
   if (!indirectLockConflicts(work, next, true).next().done) throw new Error('定稿锁阻挡了撤销');
 }
 
 /** 按卡内顺序检查。前一条命令可以移动切点、切换候选或新增后续命令依赖的目标。 */
-function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTargets: boolean) {
+function inspectProposal(
+  work: WorkDocument,
+  proposal: EditProposal,
+  validateTargets: boolean,
+  baseline?: ModificationCard,
+) {
   const conflicts: ProposalLockConflict[] = [];
   const context: NonNullable<ModificationCard['commandContext']> = [];
   const losses: { item: (typeof context)[number]; clipId: string; removed: Set<string> }[] = [];
+  let stale: string | undefined;
   let draft = work;
   for (const [commandIndex, command] of proposal.commands.entries()) {
+    if (baseline && !stale) {
+      try {
+        assertCommandBase(draft, baseline, commandIndex);
+      } catch (error) {
+        if (validateTargets) throw error;
+        stale = error instanceof Error ? error.message : '基线失效，请重新制卡';
+      }
+    }
     let next: ProjectedWork | null = null;
     try {
       next = applyCommandToCopy(draft, ProposedCommandSchema.parse(command));
@@ -147,17 +204,44 @@ function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTar
           : '删除精华版「' + baseCut?.title + '」';
       context.push({ commandIndex, cutSummary, baseCut });
     }
-    if (next && command.type === 'remove_variable')
+    if (command.type === 'set_variable' || command.type === 'remove_variable') {
+      const id = command.type === 'set_variable' ? command.variable.id : command.variableId;
+      const existing = draft.variables?.find((v) => v.id === id);
       context.push({
         commandIndex,
-        variableLabel: draft.variables?.find((v) => v.id === command.variableId)?.label,
+        baseVariable: existing ? WorkVariableSchema.parse(existing) : null,
+        ...(command.type === 'remove_variable' && { variableLabel: existing?.label }),
       });
+    }
     if (next && command.type === 'remove_track')
       context.push({
         commandIndex,
         trackTitle: draft.tracks.find((t) => t.id === command.trackId)?.title,
       });
     if (next) draft = next;
+  }
+  if (validateTargets) assertFinalCuts(draft, proposal);
+  // 被暂时删掉的引用在改值那一步不可见，须用整卡前后的实际值补记改值命令上的冲突。
+  for (const conflict of changedLockedValues(work, draft)) {
+    const clip = locateClip(work, conflict.clipId).clip;
+    const refs = Array.from(clipVariableReferences(clip));
+    const index = proposal.commands.findIndex(
+      (c) =>
+        c.type === 'set_variable' &&
+        refs.some(
+          (r) =>
+            r.id === c.variable.id &&
+            (!r.elementId || !conflict.elementId || r.elementId === conflict.elementId),
+        ),
+    );
+    if (
+      index >= 0 &&
+      !conflicts.some(
+        (c) =>
+          c.commandIndex === index && c.clipId === clip.id && c.elementId === conflict.elementId,
+      )
+    )
+      conflicts.push({ ...conflict, commandIndex: index });
   }
   // 同卡可以先建变量再加引用，计数以整卡执行后的片段为准，每个片段只列一次。
   for (const [commandIndex, command] of proposal.commands.entries()) {
@@ -171,13 +255,14 @@ function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTar
         Array.from(clipVariableReferences(clip)).some((ref) => ref.id === command.variable.id),
       )
       .map(({ id, title }) => ({ id, title, locked: locked.has(id) }));
-    context.push({ commandIndex, affectedClips });
+    const item = context.find((c) => c.commandIndex === commandIndex);
+    if (item) item.affectedClips = affectedClips;
   }
   for (const { item, clipId, removed } of losses) {
     const warning = lostAnchorWarning(draft, clipId, removed);
     if (warning) item.anchorWarning = warning;
   }
-  return { conflicts, context, draft };
+  return { conflicts, context, draft, stale };
 }
 
 /** 按当前作品及本卡顺序报告冲突，保留受阻的命令序号与具体定稿元素。 */
@@ -191,52 +276,48 @@ export function evaluateProposalLocks(
 function refreshStatus(
   work: WorkDocument,
   card: ModificationCard,
-  validateTargets = false,
+  mode: 'create' | 'tune' | 'refresh' = 'refresh',
 ): ModificationCard {
-  const { conflicts, context } = inspectProposal(work, card, validateTargets);
+  const { conflicts, context, stale } = inspectProposal(
+    work,
+    card,
+    mode !== 'refresh',
+    mode === 'create' ? undefined : card,
+  );
   const status = conflicts.length ? 'blocked_by_lock' : 'pending';
   const first = card.commands[0];
-  if (card.commands.length === 1 && first?.type === 'set_variable')
-    return {
-      ...card,
-      status,
-      summary: variableChangeSummary(first.variable, context[0]?.affectedClips ?? []),
-      commandContext: context,
-    };
-  if (validateTargets && context.length) {
-    for (const item of context) {
-      if (item.baseText !== undefined) assertEditBaseText(card, item.commandIndex, item.baseText);
-      if (item.baseCut !== undefined && card.commandContext)
-        assertCutBase(card, item.commandIndex, item.baseCut);
-    }
-    const summary = card.commands.length === 1 ? context[0]?.cutSummary : undefined;
-    return { ...card, status, commandContext: context, summary: summary ?? card.summary };
+  // 复核只更新变量的实时影响范围，旧的正文、变量和精华版基线始终按命令序号保留。
+  const commandContext =
+    mode === 'refresh'
+      ? card.commandContext?.map((item) => {
+          const affectedClips = context.find(
+            (c) => c.commandIndex === item.commandIndex,
+          )?.affectedClips;
+          return affectedClips ? { ...item, affectedClips } : item;
+        })
+      : context;
+  let summary = card.summary;
+  if (card.commands.length === 1) {
+    if (first?.type === 'set_variable')
+      summary = variableChangeSummary(first.variable, context[0]?.affectedClips ?? []);
+    else if (mode !== 'refresh') summary = context[0]?.cutSummary ?? summary;
   }
-  // 混合卡复核时只更新变量范围，改字命令的原文基线不能被当前作品覆盖。
-  if (context.some((item) => item.affectedClips)) {
-    const original = card.commandContext?.filter((item) => !item.affectedClips) ?? [];
-    return {
-      ...card,
-      status,
-      commandContext: [...original, ...context.filter((item) => item.affectedClips)],
-    };
-  }
-  return status === card.status ? card : { ...card, status };
+  const refreshed: ModificationCard = { ...card, status, summary };
+  if (commandContext?.length) refreshed.commandContext = commandContext;
+  if (stale) refreshed.planError = stale;
+  else if (!card.plan) delete refreshed.planError;
+  return refreshed;
 }
 
 function project(work: WorkDocument, card: ModificationCard): ProjectedWork {
-  return card.commands.reduce((draft, command, index) => {
-    if (command.type === 'set_cut' || command.type === 'remove_cut') {
-      const id = command.type === 'set_cut' ? command.cut.id : command.cutId;
-      assertCutBase(card, index, draft.cuts?.find((c) => c.id === id) ?? null);
-    }
-    if (command.type === 'edit_take') {
-      const { clip } = locateClip(draft, command.clipId);
-      const payload = clip.takes.find((take) => take.id === command.takeId)?.payload;
-      if (payload?.kind === 'narration') assertEditBaseText(card, index, payload.text);
-    }
+  const projected = card.commands.reduce((draft, command, index) => {
+    assertCommandBase(draft, card, index);
     return executeProjectedCommand(draft, command, { source: 'agent' });
   }, work);
+  assertFinalCuts(projected, card);
+  for (const { clipId } of changedLockedValues(work, projected))
+    throw new Error('编辑触碰定稿锁，片段：' + (locateClip(work, clipId).clip.title || clipId));
+  return projected;
 }
 
 /** 验证提案、控件绑定和编辑目标；定稿冲突生成可随解锁恢复的待审卡。 */
@@ -249,7 +330,7 @@ export function createModificationCard(
   return refreshStatus(
     work,
     ModificationCardSchema.parse({ ...parsed, cardId, status: 'pending' }),
-    true,
+    'create',
   );
 }
 
@@ -294,19 +375,27 @@ export function tuneModificationCard(
       ? TunableParamSchema.parse({ ...entry, value })
       : entry,
   );
-  return refreshStatus(work, ModificationCardSchema.parse(draft), true);
+  return refreshStatus(work, ModificationCardSchema.parse(draft), 'tune');
+}
+
+/** 受锁的散卡和方案卡统一点名片段，候选删除与切换没有变量影响表时按提案复核。 */
+export function cardLockMessage(work: WorkDocument, card: ModificationCard) {
+  const names = variableAffectedClips(card)
+    .filter((c) => c.locked)
+    .map((c) => c.title || c.id);
+  if (!names.length) {
+    const ids = new Set(evaluateProposalLocks(work, card).map((c) => c.clipId));
+    for (const track of work.tracks)
+      for (const clip of track.clips) if (ids.has(clip.id)) names.push(clip.title || clip.id);
+  }
+  return '定稿锁阻挡了修改' + (names.length ? '：' + names.join('、') : '');
 }
 
 function pendingProjection(work: WorkDocument, card: ModificationCard): ProjectedWork {
   const parsed = ModificationCardSchema.parse(card);
   if (parsed.undoOfCardId) throw new Error('撤销卡必须由宿主核对修改历史');
-  if (parsed.status !== 'pending') {
-    const names = variableAffectedClips(parsed)
-      .filter((c) => c.locked)
-      .map((c) => c.title || c.id)
-      .join('、');
-    throw new Error('只有待审且未受定稿锁阻挡的卡可以执行' + (names ? '：' + names : ''));
-  }
+  if (parsed.status === 'blocked_by_lock') throw new Error(cardLockMessage(work, parsed));
+  if (parsed.status !== 'pending') throw new Error('只有待审且未受定稿锁阻挡的卡可以执行');
   return project(work, parsed);
 }
 

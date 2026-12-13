@@ -15,7 +15,10 @@ import { basename } from 'node:path';
 import {
   pendingPlanCards,
   blockedProposalDraft,
+  cardLockMessage,
   assertCutBase,
+  assertVariableBase,
+  reconcilePendingCards,
   assertEditBaseText,
   talkingHeadReplacementBaseline,
 } from '@linetest/core';
@@ -23,7 +26,6 @@ import {
   EditProposalSchema,
   PlanTitleSchema,
   formatShortCardId,
-  variableAffectedClips,
   ModificationCardSchema,
   WorkDocumentSchema,
   type AssetRecord,
@@ -35,6 +37,7 @@ import {
   type WorkCommand,
   type WorkDocument,
 } from '@linetest/contracts';
+import { assertTemplateSources } from './scene-templates.js';
 import { workPath } from './acp-policy.js';
 import { createFileAtomic } from './atomic-fs.js';
 import { publishedName, readReviewedSource, sha256 } from './scene-files.js';
@@ -198,6 +201,7 @@ export class WorkEditor {
     planId?: string | undefined;
   }) {
     const card = cardId ? this.log.resolveCard(cardId).card : undefined;
+    if (card?.status === 'blocked_by_lock') throw new Error(cardLockMessage(this.repo.work, card));
     if (card && card.status !== 'pending') throw new Error('只能抽取未受定稿锁阻挡的待审修改卡');
     if (card && !card.plan) return [card];
     const id = planId ?? card?.plan?.id;
@@ -214,7 +218,7 @@ export class WorkEditor {
       (work, card) =>
         checkPlanCard(card, () => {
           if (card.undoOfCardId) return this.projectUndo(card.undoOfCardId);
-          if (card.status !== 'pending') throw new Error('定稿锁阻挡了修改');
+          if (card.status !== 'pending') throw new Error(cardLockMessage(work, card));
           if (card.planError) throw new Error(card.planError);
           return this.projectCard(work, card);
         }),
@@ -707,10 +711,19 @@ export class WorkEditor {
     if (
       card.plan ||
       card.commands.some(
-        (c) => c.type === 'edit_take' || c.type === 'set_cut' || c.type === 'remove_cut',
+        (c) =>
+          c.type === 'edit_take' ||
+          c.type === 'set_cut' ||
+          c.type === 'remove_cut' ||
+          c.type === 'set_variable' ||
+          c.type === 'remove_variable' ||
+          c.type === 'add_take' ||
+          c.type === 'add_clip',
       )
-    )
-      this.recheck(card, audio);
+    ) {
+      const checked = this.recheck(card, audio);
+      if (checked.status === 'blocked_by_lock') throw new Error(cardLockMessage(work, checked));
+    }
     return this.applyCard(audio, conditions);
   }
 
@@ -911,6 +924,7 @@ export class WorkEditor {
         throw new Error('暂存文件已关联待审卡');
       }
     }
+    assertTemplateSources(this.repo.directory, before, input);
     const ids = new Set(
       [...cardAudioIds(input)].filter(
         (id) => !this.repo.work.assets.some((asset) => asset.id === id),
@@ -1096,6 +1110,16 @@ export class WorkEditor {
         c.plan && (c.status === 'pending' || c.status === 'blocked_by_lock') ? [c.plan.id] : [],
       ),
     );
+    for (const card of cards) {
+      if (
+        card.plan ||
+        card.undoOfCardId ||
+        (card.status !== 'pending' && card.status !== 'blocked_by_lock')
+      )
+        continue;
+      const refreshed = this.refreshPending(this.repo.work, card);
+      if (refreshed !== card) changed.set(card.cardId, refreshed);
+    }
     for (const id of ids) refreshPlan(cards, id, this.repo.work, this.planDraft, changed);
     if (changed.size) this.saveRevisions(changed);
   }
@@ -1165,12 +1189,15 @@ export class WorkEditor {
       }),
     );
   }
-  /** 按同卡内命令顺序试算当前正文和精华版。过期时保留原提示，不把新稿当作基线。 */
+  /** 按同卡内命令顺序试算当前正文、变量和精华版。过期时保留原提示，不把新稿当作基线。 */
   private recheck(card: ModificationCard, audio: ReturnType<WorkEditor['prepareAudio']>) {
+    assertTemplateSources(this.repo.directory, audio.work, audio.proposal);
     const checked = this.domain.propose(audio.work, audio.proposal);
     for (const item of checked.commandContext ?? []) {
       if (item.baseText !== undefined) assertEditBaseText(card, item.commandIndex, item.baseText);
       if (item.baseCut !== undefined) assertCutBase(card, item.commandIndex, item.baseCut);
+      if (item.baseVariable !== undefined)
+        assertVariableBase(card, item.commandIndex, item.baseVariable);
     }
     return checked;
   }
@@ -1183,10 +1210,16 @@ export class WorkEditor {
         this.repo.index.cardConditions(card.cardId) ?? {},
       );
       const { status, commandContext, summary } = this.recheck(card, audio);
-      if (status !== card.status || !isDeepStrictEqual(commandContext, card.commandContext))
-        return { ...card, status, commandContext, summary };
+      if (
+        card.planError ||
+        status !== card.status ||
+        !isDeepStrictEqual(commandContext, card.commandContext)
+      )
+        return { ...card, status, commandContext, summary, planError: undefined };
     } catch {
-      return card;
+      // 基线已过期仍需按当前作品重算锁，不能因重放失败沿用错误的待审状态。
+      const [refreshed] = reconcilePendingCards(next, [card]);
+      if (refreshed && !isDeepStrictEqual(refreshed, card)) return refreshed;
     }
     return card;
   }
@@ -1277,7 +1310,23 @@ export class WorkEditor {
     this.redoStack = [];
     this.changed();
   }
-  /** 整批命令先通过内核与定稿锁检查，再确保资源已归档，最后一次提交清单与撤销记录。 */
+  /** IPC 已限制命令种类。素材授权只允许改状态，不允许顺带替换文件、指纹或来源。 */
+  reviewCommands(commands: WorkCommand[]) {
+    for (const command of commands) {
+      if (command.type !== 'update_asset') continue;
+      const original = this.repo.work.assets.find((a) => a.id === command.asset.id);
+      if (
+        !original ||
+        !isDeepStrictEqual(
+          { ...original, licenseStatus: command.asset.licenseStatus },
+          command.asset,
+        )
+      )
+        throw new Error('工作台只能修改已登记素材的授权状态');
+    }
+    this.command(commands);
+  }
+  /** 宿主内部入口。整批命令先通过内核与定稿锁检查，再确保资源已归档，最后一次提交清单与撤销记录。 */
   command(command: WorkCommand | WorkCommand[], ensureAssets?: () => void) {
     const commands = Array.isArray(command) ? command : [command];
     const next = commands.length
@@ -1403,13 +1452,7 @@ export class WorkEditor {
     this.verifyConditions(before, card, conditions);
     const audio = this.prepareAudio(before, proposalOf(card), conditions, accepting);
     const checked = this.recheck(card, audio);
-    if (checked.status !== 'pending') {
-      const names = variableAffectedClips(checked)
-        .filter((c) => c.locked)
-        .map((c) => c.title || c.id)
-        .join('、');
-      throw new Error('定稿锁阻挡了修改' + (names ? '：' + names : ''));
-    }
+    if (checked.status !== 'pending') throw new Error(cardLockMessage(before, checked));
     if (!isDeepStrictEqual(checked.commandContext, card.commandContext))
       throw new Error('待修改的文字或轨道已变化，请重新制卡');
     const next = this.applyCard(audio, conditions);

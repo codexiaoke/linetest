@@ -30,7 +30,14 @@ import { WorkRepository } from '../work-repository.js';
 import { basicDomain, coreDomain } from '../ports.js';
 import { SessionLog } from '../session-log.js';
 import { WorkEditor } from '../work-editor.js';
-import { acceptEdit, withMediaWork, voiceClip, tone, currentWork } from './media-fixtures.js';
+import {
+  applyFixture,
+  acceptEdit,
+  withMediaWork,
+  voiceClip,
+  tone,
+  currentWork,
+} from './media-fixtures.js';
 import { stagedIdentity } from '../scene-files.js';
 
 it('桌面偏好在临时配置目录原子替换，落盘后才广播', async () => {
@@ -150,10 +157,7 @@ it('主进程请求可切换系统外观、撤销重做、重开快照并保存�
     await host.dispatch({ type: 'create_snapshot', label: '横版' });
     const snapshot = host.getSnapshot().snapshots[0];
     if (!snapshot) throw Error('缺少快照');
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'set_aspect_ratio', aspectRatio: '9:16' },
-    });
+    applyFixture(host, { type: 'set_aspect_ratio', aspectRatio: '9:16' });
     await host.dispatch({ type: 'undo' });
     expect(host.getSnapshot().redoCount).toBe(1);
     await host.dispatch({ type: 'redo' });
@@ -377,10 +381,7 @@ it('配音等待中切换作品，取消旧任务且两部作品都不登记迟�
   );
   await withMediaWork(
     async (host, directory, root) => {
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试。') },
-      });
+      applyFixture(host, { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试。') });
       const generation = expect(
         acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v'] }),
       ).rejects.toThrow('任务已取消');
@@ -450,13 +451,10 @@ it('打开和导入视频时串行补生成代理并广播 pending→ready/unava
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/b.mp4' },
     });
-    await host.dispatch({
-      type: 'commands',
-      commands: [
-        { type: 'register_asset', asset: vidA },
-        { type: 'register_asset', asset: vidB },
-      ],
-    });
+    applyFixture(host, [
+      { type: 'register_asset', asset: vidA },
+      { type: 'register_asset', asset: vidB },
+    ]);
     await host.dispatch({ type: 'close_work' });
     observed.length = 0;
     gates.length = 0;
@@ -634,10 +632,7 @@ it('代理状态对账覆盖撤销重做、runProxy 异常收敛、撤销 update
     // 2. update_asset 更换 sha256 后 runProxy 抛错（含本机路径）-> 条目变为 failed 且原因不含路径；
     //    随后撤销 update_asset 回到旧 sha256 -> 对账重新入队
     const updatedSha = sha('video-y-v2');
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'update_asset', asset: { ...assetY, sha256: updatedSha } },
-    });
+    applyFixture(host, { type: 'update_asset', asset: { ...assetY, sha256: updatedSha } });
     await vi.waitFor(() => expect(gates).toHaveLength(3));
     expect(gates[2]?.sha256).toBe(updatedSha);
     gates[2]?.reject(new Error(`编码崩溃: ${workDir}/secret.mp4`));
@@ -729,7 +724,7 @@ it('WorkEditor 构造期间同步触发 onEditorChanged 不抛 ReferenceError，
       licenseStatus: 'owned',
       location: { kind: 'archived', path: 'assets/no-view.mp4' },
     });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+    applyFixture(host, { type: 'register_asset', asset });
     expect(createdViewSpy).toHaveBeenCalledTimes(0);
 
     // 单独调用一次 getSnapshot 只调用 1 次 editor.view()（不再被 videoProxiesSnapshot 二次调用）
@@ -851,8 +846,8 @@ it('入队后修改 FFmpeg 路径使已排队任务采用新路径；撤销重�
     });
 
     // 1. N9：A 与 B 先后入队，A 执行期间修改 FFmpeg 路径 -> B 开始执行时使用新路径
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset: vidA } });
-    await host.dispatch({ type: 'command', command: { type: 'register_asset', asset: vidB } });
+    applyFixture(host, { type: 'register_asset', asset: vidA });
+    applyFixture(host, { type: 'register_asset', asset: vidB });
     await vi.waitFor(() => expect(gates).toHaveLength(1));
     expect(gates[0]?.assetId).toBe('vid-a');
     expect(gates[0]?.ffmpegPath).toBeUndefined();
@@ -928,4 +923,49 @@ it('入队后修改 FFmpeg 路径使已排队任务采用新路径；撤销重�
     await host.close();
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+it('工作台单条与批量命令均拒绝直接编辑，拒绝夹带改路径的素材授权，整批不落盘', async () => {
+  await withMediaWork(async (host) => {
+    const initial = currentWork(host);
+    const note = {
+      type: 'add_annotation',
+      annotation: { id: 'note', text: '标记', atTick: 0, status: 'open' },
+    };
+    for (const command of [
+      { type: 'set_variable', variable: { id: 'p', label: '售价', value: 123 } },
+      {
+        type: 'set_cut',
+        cut: { id: 'x', title: '短版', segments: [{ startTick: 0, endTick: 1 }] },
+      },
+      { type: 'set_aspect_ratio', aspectRatio: '9:16' },
+      { type: 'set_track_audio', trackId: 'voice', muted: true },
+    ]) {
+      await expect(host.dispatch({ type: 'command', command })).rejects.toThrow(/修改卡/);
+      await expect(host.dispatch({ type: 'commands', commands: [note, command] })).rejects.toThrow(
+        /修改卡/,
+      );
+    }
+    expect(currentWork(host)).toStrictEqual(initial);
+    const asset = {
+      id: 'a',
+      kind: 'image' as const,
+      sha256: 'a'.repeat(64),
+      location: { kind: 'archived' as const, path: 'assets/a.png' },
+      licenseStatus: 'unconfirmed' as const,
+    };
+    applyFixture(host, { type: 'register_asset', asset });
+    const grant = { type: 'update_asset', asset: { ...asset, licenseStatus: 'owned' } };
+    await expect(
+      host.dispatch({
+        type: 'command',
+        command: {
+          ...grant,
+          asset: { ...grant.asset, location: { kind: 'archived', path: 'assets/b.png' } },
+        },
+      }),
+    ).rejects.toThrow(/授权/);
+    await host.dispatch({ type: 'commands', commands: [note, grant] });
+    expect(currentWork(host).assets).toEqual([grant.asset]);
+  });
 });

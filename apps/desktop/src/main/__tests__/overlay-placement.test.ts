@@ -14,7 +14,7 @@ import { expect, it, vi } from 'vitest';
 import { samplePortraitLayoutWarnings } from '../portrait-layout-audit.js';
 import { sha256 } from '../scene-files.js';
 import type { WorkbenchHostController } from '../workbench-controller.js';
-import { callDirector, currentWork, withTemplateWork } from './media-fixtures.js';
+import { applyFixture, callDirector, currentWork, withTemplateWork } from './media-fixtures.js';
 
 const right = { x: 0.71, y: 0.074, width: 0.1, height: 0.04, confidence: 0.9 };
 function composition(box = right): ShotComposition {
@@ -57,18 +57,15 @@ async function register(
   const file = 'assets/take.mp4';
   writeFileSync(join(directory, file), 'synthetic');
   const hash = sha256('synthetic');
-  await host.dispatch({
-    type: 'command',
-    command: {
-      type: 'register_asset',
-      asset: {
-        id: assetId,
-        kind: 'video',
-        sha256: hash,
-        durationTicks: 600000,
-        licenseStatus: 'owned',
-        location: { kind: 'archived', path: file },
-      },
+  applyFixture(host, {
+    type: 'register_asset',
+    asset: {
+      id: assetId,
+      kind: 'video',
+      sha256: hash,
+      durationTicks: 600000,
+      licenseStatus: 'owned',
+      location: { kind: 'archived', path: file },
     },
   });
   const analysis = host['current']?.analysis;
@@ -94,20 +91,17 @@ function shot(box = right) {
   return { index: 0, score: 0, startTick: 0, endTick: 600000, composition: composition(box) };
 }
 function video(host: WorkbenchHostController, media = {}, extra = {}) {
-  return host.dispatch({
-    type: 'command',
-    command: {
-      type: 'add_clip',
-      trackId: 'main',
-      clip: ClipSchema.parse({
-        id: 'take',
-        title: '口播',
-        range,
-        activeTakeId: 'a',
-        takes: [{ id: 'a', label: '原片', payload: { kind: 'media', assetId, ...media } }],
-        ...extra,
-      }),
-    },
+  return applyFixture(host, {
+    type: 'add_clip',
+    trackId: 'main',
+    clip: ClipSchema.parse({
+      id: 'take',
+      title: '口播',
+      range,
+      activeTakeId: 'a',
+      takes: [{ id: 'a', label: '原片', payload: { kind: 'media', assetId, ...media } }],
+      ...extra,
+    }),
   });
 }
 async function propose(host: WorkbenchHostController, input: object = keyword) {
@@ -232,10 +226,7 @@ it('取段起点和倍速共同选中后镜头，裁切后右侧的人脸按 cov
 
 it('9:16 使用竖版旋转覆盖，帧级审计保留三类提醒，完全不透明舞台遮住原片时免报', async () => {
   await withTemplateWork(async (host, directory) => {
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'set_aspect_ratio', aspectRatio: '9:16' },
-    });
+    applyFixture(host, { type: 'set_aspect_ratio', aspectRatio: '9:16' });
     const analysis = await register(host, directory, [
       shot({ ...right, x: 0.2, y: 0.906, width: 0.08, height: 0.022 }),
     ]);
@@ -265,9 +256,9 @@ it('9:16 使用竖版旋转覆盖，帧级审计保留三类提醒，完全不�
       await callDirector(host, 'propose_auto_edit', { kind: 'portrait_reflow' }),
     );
     expect(reflow.compositionWarnings).toHaveLength(3);
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'add_track', track: { id: 'stage', kind: 'overlay', title: '舞台' } },
+    applyFixture(host, {
+      type: 'add_track',
+      track: { id: 'stage', kind: 'overlay', title: '舞台' },
     });
     const stage = await propose(host, {
       ...keyword,
@@ -335,12 +326,9 @@ it.each([
       },
     ]);
     await video(host);
-    await host.dispatch({
-      type: 'command',
-      command: {
-        type: 'set_variable',
-        variable: { id: 'headline', label: '栏目', value: '城市观察' },
-      },
+    applyFixture(host, {
+      type: 'set_variable',
+      variable: { id: 'headline', label: '栏目', value: '城市观察' },
     });
     const { card, placements } = await propose(host, {
       ...keyword,

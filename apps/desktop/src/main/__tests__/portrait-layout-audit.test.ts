@@ -1,3 +1,4 @@
+import { applyFixture } from './media-fixtures.js';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -52,48 +53,43 @@ describe('竖屏帧级排版采样与 portraitWarnings 对齐', () => {
 
       // 主画与叠加轨同时放两张居中的原语卡片：core 静态 planPortraitReflow 看不到跨轨前景遮挡，
       // 主进程帧级排版采样应检出 overlap 并点名两张卡片。
-      await host.dispatch({
-        type: 'commands',
-        commands: [
-          {
-            type: 'add_clip',
-            trackId: mainId,
-            clip: makeClip('main-card', {
+      applyFixture(host, [
+        {
+          type: 'add_clip',
+          trackId: mainId,
+          clip: makeClip('main-card', {
+            kind: 'primitive_scene',
+            objects: [{ id: 'card_a', kind: 'callout_card', title: '主画卡片', body: '内容 A' }],
+            actions: [],
+          }),
+        },
+        {
+          type: 'add_clip',
+          trackId: overlayId,
+          clip: makeClip(
+            'overlay-card',
+            {
               kind: 'primitive_scene',
-              objects: [{ id: 'card_a', kind: 'callout_card', title: '主画卡片', body: '内容 A' }],
+              objects: [{ id: 'card_b', kind: 'callout_card', title: '叠加卡片', body: '内容 B' }],
               actions: [],
-            }),
-          },
-          {
-            type: 'add_clip',
-            trackId: overlayId,
-            clip: makeClip(
-              'overlay-card',
-              {
-                kind: 'primitive_scene',
-                objects: [
-                  { id: 'card_b', kind: 'callout_card', title: '叠加卡片', body: '内容 B' },
-                ],
-                actions: [],
+            },
+            0,
+            120_000,
+            {
+              transform: {
+                x: 0.08,
+                y: 0.1,
+                width: 0.78,
+                height: 0.65,
+                rotationDegrees: 0,
+                opacity: 1,
+                blendMode: 'normal',
+                fit: 'contain',
               },
-              0,
-              120_000,
-              {
-                transform: {
-                  x: 0.08,
-                  y: 0.1,
-                  width: 0.78,
-                  height: 0.65,
-                  rotationDegrees: 0,
-                  opacity: 1,
-                  blendMode: 'normal',
-                  fit: 'contain',
-                },
-              },
-            ),
-          },
-        ],
-      });
+            },
+          ),
+        },
+      ]);
 
       const view = host.getSnapshot().view;
       if (view.status !== 'base') throw Error('缺少作品');
@@ -136,39 +132,36 @@ describe('竖屏帧级排版采样与 portraitWarnings 对齐', () => {
       const voiceId = view.work.tracks.find((t) => t.kind === 'voice')?.id;
       if (!mainId || !overlayId || !voiceId) throw new Error('缺少标准轨道');
 
-      await host.dispatch({
-        type: 'commands',
-        commands: [
-          {
-            type: 'add_clip',
-            trackId: mainId,
-            clip: makeClip('main-old', {
-              kind: 'primitive_scene',
-              objects: [{ id: 'subject', kind: 'callout_card', title: '旧卡片', body: '被遮蔽' }],
-              actions: [],
-            }),
-          },
-          {
-            type: 'add_clip',
-            trackId: overlayId,
-            clip: makeClip('ov-principle', {
-              kind: 'custom_scene',
-              path: 'scenes/sweep.ts',
-              runtime: 'canvas2d',
-              props: built.defaultProps,
-            }),
-          },
-          {
-            type: 'add_clip',
-            trackId: voiceId,
-            clip: makeClip('voice-sub', {
-              kind: 'narration',
-              text: '小模型每格一毫秒，',
-              words: [],
-            }),
-          },
-        ],
-      });
+      applyFixture(host, [
+        {
+          type: 'add_clip',
+          trackId: mainId,
+          clip: makeClip('main-old', {
+            kind: 'primitive_scene',
+            objects: [{ id: 'subject', kind: 'callout_card', title: '旧卡片', body: '被遮蔽' }],
+            actions: [],
+          }),
+        },
+        {
+          type: 'add_clip',
+          trackId: overlayId,
+          clip: makeClip('ov-principle', {
+            kind: 'custom_scene',
+            path: 'scenes/sweep.ts',
+            runtime: 'canvas2d',
+            props: built.defaultProps,
+          }),
+        },
+        {
+          type: 'add_clip',
+          trackId: voiceId,
+          clip: makeClip('voice-sub', {
+            kind: 'narration',
+            text: '小模型每格一毫秒，',
+            words: [],
+          }),
+        },
+      ]);
 
       const currentView = host.getSnapshot().view;
       if (currentView.status !== 'base') throw new Error('作品未打开');

@@ -16,6 +16,7 @@ import { assertCutBase, assertEditBaseText, talkingHeadReplacementBaseline } fro
 import {
   EditProposalSchema,
   formatShortCardId,
+  variableAffectedClips,
   ModificationCardSchema,
   WorkDocumentSchema,
   type AssetRecord,
@@ -952,7 +953,7 @@ export class WorkEditor {
     }
     return checked;
   }
-  /** 更新锁和改字提醒；目标已删除或正文过期时保留可拒绝的旧卡，接受时重新校验。 */
+  /** 更新锁、变量影响范围和改字提醒；目标已删除或正文过期时保留可拒绝的旧卡，接受时重新校验。 */
   private refreshPending(next: WorkDocument, card: ModificationCard) {
     try {
       const audio = this.prepareAudio(
@@ -960,9 +961,9 @@ export class WorkEditor {
         proposalOf(card),
         this.repo.index.cardConditions(card.cardId) ?? {},
       );
-      const { status, commandContext } = this.recheck(card, audio);
+      const { status, commandContext, summary } = this.recheck(card, audio);
       if (status !== card.status || !isDeepStrictEqual(commandContext, card.commandContext))
-        return { ...card, status, commandContext };
+        return { ...card, status, commandContext, summary };
     } catch {
       return card;
     }
@@ -1142,7 +1143,13 @@ export class WorkEditor {
     this.verifyConditions(card, conditions);
     const audio = this.prepareAudio(before, proposalOf(card), conditions, action === 'accept');
     const checked = this.recheck(card, audio);
-    if (checked.status !== 'pending') throw new Error('定稿锁阻挡了修改');
+    if (checked.status !== 'pending') {
+      const names = variableAffectedClips(checked)
+        .filter((c) => c.locked)
+        .map((c) => c.title || c.id)
+        .join('、');
+      throw new Error('定稿锁阻挡了修改' + (names ? '：' + names : ''));
+    }
     if (!isDeepStrictEqual(checked.commandContext, card.commandContext))
       throw new Error('待修改的文字或轨道已变化，请重新制卡');
     const next = this.applyCard(audio, conditions);

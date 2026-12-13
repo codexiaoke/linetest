@@ -2,6 +2,10 @@ import type { VideoToolInput } from '@linetest/contracts';
 import { cutDuration } from '@linetest/core';
 import {
   AssetInventory,
+  clipVariableReferences,
+  hasVariableReference,
+  resolvePrimitiveObjects,
+  resolveTemplateProps,
   VideoToolSchemas,
   originalAudioId,
   type ClipPayload,
@@ -50,6 +54,12 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
   const { clips } = editor.domain.resolve(work);
   const resolved = new Map(clips.map((c) => [c.clipId, c.range]));
   const videos = new Set(work.assets.filter((a) => a.kind === 'video').map((a) => a.id));
+  const references = new Map(work.variables?.map((v) => [v.id, new Set<string>()]));
+  if (references.size) {
+    for (const track of work.tracks)
+      for (const clip of track.clips)
+        for (const { id } of clipVariableReferences(clip)) references.get(id)?.add(clip.id);
+  }
   const annotations = work.annotations
     .filter(({ status }) => status === 'open')
     .sort((a, b) => a.atTick - b.atTick);
@@ -78,6 +88,7 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
     visualTheme: work.visualTheme,
     ...(work.audioMix && { audioMix: work.audioMix }),
     pronunciationDict: work.pronunciationDict,
+    variables: work.variables?.map((v) => ({ ...v, clipIds: [...(references.get(v.id) ?? [])] })),
     pendingCardCount,
     ...(annotations.length > 0 && {
       annotations: annotations.slice(0, 50).map(({ id, atTick, clipId, text }) => ({
@@ -170,12 +181,20 @@ export async function inspectClipTool(ctx: ToolContext, query: VideoToolInput<'i
         ).clicks
       : [];
   const wordCount = active?.kind === 'narration' ? active.words.length : undefined;
-  const stripWords = (t: (typeof rawClip.takes)[number]) =>
-    !includeWords && t.payload.kind === 'narration' && t.payload.words.length > 0
-      ? { ...t, payload: { ...t.payload, words: [] } }
-      : t;
-  const takes =
-    includeAllTakes || !activeTakeObj ? rawClip.takes.map(stripWords) : [stripWords(activeTakeObj)];
+  const selected = includeAllTakes || !activeTakeObj ? rawClip.takes : [activeTakeObj];
+  const takes = selected.map((take) => {
+    const { payload } = take;
+    if (!includeWords && payload.kind === 'narration' && payload.words.length)
+      return { ...take, payload: { ...payload, words: [] } };
+    if (payload.kind === 'custom_scene' && hasVariableReference(payload.props))
+      return {
+        ...take,
+        resolvedProps: resolveTemplateProps(payload.templateId, payload.props, work.variables),
+      };
+    if (payload.kind === 'primitive_scene' && hasVariableReference(payload.objects))
+      return { ...take, resolvedObjects: resolvePrimitiveObjects(payload.objects, work.variables) };
+    return take;
+  });
   const otherTakes = includeAllTakes
     ? undefined
     : rawClip.takes

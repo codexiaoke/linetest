@@ -1,4 +1,14 @@
-import type { AnchorSpec, AssetRecord, TrackKind } from '@linetest/contracts';
+import { newsProductOverlayLayout } from './news-product-layout.js';
+import {
+  isNewsProductOverlayId,
+  resolvePrimitiveObjects,
+  resolveTemplateProps,
+  type WorkDocument,
+  type ClipPayload,
+  type AnchorSpec,
+  type AssetRecord,
+  type TrackKind,
+} from '@linetest/contracts';
 import type {
   PrepareOptions,
   PreparedClip,
@@ -21,9 +31,9 @@ type Entry = {
   clip: SceneClip;
   trackKind: TrackKind;
   timing: SceneTimeline['clips'][number];
-  payload: SceneClip['takes'][number]['payload'];
+  payload: ClipPayload;
 };
-function entriesFor(work: ProjectedWork, timeline: SceneTimeline): Entry[] {
+function entriesFor(work: WorkDocument, timeline: SceneTimeline): Entry[] {
   const times = new Map(timeline.clips.map((c) => [c.clipId, c]));
   return work.tracks.flatMap((track) =>
     track.clips.flatMap((clip) => {
@@ -49,7 +59,7 @@ function resolveAnchor(anchor: AnchorSpec, entries: Map<string, Entry>): number 
 async function prepareClip(
   entry: Entry,
   byId: Map<string, Entry>,
-  theme: ProjectedWork['visualTheme'],
+  work: WorkDocument,
   assetKinds: ReadonlyMap<string, AssetRecord['kind']>,
 ): Promise<PreparedClip> {
   const { clip, timing, trackKind, payload } = entry;
@@ -105,7 +115,14 @@ async function prepareClip(
     };
     return { ...base, payload: { ...payload, pages } };
   }
-  if (payload.kind !== 'primitive_scene') return { ...base, payload };
+  // 只在准备时从同一份隔离快照求值。价格宽度、引语行数、标注锚点也依赖当前数据。
+  if (payload.kind === 'custom_scene') {
+    const props = resolveTemplateProps(payload.templateId, payload.props, work.variables);
+    if (props !== payload.props && payload.templateId && isNewsProductOverlayId(payload.templateId))
+      props.preparedLayouts = newsProductOverlayLayout(payload.templateId, props);
+    return { ...base, payload: { ...payload, props } };
+  }
+  const objects = resolvePrimitiveObjects(payload.objects, work.variables);
   const actions = payload.actions
     .flatMap((action) => {
       const startTick =
@@ -120,7 +137,7 @@ async function prepareClip(
     payload: {
       kind: payload.kind,
       actions,
-      objects: await Promise.all(payload.objects.map((obj) => prepareObject(obj, theme))),
+      objects: await Promise.all(objects.map((obj) => prepareObject(obj, work.visualTheme))),
     },
   };
 }
@@ -144,7 +161,7 @@ export async function prepareWorkScenes(
   if (options.cache?.version === request.version && options.cache.cacheKey === cacheKey)
     return freeze(options.cache);
   // 此处解析的是上面从已校验的契约输入生成的 JSON；同时隔离调用方引用和未设值的可选字段。
-  const input: typeof request = JSON.parse(json);
+  const input: Omit<typeof request, 'work'> & { work: WorkDocument } = JSON.parse(json);
   for (const source of Object.values(input.mediaSources)) {
     if (
       ![
@@ -164,7 +181,7 @@ export async function prepareWorkScenes(
   );
   const assetKinds = new Map(input.work.assets.map((a) => [a.id, a.kind]));
   const clips = await Promise.all(
-    entries.map((entry) => prepareClip(entry, byId, input.work.visualTheme, assetKinds)),
+    entries.map((entry) => prepareClip(entry, byId, input.work, assetKinds)),
   );
   return freeze({
     version: input.version,

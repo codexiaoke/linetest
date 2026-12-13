@@ -44,11 +44,19 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
   expect(output.parse(outline)).toEqual({
     ...outline,
     cuts: [],
+    variables: [],
     pronunciationDict: [],
     pendingCardCount: 0,
   });
   const cuts = [{ id: 'short', title: '回顾', segmentCount: 2, totalDurationTicks: 30000 }];
-  const configured = { ...outline, cuts, audioMix, pronunciationDict: [rule], pendingCardCount: 1 };
+  const configured = {
+    ...outline,
+    cuts,
+    variables: [{ id: 'price', label: '售价', value: 199, clipIds: [clip.id] }],
+    audioMix,
+    pronunciationDict: [rule],
+    pendingCardCount: 1,
+  };
   expect(output.parse(configured)).toEqual(configured);
   for (const invalid of [
     { aspectRatio: '1:1' },

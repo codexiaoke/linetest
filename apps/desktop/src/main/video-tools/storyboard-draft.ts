@@ -16,7 +16,7 @@ import { createFileAtomic } from '../atomic-fs.js';
 import { availableAudioTrack } from '../audio-track-planning.js';
 import { synthesizeBgmPreset } from '../bgm-synth.js';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
-import { buildSceneTemplate } from '../scene-templates.js';
+import { buildSceneTemplate, buildWorkTemplate } from '../scene-templates.js';
 import { proposeMediaPlacement } from './media-placement.js';
 import { discardUnownedStagingFiles, nextStagingPath, type ToolContext } from './tool-context.js';
 
@@ -110,9 +110,11 @@ export async function proposeStoryboardDraftTool(
       let takeLabel = scene.title;
 
       if (scene.visual.kind === 'template') {
-        const { meta, code, defaultProps } = buildSceneTemplate(
+        const { meta, code, storedProps } = buildWorkTemplate(
           scene.visual.templateId,
           scene.visual.props,
+          work.variables,
+          scene.title,
         );
         const stagingPath = nextStagingPath(editor, `${meta.id}-${randomUUID().slice(0, 8)}.ts`);
         const transpiled = transpileCustomSceneSource(code, stagingPath, meta.runtime);
@@ -127,7 +129,7 @@ export async function proposeStoryboardDraftTool(
           path: stagingPath,
           runtime: meta.runtime,
           templateId: meta.id,
-          props: defaultProps,
+          props: storedProps,
         };
       } else if (scene.visual.kind === 'media') {
         const { assetId, sourceRange } = scene.visual;

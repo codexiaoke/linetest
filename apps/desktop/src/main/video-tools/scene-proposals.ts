@@ -4,6 +4,7 @@ import {
   SceneBranches,
   EditProposalSchema,
   isOverlayTemplateId,
+  hasVariableReference,
   isPrincipleTemplateId,
   SCENE_TEMPLATE_RUNTIME_VERSION,
   validatePrincipleTemplateProps,
@@ -21,7 +22,7 @@ import { workPath } from '../acp-policy.js';
 import { createFileAtomic } from '../atomic-fs.js';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { placeOverlays, placementSummary } from '../overlay-placement.js';
-import { buildSceneTemplate } from '../scene-templates.js';
+import { buildWorkTemplate } from '../scene-templates.js';
 import { auditWorkSceneTemplates } from '../template-versioning.js';
 import { planContainer } from './container-proposal.js';
 import { planHtmlScene } from './html-scene-proposal.js';
@@ -45,6 +46,7 @@ export async function proposeCustomSceneTool(
   let anchor: AnchorSpec | undefined;
   let anchorStartTick: number | undefined;
   let container: ReturnType<typeof planContainer> | undefined;
+  let storedProps: VideoToolInput<'propose_custom_scene'>['props'] | undefined;
   let resolvedTemplateId: SceneTemplateId | undefined;
   if (isTemplate) {
     const {
@@ -73,7 +75,16 @@ export async function proposeCustomSceneTool(
       // 显式起点保留为作品的基础区间，当前占位按真实词锚求值。
       anchorStartTick = resolved;
     }
-    const template = buildSceneTemplate(templateId, customProps);
+    const targetTitle = clipId
+      ? work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId)?.title
+      : input.clipTitle;
+    const template = buildWorkTemplate(
+      templateId,
+      customProps,
+      work.variables,
+      targetTitle || clipId || input.summary,
+    );
+    storedProps = template.storedProps;
     const { meta, code, defaultProps } = template;
     if ('layout' in template)
       container = planContainer(ctx, input, template.layout, anchorStartTick);
@@ -161,7 +172,7 @@ export async function proposeCustomSceneTool(
       path: stagingPath,
       runtime: p.runtime,
       ...(resolvedTemplateId !== undefined ? { templateId: resolvedTemplateId } : {}),
-      props: p.props,
+      props: storedProps ?? p.props,
     };
     const commands: ProposedCommand[] = [];
     if (container?.addTrack) commands.push({ type: 'add_track', track: container.addTrack });
@@ -198,7 +209,10 @@ export async function proposeCustomSceneTool(
           request,
         )
       : [];
-  if (placements[0]) p.props.placement = placements[0].placement;
+  if (placements[0]) {
+    p.props.placement = placements[0].placement;
+    if (storedProps) storedProps.placement = placements[0].placement;
+  }
   if (p.runtime === 'svg') {
     evaluateCustomScene(transpiled, {
       frameIndex: 0,
@@ -361,7 +375,7 @@ export function proposeRefreshSceneTemplatesTool(
       });
       continue;
     }
-    if (isPrincipleTemplateId(item.templateId)) {
+    if (isPrincipleTemplateId(item.templateId) && !hasVariableReference(item.payload.props)) {
       const checked = validatePrincipleTemplateProps(item.templateId, item.payload.props);
       if (!checked.ok) {
         skippedClips.push({
@@ -374,7 +388,12 @@ export function proposeRefreshSceneTemplatesTool(
         continue;
       }
     }
-    const { meta, code, defaultProps } = buildSceneTemplate(item.templateId, item.payload.props);
+    const { meta, code, storedProps } = buildWorkTemplate(
+      item.templateId,
+      item.payload.props,
+      work.variables,
+      item.clipTitle || item.clipId,
+    );
     let stagingPath = nextStagingPath(editor, `${meta.id}-${randomUUID().slice(0, 8)}.ts`);
     while (reservedPaths.has(stagingPath)) {
       stagingPath = nextStagingPath(editor, `${meta.id}-${randomUUID().slice(0, 8)}.ts`);
@@ -396,7 +415,7 @@ export function proposeRefreshSceneTemplatesTool(
       takeLabel: `${meta.label}（v${SCENE_TEMPLATE_RUNTIME_VERSION}）`,
       runtime: meta.runtime,
       code,
-      props: defaultProps,
+      props: storedProps,
       stagingPath,
     });
   }

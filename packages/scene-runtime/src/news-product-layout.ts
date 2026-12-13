@@ -4,12 +4,12 @@ import { clamp } from './math-sampling.js';
 import { computeSubtitleOccupiedBounds } from './subtitles.js';
 
 /** box 是含引线和脉冲的最大占用框，panel 是文字底板。坐标都相对整幅画面归一化。 */
-interface OverlayLayout {
+type OverlayLayout = {
   box: NormalizedRect;
   panel: NormalizedRect;
   quoteLines?: number;
   point?: { x: number; y: number };
-}
+};
 
 /** 输入通过模板契约校验的参数（含 placement），供宿主选位和物化源码共用。 */
 export function newsProductOverlayLayout(

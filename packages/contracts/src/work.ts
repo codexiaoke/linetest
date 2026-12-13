@@ -10,9 +10,19 @@ import {
 } from './composition.js';
 import { ClipPayloadSchema } from './payload.js';
 import { AssetRecordSchema, ClipReviewFlagSchema, ProvenanceSpecSchema } from './provenance.js';
-import { AnchorSpecSchema } from './scene.js';
+import { hasVariableReference, resolveTemplateProps, WorkVariableSchema } from './variables.js';
+import { AnchorSpecSchema, resolvePrimitiveObjects } from './scene.js';
 import { PronunciationRuleSchema } from './speech.js';
 import { AspectRatioSchema, RationalFpsSchema, TickRangeSchema, TickSchema } from './time.js';
+
+export {
+  clipVariableReferences,
+  hasVariableReference,
+  resolveTemplateProps,
+  WorkVariableSchema,
+  type WorkVariable,
+  VariableReferenceSchema,
+} from './variables.js';
 
 const color = z.string().regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i);
 
@@ -217,6 +227,8 @@ export const ProjectedWorkSchema = z
     visualTheme: WorkVisualThemeSchema,
     silentReadingCpm: SilentReadingCpmSchema.optional(),
     audioMix: WorkAudioMixConfigSchema.optional(),
+    /** 旧作品缺省无变量，不补写空表。 */
+    variables: z.array(WorkVariableSchema).refine(haveUniqueIds, '变量 ID 必须全片唯一').optional(),
     pronunciationDict: z.array(PronunciationRuleSchema).refine(haveUniqueIds).optional(),
     tracks: z.array(TrackSchema).refine(haveUniqueIds),
     cuts: z.array(WorkCutSchema).refine(haveUniqueIds).optional(),
@@ -255,6 +267,19 @@ export const ProjectedWorkSchema = z
     for (const clip of clips) {
       for (const take of clip.takes) {
         const payload = take.payload;
+        // 磁盘加载、导演制卡、待审投影和正式落盘均经过此处。未采用的候选也必须可随时切换。
+        try {
+          if (payload.kind === 'custom_scene')
+            resolveTemplateProps(payload.templateId, payload.props, work.variables);
+          if (payload.kind === 'primitive_scene' && hasVariableReference(payload.objects))
+            resolvePrimitiveObjects(payload.objects, work.variables);
+        } catch (error) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['tracks'],
+            message: `片段「${clip.title || clip.id}」（${clip.id}）候选「${take.label}」：${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
         if (
           (payload.kind === 'media' || payload.kind === 'narration') &&
           payload.assetId !== undefined &&

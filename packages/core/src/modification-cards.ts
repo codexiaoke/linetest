@@ -1,4 +1,7 @@
 import {
+  clipVariableReferences,
+  variableChangeSummary,
+  variableAffectedClips,
   EditProposalSchema,
   ModificationCardSchema,
   ProposedCommandSchema,
@@ -13,7 +16,12 @@ import {
   type WorkCut,
   type WorkDocument,
 } from '@linetest/contracts';
-import { commandLockConflicts, indirectLockConflicts, type LockConflict } from './command-locks.js';
+import {
+  commandLockConflicts,
+  indirectLockConflicts,
+  variableLockConflicts,
+  type LockConflict,
+} from './command-locks.js';
 import { executeProjectedCommand } from './command-executor.js';
 import { applyCommandToCopy } from './command-draft.js';
 import { describeCut } from './cuts.js';
@@ -78,6 +86,13 @@ export function assertCardRestoreLocks(
       if (targets.has(clip.id) && clip.locks.locked) throw new Error('定稿锁阻挡了撤销');
     }
   }
+  // 还原变量只改数据表，不产生片段写入；须另查接受后加上的定稿锁。
+  const values = new Map(next.variables?.map(({ id, value }) => [id, value]));
+  for (const variable of work.variables ?? []) {
+    if (values.get(variable.id) === variable.value) continue;
+    for (const { clipId } of variableLockConflicts(work, variable.id))
+      throw new Error('定稿锁阻挡了撤销，片段：' + (locateClip(work, clipId).clip.title || clipId));
+  }
   if (!indirectLockConflicts(work, next, true).next().done) throw new Error('定稿锁阻挡了撤销');
 }
 
@@ -132,12 +147,31 @@ function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTar
           : '删除精华版「' + baseCut?.title + '」';
       context.push({ commandIndex, cutSummary, baseCut });
     }
+    if (next && command.type === 'remove_variable')
+      context.push({
+        commandIndex,
+        variableLabel: draft.variables?.find((v) => v.id === command.variableId)?.label,
+      });
     if (next && command.type === 'remove_track')
       context.push({
         commandIndex,
         trackTitle: draft.tracks.find((t) => t.id === command.trackId)?.title,
       });
     if (next) draft = next;
+  }
+  // 同卡可以先建变量再加引用，计数以整卡执行后的片段为准，每个片段只列一次。
+  for (const [commandIndex, command] of proposal.commands.entries()) {
+    if (command.type !== 'set_variable') continue;
+    const locked = new Set(
+      conflicts.filter((c) => c.commandIndex === commandIndex).map((c) => c.clipId),
+    );
+    const affectedClips = draft.tracks
+      .flatMap((track) => track.clips)
+      .filter((clip) =>
+        Array.from(clipVariableReferences(clip)).some((ref) => ref.id === command.variable.id),
+      )
+      .map(({ id, title }) => ({ id, title, locked: locked.has(id) }));
+    context.push({ commandIndex, affectedClips });
   }
   for (const { item, clipId, removed } of losses) {
     const warning = lostAnchorWarning(draft, clipId, removed);
@@ -161,6 +195,14 @@ function refreshStatus(
 ): ModificationCard {
   const { conflicts, context } = inspectProposal(work, card, validateTargets);
   const status = conflicts.length ? 'blocked_by_lock' : 'pending';
+  const first = card.commands[0];
+  if (card.commands.length === 1 && first?.type === 'set_variable')
+    return {
+      ...card,
+      status,
+      summary: variableChangeSummary(first.variable, context[0]?.affectedClips ?? []),
+      commandContext: context,
+    };
   if (validateTargets && context.length) {
     for (const item of context) {
       if (item.baseText !== undefined) assertEditBaseText(card, item.commandIndex, item.baseText);
@@ -169,6 +211,15 @@ function refreshStatus(
     }
     const summary = card.commands.length === 1 ? context[0]?.cutSummary : undefined;
     return { ...card, status, commandContext: context, summary: summary ?? card.summary };
+  }
+  // 混合卡复核时只更新变量范围，改字命令的原文基线不能被当前作品覆盖。
+  if (context.some((item) => item.affectedClips)) {
+    const original = card.commandContext?.filter((item) => !item.affectedClips) ?? [];
+    return {
+      ...card,
+      status,
+      commandContext: [...original, ...context.filter((item) => item.affectedClips)],
+    };
   }
   return status === card.status ? card : { ...card, status };
 }
@@ -249,7 +300,13 @@ export function tuneModificationCard(
 function pendingProjection(work: WorkDocument, card: ModificationCard): ProjectedWork {
   const parsed = ModificationCardSchema.parse(card);
   if (parsed.undoOfCardId) throw new Error('撤销卡必须由宿主核对修改历史');
-  if (parsed.status !== 'pending') throw new Error('只有待审且未受定稿锁阻挡的卡可以执行');
+  if (parsed.status !== 'pending') {
+    const names = variableAffectedClips(parsed)
+      .filter((c) => c.locked)
+      .map((c) => c.title || c.id)
+      .join('、');
+    throw new Error('只有待审且未受定稿锁阻挡的卡可以执行' + (names ? '：' + names : ''));
+  }
   return project(work, parsed);
 }
 

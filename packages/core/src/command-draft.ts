@@ -1,4 +1,4 @@
-import { ProjectedWorkSchema, type WorkCommand } from '@linetest/contracts';
+import { clipVariableReferences, ProjectedWorkSchema, type WorkCommand } from '@linetest/contracts';
 import { moveClip, removeClip, splitClip } from './clip-placement.js';
 import { cropClipWindow, visibleRange } from './clip-window.js';
 import { assertCutBounds } from './cuts.js';
@@ -142,6 +142,27 @@ function applyCommand(work: ProjectedWork, cmd: WorkCommand): void {
     case 'set_audio_mix':
       work.audioMix = cmd.audioMix;
       return;
+    case 'set_variable': {
+      const variables = (work.variables ??= []);
+      if (variables.some((item) => item.id === cmd.variable.id))
+        replaceItem(variables, cmd.variable);
+      else variables.push(cmd.variable);
+      return;
+    }
+    case 'remove_variable': {
+      const variables = work.variables ?? [];
+      const variable = requireItem(variables, cmd.variableId);
+      for (const track of work.tracks) {
+        for (const clip of track.clips) {
+          if (Array.from(clipVariableReferences(clip)).some((ref) => ref.id === variable.id))
+            throw new Error(
+              `片段「${clip.title || clip.id}」仍在引用「${variable.label}」，不能删除`,
+            );
+        }
+      }
+      variables.splice(variables.indexOf(variable), 1);
+      return;
+    }
     case 'set_pronunciation_dict':
       work.pronunciationDict = cmd.rules;
       return;

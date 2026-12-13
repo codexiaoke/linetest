@@ -1,5 +1,6 @@
 import { isDeepStrictEqual as equal } from 'node:util';
 import {
+  clipVariableReferences,
   formatShortCardId,
   WorkDocumentSchema,
   type Clip,
@@ -44,6 +45,7 @@ function references(clip: Clip, targets: Set<string>) {
 /** 按接受前后实际差异记索引，包含补位、转场清理、归档等隐式变化。不复制作品或媒体。 */
 export function cardChange(before: WorkDocument, after: WorkDocument) {
   const ids = {
+    variables: changedIds(before.variables ?? [], after.variables ?? []),
     tracks: changedIds(before.tracks, after.tracks),
     assets: changedIds(before.assets, after.assets),
     transitions: changedIds(before.transitions, after.transitions),
@@ -64,6 +66,20 @@ export function cardChange(before: WorkDocument, after: WorkDocument) {
       if (!touched.has(clip.id)) continue;
       clips.add(clip.id);
       references(clip, depends);
+    }
+  }
+  // 仅新增或重写候选内容才引入变量依赖，平移、裁切已有片段不能阻止单独撤销改值。
+  if (clips.size) {
+    const previous = new Map(before.tracks.flatMap((t) => t.clips).map((c) => [c.id, c]));
+    for (const track of after.tracks) {
+      for (const clip of track.clips) {
+        if (!clips.has(clip.id)) continue;
+        const old = previous.get(clip.id);
+        const takes = clip.takes.filter(
+          (t) => !equal(t.payload, old?.takes.find((p) => p.id === t.id)?.payload),
+        );
+        for (const { id } of clipVariableReferences({ takes })) depends.add('variables:' + id);
+      }
     }
   }
   for (const work of [before, after]) {
@@ -190,6 +206,16 @@ function restoreChange(
     else delete next[key];
   }
   const { ids } = change;
+  if (ids.variables.size) {
+    const restored = restoreItems(
+      before.variables ?? [],
+      after.variables ?? [],
+      current.variables ?? [],
+      ids.variables,
+    );
+    if (restored.length || before.variables) next.variables = restored;
+    else delete next.variables;
+  }
   next.tracks = restoreItems(before.tracks, after.tracks, current.tracks, ids.tracks);
   next.annotations = restoreItems(
     before.annotations,

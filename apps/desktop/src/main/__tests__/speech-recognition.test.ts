@@ -1010,7 +1010,7 @@ describe('WorkbenchHostController alignVoice 统一识别服务接线', () => {
     );
   });
 
-  it('mcp 驱动下 align_voice_asr 走本地 MCP 生成待审修改卡并传递作品读音词典热词；传 pluginId 时保持走插件路径', async () => {
+  it('录音自动对齐走本地 MCP 生成待审修改卡并传递作品读音词典热词，显式插件调用独立', async () => {
     const dir = makeTempDir('lt-asr-host-');
     const logFile = join(dir, 'host-align.jsonl');
     const serverScript = writeFakeAsrMcpServer(dir, { mode: 'ok', logFile });
@@ -1061,11 +1061,12 @@ describe('WorkbenchHostController alignVoice 统一识别服务接线', () => {
           command: { type: 'add_clip', trackId: 'voice', clip },
         });
 
-        // 1. 不传 pluginId -> 走配置的本地 MCP 识别
         await host.dispatch({
-          type: 'align_voice_asr',
+          type: 'save_recorded_voice',
           clipId: clip.id,
-          detectSilences: false,
+          startTick: 0,
+          autoAlign: true,
+          wavBase64: wav.toString('base64'),
         });
         expect(pluginFetch).not.toHaveBeenCalled();
         const mcpCard = cards(host)[0];
@@ -1084,22 +1085,13 @@ describe('WorkbenchHostController alignVoice 统一识别服务接线', () => {
         expect(logged).toHaveLength(1);
         expect((logged[0]?.args as Record<string, unknown>)?.hotwords).toEqual(['Linetest']);
 
-        // 2. 显式传入 pluginId -> 保持走插件路径
-        await host.dispatch({
-          type: 'align_voice_asr',
-          clipId: clip.id,
-          pluginId: OPENAI_SPEECH_PLUGIN_ID,
-          detectSilences: false,
-        });
+        const words = await host.pluginHost.alignAudio(
+          { kind: 'audio', filename: 'test.wav', bytes: wav },
+          new AbortController().signal,
+          OPENAI_SPEECH_PLUGIN_ID,
+        );
         expect(pluginFetch).toHaveBeenCalledTimes(1);
-        expect(cards(host).at(-1)?.commands[0]).toMatchObject({
-          take: {
-            payload: {
-              text: '云端词',
-              words: [{ text: '云端词', startTick: 12_000, endTick: 48_000 }],
-            },
-          },
-        });
+        expect(words).toMatchObject([{ text: '云端词', startTick: 12000, endTick: 48000 }]);
       },
       {
         pluginFetch,

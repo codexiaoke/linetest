@@ -30,7 +30,7 @@ import { WorkRepository } from '../work-repository.js';
 import { basicDomain, coreDomain } from '../ports.js';
 import { SessionLog } from '../session-log.js';
 import { WorkEditor } from '../work-editor.js';
-import { withMediaWork, voiceClip, tone, currentWork } from './media-fixtures.js';
+import { acceptEdit, withMediaWork, voiceClip, tone, currentWork } from './media-fixtures.js';
 import { stagedIdentity } from '../scene-files.js';
 
 it('桌面偏好在临时配置目录原子替换，落盘后才广播', async () => {
@@ -382,8 +382,8 @@ it('配音等待中切换作品，取消旧任务且两部作品都不登记迟�
         command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试。') },
       });
       const generation = expect(
-        host.dispatch({ type: 'generate_tts', clipId: 'v' }),
-      ).rejects.toThrow('语音合成已取消');
+        acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v'] }),
+      ).rejects.toThrow('任务已取消');
       await vi.waitFor(() => expect(ttsSynthesizer).toHaveBeenCalledOnce());
       await host.dispatch({
         type: 'create_work',

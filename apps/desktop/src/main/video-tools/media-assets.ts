@@ -13,7 +13,7 @@ import {
 import type { PluginMedia } from '@linetest/plugin-sdk';
 import { ingestGeneratedMedia } from '../asset-ingest.js';
 import { encodeInspectionImage } from '../offscreen-renderer.js';
-import type { ToolContext } from './tool-context.js';
+import { directorAssetPath, type ToolContext } from './tool-context.js';
 import { proposeMediaPlacement } from './media-placement.js';
 
 /** 经插件拉取或生成媒体，统一归档登记后按需生成入轨修改卡。 */
@@ -69,7 +69,13 @@ export async function importOrGenerateMediaTool(
   request.throwIfAborted();
 
   const currentWork = editor.repo.work;
-  const ingested = await ingestGeneratedMedia(editor.repo.directory, currentWork, media);
+  const ingested = await ingestGeneratedMedia(
+    editor.repo.directory,
+    currentWork,
+    media,
+    undefined,
+    request,
+  );
   try {
     request.throwIfAborted();
     if (editor.repo.work !== currentWork) throw new Error('素材归档期间作品已修改，请重试');
@@ -184,7 +190,7 @@ export async function importOrGenerateMediaTool(
       ? await proposeMediaPlacement({ ...ctx, work: editor.repo.work }, proposal, { disabledZooms })
       : {};
     const deduplicated = ingested.commands.length === 0;
-    const archivedPath = ingested.asset.location.path;
+    const location = directorAssetPath(ingested.asset);
 
     if (isGenerate) {
       const fallbackMime = /\.jpe?g$/i.test(media.filename) ? 'image/jpeg' : 'image/png';
@@ -193,7 +199,7 @@ export async function importOrGenerateMediaTool(
         : await encodeInspectionImage(media.bytes, 640, fallbackMime);
       return MediaBranches.generate.output.parse({
         assetId: ingested.asset.id,
-        path: archivedPath,
+        ...location,
         deduplicated,
         thumbnail,
         ...placement,
@@ -202,7 +208,7 @@ export async function importOrGenerateMediaTool(
     return MediaBranches.plugin.output.parse({
       assetId: ingested.asset.id,
       kind: ingested.asset.kind,
-      path: archivedPath,
+      ...location,
       ...(ingested.asset.durationTicks !== undefined
         ? { durationTicks: ingested.asset.durationTicks }
         : {}),

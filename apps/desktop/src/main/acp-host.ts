@@ -501,7 +501,7 @@ export class AcpHostManager {
         throw new Error('未配置模型 Key，请前往「设置 → AI 导演」');
       this.resolvedAgent = agent.spec;
       const pluginTools = host.pluginTools?.() ?? [];
-      this.bridge = new ToolBridgeServer(host.tool, pluginTools);
+      this.bridge = new ToolBridgeServer(host.tool, pluginTools, () => this.promptAbort?.signal);
       await (this.listening = this.bridge.listen());
       this.lifetime.signal.throwIfAborted();
       const mcp = {
@@ -832,7 +832,8 @@ export class AcpHostManager {
           for (const id of this.nativeWrites.keys()) this.finishNative(id);
       } finally {
         this.prompting = false;
-        this.promptAbort = undefined;
+        // 停止后仍可能有旧回合的工具请求在途，下一轮开始前继续拒绝这些迟到调用。
+        if (!turnAbort.signal.aborted) this.promptAbort = undefined;
         this.selection = undefined;
         this.host.log.setPrompting(false);
         this.sendNextReply();
@@ -842,6 +843,9 @@ export class AcpHostManager {
   /** 停止当前进行中的生成回合：向 ACP 发送标准 session/cancel 通知并解除挂起确认。 */
   async cancelPrompt(): Promise<void> {
     if (!this.prompting) return;
+    // 本地任务不依赖适配器处理通知；等待写入期间新回合可能已接管会话。
+    this.promptAbort?.abort(new Error('用户已取消本轮生成'));
+    this.interactions.close();
     if (this.connection && this.sessionId) {
       try {
         await this.connection.agent.notify('session/cancel', { sessionId: this.sessionId });
@@ -849,8 +853,6 @@ export class AcpHostManager {
         // 适配器已关闭或拒绝取消通知时仍需立即解除本地等待。
       }
     }
-    this.interactions.close();
-    this.promptAbort?.abort(new Error('用户已取消本轮生成'));
   }
   async configure(id: string, value: string) {
     this.lifetime.signal.throwIfAborted();

@@ -31,7 +31,7 @@ function makeClip(id: string, payload: unknown, startTick = 0, endTick = 120_000
 }
 
 describe('竖屏帧级排版采样与 portraitWarnings 对齐', () => {
-  it('auto_reflow_portrait 合并帧级重叠告警至工作台快照 portraitWarnings', async () => {
+  it('竖屏排版采样报告跨轨重叠的元素', async () => {
     const root = temporary();
     const workDir = join(root, 'work');
     const host = new WorkbenchHostController({
@@ -51,7 +51,7 @@ describe('竖屏帧级排版采样与 portraitWarnings 对齐', () => {
       if (!mainId || !overlayId) throw new Error('缺少主画面或叠加轨道');
 
       // 主画与叠加轨同时放两张居中的原语卡片：core 静态 planPortraitReflow 看不到跨轨前景遮挡，
-      // 主进程帧级排版采样应检出 overlap 并合并进快照 portraitWarnings。
+      // 主进程帧级排版采样应检出 overlap 并点名两张卡片。
       await host.dispatch({
         type: 'commands',
         commands: [
@@ -95,8 +95,12 @@ describe('竖屏帧级排版采样与 portraitWarnings 对齐', () => {
         ],
       });
 
-      await host.dispatch({ type: 'auto_reflow_portrait' });
-      const warnings = host.getSnapshot().portraitWarnings;
+      const view = host.getSnapshot().view;
+      if (view.status !== 'base') throw Error('缺少作品');
+      const warnings = await samplePortraitLayoutWarnings(
+        WorkDocumentSchema.parse(view.work),
+        workDir,
+      );
       expect(warnings).toContainEqual(
         expect.objectContaining({
           reason: 'overlap',

@@ -24,7 +24,7 @@ import {
 } from '../speech-gateway.js';
 import { OPENAI_SPEECH_PLUGIN_ID } from '../plugin-host.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
-import { tone, voiceClip } from './media-fixtures.js';
+import { acceptEdit, tone, voiceClip } from './media-fixtures.js';
 
 const roots: string[] = [];
 
@@ -408,13 +408,13 @@ describe('旧版 plugins.mcp_speech 自动迁移与配音入口统一', () => {
         expect.any(AbortSignal),
       );
 
-      // 作品内 generate_tts 只走配置档。
+      // 作品内 导演配音 只走配置档。
       await host1.dispatch({ type: 'create_work', title: '迁移配音测试', directory: workDir });
       await host1.dispatch({
         type: 'command',
         command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v1', '迁移测试。') },
       });
-      await host1.dispatch({ type: 'generate_tts', clipId: 'v1' });
+      await acceptEdit(host1, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] });
       expect(mcpSynthesizer).toHaveBeenCalledTimes(2);
     } finally {
       await host1.close();

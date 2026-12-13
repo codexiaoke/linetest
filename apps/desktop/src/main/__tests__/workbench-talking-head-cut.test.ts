@@ -1,13 +1,13 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { EditProposalSchema } from '@linetest/contracts';
-import { WorkEditor } from '../work-editor.js';
+import { AutoEditBranches } from '@linetest/contracts';
+
 import type { WorkbenchHostController } from '../workbench-controller.js';
 import { SpeechRecognitionService } from '../speech-recognition.js';
 import * as voice from '../voice-extract.js';
 import { analysisGate, makeAnalysisVideo, testFfmpeg } from './asset-analysis-fixtures.js';
-import { withMediaWork, currentWork } from './media-fixtures.js';
+import { callDirector, withMediaWork, currentWork } from './media-fixtures.js';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -58,26 +58,27 @@ async function importInterview(host: WorkbenchHostController, root: string) {
 }
 
 it.skipIf(!testFfmpeg)(
-  '预览仅返回逐句标记与统计，生成一次归档与声画对齐，定稿冲突整批拒绝',
+  '导演精剪返回统计，接受后一次归档与声画对齐，定稿冲突整批拒绝',
   async () => {
     await withMediaWork(async (host, directory, root) => {
       const assetId = await importInterview(host, root);
-      const preview = await host.previewTalkingHeadCut(assetId);
+      const before = currentWork(host);
+      const input = { kind: 'talking_head_cut', summary: '精剪', assetId, subtitleStyle: 'cinema' };
+      const preview = AutoEditBranches.talking_head_cut.output.parse(
+        await callDirector(host, 'propose_auto_edit', input),
+      );
       expect(preview).toMatchObject({
         keptSegmentCount: 2,
         removedFillerCount: 1,
         removedPauseCount: 1,
         wordLevelAvailable: true,
       });
-      expect(preview.sentences[0]?.removedRanges.map((r) => r.reason)).toEqual(['filler', 'pause']);
       expect(JSON.stringify(preview)).not.toContain(root);
-      expect(preview).not.toHaveProperty('keptSegments');
-      expect(
-        await host.previewTalkingHeadCut(assetId, { selectedSegmentIndices: [] }),
-      ).toMatchObject({ keptSegmentCount: 0, editedDurationTicks: 0 });
-      await expect(host.previewTalkingHeadCut('missing')).rejects.toThrow('登记的视频');
-      const before = currentWork(host);
-      await host.dispatch({ type: 'apply_talking_head_cut', assetId, subtitleStyle: 'cinema' });
+      await expect(
+        callDirector(host, 'propose_auto_edit', { ...input, assetId: 'missing' }),
+      ).rejects.toThrow('登记的视频');
+      expect(currentWork(host)).toEqual(before);
+      await host.dispatch({ type: 'review_card', cardId: preview.card.cardId, action: 'accept' });
       const after = currentWork(host);
       const extracted = after.assets.find((a) => a.kind === 'audio');
       expect(extracted?.location.path).toMatch(/^assets\/voice-extract-[a-f0-9]+\.wav$/);
@@ -109,7 +110,7 @@ it.skipIf(!testFfmpeg)(
       await host.dispatch({ type: 'command', command: { type: 'lock_clip', clipId: first.id } });
       const locked = currentWork(host);
       await expect(
-        host.dispatch({ type: 'apply_talking_head_cut', assetId, startTick: 0 }),
+        callDirector(host, 'propose_auto_edit', { ...input, startTick: 0 }),
       ).rejects.toThrow('定稿');
       expect(currentWork(host)).toEqual(locked);
     });
@@ -132,12 +133,16 @@ it.skipIf(!testFfmpeg).each(['并发修改', '取消'] as const)(
         return result;
       });
       const pending = expect(
-        host.dispatch({ type: 'apply_talking_head_cut', assetId }),
-      ).rejects.toThrow(action === '取消' ? '取消' : '作品已修改');
+        callDirector(host, 'propose_auto_edit', {
+          kind: 'talking_head_cut',
+          summary: '精剪',
+          assetId,
+        }),
+      ).rejects.toThrow(action === '取消' ? '取消' : '作品已变化');
       await started.promise;
       try {
         if (action === '取消') {
-          const job = host.getSnapshot().jobs.find((j) => j.title === '生成口播粗剪');
+          const job = host.getSnapshot().jobs.find((j) => j.title === '抽取口播原声');
           if (!job) throw Error('缺少粗剪任务');
           await host.dispatch({ type: 'cancel_job', jobId: job.id });
         } else
@@ -154,45 +159,6 @@ it.skipIf(!testFfmpeg).each(['并发修改', '取消'] as const)(
         readdirSync(join(directory, 'assets')).filter((p) => p.startsWith('voice-extract-')),
       ).toEqual([]);
     });
-  },
-  25000,
-);
-
-it.skipIf(!testFfmpeg)(
-  '抽取中进入修改卡试看时不提交，试看内直接请求在入队前拒绝',
-  async () => {
-    let editor: WorkEditor | undefined;
-    await withMediaWork(
-      async (host, directory, root) => {
-        const assetId = await importInterview(host, root);
-        if (!editor) throw Error('缺少作品编辑器');
-        const before = currentWork(host);
-        const card = editor.propose(
-          EditProposalSchema.parse({
-            summary: '切换画幅',
-            commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
-          }),
-          { requireReview: true },
-        );
-        const extract = voice.extractVideoVoice;
-        const spy = vi.spyOn(voice, 'extractVideoVoice').mockImplementation(async (...args) => {
-          const extracted = await extract(...args);
-          await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'preview' });
-          return extracted;
-        });
-        const cut = { type: 'apply_talking_head_cut', assetId };
-        await expect(host.dispatch(cut)).rejects.toThrow('退出试看');
-        await expect(host.dispatch(cut)).rejects.toThrow('退出试看');
-        expect(spy).toHaveBeenCalledTimes(1);
-        expect(host.getSnapshot().view.status).toBe('preview');
-        await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'end_preview' });
-        expect(currentWork(host)).toEqual(before);
-        expect(
-          readdirSync(join(directory, 'assets')).some((p) => p.startsWith('voice-extract-')),
-        ).toBe(false);
-      },
-      { createWorkEditor: (...args) => (editor = new WorkEditor(...args)) },
-    );
   },
   25000,
 );

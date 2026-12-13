@@ -10,8 +10,6 @@ import {
   workKey,
   AssetReaderContext,
   AssetUnderstandingContext,
-  TalkingHeadPreviewContext,
-  VlogMontagePreviewContext,
   AssetCache,
   AudioPreviewBridge,
   AudioPreviewBridgeContext,
@@ -146,28 +144,21 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
             <SceneBridgeContext.Provider value={sceneBridge}>
               <AssetReaderContext.Provider value={cache}>
                 <AssetUnderstandingContext.Provider value={bridge.readAssetUnderstanding}>
-                  <TalkingHeadPreviewContext.Provider value={bridge.previewTalkingHeadCut}>
-                    <VlogMontagePreviewContext.Provider value={bridge.previewVlogMontage}>
-                      <WorkbenchRoot snapshot={snapshot} hud={hud}>
-                        {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
-                        {!hud &&
-                          (snapshot ? (
-                            <AppRouter
-                              session={session}
-                              snapshot={snapshot}
-                              send={send}
-                              report={report}
-                            />
-                          ) : (
-                            <StartupSplash
-                              error={error}
-                              onReload={() => window.location.reload()}
-                            />
-                          ))}
-                        <ErrorBanner />
-                      </WorkbenchRoot>
-                    </VlogMontagePreviewContext.Provider>
-                  </TalkingHeadPreviewContext.Provider>
+                  <WorkbenchRoot snapshot={snapshot} hud={hud}>
+                    {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
+                    {!hud &&
+                      (snapshot ? (
+                        <AppRouter
+                          session={session}
+                          snapshot={snapshot}
+                          send={send}
+                          report={report}
+                        />
+                      ) : (
+                        <StartupSplash error={error} onReload={() => window.location.reload()} />
+                      ))}
+                    <ErrorBanner />
+                  </WorkbenchRoot>
                 </AssetUnderstandingContext.Provider>
               </AssetReaderContext.Provider>
             </SceneBridgeContext.Provider>

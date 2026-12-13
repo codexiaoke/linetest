@@ -70,6 +70,7 @@ export async function inspectStoryboardTool(
         editor.repo.directory,
         preview?.stagedSources,
       );
+      signal.throwIfAborted();
       const sheetImage = inspected.contactSheet ?? inspected.frames[0]?.image;
       const previewPath = sheetImage
         ? writeAgentPreviewImage(editor.repo.directory, mode, sheetImage)

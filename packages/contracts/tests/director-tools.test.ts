@@ -58,6 +58,21 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
     expect(output.safeParse({ ...outline, ...invalid }).success).toBe(false);
 });
 
+it('导演清单只接受归档相对路径或标明外部的文件名，拒绝本地文件 URL', () => {
+  const record = AssetInventory.output.shape.assets.element;
+  const external = { kind: 'external', path: '原片.mp4', external: true };
+  expect(record.parse({ ...asset, location: external }).location).toEqual(external);
+  for (const path of ['/Users/test/原片.mp4', 'C:\\Users\\test\\原片.mp4', 'assets/原片.mp4']) {
+    expect(record.safeParse({ ...asset, location: { ...external, path } }).success).toBe(false);
+  }
+  expect(
+    record.safeParse({ ...asset, location: { kind: 'external', path: '原片.mp4' } }).success,
+  ).toBe(false);
+  expect(record.safeParse({ ...asset, sourceUrl: 'file:///Users/test/原片.mp4' }).success).toBe(
+    false,
+  );
+});
+
 it('素材列表默认返回空配置档清单，已配置时仅接受严格脱敏的摘要', () => {
   const { output } = AssetInventory;
   const legacy = {

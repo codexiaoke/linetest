@@ -16,7 +16,7 @@ import {
   type CaptureRunner,
   type CaptureTarget,
 } from '../mac-capture-runner.js';
-import { currentWork, withMediaWork } from './media-fixtures.js';
+import { acceptEdit, callDirector, currentWork, withMediaWork } from './media-fixtures.js';
 
 const start = { type: 'start_capture', countdownSeconds: 0, windowId: 12, windowTitle: '示例窗口' };
 const stop = { type: 'stop_capture', autoZoom: true };
@@ -166,11 +166,11 @@ it('按原片时间拆段补位，保留源区间、光标和原片，裁剪一�
         clip = before.tracks[0]?.clips[0],
         asset = before.assets[0];
       if (!clip || !asset) throw Error('缺少录制片段');
-      const trim = { type: 'trim_capture_idles', clipId: clip.id };
+      const trim = { kind: 'trim_capture_idles', clipId: clip.id };
       await host.dispatch({ type: 'command', command: { type: 'lock_clip', clipId: clip.id } });
-      await expect(host.dispatch(trim)).rejects.toThrow('定稿锁');
+      await expect(acceptEdit(host, 'propose_auto_edit', trim)).rejects.toThrow('定稿锁');
       await host.dispatch({ type: 'undo' });
-      await host.dispatch(trim);
+      await acceptEdit(host, 'propose_auto_edit', trim);
       expect(host.getSnapshot().undoCount).toBe(2);
       const clips = currentWork(host).tracks[0]?.clips ?? [];
       expect(clips.map((c) => c.range)).toEqual([
@@ -186,7 +186,9 @@ it('按原片时间拆段补位，保留源区间、光标和原片，裁剪一�
       expect(clips.every((c) => c.effects.some((e) => e.kind === 'cursor'))).toBe(true);
       const middle = clips[1];
       if (!middle) throw Error('缺少中段');
-      await host.dispatch({ ...trim, clipId: middle.id });
+      await expect(
+        callDirector(host, 'propose_auto_edit', { ...trim, clipId: middle.id }),
+      ).rejects.toThrow('没有可裁剪');
       expect(host.getSnapshot().undoCount).toBe(2);
       expect(readFileSync(f.paths().output)).toEqual(video);
       await host.dispatch({ type: 'undo' });

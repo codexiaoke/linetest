@@ -199,7 +199,6 @@ function createLocalMediaLibraryPlugin(rawSettings: Settings | undefined): Media
     limit: z.number().int().min(1).max(50).default(20),
   });
   const searchOutput = z.strictObject({
-    libraryDir: z.string(),
     items: z.array(
       z.strictObject({
         id: z.string(),
@@ -224,7 +223,6 @@ function createLocalMediaLibraryPlugin(rawSettings: Settings | undefined): Media
           const { query, limit } = searchInput.parse(input);
           const items = (await plugin.search(query, signal)).slice(0, limit);
           return {
-            libraryDir,
             items: items.map(({ id, title, kind }) => ({ id, title, kind })),
           };
         },

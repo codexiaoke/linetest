@@ -13,7 +13,7 @@ import {
   PluginHost,
 } from '../plugin-host.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
-import { tone, voiceClip } from './media-fixtures.js';
+import { acceptEdit, tone, voiceClip } from './media-fixtures.js';
 
 const roots: string[] = [];
 function tempDir() {
@@ -117,6 +117,7 @@ it('PluginHost 实例化语音与素材库插件，密钥严禁进入快照摘�
     { query: 'arch' },
     { signal: new AbortController().signal },
   )) as { items: { id: string; title: string }[] };
+  expect(JSON.stringify(found)).not.toContain(library);
   expect(found.items).toEqual([{ id: 'diagrams/arch.png', title: 'arch.png', kind: 'image' }]);
 
   const media = host.activeMediaSource();
@@ -458,19 +459,25 @@ it('经桌面请求 configure_plugin 持久化 ASR 语音插件配置，密钥�
       },
     });
     // 未配置语音配置档时配音回退系统朗读，不再误走 plugins.openai_speech。
-    await host.dispatch({ type: 'generate_tts', clipId: 'v1' });
+    await acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] });
     expect(saySynthesizer).toHaveBeenCalledTimes(1);
     expect(pluginFetch).not.toHaveBeenCalled();
 
     // 而口播词级对齐仍由 openai_speech 插件正常驱动。
-    await host.dispatch({ type: 'align_voice_asr', clipId: 'v1' });
+    await host.dispatch({
+      type: 'save_recorded_voice',
+      clipId: 'v1',
+      startTick: 0,
+      wavBase64: wavBytes.toString('base64'),
+      autoAlign: true,
+    });
     expect(pluginFetch).toHaveBeenCalledTimes(1);
   } finally {
     await host.close();
   }
 });
 
-it('本地 stdio MCP 语音配置档完成握手、复用长驻进程并驱动 generate_tts 生成配音', async () => {
+it('本地 stdio MCP 语音配置档完成握手、复用长驻进程并驱动 导演配音 生成配音', async () => {
   const root = tempDir();
   const workDir = join(root, 'work');
   const config = new AppConfigStore(join(root, 'cfg'));
@@ -556,7 +563,7 @@ rl.on('line', (line) => {
       type: 'command',
       command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v1', '第一句。第二句。') },
     });
-    await host.dispatch({ type: 'generate_tts', clipId: 'v1' });
+    await acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] });
 
     const { readFileSync } = await import('node:fs');
     const lines = readFileSync(callLog, 'utf8').trim().split('\n');

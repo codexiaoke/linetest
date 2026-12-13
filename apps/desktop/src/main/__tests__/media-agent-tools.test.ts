@@ -1,4 +1,5 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { ingestAsset } from '../asset-ingest.js';
+import { writeFileSync, existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -131,6 +132,7 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
     expect(first.deduplicated).toBe(false);
     expect(first.card).toBeUndefined();
     expect(first.path.startsWith('assets/generated/')).toBe(true);
+    expect(first).not.toHaveProperty('external');
     expect(existsSync(join(dir, first.path))).toBe(true);
 
     // 2. 同内容再次引入自动按 SHA-256 去重，同时指定入轨生成修改卡
@@ -243,4 +245,55 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
     ).rejects.toThrow('不能插入音频或人声轨');
     expect(generatePluginImage).not.toHaveBeenCalled();
   });
+});
+
+it('外部原件去重后素材清单、插件导入、生图和导出预检只显示文件名，磁盘登记保持原样', async () => {
+  const { dir, editor, queue, repo } = createTempWork();
+  const root = mkdtempSync(join(tmpdir(), 'lt private user-'));
+  tempDirs.push(root);
+  const path = join(root, '原始 图片.png');
+  writeFileSync(path, TINY_PNG);
+  const { asset, commands } = await ingestAsset(dir, repo.work, path, {
+    type: 'import_asset',
+    insertAtTick: 0,
+    trackId: 'overlay',
+  });
+  editor.command(commands);
+  const location = { path: '原始 图片.png', external: true };
+  const signal = new AbortController().signal;
+  const inventory = await videoTool(
+    editor,
+    queue,
+    dummyInspector,
+    'get_work_outline',
+    { includeAssets: true },
+    signal,
+  );
+  expect(inventory).toMatchObject({
+    inventory: { assets: [{ location: { kind: 'external', ...location } }] },
+  });
+  const media = async () => ({ kind: 'image' as const, filename: 'copy.png', bytes: TINY_PNG });
+  for (const input of [
+    { source: 'generate', prompt: '合成测试' },
+    { source: 'plugin', pluginId: 'test', itemId: 'photo' },
+  ]) {
+    const output = await videoTool(editor, queue, dummyInspector, 'add_media', input, signal, {
+      fetchPluginMedia: media,
+      generatePluginImage: media,
+      encodeThumbnail: async () => ({ mimeType: 'image/png', data: TINY_PNG.toString('base64') }),
+    });
+    expect(output).toMatchObject({ assetId: asset.id, deduplicated: true, ...location });
+    expect(JSON.stringify(output)).not.toContain(root);
+  }
+  const preflight = () =>
+    videoTool(editor, queue, dummyInspector, 'export', { kind: 'preflight' }, signal);
+  expect(await preflight()).toMatchObject({
+    issues: [{ message: '素材尚未确认授权：原始 图片.png' }],
+  });
+  rmSync(path);
+  await expect(
+    videoTool(editor, queue, dummyInspector, 'export', { kind: 'video' }, signal),
+  ).rejects.toThrow(/素材文件缺失：原始 图片.png$/);
+  expect(JSON.stringify([inventory, await preflight()])).not.toContain(root);
+  expect(repo.work.assets[0]?.location).toEqual(asset.location);
 });

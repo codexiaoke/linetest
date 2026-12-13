@@ -12,7 +12,7 @@ import { compileCustomSceneModule, computeSubtitleOccupiedBounds } from '@linete
 import { expect, it } from 'vitest';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { buildSceneTemplate } from '../scene-templates.js';
-import { currentWork, withMediaWork } from './media-fixtures.js';
+import { acceptEdit, currentWork, withTemplateWork } from './media-fixtures.js';
 
 const callout = {
   title: '四个关键步骤',
@@ -561,10 +561,16 @@ it('各要点可随片段进度、默认节奏或同时亮出', () => {
   expect(all(10).texts).toContain('第四条');
 });
 
-it('桌面端缺省投放叠加轨，缺轨后回退主画轨', async () => {
-  await withMediaWork(async (host) => {
+it('导演模板卡可指定叠加轨，缺轨后使用主画轨', async () => {
+  await withTemplateWork(async (host) => {
     const insert = (templateId: OverlayTemplateId) =>
-      host.dispatch({ type: 'insert_scene_template', templateId, startTick: 0 });
+      acceptEdit(host, 'propose_scene', {
+        kind: 'template',
+        summary: '包装',
+        templateId,
+        startTick: 0,
+        trackId: currentWork(host).tracks.find((t) => t.kind === 'overlay')?.id,
+      });
 
     const overlay = currentWork(host).tracks.find((t) => t.kind === 'overlay');
     if (!overlay) throw new Error('缺少叠加轨');

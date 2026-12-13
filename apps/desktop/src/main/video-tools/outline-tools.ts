@@ -8,7 +8,7 @@ import {
 import { captureEventsForPath } from '../capture-events.js';
 import { builtInDirectorSkills } from '../skills-loader.js';
 import { readSceneSource } from './scene-source-reader.js';
-import type { ToolContext } from './tool-context.js';
+import { directorAssetPath, type ToolContext } from './tool-context.js';
 
 /** 生成片段当前采用候选的极简内容摘要（不超过 48 字），供大纲一次看全片。 */
 function clipOutlinePreview(payload: ClipPayload | undefined): string | undefined {
@@ -111,16 +111,19 @@ function assetInventory(ctx: ToolContext) {
   return AssetInventory.output.parse({
     assets: work.assets.map((asset) => {
       const state = services.analysis?.status(asset.id);
-      return state
-        ? {
-            ...asset,
-            analysis: {
-              status: state.status,
-              shotCount: state.shotCount,
-              transcriptStatus: state.transcriptStatus,
-            },
-          }
-        : asset;
+      const { location, sourceUrl, ...record } = asset;
+      return {
+        ...record,
+        location: { kind: location.kind, ...directorAssetPath(asset) },
+        ...(sourceUrl && /^https?:\/\//i.test(sourceUrl) && { sourceUrl }),
+        ...(state && {
+          analysis: {
+            status: state.status,
+            shotCount: state.shotCount,
+            transcriptStatus: state.transcriptStatus,
+          },
+        }),
+      };
     }),
     speechEngine,
     speechProfiles: speech?.profiles ?? [],

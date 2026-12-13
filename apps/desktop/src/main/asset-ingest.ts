@@ -100,7 +100,7 @@ export async function readAssetBytes(directory: string, asset: AssetRecord, sign
   }
 }
 
-async function probeDuration(path: string) {
+async function probeDuration(path: string, signal?: AbortSignal) {
   if (extname(path).toLowerCase() === '.wav') {
     try {
       return wavFileDuration(path);
@@ -130,11 +130,12 @@ async function probeDuration(path: string) {
         'default=nw=1:nk=1',
         path,
       ],
-      { env: probe.env, timeout: 5000, killSignal: 'SIGKILL' },
+      { env: probe.env, timeout: 5000, killSignal: 'SIGKILL', signal },
     );
     const ticks = Math.round(Number(stdout.trim()) * TICKS_PER_SECOND);
     if (Number.isSafeInteger(ticks) && ticks > 0) return ticks;
   } catch {
+    signal?.throwIfAborted();
     /* 本机没有合规探测器或容器不支持时仍可登记。 */
   }
   return undefined;
@@ -142,14 +143,13 @@ async function probeDuration(path: string) {
 
 async function fileDigestWithIdentity(
   path: string,
+  signal?: AbortSignal,
 ): Promise<{ digest: string; identity?: FileIdentity }> {
   const file = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
     const statBefore = await file.stat({ bigint: true });
     if (!statBefore.isFile()) throw new Error('只能导入普通文件');
-    const hash = createHash('sha256');
-    for await (const bytes of file.createReadStream({ autoClose: false })) hash.update(bytes);
-    const digest = hash.digest('hex');
+    const digest = await hashFileHandle(file, signal);
     const statAfter = await file.stat({ bigint: true });
     const before: FileIdentity = {
       dev: statBefore.dev,
@@ -172,15 +172,21 @@ async function fileDigestWithIdentity(
 }
 
 /** 对已由调用方定位的普通媒体流式计算 SHA-256，避免整段视频驻留内存。 */
-export async function fileDigest(path: string) {
-  return (await fileDigestWithIdentity(path)).digest;
+export async function fileDigest(path: string, signal?: AbortSignal) {
+  return (await fileDigestWithIdentity(path, signal)).digest;
 }
 
-async function hasOriginal(directory: string, asset: AssetRecord, selected: string) {
+async function hasOriginal(
+  directory: string,
+  asset: AssetRecord,
+  selected: string,
+  signal?: AbortSignal,
+) {
   try {
     const path = registeredMediaPath(directory, asset);
-    return path === selected || (await fileDigest(path)) === asset.sha256;
+    return path === selected || (await fileDigest(path, signal)) === asset.sha256;
   } catch {
+    signal?.throwIfAborted();
     return false;
   }
 }
@@ -191,10 +197,11 @@ export async function ingestAsset(
   work: WorkDocument,
   filePath: string,
   request: Extract<DesktopRequest, { type: 'import_asset' }>,
+  signal?: AbortSignal,
 ) {
   const file = realpathSync.native(filePath);
   const mime = requireMediaMime(file);
-  const { digest: sha256, identity: fileIdentity } = await fileDigestWithIdentity(file);
+  const { digest: sha256, identity: fileIdentity } = await fileDigestWithIdentity(file, signal);
   const existing = work.assets.find((asset) => asset.sha256 === sha256);
   const topKind = mime.split('/')[0];
   const mediaKind: AssetRecord['kind'] | undefined =
@@ -206,12 +213,14 @@ export async function ingestAsset(
   if (!mediaKind) throw new Error('不支持此媒体类型');
   const durationTicks =
     existing?.durationTicks ??
-    (mediaKind === 'image' || mediaKind === 'model_3d' ? undefined : await probeDuration(file));
+    (mediaKind === 'image' || mediaKind === 'model_3d'
+      ? undefined
+      : await probeDuration(file, signal));
   const commands: WorkCommand[] = [];
   let asset = existing;
   let pointsToImportedFile: boolean;
   // 正常重复导入保持原登记。若原件已丢失或换成其他内容，用户选中的同指纹文件可恢复所有旧引用。
-  if (!asset || !(await hasOriginal(directory, asset, file))) {
+  if (!asset || !(await hasOriginal(directory, asset, file, signal))) {
     // 导入文件与作品目录两侧均须先经 realpathSync.native 规范化再求相对路径；
     // 若作品目录路径经过符号链接（如 macOS 下 /var -> /private/var）而未规范化，
     // relative 会得到跨根的 ../ 路径，导致作品内 assets/ 下的素材被误判为外部素材。
@@ -263,6 +272,7 @@ export async function ingestGeneratedMedia(
   work: WorkDocument,
   media: PluginMedia,
   origin?: Pick<AssetRecord, 'licenseStatus' | 'durationTicks'>,
+  signal?: AbortSignal,
 ) {
   const ext = extname(media.filename).toLowerCase();
   if (!media.bytes.length || requireMediaMime(media.filename).split('/')[0] !== media.kind)
@@ -275,13 +285,20 @@ export async function ingestGeneratedMedia(
   };
   try {
     if (existsSync(file)) {
-      if ((await fileDigest(file)) !== digest) throw new Error('生成素材归档的内容指纹不符');
+      if ((await fileDigest(file, signal)) !== digest)
+        throw new Error('生成素材归档的内容指纹不符');
     } else {
       mkdirSync(dirname(file), { recursive: true });
       createFileAtomic(file, media.bytes);
       created = true;
     }
-    const { asset, commands } = await ingestAsset(directory, work, file, { type: 'import_asset' });
+    const { asset, commands } = await ingestAsset(
+      directory,
+      work,
+      file,
+      { type: 'import_asset' },
+      signal,
+    );
     if (asset.kind !== media.kind) throw new Error('生成素材指纹与已登记类型冲突');
     const entry = commands[0];
     if (entry?.type === 'register_asset' && origin) {

@@ -1,3 +1,4 @@
+import { basename } from 'node:path';
 import { ExportBranches, type ExportPreset } from '@linetest/contracts';
 import { runExportPreflight } from '../export-preflight.js';
 import { EXPORT_STALL_TIMEOUT_MS } from '../job-queue.js';
@@ -32,7 +33,7 @@ export function exportSubtitlesTool(
   const written = exportSubtitles(work, editor.repo.directory, format, target, { bilingual });
   const cueCount = collectSubtitleCues(work, { bilingual }).length;
   return ExportBranches.subtitles.output.parse({
-    outputPath: written,
+    outputPath: 'exports/' + basename(written),
     format,
     cueCount,
   });
@@ -59,6 +60,7 @@ export async function exportVideoTool(
     [preset.aspectRatio],
     request,
   );
+  request.throwIfAborted();
   if (!preflight.ok) {
     const reasons = preflight.issues
       .filter((i) => i.severity === 'error')
@@ -78,5 +80,8 @@ export async function exportVideoTool(
     { timeout: { kind: 'stall', ms: EXPORT_STALL_TIMEOUT_MS } },
   );
   const written = await awaitToolJob(ctx, job);
-  return ExportBranches.video.output.parse({ outputPath: written, preflight });
+  return ExportBranches.video.output.parse({
+    outputPath: 'exports/' + basename(written),
+    preflight,
+  });
 }

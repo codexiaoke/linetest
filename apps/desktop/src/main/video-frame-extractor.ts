@@ -171,7 +171,7 @@ export class OffscreenVideoDecoder {
     if (asset.location.kind === 'archived' && stat.nlink !== 1)
       throw new Error('视频素材必须是作品内的独立文件');
     if (asset.location.kind === 'external') {
-      const digest = await fileDigest(file);
+      const digest = await fileDigest(file, signal);
       signal.throwIfAborted();
       if (digest !== asset.sha256) throw new Error('素材内容与登记指纹不符：' + asset.id);
     }

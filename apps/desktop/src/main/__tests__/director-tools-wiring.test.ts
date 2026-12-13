@@ -32,7 +32,7 @@ import * as analysisMedia from '../media-analysis/index.js';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { dirname, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { OffscreenControls } from '../../offscreen/protocol.js';
@@ -313,6 +313,41 @@ async function importScreenshot(f: Awaited<ReturnType<typeof openWork>>) {
   return asset;
 }
 
+it('工具桥隐藏错误中的磁盘路径和出处中的跨平台绝对路径，保留相对路径', async () => {
+  const f = await openWork();
+  const example = clip('paths', { kind: 'primitive_scene', objects: [], actions: [] }, 0, 60000);
+  for (const [index, file] of [
+    'src/example.ts',
+    'C:\\Users\\private-user\\demo.ts',
+    '/home/private-user/My Files/a.ts',
+  ].entries()) {
+    example.provenance.push({
+      id: 'p' + index,
+      licenseStatus: 'unconfirmed',
+      licenseNote: '授权文件：/Users/private-user/My Files/授权.pdf',
+      source: { kind: 'code', file, startLine: 1, endLine: 2 },
+    });
+  }
+  await f.command(add('main', example));
+  for (const query of [{}, { clipId: 'paths', includeProvenance: true }]) {
+    const response = JSON.stringify(await f.call('inspect_clip', query));
+    expect(response).not.toContain('private-user');
+    for (const path of ['src/example.ts', 'demo.ts', 'a.ts']) expect(response).toContain(path);
+  }
+  for (const path of [
+    '/Users/private-user/My Files/image.png',
+    'C:\\Users\\private-user\\image.png',
+    '\\\\server\\share\\private-user\\a.png',
+  ]) {
+    vi.spyOn(f.inspector, 'inspect').mockRejectedValueOnce(
+      new Error("ENOENT: open '" + path + "'"),
+    );
+    await expect(
+      f.call('preview', { mode: 'frames', frameIndices: [0], aspectRatio: '16:9' }),
+    ).rejects.toThrow(/^工具调用失败，请检查本地文件和服务配置$/);
+  }
+});
+
 it('查看未入轨的图片忽略视频时间，只在 MCP 图片块返回 JPEG，原件改变后拒绝读取', async () => {
   const f = await openWork();
   const asset = await importScreenshot(f);
@@ -323,6 +358,7 @@ it('查看未入轨的图片忽略视频时间，只在 MCP 图片块返回 JPEG
   for (const input of [{}, { frameAtSec: [123], retryAnalysis: true }]) {
     const result = await f.call('inspect_asset', { assetId: asset.id, ...input });
     expect(result.analysis.status).toBe('skipped');
+    expect(result).toMatchObject({ path: '截图.png', external: true });
     expect(result.sourceFrames).toBeUndefined();
     expect(JSON.stringify(result)).not.toContain(asset.location.path);
     const compact = buildCompactMcpToolResult(result);
@@ -2974,7 +3010,12 @@ it.skipIf(!testFfmpeg)(
       const { inventory: listed } = await f.call('get_work_outline', { includeAssets: true });
       assert(listed);
       expect(listed.assets[0]?.analysis).toMatchObject({ shotCount: 2, transcriptStatus: 'done' });
+      const location = { path: basename(a.location.path), external: true };
+      expect(inspected).toMatchObject(location);
+      expect(search.matches[0]).toMatchObject(location);
+      expect(listed.assets[0]?.location).toEqual({ kind: 'external', ...location });
       const exposed = JSON.stringify([
+        listed,
         frames,
         inspected,
         search,

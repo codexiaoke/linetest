@@ -24,7 +24,14 @@ import {
 import { WorkRepository } from '../work-repository.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 import { narrationPcm } from '../wav.js';
-import { currentWork, tone, voiceClip, withMediaWork } from './media-fixtures.js';
+import {
+  acceptEdit,
+  callDirector,
+  currentWork,
+  tone,
+  voiceClip,
+  withMediaWork,
+} from './media-fixtures.js';
 
 const digest = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 
@@ -228,7 +235,7 @@ it.each([undefined, 'fixed-element'])(
   },
 );
 
-it('静音排时可撤销，竖屏提示随作品清理，双语字幕及 FFmpeg 导出配置走正式请求', async () => {
+it('静音排时可撤销，竖屏检查保留定稿锁，双语字幕及 FFmpeg 导出配置走正式请求', async () => {
   type HostOptions = NonNullable<ConstructorParameters<typeof WorkbenchHostController>[0]>;
   const exportWork = vi
     .fn<NonNullable<HostOptions['exportWork']>>()
@@ -244,7 +251,7 @@ it('静音排时可撤销，竖屏提示随作品清理，双语字幕及 FFmpeg
         command: { type: 'add_clip', trackId: 'voice', clip },
       });
       const range = () => currentWork(host).tracks.find((t) => t.kind === 'voice')?.clips[0]?.range;
-      await host.dispatch({ type: 'apply_silent_pacing', cpm: 360 });
+      await acceptEdit(host, 'propose_auto_edit', { kind: 'silent_pacing', cpm: 360 });
       expect(range()?.endTick).toBeLessThan(clip.range.endTick);
       await host.dispatch({ type: 'undo' });
       expect(range()).toEqual(clip.range);
@@ -252,10 +259,9 @@ it('静音排时可撤销，竖屏提示随作品清理，双语字幕及 FFmpeg
         type: 'command',
         command: { type: 'lock_clip', clipId: clip.id },
       });
-      await host.dispatch({ type: 'auto_reflow_portrait', clipIds: [clip.id] });
-      expect(host.getSnapshot().portraitWarnings).toMatchObject([
-        { clipId: clip.id, reason: 'manual_check' },
-      ]);
+      await expect(
+        callDirector(host, 'propose_auto_edit', { kind: 'portrait_reflow', clipIds: [clip.id] }),
+      ).rejects.toThrow('已定稿锁定');
 
       const outputPath = join(root, 'bilingual.srt');
       await host.dispatch({ type: 'export_subtitles', format: 'srt', outputPath, bilingual: true });
@@ -346,7 +352,9 @@ it('ASR 转写和去静音 WAV 均先建待审卡，定稿时两个版本都无�
         command: { type: 'add_clip', trackId: 'voice', clip },
       });
       await host.dispatch({ type: 'set_agent_permission_mode', mode: 'full_access' });
-      await host.dispatch({ type: 'align_voice_asr', clipId: clip.id, detectSilences: true });
+      const current = host['current'];
+      if (!current) throw Error('缺少作品');
+      await host['alignVoice'](current, clip.id);
       expect(String(pluginFetch.mock.calls[0]?.[0])).toContain('/audio/transcriptions');
       const voice = () => currentWork(host).tracks.find((t) => t.kind === 'voice')?.clips[0];
       expect(voice()).toEqual(clip);
@@ -385,9 +393,7 @@ it('ASR 转写和去静音 WAV 均先建待审卡，定稿时两个版本都无�
         await expect(
           host.dispatch({ type: 'review_card', cardId, action: 'accept' }),
         ).rejects.toThrow('定稿');
-      await expect(host.dispatch({ type: 'align_voice_asr', clipId: clip.id })).rejects.toThrow(
-        '定稿',
-      );
+      await expect(host['alignVoice'](current, clip.id)).rejects.toThrow('定稿');
       expect(pluginFetch).toHaveBeenCalledOnce();
       expect(voice()?.activeTakeId).toBe(clip.activeTakeId);
       await host.dispatch({ type: 'command', command: { type: 'unlock_clip', clipId: clip.id } });
@@ -424,7 +430,9 @@ it('导入音频的识别先生成待审卡，接受后沿用原素材在旁白�
       const clip = before.tracks.find(({ kind }) => kind === 'audio')?.clips[0];
       if (!asset || !clip) throw new Error('导入音频未成功落轨');
 
-      await host.dispatch({ type: 'align_voice_asr', clipId: clip.id, detectSilences: true });
+      const current = host['current'];
+      if (!current) throw Error('缺少作品');
+      await host['alignVoice'](current, clip.id);
       expect(currentWork(host)).toEqual(before);
       const [card] = cards(host);
       if (!card) throw new Error('缺少对齐修改卡');
@@ -449,7 +457,7 @@ it('导入音频的识别先生成待审卡，接受后沿用原素材在旁白�
   );
 });
 
-it('第三方素材回显中的已配置密钥遮盖后才写进会话', async () => {
+it('第三方素材检索工具遮盖回显中的已配置密钥', async () => {
   const apiKey = 'synthetic-pexels-key';
   const token = 'synthetic-echo-token';
   const title = '带有 ' + apiKey + ' 和 ' + token + ' 的标题';
@@ -472,14 +480,12 @@ it('第三方素材回显中的已配置密钥遮盖后才写进会话', async (
         enabled: true,
         settings: { apiKey, token },
       });
-      await host.dispatch({
-        type: 'invoke_plugin_media_search',
-        pluginId: PEXELS_MEDIA_PLUGIN_ID,
-        query: '缓存',
-      });
-      expect(host.getSnapshot().session.messages.at(-1)?.items[0]).toMatchObject({
-        text: '素材搜索返回 1 项：带有 [REDACTED] 和 [REDACTED] 的标题',
-      });
+      const items = await host.pluginHost.searchMedia(
+        PEXELS_MEDIA_PLUGIN_ID,
+        '缓存',
+        new AbortController().signal,
+      );
+      expect(items[0]?.title).toBe('带有 [REDACTED] 和 [REDACTED] 的标题');
     },
     { pluginFetch },
   );
@@ -506,8 +512,8 @@ it.each([undefined, 'fixed-element'])(
           ],
         });
         await expect(
-          host.dispatch({
-            type: 'invoke_plugin_generate_media',
+          callDirector(host, 'add_media', {
+            source: 'generate',
             pluginId: OPENAI_IMAGE_GEN_PLUGIN_ID,
             prompt: '缓存原理图',
             clipId: clip.id,
@@ -524,7 +530,7 @@ it.each([undefined, 'fixed-element'])(
   },
 );
 
-it('素材搜索展示实际候选，生成经后台任务归档，接受修改卡前不入轨且再次校验定稿锁', async () => {
+it('素材搜索展示实际候选，生成经导演工具归档，接受修改卡前不入轨且再次校验定稿锁', async () => {
   const png =
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0zwAAAAASUVORK5CYII=';
   let finishGeneration: (response: Response) => void = () => {};
@@ -545,30 +551,24 @@ it('素材搜索展示实际候选，生成经后台任务归档，接受修改�
         enabled: true,
         settings: { libraryDir: root },
       });
-      await host.dispatch({
-        type: 'invoke_plugin_media_search',
-        pluginId: LOCAL_MEDIA_LIBRARY_PLUGIN_ID,
-        query: 'cache',
-        limit: 1,
-        mediaKind: 'image',
-      });
-      expect(host.getSnapshot().session.messages.at(-1)?.items[0]).toMatchObject({
-        text: expect.stringContaining('cache-diagram.png'),
-      });
+      const items = await host.pluginHost.searchMedia(
+        LOCAL_MEDIA_LIBRARY_PLUGIN_ID,
+        'cache',
+        new AbortController().signal,
+      );
+      expect(items[0]?.title).toBe('cache-diagram.png');
       await host.dispatch({
         type: 'configure_plugin',
         pluginId: OPENAI_IMAGE_GEN_PLUGIN_ID,
         enabled: true,
         settings: { apiKey: 'test-image-secret' },
       });
-      await host.dispatch({ type: 'set_agent_permission_mode', mode: 'full_access' });
       const request = {
-        type: 'invoke_plugin_generate_media',
+        source: 'generate',
         pluginId: OPENAI_IMAGE_GEN_PLUGIN_ID,
         prompt: '缓存原理图',
       };
-      await host.dispatch(request);
-      await vi.waitFor(() => expect(host.getSnapshot().jobs[0]?.state.status).toBe('completed'));
+      await callDirector(host, 'add_media', { ...request, trackId: 'overlay' });
       const [card] = cards(host);
       expect(card?.status).toBe('pending');
       expect(currentWork(host).tracks.every((track) => track.clips.length === 0)).toBe(true);
@@ -584,10 +584,11 @@ it('素材搜索展示实际候选，生成经后台任务归档，接受修改�
       const clip = overlay();
       if (!clip) throw new Error('缺少已接受素材');
 
-      await host.dispatch({ ...request, clipId: clip.id });
-      expect(host.getSnapshot().jobs.some((job) => job.state.status === 'running')).toBe(true);
+      const generation = callDirector(host, 'add_media', { ...request, clipId: clip.id });
+      await vi.waitFor(() => expect(pluginFetch).toHaveBeenCalledTimes(2));
       await host.dispatch({ type: 'command', command: { type: 'lock_clip', clipId: clip.id } });
       finishGeneration(generated());
+      await generation;
       await vi.waitFor(() => expect(cards(host)).toHaveLength(2));
       const blocked = cards(host)[1];
       if (!blocked) throw new Error('缺少被定稿锁拦住的修改卡');

@@ -1,12 +1,5 @@
 import { z } from 'zod';
-import { VlogMontageOptionsSchema, type VlogMontagePreview } from './vlog-montage.js';
-import {
-  AssetAnalysisStatusSchema,
-  TalkingHeadPreviewOptionsSchema,
-  type TalkingHeadPreview,
-  type TalkingHeadPreviewOptions,
-  type AssetUnderstandingDetail,
-} from './analysis.js';
+import { AssetAnalysisStatusSchema, type AssetUnderstandingDetail } from './analysis.js';
 import {
   AcpSessionSchema,
   CanvasSelectionContextSchema,
@@ -16,7 +9,7 @@ import {
 } from './acp.js';
 import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
 import { WorkCommandSchema } from './commands.js';
-import { PortraitReflowWarningSchema, TransformFitSchema } from './composition.js';
+import { PortraitReflowWarningSchema } from './composition.js';
 import {
   AgentChannelAvailabilitySchema,
   AgentPermissionModeSchema,
@@ -42,12 +35,7 @@ import {
   SpeechRecognitionConfigSchema,
   SpeechRecognitionSummarySchema,
 } from './recognition.js';
-import {
-  BgmPresetIdSchema,
-  NarrationRetimeStrategySchema,
-  SpeechProfileSchema,
-  SpeechProfileSummarySchema,
-} from './speech.js';
+import { SpeechProfileSchema, SpeechProfileSummarySchema } from './speech.js';
 import {
   AspectRatioSchema,
   FrameIndexSchema,
@@ -56,19 +44,8 @@ import {
   TickRangeSchema,
   type AspectRatio,
 } from './time.js';
-import {
-  SceneTemplateIdSchema,
-  SfxPresetIdSchema,
-  type ExportPreflight,
-  type SceneTemplateId,
-  type SfxPresetId,
-} from './tools.js';
-import {
-  ProjectedWorkSchema,
-  SilentReadingCpmSchema,
-  WorkDocumentSchema,
-  WorkSubtitleStyleSchema,
-} from './work.js';
+import type { ExportPreflight, SceneTemplateId, SfxPresetId } from './tools.js';
+import { ProjectedWorkSchema, WorkDocumentSchema } from './work.js';
 
 export {
   ExportPreflightIssueSchema,
@@ -614,15 +591,6 @@ export const AssetBinarySchema = z.strictObject({
 
 /** 渲染进程通过固定结构化请求发起用户操作；卡审阅与直接编辑拥有不同的命令入口。 */
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
-  VlogMontageOptionsSchema.safeExtend({ type: z.literal('apply_vlog_montage') }),
-  TalkingHeadPreviewOptionsSchema.safeExtend({
-    type: z.literal('apply_talking_head_cut'),
-    assetId: IdSchema,
-    startTick: TickSchema.nonnegative().optional(),
-    subtitleStyle: WorkSubtitleStyleSchema.optional(),
-    mainTrackId: IdSchema.optional(),
-    voiceTrackId: IdSchema.optional(),
-  }),
   z.strictObject({ type: z.literal('retry_asset_analysis'), assetId: IdSchema }),
   z.strictObject({ type: z.literal('transcribe_asset'), assetId: IdSchema }),
   z.strictObject({
@@ -683,7 +651,6 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('cancel_capture') }),
   z.strictObject({ type: z.literal('retake_capture') }),
-  z.strictObject({ type: z.literal('trim_capture_idles'), clipId: IdSchema }),
   z.strictObject({ type: z.literal('remove_recent_work'), path: IdSchema }),
   /** 为单集作品或系列课程设置自定义封面；缺省 filePath 时由宿主弹出本地图片选择器。 */
   z.strictObject({
@@ -721,29 +688,6 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     insertAtTick: TickSchema.nonnegative().optional(),
     trackId: IdSchema.optional(),
   }),
-  /** 一键写入内置 Three.js / Canvas 2D 舞台模板到作品 scenes/ 并插入时间轴片段。 */
-  z.strictObject({
-    type: z.literal('insert_scene_template'),
-    templateId: SceneTemplateIdSchema,
-    startTick: TickSchema.nonnegative(),
-    trackId: IdSchema.optional(),
-  }),
-  /** 合成内置程序化微音效 WAV 归档并插入音轨，支持撤销与混音导出。 */
-  z.strictObject({
-    type: z.literal('insert_sfx'),
-    sfxId: SfxPresetIdSchema,
-    startTick: TickSchema.nonnegative(),
-    trackId: IdSchema.optional(),
-  }),
-  z.strictObject({
-    type: z.literal('generate_tts'),
-    clipId: IdSchema,
-    voice: IdSchema.optional(),
-    profileId: IdSchema.optional(),
-    speed: SpeechProfileSchema.shape.speed,
-    retimeStrategy: NarrationRetimeStrategySchema.optional(),
-    keepPreviousTake: z.boolean().optional(),
-  }),
   /** 完整语音配置由设置页单向提交给主进程，凭据由本机配置保存。 */
   z.strictObject({
     type: z.literal('save_speech_profile'),
@@ -759,12 +703,6 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   }),
   /** 测试当前语音识别配置连通性（本地 MCP 仅检查 tools/list 与 audio_path，不实际识别）。 */
   z.strictObject({ type: z.literal('test_speech_recognition') }),
-  z.strictObject({
-    type: z.literal('insert_bgm_preset'),
-    presetId: BgmPresetIdSchema,
-    trackId: IdSchema.optional(),
-    loopToEnd: z.boolean().optional(),
-  }),
   /** 录音请求携带 WAV 数据和作品绝对起点，素材归档与自动对齐由主进程处理。 */
   z.strictObject({
     type: z.literal('save_recorded_voice'),
@@ -776,27 +714,10 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     autoAlign: z.boolean().optional(),
   }),
   z.strictObject({
-    type: z.literal('apply_silent_pacing'),
-    cpm: SilentReadingCpmSchema.optional(),
-  }),
-  /** 从目标片段的已有音频提取词级时间，可同时检测长停顿供粗剪复核。 */
-  z.strictObject({
-    type: z.literal('align_voice_asr'),
-    clipId: IdSchema,
-    pluginId: IdSchema.optional(),
-    detectSilences: z.boolean().optional(),
-  }),
-  z.strictObject({
     type: z.literal('export_subtitles'),
     format: z.enum(['srt', 'vtt']).default('srt'),
     outputPath: IdSchema.optional(),
     bilingual: z.boolean().optional(),
-  }),
-  /** 缺省 clipIds 时检查全片，只对竖屏布局计算覆盖。 */
-  z.strictObject({
-    type: z.literal('auto_reflow_portrait'),
-    clipIds: z.array(IdSchema).optional(),
-    defaultFit: TransformFitSchema.optional(),
   }),
   z.strictObject({ type: z.literal('cancel_job'), jobId: IdSchema }),
   z.strictObject({ type: z.literal('command'), command: WorkCommandSchema }),
@@ -834,22 +755,6 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     pluginId: IdSchema,
     enabled: z.boolean(),
     settings: z.record(z.string(), z.string()).default({}),
-  }),
-  z.strictObject({
-    type: z.literal('invoke_plugin_media_search'),
-    pluginId: IdSchema,
-    query: z.string().min(1),
-    mediaKind: z.enum(['image', 'video', 'audio']).optional(),
-    limit: z.int().min(1).max(50).optional(),
-  }),
-  /** 生成请求只传参数和可选目标片段，确认、入库和候选审阅由宿主管理。 */
-  z.strictObject({
-    type: z.literal('invoke_plugin_generate_media'),
-    pluginId: IdSchema,
-    prompt: z.string().min(1),
-    mediaKind: z.enum(['image', 'video', 'audio']).optional(),
-    clipId: IdSchema.optional(),
-    params: z.record(z.string(), z.json()).optional(),
   }),
   /** 素材范围由宿主持有的请求卡决定，界面不能自带路径或改写同意名单。 */
   z.discriminatedUnion('action', [
@@ -925,7 +830,6 @@ export type DesktopRequest =
       z.input<typeof DesktopRequestSchema>,
       {
         type:
-          | 'apply_vlog_montage'
           | 'export_subtitles'
           | 'start_capture'
           | 'reset_session'
@@ -950,15 +854,6 @@ export interface DesktopBridgeApi {
     assetId: string,
     includeKeyframes?: boolean,
   ): Promise<AssetUnderstandingDetail>;
-  /** 根据已登记的素材与当前选项计算踩点摘要，不写入时间轴。 */
-  previewVlogMontage?(
-    options: z.input<typeof VlogMontageOptionsSchema>,
-  ): Promise<VlogMontagePreview>;
-  /** 只读分析已登记视频的转写，按当前选项返回预计入轨时长。 */
-  previewTalkingHeadCut?(
-    assetId: string,
-    options?: TalkingHeadPreviewOptions,
-  ): Promise<TalkingHeadPreview>;
   /** 读取当前作品已就绪视频代理的 v2 帧映射与原件分辨率索引；未就绪或失效时拒绝。 */
   readVideoProxyIndex?(assetId: string): Promise<VideoProxyIndex>;
   /** 渲染进程遇到代理永久解码失败时通知主进程强制复核代理指纹；无效或过期上报静默忽略。 */

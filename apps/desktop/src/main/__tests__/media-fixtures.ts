@@ -1,7 +1,13 @@
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WorkDocumentSchema, ClipSchema } from '@linetest/contracts';
+import {
+  WorkDocumentSchema,
+  ClipSchema,
+  VideoToolSchemas,
+  type VideoToolName,
+} from '@linetest/contracts';
+import { unavailableFrames } from '../ports.js';
 import { AppConfigStore } from '../config-store.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 
@@ -24,6 +30,12 @@ export async function withMediaWork(
     rmSync(root, { recursive: true, force: true });
   }
 }
+
+/** 模板接线测试模拟离屏试跑，真实渲染由画布测试覆盖。 */
+export function withTemplateWork(run: Parameters<typeof withMediaWork>[0]) {
+  return withMediaWork(run, { frames: { ...unavailableFrames, async smokeRenderSurface() {} } });
+}
+
 export function currentWork(host: WorkbenchHostController) {
   const { view } = host.getSnapshot();
   if (view.status !== 'base') throw new Error('缺少测试作品');
@@ -59,4 +71,29 @@ export function voiceClip(id: string, text: string, startTick = 30000) {
     activeTakeId: 'a',
     takes: [{ id: 'a', label: 'A', payload: { kind: 'narration', text, words: [] } }],
   });
+}
+
+/** 复用当前作品注入 ACP 的真实工具和服务，测试不启动外部智能体。 */
+export async function callDirector(
+  host: WorkbenchHostController,
+  name: VideoToolName,
+  input: unknown,
+) {
+  const current = host['current'];
+  if (!current) throw new Error('请先打开作品');
+  const output = await current.acp['host'].tool(name, input, new AbortController().signal);
+  return VideoToolSchemas[name].output.parse(output);
+}
+
+/** 各项编辑先生成修改卡，再走工作台审阅入口。 */
+export async function acceptEdit(
+  host: WorkbenchHostController,
+  name: VideoToolName,
+  input: unknown,
+) {
+  const result = await callDirector(host, name, input);
+  if (!('card' in result) || !result.card) throw new Error('缺少修改卡');
+  if (result.card.status !== 'accepted')
+    await host.dispatch({ type: 'review_card', cardId: result.card.cardId, action: 'accept' });
+  return result;
 }

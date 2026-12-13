@@ -788,3 +788,23 @@ it('宿主详情读取拒绝非法参数、陌生素材和已关闭的作品', a
     await expect(host.readAssetUnderstanding('missing')).rejects.toThrow('打开作品');
   });
 });
+
+it.skipIf(!testFfmpeg)('导演重试在核查首帧期间取消，停止后续读取且不触发后台重建', async () => {
+  const root = rootDir();
+  const f = setup(root);
+  const path = join(root, 'retry.mp4');
+  makeAnalysisVideo(path);
+  f.service.reconcile([record(path, 'a', 'video')]);
+  await f.service.settled();
+  expect(f.service.understanding('a')?.keyframes.length).toBeGreaterThan(1);
+  const cancel = new AbortController();
+  const read = vi.spyOn(AssetAnalysisCache.prototype, 'frame').mockImplementationOnce(async () => {
+    cancel.abort(new Error('取消核查'));
+    return Buffer.alloc(0);
+  });
+  f.changed.mockClear();
+  await expect(f.service.retry('a', 'director', cancel.signal)).rejects.toThrow('取消核查');
+  expect(read).toHaveBeenCalledOnce();
+  expect(f.changed).not.toHaveBeenCalled();
+  expect(f.service.status('a')?.status).toBe('done');
+});

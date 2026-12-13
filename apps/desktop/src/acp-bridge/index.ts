@@ -1,3 +1,4 @@
+import { publicToolError } from './tool-output.js';
 import { randomUUID } from 'node:crypto';
 import { createConnection } from 'node:net';
 import { Server, ProtocolError, ProtocolErrorCode, type Tool } from '@modelcontextprotocol/server';
@@ -93,22 +94,37 @@ async function serve() {
       });
     }
     server.setRequestHandler('tools/list', () => ({ tools }));
-    const invoke = (name: string, input: unknown) =>
-      new Promise<unknown>((resolve, reject) => {
-        const id = randomUUID();
+    const invoke = async (name: string, input: unknown, signal: AbortSignal) => {
+      signal.throwIfAborted();
+      const id = randomUUID();
+      // MCP 取消不关闭长连接；移除本次等待后，宿主可能迟到的回包会被忽略。
+      const cancel = () => {
+        pending.get(id)?.reject(new Error('工具调用已取消'));
+        pending.delete(id);
+        if (!socket.destroyed) socket.write(JSON.stringify({ cancel: id }) + '\n');
+      };
+      const result = new Promise<unknown>((resolve, reject) => {
         pending.set(id, { resolve, reject });
-        socket.write(JSON.stringify({ id, name, input }) + '\n');
       });
-    server.setRequestHandler('tools/call', async ({ params }) => {
+      signal.addEventListener('abort', cancel, { once: true });
+      try {
+        socket.write(JSON.stringify({ id, name, input }) + '\n');
+        return await result;
+      } finally {
+        pending.delete(id);
+        signal.removeEventListener('abort', cancel);
+      }
+    };
+    server.setRequestHandler('tools/call', async ({ params }, { mcpReq }) => {
       const { name } = params;
       const input = params.arguments ?? {};
       const plugin = plugins.get(name);
       if (!plugin && !Object.hasOwn(VideoToolSchemas, name))
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, '未知工具：' + name);
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, '未知工具');
       try {
         if (plugin) {
           const checked = await plugin.schema.parseAsync(input);
-          const output = await invoke(name, checked);
+          const output = await invoke(name, checked, mcpReq.signal);
           return server.projectCallToolResult(
             {
               content: [{ type: 'text', text: JSON.stringify(sanitizeExtraToolOutput(output)) }],
@@ -118,14 +134,14 @@ async function serve() {
         }
         const toolName = name as VideoToolName;
         const checked = parseVideoToolInput(toolName, input);
-        const output = VideoToolSchemas[toolName].output.parse(await invoke(name, checked));
+        const output = VideoToolSchemas[toolName].output.parse(
+          await invoke(name, checked, mcpReq.signal),
+        );
         return server.projectCallToolResult(buildCompactMcpToolResult(output), undefined);
       } catch (error) {
         return {
           isError: true,
-          content: [
-            { type: 'text', text: error instanceof Error ? error.message : '工具调用失败' },
-          ],
+          content: [{ type: 'text', text: publicToolError(error) }],
         };
       }
     });

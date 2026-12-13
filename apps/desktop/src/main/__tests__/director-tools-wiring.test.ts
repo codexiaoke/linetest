@@ -2941,6 +2941,10 @@ it.skipIf(!testFfmpeg)(
       ).toBeLessThanOrEqual(1280);
       expect(inspected.transcript?.engine).toEqual({ name: '测试识别', model: '测试模型' });
       expect(inspected.shots).toHaveLength(2);
+      expect(inspected.shots?.map((shot) => shot.quality)).toEqual([
+        { grade: 'bad', issues: ['dark', 'unusable'] },
+        { grade: 'bad', issues: ['overexposed', 'unusable'] },
+      ]);
       expect(inspected.shots?.[1]).toMatchObject({ startTick: 60000, startSec: 1, endSec: 2 });
       expect(inspected.transcript?.segments?.[1]).not.toHaveProperty('words');
       const withWords = await f.call('inspect_asset', {

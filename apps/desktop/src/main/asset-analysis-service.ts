@@ -18,6 +18,7 @@ import {
   withAnalysisSource,
 } from './asset-analysis-source.js';
 import { MediaAnalysisError } from './media-analysis/index.js';
+import { analyzeShotQuality, QUALITY_REVISION } from './media-analysis/shot-quality.js';
 import { prepareRecognitionWav } from './speech-recognition-wav.js';
 import type { SpeechRecognitionService } from './speech-recognition.js';
 import { VOICE_EXTRACT_PREFIX } from './voice-extract.js';
@@ -85,6 +86,7 @@ function publicError(error: unknown, stage: Entry['status']['stage']) {
   return {
     shots: '无法读取或切分视频镜头',
     keyframes: '无法生成镜头关键帧',
+    quality: '无法分析画面质量',
     audio: '无法完成音频分析',
     transcript: '无法保存转写结果',
   }[stage ?? 'shots'];
@@ -301,7 +303,8 @@ export class AssetAnalysisService {
     const entry = this.entries.get(id);
     if (!entry) throw new Error('素材未登记');
     if (entry.status.status === 'failed' || entry.status.status === 'unsupported') {
-      this.enqueue(entry, entry.result ? 'rebuild' : 'load');
+      // 补质量时原件短暂离线也不能作废已付费的转写。
+      this.enqueue(entry, entry.result && entry.status.stage !== 'quality' ? 'rebuild' : 'load');
       return;
     }
     const result = entry.result;
@@ -313,6 +316,11 @@ export class AssetAnalysisService {
       return;
     }
     if (entry.result !== result || entry.lifetime.signal.aborted) return;
+    if (result.kind === 'video' && !result.qualityRevision) {
+      // 重新加载既有缓存，只补质量；不得把这次重试解释成转写授权。
+      if (entry.status.transcriptStatus !== 'transcribing') this.enqueue(entry, 'load');
+      return;
+    }
     if (entry.status.transcriptStatus === 'failed') {
       if (source === 'director' && this.options.recognition.summary().driver === 'openai_plugin')
         return '重新转写需要用户确认发送到云端';
@@ -425,6 +433,7 @@ export class AssetAnalysisService {
     entry.status = {
       status: 'done',
       progress: 1,
+      ...(result.kind === 'video' && !result.qualityRevision && { error: '无法分析画面质量' }),
       stage:
         result.audio.hasAudio && result.transcript.status !== 'not_applicable'
           ? 'transcript'
@@ -434,6 +443,40 @@ export class AssetAnalysisService {
       segmentCount:
         result.transcript.status === 'done' ? result.transcript.result.segments.length : 0,
     };
+  }
+
+  /** 质量失败保留基础理解。原件核验失败与取消仍向队列抛出，不能交付错片或半份质量。 */
+  private async addQuality(
+    entry: Entry,
+    base: AssetUnderstanding,
+    signal: AbortSignal,
+    verifiedBinary?: string,
+  ): Promise<AssetUnderstanding> {
+    this.stage(entry, 'quality', 0.9, base.shots.length);
+    await this.options.waitForProxies(signal);
+    const result = await withAnalysisSource(this.options, entry.asset, signal, async (path) => {
+      try {
+        const binary = verifiedBinary ?? (await analysisFfmpeg(this.options.ffmpegPath(), signal));
+        await checkAnalysisContainer(binary, path, 'video', signal);
+        const qualities = await analyzeShotQuality(binary, path, base.shots, signal);
+        return {
+          ...base,
+          qualityRevision: QUALITY_REVISION,
+          shots: base.shots.map((shot, i) => ({ ...shot, quality: qualities[i] })),
+        };
+      } catch {
+        signal.throwIfAborted();
+        return base;
+      }
+    });
+    if (result === base) return base;
+    try {
+      await this.cache.update(result, signal);
+      return result;
+    } catch {
+      signal.throwIfAborted();
+      return base;
+    }
   }
 
   private async transcript(
@@ -509,7 +552,9 @@ export class AssetAnalysisService {
       if (result !== base) await this.cache.update(result, signal);
     } else {
       const cached = await this.cache.load(asset.sha256, asset.kind, signal, job === 'rebuild');
-      if (cached) {
+      if (cached?.kind === 'video' && !cached.qualityRevision) {
+        result = await this.addQuality(entry, cached, signal);
+      } else if (cached) {
         result = await withAnalysisSource(this.options, asset, signal, async () => cached);
         // 转写适用性属于登记来源；同指纹的导入录音仍可复用统计并独立补转写。
         if (result.audio.hasAudio && analysisEligibility(asset) === 'audio_only')
@@ -517,7 +562,7 @@ export class AssetAnalysisService {
         else if (result.transcript.status === 'not_applicable')
           result = { ...result, transcript: { status: 'not_configured' } };
       } else {
-        result = await analyzeRegisteredMedia({
+        const { fresh, binary } = await analyzeRegisteredMedia({
           kind: asset.kind,
           asset,
           host: this.options,
@@ -528,6 +573,8 @@ export class AssetAnalysisService {
           stage: (stage, progress, shotCount) => this.stage(entry, stage, progress, shotCount),
           transcribe: (path, verify) => this.transcript(entry, path, signal, verify),
         });
+        result =
+          fresh.kind === 'video' ? await this.addQuality(entry, fresh, signal, binary) : fresh;
       }
     }
     signal.throwIfAborted();

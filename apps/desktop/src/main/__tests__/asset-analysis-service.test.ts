@@ -15,6 +15,8 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import * as wav from '../speech-recognition-wav.js';
 import * as images from '../asset-analysis-images.js';
+import * as media from '../media-analysis/index.js';
+import * as quality from '../media-analysis/shot-quality.js';
 import { AssetAnalysisCache, ANALYZER_REVISION } from '../asset-analysis-cache.js';
 import {
   AssetUnderstandingDetailSchema,
@@ -142,6 +144,104 @@ it.skipIf(!testFfmpeg)(
     expect(second.service.states()).toEqual(f.service.states());
   },
 );
+it.skipIf(!testFfmpeg)(
+  '旧缓存、过期版本和坏质量字段只补画面质量，重复登记只算一次，保留已付费转写',
+  async () => {
+    const root = rootDir(),
+      first = setup(root);
+    const path = join(root, 'old.mp4');
+    makeAnalysisVideo(path);
+    const asset = record(path, 'a', 'video');
+    first.config.configured = true;
+    first.service.reconcile([asset]);
+    await first.service.settled();
+    first.service.transcribe(asset.id);
+    await first.service.settled();
+    const original = first.service.understanding(asset.id);
+    assert(original?.shots[0]?.quality && original.transcript.status === 'done');
+    expect(first.transcribe).toHaveBeenCalledTimes(1);
+    first.abort.abort();
+    const file = cacheFile(first.directory, asset);
+    const detect = vi.spyOn(media, 'detectShots');
+    const frames = vi.spyOn(media, 'extractShotKeyframes');
+    const audio = vi.spyOn(media, 'analyzeAudio');
+    const compute = vi.spyOn(quality, 'analyzeShotQuality');
+    for (const kind of ['missing', 'stale', 'broken']) {
+      const old = structuredClone(original);
+      if (kind === 'missing') {
+        delete old.qualityRevision;
+        for (const shot of old.shots) delete shot.quality;
+      } else if (kind === 'stale') old.qualityRevision = quality.QUALITY_REVISION + 1;
+      else {
+        assert(old.shots[0]?.quality);
+        old.shots[0].quality.shadowClipRatio = 2;
+      }
+      writeFileSync(file, JSON.stringify(old));
+      const next = setup(root);
+      next.config.configured = true;
+      next.service.reconcile([asset, { ...asset, id: 'b' }]);
+      await next.service.settled();
+      expect(next.service.understanding('b')).toEqual(original);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual(original);
+      expect(next.transcribe).not.toHaveBeenCalled();
+      expect(compute).toHaveBeenCalledTimes(1);
+      compute.mockClear();
+      next.abort.abort();
+    }
+    expect(detect).not.toHaveBeenCalled();
+    expect(frames).not.toHaveBeenCalled();
+    expect(audio).not.toHaveBeenCalled();
+  },
+);
+
+it.skipIf(!testFfmpeg)('质量阶段失败仍能读镜头和转写，重试或取消不破坏基础缓存', async () => {
+  const root = rootDir(),
+    first = setup(root);
+  const path = join(root, 'retry.mp4');
+  makeAnalysisVideo(path);
+  const asset = record(path, 'a', 'video');
+  Object.assign(first.config, { configured: true, driver: 'mcp' });
+  const compute = vi.spyOn(quality, 'analyzeShotQuality').mockRejectedValueOnce(new Error(path));
+  first.service.reconcile([asset]);
+  await first.service.settled();
+  expect(first.service.status(asset.id)).toMatchObject({
+    status: 'done',
+    error: '无法分析画面质量',
+    transcriptStatus: 'done',
+  });
+  expect((await first.service.readDetail(asset.id, true)).shots).toHaveLength(2);
+  const file = cacheFile(first.directory, asset);
+  const old = readFileSync(file, 'utf8');
+  const detect = vi.spyOn(media, 'detectShots');
+  const offline = join(root, 'offline.mp4');
+  renameSync(path, offline);
+  await first.service.retry(asset.id);
+  await first.service.settled();
+  expect(first.service.status(asset.id)).toMatchObject({ status: 'failed', stage: 'quality' });
+  renameSync(offline, path);
+  const gate = analysisGate();
+  compute.mockImplementationOnce(async (_ffmpeg, _path, _shots, signal) => {
+    gate.resolve();
+    return new Promise((_resolve, reject) =>
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+    );
+  });
+  await first.service.retry(asset.id);
+  await gate.promise;
+  expect(first.service.status(asset.id)).toMatchObject({ status: 'running', stage: 'quality' });
+  first.abort.abort();
+  await first.service.settled();
+  expect(readFileSync(file, 'utf8')).toBe(old);
+  const next = setup(root);
+  next.service.reconcile([asset]);
+  await next.service.settled();
+  expect(next.service.understanding(asset.id)?.qualityRevision).toBe(quality.QUALITY_REVISION);
+  expect(next.service.status(asset.id)?.error).toBeUndefined();
+  expect(detect).not.toHaveBeenCalled();
+  expect(first.transcribe).toHaveBeenCalledTimes(1);
+  expect(next.transcribe).not.toHaveBeenCalled();
+});
+
 it.skipIf(!testFfmpeg)(
   '未配置后只补转写；云端逐素材同意，转写失败脱敏且保留镜头和音频，再确认可重试',
   async () => {
@@ -658,6 +758,10 @@ it.skipIf(!testFfmpeg)(
     expect(AssetUnderstandingDetailSchema.safeParse(detail).success).toBe(true);
     expect(detail.transcript).toEqual({ status: 'done', segments: [line] });
     expect(detail.shots).toHaveLength(2);
+    expect(detail.shots.map((shot) => shot.quality)).toEqual([
+      { grade: 'bad', issues: ['dark', 'unusable'] },
+      { grade: 'bad', issues: ['overexposed', 'unusable'] },
+    ]);
     expect(detail.shots.every((shot) => shot.jpeg instanceof Uint8Array)).toBe(true);
     const text = await f.service.readDetail(asset.id, false);
     expect(text.shots.every((shot) => !('jpeg' in shot))).toBe(true);

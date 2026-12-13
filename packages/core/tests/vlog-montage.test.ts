@@ -200,6 +200,125 @@ it('选最长镜头的稳定段，显式源区间保留原入点，短素材后�
   });
 });
 
+function withQuality(
+  item: VlogMontageInput['clips'][number],
+  ranges: [number, 'good' | 'warn' | 'bad' | 'unusable'][],
+) {
+  let endTick = 0;
+  const shots = ranges.map(([seconds, state], index) => {
+    const startTick = endTick;
+    endTick += seconds * S;
+    return {
+      index,
+      startTick,
+      endTick,
+      score: 0,
+      quality: {
+        grade: state === 'unusable' ? 'bad' : state,
+        issues: state === 'good' ? [] : state === 'unusable' ? ['blurry', 'unusable'] : ['blurry'],
+        meanLuma: 125,
+        laplacianVariance: 10,
+        shadowClipRatio: 0,
+        highlightClipRatio: 0,
+        shakePx: 0,
+        sampleCount: 10,
+      },
+    } satisfies AssetUnderstanding['shots'][number];
+  });
+  const understanding: AssetUnderstanding = {
+    kind: 'video',
+    sha256: item.asset.sha256,
+    analyzerRevision: 1,
+    qualityRevision: 1,
+    analyzedAt: '2026-01-01T00:00:00Z',
+    durationTicks: endTick,
+    shots,
+    keyframes: [],
+    audio: { hasAudio: false },
+    transcript: { status: 'no_audio' },
+  };
+  return { ...item, understanding };
+}
+
+it('质量降权与时长共同选镜，剔除废片后重新排角色、包装与节拍，结果确定', () => {
+  const { doc, input } = scene([9, 42, 8, 13], {}, [{}, { locationStamp: { location: '海边' } }]);
+  const choices: Parameters<typeof withQuality>[1][] = [
+    [[9, 'unusable']],
+    [
+      [21, 'unusable'],
+      [12, 'bad'],
+      [5, 'warn'],
+      [4, 'good'],
+    ],
+    [
+      [4, 'bad'],
+      [4, 'warn'],
+    ],
+    [
+      [9, 'warn'],
+      [4, 'good'],
+    ],
+  ];
+  const clips = input.clips.map((item, i) => withQuality(item, choices[i] ?? []));
+  const plan = planVlogMontage(doc, { ...input, clips });
+  expect(plan.summary.clips).toMatchObject([
+    { index: 0, assetId: 'video-1', role: 'establish', locationLabel: '海边' },
+    { index: 1, assetId: 'video-2', role: 'action' },
+    { index: 2, assetId: 'video-3', role: 'closing' },
+  ]);
+  expect(plan.summary.clips[0]?.sourceRange.startTick).toBeGreaterThanOrEqual(38 * S);
+  expect(plan.summary.clips[1]?.sourceRange.startTick).toBeGreaterThanOrEqual(4 * S);
+  expect(plan.summary.clips[2]?.sourceRange.endTick).toBeLessThanOrEqual(10 * S);
+  expect(analyzeVlogMontage(doc, { ...input, clips })).toEqual(plan.summary);
+  expect(planVlogMontage(doc, { ...input, clips, idFactory: idFactory() })).toEqual(plan);
+  expect(applyCommands(doc, plan.commands).tracks[0]?.clips).toHaveLength(3);
+});
+
+it('没有足长单镜时回退到连续可用窗口，指定入出点也不跨越废片，bad 仍可用', () => {
+  const { doc, input } = scene([8, 8, 8], {}, [
+    {},
+    { sourceRange: { startTick: 3 * S, endTick: 7 * S } },
+    {},
+  ]);
+  const clips = input.clips.map((item, i) => {
+    if (i === 2) return withQuality(item, [[8, 'bad']]);
+    if (i === 1)
+      return withQuality(item, [
+        [6, 'unusable'],
+        [2, 'good'],
+      ]);
+    return withQuality(item, [
+      [1, 'good'],
+      [1, 'good'],
+      [6, 'unusable'],
+    ]);
+  });
+  expect(
+    analyzeVlogMontage(doc, { ...input, clips }).clips.map((c) => c.sourceRange),
+  ).toMatchObject([
+    { startTick: 0, endTick: 2 * S },
+    { startTick: 6 * S, endTick: 7 * S },
+    { startTick: 1.6 * S, endTick: 5.6 * S },
+  ]);
+});
+
+it('全为废片时预览与制卡均报错，不从指定区间以外取镜', () => {
+  const { doc, input } = scene([8, 8], {}, [{}, { sourceRange: { startTick: S, endTick: 4 * S } }]);
+  const clips = input.clips.map((item, i) =>
+    withQuality(
+      item,
+      i
+        ? [
+            [5, 'unusable'],
+            [3, 'good'],
+          ]
+        : [[8, 'unusable']],
+    ),
+  );
+  expect(() => analyzeVlogMontage(doc, { ...input, clips })).toThrow('疑似废片');
+  expect(() => planVlogMontage(doc, { ...input, clips })).toThrow('没有可用镜头');
+});
+
 it('全片调色、逐镜覆盖与显式慢推优先，特效覆盖各自片段', () => {
   const { doc, input } = scene([10, 10, 10, 10, 10], { colorIntensity: 0.62 }, [
     {},

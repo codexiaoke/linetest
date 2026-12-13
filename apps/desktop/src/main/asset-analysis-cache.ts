@@ -2,13 +2,22 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, mkdir, mkdtemp, open, readdir, readFile, rename, rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+import { z } from 'zod';
 import { AssetUnderstandingSchema, type AssetUnderstanding } from '@linetest/contracts';
 import { workPath } from './acp-policy.js';
 import { writeFileAtomic } from './atomic-fs.js';
 import type { ShotKeyframe } from './media-analysis/index.js';
 import { parseJpegDimensions } from './media-analysis/keyframe-extractor.js';
+import { QUALITY_REVISION } from './media-analysis/shot-quality.js';
 
 export const ANALYZER_REVISION = 1;
+
+// 只在读取缓存时容忍质量子项损坏。基础字段仍严格校验，写回时也必须满足完整契约。
+const cachedShot = AssetUnderstandingSchema.shape.shots.element;
+const cachedUnderstanding = AssetUnderstandingSchema.safeExtend({
+  qualityRevision: AssetUnderstandingSchema.shape.qualityRevision.catch(undefined),
+  shots: z.array(cachedShot.safeExtend({ quality: cachedShot.shape.quality.catch(undefined) })),
+});
 
 /** 目录名仅用于定位，读取时必须核对完整指纹、版本和每张 JPEG。 */
 export class AssetAnalysisCache {
@@ -112,12 +121,17 @@ export class AssetAnalysisCache {
     try {
       const data = await this.manifest(name);
       if (this.foreign(data, sha)) return undefined;
-      const result = AssetUnderstandingSchema.parse(data);
+      const result = cachedUnderstanding.parse(data);
       if (invalidate || result.kind !== kind || result.analyzerRevision !== ANALYZER_REVISION)
         throw new Error('理解缓存过期');
       for (const key of result.keyframes) {
         signal.throwIfAborted();
         await this.frame(sha, key);
+      }
+      // 整组失效，不能让旧版本或不完整的档位参与本次选镜。
+      if (result.qualityRevision !== QUALITY_REVISION || result.shots.some((s) => !s.quality)) {
+        delete result.qualityRevision;
+        for (const shot of result.shots) delete shot.quality;
       }
       return result;
     } catch (error) {

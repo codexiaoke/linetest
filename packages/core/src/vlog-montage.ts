@@ -184,20 +184,41 @@ function sourceWindow(
   return spec.sourceRange ?? { startTick: 0, endTick };
 }
 
+/** 即使单镜放不下整槽，回退窗口也不能跨过废片。显式入出点只在与废片相交时收窄。 */
+function longestUsableWindow(window: TickRange, shots: AssetUnderstanding['shots'] = []) {
+  let best: TickRange | undefined;
+  let startTick = window.startTick;
+  function consider(endTick: number) {
+    if (endTick - startTick > (best ? duration(best) : 0)) best = { startTick, endTick };
+  }
+  for (const shot of shots) {
+    if (shot.startTick >= window.endTick) break;
+    if (shot.endTick <= startTick || !shot.quality?.issues.includes('unusable')) continue;
+    consider(shot.startTick);
+    startTick = shot.endTick;
+  }
+  consider(window.endTick);
+  return best;
+}
+
+// 时长得分介于 0.5 和 1 之间。轻微问题可由更充裕的取段余量弥补，严重问题仅在别无选择时使用。
+const QUALITY_WEIGHT = { good: 1, warn: 0.85, bad: 0.35 };
+
 function pickBestSourceRange(
   window: TickRange,
   needed: number,
   shots: AssetUnderstanding['shots'] = [],
 ): TickRange {
   let best: TickRange | undefined;
+  let bestScore = 0;
   for (const shot of shots) {
-    if (
-      shot.startTick >= window.startTick &&
-      shot.endTick <= window.endTick &&
-      duration(shot) >= needed &&
-      (!best || duration(shot) > duration(best))
-    )
+    if (shot.quality?.issues.includes('unusable') || duration(shot) < needed) continue;
+    const score =
+      QUALITY_WEIGHT[shot.quality?.grade ?? 'good'] * (1 - needed / (2 * duration(shot)));
+    if (score > bestScore) {
       best = shot;
+      bestScore = score;
+    }
   }
   const range = best ?? window;
   const spare = duration(range) - needed;
@@ -380,10 +401,21 @@ function planShots(
   startTick: number,
 ) {
   const { options } = input;
-  const shots = input.clips.map((item, index) => {
+  const usable = input.clips.flatMap((item) => {
     const spec = VlogMontageClipInputSchema.parse(item.spec);
-    return { item, spec, role: spec.role ?? defaultRole(index, input.clips.length) };
+    const bounds = sourceWindow(work, item);
+    const window = longestUsableWindow(bounds, item.understanding?.shots);
+    const candidates = item.understanding?.shots.filter(
+      (s) => s.startTick >= bounds.startTick && s.endTick <= bounds.endTick,
+    );
+    return window ? [{ item, spec, window, candidates }] : [];
   });
+  if (!usable.length) throw new Error('所选视频区间全部为疑似废片，没有可用镜头');
+  // 先移除没有可用区间的素材，再排首尾角色、节拍与包装，保持下标一致。
+  const shots = usable.map((shot, index) => ({
+    ...shot,
+    role: shot.spec.role ?? defaultRole(index, usable.length),
+  }));
   const target = options.targetDurationTicks;
   let targetPairs: number | undefined;
   if (target !== undefined) {
@@ -399,12 +431,10 @@ function planShots(
   const transitions: ShotTransition[] = [];
   let nextPanLeft = true;
   let elapsed = 0;
-  for (const [index, { item, spec, role }] of shots.entries()) {
-    const window = sourceWindow(work, item);
+  for (const [index, { item, spec, role, window, candidates }] of shots.entries()) {
     const ticks = fitSlot(grid, elapsed, beats[index] ?? 2, duration(window), spec.speed);
     const needed = Math.min(duration(window), Math.max(1, Math.round(ticks * spec.speed)));
-    const sourceRange =
-      spec.sourceRange ?? pickBestSourceRange(window, needed, item.understanding?.shots);
+    const sourceRange = spec.sourceRange ? window : pickBestSourceRange(window, needed, candidates);
     const prev = clips.at(-1);
     let enter: ShotTransition | undefined;
     if (prev) {

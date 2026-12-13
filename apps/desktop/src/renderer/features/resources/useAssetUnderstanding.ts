@@ -11,6 +11,7 @@ export function useAssetUnderstanding(
   const read = useContext(AssetUnderstandingContext);
   const [result, setResult] = useState<{ detail: AssetUnderstandingDetail } | { error: string }>();
   const { status, transcriptStatus, segmentCount, shotCount } = analysis;
+  // 质量重试可能在两次快照之间完成，此时只有错误消失，镜头数和转写状态都不变。
   useEffect(() => {
     if (!read || status !== 'done') return;
     let active = true;
@@ -26,6 +27,15 @@ export function useAssetUnderstanding(
     return () => {
       active = false;
     };
-  }, [read, assetId, includeKeyframes, status, transcriptStatus, segmentCount, shotCount]);
+  }, [
+    read,
+    assetId,
+    includeKeyframes,
+    status,
+    transcriptStatus,
+    segmentCount,
+    shotCount,
+    analysis.error,
+  ]);
   return read ? result : { error: '当前宿主未接通素材详情' };
 }

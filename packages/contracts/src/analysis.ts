@@ -20,6 +20,33 @@ export const ShotSchema = TickRangeSchema.safeExtend({
 });
 export type Shot = Readonly<z.infer<typeof ShotSchema>>;
 
+/** 导演与资源抽屉共用质量摘要。投影时仅保留档位与问题，省略逐镜计算数值。 */
+export const ShotQualitySummarySchema = z.object({
+  grade: z.enum(['good', 'warn', 'bad']),
+  issues: z.array(z.enum(['blurry', 'dark', 'overexposed', 'shaky', 'unusable'])).max(5),
+});
+
+/** 亮度为全范围 8 位灰度，截断比例取 0～1。抖动为抽样画面偏离匀速轨迹的平均像素距离。 */
+export const ShotQualitySchema = z
+  .strictObject({
+    ...ShotQualitySummarySchema.shape,
+    sampleCount: z.int().positive(),
+    laplacianVariance: z.number().nonnegative(),
+    meanLuma: z.number().min(0).max(255),
+    shadowClipRatio: z.number().min(0).max(1),
+    highlightClipRatio: z.number().min(0).max(1),
+    shakePx: z.number().nonnegative(),
+  })
+  .refine(
+    ({ grade, issues }) =>
+      (grade === 'good') === (issues.length === 0) &&
+      new Set(issues).size === issues.length &&
+      (!issues.includes('unusable') || grade === 'bad'),
+    '画面质量档位与问题不一致',
+  );
+/** 单镜头的质量信号，未分析的旧缓存不填，不能视作已确认良好。 */
+export type ShotQuality = z.infer<typeof ShotQualitySchema>;
+
 /**
  * 音频静音区间（素材本地时间轴，单位为整数 ticks，`1 秒 = 60,000 ticks`）。
  *
@@ -108,7 +135,9 @@ export const AssetUnderstandingSchema = z
     sha256: Sha256Schema,
     kind: z.enum(['video', 'audio']),
     durationTicks: z.int().positive().optional(),
-    shots: z.array(ShotSchema),
+    // 画面质量可独立升级，绝不因缺失此版本重做切镜或转写。
+    qualityRevision: z.int().positive().optional(),
+    shots: z.array(ShotSchema.safeExtend({ quality: ShotQualitySchema.optional() })),
     keyframes: z.array(
       z.strictObject({
         shotIndex: z.int().nonnegative(),
@@ -159,7 +188,7 @@ export type AssetUnderstanding = z.infer<typeof AssetUnderstandingSchema>;
 export const AssetAnalysisStatusSchema = z
   .strictObject({
     status: z.enum(['queued', 'running', 'done', 'failed', 'unsupported', 'skipped']),
-    stage: z.enum(['shots', 'keyframes', 'audio', 'transcript']).optional(),
+    stage: z.enum(['shots', 'keyframes', 'audio', 'transcript', 'quality']).optional(),
     progress: z.number().min(0).max(1),
     error: publicAnalysisError.optional(),
     shotCount: z.int().nonnegative(),
@@ -192,7 +221,12 @@ const AssetTranscriptLineSchema = TickRangeSchema.safeExtend({
 
 /** 已核验的镜头与句段投影。搜索省略图片，详情中的 null 表示该镜头的关键帧不可用。 */
 export const AssetUnderstandingDetailSchema = z.strictObject({
-  shots: z.array(ShotSchema.safeExtend({ jpeg: z.instanceof(Uint8Array).nullable().optional() })),
+  shots: z.array(
+    ShotSchema.safeExtend({
+      jpeg: z.instanceof(Uint8Array).nullable().optional(),
+      quality: ShotQualitySummarySchema.optional(),
+    }),
+  ),
   transcript: z.discriminatedUnion('status', [
     ...transcriptUnavailable,
     z.strictObject({ status: z.literal('done'), segments: z.array(AssetTranscriptLineSchema) }),

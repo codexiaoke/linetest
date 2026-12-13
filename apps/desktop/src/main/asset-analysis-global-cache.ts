@@ -7,10 +7,20 @@ import { awaitWithAbort } from './work-media-session.js';
 
 type Usage = { bytes: number; lastUsed: number };
 
+/** 仅由当前进程记录可信字段。基础项含切镜、关键帧、时长和音频统计，绝不采信作品自报的来源。 */
+export type AnalysisOrigins = Partial<
+  Record<'base' | 'quality' | 'composition' | 'transcript', 'computed' | 'global'>
+>;
+
 /** 两份结果只互补缺项。镜头边界不同不能按序号移植质量或构图，转写则只依赖原片。 */
-function supplement(base: AssetUnderstanding, other: AssetUnderstanding) {
+function supplement(
+  base: AssetUnderstanding,
+  other: AssetUnderstanding,
+  origins?: AnalysisOrigins,
+) {
   const result = { ...base };
   if (
+    (!origins || origins.transcript) &&
     base.audio.hasAudio &&
     base.transcript.status !== 'done' &&
     other.transcript.status === 'done'
@@ -23,8 +33,9 @@ function supplement(base: AssetUnderstanding, other: AssetUnderstanding) {
     )
   )
     return result;
-  const quality = !base.qualityRevision && other.qualityRevision;
-  const composition = !base.compositionRevision && other.compositionRevision;
+  const quality = (!origins || origins.quality) && !base.qualityRevision && other.qualityRevision;
+  const composition =
+    (!origins || origins.composition) && !base.compositionRevision && other.compositionRevision;
   if (quality) result.qualityRevision = quality;
   if (composition) result.compositionRevision = composition;
   if (quality || composition)
@@ -170,7 +181,8 @@ export class GlobalAnalysisCache {
       const entries = this.inventory ?? (await this.scan());
       const usage = entries.get(sha);
       if (!usage) return base;
-      const stored = await this.cache.load(sha, kind, signal);
+      const stored = await this.cache.load(sha, undefined, signal);
+      if (stored && stored.kind !== kind) return base;
       if (!stored) {
         this.usedBytes -= usage.bytes;
         entries.delete(sha);
@@ -195,6 +207,7 @@ export class GlobalAnalysisCache {
   save(
     local: AssetAnalysisCache,
     result: AssetUnderstanding,
+    origins: AnalysisOrigins,
     generation: number,
     signal: AbortSignal,
   ) {
@@ -203,10 +216,22 @@ export class GlobalAnalysisCache {
       signal.throwIfAborted();
       const entries = this.inventory ?? (await this.scan());
       const sha = result.sha256;
-      const stored = entries.has(sha) ? await this.cache.load(sha, result.kind, signal) : undefined;
+      const stored = entries.has(sha) ? await this.cache.load(sha, undefined, signal) : undefined;
+      if (stored && stored.kind !== result.kind) return;
       const next = shareable(result);
-      if (stored) await this.cache.update(supplement(stored, next), signal);
-      else await this.cache.copyFrom(local, next, signal);
+      if (stored) {
+        await this.cache.update(supplement(stored, next, origins), signal);
+      } else {
+        // 作品内清单和 JPEG 可能由其他应用生成。仅有零散补算结果时不能拿它们拼出一份全局基础缓存。
+        if (
+          !origins.base ||
+          (next.transcript.status === 'done' && !origins.transcript) ||
+          (next.qualityRevision && !origins.quality) ||
+          (next.compositionRevision && !origins.composition)
+        )
+          return;
+        await this.cache.copyFrom(local, next, signal);
+      }
       const path = workPath(this.cache.root(), sha);
       const now = new Date();
       await utimes(path, now, now);

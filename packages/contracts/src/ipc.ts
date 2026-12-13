@@ -84,6 +84,10 @@ export const VideoProxyIndexSchema = z.strictObject({
   sourceWidthPx: z.int().positive(),
   sourceHeightPx: z.int().positive(),
   ticksPerSecond: z.literal(TICKS_PER_SECOND),
+  /** 登记时长无法描述画面尾部时另存实测视频终点。 */
+  sourceVideoEndTick: TickSchema.positive().optional(),
+  /** 可变帧率视频优先按实测末帧时长计算覆盖区间。 */
+  lastFrameDurationTicks: TickSchema.positive().optional(),
   sourceFrameTicks: z
     .array(z.int())
     .min(1)
@@ -494,6 +498,8 @@ export const WorkbenchSnapshotSchema = z
       z
         .strictObject({
           status: z.literal('preview'),
+          /** 试看可能比正式作品长，发语音批注前据此提示只有试看才存在的区间。 */
+          baseDurationTicks: TickSchema.nonnegative().optional(),
           cardId: IdSchema.optional(),
           planId: IdSchema.optional(),
           workDirectory: IdSchema.optional(),
@@ -607,6 +613,15 @@ const reviewCommandSchema = WorkCommandSchema.refine(
   (c) => reviewCommands.has(c.type),
   '此编辑须通过导演修改卡审阅',
 );
+
+// 首次发送前作品可能尚无对话，缺省只能匹配同样未创建对话的空态。
+const voiceScope = { workId: IdSchema, conversationId: IdSchema.optional() };
+const voiceNoteScope = {
+  ...voiceScope,
+  /** 按下时冻结单卡或方案 ID。仅在同一试看里允许直接引用超出正式片尾的位置。 */
+  previewId: IdSchema.optional(),
+  direct: z.literal(true).optional(),
+};
 
 /** 渲染进程通过固定结构化请求发起用户操作；审校命令与修改卡拥有不同的入口。 */
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
@@ -781,11 +796,11 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     voiceNote: z
       .union([
         z.strictObject({
-          workId: IdSchema,
+          ...voiceNoteScope,
           frameIndex: FrameIndexSchema,
           region: CanvasSelectionContextSchema.shape.region,
         }),
-        z.strictObject({ workId: IdSchema, range: TickRangeSchema }),
+        z.strictObject({ ...voiceNoteScope, range: TickRangeSchema }),
       ])
       .optional(),
     references: z.array(PromptReferenceSchema).max(MAX_PROMPT_REFERENCES).optional(),
@@ -901,7 +916,7 @@ export const VOICE_INPUT_SAMPLE_RATE = 16_000;
 /** 仅传本次录音与所确认的端点，服务地址、认证信息由宿主读取。 */
 export const VoiceInputSchema = z.strictObject({
   requestId: IdSchema,
-  workId: IdSchema,
+  ...voiceScope,
   bytes: z
     .instanceof(Uint8Array)
     .refine(

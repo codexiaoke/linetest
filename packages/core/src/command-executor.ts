@@ -1,4 +1,5 @@
 import {
+  privateAudioSource,
   ProposedCommandSchema,
   WorkCommandSchema,
   WorkDocumentSchema,
@@ -26,7 +27,22 @@ export function executeProjectedCommand(
     options.source === 'agent'
       ? ProposedCommandSchema.parse(command)
       : WorkCommandSchema.parse(command);
+  // 旧作品须在替换归档路径前识别音频来源。修改卡还会附带由宿主直接归档的原声和底乐。
+  if (cmd.type === 'update_asset') {
+    const previous = work.assets.find((a) => a.id === cmd.asset.id);
+    const source = previous && privateAudioSource(previous);
+    if (source) cmd.asset.audioSource = source;
+  }
   const draft = applyCommandToCopy(work, cmd);
+  if (isLastCommand) {
+    for (const asset of draft.assets) {
+      // 抽取原声的稳定 ID 已永久记录来源，保留首次抽取和去重复用时相同的登记结构。
+      if (asset.kind !== 'audio' || asset.audioSource || asset.id.startsWith('voice-ext-'))
+        continue;
+      const source = privateAudioSource(asset);
+      if (source) asset.audioSource = source;
+    }
+  }
   const conflicts = commandLockConflicts(work, cmd, draft);
   if (
     conflicts.length &&

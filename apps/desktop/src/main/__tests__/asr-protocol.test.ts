@@ -312,7 +312,7 @@ describe('ASR 协议宽容解析（linetest-asr/1）', () => {
     );
   });
 
-  it('isError: true 时将服务文本经脱敏后作为错误抛出', () => {
+  it('isError: true 时丢弃服务错误正文和未登记的凭据', () => {
     expect(() =>
       parseAsrToolResult(
         {
@@ -321,14 +321,14 @@ describe('ASR 协议宽容解析（linetest-asr/1）', () => {
         },
         { redact: (text) => text.replaceAll('sk-top-secret', '[已隐藏]') },
       ),
-    ).toThrow('模型文件不存在，令牌=[已隐藏]，请先运行下载命令');
+    ).toThrow('语音识别服务返回错误');
   });
 
-  it('保留服务错误中的分行与缩进', () => {
+  it('多行错误也只返回固定分类', () => {
     const message = '  服务未就绪\n    请先下载模型  ';
     expect(() =>
       parseAsrToolResult({ isError: true, content: [{ type: 'text', text: message }] }),
-    ).toThrow(new Error(message));
+    ).toThrow(new Error('语音识别服务返回错误'));
   });
 
   it('无法识别格式时抛出“服务返回格式无法识别”', () => {

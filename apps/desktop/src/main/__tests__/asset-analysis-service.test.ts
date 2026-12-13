@@ -31,7 +31,7 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 import { hashFileHandle, openRegisteredAssetForRead } from '../asset-ingest.js';
 import { AssetAnalysisService, analysisEligibility } from '../asset-analysis-service.js';
-import { withMediaWork, tone } from './media-fixtures.js';
+import { withMediaWork, tone, currentWork } from './media-fixtures.js';
 import {
   fixtureComposition,
   expectReaped,
@@ -1154,5 +1154,163 @@ it.skipIf(!testFfmpeg)(
     expect(readdirSync(shared.directory).sort()).toEqual([a.sha256, c.sha256].sort());
     expect(existsSync(cacheFile(f.directory, b))).toBe(true);
     expect(restarted.bytes).toBeLessThanOrEqual(bytes + 60);
+  },
+);
+
+it.skipIf(!testFfmpeg)(
+  '口播录音改名并重新关联，重开仍只做作品内统计，旧作品在换路径前迁移',
+  async () => {
+    await withMediaWork(async (host, directory, root) => {
+      await host.dispatch({
+        type: 'save_recorded_voice',
+        wavBase64: tone().toString('base64'),
+        startTick: 0,
+        autoAlign: false,
+      });
+      const original = currentWork(host).assets[0];
+      assert(original);
+      expect.soft(original).toMatchObject({ audioSource: 'recording' });
+      // 旧版录音使用随机 ID，来源只在被替换前的归档路径中。
+      const legacy: AssetRecord = {
+        ...original,
+        id: 'legacy',
+        sha256: createHash('sha256').update(tone(8200)).digest('hex'),
+        location: { kind: 'archived', path: 'assets/voice-rec-old.wav' },
+      };
+      delete legacy.audioSource;
+      const editor = host['current']?.editor;
+      assert(editor);
+      editor.edit({ ...currentWork(host), assets: [original, legacy] });
+      await host['current']?.analysis.settled();
+      const first = join(root, 'new-name.wav');
+      const second = join(root, 'other.wav');
+      renameSync(join(directory, original.location.path), first);
+      writeFileSync(second, tone(8200));
+      for (const filePath of [first, second])
+        await host.dispatch({ type: 'import_asset', filePath });
+      await host.dispatch({ type: 'close_work' });
+      await host.dispatch({ type: 'open_work', directory });
+      const current = host['current'];
+      assert(current);
+      await current.analysis.settled();
+      for (const asset of currentWork(host).assets) {
+        expect.soft(asset.location.kind).toBe('external');
+        expect.soft(current.analysis.status(asset.id)?.transcriptStatus).toBe('not_applicable');
+        expect.soft(existsSync(join(root, 'config/cache/analysis', asset.sha256))).toBe(false);
+        expect.soft(asset).toMatchObject({ audioSource: 'recording' });
+      }
+      for (const id of ['tts-old', 'bgm-old', 'sfx-old', 'voice-ext-old'])
+        expect(
+          analysisEligibility({ ...legacy, id, location: { kind: 'external', path: second } }),
+        ).toBe('skip');
+    });
+  },
+);
+
+it.skipIf(!testFfmpeg)(
+  '只补算画质时，作品自带转写与其他来源不明的字段不能发布给另一作品',
+  async () => {
+    const shared = sharedFixture();
+    const a = shared.work();
+    const path = join(rootDir(), 'video.mp4');
+    makeAnalysisVideo(path);
+    const asset = record(path, 'source', 'video');
+    Object.assign(a.config, { configured: true, driver: 'mcp' });
+    a.service.reconcile([asset]);
+    await a.service.settled();
+    a.abort.abort();
+    const file = cacheFile(a.directory, asset);
+    const data: AssetUnderstanding = JSON.parse(readFileSync(file, 'utf8'));
+    assert(data.transcript.status === 'done' && data.transcript.result.segments[0]);
+    data.transcript.result.segments[0].text = '作品专属文本';
+    data.qualityRevision = 999;
+    writeFileSync(file, JSON.stringify(data));
+    await shared.global.clear();
+    const reopen = setup(dirname(a.directory), testFfmpeg, shared.global);
+    const detect = vi.spyOn(media, 'detectShots');
+    reopen.service.reconcile([asset]);
+    await reopen.service.settled();
+    expect(detect).not.toHaveBeenCalled();
+    expect(reopen.service.understanding(asset.id)?.qualityRevision).toBe(quality.QUALITY_REVISION);
+    expect(reopen.service.understanding(asset.id)?.transcript).toEqual(data.transcript);
+    const b = shared.work();
+    b.service.reconcile([asset]);
+    await b.service.settled();
+    expect(b.service.status(asset.id)?.transcriptStatus).toBe('not_configured');
+    expect(
+      readFileSync(join(shared.directory, asset.sha256, 'understanding.json'), 'utf8'),
+    ).not.toContain('作品专属文本');
+  },
+);
+
+it.skipIf(!testFfmpeg)(
+  '错误的媒体类型按未命中处理，作品内与全局都保留付费转写和命中资格',
+  async () => {
+    const shared = sharedFixture();
+    const a = shared.work();
+    const path = join(rootDir(), 'source.mp4');
+    makeAnalysisVideo(path);
+    const asset = record(path, 'source', 'video');
+    Object.assign(a.config, { configured: true, driver: 'mcp' });
+    a.service.reconcile([asset]);
+    await a.service.settled();
+    const local = new AssetAnalysisCache(a.directory);
+    const { signal } = a.abort;
+    expect(await local.load(asset.sha256, 'audio', signal)).toBeUndefined();
+    expect(
+      await shared.global.restore(local, asset.sha256, 'audio', undefined, signal),
+    ).toBeUndefined();
+    expect.soft((await local.load(asset.sha256, 'video', signal))?.transcript.status).toBe('done');
+    const b = shared.work();
+    b.service.reconcile([asset]);
+    await b.service.settled();
+    expect(b.service.understanding(asset.id)?.transcript.status).toBe('done');
+    expect(b.ffmpegPath).not.toHaveBeenCalled();
+  },
+);
+
+it.skipIf(!testFfmpeg)('导入改为音频扩展名的视频仍以实际视频流登记', async () => {
+  await withMediaWork(async (host, _directory, root) => {
+    const path = join(root, 'video.mp4');
+    makeAnalysisVideo(path);
+    const renamed = join(root, 'video.m4a');
+    renameSync(path, renamed);
+    await host.dispatch({ type: 'import_asset', filePath: renamed });
+    expect(currentWork(host).assets[0]?.kind).toBe('video');
+  });
+});
+
+it.skipIf(!testFfmpeg)(
+  '全局有基础缓存时，补画质仅合并本次结果，不捎带作品内的转写和构图',
+  async () => {
+    const shared = sharedFixture();
+    const a = shared.work();
+    const path = join(rootDir(), 'sample.mp4');
+    makeAnalysisVideo(path);
+    const asset = record(path, 'video', 'video');
+    a.service.reconcile([asset]);
+    await a.service.settled();
+    a.abort.abort();
+    const file = cacheFile(a.directory, asset);
+    const globalFile = join(shared.directory, asset.sha256, 'understanding.json');
+    const data: AssetUnderstanding = JSON.parse(readFileSync(file, 'utf8'));
+    data.qualityRevision = 999;
+    writeFileSync(globalFile, JSON.stringify({ ...data, compositionRevision: 999 }));
+    data.transcript = {
+      status: 'done',
+      result: {
+        protocol: 'linetest-asr/1',
+        segments: [{ text: '私人旁白', words: [], startTick: 0, endTick: 1000 }],
+      },
+    };
+    writeFileSync(file, JSON.stringify(data));
+    const reopen = setup(dirname(a.directory), testFfmpeg, shared.global);
+    reopen.service.reconcile([asset]);
+    await reopen.service.settled();
+    const stored: AssetUnderstanding = JSON.parse(readFileSync(globalFile, 'utf8'));
+    expect(stored.qualityRevision).toBe(quality.QUALITY_REVISION);
+    expect(stored.transcript.status).toBe('not_configured');
+    expect(stored.compositionRevision).toBeUndefined();
+    expect(stored.shots.some((s) => s.composition)).toBe(false);
   },
 );

@@ -25,7 +25,7 @@ import {
   PlusSignIcon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
-import type { ClipView, Send } from '../../shared/model';
+import { frameTick, type ClipView, type Send } from '../../shared/model';
 import { workKey } from '../../shared/state';
 import { PermissionDock } from './PermissionDock';
 import { ChatItemView } from './ChatItemView';
@@ -81,12 +81,15 @@ function reviewScope({ view, session }: WorkbenchSnapshot) {
 }
 
 // send 返回 false 既可能是拒收，也可能是入库后回合报错。直接查宿主，避免快照推送尚未渲染。
-async function promptWasRejected(before: WorkbenchSnapshot) {
+async function promptWasRejected(before: WorkbenchSnapshot, voiceDraft: boolean) {
   const latest = await window.linetest.getSnapshot().catch(() => undefined);
   if (!latest || workKey(latest.view) !== workKey(before.view)) return false;
   const { activeConversationId, messages } = before.session;
   // 首次连接失败也可能因系统提示而创建会话。
-  if (activeConversationId && latest.session.activeConversationId !== activeConversationId)
+  if (
+    (voiceDraft || activeConversationId) &&
+    latest.session.activeConversationId !== activeConversationId
+  )
     return false;
   return (
     latest.session.messages.findLast((m) => m.role === 'user')?.id ===
@@ -304,26 +307,51 @@ function ConversationPanel({
   const showSuggestions = view.status === 'base' && !busy && !pendingCards.length;
   const [voiceNote, setVoiceNote] = useState<VoiceNoteTarget>();
   const workId = view.status === 'empty' ? undefined : view.work.metadata.id;
+  const hasVoiceDraft = useRef(false);
+  useLayoutEffect(
+    () => () => {
+      // 切换时清理同一轮的语音文字与位置，纯手打草稿仍按原有逻辑保留。
+      if (hasVoiceDraft.current) setDraft('');
+      hasVoiceDraft.current = false;
+      setVoiceNote(undefined);
+    },
+    [workId, activeConversationId],
+  );
   const voice = useVoiceInput(
     workId,
+    activeConversationId,
     snapshot.speechRecognition,
     () => {
       if (!workId) return;
       const playing = pauseForVoice?.();
+      const scope = {
+        workId,
+        conversationId: activeConversationId,
+        ...(view.status === 'preview' && { previewId: view.cardId ?? view.planId }),
+      };
       if (selection?.region)
-        return { workId, frameIndex: selection.frameIndex, region: selection.region };
+        return { ...scope, frameIndex: selection.frameIndex, region: selection.region };
       const selected = composer?.references.find(
         (ref) => ref.kind === 'range' && composer.selectedKeys.has(promptReferenceKey(ref)),
       );
-      if (selected?.kind === 'range') return { workId, range: selected.range };
-      if (playing) return { workId, frameIndex: frame };
+      if (selected?.kind === 'range') return { ...scope, range: selected.range };
+      if (playing) return { ...scope, frameIndex: frame };
     },
     (text, target) => {
+      hasVoiceDraft.current = true;
       setDraft((current) => (current.trim() ? current + '\n' + text : text));
       if (target) setVoiceNote(target);
       composerInput.current?.focus();
     },
   );
+  const previewOnly =
+    voiceNote &&
+    view.status === 'preview' &&
+    voiceNote.previewId === (view.cardId ?? view.planId) &&
+    view.baseDurationTicks !== undefined &&
+    ('range' in voiceNote
+      ? voiceNote.range.endTick > view.baseDurationTicks
+      : frameTick(voiceNote.frameIndex, view.work.fps) >= view.baseDurationTicks);
   const tooMany = (composer?.references.length ?? 0) + (voiceNote ? 1 : 0) > MAX_PROMPT_REFERENCES;
   const workPlaceholder = busy ? '导演在工作，可以先写下一句…' : '描述想做的视频，或框选画面提问…';
   const canSend =
@@ -371,11 +399,13 @@ function ConversationPanel({
     // 两次触发可能发生在同一次渲染提交前，直接在发 IPC 前关闭闸门。
     submittingRef.current = true;
     const ctx = fromDraft ? selection : undefined;
+    const voiceDraft = hasVoiceDraft.current;
     setSending(true);
     scrollToBottom('auto');
     try {
       const references = fromDraft ? composer?.references : assets;
       if (fromDraft) {
+        hasVoiceDraft.current = false;
         setDraft('');
         setVoiceNote(undefined);
         voice.cancel();
@@ -386,10 +416,12 @@ function ConversationPanel({
         type: 'send_prompt',
         text,
         ...(ctx ? { selection: ctx } : {}),
-        ...(fromDraft && voiceNote && { voiceNote }),
+        ...(fromDraft &&
+          voiceNote && { voiceNote: previewOnly ? { ...voiceNote, direct: true } : voiceNote }),
         ...(references?.length ? { references } : {}),
       });
-      if (!sent && fromDraft && (await promptWasRejected(snapshot))) {
+      if (!sent && fromDraft && (await promptWasRejected(snapshot, voiceDraft))) {
+        if (!composerInput.current?.value) hasVoiceDraft.current = voiceDraft;
         setDraft((current) => current || rawText);
         if (voiceNote && !composerInput.current?.value) setVoiceNote(voiceNote);
       }
@@ -599,6 +631,7 @@ function ConversationPanel({
                             aria-label="填入输入框编辑重发"
                             title="填入输入框继续编辑"
                             onClick={() => {
+                              hasVoiceDraft.current = false;
                               setDraft(userText);
                               setVoiceNote(undefined);
                               composerInput.current?.focus();
@@ -687,6 +720,7 @@ function ConversationPanel({
           {showSuggestions && isEmptyWork && (
             <DirectorStart
               startDraft={(text) => {
+                hasVoiceDraft.current = false;
                 setDraft(text);
                 setVoiceNote(undefined);
                 composerInput.current?.focus();
@@ -823,12 +857,17 @@ function ConversationPanel({
                 }}
               />
             )}
-            {voiceNote && view.status !== 'empty' && (
-              <VoiceNoteChip
-                target={voiceNote}
-                fps={view.work.fps}
-                remove={() => setVoiceNote(undefined)}
-              />
+            {previewOnly ? (
+              <span role="status">这段还在待审修改里，先接受修改再留言，或直接发给导演。</span>
+            ) : (
+              voiceNote &&
+              view.status !== 'empty' && (
+                <VoiceNoteChip
+                  target={voiceNote}
+                  fps={view.work.fps}
+                  remove={() => setVoiceNote(undefined)}
+                />
+              )
             )}
             {tooMany && (
               <span role="alert">每次最多引用 {MAX_PROMPT_REFERENCES} 项，请移除多余引用。</span>
@@ -843,7 +882,10 @@ function ConversationPanel({
               disabled={view.status === 'empty'}
               onChange={(e) => {
                 setDraft(e.target.value);
-                if (!e.target.value.trim()) setVoiceNote(undefined);
+                if (!e.target.value.trim()) {
+                  hasVoiceDraft.current = false;
+                  setVoiceNote(undefined);
+                }
               }}
               onKeyUp={(e) => {
                 if (e.key === ' ') voice.release('keyboard');
@@ -890,8 +932,8 @@ function ConversationPanel({
                   <Button
                     type="submit"
                     className={s.sendCircle}
-                    aria-label="发送"
-                    title="发送 (Enter)"
+                    aria-label={previewOnly ? '直接发给导演' : '发送'}
+                    title={previewOnly ? '直接发给导演，不添加批注' : '发送 (Enter)'}
                     disabled={!canSend}
                   >
                     <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">

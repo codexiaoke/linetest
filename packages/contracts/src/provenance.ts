@@ -59,6 +59,8 @@ export const AssetRecordSchema = z.strictObject({
   ]),
   licenseStatus: LicenseStatusSchema,
   sourceUrl: z.url().optional(),
+  /** 宿主录音与派生音频的来源随登记保存，移出归档目录后也不参与跨作品共享。 */
+  audioSource: z.enum(['recording', 'generated']).optional(),
 });
 /** 作品保留的出处记录。 */
 export type ProvenanceSpec = z.infer<typeof ProvenanceSpecSchema>;
@@ -71,3 +73,15 @@ export type AssetRecord = z.infer<typeof AssetRecordSchema>;
 
 /** 由创作者维护的素材授权状态。 */
 export type LicenseStatus = z.infer<typeof LicenseStatusSchema>;
+
+/** 旧版口播及配音的 ID 可能是随机数。只从登记 ID 或作品归档路径推断，不按外部文件名猜测。 */
+export function privateAudioSource(asset: AssetRecord): AssetRecord['audioSource'] {
+  if (asset.audioSource || asset.kind !== 'audio') return asset.audioSource;
+  const path = asset.location.kind === 'archived' ? asset.location.path : '';
+  if (asset.id.startsWith('voice-rec-') || path.startsWith('assets/voice-rec-')) return 'recording';
+  if (
+    /^(tts|bgm|sfx|voice-ext|voice-extract|audio-package)-/.test(asset.id) ||
+    /^assets\/(tts|bgm|sfx|voice-extract)-/.test(path)
+  )
+    return 'generated';
+}

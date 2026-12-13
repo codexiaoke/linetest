@@ -23,7 +23,7 @@ import {
   type VideoProxyIndex,
 } from '@linetest/contracts';
 import { workPath } from './acp-policy.js';
-import { hashFileHandle, sameFileIdentity, type FileIdentity } from './asset-ingest.js';
+import { hashFileHandle, probeMedia, sameFileIdentity, type FileIdentity } from './asset-ingest.js';
 import { writeFileAtomic } from './atomic-fs.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 
@@ -275,7 +275,8 @@ export function readReadyVideoProxy(
   const proxyPath = workPath(directory, `${stem}.720p.mp4`);
   const indexPath = workPath(directory, `${stem}.index.json`);
   const cached = readCachedIndex(indexPath, proxyPath, options?.allowLegacyWithoutHash ?? false);
-  if (!cached || cached.sourceSha256 !== asset.sha256) return undefined;
+  if (!cached || cached.sourceSha256 !== asset.sha256 || !coversVideo(cached, asset.durationTicks))
+    return undefined;
   return { proxyPath, indexPath, index: cached };
 }
 
@@ -291,6 +292,24 @@ async function findProxyEncoder(ffmpeg: VerifiedFfmpeg, signal?: AbortSignal) {
     [...stdout.matchAll(/^\s*V[A-Z.]{5}\s+(\S+)/gm)].map((entry) => entry[1]),
   );
   return PROXY_ENCODERS.find((encoder) => encoders.has(encoder.name));
+}
+
+/** 按源时间轴的末帧终点判断覆盖，不扣掉首帧前的空白。用近期帧间隔的中位数容忍两帧误差，
+ * 避免 VFR 的单次长停顿掩盖真正的截断。旧索引没有末帧时长时按一帧估算。 */
+function coversVideo(
+  index: Pick<ProxyIndex, 'sourceFrameTicks' | 'sourceVideoEndTick' | 'lastFrameDurationTicks'>,
+  durationTicks?: number,
+) {
+  const end = index.sourceVideoEndTick ?? durationTicks;
+  if (!end) return true;
+  const ticks = index.sourceFrameTicks.slice(-61);
+  const gaps = ticks
+    .slice(1)
+    .map((tick, i) => tick - (ticks[i] ?? 0))
+    .sort((a, b) => a - b);
+  const step = gaps[Math.floor(gaps.length / 2)] ?? TICKS_PER_SECOND / 30;
+  const last = ticks.at(-1) ?? 0;
+  return last + (index.lastFrameDurationTicks ?? step) + 2 * step >= end;
 }
 
 function encodeProxy(
@@ -309,6 +328,7 @@ function encodeProxy(
     [
       '-hide_banner',
       '-nostdin',
+      '-xerror',
       '-y',
       '-loglevel',
       'info',
@@ -352,6 +372,7 @@ function encodeProxy(
   );
   return new Promise<{
     sourceFrameTicks: number[];
+    lastFrameDurationTicks?: number;
     sourceWidthPx: number;
     sourceHeightPx: number;
   }>((resolve, reject) => {
@@ -359,7 +380,8 @@ function encodeProxy(
     let sourceWidthPx: number | undefined;
     let sourceHeightPx: number | undefined;
     let encodedFrames = 0;
-    let diagnostics = '';
+    let lastFrameDurationTicks: number | undefined;
+    let decodeError = false;
     let spawnError: Error | undefined;
     const progress = createInterface({ input: child.stdout });
     const stderr = createInterface({ input: child.stderr });
@@ -371,6 +393,7 @@ function encodeProxy(
       const frame = /\[Parsed_showinfo_\d+ @ [^\]]+\]\s+n:\s*(\d+)\s+pts:\s*(-?\d+)\s/.exec(line);
       if (frame && Number(frame[1]) === sourceFrameTicks.length) {
         sourceFrameTicks.push(Number(frame[2]));
+        lastFrameDurationTicks = Number(/\bduration:\s*(\d+)/.exec(line)?.[1]);
         if (sourceWidthPx === undefined || sourceHeightPx === undefined) {
           const parsedSize = parseShowinfoDisplaySize(line);
           if (parsedSize) {
@@ -379,7 +402,13 @@ function encodeProxy(
           }
         }
       }
-      diagnostics = (diagnostics + line + '\n').slice(-4096);
+      if (
+        /^\[[^\]]+ @ [^\]]+\]/.test(line) &&
+        /error (?:while |during )?decoding|corrupt (?:input )?packet|partial file|invalid data found|packet corrupt|error submitting packet/i.test(
+          line,
+        )
+      )
+        decodeError = true;
     });
     child.once('error', (error) => {
       spawnError = error;
@@ -390,13 +419,19 @@ function encodeProxy(
       stderr.close();
       if (signal?.aborted) reject(signal.reason);
       else if (spawnError) reject(spawnError);
-      else if (code !== 0)
-        reject(new Error('FFmpeg 生成代理失败：' + (diagnostics.trim() || code)));
+      else if (decodeError) reject(new Error('视频解码失败，原件可能已截断或损坏'));
+      else if (code !== 0) reject(new Error('FFmpeg 视频解码或代理编码失败'));
       else if (!encodedFrames || encodedFrames !== sourceFrameTicks.length)
         reject(new Error('FFmpeg 的代理帧数与源帧索引不一致'));
       else if (sourceWidthPx === undefined || sourceHeightPx === undefined)
         reject(new Error('FFmpeg 未输出原件视频分辨率'));
-      else resolve({ sourceFrameTicks, sourceWidthPx, sourceHeightPx });
+      else
+        resolve({
+          sourceFrameTicks,
+          sourceWidthPx,
+          sourceHeightPx,
+          ...(lastFrameDurationTicks && { lastFrameDurationTicks }),
+        });
     });
   });
 }
@@ -449,7 +484,8 @@ export async function ensureVideoProxy(
       }
       if (cached) {
         if (cached.sourceSha256 !== asset.sha256) throw new Error('视频代理缓存的短指纹冲突');
-        return { status: 'ready', proxyPath, indexPath, index: cached, reused: true };
+        if (coversVideo(cached, asset.durationTicks))
+          return { status: 'ready', proxyPath, indexPath, index: cached, reused: true };
       }
       let ffmpeg: VerifiedFfmpeg | undefined;
       try {
@@ -533,13 +569,16 @@ export async function ensureVideoProxy(
       closeSync(openSync(temp, 'wx', 0o600));
       let publishedVideo = false;
       try {
-        const { sourceFrameTicks, sourceWidthPx, sourceHeightPx } = await encodeProxy(
-          ffmpeg,
-          encoder,
-          source,
-          temp,
-          signal,
-        );
+        const frames = await encodeProxy(ffmpeg, encoder, source, temp, signal);
+        // 旧作品可能只记录了容器时长，音频比视频更长时按真实视频流复核。
+        const probed =
+          !asset.durationTicks || !coversVideo(frames, asset.durationTicks)
+            ? await probeMedia(source, signal, ffmpeg)
+            : undefined;
+        const sourceVideoEndTick =
+          probed?.videoEndTick ?? asset.durationTicks ?? probed?.durationTicks;
+        if (!coversVideo(frames, sourceVideoEndTick))
+          throw new Error('代理画面时长不足，原件可能已截断或损坏');
         const sourceAfter = statSync(source, { bigint: true });
         if (
           !sameFileIdentity(sourceBefore, {
@@ -568,10 +607,9 @@ export async function ensureVideoProxy(
           sourceSha256: asset.sha256,
           proxySha256,
           proxySizeBytes,
-          sourceWidthPx,
-          sourceHeightPx,
+          ...frames,
+          ...(sourceVideoEndTick !== asset.durationTicks && { sourceVideoEndTick }),
           ticksPerSecond: TICKS_PER_SECOND,
-          sourceFrameTicks,
         });
         signal?.throwIfAborted();
         workPath(directory, `${stem}.720p.mp4`);

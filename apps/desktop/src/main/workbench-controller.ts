@@ -36,6 +36,7 @@ import {
   type WorkDocument,
   type WorkSnapshotEntry,
 } from '@linetest/contracts';
+import { timelineDuration } from '@linetest/core';
 import { prepareWorkScenes, evalFrame } from '@linetest/scene-runtime';
 import type { SpeechPlugin } from '@linetest/plugin-sdk';
 import { AcpHostManager } from './acp-host.js';
@@ -371,7 +372,13 @@ export class WorkbenchHostController {
       editor = opened?.editor;
     const editorView = editor?.view();
     if (opened && editorView?.status === 'base') opened.mediaSession.mayHavePreview = false;
-    const view = editorView ?? { status: 'empty' as const };
+    const view =
+      editor && editorView?.status === 'preview'
+        ? {
+            ...editorView,
+            baseDurationTicks: timelineDuration(editor.domain.resolve(editor.repo.work)),
+          }
+        : (editorView ?? { status: 'empty' as const });
     const plugins = this.pluginHost.summaries();
     return WorkbenchSnapshotSchema.parse({
       appVersion: this.appVersion,
@@ -554,8 +561,14 @@ export class WorkbenchHostController {
       log: editor.log,
       referenceSource: () => {
         if (this.current?.editor !== editor) throw new Error('作品已关闭');
+        const view = editor.view();
         return {
-          ...editor.view(),
+          ...view,
+          conversationId: editor.log.state.activeConversationId,
+          ...(view.status === 'preview' && {
+            previewId: view.cardId ?? view.planId,
+            baseDurationTicks: timelineDuration(editor.domain.resolve(editor.repo.work)),
+          }),
           analysis: this.current.analysis,
           addAnnotation: (annotation) => editor.command({ type: 'add_annotation', annotation }),
         };
@@ -1187,6 +1200,8 @@ export class WorkbenchHostController {
     const current = this.current;
     if (!current || this.closed || current.editor.repo.work.metadata.id !== input.workId)
       throw new Error('作品已切换，请重新录音');
+    if (current.editor.log.state.activeConversationId !== input.conversationId)
+      throw new Error('对话已切换，请重新录音');
     if (this.voiceInput) throw new Error('正在识别上一段语音');
     const audio = prepareVoiceInput(input, this.speechRecognition);
     if (input.cloud?.consent === 'always') {
@@ -1208,6 +1223,11 @@ export class WorkbenchHostController {
     try {
       const result = await pending;
       signal.throwIfAborted();
+      if (
+        current !== this.current ||
+        current.editor.log.state.activeConversationId !== input.conversationId
+      )
+        throw new Error('对话已切换，请重新录音');
       const text = result.segments
         .map((segment) => segment.text)
         .join(' ')
@@ -1513,6 +1533,13 @@ export class WorkbenchHostController {
     const current = this.current;
     if (!current) throw new Error('请先打开作品');
     const prevActive = current.editor.log.state.activeConversationId;
+    // 切走当前对话立即中止模型调用；删除其他历史对话不打断当前录音。
+    if (
+      req.type === 'create_conversation' ||
+      (req.type === 'select_conversation' && req.conversationId !== prevActive) ||
+      (req.type === 'delete_conversation' && req.conversationId === prevActive)
+    )
+      this.voiceInput?.cancel.abort();
     if (req.type === 'create_conversation') {
       await current.acp.close();
       current.editor.endPreview();
@@ -1955,6 +1982,8 @@ export class WorkbenchHostController {
         return;
       }
       case 'send_prompt':
+        if (req.voiceNote && req.voiceNote.conversationId !== editor.log.state.activeConversationId)
+          throw new Error('对话已切换，请重新录音');
         if (editor.log.state.connection.status === 'failed')
           current.acp = this.makeHost(editor, queue);
         return current.acp.prompt(req.text, req.selection, req.references, req.voiceNote);

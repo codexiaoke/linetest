@@ -295,10 +295,19 @@ function restoreChange(
     )
   )
     throw new Error('有后加的批注引用了这个片段，无法单独撤销');
-  if (next.cuts?.length && (ids.tracks.size || ids.cuts.size)) {
+  // 按卡撤销不应暗改用户随后留下的审片意见。仅阻挡本次新产生的越界，允许先撤销批注再撤销延长卡。
+  if (
+    (next.cuts?.length || next.annotations.length) &&
+    (ids.tracks.size || ids.cuts.size || ids.annotations.size)
+  ) {
     const duration = timelineDuration(resolveTimeline(next));
     const previous = timelineDuration(resolveTimeline(current));
-    const invalid = next.cuts.filter((cut) => {
+    for (const note of next.annotations) {
+      const end = note.atTick + (note.durationTicks ?? 0);
+      if (end > duration && (end <= previous || ids.annotations.has(note.id)))
+        throw new Error('撤销会使批注超出片尾，请先撤销相关批注');
+    }
+    const invalid = (next.cuts ?? []).filter((cut) => {
       const end = cut.segments.at(-1)?.endTick ?? 0;
       // 原片单独缩短造成的旧越界不妨碍撤销无关修改；新恢复的清单也必须能使用。
       return end > duration && (end <= previous || ids.cuts.has(cut.id));

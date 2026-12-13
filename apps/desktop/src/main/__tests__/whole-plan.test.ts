@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { formatShortCardId, VideoToolSchemas, type ModificationCard } from '@linetest/contracts';
 import { compactModificationCard } from '../../acp-bridge/compact-tools.js';
 import type { WorkbenchHostController } from '../workbench-controller.js';
+import { resolveTurnReferences } from '../prompt-references.js';
 import { publishedName } from '../scene-files.js';
 import {
   reviewVersion,
@@ -1054,5 +1055,48 @@ it('前卡受锁时快照禁用其依赖卡的试看，解锁后恢复', async (
     await host.dispatch({ type: 'command', command: { type: 'unlock_clip', clipId: 'line' } });
     expect(current(b).previewBlockedReason).toBeUndefined();
     await review(b, 'preview');
+  });
+});
+
+it.each([true, false])('试看语音批注必须完整落在正式作品内，整片方案 %s', async (wholePlan) => {
+  await withMediaWork(async (host) => {
+    const { edit, review, whole } = harness(host);
+    await review(await edit({ ...add, clip: voiceClip('first', '开头', 0) }, {}));
+    const card = await edit(
+      { ...add, clip: voiceClip('tail', '片尾', 240000) },
+      wholePlan ? { plan: '延长' } : {},
+    );
+    if (wholePlan) await whole([card], 'preview');
+    else await review(card, 'preview');
+    const current = host['current'];
+    if (!current) throw Error('作品未打开');
+    const source = current.acp['host'].referenceSource();
+    const target = {
+      workId: source.work.metadata.id,
+      conversationId: host.getSnapshot().session.activeConversationId,
+      previewId: card.plan?.id ?? card.cardId,
+    };
+    for (const range of [
+      { startTick: 300000, endTick: 420000 },
+      { startTick: 180000, endTick: 300000 },
+    ]) {
+      expect(() => resolveTurnReferences(source, [], '这里慢一点', { ...target, range })).toThrow(
+        '这段还在待审修改里',
+      );
+      expect(current.editor.repo.work.annotations).toHaveLength(0);
+    }
+    const point = resolveTurnReferences(source, [], '这里停一下', {
+      ...target,
+      frameIndex: 150,
+      direct: true,
+    });
+    expect(point.text).toContain('试看中的 5.0 秒');
+    expect(current.editor.repo.work.annotations).toHaveLength(0);
+    const range = { startTick: 60000, endTick: 240000 };
+    const sent = resolveTurnReferences(source, [], '开头慢一点', { ...target, range });
+    expect(sent.text).toContain('1.0–4.0 秒');
+    expect(current.editor.repo.work.annotations).toMatchObject([
+      { atTick: 60000, durationTicks: 180000 },
+    ]);
   });
 });

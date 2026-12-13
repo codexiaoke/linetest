@@ -17,7 +17,7 @@ const PAUSE_TICKS = 0.8 * TICKS_PER_SECOND;
 interface AsrParseOptions {
   /** 转码后实测的 WAV 长度，缺省时才采用服务上报的音频长度。 */
   maxDurationTicks?: number;
-  /** 仅脱敏错误、语言和引擎名称/模型。句段和词是转写原文，可能恰好含有与凭据相同的数字。 */
+  /** 仅脱敏语言和引擎名称/模型。句段和词是转写原文，可能恰好含有与凭据相同的数字。 */
   redact?: (text: string) => string;
 }
 
@@ -200,7 +200,7 @@ export function parseAsrPayload(
   return transcript;
 }
 
-/** MCP 优先使用结构化结果，也接受第一项文本 JSON。服务报错时只向上抛出脱敏文本。 */
+/** MCP 优先使用结构化结果，也接受第一项文本 JSON。服务报错时丢弃整个响应，正文可能含录音路径、语音内容或未知密钥。 */
 export function parseAsrToolResult(
   raw: unknown,
   options: AsrParseOptions = {},
@@ -208,13 +208,10 @@ export function parseAsrToolResult(
   const result = toolResultSchema.safeParse(raw);
   if (!result.success) throw new Error(FORMAT_ERROR);
   const { content, isError, structuredContent } = result.data;
+  if (isError) throw new Error('语音识别服务返回错误');
   const text = content
     ?.map((item) => textContentSchema.safeParse(item))
     .find((item) => item.success)?.data.text;
-  if (isError) {
-    const reason = text?.trim() ? text : '本地 MCP 语音识别服务返回错误';
-    throw new Error(options.redact?.(reason) ?? reason);
-  }
   const structured = objectSchema.safeParse(structuredContent);
   if (structured.success) {
     const transcript = readAsrPayload(structured.data, options);

@@ -18,7 +18,7 @@ import {
 } from '@linetest/contracts';
 import { extractAsrHotwords, groupWordsIntoSegments, parseAsrToolResult } from './asr-protocol.js';
 import { McpSpeechClient, parseArgsString } from './mcp-speech-client.js';
-import { OPENAI_SPEECH_PLUGIN_ID, type PluginHost } from './plugin-host.js';
+import { OPENAI_SPEECH_PLUGIN_ID, RecognitionHttpError, type PluginHost } from './plugin-host.js';
 import { recognitionPrivacy } from './speech-recognition-config.js';
 import { prepareRecognitionWav, type RecognitionAudioInput } from './speech-recognition-wav.js';
 import { withVoiceWav } from './voice-input.js';
@@ -40,6 +40,23 @@ interface ServiceOptions {
   onStateChange?: () => void;
   dependencies?: SpeechRecognitionDependencies;
 }
+// 仅宿主生成的配置检查提示可展示。第三方错误即使做过凭据替换也不能进入 IPC、日志或快照。
+class RecognitionSetupError extends Error {}
+
+function recognitionFailure(error: unknown, signal: AbortSignal) {
+  if (signal.aborted && signal.reason?.name !== 'TimeoutError') return new Error('语音识别已取消');
+  if (
+    signal.reason?.name === 'TimeoutError' ||
+    (error instanceof Error && error.name === 'TimeoutError')
+  )
+    return Object.assign(new Error('语音识别超时'), { name: 'TimeoutError' });
+  if (error instanceof RecognitionHttpError) return new RecognitionHttpError(error.status);
+  if (error instanceof Error && error.message.startsWith('无法启动本地 MCP'))
+    return new Error('无法启动本地识别服务');
+  if (error instanceof TypeError) return new Error('语音识别服务不可用');
+  return new Error('语音识别服务返回错误');
+}
+
 const toolListSchema = z.object({
   tools: z.array(z.object({ name: z.string(), inputSchema: z.unknown().optional() })),
   nextCursor: z.string().optional(),
@@ -52,19 +69,21 @@ async function checkMcpTool(client: McpSpeechClient, toolName: string, signal: A
   let cursor: string | undefined;
   do {
     const page = toolListSchema.safeParse(await client.listTools(signal, 120_000, cursor));
-    if (!page.success) throw new Error('服务返回的 tools/list 格式无效');
+    if (!page.success) throw new RecognitionSetupError('服务返回的 tools/list 格式无效');
     const tool = page.data.tools.find((entry) => entry.name === toolName);
     if (tool) {
       const input = toolInputSchema.safeParse(tool.inputSchema);
       if (!input.success || !Object.hasOwn(input.data.properties, 'audio_path'))
-        throw new Error('识别工具「' + toolName + '」的 inputSchema 缺少必需属性 audio_path');
+        throw new RecognitionSetupError(
+          '识别工具「' + toolName + '」的 inputSchema 缺少必需属性 audio_path',
+        );
       return '连接成功，已检测到识别工具「' + toolName + '」';
     }
     cursor = page.data.nextCursor;
-    if (cursor && seen.has(cursor)) throw new Error('服务返回了重复的工具列表游标');
+    if (cursor && seen.has(cursor)) throw new RecognitionSetupError('服务返回了重复的工具列表游标');
     if (cursor) seen.add(cursor);
   } while (cursor);
-  throw new Error('未找到名为「' + toolName + '」的识别工具');
+  throw new RecognitionSetupError('未找到名为「' + toolName + '」的识别工具');
 }
 
 /** 宿主统一识别入口。进程与当前配置绑定，取消、超时、换配置或退出均不会复用过期模型。 */
@@ -121,7 +140,7 @@ export class SpeechRecognitionService {
   }
 
   private getClient(config: McpConfig) {
-    if (!config.command.trim()) throw new Error('请先填写本地 MCP 服务的启动命令');
+    if (!config.command.trim()) throw new RecognitionSetupError('请先填写本地 MCP 服务的启动命令');
     return (this.client ??= new McpSpeechClient({
       command: config.command.trim(),
       args: parseArgsString(config.args),
@@ -168,13 +187,18 @@ export class SpeechRecognitionService {
         result = { ok: true, message: redact(message) };
       } else {
         const plugin = this.cloudPlugin();
-        if (!plugin?.enabled) throw new Error('请先在「扩展能力」启用 OpenAI 兼容语音对齐插件');
-        if (!plugin.configured) throw new Error('请先在「扩展能力」填写 API 密钥或服务地址');
+        if (!plugin?.enabled)
+          throw new RecognitionSetupError('请先在「扩展能力」启用 OpenAI 兼容语音对齐插件');
+        if (!plugin.configured)
+          throw new RecognitionSetupError('请先在「扩展能力」填写 API 密钥或服务地址');
         result = { ok: true, message: '云端插件已启用并配置，本次仅检查本机配置。' };
       }
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      result = { ok: false, message: reason.trim() ? redact(reason) : '识别服务连接失败' };
+      const message =
+        error instanceof RecognitionSetupError
+          ? redact(error.message)
+          : recognitionFailure(error, signal).message;
+      result = { ok: false, message };
     }
     if (this.testAbort === controller && !signal.aborted) {
       this.testAbort = undefined;
@@ -275,20 +299,11 @@ export class SpeechRecognitionService {
       } finally {
         // Windows 上被取消的子进程可能稍后才释放 WAV 句柄；清理失败时保留原识别结果或异常。
         await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(
-          () => console.warn('语音识别临时目录清理失败', tempDir),
+          () => console.warn('语音识别临时目录清理失败'),
         );
       }
     } catch (error) {
-      // 错误可能夹带 argv、stderr 或第三方响应；不要把含明文的原始异常挂入 cause。
-      const cancelled = active.aborted && active.reason?.name !== 'TimeoutError';
-      const clean = new Error(
-        cancelled
-          ? '语音识别已取消'
-          : redact(error instanceof Error ? error.message : String(error)),
-      );
-      if (!cancelled && error instanceof Error && error.name === 'TimeoutError')
-        clean.name = 'TimeoutError';
-      throw clean;
+      throw recognitionFailure(error, active);
     }
   }
 }

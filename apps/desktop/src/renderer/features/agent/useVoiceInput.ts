@@ -31,6 +31,7 @@ interface Session {
 /** 单次按住只持有一个采集流。松开、取消和卸载可能早于系统授权或识别结果。 */
 export function useVoiceInput(
   workId: string | undefined,
+  conversationId: string | undefined,
   recognition: SpeechRecognitionSummary,
   freeze: () => VoiceNoteTarget | undefined,
   append: (text: string, target: VoiceNoteTarget | undefined) => void,
@@ -64,7 +65,7 @@ export function useVoiceInput(
       window.removeEventListener('keydown', escape);
       cancel();
     };
-  }, [workId]);
+  }, [workId, conversationId]);
 
   async function recognize(consent?: 'once' | 'always') {
     const session = active.current;
@@ -82,6 +83,7 @@ export function useVoiceInput(
       const input: VoiceInput = {
         requestId,
         workId,
+        conversationId,
         bytes: recording.bytes.slice(),
         ...(cloud && { cloud: { endpointId: cloud.endpointId, consent } }),
       };
@@ -151,7 +153,9 @@ export function useVoiceInput(
         {
           sampleRate: VOICE_INPUT_SAMPLE_RATE,
           maxSeconds: VOICE_INPUT_SECONDS,
-          onLevel: (seconds, level) => setState({ status: 'recording', seconds, level }),
+          onLevel: (seconds, level) => {
+            if (active.current === session) setState({ status: 'recording', seconds, level });
+          },
         },
       );
       if (active.current !== session) return;

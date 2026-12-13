@@ -1,0 +1,129 @@
+import { Model, Tensor, initSync } from '../../resources/composition/rten.js';
+import type { CompositionModels } from './protocol.js';
+import {
+  faceBoxes,
+  frameBox,
+  largestEmptyArea,
+  subjectBoxes,
+  textBoxes,
+} from './composition-boxes.js';
+
+let models: { face: Model; subject: Model; text: Model } | undefined;
+
+/** 每个分析窗口只加载一次，按序复用模型。任务结束或中止时宿主销毁整个独占窗口和 WASM 实例。 */
+export function loadCompositionModels(bytes: CompositionModels) {
+  if (models) throw new Error('构图模型已加载');
+  initSync({ module: new Uint8Array(bytes.runtime) });
+  models = {
+    face: new Model(bytes.face),
+    subject: new Model(bytes.subject),
+    text: new Model(bytes.text),
+  };
+}
+
+const mean = [103.53, 116.28, 123.675];
+const std = [57.375, 57.12, 58.395];
+
+// 固定半像素中心双线性采样。三份模型均使用 BGR 平面，文字模型的归一化参数顺序相反。
+function pixels(
+  image: ImageData,
+  kind: 'face' | 'subject' | 'text',
+  width: number,
+  height: number,
+) {
+  const { width: sw, height: sh, data } = image;
+  const size = width * height;
+  const input = new Float32Array(3 * size);
+  const scale = Math.min(width / sw, height / sh);
+  const w = kind === 'text' ? width : Math.max(1, Math.round(sw * scale));
+  const h = kind === 'text' ? height : Math.max(1, Math.round(sh * scale));
+  const left = Math.floor((width - w) / 2),
+    top = Math.floor((height - h) / 2);
+  for (let y = 0; y < h; y++) {
+    const sy = Math.max(0, Math.min(sh - 1, ((y + 0.5) * sh) / h - 0.5)),
+      y0 = Math.floor(sy),
+      dy = sy - y0;
+    for (let x = 0; x < w; x++) {
+      const sx = Math.max(0, Math.min(sw - 1, ((x + 0.5) * sw) / w - 0.5)),
+        x0 = Math.floor(sx),
+        dx = sx - x0;
+      const a = 4 * (y0 * sw + x0),
+        b = a + (x0 + 1 < sw ? 4 : 0),
+        next = y0 + 1 < sh ? 4 * sw : 0;
+      for (let c = 0; c < 3; c++) {
+        const k = 2 - c;
+        const upper = (data[a + k] ?? 0) * (1 - dx) + (data[b + k] ?? 0) * dx;
+        const lower = (data[a + next + k] ?? 0) * (1 - dx) + (data[b + next + k] ?? 0) * dx;
+        const value = upper * (1 - dy) + lower * dy,
+          channel = kind === 'text' ? k : c;
+        input[c * size + (top + y) * width + left + x] =
+          kind === 'face' ? value : (value - (mean[channel] ?? 0)) / (std[channel] ?? 1);
+      }
+    }
+  }
+  return { input, box: frameBox(left, top, w, h) };
+}
+
+function infer(
+  model: Model,
+  image: ImageData,
+  kind: 'face' | 'subject' | 'text',
+  width: number,
+  height: number,
+) {
+  const { input, box } = pixels(image, kind, width, height);
+  const tensor = Tensor.floatTensor(Uint32Array.of(1, 3, height, width), input);
+  // run 按值接管输入张量，返回的每个输出由调用方在复制数据后释放。
+  const outputs = model.run(model.inputIds(), [tensor], model.outputIds());
+  try {
+    return {
+      box,
+      values: outputs.map((o) => {
+        const values = o.floatData();
+        if (!values) throw new Error('构图模型输出类型错误');
+        return values;
+      }),
+    };
+  } finally {
+    for (const tensor of outputs) tensor.free();
+  }
+}
+
+/** 聚合单镜头代表帧，模型只输出位置与类别，不做身份识别和文字转录。 */
+export function analyzeCompositionPixels(image: ImageData) {
+  if (!models) throw new Error('构图模型未加载');
+  const face = infer(models.face, image, 'face', 640, 640);
+  const faces = faceBoxes(face.values, face.box);
+  const subject = infer(models.subject, image, 'subject', 416, 416);
+  const subjects = subjectBoxes(subject.values, subject.box);
+  const align = (v: number) => Math.max(32, Math.round(v / 32) * 32);
+  const w = align(image.width),
+    h = align(image.height);
+  const [map] = infer(models.text, image, 'text', w, h).values;
+  if (!map || map.length !== w * h) throw new Error('文字响应图尺寸错误');
+  const text = textBoxes(map, w, h);
+  return {
+    faces,
+    faceCount: faces.length,
+    subjects,
+    text,
+    emptyArea: largestEmptyArea([...faces, ...subjects, ...text]),
+  };
+}
+
+/** JPEG 只在离屏窗口内解码，不对素材原件或工作台图像做读写。 */
+export async function detectComposition(jpeg: Uint8Array) {
+  const bitmap = await createImageBitmap(new Blob([new Uint8Array(jpeg)], { type: 'image/jpeg' }), {
+    colorSpaceConversion: 'none',
+  });
+  try {
+    const { width, height } = bitmap;
+    if (Math.max(width, height) > 960) throw new Error('构图采样画面超出尺寸限制');
+    const ctx = new OffscreenCanvas(width, height).getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('无法读取构图采样画面');
+    ctx.drawImage(bitmap, 0, 0);
+    return analyzeCompositionPixels(ctx.getImageData(0, 0, width, height));
+  } finally {
+    bitmap.close();
+  }
+}

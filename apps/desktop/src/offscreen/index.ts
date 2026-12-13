@@ -17,6 +17,7 @@ import {
   scheduleClip,
   resolveAudioMix,
 } from '../renderer/features/preview/audio-schedule.js';
+import { loadCompositionModels, detectComposition } from './composition.js';
 import { normalizeMixedAudio } from './audio-loudness.js';
 import type { AudioMixClip, OffscreenControls, SurfaceSlotDescriptor } from './protocol.js';
 
@@ -719,6 +720,8 @@ window.addEventListener('beforeunload', () => {
 });
 
 window.__linetestOffscreen = {
+  loadCompositionModels,
+  detectComposition,
   renderSceneHtml,
   loadCompiledScene,
   prepareSceneFrame,

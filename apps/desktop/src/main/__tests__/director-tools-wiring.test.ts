@@ -29,6 +29,7 @@ import { mkdtemp } from 'node:fs/promises';
 import { hashFileHandle } from '../asset-ingest.js';
 import * as analysisImages from '../asset-analysis-images.js';
 import * as analysisMedia from '../media-analysis/index.js';
+import * as composition from '../media-analysis/shot-composition.js';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -50,6 +51,7 @@ import {
 import { buildCompactMcpToolResult } from '../../acp-bridge/compact-tools.js';
 import {
   expectReaped,
+  fixtureComposition,
   fakeAnalysisBinary,
   analysisGate,
   makeAnalysisVideo,
@@ -148,6 +150,15 @@ const fixtures: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const close of fixtures.splice(0).reverse()) await close();
 });
+
+function mockComposition() {
+  const compose = vi
+    .spyOn(composition, 'analyzeShotComposition')
+    .mockImplementation(fixtureComposition);
+  fixtures.push(async () => {
+    compose.mockRestore();
+  });
+}
 
 /** 合成 ACP 握手开放真实宿主工具套接字，生产端口负责权限、参数校验、卡片和落盘。 */
 async function openWork(
@@ -2785,6 +2796,7 @@ it.skipIf(!testFfmpeg)(
   '导演重试失败、不支持和关键帧损坏的分析，正常时不重排，全程不制卡',
   async () => {
     const f = await openWork();
+    mockComposition();
     const path = join(f.root, 'retry.mp4');
     makeAnalysisVideo(path, false);
     const detect = vi
@@ -2900,6 +2912,7 @@ it.skipIf(!testFfmpeg)(
       return { status: 'unavailable' as const, reason: '本用例主动暂停代理生成' };
     });
     const f = await openWork('approval_required', { ensureVideoProxy: proxy });
+    mockComposition();
     const path = join(f.root, 'external.mp4');
     makeAnalysisVideo(path);
     const calls = vi.spyOn(SpeechRecognitionService.prototype, 'transcribe').mockResolvedValue({
@@ -2977,6 +2990,13 @@ it.skipIf(!testFfmpeg)(
       ).toBeLessThanOrEqual(1280);
       expect(inspected.transcript?.engine).toEqual({ name: '测试识别', model: '测试模型' });
       expect(inspected.shots).toHaveLength(2);
+      const rect = { x: 0, y: 0, width: 0.5, height: 0.5 };
+      expect(inspected.shots?.[0]?.composition).toEqual({
+        faceCount: 1,
+        subjects: [{ ...rect, category: 'person' }],
+        text: [rect],
+        emptyArea: { ...rect, y: 0.5, width: 1 },
+      });
       expect(inspected.shots?.map((shot) => shot.quality)).toEqual([
         { grade: 'bad', issues: ['dark', 'unusable'] },
         { grade: 'bad', issues: ['overexposed', 'unusable'] },

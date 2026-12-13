@@ -106,24 +106,24 @@ function validateKeyframeInputs(
  * 从镜头中点向前定位到可解码的关键帧。fps 滤镜用相邻源帧 PTS 判定在该刻度实际显示哪一帧，
  * 只输出一个采样点。即使中点落在很长的 VFR 帧内，也不会跨到下一个镜头。
  */
-async function extractSingleShotKeyframe(
+async function sampleShot(
   ffmpegPath: string,
   sourcePath: string,
   shot: Shot,
-  directory: string,
-  widthPx: number,
   signal: AbortSignal,
-): Promise<ShotKeyframe> {
+  output: { path: string; widthPx: number } | { chunks: Buffer[] },
+) {
   const midpoint = shot.startTick + Math.floor((shot.endTick - shot.startTick) / 2);
   const seconds = (midpoint / TICKS_PER_SECOND).toFixed(6);
-  const path = join(directory, `shot-${String(shot.index).padStart(4, '0')}.jpg`);
   const filters = [
     `settb=1/${TICKS_PER_SECOND}`,
     `trim=start_pts=${shot.startTick}:end_pts=${shot.endTick}`,
     'showinfo=checksum=0',
     `fps=${TICKS_PER_SECOND}:start_time=${seconds}:eof_action=pass`,
     'trim=end_frame=1',
-    `scale=${widthPx}:-2:reset_sar=1`,
+    'path' in output
+      ? `scale=${output.widthPx}:-2:reset_sar=1`
+      : 'scale=960:960:force_original_aspect_ratio=decrease:force_divisible_by=2:reset_sar=1:flags=bicubic+accurate_rnd+bitexact',
   ];
   let frameTick: number | undefined;
   let codec: string | undefined;
@@ -131,6 +131,8 @@ async function extractSingleShotKeyframe(
     ffmpegPath,
     [
       ...ANALYSIS_INPUT_ARGS,
+      // 构图输入固定解码、缩放和 JPEG 编码线程数，避免随机器核数改变分片方式。
+      ...('chunks' in output ? ['-threads', '1', '-filter_threads', '1'] : []),
       '-copyts',
       '-start_at_zero',
       '-noaccurate_seek',
@@ -148,12 +150,13 @@ async function extractSingleShotKeyframe(
       'passthrough',
       '-q:v',
       '3',
-      '-update',
-      '1',
-      path,
+      ...('path' in output
+        ? ['-update', '1', output.path]
+        : ['-c:v', 'mjpeg', '-threads', '1', '-flags', '+bitexact', '-f', 'image2pipe', 'pipe:1']),
     ],
     {
       signal,
+      ...('chunks' in output && { onStdout: (chunk: Buffer) => output.chunks.push(chunk) }),
       onStderrLine(line) {
         codec ??= extractStreamCodecName(line, 'video');
         const match = /^\[Parsed_showinfo_\d+ @ [^\]]+\]\s+n:\s*\d+\s+pts:\s*(-?\d+)/.exec(line);
@@ -176,6 +179,33 @@ async function extractSingleShotKeyframe(
       `提取镜头 #${shot.index} 关键帧失败：${summarizeFfmpegErrorTail(result.stderrTail)}`,
     );
   }
+  return frameTick;
+}
+
+/** 与代表帧按相同镜头边界和时刻采样。仅用于构图，不把高分辨率副本写入作品。 */
+export async function extractCompositionFrame(
+  ffmpeg: string,
+  path: string,
+  shot: Shot,
+  signal: AbortSignal,
+) {
+  const chunks: Buffer[] = [];
+  await sampleShot(ffmpeg, path, shot, signal, { chunks });
+  const jpeg = Buffer.concat(chunks);
+  parseJpegDimensions(jpeg);
+  return jpeg;
+}
+
+async function extractSingleShotKeyframe(
+  ffmpegPath: string,
+  sourcePath: string,
+  shot: Shot,
+  directory: string,
+  widthPx: number,
+  signal: AbortSignal,
+): Promise<ShotKeyframe> {
+  const path = join(directory, `shot-${String(shot.index).padStart(4, '0')}.jpg`);
+  const frameTick = await sampleShot(ffmpegPath, sourcePath, shot, signal, { path, widthPx });
   return {
     shotIndex: shot.index,
     tick: frameTick,

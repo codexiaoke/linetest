@@ -8,6 +8,7 @@ import {
 } from './fields.js';
 import {
   AssetAnalysisStatusSchema,
+  ShotCompositionSummarySchema,
   ShotQualitySummarySchema,
   ShotSchema,
   StoredAudioAnalysisSchema,
@@ -980,6 +981,7 @@ export const VideoToolSchemas = {
           .array(
             ShotSchema.safeExtend({
               quality: ShotQualitySummarySchema.optional(),
+              composition: ShotCompositionSummarySchema.optional(),
               startSec: z.number().nonnegative(),
               endSec: z.number().positive(),
             }),

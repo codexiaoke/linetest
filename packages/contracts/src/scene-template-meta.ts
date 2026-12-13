@@ -31,11 +31,27 @@ export function isOverlayTemplateId(id: string): id is OverlayTemplateId {
   return (OVERLAY_TEMPLATE_IDS as readonly string[]).includes(id);
 }
 
+/** 素材容器按槽位顺序将现有片段放进透明区域。 */
+export const CONTAINER_TEMPLATE_IDS = [
+  'overlay_phone_mockup',
+  'overlay_laptop_mockup',
+  'overlay_split_screen',
+  'overlay_picture_in_picture',
+] as const;
+/** 需和素材变换同时求值的透明容器模板。 */
+export type ContainerTemplateId = (typeof CONTAINER_TEMPLATE_IDS)[number];
+
+/** 仅这些模板接受素材槽。 */
+export function isContainerTemplateId(id: string): id is ContainerTemplateId {
+  return (CONTAINER_TEMPLATE_IDS as readonly string[]).includes(id);
+}
+
 /** 内置全部可一键插入的确定性模板标识列表。 */
 export const SCENE_TEMPLATE_IDS = [
   ...STAGE_TEMPLATE_IDS,
   ...PRINCIPLE_TEMPLATE_IDS,
   ...OVERLAY_TEMPLATE_IDS,
+  ...CONTAINER_TEMPLATE_IDS,
 ] as const;
 
 /** 内置可一键插入的确定性场景模板标识（Three.js / Canvas 2D）。 */

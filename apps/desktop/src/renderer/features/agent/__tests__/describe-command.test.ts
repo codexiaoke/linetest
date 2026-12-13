@@ -1,3 +1,4 @@
+import { containerLayout } from '@linetest/scene-runtime';
 import { expect, it } from 'vitest';
 import {
   CLICK_ZOOM_ID_PREFIX,
@@ -328,4 +329,40 @@ it('点击推近与原声并列说明，手工推近不计入自动补全数量'
   expect(describe(CLICK_ZOOM_ID_PREFIX + '1', CLICK_ZOOM_ID_PREFIX + '2')).toBe(
     '在主画面 0:12 加入「海边日落」（含原声）（含点击推近 2 处）',
   );
+});
+
+it.each([
+  ['overlay_phone_mockup', {}, 0, '手机样机'],
+  ['overlay_laptop_mockup', {}, 0, '笔记本样机'],
+  ['overlay_split_screen', { direction: 'horizontal', divider: true }, 0, '左右分屏'],
+  ['overlay_split_screen', { direction: 'vertical', divider: false }, 1, '上下分屏'],
+  ['overlay_picture_in_picture', { placement: 'bottom_left' }, 1, '画中画小窗'],
+] as const)('同卡双画幅定位只说明一次放进%s', (templateId, props, index, label) => {
+  const payload = {
+    kind: 'custom_scene',
+    runtime: 'canvas2d',
+    templateId,
+    props,
+    path: 'scenes/device.ts',
+  } as const;
+  const layout = containerLayout(templateId, props);
+  const moves = (['16:9', '9:16'] as const).map((aspectRatio) => {
+    const box = layout[aspectRatio][index];
+    if (!box) throw Error('缺少洞口');
+    return {
+      type: 'set_transform',
+      clipId,
+      aspectRatio,
+      transform: { ...box, rotationDegrees: 0, opacity: 1, fit: 'cover', blendMode: 'normal' },
+    } as const;
+  });
+  const rows = describeCommands(
+    [
+      { type: 'add_clip', trackId, clip: { ...clip, id: 'frame', takes: [{ ...take, payload }] } },
+      ...moves,
+    ],
+    view,
+  );
+  expect(rows.map((row) => row.text)).toEqual([expect.any(String), '把「海边日落」放进' + label]);
+  expect(describeCommands(moves, view)).toHaveLength(2);
 });

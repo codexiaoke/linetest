@@ -51,6 +51,8 @@ import {
   type SceneTemplateId,
   type SfxPresetId,
 } from './director-packs.js';
+import { isContainerTemplateId } from './scene-template-meta.js';
+import { ContainerTemplateSchemas } from './overlay-templates.js';
 import { isPrincipleTemplateId, validatePrincipleTemplateProps } from './principle-templates.js';
 
 export { SceneTemplateIdSchema, SfxPresetIdSchema, type SceneTemplateId, type SfxPresetId };
@@ -429,6 +431,12 @@ export const SceneBranches = {
       .strictObject({
         summary: IdSchema,
         templateId: SceneTemplateIdSchema,
+        /** 单槽为设备屏幕，双槽依次为左/右、上/下或主画面/小窗。 */
+        media: z
+          .array(z.strictObject({ clipId: IdSchema }))
+          .min(1)
+          .max(2)
+          .optional(),
         /** 原位替换目标片段 ID（主画面轨或叠加轨均可）；与 startTick / trackId / clipTitle / durationTicks 互斥。 */
         clipId: IdSchema.optional(),
         /** 插入时可用采用候选中的词或具名节点定位。 */
@@ -456,7 +464,7 @@ export const SceneBranches = {
       .superRefine((value, ctx) => {
         const hasClipId = value.clipId !== undefined;
         const hasStartTick = value.startTick !== undefined;
-        if (!hasClipId && !hasStartTick && !value.anchor) {
+        if (!hasClipId && !hasStartTick && !value.anchor && !value.media) {
           ctx.addIssue({
             code: 'custom',
             path: ['startTick'],
@@ -482,6 +490,34 @@ export const SceneBranches = {
             });
           }
         }
+        const { templateId, media } = value;
+        if (isContainerTemplateId(templateId)) {
+          const parsed = ContainerTemplateSchemas[templateId].safeParse(value.props ?? {}, {
+            error: z.locales.zhCN().localeError,
+          });
+          if (!parsed.success) {
+            for (const issue of parsed.error.issues)
+              ctx.addIssue({
+                code: 'custom',
+                path: ['props', ...issue.path],
+                message: issue.message,
+              });
+          }
+          if (!media) return;
+          const count =
+            templateId === 'overlay_split_screen' || templateId === 'overlay_picture_in_picture'
+              ? 2
+              : 1;
+          if (media.length !== count || new Set(media.map((slot) => slot.clipId)).size !== count)
+            ctx.addIssue({
+              code: 'custom',
+              path: ['media'],
+              message: '该容器需要 ' + count + ' 个独立素材片段',
+            });
+          return;
+        }
+        if (media)
+          ctx.addIssue({ code: 'custom', path: ['media'], message: '只有素材容器模板支持 media' });
         if (!isPrincipleTemplateId(value.templateId)) return;
         const checked = validatePrincipleTemplateProps(value.templateId, value.props);
         if (checked.ok) return;

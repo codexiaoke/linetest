@@ -50,7 +50,7 @@ afterEach(() => {
 describe('阶段 P3：标准化导演风格套件、新动效模板与一键分镜粗剪', () => {
   it('内置 4 套导演风格套件均满足标准契约，推荐模板均已登记', () => {
     expect(DIRECTOR_PACK_CATALOG).toHaveLength(4);
-    const knownTemplates = new Set(SCENE_TEMPLATE_CATALOG.map((item) => item.id));
+    const knownTemplates = new Set<string>(SCENE_TEMPLATE_CATALOG.map((item) => item.id));
     for (const pack of DIRECTOR_PACK_CATALOG) {
       expect(DirectorPackSchema.parse(pack)).toEqual(pack);
       for (const tplId of pack.recommendedTemplates) {

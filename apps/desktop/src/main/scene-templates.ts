@@ -1,11 +1,13 @@
 import {
   formatSceneTemplateHeader,
   isOverlayTemplateId,
+  isContainerTemplateId,
   isPrincipleTemplateId,
   SCENE_TEMPLATE_CATALOG,
   type SceneTemplateId,
   type VideoToolInput,
 } from '@linetest/contracts';
+import { buildContainerTemplate } from './container-templates.js';
 import { buildOverlayTemplate } from './overlay-templates.js';
 import { buildPrincipleTemplate } from './principle-templates.js';
 
@@ -804,6 +806,7 @@ export function buildSceneTemplate(
   templateId: SceneTemplateId,
   customProps?: Readonly<SceneProps>,
 ) {
+  if (isContainerTemplateId(templateId)) return buildContainerTemplate(templateId, customProps);
   if (isPrincipleTemplateId(templateId)) {
     return buildPrincipleTemplate(templateId, customProps);
   }

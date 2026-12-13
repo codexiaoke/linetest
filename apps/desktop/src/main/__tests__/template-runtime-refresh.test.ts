@@ -9,7 +9,7 @@ import {
   ClipSchema,
   formatSceneTemplateHeader,
   parseSceneTemplateHeader,
-  SCENE_TEMPLATE_CATALOG,
+  SCENE_TEMPLATE_IDS,
   SCENE_TEMPLATE_RUNTIME_VERSION,
   stripSceneTemplateHeader,
   WorkDocumentSchema,
@@ -61,11 +61,11 @@ function assertTemplateRuntimeVersionSynced(
   recordedHashes: Readonly<Record<SceneTemplateId, string>>,
 ): void {
   const changed: string[] = [];
-  for (const meta of SCENE_TEMPLATE_CATALOG) {
-    const actual = currentHashes[meta.id];
-    const expected = recordedHashes[meta.id];
+  for (const id of SCENE_TEMPLATE_IDS) {
+    const actual = currentHashes[id];
+    const expected = recordedHashes[id];
     if (actual !== expected) {
-      changed.push(`${meta.id} (${actual})`);
+      changed.push(`${id} (${actual})`);
     }
   }
   if (changed.length > 0 && currentVersion <= recordedVersion) {
@@ -88,6 +88,10 @@ function assertTemplateRuntimeVersionSynced(
 const RECORDED_TEMPLATE_RUNTIME_VERSION = 3;
 
 const RECORDED_TEMPLATE_BODY_HASHES: Readonly<Record<SceneTemplateId, string>> = {
+  overlay_phone_mockup: '5eb822f3c3f66abc090b06101c08a69b56b0f63028fc3bb1c37907c1545b9cdb',
+  overlay_laptop_mockup: 'bc17bb3bf4bbe2c2c7b797c22917c538a009c551c2daa4db52901981e883ec9a',
+  overlay_split_screen: '6857a85b462477280ca8efef0d49c0983124f56d70a18b73ce535554d02de95b',
+  overlay_picture_in_picture: '9bc6cee88ac9d9daa9facf4df031ea07fd81668d9b82dda03e2411b770daa328',
   overlay_keyword_pop: '7e0cbdf5bd1db2f4d27cd107d3066d8de27327aceb3bfca22e3ac3c3979c1c9d',
   overlay_talking_callout: 'da78adf349cf0de348fc9a429a433efa51b6f9183fc1c2171de587d0af334e6e',
   overlay_vlog_title: '7b8d387e1ed6e99efa8e64242994b5b8ee42d2eaa6dd8aaee1c0f649bbfb0e7b',
@@ -123,12 +127,12 @@ afterEach(() => {
 
 describe('原理与舞台模板运行时版本标记与一键刷新', () => {
   it('全部内置模板均在源码首行写入标准 @linetest-template 版本标记，并可精确解析与剥离', () => {
-    for (const meta of SCENE_TEMPLATE_CATALOG) {
-      const built = buildSceneTemplate(meta.id);
+    for (const id of SCENE_TEMPLATE_IDS) {
+      const built = buildSceneTemplate(id);
       const firstLine = built.code.split('\n', 1)[0];
-      expect(firstLine).toBe(formatSceneTemplateHeader(meta.id, SCENE_TEMPLATE_RUNTIME_VERSION));
+      expect(firstLine).toBe(formatSceneTemplateHeader(id, SCENE_TEMPLATE_RUNTIME_VERSION));
       expect(parseSceneTemplateHeader(built.code)).toEqual({
-        templateId: meta.id,
+        templateId: id,
         runtimeVersion: SCENE_TEMPLATE_RUNTIME_VERSION,
       });
       const stripped = stripSceneTemplateHeader(built.code);
@@ -139,9 +143,9 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
 
   it('模板源码内容哈希快照守护：源码变更而未递增 SCENE_TEMPLATE_RUNTIME_VERSION 时必须失败', () => {
     const currentHashes = Object.fromEntries(
-      SCENE_TEMPLATE_CATALOG.map((meta) => [
-        meta.id,
-        sha256(stripSceneTemplateHeader(buildSceneTemplate(meta.id).code)),
+      SCENE_TEMPLATE_IDS.map((id) => [
+        id,
+        sha256(stripSceneTemplateHeader(buildSceneTemplate(id).code)),
       ]),
     ) as Record<SceneTemplateId, string>;
 
@@ -178,16 +182,16 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
   });
 
   it('旧版无标记源码可可靠识别为对应模板，纯手写画面零误判，无法识别的疑似模板归入 unidentified', () => {
-    for (const meta of SCENE_TEMPLATE_CATALOG) {
-      const legacyCode = stripSceneTemplateHeader(buildSceneTemplate(meta.id).code);
+    for (const id of SCENE_TEMPLATE_IDS) {
+      const legacyCode = stripSceneTemplateHeader(buildSceneTemplate(id).code);
       // 即便旧作品曾被重命名为非模板前缀路径，源码结构特征仍可可靠识别
       const inspected = inspectSceneTemplateSource(
         { path: 'scenes/legacy-renamed.ts' },
         legacyCode,
       );
-      expect(inspected, meta.id).toEqual({
+      expect(inspected, id).toEqual({
         status: 'outdated',
-        templateId: meta.id,
+        templateId: id,
         runtimeVersion: null,
         detectedBy: 'legacy_signature',
       });

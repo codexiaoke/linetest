@@ -2,11 +2,13 @@ import {
   CLICK_ZOOM_ID_PREFIX,
   COLOR_GRADE_PRESETS,
   originalAudioId,
+  isContainerTemplateId,
   TICKS_PER_SECOND,
   WORK_VISUAL_THEME_PRESETS,
   type EffectSpec,
   type TransitionSpec,
 } from '@linetest/contracts';
+import { containerLayout } from '@linetest/scene-runtime';
 import { TRANSITIONS, type ClipView, type TrackView } from '../../shared/model';
 import type { Card } from './card-responses';
 import {
@@ -287,12 +289,68 @@ function describeNewVersion(
   };
 }
 
+/** 仅合并与同卡容器洞口完全匹配的两条横竖屏定位命令，保留其他构图调整。 */
+function containerRows(commands: readonly Command[], view: ReviewView) {
+  const rows = new Map<Command, CommandPresentation | null>();
+  for (const cmd of commands) {
+    if (cmd.type !== 'add_clip' && cmd.type !== 'add_take') continue;
+    const payload =
+      cmd.type === 'add_clip'
+        ? cmd.clip.takes.find((t) => t.id === cmd.clip.activeTakeId)?.payload
+        : cmd.take.payload;
+    if (
+      payload?.kind !== 'custom_scene' ||
+      !payload.templateId ||
+      !isContainerTemplateId(payload.templateId)
+    )
+      continue;
+    const id = payload.templateId;
+    const layout = containerLayout(id, payload.props);
+    for (const [i, first] of commands.entries()) {
+      const second = commands[i + 1];
+      if (
+        first.type !== 'set_transform' ||
+        first.aspectRatio !== '16:9' ||
+        second?.type !== 'set_transform' ||
+        second.aspectRatio !== '9:16' ||
+        first.clipId !== second.clipId
+      )
+        continue;
+      const slot = layout['16:9'].findIndex((_, index) =>
+        [first, second].every(({ aspectRatio, transform: t }) => {
+          const box = layout[aspectRatio][index];
+          return (
+            box &&
+            t.fit === 'cover' &&
+            t.x === box.x &&
+            t.y === box.y &&
+            t.width === box.width &&
+            t.height === box.height
+          );
+        }),
+      );
+      if (slot < 0) continue;
+      const label = {
+        overlay_phone_mockup: '手机样机',
+        overlay_laptop_mockup: '笔记本样机',
+        overlay_split_screen: payload.props.direction === 'vertical' ? '上下分屏' : '左右分屏',
+        overlay_picture_in_picture: slot === 0 ? '画中画主画面' : '画中画小窗',
+      }[id];
+      const { name, time } = clipTarget(first.clipId, view);
+      rows.set(first, { group: '构图', detail: time, text: `把${name}放进${label}` });
+      rows.set(second, null);
+    }
+  }
+  return rows;
+}
+
 /** 同卡新增的轨道和片段可供后续命令指代，不回写作品。不同片段的版本操作可以交错出现。 */
 export function describeCommands(
   commands: readonly Command[],
   view?: ReviewView,
 ): CommandPresentation[] {
   const rows: CommandPresentation[] = [];
+  const containers = containerRows(commands, view);
   const added: CardAdditions = { clips: new Map(), tracks: new Map() };
   const versions = new Map<
     string,
@@ -311,7 +369,8 @@ export function describeCommands(
         continue;
       }
     }
-    rows.push(describeCommand(cmd, view, added));
+    const container = containers.get(cmd);
+    if (container !== null) rows.push(container ?? describeCommand(cmd, view, added));
   }
   return rows;
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import type { OverlayTemplateId } from './scene-template-meta.js';
+import type { ContainerTemplateId, OverlayTemplateId } from './scene-template-meta.js';
 
 const text = z.string().trim().min(1, '文字不能为空');
 const accentColor = z
@@ -97,6 +97,26 @@ export const OverlayChapterCardPropsSchema = z.strictObject({
   placement: z.enum(['center', 'bottom_left']).default('center'),
   accentColor,
 });
+
+/** 设备外壳、分屏标签与小窗参数。所有颜色来自成片主题。 */
+export const ContainerTemplateSchemas = {
+  overlay_phone_mockup: z.strictObject({
+    rounded: z.boolean().default(true),
+    notch: z.boolean().default(true),
+  }),
+  overlay_laptop_mockup: z.strictObject({}),
+  overlay_split_screen: z.strictObject({
+    direction: z.enum(['horizontal', 'vertical']).default('horizontal'),
+    firstLabel: text.max(16).optional(),
+    secondLabel: text.max(16).optional(),
+    divider: z.boolean().default(true),
+  }),
+  overlay_picture_in_picture: z.strictObject({
+    placement: z
+      .enum(['top_left', 'top_right', 'bottom_left', 'bottom_right'])
+      .default('top_right'),
+  }),
+} satisfies Record<ContainerTemplateId, z.ZodType>;
 
 const schemas = {
   overlay_camera_rec: OverlayCameraRecPropsSchema,

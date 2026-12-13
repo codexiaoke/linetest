@@ -394,12 +394,20 @@ it.each([
   { type: 'set_audio_mix', audioMix },
   { type: 'set_pronunciation_dict', rules: [rule] },
   {
+    type: 'edit_take',
+    clipId: clip.id,
+    takeId: clip.activeTakeId,
+    text: '纠正旁白',
+    secondaryText: '',
+  },
+  { type: 'remove_track', trackId: 'voiceover' },
+  {
     type: 'set_media_playback',
     clipId: 'intro',
     takeId: 'a',
     playback: { mode: 'play', speed: 1, reverse: false, loop: true },
   },
-])('智能体和创作者共享音频命令 $type', (command) => {
+])('智能体和创作者共享编辑命令 $type', (command) => {
   expect(ProposedCommandSchema.parse(command)).toEqual(command);
   expect(WorkCommandSchema.parse(command)).toEqual(command);
   expect(
@@ -409,10 +417,15 @@ it.each([
 });
 
 it.each([
-  { type: 'edit_take', clipId: clip.id, takeId: clip.activeTakeId, text: '纠正旁白' },
+  {
+    type: 'edit_take',
+    clipId: clip.id,
+    takeId: clip.activeTakeId,
+    text: '纠正旁白',
+    clearAudio: true,
+  },
   { type: 'lock_clip', clipId: clip.id },
   { type: 'unlock_clip', clipId: clip.id },
-  { type: 'remove_track', trackId: 'voiceover' },
   { type: 'register_asset', asset },
   { type: 'update_asset', asset },
   {

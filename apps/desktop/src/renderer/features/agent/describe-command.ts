@@ -1,6 +1,7 @@
 import {
   CLICK_ZOOM_ID_PREFIX,
   COLOR_GRADE_PRESETS,
+  formatShortCardId,
   originalAudioId,
   TICKS_PER_SECOND,
   WORK_VISUAL_THEME_PRESETS,
@@ -19,6 +20,12 @@ import {
 } from './review-labels';
 
 type Command = Card['commands'][number];
+type Context = NonNullable<Card['commandContext']>[number];
+
+function excerpt(text: string) {
+  const chars = Array.from(text);
+  return chars.length > 12 ? chars.slice(0, 12).join('') + '…' : text;
+}
 
 interface CardAdditions {
   clips: Map<string, ClipView>;
@@ -101,6 +108,7 @@ export function describeCommand(
   cmd: Command,
   view?: ReviewView,
   additions?: CardAdditions,
+  context?: Context,
 ): CommandPresentation {
   const work = view?.status !== 'empty' ? view?.work : undefined;
   const target = (id: string) => clipTarget(id, view, additions?.clips.get(id));
@@ -150,6 +158,23 @@ export function describeCommand(
     }
     case 'add_take':
       return describeNewVersion(cmd, name, time, false);
+    case 'edit_take': {
+      const payload = clip?.takes.find((t) => t.id === cmd.takeId)?.payload;
+      const old = context ?? (payload?.kind === 'narration' ? payload : undefined);
+      const changes = [];
+      if (old?.text && (old.text.trim() !== cmd.text || cmd.secondaryText === undefined))
+        changes.push(`把「${excerpt(old.text)}」改成「${excerpt(cmd.text)}」`);
+      else if (!old?.text) changes.push(`把正文改成「${excerpt(cmd.text)}」`);
+      if (cmd.secondaryText !== undefined) {
+        const previous = old?.secondaryText ? `「${excerpt(old.secondaryText)}」` : '';
+        changes.push(
+          cmd.secondaryText
+            ? `把副文${previous}改成「${excerpt(cmd.secondaryText)}」`
+            : `清除副文${previous}`,
+        );
+      }
+      return { group: '改字', tone: 'accent', text: changes.join('，'), detail: time };
+    }
     case 'switch_take':
     case 'remove_take': {
       const take = clip?.takes.find((t) => t.id === cmd.takeId);
@@ -249,6 +274,16 @@ export function describeCommand(
     }
     case 'add_track':
       return { group: '轨道', tone: 'add', text: `新增一条${trackName(cmd.track)}轨` };
+    case 'remove_track': {
+      const track =
+        additions?.tracks.get(cmd.trackId) ?? work?.tracks.find((t) => t.id === cmd.trackId);
+      const title = displayName(context?.trackTitle ?? track?.title, cmd.trackId);
+      return {
+        group: '轨道',
+        tone: 'remove',
+        text: title ? `删除空轨道「${title}」` : '删除空轨道',
+      };
+    }
     case 'set_track_audio':
     case 'set_audio_mix':
     case 'set_pronunciation_dict':
@@ -291,6 +326,7 @@ function describeNewVersion(
 export function describeCommands(
   commands: readonly Command[],
   view?: ReviewView,
+  context?: Card['commandContext'],
 ): CommandPresentation[] {
   const rows: CommandPresentation[] = [];
   const added: CardAdditions = { clips: new Map(), tracks: new Map() };
@@ -298,7 +334,7 @@ export function describeCommands(
     string,
     { index: number; command: Extract<Command, { type: 'add_take' }> }
   >();
-  for (const cmd of commands) {
+  for (const [index, cmd] of commands.entries()) {
     if (cmd.type === 'add_track') added.tracks.set(cmd.track.id, cmd.track);
     if (cmd.type === 'add_clip') added.clips.set(cmd.clip.id, cmd.clip);
     if (cmd.type === 'add_take') versions.set(cmd.clipId, { index: rows.length, command: cmd });
@@ -311,7 +347,14 @@ export function describeCommands(
         continue;
       }
     }
-    rows.push(describeCommand(cmd, view, added));
+    rows.push(
+      describeCommand(
+        cmd,
+        view,
+        added,
+        context?.find((c) => c.commandIndex === index),
+      ),
+    );
   }
   return rows;
 }
@@ -334,8 +377,9 @@ function mentionsId(text: string, cmd: Command) {
 /** 旧卡的摘要可能直接含命令或路径，保留原文供技术详情回查。 */
 export function cardSummary(card: Card, view?: ReviewView): string {
   const summary = displayName(card.summary).replace(/模板至运行时 v\d+/g, '画面模板');
+  if (card.undoOfCardId) return summary || '撤销 ' + formatShortCardId(card.undoOfCardId);
   if (summary && !card.commands.some((cmd) => mentionsId(summary, cmd))) return summary;
   if (card.stagingScenePaths.length === 1) return '新建一个画面';
-  const rows = describeCommands(card.commands, view);
+  const rows = describeCommands(card.commands, view, card.commandContext);
   return rows.length > 1 ? `调整作品中的 ${rows.length} 处内容` : (rows[0]?.text ?? '修改作品');
 }

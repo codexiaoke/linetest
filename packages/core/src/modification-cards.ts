@@ -11,19 +11,35 @@ import {
   type TunableParam,
   type WorkDocument,
 } from '@linetest/contracts';
-import { commandLockConflicts, type LockConflict } from './command-locks.js';
+import { commandLockConflicts, indirectLockConflicts, type LockConflict } from './command-locks.js';
 import { executeProjectedCommand } from './command-executor.js';
 import { applyCommandToCopy } from './command-draft.js';
 import { resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
+import { locateClip } from './work-lookup.js';
 
 /** 每处冲突关联本卡的命令序号，供审阅界面准确标红。 */
 export interface ProposalLockConflict extends LockConflict {
   commandIndex: number;
 }
 
+/** 按卡还原不能绕过片段定稿或跨轨时间、音量保护。新加的元素锁由宿主比对接受基线。 */
+export function assertCardRestoreLocks(
+  work: WorkDocument,
+  next: WorkDocument,
+  targets: ReadonlySet<string>,
+) {
+  for (const track of work.tracks) {
+    for (const clip of track.clips) {
+      if (targets.has(clip.id) && clip.locks.locked) throw new Error('定稿锁阻挡了撤销');
+    }
+  }
+  if (!indirectLockConflicts(work, next, true).next().done) throw new Error('定稿锁阻挡了撤销');
+}
+
 /** 按卡内顺序检查。前一条命令可以移动切点、切换候选或新增后续命令依赖的目标。 */
 function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTargets: boolean) {
   const conflicts: ProposalLockConflict[] = [];
+  const context: NonNullable<ModificationCard['commandContext']> = [];
   let draft = work;
   for (const [commandIndex, command] of proposal.commands.entries()) {
     let next: ProjectedWork | null = null;
@@ -35,9 +51,33 @@ function inspectProposal(work: WorkDocument, proposal: EditProposal, validateTar
     }
     const locks = commandLockConflicts(draft, command, next);
     conflicts.push(...locks.map((conflict) => ({ commandIndex, ...conflict })));
+    // 比较每一步的真实结果，包含本卡前面刚加的候选；只改副文不会误报失去配音。
+    if (next && command.type === 'edit_take') {
+      const { clip } = locateClip(draft, command.clipId);
+      const payload = clip.takes.find((t) => t.id === command.takeId)?.payload;
+      const edited = locateClip(next, command.clipId).clip.takes.find(
+        (t) => t.id === command.takeId,
+      )?.payload;
+      if (payload?.kind === 'narration' && edited?.kind === 'narration') {
+        context.push({
+          commandIndex,
+          text: payload.text,
+          ...(payload.secondaryText !== undefined && { secondaryText: payload.secondaryText }),
+          ...(payload.assetId &&
+            !edited.assetId && {
+              audioWarning: `「${clip.title || '这段台词'}」改字后与原配音不符，会解除配音关联，需重新配音。原录音仍在素材库。`,
+            }),
+        });
+      }
+    }
+    if (next && command.type === 'remove_track')
+      context.push({
+        commandIndex,
+        trackTitle: draft.tracks.find((t) => t.id === command.trackId)?.title,
+      });
     if (next) draft = next;
   }
-  return conflicts;
+  return { conflicts, context };
 }
 
 /** 按当前作品及本卡顺序报告冲突，保留受阻的命令序号与具体定稿元素。 */
@@ -45,7 +85,7 @@ export function evaluateProposalLocks(
   work: WorkDocument,
   proposal: EditProposal,
 ): ProposalLockConflict[] {
-  return inspectProposal(work, proposal, false);
+  return inspectProposal(work, proposal, false).conflicts;
 }
 
 function refreshStatus(
@@ -53,9 +93,9 @@ function refreshStatus(
   card: ModificationCard,
   validateTargets = false,
 ): ModificationCard {
-  const status = inspectProposal(work, card, validateTargets).length
-    ? 'blocked_by_lock'
-    : 'pending';
+  const { conflicts, context } = inspectProposal(work, card, validateTargets);
+  const status = conflicts.length ? 'blocked_by_lock' : 'pending';
+  if (context.length) return { ...card, status, commandContext: context };
   return status === card.status ? card : { ...card, status };
 }
 
@@ -126,6 +166,7 @@ export function tuneModificationCard(
 
 function pendingProjection(work: WorkDocument, card: ModificationCard): ProjectedWork {
   const parsed = ModificationCardSchema.parse(card);
+  if (parsed.undoOfCardId) throw new Error('撤销卡必须由宿主核对修改历史');
   if (parsed.status !== 'pending') throw new Error('只有待审且未受定稿锁阻挡的卡可以执行');
   return project(work, parsed);
 }

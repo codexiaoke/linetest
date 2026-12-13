@@ -39,6 +39,40 @@ afterEach(() => {
 });
 
 const send = async () => true;
+it('已接受卡可按卡撤销，冲突卡禁用并提示需先撤销的卡号', () => {
+  const card: Card = {
+    cardId: '11111111',
+    summary: '调整画幅',
+    status: 'accepted',
+    commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
+    stagingScenePaths: [],
+    tunableParams: [],
+  };
+  const sender = vi.fn<Send>().mockResolvedValue(true);
+  const render = (c: Card) =>
+    renderToStaticMarkup(<ModificationCardView card={c} send={sender} previewId={undefined} />);
+  const buttons = vi.spyOn(ui, 'Button');
+  expect(render(card)).toMatch(/<button(?![^>]*disabled)[^>]*>撤销这张修改<\/button>/);
+  const button = buttons.mock.calls.find(([props]) => props.children === '撤销这张修改')?.[0];
+  if (!button?.onClick || button.disabled) throw Error('撤销不可用');
+  Reflect.apply(button.onClick, undefined, []);
+  expect(sender).toHaveBeenCalledWith({ type: 'review_card', action: 'undo', cardId: card.cardId });
+  const undoBlockedReason = '后面的修改改过同样的内容，先撤销 #22222222';
+  vi.mocked(React.useState).mockImplementationOnce(() => [true, vi.fn()]);
+  const html = renderToStaticMarkup(
+    <SettledModificationsGroup cards={[{ ...card, undoBlockedReason }]} send={sender} />,
+  );
+  expect(html).toContain(undoBlockedReason);
+  expect(html).toMatch(/<button[^>]*disabled[^>]*>撤销这张修改<\/button>/);
+  expect(render({ ...card, status: 'undone' })).not.toContain('撤销这张修改');
+  expect(
+    render({
+      ...card,
+      status: 'pending',
+      commandContext: [{ commandIndex: 0, audioWarning: '需重新配音' }],
+    }),
+  ).toContain('需重新配音');
+});
 it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令仍单独标记', () => {
   const base = fixture('base');
   for (const [preferredAgent, value] of [
@@ -1569,7 +1603,9 @@ it('同链两张旧卡跨回合默认合成一行，保留最新卡和其他链�
   expect(html).toContain('#33333333');
   expect(html).toContain('接受这张修改');
   vi.mocked(React.useState).mockImplementationOnce(() => [true, vi.fn()]);
-  const expanded = renderToStaticMarkup(<SettledModificationsGroup cards={[first, second]} />);
+  const expanded = renderToStaticMarkup(
+    <SettledModificationsGroup cards={[first, second]} send={send} />,
+  );
   expect(expanded.match(/<article[^>]+data-status="superseded"/g)).toHaveLength(2);
   expect(expanded).toMatch(/已被 #22222222 取代.*#11111111.*已被 #33333333 取代.*#22222222/s);
 });

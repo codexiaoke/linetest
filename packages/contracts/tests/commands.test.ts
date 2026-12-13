@@ -20,6 +20,24 @@ const transition = {
 };
 const annotation = { id: 'note', atTick: 300, text: '确认', status: 'open' };
 const stagedTake = { id: 'b', label: '候选', payload: staged };
+it('仅宿主撤销卡能留空编辑命令，导演不能伪造撤销或混入其他命令', () => {
+  const undo = {
+    summary: '撤销片头',
+    cardId: 'undo',
+    status: 'pending',
+    undoOfCardId: 'original',
+    commands: [],
+  };
+  expect(ModificationCardSchema.safeParse(undo).success).toBe(true);
+  expect(ModificationCardSchema.safeParse({ ...undo, undoOfCardId: undefined }).success).toBe(
+    false,
+  );
+  expect(ModificationCardSchema.safeParse({ ...undo, commands: [move] }).success).toBe(false);
+  expect(
+    EditProposalSchema.safeParse({ summary: '伪造', undoOfCardId: 'original', commands: [move] })
+      .success,
+  ).toBe(false);
+});
 it.each([
   { type: 'add_clip', trackId: 'voice', clip },
   { type: 'remove_clip', ...target },

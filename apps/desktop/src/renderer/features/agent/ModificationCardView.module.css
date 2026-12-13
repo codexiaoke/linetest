@@ -331,6 +331,10 @@
   min-width: 0;
 }
 
+.undo {
+  align-self: flex-end;
+}
+
 .compactToggle {
   width: 100%;
   justify-content: flex-start;

@@ -522,8 +522,11 @@ export function formatToolCallDisplay(
   if (name === 'withdraw_change_card') {
     const rawId = typeof args?.cardId === 'string' ? args.cardId.trim().replace(/^#/, '') : '';
     const target = rawId ? ` #${rawId.slice(0, 8)}` : '';
+    const receipt = tryParseJson(displayOutput);
+    const done =
+      receipt?.status === 'pending' ? `已提交撤销申请${target}` : `已撤回修改卡${target}`;
     return {
-      label: verb(`正在撤回修改卡${target}`, `已撤回修改卡${target}`, `撤回修改卡${target}失败`),
+      label: verb(`正在处理修改卡${target}`, done, `处理修改卡${target}失败`),
       icon: 'propose',
       toolKey: 'withdraw_change_card',
       displayInput,

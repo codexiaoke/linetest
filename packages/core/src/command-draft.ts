@@ -122,6 +122,8 @@ function applyCommand(work: ProjectedWork, cmd: WorkCommand): void {
     }
     case 'remove_track': {
       const track = requireItem(work.tracks, cmd.trackId);
+      if (track.clips.some((clip) => clip.locks.locked || clip.locks.elementIds.length))
+        throw new Error('只能删除空轨道，轨道含有定稿锁内容');
       if (track.clips.length > 0) throw new Error('只能删除空轨道');
       if (track.kind === 'main' && work.tracks.filter((item) => item.kind === 'main').length <= 1)
         throw new Error('作品必须保留至少一条主画轨');

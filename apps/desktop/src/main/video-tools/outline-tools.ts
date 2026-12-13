@@ -52,9 +52,15 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
   const annotations = work.annotations
     .filter(({ status }) => status === 'open')
     .sort((a, b) => a.atTick - b.atTick);
-  const pendingCardCount = editor.log.state.messages
-    .flatMap(({ items }) => items)
-    .filter((item) => item.kind === 'modification' && item.card.status === 'pending').length;
+  const pendingCardCount = editor
+    .reviewSession()
+    .messages.flatMap(({ items }) => items)
+    .filter(
+      (item) =>
+        item.kind === 'modification' &&
+        item.card.status === 'pending' &&
+        !item.card.undoBlockedReason,
+    ).length;
   return VideoToolSchemas.get_work_outline.output.parse({
     workId: work.metadata.id,
     title: work.metadata.title,

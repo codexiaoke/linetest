@@ -128,6 +128,31 @@ function setup() {
 
 afterEach(() => vi.restoreAllMocks());
 
+it('后卡在另一条轨道复用原声时，按卡撤销点名依赖卡并保留归档文件', async () => {
+  const f = setup();
+  vi.spyOn(extract, 'extractVideoVoice').mockResolvedValue(wav);
+  try {
+    const before = f.editor.repo.work;
+    const first = await f.edit([add('main-video')]);
+    f.editor.review(first.card.cardId, 'accept');
+    const audio = f.editor.repo.work.assets.find((a) => a.kind === 'audio');
+    if (!audio) throw Error('原声未转正');
+    const other = await f.edit([{ ...add('other-video'), trackId: 'overlay' }]);
+    f.editor.review(other.card.cardId, 'accept');
+    expect(() => f.editor.review(first.card.cardId, 'undo')).toThrow(
+      '#' + other.card.cardId.slice(0, 8),
+    );
+    f.editor.review(other.card.cardId, 'undo');
+    f.editor.review(first.card.cardId, 'undo');
+    expect(f.editor.repo.work).toEqual(before);
+    expect(readFileSync(join(f.directory, audio.location.path))).toEqual(bytes);
+    f.editor.history('undo');
+    expect(await f.status('main-video')).toBe('on');
+  } finally {
+    f.close();
+  }
+});
+
 it('同卡与跨卡只抽一次，独立暂存，取代、撤回和拒绝仅回收各自文件', async () => {
   const f = setup();
   const spy = vi.spyOn(extract, 'extractVideoVoice').mockResolvedValue(wav);

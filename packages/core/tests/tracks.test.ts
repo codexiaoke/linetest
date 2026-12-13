@@ -1,6 +1,24 @@
 import { expect, it } from 'vitest';
-import { executeWorkCommand } from '../src/index.js';
+import { createModificationCard, executeWorkCommand } from '../src/index.js';
 import { clip, track, work } from './fixtures.js';
+
+it('导演不能删除含定稿的轨道，也不能删除独奏空轨让其他定稿轨恢复发声', () => {
+  const voice = clip('line');
+  voice.locks.locked = true;
+  const doc = work(track('main', 'main'), track('voice', 'voice', voice), {
+    ...track('solo', 'audio'),
+    solo: true,
+  });
+  const propose = (trackId: string) =>
+    createModificationCard(doc, 'card', {
+      summary: '删轨',
+      commands: [{ type: 'remove_track', trackId }],
+      tunableParams: [],
+      stagingScenePaths: [],
+    });
+  expect(() => propose('voice')).toThrow('定稿');
+  expect(propose('solo').status).toBe('blocked_by_lock');
+});
 
 it('可自由新增轨道并按指定位置插入，且只允许删除非唯一主画的空轨道', () => {
   const doc = work(track('main', 'main', clip('c1')));

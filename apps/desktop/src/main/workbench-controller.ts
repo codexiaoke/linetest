@@ -403,7 +403,7 @@ export class WorkbenchHostController {
         ? { speechMigrationWarning: this.speechMigrationWarning }
         : {}),
       speechRecognition: this.speechRecognition.summary(plugins),
-      session: editor?.log.state ?? {
+      session: editor?.reviewSession() ?? {
         connection: { status: 'disconnected' },
         messages: [],
         configOptions: [],

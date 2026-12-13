@@ -713,3 +713,26 @@ it('删除卡等候期间同名变量被重建，旧卡调参、试看和接受�
     expect(currentWork(host).variables).toEqual([setTitle('新标题').variable]);
   });
 });
+
+it('单独撤销延长卡不得使后来添加的时间段批注超出片尾', async () => {
+  await withMediaWork(async (host) => {
+    const { accept, review } = harness(host);
+    applyFixture(host, { ...add, clip: voiceClip('first', '开头', 0) });
+    const extension = await accept({ ...add, clip: voiceClip('tail', '后半', 240000) });
+    for (const atTick of [300000, 180000]) {
+      const annotation = {
+        id: 'note' + atTick,
+        atTick,
+        durationTicks: 120000,
+        text: '检查片尾',
+        status: 'open',
+      };
+      applyFixture(host, { type: 'add_annotation', annotation });
+      await expect(review(extension, 'undo')).rejects.toThrow('批注');
+      expect(currentWork(host).annotations).toEqual([annotation]);
+      await host.dispatch({ type: 'undo' });
+    }
+    await review(extension, 'undo');
+    expect(currentWork(host).tracks.flatMap((t) => t.clips)).toHaveLength(1);
+  });
+});

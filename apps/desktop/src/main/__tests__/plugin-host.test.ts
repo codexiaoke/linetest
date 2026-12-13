@@ -575,3 +575,37 @@ rl.on('line', (line) => {
     await host.close();
   }
 });
+
+it.each([
+  ['https://other.example.test/v1', false],
+  ['https://speech.example.test:8080/v1', false],
+  ['http://speech.example.test/v1', false],
+  ['', false],
+  ['https://SPEECH.example.test:443/v2/', true],
+] as const)('识别服务改为 %s，留空密钥仅可在同源沿用 %s', async (baseUrl, keep) => {
+  const config = new AppConfigStore(join(tempDir(), 'cfg'));
+  const host = new WorkbenchHostController({ config });
+  const configure = (url: string, apiKey: string) =>
+    host.dispatch({
+      type: 'configure_plugin',
+      pluginId: OPENAI_SPEECH_PLUGIN_ID,
+      enabled: true,
+      settings: { baseUrl: url, apiKey },
+    });
+  try {
+    await configure('https://speech.example.test/v1', 'synthetic-original');
+    await configure(baseUrl, ' ');
+    expect(config.read().plugins[OPENAI_SPEECH_PLUGIN_ID]?.settings.apiKey).toBe(
+      keep ? 'synthetic-original' : undefined,
+    );
+    expect(
+      host.getSnapshot().plugins.find((p) => p.id === OPENAI_SPEECH_PLUGIN_ID)?.hasSecret,
+    ).toBe(keep);
+    await configure('https://new.example.test', 'synthetic-replacement');
+    expect(config.read().plugins[OPENAI_SPEECH_PLUGIN_ID]?.settings.apiKey).toBe(
+      'synthetic-replacement',
+    );
+  } finally {
+    await host.close();
+  }
+});

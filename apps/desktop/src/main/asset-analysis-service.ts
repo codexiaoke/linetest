@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
+  privateAudioSource,
   AssetUnderstandingDetailSchema,
   type AssetUnderstandingDetail,
   type AssetAnalysisStatus,
@@ -10,7 +11,7 @@ import {
 } from '@linetest/contracts';
 import { extractSourceFrames, renderAssetContactSheet } from './asset-analysis-images.js';
 import { analyzeRegisteredMedia } from './asset-analysis-pipeline.js';
-import type { GlobalAnalysisCache } from './asset-analysis-global-cache.js';
+import type { AnalysisOrigins, GlobalAnalysisCache } from './asset-analysis-global-cache.js';
 import { AssetAnalysisCache } from './asset-analysis-cache.js';
 import {
   analysisFfmpeg,
@@ -24,25 +25,13 @@ import { analyzeShotComposition, COMPOSITION_REVISION } from './media-analysis/s
 import { analyzeShotQuality, QUALITY_REVISION } from './media-analysis/shot-quality.js';
 import { prepareRecognitionWav } from './speech-recognition-wav.js';
 import type { SpeechRecognitionService } from './speech-recognition.js';
-import { VOICE_EXTRACT_PREFIX } from './voice-extract.js';
-import { TTS_ASSET_PREFIX } from './tts-service.js';
-import { BGM_ASSET_PREFIX, SFX_ASSET_PREFIX, VOICE_RECORDING_PREFIX } from './work-inserts.js';
 
-/** 只有宿主归档的专用音频按来源分流；外部引用、采集和生成素材照常分析。 */
+/** 登记来源优先于现有路径，已移出作品的口播也只能做本作品内统计。 */
 export function analysisEligibility(asset: AssetRecord) {
-  if (asset.kind === 'video') return 'full';
-  if (asset.kind !== 'audio') return 'skip';
-  if (asset.location.kind === 'archived') {
-    const path = asset.location.path;
-    if (
-      [TTS_ASSET_PREFIX, BGM_ASSET_PREFIX, SFX_ASSET_PREFIX, VOICE_EXTRACT_PREFIX].some((prefix) =>
-        path.startsWith(prefix),
-      )
-    )
-      return 'skip';
-    if (path.startsWith(VOICE_RECORDING_PREFIX)) return 'audio_only';
-  }
-  return 'full';
+  const source = privateAudioSource(asset);
+  if (source === 'generated') return 'skip';
+  if (source === 'recording') return asset.kind === 'audio' ? 'audio_only' : 'skip';
+  return asset.kind === 'video' || asset.kind === 'audio' ? 'full' : 'skip';
 }
 
 type AnalysisJob = 'load' | 'rebuild' | 'transcript';
@@ -52,6 +41,7 @@ interface Entry {
   lifetime: AbortController;
   cacheGeneration: number;
   result?: AssetUnderstanding;
+  origins: AnalysisOrigins;
   consent?: number;
   compositionError?: string;
 }
@@ -164,6 +154,7 @@ export class AssetAnalysisService {
         asset &&
         asset.sha256 === entry.asset.sha256 &&
         asset.kind === entry.asset.kind &&
+        asset.audioSource === entry.asset.audioSource &&
         asset.location.path === entry.asset.location.path &&
         asset.location.kind === entry.asset.location.kind
       )
@@ -178,6 +169,7 @@ export class AssetAnalysisService {
         asset,
         lifetime: new AbortController(),
         cacheGeneration: this.options.globalCache?.generation ?? 0,
+        origins: {},
         status: initialAnalysisStatus(asset),
       };
       this.entries.set(asset.id, entry);
@@ -602,6 +594,8 @@ export class AssetAnalysisService {
       job === 'transcript' && entry.result
         ? entry.result
         : await this.cache.load(asset.sha256, asset.kind, signal, job === 'rebuild');
+    // 从作品磁盘重读后所有字段重新视为未知。仅当前队列里的同一份内存结果可保留来源。
+    if (!local || local !== entry.result) entry.origins = {};
     const complete =
       local &&
       (local.kind === 'audio' || (local.qualityRevision && local.compositionRevision)) &&
@@ -609,7 +603,16 @@ export class AssetAnalysisService {
     if (!global || complete) return local;
     return withAnalysisSource(this.options, asset, signal, async () => {
       try {
-        return await global.restore(this.cache, asset.sha256, asset.kind, local, signal);
+        const restored = await global.restore(this.cache, asset.sha256, asset.kind, local, signal);
+        if (restored && restored !== local) {
+          if (!local) entry.origins.base = 'global';
+          if (!local?.qualityRevision && restored.qualityRevision) entry.origins.quality = 'global';
+          if (!local?.compositionRevision && restored.compositionRevision)
+            entry.origins.composition = 'global';
+          if (restored.transcript.status === 'done' && restored.transcript !== local?.transcript)
+            entry.origins.transcript = 'global';
+        }
+        return restored;
       } catch {
         signal.throwIfAborted();
         console.warn('无法读取跨作品分析缓存');
@@ -671,14 +674,17 @@ export class AssetAnalysisService {
             : fresh;
       }
     }
-    // 只发布本次计算或补算的结果，清空后单纯重开旧作品不会把本地缓存重新复制到共享目录。
-    if (
-      global &&
-      (!cached ||
-        result.shots !== cached.shots ||
-        (result.transcript !== cached.transcript && result.transcript.status === 'done'))
-    )
-      await global.save(this.cache, result, generation, signal).catch(() => {
+    // 与还原后的基线比较，只标记实际完成的阶段。重开旧作品或单纯命中缓存不会触发发布。
+    const computed: AnalysisOrigins = {};
+    if (!cached) computed.base = 'computed';
+    if (!cached?.qualityRevision && result.qualityRevision) computed.quality = 'computed';
+    if (!cached?.compositionRevision && result.compositionRevision)
+      computed.composition = 'computed';
+    if (result.transcript.status === 'done' && result.transcript !== cached?.transcript)
+      computed.transcript = 'computed';
+    Object.assign(entry.origins, computed);
+    if (global && Object.keys(computed).length)
+      await global.save(this.cache, result, entry.origins, generation, signal).catch(() => {
         if (!signal.aborted) console.warn('无法保存跨作品分析缓存');
       });
     signal.throwIfAborted();
@@ -689,11 +695,14 @@ export class AssetAnalysisService {
         other !== entry &&
         other.status.status === 'done' &&
         other.result?.sha256 === result.sha256 &&
+        other.asset.kind === asset.kind &&
         analysisEligibility(other.asset) === analysisEligibility(asset)
       ) {
-        if (this.pending.get(other) === 'transcript') {
-          if (result.transcript.status === 'done') other.result = result;
-        } else this.complete(other, result);
+        if (this.pending.get(other) === 'transcript' && result.transcript.status !== 'done')
+          continue;
+        other.origins = { ...entry.origins };
+        if (this.pending.get(other) === 'transcript') other.result = result;
+        else this.complete(other, result);
       }
     // 自动补转写属于同一次导入，不能在用户清空后以新一代任务重新填回旧缓存。
     if (this.needsTranscript(result)) this.enqueue(entry, 'transcript', generation);

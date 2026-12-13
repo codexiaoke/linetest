@@ -63,7 +63,13 @@ export function PluginConfigCard({
         name="apiKey"
         type="password"
         autoComplete="new-password"
-        placeholder={plugin.hasSecret ? '已保存，留空沿用' : '粘贴 API Key'}
+        placeholder={
+          plugin.hasSecret
+            ? plugin.id === 'openai_speech'
+              ? '同一服务留空沿用'
+              : '已保存，留空沿用'
+            : '粘贴 API Key'
+        }
       />
     </FieldLabel>
   );
@@ -202,6 +208,7 @@ export function PluginConfigCard({
           ) : plugin.id === 'openai_speech' ? (
             <>
               {apiKey}
+              {plugin.hasSecret && <small>更换协议、主机或端口会清除原密钥，请重新填写。</small>}
               <Disclosure title="高级参数">
                 <div className={`${f.fieldGrid} ${f.optionalGrid}`}>
                   <FieldLabel>

@@ -178,7 +178,7 @@ it.each([true, false])('ffprobe 只有许可证合规后才可探测容器，合
       probe,
       `#!${process.execPath}
 if (process.argv.includes('-version')) console.log('ffprobe version test\\nconfiguration: ${allowed ? '--disable-gpl' : '--enable-gpl'}');
-else { require('node:fs').writeFileSync(${JSON.stringify(called)},'ok'); console.log('1.125'); }
+else { require('node:fs').writeFileSync(${JSON.stringify(called)},'ok'); console.log(JSON.stringify({format:{duration:'1.125'},streams:[{codec_type:'video'}]})); }
 `,
       { mode: 0o700 },
     );
@@ -237,7 +237,7 @@ it('作品目录经符号链接传入时，assets 内素材仍归档为相对路
   }
 });
 
-it('probeDuration 优先使用已配置 FFmpeg 同目录的 ffprobe，探测器缺失时降级为四秒', async () => {
+it('probeMedia 优先使用已配置 FFmpeg 同目录的 ffprobe，探测器缺失时降级为四秒', async () => {
   await withMediaWork(async (host, _directory, root) => {
     const media = join(root, 'sample.mp4');
     const customDir = join(root, 'custom-bin');
@@ -259,7 +259,7 @@ it('probeDuration 优先使用已配置 FFmpeg 同目录的 ffprobe，探测器�
       join(customDir, 'ffprobe'),
       `#!${process.execPath}
 if (process.argv.includes('-version')) console.log('ffprobe version 9.1\\nconfiguration: --disable-gpl');
-else console.log('2.5');
+else console.log(JSON.stringify({format:{duration:'2.5'},streams:[{codec_type:'video'}]}));
 `,
       { mode: 0o755 },
     );
@@ -267,7 +267,7 @@ else console.log('2.5');
       join(bundledDir, 'ffprobe'),
       `#!${process.execPath}
 if (process.argv.includes('-version')) console.log('ffprobe version 9.1\\nconfiguration: --disable-gpl');
-else console.log('9.0');
+else console.log(JSON.stringify({format:{duration:'9.0'},streams:[{codec_type:'video'}]}));
 `,
       { mode: 0o755 },
     );

@@ -20,14 +20,21 @@ async function removeRecording(directory: string) {
 /** 只清理 mkdtemp 产生的私有目录，不进入同名前缀的链接或其他目录。 */
 export async function cleanVoiceRecordings(configDir: string, root = tmpdir()) {
   const prefix = voicePrefix(configDir);
+  let failed = 0;
   for (const entry of await readdir(root, { withFileTypes: true })) {
     if (
-      entry.isDirectory() &&
-      entry.name.startsWith(prefix) &&
-      /^[a-zA-Z0-9]{6}$/.test(entry.name.slice(prefix.length))
+      !entry.isDirectory() ||
+      !entry.name.startsWith(prefix) ||
+      !/^[a-zA-Z0-9]{6}$/.test(entry.name.slice(prefix.length))
     )
+      continue;
+    try {
       await removeRecording(join(root, entry.name));
+    } catch {
+      failed++;
+    }
   }
+  if (failed) throw new Error(`有 ${failed} 个临时录音目录未能清理`);
 }
 
 /** 已验过的单声道 PCM16 直接供本地 MCP 读取，不另存原音或额外转码副本。 */

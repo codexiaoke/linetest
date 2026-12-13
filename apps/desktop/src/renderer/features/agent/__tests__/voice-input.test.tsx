@@ -66,6 +66,7 @@ function mount(configured = true) {
   function Probe() {
     const voice = useVoiceInput(
       'work',
+      'conversation',
       SpeechRecognitionSummarySchema.parse({ driver: 'mcp', configured }),
       freeze,
       append,

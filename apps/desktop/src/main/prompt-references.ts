@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { frameToTickRange } from '@linetest/core';
+import { frameToTickRange, timelineDuration } from '@linetest/core';
 import {
   MAX_PROMPT_REFERENCES,
   type VoiceNoteTarget,
@@ -18,6 +18,9 @@ import { redactBuiltinText } from './builtin-director-redaction.js';
 /** 发送时读取当前工作台所见的作品投影、锚点展开后的时间和本作品的素材缓存。 */
 export interface ReferenceSource {
   work: WorkDocument;
+  conversationId?: string | undefined;
+  previewId?: string | undefined;
+  baseDurationTicks?: number;
   timeline: ResolvedTimeline;
   analysis: Pick<AssetAnalysisService, 'understanding'>;
   addAnnotation: (note: WorkAnnotation) => void;
@@ -33,7 +36,7 @@ function interval(range: TickRange) {
 
 function resolveOne(
   ref: PromptReference,
-  { work, timeline, analysis }: ReferenceSource,
+  { work, timeline, analysis, previewId }: ReferenceSource,
   key?: string,
 ) {
   // 先脱敏再截断，防止短标签保留部分密钥；用户文本不能换行伪造另一条引用。
@@ -41,7 +44,11 @@ function resolveOne(
     redactBuiltinText(value.replace(/[\r\n\u2028\u2029]+/gu, ' '), key);
   if (ref.kind === 'range') {
     if (!timeline.clips.some((clip) => clip.range.endTick >= ref.range.endTick)) return;
-    const label = promptReferenceLabel(ref, '');
+    const time =
+      previewId && seconds(ref.range.startTick) === seconds(ref.range.endTick)
+        ? seconds(ref.range.startTick) + ' 秒'
+        : promptReferenceLabel(ref, '');
+    const label = (previewId ? '试看中的 ' : '') + time;
     return { label, line: '时间轴 ' + label };
   }
   if (ref.kind === 'annotation') {
@@ -129,13 +136,31 @@ export function resolveTurnReferences(
   if (!text.trim() || target.workId !== source.work.metadata.id)
     throw new Error('请在原作品中填写批注内容');
   if (references.length >= MAX_PROMPT_REFERENCES) throw new Error('请为语音批注留出一个引用位置');
-  const end = source.timeline.clips.reduce((max, c) => Math.max(max, c.range.endTick), 0);
+  if (target.conversationId !== source.conversationId) throw new Error('对话已切换，请重新录音');
+  if (target.previewId && source.previewId && target.previewId !== source.previewId)
+    throw new Error('试看内容已切换，请重新选取');
+  const end = timelineDuration(source.timeline);
   const atTick =
     'range' in target
       ? target.range.startTick
       : frameToTickRange(target.frameIndex, source.work.fps).startTick;
   if (atTick >= end || ('range' in target && target.range.endTick > end))
     throw new Error('批注位置超出当前作品，请重新选取');
+  // 必须完整落在正式作品内。部分越过片尾的时间段也不能悄悄截短成另一个意见。
+  const baseEnd = source.baseDurationTicks ?? end;
+  if (atTick >= baseEnd || ('range' in target && target.range.endTick > baseEnd)) {
+    if (!target.direct || !source.previewId || target.previewId !== source.previewId)
+      throw new Error('这段还在待审修改里，先接受修改再留言，或直接发给导演');
+    const range =
+      'range' in target
+        ? target.range
+        : {
+            startTick: atTick,
+            endTick: Math.min(end, frameToTickRange(target.frameIndex, source.work.fps).endTick),
+          };
+    return resolvePromptReferences([...references, { kind: 'range', range }], source, key);
+  }
+  if (target.direct) throw new Error('试看内容已变化，请重新确认批注位置');
   const note: WorkAnnotation = {
     id: randomUUID(),
     atTick,

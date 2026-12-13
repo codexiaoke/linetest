@@ -145,18 +145,15 @@ export class AssetAnalysisCache {
   }
 
   /** 重算只清理本指纹的缓存；同前缀的其他内容即使版本过旧也保留。 */
-  async load(sha: string, kind: string, signal: AbortSignal, invalidate = false) {
+  async load(sha: string, kind: string | undefined, signal: AbortSignal, invalidate = false) {
     const name = await this.name(sha);
     try {
       const data = await this.manifest(name);
       if (this.foreign(data, sha) && this.scope === 'work') return undefined;
       const result = cachedUnderstanding.parse(data);
-      if (
-        invalidate ||
-        result.sha256 !== sha ||
-        result.kind !== kind ||
-        result.analyzerRevision !== ANALYZER_REVISION
-      )
+      // 旧登记可能按扩展名误判流类型。它无权作废同指纹另一类型的有效缓存。
+      if (kind && result.kind !== kind) return undefined;
+      if (invalidate || result.sha256 !== sha || result.analyzerRevision !== ANALYZER_REVISION)
         throw new Error('理解缓存过期');
       for (const key of result.keyframes) {
         signal.throwIfAborted();

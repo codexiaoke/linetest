@@ -73,6 +73,19 @@ function speechBaseUrl(settings: Settings | undefined) {
 
 const TRANSCRIPTIONS_PATH = '/audio/transcriptions';
 
+/** 与配音配置档一致，凭据只绑定实际请求的协议、主机和有效端口，默认地址也参与比较。 */
+function speechOrigin(settings: Settings) {
+  const base = publicBaseUrl(speechBaseUrl(settings));
+  return base ? new URL(base + TRANSCRIPTIONS_PATH).origin : undefined;
+}
+
+/** 只传递 HTTP 状态码，不保留响应正文或请求头。 */
+export class RecognitionHttpError extends Error {
+  constructor(readonly status: number) {
+    super(status === 401 || status === 403 ? '语音识别鉴权失败' : '语音识别服务返回错误');
+  }
+}
+
 /** 根据 OpenAI 兼容语音接口构建 SpeechPlugin，支持 TTS 合成与 Whisper 词级对齐。 */
 function createOpenAiSpeechPlugin(
   rawSettings: Settings | undefined,
@@ -133,7 +146,7 @@ function createOpenAiSpeechPlugin(
       });
       if (response.status >= 300 && response.status < 400)
         throw new Error('识别服务返回重定向，已拒绝转发录音');
-      if (!response.ok) throw new Error(`语音对齐失败 (${response.status})`);
+      if (!response.ok) throw new RecognitionHttpError(response.status);
       const payload = z
         .object({
           words: z
@@ -638,7 +651,7 @@ export class PluginHost {
     this.imagePlugin = undefined;
   }
 
-  /** 将设置页传入的非空配置与原有持久化配置合并；密钥留空时保留已保存密钥。 */
+  /** 将设置页传入的非空配置与原有持久化配置合并；识别凭据只能由原服务沿用。 */
   mergeSettings(
     pluginId: string,
     enabled: boolean,
@@ -663,13 +676,16 @@ export class PluginHost {
     for (const [k, raw] of Object.entries(incoming)) {
       const value = raw.trim();
       if (k === 'apiKey') {
-        // 密钥字段留空表示保持原有密钥；如需清除可传入显式占位或禁用插件。
         if (value) merged[k] = value;
       } else if (value) {
         merged[k] = value;
       } else {
         delete merged[k];
       }
+    }
+    if (pluginId === OPENAI_SPEECH_PLUGIN_ID && !incoming.apiKey?.trim()) {
+      const origin = speechOrigin(prev);
+      if (!origin || origin !== speechOrigin(merged)) delete merged.apiKey;
     }
     return {
       ...this.stored,
@@ -746,6 +762,7 @@ export class PluginHost {
       !stringSetting(settings, 'baseUrl')
     )
       throw new Error('请先在设置中配置语音插件的 API 密钥或自有服务地址');
+    if (!this.speechEndpoint()) throw new Error('语音识别服务地址无效');
     const words = await plugin.align(audio, signal);
     signal.throwIfAborted();
     return words;
@@ -784,7 +801,7 @@ export class PluginHost {
         description:
           '接入 OpenAI 或任意兼容 Whisper 服务，为自录口播与音频素材生成词级字幕时间戳。',
         enabled: Boolean(speechCfg?.enabled),
-        configured: hasApiKey || Boolean(baseUrl),
+        configured: (hasApiKey && !baseUrl) || Boolean(safeBaseUrl),
         publicSettings: {
           ...(safeBaseUrl ? { baseUrl: safeBaseUrl } : {}),
           ...(ttsModel ? { ttsModel } : {}),

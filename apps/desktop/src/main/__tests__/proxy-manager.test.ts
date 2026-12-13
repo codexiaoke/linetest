@@ -39,7 +39,7 @@ vi.mock('node:child_process', async (importOriginal) => {
     spawn: vi.fn(),
   };
 });
-vi.mock('../ffmpeg-bin.js', () => ({ findVerifiedFfmpeg: vi.fn() }));
+vi.mock('../ffmpeg-bin.js', () => ({ findVerifiedFfmpeg: vi.fn(), findVerifiedFfprobe: vi.fn() }));
 
 const checkFfmpeg = vi.mocked(findVerifiedFfmpeg);
 const spawnFfmpeg = vi.mocked(spawn);
@@ -117,6 +117,7 @@ it('代理与真实时间戳索引原子发布，并发及后续请求复用一�
     );
     expect(args).toContainEqual(expect.stringContaining('min(ih,720)'));
     expect(args).toContain('h264_videotoolbox');
+    expect(args).toContain('-xerror');
   } finally {
     complete();
     await Promise.all([first, next]);
@@ -503,4 +504,20 @@ it('readReadyVideoProxy 支持区分缺 proxySha256 的旧版 v2 索引与缺失
   // 索引损坏或缺失时，即使传 allowLegacyWithoutHash 也返回 undefined
   writeFileSync(indexPath, '{bad json');
   expect(readReadyVideoProxy(root, record, { allowLegacyWithoutHash: true })).toBeUndefined();
+});
+
+it('即使编码器成功返回、帧数与索引一致，覆盖时长不足也不能发布或复用', async () => {
+  const { root, record, cache } = fixture();
+  mockEncode();
+  const longer = { ...record, durationTicks: 120000 };
+  expect(await ensureVideoProxy(root, longer)).toMatchObject({
+    status: 'failed',
+    reason: expect.stringContaining('时长'),
+  });
+  expect(readdirSync(cache)).toEqual([]);
+  mockEncode();
+  expect((await ensureVideoProxy(root, record)).status).toBe('ready');
+  expect(readReadyVideoProxy(root, longer)).toBeUndefined();
+  mockEncode();
+  expect((await ensureVideoProxy(root, longer)).status).toBe('failed');
 });

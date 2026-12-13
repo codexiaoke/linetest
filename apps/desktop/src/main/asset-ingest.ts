@@ -12,9 +12,11 @@ import {
 import { open, type FileHandle } from 'node:fs/promises';
 import { basename, dirname, extname, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
+import { z } from 'zod';
 import {
   createMediaClip,
   mediaTrackKind,
+  privateAudioSource,
   TICKS_PER_SECOND,
   WorkAssetPathSchema,
   type AssetRecord,
@@ -26,7 +28,7 @@ import type { PluginMedia } from '@linetest/plugin-sdk';
 import { workPath } from './acp-policy.js';
 import { createFileAtomic } from './atomic-fs.js';
 import { AppConfigStore } from './config-store.js';
-import { findVerifiedFfprobe } from './ffmpeg-bin.js';
+import { findVerifiedFfprobe, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import { wavFileDuration } from './wav.js';
 
 const run = promisify(execFile);
@@ -100,22 +102,48 @@ export async function readAssetBytes(directory: string, asset: AssetRecord, sign
   }
 }
 
-async function probeDuration(path: string, signal?: AbortSignal) {
+const streamInfo = z.object({
+  start_time: z.string().optional(),
+  duration: z.string().optional(),
+});
+const probeInfo = z.object({
+  format: streamInfo.optional(),
+  streams: z.array(
+    streamInfo.extend({
+      codec_type: z.string(),
+      disposition: z.object({ attached_pic: z.number().optional() }).optional(),
+    }),
+  ),
+});
+
+function positiveTicks(seconds: number) {
+  const ticks = Math.round(seconds * TICKS_PER_SECOND);
+  return Number.isSafeInteger(ticks) && ticks > 0 ? ticks : undefined;
+}
+
+/** 一次探测同时读取真实流类型、容器时长和视频终点。封面图片不算视频，音轨尾巴不算画面。 */
+export async function probeMedia(path: string, signal?: AbortSignal, ffmpeg?: VerifiedFfmpeg) {
   if (extname(path).toLowerCase() === '.wav') {
     try {
-      return wavFileDuration(path);
+      return {
+        kind: 'audio' as const,
+        durationTicks: wavFileDuration(path),
+        videoEndTick: undefined,
+      };
     } catch {
       /* 压缩 WAV 继续交给合规的探测器。 */
     }
   }
   try {
-    let preferredFfmpeg: string | undefined;
-    try {
-      preferredFfmpeg = new AppConfigStore().read().ffmpegPath;
-    } catch {
-      preferredFfmpeg = undefined;
+    let preferred: VerifiedFfmpeg | string | undefined = ffmpeg;
+    if (!preferred) {
+      try {
+        preferred = new AppConfigStore().read().ffmpegPath;
+      } catch {
+        // 配置不可读时仍可探测随包版本。
+      }
     }
-    const probe = await findVerifiedFfprobe(preferredFfmpeg);
+    const probe = await findVerifiedFfprobe(preferred, signal);
     if (!probe) return undefined;
     const { stdout } = await run(
       probe.command,
@@ -125,15 +153,24 @@ async function probeDuration(path: string, signal?: AbortSignal) {
         '-protocol_whitelist',
         'file',
         '-show_entries',
-        'format=duration',
+        'format=duration,start_time:stream=codec_type,duration,start_time:stream_disposition=attached_pic',
         '-of',
-        'default=nw=1:nk=1',
+        'json',
         path,
       ],
       { env: probe.env, timeout: 5000, killSignal: 'SIGKILL', signal },
     );
-    const ticks = Math.round(Number(stdout.trim()) * TICKS_PER_SECOND);
-    if (Number.isSafeInteger(ticks) && ticks > 0) return ticks;
+    const { format, streams } = probeInfo.parse(JSON.parse(stdout));
+    const video = streams.find((s) => s.codec_type === 'video' && !s.disposition?.attached_pic);
+    const audio = streams.some((s) => s.codec_type === 'audio');
+    const kind = video ? ('video' as const) : audio ? ('audio' as const) : undefined;
+    // FFmpeg 默认以容器起点归零，首帧前的空白仍须计入源时间轴。
+    const lead = Math.max(0, Number(video?.start_time ?? 0) - Number(format?.start_time ?? 0));
+    return {
+      kind,
+      durationTicks: positiveTicks(Number(format?.duration)),
+      videoEndTick: positiveTicks(lead + Number(video?.duration)),
+    };
   } catch {
     signal?.throwIfAborted();
     /* 本机没有合规探测器或容器不支持时仍可登记。 */
@@ -204,18 +241,20 @@ export async function ingestAsset(
   const { digest: sha256, identity: fileIdentity } = await fileDigestWithIdentity(file, signal);
   const existing = work.assets.find((asset) => asset.sha256 === sha256);
   const topKind = mime.split('/')[0];
-  const mediaKind: AssetRecord['kind'] | undefined =
+  const extensionKind: AssetRecord['kind'] | undefined =
     topKind === 'image' || topKind === 'audio' || topKind === 'video'
       ? topKind
       : topKind === 'model'
         ? 'model_3d'
         : undefined;
-  if (!mediaKind) throw new Error('不支持此媒体类型');
-  const durationTicks =
-    existing?.durationTicks ??
-    (mediaKind === 'image' || mediaKind === 'model_3d'
-      ? undefined
-      : await probeDuration(file, signal));
+  if (!extensionKind) throw new Error('不支持此媒体类型');
+  const probed =
+    (extensionKind === 'video' || extensionKind === 'audio') && !existing?.durationTicks
+      ? await probeMedia(file, signal)
+      : undefined;
+  // 同指纹重新关联沿用原有登记，改扩展名不能改变旧引用或清除录音来源。
+  const mediaKind = existing?.kind ?? probed?.kind ?? extensionKind;
+  const durationTicks = existing?.durationTicks ?? probed?.durationTicks;
   const commands: WorkCommand[] = [];
   let asset = existing;
   let pointsToImportedFile: boolean;
@@ -226,8 +265,10 @@ export async function ingestAsset(
     // relative 会得到跨根的 ../ 路径，导致作品内 assets/ 下的素材被误判为外部素材。
     const workRoot = realpathSync.native(directory);
     const rel = relative(workRoot, file).split(sep).join('/');
+    const audioSource = existing && privateAudioSource(existing);
     asset = {
       ...existing,
+      ...(audioSource && { audioSource }),
       id: existing?.id ?? randomUUID(),
       kind: mediaKind,
       sha256,

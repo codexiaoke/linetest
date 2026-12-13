@@ -162,7 +162,7 @@ rl.on('line', (line) => {
         id: msg.id,
         result: {
           isError: true,
-          content: [{ type: 'text', text: '模型文件不存在，token=secret-mcp-token，请先下载模型' }],
+          content: [{ type: 'text', text: args.audio_path + ' 私人语音内容 secret-mcp-token extra-key' }],
         },
       }) + '\\n');
       return;
@@ -314,7 +314,7 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
       service.onConfigChanged();
       await expect(
         service.transcribe({ kind: 'bytes', filename: 'err.wav', bytes: make16kMonoWav(1) }),
-      ).rejects.toThrow('模型文件不存在，token=[已隐藏]，请先下载模型');
+      ).rejects.toThrow('语音识别服务返回错误');
 
       const afterErrorCalls = readJsonLines(logFile);
       const thirdCall = afterErrorCalls[2] as { pid: number; args: Record<string, unknown> };
@@ -373,7 +373,7 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
       const error: unknown = await service.transcribe(audio).catch((cause: unknown) => cause);
       expect(error).toBeInstanceOf(Error);
       if (!(error instanceof Error)) throw new Error('缺少服务错误');
-      expect(error.message).toBe('服务错误 -k [已隐藏] [已隐藏]');
+      expect(error.message).toBe('语音识别服务返回错误');
       expect(error.cause).toBeUndefined();
       expect(call.mock.lastCall?.[3]).toBe(360_000);
     } finally {
@@ -431,7 +431,7 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
         filename: 'voice.wav',
         bytes: make16kMonoWav(),
       });
-      if (serviceFails) await expect(result).rejects.toThrow('模型不可用');
+      if (serviceFails) await expect(result).rejects.toThrow('语音识别服务返回错误');
       else expect((await result).segments[0]?.text).toBe('完成');
       expect(remove).toHaveBeenCalledWith(directory, {
         recursive: true,
@@ -762,7 +762,7 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
       }
       const error = {
         ok: false,
-        message: '参数错误 [已隐藏] [已隐藏] [已隐藏] [已隐藏] [已隐藏] [已隐藏]',
+        message: '语音识别服务返回错误',
       };
       expect(await service.testConnection()).toEqual(error);
       expect(service.summary().testState).toMatchObject({
@@ -842,6 +842,29 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
       },
       { pluginFetch: fetch },
     );
+  });
+
+  it.each([
+    [401, '语音识别鉴权失败'],
+    [503, '语音识别服务返回错误'],
+  ] as const)('云端识别 HTTP %i 的异常只保留类型和状态码', async (status, message) => {
+    const pluginHost = new PluginHost(
+      { [OPENAI_SPEECH_PLUGIN_ID]: { enabled: true, settings: { apiKey: 'synthetic' } } },
+      async () => new Response('私人文本 /tmp/private.wav', { status }),
+    );
+    const service = new SpeechRecognitionService({
+      config: () => ({ speechRecognition: { driver: 'openai_plugin' } }),
+      pluginHost,
+      shutdown: new AbortController().signal,
+    });
+    try {
+      await expect(
+        service.transcribe({ kind: 'bytes', filename: 'input.wav', bytes: make16kMonoWav() }),
+      ).rejects.toMatchObject({ message, status });
+    } finally {
+      service.dispose();
+      pluginHost.dispose();
+    }
   });
 
   it('openai_plugin 按标点与停顿切句，词文本与插件凭据相同时保留原文', async () => {
@@ -1134,7 +1157,7 @@ it.skipIf(!resolveTestFfmpegPath()).each(['close_work', 'exit'] as const)(
 );
 
 describe('对导演说话', () => {
-  it.each(['ok', 'is_error', 'cancel', 'close', 'timeout'] as const)(
+  it.each(['ok', 'is_error', 'cancel', 'switch', 'close', 'timeout'] as const)(
     '本地优先，%s 后清理录音且不在作品中新增素材',
     async (mode) => {
       const pluginFetch = vi.fn<typeof fetch>();
@@ -1165,7 +1188,8 @@ describe('对导演说话', () => {
           });
           let path: string;
           if (mode === 'ok') await expect(pending).resolves.toBe('你好世界');
-          else if (mode === 'is_error') await expect(pending).rejects.toThrow('模型文件不存在');
+          else if (mode === 'is_error')
+            await expect(pending).rejects.toThrow('语音识别服务返回错误');
           else if (mode === 'timeout') await expect(pending).rejects.toThrow(/超时/);
           else {
             const rejected = expect(pending).rejects.toThrow(/取消/);
@@ -1179,6 +1203,7 @@ describe('对导演说话', () => {
               expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
             }
             if (mode === 'close') await host.close();
+            else if (mode === 'switch') await host.dispatch({ type: 'create_conversation' });
             else await host.dispatch({ type: 'cancel_voice_input', requestId });
             await rejected;
           }
@@ -1312,5 +1337,40 @@ describe('对导演说话', () => {
     } finally {
       plugins.dispose();
     }
+  });
+});
+
+it('残留录音有一个删除失败仍清理其他目录，仅汇报数量', async () => {
+  const root = makeTempDir();
+  let prefix = '';
+  await withVoiceWav(root, make16kMonoWav(), new AbortController().signal, async (path) => {
+    prefix = join(root, basename(dirname(path)).slice(0, -6));
+  });
+  const dirs = ['000000', '111111', '222222'].map((n) => prefix + n);
+  for (const dir of dirs) mkdirSync(dir);
+  vi.mocked(rm).mockRejectedValueOnce(new Error('private-path.wav'));
+  await expect(cleanVoiceRecordings(root, root)).rejects.toThrow(
+    new Error('有 1 个临时录音目录未能清理'),
+  );
+  expect(dirs.filter((dir) => existsSync(dir))).toHaveLength(1);
+});
+
+it('切换对话后拒绝原对话的识别请求，不能向新对话写语音批注', async () => {
+  await withMediaWork(async (host) => {
+    await host.dispatch({ type: 'create_conversation' });
+    const conversationId = host.getSnapshot().session.activeConversationId;
+    const workId = currentWork(host).metadata.id;
+    await host.dispatch({ type: 'create_conversation' });
+    await expect(
+      host.recognizeVoice({ conversationId, workId, requestId: 'old', bytes: make16kMonoWav() }),
+    ).rejects.toThrow('对话已切换');
+    await expect(
+      host.dispatch({
+        type: 'send_prompt',
+        text: '原对话',
+        voiceNote: { workId, conversationId, frameIndex: 0 },
+      }),
+    ).rejects.toThrow('对话已切换');
+    expect(currentWork(host).annotations).toEqual([]);
   });
 });

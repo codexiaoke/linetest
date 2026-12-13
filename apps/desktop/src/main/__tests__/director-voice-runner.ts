@@ -4,8 +4,15 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { frameToTickRange } from '@linetest/core';
-import { applyFixture, currentWork, voiceClip, withMediaWork } from './media-fixtures.js';
+import {
+  applyFixture,
+  callDirector,
+  currentWork,
+  voiceClip,
+  withMediaWork,
+} from './media-fixtures.js';
 
+import { EventEmitter, once } from 'node:events';
 import { pcm16ToWav } from '../speech-gateway.js';
 const audio = join(process.cwd(), 'fake.wav');
 const pcm = Buffer.alloc(48000 * 2);
@@ -20,12 +27,15 @@ app.setPath('userData', process.cwd());
 
 async function run() {
   let uploads = 0;
+  const authorization: (string | null)[] = [];
   await withMediaWork(
     async (host, _directory, root) => {
       const command = process.env.LINETEST_VOICE_NODE;
       assert(command);
       const service = join(root, 'fixture.mjs');
       const received = join(root, 'prompt.json');
+      const mode = join(root, 'mode.txt');
+      writeFileSync(mode, 'ok');
       // 两个独立的 stdio 子进程分别模拟语音识别和导演。识别前实际读取 WAV，拒绝空白录音。
       writeFileSync(
         service,
@@ -45,7 +55,9 @@ for await (const line of createInterface({input:process.stdin})){
   if(method==='tools/call'){
     const wav=readFileSync(params.arguments.audio_path);
     if(wav.readUInt32LE(24)!==16000||!wav.subarray(44).some(n=>n)) throw Error('没有取得麦克风采样');
-    result={structuredContent:{protocol:'linetest-asr/1',segments:[{start:0,end:0.1,text:'这里慢一点'}]}};
+    if(readFileSync(${JSON.stringify(mode)},'utf8')==='error')
+      result={isError:true,content:[{type:'text',text:params.arguments.audio_path+' 私人指令 secret-not-registered'}]};
+    else result={structuredContent:{protocol:'linetest-asr/1',segments:[{start:0,end:0.1,text:'这里慢一点'}]}};
   }
   console.log(JSON.stringify({id,jsonrpc:'2.0',result}));
 }`,
@@ -76,9 +88,16 @@ for await (const line of createInterface({input:process.stdin})){
       });
       ipcMain.handle('workbench:snapshot', () => host.getSnapshot());
       ipcMain.handle('workbench:dispatch', (_, request: unknown) => host.dispatch(request));
-      ipcMain.handle('workbench:recognize-voice', (_, request: unknown) =>
-        host.recognizeVoice(request),
-      );
+      const replies = new EventEmitter();
+      let delayReply = false;
+      ipcMain.handle('workbench:recognize-voice', async (_, request: unknown) => {
+        const text = await host.recognizeVoice(request);
+        if (delayReply) {
+          replies.emit('recognized');
+          await once(replies, 'release');
+        }
+        return text;
+      });
       const unsubscribe = host.subscribe((snapshot) =>
         win.webContents.send('workbench:changed', snapshot),
       );
@@ -255,6 +274,77 @@ for await (const line of createInterface({input:process.stdin})){
         await delay(150);
         assert.equal(await dom(input + '.value'), '');
         assert.equal(currentWork(host).annotations.length, 3);
+        // 先让识别服务返回带路径与凭据的正文，连 Electron 打印的 IPC 错误也只能含安全分类。
+        writeFileSync(mode, 'error');
+        (await hold())();
+        await wait(byLabel('取消语音输入') + ' && document.body.innerText.includes("重试识别")');
+        const errorText = await dom('document.body.innerText');
+        assert.match(errorText, /语音识别服务返回错误/);
+        assert.doesNotMatch(errorText, /私人指令|secret-not-registered|\.wav/);
+        await click('取消语音输入');
+        writeFileSync(mode, 'ok');
+        // 识别已在主进程完成，延迟 IPC 回程，覆盖单靠主进程取消挡不住的迟到结果。
+        delayReply = true;
+        const recognized = once(replies, 'recognized');
+        (await hold())();
+        await recognized;
+        const previous = host.getSnapshot().session.activeConversationId;
+        assert(previous);
+        await host.dispatch({ type: 'create_conversation' });
+        await wait('!document.body.innerText.includes("这里再慢一点")');
+        replies.emit('release');
+        delayReply = false;
+        await delay(200);
+        assert.equal(await dom(input + '.value'), '');
+        assert.equal(await dom('Boolean(' + byLabel('取消添加批注') + ')'), false);
+        await host.dispatch({ type: 'select_conversation', conversationId: previous });
+        await wait('document.body.innerText.includes("这里再慢一点")');
+
+        // 正式 4 秒，单卡和方案都延长到 8 秒。在同一个十秒标尺上拖选第 5–7 秒。
+        for (const plan of [undefined, '延长方案']) {
+          const result = await callDirector(host, 'propose_timeline_edit', {
+            summary: '延长片尾',
+            ...(plan && { plan }),
+            commands: [
+              { type: 'add_clip', trackId: 'cue', clip: voiceClip('extra', '片尾', 240000) },
+            ],
+          });
+          assert('card' in result && result.card);
+          const { cardId, plan: group } = result.card;
+          const review = group
+            ? { type: 'review_plan', planId: group.id, cardIds: [cardId] }
+            : { type: 'review_card', cardId };
+          await host.dispatch({ ...review, action: 'preview' });
+          await delay(180);
+          const box = await dom(
+            '(()=>{const r=' +
+              byLabel('时间标尺') +
+              '.getBoundingClientRect();return {left:r.left,width:r.width,y:Math.round(r.y+r.height/2)}})()',
+          );
+          for (const type of ['mouseDown', 'mouseMove', 'mouseUp'] as const) {
+            win.webContents.sendInputEvent({
+              type,
+              button: 'left',
+              clickCount: 1,
+              x: Math.round(box.left + box.width * (type === 'mouseDown' ? 0.5 : 0.7)),
+              y: box.y,
+              modifiers: type === 'mouseMove' ? ['leftbuttondown'] : [],
+            });
+            await delay(50);
+          }
+          (await hold())();
+          await wait(input + '?.value==="这里慢一点"');
+          await wait('document.body.innerText.includes("这段还在待审修改里")');
+          assert.equal(host['current']?.editor.repo.work.annotations.length, 3);
+          await click('直接发给导演');
+          await wait('!' + byLabel('停止生成') + ' && ' + input + '.value===""');
+          const prompt = readFileSync(received, 'utf8');
+          assert.match(prompt, /试看.*5\.0–7\.0 秒/);
+          assert.doesNotMatch(prompt, /annotationId/);
+          assert.equal(host['current']?.editor.repo.work.annotations.length, 3);
+          await host.dispatch({ ...review, action: 'end_preview' });
+          await host.dispatch({ type: 'review_card', cardId, action: 'reject' });
+        }
         await host.dispatch({
           type: 'save_speech_recognition',
           config: { driver: 'openai_plugin' },
@@ -268,7 +358,7 @@ for await (const line of createInterface({input:process.stdin})){
           type: 'configure_plugin',
           pluginId: 'openai_speech',
           enabled: true,
-          settings: { baseUrl: 'https://voice.example.test/api' },
+          settings: { baseUrl: 'https://voice.example.test/api', apiKey: 'synthetic-A' },
         });
         await delay(80);
         const consent = 'document.querySelector(\'[role="dialog"]\')';
@@ -295,6 +385,20 @@ for await (const line of createInterface({input:process.stdin})){
         (await hold())();
         await wait(input + '?.value==="加上转场"');
         assert.equal(uploads, 3);
+        assert.equal(authorization[2], 'Bearer synthetic-A');
+        await edit('');
+        await host.dispatch({
+          type: 'configure_plugin',
+          pluginId: 'openai_speech',
+          enabled: true,
+          settings: { baseUrl: 'https://other.example.test/api', apiKey: '' },
+        });
+        await delay(100);
+        (await hold())();
+        await wait(consent + '?.innerText.includes("https://other.example.test")');
+        await dom(consent + '.querySelector(\'[type="submit"]\').click()');
+        await wait(input + '?.value==="加上转场"');
+        assert.equal(authorization[3], null);
         assert.equal(currentWork(host).annotations.length, 3);
       } finally {
         unsubscribe();
@@ -302,7 +406,8 @@ for await (const line of createInterface({input:process.stdin})){
       }
     },
     {
-      pluginFetch: async () => {
+      pluginFetch: async (_, init) => {
+        authorization.push(new Headers(init?.headers).get('authorization'));
         uploads++;
         return Response.json({ words: [{ word: '加上转场', start: 0, end: 0.1 }] });
       },

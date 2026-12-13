@@ -310,3 +310,39 @@ it('Vlog 按同批新镜头选片名与邮戳位置，并对显式位置返回�
     expect((await host.preflightExport()).issues).toEqual([]);
   });
 });
+
+it.each([
+  [true, false],
+  [true, true],
+  [false, false],
+])('新闻角标按位置重算布局且不误报已避让（绑定 %s，双侧遮挡 %s）', async (bound, both) => {
+  await withTemplateWork(async (host, directory) => {
+    const left = { ...right, x: 0.085, y: 0.08 };
+    const faces = both ? [left, { ...left, x: 0.82 }] : [left];
+    await register(host, directory, [
+      {
+        ...shot(),
+        composition: { faces, faceCount: faces.length, subjects: [], text: [], emptyArea: null },
+      },
+    ]);
+    await video(host);
+    applyFixture(host, {
+      type: 'set_variable',
+      variable: { id: 'headline', label: '栏目', value: '城市观察' },
+    });
+    const { card, placements } = await propose(host, {
+      ...keyword,
+      templateId: 'overlay_news_bug',
+      props: { title: bound ? { $var: 'headline' } : '城市观察' },
+    });
+    const warnings = both ? ['「重点」挡住了画面里的人脸（F7）'] : [];
+    expect(placements).toMatchObject([
+      { mode: 'auto', placement: both ? 'top_left' : 'top_right', warnings },
+    ]);
+    expect(card.summary).toBe(both ? keyword.summary : keyword.summary + '（已避开人物）');
+    await host.dispatch({ type: 'review_card', cardId: card.cardId, action: 'accept' });
+    expect((await host.preflightExport()).issues.map((i) => i.message)).toEqual(
+      both ? [expect.stringContaining('挡住了画面里的人脸')] : [],
+    );
+  });
+});

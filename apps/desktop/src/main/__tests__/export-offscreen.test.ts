@@ -1272,3 +1272,75 @@ it('竖屏包装按原片节点显示原语与标注并保留主轨时长，独�
     expect.objectContaining({ category: 'missing_asset', targetId: 'logo' }),
   );
 });
+
+it('精华版只预检和读取入选素材，切点前的转场需要下一个画面', async () => {
+  const root = temporary(),
+    directory = join(root, 'work');
+  mkdirSync(directory);
+  const work = coreDomain.create('仅导出首秒', '16:9');
+  work.tracks[0]?.clips.push(
+    clip('first', staticScene, 0, 120000),
+    clip(
+      'second',
+      { kind: 'custom_scene', runtime: 'canvas2d', path: 'scenes/lost.ts', props: {} },
+      120000,
+      180000,
+    ),
+    clip('third', { kind: 'media', assetId: 'image' }, 180000, 240000),
+  );
+  for (const kind of ['image', 'audio'] as const)
+    work.assets.push({
+      id: kind,
+      kind,
+      sha256: createHash('sha256').update(kind).digest('hex'),
+      licenseStatus: 'owned',
+      location: {
+        kind: 'archived',
+        path: kind === 'image' ? 'assets/missing.png' : 'assets/missing.wav',
+      },
+    });
+  work.tracks
+    .find((t) => t.kind === 'audio')
+    ?.clips.push(
+      clip('other', { kind: 'media', stream: 'audio', assetId: 'audio' }, 120000, 180000),
+    );
+  work.transitions.push({
+    id: 'fade',
+    kind: 'fade',
+    fromClipId: 'first',
+    toClipId: 'second',
+    durationTicks: 30000,
+  });
+  work.cuts = [
+    { id: 'clean', title: '首秒', segments: [{ startTick: 0, endTick: 60000 }] },
+    { id: 'transition', title: '转场', segments: [{ startTick: 90000, endTick: 120000 }] },
+  ];
+  writeFileSync(join(directory, 'linetest.json'), JSON.stringify(WorkDocumentSchema.parse(work)));
+  const ffmpegPath = fakeFfmpeg(root, false);
+  const host = new WorkbenchHostController({
+    config: new AppConfigStore(join(root, 'config')),
+    exportWork: (work, p, file, signal, update, dir, options) =>
+      exportWorkToMp4(work, p, file, signal, update, dir, {
+        ...options,
+        ffmpegPath,
+        rasterizer: () => ({ capture: async () => png, dispose() {} }),
+      }),
+  });
+  try {
+    await host.dispatch({ type: 'open_work', directory });
+    const session = host['current'];
+    if (!session) throw Error('未打开作品');
+    const run = (kind: string, cutId?: string) =>
+      session.acp['host'].tool('export', { kind, cutId }, new AbortController().signal);
+    await expect(run('video', 'clean')).resolves.toMatchObject({ preflight: { ok: true } });
+    await expect(run('preflight', 'clean')).resolves.toMatchObject({ ok: true });
+    await expect(run('preflight', 'transition')).resolves.toMatchObject({
+      ok: false,
+      issues: expect.arrayContaining([expect.objectContaining({ targetId: 'scenes/lost.ts' })]),
+    });
+    await expect(run('video', 'transition')).rejects.toThrow('scenes/lost.ts');
+    await expect(run('preflight')).resolves.toMatchObject({ ok: false });
+  } finally {
+    await host.close();
+  }
+});

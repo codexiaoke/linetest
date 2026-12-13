@@ -170,7 +170,7 @@ function applyCommand(work: ProjectedWork, cmd: WorkCommand): void {
       work.aspectRatio = cmd.aspectRatio;
       return;
     case 'set_cut': {
-      assertCutBounds(cmd.cut, resolveTimeline(work));
+      assertCutBounds(cmd.cut, resolveTimeline(work), work.fps);
       const cuts = (work.cuts ??= []);
       if (cuts.some((c) => c.id === cmd.cut.id)) replaceItem(cuts, cmd.cut);
       else cuts.push(cmd.cut);

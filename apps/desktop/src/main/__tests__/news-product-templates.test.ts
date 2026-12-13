@@ -134,8 +134,8 @@ it.each(NEWS_PRODUCT_OVERLAY_IDS)(
               { x: 1, y: 1 },
               { x: 0.45, y: 0.46 },
             ]
-          : overrides;
-      for (const fields of cases.length ? cases : [{}]) {
+          : [...overrides, {}];
+      for (const fields of cases) {
         const props = { ...limits[id], ...fields, accentColor: '#ff0' };
         await acceptEdit(host, 'propose_scene', {
           kind: 'template',

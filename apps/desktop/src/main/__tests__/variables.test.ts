@@ -306,6 +306,27 @@ it.each(['scenes/', 'scenes/.staging/'])(
   },
 );
 
+it('自动选位不能借用其他位置的静态源码，静态价签也不能直接补绑定', async () => {
+  await withTemplateWork(async (host) => {
+    await acceptEdit(host, 'propose_timeline_edit', edit(price(100)));
+    const props = { price: 100, placement: 'top_right' };
+    await acceptEdit(host, 'propose_scene', scene('overlay_price_tag', '价签', props));
+    const clip = currentWork(host).tracks.find((t) => t.id === 'overlay')?.clips[0];
+    const take = clip?.takes[0];
+    if (!clip || !take) throw Error('缺少价签');
+    for (const change of [{ placement: 'center' }, { price: ref }]) {
+      const payload = { ...take.payload, props: { ...props, ...change } };
+      await expect(
+        callDirector(
+          host,
+          'propose_timeline_edit',
+          edit({ type: 'add_take', clipId: clip.id, take: { ...take, id: 'b', payload } }),
+        ),
+      ).rejects.toThrow(/模板.*重新生成/);
+    }
+  });
+});
+
 it('部件标注固化布局的旧源码不能直接补绑定，专用入口重新物化后可以改值', async () => {
   await withTemplateWork(async (host) => {
     await acceptEdit(host, 'propose_timeline_edit', edit(price(0.3)));

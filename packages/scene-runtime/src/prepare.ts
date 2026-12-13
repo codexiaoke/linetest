@@ -118,7 +118,11 @@ async function prepareClip(
   // 只在准备时从同一份隔离快照求值。价格宽度、引语行数、标注锚点也依赖当前数据。
   if (payload.kind === 'custom_scene') {
     const props = resolveTemplateProps(payload.templateId, payload.props, work.variables);
-    if (props !== payload.props && payload.templateId && isNewsProductOverlayId(payload.templateId))
+    if (
+      payload.templateId &&
+      isNewsProductOverlayId(payload.templateId) &&
+      (props !== payload.props || typeof props.placement === 'string')
+    )
       props.preparedLayouts = newsProductOverlayLayout(payload.templateId, props);
     return { ...base, payload: { ...payload, props } };
   }

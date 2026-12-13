@@ -1,4 +1,3 @@
-import { linkSync } from 'node:fs';
 import {
   isContainerTemplateId,
   STAGE_TEMPLATE_IDS,
@@ -153,18 +152,3 @@ export function planOverlayExport(
 
 /** 每个导出任务独占可见片段集合及逐帧收集的不透明底板记录。 */
 export type OverlayExport = ReturnType<typeof planOverlayExport>;
-
-/** 只在编码结束时独占发布文件名，并行导出同一作品时不覆盖既有文件。临时名由导出器统一释放。 */
-export function publishOverlay(temp: string, target: string) {
-  const stem = target.slice(0, -4);
-  for (let i = 1; ; i++) {
-    const path = i === 1 ? target : stem + '-' + i + '.mov';
-    try {
-      linkSync(temp, path);
-      return path;
-    } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'EEXIST') continue;
-      throw error;
-    }
-  }
-}

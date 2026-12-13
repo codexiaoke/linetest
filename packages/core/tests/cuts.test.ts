@@ -91,3 +91,28 @@ it('同卡新建或更新的精华版以整卡完成后的时长为限，后续�
   );
   expect(() => resolveCut(late, cut.id)).toThrow(/超出/);
 });
+
+it('仅拒绝有输出帧却没有源帧起点的区间，按作品帧率与累积刻度判断', () => {
+  const work30 = { ...original, fps: { numerator: 30, denominator: 1 } };
+  const tiny = { startTick: 60001, endTick: 61999 };
+  const submit = (segments: WorkCut['segments']) =>
+    createModificationCard(
+      work30,
+      'card',
+      EditProposalSchema.parse({
+        summary: '精华版',
+        commands: [{ type: 'set_cut', cut: { ...cut, segments } }],
+      }),
+    );
+  expect(() => submit([tiny])).toThrow(/第 1 段太短.*加长/);
+  expect(() => submit([{ startTick: 0, endTick: 2000 }, tiny])).toThrow(/第 2 段太短/);
+  expect(submit([{ startTick: 0, endTick: 1 }, tiny]).status).toBe('pending');
+  expect(submit([{ ...tiny, endTick: 62001 }]).status).toBe('pending');
+});
+
+it('旧清单的字幕和发布章节仍可按刻度读取，视频按实际输出帧率另行判断', () => {
+  const legacy = { ...cut, segments: [{ startTick: 60001, endTick: 61999 }] };
+  expect(
+    resolveCut({ ...original, fps: { numerator: 30, denominator: 1 }, cuts: [legacy] }, legacy.id),
+  ).toBe(legacy);
+});

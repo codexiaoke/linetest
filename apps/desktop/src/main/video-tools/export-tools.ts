@@ -1,11 +1,12 @@
 import { basename } from 'node:path';
 import { ExportBranches, type ExportPreset } from '@linetest/contracts';
 import { resolveCut } from '@linetest/core';
+import { exportAspectRatio } from '../cut-export.js';
 import { runExportPreflight } from '../export-preflight.js';
 import { overlayPreset, planOverlayExport } from '../overlay-export.js';
 import { safeExportTitle } from '../export-path.js';
 import { EXPORT_STALL_TIMEOUT_MS } from '../job-queue.js';
-import { collectSubtitleCues, exportSubtitles } from '../subtitle-exporter.js';
+import { collectSubtitleCues, writeSubtitleCues } from '../subtitle-exporter.js';
 import { awaitToolJob, confinedExportPath, type ToolContext } from './tool-context.js';
 
 /** 导出前只读预检。 */
@@ -14,14 +15,17 @@ export async function preflightExportTool(
   input: ReturnType<typeof ExportBranches.preflight.input.parse>,
 ) {
   const { editor, request, work } = ctx;
-  const { aspectRatios } = input;
+  const { aspectRatios, cutId } = input;
+  const cut = cutId ? resolveCut(work, cutId) : undefined;
   return ExportBranches.preflight.output.parse(
     await runExportPreflight(
       work,
       editor.repo.directory,
-      aspectRatios ?? [work.aspectRatio],
+      aspectRatios ?? [exportAspectRatio(work, cut)],
       request,
       ctx.services.analysis,
+      undefined,
+      cut,
     ),
   );
 }
@@ -32,7 +36,7 @@ export function exportSubtitlesTool(
   input: ReturnType<typeof ExportBranches.subtitles.input.parse>,
 ) {
   const { editor, work } = ctx;
-  const { format, outputPath, bilingual, cutId } = input;
+  const { format, outputPath, bilingual, cutId, aspectRatio } = input;
   const cut = cutId ? resolveCut(work, cutId) : undefined;
   const target = confinedExportPath(
     editor.repo.directory,
@@ -41,8 +45,8 @@ export function exportSubtitlesTool(
     format,
     cut?.title,
   );
-  const written = exportSubtitles(work, editor.repo.directory, format, target, { bilingual, cut });
-  const cueCount = collectSubtitleCues(work, { bilingual, cut }).length;
+  const cues = collectSubtitleCues(work, { bilingual, cut, aspectRatio });
+  const { file: written, cueCount } = writeSubtitleCues(cues, format, target, !outputPath);
   return ExportBranches.subtitles.output.parse({
     outputPath: 'exports/' + basename(written),
     format,
@@ -70,22 +74,24 @@ export async function exportVideoTool(
       fps: work.fps,
       format: 'mp4',
     };
-  if (!requestedPreset && cut?.aspectRatio && cut.aspectRatio !== base.aspectRatio)
+  const aspectRatio = exportAspectRatio(work, cut, requestedPreset?.aspectRatio, base.aspectRatio);
+  if (aspectRatio !== base.aspectRatio)
     base = {
       ...base,
-      aspectRatio: cut.aspectRatio,
+      aspectRatio,
       widthPx: base.heightPx,
       heightPx: base.widthPx,
     };
   const preset = input.layer ? overlayPreset(work, base, !!requestedPreset) : base;
   const overlay = input.layer ? planOverlayExport(work, preset, input.includeSubtitles) : undefined;
   const preflight = await runExportPreflight(
-    work,
+    cut ? { ...work, fps: preset.fps } : work,
     editor.repo.directory,
     [preset.aspectRatio],
     request,
     overlay ? undefined : services.analysis,
     overlay,
+    cut,
   );
   request.throwIfAborted();
   if (!preflight.ok) {
@@ -111,6 +117,7 @@ export async function exportVideoTool(
     (signal, progress, heartbeat) =>
       runExport(work, preset, target, signal, progress, editor.repo.directory, {
         heartbeat,
+        exclusive: !outputPath,
         ...(overlay && { overlay }),
         ...(cutId && { cutId }),
       }),

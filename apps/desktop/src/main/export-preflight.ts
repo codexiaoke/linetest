@@ -7,6 +7,7 @@ import {
   type CustomSceneRuntime,
   type ExportPreflight,
   type ExportPreflightIssue,
+  type WorkCut,
   type WorkDocument,
 } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
@@ -17,6 +18,12 @@ import {
   isCompositionIssue,
   type CompositionSource,
 } from './composition-audit.js';
+import {
+  audioIntervals,
+  audioSamples,
+  audioTimelineSamples,
+} from '../renderer/features/preview/audio-schedule.js';
+import { cutFrameSources, planCutExport, type CutExport } from './cut-export.js';
 import type { OverlayExport } from './overlay-export.js';
 import { workPath } from './acp-policy.js';
 import { fileDigest } from './asset-ingest.js';
@@ -27,14 +34,19 @@ import { auditWorkSceneTemplates, formatOutdatedTemplatesNotice } from './templa
 function representativeFrames(
   timeline: ReturnType<typeof resolveTimeline>,
   clipIds?: ReadonlySet<string>,
+  cut?: CutExport,
   maxSamples = 24,
 ): number[] {
-  const set = new Set<number>([0]);
+  const set = new Set<number>(cut ? [] : [0]);
   for (const clip of timeline.clips) {
     if (clipIds && !clipIds.has(clip.clipId)) continue;
-    set.add(clip.startFrame);
-    if (clip.endFrame > clip.startFrame + 1) {
-      set.add(Math.floor((clip.startFrame + clip.endFrame) / 2));
+    for (const window of cut?.frames ?? [clip]) {
+      const start = Math.max(clip.startFrame, window.startFrame);
+      const end = Math.min(clip.endFrame, window.endFrame);
+      if (end <= start) continue;
+      set.add(start);
+      if (end > start + 1) set.add(Math.floor((start + end) / 2));
+      if (set.size >= maxSamples) break;
     }
     if (set.size >= maxSamples) break;
   }
@@ -53,20 +65,52 @@ export async function runExportPreflight(
   signal?: AbortSignal,
   analysis?: CompositionSource,
   overlay?: OverlayExport,
+  selected?: WorkCut,
 ): Promise<ExportPreflight> {
   const issues: ExportPreflightIssue[] = [];
   const activeAssetIds = new Set<string>();
   const customSceneRuntimes = new Map<string, CustomSceneRuntime>();
 
-  const sources = overlay?.sources ?? work;
+  const timeline = overlay?.timeline ?? resolveTimeline(work);
+  const cut = selected && planCutExport(selected, work.fps);
+  const layers = overlay?.sources ?? work;
+  const sources = cut ? cutFrameSources(layers, timeline, cut) : layers;
+  const { prepared, audit } = await prepareLayoutAudit(
+    work,
+    timeline,
+    directory,
+    compositionSnapshot(cut ? sources : work, analysis),
+    signal,
+  );
+  // 声音按实际混音区间另算，覆盖帧间的极短声音和转场前后延展的原声。
+  if (cut && !overlay) {
+    for (const { asset, timing } of audioIntervals(
+      prepared,
+      work.assets,
+      work.tracks,
+      work.audioMix,
+    )) {
+      const { start, end } = audioTimelineSamples(timing);
+      if (
+        cut.audio.some(
+          (w) =>
+            Math.max(start, audioSamples(w.startSeconds)) <
+            Math.min(end, audioSamples(w.endSeconds)),
+        )
+      )
+        activeAssetIds.add(asset.id);
+    }
+  }
   for (const track of sources.tracks) {
     for (const clip of track.clips) {
       const payload = clip.takes.find((t) => t.id === clip.activeTakeId)?.payload;
       if (!payload) continue;
-      if (payload.kind === 'media') activeAssetIds.add(payload.assetId);
-      const voice = !overlay && originalAudioId(payload);
+      if (payload.kind === 'media' && (!cut || payload.stream === 'visual'))
+        activeAssetIds.add(payload.assetId);
+      const voice = !cut && !overlay && originalAudioId(payload);
       if (voice) activeAssetIds.add(voice);
-      if (payload.kind === 'narration' && payload.assetId) activeAssetIds.add(payload.assetId);
+      if (!cut && payload.kind === 'narration' && payload.assetId)
+        activeAssetIds.add(payload.assetId);
       if (payload.kind === 'custom_scene')
         customSceneRuntimes.set(payload.path, payload.runtime ?? 'svg');
     }
@@ -170,16 +214,10 @@ export async function runExportPreflight(
 
   // 3. 按目标画幅抽检关键帧排版（截断 / 重叠 / 安全区溢出）
   const ratios = aspectRatios.length > 0 ? [...new Set(aspectRatios)] : [work.aspectRatio];
-  const timeline = overlay?.timeline ?? resolveTimeline(work);
-  const { prepared, audit } = await prepareLayoutAudit(
-    work,
-    timeline,
-    directory,
-    compositionSnapshot(work, analysis),
-    signal,
-  );
-  const regular = new Set(representativeFrames(timeline, overlay?.clipIds));
-  const sampleFrames = audit.sampleFrames(regular);
+  const regular = new Set(representativeFrames(timeline, overlay?.clipIds, cut));
+  const sampleFrames = audit
+    .sampleFrames(regular)
+    .filter((index) => !cut || cut.frames.some((w) => w.startFrame <= index && index < w.endFrame));
   const reportedLayout = new Set<string>();
   for (const aspectRatio of ratios) {
     const viewport =

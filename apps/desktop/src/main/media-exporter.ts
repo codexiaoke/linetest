@@ -5,6 +5,7 @@ import {
   closeSync,
   existsSync,
   fsyncSync,
+  linkSync,
   mkdirSync,
   openSync,
   renameSync,
@@ -23,7 +24,7 @@ import {
 } from '@linetest/contracts';
 import type { PreparedWorkScenes } from '@linetest/scene-runtime';
 import { resolveCut } from '@linetest/core';
-import { planCutExport, positionCutAudio } from './cut-export.js';
+import { planCutExport, positionCutAudio, type CutExport } from './cut-export.js';
 import type { AudioMixClip, OffscreenControls } from '../offscreen/protocol.js';
 import {
   AUDIO_MIX_SAMPLE_RATE,
@@ -34,7 +35,8 @@ import {
   gainAmplitude,
   resolveAudioMix,
 } from '../renderer/features/preview/audio-schedule.js';
-import { OVERLAY_ENCODER_ARGS, publishOverlay, type OverlayExport } from './overlay-export.js';
+import { publishUnique } from './video-tools/publish-tools.js';
+import { OVERLAY_ENCODER_ARGS, type OverlayExport } from './overlay-export.js';
 import { safeExportTitle } from './export-path.js';
 import {
   ExportTimingRecorder,
@@ -144,25 +146,36 @@ export async function audioInputs(
   ffmpeg?: Ffmpeg,
   heartbeat?: () => void,
   resolvePreviewAudio?: PreviewAudioResolver,
+  cut?: CutExport,
 ): Promise<AudioInput[]> {
   // 精剪的多段旁白共用同一份原声，每次混音只完整验一次指纹。
   const paths = new Map<string, string>();
-  const entries = audioIntervals(prepared, work.assets, work.tracks, work.audioMix).map(
-    ({ asset, timing }) => {
-      const cached = paths.get(asset.id);
-      if (cached) return { timing, path: cached };
-      const path =
-        asset.location.kind === 'archived'
-          ? workPath(directory, resolvePreviewAudio?.(asset.id) ?? asset.location.path)
-          : asset.location.path;
-      if (!statSync(path, { throwIfNoEntry: false })?.isFile())
-        throw new Error('音频文件不可用：' + path);
-      paths.set(asset.id, path);
-      return { timing, path };
-    },
+  const inputs = audioIntervals(prepared, work.assets, work.tracks, work.audioMix).map(
+    ({ asset, timing }) => ({ asset, clip: timing }),
   );
+  // 先投影到交付版，避免读取被剪掉的文件。只在最终坐标系按解码 EOF 重建一次闪避。
+  const selected = cut
+    ? cut.audio.flatMap((window) => {
+        const part = sliceAudioInputsForWindow(inputs, window.startSeconds, window.endSeconds);
+        for (const { clip } of part) positionCutAudio(clip, window);
+        return part;
+      })
+    : inputs;
+  const entries = selected.map(({ asset, clip: timing }) => {
+    const cached = paths.get(asset.id);
+    if (cached) return { timing, path: cached };
+    const path =
+      asset.location.kind === 'archived'
+        ? workPath(directory, resolvePreviewAudio?.(asset.id) ?? asset.location.path)
+        : asset.location.path;
+    if (!statSync(path, { throwIfNoEntry: false })?.isFile())
+      throw new Error('音频文件不可用：' + path);
+    paths.set(asset.id, path);
+    return { timing, path };
+  });
   const gain = effectiveDuckGainDb(work.audioMix);
-  if (!ffmpeg || !entries.some(({ timing }) => timing.duckWindows))
+  // 拼接后，原片中从未相遇的旁白和音乐也可能在释放区间内相接。
+  if (!ffmpeg || !gain || !entries.some(({ timing }) => (cut ? !timing.voice : timing.duckWindows)))
     return entries.map(({ timing, path }) => ({ clip: timing, path }));
   const durations = new Map<string, number | undefined>();
   for (const { path, timing } of entries) {
@@ -322,20 +335,30 @@ async function videoEncoder(ffmpeg: Ffmpeg, preset: ExportPreset, signal: AbortS
 }
 
 /** 按预设区间裁剪并平移混音计划，使局部临时预览片保留精确人声与闪避对齐。 */
-export function sliceAudioInputsForWindow(
-  inputs: readonly AudioInput[],
+export function sliceAudioInputsForWindow<T extends { clip: AudioMixClip }>(
+  inputs: readonly T[],
   startSeconds: number,
   endSeconds: number,
-): AudioInput[] {
+  deferDucking = false,
+): T[] {
   // 导出窗口也落在全片的绝对采样网格上，平移到局部零点后仍能逐样本复用原混音。
   const windowStartSec = audioSamples(startSeconds) / AUDIO_MIX_SAMPLE_RATE;
   const windowEndSec = audioSamples(endSeconds) / AUDIO_MIX_SAMPLE_RATE;
   const windowDur = Math.max(0, windowEndSec - windowStartSec);
   if (windowDur <= 0) return [];
-  const sliced: AudioInput[] = [];
-  for (const { clip, path } of inputs) {
+  const sliced: T[] = [];
+  const release = NARRATION_DUCKING.releaseSeconds;
+  for (const input of inputs) {
+    const { clip } = input;
     const clipStart = clip.startSeconds;
     const clipEnd = clipStart + clip.durationSeconds;
+    // WebCodecs 在离屏端解码后才知道真正的尾音。保留跨窗人声的原起点和两侧释放区间，
+    // 由 scheduleClip 从零点截取可听部分，窗前已结束的人声只参与闪避。
+    if (deferDucking && clip.voice) {
+      if (clipEnd + release > windowStartSec && clipStart < windowEndSec + release)
+        sliced.push({ ...input, clip: { ...clip, startSeconds: clipStart - windowStartSec } });
+      continue;
+    }
     const ovStart = Math.max(clipStart, windowStartSec);
     const ovEnd = Math.min(clipEnd, windowEndSec);
     if (audioSamples(ovEnd) <= audioSamples(ovStart)) continue;
@@ -356,13 +379,13 @@ export function sliceAudioInputsForWindow(
         return gEnd > gStart ? { ...g, startSeconds: gStart, endSeconds: gEnd } : undefined;
       })
       .filter((g): g is NonNullable<typeof g> => g !== undefined);
+    // 只平移，不把起音压到零点，否则起播时会重新压低底乐，或完全丢失尾音释放。
     const duckWindows = clip.duckWindows
-      ?.map((w) => {
-        const dStart = Math.max(0, w.startSeconds - windowStartSec);
-        const dEnd = Math.min(windowDur, w.endSeconds - windowStartSec);
-        return dEnd > dStart ? { startSeconds: dStart, endSeconds: dEnd } : undefined;
-      })
-      .filter((w): w is NonNullable<typeof w> => w !== undefined);
+      ?.filter((w) => w.endSeconds + release > windowStartSec && w.startSeconds < windowEndSec)
+      .map((w) => ({
+        startSeconds: w.startSeconds - windowStartSec,
+        endSeconds: w.endSeconds - windowStartSec,
+      }));
     const nextClip: AudioMixClip = {
       ...clip,
       startSeconds: ovStart - windowStartSec,
@@ -376,7 +399,7 @@ export function sliceAudioInputsForWindow(
       gains,
       ...(duckWindows ? { duckWindows } : {}),
     };
-    sliced.push({ clip: nextClip, path });
+    sliced.push({ ...input, clip: nextClip });
   }
   return sliced;
 }
@@ -973,7 +996,7 @@ function defaultOutputPath(directory: string, workTitle: string) {
   return path;
 }
 
-/** 按有理数帧率重新解析时间轴。临时文件刷盘后，成片以 rename 替换，包装层以独占文件名发布。 */
+/** 按有理数帧率重新解析时间轴。临时文件刷盘后，显式成片路径以 rename 替换，默认名与包装层独占发布。 */
 export async function exportWorkToMp4(
   work: WorkDocument,
   preset: ExportPreset,
@@ -983,6 +1006,7 @@ export async function exportWorkToMp4(
   workDirectory: string,
   options: {
     ffmpegPath?: string | null;
+    exclusive?: boolean;
     overlay?: OverlayExport;
     rasterizer?: RasterizerFactory;
     cutId?: string;
@@ -1033,6 +1057,7 @@ export async function exportWorkToMp4(
         options.stagedSources,
         timing,
         overlay,
+        cut,
       ),
     );
     // 原始帧号只进画面求值，写管、编码时间戳和进度仍用连续的输出帧号。
@@ -1062,23 +1087,12 @@ export async function exportWorkToMp4(
               ffmpeg,
               heartbeat,
               options.clipWindow ? options.resolvePreviewAudio : undefined,
+              cut,
             ),
           );
-    if (cut) {
-      const inputs = cut.audio.flatMap((window) => {
-        const part = sliceAudioInputsForWindow(rawAudio, window.startSeconds, window.endSeconds);
-        for (const { clip } of part) positionCutAudio(clip, window);
-        return part.map(({ clip, path }) => ({ timing: clip, path }));
-      });
-      // 与离屏端一致，在精华版的时间坐标上重建人声闪避。
-      const audio = resolveAudioMix(inputs, effectiveDuckGainDb(work.audioMix)).map(
-        ({ timing, path }) => ({ clip: timing, path }),
-      );
-      return { ffmpeg, scenes, startFrame, endFrame, audio };
-    }
     const rate = preset.fps.denominator > 0 ? preset.fps.numerator / preset.fps.denominator : 30;
     const audio = options.clipWindow
-      ? sliceAudioInputsForWindow(rawAudio, startFrame / rate, endFrame / rate)
+      ? sliceAudioInputsForWindow(rawAudio, startFrame / rate, endFrame / rate, !ffmpeg)
       : rawAudio;
     return { ffmpeg, scenes, startFrame, endFrame, audio };
   };
@@ -1117,8 +1131,9 @@ export async function exportWorkToMp4(
     } finally {
       closeSync(fd);
     }
-    const written = overlay ? publishOverlay(temp, path) : path;
-    if (!overlay) renameSync(temp, path);
+    const exclusive = overlay || options.exclusive || !outputPath;
+    const written = exclusive ? publishUnique(path, (target) => linkSync(temp, target)) : path;
+    if (!exclusive) renameSync(temp, path);
     if (timing) {
       const report = timing.snapshot();
       options.onTiming?.(report);
@@ -1128,7 +1143,7 @@ export async function exportWorkToMp4(
     }
     return written;
   } finally {
-    // 包装层发布后移除临时名；取消和失败只清理本任务的文件，保留原有成片。
+    // 独占发布后移除临时名；取消和失败只清理本任务的文件，保留原有成片。
     rmSync(temp, { force: true });
   }
 }

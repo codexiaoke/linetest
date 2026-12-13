@@ -1,4 +1,10 @@
-import { TICKS_PER_SECOND, type ResolvedTimeline, type WorkCut } from '@linetest/contracts';
+import {
+  TICKS_PER_SECOND,
+  type RationalFps,
+  type ResolvedTimeline,
+  type WorkCut,
+} from '@linetest/contracts';
+import { tickRangeToFrameBounds } from './time-math.js';
 import { resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
 
 /** 以解析后的挂靠位置为准，空时间轴时长为零。 */
@@ -6,10 +12,14 @@ export function timelineDuration(timeline: ResolvedTimeline) {
   return timeline.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0);
 }
 
-/** 清单已按时间升序，最晚的右端点可以恰好落在全片末尾。 */
-export function assertCutBounds(cut: WorkCut, timeline: ResolvedTimeline) {
+/**
+ * 清单按时间升序，末段可恰好落在片尾。提卡时还须按作品帧率验证取帧。
+ * 旧清单的字幕与章节只用刻度，视频由预览和导出按各自的实际帧率校验。
+ */
+export function assertCutBounds(cut: WorkCut, timeline: ResolvedTimeline, fps?: RationalFps) {
   if ((cut.segments.at(-1)?.endTick ?? 0) > timelineDuration(timeline))
     throw new Error('精华版「' + cut.title + '」的区间超出作品时长，请调整剪辑清单');
+  if (fps) cutFrameWindows(cut, fps);
 }
 
 /** 主片可能在制卡后缩短。每次读取指定版本都重新核对，不静默截短或退回完整版。 */
@@ -27,6 +37,20 @@ export function cutWindows(cut: WorkCut) {
     const window = { startTick, endTick, offsetTick };
     offsetTick += endTick - startTick;
     return window;
+  });
+}
+
+/** 提卡和编码共用实际帧率。极短段若仅占音频刻度可以保留，有输出画面时则必须有段内帧可取。 */
+export function cutFrameWindows(cut: WorkCut, fps: RationalFps) {
+  return cutWindows(cut).map(({ startTick, endTick, offsetTick }, index) => {
+    const source = tickRangeToFrameBounds({ startTick, endTick }, fps);
+    const output = tickRangeToFrameBounds(
+      { startTick: offsetTick, endTick: offsetTick + (endTick - startTick) },
+      fps,
+    );
+    if (output.startFrame < output.endFrame && source.startFrame === source.endFrame)
+      throw new Error(`精华版第 ${index + 1} 段太短，不含任何一帧画面，请加长或去掉这一段`);
+    return { startTick, endTick, offsetTick, source, output };
   });
 }
 

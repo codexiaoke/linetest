@@ -23,9 +23,11 @@ it('字幕按采用候选与绝对挂靠时间排序，跳过空词和其他轨�
     await add('voice', first);
     await add('voice', voiceClip('blank', '   '));
     await add('main', voiceClip('visual', '不能入字幕'));
-    const srt = join(directory, '___字幕 A.srt');
-    writeFileSync(srt, '旧字幕');
+    const previous = join(directory, '___字幕 A.srt');
+    writeFileSync(previous, '旧字幕');
     await host.dispatch({ type: 'export_subtitles' });
+    expect(readFileSync(previous, 'utf8')).toBe('旧字幕');
+    const srt = join(directory, '___字幕 A-2.srt');
     expect(readFileSync(srt, 'utf8')).toBe(
       '1\n00:00:01,000 --> 00:00:01,500\n第一句\n\n2\n00:00:01,501 --> 00:00:01,503\nHello <world> &\n再见！\n',
     );

@@ -30,6 +30,7 @@ import { loadCompiledCustomScene, transpileCustomSceneSource } from './custom-sc
 import type { ExportTimingRecorder } from './export-timing.js';
 import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import type { FrameInspectorPort } from './ports.js';
+import { cutFrameSources, type CutExport } from './cut-export.js';
 import type { OverlayExport } from './overlay-export.js';
 import { OffscreenVideoDecoder } from './video-frame-extractor.js';
 
@@ -531,12 +532,14 @@ export async function prepareOffscreenFrames(
   stagedSources?: ReadonlyMap<string, string>,
   timing?: ExportTimingRecorder,
   overlay?: OverlayExport,
+  cut?: CutExport,
 ) {
   signal.throwIfAborted();
   const timeline = overlay?.timeline ?? resolveTimeline(work);
+  const sources = overlay?.sources ?? work;
   const { images, clicks, videoDecoder, customScenes, customSceneErrors, surfaceAssets } =
     await loadFrameAssets(
-      overlay?.sources ?? work,
+      cut ? cutFrameSources(sources, timeline, cut) : sources,
       directory,
       signal,
       allowExternal,

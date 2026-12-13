@@ -910,6 +910,17 @@ export function buildWorkTemplate(
 ) {
   if (!props || !hasVariableReference(props)) {
     const template = buildSceneTemplate(templateId, props);
+    // 自动选位发生在源码生成之后。与变量绑定共用准备态布局，避免静态源码固守默认位置。
+    if (
+      isNewsProductOverlayId(templateId) &&
+      props?.placement === undefined &&
+      typeof template.defaultProps.placement === 'string'
+    )
+      return {
+        ...template,
+        ...buildNewsProductSource(templateId, template.defaultProps, true),
+        storedProps: template.defaultProps,
+      };
     return { ...template, storedProps: template.defaultProps };
   }
   try {
@@ -947,12 +958,22 @@ export function assertTemplateSources(
       if (payload.kind !== 'custom_scene' || !payload.templateId) continue;
       const { templateId, path, runtime, props } = payload;
       const source = loadRawCustomScene(directory, path);
-      const expected = buildWorkTemplate(templateId, props, [...variables.values()], label);
-      const matches =
-        source === expected.code ||
-        (isNewsProductOverlayId(templateId) &&
-          hasVariableReference(props) &&
-          boundNewsProductSourceIdentity(source) === boundNewsProductSourceIdentity(expected.code));
+      const values = [...variables.values()];
+      const expected = buildWorkTemplate(templateId, props, values, label);
+      let matches = source === expected.code;
+      if (!matches && isNewsProductOverlayId(templateId)) {
+        if (hasVariableReference(props)) {
+          matches =
+            boundNewsProductSourceIdentity(source) ===
+            boundNewsProductSourceIdentity(expected.code);
+        } else if (typeof props.placement === 'string') {
+          // 自动选位把最终位置写进候选，源码却在选位前生成。还原该输入后仍须全文一致，
+          // 不能让另一位置的静态源码或补了绑定的固化布局冒充动态模板。
+          const automatic = { ...props };
+          delete automatic.placement;
+          matches = source === buildWorkTemplate(templateId, automatic, values, label).code;
+        }
+      }
       if (runtime !== expected.meta.runtime || !matches)
         throw new Error(
           '模板「' +

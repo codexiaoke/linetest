@@ -86,7 +86,7 @@ export async function proposeTrimCaptureIdlesTool(
   });
 }
 
-/** 主动撤回待审卡；撤回只令卡失效，绝不使改动生效。 */
+/** 待审卡直接撤回；已接受卡只生成撤销请求，必须由创作者批准。 */
 export function withdrawChangeCardTool(
   ctx: ToolContext,
   input: VideoToolInput<'withdraw_change_card'>,
@@ -97,13 +97,14 @@ export function withdrawChangeCardTool(
   return VideoToolSchemas.withdraw_change_card.output.parse({
     cardId: withdrawn.cardId,
     shortId: formatShortCardId(withdrawn.cardId),
-    status: 'withdrawn',
+    status: withdrawn.status,
+    ...(withdrawn.undoOfCardId && { undoOfCardId: withdrawn.undoOfCardId }),
     reason: withdrawn.withdrawnReason ?? reason,
   });
 }
 
 /** 通用时间轴改动提案。 */
-export function proposeTimelineEditTool(
+export async function proposeTimelineEditTool(
   ctx: ToolContext,
   input: VideoToolInput<'propose_timeline_edit'>,
 ) {
@@ -134,10 +135,19 @@ export function proposeTimelineEditTool(
     const region = ctx.work.annotations.find((note) => note.id === id)?.region;
     if (region) command.annotation.region = region;
   }
-  return proposeMediaPlacement(ctx, EditProposalSchema.parse(proposal), {
+  const result = await proposeMediaPlacement(ctx, EditProposalSchema.parse(proposal), {
     supersedesCardId,
     disabledZooms,
   });
+  // 工具桥会压缩 card，改字风险也要放到顶层回执中。
+  const context = result.card.commandContext ?? [];
+  const audioWarnings = context.flatMap((c) => c.audioWarning ?? []);
+  const anchorWarnings = context.flatMap((c) => c.anchorWarning ?? []);
+  return {
+    ...result,
+    ...(audioWarnings.length && { audioWarnings }),
+    ...(anchorWarnings.length && { anchorWarnings }),
+  };
 }
 
 /** 以新候选挂载原语画面并切换采用。 */

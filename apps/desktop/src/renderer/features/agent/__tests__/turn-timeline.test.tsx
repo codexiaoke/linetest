@@ -386,6 +386,13 @@ it.each([
   }
 });
 
+it('撤销申请待审时日志不误报已经撤回', () => {
+  const call = videoTool('withdraw_change_card', 'completed', { cardId: 'ab12cd34-original' });
+  expect(formatToolCallDisplay({ ...call, outputText: '{"status":"pending"}' }).label).toBe(
+    '已提交撤销申请 #ab12cd34',
+  );
+});
+
 it('日志用解析后的位置、片名、素材文件名和配音段数说明工作', () => {
   const { view } = fixture('base');
   if (view.status === 'empty') throw Error();

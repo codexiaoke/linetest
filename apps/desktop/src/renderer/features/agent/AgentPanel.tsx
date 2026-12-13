@@ -195,7 +195,10 @@ function ConversationPanel({
   const allCards = useMemo(() => modificationCards(messages), [messages]);
   const chains = useMemo(() => supersededChains(allCards), [allCards]);
   const pendingCards = useMemo(
-    () => allCards.filter(({ status }) => status === 'pending'),
+    () =>
+      allCards.filter(
+        ({ status, undoBlockedReason }) => status === 'pending' && !undoBlockedReason,
+      ),
     [allCards],
   );
   const pendingPermissions = useMemo(
@@ -599,6 +602,7 @@ function ConversationPanel({
                           <SettledModificationsGroup
                             key={section.key}
                             cards={section.cards}
+                            send={send}
                             view={view}
                           />
                         ) : (

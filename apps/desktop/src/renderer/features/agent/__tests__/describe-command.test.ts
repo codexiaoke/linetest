@@ -93,6 +93,8 @@ const view = {
 } as const;
 
 const examples: [ProposedCommand, string][] = [
+  [{ type: 'remove_track', trackId: 'private-bgm' }, '删除空轨道「背景音乐」'],
+  [{ type: 'edit_take', clipId, takeId, text: '海边日落' }, '把「海边」改成「海边日落」'],
   [{ type: 'add_clip', clip, trackId }, '在主画面 0:12 加入「海边日落」'],
   [{ type: 'remove_clip', clipId }, '删除「海边日落」'],
   [{ type: 'move_clip', clipId, trackId, startTick: 900000 }, '把「海边日落」移到主画面 0:15'],
@@ -372,4 +374,37 @@ it.each([
   }
   expect(rows.map((row) => row.text)).toEqual([expect.any(String), '把「海边日落」放进' + label]);
   expect(describeCommands(moves, view)).toHaveLength(2);
+});
+
+it('试看和接受后仍用卡内旧稿、轨道名，按 12 字截断，撤销摘要点名短号', () => {
+  const command = {
+    type: 'edit_take',
+    clipId,
+    takeId,
+    text: '这是修改以后的台词正文第十三字',
+  } as const;
+  const context = [
+    { commandIndex: 0, baseText: '这是修改以前的台词正文第十三字' },
+    { commandIndex: 1, trackTitle: '临时轨' },
+  ];
+  expect(
+    describeCommands([command, { type: 'remove_track', trackId: 'gone' }], view, context),
+  ).toMatchObject([
+    { text: '把「这是修改以前的台词正文第…」改成「这是修改以后的台词正文第…」' },
+    { text: '删除空轨道「临时轨」' },
+  ]);
+  expect(describeCommand({ ...command, text: '海边', secondaryText: 'Beach' }, view).text).toBe(
+    '把副文改成「Beach」',
+  );
+  expect(
+    cardSummary({
+      cardId: 'undo',
+      undoOfCardId: 'abc12345-original',
+      status: 'pending',
+      summary: '撤销 #abc12345：缩短片头',
+      commands: [],
+      tunableParams: [],
+      stagingScenePaths: [],
+    }),
+  ).toBe('撤销 #abc12345：缩短片头');
 });

@@ -51,6 +51,8 @@ const reviewIntentSchema = z.strictObject({
   previousManifest: fileIdentitySchema.optional(),
   cardId: z.string().optional(),
   messages: z.array(ChatMessageSchema),
+  // 新增的撤销记录需要会话归属。旧消息沿用数据库中原有的会话。
+  notice: z.strictObject({ message: ChatMessageSchema, conversationId: z.string() }).optional(),
   promote: z.array(promotionSchema),
   discard: z.array(z.union([frozenSceneSchema, SceneFileIdentitySchema])),
 });
@@ -211,6 +213,8 @@ export class WorkRepository {
     const finish = () => {
       if (committed) {
         for (const m of review.messages) this.index.saveMessage(m);
+        if (review.notice)
+          this.index.saveMessage(review.notice.message, review.notice.conversationId);
         if (review.cardId) this.index.clearStagedSnapshots(review.cardId);
       }
       this.index.clearReviewIntent();
@@ -230,14 +234,19 @@ export class WorkRepository {
     }
     return path;
   }
-  save(value: WorkDocument, messages: ChatMessage[] = [], card?: ModificationCard) {
+  save(
+    value: WorkDocument,
+    messages: ChatMessage[] = [],
+    card?: ModificationCard,
+    notice?: z.infer<typeof reviewIntentSchema>['notice'],
+  ) {
     const next = WorkDocumentSchema.parse(value);
     if (this.closed || this.requiresReopen) throw new Error('请重新打开作品');
     const manifest = this.checkManifest();
     const bytes = JSON.stringify(next, null, 2);
     const digest = sha256(bytes);
     const files = card?.status === 'accepted' ? this.verifyCard(card) : [];
-    const review = messages.length > 0 || !!card;
+    const review = messages.length > 0 || !!card || !!notice;
     if (review) {
       const stat = lstatSync(manifest, { bigint: true });
       this.index.beginReview({
@@ -246,6 +255,7 @@ export class WorkRepository {
         digest,
         cardId: card?.cardId,
         messages,
+        notice,
         promote: files,
         discard: card?.status === 'rejected' ? this.discardedScenes(card) : [],
       });

@@ -1082,7 +1082,12 @@ export const VideoToolSchemas = {
     description:
       '用结构化命令修改时间轴：片段增删移裁拆、轨道、候选、挂靠、位置、特效、转场、成片主题、混音和读音词典，生成待审修改卡。',
     input: TimelineEditInputSchema.safeExtend(optionalSupersedes),
-    output: proposedCard.extend({ originalAudioWarnings, ...clickZoomReceipt }),
+    output: proposedCard.extend({
+      originalAudioWarnings,
+      audioWarnings: z.array(z.string()).optional(),
+      anchorWarnings: z.array(z.string()).optional(),
+      ...clickZoomReceipt,
+    }),
   },
   propose_scene: {
     description:
@@ -1180,7 +1185,8 @@ export const VideoToolSchemas = {
     output: z.strictObject({
       cardId: IdSchema,
       shortId: z.string().min(1),
-      status: z.literal('withdrawn'),
+      status: z.enum(['withdrawn', 'pending']),
+      undoOfCardId: IdSchema.optional(),
       reason: z.string().min(1),
     }),
   },

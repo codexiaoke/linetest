@@ -19,6 +19,13 @@ import { AspectRatioSchema, TickRangeSchema, TickSchema } from './time.js';
 const clipTarget = { clipId: IdSchema };
 const takeTarget = { ...clipTarget, takeId: IdSchema };
 const lockTarget = { ...clipTarget, elementId: IdSchema.optional() };
+// 缺省保留副文，空字符串清除副文。主动清除录音仅开放给创作者。
+const editTake = z.strictObject({
+  type: z.literal('edit_take'),
+  ...takeTarget,
+  text: z.string().trim().min(1),
+  secondaryText: z.string().trim().optional(),
+});
 const otherEdits = [
   z.strictObject({
     type: z.literal('remove_clip'),
@@ -72,7 +79,8 @@ const otherEdits = [
   }),
   z.strictObject({ type: z.literal('add_annotation'), annotation: WorkAnnotationSchema }),
   z.strictObject({ type: z.literal('update_annotation'), annotation: WorkAnnotationSchema }),
-  // 智能体可在修改卡中提议新增轨道（如叠加轨、旁白轨）；删除轨道仍由创作者手动确认。
+  // 仅允许删除空轨道，至少保留一条主画轨。
+  z.strictObject({ type: z.literal('remove_track'), trackId: IdSchema }),
   z.strictObject({
     type: z.literal('add_track'),
     track: z.strictObject({
@@ -107,7 +115,7 @@ const editCommands = [
 ] as const;
 /** 提案只含可供审阅的编辑动作。新增片段的锁与素材授权状态也由创作者掌控。 */
 export const ProposedCommandSchema = z
-  .discriminatedUnion('type', editCommands)
+  .discriminatedUnion('type', [...editCommands, editTake])
   .refine(
     (cmd) =>
       cmd.type !== 'add_clip' ||
@@ -119,22 +127,12 @@ export const ProposedCommandSchema = z
       cmd.type !== 'add_clip' || (!cmd.clip.locks.locked && cmd.clip.locks.elementIds.length === 0),
     '智能体不能设置定稿锁',
   );
-/** 创作者命令包含通用编辑，并独享字幕候选原地编辑、定稿、删轨和素材授权维护。 */
+/** 创作者命令包含通用编辑，并独享清除录音、定稿和素材授权维护。 */
 export const WorkCommandSchema = z.discriminatedUnion('type', [
   ...editCommands,
-  // 字幕抽屉按候选身份改词或清除配音；词锚与旧录音由内核随正文原子更新。
-  z.strictObject({
-    type: z.literal('edit_take'),
-    ...takeTarget,
-    text: z.string().trim().min(1),
-    // 缺省保留副文，空字符串清除副文。
-    secondaryText: z.string().trim().optional(),
-    clearAudio: z.boolean().optional(),
-  }),
+  editTake.extend({ clearAudio: z.boolean().optional() }),
   z.strictObject({ type: z.literal('lock_clip'), ...lockTarget }),
   z.strictObject({ type: z.literal('unlock_clip'), ...lockTarget }),
-  // 创作者可删除空轨道（至少保留一条主画轨），新增轨道已共享在 editCommands 中。
-  z.strictObject({ type: z.literal('remove_track'), trackId: IdSchema }),
   z.strictObject({ type: z.literal('register_asset'), asset: AssetRecordSchema }),
   z.strictObject({ type: z.literal('update_asset'), asset: AssetRecordSchema }),
   z.strictObject({
@@ -263,6 +261,7 @@ const requestedTake = TakeSchema.extend({
 });
 const requestedCommand = z.discriminatedUnion('type', [
   ...otherEdits,
+  editTake,
   z.strictObject({
     type: z.literal('add_clip'),
     trackId: IdSchema,
@@ -325,7 +324,42 @@ export function formatShortCardId(cardId: string): string {
 /** 卡号和审阅状态由宿主赋值；受锁阻挡、已被取代或已撤回时均保留终态审计信息。 */
 export const ModificationCardSchema = EditProposalSchema.safeExtend({
   cardId: IdSchema,
-  status: z.enum(['pending', 'blocked_by_lock', 'accepted', 'rejected', 'superseded', 'withdrawn']),
+  status: z.enum([
+    'pending',
+    'blocked_by_lock',
+    'accepted',
+    'undone',
+    'rejected',
+    'superseded',
+    'withdrawn',
+  ]),
+  // 撤销卡只能由宿主生成，依据原卡 ID 查历史，绝不从提案接收反向命令或作品快照。
+  commands: z.array(ProposedCommandSchema),
+  undoOfCardId: IdSchema.optional(),
+  /** 导演申请撤销时的理由，和撤销卡自身失效的原因分别保存。 */
+  undoReason: z.string().trim().min(1).optional(),
+  /** 工作台快照中的实时禁用原因，不作为宿主执行凭证。 */
+  undoBlockedReason: z.string().optional(),
+  /** 按卡内命令序号保留修改前内容，试看、接受后也能对照。 */
+  commandContext: z
+    .array(
+      z
+        .strictObject({
+          commandIndex: z.int().nonnegative(),
+          trackTitle: z.string().optional(),
+          /** 制卡时执行到本条改字命令之前的正文，后续刷新不得覆盖。 */
+          baseText: z.string().optional(),
+          // 旧会话把改前正文存为 text。只在读取时迁移，不能用打开作品时的正文补写。
+          text: z.string().optional(),
+          secondaryText: z.string().optional(),
+          audioWarning: z.string().optional(),
+          anchorWarning: z.string().optional(),
+        })
+        .overwrite(({ text, ...context }) =>
+          text === undefined ? context : { baseText: text, ...context },
+        ),
+    )
+    .optional(),
   /** 本卡提交时取代的旧待审卡完整 ID（若有）。 */
   supersedesCardId: IdSchema.optional(),
   /** 本卡已被新版修改卡取代时，记录新卡的完整 ID。 */
@@ -333,6 +367,16 @@ export const ModificationCardSchema = EditProposalSchema.safeExtend({
   /** 本卡被导演主动撤回时，记录面向创作者的撤回原因。 */
   withdrawnReason: z.string().trim().min(1).optional(),
 }).superRefine((card, ctx) => {
+  if (
+    card.undoOfCardId
+      ? card.commands.length || card.undoOfCardId === card.cardId
+      : !card.commands.length
+  )
+    ctx.addIssue({
+      code: 'custom',
+      path: ['commands'],
+      message: '普通卡必须包含编辑命令，撤销卡只能引用另一张卡',
+    });
   if (card.status === 'superseded') {
     if (!card.supersededByCardId) {
       ctx.addIssue({

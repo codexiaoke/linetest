@@ -728,7 +728,7 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('review_card'),
     cardId: IdSchema,
-    action: z.enum(['preview', 'end_preview', 'accept', 'reject']),
+    action: z.enum(['preview', 'end_preview', 'accept', 'reject', 'undo']),
   }),
   z.strictObject({
     type: z.literal('tune_card'),

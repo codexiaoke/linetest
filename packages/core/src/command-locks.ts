@@ -177,33 +177,41 @@ export function commandLockConflicts(
   // 传入已试算的草稿避免重复执行；null 表示旧卡的编辑目标已经失效。
   const next = draft === undefined ? applyCommandToCopy(work, command) : draft;
   if (next) {
-    for (const conflict of changedLockTimings(work, next)) report(conflict);
-    // 切换候选、移动或删除最后一个带声片段，也能改变画面轨的独奏范围。
-    if (
+    const checkMix =
       command.type === 'set_track_audio' ||
       command.type === 'set_audio_mix' ||
-      work.tracks.some((t) => t.solo && t.kind !== 'audio' && t.kind !== 'voice')
-    ) {
-      const duckingChanged =
-        effectiveDuckGainDb(work.audioMix) !== effectiveDuckGainDb(next.audioMix);
-      for (const track of work.tracks) {
-        const lockedClips = track.clips.filter(
-          (clip) =>
-            clip.locks.locked &&
-            (track.kind === 'voice' ||
-              track.kind === 'audio' ||
-              originalAudioId(clip.takes.find((t) => t.id === clip.activeTakeId)?.payload)),
-        );
-        if (!lockedClips.length) continue;
-        // 独奏可能改变其他轨的发声状态，闪避深度只作用于音频轨。
-        const gainChanged =
-          effectiveTrackGainDb(work.tracks, track.id) !==
-          effectiveTrackGainDb(next.tracks, track.id);
-        if (gainChanged || (track.kind === 'audio' && duckingChanged)) {
-          for (const { id } of lockedClips) report({ clipId: id });
-        }
+      command.type === 'remove_track';
+    for (const conflict of indirectLockConflicts(work, next, checkMix)) report(conflict);
+  }
+  return [...conflicts.values()];
+}
+
+/** 命令及按卡还原均须核对跨片段挂靠和独奏、闪避引发的间接变更。 */
+export function* indirectLockConflicts(
+  work: ProjectedWork,
+  next: ProjectedWork,
+  checkMix: boolean,
+) {
+  for (const conflict of changedLockTimings(work, next)) yield conflict;
+  // 切换候选、移动或删除最后一个带声片段，也能改变画面轨的独奏范围。
+  if (checkMix || work.tracks.some((t) => t.solo && t.kind !== 'audio' && t.kind !== 'voice')) {
+    const duckingChanged =
+      effectiveDuckGainDb(work.audioMix) !== effectiveDuckGainDb(next.audioMix);
+    for (const track of work.tracks) {
+      const lockedClips = track.clips.filter(
+        (clip) =>
+          clip.locks.locked &&
+          (track.kind === 'voice' ||
+            track.kind === 'audio' ||
+            originalAudioId(clip.takes.find((t) => t.id === clip.activeTakeId)?.payload)),
+      );
+      if (!lockedClips.length) continue;
+      // 独奏可能改变其他轨的发声状态，闪避深度只作用于音频轨。
+      const gainChanged =
+        effectiveTrackGainDb(work.tracks, track.id) !== effectiveTrackGainDb(next.tracks, track.id);
+      if (gainChanged || (track.kind === 'audio' && duckingChanged)) {
+        for (const { id } of lockedClips) yield { clipId: id };
       }
     }
   }
-  return [...conflicts.values()];
 }

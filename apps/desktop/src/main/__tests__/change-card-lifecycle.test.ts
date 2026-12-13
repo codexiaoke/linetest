@@ -320,7 +320,7 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
     }
   });
 
-  it('withdraw_change_card 仅对待审卡有效，记录原因、退出试看、回收文件且不改作品', async () => {
+  it('withdraw_change_card 撤回待审卡、退出试看、回收文件，已接受卡另提撤销卡', async () => {
     const { dir, repo, log, editor, call } = createHarness('work-withdraw');
     try {
       const staged = await call('propose_custom_scene', {
@@ -365,15 +365,20 @@ describe('修改卡取代、撤回与短 ID 宿主生命周期', () => {
       ).rejects.toThrow(/已撤回/);
       expect(() => editor.review(staged.card.cardId, 'accept')).toThrow(/已撤回/);
 
-      // 已接受与已拒绝的卡不能撤回。
+      // 已接受的卡需单独批准撤销；已拒绝的卡不能撤回。
       const toAccept = await call('propose_timeline_edit', {
         summary: '已接受卡',
         commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
       });
       editor.review(toAccept.card.cardId, 'accept');
-      await expect(
-        call('withdraw_change_card', { cardId: toAccept.card.cardId, reason: '想撤回已接受卡' }),
-      ).rejects.toThrow(/已接受/);
+      const undo = await call('withdraw_change_card', {
+        cardId: toAccept.card.cardId,
+        reason: '想撤回已接受卡',
+      });
+      expect(undo).toMatchObject({ status: 'pending', undoOfCardId: toAccept.card.cardId });
+      expect(repo.work.aspectRatio).toBe('9:16');
+      editor.review(undo.cardId, 'reject');
+      expect(repo.work.aspectRatio).toBe('9:16');
 
       const toReject = await call('propose_timeline_edit', {
         summary: '已拒绝卡',

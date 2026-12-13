@@ -315,7 +315,7 @@ async function run() {
     }
     const [red, blue] = outputs;
     assert(red && blue);
-    assert.deepEqual(outputs, ['exports/海上落日-版本_A.mp4', 'exports/海上落日-版本_A-2.mp4']);
+    assert.deepEqual(outputs, ['exports/海上落日-版本 A.mp4', 'exports/海上落日-版本 A (2).mp4']);
     checkFrames(join(directory, red), 3, 0);
     checkFrames(join(directory, blue), 0, 3);
     assert.equal(await video('blue', false, red), red);

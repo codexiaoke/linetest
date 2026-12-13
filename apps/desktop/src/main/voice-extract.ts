@@ -106,7 +106,7 @@ export async function extractVideoVoice(
         throw new Error('抽取的原声超过 512 MiB，请缩短视频后再试');
       const durationTicks = wavFileDuration(wav);
       const bytes = await readFile(wav, { signal });
-      return { bytes, durationTicks, sha256: sha256(bytes), licenseStatus: video.licenseStatus };
+      return { bytes, durationTicks, sha256: sha256(bytes) };
     } finally {
       await rm(temp, { recursive: true, force: true });
     }
@@ -143,7 +143,8 @@ export function prepareVoiceExtract(
       location: { kind: 'archived', path },
       sha256: voice.sha256,
       durationTicks: voice.durationTicks,
-      licenseStatus: voice.licenseStatus,
+      // 原片独立参与授权核对，宿主抽出的声音不重复提醒。
+      licenseStatus: 'owned',
     },
     bytes: voice.bytes,
   };

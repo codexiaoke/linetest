@@ -104,7 +104,8 @@ it('审校切页并列显示素材授权状态和片段出处', () => {
   const view = { ...props.view, work: { ...props.view.work, assets: [asset] } };
   vi.mocked(React.useState).mockImplementationOnce(() => ['audit', vi.fn()]);
   const { html } = renderActions(<NotesTab {...props} view={view} />);
-  for (const text of ['图片', 'assets/diagram.png', '已授权', '片段出处', 'demo.ts · L2–4'])
+  expect(html).not.toContain('assets/');
+  for (const text of ['图片', 'diagram.png', '已授权', '片段出处', 'demo.ts · L2–4'])
     expect(html).toContain(text);
   const empty = { ...props.view, work: { ...props.view.work, tracks: [] } };
   vi.mocked(React.useState).mockImplementationOnce(() => ['audit', vi.fn()]);
@@ -151,7 +152,7 @@ it.each([true, false])('定稿状态 %s 时仍能提交批注，定稿后仅按�
   });
 });
 
-it('批注角标的悬停提示和无障碍名称说明待处理组成，已处理和已授权不计入', () => {
+it('批注角标只统计未处理批注，未标注来源的素材不计入', () => {
   const props = resourceProps();
   function draw(open: boolean, unconfirmed: number) {
     const assets = Array.from({ length: unconfirmed + 1 }, (_, i) => ({
@@ -174,14 +175,12 @@ it('批注角标的悬停提示和无障碍名称说明待处理组成，已处�
       <ResourcePanel {...props} view={view} collapsed={false} onToggleCollapse={vi.fn()} />,
     ).html;
   }
-  for (const [open, count, hint] of [
-    [false, 7, '7 项待处理：0 条批注，7 个素材授权未确认'],
-    [true, 1, '2 项待处理：1 条批注，1 个素材授权未确认'],
-    [true, 0, '1 项待处理：1 条批注，0 个素材授权未确认'],
-  ] as const) {
-    const html = draw(open, count);
-    expect(html).toContain('aria-label="批注，' + hint + '"');
-    expect(html).toContain('>' + hint + '</span>');
+  for (const count of [0, 12]) {
+    expect(draw(false, count)).not.toMatch(/条批注待处理|railBadge/);
+    const html = draw(true, count);
+    expect(html).toContain('aria-label="批注，1 条批注待处理"');
+    expect(html).toContain('>1 条批注待处理</span>');
+    expect(html).not.toContain('素材授权未确认');
   }
   expect(draw(false, 0)).not.toMatch(/项待处理|railBadge/);
 });

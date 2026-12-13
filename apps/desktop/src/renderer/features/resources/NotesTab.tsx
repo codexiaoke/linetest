@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import type { LicenseStatus } from '@linetest/contracts';
+import { isHostAsset, type LicenseStatus } from '@linetest/contracts';
 import { command, sourceText, tickFrame, timecode } from '../../shared/model';
 import { Badge, Button, FieldLabel, SegmentedControl, Select, TextField } from '../../shared/ui';
 import { primitives as ui } from '../../shared/styles';
@@ -37,9 +37,8 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
   );
   const timings = new Map(view.timeline.clips.map((t) => [t.clipId, t]));
   const openCount = notes.filter((n) => n.status === 'open').length;
-  const unconfirmedCount = view.work.assets.filter(
-    (asset) => asset.licenseStatus === 'unconfirmed',
-  ).length;
+  const assets = view.work.assets.filter((asset) => !isHostAsset(asset));
+  const unconfirmedCount = assets.filter((asset) => asset.licenseStatus === 'unconfirmed').length;
   async function addNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = event.currentTarget;
@@ -149,15 +148,15 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
         </>
       ) : (
         <>
-          {!view.work.assets.length && !provenanceClips.length && <p>暂无登记素材授权或片段出处</p>}
-          {view.work.assets.length > 0 && <h3>素材授权</h3>}
-          {view.work.assets.map((asset) => {
+          {!assets.length && !provenanceClips.length && <p>暂无登记素材授权或片段出处</p>}
+          {assets.length > 0 && <h3>素材授权</h3>}
+          {assets.map((asset) => {
             const name = asset.location.path.split(/[\\/]/).at(-1) || asset.id;
             return (
               <article className={ui.card} key={asset.id}>
                 <div className={s.identity}>
                   <Badge>{MEDIA_TYPES[asset.kind]}</Badge>
-                  <strong title={asset.location.path}>{name}</strong>
+                  <strong title={name}>{name}</strong>
                 </div>
                 <FieldLabel>
                   授权状态

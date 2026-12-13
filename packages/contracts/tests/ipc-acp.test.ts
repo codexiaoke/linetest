@@ -86,10 +86,15 @@ it('空配置填充暗黑主题及本机默认设置，接受跟随系统', () =
 it('导出可配置响度与画布直通，旧预设保留原字段', () => {
   const preset = AppConfigSchema.parse({}).defaultExportPreset;
   expect(ExportPresetSchema.parse(preset)).toEqual(preset);
-  expect(preset).not.toHaveProperty('normalizeLoudness');
+  expect(preset.normalizeLoudness).toBe(true);
+  const old = { ...preset, normalizeLoudness: undefined };
+  expect(
+    AppConfigSchema.parse({ defaultExportPreset: old }).defaultExportPreset.normalizeLoudness,
+  ).toBe(true);
+  expect(ExportPresetSchema.parse(old).normalizeLoudness).toBeUndefined();
   const configured = {
     ...preset,
-    normalizeLoudness: true,
+    normalizeLoudness: false,
     targetLufs: -16,
     preferFastCanvasEncode: false,
   };
@@ -372,6 +377,7 @@ it('修改一个配置的默认导出帧率不影响其他配置', () => {
 it('素材、配音和字幕请求封闭校验，字幕缺省为 SRT', () => {
   for (const request of [
     { type: 'import_asset' },
+    { type: 'import_asset', filePaths: ['/tmp/画面.png', '/tmp/人声.wav'] },
     { type: 'import_asset', filePath: '/tmp/画面.png', insertAtTick: 0, trackId: 'overlay' },
     { type: 'export_subtitles', format: 'vtt', outputPath: '字幕.vtt', bilingual: true },
   ])
@@ -382,6 +388,8 @@ it('素材、配音和字幕请求封闭校验，字幕缺省为 SRT', () => {
   });
   for (const request of [
     { type: 'import_asset', insertAtTick: -1 },
+    { type: 'import_asset', filePaths: ['/tmp/画面.png'], insertAtTick: 0 },
+    { type: 'import_asset', filePaths: ['/tmp/画面.png'], filePath: '/tmp/视频.mp4' },
     { type: 'import_asset', path: '?' },
     { type: 'export_subtitles', format: 'txt' },
     { type: 'export_subtitles', bilingual: 'yes' },

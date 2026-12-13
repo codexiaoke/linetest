@@ -85,3 +85,37 @@ export function privateAudioSource(asset: AssetRecord): AssetRecord['audioSource
   )
     return 'generated';
 }
+
+/** 旧作品只按登记来源与宿主的归档规则识别，外部同名文件仍由创作者标注。 */
+export function isHostAsset(asset: AssetRecord): boolean {
+  return (
+    (asset.kind === 'audio' && !!privateAudioSource(asset)) ||
+    (asset.kind === 'video' &&
+      asset.location.kind === 'archived' &&
+      /^assets\/captures\/cap-[a-f0-9]{16}\.mp4$/.test(asset.location.path))
+  );
+}
+
+/** 预检与无桥接时的界面共用提醒。已标为受限的素材不能混进可忽略的来源提示。 */
+export function assetLicenseWarnings(assets: readonly AssetRecord[]) {
+  const unmarked: string[] = [],
+    restricted: string[] = [];
+  for (const asset of assets) {
+    if (isHostAsset(asset)) continue;
+    const name = asset.location.path.split(/[\\/]/).at(-1) || '未命名素材';
+    if (asset.licenseStatus === 'unconfirmed') unmarked.push(name);
+    if (asset.licenseStatus === 'restricted') restricted.push(name);
+  }
+  const warnings = [];
+  if (unmarked.length)
+    warnings.push({
+      message: '有 ' + unmarked.length + ' 个素材还没标注来源（自己拍的可以忽略），不影响导出',
+      fileNames: unmarked,
+    });
+  if (restricted.length)
+    warnings.push({
+      message: '有 ' + restricted.length + ' 个素材的使用受限，发布前请确认授权范围',
+      fileNames: restricted,
+    });
+  return warnings;
+}

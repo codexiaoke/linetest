@@ -340,7 +340,13 @@ export function TopToolbar({
         </Dialog>
       )}
       {panel === 'export' && (
-        <ExportDialog close={close} view={view} jobs={snapshot.jobs} send={send} />
+        <ExportDialog
+          close={close}
+          view={view}
+          jobs={snapshot.jobs}
+          defaultNormalizeLoudness={snapshot.normalizeLoudness}
+          send={send}
+        />
       )}
       {panel === 'jobs' && <JobsDrawer close={close} snapshot={snapshot} send={send} />}
       {panel === 'history' && (

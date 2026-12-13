@@ -1,5 +1,5 @@
 import { Fragment, useContext, useEffect, useState } from 'react';
-import type { AssetRecord } from '@linetest/contracts';
+import { isHostAsset, type AssetRecord } from '@linetest/contracts';
 import { Film02Icon, Image02Icon, RecordIcon } from '@hugeicons/core-free-icons';
 import { isMacPlatform, assetDuration } from '../../shared/model';
 import { AssetReaderContext } from '../../shared/state';
@@ -174,7 +174,7 @@ export function AssetsTab({
                   </div>
                   <div className={s.caption}>
                     <strong title={title}>{title}</strong>
-                    {asset.licenseStatus === 'unconfirmed' && (
+                    {!isHostAsset(asset) && asset.licenseStatus === 'unconfirmed' && (
                       <span className={s.licenseDot} title="授权待确认" aria-label="授权待确认" />
                     )}
                   </div>

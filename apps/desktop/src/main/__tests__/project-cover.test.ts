@@ -97,6 +97,25 @@ describe('pickDefaultCoverFrame', () => {
 });
 
 describe('ProjectCoverService', () => {
+  it('素材帧尚未就绪时不缓存文字占位，下次能取帧后正常生成缩略图', async () => {
+    const workDir = join(tempDir('lt-cover-'), 'work');
+    createWorkWithClip(workDir);
+    const frames = mockFrames();
+    frames.inspect.mockResolvedValueOnce({
+      frames: [
+        {
+          frameIndex: 0,
+          image: { mimeType: 'image/png', data: TINY_PNG.toString('base64') },
+          issues: [{ kind: 'media_decode_failed', elementIds: ['clip-1'], message: '占位' }],
+        },
+      ],
+    });
+    const service = new ProjectCoverService({ frames, signal: new AbortController().signal });
+    expect(await service.readCover('work', workDir)).toBeNull();
+    expect(await service.readCover('work', workDir)).toMatchObject({ source: 'first_frame' });
+    expect(frames.inspect).toHaveBeenCalledTimes(2);
+  });
+
   it('无自定义封面时自动抽取第一帧并命中缓存，清单变化后自动刷新', async () => {
     const workDir = join(tempDir('lt-cover-'), 'work');
     createWorkWithClip(workDir);

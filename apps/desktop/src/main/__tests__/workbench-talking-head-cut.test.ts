@@ -6,6 +6,7 @@ import { AutoEditBranches } from '@linetest/contracts';
 import type { WorkbenchHostController } from '../workbench-controller.js';
 import { SpeechRecognitionService } from '../speech-recognition.js';
 import * as voice from '../voice-extract.js';
+import { runExportPreflight } from '../export-preflight.js';
 import { analysisGate, makeAnalysisVideo, testFfmpeg } from './asset-analysis-fixtures.js';
 import {
   acceptCardRequest,
@@ -88,13 +89,25 @@ it.skipIf(!testFfmpeg)(
       await host.dispatch(acceptCardRequest(host, preview.card.cardId));
       const after = currentWork(host);
       const extracted = after.assets.find((a) => a.kind === 'audio');
+      expect(extracted?.licenseStatus).toBe('owned');
       expect(extracted?.location.path).toMatch(/^assets\/voice-extract-[a-f0-9]+\.wav$/);
       if (!extracted) throw Error('缺少抽取原声');
       expect(readFileSync(join(directory, extracted.location.path)).subarray(0, 4).toString()).toBe(
         'RIFF',
       );
-      const main = after.tracks.find((t) => t.kind === 'main')?.clips,
-        narration = after.tracks.find((t) => t.kind === 'voice')?.clips;
+      // 旧版抽取的原声沿用了原片的授权状态，预检只提示原片，也不改动登记数据。
+      const legacyAudio = { ...extracted, licenseStatus: 'unconfirmed' as const };
+      const legacy = {
+        ...after,
+        assets: after.assets.map((a) => (a.id === extracted.id ? legacyAudio : a)),
+      };
+      const check = await runExportPreflight(legacy, directory);
+      expect(check.issues.filter((i) => i.category === 'unconfirmed_license')).toEqual([
+        expect.objectContaining({ fileNames: ['interview.mp4'] }),
+      ]);
+      expect(legacyAudio.licenseStatus).toBe('unconfirmed');
+      const main = after.tracks.find((t) => t.kind === 'main')?.clips;
+      const narration = after.tracks.find((t) => t.kind === 'voice')?.clips;
       expect(main).toHaveLength(2);
       expect(narration?.map((c) => c.range)).toEqual(main?.map((c) => c.range));
       expect(main?.at(-1)?.range.endTick).toBe(preview.editedDurationTicks);

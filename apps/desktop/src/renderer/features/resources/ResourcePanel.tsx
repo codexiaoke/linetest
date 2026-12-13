@@ -1,5 +1,5 @@
 import { Button, Icon } from '../../shared/ui';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AudioWave01Icon,
   BlendIcon,
@@ -30,6 +30,7 @@ export interface ResourcePanelProps {
   tick: number;
   seek: (frame: number) => void;
   select: (id: string, frame: number) => void;
+  importNotice?: string | undefined;
   assetAnalysis?: WorkbenchSnapshot['assetAnalysis'] | undefined;
   openRecognitionSettings?: (() => void) | undefined;
   onOpenCapture?: () => void;
@@ -88,16 +89,47 @@ export function ResourcePanel({
   ...props
 }: ResourcePanelProps & { collapsed: boolean; onToggleCollapse: () => void }) {
   const [tab, setTab] = useState<ResourceGroup>(CREATIVE_GROUPS[0]);
+  const [dragging, setDragging] = useState(false);
+  const drawer = useRef<HTMLDivElement>(null);
+  const { send } = props;
+  useEffect(() => {
+    // 系统拖入文件时阻止 Chromium 打开文件。只有资源抽屉接收释放，文本等其他拖动照常处理。
+    function drag(event: DragEvent) {
+      const transfer = event.dataTransfer;
+      if (!transfer?.types.includes('Files')) return;
+      event.preventDefault();
+      const inside =
+        props.view.status === 'base' &&
+        !collapsed &&
+        event.target instanceof Node &&
+        drawer.current?.contains(event.target);
+      transfer.dropEffect = inside ? 'copy' : 'none';
+      setDragging(!!inside && event.type !== 'drop');
+      if (!inside || event.type !== 'drop') return;
+      const filePaths = Array.from(
+        transfer.files,
+        (file) => window.linetest.getPathForFile?.(file) ?? '',
+      ).filter(Boolean);
+      if (filePaths.length) void send({ type: 'import_asset', filePaths });
+    }
+    function leave(event: DragEvent) {
+      if (!(event.relatedTarget instanceof Node) || !drawer.current?.contains(event.relatedTarget))
+        setDragging(false);
+    }
+    window.addEventListener('dragenter', drag);
+    window.addEventListener('dragover', drag);
+    window.addEventListener('drop', drag);
+    window.addEventListener('dragleave', leave);
+    return () => {
+      window.removeEventListener('dragenter', drag);
+      window.removeEventListener('dragover', drag);
+      window.removeEventListener('drop', drag);
+      window.removeEventListener('dragleave', leave);
+    };
+  }, [collapsed, props.view.status, send]);
   const activeButton = useRef<HTMLButtonElement>(null);
   const openNotes = props.view.work.annotations.filter((n) => n.status === 'open').length;
-  const unconfirmedLicenses = props.view.work.assets.filter(
-    (asset) => asset.licenseStatus === 'unconfirmed',
-  ).length;
-  const reviewCount = openNotes + unconfirmedLicenses;
-  const reviewHint =
-    reviewCount > 0
-      ? `${reviewCount} 项待处理：${openNotes} 条批注，${unconfirmedLicenses} 个素材授权未确认`
-      : undefined;
+  const reviewHint = openNotes ? openNotes + ' 条批注待处理' : undefined;
   const renderRailButton = (group: ResourceGroup, count?: number) => (
     <Button
       key={group.name}
@@ -125,7 +157,7 @@ export function ResourcePanel({
       <div className={s.rail} role="group" aria-label="资源类别">
         <div className={s.railMain}>{CREATIVE_GROUPS.map((group) => renderRailButton(group))}</div>
         <div className={s.railFooter}>
-          {renderRailButton(REVIEW_GROUP, reviewCount)}
+          {renderRailButton(REVIEW_GROUP, openNotes)}
           {reviewHint && (
             <span className={s.reviewHint} aria-hidden="true">
               {reviewHint}
@@ -133,7 +165,12 @@ export function ResourcePanel({
           )}
         </div>
       </div>
-      <div id="resource-drawer" className={s.drawer} hidden={collapsed}>
+      <div ref={drawer} id="resource-drawer" className={s.drawer} hidden={collapsed}>
+        {dragging && (
+          <div role="status" className={s.dropTarget}>
+            松开导入到素材库
+          </div>
+        )}
         <header>
           <h2>{tab.name}</h2>
           <Button
@@ -148,6 +185,11 @@ export function ResourcePanel({
             <Icon icon={PanelLeftCloseIcon} size={14} />
           </Button>
         </header>
+        {props.importNotice && (
+          <div role="status" className={s.notice}>
+            {props.importNotice}
+          </div>
+        )}
         <div key={tab.name} className={s.resourceBody}>
           {'example' in tab && <p className={s.example}>{tab.example}</p>}
           <tab.Panel {...props} />

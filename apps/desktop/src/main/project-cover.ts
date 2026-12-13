@@ -166,7 +166,7 @@ function computeCoverFingerprint(
   frameIndex: number,
 ): string {
   const hash = createHash('sha256');
-  hash.update('v1\0');
+  hash.update('v2\0');
   hash.update(manifestBytes);
   hash.update('\0' + String(frameIndex) + '\0' + work.aspectRatio);
   const scenePaths = new Set<string>();
@@ -440,7 +440,12 @@ export class ProjectCoverService {
           root,
         );
         const first = result.frames[0];
-        if (!first?.image?.data) return null;
+        // 缺少素材帧时使用首页的中性占位，不把临时提示烙进封面缓存。
+        if (
+          !first?.image?.data ||
+          first.issues.some((issue) => issue.kind === 'media_decode_failed')
+        )
+          return null;
         const pngBytes = Buffer.from(first.image.data, 'base64');
         const encoded = await encodeThumbnail(pngBytes, AUTO_COVER_MAX_WIDTH, true);
         const fileName = encoded.mimeType === 'image/jpeg' ? 'cover-auto.jpg' : 'cover-auto.png';

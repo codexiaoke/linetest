@@ -678,7 +678,6 @@ export class WorkEditor {
         bytes,
         sha256: draft.sha256,
         durationTicks: narrationPcm(bytes).durationTicks,
-        licenseStatus: video.licenseStatus,
       });
       asset = prepared.asset;
       if (prepared.bytes) staged.set(asset.id, prepared.bytes);

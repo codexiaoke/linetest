@@ -202,6 +202,7 @@ export function WorkbenchPage({
         onCaptureOpenChange={onCaptureOpenChange}
       />
       <ResourcePanel
+        importNotice={snapshot.importNotice}
         assetAnalysis={snapshot.assetAnalysis}
         openRecognitionSettings={openRecognitionSettings}
         view={view}

@@ -22,9 +22,10 @@ it.each([false, true])('导出弹窗按复选框提交全片响度设置（勾�
   const html = renderToStaticMarkup(
     <ExportDialog view={view} send={send} done={done} close={vi.fn()} />,
   );
-  expect(html).toContain('全片响度统一（-16 LUFS）');
-  expect(html).toContain('role="checkbox" aria-checked="false"');
-  const field = checkbox.mock.calls.find(([props]) => props.label.includes('LUFS'))?.[0];
+  expect(html).toContain('音量统一到适合发布的响度（推荐）');
+  expect(html).not.toContain('LUFS');
+  expect(html).toContain('role="checkbox" aria-checked="true"');
+  const field = checkbox.mock.calls.find(([props]) => props.name === 'normalizeLoudness')?.[0];
   const form = factory.mock.results
     .map(({ value }) => value)
     .find(
@@ -45,7 +46,7 @@ it.each([false, true])('导出弹窗按复选框提交全片响度设置（勾�
   if (request.type !== 'start_export') throw new Error('未发出导出请求');
   if (checked) expect(request.preset).toMatchObject({ normalizeLoudness: true, targetLufs: -16 });
   else {
-    expect(request.preset).not.toHaveProperty('normalizeLoudness');
+    expect(request.preset?.normalizeLoudness).toBe(false);
     expect(request.preset).not.toHaveProperty('targetLufs');
   }
   expect(done).toHaveBeenCalledOnce();
@@ -144,6 +145,7 @@ it('导出预检列表展示「N 个模板可刷新」非阻塞提醒，不标�
   );
   expect(html).toContain('1 项提醒（仍可导出）');
   expect(html).toContain('2 个模板可刷新');
+  expect(html).not.toContain('propose_scene');
   expect(html).toContain('data-severity="warning"');
   expect(html).toContain('data-category="outdated_template"');
   expect(html).not.toContain('阻塞错误');

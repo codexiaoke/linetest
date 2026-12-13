@@ -15,6 +15,7 @@ import {
 import { DatabaseSync } from 'node:sqlite';
 import {
   CourseEpisodeStatusSchema,
+  isHostAsset,
   CourseProvenanceHitSchema,
   type CourseDocument,
   type CourseEpisodeRef,
@@ -281,8 +282,11 @@ export class CourseIndexDb {
     `);
     let durationTicks = 0;
     let needsReviewCount = 0;
+    const hostIds = new Set(work?.assets.filter(isHostAsset).map((asset) => asset.id));
     let unconfirmedLicenseCount =
-      work?.assets.filter((asset) => asset.licenseStatus === 'unconfirmed').length ?? 0;
+      work?.assets.filter(
+        (asset) => !hostIds.has(asset.id) && asset.licenseStatus === 'unconfirmed',
+      ).length ?? 0;
     for (const { clipId, range } of timeline) {
       const clip = clips.get(clipId);
       if (!clip) throw new Error('时间轴片段未登记');
@@ -290,7 +294,11 @@ export class CourseIndexDb {
       const needsReview = clip.reviewFlag?.status === 'needs_review';
       if (needsReview) needsReviewCount++;
       for (const entry of clip.provenance) {
-        if (entry.licenseStatus === 'unconfirmed') unconfirmedLicenseCount++;
+        if (
+          entry.licenseStatus === 'unconfirmed' &&
+          !(entry.source.kind === 'asset' && hostIds.has(entry.source.assetId))
+        )
+          unconfirmedLicenseCount++;
         const name = sourcePathName(sourceName(entry.source));
         const courseFile = sourceFile(this.directory, name);
         // 显式登记与 shared/ 按课程根解析，其余相对出处随独立课节移动。

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
-import { join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import {
   AbsolutePathSchema,
   HtmlLayoutQuerySchema,
@@ -48,6 +48,8 @@ import {
   hashFileHandle,
   ingestAsset,
   ingestGeneratedMedia,
+  MEDIA_EXTENSIONS,
+  mediaMime,
   readAssetBytes,
 } from './asset-ingest.js';
 import { alignVoiceClipWithAsr } from './asr-align.js';
@@ -141,7 +143,6 @@ interface HostOptions {
     title: string;
     reasons: string[];
   }) => Promise<'stay' | 'interrupt'>;
-  chooseAssetFile?: () => Promise<string | undefined>;
   chooseRequestFiles?: typeof chooseRequestFiles;
   chooseCoverImageFile?: () => Promise<string | undefined>;
   detectAgents?: () => Promise<readonly PreferredAgent[]>;
@@ -204,6 +205,7 @@ interface OpenWork {
   mediaSession: WorkMediaSession;
   analysis: AssetAnalysisService;
   pickingRequests: Set<string>;
+  importNotice?: string;
   pendingSeek?: { id: string; tick: number };
 }
 
@@ -244,6 +246,7 @@ const APP_REQUEST_TYPES = [
   'remove_recent_course',
   'choose_projects_directory',
   'set_ffmpeg_path',
+  'set_export_loudness',
   'set_ui_theme',
   'set_agent_permission_mode',
   'refresh_agent_catalog',
@@ -398,7 +401,9 @@ export class WorkbenchHostController {
       recentCourses: this.preferences.recentCourses,
       projectsDirectory: this.resolvedProjectsDirectory(),
       ffmpegPath: this.preferences.ffmpegPath ?? null,
+      normalizeLoudness: this.preferences.defaultExportPreset.normalizeLoudness,
       analysisCacheBytes: this.analysisCache.bytes,
+      importNotice: opened?.importNotice,
       assetAnalysis: opened?.analysis.states() ?? {},
       videoProxies: opened?.mediaSession.proxyStates(editorView?.work) ?? {},
       pendingSeekTick: opened?.pendingSeek?.tick,
@@ -1464,9 +1469,49 @@ export class WorkbenchHostController {
     if (!current) throw new Error('请先打开作品');
     const { editor } = current;
     if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
-    if (!req.filePath && !this.options.chooseAssetFile) throw new Error('素材文件选择器尚未接通');
-    const path = req.filePath ?? (await this.options.chooseAssetFile?.());
-    if (path) await this.importAsset(current, path, req);
+    // 单文件调用仍支持宿主已有的指定轨道导入。多选和拖入只登记，绝不向时间轴提交片段。
+    if (req.filePath) {
+      await this.importAsset(current, req.filePath, req);
+      return;
+    }
+    const choose = this.options.chooseRequestFiles ?? chooseRequestFiles;
+    const paths =
+      req.filePaths ??
+      (await choose({
+        properties: ['openFile', 'multiSelections'],
+        filters: [{ name: '图片、视频、音频与 3D 模型', extensions: MEDIA_EXTENSIONS }],
+      }));
+    if (!paths.length) return;
+    delete current.importNotice;
+    let unsupported = 0,
+      unreadable = 0;
+    for (const path of paths) {
+      this.assertOpen(current, this.shutdown.signal);
+      let file: string;
+      try {
+        if (!isAbsolute(path)) throw new Error('请选择本地文件');
+        file = realpathSync.native(path);
+        if (!lstatSync(file).isFile() || !mediaMime(file)) {
+          unsupported++;
+          continue;
+        }
+      } catch {
+        unreadable++;
+        continue;
+      }
+      try {
+        await this.importAsset(current, file, { type: 'import_asset' });
+      } catch (error) {
+        // 选好后原件仍可能被移走或没有读取权限。只跳过这一个原件，作品保存及会话错误照常上报。
+        if (!(error instanceof Error && 'path' in error && error.path === file)) throw error;
+        unreadable++;
+      }
+    }
+    const messages = [];
+    if (unsupported) messages.push(unsupported + ' 个文件格式不支持');
+    if (unreadable) messages.push(unreadable + ' 个文件无法读取');
+    if (messages.length) current.importNotice = messages.join('，');
+    this.broadcast();
   }
   private async importAsset(
     current: OpenWork,
@@ -1812,6 +1857,17 @@ export class WorkbenchHostController {
           throw new Error('所选位置属于系统临时目录，可能被自动清理，请选择其他持久目录');
         }
         this.writeConfig({ ...this.preferences, projectsDirectory: directory });
+        this.broadcast();
+        return;
+      }
+      case 'set_export_loudness': {
+        this.writeConfig({
+          ...this.preferences,
+          defaultExportPreset: {
+            ...this.preferences.defaultExportPreset,
+            normalizeLoudness: req.enabled,
+          },
+        });
         this.broadcast();
         return;
       }

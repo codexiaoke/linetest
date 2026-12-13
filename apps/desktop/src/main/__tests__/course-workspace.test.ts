@@ -121,6 +121,43 @@ function addAnchoredExample(episodeId: string, openingTick: number, provenance: 
 }
 
 describe('课程工作区', () => {
+  it('旧作品的录音、派生音频和对应出处不计授权，外部同名素材仍计入且不改写清单', () => {
+    service.createCourse(directory, { title: '课程' });
+    const episode = service.createEpisode({ title: '第一节' });
+    addAnchoredExample(episode.id, 60_000, [
+      {
+        id: 'original',
+        source: { kind: 'asset', assetId: 'old' },
+        licenseStatus: 'unconfirmed',
+      },
+    ]);
+    withWork(episode.id, (repo) => {
+      const work = structuredClone(repo.work);
+      for (const prefix of ['voice-extract', 'tts', 'voice-rec', 'sfx', 'bgm']) {
+        work.assets.push({
+          id: prefix === 'voice-extract' ? 'old' : prefix,
+          sha256: digest(prefix),
+          kind: 'audio',
+          location: { kind: 'archived', path: 'assets/' + prefix + '-clip.wav' },
+          licenseStatus: 'unconfirmed',
+        });
+      }
+      work.assets.push({
+        id: 'external',
+        sha256: digest('external'),
+        kind: 'audio',
+        location: { kind: 'external', path: join(root, 'tts-external.wav') },
+        licenseStatus: 'unconfirmed',
+      });
+      repo.save(work);
+    });
+    const path = join(service.resolveEpisodeDirectory(episode.id), 'linetest.json');
+    const before = readFileSync(path);
+    // 原有图片和外部音频各一项。
+    expect(service.snapshot()?.episodes[0]?.unconfirmedLicenseCount).toBe(2);
+    expect(readFileSync(path)).toEqual(before);
+  });
+
   it('创建课程和两个独立课节，课节移出课程后仍可按标准作品打开', () => {
     const course = service.createCourse(directory, { title: '示例课程', description: '两节内容' });
     expect(course).toMatchObject({

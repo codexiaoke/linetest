@@ -23,7 +23,7 @@ import { currentWork, tone, withMediaWork } from './media-fixtures.js';
 
 it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一次撤销与重做', async () => {
   let file: string | undefined;
-  const chooseAssetFile = vi.fn(async () => file);
+  const chooseRequestFiles = vi.fn(async () => (file ? [file] : []));
   await withMediaWork(
     async (host, directory, root) => {
       await host.dispatch({ type: 'import_asset' });
@@ -34,7 +34,7 @@ it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一�
         'base64',
       );
       writeFileSync(file, bytes);
-      await host.dispatch({ type: 'import_asset', insertAtTick: 300 });
+      await host.dispatch({ type: 'import_asset', filePath: file, insertAtTick: 300 });
       const work = currentWork(host);
       const asset = work.assets[0];
       if (!asset) throw Error('缺少素材');
@@ -56,7 +56,8 @@ it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一�
       expect(readdirSync(join(directory, 'assets')).sort()).toEqual(['captures', 'generated']);
       const duplicate = join(root, 'duplicate.png');
       writeFileSync(duplicate, bytes);
-      await host.dispatch({ type: 'import_asset', filePath: duplicate });
+      file = duplicate;
+      await host.dispatch({ type: 'import_asset' });
       expect(host.getSnapshot().undoCount).toBe(1);
       await host.dispatch({ type: 'undo' });
       expect(currentWork(host).assets).toEqual([]);
@@ -64,9 +65,9 @@ it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一�
       await host.dispatch({ type: 'redo' });
       expect(currentWork(host)).toEqual(work);
       expect(JSON.parse(readFileSync(join(directory, 'linetest.json'), 'utf8'))).toEqual(work);
-      writeFileSync(file, '外部文件已更换');
+      writeFileSync(asset.location.path, '外部文件已更换');
       await expect(host.readAsset(asset.id)).rejects.toThrow('指纹不符');
-      expect(chooseAssetFile).toHaveBeenCalledTimes(2);
+      expect(chooseRequestFiles).toHaveBeenCalledTimes(2);
       await host.dispatch({
         type: 'import_asset',
         filePath: duplicate,
@@ -81,8 +82,24 @@ it('外部图片走选择框，指纹复用同一 ID，登记和落轨共享一�
         currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[0]?.takes[0]?.payload,
       ).toMatchObject({ assetId: asset.id });
     },
-    { chooseAssetFile },
+    { chooseRequestFiles },
   );
+});
+
+it('批量导入跳过缺失、目录和不支持的文件，后面的录音照常入库且不落轨', async () => {
+  await withMediaWork(async (host, _, root) => {
+    const missing = join(root, '已移走.wav');
+    const invalid = join(root, '说明.txt');
+    const valid = join(root, '原声.wav');
+    writeFileSync(invalid, '文本');
+    writeFileSync(valid, tone());
+    await host.dispatch({ type: 'import_asset', filePaths: [missing, root, invalid, valid] });
+    expect(host.getSnapshot().importNotice).toBe('2 个文件格式不支持，1 个文件无法读取');
+    expect(currentWork(host).assets).toMatchObject([{ location: { path: valid } }]);
+    expect(currentWork(host).tracks.every((track) => track.clips.length === 0)).toBe(true);
+    await host.dispatch({ type: 'import_asset', filePaths: [valid] });
+    expect(host.getSnapshot().importNotice).toBeUndefined();
+  });
 });
 
 it('读取归档资产时拒绝指纹匹配的内部软链接与硬链接', async () => {

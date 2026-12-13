@@ -107,7 +107,7 @@ it.skipIf(!testFfmpeg)(
       const archive = join(f.repo.directory, staged.asset.location.path);
       expect(staged.bytes).toBe(first.bytes);
       expect(staged.asset).toMatchObject({
-        licenseStatus: 'licensed',
+        licenseStatus: 'owned',
         sha256: sha256(first.bytes),
         location: {
           kind: 'archived',

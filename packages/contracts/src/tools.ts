@@ -80,6 +80,8 @@ export const ExportPreflightIssueSchema = z.strictObject({
     'outdated_template',
   ]),
   message: z.string(),
+  /** 同类授权提醒只给出可展开的文件名，禁止携带目录。 */
+  fileNames: z.array(z.string().regex(/^[^/\\]+$/)).optional(),
   targetId: IdSchema.optional(),
 });
 /** 导出前统一检查结果；存在 error 时阻止直接提交，warning 仅作显式提醒。 */

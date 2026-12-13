@@ -521,6 +521,8 @@ export const WorkbenchSnapshotSchema = z
     /** 宿主解析后的默认作品库目录（未配置偏好时回退为 ~/Movies/Linetest）。 */
     projectsDirectory: z.string().default(''),
     ffmpegPath: z.string().nullable().default(null),
+    /** 只下发对话框需要的响度偏好，旧预设未记录时推荐开启。 */
+    normalizeLoudness: z.boolean().default(true),
     /** 本机跨作品分析缓存的文件总字节数，尚未统计时省略。 */
     analysisCacheBytes: z.int().nonnegative().optional(),
     // 每次跨课节定位有独立回执，打开设置后返回也不会重复定位。
@@ -528,6 +530,8 @@ export const WorkbenchSnapshotSchema = z
     pendingSeekId: IdSchema.optional(),
     /** 竖屏自动重排留下的待复核条目。 */
     portraitWarnings: z.array(PortraitReflowWarningSchema).default([]),
+    /** 最近一次多选或拖入时跳过的文件数，不含目录和文件名。 */
+    importNotice: z.string().optional(),
     /** 正式登记素材的后台分析进度；旧快照缺省为空。 */
     assetAnalysis: z.record(IdSchema, AssetAnalysisStatusSchema).default({}),
     /** 当前打开作品中各视频素材的 720p 预览代理状态，键为已登记素材 ID。 */
@@ -716,12 +720,19 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('reveal_exported_file'),
     jobId: IdSchema,
   }),
-  z.strictObject({
-    type: z.literal('import_asset'),
-    filePath: IdSchema.optional(),
-    insertAtTick: TickSchema.nonnegative().optional(),
-    trackId: IdSchema.optional(),
-  }),
+  z
+    .strictObject({
+      type: z.literal('import_asset'),
+      filePath: IdSchema.optional(),
+      /** 从文件管理器拖入的一批本地文件，仅入库。 */
+      filePaths: z.array(IdSchema).min(1).optional(),
+      insertAtTick: TickSchema.nonnegative().optional(),
+      trackId: IdSchema.optional(),
+    })
+    .refine(
+      (req) => !req.filePaths || (!req.filePath && req.insertAtTick === undefined && !req.trackId),
+      '批量导入只支持添加到素材库',
+    ),
   /** 完整语音配置由设置页单向提交给主进程，凭据由本机配置保存。 */
   z.strictObject({
     type: z.literal('save_speech_profile'),
@@ -859,6 +870,7 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('refresh_agent_catalog'),
     agent: PreferredAgentSchema.optional(),
   }),
+  z.strictObject({ type: z.literal('set_export_loudness'), enabled: z.boolean() }),
   z.strictObject({ type: z.literal('set_ui_theme'), uiTheme: UiThemeSchema }),
   /** 保存全局托盘、系统通知及更新检查偏好。 */
   z.strictObject({ type: z.literal('set_desktop_prefs'), desktopPrefs: DesktopPrefsSchema }),
@@ -944,6 +956,8 @@ export type VoiceInput = z.infer<typeof VoiceInputSchema>;
 export interface DesktopBridgeApi {
   /** 设置页单次读取随包模型目录；随包文件缺失或损坏时返回 null。 */
   readBuiltinProviderCatalog?(): Promise<BuiltinProviderCatalog | null>;
+  /** 仅能解析系统实际交付的文件，脚本构造的 File 没有本地路径。 */
+  getPathForFile?(file: File): string;
   /** 枚举可单独采集的窗口，权限错误原样传回。 */
   listCaptureWindows?(): Promise<CaptureWindow[]>;
   /** 仅凭登记素材 ID 读取当前作品内的点击和静止区间。 */

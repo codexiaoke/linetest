@@ -276,6 +276,7 @@ function ProjectGallery({
             aria-label="搜索最近项目"
             value={query}
             onChange={(event) => updateQuery(event.target.value)}
+            spellCheck={false}
             placeholder="搜索标题或路径"
           />
         </div>

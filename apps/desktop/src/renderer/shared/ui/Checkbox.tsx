@@ -7,14 +7,18 @@ export function Checkbox({
   name,
   value,
   label,
+  defaultChecked = false,
+  onChange,
   disabled,
 }: {
   name: string;
   value: string;
   label: string;
+  defaultChecked?: boolean;
+  onChange?: (checked: boolean) => void;
   disabled?: boolean;
 }) {
-  const [checked, setChecked] = useState(false);
+  const [checked, setChecked] = useState(defaultChecked);
   return (
     <>
       <button
@@ -22,7 +26,10 @@ export function Checkbox({
         role="checkbox"
         aria-checked={checked}
         disabled={disabled}
-        onClick={() => setChecked(!checked)}
+        onClick={() => {
+          setChecked(!checked);
+          onChange?.(!checked);
+        }}
         className={s.checkbox}
       >
         <span>{checked && <Icon icon={Tick02Icon} size={11} />}</span>

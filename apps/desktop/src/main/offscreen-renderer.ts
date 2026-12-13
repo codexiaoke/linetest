@@ -20,6 +20,11 @@ import type { OffscreenControls, SurfaceSlotDescriptor } from '../offscreen/prot
 import { mediaMime, readAssetBytes } from './asset-ingest.js';
 import { captureEventsForPath } from './capture-events.js';
 import { workPath } from './acp-policy.js';
+import {
+  compositionAudit,
+  compositionSnapshot,
+  type CompositionSource,
+} from './composition-audit.js';
 import { AppConfigStore } from './config-store.js';
 import { loadCompiledCustomScene, transpileCustomSceneSource } from './custom-scene-compiler.js';
 import type { ExportTimingRecorder } from './export-timing.js';
@@ -852,6 +857,7 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
     signal: AbortSignal,
     workDirectory?: string,
     stagedSources?: ReadonlyMap<string, string>,
+    analysis?: CompositionSource,
   ): Promise<ReturnType<typeof PreviewBranches.frames.output.parse>> {
     const aspectRatio = input.aspectRatio ?? work.aspectRatio;
     const portrait = aspectRatio === '9:16';
@@ -881,6 +887,7 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
       ffmpeg,
       stagedSources,
     );
+    const audit = compositionAudit(scenes.prepared, compositionSnapshot(work, analysis));
     const missingSource = Object.entries(scenes.customSceneErrors)[0];
     if (missingSource)
       throw new Error(`自定义画面无法抽帧（${missingSource[0]}）：${missingSource[1]}`);
@@ -894,7 +901,21 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
           issues: InspectionIssues;
         }[] = [];
         for (const frameIndex of input.frameIndices) {
-          const { html, issues } = await scenes.at(frameIndex, 'inspect', rasterizer.callPage);
+          const { frame, html, issues } = await scenes.at(
+            frameIndex,
+            'inspect',
+            rasterizer.callPage,
+          );
+          // 复用已经解码并按真实宽高合成的帧；占位层没有原片内容，不能据此报遮挡。
+          if (audit.enabled) {
+            const missing = new Set(
+              issues.filter((i) => i.kind === 'media_decode_failed').flatMap((i) => i.elementIds),
+            );
+            const visible = missing.size
+              ? { ...frame, layers: frame.layers.filter((l) => !missing.has(l.clipId)) }
+              : frame;
+            issues.push(...audit.inspect(visible, { compositionOnly: true }));
+          }
           const png = await rasterizer.capture(html);
           captured.push({ frameIndex, png, issues });
         }

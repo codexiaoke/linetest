@@ -36,7 +36,7 @@ import {
   SpeechProfileSchema,
   SpeechProfileSummarySchema,
 } from './speech.js';
-import { TransformFitSchema } from './composition.js';
+import { COMPOSITION_ISSUES, TransformFitSchema } from './composition.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
 import {
   AspectRatioSchema,
@@ -96,11 +96,28 @@ const takeProposal = {
 };
 /** 抽帧得到的具体排版问题，供运行时和宿主共用。 */
 export const LayoutIssueSchema = z.strictObject({
-  kind: z.enum(['text_truncated', 'overlap', 'outside_safe_area', 'font_too_small']),
+  kind: z.enum([
+    'text_truncated',
+    'overlap',
+    'outside_safe_area',
+    'font_too_small',
+    ...COMPOSITION_ISSUES,
+  ]),
   elementIds: z.array(IdSchema),
   message: IdSchema,
   region: NormalizedRectSchema.optional(),
 });
+// 只公开最终位置和提示，检测框、缓存路径不进入导演回执。
+const overlayPlacementsResult = z
+  .array(
+    z.strictObject({
+      clipId: IdSchema,
+      placement: IdSchema,
+      mode: z.enum(['auto', 'explicit', 'default']),
+      warnings: z.array(z.string()),
+    }),
+  )
+  .optional();
 const proposedCard = z.strictObject({
   card: ModificationCardSchema.refine(
     (card) =>
@@ -533,6 +550,7 @@ export const SceneBranches = {
     output: z.strictObject({
       stagingPath: StagingScenePathSchema,
       card: proposedCard.shape.card,
+      placements: overlayPlacementsResult,
     }),
   },
   refresh_templates: {
@@ -638,7 +656,10 @@ export const AutoEditBranches = {
       summary: z.string().trim().min(1).max(200),
       ...optionalSupersedes,
     }),
-    output: VlogMontagePreviewSchema.safeExtend({ card: proposedCard.shape.card }),
+    output: VlogMontagePreviewSchema.safeExtend({
+      card: proposedCard.shape.card,
+      placements: overlayPlacementsResult,
+    }),
   },
   portrait_reflow: {
     input: z.strictObject({
@@ -650,6 +671,7 @@ export const AutoEditBranches = {
     output: z.strictObject({
       card: proposedCard.shape.card,
       warningCount: z.int().nonnegative(),
+      compositionWarnings: z.array(z.string()).optional(),
     }),
   },
   silent_pacing: {

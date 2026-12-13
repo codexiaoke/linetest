@@ -25,6 +25,7 @@ export async function inspectFramesTool(
       signal,
       editor.repo.directory,
       preview?.stagedSources,
+      ctx.services.analysis,
     );
     const templateAudit = auditWorkSceneTemplates(
       targetWork,
@@ -69,6 +70,7 @@ export async function inspectStoryboardTool(
         signal,
         editor.repo.directory,
         preview?.stagedSources,
+        ctx.services.analysis,
       );
       signal.throwIfAborted();
       const sheetImage = inspected.contactSheet ?? inspected.frames[0]?.image;

@@ -373,3 +373,19 @@ it.each([
   expect(rows.map((row) => row.text)).toEqual([expect.any(String), '把「海边日落」放进' + label]);
   expect(describeCommands(moves, view)).toHaveLength(2);
 });
+
+it('过滤带内部路径的摘要时保留自动避让说明', () => {
+  expect(
+    cardSummary(
+      {
+        cardId: 'id',
+        summary: 'scenes/.staging/draft.ts（已避开人物）',
+        status: 'pending',
+        commands: [],
+        stagingScenePaths: ['scenes/.staging/draft.ts'],
+        tunableParams: [],
+      },
+      view,
+    ),
+  ).toBe('新建一个画面（已避开人物）');
+});

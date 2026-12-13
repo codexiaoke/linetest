@@ -171,3 +171,9 @@ export function validateOverlayTemplateProps(templateId: OverlayTemplateId, prop
     message: '透明包装模板 ' + templateId + ' 参数校验失败：' + details.join('；'),
   } as const;
 }
+
+/** 从校验契约按声明顺序读取可选位置。无 placement 的全幅装饰不参与自动选位。 */
+export function overlayPlacements(templateId: OverlayTemplateId): readonly string[] {
+  const { shape } = schemas[templateId];
+  return 'placement' in shape ? shape.placement.removeDefault().options : [];
+}

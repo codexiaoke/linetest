@@ -621,3 +621,60 @@ it('排版检查遮蔽感知：完全遮蔽不报、部分遮蔽仍报、透明/
     .map((i) => i.elementIds);
   expect(subOverlaps).toEqual([['principle_main', 'sub-line']]);
 });
+
+it('构图只计算可见交集，同一包装对多层视频的遮挡按类别去重', async () => {
+  const take = (id: string) => clip(id, { kind: 'media', assetId: 'video', stream: 'visual' });
+  const scene = (id: string) =>
+    clip(id, { kind: 'custom_scene', path: `scenes/${id}.ts`, runtime: 'canvas2d', props: {} });
+  const raw = take('raw');
+  const middle = scene('cover');
+  const label = scene('label');
+  const foreground = take('front');
+  const region = { x: 0.45, y: 0.15, width: 0.1, height: 0.12, confidence: 0.9 };
+  const shot = { faces: [region], faceCount: 1, subjects: [], text: [], emptyArea: null };
+  const sources = {
+    'scenes/cover.ts': `
+      export function renderFrame() {}
+      export function measureElements(ctx) {
+        return [{id:"plate",box:{x:0,y:0,width:ctx.width*0.5,height:ctx.height},opaqueBackdrop:true}];
+      }`,
+    'scenes/label.ts': `
+      export function renderFrame() {}
+      export function measureElements(ctx) {
+        return [{id:"note",box:{x:ctx.width*0.4,y:ctx.height*0.15,width:ctx.width*0.1,height:ctx.height*0.12}}];
+      }`,
+  };
+  const inspect = async (layers: (typeof label)[], includeFront = false) => {
+    const work = workFor(track('main', raw), track('overlay', ...layers));
+    const prepared = await prepareWorkScenes(work, timelineFor(work));
+    const frame = evalFrame(prepared, 15, wide, {}, sources);
+    const shots = new Map([['raw', shot]]);
+    if (includeFront) shots.set('front', shot);
+    const hits: number[] = [];
+    const issues = inspectFrameLayout(frame, {
+      clips: new Map(prepared.clips.map((c) => [c.id, c])),
+      shots,
+      compositionOnly: true,
+      measure(id, sample) {
+        if (id === 'label') hits.push(sample.targets.length);
+      },
+    });
+    issues.forEach((i) => LayoutIssueSchema.parse(i));
+    return { hits, messages: issues.map((i) => i.message) };
+  };
+  // 脸跨越画面中线，左半张脸与卡片的交集恰好完全藏在中间底板后。
+  expect(await inspect([middle, label])).toEqual({ hits: [0], messages: [] });
+  const messages = ['「label」挡住了画面里的人脸（F15）'];
+  const translucent = { ...base, opacity: 0.5 };
+  expect(await inspect([{ ...middle, transform: translucent }, label])).toEqual({
+    hits: [1],
+    messages,
+  });
+  expect(await inspect([foreground, label])).toEqual({ hits: [], messages: [] });
+  expect(await inspect([foreground, label], true)).toEqual({ hits: [1], messages });
+  expect(await inspect([{ ...foreground, transform: translucent }, label], true)).toEqual({
+    hits: [2],
+    messages,
+  });
+  expect(await inspect([label, foreground], true)).toEqual({ hits: [], messages: [] });
+});

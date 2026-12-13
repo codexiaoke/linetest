@@ -1,4 +1,5 @@
 import {
+  AUTO_PLACEMENT_NOTE,
   CLICK_ZOOM_ID_PREFIX,
   COLOR_GRADE_PRESETS,
   originalAudioId,
@@ -396,7 +397,10 @@ function mentionsId(text: string, cmd: Command) {
 export function cardSummary(card: Card, view?: ReviewView): string {
   const summary = displayName(card.summary).replace(/模板至运行时 v\d+/g, '画面模板');
   if (summary && !card.commands.some((cmd) => mentionsId(summary, cmd))) return summary;
-  if (card.stagingScenePaths.length === 1) return '新建一个画面';
+  const note = card.summary.endsWith(AUTO_PLACEMENT_NOTE) ? AUTO_PLACEMENT_NOTE : '';
+  if (card.stagingScenePaths.length === 1) return '新建一个画面' + note;
   const rows = describeCommands(card.commands, view);
-  return rows.length > 1 ? `调整作品中的 ${rows.length} 处内容` : (rows[0]?.text ?? '修改作品');
+  return (
+    (rows.length > 1 ? `调整作品中的 ${rows.length} 处内容` : (rows[0]?.text ?? '修改作品')) + note
+  );
 }

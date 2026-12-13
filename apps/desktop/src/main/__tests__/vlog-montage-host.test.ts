@@ -156,7 +156,20 @@ it('无分析可按素材时长预览，有缓存则采用镜头与外部音乐�
 it('导演单卡可试看全部模板与微音效，接受后文件归档、清单有效且同指纹复用', async () => {
   const { dir, repo, editor, propose } = fixture();
   const before = repo.work;
-  const { card, ...summary } = await propose();
+  const { card, placements, ...summary } = await propose();
+  expect(placements).toMatchObject([
+    {
+      mode: 'default',
+      placement: 'center',
+      warnings: [expect.stringContaining('没有可用的构图数据')],
+    },
+    {
+      mode: 'default',
+      placement: 'top_left',
+      warnings: [expect.stringContaining('没有可用的构图数据')],
+    },
+  ]);
+  expect(card.summary).toBe('海边蒙太奇');
   expect(summary).toEqual(previewVlogMontage(before, undefined, options));
   expect(card.status).toBe('pending');
   expect(repo.work).toBe(before);

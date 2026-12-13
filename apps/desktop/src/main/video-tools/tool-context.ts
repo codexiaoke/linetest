@@ -32,6 +32,7 @@ export type DirectorFrameInspector = FrameInspectorPort & {
     ...args: [
       ...Parameters<FrameInspectorPort['inspect']>,
       stagedSources?: ReadonlyMap<string, string>,
+      analysis?: Pick<AssetAnalysisService, 'understanding'>,
     ]
   ): ReturnType<FrameInspectorPort['inspect']>;
 };

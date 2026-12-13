@@ -21,11 +21,16 @@ export const TransformSchema = z.strictObject({
 export const AspectOverridesSchema = z.strictObject({
   '9:16': TransformSchema.partial().optional(),
 });
+/** 宿主给自动选位卡追加的提示，界面回退到动作摘要时也要保留。 */
+export const AUTO_PLACEMENT_NOTE = '（已避开人物）';
+/** 包装压住的原片内容类别，逐帧检查和竖屏重排按类别独立去重。 */
+export const COMPOSITION_ISSUES = ['face_occluded', 'subject_occluded', 'text_occluded'] as const;
 /** 竖屏自动重排后需要人工复核的片段或元素（含主进程帧级排版抽检对齐的遮挡/溢出/字号告警）。 */
 export const PortraitReflowWarningSchema = z.strictObject({
   clipId: IdSchema,
   elementId: IdSchema.optional(),
   reason: z.enum(['overflow', 'small_text', 'cropped_media', 'overlap', 'manual_check']),
+  compositionKind: z.enum(COMPOSITION_ISSUES).optional(),
   message: z.string(),
 });
 /** 定稿可保护整段或其中的语义元素，解锁仅限创作者手动操作。 */

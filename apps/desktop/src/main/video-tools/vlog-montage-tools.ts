@@ -3,7 +3,7 @@ import { proposeVlogMontageCard } from '../vlog-montage-host.js';
 import type { ToolContext } from './tool-context.js';
 
 /** 导演只接收修改卡与无路径的预览摘要，素材与文件均由宿主管理；入参已由 propose_auto_edit 联合契约校验。 */
-export function proposeVlogMontageTool(
+export async function proposeVlogMontageTool(
   ctx: ToolContext,
   input: ReturnType<typeof AutoEditBranches.vlog_montage.input.parse>,
 ) {
@@ -12,6 +12,13 @@ export function proposeVlogMontageTool(
   const options = { ...rest };
   delete (options as { kind?: unknown }).kind;
   return AutoEditBranches.vlog_montage.output.parse(
-    proposeVlogMontageCard(ctx.editor, ctx.services.analysis, options, summary, supersedesCardId),
+    await proposeVlogMontageCard(
+      ctx.editor,
+      ctx.services.analysis,
+      options,
+      summary,
+      supersedesCardId,
+      ctx.request,
+    ),
   );
 }

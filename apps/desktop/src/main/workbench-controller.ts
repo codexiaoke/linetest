@@ -1262,6 +1262,7 @@ export class WorkbenchHostController {
       repo.directory,
       aspectRatios ?? [repo.work.aspectRatio],
       this.shutdown.signal,
+      this.current?.analysis,
     );
   }
   /** 系统只读枚举随工作台退出取消；路径绝不由 renderer 提供。 */

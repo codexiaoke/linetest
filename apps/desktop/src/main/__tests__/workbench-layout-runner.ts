@@ -151,7 +151,7 @@ async function run() {
         const fits=el=>el.scrollWidth<=el.clientWidth+1 && el.clientWidth>0;
         const tag = [...document.querySelectorAll('article span')].find(s=>s.textContent==='视频');
         const duration = tag.nextElementSibling;
-        const badge=q('button[title="14 个镜头 · 2 句"] span');
+        const badge=q('button[title="14 镜头 · 2 句"] span');
         const group=q('[aria-label="筛选素材类型"]');
         const model=q('[aria-label="智能体通道"]');
         const seam=q('[data-transition-id]');

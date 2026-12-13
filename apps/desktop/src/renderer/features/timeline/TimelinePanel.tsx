@@ -17,6 +17,7 @@ import {
 } from '@hugeicons/core-free-icons';
 import {
   promptReferenceLabel,
+  participatesInMix,
   TICKS_PER_SECOND,
   type TrackKind,
   type TickRange,
@@ -540,7 +541,7 @@ export function TimelinePanel({
                     {TRACK_KIND_TITLES[track.kind]}
                     {showIndex ? ' ' + idx : ''}
                   </strong>
-                  {(track.kind === 'voice' || track.kind === 'audio') && (
+                  {participatesInMix(track) && (
                     <TrackAudioControls
                       track={track}
                       audition={audition}

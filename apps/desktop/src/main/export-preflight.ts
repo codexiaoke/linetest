@@ -1,6 +1,7 @@
 import { statSync } from 'node:fs';
 import {
   ExportPreflightSchema,
+  originalAudioId,
   type AspectRatio,
   type CustomSceneRuntime,
   type ExportPreflight,
@@ -55,6 +56,8 @@ export async function runExportPreflight(
       const payload = clip.takes.find((t) => t.id === clip.activeTakeId)?.payload;
       if (!payload) continue;
       if (payload.kind === 'media') activeAssetIds.add(payload.assetId);
+      const voice = originalAudioId(payload);
+      if (voice) activeAssetIds.add(voice);
       if (payload.kind === 'narration' && payload.assetId) activeAssetIds.add(payload.assetId);
       if (payload.kind === 'custom_scene')
         customSceneRuntimes.set(payload.path, payload.runtime ?? 'svg');

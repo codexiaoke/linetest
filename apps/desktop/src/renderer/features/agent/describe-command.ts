@@ -1,5 +1,6 @@
 import {
   COLOR_GRADE_PRESETS,
+  originalAudioId,
   TICKS_PER_SECOND,
   WORK_VISUAL_THEME_PRESETS,
   type EffectSpec,
@@ -109,10 +110,11 @@ export function describeCommand(
   switch (cmd.type) {
     case 'add_clip': {
       const title = displayName(cmd.clip.title, cmd.clip.id);
+      const payload = cmd.clip.takes.find((take) => take.id === cmd.clip.activeTakeId)?.payload;
       return {
         group: '新增片段',
         tone: 'add',
-        text: `在${destination(cmd.trackId)} ${reviewTime(cmd.clip.range.startTick)} 加入${title ? '「' + title + '」' : '新片段'}`,
+        text: `在${destination(cmd.trackId)} ${reviewTime(cmd.clip.range.startTick)} 加入${title ? '「' + title + '」' : '新片段'}${originalAudioId(payload) ? '（含原声）' : ''}`,
       };
     }
     case 'remove_clip':
@@ -143,10 +145,16 @@ export function describeCommand(
       return describeNewVersion(cmd, name, time, false);
     case 'switch_take':
     case 'remove_take': {
-      const label = displayName(clip?.takes.find((t) => t.id === cmd.takeId)?.label, cmd.takeId);
+      const take = clip?.takes.find((t) => t.id === cmd.takeId);
+      const label = displayName(take?.label, cmd.takeId);
       const version = label ? `「${label}」` : '指定版本';
       return cmd.type === 'switch_take'
-        ? { group: '切换版本', tone: 'accent', detail: time, text: `把${name}换成${version}` }
+        ? {
+            group: '切换版本',
+            tone: 'accent',
+            detail: time,
+            text: `把${name}换成${version}${originalAudioId(take?.payload) ? '（含原声）' : ''}`,
+          }
         : { group: '删除版本', tone: 'remove', detail: time, text: `删除${name}的${version}` };
     }
     case 'set_anchor':
@@ -265,7 +273,9 @@ function describeNewVersion(
   return {
     group: adopted ? '换新版本' : '新增版本',
     tone: adopted ? 'accent' : 'add',
-    text: adopted ? `给${name}做了一个新版本并换上` : `给${name}做一个新版本`,
+    text:
+      (adopted ? `给${name}做了一个新版本并换上` : `给${name}做一个新版本`) +
+      (originalAudioId(cmd.take.payload) ? '（含原声）' : ''),
     detail: [time, displayName(cmd.take.label, cmd.take.id)].filter(Boolean).join(' · '),
   };
 }

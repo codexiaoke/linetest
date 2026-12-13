@@ -10,7 +10,7 @@ import { VlogMontageOptionsSchema, VlogMontagePreviewSchema } from './vlog-monta
 import { RecognitionEngineSchema, RecognitionWordSchema } from './recognition.js';
 import { CaptureClickSchema } from './capture.js';
 import { FrameImageSchema, UserRequestFields } from './acp.js';
-import { EditProposalSchema, ModificationCardSchema } from './commands.js';
+import { TimelineEditInputSchema, ModificationCardSchema } from './commands.js';
 import { ExportPresetSchema } from './config.js';
 import {
   ClipSchema,
@@ -145,6 +145,11 @@ export const SceneSource = {
   input: z.strictObject({ path: customSceneSourcePath }),
   output: z.strictObject({ path: customSceneSourcePath, source: z.string() }),
 };
+const originalAudio = z.enum(['on', 'off', 'none']).optional();
+const originalAudioWarnings = z
+  .array(z.strictObject({ assetId: IdSchema, message: z.string() }))
+  .optional();
+
 /** 片段及当前采用候选的详情。 */
 export const ClipDetails = {
   input: z.strictObject({
@@ -153,7 +158,7 @@ export const ClipDetails = {
     includeWords: z.boolean().default(false),
   }),
   output: z.strictObject({
-    clip: ClipSchema,
+    clip: ClipSchema.safeExtend({ originalAudio }),
     clicks: z.array(CaptureClickSchema),
     otherTakes: z
       .array(z.strictObject({ id: IdSchema, label: z.string(), kind: z.string() }))
@@ -675,6 +680,11 @@ export const AutoEditBranches = {
                 kind: z.literal('primitive'),
                 scene: PrimitiveSceneSchema,
               }),
+              z.strictObject({
+                kind: z.literal('media'),
+                assetId: IdSchema,
+                sourceRange: TickRangeSchema.optional(),
+              }),
             ]),
           }),
         )
@@ -689,6 +699,7 @@ export const AutoEditBranches = {
       packId: DirectorPackIdSchema,
       card: proposedCard.shape.card,
       createdMainClipIds: z.array(IdSchema),
+      originalAudioWarnings,
       createdVoiceClipIds: z.array(IdSchema),
       totalDurationTicks: TickSchema.positive(),
       stagingScenePaths: z.array(StagingScenePathSchema),
@@ -707,6 +718,7 @@ export const MediaBranches = {
     output: z.strictObject({
       assetId: IdSchema,
       kind: AssetRecordSchema.shape.kind,
+      originalAudioWarnings,
       path: z.string(),
       durationTicks: TickSchema.positive().optional(),
       deduplicated: z.boolean(),
@@ -859,6 +871,7 @@ export const VideoToolSchemas = {
                 locked: z.boolean(),
                 kind: z.enum(['media', 'primitive_scene', 'custom_scene', 'narration']).optional(),
                 activeTakeLabel: z.string().optional(),
+                originalAudio,
                 takeCount: z.int().nonnegative().optional(),
                 preview: z.string().optional(),
               }),
@@ -991,8 +1004,8 @@ export const VideoToolSchemas = {
   propose_timeline_edit: {
     description:
       '用结构化命令修改时间轴：片段增删移裁拆、轨道、候选、挂靠、位置、特效、转场、成片主题、混音和读音词典，生成待审修改卡。',
-    input: EditProposalSchema.safeExtend(optionalSupersedes),
-    output: proposedCard,
+    input: TimelineEditInputSchema.safeExtend(optionalSupersedes),
+    output: proposedCard.extend({ originalAudioWarnings }),
   },
   propose_scene: {
     description:

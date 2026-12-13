@@ -17,10 +17,11 @@ import { availableAudioTrack } from '../audio-track-planning.js';
 import { synthesizeBgmPreset } from '../bgm-synth.js';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { buildSceneTemplate } from '../scene-templates.js';
+import { proposeMediaEdit } from './video-original-audio.js';
 import { discardUnownedStagingFiles, nextStagingPath, type ToolContext } from './tool-context.js';
 
 /** 按导演风格套件把分镜脚本展开为主画、旁白、转场与可选底乐的单张修改卡。 */
-export function proposeStoryboardDraftTool(
+export async function proposeStoryboardDraftTool(
   ctx: ToolContext,
   p: ReturnType<typeof AutoEditBranches.storyboard_draft.input.parse>,
 ) {
@@ -127,6 +128,11 @@ export function proposeStoryboardDraftTool(
           templateId: meta.id,
           props: defaultProps,
         };
+      } else if (scene.visual.kind === 'media') {
+        const { assetId, sourceRange } = scene.visual;
+        if (!work.assets.some((a) => a.id === assetId && a.kind === 'video'))
+          throw new Error('请选择作品内已登记的视频素材');
+        payload = { kind: 'media', stream: 'visual', assetId, sourceRange };
       } else {
         payload = scene.visual.scene;
       }
@@ -259,16 +265,15 @@ export function proposeStoryboardDraftTool(
       });
     }
 
-    const card = editor.propose(
+    const placement = await proposeMediaEdit(
+      ctx,
       EditProposalSchema.parse({ summary: p.summary, commands, stagingScenePaths }),
-      {
-        ...(audioDrafts.size ? { audioDrafts } : {}),
-        supersedesCardId: p.supersedesCardId,
-      },
+      p.supersedesCardId,
+      audioDrafts,
     );
     return AutoEditBranches.storyboard_draft.output.parse({
       packId: p.packId,
-      card,
+      ...placement,
       createdMainClipIds,
       createdVoiceClipIds,
       totalDurationTicks: cursor,

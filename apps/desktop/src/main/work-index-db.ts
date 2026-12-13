@@ -48,16 +48,24 @@ export function cardAudioIds({ commands }: Pick<EditProposal, 'commands'>) {
           : command.type === 'add_take'
             ? [command.take]
             : [];
-      return takes.flatMap(({ payload }) =>
-        (payload.kind === 'media' || payload.kind === 'narration') &&
-        payload.assetId &&
-        pendingAudioPath(payload.assetId)
-          ? [payload.assetId]
-          : [],
-      );
+      return takes.flatMap(({ payload }) => {
+        if (payload.kind !== 'media' && payload.kind !== 'narration') return [];
+        const ids = payload.assetId ? [payload.assetId] : [];
+        if (payload.kind === 'media' && payload.sourceAudio?.mode === 'on')
+          ids.push(payload.sourceAudio.assetId);
+        return ids.filter(pendingAudioPath);
+      });
     }),
   );
 }
+
+/** 原片和抽取结果的指纹同时固化，防止审阅期间换源后把旧声音配给新画面。 */
+const videoVoiceSchema = z.strictObject({
+  videoId: z.string(),
+  videoSha256: z.hash('sha256'),
+  voice: AssetRecordSchema,
+});
+export type VideoVoice = z.infer<typeof videoVoiceSchema>;
 
 const cardConditionsSchema = z.strictObject({
   narration: z
@@ -87,11 +95,9 @@ const cardConditionsSchema = z.strictObject({
     .strictObject({ clipId: z.string(), range: TickRangeSchema, takeId: z.string() })
     .optional(),
   /** 固化制卡时的视频指纹和原声登记；重开作品仍可核对来源、重新检查两轨空位。 */
-  talkingHead: z
-    .strictObject({
-      videoId: z.string(),
-      videoSha256: z.hash('sha256'),
-      voice: AssetRecordSchema,
+  videoVoices: z.array(videoVoiceSchema).optional(),
+  talkingHead: videoVoiceSchema
+    .extend({
       // 旧追加卡没有基线；损坏的替换卡仍可读取、撤回，由审阅入口拒绝应用。
       replacementHash: z.hash('sha256').optional().catch(undefined),
     })
@@ -225,6 +231,8 @@ export class WorkIndexDb {
           for (const { payload } of clip.takes) {
             if ((payload.kind === 'media' || payload.kind === 'narration') && payload.assetId)
               ref.run(payload.assetId, clip.id);
+            if (payload.kind === 'media' && payload.sourceAudio?.mode === 'on')
+              ref.run(payload.sourceAudio.assetId, clip.id);
           }
           for (const entry of clip.provenance) {
             const source = entry.source;

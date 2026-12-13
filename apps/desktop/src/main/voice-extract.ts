@@ -32,6 +32,13 @@ export const MAX_VOICE_BYTES = 512 * 1024 * 1024;
 
 type WorkAssets = Pick<WorkDocument, 'assets'>;
 
+/** 无音轨是正常素材状态，放置时与音频解码失败分开回报。 */
+export class VideoWithoutAudioError extends Error {
+  constructor() {
+    super('该视频素材没有音轨，无法抽取原声');
+  }
+}
+
 /** 只接受作品内登记的视频 ID。FFmpeg 直接读原件，读取前后由媒体会话核验身份。
  * 输出为独占临时目录中的 PCM16 WAV；子进程随 signal 终止并退出后，统一回收临时文件。 */
 export async function extractVideoVoice(
@@ -65,8 +72,7 @@ export async function extractVideoVoice(
         });
         if (result.exitCode === 0) return;
         const log = result.stderrHead + '\n' + result.stderrTail;
-        if (/^Stream map .* matches no streams/m.test(log))
-          throw new Error('该视频素材没有音轨，无法抽取原声');
+        if (/^Stream map .* matches no streams/m.test(log)) throw new VideoWithoutAudioError();
         throw (
           detectUnsupportedCodecError(log, 'audio') ??
           new MediaAnalysisError('FFMPEG_FAILED', '视频原声音轨解码失败')

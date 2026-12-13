@@ -22,6 +22,7 @@ import {
   type EditProposal,
   type ModificationCard,
   type TickRange,
+  type Take,
   type WorkCommand,
   type WorkDocument,
 } from '@linetest/contracts';
@@ -36,7 +37,7 @@ import {
   draftNarrationTargets,
   readNarrationDraft,
 } from './tts-service.js';
-import { MAX_VOICE_BYTES, prepareVoiceExtract } from './voice-extract.js';
+import { MAX_VOICE_BYTES, prepareVoiceExtract, VOICE_EXTRACT_PREFIX } from './voice-extract.js';
 import { narrationPcm } from './wav.js';
 import {
   audioPackageDraftId,
@@ -45,6 +46,7 @@ import {
   pendingAudioPath,
   voiceExtractDraftId,
   type CardConditions,
+  type VideoVoice,
 } from './work-index-db.js';
 import { WorkRepository } from './work-repository.js';
 
@@ -385,24 +387,57 @@ export class WorkEditor {
     return this.readExtractFile(path, id.slice(-64));
   }
 
-  /** 待审原声仅在内存清单登记草稿。接受时用最新归档登记去重，改写所有同步旁白的素材引用。 */
-  private prepareTalkingHead(
+  /** 跨卡复用已经抽过的原声。待审文件只在宿主内核验后复制给独立的新卡，不共享草稿 ID。 */
+  reusableVideoVoice(video: AssetRecord) {
+    const { work, index } = this.repo;
+    for (const track of work.tracks) {
+      for (const clip of track.clips) {
+        for (const { payload } of clip.takes) {
+          if (
+            payload.kind !== 'media' ||
+            payload.assetId !== video.id ||
+            payload.sourceAudio?.mode !== 'on'
+          )
+            continue;
+          const { assetId } = payload.sourceAudio;
+          const asset = work.assets.find((a) => a.id === assetId);
+          if (asset) return { asset };
+        }
+      }
+    }
+    for (const card of index.pendingCards()) {
+      const conditions = index.cardConditions(card.cardId);
+      const match =
+        conditions?.videoVoices?.find((v) => v.videoSha256 === video.sha256) ??
+        conditions?.talkingHead;
+      if (match?.videoSha256 !== video.sha256) continue;
+      const asset = work.assets.find((a) => a.sha256 === match.voice.sha256);
+      if (asset?.kind === 'audio' && asset.location.kind === 'archived') return { asset };
+      const path = pendingAudioPath(match.voice.id);
+      if (
+        path &&
+        voiceExtractDraftId.test(match.voice.id) &&
+        cardAudioIds(card).has(match.voice.id)
+      )
+        return { asset: match.voice, bytes: this.readExtractFile(path, match.voice.sha256) };
+    }
+  }
+
+  /** 口播和普通视频共用同一套暂存与转正检查。只有接受时才读取待写入的原声。 */
+  private resolveVideoVoice(
     work: WorkDocument,
-    proposal: EditProposal,
-    cut: NonNullable<CardConditions['talkingHead']>,
+    cut: VideoVoice,
     accepting: boolean,
+    staged: Map<string, Buffer>,
   ) {
     const video = work.assets.find((a) => a.id === cut.videoId);
     if (video?.kind !== 'video' || video.sha256 !== cut.videoSha256)
       throw new Error('口播视频登记已变化，请重新生成精剪卡');
     const draft = cut.voice;
-    const clips = new Set(
-      proposal.commands.flatMap((c) => (c.type === 'add_clip' ? [c.clip.id] : [])),
-    );
-    const staged = new Map<string, Buffer>();
     let asset = work.assets.find((a) => a.sha256 === draft.sha256);
     if (asset && (asset.kind !== 'audio' || asset.location.kind !== 'archived'))
       throw new Error('原声归档登记已变化');
+    if (asset && staged.has(asset.id)) return asset;
     const pending = voiceExtractDraftId.test(draft.id) && pendingAudioPath(draft.id);
     if (accepting && pending) {
       const bytes = this.readExtractFile(pending, draft.sha256);
@@ -417,8 +452,23 @@ export class WorkEditor {
     }
     if (!asset && !pending) throw new Error('原声归档已移除，请重新生成精剪卡');
     if (!asset) asset = draft;
-    const voice = asset;
-    if (accepting && !staged.size) this.readExtractFile(voice.location.path, voice.sha256);
+    if (accepting && !staged.has(asset.id)) this.readExtractFile(asset.location.path, asset.sha256);
+    return asset;
+  }
+
+  /** 接受时用最新归档登记去重，改写所有同步旁白的素材引用。 */
+  private prepareTalkingHead(
+    work: WorkDocument,
+    proposal: EditProposal,
+    cut: NonNullable<CardConditions['talkingHead']>,
+    accepting: boolean,
+  ) {
+    const clips = new Set(
+      proposal.commands.flatMap((c) => (c.type === 'add_clip' ? [c.clip.id] : [])),
+    );
+    const staged = new Map<string, Buffer>();
+    const draft = cut.voice;
+    const voice = this.resolveVideoVoice(work, cut, accepting, staged);
     const commands = proposal.commands.map((command) => {
       if (command.type === 'set_visual_theme')
         return {
@@ -457,18 +507,40 @@ export class WorkEditor {
       return this.prepareTalkingHead(work, proposal, conditions.talkingHead, accepting);
     const clips = new Set<string>();
     const staged = new Map<string, Buffer>();
-    if (![...cardAudioIds(proposal)].some((id) => audioPackageDraftId.test(id)))
+    if (
+      !conditions.videoVoices &&
+      ![...cardAudioIds(proposal)].some((id) => audioPackageDraftId.test(id))
+    )
       return { work, proposal, clips, staged };
     const assets = [...work.assets];
+    // 分镜卡可同时引用多个视频、底乐。先投影原声，再在同一份登记表中处理底乐。
+    const voices = new Map<string, { draftId: string; assetId: string }>();
+    for (const source of conditions.videoVoices ?? []) {
+      const voice = this.resolveVideoVoice({ ...work, assets }, source, accepting, staged);
+      if (!assets.includes(voice)) assets.push(voice);
+      voices.set(source.videoId, { draftId: source.voice.id, assetId: voice.id });
+    }
+    const bindVoice = (take: Take): Take => {
+      const { payload } = take;
+      if (payload.kind !== 'media' || payload.sourceAudio?.mode !== 'on') return take;
+      const voice = voices.get(payload.assetId);
+      if (!voice || voice.draftId !== payload.sourceAudio.assetId)
+        throw new Error('原声与视频不匹配');
+      return {
+        ...take,
+        payload: { ...payload, sourceAudio: { mode: 'on', assetId: voice.assetId } },
+      };
+    };
     const ids = new Map<string, string>();
     const commands = proposal.commands.map((command) => {
+      if (command.type === 'add_take') return { ...command, take: bindVoice(command.take) };
       if (command.type !== 'add_clip') return command;
       const takes = command.clip.takes.map((take) => {
         if (take.payload.kind !== 'media') return take;
         const draftId = take.payload.assetId;
         const digest = audioPackageDraftId.exec(draftId)?.[1];
         const path = pendingAudioPath(draftId);
-        if (!digest || !path) return take;
+        if (!digest || !path) return bindVoice(take);
         clips.add(command.clip.id);
         let assetId = ids.get(draftId);
         if (!assetId) {
@@ -502,7 +574,7 @@ export class WorkEditor {
       return { ...command, clip: { ...command.clip, takes } };
     });
     return {
-      work: staged.size ? { ...work, assets } : work,
+      work: assets.length !== work.assets.length ? { ...work, assets } : work,
       proposal: { ...proposal, commands },
       clips,
       staged,
@@ -588,6 +660,7 @@ export class WorkEditor {
       audioDrafts = new Map<string, Buffer>(),
       narrationClipIds,
       talkingHead,
+      videoVoices,
       htmlTarget,
       exclusiveMainClipId,
       supersedesCardId,
@@ -596,6 +669,7 @@ export class WorkEditor {
       audioDrafts?: ReadonlyMap<string, Buffer>;
       narrationClipIds?: readonly string[];
       talkingHead?: CardConditions['talkingHead'];
+      videoVoices?: VideoVoice[];
       htmlTarget?: CardConditions['htmlTarget'];
       exclusiveMainClipId?: string;
       supersedesCardId?: string | undefined;
@@ -661,7 +735,12 @@ export class WorkEditor {
         createFileAtomic(workPath(this.repo.directory, path), bytes);
         created.push(path);
       }
-      const conditions: CardConditions = { exclusiveMainClipId, talkingHead, htmlTarget };
+      const conditions: CardConditions = {
+        exclusiveMainClipId,
+        talkingHead,
+        videoVoices,
+        htmlTarget,
+      };
       if (talkingHead && input.commands.some((c) => c.type === 'remove_clip')) {
         conditions.talkingHead = {
           ...talkingHead,
@@ -712,6 +791,7 @@ export class WorkEditor {
           conditions.narration !== undefined ||
           !!exclusiveMainClipId ||
           !!talkingHead ||
+          !!videoVoices ||
           !!htmlTarget;
         const extraMessages = updatedOldMessage ? [updatedOldMessage] : [];
         if (!card.stagingScenePaths.length) {
@@ -878,15 +958,24 @@ export class WorkEditor {
       if (card.status === 'withdrawn') throw new Error('修改卡已撤回，无法审阅');
       throw new Error('修改卡已审阅');
     }
-    const tuned = this.domain.tune(this.repo.work, card, param, value);
+    const conditions = this.repo.index.cardConditions(id) ?? {};
+    // 调参仍以原卡为准，保留其草稿标识。仅在校验时投影本卡已经持有的原声。
+    const projected = conditions.videoVoices
+      ? this.prepareAudio(this.repo.work, proposalOf(card), conditions).work
+      : this.repo.work;
+    const tuned = this.domain.tune(projected, card, param, value);
     // 文件归属是宿主审批的边界，调参不得转移候选文件所有权。
     if (JSON.stringify(tuned.stagingScenePaths) !== JSON.stringify(card.stagingScenePaths))
       throw new Error('调参不能更换暂存候选');
+    const owned = new Set(conditions.videoVoices?.map(({ voice }) => voice.id));
     if (
-      [...cardAudioIds(tuned)].some((id) => !this.repo.work.assets.some((asset) => asset.id === id))
+      [...cardAudioIds(tuned)].some(
+        (id) => !owned.has(id) && !this.repo.work.assets.some((asset) => asset.id === id),
+      )
     )
       throw new Error('调参不能引用暂存音频');
-    const status = this.domain.propose(this.repo.work, proposalOf(tuned)).status;
+    const audio = this.prepareAudio(this.repo.work, proposalOf(tuned), conditions);
+    const status = this.domain.propose(audio.work, audio.proposal).status;
     if (status === 'blocked_by_lock' && this.previewId === id) this.previewId = undefined;
     this.log.replace(this.log.withCard(message, { ...tuned, status }));
   }
@@ -949,7 +1038,8 @@ export class WorkEditor {
         next.assets = next.assets.map((asset) => {
           const bytes = audio.staged.get(asset.id);
           if (!bytes) return asset;
-          const path = conditions.talkingHead
+          const isVoice = asset.location.path.startsWith(VOICE_EXTRACT_PREFIX);
+          const path = isVoice
             ? asset.location.path
             : `assets/generated/audio-package-${asset.sha256}.wav`;
           const full = workPath(this.repo.directory, path);
@@ -957,7 +1047,7 @@ export class WorkEditor {
           if (!stat) {
             createFileAtomic(full, bytes);
             archives.push(path);
-          } else if (conditions.talkingHead) {
+          } else if (isVoice) {
             this.readExtractFile(path, asset.sha256);
           } else if (
             !stat.isFile() ||
@@ -971,7 +1061,9 @@ export class WorkEditor {
       }
       this.edit(WorkDocumentSchema.parse(next), {
         ...card,
-        ...(conditions.talkingHead && { commands: audio.proposal.commands }),
+        ...((conditions.talkingHead || conditions.videoVoices) && {
+          commands: audio.proposal.commands,
+        }),
         status: 'accepted',
       });
     } catch (error) {

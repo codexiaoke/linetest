@@ -1,7 +1,12 @@
 import { useMemo } from 'react';
-import { Link04Icon, LockIcon, SquareUnlock02Icon } from '@hugeicons/core-free-icons';
+import {
+  Link04Icon,
+  LockIcon,
+  SquareUnlock02Icon,
+  VolumeHighIcon,
+} from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../shared/ui';
-import { TICKS_PER_SECOND, type AssetRecord } from '@linetest/contracts';
+import { originalAudioId, TICKS_PER_SECOND, type AssetRecord } from '@linetest/contracts';
 import { type ClipView, type Timing, activeTake, markers } from '../../shared/model';
 import { useClipWaveform } from './useClipWaveform';
 import s from './ClipStrip.module.css';
@@ -130,6 +135,11 @@ export function ClipStrip({
           {locked && (
             <span className={s.lock} title={clip.locks.locked ? '片段已定稿' : '元素已定稿'}>
               <Icon icon={LockIcon} size={11} />
+            </span>
+          )}
+          {originalAudioId(payload) && (
+            <span role="img" aria-label="原声">
+              <Icon icon={VolumeHighIcon} size={12} />
             </span>
           )}
           <b>{clip.title || clip.id}</b>

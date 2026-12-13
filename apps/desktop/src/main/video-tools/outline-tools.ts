@@ -1,5 +1,10 @@
 import type { VideoToolInput } from '@linetest/contracts';
-import { AssetInventory, VideoToolSchemas, type ClipPayload } from '@linetest/contracts';
+import {
+  AssetInventory,
+  VideoToolSchemas,
+  originalAudioId,
+  type ClipPayload,
+} from '@linetest/contracts';
 import { captureEventsForPath } from '../capture-events.js';
 import { builtInDirectorSkills } from '../skills-loader.js';
 import { readSceneSource } from './scene-source-reader.js';
@@ -24,6 +29,13 @@ function clipOutlinePreview(payload: ClipPayload | undefined): string | undefine
   }
 }
 
+/** 报告采用候选的原声播放状态，不把因播放方式静音的原声误报为可播放。 */
+function videoSound(payload: ClipPayload | undefined, isVideo: boolean) {
+  if (!isVideo || payload?.kind !== 'media') return {};
+  if (!payload.sourceAudio) return { originalAudio: 'none' };
+  return { originalAudio: originalAudioId(payload) ? 'on' : 'off' };
+}
+
 /** 从当前作品宿主的技能快照按需读取。 */
 export function readSkillTool(ctx: ToolContext, input: VideoToolInput<'read_skill'>) {
   const { name, file } = input;
@@ -36,6 +48,7 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
   const { includeAssets } = input;
   const { clips } = editor.domain.resolve(work);
   const resolved = new Map(clips.map((c) => [c.clipId, c.range]));
+  const videos = new Set(work.assets.filter((a) => a.kind === 'video').map((a) => a.id));
   const annotations = work.annotations
     .filter(({ status }) => status === 'open')
     .sort((a, b) => a.atTick - b.atTick);
@@ -75,6 +88,8 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
           range: resolved.get(c.id) ?? c.range,
           locked: c.locks.locked,
           ...(active ? { kind: active.payload.kind, activeTakeLabel: active.label } : {}),
+          ...(active?.payload.kind === 'media' &&
+            videoSound(active.payload, videos.has(active.payload.assetId))),
           takeCount: c.takes.length,
           ...(preview ? { preview } : {}),
         };
@@ -150,7 +165,7 @@ export async function inspectClipTool(ctx: ToolContext, query: VideoToolInput<'i
         .filter((t) => t.id !== rawClip.activeTakeId)
         .map((t) => ({ id: t.id, label: t.label, kind: t.payload.kind }));
   return VideoToolSchemas.inspect_clip.output.parse({
-    clip: { ...rawClip, takes },
+    clip: { ...rawClip, takes, ...videoSound(active, asset?.kind === 'video') },
     ...(includeProvenance && {
       provenance: editor.repo.index.queryProvenance({ clipId, source }).matches,
     }),

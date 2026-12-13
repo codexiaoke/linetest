@@ -214,7 +214,7 @@ export const ProjectedWorkSchema = z
     const trackByClip = new Map(
       work.tracks.flatMap((track) => track.clips.map((clip) => [clip.id, track.id] as const)),
     );
-    const assets = new Set(work.assets.map((asset) => asset.id));
+    const assets = new Map(work.assets.map((asset) => [asset.id, asset]));
     if (new Set(work.assets.map((asset) => asset.sha256)).size !== work.assets.length)
       ctx.addIssue({ code: 'custom', path: ['assets'], message: '重复的素材指纹' });
     for (const transition of work.transitions) {
@@ -244,6 +244,15 @@ export const ProjectedWorkSchema = z
           !assets.has(payload.assetId)
         )
           ctx.addIssue({ code: 'custom', path: ['assets'], message: '候选引用了未登记素材' });
+        // 素材类型只能在作品边界确认，未采用候选也必须能随时安全切换。
+        if (payload.kind !== 'media' || !payload.sourceAudio) continue;
+        if (assets.get(payload.assetId)?.kind !== 'video')
+          ctx.addIssue({ code: 'custom', path: ['tracks'], message: '只有视频素材可以设置原声' });
+        if (payload.sourceAudio.mode === 'on') {
+          const voice = assets.get(payload.sourceAudio.assetId);
+          if (voice?.kind !== 'audio' || voice.location.kind !== 'archived')
+            ctx.addIssue({ code: 'custom', path: ['assets'], message: '原声必须引用已归档音频' });
+        }
       }
     }
   });

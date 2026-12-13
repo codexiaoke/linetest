@@ -14,14 +14,25 @@ export interface Recording {
 export async function recordMicrophone(
   signal: AbortSignal,
   finish: (recording: Recording | undefined) => void,
+  options?: {
+    sampleRate: number;
+    maxSeconds: number;
+    onLevel: (seconds: number, level: number) => void;
+  },
 ) {
-  const context = new AudioContext();
+  signal.throwIfAborted();
+  const context = new AudioContext(options && { sampleRate: options.sampleRate });
+  const limit = options
+    ? Math.min(MAX_SAMPLES, context.sampleRate * options.maxSeconds)
+    : MAX_SAMPLES;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
   let stream: MediaStream | undefined;
   let source: MediaStreamAudioSourceNode | undefined;
   let processor: ScriptProcessorNode | undefined;
   const chunks: Float32Array[] = [];
   let count = 0;
   function release() {
+    clearTimeout(timeout);
     signal.removeEventListener('abort', release);
     if (processor) {
       processor.onaudioprocess = null;
@@ -31,7 +42,7 @@ export async function recordMicrophone(
     stream?.getTracks().forEach((track) => track.stop());
     void context.close().catch(() => undefined);
   }
-  function stop() {
+  function stop(capped = false) {
     if (signal.aborted || !processor) return;
     release();
     processor = undefined;
@@ -40,7 +51,7 @@ export async function recordMicrophone(
         ? {
             bytes: encodeFloat32MonoToWav(chunks, context.sampleRate),
             seconds: count / context.sampleRate,
-            capped: count === MAX_SAMPLES,
+            capped,
           }
         : undefined,
     );
@@ -55,18 +66,25 @@ export async function recordMicrophone(
       signal.throwIfAborted();
     }
     source = context.createMediaStreamSource(stream);
-    processor = context.createScriptProcessor(4096, 1, 1);
+    processor = context.createScriptProcessor(options ? 1024 : 4096, 1, 1);
     // 只复制输入，不写输出，避免麦克风回授。
     processor.onaudioprocess = (event) => {
       if (signal.aborted || !processor) return;
-      const samples = event.inputBuffer.getChannelData(0).subarray(0, MAX_SAMPLES - count);
+      const samples = event.inputBuffer.getChannelData(0).subarray(0, limit - count);
       chunks.push(new Float32Array(samples));
       count += samples.length;
-      if (count === MAX_SAMPLES) stop();
+      if (options) {
+        let peak = 0;
+        for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+        options.onLevel(count / context.sampleRate, Math.sqrt(peak));
+      }
+      if (count === limit) stop(true);
     };
     source.connect(processor);
     processor.connect(context.destination);
-    return stop;
+    // 即使设备停止提供采样，语音指令也不能无限占用麦克风。
+    if (options) timeout = setTimeout(() => stop(true), options.maxSeconds * 1000);
+    return () => stop();
   } catch (error) {
     if (!signal.aborted) release();
     throw error;

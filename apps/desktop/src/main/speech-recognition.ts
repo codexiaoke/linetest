@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -20,6 +21,7 @@ import { McpSpeechClient, parseArgsString } from './mcp-speech-client.js';
 import { OPENAI_SPEECH_PLUGIN_ID, type PluginHost } from './plugin-host.js';
 import { recognitionPrivacy } from './speech-recognition-config.js';
 import { prepareRecognitionWav, type RecognitionAudioInput } from './speech-recognition-wav.js';
+import { withVoiceWav } from './voice-input.js';
 
 type McpConfig = Extract<SpeechRecognitionConfig, { driver: 'mcp' }>;
 /** 生产识别使用实际转码时长和至少 300 秒的调用预算；测试可替换转码与最小预算。 */
@@ -30,8 +32,10 @@ export interface SpeechRecognitionDependencies {
 
 /** 宿主持有插件宿主和识别服务，保存配置及关闭应用时通知服务释放在途请求。 */
 interface ServiceOptions {
-  config: () => Pick<AppConfig, 'speechRecognition'> & { ffmpegPath?: string | undefined };
-  pluginHost: Pick<PluginHost, 'alignAudio' | 'summaries' | 'redactSecrets'>;
+  config: () => Pick<AppConfig, 'speechRecognition' | 'voiceCloudConsent'> & {
+    ffmpegPath?: string | undefined;
+  };
+  pluginHost: Pick<PluginHost, 'alignAudio' | 'speechEndpoint' | 'summaries' | 'redactSecrets'>;
   shutdown: AbortSignal;
   onStateChange?: () => void;
   dependencies?: SpeechRecognitionDependencies;
@@ -87,10 +91,20 @@ export class SpeechRecognitionService {
     const config = this.options.config().speechRecognition;
     const cloud = this.cloudPlugin(plugins);
     const openaiPluginConfigured = Boolean(cloud?.configured);
+    const endpoint = this.options.pluginHost.speechEndpoint();
+    const endpointId = endpoint && createHash('sha256').update(endpoint.href).digest('hex');
     const { redact, publicArgs, hasSecret } = this.privacy(config);
     return SpeechRecognitionSummarySchema.parse({
       driver: config.driver,
       openaiPluginConfigured,
+      ...(endpoint &&
+        endpointId && {
+          voiceCloud: {
+            origin: endpoint.origin,
+            endpointId,
+            allowed: this.options.config().voiceCloudConsent === endpointId,
+          },
+        }),
       testState: this.testState,
       configured:
         config.driver === 'mcp'
@@ -176,7 +190,15 @@ export class SpeechRecognitionService {
 
   /** 按当前驱动转写，返回以音频开头为零点的整数 ticks；无作品时省略热词。 */
   async transcribe(
-    audio: RecognitionAudioInput,
+    audio:
+      | RecognitionAudioInput
+      | {
+          kind: 'voice';
+          configDir: string;
+          bytes: Uint8Array;
+          durationTicks: number;
+          local: boolean;
+        },
     options: {
       language?: SpeechRecognitionLanguage;
       pronunciationDict?: readonly PronunciationRule[] | undefined;
@@ -190,14 +212,18 @@ export class SpeechRecognitionService {
     const { redact } = this.privacy(config);
     try {
       active.throwIfAborted();
-      if (config.driver === 'openai_plugin') {
+      if (audio.kind === 'voice' && audio.local && config.driver !== 'mcp')
+        throw new Error('本地识别服务已更换，请重新录音');
+      if (config.driver === 'openai_plugin' || (audio.kind === 'voice' && !audio.local)) {
         const media =
-          audio.kind === 'bytes'
-            ? audio
-            : {
-                filename: basename(audio.filePath),
-                bytes: await readFile(audio.filePath, { signal: active }),
-              };
+          audio.kind === 'voice'
+            ? { filename: 'voice.wav', bytes: audio.bytes }
+            : audio.kind === 'bytes'
+              ? audio
+              : {
+                  filename: basename(audio.filePath),
+                  bytes: await readFile(audio.filePath, { signal: active }),
+                };
         const words = await this.options.pluginHost.alignAudio(
           { kind: 'audio', filename: media.filename, bytes: media.bytes },
           active,
@@ -215,12 +241,7 @@ export class SpeechRecognitionService {
       }
 
       const client = this.getClient(config);
-      const tempDir = await mkdtemp(join(tmpdir(), 'linetest-asr-'));
-      try {
-        const wavPath = join(tempDir, 'audio-16k.wav');
-        const prepare = this.options.dependencies?.prepareWav ?? prepareRecognitionWav;
-        const { durationTicks } = await prepare(audio, wavPath, active, ffmpegPath);
-        active.throwIfAborted();
+      const recognizeWav = async (wavPath: string, durationTicks: number) => {
         const timeoutMs = Math.max(
           this.options.dependencies?.minTimeoutMs ?? 300_000,
           Math.ceil((durationTicks * 2000) / TICKS_PER_SECOND),
@@ -239,6 +260,18 @@ export class SpeechRecognitionService {
         );
         active.throwIfAborted();
         return parseAsrToolResult(result, { maxDurationTicks: durationTicks, redact });
+      };
+      if (audio.kind === 'voice')
+        return await withVoiceWav(audio.configDir, audio.bytes, active, (path) =>
+          recognizeWav(path, audio.durationTicks),
+        );
+      const tempDir = await mkdtemp(join(tmpdir(), 'linetest-asr-'));
+      try {
+        const wavPath = join(tempDir, 'audio-16k.wav');
+        const prepare = this.options.dependencies?.prepareWav ?? prepareRecognitionWav;
+        const { durationTicks } = await prepare(audio, wavPath, active, ffmpegPath);
+        active.throwIfAborted();
+        return await recognizeWav(wavPath, durationTicks);
       } finally {
         // Windows 上被取消的子进程可能稍后才释放 WAV 句柄；清理失败时保留原识别结果或异常。
         await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(

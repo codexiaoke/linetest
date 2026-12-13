@@ -26,12 +26,13 @@ import {
   type PlanItem,
   type PreferredAgent,
   type PromptReference,
+  type VoiceNoteTarget,
   type SessionConfigItem,
   type ToolCallItem,
   type VideoToolName,
 } from '@linetest/contracts';
 import type { AgentToolDefinition } from '@linetest/plugin-sdk';
-import { resolvePromptReferences, type ReferenceSource } from './prompt-references.js';
+import { resolveTurnReferences, type ReferenceSource } from './prompt-references.js';
 import { AcpPolicy } from './acp-policy.js';
 import { AcpInteractions } from './acp-interactions.js';
 import { SessionLog, type ToolCallPatch } from './session-log.js';
@@ -728,7 +729,12 @@ export class AcpHostManager {
   }
 
   /** 连接就绪后再按当前作品解析引用，避免握手期间已删除的对象进入本轮消息。 */
-  async prompt(text: string, selection?: CanvasSelectionContext, references?: PromptReference[]) {
+  async prompt(
+    text: string,
+    selection?: CanvasSelectionContext,
+    references?: PromptReference[],
+    voiceNote?: VoiceNoteTarget,
+  ) {
     this.lifetime.signal.throwIfAborted();
     if (this.host.preferredAgent?.id === 'builtin') {
       if (!this.host.builtinDirector?.apiKey)
@@ -782,9 +788,16 @@ export class AcpHostManager {
           prompt.push({ type: 'image', ...image });
         }
       }
-      const resolved = references?.length
-        ? resolvePromptReferences(references, this.host.referenceSource(), this.builtinKey())
-        : undefined;
+      const resolved =
+        references?.length || voiceNote
+          ? resolveTurnReferences(
+              this.host.referenceSource(),
+              references ?? [],
+              text,
+              voiceNote,
+              this.builtinKey(),
+            )
+          : undefined;
       if (resolved?.text) prompt.push({ type: 'text', text: resolved.text });
       this.host.log.startTurn(text, resolved?.references);
       startedTurn = true;

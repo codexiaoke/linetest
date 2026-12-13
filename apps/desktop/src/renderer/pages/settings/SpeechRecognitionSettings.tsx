@@ -246,6 +246,30 @@ export function SpeechRecognitionSettings(props: SettingsProps) {
         {...props}
         onSaved={() => setRevision((value) => value + 1)}
       />
+      <section className={s.card}>
+        <strong>对导演说话</strong>
+        <p className={s.cardDesc}>
+          优先使用本地识别。录音不会存入作品。本地识别时录音会短暂写入系统临时目录，识别完立即删除。
+        </p>
+        {props.recognition.voiceCloud && (
+          <div className={f.inlineItems}>
+            <p className={s.cardDesc}>
+              {props.recognition.voiceCloud.allowed
+                ? '已允许 ' + props.recognition.voiceCloud.origin + ' 识别语音指令。'
+                : '使用 ' + props.recognition.voiceCloud.origin + ' 识别前会逐次询问。'}
+              素材转写仍需逐个确认。
+            </p>
+            {props.recognition.voiceCloud.allowed && (
+              <Button
+                variant="subtle"
+                onClick={() => props.send({ type: 'revoke_voice_cloud_consent' })}
+              >
+                关闭长期授权
+              </Button>
+            )}
+          </div>
+        )}
+      </section>
       <AsrReferenceCard send={props.send} />
     </div>
   );

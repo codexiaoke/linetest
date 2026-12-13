@@ -312,7 +312,12 @@ function refreshStatus(
 function project(work: WorkDocument, card: ModificationCard): ProjectedWork {
   const projected = card.commands.reduce((draft, command, index) => {
     assertCommandBase(draft, card, index);
-    return executeProjectedCommand(draft, command, { source: 'agent' });
+    return executeProjectedCommand(
+      draft,
+      command,
+      { source: 'agent' },
+      index === card.commands.length - 1,
+    );
   }, work);
   assertFinalCuts(projected, card);
   for (const { clipId } of changedLockedValues(work, projected))

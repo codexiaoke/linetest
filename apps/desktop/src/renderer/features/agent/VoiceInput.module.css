@@ -1,0 +1,65 @@
+.mic {
+  flex: none;
+  touch-action: none;
+  user-select: none;
+  border-radius: 50%;
+}
+.mic[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--ui-danger) 14%, var(--ui-panel));
+  color: var(--ui-danger);
+}
+.status,
+.actions,
+.note {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.status {
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--ui-muted);
+  padding-left: 4px;
+}
+.status > button:last-child {
+  margin-left: auto;
+}
+.status a {
+  color: var(--ui-accent);
+}
+.recording,
+.failure {
+  color: var(--ui-danger);
+  font-variant-numeric: tabular-nums;
+}
+.failure {
+  flex: 1 1 140px;
+  overflow-wrap: anywhere;
+  max-height: 70px;
+  overflow-y: auto;
+}
+.level {
+  flex: 1;
+  max-width: 90px;
+  min-width: 32px;
+}
+.confirm {
+  display: grid;
+  gap: 16px;
+  line-height: 1.6;
+  color: var(--ui-text);
+  overflow-wrap: anywhere;
+}
+.actions {
+  justify-content: flex-end;
+}
+.note {
+  align-self: flex-start;
+  font-size: 11px;
+  color: var(--ui-text);
+  background: var(--ui-tint);
+  border: 1px solid var(--ui-accent-border);
+  border-radius: 8px;
+  padding-left: 6px;
+  font-variant-numeric: tabular-nums;
+}

@@ -1,4 +1,9 @@
+import { randomUUID } from 'node:crypto';
+import { frameToTickRange } from '@linetest/core';
 import {
+  MAX_PROMPT_REFERENCES,
+  type VoiceNoteTarget,
+  type WorkAnnotation,
   promptReferenceKey,
   promptReferenceLabel,
   TICKS_PER_SECOND,
@@ -15,6 +20,7 @@ export interface ReferenceSource {
   work: WorkDocument;
   timeline: ResolvedTimeline;
   analysis: Pick<AssetAnalysisService, 'understanding'>;
+  addAnnotation: (note: WorkAnnotation) => void;
 }
 
 function seconds(tick: number) {
@@ -42,9 +48,12 @@ function resolveOne(
     const note = work.annotations.find((item) => item.id === ref.annotationId);
     if (!note) return;
     const text = clean(note.text);
+    const time = note.durationTicks
+      ? interval({ startTick: note.atTick, endTick: note.atTick + note.durationTicks })
+      : seconds(note.atTick) + ' 秒';
     return {
       label: promptReferenceLabel(ref, text),
-      line: `批注「${text}」，时间轴 ${seconds(note.atTick)} 秒（annotationId: ${note.id}）`,
+      line: `批注「${text}」，时间轴 ${time}（annotationId: ${note.id}）`,
     };
   }
   if (ref.kind === 'clip') {
@@ -106,4 +115,40 @@ export function resolvePromptReferences(
   }
   const text = lines.length ? redactBuiltinText('【用户引用】\n' + lines.join('\n'), key) : '';
   return { references, text };
+}
+
+/** 握手及截图校验成功后才接受审片意见。先按可见投影解析其他引用，避免写批注退出试看后引用丢失。 */
+export function resolveTurnReferences(
+  source: ReferenceSource,
+  references: PromptReference[],
+  text: string,
+  target?: VoiceNoteTarget,
+  key?: string,
+) {
+  if (!target) return resolvePromptReferences(references, source, key);
+  if (!text.trim() || target.workId !== source.work.metadata.id)
+    throw new Error('请在原作品中填写批注内容');
+  if (references.length >= MAX_PROMPT_REFERENCES) throw new Error('请为语音批注留出一个引用位置');
+  const end = source.timeline.clips.reduce((max, c) => Math.max(max, c.range.endTick), 0);
+  const atTick =
+    'range' in target
+      ? target.range.startTick
+      : frameToTickRange(target.frameIndex, source.work.fps).startTick;
+  if (atTick >= end || ('range' in target && target.range.endTick > end))
+    throw new Error('批注位置超出当前作品，请重新选取');
+  const note: WorkAnnotation = {
+    id: randomUUID(),
+    atTick,
+    text: text.trim(),
+    status: 'open',
+    ...('range' in target && { durationTicks: target.range.endTick - atTick }),
+    ...('region' in target && target.region && { region: target.region }),
+  };
+  const resolved = resolvePromptReferences(
+    [...references, { kind: 'annotation', annotationId: note.id }],
+    { ...source, work: { ...source.work, annotations: [...source.work.annotations, note] } },
+    key,
+  );
+  source.addAnnotation(note);
+  return resolved;
 }

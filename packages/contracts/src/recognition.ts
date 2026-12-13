@@ -82,6 +82,14 @@ export const SpeechRecognitionSummarySchema = z.strictObject({
   hasSecret: z.boolean().default(false),
   /** 插件页是否已保存 OpenAI 兼容识别凭据或服务地址；停用插件时仍可有配置。 */
   openaiPluginConfigured: z.boolean().default(false),
+  /** 语音指令授权按实际端点绑定，界面只展示来源，不含路径或密钥。 */
+  voiceCloud: z
+    .strictObject({
+      origin: z.string().min(1),
+      endpointId: z.hash('sha256'),
+      allowed: z.boolean(),
+    })
+    .optional(),
   /** 最近一次连接测试的结果状态。 */
   testState: SpeechRecognitionTestStateSchema.default({ status: 'idle' }),
 });

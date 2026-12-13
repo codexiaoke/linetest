@@ -190,6 +190,8 @@ export const WorkAudioMixConfigSchema = z.strictObject({
 export const WorkAnnotationSchema = z.strictObject({
   id: IdSchema,
   atTick: TickSchema.nonnegative(),
+  /** 时间段批注以 atTick 为起点，平移保留时长；省略时仍为单点批注。 */
+  durationTicks: TickSchema.positive().optional(),
   clipId: IdSchema.optional(),
   region: NormalizedRectSchema.optional(),
   text: z.string().min(1),

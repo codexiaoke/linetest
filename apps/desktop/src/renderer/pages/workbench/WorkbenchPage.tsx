@@ -250,6 +250,7 @@ export function WorkbenchPage({
       <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
         <AgentPanel
           composer={composer}
+          pauseForVoice={() => monitor.current?.pause() ?? false}
           snapshot={snapshot}
           send={send}
           clip={clip}

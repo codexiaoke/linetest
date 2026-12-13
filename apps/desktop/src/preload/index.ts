@@ -14,6 +14,7 @@ import {
   ProjectCoverSchema,
   ProxyDecodeFailureReportSchema,
   SfxPresetIdSchema,
+  VoiceInputSchema,
   VideoProxyIndexSchema,
   WorkbenchSnapshotSchema,
   type DesktopBridgeApi,
@@ -70,6 +71,14 @@ const bridge: DesktopBridgeApi = {
       IdSchema.parse(directory),
     );
     return raw === null ? null : ProjectCoverSchema.parse(raw);
+  },
+  async recognizeVoice(input) {
+    const text: unknown = await ipcRenderer.invoke(
+      'workbench:recognize-voice',
+      VoiceInputSchema.parse(input),
+    );
+    if (typeof text !== 'string' || !text.trim()) throw new Error('没有识别到语音');
+    return text;
   },
   async previewSpeechProfile(profileId, sampleText) {
     if (sampleText !== undefined && typeof sampleText !== 'string')

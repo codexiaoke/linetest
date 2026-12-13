@@ -67,15 +67,18 @@ function secretPattern(plugins: StoredPlugins) {
   return new RegExp(terms.join('|'), 'g');
 }
 
+function speechBaseUrl(settings: Settings | undefined) {
+  return (stringSetting(settings, 'baseUrl') || 'https://api.openai.com/v1').replace(/\/+$/, '');
+}
+
+const TRANSCRIPTIONS_PATH = '/audio/transcriptions';
+
 /** 根据 OpenAI 兼容语音接口构建 SpeechPlugin，支持 TTS 合成与 Whisper 词级对齐。 */
 function createOpenAiSpeechPlugin(
   rawSettings: Settings | undefined,
   fetchImpl: FetchImpl,
 ): SpeechPlugin {
-  const baseUrl = (stringSetting(rawSettings, 'baseUrl') || 'https://api.openai.com/v1').replace(
-    /\/+$/,
-    '',
-  );
+  const baseUrl = speechBaseUrl(rawSettings);
   const apiKey = stringSetting(rawSettings, 'apiKey');
   const ttsModel = stringSetting(rawSettings, 'ttsModel') || 'gpt-4o-mini-tts';
   const voice = stringSetting(rawSettings, 'voice') || 'alloy';
@@ -120,12 +123,16 @@ function createOpenAiSpeechPlugin(
       form.append('timestamp_granularities[]', 'word');
       const headers: Record<string, string> = {};
       if (apiKey) headers.authorization = 'Bearer ' + apiKey;
-      const response = await fetchImpl(baseUrl + '/audio/transcriptions', {
+      const response = await fetchImpl(baseUrl + TRANSCRIPTIONS_PATH, {
         method: 'POST',
         headers,
         body: form,
         signal,
+        // 录音的同意仅对当前服务有效，禁止跟随任何重定向。
+        redirect: 'manual',
       });
+      if (response.status >= 300 && response.status < 400)
+        throw new Error('识别服务返回重定向，已拒绝转发录音');
       if (!response.ok) throw new Error(`语音对齐失败 (${response.status})`);
       const payload = z
         .object({
@@ -714,6 +721,16 @@ export class PluginHost {
     if (pluginId !== OPENAI_IMAGE_GEN_PLUGIN_ID || !this.imagePlugin)
       throw new Error('生成式媒体插件未启用：' + pluginId);
     return this.imagePlugin.generate(prompt, signal);
+  }
+
+  /** 确认框只使用与实际 ASR 请求一致的有效地址，含凭据或查询参数的地址不接受授权。 */
+  speechEndpoint() {
+    const config = this.stored[OPENAI_SPEECH_PLUGIN_ID];
+    if (!config?.enabled) return;
+    const base = stringSetting(config.settings, 'baseUrl');
+    if (!base && !stringSetting(config.settings, 'apiKey')) return;
+    const safe = publicBaseUrl(speechBaseUrl(config.settings));
+    if (safe) return new URL(safe + TRANSCRIPTIONS_PATH);
   }
 
   /** 默认使用支持词级对齐的语音插件；仅负责 ASR 词级转写对齐，不参与 TTS 配音。 */

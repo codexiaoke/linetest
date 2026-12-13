@@ -26,10 +26,20 @@ import { preparePickerDefaultPath } from './projects-directory.js';
 import { createMediaProtocolHandler } from './media-protocol.js';
 import { exportWorkToMp4 } from './media-exporter.js';
 import { destroyOffscreenWindows, OffscreenFrameInspector } from './offscreen-renderer.js';
+import { AppConfigStore } from './config-store.js';
+import { cleanVoiceRecordings } from './voice-input.js';
 import { WorkbenchHostController } from './workbench-controller.js';
 import { agentSearchDirs, inspectAgentAvailability } from './agent-process.js';
 import { NotificationManager } from './notification-manager.js';
 import { resolveTrayIconPath, TrayManager } from './tray-manager.js';
+
+const config = new AppConfigStore();
+// 单实例启动时清除异常退出的残留，正常退出则在宿主收回所有识别任务后再兜底一次。
+async function cleanVoiceFiles() {
+  await cleanVoiceRecordings(config.configDir).catch(() =>
+    console.warn('语音指令临时录音清理失败'),
+  );
+}
 
 const MAX_ACTIVE_NOTIFICATIONS = 16;
 const NOTIFICATION_TIMEOUT_MS = 30_000;
@@ -337,6 +347,7 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:video-proxy-index');
   ipcMain.removeHandler('workbench:report-proxy-decode-failure');
   ipcMain.removeHandler('workbench:project-cover');
+  ipcMain.removeHandler('workbench:recognize-voice');
   ipcMain.removeHandler('workbench:preview-speech-profile');
   ipcMain.removeHandler('workbench:preview-audio-preset');
   ipcMain.removeHandler('workbench:custom-scene');
@@ -352,6 +363,7 @@ app.on('before-quit', (event) => {
     .finally(async () => {
       destroyOffscreenWindows();
       await Promise.allSettled(exportsInProgress);
+      await cleanVoiceFiles();
     })
     .then(() => {
       controller = undefined;
@@ -375,7 +387,10 @@ if (!app.requestSingleInstanceLock()) {
         const devIconPath = fileURLToPath(new URL('../../build/icon.png', import.meta.url));
         if (existsSync(devIconPath)) app.dock?.setIcon?.(devIconPath);
       }
+      await cleanVoiceFiles();
+      if (quitting) return;
       const host = new WorkbenchHostController({
+        config,
         ...(app.isPackaged && {
           builtinSkillsDir: join(process.resourcesPath, 'skills', 'linetest-director'),
         }),
@@ -541,6 +556,10 @@ if (!app.requestSingleInstanceLock()) {
           return host.readProjectCover(rawKind, rawDirectory);
         },
       );
+      ipcMain.handle('workbench:recognize-voice', (event, raw: unknown) => {
+        authorize(event);
+        return host.recognizeVoice(raw);
+      });
       ipcMain.handle('workbench:preview-speech-profile', (event, id: unknown, text?: unknown) => {
         authorize(event);
         return host.previewSpeechProfile(id, text);

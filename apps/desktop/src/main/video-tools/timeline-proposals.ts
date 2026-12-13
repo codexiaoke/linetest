@@ -116,7 +116,7 @@ export async function proposeTimelineEditTool(
   const { supersedesCardId, summary, commands, tunableParams, stagingScenePaths } = input;
   const proposal = { summary, commands, tunableParams, stagingScenePaths };
   const disabledZooms = new Set<string>();
-  // update_annotation 整条替换，导演按大纲回传时看不到原圈选区域。
+  // update_annotation 整条替换，标记已处理时可能只回传批注的基本字段。
   for (const command of proposal.commands) {
     if (command.type === 'add_clip' || command.type === 'add_take') {
       const takes = command.type === 'add_clip' ? command.clip.takes : [command.take];
@@ -136,10 +136,11 @@ export async function proposeTimelineEditTool(
         if (payload.sourceAudio.mode === 'on') delete payload.sourceAudio;
       }
     }
-    if (command.type !== 'update_annotation' || command.annotation.region) continue;
-    const { id } = command.annotation;
-    const region = ctx.work.annotations.find((note) => note.id === id)?.region;
-    if (region) command.annotation.region = region;
+    if (command.type !== 'update_annotation') continue;
+    const { annotation } = command;
+    const previous = ctx.work.annotations.find((note) => note.id === annotation.id);
+    if (previous?.region) annotation.region ??= previous.region;
+    if (previous?.durationTicks) annotation.durationTicks ??= previous.durationTicks;
   }
   const result = await proposeMediaPlacement(ctx, EditProposalSchema.parse(proposal), {
     supersedesCardId,

@@ -93,6 +93,8 @@ export interface VideoToolServices {
     progress: (fraction: number) => void,
     workDirectory: string,
     options?: {
+      /** 导演未指定文件名时，在成片刷盘后独占发布并返回实际路径。 */
+      exclusive?: boolean;
       overlay?: OverlayExport;
       cutId?: string;
       clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };

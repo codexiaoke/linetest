@@ -872,12 +872,14 @@ const coverLine = (limit: number) =>
 export const ExportBranches = {
   preflight: {
     input: z.strictObject({
+      cutId: IdSchema.optional(),
       aspectRatios: z.array(AspectRatioSchema).min(1).optional(),
     }),
     output: ExportPreflightSchema,
   },
   subtitles: {
     input: z.strictObject({
+      aspectRatio: AspectRatioSchema.optional(),
       cutId: IdSchema.optional(),
       format: z.enum(['srt', 'vtt']).default('srt'),
       outputPath: z.string().trim().min(1).optional(),

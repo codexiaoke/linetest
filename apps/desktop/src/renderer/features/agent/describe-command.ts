@@ -3,6 +3,8 @@ import {
   CLICK_ZOOM_ID_PREFIX,
   clipVariableReferences,
   variableChangeSummary,
+  resolveTemplateProps,
+  type WorkVariable,
   COLOR_GRADE_PRESETS,
   formatShortCardId,
   originalAudioId,
@@ -33,6 +35,7 @@ function excerpt(text: string) {
 }
 
 interface CardAdditions {
+  variables?: readonly WorkVariable[];
   clips: Map<string, ClipView>;
   tracks: Map<string, Pick<TrackView, 'kind' | 'title'>>;
 }
@@ -108,9 +111,18 @@ function describeSound(
   return (track.endsWith('轨道') ? track : track + '轨') + changes.join('，');
 }
 
-function describeOverlay(payload?: ClipView['takes'][number]['payload']) {
+function describeOverlay(
+  payload: ClipView['takes'][number]['payload'] | undefined,
+  variables?: readonly WorkVariable[],
+) {
   if (payload?.kind !== 'custom_scene') return;
-  const p = payload.props;
+  let p = payload.props;
+  try {
+    p = resolveTemplateProps(payload.templateId, p, variables);
+  } catch {
+    // 历史卡引用的变量可能已删除，只显示片段名，避免把未知货币误写为人民币。
+    return;
+  }
   switch (payload.templateId) {
     case 'overlay_news_bug':
       if (typeof p.title === 'string') return '加新闻角标「' + p.title + '」';
@@ -145,6 +157,7 @@ export function describeCommand(
   context?: Context,
 ): CommandPresentation {
   const work = view?.status !== 'empty' ? view?.work : undefined;
+  const variables = additions?.variables ?? work?.variables;
   const target = (id: string) => clipTarget(id, view, additions?.clips.get(id));
   const current = 'clipId' in cmd ? target(cmd.clipId) : undefined;
   const { name = '', time = '', clip } = current ?? {};
@@ -182,7 +195,8 @@ export function describeCommand(
         (effect) => effect.kind === 'zoom' && effect.id.startsWith(CLICK_ZOOM_ID_PREFIX),
       ).length;
       const payload = cmd.clip.takes.find((take) => take.id === cmd.clip.activeTakeId)?.payload;
-      const action = describeOverlay(payload) ?? '加入' + (title ? '「' + title + '」' : '新片段');
+      const action =
+        describeOverlay(payload, variables) ?? '加入' + (title ? '「' + title + '」' : '新片段');
       return {
         group: '新增片段',
         tone: 'add',
@@ -229,7 +243,7 @@ export function describeCommand(
       return { group: '成片风格', text: '把成片风格改为' + (theme?.label ?? '自定义配色') };
     }
     case 'add_take':
-      return describeNewVersion(cmd, name, time, false);
+      return describeNewVersion(cmd, name, time, false, variables);
     case 'edit_take': {
       const payload = clip?.takes.find((t) => t.id === cmd.takeId)?.payload;
       const old = payload?.kind === 'narration' ? payload : undefined;
@@ -385,6 +399,7 @@ function describeNewVersion(
   name: string,
   time: string,
   adopted: boolean,
+  variables?: readonly WorkVariable[],
 ): CommandPresentation {
   return {
     group: adopted ? '换新版本' : '新增版本',
@@ -392,7 +407,10 @@ function describeNewVersion(
     text:
       (adopted ? `给${name}做了一个新版本并换上` : `给${name}做一个新版本`) +
       (originalAudioId(cmd.take.payload) ? '（含原声）' : ''),
-    detail: [time, describeOverlay(cmd.take.payload) ?? displayName(cmd.take.label, cmd.take.id)]
+    detail: [
+      time,
+      describeOverlay(cmd.take.payload, variables) ?? displayName(cmd.take.label, cmd.take.id),
+    ]
       .filter(Boolean)
       .join(' · '),
   };
@@ -463,7 +481,12 @@ export function describeCommands(
 ): CommandPresentation[] {
   const rows: CommandPresentation[] = [];
   const containers = containerRows(commands, view);
-  const added: CardAdditions = { clips: new Map(), tracks: new Map() };
+  // 同一张卡也可能先设值再加入引用，后写入的值与最终画面一致。
+  const variables = [
+    ...(view && view.status !== 'empty' ? (view.work.variables ?? []) : []),
+    ...commands.flatMap((cmd) => (cmd.type === 'set_variable' ? [cmd.variable] : [])),
+  ];
+  const added: CardAdditions = { clips: new Map(), tracks: new Map(), variables };
   const versions = new Map<
     string,
     { index: number; command: Extract<Command, { type: 'add_take' }> }
@@ -477,7 +500,7 @@ export function describeCommands(
       versions.delete(cmd.clipId);
       if (cmd.type === 'switch_take' && pending?.command.take.id === cmd.takeId) {
         const { name, time } = clipTarget(cmd.clipId, view, added.clips.get(cmd.clipId));
-        rows[pending.index] = describeNewVersion(pending.command, name, time, true);
+        rows[pending.index] = describeNewVersion(pending.command, name, time, true, variables);
         continue;
       }
     }

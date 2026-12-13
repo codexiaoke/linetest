@@ -164,6 +164,7 @@ async function run() {
     },
   });
   try {
+    if (process.env.LINETEST_TEST_DUCKING === '1') return await checkDucking(directory);
     const understanding = prepareMedia(editor, directory);
     analysis.understanding = (id) => (id === 'video' ? understanding : undefined);
     const before = repo.work;
@@ -272,12 +273,12 @@ async function run() {
     assert.deepEqual(await deliver({ ...request, aspectRatios: ['16:9'] }), {
       outputPaths: ['exports/海上落日-封面-16x9-2.png'],
     });
-    for (const web of [false, true]) {
-      const output = ExportBranches.video.output.parse(
+    const video = async (cutId: string, web: boolean, outputPath?: string) =>
+      ExportBranches.video.output.parse(
         await deliver(
           {
             kind: 'video',
-            cutId: 'highlights',
+            cutId,
             preset: {
               aspectRatio: '16:9',
               format: 'mp4',
@@ -285,13 +286,40 @@ async function run() {
               heightPx: 180,
               fps: repo.work.fps,
             },
-            outputPath: web ? 'web.mp4' : 'ffmpeg.mp4',
+            outputPath,
           },
           web,
         ),
-      );
-      measure(join(directory, output.outputPath));
+      ).outputPath;
+    for (const web of [false, true]) {
+      const file = await video('highlights', web, web ? 'web.mp4' : 'ffmpeg.mp4');
+      measure(join(directory, file));
     }
+    // 两个标题清洗后相同。经两条真实编码链路发布，核验回执和首个文件的内容。
+    const outputs = [];
+    for (const [id, title, startTick] of [
+      ['red', '版本/A', 0],
+      ['blue', '版本:A', 120000],
+    ] as const) {
+      editor.command([
+        {
+          type: 'set_cut',
+          cut: {
+            id,
+            title,
+            segments: [{ startTick, endTick: startTick + 6000 }],
+          },
+        },
+      ]);
+      outputs.push(await video(id, id === 'blue'));
+    }
+    const [red, blue] = outputs;
+    assert(red && blue);
+    assert.deepEqual(outputs, ['exports/海上落日-版本_A.mp4', 'exports/海上落日-版本_A-2.mp4']);
+    checkFrames(join(directory, red), 3, 0);
+    checkFrames(join(directory, blue), 0, 3);
+    assert.equal(await video('blue', false, red), red);
+    checkFrames(join(directory, red), 0, 3);
   } finally {
     abort.abort();
     await analysis.settled();
@@ -410,4 +438,107 @@ function prepareMedia(editor: WorkEditor, directory: string) {
       sha256: digest,
     })),
   });
+}
+
+// 无登记时长的 0.5 秒人声挂在 2 秒片段上。人声用静音采样，解码成片后单独量底乐。
+async function checkDucking(directory: string) {
+  assert(ffmpeg);
+  const work = coreDomain.create('闪避', '16:9');
+  for (const [id, duration, frequency] of [
+    ['voice', 0.5, 0],
+    ['audio', 2, 440],
+  ] as const) {
+    const path = 'assets/' + id + '.wav';
+    runFfmpeg(
+      '-f',
+      'lavfi',
+      '-i',
+      'sine=frequency=' + frequency + ':sample_rate=48000:duration=' + duration,
+      '-c:a',
+      'pcm_s16le',
+      join(directory, path),
+    );
+    work.assets.push({
+      id,
+      kind: 'audio',
+      location: { kind: 'archived', path },
+      sha256: sha256(readFileSync(join(directory, path))),
+      licenseStatus: 'owned',
+    });
+    const payload =
+      id === 'voice'
+        ? { kind: 'narration', text: '', words: [], assetId: id }
+        : { kind: 'media', stream: 'audio', assetId: id };
+    work.tracks
+      .find((t) => t.kind === id)
+      ?.clips.push(
+        ClipSchema.parse({
+          id,
+          title: id,
+          range: { startTick: 0, endTick: 120000 },
+          activeTakeId: 'a',
+          takes: [{ id: 'a', label: id, payload }],
+        }),
+      );
+  }
+  work.cuts = [{ id: 'all', title: '完整取段', segments: [{ startTick: 0, endTick: 120000 }] }];
+  const differences: Record<string, number> = {};
+  for (const web of [false, true]) {
+    const ffmpegPath = web ? join(directory, 'missing') : ffmpeg;
+    async function render(cut: boolean, preview: boolean) {
+      const path = join(directory, 'mix.mp4');
+      await exportWorkToMp4(
+        work,
+        {
+          aspectRatio: '16:9',
+          widthPx: 320,
+          heightPx: 180,
+          format: 'mp4',
+          fps: { numerator: 10, denominator: 1 },
+        },
+        path,
+        new AbortController().signal,
+        () => {},
+        directory,
+        {
+          ffmpegPath,
+          ...(cut && { cutId: 'all' }),
+          ...(preview && { clipWindow: { startFrame: 5, endFrame: 15 } }),
+        },
+      );
+      const pcm = runFfmpeg(
+        '-i',
+        path,
+        '-map',
+        '0:a:0',
+        '-ac',
+        '1',
+        '-ar',
+        '48000',
+        '-f',
+        's16le',
+        '-',
+      );
+      return (from: number, to: number) => {
+        let energy = 0;
+        for (let i = from; i < to; i++) energy += pcm.readInt16LE(i * 2) ** 2;
+        return 10 * Math.log10(energy / (to - from));
+      };
+    }
+    const full = await render(false, false);
+    const cut = await render(true, false);
+    const name = web ? 'WebCodecs' : 'FFmpeg';
+    differences[name + ' 1–1.5s'] = cut(48000, 72000) - full(48000, 72000);
+    assert(full(48000, 72000) - full(4800, 19200) > 8);
+    for (const useCut of [false, true]) {
+      const preview = await render(useCut, true);
+      differences[name + (useCut ? ' 精华版' : ' 普通') + ' 0.51–0.56s'] =
+        preview(480, 2880) - full(24480, 26880);
+    }
+  }
+  console.info(differences);
+  assert(
+    Object.values(differences).every((db) => Math.abs(db) <= 1),
+    JSON.stringify(differences),
+  );
 }

@@ -1,4 +1,5 @@
 import { mkdirSync } from 'node:fs';
+import { extname } from 'node:path';
 import { ExportBranches, TICKS_PER_SECOND } from '@linetest/contracts';
 import { cutWindows, resolveCut, timelineDuration } from '@linetest/core';
 import { workPath } from '../acp-policy.js';
@@ -6,7 +7,22 @@ import { createFileAtomic } from '../atomic-fs.js';
 import { safeExportTitle } from '../export-path.js';
 import type { ToolContext } from './tool-context.js';
 
-/** 只接受宿主生成的后缀。原子独占文件名，同名重试不覆盖上次交付或并发导出。 */
+/** 发布时才独占默认文件名。原子创建撞名后重试，同一作品并发导出也不会覆盖。 */
+export function publishUnique(target: string, create: (path: string) => void) {
+  const ext = extname(target);
+  const stem = target.slice(0, -ext.length);
+  for (let i = 1; ; i++) {
+    const path = i === 1 ? target : stem + '-' + i + ext;
+    try {
+      create(path);
+      return path;
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+    }
+  }
+}
+
+/** 只接受宿主生成的后缀。回执返回实际发布的相对路径。 */
 export function writePublishFile(
   directory: string,
   title: string,
@@ -15,16 +31,8 @@ export function writePublishFile(
   content: string | Buffer,
 ) {
   mkdirSync(workPath(directory, 'exports'), { recursive: true });
-  const stem = 'exports/' + safeExportTitle(title) + '-' + suffix;
-  for (let i = 1; ; i++) {
-    const relative = stem + (i === 1 ? '' : '-' + i) + '.' + extension;
-    try {
-      createFileAtomic(workPath(directory, relative), content);
-      return relative;
-    } catch (error) {
-      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
-    }
-  }
+  const target = 'exports/' + safeExportTitle(title) + '-' + suffix + '.' + extension;
+  return publishUnique(target, (path) => createFileAtomic(workPath(directory, path), content));
 }
 
 /** 章节输入沿用主时间轴刻度。先映射到交付版再检查首章，不能把删掉的内容挂到下一段。 */

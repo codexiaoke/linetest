@@ -351,7 +351,7 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
       startSeconds: 0,
       durationSeconds: 3,
       loopOffsetSeconds: 3,
-      duckWindows: [{ startSeconds: 0, endSeconds: 1 }],
+      duckWindows: [{ startSeconds: -1, endSeconds: 1 }],
       gains: [{ startSeconds: 0, endSeconds: 3, gainDb: -6 }],
     });
   });

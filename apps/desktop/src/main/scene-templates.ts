@@ -904,6 +904,17 @@ export function buildWorkTemplate(
 ) {
   if (!props || !hasVariableReference(props)) {
     const template = buildSceneTemplate(templateId, props);
+    // 自动选位发生在源码生成之后。与变量绑定共用准备态布局，避免静态源码固守默认位置。
+    if (
+      isNewsProductOverlayId(templateId) &&
+      props?.placement === undefined &&
+      typeof template.defaultProps.placement === 'string'
+    )
+      return {
+        ...template,
+        ...buildNewsProductSource(templateId, template.defaultProps, true),
+        storedProps: template.defaultProps,
+      };
     return { ...template, storedProps: template.defaultProps };
   }
   try {

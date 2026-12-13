@@ -17,7 +17,8 @@ import {
 } from '@linetest/contracts';
 import { frameToTickRange, tickRangeToFrameBounds } from '@linetest/core';
 import { expect, it } from 'vitest';
-import { planCutExport } from '../cut-export.js';
+import { sliceAudioInputsForWindow } from '../media-exporter.js';
+import { planCutExport, positionCutAudio } from '../cut-export.js';
 import type { WorkbenchHostController } from '../workbench-controller.js';
 import {
   acceptEdit,
@@ -223,10 +224,31 @@ it('分数帧率只在整条清单末尾取整，预览跨切点时音频源窗�
     { numerator: 20, denominator: 1 },
     { startFrame: 19, endFrame: 21 },
   );
-  expect(preview.audio).toMatchObject([
-    { startSeconds: 1.45, endSeconds: 1.5, offsetSeconds: 0, fadeOutSeconds: 0.08 },
-    { startSeconds: 2.5, endSeconds: 2.55, offsetSeconds: 0.05, fadeInSeconds: 0.08 },
+  expect(preview.frames).toEqual([
+    { startFrame: 29, endFrame: 30 },
+    { startFrame: 50, endFrame: 51 },
   ]);
+  const full = preview.audio.map((window) => {
+    const clip = {
+      startSeconds: 0,
+      sourceStartSeconds: window.startSeconds,
+      sourceDurationSeconds: window.endSeconds - window.startSeconds,
+      durationSeconds: window.endSeconds - window.startSeconds,
+      gains: [],
+      voice: false,
+    };
+    positionCutAudio(clip, window);
+    return { clip };
+  });
+  const [left, right] = sliceAudioInputsForWindow(full, 0.95, 1.05);
+  expect(left?.clip).toMatchObject({
+    sourceStartSeconds: 1.45,
+    startSeconds: 0,
+    gains: [{ fadeOutSeconds: 0.08 }],
+  });
+  expect(right?.clip).toMatchObject({ sourceStartSeconds: 2.5, gains: [{ fadeInSeconds: 0.08 }] });
+  expect(right?.clip.startSeconds).toBeCloseTo(0.05);
+  expect(right?.clip.durationSeconds).toBeCloseTo(0.05);
 });
 
 it('原片切点在帧间时，精华版首帧不得借用切点前的画面', () => {
@@ -254,4 +276,114 @@ it('长作品名的精华版与完整版默认字幕文件名不同', async () =
     expect(short).not.toBe(full);
     expect(short).toContain('-回顾.srt');
   });
+});
+
+it('按实际导出帧率再校验一次，低帧率没有可用画面时不借切点前的帧', () => {
+  const tiny = { ...cut, segments: [{ startTick: 60001, endTick: 61999 }] };
+  expect(planCutExport(tiny, { numerator: 60, denominator: 1 }).sourceFrame(0)).toBe(61);
+  expect(() => planCutExport(tiny, { numerator: 30, denominator: 1 }).sourceFrame(0)).toThrow(
+    /第 1 段太短/,
+  );
+});
+
+it('清洗后同名的精华版字幕独占默认文件名，显式文件名仍可替换', async () => {
+  await withMediaWork(async (host, dir) => {
+    await edit(host, add);
+    for (const [id, title] of [
+      ['a', '版本/A'],
+      ['b', '版本:A'],
+    ] as const)
+      await edit(host, {
+        ...setCut,
+        cut: { ...cut, id, title, segments: cut.segments.slice(id === 'a' ? 0 : 1) },
+      });
+    const save = async (cutId: string, outputPath?: string) =>
+      ExportBranches.subtitles.output.parse(
+        await callDirector(host, 'export', { kind: 'subtitles', cutId, outputPath }),
+      ).outputPath;
+    const first = await save('a');
+    const text = readFileSync(join(dir, first), 'utf8');
+    const second = await save('b');
+    expect(second).toBe(first.replace('.srt', '-2.srt'));
+    expect(readFileSync(join(dir, first), 'utf8')).toBe(text);
+    expect(await save('b', first)).toBe(first);
+    expect(readFileSync(join(dir, first), 'utf8')).not.toBe(text);
+  });
+});
+
+it('精华版跨切点的字幕按同一毫秒边界量化，丢弃 15 刻度的残句，计数和序号随之更新', async () => {
+  await withMediaWork(async (host, dir) => {
+    const first = voiceClip('first', '短句', 0);
+    first.range.endTick = 60000;
+    for (const clip of [first, voiceClip('second', '保留', 90000)])
+      await edit(host, { ...add, clip });
+    await edit(host, {
+      ...setCut,
+      cut: {
+        ...cut,
+        segments: [
+          { startTick: 0, endTick: 15 },
+          { startTick: 90000, endTick: 150000 },
+        ],
+      },
+    });
+    for (const format of ['srt', 'vtt']) {
+      const out = ExportBranches.subtitles.output.parse(
+        await callDirector(host, 'export', { kind: 'subtitles', cutId: cut.id, format }),
+      );
+      const text = readFileSync(join(dir, out.outputPath), 'utf8').replaceAll(',', '.');
+      expect(text).toBe(
+        (format === 'vtt' ? 'WEBVTT\n\n' : '1\n') + '00:00:00.000 --> 00:00:01.000\n保留\n',
+      );
+      expect(out.cueCount).toBe(1);
+    }
+  });
+});
+
+it('未指定精华版画幅时预览、视频和字幕使用竖屏作品画幅，可显式切换为横屏', async () => {
+  const jobs: unknown[] = [];
+  await withMediaWork(
+    async (host) => {
+      await host.dispatch({
+        type: 'command',
+        command: { type: 'set_aspect_ratio', aspectRatio: '9:16' },
+      });
+      await edit(host, {
+        ...add,
+        clip: voiceClip('long', '这是需要切成两屏的竖版字幕测试文本', 0),
+      });
+      await edit(host, {
+        ...setCut,
+        cut: { id: cut.id, title: cut.title, segments: [{ startTick: 0, endTick: 240000 }] },
+      });
+      const target = { cutId: cut.id };
+      expect(await callDirector(host, 'preview', { mode: 'video', ...target })).toMatchObject({
+        aspectRatio: '9:16',
+      });
+      await callDirector(host, 'export', { kind: 'video', ...target });
+      expect(jobs[1]).toMatchObject({ aspectRatio: '9:16', widthPx: 1080, heightPx: 1920 });
+      const subtitle = { kind: 'subtitles', ...target };
+      expect(await callDirector(host, 'export', subtitle)).toMatchObject({ cueCount: 2 });
+      const preset = {
+        aspectRatio: '16:9',
+        widthPx: 320,
+        heightPx: 180,
+        format: 'mp4',
+        fps: currentWork(host).fps,
+      };
+      await callDirector(host, 'export', { kind: 'video', ...target, preset });
+      expect(jobs[2]).toMatchObject(preset);
+      expect(
+        await callDirector(host, 'export', { ...subtitle, aspectRatio: '16:9' }),
+      ).toMatchObject({ cueCount: 1 });
+    },
+    {
+      exportWork: async (_work, preset, path) => {
+        if (!path) throw new Error('缺少导出路径');
+        jobs.push(preset);
+        writeFileSync(path, 'test');
+        return path;
+      },
+    },
+  );
 });

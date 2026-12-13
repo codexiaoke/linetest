@@ -495,3 +495,29 @@ it('改值卡面最多列五个标题，定稿优先点名，原始上下文保�
   expect(cardSummary(card, view)).toContain('片段F（已定稿）');
   expect(clips.map((c) => c.title)).toEqual(['片段A', '片段B', '片段C', '片段D', '片段E', '片段F']);
 });
+
+it('价格标签按作品变量显示货币，新增、替换和同卡改值都用代入后的价格', () => {
+  const variable = { id: 'currency', label: '货币', value: '$' };
+  const priced = { ...view, work: { ...view.work, variables: [variable] } };
+  const overlay = {
+    ...take,
+    payload: {
+      kind: 'custom_scene',
+      runtime: 'canvas2d',
+      path: 'scenes/tag.ts',
+      templateId: 'overlay_price_tag',
+      props: { price: 99, currency: { $var: variable.id } },
+    },
+  } as const;
+  const add = { type: 'add_clip', trackId, clip: { ...clip, takes: [overlay] } } as const;
+  const replace = { type: 'add_take', clipId, take: overlay } as const;
+  expect(describeCommand(add, priced).text).toContain('加价格标签 $99');
+  expect(describeCommand(replace, priced).detail).toContain('加价格标签 $99');
+  expect(
+    describeCommands([replace, { type: 'switch_take', clipId, takeId }], priced)[0]?.detail,
+  ).toContain('$99');
+  expect(describeCommands([{ type: 'set_variable', variable }, add], view)[1]?.text).toContain(
+    '$99',
+  );
+  expect(describeCommand(add, view).text).not.toContain('¥99');
+});

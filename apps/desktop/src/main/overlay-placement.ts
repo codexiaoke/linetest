@@ -1,12 +1,17 @@
 import {
   AUTO_PLACEMENT_NOTE,
+  isNewsProductOverlayId,
   isOverlayTemplateId,
   overlayPlacements,
   type SceneBranches,
   type WorkCommand,
 } from '@linetest/contracts';
 import { chooseOverlayPlacement, resolveTimeline, type OverlaySample } from '@linetest/core';
-import { evalFrame, type PreparedWorkScenes } from '@linetest/scene-runtime';
+import {
+  evalFrame,
+  newsProductOverlayLayout,
+  type PreparedWorkScenes,
+} from '@linetest/scene-runtime';
 import {
   type compositionAudit,
   compositionSnapshot,
@@ -75,7 +80,11 @@ function measureCandidate(
   const warnings = new Map<string, string>();
   const clip = prepared.clips.find((c) => c.id === clipId);
   if (!clip || clip.payload.kind !== 'custom_scene') return { placement, samples, warnings };
+  // 准备态已经代入作品变量。位置改变时须用与成片相同的算法重算双画幅占用框。
+  const { templateId } = clip.payload;
   const props = { ...clip.payload.props, placement };
+  if (templateId && isNewsProductOverlayId(templateId))
+    Object.assign(props, { preparedLayouts: newsProductOverlayLayout(templateId, props) });
   const candidate = { ...clip, payload: { ...clip.payload, props } };
   const view = { ...prepared, clips: prepared.clips.map((c) => (c === clip ? candidate : c)) };
   const { aspectRatio } = prepared;
@@ -167,7 +176,9 @@ export async function placeOverlays(
 
 /** 标记由宿主选位的修改卡，无分析或导演指定位置时保持原说明。 */
 export function placementSummary(summary: string, placements: readonly Receipt[]) {
-  return placements.some((p) => p.mode === 'auto') && !summary.endsWith(AUTO_PLACEMENT_NOTE)
+  return placements.some((p) => p.mode === 'auto') &&
+    placements.every((p) => !p.warnings.length) &&
+    !summary.endsWith(AUTO_PLACEMENT_NOTE)
     ? summary + AUTO_PLACEMENT_NOTE
     : summary;
 }

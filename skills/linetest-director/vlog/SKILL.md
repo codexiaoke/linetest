@@ -40,7 +40,7 @@ vlog 的魅力是“和我一起经历这一天”。观众要的是氛围、节
 
 蒙太奇卡被接受后，个别地方不满意再单独改：
 
-- 换镜头或调取段：`propose_timeline_edit` 的 `trim_clip`、`add_take`，以及 `set_media_playback`（变速）。
+- 换镜头或调取段：`propose_timeline_edit` 的 `trim_clip`、`add_take`，以及 `set_media_playback`（变速）。蒙太奇里的镜头不带原声，`add_take` 新加的视频候选默认会带原声，要和其他镜头一致就写 `"sourceAudio": { "mode": "off" }`；想留住这句现场声再开。
 - 单个镜头调色：`add_effect` 加 `color_grade`，见 `packaging` 技能的 `effects.md`。
 - 额外的地点、时间、花费标签：用透明包装模板 `overlay_location_stamp`，或原语 `callout_card`，放在新场景的第一个镜头上，2–3 秒后退场。字要少，样式统一。
 

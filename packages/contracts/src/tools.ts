@@ -691,7 +691,7 @@ export const AutoEditBranches = {
         .min(1)
         .max(8)
         .describe(
-          '1–8 幕：{ title, durationSec, narration, visual }；visual 为 { kind: "template", templateId, props }（beats 写在 props 里）或 { kind: "primitive", scene }（scene 必须含 objects 和 actions）',
+          '1–8 幕：{ title, durationSec, narration, visual }；visual 为 { kind: "template", templateId, props }（beats 写在 props 里）、{ kind: "primitive", scene }（须含 objects 和 actions）或视频 { kind: "media", assetId }',
         ),
       ...optionalSupersedes,
     }),

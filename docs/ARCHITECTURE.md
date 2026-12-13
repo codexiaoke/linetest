@@ -42,7 +42,7 @@ ACP 标准协议负责会话生命周期、流式消息、文件/终端代理与
   - 外部智能体（Codex、Claude、Gemini、OpenCode、本机 Pi 与自定义命令）：系统提示由各家自带，宿主只在新会话首轮附带 `first-turn.md`（约 150 字符）。
   - 权限档位：`permission-approval.md` / `permission-auto.md`，首轮及档位变化时附带一句。
   提示词文件缺失时回退为代码内极简兜底并记录警告，不阻断会话。
-- **15 个核心视频工具 + 插件扩展工具**：工具清单（名称、说明与精简后的输入结构）总量受预算测试约束不超过 13,000 字符（当前 12,974）。`tools/list` 只展示参数名、浅层类型与关键参数说明，执行时仍按完整契约严格校验，参数错误返回中文字段级提示。用 `kind` / `mode` / `source` 区分的工具按判别联合实现：
+- **15 个核心视频工具 + 插件扩展工具**：工具清单（名称、说明与精简后的输入结构）总量受预算测试约束不超过 13,000 字符（当前 12,998）。`tools/list` 只展示参数名、浅层类型与关键参数说明，执行时仍按完整契约严格校验，参数错误返回中文字段级提示。用 `kind` / `mode` / `source` 区分的工具按判别联合实现：
   1. **读取与检查**：`get_work_outline`（作品概况，`includeAssets` 附素材、配音配置与插件）、`inspect_clip`（片段详情、源码与出处，三种用法互斥）、`inspect_asset`（素材理解与原片抽帧）、`search_assets`（按台词检索转写）、`read_skill`（技能目录与正文）。
   2. **画面检查**：`preview`（`frames` 按帧抽检与排版问题，`storyboard` 胶片总览，`video` 临时小样；均支持 `cardId` 待审卡内存投影）。
   3. **提案（全部经 `editor.propose` 输出修改卡，受定稿锁保护）**：`propose_timeline_edit`（结构化命令，含特效与转场）、`propose_scene`（`primitive` / `template` / `refresh_templates`）、`propose_custom_scene`、`propose_narration`（`text` / `synthesize`；只传一个片段且未显式传 `syncVisualTrack` 走单句重配，其余走批量合成与声画联动）、`propose_auto_edit`（`talking_head_cut` / `vlog_montage` / `portrait_reflow` / `silent_pacing` / `trim_capture_idles` / `audio_package` / `storyboard_draft`）、`add_media`（`plugin` / `generate`）。`talking_head_cut` 传 `replaceClipId` 时原位替换原片：同批移除原片与配套原声（`remove_clip` 的 `closeGap: false` 关闭主画面轨默认补位），再按剪后时长跨轨平移后续片段与批注；锚点依赖被删片段、存续转场两端位移不一致或涉及定稿锁时整卡拒绝；修改卡在现有审阅条件 JSON 中固化时间轴基线，接受或试看前不一致即要求重新制卡。所有提案支持 `supersedesCardId` 取代旧卡，`withdraw_change_card` 主动撤回待审卡。

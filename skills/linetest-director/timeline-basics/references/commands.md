@@ -74,6 +74,14 @@
   - `narration`：旁白，`{ kind, text, words: [] }`，正文里可写 `**关键词**`，双语字幕写在 `secondaryText`。
 - 不要设置 `locks` 和素材授权状态，这两项只能由用户操作。
 
+## 视频原声（`media` 的 `sourceAudio`）
+
+- 视频放上时间轴默认带原声，不用写任何字段。宿主会抽出原声和画面绑在一起，取段相同，裁切、拆分、移动都同步。
+- 不要原声时，在 `payload` 里写 `"sourceAudio": { "mode": "off" }`。只写 `mode`，不要填 `assetId`，原声由宿主绑定，填了会被拒绝。
+- 已经在时间轴上的视频要开或关原声：用 `add_take` 加一个取段相同、只改 `sourceAudio` 的候选，再用 `switch_take` 切过去。开原声写 `{ "mode": "on" }`。
+- 变速（不是 1 倍）、倒放、定格和循环播放的视频没有原声。
+- 工具结果里的 `originalAudioWarnings` 列出没能带上原声的视频和原因（没有音轨、解码失败等），要如实转告用户。
+
 ## 位置（`set_transform` 的 `transform`）
 
 `{ x, y, width, height, rotationDegrees, opacity, blendMode, fit }`。位置和宽高按画幅比例表示，`0, 0, 1, 1` 即铺满全屏。`fit` 为 `contain` / `cover` / `blur_background`，`blendMode` 通常用 `normal`。竖屏单独调整时传 `aspectRatio: "9:16"`，不会影响横屏。

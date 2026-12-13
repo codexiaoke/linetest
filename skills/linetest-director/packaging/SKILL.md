@@ -28,7 +28,7 @@ description: 画面包装：在素材上叠加透明元素（关键词、要点�
 ## 摆放规则
 
 - **不挡人**：包装放在人物留白的一侧，不压脸、不压手势、不压画面主体。
-- **先看构图**：`inspect_asset` 的每个镜头带 `composition`：`faceCount` 人脸数，`subjects` 主体（`label` 是类别，如 `person`、`car`、`dog`，带框），`text` 画面里原有文字的框，`emptyArea` 最大的一块空白。框都是 `{ x, y, width, height }`，以原素材画面左上角为原点、按 0–1 比例。包装优先放进 `emptyArea`，避开 `subjects` 和 `text` 的框。素材被裁切、缩放、放进容器或换成竖屏后，框的位置会变，放好后用 `preview` 抽帧确认。
+- **先看构图**：`inspect_asset` 的每个镜头带 `composition`：`faceCount` 人脸数，`subjects` 主体（`category` 是类别，如 `person`、`car`、`dog`，带框），`text` 画面里原有文字的框，`emptyArea` 最大的一块空白。框都是 `{ x, y, width, height }`，以原素材画面左上角为原点、按 0–1 比例。包装优先放进 `emptyArea`，避开 `subjects` 和 `text` 的框。素材被裁切、缩放、放进容器或换成竖屏后，框的位置会变，放好后用 `preview` 抽帧确认。
 - 没有 `composition` 表示还没分析完，不等于画面是空的；`emptyArea` 为 `null` 表示画面满了，包装改用不透明底板，或放到下一个镜头。检测每个镜头只看中间一帧，镜头里人物走动时以抽帧为准。
 - **不挡字幕**：横屏底部 18%、竖屏底部 20% 留给字幕。
 - **留边**：四周留 8–10% 安全边距。

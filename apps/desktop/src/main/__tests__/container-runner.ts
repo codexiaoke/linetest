@@ -9,7 +9,8 @@ import {
   type NormalizedRect,
 } from '@linetest/contracts';
 import { composeFrame, containerLayout, type FrameViewport } from '@linetest/scene-runtime';
-import { loadCompiledCustomScene } from '../custom-scene-compiler.js';
+import { buildSceneTemplate } from '../scene-templates.js';
+import { loadCompiledCustomScene, transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { exportWorkToMp4 } from '../media-exporter.js';
 import {
   OffscreenFrameInspector,
@@ -139,6 +140,20 @@ async function run() {
           layout?.[aspectRatio].forEach((box, i) => checkEdges(pixels, viewport, box, i));
           // 直接检查叠加层，避免底板空白或另一槽的像素被误认为外框。
           const overlay = nativeImage.createFromDataURL(url).toBitmap();
+          if (!isContainerTemplateId(id)) {
+            // 旧作品的无绑定源码内置固定布局。新提案没有可避让的目标时，横竖版均须逐字节相同。
+            const legacy = buildSceneTemplate(id);
+            const source = transpileCustomSceneSource(legacy.code, surface.path, surface.runtime);
+            const previous = await raster.callPage(
+              'renderSurfaceFrame',
+              { ...surface, props: legacy.defaultProps },
+              source,
+            );
+            assert(
+              overlay.equals(nativeImage.createFromDataURL(previous).toBitmap()),
+              name + ' 旧版像素变化',
+            );
+          }
           const alpha = (x: number, y: number) =>
             overlay[(Math.round(y) * viewport.widthPx + Math.round(x)) * 4 + 3];
           for (const box of layout?.[aspectRatio] ?? []) {

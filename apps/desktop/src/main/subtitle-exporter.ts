@@ -10,7 +10,9 @@ import { cutWindows, resolveTimeline } from '@linetest/core';
 import { paginateSubtitle } from '@linetest/scene-runtime';
 import { safeExportTitle } from './export-path.js';
 import { workPath } from './acp-policy.js';
-import { writeFileAtomic } from './atomic-fs.js';
+import { createFileAtomic, writeFileAtomic } from './atomic-fs.js';
+import { exportAspectRatio } from './cut-export.js';
+import { publishUnique } from './video-tools/publish-tools.js';
 
 type Format = 'srt' | 'vtt';
 type SubtitleOptions = {
@@ -56,7 +58,7 @@ export function collectSubtitleCues(work: WorkDocument, options?: SubtitleOption
       narrationByClip.set(clip.id, payload);
     }
   }
-  const aspectRatio = options?.aspectRatio ?? options?.cut?.aspectRatio ?? work.aspectRatio;
+  const aspectRatio = exportAspectRatio(work, options?.cut, options?.aspectRatio);
   const bilingual = options?.bilingual === true;
   const cues: SubtitleCue[] = [];
   for (const { clipId, range } of resolveTimeline(work)
@@ -102,7 +104,7 @@ export function collectSubtitleCues(work: WorkDocument, options?: SubtitleOption
   );
 }
 
-/** 导出当前采用的人声候选。复用画面分屏规则，仅显式开启双语时附上对应屏副行，极短片段也至少保留一毫秒。 */
+/** 导出当前采用的人声候选。复用画面分屏规则，仅显式开启双语时附上对应屏副行。 */
 export function exportSubtitles(
   work: WorkDocument,
   directory: string,
@@ -110,26 +112,40 @@ export function exportSubtitles(
   outputPath?: string,
   options?: SubtitleOptions,
 ) {
-  const cues = collectSubtitleCues(work, options).map((cue, index) => {
-    const start = Math.round(cue.startTick * (1000 / TICKS_PER_SECOND));
-    const end = Math.max(start + 1, Math.round(cue.endTick * (1000 / TICKS_PER_SECOND)));
+  const title = safeExportTitle(work.metadata.title);
+  const file = outputPath ? resolve(outputPath) : workPath(directory, title + '.' + format);
+  return writeSubtitleCues(collectSubtitleCues(work, options), format, file, !outputPath).file;
+}
+
+/** 相邻字幕共用同一毫秒边界。切点残句量化后不足一毫秒时跳过，序号与回执仅计实际写出的字幕。 */
+export function writeSubtitleCues(
+  cues: readonly SubtitleCue[],
+  format: Format,
+  file: string,
+  exclusive: boolean,
+) {
+  if (extname(file).toLowerCase() !== '.' + format)
+    throw new Error('字幕文件后缀必须是 .' + format);
+  const lines: string[] = [];
+  for (const cue of cues) {
+    const start = Math.round(cue.startTick / (TICKS_PER_SECOND / 1000));
+    const end = Math.round(cue.endTick / (TICKS_PER_SECOND / 1000));
+    if (end <= start) continue;
     let text = cue.text;
     if (format === 'vtt')
       text = text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-    return (
-      (format === 'srt' ? String(index + 1) + '\n' : '') +
-      timecode(start, format) +
-      ' --> ' +
-      timecode(end, format) +
-      '\n' +
-      text +
-      '\n'
+    lines.push(
+      (format === 'srt' ? String(lines.length + 1) + '\n' : '') +
+        timecode(start, format) +
+        ' --> ' +
+        timecode(end, format) +
+        '\n' +
+        text +
+        '\n',
     );
-  });
-  const title = safeExportTitle(work.metadata.title);
-  const file = outputPath ? resolve(outputPath) : workPath(directory, title + '.' + format);
-  if (extname(file).toLowerCase() !== '.' + format)
-    throw new Error('字幕文件后缀必须是 .' + format);
-  writeFileAtomic(file, (format === 'vtt' ? 'WEBVTT\n\n' : '') + cues.join('\n'));
-  return file;
+  }
+  const text = (format === 'vtt' ? 'WEBVTT\n\n' : '') + lines.join('\n');
+  if (exclusive) file = publishUnique(file, (path) => createFileAtomic(path, text));
+  else writeFileAtomic(file, text);
+  return { file, cueCount: lines.length };
 }

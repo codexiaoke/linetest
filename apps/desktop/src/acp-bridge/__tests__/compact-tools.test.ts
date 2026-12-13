@@ -314,3 +314,29 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
     expect(withdrawSchema.properties).toHaveProperty('reason');
   });
 });
+
+it('精简回执合并改值影响的片段并与直接操作去重', () => {
+  const card = ModificationCardSchema.parse({
+    cardId: 'change',
+    status: 'pending',
+    summary: '调价',
+    commands: [
+      { type: 'set_variable', variable: { id: 'price', label: '售价', value: 99 } },
+      { type: 'trim_clip', clipId: 'tag', range: { startTick: 0, endTick: 60000 } },
+    ],
+    commandContext: [
+      {
+        commandIndex: 0,
+        affectedClips: [
+          { id: 'tag', title: '价签', locked: false },
+          { id: 'spec', title: '参数', locked: false },
+        ],
+      },
+    ],
+    tunableParams: [],
+    stagingScenePaths: [],
+  });
+  expect(buildCompactMcpToolResult({ card }).structuredContent).toMatchObject({
+    card: { affectedClipIds: ['tag', 'spec'] },
+  });
+});

@@ -10,6 +10,7 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import { cutDuration, resolveCut, timelineDuration } from '@linetest/core';
+import { exportAspectRatio } from './cut-export.js';
 import { workPath } from './acp-policy.js';
 import { createFileAtomic } from './atomic-fs.js';
 
@@ -274,7 +275,7 @@ export function planPreviewClipWindow(
   input: ReturnType<typeof PreviewBranches.video.input.parse>,
 ): PreviewClipPlan {
   const cut = input.cutId ? resolveCut(work, input.cutId, timeline) : undefined;
-  const aspectRatio = input.aspectRatio ?? cut?.aspectRatio ?? work.aspectRatio;
+  const aspectRatio = exportAspectRatio(work, cut, input.aspectRatio);
   const portrait = aspectRatio === '9:16';
   const maxEdge = toEven(input.maxEdge);
   const shortEdge = toEven((maxEdge * 9) / 16);

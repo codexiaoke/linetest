@@ -1,6 +1,7 @@
 import type { Tool } from '@modelcontextprotocol/server';
 import {
   formatShortCardId,
+  variableAffectedClips,
   VideoToolSchemas,
   type ModificationCard,
   type VideoToolInput,
@@ -112,6 +113,7 @@ function collectAffectedClipIds(card: ModificationCard): string[] {
       ids.add(cmd.transition.toClipId);
     }
   }
+  for (const clip of variableAffectedClips(card)) ids.add(clip.id);
   return [...ids];
 }
 

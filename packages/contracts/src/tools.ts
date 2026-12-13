@@ -5,7 +5,12 @@ import {
   PublishedScenePathSchema,
   StagingScenePathSchema,
 } from './fields.js';
-import { AssetAnalysisStatusSchema, ShotSchema, StoredAudioAnalysisSchema } from './analysis.js';
+import {
+  AssetAnalysisStatusSchema,
+  ShotQualitySummarySchema,
+  ShotSchema,
+  StoredAudioAnalysisSchema,
+} from './analysis.js';
 import { VlogMontageOptionsSchema, VlogMontagePreviewSchema } from './vlog-montage.js';
 import { RecognitionEngineSchema, RecognitionWordSchema } from './recognition.js';
 import { CaptureClickSchema } from './capture.js';
@@ -942,6 +947,7 @@ export const VideoToolSchemas = {
         shots: z
           .array(
             ShotSchema.safeExtend({
+              quality: ShotQualitySummarySchema.optional(),
               startSec: z.number().nonnegative(),
               endSec: z.number().positive(),
             }),

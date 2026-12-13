@@ -4,7 +4,7 @@ import { isAbsolute } from 'node:path';
 import { createInterface } from 'node:readline';
 import { MediaAnalysisError } from './types.js';
 
-/** 三个入口均只读本机素材；首个解码错误或空输出即失败，避免将局部结果当成整段分析。 */
+/** 只读本机素材；首个解码错误或空输出即失败，避免将局部结果当成整段分析。 */
 export const ANALYSIS_INPUT_ARGS = [
   '-hide_banner',
   '-nostdin',
@@ -36,6 +36,8 @@ export interface RunFfmpegOptions {
   readonly signal?: AbortSignal;
   /** 逐行消费 stderr（已按换行切分），避免在长视频上整段缓存 stderr 撑爆内存。 */
   readonly onStderrLine?: (line: string) => void;
+  /** 同步消费抽样帧的二进制流，不在主进程缓存整段视频。 */
+  readonly onStdout?: (chunk: Buffer) => void;
 }
 
 /** 构造标准取消错误，优先沿用外部 `signal.reason`，缺省回退 `AbortError`。 */
@@ -90,7 +92,7 @@ export function runFfmpegProcess(
 
   return new Promise<FfmpegRunResult>((resolve, reject) => {
     const child = spawn(ffmpegPath, args, {
-      stdio: ['ignore', 'ignore', 'pipe'],
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
     const stderrReader = createInterface({ input: child.stderr });
 
@@ -101,6 +103,8 @@ export function runFfmpegProcess(
       if (child.pid !== undefined) child.kill('SIGKILL');
     };
     signal?.addEventListener('abort', killChild, { once: true });
+    if (options.onStdout) child.stdout.on('data', options.onStdout);
+    else child.stdout.resume();
 
     stderrReader.on('line', (line) => {
       if (stderrHead.length < HEAD_DIAGNOSTICS_LIMIT) {

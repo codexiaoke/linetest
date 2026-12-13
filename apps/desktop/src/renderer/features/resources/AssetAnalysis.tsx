@@ -1,18 +1,32 @@
 import { useEffect, useState, type ReactNode } from 'react';
+import { Alert02Icon } from '@hugeicons/core-free-icons';
 import type {
   AssetAnalysisStatus,
   AssetRecord,
   AssetUnderstandingDetail,
 } from '@linetest/contracts';
 import { timecode } from '../../shared/model';
-import { Button, ProgressBar } from '../../shared/ui';
+import { Button, Icon, ProgressBar } from '../../shared/ui';
 import type { ResourcePanelProps } from './ResourcePanel';
 import { TranscriptLines } from './AssetTranscript';
 import { useAssetUnderstanding } from './useAssetUnderstanding';
 import { ReferenceButton } from './ReferenceButton';
 import s from './AssetAnalysis.module.css';
 
-const stages = { shots: '镜头', keyframes: '关键帧', audio: '音频', transcript: '转写' };
+const stages = {
+  shots: '镜头',
+  keyframes: '关键帧',
+  audio: '音频',
+  transcript: '转写',
+  quality: '画面质量',
+};
+const issueLabels = {
+  blurry: '画面模糊',
+  dark: '画面过暗',
+  overexposed: '画面过曝',
+  shaky: '画面抖动',
+  unusable: '疑似废片',
+};
 const transcriptLabels = {
   transcribing: '转写中',
   no_audio: '无声音',
@@ -61,9 +75,11 @@ export function AssetAnalysisBadge({
         <ProgressBar label={stage} value={analysis.progress} />
       </>
     );
-  } else if (status === 'failed' || status === 'unsupported') {
+  }
+  if (analysis.error) {
     content = (
       <>
+        {content}
         {analysis.error}{' '}
         <Button
           size="xs"
@@ -75,6 +91,22 @@ export function AssetAnalysisBadge({
     );
   }
   return <div className={s.badge}>{content}</div>;
+}
+
+function QualityBadge({ quality }: Pick<AssetUnderstandingDetail['shots'][number], 'quality'>) {
+  if (!quality?.issues.length) return null;
+  const label = quality.issues.map((issue) => issueLabels[issue]).join('、');
+  return (
+    <div
+      className={s.quality}
+      data-grade={quality.grade}
+      role="img"
+      aria-label={label}
+      title={label}
+    >
+      <Icon icon={Alert02Icon} size={14} />
+    </div>
+  );
 }
 
 /** 释放替换、收起或切换作品前的 JPEG 对象地址。 */
@@ -132,6 +164,7 @@ function AssetDetailContent({
                 ) : (
                   <span>关键帧不可用</span>
                 )}
+                <QualityBadge quality={shot.quality} />
                 <time>{timecode(shot.startTick)}</time>
                 <ReferenceButton
                   target={{ kind: 'shot', assetId: asset.id, shotIndex: shot.index }}

@@ -63,6 +63,7 @@ it('排队与各分析阶段使用快照进度，无状态和跳过项保持空�
   for (const [stage, name] of [
     ['shots', '镜头'],
     ['keyframes', '关键帧'],
+    ['quality', '画面质量'],
     ['audio', '音频'],
     ['transcript', '转写'],
   ] as const) {
@@ -174,6 +175,48 @@ it.each([video, audio])('视听素材按句展示原片时间与引用，不提�
   const locked = renderActions(<AssetAnalysisDetail {...preview} asset={asset} analysis={done} />);
   expect(() => locked.click('插入到时间轴')).toThrow('无法点击');
   expect(preview.send).not.toHaveBeenCalled();
+});
+
+it.each(['dark', 'light'])('%s 主题镜头有问题才显示角标，合并可访问名称和悬停说明', (theme) => {
+  const qualities: AssetUnderstandingDetail['shots'][number]['quality'][] = [
+    { grade: 'warn', issues: ['blurry', 'shaky'] },
+    { grade: 'bad', issues: ['dark', 'unusable'] },
+    { grade: 'bad', issues: ['overexposed'] },
+    { grade: 'good', issues: [] },
+    undefined,
+  ];
+  const shots = qualities.map((quality, index) => ({
+    index,
+    startTick: index * 60000,
+    endTick: (index + 1) * 60000,
+    score: 0,
+    jpeg: new Uint8Array([1]),
+    quality,
+  }));
+  vi.spyOn(understanding, 'useAssetUnderstanding').mockReturnValue({
+    detail: { ...detail, shots },
+  });
+  const { html } = renderActions(
+    <main data-theme={theme}>
+      <AssetAnalysisDetail
+        {...resourceProps()}
+        asset={video}
+        analysis={{ ...done, shotCount: shots.length }}
+      />
+    </main>,
+  );
+  expect(html.match(/role="img"/g)).toHaveLength(3);
+  for (const name of ['画面模糊、画面抖动', '画面过暗、疑似废片', '画面过曝']) {
+    expect(html).toContain('aria-label="' + name + '" title="' + name + '"><svg');
+  }
+});
+
+it('补算质量失败仍可展开详情并单独重试', () => {
+  const { html, click, send } = badge({ ...done, error: '无法分析画面质量' });
+  expect(html).toContain('2 个镜头 · 1 句');
+  expect(html).toContain('无法分析画面质量');
+  click('重试');
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'retry_asset_analysis', assetId: video.id });
 });
 
 it('搜索跨视频和音频分组，归一化匹配，覆盖率排除跳过项，结果行仅可引用', () => {

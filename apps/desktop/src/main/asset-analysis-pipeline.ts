@@ -75,7 +75,8 @@ export async function analyzeRegisteredMedia(input: {
       },
     );
     await cache.publish(staging, fresh, keyframesDir, signal);
-    return fresh;
+    // 先交付基础缓存，质量阶段中止或失败后仍能复用已完成的转写。
+    return { fresh, binary };
   } finally {
     await rm(staging, { recursive: true, force: true });
   }

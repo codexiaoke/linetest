@@ -204,6 +204,10 @@ linetest/
   - **旁白配音（`batch_synthesize_narration` / `synthesize_narration`）**：单句超时 120 秒 + 队列无进展看门狗 `{ kind: 'stall', ms: 135_000 }`（每完成一句推进进度，长片段内按自然句发送心跳）。取消或超时沿 `AbortSignal` 传至 HTTP / `say` / MCP 驱动（MCP 发送 `notifications/cancelled`）并阻止后续写 `.linetest/tts-cache/`；批量配音中途单句超时或失败时立即停止后续句子，已完成部分照常生成修改卡，并返回 `failedClips`、`remainingClipIds` 与「已完成 N 句，失败 M 句：原因…」摘要供续配。
   - **外部媒体生成（`add_media` 的 `source: generate`）**：`{ kind: 'total', ms: 600_000 }`（10 分钟总时长上限，适配无增量进度回调的外部排队生图/生视频服务）。
   - **抽帧与短预览检查（`inspect_frames` / `inspect_storyboard` / `render_preview_clip`）及其他默认任务**：保持默认 `{ kind: 'total', ms: 120_000 }`。
+- **批量导入与拖入**：素材抽屉「导入素材」走多选系统文件框；从访达拖入时由 `preload` 经 `webUtils.getPathForFile` 取得系统交付的本地路径（脚本构造的 `File` 没有路径），以 `import_asset.filePaths` 一次提交，主进程逐个按与按钮相同的格式校验与登记，只入素材库，跳过的数量写入快照 `importNotice`（不含文件名与目录）。
+- **授权判定**：`contracts` 的 `isHostAsset` 按登记来源与宿主归档规则识别配音、底乐、音效、口播录音、抽取原声与录屏产物，这些素材不参与授权提醒；`assetLicenseWarnings` 把未标注与受限素材分别合并为一条预检提醒，只带文件名（`fileNames` 禁止目录）。旧作品在计算时判定，不改写清单。
+- **成片发布**：导出文件默认 `<标题>.mp4` / `<标题>（竖屏）.mp4`，重名递增 `(2)`，独占创建不覆盖，成片按系统 umask 用普通权限；`defaultExportPreset.normalizeLoudness` 缺省为 `true`，用户在导出框取消后经 `set_export_loudness` 记住。
+- **语音识别设置与切句**：「设置 → 语音识别」一次提交识别方式与云端参数（`save_speech_recognition.cloud`，凭据仍只存 `plugins.openai_speech` 并沿用按协议、主机、端口的绑定规则）；云端「测试连接」由主进程以已保存凭据 `GET {baseUrl}/models`（10 秒超时、拒绝重定向、丢弃响应正文）。选定的识别方式对素材转写和语音指令都生效，不跨驱动回退。云端识别同时请求词级与句段级时间戳，`asr-protocol.ts` 按句段归组并把超过约 12 秒或 40 个汉字的句子在最长停顿处确定性拆分。
 - **落盘终点统一归一**：本地导入、检索下载或 AI 生成的媒体文件，落盘后统一经同一个 `AssetIngest` 入口完成**内容指纹登记 → 建帧索引、波形峰值与 720p 代理 → 挂载为目标片段的新候选版本（Take）修改卡**。
 
 ### 4.3 本地 `config.json` 全局配置（免系统钥匙串）

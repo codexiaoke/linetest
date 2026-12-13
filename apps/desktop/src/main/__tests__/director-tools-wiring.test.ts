@@ -2465,7 +2465,8 @@ it.skipIf(!testFfmpeg)(
       expect(archived.location.path).toBe(
         'assets/voice-extract-' + archived.sha256.slice(0, 12) + '.wav',
       );
-      expect(archived.licenseStatus).toBe(video.licenseStatus);
+      expect(archived.licenseStatus).toBe('owned');
+      expect(accepted.assets.find((a) => a.id === video.id)?.licenseStatus).toBe('unconfirmed');
       const reviewed = f.host
         .getSnapshot()
         .session.messages.flatMap((m) => m.items)

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
   AspectRatioSchema,
   HtmlLayoutRequestSchema,
@@ -30,6 +30,9 @@ function parseWav(raw: unknown) {
 }
 
 const bridge: DesktopBridgeApi = {
+  getPathForFile(file) {
+    return webUtils.getPathForFile(file);
+  },
   async listCaptureWindows() {
     const raw: unknown = await ipcRenderer.invoke('workbench:capture-windows');
     return CaptureWindowSchema.array().parse(raw);

@@ -114,6 +114,7 @@ it('词级转写保留相同词锚点，粗剪卡采用真实去静音 WAV 并�
     if (!roughCutMedia || !roughCutCommands) throw new Error('缺少粗剪提案');
     // 用与播放器一致的采样帧检查实际声音，后半段不得从原始 WAV 开头重新播放。
     const original = narrationPcm(wav);
+    expect(roughCutMedia.asset).toMatchObject({ licenseStatus: 'owned', audioSource: 'generated' });
     const rough = narrationPcm(Buffer.from(roughCutMedia.media.bytes));
     expect(rough.durationTicks).toBe(78_000);
     expect(rough.samples).toEqual(

@@ -68,7 +68,25 @@
   line-height: 14px;
   text-align: center;
 }
+.notice {
+  padding: 6px 10px;
+  background: var(--ui-tint);
+  color: var(--ui-text);
+}
+.dropTarget {
+  position: absolute;
+  inset: 4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  border: 2px dashed var(--ui-accent);
+  border-radius: var(--ui-radius-card);
+  color: var(--ui-text);
+  background: color-mix(in srgb, var(--ui-panel) 92%, var(--ui-accent));
+  pointer-events: none;
+}
 .drawer:not([hidden]) {
+  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;

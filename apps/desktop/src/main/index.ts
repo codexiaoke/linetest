@@ -20,7 +20,6 @@ import {
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { CaptureHud } from './capture-hud.js';
-import { MEDIA_EXTENSIONS } from './asset-ingest.js';
 import { COVER_IMAGE_EXTENSIONS } from './project-cover.js';
 import { preparePickerDefaultPath } from './projects-directory.js';
 import { createMediaProtocolHandler } from './media-protocol.js';
@@ -418,13 +417,6 @@ if (!app.requestSingleInstanceLock()) {
           return job.finally(() => exportsInProgress.delete(job));
         },
         systemTheme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
-        chooseAssetFile: async () => {
-          const result = await dialog.showOpenDialog({
-            properties: ['openFile'],
-            filters: [{ name: '图片、视频、音频与 3D 模型', extensions: MEDIA_EXTENSIONS }],
-          });
-          return result.canceled ? undefined : result.filePaths[0];
-        },
         chooseCoverImageFile: async () => {
           const result = await dialog.showOpenDialog({
             title: '选择作品封面图片',

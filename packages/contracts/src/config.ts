@@ -309,7 +309,10 @@ export const AppConfigSchema = z.strictObject({
   speechRecognition: SpeechRecognitionConfigSchema.default(DEFAULT_SPEECH_RECOGNITION_CONFIG),
   /** 仅对导演语音指令长期同意的识别端点指纹，素材转写仍须逐一确认。 */
   voiceCloudConsent: z.hash('sha256').optional(),
-  defaultExportPreset: ExportPresetSchema.default((): ExportPreset => ({
+  // 只给应用的默认预设补推荐值，临时试看和显式编码参数仍由调用方决定。
+  defaultExportPreset: ExportPresetSchema.extend({
+    normalizeLoudness: z.boolean().default(true),
+  }).prefault((): ExportPreset => ({
     aspectRatio: '16:9',
     widthPx: 1920,
     heightPx: 1080,

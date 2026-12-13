@@ -4,7 +4,7 @@ import { resolveCut } from '@linetest/core';
 import { exportAspectRatio } from '../cut-export.js';
 import { runExportPreflight } from '../export-preflight.js';
 import { overlayPreset, planOverlayExport } from '../overlay-export.js';
-import { safeExportTitle } from '../export-path.js';
+import { safeExportTitle, videoExportName } from '../export-path.js';
 import { EXPORT_STALL_TIMEOUT_MS } from '../job-queue.js';
 import { collectSubtitleCues, writeSubtitleCues } from '../subtitle-exporter.js';
 import { awaitToolJob, confinedExportPath, type ToolContext } from './tool-context.js';
@@ -109,7 +109,12 @@ export async function exportVideoTool(
         work.metadata.title,
         'mov',
       )
-    : confinedExportPath(editor.repo.directory, outputPath, work.metadata.title, 'mp4', cut?.title);
+    : confinedExportPath(
+        editor.repo.directory,
+        outputPath ?? videoExportName(work.metadata.title, preset.aspectRatio, cut?.title),
+        work.metadata.title,
+        'mp4',
+      );
   services.saveExportSnapshot?.('导出 ' + title);
   const runExport = services.exportWork;
   const job = queue.enqueue(

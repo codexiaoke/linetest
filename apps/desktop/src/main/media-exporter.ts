@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   closeSync,
-  existsSync,
+  fchmodSync,
   fsyncSync,
   linkSync,
   mkdirSync,
@@ -37,7 +37,7 @@ import {
 } from '../renderer/features/preview/audio-schedule.js';
 import { publishUnique } from './video-tools/publish-tools.js';
 import { OVERLAY_ENCODER_ARGS, type OverlayExport } from './overlay-export.js';
-import { safeExportTitle } from './export-path.js';
+import { videoExportName } from './export-path.js';
 import {
   ExportTimingRecorder,
   isExportTimingEnvEnabled,
@@ -984,18 +984,6 @@ async function encodeWithWebCodecs(ctx: ExportContext) {
   }
 }
 
-let lastTimestamp = 0;
-function defaultOutputPath(directory: string, workTitle: string) {
-  const title = safeExportTitle(workTitle);
-  // 同一毫秒内可发起多个后台任务，默认文件名也要保留各次导出的结果。
-  let path: string;
-  do {
-    lastTimestamp = Math.max(Date.now(), lastTimestamp + 1);
-    path = workPath(directory, `exports/${title}-${lastTimestamp}.mp4`);
-  } while (existsSync(path));
-  return path;
-}
-
 /** 按有理数帧率重新解析时间轴。临时文件刷盘后，显式成片路径以 rename 替换，默认名与包装层独占发布。 */
 export async function exportWorkToMp4(
   work: WorkDocument,
@@ -1027,7 +1015,10 @@ export async function exportWorkToMp4(
       : undefined;
   const path = outputPath
     ? resolve(outputPath)
-    : defaultOutputPath(workDirectory, work.metadata.title);
+    : workPath(
+        workDirectory,
+        'exports/' + videoExportName(work.metadata.title, preset.aspectRatio),
+      );
   const { overlay } = options;
   const viewport = overlay ? { ...preset, overlayClipIds: overlay.clipIds } : preset;
   const extension = overlay ? '.mov' : '.mp4';
@@ -1127,6 +1118,8 @@ export async function exportWorkToMp4(
     if (!statSync(temp).size) throw new Error('编码器未写入成片');
     const fd = openSync(temp, 'r+');
     try {
+      // 只在完整编码后按用户的 umask 放开成片读取权限。临时试看继续保持私有。
+      if (!options.clipWindow) fchmodSync(fd, 0o644 & ~process.umask());
       fsyncSync(fd);
     } finally {
       closeSync(fd);

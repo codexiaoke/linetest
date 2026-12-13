@@ -12,7 +12,8 @@ export function publishUnique(target: string, create: (path: string) => void) {
   const ext = extname(target);
   const stem = target.slice(0, -ext.length);
   for (let i = 1; ; i++) {
-    const path = i === 1 ? target : stem + '-' + i + ext;
+    const suffix = ext === '.mp4' ? ' (' + i + ')' : '-' + i;
+    const path = i === 1 ? target : stem + suffix + ext;
     try {
       create(path);
       return path;

@@ -288,7 +288,12 @@ it('外部原件去重后素材清单、插件导入、生图和导出预检只�
   const preflight = () =>
     videoTool(editor, queue, dummyInspector, 'export', { kind: 'preflight' }, signal);
   expect(await preflight()).toMatchObject({
-    issues: [{ message: '素材尚未确认授权：原始 图片.png' }],
+    issues: [
+      {
+        message: '有 1 个素材还没标注来源（自己拍的可以忽略），不影响导出',
+        fileNames: ['原始 图片.png'],
+      },
+    ],
   });
   rmSync(path);
   await expect(

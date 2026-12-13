@@ -1,6 +1,7 @@
 import { win32 } from 'node:path';
 import { statSync } from 'node:fs';
 import {
+  assetLicenseWarnings,
   ExportPreflightSchema,
   originalAudioId,
   type AspectRatio,
@@ -116,14 +117,12 @@ export async function runExportPreflight(
     }
   }
 
-  // 1. 素材存在性、内容指纹与授权状态
+  // 1. 宿主派生音频也必须核验原件，只在汇总来源时跳过。
+  const checkedAssets = [];
   for (const asset of work.assets) {
     if (!activeAssetIds.has(asset.id)) continue;
     signal?.throwIfAborted();
-    const displayPath =
-      asset.location.kind === 'external'
-        ? win32.basename(asset.location.path)
-        : asset.location.path;
+    const displayPath = win32.basename(asset.location.path);
     let file: string;
     try {
       file =
@@ -157,7 +156,7 @@ export async function runExportPreflight(
           severity: 'error',
           category: 'missing_asset',
           targetId: asset.id,
-          message: '素材内容已变动（指纹不符）：' + displayPath,
+          message: '素材内容已变动：' + displayPath,
         });
       }
     } catch {
@@ -169,16 +168,10 @@ export async function runExportPreflight(
         message: '无法读取素材文件：' + displayPath,
       });
     }
-    if (asset.licenseStatus === 'unconfirmed' || asset.licenseStatus === 'restricted') {
-      issues.push({
-        severity: 'warning',
-        category: 'unconfirmed_license',
-        targetId: asset.id,
-        message:
-          (asset.licenseStatus === 'restricted' ? '素材授权受限：' : '素材尚未确认授权：') +
-          displayPath,
-      });
-    }
+    checkedAssets.push(asset);
+  }
+  for (const warning of assetLicenseWarnings(checkedAssets)) {
+    issues.push({ severity: 'warning', category: 'unconfirmed_license', ...warning });
   }
 
   // 2. 自定义画面编译与静态安全门禁检查

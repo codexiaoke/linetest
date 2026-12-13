@@ -153,7 +153,6 @@ function planRoughCut(
   clip: Clip,
   visible: TickRange,
   aligned: NarrationPayload,
-  audioAsset: AssetRecord,
   pcm: Pcm,
   durationFrames: number,
   cuts: readonly SampleRange[],
@@ -168,7 +167,8 @@ function planRoughCut(
     kind: 'audio',
     durationTicks,
     sha256,
-    licenseStatus: audioAsset.licenseStatus,
+    licenseStatus: 'owned',
+    audioSource: 'generated',
     location: { kind: 'archived', path: 'assets/generated/' + filename },
   };
   if (asset.kind !== 'audio') throw new Error('粗剪音频指纹与非音频素材冲突');
@@ -347,7 +347,7 @@ export async function alignVoiceClipWithAsr(
     return aligned.words.every((word) => word.endTick <= startTick || word.startTick >= endTick);
   });
   const roughCut = cuts.length
-    ? planRoughCut(work, clip, visible, aligned, asset, pcm, durationFrames, cuts)
+    ? planRoughCut(work, clip, visible, aligned, pcm, durationFrames, cuts)
     : {};
   if (roughCut.roughCutCommands) {
     roughCut.roughCutCommands = [...placement, ...roughCut.roughCutCommands];

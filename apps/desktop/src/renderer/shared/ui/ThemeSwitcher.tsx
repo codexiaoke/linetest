@@ -21,7 +21,7 @@ export function ThemeSwitcher({
           label: (
             <>
               <Icon icon={Moon02Icon} size={13} />
-              暗黑
+              深色
             </>
           ),
         },
@@ -30,7 +30,7 @@ export function ThemeSwitcher({
           label: (
             <>
               <Icon icon={Sun03Icon} size={13} />
-              明亮
+              浅色
             </>
           ),
         },

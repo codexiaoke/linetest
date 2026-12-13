@@ -29,6 +29,7 @@ import { workPath } from './acp-policy.js';
 import { createFileAtomic } from './atomic-fs.js';
 import { AppConfigStore } from './config-store.js';
 import { findVerifiedFfprobe, type VerifiedFfmpeg } from './ffmpeg-bin.js';
+import { parseHmsTimestampSeconds } from './media-analysis/ffmpeg-runner.js';
 import { wavFileDuration } from './wav.js';
 
 const run = promisify(execFile);
@@ -107,10 +108,11 @@ const streamInfo = z.object({
   duration: z.string().optional(),
 });
 const probeInfo = z.object({
-  format: streamInfo.optional(),
+  format: streamInfo.extend({ format_name: z.string().optional() }).optional(),
   streams: z.array(
     streamInfo.extend({
       codec_type: z.string(),
+      tags: z.object({ DURATION: z.string().optional() }).optional(),
       disposition: z.object({ attached_pic: z.number().optional() }).optional(),
     }),
   ),
@@ -153,7 +155,7 @@ export async function probeMedia(path: string, signal?: AbortSignal, ffmpeg?: Ve
         '-protocol_whitelist',
         'file',
         '-show_entries',
-        'format=duration,start_time:stream=codec_type,duration,start_time:stream_disposition=attached_pic',
+        'format=format_name,duration,start_time:stream=codec_type,duration,start_time:stream_disposition=attached_pic:stream_tags=DURATION',
         '-of',
         'json',
         path,
@@ -165,11 +167,22 @@ export async function probeMedia(path: string, signal?: AbortSignal, ffmpeg?: Ve
     const audio = streams.some((s) => s.codec_type === 'audio');
     const kind = video ? ('video' as const) : audio ? ('audio' as const) : undefined;
     // FFmpeg 默认以容器起点归零，首帧前的空白仍须计入源时间轴。
-    const lead = Math.max(0, Number(video?.start_time ?? 0) - Number(format?.start_time ?? 0));
+    const start = Number(format?.start_time ?? 0);
+    const lead = Math.max(0, Number(video?.start_time ?? 0) - start);
+    // WebM 的容器时长与轨道 DURATION 标签记录的是结束时间戳，流 duration 常缺失。
+    // 换算到与代理相同的零点，避免把起始偏移和 Opus 尾音当成丢失的视频帧。
+    const webm = format?.format_name?.split(',').includes('webm');
+    const offset = webm ? start : 0;
+    const durationTicks = positiveTicks(Number(format?.duration) - offset);
+    const taggedEnd =
+      webm && video?.tags?.DURATION ? parseHmsTimestampSeconds(video.tags.DURATION) : undefined;
     return {
       kind,
-      durationTicks: positiveTicks(Number(format?.duration)),
-      videoEndTick: positiveTicks(lead + Number(video?.duration)),
+      durationTicks,
+      videoEndTick:
+        positiveTicks(lead + Number(video?.duration)) ??
+        (taggedEnd !== undefined ? positiveTicks(taggedEnd - start) : undefined) ??
+        (webm && start > 0 ? durationTicks : undefined),
     };
   } catch {
     signal?.throwIfAborted();
@@ -312,7 +325,7 @@ export async function ingestGeneratedMedia(
   directory: string,
   work: WorkDocument,
   media: PluginMedia,
-  origin?: Pick<AssetRecord, 'licenseStatus' | 'durationTicks'>,
+  origin?: Pick<AssetRecord, 'licenseStatus' | 'durationTicks' | 'audioSource'>,
   signal?: AbortSignal,
 ) {
   const ext = extname(media.filename).toLowerCase();
@@ -344,6 +357,7 @@ export async function ingestGeneratedMedia(
     const entry = commands[0];
     if (entry?.type === 'register_asset' && origin) {
       entry.asset.licenseStatus = origin.licenseStatus;
+      if (origin.audioSource) entry.asset.audioSource = origin.audioSource;
       if (origin.durationTicks !== undefined) entry.asset.durationTicks = origin.durationTicks;
     }
     // 同指纹已有可用登记时复用原件，清除本次创建的重复副本。

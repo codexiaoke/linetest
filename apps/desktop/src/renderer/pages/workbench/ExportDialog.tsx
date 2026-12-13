@@ -1,6 +1,7 @@
 import { useContext, useEffect, useMemo, useState } from 'react';
 import { ArrowUp01Icon, FolderOpenIcon, PlusSignIcon } from '@hugeicons/core-free-icons';
 import {
+  assetLicenseWarnings,
   FPS_PRESETS,
   type AspectRatio,
   type ExportPreflight,
@@ -11,6 +12,7 @@ import {
   Button,
   Checkbox,
   Dialog,
+  Disclosure,
   FieldLabel,
   Icon,
   ProgressBar,
@@ -48,17 +50,16 @@ export function ExportPreflightSummary({
   preflight,
   checking,
   checkError,
-  fallbackUnconfirmed = [],
+  fallbackIssues = [],
 }: {
   preflight?: ExportPreflight | undefined;
   checking: boolean;
   checkError: string;
-  fallbackUnconfirmed?: readonly WorkView['work']['assets'][number][];
+  fallbackIssues?: ExportPreflight['issues'];
 }) {
-  const errorCount = preflight?.issues.filter((i) => i.severity === 'error').length ?? 0;
-  const warningCount =
-    preflight?.issues.filter((i) => i.severity === 'warning').length ?? fallbackUnconfirmed.length;
-
+  const issues = preflight?.issues ?? (checking ? [] : fallbackIssues);
+  const errorCount = issues.filter((i) => i.severity === 'error').length;
+  const warningCount = issues.length - errorCount;
   return (
     <section className={styles.preflight} aria-label="导出前检查">
       <div className={styles.preflightHead}>
@@ -68,7 +69,7 @@ export function ExportPreflightSummary({
         ) : checkError ? (
           <Badge tone="danger">检查失败</Badge>
         ) : errorCount > 0 ? (
-          <Badge tone="danger">{errorCount} 项阻塞错误</Badge>
+          <Badge tone="danger">{errorCount} 项需要先处理</Badge>
         ) : warningCount > 0 ? (
           <Badge tone="warning">{warningCount} 项提醒（仍可导出）</Badge>
         ) : (
@@ -76,20 +77,23 @@ export function ExportPreflightSummary({
         )}
       </div>
       {checkError && <p className={styles.statusError}>{checkError}</p>}
-      {preflight && preflight.issues.length > 0 && (
+      {issues.length > 0 && (
         <ul className={styles.issueList}>
-          {preflight.issues.map((issue, idx) => (
+          {issues.map((issue, idx) => (
             <li key={idx} data-severity={issue.severity} data-category={issue.category}>
-              {issue.message}
-            </li>
-          ))}
-        </ul>
-      )}
-      {!preflight && !checking && fallbackUnconfirmed.length > 0 && (
-        <ul className={styles.issueList}>
-          {fallbackUnconfirmed.map((asset) => (
-            <li key={asset.id} data-severity="warning" data-category="unconfirmed_license">
-              素材尚未确认授权：{asset.location.path}
+              {issue.fileNames ? (
+                <Disclosure title={issue.message}>
+                  {issue.fileNames.map((name, index) => (
+                    <div key={index}>{name}</div>
+                  ))}
+                </Disclosure>
+              ) : issue.category === 'outdated_template' ? (
+                issue.message.split('（')[0]
+              ) : issue.category === 'custom_scene' ? (
+                '有画面暂时无法显示，请让导演检查后重新导出'
+              ) : (
+                issue.message
+              )}
             </li>
           ))}
         </ul>
@@ -102,12 +106,14 @@ export function ExportPreflightSummary({
 export function ExportDialog({
   view,
   jobs = [],
+  defaultNormalizeLoudness = true,
   send,
   done,
   close,
 }: {
   view: WorkView;
   jobs?: readonly JobRecord[];
+  defaultNormalizeLoudness?: boolean;
   send: Send;
   done?: () => void;
   close: () => void;
@@ -122,7 +128,7 @@ export function ExportDialog({
   const [dualAspect, setDualAspect] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [preflight, setPreflight] = useState<ExportPreflight | undefined>();
-  const [checking, setChecking] = useState(false);
+  const [checking, setChecking] = useState(Boolean(sceneBridge));
   const [checkError, setCheckError] = useState('');
 
   const formVisible = !hasActiveExport || showNewForm;
@@ -133,12 +139,16 @@ export function ExportDialog({
   );
 
   // 无桥接（如静态渲染单测）时基于当前快照做最小未确认授权提醒。
-  const fallbackUnconfirmed = useMemo(
+  const fallbackIssues = useMemo<ExportPreflight['issues']>(
     () =>
-      view.work.assets.filter(
-        (asset) => asset.licenseStatus === 'unconfirmed' || asset.licenseStatus === 'restricted',
-      ),
-    [view.work.assets],
+      sceneBridge
+        ? []
+        : assetLicenseWarnings(view.work.assets).map((warning) => ({
+            severity: 'warning',
+            category: 'unconfirmed_license',
+            ...warning,
+          })),
+    [sceneBridge, view.work.assets],
   );
 
   useEffect(() => {
@@ -272,7 +282,8 @@ export function ExportDialog({
                     heightPx: target.heightPx * scale,
                     fps: rate,
                     format: 'mp4',
-                    ...(normalizeLoudness && { normalizeLoudness: true, targetLufs: -16 }),
+                    normalizeLoudness,
+                    ...(normalizeLoudness && { targetLufs: -16 }),
                   },
                   ...(!dualAspect && outputPath ? { outputPath } : {}),
                 });
@@ -294,7 +305,7 @@ export function ExportDialog({
             preflight={preflight}
             checking={checking}
             checkError={checkError}
-            fallbackUnconfirmed={fallbackUnconfirmed}
+            fallbackIssues={fallbackIssues}
           />
 
           <div className={styles.paramGrid}>
@@ -331,8 +342,16 @@ export function ExportDialog({
           <div className={styles.optionsCard}>
             <div className={styles.optionRow}>
               <div className={styles.optionCopy}>
-                <Checkbox name="normalizeLoudness" value="yes" label="全片响度统一（-16 LUFS）" />
-                <span className={styles.checkboxHint}>自动平衡人声旁白与背景音乐的整体响度</span>
+                <Checkbox
+                  name="normalizeLoudness"
+                  value="yes"
+                  defaultChecked={defaultNormalizeLoudness}
+                  onChange={(enabled) => void send({ type: 'set_export_loudness', enabled })}
+                  label="音量统一到适合发布的响度（推荐）"
+                />
+                <span className={styles.checkboxHint}>
+                  让人声和音乐的整体音量接近各平台的常见水平
+                </span>
               </div>
             </div>
             <div className={styles.optionRow}>
@@ -351,7 +370,7 @@ export function ExportDialog({
           {!dualAspect && (
             <FieldLabel>
               输出路径（可选）
-              <TextField name="output" placeholder="留空将自动保存到当前作品 exports/ 目录" />
+              <TextField name="output" placeholder="留空将自动保存到当前作品的导出文件夹" />
             </FieldLabel>
           )}
 
@@ -388,7 +407,10 @@ export function ExportDialog({
                       <Badge tone={status.tone}>{status.label}</Badge>
                     </div>
                     {job.state.status === 'completed' && job.state.outputPath && (
-                      <span className={styles.outputPath} title={job.state.outputPath}>
+                      <span
+                        className={styles.outputPath}
+                        title={fileDisplayName(job.state.outputPath)}
+                      >
                         {fileDisplayName(job.state.outputPath)}
                       </span>
                     )}

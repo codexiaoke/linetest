@@ -32,6 +32,25 @@
   font-weight: 480;
   flex: none;
 }
+@container modelActions (max-width: 152px) {
+  .triggerEffort {
+    display: none;
+  }
+  .trigger {
+    padding-inline: 5px;
+    gap: 3px;
+  }
+}
+@container modelActions (88px < width <= 120px) {
+  .triggerGlyph {
+    display: none;
+  }
+}
+@container modelActions (max-width: 88px) {
+  .triggerModel {
+    display: none;
+  }
+}
 .popover {
   position: fixed;
   inset: auto;

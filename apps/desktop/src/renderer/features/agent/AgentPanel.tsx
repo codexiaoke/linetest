@@ -29,7 +29,7 @@ import { ChatMarkdown } from './ChatMarkdown';
 import { AgentModelPicker } from './AgentModelPicker';
 import { AgentPermissionPicker } from './AgentPermissionPicker';
 import { AgentSettingsView } from './AgentSettingsView';
-import { DirectorStart, DirectorSuggestions } from './DirectorActions';
+import { DirectorStart, DirectorStylePicker, DirectorSuggestions } from './DirectorActions';
 import {
   displayDirectorPrompt,
   formatDirectorPrompt,
@@ -638,10 +638,6 @@ function ConversationPanel({
           )}
           {showSuggestions && isEmptyWork && (
             <DirectorStart
-              mode={snapshot.agentPermissionMode}
-              send={send}
-              style={directorStyle}
-              selectStyle={(style) => setDirectorStyle(directorStyle === style ? undefined : style)}
               startDraft={(text) => {
                 setDraft(text);
                 composerInput.current?.focus();
@@ -734,45 +730,29 @@ function ConversationPanel({
               void submitPrompt(draft, 'draft');
             }}
           >
-            {(selection || directorStyle) && (
+            {selection && (
               <div className={s.attachmentStrip}>
-                {selection && (
-                  <div className={s.contextChip}>
-                    {selection.image && (
-                      <img
-                        src={'data:' + selection.image.mimeType + ';base64,' + selection.image.data}
-                        alt="画布选区截图"
-                        className={s.contextThumb}
-                      />
-                    )}
-                    <span className={s.contextLabel}>
-                      画布选区 · F{selection.frameIndex ?? frame} · {selection.aspectRatio}
-                    </span>
-                    <Button
-                      iconOnly
-                      className={s.contextClose}
-                      aria-label="移除画布上下文"
-                      title="移除画布上下文"
-                      onClick={clearSelection}
-                    >
-                      <Icon icon={Cancel01Icon} size={11} />
-                    </Button>
-                  </div>
-                )}
-                {directorStyle && (
-                  <div className={s.contextChip}>
-                    <span className={s.contextLabel}>风格：{directorStyle.label}</span>
-                    <Button
-                      iconOnly
-                      className={s.contextClose}
-                      aria-label="移除成片风格"
-                      title="移除成片风格"
-                      onClick={() => setDirectorStyle(undefined)}
-                    >
-                      <Icon icon={Cancel01Icon} size={11} />
-                    </Button>
-                  </div>
-                )}
+                <div className={s.contextChip}>
+                  {selection.image && (
+                    <img
+                      src={'data:' + selection.image.mimeType + ';base64,' + selection.image.data}
+                      alt="画布选区截图"
+                      className={s.contextThumb}
+                    />
+                  )}
+                  <span className={s.contextLabel}>
+                    画布选区 · F{selection.frameIndex ?? frame} · {selection.aspectRatio}
+                  </span>
+                  <Button
+                    iconOnly
+                    className={s.contextClose}
+                    aria-label="移除画布上下文"
+                    title="移除画布上下文"
+                    onClick={clearSelection}
+                  >
+                    <Icon icon={Cancel01Icon} size={11} />
+                  </Button>
+                </div>
               </div>
             )}
 
@@ -808,6 +788,7 @@ function ConversationPanel({
             />
 
             <div className={s.composerFooter}>
+              <DirectorStylePicker style={directorStyle} selectStyle={setDirectorStyle} />
               <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
               <div className={s.footerActions}>
                 <AgentModelPicker

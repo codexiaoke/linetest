@@ -10,10 +10,12 @@ import popup from './Popup.module.css';
 interface Option {
   value: string;
   label: string;
+  description?: string;
   disabled?: boolean;
 }
 interface Props {
   'aria-label': string;
+  triggerLabel?: string;
   options: readonly Option[];
   value?: string;
   defaultValue?: string;
@@ -25,6 +27,7 @@ interface Props {
 /** 展开时方向键只移动高亮，确认后才提交宿主值。表单字段只序列化已确认的选项。 */
 export function Select({
   options,
+  triggerLabel,
   value,
   defaultValue = '',
   onChange,
@@ -104,7 +107,7 @@ export function Select({
           setActive(enabled[next]?.value ?? '');
         }}
       >
-        <span>{options.find((o) => o.value === selected)?.label ?? '请选择'}</span>
+        <span>{triggerLabel ?? options.find((o) => o.value === selected)?.label ?? '请选择'}</span>
         <Icon icon={ArrowDown01Icon} size={12} />
       </Button>
       {name && <input type="hidden" name={name} value={selected} disabled={disabled} />}
@@ -153,7 +156,14 @@ export function Select({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => choose(o)}
               >
-                {o.label}
+                {o.description ? (
+                  <span>
+                    {o.label}
+                    <small className={s.description}>{o.description}</small>
+                  </span>
+                ) : (
+                  o.label
+                )}
                 {o.value === selected && (
                   <span className={s.check}>
                     <Icon icon={Tick02Icon} size={13} />

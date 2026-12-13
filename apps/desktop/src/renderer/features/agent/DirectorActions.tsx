@@ -1,12 +1,7 @@
-import { ArrowRight01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
-import type {
-  AgentPermissionMode,
-  AssetRecord,
-  PromptReference,
-  WorkbenchSnapshot,
-} from '@linetest/contracts';
-import type { Send } from '../../shared/model';
-import { Button, Icon } from '../../shared/ui';
+import { useState } from 'react';
+import { ArrowDown01Icon, ArrowRight01Icon, SparklesIcon } from '@hugeicons/core-free-icons';
+import type { AssetRecord, PromptReference, WorkbenchSnapshot } from '@linetest/contracts';
+import { Button, Icon, Select } from '../../shared/ui';
 import {
   DIRECTOR_STYLE_PRESETS,
   getAssetSuggestions,
@@ -17,17 +12,13 @@ import s from './AgentPanel.module.css';
 const DIRECTOR_STARTERS = [
   ['旅行 Vlog', '我想把旅行拍的素材剪成一条 Vlog。'],
   ['口播精剪', '我录了一段口播，帮我剪干净。'],
-  ['产品介绍', '我想做一条产品介绍视频。'],
+  ['软件演示', '我想演示一个软件怎么用，可以给你截图或录屏。'],
   ['知识讲解', '我想做一条知识讲解视频，主题是：'],
-  ['录屏演示', '我录了一段软件操作，想做成演示视频。'],
+  ['产品介绍', '我想做一条产品介绍视频。'],
   ['竖屏短视频', '我想做一条竖屏短视频，发到抖音和小红书。'],
 ] as const;
 
 export function DirectorStart({
-  mode,
-  send,
-  style,
-  selectStyle,
   startDraft,
   submit,
   assets,
@@ -35,10 +26,6 @@ export function DirectorStart({
   capturing,
   disabled,
 }: {
-  mode: AgentPermissionMode;
-  send: Send;
-  style: DirectorStylePreset | undefined;
-  selectStyle: (style: DirectorStylePreset) => void;
   startDraft: (text: string) => void;
   submit: (prompt: string, references: PromptReference[]) => void;
   assets: readonly AssetRecord[];
@@ -46,89 +33,89 @@ export function DirectorStart({
   capturing: boolean;
   disabled: boolean;
 }) {
+  const [expanded, setExpanded] = useState(false);
   const suggestions = assets.length ? getAssetSuggestions(assets, analysis) : undefined;
-  const nextMode = mode === 'approval_required' ? 'auto' : 'approval_required';
-  const modeLabel = {
-    auto: '自动成片',
-    approval_required: '逐卡审阅',
-    auto_accept_edits: '自动接受编辑',
-    full_access: '完全访问',
-  }[mode];
-  const modeAction =
-    nextMode === 'auto'
-      ? '切换为自动成片，自动接受未锁定修改卡并放行工作区常规操作'
-      : '切换为逐卡审阅';
+  const topics = expanded ? DIRECTOR_STARTERS : DIRECTOR_STARTERS.slice(0, 4);
 
   return (
     <section className={s.directorStart} aria-label="视频导演">
-      <div className={s.directorEntries}>
-        <h3>{suggestions ? '素材已经在素材库里了，想怎么剪？' : '想做一条什么样的视频？'}</h3>
-        {suggestions ? (
-          <>
-            {suggestions.map(({ prompt, references }) => (
+      <span className={s.directorMark}>
+        <Icon icon={SparklesIcon} size={22} />
+      </span>
+      <h3>{suggestions ? '素材已经在素材库里了，想怎么剪？' : '会说话，就会做视频'}</h3>
+      {suggestions ? (
+        <>
+          {suggestions.length > 0 && (
+            <ul className={s.directorEntries}>
+              {suggestions.map(({ prompt, references }) => (
+                <li key={prompt}>
+                  <Button disabled={disabled} onClick={() => submit(prompt, references)}>
+                    {prompt}
+                    <Icon icon={ArrowRight01Icon} size={14} />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {!suggestions.length && (
+            <small role="status">素材正在分析，好了之后导演能更准确地理解内容。</small>
+          )}
+        </>
+      ) : (
+        <>
+          <p>
+            说说你想做什么，<span>素材在电脑里导演会请你选。</span>
+          </p>
+          <div className={s.topics}>
+            {topics.map(([label, text]) => (
               <Button
-                key={prompt}
-                className={s.directorEntry}
-                disabled={disabled}
-                onClick={() => submit(prompt, references)}
+                key={label}
+                variant="subtle"
+                disabled={capturing}
+                onClick={() => startDraft(text)}
               >
-                {prompt}
-                <Icon icon={ArrowRight01Icon} size={12} />
+                {label}
               </Button>
             ))}
-            {!suggestions.length && (
-              <small role="status">素材正在分析，好了之后导演能更准确地理解内容。</small>
+            {!expanded && (
+              <Button onClick={() => setExpanded(true)}>
+                更多
+                <Icon icon={ArrowDown01Icon} size={12} />
+              </Button>
             )}
-          </>
-        ) : (
-          <>
-            <div className={s.topics}>
-              {DIRECTOR_STARTERS.map(([label, text]) => (
-                <Button
-                  key={label}
-                  size="xs"
-                  variant="subtle"
-                  disabled={capturing}
-                  onClick={() => startDraft(text)}
-                >
-                  {label}
-                </Button>
-              ))}
-            </div>
-            <small>素材在电脑里？直接说出来，导演会请你选文件。</small>
-          </>
-        )}
-      </div>
-      <div className={s.directorHead}>
-        <h4>成片风格</h4>
-        <Button
-          size="xs"
-          variant="subtle"
-          className={s.directorMode}
-          disabled={capturing}
-          aria-label={`${modeLabel}，${modeAction}`}
-          title={modeAction}
-          onClick={() => void send({ type: 'set_agent_permission_mode', mode: nextMode })}
-        >
-          {modeLabel}
-        </Button>
-      </div>
-      <div className={s.directorStyles} role="group" aria-label="成片风格">
-        {DIRECTOR_STYLE_PRESETS.map((preset) => (
-          <Button
-            key={preset.label}
-            className={s.styleChoice}
-            size="xs"
-            variant="subtle"
-            aria-pressed={style === preset}
-            onClick={() => selectStyle(preset)}
-          >
-            <span>{preset.label}</span>
-            {style === preset && <Icon icon={Tick02Icon} size={11} />}
-          </Button>
-        ))}
-      </div>
+          </div>
+        </>
+      )}
     </section>
+  );
+}
+
+const STYLE_OPTIONS = [
+  { value: '', label: '自动', description: '导演按内容决定' },
+  ...DIRECTOR_STYLE_PRESETS.map(({ label }) => ({ value: label, label })),
+];
+
+/** 预设只作为发送上下文，选回自动时不再附加风格。 */
+export function DirectorStylePicker({
+  style,
+  selectStyle,
+}: {
+  style: DirectorStylePreset | undefined;
+  selectStyle: (style: DirectorStylePreset | undefined) => void;
+}) {
+  const label = '风格：' + (style?.label ?? '自动');
+  return (
+    <div className={s.stylePicker}>
+      <Select
+        aria-label={label}
+        triggerLabel={label}
+        options={STYLE_OPTIONS}
+        value={style?.label ?? ''}
+        onChange={(value) =>
+          selectStyle(DIRECTOR_STYLE_PRESETS.find((preset) => preset.label === value))
+        }
+      />
+    </div>
   );
 }
 

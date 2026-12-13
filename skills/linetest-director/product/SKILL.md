@@ -32,7 +32,7 @@ description: 产品介绍与测评：钩子、痛点、卖点、行动号召的�
 - **App 和网页产品**：把录屏放进手机或笔记本样机（`overlay_phone_mockup` / `overlay_laptop_mockup`），写法见 `packaging` 技能的 `templates.md`“素材容器”一节。
 - **价格**：放在片尾，用 `overlay_price_tag` 叠在产品镜头上，或大字单独一幕。
 
-用法见 `packaging` 技能。同一个价格或参数在片中多次出现时，必须保持一致；改动时提醒用户检查所有出现的位置。
+用法见 `packaging` 技能。同一个价格或参数在片中多次出现时，必须保持一致：把它建成作品数据，各处用 `$var` 引用，改价时只改一次（见 `timeline-basics` 技能的 `commands.md`“一处改，处处改”）。
 
 ## 节奏与声音
 

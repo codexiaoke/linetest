@@ -38,6 +38,8 @@
 | `set_aspect_ratio`                     | `aspectRatio`：`16:9` 或 `9:16`                                                                              |
 | `set_cut`                              | `cut: { id, title, segments, aspectRatio? }`：新建或整份替换精华版剪辑清单，见 `review` 技能“精华版”         |
 | `remove_cut`                           | `cutId`：删除一份精华版                                                                                      |
+| `set_variable`                         | `variable: { id, label, value }`：新建或修改一份作品数据，见下方“一处改，处处改”                             |
+| `remove_variable`                      | `variableId`：删除一份作品数据，仍有画面引用它时会被拒绝                                                     |
 | `set_visual_theme`                     | `visualTheme`，见 `packaging` 技能的 `themes.md`                                                             |
 | `set_track_audio`                      | `trackId`，可选 `muted`、`solo`、`gainDb`（-48 到 12）                                                       |
 | `set_audio_mix`                        | `audioMix: { duckingEnabled, duckingGainDb }`                                                                |
@@ -85,6 +87,19 @@
 - 删掉的词上挂着别的元素（关键词卡、要点等）时，结果里的 `anchorWarnings` 会列出这些片段，接受后它们会失去挂靠。提卡前先想清楚，必要时同卡重新挂靠。
 - 提卡后、用户接受前，这段文字又被别的修改改过，接受时会被拦下，要求重新制卡。这时重新读片段，基于最新文字再提。
 - 受定稿锁保护的候选不能改；不能删除用户录的口播。
+
+## 一处改，处处改（作品数据）
+
+价格、型号、人名、关键数字这类在片中**出现两次以上**的信息，存成一份作品数据，各个画面引用它。以后改一次，所有引用处一起更新。只出现一次的不必绑定。
+
+- 先建：`{"type":"set_variable","variable":{"id":"price","label":"售价","value":199}}`。`label` 是给用户看的名字，`value` 是文字或数字（价格、参数值用数字）。
+- 再引用：在模板 `props` 或原语对象的文字、数值字段里，用 `{"$var":"price"}` 代替整个值，例如 `overlay_price_tag` 的 `"price": {"$var":"price"}`。建变量和加引用可以放在同一张卡里，建在前面。
+- 只能整字段替换，不能写进句子中间（不支持“售价 {price} 元”）。单位、货币另有字段（`unit`、`currency`），分开写。位置、方向、颜色、开关、ID 这类字段不能绑定；旁白和字幕正文也不能绑定，改了会和配音对不上。
+- 改值：再提一次同 `id` 的 `set_variable`。卡片会写“把「售价」改成 199，影响 3 处：……”，告诉用户影响了哪几处。新值放进任何一处不合法（比如超字数、价格字段收到文字）时，提卡会被拦下并点名片段和字段，按提示调整。
+- 任何一处引用在定稿锁内，改值卡会整卡被拦并点名片段，先问用户要不要解锁那段（解锁只能用户自己操作）。
+- `get_work_outline` 的 `variables` 列出每份数据和引用它的片段；`inspect_clip` 里候选的 `props` 保留 `$var`，`resolvedProps` / `resolvedObjects` 是代入后的值。
+- 删除：先把所有引用改回字面量或删掉那些画面，再 `remove_variable`。
+- 撤销改值卡后所有引用处恢复旧值；之后又有卡改了同一份数据或新加了引用时，要先撤销那些卡。
 
 ## 撤销已接受的修改
 

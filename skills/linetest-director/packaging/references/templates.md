@@ -31,7 +31,7 @@
 - 参数卡用 `overlay_spec_card`（5 秒）。`title` 限 12 字；`rows` 填 2–4 行 `{ name, value, unit }`，`name` 限 10 字、`value` 是数字、`unit` 限 6 字；`countUp: true` 让数字从 0 滚到目标值。`placement` 为 `left`、`right`（默认）或 `top_right`。
 - 价格用 `overlay_price_tag`（4 秒）。`price` 是数字（最多两位小数），`currency` 默认 `¥`；可加划线原价 `originalPrice` 和 12 字以内的促销语 `promo`。`placement` 为 `bottom_right`（默认）、`top_right` 或 `center`。
 
-以上六个都可以用 `accentColor` 覆盖强调色。
+以上六个都可以用 `accentColor` 覆盖强调色。价格、参数值、人名、栏目名在片中出现多次时，用作品数据绑定（`{"$var":"<id>"}`），见 `timeline-basics` 技能的 `commands.md`“一处改，处处改”。
 
 ### 自动选位
 

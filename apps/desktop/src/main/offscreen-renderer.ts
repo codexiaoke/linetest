@@ -886,10 +886,13 @@ export function buildContactSheetHtml(
 export class OffscreenFrameInspector implements FrameInspectorPort {
   constructor(private readonly factory?: RasterizerFactory) {}
   private layoutWindow?: { key: string; page: Promise<FrameRasterizer>; life: AbortController };
-  private measuring: Promise<void> = Promise.resolve();
+  private readonly measurements = new Map<AbortSignal, () => void>();
+  private layoutSession = new AbortController();
 
   /** 专用离屏页只在未命中缓存时懒加载，按作品释放。取消或超时销毁卡住的页面。 */
   clearHtmlLayouts() {
+    this.layoutSession.abort();
+    this.layoutSession = new AbortController();
     clearHtmlLayouts();
     this.closeLayoutWindow();
   }
@@ -901,38 +904,62 @@ export class OffscreenFrameInspector implements FrameInspectorPort {
     );
     delete this.layoutWindow;
   }
-  measureHtml(source: string, view: FrameViewport, probe: HtmlLayoutProbe, signal: AbortSignal) {
-    return cachedHtmlLayout(source, view, probe, signal, () => {
-      const task = this.measuring.then(async () => {
-        signal.throwIfAborted();
-        const key = view.widthPx + 'x' + view.heightPx;
-        const timeout = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
-        if (this.layoutWindow?.key !== key) {
-          this.closeLayoutWindow();
-          const life = new AbortController();
-          const page = Promise.resolve(
-            (this.factory ?? createElectronRasterizer)(view, life.signal),
-          );
-          this.layoutWindow = { key, page, life };
-        }
-        const current = this.layoutWindow;
-        const stop = AbortSignal.any([timeout, current.life.signal]);
-        try {
-          const page = await awaitWithAbort(current.page, stop);
-          stop.throwIfAborted();
-          if (!page.callPage) throw new Error('离屏窗口不支持界面测量');
-          return await awaitWithAbort(page.callPage('measureHtmlLayout', probe), stop);
-        } catch (error) {
-          if (this.layoutWindow === current) this.closeLayoutWindow();
-          throw error;
-        }
-      });
-      this.measuring = task.then(
-        () => {},
-        () => {},
+  /** 从入口计时，排队和等其他窗口的同布局结果也计入三秒期限。外部取消继续向上传递。 */
+  async measureHtml(
+    source: string,
+    view: FrameViewport,
+    probe: HtmlLayoutProbe,
+    signal: AbortSignal,
+  ) {
+    const stop = AbortSignal.any([signal, this.layoutSession.signal, AbortSignal.timeout(3000)]);
+    try {
+      return await cachedHtmlLayout(source, view, probe, stop, () =>
+        this.measureOnPage(view, probe, stop),
       );
-      return task;
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!stop.aborted) throw error;
+      return null;
+    }
+  }
+  private async measureOnPage(view: FrameViewport, probe: HtmlLayoutProbe, signal: AbortSignal) {
+    // 同一页只允许一个测量树。最多保留 16 个在途布局，过期或被取代的槽位立刻移除。
+    if (this.measurements.size >= 16) throw new Error('界面测量队列已满');
+    const ready = new Promise<void>((start) => {
+      if (!this.measurements.size) start();
+      this.measurements.set(signal, start);
     });
+    try {
+      await awaitWithAbort(ready, signal);
+      signal.throwIfAborted();
+      const key = view.widthPx + 'x' + view.heightPx;
+      if (this.layoutWindow?.key !== key) {
+        this.closeLayoutWindow();
+        const life = new AbortController();
+        const page = Promise.resolve((this.factory ?? createElectronRasterizer)(view, life.signal));
+        this.layoutWindow = { key, page, life };
+      }
+      const current = this.layoutWindow;
+      const stop = AbortSignal.any([signal, current.life.signal]);
+      try {
+        const page = await awaitWithAbort(current.page, stop);
+        stop.throwIfAborted();
+        if (!page.callPage) throw new Error('离屏窗口不支持界面测量');
+        return await awaitWithAbort(page.callPage('measureHtmlLayout', probe), stop);
+      } catch (error) {
+        if (this.layoutWindow === current) this.closeLayoutWindow();
+        throw error;
+      }
+    } finally {
+      const first = this.measurements.keys().next().value === signal;
+      this.measurements.delete(signal);
+      const next = this.measurements.values().next().value;
+      if (first && next) {
+        // 超时后先让本轮到期的排队请求收到取消信号，防止它们再逐个创建窗口。
+        if (signal.aborted) setImmediate(next);
+        else next();
+      }
+    }
   }
   async inspect(
     work: WorkDocument,

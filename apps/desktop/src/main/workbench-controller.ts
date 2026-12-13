@@ -3,8 +3,8 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AbsolutePathSchema,
-  HtmlLayoutRequestSchema,
-  type HtmlLayout,
+  HtmlLayoutQuerySchema,
+  type HtmlLayoutResponse,
   agentCacheKey,
   AspectRatioSchema,
   BgmPresetIdSchema,
@@ -94,6 +94,7 @@ import { videoTool } from './video-tools.js';
 import { chooseRequestFiles, requestFromUser, respondToUserRequest } from './user-requests.js';
 import { workInterruptionReasons } from './work-interruption.js';
 import { prepareVoiceInput } from './voice-input.js';
+import { sha256 } from './scene-files.js';
 import { WorkEditor } from './work-editor.js';
 import { WorkRepository } from './work-repository.js';
 import { MacCaptureHost } from './mac-capture-host.js';
@@ -1244,26 +1245,43 @@ export class WorkbenchHostController {
     }
     return { ...audio, bytes: new Uint8Array(audio.bytes) };
   }
-  /** 工作台只给片段与帧号。片段、尺寸、采用候选和暂存字节都从当前只读投影还原。 */
-  private async readHtmlLayout(raw: unknown): Promise<HtmlLayout | null> {
-    const parsed = HtmlLayoutRequestSchema.safeParse(raw);
+  private readonly layoutRequests = new Map<string, AbortController>();
+  /** A/B 只允许指定当前投影片段内的候选。按候选取消过期预览，不改变已采用版本和共享时间轴。 */
+  private async readHtmlLayout(raw: unknown): Promise<HtmlLayoutResponse | null> {
+    const parsed = HtmlLayoutQuerySchema.safeParse(raw);
     if (!parsed.success || !this.options.frames?.measureHtml) return null;
-    const { clipId, frameIndex } = parsed.data;
+    const { clipId, takeId, frameIndex } = parsed.data;
     await this.lifecycle;
     const current = this.current;
     if (this.closed || !current) return null;
     const { editor, media } = current;
+    const key = JSON.stringify([clipId, takeId]);
+    const request = new AbortController();
+    this.layoutRequests.get(key)?.abort();
+    this.layoutRequests.set(key, request);
+    const signal = AbortSignal.any([media.signal, this.shutdown.signal, request.signal]);
     try {
       const { work, timeline } = editor.view();
       const clip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
-      const payload = clip?.takes.find((t) => t.id === clip.activeTakeId)?.payload;
-      if (payload?.kind !== 'custom_scene' || payload.runtime !== 'html') return null;
+      const payload = clip?.takes.find((t) => t.id === takeId)?.payload;
+      if (!clip || payload?.kind !== 'custom_scene' || payload.runtime !== 'html') return null;
       const staged = editor.previewSource(payload.path);
       const source =
         staged === undefined
           ? loadCompiledCustomScene(editor.repo.directory, payload.path, 'html')
           : transpileCustomSceneSource(staged, payload.path, 'html');
-      const scene = await prepareWorkScenes(work, timeline);
+      const projection =
+        clip.activeTakeId === takeId
+          ? work
+          : {
+              ...work,
+              tracks: work.tracks.map((track) => ({
+                ...track,
+                clips: track.clips.map((c) => (c === clip ? { ...c, activeTakeId: takeId } : c)),
+              })),
+            };
+      const scene = await prepareWorkScenes(projection, timeline);
+      signal.throwIfAborted();
       const aspectRatio = work.aspectRatio;
       const portrait = aspectRatio === '9:16';
       const view = {
@@ -1280,18 +1298,21 @@ export class WorkbenchHostController {
       );
       const probe = frame.layers[0]?.htmlProbe;
       if (!probe?.required) return null;
-      const signal = AbortSignal.any([media.signal, this.shutdown.signal]);
       const layout = await this.options.frames.measureHtml(source, view, probe, signal);
-      return current === this.current && editor.view().work === work ? layout : null;
+      if (!layout || signal.aborted || current !== this.current || editor.view().work !== work)
+        return null;
+      return { digest: sha256(probe.svg + JSON.stringify(probe.scrolls)), layout };
     } catch {
       // 作品切换、暂存失效或离屏页不可用时不向渲染进程暴露主机路径。
       return null;
+    } finally {
+      if (this.layoutRequests.get(key) === request) this.layoutRequests.delete(key);
     }
   }
   /** 编译当前作品引用的源码。测量请求与源码读取共用既有受限通道。 */
   async readCustomScene(raw: string): Promise<string>;
-  async readCustomScene(raw: unknown): Promise<string | HtmlLayout | null>;
-  async readCustomScene(raw: unknown): Promise<string | HtmlLayout | null> {
+  async readCustomScene(raw: unknown): Promise<string | HtmlLayoutResponse | null>;
+  async readCustomScene(raw: unknown): Promise<string | HtmlLayoutResponse | null> {
     if (typeof raw !== 'string') return this.readHtmlLayout(raw);
     const scenePath = validateCustomScenePath(IdSchema.parse(raw));
     await this.lifecycle;

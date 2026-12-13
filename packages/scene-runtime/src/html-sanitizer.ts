@@ -46,6 +46,7 @@ const SVG_ATTRIBUTES = canonicalNames(
 );
 const SVG_STYLES = new Set(
   (
+    'x y x1 y1 x2 y2 dx dy width height r rx ry cx cy offset markerwidth markerheight refx refy ' +
     'fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-opacity ' +
     'stroke-dasharray stroke-dashoffset opacity transform clip-path clip-rule mask filter stop-color ' +
     'stop-opacity font-size font-family font-weight text-anchor dominant-baseline color marker-start marker-end'
@@ -135,7 +136,7 @@ function cleanAttributes(tag: Tag, svg: boolean, diagnostics: HtmlDiagnostics): 
         continue;
       }
     } else if (svg && SVG_STYLES.has(key)) {
-      // SVG 的 fill、stroke 等呈现属性也能加载资源。
+      // SVG 的几何与呈现属性也能求值 CSS 函数、加载资源。
       const safe = sanitizeSceneCss(key + ':' + value, diagnostics);
       if (!safe.startsWith(key + ':') || safe.includes(';')) continue;
       value = safe.slice(key.length + 1);

@@ -2,7 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   AspectRatioSchema,
   HtmlLayoutRequestSchema,
-  HtmlLayoutSchema,
+  HtmlLayoutResponseSchema,
   AssetBinarySchema,
   AssetUnderstandingDetailSchema,
   BgmPresetIdSchema,
@@ -100,11 +100,10 @@ const bridge: DesktopBridgeApi = {
     return parseWav(raw);
   },
   async readHtmlLayout(request) {
-    const raw: unknown = await ipcRenderer.invoke(
-      'workbench:custom-scene',
-      HtmlLayoutRequestSchema.parse(request),
-    );
-    return HtmlLayoutSchema.nullable().parse(raw);
+    const { digest, ...query } = HtmlLayoutRequestSchema.parse(request);
+    const raw: unknown = await ipcRenderer.invoke('workbench:custom-scene', query);
+    const response = HtmlLayoutResponseSchema.nullable().parse(raw);
+    return response?.digest === digest ? response.layout : null;
   },
   async readCustomScene(scenePath) {
     const raw: unknown = await ipcRenderer.invoke(

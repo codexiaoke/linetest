@@ -24,14 +24,10 @@ type Problem = HtmlSceneDiagnostic & { elementIds: string[] };
 // 准备阶段在滚动终点检查遮挡，抽帧时用同一目标偏移做缓动。
 export function scrollDestination(container: NodeBox, item: NodeBox, align: string) {
   const factor = align === 'start' ? 0 : align === 'end' ? 1 : 0.5;
-  const dest =
-    item.y - container.y - container.clientTop - (container.clientHeight - item.height) * factor;
+  // DOM 矩形已包含祖先缩放；top、滚动高度、边框与可见高度使用容器局部 CSS 像素。
+  const top = (item.y - container.y) / container.scaleY - container.clientTop;
+  const dest = top - (container.clientHeight - item.height / container.scaleY) * factor;
   return clamp(dest, 0, Math.max(0, container.scrollHeight - container.clientHeight));
-}
-
-function inView(node: NodeBox, size: Size) {
-  const visible = node.clip ? intersection(node, node.clip) : node;
-  return visible && intersection(visible, { x: 0, y: 0, ...size });
 }
 
 /** 只在本次求值内记住滚动请求；没有可变 scrollTop，倒放和跨帧跳转都重新按秒数计算。 */
@@ -72,9 +68,24 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
       ([id, px]) =>
         `[data-lt-id="${id}"]{overflow:hidden!important}[data-lt-id="${id}"]>:only-child{position:relative!important;top:${-px}px!important}`,
     ).join('');
+  // 各列表写入的 top 是局部值。目标和内部裁切框都按所属列表的实际缩放换算到镜头空间。
+  function movement(id: string) {
+    return (offsets.get(id) ?? 0) * (nodes.get(id)?.scaleY ?? 1);
+  }
+  function displacement(node: NodeBox) {
+    return node.ancestors.reduce((sum, id) => sum + movement(id), 0);
+  }
   function moved(node: NodeBox) {
-    const dy = node.ancestors.reduce((sum, id) => sum + (offsets.get(id) ?? 0), 0);
-    return dy ? { ...node, y: node.y - dy } : node;
+    const dy = displacement(node);
+    const box = dy ? { ...node, y: node.y - dy } : node;
+    let visible: Box | null = box;
+    for (const clip of node.clips) {
+      const container = clip.scrollId && nodes.get(clip.scrollId);
+      const shift = container ? movement(container.id) + displacement(container) : 0;
+      visible = intersection(visible, { ...clip, y: clip.y - shift });
+      if (!visible) return;
+    }
+    return { box, visible };
   }
   function resolve(camera: HtmlCamera | undefined, pointer: string | undefined, clipId: string) {
     const { target, zoom, padding, x, y } = (camera ?? {}) as Partial<{
@@ -86,7 +97,8 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
     }>;
     const required = target !== undefined || offsets.size > 0;
     const found = isTarget(target) ? nodes.get(target) : undefined;
-    const focus = found && moved(found);
+    const targetBox = found && moved(found);
+    const focus = targetBox?.box;
     let centerX = Number.isFinite(x) ? clamp(x ?? 0.5) : 0.5;
     let centerY = Number.isFinite(y) ? clamp(y ?? 0.5) : 0.5;
     let scale = typeof zoom === 'number' && Number.isFinite(zoom) ? zoom : 1;
@@ -102,7 +114,7 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
       }
     }
     if (target !== undefined) {
-      if (!focus || !inView(focus, size)) {
+      if (!focus || !intersection(targetBox.visible, { x: 0, y: 0, ...size })) {
         if (layout)
           report(
             'camera_target',
@@ -129,8 +141,8 @@ export function frameLayout(layout: HtmlLayout | null | undefined, timeSec: numb
     for (const id of layout?.overflow ?? [])
       if (!offsets.has(id)) report('text_truncated', id, '文字被裁切或超出容器');
     for (const node of nodes.values()) {
-      const box = moved(node);
-      if (box.clip && !intersection(box, box.clip)) continue;
+      const box = moved(node)?.box;
+      if (!box) continue;
       if (outside(box, dx, dy, scale, size))
         report('outside_safe_area', node.id, '在当前镜头下出画');
       const coveredBy = box === node ? node.coveredBy : node.coveredAfterScroll;

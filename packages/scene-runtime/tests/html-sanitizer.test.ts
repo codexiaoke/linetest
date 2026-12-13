@@ -158,3 +158,26 @@ describe('界面复刻 · 样式边界', () => {
     ]);
   });
 });
+
+it('内联、规则、自定义属性与回退值不允许随机函数，保留确定样式与字面量', () => {
+  const clean = sanitizeCustomSceneHtml(
+    '<div style="left:RaNdom(0px,90px);--x:ran/**/dom(1px,2px);top:var(--x,12px)"></div>',
+    'div{--y:random-item(--a,1,2);opacity:var(--y,1);width:calc(20px + random(1px,2px));height:var(--h,random(1px,2px))}div::before{content:"random()"}',
+  );
+  expect(clean.html).toBe('<div style="top:var(--x,12px)"></div>');
+  expect(clean.css).toBe('div{opacity:var(--y,1)}div::before{content:"random()"}');
+  expect(clean.diagnostics.map((item) => item.code)).toEqual(['css_random']);
+});
+
+it('内联 SVG 几何声明和读取任意 CSS 标记的 attr 不能绕过随机函数净化', () => {
+  const clean = sanitizeCustomSceneHtml(
+    '<svg><rect x="random(1px,100px)" width="random(10px,100px)" height="20"/><line x1="random(1px,100px)" x2="10"/></svg>' +
+      '<div title="random(10px,20px)" style="left:attr(title type(*))"></div>',
+    'div::after{content:attr(title)}',
+  );
+  expect(clean.html).toContain('<rect height="20">');
+  expect(clean.html).toContain('<line x2="10">');
+  expect(clean.html).not.toContain('left:');
+  expect(clean.css).toBe('div::after{content:attr(title)}');
+  expect(clean.diagnostics.map((d) => d.code)).toContain('css_random');
+});

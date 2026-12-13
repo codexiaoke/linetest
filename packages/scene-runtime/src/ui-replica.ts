@@ -203,15 +203,17 @@ export function interactionStyles(
   highlights: unknown,
   ui: HtmlSceneUi,
   timeSec: number,
-): string {
+) {
   const ids = new Set<string>();
   for (const [, id] of html.matchAll(/ data-lt-id="([^"]+)"/g)) {
     if (isTarget(id)) ids.add(id);
   }
+  // 命名锚点影响作者的 anchor() 布局，测量树与合成树共用；按压和高亮只用于合成。
+  const anchors: string[] = [];
   const styles: string[] = [];
   for (const id of ids) {
     const selector = `[data-lt-id="${id}"]`;
-    styles.push(`${selector}{anchor-name:--lt-${id}!important;--lt-glow:0 0 transparent}`);
+    anchors.push(`${selector}{anchor-name:--lt-${id}!important;--lt-glow:0 0 transparent}`);
     if (ui.pressed(id))
       styles.push(
         `${selector}:not([data-lt-press="none"]){filter:brightness(.92)!important;box-shadow:inset 0 2px 5px #0003,var(--lt-glow)!important}`,
@@ -220,5 +222,5 @@ export function interactionStyles(
   if (Array.isArray(highlights)) {
     for (const item of highlights) styles.push(highlightRule(item, timeSec));
   }
-  return styles.join('');
+  return { anchors: anchors.join(''), effects: styles.join('') };
 }

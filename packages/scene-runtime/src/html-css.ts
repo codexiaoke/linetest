@@ -17,6 +17,7 @@ const MESSAGES = {
   unsafe_attribute: '已移除事件或不支持的属性',
   external_resource: '已移除外部资源或不安全的链接',
   unsafe_css: '已移除不安全的样式',
+  css_random: '已移除 CSS 随机函数，请用固定值或按帧计算',
   css_motion: '已移除非逐帧控制的动效',
   css_unbalanced: '样式括号或引号不配对，已忽略整段样式',
   transform_3d: '三维变换会让文字发糊，改用平面的平移和缩放',
@@ -109,6 +110,7 @@ function declaration(text: string, diagnostics: HtmlDiagnostics): string {
   const colon = text.indexOf(':');
   const key = text.slice(0, colon).trim();
   const value = text.slice(colon + 1).trim();
+  const functions = value.replace(/"[^"]*"|'[^']*'/g, ' ');
   if (/^will-change$/i.test(key)) {
     diagnostics.add('will_change');
   } else if (/^(?:-\w+-)?(?:transition|animation)/i.test(key)) {
@@ -118,9 +120,14 @@ function declaration(text: string, diagnostics: HtmlDiagnostics): string {
     !/^[-a-z][\w-]*$/i.test(key) ||
     unsafeSyntax(text) ||
     /^(?:behavior|-moz-binding|caret-color|anchor-name|anchor-scope)$/i.test(key) ||
+    // attr(... type(*)) 能把任意属性内容重新解析成 CSS，绕开声明净化。普通文本 attr() 仍保留。
+    /\btype\s*\(\s*\*\s*\)/i.test(functions) ||
     /expression\s*\(/i.test(value)
   ) {
     diagnostics.add('unsafe_css');
+  } else if (/\brandom(?:-item)?\s*\(/i.test(functions)) {
+    // 自定义属性和 var() 回退值也能在计算样式时触发随机取值。引号内的文案不执行。
+    diagnostics.add('css_random');
   } else if (hasUnsafeResource(value)) {
     diagnostics.add('external_resource');
   } else {

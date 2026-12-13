@@ -408,3 +408,30 @@ it('试看和接受后仍用卡内旧稿、轨道名，按 12 字截断，撤销
     }),
   ).toBe('撤销 #abc12345：缩短片头');
 });
+
+it.each([
+  ['overlay_news_bug', { title: '晚间新闻' }, '加新闻角标「晚间新闻」'],
+  ['overlay_news_ticker', { items: ['甲', '乙'] }, '加滚动快讯（2 条）'],
+  ['overlay_quote_card', { author: '李明' }, '加引语卡「李明」'],
+  ['overlay_part_callout', { title: '调焦环' }, '标注部件「调焦环」'],
+  ['overlay_spec_card', { title: '镜头规格' }, '加参数卡「镜头规格」'],
+  ['overlay_price_tag', { price: 29.9 }, '加价格标签 ¥29.90'],
+  ['overlay_price_tag', { price: 59, currency: '€' }, '加价格标签 €59'],
+] as const)('%s 在新增和原位替换时显示具体包装内容', (templateId, props, label) => {
+  const overlay = {
+    ...take,
+    payload: {
+      kind: 'custom_scene',
+      runtime: 'canvas2d',
+      path: 'scenes/frame.ts',
+      templateId,
+      props,
+    },
+  } as const;
+  expect(
+    describeCommand({ type: 'add_clip', trackId, clip: { ...clip, takes: [overlay] } }, view).text,
+  ).toBe('在主画面 0:12 ' + label);
+  expect(describeCommand({ type: 'add_take', clipId, take: overlay }, view).detail).toContain(
+    label,
+  );
+});

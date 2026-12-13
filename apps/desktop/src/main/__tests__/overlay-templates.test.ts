@@ -5,7 +5,9 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   DEFAULT_WORK_VISUAL_THEME,
+  isNewsProductOverlayId,
   OVERLAY_TEMPLATE_IDS,
+  NEWS_PRODUCT_OVERLAY_IDS,
   type OverlayTemplateId,
 } from '@linetest/contracts';
 import { compileCustomSceneModule, computeSubtitleOccupiedBounds } from '@linetest/scene-runtime';
@@ -174,6 +176,12 @@ function frameRenderer(
       translate: record('translate'),
       scale: record('scale'),
       beginPath: record('beginPath'),
+      arc: record('arc'),
+      fillRect: record('fillRect'),
+      clip: record('clip'),
+      rect: record('rect'),
+      moveTo: record('moveTo'),
+      lineTo: record('lineTo'),
       roundRect: record('roundRect'),
       stroke: record('stroke'),
       fill() {
@@ -184,7 +192,9 @@ function frameRenderer(
         return { width: Array.from(text).length * size };
       },
       fillText(text: string, x: number, y: number, maxWidth: number) {
-        expect(this.measureText(text).width).toBeLessThanOrEqual(maxWidth);
+        // 新包装允许 Canvas 的 maxWidth 收窄字形，另由真实像素校验可见范围。
+        if (!isNewsProductOverlayId(id))
+          expect(this.measureText(text).width).toBeLessThanOrEqual(maxWidth);
         texts.push(text);
         record('fillText')(text, x, y, maxWidth, this.fillStyle, this.globalAlpha);
       },
@@ -445,6 +455,7 @@ it.skipIf(!electron)(
         for (const [width,height] of [[640,360],[360,640]]) {
           const g = new OffscreenCanvas(width,height).getContext('2d',{willReadFrequently:true});
           const ctx = {width,height,props,ctx2d:g,clear:()=>g.clearRect(0,0,width,height),theme:${JSON.stringify(DEFAULT_WORK_VISUAL_THEME)}};
+          const newsProduct = ${JSON.stringify(NEWS_PRODUCT_OVERLAY_IDS)}.includes(id);
           let boxes, drawn;
           function check(ok, reason) {
             if (!ok) throw Error([id, props.placement, width, ctx.progress, reason].join(' / '));
@@ -457,7 +468,8 @@ it.skipIf(!electron)(
               const transform = g.getTransform();
               const left = transform.transformPoint({x:x-m.actualBoundingBoxLeft*scale,y:y-m.actualBoundingBoxAscent});
               const right = transform.transformPoint({x:x+m.actualBoundingBoxRight*scale,y:y+m.actualBoundingBoxDescent});
-              check(boxes.some(b => inside(left.x,left.y,b) && inside(right.x,right.y,b)), '字形超出上报范围 ' + value);
+              // 滚动文字跨越裁剪窗口边界，由下方真实像素检查验证裁剪范围。
+              if (id !== 'overlay_news_ticker' || value === props.label) check(boxes.some(b => inside(left.x,left.y,b) && inside(right.x,right.y,b)), '字形超出上报范围 ' + value);
               drawn.push(value);
             }
             fillText(value,x,y,limit);
@@ -466,7 +478,12 @@ it.skipIf(!electron)(
           for (const frame of [50,0,4,97,100,14,6,50]) {
             ctx.progress = frame/100;
             ctx.timeSec = frame/30;
-            boxes = measureElements(ctx).map(e=>e.box);
+            ctx.fps = {numerator:30,denominator:1};
+            ctx.localFrame = frame;
+            ctx.totalFrames = 101;
+            const elements = measureElements(ctx);
+            if (newsProduct) check(elements.length === 1 && elements[0].opaqueBackdrop === false, '透明层测量标记');
+            boxes = elements.map(e=>e.box);
             drawn = [];
             renderFrame(ctx);
             const pixels = g.getImageData(0,0,width,height).data;
@@ -482,7 +499,10 @@ it.skipIf(!electron)(
               }
               if (id === 'overlay_letterbox_caption') check(y < height*0.15 || y >= height*0.85,'中央区域被绘制');
             }
-            if (frame === 0 || frame === 100) check(count === 0,'首尾帧有残影');
+            if (frame === 0 || frame === 100) {
+              if (newsProduct) check(count > 0,'帧中心采样应始终可见');
+              else check(count === 0,'首尾帧有残影');
+            }
             if (id === 'overlay_camera_rec' && (frame === 14 || frame === 50)) {
               const box = boxes[0], u = Math.min(width,height)/1080;
               const idx = 4*(Math.floor(box.y+24*u)*width+Math.floor(box.x+22*u));
@@ -593,4 +613,87 @@ it('导演模板卡可指定叠加轨，缺轨后使用主画轨', async () => {
       currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[0]?.takes[0]?.payload,
     ).toMatchObject({ templateId: 'overlay_talking_callout' });
   });
+});
+
+it('滚动快讯跨过整组循环点仍匀速，固定标签不动', () => {
+  // 单字按 34px 估宽，计入 96px 点距，一组 130px。每秒 150px、30fps 恰在第 26 帧回绕。
+  const render = frameRenderer('overlay_news_ticker', { items: ['甲'], speed: 150 }, 1920, 1080);
+  const xs = (frame: number, label: string) =>
+    render(frame)
+      .operations.filter(([op, value]) => op === 'fillText' && value === label)
+      .map((op) => op[2]);
+  for (const frame of [25, 26, 27]) {
+    expect(xs(frame, '快讯')).toEqual([64]);
+    expect(xs(frame, '甲').slice(0, 3)).toEqual([152, 282, 412].map((x) => x - 5 * (frame - 26)));
+  }
+  expect(render(78)).toEqual(render(26));
+});
+
+it('参数计数从零开始，乱序回看后末帧仍精确到目标小数位', () => {
+  const props = {
+    title: '实测',
+    rows: [
+      { name: '续航', value: 120 },
+      { name: '降温', value: -2.75, unit: '℃' },
+    ],
+  };
+  const render = frameRenderer('overlay_spec_card', { ...props, countUp: true }, 1080, 1920);
+  const final = render(100);
+  expect(final.texts).toEqual(['实测', '续航', '120', '降温', '-2.75', '℃']);
+  expect(render(0).texts).toEqual(['实测', '续航', '0', '降温', '0.00', '℃']);
+  expect(Number(render(8).texts[2])).toBeGreaterThan(0);
+  expect(Number(render(8).texts[2])).toBeLessThan(120);
+  expect(render(100)).toEqual(final);
+  expect(frameRenderer('overlay_spec_card', props, 1080, 1920)(0).texts).toEqual(final.texts);
+});
+
+it('引语保留 60 字原文，连续标点不被挤到行首', () => {
+  const quote = '字'.repeat(20) + '，。' + '文'.repeat(18) + '？！' + '尾'.repeat(18);
+  const render = frameRenderer(
+    'overlay_quote_card',
+    { quote, author: '作者', placement: 'left' },
+    1080,
+    1920,
+  );
+  const lines = render(50).texts.slice(1, -1);
+  expect(lines).toHaveLength(3);
+  expect(lines.join('')).toBe(quote);
+  expect(lines.every((line) => !/[，。？！]/.test(line.charAt(0)))).toBe(true);
+});
+
+it('角标整段常驻，关掉直播后隐藏红点与直播字样', () => {
+  const live = frameRenderer(
+    'overlay_news_bug',
+    { title: '新闻', live: true, timeLabel: '12:30' },
+    1920,
+    1080,
+  );
+  expect(live(0).texts).toEqual(['直播', '新闻', '12:30']);
+  expect(live(0)).toEqual(live(50));
+  expect(live(100)).toEqual(live(50));
+  const plain = frameRenderer('overlay_news_bug', { title: '新闻' }, 1080, 1920)(50);
+  expect(plain.texts).toEqual(['新闻']);
+  expect(plain.operations.some((op) => op[0] === 'arc')).toBe(false);
+});
+
+it('部件引线只在入场时脉冲一次，价格保留两位小数并给原价划线', () => {
+  const part = frameRenderer(
+    'overlay_part_callout',
+    { title: '调焦环', x: 0.6, y: 0.42 },
+    1920,
+    1080,
+  );
+  const dots = (frame: number) => part(frame).operations.filter((op) => op[0] === 'arc');
+  expect(dots(3)).toHaveLength(3);
+  expect(dots(10)[0]?.[3]).toBeGreaterThan(Number(dots(3)[0]?.[3]));
+  for (const frame of [12, 30, 60, 99]) expect(dots(frame)).toHaveLength(2);
+  const tag = frameRenderer(
+    'overlay_price_tag',
+    { price: 29.9, originalPrice: 49, accentColor: '#abc' },
+    1080,
+    1920,
+  )(50);
+  expect(tag.texts).toEqual(['¥29.90', '¥49']);
+  expect(tag.operations.find((op) => op[1] === '¥29.90')?.[5]).toBe('#abc');
+  expect(tag.operations.filter((op) => op[0] === 'fillRect')).toHaveLength(2);
 });

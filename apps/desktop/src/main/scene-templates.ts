@@ -810,11 +810,9 @@ export function buildSceneTemplate(
   if (isPrincipleTemplateId(templateId)) {
     return buildPrincipleTemplate(templateId, customProps);
   }
+  if (isOverlayTemplateId(templateId)) return buildOverlayTemplate(templateId, customProps);
   const meta = SCENE_TEMPLATE_CATALOG.find((entry) => entry.id === templateId);
   if (!meta) throw new Error('未知舞台模板：' + templateId);
-  if (isOverlayTemplateId(templateId)) {
-    return { meta, ...buildOverlayTemplate(templateId, customProps) };
-  }
   const merge = (defaults: SceneProps): SceneProps =>
     customProps ? { ...defaults, ...customProps } : defaults;
   const stamp = (body: string) => `${formatSceneTemplateHeader(templateId)}\n${body}`;

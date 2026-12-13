@@ -108,6 +108,19 @@ function hasPrinciplePrelude(source: string): boolean {
  * 原理模板均要求同时存在原理共享底座特征与该模板独有标识符，避免与普通手写 Canvas 冲突。
  */
 const TEMPLATE_BODY_MATCHERS: Readonly<Record<SceneTemplateId, (source: string) => boolean>> = {
+  overlay_news_bug: (src) =>
+    src.includes("const id = 'overlay_news_bug'") && src.includes('function newsProductLayout('),
+  overlay_news_ticker: (src) =>
+    src.includes("const id = 'overlay_news_ticker'") && src.includes('function newsProductLayout('),
+  overlay_quote_card: (src) =>
+    src.includes("const id = 'overlay_quote_card'") && src.includes('function newsProductLayout('),
+  overlay_part_callout: (src) =>
+    src.includes("const id = 'overlay_part_callout'") &&
+    src.includes('function newsProductLayout('),
+  overlay_spec_card: (src) =>
+    src.includes("const id = 'overlay_spec_card'") && src.includes('function newsProductLayout('),
+  overlay_price_tag: (src) =>
+    src.includes("const id = 'overlay_price_tag'") && src.includes('function newsProductLayout('),
   overlay_phone_mockup: (src) =>
     src.includes("const id = 'overlay_phone_mockup'") && src.includes('function screenBoxes('),
   overlay_laptop_mockup: (src) =>

@@ -105,6 +105,35 @@ function describeSound(
   return (track.endsWith('轨道') ? track : track + '轨') + changes.join('，');
 }
 
+function describeOverlay(payload?: ClipView['takes'][number]['payload']) {
+  if (payload?.kind !== 'custom_scene') return;
+  const p = payload.props;
+  switch (payload.templateId) {
+    case 'overlay_news_bug':
+      if (typeof p.title === 'string') return '加新闻角标「' + p.title + '」';
+      break;
+    case 'overlay_news_ticker':
+      if (Array.isArray(p.items)) return '加滚动快讯（' + p.items.length + ' 条）';
+      break;
+    case 'overlay_quote_card':
+      if (typeof p.author === 'string') return '加引语卡「' + p.author + '」';
+      break;
+    case 'overlay_part_callout':
+      if (typeof p.title === 'string') return '标注部件「' + p.title + '」';
+      break;
+    case 'overlay_spec_card':
+      if (typeof p.title === 'string') return '加参数卡「' + p.title + '」';
+      break;
+    case 'overlay_price_tag':
+      if (typeof p.price === 'number') {
+        const currency = typeof p.currency === 'string' ? p.currency : '¥';
+        return (
+          '加价格标签 ' + currency + (Number.isInteger(p.price) ? p.price : p.price.toFixed(2))
+        );
+      }
+  }
+}
+
 /** 将提案中的一条编辑命令译为可直接阅读的动作。卡内新建对象尚未进入作品快照。 */
 export function describeCommand(
   cmd: Command,
@@ -125,11 +154,12 @@ export function describeCommand(
         (effect) => effect.kind === 'zoom' && effect.id.startsWith(CLICK_ZOOM_ID_PREFIX),
       ).length;
       const payload = cmd.clip.takes.find((take) => take.id === cmd.clip.activeTakeId)?.payload;
+      const action = describeOverlay(payload) ?? '加入' + (title ? '「' + title + '」' : '新片段');
       return {
         group: '新增片段',
         tone: 'add',
         text:
-          `在${destination(cmd.trackId)} ${reviewTime(cmd.clip.range.startTick)} 加入${title ? '「' + title + '」' : '新片段'}` +
+          `在${destination(cmd.trackId)} ${reviewTime(cmd.clip.range.startTick)} ${action}` +
           (originalAudioId(payload) ? '（含原声）' : '') +
           (zooms ? `（含点击推近 ${zooms} 处）` : ''),
       };
@@ -322,7 +352,9 @@ function describeNewVersion(
     text:
       (adopted ? `给${name}做了一个新版本并换上` : `给${name}做一个新版本`) +
       (originalAudioId(cmd.take.payload) ? '（含原声）' : ''),
-    detail: [time, displayName(cmd.take.label, cmd.take.id)].filter(Boolean).join(' · '),
+    detail: [time, describeOverlay(cmd.take.payload) ?? displayName(cmd.take.label, cmd.take.id)]
+      .filter(Boolean)
+      .join(' · '),
   };
 }
 

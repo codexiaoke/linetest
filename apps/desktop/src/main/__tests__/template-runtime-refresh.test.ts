@@ -88,6 +88,12 @@ function assertTemplateRuntimeVersionSynced(
 const RECORDED_TEMPLATE_RUNTIME_VERSION = 4;
 
 const RECORDED_TEMPLATE_BODY_HASHES: Readonly<Record<SceneTemplateId, string>> = {
+  overlay_news_bug: '633383b3b8c2c9551e82b587433c4d12f762c18d62e746da0dd00de9ebef2ba4',
+  overlay_news_ticker: '0f9ac265a1e6cc9e7a329419f94876f30780fb8936ee917e67946e5f75ca70b7',
+  overlay_part_callout: '86503b45a151154205e76cd312fbed7aa0e06c3e9e3d21e68c150b706c51dd6e',
+  overlay_spec_card: '55169aace82d5303ed5cf67d475ef8baebbc82ad01046d59bb6daa4ac0dc991f',
+  overlay_quote_card: '62df95ea308b090d8b3fb890f772e1cf1e1541efcb2cb69ace0642736167794b',
+  overlay_price_tag: '367e578050243bfebb96a6a18295ba74f04fb7ec39478608df261b7a98c44f04',
   overlay_phone_mockup: '07967e32c3d9f8ba7789be3472c72df21dffa5f1ecf496d3193fb2b10ec9d7f3',
   overlay_laptop_mockup: '7fc82d11c4ca7e62f4dea04a80e64b174d97daa65098ed81b7cc290e67e263c8',
   overlay_split_screen: 'ee3427ab20f9b187f5f85b26d986e33523df598c1f52d0091096d6f0ebf3db1c',

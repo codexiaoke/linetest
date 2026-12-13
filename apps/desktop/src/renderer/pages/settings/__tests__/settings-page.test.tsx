@@ -77,6 +77,7 @@ it('扩展能力默认收起表单、过滤只读视觉原语包且绝不泄漏�
       },
     },
     { ...common, id: 'cosmic_scifi_pack', name: '科幻原语包', kind: 'scene_pack' },
+    { ...common, id: 'openai_speech', name: '语音转字幕对齐', kind: 'speech' },
     { ...common, id: 'mcp_speech', name: '本地 MCP 语音', kind: 'speech' },
   ]);
   const html = markup('plugins', {
@@ -88,7 +89,10 @@ it('扩展能力默认收起表单、过滤只读视觉原语包且绝不泄漏�
   expect(html).toContain('Pexels 免费素材');
   expect(html).not.toContain('科幻原语包');
   expect(html).not.toContain('启用 本地语音克隆');
-  expect(html).toContain('本地语音克隆 (MCP) 已统一至「配音」');
+  expect(html).toContain('本地语音克隆已统一至「配音」');
+  expect(html).toContain('语音转字幕对齐 已移至「语音识别」');
+  expect(html).toContain('前往语音识别');
+  expect(html).not.toContain('启用 语音转字幕对齐');
   expect(html).toContain('前往配音设置');
   expect(html).toContain('旧版配音配置迁移提示');
   expect(html).toContain('未能自动迁移');

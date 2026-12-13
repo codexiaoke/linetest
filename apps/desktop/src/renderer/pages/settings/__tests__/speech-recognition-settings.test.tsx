@@ -13,11 +13,7 @@ import type { Send } from '../../../shared/model';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { SettingsPage } from '../SettingsPage';
-import {
-  ASR_REFERENCE_REPO_URL,
-  AsrReferenceCard,
-  SpeechRecognitionSettings,
-} from '../SpeechRecognitionSettings';
+import { ASR_REFERENCE_REPO_URL, SpeechRecognitionSettings } from '../SpeechRecognitionSettings';
 
 vi.mock('react/jsx-dev-runtime', { spy: true });
 afterEach(() => vi.restoreAllMocks());
@@ -80,28 +76,38 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
     for (const expected of [
       '语音识别',
       '未配置',
-      '本地 MCP 服务',
-      '沿用插件页的云端识别',
-      '推荐方案',
-      'linetest-asr-mcp',
-      'sherpa-onnx',
-      'Paraformer',
-      '素材不出机器',
-      '模型许可证',
-      '连接测试',
+      '把说话变成文字，用于字幕、口播精剪和对导演说话。',
+      '本机识别（不上传）',
+      '云端识别',
+      '想完全不上传？',
+      '可以在自己电脑上运行免费的中文识别服务，按说明装好后选「本机识别」。',
+      '默认使用 OpenAI。用到识别时，声音会发到这个服务，画面不会上传。',
+      '换了服务地址需要重新填写 Key。',
+      '粘贴 API Key',
+      '高级设置',
+      '服务地址',
+      'https://api.openai.com/v1',
+      '识别模型',
+      'whisper-1',
+      '测试连接',
       '保存',
     ]) {
       expect(html).toContain(expected);
     }
-    await click('查看参考实现');
+    expect(html).not.toMatch(/MCP|插件|协议|主机|端口|sherpa-onnx|Paraformer|前往扩展能力/i);
+    await click('查看安装方法');
     expect(send).toHaveBeenCalledWith({ type: 'open_external_url', url: ASR_REFERENCE_REPO_URL });
     expect(html).not.toContain('config.json');
   });
 
-  it('空仓库地址保留模型说明并隐藏外链按钮', () => {
-    const html = renderToStaticMarkup(<AsrReferenceCard url="" send={async () => true} />);
-    expect(html).toContain('模型许可证');
-    expect(html).not.toContain('查看参考实现');
+  it('在同一条保存请求中提交云端选择与字段，旧凭据不回传', async () => {
+    const { submit, send } = renderRecognitionTab();
+    await submit();
+    expect(send).toHaveBeenCalledExactlyOnceWith({
+      type: 'save_speech_recognition',
+      config: { driver: 'openai_plugin' },
+      cloud: { baseUrl: '', asrModel: '', apiKey: '' },
+    });
   });
 
   it('MCP 模式下展示完整字段与脱敏提示，提交保存发送合法 save_speech_recognition 请求', async () => {
@@ -115,6 +121,10 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
       hasSecret: true,
     });
     expect(html).toContain('已配置');
+    expect(html).toContain('需要先在电脑上运行一个识别服务，装好后在这里填写启动方式。');
+    expect(html).toContain('查看安装方法');
+    expect(html).toContain('高级设置');
+    expect(html).not.toMatch(/MCP|插件|协议|主机|端口|sherpa-onnx|Paraformer/i);
     expect(html).toContain('/opt/venv/bin/python');
     expect(html).toContain('server.py --token [已隐藏]');
     expect(html).toContain('凭据已隐藏');
@@ -131,7 +141,7 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
       },
     });
 
-    await click('连接测试');
+    await click('测试连接');
     expect(send).toHaveBeenLastCalledWith({ type: 'test_speech_recognition' });
   });
 
@@ -160,14 +170,14 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
           testState: {
             status: 'ok',
             checkedAt: '2026-12-11T00:00:00.000Z',
-            message: '连接成功，已检测到识别工具「transcribe_audio」',
+            message: '连接成功',
           },
         })}
         send={async () => true}
       />,
     );
     expect(okHtml).toContain('role="status"');
-    expect(okHtml).toContain('连接成功，已检测到识别工具「transcribe_audio」');
+    expect(okHtml).toContain('连接成功');
 
     const failHtml = renderToStaticMarkup(
       <SpeechRecognitionSettings
@@ -178,14 +188,14 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
           testState: {
             status: 'error',
             checkedAt: '2026-12-11T00:00:00.000Z',
-            message: '无法启动本地 MCP 语音服务：spawn missing-bin ENOENT',
+            message: '无法启动本地识别服务',
           },
         })}
         send={async () => true}
       />,
     );
     expect(failHtml).toContain('role="alert"');
-    expect(failHtml).toContain('无法启动本地 MCP 语音服务：spawn missing-bin ENOENT');
+    expect(failHtml).toContain('无法启动本地识别服务');
   });
 });
 
@@ -194,7 +204,9 @@ it('展示语音指令的服务与临时文件说明，并可独立撤销长期�
     voiceCloud: { origin: 'https://voice.example.test', endpointId: 'a'.repeat(64), allowed: true },
   });
   expect(html).toContain('https://voice.example.test');
-  expect(html).toContain('本地识别时录音会短暂写入系统临时目录，识别完立即删除');
+  expect(html).toContain(
+    '优先用本机识别。录音不会存进作品，识别完立即删除。只配了云端识别时，每次发送前会先问你。',
+  );
   await click('关闭长期授权');
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'revoke_voice_cloud_consent' });
 });

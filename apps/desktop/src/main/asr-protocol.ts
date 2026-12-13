@@ -13,6 +13,8 @@ import {
 
 const FORMAT_ERROR = '服务返回格式无法识别';
 const PAUSE_TICKS = 0.8 * TICKS_PER_SECOND;
+const MAX_SEGMENT_TICKS = 12 * TICKS_PER_SECOND;
+const MAX_SEGMENT_HAN = 40;
 
 interface AsrParseOptions {
   /** 转码后实测的 WAV 长度，缺省时才采用服务上报的音频长度。 */
@@ -79,28 +81,72 @@ function readEntries(list: unknown, wordLevel: boolean) {
   });
 }
 
-/** 字词级服务没有显式句段时，在句末标点及 0.8 秒以上的停顿处分句，保留原始用词。 */
-export function groupWordsIntoSegments(words: readonly RecognitionWord[]): RecognitionSegment[] {
-  const segments: RecognitionSegment[] = [];
-  let group: RecognitionWord[] = [];
-  function finish() {
-    const first = group[0],
-      last = group.at(-1);
-    if (!first || !last) return;
-    const text = group
+/** 长句按最长停顿拆开，等长时选最靠近中间的词界，仍相同则选前一个。单词不可再分。 */
+function appendSegments(group: RecognitionWord[], segments: RecognitionSegment[]) {
+  // 用索引栈代替递归，避免长录音没有任何标点时耗尽调用栈。
+  const pending = [{ start: 0, end: group.length }];
+  for (let span = pending.pop(); span; span = pending.pop()) {
+    const { start, end } = span;
+    const first = group[start],
+      last = group[end - 1];
+    if (!first || !last) continue;
+    let han = 0;
+    let longest = -1;
+    let split = start;
+    const middle = (start + end) / 2;
+    for (let i = start; i < end; i++) {
+      const word = group[i];
+      if (!word) continue;
+      han += word.text.match(/\p{Script=Han}/gu)?.length ?? 0;
+      const prev = group[i - 1];
+      if (i === start || !prev) continue;
+      const pause = word.startTick - prev.endTick;
+      if (
+        pause > longest ||
+        (pause === longest && Math.abs(i - middle) < Math.abs(split - middle))
+      ) {
+        longest = pause;
+        split = i;
+      }
+    }
+    if (
+      split > start &&
+      (last.endTick - first.startTick > MAX_SEGMENT_TICKS || han > MAX_SEGMENT_HAN)
+    ) {
+      pending.push({ start: split, end }, { start, end: split });
+      continue;
+    }
+    const words = group.slice(start, end);
+    const text = words
       .map((w) => w.text)
       .join(' ')
       .replace(/(?<=\p{Script=Han}) (?=\p{Script=Han})| (?=[，。！？、；：,.!?;:])/gu, '');
-    segments.push({ startTick: first.startTick, endTick: last.endTick, text, words: group });
-    group = [];
+    segments.push({ startTick: first.startTick, endTick: last.endTick, text, words });
   }
-  for (const word of words) {
-    const previous = group.at(-1);
-    if (previous && word.startTick - previous.endTick >= PAUSE_TICKS) finish();
-    group.push(word);
-    if (/[。！？.!?;；]$/u.test(word.text)) finish();
+}
+
+/** 优先按服务的句段归组，缺省时按句末标点及 0.8 秒以上停顿分句。仅保留原词和时间。 */
+export function groupWordsIntoSegments(
+  words: readonly (RecognitionWord & { segmentIndex?: number })[],
+): RecognitionSegment[] {
+  const segments: RecognitionSegment[] = [];
+  let group: RecognitionWord[] = [];
+  for (const [i, word] of words.entries()) {
+    const previous = words[i - 1];
+    if (
+      previous &&
+      (word.segmentIndex !== previous.segmentIndex ||
+        (word.segmentIndex === undefined &&
+          (word.startTick - previous.endTick >= PAUSE_TICKS ||
+            /[。！？.!?;；]$/u.test(previous.text))))
+    ) {
+      appendSegments(group, segments);
+      group = [];
+    }
+    const { text, startTick, endTick } = word;
+    group.push({ text, startTick, endTick });
   }
-  finish();
+  appendSegments(group, segments);
   return segments;
 }
 

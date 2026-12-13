@@ -26,10 +26,6 @@ const PLUGIN_COPY: Record<string, { title: string; summary: string }> = {
     title: '本地素材文件夹',
     summary: '检索电脑里已有的图片与视频',
   },
-  openai_speech: {
-    title: '语音转字幕对齐',
-    summary: '为口播录音自动生成字幕时间戳',
-  },
 };
 
 /** 扩展配置卡：默认折叠表单，必填项前置、技术项收纳在高级参数内，密钥框保持空白。 */
@@ -44,12 +40,9 @@ export function PluginConfigCard({
   const [saving, setSaving] = useState(false);
   const [savedNotice, setSavedNotice] = useState(false);
   const secret = useRef<HTMLInputElement>(null);
-  const canConfigure = [
-    'openai_speech',
-    'local_media_library',
-    'openai_image_gen',
-    'pexels_stock_media',
-  ].includes(plugin.id);
+  const canConfigure = ['local_media_library', 'openai_image_gen', 'pexels_stock_media'].includes(
+    plugin.id,
+  );
 
   const copy = PLUGIN_COPY[plugin.id];
   const displayName = copy?.title ?? plugin.name;
@@ -63,13 +56,7 @@ export function PluginConfigCard({
         name="apiKey"
         type="password"
         autoComplete="new-password"
-        placeholder={
-          plugin.hasSecret
-            ? plugin.id === 'openai_speech'
-              ? '同一服务留空沿用'
-              : '已保存，留空沿用'
-            : '粘贴 API Key'
-        }
+        placeholder={plugin.hasSecret ? '已保存，留空沿用' : '粘贴 API Key'}
       />
     </FieldLabel>
   );
@@ -200,31 +187,6 @@ export function PluginConfigCard({
                       name="size"
                       defaultValue={plugin.publicSettings.size ?? ''}
                       placeholder="1024x1024"
-                    />
-                  </FieldLabel>
-                </div>
-              </Disclosure>
-            </>
-          ) : plugin.id === 'openai_speech' ? (
-            <>
-              {apiKey}
-              {plugin.hasSecret && <small>更换协议、主机或端口会清除原密钥，请重新填写。</small>}
-              <Disclosure title="高级参数">
-                <div className={`${f.fieldGrid} ${f.optionalGrid}`}>
-                  <FieldLabel>
-                    接口地址（可选）
-                    <TextField
-                      name="baseUrl"
-                      defaultValue={plugin.publicSettings.baseUrl ?? ''}
-                      placeholder="https://api.openai.com/v1"
-                    />
-                  </FieldLabel>
-                  <FieldLabel>
-                    转写模型
-                    <TextField
-                      name="asrModel"
-                      defaultValue={plugin.publicSettings.asrModel ?? ''}
-                      placeholder="whisper-1"
                     />
                   </FieldLabel>
                 </div>

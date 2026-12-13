@@ -120,7 +120,7 @@ function expanded(
 
 it('展开云端待确认素材只显示去向，点击同意才发送音轨，未配置可跳到语音识别', () => {
   const consent = expanded({ status: 'awaiting_consent' });
-  expect(consent.html).toContain('该素材的音轨将发送到你在『扩展能力』里配置的云端识别服务');
+  expect(consent.html).toContain('该素材的音轨将发送到你在「语音识别」里配置的云端识别服务');
   expect(consent.send).not.toHaveBeenCalled();
   consent.click('发送音轨并识别');
   expect(consent.send).toHaveBeenCalledExactlyOnceWith({

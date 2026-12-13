@@ -35,7 +35,10 @@ interface ServiceOptions {
   config: () => Pick<AppConfig, 'speechRecognition' | 'voiceCloudConsent'> & {
     ffmpegPath?: string | undefined;
   };
-  pluginHost: Pick<PluginHost, 'alignAudio' | 'speechEndpoint' | 'summaries' | 'redactSecrets'>;
+  pluginHost: Pick<
+    PluginHost,
+    'alignAudio' | 'speechEndpoint' | 'testSpeechConnection' | 'summaries' | 'redactSecrets'
+  >;
   shutdown: AbortSignal;
   onStateChange?: () => void;
   dependencies?: SpeechRecognitionDependencies;
@@ -69,21 +72,21 @@ async function checkMcpTool(client: McpSpeechClient, toolName: string, signal: A
   let cursor: string | undefined;
   do {
     const page = toolListSchema.safeParse(await client.listTools(signal, 120_000, cursor));
-    if (!page.success) throw new RecognitionSetupError('服务返回的 tools/list 格式无效');
+    if (!page.success)
+      throw new RecognitionSetupError('无法读取识别服务的信息，请检查安装和启动方式');
     const tool = page.data.tools.find((entry) => entry.name === toolName);
     if (tool) {
       const input = toolInputSchema.safeParse(tool.inputSchema);
       if (!input.success || !Object.hasOwn(input.data.properties, 'audio_path'))
-        throw new RecognitionSetupError(
-          '识别工具「' + toolName + '」的 inputSchema 缺少必需属性 audio_path',
-        );
-      return '连接成功，已检测到识别工具「' + toolName + '」';
+        throw new RecognitionSetupError('这个服务无法接收录音，请检查安装和启动方式');
+      return '连接成功';
     }
     cursor = page.data.nextCursor;
-    if (cursor && seen.has(cursor)) throw new RecognitionSetupError('服务返回了重复的工具列表游标');
+    if (cursor && seen.has(cursor))
+      throw new RecognitionSetupError('识别服务返回的信息有误，请检查安装和启动方式');
     if (cursor) seen.add(cursor);
   } while (cursor);
-  throw new RecognitionSetupError('未找到名为「' + toolName + '」的识别工具');
+  throw new RecognitionSetupError('未找到识别工具，请检查高级设置里的工具名');
 }
 
 /** 宿主统一识别入口。进程与当前配置绑定，取消、超时、换配置或退出均不会复用过期模型。 */
@@ -110,7 +113,9 @@ export class SpeechRecognitionService {
     const config = this.options.config().speechRecognition;
     const cloud = this.cloudPlugin(plugins);
     const openaiPluginConfigured = Boolean(cloud?.configured);
-    const endpoint = this.options.pluginHost.speechEndpoint();
+    // 选定本机识别后，即使启动命令尚未填好，也不能把语音指令交给曾经授权的云端服务。
+    const endpoint =
+      config.driver === 'openai_plugin' ? this.options.pluginHost.speechEndpoint() : undefined;
     const endpointId = endpoint && createHash('sha256').update(endpoint.href).digest('hex');
     const { redact, publicArgs, hasSecret } = this.privacy(config);
     return SpeechRecognitionSummarySchema.parse({
@@ -140,7 +145,7 @@ export class SpeechRecognitionService {
   }
 
   private getClient(config: McpConfig) {
-    if (!config.command.trim()) throw new RecognitionSetupError('请先填写本地 MCP 服务的启动命令');
+    if (!config.command.trim()) throw new RecognitionSetupError('请先在高级设置里填写启动命令');
     return (this.client ??= new McpSpeechClient({
       command: config.command.trim(),
       args: parseArgsString(config.args),
@@ -186,12 +191,7 @@ export class SpeechRecognitionService {
         const message = await checkMcpTool(this.getClient(config), config.toolName, signal);
         result = { ok: true, message: redact(message) };
       } else {
-        const plugin = this.cloudPlugin();
-        if (!plugin?.enabled)
-          throw new RecognitionSetupError('请先在「扩展能力」启用 OpenAI 兼容语音对齐插件');
-        if (!plugin.configured)
-          throw new RecognitionSetupError('请先在「扩展能力」填写 API 密钥或服务地址');
-        result = { ok: true, message: '云端插件已启用并配置，本次仅检查本机配置。' };
+        result = await this.options.pluginHost.testSpeechConnection(signal);
       }
     } catch (error) {
       const message =
@@ -236,9 +236,9 @@ export class SpeechRecognitionService {
     const { redact } = this.privacy(config);
     try {
       active.throwIfAborted();
-      if (audio.kind === 'voice' && audio.local && config.driver !== 'mcp')
-        throw new Error('本地识别服务已更换，请重新录音');
-      if (config.driver === 'openai_plugin' || (audio.kind === 'voice' && !audio.local)) {
+      if (audio.kind === 'voice' && audio.local !== (config.driver === 'mcp'))
+        throw new Error('识别服务已更换，请重新录音');
+      if (config.driver === 'openai_plugin') {
         const media =
           audio.kind === 'voice'
             ? { filename: 'voice.wav', bytes: audio.bytes }
@@ -254,13 +254,7 @@ export class SpeechRecognitionService {
         );
         active.throwIfAborted();
         // 插件已按时间顺序返回合法词表；不重复校时，也不为未上报的引擎猜测模型名。
-        const segments = groupWordsIntoSegments(
-          words.map(({ text, startTick, endTick }) => ({
-            text,
-            startTick,
-            endTick,
-          })),
-        );
+        const segments = groupWordsIntoSegments(words);
         return RecognitionTranscriptSchema.parse({ protocol: ASR_PROTOCOL_VERSION, segments });
       }
 

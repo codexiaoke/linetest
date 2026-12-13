@@ -136,7 +136,7 @@ export function SettingsPage({
             {tab === 'recognition' && (
               <SpeechRecognitionSettings
                 recognition={snapshot.speechRecognition}
-                onOpenPluginSettings={() => void navigate('../plugins', { relative: 'path' })}
+                cloud={snapshot.plugins.find((plugin) => plugin.id === 'openai_speech')}
                 send={send}
               />
             )}
@@ -144,6 +144,9 @@ export function SettingsPage({
               <PluginSettings
                 plugins={plugins}
                 migrationWarning={snapshot.speechMigrationWarning}
+                onOpenRecognitionSettings={() =>
+                  void navigate('../recognition', { relative: 'path' })
+                }
                 onOpenSpeechSettings={() => void navigate('../speech', { relative: 'path' })}
                 send={send}
               />

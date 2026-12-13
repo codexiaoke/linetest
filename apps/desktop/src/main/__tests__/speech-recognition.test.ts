@@ -603,7 +603,7 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
       const ok = await service.testConnection();
       expect(ok).toEqual({
         ok: true,
-        message: expect.stringContaining('transcribe_audio'),
+        message: '连接成功',
       });
       expect(readJsonLines(logFile).every((entry) => entry.event === 'tools/list')).toBe(true);
 
@@ -612,14 +612,14 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
       service.onConfigChanged();
       const missingTool = await service.testConnection();
       expect(missingTool.ok).toBe(false);
-      expect(missingTool.message).toContain('transcribe_audio');
+      expect(missingTool.message).toContain('工具名');
 
       // 3. inputSchema 缺少 audio_path
       currentConfig = { ...currentConfig, args: `"${missingPropScript}"` };
       service.onConfigChanged();
       const missingProp = await service.testConnection();
       expect(missingProp.ok).toBe(false);
-      expect(missingProp.message).toContain('audio_path');
+      expect(missingProp.message).toContain('无法接收录音');
 
       // 4. 命令不存在
       currentConfig = {
@@ -816,7 +816,7 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
     }
   });
 
-  it('云端驱动区分未填写与已填写但停用，连接测试只检查插件配置', async () => {
+  it('云端驱动区分未填写与已填写但停用，均不发送连接请求', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>();
     await withMediaWork(
       async (host) => {
@@ -836,12 +836,41 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
         expect(host.getSnapshot().speechRecognition).toMatchObject({
           configured: false,
           openaiPluginConfigured: true,
-          testState: { status: 'error', message: expect.stringContaining('启用') },
+          testState: { status: 'error', message: expect.stringContaining('保存') },
         });
         expect(fetch).not.toHaveBeenCalled();
       },
       { pluginFetch: fetch },
     );
+  });
+
+  it('云端测试只检查模型列表状态，使用独立的 10 秒超时并丢弃网络错误', async () => {
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const pluginFetch = vi.fn<typeof fetch>().mockRejectedValue(new Error('不要回显的网络错误'));
+    const pluginHost = new PluginHost(
+      { [OPENAI_SPEECH_PLUGIN_ID]: { enabled: true, settings: { apiKey: 'synthetic' } } },
+      pluginFetch,
+    );
+    const service = new SpeechRecognitionService({
+      config: () => ({ speechRecognition: { driver: 'openai_plugin' } }),
+      pluginHost,
+      shutdown: new AbortController().signal,
+    });
+    try {
+      expect(await service.testConnection()).toEqual({
+        ok: false,
+        message: '连不上服务，请检查网络或服务地址',
+      });
+      expect(timeout).toHaveBeenCalledWith(10_000);
+      expect(pluginFetch).toHaveBeenCalledExactlyOnceWith(
+        'https://api.openai.com/v1/models',
+        expect.objectContaining({ method: 'GET', redirect: 'manual' }),
+      );
+    } finally {
+      timeout.mockRestore();
+      service.dispose();
+      pluginHost.dispose();
+    }
   });
 
   it.each([
@@ -867,17 +896,76 @@ describe('SpeechRecognitionService MCP 端到端与生命周期', () => {
     }
   });
 
-  it('openai_plugin 按标点与停顿切句，词文本与插件凭据相同时保留原文', async () => {
+  it('云端同时请求词和句时间，按句段归入无标点中文词，跨界词只归一次，长句继续切分', async () => {
+    const words = Array.from('大家好我们开始' + '讲'.repeat(32), (word, i) => ({
+      word,
+      start: i / 2,
+      end: (i + 1) / 2,
+    }));
     const pluginFetch = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({
-        words: [
-          { word: '第一', start: 0.0, end: 0.3 },
-          { word: '句。', start: 0.3, end: 0.6 },
-          { word: '第二句', start: 1.6, end: 2.0 },
-          { word: '4096', start: 3.0, end: 3.2 },
+        task: 'transcribe',
+        language: 'chinese',
+        words,
+        segments: [
+          { start: 0, end: 1.4, text: '大家好，' },
+          { start: 1.6, end: 3.5, text: '我们开始。' },
+          { start: 3.5, end: 19.5, text: '服务返回的句子不替换词文本' },
         ],
       }),
     );
+    const pluginHost = new PluginHost(
+      { [OPENAI_SPEECH_PLUGIN_ID]: { enabled: true, settings: { apiKey: 'synthetic' } } },
+      pluginFetch,
+    );
+    const service = new SpeechRecognitionService({
+      config: () => ({ speechRecognition: { driver: 'openai_plugin' } }),
+      pluginHost,
+      shutdown: new AbortController().signal,
+    });
+    try {
+      const { segments } = await service.transcribe({
+        kind: 'bytes',
+        filename: 'voice.wav',
+        bytes: make16kMonoWav(20),
+      });
+      const form = pluginFetch.mock.calls[0]?.[1]?.body;
+      if (!(form instanceof FormData)) throw new Error('缺少转写表单');
+      expect(form.get('response_format')).toBe('verbose_json');
+      expect(form.getAll('timestamp_granularities[]')).toEqual(['word', 'segment']);
+      expect(segments.map((s) => s.text)).toEqual([
+        '大家好',
+        '我们开始',
+        '讲'.repeat(16),
+        '讲'.repeat(16),
+      ]);
+      expect(segments.flatMap((s) => s.words)).toEqual(
+        words.map(({ word, start, end }) => ({
+          text: word,
+          startTick: start * 60_000,
+          endTick: end * 60_000,
+        })),
+      );
+    } finally {
+      service.dispose();
+      pluginHost.dispose();
+    }
+  });
+
+  it('openai_plugin 按标点与停顿切句，词文本与插件凭据相同时保留原文', async () => {
+    const pluginFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(
+        Response.json({
+          words: [
+            { word: '第一', start: 0.0, end: 0.3 },
+            { word: '句。', start: 0.3, end: 0.6 },
+            { word: '第二句', start: 1.6, end: 2.0 },
+            { word: '4096', start: 3.0, end: 3.2 },
+          ],
+        }),
+      );
     const pluginHost = new PluginHost(
       {
         [OPENAI_SPEECH_PLUGIN_ID]: {
@@ -1004,7 +1092,7 @@ describe('WorkbenchHostController alignVoice 统一识别服务接线', () => {
         await host.dispatch({ type: 'test_speech_recognition' });
         expect(host.getSnapshot().speechRecognition.testState).toMatchObject({
           status: 'ok',
-          message: expect.stringContaining('transcribe_audio'),
+          message: '连接成功',
         });
         await host.dispatch({
           type: 'save_recorded_voice',
@@ -1293,7 +1381,16 @@ describe('对导演说话', () => {
         expect(config.read().voiceCloudConsent).toBeUndefined();
         await expect(call()).rejects.toThrow('请先允许');
         await call('always');
-        await configure('https://speech.example.test/v2');
+        // 切换到本机后，即便尚未配置启动命令，也不能回退到之前已长期允许的云端。
+        await host.dispatch({ type: 'save_speech_recognition', config: { driver: 'mcp' } });
+        expect(host.getSnapshot().speechRecognition.voiceCloud).toBeUndefined();
+        await expect(call()).rejects.toThrow('请先配置语音识别');
+        await host.dispatch({
+          type: 'save_speech_recognition',
+          config: { driver: 'openai_plugin' },
+          cloud: { apiKey: '', baseUrl: 'https://speech.example.test/v2', asrModel: '' },
+        });
+        expect(config.read().voiceCloudConsent).toBeUndefined();
         expect(host.getSnapshot().speechRecognition.voiceCloud?.allowed).toBe(false);
         await expect(call('once')).rejects.toThrow('更换');
         await configure('https://speech.example.test/v1?key=never-show');

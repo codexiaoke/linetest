@@ -85,13 +85,13 @@ function assertTemplateRuntimeVersionSynced(
   }
 }
 
-const RECORDED_TEMPLATE_RUNTIME_VERSION = 3;
+const RECORDED_TEMPLATE_RUNTIME_VERSION = 4;
 
 const RECORDED_TEMPLATE_BODY_HASHES: Readonly<Record<SceneTemplateId, string>> = {
-  overlay_phone_mockup: '5eb822f3c3f66abc090b06101c08a69b56b0f63028fc3bb1c37907c1545b9cdb',
-  overlay_laptop_mockup: 'bc17bb3bf4bbe2c2c7b797c22917c538a009c551c2daa4db52901981e883ec9a',
-  overlay_split_screen: '6857a85b462477280ca8efef0d49c0983124f56d70a18b73ce535554d02de95b',
-  overlay_picture_in_picture: '9bc6cee88ac9d9daa9facf4df031ea07fd81668d9b82dda03e2411b770daa328',
+  overlay_phone_mockup: '07967e32c3d9f8ba7789be3472c72df21dffa5f1ecf496d3193fb2b10ec9d7f3',
+  overlay_laptop_mockup: '7fc82d11c4ca7e62f4dea04a80e64b174d97daa65098ed81b7cc290e67e263c8',
+  overlay_split_screen: 'ee3427ab20f9b187f5f85b26d986e33523df598c1f52d0091096d6f0ebf3db1c',
+  overlay_picture_in_picture: 'eee0e985fce8bd8e08bb27b0886ae6542e513b4e339521730d2b6187095983ad',
   overlay_keyword_pop: '7e0cbdf5bd1db2f4d27cd107d3066d8de27327aceb3bfca22e3ac3c3979c1c9d',
   overlay_talking_callout: 'da78adf349cf0de348fc9a429a433efa51b6f9183fc1c2171de587d0af334e6e',
   overlay_vlog_title: '7b8d387e1ed6e99efa8e64242994b5b8ee42d2eaa6dd8aaee1c0f649bbfb0e7b',
@@ -731,7 +731,10 @@ describe('原理与舞台模板运行时版本标记与一键刷新', () => {
       ),
     );
     if (!first.card) throw new Error('预期生成第一张刷新卡');
-    expect(first.refreshedClips[0]).toMatchObject({ fromVersion: 2, toVersion: 3 });
+    expect(first.refreshedClips[0]).toMatchObject({
+      fromVersion: 2,
+      toVersion: SCENE_TEMPLATE_RUNTIME_VERSION,
+    });
     const firstStaged = first.stagingScenePaths[0];
     expect(firstStaged && existsSync(join(dir, firstStaged))).toBe(true);
 

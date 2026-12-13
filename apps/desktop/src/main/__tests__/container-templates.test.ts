@@ -82,7 +82,12 @@ it.each(CONTAINER_TEMPLATE_IDS)('%s 的双画幅定位、测量框与合成器�
       viewport: { aspectRatio, widthPx, heightPx },
       customScenes,
     });
-    expect(issues).toEqual([]);
+    // 竖屏笔记本按整幅居中，屏幕右缘进入平台预留区时仍应如实提示。
+    if (id === 'overlay_laptop_mockup' && aspectRatio === '9:16') {
+      expect(issues).toEqual([
+        expect.objectContaining({ kind: 'outside_safe_area', elementIds: [id + '-screen-0'] }),
+      ]);
+    } else expect(issues).toEqual([]);
     const screens = frame.layers.at(-1)?.elements.filter((e) => e.id.startsWith(id + '-screen'));
     const rects = geometry[aspectRatio];
     const pip = id === 'overlay_picture_in_picture';
@@ -203,9 +208,16 @@ it.each(['top_left', 'top_right', 'bottom_left', 'bottom_right'])(
   '画中画 %s 两种画幅均保留全幅主画面，小窗在指定角',
   (placement) => {
     const layout = containerLayout('overlay_picture_in_picture', { placement });
-    for (const [base, box] of Object.values(layout)) {
+    for (const ratio of ['16:9', '9:16'] as const) {
+      const [base, box] = layout[ratio];
+      const width = ratio === '16:9' ? 1920 : 1080;
+      const height = ratio === '16:9' ? 1080 : 1920;
       expect(base).toEqual({ x: 0, y: 0, width: 1, height: 1 });
       if (!box) throw Error('缺少小窗');
+      const marginX = width * Math.min(box.x, 1 - box.x - box.width);
+      const marginY = height * Math.min(box.y, 1 - box.y - box.height);
+      expect(marginX).toBeCloseTo(marginY);
+      expect(box.width).toBeCloseTo(box.height);
       expect(box.x + box.width / 2 < 0.5).toBe(placement.endsWith('left'));
       expect(box.y + box.height / 2 < 0.5).toBe(placement.startsWith('top'));
     }
@@ -248,3 +260,22 @@ it('保留素材原有的横竖屏裁切，接受后可原位改成另一种容�
     aspectOverrides: { '9:16': { crop: portrait } },
   });
 });
+
+it.each([undefined, 'horizontal', 'vertical'])(
+  '分屏方向 %s 遵循画幅默认值或显式选择，左右留白对称',
+  (direction) => {
+    const { defaultProps } = buildSceneTemplate(
+      'overlay_split_screen',
+      direction ? { direction } : {},
+    );
+    const layout = containerLayout('overlay_split_screen', defaultProps);
+    for (const ratio of ['16:9', '9:16'] as const) {
+      const [first, second] = layout[ratio];
+      if (!first || !second) throw Error('缺少分屏洞口');
+      expect(first.x).toBeCloseTo(1 - second.x - second.width);
+      const vertical = direction ? direction === 'vertical' : ratio === '9:16';
+      expect(first.x === second.x).toBe(vertical);
+      expect(first.y === second.y).toBe(!vertical);
+    }
+  },
+);

@@ -306,6 +306,8 @@ function containerRows(commands: readonly Command[], view: ReviewView) {
       continue;
     const id = payload.templateId;
     const layout = containerLayout(id, payload.props);
+    const aspect = view && view.status !== 'empty' ? view.work.aspectRatio : '16:9';
+    const [a, b] = layout[aspect];
     for (const [i, first] of commands.entries()) {
       const second = commands[i + 1];
       if (
@@ -333,7 +335,7 @@ function containerRows(commands: readonly Command[], view: ReviewView) {
       const label = {
         overlay_phone_mockup: '手机样机',
         overlay_laptop_mockup: '笔记本样机',
-        overlay_split_screen: payload.props.direction === 'vertical' ? '上下分屏' : '左右分屏',
+        overlay_split_screen: a?.y !== b?.y ? '上下分屏' : '左右分屏',
         overlay_picture_in_picture: slot === 0 ? '画中画主画面' : '画中画小窗',
       }[id];
       const { name, time } = clipTarget(first.clipId, view);

@@ -135,6 +135,29 @@ async function run() {
             assert.equal(alpha(left - 2, midY), 255);
             assert.equal(alpha(left + 1, midY), 0);
           }
+          if (id === 'overlay_laptop_mockup') {
+            const [screen] = layout[aspectRatio];
+            assert(screen);
+            const { widthPx: w, heightPx: h } = viewport;
+            const scale = (screen.width * w) / 1408;
+            // 在底座中部横扫，防止设备外框的深色渐变再被误用于底座。
+            const y = Math.round((screen.y + screen.height) * h + 45 * scale);
+            const samples = [0.2, 0.35, 0.5, 0.65, 0.8].flatMap((fraction) => {
+              const offset = (y * w + Math.round(w * fraction)) * 4;
+              return [...pixels.subarray(offset, offset + 3)];
+            });
+            assert(Math.min(...samples) > 175 && Math.max(...samples) - Math.min(...samples) < 8);
+            if (portrait) {
+              const midY = (screen.y + screen.height / 2) * h;
+              // 机身外沿取亮色边框的首末像素，实际机身应占竖屏宽度约九成。
+              const row = pixels.subarray(Math.round(midY) * w * 4, (Math.round(midY) + 1) * w * 4);
+              const rim = (channel: number, index: number) => index % 4 === 1 && channel > 145;
+              const bodyWidth = (row.findLastIndex(rim) - row.findIndex(rim)) / 4 + 1;
+              assert(bodyWidth / w > 0.89 && bodyWidth / w < 0.92);
+              assert(midY > h * 0.44 && midY < h * 0.49);
+              assert(y < h * 0.7);
+            }
+          }
           assert.equal(
             sha256(nativeImage.createFromBuffer(await inspect(staged)).toBitmap()),
             expected,

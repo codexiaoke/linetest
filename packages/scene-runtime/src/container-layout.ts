@@ -3,7 +3,7 @@ import type { AspectRatio, ContainerTemplateId, NormalizedRect } from '@linetest
 /** 每个画幅按素材槽顺序保存归一化屏幕区域，供宿主定位和模板物化共用。 */
 export type ContainerLayout = Record<AspectRatio, readonly NormalizedRect[]>;
 
-/** 设备按屏幕物理宽高比居中，竖版单独安排高度，给底部字幕和平台控件留空。 */
+/** 设备按屏幕物理宽高比居中，竖版单独安排高度，给底部字幕留空，平台控件遮挡由排版检查按真实洞口提示。 */
 export function containerLayout(
   id: ContainerTemplateId,
   props: Readonly<Record<string, unknown>>,
@@ -21,14 +21,14 @@ export function containerLayout(
       case 'overlay_phone_mockup':
         return [portrait ? rect(180, 160, 720, 1280) : rect(717, 108, 486, 864)];
       case 'overlay_laptop_mockup':
-        return [portrait ? rect(140, 675, 800, 450) : rect(256, 114, 1408, 792)];
+        return [portrait ? rect(68, 630, 944, 531) : rect(256, 114, 1408, 792)];
       case 'overlay_split_screen': {
-        const x = portrait ? 72 : 108;
+        const x = portrait ? 132 : 108;
         const y = portrait ? 144 : 72;
-        const w = portrait ? 864 : 1704;
+        const w = width - 2 * x;
         const h = portrait ? 1368 : 936;
         const gap = props.divider === false ? 0 : 24;
-        if (props.direction === 'vertical') {
+        if (props.direction === 'vertical' || (props.direction === undefined && portrait)) {
           const half = (h - gap) / 2;
           return [rect(x, y, w, half), rect(x, y + half + gap, w, half)];
         }
@@ -36,16 +36,14 @@ export function containerLayout(
         return [rect(x, y, half, h), rect(x + half + gap, y, half, h)];
       }
       case 'overlay_picture_in_picture': {
-        const w = portrait ? 432 : 576;
-        const h = portrait ? 432 : 324;
+        // 小窗随画幅旋转，两条邻边使用同一短边基准，避免百分比边距在长边放大。
+        const w = width * 0.3;
+        const h = height * 0.3;
+        const margin = 132;
         const placement = String(props.placement ?? 'top_right');
-        const x = placement.endsWith('left')
-          ? width * 0.075
-          : width * (portrait ? 0.855 : 0.925) - w;
-        const y = placement.startsWith('top')
-          ? height * 0.075
-          : height * (portrait ? 0.78 : 0.925) - h;
-        return [rect(0, 0, width, height), rect(Math.round(x), Math.round(y), w, h)];
+        const x = placement.endsWith('left') ? margin : width - margin - w;
+        const y = placement.startsWith('top') ? margin : height - margin - h;
+        return [rect(0, 0, width, height), rect(x, y, w, h)];
       }
     }
   }

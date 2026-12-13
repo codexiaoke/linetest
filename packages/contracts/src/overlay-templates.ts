@@ -106,7 +106,8 @@ export const ContainerTemplateSchemas = {
   }),
   overlay_laptop_mockup: z.strictObject({}),
   overlay_split_screen: z.strictObject({
-    direction: z.enum(['horizontal', 'vertical']).default('horizontal'),
+    /** 省略时横屏左右分屏、竖屏上下分屏，显式方向在两个画幅中保持一致。 */
+    direction: z.enum(['horizontal', 'vertical']).optional(),
     firstLabel: text.max(16).optional(),
     secondLabel: text.max(16).optional(),
     divider: z.boolean().default(true),

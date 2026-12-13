@@ -334,6 +334,7 @@ it('点击推近与原声并列说明，手工推近不计入自动补全数量'
 it.each([
   ['overlay_phone_mockup', {}, 0, '手机样机'],
   ['overlay_laptop_mockup', {}, 0, '笔记本样机'],
+  ['overlay_split_screen', {}, 0, '左右分屏'],
   ['overlay_split_screen', { direction: 'horizontal', divider: true }, 0, '左右分屏'],
   ['overlay_split_screen', { direction: 'vertical', divider: false }, 1, '上下分屏'],
   ['overlay_picture_in_picture', { placement: 'bottom_left' }, 1, '画中画小窗'],
@@ -356,13 +357,19 @@ it.each([
       transform: { ...box, rotationDegrees: 0, opacity: 1, fit: 'cover', blendMode: 'normal' },
     } as const;
   });
-  const rows = describeCommands(
-    [
-      { type: 'add_clip', trackId, clip: { ...clip, id: 'frame', takes: [{ ...take, payload }] } },
-      ...moves,
-    ],
-    view,
-  );
+  const commands = [
+    { type: 'add_clip', trackId, clip: { ...clip, id: 'frame', takes: [{ ...take, payload }] } },
+    ...moves,
+  ] satisfies ProposedCommand[];
+  const rows = describeCommands(commands, view);
+  if (templateId === 'overlay_split_screen') {
+    const portrait = describeCommands(commands, {
+      ...view,
+      work: { ...view.work, aspectRatio: '9:16' },
+    });
+    const expected = 'direction' in props ? label : '上下分屏';
+    expect(portrait[1]?.text).toBe('把「海边日落」放进' + expected);
+  }
   expect(rows.map((row) => row.text)).toEqual([expect.any(String), '把「海边日落」放进' + label]);
   expect(describeCommands(moves, view)).toHaveLength(2);
 });

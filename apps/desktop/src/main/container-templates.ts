@@ -23,11 +23,13 @@ const device = `
   const rim = (phone ? 18 : 26)*u;
   const top = phone ? rim : 38*u;
   const outer = radius + rim;
-  const shell = g.createLinearGradient(x, y, x+w, y+h);
-  shell.addColorStop(0, theme.foreground);
-  shell.addColorStop(0.35, theme.accent);
-  shell.addColorStop(0.64, theme.background);
-  shell.addColorStop(1, theme.foreground);
+  // 取成片明暗两色间的浅色段，上下轻微明暗变化保留金属质感。
+  const {r,g:green,b} = ctx.motion.hexToRgb(theme.background);
+  const dark = .2126*r+.7152*green+.0722*b < 128;
+  const metal = light => ctx.motion.mixHex(theme.background,theme.foreground,dark ? light : 1-light);
+  const shell = g.createLinearGradient(0,y-top,0,y+h+rim);
+  shell.addColorStop(0,metal(.9));
+  shell.addColorStop(1,metal(.68));
   g.save();
   g.shadowColor = theme.background;
   g.shadowBlur = 55*u;
@@ -36,21 +38,24 @@ const device = `
   g.restore();
   panel(x-rim+4*u,y-top+4*u,w+2*rim-8*u,h+top+rim-8*u,outer-4*u,theme.background);
   if (phone) {
-    panel(x-rim-3*u,y+h*.22,4*u,62*u,2*u,theme.foreground);
-    panel(x-rim-3*u,y+h*.31,4*u,62*u,2*u,theme.foreground);
-    panel(x+w+rim-u,y+h*.28,4*u,96*u,2*u,theme.foreground);
+    panel(x-rim-3*u,y+h*.22,4*u,62*u,2*u,shell);
+    panel(x-rim-3*u,y+h*.31,4*u,62*u,2*u,shell);
+    panel(x+w+rim-u,y+h*.28,4*u,96*u,2*u,shell);
     openScreen(screens[0],radius);
     if (props.notch) {
       panel(x+w*.34,y-12*u,w*.32,44*u,21*u,theme.background);
       panel(x+w*.43,y+9*u,w*.14,5*u,3*u,shell);
-      panel(x+w*.595,y+7*u,9*u,9*u,5*u,theme.accent);
+      panel(x+w*.595,y+7*u,9*u,9*u,5*u,metal(.54));
     }
   } else {
-    panel(x+w/2-6*u,y-24*u,12*u,12*u,6*u,theme.accent);
+    panel(x+w/2-6*u,y-24*u,12*u,12*u,6*u,metal(.54));
     const base = y+h+rim-5*u;
-    panel(x-154*u,base,w+308*u,47*u,[4*u,4*u,44*u,44*u],shell);
-    panel(x-154*u,base,w+308*u,13*u,4*u,theme.foreground);
-    panel(x+w*.4,base,w*.2,14*u,[0,0,12*u,12*u],theme.background);
+    const overhang = (height > width ? 68 : 154)*u;
+    const plate = g.createLinearGradient(0,base,0,base+47*u);
+    plate.addColorStop(0,metal(.94));
+    plate.addColorStop(1,metal(.76));
+    panel(x-overhang,base,w+2*overhang,47*u,[4*u,4*u,44*u,44*u],plate);
+    panel(x+w*.41,base,w*.18,12*u,[0,0,10*u,10*u],metal(.7));
     openScreen(screens[0],0);
   }`;
 
@@ -58,7 +63,7 @@ const split = `
   const u = Math.min(width,height)/1080;
   const [first,second] = screens;
   if (props.divider) {
-    if (props.direction === 'vertical')
+    if (first.y !== second.y)
       panel(first.x, second.y-14*u, first.width, 4*u, 2*u, theme.accent);
     else panel(second.x-14*u, first.y, 4*u, first.height, 2*u, theme.accent);
   }

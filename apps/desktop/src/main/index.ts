@@ -19,6 +19,7 @@ import {
 } from '@linetest/contracts';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { appMenuTemplate } from './app-menu.js';
 import { CaptureHud } from './capture-hud.js';
 import { COVER_IMAGE_EXTENSIONS } from './project-cover.js';
 import { preparePickerDefaultPath } from './projects-directory.js';
@@ -382,6 +383,11 @@ if (!app.requestSingleInstanceLock()) {
     .whenReady()
     .then(async () => {
       if (quitting) return;
+      // 不设置时 macOS 显示 Electron 自带的英文菜单。
+      if (process.platform === 'darwin')
+        electron.Menu.setApplicationMenu(
+          electron.Menu.buildFromTemplate(appMenuTemplate('Linetest', app.isPackaged)),
+        );
       if (process.platform === 'darwin' && !app.isPackaged) {
         const devIconPath = fileURLToPath(new URL('../../build/icon.png', import.meta.url));
         if (existsSync(devIconPath)) app.dock?.setIcon?.(devIconPath);

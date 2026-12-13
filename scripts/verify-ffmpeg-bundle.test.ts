@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +15,7 @@ import {
 
 const scriptPath = fileURLToPath(new URL('./verify-ffmpeg-bundle.mjs', import.meta.url));
 const roots: string[] = [];
+const notice = new URL('./ffmpeg-third-party-notices.txt', import.meta.url);
 
 function createTempDir(): string {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-verify-ffmpeg-')));
@@ -34,12 +35,13 @@ function createValidBundleDir(root: string): string {
   mkdirSync(dir, { recursive: true });
   writeFakeBinary(dir, 'ffmpeg', [
     'ffmpeg version 9.1 Copyright (c) 2000-2026 the FFmpeg developers',
-    'configuration: --disable-gpl --disable-nonfree --enable-videotoolbox',
+    'configuration: --disable-gpl --disable-nonfree --enable-libdav1d --enable-videotoolbox',
   ]);
   writeFakeBinary(dir, 'ffprobe', [
     'ffprobe version 9.1 Copyright (c) 2000-2026 the FFmpeg developers',
-    'configuration: --disable-gpl --disable-nonfree --enable-videotoolbox',
+    'configuration: --disable-gpl --disable-nonfree --enable-libdav1d --enable-videotoolbox',
   ]);
+  copyFileSync(notice, join(dir, 'THIRD_PARTY_NOTICES.txt'));
   writeFileSync(dir + '/LICENSE.md', 'GNU LESSER GENERAL PUBLIC LICENSE Version 2.1\n');
   writeFileSync(dir + '/BUILD-INFO.txt', 'FFmpeg Version: 9.1\n');
   return dir;
@@ -106,22 +108,39 @@ it.each(['--enable-gpl', '--enable-nonfree', '--enable-version3'])(
   },
 );
 
-it.each(['LICENSE.md', 'BUILD-INFO.txt'])('缺少 %s 时校验失败（CLI 退出码为 1）', (missingFile) => {
-  const root = createTempDir();
-  const dir = createValidBundleDir(root);
-  rmSync(join(dir, missingFile));
+it.each(['--enable-libaom', '--enable-libx264', '--enable-openssl'])(
+  '即使仅依赖系统动态库，也拒绝混入 %s',
+  (flag) => {
+    const dir = createValidBundleDir(createTempDir());
+    writeFakeBinary(dir, 'ffmpeg', [
+      'ffmpeg version 9.1',
+      `configuration: --enable-libdav1d ${flag}`,
+    ]);
+    const result = verifyFfmpegBundle({ bundleDir: dir, listDynamicDeps: () => SYSTEM_DEPS });
+    expect(result.status).toBe('failed');
+    expect(result.errors.join()).toContain('未授权');
+  },
+);
 
-  const result = verifyFfmpegBundle({
-    bundleDir: dir,
-    listDynamicDeps: () => SYSTEM_DEPS,
-  });
-  expect(result.status).toBe('failed');
-  expect(result.errors).toContain(`缺少必需文件或文件为空：${missingFile}`);
+it.each(['LICENSE.md', 'BUILD-INFO.txt', 'THIRD_PARTY_NOTICES.txt'])(
+  '缺少 %s 时校验失败（CLI 退出码为 1）',
+  (missingFile) => {
+    const root = createTempDir();
+    const dir = createValidBundleDir(root);
+    rmSync(join(dir, missingFile));
 
-  const cli = spawnSync(process.execPath, [scriptPath, dir], { encoding: 'utf8' });
-  expect(cli.status).toBe(1);
-  expect(cli.stderr).toContain(missingFile);
-});
+    const result = verifyFfmpegBundle({
+      bundleDir: dir,
+      listDynamicDeps: () => SYSTEM_DEPS,
+    });
+    expect(result.status).toBe('failed');
+    expect(result.errors).toContain(`缺少必需文件或文件为空：${missingFile}`);
+
+    const cli = spawnSync(process.execPath, [scriptPath, dir], { encoding: 'utf8' });
+    expect(cli.status).toBe(1);
+    expect(cli.stderr).toContain(missingFile);
+  },
+);
 
 it('依赖了非系统库时校验失败，并能准确解析 otool -L 输出', () => {
   const root = createTempDir();
@@ -251,6 +270,7 @@ it('Windows 目标校验 .exe 文件、PE 导入表白名单与 -version 横幅'
   const goodPe = buildSyntheticPe64(['KERNEL32.dll', 'msvcrt.dll', 'mfplat.dll', 'ole32.dll']);
   writeFileSync(join(winDir, 'ffmpeg.exe'), goodPe);
   writeFileSync(join(winDir, 'ffprobe.exe'), goodPe);
+  copyFileSync(notice, join(winDir, 'THIRD_PARTY_NOTICES.txt'));
   writeFileSync(join(winDir, 'LICENSE.md'), 'GNU LESSER GENERAL PUBLIC LICENSE Version 2.1\n');
   writeFileSync(join(winDir, 'BUILD-INFO.txt'), 'FFmpeg Version: 9.1\n');
 
@@ -259,7 +279,7 @@ it('Windows 目标校验 .exe 文件、PE 导入表白名单与 -version 横幅'
     platform: 'win32',
     arch: 'x64',
     readVersionBanner: (_path, binary) =>
-      `${binary} version 9.1\nconfiguration: --disable-gpl --disable-nonfree --enable-mediafoundation`,
+      `${binary} version 9.1\nconfiguration: --disable-gpl --disable-nonfree --enable-libdav1d --enable-mediafoundation`,
   });
   expect(okResult.status).toBe('ok');
   expect(okResult.errors).toEqual([]);
@@ -274,7 +294,7 @@ it('Windows 目标校验 .exe 文件、PE 导入表白名单与 -version 横幅'
     platform: 'win32',
     arch: 'x64',
     readVersionBanner: (_path, binary) =>
-      `${binary} version 9.1\nconfiguration: --disable-gpl --disable-nonfree --enable-mediafoundation`,
+      `${binary} version 9.1\nconfiguration: --disable-gpl --disable-nonfree --enable-libdav1d --enable-mediafoundation`,
   });
   expect(badPeResult.status).toBe('failed');
   expect(

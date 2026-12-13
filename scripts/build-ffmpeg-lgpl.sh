@@ -4,7 +4,7 @@
 # 许可证红线：
 # - 仅启用 LGPL-2.1 及系统框架（VideoToolbox / AudioToolbox / 系统 zlib）；
 # - 严禁传入 --enable-gpl、--enable-nonfree、--enable-version3；
-# - 严禁链接任何第三方编解码库（x264/x265/fdk-aac/openh264/libvpx 等）或 Homebrew 动态库；
+# - 除静态 dav1d (BSD-2-Clause) 外，严禁链接第三方编解码库（x264/x265/fdk-aac/openh264/libvpx 等）或 Homebrew 动态库；
 # - 最低 macOS 部署版本为 13.0，与 apps/desktop 当前锁定的 Electron 45.6.1 一致（LSMinimumSystemVersion=13.0）。
 
 set -euo pipefail
@@ -45,11 +45,13 @@ SRC_DIR="${WORK_DIR}/ffmpeg-${FFMPEG_VERSION}"
 BUILD_DIR="${WORK_DIR}/build"
 STAGE_DIR="${WORK_DIR}/stage"
 
+source "${SCRIPT_DIR}/build-ffmpeg-lgpl-dav1d.sh"
 ffmpeg_download_and_verify_source "${WORK_DIR}"
+build_static_dav1d
 
 # 固定纯 LGPL-2.1 配置参数数组：
 # - --disable-autodetect 禁止自动发现并动态链接任何第三方/Homebrew 库；
-# - --pkg-config=false 双重禁止通过 pkg-config 引入外部依赖；
+# - 仅向 pkg-config 开放静态 dav1d；
 # - 仅显式开启系统线程、系统 zlib（PNG 编解码及 MOV/MKV 压缩头）以及 Apple VideoToolbox/AudioToolbox 系统框架；
 # - 静态链接 FFmpeg 自身库，关闭 ffplay、文档、调试符号、网络协议及非必需设备，仅保留 file/pipe/fd 协议与 lavfi 输入设备（用于硬件编码器探测）。
 #   FFmpeg 9 起把 `-i -`（标准输入）解析为 fd: 协议，导出与抽帧经 stdin/stdout 传帧，缺少 fd 会导致导出报 Protocol not found。
@@ -59,7 +61,9 @@ CONFIGURE_ARGS=(
   "--target-os=darwin"
   "--cc=/usr/bin/clang"
   "--cxx=/usr/bin/clang++"
-  "--pkg-config=false"
+  "--pkg-config=pkg-config"
+  "--pkg-config-flags=--static"
+  "--enable-libdav1d"
   "--disable-gpl"
   "--disable-nonfree"
   "--disable-version3"
@@ -116,6 +120,9 @@ Target Platform: darwin-arm64 (macOS >= ${MACOS_MIN_VERSION}, matching Electron 
 Build Date (UTC): ${BUILD_DATE_UTC}
 Source URL: ${FFMPEG_URL}
 Source SHA-256: ${FFMPEG_SHA256}
+dav1d: ${DAV1D_VERSION} (static, BSD-2-Clause)
+dav1d Source: ${DAV1D_URL}
+dav1d SHA-256: ${DAV1D_SHA256}
 PGP Signature URL: ${FFMPEG_ASC_URL}
 PGP Key Fingerprint: ${FFMPEG_GPG_FINGERPRINT}
 Configure Flags: ${CONFIGURE_DISPLAY}
@@ -162,7 +169,7 @@ for flt in loudnorm aresample atrim aeval aformat aloop volume adelay amix settb
 done
 
 DECODERS_OUT="$("${VENDOR_DIR}/ffmpeg" -hide_banner -decoders)"
-for dec in h264 hevc prores vp9 png aac mp3; do
+for dec in h264 hevc prores vp9 libdav1d png aac mp3; do
   if ! grep -Eq "^[[:space:]]*[VASFXBD.]{6}[[:space:]]+${dec}([[:space:]]|$)" <<<"${DECODERS_OUT}"; then
     echo "错误：ffmpeg -decoders 缺少必需解码器：${dec}" >&2
     exit 1

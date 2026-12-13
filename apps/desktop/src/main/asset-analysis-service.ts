@@ -10,6 +10,7 @@ import {
 } from '@linetest/contracts';
 import { extractSourceFrames, renderAssetContactSheet } from './asset-analysis-images.js';
 import { analyzeRegisteredMedia } from './asset-analysis-pipeline.js';
+import type { GlobalAnalysisCache } from './asset-analysis-global-cache.js';
 import { AssetAnalysisCache } from './asset-analysis-cache.js';
 import {
   analysisFfmpeg,
@@ -49,6 +50,7 @@ interface Entry {
   asset: AssetRecord;
   status: AssetAnalysisStatus;
   lifetime: AbortController;
+  cacheGeneration: number;
   result?: AssetUnderstanding;
   consent?: number;
   compositionError?: string;
@@ -61,6 +63,7 @@ export const initialAnalysisStatus = (asset: AssetRecord): AssetAnalysisStatus =
   segmentCount: 0,
 });
 interface Options extends AnalysisSourceHost {
+  globalCache?: GlobalAnalysisCache;
   signal: AbortSignal;
   recognition: Pick<SpeechRecognitionService, 'summary' | 'transcribe'>;
   dictionary: () => readonly PronunciationRule[] | undefined;
@@ -174,6 +177,7 @@ export class AssetAnalysisService {
       const entry: Entry = {
         asset,
         lifetime: new AbortController(),
+        cacheGeneration: this.options.globalCache?.generation ?? 0,
         status: initialAnalysisStatus(asset),
       };
       this.entries.set(asset.id, entry);
@@ -276,7 +280,11 @@ export class AssetAnalysisService {
     }
   }
 
-  private enqueue(entry: Entry, job: AnalysisJob) {
+  private enqueue(
+    entry: Entry,
+    job: AnalysisJob,
+    generation = this.options.globalCache?.generation ?? 0,
+  ) {
     if (job === 'transcript') {
       if (this.pending.get(entry) === 'rebuild') return;
       entry.status = {
@@ -290,6 +298,7 @@ export class AssetAnalysisService {
       entry.status = { ...entry.status, status: 'queued', progress: 0 };
       delete entry.status.error;
     }
+    entry.cacheGeneration = generation;
     this.pending.set(entry, job);
     this.notify();
     this.start();
@@ -401,7 +410,12 @@ export class AssetAnalysisService {
           const signal = AbortSignal.any([this.options.signal, entry.lifetime.signal]);
           if (signal.aborted) continue;
           try {
-            await this.run(entry, job, signal);
+            const global =
+              analysisEligibility(entry.asset) === 'full' ? this.options.globalCache : undefined;
+            const generation = entry.cacheGeneration;
+            const run = () => this.run(entry, job, signal, generation, global);
+            if (global) await global.exclusive(entry.asset.sha256, signal, run);
+            else await run();
           } catch (error) {
             if (signal.aborted) continue;
             if (job === 'transcript' && entry.result) {
@@ -576,15 +590,50 @@ export class AssetAnalysisService {
     return { status: 'not_configured' };
   }
 
-  private async run(entry: Entry, job: AnalysisJob, signal: AbortSignal) {
+  /** 全局副本只在原件通过本作品的身份核验后落地。共享缓存读写失败不得中断作品内分析。 */
+  private async restore(
+    entry: Entry,
+    job: AnalysisJob,
+    signal: AbortSignal,
+    global?: GlobalAnalysisCache,
+  ) {
+    const { asset } = entry;
+    const local =
+      job === 'transcript' && entry.result
+        ? entry.result
+        : await this.cache.load(asset.sha256, asset.kind, signal, job === 'rebuild');
+    const complete =
+      local &&
+      (local.kind === 'audio' || (local.qualityRevision && local.compositionRevision)) &&
+      (!local.audio.hasAudio || local.transcript.status === 'done');
+    if (!global || complete) return local;
+    return withAnalysisSource(this.options, asset, signal, async () => {
+      try {
+        return await global.restore(this.cache, asset.sha256, asset.kind, local, signal);
+      } catch {
+        signal.throwIfAborted();
+        console.warn('无法读取跨作品分析缓存');
+        return local;
+      }
+    });
+  }
+
+  private async run(
+    entry: Entry,
+    job: AnalysisJob,
+    signal: AbortSignal,
+    generation: number,
+    global?: GlobalAnalysisCache,
+  ) {
     const { asset } = entry;
     if (asset.kind !== 'video' && asset.kind !== 'audio') return;
     const { waitForProxies } = this.options;
     await waitForProxies(signal);
     signal.throwIfAborted();
     let result: AssetUnderstanding;
-    if (job === 'transcript' && entry.result) {
-      const base = entry.result;
+    const cached = await this.restore(entry, job, signal, global);
+    if (job === 'transcript' && cached) {
+      const base = cached;
       result = await withAnalysisSource(this.options, asset, signal, async (path, verify) => {
         // 同指纹的另一登记可能已完成识别；本登记仍独立核验原件。
         if (base.transcript.status === 'done') return base;
@@ -595,7 +644,6 @@ export class AssetAnalysisService {
       });
       if (result !== base) await this.cache.update(result, signal);
     } else {
-      const cached = await this.cache.load(asset.sha256, asset.kind, signal, job === 'rebuild');
       if (cached?.kind === 'video' && (!cached.qualityRevision || !cached.compositionRevision)) {
         result = await this.addVisualAnalysis(entry, cached, signal);
       } else if (cached) {
@@ -623,6 +671,16 @@ export class AssetAnalysisService {
             : fresh;
       }
     }
+    // 只发布本次计算或补算的结果，清空后单纯重开旧作品不会把本地缓存重新复制到共享目录。
+    if (
+      global &&
+      (!cached ||
+        result.shots !== cached.shots ||
+        (result.transcript !== cached.transcript && result.transcript.status === 'done'))
+    )
+      await global.save(this.cache, result, generation, signal).catch(() => {
+        if (!signal.aborted) console.warn('无法保存跨作品分析缓存');
+      });
     signal.throwIfAborted();
     this.complete(entry, result);
     // 重复登记共用转写与关键帧，但各登记仍单独核验过源文件并拥有独立的云端授权。
@@ -637,6 +695,7 @@ export class AssetAnalysisService {
           if (result.transcript.status === 'done') other.result = result;
         } else this.complete(other, result);
       }
-    if (this.needsTranscript(result)) this.enqueue(entry, 'transcript');
+    // 自动补转写属于同一次导入，不能在用户清空后以新一代任务重新填回旧缓存。
+    if (this.needsTranscript(result)) this.enqueue(entry, 'transcript', generation);
   }
 }

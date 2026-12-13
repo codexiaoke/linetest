@@ -4,7 +4,7 @@
 # 许可证红线：
 # - 仅启用 LGPL-2.1 与 Windows 系统 API（Media Foundation / w32threads / 静态 zlib）；
 # - 严禁传入 --enable-gpl、--enable-nonfree、--enable-version3；
-# - 严禁链接任何第三方编解码库（x264/x265/fdk-aac/openh264/libvpx 等）或 MinGW 运行时 DLL；
+# - 除静态 dav1d (BSD-2-Clause) 外，严禁链接第三方编解码库（x264/x265/fdk-aac/openh264/libvpx 等）或 MinGW 运行时 DLL；
 # - 产物仅允许导入 Windows 系统 DLL，出现 libwinpthread / libgcc_s / libstdc++ / zlib1 等即失败。
 
 set -euo pipefail
@@ -63,7 +63,9 @@ SRC_DIR="${WORK_DIR}/ffmpeg-${FFMPEG_VERSION}"
 BUILD_DIR="${WORK_DIR}/build"
 STAGE_DIR="${WORK_DIR}/stage"
 
+source "${SCRIPT_DIR}/build-ffmpeg-lgpl-dav1d.sh"
 ffmpeg_download_and_verify_source "${WORK_DIR}"
+build_static_dav1d
 
 # 探测交叉编译环境是否存在静态 libz.a（如 Ubuntu 的 libz-mingw-w64-dev），
 # 优先静态链接以启用 PNG 编解码（供导出回退管道使用）且不引入 zlib1.dll。
@@ -78,7 +80,7 @@ else
 fi
 
 # 固定纯 LGPL-2.1 交叉编译配置参数：
-# - --disable-autodetect 与 --pkg-config=false 禁止自动发现并引入任意第三方库；
+# - --disable-autodetect 禁止自动发现，pkg-config 仅可见静态 dav1d；
 # - --enable-w32threads --disable-pthreads 使用 Windows 原生线程，避免依赖 libwinpthread-1.dll；
 # - --enable-mediafoundation 启用 Windows 系统 Media Foundation（提供 h264_mf 编码器，符合 LGPL）；
 # - --extra-ldflags 中的 -static -static-libgcc -static-libstdc++ 使 MinGW 运行时与静态 zlib 全部内联进可执行文件，
@@ -90,7 +92,9 @@ CONFIGURE_ARGS=(
   "--arch=x86_64"
   "--target-os=mingw32"
   "--cross-prefix=${CROSS_PREFIX}"
-  "--pkg-config=false"
+  "--pkg-config=pkg-config"
+  "--pkg-config-flags=--static"
+  "--enable-libdav1d"
   "--disable-gpl"
   "--disable-nonfree"
   "--disable-version3"
@@ -151,6 +155,9 @@ Zlib: ${ZLIB_STATUS}
 Build Date (UTC): ${BUILD_DATE_UTC}
 Source URL: ${FFMPEG_URL}
 Source SHA-256: ${FFMPEG_SHA256}
+dav1d: ${DAV1D_VERSION} (static, BSD-2-Clause)
+dav1d Source: ${DAV1D_URL}
+dav1d SHA-256: ${DAV1D_SHA256}
 PGP Signature URL: ${FFMPEG_ASC_URL}
 PGP Key Fingerprint: ${FFMPEG_GPG_FINGERPRINT}
 Configure Flags: ${CONFIGURE_DISPLAY}
@@ -205,7 +212,7 @@ fi
 for flt in LOUDNORM ARESAMPLE ATRIM AEVAL AFORMAT ALOOP VOLUME ADELAY AMIX SETTB SHOWINFO SCALE SETPTS FPS COLOR; do
   require_config_macro "CONFIG_${flt}_FILTER" "filter ${flt}"
 done
-for dec in H264 HEVC PRORES VP9 AAC MP3; do
+for dec in H264 HEVC PRORES VP9 LIBDAV1D AAC MP3; do
   require_config_macro "CONFIG_${dec}_DECODER" "decoder ${dec}"
 done
 for proto in FILE PIPE FD; do

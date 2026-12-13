@@ -515,6 +515,8 @@ export const WorkbenchSnapshotSchema = z
     /** 宿主解析后的默认作品库目录（未配置偏好时回退为 ~/Movies/Linetest）。 */
     projectsDirectory: z.string().default(''),
     ffmpegPath: z.string().nullable().default(null),
+    /** 本机跨作品分析缓存的文件总字节数，尚未统计时省略。 */
+    analysisCacheBytes: z.int().nonnegative().optional(),
     // 每次跨课节定位有独立回执，打开设置后返回也不会重复定位。
     pendingSeekTick: TickSchema.nonnegative().optional(),
     pendingSeekId: IdSchema.optional(),
@@ -829,6 +831,9 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('set_desktop_prefs'), desktopPrefs: DesktopPrefsSchema }),
   /** 手动检查应用更新。 */
   z.strictObject({ type: z.literal('check_for_updates') }),
+  /** 只操作配置目录内专用的分析缓存，渲染端不得指定路径。 */
+  z.strictObject({ type: z.literal('refresh_analysis_cache') }),
+  z.strictObject({ type: z.literal('clear_analysis_cache') }),
   /** 只打开当前可用更新中宿主已校验的地址，省略地址时使用下载链接。 */
   z.strictObject({ type: z.literal('open_update_download'), url: SafeHttpsUrlSchema.optional() }),
   /** 在系统默认浏览器或邮件客户端中打开外部安全链接（如 AI 回复中的参考资料超链接）。 */

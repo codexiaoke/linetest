@@ -2847,6 +2847,15 @@ it.skipIf(!testFfmpeg)(
       writeFileSync(frame, 'damaged');
       expect((await retry()).analysis.status).toBe('queued');
       await waitFor('done');
+      // 作品副本损坏时先用全局副本自愈；两处均不可用才重新切镜。
+      expect(detect).toHaveBeenCalledTimes(3);
+      expect((await f.call('inspect_asset', { assetId: asset.id })).contactSheet?.mimeType).toBe(
+        'image/jpeg',
+      );
+      await f.host.dispatch({ type: 'clear_analysis_cache' });
+      writeFileSync(frame, 'damaged again');
+      expect((await retry()).analysis.status).toBe('queued');
+      await waitFor('done');
       expect(detect).toHaveBeenCalledTimes(4);
       expect((await f.call('inspect_asset', { assetId: asset.id })).contactSheet?.mimeType).toBe(
         'image/jpeg',

@@ -26,14 +26,15 @@ jobs:
         uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
         with:
           path: apps/desktop/vendor/ffmpeg/win32-x64
-          key: ffmpeg-win32-x64-${{ hashFiles('scripts/build-ffmpeg-lgpl-win.sh', 'scripts/ffmpeg-source-common.sh') }}
+          key: ffmpeg-win32-x64-${{ hashFiles('scripts/build-ffmpeg-lgpl-win.sh', 'scripts/build-ffmpeg-lgpl-dav1d.sh', 'scripts/ffmpeg-source-common.sh') }}
 
       - name: Install MinGW cross-compilation toolchain
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            gcc libc6-dev mingw-w64 libz-mingw-w64-dev make nasm curl xz-utils ca-certificates gnupg
+            gcc libc6-dev mingw-w64 libz-mingw-w64-dev make nasm curl xz-utils ca-certificates gnupg \
+            meson ninja-build pkg-config
 
       - name: Cross-compile pure LGPL FFmpeg 9.1 for Windows x64
         if: steps.ffmpeg-cache.outputs.cache-hit != 'true'

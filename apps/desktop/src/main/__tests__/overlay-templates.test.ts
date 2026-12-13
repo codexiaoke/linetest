@@ -14,7 +14,7 @@ import { compileCustomSceneModule, computeSubtitleOccupiedBounds } from '@linete
 import { expect, it } from 'vitest';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { buildSceneTemplate } from '../scene-templates.js';
-import { acceptEdit, currentWork, withTemplateWork } from './media-fixtures.js';
+import { applyFixture, acceptEdit, currentWork, withTemplateWork } from './media-fixtures.js';
 
 const callout = {
   title: '四个关键步骤',
@@ -604,10 +604,7 @@ it('导演模板卡可指定叠加轨，缺轨后使用主画轨', async () => {
       });
       await host.dispatch({ type: 'undo' });
     }
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'remove_track', trackId: overlay.id },
-    });
+    applyFixture(host, { type: 'remove_track', trackId: overlay.id });
     await insert('overlay_talking_callout');
     expect(
       currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[0]?.takes[0]?.payload,

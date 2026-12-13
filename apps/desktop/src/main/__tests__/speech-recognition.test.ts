@@ -20,7 +20,7 @@ import type { RecognitionAudioInput } from '../speech-recognition-wav.js';
 import { pcm16ToWav } from '../speech-gateway.js';
 import { narrationPcm } from '../wav.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
-import { currentWork, tone, voiceClip, withMediaWork } from './media-fixtures.js';
+import { applyFixture, currentWork, tone, voiceClip, withMediaWork } from './media-fixtures.js';
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const fs = await importOriginal<typeof import('node:fs/promises')>();
@@ -1036,12 +1036,9 @@ describe('WorkbenchHostController alignVoice 统一识别服务接线', () => {
           enabled: true,
           settings: { baseUrl: 'https://speech.example.test/v1', apiKey: 'cloud-secret' },
         });
-        await host.dispatch({
-          type: 'command',
-          command: {
-            type: 'set_pronunciation_dict',
-            rules: [{ id: 'r1', term: 'Linetest', reading: '线拍' }],
-          },
+        applyFixture(host, {
+          type: 'set_pronunciation_dict',
+          rules: [{ id: 'r1', term: 'Linetest', reading: '线拍' }],
         });
 
         const wav = tone(24_000);
@@ -1056,10 +1053,7 @@ describe('WorkbenchHostController alignVoice 统一识别服务接线', () => {
         if (payload?.kind !== 'narration') throw new Error('缺少旁白候选');
         payload.assetId = asset.id;
         clip.range.endTick = 180_000;
-        await host.dispatch({
-          type: 'command',
-          command: { type: 'add_clip', trackId: 'voice', clip },
-        });
+        applyFixture(host, { type: 'add_clip', trackId: 'voice', clip });
 
         await host.dispatch({
           type: 'save_recorded_voice',

@@ -25,7 +25,14 @@ import { saveRecordedVoiceClip } from '../work-inserts.js';
 import { WorkEditor } from '../work-editor.js';
 import { WorkRepository } from '../work-repository.js';
 import { cleanNarrationWav, narrationPcm } from '../wav.js';
-import { acceptEdit, currentWork, tone, voiceClip, withMediaWork } from './media-fixtures.js';
+import {
+  applyFixture,
+  acceptEdit,
+  currentWork,
+  tone,
+  voiceClip,
+  withMediaWork,
+} from './media-fixtures.js';
 
 it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并一次撤销、重做', async () => {
   const synth = vi.fn(async (text: string) => tone(text.startsWith('中点') ? 4000 : 2000));
@@ -38,18 +45,12 @@ it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并�
         { id: 'w-mid', text: '中点', startTick: 0, endTick: 20 },
         { id: 'w-mid-2', text: '中点', startTick: 20, endTick: 40 },
       ];
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'add_clip', trackId: 'voice', clip },
-      });
+      applyFixture(host, { type: 'add_clip', trackId: 'voice', clip });
       const overlay = {
         ...voiceClip('card', '标注'),
         anchor: { targetClipId: 'v', cueId: 'w-mid-2', offsetTicks: 5 },
       };
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'add_clip', trackId: 'overlay', clip: overlay },
-      });
+      applyFixture(host, { type: 'add_clip', trackId: 'overlay', clip: overlay });
       const before = currentWork(host);
       const editor = host['current']?.editor;
       if (!editor) throw Error('缺少作品');
@@ -108,10 +109,7 @@ it('多句逐句缓存，沿用重复词锚点，以真实采样长度归档并�
         id: 'b',
         payload: { kind: 'narration', text: '中点，中点。New sentence!', words: [] },
       };
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'add_take', clipId: 'v', take: next },
-      });
+      applyFixture(host, { type: 'add_take', clipId: 'v', take: next });
       await host.dispatch({
         type: 'command',
         command: { type: 'switch_take', clipId: 'v', takeId: 'b' },
@@ -140,10 +138,7 @@ it('锁定旁白及无效输出在登记前拒绝，可重试；同指纹外部�
       if (!imported) throw Error('缺少外部音频');
       const original = { ...imported, licenseStatus: 'restricted' as const };
       await host.dispatch({ type: 'command', command: { type: 'update_asset', asset: original } });
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试。') },
-      });
+      applyFixture(host, { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试。') });
       const editor = host['current']?.editor;
       if (!editor) throw Error('缺少作品');
       const generate = () => generateNarration(editor, 'v', undefined, synth);
@@ -420,9 +415,10 @@ it.runIf(process.platform === 'darwin')(
   'macOS 系统真实配音生成含有声音的 44.1 kHz PCM',
   async () => {
     await withMediaWork(async (host) => {
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试配音。') },
+      applyFixture(host, {
+        type: 'add_clip',
+        trackId: 'voice',
+        clip: voiceClip('v', '测试配音。'),
       });
       await acceptEdit(host, 'propose_narration', {
         mode: 'synthesize',
@@ -466,10 +462,7 @@ it('级联锁拒绝后只保留句缓存，解锁可重试；缩短时保留其�
         ['voice', clip],
         ['overlay', target],
       ] as const)
-        await host.dispatch({
-          type: 'command',
-          command: { type: 'add_clip', trackId, clip: value },
-        });
+        applyFixture(host, { type: 'add_clip', trackId, clip: value });
       const editor = host['current']?.editor;
       if (!editor) throw Error('缺少作品');
       const generate = () => generateNarration(editor, clip.id, undefined, synth);

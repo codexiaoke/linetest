@@ -8,7 +8,7 @@ import {
   MAX_PROMPT_REFERENCES,
 } from './acp.js';
 import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
-import { WorkCommandSchema } from './commands.js';
+import { WorkCommandSchema, type WorkCommand } from './commands.js';
 import { PortraitReflowWarningSchema } from './composition.js';
 import {
   AgentChannelAvailabilitySchema,
@@ -592,7 +592,21 @@ export const AssetBinarySchema = z.strictObject({
   bytes: z.instanceof(Uint8Array),
 });
 
-/** 渲染进程通过固定结构化请求发起用户操作；卡审阅与直接编辑拥有不同的命令入口。 */
+// 只允许工作台现有的审校操作。试听 M/S 不写作品；素材授权另由宿主核对原始登记。
+const reviewCommands = new Set<WorkCommand['type']>([
+  'lock_clip',
+  'unlock_clip',
+  'switch_take',
+  'add_annotation',
+  'update_annotation',
+  'update_asset',
+]);
+const reviewCommandSchema = WorkCommandSchema.refine(
+  (c) => reviewCommands.has(c.type),
+  '此编辑须通过导演修改卡审阅',
+);
+
+/** 渲染进程通过固定结构化请求发起用户操作；审校命令与修改卡拥有不同的入口。 */
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('retry_asset_analysis'), assetId: IdSchema }),
   z.strictObject({ type: z.literal('transcribe_asset'), assetId: IdSchema }),
@@ -723,9 +737,9 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     bilingual: z.boolean().optional(),
   }),
   z.strictObject({ type: z.literal('cancel_job'), jobId: IdSchema }),
-  z.strictObject({ type: z.literal('command'), command: WorkCommandSchema }),
-  // 多选批量编辑与自动建轨插片共享原子提交，一次撤销即可整组回退。
-  z.strictObject({ type: z.literal('commands'), commands: z.array(WorkCommandSchema).min(1) }),
+  z.strictObject({ type: z.literal('command'), command: reviewCommandSchema }),
+  // 批量定稿也要逐项核对权限，整组原子提交。
+  z.strictObject({ type: z.literal('commands'), commands: z.array(reviewCommandSchema).min(1) }),
   z.strictObject({ type: z.literal('undo') }),
   z.strictObject({ type: z.literal('redo') }),
   z

@@ -15,7 +15,7 @@ import type {
 import { expect, it, vi } from 'vitest';
 import { alignVoiceClipWithAsr, detectSilenceRanges } from '../asr-align.js';
 import { narrationPcm } from '../wav.js';
-import { currentWork, tone, voiceClip, withMediaWork } from './media-fixtures.js';
+import { applyFixture, currentWork, tone, voiceClip, withMediaWork } from './media-fixtures.js';
 
 function recordedWav() {
   const wav = tone(24_000);
@@ -56,7 +56,7 @@ async function registerVoice(
   };
   mkdirSync(join(directory, 'assets'), { recursive: true });
   writeFileSync(join(directory, asset.location.path), wav);
-  await host.dispatch({ type: 'command', command: { type: 'register_asset', asset } });
+  applyFixture(host, { type: 'register_asset', asset });
   const clip = voiceClip('recorded', '旧文字', 30_000);
   clip.range.endTick = 210_000;
   const payload = clip.takes[0]?.payload;
@@ -64,7 +64,7 @@ async function registerVoice(
   payload.assetId = asset.id;
   payload.secondaryText = 'Translation';
   payload.words = [{ id: 'keep-this-anchor', text: '你好', startTick: 50, endTick: 500 }];
-  await host.dispatch({ type: 'command', command: { type: 'add_clip', trackId: 'voice', clip } });
+  applyFixture(host, { type: 'add_clip', trackId: 'voice', clip });
 }
 
 const transcribed: NarrationWord[] = [

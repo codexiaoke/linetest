@@ -3,6 +3,8 @@ import {
   effectiveDuckGainDb,
   originalAudioId,
   participatesInMix,
+  resolvePrimitiveObjects,
+  resolveTemplateProps,
   type Clip,
   type EffectSpec,
   type Track,
@@ -45,6 +47,8 @@ function protectedElements(work: ProjectedWork, clip: Clip, command: WorkCommand
     effect ? [effect.id, ...(effect.targetElementId ? [effect.targetElementId] : [])] : [];
   const takeElements = (takeId: string) => {
     const payload = clip.takes.find((take) => take.id === takeId)?.payload;
+    // 模板元素由源码生成，没有可单独替换的对象表。退出或进入此候选都会改变已定稿的画面。
+    if (payload?.kind === 'custom_scene' && payload.templateId) return clip.locks.elementIds;
     return payload?.kind === 'primitive_scene' ? payload.objects.map((object) => object.id) : [];
   };
   switch (command.type) {
@@ -97,6 +101,51 @@ function protectedElements(work: ProjectedWork, clip: Clip, command: WorkCommand
         : [...takeElements(clip.activeTakeId), ...takeElements(command.takeId)];
     default:
       return [];
+  }
+}
+
+/** 逐条检查之外，以整卡开始时的候选和锁为准，防止中途暂时移除引用后再恢复同名候选。 */
+export function* changedLockedValues(
+  before: ProjectedWork,
+  after: ProjectedWork,
+): Generator<LockConflict> {
+  const locked = before.tracks.flatMap((t) =>
+    t.clips.filter((c) => c.locks.locked || c.locks.elementIds.length),
+  );
+  if (!locked.length) return;
+  const clips = new Map(after.tracks.flatMap((t) => t.clips.map((c) => [c.id, c] as const)));
+  for (const clip of locked) {
+    const current = clips.get(clip.id);
+    const { locked: whole, elementIds } = clip.locks;
+    for (const { id, payload } of clip.takes) {
+      const next = current?.takes.find((t) => t.id === id)?.payload;
+      if (payload.kind === 'custom_scene' && payload.templateId) {
+        if (
+          next?.kind !== 'custom_scene' ||
+          next.templateId !== payload.templateId ||
+          next.path !== payload.path ||
+          next.runtime !== payload.runtime ||
+          JSON.stringify(
+            resolveTemplateProps(payload.templateId, payload.props, before.variables),
+          ) !== JSON.stringify(resolveTemplateProps(next.templateId, next.props, after.variables))
+        ) {
+          if (whole) yield { clipId: clip.id };
+          else for (const elementId of elementIds) yield { clipId: clip.id, elementId };
+        }
+      } else if (payload.kind === 'primitive_scene') {
+        const objects = next?.kind === 'primitive_scene' ? next.objects : [];
+        for (const object of payload.objects) {
+          if (!whole && !elementIds.includes(object.id)) continue;
+          const other = objects.find((o) => o.id === object.id);
+          if (
+            !other ||
+            JSON.stringify(resolvePrimitiveObjects([object], before.variables)) !==
+              JSON.stringify(resolvePrimitiveObjects([other], after.variables))
+          )
+            yield whole ? { clipId: clip.id } : { clipId: clip.id, elementId: object.id };
+        }
+      }
+    }
   }
 }
 

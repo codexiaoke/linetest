@@ -29,28 +29,33 @@ export function hasVariableReference(value: unknown): boolean {
   );
 }
 
-function* variableIds(value: unknown): Generator<string> {
+function* variableFields(
+  value: unknown,
+  path: string[] = [],
+): Generator<{ id: string; path: string[] }> {
   if (!value || typeof value !== 'object') return;
-  if ('$var' in value && typeof value.$var === 'string') yield value.$var;
-  else for (const child of Object.values(value)) yield* variableIds(child);
+  if ('$var' in value && typeof value.$var === 'string') yield { id: value.$var, path };
+  else
+    for (const [key, child] of Object.entries(value)) yield* variableFields(child, [...path, key]);
 }
 
 // 仅读取引用所在的字段，兼容工作台的深只读快照。
 type ReferencePayload =
-  | { kind: 'custom_scene'; props: unknown }
+  | { kind: 'custom_scene'; templateId?: SceneTemplateId | undefined; props: unknown }
   | { kind: 'primitive_scene'; objects: readonly { id: string }[] }
   | { kind: Exclude<ClipPayload['kind'], 'custom_scene' | 'primitive_scene'> };
 
-/** 包括备选版本，避免切换候选时才发现引用已失效。模板整体对应一个画面，原语可精确到对象。 */
+/** 包括备选版本；按候选、原语对象和字段路径定位绑定，手写源码的 JSON 不参与索引。 */
 export function* clipVariableReferences(clip: {
-  takes: readonly { payload: ReferencePayload }[];
-}): Generator<{ id: string; elementId?: string }> {
-  for (const { payload } of clip.takes) {
-    if (payload.kind === 'custom_scene') {
-      for (const id of variableIds(payload.props)) yield { id };
+  takes: readonly { id: string; payload: ReferencePayload }[];
+}): Generator<{ id: string; takeId: string; elementId?: string; path: string[] }> {
+  for (const { id: takeId, payload } of clip.takes) {
+    if (payload.kind === 'custom_scene' && payload.templateId) {
+      for (const field of variableFields(payload.props)) yield { ...field, takeId };
     } else if (payload.kind === 'primitive_scene') {
       for (const object of payload.objects)
-        for (const id of variableIds(object)) yield { id, elementId: object.id };
+        for (const field of variableFields(object))
+          yield { ...field, takeId, elementId: object.id };
     }
   }
 }
@@ -110,8 +115,8 @@ export function resolveTemplateProps(
   props: Props,
   variables: readonly WorkVariable[] | undefined,
 ): Props {
-  if (!hasVariableReference(props)) return props;
-  if (!templateId) throw new Error('只有内置模板的 props 可以引用作品变量');
+  // 旧手写画面可自由使用 $var 键。只有新提案限制该键，读取和准备旧作品时原样传递。
+  if (!templateId || !hasVariableReference(props)) return props;
   const result = resolveVariableFields(props, variables, 'props', (path, value) => {
     // 位置、方向等枚举控制构图或行为，尤其容器方向还与媒体轨变换共同固化，不能以文字代换。
     if (

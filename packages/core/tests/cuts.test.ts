@@ -73,3 +73,21 @@ it('区间必须非空、按序、不重叠且在作品内，允许相邻', () =
     }).status,
   ).toBe('pending');
 });
+
+it('同卡新建或更新的精华版以整卡完成后的时长为限，后续独立缩短仍在使用时校验', () => {
+  const base = executeWorkCommand(original, { type: 'unlock_clip', clipId: source.id });
+  const shorter = { type: 'trim_clip', clipId: source.id, range: { startTick: 0, endTick: 60000 } };
+  const set = { type: 'set_cut', cut };
+  const edit = (...commands: unknown[]) => EditProposalSchema.parse({ summary: '剪辑', commands });
+  const withCut = acceptModificationCard(base, propose(cut));
+  for (const current of [base, withCut]) {
+    expect(() => createModificationCard(current, 'bad', edit(set, shorter))).toThrow(
+      /一分钟.*超出/,
+    );
+  }
+  const late = acceptModificationCard(
+    withCut,
+    createModificationCard(withCut, 'ok', edit(shorter)),
+  );
+  expect(() => resolveCut(late, cut.id)).toThrow(/超出/);
+});

@@ -4,7 +4,13 @@ import { expect, it } from 'vitest';
 import { SFX_PRESET_CATALOG } from '@linetest/contracts';
 import { synthesizeSfxPreset } from '../sfx-synth.js';
 import { wavFileDuration } from '../wav.js';
-import { acceptEdit, currentWork, withMediaWork, withTemplateWork } from './media-fixtures.js';
+import {
+  applyFixture,
+  acceptEdit,
+  currentWork,
+  withMediaWork,
+  withTemplateWork,
+} from './media-fixtures.js';
 
 it('全部 9 种内置微音效可确定性合成 48kHz PCM WAV，时长与元数据一致', () => {
   expect(SFX_PRESET_CATALOG).toHaveLength(9);
@@ -103,10 +109,7 @@ it('音效包装卡自动建音轨归档 WAV、复用同指纹素材、避让冲
     await host.dispatch({ type: 'undo' });
     const existingAudio = currentWork(host).tracks.find((t) => t.kind === 'audio');
     if (existingAudio) {
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'remove_track', trackId: existingAudio.id },
-      });
+      applyFixture(host, { type: 'remove_track', trackId: existingAudio.id });
     }
     expect(currentWork(host).tracks.find((t) => t.kind === 'audio')).toBeUndefined();
     await acceptEdit(host, 'propose_auto_edit', {

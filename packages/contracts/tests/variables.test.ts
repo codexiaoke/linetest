@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import {
   ClipPayloadSchema,
+  clipVariableReferences,
   PrimitiveSceneSchema,
   TimelineEditInputSchema,
   WorkDocumentSchema,
@@ -129,7 +130,6 @@ it('模板按最终值校验多阶段、嵌套数值和文字，不能将选择�
     ['overlay_news_bug', { title: '快报', live: ref }],
     ['canvas_metric_hero', { beforeRatio: name }],
     ['canvas_chapter_title', { unknown: name }],
-    [undefined, props],
   ] as const)
     expect(() => resolveTemplateProps(id, input, variables)).toThrow();
 });
@@ -146,4 +146,25 @@ it('命令请求不能伪造影响范围或用变量替换命令结构字段', (
     expect(TimelineEditInputSchema.safeParse({ ...proposal, commands: [command] }).success).toBe(
       false,
     );
+});
+
+it('历史手写画面的 $var 只是普通 JSON，不参与变量索引与求值，新提案仍拒绝', () => {
+  const literal = { config: { $var: 'my-json' } };
+  const payload = { kind: 'custom_scene' as const, path: 'scenes/old.ts', props: literal };
+  const take = { id: 'legacy', label: '手写', payload };
+  const old = { ...clip, takes: [take], activeTakeId: take.id };
+  const parsed = WorkDocumentSchema.parse({
+    ...work,
+    tracks: [{ ...work.tracks[0], clips: [old] }],
+  });
+  expect(parsed.tracks[0]?.clips[0]?.takes[0]?.payload).toEqual(payload);
+  expect([...clipVariableReferences({ takes: [take] })]).toEqual([]);
+  expect(resolveTemplateProps(undefined, literal, [])).toEqual(literal);
+  for (const command of [
+    { type: 'add_clip', clip: old, trackId: 'main' },
+    { type: 'add_take', clipId: clip.id, take },
+  ])
+    expect(
+      TimelineEditInputSchema.safeParse({ summary: '手写', commands: [command] }).success,
+    ).toBe(false);
 });

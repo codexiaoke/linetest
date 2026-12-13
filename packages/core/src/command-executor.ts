@@ -27,7 +27,10 @@ export function executeProjectedCommand(
       : WorkCommandSchema.parse(command);
   const draft = applyCommandToCopy(work, cmd);
   const conflicts = commandLockConflicts(work, cmd, draft);
-  if (conflicts.length && cmd.type === 'set_variable') {
+  if (
+    conflicts.length &&
+    (cmd.type === 'set_variable' || cmd.type === 'remove_take' || cmd.type === 'switch_take')
+  ) {
     const titles = new Set(
       conflicts.map(({ clipId }) => locateClip(work, clipId).clip.title || clipId),
     );

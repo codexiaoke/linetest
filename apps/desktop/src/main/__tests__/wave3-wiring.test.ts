@@ -25,6 +25,7 @@ import { WorkRepository } from '../work-repository.js';
 import { WorkbenchHostController } from '../workbench-controller.js';
 import { narrationPcm } from '../wav.js';
 import {
+  applyFixture,
   acceptEdit,
   callDirector,
   currentWork,
@@ -84,10 +85,7 @@ it('通过工作台管理课程、扫描两集出处、跳转刻度及保存和�
           licenseStatus: 'owned',
         },
       ];
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'add_clip', trackId: 'voice', clip },
-      });
+      applyFixture(host, { type: 'add_clip', trackId: 'voice', clip });
     }
     await host.dispatch({ type: 'scan_course_provenance' });
     expect(host.getSnapshot().course?.staleHits).toEqual([]);
@@ -111,10 +109,7 @@ it('通过工作台管理课程、扫描两集出处、跳转刻度及保存和�
     });
     await host.dispatch(openHit);
     expect(host.getSnapshot().pendingSeekId).not.toBe(seek.pendingSeekId);
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'set_aspect_ratio', aspectRatio: '16:9' },
-    });
+    applyFixture(host, { type: 'set_aspect_ratio', aspectRatio: '16:9' });
     await host.dispatch({ type: 'save_course_style_template' });
     expect(host.getSnapshot().course?.course.styleTemplate).toEqual({
       ...styleTemplate,
@@ -130,10 +125,7 @@ it('通过工作台管理课程、扫描两集出处、跳转刻度及保存和�
     }
     await host.dispatch({ type: 'open_course_episode', episodeId: second.id });
     expect(host.getSnapshot().pendingSeekTick).toBeUndefined();
-    await host.dispatch({
-      type: 'command',
-      command: { type: 'set_aspect_ratio', aspectRatio: '9:16' },
-    });
+    applyFixture(host, { type: 'set_aspect_ratio', aspectRatio: '9:16' });
     await host.dispatch({ type: 'apply_course_style' });
     expect(currentWork(host).aspectRatio).toBe('16:9');
     await host.dispatch({ type: 'undo' });
@@ -168,9 +160,10 @@ it('兄弟课节损坏或课程索引刷新失败时，已打开课节仍保存�
     const unsubscribe = host.subscribe(listener);
     const logged = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'add_clip', trackId: 'voice', clip: voiceClip('current', '继续编辑') },
+      applyFixture(host, {
+        type: 'add_clip',
+        trackId: 'voice',
+        clip: voiceClip('current', '继续编辑'),
       });
       expect(listener).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -184,10 +177,7 @@ it('兄弟课节损坏或课程索引刷新失败时，已打开课节仍保存�
       );
       // 硬链接触发课程路径校验失败，单集仍能将最新快照广播给订阅者。
       linkSync(manifest, join(root, 'alias.json'));
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'set_aspect_ratio', aspectRatio: '9:16' },
-      });
+      applyFixture(host, { type: 'set_aspect_ratio', aspectRatio: '9:16' });
       expect(listener).toHaveBeenLastCalledWith(
         expect.objectContaining({
           course: null,
@@ -220,14 +210,11 @@ it.each([undefined, 'fixed-element'])(
       const [episode] = host.getSnapshot().course?.course.episodes ?? [];
       if (!episode) throw new Error('缺少课节');
       await host.dispatch({ type: 'open_course_episode', episodeId: episode.id });
-      await host.dispatch({
-        type: 'commands',
-        commands: [
-          { type: 'set_aspect_ratio', aspectRatio: '9:16' },
-          { type: 'add_clip', trackId: 'voice', clip: voiceClip('fixed', '定稿') },
-          { type: 'lock_clip', clipId: 'fixed', ...(elementId && { elementId }) },
-        ],
-      });
+      applyFixture(host, [
+        { type: 'set_aspect_ratio', aspectRatio: '9:16' },
+        { type: 'add_clip', trackId: 'voice', clip: voiceClip('fixed', '定稿') },
+        { type: 'lock_clip', clipId: 'fixed', ...(elementId && { elementId }) },
+      ]);
       const before = currentWork(host);
       await expect(host.dispatch({ type: 'apply_course_style' })).rejects.toThrow('已定稿片段');
       expect(currentWork(host)).toEqual(before);
@@ -246,10 +233,7 @@ it('静音排时可撤销，竖屏检查保留定稿锁，双语字幕及 FFmpeg
       const payload = clip.takes[0]?.payload;
       if (payload?.kind !== 'narration') throw new Error('缺少测试字幕');
       payload.secondaryText = 'Read the first sentence.';
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'add_clip', trackId: 'voice', clip },
-      });
+      applyFixture(host, { type: 'add_clip', trackId: 'voice', clip });
       const range = () => currentWork(host).tracks.find((t) => t.kind === 'voice')?.clips[0]?.range;
       await acceptEdit(host, 'propose_auto_edit', { kind: 'silent_pacing', cpm: 360 });
       expect(range()?.endTick).toBeLessThan(clip.range.endTick);
@@ -347,10 +331,7 @@ it('ASR 转写和去静音 WAV 均先建待审卡，定稿时两个版本都无�
       payload.assetId = original.id;
       payload.secondaryText = 'Translation';
       clip.range.endTick = 180_000;
-      await host.dispatch({
-        type: 'command',
-        command: { type: 'add_clip', trackId: 'voice', clip },
-      });
+      applyFixture(host, { type: 'add_clip', trackId: 'voice', clip });
       await host.dispatch({ type: 'set_agent_permission_mode', mode: 'full_access' });
       const current = host['current'];
       if (!current) throw Error('缺少作品');
@@ -504,13 +485,10 @@ it.each([undefined, 'fixed-element'])(
           settings: { apiKey: 'synthetic-key' },
         });
         const clip = voiceClip('locked', '目标');
-        await host.dispatch({
-          type: 'commands',
-          commands: [
-            { type: 'add_clip', trackId: 'overlay', clip },
-            { type: 'lock_clip', clipId: clip.id, ...(elementId && { elementId }) },
-          ],
-        });
+        applyFixture(host, [
+          { type: 'add_clip', trackId: 'overlay', clip },
+          { type: 'lock_clip', clipId: clip.id, ...(elementId && { elementId }) },
+        ]);
         await expect(
           callDirector(host, 'add_media', {
             source: 'generate',

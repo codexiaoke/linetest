@@ -57,7 +57,7 @@ import {
   makeAnalysisVideo,
   testFfmpeg,
 } from './asset-analysis-fixtures.js';
-import { tone } from './media-fixtures.js';
+import { applyFixture, tone } from './media-fixtures.js';
 import { narrationPcm } from '../wav.js';
 import { parseJpegDimensions } from '../media-analysis/keyframe-extractor.js';
 import { SpeechRecognitionService } from '../speech-recognition.js';
@@ -273,7 +273,7 @@ async function openWork(
     host.dispatch({ type: 'review_card', cardId, action });
   const command = async (commands: WorkCommand | WorkCommand[]) => {
     for (const command of Array.isArray(commands) ? commands : [commands])
-      await host.dispatch({ type: 'command', command });
+      applyFixture(host, command);
   };
   return {
     root,

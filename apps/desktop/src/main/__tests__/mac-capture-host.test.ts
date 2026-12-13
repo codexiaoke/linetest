@@ -16,7 +16,13 @@ import {
   type CaptureRunner,
   type CaptureTarget,
 } from '../mac-capture-runner.js';
-import { acceptEdit, callDirector, currentWork, withMediaWork } from './media-fixtures.js';
+import {
+  applyFixture,
+  acceptEdit,
+  callDirector,
+  currentWork,
+  withMediaWork,
+} from './media-fixtures.js';
 
 const start = { type: 'start_capture', countdownSeconds: 0, windowId: 12, windowTitle: '示例窗口' };
 const stop = { type: 'stop_capture', autoZoom: true };
@@ -255,24 +261,21 @@ it('未指定入点时只登记录屏和旁车，已有主轨保持不变，显�
   const f = synthetic();
   await withMediaWork(
     async (host) => {
-      await host.dispatch({
-        type: 'command',
-        command: {
-          type: 'add_clip',
-          trackId: 'main',
-          clip: {
-            id: 'before',
-            title: '片头',
-            range: { startTick: 100, endTick: 130100 },
-            activeTakeId: 'a',
-            takes: [
-              {
-                id: 'a',
-                label: '片头',
-                payload: { kind: 'primitive_scene', objects: [], actions: [] },
-              },
-            ],
-          },
+      applyFixture(host, {
+        type: 'add_clip',
+        trackId: 'main',
+        clip: {
+          id: 'before',
+          title: '片头',
+          range: { startTick: 100, endTick: 130100 },
+          activeTakeId: 'a',
+          takes: [
+            {
+              id: 'a',
+              label: '片头',
+              payload: { kind: 'primitive_scene', objects: [], actions: [] },
+            },
+          ],
         },
       });
       const tracks = currentWork(host).tracks;

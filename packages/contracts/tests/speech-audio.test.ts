@@ -255,7 +255,7 @@ describe('作品混音', () => {
   });
 });
 
-it('四条音频编辑命令在桌面请求和提案中共享作品字段校验', () => {
+it('四条音频编辑命令仍可提案和在宿主执行，工作台不可直发', () => {
   const mixing = { type: 'set_audio_mix', audioMix: { duckingEnabled: false, duckingGainDb: -14 } };
   const trackAudio = { type: 'set_track_audio', trackId: 'voiceover', solo: true, gainDb: 1 };
   const dictionary = { type: 'set_pronunciation_dict', rules: [rule] };
@@ -267,10 +267,7 @@ it('四条音频编辑命令在桌面请求和提案中共享作品字段校验'
   };
   for (const command of [trackAudio, mixing, dictionary, playback]) {
     expect(WorkCommandSchema.parse(command)).toEqual(command);
-    expect(DesktopRequestSchema.parse({ type: 'command', command })).toEqual({
-      type: 'command',
-      command,
-    });
+    expect(DesktopRequestSchema.safeParse({ type: 'command', command }).success).toBe(false);
     expect(ProposedCommandSchema.parse(command)).toEqual(command);
   }
   const reset = { type: playback.type, clipId: playback.clipId, takeId: playback.takeId };

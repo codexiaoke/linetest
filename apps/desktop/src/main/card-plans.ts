@@ -5,7 +5,7 @@ import {
   type ModificationCard,
   type WorkDocument,
 } from '@linetest/contracts';
-import { pendingPlanCards, withdrawModificationCard } from '@linetest/core';
+import { pendingPlanCards, reconcilePendingCards, withdrawModificationCard } from '@linetest/core';
 import { cardChange, dependsOnChange } from './card-history.js';
 
 type Card = ModificationCard;
@@ -135,7 +135,10 @@ export function refreshPlan(
       work = next.work;
     } catch (error) {
       const reason = errorReason(error);
-      refreshed = later ? withdrawModificationCard(card, reason) : { ...card, planError: reason };
+      // 即使基线过期，仍用可重放的方案前缀复核元素锁，绝不改写原基线。
+      refreshed = later
+        ? withdrawModificationCard(card, reason)
+        : { ...(reconcilePendingCards(work, [card])[0] ?? card), planError: reason };
       failed.set(card.cardId, '已失效');
     }
     if (!isDeepStrictEqual(card, refreshed)) updates.set(card.cardId, refreshed);

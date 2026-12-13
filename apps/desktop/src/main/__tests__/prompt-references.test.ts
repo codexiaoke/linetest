@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, it, vi, afterEach } from 'vitest';
 import type { AssetUnderstanding, PromptReference } from '@linetest/contracts';
 import { AssetAnalysisService } from '../asset-analysis-service.js';
-import { voiceClip, withMediaWork } from './media-fixtures.js';
+import { applyFixture, voiceClip, withMediaWork } from './media-fixtures.js';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -52,7 +52,7 @@ it('发送时从当前作品和缓存解析六类引用，与选区和截图同�
       { type: 'add_clip', trackId: 'voice', clip },
       { type: 'add_annotation', annotation },
     ])
-      await host.dispatch({ type: 'command', command });
+      applyFixture(host, command);
     const analysis: AssetUnderstanding = {
       sha256: asset.sha256,
       kind: 'video',

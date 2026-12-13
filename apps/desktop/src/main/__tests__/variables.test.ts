@@ -1,3 +1,6 @@
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { buildWorkTemplate } from '../scene-templates.js';
 import { expect, it } from 'vitest';
 import { AutoEditBranches, formatShortCardId, VideoToolSchemas } from '@linetest/contracts';
 import { acceptEdit, callDirector, currentWork, withTemplateWork } from './media-fixtures.js';
@@ -204,5 +207,173 @@ it('分镜与原位替换保留原理模板的多阶段引用，修改后所有�
     await expect(
       callDirector(host, 'propose_timeline_edit', edit(title('字'.repeat(100)))),
     ).rejects.toThrow(/原理.*stages\[0\].props.title/);
+  });
+});
+
+it.each([undefined, '初稿'])('同卡移除再恢复模板无法改动定稿价签，方案 %s', async (plan) => {
+  await withTemplateWork(async (host) => {
+    await acceptEdit(host, 'propose_timeline_edit', edit(price(100)));
+    await acceptEdit(host, 'propose_scene', scene('overlay_price_tag', '尾屏价签', tag));
+    const clip = currentWork(host).tracks.find((t) => t.id === 'overlay')?.clips[0];
+    const take = clip?.takes[0];
+    if (!clip || !take) throw Error('缺少模板');
+    const clipId = clip.id;
+    const backup = {
+      type: 'add_take',
+      clipId,
+      take: { ...take, id: 'b', payload: { kind: 'primitive_scene', objects: [], actions: [] } },
+    };
+    if (!plan) await acceptEdit(host, 'propose_timeline_edit', edit(backup));
+    await host.dispatch({
+      type: 'command',
+      command: { type: 'lock_clip', clipId, elementId: 'price' },
+    });
+    const propose = async (...commands: unknown[]) =>
+      VideoToolSchemas.propose_timeline_edit.output.parse(
+        await callDirector(host, 'propose_timeline_edit', { ...edit(...commands), plan }),
+      ).card;
+    // 只有前序方案卡中有备用候选，漏用方案投影时根本无法移除唯一候选。
+    const first = plan ? await propose(backup) : undefined;
+    const blocked = await propose(
+      { type: 'remove_take', clipId, takeId: take.id },
+      price(2699),
+      { type: 'add_take', clipId, take },
+      { type: 'switch_take', clipId, takeId: take.id },
+    );
+    expect(blocked.status).toBe('blocked_by_lock');
+    for (const action of ['preview', 'accept']) {
+      const request = first
+        ? { type: 'review_plan', planId: first.plan?.id, cardIds: [first.cardId, blocked.cardId] }
+        : { type: 'review_card', cardId: blocked.cardId };
+      await expect(host.dispatch({ ...request, action })).rejects.toThrow(/定稿.*尾屏价签/);
+    }
+    expect(currentWork(host).variables).toEqual([price(100).variable]);
+  });
+});
+
+it.each(['scenes/', 'scenes/.staging/'])(
+  '通用提案不能给手写源码伪造模板身份或版本 %s',
+  async (dir) => {
+    await withTemplateWork(async (host, directory) => {
+      await acceptEdit(host, 'propose_timeline_edit', edit(price(100)));
+      const path = dir + 'fake.ts';
+      const payload = {
+        kind: 'custom_scene',
+        path,
+        runtime: 'canvas2d',
+        templateId: 'overlay_price_tag',
+        props: tag,
+      };
+      const clip = {
+        id: 'tag',
+        title: '价签',
+        range: { startTick: 0, endTick: 60000 },
+        activeTakeId: 'a',
+        takes: [{ id: 'a', label: '价签', payload }],
+      };
+      const input = {
+        ...edit({ type: 'add_clip', trackId: 'overlay', clip }),
+        stagingScenePaths: dir === 'scenes/' ? [] : [path],
+      };
+      const code = buildWorkTemplate(
+        'overlay_price_tag',
+        tag,
+        currentWork(host).variables,
+        '价签',
+      ).code;
+      for (const source of [
+        'export function renderFrame(){return "<svg/>"}',
+        code.replace(/^.*\n/, '// @linetest-template overlay_price_tag@1\n'),
+        code + '\n// 手写修改',
+        code.replace('const layouts = ', 'const layouts = (alert(), '),
+      ]) {
+        writeFileSync(join(directory, path), source);
+        await expect(callDirector(host, 'propose_timeline_edit', input)).rejects.toThrow(/模板/);
+      }
+      writeFileSync(join(directory, path), code);
+      payload.runtime = 'svg';
+      await expect(callDirector(host, 'propose_timeline_edit', input)).rejects.toThrow(/模板/);
+      payload.runtime = 'canvas2d';
+      const { card } = VideoToolSchemas.propose_timeline_edit.output.parse(
+        await callDirector(host, 'propose_timeline_edit', input),
+      );
+      writeFileSync(join(directory, path), code + '\n// 待审期间替换了文件');
+      for (const action of ['preview', 'accept'])
+        await expect(
+          host.dispatch({ type: 'review_card', cardId: card.cardId, action }),
+        ).rejects.toThrow(/模板|暂存候选/);
+    });
+  },
+);
+
+it('部件标注固化布局的旧源码不能直接补绑定，专用入口重新物化后可以改值', async () => {
+  await withTemplateWork(async (host) => {
+    await acceptEdit(host, 'propose_timeline_edit', edit(price(0.3)));
+    const props = { x: 0.3, y: 0.5, title: '按键' };
+    await acceptEdit(host, 'propose_scene', scene('overlay_part_callout', '侧键', props));
+    const clip = currentWork(host).tracks.find((t) => t.id === 'overlay')?.clips[0];
+    const take = clip?.takes[0];
+    if (!clip || !take) throw Error('缺少部件标注');
+    const bound = { ...props, x: ref };
+    const candidate = { ...take, id: 'b', payload: { ...take.payload, props: bound } };
+    await expect(
+      callDirector(
+        host,
+        'propose_timeline_edit',
+        edit({ type: 'add_take', clipId: clip.id, take: candidate }),
+      ),
+    ).rejects.toThrow(/模板/);
+    await acceptEdit(host, 'propose_scene', {
+      kind: 'template',
+      templateId: 'overlay_part_callout',
+      summary: '跟随坐标',
+      clipId: clip.id,
+      props: bound,
+    });
+    await acceptEdit(host, 'propose_timeline_edit', edit(price(0.6)));
+    expect(currentWork(host).variables).toEqual([price(0.6).variable]);
+    // 已绑定源码中的独立试跑坐标仍为 0.3，正常准备时会代入最新的 0.6。
+    const dynamic = currentWork(host)
+      .tracks.find((t) => t.id === 'overlay')
+      ?.clips[0]?.takes.at(-1);
+    if (!dynamic) throw Error('缺少已绑定候选');
+    await acceptEdit(
+      host,
+      'propose_timeline_edit',
+      edit({ type: 'add_take', clipId: clip.id, take: { ...dynamic, id: 'copy' } }),
+    );
+  });
+});
+
+it('重新打开旧作品时手写 JSON 的 $var 原样保留，删除同名变量不影响它', async () => {
+  await withTemplateWork(async (host, directory) => {
+    const work = currentWork(host);
+    const props = { config: ref };
+    const payload = { kind: 'custom_scene', path: 'scenes/legacy.ts', props };
+    const clip = {
+      id: 'legacy',
+      title: '旧画面',
+      range: { startTick: 0, endTick: 60000 },
+      activeTakeId: 'a',
+      takes: [{ id: 'a', label: '原版', payload }],
+    };
+    const tracks = work.tracks.map((track) =>
+      track.kind === 'main' ? { ...track, clips: [clip] } : track,
+    );
+    await host.dispatch({ type: 'close_work' });
+    writeFileSync(join(directory, payload.path), 'export function renderFrame(){return "<svg/>"}');
+    writeFileSync(
+      join(directory, 'linetest.json'),
+      JSON.stringify({ ...work, tracks, variables: [price(99).variable] }),
+    );
+    await host.dispatch({ type: 'open_work', directory });
+    await acceptEdit(
+      host,
+      'propose_timeline_edit',
+      edit({ type: 'remove_variable', variableId: 'price' }),
+    );
+    expect(
+      currentWork(host).tracks.find((t) => t.kind === 'main')?.clips[0]?.takes[0]?.payload,
+    ).toEqual(payload);
   });
 });

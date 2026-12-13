@@ -4,6 +4,8 @@ import {
   hasVariableReference,
   resolveTemplateProps,
   type WorkVariable,
+  type WorkDocument,
+  type EditProposal,
   isOverlayTemplateId,
   isContainerTemplateId,
   isPrincipleTemplateId,
@@ -11,8 +13,12 @@ import {
   type SceneTemplateId,
   type VideoToolInput,
 } from '@linetest/contracts';
+import { loadRawCustomScene } from './custom-scene-compiler.js';
 import { buildContainerTemplate } from './container-templates.js';
-import { buildNewsProductSource } from './news-product-templates.js';
+import {
+  boundNewsProductSourceIdentity,
+  buildNewsProductSource,
+} from './news-product-templates.js';
 import { buildOverlayTemplate } from './overlay-templates.js';
 import { buildPrincipleTemplate } from './principle-templates.js';
 
@@ -920,5 +926,39 @@ export function buildWorkTemplate(
       `片段「${clipTitle}」：${error instanceof Error ? error.message : String(error)}`,
       { cause: error },
     );
+  }
+}
+
+/** 每次新增候选均按当前模板重新生成源码比对，版本注释本身不能证明身份。
+ * 已发布路径也能经通用命令复用，制卡后调参、试看、接受需重新核对。
+ */
+export function assertTemplateSources(
+  directory: string,
+  work: WorkDocument,
+  proposal: EditProposal,
+) {
+  const variables = new Map(work.variables?.map((v) => [v.id, v]));
+  for (const command of proposal.commands) {
+    if (command.type === 'set_variable') variables.set(command.variable.id, command.variable);
+    if (command.type === 'remove_variable') variables.delete(command.variableId);
+    if (command.type !== 'add_clip' && command.type !== 'add_take') continue;
+    const takes = command.type === 'add_clip' ? command.clip.takes : [command.take];
+    for (const { payload, label } of takes) {
+      if (payload.kind !== 'custom_scene' || !payload.templateId) continue;
+      const { templateId, path, runtime, props } = payload;
+      const source = loadRawCustomScene(directory, path);
+      const expected = buildWorkTemplate(templateId, props, [...variables.values()], label);
+      const matches =
+        source === expected.code ||
+        (isNewsProductOverlayId(templateId) &&
+          hasVariableReference(props) &&
+          boundNewsProductSourceIdentity(source) === boundNewsProductSourceIdentity(expected.code));
+      if (runtime !== expected.meta.runtime || !matches)
+        throw new Error(
+          '模板「' +
+            templateId +
+            '」的源码、运行时版本或布局与候选不符，请用 propose_scene 重新生成模板',
+        );
+    }
   }
 }

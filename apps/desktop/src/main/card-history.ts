@@ -6,7 +6,7 @@ import {
   type Clip,
   type WorkDocument,
 } from '@linetest/contracts';
-import { assertCardRestoreLocks } from '@linetest/core';
+import { assertCardRestoreLocks, resolveTimeline, timelineDuration } from '@linetest/core';
 
 const settings = ['aspectRatio', 'visualTheme', 'audioMix', 'pronunciationDict'] as const;
 
@@ -42,6 +42,19 @@ function references(clip: Clip, targets: Set<string>) {
   }
 }
 
+/** 对象内其他字段、轨道归属或播放区间发生变化，均不代表读写了变量绑定。 */
+function bindings(work: WorkDocument, clips: Set<string>) {
+  const result = new Map<string, string>();
+  for (const track of work.tracks) {
+    for (const clip of track.clips) {
+      if (!clips.has(clip.id)) continue;
+      for (const { id, takeId, elementId, path } of clipVariableReferences(clip))
+        result.set(JSON.stringify([clip.id, takeId, elementId, path]), id);
+    }
+  }
+  return result;
+}
+
 /** 按接受前后实际差异记索引，包含补位、转场清理、归档等隐式变化。不复制作品或媒体。 */
 export function cardChange(before: WorkDocument, after: WorkDocument) {
   const ids = {
@@ -68,19 +81,12 @@ export function cardChange(before: WorkDocument, after: WorkDocument) {
       references(clip, depends);
     }
   }
-  // 仅新增或重写候选内容才引入变量依赖，平移、裁切已有片段不能阻止单独撤销改值。
+  // 新增和移除都依赖引用的值；替换绑定时，旧值和新值分别影响撤销和重放。
   if (clips.size) {
-    const previous = new Map(before.tracks.flatMap((t) => t.clips).map((c) => [c.id, c]));
-    for (const track of after.tracks) {
-      for (const clip of track.clips) {
-        if (!clips.has(clip.id)) continue;
-        const old = previous.get(clip.id);
-        const takes = clip.takes.filter(
-          (t) => !equal(t.payload, old?.takes.find((p) => p.id === t.id)?.payload),
-        );
-        for (const { id } of clipVariableReferences({ takes })) depends.add('variables:' + id);
-      }
-    }
+    const previous = bindings(before, clips);
+    const next = bindings(after, clips);
+    for (const [key, id] of previous) if (next.get(key) !== id) depends.add('variables:' + id);
+    for (const [key, id] of next) if (previous.get(key) !== id) depends.add('variables:' + id);
   }
   for (const work of [before, after]) {
     for (const t of work.transitions) {
@@ -180,7 +186,16 @@ export function projectCardUndo(stack: readonly HistoryStep[], current: WorkDocu
           blockers.map((b) => formatShortCardId(b.id)).join('、'),
       );
     const after = stack[i + 1]?.work ?? current;
-    return restoreChange(before, after, current, change, later);
+    // 乱序撤销时本卡前态可能仍含已撤销的其他项。回看本轮首次填表前的快照，
+    // 只在还原最后一项时区分作品原本省略字段还是显式保存了 []。
+    const wasPresent = (key: 'variables' | 'cuts') => {
+      for (let j = i; j >= 0; j--) {
+        const items = stack[j]?.work[key];
+        if (!items?.length) return items !== undefined;
+      }
+      return true;
+    };
+    return restoreChange(before, after, current, change, later, wasPresent);
   }
   throw new Error(undone.has(id) ? '这张修改已撤销' : '仅可撤销本次打开作品后接受的修改');
 }
@@ -191,6 +206,7 @@ function restoreChange(
   current: WorkDocument,
   change: Change,
   later: AppliedCard[],
+  wasPresent: (key: 'variables' | 'cuts') => boolean,
 ) {
   const next = { ...current };
   for (const track of current.tracks) {
@@ -216,7 +232,7 @@ function restoreChange(
       current.variables ?? [],
       ids.variables,
     );
-    if (restored.length || before.variables) next.variables = restored;
+    if (restored.length || wasPresent('variables')) next.variables = restored;
     else delete next.variables;
   }
   next.tracks = restoreItems(before.tracks, after.tracks, current.tracks, ids.tracks);
@@ -235,7 +251,7 @@ function restoreChange(
   next.assets = restoreItems(before.assets, after.assets, current.assets, ids.assets);
   if (ids.cuts.size) {
     const cuts = restoreItems(before.cuts ?? [], after.cuts ?? [], current.cuts ?? [], ids.cuts);
-    if (cuts.length || before.cuts?.length === 0) next.cuts = cuts;
+    if (cuts.length || wasPresent('cuts')) next.cuts = cuts;
     else delete next.cuts;
   }
   if (
@@ -258,6 +274,27 @@ function restoreChange(
     )
   )
     throw new Error('有后加的批注引用了这个片段，无法单独撤销');
+  if (next.cuts?.length && (ids.tracks.size || ids.cuts.size)) {
+    const duration = timelineDuration(resolveTimeline(next));
+    const previous = timelineDuration(resolveTimeline(current));
+    const invalid = next.cuts.filter((cut) => {
+      const end = cut.segments.at(-1)?.endTick ?? 0;
+      // 原片单独缩短造成的旧越界不妨碍撤销无关修改；新恢复的清单也必须能使用。
+      return end > duration && (end <= previous || ids.cuts.has(cut.id));
+    });
+    if (invalid.length) {
+      const cards = later.filter((c) => invalid.some((cut) => c.change.ids.cuts.has(cut.id)));
+      const titles = invalid.map((c) => '「' + c.title + '」').join('、');
+      throw new Error(
+        '撤销会使精华版' +
+          titles +
+          '超出作品时长，' +
+          (cards.length
+            ? '先撤销 ' + cards.map((c) => formatShortCardId(c.id)).join('、')
+            : '请先调整剪辑清单'),
+      );
+    }
+  }
   assertCardRestoreLocks(current, next, change.clips);
   const result = WorkDocumentSchema.safeParse(next);
   if (!result.success)

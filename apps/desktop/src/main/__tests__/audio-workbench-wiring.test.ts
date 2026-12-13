@@ -1,4 +1,4 @@
-import { acceptEdit } from './media-fixtures.js';
+import { applyFixture, acceptEdit } from './media-fixtures.js';
 import {
   mkdtempSync,
   readdirSync,
@@ -76,21 +76,18 @@ async function addVoice(
   startTick: number,
   endTick: number,
 ) {
-  await host.dispatch({
-    type: 'command',
-    command: {
-      type: 'add_clip',
-      trackId: 'voice',
-      clip: ClipSchema.parse({
-        id,
-        title: id,
-        range: { startTick, endTick },
-        activeTakeId: 'original',
-        takes: [
-          { id: 'original', label: '初稿', payload: { kind: 'narration', text: id, words: [] } },
-        ],
-      }),
-    },
+  applyFixture(host, {
+    type: 'add_clip',
+    trackId: 'voice',
+    clip: ClipSchema.parse({
+      id,
+      title: id,
+      range: { startTick, endTick },
+      activeTakeId: 'original',
+      takes: [
+        { id: 'original', label: '初稿', payload: { kind: 'narration', text: id, words: [] } },
+      ],
+    }),
   });
 }
 
@@ -492,7 +489,7 @@ it('BGM 自动建音轨、使用已解析片尾、去重归档并一键撤销', 
   await withHost(async (host, directory) => {
     await host.dispatch({ type: 'create_work', directory, title: '底乐' });
     await addVoice(host, '片尾', 1_700_000, 1_800_000);
-    await host.dispatch({ type: 'command', command: { type: 'remove_track', trackId: 'audio' } });
+    applyFixture(host, { type: 'remove_track', trackId: 'audio' });
     const before = opened(host.getSnapshot()).work;
     await acceptEdit(host, 'propose_auto_edit', {
       kind: 'audio_package',
@@ -578,7 +575,7 @@ it('自录口播支持新建及绑定候选，原件按指纹复用，拒绝损�
       host.dispatch({ type: 'save_recorded_voice', startTick: 0, wavBase64 }),
     ).rejects.toThrow('请先打开作品');
     await host.dispatch({ type: 'create_work', directory, title: '口播' });
-    await host.dispatch({ type: 'command', command: { type: 'remove_track', trackId: 'voice' } });
+    applyFixture(host, { type: 'remove_track', trackId: 'voice' });
     await host.dispatch({
       type: 'save_recorded_voice',
       startTick: 30_000,
@@ -600,13 +597,10 @@ it('自录口播支持新建及绑定候选，原件按指纹复用，拒绝损�
       range: { startTick: 30_000, endTick: 90_000 },
       takes: [{ payload: { text: '录音文本', assetId: asset.id, words: [] } }],
     });
-    await host.dispatch({
-      type: 'command',
-      command: {
-        type: 'trim_clip',
-        clipId: clip.id,
-        range: { startTick: 30_000, endTick: 100_000 },
-      },
+    applyFixture(host, {
+      type: 'trim_clip',
+      clipId: clip.id,
+      range: { startTick: 30_000, endTick: 100_000 },
     });
     await host.dispatch({
       type: 'save_recorded_voice',
@@ -739,17 +733,14 @@ it('底乐和录音复用受限的外部登记，短片与已占用音轨保持�
     ] as const) {
       const path = join(root, id + '.wav');
       writeFileSync(path, bytes);
-      await host.dispatch({
-        type: 'command',
-        command: {
-          type: 'register_asset',
-          asset: {
-            id,
-            kind: 'audio',
-            sha256: createHash('sha256').update(bytes).digest('hex'),
-            licenseStatus: 'restricted',
-            location: { kind: 'external', path },
-          },
+      applyFixture(host, {
+        type: 'register_asset',
+        asset: {
+          id,
+          kind: 'audio',
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+          licenseStatus: 'restricted',
+          location: { kind: 'external', path },
         },
       });
     }

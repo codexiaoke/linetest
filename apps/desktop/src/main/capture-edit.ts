@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  CLICK_ZOOM_ID_PREFIX,
   createMediaClip,
   type AssetRecord,
   type CaptureEvents,
@@ -12,7 +13,8 @@ import {
 import type { WorkEditor } from './work-editor.js';
 import { registeredCaptureEvents } from './capture-events.js';
 
-function clickZooms(clicks: CaptureClick[], duration: number): EffectSpec[] {
+/** 点击已映射到片段局部刻度，录制直接入轨与导演制卡共用同一段推近节奏。 */
+export function clickZooms(clicks: CaptureClick[], duration: number): EffectSpec[] {
   const ordered = [...clicks].sort((a, b) => a.tick - b.tick);
   const zooms: EffectSpec[] = [];
   for (let i = 0; i < ordered.length;) {
@@ -36,7 +38,7 @@ function clickZooms(clicks: CaptureClick[], duration: number): EffectSpec[] {
     const size = 0.1;
     const axis = (sum: number) => Math.max(0, Math.min(1 - size, sum / count - size / 2));
     zooms.push({
-      id: randomUUID(),
+      id: CLICK_ZOOM_ID_PREFIX + randomUUID(),
       kind: 'zoom',
       scale: 1.35,
       range: { startTick: first.tick, endTick },

@@ -17,7 +17,7 @@ import { availableAudioTrack } from '../audio-track-planning.js';
 import { synthesizeBgmPreset } from '../bgm-synth.js';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { buildSceneTemplate } from '../scene-templates.js';
-import { proposeMediaEdit } from './video-original-audio.js';
+import { proposeMediaPlacement } from './media-placement.js';
 import { discardUnownedStagingFiles, nextStagingPath, type ToolContext } from './tool-context.js';
 
 /** 按导演风格套件把分镜脚本展开为主画、旁白、转场与可选底乐的单张修改卡。 */
@@ -40,6 +40,7 @@ export async function proposeStoryboardDraftTool(
   const stagingScenePaths: string[] = [];
   const writtenFullPaths: string[] = [];
   const audioDrafts = new Map<string, Buffer>();
+  const disabledZooms = new Set<string>();
   const createdMainClipIds: string[] = [];
   const createdVoiceClipIds: string[] = [];
 
@@ -130,6 +131,7 @@ export async function proposeStoryboardDraftTool(
         };
       } else if (scene.visual.kind === 'media') {
         const { assetId, sourceRange } = scene.visual;
+        if (scene.visual.autoZoom === false) disabledZooms.add(mainClipId);
         if (!work.assets.some((a) => a.id === assetId && a.kind === 'video'))
           throw new Error('请选择作品内已登记的视频素材');
         payload = { kind: 'media', stream: 'visual', assetId, sourceRange };
@@ -265,11 +267,10 @@ export async function proposeStoryboardDraftTool(
       });
     }
 
-    const placement = await proposeMediaEdit(
+    const placement = await proposeMediaPlacement(
       ctx,
       EditProposalSchema.parse({ summary: p.summary, commands, stagingScenePaths }),
-      p.supersedesCardId,
-      audioDrafts,
+      { supersedesCardId: p.supersedesCardId, audioDrafts, disabledZooms },
     );
     return AutoEditBranches.storyboard_draft.output.parse({
       packId: p.packId,

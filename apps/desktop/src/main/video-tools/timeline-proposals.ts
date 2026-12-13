@@ -11,7 +11,7 @@ import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
 import { planCaptureIdleTrim } from '../capture-edit.js';
 import { mergePortraitWarnings, samplePortraitLayoutWarnings } from '../portrait-layout-audit.js';
 import type { ToolContext } from './tool-context.js';
-import { proposeMediaEdit } from './video-original-audio.js';
+import { proposeMediaPlacement } from './media-placement.js';
 
 /** 竖屏重排提案：先在投影上抽帧审计，再生成修改卡。 */
 export async function proposePortraitReflowTool(
@@ -108,12 +108,21 @@ export function proposeTimelineEditTool(
   input: VideoToolInput<'propose_timeline_edit'>,
 ) {
   const { supersedesCardId, ...proposal } = input;
+  const disabledZooms = new Set<string>();
   // update_annotation 整条替换，导演按大纲回传时看不到原圈选区域。
   for (const command of proposal.commands) {
     if (command.type === 'add_clip' || command.type === 'add_take') {
       const takes = command.type === 'add_clip' ? command.clip.takes : [command.take];
-      for (const { payload } of takes) {
-        if (payload.kind !== 'media' || !payload.sourceAudio) continue;
+      for (const { id, payload } of takes) {
+        if (payload.kind !== 'media') continue;
+        if (
+          command.type === 'add_clip' &&
+          id === command.clip.activeTakeId &&
+          payload.autoZoom === false
+        )
+          disabledZooms.add(command.clip.id);
+        delete payload.autoZoom;
+        if (!payload.sourceAudio) continue;
         if (!ctx.work.assets.some((a) => a.id === payload.assetId && a.kind === 'video'))
           throw new Error('只有视频素材可以设置原声');
         // 显式开启与缺省采用同一条宿主抽取路径，失败时不留下未绑定的开关。
@@ -125,7 +134,10 @@ export function proposeTimelineEditTool(
     const region = ctx.work.annotations.find((note) => note.id === id)?.region;
     if (region) command.annotation.region = region;
   }
-  return proposeMediaEdit(ctx, EditProposalSchema.parse(proposal), supersedesCardId);
+  return proposeMediaPlacement(ctx, EditProposalSchema.parse(proposal), {
+    supersedesCardId,
+    disabledZooms,
+  });
 }
 
 /** 以新候选挂载原语画面并切换采用。 */

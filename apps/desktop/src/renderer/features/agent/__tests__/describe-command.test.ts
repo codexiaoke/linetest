@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+  CLICK_ZOOM_ID_PREFIX,
   ClipSchema,
   ProposedCommandSchema,
   TICKS_PER_SECOND,
@@ -296,4 +297,35 @@ it('新增画面和原位换版本都按采用的候选说明原声', () => {
   ]);
   expect(rows.map((r) => r.text.endsWith('（含原声）'))).toEqual([true, true]);
   expect(describeCommand({ type: 'add_clip', trackId, clip }).text).not.toContain('含原声');
+});
+
+it('点击推近与原声并列说明，手工推近不计入自动补全数量', () => {
+  const movie = {
+    ...take,
+    payload: {
+      kind: 'media',
+      stream: 'visual',
+      assetId: 'v',
+      sourceAudio: { mode: 'on', assetId: 'voice' },
+    },
+  } as const;
+  const zoom = {
+    kind: 'zoom',
+    scale: 1.35,
+    range: effect.range,
+    region: { x: 0.45, y: 0.45, width: 0.1, height: 0.1 },
+  } as const;
+  const describe = (...ids: string[]) =>
+    describeCommand(
+      {
+        type: 'add_clip',
+        trackId,
+        clip: { ...clip, takes: [movie], effects: ids.map((id) => ({ ...zoom, id })) },
+      },
+      view,
+    ).text;
+  expect(describe('manual')).toBe('在主画面 0:12 加入「海边日落」（含原声）');
+  expect(describe(CLICK_ZOOM_ID_PREFIX + '1', CLICK_ZOOM_ID_PREFIX + '2')).toBe(
+    '在主画面 0:12 加入「海边日落」（含原声）（含点击推近 2 处）',
+  );
 });

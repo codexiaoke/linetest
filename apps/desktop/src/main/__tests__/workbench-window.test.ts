@@ -180,11 +180,19 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     ipcMain: { handle, removeHandler },
     ipcRenderer,
     contextBridge: { exposeInMainWorld },
+    // 启动时总会设置 macOS 应用菜单；托盘用例再覆盖同名导出。
+    Menu: {
+      buildFromTemplate: (template: MenuItemConstructorOptions[]) => template,
+      setApplicationMenu: () => {},
+    },
     ...(withTray && {
       Tray,
       Notification,
       nativeImage: { createFromPath },
-      Menu: { buildFromTemplate: (template: MenuItemConstructorOptions[]) => template },
+      Menu: {
+        buildFromTemplate: (template: MenuItemConstructorOptions[]) => template,
+        setApplicationMenu: () => {},
+      },
       shell: { openPath, showItemInFolder },
     }),
   }));

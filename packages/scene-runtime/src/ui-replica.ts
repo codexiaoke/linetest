@@ -22,6 +22,12 @@ export interface HtmlSceneClick {
 /** 传给 renderFrame 的只读交互状态，所有查询均以当前帧的片段相对时间为准。 */
 export interface HtmlSceneUi {
   readonly clicks: readonly HtmlSceneClick[];
+  /** 滚动容器的唯一内容层由宿主移动；返回向上滚动的 CSS 像素，at、duration 为片段秒数。 */
+  readonly scrollTo: (
+    containerId: string,
+    targetId: string,
+    options: { at: number; duration: number; align?: 'start' | 'center' | 'end' },
+  ) => number;
   readonly pressed: (id: string) => boolean;
   /** 最近一次点击的秒数，首次点击前为 undefined。 */
   readonly clickedAt: (id: string) => number | undefined;
@@ -42,7 +48,7 @@ type Step = PointerStep & { readonly target?: string };
 // 界面按钮在点击后按下 75 ms，光标自身的弹性回弹和波纹仍沿用动效库的采样时长。
 const PRESS_MS = 75;
 
-function isTarget(value: unknown): value is string {
+export function isTarget(value: unknown): value is string {
   return typeof value === 'string' && /^[\p{L}\p{N}_-]+$/u.test(value);
 }
 
@@ -90,7 +96,11 @@ export function pointerClicks(steps: readonly Step[]): readonly HtmlSceneClick[]
 }
 
 /** 每帧从完整点击表还原状态，倒放和跨帧跳转均无需维护事件游标。 */
-export function frameUi(clicks: readonly HtmlSceneClick[], timeSec: number): HtmlSceneUi {
+export function frameUi(
+  clicks: readonly HtmlSceneClick[],
+  timeSec: number,
+  scrollTo: HtmlSceneUi['scrollTo'],
+): HtmlSceneUi {
   const latest = new Map<string, number>();
   for (const click of clicks) {
     if (click.at > timeSec) break;
@@ -98,6 +108,7 @@ export function frameUi(clicks: readonly HtmlSceneClick[], timeSec: number): Htm
   }
   return Object.freeze({
     clicks,
+    scrollTo,
     clickedAt: (id: string) => latest.get(id),
     pressed(id: string) {
       const at = latest.get(id);

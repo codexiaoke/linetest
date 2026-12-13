@@ -18,6 +18,7 @@ import {
 } from '@agentclientprotocol/sdk';
 import {
   agentCacheKey,
+  IMAGE_INPUT_NOTICE,
   VideoToolSchemas,
   type AgentPermissionMode,
   type AppConfig,
@@ -49,6 +50,7 @@ import {
   type AgentResolutionOptions,
 } from './agent-process.js';
 import { preparePiSession } from './pi-session.js';
+import { builtinModel, type BuiltinCatalog } from './builtin-provider-catalog.js';
 import { builtinFiles } from './builtin-director.js';
 import { redactBuiltinText } from './builtin-director-redaction.js';
 import { normalizeSessionConfigs } from './agent-catalog-probe.js';
@@ -248,6 +250,7 @@ export class AcpHostManager {
   private readonly codexPluginTools = new Set<string>();
   private codexModeRequest: Promise<SessionConfigOption[]> | undefined;
   private images = false;
+  private builtinCatalog?: BuiltinCatalog;
   private options: SessionConfigOption[] = [];
   private starting?: Promise<void>;
   private closing?: Promise<void>;
@@ -490,6 +493,57 @@ export class AcpHostManager {
         }
       });
   }
+  /** 会话中途可切模型。使用当前模型的随包能力标注，自定义接口只信任用户勾选。 */
+  private canReceiveImages() {
+    if (!this.images) return false;
+    if (this.resolvedAgent?.id !== 'builtin') return true;
+    const config = this.host.builtinDirector;
+    if (!config) return false;
+    const selected = this.options.find((item) => item.id === 'model')?.currentValue;
+    if (typeof selected === 'string' && config.provider !== 'openai_compatible') {
+      return (
+        this.builtinCatalog?.providers
+          .find((p) => p.id === config.provider)
+          ?.models.some((m) => selected === config.provider + '/' + m.id && m.supportsImages) ??
+        false
+      );
+    }
+    return builtinModel(config, this.builtinCatalog).supportsImages;
+  }
+
+  /** 在发送给智能体之前去掉图片字节，保留原图尺寸、分析、时刻和排版问题。 */
+  private async callTool(name: VideoToolName, input: unknown, signal: AbortSignal) {
+    const result = await this.host.tool(name, input, signal);
+    if ((name !== 'inspect_asset' && name !== 'preview') || this.canReceiveImages()) return result;
+    if (name === 'inspect_asset') {
+      const { image, contactSheet, sourceFrames, ...summary } =
+        VideoToolSchemas.inspect_asset.output.parse(result);
+      if (!image && !contactSheet && !sourceFrames) return result;
+      const times = sourceFrames?.map(
+        ({ requestedSec, ptsSec }) => `请求 ${requestedSec} 秒，实际 ${ptsSec} 秒`,
+      );
+      return {
+        ...summary,
+        message: [summary.message, IMAGE_INPUT_NOTICE, times?.join('。')].filter(Boolean).join(' '),
+      };
+    }
+    if (name === 'preview') {
+      const preview = VideoToolSchemas.preview.output.parse(result);
+      if (!('frames' in preview)) return result;
+      const { contactSheet, ...summary } = preview;
+      if (!contactSheet && !preview.frames.some((f) => 'image' in f && f.image)) return result;
+      return {
+        ...summary,
+        frames: preview.frames.map((frame) => {
+          if (!('image' in frame)) return frame;
+          return { frameIndex: frame.frameIndex, issues: frame.issues };
+        }),
+        imageNotice: IMAGE_INPUT_NOTICE,
+      };
+    }
+    return result;
+  }
+
   private async connect() {
     const { host } = this;
     host.log.connect({ status: 'connecting' });
@@ -502,7 +556,11 @@ export class AcpHostManager {
         throw new Error('未配置模型 Key，请前往「设置 → AI 导演」');
       this.resolvedAgent = agent.spec;
       const pluginTools = host.pluginTools?.() ?? [];
-      this.bridge = new ToolBridgeServer(host.tool, pluginTools, () => this.promptAbort?.signal);
+      this.bridge = new ToolBridgeServer(
+        this.callTool.bind(this),
+        pluginTools,
+        () => this.promptAbort?.signal,
+      );
       await (this.listening = this.bridge.listen());
       this.lifetime.signal.throwIfAborted();
       const mcp = {
@@ -682,6 +740,7 @@ export class AcpHostManager {
     const files = builtinFiles(this.host.agentResolution?.bundledAdaptersDir);
     const config = this.host.builtinDirector;
     if (!files || !config || !this.host.configDir) throw new Error('内置导演配置不完整');
+    this.builtinCatalog = files.catalog;
     return {
       ...files,
       config,
@@ -784,8 +843,8 @@ export class AcpHostManager {
         const { image, ...context } = selection;
         prompt.push({ type: 'text', text: JSON.stringify(context) });
         if (image) {
-          if (!this.images) throw new Error('当前智能体不支持截图输入');
-          prompt.push({ type: 'image', ...image });
+          if (this.canReceiveImages()) prompt.push({ type: 'image', ...image });
+          else prompt.push({ type: 'text', text: IMAGE_INPUT_NOTICE });
         }
       }
       const resolved =

@@ -21,7 +21,7 @@ type Theme = EvaluatedFrame['theme'];
 const attrs = (b: Box) => `x="${b.x}" y="${b.y}" width="${b.width}" height="${b.height}"`;
 const rect = (b: Box, extra: string) => `<rect ${attrs(b)} ${extra}/>`;
 // 引号、控制符和 CSS 元字符转义后只作为一个字体家族名使用。
-function fontName(value: string): string {
+export function fontName(value: string): string {
   if (
     /^(sans-serif|serif|monospace|system-ui|ui-monospace|ui-serif|ui-sans-serif|cursive|fantasy|math|emoji|fangsong)$/i.test(
       value,

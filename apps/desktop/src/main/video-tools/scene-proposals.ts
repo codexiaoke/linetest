@@ -165,7 +165,9 @@ export async function proposeCustomSceneTool(
   const height = work.aspectRatio === '9:16' ? 1920 : 1080;
   // 先在内存中执行 TS 转译、静态安全门禁、沙箱编译与试跑，失败直接返回明确错误而不写入垃圾文件。
   const transpiled = transpileCustomSceneSource(p.code, stagingPath, p.runtime);
-  const html = isHtml ? planHtmlScene(ctx, p, transpiled, clipId, range, targetClip) : undefined;
+  const html = isHtml
+    ? await planHtmlScene(ctx, p, transpiled, clipId, range, targetClip)
+    : undefined;
   const sceneCommands = () => {
     const payload: ClipPayload = {
       kind: 'custom_scene',

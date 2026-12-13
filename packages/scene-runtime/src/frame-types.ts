@@ -1,5 +1,6 @@
 import type {
   AspectRatio,
+  HtmlLayout,
   AssetRecord,
   ClipPayload,
   ColorGradePresetId,
@@ -134,6 +135,11 @@ export interface PreparedClip {
 }
 /** 可写入 JSON 缓存的固化值；所有深层成员在准备返回前都会冻结。 */
 export interface PreparedWorkScenes {
+  /** 主机给当前帧补齐的离屏测量快照，null 表示测量失败，不能沿用上一帧。 */
+  readonly htmlLayouts?: {
+    readonly frameIndex: number;
+    readonly byClip: Readonly<Record<string, HtmlLayout | null>>;
+  };
   readonly version: 5;
   readonly cacheKey: string;
   readonly fps: Readonly<RationalFps>;
@@ -267,6 +273,9 @@ export interface FrameSurface {
   readonly props: Readonly<Record<string, unknown>>;
 }
 export interface FrameLayer {
+  /** 首轮求值仅提供未推近的净化界面；有离屏结果后再按纯函数合成镜头和排版问题。 */
+  htmlProbe?: import('./html-layout.js').HtmlLayoutProbe;
+  htmlIssues?: LayoutIssue[];
   clipId: string;
   trackId: string;
   trackKind: TrackKind;

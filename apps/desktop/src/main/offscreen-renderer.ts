@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { PreviewBranches, type WorkDocument } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
 import {
+  bindHtmlLayouts,
   composeFrame,
   evalFrame,
   mergeMediaSources,
@@ -12,6 +13,7 @@ import {
   type EvaluatedFrame,
   type FrameSurface,
   type FrameViewport,
+  type HtmlLayoutProbe,
   type MediaClicks,
   type MediaFrameImages,
   type MediaSource,
@@ -25,6 +27,7 @@ import {
   compositionSnapshot,
   type CompositionSource,
 } from './composition-audit.js';
+import { cachedHtmlLayout, clearHtmlLayouts } from './html-layout-cache.js';
 import { AppConfigStore } from './config-store.js';
 import { loadCompiledCustomScene, transpileCustomSceneSource } from './custom-scene-compiler.js';
 import type { ExportTimingRecorder } from './export-timing.js';
@@ -32,6 +35,7 @@ import { findVerifiedFfmpeg, type VerifiedFfmpeg } from './ffmpeg-bin.js';
 import type { FrameInspectorPort } from './ports.js';
 import { cutFrameSources, type CutExport } from './cut-export.js';
 import type { OverlayExport } from './overlay-export.js';
+import { awaitWithAbort } from './work-media-session.js';
 import { OffscreenVideoDecoder } from './video-frame-extractor.js';
 
 type InspectionIssues = ReturnType<
@@ -596,6 +600,22 @@ export async function prepareOffscreenFrames(
         clicks,
         customScenes,
       );
+      // 首次纯求值只发现需要准备的界面。正式合成只读快照，不接触 DOM。
+      const entries = [];
+      for (const layer of initial.layers) {
+        const probe = layer.htmlProbe;
+        if (!probe || (!probe.required && purpose !== 'inspect')) continue;
+        const payload = prepared.clips.find((c) => c.id === layer.clipId)?.payload;
+        if (payload?.kind !== 'custom_scene') continue;
+        const source = customScenes[payload.path];
+        if (source === undefined) continue;
+        const layout = await cachedHtmlLayout(source, viewport, probe, signal, async () =>
+          callPage?.('measureHtmlLayout', probe),
+        );
+        if (!layout && purpose === 'export') throw new Error('无法测量复刻界面，请重试导出');
+        entries.push([layer.clipId, layout] as const);
+      }
+      const ready = bindHtmlLayouts(prepared, frameIndex, entries);
       const frameImages: Record<string, Record<number, string>> = Object.assign(
         Object.create(null),
         images,
@@ -644,7 +664,7 @@ export async function prepareOffscreenFrames(
       // 像素已按真实帧号求值。独占页面只显示一帧，固定 SVG 内部命名空间的时间元数据，
       // 使相同图层生成完全相同的 HTML；质检仍取得真实帧号和刻度。
       const composed = composeFrame({
-        prepared,
+        prepared: ready,
         frameIndex,
         viewport,
         mediaClicks: clicks,
@@ -757,7 +777,7 @@ export async function prepareOffscreenFrames(
           if (!hasSurfaceImage) return composed.html;
           const buildFinalHtml = () =>
             composeFrame({
-              prepared,
+              prepared: ready,
               frameIndex,
               viewport,
               mediaClicks: clicks,
@@ -865,6 +885,55 @@ export function buildContactSheetHtml(
 /** 逐个抽取请求顺序中的真实画面，多帧自动拼成单张带帧号网格图，与排版检查一并返回。 */
 export class OffscreenFrameInspector implements FrameInspectorPort {
   constructor(private readonly factory?: RasterizerFactory) {}
+  private layoutWindow?: { key: string; page: Promise<FrameRasterizer>; life: AbortController };
+  private measuring: Promise<void> = Promise.resolve();
+
+  /** 专用离屏页只在未命中缓存时懒加载，按作品释放。取消或超时销毁卡住的页面。 */
+  clearHtmlLayouts() {
+    clearHtmlLayouts();
+    this.closeLayoutWindow();
+  }
+  private closeLayoutWindow() {
+    this.layoutWindow?.life.abort();
+    void this.layoutWindow?.page.then(
+      (page) => page.dispose(),
+      () => {},
+    );
+    delete this.layoutWindow;
+  }
+  measureHtml(source: string, view: FrameViewport, probe: HtmlLayoutProbe, signal: AbortSignal) {
+    return cachedHtmlLayout(source, view, probe, signal, () => {
+      const task = this.measuring.then(async () => {
+        signal.throwIfAborted();
+        const key = view.widthPx + 'x' + view.heightPx;
+        const timeout = AbortSignal.any([signal, AbortSignal.timeout(3000)]);
+        if (this.layoutWindow?.key !== key) {
+          this.closeLayoutWindow();
+          const life = new AbortController();
+          const page = Promise.resolve(
+            (this.factory ?? createElectronRasterizer)(view, life.signal),
+          );
+          this.layoutWindow = { key, page, life };
+        }
+        const current = this.layoutWindow;
+        const stop = AbortSignal.any([timeout, current.life.signal]);
+        try {
+          const page = await awaitWithAbort(current.page, stop);
+          stop.throwIfAborted();
+          if (!page.callPage) throw new Error('离屏窗口不支持界面测量');
+          return await awaitWithAbort(page.callPage('measureHtmlLayout', probe), stop);
+        } catch (error) {
+          if (this.layoutWindow === current) this.closeLayoutWindow();
+          throw error;
+        }
+      });
+      this.measuring = task.then(
+        () => {},
+        () => {},
+      );
+      return task;
+    });
+  }
   async inspect(
     work: WorkDocument,
     input: ReturnType<typeof PreviewBranches.frames.input.parse>,

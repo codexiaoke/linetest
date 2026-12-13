@@ -1,17 +1,41 @@
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
-import type { AspectRatio, DesktopBridgeApi, ExportPreflight } from '@linetest/contracts';
+import type {
+  AspectRatio,
+  DesktopBridgeApi,
+  ExportPreflight,
+  HtmlLayout,
+  HtmlLayoutRequest,
+} from '@linetest/contracts';
 import type { CustomSceneSources } from '@linetest/scene-runtime';
 
 type SceneApi = Pick<
   DesktopBridgeApi,
-  'readCustomScene' | 'readCustomSceneSource' | 'preflightExport'
+  'readHtmlLayout' | 'readCustomScene' | 'readCustomSceneSource' | 'preflightExport'
 >;
 
 /** 同一作品内按路径缓存自定义画面已转译源码（含同步命中表），并提供原始源码读取与导出前预检入口。 */
 export class SceneBridge {
   private readonly scenes = new Map<string, Promise<string>>();
   private readonly resolved = new Map<string, string>();
+  private readonly layouts = new Map<string, Promise<HtmlLayout | null>>();
   constructor(private readonly api: SceneApi) {}
+
+  /** 预览只用本次作品或试看的布局快照。相同的净化界面即使光标与镜头在动也只往返一次。 */
+  readHtmlLayout(key: string, request: HtmlLayoutRequest) {
+    const hit = this.layouts.get(key);
+    if (hit) return hit;
+    const task = this.api.readHtmlLayout?.(request).catch(() => null) ?? Promise.resolve(null);
+    this.layouts.set(key, task);
+    // 失败只影响这次展示。再次进入该布局时允许重试，正常播放不会逐帧重发。
+    void task.then((layout) => {
+      if (!layout && this.layouts.get(key) === task) this.layouts.delete(key);
+    });
+    if (this.layouts.size > 32) {
+      const first = this.layouts.keys().next();
+      if (!first.done) this.layouts.delete(first.value);
+    }
+    return task;
+  }
 
   /** 同步读取已加载完成的自定义画面源码，避免重挂载或切回基准态时首帧闪空。 */
   peekCustomScene(path: string): string | undefined {

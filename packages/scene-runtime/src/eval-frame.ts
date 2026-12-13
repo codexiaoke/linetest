@@ -172,15 +172,24 @@ function evaluateLayer(
           props: payload.props,
         };
         // HTML 的外壳由宿主在净化后生成，和 SVG 一样交给合成器，不生成画布直出的 surface。
-        const evaluated =
+        const layouts =
+          work.htmlLayouts?.frameIndex === frameIndex ? work.htmlLayouts.byClip : undefined;
+        const html =
           runtime === 'html'
-            ? evaluateHtmlCustomScene(compiled, {
-                ...context,
-                clipId: clip.id,
-                durationSec:
-                  (clip.timing.range.endTick - clip.timing.range.startTick) / TICKS_PER_SECOND,
-              })
-            : evaluateCustomScene(compiled, context);
+            ? evaluateHtmlCustomScene(
+                compiled,
+                {
+                  ...context,
+                  clipId: clip.id,
+                  durationSec:
+                    (clip.timing.range.endTick - clip.timing.range.startTick) / TICKS_PER_SECOND,
+                },
+                layouts && Object.hasOwn(layouts, clip.id) ? layouts[clip.id] : undefined,
+              )
+            : undefined;
+        if (html?.probe) layer.htmlProbe = html.probe;
+        if (html?.issues.length) layer.htmlIssues = html.issues;
+        const evaluated = html ?? evaluateCustomScene(compiled, context);
         layer.elements = [
           {
             id: clip.id,

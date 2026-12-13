@@ -206,6 +206,7 @@ export function buildCompactMcpToolResult(parsed: Record<string, unknown>) {
         issues: frame.issues,
       })),
       ...(contactSheet ? { contactSheet: true } : {}),
+      ...(parsed.imageNotice ? { imageNotice: parsed.imageNotice } : {}),
       ...('templateNotice' in parsed && parsed.templateNotice
         ? { templateNotice: parsed.templateNotice }
         : {}),

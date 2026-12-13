@@ -58,7 +58,7 @@ const app = agent()
     if (!params.clientCapabilities?.fs?.writeTextFile) throw Error('宿主未声明文件代理');
     return {
       protocolVersion: PROTOCOL_VERSION,
-      agentCapabilities: { promptCapabilities: { image: true }, loadSession: testMode },
+      agentCapabilities: { promptCapabilities: { image: !process.argv.includes('--text-only') }, loadSession: testMode },
     };
   })
   .onRequest('session/new', async ({ params }) => {
@@ -196,6 +196,17 @@ const app = agent()
         record('reply:' + reply.outcome.optionId);
       }
       return { stopReason: 'end_turn' };
+    }
+    if (text === '纯文本抽帧') {
+      const result = await request('tools/call', {
+        name:'preview', arguments:{mode:'frames',frameIndices:[0],aspectRatio:'16:9'}
+      });
+      for (const blocks of [params.prompt, result.content]) {
+        if (blocks.some(b => b.type === 'image') || !blocks.some(b => b.text.includes('设置 → AI 导演') && b.text.includes('用文字描述界面')))
+          throw Error('纯文本通道未正确降级');
+      }
+      if (result.isError || result.structuredContent.frames[0].frameIndex !== 0) throw Error('抽帧信息丢失');
+      return {stopReason:'end_turn'};
     }
     if (text === '读取私有会话作品') {
       const outline = await request('tools/call', { name: 'get_work_outline', arguments: {} });
@@ -563,7 +574,7 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     vi.stubEnv('LINETEST_TEST_CONNECTION', capture);
     const piScript = join(bin, 'pi-acp.mjs');
     writeFileSync(piScript, readFileSync(script), { mode: 0o600 });
-    const preferredAgent = { id: 'local', command: piScript, args: [] };
+    const preferredAgent = { id: 'local', command: piScript, args: ['--text-only'] };
     await send({ type: 'set_preferred_agent', preferredAgent });
     await last;
     await vi.waitFor(() => {
@@ -581,6 +592,11 @@ it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡�
     expect(host.getSnapshot().session.connection).toMatchObject({
       status: 'ready',
       agentId: preferredAgent.id,
+    });
+    await send({
+      type: 'send_prompt',
+      text: '纯文本抽帧',
+      selection: { frameIndex: 0, aspectRatio: '16:9', image },
     });
     const readPi = () =>
       JSON.parse(readFileSync(capture, 'utf8')) as {

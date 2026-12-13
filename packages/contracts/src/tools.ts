@@ -354,6 +354,10 @@ const previewIssueSchema = LayoutIssueSchema.extend({
   kind: LayoutIssueSchema.shape.kind.or(z.literal('media_decode_failed')),
 });
 
+/** ACP 图片输入与模型能力必须同时可用；纯文本通道收到同一条明确说明。 */
+export const IMAGE_INPUT_NOTICE =
+  '当前模型看不了图片。请告诉用户，可以在「设置 → AI 导演」换一个支持看图的模型，或用文字描述界面。';
+
 /** 按帧号、分镜或时间范围预览画面。各分支共用宿主校验和结果契约。 */
 export const PreviewBranches = {
   frames: {
@@ -378,6 +382,7 @@ export const PreviewBranches = {
             }),
           )
           .min(1),
+        imageNotice: z.literal(IMAGE_INPUT_NOTICE).optional(),
         /** 多帧抽检时合成的单张带 #帧号 网格拼图，避免多张全尺寸截图撑爆模型上下文。 */
         contactSheet: FrameImageSchema.optional(),
         /** 检测到作品存在落后运行时版本的模板片段时附带的温和提醒（非阻塞错误）。 */
@@ -385,7 +390,10 @@ export const PreviewBranches = {
       })
       .refine(
         (value) =>
-          Boolean(value.contactSheet) || value.frames.every((frame) => frame.image !== undefined),
+          value.imageNotice
+            ? !value.contactSheet && value.frames.every((frame) => !frame.image)
+            : Boolean(value.contactSheet) ||
+              value.frames.every((frame) => frame.image !== undefined),
         '抽帧结果必须包含拼图或逐帧图像',
       ),
   },
@@ -407,6 +415,7 @@ export const PreviewBranches = {
       ),
     output: z.strictObject({
       mode: z.enum(['storyboard', 'clip', 'range']),
+      imageNotice: z.literal(IMAGE_INPUT_NOTICE).optional(),
       aspectRatio: AspectRatioSchema,
       previewPath: z
         .string()

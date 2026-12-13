@@ -3,6 +3,8 @@ import { lstatSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   AbsolutePathSchema,
+  HtmlLayoutRequestSchema,
+  type HtmlLayout,
   agentCacheKey,
   AspectRatioSchema,
   BgmPresetIdSchema,
@@ -34,6 +36,7 @@ import {
   type WorkDocument,
   type WorkSnapshotEntry,
 } from '@linetest/contracts';
+import { prepareWorkScenes, evalFrame } from '@linetest/scene-runtime';
 import type { SpeechPlugin } from '@linetest/plugin-sdk';
 import { AcpHostManager } from './acp-host.js';
 import { bindBuiltinConfig, builtinFiles, summarizeBuiltinConfig } from './builtin-director.js';
@@ -673,6 +676,7 @@ export class WorkbenchHostController {
     try {
       current.mediaSession.clearAllProxyTransientRetryTimers();
       current.media.abort();
+      this.options.frames?.clearHtmlLayouts?.();
       if (this.voiceInput) await Promise.allSettled([this.voiceInput.pending]);
       current.queue.close();
       await current.analysis.settled();
@@ -1240,8 +1244,55 @@ export class WorkbenchHostController {
     }
     return { ...audio, bytes: new Uint8Array(audio.bytes) };
   }
-  /** 仅编译并返回当前正式作品或试看投影中实际引用的自定义画面纯 JS 源码。 */
-  async readCustomScene(raw: unknown): Promise<string> {
+  /** 工作台只给片段与帧号。片段、尺寸、采用候选和暂存字节都从当前只读投影还原。 */
+  private async readHtmlLayout(raw: unknown): Promise<HtmlLayout | null> {
+    const parsed = HtmlLayoutRequestSchema.safeParse(raw);
+    if (!parsed.success || !this.options.frames?.measureHtml) return null;
+    const { clipId, frameIndex } = parsed.data;
+    await this.lifecycle;
+    const current = this.current;
+    if (this.closed || !current) return null;
+    const { editor, media } = current;
+    try {
+      const { work, timeline } = editor.view();
+      const clip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+      const payload = clip?.takes.find((t) => t.id === clip.activeTakeId)?.payload;
+      if (payload?.kind !== 'custom_scene' || payload.runtime !== 'html') return null;
+      const staged = editor.previewSource(payload.path);
+      const source =
+        staged === undefined
+          ? loadCompiledCustomScene(editor.repo.directory, payload.path, 'html')
+          : transpileCustomSceneSource(staged, payload.path, 'html');
+      const scene = await prepareWorkScenes(work, timeline);
+      const aspectRatio = work.aspectRatio;
+      const portrait = aspectRatio === '9:16';
+      const view = {
+        aspectRatio,
+        widthPx: portrait ? 1080 : 1920,
+        heightPx: portrait ? 1920 : 1080,
+      };
+      const frame = evalFrame(
+        scene,
+        frameIndex,
+        { ...view, overlayClipIds: new Set([clipId]) },
+        {},
+        { [payload.path]: source },
+      );
+      const probe = frame.layers[0]?.htmlProbe;
+      if (!probe?.required) return null;
+      const signal = AbortSignal.any([media.signal, this.shutdown.signal]);
+      const layout = await this.options.frames.measureHtml(source, view, probe, signal);
+      return current === this.current && editor.view().work === work ? layout : null;
+    } catch {
+      // 作品切换、暂存失效或离屏页不可用时不向渲染进程暴露主机路径。
+      return null;
+    }
+  }
+  /** 编译当前作品引用的源码。测量请求与源码读取共用既有受限通道。 */
+  async readCustomScene(raw: string): Promise<string>;
+  async readCustomScene(raw: unknown): Promise<string | HtmlLayout | null>;
+  async readCustomScene(raw: unknown): Promise<string | HtmlLayout | null> {
+    if (typeof raw !== 'string') return this.readHtmlLayout(raw);
     const scenePath = validateCustomScenePath(IdSchema.parse(raw));
     await this.lifecycle;
     const editor = this.current?.editor;

@@ -2,7 +2,7 @@ export { newsProductOverlayLayout } from './news-product-layout.js';
 export { containerLayout, type ContainerLayout } from './container-layout.js';
 /** 准备阶段接收已校验的原语描述，运行时不持有作品可变状态。 */
 export { PrimitiveSceneSchema, type PrimitiveScene } from '@linetest/contracts';
-export { prepareWorkScenes } from './prepare.js';
+export { prepareWorkScenes, bindHtmlLayouts } from './prepare.js';
 export { evalFrame } from './eval-frame.js';
 export {
   composeFrame,
@@ -120,3 +120,5 @@ export {
   type ScenePackWidgetContext,
   type ScenePackWidgetRenderer,
 } from './scene-packs.js';
+
+export type { HtmlCamera, HtmlLayoutProbe } from './html-layout.js';

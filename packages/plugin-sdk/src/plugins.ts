@@ -65,7 +65,11 @@ export interface SpeechPlugin extends PluginBase {
     text: string,
     signal: AbortSignal,
   ): Promise<{ audio: PluginMedia; words: NarrationWord[] }>;
-  align(audio: PluginMedia, signal: AbortSignal): Promise<NarrationWord[]>;
+  /** 可选的 segmentIndex 为服务提供的句段序号（从零开始），缺省时由宿主按停顿分句。 */
+  align(
+    audio: PluginMedia,
+    signal: AbortSignal,
+  ): Promise<(NarrationWord & { segmentIndex?: number })[]>;
 }
 
 type SceneValue = CustomScene['props'][string];

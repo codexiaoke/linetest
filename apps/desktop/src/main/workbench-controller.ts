@@ -1565,31 +1565,44 @@ export class WorkbenchHostController {
     this.rebuildAgentHost(current);
     this.broadcast();
   }
+  /** 两个入口共用同一次原子写入。落盘成功后再更新服务，换地址或停用时一并撤销语音授权。 */
+  private saveSpeechRecognition(
+    speechRecognition: AppConfig['speechRecognition'],
+    cloud?: { enabled: boolean; settings: Record<string, string> },
+  ) {
+    const previous = this.preferences;
+    const next = { ...previous, speechRecognition };
+    if (cloud) {
+      const id = OPENAI_SPEECH_PLUGIN_ID;
+      next.plugins = this.pluginHost.mergeSettings(id, cloud.enabled, cloud.settings);
+      if (
+        !cloud.enabled ||
+        previous.plugins[id]?.settings.baseUrl !== next.plugins[id]?.settings.baseUrl
+      )
+        delete next.voiceCloudConsent;
+    }
+    this.writeConfig(next);
+    if (cloud) this.pluginHost.reload(next.plugins);
+    if (
+      (cloud && speechRecognition.driver === 'openai_plugin') ||
+      JSON.stringify(previous.speechRecognition) !== JSON.stringify(speechRecognition)
+    ) {
+      this.speechRecognition.onConfigChanged();
+      this.current?.analysis.configChanged();
+    }
+    this.broadcast();
+  }
   /** 插件工具集合变化且已有打开作品时，重建会话使新工具即刻挂载到内置 stdio 桥。 */
   private async configurePlugin(req: Extract<HostRequest, { type: 'configure_plugin' }>) {
+    if (req.pluginId === OPENAI_SPEECH_PLUGIN_ID)
+      return this.saveSpeechRecognition(this.preferences.speechRecognition, req);
     const prevTools = this.pluginHost
       .listAgentTools()
       .map((t) => t.name)
       .join(',');
     const nextPlugins = this.pluginHost.mergeSettings(req.pluginId, req.enabled, req.settings);
-    const next = { ...this.preferences, plugins: nextPlugins };
-    if (req.pluginId === OPENAI_SPEECH_PLUGIN_ID) {
-      const previous = this.preferences.plugins[req.pluginId];
-      if (
-        !req.enabled ||
-        previous?.settings.baseUrl !== nextPlugins[req.pluginId]?.settings.baseUrl
-      )
-        delete next.voiceCloudConsent;
-    }
-    this.writeConfig(next);
+    this.writeConfig({ ...this.preferences, plugins: nextPlugins });
     this.pluginHost.reload(nextPlugins);
-    if (
-      req.pluginId === OPENAI_SPEECH_PLUGIN_ID &&
-      this.preferences.speechRecognition.driver === 'openai_plugin'
-    ) {
-      this.speechRecognition.onConfigChanged();
-      this.current?.analysis.configChanged();
-    }
     const nextTools = this.pluginHost
       .listAgentTools()
       .map((t) => t.name)
@@ -1754,13 +1767,10 @@ export class WorkbenchHostController {
         const next = resolveSavedSpeechRecognitionConfig(previous, req.config, (text) =>
           this.pluginHost.redactSecrets(text),
         );
-        this.writeConfig({ ...this.preferences, speechRecognition: next });
-        if (JSON.stringify(previous) !== JSON.stringify(next)) {
-          this.speechRecognition.onConfigChanged();
-          this.current?.analysis.configChanged();
-        }
-        this.broadcast();
-        return;
+        return this.saveSpeechRecognition(
+          next,
+          req.cloud && { enabled: true, settings: req.cloud },
+        );
       }
       case 'revoke_voice_cloud_consent': {
         const next = { ...this.preferences };

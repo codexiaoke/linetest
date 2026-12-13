@@ -39,46 +39,39 @@ const FALLBACK_PLUGINS = [
     hasSecret: false,
     tools: [],
   },
-  {
-    id: 'openai_speech',
-    name: '语音转字幕对齐',
-    kind: 'speech',
-    description: '为口播录音自动生成字幕时间戳',
-    enabled: false,
-    configured: false,
-    publicSettings: {},
-    hasSecret: false,
-    tools: [],
-  },
 ] as const satisfies WorkbenchSnapshot['plugins'];
 
 const PLUGIN_ORDER: Record<string, number> = {
   openai_image_gen: 1,
   pexels_stock_media: 2,
   local_media_library: 3,
-  openai_speech: 4,
 };
 
-/** 过滤内置只读视觉包与已统一至语音配置档的旧 mcp_speech 条目，仅展示可开关的扩展能力。 */
+/** 只统计可开关的扩展能力。配音与识别由各自的设置页管理。 */
 export function settingsPlugins(
   plugins: WorkbenchSnapshot['plugins'],
 ): WorkbenchSnapshot['plugins'] {
   const source = plugins.length ? plugins : FALLBACK_PLUGINS;
   return source
-    .filter((plugin) => plugin.kind !== 'scene_pack' && plugin.id !== 'mcp_speech')
+    .filter(
+      (plugin) =>
+        plugin.kind !== 'scene_pack' && plugin.id !== 'mcp_speech' && plugin.id !== 'openai_speech',
+    )
     .toSorted((a, b) => (PLUGIN_ORDER[a.id] ?? 99) - (PLUGIN_ORDER[b.id] ?? 99));
 }
 
-/** 极简扩展能力列表：默认收起表单，本地 MCP 与云端配音统一指向「配音」设置页。 */
+/** 扩展能力列表默认收起表单，旧语音入口只提供跳转。 */
 export function PluginSettings({
   plugins,
   send,
   migrationWarning,
+  onOpenRecognitionSettings,
   onOpenSpeechSettings,
 }: {
   plugins: WorkbenchSnapshot['plugins'];
   send: Send;
   migrationWarning?: string | undefined;
+  onOpenRecognitionSettings: () => void;
   onOpenSpeechSettings?: () => void;
 }) {
   return (
@@ -92,12 +85,18 @@ export function PluginSettings({
       {plugins.map((plugin) => (
         <PluginConfigCard key={plugin.id} plugin={plugin} send={send} />
       ))}
+      <aside className={f.speechRedirectCard} aria-label="语音识别设置入口">
+        <div className={f.speechRedirectBody}>
+          <strong>语音转字幕对齐 已移至「语音识别」</strong>
+        </div>
+        <Button size="sm" variant="subtle" onClick={onOpenRecognitionSettings}>
+          前往语音识别
+        </Button>
+      </aside>
       <aside className={f.speechRedirectCard} aria-label="配音服务配置入口说明">
         <div className={f.speechRedirectBody}>
-          <strong>本地语音克隆 (MCP) 已统一至「配音」</strong>
-          <p className={s.cardDesc}>
-            本地 MCP 语音与各类云端配音均在「设置 → 配音」通过语音配置档统一管理与试听。
-          </p>
+          <strong>本地语音克隆已统一至「配音」</strong>
+          <p className={s.cardDesc}>可以在「配音」里管理和试听本机与云端的声音。</p>
         </div>
         {onOpenSpeechSettings && (
           <Button size="sm" variant="subtle" onClick={onOpenSpeechSettings}>

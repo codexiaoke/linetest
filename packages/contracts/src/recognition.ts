@@ -7,7 +7,7 @@ export const ASR_PROTOCOL_VERSION = 'linetest-asr/1' as const;
 /** 本地语音识别 MCP 工具的默认名称。 */
 export const DEFAULT_ASR_MCP_TOOL_NAME = 'transcribe_audio' as const;
 
-/** 语音识别驱动类型：沿用插件页云端 OpenAI 兼容识别，或接入本地 stdio MCP 服务。 */
+/** 语音识别驱动类型：使用云端 OpenAI 兼容识别，或接入本地 stdio MCP 服务。 */
 export const SpeechRecognitionDriverSchema = z.enum(['openai_plugin', 'mcp']);
 
 /** 语音识别语言提示：中文、英文或自动检测（缺省 auto）。 */
@@ -15,7 +15,7 @@ export const SpeechRecognitionLanguageSchema = z.enum(['zh', 'en', 'auto']);
 
 /**
  * 本机持久化的语音识别配置（保存在 `~/.linetest/config.json`，不得直接透传给渲染进程）：
- * - `openai_plugin`：沿用插件页 OpenAI 兼容语音插件的识别配置（缺省值，保证旧配置零迁移）；
+ * - `openai_plugin`：沿用 plugins.openai_speech 的识别配置（缺省值，保证旧配置零迁移）；
  * - `mcp`：接入符合 `linetest-asr/1` 协议的本地 stdio MCP 服务；`args` 可含敏感标志，下发快照前须脱敏。
  */
 export const SpeechRecognitionConfigSchema = z.discriminatedUnion('driver', [
@@ -41,7 +41,7 @@ export const SpeechRecognitionConfigSchema = z.discriminatedUnion('driver', [
   }),
 ]);
 
-/** 每次构造独立的默认语音识别配置，默认沿用插件页 OpenAI 兼容识别。 */
+/** 每次构造独立的默认语音识别配置，默认使用 OpenAI 兼容识别。 */
 export function DEFAULT_SPEECH_RECOGNITION_CONFIG(): SpeechRecognitionConfig {
   return { driver: 'openai_plugin' };
 }
@@ -80,7 +80,7 @@ export const SpeechRecognitionSummarySchema = z.strictObject({
   language: SpeechRecognitionLanguageSchema.default('auto'),
   /** 本地 MCP 启动参数中是否检测到敏感凭据标志。 */
   hasSecret: z.boolean().default(false),
-  /** 插件页是否已保存 OpenAI 兼容识别凭据或服务地址；停用插件时仍可有配置。 */
+  /** 是否已保存 OpenAI 兼容识别凭据或服务地址；停用插件时仍可有配置。 */
   openaiPluginConfigured: z.boolean().default(false),
   /** 语音指令授权按实际端点绑定，界面只展示来源，不含路径或密钥。 */
   voiceCloud: z
@@ -94,7 +94,7 @@ export const SpeechRecognitionSummarySchema = z.strictObject({
   testState: SpeechRecognitionTestStateSchema.default({ status: 'idle' }),
 });
 
-/** 每次构造独立的默认语音识别公开摘要（未配置、默认沿用插件页识别）。 */
+/** 每次构造独立的默认语音识别公开摘要（未配置、默认云端识别）。 */
 export function DEFAULT_SPEECH_RECOGNITION_SUMMARY(): SpeechRecognitionSummary {
   return SpeechRecognitionSummarySchema.parse({
     driver: 'openai_plugin',

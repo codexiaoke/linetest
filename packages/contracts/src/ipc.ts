@@ -730,12 +730,17 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   }),
   z.strictObject({ type: z.literal('delete_speech_profile'), profileId: IdSchema }),
   z.strictObject({ type: z.literal('set_active_speech_profile'), profileId: IdSchema.nullable() }),
-  /** 保存本机语音识别后端配置（本地 MCP 或沿用插件页云端识别），变更时回收旧 MCP 进程。 */
-  z.strictObject({
-    type: z.literal('save_speech_recognition'),
-    config: SpeechRecognitionConfigSchema,
-  }),
-  /** 测试当前语音识别配置连通性（本地 MCP 仅检查 tools/list 与 audio_path，不实际识别）。 */
+  /** 识别方式与可选云端参数一次写入。凭据仍只存入 plugins.openai_speech，省略 cloud 不改原配置。 */
+  z
+    .strictObject({
+      type: z.literal('save_speech_recognition'),
+      config: SpeechRecognitionConfigSchema,
+      cloud: z
+        .strictObject({ apiKey: z.string(), baseUrl: z.string(), asrModel: z.string() })
+        .optional(),
+    })
+    .refine((request) => !request.cloud || request.config.driver === 'openai_plugin'),
+  /** 只测试已保存的服务：本机查询工具列表，云端 GET /models，均不发送录音。 */
   z.strictObject({ type: z.literal('test_speech_recognition') }),
   z.strictObject({ type: z.literal('revoke_voice_cloud_consent') }),
   z.strictObject({ type: z.literal('cancel_voice_input'), requestId: IdSchema }),

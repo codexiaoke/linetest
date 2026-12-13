@@ -117,6 +117,36 @@ describe('ASR 协议宽容解析（linetest-asr/1）', () => {
     ]);
   });
 
+  it('只有连续 80 秒无标点的词时，长句按最长停顿切开并保留全部词与时间', () => {
+    const words = Array.from({ length: 160 }, (_, i) => ({
+      text: '字',
+      start: i / 2,
+      end: (i + 1) / 2 - (i === 12 ? 0.32 : 0),
+    }));
+    const { segments } = parseAsrToolResult({ structuredContent: { words } });
+    expect(segments[0]?.words).toHaveLength(13);
+    expect(segments.every((s) => s.endTick - s.startTick <= 12 * 60_000)).toBe(true);
+    expect(segments.flatMap((s) => s.words)).toEqual(
+      words.map(({ text, start, end }) => ({
+        text,
+        startTick: Math.round(start * 60_000),
+        endTick: Math.round(end * 60_000),
+      })),
+    );
+    expect(parseAsrPayload({ words }).segments).toEqual(segments);
+  });
+
+  it('快速口播按汉字数而非词数切分，同样长的停顿取居中位置，不拆单个词', () => {
+    const words = Array.from({ length: 32 }, (_, i) => ({
+      text: '大家好',
+      startTick: i * 6000,
+      endTick: (i + 1) * 6000,
+    }));
+    const segments = groupWordsIntoSegments(words);
+    expect(segments.map((s) => s.text.length)).toEqual([24, 24, 24, 24]);
+    expect(segments.flatMap((s) => s.words)).toEqual(words);
+  });
+
   it('解析第 3 优先级 sentences 与 subtitle_cues（句级，words 为空）', () => {
     const fromSentences = parseAsrPayload({
       sentences: [

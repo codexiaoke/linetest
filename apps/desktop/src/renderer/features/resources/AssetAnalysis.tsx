@@ -235,7 +235,7 @@ function AssetDetailContent({
       )}
       {status === 'awaiting_consent' && (
         <>
-          <p>该素材的音轨将发送到你在『扩展能力』里配置的云端识别服务</p>
+          <p>该素材的音轨将发送到你在「语音识别」里配置的云端识别服务</p>
           <Button
             size="xs"
             onClick={() => void send({ type: 'transcribe_asset', assetId: asset.id })}

@@ -5,7 +5,6 @@ import {
   TICKS_PER_SECOND,
   type AppConfig,
   type AssetRecord,
-  type NarrationWord,
   type PluginStatusSummary,
 } from '@linetest/contracts';
 import {
@@ -86,6 +85,58 @@ export class RecognitionHttpError extends Error {
   }
 }
 
+/** 将云端返回的秒数换算为单调的词级刻度，句段时间仅用于归组，不裁剪跨界词。 */
+function parseAlignedWords(payload: unknown) {
+  const { words, segments } = z
+    .object({
+      // 兼容只提供词表或没有有效句段时间的服务。
+      segments: z
+        .array(z.object({ start: z.number().nonnegative(), end: z.number().nonnegative() }))
+        .catch([]),
+      words: z
+        .array(
+          z.object({
+            word: z.string(),
+            start: z.number().nonnegative(),
+            end: z.number().nonnegative(),
+          }),
+        )
+        .default([]),
+    })
+    .parse(payload);
+  const ranges = segments.filter(({ start, end }) => end > start).sort((a, b) => a.start - b.start);
+  // 用相邻句段间隙的中点划界。词按中点就近归属，跨界或落在空隙里的词也只保留一次。
+  const boundaries = ranges
+    .slice(1)
+    .map(({ start }, i) =>
+      Math.round((((ranges[i]?.end ?? start) + start) * TICKS_PER_SECOND) / 2),
+    );
+  let segmentIndex = 0;
+  let cursor = 0;
+  return words.flatMap((item, index) => {
+    const text = item.word.trim();
+    if (!text) return [];
+    const startTick = Math.max(cursor, Math.round(item.start * TICKS_PER_SECOND));
+    const endTick = Math.max(startTick + 1, Math.round(item.end * TICKS_PER_SECOND));
+    cursor = endTick;
+    const midpointTick = (startTick + endTick) / 2;
+    let boundaryTick = boundaries[segmentIndex];
+    while (boundaryTick !== undefined && midpointTick >= boundaryTick) {
+      segmentIndex++;
+      boundaryTick = boundaries[segmentIndex];
+    }
+    return [
+      {
+        id: 'asr-' + index,
+        text,
+        startTick,
+        endTick,
+        ...(ranges.length > 0 && { segmentIndex }),
+      },
+    ];
+  });
+}
+
 /** 根据 OpenAI 兼容语音接口构建 SpeechPlugin，支持 TTS 合成与 Whisper 词级对齐。 */
 function createOpenAiSpeechPlugin(
   rawSettings: Settings | undefined,
@@ -134,6 +185,7 @@ function createOpenAiSpeechPlugin(
       form.append('model', asrModel);
       form.append('response_format', 'verbose_json');
       form.append('timestamp_granularities[]', 'word');
+      form.append('timestamp_granularities[]', 'segment');
       const headers: Record<string, string> = {};
       if (apiKey) headers.authorization = 'Bearer ' + apiKey;
       const response = await fetchImpl(baseUrl + TRANSCRIPTIONS_PATH, {
@@ -147,28 +199,7 @@ function createOpenAiSpeechPlugin(
       if (response.status >= 300 && response.status < 400)
         throw new Error('识别服务返回重定向，已拒绝转发录音');
       if (!response.ok) throw new RecognitionHttpError(response.status);
-      const payload = z
-        .object({
-          words: z
-            .array(
-              z.object({
-                word: z.string(),
-                start: z.number().nonnegative(),
-                end: z.number().nonnegative(),
-              }),
-            )
-            .default([]),
-        })
-        .parse(await response.json());
-      let cursor = 0;
-      return payload.words.flatMap((item, index): NarrationWord[] => {
-        const text = item.word.trim();
-        if (!text) return [];
-        const startTick = Math.max(cursor, Math.round(item.start * TICKS_PER_SECOND));
-        const endTick = Math.max(startTick + 1, Math.round(item.end * TICKS_PER_SECOND));
-        cursor = endTick;
-        return [{ id: 'asr-' + index, text, startTick, endTick }];
-      });
+      return parseAlignedWords(await response.json());
     },
   };
 }
@@ -749,19 +780,45 @@ export class PluginHost {
     if (safe) return new URL(safe + TRANSCRIPTIONS_PATH);
   }
 
+  /** 只探测已保存的识别服务，凭据和地址取自同一份配置。拒绝转发，响应正文立即丢弃。 */
+  async testSpeechConnection(signal: AbortSignal) {
+    const config = this.stored[OPENAI_SPEECH_PLUGIN_ID];
+    if (!config?.enabled) return { ok: false, message: '请先保存云端识别设置' };
+    const endpoint = this.speechEndpoint();
+    if (!endpoint) return { ok: false, message: '请先填写 API Key 或有效的服务地址' };
+    const apiKey = stringSetting(config.settings, 'apiKey');
+    const url = new URL(speechBaseUrl(config.settings) + '/models');
+    if (url.origin !== endpoint.origin) return { ok: false, message: '请检查服务地址' };
+    try {
+      const response = await this.fetchImpl(url.href, {
+        method: 'GET',
+        headers: apiKey ? { authorization: 'Bearer ' + apiKey } : {},
+        redirect: 'manual',
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+      });
+      await response.body?.cancel().catch(() => {});
+      if (response.ok) return { ok: true, message: '连接成功' };
+      if (response.status === 401 || response.status === 403)
+        return { ok: false, message: 'Key 无效或没有权限，请检查后重新填写' };
+      return { ok: false, message: `服务暂时不可用（错误码 ${response.status}），请稍后再试` };
+    } catch {
+      return { ok: false, message: '连不上服务，请检查网络或服务地址' };
+    }
+  }
+
   /** 默认使用支持词级对齐的语音插件；仅负责 ASR 词级转写对齐，不参与 TTS 配音。 */
   async alignAudio(audio: PluginMedia, signal: AbortSignal, pluginId = OPENAI_SPEECH_PLUGIN_ID) {
     signal.throwIfAborted();
     if (audio.kind !== 'audio') throw new Error('词级对齐需要音频素材');
     const plugin = pluginId === OPENAI_SPEECH_PLUGIN_ID ? this.speechPlugin : undefined;
-    if (!plugin) throw new Error('语音对齐插件未启用：' + pluginId);
+    if (!plugin) throw new Error('请先在「语音识别」中启用云端识别');
     const settings = this.stored[OPENAI_SPEECH_PLUGIN_ID]?.settings;
     if (
       plugin.id === OPENAI_SPEECH_PLUGIN_ID &&
       !stringSetting(settings, 'apiKey') &&
       !stringSetting(settings, 'baseUrl')
     )
-      throw new Error('请先在设置中配置语音插件的 API 密钥或自有服务地址');
+      throw new Error('请先在「语音识别」中填写 API Key 或服务地址');
     if (!this.speechEndpoint()) throw new Error('语音识别服务地址无效');
     const words = await plugin.align(audio, signal);
     signal.throwIfAborted();

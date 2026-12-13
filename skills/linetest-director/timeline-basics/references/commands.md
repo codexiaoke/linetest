@@ -36,6 +36,8 @@
 | `add_track`                            | `track: { id, kind, title }`，可选插入位置 `index`；`kind` 为 `main` / `overlay` / `cue` / `voice` / `audio` |
 | `remove_track`                         | `trackId`：只能删空轨道，至少保留一条主画面轨                                                                |
 | `set_aspect_ratio`                     | `aspectRatio`：`16:9` 或 `9:16`                                                                              |
+| `set_cut`                              | `cut: { id, title, segments, aspectRatio? }`：新建或整份替换精华版剪辑清单，见 `review` 技能“精华版”         |
+| `remove_cut`                           | `cutId`：删除一份精华版                                                                                      |
 | `set_visual_theme`                     | `visualTheme`，见 `packaging` 技能的 `themes.md`                                                             |
 | `set_track_audio`                      | `trackId`，可选 `muted`、`solo`、`gainDb`（-48 到 12）                                                       |
 | `set_audio_mix`                        | `audioMix: { duckingEnabled, duckingGainDb }`                                                                |

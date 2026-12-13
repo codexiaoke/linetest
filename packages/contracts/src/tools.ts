@@ -1285,7 +1285,7 @@ export const VideoToolSchemas = {
   },
   export: {
     description:
-      'kind=preflight 做导出前预检；subtitles 导出 SRT 或 VTT 字幕；video 导出 MP4，加 layer=overlay 只导出透明包装层（ProRes 4444 MOV，无声，字幕默认不含）。用户没有要求导出文件时不要导出。',
+      'kind=preflight 做导出前预检；subtitles 导出 SRT 或 VTT 字幕；video 导出 MP4，加 layer=overlay 只导出透明包装层（ProRes 4444 MOV，无声，字幕默认不含）；video、subtitles 传 cutId 按精华版导出；cover 出封面图，不传 atTick 只返回候选时刻；publish_text 写发布文案文件。用户没有要求导出文件时不要导出。',
     input: z.discriminatedUnion('kind', [
       ExportBranches.preflight.input.safeExtend({ kind: z.literal('preflight') }),
       ExportBranches.subtitles.input.safeExtend({ kind: z.literal('subtitles') }),

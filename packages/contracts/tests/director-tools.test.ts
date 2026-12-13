@@ -41,8 +41,19 @@ it('作品大纲保留轨道与片段摘要，并按作品契约交付画幅、�
     totalDurationTicks: clip.range.endTick,
     visualTheme,
   };
-  expect(output.parse(outline)).toEqual({ ...outline, pronunciationDict: [], pendingCardCount: 0 });
-  const configured = { ...outline, audioMix, pronunciationDict: [rule], pendingCardCount: 1 };
+  expect(output.parse(outline)).toEqual({
+    ...outline,
+    variables: [],
+    pronunciationDict: [],
+    pendingCardCount: 0,
+  });
+  const configured = {
+    ...outline,
+    variables: [{ id: 'price', label: '售价', value: 199, clipIds: [clip.id] }],
+    audioMix,
+    pronunciationDict: [rule],
+    pendingCardCount: 1,
+  };
   expect(output.parse(configured)).toEqual(configured);
   for (const invalid of [
     { aspectRatio: '1:1' },

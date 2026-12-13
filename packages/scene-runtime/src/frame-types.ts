@@ -7,6 +7,7 @@ import type {
   EffectSpec,
   NormalizedRect,
   PrimitiveObject,
+  ResolvedPrimitiveObject,
   RationalFps,
   SemanticAction,
   TrackKind,
@@ -22,10 +23,8 @@ import type { SubtitlePage } from './subtitle-pagination.js';
 export type ProjectedWork = Extract<WorkbenchSnapshot['view'], { status: 'preview' }>['work'];
 export type SceneTimeline = Extract<WorkbenchSnapshot['view'], { status: 'preview' }>['timeline'];
 export type SceneClip = ProjectedWork['tracks'][number]['clips'][number];
-export type SceneObject = Extract<
-  SceneClip['takes'][number]['payload'],
-  { kind: 'primitive_scene' }
->['objects'][number];
+/** 布局和抽帧只接触准备阶段已解析的字面量。 */
+export type SceneObject = Readonly<ResolvedPrimitiveObject>;
 export type SceneAction = Extract<
   SceneClip['takes'][number]['payload'],
   { kind: 'primitive_scene' }

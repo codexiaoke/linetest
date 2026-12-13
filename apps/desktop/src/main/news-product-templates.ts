@@ -139,6 +139,8 @@ const templates = {
 export function buildNewsProductSource(
   id: NewsProductOverlayId,
   props: Readonly<Record<string, unknown>>,
+  // 有绑定时使用准备态计算的几何值，独立试跑仍可使用制卡时的布局。旧模板源码保持不变。
+  bound = false,
 ) {
   const [label, durationSec, draw] = templates[id];
   const meta = {
@@ -153,7 +155,7 @@ export function buildNewsProductSource(
 const id = '${id}';
 const layouts = ${JSON.stringify(layouts)};
 function newsProductLayout(ctx) {
-  return layouts[ctx.height > ctx.width ? '9:16' : '16:9'];
+  return ${bound ? '(ctx.props.preparedLayouts || layouts)' : 'layouts'}[ctx.height > ctx.width ? '9:16' : '16:9'];
 }
 export function measureElements(ctx) {
   const {x,y,width,height} = newsProductLayout(ctx).box;

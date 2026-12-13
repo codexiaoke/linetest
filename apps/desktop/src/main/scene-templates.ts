@@ -1,5 +1,9 @@
 import {
   formatSceneTemplateHeader,
+  isNewsProductOverlayId,
+  hasVariableReference,
+  resolveTemplateProps,
+  type WorkVariable,
   isOverlayTemplateId,
   isContainerTemplateId,
   isPrincipleTemplateId,
@@ -8,6 +12,7 @@ import {
   type VideoToolInput,
 } from '@linetest/contracts';
 import { buildContainerTemplate } from './container-templates.js';
+import { buildNewsProductSource } from './news-product-templates.js';
 import { buildOverlayTemplate } from './overlay-templates.js';
 import { buildPrincipleTemplate } from './principle-templates.js';
 
@@ -887,5 +892,33 @@ export function buildSceneTemplate(
           ],
         }),
       };
+  }
+}
+
+/** 提案、分镜和模板刷新都用当前值构造并试跑画面，持久化时仅把带引用的字段还原。 */
+export function buildWorkTemplate(
+  templateId: SceneTemplateId,
+  props: SceneProps | undefined,
+  variables: readonly WorkVariable[] | undefined,
+  clipTitle: string,
+) {
+  if (!props || !hasVariableReference(props)) {
+    const template = buildSceneTemplate(templateId, props);
+    return { ...template, storedProps: template.defaultProps };
+  }
+  try {
+    const resolved = resolveTemplateProps(templateId, props, variables);
+    const template = isNewsProductOverlayId(templateId)
+      ? { ...buildNewsProductSource(templateId, resolved, true), defaultProps: resolved }
+      : buildSceneTemplate(templateId, resolved);
+    const storedProps = { ...template.defaultProps };
+    for (const [key, value] of Object.entries(props))
+      if (hasVariableReference(value)) storedProps[key] = value;
+    return { ...template, storedProps };
+  } catch (error) {
+    throw new Error(
+      `片段「${clipTitle}」：${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
   }
 }

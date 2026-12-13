@@ -5,6 +5,7 @@ import {
   NarrationText,
   AutoEditBranches,
   formatShortCardId,
+  variableAffectedClips,
   VideoToolSchemas,
 } from '@linetest/contracts';
 import { buildSilentPacingCommands, planPortraitReflow } from '@linetest/core';
@@ -145,10 +146,12 @@ export async function proposeTimelineEditTool(
   });
   // 工具桥会压缩 card，改字风险也要放到顶层回执中。
   const context = result.card.commandContext ?? [];
+  const variableClips = variableAffectedClips(result.card);
   const audioWarnings = context.flatMap((c) => c.audioWarning ?? []);
   const anchorWarnings = context.flatMap((c) => c.anchorWarning ?? []);
   return {
     ...result,
+    ...(variableClips.length && { variableClips }),
     ...(audioWarnings.length && { audioWarnings }),
     ...(anchorWarnings.length && { anchorWarnings }),
   };

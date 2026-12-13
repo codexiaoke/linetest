@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   IdSchema,
+  haveUniqueIds,
   NormalizedRectSchema,
   PublishedScenePathSchema,
   StagingScenePathSchema,
@@ -17,7 +18,7 @@ import { VlogMontageOptionsSchema, VlogMontagePreviewSchema } from './vlog-monta
 import { RecognitionEngineSchema, RecognitionWordSchema } from './recognition.js';
 import { CaptureClickSchema } from './capture.js';
 import { FrameImageSchema, UserRequestFields } from './acp.js';
-import { TimelineEditInputSchema, ModificationCardSchema } from './commands.js';
+import { TimelineEditInputSchema, ModificationCardSchema, VariableClipSchema } from './commands.js';
 import { ExportPresetSchema } from './config.js';
 import {
   ClipSchema,
@@ -26,6 +27,9 @@ import {
   WorkAnnotationSchema,
   WorkAudioMixConfigSchema,
   WorkVisualThemeSchema,
+  WorkVariableSchema,
+  hasVariableReference,
+  TakeSchema,
 } from './work.js';
 import { CustomSceneRuntimeSchema, NarrationPayloadSchema } from './payload.js';
 import { AnchorSpecSchema, PrimitiveSceneSchema } from './scene.js';
@@ -188,7 +192,19 @@ export const ClipDetails = {
     includeWords: z.boolean().default(false),
   }),
   output: z.strictObject({
-    clip: ClipSchema.safeExtend({ originalAudio }),
+    clip: ClipSchema.safeExtend({
+      originalAudio,
+      takes: z
+        .array(
+          TakeSchema.extend({
+            /** 保留原候选中的引用，额外提供实际参与绘制的值。 */
+            resolvedProps: z.record(z.string(), z.json()).optional(),
+            resolvedObjects: PrimitiveSceneSchema.shape.objects.optional(),
+          }),
+        )
+        .min(1)
+        .refine(haveUniqueIds),
+    }),
     clicks: z.array(CaptureClickSchema),
     otherTakes: z
       .array(z.strictObject({ id: IdSchema, label: z.string(), kind: z.string() }))
@@ -510,16 +526,19 @@ export const SceneBranches = {
         }
         const { templateId, media } = value;
         if (isContainerTemplateId(templateId)) {
-          const parsed = ContainerTemplateSchemas[templateId].safeParse(value.props ?? {}, {
-            error: z.locales.zhCN().localeError,
-          });
-          if (!parsed.success) {
-            for (const issue of parsed.error.issues)
-              ctx.addIssue({
-                code: 'custom',
-                path: ['props', ...issue.path],
-                message: issue.message,
-              });
+          // 此时还没有作品变量表，有引用的参数留给主进程代入后按原契约完整校验。
+          if (!hasVariableReference(value.props)) {
+            const parsed = ContainerTemplateSchemas[templateId].safeParse(value.props ?? {}, {
+              error: z.locales.zhCN().localeError,
+            });
+            if (!parsed.success) {
+              for (const issue of parsed.error.issues)
+                ctx.addIssue({
+                  code: 'custom',
+                  path: ['props', ...issue.path],
+                  message: issue.message,
+                });
+            }
           }
           if (!media) return;
           const count =
@@ -536,7 +555,7 @@ export const SceneBranches = {
         }
         if (media)
           ctx.addIssue({ code: 'custom', path: ['media'], message: '只有素材容器模板支持 media' });
-        if (!isPrincipleTemplateId(value.templateId)) return;
+        if (!isPrincipleTemplateId(value.templateId) || hasVariableReference(value.props)) return;
         const checked = validatePrincipleTemplateProps(value.templateId, value.props);
         if (checked.ok) return;
         for (const issue of checked.issues) {
@@ -754,7 +773,11 @@ export const AutoEditBranches = {
                   props: z.record(z.string(), z.json()).optional(),
                 })
                 .superRefine((visual, ctx) => {
-                  if (!isPrincipleTemplateId(visual.templateId)) return;
+                  if (
+                    !isPrincipleTemplateId(visual.templateId) ||
+                    hasVariableReference(visual.props)
+                  )
+                    return;
                   const checked = validatePrincipleTemplateProps(visual.templateId, visual.props);
                   if (checked.ok) return;
                   for (const issue of checked.issues) {
@@ -945,6 +968,7 @@ export const VideoToolSchemas = {
         visualTheme: WorkVisualThemeSchema,
         audioMix: WorkAudioMixConfigSchema.optional(),
         pronunciationDict: z.array(PronunciationRuleSchema).default([]),
+        variables: z.array(WorkVariableSchema.extend({ clipIds: z.array(IdSchema) })).default([]),
         /** 当前对话中仍处于待审状态的修改卡数量。 */
         pendingCardCount: z.int().nonnegative().default(0),
         /** 只公开按时间排列的前 50 条待办，圈选区域由宿主在更新时保留。 */
@@ -1107,6 +1131,7 @@ export const VideoToolSchemas = {
     output: proposedCard.extend({
       originalAudioWarnings,
       audioWarnings: z.array(z.string()).optional(),
+      variableClips: z.array(VariableClipSchema).optional(),
       anchorWarnings: z.array(z.string()).optional(),
       ...clickZoomReceipt,
     }),
@@ -1141,7 +1166,10 @@ export const VideoToolSchemas = {
       runtime: CustomSceneRuntimeSchema.default('svg'),
       clickSound: z.boolean().default(true).describe('html 按点击自动配音效'),
       code: z.string().min(1),
-      props: z.record(z.string(), z.json()).default({}),
+      props: z
+        .record(z.string(), z.json())
+        .refine((p) => !hasVariableReference(p), '只有内置模板的 props 可以引用作品变量')
+        .default({}),
       ...optionalSupersedes,
     }),
     output: z.strictObject({

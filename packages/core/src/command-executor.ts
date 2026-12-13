@@ -5,6 +5,7 @@ import {
   type WorkCommand,
   type WorkDocument,
 } from '@linetest/contracts';
+import { locateClip } from './work-lookup.js';
 import { commandLockConflicts } from './command-locks.js';
 import { applyCommandToCopy } from './command-draft.js';
 import type { ProjectedWork } from './timeline-resolver.js';
@@ -26,6 +27,12 @@ export function executeProjectedCommand(
       : WorkCommandSchema.parse(command);
   const draft = applyCommandToCopy(work, cmd);
   const conflicts = commandLockConflicts(work, cmd, draft);
+  if (conflicts.length && cmd.type === 'set_variable') {
+    const titles = new Set(
+      conflicts.map(({ clipId }) => locateClip(work, clipId).clip.title || clipId),
+    );
+    throw new Error('编辑触碰定稿锁，片段：' + [...titles].join('、'));
+  }
   if (conflicts.length)
     throw new Error(`编辑触碰定稿锁 ${conflicts.map((c) => c.elementId ?? c.clipId).join('、')}`);
   return draft;

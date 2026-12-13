@@ -1,6 +1,8 @@
 import {
   AUTO_PLACEMENT_NOTE,
   CLICK_ZOOM_ID_PREFIX,
+  clipVariableReferences,
+  variableChangeSummary,
   COLOR_GRADE_PRESETS,
   formatShortCardId,
   originalAudioId,
@@ -149,6 +151,31 @@ export function describeCommand(
   const destination = (trackId: string) =>
     trackName(additions?.tracks.get(trackId) ?? work?.tracks.find((t) => t.id === trackId));
   switch (cmd.type) {
+    case 'set_variable': {
+      const affected =
+        context?.affectedClips ??
+        work?.tracks
+          .flatMap((t) => t.clips)
+          .filter((c) =>
+            Array.from(clipVariableReferences(c)).some((ref) => ref.id === cmd.variable.id),
+          )
+          .map((c) => ({ id: c.id, title: c.title, locked: c.locks.locked })) ??
+        [];
+      const titles = affected.map((c) => ({
+        ...c,
+        title: displayName(c.title, c.id) || target(c.id).name,
+      }));
+      return { group: '作品数据', text: variableChangeSummary(cmd.variable, titles) };
+    }
+    case 'remove_variable': {
+      const label =
+        context?.variableLabel ?? work?.variables?.find((v) => v.id === cmd.variableId)?.label;
+      return {
+        group: '作品数据',
+        tone: 'remove',
+        text: label ? '删除「' + label + '」' : '删除作品数据',
+      };
+    }
     case 'add_clip': {
       const title = displayName(cmd.clip.title, cmd.clip.id);
       const zooms = cmd.clip.effects.filter(
@@ -479,6 +506,12 @@ export function cardSummary(card: Card, view?: ReviewView): string {
     const target = '撤销 ' + formatShortCardId(card.undoOfCardId);
     return card.status === 'undone' ? target + ' 已恢复' : summary || target;
   }
+  const first = card.commands[0];
+  if (
+    card.commands.length === 1 &&
+    (first?.type === 'set_variable' || first?.type === 'remove_variable')
+  )
+    return describeCommand(first, view, undefined, card.commandContext?.[0]).text;
   if (summary && !card.commands.some((cmd) => mentionsId(summary, cmd))) return summary;
   const note = card.summary.endsWith(AUTO_PLACEMENT_NOTE) ? AUTO_PLACEMENT_NOTE : '';
   if (card.stagingScenePaths.length === 1) return '新建一个画面' + note;

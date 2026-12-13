@@ -8,6 +8,7 @@ import {
   WorkAnnotationSchema,
   WorkAudioMixConfigSchema,
   WorkVisualThemeSchema,
+  WorkVariableSchema,
 } from './work.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
 import { EffectSpecSchema, TransformSchema, TransitionSpecSchema } from './composition.js';
@@ -27,6 +28,8 @@ const editTake = z.strictObject({
   secondaryText: z.string().trim().optional(),
 });
 const otherEdits = [
+  z.strictObject({ type: z.literal('set_variable'), variable: WorkVariableSchema }),
+  z.strictObject({ type: z.literal('remove_variable'), variableId: IdSchema }),
   z.strictObject({
     type: z.literal('remove_clip'),
     ...clipTarget,
@@ -321,6 +324,30 @@ export function formatShortCardId(cardId: string): string {
   return `#${cardId.slice(0, 8)}`;
 }
 
+/** 卡面最多列五个片段，完整清单随命令上下文保存。 */
+export function variableChangeSummary(
+  variable: z.infer<typeof WorkVariableSchema>,
+  clips: readonly { title: string; locked: boolean }[],
+) {
+  const ordered = [...clips.filter((c) => c.locked), ...clips.filter((c) => !c.locked)];
+  const names = ordered
+    .slice(0, 5)
+    .map((clip) => (clip.title || '未命名片段') + (clip.locked ? '（已定稿）' : ''))
+    .join('、');
+  const suffix = clips.length > 5 ? `等 ${clips.length} 处` : '';
+  return (
+    `把「${variable.label}」改成 ${variable.value}，影响 ${clips.length} 处` +
+    (names ? '：' + names + suffix : '')
+  );
+}
+
+/** 宿主检查的实际影响范围，按片段去重，包含未采用的候选。 */
+export const VariableClipSchema = z.strictObject({
+  id: IdSchema,
+  title: z.string(),
+  locked: z.boolean(),
+});
+
 /** 卡号和审阅状态由宿主赋值；受锁阻挡、已被取代或已撤回时均保留终态审计信息。 */
 export const ModificationCardSchema = EditProposalSchema.safeExtend({
   cardId: IdSchema,
@@ -347,6 +374,9 @@ export const ModificationCardSchema = EditProposalSchema.safeExtend({
         .strictObject({
           commandIndex: z.int().nonnegative(),
           trackTitle: z.string().optional(),
+          /** 由宿主按实际绑定生成，保留全部片段供审阅和历史回查。 */
+          variableLabel: IdSchema.optional(),
+          affectedClips: z.array(VariableClipSchema).optional(),
           /** 制卡时执行到本条改字命令之前的正文，后续刷新不得覆盖。 */
           baseText: z.string().optional(),
           // 旧会话把改前正文存为 text。只在读取时迁移，不能用打开作品时的正文补写。
@@ -406,3 +436,12 @@ export type TunableParam = z.infer<typeof TunableParamSchema>;
 export type EditProposal = z.infer<typeof EditProposalSchema>;
 /** 独立接受、拒绝或受锁阻挡的修改卡。 */
 export type ModificationCard = z.infer<typeof ModificationCardSchema>;
+
+/** 合并一张卡里多个变量的影响范围，任一引用被锁时保留该片段的定稿标记。 */
+export function variableAffectedClips(card: ModificationCard) {
+  const clips = new Map<string, z.infer<typeof VariableClipSchema>>();
+  for (const item of card.commandContext ?? [])
+    for (const clip of item.affectedClips ?? [])
+      if (!clips.has(clip.id) || clip.locked) clips.set(clip.id, clip);
+  return [...clips.values()];
+}

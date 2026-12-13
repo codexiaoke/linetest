@@ -1,5 +1,6 @@
 import {
   isPrincipleTemplateId,
+  resolveTemplateProps,
   ProposedCommandSchema,
   TICKS_PER_SECOND,
   type Clip,
@@ -328,7 +329,7 @@ function minSafeMainDuration(
   oldDuration: number,
   inOverlap: number,
   outOverlap: number,
-  transitions: readonly TransitionSpec[],
+  work: WorkDocument,
   cueFloor: number,
   ignoreAnimationFloor = false,
 ): { ticks: number; reason: string } {
@@ -348,7 +349,7 @@ function minSafeMainDuration(
     inOverlap + outOverlap,
   );
   if (clip) {
-    for (const transition of transitions) {
+    for (const transition of work.transitions) {
       if (transition.fromClipId === clip.id || transition.toClipId === clip.id) {
         transitionFloor = Math.max(transitionFloor, transition.durationTicks);
       }
@@ -368,7 +369,10 @@ function minSafeMainDuration(
       }
       applyFloor(actionFloor, `保护原语动画最晚动作时刻（${formatSecondsLabel(actionFloor)}s）`);
     } else if (payload?.kind === 'custom_scene') {
-      const customFloor = customSceneMinDurationTicks(payload.props) ?? 0;
+      const customFloor =
+        customSceneMinDurationTicks(
+          resolveTemplateProps(payload.templateId, payload.props, work.variables),
+        ) ?? 0;
       applyFloor(
         customFloor,
         `保护自定义画面节拍或阶段最晚时刻（${formatSecondsLabel(customFloor)}s）`,
@@ -586,7 +590,7 @@ function planMainRanges(
             oldDuration,
             inOverlap,
             outOverlap,
-            workBefore.transitions,
+            workBefore,
             cueFloor,
             isOccluded,
           );
@@ -607,7 +611,7 @@ function planMainRanges(
               oldDuration,
               inOverlap,
               outOverlap,
-              workBefore.transitions,
+              workBefore,
               cueFloor,
               false,
             );

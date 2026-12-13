@@ -1,4 +1,5 @@
 import {
+  clipVariableReferences,
   effectiveDuckGainDb,
   originalAudioId,
   participatesInMix,
@@ -99,6 +100,27 @@ function protectedElements(work: ProjectedWork, clip: Clip, command: WorkCommand
   }
 }
 
+/** 变量在每个候选上生效。原语只保护实际引用的对象，模板没有更细的可编辑边界。 */
+export function* variableLockConflicts(
+  work: ProjectedWork,
+  variableId: string,
+): Generator<LockConflict> {
+  for (const track of work.tracks) {
+    for (const clip of track.clips) {
+      if (!clip.locks.locked && !clip.locks.elementIds.length) continue;
+      for (const ref of clipVariableReferences(clip)) {
+        if (ref.id !== variableId) continue;
+        if (clip.locks.locked) {
+          yield { clipId: clip.id };
+          break;
+        }
+        for (const elementId of clip.locks.elementIds)
+          if (!ref.elementId || elementId === ref.elementId) yield { clipId: clip.id, elementId };
+      }
+    }
+  }
+}
+
 /** 直接编辑按原作品的锁拦截；有效草稿还须检查转场清理、补位与跨片段挂靠引发的级联变化。 */
 export function commandLockConflicts(
   work: ProjectedWork,
@@ -121,6 +143,9 @@ export function commandLockConflicts(
     conflicts.set(JSON.stringify([conflict.clipId, conflict.elementId]), conflict);
   }
   switch (command.type) {
+    case 'set_variable':
+      for (const lock of variableLockConflicts(work, command.variable.id)) report(lock);
+      break;
     case 'split_clip':
       work.transitions.filter((t) => t.fromClipId === command.clipId).forEach(transitionEnds);
       for (const { owner, elementId, targetElementId } of splitAnchorMoves(work, command)) {

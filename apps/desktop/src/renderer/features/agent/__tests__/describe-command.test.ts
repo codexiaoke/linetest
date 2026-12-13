@@ -93,6 +93,11 @@ const view = {
 } as const;
 
 const examples: [ProposedCommand, string][] = [
+  [
+    { type: 'set_variable', variable: { id: 'private-price', label: '售价', value: 199 } },
+    '把「售价」改成 199，影响 0 处',
+  ],
+  [{ type: 'remove_variable', variableId: 'private-price' }, '删除作品数据'],
   [{ type: 'remove_track', trackId: 'private-bgm' }, '删除空轨道「背景音乐」'],
   [{ type: 'edit_take', clipId, takeId, text: '海边日落' }, '把「海边」改成「海边日落」'],
   [{ type: 'add_clip', clip, trackId }, '在主画面 0:12 加入「海边日落」'],
@@ -450,4 +455,38 @@ it('过滤带内部路径的摘要时保留自动避让说明', () => {
       view,
     ),
   ).toBe('新建一个画面（已避开人物）');
+});
+
+it('改值卡面最多列五个标题，定稿优先点名，原始上下文保留全部片段', () => {
+  const cmd = {
+    type: 'set_variable',
+    variable: { id: 'price', label: '售价', value: 199 },
+  } as const;
+  const clips = ['A', 'B', 'C', 'D', 'E', 'F'].map((letter) => ({
+    id: 'id' + letter,
+    title: '片段' + letter,
+    locked: false,
+  }));
+  const describe = (count: number) =>
+    describeCommand(cmd, view, undefined, { commandIndex: 0, affectedClips: clips.slice(0, count) })
+      .text;
+  expect(describe(3)).toBe('把「售价」改成 199，影响 3 处：片段A、片段B、片段C');
+  expect(describe(5)).toBe('把「售价」改成 199，影响 5 处：片段A、片段B、片段C、片段D、片段E');
+  const card = {
+    summary: '调整',
+    commands: [cmd],
+    status: 'pending',
+    cardId: 'test',
+    tunableParams: [],
+    stagingScenePaths: [],
+    commandContext: [{ commandIndex: 0, affectedClips: clips }],
+  } as const;
+  expect(cardSummary(card, view)).toBe(
+    '把「售价」改成 199，影响 6 处：片段A、片段B、片段C、片段D、片段E等 6 处',
+  );
+  const last = clips.at(-1);
+  if (!last) throw new Error('缺少第六处引用');
+  last.locked = true;
+  expect(cardSummary(card, view)).toContain('片段F（已定稿）');
+  expect(clips.map((c) => c.title)).toEqual(['片段A', '片段B', '片段C', '片段D', '片段E', '片段F']);
 });

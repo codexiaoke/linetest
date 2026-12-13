@@ -1,10 +1,10 @@
 # 界面复刻示例
 
-两套可以直接改用的完整代码。提交时 `runtime` 填 `html`，`props` 按示例结构填文案。默认片段时长 6 秒；改时长时同步调整 `pointerPath` 与镜头关键帧的秒数。
+两套可以直接改用的完整代码。提交时 `runtime` 填 `html`，`props` 按示例结构填文案。示例 1 片段时长 3.5 秒，示例 2 约 3.5 秒；改时长时同步调整 `pointerPath` 与镜头关键帧的秒数，节奏按技能第 4 节，不要为了凑时长放慢。
 
 ## 1. 设置页：打开开关，出现保存提示
 
-演示“点一个开关，界面给出反馈”。镜头在点击前推近到开关，提示出现后停住让观众读，最后拉回全景。
+演示“点一个开关，界面给出反馈”。镜头和光标同时推向开关，提示出现后停住让观众读，最后拉回全景。
 
 `props`：
 
@@ -38,11 +38,11 @@ const TARGET_ROW = 1;
 
 export function pointerPath() {
   return [
-    { at: 0.6, x: 0.3, y: 0.8 },
-    { at: 1.5, target: 'toggle', ease: 'easeInOutCubic' }, // 走过去
-    { at: 1.8, target: 'toggle', click: true }, // 停稳后再点
-    { at: 4.6, target: 'toggle' },
-    { at: 5.4, x: 0.86, y: 0.86 },
+    { at: 0.15, x: 0.3, y: 0.8 },
+    { at: 0.62, target: 'toggle', ease: 'easeInOutCubic' }, // 走过去，镜头同时推近
+    { at: 0.75, target: 'toggle', click: true }, // 停稳后再点
+    { at: 2.7, target: 'toggle' },
+    { at: 3.1, x: 0.86, y: 0.86 },
   ];
 }
 
@@ -106,35 +106,35 @@ export function renderFrame(ctx) {
       .toast { position:absolute; left:50%; bottom:${px(40)}; margin-left:${px(-150)}; width:${px(300)}; padding:${px(14)} 0;
         text-align:center; border-radius:${px(12)}; background:#111827; color:#fff; font-size:${px(18)}; }
     `,
-    // 1.0–1.5 秒推近，开关、它的名字和下方提示都留在画面里；停住读完提示，4.4–5.2 秒拉回全景。
+    // 0.15–0.65 秒和光标一起推近，开关、它的名字和下方提示都留在画面里；停住读完提示，2.7–3.2 秒拉回全景。
     camera: {
       x: ctx.motion.keyframes(t, [
-        { at: 1.0, value: 0.5 },
-        { at: 1.5, value: 0.6 },
-        { at: 4.4, value: 0.6 },
-        { at: 5.2, value: 0.5 },
+        { at: 0.15, value: 0.5 },
+        { at: 0.65, value: 0.6 },
+        { at: 2.7, value: 0.6 },
+        { at: 3.2, value: 0.5 },
       ]),
       y: ctx.motion.keyframes(t, [
-        { at: 1.0, value: 0.5 },
-        { at: 1.5, value: 0.6 },
-        { at: 4.4, value: 0.6 },
-        { at: 5.2, value: 0.5 },
+        { at: 0.15, value: 0.5 },
+        { at: 0.65, value: 0.6 },
+        { at: 2.7, value: 0.6 },
+        { at: 3.2, value: 0.5 },
       ]),
       zoom: ctx.motion.keyframes(t, [
-        { at: 1.0, value: 1 },
-        { at: 1.5, value: 1.4 },
-        { at: 4.4, value: 1.4 },
-        { at: 5.2, value: 1 },
+        { at: 0.15, value: 1 },
+        { at: 0.65, value: 1.4 },
+        { at: 2.7, value: 1.4 },
+        { at: 3.2, value: 1 },
       ]),
     },
-    highlights: [{ target: 'toast', kind: 'glow', from: 2.3, to: 4.0 }],
+    highlights: [{ target: 'toast', kind: 'glow', from: 1.2, to: 2.6 }],
   };
 }
 ```
 
 ## 2. 搜索框：输入关键词，出现结果并强调一行
 
-演示“输入、提交、等待、看结果”。打字按时间截断字符串；加载用 0.4 秒的进度条；结果出来后用 `sweep` 强调最相关的一行。
+演示“输入、提交、等待、看结果”。打字按时间截断字符串，每秒 16 个字；加载用 0.4 秒的进度条；结果出来后用 `sweep` 强调最相关的一行。
 
 `props`：
 
@@ -163,19 +163,20 @@ const esc = (s) =>
     (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
   );
 
-const TYPE_START = 1.1; // 点中输入框后开始打字
-const CHARS_PER_SEC = 10;
+const TYPE_START = 0.65; // 点中输入框后开始打字
+const CHARS_PER_SEC = 16;
 
 export function pointerPath(ctx) {
   const typed = Array.from(ctx.props.labels.query).length / CHARS_PER_SEC;
-  const submitAt = TYPE_START + typed + 0.5;
+  const submitAt = TYPE_START + typed + 0.45;
   return [
-    { at: 0.2, x: 0.5, y: 0.8 },
-    { at: 0.8, target: 'input' },
-    { at: 0.9, target: 'input', click: true },
-    { at: submitAt - 0.15, target: 'search' },
+    { at: 0.1, x: 0.5, y: 0.8 },
+    { at: 0.42, target: 'input' },
+    { at: 0.52, target: 'input', click: true },
+    { at: TYPE_START + typed, target: 'input' }, // 打字时光标停在输入框
+    { at: submitAt - 0.12, target: 'search' },
     { at: submitAt, target: 'search', click: true },
-    { at: submitAt + 0.6, x: 0.9, y: 0.9 },
+    { at: submitAt + 0.45, x: 0.9, y: 0.9 },
   ];
 }
 
@@ -241,7 +242,7 @@ export function renderFrame(ctx) {
     highlights:
       bestAt === undefined
         ? []
-        : [{ target: 'best', kind: 'sweep', from: bestAt + 0.9, to: bestAt + 1.5 }],
+        : [{ target: 'best', kind: 'sweep', from: bestAt + 0.8, to: bestAt + 1.8 }],
   };
 }
 ```

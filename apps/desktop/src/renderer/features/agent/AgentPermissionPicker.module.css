@@ -35,6 +35,11 @@
   white-space: nowrap;
 }
 
+@container composer (max-width: 260px) {
+  .triggerLabel {
+    display: none;
+  }
+}
 .chevron {
   opacity: 0.65;
   flex: none;

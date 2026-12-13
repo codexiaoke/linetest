@@ -81,6 +81,14 @@ it.skipIf(!electron)(
         await delay(50);
       }
       await wait(()=>!!document.querySelector('[aria-label="移除画布上下文"]'));
+      // 已有片段时也可切换风格，选回自动只清除风格，保留画布选区。
+      await click('[aria-label="风格：自动"]');
+      await run(()=>document.querySelector('[role="option"][data-value="9:16 竖屏短视频"]').click());
+      await click('[aria-label="风格：9:16 竖屏短视频"]');
+      equal(await run(()=>document.querySelector('[role="option"][aria-selected="true"]').dataset.value),'9:16 竖屏短视频');
+      await run(()=>document.querySelector('[role="option"][data-value=""]').click());
+      await wait(()=>!!document.querySelector('[aria-label="风格：自动"]'));
+      ok(await run(()=>!!document.querySelector('[aria-label="移除画布上下文"]')));
       await click('[data-clip-id="intro"]');
       await count(1);
       await click('[data-clip-id="next"]',true);
@@ -94,7 +102,7 @@ it.skipIf(!electron)(
       await click('[data-clip-id="intro"]',true);
       await click('[data-clip-id="intro"]');
       await count(1);
-      await click('[aria-label="批注"]');
+      await click('[aria-controls="resource-drawer"][aria-label^="批注，"]');
       await click('[aria-label="交给导演 批注 留白"]');
       await click('[aria-label="交给导演 批注 留白"]');
       await count(2);
@@ -110,6 +118,7 @@ it.skipIf(!electron)(
       await click('[aria-label="发送"]');
       await count(1);
       equal(sent.length,1);
+      equal(sent[0].text,'按批注修改');
       ok(sent[0].selection.region);
       deepStrictEqual(sent[0].references,[{kind:'annotation',label:'批注：留白',annotationId:'note'},{kind:'clip',label:'说明卡',clipId:'intro'}]);
       await wait(()=>!document.querySelector('[aria-label="移除画布上下文"]')&&!!document.querySelector('[aria-label="移除引用 说明卡"]'));

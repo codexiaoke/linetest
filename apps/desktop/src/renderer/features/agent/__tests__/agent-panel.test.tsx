@@ -10,6 +10,8 @@ import {
 } from '@linetest/contracts';
 import { useDirectorComposer } from '../useDirectorComposer';
 import { AgentPanel } from '../AgentPanel';
+import { DirectorStart, DirectorStylePicker } from '../DirectorActions';
+import * as popup from '../../../shared/ui/usePopup';
 import { AgentSettingsView } from '../AgentSettingsView';
 import { customAgentRequest } from '../AgentChannelSelect';
 import { partitionSessionConfigs } from '../AgentModelPicker';
@@ -465,22 +467,47 @@ it('空作品首次聚焦，六种题材只填词并聚焦，不发送', () => {
   const buttons = vi.spyOn(ui, 'Button');
   const area = vi.spyOn(ui, 'TextArea');
   const html = renderDirector(snapshot, sender);
-  expect(html).toContain('想做一条什么样的视频？');
-  expect(html).toContain('素材在电脑里？直接说出来，导演会请你选文件。');
-  expect(html).toContain('逐卡审阅');
-  for (const { label } of DIRECTOR_STYLE_PRESETS) expect(html).toContain(label);
+  expect(html).toContain('会说话，就会做视频');
+  expect(html.replace(/<[^>]+>/g, '')).toContain('说说你想做什么，素材在电脑里导演会请你选。');
+  expect(html).toMatch(/旅行 Vlog.*口播精剪.*软件演示.*知识讲解.*更多/);
+  expect(html).not.toMatch(/产品介绍|竖屏短视频|逐卡审阅|成片风格/);
+  expect(html).toMatch(/风格：自动.*智能体权限：逐项审批/);
+  for (const { label } of DIRECTOR_STYLE_PRESETS) expect(html).not.toContain(label);
   expect(html).not.toContain('下一步建议');
   const input = area.mock.calls[0]?.[0];
   expect(input?.autoFocus).toBe(true);
   const focus = vi.fn();
   if (!input?.ref || typeof input.ref === 'function') throw Error('缺少输入框');
   Object.assign(input.ref, { current: { focus } });
+  const start = vi
+    .mocked(jsxDEV)
+    .mock.results.map(({ value }) => value)
+    .find(
+      (item): item is React.ReactElement<React.ComponentProps<typeof DirectorStart>> =>
+        React.isValidElement(item) && item.type === DirectorStart,
+    );
+  if (!start) throw Error('缺少起手面板');
+  const setExpanded = vi.fn();
+  vi.mocked(React.useState).mockImplementationOnce(() => [false, setExpanded]);
+  buttons.mockClear();
+  renderToStaticMarkup(start);
+  const more = buttons.mock.calls.find(
+    ([{ children }]) => Array.isArray(children) && children.includes('更多'),
+  )?.[0];
+  if (!more?.onClick) throw Error('缺少更多题材');
+  Reflect.apply(more.onClick, undefined, []);
+  expect(setExpanded).toHaveBeenCalledWith(true);
+  vi.mocked(React.useState).mockImplementationOnce(() => [true, setExpanded]);
+  buttons.mockClear();
+  const expanded = renderToStaticMarkup(start);
+  expect(expanded).toMatch(/知识讲解.*产品介绍.*竖屏短视频/);
+  expect(expanded).not.toContain('更多');
   for (const [label, prompt] of [
     ['旅行 Vlog', '我想把旅行拍的素材剪成一条 Vlog。'],
     ['口播精剪', '我录了一段口播，帮我剪干净。'],
     ['产品介绍', '我想做一条产品介绍视频。'],
     ['知识讲解', '我想做一条知识讲解视频，主题是：'],
-    ['录屏演示', '我录了一段软件操作，想做成演示视频。'],
+    ['软件演示', '我想演示一个软件怎么用，可以给你截图或录屏。'],
     ['竖屏短视频', '我想做一条竖屏短视频，发到抖音和小红书。'],
   ]) {
     const action = buttons.mock.calls.find(([props]) => props.children === label)?.[0];
@@ -490,6 +517,41 @@ it('空作品首次聚焦，六种题材只填词并聚焦，不发送', () => {
   }
   expect(focus).toHaveBeenCalledTimes(6);
   expect(sender).not.toHaveBeenCalled();
+});
+
+it('风格菜单勾选当前项，选预设或自动更新发送上下文', () => {
+  vi.spyOn(popup, 'usePopup').mockReturnValue({
+    open: true,
+    setOpen: vi.fn(),
+    trigger: React.createRef<HTMLButtonElement>(),
+    panel: React.createRef<HTMLDivElement>(),
+  });
+  const selectStyle = vi.fn();
+  const style = DIRECTOR_STYLE_PRESETS[5];
+  for (const current of [undefined, style]) {
+    vi.mocked(jsxDEV).mockClear();
+    const html = renderToStaticMarkup(
+      <DirectorStylePicker style={current} selectStyle={selectStyle} />,
+    );
+    expect(html).toContain('风格：' + (current?.label ?? '自动'));
+    expect(html).toContain('导演按内容决定');
+    expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
+    expect(html).toMatch(
+      new RegExp('aria-selected="true"[^>]*data-value="' + (current?.label ?? '') + '"'),
+    );
+    const options = vi
+      .mocked(jsxDEV)
+      .mock.results.map(({ value }) => value)
+      .filter(
+        (item): item is React.ReactElement<React.ComponentProps<'div'>> =>
+          React.isValidElement<React.ComponentProps<'div'>>(item) && item.props.role === 'option',
+      );
+    expect(options).toHaveLength(7);
+    const action = options[current ? 0 : 6]?.props.onClick;
+    if (!action) throw Error('缺少风格选项');
+    Reflect.apply(action, undefined, []);
+    expect(selectStyle).toHaveBeenLastCalledWith(current ? undefined : style);
+  }
 });
 
 it('导入素材后保留对话，等待分析完成后显示对应入口', () => {
@@ -518,7 +580,9 @@ it('导入素材后保留对话，等待分析完成后显示对应入口', () =
   expect(html).toContain('素材正在分析，好了之后导演能更准确地理解内容。');
   expect(html).not.toContain(PACKAGE_CAPTURE_PROMPT);
   const ready = renderDirector(imported);
-  expect(ready).toContain('自动成片');
+  expect(ready).toContain('智能体权限：自动模式');
+  expect(ready).not.toMatch(/自动成片|说说你想做什么/);
+  expect(ready).toMatch(/<ul[^>]*><li><button[^>]*>帮我把刚导入的录屏/);
   expect(ready).toContain('已导入录屏');
   expect(ready).toContain(PACKAGE_CAPTURE_PROMPT);
   expect(ready).not.toContain('下一步建议');
@@ -564,6 +628,7 @@ it('下一步建议按采用候选、主画、音轨和画幅更新，生成中�
   const html = renderDirector(snapshot);
   expect(html).not.toContain('视频导演');
   expect(html).toContain('下一步建议');
+  expect(html).toContain('风格：自动');
   expect(
     renderDirector({ ...snapshot, session: { ...snapshot.session, prompting: true } }),
   ).not.toContain('下一步建议');
@@ -727,7 +792,8 @@ it('录屏包装快捷动作保留草稿、风格和选区，同次绘制只发�
     />,
   );
   expect(html).toContain(draft);
-  expect(html).toContain(style.label);
+  expect(html).toContain('风格：' + style.label);
+  expect(html).not.toContain('移除成片风格');
   expect(html).toContain('画布选区截图');
   const action = buttons.mock.calls.find(
     ([{ children }]) =>

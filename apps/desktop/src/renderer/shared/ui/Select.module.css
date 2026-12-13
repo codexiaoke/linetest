@@ -14,3 +14,9 @@
   margin-left: auto;
   color: var(--ui-accent);
 }
+.description {
+  display: block;
+  margin-top: 2px;
+  color: var(--ui-muted);
+  font-size: 11px;
+}

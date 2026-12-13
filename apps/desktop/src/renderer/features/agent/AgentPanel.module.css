@@ -265,79 +265,90 @@
   max-width: 24ch;
 }
 .directorStart {
-  display: grid;
-  gap: 14px;
+  flex: none;
   margin: auto 0;
-  padding: 14px;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--ui-radius-dialog);
-  background: linear-gradient(
-    155deg,
-    color-mix(in srgb, var(--ui-accent) 8%, var(--ui-panel)),
-    var(--ui-panel) 62%
-  );
-}
-.directorHead {
+  padding: 12px 0 52px;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.directorEntries h3 {
-  margin: 0;
-  font-size: 16px;
-  color: var(--ui-text);
-}
-.topics {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(76px, 1fr));
-  gap: 6px;
-}
-.directorHead h4 {
-  margin: 0 auto 0 0;
-  font-size: 12px;
-  color: var(--ui-muted);
-}
-.directorMode[data-size='xs'] {
-  border-radius: 999px;
-  color: var(--ui-accent);
-  border-color: var(--ui-accent-border);
-}
-.directorStyles {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-.styleChoice[data-size='xs'] {
-  height: auto;
-  min-height: 30px;
-  line-height: 1.35;
-  white-space: normal;
-  border-radius: 999px;
-  padding: 4px 6px;
-}
-.styleChoice[aria-pressed='true'] {
-  color: var(--ui-accent);
-  background: var(--ui-tint);
-  border-color: var(--ui-accent-border);
-}
-.directorEntries {
-  display: grid;
+  text-align: center;
   gap: 10px;
 }
-.directorEntry {
-  justify-content: space-between;
-  line-height: 1.5;
-  min-height: 32px;
-  height: auto;
-  padding: 6px 8px;
+.directorMark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 14px;
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+}
+.directorStart h3 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-wrap: balance;
+  color: var(--ui-text);
+}
+.directorStart p,
+.directorStart small {
+  margin: 0;
+  max-width: 250px;
+  text-wrap: balance;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ui-muted);
+}
+.directorStart p span {
+  display: block;
+}
+.topics {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 6px;
+  margin-top: 10px;
+}
+.topics button {
+  height: 29px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.topics button[data-variant='ghost'] {
+  color: var(--ui-muted);
+  gap: 3px;
+}
+.directorEntries {
+  width: 100%;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
   background: var(--ui-raised);
+  overflow: hidden;
+}
+.directorEntries li + li {
+  border-top: 1px solid var(--ui-line);
+}
+.directorEntries button {
+  width: 100%;
+  justify-content: space-between;
+  gap: 10px;
+  height: auto;
+  padding: 12px;
+  border-radius: 0;
   text-align: left;
+  line-height: 1.55;
   white-space: normal;
 }
-.directorEntries small {
-  line-height: 1.5;
-  font-size: 11px;
+.directorEntries button:focus-visible {
+  outline-offset: -2px;
+}
+.directorEntries svg {
   color: var(--ui-muted);
 }
 .suggestions {
@@ -496,15 +507,49 @@
 .composerFooter {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 4px;
   padding-top: 2px;
+  container: composer / inline-size;
+}
+.stylePicker {
+  /* 保留“风格：自动”的完整宽度，长预设给权限、模型和发送按钮让位。 */
+  flex: none;
+  max-width: clamp(84px, 100cqi - 190px, 120px);
+}
+.stylePicker > button[data-variant] {
+  height: 22px;
+  padding-inline: 5px;
+  border-radius: 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 11px;
+  font-weight: 500;
+  gap: 5px;
+}
+.stylePicker > button:hover:enabled,
+.stylePicker > button[aria-expanded='true'] {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+  border-color: var(--ui-line);
+}
+.stylePicker > button:not([data-value='']) {
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+  border-color: var(--ui-accent-border);
 }
 .footerActions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
+  flex: 1;
   min-width: 0;
+  justify-content: flex-end;
+  container: modelActions / inline-size;
+}
+.sendCircle,
+.stopCircle {
+  flex: none;
 }
 .sendCircle {
   width: 30px;

@@ -81,7 +81,7 @@ export async function exportVideoTool(
   const target = overlay
     ? confinedExportPath(
         editor.repo.directory,
-        safeExportTitle(work.metadata.title) + '-包装层.mov',
+        outputPath ?? safeExportTitle(work.metadata.title) + '-包装层.mov',
         work.metadata.title,
         'mov',
       )

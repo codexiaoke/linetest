@@ -9,7 +9,7 @@ import {
 import { resolveTimeline } from '@linetest/core';
 import { containerLayout } from '@linetest/scene-runtime';
 
-/** 固定高质量编码，明确 RGB 转换矩阵和视频色彩标记，避免剪辑软件按画幅猜测矩阵。 */
+/** 固定高质量编码。按高清 ProRes 惯例以 BT.709 矩阵转换并写全三项色彩标记，避免剪辑软件自行猜测。 */
 export const OVERLAY_ENCODER_ARGS = [
   '-c:v',
   'prores_ks',
@@ -18,9 +18,8 @@ export const OVERLAY_ENCODER_ARGS = [
   '-qscale:v',
   '1',
   '-vf',
-  'scale=out_color_matrix=bt601',
-  '-colorspace',
-  'smpte170m',
+  // 命令行色彩参数只写入矩阵，三项标记须经 setparams 写进帧，编码器才会写入 ProRes 帧头。
+  'scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv',
 ] as const;
 
 /** 包装层沿用作品时钟，默认预设只提供分辨率，显式预设可以切换横竖画幅。 */

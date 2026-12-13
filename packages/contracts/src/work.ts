@@ -185,6 +185,22 @@ export const WorkAnnotationSchema = z.strictObject({
   text: z.string().min(1),
   status: z.enum(['open', 'resolved']),
 });
+/** 精华版只保存主时间轴的半开区间；总时长取决于语义锚点，由内核按解析结果校验。 */
+export const WorkCutSchema = z.strictObject({
+  id: IdSchema,
+  title: z.string().trim().min(1),
+  segments: z
+    .array(TickRangeSchema)
+    .min(1)
+    .refine(
+      (segments) => segments.every((s, i) => s.startTick >= (segments[i - 1]?.endTick ?? 0)),
+      '精华版区间必须按时间升序且互不重叠',
+    ),
+  aspectRatio: AspectRatioSchema.optional(),
+});
+/** 一份已按时间排序的精华版剪辑清单。 */
+export type WorkCut = z.infer<typeof WorkCutSchema>;
+
 /** 已解析的版本一作品内容，内存投影可包含本卡尚未转正的候选。 */
 export const ProjectedWorkSchema = z
   .strictObject({
@@ -203,6 +219,7 @@ export const ProjectedWorkSchema = z
     audioMix: WorkAudioMixConfigSchema.optional(),
     pronunciationDict: z.array(PronunciationRuleSchema).refine(haveUniqueIds).optional(),
     tracks: z.array(TrackSchema).refine(haveUniqueIds),
+    cuts: z.array(WorkCutSchema).refine(haveUniqueIds).optional(),
     transitions: z.array(TransitionSpecSchema).refine(haveUniqueIds),
     annotations: z.array(WorkAnnotationSchema).refine(haveUniqueIds),
     assets: z.array(AssetRecordSchema).refine(haveUniqueIds),

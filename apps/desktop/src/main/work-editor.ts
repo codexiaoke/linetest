@@ -12,7 +12,7 @@ import {
   rmSync,
 } from 'node:fs';
 import { basename } from 'node:path';
-import { assertEditBaseText, talkingHeadReplacementBaseline } from '@linetest/core';
+import { assertCutBase, assertEditBaseText, talkingHeadReplacementBaseline } from '@linetest/core';
 import {
   EditProposalSchema,
   formatShortCardId,
@@ -625,7 +625,12 @@ export class WorkEditor {
     if (card.undoOfCardId) return this.projectUndo(card.undoOfCardId);
     this.verifyConditions(card, conditions);
     const audio = this.prepareAudio(this.repo.work, proposalOf(card), conditions);
-    if (card.commands.some((c) => c.type === 'edit_take')) this.recheck(card, audio);
+    if (
+      card.commands.some(
+        (c) => c.type === 'edit_take' || c.type === 'set_cut' || c.type === 'remove_cut',
+      )
+    )
+      this.recheck(card, audio);
     return this.applyCard(audio, conditions);
   }
 
@@ -938,11 +943,13 @@ export class WorkEditor {
       }),
     );
   }
-  /** 按同卡内命令顺序试算当前正文。旧稿过期时连同原提示一并保留，不把新稿当作基线。 */
+  /** 按同卡内命令顺序试算当前正文和精华版。过期时保留原提示，不把新稿当作基线。 */
   private recheck(card: ModificationCard, audio: ReturnType<WorkEditor['prepareAudio']>) {
     const checked = this.domain.propose(audio.work, audio.proposal);
-    for (const item of checked.commandContext ?? [])
+    for (const item of checked.commandContext ?? []) {
       if (item.baseText !== undefined) assertEditBaseText(card, item.commandIndex, item.baseText);
+      if (item.baseCut !== undefined) assertCutBase(card, item.commandIndex, item.baseCut);
+    }
     return checked;
   }
   /** 更新锁和改字提醒；目标已删除或正文过期时保留可拒绝的旧卡，接受时重新校验。 */

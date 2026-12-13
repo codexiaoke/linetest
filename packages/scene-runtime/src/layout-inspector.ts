@@ -153,6 +153,8 @@ interface CompositionInspection {
   shots: ReadonlyMap<string, ShotComposition>;
   /** 选位时只收集当前候选的画幅归一化测量值，不向工具暴露检测框。 */
   measure?: (clipId: string, sample: { box: Box; targets: Target[] }) => void;
+  /** 封面位于所有画面图层之上，需要完整可见目标，含推近、裁剪和旋转后的变换。 */
+  measureTargets?: (targets: Target[]) => void;
   compositionOnly?: boolean;
 }
 
@@ -241,6 +243,9 @@ function inspectComposition(
     width: b.width / widthPx,
     height: b.height / heightPx,
   });
+  context.measureTargets?.(
+    media.flatMap(({ targets }) => targets.map(({ kind, box }) => ({ kind, box: normalize(box) }))),
+  );
   for (const { layerIndex, layer, element, box, poly } of candidates) {
     const { clipId } = layer;
     const clip = context.clips.get(clipId);

@@ -1,0 +1,43 @@
+import { TICKS_PER_SECOND, type ResolvedTimeline, type WorkCut } from '@linetest/contracts';
+import { resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
+
+/** 以解析后的挂靠位置为准，空时间轴时长为零。 */
+export function timelineDuration(timeline: ResolvedTimeline) {
+  return timeline.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0);
+}
+
+/** 清单已按时间升序，最晚的右端点可以恰好落在全片末尾。 */
+export function assertCutBounds(cut: WorkCut, timeline: ResolvedTimeline) {
+  if ((cut.segments.at(-1)?.endTick ?? 0) > timelineDuration(timeline))
+    throw new Error('精华版「' + cut.title + '」的区间超出作品时长，请调整剪辑清单');
+}
+
+/** 主片可能在制卡后缩短。每次读取指定版本都重新核对，不静默截短或退回完整版。 */
+export function resolveCut(work: ProjectedWork, cutId: string, timeline = resolveTimeline(work)) {
+  const cut = work.cuts?.find((item) => item.id === cutId);
+  if (!cut) throw new Error('找不到精华版：' + cutId);
+  assertCutBounds(cut, timeline);
+  return cut;
+}
+
+/** 每段保留原时间边界，并以累计整数刻度确定拼接点，禁止逐段取整为帧或秒。 */
+export function cutWindows(cut: WorkCut) {
+  let offsetTick = 0;
+  return cut.segments.map(({ startTick, endTick }) => {
+    const window = { startTick, endTick, offsetTick };
+    offsetTick += endTick - startTick;
+    return window;
+  });
+}
+
+/** 只累计被采用的区间，不含原片空隙。 */
+export function cutDuration(cut: WorkCut) {
+  return cut.segments.reduce((sum, s) => sum + (s.endTick - s.startTick), 0);
+}
+
+/** 清单的新增或更新以制卡时的已有 ID 为准，卡片和导演回执共用同一行说明。 */
+export function describeCut(cut: WorkCut, exists: boolean) {
+  const seconds = Math.floor(cutDuration(cut) / TICKS_PER_SECOND);
+  const time = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+  return `${exists ? '更新' : '新建'}精华版「${cut.title}」：${cut.segments.length} 段，共 ${time}`;
+}

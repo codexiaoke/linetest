@@ -1,4 +1,5 @@
 import type { VideoToolInput } from '@linetest/contracts';
+import { cutDuration } from '@linetest/core';
 import {
   AssetInventory,
   VideoToolSchemas,
@@ -67,6 +68,13 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
     aspectRatio: work.aspectRatio,
     fps: work.fps,
     totalDurationTicks: clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0),
+    cuts: work.cuts?.map((cut) => ({
+      id: cut.id,
+      title: cut.title,
+      segmentCount: cut.segments.length,
+      totalDurationTicks: cutDuration(cut),
+      ...(cut.aspectRatio && { aspectRatio: cut.aspectRatio }),
+    })),
     visualTheme: work.visualTheme,
     ...(work.audioMix && { audioMix: work.audioMix }),
     pronunciationDict: work.pronunciationDict,

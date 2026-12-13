@@ -3,15 +3,21 @@ import {
   TICKS_PER_SECOND,
   type AspectRatio,
   type NarrationPayload,
+  type WorkCut,
   type WorkDocument,
 } from '@linetest/contracts';
-import { resolveTimeline } from '@linetest/core';
+import { cutWindows, resolveTimeline } from '@linetest/core';
 import { paginateSubtitle } from '@linetest/scene-runtime';
 import { safeExportTitle } from './export-path.js';
 import { workPath } from './acp-policy.js';
 import { writeFileAtomic } from './atomic-fs.js';
 
 type Format = 'srt' | 'vtt';
+type SubtitleOptions = {
+  bilingual?: boolean | undefined;
+  aspectRatio?: AspectRatio | undefined;
+  cut?: WorkCut | undefined;
+};
 
 /** 单条已分屏、待格式化落盘的外挂字幕条目。 */
 export interface SubtitleCue {
@@ -40,10 +46,7 @@ function plainSubtitle(text: string) {
 }
 
 /** 复用 `scene-runtime` 分屏纯函数生成外挂字幕条目，确保 SRT/VTT 与画面分屏和双语切分逐屏一致。 */
-export function collectSubtitleCues(
-  work: WorkDocument,
-  options?: { bilingual?: boolean | undefined; aspectRatio?: AspectRatio | undefined },
-): SubtitleCue[] {
+export function collectSubtitleCues(work: WorkDocument, options?: SubtitleOptions): SubtitleCue[] {
   const narrationByClip = new Map<string, NarrationPayload>();
   for (const track of work.tracks.filter((t) => t.kind === 'voice')) {
     for (const clip of track.clips) {
@@ -53,7 +56,7 @@ export function collectSubtitleCues(
       narrationByClip.set(clip.id, payload);
     }
   }
-  const aspectRatio = options?.aspectRatio ?? work.aspectRatio;
+  const aspectRatio = options?.aspectRatio ?? options?.cut?.aspectRatio ?? work.aspectRatio;
   const bilingual = options?.bilingual === true;
   const cues: SubtitleCue[] = [];
   for (const { clipId, range } of resolveTimeline(work)
@@ -80,7 +83,23 @@ export function collectSubtitleCues(
       });
     }
   }
-  return cues;
+  if (!options?.cut) return cues;
+  // 先在原片分屏，后按清单取交集；跨切点的一屏字幕在两段分别出现。
+  return cutWindows(options.cut).flatMap(({ startTick, endTick, offsetTick }) =>
+    cues.flatMap((cue) => {
+      const start = Math.max(cue.startTick, startTick);
+      const end = Math.min(cue.endTick, endTick);
+      return end > start
+        ? [
+            {
+              text: cue.text,
+              startTick: offsetTick + (start - startTick),
+              endTick: offsetTick + (end - startTick),
+            },
+          ]
+        : [];
+    }),
+  );
 }
 
 /** 导出当前采用的人声候选。复用画面分屏规则，仅显式开启双语时附上对应屏副行，极短片段也至少保留一毫秒。 */
@@ -89,7 +108,7 @@ export function exportSubtitles(
   directory: string,
   format: Format,
   outputPath?: string,
-  options?: { bilingual?: boolean | undefined; aspectRatio?: AspectRatio | undefined },
+  options?: SubtitleOptions,
 ) {
   const cues = collectSubtitleCues(work, options).map((cue, index) => {
     const start = Math.round(cue.startTick * (1000 / TICKS_PER_SECOND));

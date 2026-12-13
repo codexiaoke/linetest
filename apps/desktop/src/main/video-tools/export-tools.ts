@@ -1,5 +1,6 @@
 import { basename } from 'node:path';
 import { ExportBranches, type ExportPreset } from '@linetest/contracts';
+import { resolveCut } from '@linetest/core';
 import { runExportPreflight } from '../export-preflight.js';
 import { overlayPreset, planOverlayExport } from '../overlay-export.js';
 import { safeExportTitle } from '../export-path.js';
@@ -31,10 +32,17 @@ export function exportSubtitlesTool(
   input: ReturnType<typeof ExportBranches.subtitles.input.parse>,
 ) {
   const { editor, work } = ctx;
-  const { format, outputPath, bilingual } = input;
-  const target = confinedExportPath(editor.repo.directory, outputPath, work.metadata.title, format);
-  const written = exportSubtitles(work, editor.repo.directory, format, target, { bilingual });
-  const cueCount = collectSubtitleCues(work, { bilingual }).length;
+  const { format, outputPath, bilingual, cutId } = input;
+  const cut = cutId ? resolveCut(work, cutId) : undefined;
+  const target = confinedExportPath(
+    editor.repo.directory,
+    outputPath,
+    work.metadata.title,
+    format,
+    cut?.title,
+  );
+  const written = exportSubtitles(work, editor.repo.directory, format, target, { bilingual, cut });
+  const cueCount = collectSubtitleCues(work, { bilingual, cut }).length;
   return ExportBranches.subtitles.output.parse({
     outputPath: 'exports/' + basename(written),
     format,
@@ -48,16 +56,26 @@ export async function exportVideoTool(
   input: ReturnType<typeof ExportBranches.video.input.parse>,
 ) {
   const { editor, queue, request, services, work } = ctx;
-  const { preset: requestedPreset, outputPath } = input;
+  const { preset: requestedPreset, outputPath, cutId } = input;
   if (!input.layer && input.includeSubtitles !== undefined)
     throw new Error('includeSubtitles 仅适用于包装层导出');
-  const base: ExportPreset = requestedPreset ??
+  if (input.layer && cutId) throw new Error('精华版暂不支持只导出透明包装层');
+  const cut = cutId ? resolveCut(work, cutId) : undefined;
+  const title = cut ? work.metadata.title + '-' + cut.title : work.metadata.title;
+  let base: ExportPreset = requestedPreset ??
     services.defaultExportPreset?.() ?? {
       aspectRatio: work.aspectRatio,
       widthPx: work.aspectRatio === '9:16' ? 1080 : 1920,
       heightPx: work.aspectRatio === '9:16' ? 1920 : 1080,
       fps: work.fps,
       format: 'mp4',
+    };
+  if (!requestedPreset && cut?.aspectRatio && cut.aspectRatio !== base.aspectRatio)
+    base = {
+      ...base,
+      aspectRatio: cut.aspectRatio,
+      widthPx: base.heightPx,
+      heightPx: base.widthPx,
     };
   const preset = input.layer ? overlayPreset(work, base, !!requestedPreset) : base;
   const overlay = input.layer ? planOverlayExport(work, preset, input.includeSubtitles) : undefined;
@@ -85,15 +103,16 @@ export async function exportVideoTool(
         work.metadata.title,
         'mov',
       )
-    : confinedExportPath(editor.repo.directory, outputPath, work.metadata.title, 'mp4');
-  services.saveExportSnapshot?.('导出 ' + work.metadata.title);
+    : confinedExportPath(editor.repo.directory, outputPath, work.metadata.title, 'mp4', cut?.title);
+  services.saveExportSnapshot?.('导出 ' + title);
   const runExport = services.exportWork;
   const job = queue.enqueue(
-    { kind: 'export', title: `导出${overlay ? '包装层' : '成片'} ${work.metadata.title}` },
+    { kind: 'export', title: `导出${overlay ? '包装层' : '成片'} ${title}` },
     (signal, progress, heartbeat) =>
       runExport(work, preset, target, signal, progress, editor.repo.directory, {
         heartbeat,
         ...(overlay && { overlay }),
+        ...(cutId && { cutId }),
       }),
     (path) => path,
     { timeout: { kind: 'stall', ms: EXPORT_STALL_TIMEOUT_MS } },

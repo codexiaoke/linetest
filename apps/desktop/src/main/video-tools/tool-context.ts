@@ -94,6 +94,7 @@ export interface VideoToolServices {
     workDirectory: string,
     options?: {
       overlay?: OverlayExport;
+      cutId?: string;
       clipWindow?: { startFrame: number; endFrame: number; includeAudio?: boolean };
       resolvePreviewAudio?: PreviewAudioResolver;
       stagedSources?: ReadonlyMap<string, string>;
@@ -255,11 +256,14 @@ export function confinedExportPath(
   requested: string | undefined,
   fallbackBase: string,
   ext: string,
+  cutTitle?: string,
 ): string {
   mkdirSync(workPath(directory, 'exports'), { recursive: true });
+  // 分开限长，避免长作品名挤掉精华版后缀，覆盖同名完整版。四字节字符也留足扩展名空间。
+  const suffix = cutTitle ? '-' + [...safeExportTitle(cutTitle)].slice(0, 20).join('') : '';
   const rawName = requested
     ? basename(requested.trim())
-    : `${safeExportTitle(fallbackBase)}.${ext}`;
+    : `${safeExportTitle(fallbackBase)}${suffix}.${ext}`;
   const normalized = extname(rawName).toLowerCase() === `.${ext}` ? rawName : `${rawName}.${ext}`;
   const cleanName = normalized.replace(/[\\/:*?"<>|]+/g, '-').trim();
   if (!cleanName || cleanName === `.${ext}`) throw new Error('导出文件名无效');

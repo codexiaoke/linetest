@@ -406,6 +406,7 @@ export const PreviewBranches = {
       .strictObject({
         aspectRatio: AspectRatioSchema.optional(),
         clipId: IdSchema.optional(),
+        cutId: IdSchema.optional(),
         startSec: z.number().nonnegative().optional(),
         endSec: z.number().positive().optional(),
         cardId: IdSchema.optional(),
@@ -413,6 +414,7 @@ export const PreviewBranches = {
         fps: z.int().min(10).max(30).default(15),
         includeAudio: z.boolean().default(true),
       })
+      .refine((v) => !v.clipId || !v.cutId, '精华版预览请按时间选段，不可同时指定 clipId')
       .refine(
         (v) => v.startSec === undefined || v.endSec === undefined || v.startSec < v.endSec,
         'startSec 必须小于 endSec',
@@ -835,8 +837,15 @@ export const MediaBranches = {
 } as const;
 
 const exportPath = z.string().regex(/^exports\/[^\\/]+$/);
+const singleLine = z
+  .string()
+  .trim()
+  .min(1)
+  .regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u, '请使用单行文本');
+const coverLine = (limit: number) =>
+  singleLine.refine((s) => Array.from(s).length <= limit, '最多 ' + limit + ' 字');
 
-/** 预检作品或导出字幕和视频。各分支共用宿主校验和结果契约。 */
+/** 预检作品或导出成片、字幕、封面和发布文案。各分支共用宿主校验和结果契约。 */
 export const ExportBranches = {
   preflight: {
     input: z.strictObject({
@@ -846,6 +855,7 @@ export const ExportBranches = {
   },
   subtitles: {
     input: z.strictObject({
+      cutId: IdSchema.optional(),
       format: z.enum(['srt', 'vtt']).default('srt'),
       outputPath: z.string().trim().min(1).optional(),
       bilingual: z.boolean().optional(),
@@ -859,6 +869,7 @@ export const ExportBranches = {
   video: {
     input: z.strictObject({
       preset: ExportPresetSchema.optional(),
+      cutId: IdSchema.optional(),
       /** 仅包装层使用透明 ProRes 4444；字幕默认关闭。 */
       layer: z.enum(['overlay']).optional(),
       includeSubtitles: z.boolean().optional(),
@@ -878,6 +889,41 @@ export const ExportBranches = {
         })
         .optional(),
     }),
+  },
+  cover: {
+    input: z
+      .strictObject({
+        atTick: TickSchema.nonnegative().optional(),
+        title: coverLine(16).optional(),
+        subtitle: coverLine(24).optional(),
+        aspectRatios: z
+          .array(AspectRatioSchema)
+          .min(1)
+          .max(2)
+          .refine((a) => new Set(a).size === a.length, '封面画幅不能重复')
+          .default(['16:9', '9:16']),
+      })
+      .refine((v) => v.atTick === undefined || !!v.title, '出图时请填写封面标题'),
+    output: z.union([
+      z.strictObject({
+        candidates: z
+          .array(z.strictObject({ atTick: TickSchema.nonnegative(), reason: IdSchema }))
+          .max(5),
+      }),
+      z.strictObject({ outputPaths: z.array(exportPath).min(1).max(2) }),
+    ]),
+  },
+  publish_text: {
+    input: z.strictObject({
+      title: singleLine,
+      description: z.string().trim().min(1),
+      tags: z.array(singleLine),
+      chapters: z
+        .array(z.strictObject({ atTick: TickSchema.nonnegative(), title: singleLine }))
+        .min(1, '请提供从 00:00 开始的章节'),
+      cutId: IdSchema.optional(),
+    }),
+    output: z.strictObject({ outputPath: exportPath }),
   },
 } as const;
 
@@ -955,6 +1001,17 @@ export const VideoToolSchemas = {
         fps: RationalFpsSchema,
         /** 全片时长取解析后最晚的片段结束刻度，空时间轴为零。 */
         totalDurationTicks: TickSchema.nonnegative(),
+        cuts: z
+          .array(
+            z.strictObject({
+              id: IdSchema,
+              title: IdSchema,
+              segmentCount: z.int().positive(),
+              totalDurationTicks: TickSchema.positive(),
+              aspectRatio: AspectRatioSchema.optional(),
+            }),
+          )
+          .default([]),
         visualTheme: WorkVisualThemeSchema,
         audioMix: WorkAudioMixConfigSchema.optional(),
         pronunciationDict: z.array(PronunciationRuleSchema).default([]),
@@ -1233,11 +1290,15 @@ export const VideoToolSchemas = {
       ExportBranches.preflight.input.safeExtend({ kind: z.literal('preflight') }),
       ExportBranches.subtitles.input.safeExtend({ kind: z.literal('subtitles') }),
       ExportBranches.video.input.safeExtend({ kind: z.literal('video') }),
+      ExportBranches.cover.input.safeExtend({ kind: z.literal('cover') }),
+      ExportBranches.publish_text.input.safeExtend({ kind: z.literal('publish_text') }),
     ]),
     output: z.union([
       ExportBranches.preflight.output,
       ExportBranches.subtitles.output,
       ExportBranches.video.output,
+      ExportBranches.cover.output,
+      ExportBranches.publish_text.output,
     ]),
   },
 } as const;

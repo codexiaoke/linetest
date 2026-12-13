@@ -48,6 +48,7 @@ export function cardChange(before: WorkDocument, after: WorkDocument) {
     assets: changedIds(before.assets, after.assets),
     transitions: changedIds(before.transitions, after.transitions),
     annotations: changedIds(before.annotations, after.annotations),
+    cuts: changedIds(before.cuts ?? [], after.cuts ?? []),
   };
   const fields = settings.filter((key) => !equal(before[key], after[key]));
   const writes = new Set<string>(fields);
@@ -203,6 +204,11 @@ function restoreChange(
     ids.transitions,
   );
   next.assets = restoreItems(before.assets, after.assets, current.assets, ids.assets);
+  if (ids.cuts.size) {
+    const cuts = restoreItems(before.cuts ?? [], after.cuts ?? [], current.cuts ?? [], ids.cuts);
+    if (cuts.length || before.cuts?.length === 0) next.cuts = cuts;
+    else delete next.cuts;
+  }
   if (
     current.tracks.some((t) => t.kind === 'main') &&
     !next.tracks.some((t) => t.kind === 'main')

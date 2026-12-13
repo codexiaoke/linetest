@@ -5,6 +5,8 @@ import type { WorkEditor } from './work-editor.js';
 import { proposeTalkingHeadCutTool } from './video-tools/talking-head-tools.js';
 import { proposeVlogMontageTool } from './video-tools/vlog-montage-tools.js';
 import { proposeAudioPackage } from './video-tools/audio-package.js';
+import { exportCoverTool } from './video-tools/cover-tool.js';
+import { exportPublishTextTool } from './video-tools/publish-tools.js';
 import {
   exportSubtitlesTool,
   exportVideoTool,
@@ -113,6 +115,10 @@ const TOOL_HANDLERS: ToolHandlers = {
         return exportSubtitlesTool(ctx, input);
       case 'video':
         return exportVideoTool(ctx, input);
+      case 'cover':
+        return exportCoverTool(ctx, input);
+      case 'publish_text':
+        return exportPublishTextTool(ctx, input);
     }
   },
 };

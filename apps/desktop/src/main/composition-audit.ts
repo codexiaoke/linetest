@@ -138,10 +138,11 @@ export function compositionAudit(prepared: PreparedWorkScenes, sources: Snapshot
       frame: EvaluatedFrame,
       options: Pick<
         NonNullable<Parameters<typeof inspectFrameLayout>[1]>,
-        'compositionOnly' | 'measure'
+        'compositionOnly' | 'measure' | 'measureTargets'
       > = {},
     ) {
-      if (!enabled) return options.compositionOnly ? [] : inspectFrameLayout(frame);
+      if (!enabled && !options.measureTargets)
+        return options.compositionOnly ? [] : inspectFrameLayout(frame);
       const shots = new Map<string, ShotComposition>();
       for (const { clipId, media } of frame.layers) {
         if (!media) continue;

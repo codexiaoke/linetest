@@ -180,6 +180,18 @@ export function describeCommand(
         tone: 'accent',
         text: `在 ${reviewTime(cmd.atTick)} 把${name}切成两段`,
       };
+    case 'set_cut':
+      return {
+        group: '精华版',
+        text: context?.cutSummary ?? '保存精华版「' + cmd.cut.title + '」',
+        detail: cmd.cut.segments.map(reviewRange).join('、'),
+      };
+    case 'remove_cut':
+      return {
+        group: '精华版',
+        tone: 'remove',
+        text: context?.cutSummary ?? '删除精华版',
+      };
     case 'set_aspect_ratio':
       return {
         group: '画幅',

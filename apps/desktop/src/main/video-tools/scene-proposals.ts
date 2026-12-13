@@ -21,6 +21,7 @@ import { createFileAtomic } from '../atomic-fs.js';
 import { transpileCustomSceneSource } from '../custom-scene-compiler.js';
 import { buildSceneTemplate } from '../scene-templates.js';
 import { auditWorkSceneTemplates } from '../template-versioning.js';
+import { planContainer } from './container-proposal.js';
 import { planHtmlScene } from './html-scene-proposal.js';
 import {
   discardUnownedStagingFiles,
@@ -41,6 +42,7 @@ export async function proposeCustomSceneTool(
   let sceneInput: unknown = input;
   let anchor: AnchorSpec | undefined;
   let anchorStartTick: number | undefined;
+  let container: ReturnType<typeof planContainer> | undefined;
   let resolvedTemplateId: SceneTemplateId | undefined;
   if (isTemplate) {
     const {
@@ -69,7 +71,10 @@ export async function proposeCustomSceneTool(
       // 显式起点保留为作品的基础区间，当前占位按真实词锚求值。
       anchorStartTick = resolved;
     }
-    const { meta, code, defaultProps } = buildSceneTemplate(templateId, customProps);
+    const template = buildSceneTemplate(templateId, customProps);
+    const { meta, code, defaultProps } = template;
+    if ('layout' in template)
+      container = planContainer(ctx, input, template.layout, anchorStartTick);
     resolvedTemplateId = meta.id;
     let resolvedTakeId =
       takeId ?? (clipId ? `template-${meta.id}-${randomUUID().slice(0, 8)}` : 'original');
@@ -82,9 +87,9 @@ export async function proposeCustomSceneTool(
     sceneInput = {
       summary: input.summary,
       clipId,
-      trackId: input.trackId,
+      trackId: clipId ? undefined : (container?.trackId ?? input.trackId),
       clipTitle: input.clipTitle,
-      startTick: input.startTick ?? anchorStartTick,
+      startTick: clipId ? undefined : (input.startTick ?? anchorStartTick ?? container?.startTick),
       supersedesCardId: input.supersedesCardId,
       takeId: resolvedTakeId,
       label: takeLabel ?? meta.label,
@@ -92,16 +97,16 @@ export async function proposeCustomSceneTool(
       code,
       fileName: `${meta.id}-${randomUUID()}.ts`,
       props: defaultProps,
-      ...(clipId ? {} : { durationTicks: durationTicks ?? meta.durationTicks }),
+      ...(clipId
+        ? {}
+        : { durationTicks: durationTicks ?? container?.durationTicks ?? meta.durationTicks }),
     };
   }
   const p = VideoToolSchemas.propose_custom_scene.input.parse(sceneInput);
   if (p.supersedesCardId !== undefined) editor.resolveOpenCard(p.supersedesCardId, 'supersede');
-  const track = p.clipId
-    ? undefined
-    : p.trackId
-      ? work.tracks.find((t) => t.id === p.trackId)
-      : work.tracks.find((t) => t.kind === 'main');
+  const track = container?.addTrack
+    ? { ...container.addTrack, clips: [] }
+    : work.tracks.find((t) => !p.clipId && (p.trackId ? t.id === p.trackId : t.kind === 'main'));
   const isHtml = p.runtime === 'html';
   const clipId = p.clipId ?? randomUUID();
   let targetClip: Clip | undefined;
@@ -133,7 +138,7 @@ export async function proposeCustomSceneTool(
   const startTick =
     p.startTick ?? track?.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0) ?? 0;
   const range = { startTick, endTick: startTick + (p.durationTicks ?? 300_000) };
-  if ((isTemplate || isHtml) && !p.clipId && track) {
+  if ((isTemplate || isHtml) && !p.clipId && track && !container?.addTrack) {
     const start = anchorStartTick ?? startTick;
     editor.assertSceneSlot(
       track.id,
@@ -200,6 +205,7 @@ export async function proposeCustomSceneTool(
       props: p.props,
     };
     const commands: ProposedCommand[] = [];
+    if (container?.addTrack) commands.push({ type: 'add_track', track: container.addTrack });
     if (p.clipId) {
       commands.push(...takeCommands(clipId, p.takeId, p.label, payload));
     } else {
@@ -217,6 +223,7 @@ export async function proposeCustomSceneTool(
         }),
       });
     }
+    if (container) commands.push(...container.commands);
     if (html) commands.push(...html.commands);
     const card = editor.propose(
       EditProposalSchema.parse({ summary: p.summary, commands, stagingScenePaths: [stagingPath] }),

@@ -22,7 +22,7 @@ description: 界面复刻：照截图或描述，用 HTML/CSS 复刻软件或网
 
 ## 3. 写法
 
-用 `propose_custom_scene` 提交，`runtime` 填 `html`。模块导出两个函数：
+用 `propose_custom_scene` 提交，`runtime` 填 `html`，`fileName` 用 `.ts` 后缀（例如 `send-demo.ts`）。模块导出两个函数：
 
 - `renderFrame(ctx)`：纯函数，按时间返回这一帧，返回 `{ html, css, camera, highlights }`（只有 `html` 必填，也可以直接返回 HTML 字符串）。
   - `html`：界面标记。会被点击、要强调、光标要对准的元素加 `data-lt-id="名字"`。
@@ -89,6 +89,6 @@ export function renderFrame(ctx) {
 
 ## 7. 检查
 
-- 用 `preview` 抽这几刻看图：光标出发前、停在按钮上、按下那一下、界面反应后、推近停稳时、拉回全景后。
+- 用 `preview`（带上 `aspectRatio`）抽这几刻看图：光标出发前、停在按钮上、按下那一下、界面反应后、推近停稳时、拉回全景后。
 - 确认光标确实落在按钮上，推近停稳时文字清楚，结果没有被字幕挡住（底部留 18%，竖屏 20%）。
 - 用户要改字或换语言时，只改 `props` 重新提交候选，不改结构。

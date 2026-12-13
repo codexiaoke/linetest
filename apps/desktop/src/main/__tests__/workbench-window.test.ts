@@ -120,6 +120,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     protocol: { handle: protocolHandle, unhandle: protocolUnhandle },
   }));
   const audio = { mimeType: 'audio/wav', bytes: pcm16ToWav(new Uint8Array(4), 8000) };
+  const recognizeVoice = vi.fn(async () => '慢一点');
   const previewSpeechProfile = vi.fn(() => audio);
   const previewAudioPreset = vi.fn(() => audio);
   const handle =
@@ -202,13 +203,18 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
       resolveMediaStream = resolveMediaStream;
       listCaptureWindows = listCaptureWindows;
       readCaptureEvents = readCaptureEvents;
+      recognizeVoice = recognizeVoice;
       previewSpeechProfile = previewSpeechProfile;
       previewAudioPreset = previewAudioPreset;
       close = closeHost;
       broadcast = () => broadcast(initial);
     },
   }));
+  const cleanVoiceRecordings = vi.fn(async () => {});
+  vi.doMock('../voice-input.js', () => ({ cleanVoiceRecordings }));
   await import('../index.js');
+  // 首个窗口要等异常退出残留清理完毕后才创建。
+  if (primary) await vi.waitFor(() => expect(contents.mainFrame.url).not.toBe(''), { interval: 1 });
   return {
     app,
     didQuit,
@@ -230,6 +236,8 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     protocolUnhandle,
     listCaptureWindows,
     readCaptureEvents,
+    recognizeVoice,
+    cleanVoiceRecordings,
     previewSpeechProfile,
     previewAudioPreset,
     exposeInMainWorld,
@@ -258,6 +266,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
 }
 afterEach(() => {
   vi.doUnmock('electron');
+  vi.doUnmock('../voice-input.js');
   vi.doUnmock('../workbench-controller.js');
   vi.resetModules();
   vi.unstubAllEnvs();
@@ -926,4 +935,36 @@ it('素材详情只接受工作台主帧，预加载验证素材 ID 与返回投
   );
   app.emit('before-quit', { preventDefault() {} });
   expect(removeHandler).toHaveBeenCalledWith(channel);
+});
+
+it('语音指令只接收工作台主帧的有效请求，在启动和退出时清理残留', async () => {
+  const {
+    app,
+    contents,
+    handle,
+    exposeInMainWorld,
+    recognizeVoice,
+    cleanVoiceRecordings,
+    removeHandler,
+    didQuit,
+  } = await start(true);
+  expect(cleanVoiceRecordings).toHaveBeenCalledOnce();
+  await import('../../preload/index.js');
+  const bridge = exposeInMainWorld.mock.calls[0]?.[1];
+  const channel = 'workbench:recognize-voice';
+  const handler = handle.mock.calls.find(([name]) => name === channel)?.[1];
+  if (typeof bridge !== 'object' || !bridge.recognizeVoice || !handler)
+    throw Error('缺少语音输入桥');
+  const input = { requestId: 'request', workId: 'work', bytes: new Uint8Array(48) };
+  expect(() =>
+    handler({ sender: contents, senderFrame: { ...contents.mainFrame } }, input),
+  ).toThrow('拒绝');
+  await expect(bridge.recognizeVoice({ ...input, bytes: new Uint8Array(0) })).rejects.toThrow();
+  expect(recognizeVoice).not.toHaveBeenCalled();
+  await expect(bridge.recognizeVoice(input)).resolves.toBe('慢一点');
+  expect(recognizeVoice).toHaveBeenCalledExactlyOnceWith(input);
+  app.quit();
+  expect(removeHandler).toHaveBeenCalledWith(channel);
+  await vi.waitFor(() => expect(didQuit).toHaveBeenCalledOnce());
+  expect(cleanVoiceRecordings).toHaveBeenCalledTimes(2);
 });

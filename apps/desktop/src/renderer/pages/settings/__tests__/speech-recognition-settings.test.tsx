@@ -188,3 +188,13 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
     expect(failHtml).toContain('无法启动本地 MCP 语音服务：spawn missing-bin ENOENT');
   });
 });
+
+it('展示语音指令的服务与临时文件说明，并可独立撤销长期授权', async () => {
+  const { html, send, click } = renderRecognitionTab({
+    voiceCloud: { origin: 'https://voice.example.test', endpointId: 'a'.repeat(64), allowed: true },
+  });
+  expect(html).toContain('https://voice.example.test');
+  expect(html).toContain('本地识别时录音会短暂写入系统临时目录，识别完立即删除');
+  await click('关闭长期授权');
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'revoke_voice_cloud_consent' });
+});

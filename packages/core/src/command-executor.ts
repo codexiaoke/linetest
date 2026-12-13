@@ -8,7 +8,7 @@ import {
 import { locateClip } from './work-lookup.js';
 import { commandLockConflicts } from './command-locks.js';
 import { applyCommandToCopy } from './command-draft.js';
-import type { ProjectedWork } from './timeline-resolver.js';
+import { resolveTimeline, type ProjectedWork } from './timeline-resolver.js';
 
 /** 默认以创作者身份执行，智能体来源仅允许提案契约内的命令。 */
 export interface CommandOptions {
@@ -20,6 +20,7 @@ export function executeProjectedCommand(
   work: ProjectedWork,
   command: WorkCommand,
   options: CommandOptions = {},
+  isLastCommand = true,
 ): ProjectedWork {
   const cmd =
     options.source === 'agent'
@@ -38,6 +39,20 @@ export function executeProjectedCommand(
   }
   if (conflicts.length)
     throw new Error(`编辑触碰定稿锁 ${conflicts.map((c) => c.elementId ?? c.clipId).join('、')}`);
+  // 同批替换可能先删除再补回整段画面，只有最终片尾能用来裁短批注。没有剩余时长时退为片尾单点。
+  if (isLastCommand && draft.annotations.some((note) => note.durationTicks !== undefined)) {
+    const end = resolveTimeline(draft).clips.reduce(
+      (max, clip) => Math.max(max, clip.range.endTick),
+      0,
+    );
+    for (const note of draft.annotations) {
+      if (note.durationTicks === undefined) continue;
+      if (note.atTick >= end) {
+        note.atTick = end;
+        delete note.durationTicks;
+      } else note.durationTicks = Math.min(note.durationTicks, end - note.atTick);
+    }
+  }
   return draft;
 }
 

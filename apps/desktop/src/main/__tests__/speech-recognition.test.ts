@@ -1,5 +1,8 @@
 import {
   existsSync,
+  statSync,
+  mkdirSync,
+  symlinkSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
@@ -8,7 +11,8 @@ import {
 } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, basename, dirname } from 'node:path';
+import { cleanVoiceRecordings, withVoiceWav } from '../voice-input.js';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SpeechRecognitionConfig } from '@linetest/contracts';
@@ -1128,3 +1132,185 @@ it.skipIf(!resolveTestFfmpegPath()).each(['close_work', 'exit'] as const)(
     });
   },
 );
+
+describe('对导演说话', () => {
+  it.each(['ok', 'is_error', 'cancel', 'close', 'timeout'] as const)(
+    '本地优先，%s 后清理录音且不在作品中新增素材',
+    async (mode) => {
+      const pluginFetch = vi.fn<typeof fetch>();
+      await withMediaWork(
+        async (host, _directory, root) => {
+          const logFile = join(root, 'voice.jsonl');
+          const script = writeFakeAsrMcpServer(root, {
+            mode: mode === 'ok' || mode === 'is_error' ? mode : 'slow',
+            logFile,
+          });
+          await host.dispatch({
+            type: 'save_speech_recognition',
+            config: { driver: 'mcp', command: process.execPath, args: JSON.stringify(script) },
+          });
+          if (mode !== 'ok')
+            await host.dispatch({
+              type: 'configure_plugin',
+              pluginId: OPENAI_SPEECH_PLUGIN_ID,
+              enabled: true,
+              settings: { apiKey: 'synthetic' },
+            });
+          const before = currentWork(host);
+          const requestId = 'voice-1';
+          const pending = host.recognizeVoice({
+            requestId,
+            workId: before.metadata.id,
+            bytes: make16kMonoWav(),
+          });
+          let path: string;
+          if (mode === 'ok') await expect(pending).resolves.toBe('你好世界');
+          else if (mode === 'is_error') await expect(pending).rejects.toThrow('模型文件不存在');
+          else if (mode === 'timeout') await expect(pending).rejects.toThrow(/超时/);
+          else {
+            const rejected = expect(pending).rejects.toThrow(/取消/);
+            await vi.waitFor(() => expect(readJsonLines(logFile)).toHaveLength(1), {
+              timeout: 5000,
+            });
+            const call = readJsonLines(logFile)[0];
+            path = String((call?.args as Record<string, unknown>).audio_path);
+            if (process.platform !== 'win32') {
+              expect(statSync(path).mode & 0o777).toBe(0o600);
+              expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+            }
+            if (mode === 'close') await host.close();
+            else await host.dispatch({ type: 'cancel_voice_input', requestId });
+            await rejected;
+          }
+          const entry = readJsonLines(logFile)[0];
+          path = String((entry?.args as Record<string, unknown>).audio_path);
+          expect(basename(path)).toMatch(/^[a-f\d-]{36}\.wav$/);
+          expect(existsSync(dirname(path))).toBe(false);
+          expect(pluginFetch).not.toHaveBeenCalled();
+          if (mode !== 'close') expect(currentWork(host)).toEqual(before);
+        },
+        { pluginFetch, ...(mode === 'timeout' && { speechRecognition: { minTimeoutMs: 400 } }) },
+      );
+    },
+  );
+
+  it('清理异常退出的临时录音，不进入链接或其他配置的目录', async () => {
+    const root = makeTempDir();
+    const configDir = join(root, 'config');
+    let residual = '';
+    await withVoiceWav(configDir, make16kMonoWav(), new AbortController().signal, async (file) => {
+      residual = join(root, basename(dirname(file)));
+      mkdirSync(residual);
+      writeFileSync(join(residual, 'remnant.wav'), make16kMonoWav());
+    });
+    const external = join(root, 'keep');
+    mkdirSync(external);
+    writeFileSync(join(external, 'keep.wav'), make16kMonoWav());
+    symlinkSync(external, residual.slice(0, -6) + '123456', 'junction');
+    await cleanVoiceRecordings(join(root, 'other'), root);
+    expect(existsSync(residual)).toBe(true);
+    await cleanVoiceRecordings(configDir, root);
+    expect(existsSync(residual)).toBe(false);
+    expect(existsSync(join(external, 'keep.wav'))).toBe(true);
+  });
+
+  it('未配置时拒绝，云端仅授权当前端点，单次与长期授权独立于素材识别', async () => {
+    const pluginFetch = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () =>
+        Response.json({ words: [{ word: '慢一点', start: 0, end: 1 }] }),
+      );
+    await withMediaWork(
+      async (host, _directory, root) => {
+        const config = new AppConfigStore(join(root, 'config'));
+        const request = {
+          workId: currentWork(host).metadata.id,
+          requestId: 'voice',
+          bytes: make16kMonoWav(),
+        };
+        await expect(host.recognizeVoice(request)).rejects.toThrow('配置语音识别');
+        const configure = (baseUrl: string) =>
+          host.dispatch({
+            type: 'configure_plugin',
+            pluginId: OPENAI_SPEECH_PLUGIN_ID,
+            enabled: true,
+            settings: { apiKey: 'never-show', baseUrl },
+          });
+        await configure('https://speech.example.test/v1');
+        const cloud = host.getSnapshot().speechRecognition.voiceCloud;
+        expect(cloud).toMatchObject({ origin: 'https://speech.example.test', allowed: false });
+        const endpointId = cloud?.endpointId;
+        const call = (consent?: 'once' | 'always') =>
+          host.recognizeVoice({ ...request, cloud: { endpointId, consent } });
+        await expect(call()).rejects.toThrow('请先允许');
+        await expect(
+          host.recognizeVoice({
+            ...request,
+            bytes: make16kMonoWav(61),
+            cloud: { endpointId, consent: 'always' },
+          }),
+        ).rejects.toThrow('时长');
+        expect(pluginFetch).not.toHaveBeenCalled();
+        await expect(call('once')).resolves.toBe('慢一点');
+        expect(config.read().voiceCloudConsent).toBeUndefined();
+        await expect(call()).rejects.toThrow('请先允许');
+        await expect(call('always')).resolves.toBe('慢一点');
+        expect(config.read().voiceCloudConsent).toBe(endpointId);
+        expect(config.read().speechRecognition).toEqual({ driver: 'openai_plugin' });
+        const reopened = new WorkbenchHostController({ config, pluginFetch });
+        try {
+          expect(reopened.getSnapshot().speechRecognition.voiceCloud?.allowed).toBe(true);
+        } finally {
+          await reopened.close();
+        }
+        await expect(call()).resolves.toBe('慢一点');
+        await host.dispatch({ type: 'revoke_voice_cloud_consent' });
+        expect(config.read().voiceCloudConsent).toBeUndefined();
+        await expect(call()).rejects.toThrow('请先允许');
+        await call('always');
+        await configure('https://speech.example.test/v2');
+        expect(host.getSnapshot().speechRecognition.voiceCloud?.allowed).toBe(false);
+        await expect(call('once')).rejects.toThrow('更换');
+        await configure('https://speech.example.test/v1?key=never-show');
+        expect(host.getSnapshot().speechRecognition.voiceCloud).toBeUndefined();
+        expect(pluginFetch).toHaveBeenCalledTimes(4);
+        expect(pluginFetch.mock.calls[0]?.[0]).toBe(
+          'https://speech.example.test/v1/audio/transcriptions',
+        );
+        expect(currentWork(host).assets).toEqual([]);
+      },
+      { pluginFetch },
+    );
+  });
+
+  it.each([301, 302, 303, 307, 308])('云端识别不向 %i 重定向地址转发音频', async (status) => {
+    const pluginFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        new Response(null, { status, headers: { location: 'https://example.test/other' } }),
+      );
+    const plugins = new PluginHost(
+      {
+        [OPENAI_SPEECH_PLUGIN_ID]: {
+          enabled: true,
+          settings: { baseUrl: 'https://example.test/v1' },
+        },
+      },
+      pluginFetch,
+    );
+    try {
+      await expect(
+        plugins.alignAudio(
+          { kind: 'audio', filename: 'voice.wav', bytes: make16kMonoWav() },
+          new AbortController().signal,
+        ),
+      ).rejects.toThrow('识别服务返回重定向，已拒绝转发录音');
+      expect(pluginFetch).toHaveBeenCalledExactlyOnceWith(
+        'https://example.test/v1/audio/transcriptions',
+        expect.objectContaining({ redirect: 'manual' }),
+      );
+    } finally {
+      plugins.dispose();
+    }
+  });
+});

@@ -307,6 +307,8 @@ export const AppConfigSchema = z.strictObject({
   activeSpeechProfileId: IdSchema.nullable().default(null),
   /** 语音识别配置；缺省沿用插件页 OpenAI 兼容识别，保证老配置无需迁移。 */
   speechRecognition: SpeechRecognitionConfigSchema.default(DEFAULT_SPEECH_RECOGNITION_CONFIG),
+  /** 仅对导演语音指令长期同意的识别端点指纹，素材转写仍须逐一确认。 */
+  voiceCloudConsent: z.hash('sha256').optional(),
   defaultExportPreset: ExportPresetSchema.default((): ExportPreset => ({
     aspectRatio: '16:9',
     widthPx: 1920,

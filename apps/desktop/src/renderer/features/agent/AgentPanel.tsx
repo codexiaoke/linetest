@@ -3,11 +3,15 @@ import { BUILTIN_DISCLOSURE } from './BuiltinDirectorSettings';
 import { Button, Icon, TextArea } from '../../shared/ui';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { useDirectorComposer } from './useDirectorComposer';
+import { VoiceButton, VoiceStatus, VoiceNoteChip } from './VoiceInput';
+import { useVoiceInput } from './useVoiceInput';
 import { ReferenceChips } from './ReferenceChips';
 import {
   MAX_PROMPT_REFERENCES,
   type CanvasSelectionContext,
   type PromptReference,
+  type VoiceNoteTarget,
+  promptReferenceKey,
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import {
@@ -111,6 +115,7 @@ interface Props {
   selection: CanvasSelectionContext | undefined;
   clearSelection: () => void;
   capturing?: boolean;
+  pauseForVoice?: () => boolean;
   frame: number;
 }
 
@@ -146,6 +151,7 @@ function ConversationPanel({
   clearSelection,
   frame,
   capturing = false,
+  pauseForVoice,
 }: Props) {
   const [draft, setDraft] = useState(''),
     [sending, setSending] = useState(false);
@@ -296,10 +302,33 @@ function ConversationPanel({
     }
   }, [focusRequest, composer]);
   const showSuggestions = view.status === 'base' && !busy && !pendingCards.length;
-  const tooMany = (composer?.references.length ?? 0) > MAX_PROMPT_REFERENCES;
+  const [voiceNote, setVoiceNote] = useState<VoiceNoteTarget>();
+  const workId = view.status === 'empty' ? undefined : view.work.metadata.id;
+  const voice = useVoiceInput(
+    workId,
+    snapshot.speechRecognition,
+    () => {
+      if (!workId) return;
+      const playing = pauseForVoice?.();
+      if (selection?.region)
+        return { workId, frameIndex: selection.frameIndex, region: selection.region };
+      const selected = composer?.references.find(
+        (ref) => ref.kind === 'range' && composer.selectedKeys.has(promptReferenceKey(ref)),
+      );
+      if (selected?.kind === 'range') return { workId, range: selected.range };
+      if (playing) return { workId, frameIndex: frame };
+    },
+    (text, target) => {
+      setDraft((current) => (current.trim() ? current + '\n' + text : text));
+      if (target) setVoiceNote(target);
+      composerInput.current?.focus();
+    },
+  );
+  const tooMany = (composer?.references.length ?? 0) + (voiceNote ? 1 : 0) > MAX_PROMPT_REFERENCES;
   const workPlaceholder = busy ? '导演在工作，可以先写下一句…' : '描述想做的视频，或框选画面提问…';
   const canSend =
     !tooMany &&
+    !voice.busy &&
     !missingKey &&
     !needsDisclosure &&
     !busy &&
@@ -329,6 +358,7 @@ function ConversationPanel({
     const text = formatDirectorPrompt(rawText);
     if (
       (fromDraft && tooMany) ||
+      voice.busy ||
       missingKey ||
       needsDisclosure ||
       !text ||
@@ -347,6 +377,8 @@ function ConversationPanel({
       const references = fromDraft ? composer?.references : assets;
       if (fromDraft) {
         setDraft('');
+        setVoiceNote(undefined);
+        voice.cancel();
         composer?.sent();
         if (ctx) clearSelection();
       }
@@ -354,10 +386,12 @@ function ConversationPanel({
         type: 'send_prompt',
         text,
         ...(ctx ? { selection: ctx } : {}),
+        ...(fromDraft && voiceNote && { voiceNote }),
         ...(references?.length ? { references } : {}),
       });
       if (!sent && fromDraft && (await promptWasRejected(snapshot))) {
         setDraft((current) => current || rawText);
+        if (voiceNote && !composerInput.current?.value) setVoiceNote(voiceNote);
       }
     } finally {
       submittingRef.current = false;
@@ -566,6 +600,7 @@ function ConversationPanel({
                             title="填入输入框继续编辑"
                             onClick={() => {
                               setDraft(userText);
+                              setVoiceNote(undefined);
                               composerInput.current?.focus();
                             }}
                           >
@@ -653,6 +688,7 @@ function ConversationPanel({
             <DirectorStart
               startDraft={(text) => {
                 setDraft(text);
+                setVoiceNote(undefined);
                 composerInput.current?.focus();
               }}
               submit={(prompt, references) => void submitPrompt(prompt, 'shortcut', references)}
@@ -761,7 +797,10 @@ function ConversationPanel({
                     className={s.contextClose}
                     aria-label="移除画布上下文"
                     title="移除画布上下文"
-                    onClick={clearSelection}
+                    onClick={() => {
+                      if (voiceNote && 'region' in voiceNote) setVoiceNote(undefined);
+                      clearSelection();
+                    }}
                   >
                     <Icon icon={Cancel01Icon} size={11} />
                   </Button>
@@ -773,7 +812,22 @@ function ConversationPanel({
               <ReferenceChips
                 references={composer.references}
                 selectedKeys={composer.selectedKeys}
-                remove={composer.remove}
+                remove={(key) => {
+                  if (
+                    voiceNote &&
+                    'range' in voiceNote &&
+                    key === promptReferenceKey({ kind: 'range', range: voiceNote.range })
+                  )
+                    setVoiceNote(undefined);
+                  composer.remove(key);
+                }}
+              />
+            )}
+            {voiceNote && view.status !== 'empty' && (
+              <VoiceNoteChip
+                target={voiceNote}
+                fps={view.work.fps}
+                remove={() => setVoiceNote(undefined)}
               />
             )}
             {tooMany && (
@@ -787,9 +841,17 @@ function ConversationPanel({
               placeholder={view.status === 'empty' ? '打开或新建作品后即可提问…' : workPlaceholder}
               value={draft}
               disabled={view.status === 'empty'}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (!e.target.value.trim()) setVoiceNote(undefined);
+              }}
+              onKeyUp={(e) => {
+                if (e.key === ' ') voice.release('keyboard');
+              }}
+              onBlur={() => voice.release('keyboard', true)}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
+                if (!e.currentTarget.value && !capturing) voice.keyDown(e);
                 if (
                   (e.key === 'Enter' && !e.shiftKey) ||
                   ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
@@ -800,6 +862,7 @@ function ConversationPanel({
               }}
             />
 
+            <VoiceStatus voice={voice} />
             <div className={s.composerFooter}>
               <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
               <div className={s.footerActions}>
@@ -812,6 +875,7 @@ function ConversationPanel({
                   configOptions={configOptions}
                   send={send}
                 />
+                <VoiceButton voice={voice} disabled={!workId || capturing} />
                 {busy ? (
                   <Button
                     type="button"

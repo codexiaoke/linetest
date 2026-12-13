@@ -95,7 +95,11 @@ export const coreDomain: WorkDomainPort = {
   create: createEmptyWork,
   resolve: resolveTimeline,
   apply(work, commands, options) {
-    return commands.reduce((draft, cmd) => executeProjectedCommand(draft, cmd, options), work);
+    return commands.reduce(
+      (draft, cmd, index) =>
+        executeProjectedCommand(draft, cmd, options, index === commands.length - 1),
+      work,
+    );
   },
   propose(work, proposal) {
     return createModificationCard(work, randomUUID(), proposal);

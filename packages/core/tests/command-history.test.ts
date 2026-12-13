@@ -485,3 +485,38 @@ it.each([undefined, { startTick: 20, endTick: 100 }])(
     }
   },
 );
+
+it('时间段批注拆分和平移后保留时长，剪短片尾时截短或退为单点', () => {
+  const doc = work(track('main', 'main', clip('a')));
+  const note = {
+    id: 'note',
+    atTick: 50,
+    durationTicks: 40,
+    text: '放慢',
+    status: 'open' as const,
+    clipId: 'a',
+  };
+  const marked = executeWorkCommand(doc, { type: 'add_annotation', annotation: note });
+  const split = executeWorkCommand(marked, {
+    type: 'split_clip',
+    clipId: 'a',
+    newClipId: 'right',
+    atTick: 40,
+  });
+  const right = { ...note, clipId: 'right' };
+  expect(split.annotations).toEqual([right]);
+  const moved = executeWorkCommand(split, {
+    type: 'update_annotation',
+    annotation: { ...right, atTick: 55 },
+  });
+  expect(moved.annotations).toEqual([{ ...right, atTick: 55 }]);
+  const trimmed = executeWorkCommand(moved, {
+    type: 'trim_clip',
+    clipId: 'right',
+    range: { startTick: 40, endTick: 70 },
+  });
+  expect(trimmed.annotations).toEqual([{ ...right, atTick: 55, durationTicks: 15 }]);
+  const removed = executeWorkCommand(trimmed, { type: 'remove_clip', clipId: 'right' });
+  expect(removed.annotations).toEqual([{ id: 'note', atTick: 40, text: '放慢', status: 'open' }]);
+  expect(marked.annotations).toEqual([note]);
+});

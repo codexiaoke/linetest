@@ -15,6 +15,7 @@ import {
   SafeExternalUrlSchema,
   SafeHttpsUrlSchema,
   SfxPresetIdSchema,
+  VoiceInputSchema,
   WorkbenchSnapshotSchema,
   WorkDocumentSchema,
   type AgentChannelAvailability,
@@ -89,6 +90,7 @@ import { saveRecordedVoiceClip } from './work-inserts.js';
 import { videoTool } from './video-tools.js';
 import { chooseRequestFiles, requestFromUser, respondToUserRequest } from './user-requests.js';
 import { workInterruptionReasons } from './work-interruption.js';
+import { prepareVoiceInput } from './voice-input.js';
 import { WorkEditor } from './work-editor.js';
 import { WorkRepository } from './work-repository.js';
 import { MacCaptureHost } from './mac-capture-host.js';
@@ -230,6 +232,7 @@ const APP_REQUEST_TYPES = [
   'set_active_speech_profile',
   'save_speech_recognition',
   'test_speech_recognition',
+  'revoke_voice_cloud_consent',
   'create_course_episode',
   'save_course_style_template',
   'scan_course_provenance',
@@ -264,6 +267,8 @@ export class WorkbenchHostController {
   private skillsState: DirectorSkillsState;
   readonly pluginHost: PluginHost;
   private readonly speechRecognition: SpeechRecognitionService;
+  private voiceInput:
+    { requestId: string; cancel: AbortController; pending: Promise<unknown> } | undefined;
   private preferences: AppConfig;
   private readonly listeners = new Set<(snapshot: WorkbenchSnapshot) => void>();
   private readonly presetAudio = new Map<string, { mimeType: 'audio/wav'; bytes: Uint8Array }>();
@@ -545,7 +550,11 @@ export class WorkbenchHostController {
       log: editor.log,
       referenceSource: () => {
         if (this.current?.editor !== editor) throw new Error('作品已关闭');
-        return { ...editor.view(), analysis: this.current.analysis };
+        return {
+          ...editor.view(),
+          analysis: this.current.analysis,
+          addAnnotation: (annotation) => editor.command({ type: 'add_annotation', annotation }),
+        };
       },
       skills: this.skills,
       policy: new AcpPolicy(
@@ -664,6 +673,7 @@ export class WorkbenchHostController {
     try {
       current.mediaSession.clearAllProxyTransientRetryTimers();
       current.media.abort();
+      if (this.voiceInput) await Promise.allSettled([this.voiceInput.pending]);
       current.queue.close();
       await current.analysis.settled();
       try {
@@ -1166,6 +1176,45 @@ export class WorkbenchHostController {
     if (!opened || this.closed) return;
     return opened.mediaSession.reportProxyDecodeFailure(assetId, sourceSha256);
   }
+  /** 语音指令不入库。核对端点、原子保存授权与发起请求之间不挂起，避免换服务后错发。 */
+  async recognizeVoice(raw: unknown) {
+    const input = VoiceInputSchema.parse(raw);
+    const current = this.current;
+    if (!current || this.closed || current.editor.repo.work.metadata.id !== input.workId)
+      throw new Error('作品已切换，请重新录音');
+    if (this.voiceInput) throw new Error('正在识别上一段语音');
+    const audio = prepareVoiceInput(input, this.speechRecognition);
+    if (input.cloud?.consent === 'always') {
+      this.writeConfig({ ...this.preferences, voiceCloudConsent: input.cloud.endpointId });
+      this.broadcast();
+    }
+    const cancel = new AbortController();
+    const signal = AbortSignal.any([
+      cancel.signal,
+      current.media.signal,
+      AbortSignal.timeout(300_000),
+    ]);
+    const pending = this.speechRecognition.transcribe(
+      { kind: 'voice', configDir: this.config.configDir, ...audio },
+      {},
+      signal,
+    );
+    this.voiceInput = { requestId: input.requestId, cancel, pending };
+    try {
+      const result = await pending;
+      signal.throwIfAborted();
+      const text = result.segments
+        .map((segment) => segment.text)
+        .join(' ')
+        .replace(/(?<=\p{Script=Han}) (?=\p{Script=Han})/gu, '')
+        .trim();
+      if (!text) throw new Error('没有识别到语音');
+      return text;
+    } finally {
+      this.voiceInput = undefined;
+    }
+  }
+
   /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节。 */
   async previewSpeechProfile(rawProfileId: unknown, rawSampleText?: unknown) {
     if (this.closed) throw new Error('工作台已关闭');
@@ -1424,7 +1473,16 @@ export class WorkbenchHostController {
       .map((t) => t.name)
       .join(',');
     const nextPlugins = this.pluginHost.mergeSettings(req.pluginId, req.enabled, req.settings);
-    this.writeConfig({ ...this.preferences, plugins: nextPlugins });
+    const next = { ...this.preferences, plugins: nextPlugins };
+    if (req.pluginId === OPENAI_SPEECH_PLUGIN_ID) {
+      const previous = this.preferences.plugins[req.pluginId];
+      if (
+        !req.enabled ||
+        previous?.settings.baseUrl !== nextPlugins[req.pluginId]?.settings.baseUrl
+      )
+        delete next.voiceCloudConsent;
+    }
+    this.writeConfig(next);
     this.pluginHost.reload(nextPlugins);
     if (
       req.pluginId === OPENAI_SPEECH_PLUGIN_ID &&
@@ -1602,6 +1660,13 @@ export class WorkbenchHostController {
           this.speechRecognition.onConfigChanged();
           this.current?.analysis.configChanged();
         }
+        this.broadcast();
+        return;
+      }
+      case 'revoke_voice_cloud_consent': {
+        const next = { ...this.preferences };
+        delete next.voiceCloudConsent;
+        this.writeConfig(next);
         this.broadcast();
         return;
       }
@@ -1820,7 +1885,7 @@ export class WorkbenchHostController {
       case 'send_prompt':
         if (editor.log.state.connection.status === 'failed')
           current.acp = this.makeHost(editor, queue);
-        return current.acp.prompt(req.text, req.selection, req.references);
+        return current.acp.prompt(req.text, req.selection, req.references, req.voiceNote);
       case 'permission_response':
         return current.acp.respondPermission(req.requestId, req.optionId);
       case 'user_request_response':
@@ -1901,6 +1966,9 @@ export class WorkbenchHostController {
         return this.sequence(() => this.switchConversation(req));
       case 'configure_plugin':
         return this.sequence(() => this.configurePlugin(req));
+      case 'cancel_voice_input':
+        if (this.voiceInput?.requestId === req.requestId) this.voiceInput.cancel.abort();
+        return;
       case 'cancel_prompt':
         await this.current?.acp.cancelPrompt();
         return;

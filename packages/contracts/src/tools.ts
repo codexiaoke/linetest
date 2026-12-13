@@ -1066,7 +1066,15 @@ export const VideoToolSchemas = {
           .optional(),
         /** 只公开按时间排列的前 50 条待办，圈选区域由宿主在更新时保留。 */
         annotations: z
-          .array(WorkAnnotationSchema.pick({ id: true, atTick: true, clipId: true, text: true }))
+          .array(
+            WorkAnnotationSchema.pick({
+              id: true,
+              atTick: true,
+              durationTicks: true,
+              clipId: true,
+              text: true,
+            }),
+          )
           .max(50)
           .optional(),
         annotationsTruncated: z.literal(true).optional(),

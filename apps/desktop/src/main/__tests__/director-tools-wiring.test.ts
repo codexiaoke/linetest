@@ -448,7 +448,7 @@ it('大纲只按时间返回前 50 条未处理批注，接受修改卡后保留
     id: 'note-' + i,
     atTick: i + 1,
     text: '核对 ' + i,
-    ...(i === 0 && { clipId: 'voice' }),
+    ...(i === 0 && { clipId: 'voice', durationTicks: 30_000 }),
   }));
   await f.command([
     {
@@ -466,7 +466,13 @@ it('大纲只按时间返回前 50 条未处理批注，接受修改卡后保留
   const first = outline.annotations?.[0];
   assert(first);
   const before = f.manifest();
-  const resolved = { ...first, status: 'resolved' };
+  const resolved = {
+    id: first.id,
+    atTick: first.atTick,
+    clipId: first.clipId,
+    text: first.text,
+    status: 'resolved',
+  };
   const { card } = await f.call('propose_timeline_edit', {
     summary: '标记已处理',
     commands: [{ type: 'update_annotation', annotation: resolved }],
@@ -474,7 +480,7 @@ it('大纲只按时间返回前 50 条未处理批注，接受修改卡后保留
   expect(card.status).toBe('pending');
   expect(f.manifest()).toBe(before);
   await f.review(card.cardId, 'accept');
-  expect(f.work().annotations).toContainEqual({ ...resolved, region });
+  expect(f.work().annotations).toContainEqual({ ...resolved, region, durationTicks: 30_000 });
   const after = await f.call('get_work_outline', { includeAssets: true });
   expect(after.annotations).toEqual(notes.slice(1));
   expect(after.annotationsTruncated).toBeUndefined();

@@ -722,6 +722,8 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   }),
   /** 测试当前语音识别配置连通性（本地 MCP 仅检查 tools/list 与 audio_path，不实际识别）。 */
   z.strictObject({ type: z.literal('test_speech_recognition') }),
+  z.strictObject({ type: z.literal('revoke_voice_cloud_consent') }),
+  z.strictObject({ type: z.literal('cancel_voice_input'), requestId: IdSchema }),
   /** 录音请求携带 WAV 数据和作品绝对起点，素材归档与自动对齐由主进程处理。 */
   z.strictObject({
     type: z.literal('save_recorded_voice'),
@@ -775,6 +777,17 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
     type: z.literal('send_prompt'),
     text: z.string(),
     selection: CanvasSelectionContextSchema.optional(),
+    /** 仅边看边说提交位置；正文取发送时的指令，由宿主生成待办批注和引用。 */
+    voiceNote: z
+      .union([
+        z.strictObject({
+          workId: IdSchema,
+          frameIndex: FrameIndexSchema,
+          region: CanvasSelectionContextSchema.shape.region,
+        }),
+        z.strictObject({ workId: IdSchema, range: TickRangeSchema }),
+      ])
+      .optional(),
     references: z.array(PromptReferenceSchema).max(MAX_PROMPT_REFERENCES).optional(),
   }),
   z.strictObject({ type: z.literal('cancel_prompt') }),
@@ -877,6 +890,36 @@ export type DesktopRequest =
           | 'set_desktop_prefs';
       }
     >;
+/** 待发送的审片意见只冻结位置，不提前写入批注。 */
+export type VoiceNoteTarget = NonNullable<
+  Extract<DesktopRequest, { type: 'send_prompt' }>['voiceNote']
+>;
+
+/** 语音指令在采集端固定为 16 kHz 单声道 PCM16，最多一分钟。 */
+export const VOICE_INPUT_SECONDS = 60;
+export const VOICE_INPUT_SAMPLE_RATE = 16_000;
+/** 仅传本次录音与所确认的端点，服务地址、认证信息由宿主读取。 */
+export const VoiceInputSchema = z.strictObject({
+  requestId: IdSchema,
+  workId: IdSchema,
+  bytes: z
+    .instanceof(Uint8Array)
+    .refine(
+      (bytes) =>
+        bytes.byteLength > 44 &&
+        bytes.byteLength <= 44 + 2 * VOICE_INPUT_SAMPLE_RATE * VOICE_INPUT_SECONDS,
+      '录音为空或超过时长上限',
+    ),
+  cloud: z
+    .strictObject({
+      endpointId: z.hash('sha256'),
+      consent: z.enum(['once', 'always']).optional(),
+    })
+    .optional(),
+});
+/** 识别请求与时间轴、素材入库分离。 */
+export type VoiceInput = z.infer<typeof VoiceInputSchema>;
+
 /** 预加载层只暴露结构化请求与只读订阅；调用方卸载时须调用订阅返回的清理函数。 */
 export interface DesktopBridgeApi {
   /** 设置页单次读取随包模型目录；随包文件缺失或损坏时返回 null。 */
@@ -904,6 +947,8 @@ export interface DesktopBridgeApi {
   readCustomSceneSource?(scenePath: string): Promise<string>;
   /** 导出前执行素材完整性、授权状态、自定义画面与关键帧排版预检。 */
   preflightExport?(aspectRatios?: AspectRatio[]): Promise<ExportPreflight>;
+  /** 语音指令识别只返回转写正文，不发送对话。 */
+  recognizeVoice?(input: VoiceInput): Promise<string>;
   /** 试听指定本机语音配置档的一句示例音频，仅返回 WAV 字节，不泄露任何凭据。 */
   previewSpeechProfile?(
     profileId: string,

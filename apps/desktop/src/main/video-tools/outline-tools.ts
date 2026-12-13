@@ -101,9 +101,10 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
     pendingCardCount,
     ...(planCards.length && { planCards }),
     ...(annotations.length > 0 && {
-      annotations: annotations.slice(0, 50).map(({ id, atTick, clipId, text }) => ({
+      annotations: annotations.slice(0, 50).map(({ id, atTick, durationTicks, clipId, text }) => ({
         id,
         atTick,
+        durationTicks,
         clipId,
         text,
       })),

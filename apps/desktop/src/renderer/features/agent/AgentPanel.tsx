@@ -29,13 +29,12 @@ import { ChatMarkdown } from './ChatMarkdown';
 import { AgentModelPicker } from './AgentModelPicker';
 import { AgentPermissionPicker } from './AgentPermissionPicker';
 import { AgentSettingsView } from './AgentSettingsView';
-import { DirectorStart, DirectorStylePicker, DirectorSuggestions } from './DirectorActions';
+import { DirectorStart, DirectorSuggestions } from './DirectorActions';
 import {
   displayDirectorPrompt,
   formatDirectorPrompt,
   getDirectorSuggestions,
   isDirectorWorkEmpty,
-  type DirectorStylePreset,
 } from './director-presets';
 import { SettledModificationsGroup } from './ModificationCardView';
 import { ModificationReviewBar } from './ModificationReviewBar';
@@ -150,7 +149,6 @@ function ConversationPanel({
     [sending, setSending] = useState(false);
   const submittingRef = useRef(false);
   const [batchAccepting, setBatchAccepting] = useState(false);
-  const [directorStyle, setDirectorStyle] = useState<DirectorStylePreset>();
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const permissionButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null),
@@ -322,7 +320,7 @@ function ConversationPanel({
     assets?: PromptReference[],
   ) {
     const fromDraft = source === 'draft';
-    const text = formatDirectorPrompt(rawText, directorStyle);
+    const text = formatDirectorPrompt(rawText);
     if (
       (fromDraft && tooMany) ||
       missingKey ||
@@ -788,7 +786,6 @@ function ConversationPanel({
             />
 
             <div className={s.composerFooter}>
-              <DirectorStylePicker style={directorStyle} selectStyle={setDirectorStyle} />
               <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
               <div className={s.footerActions}>
                 <AgentModelPicker

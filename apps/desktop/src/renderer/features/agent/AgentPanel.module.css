@@ -511,33 +511,6 @@
   padding-top: 2px;
   container: composer / inline-size;
 }
-.stylePicker {
-  /* 保留“风格：自动”的完整宽度，长预设给权限、模型和发送按钮让位。 */
-  flex: none;
-  max-width: clamp(84px, 100cqi - 190px, 120px);
-}
-.stylePicker > button[data-variant] {
-  height: 22px;
-  padding-inline: 5px;
-  border-radius: 6px;
-  border-color: transparent;
-  background: transparent;
-  color: var(--ui-muted);
-  font-size: 11px;
-  font-weight: 500;
-  gap: 5px;
-}
-.stylePicker > button:hover:enabled,
-.stylePicker > button[aria-expanded='true'] {
-  background: var(--ui-hover);
-  color: var(--ui-text);
-  border-color: var(--ui-line);
-}
-.stylePicker > button:not([data-value='']) {
-  background: var(--ui-tint);
-  color: var(--ui-accent);
-  border-color: var(--ui-accent-border);
-}
 .footerActions {
   display: flex;
   align-items: center;

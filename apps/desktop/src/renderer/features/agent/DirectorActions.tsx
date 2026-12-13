@@ -1,12 +1,8 @@
 import { useState } from 'react';
 import { ArrowDown01Icon, ArrowRight01Icon, SparklesIcon } from '@hugeicons/core-free-icons';
 import type { AssetRecord, PromptReference, WorkbenchSnapshot } from '@linetest/contracts';
-import { Button, Icon, Select } from '../../shared/ui';
-import {
-  DIRECTOR_STYLE_PRESETS,
-  getAssetSuggestions,
-  type DirectorStylePreset,
-} from './director-presets';
+import { Button, Icon } from '../../shared/ui';
+import { getAssetSuggestions } from './director-presets';
 import s from './AgentPanel.module.css';
 
 const DIRECTOR_STARTERS = [
@@ -87,35 +83,6 @@ export function DirectorStart({
         </>
       )}
     </section>
-  );
-}
-
-const STYLE_OPTIONS = [
-  { value: '', label: '自动', description: '导演按内容决定' },
-  ...DIRECTOR_STYLE_PRESETS.map(({ label }) => ({ value: label, label })),
-];
-
-/** 预设只作为发送上下文，选回自动时不再附加风格。 */
-export function DirectorStylePicker({
-  style,
-  selectStyle,
-}: {
-  style: DirectorStylePreset | undefined;
-  selectStyle: (style: DirectorStylePreset | undefined) => void;
-}) {
-  const label = '风格：' + (style?.label ?? '自动');
-  return (
-    <div className={s.stylePicker}>
-      <Select
-        aria-label={label}
-        triggerLabel={label}
-        options={STYLE_OPTIONS}
-        value={style?.label ?? ''}
-        onChange={(value) =>
-          selectStyle(DIRECTOR_STYLE_PRESETS.find((preset) => preset.label === value))
-        }
-      />
-    </div>
   );
 }
 

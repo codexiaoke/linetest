@@ -81,14 +81,7 @@ it.skipIf(!electron)(
         await delay(50);
       }
       await wait(()=>!!document.querySelector('[aria-label="移除画布上下文"]'));
-      // 已有片段时也可切换风格，选回自动只清除风格，保留画布选区。
-      await click('[aria-label="风格：自动"]');
-      await run(()=>document.querySelector('[role="option"][data-value="9:16 竖屏短视频"]').click());
-      await click('[aria-label="风格：9:16 竖屏短视频"]');
-      equal(await run(()=>document.querySelector('[role="option"][aria-selected="true"]').dataset.value),'9:16 竖屏短视频');
-      await run(()=>document.querySelector('[role="option"][data-value=""]').click());
-      await wait(()=>!!document.querySelector('[aria-label="风格：自动"]'));
-      ok(await run(()=>!!document.querySelector('[aria-label="移除画布上下文"]')));
+      ok(await run(()=>!document.querySelector('[aria-label^="风格："]')));
       await click('[data-clip-id="intro"]');
       await count(1);
       await click('[data-clip-id="next"]',true);

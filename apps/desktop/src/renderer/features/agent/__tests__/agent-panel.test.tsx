@@ -10,8 +10,7 @@ import {
 } from '@linetest/contracts';
 import { useDirectorComposer } from '../useDirectorComposer';
 import { AgentPanel } from '../AgentPanel';
-import { DirectorStart, DirectorStylePicker } from '../DirectorActions';
-import * as popup from '../../../shared/ui/usePopup';
+import { DirectorStart } from '../DirectorActions';
 import { AgentSettingsView } from '../AgentSettingsView';
 import { customAgentRequest } from '../AgentChannelSelect';
 import { partitionSessionConfigs } from '../AgentModelPicker';
@@ -471,7 +470,8 @@ it('空作品首次聚焦，六种题材只填词并聚焦，不发送', () => {
   expect(html.replace(/<[^>]+>/g, '')).toContain('说说你想做什么，素材在电脑里导演会请你选。');
   expect(html).toMatch(/旅行 Vlog.*口播精剪.*软件演示.*知识讲解.*更多/);
   expect(html).not.toMatch(/产品介绍|竖屏短视频|逐卡审阅|成片风格/);
-  expect(html).toMatch(/风格：自动.*智能体权限：逐项审批/);
+  expect(html).not.toContain('风格：');
+  expect(html).toContain('智能体权限：逐项审批');
   for (const { label } of DIRECTOR_STYLE_PRESETS) expect(html).not.toContain(label);
   expect(html).not.toContain('下一步建议');
   const input = area.mock.calls[0]?.[0];
@@ -517,41 +517,6 @@ it('空作品首次聚焦，六种题材只填词并聚焦，不发送', () => {
   }
   expect(focus).toHaveBeenCalledTimes(6);
   expect(sender).not.toHaveBeenCalled();
-});
-
-it('风格菜单勾选当前项，选预设或自动更新发送上下文', () => {
-  vi.spyOn(popup, 'usePopup').mockReturnValue({
-    open: true,
-    setOpen: vi.fn(),
-    trigger: React.createRef<HTMLButtonElement>(),
-    panel: React.createRef<HTMLDivElement>(),
-  });
-  const selectStyle = vi.fn();
-  const style = DIRECTOR_STYLE_PRESETS[5];
-  for (const current of [undefined, style]) {
-    vi.mocked(jsxDEV).mockClear();
-    const html = renderToStaticMarkup(
-      <DirectorStylePicker style={current} selectStyle={selectStyle} />,
-    );
-    expect(html).toContain('风格：' + (current?.label ?? '自动'));
-    expect(html).toContain('导演按内容决定');
-    expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
-    expect(html).toMatch(
-      new RegExp('aria-selected="true"[^>]*data-value="' + (current?.label ?? '') + '"'),
-    );
-    const options = vi
-      .mocked(jsxDEV)
-      .mock.results.map(({ value }) => value)
-      .filter(
-        (item): item is React.ReactElement<React.ComponentProps<'div'>> =>
-          React.isValidElement<React.ComponentProps<'div'>>(item) && item.props.role === 'option',
-      );
-    expect(options).toHaveLength(7);
-    const action = options[current ? 0 : 6]?.props.onClick;
-    if (!action) throw Error('缺少风格选项');
-    Reflect.apply(action, undefined, []);
-    expect(selectStyle).toHaveBeenLastCalledWith(current ? undefined : style);
-  }
 });
 
 it('导入素材后保留对话，等待分析完成后显示对应入口', () => {
@@ -628,7 +593,7 @@ it('下一步建议按采用候选、主画、音轨和画幅更新，生成中�
   const html = renderDirector(snapshot);
   expect(html).not.toContain('视频导演');
   expect(html).toContain('下一步建议');
-  expect(html).toContain('风格：自动');
+  expect(html).not.toContain('风格：');
   expect(
     renderDirector({ ...snapshot, session: { ...snapshot.session, prompting: true } }),
   ).not.toContain('下一步建议');
@@ -651,15 +616,9 @@ it('下一步建议按采用候选、主画、音轨和画幅更新，生成中�
   expect(after).not.toContain('下一步建议');
 });
 
-it('回合结束点击下一步时，带上已选风格和完整建议', () => {
+it('回合结束点击下一步时，发送完整建议', () => {
   const base = fixture('base');
   const sender = vi.fn<Send>().mockResolvedValue(true);
-  const style = DIRECTOR_STYLE_PRESETS[1];
-  vi.mocked(React.useState)
-    .mockImplementationOnce(() => ['', vi.fn()])
-    .mockImplementationOnce(() => [false, vi.fn()])
-    .mockImplementationOnce(() => [false, vi.fn()])
-    .mockImplementationOnce(() => [style, vi.fn()]);
   const buttons = vi.spyOn(ui, 'Button');
   renderDirector(
     {
@@ -676,7 +635,7 @@ it('回合结束点击下一步时，带上已选风格和完整建议', () => {
   Reflect.apply(action.onClick, undefined, []);
   expect(sender).toHaveBeenCalledExactlyOnceWith({
     type: 'send_prompt',
-    text: formatDirectorPrompt('配一段合适的底乐，人声出来时自动压低。', style),
+    text: '配一段合适的底乐，人声出来时自动压低。',
   });
 });
 
@@ -756,7 +715,7 @@ it('结构化风格只附在发送文本前，会话中显示风格名与原文�
   expect(html).toMatch(/<textarea[^>]*><\/textarea>/);
 });
 
-it('录屏包装快捷动作保留草稿、风格和选区，同次绘制只发一次', async () => {
+it('录屏包装快捷动作保留草稿和选区，同次绘制只发一次', async () => {
   const base = emptyDirector();
   const { asset } = captureFixture();
   const snapshot = {
@@ -764,7 +723,6 @@ it('录屏包装快捷动作保留草稿、风格和选区，同次绘制只发�
     view: { ...base.view, work: { ...base.view.work, assets: [asset] } },
   };
   const draft = '这段草稿还在编辑';
-  const style = DIRECTOR_STYLE_PRESETS[0];
   const selection = {
     frameIndex: 0,
     aspectRatio: '16:9',
@@ -772,14 +730,12 @@ it('录屏包装快捷动作保留草稿、风格和选区，同次绘制只发�
   } as const;
   const setDraft = vi.fn();
   const setSending = vi.fn();
-  const setStyle = vi.fn();
   const clearSelection = vi.fn();
   const review = vi.fn<Send>().mockResolvedValue(true);
   vi.mocked(React.useState)
     .mockImplementationOnce(() => [draft, setDraft])
     .mockImplementationOnce(() => [false, setSending])
-    .mockImplementationOnce(() => [false, vi.fn()])
-    .mockImplementationOnce(() => [style, setStyle]);
+    .mockImplementationOnce(() => [false, vi.fn()]);
   const buttons = vi.spyOn(ui, 'Button');
   const html = renderToStaticMarkup(
     <AgentPanel
@@ -792,8 +748,7 @@ it('录屏包装快捷动作保留草稿、风格和选区，同次绘制只发�
     />,
   );
   expect(html).toContain(draft);
-  expect(html).toContain('风格：' + style.label);
-  expect(html).not.toContain('移除成片风格');
+  expect(html).not.toContain('风格：');
   expect(html).toContain('画布选区截图');
   const action = buttons.mock.calls.find(
     ([{ children }]) =>
@@ -816,20 +771,19 @@ it('录屏包装快捷动作保留草稿、风格和选区，同次绘制只发�
     [
       {
         type: 'send_prompt',
-        text: formatDirectorPrompt(PACKAGE_CAPTURE_PROMPT, style),
+        text: PACKAGE_CAPTURE_PROMPT,
         references: [{ kind: 'asset', assetId: asset.id }],
       },
     ],
   ]);
   await vi.waitFor(() => expect(setSending).toHaveBeenLastCalledWith(false));
   expect(setDraft).not.toHaveBeenCalled();
-  expect(setStyle).not.toHaveBeenCalled();
   expect(clearSelection).not.toHaveBeenCalled();
 
   Reflect.apply(form.props.onSubmit, undefined, [{ preventDefault: vi.fn() }]);
   expect(review).toHaveBeenLastCalledWith({
     type: 'send_prompt',
-    text: formatDirectorPrompt(draft, style),
+    text: draft,
     selection,
   });
   await vi.waitFor(() => expect(clearSelection).toHaveBeenCalledOnce());

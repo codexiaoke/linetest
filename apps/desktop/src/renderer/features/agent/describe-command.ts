@@ -1,4 +1,5 @@
 import {
+  CLICK_ZOOM_ID_PREFIX,
   COLOR_GRADE_PRESETS,
   originalAudioId,
   TICKS_PER_SECOND,
@@ -110,11 +111,17 @@ export function describeCommand(
   switch (cmd.type) {
     case 'add_clip': {
       const title = displayName(cmd.clip.title, cmd.clip.id);
+      const zooms = cmd.clip.effects.filter(
+        (effect) => effect.kind === 'zoom' && effect.id.startsWith(CLICK_ZOOM_ID_PREFIX),
+      ).length;
       const payload = cmd.clip.takes.find((take) => take.id === cmd.clip.activeTakeId)?.payload;
       return {
         group: '新增片段',
         tone: 'add',
-        text: `在${destination(cmd.trackId)} ${reviewTime(cmd.clip.range.startTick)} 加入${title ? '「' + title + '」' : '新片段'}${originalAudioId(payload) ? '（含原声）' : ''}`,
+        text:
+          `在${destination(cmd.trackId)} ${reviewTime(cmd.clip.range.startTick)} 加入${title ? '「' + title + '」' : '新片段'}` +
+          (originalAudioId(payload) ? '（含原声）' : '') +
+          (zooms ? `（含点击推近 ${zooms} 处）` : ''),
       };
     }
     case 'remove_clip':

@@ -241,6 +241,7 @@ export const EditProposalSchema = z
 const requestedMedia = z
   .strictObject({
     ...MediaPayloadSchema.shape,
+    autoZoom: z.boolean().optional(),
     sourceAudio: z
       .strictObject({
         mode: z.enum(['on', 'off']),
@@ -270,10 +271,21 @@ const requestedCommand = z.discriminatedUnion('type', [
       takes: z.array(requestedTake).min(1).refine(haveUniqueIds),
     }),
   }),
-  z.strictObject({ type: z.literal('add_take'), ...clipTarget, take: requestedTake }),
+  z.strictObject({
+    type: z.literal('add_take'),
+    ...clipTarget,
+    // 新增候选不能修改片段共享的特效。
+    take: requestedTake.refine(
+      ({ payload }) => payload.kind !== 'media' || payload.autoZoom === undefined,
+      '只有新增片段才能设置点击推近',
+    ),
+  }),
 ]);
 
-/** 导演只提交原声意图，宿主补全后仍须通过完整的 EditProposalSchema。 */
+/** 宿主为录屏点击生成的特效 ID 前缀，供修改卡区分手工推近与自动推近。 */
+export const CLICK_ZOOM_ID_PREFIX = 'capture-click-zoom-';
+
+/** 导演只提交原声和点击推近意图，宿主补全后仍须通过完整的 EditProposalSchema。 */
 export const TimelineEditInputSchema = z
   .strictObject({
     ...EditProposalSchema.shape,
@@ -289,8 +301,9 @@ export const TimelineEditInputSchema = z
     for (const command of edits) {
       if (command.type !== 'add_clip' && command.type !== 'add_take') continue;
       for (const { payload } of command.type === 'add_clip' ? command.clip.takes : [command.take]) {
-        if (payload.kind === 'media' && payload.sourceAudio?.mode === 'on')
-          delete payload.sourceAudio;
+        if (payload.kind !== 'media') continue;
+        delete payload.autoZoom;
+        if (payload.sourceAudio?.mode === 'on') delete payload.sourceAudio;
       }
     }
     const result = EditProposalSchema.safeParse({

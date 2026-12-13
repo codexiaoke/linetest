@@ -146,6 +146,10 @@ export const SceneSource = {
   output: z.strictObject({ path: customSceneSourcePath, source: z.string() }),
 };
 const originalAudio = z.enum(['on', 'off', 'none']).optional();
+const clickZoomReceipt = {
+  autoZoomClicks: z.int().nonnegative().optional(),
+  autoZoomSkipped: z.literal('existing_clip').optional(),
+};
 const originalAudioWarnings = z
   .array(z.strictObject({ assetId: IdSchema, message: z.string() }))
   .optional();
@@ -684,6 +688,7 @@ export const AutoEditBranches = {
                 kind: z.literal('media'),
                 assetId: IdSchema,
                 sourceRange: TickRangeSchema.optional(),
+                autoZoom: z.boolean().optional(),
               }),
             ]),
           }),
@@ -700,6 +705,7 @@ export const AutoEditBranches = {
       card: proposedCard.shape.card,
       createdMainClipIds: z.array(IdSchema),
       originalAudioWarnings,
+      ...clickZoomReceipt,
       createdVoiceClipIds: z.array(IdSchema),
       totalDurationTicks: TickSchema.positive(),
       stagingScenePaths: z.array(StagingScenePathSchema),
@@ -713,12 +719,14 @@ export const MediaBranches = {
     input: z.strictObject({
       pluginId: IdSchema,
       itemId: IdSchema,
+      autoZoom: z.boolean().optional(),
       ...optionalMediaPlacement,
     }),
     output: z.strictObject({
       assetId: IdSchema,
       kind: AssetRecordSchema.shape.kind,
       originalAudioWarnings,
+      ...clickZoomReceipt,
       path: z.string(),
       durationTicks: TickSchema.positive().optional(),
       deduplicated: z.boolean(),
@@ -1005,7 +1013,7 @@ export const VideoToolSchemas = {
     description:
       '用结构化命令修改时间轴：片段增删移裁拆、轨道、候选、挂靠、位置、特效、转场、成片主题、混音和读音词典，生成待审修改卡。',
     input: TimelineEditInputSchema.safeExtend(optionalSupersedes),
-    output: proposedCard.extend({ originalAudioWarnings }),
+    output: proposedCard.extend({ originalAudioWarnings, ...clickZoomReceipt }),
   },
   propose_scene: {
     description:

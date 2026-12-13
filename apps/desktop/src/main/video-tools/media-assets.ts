@@ -14,7 +14,7 @@ import type { PluginMedia } from '@linetest/plugin-sdk';
 import { ingestGeneratedMedia } from '../asset-ingest.js';
 import { encodeInspectionImage } from '../offscreen-renderer.js';
 import type { ToolContext } from './tool-context.js';
-import { proposeMediaEdit } from './video-original-audio.js';
+import { proposeMediaPlacement } from './media-placement.js';
 
 /** 经插件拉取或生成媒体，统一归档登记后按需生成入轨修改卡。 */
 export async function importOrGenerateMediaTool(
@@ -77,6 +77,7 @@ export async function importOrGenerateMediaTool(
       ? WorkDocumentSchema.parse(editor.domain.apply(currentWork, ingested.commands))
       : currentWork;
 
+    const disabledZooms = new Set<string>();
     let proposal: EditProposal | undefined;
     if (wantsPlacement) {
       const defaultTitle = isGenerate ? '生成图片' : '引入素材';
@@ -151,6 +152,7 @@ export async function importOrGenerateMediaTool(
                 ),
               })
             : rawClip;
+        if (!isGenerate && parsed.autoZoom === false) disabledZooms.add(clip.id);
         if (targetTrack) {
           commands.push({ type: 'add_clip', trackId: targetTrack.id, clip });
         } else {
@@ -179,7 +181,7 @@ export async function importOrGenerateMediaTool(
     if (ingested.commands.length) editor.command(ingested.commands);
     services.onMediaIngested?.(ingested.asset);
     const placement = proposal
-      ? await proposeMediaEdit({ ...ctx, work: editor.repo.work }, proposal)
+      ? await proposeMediaPlacement({ ...ctx, work: editor.repo.work }, proposal, { disabledZooms })
       : {};
     const deduplicated = ingested.commands.length === 0;
     const archivedPath = ingested.asset.location.path;

@@ -1,11 +1,11 @@
 ---
 name: custom-scene
-description: 自定义画面：内置元素和模板做不到时，用 SVG、Canvas 2D 或 Three.js 写确定性的画面代码。需要写自定义动画时读。
+description: 自定义画面：用 HTML、Canvas 2D、Three.js 或 SVG 写高质感确定性动态画面（白板纸卡、浅景深文档、拟真屏幕、撞色 MG、高密度关系网、3D 舞台）。需要写自定义画面或打破模板味时读。
 ---
 
 # 自定义画面
 
-先确认模板和原语真的做不到（见 `packaging` 技能），再写代码。自定义画面最费时间，也最容易出错。
+先看 `styles.md`（`read_skill`，`name: custom-scene`，`file: styles.md`）里的 6 套高质感视觉风格与 7 种镜头语法，再决定用哪种运行时。**拒绝把科普做成「黑底 + 发光圆圈 + 匀速淡入」的静态 PPT。**
 
 ## 提交与返修
 
@@ -14,22 +14,27 @@ description: 自定义画面：内置元素和模板做不到时，用 SVG、Can
 - 宿主会编译校验，并放进 `scenes/.staging/` 暂存，在待审卡里试看。
 - 只是想把已有画面换成内置模板时，直接用 `propose_scene`（`kind: template`，传 `clipId`），不要先读源码再重写。
 
-## 三种运行时
+## 四种运行时怎么选
 
-要复刻软件或网页界面、演示点击操作时，不用这里的三种，改用 `html` 运行时，写法见 `ui-replica` 技能。
+- **`html`（现代创意舞台首选）**：适合实体白板图钉纸卡、微距浅景深文档/荧光笔高亮、拟真手机/微信/CRT 屏幕、杂志撞色排版、双栏让位对比、以及软件界面演示。导出 `renderFrame(ctx)` 返回 `{ html, css, camera, highlights }`，可选 `pointerPath(ctx)`。
+  - 原生支持 CSS 阴影、圆角、倾斜 `rotate()`、浅景深 `filter: blur()`、`linear-gradient`、`camera: ctx.motion.cameraSequence(...)` 自动推拉摇移（坐标镜头无需布局重测，预览满帧流畅），以及 `pointerPath` 拟真鼠标框选。
+  - 严格复刻软件交互操作、滚动和点击细节时，再读 `ui-replica` 技能。
+- **`canvas2d`**：适合高密度粒子/节点爆发（如 70+ 账户关系网裂变）、多层光晕、数据管线、曲线与动态轨迹。可选 `setup(env)` 固定数据，导出 `renderFrame(ctx, state)`，逐帧使用 `ctx.ctx2d` 和 `ctx.clear()` 重画。
+- **`three`**：适合真实光照材质、等距 2.5D/3D 空间架构与自由环绕运镜。用 `env.THREE`、`env.addons` 和 `env.createComposer` 在 `setup(env)` 初始化，在 `renderFrame(ctx, state)` 以绝对帧求出镜头与物件状态。
+- **`svg`**：仅用于轻量矢量线条、几何图解和简洁 HUD。导出 `evalFrame(ctx)` 返回 SVG 片段或 `{ svg, elements }`。
 
-- `svg` 适合线条、排版和矢量 HUD。导出 `evalFrame(ctx)` 返回 SVG 片段或 `{ svg, elements }`；`elements` 的 `box` 以画布像素提供可检查元素范围。以 `ctx.width`、`ctx.height` 计算位置，插入文本前转义 XML 字符。帧进度可直接驱动属性，例如让 `<rect>` 的宽度取 `ctx.width * 0.7 * ctx.progress`。
-- `canvas2d` 适合多层光晕、数据管线和密集线条。可选 `setup(env)` 固定数据，导出 `renderFrame(ctx, state)`，逐帧使用 `ctx.ctx2d` 和 `ctx.clear()` 重画。
-- `three` 适合空间架构、材质和运镜。用注入的 `env.THREE`、`env.addons` 和 `env.createComposer` 在 `setup(env)` 初始化，在 `renderFrame(ctx, state)` 以绝对帧求出镜头与物件状态。无后处理时可用 `ctx.render()`。使用宿主管理的场景与 composer；自己持有的额外资源可通过 `dispose(state)` 释放。
+## 运镜、物理动效与反 PPT 规范
 
-## 纯帧、取材与安全区
-
-- 用 `frameIndex`（全片）、`localFrame`（片段内）、`progress`（0–1）、`totalFrames` 和有理数 `fps`。Canvas 2D、Three.js 还可读 `timeSec`。用 `ctx.motion.segment`、`ease`、`lerp`、`spring` 或 `project3D` 推导运动；在 `setup` 用 `env.rand` 或固定种子固化点阵。任意帧应能乱序重复求值，避免逐帧累加位置、时间或随机种子。
-- 禁用外部 `import` / `require`、`Math.random`、`Date`、`performance`、定时器、`requestAnimationFrame`、CSS 自动过渡、网络与 DOM。SVG 避免脚本、`foreignObject` 和事件属性。
-- Canvas 2D、Three.js 需要媒体时，在 `setup` 按作品内已登记素材 ID 调 `env.assets.loadImage`、`loadTexture` 或 `loadGltf`；提交前核对授权、模型及纹理完整性。
-- 需要架构或叙事图标时，直接复用内置 48 枚 24×24 线性矢量图标，无需手写复杂路径：SVG 画面用 `ctx.icon(name, { x, y, size, color, strokeWidth, center: true })`，Canvas 2D 用 `ctx.drawIcon(name, x, y, size, { color, strokeWidth, center: true })`（完整清单见 `ctx.icons`；常用名：`cpu`、`gpu`、`memory`、`database`、`server`、`cloud`、`network`、`globe`、`code`、`terminal`、`git`、`layers`、`workflow`、`spark`、`brain`、`bot`、`bolt`、`rocket`、`shield`、`lock`、`key`、`search`、`chart`、`trending`、`clock`、`timer`、`gauge`、`play`、`mic`、`video`、`image`、`file`、`folder`、`check`、`alert`、`info`、`arrow_right`、`arrow_up`、`arrow_down`、`refresh`、`user`、`users`、`message`、`mail`、`star`、`target`、`flag`、`trophy`）。
-- 颜色取成片 `theme`；横屏与竖屏分别构图。给画面边缘留 8–10%，底部留 18%（竖屏至少 20%）给字幕。先抽起点、峰值和终点，再乱序复查有变化的帧；Canvas 2D、Three.js 的内部文字和物体位置必须实际看图。
+- **用物理动效替代匀速淡入**：
+  - `ctx.motion.cameraSequence(timeSec, keyframes)`：按时间点做镜头推拉与摇移。**铁律：讲解平述时镜头保持静止或极慢呼吸；大幅推拉只留给「转折、拉远见全局、推进抓异常」的瞬间。**
+  - `ctx.motion.springPop(timeSec, startSec, opts?)`：卡片弹入、巨型数字砸屏、贴纸落位用带过冲的弹性出场，不要用干瘪的 `opacity 0→1`。
+  - `ctx.motion.spotlightDim(timeSec, startSec, endSec, opts?)`：揪出重点或异常时，把无关元素压暗到 `0.18–0.25`，让单帧永远只有一个视觉焦点。
+  - `ctx.motion.stagger(index, timeSec, startSec, stepSec, durationSec, ease?)`：列表、气泡、多张卡片按 0.12–0.22 秒错峰弹入。
+- **纯帧确定性**：所有状态只由 `frameIndex`、`localFrame`、`progress`、`totalFrames`、`timeSec`、`fps` 和固定种子 `env.rand` / `ctx.motion.createRng` 推导，任意乱序抽帧结果严格一致。禁用外部 `import` / `require`、`Math.random`、`Date`、`performance`、定时器、`requestAnimationFrame`、CSS `transition` / `animation`、外链资源与 DOM 操作。
+- **图标与媒体**：需要矢量图标直接用内置 48 枚图标（SVG 用 `ctx.icon`，Canvas 2D 用 `ctx.drawIcon`，完整清单见 `ctx.icons`）；Canvas 2D / Three.js 加载作品素材用 `env.assets.loadImage` / `loadTexture` / `loadGltf`。
+- **安全区与抽帧核验**：四周留 8–10% 边距，底部留 18%（竖屏 ≥ 20%）字幕净空。提交前必须抽起点、动作峰值和终点帧看图确认无遮挡、无截断。
 
 ## 参考文件
 
-`recipes.md`：层次光晕与请求管线（Canvas 2D）、信息图卡片与曲线（Canvas 2D）、PBR 架构节点与推进运镜（Three.js）三套可直接改用的完整代码。用 `read_skill`（`name: custom-scene`，`file: recipes.md`）读取。
+- `styles.md`：**6 套高质感风格完整代码（白板纸卡、微距文档荧光笔、拟真屏幕、撞色 MG、高密度隐喻网络、2.5D 舞台）与 7 种镜头语法**。用 `read_skill`（`name: custom-scene`，`file: styles.md`）读取。
+- `recipes.md`：Canvas 2D 请求管线与数据曲线、Three.js PBR 架构推进代码配方。用 `read_skill`（`name: custom-scene`，`file: recipes.md`）读取。

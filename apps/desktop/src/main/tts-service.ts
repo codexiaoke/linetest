@@ -36,6 +36,7 @@ import {
   prepareReadingText,
   redactSecretText,
   resolveSystemVoice,
+  SpeechGatewayError,
   synthesizeWithSpeechGateway,
   type SpeechGatewayDependencies,
   type SpeechSynthesisResult,
@@ -398,7 +399,9 @@ async function assembleNarration(
       sentenceTimer = setTimeout(() => {
         sentenceAbort?.abort(
           Object.assign(
-            new Error(`单句配音超时（超过 ${formatSentenceTimeout(sentenceTimeoutMs)}无响应）`),
+            new SpeechGatewayError(
+              `单句配音超时（超过 ${formatSentenceTimeout(sentenceTimeoutMs)}无响应）`,
+            ),
             { name: 'TimeoutError' },
           ),
         );

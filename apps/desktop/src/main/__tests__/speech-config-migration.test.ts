@@ -392,7 +392,7 @@ describe('旧版 plugins.mcp_speech 自动迁移与配音入口统一', () => {
       // 试听只读桥可直接试听迁移后的配置档，且不改写磁盘 config.json。
       const beforePreview = readFileSync(config.path, 'utf8');
       const preview = await host1.previewSpeechProfile('migrated-mcp-speech', '试听一句');
-      expect(preview.mimeType).toBe('audio/wav');
+      expect(preview).toMatchObject({ mimeType: 'audio/wav' });
       expect(readFileSync(config.path, 'utf8')).toBe(beforePreview);
       expect(mcpSynthesizer).toHaveBeenCalledWith(
         '试听一句',

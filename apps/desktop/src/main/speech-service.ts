@@ -10,6 +10,7 @@ import {
   canExposeSpeechProfileToAcp,
   hasSpeechExtraSecrets,
   speechProfileEndpointOrigin,
+  SpeechGatewayError,
   summarizeBaseUrl,
   summarizeSpeechProfile,
   summarizeSpeechProfileForAcp,
@@ -66,7 +67,7 @@ function comparableSpeechUrl(value: string | undefined) {
   return url.href;
 }
 
-/** 只有同一请求目的地可复用旧凭据；摘要原样回填代表保留原完整地址。 */
+/** 同一请求目的地或同厂商内置站点间可复用旧凭据；摘要原样回填代表保留原完整地址。 */
 export function updateSpeechProfile(
   previous: SpeechProfile,
   input: SpeechProfile,
@@ -92,8 +93,12 @@ export function updateSpeechProfile(
   const summaryUrl = summarizeBaseUrl(previous.baseUrl);
   if (summaryUrl !== undefined && input.baseUrl?.trim() === summaryUrl)
     input = { ...input, baseUrl: previous.baseUrl };
+  // 仅内置站点互切豁免来源变化。手填地址即使与官方同源，也必须经过完整地址绑定检查。
+  const officialSites =
+    input.driver === 'minimax_tts' && !previous.baseUrl?.trim() && !input.baseUrl?.trim();
   const addressChanged =
-    speechProfileEndpointOrigin(previous) !== speechProfileEndpointOrigin(input) ||
+    (!officialSites &&
+      speechProfileEndpointOrigin(previous) !== speechProfileEndpointOrigin(input)) ||
     comparableSpeechUrl(previous.baseUrl) !== comparableSpeechUrl(input.baseUrl) ||
     (previous.region?.trim().toLowerCase() || undefined) !==
       (input.region?.trim().toLowerCase() || undefined);
@@ -119,6 +124,7 @@ export function withSavedSpeechProfile(
   preserveSecret: boolean,
 ): { config: AppConfig; profile: SpeechProfile } {
   const previous = config.speechProfiles.find(({ id }) => id === input.id);
+  if (!previous && input.driver === 'minimax_tts' && !input.site) input = { ...input, site: 'cn' };
   const profile = previous ? updateSpeechProfile(previous, input, preserveSecret) : input;
   const speechProfiles = previous
     ? config.speechProfiles.map((item) => (item.id === profile.id ? profile : item))
@@ -168,7 +174,7 @@ export class SpeechService {
 
   requireProfile(id: string) {
     const profile = this.options.config().speechProfiles.find((entry) => entry.id === id);
-    if (!profile) throw new Error('找不到指定的语音配置档');
+    if (!profile) throw new Error('找不到指定的语音配置档，请用户在「设置 → 配音」中检查。');
     return profile;
   }
   activeProfile() {
@@ -218,11 +224,12 @@ export class SpeechService {
     if (profileId === undefined && this.options.ttsSynthesizer)
       return { options, synthesizer: this.options.ttsSynthesizer };
     const profile = profileId === undefined ? this.activeProfile() : this.requireProfile(profileId);
-    if (profile && !profile.enabled) throw new Error('指定的语音配置档已停用');
+    if (profile && !profile.enabled)
+      throw new Error('指定的语音配置档已停用，请用户在「设置 → 配音」中启用。');
     if (profile) return { options: { ...options, profile } };
     return { options };
   }
-  /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节；示例文本为 NUL 时取消该配置正在进行的试听。 */
+  /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节或失败原因码；示例文本为 NUL 时取消该配置正在进行的试听。 */
   async previewProfile(rawProfileId: unknown, rawSampleText?: unknown) {
     const profileId = IdSchema.parse(rawProfileId);
     // NUL 不是朗读文本，经既有试听入口取消指定配置的请求。
@@ -246,6 +253,9 @@ export class SpeechService {
         this.gateway(),
       );
       return { mimeType: 'audio/wav' as const, bytes: new Uint8Array(wav) };
+    } catch (error) {
+      if (error instanceof SpeechGatewayError) return { reason: error.reason };
+      throw error;
     } finally {
       if (this.preview === preview) this.preview = undefined;
     }

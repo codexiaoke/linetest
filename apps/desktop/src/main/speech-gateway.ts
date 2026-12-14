@@ -6,6 +6,9 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import {
   SpeechProfileSummarySchema,
+  speechFailureMessage,
+  type SpeechDriverKind,
+  type SpeechFailureReason,
   TICKS_PER_SECOND,
   type NarrationWord,
   type PronunciationRule,
@@ -13,6 +16,7 @@ import {
   type SpeechProfileSummary,
 } from '@linetest/contracts';
 import { McpSpeechClient, parseArgsString, type McpSpeechConfig } from './mcp-speech-client.js';
+import { speechFailureReason } from './speech-failure.js';
 import { cleanNarrationWav } from './wav.js';
 
 /** 网关统一返回 16 位 PCM WAV，词时间以本段音频起点为零点。 */
@@ -44,7 +48,15 @@ export interface SpeechGatewayDependencies {
   ) => Promise<Uint8Array>;
 }
 
-class SpeechGatewayError extends Error {}
+/** 只携带宿主生成的说明与分类，禁止附带原始异常、响应内容或请求地址。 */
+export class SpeechGatewayError extends Error {
+  constructor(
+    message: string,
+    readonly reason: SpeechFailureReason = 'other',
+  ) {
+    super(message);
+  }
+}
 const redactMarker = '[已隐藏]';
 const unsafePathParts = new Set(['__proto__', 'prototype', 'constructor']);
 const defaultSampleRate = 24_000;
@@ -52,7 +64,6 @@ const maxHttpResponseBytes = 50 * 1024 * 1024;
 const httpBaseUrls = {
   openai_compat: 'https://api.openai.com/v1',
   doubao_tts: 'https://openspeech.bytedance.com',
-  minimax_tts: 'https://api.minimax.io/v1',
   dashscope_cosyvoice: 'https://dashscope.aliyuncs.com',
   elevenlabs_tts: 'https://api.elevenlabs.io/v1',
   fish_audio: 'https://api.fish.audio/v1',
@@ -216,11 +227,18 @@ function azureBaseUrl(profile: SpeechProfile) {
   return `https://${region}.tts.speech.microsoft.com`;
 }
 
+// 新档显式写入国内站，未标站点的旧档继续请求海外站。端点校验与合成共用解析规则。
+function miniMaxUrl(profile: SpeechProfile) {
+  const base = profile.site === 'cn' ? 'https://api.minimaxi.com/v1' : 'https://api.minimax.io/v1';
+  return endpoint(profile.baseUrl, base, '/t2a_v2');
+}
+
 /** 使用各驱动的真实默认端点计算 HTTP 请求来源，本机驱动没有网络来源。 */
 export function speechProfileEndpointOrigin(profile: SpeechProfile): string | undefined {
   const { driver } = profile;
   if (driver === 'system_say' || driver === 'mcp_speech') return undefined;
   try {
+    if (driver === 'minimax_tts') return miniMaxUrl(profile).origin;
     if (driver === 'azure_speech') return endpoint(azureBaseUrl(profile)).origin;
     return endpoint(profile.baseUrl, driver === 'custom_http' ? undefined : httpBaseUrls[driver])
       .origin;
@@ -278,6 +296,7 @@ export function summarizeSpeechProfile(profile: SpeechProfile): SpeechProfileSum
     model: clean(profile.model),
     speed: profile.speed,
     baseUrl: summarizeBaseUrl(profile.baseUrl),
+    site: profile.site,
     region: clean(profile.region),
     appId: clean(profile.appId),
     resourceId: clean(profile.resourceId),
@@ -370,13 +389,49 @@ export function prepareReadingText(displayText: string, rules?: readonly Pronunc
 
 type RequestOptions = SpeechSynthesisRequest & { voice: string; speed: number };
 
+async function readFailureCode(
+  driver: SpeechDriverKind,
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+) {
+  const bytes = Buffer.allocUnsafe(16 * 1024);
+  let length = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    if (length + value.length > bytes.length) return;
+    bytes.set(value, length);
+    length += value.length;
+  }
+  try {
+    const payload: unknown = JSON.parse(bytes.toString('utf8', 0, length));
+    switch (driver) {
+      case 'minimax_tts':
+        return readJsonPath(payload, 'base_resp.status_code');
+      case 'elevenlabs_tts':
+        return readJsonPath(payload, 'detail.status');
+      case 'google_tts':
+        return readJsonPath(payload, 'error.status');
+      case 'openai_compat':
+        return readJsonPath(payload, 'error.code') ?? readJsonPath(payload, 'error.type');
+      default:
+        return readJsonPath(payload, 'code');
+    }
+  } catch {
+    return undefined;
+  }
+}
+
 /** 整个 HTTP 交换共享一个超时，流式累计解压后的字节数，失败或取消时释放上游响应。 */
-function boundedHttp(fetchImpl: typeof fetch, timeoutMs: number): typeof fetch {
+function boundedHttp(
+  fetchImpl: typeof fetch,
+  timeoutMs: number,
+  driver: SpeechDriverKind,
+): typeof fetch {
   return async (input, init) => {
     const upstream = new AbortController();
     const signal = init?.signal ? AbortSignal.any([init.signal, upstream.signal]) : upstream.signal;
     const timeout = setTimeout(
-      () => upstream.abort(new SpeechGatewayError('语音服务请求超时')),
+      () => upstream.abort(new SpeechGatewayError('语音服务请求超时', 'network')),
       timeoutMs,
     );
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
@@ -390,8 +445,16 @@ function boundedHttp(fetchImpl: typeof fetch, timeoutMs: number): typeof fetch {
       reader = response.body?.getReader();
       if (signal.aborted) cancel();
       signal.throwIfAborted();
-      if (!response.ok || !reader) {
-        cancel();
+      if (!response.ok) {
+        // 错误响应只读取小段结构化业务码，过大、非 JSON 或无响应体均按状态码处理。
+        const code =
+          reader && init?.method === 'POST' ? await readFailureCode(driver, reader) : undefined;
+        throw new SpeechGatewayError(
+          '语音服务请求失败',
+          speechFailureReason(driver, response.status, code),
+        );
+      }
+      if (!reader) {
         return new Response(null, { status: response.status, headers: response.headers });
       }
       const tooLarge = () => new SpeechGatewayError('语音服务响应不能超过 50 MiB');
@@ -429,7 +492,9 @@ function boundedHttp(fetchImpl: typeof fetch, timeoutMs: number): typeof fetch {
     } catch (error) {
       upstream.abort(error);
       cancel();
-      throw error;
+      if (error instanceof SpeechGatewayError || init?.signal?.aborted) throw error;
+      // 网络异常可包含带签名的地址和请求头。
+      throw new SpeechGatewayError('语音服务连接失败', 'network');
     } finally {
       clearTimeout(timeout);
       if (onAbort) signal.removeEventListener('abort', onAbort);
@@ -437,25 +502,21 @@ function boundedHttp(fetchImpl: typeof fetch, timeoutMs: number): typeof fetch {
   };
 }
 
-async function post(
+function post(
   fetchImpl: typeof fetch,
   url: URL,
   body: string,
   headers: Record<string, string> | Headers,
   signal?: AbortSignal,
 ) {
-  // 禁止重定向携带第三方 API 密钥，错误仅保留状态码。
-  const response = await fetchImpl(url, {
+  // 禁止重定向携带第三方 API 密钥。
+  return fetchImpl(url, {
     method: 'POST',
     body,
     headers,
     redirect: 'error',
     ...(signal ? { signal } : {}),
   });
-  if (!response.ok) {
-    throw new SpeechGatewayError(`语音服务请求失败（HTTP ${response.status}）`);
-  }
-  return response;
 }
 
 function postJson(
@@ -591,7 +652,10 @@ async function doubao(req: RequestOptions, fetchImpl: typeof fetch) {
   for (const payload of doubaoRecords(wire)) {
     const code = readJsonPath(payload, 'code');
     if (code !== undefined && code !== 0 && code !== 3000 && code !== 20000000)
-      throw new SpeechGatewayError('豆包语音服务返回合成错误');
+      throw new SpeechGatewayError(
+        '豆包语音服务返回合成错误',
+        speechFailureReason(profile.driver, response.status, code),
+      );
     const data = readJsonPath(payload, 'data');
     if (data) chunks.push(decodeAudio(data, 'base64'));
   }
@@ -616,7 +680,7 @@ function doubaoRecords(wire: string): unknown[] {
 async function minimax(req: RequestOptions, fetchImpl: typeof fetch) {
   const { text, profile, voice, speed, signal } = req;
   const sampleRate = profile.sampleRate ?? 32_000;
-  const url = endpoint(profile.baseUrl, httpBaseUrls.minimax_tts, '/t2a_v2');
+  const url = miniMaxUrl(profile);
   if (profile.groupId) url.searchParams.set('GroupId', profile.groupId);
   const response = await postJson(
     fetchImpl,
@@ -634,7 +698,11 @@ async function minimax(req: RequestOptions, fetchImpl: typeof fetch) {
   );
   const payload: unknown = await response.json();
   const code = readJsonPath(payload, 'base_resp.status_code');
-  if (code !== undefined && code !== 0) throw new SpeechGatewayError('MiniMax 返回合成错误');
+  if (code !== undefined && code !== 0)
+    throw new SpeechGatewayError(
+      'MiniMax 返回合成错误',
+      speechFailureReason(profile.driver, response.status, code),
+    );
   return { wav: wavOrPcm(decodeAudio(readJsonPath(payload, 'data.audio'), 'hex'), sampleRate) };
 }
 
@@ -668,7 +736,11 @@ async function dashscope(req: RequestOptions, fetchImpl: typeof fetch) {
   const data = readJsonPath(payload, 'output.audio.data');
   if (data) return { wav: wavOrPcm(decodeAudio(data, 'base64'), sampleRate) };
   const audioUrl = textValue(readJsonPath(payload, 'output.audio.url'));
-  if (!audioUrl) throw new SpeechGatewayError('DashScope 未返回合成音频');
+  if (!audioUrl)
+    throw new SpeechGatewayError(
+      'DashScope 未返回合成音频',
+      speechFailureReason(profile.driver, response.status, readJsonPath(payload, 'code')),
+    );
   const download = endpoint(audioUrl);
   // 阿里云历史响应可使用 HTTP 签名链接；存储域名改用 TLS，下载不携带请求头。
   if (download.origin !== url.origin) {
@@ -677,7 +749,6 @@ async function dashscope(req: RequestOptions, fetchImpl: typeof fetch) {
     download.protocol = 'https:';
   }
   const audio = await fetchImpl(download, { redirect: 'error', ...(signal ? { signal } : {}) });
-  if (!audio.ok) throw new SpeechGatewayError(`语音下载失败（HTTP ${audio.status}）`);
   return { wav: wavOrPcm(await responseBytes(audio), sampleRate) };
 }
 
@@ -882,10 +953,10 @@ let installedVoices: { name: string; locale: string }[] | undefined;
 /** 选择 macOS 已装音色，保留旧入口对不存在音色的中文回退和历史句缓存。 */
 export async function resolveSystemVoice(requested?: string) {
   if (process.platform !== 'darwin')
-    throw new SpeechGatewayError('本机免费配音需要 macOS 系统语音服务');
+    throw new Error('本机免费配音需要 macOS 系统语音服务，请用户在「设置 → 配音」中配置其他服务。');
   if (!installedVoices) {
     const { stdout } = await run('/usr/bin/say', ['-v', '?'], { timeout: 10_000 }).catch(() => {
-      throw new SpeechGatewayError('无法读取 macOS 系统语音列表');
+      throw new Error('无法读取 macOS 系统语音列表，请用户在「设置 → 配音」中选择其他服务。');
     });
     installedVoices = [...stdout.matchAll(/^(.+?)\s+([a-z]{2,3}[_-][\w-]+)\s+#/gm)].flatMap(
       ([, name, locale]) => (name && locale ? [{ name: name.trim(), locale }] : []),
@@ -1010,7 +1081,11 @@ export async function synthesizeWithSpeechGateway(
     voice: request.voice ?? profile.voice ?? '',
     speed: requestSpeed ?? 1,
   };
-  const fetchImpl = boundedHttp(deps.fetch ?? globalThis.fetch, deps.httpTimeoutMs ?? 60_000);
+  const fetchImpl = boundedHttp(
+    deps.fetch ?? globalThis.fetch,
+    deps.httpTimeoutMs ?? 60_000,
+    profile.driver,
+  );
   try {
     signal?.throwIfAborted();
     if (!text.trim()) throw new SpeechGatewayError('旁白文本为空');
@@ -1073,22 +1148,23 @@ export async function synthesizeWithSpeechGateway(
       throw new SpeechGatewayError('语音服务没有返回有效的 16 位 PCM WAV');
     }
   } catch (error) {
-    const message = signal?.aborted
-      ? signal.reason instanceof Error && signal.reason.name === 'TimeoutError'
-        ? signal.reason.message
-        : '语音合成已取消'
-      : error instanceof SpeechGatewayError
-        ? error.message
-        : '语音合成失败，请检查服务地址、配置和响应格式';
-    // 原始异常可包含凭据，禁止挂载到公开错误。
-    const exposed = new Error(redactSecretText(message, profile));
-    if (
-      signal?.aborted &&
-      signal.reason instanceof Error &&
-      signal.reason.name === 'TimeoutError'
-    ) {
-      exposed.name = 'TimeoutError';
+    const timeout =
+      signal?.aborted && signal.reason instanceof Error && signal.reason.name === 'TimeoutError';
+    if (signal?.aborted && !timeout) {
+      // eslint-disable-next-line preserve-caught-error -- 取消原因可能包含平台凭据。
+      throw new Error('语音合成已取消');
     }
+    // 仅保留宿主产生的错误说明，第三方异常和外部中止原因均不直接进入导演回执。
+    const cause: unknown = timeout ? signal.reason : error;
+    const failure = cause instanceof SpeechGatewayError ? cause : undefined;
+    const reason = timeout ? 'network' : (failure?.reason ?? 'other');
+    const message =
+      reason === 'other' || (timeout && failure)
+        ? (failure?.message ?? '语音合成失败') + '。'
+        : speechFailureMessage(profile.driver, reason);
+    const advice = '请用户在「设置 → 配音」中检查配置并试听。';
+    const exposed = new SpeechGatewayError(redactSecretText(message + advice, profile), reason);
+    if (timeout) exposed.name = 'TimeoutError';
     throw exposed;
   }
 }

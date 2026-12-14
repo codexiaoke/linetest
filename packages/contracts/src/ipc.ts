@@ -35,7 +35,7 @@ import {
   SpeechRecognitionConfigSchema,
   SpeechRecognitionSummarySchema,
 } from './recognition.js';
-import { SpeechProfileSchema, SpeechProfileSummarySchema } from './speech.js';
+import { SpeechFailureSchema, SpeechProfileSchema, SpeechProfileSummarySchema } from './speech.js';
 import {
   AspectRatioSchema,
   FrameIndexSchema,
@@ -985,11 +985,11 @@ export interface DesktopBridgeApi {
   preflightExport?(aspectRatios?: AspectRatio[]): Promise<ExportPreflight>;
   /** 语音指令识别只返回转写正文，不发送对话。 */
   recognizeVoice?(input: VoiceInput): Promise<string>;
-  /** 试听指定本机语音配置档的一句示例音频，仅返回 WAV 字节，不泄露任何凭据。 */
+  /** 试听指定本机语音配置档的一句示例音频，只返回 WAV 或宿主归类的失败原因。 */
   previewSpeechProfile?(
     profileId: string,
     sampleText?: string,
-  ): Promise<{ mimeType: 'audio/wav'; bytes: Uint8Array }>;
+  ): Promise<{ mimeType: 'audio/wav'; bytes: Uint8Array } | z.infer<typeof SpeechFailureSchema>>;
   /** 试听内置微音效或氛围底乐预设的确定性 WAV 音频，无需先插入时间轴。 */
   previewAudioPreset?(
     kind: 'sfx' | 'bgm',

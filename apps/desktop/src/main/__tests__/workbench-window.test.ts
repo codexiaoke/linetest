@@ -121,7 +121,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
   }));
   const audio = { mimeType: 'audio/wav', bytes: pcm16ToWav(new Uint8Array(4), 8000) };
   const recognizeVoice = vi.fn(async () => '慢一点');
-  const previewSpeechProfile = vi.fn(() => audio);
+  const previewSpeechProfile = vi.fn<() => unknown>(() => audio);
   const previewAudioPreset = vi.fn(() => audio);
   const handle =
     vi.fn<(channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => void>();
@@ -315,6 +315,15 @@ it('试听经过工作台主帧鉴权，预加载校验入参与 WAV 响应，�
   await expect(bridge.previewAudioPreset('bgm', 'cosmic_pad')).resolves.toEqual(audio);
   expect(previewSpeechProfile).toHaveBeenCalledExactlyOnceWith('speech-test', '示例');
   expect(previewAudioPreset).toHaveBeenCalledExactlyOnceWith('bgm', 'cosmic_pad');
+  previewSpeechProfile.mockReturnValueOnce({ reason: 'auth' });
+  await expect(bridge.previewSpeechProfile('speech-test')).resolves.toEqual({ reason: 'auth' });
+  for (const malformed of [
+    { reason: 'raw-response' },
+    { reason: 'auth', message: 'raw-response' },
+  ]) {
+    previewSpeechProfile.mockReturnValueOnce(malformed);
+    await expect(bridge.previewSpeechProfile('speech-test')).rejects.toThrow();
+  }
   previewAudioPreset.mockReturnValueOnce({ ...audio, mimeType: 'audio/mpeg' });
   await expect(bridge.previewAudioPreset('sfx', 'pop')).rejects.toThrow('试听音频响应无效');
   app.emit('before-quit', { preventDefault() {} });

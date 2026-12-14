@@ -8,8 +8,10 @@ import {
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import { fixture } from '../../../shared/testing';
+import * as ui from '../../../shared/ui';
 import { AudioPreviewBridge, AudioPreviewBridgeContext } from '../../../shared/state';
 import { SettingsPage } from '../SettingsPage';
+import { SpeechProfileCard } from '../SpeechProfileCard';
 import { SpeechProfileForm } from '../SpeechProfileForm';
 import {
   DEVELOPER_DRIVERS,
@@ -314,5 +316,145 @@ it('Windows 上系统免费朗读（macOS say）入口与表单项均按仅 macO
     expect(listHtml).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>设为默认<\/button>/);
   } finally {
     vi.unstubAllGlobals();
+  }
+});
+
+it('MiniMax 新档国内、旧档海外，自定义地址优先，其他服务不出现站点选项', () => {
+  const previous = SpeechProfileSummarySchema.parse({ ...profiles[0], driver: 'minimax_tts' });
+  const form = (profile?: typeof previous) =>
+    renderToStaticMarkup(
+      <SpeechProfileForm profile={profile} initialDriver="minimax_tts" send={send} close={close} />,
+    );
+  expect(form()).toContain('密钥在哪个站申请的，就选哪个。');
+  expect(form()).toMatch(/aria-pressed="true"[^>]*>国内（minimaxi.com）/u);
+  expect(form(previous)).toMatch(/aria-pressed="true"[^>]*>海外（minimax.io）/u);
+  const custom = form({ ...previous, site: 'cn', baseUrl: 'https://proxy.test' });
+  expect(custom).toContain('自定义地址');
+  expect(custom).toContain('接口地址');
+  expect(custom).not.toContain('海外（minimax.io）');
+  expect(form({ ...previous, driver: 'dashscope_cosyvoice' })).not.toContain('服务站点');
+  const fields = new FormData();
+  fields.set('name', '测试');
+  const submit = (profile?: typeof previous) =>
+    readSpeechProfile(fields, 'minimax_tts', 'binary_wav', true, profile);
+  expect(submit().profile.site).toBe('cn');
+  expect(submit(previous).profile.site).toBe('global');
+  fields.set('site', 'cn');
+  expect(submit(previous)).toMatchObject({ preserveSecret: true, profile: { site: 'cn' } });
+});
+
+it.each([
+  [
+    'auth',
+    'MiniMax说密钥无效。请检查密钥是否填对。也可能是站点选错了：密钥在哪个站申请的，就选哪个。',
+  ],
+  ['quota', 'MiniMax账户余额或额度不足。'],
+  ['rate_limit', '请求太频繁，请稍后再试。'],
+  ['invalid_input', 'MiniMax不认这个音色或参数，请换一个音色试试。'],
+  ['network', '连不上MiniMax，请检查网络或代理。'],
+  ['server', 'MiniMax服务暂时出错，请稍后再试。'],
+  ['other', '试听失败，请检查配置后重试。'],
+  ['playback', '声音生成好了，但播放失败，请检查扬声器。'],
+] as const)('试听卡片按 %s 显示对应提示', (reason, message) => {
+  function card(driver: 'minimax_tts' | 'elevenlabs_tts') {
+    const profile = SpeechProfileSummarySchema.parse({ ...profiles[0], driver });
+    return renderToStaticMarkup(
+      <SpeechProfileCard
+        profile={profile}
+        isDefault={false}
+        preview={{
+          available: true,
+          state: { profileId: profile.id, status: 'error', reason },
+          play: async () => {},
+          stop: close,
+        }}
+        onEdit={close}
+        onDelete={close}
+        onMakeDefault={close}
+        busy={false}
+      />,
+    );
+  }
+  expect(card('minimax_tts')).toContain(message);
+  if (reason === 'auth') {
+    expect(card('elevenlabs_tts')).toContain('ElevenLabs说密钥无效。请检查密钥是否填对。');
+    expect(card('elevenlabs_tts')).not.toContain('站点选错');
+  }
+});
+
+it.each(['auth', 'playback', 'other'] as const)(
+  '试听桥区分合成、播放和通信失败 %s 并释放音频设备',
+  async (reason) => {
+    const previewSpeechProfile = vi.fn(async () => {
+      if (reason === 'auth') return { reason };
+      if (reason === 'other') throw Error('synthetic-private');
+      return { mimeType: 'audio/wav' as const, bytes: new Uint8Array(44) };
+    });
+    const bridge = new AudioPreviewBridge({ previewSpeechProfile });
+    const release = vi.fn(async () => {});
+    const decode = vi.fn(async () => {
+      throw Error('decode');
+    });
+    vi.stubGlobal(
+      'AudioContext',
+      class {
+        close = release;
+        decodeAudioData = decode;
+        async resume() {}
+      },
+    );
+    const setState = vi.fn();
+    vi.mocked(React.useState).mockReturnValueOnce([undefined, setState]);
+    let preview: ReturnType<typeof useSpeechProfilePreview> | undefined;
+    function Entry() {
+      preview = useSpeechProfilePreview();
+      return null;
+    }
+    try {
+      renderToStaticMarkup(
+        <AudioPreviewBridgeContext value={bridge}>
+          <Entry />
+        </AudioPreviewBridgeContext>,
+      );
+      await preview?.play('voice');
+      expect(setState).toHaveBeenLastCalledWith({ profileId: 'voice', status: 'error', reason });
+      expect(decode).toHaveBeenCalledTimes(reason === 'playback' ? 1 : 0);
+      expect(release).toHaveBeenCalledOnce();
+      expect(previewSpeechProfile).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
+it('编辑刚刚试听失败的配置时清除旧提示', () => {
+  const buttons = vi.spyOn(ui, 'Button');
+  const profile = SpeechProfileSummarySchema.parse({ ...profiles[0], driver: 'minimax_tts' });
+  const stop = vi.fn();
+  const edit = vi.fn();
+  try {
+    renderToStaticMarkup(
+      <SpeechProfileCard
+        profile={profile}
+        isDefault={false}
+        preview={{
+          available: true,
+          state: { profileId: profile.id, status: 'error', reason: 'auth' },
+          play: async () => {},
+          stop,
+        }}
+        onEdit={edit}
+        onDelete={close}
+        onMakeDefault={close}
+        busy={false}
+      />,
+    );
+    const action = buttons.mock.calls.find(([props]) => props.children === '编辑')?.[0].onClick;
+    if (!action) throw Error('缺少编辑入口');
+    Reflect.apply(action, undefined, []);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(edit).toHaveBeenCalledOnce();
+  } finally {
+    buttons.mockRestore();
   }
 });

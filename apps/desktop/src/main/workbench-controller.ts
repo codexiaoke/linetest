@@ -1246,7 +1246,7 @@ export class WorkbenchHostController {
     }
   }
 
-  /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节。 */
+  /** 独立于作品的只读试听，只返回经网关校验的 WAV 字节或失败原因码。 */
   async previewSpeechProfile(rawProfileId: unknown, rawSampleText?: unknown) {
     if (this.closed) throw new Error('工作台已关闭');
     return this.speech.previewProfile(rawProfileId, rawSampleText);

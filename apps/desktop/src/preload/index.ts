@@ -16,6 +16,7 @@ import {
   ProjectCoverSchema,
   ProxyDecodeFailureReportSchema,
   SfxPresetIdSchema,
+  SpeechFailureSchema,
   VoiceInputSchema,
   VideoProxyIndexSchema,
   WorkbenchSnapshotSchema,
@@ -93,7 +94,8 @@ const bridge: DesktopBridgeApi = {
       IdSchema.parse(profileId),
       sampleText,
     );
-    return parseWav(raw);
+    const failure = SpeechFailureSchema.safeParse(raw);
+    return failure.success ? failure.data : parseWav(raw);
   },
   async previewAudioPreset(kind, presetId) {
     if (kind !== 'sfx' && kind !== 'bgm') throw new Error('找不到音频预设类型');

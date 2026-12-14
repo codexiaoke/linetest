@@ -121,7 +121,7 @@ function NonToolEntryRow({
   if (entry.kind === 'commentary') {
     return (
       <div className={s.commentary}>
-        <ChatMarkdown text={entry.text} variant="muted" onOpenLink={onOpenLink} />
+        <ChatMarkdown text={entry.text} variant="prose" onOpenLink={onOpenLink} />
       </div>
     );
   }

@@ -273,6 +273,8 @@ export const SingleNarration = {
     durationTicks: TickSchema.nonnegative(),
     wordCount: z.int().nonnegative(),
     audioAssetId: IdSchema.optional(),
+    range: TickRangeSchema.optional(),
+    words: NarrationPayloadSchema.shape.words.optional(),
   }),
 };
 /** 批量配音回执。 */
@@ -281,6 +283,8 @@ export const BatchNarration = {
     card: proposedCard.shape.card,
     synthesizedClipIds: z.array(IdSchema),
     durationByClip: z.record(IdSchema, TickSchema.nonnegative()),
+    rangesByClip: z.record(IdSchema, TickRangeSchema).optional(),
+    wordsByClip: z.record(IdSchema, NarrationPayloadSchema.shape.words).optional(),
     /** 是否生成了画面/叠加/音效/底乐或旁白钳位回退等联动调整命令；若 clampedMainClips 非空，说明部分主画因安全最小时长未能完全收缩，差值已保留为镜尾停顿以保持全片声画对齐。 */
     visualSynced: z.boolean(),
     /** 因最小时长安全边界被钳位、未能完全随旁白收缩的主画列表；未发生钳位时省略。 */
@@ -1027,17 +1031,26 @@ export const NarrationSynthesisInput = z
       (p.text === undefined && p.takeLabel === undefined),
     'text 和 takeLabel 仅适用于单句配音，请传一个 clipIds 并省略 syncVisualTrack',
   );
-const clipInspection = ClipDetails.input
-  .extend({
+const clipInspection = z
+  .strictObject({
+    clipId: IdSchema.optional(),
+    clipIds: z.array(IdSchema).min(1).max(32).optional(),
+    includeAllTakes: z.boolean().default(false),
+    includeWords: z.boolean().default(false),
     includeSource: z.boolean().optional(),
     includeProvenance: z.boolean().optional(),
     source: IdSchema.optional(),
   })
+  .refine((p) => Boolean(p.clipId) !== Boolean(p.clipIds), '请传 clipId 或 clipIds（二选一）')
   .refine((p) => !p.source || p.includeProvenance, '按片段过滤出处请同时传 includeProvenance: true')
   .refine(
     (p) => !(p.includeSource && p.includeProvenance),
     '请分别传 includeSource: true 读采用候选源码，或 includeProvenance: true 查出处',
   );
+const singleClipInspectionOutput = ClipDetails.output.extend({
+  source: SceneSource.output.optional(),
+  provenance: ProvenanceQuery.output.shape.matches.optional(),
+});
 const skillFile = z.string().regex(/^[^/\\\0]+\.md$/u, '请传 references 目录中的 Markdown 文件名');
 const skillRequest = z
   .strictObject({ name: IdSchema.optional(), file: skillFile.optional() })
@@ -1147,26 +1160,24 @@ export const VideoToolSchemas = {
   },
   inspect_clip: {
     description:
-      '查看片段细节，三种用法互斥：传 clipId 看采用候选、锁和录屏点击（可加 includeWords、includeAllTakes、includeSource、includeProvenance）；只传 path 读 scenes/ 下的源码；不传 clipId 时查出处，可用 source 过滤。',
+      '查看片段细节，三种用法互斥：传 clipId 或 clipIds（最多 32 个）看采用候选、锁和录屏点击（可加 includeWords、includeAllTakes、includeSource、includeProvenance）；只传 path 读 scenes/ 源码；不传 clipId/clipIds 查出处（可用 source 过滤）。',
     input: z.union(
       [SceneSource.input, clipInspection, z.strictObject({ source: IdSchema.optional() })],
       {
         error:
-          '请单独传 path 读源码，传 clipId 查看片段，或只传 source（可省略）查出处；按片段过滤来源请传 includeProvenance: true',
+          '请单独传 path 读源码，传 clipId/clipIds 查看片段，或只传 source（可省略）查出处；按片段过滤来源请传 includeProvenance: true',
       },
     ),
     output: z.union([
       SceneSource.output,
-      ClipDetails.output.extend({
-        source: SceneSource.output.optional(),
-        provenance: ProvenanceQuery.output.shape.matches.optional(),
-      }),
+      singleClipInspectionOutput,
+      z.strictObject({ clips: z.array(singleClipInspectionOutput) }),
       ProvenanceQuery.output,
     ]),
   },
   preview: {
     description:
-      '看实际画面。mode=frames 按帧号抽帧并返回排版问题；storyboard 把全片、片段或时间段抽成胶片图；video 渲染 30 秒以内的临时小样。传 cardId 看待审卡生效后的样子。',
+      '看实际画面。mode=frames 按帧号抽帧并返回排版问题；storyboard 把全片、片段或时间段抽成胶片图（sampleCount 2–16）；video 渲染 30 秒以内的临时小样。传 cardId 看待审卡生效后的样子。',
     input: z
       .discriminatedUnion('mode', [
         PreviewBranches.frames.input.safeExtend({ mode: z.literal('frames') }),
@@ -1299,7 +1310,7 @@ export const VideoToolSchemas = {
   },
   propose_custom_scene: {
     description:
-      '提交确定性画面代码，宿主校验后生成修改卡。runtime：html（白板纸卡、浅景深文档、拟真屏幕与界面演示首选）、canvas2d、three、svg。传 clipId 新增候选，或传 trackId、startTick 建新片段。',
+      '提交确定性画面代码，宿主校验后生成修改卡。runtime：html（白板纸卡、浅景深文档、拟真屏幕与界面演示首选）、canvas2d、three、svg。fileName 仅填纯文件名如 scene-01.ts（勿含目录）。传 clipId 新增候选，或传 trackId、startTick 建新片段。',
     input: z.strictObject({
       summary: IdSchema,
       clipId: IdSchema.optional(),

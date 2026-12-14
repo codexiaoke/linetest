@@ -294,7 +294,8 @@ function directorOperation(name: string, args: Record<string, unknown> | undefin
       return args?.includeAssets ? 'get_work_outline.assets' : name;
     case 'inspect_clip':
       if (args?.path || args?.includeSource) return 'inspect_clip.source';
-      if (!args?.clipId || args.includeProvenance) return 'inspect_clip.provenance';
+      if ((!args?.clipId && !args?.clipIds) || args.includeProvenance)
+        return 'inspect_clip.provenance';
       return name;
     case 'propose_timeline_edit':
       return Array.isArray(args?.commands) &&
@@ -373,8 +374,17 @@ export function formatToolCallDisplay(
     };
   }
   if (name === 'inspect_clip') {
+    const batchIds = Array.isArray(args?.clipIds)
+      ? args.clipIds.filter((id): id is string => typeof id === 'string')
+      : [];
     const target =
-      typeof args?.clipId === 'string' ? clipTarget(args.clipId, view).timed : '片段详情';
+      batchIds.length > 1
+        ? ` ${batchIds.length} 个片段`
+        : batchIds.length === 1 && batchIds[0]
+          ? clipTarget(batchIds[0], view).timed
+          : typeof args?.clipId === 'string'
+            ? clipTarget(args.clipId, view).timed
+            : '片段详情';
     return {
       label: verb(`正在查看${target}`, `已查看${target}`, `查看${target}失败`),
       icon: 'read',
@@ -414,8 +424,17 @@ export function formatToolCallDisplay(
     };
   }
   if (name === 'preview.video') {
+    let scope = '';
+    if (typeof args?.clipId === 'string') scope = clipTarget(args.clipId, view).name + ' ';
+    else if (typeof args?.startSec === 'number' && typeof args.endSec === 'number') {
+      scope = ` ${reviewTime(args.startSec * TICKS_PER_SECOND)}–${reviewTime(args.endSec * TICKS_PER_SECOND)} `;
+    }
     return {
-      label: verb('正在渲染临时动态预览片', '已生成临时动态预览片', '渲染临时动态预览片失败'),
+      label: verb(
+        `正在渲染${scope}临时动态预览片`,
+        `已生成${scope}临时动态预览片`,
+        `渲染${scope}临时动态预览片失败`,
+      ),
       icon: 'frame',
       toolKey: 'preview.video',
       displayInput,
@@ -476,8 +495,20 @@ export function formatToolCallDisplay(
     };
   }
   if (name === 'propose_custom_scene') {
+    const sceneTitle =
+      typeof args?.clipTitle === 'string' && args.clipTitle.trim()
+        ? `「${args.clipTitle.trim()}」`
+        : typeof args?.clipId === 'string'
+          ? clipTarget(args.clipId, view).name
+          : typeof args?.label === 'string' && args.label.trim()
+            ? `「${args.label.trim()}」`
+            : '';
     return {
-      label: verb('正在新建画面', '已提交新画面', '新建画面失败'),
+      label: verb(
+        `正在新建画面${sceneTitle}`,
+        `已提交新画面${sceneTitle}`,
+        `新建画面${sceneTitle}失败`,
+      ),
       icon: 'propose',
       toolKey: 'propose_custom_scene',
       displayInput,
@@ -647,6 +678,7 @@ export function summarizeToolGroup(tools: readonly ToolWorkEntry[]): string {
   if (preflights > 0) parts.push('已完成导出预检');
   if (exports > 0) parts.push(`已导出 ${exports} 项产物`);
   if (others > 0) parts.push(`已调用 ${others} 个工具`);
+  if (parts.length > 3) return `${parts.slice(0, 3).join('、')} 等 ${tools.length} 步`;
   return parts.join('、') || `已执行 ${tools.length} 次工具调用`;
 }
 
@@ -779,11 +811,27 @@ export function buildTurnCardSections(
         const ended = members.every(
           (c) => c.status !== 'pending' && c.status !== 'blocked_by_lock',
         );
-        sections.push({
-          kind: 'whole_plan',
-          key: (ended ? 'history:' : 'plan:') + item.card.plan.id,
-          cards: [...members].sort((a, b) => (a.plan?.index ?? 0) - (b.plan?.index ?? 0)),
-        });
+        const sorted = [...members].sort((a, b) => (a.plan?.index ?? 0) - (b.plan?.index ?? 0));
+        const prev = sections.at(-1);
+        // 自动接受模式下，同一轮同标题方案每张卡都会立即结案并分到独立 plan.id；
+        // 渲染层将连续相邻且已结案的同标题方案合并为一条历史折叠项，避免满屏刷重复“1 张”。
+        if (
+          ended &&
+          prev?.kind === 'whole_plan' &&
+          prev.key.startsWith('history:') &&
+          prev.cards[0]?.plan?.title === item.card.plan.title
+        ) {
+          sections[sections.length - 1] = {
+            ...prev,
+            cards: [...prev.cards, ...sorted],
+          };
+        } else {
+          sections.push({
+            kind: 'whole_plan',
+            key: (ended ? 'history:' : 'plan:') + item.card.plan.id,
+            cards: sorted,
+          });
+        }
       }
       return;
     }

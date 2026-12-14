@@ -66,14 +66,23 @@ export async function exportVideoTool(
   if (input.layer && cutId) throw new Error('精华版暂不支持只导出透明包装层');
   const cut = cutId ? resolveCut(work, cutId) : undefined;
   const title = cut ? work.metadata.title + '-' + cut.title : work.metadata.title;
-  let base: ExportPreset = requestedPreset ??
-    services.defaultExportPreset?.() ?? {
-      aspectRatio: work.aspectRatio,
-      widthPx: work.aspectRatio === '9:16' ? 1080 : 1920,
-      heightPx: work.aspectRatio === '9:16' ? 1920 : 1080,
-      fps: work.fps,
-      format: 'mp4',
-    };
+  const defaults = services.defaultExportPreset?.();
+  let base: ExportPreset = requestedPreset
+    ? {
+        ...requestedPreset,
+        normalizeLoudness: requestedPreset.normalizeLoudness ?? defaults?.normalizeLoudness ?? true,
+        ...(requestedPreset.targetLufs === undefined && defaults?.targetLufs !== undefined
+          ? { targetLufs: defaults.targetLufs }
+          : {}),
+      }
+    : (defaults ?? {
+        aspectRatio: work.aspectRatio,
+        widthPx: work.aspectRatio === '9:16' ? 1080 : 1920,
+        heightPx: work.aspectRatio === '9:16' ? 1920 : 1080,
+        fps: work.fps,
+        format: 'mp4',
+        normalizeLoudness: true,
+      });
   const aspectRatio = exportAspectRatio(work, cut, requestedPreset?.aspectRatio, base.aspectRatio);
   if (aspectRatio !== base.aspectRatio)
     base = {

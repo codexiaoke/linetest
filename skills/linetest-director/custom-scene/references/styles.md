@@ -1,90 +1,94 @@
 # 高质感视觉风格库与镜头语法（2026 创意舞台配方）
 
-告别「黑底 + 发光圆圈 + 匀速淡入」的 AI 审美舒适区，也**严禁把一条片子拼成「黑底 → 刺眼亮黄 → 白板 → 纯黑」的色板频闪**。
+告别「黑底 + 发光圆圈 + 匀速淡入」的 AI 审美舒适区，告别「纯 `canvas2d` 徒手画简笔画」的廉价线条感，也**严禁把一条片子拼成「黑底 → 刺眼亮黄 → 白板 → 纯黑」的色板频闪**。
 
-**黄金视觉铁律：整条片子先锁死「一套统一的视觉世界观（Color Bible）」**——1 套克制底色 + 1 个主强调色 + 最多 1 个辅色。优先采用 **「无限哑光编辑纸白世界（一镜到底）」**（下文配方 0）或 **「统一电影暗调世界」**，用**连续空间镜头摇移、局部聚光、材质景深与手绘笔触**来推进节奏，而不是靠换色板和罐头甩镜硬切。
+**黄金视觉铁律：整条片子先锁死「一套统一的视觉世界观（Color Bible）」**——1 套克制底色 + 1 个主强调色 + 最多 1 个辅色。**正常按 4–7 幕拆成独立主画轨片段**，以 **`html` 创意舞台为主力**（精细中文排版、多层实体纸卡投影、拟真手机/银行弹窗、微距档案荧光笔扫证），在真正需要高密度节点关系网或动态曲线的章节切 **`canvas2d`**，立体空间切 **`three`**，整片共享同一套底色与字体规范，质感与可编辑性双赢。
 
 ---
 
-## 风格 0（首选）：无限哑光编辑纸白世界（`infinite_editorial_paper` · `canvas2d` 一镜到底）
+## 风格 0（首选基座）：统一暖纸白编辑舞台（多幕 `html` 主力 + 关系网幕 `canvas2d` 混编）
 
-参考顶级编辑科普美学（哑光暖纸白 `#f2efe8` + 细点阵 + 炭墨 `#1c1c1e` + 朱红点睛 `#d9422b` + 暖赭 `#c48b28` + 柔炭黑胶囊字幕 `subtitleStyle: 'pill'`）。把全片 4–6 个章节铺在同一张 `8400×3600` 纸桌上，**相邻区域中心水平间距 ≥ `2400px`、垂直间距 ≥ `1400px`（保证任何停靠或拉远帧的边缘绝不切出隔壁半截卡片或残字）**，用虚线路径连接，靠归一化 `cameraSequence` 一步精准落死居中、零罐头转场，并可用 `env.assets.loadImage` 把定制插画/实拍图以真实投影与 3D 图钉钉在纸面上。
+参考顶级编辑科普美学（哑光暖纸白 `#f2efe8` + 细微点阵 + 炭墨 `#1c1c1e` + 朱红点睛 `#d9422b` + 暖赭 `#c48b28` + 柔炭黑胶囊字幕 `subtitleStyle: 'pill'`）。**每一幕作为独立片段落轨（6–15 秒）**，靠 `html` 原生排版、真实实体卡片阴影、拟真手机界面/微距证据纸卡和 `cameraSequence` 局部特写推拉营造杂志级成片质感（绝不用 `canvas2d` 硬画简笔画银行卡或信封！）。
 
 ```ts
-const WORLD_W = 8400;
-const WORLD_H = 3600;
+// 示例：第 1 幕（html 独立片段，8 秒）——拟真手机银行转账弹窗 + 朱红印章冲击 + 局部聚焦推近
+export function renderFrame(ctx) {
+  const { timeSec: t, motion } = ctx;
+  const popToast = motion.springPop(t, 1.4, { stiffness: 260, damping: 18 });
+  const stampIn = motion.springPop(t, 3.2, { stiffness: 320, damping: 16 });
+  const dim = motion.spotlightDim(t, 3.1, 8.0, { dimOpacity: 0.28, rampSec: 0.25 });
 
-export async function setup(env) {
-  // 可选：加载通过生图插件或素材库导入的无字主图
-  // const hero = await env.assets.loadImage('asset-hero');
-  return {};
-}
-
-export function renderFrame(ctx, state) {
-  const { ctx2d: g, clear, width: W, height: H, timeSec: t, motion } = ctx;
-  const s = W / 1920;
-  // 铁律：大世界坐标必须归一化到 [0,1] 传入 cameraSequence；
-  // 讲解停顿期 x/y 锁死绝对居中不微漂；相邻区域中心水平间距 ≥ 2400px 防止边缘串框！
-  const kf = (at, wx, wy, zoom, ease) => ({
-    at,
-    x: wx / WORLD_W,
-    y: wy / WORLD_H,
-    zoom,
-    ...(ease ? { ease } : {}),
-  });
-  const camN = motion.cameraSequence(t, [
-    kf(0, 1200, 620, 1.0),
-    kf(7.5, 1200, 620, 1.0), // 停顿期绝对锁死居中，不慢蹭
-    kf(8.6, 3800, 620, 1.0, 'easeInOutCubic'), // 间距 2600px，一步精准滑到第 2 区正中且边缘零串框
-    kf(16.0, 3800, 620, 1.0),
+  // 镜头先居中稳住，印章砸下时干净推进聚焦，停顿期 x/y 锁死绝对居中不微漂
+  const camera = motion.cameraSequence(t, [
+    { at: 0, x: 0.5, y: 0.46, zoom: 1.0 },
+    { at: 3.0, x: 0.5, y: 0.46, zoom: 1.0 },
+    { at: 3.55, x: 0.5, y: 0.44, zoom: 1.12, ease: 'easeOutCubic' },
+    { at: 8.0, x: 0.5, y: 0.44, zoom: 1.12 },
   ]);
-  const camX = camN.x * WORLD_W;
-  const camY = camN.y * WORLD_H;
 
-  clear('#f2efe8');
-  g.save();
-  g.translate(W * 0.5, H * 0.5);
-  g.scale(camN.zoom * s, camN.zoom * s);
-  g.translate(-camX, -camY);
+  const toastStyle =
+    popToast > 0.01
+      ? `opacity:${Math.min(1, popToast * 1.5)};transform:translateY(${((1 - popToast) * 24).toFixed(1)}px) scale(${(0.94 + 0.06 * popToast).toFixed(3)})`
+      : 'opacity:0;transform:translateY(24px) scale(0.94)';
+  const stampStyle =
+    stampIn > 0.01
+      ? `opacity:${Math.min(1, stampIn * 1.8)};transform:rotate(-8deg) scale(${(1.45 - 0.45 * stampIn).toFixed(3)})`
+      : 'opacity:0;transform:rotate(-8deg) scale(1.45)';
 
-  // 世界坐标点阵（随镜头真实移动）
-  const step = 44;
-  const hw = (W / (camN.zoom * s)) * 0.56;
-  const hh = (H / (camN.zoom * s)) * 0.56;
-  g.fillStyle = 'rgba(28, 28, 30, 0.085)';
-  for (let x = Math.floor((camX - hw) / step) * step; x <= camX + hw; x += step) {
-    for (let y = Math.floor((camY - hh) / step) * step; y <= camY + hh; y += step) {
-      g.fillRect(x - 1.5, y - 1.5, 3, 3);
-    }
-  }
-
-  // 未到节拍的结论严格保持 opacity = 0（零半透明鬼影剧透）
-  const reveal = motion.springPop(t, 3.2);
-  if (reveal > 0.01) {
-    g.save();
-    g.globalAlpha = Math.min(1, reveal * 1.6);
-    g.fillStyle = '#d9422b';
-    g.font = '900 56px -apple-system, "PingFang SC", sans-serif';
-    g.fillText('核心结论只在讲到时干净弹出', 840, 560 + (1 - reveal) * 24);
-    g.restore();
-  }
-  g.restore();
+  return {
+    camera,
+    css: `
+      .stage{position:relative;width:100%;height:100%;background:#f2efe8;
+        background-image:radial-gradient(rgba(28,28,30,0.095) 1.4px,transparent 1.4px);
+        background-size:40px 40px;display:flex;align-items:center;justify-content:center;
+        padding-bottom:120px;font-family:-apple-system,"PingFang SC","Noto Sans SC",sans-serif;color:#1c1c1e}
+      .shell{position:relative;width:760px;background:#fffdf8;border-radius:26px;padding:42px 46px;
+        border:1px solid rgba(28,28,30,0.1);
+        box-shadow:0 30px 70px rgba(45,35,20,0.14),0 6px 18px rgba(45,35,20,0.06)}
+      .eyebrow{font-size:20px;letter-spacing:0.12em;color:#7a7265;font-weight:700;margin-bottom:14px}
+      .row{display:flex;justify-content:space-between;align-items:baseline;padding:18px 0;
+        border-bottom:1px dashed rgba(28,28,30,0.14)}
+      .amt{font-size:76px;font-weight:900;letter-spacing:-0.03em;font-variant-numeric:tabular-nums}
+      .meta{font-size:26px;color:#5a544a;font-weight:600}
+      .alert{margin-top:26px;padding:22px 26px;border-radius:16px;background:#fdf1ee;
+        border:1.5px solid rgba(217,66,43,0.34);color:#b13320;font-size:28px;font-weight:800;
+        display:flex;align-items:center;justify-content:space-between}
+      .stamp{position:absolute;right:40px;top:34px;padding:10px 24px;border-radius:10px;
+        border:5px solid #d9422b;color:#d9422b;font-size:36px;font-weight:900;letter-spacing:0.08em;
+        background:rgba(255,253,248,0.92);box-shadow:0 10px 24px rgba(217,66,43,0.18)}
+    `,
+    html: `<div class="stage">
+      <div class="shell">
+        <div style="opacity:${dim}">
+          <div class="eyebrow">MOBILE BANKING · 房租转账</div>
+          <div class="row"><span class="meta">收款人 · 房东</span><span class="meta">当日第 1 笔</span></div>
+          <div class="row"><span class="amt">¥ 4,800</span><span class="meta">卡内余额充足</span></div>
+        </div>
+        <div class="alert" style="${toastStyle}">
+          <span>已超出单日非柜面转账限额</span><span>无法支付</span>
+        </div>
+        <div class="stamp" style="${stampStyle}">交易拦截</div>
+      </div>
+    </div>`,
+  };
 }
 ```
+
+> **何时用真无限画布（`canvas2d`）**：只在**单个需要表达全局空间结构关联的章节**（例如“从单笔转账拉远看到 70 个关联账户的红线资金网”）里使用大画布空间漫游，所有节点必须真实共存在同一空间并有连线，拉远能看见全局拓扑；**切忌用“把上一站淡出、隔 2500px 空白再淡入下一站”的假位移去冒充无限画布**。
 
 ---
 
 ## 七种高频镜头语法（替代「干等元素淡入」）
 
-| 语法             | 做法                                                                                         | 适用时机                               |
-| ---------------- | -------------------------------------------------------------------------------------------- | -------------------------------------- |
-| **无限画布滑移** | 同一张连续纸白/暗调大画布上用 `cameraSequence` 一步精准滑移居中 + 虚线导引 + 轻 `paper_flip` | 多节拍连续讲解，彻底替代割裂的罐头甩镜 |
-| **鼠标选框**     | `html` 运行时用 `pointerPath` 移到关键词卡片并框选/点击，配合 `click` 音效                   | 强调概念、拆解界面/工具/工作流         |
-| **荧光笔扫证**   | 焦点纸面从左到右展开克制暖赭荧光条（`rgba(212,160,42,0.34)`）+ `marker` 音效                 | 论文出处、法条、新闻原文、实锤证据     |
-| **嵌套拉远**     | `cameraSequence` 从局部特写（`zoom: 1.8`）平滑拉远到全局（`zoom: 0.9`）+ 轻 `whoosh`         | 从一笔转账/一条消息炸出整张关系网      |
-| **让位对比卡**   | 原画面缩小左移让位（保留完整上下文），右侧弹入新证据/反例卡 + `paper_flip`                   | 拆解前后对比、原方案 vs 新方案         |
-| **红笔涂改重写** | 手绘斜红线划掉旧结论/误区，旁边弹性弹出正确结论（出场前 `opacity: 0`）+ `marker` / `stamp`   | 辟谣、打破直觉误区、纠正认知           |
-| **聚光灯压暗**   | 用 `motion.spotlightDim` 把无关节点压到 `0.16–0.20` 透明度，焦点节点变红或提亮               | 揪出异常账户、锁定核心瓶颈             |
+| 语法             | 做法                                                                                           | 适用时机                           |
+| ---------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------- |
+| **聚焦推拉**     | `html` 舞台用 `cameraSequence` 在关键结论落位时干净推进 `1.0 → 1.15` + `spotlightDim` 压暗周边 | 手机弹窗、证据卡片、单点爆发       |
+| **鼠标选框**     | `html` 运行时用 `pointerPath` 移到关键词卡片并框选/点击，配合 `click` 音效                     | 强调概念、拆解界面/工具/工作流     |
+| **荧光笔扫证**   | 焦点纸面从左到右展开克制暖赭荧光条（`rgba(212,160,42,0.34)`）+ `marker` 音效                   | 论文出处、法条、新闻原文、实锤证据 |
+| **空间嵌套拉远** | `canvas2d` 章节内从局部节点（`zoom: 1.8`）拉远到真实共存的 70+ 节点关系网全貌 + `whoosh`       | 从一笔转账/一条消息炸出整张关系网  |
+| **让位对比卡**   | 原画面缩小左移让位（保留完整上下文），右侧弹入新证据/反例卡 + `paper_flip`                     | 拆解前后对比、原方案 vs 新方案     |
+| **红笔涂改重写** | 手绘斜红线划掉旧结论/误区，旁边弹性弹出正确结论（出场前 `opacity: 0`）+ `marker` / `stamp`     | 辟谣、打破直觉误区、纠正认知       |
+| **聚光灯压暗**   | 用 `motion.spotlightDim` 把无关节点压到 `0.16–0.20` 透明度，焦点节点变红或提亮                 | 揪出异常账户、锁定核心瓶颈         |
 
 ---
 

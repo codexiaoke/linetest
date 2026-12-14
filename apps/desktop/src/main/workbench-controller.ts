@@ -2014,8 +2014,17 @@ export class WorkbenchHostController {
         if (!run) throw new Error('导出编码器尚未接通');
         const snapshot = repo.saveSnapshot('导出 ' + repo.work.metadata.title);
         current.snapshots.unshift(snapshot);
-        const work = repo.work,
-          preset = req.preset ?? this.preferences.defaultExportPreset;
+        const work = repo.work;
+        const defaults = this.preferences.defaultExportPreset;
+        const preset = req.preset
+          ? {
+              ...req.preset,
+              normalizeLoudness: req.preset.normalizeLoudness ?? defaults.normalizeLoudness,
+              ...(req.preset.targetLufs === undefined && defaults.targetLufs !== undefined
+                ? { targetLufs: defaults.targetLufs }
+                : {}),
+            }
+          : defaults;
         const ffmpegPath = this.preferences.ffmpegPath ?? null;
         queue.enqueue(
           {

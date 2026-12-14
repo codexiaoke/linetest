@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ToolCallItem } from '@linetest/contracts';
 import { deriveDirectorStages } from '../DirectorStageStrip';
 import {
+  buildTurnCardSections,
   formatToolCallDisplay,
   formatWorkDuration,
   groupTimelineBlocks,
@@ -547,4 +548,69 @@ it('工作记录只把同调用 ID 的待确认工具标为等你确认', () => 
     expect(html.includes('data-waiting="true"')).toBe(waiting);
     expect(html.includes('正在执行操作')).toBe(!waiting);
   }
+});
+
+it('自动接受模式下连续相邻的同标题已结案方案合并为一条历史方案', () => {
+  const mk = (cardId: string, planId: string) => ({
+    kind: 'modification' as const,
+    card: {
+      cardId,
+      summary: '提交 ' + cardId,
+      status: 'accepted' as const,
+      commands: [],
+      stagingScenePaths: [],
+      tunableParams: [],
+      plan: { id: planId, title: '银行卡限额科普', index: 1, dependsOn: [] },
+    },
+  });
+  const sections = buildTurnCardSections(
+    [mk('c1', 'p1'), mk('c2', 'p2'), mk('c3', 'p3')],
+    new Map(),
+  );
+  expect(sections).toHaveLength(1);
+  expect(sections[0]?.kind).toBe('whole_plan');
+  if (sections[0]?.kind === 'whole_plan') {
+    expect(sections[0].cards.map((c) => c.cardId)).toEqual(['c1', 'c2', 'c3']);
+  }
+});
+
+it('工作日志区分新画面标题、动态预览时间段与批量片段查看', () => {
+  const custom = formatToolCallDisplay({
+    kind: 'tool_call',
+    toolCallId: 'c1',
+    title: 'linetest: propose_custom_scene',
+    status: 'completed',
+    inputText: JSON.stringify({
+      server: 'linetest',
+      tool: 'propose_custom_scene',
+      arguments: { clipTitle: '第三幕 · 资金流向' },
+    }),
+  });
+  expect(custom.label).toBe('已提交新画面「第三幕 · 资金流向」');
+
+  const preview = formatToolCallDisplay({
+    kind: 'tool_call',
+    toolCallId: 'p1',
+    title: 'linetest: preview',
+    status: 'completed',
+    inputText: JSON.stringify({
+      server: 'linetest',
+      tool: 'preview',
+      arguments: { mode: 'video', startSec: 0, endSec: 28 },
+    }),
+  });
+  expect(preview.label).toBe('已生成 0:00–0:28 临时动态预览片');
+
+  const batch = formatToolCallDisplay({
+    kind: 'tool_call',
+    toolCallId: 'i1',
+    title: 'linetest: inspect_clip',
+    status: 'completed',
+    inputText: JSON.stringify({
+      server: 'linetest',
+      tool: 'inspect_clip',
+      arguments: { clipIds: ['v1', 'v2', 'v3'] },
+    }),
+  });
+  expect(batch.label).toBe('已查看 3 个片段');
 });

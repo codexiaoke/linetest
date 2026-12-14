@@ -57,13 +57,14 @@ function CommandDetailBody({
             {row.detail && <div className={m.cmdSubDetail}>{row.detail}</div>}
           </div>
         ))}
-        {card.stagingScenePaths.length > 0 && (
-          <div className={m.cmdSubDetail}>
-            {card.stagingScenePaths.length === 1
-              ? '新建一个画面'
-              : `新建 ${card.stagingScenePaths.length} 个画面`}
-          </div>
-        )}
+        {card.stagingScenePaths.length > 0 &&
+          !card.commands.some((cmd) => cmd.type === 'add_clip') && (
+            <div className={m.cmdSubDetail}>
+              {card.stagingScenePaths.length === 1
+                ? '新建一个画面'
+                : `新建 ${card.stagingScenePaths.length} 个画面`}
+            </div>
+          )}
       </div>
       <Button
         size="xs"
@@ -166,35 +167,41 @@ function CompactSettledCardRow({
         <span className={m.compactSummary} title={summary}>
           {summary}
         </span>
-        {described.length > 0 && <span className={m.compactCount}>{described.length} 项</span>}
-        {!(card.undoOfCardId && card.status === 'undone') && (
-          <span className={m.compactStatus}>{STATUS_LABELS[card.status]}</span>
-        )}
-        <code className={m.compactShortId} title={CARD_HINT}>
-          {shortId}
-        </code>
         <span className={m.chevron} aria-hidden="true">
           <Icon icon={ArrowRight01Icon} size={11} />
         </span>
       </Button>
+      <div className={m.compactMetaBar}>
+        <span className={m.compactMetaLeft}>
+          {described.length > 0 && <span className={m.compactCount}>{described.length} 项</span>}
+          {!(card.undoOfCardId && card.status === 'undone') && (
+            <span className={m.compactStatus}>{STATUS_LABELS[card.status]}</span>
+          )}
+          <code className={m.compactShortId} title={CARD_HINT}>
+            {shortId}
+          </code>
+        </span>
+        {accepted && !card.undoOfCardId && (
+          <span
+            className={m.undo}
+            title={card.undoBlockedReason && userError(card.undoBlockedReason)}
+          >
+            <Button
+              size="xs"
+              variant="ghost"
+              disabled={!!card.undoBlockedReason}
+              title={card.undoBlockedReason && userError(card.undoBlockedReason)}
+              onClick={() =>
+                void send({ type: 'review_card', cardId: card.cardId, action: 'undo' })
+              }
+            >
+              撤销这张修改
+            </Button>
+          </span>
+        )}
+      </div>
       {card.undoReason && <div className={m.cmdSubDetail}>{card.undoReason}</div>}
       {accepted && <EditWarnings card={card} />}
-      {accepted && !card.undoOfCardId && (
-        <span
-          className={m.undo}
-          title={card.undoBlockedReason && userError(card.undoBlockedReason)}
-        >
-          <Button
-            size="xs"
-            variant="ghost"
-            disabled={!!card.undoBlockedReason}
-            title={card.undoBlockedReason && userError(card.undoBlockedReason)}
-            onClick={() => void send({ type: 'review_card', cardId: card.cardId, action: 'undo' })}
-          >
-            撤销这张修改
-          </Button>
-        </span>
-      )}
       {open && (described.length > 0 || card.stagingScenePaths.length > 0) && (
         <CommandDetailBody described={described} card={card} />
       )}

@@ -935,6 +935,8 @@ export async function synthesizeNarrationDraft(
   durationTicks: number;
   wordCount: number;
   audioAssetId?: string | undefined;
+  range?: { startTick: number; endTick: number } | undefined;
+  words?: NarrationPayload['words'] | undefined;
 }> {
   if (options.supersedesCardId !== undefined) {
     editor.resolveOpenCard(options.supersedesCardId, 'supersede');
@@ -984,9 +986,26 @@ export async function synthesizeNarrationDraft(
   const assetId = draftNarrationId(randomUUID(), digest);
   nextTake.payload = { ...payload, text, words, assetId, sourceRange: undefined };
   const retime = retimeNarration(editor, clip, nextTake, durationTicks, options, work);
+  const commands = narrationCommands(clip, nextTake, retime);
+  const previewTake: Take = {
+    ...nextTake,
+    payload: { ...nextTake.payload, assetId: undefined },
+  };
+  const draft = applyNarration(
+    editor.domain,
+    work,
+    narrationCommands(clip, previewTake, retime),
+    new Set([clip.id]),
+    { source: 'agent' },
+  );
+  const resolvedRange = editor.domain.resolve(draft).clips.find((item) => item.clipId === clip.id)
+    ?.range ?? {
+    startTick: clip.range.startTick,
+    endTick: clip.range.startTick + durationTicks,
+  };
   const proposal = EditProposalSchema.parse({
     summary,
-    commands: narrationCommands(clip, nextTake, retime),
+    commands,
   });
   const card = editor.propose(proposal, {
     narrationClipIds: [clipId],
@@ -996,7 +1015,14 @@ export async function synthesizeNarrationDraft(
     supersedesCardId: options.supersedesCardId,
   });
   const registered = work.assets.find(({ sha256 }) => sha256 === digest);
-  return { card, durationTicks, wordCount: words.length, audioAssetId: registered?.id ?? assetId };
+  return {
+    card,
+    durationTicks,
+    wordCount: words.length,
+    audioAssetId: registered?.id ?? assetId,
+    range: resolvedRange,
+    words,
+  };
 }
 
 type BatchNarrationOptions = GenerateNarrationOptions & {
@@ -1255,11 +1281,25 @@ export async function batchSynthesizeNarrationDraft(
     );
   }
   const message = messageParts.length > 0 ? messageParts.join('\n') : undefined;
+  const resolvedRanges = new Map(
+    domain.resolve(draft).clips.map((item) => [item.clipId, item.range] as const),
+  );
+  const rangesByClip: Record<string, { startTick: number; endTick: number }> = {};
+  const wordsByClip: Record<string, NarrationPayload['words']> = {};
+  for (const id of synthesizedClipIds) {
+    const resolvedRange = resolvedRanges.get(id);
+    if (resolvedRange) rangesByClip[id] = resolvedRange;
+    const clip = draft.tracks.flatMap((t) => t.clips).find((c) => c.id === id);
+    const active = clip?.takes.find((t) => t.id === clip.activeTakeId)?.payload;
+    if (active?.kind === 'narration') wordsByClip[id] = active.words;
+  }
 
   return {
     card,
     synthesizedClipIds,
     durationByClip: Object.fromEntries(durations),
+    ...(Object.keys(rangesByClip).length > 0 ? { rangesByClip } : {}),
+    ...(Object.keys(wordsByClip).length > 0 ? { wordsByClip } : {}),
     visualSynced,
     ...(clampedMainClips.length > 0 ? { clampedMainClips } : {}),
     ...(beatsNeedRealign.length > 0 ? { beatsNeedRealign } : {}),

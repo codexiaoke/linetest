@@ -198,7 +198,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 16px 14px 18px;
+  padding: 16px 14px 56px;
   display: flex;
   flex-direction: column;
 }

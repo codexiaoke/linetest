@@ -25,6 +25,7 @@ description: 配音与声音：口语旁白、配音合成、读音词典、声�
 - **改一句**：只传一个片段 ID，可以同时传新的 `text`。
 - **整片或多句**：传多个片段 ID，或不传（自动补配所有需要配音的旁白），并传 `syncVisualTrack: true`，让画面跟着真实配音的长短伸缩。
 - **时间策略** `retimeStrategy`：默认 `ripple`，配音变长就把后面往后顺延，变短就往前收拢；用户要求总时长不变时用 `compress_gaps`。
+- **直接复用返回时间**：`propose_narration` 会直接返回 `rangesByClip`（每段起止刻度）与 `wordsByClip`（逐词时间），直接用于编排各幕画面与音效卡点，无需再逐个片段循环调 `inspect_clip`。
 
 配音完成后核对返回并按片段标题和时间范围点名告知用户：
 

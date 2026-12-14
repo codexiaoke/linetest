@@ -202,6 +202,18 @@ describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
     )) as ReturnType<typeof ClipDetails.output.parse>;
     const vFullPayload = fullVoice.clip.takes[0]?.payload;
     expect(vFullPayload?.kind === 'narration' ? vFullPayload.words.length : 0).toBe(3);
+
+    const batched = (await videoTool(
+      editor,
+      queue,
+      inspector,
+      'inspect_clip',
+      { clipIds: ['scene-1', 'voice-1'], includeWords: true },
+      signal,
+    )) as { clips: Array<ReturnType<typeof ClipDetails.output.parse>> };
+    expect(batched.clips.map((item) => item.clip.id)).toEqual(['scene-1', 'voice-1']);
+    const batchedVoice = batched.clips[1]?.clip.takes[0]?.payload;
+    expect(batchedVoice?.kind === 'narration' ? batchedVoice.words.length : 0).toBe(3);
   });
 
   it('preview(storyboard) 支持全片、单片段与时间段动态采样，落盘到只读沙箱目录并支持 saveOnly 与 LRU 清理', async () => {

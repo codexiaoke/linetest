@@ -169,16 +169,21 @@ function assetInventory(ctx: ToolContext) {
   });
 }
 
-/** 返回单个片段详情与录屏点击事件，默认省略非采用候选与词表。 */
-export async function inspectClipTool(ctx: ToolContext, query: VideoToolInput<'inspect_clip'>) {
+async function inspectSingleClip(
+  ctx: ToolContext,
+  clipId: string,
+  options: {
+    includeAllTakes: boolean;
+    includeWords: boolean;
+    includeSource?: boolean | undefined;
+    includeProvenance?: boolean | undefined;
+    source?: string | undefined;
+  },
+) {
   const { editor, request, work } = ctx;
-
-  if ('path' in query)
-    return { path: query.path, source: readSceneSource(editor.repo.directory, query.path) };
-  if (!('clipId' in query)) return editor.repo.index.queryProvenance(query);
-  const { clipId, includeAllTakes, includeWords, includeSource, includeProvenance, source } = query;
+  const { includeAllTakes, includeWords, includeSource, includeProvenance, source } = options;
   const rawClip = work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
-  if (!rawClip) throw new Error('片段不存在');
+  if (!rawClip) throw new Error('片段不存在：' + clipId);
   const activeTakeObj = rawClip.takes.find((t) => t.id === rawClip.activeTakeId);
   const active = activeTakeObj?.payload;
   const asset =
@@ -211,7 +216,7 @@ export async function inspectClipTool(ctx: ToolContext, query: VideoToolInput<'i
     : rawClip.takes
         .filter((t) => t.id !== rawClip.activeTakeId)
         .map((t) => ({ id: t.id, label: t.label, kind: t.payload.kind }));
-  return VideoToolSchemas.inspect_clip.output.parse({
+  return {
     clip: { ...rawClip, takes, ...videoSound(active, asset?.kind === 'video') },
     ...(includeProvenance && {
       provenance: editor.repo.index.queryProvenance({ clipId, source }).matches,
@@ -223,5 +228,25 @@ export async function inspectClipTool(ctx: ToolContext, query: VideoToolInput<'i
     clicks,
     ...(otherTakes && otherTakes.length > 0 ? { otherTakes } : {}),
     ...(wordCount !== undefined ? { wordCount } : {}),
-  });
+  };
+}
+
+/** 返回单个或多个片段详情与录屏点击事件，默认省略非采用候选与词表。 */
+export async function inspectClipTool(ctx: ToolContext, query: VideoToolInput<'inspect_clip'>) {
+  const { editor } = ctx;
+
+  if ('path' in query)
+    return { path: query.path, source: readSceneSource(editor.repo.directory, query.path) };
+  if (!('clipId' in query) && !('clipIds' in query))
+    return editor.repo.index.queryProvenance(query);
+  if ('clipIds' in query && query.clipIds) {
+    const uniqueIds = [...new Set(query.clipIds)];
+    const clips = [];
+    for (const id of uniqueIds) clips.push(await inspectSingleClip(ctx, id, query));
+    return VideoToolSchemas.inspect_clip.output.parse({ clips });
+  }
+  if (!query.clipId) return editor.repo.index.queryProvenance(query);
+  return VideoToolSchemas.inspect_clip.output.parse(
+    await inspectSingleClip(ctx, query.clipId, query),
+  );
 }

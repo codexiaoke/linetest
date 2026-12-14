@@ -172,6 +172,14 @@
   flex: none;
   font-size: 10.5px;
   color: var(--ui-muted);
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.entryBtn:hover .technical,
+.entryBtn:focus-visible .technical,
+.entryBtn[aria-expanded='true'] .technical {
+  opacity: 0.78;
 }
 
 .entryTime {

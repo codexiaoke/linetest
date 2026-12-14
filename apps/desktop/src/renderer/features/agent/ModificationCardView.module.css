@@ -328,21 +328,42 @@
 .compactRow {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 0;
+}
+
+.compactMetaBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px 2px 24px;
   min-width: 0;
 }
 
+.compactMetaLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
 .undo {
-  align-self: flex-end;
+  flex: none;
 }
 
 .compactToggle {
   width: 100%;
   justify-content: flex-start;
-  height: 24px;
-  padding: 0 6px;
+  align-items: flex-start;
+  height: auto;
+  min-height: 24px;
+  padding: 3px 6px;
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--ui-text);
   gap: 6px;
 }
@@ -355,6 +376,7 @@
   display: inline-flex;
   align-items: center;
   flex: none;
+  margin-top: 2px;
   color: var(--ui-muted);
 }
 
@@ -379,9 +401,12 @@
   flex: 1;
   min-width: 0;
   text-align: left;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 
 .compactRow[data-status='rejected'] .compactSummary,

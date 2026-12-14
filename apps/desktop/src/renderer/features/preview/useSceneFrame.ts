@@ -4,6 +4,8 @@ import {
   bindHtmlLayouts,
   composeFrame,
   evalFrame,
+  inspectFrameLayout,
+  renderFrameToHtml,
   type FrameViewport,
   type PreparedWorkScenes,
   type ProjectedWork,
@@ -34,21 +36,9 @@ export function useSceneFrame(
   v: FrameViewport,
   report: (e: unknown) => void,
 ) {
-  const [sampleFrame, setSampleFrame] = useState(playhead);
-  const hasAsyncFrame = useMemo(
-    () =>
-      scene?.clips.some(
-        (c) =>
-          (c.payload.kind === 'media' && c.payload.assetKind === 'video') ||
-          (c.payload.kind === 'custom_scene' &&
-            (c.payload.runtime === 'canvas2d' ||
-              c.payload.runtime === 'three' ||
-              c.payload.runtime === 'html')),
-      ),
-    [scene],
-  );
-  const sampling = playing && hasAsyncFrame;
-  const frame = sampling ? sampleFrame : playhead;
+  // 只锁住确实在等待解码、光栅化或布局测量的帧。坐标镜头和命中缓存的目标镜头直接跟随播放头。
+  const [sampling, setSampling] = useState<{ scene: typeof scene; frame: number }>();
+  const frame = playing && sampling && sampling.scene === scene ? sampling.frame : playhead;
   const prepared = useMemo(() => {
     if (!scene) return;
     const mediaSources: Record<string, MediaSource> = Object.assign(
@@ -112,53 +102,69 @@ export function useSceneFrame(
   );
   const [measured, setMeasured] = useState<{
     bridge: typeof bridge;
-    keys: string[];
-    entries: readonly (readonly [string, HtmlLayout | null])[];
+    entries: ReadonlyMap<string, readonly [string, HtmlLayout | null]>;
   }>();
-  const layouts =
-    probes.length &&
-    measured &&
-    measured.bridge === bridge &&
-    measured.keys.length === probes.length &&
-    probes.every(({ key }, i) => measured.keys[i] === key)
-      ? measured.entries
-      : undefined;
+  // 每个片段按自己的净化布局命中。叠加层加入、移除或变化时，不必为未变的图层重新算摘要。
+  const cached = measured?.bridge === bridge ? measured?.entries : undefined;
+  const layouts = useMemo(() => {
+    if (!probes.length || !cached) return;
+    const entries = [];
+    for (const { key } of probes) {
+      const hit = cached.get(key);
+      if (!hit) return;
+      entries.push(hit);
+    }
+    return entries;
+  }, [probes, cached]);
   const measuring = Boolean(probes.length && !layouts);
   useEffect(() => {
     if (!measuring) return;
     let active = true;
     void Promise.all(
-      probes.map(async ({ clipId, takeId, scope, input }) => {
+      probes.map(async ({ clipId, takeId, scope, input, key }) => {
+        const hit = cached?.get(key);
+        if (hit) return [key, hit] as const;
         try {
           const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
           const digest = Array.from(new Uint8Array(hash), (b) =>
             b.toString(16).padStart(2, '0'),
           ).join('');
-          if (!active || !bridge) return [clipId, null] as const;
+          if (!active || !bridge) return [key, [clipId, null]] as const;
           const layout = await bridge.readHtmlLayout(scope + digest, {
             clipId,
             takeId,
             frameIndex: frame,
             digest,
           });
-          return [clipId, layout] as const;
+          return [key, [clipId, layout]] as const;
         } catch {
           // 摘要计算或桥接失败时按测量不可用处理，避免一直保留上一帧。
-          return [clipId, null] as const;
+          return [key, [clipId, null]] as const;
         }
       }),
     ).then((entries) => {
-      if (active) setMeasured({ bridge, entries, keys: probes.map((p) => p.key) });
+      if (active) setMeasured({ bridge, entries: new Map(entries) });
     });
     return () => {
       active = false;
     };
-  }, [bridge, probes, measuring, frame]);
+  }, [bridge, probes, measuring, frame, cached]);
   const media = useMediaFrames(work, initial?.evaluated, report);
   const surface = useSurfaceFrames(work, initial?.evaluated, customScenes, playing, report);
   const result = useMemo(() => {
     if (!prepared || !initial?.evaluated) return initial;
     try {
+      const evaluated = initial.evaluated;
+      const hasHtml = evaluated.layers.some((layer) => layer.htmlProbe);
+      // 无需补充几何或素材尺寸时直接复用纯帧，避免再执行一遍作者代码和 HTML 净化。
+      // 与导出一样只归零 SVG 命名空间的时间，静止讲解段不再逐帧导航，引用仍用真实帧号。
+      if (hasHtml && !layouts && !evaluated.layers.some((layer) => layer.media || layer.surface)) {
+        return {
+          evaluated,
+          svg: renderFrameToHtml({ ...evaluated, frameIndex: 0, tick: 0 }),
+          issues: inspectFrameLayout(evaluated),
+        };
+      }
       const composed = composeFrame({
         prepared: layouts ? bindHtmlLayouts(prepared, frame, layouts) : prepared,
         frameIndex: frame,
@@ -168,7 +174,7 @@ export function useSceneFrame(
         mediaSizes: media.sizes,
         mediaFrames: media.frames,
         surfaceFrames: surface.frames,
-        normalizeTimeMetadata: false,
+        normalizeTimeMetadata: hasHtml,
       });
       return {
         evaluated: composed.frame,
@@ -204,9 +210,10 @@ export function useSceneFrame(
   useLayoutEffect(() => {
     if (!waiting) previous.current = rendered ? { scene, rendered } : undefined;
     if (!holdingStaleFrame) setExpiredRequest(undefined);
-    // 解码或 3D 渲染慢于时间轴时先完成在途帧，再取最新播放头。手动跳帧则立即取消旧取帧。
-    if (hasAsyncFrame && (!sampling || (!media.pending && !surface.pending && !measuring)))
-      setSampleFrame(playhead);
+    // 播放期间先完成在途帧，再直接追到最新播放头。暂停和切换场景立即放弃旧请求。
+    if (playing && (media.pending || surface.pending || measuring)) {
+      if (!sampling || sampling.scene !== scene) setSampling({ scene, frame });
+    } else if (sampling) setSampling(undefined);
   }, [
     waiting,
     holdingStaleFrame,
@@ -215,9 +222,9 @@ export function useSceneFrame(
     measuring,
     scene,
     rendered,
-    hasAsyncFrame,
+    playing,
     sampling,
-    playhead,
+    frame,
   ]);
   useEffect(() => {
     if (!holdingStaleFrame || staleHoldExpired) return;

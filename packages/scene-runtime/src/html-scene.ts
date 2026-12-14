@@ -26,7 +26,7 @@ import {
   type HtmlSceneUi,
 } from './ui-replica.js';
 
-/** 界面求值需用片段 ID 隔离样式。时长以秒计，未指定时由总帧数和帧率推导。 */
+/** HTML 画面求值需用片段 ID 隔离样式。时长以秒计，未指定时由总帧数和帧率推导。 */
 export interface HtmlSceneContext extends CustomSceneContext {
   readonly clipId: string;
   readonly durationSec?: number;
@@ -39,7 +39,7 @@ export type HtmlSceneRenderContext = ReturnType<typeof freezeCustomSceneContext>
   readonly ui: HtmlSceneUi;
 };
 
-/** 作者的 renderFrame 也可直接返回 HTML 字符串。镜头中心为归一化坐标。 */
+/** 作者的 renderFrame 也可直接返回 HTML 字符串。坐标镜头可直接传 motion.cameraSequence 的结果，无需测量。 */
 export interface HtmlSceneFrame {
   readonly html: string;
   readonly css?: string;
@@ -81,7 +81,7 @@ function scopedStyles(clipId: string, css: string, interactions: string): string
     /[^\p{L}\p{N}_-]/gu,
     (ch) => '\\' + ch.codePointAt(0)?.toString(16) + ' ',
   );
-  // 作者写的 *、div 等通用选择器只触达界面，不会重排宿主镜头和光标。
+  // 作者写的 *、div 等通用选择器只触达作者内容，不会重排宿主镜头和光标。
   const author = css ? `@scope ([data-lt-content]){${css}}` : '';
   const force =
     ':scope,*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important;will-change:auto!important}';
@@ -114,7 +114,7 @@ export function evaluateHtmlCustomScene(
   const raw = mod.renderFrame(input);
   const result = typeof raw === 'string' ? { html: raw } : (raw as Partial<HtmlSceneFrame> | null);
   const { html, css, highlights, elements: boxes, camera: lens } = result ?? {};
-  if (typeof html !== 'string') throw new Error('界面复刻必须返回 HTML 字符串或 { html } 对象');
+  if (typeof html !== 'string') throw new Error('HTML 画面必须返回字符串或 { html } 对象');
   const clean = sanitizeCustomSceneHtml(html, typeof css === 'string' ? css : '');
   const elements = parseCustomSceneElementBoxes(boxes);
   const previous = steps.findLast((step) => step.at <= frame.timeSec);

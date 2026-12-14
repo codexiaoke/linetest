@@ -356,6 +356,113 @@ export function sampleCamera2D(
   return makeState(last.x, last.y, last.zoom, last.rotate);
 }
 
+/** 坐标镜头按秒升序排列。省略的轴沿用上一帧，ease 控制进入这一帧的曲线。 */
+export type CameraKeyframe = Omit<Camera2DKeyframe, 'rotate'>;
+
+/** 可直接交给 HTML 镜头的归一化焦点和倍率。 */
+export type CameraPosition = Pick<Camera2DState, 'x' | 'y' | 'zoom'>;
+
+/** 从头解析稀疏关键帧，不保留上次播放位置。首尾之外保持端点，弹性缓动也不能越界。 */
+export function cameraSequence(
+  timeSec: number,
+  keyframes: readonly CameraKeyframe[],
+): CameraPosition {
+  let previous = { x: 0.5, y: 0.5, zoom: 1 };
+  let previousAt: number | undefined;
+  for (const key of keyframes) {
+    const next = {
+      x: clamp(key.x ?? previous.x),
+      y: clamp(key.y ?? previous.y),
+      zoom: Math.max(1, key.zoom ?? previous.zoom),
+    };
+    if (timeSec < key.at) {
+      if (previousAt === undefined) return next;
+      const t = sampleEase(
+        key.ease ?? 'easeInOutCubic',
+        (timeSec - previousAt) / (key.at - previousAt),
+      );
+      return {
+        x: clamp(mix(previous.x, next.x, t)),
+        y: clamp(mix(previous.y, next.y, t)),
+        zoom: Math.max(1, mix(previous.zoom, next.zoom, t)),
+      };
+    }
+    previous = next;
+    previousAt = key.at;
+  }
+  return previous;
+}
+
+/** 弹入的弹簧刚度、阻尼和质量。 */
+export interface SpringPopOptions {
+  readonly stiffness?: number;
+  readonly damping?: number;
+  readonly mass?: number;
+}
+
+/** 起点前为零，之后直接采样经过的毫秒数，保留超过 1 的回弹。 */
+export function springPop(
+  timeSec: number,
+  startSec: number,
+  { stiffness = 360, damping = 22, mass = 1 }: SpringPopOptions = {},
+): number {
+  if (timeSec <= startSec) return 0;
+  return sampleSpring((timeSec - startSec) * 1000, { stiffness, damping, mass });
+}
+
+/** 非焦点元素的不透明度下限及单侧淡变秒数。 */
+export interface SpotlightDimOptions {
+  readonly dimOpacity?: number;
+  readonly fadeSec?: number;
+}
+
+/** 区间外保持原亮度，区间内对称淡变。短区间压缩两侧淡变，保证中点能完全压暗。 */
+export function spotlightDim(
+  timeSec: number,
+  startSec: number,
+  endSec: number,
+  { dimOpacity = 0.22, fadeSec = 0.25 }: SpotlightDimOptions = {},
+): number {
+  if (endSec <= startSec || timeSec < startSec || timeSec > endSec) return 1;
+  const fade = Math.min(fadeSec, (endSec - startSec) / 2);
+  const distance = Math.min(timeSec - startSec, endSec - timeSec);
+  const dim = clamp(dimOpacity);
+  if (distance >= fade) return dim;
+  return mix(1, dim, easeCubicInOut(distance / fade));
+}
+
+/** 旧画面按整体进度与元素总数错峰，保留三、四参数调用。 */
+export function stagger(progress: number, index: number, count: number, span?: number): number;
+/** 按秒错峰，第零项从 startSec 开始。即使用回弹曲线，返回值仍限制在 [0, 1]。 */
+export function stagger(
+  index: number,
+  timeSec: number,
+  startSec: number,
+  stepSec: number,
+  durationSec: number,
+  ease?: MotionEaseName,
+): number;
+export function stagger(
+  index: number,
+  timeSec: number,
+  startSec: number,
+  stepSec = 0.45,
+  durationSec?: number,
+  ease: MotionEaseName = 'easeOutCubic',
+): number {
+  if (durationSec === undefined) return staggerProgress(index, timeSec, startSec, stepSec);
+  const start = startSec + index * stepSec;
+  if (durationSec <= 0) return Number(timeSec >= start);
+  return clamp(sampleEase(ease, (timeSec - start) / durationSec));
+}
+
+function staggerProgress(progress: number, index: number, count: number, span: number) {
+  if (count <= 1) return clamp(progress / Math.max(0.01, span));
+  const safeSpan = clamp(span, 0.05, 1);
+  const start = (index / (count - 1)) * (1 - safeSpan);
+  return clamp((progress - start) / safeSpan);
+}
+
 /** 采样迪士尼式弹性挤压拉伸曲线，适合角色从地面弹起、贴纸落地回弹与按钮按压。 */
 export function sampleSquashStretch(
   timeSec: number,
@@ -463,7 +570,10 @@ export interface MotionToolkit {
   readonly camera2d: (timeSec: number, frames: readonly Camera2DKeyframe[]) => Camera2DState;
   readonly squashStretch: typeof sampleSquashStretch;
   readonly pointerPath: typeof samplePointerPath;
-  readonly stagger: (progress: number, index: number, count: number, span?: number) => number;
+  readonly cameraSequence: typeof cameraSequence;
+  readonly springPop: typeof springPop;
+  readonly spotlightDim: typeof spotlightDim;
+  readonly stagger: typeof stagger;
   readonly envelope: (progress: number, enterEnd?: number, exitStart?: number) => number;
   readonly ease: (name: MotionEaseName, progress: number) => number;
   readonly spring: (
@@ -483,7 +593,7 @@ export interface MotionToolkit {
   readonly project3D: typeof project3D;
 }
 
-/** 全局冻结的确定性动效工具集，安全暴露给 SVG / Canvas 2D / Three.js 自定义画面。 */
+/** 全局冻结的确定性动效工具集，安全暴露给 SVG / HTML / Canvas 2D / Three.js 自定义画面。 */
 export const MOTION_TOOLKIT: MotionToolkit = Object.freeze({
   clamp,
   lerp: mix,
@@ -530,12 +640,10 @@ export const MOTION_TOOLKIT: MotionToolkit = Object.freeze({
   camera2d: sampleCamera2D,
   squashStretch: sampleSquashStretch,
   pointerPath: samplePointerPath,
-  stagger(progress: number, index: number, count: number, span = 0.45) {
-    if (count <= 1) return clamp(progress / Math.max(0.01, span));
-    const safeSpan = clamp(span, 0.05, 1);
-    const start = (index / (count - 1)) * (1 - safeSpan);
-    return clamp((progress - start) / safeSpan);
-  },
+  cameraSequence,
+  springPop,
+  spotlightDim,
+  stagger,
   envelope(progress: number, enterEnd = 0.15, exitStart = 0.85) {
     const p = clamp(progress);
     const enter = enterEnd > 0 ? clamp(p / enterEnd) : 1;

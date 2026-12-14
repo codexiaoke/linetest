@@ -371,3 +371,47 @@ it('二次构图检查不再追加界面截字，排版元数据不改变渲染�
   ).toEqual([]);
   expect(renderFrameToHtml(frame)).toBe(html);
 });
+
+it('HTML 纸卡与景深样式无误报，坐标运镜不请求 DOM 测量', () => {
+  const css =
+    '.card{filter:blur(2px);box-shadow:0 8px 16px #0004;border-radius:18px;background:linear-gradient(15deg,white,ivory),radial-gradient(circle,white,transparent);transform:rotate(-5deg);clip-path:inset(0 round 12px);backdrop-filter:blur(3px)}';
+  const code = `export function renderFrame({motion,timeSec}){
+    const {cameraSequence, springPop, spotlightDim, stagger} = motion;
+    return {
+      html:'<article class="card" style="opacity:'+spotlightDim(timeSec,0,2)+';transform:scale('+springPop(timeSec,0)+')">'+stagger(1,timeSec,0,0.25,0.5)+'</article>',
+      css:'${css}',
+      camera:cameraSequence(timeSec,[{at:0},{at:1,x:0.25,zoom:3}])
+    }
+  }`;
+  const result = evaluateHtmlCustomScene(code, { ...ctx, timeSec: 0.5 });
+  expect(result.probe?.required).toBe(false);
+  expect(result.svg).toContain('translate(-250px,-250px) scale(2)');
+  expect(result.svg).toContain(css);
+  expect(result.svg).toContain('opacity:0.22');
+  expect(result.svg).toContain('>0.875</article>');
+  expect(result.diagnostics).toEqual([]);
+});
+
+it('保留纸卡造型时仍剥离脚本、事件、远程资源及非逐帧样式', () => {
+  const result = evaluateHtmlCustomScene(
+    `export default () => ({
+    html:'<script>bad()</script><div onclick="bad()">正文</div>',
+    css:'@import "https://bad/";@font-face{src:url(https://bad/font)}div{background:url(https://bad/img);animation:pulse 2s;transition:all 1s;width:random(1px,20px);filter:blur(3px)}'
+  })`,
+    ctx,
+  );
+  expect(result.svg).toContain('div{filter:blur(3px)}');
+  expect(result.svg).not.toMatch(
+    /bad|<script|onclick|@import|@font-face|random\(|pulse|transition:all/,
+  );
+  expect(result.diagnostics.map((d) => d.code)).toEqual(
+    expect.arrayContaining([
+      'unsafe_tag',
+      'unsafe_attribute',
+      'unsafe_css',
+      'external_resource',
+      'css_motion',
+      'css_random',
+    ]),
+  );
+});

@@ -25,6 +25,7 @@ export interface CustomSceneContext {
   readonly fps: Readonly<RationalFps>;
   readonly theme: Readonly<WorkVisualTheme>;
   readonly props: Readonly<Record<string, unknown>>;
+  /** 未传入时由宿主统一注入冻结的动效库，含坐标运镜、弹入、压暗和错峰。 */
   readonly motion?: MotionToolkit;
   readonly rand?: DeterministicRng;
   /** 渲染内置 48 枚 24×24 线性矢量图标为 `<g>` SVG 片段。 */
@@ -45,7 +46,7 @@ export interface HtmlScenePointerContext {
 export interface CompiledCustomSceneModule {
   readonly setup?: (env: unknown) => unknown;
   readonly renderFrame: (ctx: unknown, state?: unknown) => unknown;
-  /** 界面复刻可选导出整段光标轨迹，宿主校验后用于绘制和排点击音效。 */
+  /** HTML 画面可选导出整段光标轨迹，宿主校验后用于绘制和排点击音效。 */
   readonly pointerPath?: (ctx: HtmlScenePointerContext) => unknown;
   /** 可选纯函数：上报当前帧真实前景内容的局部包围盒，供 `inspectFrameLayout` 做精准安全区与字幕重叠检查。 */
   readonly measureElements?: (ctx: CustomSceneContext) => unknown;

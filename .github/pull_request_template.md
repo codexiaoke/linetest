@@ -1,8 +1,13 @@
-<!-- English or Chinese is fine. 用中文或英文填写即可。 -->
+<!--
+English or Chinese is fine. 用中文或英文填写即可。
+PRs are squash-merged using the PR title as the final commit message.
+Please format the PR title as: <type>(<scope>): <subject> (e.g. feat(director): add cut preview).
+PR 将以 Squash and Merge 方式合入，请按 Conventional Commits 填写标题（如 fix(export): align loudness）。
+-->
 
 ## Problem / 解决了什么问题
 
-<!-- Who is affected? Link the issue if there is one. 谁在什么场景下会遇到它？可关联 Issue。 -->
+<!-- Who is affected? Link the issue if there is one (e.g. Closes #123). 谁在什么场景下会遇到它？可关联 Issue（如 Closes #123）。 -->
 
 ## Changes / 改了什么
 

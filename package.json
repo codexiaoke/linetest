@@ -8,12 +8,15 @@
     "node": ">=24.0.0"
   },
   "scripts": {
+    "prepare": "node scripts/setup-git-hooks.mjs",
+    "hooks:install": "node scripts/setup-git-hooks.mjs",
     "dev": "tsc -b && pnpm --filter @linetest/desktop dev",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint . --max-warnings 0",
     "typecheck": "tsc -b",
     "check:boundaries": "node scripts/check-boundaries.ts",
+    "check:commit-msg": "node scripts/check-commit-msg.mjs",
     "bench:scene-runtime": "tsc -b && node packages/scene-runtime/bench/bench-scene-runtime.ts",
     "test": "vitest run",
     "build": "tsc -b && pnpm --filter @linetest/desktop build",

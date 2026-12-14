@@ -50,7 +50,8 @@
 
 ## 验证与交付
 
-- 本地验收统一执行 `pnpm check:local`（格式、ESLint、类型、包边界检查与 Vitest），纯本地运行，不配置云端 CI 门禁；GitHub Actions 仅用于 Windows x64 打包（`.github/workflows/windows-package.yml`），不跑测试。
+- 本地验收统一执行 `pnpm check:local`（格式、ESLint、类型、包边界检查与 Vitest），纯本地运行，不配置云端测试门禁；GitHub Actions 仅用于 Windows x64 打包（`.github/workflows/windows-package.yml`）与轻量 PR 标题格式校验（`.github/workflows/pr-title.yml`），不跑测试。
+- **提交信息与 PR 合并规范**：所有本地提交与 PR 标题均须遵循 Conventional Commits（`<type>(<scope>): <subject>`，破坏性变更用 `!:`），`type` 限于 `feat / fix / docs / refactor / perf / test / build / ci / chore / style / revert`，`subject` 推荐英文、兼容中文，禁止无前缀乱写、句号结尾或 `wip / 修改 / 更新` 等空泛词。仓库通过 `.githooks/commit-msg`（`pnpm install` 自动经 `prepare` 启用，调用 `scripts/check-commit-msg.mjs`）在本地强制拦截；PR 采用 Squash and Merge 并以 PR 标题作为最终提交记录。
 - **真实 ACP 导演端到端验收铁律**：涉及成片质感、导演技能、修改卡、配音/配乐或剪辑工作流的验收，**严禁用脚本手搓时间轴或绕过 ACP 直接拼装工程来冒充验收**；必须启动隔离临时配置的真实 Electron 桌面端，**真实调用内置 ACP 通道（默认 Codex）**，仅以普通用户自然语言对话驱动导演自主读技能、提修改卡、试看/抽帧复查、配音混音并导出真实 MP4，再对真实成片看图听音发现问题。脚本直建仅限底层渲染/混音定向验证，绝不作为成片体验验收结论。
 - 测试一律使用临时目录与合成数据，严禁读写用户真实 `~/.linetest/config.json` 或真实作品目录。
-- 检查通过后在当前分支创建清晰的本地提交并报告提交号；合并与推送须经授权。汇报严格区分「已实现」「已验证」「未验证」，未跑或失败项如实说明。
+- 检查通过后在当前分支创建符合上述规范的本地提交并报告提交号；合并与推送须经授权。汇报严格区分「已实现」「已验证」「未验证」，未跑或失败项如实说明。

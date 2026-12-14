@@ -44,4 +44,17 @@ The desktop main process owns the project state. Agents propose edits through to
 3. For changes to director skills, editing flows or output quality, test through the desktop app with a real agent. Record the prompt, proposed edits and what you saw and heard in the exported video. If you only ran unit tests or used a mock, say so.
 4. Use the [PR template](.github/pull_request_template.md) to explain what changed, how you checked it and what remains untested.
 
+### Commit messages and PR titles
+
+PRs are **squash-merged** into `main` using the PR title as the final commit message. Both commit messages and PR titles must follow [Conventional Commits](https://www.conventionalcommits.org/):
+
+```text
+<type>(<scope>): <subject>
+```
+
+- **Allowed types**: `feat`, `fix`, `docs`, `refactor`, `perf`, `test`, `build`, `ci`, `chore`, `style`, `revert` (append `!` before `:` for breaking changes, e.g. `feat(contracts)!: ...`).
+- **Recommended scopes** (optional): `desktop`, `core`, `scene`, `contracts`, `plugin-sdk`, `director`, `skills`, `audio`, `speech`, `asr`, `export`, `docs`, `release`, `deps`.
+- **Language & style**: English subjects are preferred for international readability; Chinese subjects are also accepted. Keep the subject concise, skip trailing periods and avoid vague placeholders such as `wip` or `update`.
+- **Checks**: `pnpm install` configures the local [commit-msg hook](.githooks/commit-msg) automatically (or run `pnpm hooks:install`). GitHub Actions also validates every PR title with the same [validator](scripts/check-commit-msg.mjs).
+
 You keep copyright in your contributions. Only submit original work you can license under [MIT](LICENSE). For third-party material, identify its source and license and retain the required notices.

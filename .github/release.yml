@@ -1,0 +1,29 @@
+changelog:
+  exclude:
+    labels:
+      - duplicate
+      - invalid
+      - wontfix
+    authors:
+      - dependabot
+  categories:
+    - title: Breaking Changes
+      labels:
+        - breaking-change
+    - title: Features
+      labels:
+        - enhancement
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: Editing & AI Director
+      labels:
+        - editing-feedback
+        - 'area: director'
+    - title: Documentation & Translations
+      labels:
+        - documentation
+        - 'area: i18n'
+    - title: Other Changes
+      labels:
+        - '*'

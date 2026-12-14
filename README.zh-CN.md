@@ -8,9 +8,14 @@
 
 <div align="center">
 
+[![发行版](https://img.shields.io/github/v/release/codexiaoke/linetest-releases?include_prereleases&label=release)](https://github.com/codexiaoke/linetest-releases/releases/latest)
+[![MIT 许可](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![支持平台](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#下载桌面端)
+[![官网](https://img.shields.io/badge/website-linetest.codexiaoke.com-111827.svg)](https://linetest.codexiaoke.com/)
+
 [English](README.md) · **简体中文**
 
-[**下载桌面端**](#下载桌面端) · [动手剪一条](#动手剪一条) · [从源码运行](#从源码运行) · [参与贡献](CONTRIBUTING.zh-CN.md) · [MIT 许可](LICENSE)
+[官网](https://linetest.codexiaoke.com/) · [**下载桌面端**](#下载桌面端) · [动手剪一条](#动手剪一条) · [从源码运行](#从源码运行) · [参与贡献](CONTRIBUTING.zh-CN.md) · [MIT 许可](LICENSE)
 
 </div>
 

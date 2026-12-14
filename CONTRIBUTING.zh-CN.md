@@ -44,4 +44,17 @@
 3. 改动导演技能、剪辑流程或成片效果时，请通过桌面端接入真实导演，记录输入、修改卡和导出成片的视听检查结果。只跑了单元测试或使用了模拟数据时，请如实说明。
 4. 按 [PR 模板](.github/pull_request_template.md)说明修改原因、验证结果和未覆盖的场景。
 
+### 提交信息与 PR 标题规范
+
+PR 统一通过 **Squash and Merge** 合入 `main`，并使用 PR 标题作为最终提交记录。本地提交信息与 PR 标题均须遵循 [Conventional Commits](https://www.conventionalcommits.org/)：
+
+```text
+<type>(<scope>): <subject>
+```
+
+- **允许类型**：`feat`、`fix`、`docs`、`refactor`、`perf`、`test`、`build`、`ci`、`chore`、`style`、`revert`（破坏性变更在冒号前加 `!`，如 `feat(contracts)!: ...`）。
+- **推荐作用域（可选）**：`desktop`、`core`、`scene`、`contracts`、`plugin-sdk`、`director`、`skills`、`audio`、`speech`、`asr`、`export`、`docs`、`release`、`deps`。
+- **语言与写法**：优先使用英文描述方便国际社区阅读，也兼容中文描述；请使用半角冒号加空格（`: `），末尾不加句号，避免 `wip`、`修改`、`更新` 等笼统占位词。
+- **自动检查**：执行 `pnpm install` 会自动启用本地 [commit-msg 钩子](.githooks/commit-msg)（也可手动运行 `pnpm hooks:install`）；GitHub Actions 会使用同一份[校验脚本](scripts/check-commit-msg.mjs)检查每个 PR 的标题。
+
 你保留自己贡献的版权。提交原创内容时，请确认你有权按项目的 [MIT 许可证](LICENSE) 授权。引入第三方内容时，请注明来源和许可并保留原有声明。

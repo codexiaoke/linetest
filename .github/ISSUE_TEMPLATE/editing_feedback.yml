@@ -1,6 +1,7 @@
 name: Editing feedback / 剪辑效果反馈
 description: The agent misunderstood you or the cut, pacing, captions or sound felt off. 导演理解有偏差，或选镜、节奏、字幕、声音不合预期。
 title: '[Editing] '
+labels: ['editing-feedback']
 body:
   - type: markdown
     attributes:

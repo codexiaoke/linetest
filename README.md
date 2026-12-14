@@ -8,9 +8,14 @@
 
 <div align="center">
 
+[![Release](https://img.shields.io/github/v/release/codexiaoke/linetest-releases?include_prereleases&label=release)](https://github.com/codexiaoke/linetest-releases/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#download)
+[![Website](https://img.shields.io/badge/website-linetest.codexiaoke.com-111827.svg)](https://linetest.codexiaoke.com/)
+
 **English** · [简体中文](README.zh-CN.md)
 
-[**Download**](#download) · [Try an edit](#try-an-edit) · [Run from source](#run-from-source) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
+[Website](https://linetest.codexiaoke.com/) · [**Download**](#download) · [Try an edit](#try-an-edit) · [Run from source](#run-from-source) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
 
 </div>
 

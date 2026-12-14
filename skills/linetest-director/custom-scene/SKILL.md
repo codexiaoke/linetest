@@ -32,7 +32,7 @@ description: 自定义画面：用 HTML、Canvas 2D、Three.js 或 SVG 写高质
   - `ctx.motion.springPop(timeSec, startSec, opts?)`：卡片弹入、贴纸落位用带过冲的弹性出场。**禁止半透明剧透鬼影：未到出场时刻的结论、答案、金句必须严格保持 `opacity = 0`（完全不可见），绝不写 `0.25 + 0.75 * pop` 让还没讲到的字提前发灰露出来。**
   - `ctx.motion.spotlightDim(timeSec, startSec, endSec, opts?)`：揪出重点或异常时，把无关元素压暗到 `0.16–0.22`，让单帧永远只有一个视觉焦点。
   - `ctx.motion.stagger(index, timeSec, startSec, stepSec, durationSec, ease?)`：列表、气泡、多张卡片按 0.12–0.22 秒错峰弹入。
-- **首帧即成画（避免转场生硬与空屏定格）**：相邻镜头转场会在切点前预显下一镜的 `t = 0` 画面。每一幕在 `t = 0` 时都必须已经铺好统一底色、主载体轮廓与当前第一拍内容（注意：只预显当前第一拍，**不要把后半拍才讲的结论提前半透明露出来**）。同色系分幕直接用干脆硬切或 0.25–0.35 秒短柔化衔接，不要滥用割裂的罐头甩镜或频闪色板。
+- **双向动势接力（告别生硬硬切与空屏定格）**：相邻镜头转场会在切点前预显下一镜的 `t = 0` 画面。必须做到三点：① **来镜首帧即成画**：每一幕在 `t = 0` 时主载体（纸卡/手机/账单/主标题）必须已经完全可见（`opacity: 1`，绝不是空纸！后半拍结论保持 `opacity: 0` 不剧透），并在 `t = 0 → 0.35s` 做与转场同方向的轻盈余势落稳；② **去镜末 `0.40s` 主动离场**：用 `const dur = ctx.totalFrames / ctx.fps` 算出幕尾，在最后 `0.40s` 让主体顺着即将发生的转场方向做预动（接 `whip_pan('left')` 向左轻移、接 `zoom_through` 顺势微推进 `scale(1→1.07)`、接 `blur_dissolve` 轻浮柔和），绝不干僵冻住等切镜；③ **相邻幕必须挂转场**：全部幕写完后通过 `propose_timeline_edit` 批量 `add_transition` 挂上 `whip_pan`、`zoom_through` 或 `blur_dissolve`（`0.37–0.47s`），并配切点前 `0.15s` 的 `whoosh`/`paper_flip` 垫音。
 - **真无限画布边界**：只有单个章节确实要表达“局部特写 ↔ 全局关联结构”（各节点空间共存、有真实连线、拉远见全貌）时才用大画布 `cameraSequence` 空间漫游；不要为了凑“一镜到底”把互不相关的多个章节强塞进一个片段里互相淡入淡出。
 - **纯帧确定性**：所有状态只由 `frameIndex`、`localFrame`、`progress`、`totalFrames`、`timeSec`、`fps` 和固定种子 `env.rand` / `ctx.motion.createRng` 推导，任意乱序抽帧结果严格一致。禁用外部 `import` / `require`、`Math.random`、`Date`、`performance`、定时器、`requestAnimationFrame`、CSS `transition` / `animation`、外链资源与 DOM 操作。
 - **图标与媒体**：需要矢量图标直接用内置 48 枚图标（SVG 用 `ctx.icon`，Canvas 2D 用 `ctx.drawIcon`，完整清单见 `ctx.icons`）；Canvas 2D / Three.js 加载作品素材用 `env.assets.loadImage` / `loadTexture` / `loadGltf`。

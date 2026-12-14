@@ -336,3 +336,20 @@ it('快门闪光在时长 35% 处换镜，暖白高光与镜头缩放同步回�
   expect(sample(60).dipOverlays).toBeUndefined();
   expect(renderFrameToHtml(sample(21))).toBe(peak);
 });
+
+it('穿屏推进支持同向推进与拉远穿出，中段带柔焦并在首尾帧精准归位', async () => {
+  const forward = await transition('zoom_through');
+  const mid = forward(30);
+  expect(mid.layers[0]?.transitionScale).toBeCloseTo(1.12);
+  expect(mid.layers[1]?.transitionScale).toBeCloseTo(0.92);
+  expect(mid.layers[0]?.opacity).toBeCloseTo(0.5);
+  expect(mid.layers[1]?.opacity).toBeCloseTo(0.5);
+  expect(mid.layers[0]?.transitionBlur).toEqual({ x: 15, y: 15 });
+  expect(forward(60).layers).toMatchObject([{ clipId: 'b', transitionScale: 1, opacity: 1 }]);
+  expect(renderFrameToHtml(forward(60))).not.toContain('feGaussianBlur');
+
+  const reverse = await transition('zoom_through', 'down');
+  const midRev = reverse(30);
+  expect(midRev.layers[0]?.transitionScale).toBeCloseTo(0.92);
+  expect(midRev.layers[1]?.transitionScale).toBeCloseTo(1.11);
+});

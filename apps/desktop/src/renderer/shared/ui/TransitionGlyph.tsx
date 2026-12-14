@@ -112,6 +112,13 @@ const GLYPHS: Record<TransitionSpec['kind'], ReactNode> = {
       fillOpacity=".36"
     />
   ),
+  zoom_through: (
+    <>
+      <rect x="2" y="2.5" width="18" height="9" rx="2" opacity=".38" />
+      <rect x="6" y="4.5" width="10" height="5" rx="1.2" fill="currentColor" fillOpacity=".24" />
+      <path d="M3 3.5 6.5 5M19 3.5 15.5 5M3 10.5 6.5 9M19 10.5 15.5 9" />
+    </>
+  ),
   dip_black: (
     <>
       <rect x="2" y="2.5" width="18" height="9" rx="2" opacity=".45" />

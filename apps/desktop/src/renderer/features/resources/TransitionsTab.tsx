@@ -18,12 +18,13 @@ const DESCRIPTIONS = {
   light_leak: '暖光掠过画面',
   blur_dissolve: '失焦后逐渐清晰',
   film_flash: '闪光瞬间换镜',
+  zoom_through: '镜头同向穿屏衔接',
   semantic_morph: '让相同元素平滑变形',
 };
 
 const TRANSITION_GROUPS: readonly { title: string; kinds: readonly TransitionKind[] }[] = [
   { title: '基础过渡', kinds: ['fade', 'cut'] },
-  { title: '动势切换', kinds: ['push', 'slide', 'wipe', 'whip_pan'] },
+  { title: '动势切换', kinds: ['push', 'slide', 'wipe', 'whip_pan', 'zoom_through'] },
   {
     title: '电影感转场',
     kinds: ['zoom_dissolve', 'dip_black', 'dip_white', 'light_leak', 'blur_dissolve', 'film_flash'],

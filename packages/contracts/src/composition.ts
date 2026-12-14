@@ -198,6 +198,7 @@ export const TransitionSpecSchema = z
       'whip_pan',
       'blur_dissolve',
       'film_flash',
+      'zoom_through',
     ]),
     durationTicks: TickSchema.nonnegative(),
     /** 定向转场方向（推进、滑入和甩镜缺省向左，擦除缺省自左向右）。 */

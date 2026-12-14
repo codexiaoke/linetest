@@ -36,8 +36,14 @@ export function transitionAt(
     b.startTick < a.endTick ? b.startTick : Math.max(a.startTick, end - spec.durationTicks);
   if (tick < start || tick >= end) return;
   const elapsed = (tick - start) / (end - start);
-  // 胶片光效与模糊自带包络，使用实际时长比例定位峰值；原有转场沿用平滑进度。
-  const progress = ['whip_pan', 'blur_dissolve', 'light_leak', 'film_flash'].includes(spec.kind)
+  // 胶片光效、模糊与穿屏推进自带速度曲线或包络，使用实际时长比例定位峰值；原有转场沿用平滑进度。
+  const progress = [
+    'whip_pan',
+    'blur_dissolve',
+    'light_leak',
+    'film_flash',
+    'zoom_through',
+  ].includes(spec.kind)
     ? elapsed
     : sampleEase('smooth', elapsed);
   return { spec, from, to, progress };
@@ -156,6 +162,27 @@ export function applyTransition(
       from.opacity *= 1 - p;
       to.opacity *= p;
       break;
+    case 'zoom_through': {
+      // 四次缓入缓出让前镜顺势放大、后镜同向加速入画并磁吸落稳，中段伴随柔焦掩盖接缝。
+      const travel = p < 0.5 ? 8 * p ** 4 : 1 - 8 * (1 - p) ** 4;
+      const peak = Math.sin(Math.PI * p) ** 2;
+      const radius = Math.round(Math.min(width, height) * 0.014 * peak);
+      const reverse = t.spec.direction === 'down' || t.spec.direction === 'right';
+      if (reverse) {
+        from.transitionScale *= mix(1, 0.84, travel);
+        to.transitionScale *= mix(1.22, 1, travel);
+      } else {
+        from.transitionScale *= mix(1, 1.24, travel);
+        to.transitionScale *= mix(0.84, 1, travel);
+      }
+      from.opacity *= 1 - travel;
+      to.opacity *= travel;
+      if (radius > 0) {
+        from.transitionBlur = { x: radius, y: radius };
+        to.transitionBlur = { x: radius, y: radius };
+      }
+      break;
+    }
     case 'film_flash': {
       // 以实际转场时长的 35% 为快门切点，切换底图时高光最亮，之后逐渐回落。
       const peakAt = 0.35;

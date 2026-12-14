@@ -65,6 +65,7 @@
 .primitive[data-kind='matrix_grid'],
 .primitive[data-kind='privacy'],
 .primitive[data-kind='whip_pan'],
+.primitive[data-kind='zoom_through'],
 .primitive[data-kind='slide'] {
   --ink: var(--ui-audio);
 }

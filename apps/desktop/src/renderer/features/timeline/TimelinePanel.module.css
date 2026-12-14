@@ -300,7 +300,8 @@
   --ink: var(--ui-success);
 }
 .lane .transition[data-transition-kind='blur_dissolve'],
-.lane .transition[data-transition-kind='zoom_dissolve'] {
+.lane .transition[data-transition-kind='zoom_dissolve'],
+.lane .transition[data-transition-kind='zoom_through'] {
   --ink: var(--ui-overlay);
 }
 .lane .transition[data-transition-kind='dip_black'] {

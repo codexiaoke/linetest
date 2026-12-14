@@ -81,6 +81,7 @@ export const TRANSITIONS = {
   whip_pan: '甩镜模糊',
   blur_dissolve: '虚化溶解',
   film_flash: '快门闪光',
+  zoom_through: '穿屏推进',
 } as const;
 export function setTransform(clipId: string, aspectRatio: AspectRatio, transform: Transform) {
   return command({ type: 'set_transform', clipId, aspectRatio, transform });

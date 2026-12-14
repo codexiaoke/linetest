@@ -634,6 +634,13 @@ const TRANSITION_PREVIEWS: Record<keyof typeof TRANSITIONS, React.ReactNode> = {
       />
     </>
   ),
+  zoom_through: (
+    <>
+      <rect x="18" y="7" width="52" height="24" rx="4" opacity=".35" />
+      <rect x="28" y="11" width="32" height="16" rx="3" fill="currentColor" fillOpacity=".18" />
+      <path d="M22 10 30 14m36-4-8 4M22 28l8-4m36 4-8-4" />
+    </>
+  ),
   dip_black: (
     <>
       <rect x="18" y="8" width="52" height="22" rx="3.5" opacity=".45" />

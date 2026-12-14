@@ -654,8 +654,14 @@ function ConversationPanel({
                   );
                 }
                 const copyText = block.finalText.trim();
-                // 按原创建顺序分段渲染：合并同链旧版及连续相邻的已接受/已拒绝卡，避免拒绝或接受后与早先的折叠卡顺序翻转。
-                const cardSections = buildTurnCardSections(block.cards, chains, plans);
+                const hideAutoAccepted = snapshot.agentPermissionMode !== 'approval_required';
+                // 按原创建顺序分段渲染：自动接受的修改卡默认静默不刷屏，只展示需要确认或人工审阅过的卡。
+                const cardSections = buildTurnCardSections(
+                  block.cards,
+                  chains,
+                  plans,
+                  hideAutoAccepted,
+                );
                 return (
                   <section key={block.id} className={cards.message} data-role="agent">
                     <div className={cards.messageBody}>

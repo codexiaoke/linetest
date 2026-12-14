@@ -382,6 +382,8 @@ export const ModificationCardSchema = EditProposalSchema.safeExtend({
   reviewVersion: z.hash('sha256').optional(),
   /** 当前卡依赖的前卡受锁或过期时，不能单独试看。 */
   previewBlockedReason: z.string().optional(),
+  /** 自动接受模式下由宿主直接生效、未经人工逐卡确认的修改卡标记，用于隐藏多余审阅卡片。 */
+  autoAccepted: z.boolean().optional(),
   status: z.enum([
     'pending',
     'blocked_by_lock',

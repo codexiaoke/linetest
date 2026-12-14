@@ -1235,7 +1235,7 @@ export class WorkEditor {
       !this.unacceptedDependency(card)
     ) {
       try {
-        this.review(card.cardId, 'accept');
+        this.review(card.cardId, 'accept', undefined, [], true);
       } catch (error) {
         // 自动提交在清单替换前失败，不能留下界面上仍可接受的半成品；已提交的卡由审阅日志恢复。
         if (this.repo.work === prefix.accepted) {
@@ -1647,6 +1647,7 @@ export class WorkEditor {
     action: 'preview' | 'end_preview' | 'accept' | 'reject' | 'undo',
     reviewVersion?: string,
     acceptedBefore: readonly string[] = [],
+    autoAccepted = false,
   ) {
     const { card } = this.log.card(id);
     if (action === 'undo') {
@@ -1686,7 +1687,7 @@ export class WorkEditor {
     }
     const missing = this.unacceptedDependency(card);
     if (missing) throw new Error('需先接受 ' + formatShortCardId(missing));
-    this.acceptCards([card]);
+    this.acceptCards([card], autoAccepted);
   }
 
   private checkCard(before: WorkDocument, card: ModificationCard, accepting: boolean) {
@@ -1706,7 +1707,7 @@ export class WorkEditor {
   }
 
   /** 先在内存中逐张转成可提交的正式作品。每步都保留独立的撤销快照，预检不创建正式文件。 */
-  private prepareAcceptance(before: WorkDocument, card: ModificationCard) {
+  private prepareAcceptance(before: WorkDocument, card: ModificationCard, autoAccepted = false) {
     const { next, audio, conditions } = this.checkCard(before, card, true);
     const files = new Set(card.stagingScenePaths);
     for (const track of next.tracks)
@@ -1728,6 +1729,7 @@ export class WorkEditor {
       ...((conditions.talkingHead || conditions.videoVoices) && {
         commands: audio.proposal.commands,
       }),
+      ...(autoAccepted && { autoAccepted: true }),
       status: 'accepted',
     };
     const step: HistoryStep = {
@@ -1777,7 +1779,7 @@ export class WorkEditor {
   }
 
   /** 每张走同一套预检，整组只提交一次。原子替换前失败则回收新建音频，之后由审阅意图恢复全部卡。 */
-  private acceptCards(cards: ModificationCard[]) {
+  private acceptCards(cards: ModificationCard[], autoAccepted = false) {
     const before = this.repo.work;
     let next = before;
     const completed = new Set<string>();
@@ -1787,7 +1789,7 @@ export class WorkEditor {
           (id) => !completed.has(id) && this.log.card(id).card.status !== 'accepted',
         );
         if (missing) throw new Error('需先接受 ' + formatShortCardId(missing));
-        const prepared = this.prepareAcceptance(next, card);
+        const prepared = this.prepareAcceptance(next, card, autoAccepted);
         next = prepared.work;
         completed.add(card.cardId);
         return prepared;

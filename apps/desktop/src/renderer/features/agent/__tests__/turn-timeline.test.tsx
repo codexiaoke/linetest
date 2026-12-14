@@ -614,3 +614,68 @@ it('工作日志区分新画面标题、动态预览时间段与批量片段查�
   });
   expect(batch.label).toBe('已查看 3 个片段');
 });
+
+it('自动接受的修改卡默认不展示，需用户确认的待审卡、定稿锁拦截卡与请求卡仍展示', () => {
+  const autoCard = {
+    kind: 'modification' as const,
+    card: {
+      cardId: 'auto-1',
+      summary: '自动生效修改',
+      status: 'accepted' as const,
+      autoAccepted: true,
+      commands: [],
+      stagingScenePaths: [],
+      tunableParams: [],
+    },
+  };
+  const legacyAccepted = {
+    kind: 'modification' as const,
+    card: {
+      cardId: 'legacy-1',
+      summary: '旧自动生效修改',
+      status: 'accepted' as const,
+      commands: [],
+      stagingScenePaths: [],
+      tunableParams: [],
+    },
+  };
+  const pendingConfirm = {
+    kind: 'modification' as const,
+    card: {
+      cardId: 'pending-1',
+      summary: '需要确认的对齐修改',
+      status: 'pending' as const,
+      commands: [],
+      stagingScenePaths: [],
+      tunableParams: [],
+    },
+  };
+  const lockedCard = {
+    kind: 'modification' as const,
+    card: {
+      cardId: 'locked-1',
+      summary: '受定稿锁阻挡的修改',
+      status: 'blocked_by_lock' as const,
+      commands: [],
+      stagingScenePaths: [],
+      tunableParams: [],
+    },
+  };
+  const sections = buildTurnCardSections(
+    [autoCard, legacyAccepted, pendingConfirm, lockedCard],
+    new Map(),
+    undefined,
+    true,
+  );
+  expect(sections.map((s) => s.key)).toEqual(['pending-1', 'locked-1']);
+
+  // 即使切回逐项审批模式，标记 autoAccepted 的历史卡仍不刷屏，人工接受的卡照常保留。
+  const approvalSections = buildTurnCardSections(
+    [autoCard, legacyAccepted],
+    new Map(),
+    undefined,
+    false,
+  );
+  expect(approvalSections).toHaveLength(1);
+  expect(approvalSections[0]?.kind).toBe('settled_group');
+});

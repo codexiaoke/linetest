@@ -783,10 +783,17 @@ export function groupPlans(cards: readonly ModificationCardData[]) {
  * - 绝不把后创建的已处理卡提到早先创建的 `superseded` / `withdrawn` / `pending` 卡之前，
  *   保证拒绝或接受任意卡片后，所有折叠行与待审卡的相对顺序始终稳定不翻转。
  */
+function isHiddenAutoAcceptedCard(card: ModificationCardData, hideAutoAccepted: boolean): boolean {
+  if (card.status !== 'accepted') return false;
+  if (card.autoAccepted) return true;
+  return hideAutoAccepted && !card.undoOfCardId;
+}
+
 export function buildTurnCardSections(
   cards: readonly InteractiveCardView[],
   chains: ReadonlyMap<string, readonly ModificationCardData[]>,
   plans = groupPlans(cards.flatMap((i) => (i.kind === 'modification' ? [i.card] : []))),
+  hideAutoAccepted = false,
 ): TurnCardSection[] {
   const sections: TurnCardSection[] = [];
   let pendingSettled: ModificationCardData[] = [];
@@ -807,11 +814,17 @@ export function buildTurnCardSections(
     if (item.kind === 'modification' && item.card.plan) {
       const members = plans.get(item.card.plan.id);
       if (members?.at(-1)?.cardId === item.card.cardId) {
+        const visibleMembers = members.filter(
+          (c) => !isHiddenAutoAcceptedCard(c, hideAutoAccepted),
+        );
+        if (visibleMembers.length === 0) return;
         flushSettled();
-        const ended = members.every(
+        const ended = visibleMembers.every(
           (c) => c.status !== 'pending' && c.status !== 'blocked_by_lock',
         );
-        const sorted = [...members].sort((a, b) => (a.plan?.index ?? 0) - (b.plan?.index ?? 0));
+        const sorted = [...visibleMembers].sort(
+          (a, b) => (a.plan?.index ?? 0) - (b.plan?.index ?? 0),
+        );
         const prev = sections.at(-1);
         // 自动接受模式下，同一轮同标题方案每张卡都会立即结案并分到独立 plan.id；
         // 渲染层将连续相邻且已结案的同标题方案合并为一条历史折叠项，避免满屏刷重复“1 张”。
@@ -833,6 +846,9 @@ export function buildTurnCardSections(
           });
         }
       }
+      return;
+    }
+    if (item.kind === 'modification' && isHiddenAutoAcceptedCard(item.card, hideAutoAccepted)) {
       return;
     }
     if (

@@ -30,6 +30,7 @@ description: 自定义画面：用 HTML、Canvas 2D、Three.js 或 SVG 写高质
   - `ctx.motion.springPop(timeSec, startSec, opts?)`：卡片弹入、巨型数字砸屏、贴纸落位用带过冲的弹性出场，不要用干瘪的 `opacity 0→1`。
   - `ctx.motion.spotlightDim(timeSec, startSec, endSec, opts?)`：揪出重点或异常时，把无关元素压暗到 `0.18–0.25`，让单帧永远只有一个视觉焦点。
   - `ctx.motion.stagger(index, timeSec, startSec, stepSec, durationSec, ease?)`：列表、气泡、多张卡片按 0.12–0.22 秒错峰弹入。
+- **首帧即成画（避免转场生硬与空屏定格）**：相邻镜头转场会在切点前预显下一镜的 `t = 0` 画面。每一幕在 `t = 0` 时都必须已经铺好底色、主标题与首屏核心元素并立即起势（禁止 `t = 0` 是空白画布、等 0.3 秒后才开始淡入），这样无论 `whip_pan`、`blur_dissolve` 还是 `light_leak` 滑入都不会出现「空屏→停顿→突然开始动」的生硬感。
 - **纯帧确定性**：所有状态只由 `frameIndex`、`localFrame`、`progress`、`totalFrames`、`timeSec`、`fps` 和固定种子 `env.rand` / `ctx.motion.createRng` 推导，任意乱序抽帧结果严格一致。禁用外部 `import` / `require`、`Math.random`、`Date`、`performance`、定时器、`requestAnimationFrame`、CSS `transition` / `animation`、外链资源与 DOM 操作。
 - **图标与媒体**：需要矢量图标直接用内置 48 枚图标（SVG 用 `ctx.icon`，Canvas 2D 用 `ctx.drawIcon`，完整清单见 `ctx.icons`）；Canvas 2D / Three.js 加载作品素材用 `env.assets.loadImage` / `loadTexture` / `loadGltf`。
 - **安全区与抽帧核验**：四周留 8–10% 边距，底部留 18%（竖屏 ≥ 20%）字幕净空。提交前必须抽起点、动作峰值和终点帧看图确认无遮挡、无截断。

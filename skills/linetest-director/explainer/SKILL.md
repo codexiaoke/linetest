@@ -37,7 +37,11 @@ description: 技术讲解、知识科普与原理视频：用高质感动态画�
 
 - **口播与时间轴**：先配音（`propose_narration` `mode: synthesize` + `syncVisualTrack: true`），拿真实口播波形和逐词时间当尺子来切画面和挂镜头动作。
 - **画面实现**：读 `custom-scene` 的 `styles.md` 挑选风格配方，按分幕用 `propose_custom_scene` 生成高质感画面，必要时混用实拍素材、录屏或内置模板（模板与原语见 `packaging` 技能）。
-- **声音包装（必须做，不能省）**：读 `voice-audio` 技能与 `audio.md`，用 `propose_auto_edit`（`kind: audio_package`）的 **`bgmSegments`** 实现**配乐随段落走 + 反转前留 0.3–0.6s 静音停拍 + 高潮提增益**，并在关键画面动作上落 **10–25 处拟物微音效**（`impact` / `marker` / `paper_flip` / `alert` / `bubble` / `riser` / `whoosh` / `click`）。
+- **声音与转场丝滑衔接（拒绝生硬硬切与死寂空洞）**：
+  - **旁白紧凑连贯 + J-cut**：幕间旁白换气停顿控制在 **0.18–0.32 秒**，绝不留 1 秒以上的死寂空白；转折幕可用 J-cut（下一句开头提前 0.1–0.2 秒贴着转场进入），让声音把画面缝起来；
+  - **转场音效提前垫音（Pre-roll）**：`whoosh` / `paper_flip` / `riser` 必须放在**切点前 0.12–0.20 秒**起音，让声音峰值正好撞在画面切换的瞬间，不要切完画面后才慢半拍响；
+  - **明暗大反转不要无过渡硬切**：暗底切极亮白底（或亮切暗）优先用 0.35–0.45 秒 `whip_pan`、`blur_dissolve` 或 `light_leak` 配预热音效，不要在无声空白里直接硬切。
+- **声音包装（必须做，不能省）**：读 `voice-audio` 技能与 `audio.md`，用 `propose_auto_edit`（`kind: audio_package`）的 **`bgmSegments`** 实现**配乐随段落走 + 反转处自然淡出接新段（绝不在人声也静音时留长达半秒的空洞断音） + 高潮提增益**，并在关键画面动作上落 **10–25 处拟物微音效**（`impact` / `marker` / `paper_flip` / `alert` / `bubble` / `riser` / `whoosh` / `click`）。
 
 ## 5. 交付前硬核自查
 

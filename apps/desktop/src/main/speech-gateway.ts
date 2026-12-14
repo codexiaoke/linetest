@@ -690,7 +690,11 @@ async function minimax(req: RequestOptions, fetchImpl: typeof fetch) {
       model: profile.model || 'speech-2.8-hd',
       stream: false,
       output_format: 'hex',
-      voice_setting: { voice_id: voice || 'female-shaonv', speed },
+      voice_setting: {
+        voice_id: voice || 'female-shaonv',
+        speed,
+        ...(profile.emotion ? { emotion: profile.emotion } : {}),
+      },
       audio_setting: { format: 'wav', sample_rate: sampleRate, channel: 1 },
     },
     bearer(profile.apiKey),

@@ -161,6 +161,7 @@ it.each(['pcm', 'wav'])('MiniMax 读取 data.audio 的十六进制 %s', async (f
         model: 'speech-2.8-hd',
         voice: 'speaker',
         speed: 0.9,
+        emotion: 'calm',
         sampleRate: 24_000,
       }),
       text: 'MiniMax',
@@ -174,7 +175,7 @@ it.each(['pcm', 'wav'])('MiniMax 读取 data.audio 的十六进制 %s', async (f
     model: 'speech-2.8-hd',
     stream: false,
     output_format: 'hex',
-    voice_setting: { voice_id: 'speaker', speed: 0.9 },
+    voice_setting: { voice_id: 'speaker', speed: 0.9, emotion: 'calm' },
     audio_setting: { format: 'wav', sample_rate: 24_000, channel: 1 },
   });
   expectPcm(result.wav);

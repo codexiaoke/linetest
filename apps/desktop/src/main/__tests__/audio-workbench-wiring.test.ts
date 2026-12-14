@@ -1,4 +1,4 @@
-import { acceptCardRequest, applyFixture, acceptEdit } from './media-fixtures.js';
+import { acceptCardRequest, applyFixture, acceptEdit, callDirector } from './media-fixtures.js';
 import {
   mkdtempSync,
   readdirSync,
@@ -565,6 +565,153 @@ it('BGM 自动建音轨、使用已解析片尾、去重归档并一键撤销', 
     ).rejects.toThrow('正式音频归档已被其他内容占用');
     expect(readFileSync(filePath, 'utf8')).toBe('synthetic conflicting bytes');
     expect(readFileSync(manifest, 'utf8')).toBe(state);
+  });
+});
+
+it('导演分段换乐、留半秒空白、高潮提增益，混用自带音频与 64 个音效可整卡撤销', async () => {
+  await withHost(async (host, directory, _config, root) => {
+    await host.dispatch({ type: 'create_work', directory, title: '叙事配乐' });
+    await addVoice(host, '解说', 0, 1_800_000);
+    const path = join(root, '自带音乐.wav');
+    const bytes = wav(2);
+    writeFileSync(path, bytes);
+    applyFixture(host, {
+      type: 'register_asset',
+      asset: {
+        id: 'own',
+        kind: 'audio',
+        durationTicks: 120_000,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        licenseStatus: 'licensed',
+        location: { kind: 'external', path },
+      },
+    });
+    const before = opened(host.getSnapshot()).work;
+    const pulse = { presetId: 'pulse_investigation', trackId: 'audio' };
+    const result = await callDirector(host, 'propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '揭秘前留半秒，高潮提升 4 dB',
+      bgmSegments: [
+        { ...pulse, startTick: 0, endTick: 300_000, gainDb: 0, fadeOutTicks: 18_000 },
+        { ...pulse, startTick: 330_000, endTick: 600_000, gainDb: 4, fadeInTicks: 6_000 },
+        { assetId: 'own', startTick: 600_000, endTick: 720_000, loop: false, fadeOutTicks: 3_000 },
+        { presetId: 'editorial_groove', startTick: 720_000, endTick: 1_800_000 },
+      ],
+      sfx: Array.from({ length: 64 }, (_, i) => ({
+        sfxId: 'bubble',
+        startTick: 330_000 + i * 20_000,
+      })),
+      audioMix: { duckingEnabled: true, duckingGainDb: -7 },
+    });
+    if (!('card' in result) || !result.card) throw new Error('缺少配乐卡');
+    expect(result.card.status).toBe('pending');
+    expect(opened(host.getSnapshot()).work).toEqual(before);
+    await host.dispatch(acceptCardRequest(host, result.card.cardId));
+    const { work } = opened(host.getSnapshot());
+    expect(work.audioMix).toMatchObject({ duckingGainDb: -7 });
+    expect(work.assets).toHaveLength(4);
+    expect(work.assets).toContainEqual(before.assets[0]);
+    const music = work.tracks.find(({ id }) => id === 'audio')?.clips;
+    expect(music).toMatchObject([
+      {
+        range: { startTick: 0, endTick: 300_000 },
+        effects: [{ kind: 'gain', gainDb: 0, fadeOutTicks: 18_000 }],
+      },
+      {
+        range: { startTick: 330_000, endTick: 600_000 },
+        effects: [
+          {
+            kind: 'gain',
+            gainDb: 4,
+            fadeInTicks: 6_000,
+            range: { startTick: 0, endTick: 270_000 },
+          },
+        ],
+      },
+      {
+        range: { startTick: 600_000, endTick: 720_000 },
+        takes: [{ payload: { assetId: 'own' } }],
+        effects: [{ kind: 'gain', gainDb: 0, fadeOutTicks: 3_000 }],
+      },
+      {
+        range: { startTick: 720_000, endTick: 1_800_000 },
+        takes: [{ payload: { playback: { loop: true } } }],
+      },
+    ]);
+    expect(music?.[2]?.takes[0]?.payload).not.toHaveProperty('playback.loop', true);
+    const ids = music?.map((clip) => {
+      const payload = clip.takes[0]?.payload;
+      if (payload?.kind !== 'media') throw new Error('缺少底乐素材');
+      return payload.assetId;
+    });
+    expect(ids?.[0]).toBe(ids?.[1]);
+    expect(ids?.[0]).not.toBe(ids?.[3]);
+    expect(
+      work.tracks.filter((t) => t.kind === 'audio' && t.id !== 'audio').flatMap((t) => t.clips),
+    ).toHaveLength(64);
+    await host.dispatch({ type: 'undo' });
+    expect(opened(host.getSnapshot()).work).toEqual(before);
+    expect(readFileSync(path).equals(bytes)).toBe(true);
+  });
+});
+
+it('整片底乐只引用已登记音频，不生成 WAV，拒绝跨作品 ID、图片和非法分段', async () => {
+  await withHost(async (host, directory, _config, root) => {
+    await host.dispatch({ type: 'create_work', directory, title: '自带配乐' });
+    await addVoice(host, '解说', 0, 300_000);
+    for (const kind of ['audio', 'image']) {
+      const bytes = kind === 'audio' ? wav(1) : Buffer.from('image');
+      const path = join(root, kind === 'audio' ? '配乐.wav' : '图.png');
+      writeFileSync(path, bytes);
+      applyFixture(host, {
+        type: 'register_asset',
+        asset: {
+          id: kind,
+          kind,
+          ...(kind === 'audio' && { durationTicks: 60_000 }),
+          sha256: createHash('sha256').update(bytes).digest('hex'),
+          licenseStatus: 'owned',
+          location: { kind: 'external', path },
+        },
+      });
+    }
+    const before = opened(host.getSnapshot()).work;
+    const request = { kind: 'audio_package', summary: '自带配乐' };
+    const bgm = { assetId: 'audio' };
+    const segment = { ...bgm, startTick: 0, endTick: 120_000 };
+    for (const assetId of ['unknown', 'image']) {
+      for (const fields of [{ bgm: { assetId } }, { bgmSegments: [{ ...segment, assetId }] }])
+        await expect(
+          callDirector(host, 'propose_auto_edit', { ...request, ...fields }),
+        ).rejects.toThrow('已登记的音频素材');
+    }
+    await expect(
+      callDirector(host, 'propose_auto_edit', { ...request, bgm, bgmSegments: [segment] }),
+    ).rejects.toThrow('互斥');
+    await expect(
+      callDirector(host, 'propose_auto_edit', { ...request, bgmSegments: [segment, segment] }),
+    ).rejects.toThrow('重叠');
+    expect(cards(host)).toEqual([]);
+    await acceptEdit(host, 'propose_auto_edit', {
+      ...request,
+      bgm: { ...bgm, fadeInTicks: 6_000, fadeOutTicks: 12_000 },
+    });
+    await acceptEdit(host, 'propose_auto_edit', { ...request, bgm: { ...bgm, loopToEnd: false } });
+    const work = opened(host.getSnapshot()).work;
+    expect(work.assets).toEqual(before.assets);
+    expect(work.tracks.filter((t) => t.kind === 'audio').flatMap((t) => t.clips)).toMatchObject([
+      {
+        range: { startTick: 0, endTick: 300_000 },
+        takes: [{ payload: { assetId: 'audio', playback: { loop: true } } }],
+        effects: [{ kind: 'gain', gainDb: 0, fadeInTicks: 6_000, fadeOutTicks: 12_000 }],
+      },
+      { range: { startTick: 0, endTick: 60_000 }, takes: [{ payload: { assetId: 'audio' } }] },
+    ]);
+    expect(
+      readdirSync(join(directory, 'assets'), { recursive: true, encoding: 'utf8' }).filter((name) =>
+        name.endsWith('.wav'),
+      ),
+    ).toEqual([]);
   });
 });
 

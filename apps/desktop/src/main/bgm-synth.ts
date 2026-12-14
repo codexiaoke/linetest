@@ -117,8 +117,66 @@ function softPeak(sample: number) {
   return sample / Math.sqrt(1 + sample * sample);
 }
 
-// 每个振荡器的系数是 16 秒内的整数圈数。包络也在整数圈或整拍处闭合。
+// 八分音符格上的低音重音和每小节力度。调查段先收后紧，杂志段用切分与空拍让开解说。
+const [Cmaj9, Am9, Dm9, G13, Em7, Fmaj7] = SUNSET_BARS;
+const INVESTIGATION = {
+  chords: [Am9, Am9, Dm9, Em7, Am9, Dm9, Em7, Em7],
+  accents: [1, 0.35, 0.68, 0.46, 0.89, 0.34, 0.67, 0.47],
+  dynamics: [0.72, 0.63, 0.78, 0.5, 0.84, 0.95, 1, 0.6],
+};
+const EDITORIAL = {
+  chords: [Cmaj9, Am9, Dm9, G13, Cmaj9, Em7, Fmaj7, G13],
+  accents: [1, 0, 0.47, 0.88, 0, 0.64, 0.82, 0.34],
+  dynamics: [0.87, 0.7, 0.94, 0.62, 0.8, 0.88, 1, 0.72],
+};
+
+// 16 秒在 108 / 116 BPM 下都不是整数拍。保留真实拍速，末小节以短尾奏收音，
+// 不把整段拉伸到整数拍。所有声部在循环边界都以零振幅、零斜率衔接。
+function narrativeLoop(id: 'pulse_investigation' | 'editorial_groove') {
+  const meta = BGM_PRESET_CATALOG.find((entry) => entry.id === id);
+  if (!meta?.bpm) throw new Error('叙事底乐缺少拍速：' + id);
+  const beats = (meta.bpm * meta.durationTicks) / (60 * TICKS_PER_SECOND);
+  const mystery = id === 'pulse_investigation';
+  const score = mystery ? INVESTIGATION : EDITORIAL;
+  return (u: number): StereoSample => {
+    const beat = u * beats;
+    const bar = Math.floor(beat / 4);
+    const local = beat % 4;
+    const step = Math.floor(local * 2);
+    const age = local - step / 2;
+    const chord = score.chords[bar] ?? Cmaj9;
+    const level =
+      (score.dynamics[bar] ?? 1) * heldNote(local, Math.min(4, beats - bar * 4), 0.01, 0.18);
+
+    // 拨弦先亮后暗。轻快段的弱拍跳高八度，调查段用同音反复和下方八度。
+    const root = chord.root * (mystery ? 0.5 : 1);
+    const note = u * root * (!mystery && step % 2 ? 2 : 1);
+    const pluck = pulse(age * 2, 0.025) * (score.accents[step] ?? 0);
+    const bass =
+      pluck * (sine(note) + (0.42 * sine(2 * note) + 0.21 * sine(3 * note)) / (1 + 15 * age));
+    const [left, right] = electricPiano(u, chord.keys, mystery ? 0.055 : 0.19);
+    const keys = mystery
+      ? 0.2 * heldNote(local, 4, 0.61, 0.25)
+      : 0.39 * pulse((local + 1.5) / 2, 0.015) ** 2;
+
+    const drum = (step < 2 || step === 4 ? 1 : 0.36) * kick(u, beat % 1);
+    const backbeat = pulse((beat + 1) / 2, 0.006) ** 48;
+    const rim = (mystery ? 0.12 : 0.27) * backbeat * (sine(u * 12624) + 0.5 * sine(u * 20019));
+    const shaker = (step % 2 ? 0.23 : 0.095) * pulse(age * 2, 0.048) ** 6;
+    const mid = 1.2 * bass + 0.82 * drum;
+    // 先柔和限制短促鼓点，再施加小节力度，保留段落间的强弱变化。
+    return [
+      level * softPeak(2.65 * (mid + keys * left + rim + shaker * surfNoise(u, 109357))),
+      level *
+        softPeak(2.65 * (mid + keys * right + 0.64 * rim + shaker * surfNoise(u + 0.003, 112579))),
+    ];
+  };
+}
+
+// 持续声部以 16 秒内的整数圈数闭合，非整拍的乐句在循环边界收音。
 const presets: Record<BgmPresetId, (position: number) => StereoSample> = {
+  pulse_investigation: narrativeLoop('pulse_investigation'),
+  editorial_groove: narrativeLoop('editorial_groove'),
   cosmic_pad(u) {
     const swell = 0.75 + 0.25 * sine(u * 2 + 0.25);
     const foundation = 0.42 * sine(u * 2093) + 0.33 * sine(u * 3136);
@@ -240,11 +298,14 @@ export function bgmPresetBeatTicks(
   if (!meta?.bpm || !meta.beatsPerBar) return undefined;
   if (!Number.isSafeInteger(durationTicks) || durationTicks < 0)
     throw new RangeError('底乐时长必须为非负整数刻度');
-  const beatTicks = Math.round((60 / meta.bpm) * TICKS_PER_SECOND);
-  const beats = Array.from(
-    { length: Math.ceil(durationTicks / beatTicks) },
-    (_, i) => i * beatTicks,
-  );
+  // 按每轮起点计算绝对拍位，避免非整数拍长累计舍入误差或跨轮偏离实际起音。
+  const beatTicks = (60 * TICKS_PER_SECOND) / meta.bpm;
+  const beats: number[] = [];
+  for (let start = 0; start < durationTicks; start += meta.durationTicks) {
+    const end = Math.min(durationTicks, start + meta.durationTicks);
+    for (let i = 0; start + Math.round(i * beatTicks) < end; i++)
+      beats.push(start + Math.round(i * beatTicks));
+  }
   return { bpm: meta.bpm, beatsPerBar: meta.beatsPerBar, beats };
 }
 

@@ -740,39 +740,71 @@ export const AutoEditBranches = {
     }),
   },
   audio_package: {
-    input: z
-      .strictObject({
-        summary: IdSchema,
-        bgm: z
-          .strictObject({
-            presetId: BgmPresetIdSchema,
-            trackId: IdSchema.optional(),
-            loopToEnd: z.boolean().default(true),
-            gainDb: z.number().min(-48).max(12).optional(),
-          })
-          .optional()
-          .describe('底乐 { presetId, loopToEnd, gainDb }，预设见 voice-audio 技能 audio.md'),
-        sfx: z
-          .array(
-            z.strictObject({
-              sfxId: SfxPresetIdSchema,
-              startTick: TickSchema.nonnegative(),
-              trackId: IdSchema.optional(),
-              gainDb: z.number().min(-48).max(12).optional(),
-            }),
-          )
-          .max(32)
-          .optional()
-          .describe('音效 [{ sfxId, startTick, gainDb }]'),
-        audioMix: WorkAudioMixConfigSchema.optional().describe(
-          '人声闪避 { duckingEnabled, duckingGainDb }',
-        ),
-        ...proposalOptions,
-      })
-      .refine(
-        (v) => Boolean(v.bgm || v.sfx?.length || v.audioMix),
-        '音频包装至少需要指定底乐、微音效或混音配置之一',
-      ),
+    input: (() => {
+      const gainDb = z.number().min(-48).max(12).optional();
+      const music = {
+        presetId: BgmPresetIdSchema.optional(),
+        assetId: IdSchema.optional(),
+        trackId: IdSchema.optional(),
+        gainDb,
+        fadeInTicks: TickSchema.nonnegative().optional(),
+        fadeOutTicks: TickSchema.nonnegative().optional(),
+      };
+      const oneSource = (v: { presetId?: string | undefined; assetId?: string | undefined }) =>
+        (v.presetId === undefined) !== (v.assetId === undefined);
+      const sourceError = '底乐必须在 presetId 和 assetId 中二选一';
+      const segment = TickRangeSchema.safeExtend({
+        ...music,
+        loop: z.boolean().default(true),
+      }).refine(oneSource, sourceError);
+      return z
+        .strictObject({
+          summary: IdSchema,
+          bgm: z
+            .strictObject({ ...music, loopToEnd: z.boolean().default(true) })
+            .refine(oneSource, sourceError)
+            .optional()
+            .describe(
+              '底乐 {presetId 或音频 assetId,trackId?,loopToEnd?,gainDb?,fadeInTicks?,fadeOutTicks?}。叙事可用 pulse_investigation、editorial_groove，更多见 voice-audio 的 audio.md',
+            ),
+          bgmSegments: z
+            .array(segment)
+            .min(1)
+            .max(16)
+            .refine((segments) => {
+              // 半开区间允许首尾相接或留白，输入顺序与轨道均不改变重叠判定。
+              const sorted = [...segments].sort((a, b) => a.startTick - b.startTick);
+              return sorted.every((part, i) => part.startTick >= (sorted[i - 1]?.endTick ?? 0));
+            }, '底乐段落不能重叠，可在段间留白')
+            .optional()
+            .describe(
+              '与 bgm 互斥，≤16 段不重叠，可留白。每段同 bgm，必填 startTick,endTick，loop 替代 loopToEnd，默认循环',
+            ),
+          sfx: z
+            .array(
+              z.strictObject({
+                sfxId: SfxPresetIdSchema,
+                startTick: TickSchema.nonnegative(),
+                trackId: IdSchema.optional(),
+                gainDb,
+              }),
+            )
+            .max(64)
+            .optional()
+            .describe(
+              '音效 ≤64 条 [{sfxId,startTick,trackId?,gainDb?}]，如 marker、paper_flip、impact、riser、alert、glitch、bubble、shutter',
+            ),
+          audioMix: WorkAudioMixConfigSchema.optional().describe(
+            '人声闪避 { duckingEnabled, duckingGainDb }',
+          ),
+          ...proposalOptions,
+        })
+        .refine((v) => !(v.bgm && v.bgmSegments), 'bgm 与 bgmSegments 互斥，只能指定一项')
+        .refine(
+          (v) => Boolean(v.bgm || v.bgmSegments?.length || v.sfx?.length || v.audioMix),
+          '音频包装至少需要指定底乐、微音效或混音配置之一',
+        );
+    })(),
     output: proposedCard,
   },
   storyboard_draft: {

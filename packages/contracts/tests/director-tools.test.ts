@@ -347,7 +347,7 @@ it('音频包装至少有一项有效内容，校验预设、增益、音效数�
     { summary, sfx: [{ ...sfx, sfxId: 'unknown' }] },
     { summary, sfx: [{ ...sfx, gainDb: 12.01 }] },
     { summary, sfx: [{ ...sfx, startTick: -1 }] },
-    { summary, sfx: Array.from({ length: 33 }, () => sfx) },
+    { summary, sfx: Array.from({ length: 65 }, () => sfx) },
   ])
     expect(input.safeParse(invalid).success).toBe(false);
 });

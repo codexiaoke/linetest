@@ -4,6 +4,7 @@ import {
   BGM_PRESET_CATALOG,
   ClipSchema,
   EditProposalSchema,
+  TICKS_PER_SECOND,
   type ProposedCommand,
   type ResolvedTimeline,
   type TickRange,
@@ -20,20 +21,38 @@ type AudioPackageInput = ReturnType<typeof AutoEditBranches.audio_package.input.
 export function planAudioPackage(
   work: WorkDocument,
   clips: ResolvedTimeline['clips'],
-  input: Pick<AudioPackageInput, 'bgm' | 'sfx' | 'audioMix'>,
+  input: Pick<AudioPackageInput, 'bgm' | 'bgmSegments' | 'sfx' | 'audioMix'>,
   workEnd = clips.reduce((end, { range }) => Math.max(end, range.endTick), 0),
 ) {
   const trackPlan = { ...work, tracks: [...work.tracks] };
   const commands: ProposedCommand[] = [];
   const audioDrafts = new Map<string, Buffer>();
   const assetsByDigest = new Map<string, string>();
+  const occupied: { trackId: string; range: TickRange }[] = [...clips];
+
+  function draftId({ wav, sha256 }: { wav: Buffer; sha256: string }) {
+    const existing = assetsByDigest.get(sha256);
+    if (existing) return existing;
+    const id = `audio-package-draft-${randomUUID()}-${sha256}`;
+    assetsByDigest.set(sha256, id);
+    audioDrafts.set(id, wav);
+    return id;
+  }
+
   function addAudio(
-    { wav, sha256 }: { wav: Buffer; sha256: string },
+    assetId: string,
     range: TickRange,
     label: string,
     loop: boolean,
-    preferredId?: string,
-    gainDb?: number,
+    {
+      trackId: preferredId,
+      gainDb,
+      fadeInTicks,
+      fadeOutTicks,
+    }: Pick<
+      NonNullable<AudioPackageInput['bgm']>,
+      'trackId' | 'gainDb' | 'fadeInTicks' | 'fadeOutTicks'
+    >,
   ) {
     if (preferredId && !work.tracks.some(({ id, kind }) => preferredId === id && kind === 'audio'))
       throw new Error('找不到目标音频轨道：' + preferredId);
@@ -45,12 +64,6 @@ export function planAudioPackage(
         type: 'add_track',
         track: { id: track.id, kind: track.kind, title: track.title },
       });
-    }
-    let assetId = assetsByDigest.get(sha256);
-    if (!assetId) {
-      assetId = `audio-package-draft-${randomUUID()}-${sha256}`;
-      assetsByDigest.set(sha256, assetId);
-      audioDrafts.set(assetId, wav);
     }
     const clip = ClipSchema.parse({
       id: randomUUID(),
@@ -70,13 +83,15 @@ export function planAudioPackage(
         },
       ],
       effects:
-        gainDb === undefined
+        gainDb === undefined && fadeInTicks === undefined && fadeOutTicks === undefined
           ? []
           : [
               {
                 id: randomUUID(),
                 kind: 'gain',
-                gainDb,
+                gainDb: gainDb ?? 0,
+                ...(fadeInTicks !== undefined && { fadeInTicks }),
+                ...(fadeOutTicks !== undefined && { fadeOutTicks }),
                 range: { startTick: 0, endTick: range.endTick - range.startTick },
               },
             ],
@@ -86,27 +101,45 @@ export function planAudioPackage(
     occupied.push({ trackId: track.id, range });
   }
 
-  const occupied: { trackId: string; range: TickRange }[] = [...clips];
-  if (input.bgm) {
-    const { presetId, trackId, loopToEnd, gainDb } = input.bgm;
-    const music = synthesizeBgmPreset(presetId);
-    const label = BGM_PRESET_CATALOG.find(({ id }) => id === presetId)?.label ?? '背景音乐';
-    const limit = workEnd || music.durationTicks;
-    const endTick = loopToEnd ? limit : Math.min(limit, music.durationTicks);
-    addAudio(music, { startTick: 0, endTick }, label, loopToEnd, trackId, gainDb);
+  // 同一首歌换增益或留白后再入场时只合成一次。登记素材沿用原 ID 和授权，不写草稿。
+  const music = new Map<string, ReturnType<typeof synthesizeBgmPreset>>();
+  for (const part of input.bgm ? [input.bgm] : (input.bgmSegments ?? [])) {
+    let assetId: string;
+    let durationTicks: number | undefined;
+    let label = '背景音乐';
+    if (part.presetId) {
+      const preset = music.get(part.presetId) ?? synthesizeBgmPreset(part.presetId);
+      music.set(part.presetId, preset);
+      assetId = draftId(preset);
+      durationTicks = preset.durationTicks;
+      label = BGM_PRESET_CATALOG.find(({ id }) => id === part.presetId)?.label ?? label;
+    } else {
+      const asset = work.assets.find(({ id }) => id === part.assetId);
+      if (asset?.kind !== 'audio') throw new Error('底乐必须使用当前作品已登记的音频素材');
+      assetId = asset.id;
+      durationTicks = asset.durationTicks;
+      label = asset.location.path.split(/[\\/]/).at(-1) || label;
+    }
+    // 整片模式沿用片尾，空作品且未探测到素材时长时与普通素材入轨一样默认四秒。
+    const startTick = 'startTick' in part ? part.startTick : 0;
+    const limit =
+      'endTick' in part ? part.endTick : workEnd || durationTicks || 4 * TICKS_PER_SECOND;
+    const loop = 'loop' in part ? part.loop : part.loopToEnd;
+    const endTick = !loop && durationTicks ? Math.min(limit, startTick + durationTicks) : limit;
+    addAudio(assetId, { startTick, endTick }, label, loop, part);
   }
   const effects = new Map<string, ReturnType<typeof synthesizeSfxPreset>>();
-  for (const { sfxId, startTick, trackId, gainDb } of input.sfx ?? []) {
+  for (const cue of input.sfx ?? []) {
+    const { sfxId, startTick } = cue;
     const effect = effects.get(sfxId) ?? synthesizeSfxPreset(sfxId);
     effects.set(sfxId, effect);
     const end = startTick + effect.durationTicks;
     addAudio(
-      effect,
+      draftId(effect),
       { startTick, endTick: startTick < workEnd ? Math.min(end, workEnd) : end },
       '音效 · ' + effect.meta.label,
       false,
-      trackId,
-      gainDb,
+      cue,
     );
   }
   if (input.audioMix) commands.push({ type: 'set_audio_mix', audioMix: input.audioMix });

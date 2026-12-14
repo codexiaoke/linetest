@@ -35,10 +35,17 @@ function makeNoise(seed: number): () => number {
   };
 }
 
+// 延迟发声的触点也从零起振，避免在音效内部截出阶跃。
+function strike(age: number, decay: number, attack = 0.001) {
+  return age <= 0 ? 0 : Math.min(1, age / attack) * Math.exp(-age * decay);
+}
+
+const TAU = 2 * Math.PI;
+
 /**
  * 根据内置音效预设 ID 确定性合成 16-bit 48kHz PCM WAV，零外部依赖。
  * 电平统一按人声旁白配音（约 -16 LUFS）留出安全动态余量：转场气流类（whoosh/swoosh）峰值克制在约 -16 dBFS 以下，
- * 点缀提示音（pop/ding/check/type/click/stamp/chime）峰值克制在约 -10 dBFS 以下，避免盖过解说人声。
+ * 点缀提示音与拟物音效峰值克制在约 -10 dBFS 以下，避免盖过解说人声。
  */
 export function synthesizeSfxPreset(sfxId: SfxPresetId) {
   const meta = SFX_PRESET_CATALOG.find((entry) => entry.id === sfxId);
@@ -146,6 +153,83 @@ export function synthesizeSfxPreset(sfxId: SfxPresetId) {
         }
         phase2 += 1;
         sample = acc * 0.09 + phase2 * 0;
+        break;
+      }
+      case 'marker': {
+        // 笔尖起落时阻尼较大，中段提速。两个低通之差模拟纸纹摩擦的频带。
+        const speed = Math.sin(Math.PI * u);
+        lp += (0.17 + 0.34 * speed) * (rand() - lp);
+        lp2 += (0.04 + 0.13 * speed) * (lp - lp2);
+        const grain = 0.76 + 0.15 * Math.sin(103 * t) + 0.09 * Math.sin(367 * t);
+        phase += (TAU * (780 + 550 * speed + 32 * grain)) / SAMPLE_RATE;
+        sample = (0.23 * (lp - lp2) + 0.018 * Math.sin(phase)) * grain * Math.sqrt(speed);
+        break;
+      }
+      case 'paper_flip': {
+        const bend = Math.sin(Math.PI * u);
+        lp += (0.12 + 0.31 * bend) * (rand() - lp);
+        lp2 += 0.038 * (lp - lp2);
+        const rustle = 0.14 * bend ** 3 + 0.22 * strike(t - 0.022, 48);
+        const fall = t - 0.194;
+        const tap = 0.1 * Math.sin(TAU * 176 * fall) + 0.18 * lp;
+        sample = (lp - lp2) * rustle + tap * strike(fall, 47);
+        break;
+      }
+      case 'impact': {
+        phase += (TAU * (38 + 82 * Math.exp(-16 * t))) / SAMPLE_RATE;
+        lp += 0.32 * (rand() - lp);
+        const body = Math.sin(phase) + 0.27 * Math.sin(2 * phase) * Math.exp(-9 * t);
+        sample = 0.21 * body * strike(t, 6, 0.006) + 0.13 * lp * strike(t, 86);
+        break;
+      }
+      case 'riser': {
+        const lift = u * u;
+        lp += (0.025 + 0.38 * lift) * (rand() - lp);
+        lp2 += 0.06 * (lp - lp2);
+        phase += (TAU * (147 + 294 * lift)) / SAMPLE_RATE;
+        const chord =
+          Math.sin(phase) + 0.62 * Math.sin(phase * 1.5) + 0.32 * Math.sin(phase * 2.03);
+        sample = (0.14 * (lp - lp2) + 0.038 * chord) * lift * Math.min(1, (1 - u) * 16);
+        break;
+      }
+      case 'alert': {
+        const age = t % 0.21;
+        const tone = TAU * (t < 0.21 ? 587.33 : 783.99) * age;
+        const env = strike(age, 9, 0.009) * Math.min(1, Math.max(0, (0.16 - age) / 0.04));
+        sample = (0.16 * Math.sin(tone) + 0.028 * Math.sin(tone * 2)) * env;
+        break;
+      }
+      case 'glitch': {
+        // 每块单独起落，交替采样保持的粗颗粒、方波谐音和静默。
+        const block = Math.floor(u * 8);
+        const age = t - block * 0.03;
+        const hz = [740, 370, 0, 1180, 296, 0, 554, 220][block] ?? 0;
+        if (i % (5 + block * 2) === 0) lp = rand();
+        if (hz) {
+          const tone = TAU * hz * age;
+          const gate = strike(age, 42) * Math.min(1, (0.03 - age) / 0.003);
+          sample = (0.06 * Math.sin(tone) + 0.02 * Math.sin(3 * tone) + 0.11 * lp) * gate;
+        }
+        break;
+      }
+      case 'bubble': {
+        phase += (TAU * (410 + 340 * (1 - Math.exp(-60 * t)))) / SAMPLE_RATE;
+        const age = Math.max(0, t - 0.062);
+        phase2 += (TAU * (1120 - 380 * Math.exp(-58 * age))) / SAMPLE_RATE;
+        sample =
+          0.19 * Math.sin(phase) * strike(t, 38, 0.004) +
+          0.15 * Math.sin(phase2) * strike(age, 28, 0.004);
+        break;
+      }
+      case 'shutter': {
+        const n = rand();
+        lp += 0.34 * (n - lp);
+        const open = strike(t, 102) + 0.45 * strike(t - 0.016, 170);
+        const close = strike(t - 0.079, 74) + 0.38 * strike(t - 0.093, 155);
+        const spring = Math.sin(TAU * 1860 * t) + 0.58 * Math.sin(TAU * 2920 * t);
+        sample =
+          open * (0.14 * (n - lp) + 0.056 * spring) +
+          close * (0.21 * lp + 0.09 * Math.sin(TAU * 483 * t));
         break;
       }
     }

@@ -197,6 +197,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overflow-anchor: none;
   padding: 16px 14px 56px;
   display: flex;
   flex-direction: column;

@@ -198,6 +198,8 @@ function ConversationPanel({
     };
   }, [historyOpen]);
   const busy = sending || prompting;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   const blocks = useMemo(() => groupTimelineBlocks(messages, busy, view), [messages, busy, view]);
   const latestTurn = blocks.findLast((block) => block.kind !== 'system');
   const tailHasLiveWork =
@@ -267,13 +269,13 @@ function ConversationPanel({
     }
   }, [messages, busy]);
 
-  // 监听内容区与视口尺寸变化（如代码块/图片撑高或窗口缩放），处于跟随时始终紧贴底部。
+  // 仅在流式生成期间监听内容高度变化并自动锁底；空闲浏览时展开折叠项不强行拉底，确保面板自然向下展开。
   useEffect(() => {
     const el = list.current;
     const content = timelineRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      if (follow.current) {
+      if (follow.current && busyRef.current) {
         programmaticScroll.current = true;
         el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
         lastScrollTop.current = el.scrollTop;
@@ -667,7 +669,13 @@ function ConversationPanel({
                 return (
                   <section key={block.id} className={cards.message} data-role="agent">
                     <div className={cards.messageBody}>
-                      <WorkLogGroup turn={block} onOpenLink={openExternalLink} />
+                      <WorkLogGroup
+                        turn={block}
+                        onOpenLink={openExternalLink}
+                        onToggleDisclosure={() => {
+                          follow.current = false;
+                        }}
+                      />
                       {copyText && (
                         <ChatMarkdown
                           text={block.finalText}

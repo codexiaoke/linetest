@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   AiBrain01Icon,
   AlertCircleIcon,
@@ -70,6 +70,35 @@ function extractFailureReason(entry: ToolWorkEntry): string | undefined {
   }
 }
 
+function AnimatedCollapse({ open, children }: { open: boolean; children: ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  const [visible, setVisible] = useState(open);
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(() => setVisible(true));
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        window.cancelAnimationFrame(raf2);
+      };
+    }
+    setVisible(false);
+    const timer = window.setTimeout(() => setMounted(false), 200);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+
+  if (!mounted) return null;
+  return (
+    <div className={s.collapse} data-open={visible || undefined}>
+      <div className={s.collapseInner}>{children}</div>
+    </div>
+  );
+}
+
 function LiveElapsedText({ startedAt }: { startedAt: string | undefined }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -115,10 +144,12 @@ function NonToolEntryRow({
   entry,
   timeText,
   onOpenLink,
+  onToggleDisclosure,
 }: {
   entry: Exclude<WorkLogEntry, ToolWorkEntry>;
   timeText: string | undefined;
   onOpenLink?: ((url: string) => void) | undefined;
+  onToggleDisclosure?: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
 
@@ -137,7 +168,10 @@ function NonToolEntryRow({
           variant="ghost"
           className={s.entryBtn}
           aria-expanded={expanded}
-          onClick={() => setExpanded((v) => !v)}
+          onClick={() => {
+            onToggleDisclosure?.();
+            setExpanded((v) => !v);
+          }}
         >
           <span className={s.entryIcon} aria-hidden="true">
             <Icon icon={AiBrain01Icon} size={14} />
@@ -150,11 +184,11 @@ function NonToolEntryRow({
             </span>
           </span>
         </Button>
-        {expanded && (
+        <AnimatedCollapse open={expanded}>
           <div className={s.details}>
             <ChatMarkdown text={entry.text} variant="muted" onOpenLink={onOpenLink} />
           </div>
-        )}
+        </AnimatedCollapse>
       </div>
     );
   }
@@ -166,7 +200,10 @@ function NonToolEntryRow({
         variant="ghost"
         className={s.entryBtn}
         aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
+        onClick={() => {
+          onToggleDisclosure?.();
+          setExpanded((v) => !v);
+        }}
       >
         <span className={s.entryIcon} aria-hidden="true">
           <Icon icon={CheckListIcon} size={14} />
@@ -181,7 +218,7 @@ function NonToolEntryRow({
           </span>
         </span>
       </Button>
-      {expanded && (
+      <AnimatedCollapse open={expanded}>
         <div className={s.details}>
           <ul className={s.planList}>
             {entry.plan.entries.map((step, idx) => (
@@ -194,7 +231,7 @@ function NonToolEntryRow({
             ))}
           </ul>
         </div>
-      )}
+      </AnimatedCollapse>
     </div>
   );
 }
@@ -202,9 +239,11 @@ function NonToolEntryRow({
 function ToolBatchSection({
   section,
   headerTime,
+  onToggleDisclosure,
 }: {
   section: Extract<WorkLogSection, { kind: 'tool_group' }>;
   headerTime: string | undefined;
+  onToggleDisclosure?: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(() => section.hasFailure);
   if (section.entries.length === 1 && section.entries[0]) {
@@ -219,7 +258,10 @@ function ToolBatchSection({
         data-failed={section.hasFailure || undefined}
         data-active={section.active || undefined}
         aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
+        onClick={() => {
+          onToggleDisclosure?.();
+          setExpanded((v) => !v);
+        }}
       >
         <span className={s.entryIcon} aria-hidden="true">
           <Icon
@@ -237,13 +279,13 @@ function ToolBatchSection({
           </span>
         </span>
       </Button>
-      {expanded && (
+      <AnimatedCollapse open={expanded}>
         <div className={s.toolChildren}>
           {section.entries.map((entry) => (
             <ToolCallRow key={entry.id} entry={entry} timeText={formatClockTime(entry.createdAt)} />
           ))}
         </div>
-      )}
+      </AnimatedCollapse>
     </div>
   );
 }
@@ -251,17 +293,19 @@ function ToolBatchSection({
 /**
  * 参考 T3 Code `WorkLog` / `WorkDisclosure`：
  * - 回合完成后默认折叠为干净的单行“工作了 X 分 X 秒 >”，无卡片底色与 hover 灰块；
- * - 连续步骤默认聚合为一行摘要，展开后用简洁缩进呈现人话进度，绝不暴露原始 JSON 与技术详情；
+ * - 连续步骤默认聚合为一行摘要，展开后用简洁对齐呈现人话进度，绝不暴露原始 JSON 与技术详情；
  * - 时间戳与可展开箭头仅在悬停或展开时柔和显现，保持 C 端阅读区清爽。
  */
 export function WorkLogGroup({
   turn,
   showDirectorStages = false,
   onOpenLink,
+  onToggleDisclosure,
 }: {
   turn: AgentTurnBlock;
   showDirectorStages?: boolean;
   onOpenLink?: ((url: string) => void) | undefined;
+  onToggleDisclosure?: (() => void) | undefined;
 }) {
   const [userExpanded, setUserExpanded] = useState<boolean | undefined>(undefined);
   if (turn.workSections.length === 0) return null;
@@ -293,7 +337,10 @@ export function WorkLogGroup({
         className={s.toggleRow}
         data-running={isRunning || undefined}
         aria-expanded={expanded}
-        onClick={() => setUserExpanded((prev) => !(prev ?? isRunning))}
+        onClick={() => {
+          onToggleDisclosure?.();
+          setUserExpanded((prev) => !(prev ?? isRunning));
+        }}
       >
         {isRunning && <span className={s.liveDot} aria-hidden="true" />}
         <span className={isRunning ? s.liveText : undefined}>
@@ -304,14 +351,21 @@ export function WorkLogGroup({
         </span>
       </Button>
 
-      {expanded && (
+      <AnimatedCollapse open={expanded}>
         <div className={s.sections} role="region" aria-label="工作过程详情">
           {turn.workSections.map((section) => {
             const rawTime = formatClockTime(
               section.kind === 'tool_group' ? section.createdAt : section.entry.createdAt,
             );
             if (section.kind === 'tool_group') {
-              return <ToolBatchSection key={section.id} section={section} headerTime={rawTime} />;
+              return (
+                <ToolBatchSection
+                  key={section.id}
+                  section={section}
+                  headerTime={rawTime}
+                  onToggleDisclosure={onToggleDisclosure}
+                />
+              );
             }
             return (
               <NonToolEntryRow
@@ -319,6 +373,7 @@ export function WorkLogGroup({
                 entry={section.entry}
                 timeText={rawTime}
                 onOpenLink={onOpenLink}
+                onToggleDisclosure={onToggleDisclosure}
               />
             );
           })}
@@ -331,7 +386,7 @@ export function WorkLogGroup({
             </div>
           )}
         </div>
-      )}
+      </AnimatedCollapse>
     </div>
   );
 }

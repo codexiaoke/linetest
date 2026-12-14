@@ -120,7 +120,7 @@ describe('turn-timeline & WorkLogGroup', () => {
     // 2 条通过的 Guardian Review 噪音被过滤，只留 1 条过程说明 + 3 条真实工具调用。
     expect(turn.workEntries).toHaveLength(4);
     expect(turn.workSections.map((sec) => sec.kind)).toEqual(['entry', 'tool_group']);
-    expect(turn.summaryText).toBe('已查看作品大纲、已检查 2 个片段');
+    expect(turn.summaryText).toBe('查看了作品结构与片段');
     expect(turn.elapsedMs).toBe(89_000);
     expect(formatWorkDuration(turn.elapsedMs ?? 0)).toBe('1 分 29 秒');
 
@@ -157,7 +157,8 @@ describe('turn-timeline & WorkLogGroup', () => {
     const expandedHtml = renderToStaticMarkup(<WorkLogGroup turn={runningTurn} />);
     expect(expandedHtml).toContain('正在工作');
     expect(expandedHtml).toContain('我会重新读取当前时间线，核对六段的时长和旁白。');
-    expect(expandedHtml).toContain('已查看作品大纲、已检查 2 个片段');
+    expect(expandedHtml).toContain('查看了作品结构与片段');
+    expect(expandedHtml).toContain('正在构思下一步…');
     // 无失败的连续工具组默认折叠，避免展开工作过程时连续工具刷屏。
     expect(expandedHtml).toMatch(/data-group-head="true"[^>]*aria-expanded="false"/);
     expect(expandedHtml).not.toContain('已查看「限流缓冲队列」 0:00–0:04');
@@ -256,21 +257,11 @@ it.each([
   ['request_from_user', { kind: 'transcribe_consent' }, '请你确认云端识别', '请你确认云端识别'],
   ['inspect_clip', { path: 'scenes/test.ts' }, '查看自定义画面', '查看自定义画面'],
   ['propose_narration', { mode: 'synthesize' }, '为旁白配音', '为旁白配音'],
-  ['propose_auto_edit', { kind: 'audio_package' }, '生成底乐与微音效提案', '提交底乐与微音效提案'],
-  ['propose_scene', { kind: 'template' }, '生成高光画面模板提案', '提交高光画面模板提案'],
-  [
-    'propose_auto_edit',
-    { kind: 'portrait_reflow' },
-    '生成 9:16 竖屏重排提案',
-    '提交 9:16 竖屏重排提案',
-  ],
-  ['propose_auto_edit', { kind: 'silent_pacing' }, '安排静音字幕的显示时间', '提交字幕时间调整'],
-  [
-    'propose_auto_edit',
-    { kind: 'trim_capture_idles' },
-    '生成录屏等待段裁剪提案',
-    '提交录屏等待段裁剪提案',
-  ],
+  ['propose_auto_edit', { kind: 'audio_package' }, '配置背景音乐与音效', '配好背景音乐与音效'],
+  ['propose_scene', { kind: 'template' }, '套用画面模板', '套用画面模板'],
+  ['propose_auto_edit', { kind: 'portrait_reflow' }, '进行 9:16 竖屏重排', '完成 9:16 竖屏重排'],
+  ['propose_auto_edit', { kind: 'silent_pacing' }, '安排字幕显示节奏', '排好字幕显示节奏'],
+  ['propose_auto_edit', { kind: 'trim_capture_idles' }, '裁剪录屏停顿', '裁剪录屏停顿'],
 ] as const)('为 %s 区分运行、完成与失败的中文文案', (name, args, action, done) => {
   expect(formatToolCallDisplay(videoTool(name, 'pending', args)).label).toBe('正在' + action);
   expect(formatToolCallDisplay(videoTool(name, 'in_progress', args)).label).toBe('正在' + action);
@@ -298,8 +289,7 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
     { label: '检查', status: 'completed' },
   ]);
   const liveHtml = renderToStaticMarkup(<WorkLogGroup turn={running} showDirectorStages />);
-  expect(liveHtml).toContain('处理中 1 项');
-  expect(liveHtml).toContain('失败 1 项');
+  expect(liveHtml).toContain('正在为旁白配音（1 项未成功）');
   expect(liveHtml).toContain('4 配音 · 进行中');
 
   const [interrupted] = groupTimelineBlocks(messages, false);
@@ -343,7 +333,7 @@ it('导演进度允许跳步，并从真实调用推导活跃、成功、失败�
     videoTool('propose_scene', 'completed', { kind: 'refresh_templates' }),
   );
   expect(refreshDisplay.toolKey).toBe('propose_scene.refresh_templates');
-  expect(refreshDisplay.label).toBe('已提交画面模板更新');
+  expect(refreshDisplay.label).toBe('已刷新画面模板');
   const [refreshTurn] = groupTimelineBlocks(
     [
       {
@@ -599,7 +589,7 @@ it('工作日志区分新画面标题、动态预览时间段与批量片段查�
       arguments: { clipTitle: '第三幕 · 资金流向' },
     }),
   });
-  expect(custom.label).toBe('已提交新画面「第三幕 · 资金流向」');
+  expect(custom.label).toBe('已制作画面「第三幕 · 资金流向」');
 
   const preview = formatToolCallDisplay({
     kind: 'tool_call',
@@ -612,7 +602,7 @@ it('工作日志区分新画面标题、动态预览时间段与批量片段查�
       arguments: { mode: 'video', startSec: 0, endSec: 28 },
     }),
   });
-  expect(preview.label).toBe('已生成 0:00–0:28 临时动态预览片');
+  expect(preview.label).toBe('已预览 0:00–0:28 动态效果');
 
   const batch = formatToolCallDisplay({
     kind: 'tool_call',
@@ -626,6 +616,33 @@ it('工作日志区分新画面标题、动态预览时间段与批量片段查�
     }),
   });
   expect(batch.label).toBe('已查看 3 个片段');
+});
+
+it('分组摘要按成果优先并按幕名去重，吞掉顺带的查阅与抽帧噪音', () => {
+  const [turn] = groupTimelineBlocks(
+    [
+      {
+        id: 'a-smart',
+        role: 'agent',
+        items: [
+          videoTool('get_work_outline', 'completed'),
+          videoTool('preview', 'completed', { mode: 'frames', frameIndices: [0, 30] }),
+          videoTool('propose_custom_scene', 'completed', { clipTitle: '挂断、核实、止付' }),
+          videoTool('inspect_clip', 'completed', { path: 'scenes/act5.ts' }),
+          videoTool('propose_custom_scene', 'completed', { clipTitle: '挂断、核实、止付' }),
+          videoTool('propose_timeline_edit', 'completed', {
+            commands: [{ type: 'add_transition', clipId: 'c1', transition: { type: 'whip_pan' } }],
+          }),
+          videoTool('propose_auto_edit', 'completed', { kind: 'audio_package' }),
+          videoTool('preview', 'completed', { mode: 'video', startSec: 0, endSec: 28 }),
+        ],
+      },
+    ],
+    false,
+  );
+  if (turn?.kind !== 'agent_turn') throw Error();
+  expect(turn.summaryText).toBe('制作并打磨了「挂断、核实、止付」、配好了转场与音乐');
+  expect(turn.workSections[0]?.kind === 'tool_group' && turn.workSections[0].icon).toBe('propose');
 });
 
 it('自动接受的修改卡默认不展示，需用户确认的待审卡、定稿锁拦截卡与请求卡仍展示', () => {

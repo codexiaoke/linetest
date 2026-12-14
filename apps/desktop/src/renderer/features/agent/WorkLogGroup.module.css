@@ -56,12 +56,31 @@
 }
 
 .liveText {
-  background: linear-gradient(90deg, var(--ui-muted) 0%, var(--ui-text) 45%, var(--ui-muted) 100%);
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  animation: liveShine 2.2s linear infinite;
+  display: inline-block;
+  color: var(--ui-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .liveText,
+  .entryRow[data-active='true'] .entryLabel,
+  .entryBtn[data-active='true'] .entryLabel {
+    color: transparent;
+    background-image:
+      linear-gradient(
+        to right,
+        transparent 0%,
+        color-mix(in srgb, var(--ui-text) 96%, #ffffff) 50%,
+        transparent 100%
+      ),
+      linear-gradient(var(--ui-muted), var(--ui-muted));
+    background-size:
+      4.5rem 100%,
+      100% 100%;
+    background-repeat: no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    animation: liveToolShine 1.85s linear infinite;
+  }
 }
 
 @keyframes workPulse {
@@ -74,12 +93,16 @@
   }
 }
 
-@keyframes liveShine {
-  0% {
-    background-position: 100% 0;
+@keyframes liveToolShine {
+  from {
+    background-position:
+      -4.5rem 0,
+      0 0;
   }
-  100% {
-    background-position: -100% 0;
+  to {
+    background-position:
+      calc(100% + 4.5rem) 0,
+      0 0;
   }
 }
 
@@ -196,14 +219,23 @@
 .entryBtn[data-active='true'] .entryIcon {
   color: var(--ui-accent);
   opacity: 1;
+  animation: workPulse 1.4s ease-in-out infinite;
 }
 
 .entryLabel {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.entryTrailing {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
 }
 
 /* 参考 T3 Code TimelineRowTimestamp：静默隐藏，悬停时平滑显现 */

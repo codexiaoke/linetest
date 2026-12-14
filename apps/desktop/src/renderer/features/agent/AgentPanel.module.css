@@ -398,9 +398,45 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 4px 2px;
-  font-size: 12px;
+  padding: 4px 0;
+  font-size: 13px;
   color: var(--ui-muted);
+}
+.workingRow > span:last-child {
+  display: inline-block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workingRow > span:last-child,
+  .statusLabel {
+    color: transparent;
+    background-image:
+      linear-gradient(
+        to right,
+        transparent 0%,
+        color-mix(in srgb, var(--ui-text) 96%, #ffffff) 50%,
+        transparent 100%
+      ),
+      linear-gradient(var(--ui-muted), var(--ui-muted));
+    background-size:
+      4.5rem 100%,
+      100% 100%;
+    background-repeat: no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    animation: agentTextShine 1.9s linear infinite;
+  }
+}
+@keyframes agentTextShine {
+  from {
+    background-position:
+      -4.5rem 0,
+      0 0;
+  }
+  to {
+    background-position:
+      calc(100% + 4.5rem) 0,
+      0 0;
+  }
 }
 .workingDot {
   width: 7px;

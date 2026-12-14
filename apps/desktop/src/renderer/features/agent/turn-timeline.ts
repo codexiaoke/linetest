@@ -40,6 +40,7 @@ export type WorkLogEntry =
       readonly awaitingPermission?: boolean;
       readonly toolKey: string;
       readonly label: string;
+      readonly targetName?: string | undefined;
       readonly icon: ToolIconCategory;
       readonly displayInput?: string | undefined;
       readonly displayOutput?: string | undefined;
@@ -67,6 +68,7 @@ export type WorkLogSection =
       readonly id: string;
       readonly kind: 'tool_group';
       readonly summary: string;
+      readonly icon: ToolIconCategory;
       readonly entries: readonly ToolWorkEntry[];
       readonly createdAt?: string | undefined;
       readonly hasFailure: boolean;
@@ -232,11 +234,11 @@ const DIRECTOR_TOOL_LABELS = new Map<
 >([
   [
     'propose_auto_edit.talking_head_cut',
-    { action: '生成口播精剪', done: '提交口播精剪提案', icon: 'propose' },
+    { action: '进行口播精剪', done: '完成口播精剪', icon: 'propose' },
   ],
   [
     'propose_auto_edit.vlog_montage',
-    { action: '生成 Vlog 踩点剪辑', done: '提交 Vlog 踩点剪辑', icon: 'propose' },
+    { action: '剪辑 Vlog 踩点', done: '完成 Vlog 踩点剪辑', icon: 'propose' },
   ],
   ['propose_narration.align', { action: '对齐口播和字幕', icon: 'propose' }],
   ['request_from_user.pick_files', { action: '请你选素材', icon: 'tool' }],
@@ -248,30 +250,27 @@ const DIRECTOR_TOOL_LABELS = new Map<
   ['inspect_clip.source', { action: '查看自定义画面', icon: 'read' }],
   [
     'propose_auto_edit.storyboard_draft',
-    { action: '按风格套件生成全片分镜粗剪', done: '提交全片分镜粗剪提案', icon: 'propose' },
+    { action: '生成全片分镜粗剪', done: '生成全片分镜粗剪', icon: 'propose' },
   ],
   [
     'propose_auto_edit.audio_package',
-    { action: '生成底乐与微音效提案', done: '提交底乐与微音效提案', icon: 'propose' },
+    { action: '配置背景音乐与音效', done: '配好背景音乐与音效', icon: 'propose' },
   ],
-  [
-    'propose_scene.template',
-    { action: '生成高光画面模板提案', done: '提交高光画面模板提案', icon: 'propose' },
-  ],
-  ['add_media.plugin', { action: '引入素材并归档入库', done: '引入并归档素材', icon: 'propose' }],
-  ['add_media.generate', { action: '生成图片并归档入库', done: '生成并归档图片', icon: 'propose' }],
+  ['propose_scene.template', { action: '套用画面模板', done: '套用画面模板', icon: 'propose' }],
+  ['add_media.plugin', { action: '引入素材并入库', done: '引入并归档素材', icon: 'propose' }],
+  ['add_media.generate', { action: '生成配图并入库', done: '生成并归档图片', icon: 'propose' }],
   ['search_stock_media', { action: '检索在线素材库', done: '检索在线素材库', icon: 'search' }],
   [
     'propose_auto_edit.portrait_reflow',
-    { action: '生成 9:16 竖屏重排提案', done: '提交 9:16 竖屏重排提案', icon: 'propose' },
+    { action: '进行 9:16 竖屏重排', done: '完成 9:16 竖屏重排', icon: 'propose' },
   ],
   [
     'propose_auto_edit.silent_pacing',
-    { action: '安排静音字幕的显示时间', done: '提交字幕时间调整', icon: 'propose' },
+    { action: '安排字幕显示节奏', done: '排好字幕显示节奏', icon: 'propose' },
   ],
   [
     'propose_auto_edit.trim_capture_idles',
-    { action: '生成录屏等待段裁剪提案', done: '提交录屏等待段裁剪提案', icon: 'propose' },
+    { action: '裁剪录屏停顿', done: '裁剪录屏停顿', icon: 'propose' },
   ],
 ]);
 
@@ -314,6 +313,7 @@ export function formatToolCallDisplay(
   view?: ReviewView,
 ): {
   label: string;
+  targetName?: string | undefined;
   icon: ToolIconCategory;
   toolKey: string;
   displayInput?: string | undefined;
@@ -430,11 +430,7 @@ export function formatToolCallDisplay(
       scope = ` ${reviewTime(args.startSec * TICKS_PER_SECOND)}–${reviewTime(args.endSec * TICKS_PER_SECOND)} `;
     }
     return {
-      label: verb(
-        `正在渲染${scope}临时动态预览片`,
-        `已生成${scope}临时动态预览片`,
-        `渲染${scope}临时动态预览片失败`,
-      ),
+      label: verb(`正在预览${scope}动态效果`, `已预览${scope}动态效果`, `预览${scope}动态效果失败`),
       icon: 'frame',
       toolKey: 'preview.video',
       displayInput,
@@ -459,7 +455,7 @@ export function formatToolCallDisplay(
     if (parsed.success) {
       const { text } = describeCommand(parsed.data, view);
       return {
-        label: verb(`正在准备修改 · ${text}`, `已提交修改 · ${text}`, `提交修改失败 · ${text}`),
+        label: verb(`正在调整 · ${text}`, `已调整 · ${text}`, `调整失败 · ${text}`),
         icon: 'propose',
         toolKey: name,
         displayInput,
@@ -469,7 +465,7 @@ export function formatToolCallDisplay(
   }
   if (name === 'propose_timeline_edit') {
     return {
-      label: verb('正在生成时间轴修改提案', '已提交时间轴修改提案', '时间轴修改提案失败'),
+      label: verb('正在调整时间轴', '已调整时间轴', '调整时间轴失败'),
       icon: 'propose',
       toolKey: 'propose_timeline_edit',
       displayInput,
@@ -478,7 +474,7 @@ export function formatToolCallDisplay(
   }
   if (name === 'propose_timeline_edit.effect') {
     return {
-      label: verb('正在生成特效与转场提案', '已提交特效与转场提案', '特效与转场提案失败'),
+      label: verb('正在添加转场与效果', '已添加转场与效果', '添加转场与效果失败'),
       icon: 'propose',
       toolKey: 'propose_timeline_edit.effect',
       displayInput,
@@ -487,7 +483,7 @@ export function formatToolCallDisplay(
   }
   if (name === 'propose_scene.primitive') {
     return {
-      label: verb('正在生成原理画面提案', '已提交原理画面提案', '原理画面提案失败'),
+      label: verb('正在制作原理画面', '已制作原理画面', '制作原理画面失败'),
       icon: 'propose',
       toolKey: 'propose_scene.primitive',
       displayInput,
@@ -495,20 +491,24 @@ export function formatToolCallDisplay(
     };
   }
   if (name === 'propose_custom_scene') {
-    const sceneTitle =
+    const rawTarget =
       typeof args?.clipTitle === 'string' && args.clipTitle.trim()
-        ? `「${args.clipTitle.trim()}」`
+        ? args.clipTitle.trim()
         : typeof args?.clipId === 'string'
-          ? clipTarget(args.clipId, view).name
+          ? clipTarget(args.clipId, view).name.replace(/^「|」$/g, '')
           : typeof args?.label === 'string' && args.label.trim()
-            ? `「${args.label.trim()}」`
-            : '';
+            ? args.label.trim()
+            : undefined;
+    const cleanTarget =
+      rawTarget && !/^片段\b/.test(rawTarget) && !/\w+_\w+/.test(rawTarget) ? rawTarget : undefined;
+    const sceneTitle = cleanTarget ? `「${cleanTarget}」` : '';
     return {
       label: verb(
-        `正在新建画面${sceneTitle}`,
-        `已提交新画面${sceneTitle}`,
-        `新建画面${sceneTitle}失败`,
+        `正在制作画面${sceneTitle}`,
+        `已制作画面${sceneTitle}`,
+        `制作画面${sceneTitle}失败`,
       ),
+      ...(cleanTarget ? { targetName: cleanTarget } : {}),
       icon: 'propose',
       toolKey: 'propose_custom_scene',
       displayInput,
@@ -517,7 +517,7 @@ export function formatToolCallDisplay(
   }
   if (name === 'propose_scene.refresh_templates') {
     return {
-      label: verb('正在更新画面模板', '已提交画面模板更新', '更新画面模板失败'),
+      label: verb('正在刷新画面模板', '已刷新画面模板', '刷新画面模板失败'),
       icon: 'propose',
       toolKey: 'propose_scene.refresh_templates',
       displayInput,
@@ -526,7 +526,7 @@ export function formatToolCallDisplay(
   }
   if (name === 'propose_narration.text') {
     return {
-      label: verb('正在生成旁白提案', '已提交旁白提案', '旁白提案失败'),
+      label: verb('正在整理旁白文案', '已整理旁白文案', '整理旁白文案失败'),
       icon: 'propose',
       toolKey: 'propose_narration.text',
       displayInput,
@@ -618,68 +618,437 @@ export function formatToolCallDisplay(
   };
 }
 
-/** 将一组工具调用汇总成精准的自然中文概括（如“已查看作品大纲、已检查 6 个片段”）。 */
-export function summarizeToolGroup(tools: readonly ToolWorkEntry[]): string {
-  const failed = tools.filter((entry) => entry.failed).length;
-  const active = tools.filter((entry) => entry.active).length;
-  if (failed || active) {
-    const completed = tools.length - failed - active;
-    return [
-      completed > 0 ? `已完成 ${completed} 项` : '',
-      active > 0 ? `处理中 ${active} 项` : '',
-      failed > 0 ? `失败 ${failed} 项` : '',
-    ]
-      .filter(Boolean)
-      .join('、');
+interface SummaryClause {
+  readonly priority: 0 | 1 | 2;
+  readonly rank: number;
+  readonly firstIndex: number;
+  readonly text: string;
+  readonly icon: ToolIconCategory;
+}
+
+/**
+ * 参考 T3 Code `summarizeToolGroup`（成果优先 + 对象去重 + 最多保留 2 项）：
+ * - 有创作成果（做画面/配音/配乐/转场/成片剪辑/导出）时直接报成果，吞掉顺带的查规范、看大纲与抽帧；
+ * - 同一幕画面反复打磨按幕名去重，绝不凑一长串最后截成 `...`；
+ * - 图标跟随主阶段切换（创作 ✨ / 预览 🖼 / 查阅 👁 / 搜索 🔍），不再永远显示扳手。
+ */
+export function summarizeToolGroupPresentation(tools: readonly ToolWorkEntry[]): {
+  summary: string;
+  icon: ToolIconCategory;
+} {
+  if (tools.length === 1 && tools[0]) {
+    return { summary: tools[0].label, icon: tools[0].icon };
   }
 
-  let outlines = 0;
-  let clips = 0;
-  let guides = 0;
-  let assets = 0;
-  let preflights = 0;
-  let reads = 0;
-  let frames = 0;
-  let searches = 0;
-  let commands = 0;
-  let edits = 0;
-  let proposes = 0;
-  let voices = 0;
-  let exports = 0;
-  let others = 0;
-  for (const t of tools) {
-    if (t.toolKey === 'get_work_outline') outlines++;
-    else if (t.toolKey === 'inspect_clip') clips++;
-    else if (t.toolKey === 'read_skill') guides++;
-    else if (t.toolKey === 'get_work_outline.assets') assets++;
-    else if (t.toolKey === 'export.preflight') preflights++;
-    else if (t.toolKey === 'propose_narration.synthesize') voices++;
-    else if (t.toolKey === 'export.video' || t.toolKey === 'export.subtitles') exports++;
-    else if (t.icon === 'read') reads++;
-    else if (t.icon === 'frame') frames++;
-    else if (t.icon === 'search') searches++;
-    else if (t.icon === 'command') commands++;
-    else if (t.icon === 'edit') edits++;
-    else if (t.icon === 'propose') proposes++;
-    else others++;
+  const activeTools = tools.filter((entry) => entry.active);
+  const failedCount = tools.filter((entry) => entry.failed).length;
+  const latestActive = activeTools[activeTools.length - 1];
+  if (latestActive) {
+    const suffix = failedCount > 0 ? `（${failedCount} 项未成功）` : '';
+    return { summary: `${latestActive.label}${suffix}`, icon: latestActive.icon };
   }
-  const parts: string[] = [];
-  if (guides > 0) parts.push(`已查阅规范 ${guides} 次`);
-  if (outlines > 0) parts.push(outlines === 1 ? '已查看作品大纲' : `已查看大纲 ${outlines} 次`);
-  if (assets > 0) parts.push('已查看素材清单');
-  if (clips > 0) parts.push(`已检查 ${clips} 个片段`);
-  if (reads > 0) parts.push(`已查看 ${reads} 项内容`);
-  if (frames > 0) parts.push(`已抽帧 ${frames} 次`);
-  if (searches > 0) parts.push(`已检索 ${searches} 次`);
-  if (commands > 0) parts.push(`已运行 ${commands} 条命令`);
-  if (edits > 0) parts.push(`已修改 ${edits} 处`);
-  if (proposes > 0) parts.push(`已提议 ${proposes} 项修改`);
-  if (voices > 0) parts.push(`已完成 ${voices} 次配音`);
-  if (preflights > 0) parts.push('已完成导出预检');
-  if (exports > 0) parts.push(`已导出 ${exports} 项产物`);
-  if (others > 0) parts.push(`已调用 ${others} 个工具`);
-  if (parts.length > 3) return `${parts.slice(0, 3).join('、')} 等 ${tools.length} 步`;
-  return parts.join('、') || `已执行 ${tools.length} 次工具调用`;
+
+  let exportCount = 0;
+  let exportFirst = -1;
+  let exportVideo = false;
+  let exportSubs = false;
+
+  let autoEditLabel: string | undefined;
+  let autoEditFirst = -1;
+
+  let voiceCount = 0;
+  let voiceFirst = -1;
+  let voiceAlign = false;
+
+  const sceneTitles: string[] = [];
+  const sceneTitleSet = new Set<string>();
+  let sceneCalls = 0;
+  let sceneFirst = -1;
+
+  let audioPkg = false;
+  let audioPkgFirst = -1;
+
+  let effectCount = 0;
+  let effectFirst = -1;
+
+  let timelineEditCount = 0;
+  let timelineFirst = -1;
+
+  let narrationText = false;
+  let narrationTextFirst = -1;
+
+  let previewVideo = false;
+  let previewCheck = false;
+  let previewFirst = -1;
+  let preflight = false;
+  let preflightFirst = -1;
+
+  let guideCount = 0;
+  let guideFirst = -1;
+  let outlineOrAsset = false;
+  let clipCount = 0;
+  let workReadFirst = -1;
+  let searchCount = 0;
+  let searchFirst = -1;
+  let otherReads = 0;
+  let otherReadFirst = -1;
+  let otherOps = 0;
+  let otherOpFirst = -1;
+
+  const recordFirst = (current: number, index: number) => (current === -1 ? index : current);
+
+  tools.forEach((t, i) => {
+    if (t.failed) return;
+    switch (t.toolKey) {
+      case 'export.video':
+        exportVideo = true;
+        exportCount++;
+        exportFirst = recordFirst(exportFirst, i);
+        break;
+      case 'export.subtitles':
+        exportSubs = true;
+        exportCount++;
+        exportFirst = recordFirst(exportFirst, i);
+        break;
+      case 'export.cover':
+      case 'export.publish_text':
+        exportCount++;
+        exportFirst = recordFirst(exportFirst, i);
+        break;
+      case 'propose_auto_edit.vlog_montage':
+        autoEditLabel = '完成了 Vlog 踩点剪辑';
+        autoEditFirst = recordFirst(autoEditFirst, i);
+        break;
+      case 'propose_auto_edit.talking_head_cut':
+        autoEditLabel = '完成了口播精剪';
+        autoEditFirst = recordFirst(autoEditFirst, i);
+        break;
+      case 'propose_auto_edit.storyboard_draft':
+        autoEditLabel = '生成了全片分镜粗剪';
+        autoEditFirst = recordFirst(autoEditFirst, i);
+        break;
+      case 'propose_auto_edit.portrait_reflow':
+        autoEditLabel = '完成了 9:16 竖屏重排';
+        autoEditFirst = recordFirst(autoEditFirst, i);
+        break;
+      case 'propose_auto_edit.trim_capture_idles':
+        autoEditLabel = '裁剪了录屏停顿';
+        autoEditFirst = recordFirst(autoEditFirst, i);
+        break;
+      case 'propose_auto_edit.silent_pacing':
+        autoEditLabel = '排好了字幕节奏';
+        autoEditFirst = recordFirst(autoEditFirst, i);
+        break;
+      case 'propose_narration.synthesize':
+        voiceCount++;
+        voiceFirst = recordFirst(voiceFirst, i);
+        break;
+      case 'propose_narration.align':
+        voiceAlign = true;
+        voiceFirst = recordFirst(voiceFirst, i);
+        break;
+      case 'propose_custom_scene':
+      case 'propose_scene.primitive':
+      case 'propose_scene.template':
+      case 'propose_scene.refresh_templates':
+      case 'add_media.plugin':
+      case 'add_media.generate':
+        sceneCalls++;
+        sceneFirst = recordFirst(sceneFirst, i);
+        if (t.targetName && !sceneTitleSet.has(t.targetName)) {
+          sceneTitleSet.add(t.targetName);
+          sceneTitles.push(t.targetName);
+        }
+        break;
+      case 'propose_auto_edit.audio_package':
+        audioPkg = true;
+        audioPkgFirst = recordFirst(audioPkgFirst, i);
+        break;
+      case 'propose_timeline_edit.effect':
+        effectCount++;
+        effectFirst = recordFirst(effectFirst, i);
+        break;
+      case 'propose_timeline_edit':
+        timelineEditCount++;
+        timelineFirst = recordFirst(timelineFirst, i);
+        break;
+      case 'propose_narration.text':
+        narrationText = true;
+        narrationTextFirst = recordFirst(narrationTextFirst, i);
+        break;
+      case 'preview.video':
+        previewVideo = true;
+        previewFirst = recordFirst(previewFirst, i);
+        break;
+      case 'preview.frames':
+      case 'preview.storyboard':
+        previewCheck = true;
+        previewFirst = recordFirst(previewFirst, i);
+        break;
+      case 'export.preflight':
+        preflight = true;
+        preflightFirst = recordFirst(preflightFirst, i);
+        break;
+      case 'read_skill':
+        guideCount++;
+        guideFirst = recordFirst(guideFirst, i);
+        break;
+      case 'get_work_outline':
+      case 'get_work_outline.assets':
+      case 'inspect_asset':
+      case 'inspect_asset.frames':
+        outlineOrAsset = true;
+        workReadFirst = recordFirst(workReadFirst, i);
+        break;
+      case 'inspect_clip':
+      case 'inspect_clip.source':
+      case 'inspect_clip.provenance':
+        clipCount++;
+        workReadFirst = recordFirst(workReadFirst, i);
+        break;
+      case 'search_assets':
+      case 'search_media_library':
+      case 'search_stock_media':
+        searchCount++;
+        searchFirst = recordFirst(searchFirst, i);
+        break;
+      default:
+        if (t.icon === 'search') {
+          searchCount++;
+          searchFirst = recordFirst(searchFirst, i);
+        } else if (t.icon === 'read') {
+          otherReads++;
+          otherReadFirst = recordFirst(otherReadFirst, i);
+        } else if (t.icon === 'frame') {
+          previewCheck = true;
+          previewFirst = recordFirst(previewFirst, i);
+        } else if (t.icon === 'propose' || t.icon === 'edit') {
+          timelineEditCount++;
+          timelineFirst = recordFirst(timelineFirst, i);
+        } else {
+          otherOps++;
+          otherOpFirst = recordFirst(otherOpFirst, i);
+        }
+        break;
+    }
+  });
+
+  const clauses: SummaryClause[] = [];
+
+  // Priority 0：真正产出创作成果
+  if (exportCount > 0) {
+    const text =
+      exportVideo && exportSubs
+        ? '导出了成片与字幕'
+        : exportVideo
+          ? '导出了 MP4 成片'
+          : exportSubs
+            ? '导出了字幕文件'
+            : `导出了 ${exportCount} 项产物`;
+    clauses.push({ priority: 0, rank: 0, firstIndex: exportFirst, text, icon: 'propose' });
+  }
+  if (autoEditLabel) {
+    clauses.push({
+      priority: 0,
+      rank: 1,
+      firstIndex: autoEditFirst,
+      text: autoEditLabel,
+      icon: 'propose',
+    });
+  }
+  if (sceneCalls > 0) {
+    let text: string;
+    if (sceneTitles.length === 1 && sceneTitles[0]) {
+      text = sceneCalls > 1 ? `制作并打磨了「${sceneTitles[0]}」` : `制作了「${sceneTitles[0]}」`;
+    } else if (sceneTitles.length > 1 && sceneTitles[0]) {
+      const first = sceneTitles[0];
+      text =
+        first.length <= 10
+          ? `制作了「${first}」等 ${sceneTitles.length} 幕画面`
+          : `制作了 ${sceneTitles.length} 幕画面`;
+    } else {
+      text = sceneCalls === 1 ? '制作了新画面' : `制作了 ${sceneCalls} 个画面`;
+    }
+    clauses.push({ priority: 0, rank: 2, firstIndex: sceneFirst, text, icon: 'propose' });
+  }
+  if (voiceCount > 0 || voiceAlign) {
+    const text =
+      voiceCount > 0 && voiceAlign
+        ? '配好了旁白并对齐字幕'
+        : voiceCount > 0
+          ? '配好了旁白声音'
+          : '对齐了口播与字幕';
+    clauses.push({ priority: 0, rank: 3, firstIndex: voiceFirst, text, icon: 'propose' });
+  }
+  if (audioPkg && effectCount > 0) {
+    clauses.push({
+      priority: 0,
+      rank: 4,
+      firstIndex: Math.min(audioPkgFirst, effectFirst),
+      text: '配好了转场与音乐',
+      icon: 'propose',
+    });
+  } else if (audioPkg) {
+    clauses.push({
+      priority: 0,
+      rank: 4,
+      firstIndex: audioPkgFirst,
+      text: '配好了音乐与音效',
+      icon: 'propose',
+    });
+  } else if (effectCount > 0) {
+    clauses.push({
+      priority: 0,
+      rank: 4,
+      firstIndex: effectFirst,
+      text: '添加了转场与效果',
+      icon: 'propose',
+    });
+  }
+  if (timelineEditCount > 0) {
+    clauses.push({
+      priority: 0,
+      rank: 5,
+      firstIndex: timelineFirst,
+      text: '调整了时间轴',
+      icon: 'propose',
+    });
+  }
+  if (narrationText) {
+    clauses.push({
+      priority: 0,
+      rank: 6,
+      firstIndex: narrationTextFirst,
+      text: '整理了旁白文案',
+      icon: 'propose',
+    });
+  }
+
+  // Priority 1：预览与质量检查
+  if (preflight && (previewVideo || previewCheck)) {
+    clauses.push({
+      priority: 1,
+      rank: 0,
+      firstIndex: Math.min(preflightFirst, previewFirst),
+      text: '预览并完成了导出检查',
+      icon: 'frame',
+    });
+  } else if (preflight) {
+    clauses.push({
+      priority: 1,
+      rank: 0,
+      firstIndex: preflightFirst,
+      text: '完成了导出预检',
+      icon: 'read',
+    });
+  } else if (previewVideo && previewCheck) {
+    clauses.push({
+      priority: 1,
+      rank: 1,
+      firstIndex: previewFirst,
+      text: '预览并检查了成片画面',
+      icon: 'frame',
+    });
+  } else if (previewVideo) {
+    clauses.push({
+      priority: 1,
+      rank: 1,
+      firstIndex: previewFirst,
+      text: '预览了动态效果',
+      icon: 'frame',
+    });
+  } else if (previewCheck) {
+    clauses.push({
+      priority: 1,
+      rank: 1,
+      firstIndex: previewFirst,
+      text: '抽帧检查了画面',
+      icon: 'frame',
+    });
+  }
+
+  // Priority 2：准备与查阅
+  const hasWorkRead = outlineOrAsset || clipCount > 0;
+  if (guideCount > 0 && hasWorkRead) {
+    clauses.push({
+      priority: 2,
+      rank: 0,
+      firstIndex: Math.min(guideFirst, workReadFirst),
+      text: '查阅了制作指南与作品信息',
+      icon: 'read',
+    });
+  } else if (guideCount > 0) {
+    clauses.push({
+      priority: 2,
+      rank: 0,
+      firstIndex: guideFirst,
+      text: '查阅了制作指南',
+      icon: 'read',
+    });
+  } else if (hasWorkRead) {
+    const text =
+      outlineOrAsset && clipCount > 0
+        ? '查看了作品结构与片段'
+        : outlineOrAsset
+          ? '查看了作品大纲与素材'
+          : `查看了 ${clipCount} 个片段`;
+    clauses.push({ priority: 2, rank: 1, firstIndex: workReadFirst, text, icon: 'read' });
+  }
+  if (searchCount > 0) {
+    clauses.push({
+      priority: 2,
+      rank: 2,
+      firstIndex: searchFirst,
+      text: '检索了相关资料',
+      icon: 'search',
+    });
+  }
+  if (otherReads > 0 && !hasWorkRead && guideCount === 0) {
+    clauses.push({
+      priority: 2,
+      rank: 3,
+      firstIndex: otherReadFirst,
+      text: '查阅了相关内容',
+      icon: 'read',
+    });
+  }
+  if (otherOps > 0) {
+    clauses.push({
+      priority: 2,
+      rank: 4,
+      firstIndex: otherOpFirst,
+      text: `处理了 ${otherOps} 项操作`,
+      icon: 'tool',
+    });
+  }
+
+  const bestPriority = clauses.reduce<number>(
+    (min, clause) => Math.min(min, clause.priority),
+    Infinity,
+  );
+  const chosen = clauses
+    .filter((clause) => clause.priority === bestPriority)
+    .sort((a, b) => a.rank - b.rank || a.firstIndex - b.firstIndex)
+    .slice(0, 2)
+    .sort((a, b) => a.firstIndex - b.firstIndex);
+
+  const failureNote = failedCount > 0 ? `（${failedCount} 项未成功）` : '';
+  const primary = chosen[0];
+  if (!primary) {
+    return {
+      summary: failedCount > 0 ? `有 ${failedCount} 步未成功` : `完成了 ${tools.length} 步处理`,
+      icon: 'tool',
+    };
+  }
+  return {
+    summary: chosen.map((c) => c.text).join('、') + failureNote,
+    icon: primary.icon,
+  };
+}
+
+/** 将一组工具调用汇总成结果导向的简洁中文概括。 */
+export function summarizeToolGroup(tools: readonly ToolWorkEntry[]): string {
+  return summarizeToolGroupPresentation(tools).summary;
 }
 
 /** 统计整轮所有工具调用的概括文案。 */
@@ -700,10 +1069,12 @@ export function buildWorkSections(entries: readonly WorkLogEntry[]): WorkLogSect
     pendingTools = [];
     const first = batch[0];
     const last = batch[batch.length - 1];
+    const presentation = summarizeToolGroupPresentation(batch);
     sections.push({
       id: `group:${first?.id ?? 'tools'}`,
       kind: 'tool_group',
-      summary: batch.length === 1 && first ? first.label : summarizeToolGroup(batch),
+      summary: presentation.summary,
+      icon: presentation.icon,
       entries: batch,
       createdAt: last?.createdAt ?? first?.createdAt,
       hasFailure: batch.some((t) => t.failed),
@@ -971,6 +1342,7 @@ export function groupTimelineBlocks(
             toolKey: display.toolKey,
             awaitingPermission,
             label: awaitingPermission ? '等你确认' : display.label,
+            ...(display.targetName ? { targetName: display.targetName } : {}),
             icon: display.icon,
             displayInput: display.displayInput,
             displayOutput: display.displayOutput,

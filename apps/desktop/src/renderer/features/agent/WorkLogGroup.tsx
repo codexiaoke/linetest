@@ -100,7 +100,11 @@ function ToolCallRow({ entry, timeText }: { entry: ToolWorkEntry; timeText: stri
         <span className={s.entryLabel} title={entry.label}>
           {entry.label}
         </span>
-        {timeText && <span className={s.entryTime}>{timeText}</span>}
+        {timeText && (
+          <span className={s.entryTrailing}>
+            <span className={s.entryTime}>{timeText}</span>
+          </span>
+        )}
       </div>
       {failureReason && <p className={s.failureNote}>{failureReason}</p>}
     </div>
@@ -139,9 +143,11 @@ function NonToolEntryRow({
             <Icon icon={AiBrain01Icon} size={14} />
           </span>
           <span className={s.entryLabel}>思考过程</span>
-          {timeText && <span className={s.entryTime}>{timeText}</span>}
-          <span className={s.entryChevron} aria-hidden="true">
-            <Icon icon={ArrowRight01Icon} size={12} />
+          <span className={s.entryTrailing}>
+            {timeText && <span className={s.entryTime}>{timeText}</span>}
+            <span className={s.entryChevron} aria-hidden="true">
+              <Icon icon={ArrowRight01Icon} size={12} />
+            </span>
           </span>
         </Button>
         {expanded && (
@@ -168,9 +174,11 @@ function NonToolEntryRow({
         <span className={s.entryLabel}>
           执行计划（{doneCount}/{entry.plan.entries.length}）
         </span>
-        {timeText && <span className={s.entryTime}>{timeText}</span>}
-        <span className={s.entryChevron} aria-hidden="true">
-          <Icon icon={ArrowRight01Icon} size={12} />
+        <span className={s.entryTrailing}>
+          {timeText && <span className={s.entryTime}>{timeText}</span>}
+          <span className={s.entryChevron} aria-hidden="true">
+            <Icon icon={ArrowRight01Icon} size={12} />
+          </span>
         </span>
       </Button>
       {expanded && (
@@ -214,14 +222,19 @@ function ToolBatchSection({
         onClick={() => setExpanded((v) => !v)}
       >
         <span className={s.entryIcon} aria-hidden="true">
-          <Icon icon={section.hasFailure ? AlertCircleIcon : Wrench01Icon} size={14} />
+          <Icon
+            icon={section.hasFailure ? AlertCircleIcon : toolCategoryIcon(section.icon)}
+            size={14}
+          />
         </span>
         <span className={s.entryLabel} title={section.summary}>
           {section.summary}
         </span>
-        {headerTime && <span className={s.entryTime}>{headerTime}</span>}
-        <span className={s.entryChevron} aria-hidden="true">
-          <Icon icon={ArrowRight01Icon} size={12} />
+        <span className={s.entryTrailing}>
+          {headerTime && <span className={s.entryTime}>{headerTime}</span>}
+          <span className={s.entryChevron} aria-hidden="true">
+            <Icon icon={ArrowRight01Icon} size={12} />
+          </span>
         </span>
       </Button>
       {expanded && (
@@ -254,6 +267,9 @@ export function WorkLogGroup({
   if (turn.workSections.length === 0) return null;
 
   const isRunning = turn.status === 'running';
+  const hasActiveTool = turn.workEntries.some(
+    (entry) => entry.kind === 'tool_call' && entry.active,
+  );
   const expanded = userExpanded ?? isRunning;
   const durationText =
     turn.elapsedMs !== undefined ? formatWorkDuration(turn.elapsedMs) : undefined;
@@ -306,6 +322,14 @@ export function WorkLogGroup({
               />
             );
           })}
+          {isRunning && !hasActiveTool && (
+            <div className={s.entryRow} data-active="true" role="status">
+              <span className={s.entryIcon} aria-hidden="true">
+                <Icon icon={AiBrain01Icon} size={14} />
+              </span>
+              <span className={s.entryLabel}>正在构思下一步…</span>
+            </div>
+          )}
         </div>
       )}
     </div>

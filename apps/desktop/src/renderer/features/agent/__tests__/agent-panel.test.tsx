@@ -647,7 +647,7 @@ it('对话前导入素材，等待分析完成后显示对应入口', () => {
   expect(ready).not.toContain('下一步建议');
 });
 
-it('下一步建议按采用候选、主画、音轨和画幅更新，生成中收起', () => {
+it('非空作品和回合结束后不再常驻展示下一步建议栏', () => {
   const base = fixture('base');
   if (base.view.status !== 'base') throw new Error('缺少作品');
   const { work } = base.view;
@@ -658,7 +658,6 @@ it('下一步建议按采用候选、主画、音轨和画幅更新，生成中�
     label: '旁白',
     payload: { kind: 'narration', text: '解释缓存', words: [] },
   } as const;
-  // 两个候选内容相同，只有未采用的候选已配音。
   const voice = {
     ...example,
     id: 'voice-clip',
@@ -676,61 +675,22 @@ it('下一步建议按采用候选、主画、音轨和画幅更新，生成中�
   const snapshot = {
     ...base,
     view: { ...base.view, work: { ...work, tracks } },
-    session: { ...base.session, messages: [] },
+    session: {
+      ...base.session,
+      messages: [
+        { id: 'done', role: 'agent' as const, items: [{ kind: 'text' as const, text: '已完成' }] },
+      ],
+    },
   };
-  const prompts = getDirectorSuggestions({ ...work, tracks }).map((s) => s.prompt);
-  expect(prompts).toEqual([
+  const html = renderDirector(snapshot);
+  expect(html).not.toContain('视频导演');
+  expect(html).not.toContain('下一步建议');
+  expect(html).not.toContain('风格：');
+  expect(getDirectorSuggestions({ ...work, tracks }).map((s) => s.prompt)).toEqual([
     '帮我把还没配音的旁白全部配好语音，让画面节奏跟着声音自动对齐，已配好的和定稿的部分保持不变。',
     '配一段合适的底乐，人声出来时自动压低。',
     '从头到尾检查一遍画面和声音，有问题直接改。',
   ]);
-  const html = renderDirector(snapshot);
-  expect(html).not.toContain('视频导演');
-  expect(html).toContain('下一步建议');
-  expect(html).not.toContain('风格：');
-  expect(
-    renderDirector({ ...snapshot, session: { ...snapshot.session, prompting: true } }),
-  ).not.toContain('下一步建议');
-  expect(renderDirector(base)).not.toContain('下一步建议');
-
-  const updatedWork = {
-    ...work,
-    aspectRatio: '9:16' as const,
-    tracks: tracks.map((t) => {
-      if (t.kind === 'voice') return { ...t, clips: [{ ...voice, activeTakeId: 'recorded' }] };
-      if (t.kind === 'audio') return { ...t, clips: [example] };
-      return t;
-    }),
-  };
-  expect(getDirectorSuggestions(updatedWork).map((s) => s.label)).toEqual(['整体检查']);
-  const after = renderDirector({
-    ...base,
-    view: { ...base.view, work: updatedWork },
-  });
-  expect(after).not.toContain('下一步建议');
-});
-
-it('回合结束点击下一步时，发送完整建议', () => {
-  const base = fixture('base');
-  const sender = vi.fn<Send>().mockResolvedValue(true);
-  const buttons = vi.spyOn(ui, 'Button');
-  renderDirector(
-    {
-      ...base,
-      session: {
-        ...base.session,
-        messages: [{ id: 'done', role: 'agent', items: [{ kind: 'text', text: '已完成' }] }],
-      },
-    },
-    sender,
-  );
-  const action = buttons.mock.calls.find(([props]) => props.children === '配上底乐')?.[0];
-  if (!action?.onClick || action.disabled) throw Error('下一步不可用');
-  Reflect.apply(action.onClick, undefined, []);
-  expect(sender).toHaveBeenCalledExactlyOnceWith({
-    type: 'send_prompt',
-    text: '配一段合适的底乐，人声出来时自动压低。',
-  });
 });
 
 it.each(['', '已有草稿'])('图库建议展开侧栏并聚焦，按行填入「%s」，只消费一次', (draft) => {

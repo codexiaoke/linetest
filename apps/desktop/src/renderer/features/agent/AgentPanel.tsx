@@ -33,11 +33,10 @@ import { ChatMarkdown } from './ChatMarkdown';
 import { AgentModelPicker } from './AgentModelPicker';
 import { AgentPermissionPicker } from './AgentPermissionPicker';
 import { AgentSettingsView } from './AgentSettingsView';
-import { DirectorStart, DirectorSuggestions } from './DirectorActions';
+import { DirectorStart } from './DirectorActions';
 import {
   displayDirectorPrompt,
   formatDirectorPrompt,
-  getDirectorSuggestions,
   isDirectorWorkEmpty,
 } from './director-presets';
 import { SettledModificationsGroup } from './ModificationCardView';
@@ -787,13 +786,6 @@ function ConversationPanel({
                   (card) => card.cardId === cardId,
                 )?.status;
             }}
-          />
-        )}
-        {showSuggestions && !isEmptyWork && (
-          <DirectorSuggestions
-            suggestions={getDirectorSuggestions(view.work)}
-            submit={(prompt) => void submitPrompt(prompt, 'shortcut')}
-            disabled={capturing || missingKey || needsDisclosure}
           />
         )}
         {firstPermission && (

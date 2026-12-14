@@ -204,9 +204,8 @@
 }
 .scrollBottomBtn {
   position: absolute;
-  left: 50%;
-  bottom: 10px;
-  transform: translateX(-50%);
+  right: 12px;
+  bottom: 8px;
   z-index: 4;
   height: 26px;
   padding: 0 11px;

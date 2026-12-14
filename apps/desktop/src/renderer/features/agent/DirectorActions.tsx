@@ -85,35 +85,3 @@ export function DirectorStart({
     </section>
   );
 }
-
-export function DirectorSuggestions({
-  suggestions,
-  submit,
-  disabled,
-}: {
-  suggestions: readonly { label: string; prompt: string }[];
-  submit: (prompt: string) => void;
-  disabled: boolean;
-}) {
-  if (!suggestions.length) return null;
-  return (
-    <section className={s.suggestions} aria-label="下一步建议">
-      <h3>下一步</h3>
-      <div className={s.suggestionList}>
-        {suggestions.map(({ label, prompt }) => (
-          <Button
-            key={label}
-            size="xs"
-            variant="subtle"
-            className={s.suggestionChip}
-            title={prompt}
-            disabled={disabled}
-            onClick={() => submit(prompt)}
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
-    </section>
-  );
-}

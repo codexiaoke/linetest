@@ -320,7 +320,7 @@ it('会话配置自动归类为模型、思考深度与折叠高级项，输入�
       frame={0}
     />,
   );
-  expect(fallbackHtml).toContain('<h2 title="ACP 智能体">ACP 智能体</h2>');
+  expect(fallbackHtml).toContain('<h2 title="AI 导演">AI 导演</h2>');
 
   const busyHtml = renderToStaticMarkup(
     <AgentPanel
@@ -1353,7 +1353,7 @@ it('修改卡显示 #8位短ID；被取代和已撤回卡折叠成灰色单行�
   expect(twoPendingHtml).toContain('#11223344');
 });
 
-it('模板原位替换显示完整片名与新版本，编号和路径只在技术详情中展示', () => {
+it('模板原位替换显示完整片名与新版本，绝不暴露内部编号、路径与技术详情', () => {
   const longTitle = '第一幕·逐词访存瓶颈与四格全过并行验收对比长标题';
   const view = reviewView([
     ['scene-formula', longTitle],
@@ -1426,14 +1426,8 @@ it('模板原位替换显示完整片名与新版本，编号和路径只在技�
   expect(html).toContain('2 倍速、倒放、循环');
   expect(html).toContain('title="修改卡编号，可以在对话里提到它">#aa11bb22');
   expect(html).not.toMatch(/scene-formula|scene-next|take|staging|aa11bb22-|set_media_playback/i);
-  expect(html).toMatch(/aria-expanded="false"[^>]*>[^]*?技术详情/);
-  vi.mocked(React.useState)
-    .mockImplementationOnce(() => [true, vi.fn()])
-    .mockImplementationOnce(() => [true, vi.fn()]);
-  const technical = draw();
-  expect(technical).toContain('take-custom-very-long-identifier-99887766');
-  expect(technical).toContain('scenes/.staging/');
-  expect(technical).toContain('set_media_playback');
+  expect(html).not.toContain('技术详情');
+  expect(html).not.toContain('<pre');
 });
 
 it('折叠修改卡在拒绝或接受其中一张后保持原创建顺序，绝不翻转', () => {

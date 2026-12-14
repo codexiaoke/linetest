@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   AiBrain01Icon,
   AlertCircleIcon,
-  ArrowDown01Icon,
   ArrowRight01Icon,
   CheckListIcon,
   CommandLineIcon,
@@ -14,6 +13,7 @@ import {
   Wrench01Icon,
 } from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../shared/ui';
+import { userError } from '../../shared/model';
 import { ChatMarkdown } from './ChatMarkdown';
 import { DirectorStageStrip } from './DirectorStageStrip';
 import {
@@ -48,6 +48,28 @@ function toolCategoryIcon(category: ToolIconCategory) {
   }
 }
 
+function extractFailureReason(entry: ToolWorkEntry): string | undefined {
+  if (!entry.failed) return undefined;
+  const raw = (entry.displayOutput ?? entry.tool.outputText ?? '').trim();
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const msg =
+      typeof parsed.error === 'string'
+        ? parsed.error
+        : typeof parsed.message === 'string'
+          ? parsed.message
+          : undefined;
+    if (msg?.trim()) return userError(msg.trim(), '这一步执行未成功，请重试。');
+    return undefined;
+  } catch {
+    const firstLine = raw.split(/\r?\n/).find((line) => line.trim().length > 0);
+    if (!firstLine || firstLine.startsWith('{') || firstLine.startsWith('[')) return undefined;
+    const cleaned = userError(firstLine.trim(), '这一步执行未成功，请重试。');
+    return cleaned.length > 140 ? `${cleaned.slice(0, 140)}…` : cleaned;
+  }
+}
+
 function LiveElapsedText({ startedAt }: { startedAt: string | undefined }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -59,60 +81,28 @@ function LiveElapsedText({ startedAt }: { startedAt: string | undefined }) {
   return <>正在工作 · {formatWorkDuration(elapsed)}</>;
 }
 
+/** 参考 T3 Code `WorkLogRow`：单行极简静默展示，无灰色 hover 块、无「技术详情」和原始 JSON。 */
 function ToolCallRow({ entry, timeText }: { entry: ToolWorkEntry; timeText: string | undefined }) {
-  const [expanded, setExpanded] = useState(false);
-  const hasDetail = Boolean(
-    entry.tool.inputText || entry.tool.outputText || entry.tool.locations?.length,
-  );
   const icon = entry.failed ? AlertCircleIcon : toolCategoryIcon(entry.icon);
+  const failureReason = extractFailureReason(entry);
 
   return (
     <div className={s.entryWrap}>
-      <Button
-        variant="ghost"
-        className={s.entryBtn}
+      <div
+        className={s.entryRow}
         data-failed={entry.failed || undefined}
         data-active={entry.active || undefined}
         data-waiting={entry.awaitingPermission || undefined}
-        aria-expanded={hasDetail ? expanded : undefined}
-        onClick={() => {
-          if (hasDetail) setExpanded((v) => !v);
-        }}
       >
         <span className={s.entryIcon} aria-hidden="true">
           <Icon icon={icon} size={14} />
         </span>
-        <span className={s.entryLabel}>{entry.label}</span>
-        {hasDetail && <span className={s.technical}>技术详情</span>}
+        <span className={s.entryLabel} title={entry.label}>
+          {entry.label}
+        </span>
         {timeText && <span className={s.entryTime}>{timeText}</span>}
-        {hasDetail && (
-          <span className={s.entryChevron} aria-hidden="true">
-            <Icon icon={ArrowRight01Icon} size={12} />
-          </span>
-        )}
-      </Button>
-      {expanded && hasDetail && (
-        <div className={s.details}>
-          {entry.tool.locations && entry.tool.locations.length > 0 && (
-            <div className={s.toolSection}>
-              <span className={s.toolSectionLabel}>涉及路径</span>
-              <pre className={s.toolPre}>{entry.tool.locations.join('\n')}</pre>
-            </div>
-          )}
-          {entry.tool.inputText && (
-            <div className={s.toolSection}>
-              <span className={s.toolSectionLabel}>输入参数</span>
-              <pre className={s.toolPre}>{entry.displayInput ?? entry.tool.inputText}</pre>
-            </div>
-          )}
-          {entry.tool.outputText && (
-            <div className={s.toolSection}>
-              <span className={s.toolSectionLabel}>返回结果</span>
-              <pre className={s.toolPre}>{entry.displayOutput ?? entry.tool.outputText}</pre>
-            </div>
-          )}
-        </div>
-      )}
+      </div>
+      {failureReason && <p className={s.failureNote}>{failureReason}</p>}
     </div>
   );
 }
@@ -212,7 +202,6 @@ function ToolBatchSection({
   if (section.entries.length === 1 && section.entries[0]) {
     return <ToolCallRow entry={section.entries[0]} timeText={headerTime} />;
   }
-  let lastChildTime = headerTime;
   return (
     <div className={s.toolGroup}>
       <Button
@@ -227,7 +216,9 @@ function ToolBatchSection({
         <span className={s.entryIcon} aria-hidden="true">
           <Icon icon={section.hasFailure ? AlertCircleIcon : Wrench01Icon} size={14} />
         </span>
-        <span className={s.entryLabel}>{section.summary}</span>
+        <span className={s.entryLabel} title={section.summary}>
+          {section.summary}
+        </span>
         {headerTime && <span className={s.entryTime}>{headerTime}</span>}
         <span className={s.entryChevron} aria-hidden="true">
           <Icon icon={ArrowRight01Icon} size={12} />
@@ -235,12 +226,9 @@ function ToolBatchSection({
       </Button>
       {expanded && (
         <div className={s.toolChildren}>
-          {section.entries.map((entry) => {
-            const t = formatClockTime(entry.createdAt);
-            const showTime = t && t !== lastChildTime ? t : undefined;
-            if (t) lastChildTime = t;
-            return <ToolCallRow key={entry.id} entry={entry} timeText={showTime} />;
-          })}
+          {section.entries.map((entry) => (
+            <ToolCallRow key={entry.id} entry={entry} timeText={formatClockTime(entry.createdAt)} />
+          ))}
         </div>
       )}
     </div>
@@ -248,9 +236,10 @@ function ToolBatchSection({
 }
 
 /**
- * T3 Code 风格透明分组工作日志：
- * - 回合完成后默认折叠为“工作了 X 分 X 秒 v”，展开后按“思考/过程说明”与“连续工具组”分层排布；
- * - 无卡片底色、不重复刷同分钟时间戳，展开后先显示各项摘要，点击技术详情才显示原始参数与返回结果。
+ * 参考 T3 Code `WorkLog` / `WorkDisclosure`：
+ * - 回合完成后默认折叠为干净的单行“工作了 X 分 X 秒 >”，无卡片底色与 hover 灰块；
+ * - 连续步骤默认聚合为一行摘要，展开后用简洁缩进呈现人话进度，绝不暴露原始 JSON 与技术详情；
+ * - 时间戳与可展开箭头仅在悬停或展开时柔和显现，保持 C 端阅读区清爽。
  */
 export function WorkLogGroup({
   turn,
@@ -280,21 +269,22 @@ export function WorkLogGroup({
           ? '思考过程'
           : `工作过程（${turn.workEntries.length} 步）`;
 
-  let lastShownTime: string | undefined;
-
   return (
     <div className={s.group}>
       {showDirectorStages && <DirectorStageStrip turn={turn} />}
       <Button
         variant="ghost"
         className={s.toggleRow}
+        data-running={isRunning || undefined}
         aria-expanded={expanded}
         onClick={() => setUserExpanded((prev) => !(prev ?? isRunning))}
       >
         {isRunning && <span className={s.liveDot} aria-hidden="true" />}
-        <span>{isRunning ? <LiveElapsedText startedAt={turn.startedAt} /> : headerLabel}</span>
+        <span className={isRunning ? s.liveText : undefined}>
+          {isRunning ? <LiveElapsedText startedAt={turn.startedAt} /> : headerLabel}
+        </span>
         <span className={s.toggleChevron} aria-hidden="true">
-          <Icon icon={ArrowDown01Icon} size={13} />
+          <Icon icon={ArrowRight01Icon} size={13} />
         </span>
       </Button>
 
@@ -304,16 +294,14 @@ export function WorkLogGroup({
             const rawTime = formatClockTime(
               section.kind === 'tool_group' ? section.createdAt : section.entry.createdAt,
             );
-            const showTime = rawTime && rawTime !== lastShownTime ? rawTime : undefined;
-            if (rawTime) lastShownTime = rawTime;
             if (section.kind === 'tool_group') {
-              return <ToolBatchSection key={section.id} section={section} headerTime={showTime} />;
+              return <ToolBatchSection key={section.id} section={section} headerTime={rawTime} />;
             }
             return (
               <NonToolEntryRow
                 key={section.id}
                 entry={section.entry}
-                timeText={showTime}
+                timeText={rawTime}
                 onOpenLink={onOpenLink}
               />
             );

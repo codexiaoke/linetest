@@ -165,7 +165,7 @@ describe('turn-timeline & WorkLogGroup', () => {
     expect(expandedHtml).not.toContain('Guardian Review');
     expect(expandedHtml).not.toContain('data-variant="subtle"');
 
-    // 组内存在失败工具时默认展开子项，便于直接定位出错步骤；技术详情仍默认折叠。
+    // 组内存在失败工具时默认展开子项，便于直接定位出错步骤；且不暴露「技术详情」或原始 JSON。
     const withFailureTurn = {
       ...runningTurn,
       workSections: runningTurn.workSections.map((section) =>
@@ -176,7 +176,7 @@ describe('turn-timeline & WorkLogGroup', () => {
     expect(failedGroupHtml).toContain('已查看作品大纲');
     expect(failedGroupHtml).toContain('已查看「限流缓冲队列」 0:00–0:04');
     expect(failedGroupHtml).toContain('已查看「测试结果」 0:00–0:04');
-    expect(failedGroupHtml).toMatch(/aria-expanded="false"[^>]*>[^]*?技术详情/);
+    expect(failedGroupHtml).not.toContain('技术详情');
     expect(failedGroupHtml).not.toMatch(/scene-3-queue|scene-5-bench|输入参数|返回结果|<pre/);
   });
 

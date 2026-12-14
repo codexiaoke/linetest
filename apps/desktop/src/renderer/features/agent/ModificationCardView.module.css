@@ -211,19 +211,6 @@
   word-break: break-word;
 }
 
-.technical {
-  margin: 2px 0;
-  max-height: 180px;
-  overflow: auto;
-  padding: 8px;
-  color: var(--ui-muted);
-  background: var(--ui-background);
-  font: 11px/1.45 var(--ui-mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
 .params {
   margin: 0;
   padding: 8px 10px;

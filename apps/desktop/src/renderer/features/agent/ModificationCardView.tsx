@@ -42,43 +42,27 @@ function CommandDetailBody({
   described: readonly CommandPresentation[];
   card: Card;
 }) {
-  const [technical, setTechnical] = useState(false);
   return (
-    <div>
-      <div className={m.commandList} role="list">
-        {described.map((row, idx) => (
-          <div key={idx} className={m.commandRow} role="listitem">
-            <div className={m.cmdPrimary}>
-              <span className={m.cmdTag} data-kind={row.tone}>
-                {row.group}
-              </span>
-              <span className={m.cmdAction}>{row.text}</span>
-            </div>
-            {row.detail && <div className={m.cmdSubDetail}>{row.detail}</div>}
+    <div className={m.commandList} role="list">
+      {described.map((row, idx) => (
+        <div key={idx} className={m.commandRow} role="listitem">
+          <div className={m.cmdPrimary}>
+            <span className={m.cmdTag} data-kind={row.tone}>
+              {row.group}
+            </span>
+            <span className={m.cmdAction}>{row.text}</span>
           </div>
-        ))}
-        {card.stagingScenePaths.length > 0 &&
-          !card.commands.some((cmd) => cmd.type === 'add_clip') && (
-            <div className={m.cmdSubDetail}>
-              {card.stagingScenePaths.length === 1
-                ? '新建一个画面'
-                : `新建 ${card.stagingScenePaths.length} 个画面`}
-            </div>
-          )}
-      </div>
-      <Button
-        size="xs"
-        variant="ghost"
-        className={m.detailsToggle}
-        aria-expanded={technical}
-        onClick={() => setTechnical((open) => !open)}
-      >
-        <span className={m.chevron} aria-hidden="true">
-          <Icon icon={ArrowRight01Icon} size={12} />
-        </span>
-        技术详情
-      </Button>
-      {technical && <pre className={m.technical}>{JSON.stringify(card, null, 2)}</pre>}
+          {row.detail && <div className={m.cmdSubDetail}>{row.detail}</div>}
+        </div>
+      ))}
+      {card.stagingScenePaths.length > 0 &&
+        !card.commands.some((cmd) => cmd.type === 'add_clip') && (
+          <div className={m.cmdSubDetail}>
+            {card.stagingScenePaths.length === 1
+              ? '新建一个画面'
+              : `新建 ${card.stagingScenePaths.length} 个画面`}
+          </div>
+        )}
     </div>
   );
 }
@@ -284,7 +268,7 @@ export function SettledModificationsGroup({
 
 /**
  * 修改提案卡：
- * - 待审阅 / 定稿锁拦截：以瘦身卡片呈现（短 ID、摘要与状态同行，变更明细可展开，原始命令和暂存路径仅在技术详情中显示，保留试看、调参与审批）；
+ * - 待审阅 / 定稿锁拦截：以瘦身卡片呈现（短 ID、摘要与状态同行，变更明细以自然中文展示，保留试看、调参与审批）；
  * - 已接受 / 已拒绝 / 已被取代 / 已撤回：压为紧凑单行条目，默认不占聊天流版面，不显示审批按钮，点开可随时回查明细。
  */
 export function ModificationCardView({

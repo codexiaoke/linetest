@@ -66,7 +66,7 @@ const AGENT_DISPLAY_NAMES: Record<string, string> = {
 };
 
 function agentDisplayName(agentId: string | undefined): string {
-  if (!agentId) return 'ACP 智能体';
+  if (!agentId) return 'AI 导演';
   return AGENT_DISPLAY_NAMES[agentId] ?? agentId;
 }
 
@@ -431,7 +431,7 @@ function ConversationPanel({
   }
 
   return (
-    <aside id="agent-sidebar" className={s.agent} aria-label="ACP 智能体">
+    <aside id="agent-sidebar" className={s.agent} aria-label="AI 导演">
       <header className={s.header}>
         <div className={s.headerTitle}>
           {headerAgentId ? (
@@ -484,13 +484,15 @@ function ConversationPanel({
               variant="subtle"
               className={s.statusAction}
               aria-label={`${state}，点击重新连接`}
-              title="点击重新连接智能体"
+              title="点击重新连接 AI 导演"
               onClick={reconnectAgent}
             >
               {state} · 重连
             </Button>
           ) : (
-            <span className={s.statusLabel}>{state}</span>
+            (busy || connection.status === 'connecting') && (
+              <span className={s.statusLabel}>{state}</span>
+            )
           )}
           {historyOpen && (
             <div className={s.historyPopover} role="dialog" aria-label="会话列表">
@@ -715,9 +717,7 @@ function ConversationPanel({
               {busy && !tailHasLiveWork && (
                 <div className={s.workingRow} role="status">
                   <span className={s.workingDot} aria-hidden="true" />
-                  <span>
-                    {connection.status === 'ready' ? '思考与生成中…' : '正在连接本地 ACP 通道…'}
-                  </span>
+                  <span>{connection.status === 'ready' ? '正在构思…' : '正在连接 AI 导演…'}</span>
                 </div>
               )}
             </div>

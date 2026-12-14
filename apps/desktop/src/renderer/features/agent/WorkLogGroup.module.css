@@ -3,9 +3,10 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 
+/* 参考 T3 Code WorkDisclosure：无背景块，仅文字色温和过渡 + 细腻箭头旋转 */
 .toggleRow {
   display: inline-flex;
   align-items: center;
@@ -13,30 +14,37 @@
   gap: 5px;
   align-self: flex-start;
   height: auto;
-  min-height: 22px;
-  padding: 2px 4px;
-  margin-inline-start: -4px;
+  min-height: 24px;
+  padding: 2px 2px;
+  margin-inline-start: -2px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--ui-muted);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.4;
+  font-size: 13px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
   user-select: none;
+  transition: color 0.14s ease;
 }
-.toggleRow:hover {
-  background: color-mix(in srgb, var(--ui-text) 5%, transparent);
+.toggleRow:hover:enabled {
+  background: transparent;
   color: var(--ui-text);
 }
 .toggleChevron {
   display: inline-flex;
   align-items: center;
-  transition: transform 0.14s ease;
-  opacity: 0.72;
+  transition:
+    transform 0.16s ease,
+    opacity 0.14s ease;
+  opacity: 0.65;
 }
-.toggleRow[aria-expanded='false'] .toggleChevron {
-  transform: rotate(-90deg);
+.toggleRow:hover .toggleChevron {
+  opacity: 1;
+}
+.toggleRow[aria-expanded='true'] .toggleChevron {
+  transform: rotate(90deg);
 }
 
 .liveDot {
@@ -45,7 +53,16 @@
   border-radius: 999px;
   background: var(--ui-accent);
   flex: none;
-  animation: workPulse 1.2s ease-in-out infinite;
+  animation: workPulse 1.3s ease-in-out infinite;
+}
+
+.liveText {
+  background: linear-gradient(90deg, var(--ui-muted) 0%, var(--ui-text) 45%, var(--ui-muted) 100%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: liveShine 2.2s linear infinite;
 }
 
 @keyframes workPulse {
@@ -58,12 +75,21 @@
   }
 }
 
+@keyframes liveShine {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
+}
+
 .sections {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 3px;
   min-width: 0;
-  padding: 4px 0 6px;
+  padding: 2px 0 6px;
 }
 
 .toolGroup {
@@ -73,14 +99,16 @@
   min-width: 0;
 }
 
+/* 参考 T3 Code WorkLogList + ExpandedWorkGroupEntries：纯缩进、无竖线、限高滚动 */
 .toolChildren {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  margin-inline-start: 9px;
-  padding-inline-start: 10px;
-  border-left: 1px solid color-mix(in srgb, var(--ui-text) 10%, transparent);
+  padding-inline-start: 18px;
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .entryWrap {
@@ -90,48 +118,58 @@
 }
 
 .commentary {
-  padding: 2px 4px;
+  padding: 2px 2px 4px;
   color: var(--ui-muted);
-  font-size: 12px;
-  line-height: 1.55;
+  font-size: 12.5px;
+  line-height: 1.6;
   user-select: text;
 }
 
+/* 参考 T3 Code WorkLogRow / WorkLogButton：无底色块、纯色彩微亮与 hover 显现时间戳 */
+.entryRow,
 .entryBtn {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 6px;
+  gap: 7px;
   width: 100%;
   min-width: 0;
   height: auto;
-  min-height: 22px;
-  padding: 2px 4px;
-  margin-inline: -4px;
+  min-height: 24px;
+  padding: 1px 2px;
+  margin-inline: -2px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--ui-muted);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 400;
-  line-height: 1.4;
+  line-height: 1.5;
   text-align: left;
   user-select: none;
+  transition: color 0.14s ease;
 }
-.entryBtn:hover {
-  background: color-mix(in srgb, var(--ui-text) 5%, transparent);
+.entryRow:hover,
+.entryBtn:hover:enabled {
+  background: transparent;
   color: var(--ui-text);
 }
 .entryBtn[data-group-head='true'] {
-  color: color-mix(in srgb, var(--ui-text) 72%, var(--ui-muted));
-  font-weight: 480;
+  color: color-mix(in srgb, var(--ui-text) 78%, var(--ui-muted));
+  font-weight: 450;
 }
+.entryBtn[data-group-head='true']:hover:enabled {
+  color: var(--ui-text);
+}
+.entryRow[data-failed='true'],
 .entryBtn[data-failed='true'] {
   color: var(--ui-danger);
 }
+.entryRow[data-active='true'] .entryLabel,
 .entryBtn[data-active='true'] .entryLabel {
   color: var(--ui-text);
 }
+.entryRow[data-waiting='true'] .entryLabel,
 .entryBtn[data-waiting='true'] .entryLabel {
   color: var(--ui-warning);
 }
@@ -144,12 +182,21 @@
   height: 16px;
   flex: none;
   color: var(--ui-muted);
-  opacity: 0.78;
+  opacity: 0.72;
+  transition:
+    opacity 0.14s ease,
+    color 0.14s ease;
 }
+.entryRow:hover .entryIcon,
+.entryBtn:hover .entryIcon {
+  opacity: 0.92;
+}
+.entryRow[data-failed='true'] .entryIcon,
 .entryBtn[data-failed='true'] .entryIcon {
   color: var(--ui-danger);
   opacity: 1;
 }
+.entryRow[data-active='true'] .entryIcon,
 .entryBtn[data-active='true'] .entryIcon {
   color: var(--ui-accent);
   opacity: 1;
@@ -163,33 +210,23 @@
   white-space: nowrap;
 }
 
-.entryBtn:has(.technical) .entryLabel {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.technical {
-  flex: none;
-  font-size: 10.5px;
-  color: var(--ui-muted);
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-
-.entryBtn:hover .technical,
-.entryBtn:focus-visible .technical,
-.entryBtn[aria-expanded='true'] .technical {
-  opacity: 0.78;
-}
-
+/* 参考 T3 Code TimelineRowTimestamp：静默隐藏，悬停时平滑显现 */
 .entryTime {
   flex: none;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--ui-muted);
-  opacity: 0.62;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+.entryRow:hover .entryTime,
+.entryBtn:hover .entryTime,
+.entryBtn:focus-visible .entryTime {
+  opacity: 0.65;
 }
 
+/* 参考 T3 Code SimpleWorkEntryRow chevron：仅可折叠行拥有，悬停或展开时显现 */
 .entryChevron {
   display: inline-flex;
   align-items: center;
@@ -198,53 +235,36 @@
   height: 14px;
   flex: none;
   color: var(--ui-muted);
-  opacity: 0.48;
-  transition: transform 0.14s ease;
+  opacity: 0;
+  transition:
+    transform 0.16s ease,
+    opacity 0.14s ease;
 }
-.entryBtn:hover .entryChevron {
-  opacity: 0.85;
+.entryBtn:hover .entryChevron,
+.entryBtn:focus-visible .entryChevron {
+  opacity: 0.75;
 }
 .entryBtn[aria-expanded='true'] .entryChevron {
   transform: rotate(90deg);
   opacity: 0.85;
 }
 
-.details {
-  margin: 3px 0 6px 20px;
-  padding: 5px 10px;
-  border-left: 1.5px solid var(--ui-line);
-  color: var(--ui-muted);
+.failureNote {
+  margin: 1px 0 4px 23px;
   font-size: 12px;
-  max-height: 240px;
-  overflow: auto;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--ui-danger) 85%, var(--ui-muted));
   user-select: text;
 }
 
-.toolSection {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-.toolSection + .toolSection {
-  margin-top: 8px;
-}
-.toolSectionLabel {
-  font-size: 10.5px;
-  font-weight: 600;
+.details {
+  margin: 2px 0 6px 23px;
+  padding: 2px 0;
   color: var(--ui-muted);
-  letter-spacing: 0.02em;
-}
-.toolPre {
-  margin: 0;
-  padding: 6px 8px;
-  border-radius: 6px;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-panel);
-  font: 11.5px/1.48 var(--ui-mono);
-  color: var(--ui-text);
-  white-space: pre-wrap;
-  word-break: break-word;
-  overflow-x: auto;
+  font-size: 12.5px;
+  max-height: 240px;
+  overflow: auto;
+  user-select: text;
 }
 
 .planList {
@@ -259,8 +279,8 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 12px;
-  line-height: 1.45;
+  font-size: 12.5px;
+  line-height: 1.5;
   color: var(--ui-text);
 }
 .planItem[data-status='completed'] {
@@ -282,16 +302,16 @@
   flex-wrap: wrap;
   gap: 4px;
   padding: 0;
-  margin: 0 0 5px;
+  margin: 0 0 6px;
   list-style: none;
 }
 
 .directorStages li {
-  padding: 3px 6px;
-  border: 1px solid var(--ui-border);
+  padding: 3px 7px;
+  border: 1px solid var(--ui-line);
   border-radius: 999px;
   color: var(--ui-muted);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.2;
   white-space: nowrap;
 }
@@ -304,13 +324,13 @@
 
 .directorStages [data-status='completed'] {
   color: var(--ui-success);
-  border-color: color-mix(in srgb, var(--ui-success) 24%, var(--ui-border));
-  background: color-mix(in srgb, var(--ui-success) 9%, var(--ui-panel));
+  border-color: color-mix(in srgb, var(--ui-success) 24%, var(--ui-line));
+  background: color-mix(in srgb, var(--ui-success) 8%, transparent);
 }
 
 .directorStages [data-status='failed'] {
   color: var(--ui-danger);
-  border-color: color-mix(in srgb, var(--ui-danger) 35%, var(--ui-border));
+  border-color: color-mix(in srgb, var(--ui-danger) 35%, var(--ui-line));
 }
 
 .directorStages [data-status='interrupted'] {

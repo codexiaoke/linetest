@@ -158,13 +158,26 @@ describe('turn-timeline & WorkLogGroup', () => {
     expect(expandedHtml).toContain('正在工作');
     expect(expandedHtml).toContain('我会重新读取当前时间线，核对六段的时长和旁白。');
     expect(expandedHtml).toContain('已查看作品大纲、已检查 2 个片段');
-    expect(expandedHtml).toContain('已查看作品大纲');
-    expect(expandedHtml).toContain('已查看「限流缓冲队列」 0:00–0:04');
-    expect(expandedHtml).toContain('已查看「测试结果」 0:00–0:04');
-    expect(expandedHtml).toMatch(/aria-expanded="false"[^>]*>[^]*?技术详情/);
+    // 无失败的连续工具组默认折叠，避免展开工作过程时连续工具刷屏。
+    expect(expandedHtml).toMatch(/data-group-head="true"[^>]*aria-expanded="false"/);
+    expect(expandedHtml).not.toContain('已查看「限流缓冲队列」 0:00–0:04');
     expect(expandedHtml).not.toMatch(/scene-3-queue|scene-5-bench|输入参数|返回结果|<pre/);
     expect(expandedHtml).not.toContain('Guardian Review');
     expect(expandedHtml).not.toContain('data-variant="subtle"');
+
+    // 组内存在失败工具时默认展开子项，便于直接定位出错步骤；技术详情仍默认折叠。
+    const withFailureTurn = {
+      ...runningTurn,
+      workSections: runningTurn.workSections.map((section) =>
+        section.kind === 'tool_group' ? { ...section, hasFailure: true } : section,
+      ),
+    };
+    const failedGroupHtml = renderToStaticMarkup(<WorkLogGroup turn={withFailureTurn} />);
+    expect(failedGroupHtml).toContain('已查看作品大纲');
+    expect(failedGroupHtml).toContain('已查看「限流缓冲队列」 0:00–0:04');
+    expect(failedGroupHtml).toContain('已查看「测试结果」 0:00–0:04');
+    expect(failedGroupHtml).toMatch(/aria-expanded="false"[^>]*>[^]*?技术详情/);
+    expect(failedGroupHtml).not.toMatch(/scene-3-queue|scene-5-bench|输入参数|返回结果|<pre/);
   });
 
   it('兼容工具名称映射、MCP 参数解包与失败高亮状态', () => {

@@ -208,7 +208,7 @@ function ToolBatchSection({
   section: Extract<WorkLogSection, { kind: 'tool_group' }>;
   headerTime: string | undefined;
 }) {
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(() => section.hasFailure);
   if (section.entries.length === 1 && section.entries[0]) {
     return <ToolCallRow entry={section.entries[0]} timeText={headerTime} />;
   }

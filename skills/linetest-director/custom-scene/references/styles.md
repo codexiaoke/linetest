@@ -8,15 +8,15 @@
 
 ## 七种高频镜头语法（替代「干等元素淡入」）
 
-| 语法 | 做法 | 适用时机 |
-|---|---|---|
-| **鼠标选框** | `html` 运行时用 `pointerPath` 移到关键词卡片并框选/点击，配合 `click` 音效 | 强调概念、拆解界面/工具/工作流 |
-| **荧光笔扫证** | 背景浅景深 `filter: blur(4px)`，焦点纸面从左到右展开暖黄荧光条 + `marker` 音效 | 论文出处、法条、新闻原文、实锤证据 |
-| **嵌套拉远** | `cameraSequence` 从局部特写（`zoom: 2.2`）平滑拉远到全局（`zoom: 1.0`）+ `whoosh` | 从一笔转账/一条消息炸出整张关系网 |
-| **情绪明暗换底** | 理性/案件暗底直接硬切或闪切到暖白/米白纸面（或反之）+ `impact` / `paper_flip` | 反例转折（如诈骗网 → 早餐店）、问题 → 答案 |
-| **让位对比卡** | 原画面缩小左移让位（保留完整上下文），右侧弹入新证据/反例卡 + `paper_flip` | 拆解前后对比、原方案 vs 新方案 |
-| **红笔涂改重写** | 手绘斜红线划掉旧结论/误区，旁边弹性弹出正确结论 + `marker` / `stamp` | 辟谣、打破直觉误区、纠正认知 |
-| **聚光灯压暗** | 用 `motion.spotlightDim` 把背景/无关节点压到 `0.2` 透明度，焦点节点变红或提亮 + `alert` | 揪出异常账户、锁定核心瓶颈 |
+| 语法             | 做法                                                                                    | 适用时机                                   |
+| ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------------ |
+| **鼠标选框**     | `html` 运行时用 `pointerPath` 移到关键词卡片并框选/点击，配合 `click` 音效              | 强调概念、拆解界面/工具/工作流             |
+| **荧光笔扫证**   | 背景浅景深 `filter: blur(4px)`，焦点纸面从左到右展开暖黄荧光条 + `marker` 音效          | 论文出处、法条、新闻原文、实锤证据         |
+| **嵌套拉远**     | `cameraSequence` 从局部特写（`zoom: 2.2`）平滑拉远到全局（`zoom: 1.0`）+ `whoosh`       | 从一笔转账/一条消息炸出整张关系网          |
+| **情绪明暗换底** | 理性/案件暗底直接硬切或闪切到暖白/米白纸面（或反之）+ `impact` / `paper_flip`           | 反例转折（如诈骗网 → 早餐店）、问题 → 答案 |
+| **让位对比卡**   | 原画面缩小左移让位（保留完整上下文），右侧弹入新证据/反例卡 + `paper_flip`              | 拆解前后对比、原方案 vs 新方案             |
+| **红笔涂改重写** | 手绘斜红线划掉旧结论/误区，旁边弹性弹出正确结论 + `marker` / `stamp`                    | 辟谣、打破直觉误区、纠正认知               |
+| **聚光灯压暗**   | 用 `motion.spotlightDim` 把背景/无关节点压到 `0.2` 透明度，焦点节点变红或提亮 + `alert` | 揪出异常账户、锁定核心瓶颈                 |
 
 ---
 
@@ -176,7 +176,9 @@ export function renderFrame(ctx) {
   const alertTitle = String(props.alertTitle ?? '转账成功 · 异常预警');
   const amount = String(props.amount ?? '£ 12,800');
   const detail = String(props.detail ?? '一笔被骗的转账，3 分钟后拆向 7 个账户');
-  const counter = Math.round(motion.lerp(1, 70, motion.ease('easeOutExpo', motion.segment(timeSec, 1.2, 2.5))));
+  const counter = Math.round(
+    motion.lerp(1, 70, motion.ease('easeOutExpo', motion.segment(timeSec, 1.2, 2.5))),
+  );
   const pop1 = motion.springPop(timeSec, 0.15);
   const pop2 = motion.springPop(timeSec, 1.05);
   const camera = motion.cameraSequence(timeSec, [

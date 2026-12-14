@@ -1299,7 +1299,7 @@ export const VideoToolSchemas = {
   },
   propose_custom_scene: {
     description:
-      '提交确定性画面代码，宿主校验后生成修改卡。runtime 用 svg、canvas2d、three；复刻软件或网页界面演示操作用 html。传 clipId 新增候选，或传 trackId、startTick 建新片段。',
+      '提交确定性画面代码，宿主校验后生成修改卡。runtime：html（白板纸卡、浅景深文档、拟真屏幕与界面演示首选）、canvas2d、three、svg。传 clipId 新增候选，或传 trackId、startTick 建新片段。',
     input: z.strictObject({
       summary: IdSchema,
       clipId: IdSchema.optional(),

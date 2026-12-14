@@ -1,0 +1,35 @@
+name: 剪辑效果反馈
+description: 导演理解有偏差，或选镜、节奏、字幕、声音等效果不合预期
+title: '[剪辑效果] '
+body:
+  - type: markdown
+    attributes:
+      value: |
+        一处具体的差异最有帮助。请勿上传私人素材、完整作品目录、密钥或未经授权的对话。
+  - type: input
+    id: director
+    attributes:
+      label: Linetest 版本、导演通道和模型
+      placeholder: 例如 0.3.0，内置导演，模型名称。不确定的部分可写未知
+    validations:
+      required: true
+  - type: textarea
+    id: request
+    attributes:
+      label: 你给了什么素材，怎么跟导演说的？
+      description: 简述素材类型、数量和时长，附上可以公开的原话。如果引用了片段或选区，请一并说明。
+    validations:
+      required: true
+  - type: textarea
+    id: difference
+    attributes:
+      label: 哪一处想换个剪法？
+      description: 写清楚你看到或听到的效果，以及希望如何处理。能定位到具体时间就更好了。
+      placeholder: 片尾 00:27 到 00:30 只放了烟花升空的部分，希望保留炸开的画面，前面的散步可以缩短。
+    validations:
+      required: true
+  - type: textarea
+    id: followup
+    attributes:
+      label: 继续对话后有改善吗？（选填）
+      description: 可以补充导演的回复、修改卡摘要，或同一时刻的试看与导出差异。

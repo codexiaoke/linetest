@@ -1,0 +1,24 @@
+name: 功能建议
+description: 描述一次想完成的创作，或一个希望简化的开发流程
+title: '[建议] '
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 你想完成什么，卡在哪一步？
+      placeholder: 我每周都要做同一门课的片尾，想在换讲师时沿用上一期的排版。
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: 怎样算解决了？
+      description: 可以写一句你想对导演说的话，以及你期待看到的结果。
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: 目前怎么处理？（选填）
+      description: 如果有临时做法或公开示例，可以说明哪些部分值得保留。请勿附上敏感信息。

@@ -354,6 +354,7 @@
   flex: none;
 }
 
+.compactRow .compactToggle[data-size='xs'],
 .compactToggle {
   width: 100%;
   justify-content: flex-start;
@@ -363,7 +364,8 @@
   padding: 3px 6px;
   border-radius: 6px;
   font-size: 12px;
-  line-height: 1.4;
+  line-height: 1.45;
+  white-space: normal;
   color: var(--ui-text);
   gap: 6px;
 }

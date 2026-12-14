@@ -121,13 +121,13 @@
   min-width: 0;
 }
 
-/* 参考 T3 Code WorkLogList + ExpandedWorkGroupEntries：与父行文字首字精确对齐、无竖线、限高滚动 */
+/* 子项与父行左边缘齐平，限高滚动 */
 .toolChildren {
   display: flex;
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  padding-inline-start: 23px;
+  padding-inline-start: 0;
   max-height: 260px;
   overflow-y: auto;
   overscroll-behavior: contain;

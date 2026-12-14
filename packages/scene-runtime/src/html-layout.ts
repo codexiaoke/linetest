@@ -1,14 +1,14 @@
 import type { HtmlLayout } from '@linetest/contracts';
 import type { HtmlSceneDiagnostic } from './html-css.js';
 import type { Box, LayoutIssue } from './frame-types.js';
+import type { CameraPosition } from './motion-toolkit.js';
 import { intersection } from './geometry.js';
 import { clamp, sampleEase } from './math-sampling.js';
 import { isTarget, type HtmlSceneUi } from './ui-replica.js';
 
 /** 目标镜头单边留白为视口比例，省略倍率时在验收过的三倍清晰度范围内自适应。 */
 export type HtmlCamera =
-  | { readonly x: number; readonly y: number; readonly zoom: number }
-  | { readonly target: string; readonly zoom?: number; readonly padding?: number };
+  CameraPosition | { readonly target: string; readonly zoom?: number; readonly padding?: number };
 
 /** 仅由未绑定几何快照的求值生成，供宿主准备。净化标记不携带光标和镜头运动。 */
 export interface HtmlLayoutProbe {

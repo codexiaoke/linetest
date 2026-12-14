@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { RegionBoxSelector } from './RegionBoxSelector';
 import { boxStyle, elementStyle } from './canvas-layout';
 import type { ProjectedWork } from '@linetest/scene-runtime';
@@ -70,129 +70,11 @@ export function SceneViewport({
   const layer = evaluated?.layers.find((l) => l.clipId === clipId);
   const iframeKey = scene?.cacheKey ?? 'empty';
   const nextDoc = useMemo(() => sceneDocument(svg), [svg]);
-  // 双缓冲沙箱 iframe：新帧始终写入背后的后台 iframe，待 onLoad 且双 rAF 完成位图解码与合成后再原子翻转 zIndex，彻底消除逐帧换 srcDoc 引发的闪烁。
-  const [buffers, setBuffers] = useState<{
-    key: string;
-    front: 0 | 1;
-    docs: readonly [string, string];
-  }>(() => ({ key: iframeKey, front: 0, docs: [nextDoc, ''] }));
-  const buffersRef = useRef(buffers);
-  buffersRef.current = buffers;
-  const loadingSlot = useRef<0 | 1 | null>(null);
-  const queued = useRef<string | null>(null);
-  const watchdog = useRef<number | undefined>(undefined);
-  const raf1 = useRef<number | undefined>(undefined);
-  const raf2 = useRef<number | undefined>(undefined);
-
-  const clearTimers = useCallback(() => {
-    window.clearTimeout(watchdog.current);
-    if (raf1.current !== undefined) window.cancelAnimationFrame(raf1.current);
-    if (raf2.current !== undefined) window.cancelAnimationFrame(raf2.current);
-    raf1.current = undefined;
-    raf2.current = undefined;
-  }, []);
-
-  const startBackLoad = useCallback(
-    (keyForLoad: string, doc: string, currentFront: 0 | 1) => {
-      const back: 0 | 1 = currentFront === 0 ? 1 : 0;
-      if (buffersRef.current.key === keyForLoad && buffersRef.current.docs[back] === doc) {
-        clearTimers();
-        loadingSlot.current = null;
-        queued.current = null;
-        setBuffers((prev) => (prev.key === keyForLoad ? { ...prev, front: back } : prev));
-        return;
-      }
-      loadingSlot.current = back;
-      queued.current = null;
-      setBuffers((prev) => {
-        if (prev.key !== keyForLoad) return { key: keyForLoad, front: 0, docs: [doc, ''] };
-        const docs: [string, string] = [prev.docs[0], prev.docs[1]];
-        docs[back] = doc;
-        return { ...prev, docs };
-      });
-      clearTimers();
-      watchdog.current = window.setTimeout(() => {
-        if (loadingSlot.current !== back) return;
-        loadingSlot.current = null;
-        setBuffers((prev) => (prev.key === keyForLoad ? { ...prev, front: back } : prev));
-        const latest = queued.current;
-        queued.current = null;
-        if (latest !== null && latest !== doc) startBackLoad(keyForLoad, latest, back);
-      }, 220);
-    },
-    [clearTimers],
-  );
-
-  useLayoutEffect(() => {
-    const current = buffersRef.current;
-    if (current.key !== iframeKey) {
-      clearTimers();
-      loadingSlot.current = null;
-      queued.current = null;
-      setBuffers({ key: iframeKey, front: 0, docs: [nextDoc, ''] });
-      return;
-    }
-    if (current.docs[current.front] === nextDoc && loadingSlot.current === null) return;
-    if (loadingSlot.current !== null) {
-      queued.current = nextDoc;
-      return;
-    }
-    startBackLoad(iframeKey, nextDoc, current.front);
-  }, [iframeKey, nextDoc, clearTimers, startBackLoad]);
-
-  useEffect(() => clearTimers, [clearTimers]);
-
-  const handleSlotLoad = useCallback(
-    (slot: 0 | 1) => {
-      if (loadingSlot.current !== slot) return;
-      clearTimers();
-      // 给 Chromium 合成器两次提交机会，确保内嵌 3D / Canvas / 视频位图完全解码后再翻到前景。
-      raf1.current = window.requestAnimationFrame(() => {
-        raf1.current = undefined;
-        raf2.current = window.requestAnimationFrame(() => {
-          raf2.current = undefined;
-          if (loadingSlot.current !== slot) return;
-          loadingSlot.current = null;
-          setBuffers((prev) => (prev.key === iframeKey ? { ...prev, front: slot } : prev));
-          const latest = queued.current;
-          queued.current = null;
-          if (latest !== null && latest !== buffersRef.current.docs[slot]) {
-            startBackLoad(iframeKey, latest, slot);
-          }
-        });
-      });
-    },
-    [clearTimers, iframeKey, startBackLoad],
-  );
-
-  const activeBuffers =
-    buffers.key === iframeKey
-      ? buffers
-      : { key: iframeKey, front: 0 as const, docs: [nextDoc, ''] };
   return (
     <div className={s.pane}>
       <div ref={fit} className={s.fit}>
         <div className={s.stage} style={{ width: v.widthPx * scale, height: v.heightPx * scale }}>
-          {([0, 1] as const).map((slot) => {
-            const doc = activeBuffers.docs[slot];
-            const isFront = activeBuffers.front === slot;
-            if (!isFront && !doc) return null;
-            return (
-              <iframe
-                key={`${iframeKey}-${slot}`}
-                title={isFront ? '成片预览' : '成片缓冲'}
-                data-scene-canvas={isFront ? '' : undefined}
-                aria-hidden={!isFront || undefined}
-                sandbox=""
-                tabIndex={-1}
-                width={v.widthPx}
-                height={v.heightPx}
-                style={{ transform: 'scale(' + scale + ')', zIndex: isFront ? 1 : 0 }}
-                srcDoc={doc}
-                onLoad={() => handleSlotLoad(slot)}
-              />
-            );
-          })}
+          <SceneBuffers key={iframeKey} doc={nextDoc} playing={playing} scale={scale} view={v} />
           {interactive &&
             !boxing &&
             evaluated?.layers
@@ -296,4 +178,90 @@ export function SceneViewport({
       )}
     </div>
   );
+}
+
+type Slot = 0 | 1;
+interface Buffers {
+  front: Slot;
+  docs: readonly [string, string];
+  loading: boolean;
+}
+
+/**
+ * 沙箱没有同源权限，不能从工作台改写子文档。始终只导航后台槽，前台留到新文档就绪。
+ * 只保留一个在途导航，加载期间更新的播放头由最新 props 表示，不把中间帧排入队列。
+ */
+function SceneBuffers({
+  doc,
+  playing,
+  scale,
+  view,
+}: {
+  doc: string;
+  playing: boolean;
+  scale: number;
+  view: ReturnType<typeof viewport>;
+}) {
+  const [buffers, setBuffers] = useState<Buffers>(() => ({
+    front: 0,
+    docs: [doc, ''],
+    loading: false,
+  }));
+  const { front, docs, loading } = buffers;
+  const back = front === 0 ? 1 : 0;
+  useLayoutEffect(() => {
+    if (loading || doc === docs[front]) return;
+    if (docs[back] === doc) {
+      setBuffers({ front: back, docs, loading: false });
+      return;
+    }
+    setBuffers({ front, docs: back === 0 ? [doc, docs[1]] : [docs[0], doc], loading: true });
+  }, [front, back, docs, loading, doc]);
+
+  const raf = useRef<number | undefined>(undefined);
+  const watchdog = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    return () => {
+      window.clearTimeout(watchdog.current);
+      if (raf.current !== undefined) window.cancelAnimationFrame(raf.current);
+      raf.current = undefined;
+    };
+  }, [buffers]);
+
+  function loaded(slot: Slot) {
+    if (slot !== back || !loading || raf.current !== undefined) return;
+    const commit = () => {
+      setBuffers((current) =>
+        current === buffers ? { front: back, docs, loading: false } : current,
+      );
+    };
+    // 无位图的 HTML 播放帧在 load 时即可翻转。暂停检查及含图片、视频、画布的帧仍等待两次合成。
+    const next = docs[slot];
+    if (playing && next.includes('data-lt-scene="') && !/data:image\//i.test(next)) return commit();
+    // 仅为已经加载、但合成回调被节流的文档兜底，不能超时翻到未就绪的空白文档。
+    watchdog.current = window.setTimeout(commit, 220);
+    raf.current = window.requestAnimationFrame(() => {
+      raf.current = window.requestAnimationFrame(commit);
+    });
+  }
+
+  return ([0, 1] as const).map((slot) => {
+    if (!docs[slot]) return null;
+    const isFront = front === slot;
+    return (
+      <iframe
+        key={slot}
+        title={isFront ? '成片预览' : '成片缓冲'}
+        data-scene-canvas={isFront ? '' : undefined}
+        aria-hidden={!isFront || undefined}
+        sandbox=""
+        tabIndex={-1}
+        width={view.widthPx}
+        height={view.heightPx}
+        style={{ transform: 'scale(' + scale + ')', zIndex: isFront ? 1 : 0 }}
+        srcDoc={docs[slot]}
+        onLoad={() => loaded(slot)}
+      />
+    );
+  });
 }

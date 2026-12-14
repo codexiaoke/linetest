@@ -9,7 +9,7 @@ import { Add01Icon, CheckmarkCircle02Icon } from '@hugeicons/core-free-icons';
 import { Badge, Button, Icon, Switch, TextArea, TextField } from '../../shared/ui';
 import { userError, type Send } from '../../shared/model';
 import { customAgentRequest } from './AgentChannelSelect';
-import { PERMISSION_OPTIONS } from './AgentPermissionPicker';
+import { PERMISSION_OPTIONS, visiblePermissionMode } from './AgentPermissionPicker';
 import { BuiltinDirectorSettings } from './BuiltinDirectorSettings';
 import { ProviderGlyph } from './ProviderGlyph';
 import s from './AgentPanel.module.css';
@@ -599,7 +599,7 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
         </div>
         <div className={s.permissionGrid} role="radiogroup" aria-label="默认协作方式">
           {PERMISSION_OPTIONS.map((opt) => {
-            const active = snapshot.agentPermissionMode === opt.mode;
+            const active = visiblePermissionMode(snapshot.agentPermissionMode) === opt.mode;
             return (
               <button
                 key={opt.mode}
@@ -608,7 +608,9 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
                 aria-checked={active}
                 className={s.permissionTile}
                 onClick={() => {
-                  if (!active) void send({ type: 'set_agent_permission_mode', mode: opt.mode });
+                  if (snapshot.agentPermissionMode !== opt.mode) {
+                    void send({ type: 'set_agent_permission_mode', mode: opt.mode });
+                  }
                 }}
               >
                 <span className={s.permissionHead}>

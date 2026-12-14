@@ -438,7 +438,7 @@ it('修改卡聚合分类统计、将命令转译为中文与分秒，并在默�
   expect(html).not.toContain('<fieldset');
 });
 
-it('输入栏权限选择器按档位展示对应标签与高亮状态', () => {
+it('输入栏权限选择器仅暴露自动模式与完全访问两档，历史档位归口到自动模式', () => {
   const base = fixture('base');
   const defaultHtml = renderToStaticMarkup(
     <AgentPanel
@@ -450,8 +450,21 @@ it('输入栏权限选择器按档位展示对应标签与高亮状态', () => {
       frame={0}
     />,
   );
-  expect(defaultHtml).toContain('aria-label="智能体权限：逐项审批"');
+  expect(defaultHtml).toContain('aria-label="智能体权限：自动模式"');
   expect(defaultHtml).not.toContain('data-elevated="true"');
+
+  const autoHtml = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={{ ...base, agentPermissionMode: 'auto' }}
+      send={send}
+      clip={undefined}
+      selection={undefined}
+      clearSelection={() => {}}
+      frame={0}
+    />,
+  );
+  expect(autoHtml).toContain('aria-label="智能体权限：自动模式"');
+  expect(autoHtml).not.toContain('data-elevated="true"');
 
   const fullHtml = renderToStaticMarkup(
     <AgentPanel
@@ -558,7 +571,7 @@ it('空作品首次聚焦，六种题材只填词并聚焦，不发送', () => {
   expect(html).toMatch(/旅行 Vlog.*口播精剪.*软件演示.*知识讲解.*更多/);
   expect(html).not.toMatch(/产品介绍|竖屏短视频|逐卡审阅|成片风格/);
   expect(html).not.toContain('风格：');
-  expect(html).toContain('智能体权限：逐项审批');
+  expect(html).toContain('智能体权限：自动模式');
   for (const { label } of DIRECTOR_STYLE_PRESETS) expect(html).not.toContain(label);
   expect(html).not.toContain('下一步建议');
   const input = area.mock.calls[0]?.[0];

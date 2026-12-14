@@ -394,6 +394,14 @@ if (!app.requestSingleInstanceLock()) {
       }
       await cleanVoiceFiles();
       if (quitting) return;
+      // 桌面端仅向创作者暴露「自动模式」与「完全访问」，启动时把缺省/旧档位统一收口到自动模式。
+      const initialConfig = config.read();
+      if (
+        initialConfig.agentPermissionMode !== 'auto' &&
+        initialConfig.agentPermissionMode !== 'full_access'
+      ) {
+        config.write({ ...initialConfig, agentPermissionMode: 'auto' });
+      }
       const host = new WorkbenchHostController({
         config,
         ...(app.isPackaged && {

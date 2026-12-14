@@ -20,6 +20,7 @@ import {
   agentCacheKey,
   IMAGE_INPUT_NOTICE,
   VideoToolSchemas,
+  type AcpAvailableCommand,
   type AgentPermissionMode,
   type AppConfig,
   type BuiltinDirectorConfig,
@@ -238,6 +239,25 @@ interface HostOptions {
   tool: (name: VideoToolName, input: unknown, signal: AbortSignal) => Promise<unknown>;
   staged: (path: string, selection: CanvasSelectionContext | undefined) => void;
 }
+function normalizeAvailableCommands(
+  raw: readonly { name: string; description?: string; input?: { hint?: string } | null }[],
+): AcpAvailableCommand[] {
+  const seen = new Set<string>();
+  const out: AcpAvailableCommand[] = [];
+  for (const item of raw) {
+    const name = item.name?.trim();
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+    const hint = item.input?.hint?.trim();
+    out.push({
+      name,
+      description: item.description?.trim() ?? '',
+      ...(hint ? { inputHint: hint } : {}),
+    });
+  }
+  return out;
+}
+
 /** 单个作品会话的生命周期。支持后台预热连接、单回合停止与会话恢复；关闭及握手失败共用回收路径。 */
 export class AcpHostManager {
   readonly interactions: AcpInteractions;
@@ -257,6 +277,7 @@ export class AcpHostManager {
   private images = false;
   private builtinCatalog?: BuiltinCatalog;
   private options: SessionConfigOption[] = [];
+  private availableCommands: AcpAvailableCommand[] = [];
   private starting?: Promise<void>;
   private closing?: Promise<void>;
   private prompting = false;
@@ -454,6 +475,14 @@ export class AcpHostManager {
       })
       .onNotification('session/update', async ({ params }) => {
         const u = params.update;
+        if (u.sessionUpdate === 'available_commands_update') {
+          const commands = normalizeAvailableCommands(u.availableCommands);
+          this.availableCommands = commands;
+          if (this.sessionId && !this.lifetime.signal.aborted) {
+            this.host.log.setAvailableCommands(commands);
+          }
+          return;
+        }
         // 回放期间可能只有配置通知。握手收齐后统一锁定模式，避免提前覆盖待恢复的模型缓存。
         if (this.isCodex && !this.sessionId && u.sessionUpdate === 'config_option_update') {
           this.options = u.configOptions;
@@ -726,6 +755,9 @@ export class AcpHostManager {
         }
       }
       this.configs(currentOptions);
+      if (this.availableCommands.length > 0) {
+        host.log.setAvailableCommands(this.availableCommands);
+      }
       host.log.connect({ status: 'ready', sessionId, agentId: agent.id });
     } catch (e) {
       const err = this.acpError(e, 'ACP 握手失败');
@@ -869,8 +901,11 @@ export class AcpHostManager {
           : undefined;
       if (resolved?.text) prompt.push({ type: 'text', text: resolved.text });
 
-      // 显式选中的导演技能直接把核心指南注入本轮，无需模型再多跑一轮 read_skill。
+      // 显式选中的导演技能与 ACP 原生技能/指令：
+      // - Linetest 导演技能直接把核心指南注入本轮；
+      // - ACP 技能/指令（前缀 `acp:`）将原生触发词（如 `$skill` 或 `/cmd`）前置到本轮消息正文。
       const skillTags: ChatSkillTag[] = [];
+      const acpInvocations: string[] = [];
       if (skills?.length) {
         const hostSkills = this.host.skills;
         const loader =
@@ -881,6 +916,16 @@ export class AcpHostManager {
         for (const rawId of skills) {
           if (seenSkills.has(rawId)) continue;
           seenSkills.add(rawId);
+          if (rawId.startsWith('acp:')) {
+            const cmdName = rawId.slice(4).trim();
+            if (!cmdName) continue;
+            const token =
+              cmdName.startsWith('$') || cmdName.startsWith('/') ? cmdName : `/${cmdName}`;
+            acpInvocations.push(token);
+            const prettyLabel = cmdName.replace(/^\$(?:app-[0-9a-f]{16,}:)?/i, '');
+            skillTags.push({ id: rawId, label: prettyLabel });
+            continue;
+          }
           try {
             const content = loader.readSkill?.(rawId);
             if (!content) continue;
@@ -895,6 +940,9 @@ export class AcpHostManager {
           } catch {
             // 未知技能静默忽略
           }
+        }
+        if (acpInvocations.length > 0 && prompt[0]?.type === 'text') {
+          prompt[0] = { type: 'text', text: `${acpInvocations.join(' ')} ${prompt[0].text}` };
         }
         if (blocks.length > 0) {
           prompt.push({
@@ -1074,7 +1122,9 @@ export class AcpHostManager {
       }
       for (const id of this.nativeWrites.keys()) this.finishNative(id);
     }
+    this.availableCommands = [];
     this.host.log.configure([]);
+    this.host.log.setAvailableCommands([]);
     this.host.log.connect(
       failure ? { status: 'failed', message: failure.message } : { status: 'disconnected' },
     );

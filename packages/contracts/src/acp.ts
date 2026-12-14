@@ -303,6 +303,14 @@ export const SessionSummarySchema = z.strictObject({
   messageCount: z.int().nonnegative(),
   agentId: IdSchema.optional(),
 });
+/** ACP 外部智能体通过 `available_commands_update` 声明的原生技能与斜杠指令。 */
+export const AcpAvailableCommandSchema = z.strictObject({
+  name: z.string().trim().min(1),
+  description: z.string().default(''),
+  inputHint: z.string().optional(),
+});
+export type AcpAvailableCommand = z.infer<typeof AcpAvailableCommandSchema>;
+
 /** 右栏保留当前连接状态、会话消息、多会话列表与可切换配置；失败原因可在空态中呈现。 */
 export const AcpSessionSchema = z.strictObject({
   connection: z.discriminatedUnion('status', [
@@ -318,6 +326,8 @@ export const AcpSessionSchema = z.strictObject({
   ]),
   messages: z.array(ChatMessageSchema),
   configOptions: z.array(SessionConfigItemSchema),
+  /** 当前已连接 ACP 智能体上报的可用技能与斜杠命令（如 Codex `$skill` / Claude `/skill`）。 */
+  availableCommands: z.array(AcpAvailableCommandSchema).optional(),
   /** 当前是否存在进行中的对话生成回合，供界面展示停止按钮并阻断并发发送。 */
   prompting: z.boolean().default(false),
   /** 当前激活的本地对话 ID。 */

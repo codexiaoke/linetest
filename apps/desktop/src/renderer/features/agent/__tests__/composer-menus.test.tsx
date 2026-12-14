@@ -7,21 +7,37 @@ import {
   ComposerPlusMenu,
   detectCommandTrigger,
   filterSkills,
+  mergeComposerSkills,
   UserMessageTags,
 } from '../ComposerMenus';
 import { fixture } from '../../../shared/testing';
 
 describe('ComposerMenus', () => {
   it('准确识别输入框中的 / 技能与 @ 引用触发位置', () => {
-    expect(detectCommandTrigger('/', 1)).toEqual({ mode: 'skill', query: '', start: 0, end: 1 });
+    expect(detectCommandTrigger('/', 1)).toEqual({
+      mode: 'skill',
+      symbol: '/',
+      query: '',
+      start: 0,
+      end: 1,
+    });
     expect(detectCommandTrigger('/vlog', 5)).toEqual({
       mode: 'skill',
+      symbol: '/',
       query: 'vlog',
       start: 0,
       end: 5,
     });
+    expect(detectCommandTrigger('$front', 6)).toEqual({
+      mode: 'skill',
+      symbol: '$',
+      query: 'front',
+      start: 0,
+      end: 6,
+    });
     expect(detectCommandTrigger('请帮我剪 @第一幕', 9)).toEqual({
       mode: 'mention',
+      symbol: '@',
       query: '第一幕',
       start: 5,
       end: 9,
@@ -30,18 +46,40 @@ describe('ComposerMenus', () => {
   });
 
   it('支持技能模糊筛选、分组渲染及附件与气泡标签渲染', () => {
-    const skills = [
-      { id: 'vlog', label: '旅行 Vlog', description: '实拍踩点剪辑', category: 'genre' as const },
-      {
-        id: 'portrait',
-        label: '9:16 竖屏重排',
-        description: '横屏转竖屏构图',
-        category: 'capability' as const,
-      },
-      { id: 'my-style', label: '我的片头', description: '自定义模板', category: 'custom' as const },
-    ];
+    const skills = mergeComposerSkills(
+      [
+        { id: 'vlog', label: '旅行 Vlog', description: '实拍踩点剪辑', category: 'genre' as const },
+        {
+          id: 'portrait',
+          label: '9:16 竖屏重排',
+          description: '横屏转竖屏构图',
+          category: 'capability' as const,
+        },
+        {
+          id: 'my-style',
+          label: '我的片头',
+          description: '自定义模板',
+          category: 'custom' as const,
+        },
+      ],
+      [
+        {
+          name: '$app-69312da8e4dc81919370cb86fd172b6c:adobe-cleanup-audio',
+          description: '音频降噪',
+        },
+        { name: '$frontend-ui-copy', description: 'UI 文案润色技能' },
+        { name: 'compact', description: '压缩会话上下文' },
+      ],
+    );
     expect(filterSkills(skills, 'vlog').map((s) => s.id)).toEqual(['vlog']);
     expect(filterSkills(skills, '竖屏').map((s) => s.id)).toEqual(['portrait']);
+    expect(filterSkills(skills, 'frontend').map((s) => s.id)).toEqual(['acp:$frontend-ui-copy']);
+    // `$` 仅列出真实 `$` 技能（排除 `/compact`），且本地技能排在 `$app-` 连接器前、App 技能去除长哈希前缀
+    const dollarSkills = filterSkills(skills, '', '$');
+    expect(dollarSkills.map((s) => s.label)).toEqual(['frontend-ui-copy', 'adobe-cleanup-audio']);
+    expect(dollarSkills[1]?.id).toBe(
+      'acp:$app-69312da8e4dc81919370cb86fd172b6c:adobe-cleanup-audio',
+    );
 
     const paletteHtml = renderToStaticMarkup(
       <ComposerCommandPalette
@@ -49,6 +87,7 @@ describe('ComposerMenus', () => {
         query=""
         skills={skills}
         selectedSkillIds={['vlog']}
+        acpAgentName="Codex"
         mentions={[]}
         activeIndex={0}
         onHoverIndex={() => {}}
@@ -56,6 +95,10 @@ describe('ComposerMenus', () => {
         onSelectMention={() => {}}
       />,
     );
+    expect(paletteHtml).toContain('Codex 技能与指令');
+    expect(paletteHtml).toContain('frontend-ui-copy');
+    expect(paletteHtml).toContain('adobe-cleanup-audio');
+    expect(paletteHtml).not.toContain('69312da8e4dc81919370cb86fd172b6c');
     expect(paletteHtml).toContain('题材风格');
     expect(paletteHtml).toContain('专项能力');
     expect(paletteHtml).toContain('我的技能');
@@ -67,7 +110,6 @@ describe('ComposerMenus', () => {
 
     const stripHtml = renderToStaticMarkup(
       <ComposerAttachmentStrip
-        skills={skills.slice(0, 1)}
         attachments={[
           {
             id: 'img-1',
@@ -89,13 +131,11 @@ describe('ComposerMenus', () => {
           { id: 'folder-1', name: '三亚素材', mediaCount: 12, docCount: 1, source: 'work' },
         ]}
         convertingId={null}
-        onRemoveSkill={() => {}}
         onRemoveAttachment={() => {}}
         onConvertImageToAsset={() => {}}
         onOpenFolderMenu={() => {}}
       />,
     );
-    expect(stripHtml).toContain('/旅行 Vlog');
     expect(stripHtml).toContain('参考风格.png');
     expect(stripHtml).toContain('转为素材');
     expect(stripHtml).toContain('产品介绍.md');
@@ -123,7 +163,7 @@ describe('ComposerMenus', () => {
         attachments={[{ kind: 'document', name: '脚本.md', bytes: 512 }]}
       />,
     );
-    expect(tagsHtml).toContain('/旅行 Vlog');
+    expect(tagsHtml).toContain('旅行 Vlog');
     expect(tagsHtml).toContain('脚本.md');
   });
 });

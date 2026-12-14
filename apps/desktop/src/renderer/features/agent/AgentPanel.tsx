@@ -1,6 +1,6 @@
 import { Link } from 'react-router';
 import { BUILTIN_DISCLOSURE } from './BuiltinDirectorSettings';
-import { Button, Icon, TextArea } from '../../shared/ui';
+import { Button, Icon } from '../../shared/ui';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { useDirectorComposer } from './useDirectorComposer';
 import { VoiceButton, VoiceStatus, VoiceNoteChip } from './VoiceInput';
@@ -11,7 +11,6 @@ import {
   MAX_PROMPT_REFERENCES,
   MAX_PROMPT_SKILLS,
   type CanvasSelectionContext,
-  type DirectorSkillSummary,
   type PromptAttachment,
   type PromptReference,
   type VoiceNoteTarget,
@@ -62,13 +61,15 @@ import {
   ComposerCommandPalette,
   ComposerDropOverlay,
   ComposerPlusMenu,
-  detectCommandTrigger,
   filterSkills,
+  mergeComposerSkills,
   UserMessageTags,
   type ComposerCommandTrigger,
+  type ComposerSkillItem,
   type DraftAttachment,
   type MentionOption,
 } from './ComposerMenus';
+import { InlineSkillInput, type InlineSkillInputHandle } from './InlineSkillInput';
 
 import s from './AgentPanel.module.css';
 import cards from './ChatCards.module.css';
@@ -225,7 +226,8 @@ function ConversationPanel({
     [sending, setSending] = useState(false);
   const submittingRef = useRef(false);
   const [batchAccepting, setBatchAccepting] = useState(false);
-  const composerInput = useRef<HTMLTextAreaElement>(null);
+  const composerInput = useRef<InlineSkillInputHandle>(null);
+  const composerForm = useRef<HTMLFormElement>(null);
   const permissionButton = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null),
     timelineRef = useRef<HTMLDivElement>(null),
@@ -255,20 +257,19 @@ function ConversationPanel({
     } = snapshot.session,
     view = snapshot.view;
   const availableSkills = useMemo(
-    () => snapshot.skillsState?.availableSkills ?? [],
-    [snapshot.skillsState?.availableSkills],
+    () =>
+      mergeComposerSkills(
+        snapshot.skillsState?.availableSkills ?? [],
+        snapshot.session.availableCommands,
+      ),
+    [snapshot.skillsState?.availableSkills, snapshot.session.availableCommands],
   );
   const authorizedFolders = snapshot.authorizedFolders ?? [];
-  const selectedSkillItems = useMemo(
-    () =>
-      selectedSkillIds
-        .map((id) => availableSkills.find((s) => s.id === id))
-        .filter((s): s is DirectorSkillSummary => Boolean(s)),
-    [selectedSkillIds, availableSkills],
-  );
   const filteredSkills = useMemo(
     () =>
-      commandTrigger?.mode === 'skill' ? filterSkills(availableSkills, commandTrigger.query) : [],
+      commandTrigger?.mode === 'skill'
+        ? filterSkills(availableSkills, commandTrigger.query, commandTrigger.symbol)
+        : [],
     [availableSkills, commandTrigger],
   );
   const filteredMentions = useMemo(
@@ -307,14 +308,6 @@ function ConversationPanel({
     const timer = window.setTimeout(() => setComposerNotice(null), 3600);
     return () => window.clearTimeout(timer);
   }, [composerNotice]);
-
-  // 输入框随字数平滑自适应高度（44px–160px）
-  useEffect(() => {
-    const el = composerInput.current;
-    if (!el?.style) return;
-    el.style.height = 'auto';
-    el.style.height = `${Math.min(160, Math.max(44, el.scrollHeight))}px`;
-  }, [draft]);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -405,13 +398,14 @@ function ConversationPanel({
     }
   }, [messages, busy]);
 
-  // 仅在流式生成期间监听内容高度变化并自动锁底；空闲浏览时展开折叠项不强行拉底，确保面板自然向下展开。
+  // 流式输出期间或仅视口高度变化（如添加附件/调整栏宽）时保持锁底；空闲浏览时展开折叠项不强行拉底，确保面板自然向下展开。
   useEffect(() => {
     const el = list.current;
     const content = timelineRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (follow.current && busyRef.current) {
+    const observer = new ResizeObserver((entries) => {
+      const contentResized = Boolean(content && entries.some((entry) => entry.target === content));
+      if (follow.current && (busyRef.current || !contentResized)) {
         programmaticScroll.current = true;
         el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
         lastScrollTop.current = el.scrollTop;
@@ -448,7 +442,10 @@ function ConversationPanel({
   useLayoutEffect(
     () => () => {
       // 切换时清理同一轮的语音文字与位置、技能与临时附件，纯手打草稿仍按原有逻辑保留。
-      if (hasVoiceDraft.current) setDraft('');
+      if (hasVoiceDraft.current) {
+        composerInput.current?.clear();
+        setDraft('');
+      }
       hasVoiceDraft.current = false;
       setVoiceNote(undefined);
       setSelectedSkillIds([]);
@@ -496,7 +493,7 @@ function ConversationPanel({
   const tooMany = (composer?.references.length ?? 0) + (voiceNote ? 1 : 0) > MAX_PROMPT_REFERENCES;
   const workPlaceholder = busy
     ? '导演在工作，可以先写下一句…'
-    : '描述想做的视频，输入 / 选技能，@ 引用，或拖入素材…';
+    : '描述想做的视频，/ 选技能，@ 引用，或拖入素材…';
   const hasDraftPayload = Boolean(
     draft.trim() || attachments.length > 0 || selectedSkillIds.length > 0,
   );
@@ -569,40 +566,67 @@ function ConversationPanel({
   );
 
   const handleSelectSkill = useCallback(
-    (skill: DirectorSkillSummary) => {
-      setSelectedSkillIds((prev) => {
-        if (prev.includes(skill.id)) return prev.filter((id) => id !== skill.id);
-        if (prev.length >= MAX_PROMPT_SKILLS) {
-          setComposerNotice(`单轮最多指定 ${MAX_PROMPT_SKILLS} 个技能`);
-          return prev;
-        }
-        return [...prev, skill.id];
-      });
-      if (commandTrigger) {
-        const before = draft.slice(0, commandTrigger.start);
-        const after = draft.slice(commandTrigger.end);
-        const nextDraft = (before + after).replace(/^\s+/, '');
-        setDraft(nextDraft);
+    (skill: ComposerSkillItem) => {
+      if (!selectedSkillIds.includes(skill.id) && selectedSkillIds.length >= MAX_PROMPT_SKILLS) {
+        setComposerNotice(`单轮最多指定 ${MAX_PROMPT_SKILLS} 个技能`);
         setCommandTrigger(null);
+        composerInput.current?.focus();
+        return;
       }
-      composerInput.current?.focus();
+      const replaceChars = commandTrigger ? commandTrigger.end - commandTrigger.start : 0;
+      setCommandTrigger(null);
+      composerInput.current?.insertSkill(skill, replaceChars);
     },
-    [commandTrigger, draft],
+    [commandTrigger, selectedSkillIds],
   );
 
   const handleSelectMention = useCallback(
     (mention: MentionOption) => {
       composer?.api.addReference(mention.ref);
-      if (commandTrigger) {
-        const before = draft.slice(0, commandTrigger.start);
-        const after = draft.slice(commandTrigger.end);
-        setDraft((before + after).replace(/^\s+/, ''));
-        setCommandTrigger(null);
+      const replaceChars = commandTrigger ? commandTrigger.end - commandTrigger.start : 0;
+      setCommandTrigger(null);
+      if (replaceChars > 0) {
+        composerInput.current?.replaceBeforeCaret(replaceChars, '');
+      } else {
+        composerInput.current?.focus();
       }
-      composerInput.current?.focus();
     },
-    [composer, commandTrigger, draft],
+    [composer, commandTrigger],
   );
+
+  const handlePasteImages = useCallback((imageFiles: readonly File[]) => {
+    void (async () => {
+      for (const file of imageFiles) {
+        try {
+          const encoded = await encodePastedImage(file);
+          setAttachments((prev) => {
+            if (prev.length >= MAX_PROMPT_ATTACHMENTS) {
+              setComposerNotice(`单轮最多附带 ${MAX_PROMPT_ATTACHMENTS} 个文件或参考图`);
+              return prev;
+            }
+            const ext = encoded.mimeType === 'image/jpeg' ? '.jpg' : '.png';
+            const name =
+              file.name && file.name !== 'image.png'
+                ? file.name
+                : `参考截图-${prev.filter((a) => a.kind === 'image').length + 1}${ext}`;
+            return [
+              ...prev,
+              {
+                id: `img:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
+                kind: 'image',
+                name,
+                mimeType: encoded.mimeType,
+                data: encoded.data,
+                previewUrl: encoded.previewUrl,
+              },
+            ];
+          });
+        } catch (err) {
+          setComposerNotice(userError(err, '无法读取粘贴的图片'));
+        }
+      }
+    })();
+  }, []);
 
   const handleConvertImageToAsset = useCallback(
     async (att: Extract<DraftAttachment, { kind: 'image' }>) => {
@@ -633,17 +657,10 @@ function ConversationPanel({
   const openTriggerFromPlus = useCallback(
     (mode: 'skill' | 'mention') => {
       setPlusOpen(false);
-      const symbol = mode === 'skill' ? '/' : '@';
-      const next = draft && !/\s$/.test(draft) ? `${draft} ${symbol}` : `${draft}${symbol}`;
-      setDraft(next);
-      setCommandTrigger({ mode, query: '', start: next.length - 1, end: next.length });
+      const symbol: '/' | '@' = mode === 'skill' ? '/' : '@';
+      const prefix = draft && !/\s$/.test(draft) ? ` ${symbol}` : symbol;
       setPaletteIndex(0);
-      window.requestAnimationFrame(() => {
-        const el = composerInput.current;
-        if (!el) return;
-        el.focus();
-        el.setSelectionRange(next.length, next.length);
-      });
+      composerInput.current?.replaceBeforeCaret(0, prefix);
     },
     [draft],
   );
@@ -696,6 +713,7 @@ function ConversationPanel({
       const references = fromDraft ? composer?.references : assets;
       if (fromDraft) {
         hasVoiceDraft.current = false;
+        composerInput.current?.clear();
         setDraft('');
         setVoiceNote(undefined);
         setSelectedSkillIds([]);
@@ -717,11 +735,22 @@ function ConversationPanel({
         ...(wireAttachments.length ? { attachments: wireAttachments } : {}),
       });
       if (!sent && fromDraft && (await promptWasRejected(snapshot, voiceDraft))) {
-        if (!composerInput.current?.value) hasVoiceDraft.current = voiceDraft;
-        setDraft((current) => current || rawText);
-        if (draftSkills.length) setSelectedSkillIds(draftSkills);
+        let restored = false;
+        setDraft((current) => {
+          if (current) return current;
+          restored = true;
+          const restoreSkills = draftSkills
+            .map((id) => availableSkills.find((item) => item.id === id))
+            .filter((item): item is ComposerSkillItem => Boolean(item));
+          composerInput.current?.setDraft(rawText, restoreSkills);
+          return rawText;
+        });
+        if (restored) {
+          hasVoiceDraft.current = voiceDraft;
+          if (draftSkills.length) setSelectedSkillIds(draftSkills);
+          if (voiceNote) setVoiceNote(voiceNote);
+        }
         if (draftAttachments.length) setAttachments(draftAttachments);
-        if (voiceNote && !composerInput.current?.value) setVoiceNote(voiceNote);
       }
     } finally {
       submittingRef.current = false;
@@ -1147,13 +1176,26 @@ function ConversationPanel({
             primaryRef={permissionButton}
           />
         )}
-        <div className={s.composerShell}>
+        <div className={s.composerShell} ref={plusWrapRef}>
+          {plusOpen && (
+            <ComposerPlusMenu
+              authorizedFolders={authorizedFolders}
+              onPickFiles={() => void intakeFiles({ mode: 'files' })}
+              onPickFolder={() => void intakeFiles({ mode: 'folder' })}
+              onOpenSkills={() => openTriggerFromPlus('skill')}
+              onOpenMentions={() => openTriggerFromPlus('mention')}
+              onRemoveFolder={(folderId) => {
+                void send({ type: 'remove_authorized_folder', folderId });
+              }}
+            />
+          )}
           {commandTrigger && (
             <ComposerCommandPalette
               mode={commandTrigger.mode}
               query={commandTrigger.query}
               skills={filteredSkills}
               selectedSkillIds={selectedSkillIds}
+              acpAgentName={headerAgentName}
               mentions={filteredMentions}
               activeIndex={Math.min(paletteIndex, Math.max(0, paletteLength - 1))}
               onHoverIndex={setPaletteIndex}
@@ -1162,6 +1204,7 @@ function ConversationPanel({
             />
           )}
           <form
+            ref={composerForm}
             className={s.composerCard}
             onSubmit={(e) => {
               e.preventDefault();
@@ -1198,13 +1241,9 @@ function ConversationPanel({
             )}
 
             <ComposerAttachmentStrip
-              skills={selectedSkillItems}
               attachments={attachments}
               authorizedFolders={authorizedFolders}
               convertingId={convertingAttId}
-              onRemoveSkill={(id) =>
-                setSelectedSkillIds((prev) => prev.filter((item) => item !== id))
-              }
               onRemoveAttachment={(id) =>
                 setAttachments((prev) => prev.filter((item) => item.id !== id))
               }
@@ -1247,69 +1286,24 @@ function ConversationPanel({
             {tooMany && (
               <span role="alert">每次最多引用 {MAX_PROMPT_REFERENCES} 项，请移除多余引用。</span>
             )}
-            <TextArea
+            <InlineSkillInput
               ref={composerInput}
               autoFocus={isEmptyWork}
-              className={s.composerInput}
-              aria-label="智能体指令"
+              ariaLabel="智能体指令"
               placeholder={view.status === 'empty' ? '打开或新建作品后即可提问…' : workPlaceholder}
               value={draft}
               disabled={view.status === 'empty'}
-              onChange={(e) => {
-                const value = e.target.value;
-                const caret = e.target.selectionStart ?? value.length;
-                setDraft(value);
-                const trigger = detectCommandTrigger(value, caret);
+              onChange={({ text, skillIds, trigger }) => {
+                setDraft(text);
+                setSelectedSkillIds([...skillIds]);
                 setCommandTrigger(trigger);
                 setPaletteIndex(0);
-                if (!value.trim()) {
+                if (!text.trim()) {
                   hasVoiceDraft.current = false;
                   setVoiceNote(undefined);
                 }
               }}
-              onPaste={(e) => {
-                if (view.status === 'empty') return;
-                const items = Array.from(e.clipboardData?.items ?? []);
-                const imageFiles = items
-                  .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
-                  .map((item) => item.getAsFile())
-                  .filter((file): file is File => Boolean(file));
-                if (imageFiles.length === 0) return;
-                e.preventDefault();
-                void (async () => {
-                  for (const file of imageFiles) {
-                    try {
-                      const encoded = await encodePastedImage(file);
-                      setAttachments((prev) => {
-                        if (prev.length >= MAX_PROMPT_ATTACHMENTS) {
-                          setComposerNotice(
-                            `单轮最多附带 ${MAX_PROMPT_ATTACHMENTS} 个文件或参考图`,
-                          );
-                          return prev;
-                        }
-                        const ext = encoded.mimeType === 'image/jpeg' ? '.jpg' : '.png';
-                        const name =
-                          file.name && file.name !== 'image.png'
-                            ? file.name
-                            : `参考截图-${prev.filter((a) => a.kind === 'image').length + 1}${ext}`;
-                        return [
-                          ...prev,
-                          {
-                            id: `img:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
-                            kind: 'image',
-                            name,
-                            mimeType: encoded.mimeType,
-                            data: encoded.data,
-                            previewUrl: encoded.previewUrl,
-                          },
-                        ];
-                      });
-                    } catch (err) {
-                      setComposerNotice(userError(err, '无法读取粘贴的图片'));
-                    }
-                  }
-                })();
-              }}
+              onPasteImages={handlePasteImages}
               onKeyUp={(e) => {
                 if (e.key === ' ') voice.release('keyboard');
               }}
@@ -1353,20 +1347,20 @@ function ConversationPanel({
                   setCommandTrigger(null);
                   return;
                 }
-                if (!e.currentTarget.value && !capturing) voice.keyDown(e);
+                if (composerInput.current?.isEmpty() && !capturing) voice.keyDown(e);
                 if (
                   (e.key === 'Enter' && !e.shiftKey) ||
                   ((e.ctrlKey || e.metaKey) && e.key === 'Enter')
                 ) {
                   e.preventDefault();
-                  if (!busy) e.currentTarget.form?.requestSubmit();
+                  if (!busy) composerForm.current?.requestSubmit();
                 }
               }}
             />
 
             <VoiceStatus voice={voice} />
             <div className={s.composerFooter}>
-              <div className={s.footerLeft} ref={plusWrapRef}>
+              <div className={s.footerLeft}>
                 <Button
                   type="button"
                   iconOnly
@@ -1383,18 +1377,6 @@ function ConversationPanel({
                 >
                   <Icon icon={PlusSignIcon} size={14} />
                 </Button>
-                {plusOpen && (
-                  <ComposerPlusMenu
-                    authorizedFolders={authorizedFolders}
-                    onPickFiles={() => void intakeFiles({ mode: 'files' })}
-                    onPickFolder={() => void intakeFiles({ mode: 'folder' })}
-                    onOpenSkills={() => openTriggerFromPlus('skill')}
-                    onOpenMentions={() => openTriggerFromPlus('mention')}
-                    onRemoveFolder={(folderId) => {
-                      void send({ type: 'remove_authorized_folder', folderId });
-                    }}
-                  />
-                )}
                 <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
               </div>
               <div className={s.footerActions}>

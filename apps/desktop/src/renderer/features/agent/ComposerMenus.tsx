@@ -1,6 +1,7 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   Cancel01Icon,
+  CubeIcon,
   Delete02Icon,
   Film02Icon,
   Folder01Icon,
@@ -8,12 +9,13 @@ import {
   Message01Icon,
   Note01Icon,
   PlusSignIcon,
-  SparklesIcon,
   Tick02Icon,
   TimelineIcon,
 } from '@hugeicons/core-free-icons';
 import {
   TICKS_PER_SECOND,
+  isHostAsset,
+  type AcpAvailableCommand,
   type AuthorizedFolderSummary,
   type ChatAttachmentTag,
   type ChatSkillTag,
@@ -33,10 +35,19 @@ export type DraftAttachment = PromptAttachment & {
 
 export interface ComposerCommandTrigger {
   readonly mode: 'skill' | 'mention';
+  readonly symbol: '/' | '$' | '@';
   readonly query: string;
   readonly start: number;
   readonly end: number;
 }
+
+export type ComposerSkillItem = {
+  readonly id: string;
+  readonly label: string;
+  readonly slug: string;
+  readonly description: string;
+  readonly category: 'genre' | 'capability' | 'custom' | 'acp';
+};
 
 export interface MentionOption {
   readonly key: string;
@@ -46,11 +57,61 @@ export interface MentionOption {
   readonly ref: DraftReference;
 }
 
-const SKILL_CATEGORY_LABELS: Record<DirectorSkillSummary['category'], string> = {
+const SKILL_CATEGORY_LABELS: Record<ComposerSkillItem['category'], string> = {
   genre: '题材风格',
   capability: '专项能力',
   custom: '我的技能',
+  acp: '当前智能体技能与指令',
 };
+
+const APP_CONNECTOR_PREFIX = /^\$app-[0-9a-f]{16,}:/i;
+
+/** 合并 Linetest 内置/自定义导演技能与当前 ACP 通道上报的原生技能和斜杠指令。 */
+export function mergeComposerSkills(
+  directorSkills: readonly DirectorSkillSummary[],
+  acpCommands: readonly AcpAvailableCommand[] | undefined,
+): ComposerSkillItem[] {
+  const items: ComposerSkillItem[] = directorSkills.map((s) => ({
+    id: s.id,
+    label: s.label,
+    slug: `/${s.id}`,
+    description: s.description,
+    category: s.category,
+  }));
+  if (acpCommands?.length) {
+    const rank = (name: string) => {
+      if (APP_CONNECTOR_PREFIX.test(name)) return 2;
+      if (name.startsWith('$')) return 0;
+      return 1;
+    };
+    const sorted = [...acpCommands].sort(
+      (a, b) => rank(a.name) - rank(b.name) || a.name.localeCompare(b.name),
+    );
+    for (const cmd of sorted) {
+      const isAppConnector = APP_CONNECTOR_PREFIX.test(cmd.name);
+      const isDollarSkill = cmd.name.startsWith('$');
+      const displayLabel = isAppConnector
+        ? cmd.name.replace(APP_CONNECTOR_PREFIX, '')
+        : isDollarSkill
+          ? cmd.name.slice(1)
+          : cmd.name;
+      const slug = isAppConnector
+        ? 'App'
+        : isDollarSkill || cmd.name.startsWith('/')
+          ? cmd.name
+          : `/${cmd.name}`;
+      items.push({
+        id: `acp:${cmd.name}`,
+        label: displayLabel,
+        slug,
+        description:
+          cmd.description || (cmd.inputHint ? `参数：${cmd.inputHint}` : '智能体原生技能/指令'),
+        category: 'acp',
+      });
+    }
+  }
+  return items;
+}
 
 function formatFileBytes(bytes: number | undefined): string {
   if (bytes === undefined) return '';
@@ -59,16 +120,17 @@ function formatFileBytes(bytes: number | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-/** 从输入框当前文本与光标位置检测是否处于 `/`（技能）或 `@`（引用）触发态。 */
+/** 从输入框当前文本与光标位置检测是否处于 `/` / `$`（技能）或 `@`（引用）触发态。 */
 export function detectCommandTrigger(text: string, caret: number): ComposerCommandTrigger | null {
   const before = text.slice(0, caret);
-  const match = /(^|[\s\n])([/@])([^\s/@\n]*)$/.exec(before);
+  const match = /(^|[\s\n])([/@$])([^\s/@$\n]*)$/.exec(before);
   if (!match) return null;
-  const symbol = match[2];
+  const symbol = match[2] as '/' | '$' | '@';
   const query = match[3] ?? '';
   const start = caret - query.length - 1;
   return {
-    mode: symbol === '/' ? 'skill' : 'mention',
+    mode: symbol === '@' ? 'mention' : 'skill',
+    symbol,
     query,
     start,
     end: caret,
@@ -76,15 +138,21 @@ export function detectCommandTrigger(text: string, caret: number): ComposerComma
 }
 
 export function filterSkills(
-  skills: readonly DirectorSkillSummary[],
+  skills: readonly ComposerSkillItem[],
   query: string,
-): DirectorSkillSummary[] {
+  symbol: '/' | '$' | '@' = '/',
+): ComposerSkillItem[] {
   const q = query.trim().toLowerCase();
-  if (!q) return [...skills];
-  return skills.filter(
+  const base =
+    symbol === '$'
+      ? skills.filter((s) => s.category === 'acp' && s.id.startsWith('acp:$'))
+      : skills;
+  if (!q) return [...base];
+  return base.filter(
     (s) =>
       s.label.toLowerCase().includes(q) ||
       s.id.toLowerCase().includes(q) ||
+      s.slug.toLowerCase().includes(q) ||
       s.description.toLowerCase().includes(q),
   );
 }
@@ -95,35 +163,23 @@ export function buildMentionOptions(
 ): MentionOption[] {
   if (view.status === 'empty') return [];
   const q = query.trim().toLowerCase();
-  const options: MentionOption[] = [];
-
-  for (const asset of view.work.assets) {
-    if (asset.kind !== 'video' && asset.kind !== 'image' && asset.kind !== 'audio') continue;
-    const name = asset.location.path.split(/[\\/]/).at(-1) || '未命名素材';
-    const kindLabel =
-      asset.kind === 'video' ? '视频素材' : asset.kind === 'image' ? '图片素材' : '音频素材';
-    const dur = asset.durationTicks !== undefined ? ` · ${reviewTime(asset.durationTicks)}` : '';
-    if (!q || name.toLowerCase().includes(q) || kindLabel.includes(q)) {
-      options.push({
-        key: `asset:${asset.id}`,
-        kind: 'asset',
-        title: name,
-        subtitle: `${kindLabel}${dur}`,
-        ref: { kind: 'asset', assetId: asset.id, label: name },
-      });
-    }
-  }
+  const clipOptions: MentionOption[] = [];
+  const assetOptions: MentionOption[] = [];
+  const noteOptions: MentionOption[] = [];
 
   const timingByClip = new Map(view.timeline.clips.map((t) => [t.clipId, t]));
   for (const track of view.work.tracks) {
+    // 优先展示画面与叠加片段，过滤无标题的零碎音效/配音块以免淹没主画
+    const isVisualTrack = track.kind === 'main' || track.kind === 'overlay';
     for (const clip of track.clips) {
+      const title = clip.title || '未命名片段';
+      if (!isVisualTrack && !q) continue;
       const timing = timingByClip.get(clip.id);
       const rangeText = timing
         ? `${reviewTime(timing.range.startTick)}–${reviewTime(timing.range.endTick)}`
         : '';
-      const title = clip.title || '未命名片段';
       if (!q || title.toLowerCase().includes(q) || track.title.toLowerCase().includes(q)) {
-        options.push({
+        clipOptions.push({
           key: `clip:${clip.id}`,
           kind: 'clip',
           title,
@@ -134,11 +190,30 @@ export function buildMentionOptions(
     }
   }
 
+  for (const asset of view.work.assets) {
+    if (asset.kind !== 'video' && asset.kind !== 'image' && asset.kind !== 'audio') continue;
+    // 排除宿主自动合成的 tts-* / bgm-* / sfx-*，避免内部临时音轨淹没用户素材
+    if (isHostAsset(asset)) continue;
+    const name = asset.location.path.split(/[\\/]/).at(-1) || '未命名素材';
+    const kindLabel =
+      asset.kind === 'video' ? '视频素材' : asset.kind === 'image' ? '图片素材' : '音频素材';
+    const dur = asset.durationTicks !== undefined ? ` · ${reviewTime(asset.durationTicks)}` : '';
+    if (!q || name.toLowerCase().includes(q) || kindLabel.includes(q)) {
+      assetOptions.push({
+        key: `asset:${asset.id}`,
+        kind: 'asset',
+        title: name,
+        subtitle: `${kindLabel}${dur}`,
+        ref: { kind: 'asset', assetId: asset.id, label: name },
+      });
+    }
+  }
+
   for (const note of view.work.annotations) {
     if (note.status !== 'open') continue;
     const sec = `${(note.atTick / TICKS_PER_SECOND).toFixed(1)}s`;
     if (!q || note.text.toLowerCase().includes(q)) {
-      options.push({
+      noteOptions.push({
         key: `annotation:${note.id}`,
         kind: 'annotation',
         title: note.text,
@@ -148,7 +223,7 @@ export function buildMentionOptions(
     }
   }
 
-  return options.slice(0, 20);
+  return [...clipOptions, ...assetOptions, ...noteOptions].slice(0, 24);
 }
 
 /** 底部 `+` 按钮弹出的精简添加与授权目录管理菜单。 */
@@ -195,11 +270,11 @@ export function ComposerPlusMenu({
       <div className={c.menuGroup}>
         <button type="button" role="menuitem" className={c.menuItem} onClick={onOpenSkills}>
           <span className={c.menuIcon} aria-hidden="true">
-            <Icon icon={SparklesIcon} size={14} />
+            <Icon icon={CubeIcon} size={14} />
           </span>
           <span className={c.menuCopy}>
             <span className={c.menuTitle}>选择创作技能</span>
-            <span className={c.menuDesc}>指定题材流程、包装或自定义技能</span>
+            <span className={c.menuDesc}>指定题材流程、包装或智能体技能</span>
           </span>
           <kbd className={c.kbd}>/</kbd>
         </button>
@@ -269,6 +344,7 @@ export function ComposerCommandPalette({
   query,
   skills,
   selectedSkillIds,
+  acpAgentName,
   mentions,
   activeIndex,
   onHoverIndex,
@@ -277,21 +353,27 @@ export function ComposerCommandPalette({
 }: {
   mode: 'skill' | 'mention';
   query: string;
-  skills: readonly DirectorSkillSummary[];
+  skills: readonly ComposerSkillItem[];
   selectedSkillIds: readonly string[];
+  acpAgentName?: string | undefined;
   mentions: readonly MentionOption[];
   activeIndex: number;
   onHoverIndex: (index: number) => void;
-  onSelectSkill: (skill: DirectorSkillSummary) => void;
+  onSelectSkill: (skill: ComposerSkillItem) => void;
   onSelectMention: (mention: MentionOption) => void;
 }) {
   const selectedSet = useMemo(() => new Set(selectedSkillIds), [selectedSkillIds]);
+  const listRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const active = listRef.current?.querySelector<HTMLElement>('[data-active="true"]');
+    active?.scrollIntoView?.({ block: 'nearest' });
+  }, [activeIndex, mode, query]);
 
   if (mode === 'skill') {
     let runningIndex = -1;
-    const grouped: { category: DirectorSkillSummary['category']; items: DirectorSkillSummary[] }[] =
-      [];
-    for (const category of ['genre', 'capability', 'custom'] as const) {
+    const grouped: { category: ComposerSkillItem['category']; items: ComposerSkillItem[] }[] = [];
+    for (const category of ['genre', 'capability', 'custom', 'acp'] as const) {
       const items = skills.filter((s) => s.category === category);
       if (items.length > 0) grouped.push({ category, items });
     }
@@ -299,23 +381,29 @@ export function ComposerCommandPalette({
     return (
       <div className={c.commandPalette} role="listbox" aria-label="选择创作技能">
         <div className={c.paletteHead}>
-          <span>创作技能</span>
+          <span>创作技能与指令</span>
           <span className={c.paletteHint}>
             {query ? `搜索「${query}」` : '↑↓ 选择 · Enter 确认'}
           </span>
         </div>
-        <div className={c.paletteList}>
+        <div ref={listRef} className={c.paletteList}>
           {grouped.length === 0 ? (
             <div className={c.paletteEmpty}>没有匹配的技能</div>
           ) : (
             grouped.map((group) => (
               <div key={group.category} className={c.paletteGroup}>
-                <div className={c.paletteGroupLabel}>{SKILL_CATEGORY_LABELS[group.category]}</div>
+                <div className={c.paletteGroupLabel}>
+                  {group.category === 'acp' && acpAgentName
+                    ? `${acpAgentName} 技能与指令`
+                    : SKILL_CATEGORY_LABELS[group.category]}
+                </div>
                 {group.items.map((skill) => {
                   runningIndex += 1;
                   const idx = runningIndex;
                   const highlighted = idx === activeIndex;
                   const chosen = selectedSet.has(skill.id);
+                  const showSlug =
+                    skill.slug !== `$${skill.label}` && skill.slug !== `/${skill.label}`;
                   return (
                     <button
                       key={skill.id}
@@ -324,6 +412,7 @@ export function ComposerCommandPalette({
                       aria-selected={highlighted}
                       className={c.paletteOption}
                       data-active={highlighted || undefined}
+                      data-kind="skill"
                       onMouseEnter={() => onHoverIndex(idx)}
                       onMouseDown={(e) => {
                         e.preventDefault();
@@ -331,12 +420,12 @@ export function ComposerCommandPalette({
                       }}
                     >
                       <span className={c.paletteOptionIcon} aria-hidden="true">
-                        <Icon icon={SparklesIcon} size={13} />
+                        <Icon icon={CubeIcon} size={13} />
                       </span>
                       <span className={c.paletteOptionBody}>
                         <span className={c.paletteOptionTop}>
                           <span className={c.paletteOptionTitle}>{skill.label}</span>
-                          <span className={c.paletteOptionSlug}>/{skill.id}</span>
+                          {showSlug && <span className={c.paletteOptionSlug}>{skill.slug}</span>}
                         </span>
                         <span className={c.paletteOptionDesc}>{skill.description}</span>
                       </span>
@@ -356,93 +445,93 @@ export function ComposerCommandPalette({
     );
   }
 
+  const MENTION_GROUP_LABELS: Record<MentionOption['kind'], string> = {
+    clip: '画面片段',
+    asset: '作品素材',
+    annotation: '待处理批注',
+  };
+  let mentionIndex = -1;
+  const mentionGroups: { kind: MentionOption['kind']; items: MentionOption[] }[] = [];
+  for (const kind of ['clip', 'asset', 'annotation'] as const) {
+    const items = mentions.filter((m) => m.kind === kind);
+    if (items.length > 0) mentionGroups.push({ kind, items });
+  }
+
   return (
     <div className={c.commandPalette} role="listbox" aria-label="引用作品内容">
       <div className={c.paletteHead}>
         <span>引用作品内容</span>
         <span className={c.paletteHint}>{query ? `搜索「${query}」` : '↑↓ 选择 · Enter 确认'}</span>
       </div>
-      <div className={c.paletteList}>
-        {mentions.length === 0 ? (
+      <div ref={listRef} className={c.paletteList}>
+        {mentionGroups.length === 0 ? (
           <div className={c.paletteEmpty}>当前作品还没有可引用的素材或片段</div>
         ) : (
-          mentions.map((item, idx) => {
-            const highlighted = idx === activeIndex;
-            const icon =
-              item.kind === 'asset'
-                ? Film02Icon
-                : item.kind === 'clip'
-                  ? TimelineIcon
-                  : Message01Icon;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                role="option"
-                aria-selected={highlighted}
-                className={c.paletteOption}
-                data-active={highlighted || undefined}
-                onMouseEnter={() => onHoverIndex(idx)}
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  onSelectMention(item);
-                }}
-              >
-                <span className={c.paletteOptionIcon} aria-hidden="true">
-                  <Icon icon={icon} size={13} />
-                </span>
-                <span className={c.paletteOptionBody}>
-                  <span className={c.paletteOptionTitle}>{item.title}</span>
-                  <span className={c.paletteOptionDesc}>{item.subtitle}</span>
-                </span>
-              </button>
-            );
-          })
+          mentionGroups.map((group) => (
+            <div key={group.kind} className={c.paletteGroup}>
+              <div className={c.paletteGroupLabel}>{MENTION_GROUP_LABELS[group.kind]}</div>
+              {group.items.map((item) => {
+                mentionIndex += 1;
+                const idx = mentionIndex;
+                const highlighted = idx === activeIndex;
+                const icon =
+                  item.kind === 'asset'
+                    ? Film02Icon
+                    : item.kind === 'clip'
+                      ? TimelineIcon
+                      : Message01Icon;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    role="option"
+                    aria-selected={highlighted}
+                    className={c.paletteOption}
+                    data-active={highlighted || undefined}
+                    onMouseEnter={() => onHoverIndex(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      onSelectMention(item);
+                    }}
+                  >
+                    <span className={c.paletteOptionIcon} aria-hidden="true">
+                      <Icon icon={icon} size={13} />
+                    </span>
+                    <span className={c.paletteOptionBody}>
+                      <span className={c.paletteOptionTitle}>{item.title}</span>
+                      <span className={c.paletteOptionDesc}>{item.subtitle}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ))
         )}
       </div>
     </div>
   );
 }
 
-/** 输入框顶部的统一附件条：已选技能、参考图（支持一键转正式素材）、参考文稿与已授权目录。 */
+/** 输入框顶部的轻量附件条：参考图（支持一键转正式素材）、参考文稿与已授权目录（技能以内联令牌嵌入输入框正文）。 */
 export function ComposerAttachmentStrip({
-  skills,
   attachments,
   authorizedFolders,
   convertingId,
-  onRemoveSkill,
   onRemoveAttachment,
   onConvertImageToAsset,
   onOpenFolderMenu,
 }: {
-  skills: readonly DirectorSkillSummary[];
   attachments: readonly DraftAttachment[];
   authorizedFolders: readonly AuthorizedFolderSummary[];
   convertingId: string | null;
-  onRemoveSkill: (id: string) => void;
   onRemoveAttachment: (id: string) => void;
   onConvertImageToAsset: (att: Extract<DraftAttachment, { kind: 'image' }>) => void;
   onOpenFolderMenu: () => void;
 }) {
-  if (!skills.length && !attachments.length && !authorizedFolders.length) return null;
+  if (!attachments.length && !authorizedFolders.length) return null;
 
   return (
-    <div className={c.strip} aria-label="已附带的技能、文件与授权目录">
-      {skills.map((skill) => (
-        <span key={`skill:${skill.id}`} className={c.skillChip} title={skill.description}>
-          <Icon icon={SparklesIcon} size={12} />
-          <span className={c.chipText}>/{skill.label}</span>
-          <button
-            type="button"
-            className={c.chipClose}
-            aria-label={`移除技能 ${skill.label}`}
-            onClick={() => onRemoveSkill(skill.id)}
-          >
-            <Icon icon={Cancel01Icon} size={11} />
-          </button>
-        </span>
-      ))}
-
+    <div className={c.strip} aria-label="已附带的文件与授权目录">
       {attachments.map((att) =>
         att.kind === 'image' ? (
           <div key={att.id} className={c.imageChip} title={`${att.name} · 仅作视觉参考`}>
@@ -507,7 +596,7 @@ export function ComposerAttachmentStrip({
   );
 }
 
-/** 历史用户气泡内展示已发送的 `/技能` 与 `参考图 / 文稿` 轻量标记。 */
+/** 历史用户气泡内展示已发送的技能（内联紫罗兰立方体样式）与 `参考图 / 文稿` 轻量标记。 */
 export function UserMessageTags({
   skills,
   attachments,
@@ -519,8 +608,9 @@ export function UserMessageTags({
   return (
     <div className={c.bubbleTags}>
       {skills?.map((skill) => (
-        <span key={`s:${skill.id}`} className={c.bubbleSkillTag}>
-          <Icon icon={SparklesIcon} size={11} />/{skill.label}
+        <span key={`s:${skill.id}`} className={c.bubbleSkillToken}>
+          <Icon icon={CubeIcon} size={13} />
+          <span>{skill.label}</span>
         </span>
       ))}
       {attachments?.map((att, idx) => (

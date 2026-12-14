@@ -451,6 +451,11 @@ export class SessionLog {
     this.changed();
   }
 
+  setAvailableCommands(commands: AcpSession['availableCommands']) {
+    this.state.availableCommands = commands && commands.length > 0 ? commands : undefined;
+    this.changed();
+  }
+
   setPrompting(prompting: boolean) {
     if (this.state.prompting === prompting) return;
     this.state.prompting = prompting;

@@ -1,0 +1,72 @@
+/* 内联技能输入框：技能以无边框紫色立方体令牌嵌入文本流，光标紧随其后自然续写 */
+
+.wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.editor {
+  width: 100%;
+  min-height: 52px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 2px 2px 4px;
+  font: inherit;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ui-text);
+  caret-color: var(--ui-text);
+  white-space: pre-wrap;
+  word-break: break-word;
+  outline: none;
+  cursor: text;
+}
+
+.editor[data-disabled='true'] {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.placeholder {
+  position: absolute;
+  inset: 2px 2px auto 2px;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ui-muted);
+  opacity: 0.72;
+  pointer-events: none;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 内联技能令牌（无底框、无边框、无 ×，紫罗兰立方体图标 + 技能名直接嵌入句子） */
+.skillToken {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline-end: 5px;
+  vertical-align: -2px;
+  color: var(--ui-skill);
+  font-weight: 520;
+  line-height: 1.35;
+  border-radius: 4px;
+  padding-inline: 1px;
+  user-select: all;
+  cursor: default;
+  transition: background-color 0.12s ease;
+}
+
+.skillToken:hover {
+  background: color-mix(in srgb, var(--ui-skill) 12%, transparent);
+}
+
+.skillTokenIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
+}

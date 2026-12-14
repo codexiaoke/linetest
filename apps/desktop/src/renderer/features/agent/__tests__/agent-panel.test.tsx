@@ -12,6 +12,7 @@ import {
 } from '@linetest/contracts';
 import { useDirectorComposer } from '../useDirectorComposer';
 import { AgentPanel } from '../AgentPanel';
+import { InlineSkillInput } from '../InlineSkillInput';
 import { DirectorStart } from '../DirectorActions';
 import { AgentSettingsView } from '../AgentSettingsView';
 import { customAgentRequest } from '../AgentChannelSelect';
@@ -564,7 +565,6 @@ it('空作品首次聚焦，六种题材只填词并聚焦，不发送', () => {
   const sender = vi.fn<Send>();
   vi.mocked(React.useState).mockImplementationOnce(() => ['', setDraft]);
   const buttons = vi.spyOn(ui, 'Button');
-  const area = vi.spyOn(ui, 'TextArea');
   const html = renderDirector(snapshot, sender);
   expect(html).toContain('会说话，就会做视频');
   expect(html.replace(/<[^>]+>/g, '')).toContain('说说你想做什么，素材在电脑里导演会请你选。');
@@ -574,7 +574,14 @@ it('空作品首次聚焦，六种题材只填词并聚焦，不发送', () => {
   expect(html).toContain('智能体权限：自动模式');
   for (const { label } of DIRECTOR_STYLE_PRESETS) expect(html).not.toContain(label);
   expect(html).not.toContain('下一步建议');
-  const input = area.mock.calls[0]?.[0];
+  const inputEl = vi
+    .mocked(jsxDEV)
+    .mock.results.map(({ value }) => value)
+    .find(
+      (item): item is React.ReactElement<React.ComponentProps<typeof InlineSkillInput>> =>
+        React.isValidElement(item) && item.type === InlineSkillInput,
+    );
+  const input = inputEl?.props;
   expect(input?.autoFocus).toBe(true);
   const focus = vi.fn();
   if (!input?.ref || typeof input.ref === 'function') throw Error('缺少输入框');
@@ -721,7 +728,6 @@ it.each(['', '已有草稿'])('图库建议展开侧栏并聚焦，按行填入�
   const setDraft = vi.fn<React.Dispatch<unknown>>();
   vi.mocked(React.useState).mockImplementationOnce(() => [draft, setDraft]);
   const sender = vi.fn<Send>();
-  const area = vi.spyOn(ui, 'TextArea');
   const effects: React.EffectCallback[] = [];
   vi.mocked(React.useLayoutEffect).mockImplementationOnce((effect) => {
     effects.push(effect);
@@ -736,7 +742,13 @@ it.each(['', '已有草稿'])('图库建议展开侧栏并聚焦，按行填入�
       frame={0}
     />,
   );
-  const ref = area.mock.calls[0]?.[0].ref;
+  const ref = vi
+    .mocked(jsxDEV)
+    .mock.results.map(({ value }) => value)
+    .find(
+      (item): item is React.ReactElement<React.ComponentProps<typeof InlineSkillInput>> =>
+        React.isValidElement(item) && item.type === InlineSkillInput,
+    )?.props.ref;
   if (!ref || typeof ref === 'function') throw Error('缺少输入框');
   const focus = vi.fn();
   Object.assign(ref, { current: { focus } });
@@ -779,7 +791,7 @@ it('结构化风格只附在发送文本前，会话中显示风格名与原文�
   expect(html).toContain('风格：清新旅行 Vlog');
   expect(html).toContain(draft);
   expect(html).not.toContain('coastal_breeze');
-  expect(html).toMatch(/<textarea[^>]*><\/textarea>/);
+  expect(html).toMatch(/role="textbox"[^>]*aria-label="智能体指令"[^>]*><\/div>/);
 });
 
 it('录屏包装快捷动作保留草稿和选区，同次绘制只发一次', async () => {
@@ -893,7 +905,7 @@ it('聚合仅统计待审卡，按会话顺序接受并在宿主拒绝时停下'
   expect(one).not.toContain('全部接受');
   expect(one).toContain('接受这张修改');
   expect(one.indexOf('接受这张修改')).toBeGreaterThan(one.lastIndexOf('</section>'));
-  expect(one.indexOf('接受这张修改')).toBeLessThan(one.indexOf('<textarea'));
+  expect(one.indexOf('接受这张修改')).toBeLessThan(one.indexOf('aria-label="智能体指令"'));
 
   const review = vi.fn<Send>().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
   const pending = [item.card, second, third];
@@ -1744,7 +1756,7 @@ it('仅最早的待答权限停在审阅条和输入框之间，点击对话行�
     />,
   );
   expect(html).toMatch(
-    /接受这张修改.*role="region" aria-label="等你确认".*导演想在你的电脑上运行：.*还有 1 个.*<textarea/s,
+    /接受这张修改.*role="region" aria-label="等你确认".*导演想在你的电脑上运行：.*还有 1 个.*aria-label="智能体指令"/s,
   );
   expect(html).not.toContain('要访问网络');
   expect(html.match(/aria-label="等你确认"/g)).toHaveLength(1);
@@ -1850,7 +1862,6 @@ it('工作时可写下一句，Enter 不提交或清空，停止按钮仍可用'
   const sender = vi.fn<Send>().mockResolvedValue(true);
   const setDraft = vi.fn();
   vi.mocked(React.useState).mockImplementationOnce(() => ['', setDraft]);
-  const area = vi.spyOn(ui, 'TextArea');
   const buttons = vi.spyOn(ui, 'Button');
   renderToStaticMarkup(
     <AgentPanel
@@ -1861,24 +1872,27 @@ it('工作时可写下一句，Enter 不提交或清空，停止按钮仍可用'
       frame={0}
     />,
   );
-  const props = area.mock.calls[0]?.[0];
+  const props = vi
+    .mocked(jsxDEV)
+    .mock.results.map(({ value }) => value)
+    .find(
+      (item): item is React.ReactElement<React.ComponentProps<typeof InlineSkillInput>> =>
+        React.isValidElement(item) && item.type === InlineSkillInput,
+    )?.props;
   expect(props?.disabled).toBe(false);
   expect(props?.placeholder).toBe('导演在工作，可以先写下一句…');
   const stop = buttons.mock.calls.find(([p]) => p['aria-label'] === '停止生成')?.[0];
   if (!props?.onChange || !props.onKeyDown || !stop?.onClick) throw Error();
-  Reflect.apply(props.onChange, undefined, [{ target: { value: '下一句' } }]);
-  const requestSubmit = vi.fn(),
-    preventDefault = vi.fn();
+  Reflect.apply(props.onChange, undefined, [{ text: '下一句', skillIds: [], trigger: null }]);
+  const preventDefault = vi.fn();
   Reflect.apply(props.onKeyDown, undefined, [
     {
       key: 'Enter',
       nativeEvent: {},
       preventDefault,
-      currentTarget: { form: { requestSubmit } },
     },
   ]);
   expect(preventDefault).toHaveBeenCalledOnce();
-  expect(requestSubmit).not.toHaveBeenCalled();
   expect(setDraft).toHaveBeenCalledExactlyOnceWith('下一句');
   expect(sender).not.toHaveBeenCalled();
   Reflect.apply(stop.onClick, undefined, []);

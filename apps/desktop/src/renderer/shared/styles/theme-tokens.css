@@ -27,6 +27,7 @@
   --ui-danger: #ff919b;
   --ui-main-track: #9bb3c8;
   --ui-overlay: #c2a5f4;
+  --ui-skill: #c084fc;
   --ui-audio: #9caffa;
   --ui-playhead: #ff7088;
   --ui-backdrop: rgba(9, 9, 11, 0.68);
@@ -62,6 +63,7 @@
   --ui-danger: #b2354a;
   --ui-main-track: #536a7d;
   --ui-overlay: #7855ab;
+  --ui-skill: #8b35b5;
   --ui-audio: #5264aa;
   --ui-playhead: #c6304a;
   --ui-backdrop: rgba(24, 24, 27, 0.35);

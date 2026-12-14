@@ -1,22 +1,89 @@
 # 高质感视觉风格库与镜头语法（2026 创意舞台配方）
 
-告别「黑底 + 发光圆圈 + 匀速淡入」的 AI 审美舒适区。下面 6 套风格全部基于确定性代码实现，可直接复制改写提交给 `propose_custom_scene`。
+告别「黑底 + 发光圆圈 + 匀速淡入」的 AI 审美舒适区，也**严禁把一条片子拼成「黑底 → 刺眼亮黄 → 白板 → 纯黑」的色板频闪**。
 
-**一条好视频不要从头到尾锁死同一种画风**：按情绪段落混搭 2–3 种材质（例如：拟真屏幕/CRT 抛出悬念 → 白板纸卡或杂志对比拆解机制 → 微距浅景深文档落证据 → 暗底爆红隐喻推高潮），让观众肉眼感受到章节切换。
+**黄金视觉铁律：整条片子先锁死「一套统一的视觉世界观（Color Bible）」**——1 套克制底色 + 1 个主强调色 + 最多 1 个辅色。优先采用 **「无限哑光编辑纸白世界（一镜到底）」**（下文配方 0）或 **「统一电影暗调世界」**，用**连续空间镜头摇移、局部聚光、材质景深与手绘笔触**来推进节奏，而不是靠换色板和罐头甩镜硬切。
+
+---
+
+## 风格 0（首选）：无限哑光编辑纸白世界（`infinite_editorial_paper` · `canvas2d` 一镜到底）
+
+参考顶级编辑科普美学（哑光暖纸白 `#f2efe8` + 细点阵 + 炭墨 `#1c1c1e` + 朱红点睛 `#d9422b` + 暖赭 `#c48b28` + 柔炭黑胶囊字幕 `subtitleStyle: 'pill'`）。把全片 4–6 个章节铺在同一张 `6400×3200` 纸桌上，用虚线路径连接，靠归一化 `cameraSequence` 一步精准落死居中、零罐头转场，并可用 `env.assets.loadImage` 把定制插画/实拍图以真实投影与 3D 图钉钉在纸面上。
+
+```ts
+const WORLD_W = 6400;
+const WORLD_H = 3200;
+
+export async function setup(env) {
+  // 可选：加载通过生图插件或素材库导入的无字主图
+  // const hero = await env.assets.loadImage('asset-hero');
+  return {};
+}
+
+export function renderFrame(ctx, state) {
+  const { ctx2d: g, clear, width: W, height: H, timeSec: t, motion } = ctx;
+  const s = W / 1920;
+  // 铁律：大世界坐标必须归一化到 [0,1] 传入 cameraSequence，且讲解停顿期 x/y 锁死绝对居中不微漂！
+  const kf = (at, wx, wy, zoom, ease) => ({
+    at,
+    x: wx / WORLD_W,
+    y: wy / WORLD_H,
+    zoom,
+    ...(ease ? { ease } : {}),
+  });
+  const camN = motion.cameraSequence(t, [
+    kf(0, 1080, 540, 1.0),
+    kf(7.5, 1080, 540, 1.0), // 停顿期绝对锁死居中，不慢蹭
+    kf(8.6, 3040, 540, 1.0, 'easeInOutCubic'), // 一步精准滑到第 2 区正中
+    kf(16.0, 3040, 540, 1.0),
+  ]);
+  const camX = camN.x * WORLD_W;
+  const camY = camN.y * WORLD_H;
+
+  clear('#f2efe8');
+  g.save();
+  g.translate(W * 0.5, H * 0.5);
+  g.scale(camN.zoom * s, camN.zoom * s);
+  g.translate(-camX, -camY);
+
+  // 世界坐标点阵（随镜头真实移动）
+  const step = 44;
+  const hw = (W / (camN.zoom * s)) * 0.56;
+  const hh = (H / (camN.zoom * s)) * 0.56;
+  g.fillStyle = 'rgba(28, 28, 30, 0.085)';
+  for (let x = Math.floor((camX - hw) / step) * step; x <= camX + hw; x += step) {
+    for (let y = Math.floor((camY - hh) / step) * step; y <= camY + hh; y += step) {
+      g.fillRect(x - 1.5, y - 1.5, 3, 3);
+    }
+  }
+
+  // 未到节拍的结论严格保持 opacity = 0（零半透明鬼影剧透）
+  const reveal = motion.springPop(t, 3.2);
+  if (reveal > 0.01) {
+    g.save();
+    g.globalAlpha = Math.min(1, reveal * 1.6);
+    g.fillStyle = '#d9422b';
+    g.font = '900 56px -apple-system, "PingFang SC", sans-serif';
+    g.fillText('核心结论只在讲到时干净弹出', 840, 560 + (1 - reveal) * 24);
+    g.restore();
+  }
+  g.restore();
+}
+```
 
 ---
 
 ## 七种高频镜头语法（替代「干等元素淡入」）
 
-| 语法             | 做法                                                                                    | 适用时机                                   |
-| ---------------- | --------------------------------------------------------------------------------------- | ------------------------------------------ |
-| **鼠标选框**     | `html` 运行时用 `pointerPath` 移到关键词卡片并框选/点击，配合 `click` 音效              | 强调概念、拆解界面/工具/工作流             |
-| **荧光笔扫证**   | 背景浅景深 `filter: blur(4px)`，焦点纸面从左到右展开暖黄荧光条 + `marker` 音效          | 论文出处、法条、新闻原文、实锤证据         |
-| **嵌套拉远**     | `cameraSequence` 从局部特写（`zoom: 2.2`）平滑拉远到全局（`zoom: 1.0`）+ `whoosh`       | 从一笔转账/一条消息炸出整张关系网          |
-| **情绪明暗换底** | 理性/案件暗底直接硬切或闪切到暖白/米白纸面（或反之）+ `impact` / `paper_flip`           | 反例转折（如诈骗网 → 早餐店）、问题 → 答案 |
-| **让位对比卡**   | 原画面缩小左移让位（保留完整上下文），右侧弹入新证据/反例卡 + `paper_flip`              | 拆解前后对比、原方案 vs 新方案             |
-| **红笔涂改重写** | 手绘斜红线划掉旧结论/误区，旁边弹性弹出正确结论 + `marker` / `stamp`                    | 辟谣、打破直觉误区、纠正认知               |
-| **聚光灯压暗**   | 用 `motion.spotlightDim` 把背景/无关节点压到 `0.2` 透明度，焦点节点变红或提亮 + `alert` | 揪出异常账户、锁定核心瓶颈                 |
+| 语法             | 做法                                                                                         | 适用时机                               |
+| ---------------- | -------------------------------------------------------------------------------------------- | -------------------------------------- |
+| **无限画布滑移** | 同一张连续纸白/暗调大画布上用 `cameraSequence` 一步精准滑移居中 + 虚线导引 + 轻 `paper_flip` | 多节拍连续讲解，彻底替代割裂的罐头甩镜 |
+| **鼠标选框**     | `html` 运行时用 `pointerPath` 移到关键词卡片并框选/点击，配合 `click` 音效                   | 强调概念、拆解界面/工具/工作流         |
+| **荧光笔扫证**   | 焦点纸面从左到右展开克制暖赭荧光条（`rgba(212,160,42,0.34)`）+ `marker` 音效                 | 论文出处、法条、新闻原文、实锤证据     |
+| **嵌套拉远**     | `cameraSequence` 从局部特写（`zoom: 1.8`）平滑拉远到全局（`zoom: 0.9`）+ 轻 `whoosh`         | 从一笔转账/一条消息炸出整张关系网      |
+| **让位对比卡**   | 原画面缩小左移让位（保留完整上下文），右侧弹入新证据/反例卡 + `paper_flip`                   | 拆解前后对比、原方案 vs 新方案         |
+| **红笔涂改重写** | 手绘斜红线划掉旧结论/误区，旁边弹性弹出正确结论（出场前 `opacity: 0`）+ `marker` / `stamp`   | 辟谣、打破直觉误区、纠正认知           |
+| **聚光灯压暗**   | 用 `motion.spotlightDim` 把无关节点压到 `0.16–0.20` 透明度，焦点节点变红或提亮               | 揪出异常账户、锁定核心瓶颈             |
 
 ---
 

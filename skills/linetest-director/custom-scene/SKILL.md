@@ -26,11 +26,11 @@ description: 自定义画面：用 HTML、Canvas 2D、Three.js 或 SVG 写高质
 ## 运镜、物理动效与反 PPT 规范
 
 - **用物理动效替代匀速淡入**：
-  - `ctx.motion.cameraSequence(timeSec, keyframes)`：按时间点做镜头推拉与摇移。**铁律：讲解平述时镜头保持静止或极慢呼吸；大幅推拉只留给「转折、拉远见全局、推进抓异常」的瞬间。**
-  - `ctx.motion.springPop(timeSec, startSec, opts?)`：卡片弹入、巨型数字砸屏、贴纸落位用带过冲的弹性出场，不要用干瘪的 `opacity 0→1`。
-  - `ctx.motion.spotlightDim(timeSec, startSec, endSec, opts?)`：揪出重点或异常时，把无关元素压暗到 `0.18–0.25`，让单帧永远只有一个视觉焦点。
+  - `ctx.motion.cameraSequence(timeSec, keyframes)`：按时间点做镜头推拉与摇移。**三条镜头铁律：① 一次干脆滑移直接精准落死在目标绝对中心，讲解停顿期间 `x / y` 必须绝对锁死不动（严禁先歪着停下、再慢慢挪一点点居中）；② 无限画布大世界（如 `6400×3200`）务必先把坐标归一化为 `worldX / WORLD_W`、`worldY / WORLD_H` 传入 `cameraSequence`，返回值再乘回世界坐标（因为内置 `cameraSequence` 会将 `x / y` 钳位在 `[0, 1]`）；③ 平述时静止或仅做原地 1.00→1.02 居中呼吸缩放。**
+  - `ctx.motion.springPop(timeSec, startSec, opts?)`：卡片弹入、贴纸落位用带过冲的弹性出场。**禁止半透明剧透鬼影：未到出场时刻的结论、答案、金句必须严格保持 `opacity = 0`（完全不可见），绝不写 `0.25 + 0.75 * pop` 让还没讲到的字提前发灰露出来。**
+  - `ctx.motion.spotlightDim(timeSec, startSec, endSec, opts?)`：揪出重点或异常时，把无关元素压暗到 `0.16–0.22`，让单帧永远只有一个视觉焦点。
   - `ctx.motion.stagger(index, timeSec, startSec, stepSec, durationSec, ease?)`：列表、气泡、多张卡片按 0.12–0.22 秒错峰弹入。
-- **首帧即成画（避免转场生硬与空屏定格）**：相邻镜头转场会在切点前预显下一镜的 `t = 0` 画面。每一幕在 `t = 0` 时都必须已经铺好底色、主标题与首屏核心元素并立即起势（禁止 `t = 0` 是空白画布、等 0.3 秒后才开始淡入），这样无论 `whip_pan`、`blur_dissolve` 还是 `light_leak` 滑入都不会出现「空屏→停顿→突然开始动」的生硬感。
+- **首帧即成画（避免转场生硬与空屏定格）**：相邻镜头转场会在切点前预显下一镜的 `t = 0` 画面。每一幕在 `t = 0` 时都必须已经铺好底色、主视觉与当前第一拍内容（注意：只预显当前第一拍，**不要把后半拍才讲的结论提前半透明露出来**）。如果连续多拍都属于同一世界观，优先合进**同一个无限画布 `canvas2d` 长镜头**里靠镜头摇移衔接，彻底免去罐头转场的割裂感。
 - **纯帧确定性**：所有状态只由 `frameIndex`、`localFrame`、`progress`、`totalFrames`、`timeSec`、`fps` 和固定种子 `env.rand` / `ctx.motion.createRng` 推导，任意乱序抽帧结果严格一致。禁用外部 `import` / `require`、`Math.random`、`Date`、`performance`、定时器、`requestAnimationFrame`、CSS `transition` / `animation`、外链资源与 DOM 操作。
 - **图标与媒体**：需要矢量图标直接用内置 48 枚图标（SVG 用 `ctx.icon`，Canvas 2D 用 `ctx.drawIcon`，完整清单见 `ctx.icons`）；Canvas 2D / Three.js 加载作品素材用 `env.assets.loadImage` / `loadTexture` / `loadGltf`。
 - **安全区与抽帧核验**：四周留 8–10% 边距，底部留 18%（竖屏 ≥ 20%）字幕净空。提交前必须抽起点、动作峰值和终点帧看图确认无遮挡、无截断。

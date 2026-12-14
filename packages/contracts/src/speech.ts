@@ -132,6 +132,8 @@ export const BgmPresetIdSchema = z.enum([
   'coastal_breeze',
   'sunset_lofi',
   'ocean_ambience',
+  'pulse_investigation',
+  'editorial_groove',
 ]);
 
 /** 内置氛围底乐目录，每款以固定的 16 秒为一轮无缝循环。 */
@@ -196,6 +198,22 @@ export const BGM_PRESET_CATALOG: readonly {
     description: '柔和的双声道海浪起伏，适合铺在海边空镜底层',
     durationTicks: 16 * TICKS_PER_SECOND,
     ambience: true,
+  },
+  {
+    id: 'pulse_investigation',
+    label: '悬疑推理脉冲',
+    description: '小调拨弦、低音脉冲和细碎沙锤，适合案件揭秘与调查科普',
+    durationTicks: 16 * TICKS_PER_SECOND,
+    bpm: 108,
+    beatsPerBar: 4,
+  },
+  {
+    id: 'editorial_groove',
+    label: '轻快杂志律动',
+    description: '弹跳低音搭配温暖电钢与轻敲，适合白板讲解与产品拆解',
+    durationTicks: 16 * TICKS_PER_SECOND,
+    bpm: 116,
+    beatsPerBar: 4,
   },
 ];
 

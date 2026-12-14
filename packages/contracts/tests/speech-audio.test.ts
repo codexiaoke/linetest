@@ -185,7 +185,51 @@ describe('语音配置', () => {
 });
 
 describe('作品混音', () => {
-  it('七套底乐对应唯一预设 ID，每套循环恰好 960000 刻度', () => {
+  it('音频包装复用半开区间，接受乱序、相邻和留白，拒绝来源歧义、重叠和越界', () => {
+    const parse = (fields: object) =>
+      VideoToolSchemas.propose_auto_edit.input.parse({
+        kind: 'audio_package',
+        summary: '分段配乐',
+        ...fields,
+      });
+    const bgm = { presetId: 'pulse_investigation' };
+    const range = { startTick: 0, endTick: 60_000 };
+    const part = { ...bgm, ...range };
+    for (const source of [{}, { ...bgm, assetId: 'music' }]) {
+      expect(() => parse({ bgm: source })).toThrow('二选一');
+      expect(() => parse({ bgmSegments: [{ ...range, ...source }] })).toThrow('二选一');
+    }
+    expect(() => parse({ bgm, bgmSegments: [part] })).toThrow('互斥');
+    expect(() =>
+      parse({
+        bgmSegments: [{ ...part, startTick: 59_999, endTick: 70_000, trackId: 'other' }, part],
+      }),
+    ).toThrow('重叠');
+    for (const fields of [
+      { endTick: 0 },
+      { startTick: 60_000 },
+      { startTick: 60_001 },
+      { startTick: -1 },
+      { fadeInTicks: -1 },
+      { fadeOutTicks: 0.5 },
+      { gainDb: 13 },
+    ])
+      expect(() => parse({ bgmSegments: [{ ...part, ...fields }] })).toThrow();
+    expect(() => parse({ bgm: { ...bgm, fadeInTicks: -1 } })).toThrow();
+    const parts = Array.from({ length: 17 }, (_, i) => ({
+      ...part,
+      startTick: i * 60_000,
+      endTick: (i + 1) * 60_000,
+    })).reverse();
+    expect(() => parse({ bgmSegments: parts.slice(1) })).not.toThrow();
+    expect(() => parse({ bgmSegments: parts })).toThrow();
+    expect(() => parse({ bgmSegments: [], bgm: undefined, audioMix: {} })).toThrow();
+    const sfx = Array.from({ length: 65 }, (_, i) => ({ sfxId: 'marker', startTick: i * 20_000 }));
+    expect(() => parse({ sfx: sfx.slice(1) })).not.toThrow();
+    expect(() => parse({ sfx })).toThrow();
+  });
+
+  it('九套底乐对应唯一预设 ID，每套循环恰好 960000 刻度', () => {
     expect(BGM_PRESET_CATALOG.map(({ id }) => id)).toEqual(BgmPresetIdSchema.options);
     expect(BgmPresetIdSchema.options).toEqual([
       'cosmic_pad',
@@ -195,6 +239,8 @@ describe('作品混音', () => {
       'coastal_breeze',
       'sunset_lofi',
       'ocean_ambience',
+      'pulse_investigation',
+      'editorial_groove',
     ]);
     expect(BGM_PRESET_CATALOG.map(({ bpm }) => bpm)).toEqual([
       undefined,
@@ -204,6 +250,8 @@ describe('作品混音', () => {
       120,
       90,
       undefined,
+      108,
+      116,
     ]);
     for (const preset of BGM_PRESET_CATALOG) {
       expect(preset.beatsPerBar).toBe(preset.bpm ? 4 : undefined);

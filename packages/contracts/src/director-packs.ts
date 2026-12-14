@@ -18,6 +18,14 @@ export const SfxPresetIdSchema = z.enum([
   'swoosh',
   'stamp',
   'chime',
+  'marker',
+  'paper_flip',
+  'impact',
+  'riser',
+  'alert',
+  'glitch',
+  'bubble',
+  'shutter',
 ]);
 export type SfxPresetId = z.infer<typeof SfxPresetIdSchema>;
 

@@ -25,8 +25,8 @@ let root: string;
 let config: AppConfigStore;
 let host: WorkbenchHostController | undefined;
 const downloadUrl =
-  'https://github.com/codexiaoke/linetest-releases/releases/download/v0.2.0/Linetest-arm64.dmg';
-const releasePageUrl = 'https://github.com/codexiaoke/linetest-releases/releases/tag/v0.2.0';
+  'https://github.com/codexiaoke/linetest/releases/download/v0.2.0/Linetest-arm64.dmg';
+const releasePageUrl = 'https://github.com/codexiaoke/linetest/releases/tag/v0.2.0';
 
 beforeEach(() => {
   root = mkdtempSync(join(realpathSync(tmpdir()), 'lt-lifecycle-'));
@@ -76,7 +76,7 @@ it('手动检查按保存的偏好读取 GitHub Releases 和 R2 通用更新源�
     { status: 'available', source: 'github', latestVersion: '0.2.0', downloadUrl },
   ]);
   expect(updateFetch).toHaveBeenCalledExactlyOnceWith(
-    'https://api.github.com/repos/codexiaoke/linetest-releases/releases?per_page=10',
+    'https://api.github.com/repos/codexiaoke/linetest/releases?per_page=10',
     expect.objectContaining({
       headers: expect.objectContaining({ 'User-Agent': 'Linetest/0.1.9' }),
     }),

@@ -1,6 +1,6 @@
 {
   "name": "@linetest/desktop",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -10,7 +10,7 @@
     "dev": "pnpm run bundle:adapters && node -e \"import('node:child_process').then(({spawn})=>{const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;const p=spawn('electron-vite',['dev'],{stdio:'inherit',env,shell:process.platform==='win32'});for(const s of ['SIGINT','SIGTERM'])process.on(s,()=>p.kill(s));p.on('exit',c=>process.exit(c??0));})\"",
     "build": "node ../../scripts/verify-composition.mjs && electron-vite build && pnpm run bundle:adapters",
     "pack:mac:dir": "node ../../scripts/verify-ffmpeg-bundle.mjs && pnpm -w typecheck && pnpm run build && electron-builder --mac dir --config electron-builder.yml",
-    "pack:mac:dmg": "node ../../scripts/verify-ffmpeg-bundle.mjs && pnpm -w typecheck && pnpm run build && electron-builder --mac dmg --config electron-builder.yml",
+    "pack:mac:dmg": "node ../../scripts/verify-ffmpeg-bundle.mjs && pnpm -w typecheck && pnpm run build && electron-builder --mac dmg --config electron-builder.yml --publish never",
     "pack:win": "node ../../scripts/verify-ffmpeg-bundle.mjs && pnpm -w typecheck && pnpm run build && electron-builder --win nsis zip --x64 --config electron-builder.yml --publish never"
   },
   "dependencies": {

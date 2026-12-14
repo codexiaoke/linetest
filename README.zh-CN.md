@@ -8,7 +8,7 @@
 
 <div align="center">
 
-[![发行版](https://img.shields.io/github/v/release/codexiaoke/linetest-releases?include_prereleases&label=release)](https://github.com/codexiaoke/linetest-releases/releases/latest)
+[![发行版](https://img.shields.io/github/v/release/codexiaoke/linetest?include_prereleases&label=release)](https://github.com/codexiaoke/linetest/releases/latest)
 [![MIT 许可](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![支持平台](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#下载桌面端)
 [![官网](https://img.shields.io/badge/website-linetest.codexiaoke.com-111827.svg)](https://linetest.codexiaoke.com/)
@@ -34,7 +34,7 @@ Linetest 是一款支持 macOS 和 Windows 的开源视频剪辑软件。接入 
 
 当前桌面界面为简体中文。安装后可以直接用下面的[四张图试剪](#动手剪一条)。
 
-| 平台                   | Linetest 0.3.0 测试版                   |
+| 平台                   | Linetest 0.4.0 测试版                   |
 | ---------------------- | --------------------------------------- |
 | macOS 13+ · Apple 芯片 | [下载 DMG][mac]                         |
 | Windows 10/11 · x64    | [下载安装程序][win] · [免安装 ZIP][zip] |
@@ -110,7 +110,7 @@ Linetest 的自研代码、导演技能、模板及配套文档采用 [MIT 许�
 
 [第三方依赖](docs/ARCHITECTURE.md#七技术选型自研核心与开源协议边界)、[随包模型](apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt)和素材遵循各自的许可。发布成片前，请核对素材、音乐和配音的授权范围。MIT 许可不授予 Linetest 名称或标志的商标权。
 
-[latest]: https://github.com/codexiaoke/linetest-releases/releases/latest
-[mac]: https://github.com/codexiaoke/linetest-releases/releases/download/v0.3.0/Linetest-0.3.0-arm64.dmg
-[win]: https://github.com/codexiaoke/linetest-releases/releases/download/v0.3.0/Linetest-0.3.0-win-x64.exe
-[zip]: https://github.com/codexiaoke/linetest-releases/releases/download/v0.3.0/Linetest-0.3.0-win-x64.zip
+[latest]: https://github.com/codexiaoke/linetest/releases/latest
+[mac]: https://github.com/codexiaoke/linetest/releases/download/v0.4.0/Linetest-0.4.0-arm64.dmg
+[win]: https://github.com/codexiaoke/linetest/releases/download/v0.4.0/Linetest-0.4.0-win-x64.exe
+[zip]: https://github.com/codexiaoke/linetest/releases/download/v0.4.0/Linetest-0.4.0-win-x64.zip

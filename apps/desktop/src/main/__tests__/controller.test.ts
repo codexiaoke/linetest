@@ -100,7 +100,7 @@ it('缺少系统浏览器或文件管理器时明确报错，保留原配置和�
   const config = new AppConfigStore(root);
   const legacy = '{"uiTheme":"light"}';
   writeFileSync(config.path, legacy);
-  const url = 'https://github.com/codexiaoke/linetest-releases/releases/tag/v0.2.0';
+  const url = 'https://github.com/codexiaoke/linetest/releases/tag/v0.2.0';
   const updateFetch = vi
     .fn<typeof fetch>()
     .mockResolvedValue(

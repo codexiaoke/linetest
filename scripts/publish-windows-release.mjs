@@ -6,8 +6,8 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_SOURCE_REPO = 'codexiaoke/linetest';
-export const DEFAULT_RELEASE_REPO = 'codexiaoke/linetest-releases';
-export const DEFAULT_WORKFLOW_FILE = 'windows-package.yml';
+export const DEFAULT_RELEASE_REPO = 'codexiaoke/linetest';
+export const DEFAULT_WORKFLOW_FILE = 'release.yml';
 export const DEFAULT_ARTIFACT_NAME = 'linetest-win-x64';
 
 const TAG_PATTERN =

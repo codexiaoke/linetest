@@ -111,15 +111,15 @@
       'open.back': '回到上方看演示 ↗',
       'cta.title': '有想讲的事，<br />就把它做成视频。',
       'cta.desc': '买断制，不卖积分，所有处理都在本机完成。打开它，说出你想讲的第一句话。',
-      'cta.mac': '下载 macOS 版（v0.3.0）',
-      'cta.win': '下载 Windows 版（v0.3.0）',
+      'cta.mac': '下载 macOS 版（v0.4.0）',
+      'cta.win': '下载 Windows 版（v0.4.0）',
       'cta.alt.mac': '下载 macOS 版',
       'cta.alt.win': '下载 Windows 版',
       'cta.req': '查看全部发行版 ↗',
       'cta.note.mac':
-        '支持 macOS 13+（Apple Silicon）与 Windows 10/11（x64）· 当前推荐：Linetest-0.3.0-arm64.dmg',
+        '支持 macOS 13+（Apple Silicon）与 Windows 10/11（x64）· 当前推荐：Linetest-0.4.0-arm64.dmg',
       'cta.note.win':
-        '支持 Windows 10/11（x64）与 macOS 13+（Apple Silicon）· 当前推荐：Linetest-0.3.0-win-x64.exe（另提供免安装 ZIP）',
+        '支持 Windows 10/11（x64）与 macOS 13+（Apple Silicon）· 当前推荐：Linetest-0.4.0-win-x64.exe（另提供免安装 ZIP）',
       'footer.sub': '会说话，就会做视频',
       'footer.author':
         '由 <a class="footer-author" href="https://codexiaoke.com/" target="_blank" rel="noopener noreferrer">小柯 ↗</a> 创作',
@@ -234,15 +234,15 @@
       'cta.title': 'Got something to explain?<br />Make it a video.',
       'cta.desc':
         'One-time purchase, no AI credits, and everything runs locally on your computer. Open it and say the first thing you want to explain.',
-      'cta.mac': 'Download for macOS (v0.3.0)',
-      'cta.win': 'Download for Windows (v0.3.0)',
+      'cta.mac': 'Download for macOS (v0.4.0)',
+      'cta.win': 'Download for Windows (v0.4.0)',
       'cta.alt.mac': 'Download for macOS',
       'cta.alt.win': 'Download for Windows',
       'cta.req': 'All Releases ↗',
       'cta.note.mac':
-        'Supports macOS 13+ (Apple Silicon) & Windows 10/11 (x64) · Recommended: Linetest-0.3.0-arm64.dmg',
+        'Supports macOS 13+ (Apple Silicon) & Windows 10/11 (x64) · Recommended: Linetest-0.4.0-arm64.dmg',
       'cta.note.win':
-        'Supports Windows 10/11 (x64) & macOS 13+ (Apple Silicon) · Recommended: Linetest-0.3.0-win-x64.exe (portable ZIP also available)',
+        'Supports Windows 10/11 (x64) & macOS 13+ (Apple Silicon) · Recommended: Linetest-0.4.0-win-x64.exe (portable ZIP also available)',
       'footer.sub': 'If you can talk, you can make videos',
       'footer.author':
         'Made by <a class="footer-author" href="https://codexiaoke.com/" target="_blank" rel="noopener noreferrer">xiaoke ↗</a>',

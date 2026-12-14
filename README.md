@@ -8,7 +8,7 @@
 
 <div align="center">
 
-[![Release](https://img.shields.io/github/v/release/codexiaoke/linetest-releases?include_prereleases&label=release)](https://github.com/codexiaoke/linetest-releases/releases/latest)
+[![Release](https://img.shields.io/github/v/release/codexiaoke/linetest?include_prereleases&label=release)](https://github.com/codexiaoke/linetest/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-lightgrey.svg)](#download)
 [![Website](https://img.shields.io/badge/website-linetest.codexiaoke.com-111827.svg)](https://linetest.codexiaoke.com/)
@@ -34,7 +34,7 @@ The card on the right proposes lowering the music by **3 dB**. Hit **Preview** t
 
 **The desktop interface is currently in Simplified Chinese.** The [walkthrough](#try-an-edit) pairs the on-screen labels with English instructions.
 
-| Platform                  | Linetest 0.3.0 beta                             |
+| Platform                  | Linetest 0.4.0 beta                             |
 | ------------------------- | ----------------------------------------------- |
 | macOS 13+ · Apple silicon | [Download DMG][mac]                             |
 | Windows 10/11 · x64       | [Download installer][win] · [Portable ZIP][zip] |
@@ -110,7 +110,7 @@ Linetest’s original code, director skills, templates and documentation are [MI
 
 [Third-party components](docs/ARCHITECTURE.md#七技术选型自研核心与开源协议边界), [bundled models](apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt) and media retain their own terms. Check the rights to footage, music and voices before publishing. The license grants no trademark rights to the Linetest name or logo.
 
-[latest]: https://github.com/codexiaoke/linetest-releases/releases/latest
-[mac]: https://github.com/codexiaoke/linetest-releases/releases/download/v0.3.0/Linetest-0.3.0-arm64.dmg
-[win]: https://github.com/codexiaoke/linetest-releases/releases/download/v0.3.0/Linetest-0.3.0-win-x64.exe
-[zip]: https://github.com/codexiaoke/linetest-releases/releases/download/v0.3.0/Linetest-0.3.0-win-x64.zip
+[latest]: https://github.com/codexiaoke/linetest/releases/latest
+[mac]: https://github.com/codexiaoke/linetest/releases/download/v0.4.0/Linetest-0.4.0-arm64.dmg
+[win]: https://github.com/codexiaoke/linetest/releases/download/v0.4.0/Linetest-0.4.0-win-x64.exe
+[zip]: https://github.com/codexiaoke/linetest/releases/download/v0.4.0/Linetest-0.4.0-win-x64.zip

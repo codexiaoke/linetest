@@ -1,27 +1,33 @@
-# Linetest 发布与 Windows x64 打包指南
+# Linetest 发布与双平台打包指南
 
-本文档说明 Linetest 桌面端（Windows x64）的 CI 自动打包、纯 LGPL FFmpeg 交叉编译校验、产物发布到公开发布仓库 `codexiaoke/linetest-releases` 的两种方式，以及未签名与平台差异说明。
+本文档说明 Linetest 桌面端（macOS arm64 与 Windows x64）的 GitHub Actions 自动打包、纯 LGPL FFmpeg 编译校验、主仓库 GitHub Releases 自动发布流程，以及未签名与平台差异说明。
 
-> 架构背景：源码仓库 `codexiaoke/linetest` 保持私有；对外安装包与更新元数据发布在公开仓库 `codexiaoke/linetest-releases`（客户端更新检查器默认指向该仓库）。
+> 架构背景：`codexiaoke/linetest` 已作为开源仓库公开，桌面端安装包、更新元数据与客户端内置更新检查器均统一指向主仓库 `codexiaoke/linetest` 的 GitHub Releases。
 
 ---
 
-## 1. Windows x64 打包流水线（GitHub Actions）
+## 1. 双平台打包与发布流水线（GitHub Actions）
 
-工作流文件位于 [`.github/workflows/windows-package.yml`](../.github/workflows/windows-package.yml)，包含三个作业：
+工作流文件位于 [`.github/workflows/release.yml`](../.github/workflows/release.yml)，包含四个作业：
 
-1. **`ffmpeg-win`（`ubuntu-latest`）**：
+1. **`package-mac`（`macos-15` Apple Silicon）**：
+   - 核对标签版本号与 `apps/desktop/package.json` 一致；
+   - 按构建脚本哈希缓存或使用 `scripts/build-ffmpeg-lgpl.sh` 编译纯 LGPL-2.1 静态版 `ffmpeg` / `ffprobe`（含静态 `dav1d`）并执行 `verify-ffmpeg-bundle.mjs`；
+   - 编译 `native/mac-capture`（`swift build -c release`）单窗口采集工具；
+   - 运行 `pnpm --filter @linetest/desktop pack:mac:dmg`，上传 `Linetest-<version>-arm64.dmg` 与 `.dmg.blockmap` 为 Actions Artifact `linetest-mac-arm64`。
+2. **`ffmpeg-win`（`ubuntu-latest`）**：
    - 使用 `scripts/build-ffmpeg-lgpl-win.sh` 与公共校验片段 `scripts/ffmpeg-source-common.sh`，下载固定版本 **FFmpeg 9.1** 上游源码并执行 SHA-256 与官方 PGP 签名校验；
    - 通过 `mingw-w64` 交叉编译纯 LGPL-2.1 静态版 `ffmpeg.exe` / `ffprobe.exe`（严禁 `--enable-gpl` / `--enable-nonfree` / `--enable-version3` 及第三方编解码库），启用 Windows 原生线程（`w32threads`）、Media Foundation（`h264_mf`）及静态 `zlib`（供 PNG 回退管道使用）；
    - 以脚本内容哈希缓存至 `actions/cache`，构建后自检 `config.h` / `ffbuild/config.mak` 开关与 `objdump -p` 导入表（仅允许 Windows 系统内置 DLL，严禁 `libwinpthread` / `libgcc_s` / `libstdc++` / `zlib1.dll`）。
-2. **`package-win`（`windows-latest`）**：
+3. **`package-win`（`windows-latest`）**：
    - 下载 `ffmpeg-win32-x64` 产物至 `apps/desktop/vendor/ffmpeg/win32-x64/`；
    - 在真实 Windows 环境执行 `ffmpeg.exe -version`、`ffprobe.exe -version`、`node scripts/verify-ffmpeg-bundle.mjs`（纯 JS PE 导入表 + 横幅闸门）；
    - 执行 1 秒 `lavfi → rawvideo BGRA → stdin` 管道编码冒烟测试（优先测试 `h264_mf`，若无 GPU/MFT 的无头 runner 无法创建 MF 会话则打印告警并验证 `mpeg4` 回退编码）；
    - 运行 `pnpm --filter @linetest/desktop pack:win`，构建并打包 NSIS 安装包与便携 ZIP，上传为 Actions Artifact `linetest-win-x64`。
-3. **`publish-release`（仅 `v*` 标签触发，`ubuntu-latest`）**：
-   - 若仓库已配置 `LINETEST_RELEASES_TOKEN` Secret，自动发布或追加至 `codexiaoke/linetest-releases`；
-   - 若未配置该 Secret，**作业不失败**，输出 `::notice::` 提示产物保存在 Actions Artifact 中，由维护者使用方式 A 本地发布。
+4. **`publish-release`（仅 `v*` 标签触发，`ubuntu-latest`）**：
+   - 使用仓库内置 `GITHUB_TOKEN`（仅本作业申请 `contents: write`，无需配置额外 PAT）；
+   - 下载 macOS 与 Windows 产物、核对版本号齐全、生成 `SHA256SUMS.txt`；
+   - 自动在 `codexiaoke/linetest` 创建或更新对应 GitHub Release，并结合 `.github/release.yml` 自动分组生成更新说明（带 `-` 预发布后缀的标签自动标记为 Pre-release）。
 
 ---
 
@@ -102,7 +108,7 @@
 ## 5. 未签名与软件更新说明
 
 - **未签名提示**：当前阶段 Windows 安装包未配置 Authenticode 代码签名证书。用户在 Windows 10/11 首次运行安装程序时，Microsoft Defender SmartScreen 可能会弹出「Windows 已保护你的电脑」拦截提示，需点击 **更多信息** → **仍要运行** 继续安装。
-- **软件更新检查**：客户端内置更新检查器在 Windows 上会从 `codexiaoke/linetest-releases` 的 GitHub Release 中自动选取 `Linetest-*-win-x64.exe`（自定义 HTTPS 更新源读取 `latest.yml` / `beta.yml`）。由于当前未签名，Windows 与 macOS 一致保持 `canAutoInstall: false`，发现新版本时引导用户打开下载链接手动安装。
+- **软件更新检查**：客户端内置更新检查器默认从 `codexiaoke/linetest` 的 GitHub Releases 中按平台自动选取 `Linetest-*-arm64.dmg` / `Linetest-*-win-x64.exe`（自定义 HTTPS 更新源读取 `latest.yml` / `beta.yml`）。由于当前未签名，Windows 与 macOS 一致保持 `canAutoInstall: false`，发现新版本时引导用户打开下载链接手动安装。
 
 ---
 

@@ -1,4 +1,4 @@
-name: Windows x64 Package
+name: Release Desktop App
 
 on:
   workflow_dispatch:
@@ -10,10 +10,90 @@ permissions:
   contents: read
 
 concurrency:
-  group: windows-package-${{ github.ref }}
+  group: release-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  package-mac:
+    name: Package Linetest (darwin-arm64)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Verify tag matches desktop package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          EXPECTED="${TAG_NAME#v}"
+          ACTUAL="$(node -p "require('./apps/desktop/package.json').version")"
+          if [ "${ACTUAL}" != "${EXPECTED}" ]; then
+            echo "Error: tag ${TAG_NAME} does not match apps/desktop/package.json version (${ACTUAL})." >&2
+            exit 1
+          fi
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda # v4.1.0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@cdca7365b2dadb8aad0a33bc7601856ffabcc48e # v4.3.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Restore cached darwin-arm64 FFmpeg bundle
+        id: ffmpeg-cache
+        uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: apps/desktop/vendor/ffmpeg/darwin-arm64
+          key: ffmpeg-darwin-arm64-${{ hashFiles('scripts/build-ffmpeg-lgpl.sh', 'scripts/build-ffmpeg-lgpl-dav1d.sh', 'scripts/ffmpeg-source-common.sh') }}
+
+      - name: Install dav1d build tools
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install meson ninja pkg-config
+
+      - name: Build pure LGPL FFmpeg 9.1 for macOS arm64
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: bash scripts/build-ffmpeg-lgpl.sh
+
+      - name: Verify bundled FFmpeg (darwin-arm64)
+        run: node scripts/verify-ffmpeg-bundle.mjs
+
+      - name: Build native mac-capture helper
+        working-directory: native/mac-capture
+        run: |
+          swift build -c release
+          test -x .build/release/mac-capture
+
+      - name: Build and package macOS arm64 DMG
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: pnpm --filter @linetest/desktop pack:mac:dmg
+
+      - name: Verify packaged macOS artifacts exist
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./apps/desktop/package.json').version")"
+          ls -lh apps/desktop/dist
+          test -f "apps/desktop/dist/Linetest-${VERSION}-arm64.dmg"
+
+      - name: Upload macOS installer artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linetest-mac-arm64
+          path: |
+            apps/desktop/dist/Linetest-*-arm64.dmg
+            apps/desktop/dist/Linetest-*-arm64.dmg.blockmap
+          if-no-files-found: error
+          retention-days: 30
+
   ffmpeg-win:
     name: Build LGPL FFmpeg (win32-x64)
     runs-on: ubuntu-latest
@@ -64,6 +144,19 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+
+      - name: Verify tag matches desktop package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          $expected = $env:TAG_NAME.TrimStart('v')
+          $actual = (node -p "require('./apps/desktop/package.json').version").Trim()
+          if ($actual -ne $expected) {
+            Write-Error "Tag $env:TAG_NAME does not match apps/desktop/package.json version ($actual)."
+            exit 1
+          }
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -172,61 +265,77 @@ jobs:
           retention-days: 30
 
   publish-release:
-    name: Publish Windows assets to linetest-releases
+    name: Publish GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: package-win
+    needs: [package-mac, package-win]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
-      - name: Check LINETEST_RELEASES_TOKEN availability
-        id: check-token
-        env:
-          RELEASES_TOKEN: ${{ secrets.LINETEST_RELEASES_TOKEN }}
-          TAG_NAME: ${{ github.ref_name }}
-        run: |
-          if [ -z "${RELEASES_TOKEN}" ]; then
-            echo "has_token=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::未配置 LINETEST_RELEASES_TOKEN，已跳过自动发布到 codexiaoke/linetest-releases。Windows 产物已保存在本次 Actions Artifact（linetest-win-x64），维护者可在本地运行 \`node scripts/publish-windows-release.mjs ${TAG_NAME} --yes\` 完成发布。"
-          else
-            echo "has_token=true" >> "${GITHUB_OUTPUT}"
-          fi
+      - name: Download macOS installer artifacts
+        uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
+        with:
+          name: linetest-mac-arm64
+          path: release-assets
 
       - name: Download Windows installer artifacts
-        if: steps.check-token.outputs.has_token == 'true'
         uses: actions/download-artifact@95815c38cf2ff2164869cbab79da8d1f422bc89e # v4.2.1
         with:
           name: linetest-win-x64
           path: release-assets
 
-      - name: Upload or create draft release in codexiaoke/linetest-releases
-        if: steps.check-token.outputs.has_token == 'true'
+      - name: Verify assets, generate SHA256SUMS, and publish Release
         env:
-          GH_TOKEN: ${{ secrets.LINETEST_RELEASES_TOKEN }}
-          RELEASE_REPO: codexiaoke/linetest-releases
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
           TAG_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           VERSION="${TAG_NAME#v}"
+          DMG_FILE="release-assets/Linetest-${VERSION}-arm64.dmg"
           EXE_FILE="release-assets/Linetest-${VERSION}-win-x64.exe"
           ZIP_FILE="release-assets/Linetest-${VERSION}-win-x64.zip"
-          if [ ! -f "${EXE_FILE}" ] || [ ! -f "${ZIP_FILE}" ]; then
-            echo "错误：未找到与标签 ${TAG_NAME} 匹配的产物文件（期望 ${EXE_FILE} 与 ${ZIP_FILE}）。" >&2
-            ls -la release-assets >&2
-            exit 1
-          fi
 
-          ASSETS=("${EXE_FILE}" "${ZIP_FILE}")
+          for f in "${DMG_FILE}" "${EXE_FILE}" "${ZIP_FILE}"; do
+            if [ ! -f "${f}" ]; then
+              echo "错误：缺少与标签 ${TAG_NAME} 匹配的产物：${f}" >&2
+              ls -la release-assets >&2
+              exit 1
+            fi
+          done
+
+          (
+            cd release-assets
+            sha256sum \
+              "Linetest-${VERSION}-arm64.dmg" \
+              "Linetest-${VERSION}-win-x64.exe" \
+              "Linetest-${VERSION}-win-x64.zip" > SHA256SUMS.txt
+          )
+
+          ASSETS=(
+            "${DMG_FILE}"
+            "${EXE_FILE}"
+            "${ZIP_FILE}"
+            "release-assets/SHA256SUMS.txt"
+          )
+          if [ -f "release-assets/Linetest-${VERSION}-arm64.dmg.blockmap" ]; then
+            ASSETS+=("release-assets/Linetest-${VERSION}-arm64.dmg.blockmap")
+          fi
           if [ -f "release-assets/latest.yml" ]; then
             ASSETS+=("release-assets/latest.yml")
           fi
 
-          if gh release view "${TAG_NAME}" --repo "${RELEASE_REPO}" >/dev/null 2>&1; then
-            echo "检测到 ${RELEASE_REPO} 已存在标签 ${TAG_NAME}，追加覆盖 Windows 资产（保留原有发布状态与说明）。"
-            gh release upload "${TAG_NAME}" "${ASSETS[@]}" --repo "${RELEASE_REPO}" --clobber
+          if gh release view "${TAG_NAME}" --repo "${REPO}" >/dev/null 2>&1; then
+            echo "检测到 ${REPO} 已存在标签 ${TAG_NAME}，覆盖更新资产。"
+            gh release upload "${TAG_NAME}" "${ASSETS[@]}" --repo "${REPO}" --clobber
           else
-            echo "在 ${RELEASE_REPO} 创建草稿 Release：${TAG_NAME}"
+            EXTRA_ARGS=()
+            if [[ "${TAG_NAME}" == *-* ]]; then
+              EXTRA_ARGS+=(--prerelease)
+            fi
             gh release create "${TAG_NAME}" "${ASSETS[@]}" \
-              --repo "${RELEASE_REPO}" \
-              --draft \
+              --repo "${REPO}" \
               --title "Linetest ${TAG_NAME}" \
-              --notes "Linetest ${TAG_NAME} Windows x64 构建产物（草稿）。"
+              --generate-notes \
+              "${EXTRA_ARGS[@]}"
           fi

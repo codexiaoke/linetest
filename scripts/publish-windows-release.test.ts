@@ -23,8 +23,8 @@ it('默认 dry-run 解析标签与可选 run id，显式 --yes 才关闭 dry-run
     runId: undefined,
     dryRun: true,
     sourceRepo: 'codexiaoke/linetest',
-    releaseRepo: 'codexiaoke/linetest-releases',
-    workflow: 'windows-package.yml',
+    releaseRepo: 'codexiaoke/linetest',
+    workflow: 'release.yml',
     artifactName: 'linetest-win-x64',
   });
 
@@ -120,7 +120,7 @@ it('构造 gh 查询、下载与 Release 创建/追加命令且 CLI 默认仅 dr
       '--repo',
       'codexiaoke/linetest',
       '--workflow',
-      'windows-package.yml',
+      'release.yml',
       '--branch',
       'v0.1.3',
       '--status',
@@ -147,7 +147,7 @@ it('构造 gh 查询、下载与 Release 创建/追加命令且 CLI 默认仅 dr
   });
   expect(buildReleaseViewCommand(opts)).toEqual({
     file: 'gh',
-    args: ['release', 'view', 'v0.1.3', '--repo', 'codexiaoke/linetest-releases'],
+    args: ['release', 'view', 'v0.1.3', '--repo', 'codexiaoke/linetest'],
   });
 
   const assets = ['/tmp/win/Linetest-0.1.3-win-x64.exe', '/tmp/win/Linetest-0.1.3-win-x64.zip'];
@@ -158,7 +158,7 @@ it('构造 gh 查询、下载与 Release 创建/追加命令且 CLI 默认仅 dr
     'v0.1.3',
     ...assets,
     '--repo',
-    'codexiaoke/linetest-releases',
+    'codexiaoke/linetest',
     '--clobber',
   ]);
   const createCmd = buildReleasePublishCommand(opts, assets, false);
@@ -168,7 +168,7 @@ it('构造 gh 查询、下载与 Release 创建/追加命令且 CLI 默认仅 dr
     'v0.1.3',
     ...assets,
     '--repo',
-    'codexiaoke/linetest-releases',
+    'codexiaoke/linetest',
     '--draft',
     '--title',
     'Linetest v0.1.3',

@@ -7,8 +7,8 @@ const NOW = '2026-12-09T00:00:00.000Z';
 const STABLE = DesktopUpdatePrefsSchema.parse({});
 const FEED = 'https://downloads.example.com/linetest';
 const GENERIC = { ...STABLE, feedUrl: FEED };
-const RELEASES = 'https://api.github.com/repos/codexiaoke/linetest-releases/releases?per_page=10';
-const RELEASE_PAGE = 'https://github.com/codexiaoke/linetest-releases/releases/tag/v0.2.0';
+const RELEASES = 'https://api.github.com/repos/codexiaoke/linetest/releases?per_page=10';
+const RELEASE_PAGE = 'https://github.com/codexiaoke/linetest/releases/tag/v0.2.0';
 const MANIFEST = [
   'version: 0.2.0',
   'path: Linetest-arm64.dmg',
@@ -38,7 +38,7 @@ function release(tag: string, extra: Record<string, unknown> = {}) {
 
 function dmg(
   name: string,
-  base = 'https://github.com/codexiaoke/linetest-releases/releases/download/v0.2.0',
+  base = 'https://github.com/codexiaoke/linetest/releases/download/v0.2.0',
 ) {
   return { name, browser_download_url: `${base}/${name}` };
 }
@@ -317,11 +317,11 @@ it('拒绝 GitHub 安装包和发布页中的不安全地址', async () => {
 });
 
 it.each([
-  'https://other.example.com/codexiaoke/linetest-releases/releases',
-  'https://github.com/codexiaoke/linetest-releases-fork/releases',
-  'https://github.com/elsewhere/linetest-releases/releases',
-  'https://github.com/codexiaoke/linetest-releases/../malicious/releases',
-  'https://github.com:444/codexiaoke/linetest-releases/releases',
+  'https://other.example.com/codexiaoke/linetest/releases',
+  'https://github.com/codexiaoke/linetest-fork/releases',
+  'https://github.com/elsewhere/linetest/releases',
+  'https://github.com/codexiaoke/linetest/../malicious/releases',
+  'https://github.com:444/codexiaoke/linetest/releases',
   'https://release-assets.githubusercontent.com.evil.test/releases',
 ])('GitHub 拒绝不属于该仓库的发布页和下载地址 %s', async (url) => {
   const fetch = vi

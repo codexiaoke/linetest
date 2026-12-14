@@ -1,30 +1,47 @@
-# 参与 Linetest 开发
+# Contributing to Linetest
 
-欢迎从一个具体问题开始。请遵守[社区行为准则](.github/CODE_OF_CONDUCT.md)，只分享可公开的测试素材，移除日志和截图中的密钥、私人路径及客户内容。
+English · [简体中文](CONTRIBUTING.zh-CN.md) · [Project overview](README.md)
 
-## 选择反馈入口
+We welcome issues and pull requests in English or Chinese. Please follow the [code of conduct](.github/CODE_OF_CONDUCT.md). Remove credentials, private paths and client content from screenshots and logs.
 
-| 遇到的情况                                                                                        | 最有帮助的信息                               |
-| ------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| [软件故障](https://github.com/codexiaoke/linetest/issues/new?template=bug_report.yml)             | 系统、版本、最短复现步骤和实际报错           |
-| [剪辑效果不理想](https://github.com/codexiaoke/linetest/issues/new?template=editing_feedback.yml) | 导演通道和模型、原话、具体时间点、希望怎样改 |
-| [功能建议](https://github.com/codexiaoke/linetest/issues/new?template=feature_request.yml)        | 想完成的任务、现有做法和预期结果             |
-| [安全或隐私问题](.github/SECURITY.md)                                                             | 请先确认私下报告渠道，不要公开细节           |
+## Share an example
 
-## 本地开发
+| What happened?                                                                                          | What helps most                                                    |
+| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| [Something broke](https://github.com/codexiaoke/linetest/issues/new?template=bug_report.yml)            | OS, app version, shortest steps to reproduce and the error message |
+| [The edit felt wrong](https://github.com/codexiaoke/linetest/issues/new?template=editing_feedback.yml)  | Agent, model, prompt, timestamp and the cut you wanted             |
+| [A workflow is missing](https://github.com/codexiaoke/linetest/issues/new?template=feature_request.yml) | The task, your workaround and what a good result would look like   |
+| [Security or privacy issue](.github/SECURITY.md)                                                        | Use a private channel before sharing any details                   |
 
-按[从源码运行](README.md#从源码运行)启动应用。修改时可以先跑相关测试，例如单独检查剪辑引擎。
+For editing feedback, a single sentence can help. For example, “At 00:27 the cut shows the firework going up, then cuts away before it bursts.” You can also reproduce an issue with the [coffee images](docs/examples/coffee/en) instead of sharing your footage.
 
-```sh
-pnpm exec vitest run packages/core/tests
-```
+## Improve a translation
 
-测试请使用临时目录和合成数据。改动导演技能、剪辑流程或成片效果时，请记录实际使用的导演、输入、修改卡和成片检查结果。只验证了单元测试或模拟界面时，请说明尚未验证真实导演的表现。
+The desktop UI and most engineering notes are in Simplified Chinese. Keep the Chinese button text next to translations so readers can find the controls. If you change setup steps, links or examples, update both [English](README.md) and [Simplified Chinese](README.zh-CN.md) where applicable.
 
-## 提交改动
+To add another language, start from `README.md`, name the file `README.<language-tag>.md` and link the editions to each other. Check the section links in the rendered Markdown. A correction to a single sentence is welcome too.
 
-1. 阅读[代码规范](docs/CODING-STANDARDS.md)。涉及架构调整或新增依赖时，建议先开 Issue 讨论。
-2. 每个 PR 聚焦一个问题。修复缺陷时请补充能复现问题的测试。
-3. 在根目录运行 `pnpm check:local`，按 [PR 模板](.github/pull_request_template.md)说明改动原因、验证结果和未覆盖的场景。
+## Local development
 
-提交贡献时，请确认你有权按项目的 [MIT 许可证](LICENSE) 提供原创内容。你保留自己贡献的版权。引入第三方内容时，请注明来源和许可并保留原有声明。
+Follow [Run from source](README.md#run-from-source). Use temporary project folders and synthetic data. Set `LINETEST_CONFIG_DIR` to a temporary directory for desktop testing to keep your normal configuration separate.
+
+- Media analysis and FFmpeg export require an LGPL build of `ffmpeg` and `ffprobe` that passes the app’s license checks. On Apple silicon, run `pnpm build:ffmpeg`. For an existing compatible build, set the FFmpeg path in Settings → General (`设置 → 通用`).
+- Platform-specific guides in Chinese cover [single-window recording on macOS](native/mac-capture/README.md) and [Windows packaging](docs/RELEASING.md).
+
+| Area                      | Where to start                                                                                                                                                         |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shot selection and pacing | [Director skills](skills/linetest-director/README.md) · [Vlog example](skills/linetest-director/vlog/SKILL.md)                                                         |
+| Desktop and AI agents     | [Workbench](apps/desktop/src/renderer/pages/workbench) · [Agent connection](apps/desktop/src/main/acp-host.ts) · [Edit history](apps/desktop/src/main/card-history.ts) |
+| Editing and animation     | [Timeline](packages/core/src) · [Scene renderer](packages/scene-runtime/src)                                                                                           |
+| Tools and integrations    | [Shared contracts](packages/contracts/src) · [Plugin SDK](packages/plugin-sdk/src)                                                                                     |
+
+The desktop main process owns the project state. Agents propose edits through tools. Preserve the review step and clip locks. Keep the timeline engine independent of the UI and make sure rendering the same frame twice gives the same result. See the [architecture](docs/ARCHITECTURE.md) and [coding standards](docs/CODING-STANDARDS.md) in Chinese.
+
+## Before opening a pull request
+
+1. Keep each PR focused. Discuss new dependencies or architectural changes in an issue first. Include a regression test for bug fixes.
+2. Start with relevant tests. For example, run `pnpm exec vitest run packages/core/tests` for the timeline engine. Then run `pnpm check:local` at the repository root.
+3. For changes to director skills, editing flows or output quality, test through the desktop app with a real agent. Record the prompt, proposed edits and what you saw and heard in the exported video. If you only ran unit tests or used a mock, say so.
+4. Use the [PR template](.github/pull_request_template.md) to explain what changed, how you checked it and what remains untested.
+
+You keep copyright in your contributions. Only submit original work you can license under [MIT](LICENSE). For third-party material, identify its source and license and retain the required notices.

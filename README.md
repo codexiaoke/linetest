@@ -1,81 +1,90 @@
 <p align="center">
-  <img src="apps/desktop/build/icon.png" width="88" height="88" alt="Linetest 标志">
+  <img src="apps/desktop/build/icon.png" width="84" height="84" alt="">
 </p>
 
-<h1 align="center">Linetest · 线拍</h1>
+<h1 align="center">Linetest</h1>
 
-<p align="center"><strong>会说话，就会做视频。</strong></p>
+<p align="center"><strong>Edit video in plain language. Preview the cut before you commit to it.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/codexiaoke/linetest-releases/releases/latest">下载桌面端</a> ·
-  <a href="#剪第一条视频">快速开始</a> ·
-  <a href="#从源码运行">从源码运行</a> ·
-  <a href="CONTRIBUTING.md">参与贡献</a> ·
-  <a href="LICENSE">MIT 许可</a>
+  English · <a href="README.zh-CN.md">简体中文</a>
 </p>
 
-Linetest 是一款用对话剪视频的桌面应用。给 AI 导演一段口播、几段旅行素材，或者一个想讲清楚的概念。它把画面、字幕、旁白和配乐排到时间轴上，你可以先试看，再决定保留哪些修改。
+<p align="center">
+  <a href="#download"><strong>Download</strong></a> ·
+  <a href="#try-an-edit">Try an edit</a> ·
+  <a href="#run-from-source">Run from source</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a> ·
+  <a href="LICENSE">MIT</a>
+</p>
+
+Linetest is an open-source video editor for macOS and Windows. Connect Codex, Claude or your own model, select a clip on the timeline and tell the agent what to change.
+
+> “Turn the music down a little. Keep the voiceover and visuals exactly as they are.”
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/assets/workbench-dark.png">
-  <img src=".github/assets/workbench-light.png" alt="Linetest 工作台。左侧是四张咖啡图解，中间预览片头，下方显示画面、旁白和配乐，右侧有一张将配乐调低 3 分贝的待审修改卡。">
+  <img src=".github/assets/workbench-light.png" alt="Linetest editing a coffee explainer. Four images sit on the left, the preview and multitrack timeline in the middle, and a proposed music level change on the right.">
 </picture>
 
-_桌面端工作台截图。画面使用[手冲咖啡示例](website/js/stage-canvas.js)，对话和时间轴为演示数据。_
+The card on the right proposes lowering the music by **3 dB**. Hit **Preview** to hear it against the narration, then **Accept** or **Reject**. This screenshot uses a sample timeline and a simulated conversation.
 
-## 剪第一条视频
+## Download
 
-**1. 安装桌面端。** 到[最新发行版](https://github.com/codexiaoke/linetest-releases/releases/latest)下载对应文件。源码和安装包分开托管，安装包附带媒体处理工具，无需先装开发环境。
+**The desktop interface is currently in Simplified Chinese.** The [walkthrough](#try-an-edit) pairs the on-screen labels with English instructions.
 
-| 平台                   | 下载文件                             |
-| ---------------------- | ------------------------------------ |
-| macOS 13+ · Apple 芯片 | `.dmg`，将 Linetest 拖到「应用程序」 |
-| Windows 10/11 · x64    | `.exe` 安装程序或 `.zip` 免安装版    |
+| Platform                  | Linetest 0.3.0 beta                             |
+| ------------------------- | ----------------------------------------------- |
+| macOS 13+ · Apple silicon | [Download DMG][mac]                             |
+| Windows 10/11 · x64       | [Download installer][win] · [Portable ZIP][zip] |
 
-当前内测安装包尚未签名，首次启动提示和已知限制见[发行说明](https://github.com/codexiaoke/linetest-releases/releases)。
+These builds are unsigned. Check the [latest release][latest] for installation notes and known limitations. Single-window recording requires macOS 14+. Windows testing is still in progress.
 
-**2. 接上你的 AI。** 打开「设置 → AI 导演」，选一种方式即可。
+## Try an edit
 
-- **已有本机智能体**，选择电脑上已安装并登录的 Codex、Claude Code 等可用通道。
-- **使用模型 API**，选择内置导演，选厂商和模型，填写自己的 API 密钥并运行连接测试。也可使用自定义 OpenAI 兼容接口。想让导演看懂画面或截图时，选支持图片输入的模型。
+**1. Connect your agent.** Open Settings → AI Director (`设置 → AI 导演`). Select an installed agent such as Codex or Claude, or choose **Linetest** to use your own API key with a listed provider or an OpenAI-compatible endpoint. Choose a model that accepts images if you want it to inspect frames.
 
-**3. 新建作品，试一条不用拍素材的短片。** 在右侧对话框选择「逐项审批」，发送下面这段话。
+**2. Make a first cut.** Save the four [coffee illustrations](docs/examples/coffee/en) below. Create a project (`新建作品`), drag in the images, select **Review each edit** (`逐项审批`) in the chat panel and send this request.
 
-> 做一条 20 秒的横屏小科普，讲手冲咖啡为什么要先闷蒸。用图解画出咖啡粉排气，再并排对比直接注水和先闷蒸。先做无配音版，配中文字幕和轻音乐。
+<p align="center">
+  <a href="docs/examples/coffee/en/01-coffee.jpg?raw=true"><img src="docs/examples/coffee/en/01-coffee.jpg" width="24%" alt="01 · Why bloom pour-over coffee?"></a>
+  <a href="docs/examples/coffee/en/02-bubbles.jpg?raw=true"><img src="docs/examples/coffee/en/02-bubbles.jpg" width="24%" alt="02 · Carbon dioxide escapes from the grounds"></a>
+  <a href="docs/examples/coffee/en/03-pour.jpg?raw=true"><img src="docs/examples/coffee/en/03-pour.jpg" width="24%" alt="03 · Pouring immediately vs. blooming first"></a>
+  <a href="docs/examples/coffee/en/04-recipe.jpg?raw=true"><img src="docs/examples/coffee/en/04-recipe.jpg" width="24%" alt="04 · A 30-second bloom recipe"></a>
+</p>
 
-**4. 试看，再改一处。** 在导演发来的修改卡上点「试看」。接受后，在时间轴上选中对比镜头，试着把这段话发给导演。
+> Make a 16-second landscape video from these four images in filename order. Give each one four seconds. Add quiet instrumental music, with no voiceover.
 
-> 这段多留两秒。把“先闷蒸”那一侧的气泡画大一点，开头和配乐都别动。
+**3. Change just one shot.** Preview (`试看`) and accept (`接受`) the first cut. Select the third clip on the timeline. Linetest attaches your selection to the next message.
 
-满意的片段可以右键选择「这段满意，定稿」。后续修改碰到定稿内容时，导演需要等你解锁。最后点右上角「导出 MP4」。
+> Give this comparison a slow push-in. Keep both filters in frame and leave the timing alone.
 
-## 带着素材来剪
+Preview it again. Reject (`拒绝`) the change to keep the original shot, or accept it and choose **Export MP4** (`导出 MP4`). The [illustrations](website/js/stage-canvas.js) are sample inputs. The edit you get depends on your agent and model.
 
-| 你手上的素材                                               | 可以直接对导演说                                                       |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------- |
-| [一段口播](skills/linetest-director/talking-head/SKILL.md) | 去掉重复和太长的停顿，保留自然换气。字幕里突出三个关键词。             |
-| [旅行视频](skills/linetest-director/vlog/SKILL.md)         | 按散步、日落、烟花的顺序剪成 30 秒。开头留海浪声，最后一朵烟花放完整。 |
-| [软件截图](skills/linetest-director/ui-replica/SKILL.md)   | 用这张截图做一段操作演示，镜头推近搜索框，输入“咖啡”，再点击搜索。     |
-| [产品照片](skills/linetest-director/product/SKILL.md)      | 标出机身上三个接口的位置。把两处价格绑在一起，之后改价只改一次。       |
-| [系列课程](skills/linetest-director/course/SKILL.md)       | 沿用上一节的字幕和配色，给这节课做一版开场，保留已定稿的片头。         |
+## What else can you cut?
 
-口播精剪和台词搜索需要转写。先在「设置 → 语音识别」接入[本地识别服务](docs/ASR-MCP-PROTOCOL.md)或云端识别。要让导演替你念稿，去「设置 → 配音」选择音色。单窗口录屏和系统朗读仅在 macOS 提供，单窗口录屏需要 macOS 14 或更新版本。
+| Start with           | Try asking                                                                    |
+| -------------------- | ----------------------------------------------------------------------------- |
+| An interview         | “Cut the false start in the second answer. Keep the pause at the end.”        |
+| Travel footage       | “Cut to the beat, but let the last firework finish before fading out.”        |
+| A product screenshot | “Zoom in on the search box, type ‘coffee’, then click the first result.”      |
+| A finished lesson    | “Make a 30-second vertical cut. Keep the speaker and the equations in frame.” |
 
-## 改片时能控制什么
+- **Point to the moment.** Reference a line of transcript, select a time range or mark a region in the preview.
+- **Protect a shot.** Right-click a clip and choose `这段满意，定稿` to lock it against further edits.
+- **Take it to another editor.** Export captions as SRT or VTT, or render just the overlays as a transparent ProRes 4444 movie.
 
-- **指定位置。** 从素材库引用一句台词，在预览里框选一块画面，或在时间轴上选一段时间。导演收到你的话时也会收到这些引用。
-- **保留备选。** 同一片段可以留多个画面或旁白版本。整片方案可以一起试看，也可以展开查看每张修改卡。当前打开作品期间可以逐卡撤销，有依赖的改动需要先撤销后续卡。
-- **复用同一条片。** 让导演把横屏重排为 9:16，另剪一版精华，或导出 SRT / VTT 字幕、PNG 封面。要继续在其他剪辑工具里合成，还可以单独导出带透明通道的 ProRes 4444 包装层。
+Transcript-based edits need speech recognition (`设置 → 语音识别`). For generated narration, set up a voice separately under `设置 → 配音`.
 
-## 作品和数据存在哪里
+## Where does my footage go?
 
-作品保存在你选择的文件夹里，`linetest.json` 记录时间轴与素材引用。备份时请保留整个作品目录，以及仍从外部路径引用的原始素材。
+Editing, rendering and export run on your computer. The project folder contains `linetest.json`, which records the timeline and media references. When backing up, keep the entire folder and any originals linked from elsewhere.
 
-渲染和导出在本机完成。使用内置导演时，对话和导演查看的画面会发给所选模型厂商。外部智能体按各自配置运行，云端语音识别会发送音频，云端配音会发送旁白文本。模型和语音服务可能另行计费。
+The built-in director sends your conversation and the frames it inspects to your chosen model provider. External agents follow their own settings and permissions. Cloud transcription sends audio, and cloud voice synthesis sends narration text. Providers may charge for usage.
 
-## 从源码运行
+## Run from source
 
-项目使用 [Node.js 24.15.0](.nvmrc) 和 [pnpm 10.33.3](package.json)。准备好环境后，运行以下命令启动桌面端。
+Use [Node.js 24.15.0](.nvmrc) and [pnpm 10.33.3](package.json).
 
 ```sh
 git clone https://github.com/codexiaoke/linetest.git
@@ -84,23 +93,23 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-开发环境要分析视频或使用 FFmpeg 导出，需要通过许可检查的 LGPL 版 `ffmpeg` 和 `ffprobe`。macOS Apple 芯片可运行 `pnpm build:ffmpeg` 本地构建。已有兼容版本时，可在「设置 → 通用」指定 FFmpeg 路径。另见 [macOS 单窗口录屏构建](native/mac-capture/README.md)和 [Windows 打包说明](docs/RELEASING.md)。
+For media analysis and FFmpeg export, see the [development setup](CONTRIBUTING.md#local-development). The desktop downloads include the media tools.
 
-## 参与开发
+## Contribute
 
-| 想做什么                   | 从哪里看起                                                                                               |
-| -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| 改进导演的选镜、节奏或表达 | [导演技能](skills/linetest-director/README.md) · [科普示例](skills/linetest-director/explainer/SKILL.md) |
-| 修改工作台或接入智能体     | [桌面端](apps/desktop/src) · [技术架构](docs/ARCHITECTURE.md)                                            |
-| 研究剪辑、画面与动画       | [时间轴引擎](packages/core/src) · [场景渲染](packages/scene-runtime/src)                                 |
-| 扩展工具、素材源和服务     | [公共协议](packages/contracts/src) · [插件接口](packages/plugin-sdk/src)                                 |
+**Did the agent cut the wrong moment?** [Share the prompt and a timestamp](https://github.com/codexiaoke/linetest/issues/new?template=editing_feedback.yml). A description of the cut you wanted is enough. Please keep private footage out of public issues.
 
-遇到问题或有新想法，欢迎[提交反馈](https://github.com/codexiaoke/linetest/issues/new/choose)。提交代码前请阅读[贡献指南](CONTRIBUTING.md)并运行 `pnpm check:local`。涉及隐私或安全问题请走[安全报告渠道](.github/SECURITY.md)。
+The [desktop app](apps/desktop/src) connects to agents over ACP (Agent Client Protocol). Agents use MCP (Model Context Protocol) tools to inspect footage and propose edits. The [timeline engine](packages/core/src) handles timing, and the [scene renderer](packages/scene-runtime/src) draws the frames. You can also change how the director approaches a cut by editing its [skills](skills/linetest-director).
 
-## 许可
+We welcome issues and pull requests in English or Chinese. See the [contributing guide](CONTRIBUTING.md) for translations, tests and the code map. Please [report security concerns privately](.github/SECURITY.md).
 
-Linetest 的自研代码、导演技能、模板及配套文档采用 [MIT 许可证](LICENSE)。允许修改、商用和闭源分发。分发软件副本或其中的实质性部分时，请保留版权声明和许可声明。
+## License
 
-第三方依赖、模型和素材遵循各自的许可，详见[依赖说明](docs/ARCHITECTURE.md#七技术选型自研核心与开源协议边界)和[构图组件声明](apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt)。发布成片前，请核对所用素材、音乐和配音的授权范围。
+Linetest’s original code, director skills, templates and documentation are [MIT licensed](LICENSE). You can modify, sell and redistribute them, including in closed-source products. Keep the copyright and permission notices with copies or substantial portions of the software.
 
-MIT 许可不授予 Linetest 名称或标志的商标权。衍生版本可注明来源，请勿冒充官方发行版。
+[Third-party components](docs/ARCHITECTURE.md#七技术选型自研核心与开源协议边界), [bundled models](apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt) and media retain their own terms. Check the rights to footage, music and voices before publishing. The license grants no trademark rights to the Linetest name or logo.
+
+[latest]: https://github.com/codexiaoke/linetest-releases/releases/latest
+[mac]: https://github.com/codexiaoke/linetest-releases/releases/download/v0.3.0/Linetest-0.3.0-arm64.dmg
+[win]: https://github.com/codexiaoke/linetest-releases/releases/download/v0.3.0/Linetest-0.3.0-win-x64.exe
+[zip]: https://github.com/codexiaoke/linetest-releases/releases/download/v0.3.0/Linetest-0.3.0-win-x64.zip

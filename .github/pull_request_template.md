@@ -1,12 +1,16 @@
-## 解决了什么问题
+<!-- English or Chinese is fine. 用中文或英文填写即可。 -->
 
-<!-- 谁在什么场景下会遇到它？有关联的 Issue 可以写 Closes #123。 -->
+## Problem / 解决了什么问题
 
-## 改了什么
+<!-- Who is affected? Link the issue if there is one. 谁在什么场景下会遇到它？可关联 Issue。 -->
 
-<!-- 说明对使用者的影响。涉及旧作品兼容、外部服务、权限或新依赖时，请说明处理方式。 -->
+## Changes / 改了什么
 
-## 如何验证
+<!-- Describe user-visible changes and any impact on existing projects, services, permissions or dependencies. -->
+<!-- 说明对使用者的影响，涉及旧作品、外部服务、权限或依赖时请说明处理方式。 -->
 
-<!-- 写出复现步骤、修改前后差异、pnpm check:local 结果，以及尚未验证的平台或场景。 -->
-<!-- 涉及界面或成片效果时，请附可公开的对比截图或时间点，移除密钥、私人路径和客户内容。 -->
+## Verification / 如何验证
+
+<!-- Include steps, before and after, pnpm check:local results and anything still untested. -->
+<!-- 写出复现步骤、修改前后差异、本地检查结果和尚未验证的平台或场景。 -->
+<!-- For UI or video changes, include timestamps or sanitized screenshots. 界面或成片改动请附时间点或脱敏截图。 -->

@@ -1,35 +1,39 @@
-name: 剪辑效果反馈
-description: 导演理解有偏差，或选镜、节奏、字幕、声音等效果不合预期
-title: '[剪辑效果] '
+name: Editing feedback / 剪辑效果反馈
+description: The agent misunderstood you or the cut, pacing, captions or sound felt off. 导演理解有偏差，或选镜、节奏、字幕、声音不合预期。
+title: '[Editing] '
 body:
   - type: markdown
     attributes:
       value: |
-        一处具体的差异最有帮助。请勿上传私人素材、完整作品目录、密钥或未经授权的对话。
+        English or Chinese is fine. One example helps. Keep private media, project folders, keys and confidential conversations out of this report.
+
+        用中文或英文描述一处差异即可。请勿上传私人素材、完整作品目录、密钥或未经授权的对话。
   - type: input
     id: director
     attributes:
-      label: Linetest 版本、导演通道和模型
-      placeholder: 例如 0.3.0，内置导演，模型名称。不确定的部分可写未知
+      label: Linetest version, agent and model / 版本、导演通道和模型
+      placeholder: 0.3.0, Codex, unknown / 不确定的部分可写未知
     validations:
       required: true
   - type: textarea
     id: request
     attributes:
-      label: 你给了什么素材，怎么跟导演说的？
-      description: 简述素材类型、数量和时长，附上可以公开的原话。如果引用了片段或选区，请一并说明。
+      label: Footage and prompt / 你给了什么素材，怎么跟导演说的？
+      description: Describe the media, the request and any selection you referenced. 简述素材类型、数量和时长，附上可公开的原话和选区。
     validations:
       required: true
   - type: textarea
     id: difference
     attributes:
-      label: 哪一处想换个剪法？
-      description: 写清楚你看到或听到的效果，以及希望如何处理。能定位到具体时间就更好了。
-      placeholder: 片尾 00:27 到 00:30 只放了烟花升空的部分，希望保留炸开的画面，前面的散步可以缩短。
+      label: What would you change? / 哪一处想换个剪法？
+      description: Compare the result with the edit you wanted. A timestamp helps. 请说明实际效果和理想剪法，最好附上时间点。
+      placeholder: |
+        At 00:27 the cut shows the firework going up. Keep the burst and shorten the walk instead.
+        00:27 只看到了烟花升空，希望保留绽开的画面，前面的散步可以缩短。
     validations:
       required: true
   - type: textarea
     id: followup
     attributes:
-      label: 继续对话后有改善吗？（选填）
-      description: 可以补充导演的回复、修改卡摘要，或同一时刻的试看与导出差异。
+      label: Did another prompt help? / 继续对话后有改善吗？
+      description: You can add an edit summary or a preview and export comparison. 可以补充修改卡摘要，或同一时刻试看与导出的差异。

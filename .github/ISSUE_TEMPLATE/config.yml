@@ -1,8 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 报告安全问题
+  - name: Security reports / 报告安全问题
     url: https://github.com/codexiaoke/linetest/blob/main/.github/SECURITY.md
-    about: 涉及隐私、凭据或未授权访问时，请先查看私下报告方式。
-  - name: 下载安装包和查看更新
+    about: Report privacy and security issues privately. 涉及隐私或安全时，请先查看私下报告方式。
+  - name: Desktop downloads / 下载桌面端
     url: https://github.com/codexiaoke/linetest-releases/releases/latest
-    about: 查看 macOS 和 Windows 的最新安装包、安装说明与已知限制。
+    about: Get macOS and Windows builds and release notes. 查看安装包、安装说明与已知限制。

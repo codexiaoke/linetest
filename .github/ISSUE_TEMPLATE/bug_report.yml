@@ -1,53 +1,56 @@
-name: 软件故障
-description: 启动、连接、导入、播放、导出或其他功能出现错误
-title: '[故障] '
+name: Bug report / 软件故障
+description: Something broke during setup, editing or export. 安装、连接、剪辑或导出时遇到错误。
+title: '[Bug] '
 labels: ['bug']
 body:
   - type: markdown
     attributes:
       value: |
-        请使用可公开的测试素材，隐去密钥、私人路径和客户信息。疑似漏洞请先阅读[安全报告说明](https://github.com/codexiaoke/linetest/blob/main/.github/SECURITY.md)。
+        English or Chinese is fine. Remove keys, private paths and client data. [Report security issues privately](https://github.com/codexiaoke/linetest/blob/main/.github/SECURITY.md).
+
+        用中文或英文填写即可。请隐去密钥、私人路径和客户信息。疑似漏洞请[私下报告](https://github.com/codexiaoke/linetest/blob/main/.github/SECURITY.md#报告安全问题)。
   - type: input
     id: environment
     attributes:
-      label: 系统与 Linetest 版本
-      placeholder: 例如 Windows 11 x64，Linetest 0.3.0 免安装版。源码运行请填提交号
+      label: OS and Linetest version / 系统与 Linetest 版本
+      placeholder: Windows 11 x64, Linetest 0.3.0 (ZIP)
+      description: For source builds, include the commit. 源码运行请填提交号。
     validations:
       required: true
   - type: dropdown
     id: area
     attributes:
-      label: 哪一步出了问题？
+      label: Where did it happen? / 哪一步出了问题？
       options:
-        - 安装、启动或更新
-        - 新建、打开或保存作品
-        - 导入、素材分析或语音识别
-        - 连接导演、对话或修改卡
-        - 时间轴、预览或声音
-        - 导出
-        - 其他
+        - Install, launch or update / 安装、启动或更新
+        - Create, open or save a project / 新建、打开或保存作品
+        - Import, analysis or transcription / 导入、素材分析或语音识别
+        - Agent connection, chat or edit cards / 连接导演、对话或修改卡
+        - Timeline, preview or audio / 时间轴、预览或声音
+        - Export / 导出
+        - Other / 其他
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: 怎样重现？
-      description: 从新建或打开作品写起。如果偶尔才遇到，请说明出现频率。
+      label: Steps to reproduce / 怎样重现？
+      description: How often does it happen? 如果偶尔才遇到，请说明出现频率。
       placeholder: |
-        1. 新建横屏作品，导入一段 1080p 的 MP4
-        2. 接受导演的第一张剪辑卡
-        3. 点击「导出 MP4」
+        1. Import a 1080p MP4 into a new project. 新建作品，导入一段 1080p 的 MP4。
+        2. Accept the first edit. 接受第一张修改卡。
+        3. Click Export MP4. 点击「导出 MP4」。
     validations:
       required: true
   - type: textarea
     id: result
     attributes:
-      label: 预期和实际结果有什么差别？
-      description: 如果出现报错，请附上脱敏后的原文。可以补充截图或短录屏。
+      label: Expected and actual results / 预期和实际结果有什么差别？
+      description: Include the redacted error message or a screenshot. 请附上脱敏后的报错原文或截图。
     validations:
       required: true
   - type: input
     id: context
     attributes:
-      label: 相关环境（选填）
-      description: 连接问题可写导演通道和模型名。媒体问题可写素材编码、时长、分辨率和帧率。
+      label: Additional details / 相关环境
+      description: Agent and model, or codec, duration, resolution and frame rate. 可补充导演通道和模型，或素材编码、时长、分辨率和帧率。

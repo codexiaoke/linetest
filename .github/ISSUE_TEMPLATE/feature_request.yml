@@ -1,24 +1,30 @@
-name: 功能建议
-description: 描述一次想完成的创作，或一个希望简化的开发流程
-title: '[建议] '
+name: Feature request / 功能建议
+description: Describe an editing or development task you want to make easier. 描述一次想完成的创作，或一个希望简化的开发流程。
+title: '[Feature] '
 labels: ['enhancement']
 body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Chinese is fine. Please omit sensitive information. 用中文或英文填写即可，请勿附上敏感信息。
   - type: textarea
     id: scenario
     attributes:
-      label: 你想完成什么，卡在哪一步？
-      placeholder: 我每周都要做同一门课的片尾，想在换讲师时沿用上一期的排版。
+      label: What are you trying to do? / 你想完成什么，卡在哪一步？
+      placeholder: |
+        I want to reuse the credits layout every week, even when the instructor changes.
+        我每周都要做同一门课的片尾，想在换讲师时沿用上一期的排版。
     validations:
       required: true
   - type: textarea
     id: outcome
     attributes:
-      label: 怎样算解决了？
-      description: 可以写一句你想对导演说的话，以及你期待看到的结果。
+      label: What would a good result look like? / 怎样算解决了？
+      description: Try writing a prompt and the result you expect. 可以写一句想对导演说的话，以及你期待看到的结果。
     validations:
       required: true
   - type: textarea
     id: workaround
     attributes:
-      label: 目前怎么处理？（选填）
-      description: 如果有临时做法或公开示例，可以说明哪些部分值得保留。请勿附上敏感信息。
+      label: Current workaround / 目前怎么处理？
+      description: What works well enough to keep? 现有做法里有哪些值得保留的部分？

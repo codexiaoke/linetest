@@ -26,7 +26,7 @@ description: 自定义画面：用 HTML、Canvas 2D、Three.js 或 SVG 写高质
 ## 运镜、物理动效与反 PPT 规范
 
 - **用物理动效替代匀速淡入**：
-  - `ctx.motion.cameraSequence(timeSec, keyframes)`：按时间点做镜头推拉与摇移。**三条镜头铁律：① 一次干脆滑移直接精准落死在目标绝对中心，讲解停顿期间 `x / y` 必须绝对锁死不动（严禁先歪着停下、再慢慢挪一点点居中）；② 无限画布大世界（如 `6400×3200`）务必先把坐标归一化为 `worldX / WORLD_W`、`worldY / WORLD_H` 传入 `cameraSequence`，返回值再乘回世界坐标（因为内置 `cameraSequence` 会将 `x / y` 钳位在 `[0, 1]`）；③ 平述时静止或仅做原地 1.00→1.02 居中呼吸缩放。**
+  - `ctx.motion.cameraSequence(timeSec, keyframes)`：按时间点做镜头推拉与摇移。**四条镜头铁律：① 一次干脆滑移直接精准落死在目标绝对中心，讲解停顿期间 `x / y` 必须绝对锁死不动（严禁先歪着停下、再慢慢挪一点点居中）；② 无限画布大世界（如 `8400×3600`）务必先把坐标归一化为 `worldX / WORLD_W`、`worldY / WORLD_H` 传入 `cameraSequence`，返回值再乘回世界坐标（因为内置 `cameraSequence` 会将 `x / y` 钳位在 `[0, 1]`）；③ 无限画布相邻区域中心间距必须留足（水平 ≥ `2400px`、垂直 ≥ `1400px`，以 `1920×1080` 为基准），确保任何停靠或拉远帧的画面边缘绝不露出一半残字或半截隔壁卡片；④ 平述时静止或仅做原地 1.00→1.02 居中呼吸缩放。**
   - `ctx.motion.springPop(timeSec, startSec, opts?)`：卡片弹入、贴纸落位用带过冲的弹性出场。**禁止半透明剧透鬼影：未到出场时刻的结论、答案、金句必须严格保持 `opacity = 0`（完全不可见），绝不写 `0.25 + 0.75 * pop` 让还没讲到的字提前发灰露出来。**
   - `ctx.motion.spotlightDim(timeSec, startSec, endSec, opts?)`：揪出重点或异常时，把无关元素压暗到 `0.16–0.22`，让单帧永远只有一个视觉焦点。
   - `ctx.motion.stagger(index, timeSec, startSec, stepSec, durationSec, ease?)`：列表、气泡、多张卡片按 0.12–0.22 秒错峰弹入。

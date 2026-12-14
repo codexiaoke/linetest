@@ -8,11 +8,11 @@
 
 ## 风格 0（首选）：无限哑光编辑纸白世界（`infinite_editorial_paper` · `canvas2d` 一镜到底）
 
-参考顶级编辑科普美学（哑光暖纸白 `#f2efe8` + 细点阵 + 炭墨 `#1c1c1e` + 朱红点睛 `#d9422b` + 暖赭 `#c48b28` + 柔炭黑胶囊字幕 `subtitleStyle: 'pill'`）。把全片 4–6 个章节铺在同一张 `6400×3200` 纸桌上，用虚线路径连接，靠归一化 `cameraSequence` 一步精准落死居中、零罐头转场，并可用 `env.assets.loadImage` 把定制插画/实拍图以真实投影与 3D 图钉钉在纸面上。
+参考顶级编辑科普美学（哑光暖纸白 `#f2efe8` + 细点阵 + 炭墨 `#1c1c1e` + 朱红点睛 `#d9422b` + 暖赭 `#c48b28` + 柔炭黑胶囊字幕 `subtitleStyle: 'pill'`）。把全片 4–6 个章节铺在同一张 `8400×3600` 纸桌上，**相邻区域中心水平间距 ≥ `2400px`、垂直间距 ≥ `1400px`（保证任何停靠或拉远帧的边缘绝不切出隔壁半截卡片或残字）**，用虚线路径连接，靠归一化 `cameraSequence` 一步精准落死居中、零罐头转场，并可用 `env.assets.loadImage` 把定制插画/实拍图以真实投影与 3D 图钉钉在纸面上。
 
 ```ts
-const WORLD_W = 6400;
-const WORLD_H = 3200;
+const WORLD_W = 8400;
+const WORLD_H = 3600;
 
 export async function setup(env) {
   // 可选：加载通过生图插件或素材库导入的无字主图
@@ -23,7 +23,8 @@ export async function setup(env) {
 export function renderFrame(ctx, state) {
   const { ctx2d: g, clear, width: W, height: H, timeSec: t, motion } = ctx;
   const s = W / 1920;
-  // 铁律：大世界坐标必须归一化到 [0,1] 传入 cameraSequence，且讲解停顿期 x/y 锁死绝对居中不微漂！
+  // 铁律：大世界坐标必须归一化到 [0,1] 传入 cameraSequence；
+  // 讲解停顿期 x/y 锁死绝对居中不微漂；相邻区域中心水平间距 ≥ 2400px 防止边缘串框！
   const kf = (at, wx, wy, zoom, ease) => ({
     at,
     x: wx / WORLD_W,
@@ -32,10 +33,10 @@ export function renderFrame(ctx, state) {
     ...(ease ? { ease } : {}),
   });
   const camN = motion.cameraSequence(t, [
-    kf(0, 1080, 540, 1.0),
-    kf(7.5, 1080, 540, 1.0), // 停顿期绝对锁死居中，不慢蹭
-    kf(8.6, 3040, 540, 1.0, 'easeInOutCubic'), // 一步精准滑到第 2 区正中
-    kf(16.0, 3040, 540, 1.0),
+    kf(0, 1200, 620, 1.0),
+    kf(7.5, 1200, 620, 1.0), // 停顿期绝对锁死居中，不慢蹭
+    kf(8.6, 3800, 620, 1.0, 'easeInOutCubic'), // 间距 2600px，一步精准滑到第 2 区正中且边缘零串框
+    kf(16.0, 3800, 620, 1.0),
   ]);
   const camX = camN.x * WORLD_W;
   const camY = camN.y * WORLD_H;

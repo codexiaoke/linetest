@@ -80,6 +80,8 @@ export type TimelineBlock =
       readonly id: string;
       readonly kind: 'user';
       readonly references?: ChatMessageView['references'];
+      readonly skills?: ChatMessageView['skills'];
+      readonly attachments?: ChatMessageView['attachments'];
       readonly text: string;
       readonly createdAt?: string | undefined;
     }
@@ -257,6 +259,7 @@ const DIRECTOR_TOOL_LABELS = new Map<
     { action: '配置背景音乐与音效', done: '配好背景音乐与音效', icon: 'propose' },
   ],
   ['propose_scene.template', { action: '套用画面模板', done: '套用画面模板', icon: 'propose' }],
+  ['add_media.local', { action: '引入本地素材', done: '引入本地素材', icon: 'propose' }],
   ['add_media.plugin', { action: '引入素材并入库', done: '引入并归档素材', icon: 'propose' }],
   ['add_media.generate', { action: '生成配图并入库', done: '生成并归档图片', icon: 'propose' }],
   ['search_stock_media', { action: '检索在线素材库', done: '检索在线素材库', icon: 'search' }],
@@ -1436,6 +1439,8 @@ export function groupTimelineBlocks(
         text,
         createdAt: msg.createdAt,
         ...(msg.references && { references: msg.references }),
+        ...(msg.skills && { skills: msg.skills }),
+        ...(msg.attachments && { attachments: msg.attachments }),
       });
     } else if (text) {
       blocks.push({ id: msg.id, kind: 'system', text, createdAt: msg.createdAt });

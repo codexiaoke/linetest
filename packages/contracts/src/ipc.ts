@@ -4,8 +4,11 @@ import {
   AcpSessionSchema,
   CanvasSelectionContextSchema,
   SessionConfigItemSchema,
+  PromptAttachmentSchema,
   PromptReferenceSchema,
+  MAX_PROMPT_ATTACHMENTS,
   MAX_PROMPT_REFERENCES,
+  MAX_PROMPT_SKILLS,
 } from './acp.js';
 import { CaptureStateSchema, type CaptureEvents, type CaptureWindow } from './capture.js';
 import { WorkCommandSchema, type WorkCommand } from './commands.js';
@@ -511,11 +514,56 @@ export const AppUpdateStateSchema = z.discriminatedUnion('status', [
 /** 按状态区分的应用更新检查结果。 */
 export type AppUpdateState = z.infer<typeof AppUpdateStateSchema>;
 
+/** 输入框 `/` 菜单可用的导演技能摘要（内置题材、专项能力与用户自定义技能）。 */
+export const DirectorSkillSummarySchema = z.strictObject({
+  id: IdSchema,
+  label: z.string().trim().min(1),
+  description: z.string().trim().min(1),
+  category: z.enum(['genre', 'capability', 'custom']),
+});
+export type DirectorSkillSummary = z.infer<typeof DirectorSkillSummarySchema>;
+
+/** 作品级授权素材目录摘要（不向渲染进程暴露宿主绝对路径）。 */
+export const AuthorizedFolderSummarySchema = z.strictObject({
+  id: IdSchema,
+  name: z.string().trim().min(1),
+  mediaCount: z.int().nonnegative(),
+  docCount: z.int().nonnegative(),
+  source: z.enum(['work', 'library']).default('work'),
+});
+export type AuthorizedFolderSummary = z.infer<typeof AuthorizedFolderSummarySchema>;
+
+/** 输入框选文件/拖入文件或文件夹后的标准化接收结果。 */
+export const ComposerIntakeResultSchema = z.strictObject({
+  assets: z
+    .array(
+      z.strictObject({
+        assetId: IdSchema,
+        label: z.string().min(1),
+        kind: z.enum(['video', 'image', 'audio']),
+      }),
+    )
+    .default([]),
+  documents: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1),
+        text: z.string().min(1),
+        bytes: z.int().nonnegative(),
+      }),
+    )
+    .default([]),
+  folders: z.array(AuthorizedFolderSummarySchema).default([]),
+  skipped: z.array(z.string()).default([]),
+});
+export type ComposerIntakeResult = z.infer<typeof ComposerIntakeResultSchema>;
+
 /** 导演技能热加载的目录、覆盖主题、自定义技能与最近刷新结果。 */
 export const DirectorSkillsStateSchema = z.strictObject({
   overridesDir: z.string(),
   overriddenTopics: z.array(z.string().min(1)).default([]),
   customSkills: z.array(z.string().min(1)).default([]),
+  availableSkills: z.array(DirectorSkillSummarySchema).optional(),
   lastReloadedAt: z.string().min(1).nullable().default(null),
   errors: z.array(z.string()).default([]),
 });
@@ -535,6 +583,8 @@ export const WorkbenchSnapshotSchema = z
     skillsState: DirectorSkillsStateSchema.default(() =>
       DirectorSkillsStateSchema.parse({ overridesDir: '' }),
     ),
+    /** 当前作品已授权给导演浏览与按需导入的本地素材文件夹列表。 */
+    authorizedFolders: z.array(AuthorizedFolderSummarySchema).optional(),
     view: z.discriminatedUnion('status', [
       z.strictObject({ status: z.literal('empty') }),
       z.strictObject({
@@ -868,6 +918,12 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
       ])
       .optional(),
     references: z.array(PromptReferenceSchema).max(MAX_PROMPT_REFERENCES).optional(),
+    skills: z.array(IdSchema).max(MAX_PROMPT_SKILLS).optional(),
+    attachments: z.array(PromptAttachmentSchema).max(MAX_PROMPT_ATTACHMENTS).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('remove_authorized_folder'),
+    folderId: IdSchema,
   }),
   z.strictObject({ type: z.literal('cancel_prompt') }),
   z.strictObject({
@@ -1043,6 +1099,17 @@ export interface DesktopBridgeApi {
     kind: 'sfx' | 'bgm',
     presetId: string,
   ): Promise<{ mimeType: 'audio/wav'; bytes: Uint8Array }>;
+  /** 输入框直投文件/文件夹或打开原生选择器：媒体入库、文件夹授权、文稿提取文本。 */
+  intakeComposerFiles?(input?: {
+    paths?: string[];
+    mode?: 'files' | 'folder';
+  }): Promise<ComposerIntakeResult>;
+  /** 将输入框粘贴的参考图转为当前作品正式图片素材，返回素材 ID 与显示名。 */
+  savePastedImageAsset?(input: {
+    name: string;
+    mimeType: 'image/png' | 'image/jpeg';
+    data: string;
+  }): Promise<{ assetId: string; label: string }>;
   getSnapshot(): Promise<WorkbenchSnapshot>;
   dispatch(request: DesktopRequest): Promise<void>;
   subscribeSnapshot(listener: (snapshot: WorkbenchSnapshot) => void): () => void;

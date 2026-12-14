@@ -26,6 +26,7 @@ import type { AnalysisSourceHost } from '../asset-analysis-source.js';
 import type { AssetAnalysisService } from '../asset-analysis-service.js';
 import type { ProposalBase } from '../card-plans.js';
 import type { PreviewAudioResolver, WorkEditor } from '../work-editor.js';
+import type { AuthorizedFolderRecord, ScannedAuthorizedFolder } from '../authorized-folders.js';
 import { isDraftNarrationAsset, type VideoVoice } from '../work-index-db.js';
 
 /** 导演抽帧检查器额外接受待审卡暂存源码，使智能体可在接受前检查投影画面。 */
@@ -57,6 +58,11 @@ export interface VideoToolServices {
     mediaSources: MediaPluginPublicSummary[];
     generativePlugins: MediaPluginPublicSummary[];
   };
+  authorizedFolders?: () => ScannedAuthorizedFolder[];
+  resolveAuthorizedFile?: (
+    folderId: string,
+    relativePath: string,
+  ) => { folder: AuthorizedFolderRecord; absolutePath: string; relativePath: string };
   fetchPluginMedia?: (
     pluginId: string,
     itemId: string,

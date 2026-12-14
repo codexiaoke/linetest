@@ -1,12 +1,20 @@
+import { readFileSync } from 'node:fs';
 import type { AssetRecord, VideoToolInput } from '@linetest/contracts';
 import { normalizeTranscriptText, TICKS_PER_SECOND, VideoToolSchemas } from '@linetest/contracts';
 import { initialAnalysisStatus } from '../asset-analysis-service.js';
-import { readAssetBytes } from '../asset-ingest.js';
+import { mediaMime, readAssetBytes } from '../asset-ingest.js';
+import { isSupportedDocumentFile, readLocalDocumentFile } from '../authorized-folders.js';
 import { awaitToolJob, directorAssetPath, type ToolContext } from './tool-context.js';
 
 /** 查询只使用已经完成的分析，不等待后台队列。外部原件只显示文件名，缓存位置不进入返回值。 */
 export async function inspectAssetTool(ctx: ToolContext, input: VideoToolInput<'inspect_asset'>) {
-  const { assetId, include, frameAtSec } = input;
+  const { assetId, folderId, relativePath, include, frameAtSec } = input;
+  if (folderId && relativePath) {
+    return inspectAuthorizedFolderFile(ctx, folderId, relativePath);
+  }
+  if (!assetId) {
+    throw new Error('请传 assetId，或同时传 folderId 与 relativePath');
+  }
   const service = ctx.services.analysis;
   const asset = ctx.work.assets.find((a) => a.id === assetId);
   if (asset?.kind === 'image') return inspectImageAsset(ctx, asset);
@@ -71,6 +79,58 @@ export async function inspectAssetTool(ctx: ToolContext, input: VideoToolInput<'
           }
         : transcript,
   });
+}
+
+// 从用户已授权文件夹读取文稿正文或预览图片，无需先导入时间轴。
+async function inspectAuthorizedFolderFile(
+  ctx: ToolContext,
+  folderId: string,
+  relativePath: string,
+) {
+  if (!ctx.services.resolveAuthorizedFile) {
+    throw new Error('当前作品尚未配置授权素材文件夹');
+  }
+  const resolved = ctx.services.resolveAuthorizedFile(folderId, relativePath);
+  if (isSupportedDocumentFile(resolved.absolutePath)) {
+    const doc = readLocalDocumentFile(resolved.absolutePath);
+    return VideoToolSchemas.inspect_asset.output.parse({
+      folderId: resolved.folder.id,
+      relativePath: resolved.relativePath,
+      documentText: doc.text,
+      ...(doc.truncated && { truncated: true }),
+      analysis: {
+        status: 'skipped',
+        shotCount: 0,
+        transcriptStatus: 'not_applicable',
+      },
+    });
+  }
+  const mime = mediaMime(resolved.absolutePath);
+  if (mime?.startsWith('image/')) {
+    const job = ctx.queue.enqueue(
+      { kind: 'inspect_frames', title: '预览授权目录图片' },
+      async (signal) => {
+        if (!ctx.inspector.inspectImage) throw new Error('离屏图片解码尚未接通');
+        const bytes = new Uint8Array(readFileSync(resolved.absolutePath));
+        return await ctx.inspector.inspectImage(bytes, signal);
+      },
+    );
+    const { width, height, data } = await awaitToolJob(ctx, job);
+    return VideoToolSchemas.inspect_asset.output.parse({
+      folderId: resolved.folder.id,
+      relativePath: resolved.relativePath,
+      analysis: {
+        status: 'skipped',
+        shotCount: 0,
+        transcriptStatus: 'not_applicable',
+      },
+      image: { mimeType: 'image/jpeg', data },
+      imageSize: { width, height },
+    });
+  }
+  throw new Error(
+    '音视频文件请先用 add_media（source: local）加入作品，再调用 inspect_asset 查看镜头与转写。',
+  );
 }
 
 // 静态图没有时间轴，跳过分析、重试和视频取帧，直接按登记指纹读取。

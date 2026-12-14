@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
-import { isAbsolute, join } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import {
   AbsolutePathSchema,
+  ComposerIntakeResultSchema,
   HtmlLayoutQuerySchema,
+  type ComposerIntakeResult,
   type HtmlLayoutResponse,
   agentCacheKey,
   AspectRatioSchema,
@@ -114,6 +116,16 @@ import {
 import { ensureVideoProxy, readReadyVideoProxy } from './proxy-manager.js';
 import { openProxyFileForRead, type MediaStreamResolution } from './media-protocol.js';
 import { DirectorSkillsLoader } from './skills-loader.js';
+import {
+  addAuthorizedFolder,
+  classifyLocalFile,
+  listAuthorizedFolders,
+  readLocalDocumentFile,
+  removeAuthorizedFolder,
+  resolveAuthorizedFile,
+  scanAuthorizedFolder,
+  summarizeAuthorizedFolders,
+} from './authorized-folders.js';
 import { UpdateService } from './update-service.js';
 
 interface HostOptions {
@@ -144,6 +156,7 @@ interface HostOptions {
     reasons: string[];
   }) => Promise<'stay' | 'interrupt'>;
   chooseRequestFiles?: typeof chooseRequestFiles;
+  chooseComposerFiles?: (mode: 'files' | 'folder') => Promise<string[]>;
   chooseCoverImageFile?: () => Promise<string | undefined>;
   detectAgents?: () => Promise<readonly PreferredAgent[]>;
   /** 可选返回包含本机 CLI 与内置/托管适配器来源的完整诊断列表。 */
@@ -369,6 +382,131 @@ export class WorkbenchHostController {
     const catalog = this.agents.builtinBundle?.catalog;
     return catalog ? publicBuiltinCatalog(catalog) : null;
   }
+  private globalLibraryDir(): string | undefined {
+    const cfg = this.preferences.plugins.local_media_library;
+    const raw = cfg?.enabled ? cfg.settings.directory : undefined;
+    const dir = typeof raw === 'string' ? raw.trim() : undefined;
+    return dir || undefined;
+  }
+
+  /** 输入框直投文件/文件夹或打开原生选择器：媒体外部引用入库、文件夹加入授权目录、文稿提取正文。 */
+  async intakeComposerFiles(input?: {
+    paths?: string[];
+    mode?: 'files' | 'folder';
+  }): Promise<ComposerIntakeResult> {
+    const opened = this.current;
+    if (!opened) throw new Error('请先打开或新建一个作品');
+    const { editor } = opened;
+    const { repo } = editor;
+    const mode = input?.mode ?? 'files';
+    const rawPaths =
+      input?.paths && input.paths.length > 0
+        ? input.paths
+        : ((await this.options.chooseComposerFiles?.(mode)) ?? []);
+    if (rawPaths.length === 0) return ComposerIntakeResultSchema.parse({});
+
+    const assets: ComposerIntakeResult['assets'] = [];
+    const documents: ComposerIntakeResult['documents'] = [];
+    const folders: ComposerIntakeResult['folders'] = [];
+    const skipped: string[] = [];
+    let mutated = false;
+
+    for (const rawPath of rawPaths.slice(0, 24)) {
+      if (typeof rawPath !== 'string' || !rawPath.trim()) continue;
+      let st;
+      try {
+        st = lstatSync(rawPath);
+      } catch {
+        skipped.push(basename(rawPath) || rawPath);
+        continue;
+      }
+      if (st.isDirectory()) {
+        try {
+          const added = addAuthorizedFolder(repo.directory, rawPath);
+          const scanned = scanAuthorizedFolder(added);
+          folders.push({
+            id: scanned.id,
+            name: scanned.name,
+            mediaCount: scanned.mediaCount,
+            docCount: scanned.docCount,
+            source: scanned.source,
+          });
+          mutated = true;
+        } catch {
+          skipped.push(basename(rawPath) || rawPath);
+        }
+        continue;
+      }
+      if (!st.isFile()) {
+        skipped.push(basename(rawPath) || rawPath);
+        continue;
+      }
+      const kind = classifyLocalFile(rawPath);
+      if (kind === 'document') {
+        try {
+          const doc = readLocalDocumentFile(rawPath);
+          documents.push({ name: doc.name, text: doc.text, bytes: doc.bytes });
+        } catch {
+          skipped.push(basename(rawPath) || rawPath);
+        }
+        continue;
+      }
+      if (kind === 'video' || kind === 'image' || kind === 'audio') {
+        try {
+          const ingested = await ingestAsset(repo.directory, repo.work, rawPath, {
+            type: 'import_asset',
+            filePath: rawPath,
+          });
+          if (ingested.commands.length) editor.command(ingested.commands);
+          opened.analysis.reconcile(repo.work.assets);
+          assets.push({
+            assetId: ingested.asset.id,
+            label: basename(rawPath),
+            kind,
+          });
+          mutated = true;
+        } catch {
+          skipped.push(basename(rawPath) || rawPath);
+        }
+        continue;
+      }
+      skipped.push(basename(rawPath) || rawPath);
+    }
+
+    if (mutated) this.broadcast();
+    return ComposerIntakeResultSchema.parse({ assets, documents, folders, skipped });
+  }
+
+  /** 将输入框粘贴的视觉参考图转存为当前作品正式图片素材，便于导演放入时间轴。 */
+  async savePastedImageAsset(input: {
+    name: string;
+    mimeType: 'image/png' | 'image/jpeg';
+    data: string;
+  }): Promise<{ assetId: string; label: string }> {
+    const opened = this.current;
+    if (!opened) throw new Error('请先打开或新建一个作品');
+    const bytes = new Uint8Array(Buffer.from(input.data, 'base64'));
+    if (bytes.byteLength === 0 || bytes.byteLength > 8 * 1024 * 1024) {
+      throw new Error('参考图大小超出限制（上限 8 MB）');
+    }
+    const ext = input.mimeType === 'image/jpeg' ? '.jpg' : '.png';
+    const baseName = input.name.replace(/[\\/]/g, '_').trim() || `参考图${ext}`;
+    const filename = /\.(png|jpe?g)$/i.test(baseName) ? baseName : `${baseName}${ext}`;
+    const ingested = await ingestGeneratedMedia(
+      opened.editor.repo.directory,
+      opened.editor.repo.work,
+      {
+        filename,
+        kind: 'image',
+        bytes,
+      },
+    );
+    if (ingested.commands.length) opened.editor.command(ingested.commands);
+    opened.analysis.reconcile(opened.editor.repo.work.assets);
+    this.broadcast();
+    return { assetId: ingested.asset.id, label: filename };
+  }
+
   getSnapshot(): WorkbenchSnapshot {
     const catalog = this.agents.builtinBundle?.catalog;
     const opened = this.current,
@@ -388,6 +526,9 @@ export class WorkbenchHostController {
       desktopPrefs: this.preferences.desktopPrefs,
       updateState: this.updateState,
       skillsState: this.skillsState,
+      authorizedFolders: opened
+        ? summarizeAuthorizedFolders(opened.editor.repo.directory, this.globalLibraryDir())
+        : [],
       view,
       capture: opened?.capture.state,
       captureInsertAtTick: opened?.capture.insertAtTick,
@@ -630,6 +771,17 @@ export class WorkbenchHostController {
                 generativePlugins: all.filter((item) => item.kind === 'generative_media').map(pick),
               };
             },
+            authorizedFolders: () =>
+              listAuthorizedFolders(editor.repo.directory, this.globalLibraryDir()).map((folder) =>
+                scanAuthorizedFolder(folder),
+              ),
+            resolveAuthorizedFile: (folderId, relativePath) =>
+              resolveAuthorizedFile(
+                editor.repo.directory,
+                folderId,
+                relativePath,
+                this.globalLibraryDir(),
+              ),
             fetchPluginMedia: (pluginId, itemId, jobSignal) =>
               this.pluginHost.fetchMedia(
                 pluginId,
@@ -2062,7 +2214,18 @@ export class WorkbenchHostController {
           throw new Error('对话已切换，请重新录音');
         if (editor.log.state.connection.status === 'failed')
           current.acp = this.makeHost(editor, queue);
-        return current.acp.prompt(req.text, req.selection, req.references, req.voiceNote);
+        return current.acp.prompt(
+          req.text,
+          req.selection,
+          req.references,
+          req.voiceNote,
+          req.skills,
+          req.attachments,
+        );
+      case 'remove_authorized_folder':
+        removeAuthorizedFolder(editor.repo.directory, req.folderId);
+        this.broadcast();
+        return;
       case 'permission_response':
         return current.acp.respondPermission(req.requestId, req.optionId);
       case 'user_request_response':

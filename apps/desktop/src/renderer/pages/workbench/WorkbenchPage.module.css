@@ -1,15 +1,16 @@
 .editor {
   display: grid;
   --resource-width: clamp(13.5rem, 19vw, 18rem);
-  --agent-width: clamp(16rem, 24vw, 22rem);
+  --agent-width: clamp(19rem, 26vw, 25rem);
   --rail-width: 60px;
-  grid-template-columns: var(--resource-width) minmax(0, 1fr) var(--agent-width);
+  grid-template-columns: var(--resource-width) 6px minmax(0, 1fr) 8px var(--agent-width);
   grid-template-rows: auto minmax(10rem, 1fr) clamp(13.5rem, 30vh, 20rem);
   grid-template-areas:
-    'toolbar toolbar toolbar'
-    'resources preview agent'
-    'timeline timeline agent';
-  gap: 6px;
+    'toolbar toolbar toolbar toolbar toolbar'
+    'resources . preview resizer agent'
+    'timeline timeline timeline resizer agent';
+  column-gap: 0;
+  row-gap: 6px;
   padding: 6px;
   height: 100%;
   min-height: 34rem;
@@ -19,15 +20,47 @@
   --resource-width: var(--rail-width);
 }
 .editor[data-agent-collapsed='true'] {
-  grid-template-columns: var(--resource-width) minmax(0, 1fr);
+  grid-template-columns: var(--resource-width) 6px minmax(0, 1fr);
   grid-template-areas:
-    'toolbar toolbar'
-    'resources preview'
-    'timeline timeline';
+    'toolbar toolbar toolbar'
+    'resources . preview'
+    'timeline timeline timeline';
+}
+.editor[data-agent-resizing='true'] {
+  user-select: none;
+  cursor: col-resize;
 }
 .editor > :where(section, aside) {
   overflow: hidden;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-card);
   box-shadow: var(--ui-panel-shadow);
+}
+
+.agentResizer {
+  grid-area: resizer;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.agentResizerLine {
+  width: 2px;
+  height: 32%;
+  border-radius: 999px;
+  background: transparent;
+  transition:
+    background-color 0.14s ease,
+    height 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.agentResizer:hover .agentResizerLine,
+.agentResizer:focus-visible .agentResizerLine,
+.agentResizer[data-resizing='true'] .agentResizerLine {
+  height: 100%;
+  background: var(--ui-accent);
 }

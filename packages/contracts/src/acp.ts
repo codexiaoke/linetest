@@ -22,6 +22,39 @@ export const CanvasSelectionContextSchema = z
   .refine((s) => s.elementId === undefined || s.clipId !== undefined, '选中元素必须关联片段');
 /** 单轮对话的引用上限，手动添加和时间轴选中项共用。 */
 export const MAX_PROMPT_REFERENCES = 12;
+export const MAX_PROMPT_ATTACHMENTS = 6;
+export const MAX_PROMPT_SKILLS = 4;
+/** 输入框随本轮消息发送的临时附件（视觉参考图或参考文稿），不污染正式素材库。 */
+export const PromptAttachmentSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('image'),
+    name: z.string().trim().min(1).max(160),
+    mimeType: z.enum(['image/png', 'image/jpeg']),
+    data: z.base64().min(1),
+  }),
+  z.strictObject({
+    kind: z.literal('document'),
+    name: z.string().trim().min(1).max(160),
+    text: z.string().min(1).max(40_000),
+    bytes: z.int().nonnegative().optional(),
+  }),
+]);
+export type PromptAttachment = z.infer<typeof PromptAttachmentSchema>;
+
+/** 历史消息里展示的轻量附件与技能标记，不把整份文档或大图落进聊天日志。 */
+export const ChatAttachmentTagSchema = z.strictObject({
+  kind: z.enum(['image', 'document']),
+  name: z.string().trim().min(1).max(160),
+  bytes: z.int().nonnegative().optional(),
+});
+export type ChatAttachmentTag = z.infer<typeof ChatAttachmentTagSchema>;
+
+export const ChatSkillTagSchema = z.strictObject({
+  id: IdSchema,
+  label: z.string().trim().min(1).max(80),
+});
+export type ChatSkillTag = z.infer<typeof ChatSkillTagSchema>;
+
 const reference = z.strictObject({ label: z.string().optional() });
 const referenceId = IdSchema.regex(/^[^\r\n\u2028\u2029]+$/u);
 /** 只按作品内标识寻址，镜头和转写序号从零开始。发送端可省略标签，宿主始终重新解析。 */
@@ -255,6 +288,8 @@ export const ChatMessageSchema = z.strictObject({
     )
     .max(MAX_PROMPT_REFERENCES)
     .optional(),
+  skills: z.array(ChatSkillTagSchema).max(MAX_PROMPT_SKILLS).optional(),
+  attachments: z.array(ChatAttachmentTagSchema).max(MAX_PROMPT_ATTACHMENTS).optional(),
   createdAt: z.string().optional(),
   completedAt: z.string().optional(),
   turnId: IdSchema.optional(),

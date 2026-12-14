@@ -15,8 +15,27 @@ import { dirname, join, resolve } from 'node:path';
 import {
   DIRECTOR_PACK_CATALOG,
   DirectorSkillsStateSchema,
+  type DirectorSkillSummary,
   type DirectorSkillsState,
 } from '@linetest/contracts';
+
+const BUILTIN_SKILL_META: Record<string, { label: string; category: 'genre' | 'capability' }> = {
+  explainer: { label: '科普解说', category: 'genre' },
+  'talking-head': { label: '口播精剪', category: 'genre' },
+  vlog: { label: '旅行 Vlog', category: 'genre' },
+  product: { label: '产品介绍', category: 'genre' },
+  news: { label: '新闻快讯', category: 'genre' },
+  course: { label: '课程录屏', category: 'genre' },
+  portrait: { label: '9:16 竖屏重排', category: 'capability' },
+  packaging: { label: '实拍包装与动效', category: 'capability' },
+  'voice-audio': { label: '配音与混音', category: 'capability' },
+  'custom-scene': { label: '原创创意画面', category: 'capability' },
+  'ui-replica': { label: '拟真界面演示', category: 'capability' },
+  'screen-capture': { label: '录屏精剪', category: 'capability' },
+  review: { label: '成片自检与打磨', category: 'capability' },
+  'timeline-basics': { label: '时间轴精细编辑', category: 'capability' },
+  'style-packs': { label: '风格套件粗剪', category: 'capability' },
+};
 const MAX_FILE_BYTES = 256 * 1024;
 const MAX_CHARACTERS = 40_000;
 const README =
@@ -235,12 +254,34 @@ export class DirectorSkillsLoader {
     }
     this.skills = skills;
     this.prompts = prompts;
+    const categoryOrder: Record<DirectorSkillSummary['category'], number> = {
+      genre: 0,
+      capability: 1,
+      custom: 2,
+    };
+    const availableSkills: DirectorSkillSummary[] = [...skills.entries()]
+      .map(([id, skill]) => {
+        const meta = BUILTIN_SKILL_META[id];
+        const isCustom = !builtins.has(id);
+        return {
+          id,
+          label: meta?.label ?? id,
+          description: skill.description,
+          category: isCustom ? ('custom' as const) : (meta?.category ?? 'capability'),
+        };
+      })
+      .sort(
+        (a, b) =>
+          categoryOrder[a.category] - categoryOrder[b.category] ||
+          a.label.localeCompare(b.label, 'zh-CN'),
+      );
     this.state = DirectorSkillsStateSchema.parse({
       overridesDir: this.overridesDir,
       overriddenTopics: [...builtins]
         .filter(([name, skill]) => skills.get(name) !== skill)
         .map(([name]) => name),
       customSkills: [...skills.keys()].filter((name) => !builtins.has(name)),
+      availableSkills,
       errors,
       lastReloadedAt: (this.options.now?.() ?? new Date()).toISOString(),
     });
@@ -250,6 +291,7 @@ export class DirectorSkillsLoader {
     const state = DirectorSkillsStateSchema.parse(this.state);
     Object.freeze(state.overriddenTopics);
     Object.freeze(state.customSkills);
+    if (state.availableSkills) Object.freeze(state.availableSkills);
     Object.freeze(state.errors);
     return Object.freeze(state);
   }

@@ -1,5 +1,6 @@
 .agent {
   grid-area: agent;
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -467,6 +468,7 @@
   line-height: 1.45;
 }
 .composerShell {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -540,12 +542,45 @@
   box-shadow: none;
   background: transparent;
 }
+.composerNotice {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ui-muted);
+  padding: 0 4px;
+}
 .composerFooter {
   display: flex;
   align-items: center;
   gap: 4px;
   padding-top: 2px;
   container: composer / inline-size;
+}
+.footerLeft {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+}
+.plusBtn {
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: var(--ui-muted);
+  flex: none;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease,
+    transform 0.14s ease;
+}
+.plusBtn:hover:enabled {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+.plusBtn[aria-expanded='true'] {
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+  transform: rotate(45deg);
 }
 .footerActions {
   display: flex;

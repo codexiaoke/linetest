@@ -24,8 +24,11 @@ import {
   type AppConfig,
   type BuiltinDirectorConfig,
   type CanvasSelectionContext,
+  type ChatAttachmentTag,
+  type ChatSkillTag,
   type PlanItem,
   type PreferredAgent,
+  type PromptAttachment,
   type PromptReference,
   type VoiceNoteTarget,
   type SessionConfigItem,
@@ -230,7 +233,8 @@ interface HostOptions {
   onConfigs?: (agent: PreferredAgent, options: SessionConfigItem[]) => void;
   pluginTools?: () => readonly AgentToolDefinition[];
   /** 提供内置会话系统提示、外部会话首轮说明与权限提示。 */
-  skills?: Pick<DirectorSkillsLoader, 'prompt'>;
+  skills?: Pick<DirectorSkillsLoader, 'prompt'> &
+    Partial<Pick<DirectorSkillsLoader, 'readSkill' | 'getState'>>;
   tool: (name: VideoToolName, input: unknown, signal: AbortSignal) => Promise<unknown>;
   staged: (path: string, selection: CanvasSelectionContext | undefined) => void;
 }
@@ -797,6 +801,8 @@ export class AcpHostManager {
     selection?: CanvasSelectionContext,
     references?: PromptReference[],
     voiceNote?: VoiceNoteTarget,
+    skills?: string[],
+    attachments?: PromptAttachment[],
   ) {
     this.lifetime.signal.throwIfAborted();
     if (this.host.preferredAgent?.id === 'builtin') {
@@ -862,7 +868,86 @@ export class AcpHostManager {
             )
           : undefined;
       if (resolved?.text) prompt.push({ type: 'text', text: resolved.text });
-      this.host.log.startTurn(text, resolved?.references);
+
+      // 显式选中的导演技能直接把核心指南注入本轮，无需模型再多跑一轮 read_skill。
+      const skillTags: ChatSkillTag[] = [];
+      if (skills?.length) {
+        const hostSkills = this.host.skills;
+        const loader =
+          hostSkills?.readSkill && hostSkills?.getState ? hostSkills : builtInDirectorSkills();
+        const available = loader.getState?.().availableSkills ?? [];
+        const seenSkills = new Set<string>();
+        const blocks: string[] = [];
+        for (const rawId of skills) {
+          if (seenSkills.has(rawId)) continue;
+          seenSkills.add(rawId);
+          try {
+            const content = loader.readSkill?.(rawId);
+            if (!content) continue;
+            const meta = available.find((item) => item.id === rawId);
+            const label = meta?.label ?? rawId;
+            skillTags.push({ id: rawId, label });
+            const capped =
+              content.length > 6000
+                ? content.slice(0, 6000) + '\n（已截断，完整细则可调 read_skill）'
+                : content;
+            blocks.push(`### 技能：${label}（${rawId}）\n${capped}`);
+          } catch {
+            // 未知技能静默忽略
+          }
+        }
+        if (blocks.length > 0) {
+          prompt.push({
+            type: 'text',
+            text: redactBuiltinText(
+              '【用户指定技能】本轮请优先遵循以下技能规范：\n\n' + blocks.join('\n\n'),
+              this.builtinKey(),
+            ),
+          });
+        }
+      }
+
+      // 输入框临时附件（视觉参考图与参考文稿）：视觉图直传多模态通道，文稿脱敏后注入上下文。
+      const attachmentTags: ChatAttachmentTag[] = [];
+      if (attachments?.length) {
+        let warnedNoVision = false;
+        for (const att of attachments) {
+          if (att.kind === 'image') {
+            attachmentTags.push({ kind: 'image', name: att.name });
+            prompt.push({
+              type: 'text',
+              text: `【视觉参考图：${att.name}】以下图片仅作为视觉/风格/构图参考，不是时间轴素材。`,
+            });
+            if (this.canReceiveImages()) {
+              prompt.push({ type: 'image', mimeType: att.mimeType, data: att.data });
+            } else if (!warnedNoVision) {
+              warnedNoVision = true;
+              prompt.push({ type: 'text', text: IMAGE_INPUT_NOTICE });
+            }
+          } else {
+            attachmentTags.push({
+              kind: 'document',
+              name: att.name,
+              ...(att.bytes !== undefined ? { bytes: att.bytes } : {}),
+            });
+            prompt.push({
+              type: 'text',
+              text: redactBuiltinText(`【参考文稿：${att.name}】\n${att.text}`, this.builtinKey()),
+            });
+          }
+        }
+      }
+
+      this.host.log.startTurn(
+        text,
+        resolved?.references,
+        skillTags.length || attachmentTags.length
+          ? {
+              ...(skillTags.length ? { skills: skillTags } : {}),
+              ...(attachmentTags.length ? { attachments: attachmentTags } : {}),
+            }
+          : undefined,
+      );
       startedTurn = true;
       let turnOutcome: 'completed' | 'interrupted' | 'failed' = 'completed';
       this.acceptStreamUpdates = true;

@@ -9,6 +9,7 @@ import {
   BuiltinProviderCatalogSchema,
   CaptureEventsSchema,
   CaptureWindowSchema,
+  ComposerIntakeResultSchema,
   ExportPreflightSchema,
   IdSchema,
   DesktopRequestSchema,
@@ -103,6 +104,19 @@ const bridge: DesktopBridgeApi = {
       kind === 'sfx' ? SfxPresetIdSchema.parse(presetId) : BgmPresetIdSchema.parse(presetId);
     const raw: unknown = await ipcRenderer.invoke('workbench:preview-audio-preset', kind, id);
     return parseWav(raw);
+  },
+  async intakeComposerFiles(input) {
+    const raw: unknown = await ipcRenderer.invoke('workbench:intake-composer-files', input);
+    return ComposerIntakeResultSchema.parse(raw);
+  },
+  async savePastedImageAsset(input) {
+    const raw: unknown = await ipcRenderer.invoke('workbench:save-pasted-image-asset', input);
+    if (!raw || typeof raw !== 'object') throw new Error('保存参考图失败');
+    const rec = raw as { assetId?: unknown; label?: unknown };
+    if (typeof rec.assetId !== 'string' || typeof rec.label !== 'string') {
+      throw new Error('保存参考图响应无效');
+    }
+    return { assetId: rec.assetId, label: rec.label };
   },
   async readHtmlLayout(request) {
     const { digest, ...query } = HtmlLayoutRequestSchema.parse(request);

@@ -75,6 +75,31 @@ export function previewStartFrame(
   return 0;
 }
 
+const AGENT_WIDTH_STORAGE_KEY = 'linetest.agentPanelWidth';
+const AGENT_WIDTH_DEFAULT = 380;
+const AGENT_WIDTH_MIN = 300;
+const AGENT_WIDTH_MAX = 680;
+
+function clampAgentWidth(width: number, viewportWidth?: number): number {
+  const dynamicMax =
+    viewportWidth && viewportWidth > 0
+      ? Math.max(AGENT_WIDTH_MIN, Math.min(AGENT_WIDTH_MAX, Math.floor(viewportWidth * 0.5)))
+      : AGENT_WIDTH_MAX;
+  return Math.round(Math.min(dynamicMax, Math.max(AGENT_WIDTH_MIN, width)));
+}
+
+function readStoredAgentWidth(): number | undefined {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const raw = window.localStorage.getItem(AGENT_WIDTH_STORAGE_KEY);
+    if (!raw) return undefined;
+    const parsed = Number(raw);
+    return Number.isFinite(parsed) ? clampAgentWidth(parsed, window.innerWidth) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** 三栏共享同一编辑位置；临时画布选区及截图仅属于当前挂载的作品。 */
 export function WorkbenchPage({
   snapshot,
@@ -98,6 +123,31 @@ export function WorkbenchPage({
   onCaptureOpenChange: (open: boolean) => void;
 }) {
   const [selection, setSelection] = useState<CanvasSelectionContext>();
+  const [agentWidth, setAgentWidth] = useState<number | undefined>(readStoredAgentWidth);
+  const [resizingAgent, setResizingAgent] = useState(false);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      setAgentWidth((current) =>
+        current === undefined ? undefined : clampAgentWidth(current, window.innerWidth),
+      );
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const persistAgentWidth = useCallback((next: number | undefined) => {
+    setAgentWidth(next);
+    try {
+      if (next === undefined) window.localStorage.removeItem(AGENT_WIDTH_STORAGE_KEY);
+      else window.localStorage.setItem(AGENT_WIDTH_STORAGE_KEY, String(next));
+    } catch {
+      // 隐私模式或存储受限时忽略持久化
+    }
+  }, []);
+
   const [audition, setAudition] = useState<Audition>(() => new Map());
   function toggleAudition(id: string, field: 'muted' | 'solo') {
     setAudition((current) => {
@@ -184,9 +234,16 @@ export function WorkbenchPage({
   const tick = frameTick(frame, view.work.fps);
   const editor = (
     <div
+      ref={editorRef}
       className={s.editor}
+      style={
+        agentWidth !== undefined && !position.agentCollapsed
+          ? ({ '--agent-width': `${agentWidth}px` } as React.CSSProperties)
+          : undefined
+      }
       data-resources-collapsed={position.resourcesCollapsed}
       data-agent-collapsed={position.agentCollapsed}
+      data-agent-resizing={resizingAgent || undefined}
     >
       {/* 录屏选择器接管模态层时，卸载顶栏旧弹窗及其 inert 与焦点控制。 */}
       <TopToolbar
@@ -248,6 +305,70 @@ export function WorkbenchPage({
       />
       {sourceClip && activeTake(sourceClip)?.payload.kind === 'custom_scene' && (
         <ClipSourceDialog clip={sourceClip} close={() => setSourceClipId(null)} />
+      )}
+      {!position.agentCollapsed && (
+        <div
+          role="separator"
+          tabIndex={0}
+          aria-orientation="vertical"
+          aria-label="拖动调整 AI 导演面板宽度（双击恢复默认）"
+          aria-valuemin={AGENT_WIDTH_MIN}
+          aria-valuemax={AGENT_WIDTH_MAX}
+          aria-valuenow={agentWidth ?? AGENT_WIDTH_DEFAULT}
+          title="拖动调整宽度（双击恢复默认）"
+          className={s.agentResizer}
+          data-resizing={resizingAgent || undefined}
+          onDoubleClick={() => persistAgentWidth(undefined)}
+          onPointerDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            const sidebar = editorRef.current?.querySelector('#agent-sidebar');
+            const currentW =
+              sidebar instanceof HTMLElement
+                ? sidebar.getBoundingClientRect().width
+                : (agentWidth ?? AGENT_WIDTH_DEFAULT);
+            dragRef.current = { startX: e.clientX, startWidth: currentW };
+            setResizingAgent(true);
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            const drag = dragRef.current;
+            if (!drag) return;
+            const delta = drag.startX - e.clientX;
+            const next = clampAgentWidth(drag.startWidth + delta, window.innerWidth);
+            setAgentWidth(next);
+          }}
+          onPointerUp={(e) => {
+            const drag = dragRef.current;
+            if (!drag) return;
+            dragRef.current = null;
+            setResizingAgent(false);
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+            const delta = drag.startX - e.clientX;
+            persistAgentWidth(clampAgentWidth(drag.startWidth + delta, window.innerWidth));
+          }}
+          onPointerCancel={() => {
+            dragRef.current = null;
+            setResizingAgent(false);
+          }}
+          onKeyDown={(e) => {
+            const base = agentWidth ?? AGENT_WIDTH_DEFAULT;
+            if (e.key === 'ArrowLeft') {
+              e.preventDefault();
+              persistAgentWidth(clampAgentWidth(base + 24, window.innerWidth));
+            } else if (e.key === 'ArrowRight') {
+              e.preventDefault();
+              persistAgentWidth(clampAgentWidth(base - 24, window.innerWidth));
+            } else if (e.key === 'Home') {
+              e.preventDefault();
+              persistAgentWidth(undefined);
+            }
+          }}
+        >
+          <span className={s.agentResizerLine} aria-hidden="true" />
+        </div>
       )}
       <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
         <AgentPanel

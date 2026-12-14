@@ -252,6 +252,23 @@ export const AssetInventory = {
           .optional(),
       }),
     ),
+    /** 当前作品授权目录及全局素材库的可读文件列表，支持经 add_media(source: local) 直接入库或 inspect_asset 读文稿。 */
+    authorizedFolders: z
+      .array(
+        z.strictObject({
+          id: IdSchema,
+          name: z.string(),
+          files: z.array(
+            z.strictObject({
+              path: z.string(),
+              kind: z.enum(['video', 'image', 'audio', 'document']),
+              sizeBytes: z.int().nonnegative(),
+            }),
+          ),
+          truncated: z.boolean().optional(),
+        }),
+      )
+      .optional(),
     speechEngine: z.strictObject({
       provider: z.string(),
       label: z.string(),
@@ -901,6 +918,24 @@ export const MediaBranches = {
       card: proposedCard.shape.card.optional(),
     }),
   },
+  local: {
+    input: z.strictObject({
+      folderId: IdSchema,
+      relativePath: z.string().trim().min(1),
+      autoZoom: z.boolean().optional(),
+      ...optionalMediaPlacement,
+    }),
+    output: z.strictObject({
+      assetId: IdSchema,
+      kind: AssetRecordSchema.shape.kind,
+      originalAudioWarnings,
+      ...clickZoomReceipt,
+      ...publicAssetPath,
+      durationTicks: TickSchema.positive().optional(),
+      deduplicated: z.boolean(),
+      card: proposedCard.shape.card.optional(),
+    }),
+  },
   generate: {
     input: z.strictObject({
       prompt: z.string().trim().min(1),
@@ -1193,27 +1228,37 @@ export const VideoToolSchemas = {
   },
   inspect_asset: {
     description:
-      '查看素材：图片返回原图，视频返回镜头、关键帧拼图、静音与响度、转写。include.words 带逐词时间，frameAtSec 抽取视频帧。分析失败时传 retryAnalysis: true 重新排队。',
-    input: z.strictObject({
-      assetId: IdSchema,
-      retryAnalysis: z.boolean().optional(),
-      frameAtSec: z
-        .array(z.number().nonnegative())
-        .min(1)
-        .max(8)
-        .optional()
-        .describe('原片秒数，1 到 8 个。'),
-      include: z
-        .strictObject({ words: z.boolean().optional(), keyframes: z.boolean().optional() })
-        .optional()
-        .describe(
-          '只有 words（逐词时间）和 keyframes（关键帧拼图）；镜头、静音响度和转写默认就返回',
-        ),
-    }),
+      '查看素材或授权目录文件：传 assetId 看图片原图或视频镜头、拼图、响度与转写；传 folderId+relativePath 读授权目录文稿或预览图片。',
+    input: z
+      .strictObject({
+        assetId: IdSchema.optional(),
+        folderId: IdSchema.optional(),
+        relativePath: z.string().trim().min(1).optional(),
+        retryAnalysis: z.boolean().optional(),
+        frameAtSec: z
+          .array(z.number().nonnegative())
+          .min(1)
+          .max(8)
+          .optional()
+          .describe('原片秒数，1–8 个'),
+        include: z
+          .strictObject({ words: z.boolean().optional(), keyframes: z.boolean().optional() })
+          .optional()
+          .describe('words（逐词时间）或 keyframes（关键帧拼图）'),
+      })
+      .refine(
+        (v) => Boolean(v.assetId) !== Boolean(v.folderId && v.relativePath),
+        '请传 assetId，或同时传 folderId 与 relativePath',
+      ),
     output: z
       .strictObject({
-        assetId: IdSchema,
-        ...publicAssetPath,
+        assetId: IdSchema.optional(),
+        folderId: IdSchema.optional(),
+        relativePath: z.string().optional(),
+        documentText: z.string().optional(),
+        truncated: z.boolean().optional(),
+        path: z.union([WorkAssetPathSchema, externalFilename]).optional(),
+        external: z.literal(true).optional(),
         analysis: AssetAnalysisStatusSchema,
         message: z.string().min(1).optional(),
         durationTicks: z.int().positive().optional(),
@@ -1353,7 +1398,7 @@ export const VideoToolSchemas = {
   },
   propose_auto_edit: {
     description:
-      '一键剪辑，生成一张修改卡。kind：talking_head_cut 口播精剪，vlog_montage 多段实拍按拍点剪成 Vlog（含调色、底乐与环境音），portrait_reflow 竖屏重排，silent_pacing 按阅读速度排时，trim_capture_idles 录屏去等待，audio_package 底乐、音效与人声闪避，storyboard_draft 按风格套件出整片粗剪。',
+      '一键剪辑：talking_head_cut 口播精剪，vlog_montage 实拍踩点 Vlog，portrait_reflow 竖屏重排，silent_pacing 静音排时，trim_capture_idles 录屏去停顿，audio_package 底乐音效闪避，storyboard_draft 风格套件粗剪。',
     input: z.discriminatedUnion('kind', [
       AutoEditBranches.talking_head_cut.input.safeExtend({ kind: z.literal('talking_head_cut') }),
       AutoEditBranches.vlog_montage.input.safeExtend({ kind: z.literal('vlog_montage') }),
@@ -1377,12 +1422,17 @@ export const VideoToolSchemas = {
   },
   add_media: {
     description:
-      '把新素材加进作品：source=plugin 从素材源插件导入，source=generate 用图片生成插件按 prompt 生成。传 clipId，或 trackId 加 startTick 时，同时生成入轨修改卡。',
+      '加素材进作品：source=local 从授权目录或本地库直取，plugin 从插件导入，generate 按 prompt 生图；传 clipId 或 trackId+startTick 同步入轨。',
     input: z.discriminatedUnion('source', [
+      MediaBranches.local.input.safeExtend({ source: z.literal('local') }),
       MediaBranches.plugin.input.safeExtend({ source: z.literal('plugin') }),
       MediaBranches.generate.input.safeExtend({ source: z.literal('generate') }),
     ]),
-    output: z.union([MediaBranches.plugin.output, MediaBranches.generate.output]),
+    output: z.union([
+      MediaBranches.local.output,
+      MediaBranches.plugin.output,
+      MediaBranches.generate.output,
+    ]),
   },
   withdraw_change_card: {
     description:

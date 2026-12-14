@@ -350,6 +350,8 @@ app.on('before-quit', (event) => {
   ipcMain.removeHandler('workbench:recognize-voice');
   ipcMain.removeHandler('workbench:preview-speech-profile');
   ipcMain.removeHandler('workbench:preview-audio-preset');
+  ipcMain.removeHandler('workbench:intake-composer-files');
+  ipcMain.removeHandler('workbench:save-pasted-image-asset');
   ipcMain.removeHandler('workbench:custom-scene');
   ipcMain.removeHandler('workbench:custom-scene-source');
   ipcMain.removeHandler('workbench:preflight-export');
@@ -438,6 +440,50 @@ if (!app.requestSingleInstanceLock()) {
             filters: [{ name: '图片文件 (PNG / JPG / WebP)', extensions: COVER_IMAGE_EXTENSIONS }],
           });
           return result.canceled ? undefined : result.filePaths[0];
+        },
+        chooseComposerFiles: async (mode) => {
+          const result = await dialog.showOpenDialog({
+            title: mode === 'folder' ? '关联本地素材文件夹' : '选择素材或参考文稿',
+            properties:
+              mode === 'folder'
+                ? ['openDirectory', 'multiSelections']
+                : ['openFile', 'multiSelections'],
+            ...(mode === 'files'
+              ? {
+                  filters: [
+                    {
+                      name: '素材与参考文稿',
+                      extensions: [
+                        'mp4',
+                        'mov',
+                        'webm',
+                        'mkv',
+                        'm4v',
+                        'png',
+                        'jpg',
+                        'jpeg',
+                        'webp',
+                        'gif',
+                        'mp3',
+                        'wav',
+                        'm4a',
+                        'aac',
+                        'flac',
+                        'ogg',
+                        'md',
+                        'markdown',
+                        'txt',
+                        'srt',
+                        'vtt',
+                        'json',
+                        'csv',
+                      ],
+                    },
+                  ],
+                }
+              : {}),
+          });
+          return result.canceled ? [] : result.filePaths;
         },
         chooseDirectory: async (action) => {
           const create = action !== 'open_work';
@@ -573,6 +619,20 @@ if (!app.requestSingleInstanceLock()) {
       ipcMain.handle('workbench:preview-audio-preset', (event, kind: unknown, id: unknown) => {
         authorize(event);
         return host.previewAudioPreset(kind, id);
+      });
+      ipcMain.handle('workbench:intake-composer-files', (event, raw: unknown) => {
+        authorize(event);
+        const input =
+          raw && typeof raw === 'object'
+            ? (raw as { paths?: string[]; mode?: 'files' | 'folder' })
+            : undefined;
+        return host.intakeComposerFiles(input);
+      });
+      ipcMain.handle('workbench:save-pasted-image-asset', (event, raw: unknown) => {
+        authorize(event);
+        return host.savePastedImageAsset(
+          raw as { name: string; mimeType: 'image/png' | 'image/jpeg'; data: string },
+        );
       });
       ipcMain.handle('workbench:custom-scene', (event, raw: unknown) => {
         authorize(event);

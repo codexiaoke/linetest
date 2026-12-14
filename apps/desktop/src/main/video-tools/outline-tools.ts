@@ -144,6 +144,7 @@ function assetInventory(ctx: ToolContext) {
   };
   const speech = services.speechProfiles?.();
   const plugins = services.mediaPlugins?.();
+  const folders = services.authorizedFolders?.() ?? [];
   return AssetInventory.output.parse({
     assets: work.assets.map((asset) => {
       const state = services.analysis?.status(asset.id);
@@ -160,6 +161,14 @@ function assetInventory(ctx: ToolContext) {
           },
         }),
       };
+    }),
+    ...(folders.length > 0 && {
+      authorizedFolders: folders.map((f) => ({
+        id: f.id,
+        name: f.name,
+        files: f.files,
+        ...(f.truncated && { truncated: true }),
+      })),
     }),
     speechEngine,
     speechProfiles: speech?.profiles ?? [],

@@ -11,7 +11,7 @@ import {
   type ProposedCommand,
 } from '@linetest/contracts';
 import type { PluginMedia } from '@linetest/plugin-sdk';
-import { ingestGeneratedMedia } from '../asset-ingest.js';
+import { ingestAsset, ingestGeneratedMedia } from '../asset-ingest.js';
 import { encodeInspectionImage } from '../offscreen-renderer.js';
 import { createToolContext, directorAssetPath, type ToolContext } from './tool-context.js';
 import { proposeMediaPlacement } from './media-placement.js';
@@ -23,6 +23,7 @@ export async function importOrGenerateMediaTool(
 ) {
   const { editor, request, services, work } = ctx;
   const isGenerate = parsed.source === 'generate';
+  const isLocal = parsed.source === 'local';
 
   // 拉取或生成前先验证用户指定的目标片段或轨道是否存在及定稿锁，避免浪费外部调用或污染资产表。
   if (parsed.clipId) {
@@ -52,8 +53,15 @@ export async function importOrGenerateMediaTool(
     parsed.summary,
   );
 
-  let media: PluginMedia;
-  if (isGenerate) {
+  let media: PluginMedia | undefined;
+  let localAbsolutePath: string | undefined;
+  if (isLocal) {
+    if (!services.resolveAuthorizedFile) {
+      throw new Error('当前作品还没有授权素材文件夹，请用户在输入框中添加或拖入素材文件夹。');
+    }
+    const resolved = services.resolveAuthorizedFile(parsed.folderId, parsed.relativePath);
+    localAbsolutePath = resolved.absolutePath;
+  } else if (isGenerate) {
     if (!services.generatePluginImage)
       throw new Error(
         '还没有接入图片生成服务，请用户在「设置 → 扩展能力」里启用并配置图片生成插件。',
@@ -69,13 +77,30 @@ export async function importOrGenerateMediaTool(
   request.throwIfAborted();
 
   const currentWork = editor.repo.work;
-  const ingested = await ingestGeneratedMedia(
-    editor.repo.directory,
-    currentWork,
-    media,
-    undefined,
-    request,
-  );
+  let ingested: {
+    asset: (typeof currentWork.assets)[number];
+    commands: import('@linetest/contracts').WorkCommand[];
+    discard?: (() => void) | undefined;
+  };
+  if (localAbsolutePath) {
+    ingested = await ingestAsset(
+      editor.repo.directory,
+      currentWork,
+      localAbsolutePath,
+      { type: 'import_asset', filePath: localAbsolutePath },
+      request,
+    );
+  } else if (media) {
+    ingested = await ingestGeneratedMedia(
+      editor.repo.directory,
+      currentWork,
+      media,
+      undefined,
+      request,
+    );
+  } else {
+    throw new Error('缺少待导入的媒体内容');
+  }
   try {
     request.throwIfAborted();
     if (editor.repo.work !== currentWork) throw new Error('素材归档期间作品已修改，请重试');
@@ -205,7 +230,7 @@ export async function importOrGenerateMediaTool(
     const deduplicated = ingested.commands.length === 0;
     const location = directorAssetPath(ingested.asset);
 
-    if (isGenerate) {
+    if (isGenerate && media) {
       const fallbackMime = /\.jpe?g$/i.test(media.filename) ? 'image/jpeg' : 'image/png';
       const thumbnail = services.encodeThumbnail
         ? await services.encodeThumbnail(media.bytes, media.filename)

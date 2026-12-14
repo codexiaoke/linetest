@@ -7,8 +7,12 @@ import { VoiceButton, VoiceStatus, VoiceNoteChip } from './VoiceInput';
 import { useVoiceInput } from './useVoiceInput';
 import { ReferenceChips } from './ReferenceChips';
 import {
+  MAX_PROMPT_ATTACHMENTS,
   MAX_PROMPT_REFERENCES,
+  MAX_PROMPT_SKILLS,
   type CanvasSelectionContext,
+  type DirectorSkillSummary,
+  type PromptAttachment,
   type PromptReference,
   type VoiceNoteTarget,
   promptReferenceKey,
@@ -52,6 +56,19 @@ import {
   supersededChains,
 } from './turn-timeline';
 import { WorkLogGroup } from './WorkLogGroup';
+import {
+  buildMentionOptions,
+  ComposerAttachmentStrip,
+  ComposerCommandPalette,
+  ComposerDropOverlay,
+  ComposerPlusMenu,
+  detectCommandTrigger,
+  filterSkills,
+  UserMessageTags,
+  type ComposerCommandTrigger,
+  type DraftAttachment,
+  type MentionOption,
+} from './ComposerMenus';
 
 import s from './AgentPanel.module.css';
 import cards from './ChatCards.module.css';
@@ -68,6 +85,55 @@ const AGENT_DISPLAY_NAMES: Record<string, string> = {
 function agentDisplayName(agentId: string | undefined): string {
   if (!agentId) return 'AI 导演';
   return AGENT_DISPLAY_NAMES[agentId] ?? agentId;
+}
+
+/** 将粘贴板图片缩放至长边 ≤ 1600px 并编码为 PNG/JPEG base64，兼顾清晰度与传输速度。 */
+async function encodePastedImage(file: File): Promise<{
+  mimeType: 'image/png' | 'image/jpeg';
+  data: string;
+  previewUrl: string;
+}> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      typeof reader.result === 'string'
+        ? resolve(reader.result)
+        : reject(new Error('读取图片失败'));
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.readAsDataURL(file);
+  });
+  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('无法解码粘贴的图片'));
+    el.src = dataUrl;
+  });
+  const maxEdge = 1600;
+  const scale = Math.min(1, maxEdge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+  const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+  const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    const rawMime: 'image/png' | 'image/jpeg' =
+      file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+    return {
+      mimeType: rawMime,
+      data: dataUrl.slice(dataUrl.indexOf(',') + 1),
+      previewUrl: dataUrl,
+    };
+  }
+  ctx.drawImage(img, 0, 0, w, h);
+  const preferJpeg = file.type === 'image/jpeg' || w * h > 900_000;
+  const mimeType: 'image/png' | 'image/jpeg' = preferJpeg ? 'image/jpeg' : 'image/png';
+  const outUrl = canvas.toDataURL(mimeType, preferJpeg ? 0.88 : undefined);
+  return {
+    mimeType,
+    data: outUrl.slice(outUrl.indexOf(',') + 1),
+    previewUrl: outUrl,
+  };
 }
 
 function reviewScope({ view, session }: WorkbenchSnapshot) {
@@ -169,6 +235,16 @@ function ConversationPanel({
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyMenuRef = useRef<HTMLDivElement>(null);
+  const [plusOpen, setPlusOpen] = useState(false);
+  const plusWrapRef = useRef<HTMLDivElement>(null);
+  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
+  const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
+  const [convertingAttId, setConvertingAttId] = useState<string | null>(null);
+  const [composerNotice, setComposerNotice] = useState<string | null>(null);
+  const [commandTrigger, setCommandTrigger] = useState<ComposerCommandTrigger | null>(null);
+  const [paletteIndex, setPaletteIndex] = useState(0);
+  const [dragOver, setDragOver] = useState(false);
+  const dragDepthRef = useRef(0);
   const {
       connection,
       messages,
@@ -178,7 +254,67 @@ function ConversationPanel({
       activeConversationId,
     } = snapshot.session,
     view = snapshot.view;
+  const availableSkills = useMemo(
+    () => snapshot.skillsState?.availableSkills ?? [],
+    [snapshot.skillsState?.availableSkills],
+  );
+  const authorizedFolders = snapshot.authorizedFolders ?? [];
+  const selectedSkillItems = useMemo(
+    () =>
+      selectedSkillIds
+        .map((id) => availableSkills.find((s) => s.id === id))
+        .filter((s): s is DirectorSkillSummary => Boolean(s)),
+    [selectedSkillIds, availableSkills],
+  );
+  const filteredSkills = useMemo(
+    () =>
+      commandTrigger?.mode === 'skill' ? filterSkills(availableSkills, commandTrigger.query) : [],
+    [availableSkills, commandTrigger],
+  );
+  const filteredMentions = useMemo(
+    () =>
+      commandTrigger?.mode === 'mention' ? buildMentionOptions(view, commandTrigger.query) : [],
+    [view, commandTrigger],
+  );
+  const paletteLength =
+    commandTrigger?.mode === 'skill'
+      ? filteredSkills.length
+      : commandTrigger?.mode === 'mention'
+        ? filteredMentions.length
+        : 0;
   const currentReviewScope = reviewScope(snapshot);
+
+  useEffect(() => {
+    if (!plusOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (plusWrapRef.current && !plusWrapRef.current.contains(event.target as Node)) {
+        setPlusOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPlusOpen(false);
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [plusOpen]);
+
+  useEffect(() => {
+    if (!composerNotice) return;
+    const timer = window.setTimeout(() => setComposerNotice(null), 3600);
+    return () => window.clearTimeout(timer);
+  }, [composerNotice]);
+
+  // 输入框随字数平滑自适应高度（44px–160px）
+  useEffect(() => {
+    const el = composerInput.current;
+    if (!el?.style) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(160, Math.max(44, el.scrollHeight))}px`;
+  }, [draft]);
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -311,10 +447,14 @@ function ConversationPanel({
   const hasVoiceDraft = useRef(false);
   useLayoutEffect(
     () => () => {
-      // 切换时清理同一轮的语音文字与位置，纯手打草稿仍按原有逻辑保留。
+      // 切换时清理同一轮的语音文字与位置、技能与临时附件，纯手打草稿仍按原有逻辑保留。
       if (hasVoiceDraft.current) setDraft('');
       hasVoiceDraft.current = false;
       setVoiceNote(undefined);
+      setSelectedSkillIds([]);
+      setAttachments([]);
+      setCommandTrigger(null);
+      setPlusOpen(false);
     },
     [workId, activeConversationId],
   );
@@ -354,7 +494,12 @@ function ConversationPanel({
       ? voiceNote.range.endTick > view.baseDurationTicks
       : frameTick(voiceNote.frameIndex, view.work.fps) >= view.baseDurationTicks);
   const tooMany = (composer?.references.length ?? 0) + (voiceNote ? 1 : 0) > MAX_PROMPT_REFERENCES;
-  const workPlaceholder = busy ? '导演在工作，可以先写下一句…' : '描述想做的视频，或框选画面提问…';
+  const workPlaceholder = busy
+    ? '导演在工作，可以先写下一句…'
+    : '描述想做的视频，输入 / 选技能，@ 引用，或拖入素材…';
+  const hasDraftPayload = Boolean(
+    draft.trim() || attachments.length > 0 || selectedSkillIds.length > 0,
+  );
   const canSend =
     !tooMany &&
     !voice.busy &&
@@ -362,7 +507,7 @@ function ConversationPanel({
     !needsDisclosure &&
     !busy &&
     !capturing &&
-    Boolean(draft.trim()) &&
+    hasDraftPayload &&
     view.status !== 'empty';
   const canReconnect =
     view.status !== 'empty' &&
@@ -378,13 +523,147 @@ function ConversationPanel({
     void send({ type: 'reset_session', clearHistory: false });
   }, [send]);
 
+  const intakeFiles = useCallback(
+    async (input?: { paths?: string[]; mode?: 'files' | 'folder' }) => {
+      if (view.status === 'empty' || !window.linetest.intakeComposerFiles) return;
+      setPlusOpen(false);
+      try {
+        const res = await window.linetest.intakeComposerFiles(input);
+        for (const asset of res.assets) {
+          composer?.api.addReference({
+            kind: 'asset',
+            assetId: asset.assetId,
+            label: asset.label,
+          });
+        }
+        if (res.documents.length > 0) {
+          setAttachments((prev) => {
+            const next = [...prev];
+            for (const doc of res.documents) {
+              if (next.length >= MAX_PROMPT_ATTACHMENTS) break;
+              next.push({
+                id: `doc:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
+                kind: 'document',
+                name: doc.name,
+                text: doc.text,
+                bytes: doc.bytes,
+              });
+            }
+            return next;
+          });
+        }
+        const notes: string[] = [];
+        if (res.folders.length > 0) {
+          notes.push(`已关联文件夹「${res.folders.map((f) => f.name).join('、')}」`);
+        }
+        if (res.skipped.length > 0) {
+          notes.push(`已跳过不支持的文件：${res.skipped.slice(0, 3).join('、')}`);
+        }
+        if (notes.length > 0) setComposerNotice(notes.join(' · '));
+        composerInput.current?.focus();
+      } catch (err) {
+        setComposerNotice(userError(err, '添加文件失败，请重试。'));
+      }
+    },
+    [view.status, composer],
+  );
+
+  const handleSelectSkill = useCallback(
+    (skill: DirectorSkillSummary) => {
+      setSelectedSkillIds((prev) => {
+        if (prev.includes(skill.id)) return prev.filter((id) => id !== skill.id);
+        if (prev.length >= MAX_PROMPT_SKILLS) {
+          setComposerNotice(`单轮最多指定 ${MAX_PROMPT_SKILLS} 个技能`);
+          return prev;
+        }
+        return [...prev, skill.id];
+      });
+      if (commandTrigger) {
+        const before = draft.slice(0, commandTrigger.start);
+        const after = draft.slice(commandTrigger.end);
+        const nextDraft = (before + after).replace(/^\s+/, '');
+        setDraft(nextDraft);
+        setCommandTrigger(null);
+      }
+      composerInput.current?.focus();
+    },
+    [commandTrigger, draft],
+  );
+
+  const handleSelectMention = useCallback(
+    (mention: MentionOption) => {
+      composer?.api.addReference(mention.ref);
+      if (commandTrigger) {
+        const before = draft.slice(0, commandTrigger.start);
+        const after = draft.slice(commandTrigger.end);
+        setDraft((before + after).replace(/^\s+/, ''));
+        setCommandTrigger(null);
+      }
+      composerInput.current?.focus();
+    },
+    [composer, commandTrigger, draft],
+  );
+
+  const handleConvertImageToAsset = useCallback(
+    async (att: Extract<DraftAttachment, { kind: 'image' }>) => {
+      if (!window.linetest.savePastedImageAsset) return;
+      setConvertingAttId(att.id);
+      try {
+        const saved = await window.linetest.savePastedImageAsset({
+          name: att.name,
+          mimeType: att.mimeType,
+          data: att.data,
+        });
+        setAttachments((prev) => prev.filter((item) => item.id !== att.id));
+        composer?.api.addReference({
+          kind: 'asset',
+          assetId: saved.assetId,
+          label: saved.label,
+        });
+        setComposerNotice(`已转存为图片素材「${saved.label}」`);
+      } catch (err) {
+        setComposerNotice(userError(err, '转存为素材失败，请重试。'));
+      } finally {
+        setConvertingAttId(null);
+      }
+    },
+    [composer],
+  );
+
+  const openTriggerFromPlus = useCallback(
+    (mode: 'skill' | 'mention') => {
+      setPlusOpen(false);
+      const symbol = mode === 'skill' ? '/' : '@';
+      const next = draft && !/\s$/.test(draft) ? `${draft} ${symbol}` : `${draft}${symbol}`;
+      setDraft(next);
+      setCommandTrigger({ mode, query: '', start: next.length - 1, end: next.length });
+      setPaletteIndex(0);
+      window.requestAnimationFrame(() => {
+        const el = composerInput.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(next.length, next.length);
+      });
+    },
+    [draft],
+  );
+
   async function submitPrompt(
     rawText: string,
     source: 'draft' | 'shortcut',
     assets?: PromptReference[],
   ) {
     const fromDraft = source === 'draft';
-    const text = formatDirectorPrompt(rawText);
+    const trimmed = formatDirectorPrompt(rawText);
+    const draftSkills = fromDraft ? selectedSkillIds : [];
+    const draftAttachments = fromDraft ? attachments : [];
+    const fallbackText =
+      !trimmed && fromDraft && (draftAttachments.length > 0 || draftSkills.length > 0)
+        ? draftAttachments.length > 0
+          ? '请参考附带内容继续处理。'
+          : '请按所选技能开始制作。'
+        : '';
+    const text = trimmed || fallbackText;
     if (
       (fromDraft && tooMany) ||
       voice.busy ||
@@ -401,6 +680,16 @@ function ConversationPanel({
     submittingRef.current = true;
     const ctx = fromDraft ? selection : undefined;
     const voiceDraft = hasVoiceDraft.current;
+    const wireAttachments: PromptAttachment[] = draftAttachments.map((att) =>
+      att.kind === 'image'
+        ? { kind: 'image', name: att.name, mimeType: att.mimeType, data: att.data }
+        : {
+            kind: 'document',
+            name: att.name,
+            text: att.text,
+            ...(att.bytes !== undefined ? { bytes: att.bytes } : {}),
+          },
+    );
     setSending(true);
     scrollToBottom('auto');
     try {
@@ -409,6 +698,10 @@ function ConversationPanel({
         hasVoiceDraft.current = false;
         setDraft('');
         setVoiceNote(undefined);
+        setSelectedSkillIds([]);
+        setAttachments([]);
+        setCommandTrigger(null);
+        setPlusOpen(false);
         voice.cancel();
         composer?.sent();
         if (ctx) clearSelection();
@@ -420,10 +713,14 @@ function ConversationPanel({
         ...(fromDraft &&
           voiceNote && { voiceNote: previewOnly ? { ...voiceNote, direct: true } : voiceNote }),
         ...(references?.length ? { references } : {}),
+        ...(draftSkills.length ? { skills: draftSkills } : {}),
+        ...(wireAttachments.length ? { attachments: wireAttachments } : {}),
       });
       if (!sent && fromDraft && (await promptWasRejected(snapshot, voiceDraft))) {
         if (!composerInput.current?.value) hasVoiceDraft.current = voiceDraft;
         setDraft((current) => current || rawText);
+        if (draftSkills.length) setSelectedSkillIds(draftSkills);
+        if (draftAttachments.length) setAttachments(draftAttachments);
         if (voiceNote && !composerInput.current?.value) setVoiceNote(voiceNote);
       }
     } finally {
@@ -433,7 +730,45 @@ function ConversationPanel({
   }
 
   return (
-    <aside id="agent-sidebar" className={s.agent} aria-label="AI 导演">
+    <aside
+      id="agent-sidebar"
+      className={s.agent}
+      aria-label="AI 导演"
+      onDragEnter={(e) => {
+        if (view.status === 'empty') return;
+        if (!e.dataTransfer?.types?.includes('Files')) return;
+        e.preventDefault();
+        dragDepthRef.current += 1;
+        setDragOver(true);
+      }}
+      onDragOver={(e) => {
+        if (view.status === 'empty') return;
+        if (!e.dataTransfer?.types?.includes('Files')) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+      }}
+      onDragLeave={(e) => {
+        if (!dragOver) return;
+        e.preventDefault();
+        dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+        if (dragDepthRef.current === 0) setDragOver(false);
+      }}
+      onDrop={(e) => {
+        dragDepthRef.current = 0;
+        setDragOver(false);
+        if (view.status === 'empty') return;
+        const files = Array.from(e.dataTransfer?.files ?? []);
+        if (files.length === 0) return;
+        e.preventDefault();
+        const paths = files
+          .map((file) => window.linetest.getPathForFile?.(file) ?? '')
+          .filter(Boolean);
+        if (paths.length > 0) {
+          void intakeFiles({ paths });
+        }
+      }}
+    >
+      {dragOver && <ComposerDropOverlay />}
       <header className={s.header}>
         <div className={s.headerTitle}>
           {headerAgentId ? (
@@ -617,6 +952,7 @@ function ConversationPanel({
                     <section key={block.id} className={cards.message} data-role="user">
                       <div className={cards.messageBody}>
                         <div className={cards.userBubble}>
+                          <UserMessageTags skills={block.skills} attachments={block.attachments} />
                           <ReferenceChips references={block.references} />
                           <ChatMarkdown
                             text={userText}
@@ -812,6 +1148,19 @@ function ConversationPanel({
           />
         )}
         <div className={s.composerShell}>
+          {commandTrigger && (
+            <ComposerCommandPalette
+              mode={commandTrigger.mode}
+              query={commandTrigger.query}
+              skills={filteredSkills}
+              selectedSkillIds={selectedSkillIds}
+              mentions={filteredMentions}
+              activeIndex={Math.min(paletteIndex, Math.max(0, paletteLength - 1))}
+              onHoverIndex={setPaletteIndex}
+              onSelectSkill={handleSelectSkill}
+              onSelectMention={handleSelectMention}
+            />
+          )}
           <form
             className={s.composerCard}
             onSubmit={(e) => {
@@ -848,6 +1197,21 @@ function ConversationPanel({
               </div>
             )}
 
+            <ComposerAttachmentStrip
+              skills={selectedSkillItems}
+              attachments={attachments}
+              authorizedFolders={authorizedFolders}
+              convertingId={convertingAttId}
+              onRemoveSkill={(id) =>
+                setSelectedSkillIds((prev) => prev.filter((item) => item !== id))
+              }
+              onRemoveAttachment={(id) =>
+                setAttachments((prev) => prev.filter((item) => item.id !== id))
+              }
+              onConvertImageToAsset={(att) => void handleConvertImageToAsset(att)}
+              onOpenFolderMenu={() => setPlusOpen(true)}
+            />
+
             {composer && (
               <ReferenceChips
                 references={composer.references}
@@ -875,6 +1239,11 @@ function ConversationPanel({
                 />
               )
             )}
+            {composerNotice && (
+              <span className={s.composerNotice} role="status">
+                {composerNotice}
+              </span>
+            )}
             {tooMany && (
               <span role="alert">每次最多引用 {MAX_PROMPT_REFERENCES} 项，请移除多余引用。</span>
             )}
@@ -887,18 +1256,103 @@ function ConversationPanel({
               value={draft}
               disabled={view.status === 'empty'}
               onChange={(e) => {
-                setDraft(e.target.value);
-                if (!e.target.value.trim()) {
+                const value = e.target.value;
+                const caret = e.target.selectionStart ?? value.length;
+                setDraft(value);
+                const trigger = detectCommandTrigger(value, caret);
+                setCommandTrigger(trigger);
+                setPaletteIndex(0);
+                if (!value.trim()) {
                   hasVoiceDraft.current = false;
                   setVoiceNote(undefined);
                 }
               }}
+              onPaste={(e) => {
+                if (view.status === 'empty') return;
+                const items = Array.from(e.clipboardData?.items ?? []);
+                const imageFiles = items
+                  .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+                  .map((item) => item.getAsFile())
+                  .filter((file): file is File => Boolean(file));
+                if (imageFiles.length === 0) return;
+                e.preventDefault();
+                void (async () => {
+                  for (const file of imageFiles) {
+                    try {
+                      const encoded = await encodePastedImage(file);
+                      setAttachments((prev) => {
+                        if (prev.length >= MAX_PROMPT_ATTACHMENTS) {
+                          setComposerNotice(
+                            `单轮最多附带 ${MAX_PROMPT_ATTACHMENTS} 个文件或参考图`,
+                          );
+                          return prev;
+                        }
+                        const ext = encoded.mimeType === 'image/jpeg' ? '.jpg' : '.png';
+                        const name =
+                          file.name && file.name !== 'image.png'
+                            ? file.name
+                            : `参考截图-${prev.filter((a) => a.kind === 'image').length + 1}${ext}`;
+                        return [
+                          ...prev,
+                          {
+                            id: `img:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
+                            kind: 'image',
+                            name,
+                            mimeType: encoded.mimeType,
+                            data: encoded.data,
+                            previewUrl: encoded.previewUrl,
+                          },
+                        ];
+                      });
+                    } catch (err) {
+                      setComposerNotice(userError(err, '无法读取粘贴的图片'));
+                    }
+                  }
+                })();
+              }}
               onKeyUp={(e) => {
                 if (e.key === ' ') voice.release('keyboard');
               }}
-              onBlur={() => voice.release('keyboard', true)}
+              onBlur={() => {
+                voice.release('keyboard', true);
+                setCommandTrigger(null);
+              }}
               onKeyDown={(e) => {
                 if (e.nativeEvent.isComposing) return;
+                if (commandTrigger && paletteLength > 0) {
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setPaletteIndex((i) => (i + 1) % paletteLength);
+                    return;
+                  }
+                  if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setPaletteIndex((i) => (i - 1 + paletteLength) % paletteLength);
+                    return;
+                  }
+                  if (e.key === 'Enter' || e.key === 'Tab') {
+                    e.preventDefault();
+                    const clamped = Math.min(paletteIndex, paletteLength - 1);
+                    if (commandTrigger.mode === 'skill') {
+                      const picked = filteredSkills[clamped];
+                      if (picked) handleSelectSkill(picked);
+                    } else {
+                      const picked = filteredMentions[clamped];
+                      if (picked) handleSelectMention(picked);
+                    }
+                    return;
+                  }
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setCommandTrigger(null);
+                    return;
+                  }
+                }
+                if (commandTrigger && e.key === 'Escape') {
+                  e.preventDefault();
+                  setCommandTrigger(null);
+                  return;
+                }
                 if (!e.currentTarget.value && !capturing) voice.keyDown(e);
                 if (
                   (e.key === 'Enter' && !e.shiftKey) ||
@@ -912,7 +1366,37 @@ function ConversationPanel({
 
             <VoiceStatus voice={voice} />
             <div className={s.composerFooter}>
-              <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
+              <div className={s.footerLeft} ref={plusWrapRef}>
+                <Button
+                  type="button"
+                  iconOnly
+                  variant="ghost"
+                  className={s.plusBtn}
+                  disabled={view.status === 'empty'}
+                  aria-label="添加素材、文件夹或选择技能"
+                  aria-expanded={plusOpen}
+                  title="添加素材、文稿、授权文件夹或技能"
+                  onClick={() => {
+                    setCommandTrigger(null);
+                    setPlusOpen((open) => !open);
+                  }}
+                >
+                  <Icon icon={PlusSignIcon} size={14} />
+                </Button>
+                {plusOpen && (
+                  <ComposerPlusMenu
+                    authorizedFolders={authorizedFolders}
+                    onPickFiles={() => void intakeFiles({ mode: 'files' })}
+                    onPickFolder={() => void intakeFiles({ mode: 'folder' })}
+                    onOpenSkills={() => openTriggerFromPlus('skill')}
+                    onOpenMentions={() => openTriggerFromPlus('mention')}
+                    onRemoveFolder={(folderId) => {
+                      void send({ type: 'remove_authorized_folder', folderId });
+                    }}
+                  />
+                )}
+                <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
+              </div>
               <div className={s.footerActions}>
                 <AgentModelPicker
                   preferred={snapshot.preferredAgent}

@@ -6,17 +6,13 @@
 
 <p align="center"><strong>Edit video in plain language. Preview the cut before you commit to it.</strong></p>
 
-<p align="center">
-  English · <a href="README.zh-CN.md">简体中文</a>
-</p>
+<div align="center">
 
-<p align="center">
-  <a href="#download"><strong>Download</strong></a> ·
-  <a href="#try-an-edit">Try an edit</a> ·
-  <a href="#run-from-source">Run from source</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a> ·
-  <a href="LICENSE">MIT</a>
-</p>
+**English** · [简体中文](README.zh-CN.md)
+
+[**Download**](#download) · [Try an edit](#try-an-edit) · [Run from source](#run-from-source) · [Contribute](CONTRIBUTING.md) · [MIT](LICENSE)
+
+</div>
 
 Linetest is an open-source video editor for macOS and Windows. Connect Codex, Claude or your own model, select a clip on the timeline and tell the agent what to change.
 

@@ -6,17 +6,13 @@
 
 <p align="center"><strong>说出你想怎么剪，先试看，再决定。</strong></p>
 
-<p align="center">
-  <a href="README.md">English</a> · 简体中文
-</p>
+<div align="center">
 
-<p align="center">
-  <a href="#下载桌面端"><strong>下载桌面端</strong></a> ·
-  <a href="#动手剪一条">动手剪一条</a> ·
-  <a href="#从源码运行">从源码运行</a> ·
-  <a href="CONTRIBUTING.zh-CN.md">参与贡献</a> ·
-  <a href="LICENSE">MIT 许可</a>
-</p>
+[English](README.md) · **简体中文**
+
+[**下载桌面端**](#下载桌面端) · [动手剪一条](#动手剪一条) · [从源码运行](#从源码运行) · [参与贡献](CONTRIBUTING.zh-CN.md) · [MIT 许可](LICENSE)
+
+</div>
 
 Linetest 是一款支持 macOS 和 Windows 的开源视频剪辑软件。接入 Codex、Claude 或你自己的模型，选中时间轴上的片段，就能直接告诉 AI 导演你想改哪里。
 

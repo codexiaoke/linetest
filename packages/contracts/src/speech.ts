@@ -16,6 +16,53 @@ export const SpeechDriverKindSchema = z.enum([
   'system_say',
   'custom_http',
 ]);
+
+/** 使用内置厂商名，避免把配置档名称、地址或服务商原文带入错误提示。 */
+export const SPEECH_DRIVER_LABELS = {
+  system_say: '系统免费朗读',
+  doubao_tts: '豆包语音',
+  dashscope_cosyvoice: '阿里百炼',
+  minimax_tts: 'MiniMax',
+  elevenlabs_tts: 'ElevenLabs',
+  openai_compat: 'OpenAI 兼容',
+  azure_speech: 'Azure 语音',
+  fish_audio: 'Fish Audio',
+  google_tts: 'Google 语音',
+  custom_http: '自定义 HTTP 接口',
+  mcp_speech: '本地克隆语音 (MCP)',
+} as const satisfies Record<SpeechDriverKind, string>;
+
+/** 网关只向试听桥公开以下合成失败原因。播放失败由渲染进程单独判断。 */
+export const SpeechFailureSchema = z.strictObject({
+  reason: z.enum(['auth', 'quota', 'rate_limit', 'invalid_input', 'network', 'server', 'other']),
+});
+/** 试听与导演配音共用的失败分类。 */
+export type SpeechFailureReason = z.infer<typeof SpeechFailureSchema>['reason'];
+
+/** 仅按驱动与原因码组合固定文案，导演另附设置入口。 */
+export function speechFailureMessage(driver: SpeechDriverKind, reason: SpeechFailureReason) {
+  const provider = SPEECH_DRIVER_LABELS[driver];
+  switch (reason) {
+    case 'auth':
+      return (
+        `${provider}说密钥无效。请检查密钥是否填对。` +
+        (driver === 'minimax_tts' ? '也可能是站点选错了：密钥在哪个站申请的，就选哪个。' : '')
+      );
+    case 'quota':
+      return `${provider}账户余额或额度不足。`;
+    case 'rate_limit':
+      return '请求太频繁，请稍后再试。';
+    case 'invalid_input':
+      return `${provider}不认这个音色或参数，请换一个音色试试。`;
+    case 'network':
+      return `连不上${provider}，请检查网络或代理。`;
+    case 'server':
+      return `${provider}服务暂时出错，请稍后再试。`;
+    case 'other':
+      return '试听失败，请检查配置后重试。';
+  }
+}
+
 /** 自定义 HTTP 驱动读取响应音频的编码方式。 */
 export const CustomHttpResponseModeSchema = z.enum([
   'binary_wav',
@@ -32,6 +79,8 @@ const publicSpeechProfileFields = {
   model: z.string().optional(),
   speed: z.number().min(0.5).max(2).optional(),
   baseUrl: z.string().optional(),
+  /** MiniMax 官方站点。旧档缺省为海外，填写接口地址时只使用该地址。 */
+  site: z.enum(['cn', 'global']).optional(),
   region: z.string().optional(),
   appId: z.string().optional(),
   resourceId: z.string().optional(),

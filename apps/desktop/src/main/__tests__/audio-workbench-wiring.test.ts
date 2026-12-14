@@ -683,6 +683,7 @@ it('配置档与内置音频可以脱离作品试听，返回 WAV 且不暴露�
       await host.dispatch({ type: 'save_speech_profile', profile: profile() });
       const before = readFileSync(config.path, 'utf8');
       const speech = await host.previewSpeechProfile('speech-a', ' ');
+      if ('reason' in speech) throw Error('试听失败');
       expect(speech.mimeType).toBe('audio/wav');
       expect(narrationPcm(Buffer.from(speech.bytes)).durationTicks).toBe(120_000);
       expect(JSON.parse(String(fetch.mock.calls[0]?.[1]?.body))).toMatchObject({
@@ -696,7 +697,7 @@ it('配置档与内置音频可以脱离作品试听，返回 WAV 且不暴露�
       await expect(host.previewSpeechProfile('missing')).rejects.toThrow('找不到');
       await expect(host.previewSpeechProfile('speech-a', 123)).rejects.toThrow('文本');
       fetch.mockRejectedValueOnce(new Error('provider echoed test-key-speech-a'));
-      await expect(host.previewSpeechProfile('speech-a')).rejects.toThrow(/^语音合成失败/u);
+      await expect(host.previewSpeechProfile('speech-a')).resolves.toEqual({ reason: 'network' });
       expect(narrationPcm(Buffer.from(host.previewAudioPreset('sfx', 'pop').bytes)).channels).toBe(
         1,
       );
@@ -879,4 +880,99 @@ it('开始新试听与停止当前试听都会中止对应在途请求', async (
     },
     { speechGateway: { fetch } },
   );
+});
+
+it('MiniMax 新档默认国内，官方站点双向切换沿用密钥，进出手填地址必须重填', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({ data: { audio: Buffer.from(wav(1)).toString('hex') } }),
+  );
+  await withHost(
+    async (host, _directory, config) => {
+      const base = { id: 'mini', driver: 'minimax_tts', enabled: true, name: '配音' } as const;
+      const edit = (fields: Partial<SpeechProfile>) =>
+        host.dispatch({
+          type: 'save_speech_profile',
+          profile: { ...base, ...fields },
+          preserveSecret: true,
+        });
+      await host.dispatch({
+        type: 'save_speech_profile',
+        profile: { ...base, apiKey: 'fake-original' },
+      });
+      expect(config.read().speechProfiles[0]?.site).toBe('cn');
+      const check = async (url: string, key: string) => {
+        await expect(host.previewSpeechProfile(base.id)).resolves.toMatchObject({
+          mimeType: 'audio/wav',
+        });
+        const [endpoint, init] = fetch.mock.calls.at(-1) ?? [];
+        expect(String(endpoint)).toBe(url + '/t2a_v2');
+        expect(new Headers(init?.headers).get('authorization')).toBe('Bearer ' + key);
+      };
+      await check('https://api.minimaxi.com/v1', 'fake-original');
+      await edit({ site: 'global' });
+      expect(host.getSnapshot().speechProfiles[0]?.site).toBe('global');
+      await check('https://api.minimax.io/v1', 'fake-original');
+      await edit({ site: 'cn' });
+      await check('https://api.minimaxi.com/v1', 'fake-original');
+      await expect(edit({ baseUrl: 'https://api.minimaxi.com/v1' })).rejects.toThrow('重新填写');
+      const baseUrl = 'https://proxy.test/private';
+      await expect(edit({ site: 'global', baseUrl })).rejects.toThrow('重新填写');
+      await edit({ site: 'global', baseUrl, apiKey: 'fake-proxy' });
+      await check(baseUrl, 'fake-proxy');
+      await expect(edit({ site: 'cn' })).rejects.toThrow('重新填写');
+      expect(config.read().speechProfiles[0]?.baseUrl).toBe(baseUrl);
+      await edit({ site: 'cn', apiKey: 'fake-replacement' });
+      await check('https://api.minimaxi.com/v1', 'fake-replacement');
+    },
+    { speechGateway: { fetch } },
+  );
+});
+
+it('旧 MiniMax 档留空仍走海外，试听只给原因码，导演单句和批量错误不带服务商原文', async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+    Response.json({
+      base_resp: {
+        status_code: 2049,
+        status_msg: 'private-message https://private.test fake-secret',
+      },
+    }),
+  );
+  await withHost(async (_host, directory, config) => {
+    const base = {
+      id: 'mini',
+      driver: 'minimax_tts',
+      enabled: true,
+      name: 'https://private.test',
+    } as const;
+    config.write({
+      ...config.read(),
+      speechProfiles: [{ ...base, baseUrl: ' ', apiKey: 'fake-secret' }],
+    });
+    const host = new WorkbenchHostController({ config, speechGateway: { fetch } });
+    try {
+      await expect(host.previewSpeechProfile(base.id)).resolves.toEqual({ reason: 'auth' });
+      expect(String(fetch.mock.calls[0]?.[0])).toBe('https://api.minimax.io/v1/t2a_v2');
+      await host.dispatch({ type: 'create_work', directory, title: '测试' });
+      await addVoice(host, '旁白', 0, 60_000);
+      for (const clipIds of [['旁白'], undefined]) {
+        const failure: unknown = await acceptEdit(host, 'propose_narration', {
+          mode: 'synthesize',
+          profileId: base.id,
+          clipIds,
+        }).catch((error: unknown) => error);
+        expect(failure).toBeInstanceOf(Error);
+        expect(String(failure)).toMatch(/MiniMax说密钥无效.*站点选错.*设置 → 配音/u);
+        expect(String(failure)).not.toMatch(/private|https|fake-secret/);
+      }
+      expect(cards(host)).toEqual([]);
+      await host.dispatch({
+        type: 'save_speech_profile',
+        profile: { ...base, site: 'cn' },
+        preserveSecret: true,
+      });
+      expect(config.read().speechProfiles[0]).toMatchObject({ site: 'cn', apiKey: 'fake-secret' });
+    } finally {
+      await host.close();
+    }
+  });
 });

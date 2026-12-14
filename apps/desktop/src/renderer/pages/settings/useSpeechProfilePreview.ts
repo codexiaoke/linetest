@@ -1,4 +1,5 @@
 import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
+import type { SpeechFailureReason } from '@linetest/contracts';
 import { AudioPreviewBridgeContext } from '../../shared/state';
 
 type Playback = {
@@ -20,10 +21,10 @@ export function useSpeechProfilePreview() {
   const bridge = useContext(AudioPreviewBridgeContext);
   const current = useRef<Playback | undefined>(undefined);
   const requestId = useRef(0);
-  const [state, setState] = useState<{
-    profileId: string;
-    status: 'loading' | 'playing' | 'error';
-  }>();
+  const [state, setState] = useState<
+    | { profileId: string; status: 'loading' | 'playing' }
+    | { profileId: string; status: 'error'; reason: SpeechFailureReason | 'playback' }
+  >();
 
   const release = useCallback(() => {
     requestId.current++;
@@ -47,13 +48,26 @@ export function useSpeechProfilePreview() {
     stop();
     const id = requestId.current;
     setState({ profileId, status: 'loading' });
+    function fail(reason: SpeechFailureReason | 'playback') {
+      if (requestId.current !== id) return;
+      // 合成已经结束，直接释放设备，避免多发一次取消请求。
+      if (current.current) closePlayback(current.current);
+      current.current = undefined;
+      setState({ profileId, status: 'error', reason });
+    }
     try {
       // 在点击事件内激活音频上下文；合成返回时用户手势可能已经失效。
       const active: Playback = { profileId, context: new AudioContext() };
       current.current = active;
-      const result = bridge.previewSpeechProfile(profileId);
-      if (!result) throw Error('试听接口不可用');
-      const [wav] = await Promise.all([result, active.context.resume()]);
+      const resumed = active.context.resume().then(
+        () => true,
+        () => false,
+      );
+      const wav = await bridge.previewSpeechProfile(profileId)?.catch(() => undefined);
+      if (requestId.current !== id) return;
+      if (!wav) return fail('other');
+      if ('reason' in wav) return fail(wav.reason);
+      if (!(await resumed)) return fail('playback');
       if (requestId.current !== id) return;
       const buffer = await active.context.decodeAudioData(Uint8Array.from(wav.bytes).buffer);
       if (requestId.current !== id) return;
@@ -67,9 +81,7 @@ export function useSpeechProfilePreview() {
       source.start();
       setState({ profileId, status: 'playing' });
     } catch {
-      if (requestId.current !== id) return;
-      stop();
-      setState({ profileId, status: 'error' });
+      fail('playback');
     }
   }
 

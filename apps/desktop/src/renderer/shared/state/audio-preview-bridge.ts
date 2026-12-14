@@ -15,10 +15,7 @@ export class AudioPreviewBridge {
     return Boolean(this.api.previewAudioPreset);
   }
 
-  previewSpeechProfile(
-    profileId: string,
-    sampleText?: string,
-  ): Promise<{ mimeType: 'audio/wav'; bytes: Uint8Array }> | undefined {
+  previewSpeechProfile(profileId: string, sampleText?: string) {
     return this.api.previewSpeechProfile?.(profileId, sampleText);
   }
 

@@ -11,6 +11,7 @@ import {
   Dialog,
   Disclosure,
   FieldLabel,
+  SegmentedControl,
   Select,
   Slider,
   Switch,
@@ -25,6 +26,7 @@ import {
   fieldLabel,
   fieldPlaceholder,
   isSecretField,
+  miniMaxSite,
   optionalProfileFields,
   primaryProfileFields,
   readSpeechProfile,
@@ -64,6 +66,9 @@ export function SpeechProfileForm({
   const [speed, setSpeed] = useState(profile?.speed ?? 1);
   const [enabled, setEnabled] = useState(profile?.enabled ?? true);
   const [responseMode, setResponseMode] = useState(profile?.responseMode ?? 'binary_wav');
+  // 填写代理地址时保留原选择，清空地址后恢复。
+  const [site, setSite] = useState(miniMaxSite(profile));
+  const [customAddress, setCustomAddress] = useState(Boolean(profile?.baseUrl?.trim()));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -75,6 +80,7 @@ export function SpeechProfileForm({
   function chooseDriver(next: SpeechDriverKind) {
     if (profile || next === driver) return;
     setDriver(next);
+    setCustomAddress(false);
     const nextMeta = SPEECH_DRIVERS[next];
     if (!nameTouched) setName(nextMeta.defaultName);
     setVoice('defaultVoice' in nextMeta && nextMeta.defaultVoice ? nextMeta.defaultVoice : '');
@@ -88,6 +94,11 @@ export function SpeechProfileForm({
         {fieldLabel(field)}
         <TextField
           name={field}
+          onChange={
+            driver === 'minimax_tts' && field === 'baseUrl'
+              ? (event) => setCustomAddress(Boolean(event.target.value.trim()))
+              : undefined
+          }
           type={secret ? 'password' : 'text'}
           autoComplete={secret ? 'new-password' : undefined}
           defaultValue={secret ? undefined : profile?.[field]}
@@ -107,6 +118,7 @@ export function SpeechProfileForm({
     let request;
     try {
       const formData = new FormData(form);
+      if (driver === 'minimax_tts') formData.set('site', site);
       if (driver !== 'mcp_speech') formData.set('speed', String(speed));
       request = readSpeechProfile(formData, driver, responseMode, enabled, profile);
     } catch (err) {
@@ -228,6 +240,30 @@ export function SpeechProfileForm({
                 </div>
               )}
 
+              {driver === 'minimax_tts' && (
+                <div className={f.selectField}>
+                  <span>服务站点</span>
+                  {customAddress ? (
+                    <span>自定义地址</span>
+                  ) : (
+                    <SegmentedControl
+                      label="服务站点"
+                      value={site}
+                      onChange={setSite}
+                      disabled={saving}
+                      options={[
+                        { value: 'cn', label: '国内（minimaxi.com）' },
+                        { value: 'global', label: '海外（minimax.io）' },
+                      ]}
+                    />
+                  )}
+                  <small>
+                    {customAddress
+                      ? '清空更多参数中的接口地址，即可选择站点。'
+                      : '密钥在哪个站申请的，就选哪个。'}
+                  </small>
+                </div>
+              )}
               {primaryFields.map((field) => renderField(field))}
             </div>
 

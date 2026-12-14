@@ -1,4 +1,4 @@
-import type { SpeechProfileSummary } from '@linetest/contracts';
+import { speechFailureMessage, type SpeechProfileSummary } from '@linetest/contracts';
 import { isMacPlatform } from '../../shared/model';
 import { Badge, Button } from '../../shared/ui';
 import { SPEECH_DRIVERS } from './speech-profile-fields';
@@ -24,7 +24,8 @@ export function SpeechProfileCard({
   onMakeDefault: () => void;
   busy: boolean;
 }) {
-  const status = preview.state?.profileId === profile.id ? preview.state.status : undefined;
+  const state = preview.state?.profileId === profile.id ? preview.state : undefined;
+  const status = state?.status;
   const playing = status === 'loading' || status === 'playing';
   const macOnlyUnavailable = profile.driver === 'system_say' && !isMacPlatform();
   const needsSetup = !macOnlyUnavailable && profile.enabled && !profile.configured;
@@ -80,7 +81,15 @@ export function SpeechProfileCard({
               设为默认
             </Button>
           )}
-          <Button size="sm" onClick={onEdit} disabled={busy}>
+          <Button
+            size="sm"
+            onClick={() => {
+              // 编辑这个配置前清除旧提示，并阻止旧站点的迟到响应覆盖新配置。
+              if (state) preview.stop();
+              onEdit();
+            }}
+            disabled={busy}
+          >
             编辑
           </Button>
           <Button size="sm" variant="danger" onClick={onDelete} disabled={busy}>
@@ -93,9 +102,11 @@ export function SpeechProfileCard({
           正在生成试听…
         </p>
       )}
-      {status === 'error' && (
+      {state?.status === 'error' && (
         <p role="alert" className={f.formError}>
-          试听失败，请检查配置和扬声器后重试。
+          {state.reason === 'playback'
+            ? '声音生成好了，但播放失败，请检查扬声器。'
+            : speechFailureMessage(profile.driver, state.reason)}
         </p>
       )}
     </article>

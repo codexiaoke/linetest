@@ -481,11 +481,16 @@ it('拒绝错误响应、异常中的凭据和取消原因，且无可泄密的�
     '[已隐藏] [已隐藏] [已隐藏] [已隐藏] [已隐藏]',
   );
   const fetch = mockFetch(new Response(sensitive, { status: 401 }));
-  await expect(synthesizeWithSpeechGateway(req, { fetch })).rejects.toThrow('HTTP 401');
+  await expect(synthesizeWithSpeechGateway(req, { fetch })).rejects.toMatchObject({
+    reason: 'auth',
+  });
   const failure: unknown = await synthesizeWithSpeechGateway(req, {
     fetch: vi.fn().mockRejectedValue(new Error(sensitive)),
   }).catch((error: unknown) => error);
-  expect(failure).toMatchObject({ message: '语音合成失败，请检查服务地址、配置和响应格式' });
+  expect(failure).toMatchObject({
+    reason: 'network',
+    message: '连不上自定义 HTTP 接口，请检查网络或代理。请用户在「设置 → 配音」中检查配置并试听。',
+  });
   expect(failure).not.toHaveProperty('cause');
   const blocked = mockFetch(Response.json(JSON.parse('{"__proto__":{"audio":"abcd"}}')));
   await expect(synthesizeWithSpeechGateway(req, { fetch: blocked })).rejects.toThrow('编码音频');
@@ -496,6 +501,14 @@ it('拒绝错误响应、异常中的凭据和取消原因，且无可泄密的�
       { fetch: abort },
     ),
   ).rejects.toThrow('已取消');
+  const timeout = Object.assign(new Error(sensitive), { name: 'TimeoutError' });
+  await expect(
+    synthesizeWithSpeechGateway({ ...req, signal: AbortSignal.abort(timeout) }, { fetch: abort }),
+  ).rejects.toMatchObject({
+    name: 'TimeoutError',
+    reason: 'network',
+    message: expect.not.stringContaining('secret'),
+  });
   expect(abort).not.toHaveBeenCalled();
 });
 
@@ -680,7 +693,7 @@ it('HTTP 超时会取消挂起的请求头和已经开始的响应流', async ()
   const noHeaders = vi.fn<typeof fetch>(async () => new Promise(() => {}));
   await expect(
     synthesizeWithSpeechGateway(request, { fetch: noHeaders, httpTimeoutMs: 10 }),
-  ).rejects.toThrow('请求超时');
+  ).rejects.toMatchObject({ reason: 'network', message: expect.stringContaining('连不上') });
   expect(requestAt(noHeaders).req?.signal?.aborted).toBe(true);
 
   const cancel = vi.fn();
@@ -688,7 +701,7 @@ it('HTTP 超时会取消挂起的请求头和已经开始的响应流', async ()
   const noEnd = mockFetch(new Response(stream));
   await expect(
     synthesizeWithSpeechGateway(request, { fetch: noEnd, httpTimeoutMs: 10 }),
-  ).rejects.toThrow('请求超时');
+  ).rejects.toMatchObject({ reason: 'network', message: expect.stringContaining('连不上') });
   expect(cancel).toHaveBeenCalledOnce();
 });
 
@@ -731,4 +744,70 @@ it('读音词典支持长词优先、大小写规则和字面替换，匹配结�
   expect(prepareReadingText('用 **GPU 加速** 和 gpu，API api，还有 C++。', dict)).toBe(
     '用 图形加速 和 显卡，接口 api，还有 C 加加。',
   );
+});
+
+it.each([
+  ['minimax_tts', 200, { base_resp: { status_code: 1004 } }, 'auth'],
+  ['minimax_tts', 200, { base_resp: { status_code: 2049 } }, 'auth'],
+  ['minimax_tts', 200, { base_resp: { status_code: 1008 } }, 'quota'],
+  ['minimax_tts', 200, { base_resp: { status_code: 1002 } }, 'rate_limit'],
+  ['minimax_tts', 200, { base_resp: { status_code: 2013 } }, 'invalid_input'],
+  ['minimax_tts', 200, { base_resp: { status_code: 2054 } }, 'invalid_input'],
+  ['minimax_tts', 200, { base_resp: { status_code: 1024 } }, 'server'],
+  ['minimax_tts', 200, { base_resp: { status_code: 9999 } }, 'other'],
+  ['minimax_tts', 400, { base_resp: { status_code: 2049 } }, 'auth'],
+  ['openai_compat', 401, {}, 'auth'],
+  ['azure_speech', 403, {}, 'auth'],
+  ['fish_audio', 402, {}, 'quota'],
+  ['google_tts', 429, {}, 'rate_limit'],
+  ['custom_http', 422, {}, 'invalid_input'],
+  ['openai_compat', 408, {}, 'network'],
+  ['elevenlabs_tts', 503, {}, 'server'],
+  ['custom_http', 418, {}, 'other'],
+  ['openai_compat', 429, { error: { code: 'insufficient_quota' } }, 'quota'],
+  ['elevenlabs_tts', 401, { detail: { status: 'quota_exceeded' } }, 'quota'],
+  ['elevenlabs_tts', 404, { detail: { status: 'voice_not_found' } }, 'invalid_input'],
+  ['dashscope_cosyvoice', 403, { code: 'Arrearage' }, 'quota'],
+  ['dashscope_cosyvoice', 200, { code: 'InvalidApiKey' }, 'auth'],
+  ['doubao_tts', 200, { code: 3003 }, 'rate_limit'],
+  ['doubao_tts', 200, { code: 45002000 }, 'invalid_input'],
+  ['doubao_tts', 200, { code: 55000000 }, 'server'],
+] as const)(
+  '%s HTTP %i 业务响应 %j 归类为 %s 且不附带原文',
+  async (driver, status, payload, reason) => {
+    const fetch = mockFetch(
+      Response.json({ ...payload, message: 'https://private.test fake-secret' }, { status }),
+    );
+    const error: unknown = await synthesizeWithSpeechGateway(
+      {
+        profile: profile(driver, { apiKey: 'fake-secret', baseUrl: 'https://private.test' }),
+        text: '示例',
+      },
+      { fetch },
+    ).catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ reason, message: expect.stringContaining('设置 → 配音') });
+    expect(error).not.toHaveProperty('cause');
+    expect(String(error)).not.toMatch(/https|private|fake-secret/);
+  },
+);
+
+it('错误响应超过读取上限时取消流并沿用 HTTP 状态', async () => {
+  const cancel = vi.fn();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array(16 * 1024 + 1));
+    },
+    cancel,
+  });
+  const fetch = mockFetch(new Response(stream, { status: 401 }));
+  await expect(
+    synthesizeWithSpeechGateway(
+      {
+        profile: profile('minimax_tts', { apiKey: 'fake-secret' }),
+        text: '示例',
+      },
+      { fetch },
+    ),
+  ).rejects.toMatchObject({ reason: 'auth' });
+  expect(cancel).toHaveBeenCalledOnce();
 });

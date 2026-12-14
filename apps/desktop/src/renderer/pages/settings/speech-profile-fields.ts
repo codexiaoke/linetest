@@ -1,4 +1,5 @@
 import {
+  SPEECH_DRIVER_LABELS,
   SpeechDriverKindSchema,
   SpeechProfileSchema,
   type CustomHttpResponseMode,
@@ -52,7 +53,7 @@ type DriverMeta = {
 
 export const SPEECH_DRIVERS = {
   system_say: {
-    label: '系统免费朗读',
+    label: SPEECH_DRIVER_LABELS.system_say,
     tag: '免费 · 免配置',
     group: 'recommended',
     defaultName: '系统免费朗读',
@@ -68,7 +69,7 @@ export const SPEECH_DRIVERS = {
     optionalFields: [],
   },
   doubao_tts: {
-    label: '豆包语音',
+    label: SPEECH_DRIVER_LABELS.doubao_tts,
     tag: '中文自然',
     group: 'recommended',
     defaultName: '豆包语音',
@@ -77,7 +78,7 @@ export const SPEECH_DRIVERS = {
     optionalFields: ['resourceId', 'emotion', 'baseUrl'],
   },
   dashscope_cosyvoice: {
-    label: '阿里百炼',
+    label: SPEECH_DRIVER_LABELS.dashscope_cosyvoice,
     tag: '高性价比',
     group: 'recommended',
     defaultName: '阿里百炼配音',
@@ -93,7 +94,7 @@ export const SPEECH_DRIVERS = {
     optionalFields: ['model', 'baseUrl'],
   },
   minimax_tts: {
-    label: 'MiniMax',
+    label: SPEECH_DRIVER_LABELS.minimax_tts,
     tag: '情感丰富',
     group: 'recommended',
     defaultName: 'MiniMax 配音',
@@ -109,7 +110,7 @@ export const SPEECH_DRIVERS = {
     optionalFields: ['model', 'emotion', 'baseUrl'],
   },
   elevenlabs_tts: {
-    label: 'ElevenLabs',
+    label: SPEECH_DRIVER_LABELS.elevenlabs_tts,
     tag: '精准对口型',
     group: 'recommended',
     defaultName: 'ElevenLabs 配音',
@@ -118,7 +119,7 @@ export const SPEECH_DRIVERS = {
     optionalFields: ['model', 'baseUrl'],
   },
   openai_compat: {
-    label: 'OpenAI 兼容',
+    label: SPEECH_DRIVER_LABELS.openai_compat,
     tag: '通用接口',
     group: 'recommended',
     defaultName: 'OpenAI 配音',
@@ -135,7 +136,7 @@ export const SPEECH_DRIVERS = {
     optionalFields: ['baseUrl', 'model'],
   },
   azure_speech: {
-    label: 'Azure 语音',
+    label: SPEECH_DRIVER_LABELS.azure_speech,
     group: 'recommended',
     defaultName: 'Azure 配音',
     defaultVoice: 'zh-CN-XiaoxiaoNeural',
@@ -149,7 +150,7 @@ export const SPEECH_DRIVERS = {
     optionalFields: ['language', 'baseUrl'],
   },
   fish_audio: {
-    label: 'Fish Audio',
+    label: SPEECH_DRIVER_LABELS.fish_audio,
     group: 'recommended',
     defaultName: 'Fish Audio 配音',
     voicePlaceholder: '填写参考音色 ID',
@@ -157,7 +158,7 @@ export const SPEECH_DRIVERS = {
     optionalFields: ['model', 'baseUrl'],
   },
   google_tts: {
-    label: 'Google 语音',
+    label: SPEECH_DRIVER_LABELS.google_tts,
     group: 'recommended',
     defaultName: 'Google 配音',
     defaultVoice: 'cmn-CN-Wavenet-A',
@@ -171,7 +172,7 @@ export const SPEECH_DRIVERS = {
     optionalFields: ['language', 'sampleRate', 'baseUrl'],
   },
   custom_http: {
-    label: '自定义 HTTP 接口',
+    label: SPEECH_DRIVER_LABELS.custom_http,
     group: 'developer',
     defaultName: '自定义语音接口',
     voicePlaceholder: '可选',
@@ -179,7 +180,7 @@ export const SPEECH_DRIVERS = {
     optionalFields: ['model'],
   },
   mcp_speech: {
-    label: '本地克隆语音 (MCP)',
+    label: SPEECH_DRIVER_LABELS.mcp_speech,
     group: 'developer',
     defaultName: '本地克隆语音',
     voicePlaceholder: '可选',
@@ -298,6 +299,11 @@ function readMcpExtra(read: (key: string) => string | undefined) {
   return Object.keys(merged).length > 0 ? SpeechProfileSchema.shape.extra.parse(merged) : undefined;
 }
 
+// 旧档未标站点时沿用海外，表单显示与提交保持一致。
+export function miniMaxSite(profile?: SpeechProfileSummary) {
+  return profile?.site ?? (profile ? 'global' : 'cn');
+}
+
 /** 只读取当前驱动可用的字段。快照省略的参数留给宿主处理，空白密钥字段不提交。 */
 export function readSpeechProfile(
   form: FormData,
@@ -323,6 +329,9 @@ export function readSpeechProfile(
   const bodyTemplate = custom ? read('bodyTemplate') : undefined;
   const profile = SpeechProfileSchema.safeParse({
     ...values,
+    ...(driver === 'minimax_tts' && {
+      site: read('site') ?? miniMaxSite(previous),
+    }),
     id: previous?.id ?? crypto.randomUUID(),
     driver,
     name: read('name'),

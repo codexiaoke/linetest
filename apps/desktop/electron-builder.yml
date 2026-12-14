@@ -7,6 +7,8 @@ files:
   - out/**/*
   - '!out/builtin-agent/**/*'
 extraResources:
+  - from: ../../LICENSE
+    to: LICENSE.linetest.txt
   - from: resources/composition
     to: composition
     filter: ['*.onnx', 'rten_bg.wasm', 'THIRD_PARTY_NOTICES.txt']

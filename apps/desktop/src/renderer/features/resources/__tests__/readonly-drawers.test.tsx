@@ -94,7 +94,9 @@ it.each([
     ]);
   } else if (name === '元素' || name === '特效' || name === '转场') {
     const labels = Array.from(
-      html.matchAll(/<article[^>]*data-kind=[^>]*>.*?<div[^>]*>([^<]+)<small>/gs),
+      html.matchAll(
+        /<article[^>]*data-kind=[^>]*>.*?<span class="[^"]*label[^"]*">([^<]+)<\/span>/gs,
+      ),
       (match) => match[1],
     );
     expect(labels.length).toBeGreaterThan(0);

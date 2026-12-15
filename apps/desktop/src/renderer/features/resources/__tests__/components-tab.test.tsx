@@ -12,10 +12,10 @@ function checkGallery(html: string, count: number, extraButtons = 0) {
   expect(cards).toHaveLength(count);
   for (const card of cards ?? []) {
     expect(card).toContain('<svg');
-    expect(card).toMatch(/<small>[^<]+<\/small>/);
+    expect(card).toContain('aria-description="');
+    expect(card).toContain('+ 选用');
   }
   expect(html.match(/<button\b/g)).toHaveLength(count + extraButtons);
-  expect(html.match(/>让导演用<\/button>/g)).toHaveLength(count);
   expect(html).not.toMatch(/draggable="true"|拖入|拖到|点击应用|同步到全部主画/);
 }
 

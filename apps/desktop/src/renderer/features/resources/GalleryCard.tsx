@@ -4,7 +4,7 @@ import { Button } from '../../shared/ui';
 import s from './ComponentsTab.module.css';
 
 /** 把图库条目写入导演草稿，保留用户决定何时发送。 */
-export function SuggestButton({ text }: { text: string }) {
+export function SuggestButton({ text, label = '选用' }: { text: string; label?: string }) {
   const composer = useContext(DirectorComposerContext);
   return (
     <Button
@@ -14,36 +14,46 @@ export function SuggestButton({ text }: { text: string }) {
       disabled={!composer}
       onClick={() => composer?.suggest(text)}
     >
-      让导演用
+      {label}
     </Button>
   );
 }
 
-/** 元素、特效与转场共用静态图卡，不接收编辑或拖放事件。 */
+/** 极简视觉图卡：大预览图 + 单行名称，整卡点击即可填入导演草稿，悬停浮现选用标记与完整说明。 */
 export function GalleryCard({
   kind,
   label,
   description,
   children,
-  runtime,
   suffix = '',
 }: {
   kind: string;
   label: string;
   description: string;
   children: ReactNode;
-  runtime?: string;
   suffix?: '' | '特效' | '转场';
 }) {
+  const composer = useContext(DirectorComposerContext);
+  const promptText = '用「' + label + '」' + suffix;
   return (
     <article className={s.primitive} data-kind={kind}>
-      <span className={s.sample}>{children}</span>
-      <div className={s.label} title={description}>
-        {label}
-        <small>{description}</small>
-        {runtime && <small>{runtime}</small>}
-      </div>
-      <SuggestButton text={'用「' + label + '」' + suffix} />
+      <button
+        type="button"
+        className={s.cardAction}
+        title={label + '：' + description + '（点击交给导演）'}
+        aria-label={'选用' + label}
+        aria-description={description}
+        disabled={!composer}
+        onClick={() => composer?.suggest(promptText)}
+      >
+        <span className={s.sample}>
+          {children}
+          <span className={s.usePill} aria-hidden="true">
+            + 选用
+          </span>
+        </span>
+        <span className={s.label}>{label}</span>
+      </button>
     </article>
   );
 }

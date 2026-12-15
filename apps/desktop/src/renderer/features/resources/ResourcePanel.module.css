@@ -154,9 +154,13 @@
   color: var(--ui-muted);
   font-size: 12px;
 }
-.example {
-  margin: 0 0 10px;
-  line-height: 1.6;
+.resourceBody .example {
+  margin: 0 0 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .railFooter .railButton {
   anchor-name: --review-button;

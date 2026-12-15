@@ -42,37 +42,37 @@ export interface ResourcePanelProps {
 const CREATIVE_GROUPS = [
   {
     name: '素材',
-    example: '素材导入后会自动分析。想用哪段，点「引用」或直接告诉导演。',
+    example: '导入后自动分析，点「引用」交给导演',
     icon: Image02Icon,
     Panel: AssetsTab,
   },
   {
     name: '包装',
-    example: '想加片名、地点邮戳、要点卡？点「让导演用」，或直接说“开头加一个地点邮戳”。',
+    example: '点击样式即可交给右侧导演',
     icon: GeometricShapes01Icon,
     Panel: ComponentsTab,
   },
   {
     name: '音频',
-    example: '可先试听内置氛围底乐与音效，喜欢的点「让导演用」，人声出来会自动压低背景音乐。',
+    example: '试听底乐音效，点「选用」交给导演',
     icon: AudioWave01Icon,
     Panel: AudioTab,
   },
   {
     name: '字幕',
-    example: '要改字、重新配音或换字幕样式，引用那一句告诉导演，例如“这句改成……”。',
+    example: '点「引用」让导演改字或换样式',
     icon: SubtitleIcon,
     Panel: SubtitlesTab,
   },
   {
     name: '调色',
-    example: '想调色或突出画面重点？点「让导演用」，或告诉导演“全片用通透的胶片调色”。',
+    example: '点击效果即可交给右侧导演',
     icon: SparklesIcon,
     Panel: EffectsTab,
   },
   {
     name: '转场',
-    example: '想让两段画面衔接更流畅？点「让导演用」，或说“第二段和第三段之间用甩镜转场”。',
+    example: '点击转场即可交给右侧导演',
     icon: BlendIcon,
     Panel: TransitionsTab,
   },

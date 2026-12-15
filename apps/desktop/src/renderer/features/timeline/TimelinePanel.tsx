@@ -294,9 +294,14 @@ export function TimelinePanel({
     }
     return map;
   }, [view.work.tracks]);
+  const activeMultiTracks = useMemo(() => {
+    if (!allClipMap.size || !onToggleExpand) return displayTracks;
+    const nonEmpty = displayTracks.filter((track) => track.clips.length > 0);
+    return nonEmpty.length > 0 ? nonEmpty : displayTracks;
+  }, [allClipMap.size, displayTracks, onToggleExpand]);
   const points = useMemo<TimelinePoint[]>(
     () =>
-      displayTracks.flatMap((t, trackIndex) =>
+      activeMultiTracks.flatMap((t, trackIndex) =>
         t.clips.flatMap((c) => {
           const time = timings.get(c.id);
           if (!time) return [];
@@ -309,7 +314,7 @@ export function TimelinePanel({
           }));
         }),
       ),
-    [displayTracks, timings],
+    [activeMultiTracks, timings],
   );
   const baseEditable = view.status === 'base';
   const kindTotals = useMemo(() => {
@@ -331,9 +336,10 @@ export function TimelinePanel({
     }
   }, [zoom]);
 
-  // 按轨道实际宽度判断接缝两边能否容纳文字，覆盖窗口缩放和侧栏收放。
+  // 按轨道实际宽度判断接缝两边能否容纳文字，覆盖窗口缩放、侧栏收放及多轨展开切换。
   const [surfaceWidth, setSurfaceWidth] = useState(0);
   useLayoutEffect(() => {
+    if (!expanded) return;
     const el = surface.current;
     if (!el || !view.work.transitions.length) return;
     const measure = () => setSurfaceWidth(el.clientWidth);
@@ -341,10 +347,11 @@ export function TimelinePanel({
     const observer = new ResizeObserver(measure);
     observer.observe(el);
     return () => observer.disconnect();
-  }, [view.work.transitions.length]);
+  }, [expanded, view.work.transitions.length]);
 
   // 时间轴区域支持 ⌘/Ctrl/Option + 滚轮与触控板双指捏合缩放，以指针所在时间点为锚点保持不漂移。
   useEffect(() => {
+    if (!expanded) return;
     const el = scroller.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
@@ -365,7 +372,7 @@ export function TimelinePanel({
     };
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
-  }, []);
+  }, [expanded]);
 
   function toggleLock(target: ClipView) {
     if (baseEditable)
@@ -431,7 +438,7 @@ export function TimelinePanel({
         return;
       }
       if (event.shiftKey && clip && allClipMap.has(clip.id)) {
-        const ids = rangeSelectClipIds(displayTracks, view, clip.id, id);
+        const ids = rangeSelectClipIds(activeMultiTracks, view, clip.id, id);
         setMultiIds(ids);
         select(id);
         return;
@@ -439,7 +446,7 @@ export function TimelinePanel({
       setMultiIds([]);
       select(id, frame);
     },
-    [allClipMap, clip, displayTracks, select, selectedIds, view],
+    [activeMultiTracks, allClipMap, clip, select, selectedIds, view],
   );
 
   /** 空白区域按住拖动拉出蓝色框选矩形，实时命中所有相交片段（支持按住 ⌘/Shift 追加框选）。 */
@@ -508,11 +515,6 @@ export function TimelinePanel({
       ? mainTrack.clips
       : view.work.tracks.flatMap((track) => track.clips);
   const transitionByToClip = new Map(view.work.transitions.map((t) => [t.toClipId, t]));
-  const visibleMultiTracks =
-    allClipMap.size > 0 && onToggleExpand
-      ? displayTracks.filter((track) => track.clips.length > 0)
-      : displayTracks;
-  const activeMultiTracks = visibleMultiTracks.length > 0 ? visibleMultiTracks : displayTracks;
 
   return (
     <section

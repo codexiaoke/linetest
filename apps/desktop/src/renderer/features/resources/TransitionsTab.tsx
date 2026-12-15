@@ -1,4 +1,5 @@
 import { TRANSITIONS } from '../../shared/model';
+import type { ResourcePanelProps } from './ResourcePanel';
 import { GalleryCard } from './GalleryCard';
 import { TransitionPreviewIcon } from './PrimitivePreviewIcon';
 import s from './ComponentsTab.module.css';
@@ -32,8 +33,9 @@ const TRANSITION_GROUPS: readonly { title: string; kinds: readonly TransitionKin
   { title: '语义衔接', kinds: ['semantic_morph'] },
 ];
 
-/** 各类转场均可浏览，无需选中相邻片段。 */
-export function TransitionsTab() {
+/** 各类转场既可点击交给导演，也可直接拖放到时间轴相邻两段交界处。 */
+export function TransitionsTab(props?: Partial<ResourcePanelProps>) {
+  const editable = (props?.view?.status ?? 'base') === 'base';
   return (
     <>
       {TRANSITION_GROUPS.map((group) => (
@@ -47,6 +49,7 @@ export function TransitionsTab() {
                 kind={kind}
                 label={TRANSITIONS[kind]}
                 description={DESCRIPTIONS[kind]}
+                dragPayload={editable ? { kind: 'transition', transitionKind: kind } : undefined}
               >
                 <TransitionPreviewIcon kind={kind} />
               </GalleryCard>

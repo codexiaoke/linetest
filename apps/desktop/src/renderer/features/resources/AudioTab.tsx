@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { BGM_PRESET_CATALOG, SFX_PRESET_CATALOG, TICKS_PER_SECOND } from '@linetest/contracts';
 import { AudioWave01Icon, PlayIcon, PlusSignIcon, StopIcon } from '@hugeicons/core-free-icons';
-import { assetDuration } from '../../shared/model';
+import { assetDuration, clearActiveTimelineDrag, writeTimelineDrag } from '../../shared/model';
 import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import { AssetAnalysisBadge, AssetAnalysisDetail } from './AssetAnalysis';
 import type { ResourcePanelProps } from './ResourcePanel';
@@ -53,7 +53,15 @@ function PreviewButton({
   );
 }
 
-function PresetSection({ kind, preview }: { kind: 'bgm' | 'sfx'; preview: Preview }) {
+function PresetSection({
+  kind,
+  preview,
+  editable,
+}: {
+  kind: 'bgm' | 'sfx';
+  preview: Preview;
+  editable: boolean;
+}) {
   const presets = kind === 'bgm' ? BGM_PRESET_CATALOG : SFX_PRESET_CATALOG;
   return (
     <>
@@ -71,7 +79,21 @@ function PresetSection({ kind, preview }: { kind: 'bgm' | 'sfx'; preview: Previe
           );
           const seconds = preset.durationTicks / TICKS_PER_SECOND;
           return kind === 'bgm' ? (
-            <article className={s.bgmCard} key={preset.id}>
+            <article
+              className={s.bgmCard}
+              key={preset.id}
+              draggable={editable}
+              onDragStart={(e) => {
+                if (!editable) return;
+                writeTimelineDrag(e.dataTransfer, {
+                  kind: 'bgm_preset',
+                  presetId: preset.id as (typeof BGM_PRESET_CATALOG)[number]['id'],
+                  preferredTrackKind: 'audio',
+                  durationTicks: preset.durationTicks,
+                });
+              }}
+              onDragEnd={() => clearActiveTimelineDrag()}
+            >
               <div className={s.bgmTitle}>
                 <strong>{preset.label}</strong>
                 {audition}
@@ -83,7 +105,21 @@ function PresetSection({ kind, preview }: { kind: 'bgm' | 'sfx'; preview: Previe
               </div>
             </article>
           ) : (
-            <div className={s.sfxCard} key={preset.id}>
+            <div
+              className={s.sfxCard}
+              key={preset.id}
+              draggable={editable}
+              onDragStart={(e) => {
+                if (!editable) return;
+                writeTimelineDrag(e.dataTransfer, {
+                  kind: 'sfx_preset',
+                  sfxId: preset.id as (typeof SFX_PRESET_CATALOG)[number]['id'],
+                  preferredTrackKind: 'audio',
+                  durationTicks: preset.durationTicks,
+                });
+              }}
+              onDragEnd={() => clearActiveTimelineDrag()}
+            >
               <div className={s.sfxInfo} data-sfx-id={preset.id} title={preset.description}>
                 <strong>{preset.label}</strong>
                 <small>{seconds.toFixed(2)}s</small>
@@ -201,7 +237,23 @@ export function AudioTab({
                 category === 'voice' ? (voiceLabels.get(asset.id) ?? fileName) : fileName;
               const analysis = assetAnalysis?.[asset.id];
               return (
-                <div className={s.trackRow} key={asset.id} data-category={category}>
+                <div
+                  className={s.trackRow}
+                  key={asset.id}
+                  data-category={category}
+                  draggable={editable}
+                  onDragStart={(e) => {
+                    if (!editable) return;
+                    writeTimelineDrag(e.dataTransfer, {
+                      kind: 'asset',
+                      assetId: asset.id,
+                      title,
+                      preferredTrackKind: category === 'voice' ? 'voice' : 'audio',
+                      durationTicks: asset.durationTicks ?? 4 * TICKS_PER_SECOND,
+                    });
+                  }}
+                  onDragEnd={() => clearActiveTimelineDrag()}
+                >
                   <div className={s.trackBody}>
                     <span className={s.trackGlyph} aria-hidden="true">
                       <Icon icon={AudioWave01Icon} size={15} />
@@ -247,10 +299,10 @@ export function AudioTab({
         )}
       </section>
       <section aria-label="氛围底乐" hidden={section !== 'bgm'}>
-        <PresetSection kind="bgm" preview={preview} />
+        <PresetSection kind="bgm" preview={preview} editable={editable} />
       </section>
       <section aria-label="微音效" hidden={section !== 'sfx'}>
-        <PresetSection kind="sfx" preview={preview} />
+        <PresetSection kind="sfx" preview={preview} editable={editable} />
       </section>
     </>
   );

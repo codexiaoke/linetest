@@ -1,7 +1,17 @@
 import { Fragment, useContext, useEffect, useState } from 'react';
-import { isHostAsset, type AssetRecord } from '@linetest/contracts';
+import {
+  isHostAsset,
+  mediaTrackKind,
+  TICKS_PER_SECOND,
+  type AssetRecord,
+} from '@linetest/contracts';
 import { Film02Icon, Image02Icon, RecordIcon } from '@hugeicons/core-free-icons';
-import { isMacPlatform, assetDuration } from '../../shared/model';
+import {
+  assetDuration,
+  clearActiveTimelineDrag,
+  isMacPlatform,
+  writeTimelineDrag,
+} from '../../shared/model';
 import { AssetReaderContext } from '../../shared/state';
 import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import { AssetAnalysisBadge, AssetAnalysisDetail } from './AssetAnalysis';
@@ -162,9 +172,25 @@ export function AssetsTab({
               asset.location.path.startsWith('assets/captures/');
             const title = (capture ? clipTitles.get(asset.id) : undefined) ?? fileName;
             const analysis = assetAnalysis?.[asset.id];
+            const preferredTrack = mediaTrackKind(asset.kind);
+            const durationTicks = asset.durationTicks ?? 4 * TICKS_PER_SECOND;
             return (
               <Fragment key={asset.id}>
-                <article className={s.tile}>
+                <article
+                  className={s.tile}
+                  draggable={editable && Boolean(preferredTrack)}
+                  onDragStart={(e) => {
+                    if (!editable || !preferredTrack) return;
+                    writeTimelineDrag(e.dataTransfer, {
+                      kind: 'asset',
+                      assetId: asset.id,
+                      title,
+                      preferredTrackKind: preferredTrack,
+                      durationTicks,
+                    });
+                  }}
+                  onDragEnd={() => clearActiveTimelineDrag()}
+                >
                   <div className={s.thumb}>
                     <AssetThumbnail asset={asset} />
                     <span className={s.kindTag} data-capture={capture || undefined}>

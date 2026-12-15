@@ -996,3 +996,32 @@ it('工作台单条与批量命令均拒绝直接编辑，拒绝夹带改路径�
     expect(currentWork(host).assets).toEqual([grant.asset]);
   });
 });
+
+it('拖入内置包装模板、底乐与音效可原子归档入轨并支持撤销', async () => {
+  await withMediaWork(async (host) => {
+    await host.dispatch({
+      type: 'insert_scene_template',
+      templateId: 'overlay_vlog_title',
+      startTick: 0,
+    });
+    const overlayTrack = currentWork(host).tracks.find((t) => t.kind === 'overlay');
+    expect(overlayTrack?.clips).toHaveLength(1);
+    expect(overlayTrack?.clips[0]?.takes[0]?.payload).toMatchObject({
+      kind: 'custom_scene',
+      templateId: 'overlay_vlog_title',
+    });
+
+    await host.dispatch({ type: 'insert_bgm_preset', presetId: 'cosmic_pad', startTick: 0 });
+    await host.dispatch({ type: 'insert_sfx', sfxId: 'pop', startTick: 60_000 });
+    const audioClips = currentWork(host)
+      .tracks.filter((t) => t.kind === 'audio')
+      .flatMap((t) => t.clips);
+    expect(audioClips.map((c) => c.title)).toEqual(['宇宙氛围', '音效 · 弹出气泡']);
+
+    await host.dispatch({ type: 'undo' });
+    const afterUndoAudio = currentWork(host)
+      .tracks.filter((t) => t.kind === 'audio')
+      .flatMap((t) => t.clips);
+    expect(afterUndoAudio).toHaveLength(1);
+  });
+});

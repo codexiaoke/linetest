@@ -32,7 +32,7 @@ it.each([
   ['特效', EffectsTab],
   ['转场', TransitionsTab],
   ['批注', NotesTab],
-] as const)('%s 抽屉没有拖拽源，逐个点击按钮不发出剪辑命令', (name, Panel) => {
+] as const)('%s 抽屉点击按钮不直发剪辑命令，可拖入抽屉提供拖拽源', (name, Panel) => {
   const props = resourceProps();
   const clip = props.view.work.tracks[0]?.clips[0];
   if (!clip) throw Error('缺少主画面');
@@ -74,12 +74,13 @@ it.each([
       <Panel {...props} view={view} clip={clip} onOpenCapture={vi.fn()} />
     </DirectorComposerContext>,
   );
-  expect(html).not.toMatch(/draggable="true"|role="slider"|role="switch"/);
+  expect(html).not.toMatch(/role="slider"|role="switch"/);
+  const supportsDrag = ['素材', '元素', '音频', '特效', '转场'].includes(name);
+  expect(html.includes('draggable="true"')).toBe(supportsDrag);
   let buttons = 0;
   for (const { value } of factory.mock.results) {
     if (!isValidElement<ComponentProps<'button'>>(value) || typeof value.type !== 'string')
       continue;
-    expect(value.props.onDragStart).toBeUndefined();
     if (value.type !== 'button') continue;
     buttons++;
     if (!value.props.disabled && value.props.onClick)

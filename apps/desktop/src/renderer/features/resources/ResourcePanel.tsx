@@ -42,19 +42,19 @@ export interface ResourcePanelProps {
 const CREATIVE_GROUPS = [
   {
     name: '素材',
-    example: '导入后自动分析，点「引用」交给导演',
+    example: '拖入时间轴，或点「引用」给导演',
     icon: Image02Icon,
     Panel: AssetsTab,
   },
   {
     name: '包装',
-    example: '点击样式即可交给右侧导演',
+    example: '点击交给导演，或直接拖到时间轴',
     icon: GeometricShapes01Icon,
     Panel: ComponentsTab,
   },
   {
     name: '音频',
-    example: '试听底乐音效，点「选用」交给导演',
+    example: '试听后拖入音轨，或点「选用」',
     icon: AudioWave01Icon,
     Panel: AudioTab,
   },
@@ -66,13 +66,13 @@ const CREATIVE_GROUPS = [
   },
   {
     name: '调色',
-    example: '点击效果即可交给右侧导演',
+    example: '点击交给导演，或拖到片段上',
     icon: SparklesIcon,
     Panel: EffectsTab,
   },
   {
     name: '转场',
-    example: '点击转场即可交给右侧导演',
+    example: '点击交给导演，或拖到片段交界处',
     icon: BlendIcon,
     Panel: TransitionsTab,
   },

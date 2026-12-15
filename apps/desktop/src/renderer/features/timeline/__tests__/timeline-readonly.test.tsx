@@ -51,8 +51,8 @@ function panel(locked = false, initiallySelected = true) {
   vi.stubGlobal('window', events);
   vi.stubGlobal('document', { querySelector: () => null });
   vi.stubGlobal('HTMLElement', class {});
-  // 静态渲染中保留面板状态（zoom, snap, multiIds, marquee, contextMenu, selection, clipboard, groupDelta, revealedTracks, surfaceWidth）。
-  const state: unknown[] = [1, true, [], null, null, undefined, [], null, [], 0];
+  // 静态渲染中保留面板状态（zoom, snap, multiIds, marquee, contextMenu, selection, clipboard, groupDelta, revealedTracks, dropPreview, transitionPreview, surfaceWidth）。
+  const state: unknown[] = [1, true, [], null, null, undefined, [], null, [], null, null, 0];
   function draw(status: 'base' | 'preview' = 'base', shortened = false) {
     const timeline = shortened
       ? { ...workView.timeline, clips: clips.slice(0, 1) }

@@ -13,10 +13,11 @@ function checkGallery(html: string, count: number, extraButtons = 0) {
   for (const card of cards ?? []) {
     expect(card).toContain('<svg');
     expect(card).toContain('aria-description="');
+    expect(card).toContain('draggable="true"');
     expect(card).toContain('+ 选用');
   }
   expect(html.match(/<button\b/g)).toHaveLength(count + extraButtons);
-  expect(html).not.toMatch(/draggable="true"|拖入|拖到|点击应用|同步到全部主画/);
+  expect(html).not.toMatch(/点击应用|同步到全部主画/);
 }
 
 it('元素库优先展示实拍透明包装与常用卡片，进阶代码/原理/3D 收进折叠区且隐藏渲染引擎术语', () => {

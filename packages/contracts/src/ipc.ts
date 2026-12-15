@@ -38,7 +38,12 @@ import {
   SpeechRecognitionConfigSchema,
   SpeechRecognitionSummarySchema,
 } from './recognition.js';
-import { SpeechFailureSchema, SpeechProfileSchema, SpeechProfileSummarySchema } from './speech.js';
+import {
+  BgmPresetIdSchema,
+  SpeechFailureSchema,
+  SpeechProfileSchema,
+  SpeechProfileSummarySchema,
+} from './speech.js';
 import {
   AspectRatioSchema,
   FrameIndexSchema,
@@ -47,7 +52,13 @@ import {
   TickRangeSchema,
   type AspectRatio,
 } from './time.js';
-import type { ExportPreflight, SceneTemplateId, SfxPresetId } from './tools.js';
+import {
+  SceneTemplateIdSchema,
+  SfxPresetIdSchema,
+  type ExportPreflight,
+  type SceneTemplateId,
+  type SfxPresetId,
+} from './tools.js';
 import { ProjectedWorkSchema, WorkDocumentSchema } from './work.js';
 
 export {
@@ -722,6 +733,7 @@ const workbenchDirectCommands = new Set<WorkCommand['type']>([
   'add_transition',
   'update_transition',
   'remove_transition',
+  'add_effect',
 ]);
 const reviewCommandSchema = WorkCommandSchema.refine(
   (c) => workbenchDirectCommands.has(c.type),
@@ -741,6 +753,29 @@ const voiceNoteScope = {
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('retry_asset_analysis'), assetId: IdSchema }),
   z.strictObject({ type: z.literal('transcribe_asset'), assetId: IdSchema }),
+  /** 拖入内置透明包装、原理模板或 3D 舞台到作品 scenes/ 并插入时间轴片段。 */
+  z.strictObject({
+    type: z.literal('insert_scene_template'),
+    templateId: SceneTemplateIdSchema,
+    startTick: TickSchema.nonnegative(),
+    trackId: IdSchema.optional(),
+    newTrack: z.boolean().optional(),
+  }),
+  /** 拖入内置氛围底乐：确定性合成归档 WAV 并插入音频轨。 */
+  z.strictObject({
+    type: z.literal('insert_bgm_preset'),
+    presetId: BgmPresetIdSchema,
+    startTick: TickSchema.nonnegative().optional(),
+    trackId: IdSchema.optional(),
+    loopToEnd: z.boolean().optional(),
+  }),
+  /** 拖入内置微音效：确定性合成归档 WAV 并插入音频轨。 */
+  z.strictObject({
+    type: z.literal('insert_sfx'),
+    sfxId: SfxPresetIdSchema,
+    startTick: TickSchema.nonnegative(),
+    trackId: IdSchema.optional(),
+  }),
   z.strictObject({
     type: z.literal('create_work'),
     directory: IdSchema.optional(),

@@ -90,7 +90,8 @@ it('三个音频分段只显示当前内容，支持筛选、试听和导入', (
     expect(initial).not.toContain('tts-voice.wav');
     click('试听：bed.wav');
     expect(preview.toggleAsset).toHaveBeenLastCalledWith(asset);
-    expect(initial).not.toMatch(/插入时间轴|混音|draggable="true"/);
+    expect(initial).toContain('draggable="true"');
+    expect(initial).not.toMatch(/插入时间轴|混音/);
     choose('筛选音频类别', 'voice');
     expect(draw()).toContain('tts-voice.wav');
     click('试听：tts-voice.wav');

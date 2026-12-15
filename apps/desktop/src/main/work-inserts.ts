@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, unlinkSync } from 'node:fs';
 import { dirname } from 'node:path';
 import {
+  AssetRecordSchema,
+  BGM_PRESET_CATALOG,
   ClipSchema,
   NarrationPayloadSchema,
   type AssetRecord,
@@ -11,7 +13,11 @@ import {
 import { workPath } from './acp-policy.js';
 import { createFileAtomic } from './atomic-fs.js';
 import { availableAudioTrack } from './audio-track-planning.js';
+import { synthesizeBgmPreset } from './bgm-synth.js';
+import { transpileCustomSceneSource } from './custom-scene-compiler.js';
+import { buildSceneTemplate } from './scene-templates.js';
 import { sha256 } from './scene-files.js';
+import { synthesizeSfxPreset } from './sfx-synth.js';
 import { narrationCommands, retimeNarration } from './tts-service.js';
 import { cleanNarrationWav } from './wav.js';
 import type { WorkEditor } from './work-editor.js';
@@ -183,4 +189,220 @@ export function saveRecordedVoiceClip(
     },
   );
   return { clipId };
+}
+
+/** 拖入或插入内置氛围底乐；按指纹去重归档 WAV，并自动避让已有音轨片段。 */
+export function insertBgmPreset(
+  editor: WorkEditor,
+  req: Extract<DesktopRequest, { type: 'insert_bgm_preset' }>,
+) {
+  const { work } = editor.repo;
+  if (req.trackId && !work.tracks.some(({ id, kind }) => id === req.trackId && kind === 'audio'))
+    throw new Error('找不到目标音频轨道');
+  const { wav, durationTicks, sha256: digest } = synthesizeBgmPreset(req.presetId);
+  const label = BGM_PRESET_CATALOG.find(({ id }) => id === req.presetId)?.label ?? '背景音乐';
+  const startTick = req.startTick ?? 0;
+  const loop = req.loopToEnd ?? startTick === 0;
+  const timeline = editor.domain.resolve(work);
+  const workEndTicks = timeline.clips.reduce((end, clip) => Math.max(end, clip.range.endTick), 0);
+  const endTick = loop && workEndTicks > startTick ? workEndTicks : startTick + durationTicks;
+  const range = { startTick, endTick };
+  const track = availableAudioTrack(work, timeline.clips, 'audio', range, req.trackId);
+  const trackId = track?.id ?? randomUUID();
+  commitAudio(
+    editor,
+    wav,
+    digest,
+    durationTicks,
+    `${BGM_ASSET_PREFIX}${req.presetId}-${digest.slice(0, 12)}.wav`,
+    (assetId) => {
+      const commands: WorkCommand[] = [];
+      if (!track)
+        commands.push({
+          type: 'add_track',
+          track: { id: trackId, kind: 'audio', title: '背景音乐' },
+        });
+      commands.push({
+        type: 'add_clip',
+        trackId,
+        clip: ClipSchema.parse({
+          id: randomUUID(),
+          title: label,
+          range,
+          activeTakeId: 'original',
+          takes: [
+            {
+              id: 'original',
+              label,
+              payload: {
+                kind: 'media',
+                assetId,
+                stream: 'audio',
+                playback: { mode: 'play', speed: 1, reverse: false, loop },
+              },
+            },
+          ],
+        }),
+      });
+      return commands;
+    },
+  );
+}
+
+/** 拖入内置透明包装、原理或舞台模板：原子写入 scenes/ 源码并插入时间轴。 */
+export function insertSceneTemplate(
+  editor: WorkEditor,
+  req: Extract<DesktopRequest, { type: 'insert_scene_template' }>,
+) {
+  const { repo } = editor;
+  const before = repo.work;
+  const { meta, code, defaultProps } = buildSceneTemplate(req.templateId);
+  const preferredKind = meta.category === 'overlay' ? 'overlay' : 'main';
+  const commands: WorkCommand[] = [];
+  let targetTrackId: string;
+  let startTick = req.startTick;
+
+  if (req.newTrack) {
+    const newId = 'track-' + randomUUID().slice(0, 8);
+    const kind = 'overlay' as const;
+    const count = before.tracks.filter((t) => t.kind === kind).length + 1;
+    const lastIdx = before.tracks.map((t) => t.kind).lastIndexOf(kind);
+    commands.push({
+      type: 'add_track',
+      track: { id: newId, kind, title: '叠加 ' + count },
+      index: lastIdx >= 0 ? lastIdx + 1 : before.tracks.length,
+    });
+    targetTrackId = newId;
+  } else {
+    const track = req.trackId
+      ? before.tracks.find((t) => t.id === req.trackId)
+      : (before.tracks.find((t) => t.kind === preferredKind) ??
+        before.tracks.find((t) => t.kind === 'main'));
+    if (!track) throw new Error('找不到目标轨道');
+    targetTrackId = track.id;
+    const occupied = editor.domain
+      .resolve(before)
+      .clips.filter((c) => c.trackId === track.id)
+      .sort((a, b) => a.range.startTick - b.range.startTick);
+    for (const { range } of occupied) {
+      if (startTick + meta.durationTicks <= range.startTick) break;
+      startTick = Math.max(startTick, range.endTick);
+    }
+  }
+
+  const id = randomUUID();
+  const relativePath = 'scenes/' + meta.id + '-' + id.slice(0, 13) + '.ts';
+  const fullPath = workPath(repo.directory, relativePath);
+  transpileCustomSceneSource(code, relativePath, meta.runtime);
+  const clip = ClipSchema.parse({
+    id,
+    title: meta.label,
+    range: { startTick, endTick: startTick + meta.durationTicks },
+    activeTakeId: 'original',
+    takes: [
+      {
+        id: 'original',
+        label: meta.label,
+        payload: {
+          kind: 'custom_scene',
+          path: relativePath,
+          runtime: meta.runtime,
+          templateId: meta.id,
+          props: defaultProps,
+        },
+      },
+    ],
+  });
+  commands.push({ type: 'add_clip', trackId: targetTrackId, clip });
+  let created = false;
+  try {
+    editor.command(commands, () => {
+      mkdirSync(dirname(fullPath), { recursive: true });
+      createFileAtomic(fullPath, code);
+      created = true;
+    });
+  } catch (error) {
+    if (created && repo.work === before) unlinkSync(fullPath);
+    throw error;
+  }
+}
+
+/** 拖入内置微音效：相同指纹复用已登记素材，缺省音频轨时新建音效轨，被占用时顺延到空位。 */
+export function insertSfxPreset(
+  editor: WorkEditor,
+  req: Extract<DesktopRequest, { type: 'insert_sfx' }>,
+) {
+  const { repo } = editor;
+  const before = repo.work;
+  const { meta, wav, durationTicks, sha256: digest } = synthesizeSfxPreset(req.sfxId);
+  const existingTrack = req.trackId
+    ? before.tracks.find((t) => t.id === req.trackId)
+    : before.tracks.find((t) => t.kind === 'audio');
+  if (req.trackId && (!existingTrack || existingTrack.kind !== 'audio')) {
+    throw new Error('找不到目标音频轨道');
+  }
+  const trackId = existingTrack?.id ?? 'track-sfx-' + randomUUID().slice(0, 8);
+  const commands: WorkCommand[] = [];
+  if (!existingTrack) {
+    commands.push({
+      type: 'add_track',
+      track: { id: trackId, kind: 'audio', title: '音效轨' },
+    });
+  }
+  const existingAsset = before.assets.find(
+    (asset) => asset.kind === 'audio' && asset.sha256 === digest,
+  );
+  const assetId = existingAsset?.id ?? 'sfx-' + meta.id + '-' + digest.slice(0, 8);
+  const relativePath = SFX_ASSET_PREFIX + meta.id + '-' + digest.slice(0, 8) + '.wav';
+  let needsWrite = false;
+  if (!existingAsset) {
+    const asset = AssetRecordSchema.parse({
+      id: assetId,
+      kind: 'audio',
+      sha256: digest,
+      durationTicks,
+      location: { kind: 'archived', path: relativePath },
+      licenseStatus: 'owned',
+    });
+    commands.push({ type: 'register_asset', asset });
+    needsWrite = true;
+  }
+  let startTick = req.startTick;
+  if (existingTrack) {
+    const occupied = editor.domain
+      .resolve(before)
+      .clips.filter((c) => c.trackId === existingTrack.id)
+      .sort((a, b) => a.range.startTick - b.range.startTick);
+    for (const { range } of occupied) {
+      if (startTick + durationTicks <= range.startTick) break;
+      startTick = Math.max(startTick, range.endTick);
+    }
+  }
+  const clip = ClipSchema.parse({
+    id: randomUUID(),
+    title: '音效 · ' + meta.label,
+    range: { startTick, endTick: startTick + durationTicks },
+    activeTakeId: 'original',
+    takes: [
+      {
+        id: 'original',
+        label: meta.label,
+        payload: { kind: 'media', assetId, stream: 'audio' },
+      },
+    ],
+  });
+  commands.push({ type: 'add_clip', trackId, clip });
+  const fullPath = workPath(repo.directory, relativePath);
+  let written = false;
+  try {
+    editor.command(commands, () => {
+      if (!needsWrite) return;
+      mkdirSync(dirname(fullPath), { recursive: true });
+      createFileAtomic(fullPath, wav);
+      written = true;
+    });
+  } catch (error) {
+    if (written && repo.work === before) unlinkSync(fullPath);
+    throw error;
+  }
 }

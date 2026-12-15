@@ -1,9 +1,14 @@
 import { COLOR_GRADE_PRESETS } from '@linetest/contracts';
+import type { EffectPresetKind } from '../../shared/model';
+import type { ResourcePanelProps } from './ResourcePanel';
 import { GalleryCard } from './GalleryCard';
 import { EffectPreviewIcon } from './PrimitivePreviewIcon';
 import s from './ComponentsTab.module.css';
 
-const EFFECT_GROUPS = [
+const EFFECT_GROUPS: readonly {
+  readonly title: string;
+  readonly items: readonly (readonly [EffectPresetKind, string, string])[];
+}[] = [
   {
     title: '镜头运镜',
     items: [
@@ -33,10 +38,11 @@ const EFFECT_GROUPS = [
       ['privacy', '隐私模糊', '模糊敏感区域'],
     ],
   },
-] as const;
+];
 
-/** 电影调色沿用预设目录的名称和简介。 */
-export function EffectsTab() {
+/** 电影调色与特效既可点击交给导演，也可直接拖放到时间轴片段上生效。 */
+export function EffectsTab(props?: Partial<ResourcePanelProps>) {
+  const editable = (props?.view?.status ?? 'base') === 'base';
   return (
     <>
       {EFFECT_GROUPS.map((group) => (
@@ -50,6 +56,7 @@ export function EffectsTab() {
                 kind={kind}
                 label={label}
                 description={description}
+                dragPayload={editable ? { kind: 'effect', effectKind: kind } : undefined}
               >
                 <EffectPreviewIcon kind={kind} />
               </GalleryCard>

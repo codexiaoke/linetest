@@ -34,6 +34,7 @@ import {
 import popup from '../../shared/ui/Popup.module.css';
 import { usePopup } from '../../shared/ui/usePopup';
 import {
+  createMediaClip,
   participatesInMix,
   promptReferenceLabel,
   TICKS_PER_SECOND,
@@ -45,16 +46,25 @@ import {
 import {
   type Audition,
   type ClipView,
+  type EffectPresetKind,
   type Send,
+  type TimelineDragPayload,
   type TrackView,
   type WorkView,
   activeTake,
+  buildAddEffectCommand,
+  buildCosmicWidgetClip,
+  buildElementClip,
+  clearActiveTimelineDrag,
   command,
   commands,
   DirectorComposerContext,
   findTrackOverlaps,
+  insertClipNonOverlapping,
   markers,
   nextTrackMeta,
+  peekActiveTimelineDrag,
+  readTimelineDrag,
   resolveNonOverlappingStart,
   sourceText,
   tickFrame,
@@ -193,6 +203,37 @@ interface MarqueeRect {
   height: number;
 }
 
+interface DropPreview {
+  trackId: string;
+  startTick: number;
+  durationTicks: number;
+}
+
+interface TransitionDropPreview {
+  trackId: string;
+  fromClipId: string;
+  toClipId: string;
+  seamTick: number;
+  kind: TransitionSpec['kind'];
+}
+
+function isLaneDropPayload(
+  payload: TimelineDragPayload | undefined,
+): payload is Extract<
+  TimelineDragPayload,
+  { kind: 'asset' | 'primitive' | 'cosmic_widget' | 'scene_template' | 'bgm_preset' | 'sfx_preset' }
+> {
+  return (
+    payload !== undefined &&
+    (payload.kind === 'asset' ||
+      payload.kind === 'primitive' ||
+      payload.kind === 'cosmic_widget' ||
+      payload.kind === 'scene_template' ||
+      payload.kind === 'bgm_preset' ||
+      payload.kind === 'sfx_preset')
+  );
+}
+
 type TimelineMenuState =
   | { kind: 'clip'; id: string; x: number; y: number }
   | { kind: 'transition'; transitionId: string; x: number; y: number };
@@ -315,7 +356,9 @@ export function TimelinePanel({
     [selection, setSelection] = useState<TickRange>(),
     [clipboard, setClipboard] = useState<readonly CopiedClip[]>([]),
     [groupDeltaTicks, setGroupDeltaTicks] = useState<number | null>(null),
-    [revealedTrackIds, setRevealedTrackIds] = useState<readonly string[]>([]);
+    [revealedTrackIds, setRevealedTrackIds] = useState<readonly string[]>([]),
+    [dropPreview, setDropPreview] = useState<DropPreview | null>(null),
+    [transitionPreview, setTransitionPreview] = useState<TransitionDropPreview | null>(null);
 
   const timings = useMemo(
     () => new Map(view.timeline.clips.map((c) => [c.clipId, c])),
@@ -737,11 +780,26 @@ export function TimelinePanel({
   const applyTransitionToSeam = useCallback(
     (fromClipId: string, toClipId: string, kind: TransitionSpec['kind']) => {
       if (!baseEditable) return;
+      const from = timings.get(fromClipId);
+      const to = timings.get(toClipId);
       const existing = view.work.transitions.find(
         (t) => t.fromClipId === fromClipId && t.toClipId === toClipId,
       );
+      const durationTicks =
+        kind === 'cut'
+          ? 0
+          : Math.min(
+              Math.round(TICKS_PER_SECOND * 0.5),
+              from ? from.range.endTick - from.range.startTick : Math.round(TICKS_PER_SECOND * 0.5),
+              to ? to.range.endTick - to.range.startTick : Math.round(TICKS_PER_SECOND * 0.5),
+            );
       if (existing) {
-        void send(command({ type: 'update_transition', transition: { ...existing, kind } }));
+        void send(
+          command({
+            type: 'update_transition',
+            transition: { ...existing, kind, durationTicks },
+          }),
+        );
       } else {
         void send(
           command({
@@ -751,13 +809,252 @@ export function TimelinePanel({
               fromClipId,
               toClipId,
               kind,
-              durationTicks: Math.round(TICKS_PER_SECOND * 0.5),
+              durationTicks,
             },
           }),
         );
       }
     },
-    [baseEditable, send, view.work.transitions],
+    [baseEditable, send, timings, view.work.transitions],
+  );
+
+  const clientXToTick = useCallback(
+    (clientX: number, durationTicks: number) => {
+      const box = surface.current?.getBoundingClientRect();
+      if (!box?.width) return tick;
+      const raw = Math.max(0, Math.round(((clientX - box.left) * span) / box.width));
+      if (!snapEnabled) return raw;
+      const tolerance = (7 * span) / box.width;
+      let nearest = raw;
+      let best = Infinity;
+      for (const p of points) {
+        for (const candidate of [p.tick, p.tick - durationTicks]) {
+          const dist = Math.abs(candidate - raw);
+          if (candidate >= 0 && dist <= tolerance && dist < best) {
+            nearest = candidate;
+            best = dist;
+          }
+        }
+      }
+      return nearest;
+    },
+    [points, snapEnabled, span, tick],
+  );
+
+  const buildClipFromDrop = useCallback(
+    (dropped: TimelineDragPayload, startTick: number) => {
+      if (dropped.kind === 'primitive') {
+        return buildElementClip(dropped.clipKind, startTick, crypto.randomUUID());
+      }
+      if (dropped.kind === 'cosmic_widget') {
+        return buildCosmicWidgetClip(
+          { id: dropped.widgetId, label: dropped.label },
+          startTick,
+          dropped.durationTicks,
+        );
+      }
+      if (dropped.kind === 'asset') {
+        const record = assets.get(dropped.assetId);
+        if (!record) return undefined;
+        return createMediaClip(
+          record,
+          dropped.title,
+          startTick,
+          crypto.randomUUID(),
+          crypto.randomUUID(),
+        );
+      }
+      return undefined;
+    },
+    [assets],
+  );
+
+  /** 找出轨道上离当前鼠标 X 最近的未锁定相邻片段接缝，供转场拖放自动居中吸附。 */
+  const nearestTrackSeam = useCallback(
+    (trackId: string, clientX: number) => {
+      const box = surface.current?.getBoundingClientRect();
+      if (!box?.width) return undefined;
+      const mouseTick = Math.max(0, Math.round(((clientX - box.left) * span) / box.width));
+      const sameTrack = view.timeline.clips
+        .filter((c) => c.trackId === trackId)
+        .sort((a, b) => a.range.startTick - b.range.startTick);
+      const track = view.work.tracks.find((t) => t.id === trackId);
+      if (!track || sameTrack.length < 2) return undefined;
+      let best:
+        | { from: (typeof sameTrack)[number]; to: (typeof sameTrack)[number]; seamTick: number }
+        | undefined;
+      let bestDist = Infinity;
+      for (let i = 0; i < sameTrack.length - 1; i++) {
+        const from = sameTrack[i];
+        const to = sameTrack[i + 1];
+        if (!from || !to || to.range.startTick > from.range.endTick) continue;
+        const fromClip = track.clips.find((c) => c.id === from.clipId);
+        const toClip = track.clips.find((c) => c.id === to.clipId);
+        if (!fromClip || !toClip || fromClip.locks.locked || toClip.locks.locked) continue;
+        const seamTick = Math.round((from.range.endTick + to.range.startTick) / 2);
+        const dist = Math.abs(seamTick - mouseTick);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = { from, to, seamTick };
+        }
+      }
+      return best;
+    },
+    [span, view.timeline.clips, view.work.tracks],
+  );
+
+  const handleLaneDrop = useCallback(
+    (e: React.DragEvent, targetTrackId: string | '__new_overlay__' | '__new_audio__') => {
+      setDropPreview(null);
+      setTransitionPreview(null);
+      if (!baseEditable) return;
+      const dropped = readTimelineDrag(e.dataTransfer);
+      if (!dropped) return;
+      if (dropped.kind === 'transition') {
+        if (targetTrackId === '__new_overlay__' || targetTrackId === '__new_audio__') return;
+        const seam = nearestTrackSeam(targetTrackId, e.clientX);
+        if (!seam) return;
+        e.preventDefault();
+        clearActiveTimelineDrag();
+        applyTransitionToSeam(seam.from.clipId, seam.to.clipId, dropped.transitionKind);
+        return;
+      }
+      if (!isLaneDropPayload(dropped)) return;
+      e.preventDefault();
+      clearActiveTimelineDrag();
+      const dropTick = clientXToTick(e.clientX, dropped.durationTicks);
+      const targetTrack =
+        targetTrackId === '__new_overlay__' || targetTrackId === '__new_audio__'
+          ? undefined
+          : view.work.tracks.find((t) => t.id === targetTrackId);
+
+      if (dropped.kind === 'scene_template') {
+        if (targetTrackId === '__new_overlay__') {
+          const hiddenEmpty = view.work.tracks.find(
+            (t) => t.kind === 'overlay' && t.clips.length === 0,
+          );
+          void send({
+            type: 'insert_scene_template',
+            templateId: dropped.templateId,
+            startTick: dropTick,
+            ...(hiddenEmpty ? { trackId: hiddenEmpty.id } : { newTrack: true }),
+          });
+        } else {
+          // 透明包装即使落到主画轨也自动落到叠加轨，避免把主画素材顶开。
+          const resolvedTrackId =
+            dropped.preferredTrackKind === 'overlay' && targetTrack?.kind !== 'overlay'
+              ? undefined
+              : targetTrack?.id;
+          void send({
+            type: 'insert_scene_template',
+            templateId: dropped.templateId,
+            startTick: dropTick,
+            ...(resolvedTrackId ? { trackId: resolvedTrackId } : {}),
+          });
+        }
+        return;
+      }
+
+      if (dropped.kind === 'bgm_preset') {
+        const audioTrackId = targetTrack?.kind === 'audio' ? targetTrack.id : undefined;
+        void send({
+          type: 'insert_bgm_preset',
+          presetId: dropped.presetId,
+          startTick: dropTick,
+          loopToEnd: dropTick === 0,
+          ...(audioTrackId ? { trackId: audioTrackId } : {}),
+        });
+        return;
+      }
+
+      if (dropped.kind === 'sfx_preset') {
+        const audioTrackId = targetTrack?.kind === 'audio' ? targetTrack.id : undefined;
+        void send({
+          type: 'insert_sfx',
+          sfxId: dropped.sfxId,
+          startTick: dropTick,
+          ...(audioTrackId ? { trackId: audioTrackId } : {}),
+        });
+        return;
+      }
+
+      if (targetTrackId === '__new_overlay__' || targetTrackId === '__new_audio__') {
+        if (targetTrackId === '__new_overlay__') {
+          const hiddenEmpty = view.work.tracks.find(
+            (t) => t.kind === 'overlay' && t.clips.length === 0,
+          );
+          if (hiddenEmpty) {
+            const createdClip = buildClipFromDrop(dropped, dropTick);
+            if (!createdClip) return;
+            void send(
+              command({ type: 'add_clip', trackId: hiddenEmpty.id, clip: createdClip }),
+            ).then((ok) => {
+              if (ok) select(createdClip.id, tickFrame(dropTick, view.work.fps));
+            });
+            return;
+          }
+        }
+        const newKind: TrackKind =
+          targetTrackId === '__new_overlay__'
+            ? 'overlay'
+            : dropped.preferredTrackKind === 'voice' || dropped.preferredTrackKind === 'audio'
+              ? dropped.preferredTrackKind
+              : 'audio';
+        const meta = nextTrackMeta(
+          view.work.tracks,
+          newKind,
+          'track-' + crypto.randomUUID().slice(0, 8),
+        );
+        const createdClip = buildClipFromDrop(dropped, dropTick);
+        if (!createdClip) return;
+        void runBatch([
+          {
+            type: 'add_track',
+            track: { id: meta.id, kind: meta.kind, title: meta.title },
+            index: meta.index,
+          },
+          { type: 'add_clip', trackId: meta.id, clip: createdClip },
+        ]).then((ok) => {
+          if (ok) select(createdClip.id, tickFrame(dropTick, view.work.fps));
+        });
+        return;
+      }
+
+      const preferredKind = targetTrack?.kind ?? dropped.preferredTrackKind;
+      void insertClipNonOverlapping(
+        view,
+        send,
+        preferredKind,
+        dropTick,
+        dropped.durationTicks,
+        (resolvedStart) => {
+          const built = buildClipFromDrop(dropped, resolvedStart);
+          if (!built) throw new Error('拖拽素材已不存在');
+          return built;
+        },
+        targetTrackId,
+      );
+    },
+    [
+      applyTransitionToSeam,
+      baseEditable,
+      buildClipFromDrop,
+      clientXToTick,
+      nearestTrackSeam,
+      runBatch,
+      select,
+      send,
+      view,
+    ],
+  );
+
+  const handleDropEffect = useCallback(
+    (targetClip: ClipView, kind: EffectPresetKind) => {
+      if (!baseEditable || targetClip.locks.locked) return;
+      select(targetClip.id);
+      void send(command(buildAddEffectCommand(kind, targetClip, crypto.randomUUID())));
+    },
+    [baseEditable, select, send],
   );
 
   useEffect(() => {
@@ -1399,7 +1696,41 @@ export function TimelinePanel({
                 select={setSelection}
                 seek={(value) => seek(tickFrame(value, view.work.fps))}
               />
-              <div className={s.topDropZone} data-new-track-drop="overlay" aria-hidden="true" />
+              <div
+                className={s.topDropZone}
+                data-new-track-drop="overlay"
+                data-kind="overlay"
+                data-drop-active={dropPreview?.trackId === '__new_overlay__' || undefined}
+                aria-hidden="true"
+                onDragOver={(e) => {
+                  if (!baseEditable) return;
+                  const active = peekActiveTimelineDrag();
+                  if (!isLaneDropPayload(active)) return;
+                  if (active.kind === 'bgm_preset' || active.kind === 'sfx_preset') return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                  const startTick = clientXToTick(e.clientX, active.durationTicks);
+                  setDropPreview({
+                    trackId: '__new_overlay__',
+                    startTick,
+                    durationTicks: active.durationTicks,
+                  });
+                }}
+                onDragLeave={() =>
+                  setDropPreview((cur) => (cur?.trackId === '__new_overlay__' ? null : cur))
+                }
+                onDrop={(e) => handleLaneDrop(e, '__new_overlay__')}
+              >
+                {dropPreview?.trackId === '__new_overlay__' && (
+                  <div
+                    className={s.dropGhost}
+                    style={{
+                      left: (100 * dropPreview.startTick) / span + '%',
+                      width: (100 * dropPreview.durationTicks) / span + '%',
+                    }}
+                  />
+                )}
+              </div>
               {range && (
                 <div
                   className={s.selection}
@@ -1411,7 +1742,69 @@ export function TimelinePanel({
                 />
               )}
               {displayTracks.map((track, trackIndex) => (
-                <div className={s.lane} key={track.id} data-track={track.id} data-kind={track.kind}>
+                <div
+                  className={s.lane}
+                  key={track.id}
+                  data-track={track.id}
+                  data-kind={track.kind}
+                  data-drop-active={dropPreview?.trackId === track.id || undefined}
+                  onDragOver={(e) => {
+                    if (!baseEditable) return;
+                    const active = peekActiveTimelineDrag();
+                    if (!active) return;
+                    if (active.kind === 'transition') {
+                      const seam = nearestTrackSeam(track.id, e.clientX);
+                      if (!seam) return;
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'copy';
+                      setDropPreview(null);
+                      setTransitionPreview({
+                        trackId: track.id,
+                        fromClipId: seam.from.clipId,
+                        toClipId: seam.to.clipId,
+                        seamTick: seam.seamTick,
+                        kind: active.transitionKind,
+                      });
+                      return;
+                    }
+                    if (!isLaneDropPayload(active)) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'copy';
+                    setTransitionPreview(null);
+                    const startTick = clientXToTick(e.clientX, active.durationTicks);
+                    setDropPreview({
+                      trackId: track.id,
+                      startTick,
+                      durationTicks: active.durationTicks,
+                    });
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDropPreview((cur) => (cur?.trackId === track.id ? null : cur));
+                      setTransitionPreview((cur) => (cur?.trackId === track.id ? null : cur));
+                    }
+                  }}
+                  onDrop={(e) => handleLaneDrop(e, track.id)}
+                >
+                  {dropPreview?.trackId === track.id && (
+                    <div
+                      className={s.dropGhost}
+                      style={{
+                        left: (100 * dropPreview.startTick) / span + '%',
+                        width: (100 * dropPreview.durationTicks) / span + '%',
+                      }}
+                    />
+                  )}
+                  {transitionPreview?.trackId === track.id && (
+                    <div
+                      className={s.transitionDropGhost}
+                      data-transition-kind={transitionPreview.kind}
+                      style={{ left: (100 * transitionPreview.seamTick) / span + '%' }}
+                    >
+                      <TransitionGlyph kind={transitionPreview.kind} />
+                      <span>{TRANSITIONS[transitionPreview.kind]}</span>
+                    </div>
+                  )}
                   {track.clips.map((c) => {
                     const t = timings.get(c.id);
                     const clipPayload = activeTake(c)?.payload;
@@ -1459,6 +1852,7 @@ export function TimelinePanel({
                           send={send}
                           rangesForTrack={rangesForTrack}
                           onMoveToNewTrack={handleMoveToNewTrack}
+                          onDropEffect={handleDropEffect}
                         />
                       )
                     );
@@ -1530,7 +1924,40 @@ export function TimelinePanel({
                   })}
                 </div>
               ))}
-              <div className={s.bottomDropZone} data-new-track-drop="audio" aria-hidden="true" />
+              <div
+                className={s.bottomDropZone}
+                data-new-track-drop="audio"
+                data-kind="audio"
+                data-drop-active={dropPreview?.trackId === '__new_audio__' || undefined}
+                aria-hidden="true"
+                onDragOver={(e) => {
+                  if (!baseEditable) return;
+                  const active = peekActiveTimelineDrag();
+                  if (!isLaneDropPayload(active)) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                  const startTick = clientXToTick(e.clientX, active.durationTicks);
+                  setDropPreview({
+                    trackId: '__new_audio__',
+                    startTick,
+                    durationTicks: active.durationTicks,
+                  });
+                }}
+                onDragLeave={() =>
+                  setDropPreview((cur) => (cur?.trackId === '__new_audio__' ? null : cur))
+                }
+                onDrop={(e) => handleLaneDrop(e, '__new_audio__')}
+              >
+                {dropPreview?.trackId === '__new_audio__' && (
+                  <div
+                    className={s.dropGhost}
+                    style={{
+                      left: (100 * dropPreview.startTick) / span + '%',
+                      width: (100 * dropPreview.durationTicks) / span + '%',
+                    }}
+                  />
+                )}
+              </div>
               {!allClipMap.size && (
                 <p className={s.empty}>
                   {hasMessages

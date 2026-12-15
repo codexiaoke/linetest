@@ -135,6 +135,16 @@
   border-radius: 9px;
   background: color-mix(in srgb, var(--ui-raised) 48%, var(--ui-panel));
 }
+.trackRow[draggable='true'],
+.bgmCard[draggable='true'],
+.sfxCard[draggable='true'] {
+  cursor: grab;
+}
+.trackRow[draggable='true']:active,
+.bgmCard[draggable='true']:active,
+.sfxCard[draggable='true']:active {
+  cursor: grabbing;
+}
 .bgmCard {
   display: grid;
   gap: 5px;

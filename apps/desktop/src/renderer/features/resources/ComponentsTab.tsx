@@ -1,4 +1,9 @@
-import { SCENE_TEMPLATE_CATALOG, type SceneTemplateCategory } from '@linetest/contracts';
+import {
+  SCENE_TEMPLATE_CATALOG,
+  TICKS_PER_SECOND,
+  type SceneTemplateCategory,
+  type TrackKind,
+} from '@linetest/contracts';
 import {
   DashboardSpeed02Icon,
   FunctionIcon,
@@ -7,9 +12,24 @@ import {
 } from '@hugeicons/core-free-icons';
 import { Disclosure, Icon } from '../../shared/ui';
 import { ELEMENT_CLIP_NAMES, type ElementClipKind } from '../../shared/model';
+import type { ResourcePanelProps } from './ResourcePanel';
 import { GalleryCard } from './GalleryCard';
 import { PrimitivePreviewIcon, SceneTemplatePreviewIcon } from './PrimitivePreviewIcon';
 import s from './ComponentsTab.module.css';
+
+const DEFAULT_ELEMENT_DURATION = 4 * TICKS_PER_SECOND;
+const OVERLAY_PRIMITIVES = new Set<ElementClipKind>([
+  'quote_card',
+  'pip_frame',
+  'mascot_badge',
+  'callout_card',
+  'math_formula',
+]);
+
+function primitiveTrackKind(kind: ElementClipKind): TrackKind {
+  if (kind === 'narration') return 'voice';
+  return OVERLAY_PRIMITIVES.has(kind) ? 'overlay' : 'main';
+}
 
 const CREATOR_ELEMENT_GROUPS: readonly { title: string; kinds: readonly ElementClipKind[] }[] = [
   { title: '常用标注与引用', kinds: ['callout_card', 'quote_card', 'pip_frame', 'narration'] },
@@ -64,8 +84,9 @@ const ADVANCED_TEMPLATE_SECTIONS: readonly {
   { category: 'principle', title: '原理模板' },
 ];
 
-/** 优先展示 C 端高频的实拍透明包装与常用图文卡片，代码、原理与 3D 舞台收进进阶折叠区。 */
-export function ComponentsTab() {
+/** 优先展示 C 端高频的实拍透明包装与常用图文卡片，支持点击交给导演或直接拖入时间轴。 */
+export function ComponentsTab(props?: Partial<ResourcePanelProps>) {
+  const editable = (props?.view?.status ?? 'base') === 'base';
   const overlayTemplates = SCENE_TEMPLATE_CATALOG.filter(
     (template) => template.category === 'overlay',
   );
@@ -81,6 +102,16 @@ export function ComponentsTab() {
                 kind={template.id}
                 label={template.label}
                 description={template.description}
+                dragPayload={
+                  editable
+                    ? {
+                        kind: 'scene_template',
+                        templateId: template.id,
+                        preferredTrackKind: 'overlay',
+                        durationTicks: template.durationTicks,
+                      }
+                    : undefined
+                }
               >
                 <SceneTemplatePreviewIcon kind={template.id} />
               </GalleryCard>
@@ -98,6 +129,16 @@ export function ComponentsTab() {
                 kind={kind}
                 label={ELEMENT_CLIP_NAMES[kind]}
                 description={DESCRIPTIONS[kind]}
+                dragPayload={
+                  editable
+                    ? {
+                        kind: 'primitive',
+                        clipKind: kind,
+                        preferredTrackKind: primitiveTrackKind(kind),
+                        durationTicks: DEFAULT_ELEMENT_DURATION,
+                      }
+                    : undefined
+                }
               >
                 <PrimitivePreviewIcon kind={kind} />
               </GalleryCard>
@@ -115,6 +156,16 @@ export function ComponentsTab() {
                 kind={kind}
                 label={ELEMENT_CLIP_NAMES[kind]}
                 description={DESCRIPTIONS[kind]}
+                dragPayload={
+                  editable
+                    ? {
+                        kind: 'primitive',
+                        clipKind: kind,
+                        preferredTrackKind: primitiveTrackKind(kind),
+                        durationTicks: DEFAULT_ELEMENT_DURATION,
+                      }
+                    : undefined
+                }
               >
                 <PrimitivePreviewIcon kind={kind} />
               </GalleryCard>
@@ -136,6 +187,16 @@ export function ComponentsTab() {
                     kind={template.id}
                     label={template.label}
                     description={template.description}
+                    dragPayload={
+                      editable
+                        ? {
+                            kind: 'scene_template',
+                            templateId: template.id,
+                            preferredTrackKind: 'main',
+                            durationTicks: template.durationTicks,
+                          }
+                        : undefined
+                    }
                   >
                     <SceneTemplatePreviewIcon kind={template.id} />
                   </GalleryCard>
@@ -153,6 +214,17 @@ export function ComponentsTab() {
                 kind={widget.id}
                 label={widget.label}
                 description={widget.description}
+                dragPayload={
+                  editable
+                    ? {
+                        kind: 'cosmic_widget',
+                        widgetId: widget.id,
+                        label: widget.label,
+                        preferredTrackKind: 'overlay',
+                        durationTicks: DEFAULT_ELEMENT_DURATION,
+                      }
+                    : undefined
+                }
               >
                 <Icon icon={widget.icon} size={23} />
               </GalleryCard>

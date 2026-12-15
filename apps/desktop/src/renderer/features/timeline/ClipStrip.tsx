@@ -15,11 +15,15 @@ import {
 } from '@linetest/contracts';
 import {
   type ClipView,
+  type EffectPresetKind,
   type Send,
   type Timing,
   activeTake,
+  clearActiveTimelineDrag,
   command,
   markers,
+  peekActiveTimelineDrag,
+  readTimelineDrag,
 } from '../../shared/model';
 import { gestureCommand, type GestureMode } from './timeline-snap';
 import { useClipWaveform, waveformWindow } from './useClipWaveform';
@@ -56,6 +60,7 @@ interface StripProps {
   send?: Send;
   rangesForTrack?: (trackId: string, excludeClipId: string) => readonly TickRange[];
   onMoveToNewTrack?: (clip: ClipView, startTick: number, zone: 'overlay' | 'audio') => void;
+  onDropEffect?: (clip: ClipView, kind: EffectPresetKind) => void;
 }
 
 /** 支持拖动移动、跨轨/新建轨与左右裁切手柄；释放时提交一次原子命令，同时保留快捷定稿锁和原声标识。 */
@@ -81,9 +86,11 @@ export function ClipStrip({
   send,
   rangesForTrack,
   onMoveToNewTrack,
+  onDropEffect,
 }: StripProps) {
   const waveform = useClipWaveform(audioAsset);
   const [draft, setDraft] = useState<TickRange | null>(null);
+  const [dropHighlight, setDropHighlight] = useState(false);
   const start = useRef<{ mode: GestureMode; width: number; targets: number[] } | null>(null);
 
   const bind = useDrag(
@@ -238,6 +245,7 @@ export function ClipStrip({
           className={s.strip}
           data-clip-id={clip.id}
           data-draggable={draggable || undefined}
+          data-drop-target={dropHighlight || undefined}
           aria-pressed={selected}
           aria-description={anchorLabel}
           data-in-transition={hasIncomingTransition || undefined}
@@ -248,6 +256,27 @@ export function ClipStrip({
             e.preventDefault();
             e.stopPropagation();
             onContextMenuClip(clip, e);
+          }}
+          onDragOver={(e) => {
+            if (!editable || clip.locks.locked) return;
+            const active = peekActiveTimelineDrag();
+            if (active?.kind !== 'effect') return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = 'copy';
+            if (!dropHighlight) setDropHighlight(true);
+          }}
+          onDragLeave={() => setDropHighlight(false)}
+          onDrop={(e) => {
+            setDropHighlight(false);
+            if (!editable || clip.locks.locked) return;
+            const dropped = readTimelineDrag(e.dataTransfer);
+            if (dropped?.kind === 'effect' && onDropEffect) {
+              e.preventDefault();
+              e.stopPropagation();
+              clearActiveTimelineDrag();
+              onDropEffect(clip, dropped.effectKind);
+            }
           }}
         >
           {drawing && (

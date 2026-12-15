@@ -1,9 +1,13 @@
 import {
+  ClipSchema,
   ColorGradePresetIdSchema,
   TICKS_PER_SECOND,
+  type BgmPresetId,
   type ColorGradePresetId,
   type EffectSpec,
   type PrimitiveObject,
+  type SceneTemplateId,
+  type SfxPresetId,
   type TrackKind,
   type WorkCommand,
 } from '@linetest/contracts';
@@ -52,6 +56,31 @@ export type TimelineDragPayload =
       kind: 'primitive';
       clipKind: ElementClipKind;
       preferredTrackKind: TrackKind;
+      durationTicks: number;
+    }
+  | {
+      kind: 'cosmic_widget';
+      widgetId: string;
+      label: string;
+      preferredTrackKind: TrackKind;
+      durationTicks: number;
+    }
+  | {
+      kind: 'scene_template';
+      templateId: SceneTemplateId;
+      preferredTrackKind: TrackKind;
+      durationTicks: number;
+    }
+  | {
+      kind: 'bgm_preset';
+      presetId: BgmPresetId;
+      preferredTrackKind: 'audio';
+      durationTicks: number;
+    }
+  | {
+      kind: 'sfx_preset';
+      sfxId: SfxPresetId;
+      preferredTrackKind: 'audio';
       durationTicks: number;
     }
   | { kind: 'effect'; effectKind: EffectPresetKind }
@@ -271,6 +300,42 @@ export function buildElementClip(
     provenance: [],
     cues: [],
   };
+}
+
+/** 科幻原语以运行时内置组件 ID 寻址，默认参数由组件解释。 */
+export function buildCosmicWidgetClip(
+  widget: { id: string; label: string },
+  startTick: number,
+  durationTicks: number,
+  id: string = crypto.randomUUID(),
+): Extract<WorkCommand, { type: 'add_clip' }>['clip'] {
+  const takeId = id + '-a';
+  return ClipSchema.parse({
+    id,
+    title: widget.label,
+    range: { startTick, endTick: startTick + durationTicks },
+    activeTakeId: takeId,
+    takes: [
+      {
+        id: takeId,
+        label: '候选 A',
+        payload: {
+          kind: 'primitive_scene',
+          actions: [],
+          objects: [
+            {
+              kind: 'pack_widget',
+              id: id + '-object',
+              label: widget.label,
+              packId: 'cosmic_scifi',
+              widgetId: widget.id,
+              params: {},
+            },
+          ],
+        },
+      },
+    ],
+  });
 }
 
 /** 构建单片段特效追加命令，供点击或拖拽到片段上复用。 */

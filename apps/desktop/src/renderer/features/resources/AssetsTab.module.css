@@ -36,6 +36,12 @@
 .tile:hover {
   border-color: var(--ui-border);
 }
+.tile[draggable='true'] {
+  cursor: grab;
+}
+.tile[draggable='true']:active {
+  cursor: grabbing;
+}
 .thumb {
   min-height: 48px;
   position: relative;

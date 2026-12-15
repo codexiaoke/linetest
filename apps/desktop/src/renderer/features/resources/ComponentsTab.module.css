@@ -30,6 +30,12 @@
 .library .primitive:hover {
   border-color: color-mix(in srgb, var(--ink) 52%, var(--ui-border));
 }
+.library .primitive[draggable='true'] .cardAction {
+  cursor: grab;
+}
+.library .primitive[draggable='true'] .cardAction:active {
+  cursor: grabbing;
+}
 .cardAction {
   display: grid;
   grid-template-rows: 52px auto;

@@ -39,7 +39,7 @@ it.each(Object.keys(ELEMENT_CLIP_NAMES) as ElementClipKind[])(
     else expect(payload).toMatchObject({ kind: 'primitive_scene', objects: [{ kind }] });
   },
 );
-it('特效仅允许提卡不能直发，相邻转场支持时间轴微调与提卡', () => {
+it('特效和相邻转场支持时间轴拖放与提卡，变量/精华版/改字仍仅允许提卡', () => {
   const clip = buildElementClip('code_stepper', 0, 'sample');
   const kinds: EffectPresetKind[] = [
     ...COLOR_GRADE_PRESETS.map(({ id }) => `grade_${id}` as const),
@@ -53,7 +53,7 @@ it('特效仅允许提卡不能直发，相邻转场支持时间轴微调与提�
     'privacy',
     'gain',
   ];
-  for (const kind of kinds) expectProposalOnly(buildAddEffectCommand(kind, clip, 'effect'));
+  for (const kind of kinds) expectDirectOrProposal(buildAddEffectCommand(kind, clip, 'effect'));
   for (const kind of Object.keys(TRANSITIONS) as (keyof typeof TRANSITIONS)[])
     expectDirectOrProposal({
       type: 'add_transition',
@@ -65,4 +65,8 @@ it('特效仅允许提卡不能直发，相邻转场支持时间轴微调与提�
         durationTicks: kind === 'cut' ? 0 : 30000,
       },
     });
+  expectProposalOnly({
+    type: 'set_variable',
+    variable: { id: 'price', label: '售价', value: 199 },
+  });
 });

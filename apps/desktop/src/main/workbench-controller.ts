@@ -94,7 +94,12 @@ import {
 import { GlobalAnalysisCache } from './asset-analysis-global-cache.js';
 import { AssetAnalysisService } from './asset-analysis-service.js';
 import { WorkMediaSession } from './work-media-session.js';
-import { saveRecordedVoiceClip } from './work-inserts.js';
+import {
+  insertBgmPreset,
+  insertSceneTemplate,
+  insertSfxPreset,
+  saveRecordedVoiceClip,
+} from './work-inserts.js';
 import { videoTool } from './video-tools.js';
 import { chooseRequestFiles, requestFromUser, respondToUserRequest } from './user-requests.js';
 import { workInterruptionReasons } from './work-interruption.js';
@@ -2159,6 +2164,18 @@ export class WorkbenchHostController {
         return queue.cancel(req.jobId);
       case 'save_recorded_voice':
         return this.saveRecordedVoice(current, req);
+      case 'insert_scene_template':
+        if (editor.view().status !== 'base') throw new Error('退出试看后才能插入包装或舞台模板');
+        insertSceneTemplate(editor, req);
+        return;
+      case 'insert_bgm_preset':
+        if (editor.view().status !== 'base') throw new Error('退出试看后才能插入内置底乐');
+        insertBgmPreset(editor, req);
+        return;
+      case 'insert_sfx':
+        if (editor.view().status !== 'base') throw new Error('退出试看后才能插入内置音效');
+        insertSfxPreset(editor, req);
+        return;
       case 'export_subtitles':
         exportSubtitles(repo.work, repo.directory, req.format, req.outputPath, {
           bilingual: req.bilingual,

@@ -18,6 +18,7 @@ const MESSAGES = {
   external_resource: '已移除外部资源或不安全的链接',
   unsafe_css: '已移除不安全的样式',
   css_random: '已移除 CSS 随机函数，请用固定值或按帧计算',
+  color_scheme: '已移除依赖系统或软件外观的样式，请使用固定颜色或作品主题色',
   css_motion: '已移除非逐帧控制的动效',
   css_unbalanced: '样式括号或引号不配对，已忽略整段样式',
   transform_3d: '三维变换会让文字发糊，改用平面的平移和缩放',
@@ -105,6 +106,21 @@ function unsafeSyntax(text: string): boolean {
   return /[\\<&@{}]|\/\*|\]\]>/.test(text);
 }
 
+// CSS Color 4 第 6.2 节及附录 A。浏览器仍会将已废弃的关键字映射到现行系统颜色。
+const SYSTEM_COLORS = (
+  'AccentColor AccentColorText ActiveText ButtonBorder ButtonFace ButtonText Canvas CanvasText ' +
+  'Field FieldText GrayText Highlight HighlightText LinkText Mark MarkText SelectedItem SelectedItemText VisitedText ' +
+  'ActiveBorder ActiveCaption AppWorkspace Background ButtonHighlight ButtonShadow CaptionText ' +
+  'InactiveBorder InactiveCaption InactiveCaptionText InfoBackground InfoText Menu MenuText Scrollbar ' +
+  'ThreeDDarkShadow ThreeDFace ThreeDHighlight ThreeDLightShadow ThreeDShadow Window WindowFrame WindowText'
+).split(' ');
+
+// if(media(...)) 可在声明内查询配色，无需 @media。按完整 CSS 标识符匹配，保留 --canvas 和 url(#Mark)。
+const COLOR_SCHEME_KEYWORD = new RegExp(
+  String.raw`(?<![#\w\u0080-\uffff-])(?:prefers-color-scheme|${SYSTEM_COLORS.join('|')})(?![\w\u0080-\uffff-])`,
+  'i',
+);
+
 function declaration(text: string, diagnostics: HtmlDiagnostics): string {
   if (!text) return '';
   const colon = text.indexOf(':');
@@ -125,6 +141,12 @@ function declaration(text: string, diagnostics: HtmlDiagnostics): string {
     /expression\s*\(/i.test(value)
   ) {
     diagnostics.add('unsafe_css');
+  } else if (
+    /^color-scheme$/i.test(key) ||
+    /(?<![\w\u0080-\uffff-])light-dark\s*\(/i.test(functions) ||
+    COLOR_SCHEME_KEYWORD.test(functions)
+  ) {
+    diagnostics.add('color_scheme');
   } else if (/\brandom(?:-item)?\s*\(/i.test(functions)) {
     // 自定义属性和 var() 回退值也能在计算样式时触发随机取值。引号内的文案不执行。
     diagnostics.add('css_random');

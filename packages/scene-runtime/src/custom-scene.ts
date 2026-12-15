@@ -143,6 +143,24 @@ function stripCommentsAndLiterals(source: string): string {
   return out;
 }
 
+// 预览、测量和导出的宿主环境可能不同，静态扫描与编译时的词法屏蔽共用这份名单。
+const ENVIRONMENT_GLOBALS = [
+  'matchMedia',
+  'getComputedStyle',
+  'screen',
+  'devicePixelRatio',
+  'innerWidth',
+  'innerHeight',
+  'outerWidth',
+  'outerHeight',
+  'visualViewport',
+  'navigator',
+];
+const ENVIRONMENT_IDENTIFIER = new RegExp(
+  String.raw`(?<![$\p{ID_Continue}\u200c\u200d])(?:${ENVIRONMENT_GLOBALS.join('|')})(?![$\p{ID_Continue}\u200c\u200d])`,
+  'gu',
+);
+
 const FORBIDDEN_PATTERNS: readonly [RegExp, string][] = [
   [/\bimport\s*(?:[\w*{('"`]|\()/, '自定义画面禁止 import 外部或动态模块'],
   // 只识别转出语法，避免把同一行 renderFrame 中的 highlights[].from 误判成模块来源。
@@ -154,7 +172,7 @@ const FORBIDDEN_PATTERNS: readonly [RegExp, string][] = [
     '自定义画面禁止读取挂钟时间或注册异步定时器',
   ],
   [
-    /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|navigator|location|localStorage|sessionStorage|indexedDB)\b/,
+    /\b(?:fetch|XMLHttpRequest|WebSocket|EventSource|location|localStorage|sessionStorage|indexedDB)\b/,
     '自定义画面禁止访问网络或浏览器存储',
   ],
   [
@@ -170,6 +188,14 @@ export function validateCustomSceneCode(source: string): void {
   const code = stripCommentsAndLiterals(source);
   for (const [pattern, message] of FORBIDDEN_PATTERNS) {
     if (pattern.test(code)) throw new Error(message);
+  }
+  for (const match of code.matchAll(ENVIRONMENT_IDENTIFIER)) {
+    // 点号后的属性和对象键没有读取全局变量，展开运算符后的表达式仍需检查。
+    const before = code.slice(0, match.index).trimEnd();
+    if (before.endsWith('.') && !before.endsWith('...')) continue;
+    const after = code.slice(match.index + match[0].length).trimStart();
+    if (/[{,]$/.test(before) && after.startsWith(':')) continue;
+    throw new Error('自定义画面禁止读取系统或软件外观及设备环境，请使用作品主题和画面尺寸');
   }
 }
 
@@ -287,6 +313,7 @@ export function compileCustomSceneModule(
   const body = rewriteModuleExports(jsSource);
   const shadowed = [
     'Math',
+    ...ENVIRONMENT_GLOBALS,
     'Date',
     'performance',
     'setTimeout',

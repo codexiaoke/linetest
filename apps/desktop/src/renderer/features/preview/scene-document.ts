@@ -1,10 +1,11 @@
 import type { CanvasSelectionContext, NormalizedRect } from '@linetest/contracts';
 import type { FrameViewport } from '@linetest/scene-runtime';
 
-/** 独立文档只接收画面运行时产生的 SVG；工作台令牌、字体与系统主题均不进入成片。 */
+/** 与离屏文档一致，锁定浏览器控件和滚动条的配色，作品颜色仍由画面运行时决定。 */
 export function sceneDocument(svg: string) {
   return (
-    '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="only light"><style>html,body{margin:0;overflow:hidden}</style></head><body>' +
+    '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="only light">' +
+    '<style>html{color-scheme:only light}html,body{margin:0;overflow:hidden}</style></head><body>' +
     svg +
     '</body></html>'
   );

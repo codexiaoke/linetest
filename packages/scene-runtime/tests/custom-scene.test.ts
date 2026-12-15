@@ -76,6 +76,47 @@ describe('custom_scene 确定性沙箱与 SVG 净化', () => {
     ).not.toThrow();
   });
 
+  it.each([
+    "matchMedia('(prefers-color-scheme: dark)').matches",
+    'getComputedStyle(node).color',
+    'screen.width',
+    'devicePixelRatio',
+    'innerWidth',
+    'innerHeight',
+    'outerWidth',
+    'outerHeight',
+    'visualViewport?.scale',
+    'navigator.language',
+    '[...screen]',
+  ])('静态检查和编译都拒绝读取系统或软件外观及环境 %s', (expression) => {
+    const code = 'export function renderFrame(){ return ' + expression + '; }';
+    expect(() => validateCustomSceneCode(code)).toThrow(/系统或软件外观/);
+    expect(() => compileCustomSceneModule(code, 'html')).toThrow(/系统或软件外观/);
+  });
+
+  it('允许画面数据同名属性、局部复合标识符和文案', () => {
+    const mod = compileCustomSceneModule(`
+      export function renderFrame(ctx) {
+        const obj = { innerWidth: ctx.width, navigator: 'matchMedia' };
+        const $screen = ctx.screen;
+        return [$screen, obj.innerWidth, obj?.navigator, ctx. /* 属性 */ outerHeight];
+      }
+    `);
+    expect(mod.renderFrame({ screen: '画布', width: 640, outerHeight: 360 })).toEqual([
+      '画布',
+      640,
+      'matchMedia',
+      360,
+    ]);
+  });
+
+  it('编译时也屏蔽经标识符转义的环境全局', () => {
+    const mod = compileCustomSceneModule(
+      String.raw`export function renderFrame(){ return nav\u0069gator; }`,
+    );
+    expect(mod.renderFrame({})).toBeUndefined();
+  });
+
   it('净化 SVG 中的脚本标签、事件属性与外部资源引用', () => {
     const dirty = `<g onclick="alert(1)"><script>evil()</script><image href="https://evil.test/x.png"/><use href="#ok-id"/><rect fill="url(https://evil.test/a)" width="10" height="10"/></g>`;
     const clean = sanitizeCustomSceneSvg(dirty);

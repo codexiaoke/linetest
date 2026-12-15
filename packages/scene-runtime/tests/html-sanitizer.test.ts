@@ -84,6 +84,43 @@ describe('界面复刻 · 无 DOM 净化', () => {
 });
 
 describe('界面复刻 · 样式边界', () => {
+  it.each([
+    'color-scheme:light dark',
+    'COLOR-SCHEME:dark !important',
+    'background:LiGhT-DaRk(white, black)',
+    '--ink:var(--fg,light-/**/dark(red,blue))',
+    'color:if(media(prefers-color-scheme:dark):white;else:black)',
+    '--bg:if(media((PREFERS-COLOR-SCHEME: light)):red;else:blue)',
+    'border:1px solid ButtonFace',
+    '--ink:Canvas',
+    'color:var(--ink,canvasTEXT)',
+    'background:linear-gradient(red,Field)',
+    'outline-color:AccentColorText',
+    'box-shadow:0 0 8px ThreeDLightShadow',
+  ])('内联和样式表都移除依赖外观的声明并只提示一次 %s', (rule) => {
+    const clean = sanitizeCustomSceneHtml(
+      '<input style="color:blue;' + rule + ';width:10px">',
+      'input{color:blue;' + rule + ';width:10px}',
+    );
+    expect(clean.html).toBe('<input style="color:blue;width:10px"/>');
+    expect(clean.css).toBe('input{color:blue;width:10px}');
+    expect(clean.diagnostics).toEqual([{ code: 'color_scheme', message: expect.any(String) }]);
+  });
+
+  it('保留字符串、完整标识符、自定义属性和页内图形引用', () => {
+    const safe =
+      '--canvas:red;color:var(--canvas);font-family:canvasColor,ui-Field,画布Canvas;width:if(style(--wide:1):70%;else:40%)';
+    const clean = sanitizeCustomSceneHtml(
+      '<div style="' + safe + ';font-family:&quot;Canvas&quot;"></div>',
+      '.x{' + safe + '}div::before{content:"Canvas light-dark()"}svg{fill:url(#Mark)}',
+    );
+    expect(clean.html).toBe('<div style="' + safe + ';font-family:&quot;Canvas&quot;"></div>');
+    expect(clean.css).toBe(
+      '.x{' + safe + '}div::before{content:"Canvas light-dark()"}svg{fill:url(#Mark)}',
+    );
+    expect(clean.diagnostics).toEqual([]);
+  });
+
   it('整块剥离导入、字体、关键帧，保留相邻合法规则', () => {
     const { css } = sanitizeCustomSceneHtml(
       '',

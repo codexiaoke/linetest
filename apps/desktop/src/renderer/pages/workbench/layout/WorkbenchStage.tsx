@@ -110,7 +110,13 @@ export function WorkbenchStage({
         />
       )}
       {sourceClip && activeTake(sourceClip)?.payload.kind === 'custom_scene' && (
-        <ClipSourceDialog clip={sourceClip} close={onCloseClipSource} />
+        <ClipSourceDialog
+          key={sourceClip.activeTakeId}
+          send={send}
+          editable={view.status === 'base'}
+          clip={sourceClip}
+          close={onCloseClipSource}
+        />
       )}
       {fusedHeader && (
         <AgentPanelResizer

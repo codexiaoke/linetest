@@ -1,0 +1,31 @@
+.form {
+  display: grid;
+  gap: 12px;
+}
+.chips,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 5px;
+}
+.actions {
+  justify-content: flex-end;
+}
+.preview {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  background: var(--ui-background);
+  border-radius: var(--ui-radius-control);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.preview span {
+  max-height: 6em;
+  overflow-y: auto;
+}
+.error {
+  font-size: 12px;
+  color: var(--ui-danger);
+}

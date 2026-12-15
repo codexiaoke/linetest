@@ -12,6 +12,7 @@ export interface ResourcePanelProps {
   tick: number;
   seek: (frame: number) => void;
   select: (id: string, frame: number) => void;
+  templateNotice?: string | undefined;
   importNotice?: string | undefined;
   assetAnalysis?: WorkbenchSnapshot['assetAnalysis'] | undefined;
   openRecognitionSettings?: (() => void) | undefined;

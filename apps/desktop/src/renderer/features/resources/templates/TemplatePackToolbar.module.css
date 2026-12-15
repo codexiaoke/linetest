@@ -1,0 +1,59 @@
+.toolbar,
+.form,
+.list {
+  display: grid;
+  gap: 12px;
+}
+.toolbar {
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.toolbar button {
+  flex: 1;
+}
+.row small {
+  margin-right: auto;
+}
+.notice,
+.error {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.notice {
+  padding: 6px 8px;
+  color: var(--ui-muted);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-tint);
+}
+.error {
+  color: var(--ui-danger);
+}
+.pair {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 3fr 2fr;
+}
+.list {
+  border-block: 1px solid var(--ui-line);
+  max-height: 32vh;
+  overflow: auto;
+  padding-block: 10px;
+}
+.list legend {
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.list button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.list button span {
+  flex-shrink: 0;
+}

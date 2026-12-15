@@ -104,15 +104,15 @@ function replay(states: unknown[]) {
 }
 
 function projects(page = 1) {
-  const states = [null, '16:9', false, undefined, '', 'all', '', page];
+  const states = [null, '16:9', false, undefined, '', 'all', undefined, false, '', 'all', '', page];
   return {
     draw(snapshot = populated, bridge?: CoverBridge) {
       replay(states);
       return renderWelcome(snapshot, sender(), vi.fn(), bridge);
     },
-    page: () => states[7],
-    category: () => states[5],
-    query: () => states[6],
+    page: () => states[11],
+    category: () => states[9],
+    query: () => states[10],
   };
 }
 
@@ -560,7 +560,11 @@ it('配方按题材筛选，直接开始和填入主题分别携带配方及风�
     replay(states);
     return renderWelcome({ ...populated, templates }, send);
   };
-  expect(renderWelcome().html).not.toContain('成片配方');
+  const empty = renderWelcome({ ...populated, templateNotice: '导入完成' }, send);
+  expect(empty.html).toMatch(/role="status"[^>]*>导入完成/);
+  await empty.click('导入模板包');
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'import_template_pack' });
+  send.mockClear();
   const all = draw();
   expect(all.html).toContain('src="' + thumbnailDataUrl + '"');
   expect(all.html).toContain('我的');

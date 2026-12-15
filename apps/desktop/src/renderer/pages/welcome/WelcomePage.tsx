@@ -64,19 +64,19 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
         onDialogChange={setDialog}
         projectsDirectory={snapshot.projectsDirectory}
       />
-      {snapshot.templates.blueprints.length > 0 && (
-        <BlueprintGallery
-          templates={snapshot.templates}
-          selected={selected}
-          creating={creating}
-          onSelect={(item) => {
-            setSelectedId(item.id);
-            setAspect(item.defaultAspectRatio);
-            inputRef.current?.focus();
-          }}
-          onStart={(item) => start('', item, item.defaultAspectRatio)}
-        />
-      )}
+      <BlueprintGallery
+        send={send}
+        templateNotice={snapshot.templateNotice}
+        templates={snapshot.templates}
+        selected={selected}
+        creating={creating}
+        onSelect={(item) => {
+          setSelectedId(item.id);
+          setAspect(item.defaultAspectRatio);
+          inputRef.current?.focus();
+        }}
+        onStart={(item) => start('', item, item.defaultAspectRatio)}
+      />
       <ProjectGallery
         recentWorks={snapshot.recentWorks}
         recentCourses={snapshot.recentCourses}

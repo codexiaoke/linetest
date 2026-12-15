@@ -3,6 +3,7 @@ import { clearActiveTimelineDrag, writeTimelineDrag, type Send } from '../../../
 import { Button } from '../../../shared/ui';
 import { SceneTemplatePreviewIcon } from './SceneTemplatePreviewIcon';
 import { PrimitivePreviewIcon } from './PrimitivePreviewIcon';
+import { DeleteTemplateAction } from '../templates/DeleteTemplateAction';
 import s from './TemplateThumbCard.module.css';
 
 export type ComponentEntry = WorkbenchSnapshot['templates']['components'][number];
@@ -84,6 +85,9 @@ export function TemplateThumbCard({
         >
           让导演用
         </Button>
+        {item.source === 'user' && send && (
+          <DeleteTemplateAction kind="component" item={item} send={send} />
+        )}
       </div>
     </article>
   );

@@ -164,6 +164,7 @@ export function WorkbenchPage({
         />
         <ResourcePanel
           templates={snapshot.templates}
+          templateNotice={snapshot.templateNotice}
           onUseTemplateWithDirector={composer.api.suggest}
           importNotice={snapshot.importNotice}
           assetAnalysis={snapshot.assetAnalysis}

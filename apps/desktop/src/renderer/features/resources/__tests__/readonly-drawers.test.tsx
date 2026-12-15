@@ -104,11 +104,16 @@ it.each([
     expect(suggestions).toEqual(
       labels.map((label) => '用「' + label + '」' + (name === '元素' ? '' : name)),
     );
-    expect(props.send).not.toHaveBeenCalled();
+    if (name === '元素') {
+      // 模板包导入只更新个人目录，不改变当前作品的剪辑。
+      expect(props.send).toHaveBeenCalledOnce();
+    } else expect(props.send).not.toHaveBeenCalled();
   } else expect(suggestions).toEqual([]);
   for (const [request] of props.send.mock.calls) {
     // 审片反馈和素材授权是批注页保留的人工审校操作，均不改变剪辑。
-    if (name === '批注' && request.type === 'command') {
+    if (name === '元素') {
+      expect(request).toStrictEqual({ type: 'import_template_pack' });
+    } else if (name === '批注' && request.type === 'command') {
       expect(['add_annotation', 'update_annotation', 'update_asset']).toContain(
         request.command.type,
       );

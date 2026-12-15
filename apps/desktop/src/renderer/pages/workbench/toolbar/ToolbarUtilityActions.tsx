@@ -18,7 +18,7 @@ import type { EditorSession } from '../../../shared/state';
 import { Button, DropdownMenu, Icon } from '../../../shared/ui';
 import s from '../TopToolbar.module.css';
 
-export type ToolbarPanel = 'create' | 'history' | 'jobs' | 'export' | null;
+export type ToolbarPanel = 'create' | 'history' | 'jobs' | 'export' | 'save_blueprint' | null;
 
 type MenuItem = {
   label: string;
@@ -104,6 +104,17 @@ function buildMoreMenuItems({
           ),
         ]
       : [];
+
+  if (
+    view.status === 'base' &&
+    view.work.tracks.some((t) => t.kind === 'main' && t.clips.length > 0)
+  ) {
+    baseItems.push({
+      label: '存为我的成片模板…',
+      icon: Film01Icon,
+      run: () => onOpenPanel('save_blueprint'),
+    });
+  }
 
   return [
     {

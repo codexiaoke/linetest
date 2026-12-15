@@ -73,3 +73,11 @@
 .actions button {
   flex: 1 0 auto;
 }
+.actions .remove {
+  color: var(--ui-muted);
+}
+.error {
+  color: var(--ui-danger);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}

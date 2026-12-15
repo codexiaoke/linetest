@@ -1,5 +1,6 @@
 import { Badge, Button, Disclosure } from '../../../shared/ui';
 import type { ResourcePanelProps } from '../model/types';
+import { DeleteTemplateAction } from '../templates/DeleteTemplateAction';
 import s from '../components/TemplateThumbCard.module.css';
 
 /** 当前标记只认作品快照，派发请求或创建修改卡不会提前切换。 */
@@ -26,7 +27,8 @@ export function StyleKitsSection({
                 )}
               </div>
               <strong>
-                {kit.name} {current && <Badge tone="accent">当前</Badge>}
+                {kit.name} {kit.source === 'user' && <Badge>我的</Badge>}
+                {current && <Badge tone="accent">当前</Badge>}
               </strong>
               <small>{kit.tagline}</small>
               <div className={s.actions}>
@@ -51,6 +53,9 @@ export function StyleKitsSection({
                 >
                   让导演换肤
                 </Button>
+                {kit.source === 'user' && send && (
+                  <DeleteTemplateAction kind="style_kit" item={kit} send={send} />
+                )}
               </div>
             </article>
           );

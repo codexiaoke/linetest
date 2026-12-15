@@ -132,3 +132,24 @@
 .start {
   position: relative;
 }
+/* 删除按钮在填入配方的整卡点击层上方，避免误选。 */
+.remove {
+  position: relative;
+  z-index: 1;
+  color: var(--ui-muted);
+}
+.notice,
+.error {
+  font-size: 12px;
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
+}
+.notice {
+  background: var(--ui-tint);
+  color: var(--ui-muted);
+  border-radius: var(--ui-radius-control);
+  padding: 7px 10px;
+}
+.error {
+  color: var(--ui-danger);
+}

@@ -7,6 +7,7 @@ import { CaptureDialog } from '../CaptureDialog';
 import { ExportDialog } from '../ExportDialog';
 import { JobsDrawer } from '../JobsDrawer';
 import { SnapshotHistoryDialog } from '../SnapshotHistoryDialog';
+import { SaveBlueprintDialog } from '../templates/SaveBlueprintDialog';
 import type { ToolbarPanel } from './ToolbarUtilityActions';
 
 /** 顶栏触发的录屏条、录屏选择及全局弹窗集合。 */
@@ -48,6 +49,9 @@ export function ToolbarDialogs({
         <Dialog close={close} title="新建作品">
           <CreateWorkForm send={send} done={close} projectsDirectory={snapshot.projectsDirectory} />
         </Dialog>
+      )}
+      {panel === 'save_blueprint' && base && (
+        <SaveBlueprintDialog view={view} send={send} close={close} />
       )}
       {panel === 'export' && (
         <ExportDialog

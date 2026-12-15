@@ -43,7 +43,7 @@ describe('ClipSourceDialog 与 SceneBridge 源码读取', () => {
       </SceneBridgeContext.Provider>,
     );
     expect(editableHtml).toContain('画面源码 · 第一世界 · 星夜许愿池');
-    expect(editableHtml).toContain('scenes/world1.ts');
+    expect(editableHtml).not.toContain('scenes/world1.ts');
     expect(editableHtml).toContain('custom_scene · canvas2d');
     expect(editableHtml).toContain('复制源码');
     expect(editableHtml).not.toMatch(/编辑源码|保存并刷新|textarea/);

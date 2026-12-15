@@ -90,16 +90,12 @@ export function AgentReadinessBar({
   currentId: SettingsSectionId;
   onSelectSection: (id: SettingsSectionId) => void;
 }) {
-  const cloudAsr = snapshot.plugins.find((plugin) => plugin.id === 'openai_speech');
   const directorReady =
     Boolean(snapshot.builtinDirector?.apiKeyConfigured) ||
     snapshot.session.connection.status === 'ready' ||
     (snapshot.agentAvailability ?? []).some((item) => item.status === 'ready');
   const speechReady = snapshot.speechProfiles.length > 0;
-  const recognitionReady =
-    snapshot.speechRecognition.driver === 'mcp'
-      ? Boolean(snapshot.speechRecognition.command.trim())
-      : Boolean(cloudAsr?.hasSecret);
+  const recognitionReady = snapshot.speechRecognition.configured;
   const steps = [
     {
       id: 'agent' as const,

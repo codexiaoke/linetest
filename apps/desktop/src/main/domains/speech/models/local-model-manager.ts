@@ -28,6 +28,7 @@ export interface LocalModelManagerOptions {
   modelsDirectory: string;
   catalog?: readonly RecommendedLocalModel[];
   runtimeDir?: string;
+  shutdown?: AbortSignal;
   fetch?: typeof fetch;
 }
 type OnUpdate = (task: LocalModelDownloadTask) => void;
@@ -65,15 +66,27 @@ export class LocalModelManager {
     return [...listDownloads(this.root), ...readImports(this.root).map((item) => item.model)];
   }
 
+  /** 快照读取失败不能阻断工作台启动。体检和写入仍走严格读取，损坏的登记表绝不覆盖。 */
+  librarySnapshot() {
+    let installed: InstalledLocalModel[];
+    try {
+      installed = this.listInstalled();
+    } catch {
+      installed = [];
+    }
+    return { modelsDirectory: this.root, installed, downloads: [...this.tasks.values()] };
+  }
+
   /** 多次进度更新复用同一进程版本探测结果。 */
   async snapshot() {
-    const runtime = await (this.runtime ??= probeSpeechRuntime(this.options.runtimeDir));
+    const runtime = await (this.runtime ??= probeSpeechRuntime(
+      this.options.runtimeDir,
+      this.options.shutdown,
+    ));
     return LocalModelsSnapshotSchema.parse({
-      modelsDirectory: this.root,
+      ...this.librarySnapshot(),
       runtimeAvailable: runtime.available,
       ...(runtime.available && { runtimeVersion: runtime.version }),
-      installed: this.listInstalled(),
-      downloads: [...this.tasks.values()],
     });
   }
 
@@ -159,6 +172,11 @@ export class LocalModelManager {
     }
   }
 
+  /** 退出时等待全部文件句柄关闭。保留断点，下次同一模型仍可续传。 */
+  async pauseAllDownloads() {
+    await Promise.allSettled([...this.active.keys()].map((id) => this.pauseDownload(id)));
+  }
+
   /** 中止读取并等待下载器关闭文件，保留 .part。 */
   async pauseDownload(modelId: string) {
     const active = this.active.get(modelId);
@@ -214,14 +232,27 @@ export class LocalModelManager {
     }
   }
 
-  /** 全部复制并通过复检后才切换根目录，原目录留给宿主确认配置持久化后处理。 */
-  async migrateModelsDirectory(nextDirectory: string) {
+  /** 配置落盘和切换根目录在同一写锁下完成。保存失败时仍沿用原库和原任务。 */
+  async migrateModelsDirectory(
+    nextDirectory: string,
+    options: { migrateExisting?: boolean; save?: (directory: string) => void } = {},
+  ) {
     this.checkWritable();
     if (this.active.size || this.writers || this.deleting.size)
       throw new Error('请等待模型任务结束');
     this.migrating = true;
     try {
-      this.root = await migrateLibrary(this.root, nextDirectory);
+      const target = canonicalPath(nextDirectory);
+      if (target === this.root) return this.root;
+      if (options.migrateExisting === false) {
+        // 切到已有模型库前先验证清单，不允许覆盖损坏的导入登记。
+        listDownloads(target);
+        readImports(target);
+      } else {
+        await migrateLibrary(this.root, target);
+      }
+      options.save?.(target);
+      this.root = target;
       this.tasks.clear();
       return this.root;
     } finally {

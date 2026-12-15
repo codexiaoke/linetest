@@ -152,7 +152,10 @@ function localModelField(driver: SpeechDriverKind, read: (key: string) => string
   if (driver !== 'local_model') return {};
   const localModelId = read('localModelId');
   if (!localModelId) throw Error('请先选择本地配音模型。');
-  return { localModelId };
+  const refAudioPath = read('refAudioPath');
+  const refText = read('refText');
+  if (Boolean(refAudioPath) !== Boolean(refText)) throw Error('请同时填写参考录音路径和原文。');
+  return { localModelId, ...(refAudioPath && refText && { extra: { refAudioPath, refText } }) };
 }
 
 export interface ReadSpeechProfileInput {

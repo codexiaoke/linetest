@@ -147,7 +147,7 @@ export function needsAutoTranscript(
     result.audio.hasAudio &&
     ((result.transcript.status === 'not_configured' && config.configured) ||
       (result.transcript.status === 'awaiting_consent' &&
-        (!config.configured || config.driver === 'mcp')))
+        (!config.configured || config.driver !== 'openai_plugin')))
   );
 }
 

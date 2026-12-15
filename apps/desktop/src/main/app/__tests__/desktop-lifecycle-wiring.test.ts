@@ -12,6 +12,7 @@ import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
+import { isDeepStrictEqual } from 'node:util';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VideoToolSchemas, type AppUpdateState } from '@linetest/contracts';
 import { z } from 'zod';
@@ -42,6 +43,17 @@ afterEach(async () => {
   }
 });
 
+// 语音运行库、体检等也会推送完整快照。这里只记录更新服务自身产生的状态变化。
+function updateStates(controller: WorkbenchHostController) {
+  const states: AppUpdateState[] = [];
+  let previous = controller.getSnapshot().updateState;
+  controller.subscribe(({ updateState }) => {
+    if (!isDeepStrictEqual(previous, updateState)) states.push(updateState);
+    previous = updateState;
+  });
+  return states;
+}
+
 it('手动检查按保存的偏好读取 GitHub Releases 和 R2 通用更新源，并广播状态', async () => {
   const updateFetch = vi
     .fn<typeof fetch>()
@@ -59,8 +71,7 @@ it('手动检查按保存的偏好读取 GitHub Releases 和 R2 通用更新源�
     .mockResolvedValueOnce(new Response('version: 0.3.0-beta.1\npath: Linetest-beta.zip\n'));
   const openExternalUrl = vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined);
   host = new WorkbenchHostController({ config, appVersion: '0.1.9', updateFetch, openExternalUrl });
-  const states: AppUpdateState[] = [];
-  host.subscribe(({ updateState }) => states.push(updateState));
+  const states = updateStates(host);
   expect(host.getSnapshot()).toMatchObject({
     appVersion: '0.1.9',
     updateState: { status: 'idle' },
@@ -204,9 +215,8 @@ it('启动更新异步运行，服务异常进入错误快照', async () => {
     fetch: vi.fn<typeof fetch>(),
   });
   const check = vi.spyOn(updateService, 'checkForUpdates').mockRejectedValue(new Error('合成异常'));
-  const states: AppUpdateState[] = [];
   host = new WorkbenchHostController({ config, enableAutoUpdateCheck: true, updateService });
-  host.subscribe(({ updateState }) => states.push(updateState));
+  const states = updateStates(host);
   expect(host.getSnapshot().updateState).toEqual({ status: 'idle' });
   await vi.waitFor(() =>
     expect(states).toMatchObject([

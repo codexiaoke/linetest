@@ -107,6 +107,14 @@ export function createWorkbenchController(input: {
     appVersion: app.getVersion?.() || '0.1.0',
     enableAutoUpdateCheck: true,
     enableStartupPreflight: true,
+    speechRuntimeDir: app.isPackaged
+      ? join(process.resourcesPath, 'speech-runtime')
+      : join(
+          app.getAppPath?.() ?? desktopPackageRoot(),
+          'vendor',
+          'speech-runtime',
+          process.platform + '-' + process.arch,
+        ),
     compositionAssetsDir: app.isPackaged
       ? join(process.resourcesPath, 'composition')
       : join(app.getAppPath?.() ?? desktopPackageRoot(), 'resources', 'composition'),

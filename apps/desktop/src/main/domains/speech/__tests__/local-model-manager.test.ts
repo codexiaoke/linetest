@@ -245,6 +245,19 @@ it.each(['../escape', 'ok/../../escape', '/tmp/escape', 'C:/escape', 'a\\..\\esc
   },
 );
 
+it('解包多文件模型不在同一归档句柄上累积关闭监听器', async () => {
+  const warnings = vi.spyOn(process, 'emitWarning');
+  const input = join(root, 'many.tar.gz');
+  const output = join(root, 'unpacked');
+  const files = Array.from({ length: 16 }, (_, i) => tarEntry('file-' + i));
+  writeFileSync(input, gzipSync(Buffer.concat([...files, Buffer.alloc(1024)])));
+  await extractModelArchive(input, output, 'tar.gz');
+  expect(readdirSync(output)).toHaveLength(files.length);
+  expect(warnings.mock.calls.map(([warning]) => String(warning)).join(' ')).not.toContain(
+    'MaxListenersExceededWarning',
+  );
+});
+
 it('拒绝 tar 符号链接、硬链接、ZIP 符号链接与伪造大小，失败不留半成品', async () => {
   const input = join(root, 'archive');
   const output = join(root, 'out');

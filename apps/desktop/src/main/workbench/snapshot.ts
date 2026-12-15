@@ -5,7 +5,6 @@ import {
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import { timelineDuration } from '@linetest/core';
-import { summarizeSpeechProfile } from '../domains/speech/index.js';
 import { summarizeAuthorizedFolders, type CourseService } from '../domains/work/index.js';
 import { defaultProjectsDirectory } from '../infra/config/projects-directory.js';
 import type { OpenWork, WorkbenchHostContext } from './types.js';
@@ -144,7 +143,7 @@ function buildAgentAndSpeechFields(ctx: WorkbenchHostContext) {
     agentAvailability: ctx.agents.availabilitySnapshot(),
     agentConfigs: ctx.agents.configs,
     plugins,
-    speechProfiles: ctx.preferences.speechProfiles.map(summarizeSpeechProfile),
+    speechProfiles: ctx.preferences.speechProfiles.map((profile) => ctx.speech.summary(profile)),
     activeSpeechProfileId: ctx.preferences.activeSpeechProfileId ?? null,
     ...(ctx.speechMigrationWarning ? { speechMigrationWarning: ctx.speechMigrationWarning } : {}),
     speechRecognition: ctx.speechRecognition.summary(plugins),
@@ -153,8 +152,10 @@ function buildAgentAndSpeechFields(ctx: WorkbenchHostContext) {
 
 /** 汇总当前宿主、作品、课程、代理与语音服务状态，产出经契约校验的只读快照。 */
 export function buildWorkbenchSnapshot(ctx: WorkbenchHostContext): WorkbenchSnapshot {
+  // 探测异步完成，安装和进度从管理器同步读取，避免并发下载间相互覆盖。
   return WorkbenchSnapshotSchema.parse({
     appVersion: ctx.appVersion,
+    localModels: { ...ctx.localModelsSnapshot, ...ctx.localModels.librarySnapshot() },
     desktopPrefs: ctx.preferences.desktopPrefs,
     preflight: ctx.preflight,
     onboardingCompleted: Boolean(ctx.preferences.onboardingCompletedAt),

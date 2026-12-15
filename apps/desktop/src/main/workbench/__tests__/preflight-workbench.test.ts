@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setImmediate } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import { AGENT_PRESETS, type WorkbenchSnapshot } from '@linetest/contracts';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { hasCompositionAssets } from '../../domains/media/index.js';
@@ -61,7 +62,9 @@ it('宿主默认空闲，完成引导后重启仍按顺序广播四项体检', a
 
   const host = start({ enableStartupPreflight: true });
   const updates = [host.getSnapshot()];
-  host.subscribe((snapshot) => updates.push(snapshot));
+  host.subscribe((snapshot) => {
+    if (!isDeepStrictEqual(updates.at(-1)?.preflight, snapshot.preflight)) updates.push(snapshot);
+  });
   await vi.waitFor(() => expect(updates.at(-1)?.preflight.status).toBe('completed'));
   expect(updates.at(-1)).toMatchObject({
     onboardingCompleted: true,
@@ -126,7 +129,7 @@ it('关闭立即中止在途体检，未响应信号的探测器不阻塞派发�
   expect(probeVoice).not.toHaveBeenCalled();
 });
 
-it('计算与声音共用隔离配置目录，缺失时只读，模型包只计非隐藏真实目录内的一级文件', async () => {
+it('计算与声音共用隔离配置目录，缺失时只读，散落的权重和未登记目录不计为已安装', async () => {
   const host = start();
   const models = join(config.configDir, 'models');
   expect(await rerun(host)).toMatchObject({
@@ -159,15 +162,28 @@ it('计算与声音共用隔离配置目录，缺失时只读，模型包只计�
     type: 'save_speech_profile',
     profile: { ...profile('empty'), apiKey: '' },
   });
-  expect(await rerun(host)).toMatchObject({ localModelCount: 4, hasSpeechConfig: false });
+  expect(await rerun(host)).toMatchObject({ localModelCount: 0, hasSpeechConfig: false });
   await host.dispatch({ type: 'save_speech_profile', profile: profile() });
-  expect(await rerun(host)).toMatchObject({ localModelCount: 4, hasSpeechConfig: true });
+  expect(await rerun(host)).toMatchObject({ localModelCount: 0, hasSpeechConfig: true });
 });
 
 it('用户指定的模型库同时用于磁盘容量和模型计数', async () => {
   const modelsDirectory = join(root, 'custom');
   mkdirSync(join(modelsDirectory, 'local'), { recursive: true });
-  writeFileSync(join(modelsDirectory, 'local', 'config.json'), '{}');
+  writeFileSync(
+    join(modelsDirectory, 'local', 'linetest-model.json'),
+    JSON.stringify({
+      id: 'local',
+      directoryName: 'local',
+      name: '已登记',
+      architecture: 'paraformer',
+      capability: 'asr',
+      source: 'downloaded',
+      sizeBytes: 16,
+      installedAt: '2026-12-01T00:00:00Z',
+      verified: true,
+    }),
+  );
   config.write({ ...config.read(), modelsDirectory });
   expect(await rerun(start())).toMatchObject({
     compute: { diskTargetPath: modelsDirectory },

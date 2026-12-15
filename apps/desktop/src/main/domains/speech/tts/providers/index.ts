@@ -6,6 +6,7 @@ import { doubaoProvider } from './doubao.js';
 import { elevenlabsProvider } from './elevenlabs.js';
 import { fishAudioProvider } from './fish-audio.js';
 import { googleTtsProvider } from './google-tts.js';
+import { localModelRequest } from './local-model.js';
 import { mcpSpeechProvider } from './mcp-speech.js';
 import { minimaxProvider } from './minimax.js';
 import { openAiCompatProvider } from './openai-compat.js';
@@ -23,13 +24,13 @@ export const SPEECH_PROVIDERS: Readonly<Record<SpeechDriverKind, SpeechProvider>
   google_tts: googleTtsProvider,
   mcp_speech: mcpSpeechProvider,
   custom_http: customHttpProvider,
-  // 运行时接入前不得将离线配置报告为可用，也没有可复用密钥的网络端点。
   local_model: {
     driver: 'local_model',
     endpointOrigin: () => undefined,
-    isConfigured: () => false,
-    async synthesize() {
-      throw new SpeechGatewayError('本地离线配音引擎尚未接入');
+    isConfigured: (profile) => Boolean(profile.localModelId?.trim()),
+    async synthesize(req, { deps }) {
+      if (!deps.localModelSynthesizer) throw new SpeechGatewayError('本地离线配音引擎未就绪');
+      return deps.localModelSynthesizer(localModelRequest(req));
     },
   },
 };

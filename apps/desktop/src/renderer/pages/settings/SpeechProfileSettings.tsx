@@ -131,7 +131,8 @@ export function SpeechProfileSettings({
 }) {
   const library = useRef<HTMLDivElement>(null);
   const models = localModels.installed.filter(
-    (model) => model.capability === 'tts' && model.verified,
+    (model) =>
+      model.capability === 'tts' && model.verified && model.architecture !== 'qwen3_tts_mlx',
   );
   const [action, setAction] = useState<ProfileAction>();
   const [busy, setBusy] = useState(false);

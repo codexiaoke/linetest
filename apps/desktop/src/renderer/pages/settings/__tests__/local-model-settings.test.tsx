@@ -40,12 +40,12 @@ const compute: PreflightComputeInfo = {
   recommendedTier: 'full',
   isAppleSilicon: true,
 };
-const modelId = 'asr-sensevoice-zh-en';
+const modelId = 'asr-paraformer-zh';
 const asr = InstalledLocalModelSchema.parse({
   id: modelId,
-  name: 'SenseVoiceSmall',
+  name: 'Paraformer-zh',
   capability: 'asr',
-  architecture: 'sensevoice',
+  architecture: 'paraformer',
   source: 'downloaded',
   directoryName: 'asr',
   installedAt: '2026-12-01T00:00:00Z',
@@ -162,21 +162,39 @@ it('推荐项按用途分开，体检为 Apple Silicon 16 GB 时可推荐旗舰�
 
 it('获取只打开许可窗口，明确同意后才请求下载', async () => {
   const open = vi.fn();
-  vi.mocked(React.useState).mockReturnValueOnce([false, open]);
+  vi.mocked(React.useState)
+    .mockReturnValueOnce([false, vi.fn()])
+    .mockReturnValueOnce([false, open]);
   await library('asr').click('获取模型');
   expect(open).toHaveBeenCalledWith(true);
   expect(send).not.toHaveBeenCalled();
-  vi.mocked(React.useState).mockReturnValueOnce([true, open]);
+  vi.mocked(React.useState).mockReturnValueOnce([false, vi.fn()]).mockReturnValueOnce([true, open]);
   const dialog = library('asr');
   expect(dialog.html).toContain('确认模型使用协议');
-  expect(dialog.html).toContain('165 MB');
+  expect(dialog.html).toContain('234.7 MB');
   expect(dialog.html).toContain('Apache-2.0');
-  expect(dialog.html).toContain('FunASR 模型许可协议');
   await dialog.click('同意协议并下载');
   expect(send).toHaveBeenCalledExactlyOnceWith({
     type: 'download_local_model',
     modelId,
     acceptedLicense: true,
+  });
+});
+
+it.each([
+  ['asr', 'SenseVoiceSmall', 'FunASR 模型许可'],
+  ['tts', 'ZipVoice-Distill', 'CC BY-NC'],
+] as const)('%s 受限权重只提供上游和手动导入', async (capability, name, license) => {
+  const { html, click } = library(capability);
+  const card = html.split('aria-label="' + name + '"')[1]?.split('</article>')[0];
+  expect(card).toContain(license);
+  expect(card).toContain('查看上游仓库');
+  expect(card).toContain('需从上游自行获取后导入本地目录');
+  expect(card).not.toContain('获取模型');
+  await click('导入本地目录…');
+  expect(send).toHaveBeenCalledExactlyOnceWith({
+    type: 'import_local_model_directory',
+    capability,
   });
 });
 
@@ -377,4 +395,27 @@ it('从模型卡快捷启用识别只保存目标模型和语言，不自动发�
     type: 'save_speech_recognition',
     config: { driver: 'local_model', modelId, language: 'auto' },
   });
+});
+
+it('ZipVoice 同时提交参考 WAV 和原文，不允许只改其中一项', async () => {
+  const clone = { ...tts, architecture: 'zipvoice' as const, supportsCloning: true, speakers: [] };
+  const page = render(
+    <SpeechProfileForm initialDriver="local_model" models={[clone]} send={send} close={vi.fn()} />,
+  );
+  expect(page.html).toContain('已授权的参考 WAV 路径');
+  const form = new FormData();
+  form.set('name', '本人声音');
+  form.set('localModelId', clone.id);
+  form.set('refAudioPath', '/synthetic/reference.wav');
+  await page.submit(form);
+  expect(send).not.toHaveBeenCalled();
+  form.set('refText', '本人录音');
+  await page.submit(form);
+  expect(send).toHaveBeenCalledWith(
+    expect.objectContaining({
+      profile: expect.objectContaining({
+        extra: { refAudioPath: '/synthetic/reference.wav', refText: '本人录音' },
+      }),
+    }),
+  );
 });

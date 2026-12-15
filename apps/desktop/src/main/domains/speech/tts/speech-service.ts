@@ -177,6 +177,11 @@ export interface SpeechServiceOptions {
   ttsSynthesizer?: TtsSynthesizer;
   /** 离线配音由宿主提供运行时，试听与旁白共用同一个入口。 */
   localModelSynthesizer?: SpeechGatewayDependencies['localModelSynthesizer'];
+  /** 模型移除后，设置和导演应同时看见当前配置不可用。 */
+  localModelStatus?: (profile: SpeechProfile) => {
+    configured: boolean;
+    supportsTimestamps: boolean;
+  };
 }
 
 /**
@@ -264,6 +269,15 @@ export class SpeechService {
       if (this.preview === preview) this.preview = undefined;
     }
   }
+  /** 设置与导演沿用各自的脱敏规则，仅共享本机模型可用性。 */
+  summary(profile: SpeechProfile, acpProfiles?: readonly SpeechProfile[]) {
+    const summary = acpProfiles
+      ? summarizeSpeechProfileForAcp(profile, acpProfiles)
+      : summarizeSpeechProfile(profile);
+    if (profile.driver !== 'local_model' || !this.options.localModelStatus) return summary;
+    return { ...summary, ...this.options.localModelStatus(profile) };
+  }
+
   /** 向智能体公开的当前配音引擎摘要；不可安全公开的配置档只显示通用名称。 */
   engineSummary(): { provider: string; label: string; configured: boolean } {
     if (this.options.ttsSynthesizer)
@@ -272,8 +286,8 @@ export class SpeechService {
     if (profile) {
       const profiles = this.options.config().speechProfiles;
       const { name, driver, configured } = canExposeSpeechProfileToAcp(profile, profiles)
-        ? summarizeSpeechProfileForAcp(profile, profiles)
-        : { ...summarizeSpeechProfile(profile), name: '本机语音配置' };
+        ? this.summary(profile, profiles)
+        : { ...this.summary(profile), name: '本机语音配置' };
       return { provider: driver, label: name, configured };
     }
     return UNCONFIGURED_SPEECH_ENGINE;
@@ -283,7 +297,7 @@ export class SpeechService {
     const { speechProfiles, activeSpeechProfileId } = this.options.config();
     const profiles = speechProfiles
       .filter((profile) => canExposeSpeechProfileToAcp(profile, speechProfiles))
-      .map((profile) => summarizeSpeechProfileForAcp(profile, speechProfiles));
+      .map((profile) => this.summary(profile, speechProfiles));
     return {
       profiles,
       activeProfileId: profiles.find(({ id }) => id === activeSpeechProfileId)?.id ?? null,

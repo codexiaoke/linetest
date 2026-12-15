@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import { Button, Dialog, modelBytes, type Send, type SpeechModel } from '../local-model-ui';
 import s from './LocalModelLibrary.module.css';
 
@@ -12,19 +11,13 @@ export function LocalModelLicenseDialog({
   send: Send;
   close: () => void;
 }) {
-  const [pending, setPending] = useState(false);
-  async function accept() {
-    if (pending) return;
-    setPending(true);
-    try {
-      if (await send({ type: 'download_local_model', modelId: model.id, acceptedLicense: true }))
-        close();
-    } finally {
-      setPending(false);
-    }
+  function accept() {
+    // 宿主派发直到安装结束才返回，不能让确认框挡住进度和暂停按钮。
+    close();
+    void send({ type: 'download_local_model', modelId: model.id, acceptedLicense: true });
   }
   return (
-    <Dialog title="确认模型使用协议" close={() => !pending && close()}>
+    <Dialog title="确认模型使用协议" close={close}>
       <div className={s.confirm}>
         <strong>
           {model.name} · 约 {modelBytes(model.estimatedBytes)}
@@ -39,22 +32,6 @@ export function LocalModelLicenseDialog({
         >
           {model.upstreamRepoUrl}
         </Button>
-        {model.architecture === 'sensevoice' && (
-          <div>
-            <p>Apache-2.0 适用于 ONNX 工具。SenseVoiceSmall 权重单独授权，使用前请阅读</p>
-            <Button
-              className={s.url}
-              onClick={() =>
-                send({
-                  type: 'open_external_url',
-                  url: 'https://github.com/modelscope/FunASR/blob/main/MODEL_LICENSE',
-                })
-              }
-            >
-              FunASR 模型许可协议
-            </Button>
-          </div>
-        )}
         {model.supportsCloning && <p>仅克隆本人或已获得明确授权的声音。</p>}
         <div className={s.actions}>
           <Button
@@ -67,10 +44,8 @@ export function LocalModelLicenseDialog({
           >
             {model.licenseSpdx} 协议
           </Button>
-          <Button disabled={pending} onClick={close}>
-            取消
-          </Button>
-          <Button variant="primary" disabled={pending} onClick={accept}>
+          <Button onClick={close}>取消</Button>
+          <Button variant="primary" onClick={accept}>
             同意协议并下载
           </Button>
         </div>

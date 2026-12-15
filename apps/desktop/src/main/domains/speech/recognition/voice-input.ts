@@ -6,7 +6,7 @@ export { cleanVoiceRecordings, withVoiceWav } from './voice-wav.js';
 /** 录音和授权必须指向按下时同一端点。既不自动改走云端，也不把录音当成作品素材。 */
 export function prepareVoiceInput(input: VoiceInput, recognition: SpeechRecognitionService) {
   const { driver, configured, voiceCloud } = recognition.summary();
-  const local = driver === 'mcp' && configured;
+  const local = driver !== 'openai_plugin' && configured;
   if (local && input.cloud) throw new Error('识别服务已更换，请重新录音');
   if (!local) {
     if (!voiceCloud) throw new Error('请先配置语音识别');

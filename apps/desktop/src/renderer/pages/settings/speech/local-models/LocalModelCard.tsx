@@ -49,7 +49,13 @@ function InstalledControls({
     <>
       <div className={s.row}>
         <Badge tone={available ? 'success' : 'warning'}>
-          {available ? '已就绪' : installed.verified ? '运行环境不可用' : '未通过校验'}
+          {installed.architecture === 'qwen3_tts_mlx'
+            ? '请通过本地 MCP 语音服务使用'
+            : available
+              ? '已就绪'
+              : installed.verified
+                ? '运行环境不可用'
+                : '未通过校验'}
         </Badge>
         <Badge>{imported ? '本地导入' : '已下载'}</Badge>
         <span className={s.note}>{modelBytes(installed.sizeBytes)}</span>
@@ -113,8 +119,11 @@ function ModelDescription({
       {model && (
         <div className={s.row}>
           <Badge>
-            {model.architecture === 'sensevoice' && 'ONNX 工具 '}
-            {model.licenseSpdx}
+            {model.architecture === 'sensevoice'
+              ? 'FunASR 模型许可'
+              : model.architecture === 'zipvoice'
+                ? 'CC BY-NC'
+                : model.licenseSpdx}
           </Badge>
           <Button
             size="xs"
@@ -146,9 +155,7 @@ export function LocalModelCard({
   const name = installed?.name ?? model?.name;
   const hint = model && modelHardwareHint(model, compute);
   const mlx = installed?.architecture === 'qwen3_tts_mlx';
-  const available = Boolean(
-    installed?.verified && (mlx ? compute?.isAppleSilicon : runtimeAvailable),
-  );
+  const available = Boolean(installed?.verified && !mlx && runtimeAvailable);
   return (
     <article className={s.card} data-current={actions.current} aria-label={name}>
       <div className={s.head}>

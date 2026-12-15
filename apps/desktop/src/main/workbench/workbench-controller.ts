@@ -12,9 +12,18 @@ import { fetchProviderModels } from './handlers/builtin-provider-handlers.js';
 import { publicBuiltinCatalog } from '../agent/builtin/builtin-provider-catalog.js';
 import type { MediaStreamResolution } from '../domains/media/index.js';
 import type { PluginHost } from '../domains/plugins/index.js';
-import { SpeechRecognitionService, SpeechService } from '../domains/speech/index.js';
+import {
+  disposeDefaultMcpSpeechPool,
+  resolveSpeechRuntimeBinary,
+  type SpeechRecognitionService,
+} from '../domains/speech/index.js';
 import { refreshAgentDetection } from './acp-bridge.js';
-import { createWebResearch, initAgentCatalog, initCoreServices } from './host-services.js';
+import {
+  createWebResearch,
+  initAgentCatalog,
+  initCoreServices,
+  initSpeechServices,
+} from './host-services.js';
 import { dispatchHostRequest } from './handlers/index.js';
 import { intakeComposerFiles, savePastedImageAsset } from './handlers/media-handlers.js';
 import { invalidateUpdateCheck } from './handlers/settings-handlers.js';
@@ -63,20 +72,8 @@ export class WorkbenchHostController {
     let preferences = core.loaded.config;
     const pluginRedact = (text: string) => this.pluginHost.redactSecrets(text);
     let redactor = createRedactor(preferences, pluginRedact);
-    const speech = new SpeechService({
-      config: () => preferences,
-      shutdown: shutdown.signal,
-      ...(options.pluginFetch && { pluginFetch: options.pluginFetch }),
-      ...(options.speechGateway && { speechGateway: options.speechGateway }),
-      ...(options.ttsSynthesizer && { ttsSynthesizer: options.ttsSynthesizer }),
-    });
-    this.speechRecognition = new SpeechRecognitionService({
-      config: () => preferences,
-      pluginHost: this.pluginHost,
-      shutdown: shutdown.signal,
-      onStateChange: this.broadcast,
-      ...(options.speechRecognition && { dependencies: options.speechRecognition }),
-    });
+    const speech = initSpeechServices(options, core, shutdown.signal, () => this.ctx);
+    this.speechRecognition = speech.speechRecognition;
     const getController = () => this;
     const agents = initAgentCatalog({
       options,
@@ -93,8 +90,7 @@ export class WorkbenchHostController {
       options,
       agents,
       webResearch: createWebResearch(options, () => preferences),
-      speechRecognition: this.speechRecognition,
-      speech,
+      ...speech,
       shutdown,
       presetAudio: new Map(),
       layoutRequests: new Map(),
@@ -135,6 +131,8 @@ export class WorkbenchHostController {
 
   private startBackgroundChecks() {
     const { options, preferences, agents } = this.ctx;
+    if (resolveSpeechRuntimeBinary(options.speechRuntimeDir))
+      void this.ctx.refreshLocalModels().catch(() => console.warn('本地模型库读取失败'));
     if (agents.canDetect) {
       this.ctx.initialAgentDetection = refreshAgentDetection(this.ctx).catch(() => {});
     }
@@ -272,11 +270,15 @@ export class WorkbenchHostController {
     invalidateUpdateCheck(this.ctx);
     this.ctx.shutdown.abort();
     this.ctx.speech.disposeMcpClient();
+    disposeDefaultMcpSpeechPool();
+    const downloads = this.ctx.localModels.pauseAllDownloads();
     this.speechRecognition.dispose();
     this.pluginHost.dispose();
     return this.sequence(async () => {
       try {
         const results = await Promise.allSettled([
+          this.ctx.speechWorker.dispose(),
+          downloads,
           detachCurrentWork(this.ctx),
           disposeBackground(this.ctx, this.ctx.pool.values()),
         ]);

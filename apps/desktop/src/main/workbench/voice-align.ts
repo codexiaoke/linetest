@@ -39,7 +39,8 @@ export function createVoiceAligner(
     if (source === 'director') {
       const config = ctx.speechRecognition.summary();
       if (!config.configured) throw new Error('请先配置语音识别服务');
-      if (config.driver !== 'mcp') throw new Error('这段口播需要发到云端识别，需先请用户确认');
+      if (config.driver === 'openai_plugin')
+        throw new Error('这段口播需要发到云端识别，需先请用户确认');
     }
     const transcript = await ctx.speechRecognition.transcribe(
       { kind: 'bytes', filename: audio.filename, bytes: audio.bytes },
@@ -148,7 +149,7 @@ export async function saveRecordedVoice(
 ): Promise<void> {
   const { editor } = current;
   const { clipId } = saveRecordedVoiceClip(editor, req);
-  // 仅在当前语音识别后端（本地 MCP 或云端 OpenAI 兼容插件）已配置时自动发起词级对齐。
+  // 仅在当前语音识别后端已配置时自动发起词级对齐。
   if (!req.autoAlign || !ctx.speechRecognition.summary().configured) return;
   try {
     await alignVoiceClip(ctx, current, clipId);

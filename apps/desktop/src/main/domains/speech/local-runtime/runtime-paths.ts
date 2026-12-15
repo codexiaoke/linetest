@@ -38,11 +38,12 @@ export function resolveSpeechRuntimeBinary(overrideDir?: string): string | undef
 }
 
 /** 只向主进程返回可验证的版本和路径，外部进程的输出、错误均不可透传。 */
-export async function probeSpeechRuntime(overrideDir?: string) {
+export async function probeSpeechRuntime(overrideDir?: string, signal?: AbortSignal) {
   try {
     const binaryPath = resolveSpeechRuntimeBinary(overrideDir);
     if (binaryPath) {
       const { stdout } = await promisify(execFile)(binaryPath, ['--version'], {
+        signal,
         timeout: 5000,
         killSignal: 'SIGKILL',
         maxBuffer: 8192,

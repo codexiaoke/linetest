@@ -45,3 +45,18 @@ export {
   type RetimeNarrationOptions,
   type TtsSynthesizer,
 } from './tts/tts-service.js';
+export {
+  LocalSpeechWorkerClient,
+  probeSpeechRuntime,
+  resolveSpeechRuntimeBinary,
+} from './local-runtime/index.js';
+export {
+  LocalModelManager,
+  RECOMMENDED_LOCAL_MODELS,
+  LOCAL_MODEL_CATALOG,
+} from './models/index.js';
+export { createLocalModelSpeechProvider } from './tts/providers/local-model.js';
+export { createLocalAsr, transcribeWithLocalModel } from './recognition/local-model-asr.js';
+export { resolveReusableSpeechKey, CLOUD_ASR_PRESETS } from './tts/providers/provider-key-reuse.js';
+export { McpSpeechPool } from './tts/mcp-speech-pool.js';
+export { disposeDefaultMcpSpeechPool } from './tts/providers/mcp-speech.js';

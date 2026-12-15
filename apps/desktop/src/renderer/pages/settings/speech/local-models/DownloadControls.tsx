@@ -33,6 +33,20 @@ export function DownloadControls({
   const [confirm, setConfirm] = useState(false);
   const modelId = model.id;
   const resume = () => send({ type: 'download_local_model', modelId, acceptedLicense: true });
+  if (model.importOnly)
+    return (
+      <div className={s.row}>
+        <span className={s.note}>需从上游自行获取后导入本地目录</span>
+        <Button
+          variant="subtle"
+          onClick={() =>
+            send({ type: 'import_local_model_directory', capability: model.capability })
+          }
+        >
+          导入本地目录…
+        </Button>
+      </div>
+    );
   if (!task || task.status === 'cancelled')
     return (
       <>

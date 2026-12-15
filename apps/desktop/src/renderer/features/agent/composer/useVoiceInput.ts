@@ -103,7 +103,7 @@ async function recognizeSession(rt: VoiceRuntime, consent?: 'once' | 'always'): 
 
 async function startSession(rt: VoiceRuntime, gesture: Gesture): Promise<void> {
   if (!rt.workId || rt.active.current) return;
-  const local = rt.recognition.driver === 'mcp' && rt.recognition.configured;
+  const local = rt.recognition.driver !== 'openai_plugin' && rt.recognition.configured;
   if (!local && !rt.recognition.voiceCloud) {
     rt.setState({ status: 'unconfigured' });
     return;

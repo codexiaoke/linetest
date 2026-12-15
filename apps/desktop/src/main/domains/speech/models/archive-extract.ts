@@ -68,6 +68,19 @@ async function expandTar(source: string, path: string, format: Format, limits: R
   }
 }
 
+/** 所有条目共用已校验的同一文件句柄。按位置读块，避免每个流都挂一个直到整包关闭的监听器。 */
+async function* entryBytes(file: FileHandle, entry: ArchiveEntry) {
+  let offset = entry.offset;
+  const end = entry.offset + entry.packed;
+  while (offset < end) {
+    const chunk = Buffer.allocUnsafe(Math.min(64 * 1024, end - offset));
+    const { bytesRead } = await file.read(chunk, 0, chunk.length, offset);
+    if (!bytesRead) throw new Error('模型文件已截断');
+    offset += bytesRead;
+    yield chunk.subarray(0, bytesRead);
+  }
+}
+
 async function extractEntry(
   file: FileHandle,
   root: string,
@@ -85,11 +98,7 @@ async function extractEntry(
     if (entry.size || entry.checksum) throw new Error('模型文件已截断');
     return writeFile(path, '', { flag: 'wx', mode: 0o600 });
   }
-  const input = file.createReadStream({
-    start: entry.offset,
-    end: entry.offset + entry.packed - 1,
-    autoClose: false,
-  });
+  const input = entryBytes(file, entry);
   const check = bounded(entry.size, entry);
   const output = createWriteStream(path, options);
   if (entry.deflated) await pipeline(input, createInflateRaw(), check, output, { signal });

@@ -1,7 +1,6 @@
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { basename } from 'node:path';
 import { z } from 'zod';
 import {
   ASR_PROTOCOL_VERSION,
@@ -25,23 +24,10 @@ import {
   type PluginHost,
 } from '../../plugins/index.js';
 import { recognitionPrivacy } from './speech-recognition-config.js';
-import {
-  prepareRecognitionWav,
-  type RecognitionAudioInput,
-} from '../../../infra/media/speech-recognition-wav.js';
-import { withVoiceWav } from './voice-wav.js';
+import type { prepareRecognitionWav } from '../../../infra/media/speech-recognition-wav.js';
+import { withRecognitionWav, type TranscribeAudioInput } from './voice-wav.js';
 
 type McpConfig = Extract<SpeechRecognitionConfig, { driver: 'mcp' }>;
-
-type TranscribeAudioInput =
-  | RecognitionAudioInput
-  | {
-      kind: 'voice';
-      configDir: string;
-      bytes: Uint8Array;
-      durationTicks: number;
-      local: boolean;
-    };
 
 interface TranscribeOptions {
   language?: SpeechRecognitionLanguage;
@@ -65,10 +51,20 @@ interface ServiceOptions {
   shutdown: AbortSignal;
   onStateChange?: () => void;
   dependencies?: SpeechRecognitionDependencies;
+  localAsr?: {
+    isConfigured: (modelId: string) => boolean;
+    testConnection: (modelId: string, signal: AbortSignal) => Promise<string>;
+    transcribe: (input: {
+      wavPath: string;
+      modelId: string;
+      language: SpeechRecognitionLanguage;
+      signal: AbortSignal;
+    }) => Promise<RecognitionTranscript>;
+  };
 }
 // 仅宿主生成的配置检查提示可展示。第三方错误即使做过凭据替换也不能进入 IPC、日志或快照。
 class RecognitionSetupError extends Error {}
-const localModelUnavailable = '本地离线识别引擎尚未接入';
+const localModelUnavailable = '请先安装本地识别模型并检查离线语音运行库';
 
 function recognitionFailure(error: unknown, signal: AbortSignal) {
   if (signal.aborted && signal.reason?.name !== 'TimeoutError') return new Error('语音识别已取消');
@@ -77,6 +73,7 @@ function recognitionFailure(error: unknown, signal: AbortSignal) {
     (error instanceof Error && error.name === 'TimeoutError')
   )
     return Object.assign(new Error('语音识别超时'), { name: 'TimeoutError' });
+  if (error instanceof RecognitionSetupError) return error;
   if (error instanceof RecognitionHttpError) return new RecognitionHttpError(error.status);
   if (error instanceof Error && error.message.startsWith('无法启动本地 MCP'))
     return new Error('无法启动本地识别服务');
@@ -157,7 +154,9 @@ export class SpeechRecognitionService {
       configured:
         config.driver === 'mcp'
           ? Boolean(config.command.trim())
-          : config.driver === 'openai_plugin' && Boolean(cloud?.enabled && openaiPluginConfigured),
+          : config.driver === 'local_model'
+            ? Boolean(config.modelId.trim() && this.options.localAsr?.isConfigured(config.modelId))
+            : Boolean(cloud?.enabled && openaiPluginConfigured),
       ...(config.driver === 'local_model' && {
         localModelId: redact(config.modelId),
         language: config.language,
@@ -215,9 +214,11 @@ export class SpeechRecognitionService {
     let result: { ok: boolean; message: string };
     try {
       signal.throwIfAborted();
-      if (config.driver === 'local_model') throw new RecognitionSetupError(localModelUnavailable);
-      if (config.driver === 'mcp') {
-        const message = await checkMcpTool(this.getClient(config), config.toolName, signal);
+      if (config.driver !== 'openai_plugin') {
+        const message =
+          config.driver === 'local_model'
+            ? await this.requireLocalAsr(config.modelId).testConnection(config.modelId, signal)
+            : await checkMcpTool(this.getClient(config), config.toolName, signal);
         result = { ok: true, message: redact(message) };
       } else {
         result = await this.options.pluginHost.testSpeechConnection(signal);
@@ -264,8 +265,15 @@ export class SpeechRecognitionService {
     return RecognitionTranscriptSchema.parse({ protocol: ASR_PROTOCOL_VERSION, segments });
   }
 
-  private async transcribeWithMcp(
-    config: McpConfig,
+  private requireLocalAsr(id: string) {
+    const local = this.options.localAsr;
+    if (!id.trim() || !local?.isConfigured(id))
+      throw new RecognitionSetupError(localModelUnavailable);
+    return local;
+  }
+
+  private async transcribeLocally(
+    config: Exclude<SpeechRecognitionConfig, { driver: 'openai_plugin' }>,
     audio: TranscribeAudioInput,
     context: {
       options: TranscribeOptions;
@@ -275,6 +283,21 @@ export class SpeechRecognitionService {
     },
   ): Promise<RecognitionTranscript> {
     const { options, active, redact, ffmpegPath } = context;
+    const language = options.language ?? config.language;
+    const wav = { active, ffmpegPath, prepare: this.options.dependencies?.prepareWav };
+    if (config.driver === 'local_model') {
+      const local = this.requireLocalAsr(config.modelId);
+      return withRecognitionWav(audio, wav, async (wavPath) => {
+        const transcript = await local.transcribe({
+          wavPath,
+          modelId: config.modelId,
+          language,
+          signal: active,
+        });
+        active.throwIfAborted();
+        return RecognitionTranscriptSchema.parse(transcript);
+      });
+    }
     const client = this.getClient(config);
     const recognizeWav = async (wavPath: string, durationTicks: number) => {
       const timeoutMs = Math.max(
@@ -286,7 +309,7 @@ export class SpeechRecognitionService {
         config.toolName,
         {
           audio_path: wavPath,
-          language: options.language ?? config.language,
+          language,
           want_words: true,
           ...(hotwords.length && { hotwords }),
         },
@@ -296,24 +319,7 @@ export class SpeechRecognitionService {
       active.throwIfAborted();
       return parseAsrToolResult(result, { maxDurationTicks: durationTicks, redact });
     };
-    if (audio.kind === 'voice') {
-      return withVoiceWav(audio.configDir, audio.bytes, active, (path) =>
-        recognizeWav(path, audio.durationTicks),
-      );
-    }
-    const tempDir = await mkdtemp(join(tmpdir(), 'linetest-asr-'));
-    try {
-      const wavPath = join(tempDir, 'audio-16k.wav');
-      const prepare = this.options.dependencies?.prepareWav ?? prepareRecognitionWav;
-      const { durationTicks } = await prepare(audio, wavPath, active, ffmpegPath);
-      active.throwIfAborted();
-      return await recognizeWav(wavPath, durationTicks);
-    } finally {
-      // Windows 上被取消的子进程可能稍后才释放 WAV 句柄；清理失败时保留原识别结果或异常。
-      await rm(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(
-        () => console.warn('语音识别临时目录清理失败'),
-      );
-    }
+    return withRecognitionWav(audio, wav, recognizeWav);
   }
 
   /** 按当前驱动转写，返回以音频开头为零点的整数 ticks；无作品时省略热词。 */
@@ -326,17 +332,15 @@ export class SpeechRecognitionService {
     const signals = [this.options.shutdown, this.configLifetime.signal];
     if (signal) signals.push(signal);
     const active = AbortSignal.any(signals);
-    // 离线引擎尚未接入时也不能让任何音频流向其他服务。
-    if (config.driver === 'local_model') throw new RecognitionSetupError(localModelUnavailable);
     const { redact } = this.privacy(config);
     try {
       active.throwIfAborted();
-      if (audio.kind === 'voice' && audio.local !== (config.driver === 'mcp'))
+      if (audio.kind === 'voice' && audio.local !== (config.driver !== 'openai_plugin'))
         throw new Error('识别服务已更换，请重新录音');
       if (config.driver === 'openai_plugin') {
         return await this.transcribeWithCloud(audio, active);
       }
-      return await this.transcribeWithMcp(config, audio, { options, active, redact, ffmpegPath });
+      return await this.transcribeLocally(config, audio, { options, active, redact, ffmpegPath });
     } catch (error) {
       throw recognitionFailure(error, active);
     }

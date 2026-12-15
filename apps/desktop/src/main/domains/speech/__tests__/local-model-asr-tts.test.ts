@@ -7,7 +7,7 @@ import type { LocalSpeechWorkerClient } from '../local-runtime/index.js';
 import { LocalModelManager, detectLocalModel } from '../models/index.js';
 import { transcribeWithLocalModel } from '../recognition/local-model-asr.js';
 import { createLocalModelSpeechProvider } from '../tts/providers/local-model.js';
-import { pcm16ToWav } from '../tts/providers/types.js';
+import { pcm16ToWav, synthesizeWithSpeechGateway } from '../tts/speech-gateway.js';
 
 let root: string;
 let models: LocalModelManager;
@@ -238,4 +238,32 @@ it('原生适配层支持 VITS，但当前共享契约禁止把 VITS 冒充其�
   });
   await provider.synthesize(request('1'), ctx);
   expect(synthesize.mock.calls[0]?.[0]).toMatchObject({ sid: 1, tts: { architecture: 'vits' } });
+});
+
+it('网关未接通时直接拒绝，注入后只传离线字段和参考录音，不交出凭据', async () => {
+  const localModelSynthesizer = vi.fn(async () => ({ wav }));
+  const input = {
+    text: '测试',
+    speed: 1.25,
+    profile: {
+      ...profile,
+      apiKey: 'forbidden',
+      headers: { authorization: 'private' },
+      language: 'zh',
+      extra: { token: 'hidden', refAudioPath: wavPath, refText: '参考原文' },
+    },
+  };
+  await expect(synthesizeWithSpeechGateway(input)).rejects.toThrow('本地离线配音引擎未就绪');
+  await synthesizeWithSpeechGateway(input, { localModelSynthesizer, fetch: ctx.fetchImpl });
+  expect(localModelSynthesizer).toHaveBeenCalledExactlyOnceWith({
+    modelId: profile.localModelId,
+    text: input.text,
+    voice: profile.voice,
+    speed: 1.25,
+    language: 'zh',
+    signal: undefined,
+    refAudioPath: wavPath,
+    refText: '参考原文',
+  });
+  expect(ctx.fetchImpl).not.toHaveBeenCalled();
 });

@@ -5,6 +5,15 @@ import { DirectorSkillsLoader } from '../agent/session/skills-loader.js';
 import { WebResearchService } from '../agent/web/index.js';
 import { GlobalAnalysisCache } from '../domains/media/index.js';
 import { PluginHost } from '../domains/plugins/index.js';
+import {
+  LocalModelManager,
+  LocalSpeechWorkerClient,
+  SpeechRecognitionService,
+  SpeechService,
+  createLocalAsr,
+  createLocalModelSpeechProvider,
+  transcribeWithLocalModel,
+} from '../domains/speech/index.js';
 import { UpdateService } from '../domains/update/index.js';
 import { CourseService, ProjectCoverService } from '../domains/work/index.js';
 import { AppConfigStore } from '../infra/config/config-store.js';
@@ -103,4 +112,95 @@ export function createWebResearch(options: HostOptions, getPreferences: () => Ap
     },
     ...(options.webTransport && { transport: options.webTransport }),
   });
+}
+
+function initLocalRuntime(options: HostOptions, modelsDirectory: string, shutdown: AbortSignal) {
+  const runtime = options.speechRuntimeDir ? { runtimeDir: options.speechRuntimeDir } : {};
+  const worker = new LocalSpeechWorkerClient({ ...runtime, shutdown });
+  const models = new LocalModelManager({
+    modelsDirectory,
+    ...runtime,
+    shutdown,
+    ...(options.localModelsCatalog && { catalog: options.localModelsCatalog }),
+    ...(options.localModelsFetch && { fetch: options.localModelsFetch }),
+  });
+  return { worker, models };
+}
+
+/** 配音、口播和素材识别共用一个本机工作器。辅助对齐始终只调用本机识别。 */
+export function initSpeechServices(
+  options: HostOptions,
+  core: ReturnType<typeof initCoreServices>,
+  shutdown: AbortSignal,
+  context: () => WorkbenchHostContext,
+) {
+  const directory = core.loaded.config.modelsDirectory ?? join(core.config.configDir, 'models');
+  const { worker, models } = initLocalRuntime(options, directory, shutdown);
+  const config = () => context().preferences;
+  const available = () => context().localModelsSnapshot.runtimeAvailable;
+  const recognizers = () =>
+    context().localModelsSnapshot.installed.filter(
+      (model) => model.capability === 'asr' && model.verified,
+    );
+  const localAsr = createLocalAsr(
+    models,
+    worker,
+    (id) => available() && recognizers().some((model) => model.id === id),
+  );
+  const provider = createLocalModelSpeechProvider({
+    models,
+    worker,
+    runtimeAvailable: available,
+    async alignWithLocalAsr(wavPath, signal) {
+      const selected = config().speechRecognition;
+      const installed = recognizers();
+      const model =
+        installed.find((m) => selected.driver === 'local_model' && m.id === selected.modelId) ??
+        installed[0];
+      if (!model) return;
+      return transcribeWithLocalModel({ models, worker, modelId: model.id, wavPath, signal });
+    },
+  });
+  const speech = new SpeechService({
+    config,
+    shutdown,
+    localModelSynthesizer: provider.localModelSynthesizer,
+    localModelStatus: (profile) => ({
+      configured: available() && provider.isConfigured(profile),
+      supportsTimestamps: available() && recognizers().length > 0,
+    }),
+    ...(options.pluginFetch && { pluginFetch: options.pluginFetch }),
+    ...(options.speechGateway && { speechGateway: options.speechGateway }),
+    ...(options.ttsSynthesizer && { ttsSynthesizer: options.ttsSynthesizer }),
+  });
+  const speechRecognition = new SpeechRecognitionService({
+    config,
+    pluginHost: core.pluginHost,
+    shutdown,
+    localAsr,
+    onStateChange: core.broadcast,
+    ...(options.speechRecognition && { dependencies: options.speechRecognition }),
+  });
+  return {
+    speech,
+    speechRecognition,
+    speechWorker: worker,
+    localModels: models,
+    localModelsSnapshot: { ...models.librarySnapshot(), runtimeAvailable: false },
+    async refreshLocalModels() {
+      const snapshot = await models.snapshot();
+      if (shutdown.aborted) return;
+      const ctx = context();
+      const recognition = config().speechRecognition;
+      const wasReady =
+        recognition.driver === 'local_model' && localAsr.isConfigured(recognition.modelId);
+      ctx.localModelsSnapshot = snapshot;
+      if (
+        recognition.driver === 'local_model' &&
+        wasReady !== localAsr.isConfigured(recognition.modelId)
+      )
+        ctx.current?.analysis.configChanged();
+      ctx.broadcast();
+    },
+  };
 }

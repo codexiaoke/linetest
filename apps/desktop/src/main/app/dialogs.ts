@@ -93,6 +93,9 @@ export function createDesktopHostDialogs(deps: DesktopHostDialogsDeps) {
         action === 'create_course',
         action === 'create_course' ? '选择新课程的目录' : '打开课程目录',
       ),
+    chooseLocalModelDirectory: () =>
+      chooseManagedDirectory(undefined, false, '选择本机语音模型目录'),
+    chooseModelsDirectory: () => chooseManagedDirectory(undefined, true, '选择本机模型库目录'),
     chooseProjectsDirectory: () => chooseProjectsRoot(deps.getProjectsDirectory()),
     confirmInterruptWork: (work: { title: string; reasons: string[] }) =>
       confirmWorkInterruption(deps, work),
@@ -101,11 +104,12 @@ export function createDesktopHostDialogs(deps: DesktopHostDialogsDeps) {
 }
 
 async function chooseManagedDirectory(
-  projectsDirectory: string,
+  projectsDirectory: string | undefined,
   create: boolean,
   title: string,
 ): Promise<string | undefined> {
-  const defaultPath = preparePickerDefaultPath(projectsDirectory, create ? 'create' : 'open');
+  const defaultPath =
+    projectsDirectory && preparePickerDefaultPath(projectsDirectory, create ? 'create' : 'open');
   const result = await dialog.showOpenDialog({
     title,
     ...(defaultPath ? { defaultPath } : {}),

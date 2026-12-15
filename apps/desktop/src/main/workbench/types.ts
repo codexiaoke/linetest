@@ -5,6 +5,8 @@ import type {
   DesktopRequestSchema,
   DirectorSkillsState,
   EnvironmentPreflightState,
+  LocalModelsSnapshot,
+  RecommendedLocalModel,
   PreferredAgent,
   PreflightPermissions,
   SessionConfigItem,
@@ -31,6 +33,8 @@ import type {
 } from '../domains/media/index.js';
 import type { PluginHost } from '../domains/plugins/index.js';
 import type {
+  LocalModelManager,
+  LocalSpeechWorkerClient,
   SpeechGatewayDependencies,
   SpeechRecognitionDependencies,
   SpeechRecognitionService,
@@ -83,6 +87,12 @@ export interface HostOptions {
   chooseCourseDirectory?: (action: 'create_course' | 'open_course') => Promise<string | undefined>;
   /** 设置页「更改…」选择默认作品库目录时调用。 */
   chooseProjectsDirectory?: () => Promise<string | undefined>;
+  /** 模型导入只登记外部路径，模型库选择器才允许创建新目录。 */
+  chooseLocalModelDirectory?: () => Promise<string | undefined>;
+  chooseModelsDirectory?: () => Promise<string | undefined>;
+  speechRuntimeDir?: string;
+  localModelsCatalog?: readonly RecommendedLocalModel[];
+  localModelsFetch?: typeof fetch;
   /** 经目录选择框新建作品或课程选到系统临时目录时弹出确认框；未注入时默认直接继续。 */
   confirmTemporaryLocation?: (directory: string) => Promise<TemporaryLocationDecision>;
   /** 桌面入口注入原生确认框。仅在离开当前作品会中断工作时调用。 */
@@ -174,6 +184,10 @@ export interface WorkbenchHostContext {
   readonly pluginHost: PluginHost;
   readonly speechRecognition: SpeechRecognitionService;
   readonly speech: SpeechService;
+  readonly speechWorker: LocalSpeechWorkerClient;
+  readonly localModels: LocalModelManager;
+  localModelsSnapshot: LocalModelsSnapshot;
+  readonly refreshLocalModels: () => Promise<void>;
   readonly covers: ProjectCoverService;
   readonly shutdown: AbortController;
   readonly presetAudio: Map<string, { mimeType: 'audio/wav'; bytes: Uint8Array }>;

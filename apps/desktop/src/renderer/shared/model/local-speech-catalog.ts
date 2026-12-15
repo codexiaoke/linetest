@@ -17,7 +17,11 @@ export type SpeechModel = Pick<
   | 'upstreamRepoUrl'
   | 'licenseSpdx'
   | 'supportsCloning'
-> & { minMemoryGb: number; recommendedTiers: readonly PreflightHardwareTier[] };
+> & {
+  importOnly?: boolean;
+  minMemoryGb: number;
+  recommendedTiers: readonly PreflightHardwareTier[];
+};
 
 const light = {
   minMemoryGb: 8,
@@ -32,11 +36,13 @@ export const LOCAL_SPEECH_CATALOG: readonly SpeechModel[] = [
   {
     ...light,
     id: 'asr-sensevoice-zh-en',
+    importOnly: true,
+    licenseSpdx: 'LicenseRef-FunASR-Model-1.1',
     capability: 'asr',
     architecture: 'sensevoice',
     name: 'SenseVoiceSmall',
     summary: '快速识别普通话、英语和粤语等，带逐词时间戳',
-    estimatedBytes: 165_000_000,
+    estimatedBytes: 163_646_737,
     upstreamRepoUrl: 'https://huggingface.co/FunAudioLLM/SenseVoiceSmall',
   },
   {
@@ -46,8 +52,8 @@ export const LOCAL_SPEECH_CATALOG: readonly SpeechModel[] = [
     architecture: 'paraformer',
     name: 'Paraformer-zh',
     summary: '高精度中文识别',
-    estimatedBytes: 230_000_000,
-    upstreamRepoUrl: 'https://huggingface.co/funasr/paraformer-zh',
+    estimatedBytes: 234_695_552,
+    upstreamRepoUrl: 'https://huggingface.co/csukuangfj/sherpa-onnx-paraformer-zh-2023-09-14',
   },
   {
     ...light,
@@ -56,7 +62,7 @@ export const LOCAL_SPEECH_CATALOG: readonly SpeechModel[] = [
     architecture: 'kokoro',
     name: 'Kokoro-82M v1.1',
     summary: '中英双语配音，多种音色可选',
-    estimatedBytes: 120_000_000,
+    estimatedBytes: 147_052_523,
     upstreamRepoUrl: 'https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh',
   },
   {
@@ -66,19 +72,21 @@ export const LOCAL_SPEECH_CATALOG: readonly SpeechModel[] = [
     architecture: 'matcha',
     name: 'Matcha-Icefall',
     summary: '轻量、快速的中英文配音',
-    estimatedBytes: 95_000_000,
-    upstreamRepoUrl: 'https://github.com/k2-fsa/icefall',
+    estimatedBytes: 132_916_686,
+    upstreamRepoUrl: 'https://modelscope.cn/models/dengcunqin/matcha_tts_zh_en_20251010',
   },
   {
     ...full,
     id: 'tts-zipvoice-clone',
+    importOnly: true,
+    licenseSpdx: 'LicenseRef-CC-BY-NC',
     capability: 'tts',
     architecture: 'zipvoice',
     name: 'ZipVoice-Distill',
-    summary: '用 3 秒参考录音克隆声音，支持中英文',
+    summary: '仅限非商用。请使用本人或已获授权的参考录音和对应原文。',
     supportsCloning: true,
-    estimatedBytes: 280_000_000,
-    upstreamRepoUrl: 'https://github.com/k2-fsa/ZipVoice',
+    estimatedBytes: 169_625_967,
+    upstreamRepoUrl: 'https://huggingface.co/k2-fsa/ZipVoice',
   },
   {
     ...full,
@@ -86,9 +94,9 @@ export const LOCAL_SPEECH_CATALOG: readonly SpeechModel[] = [
     capability: 'tts',
     architecture: 'qwen3_tts_mlx',
     name: 'Qwen3-TTS CustomVoice',
-    summary: '预设音色，可调语气，支持直接导入目录',
-    estimatedBytes: 2_900_000_000,
-    upstreamRepoUrl: 'https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice',
+    summary: '预设音色，可调语气。配音需另接本地 MCP 服务。',
+    estimatedBytes: 3_080_138_901,
+    upstreamRepoUrl: 'https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-CustomVoice-8bit',
   },
   {
     ...full,
@@ -96,10 +104,10 @@ export const LOCAL_SPEECH_CATALOG: readonly SpeechModel[] = [
     capability: 'tts',
     architecture: 'qwen3_tts_mlx',
     name: 'Qwen3-TTS Base',
-    summary: '克隆本人的声音，支持直接导入目录',
+    summary: '克隆本人的声音。配音需另接本地 MCP 服务。',
     supportsCloning: true,
-    estimatedBytes: 2_300_000_000,
-    upstreamRepoUrl: 'https://huggingface.co/Qwen/Qwen3-TTS-12Hz-1.7B-Base',
+    estimatedBytes: 3_104_156_243,
+    upstreamRepoUrl: 'https://huggingface.co/mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit',
   },
 ];
 

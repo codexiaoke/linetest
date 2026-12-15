@@ -146,8 +146,16 @@ export const LOCAL_MODEL_CATALOG: readonly RecommendedLocalModel[] = [
     capability: 'asr',
     architecture: 'paraformer',
     summary: '中文语音识别，包含静音检测',
-    upstreamRepoUrl: hf + 'funasr/paraformer-zh',
-    files: [asset('asr-models', 'sherpa-onnx-paraformer-zh-2024-03-09.tar.bz2', 996591364), vad],
+    upstreamRepoUrl: hf + 'csukuangfj/sherpa-onnx-paraformer-zh-2023-09-14',
+    files: [
+      asset(
+        'asr-models',
+        'sherpa-onnx-paraformer-zh-2023-09-14.tar.bz2',
+        234051698,
+        '9c49fd9c6fb63de8e18c1054cf3d100f804741b7e608e187923cd8ff09fa9f03',
+      ),
+      vad,
+    ],
   }),
   entry({
     id: 'tts-kokoro-zh-en',

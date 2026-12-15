@@ -1,10 +1,18 @@
 # 接入语音合成（TTS）与语音识别（ASR）服务
 
 Linetest 的语音能力采用两条清晰解耦的扩展链路：
-- **配音合成（TTS）**：统一收口在主进程 `speechProfiles` 与声明式 `SPEECH_PROVIDERS` 注册表（当前内置 11 种云端、本地 MCP、系统 `say` 与自定义 HTTP 驱动）。
-- **语音识别（ASR）**：支持标准本地 MCP 协议 [linetest-asr/1](../protocols/ASR-MCP-PROTOCOL.md) 与云端 OpenAI 兼容转写接口，统一服务于素材转写、口播精剪与“对导演说话”。
+- **配音合成（TTS）**：统一收口在主进程 `speechProfiles` 与声明式 `SPEECH_PROVIDERS` 注册表（当前内置 11 种云端、本地 MCP、离线模型与自定义 HTTP 驱动）。
+- **语音识别（ASR）**：支持离线模型、标准本地 MCP 协议 [linetest-asr/1](../protocols/ASR-MCP-PROTOCOL.md) 与云端 OpenAI 兼容转写接口，统一服务于素材转写、口播精剪与“对导演说话”。
 
 ---
+
+## 本机离线模型与账号密钥
+
+在「设置 → 语音识别」或「设置 → 配音」选择本机模型。默认模型库在配置目录的 `models` 子目录下。确认许可后可下载 Apache-2.0 或 MIT 权重，暂停或退出保留断点，取消清理断点。SenseVoice 和 ZipVoice 需按上游许可自行获取后导入。导入只登记外部目录，移除登记不会删除原文件。更改目录时先复制并复检已下载模型，保存配置后切换，原库仍保留。
+
+- `local_model` 识别在本机加载 Paraformer 或 SenseVoice，测试连接只加载模型。素材、口播和语音指令均不会回退到云端。
+- 离线试听和旁白合成复用同一工作器。Kokoro 和 Matcha 支持预设音色，ZipVoice 需要授权的参考 WAV 和对应原文。已安装识别模型时会尝试本机词级对齐，对齐失败仍保留配音。Qwen3-TTS MLX 可下载和登记，推理需单独配置本地 MCP 服务。
+- 选择「沿用」才会将指定内置导演账号的密钥保存到对应语音配置。云端识别切换服务地址时会撤销原录音授权。密钥只保存在主进程管理的本机配置里，不进入工作台快照或作品。
 
 ## 一、零代码接入外部配音或识别服务
 
@@ -12,7 +20,7 @@ Linetest 的语音能力采用两条清晰解耦的扩展链路：
 
 1. **自定义 HTTP 配音**：在「设置 → 配音」选择 `custom_http` 驱动，支持 4 种响应解码（直出二进制 WAV/PCM、JSON base64、JSON hex、音频 URL），无需写代码。
 2. **本地 MCP 配音**：在「设置 → 配音」选择 `mcp_speech` 驱动，主进程以长驻连接池复用你的本地 stdio MCP 服务。
-3. **本地 MCP 语音识别（推荐）**：实现 [linetest-asr/1](../protocols/ASR-MCP-PROTOCOL.md) 协议并在「设置 → 语音识别」配置启动命令（参考实现：`codexiaoke/linetest-asr-mcp`）。
+3. **本地 MCP 语音识别**：实现 [linetest-asr/1](../protocols/ASR-MCP-PROTOCOL.md) 协议并在「设置 → 语音识别」配置启动命令（参考实现：`codexiaoke/linetest-asr-mcp`）。
 
 ---
 

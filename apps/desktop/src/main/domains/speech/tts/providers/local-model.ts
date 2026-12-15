@@ -10,6 +10,7 @@ import { transcriptToNarrationWords } from '../../recognition/asr-protocol.js';
 import {
   SpeechGatewayError,
   textValue,
+  type LocalModelSynthesisRequest,
   type SpeechProvider,
   type SpeechProviderRequest,
 } from './types.js';
@@ -18,6 +19,7 @@ import {
 export interface LocalModelSpeechDependencies {
   models: Pick<LocalModelManager, 'resolveInstalledModel'>;
   worker: Pick<LocalSpeechWorkerClient, 'synthesize'>;
+  runtimeAvailable?: () => boolean;
   alignWithLocalAsr?: (
     wavPath: string,
     signal?: AbortSignal,
@@ -34,9 +36,26 @@ function speakerId(settings: TtsSettings, voice: string) {
   return value;
 }
 
-function reference(profile: SpeechProfile) {
-  const path = textValue(profile.extra?.refAudioPath);
+function referenceFields(profile: SpeechProfile) {
+  const refAudioPath = textValue(profile.extra?.refAudioPath);
   const refText = textValue(profile.extra?.refText);
+  return { ...(refAudioPath && { refAudioPath }), ...(refText && { refText }) };
+}
+
+/** 只提取离线朗读和授权参考录音所需字段，绝不透传云端配置或任意 extra。 */
+export function localModelRequest(req: SpeechProviderRequest): LocalModelSynthesisRequest {
+  return {
+    modelId: req.profile.localModelId?.trim() ?? '',
+    text: req.text,
+    voice: req.voice || req.profile.voice,
+    speed: req.requestSpeed,
+    language: req.profile.language,
+    signal: req.signal,
+    ...referenceFields(req.profile),
+  };
+}
+
+function reference({ refAudioPath: path, refText }: ReturnType<typeof referenceFields>) {
   if (
     !path ||
     !isAbsolute(path) ||
@@ -50,10 +69,10 @@ function reference(profile: SpeechProfile) {
 
 function ttsSettings(
   models: LocalModelSpeechDependencies['models'],
-  profile: SpeechProfile,
+  modelId?: string,
 ): TtsSettings {
-  if (!profile.localModelId) throw new SpeechGatewayError('请选择已安装的本地配音模型');
-  const { settings } = models.resolveInstalledModel(profile.localModelId);
+  if (!modelId) throw new SpeechGatewayError('请选择已安装的本地配音模型');
+  const { settings } = models.resolveInstalledModel(modelId);
   switch (settings.architecture) {
     case 'paraformer':
     case 'sensevoice':
@@ -80,11 +99,13 @@ async function align(deps: LocalModelSpeechDependencies, wavPath: string, signal
   }
 }
 
-async function synthesize(deps: LocalModelSpeechDependencies, req: SpeechProviderRequest) {
-  const { text, profile, speed, signal } = req;
-  const tts = ttsSettings(deps.models, profile);
-  const sid = speakerId(tts, req.voice.trim() || profile.voice?.trim() || '');
-  const clone = tts.architecture === 'zipvoice' ? reference(profile) : {};
+async function synthesize(deps: LocalModelSpeechDependencies, req: LocalModelSynthesisRequest) {
+  if (deps.runtimeAvailable && !deps.runtimeAvailable())
+    throw new SpeechGatewayError('本地离线配音引擎未就绪');
+  const { text, modelId, speed = 1, signal } = req;
+  const tts = ttsSettings(deps.models, modelId);
+  const sid = speakerId(tts, req.voice?.trim() ?? '');
+  const clone = tts.architecture === 'zipvoice' ? reference(req) : {};
   const directory = await mkdtemp(join(tmpdir(), 'linetest-local-tts-'));
   const outputWavPath = join(directory, 'speech.wav');
   try {
@@ -99,20 +120,27 @@ async function synthesize(deps: LocalModelSpeechDependencies, req: SpeechProvide
 }
 
 /** 模型按请求解析，不能让上一次加载的音色或权重覆盖当前配置。 */
-export function createLocalModelSpeechProvider(deps: LocalModelSpeechDependencies): SpeechProvider {
+export function createLocalModelSpeechProvider(
+  deps: LocalModelSpeechDependencies,
+): SpeechProvider & {
+  localModelSynthesizer: (
+    req: LocalModelSynthesisRequest,
+  ) => ReturnType<SpeechProvider['synthesize']>;
+} {
   return {
     driver: 'local_model',
     supportsTimestamps: Boolean(deps.alignWithLocalAsr),
     endpointOrigin: () => undefined,
     isConfigured(profile) {
       try {
-        const model = ttsSettings(deps.models, profile);
-        if (model.architecture === 'zipvoice') reference(profile);
+        const model = ttsSettings(deps.models, profile.localModelId);
+        if (model.architecture === 'zipvoice') reference(referenceFields(profile));
         return true;
       } catch {
         return false;
       }
     },
-    synthesize: (req) => synthesize(deps, req),
+    localModelSynthesizer: (req) => synthesize(deps, req),
+    synthesize: (req) => synthesize(deps, localModelRequest(req)),
   };
 }

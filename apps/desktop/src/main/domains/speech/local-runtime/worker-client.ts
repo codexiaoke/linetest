@@ -72,6 +72,11 @@ export class LocalSpeechWorkerClient {
     return this.request({ ...input, op: 'synthesize' }, replies.synthesize, signal);
   }
 
+  /** 模型库变更只需清空已有缓存，不能为删除文件而新启工作器。 */
+  get runningSession() {
+    return Boolean(this.session || this.running);
+  }
+
   /** 显式释放模型，保留进程以供下一次加载。 */
   unload(kind: 'asr' | 'tts' | 'all' = 'all') {
     return this.request({ op: 'unload', kind }, replies.empty);

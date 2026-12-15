@@ -149,6 +149,7 @@ export function SpeechProfileForm({
               {offline && (
                 <LocalModelSelect
                   capability="tts"
+                  editingModelId={profile?.localModelId}
                   models={models}
                   value={model?.id ?? ''}
                   onChange={fields.chooseModel}

@@ -8,6 +8,7 @@ import {
   PromptReferenceSchema,
 } from '../agent/acp.js';
 import {
+  AbsolutePathSchema,
   AgentPermissionModeSchema,
   BuiltinDirectorConfigSchema,
   BuiltinDirectorRoutingSchema,
@@ -19,6 +20,7 @@ import {
   SafeHttpsUrlSchema,
   UiThemeSchema,
 } from '../agent/config.js';
+import { LocalModelCapabilitySchema } from '../media/local-models.js';
 import { SpeechRecognitionConfigSchema } from '../media/recognition.js';
 import { SpeechProfileSchema } from '../media/speech.js';
 import { IdSchema } from '../shared/fields.js';
@@ -71,6 +73,31 @@ const SESSION_AND_SETTINGS_REQUESTS = [
   // 体检参数、路径及引导时间由主进程确定，渲染端只表达操作意图。
   z.strictObject({ type: z.literal('run_environment_preflight') }),
   z.strictObject({ type: z.literal('complete_onboarding') }),
+  // 用户须明确同意模型许可，实际镜像和校验值由宿主按模型 ID 查找。
+  z.strictObject({
+    type: z.literal('download_local_model'),
+    modelId: IdSchema,
+    acceptedLicense: z.literal(true),
+  }),
+  z.strictObject({ type: z.literal('pause_local_model_download'), modelId: IdSchema }),
+  z.strictObject({ type: z.literal('cancel_local_model_download'), modelId: IdSchema }),
+  z.strictObject({
+    type: z.literal('import_local_model_directory'),
+    capability: LocalModelCapabilitySchema.optional(),
+    directory: AbsolutePathSchema.optional(),
+  }),
+  z.strictObject({ type: z.literal('delete_local_model'), modelId: IdSchema }),
+  z.strictObject({
+    type: z.literal('choose_models_directory'),
+    migrateExisting: z.boolean().default(true),
+  }),
+  // 复用凭据只传授权的账户和目标，密钥不经过渲染进程。
+  z.strictObject({
+    type: z.literal('reuse_provider_key_for_speech'),
+    providerAccountId: IdSchema,
+    target: z.enum(['tts', 'asr']),
+    profileId: IdSchema.optional(),
+  }),
   z.strictObject({
     type: z.literal('save_speech_profile'),
     profile: SpeechProfileSchema,
@@ -253,6 +280,7 @@ export type DesktopRequest =
           | 'start_capture'
           | 'reset_session'
           | 'configure_plugin'
+          | 'choose_models_directory'
           | 'save_speech_profile'
           | 'save_speech_recognition'
           | 'save_builtin_provider'

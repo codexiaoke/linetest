@@ -15,6 +15,10 @@ import {
 import { AssetAnalysisStatusSchema } from '../media/analysis.js';
 import { CaptureStateSchema } from '../media/capture.js';
 import {
+  createEmptyLocalModelsSnapshot,
+  LocalModelsSnapshotSchema,
+} from '../media/local-models.js';
+import {
   DEFAULT_SPEECH_RECOGNITION_SUMMARY,
   SpeechRecognitionSummarySchema,
 } from '../media/recognition.js';
@@ -123,6 +127,7 @@ export const WorkbenchSnapshotSchema = z
     activeSpeechProfileId: IdSchema.nullable().default(null),
     speechMigrationWarning: z.string().optional(),
     speechRecognition: SpeechRecognitionSummarySchema.default(DEFAULT_SPEECH_RECOGNITION_SUMMARY),
+    localModels: LocalModelsSnapshotSchema.default(createEmptyLocalModelsSnapshot),
     jobs: z.array(JobRecordSchema),
     coverRevision: z.int().nonnegative().default(0),
     currentWorkHasCustomCover: z.boolean().default(false),

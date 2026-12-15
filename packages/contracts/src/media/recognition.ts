@@ -7,8 +7,8 @@ export const ASR_PROTOCOL_VERSION = 'linetest-asr/1' as const;
 /** 本地语音识别 MCP 工具的默认名称。 */
 export const DEFAULT_ASR_MCP_TOOL_NAME = 'transcribe_audio' as const;
 
-/** 语音识别驱动类型：使用云端 OpenAI 兼容识别，或接入本地 stdio MCP 服务。 */
-export const SpeechRecognitionDriverSchema = z.enum(['openai_plugin', 'mcp']);
+/** 云端、本地 MCP 和离线模型分别选择，不得自动切换识别方式。 */
+export const SpeechRecognitionDriverSchema = z.enum(['openai_plugin', 'mcp', 'local_model']);
 
 /** 语音识别语言提示：中文、英文或自动检测（缺省 auto）。 */
 export const SpeechRecognitionLanguageSchema = z.enum(['zh', 'en', 'auto']);
@@ -37,6 +37,12 @@ export const SpeechRecognitionConfigSchema = z.discriminatedUnion('driver', [
     /** 识别工具名称，缺省为 `transcribe_audio`。 */
     toolName: z.string().trim().min(1).default(DEFAULT_ASR_MCP_TOOL_NAME),
     /** 识别语言提示，缺省 `auto`。 */
+    language: SpeechRecognitionLanguageSchema.default('auto'),
+  }),
+  z.strictObject({
+    driver: z.literal('local_model'),
+    /** 未选模型时保留本地模式，避免回退到云端。 */
+    modelId: z.string().default(''),
     language: SpeechRecognitionLanguageSchema.default('auto'),
   }),
 ]);
@@ -76,7 +82,9 @@ export const SpeechRecognitionSummarySchema = z.strictObject({
   args: z.string().default(''),
   /** 本地 MCP 识别工具名。 */
   toolName: z.string().min(1).default(DEFAULT_ASR_MCP_TOOL_NAME),
-  /** 本地 MCP 识别语言提示。 */
+  /** 离线识别仅公开模型标识，未选择时为空。 */
+  localModelId: z.string().default(''),
+  /** 本地识别语言提示。 */
   language: SpeechRecognitionLanguageSchema.default('auto'),
   /** 本地 MCP 启动参数中是否检测到敏感凭据标志。 */
   hasSecret: z.boolean().default(false),

@@ -100,6 +100,16 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
     expect(html).not.toContain('config.json');
   });
 
+  it('离线模型尚未接入时隔离云端和 MCP 表单，也不提交保存或连接请求', async () => {
+    const { html, submit, send } = renderRecognitionTab({ driver: 'local_model' });
+    expect(html).toContain('本地离线识别引擎尚未接入');
+    expect(html).not.toMatch(/API Key|启动命令|OpenAI/);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>保存<\/button>/);
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>测试连接<\/button>/);
+    await submit();
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it('在同一条保存请求中提交云端选择与字段，旧凭据不回传', async () => {
     const { submit, send } = renderRecognitionTab();
     await submit();

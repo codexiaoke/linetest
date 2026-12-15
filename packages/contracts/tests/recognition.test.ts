@@ -88,6 +88,7 @@ describe('语音识别配置与 IPC 契约', () => {
     const snapshot = WorkbenchSnapshotSchema.parse(emptySnapshot);
     expect(snapshot.speechRecognition).toEqual({
       driver: 'openai_plugin',
+      localModelId: '',
       configured: false,
       command: '',
       args: '',

@@ -36,6 +36,13 @@ interface SettingsProps {
   send: Send;
 }
 
+function savedCloudSettings(cloud: SettingsProps['cloud']) {
+  return {
+    baseUrl: cloud?.publicSettings.baseUrl ?? '',
+    asrModel: cloud?.publicSettings.asrModel ?? '',
+  };
+}
+
 function isRecognitionDirty({
   driver,
   recognition,
@@ -76,20 +83,18 @@ export function SpeechRecognitionSettings({ recognition, cloud, send }: Settings
   const driver = selection ?? recognition.driver;
   const { command, args, toolName, language, testState, voiceCloud } = recognition;
   const local = localDraft ?? { driver: 'mcp', command, args, toolName, language };
-  const savedCloud = {
-    baseUrl: cloud?.publicSettings.baseUrl ?? '',
-    asrModel: cloud?.publicSettings.asrModel ?? '',
-  };
+  const savedCloud = savedCloudSettings(cloud);
   const remote = cloudDraft ?? { ...savedCloud, apiKey: '' };
   const dirty = isRecognitionDirty({ driver, recognition, local, remote, savedCloud });
   const testing = pending === 'test' || testState.status === 'testing';
   const disabled = Boolean(pending) || testing;
+  const actionsDisabled = disabled || driver === 'local_model';
   const keyCleared = saved === 'hadKey' && !cloud?.hasSecret;
   const openInstallGuide = () => send({ type: 'open_external_url', url: ASR_REFERENCE_REPO_URL });
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled) return;
+    if (actionsDisabled) return;
     setPending('save');
     setSaved(undefined);
     try {
@@ -116,7 +121,7 @@ export function SpeechRecognitionSettings({ recognition, cloud, send }: Settings
   }
 
   async function test() {
-    if (dirty || disabled) return;
+    if (dirty || actionsDisabled) return;
     setSaved(undefined);
     setPending('test');
     try {
@@ -147,7 +152,9 @@ export function SpeechRecognitionSettings({ recognition, cloud, send }: Settings
             disabled={disabled}
             onChange={setSelection}
           />
-          {driver === 'mcp' ? (
+          {driver === 'local_model' ? (
+            <p className={s.cardDesc}>本地离线识别引擎尚未接入</p>
+          ) : driver === 'mcp' ? (
             <>
               <div className={f.inlineItems}>
                 <p className={s.cardDesc}>
@@ -182,7 +189,7 @@ export function SpeechRecognitionSettings({ recognition, cloud, send }: Settings
             saved={saved}
             keyCleared={keyCleared}
             testing={testing}
-            disabled={disabled}
+            disabled={actionsDisabled}
             driver={driver}
             testState={testState}
             onTest={() => void test()}

@@ -177,6 +177,14 @@ export const SPEECH_DRIVERS = {
     primaryFields: [],
     optionalFields: ['language'],
   },
+  local_model: {
+    label: SPEECH_DRIVER_LABELS.local_model + '（尚未接入）',
+    group: 'developer',
+    defaultName: SPEECH_DRIVER_LABELS.local_model,
+    voicePlaceholder: '引擎尚未接入',
+    primaryFields: [],
+    optionalFields: [],
+  },
 } satisfies Record<SpeechDriverKind, DriverMeta>;
 
 export const RECOMMENDED_DRIVERS: readonly SpeechDriverKind[] = [
@@ -190,7 +198,11 @@ export const RECOMMENDED_DRIVERS: readonly SpeechDriverKind[] = [
   'google_tts',
 ];
 
-export const DEVELOPER_DRIVERS: readonly SpeechDriverKind[] = ['custom_http', 'mcp_speech'];
+export const DEVELOPER_DRIVERS: readonly SpeechDriverKind[] = [
+  'custom_http',
+  'mcp_speech',
+  'local_model',
+];
 
 export const SPEECH_DRIVER_OPTIONS = SpeechDriverKindSchema.options.map((value) => ({
   value,

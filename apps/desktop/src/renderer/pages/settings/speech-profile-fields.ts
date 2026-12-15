@@ -159,6 +159,7 @@ export interface ReadSpeechProfileInput {
 /** 只读取当前驱动可用的字段。快照省略的参数留给宿主处理，空白密钥字段不提交。 */
 export function readSpeechProfile(input: ReadSpeechProfileInput) {
   const { form, driver, responseMode, enabled, previous } = input;
+  if (driver === 'local_model') throw Error('本地离线配音引擎尚未接入');
   const read = (key: string) => String(form.get(key) ?? '').trim() || undefined;
   const custom = driver === 'custom_http';
   const values = readDriverValues(profileFields(driver, responseMode), read);

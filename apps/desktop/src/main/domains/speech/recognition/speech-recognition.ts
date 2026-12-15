@@ -68,6 +68,7 @@ interface ServiceOptions {
 }
 // 仅宿主生成的配置检查提示可展示。第三方错误即使做过凭据替换也不能进入 IPC、日志或快照。
 class RecognitionSetupError extends Error {}
+const localModelUnavailable = '本地离线识别引擎尚未接入';
 
 function recognitionFailure(error: unknown, signal: AbortSignal) {
   if (signal.aborted && signal.reason?.name !== 'TimeoutError') return new Error('语音识别已取消');
@@ -156,7 +157,11 @@ export class SpeechRecognitionService {
       configured:
         config.driver === 'mcp'
           ? Boolean(config.command.trim())
-          : Boolean(cloud?.enabled && openaiPluginConfigured),
+          : config.driver === 'openai_plugin' && Boolean(cloud?.enabled && openaiPluginConfigured),
+      ...(config.driver === 'local_model' && {
+        localModelId: redact(config.modelId),
+        language: config.language,
+      }),
       ...(config.driver === 'mcp' && {
         command: redact(config.command.trim()),
         args: publicArgs,
@@ -210,6 +215,7 @@ export class SpeechRecognitionService {
     let result: { ok: boolean; message: string };
     try {
       signal.throwIfAborted();
+      if (config.driver === 'local_model') throw new RecognitionSetupError(localModelUnavailable);
       if (config.driver === 'mcp') {
         const message = await checkMcpTool(this.getClient(config), config.toolName, signal);
         result = { ok: true, message: redact(message) };
@@ -320,6 +326,8 @@ export class SpeechRecognitionService {
     const signals = [this.options.shutdown, this.configLifetime.signal];
     if (signal) signals.push(signal);
     const active = AbortSignal.any(signals);
+    // 离线引擎尚未接入时也不能让任何音频流向其他服务。
+    if (config.driver === 'local_model') throw new RecognitionSetupError(localModelUnavailable);
     const { redact } = this.privacy(config);
     try {
       active.throwIfAborted();

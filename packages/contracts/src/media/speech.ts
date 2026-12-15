@@ -14,6 +14,7 @@ export const SpeechDriverKindSchema = z.enum([
   'google_tts',
   'mcp_speech',
   'custom_http',
+  'local_model',
 ]);
 
 /** 使用内置厂商名，避免把配置档名称、地址或服务商原文带入错误提示。 */
@@ -28,6 +29,7 @@ export const SPEECH_DRIVER_LABELS = {
   google_tts: 'Google 语音',
   custom_http: '自定义 HTTP 接口',
   mcp_speech: '本地克隆语音 (MCP)',
+  local_model: '本地离线配音',
 } as const satisfies Record<SpeechDriverKind, string>;
 
 /** 缺少可用配置或宿主未接入配音时，导演不能将本机平台视为可用的配音服务。 */
@@ -80,6 +82,8 @@ const publicSpeechProfileFields = {
   id: IdSchema,
   name: z.string().trim().min(1).max(80),
   driver: SpeechDriverKindSchema,
+  /** 只引用模型库 ID，克隆参考音频路径等私有参数保留在 extra。 */
+  localModelId: IdSchema.optional(),
   voice: z.string().optional(),
   model: z.string().optional(),
   speed: z.number().min(0.5).max(2).optional(),

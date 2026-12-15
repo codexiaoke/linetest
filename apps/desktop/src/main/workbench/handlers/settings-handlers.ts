@@ -96,7 +96,19 @@ export const settingsLifecycleHandlers = {
     ctx.sequence(() => configurePlugin(ctx, req)),
 };
 
+/** 先注册窄桥契约，业务接入前拒绝执行，不能回报下载或授权成功。 */
+function localModelsUnavailable(): never {
+  throw new Error('本地模型管理与语音密钥复用尚未接入工作台');
+}
+
 export const settingsAppHandlers = {
+  download_local_model: localModelsUnavailable,
+  pause_local_model_download: localModelsUnavailable,
+  cancel_local_model_download: localModelsUnavailable,
+  import_local_model_directory: localModelsUnavailable,
+  delete_local_model: localModelsUnavailable,
+  choose_models_directory: localModelsUnavailable,
+  reuse_provider_key_for_speech: localModelsUnavailable,
   run_environment_preflight: async (ctx: WorkbenchHostContext) => {
     if (ctx.closed) return;
     await startEnvironmentPreflight(ctx, 'manual');

@@ -37,6 +37,7 @@ const driverKinds = [
   'google_tts',
   'mcp_speech',
   'custom_http',
+  'local_model',
 ] as const;
 const publicProfile = {
   id: 'speech-http',

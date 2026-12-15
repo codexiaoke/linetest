@@ -117,9 +117,19 @@ it('预览测量只按片段、候选和帧号读取已核验的暂存快照，�
       expect(await host.readCustomScene(query)).toBeNull();
       expect(measureHtml).toHaveBeenCalledOnce();
     },
-    { frames: { ...unavailableFrames, measureHtml, clearHtmlLayouts: clear } },
+    {
+      frames: {
+        ...unavailableFrames,
+        async measureHtml(source) {
+          // 真实离屏检查器依赖实例；解构调用会丢失 this 并被查询入口降级为 null。
+          expect(this.clearHtmlLayouts).toBe(clear);
+          return measureHtml(source);
+        },
+        clearHtmlLayouts: clear,
+      },
+    },
   );
-  expect(clear).toHaveBeenCalled();
+  expect(clear).not.toHaveBeenCalled();
 });
 
 it('排队也计入三秒总期限，队列满时拒绝额外测量，过期请求不再启动', async () => {

@@ -11,7 +11,6 @@ import {
   type SessionConfigItem,
   type VideoToolName,
 } from '@linetest/contracts';
-import type { BuiltinCatalog } from '../builtin/builtin-provider-catalog.js';
 import { launchConnectedAgent } from './acp-launch-setup.js';
 import type { AcpHostOptions } from './acp-stream-utils.js';
 import {
@@ -173,13 +172,12 @@ async function restoreCachedSessionConfigs(input: {
   cached: readonly SessionConfigItem[] | undefined;
   initialOptions: SessionConfigOption[];
   isCodex: boolean;
-  builtin: boolean;
   lifetime: AbortSignal;
   ensureCodexReadOnly: (
     options: SessionConfigOption[],
   ) => SessionConfigOption[] | Promise<SessionConfigOption[]>;
 }): Promise<SessionConfigOption[]> {
-  const { connection, sessionId, cached, isCodex, builtin, lifetime, ensureCodexReadOnly } = input;
+  const { connection, sessionId, cached, isCodex, lifetime, ensureCodexReadOnly } = input;
   let currentOptions = input.initialOptions;
   if (!cached?.length || !currentOptions.length) return currentOptions;
   const timeout = {
@@ -188,7 +186,6 @@ async function restoreCachedSessionConfigs(input: {
   };
   for (const prev of cached) {
     if (isCodex && prev.id === 'mode') continue;
-    if (builtin && prev.id !== 'thought_level') continue;
     const live = currentOptions.find((o) => o.id === prev.id);
     if (
       !live ||
@@ -229,7 +226,6 @@ export interface ConnectSessionDeps {
   ) => void;
   readonly onLaunchSetup: (setup: {
     isCodex: boolean;
-    builtinCatalog?: BuiltinCatalog | undefined;
     codexPluginTools: readonly string[];
   }) => void;
   readonly onReplayChange: (flag: boolean) => void;
@@ -252,13 +248,9 @@ export async function establishAcpSession(deps: ConnectSessionDeps): Promise<{
   agentId: string;
 }> {
   const { host, lifetime } = deps;
-  const builtin = host.preferredAgent?.id === 'builtin';
-  const dirs = builtin ? [] : await agentSearchDirs();
+  const dirs = await agentSearchDirs();
   lifetime.throwIfAborted();
   const agent = resolveAgent(host.preferredAgent, dirs, host.agentResolution);
-  if (builtin && !host.builtinDirector?.apiKey) {
-    throw new Error('未配置模型 Key，请前往「设置 → AI 导演」');
-  }
   deps.onResolvedAgent(agent.spec);
   const launched = await launchConnectedAgent({
     host,
@@ -274,7 +266,6 @@ export async function establishAcpSession(deps: ConnectSessionDeps): Promise<{
   });
   deps.onLaunchSetup({
     isCodex: launched.setup.isCodex,
-    builtinCatalog: launched.setup.builtinCatalog,
     codexPluginTools: launched.codexPluginTools,
   });
   const negotiated = await negotiateAcpSession({
@@ -304,7 +295,6 @@ export async function establishAcpSession(deps: ConnectSessionDeps): Promise<{
     cached,
     initialOptions: baseOptions,
     isCodex: launched.setup.isCodex,
-    builtin,
     lifetime,
     ensureCodexReadOnly: deps.ensureCodexReadOnly,
   });

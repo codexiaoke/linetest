@@ -1,3 +1,4 @@
+import { AcpHostManager } from '../../agent/acp/acp-host.js';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -78,7 +79,7 @@ async function run() {
         return;
       }
       const acp = host['current']?.acp;
-      assert(acp);
+      assert(acp instanceof AcpHostManager);
       const ask = (rawInput: unknown) =>
         acp.interactions.permission(
           {

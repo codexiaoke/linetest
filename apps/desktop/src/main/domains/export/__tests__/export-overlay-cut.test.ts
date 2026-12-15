@@ -1,3 +1,4 @@
+import { executeVideoTool } from '../../../workbench/director-work-port.js';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -50,11 +51,11 @@ async function overlayHost(cancel = false, missing = false) {
   if (!current) throw new Error('缺少临时作品');
   const request = new AbortController();
   const run = (includeSubtitles?: boolean) =>
-    current.acp['host'].tool(
-      'export',
-      { kind: 'video', layer: 'overlay', preset, includeSubtitles },
-      request.signal,
-    );
+    executeVideoTool(host['ctx'], current, {
+      name: 'export',
+      input: { kind: 'video', layer: 'overlay', preset, includeSubtitles },
+      signal: request.signal,
+    });
   return { root, dir: join(directory, 'exports'), host, request, run, capture };
 }
 
@@ -223,7 +224,11 @@ it('精华版只预检和读取入选素材，切点前的转场需要下一个�
     const session = host['current'];
     if (!session) throw Error('未打开作品');
     const run = (kind: string, cutId?: string) =>
-      session.acp['host'].tool('export', { kind, cutId }, new AbortController().signal);
+      executeVideoTool(host['ctx'], session, {
+        name: 'export',
+        input: { kind, cutId },
+        signal: new AbortController().signal,
+      });
     await expect(run('video', 'clean')).resolves.toMatchObject({ preflight: { ok: true } });
     await expect(run('preflight', 'clean')).resolves.toMatchObject({ ok: true });
     await expect(run('preflight', 'transition')).resolves.toMatchObject({

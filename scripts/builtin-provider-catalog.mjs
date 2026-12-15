@@ -39,9 +39,7 @@ export async function generateBuiltinCatalog(bundleDir) {
   const { builtinProviders, getBuiltinModels, getBuiltinModelDataGeneratedAt } = await import(
     pathToFileURL(join(scope, 'pi-ai/dist/providers/all.js')).href
   );
-  const piVersion = JSON.parse(
-    readFileSync(join(scope, 'pi-coding-agent/package.json'), 'utf8'),
-  ).version;
+  const piVersion = JSON.parse(readFileSync(join(scope, 'pi-ai/package.json'), 'utf8')).version;
   const providers = [];
   for (const provider of builtinProviders()) {
     if (PROVIDER_POLICY.excluded.includes(provider.id) || !provider.auth?.apiKey) continue;

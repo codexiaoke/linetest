@@ -1,196 +1,76 @@
 import { agentCacheKey, type PreferredAgent, type SessionConfigItem } from '@linetest/contracts';
-import { timelineDuration } from '@linetest/core';
 import { AcpHostManager } from '../agent/acp/acp-host.js';
 import { isMissingPresetAgent } from '../agent/acp/agent-channel-catalog.js';
-import { requestFromUser } from '../agent/session/user-requests.js';
-import { videoTool, type VideoToolServices } from '../agent/video-tools/video-tools.js';
-import {
-  listAuthorizedFolders,
-  resolveAuthorizedFile,
-  scanAuthorizedFolder,
-  type WorkEditor,
-} from '../domains/work/index.js';
+import { BuiltinDirectorHost } from '../agent/builtin/engine/index.js';
+import { BuiltinWorkerHost } from '../agent/builtin/worker-host.js';
+import type { DirectorRuntime } from '../agent/runtime/index.js';
 import { AcpPolicy } from '../infra/acp-policy.js';
-import type { JobQueue } from '../infra/job-queue.js';
-import { unavailableFrames } from '../infra/ports.js';
-import { resolveGlobalLibraryDir } from './snapshot.js';
+import { directorWorkPort, referenceSource, executeVideoTool } from './director-work-port.js';
 import type { OpenWork, WorkbenchHostContext } from './types.js';
-import { createVoiceAligner } from './voice-align.js';
 
-function summarizeMediaPlugins(ctx: WorkbenchHostContext) {
-  const all = ctx.pluginHost.summaries();
-  const pick = (item: (typeof all)[number]) => ({
-    id: item.id,
-    name: item.name,
-    kind: item.kind as 'media_source' | 'generative_media',
-    enabled: item.enabled,
-    configured: item.configured,
-    tools: [...item.tools],
-  });
-  return {
-    mediaSources: all.filter((item) => item.kind === 'media_source').map(pick),
-    generativePlugins: all.filter((item) => item.kind === 'generative_media').map(pick),
-  };
+/** 用户手动选择的通道随作品驻留；自动探测的通道仍从可用列表中取首项。 */
+export function workAgent(ctx: WorkbenchHostContext, work: OpenWork) {
+  return work.selectedAgent ?? ctx.agents.detectedAgents[0] ?? null;
 }
 
-function resolveGenerativePluginId(
-  ctx: WorkbenchHostContext,
-  pluginId: string | undefined,
-): string {
-  const resolvedId =
-    pluginId ??
-    ctx.pluginHost
-      .summaries()
-      .find((item) => item.kind === 'generative_media' && item.enabled && item.configured)?.id;
-  if (!resolvedId) {
-    throw new Error(
-      '还没有接入图片生成服务，请用户在「设置 → 扩展能力」里启用并配置图片生成插件。',
-    );
-  }
-  return resolvedId;
-}
-
-function buildVideoToolServices(
-  ctx: WorkbenchHostContext,
-  current: OpenWork,
-  editor: WorkEditor,
-): VideoToolServices {
-  const exportWork = ctx.options.exportWork;
-  const ffmpegPath = ctx.preferences.ffmpegPath ?? null;
-  return {
-    analysis: current.analysis,
-    requestFromUser: (reqInput) =>
-      requestFromUser(
-        current,
-        ctx.speechRecognition.summary(),
-        reqInput,
-        ctx.preferences.builtinDirector?.apiKey,
-      ),
-    alignLocalVoice: createVoiceAligner(ctx, editor.repo.work, 'director'),
-    mediaSession: current.mediaSession,
-    ffmpegPath: ffmpegPath ?? undefined,
-    skills: ctx.skills,
-    speechProfiles: () => ctx.speech.acpProfiles(),
-    mediaPlugins: () => summarizeMediaPlugins(ctx),
-    authorizedFolders: () =>
-      listAuthorizedFolders(editor.repo.directory, resolveGlobalLibraryDir(ctx.preferences)).map(
-        (folder) => scanAuthorizedFolder(folder),
-      ),
-    resolveAuthorizedFile: (folderId, relativePath) =>
-      resolveAuthorizedFile(
-        editor.repo.directory,
-        folderId,
-        relativePath,
-        resolveGlobalLibraryDir(ctx.preferences),
-      ),
-    fetchPluginMedia: (pluginId, itemId, jobSignal) =>
-      ctx.pluginHost.fetchMedia(
-        pluginId,
-        itemId,
-        AbortSignal.any([jobSignal, current.media.signal]),
-      ),
-    generatePluginImage: (pluginId, prompt, jobSignal) =>
-      ctx.pluginHost.generateMedia(
-        resolveGenerativePluginId(ctx, pluginId),
-        prompt,
-        AbortSignal.any([jobSignal, current.media.signal]),
-      ),
-    onMediaIngested: () => {
-      current.mediaSession.reconcileVideoProxies(true, true);
-    },
-    speechEngine: () => ctx.speech.engineSummary(),
-    narrationOptions: (narrationInput, jobSignal) =>
-      ctx.speech.narrationOptions(
-        narrationInput,
-        AbortSignal.any([jobSignal, current.media.signal]),
-      ),
-    defaultExportPreset: () => ctx.preferences.defaultExportPreset,
-    saveExportSnapshot: (label) => {
-      current.snapshots.unshift(editor.repo.saveSnapshot(label));
-      ctx.broadcast();
-    },
-    ...(exportWork && {
-      exportWork: (targetWork, workDirectory, preset, extraOptions) =>
-        exportWork(targetWork, workDirectory, preset, {
-          ffmpegPath,
-          ...extraOptions,
+/** 内置通道只启动随包进程，外部 ACP 宿主不接收模型凭据。 */
+export function makeAcpHost(ctx: WorkbenchHostContext, work: OpenWork): DirectorRuntime {
+  const { editor, workDirectory: directory } = work;
+  if (workAgent(ctx, work)?.id === 'builtin') {
+    const bundle = ctx.agents.builtinBundle;
+    const { builtinProviders, builtinRouting, builtinDirector } = ctx.preferences;
+    return new BuiltinDirectorHost(directorWorkPort(ctx, work), {
+      builtinProviders,
+      builtinRouting,
+      builtinDirector,
+      ...(bundle && { catalog: bundle.catalog }),
+      createWorker:
+        ctx.options.createBuiltinWorker ??
+        ((onStateChange) => {
+          if (!bundle) throw new Error('内置导演随包文件缺失，请重新安装 Linetest');
+          return new BuiltinWorkerHost({ entryPath: bundle.entryPath, onStateChange });
         }),
-    }),
-  };
-}
-
-/** 构造绑定到指定作品与任务队列的 ACP 宿主实例。 */
-export function makeAcpHost(
-  ctx: WorkbenchHostContext,
-  editor: WorkEditor,
-  queue: JobQueue,
-): AcpHostManager {
-  const directory = editor.repo.directory;
+    });
+  }
   return new AcpHostManager({
     directory,
-    preferredAgent: ctx.agents.selectedAgent(),
-    configDir: ctx.config.configDir,
-    ...(ctx.preferences.builtinDirector && {
-      builtinDirector: ctx.preferences.builtinDirector,
-    }),
-    builtinDisclosureAccepted: () => Boolean(ctx.preferences.builtinDisclosureAccepted),
+    preferredAgent: work.selectedAgent,
     agentResolution: ctx.agents.resolution(),
     permissionMode: () => ctx.preferences.agentPermissionMode,
-    redactSecrets: (value) => ctx.pluginHost.redactSecrets(value),
+    redactSecrets: ctx.redact,
     log: editor.log,
-    referenceSource: () => {
-      if (ctx.current?.editor !== editor) throw new Error('作品已关闭');
-      const view = editor.view();
-      return {
-        ...view,
-        conversationId: editor.log.state.activeConversationId,
-        ...(view.status === 'preview' && {
-          previewId: view.cardId ?? view.planId,
-          baseDurationTicks: timelineDuration(editor.domain.resolve(editor.repo.work)),
-        }),
-        analysis: ctx.current.analysis,
-        addAnnotation: (annotation) => editor.command({ type: 'add_annotation', annotation }),
-      };
-    },
+    referenceSource: () => referenceSource(ctx, work),
     skills: ctx.skills,
     policy: new AcpPolicy(directory, ctx.options.authorizedSources?.(directory), ctx.config.path),
     cachedConfigs: (agent) => ctx.agents.cachedConfigsFor(agent),
     onConfigs: (agent, options) => ctx.agents.saveConfigs(agent, options),
     pluginTools: () => ctx.pluginHost.listAgentTools(),
     ...(ctx.options.bridgeEntry ? { bridgeEntry: ctx.options.bridgeEntry } : {}),
-    tool: (name, input, signal) => {
-      if (ctx.current?.editor !== editor) throw new Error('作品已关闭');
-      return videoTool({
-        editor,
-        queue,
-        frames: ctx.options.frames ?? unavailableFrames,
-        name,
-        input,
-        request: signal,
-        services: buildVideoToolServices(ctx, ctx.current, editor),
-      });
+    tool: (name, input, signal) => executeVideoTool(ctx, work, { name, input, signal }),
+    staged: (path, selection) => {
+      if (work.disposed || ctx.closed) return;
+      editor.staged(path, selection?.clipId);
     },
-    staged: (path, selection) => editor.staged(path, selection?.clipId),
   });
 }
 
 /** 仅在启用自动预热时，先用本机缓存秒显上次模型配置，再在后台建立 ACP 会话。 */
 export function hydrateAndWarmup(ctx: WorkbenchHostContext, opened: OpenWork): void {
-  if (!ctx.options.autoConnectAgent) return;
-  if (
-    ctx.agents.selectedAgent()?.id === 'builtin' &&
-    (!ctx.agents.builtinConfig?.apiKey || !ctx.preferences.builtinDisclosureAccepted)
-  ) {
-    return;
+  if (opened.acp instanceof BuiltinDirectorHost) {
+    opened.acp.refreshConfigs();
+    if (!ctx.preferences.builtinDisclosureAccepted || !ctx.agents.builtinBundle) return;
   }
+  if (!ctx.options.autoConnectAgent) return;
   if (opened.editor.log.state.configOptions.length === 0) {
-    const target = ctx.agents.effectiveAgent();
+    const target = workAgent(ctx, opened);
     const cached = target ? ctx.agents.cachedConfigsFor(target) : undefined;
     if (cached?.length) {
       opened.editor.log.configure(cached.map((item) => ({ ...item, options: [...item.options] })));
     }
   }
-  void opened.acp.warmup();
+  void opened.acp.warmup().catch(() => {
+    /* 失败状态由导演写入会话。 */
+  });
 }
 
 /** 以当前通道偏好重建作品的 ACP 宿主（旧宿主须已关闭）；消息与待审卡保留在原编辑器。 */
@@ -199,7 +79,7 @@ export function rebuildAgentHost(
   opened: OpenWork,
   resetFailedConnection = false,
 ): void {
-  opened.acp = makeAcpHost(ctx, opened.editor, opened.queue);
+  opened.acp = makeAcpHost(ctx, opened);
   if (resetFailedConnection && opened.editor.log.state.connection.status === 'failed') {
     opened.editor.log.connect({ status: 'disconnected' });
   }
@@ -212,7 +92,7 @@ export function applyRefreshedCatalog(
   agent: PreferredAgent,
   configs: SessionConfigItem[],
 ): void {
-  const active = ctx.agents.effectiveAgent();
+  const active = ctx.current && workAgent(ctx, ctx.current);
   if (
     ctx.current &&
     active &&
@@ -237,6 +117,7 @@ export async function refreshAgentDetection(ctx: WorkbenchHostContext): Promise<
       void ctx.sequence(async () => {
         if (ctx.current !== opened) return;
         await opened.acp.close();
+        opened.selectedAgent = ctx.agents.selectedAgent();
         rebuildAgentHost(ctx, opened);
       });
     }

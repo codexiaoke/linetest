@@ -1,10 +1,10 @@
 import {
   WorkbenchSnapshotSchema,
+  BuiltinProviderSummarySchema,
   type AppConfig,
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import { timelineDuration } from '@linetest/core';
-import { summarizeBuiltinConfig } from '../agent/builtin/builtin-director.js';
 import { summarizeSpeechProfile } from '../domains/speech/index.js';
 import { summarizeAuthorizedFolders, type CourseService } from '../domains/work/index.js';
 import { defaultProjectsDirectory } from '../infra/config/projects-directory.js';
@@ -117,12 +117,26 @@ function buildWorkFields(ctx: WorkbenchHostContext, opened: OpenWork | undefined
 }
 
 function buildAgentAndSpeechFields(ctx: WorkbenchHostContext) {
-  const catalog = ctx.agents.builtinBundle?.catalog;
+  const selected = ctx.agents.builtinConfig;
+  const builtinProviders = ctx.preferences.builtinProviders.map(({ apiKey, ...fields }) =>
+    BuiltinProviderSummarySchema.parse({ ...fields, apiKeyConfigured: Boolean(apiKey) }),
+  );
+
   const plugins = ctx.pluginHost.summaries();
   return {
-    preferredAgent: ctx.agents.selectedAgent(),
-    ...(ctx.agents.builtinConfig && {
-      builtinDirector: summarizeBuiltinConfig(ctx.agents.builtinConfig, catalog),
+    preferredAgent: ctx.current ? ctx.current.selectedAgent : ctx.agents.selectedAgent(),
+    builtinProviders,
+    builtinRouting: ctx.preferences.builtinRouting,
+    webResearch: ctx.preferences.webResearch,
+    backgroundWorks: ctx.pool.summaries(),
+    ...(selected && {
+      builtinDirector: {
+        provider: selected.provider,
+        model: selected.model,
+        baseUrl: selected.baseUrl,
+        supportsImages: selected.supportsImages,
+        apiKeyConfigured: Boolean(selected.apiKey),
+      },
     }),
     ...(ctx.preferences.builtinDisclosureAccepted && { builtinDisclosureAccepted: true }),
     agentPermissionMode: ctx.preferences.agentPermissionMode,

@@ -1,57 +1,44 @@
-import { mkdirSync, statSync, rmSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
   BUILTIN_DIRECTOR,
   type BuiltinDirectorConfig,
   type AgentChannelAvailability,
-  type SessionConfigItem,
+  type BuiltinProviderAccount,
 } from '@linetest/contracts';
 import { defaultBundledAdaptersDir } from '../acp/agent-adapters.js';
-import { writeFileAtomic } from '../../infra/atomic-fs.js';
 import {
   builtinModel,
   readBuiltinCatalog,
   type BuiltinCatalog,
 } from './builtin-provider-catalog.js';
 
-/** 仅从宿主随包位置定位适配器与 Pi，绝不在 PATH 上寻找同名程序。 */
+/* 目录和许可必须来自同一份随包 Worker，外部 Pi 适配器损坏不影响内置导演。 */
 export function builtinFiles(adaptersDir: string | null | undefined = defaultBundledAdaptersDir()) {
   if (!adaptersDir) return;
-  const adapter = join(adaptersDir, 'pi-acp.mjs');
-  const cli = join(
-    dirname(adaptersDir),
-    'builtin-agent/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js',
-  );
-  const redaction = join(dirname(adaptersDir), 'builtin-agent/protect-history.ts');
-  const probe = join(dirname(redaction), 'connection-probe.mjs');
-  const catalog = readBuiltinCatalog(join(dirname(redaction), 'provider-catalog.json'));
+  const root = join(dirname(adaptersDir), 'builtin-worker');
+  const entryPath = join(root, 'worker-entry.mjs');
+  const notices = join(root, 'THIRD_PARTY_NOTICES.txt');
+  const catalog = readBuiltinCatalog(join(root, 'provider-catalog.json'));
   if (
     catalog &&
-    statSync(probe, { throwIfNoEntry: false })?.isFile() &&
-    statSync(redaction, { throwIfNoEntry: false })?.isFile() &&
-    statSync(adapter, { throwIfNoEntry: false })?.isFile() &&
-    statSync(cli, { throwIfNoEntry: false })?.isFile()
+    [entryPath, notices].every((path) => statSync(path, { throwIfNoEntry: false })?.isFile())
   )
-    return {
-      catalog,
-      probe,
-      adapter,
-      cli,
-      redaction,
-      notices: join(dirname(redaction), 'THIRD_PARTY_NOTICES.txt'),
-    };
+    return { entryPath, catalog, notices };
 }
 
 /** 内置导演无需安装本机 CLI；模型 Key 与随包资源分别诊断。 */
 export function builtinAvailability(
   config: BuiltinDirectorConfig | undefined,
   filesPresent: boolean,
+  accounts: readonly BuiltinProviderAccount[] = [],
 ): AgentChannelAvailability {
-  const status = !filesPresent ? 'missing_bundle' : config?.apiKey ? 'ready' : 'missing_key';
+  const configured = accounts.length ? accounts.some((a) => a.enabled && a.apiKey) : config?.apiKey;
+  const status = !filesPresent ? 'missing_bundle' : configured ? 'ready' : 'missing_key';
   return {
     id: 'builtin',
     agent: BUILTIN_DIRECTOR,
-    cliCommand: 'pi',
+    cliCommand: 'worker-entry.mjs',
     cliInstalled: false,
     status,
     adapterSource: 'bundled',
@@ -101,108 +88,4 @@ export function bindBuiltinConfig(
     }
   }
   return { ...next, ...(address && { baseUrl: address }), ...(apiKey ? { apiKey } : {}) };
-}
-
-/** 向渲染进程只投影公开配置和模型能力。 */
-export function summarizeBuiltinConfig(
-  config: BuiltinDirectorConfig,
-  catalog: BuiltinCatalog | undefined,
-) {
-  return {
-    provider: config.provider,
-    model: config.model,
-    ...(config.baseUrl && { baseUrl: config.baseUrl }),
-    supportsImages: builtinModel(config, catalog).supportsImages,
-    apiKeyConfigured: Boolean(config.apiKey),
-  };
-}
-
-/** 生成当前已配置厂商在会话侧栏可切换的模型目录（仅限同一 Key 所属厂商，不跨厂商暴露）。 */
-export function builtinSessionModelConfig(
-  config: BuiltinDirectorConfig,
-  catalog: BuiltinCatalog | undefined,
-): SessionConfigItem {
-  const { provider } = builtinModel(config, catalog);
-  const catalogProvider =
-    config.provider === 'openai_compatible'
-      ? undefined
-      : catalog?.providers.find((p) => p.id === config.provider);
-  const models = catalogProvider
-    ? catalogProvider.models.map((m) => ({
-        id: provider + '/' + m.id,
-        label: m.name === m.id ? m.id : m.name,
-      }))
-    : [{ id: provider + '/' + config.model, label: config.model }];
-  return {
-    kind: 'session_config',
-    id: 'model',
-    label: '模型',
-    value: provider + '/' + config.model,
-    options: models,
-  };
-}
-
-/** 每次启动前原子生成无凭据的模型配置；适配器也有自己的 HOME，避免读取全局命令、扩展和会话索引。 */
-export function prepareBuiltinProfile(
-  directory: string,
-  config: BuiltinDirectorConfig,
-  catalog: BuiltinCatalog | undefined,
-  systemPrompt: string,
-): NodeJS.ProcessEnv {
-  if (!config.apiKey) throw new Error('未配置模型 Key，请前往「设置 → AI 导演」');
-  const home = join(directory, 'home');
-  const { provider, keyEnv, supportsImages } = builtinModel(config, catalog);
-  const modelConfig = builtinSessionModelConfig(config, catalog);
-  const env = builtinEnvironment(home, directory, keyEnv, config.apiKey);
-  mkdirSync(home, { recursive: true, mode: 0o700 });
-  writeFileAtomic(join(directory, 'SYSTEM.md'), systemPrompt);
-  const modelsFile = join(directory, 'models.json');
-  if (config.provider === 'openai_compatible')
-    writeFileAtomic(
-      modelsFile,
-      JSON.stringify({
-        providers: {
-          [provider]: {
-            api: 'openai-completions',
-            baseUrl: config.baseUrl,
-            apiKey: '$' + keyEnv,
-            authHeader: true,
-            models: [{ id: config.model, input: supportsImages ? ['text', 'image'] : ['text'] }],
-          },
-        },
-      }),
-    );
-  else rmSync(modelsFile, { force: true }); // 从自定义切回目录厂商时一并清除旧覆盖。
-  writeFileAtomic(
-    join(directory, 'settings.json'),
-    JSON.stringify({
-      defaultProvider: provider,
-      defaultModel: config.model,
-      enabledModels: modelConfig.options.map((option) => option.id),
-      enableAnalytics: false,
-      quietStartup: true,
-      enableSkillCommands: false,
-    }),
-  );
-  return env;
-}
-
-/** 私有 HOME、离线标志和唯一的凭据入口供 ACP 会话与连接探测共同使用。 */
-export function builtinEnvironment(
-  home: string,
-  directory: string,
-  keyEnv: string,
-  key: string,
-): NodeJS.ProcessEnv {
-  checkBuiltinKey(keyEnv, key);
-  return {
-    HOME: home,
-    USERPROFILE: home,
-    PI_CODING_AGENT_DIR: directory,
-    // Pi 的离线模式禁止联网刷新模型目录和版本检查。
-    PI_OFFLINE: '1',
-    PI_SKIP_VERSION_CHECK: '1',
-    LINETEST_BUILTIN_KEY_ENV: keyEnv,
-    [keyEnv]: key,
-  };
 }

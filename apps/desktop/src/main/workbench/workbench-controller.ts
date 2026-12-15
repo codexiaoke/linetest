@@ -1,23 +1,19 @@
-import { join } from 'node:path';
 import type {
-  AppConfig,
   ComposerIntakeResult,
   HtmlLayoutResponse,
   ProjectCover,
   VideoProxyIndex,
   WorkbenchSnapshot,
 } from '@linetest/contracts';
-import { AgentChannelCatalog } from '../agent/acp/agent-channel-catalog.js';
+import { disposeBackground } from './work-resources.js';
+import { createRedactor } from '../agent/builtin/engine/redaction.js';
+import { fetchProviderModels } from './handlers/builtin-provider-handlers.js';
 import { publicBuiltinCatalog } from '../agent/builtin/builtin-provider-catalog.js';
-import { DirectorSkillsLoader } from '../agent/session/skills-loader.js';
-import { GlobalAnalysisCache, type MediaStreamResolution } from '../domains/media/index.js';
-import { PluginHost } from '../domains/plugins/index.js';
+import type { MediaStreamResolution } from '../domains/media/index.js';
+import type { PluginHost } from '../domains/plugins/index.js';
 import { SpeechRecognitionService, SpeechService } from '../domains/speech/index.js';
-import { UpdateService } from '../domains/update/index.js';
-import { CourseService, ProjectCoverService } from '../domains/work/index.js';
-import { AppConfigStore } from '../infra/config/config-store.js';
-import { unavailableFrames } from '../infra/ports.js';
-import { applyRefreshedCatalog, refreshAgentDetection } from './acp-bridge.js';
+import { refreshAgentDetection } from './acp-bridge.js';
+import { createWebResearch, initAgentCatalog, initCoreServices } from './host-services.js';
 import { dispatchHostRequest } from './handlers/index.js';
 import { intakeComposerFiles, savePastedImageAsset } from './handlers/media-handlers.js';
 import { invalidateUpdateCheck } from './handlers/settings-handlers.js';
@@ -48,74 +44,6 @@ import { detachCurrentWork } from './work-lifecycle.js';
 export { PROXY_TRANSIENT_RETRY_MS } from '../domains/media/index.js';
 export type { DesktopOptions, HostOptions, WorkbenchHostControllerOptions };
 
-function initCoreServices(options: HostOptions, shutdown: AbortController, broadcast: () => void) {
-  const config = options.config ?? new AppConfigStore();
-  const loaded = config.readWithMigration();
-  const appVersion = options.appVersion ?? '0.1.0';
-  const updateService =
-    options.updateService ??
-    new UpdateService({
-      currentVersion: appVersion,
-      ...(options.updateFetch && { fetch: options.updateFetch }),
-    });
-  const skills =
-    options.skillsLoader ??
-    new DirectorSkillsLoader({
-      ...(options.builtinSkillsDir && { builtinDir: options.builtinSkillsDir }),
-      overridesDir: join(config.configDir, 'skills', 'linetest-director'),
-    });
-  const pluginHost = new PluginHost(loaded.config.plugins, options.pluginFetch);
-  return {
-    config,
-    loaded,
-    appVersion,
-    updateService,
-    skills,
-    skillsState: skills.reload(),
-    pluginHost,
-    analysisCache: new GlobalAnalysisCache(config.configDir),
-    covers: new ProjectCoverService({
-      frames: options.frames ?? unavailableFrames,
-      signal: shutdown.signal,
-    }),
-    course: new CourseService(config.path),
-    broadcast,
-  };
-}
-
-function initAgentCatalog(input: {
-  options: HostOptions;
-  configDir: string;
-  legacyConfigs: AppConfig['agentConfigCache'];
-  getPreferences: () => AppConfig;
-  getContext: () => WorkbenchHostContext;
-  shutdown: AbortSignal;
-  broadcast: () => void;
-}) {
-  const { options, configDir, legacyConfigs, getPreferences, getContext, shutdown, broadcast } =
-    input;
-  return new AgentChannelCatalog({
-    configDir,
-    legacyConfigs,
-    preferredAgent: () => getPreferences().preferredAgent,
-    selectionExplicit: () => getPreferences().agentSelectionExplicit === true,
-    builtinConfig: () => getPreferences().builtinDirector,
-    isClosed: () => getContext().closed,
-    shutdown,
-    broadcast,
-    hasOpenWork: () => Boolean(getContext().current),
-    onCatalogRefreshed: (agent, configs) => applyRefreshedCatalog(getContext(), agent, configs),
-    autoConnect: Boolean(options.autoConnectAgent),
-    ...(options.detectAgents && { detectAgents: options.detectAgents }),
-    ...(options.inspectAgentAvailability && {
-      inspectAgentAvailability: options.inspectAgentAvailability,
-    }),
-    ...(options.prepareAgentAdapter && { prepareAgentAdapter: options.prepareAgentAdapter }),
-    ...(options.agentResolution && { agentResolution: options.agentResolution }),
-    ...(options.probeAgent && { probeAgent: options.probeAgent }),
-  });
-}
-
 /** 作品与智能体切换共用生命周期队列，人工确认和工具请求能在提示挂起期间继续执行。 */
 export class WorkbenchHostController {
   // 保持受控内部句柄供单测与集成测试夹具读取当前打开作品与语音识别实例。
@@ -131,6 +59,8 @@ export class WorkbenchHostController {
     const core = initCoreServices(options, shutdown, this.broadcast);
     this.pluginHost = core.pluginHost;
     let preferences = core.loaded.config;
+    const pluginRedact = (text: string) => this.pluginHost.redactSecrets(text);
+    let redactor = createRedactor(preferences, pluginRedact);
     const speech = new SpeechService({
       config: () => preferences,
       shutdown: shutdown.signal,
@@ -155,23 +85,18 @@ export class WorkbenchHostController {
       shutdown: shutdown.signal,
       broadcast: this.broadcast,
     });
+    const { loaded, skillsState, ...services } = core;
     this.ctx = {
+      ...services,
       options,
-      config: core.config,
-      course: core.course,
-      analysisCache: core.analysisCache,
       agents,
-      appVersion: core.appVersion,
-      updateService: core.updateService,
-      skills: core.skills,
-      pluginHost: this.pluginHost,
+      webResearch: createWebResearch(options, () => preferences),
       speechRecognition: this.speechRecognition,
       speech,
-      covers: core.covers,
       shutdown,
       presetAudio: new Map(),
       layoutRequests: new Map(),
-      speechMigrationWarning: core.loaded.warning,
+      speechMigrationWarning: loaded.warning,
       get current() {
         return getController().current;
       },
@@ -181,20 +106,19 @@ export class WorkbenchHostController {
       get preferences() {
         return preferences;
       },
-      set preferences(value: AppConfig) {
-        preferences = value;
-      },
+
       updateState: { status: 'idle' },
       updateEpoch: 0,
       updateCheck: undefined,
-      skillsState: core.skillsState,
+      skillsState,
       voiceInput: undefined,
       coverRevision: 0,
       closed: false,
-      broadcast: this.broadcast,
+      redact: (value) => redactor.text(value),
       writeConfig: (next) => {
         core.config.write(next);
         preferences = next;
+        redactor = createRedactor(next, pluginRedact);
       },
       sequence: (action) => this.sequence(action),
       waitLifecycle: () => this.lifecycle,
@@ -211,6 +135,13 @@ export class WorkbenchHostController {
   readBuiltinProviderCatalog() {
     const catalog = this.ctx.agents.builtinBundle?.catalog;
     return catalog ? publicBuiltinCatalog(catalog) : null;
+  }
+
+  /** 窄桥只允许请求模型 ID，复用密钥的校验与设置页派发共用。 */
+  async fetchBuiltinProviderModels(raw: unknown) {
+    await this.ctx.waitLifecycle();
+    if (this.ctx.closed) throw new Error('工作台已关闭');
+    return fetchProviderModels(this.ctx, raw);
   }
 
   intakeComposerFiles(input?: {
@@ -327,8 +258,14 @@ export class WorkbenchHostController {
     this.pluginHost.dispose();
     return this.sequence(async () => {
       try {
-        await detachCurrentWork(this.ctx);
+        const results = await Promise.allSettled([
+          detachCurrentWork(this.ctx),
+          disposeBackground(this.ctx, this.ctx.pool.values()),
+        ]);
+        const failure = results.find((r) => r.status === 'rejected');
+        if (failure) throw failure.reason;
       } finally {
+        this.ctx.powerSave?.dispose();
         this.ctx.course.closeCourse();
         this.broadcast();
       }

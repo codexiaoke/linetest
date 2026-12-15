@@ -287,3 +287,30 @@ it('交给系统文件管理器前重新拒绝目录软链、祖先软链及文�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+it('点击后台制作完成的通知唤起主窗，并按原目录派发打开作品', async () => {
+  const initial = fixture('base');
+  const { app, windows, broadcast, notices, dispatch } = await start(true, {
+    withTray: true,
+    initial,
+  });
+  const main = [...windows.values()][0];
+  if (!main) throw new Error('缺少主窗口');
+  main.close();
+  const work = {
+    title: '后台作品',
+    workDirectory: '/synthetic/other',
+    workId: 'other',
+    pendingCardCount: 0,
+    updatedAt: '2026-12-15',
+  };
+  for (const status of ['running', 'completed'] as const)
+    broadcast({ ...initial, backgroundWorks: [{ ...work, status }] });
+  expect(notices[0]?.options.title).toContain(work.title);
+  notices[0]?.emit('click');
+  await vi.waitFor(() =>
+    expect(dispatch).toHaveBeenCalledWith({ type: 'open_work', directory: work.workDirectory }),
+  );
+  expect(main.isVisible()).toBe(true);
+  app.emit('before-quit', { preventDefault() {} });
+});

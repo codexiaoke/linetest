@@ -258,3 +258,43 @@ it('语音指令只接收工作台主帧的有效请求，在启动和退出时�
   await vi.waitFor(() => expect(didQuit).toHaveBeenCalledOnce());
   expect(cleanVoiceRecordings).toHaveBeenCalledTimes(2);
 });
+
+it('模型列表窄桥仅允许工作台主帧发送合法账号参数，拒绝包含厂商原始对象的响应', async () => {
+  const {
+    app,
+    contents,
+    handle,
+    invoke,
+    removeHandler,
+    exposeInMainWorld,
+    fetchBuiltinProviderModels,
+  } = await start(true);
+  await import('../../../preload/index.js');
+  const api = exposeInMainWorld.mock.calls[0]?.[1];
+  if (typeof api !== 'object' || !api.fetchBuiltinProviderModels) throw new Error('缺少模型列表桥');
+  const channel = 'workbench:fetch-builtin-provider-models';
+  const handler = handle.mock.calls.find(([name]) => name === channel)?.[1];
+  if (!handler) throw new Error('未注册模型列表 IPC');
+  expect(() => handler({ sender: contents, senderFrame: { ...contents.mainFrame } })).toThrow(
+    '拒绝',
+  );
+  const provider = {
+    id: 'account',
+    name: '测试',
+    provider: 'deepseek',
+    enabled: true,
+    enabledModelIds: [],
+    customModels: [],
+  };
+  const input = { provider, preserveSecret: true };
+  await expect(
+    api.fetchBuiltinProviderModels({ ...input, provider: { ...provider, id: '' } }),
+  ).rejects.toThrow();
+  expect(invoke).not.toHaveBeenCalled();
+  await expect(api.fetchBuiltinProviderModels(input)).resolves.toEqual(['model-1']);
+  expect(fetchBuiltinProviderModels).toHaveBeenCalledExactlyOnceWith(input);
+  fetchBuiltinProviderModels.mockReturnValueOnce([{ id: 'model-1', apiKey: 'synthetic' }]);
+  await expect(api.fetchBuiltinProviderModels(input)).rejects.toThrow();
+  app.emit('before-quit', { preventDefault() {} });
+  expect(removeHandler).toHaveBeenCalledWith(channel);
+});

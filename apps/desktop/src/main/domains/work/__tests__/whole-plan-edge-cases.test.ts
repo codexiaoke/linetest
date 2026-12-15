@@ -1,3 +1,4 @@
+import { referenceSource } from '../../../workbench/director-work-port.js';
 import { expect, it, vi } from 'vitest';
 import { readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -514,7 +515,7 @@ it.each([true, false])('试看语音批注必须完整落在正式作品内，�
     else await review(card, 'preview');
     const current = host['current'];
     if (!current) throw Error('作品未打开');
-    const source = current.acp['host'].referenceSource();
+    const source = referenceSource(host['ctx'], current);
     const target = {
       workId: source.work.metadata.id,
       conversationId: host.getSnapshot().session.activeConversationId,

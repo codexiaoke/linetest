@@ -1,0 +1,279 @@
+import { timelineDuration } from '@linetest/core';
+import {
+  BuiltinDirectorToolSchemas,
+  type WorkAnnotation,
+  type VideoToolName,
+} from '@linetest/contracts';
+import type { DirectorWorkPort } from '../agent/runtime/index.js';
+import { resolveTurnReferences } from '../agent/session/prompt-references.js';
+import { requestFromUser } from '../agent/session/user-requests.js';
+import { videoTool, type VideoToolServices } from '../agent/video-tools/video-tools.js';
+import {
+  listAuthorizedFolders,
+  resolveAuthorizedFile,
+  scanAuthorizedFolder,
+  type WorkEditor,
+} from '../domains/work/index.js';
+import { unavailableFrames } from '../infra/ports.js';
+import { resolveGlobalLibraryDir } from './snapshot.js';
+import type { OpenWork, WorkbenchHostContext } from './types.js';
+import { createVoiceAligner } from './voice-align.js';
+import { scheduledExport } from './work-resources.js';
+
+function summarizeMediaPlugins(ctx: WorkbenchHostContext) {
+  const all = ctx.pluginHost.summaries();
+  const pick = (item: (typeof all)[number]) => ({
+    id: item.id,
+    name: item.name,
+    kind: item.kind as 'media_source' | 'generative_media',
+    enabled: item.enabled,
+    configured: item.configured,
+    tools: [...item.tools],
+  });
+  return {
+    mediaSources: all.filter((item) => item.kind === 'media_source').map(pick),
+    generativePlugins: all.filter((item) => item.kind === 'generative_media').map(pick),
+  };
+}
+
+function resolveGenerativePluginId(
+  ctx: WorkbenchHostContext,
+  pluginId: string | undefined,
+): string {
+  const resolvedId =
+    pluginId ??
+    ctx.pluginHost
+      .summaries()
+      .find((item) => item.kind === 'generative_media' && item.enabled && item.configured)?.id;
+  if (!resolvedId) {
+    throw new Error(
+      '还没有接入图片生成服务，请用户在「设置 → 扩展能力」里启用并配置图片生成插件。',
+    );
+  }
+  return resolvedId;
+}
+
+function buildVideoToolServices(
+  ctx: WorkbenchHostContext,
+  current: OpenWork,
+  editor: WorkEditor,
+  conversationId?: string,
+): VideoToolServices {
+  const exportWork = scheduledExport(ctx, current);
+  const ffmpegPath = ctx.preferences.ffmpegPath ?? null;
+  return {
+    analysis: current.analysis,
+    requestFromUser: (reqInput) =>
+      requestFromUser(current, ctx.speechRecognition.summary(), reqInput, {
+        redact: ctx.redact,
+        conversationId,
+      }),
+    alignLocalVoice: createVoiceAligner(ctx, editor.repo.work, 'director'),
+    mediaSession: current.mediaSession,
+    ffmpegPath: ffmpegPath ?? undefined,
+    skills: ctx.skills,
+    speechProfiles: () => ctx.speech.acpProfiles(),
+    mediaPlugins: () => summarizeMediaPlugins(ctx),
+    authorizedFolders: () =>
+      listAuthorizedFolders(editor.repo.directory, resolveGlobalLibraryDir(ctx.preferences)).map(
+        (folder) => scanAuthorizedFolder(folder),
+      ),
+    resolveAuthorizedFile: (folderId, relativePath) =>
+      resolveAuthorizedFile(
+        editor.repo.directory,
+        folderId,
+        relativePath,
+        resolveGlobalLibraryDir(ctx.preferences),
+      ),
+    fetchPluginMedia: (pluginId, itemId, jobSignal) =>
+      ctx.pluginHost.fetchMedia(
+        pluginId,
+        itemId,
+        AbortSignal.any([jobSignal, current.media.signal]),
+      ),
+    generatePluginImage: (pluginId, prompt, jobSignal) =>
+      ctx.pluginHost.generateMedia(
+        resolveGenerativePluginId(ctx, pluginId),
+        prompt,
+        AbortSignal.any([jobSignal, current.media.signal]),
+      ),
+    onMediaIngested: () => {
+      current.mediaSession.reconcileVideoProxies(true, true);
+    },
+    speechEngine: () => ctx.speech.engineSummary(),
+    narrationOptions: (narrationInput, jobSignal) =>
+      ctx.speech.narrationOptions(
+        narrationInput,
+        AbortSignal.any([jobSignal, current.media.signal]),
+      ),
+    defaultExportPreset: () => ctx.preferences.defaultExportPreset,
+    saveExportSnapshot: (label) => {
+      current.snapshots.unshift(editor.repo.saveSnapshot(label));
+      ctx.broadcast();
+    },
+    ...(exportWork && {
+      exportWork: (targetWork, workDirectory, preset, extraOptions) =>
+        exportWork(targetWork, workDirectory, preset, {
+          ffmpegPath,
+          ...extraOptions,
+        }),
+    }),
+  };
+}
+
+function assertLive(ctx: WorkbenchHostContext, work: OpenWork) {
+  if (ctx.closed || work.disposed) throw new Error('作品已关闭');
+}
+
+/** 切换后不借用另一条对话的试看投影或分析缓存。 */
+export function referenceSource(
+  ctx: WorkbenchHostContext,
+  work: OpenWork,
+  id = work.editor.log.state.activeConversationId,
+) {
+  assertLive(ctx, work);
+  const { editor, analysis } = work;
+  const view =
+    id === editor.log.state.activeConversationId
+      ? editor.view()
+      : {
+          status: 'base' as const,
+          work: editor.repo.work,
+          timeline: editor.domain.resolve(editor.repo.work),
+        };
+  return {
+    ...view,
+    conversationId: id,
+    analysis,
+    redactionKey: ctx.redact,
+    ...(view.status === 'preview' && {
+      previewId: view.cardId ?? view.planId,
+      baseDurationTicks: timelineDuration(editor.domain.resolve(editor.repo.work)),
+    }),
+    addAnnotation: (annotation: WorkAnnotation) =>
+      editor.command({ type: 'add_annotation', annotation }),
+  };
+}
+
+/** 修改卡流程同步读取 log.state 并调用 log.add。只替换这两个入口，不切换界面；
+ * 异步制卡恢复时仍由同一编辑器管理撤销栈、版本和写锁，后台消息从 SQLite 读取。 */
+function conversationEditor(editor: WorkEditor, id: string) {
+  const { log, repo } = editor;
+  const add: typeof log.add = (role, item, persist) =>
+    log.addToConversation(id, role, item, persist);
+  const scopedLog = new Proxy(log, {
+    get(target, key, receiver) {
+      if (key === 'add') return add;
+      if (key === 'state' && target.state.activeConversationId !== id) {
+        if (!target.state.conversations.some((c) => c.id === id)) throw new Error('请求对话已删除');
+        return { ...target.state, activeConversationId: id, messages: repo.index.messages(id) };
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  return new Proxy(editor, {
+    get(target, key, receiver) {
+      if (key === 'log') return scopedLog;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+}
+
+export function executeVideoTool(
+  ctx: WorkbenchHostContext,
+  work: OpenWork,
+  call: { name: VideoToolName; input: unknown; signal: AbortSignal; conversationId?: string },
+) {
+  assertLive(ctx, work);
+  const { name, input, signal, conversationId } = call;
+  const editor = conversationId ? conversationEditor(work.editor, conversationId) : work.editor;
+  const request = AbortSignal.any([signal, work.media.signal]);
+  const run = () =>
+    videoTool({
+      editor,
+      queue: work.queue,
+      frames: ctx.options.frames ?? unavailableFrames,
+      name,
+      input,
+      request,
+      services: buildVideoToolServices(ctx, work, editor, conversationId),
+    });
+  if (name !== 'preview' && name !== 'inspect_asset') return run();
+  return ctx.scheduler.run(
+    name === 'preview' ? 'offscreen' : 'analysis',
+    ctx.pool.get(work.workDirectory) ? 'background' : 'foreground',
+    request,
+    run,
+  );
+}
+
+/** 只记录稳定的正式作品状态，不混入播放头、时钟、媒体路径或聊天正文。 */
+function workDigest({ repo }: WorkEditor) {
+  const { aspectRatio, tracks } = repo.work;
+  return JSON.stringify({
+    aspectRatio,
+    tracks: tracks.map(({ id, title, clips }) => ({
+      id,
+      title,
+      clips: clips.map(({ id, title }) => ({ id, title })),
+    })),
+    locks: tracks.flatMap((track) =>
+      track.clips
+        .filter((c) => c.locks.locked || c.locks.elementIds.length)
+        .map((c) => ({ clipId: c.id, ...c.locks })),
+    ),
+    cards: repo.index.pendingCards().map(({ cardId, status }) => ({ cardId, status })),
+  });
+}
+
+/** 仅暴露已启用且无需另行授权的插件工具，与外部 ACP 工具桥保持相同权限边界。 */
+export function directorWorkPort(ctx: WorkbenchHostContext, work: OpenWork): DirectorWorkPort {
+  const { editor } = work;
+  const {
+    log,
+    repo: { index },
+  } = editor;
+  const plugins = () =>
+    ctx.pluginHost.listAgentTools().filter((tool) => !tool.requiresConfirmation);
+  return {
+    workDirectory: work.workDirectory,
+    log,
+    skills: ctx.skills,
+    getActiveConversationId: () => log.state.activeConversationId,
+    getPermissionMode: () => ctx.preferences.agentPermissionMode,
+    getWebResearchConfig: () => ctx.preferences.webResearch,
+    isDisclosureAccepted: () => Boolean(ctx.preferences.builtinDisclosureAccepted),
+    getWorkStateDigest: () => workDigest(editor),
+    readTranscript: (id) => index.getAgentTranscript(id),
+    saveTranscript: (record) => index.saveAgentTranscript(record),
+    deleteTranscript: (id) => index.deleteAgentTranscript(id),
+    resolveTurnReferences: (refs, text, target, id) =>
+      resolveTurnReferences(referenceSource(ctx, work, id), refs, text, target),
+    executeVideoTool: async (name, input, signal, conversationId) => {
+      const result = await executeVideoTool(ctx, work, { name, input, signal, conversationId });
+      if (conversationId !== log.state.activeConversationId)
+        ctx.pool.refresh(work, undefined, true);
+      return result;
+    },
+    executeWebTool: (name, input, signal) => {
+      assertLive(ctx, work);
+      return name === 'web_search'
+        ? ctx.webResearch.search(BuiltinDirectorToolSchemas.web_search.input.parse(input), signal)
+        : ctx.webResearch.fetch(BuiltinDirectorToolSchemas.web_fetch.input.parse(input), signal);
+    },
+    listPluginTools: plugins,
+    executePluginTool: async (name, input, signal) => {
+      assertLive(ctx, work);
+      const tool = plugins().find((t) => t.name === name);
+      if (!tool) throw new Error('插件工具未启用');
+      return tool.invoke(input, { signal });
+    },
+    hasPendingBlockingClarification: (id) =>
+      index
+        .messages(id)
+        .some((m) =>
+          m.items.some((item) => item.kind === 'clarification' && item.status === 'pending'),
+        ),
+    redactExtraSecrets: (text) => ctx.pluginHost.redactSecrets(text),
+  };
+}

@@ -64,8 +64,7 @@ async function evaluateHtmlLayout(
   query: { clipId: string; takeId: string; frameIndex: number },
   signal: AbortSignal,
 ): Promise<HtmlLayoutResponse | null> {
-  const measureHtml = ctx.options.frames?.measureHtml;
-  if (!measureHtml) return null;
+  if (!ctx.options.frames?.measureHtml) return null;
   const { editor } = current;
   const { work, timeline } = editor.view();
   const resolved = resolveHtmlTakeSource(editor, work, query);
@@ -88,7 +87,7 @@ async function evaluateHtmlLayout(
   );
   const probe = frame.layers[0]?.htmlProbe;
   if (!probe?.required) return null;
-  const layout = await measureHtml(resolved.source, view, probe, signal);
+  const layout = await ctx.options.frames.measureHtml(resolved.source, view, probe, signal);
   if (!layout || signal.aborted || current !== ctx.current || editor.view().work !== work) {
     return null;
   }

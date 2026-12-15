@@ -1,3 +1,4 @@
+import { scheduledExport } from '../work-resources.js';
 import { lstatSync } from 'node:fs';
 import { exportSubtitles } from '../../domains/export/index.js';
 import { EXPORT_STALL_TIMEOUT_MS } from '../../infra/job-queue.js';
@@ -12,7 +13,7 @@ function handleStartExport(
   current: OpenWork,
   req: StartExportReq,
 ): void {
-  const run = ctx.options.exportWork;
+  const run = scheduledExport(ctx, current);
   if (!run) throw new Error('导出编码器尚未接通');
   const { editor, queue } = current;
   const repo = editor.repo;

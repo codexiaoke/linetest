@@ -18,7 +18,7 @@ import { videoTool, type VideoToolServices } from '../video-tools/video-tools.js
 import { WorkEditor } from '../../domains/work/editor/work-editor.js';
 import { WorkRepository } from '../../domains/work/storage/work-repository.js';
 import { WorkbenchHostController } from '../../workbench/workbench-controller.js';
-import { preparePiSession } from '../builtin/pi-session.js';
+import { preparePiSession } from '../acp/acp-launch-setup.js';
 import { withNarrationDrafts } from '../../domains/speech/tts/tts-service.js';
 
 function pcmWav(seconds: number, sampleRate = 44_100): Uint8Array {

@@ -19,6 +19,7 @@ function buildIpcHandlers(
   config: AppConfigStore,
 ): ReadonlyArray<readonly [string, (...args: unknown[]) => unknown]> {
   return [
+    ['workbench:fetch-builtin-provider-models', (raw) => host.fetchBuiltinProviderModels(raw)],
     ['workbench:builtin-provider-catalog', () => host.readBuiltinProviderCatalog()],
     ['workbench:snapshot', () => host.getSnapshot()],
     ['workbench:asset', (raw) => host.readAsset(raw)],

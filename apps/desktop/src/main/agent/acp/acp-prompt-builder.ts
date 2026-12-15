@@ -7,35 +7,10 @@ import {
   type PromptAttachment,
   type PromptReference,
 } from '@linetest/contracts';
-import { redactBuiltinText } from '../builtin/builtin-director-redaction.js';
+import { redactBuiltinText, type TextRedaction } from '../builtin/engine/redaction.js';
 import { resolveTurnReferences } from '../session/prompt-references.js';
 import { builtInDirectorSkills } from '../session/skills-loader.js';
 import type { AcpHostOptions, AcpPromptOptions } from './acp-stream-utils.js';
-
-const ALLOWED_BUILTIN_SLASH_COMMANDS = new Set([
-  'compact',
-  'autocompact',
-  'session',
-  'steering',
-  'follow-up',
-  'name',
-]);
-
-/** 内置导演发送前校验配置、数据说明与受限斜杠命令，并对正文做密钥脱敏。 */
-export function prepareBuiltinPromptText(host: AcpHostOptions, text: string): string {
-  if (host.preferredAgent?.id !== 'builtin') return text;
-  if (!host.builtinDirector?.apiKey) {
-    throw new Error('未配置模型 Key，请前往「设置 → AI 导演」');
-  }
-  if (!host.builtinDisclosureAccepted?.()) {
-    throw new Error('请先确认内置导演的数据发送说明');
-  }
-  const command = /^\s*\/([\w:-]+)(?:\s|$)/u.exec(text)?.[1];
-  if (command && !ALLOWED_BUILTIN_SLASH_COMMANDS.has(command)) {
-    throw new Error('内置导演不支持此斜杠命令，请直接描述剪辑需求');
-  }
-  return redactBuiltinText(text, host.builtinDirector.apiKey);
-}
 
 function appendGuideAndModeHints(
   host: AcpHostOptions,
@@ -44,7 +19,7 @@ function appendGuideAndModeHints(
 ): AgentPermissionMode {
   const mode = host.permissionMode?.() ?? 'approval_required';
   const skillsLoader = host.skills ?? builtInDirectorSkills();
-  if (!state.primedGuide && host.preferredAgent?.id !== 'builtin') {
+  if (!state.primedGuide) {
     // 新会话首轮附带精简的 Linetest 导演操作引导，后续轮次不再重复发送；聊天记录仅保留用户原文。
     prompt.push({ type: 'text', text: skillsLoader.prompt('first-turn') });
   }
@@ -122,7 +97,7 @@ function appendSkillBlocks(
   host: AcpHostOptions,
   prompt: ContentBlock[],
   skills: readonly string[] | undefined,
-  builtinKey: string | undefined,
+  redact: TextRedaction | undefined,
 ): ChatSkillTag[] {
   if (!skills?.length) return [];
   const hostSkills = host.skills;
@@ -137,7 +112,7 @@ function appendSkillBlocks(
       type: 'text',
       text: redactBuiltinText(
         '【用户指定技能】本轮请优先遵循以下技能规范：\n\n' + blocks.join('\n\n'),
-        builtinKey,
+        redact,
       ),
     });
   }
@@ -148,7 +123,7 @@ function appendAttachmentBlocks(
   prompt: ContentBlock[],
   attachments: readonly PromptAttachment[] | undefined,
   canReceiveImages: boolean,
-  builtinKey: string | undefined,
+  redact: TextRedaction | undefined,
 ): ChatAttachmentTag[] {
   if (!attachments?.length) return [];
   const attachmentTags: ChatAttachmentTag[] = [];
@@ -175,7 +150,7 @@ function appendAttachmentBlocks(
     });
     prompt.push({
       type: 'text',
-      text: redactBuiltinText(`【参考文稿：${att.name}】\n${att.text}`, builtinKey),
+      text: redactBuiltinText(`【参考文稿：${att.name}】\n${att.text}`, redact),
     });
   }
   return attachmentTags;
@@ -186,7 +161,7 @@ export interface BuildTurnPromptInput {
   readonly text: string;
   readonly options: AcpPromptOptions;
   readonly canReceiveImages: boolean;
-  readonly builtinKey: string | undefined;
+  readonly redact: TextRedaction | undefined;
   readonly primedGuide: boolean;
   readonly lastInformedPermissionMode?: AgentPermissionMode | undefined;
 }
@@ -201,7 +176,7 @@ export interface BuiltTurnPrompt {
 
 /** 组装单轮发送给 ACP 智能体的完整多模态提示块，同时产出聊天记录所需标签与脱敏引用。 */
 export function buildTurnPrompt(input: BuildTurnPromptInput): BuiltTurnPrompt {
-  const { host, text, options, canReceiveImages, builtinKey } = input;
+  const { host, text, options, canReceiveImages, redact } = input;
   const prompt: ContentBlock[] = [{ type: 'text', text }];
   const permissionMode = appendGuideAndModeHints(host, prompt, {
     primedGuide: input.primedGuide,
@@ -212,7 +187,7 @@ export function buildTurnPrompt(input: BuildTurnPromptInput): BuiltTurnPrompt {
   const resolved =
     options.references?.length || options.voiceNote
       ? resolveTurnReferences(
-          { ...host.referenceSource(), redactionKey: builtinKey },
+          { ...host.referenceSource(), redactionKey: redact },
           options.references ?? [],
           text,
           options.voiceNote,
@@ -220,12 +195,12 @@ export function buildTurnPrompt(input: BuildTurnPromptInput): BuiltTurnPrompt {
       : undefined;
   if (resolved?.text) prompt.push({ type: 'text', text: resolved.text });
 
-  const skillTags = appendSkillBlocks(host, prompt, options.skills, builtinKey);
+  const skillTags = appendSkillBlocks(host, prompt, options.skills, redact);
   const attachmentTags = appendAttachmentBlocks(
     prompt,
     options.attachments,
     canReceiveImages,
-    builtinKey,
+    redact,
   );
   return {
     prompt,
@@ -252,7 +227,7 @@ export interface ManagedPromptTurnDeps {
   readonly lifetime: AbortSignal;
   readonly ensureConnected: () => Promise<{ connection: ClientConnection; sessionId: string }>;
   readonly canReceiveImages: () => boolean;
-  readonly builtinKey: () => string | undefined;
+  readonly redact: TextRedaction | undefined;
   readonly primedGuide: () => boolean;
   readonly lastPermissionMode: () => AgentPermissionMode | undefined;
   readonly setPermissionMode: (mode: AgentPermissionMode) => void;
@@ -275,7 +250,7 @@ export async function runManagedPromptTurn(deps: ManagedPromptTurnDeps): Promise
       text: deps.text,
       options: deps.options,
       canReceiveImages: deps.canReceiveImages(),
-      builtinKey: deps.builtinKey(),
+      redact: deps.redact,
       primedGuide: deps.primedGuide(),
       lastInformedPermissionMode: deps.lastPermissionMode(),
     });

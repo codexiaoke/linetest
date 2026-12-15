@@ -4,10 +4,11 @@ import {
   BUILTIN_DIRECTOR,
   agentCacheKey,
   type AgentChannelAvailability,
-  type BuiltinDirectorConfig,
+  type AppConfig,
   type PreferredAgent,
   type SessionConfigItem,
 } from '@linetest/contracts';
+import { ProviderRegistry } from '../builtin/engine/provider-registry.js';
 import { prepareManagedAgentAdapter } from './agent-adapters.js';
 import {
   AgentCacheStore,
@@ -15,11 +16,7 @@ import {
   type AgentCatalogCache,
 } from './agent-cache-store.js';
 import { probeAgentConfigs } from './agent-catalog-probe.js';
-import {
-  builtinAvailability,
-  builtinFiles,
-  builtinSessionModelConfig,
-} from '../builtin/builtin-director.js';
+import { builtinAvailability, builtinFiles } from '../builtin/builtin-director.js';
 import {
   agentSearchDirs,
   resolveExecutable,
@@ -33,7 +30,7 @@ export interface AgentChannelCatalogOptions {
   /** 创作者显式选中的通道；未选中时取本机探测到的第一个通道。 */
   preferredAgent: () => PreferredAgent | null;
   selectionExplicit: () => boolean;
-  builtinConfig: () => BuiltinDirectorConfig | undefined;
+  preferences: () => AppConfig;
   isClosed: () => boolean;
   shutdown: AbortSignal;
   broadcast: () => void;
@@ -112,14 +109,17 @@ export class AgentChannelCatalog {
   get detectedAgents(): readonly PreferredAgent[] {
     return this.detected;
   }
-  /** 内置通道的模型目录直接从已配置厂商的随包目录派生，与已缓存的思考深度合并后供侧栏 0ms 展示。 */
+  /** 侧栏和连接都使用同一模型池，旧 ACP 缓存不能覆盖当前路由。 */
   private builtinConfigs(): SessionConfigItem[] | undefined {
-    const config = this.builtinConfig;
-    if (!config) return undefined;
-    const model = builtinSessionModelConfig(config, this.bundle?.catalog);
-    const cached = this.cache.configs[agentCacheKey(BUILTIN_DIRECTOR)] ?? [];
-    const thought = cached.filter((item) => item.id === 'thought_level');
-    return [model, ...thought];
+    const options = this.builtinRegistry.configs();
+    return options.length ? options : undefined;
+  }
+  private registry?: { settings: AppConfig; registry: ProviderRegistry };
+  get builtinRegistry() {
+    const settings = this.options.preferences();
+    if (this.registry?.settings !== settings)
+      this.registry = { settings, registry: new ProviderRegistry(settings, this.bundle?.catalog) };
+    return this.registry.registry;
   }
   get configs(): AgentCatalogCache['configs'] {
     const builtinKey = agentCacheKey(BUILTIN_DIRECTOR);
@@ -155,15 +155,18 @@ export class AgentChannelCatalog {
   get builtinBundle() {
     return this.bundle;
   }
-  /** 上一版的预设或已下架模型不能用于预热、快照或复用凭据。 */
+  /** 仅为旧设置页投影有效的默认账号。过期的迁移记录不能用于复用凭据。 */
   get builtinConfig() {
-    const config = this.options.builtinConfig();
-    if (config?.provider === 'openai_compatible') return config;
-    const provider = this.bundle?.catalog.providers.find((p) => p.id === config?.provider);
-    return provider?.models.some((m) => m.id === config?.model) ? config : undefined;
+    const registry = this.builtinRegistry;
+    if (!registry.hasModels) return;
+    const { config, supportsImages } = registry.main;
+    const { provider, model, baseUrl, apiKey } = config;
+    return { provider, model, baseUrl, apiKey, supportsImages };
   }
   availabilitySnapshot(): AgentChannelAvailability[] {
-    const builtin = builtinAvailability(this.builtinConfig, Boolean(this.bundle));
+    const { builtinProviders, builtinDirector } = this.options.preferences();
+    const accounts = builtinDirector && !this.builtinConfig ? [] : builtinProviders;
+    const builtin = builtinAvailability(this.builtinConfig, Boolean(this.bundle), accounts);
     return [builtin, ...this.availability].map((item) => {
       const prepareError = this.prepareErrors.get(item.id);
       return {
@@ -188,6 +191,7 @@ export class AgentChannelCatalog {
       return undefined;
     }
     this.bundle = builtinFiles(this.resolution().bundledAdaptersDir);
+    delete this.registry;
     this.detected = found;
     this.detectionComplete = true;
     this.writeCache({ ...this.cache, detectedAgents: [...found] });

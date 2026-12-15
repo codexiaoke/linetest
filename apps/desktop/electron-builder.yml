@@ -4,9 +4,9 @@ directories:
   buildResources: build
   output: dist
 files:
-  - out/**/*
-  - '!out/builtin-agent/**/*'
-  - '!out/builtin-worker/**/*'
+  - out/main/**/*
+  - out/preload/**/*
+  - out/renderer/**/*
 extraResources:
   - from: ../../LICENSE
     to: LICENSE.linetest.txt
@@ -17,10 +17,8 @@ extraResources:
     to: skills/linetest-director
   - from: out/acp-adapters
     to: acp-adapters
-  # 从父目录匹配，避免 electron-builder 丢弃复制源根部的 node_modules。
-  - from: out
-    to: .
-    filter: ['builtin-agent/**/*', 'builtin-worker/**/*']
+  - from: out/builtin-worker
+    to: builtin-worker
 mac:
   icon: build/icon.icns
   target: [dmg, zip, dir]

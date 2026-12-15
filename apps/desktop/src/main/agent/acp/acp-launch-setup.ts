@@ -1,18 +1,19 @@
+import { mkdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { z } from 'zod';
+import { writeFileAtomic } from '../../infra/atomic-fs.js';
 import { basename, dirname, join } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { ndJsonStream, type ClientConnection, type McpServerStdio } from '@agentclientprotocol/sdk';
-import type { VideoToolName } from '@linetest/contracts';
+import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
 import type { AgentToolDefinition } from '@linetest/plugin-sdk';
-import { builtinFiles } from '../builtin/builtin-director.js';
-import type { BuiltinCatalog } from '../builtin/builtin-provider-catalog.js';
-import { preparePiSession, type PiBuiltinRuntime } from '../builtin/pi-session.js';
-import { builtInDirectorSkills } from '../session/skills-loader.js';
 import { LINETEST_MCP_SERVER, type AcpHostOptions } from './acp-stream-utils.js';
 import { isCodexAgent } from './agent-channel-catalog.js';
 import {
   electronNodeExecutable,
   launchAgent,
+  resolveExecutable,
   resolveClaudeCli,
   resolveCodexCli,
   terminateAgent,
@@ -36,21 +37,84 @@ export function buildMcpServerConfig(
   };
 }
 
-function buildBuiltinRuntime(host: AcpHostOptions): {
-  runtime: PiBuiltinRuntime;
-  catalog: BuiltinCatalog;
-} {
-  const files = builtinFiles(host.agentResolution?.bundledAdaptersDir);
-  const config = host.builtinDirector;
-  if (!files || !config || !host.configDir) throw new Error('内置导演配置不完整');
+function disabledGlobalServers() {
+  // Pi 会在启动时连接全局 MCP。仅取名称生成本次禁用项，不复制用户的命令、环境或凭据。
+  const dir = process.env.PI_CODING_AGENT_DIR || join(homedir(), '.pi', 'agent');
+  try {
+    const raw = readFileSync(join(dir, 'mcp.json'), 'utf8').replace(/^\uFEFF/, '');
+    const { mcpServers } = z
+      .object({ mcpServers: z.record(z.string(), z.unknown()).optional() })
+      .parse(JSON.parse(raw));
+    return Object.fromEntries(
+      Object.keys(mcpServers ?? {}).map((name) => [name, { enabled: false }]),
+    );
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return {};
+    throw new Error('无法读取 Pi 的全局 MCP 配置', { cause: error });
+  }
+}
+
+export interface PreparePiSessionOptions {
+  extraToolNames?: readonly string[] | undefined;
+}
+
+/** Pi 忽略 session/new 的 MCP 清单。只信任宿主创建的空目录，与用户作品和其中的扩展彻底隔离。 */
+export function preparePiSession(
+  directory: string,
+  dirs: string[],
+  bridge: McpServerStdio,
+  options: PreparePiSessionOptions = {},
+) {
+  const { extraToolNames = [] } = options;
+  const pi = resolveExecutable('pi', dirs);
+  if (!pi) throw new Error('未找到 Pi 可执行文件');
+  mkdirSync(join(directory, '.pi'), { mode: 0o700 });
+  writeFileAtomic(
+    join(directory, '.pi', 'mcp.json'),
+    JSON.stringify({
+      autoEnableCodemode: false,
+      mcpServers: {
+        ...disabledGlobalServers(),
+        linetest: {
+          command: bridge.command,
+          args: bridge.args,
+          exposure: 'direct',
+          env: Object.fromEntries(bridge.env.map(({ name, value }) => [name, value])),
+        },
+      },
+    }),
+  );
+  // --no-extensions 也会关闭内置 MCP。只重新加载 builtin:mcp，并限定模型的完整工具清单（含启用的插件工具）。
+  const tools = [...new Set([...Object.keys(VideoToolSchemas), ...extraToolNames])]
+    .map((name) => 'mcp__linetest__' + name)
+    .join(',');
+  const argv = [
+    pi.command,
+    ...pi.prefix,
+    '--approve',
+    '--no-builtin-tools',
+    '--no-extensions',
+    '-e',
+    'builtin:mcp',
+    '--tools',
+    tools,
+  ];
+  const windows = process.platform === 'win32';
+  const name = 'pi';
+  const wrapper = join(directory, windows ? name + '.cmd' : name);
+  const quote = (arg: string) =>
+    windows ? '"' + arg.replaceAll('%', '%%') + '"' : "'" + arg.replaceAll("'", "'\\''") + "'";
+  const command = argv.map(quote).join(' ');
+  writeFileAtomic(
+    wrapper,
+    windows
+      ? '@echo off\r\nsetlocal DisableDelayedExpansion\r\n' + command + ' %*\r\n'
+      : '#!/bin/sh\nexec ' + command + ' "$@"\n',
+    { mode: 0o700 },
+  );
   return {
-    catalog: files.catalog,
-    runtime: {
-      ...files,
-      config,
-      systemPrompt: (host.skills ?? builtInDirectorSkills()).prompt('system'),
-      directory: join(host.configDir, 'agents', 'builtin'),
-    },
+    PI_ACP_PI_COMMAND: wrapper,
+    ...(pi.prefix.length ? { ELECTRON_RUN_AS_NODE: '1' } : {}),
   };
 }
 
@@ -59,10 +123,9 @@ export interface AgentLaunchSetup {
   readonly env: NodeJS.ProcessEnv;
   readonly isPi: boolean;
   readonly isCodex: boolean;
-  readonly builtinCatalog?: BuiltinCatalog | undefined;
 }
 
-/** 按目标智能体类型准备隔离工作目录与受控环境变量（Pi / 内置导演 / Codex / Claude）。 */
+/** 按目标智能体类型准备隔离工作目录与受控环境变量（Pi / Codex / Claude）。 */
 export function prepareAgentLaunchSetup(input: {
   host: AcpHostOptions;
   agent: ResolvedAgentProcess;
@@ -72,7 +135,7 @@ export function prepareAgentLaunchSetup(input: {
   pluginTools: readonly AgentToolDefinition[];
 }): AgentLaunchSetup {
   const { host, agent, dirs, bridge, mcp, pluginTools } = input;
-  const builtin = host.preferredAgent?.id === 'builtin';
+
   const fileBase = basename(agent.file);
   const isPi = agent.id === 'pi' || /^pi-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(fileBase);
   const isCodex = isCodexAgent(agent.id, agent.file);
@@ -80,12 +143,10 @@ export function prepareAgentLaunchSetup(input: {
     agent.id === 'claude' || /^claude-agent-acp(?:\.(?:exe|cmd|[cm]?js))?$/i.test(fileBase);
   const cwd = isPi ? bridge.directory : host.directory;
   if (isPi) {
-    const builtinRuntime = builtin ? buildBuiltinRuntime(host) : undefined;
     const env = preparePiSession(cwd, dirs, mcp, {
       extraToolNames: pluginTools.map((t) => t.name),
-      builtin: builtinRuntime?.runtime,
     });
-    return { cwd, env, isPi, isCodex, builtinCatalog: builtinRuntime?.catalog };
+    return { cwd, env, isPi, isCodex };
   }
   const codexCli =
     isCodex && !process.env.CODEX_PATH ? resolveCodexCli(dirs, dirname(agent.file)) : undefined;

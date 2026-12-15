@@ -1,0 +1,137 @@
+import { MacCaptureHost, nativeCaptureRunner } from '../domains/capture/index.js';
+import {
+  AssetAnalysisService,
+  WorkMediaSession,
+  type WorkMediaSessionDeps,
+} from '../domains/media/index.js';
+import { withNarrationDrafts } from '../domains/speech/index.js';
+import { SessionLog, WorkEditor, WorkRepository } from '../domains/work/index.js';
+import { JobQueue } from '../infra/job-queue.js';
+import { coreDomain } from '../infra/ports.js';
+import { makeAcpHost } from './acp-bridge.js';
+import { notifyWork } from './work-resources.js';
+import type { OpenWork, WorkbenchHostContext } from './types.js';
+
+function buildMediaSessionDeps(ctx: WorkbenchHostContext): WorkMediaSessionDeps {
+  return {
+    ...(ctx.options.ensureVideoProxy && { ensureVideoProxy: ctx.options.ensureVideoProxy }),
+    ...(ctx.options.readReadyVideoProxy && {
+      readReadyVideoProxy: ctx.options.readReadyVideoProxy,
+    }),
+    ...(ctx.options.hashFileHandle && { hashFileHandle: ctx.options.hashFileHandle }),
+    ...(ctx.options.hashProxyFileHandle && {
+      hashProxyFileHandle: ctx.options.hashProxyFileHandle,
+    }),
+    ...(ctx.options.openProxyFileForRead && {
+      openProxyFileForRead: ctx.options.openProxyFileForRead,
+    }),
+  };
+}
+
+function buildWorkEditor(
+  ctx: WorkbenchHostContext,
+  repo: WorkRepository,
+  onEditorChanged: () => void,
+): WorkEditor {
+  const domain = ctx.options.domain ?? coreDomain;
+  const makeEditor =
+    ctx.options.createWorkEditor ??
+    ((...args: ConstructorParameters<typeof WorkEditor>) => new WorkEditor(...args));
+  return makeEditor({
+    repo,
+    log: new SessionLog(repo.index, onEditorChanged),
+    domain: withNarrationDrafts(domain, repo.directory),
+    changed: onEditorChanged,
+    shouldAutoAccept: () => ctx.preferences.agentPermissionMode !== 'approval_required',
+    speechProfile: (profileId) =>
+      ctx.speech.narrationOptions({ profileId }, ctx.shutdown.signal).options.profile,
+  });
+}
+
+export function recordRecentWork(ctx: WorkbenchHostContext, repo: WorkRepository): void {
+  ctx.writeConfig({
+    ...ctx.preferences,
+    // 最近作品不设条数上限，按路径去重并置顶，欢迎页自行分页展示。
+    recentWorks: [
+      {
+        path: repo.directory,
+        title: repo.work.metadata.title,
+        aspectRatio: repo.work.aspectRatio,
+        updatedAt: new Date().toISOString(),
+      },
+      ...ctx.preferences.recentWorks.filter((r) => r.path !== repo.directory),
+    ],
+  });
+}
+
+export function assembleOpenWork(ctx: WorkbenchHostContext, repo: WorkRepository): OpenWork {
+  let work: OpenWork | undefined = undefined;
+  const createdEditor = buildWorkEditor(ctx, repo, () => {
+    if (!work || work.disposed || ctx.closed) return;
+    work.mediaSession.reconcileVideoProxies(false);
+    work.analysis.reconcile(repo.work.assets);
+    notifyWork(ctx, work);
+  });
+  const queue = new JobQueue();
+  queue.subscribe((job) => {
+    repo.index.saveJob(job);
+    if (work) notifyWork(ctx, work, job);
+  });
+  let acp: OpenWork['acp'];
+  const snapshots = repo.listSnapshots();
+  createdEditor.refreshPlans();
+  createdEditor.view();
+
+  const capture = new MacCaptureHost(
+    createdEditor,
+    ctx.options.captureRunner ?? nativeCaptureRunner,
+    ctx.broadcast,
+  );
+  const media = new AbortController();
+  const mediaSession: WorkMediaSession = new WorkMediaSession({
+    editor: createdEditor,
+    signal: media.signal,
+    isActive: () => !ctx.closed && work?.disposed === false,
+    broadcast: ctx.broadcast,
+    ffmpegPath: () => ctx.preferences.ffmpegPath,
+    deps: buildMediaSessionDeps(ctx),
+  });
+  work = {
+    editor: createdEditor,
+    selectedAgent: ctx.agents.selectedAgent(),
+    disposed: false,
+    workDirectory: repo.directory,
+    get workId() {
+      return repo.work.metadata.id;
+    },
+    get title() {
+      return repo.work.metadata.title;
+    },
+    exports: new Set(),
+    get acp() {
+      return acp;
+    },
+    set acp(next) {
+      acp = next;
+    },
+    queue,
+    snapshots,
+    capture,
+    media,
+    mediaSession,
+    pickingRequests: new Set(),
+    analysis: new AssetAnalysisService({
+      globalCache: ctx.analysisCache,
+      mediaSession,
+      directory: repo.directory,
+      signal: media.signal,
+      recognition: ctx.speechRecognition,
+      dictionary: () => repo.work.pronunciationDict,
+      ffmpegPath: () => ctx.preferences.ffmpegPath,
+      waitForProxies: (signal) => mediaSession.waitForVideoProxies(signal),
+      changed: ctx.broadcast,
+    }),
+  };
+  acp = makeAcpHost(ctx, work);
+  return work;
+}

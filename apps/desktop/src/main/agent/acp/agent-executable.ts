@@ -4,11 +4,7 @@ import { homedir } from 'node:os';
 import { basename, delimiter, dirname, extname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import { shellPath } from 'shell-path';
-import {
-  BUILTIN_DIRECTOR,
-  type AgentAdapterSource,
-  type PreferredAgent,
-} from '@linetest/contracts';
+import { type AgentAdapterSource, type PreferredAgent } from '@linetest/contracts';
 
 export interface ResolvedExecutable {
   readonly file: string;
@@ -145,37 +141,6 @@ export function resolveClaudeCli(dirs: string[], skipDir?: string) {
   return resolveCliExecutable('claude', dirs, skipDir);
 }
 
-const BUILTIN_ENV_ALLOWLIST = [
-  'SystemRoot',
-  'ComSpec',
-  'TEMP',
-  'TMP',
-  'TMPDIR',
-  'LANG',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'ALL_PROXY',
-  'NO_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'all_proxy',
-  'no_proxy',
-  'NODE_EXTRA_CA_CERTS',
-  'SSL_CERT_FILE',
-  'SSL_CERT_DIR',
-] as const;
-
-/** 内置进程只继承操作系统启动所需变量，绝不透传 shell 中的凭据或 Node 选项。 */
-export function builtinSystemEnvironment() {
-  const env: NodeJS.ProcessEnv = {};
-  // 企业代理与私有 CA 影响厂商 HTTPS 连接，保持会话和探测进程的网络配置一致。
-  for (const name of BUILTIN_ENV_ALLOWLIST) {
-    const value = process.env[name];
-    if (value !== undefined) env[name] = value;
-  }
-  return env;
-}
-
 /** 同步登记子进程所有权，JS 入口借用 Electron 的 Node 模式；命令与参数始终分别传递。 */
 export function launchAgent(
   cwd: string,
@@ -186,8 +151,7 @@ export function launchAgent(
   return spawn(agent.command, [...agent.prefix, ...agent.args], {
     cwd,
     env: {
-      // 内置进程仅继承操作系统启动所需环境，用户的模型 Key、Pi 覆盖和 Node 启动选项均不进入会话。
-      ...(agent.id === BUILTIN_DIRECTOR.id ? builtinSystemEnvironment() : process.env),
+      ...process.env,
       PATH: dirs.join(delimiter),
       ...extraEnv,
       ...(agent.prefix.length ? { ELECTRON_RUN_AS_NODE: '1' } : {}),

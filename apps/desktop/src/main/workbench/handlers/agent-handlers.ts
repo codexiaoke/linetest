@@ -1,10 +1,9 @@
 import { agentCacheKey, BUILTIN_DIRECTOR, type PreferredAgent } from '@linetest/contracts';
 import { isCodexAgent } from '../../agent/acp/agent-channel-catalog.js';
-import { testBuiltinConnection } from '../../agent/builtin/builtin-connection.js';
-import { bindBuiltinConfig, builtinFiles } from '../../agent/builtin/builtin-director.js';
-import { builtinModel } from '../../agent/builtin/builtin-provider-catalog.js';
+import { BuiltinDirectorHost } from '../../agent/builtin/engine/index.js';
+import { builtinFiles } from '../../agent/builtin/builtin-director.js';
 import { chooseRequestFiles, respondToUserRequest } from '../../agent/session/user-requests.js';
-import { makeAcpHost, rebuildAgentHost, refreshAgentDetection } from '../acp-bridge.js';
+import { makeAcpHost, rebuildAgentHost, refreshAgentDetection, workAgent } from '../acp-bridge.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { assertWorkStillOpen } from '../voice-align.js';
 import { importSingleAsset } from './media-handlers.js';
@@ -17,27 +16,6 @@ type SwitchConversationReq = Req<
 function reloadDirectorSkills(ctx: WorkbenchHostContext): void {
   ctx.skillsState = ctx.skills.reload();
   ctx.broadcast();
-}
-
-/** 仅允许在当前已配置厂商的目录内同步切换内置模型，复用既有 Key 且绝不跨厂商修改。 */
-function syncBuiltinModel(ctx: WorkbenchHostContext, rawModelValue: string): boolean {
-  const saved = ctx.agents.builtinConfig;
-  if (!saved) return false;
-  const prefix =
-    (saved.provider === 'openai_compatible' ? 'linetest-openai_compatible' : saved.provider) + '/';
-  if (!rawModelValue.startsWith(prefix)) return false;
-  const model = rawModelValue.slice(prefix.length);
-  if (!model) return false;
-  const next = { ...saved, model };
-  try {
-    builtinModel(next, ctx.agents.builtinBundle?.catalog);
-  } catch {
-    return false;
-  }
-  if (saved.model !== model) {
-    ctx.writeConfig({ ...ctx.preferences, builtinDirector: next });
-  }
-  return true;
 }
 
 async function resetAgentSession(
@@ -56,35 +34,42 @@ async function resetAgentSession(
   ctx.broadcast();
 }
 
-/** 新建、切换或删除当前对话；切走当前对话时关闭旧会话并按新对话重建宿主。 */
+function changeConversation(current: OpenWork, req: SwitchConversationReq) {
+  const { log } = current.editor;
+  if (req.type === 'create_conversation') log.createConversation();
+  else if (req.type === 'select_conversation') log.selectConversation(req.conversationId);
+  else log.deleteConversation(req.conversationId);
+}
+
+/** 内置导演以对话 ID 独立运行；外部 ACP 一次只绑定一条对话。 */
 async function switchConversation(
   ctx: WorkbenchHostContext,
   req: SwitchConversationReq,
 ): Promise<void> {
   const current = ctx.current;
   if (!current) throw new Error('请先打开作品');
-  const prevActive = current.editor.log.state.activeConversationId;
+  const { log } = current.editor;
+  if (req.type === 'select_conversation' && req.conversationId === log.state.activeConversationId)
+    return;
   const leavesActive =
-    req.type === 'create_conversation' ||
-    (req.type === 'select_conversation' && req.conversationId !== prevActive) ||
-    (req.type === 'delete_conversation' && req.conversationId === prevActive);
-  // 切走当前对话立即中止模型调用；删除其他历史对话不打断当前录音。
-  if (leavesActive) ctx.voiceInput?.cancel.abort();
-  if (req.type === 'select_conversation' && req.conversationId === prevActive) return;
+    req.type !== 'delete_conversation' || req.conversationId === log.state.activeConversationId;
+  const builtin = current.acp instanceof BuiltinDirectorHost ? current.acp : undefined;
+  if (
+    req.type === 'select_conversation' &&
+    !log.state.conversations.some((c) => c.id === req.conversationId)
+  )
+    throw new Error('会话不存在');
+  if (req.type === 'delete_conversation') await builtin?.forgetConversation(req.conversationId);
   if (leavesActive) {
-    await current.acp.close();
+    ctx.voiceInput?.cancel.abort();
+    if (!builtin) await current.acp.close();
     current.editor.endPreview();
   }
-  if (req.type === 'create_conversation') current.editor.log.createConversation();
-  else if (req.type === 'select_conversation')
-    current.editor.log.selectConversation(req.conversationId);
-  else current.editor.log.deleteConversation(req.conversationId);
-  if (!leavesActive) {
-    ctx.broadcast();
-    return;
-  }
+  changeConversation(current, req);
+  if (!leavesActive) return;
   current.editor.refreshPlans();
-  rebuildAgentHost(ctx, current);
+  if (builtin) builtin.refreshConfigs();
+  else rebuildAgentHost(ctx, current);
   ctx.broadcast();
 }
 
@@ -102,7 +87,10 @@ async function setPreferredAgent(
     });
   } finally {
     // 偏好落盘失败时仍可按旧偏好重连；作品、消息和待审卡继续使用原编辑器。
-    if (current) rebuildAgentHost(ctx, current, true);
+    if (current) {
+      current.selectedAgent = ctx.agents.selectedAgent();
+      rebuildAgentHost(ctx, current, true);
+    }
     ctx.broadcast();
   }
 }
@@ -120,7 +108,7 @@ async function prepareAgentAdapter(
     ctx.agents.finishPrepare(req.agentId);
     await refreshAgentDetection(ctx);
     const shouldReconnect =
-      !ctx.preferences.preferredAgent || ctx.preferences.preferredAgent.id === req.agentId;
+      !ctx.current?.selectedAgent || ctx.current.selectedAgent.id === req.agentId;
     if (shouldReconnect && ctx.current) {
       const opened = ctx.current;
       await ctx.sequence(async () => {
@@ -136,27 +124,6 @@ async function prepareAgentAdapter(
     throw error;
   } finally {
     if (ctx.agents.stopPreparing(req.agentId)) ctx.broadcast();
-  }
-}
-
-async function saveBuiltinDirector(
-  ctx: WorkbenchHostContext,
-  req: Req<'save_builtin_director'>,
-): Promise<void> {
-  const prevProvider = ctx.agents.builtinConfig?.provider;
-  const config = bindBuiltinConfig(
-    req.config,
-    ctx.agents.builtinConfig,
-    ctx.agents.builtinBundle?.catalog,
-  );
-  const opened = ctx.agents.selectedAgent()?.id === 'builtin' ? ctx.current : undefined;
-  await opened?.acp.close();
-  try {
-    if (prevProvider !== config.provider) ctx.agents.clearConfigs(BUILTIN_DIRECTOR);
-    ctx.writeConfig({ ...ctx.preferences, builtinDirector: config });
-  } finally {
-    if (opened) rebuildAgentHost(ctx, opened, true);
-    ctx.broadcast();
   }
 }
 
@@ -182,32 +149,10 @@ async function switchSessionAgentConfig(
   targetAgent: PreferredAgent,
   req: Req<'set_session_config'>,
 ): Promise<void> {
-  if (targetAgent.id === BUILTIN_DIRECTOR.id && req.id === 'model') {
-    syncBuiltinModel(ctx, req.value);
-  } else {
+  if (targetAgent.id !== BUILTIN_DIRECTOR.id)
     updateCachedAgentConfig(ctx, targetAgent, req.id, req.value);
-  }
   await ctx.dispatch({ type: 'set_preferred_agent', preferredAgent: targetAgent });
-}
-
-async function configureActiveBuiltinModel(
-  ctx: WorkbenchHostContext,
-  current: OpenWork,
-  req: Req<'set_session_config'>,
-): Promise<void> {
-  const { editor, queue } = current;
-  if (editor.log.state.connection.status === 'ready') {
-    await current.acp.configure(req.id, req.value);
-    syncBuiltinModel(ctx, req.value);
-    ctx.broadcast();
-    return;
-  }
-  // 尚未建连（例如未确认首次说明或未预热）时，直接更新同厂商默认模型并刷新侧栏显示。
-  if (!syncBuiltinModel(ctx, req.value)) throw new Error('无效的会话配置');
-  const nextConfigs = ctx.agents.cachedConfigsFor(BUILTIN_DIRECTOR);
-  if (nextConfigs) editor.log.configure([...nextConfigs]);
-  current.acp = makeAcpHost(ctx, editor, queue);
-  ctx.broadcast();
+  if (targetAgent.id === BUILTIN_DIRECTOR.id) await ctx.current?.acp.configure(req.id, req.value);
 }
 
 async function setSessionConfig(
@@ -216,7 +161,7 @@ async function setSessionConfig(
   req: Req<'set_session_config'>,
 ): Promise<void> {
   const targetAgent = req.agent;
-  const active = ctx.agents.effectiveAgent();
+  const active = workAgent(ctx, current);
   // 跨通道切换会先写目标缓存，不经过当前 ACP 连接的配置校验。
   const target = targetAgent ?? active;
   if (req.id === 'mode' && target && isCodexAgent(target.id, target.command)) {
@@ -224,10 +169,6 @@ async function setSessionConfig(
   }
   if (targetAgent && (!active || agentCacheKey(targetAgent) !== agentCacheKey(active))) {
     await switchSessionAgentConfig(ctx, targetAgent, req);
-    return;
-  }
-  if (active?.id === BUILTIN_DIRECTOR.id && req.id === 'model') {
-    await configureActiveBuiltinModel(ctx, current, req);
     return;
   }
   await current.acp.configure(req.id, req.value);
@@ -239,6 +180,7 @@ function respondToUserCard(
   req: Req<'user_request_response'>,
 ) {
   const { acp } = current;
+  const conversationId = current.editor.log.state.activeConversationId;
   return respondToUserRequest({
     host: current,
     config: ctx.speechRecognition.summary(),
@@ -247,7 +189,8 @@ function respondToUserCard(
     importFiles: async (paths) => {
       // 系统选择框不占用生命周期队列。返回时先检查原作品和对话，再按内容指纹逐个登记。
       assertWorkStillOpen(ctx, current, ctx.shutdown.signal);
-      if (current.acp !== acp) throw new Error('请求卡所属会话已切换');
+      if (current.acp !== acp || current.editor.log.state.activeConversationId !== conversationId)
+        throw new Error('请求卡所属会话已切换');
       const ids = new Set<string>();
       for (const path of paths) {
         ids.add(await importSingleAsset(ctx, current, path, { type: 'import_asset' }));
@@ -278,13 +221,6 @@ export const agentLifecycleHandlers = {
     ctx.writeConfig({ ...ctx.preferences, builtinDisclosureAccepted: true });
     ctx.broadcast();
   },
-  test_builtin_director: (ctx: WorkbenchHostContext, req: Req<'test_builtin_director'>) =>
-    testBuiltinConnection(
-      bindBuiltinConfig(req.config, ctx.agents.builtinConfig, ctx.agents.builtinBundle?.catalog),
-      ctx.agents.builtinBundle,
-    ),
-  save_builtin_director: (ctx: WorkbenchHostContext, req: Req<'save_builtin_director'>) =>
-    ctx.sequence(() => saveBuiltinDirector(ctx, req)),
   set_preferred_agent: (ctx: WorkbenchHostContext, req: Req<'set_preferred_agent'>) =>
     ctx.sequence(() => setPreferredAgent(ctx, req)),
   prepare_agent_adapter: prepareAgentAdapter,
@@ -316,12 +252,15 @@ export const agentAppHandlers = {
 
 export const agentWorkHandlers = {
   send_prompt: (ctx: WorkbenchHostContext, current: OpenWork, req: Req<'send_prompt'>) => {
-    const { editor, queue } = current;
+    const { editor } = current;
     if (req.voiceNote && req.voiceNote.conversationId !== editor.log.state.activeConversationId) {
       throw new Error('对话已切换，请重新录音');
     }
-    if (editor.log.state.connection.status === 'failed') {
-      current.acp = makeAcpHost(ctx, editor, queue);
+    if (
+      editor.log.state.connection.status === 'failed' &&
+      !(current.acp instanceof BuiltinDirectorHost)
+    ) {
+      current.acp = makeAcpHost(ctx, current);
     }
     return current.acp.prompt(req.text, {
       ...(req.selection !== undefined && { selection: req.selection }),
@@ -341,6 +280,17 @@ export const agentWorkHandlers = {
     _ctx: WorkbenchHostContext,
     current: OpenWork,
     req: Req<'clarification_response'>,
-  ) => current.acp.interactions.respondClarification(req.requestId, req.answers),
+  ) => {
+    if (!current.acp.respondClarification) throw new Error('当前导演不支持澄清请求');
+    current.acp.respondClarification(req.requestId, req.answers);
+  },
+  steer_prompt: (_ctx: WorkbenchHostContext, current: OpenWork, req: Req<'steer_prompt'>) => {
+    if (!current.acp.steer) throw new Error('当前导演不支持插话');
+    return current.acp.steer(req.text);
+  },
+  compact_session: (_ctx: WorkbenchHostContext, current: OpenWork) => {
+    if (!current.acp.compactSession) throw new Error('当前导演不支持压缩对话');
+    return current.acp.compactSession();
+  },
   set_session_config: setSessionConfig,
 };

@@ -1,3 +1,4 @@
+import { executeVideoTool } from '../../workbench/director-work-port.js';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -93,7 +94,11 @@ export async function callDirector(
 ) {
   const current = host['current'];
   if (!current) throw new Error('请先打开作品');
-  const output = await current.acp['host'].tool(name, input, new AbortController().signal);
+  const output = await executeVideoTool(host['ctx'], current, {
+    name,
+    input,
+    signal: new AbortController().signal,
+  });
   return VideoToolSchemas[name].output.parse(output);
 }
 

@@ -9,7 +9,7 @@ import {
 import { VideoToolSchemas, type AcpAvailableCommand } from '@linetest/contracts';
 import type { z } from 'zod';
 import { createFileAtomic } from '../../infra/atomic-fs.js';
-import { redactBuiltinText } from '../builtin/builtin-director-redaction.js';
+import { redactBuiltinText, type TextRedaction } from '../builtin/engine/redaction.js';
 import type { AcpInteractions } from './acp-interactions.js';
 import {
   LINETEST_MCP_SERVER,
@@ -28,7 +28,7 @@ export interface AcpRouterHooks {
   readonly sessionId: () => string | undefined;
   readonly replayingLoad: () => boolean;
   readonly acceptStreamUpdates: () => boolean;
-  readonly builtinKey: () => string | undefined;
+  readonly redact: TextRedaction | undefined;
   readonly codexMcpCalls: Map<string, z.infer<typeof mcpToolSchema>>;
   readonly codexPluginTools: ReadonlySet<string>;
   readonly nativeWrites: Map<string, string[]>;
@@ -110,7 +110,7 @@ function decidePermission(
 function handleToolCallUpdate(
   hooks: AcpRouterHooks,
   u: Extract<SessionNotification['update'], { sessionUpdate: 'tool_call' | 'tool_call_update' }>,
-  key: string | undefined,
+  key: TextRedaction | undefined,
 ) {
   // 仅状态更新不覆盖原输入；新调用或替换输入失去身份时清除旧关联。
   if (hooks.isCodex() && (u.sessionUpdate === 'tool_call' || u.rawInput != null)) {
@@ -125,7 +125,7 @@ function handleToolCallUpdate(
 }
 
 function handleActiveStreamUpdate(hooks: AcpRouterHooks, u: SessionNotification['update']) {
-  const key = hooks.builtinKey();
+  const key = hooks.redact;
   if (
     (u.sessionUpdate === 'agent_message_chunk' || u.sessionUpdate === 'agent_thought_chunk') &&
     u.content.type === 'text'

@@ -9,7 +9,6 @@ import {
 import { builtinModules, createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL, URL } from 'node:url';
-import { bundleBuiltinAgent } from './bundle-builtin-agent.mjs';
 import { bundleBuiltinWorker } from './lib/bundle-builtin-worker.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -105,7 +104,6 @@ async function main() {
   const piOut = join(outDir, 'pi-acp.mjs');
   await bundlePiAcp(piPkgDir, piOut);
   copyLicense(piPkgDir, join(outDir, 'pi-acp.LICENSE.txt'), 'pi-acp (MIT)\n');
-  await bundleBuiltinAgent(desktopDir, join(outputRoot, 'builtin-agent'));
   await bundleBuiltinWorker(desktopDir, join(outputRoot, 'builtin-worker'));
 
   console.log(`已生成内置 ACP 适配器：${outDir}`);

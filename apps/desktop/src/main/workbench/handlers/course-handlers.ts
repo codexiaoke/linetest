@@ -14,12 +14,9 @@ async function applyCourseStyle(
   req: ApplyCourseStyleReq,
 ): Promise<void> {
   const episodeId = req.episodeId ?? ctx.course.activeEpisodeId ?? undefined;
-  const editor = ctx.current?.editor;
-  if (
-    episodeId &&
-    editor &&
-    ctx.course.resolveEpisodeDirectory(episodeId) === editor.repo.directory
-  ) {
+  const directory = episodeId ? ctx.course.resolveEpisodeDirectory(episodeId) : undefined;
+  const editor = (directory && ctx.pool.get(directory)?.editor) || ctx.current?.editor;
+  if (episodeId && editor && directory === editor.repo.directory) {
     if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
     ctx.course.applyStyleToEpisode(episodeId, editor.repo, (work) => editor.edit(work));
     return;

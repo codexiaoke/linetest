@@ -8,10 +8,10 @@ import {
   type UserRequestCard,
   type VideoToolInput,
 } from '@linetest/contracts';
-import type { AcpHostManager } from '../acp/acp-host.js';
+import type { DirectorRuntime } from '../runtime/index.js';
 import type { AssetAnalysisService } from '../../domains/media/index.js';
 import { MEDIA_EXTENSIONS, mediaMime } from '../../domains/media/index.js';
-import { redactBuiltinText } from '../builtin/builtin-director-redaction.js';
+import { redactBuiltinText, type TextRedaction } from '../builtin/engine/redaction.js';
 import type { WorkEditor } from '../../domains/work/index.js';
 import { saveRecordedVoiceAsset } from '../../domains/work/index.js';
 
@@ -22,7 +22,7 @@ type Response = Extract<DesktopRequest, { type: 'user_request_response' }>;
 export interface RequestHost {
   editor: WorkEditor;
   analysis: AssetAnalysisService;
-  acp: AcpHostManager;
+  acp: DirectorRuntime;
   pickingRequests: Set<string>;
 }
 
@@ -80,8 +80,9 @@ export function requestFromUser(
   host: RequestHost,
   config: SpeechRecognitionSummary,
   input: VideoToolInput<'request_from_user'>,
-  key?: string,
+  options: { redact?: TextRedaction; conversationId?: string | undefined } = {},
 ) {
+  const key = options.redact;
   let request: UserRequestCard['request'];
   switch (input.kind) {
     case 'pick_files':
@@ -116,12 +117,15 @@ export function requestFromUser(
       break;
   }
   const receipt = { requestId: randomUUID(), status: 'pending' as const };
-  host.editor.log.appendUserRequest({
+  const card: UserRequestCard = {
     ...receipt,
     kind: 'user_request',
     request,
     reason: redactBuiltinText(input.reason, key),
-  });
+  };
+  if (options.conversationId)
+    host.editor.log.appendConversationUserRequest(options.conversationId, card);
+  else host.editor.log.appendUserRequest(card);
   return receipt;
 }
 

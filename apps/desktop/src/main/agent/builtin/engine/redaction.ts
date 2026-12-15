@@ -48,3 +48,11 @@ export function createRedactor(config: Credentials, extra?: (text: string) => st
   };
 }
 export type Redactor = ReturnType<typeof createRedactor>;
+
+/** 外部 ACP 与引用展开也可使用同一脱敏器，单密钥调用仍覆盖 JSON 与 URL 转义。 */
+export type TextRedaction = string | ((value: string) => string);
+export function redactBuiltinText(value: string, key?: TextRedaction) {
+  if (typeof key === 'function') return key(value);
+  if (key) for (const token of secretVariants([key])) value = value.replaceAll(token, '[已隐藏]');
+  return value;
+}

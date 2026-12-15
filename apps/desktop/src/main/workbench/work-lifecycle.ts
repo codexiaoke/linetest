@@ -1,47 +1,41 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import type { DesktopRequest } from '@linetest/contracts';
-import { MacCaptureHost, nativeCaptureRunner } from '../domains/capture/index.js';
-import {
-  AssetAnalysisService,
-  WorkMediaSession,
-  type WorkMediaSessionDeps,
-} from '../domains/media/index.js';
-import { withNarrationDrafts } from '../domains/speech/index.js';
-import {
-  SessionLog,
-  WorkEditor,
-  WorkRepository,
-  workInterruptionReasons,
-} from '../domains/work/index.js';
+import { WorkRepository, workInterruptionReasons } from '../domains/work/index.js';
+import { assembleOpenWork, recordRecentWork } from './open-work.js';
+import { workRunning } from './work-runtime-pool.js';
+import { disposeWork, disposeBackground } from './work-resources.js';
 import { allocateWorkDirectory, isTemporaryLocation } from '../infra/config/projects-directory.js';
-import { JobQueue } from '../infra/job-queue.js';
 import { coreDomain } from '../infra/ports.js';
-import { hydrateAndWarmup, makeAcpHost } from './acp-bridge.js';
+import { hydrateAndWarmup } from './acp-bridge.js';
 import { resolveProjectsDirectory } from './snapshot.js';
-import type { OpenWork, WorkbenchHostContext, WorkSwitchRequest } from './types.js';
+import type { HostRequest, OpenWork, WorkbenchHostContext, WorkSwitchRequest } from './types.js';
 
-/** 卸载当前作品：取消代理与分析任务、关闭录屏与 ACP 会话，最后释放数据库句柄。 */
-export async function detachCurrentWork(ctx: WorkbenchHostContext): Promise<void> {
+/** 录音和投影只属于前景，切走时停止；驻留作品不释放写锁和队列。 */
+export async function detachCurrentWork(ctx: WorkbenchHostContext, park = false): Promise<void> {
   const current = ctx.current;
-  ctx.current = undefined;
   if (!current) return;
-  try {
-    current.mediaSession.clearAllProxyTransientRetryTimers();
-    current.media.abort();
-    ctx.options.frames?.clearHtmlLayouts?.();
-    if (ctx.voiceInput) await Promise.allSettled([ctx.voiceInput.pending]);
-    current.queue.close();
-    await current.analysis.settled();
+  ctx.voiceInput?.cancel.abort();
+  current.editor.endPreview();
+  if (park) ctx.pool.park(current);
+  ctx.current = undefined;
+  if (ctx.voiceInput) await Promise.allSettled([ctx.voiceInput.pending]);
+  if (!park) await disposeWork(ctx, current);
+}
+
+export function cancelBackgroundWork(
+  ctx: WorkbenchHostContext,
+  req: Extract<HostRequest, { type: 'cancel_background_work' }>,
+) {
+  return ctx.sequence(async () => {
+    const work = ctx.pool.take(req.workDirectory);
+    if (!work) throw new Error('后台作品不存在或已切回前景');
     try {
-      await current.capture.cancel();
+      await disposeWork(ctx, work);
     } finally {
-      await current.acp.close();
+      ctx.broadcast();
     }
-  } finally {
-    current.editor.repo.close();
-    ctx.coverRevision++;
-  }
+  });
 }
 
 /**
@@ -63,146 +57,57 @@ async function pickDirectoryForCreate(
   }
 }
 
-function buildMediaSessionDeps(ctx: WorkbenchHostContext): WorkMediaSessionDeps {
-  return {
-    ...(ctx.options.ensureVideoProxy && { ensureVideoProxy: ctx.options.ensureVideoProxy }),
-    ...(ctx.options.readReadyVideoProxy && {
-      readReadyVideoProxy: ctx.options.readReadyVideoProxy,
-    }),
-    ...(ctx.options.hashFileHandle && { hashFileHandle: ctx.options.hashFileHandle }),
-    ...(ctx.options.hashProxyFileHandle && {
-      hashProxyFileHandle: ctx.options.hashProxyFileHandle,
-    }),
-    ...(ctx.options.openProxyFileForRead && {
-      openProxyFileForRead: ctx.options.openProxyFileForRead,
-    }),
-  };
+interface SwitchPlan {
+  target?: OpenWork | undefined;
+  changeCourse?: boolean;
+  run: (park: boolean) => Promise<void>;
 }
 
-function buildWorkEditor(ctx: WorkbenchHostContext, repo: WorkRepository): WorkEditor {
-  const domain = ctx.options.domain ?? coreDomain;
-  let editor: WorkEditor | undefined = undefined;
-  const onEditorChanged = () => {
-    if (editor && ctx.current?.editor === editor) {
-      ctx.current.mediaSession.reconcileVideoProxies(false);
-      ctx.current.analysis.reconcile(editor.repo.work.assets);
-    }
-    ctx.broadcast();
-  };
-  const makeEditor =
-    ctx.options.createWorkEditor ??
-    ((...args: ConstructorParameters<typeof WorkEditor>) => new WorkEditor(...args));
-  const createdEditor = makeEditor({
-    repo,
-    log: new SessionLog(repo.index, onEditorChanged),
-    domain: withNarrationDrafts(domain, repo.directory),
-    changed: onEditorChanged,
-    shouldAutoAccept: () => ctx.preferences.agentPermissionMode !== 'approval_required',
-    speechProfile: (profileId) =>
-      ctx.speech.narrationOptions({ profileId }, ctx.shutdown.signal).options.profile,
-  });
-  editor = createdEditor;
-  return createdEditor;
-}
-
-function recordRecentWork(ctx: WorkbenchHostContext, repo: WorkRepository): void {
-  ctx.writeConfig({
-    ...ctx.preferences,
-    // 最近作品不设条数上限，按路径去重并置顶，欢迎页自行分页展示。
-    recentWorks: [
-      {
-        path: repo.directory,
-        title: repo.work.metadata.title,
-        aspectRatio: repo.work.aspectRatio,
-        updatedAt: new Date().toISOString(),
-      },
-      ...ctx.preferences.recentWorks.filter((r) => r.path !== repo.directory),
-    ],
-  });
-}
-
-function assembleOpenWork(
+function selectEpisode(
   ctx: WorkbenchHostContext,
-  repo: WorkRepository,
-  pendingSeek: OpenWork['pendingSeek'],
-): OpenWork {
-  const createdEditor = buildWorkEditor(ctx, repo);
-  const queue = new JobQueue();
-  queue.subscribe((job) => {
-    repo.index.saveJob(job);
-    if (ctx.current?.editor === createdEditor) ctx.broadcast();
-  });
-  const acp = makeAcpHost(ctx, createdEditor, queue);
-  const snapshots = repo.listSnapshots();
-  createdEditor.refreshPlans();
-  createdEditor.view();
-  recordRecentWork(ctx, repo);
-  const capture = new MacCaptureHost(
-    createdEditor,
-    ctx.options.captureRunner ?? nativeCaptureRunner,
-    ctx.broadcast,
-  );
-  const media = new AbortController();
-  const mediaSession: WorkMediaSession = new WorkMediaSession({
-    editor: createdEditor,
-    signal: media.signal,
-    isActive: () => !ctx.closed && ctx.current?.mediaSession === mediaSession,
-    broadcast: ctx.broadcast,
-    ffmpegPath: () => ctx.preferences.ffmpegPath,
-    deps: buildMediaSessionDeps(ctx),
-  });
-  return {
-    editor: createdEditor,
-    acp,
-    queue,
-    snapshots,
-    capture,
-    media,
-    mediaSession,
-    pickingRequests: new Set(),
-    analysis: new AssetAnalysisService({
-      globalCache: ctx.analysisCache,
-      mediaSession,
-      directory: repo.directory,
-      signal: media.signal,
-      recognition: ctx.speechRecognition,
-      dictionary: () => repo.work.pronunciationDict,
-      ffmpegPath: () => ctx.preferences.ffmpegPath,
-      waitForProxies: (signal) => mediaSession.waitForVideoProxies(signal),
-      changed: ctx.broadcast,
-    }),
-    ...(pendingSeek && { pendingSeek }),
-  };
+  opened: OpenWork,
+  episode: { id?: string | undefined; pendingSeek: OpenWork['pendingSeek'] },
+) {
+  const episodeId = episode.id ?? opened.episodeId;
+  if (episodeId || ctx.course.activeEpisodeId) ctx.course.setActiveEpisode(episodeId ?? null);
+  if (episodeId) opened.episodeId = episodeId;
+  if (episode.pendingSeek) opened.pendingSeek = episode.pendingSeek;
+  else delete opened.pendingSeek;
 }
 
 async function openWorkAtDirectory(
   ctx: WorkbenchHostContext,
   req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>,
   directory: string,
-  episode: { id?: string | undefined; pendingSeek: OpenWork['pendingSeek'] },
+  episode: { id?: string | undefined; pendingSeek: OpenWork['pendingSeek']; park: boolean },
 ): Promise<void> {
-  if (ctx.course.activeEpisodeId) ctx.course.setActiveEpisode(null);
+  const resident = req.type === 'open_work' ? ctx.pool.take(directory) : undefined;
   let repo: WorkRepository | undefined;
+  let opened = resident;
   try {
-    await detachCurrentWork(ctx);
-    const domain = ctx.options.domain ?? coreDomain;
-    const repository =
-      req.type === 'create_work'
-        ? WorkRepository.create(directory, domain.create(req.title, req.aspectRatio ?? '16:9'))
-        : WorkRepository.open(directory);
-    repo = repository;
-    const opened = assembleOpenWork(ctx, repository, episode.pendingSeek);
-    if (episode.id) ctx.course.setActiveEpisode(episode.id);
+    if (!opened) {
+      const domain = ctx.options.domain ?? coreDomain;
+      repo =
+        req.type === 'create_work'
+          ? WorkRepository.create(directory, domain.create(req.title, req.aspectRatio ?? '16:9'))
+          : WorkRepository.open(directory);
+      opened = assembleOpenWork(ctx, repo);
+    }
+    recordRecentWork(ctx, opened.editor.repo);
+    selectEpisode(ctx, opened, episode);
+    await detachCurrentWork(ctx, episode.park);
     ctx.current = opened;
-    // 打开作品时在后台串行补生成缺失或过期的视频代理，不阻塞打开；切换或关闭作品时随 media.signal 中止。
-    opened.mediaSession.reconcileVideoProxies(false);
-    opened.analysis.reconcile(repository.work.assets);
-    hydrateAndWarmup(ctx, opened);
-  } catch (e) {
-    ctx.current = undefined;
-    if (ctx.course.activeEpisodeId) ctx.course.setActiveEpisode(null);
-    repo?.close();
-    throw e;
+    if (!resident) {
+      opened.mediaSession.reconcileVideoProxies(false);
+      opened.analysis.reconcile(opened.editor.repo.work.assets);
+      hydrateAndWarmup(ctx, opened);
+    }
+  } catch (error) {
+    if (opened && ctx.current === opened) ctx.current = undefined;
+    if (resident) ctx.pool.park(resident);
+    else if (opened) await disposeWork(ctx, opened);
+    else repo?.close();
+    throw error;
   } finally {
     ctx.broadcast();
   }
@@ -212,13 +117,14 @@ async function openCourseAtDirectory(
   ctx: WorkbenchHostContext,
   req: Extract<DesktopRequest, { type: 'open_course' | 'create_course' }>,
   directory: string,
+  park: boolean,
 ): Promise<void> {
   const opened =
     req.type === 'create_course'
       ? ctx.course.createCourse(directory, req)
       : ctx.course.openCourse(directory);
   try {
-    await detachCurrentWork(ctx);
+    await detachCurrentWork(ctx, park);
     ctx.writeConfig({
       ...ctx.preferences,
       // 最近课程不设条数上限，按路径去重并置顶，欢迎页自行分页展示。
@@ -237,10 +143,10 @@ async function openCourseAtDirectory(
   }
 }
 
-async function closeCurrentWork(ctx: WorkbenchHostContext): Promise<void> {
+async function closeCurrentWork(ctx: WorkbenchHostContext, park: boolean): Promise<void> {
   if (ctx.course.activeEpisodeId) ctx.course.setActiveEpisode(null);
   try {
-    await detachCurrentWork(ctx);
+    await detachCurrentWork(ctx, park);
   } finally {
     ctx.broadcast();
   }
@@ -272,40 +178,46 @@ async function prepareOpen(
   ctx: WorkbenchHostContext,
   req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>,
   episode?: { id: string; seekToTick?: number | undefined },
-): Promise<(() => Promise<void>) | undefined> {
-  const directory = await resolveOpenWorkDirectory(ctx, req);
-  if (!directory) return undefined;
+): Promise<SwitchPlan | undefined> {
+  const path = await resolveOpenWorkDirectory(ctx, req);
+  if (!path) return undefined;
+  const directory = req.type === 'open_work' ? realpathSync.native(path) : path;
   const pendingSeek =
     episode?.seekToTick === undefined ? undefined : { id: randomUUID(), tick: episode.seekToTick };
   if (
     req.type === 'open_work' &&
-    ctx.current?.editor.repo.directory === realpathSync.native(directory) &&
+    ctx.current?.workDirectory === directory &&
     !ctx.current.editor.repo.requiresReopen
   ) {
-    if (episode) ctx.course.setActiveEpisode(episode.id);
-    else if (ctx.course.activeEpisodeId) ctx.course.setActiveEpisode(null);
+    if (episode) {
+      ctx.course.setActiveEpisode(episode.id);
+      ctx.current.episodeId = episode.id;
+    }
     if (pendingSeek) ctx.current.pendingSeek = pendingSeek;
     else delete ctx.current.pendingSeek;
     ctx.broadcast();
     return undefined;
   }
-  return () => openWorkAtDirectory(ctx, req, directory, { id: episode?.id, pendingSeek });
+  return {
+    target: req.type === 'open_work' ? ctx.pool.get(directory) : undefined,
+    run: async (park) => {
+      if (ctx.current?.workDirectory === directory && ctx.current.editor.repo.requiresReopen)
+        await detachCurrentWork(ctx);
+      return openWorkAtDirectory(ctx, req, directory, { id: episode?.id, pendingSeek, park });
+    },
+  };
 }
 
 /** 只确定去向。清除课节、创建目录和替换课程索引都要等到确认之后。 */
 async function prepareWorkSwitch(
   ctx: WorkbenchHostContext,
   req: WorkSwitchRequest,
-): Promise<(() => Promise<void>) | undefined> {
+): Promise<SwitchPlan | undefined> {
   switch (req.type) {
     case 'close_work':
-      return () => closeCurrentWork(ctx);
+      return { run: (park) => closeCurrentWork(ctx, park) };
     case 'close_course':
-      if (!ctx.course.activeEpisodeId) {
-        await closeCurrentCourse(ctx);
-        return undefined;
-      }
-      return () => closeCurrentCourse(ctx);
+      return { changeCourse: true, run: () => closeCurrentCourse(ctx) };
     case 'create_course':
     case 'open_course': {
       const directory =
@@ -315,7 +227,11 @@ async function prepareWorkSwitch(
               ctx.options.chooseCourseDirectory?.('create_course'),
             )
           : await ctx.options.chooseCourseDirectory?.('open_course'));
-      return directory ? () => openCourseAtDirectory(ctx, req, directory) : undefined;
+      if (!directory) return;
+      const changeCourse =
+        req.type === 'create_course' ||
+        ctx.course.snapshot()?.courseDirectory !== realpathSync.native(directory);
+      return { changeCourse, run: (park) => openCourseAtDirectory(ctx, req, directory, park) };
     }
     case 'open_course_episode':
       return prepareOpen(
@@ -329,35 +245,55 @@ async function prepareWorkSwitch(
   }
 }
 
-/**
- * 目录选择和无需确认的切换仍按请求顺序执行。普通请求也会等待 lifecycle，
- * 因此仅把待执行的切换带出队列，等用户确认后再入队核对作品实例，防止误关重开的同名作品。
- */
-export async function switchWork(ctx: WorkbenchHostContext, req: WorkSwitchRequest): Promise<void> {
+function interruptionReasons(current: OpenWork) {
+  const session = current.editor.log.state;
+  return workInterruptionReasons({
+    session: { ...session, prompting: session.prompting || Boolean(session.runningConversationId) },
+    jobs: current.editor.repo.index.jobs(),
+    capture: current.capture.state,
+  });
+}
+
+function canPark(ctx: WorkbenchHostContext, current: OpenWork, plan: SwitchPlan) {
+  return Boolean(
+    !(current.episodeId && plan.changeCourse) &&
+    !current.editor.repo.requiresReopen &&
+    current.capture.state.status === 'idle' &&
+    (plan.target || ctx.pool.activeCount < ctx.pool.maxBackgroundWorks) &&
+    workRunning(current),
+  );
+}
+
+function switching(ctx: WorkbenchHostContext, plan: SwitchPlan, closeCourse: boolean) {
+  const current = ctx.current;
+  const episodes = plan.changeCourse ? ctx.pool.values().filter((w) => w.episodeId) : [];
+  const leaving = current && (!closeCourse || current.episodeId);
+  const park = Boolean(current && !closeCourse && canPark(ctx, current, plan));
+  const reasons = leaving && !park ? interruptionReasons(current) : [];
+  for (const episode of episodes)
+    reasons.push(...interruptionReasons(episode).map((reason) => episode.title + ' · ' + reason));
+  const proceed = async () => {
+    if (ctx.closed || ctx.current !== current) return;
+    if (plan.target && ctx.pool.get(plan.target.workDirectory) !== plan.target) return;
+    if (episodes.some((w) => ctx.pool.get(w.workDirectory) !== w)) return;
+    if (episodes.length) await disposeBackground(ctx, episodes);
+    await plan.run(park);
+  };
+  return { current, reasons, proceed, title: current?.title ?? episodes[0]?.title ?? '课程' };
+}
+
+/** 系统确认框不能占住生命周期队列；返回后必须核对作品实例，防止误关重开的同名作品。 */
+export async function switchWork(ctx: WorkbenchHostContext, req: WorkSwitchRequest) {
   const confirm = ctx.options.confirmInterruptWork;
-  let pending: { current: OpenWork; reasons: string[]; proceed: () => Promise<void> } | undefined;
+  let pending: ReturnType<typeof switching> | undefined;
   await ctx.sequence(async () => {
-    const proceed = await prepareWorkSwitch(ctx, req);
-    if (!proceed || ctx.closed) return;
-    const current = ctx.current;
-    if (current && confirm) {
-      const reasons = workInterruptionReasons({
-        session: current.editor.log.state,
-        jobs: current.editor.repo.index.jobs(),
-        capture: current.capture.state,
-      });
-      if (reasons.length) {
-        pending = { current, reasons, proceed };
-        return;
-      }
-    }
-    await proceed();
+    const plan = await prepareWorkSwitch(ctx, req);
+    if (!plan || ctx.closed) return;
+    const next = switching(ctx, plan, req.type === 'close_course');
+    if (confirm && next.reasons.length) pending = next;
+    else await next.proceed();
   });
   if (!pending || !confirm || ctx.closed || ctx.current !== pending.current) return;
-  const { current, reasons, proceed } = pending;
-  const title = current.editor.repo.work.metadata.title;
-  if ((await confirm({ title, reasons })) !== 'interrupt') return;
-  await ctx.sequence(async () => {
-    if (!ctx.closed && ctx.current === current) await proceed();
-  });
+  const { title, reasons, proceed } = pending;
+  if ((await confirm({ title, reasons })) === 'interrupt') await ctx.sequence(proceed);
 }

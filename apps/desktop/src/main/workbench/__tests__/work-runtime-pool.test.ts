@@ -1,0 +1,198 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { expect, it, vi } from 'vitest';
+import { withMediaWork } from '../../__tests__/fixtures/media-fixtures.js';
+import { buildTrayPresentation } from '../../app/tray-manager.js';
+import { WorkRepository } from '../../domains/work/index.js';
+import { PowerSaveCoordinator } from '../../infra/power-save.js';
+import { GlobalResourceScheduler } from '../../infra/resource-scheduler.js';
+import type { HostOptions } from '../types.js';
+
+function exporting(capacity = 2) {
+  const adapter = { start: vi.fn(() => 0), stop: vi.fn() };
+  const powerSave = new PowerSaveCoordinator(adapter);
+  const scheduler = new GlobalResourceScheduler({ ffmpeg: capacity });
+  const pending = new Map<
+    string,
+    { resolve: (path: string) => void; reject: (error: Error) => void }
+  >();
+  const exportWork = vi.fn<NonNullable<HostOptions['exportWork']>>(
+    async (_work, dir, _preset, { signal, progress }) => {
+      return new Promise<string>((resolve, reject) => {
+        pending.set(dir, { resolve, reject });
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        progress?.(0.32);
+      });
+    },
+  );
+  const confirmInterruptWork = vi
+    .fn<NonNullable<HostOptions['confirmInterruptWork']>>()
+    .mockResolvedValue('stay');
+  return { adapter, options: { powerSave, scheduler, exportWork, confirmInterruptWork }, pending };
+}
+
+it.each(['completed', 'failed'])(
+  '前景空闲仍显示后台进度，%s 时自动归还租约并保留待查看摘要',
+  async (status) => {
+    const { options, adapter, pending } = exporting();
+    await withMediaWork(async (host, directory) => {
+      await host.dispatch({ type: 'start_export' });
+      await host.dispatch({ type: 'close_work' });
+      const snapshot = host.getSnapshot();
+      expect(snapshot.view.status).toBe('empty');
+      expect(snapshot.backgroundWorks[0]).toMatchObject({
+        status: 'running',
+        workDirectory: directory,
+        exportProgress: 0.32,
+      });
+      expect(buildTrayPresentation(snapshot).menu[0]).toMatchObject({
+        label: '后台制作中（1 部作品）…',
+      });
+      expect(options.powerSave.activeCount).toBe(1);
+      expect(options.scheduler.snapshot().ffmpeg.active).toBe(1);
+      const changed = vi.fn();
+      host.subscribe(changed);
+      options.exportWork.mock.calls[0]?.[3].progress?.(0.85);
+      expect(changed.mock.lastCall?.[0].backgroundWorks[0].exportProgress).toBe(0.85);
+      const task = pending.get(directory);
+      if (!task) throw new Error('任务未启动');
+      if (status === 'completed') task.resolve(join(directory, 'completed.mp4'));
+      else task.reject(new Error('合成失败，内部信息'));
+      await vi.waitFor(() => expect(host.getSnapshot().backgroundWorks[0]?.status).toBe(status));
+      expect(JSON.stringify(host.getSnapshot().backgroundWorks)).not.toContain('内部信息');
+      expect(adapter.stop).toHaveBeenCalledWith(0);
+      expect(options.powerSave.activeCount).toBe(0);
+      expect(options.scheduler.snapshot().ffmpeg.active).toBe(0);
+      await host.dispatch({ type: 'open_work', directory });
+      expect(host.getSnapshot().jobs[0]?.state.status).toBe(status);
+    }, options);
+  },
+);
+
+it('满池先取目标再交换，第三部作品需确认，取消只释放目标写锁和防休眠租约', async () => {
+  const { options, adapter } = exporting();
+  const { powerSave, confirmInterruptWork, exportWork } = options;
+  await withMediaWork(async (host, directory, root) => {
+    const first = host['current'];
+    const another = join(root, 'another');
+    await host.dispatch({ type: 'start_export' });
+    await host.dispatch({ type: 'create_work', directory: another, title: '第二部' });
+    const second = host['current'];
+    await host.dispatch({ type: 'start_export' });
+    expect(powerSave.activeCount).toBe(2);
+    expect(adapter.start).toHaveBeenCalledOnce();
+    await host.dispatch({ type: 'open_work', directory });
+    expect(host['current']).toBe(first);
+    expect(host.getSnapshot().backgroundWorks[0]?.workDirectory).toBe(another);
+    expect(confirmInterruptWork).not.toHaveBeenCalled();
+    const third = join(root, 'third');
+    await host.dispatch({ type: 'create_work', directory: third, title: '第三部' });
+    expect(confirmInterruptWork).toHaveBeenCalledOnce();
+    expect(existsSync(third)).toBe(false);
+    await expect(
+      host.dispatch({ type: 'cancel_background_work', workDirectory: directory }),
+    ).rejects.toThrow('后台作品不存在');
+    expect(first?.disposed).toBe(false);
+    await host.dispatch({ type: 'cancel_background_work', workDirectory: another });
+    expect(second?.disposed).toBe(true);
+    expect(exportWork.mock.calls[1]?.[3].signal.aborted).toBe(true);
+    expect(host.getSnapshot().backgroundWorks).toEqual([]);
+    expect(powerSave.activeCount).toBe(1);
+    expect(adapter.stop).not.toHaveBeenCalled();
+    const reopened = WorkRepository.open(another);
+    try {
+      expect(reopened.index.jobs()[0]?.state.status).toBe('cancelled');
+    } finally {
+      reopened.close();
+    }
+    await host.close();
+    expect(first?.disposed).toBe(true);
+    expect(powerSave.activeCount).toBe(0);
+    expect(adapter.stop).toHaveBeenCalledOnce();
+  }, options);
+});
+
+it('跨作品共享编码器并发名额，排队期间退出会释放所有前后台写锁', async () => {
+  const { options } = exporting(1);
+  await withMediaWork(
+    async (host, directory, root) => {
+      const dirs = [directory, join(root, 'second'), join(root, 'third')];
+      await host.dispatch({ type: 'start_export' });
+      for (const path of dirs.slice(1)) {
+        await host.dispatch({ type: 'create_work', directory: path, title: '新作品' });
+        await host.dispatch({ type: 'start_export' });
+      }
+      expect(host.getSnapshot().backgroundWorks).toHaveLength(2);
+      expect(options.powerSave.activeCount).toBe(3);
+      expect(options.scheduler.snapshot().ffmpeg).toMatchObject({ active: 1, queuedForeground: 2 });
+      await host.close();
+      expect(options.scheduler.snapshot().ffmpeg).toMatchObject({ active: 0, queuedForeground: 0 });
+      expect(options.powerSave.activeCount).toBe(0);
+      for (const path of dirs) WorkRepository.open(path).close();
+    },
+    { ...options, maxBackgroundWorks: 2 },
+  );
+});
+
+it('同课程切集保留后台，切换到其他课程或关闭整课需确认并收回课节', async () => {
+  const { options } = exporting();
+  const { confirmInterruptWork, powerSave } = options;
+  await withMediaWork(async (host, _directory, root) => {
+    await host.dispatch({ type: 'create_course', directory: join(root, 'course'), title: '原课' });
+    for (const title of ['第一课', '第二课'])
+      await host.dispatch({ type: 'create_course_episode', title });
+    const [first, second] = host.getSnapshot().course?.episodes ?? [];
+    if (!first || !second) throw new Error('缺少课节');
+    await host.dispatch({ type: 'open_course_episode', episodeId: first.episodeId });
+    const original = host['current'];
+    await host.dispatch({ type: 'start_export' });
+    await host.dispatch({ type: 'open_course_episode', episodeId: second.episodeId });
+    expect(confirmInterruptWork).not.toHaveBeenCalled();
+    expect(host.getSnapshot().backgroundWorks[0]?.workDirectory).toBe(original?.workDirectory);
+    const next = join(root, 'other-course');
+    await host.dispatch({ type: 'create_course', directory: next, title: '另一门课' });
+    expect(existsSync(next)).toBe(false);
+    expect(original?.disposed).toBe(false);
+    confirmInterruptWork.mockResolvedValueOnce('interrupt');
+    await host.dispatch({ type: 'close_course' });
+    expect(confirmInterruptWork).toHaveBeenCalledTimes(2);
+    expect(original?.disposed).toBe(true);
+    expect(host.getSnapshot().backgroundWorks).toEqual([]);
+    expect(powerSave.activeCount).toBe(0);
+  }, options);
+});
+
+it('正在录屏即使有空位也先确认，选择留下不会中断导出或建立新目录', async () => {
+  const { options } = exporting();
+  const captureRunner: NonNullable<HostOptions['captureRunner']> = {
+    list: async () => [],
+    focusWindow: async () => {},
+    start() {
+      let finish = () => {};
+      const finished = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      return { ready: Promise.resolve(), finished, stop: finish, kill: finish };
+    },
+  };
+  await withMediaWork(
+    async (host, _directory, root) => {
+      await host.dispatch({ type: 'start_export' });
+      await host.dispatch({
+        type: 'start_capture',
+        countdownSeconds: 0,
+        windowId: 12,
+        windowTitle: '合成窗口',
+      });
+      const directory = join(root, 'other');
+      await host.dispatch({ type: 'create_work', directory, title: '新作品' });
+      expect(options.confirmInterruptWork.mock.calls[0]?.[0].reasons).toContain('正在录屏');
+      expect(host.getSnapshot().backgroundWorks).toEqual([]);
+      expect(host.getSnapshot().capture.status).toBe('recording');
+      expect(existsSync(directory)).toBe(false);
+      expect(options.exportWork.mock.calls[0]?.[3].signal.aborted).toBe(false);
+      await host.dispatch({ type: 'cancel_capture' });
+    },
+    { ...options, captureRunner },
+  );
+});

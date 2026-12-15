@@ -9,11 +9,10 @@ import type {
   VideoToolName,
 } from '@linetest/contracts';
 import type { z } from 'zod';
-import { redactBuiltinText } from '../builtin/builtin-director-redaction.js';
-import type { BuiltinCatalog } from '../builtin/builtin-provider-catalog.js';
+import type { DirectorRuntime } from '../runtime/index.js';
 import { AcpInteractions } from './acp-interactions.js';
 import { createAcpClientHandlers, relativeWorkPath } from './acp-permission-router.js';
-import { prepareBuiltinPromptText, runManagedPromptTurn } from './acp-prompt-builder.js';
+import { runManagedPromptTurn } from './acp-prompt-builder.js';
 import {
   applySessionConfigOption,
   establishAcpSession,
@@ -21,10 +20,8 @@ import {
   requestCodexReadOnlyMode,
 } from './acp-session-connect.js';
 import {
-  filterBuiltinConfigs,
   formatAcpError,
   stripToolOutputImages,
-  supportsPromptImages,
   type AcpHostOptions,
   type AcpPromptOptions,
   type mcpToolSchema,
@@ -37,10 +34,10 @@ import type { ToolBridgeServer } from './tool-bridge-server.js';
 export type { AcpHostOptions, AcpPromptOptions };
 
 /** 单个作品会话的生命周期。支持后台预热连接、单回合停止与会话恢复；关闭及握手失败共用回收路径。 */
-export class AcpHostManager {
+export class AcpHostManager implements DirectorRuntime {
   readonly interactions: AcpInteractions;
   private readonly lifetime = new AbortController();
-  /** 宿主主动释放（离开作品）时为 true；与智能体意外断开区分，进行中的回合按中断收尾而不报失败。 */
+  /** 宿主主动释放（销毁作品或重建连接）时为 true；与智能体意外断开区分，进行中的回合按中断收尾而不报失败。 */
   private released = false;
   private bridge?: ToolBridgeServer;
   private listening?: Promise<void>;
@@ -53,7 +50,6 @@ export class AcpHostManager {
   private readonly codexPluginTools = new Set<string>();
   private codexModeRequest: Promise<SessionConfigOption[]> | undefined;
   private images = false;
-  private builtinCatalog: BuiltinCatalog | undefined;
   private options: SessionConfigOption[] = [];
   private availableCommands: AcpAvailableCommand[] = [];
   private starting?: Promise<void>;
@@ -69,10 +65,7 @@ export class AcpHostManager {
   private readonly nativeWrites = new Map<string, string[]>();
 
   constructor(private readonly host: AcpHostOptions) {
-    this.interactions = new AcpInteractions(host.log, (value) => {
-      const safe = redactBuiltinText(value, host.builtinDirector?.apiKey);
-      return host.redactSecrets?.(safe) ?? safe;
-    });
+    this.interactions = new AcpInteractions(host.log, host.redactSecrets);
   }
 
   private assertSession(id: string) {
@@ -80,16 +73,11 @@ export class AcpHostManager {
       throw new Error('ACP 会话已失效');
   }
 
-  private builtinKey() {
-    return this.host.preferredAgent?.id === 'builtin'
-      ? this.host.builtinDirector?.apiKey
-      : undefined;
-  }
-
   private acpError(error: unknown, fallback: string) {
     const formatted = formatAcpError(error, fallback);
-    const key = this.builtinKey();
-    return key ? new Error(redactBuiltinText(formatted.message, key)) : formatted;
+    return this.host.redactSecrets
+      ? new Error(this.host.redactSecrets(formatted.message))
+      : formatted;
   }
 
   /** Codex 的沙箱独立于修改卡审批档位。适配器会在设置回包前通知配置变化，避免递归设置。 */
@@ -112,10 +100,7 @@ export class AcpHostManager {
 
   private configs(options: SessionConfigOption[]) {
     const cleaned = this.isCodex ? options.filter((o) => o.id !== 'mode') : options;
-    this.options =
-      this.resolvedAgent?.id === 'builtin'
-        ? filterBuiltinConfigs(cleaned, this.host.builtinDirector)
-        : cleaned;
+    this.options = cleaned;
     const normalized = normalizeSessionConfigs(this.options);
     this.host.log.configure(normalized);
     if (this.resolvedAgent && normalized.length > 0)
@@ -142,7 +127,7 @@ export class AcpHostManager {
       sessionId: () => this.sessionId,
       replayingLoad: () => this.replayingLoad,
       acceptStreamUpdates: () => this.acceptStreamUpdates,
-      builtinKey: () => this.builtinKey(),
+      redact: this.host.redactSecrets,
       codexMcpCalls: this.codexMcpCalls,
       codexPluginTools: this.codexPluginTools,
       nativeWrites: this.nativeWrites,
@@ -156,19 +141,9 @@ export class AcpHostManager {
     });
   }
 
-  private canReceiveImages() {
-    return supportsPromptImages({
-      images: this.images,
-      resolvedAgentId: this.resolvedAgent?.id,
-      builtinDirector: this.host.builtinDirector,
-      builtinCatalog: this.builtinCatalog,
-      options: this.options,
-    });
-  }
-
   private async callTool(name: VideoToolName, input: unknown, signal: AbortSignal) {
     const result = await this.host.tool(name, input, signal);
-    if ((name !== 'inspect_asset' && name !== 'preview') || this.canReceiveImages()) return result;
+    if ((name !== 'inspect_asset' && name !== 'preview') || this.images) return result;
     return stripToolOutputImages(name, result);
   }
 
@@ -191,9 +166,8 @@ export class AcpHostManager {
           this.child = child;
           this.connection = connection;
         },
-        onLaunchSetup: ({ isCodex, builtinCatalog, codexPluginTools }) => {
+        onLaunchSetup: ({ isCodex, codexPluginTools }) => {
           this.isCodex = isCodex;
-          this.builtinCatalog = builtinCatalog;
           for (const name of codexPluginTools) this.codexPluginTools.add(name);
         },
         onReplayChange: (flag) => (this.replayingLoad = flag),
@@ -264,7 +238,7 @@ export class AcpHostManager {
   /** 连接就绪后再按当前作品解析引用，避免握手期间已删除的对象进入本轮消息。 */
   async prompt(text: string, options: AcpPromptOptions = {}) {
     this.lifetime.signal.throwIfAborted();
-    const safeText = prepareBuiltinPromptText(this.host, text);
+    const safeText = this.host.redactSecrets?.(text) ?? text;
     if (this.prompting) throw new Error('请等待当前回合结束');
     this.prompting = true;
     this.selection = options.selection;
@@ -278,8 +252,8 @@ export class AcpHostManager {
       turnAbort,
       lifetime: this.lifetime.signal,
       ensureConnected: () => this.ensurePromptReady(),
-      canReceiveImages: () => this.canReceiveImages(),
-      builtinKey: () => this.builtinKey(),
+      canReceiveImages: () => this.images,
+      redact: this.host.redactSecrets,
       primedGuide: () => this.primedGuide,
       lastPermissionMode: () => this.lastInformedPermissionMode,
       setPermissionMode: (mode) => (this.lastInformedPermissionMode = mode),
@@ -348,6 +322,10 @@ export class AcpHostManager {
 
   respondPermission(id: string, option: string | null) {
     this.interactions.respondPermission(id, option);
+  }
+
+  respondClarification(id: string, answers: Record<string, string | string[]> | null) {
+    this.interactions.respondClarification(id, answers);
   }
 
   close(failure?: Error): Promise<void> {

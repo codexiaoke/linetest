@@ -1,3 +1,6 @@
+import { BUILTIN_DIRECTOR } from '@linetest/contracts';
+import { WorkbenchHostController } from '../../workbench/workbench-controller.js';
+import { AppConfigStore } from '../../infra/config/config-store.js';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -446,6 +449,44 @@ async function checkEngine(baseUrl: string) {
   }
 }
 
+/** 从桌面派发入口穿过真实 Worker 和回环模型接口，验证进程隔离与双向接线。 */
+async function checkWorkbench(baseUrl: string) {
+  const host = new WorkbenchHostController({
+    config: new AppConfigStore(join(process.cwd(), 'config')),
+    agentResolution: { bundledAdaptersDir: join(directory, '..', 'acp-adapters') },
+  });
+  const provider = {
+    provider: 'custom',
+    id: 'gateway',
+    name: '合成接口',
+    baseUrl: baseUrl + '/turn/workbench',
+    apiFormat: 'openai-completions',
+    customModels: [{ id: 'test', supportsImages: false, reasoning: false, contextWindow: 32000 }],
+  };
+  try {
+    await host.dispatch({ type: 'set_preferred_agent', preferredAgent: BUILTIN_DIRECTOR });
+    await host.dispatch({ type: 'save_builtin_provider', provider: { ...provider, apiKey: key } });
+    const request = { provider, preserveSecret: true };
+    assert.deepEqual(await host.fetchBuiltinProviderModels(request), ['test']);
+    await host.dispatch({ type: 'test_builtin_provider', ...request });
+    await host.dispatch({
+      type: 'create_work',
+      directory: join(process.cwd(), 'workbench'),
+      title: '接线测试',
+    });
+    const send = () => host.dispatch({ type: 'send_prompt', text: '工作台发送' });
+    await assert.rejects(send(), /发送说明/);
+    await host.dispatch({ type: 'accept_builtin_disclosure' });
+    await send();
+    const snapshot = host.getSnapshot();
+    assert.equal(snapshot.session.connection.status, 'ready');
+    assert(JSON.stringify(snapshot.session.messages).includes('完成'));
+    assert(!JSON.stringify(snapshot).includes(key));
+  } finally {
+    await host.close();
+  }
+}
+
 const server = createServer(mock);
 async function run() {
   assert.equal(process.env.OPENAI_API_KEY, 'synthetic-host-secret');
@@ -464,6 +505,7 @@ async function run() {
     await host.dispose();
     await checkIsolation(baseUrl);
     await checkEngine(baseUrl);
+    await checkWorkbench(baseUrl);
   } finally {
     await host.dispose();
     server.closeAllConnections();

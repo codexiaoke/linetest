@@ -19,6 +19,8 @@ export interface BuiltinDirectorOptions extends DirectorSettings {
 interface Active {
   cancelled: boolean;
   turn?: DirectorTurn;
+  done: Promise<void>;
+  finish: () => void;
 }
 type Reply = { text: string; references: PromptReference[] };
 
@@ -56,7 +58,8 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     const id = this.work.getActiveConversationId();
     return id ? this.session(id).registry : this.defaults;
   }
-  private configs() {
+  /** 切换对话只刷新选择，不触发新连接或改变其他对话的路由。 */
+  refreshConfigs() {
     const configs = this.selected().configs();
     const raw = JSON.stringify(configs);
     if (this.redact.text(raw) !== raw) throw new Error('请从公开模型配置中移除密钥');
@@ -65,7 +68,14 @@ export class BuiltinDirectorHost implements DirectorRuntime {
   }
   private connect() {
     if (this.closing) throw new Error('导演已关闭');
-    return (this.starting ??= this.start());
+    // 工厂也可能在握手前同步拒绝（例如安装包资源缺失），不缓存失败的连接。
+    return (this.starting ??= this.start().catch((error: unknown) => {
+      this.starting = undefined;
+      if (!this.closing && this.work.log.state.connection.status === 'connecting') {
+        this.work.log.connect({ status: 'failed', message: this.redact.error(error).message });
+      }
+      throw error;
+    }));
   }
   private async start(): Promise<Connection> {
     this.work.log.connect({ status: 'connecting' });
@@ -84,7 +94,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     try {
       const { piAiVersion } = await worker.start();
       if (this.closing || worker !== this.worker) throw new Error('导演已断开');
-      this.configs();
+      this.refreshConfigs();
       this.work.log.connect({ status: 'ready', agentId: 'builtin', sessionId: randomUUID() });
       return { worker, version: piAiVersion };
     } catch {
@@ -100,7 +110,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
       return;
     }
     await this.connect();
-    this.configs();
+    this.refreshConfigs();
   }
 
   async prompt(text: string, options: DirectorPromptOptions = {}) {
@@ -113,11 +123,20 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     const id = this.work.getActiveConversationId() ?? this.work.log.createConversation();
     return this.run(id, text, options);
   }
+  private begin(id: string): Active {
+    let finish = () => {};
+    const done = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    const active = { cancelled: false, done, finish };
+    this.active.set(id, active);
+    return active;
+  }
+
   private async run(id: string, text: string, options: DirectorPromptOptions) {
     if (this.active.has(id)) throw new Error('请等待本对话的当前回合结束');
     if (!this.work.isDisclosureAccepted()) throw new Error('请先确认内置导演的数据发送说明');
-    const active: Active = { cancelled: false };
-    this.active.set(id, active);
+    const active = this.begin(id);
     const { log } = this.work;
     let started = false;
     let outcome: 'completed' | 'interrupted' | 'failed' = 'failed';
@@ -125,7 +144,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
       log.setConversationPrompting(id, true);
       const connection = await this.connect();
       if (active.cancelled || this.closing) return;
-      if (this.work.getActiveConversationId() === id) this.configs();
+      if (this.work.getActiveConversationId() === id) this.refreshConfigs();
       const session = {
         ...this.session(id),
         work: this.work,
@@ -150,6 +169,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
       throw failure;
     } finally {
       this.active.delete(id);
+      active.finish();
       if (log.state.conversations.some((c) => c.id === id)) {
         if (started) log.finishConversationTurn(id, outcome);
         log.setConversationPrompting(id, false);
@@ -176,7 +196,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     const id = this.work.getActiveConversationId();
     if (!id) throw new Error('尚无可压缩的对话');
     if (this.active.has(id)) throw new Error('请等待当前回合结束再压缩');
-    this.active.set(id, { cancelled: false });
+    const active = this.begin(id);
     try {
       const { worker, version } = await this.connect();
       const { context, registry } = this.session(id);
@@ -195,13 +215,14 @@ export class BuiltinDirectorHost implements DirectorRuntime {
       });
     } finally {
       this.active.delete(id);
+      active.finish();
       this.next(id);
     }
   }
   async configure(id: string, value: string) {
     if (this.closing) throw new Error('导演已关闭');
     this.selected().configure(id, value);
-    this.configs();
+    this.refreshConfigs();
   }
   respondPermission(id: string, option: string | null) {
     if (!this.work.respondPermission) throw new Error('权限请求不存在或已失效');
@@ -241,10 +262,16 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     });
   }
 
-  /** 删除对话时释放对应内存上下文，避免会话表随历史对话单调增长。 */
-  forgetConversation(id: string) {
-    this.sessions.delete(id);
+  /** 取消只针对被删除的对话，等待最后的回执和历史写入后才允许删除 SQLite 行。 */
+  async forgetConversation(id: string) {
     this.replies.delete(id);
+    const active = this.active.get(id);
+    if (active) {
+      active.cancelled = true;
+      await active.turn?.cancel();
+      await active.done;
+    }
+    this.sessions.delete(id);
   }
   close(failure?: Error): Promise<void> {
     return (this.closing ??= this.shutdown(failure));
@@ -257,6 +284,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     });
     await Promise.allSettled(pending);
     await this.worker?.dispose();
+    await Promise.all([...this.active.values()].map((active) => active.done));
     this.sessions.clear();
     this.work.log.configure([]);
     this.work.log.connect(

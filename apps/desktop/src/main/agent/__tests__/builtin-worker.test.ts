@@ -61,9 +61,8 @@ it('单文件 Worker 沿用厂商目录，只带通过许可核对的 SDK', () =
   for (const specifier of imports)
     expect(specifier === 'electron' || isBuiltin(specifier), specifier).toBe(true);
   const catalog = readBuiltinCatalog(join(directory, 'provider-catalog.json'));
-  expect(catalog).toEqual(
-    readBuiltinCatalog(join(output, 'builtin-agent', 'provider-catalog.json')),
-  );
+  expect(readdirSync(output).sort()).toEqual(['acp-adapters', 'builtin-worker']);
+  expect(catalog?.piVersion).toBe('1.9.0');
   if (!catalog) throw new Error('缺少厂商目录');
   expect(BuiltinProviderCatalogSchema.parse(publicBuiltinCatalog(catalog)).providers).toHaveLength(
     34,

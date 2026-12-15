@@ -88,7 +88,7 @@ function exporting() {
       throw signal.reason;
     },
   );
-  return { confirmInterruptWork, exportWork };
+  return { confirmInterruptWork, exportWork, maxBackgroundWorks: 0 };
 }
 
 it('导出中重选同一目录不提示，留下不取消导出、不创建所选目录，确认才回首页', async () => {

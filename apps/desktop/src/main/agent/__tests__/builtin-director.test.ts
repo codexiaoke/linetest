@@ -1,17 +1,11 @@
-import { mkdtempSync, mkdirSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BUILTIN_DIRECTOR, AGENT_PRESETS } from '@linetest/contracts';
 import { WorkbenchHostController } from '../../workbench/workbench-controller.js';
 import { AppConfigStore } from '../../infra/config/config-store.js';
-import {
-  builtinAvailability,
-  builtinFiles,
-  prepareBuiltinProfile,
-} from '../builtin/builtin-director.js';
-
-import { builtinSystemEnvironment } from '../acp/agent-process.js';
+import { builtinAvailability, builtinFiles } from '../builtin/builtin-director.js';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -42,18 +36,16 @@ const catalog = {
 
 function createBundle(root: string) {
   for (const path of [
-    'acp-adapters/pi-acp.mjs',
-    'builtin-agent/protect-history.ts',
-    'builtin-agent/connection-probe.mjs',
-    'builtin-agent/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js',
+    'builtin-worker/worker-entry.mjs',
+    'builtin-worker/THIRD_PARTY_NOTICES.txt',
   ]) {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), '');
   }
-  return join(root, 'builtin-agent/provider-catalog.json');
+  return join(root, 'builtin-worker/provider-catalog.json');
 }
 
-it('随包适配器、Pi 和落盘脱敏扩展齐全后按是否配置 Key 诊断', () => {
+it('随包 Worker、许可与目录齐全后按是否配置 Key 诊断', () => {
   const root = mkdtempSync(join(tmpdir(), 'lt-builtin-files-'));
   const adapters = join(root, 'acp-adapters');
   const config = { provider: 'kimi' as const, model: 'kimi-k3', apiKey: 'synthetic-key' };
@@ -83,23 +75,20 @@ it('随包适配器、Pi 和落盘脱敏扩展齐全后按是否配置 Key 诊�
 it('保存、连接测试和读取旧 Key 使用同一地址绑定，厂商错误与快照均脱敏', async () => {
   const root = mkdtempSync(join(tmpdir(), 'lt-builtin-config-'));
   const store = new AppConfigStore(root);
-  const host = new WorkbenchHostController({ config: store });
+  const probe = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('401 厂商拒绝了 fake-key-6ac9'))
+    .mockResolvedValueOnce(undefined);
+  const host = new WorkbenchHostController({ config: store, probeBuiltinProvider: probe });
   const key = 'fake-key-6ac9';
   const config = {
     provider: 'openai_compatible',
     model: 'model-a',
     baseUrl: 'https://model.example/a',
   };
-  const fetch = vi
-    .fn()
-    .mockResolvedValueOnce(
-      Response.json({ error: { message: '厂商拒绝了 ' + key } }, { status: 401 }),
-    )
-    .mockResolvedValueOnce(Response.json({ data: [] }));
-  vi.stubGlobal('fetch', fetch);
   try {
     await host.dispatch({ type: 'save_builtin_director', config: { ...config, apiKey: key } });
-    expect(store.read().builtinDirector?.apiKey).toBe(key);
+    expect(store.read().builtinProviders[0]?.apiKey).toBe(key);
     expect(host.getSnapshot().builtinDirector).toEqual({
       ...config,
       apiKeyConfigured: true,
@@ -108,10 +97,7 @@ it('保存、连接测试和读取旧 Key 使用同一地址绑定，厂商错�
     await expect(host.dispatch({ type: 'test_builtin_director', config })).rejects.toThrow(
       '401 厂商拒绝了 [已隐藏]',
     );
-    expect(fetch).toHaveBeenCalledWith(
-      config.baseUrl + '/models',
-      expect.objectContaining({ headers: { Authorization: 'Bearer ' + key }, redirect: 'error' }),
-    );
+    expect(probe).toHaveBeenCalledWith(expect.objectContaining({ ...config, apiKey: key }));
     for (const type of ['save_builtin_director', 'test_builtin_director']) {
       for (const changed of [
         { ...config, baseUrl: 'https://new.example/v1' },
@@ -120,16 +106,13 @@ it('保存、连接测试和读取旧 Key 使用同一地址绑定，厂商错�
       ])
         await expect(host.dispatch({ type, config: changed })).rejects.toThrow('重新输入');
     }
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(probe).toHaveBeenCalledTimes(1);
     const updated = { ...config, baseUrl: 'https://new.example/v1', apiKey: 'new-synthetic-key' };
     await host.dispatch({ type: 'test_builtin_director', config: updated });
-    expect(fetch).toHaveBeenLastCalledWith(
-      updated.baseUrl + '/models',
-      expect.objectContaining({ headers: { Authorization: 'Bearer ' + updated.apiKey } }),
-    );
-    expect(store.read().builtinDirector?.baseUrl).toBe(config.baseUrl);
+    expect(probe).toHaveBeenLastCalledWith(expect.objectContaining(updated));
+    expect(store.read().builtinProviders[0]?.baseUrl).toBe(config.baseUrl);
     await host.dispatch({ type: 'save_builtin_director', config: { ...config, model: 'model-b' } });
-    expect(store.read().builtinDirector?.apiKey).toBe(key);
+    expect(store.read().builtinProviders[0]?.apiKey).toBe(key);
     expect(JSON.stringify(host.getSnapshot())).not.toContain(key);
   } finally {
     await host.close();
@@ -205,7 +188,7 @@ it.each([
         title: '合成作品',
       });
       await expect(host.dispatch({ type: 'send_prompt', text: '测试连接' })).rejects.toThrow(
-        '重新选择',
+        '尚未配置可用的导演模型',
       );
       const valid = { provider: 'anthropic', model: 'test-vision', apiKey: 'new-demo-key' };
       await host.dispatch({ type: 'save_builtin_director', config: valid });
@@ -221,121 +204,3 @@ it.each([
     }
   },
 );
-
-it('内置子进程仅透传已设置的代理、CA 和系统变量，认证只用当前厂商首选 Key', () => {
-  const root = mkdtempSync(join(tmpdir(), 'lt-private-env-'));
-  try {
-    const network = [
-      'HTTP_PROXY',
-      'HTTPS_PROXY',
-      'NO_PROXY',
-      'ALL_PROXY',
-      'http_proxy',
-      'https_proxy',
-      'no_proxy',
-      'all_proxy',
-      'SSL_CERT_DIR',
-      'SSL_CERT_FILE',
-      'NODE_EXTRA_CA_CERTS',
-    ];
-    for (const name of network) vi.stubEnv(name, 'synthetic-network');
-    for (const name of [
-      'OPENAI_API_KEY',
-      'DEEPSEEK_API_KEY',
-      'ANTHROPIC_AUTH_TOKEN',
-      'ANTHROPIC_OAUTH_TOKEN',
-      'ANTHROPIC_API_KEY',
-      'NODE_OPTIONS',
-      'PI_OFFLINE',
-      'HOME',
-      'USERPROFILE',
-      'PATH',
-      'UNRELATED',
-    ]) {
-      vi.stubEnv(name, 'foreign');
-    }
-    const inherited = builtinSystemEnvironment();
-    for (const name of network) expect(inherited[name]).toBe('synthetic-network');
-    vi.stubEnv('ALL_PROXY', undefined);
-    expect(builtinSystemEnvironment()).not.toHaveProperty('ALL_PROXY');
-    expect(Object.values(inherited)).not.toContain('foreign');
-    const custom = {
-      provider: 'openai_compatible',
-      model: 'demo',
-      baseUrl: 'https://example.test',
-      apiKey: 'private-key',
-    };
-    const modelFile = join(root, 'models.json');
-    for (const value of [undefined, false, true]) {
-      prepareBuiltinProfile(
-        root,
-        { ...custom, ...(value !== undefined && { supportsImages: value }) },
-        catalog,
-        '合成导演测试提示',
-      );
-      const models = JSON.parse(readFileSync(modelFile, 'utf8')).providers[
-        'linetest-openai_compatible'
-      ].models;
-      expect(models[0].input).toEqual(value ? ['text', 'image'] : ['text']);
-    }
-    const env = {
-      ...inherited,
-      ...prepareBuiltinProfile(
-        root,
-        { provider: 'anthropic', model: 'test-vision', apiKey: 'demo-key' },
-        catalog,
-        '合成导演测试提示',
-      ),
-    };
-    expect(Object.keys(env).filter((k) => /_KEY$|_TOKEN$/.test(k))).toEqual(['ANTHROPIC_API_KEY']);
-    expect(env.ANTHROPIC_API_KEY).toBe('demo-key');
-    expect(env.PI_OFFLINE).toBe('1');
-    expect(existsSync(modelFile)).toBe(false);
-    expect(JSON.parse(readFileSync(join(root, 'settings.json'), 'utf8'))).toMatchObject({
-      defaultProvider: 'anthropic',
-      defaultModel: 'test-vision',
-      enabledModels: ['anthropic/test-vision'],
-    });
-    const multiModelCatalog = {
-      ...catalog,
-      providers: [
-        ...catalog.providers,
-        {
-          id: 'deepseek',
-          name: 'DeepSeek',
-          group: 'domestic' as const,
-          keyEnv: 'DEEPSEEK_API_KEY',
-          models: [
-            {
-              id: 'deepseek-flash',
-              name: 'DeepSeek V4.1 Flash',
-              supportsImages: true,
-              contextWindow: 1_000_000,
-              reasoning: true,
-            },
-            {
-              id: 'deepseek-v4-pro',
-              name: 'DeepSeek V4 Pro',
-              supportsImages: false,
-              contextWindow: 1_000_000,
-              reasoning: true,
-            },
-          ],
-        },
-      ],
-    };
-    prepareBuiltinProfile(
-      root,
-      { provider: 'deepseek', model: 'deepseek-v4-pro', apiKey: 'demo-key' },
-      multiModelCatalog,
-      '合成导演测试提示',
-    );
-    expect(JSON.parse(readFileSync(join(root, 'settings.json'), 'utf8'))).toMatchObject({
-      defaultProvider: 'deepseek',
-      defaultModel: 'deepseek-v4-pro',
-      enabledModels: ['deepseek/deepseek-flash', 'deepseek/deepseek-v4-pro'],
-    });
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-});

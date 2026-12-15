@@ -61,7 +61,9 @@ function statusLabel(snapshot: WorkbenchSnapshot): string {
     return `正在导出 ${Math.round(running.state.progress * 100)}%`;
   if (snapshot.jobs.some((job) => job.kind === 'export' && job.state.status === 'queued'))
     return '导出排队中…';
-  if (snapshot.session.prompting) return 'AI 导演制作中…';
+  if (snapshot.session.prompting || snapshot.session.runningConversationId) return 'AI 导演制作中…';
+  const count = snapshot.backgroundWorks.filter((w) => w.status === 'running').length;
+  if (count) return '后台制作中（' + count + ' 部作品）…';
   return 'Linetest · 就绪';
 }
 

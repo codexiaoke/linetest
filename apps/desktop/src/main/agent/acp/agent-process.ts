@@ -4,7 +4,6 @@ import {
   type AgentChannelAvailability,
   type PreferredAgent,
 } from '@linetest/contracts';
-import { builtinFiles } from '../builtin/builtin-director.js';
 import {
   AGENT_PRESET_SPECS,
   defaultBundledAdaptersDir,
@@ -16,7 +15,6 @@ import {
 } from './agent-adapters.js';
 import {
   agentSearchDirs,
-  builtinSystemEnvironment,
   electronNodeExecutable,
   launchAgent,
   resolveClaudeCli,
@@ -30,7 +28,6 @@ import {
 
 export {
   agentSearchDirs,
-  builtinSystemEnvironment,
   electronNodeExecutable,
   launchAgent,
   resolveClaudeCli,
@@ -162,33 +159,12 @@ export function detectInstalledAgents(
     .map((item) => item.agent);
 }
 
-function resolveBuiltinAgent(
-  preferred: PreferredAgent,
-  options?: AgentResolutionOptions,
-): ResolvedAgentProcess {
-  const files = builtinFiles(options?.bundledAdaptersDir);
-  if (!files) throw new Error('内置导演随包文件缺失，请重新安装 Linetest');
-  if (preferred.command !== BUILTIN_DIRECTOR.command || preferred.args.length) {
-    throw new Error('内置导演仅支持随包启动命令');
-  }
-  return {
-    file: files.adapter,
-    command: electronNodeExecutable(),
-    prefix: [files.adapter],
-    id: BUILTIN_DIRECTOR.id,
-    args: [],
-    spec: BUILTIN_DIRECTOR,
-    adapterSource: 'bundled',
-  };
-}
-
 function resolvePreferredAgent(
   preferred: PreferredAgent,
   dirs: string[],
   resolvedDirs: ResolvedAdapterDirs,
-  options?: AgentResolutionOptions,
 ): ResolvedAgentProcess {
-  if (preferred.id === BUILTIN_DIRECTOR.id) return resolveBuiltinAgent(preferred, options);
+  if (preferred.id === BUILTIN_DIRECTOR.id) throw new Error('内置导演仅通过随包 Worker 运行');
   const spec = { id: preferred.id, command: preferred.command, args: [...preferred.args] };
   const presetSpec = matchAgentPresetSpec(preferred);
   if (presetSpec) {
@@ -232,7 +208,7 @@ export function resolveAgent(
   options?: AgentResolutionOptions,
 ): ResolvedAgentProcess {
   const resolvedDirs = resolveDirsOption(options);
-  if (preferred) return resolvePreferredAgent(preferred, dirs, resolvedDirs, options);
+  if (preferred) return resolvePreferredAgent(preferred, dirs, resolvedDirs);
   for (const spec of AGENT_PRESET_SPECS) {
     const resolved = resolvePresetExecutable(spec, dirs, resolvedDirs);
     if (resolved.executable) {

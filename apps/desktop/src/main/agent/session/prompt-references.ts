@@ -13,7 +13,7 @@ import {
   type WorkDocument,
 } from '@linetest/contracts';
 import type { AssetAnalysisService } from '../../domains/media/index.js';
-import { redactBuiltinText } from '../builtin/builtin-director-redaction.js';
+import { redactBuiltinText, type TextRedaction } from '../builtin/engine/redaction.js';
 
 /** 发送时读取当前工作台所见的作品投影、锚点展开后的时间和本作品的素材缓存。 */
 export interface ReferenceSource {
@@ -24,7 +24,7 @@ export interface ReferenceSource {
   timeline: ResolvedTimeline;
   analysis: Pick<AssetAnalysisService, 'understanding'>;
   addAnnotation: (note: WorkAnnotation) => void;
-  redactionKey?: string | undefined;
+  redactionKey?: TextRedaction | undefined;
 }
 
 type ResolvedRef = { label: string; line: string };
@@ -37,7 +37,7 @@ function interval(range: TickRange) {
   return seconds(range.startTick) + '–' + seconds(range.endTick) + ' 秒';
 }
 
-function cleanText(value: string, key?: string) {
+function cleanText(value: string, key?: TextRedaction) {
   // 先脱敏再截断，防止短标签保留部分密钥；用户文本不能换行伪造另一条引用。
   return redactBuiltinText(value.replace(/[\r\n\u2028\u2029]+/gu, ' '), key);
 }
@@ -58,7 +58,7 @@ function resolveRangeRef(
 function resolveAnnotationRef(
   ref: Extract<PromptReference, { kind: 'annotation' }>,
   { work }: ReferenceSource,
-  key?: string,
+  key?: TextRedaction,
 ): ResolvedRef | undefined {
   const note = work.annotations.find((item) => item.id === ref.annotationId);
   if (!note) return;
@@ -75,7 +75,7 @@ function resolveAnnotationRef(
 function resolveClipRef(
   ref: Extract<PromptReference, { kind: 'clip' }>,
   { work, timeline }: ReferenceSource,
-  key?: string,
+  key?: TextRedaction,
 ): ResolvedRef | undefined {
   const clip = work.tracks.flatMap((track) => track.clips).find((item) => item.id === ref.clipId);
   const timing = timeline.clips.find((item) => item.clipId === ref.clipId);
@@ -90,7 +90,7 @@ function resolveClipRef(
 function resolveAssetRef(
   ref: Extract<PromptReference, { kind: 'asset' | 'shot' | 'transcript' }>,
   { work, analysis }: ReferenceSource,
-  key?: string,
+  key?: TextRedaction,
 ): ResolvedRef | undefined {
   const asset = work.assets.find((item) => item.id === ref.assetId);
   if (!asset) return;
@@ -120,7 +120,7 @@ function resolveAssetRef(
   };
 }
 
-function resolveOne(ref: PromptReference, source: ReferenceSource, key?: string) {
+function resolveOne(ref: PromptReference, source: ReferenceSource, key?: TextRedaction) {
   switch (ref.kind) {
     case 'range':
       return resolveRangeRef(ref, source);

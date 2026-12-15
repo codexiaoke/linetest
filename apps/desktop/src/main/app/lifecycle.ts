@@ -193,6 +193,11 @@ export function connectDesktopEvents(input: {
       bounceDock: () => void app.dock?.bounce?.('informational'),
     }),
     showWindow: windowManager.showWorkbench,
+    onOpenWork: (directory) =>
+      windowManager.runDesktopAction(async () => {
+        await windowManager.showOrCreateWorkbench();
+        if (!isQuitting()) await host.dispatch({ type: 'open_work', directory });
+      }),
     onOpenExportedFile: (outputPath) =>
       windowManager.runDesktopAction(async () => {
         try {

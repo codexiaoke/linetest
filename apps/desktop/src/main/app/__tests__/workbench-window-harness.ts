@@ -154,6 +154,7 @@ export async function startWorkbenchApp(
   const audio = { mimeType: 'audio/wav', bytes: pcm16ToWav(new Uint8Array(4), 8000) };
   const recognizeVoice = vi.fn(async () => '慢一点');
   const previewSpeechProfile = vi.fn<() => unknown>(() => audio);
+  const fetchBuiltinProviderModels = vi.fn<() => unknown>(() => ['model-1']);
   const previewAudioPreset = vi.fn(() => audio);
   const handle =
     vi.fn<(channel: string, fn: (event: unknown, ...args: unknown[]) => unknown) => void>();
@@ -246,6 +247,7 @@ export async function startWorkbenchApp(
       readCaptureEvents = readCaptureEvents;
       recognizeVoice = recognizeVoice;
       previewSpeechProfile = previewSpeechProfile;
+      fetchBuiltinProviderModels = fetchBuiltinProviderModels;
       previewAudioPreset = previewAudioPreset;
       close = closeHost;
       broadcast = () => broadcast(initial);
@@ -285,6 +287,7 @@ export async function startWorkbenchApp(
     recognizeVoice,
     cleanVoiceRecordings,
     previewSpeechProfile,
+    fetchBuiltinProviderModels,
     previewAudioPreset,
     exposeInMainWorld,
     invoke,

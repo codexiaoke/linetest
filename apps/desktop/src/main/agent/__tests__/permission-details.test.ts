@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { permissionDetails } from '../acp/permission-details.js';
-import { redactBuiltinText } from '../builtin/builtin-director-redaction.js';
+import { redactBuiltinText } from '../builtin/engine/redaction.js';
 
 const redact = (text: string) => redactBuiltinText(text, 'test+key');
 

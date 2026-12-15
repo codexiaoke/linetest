@@ -1,17 +1,11 @@
 import { z } from 'zod';
-import type {
-  PlanEntry,
-  SessionConfigOption,
-  ToolCallContent,
-  ToolCallLocation,
-} from '@agentclientprotocol/sdk';
+import type { PlanEntry, ToolCallContent, ToolCallLocation } from '@agentclientprotocol/sdk';
 import {
   IMAGE_INPUT_NOTICE,
   VideoToolSchemas,
   type AcpAvailableCommand,
   type AgentPermissionMode,
   type AppConfig,
-  type BuiltinDirectorConfig,
   type CanvasSelectionContext,
   type PlanItem,
   type PreferredAgent,
@@ -25,8 +19,7 @@ import {
 import type { AgentToolDefinition } from '@linetest/plugin-sdk';
 import type { SessionLog, ToolCallPatch } from '../../domains/work/index.js';
 import type { AcpPolicy } from '../../infra/acp-policy.js';
-import { builtinModel, type BuiltinCatalog } from '../builtin/builtin-provider-catalog.js';
-import { redactBuiltinText } from '../builtin/builtin-director-redaction.js';
+import { redactBuiltinText, type TextRedaction } from '../builtin/engine/redaction.js';
 import type { ReferenceSource } from '../session/prompt-references.js';
 import type { DirectorSkillsLoader } from '../session/skills-loader.js';
 import type { AgentResolutionOptions } from './agent-process.js';
@@ -48,9 +41,6 @@ export interface AcpHostOptions {
   preferredAgent: AppConfig['preferredAgent'];
   /** 可选覆盖内置与私有托管适配器查找目录（便于按配置目录隔离测试）。 */
   agentResolution?: AgentResolutionOptions;
-  builtinDirector?: BuiltinDirectorConfig;
-  configDir?: string;
-  builtinDisclosureAccepted?: () => boolean;
   permissionMode?: () => AgentPermissionMode;
   redactSecrets?: (text: string) => string;
   log: SessionLog;
@@ -173,7 +163,7 @@ export function toToolCallPatch(
     content?: readonly ToolCallContent[] | null | undefined;
     locations?: readonly ToolCallLocation[] | null | undefined;
   },
-  key?: string,
+  key?: TextRedaction,
 ): ToolCallPatch {
   const trimText = (val: string | null | undefined) =>
     typeof val === 'string' && val.trim() ? val.trim() : undefined;
@@ -198,7 +188,7 @@ export function toToolCallPatch(
 
 export function normalizePlanEntries(
   entries: readonly PlanEntry[],
-  key?: string,
+  key?: TextRedaction,
 ): PlanItem['entries'] {
   const out: PlanItem['entries'] = [];
   for (const entry of entries) {
@@ -232,58 +222,6 @@ export function normalizeAvailableCommands(
     });
   }
   return out;
-}
-
-/** 内置通道仅放行当前已配置厂商的模型与思考深度，绝不透出跨厂商或订阅模型。 */
-export function filterBuiltinConfigs(
-  options: readonly SessionConfigOption[],
-  cfg: BuiltinDirectorConfig | undefined,
-): SessionConfigOption[] {
-  const allowedPrefix = cfg
-    ? (cfg.provider === 'openai_compatible' ? 'linetest-openai_compatible' : cfg.provider) + '/'
-    : undefined;
-  const out: SessionConfigOption[] = [];
-  for (const item of options) {
-    if (item.id === 'thought_level') {
-      out.push(item);
-      continue;
-    }
-    if (item.id !== 'model' || item.type !== 'select' || !allowedPrefix) continue;
-    const filtered = item.options
-      .flatMap((entry) => ('group' in entry ? entry.options : [entry]))
-      .filter((opt) => opt.value.startsWith(allowedPrefix))
-      .map((opt) => ({
-        ...opt,
-        name: opt.name.startsWith(allowedPrefix) ? opt.name.slice(allowedPrefix.length) : opt.name,
-      }));
-    if (filtered.length > 0 && String(item.currentValue).startsWith(allowedPrefix)) {
-      out.push({ ...item, options: filtered });
-    }
-  }
-  return out;
-}
-
-/** 会话中途可切模型。使用当前模型的随包能力标注，自定义接口只信任用户勾选。 */
-export function supportsPromptImages(input: {
-  images: boolean;
-  resolvedAgentId: string | undefined;
-  builtinDirector: BuiltinDirectorConfig | undefined;
-  builtinCatalog: BuiltinCatalog | undefined;
-  options: readonly SessionConfigOption[];
-}): boolean {
-  if (!input.images) return false;
-  if (input.resolvedAgentId !== 'builtin') return true;
-  const config = input.builtinDirector;
-  if (!config) return false;
-  const selected = input.options.find((item) => item.id === 'model')?.currentValue;
-  if (typeof selected === 'string' && config.provider !== 'openai_compatible') {
-    return (
-      input.builtinCatalog?.providers
-        .find((p) => p.id === config.provider)
-        ?.models.some((m) => selected === config.provider + '/' + m.id && m.supportsImages) ?? false
-    );
-  }
-  return builtinModel(config, input.builtinCatalog).supportsImages;
 }
 
 /** 在模型不支持图像输入时去掉工具返回值中的图片字节，保留原图尺寸、分析、时刻和排版问题。 */

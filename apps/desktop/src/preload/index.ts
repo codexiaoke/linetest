@@ -147,6 +147,16 @@ const bridge: DesktopBridgeApi = {
     );
     return ExportPreflightSchema.parse(raw);
   },
+  async fetchBuiltinProviderModels(input) {
+    const request = DesktopRequestSchema.parse({ type: 'fetch_builtin_provider_models', ...input });
+    if (request.type !== 'fetch_builtin_provider_models') throw new Error('无效的模型列表请求');
+    const params = { provider: request.provider, preserveSecret: request.preserveSecret };
+    const result: unknown = await ipcRenderer.invoke(
+      'workbench:fetch-builtin-provider-models',
+      params,
+    );
+    return IdSchema.max(256).array().parse(result);
+  },
   async readBuiltinProviderCatalog() {
     const value: unknown = await ipcRenderer.invoke('workbench:builtin-provider-catalog');
     return BuiltinProviderCatalogSchema.nullable().parse(value);

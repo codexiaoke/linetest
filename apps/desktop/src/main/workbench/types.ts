@@ -2,24 +2,25 @@ import type {
   AgentChannelAvailability,
   AppConfig,
   AppUpdateState,
-  DesktopRequest,
   DesktopRequestSchema,
   DirectorSkillsState,
   PreferredAgent,
   SessionConfigItem,
-  WorkSnapshotEntry,
 } from '@linetest/contracts';
-import type { AcpHostManager } from '../agent/acp/acp-host.js';
+import type { BuiltinDirectorOptions } from '../agent/builtin/engine/index.js';
+import type { WorkerProbe, WorkerListConfig } from '../agent/builtin/worker-protocol.js';
+import type { WebResearchService, WebTransport } from '../agent/web/index.js';
+import type { PowerSaveCoordinator } from '../infra/power-save.js';
+import type { GlobalResourceScheduler } from '../infra/resource-scheduler.js';
+import type { OpenWork, WorkRuntimePool } from './work-runtime-pool.js';
 import type { AgentChannelCatalog } from '../agent/acp/agent-channel-catalog.js';
 import type { AgentResolutionOptions } from '../agent/acp/agent-process.js';
 import type { DirectorSkillsLoader } from '../agent/session/skills-loader.js';
 import type { chooseRequestFiles } from '../agent/session/user-requests.js';
-import type { CaptureRunner, MacCaptureHost } from '../domains/capture/index.js';
+import type { CaptureRunner } from '../domains/capture/index.js';
 import type { exportWorkToMp4 } from '../domains/export/index.js';
 import type {
-  AssetAnalysisService,
   GlobalAnalysisCache,
-  WorkMediaSession,
   ensureVideoProxy,
   hashFileHandle,
   openProxyFileForRead,
@@ -37,11 +38,17 @@ import type { UpdateService } from '../domains/update/index.js';
 import type { CourseService, ProjectCoverService, WorkEditor } from '../domains/work/index.js';
 import type { AppConfigStore } from '../infra/config/config-store.js';
 import type { TemporaryLocationDecision } from '../infra/config/projects-directory.js';
-import type { JobQueue } from '../infra/job-queue.js';
 import type { FrameInspectorPort, WorkDomainPort } from '../infra/ports.js';
 
 /** 主进程工作台宿主构造选项，测试可注入外部端口、选择器与编码替身。 */
 export interface HostOptions {
+  maxBackgroundWorks?: number;
+  powerSave?: Pick<PowerSaveCoordinator, 'acquire' | 'release' | 'dispose'>;
+  scheduler?: GlobalResourceScheduler;
+  webTransport?: WebTransport;
+  createBuiltinWorker?: BuiltinDirectorOptions['createWorker'];
+  probeBuiltinProvider?: (config: WorkerProbe) => Promise<void>;
+  fetchBuiltinModels?: (config: WorkerListConfig) => Promise<string[]>;
   captureRunner?: CaptureRunner;
   config?: AppConfigStore;
   appVersion?: string;
@@ -109,21 +116,7 @@ export interface HostOptions {
 export type WorkbenchHostControllerOptions = HostOptions;
 export type DesktopOptions = HostOptions;
 
-/** 单个已打开作品在宿主内的全部运行态句柄。 */
-export interface OpenWork {
-  capture: MacCaptureHost;
-  editor: WorkEditor;
-  acp: AcpHostManager;
-  queue: JobQueue;
-  snapshots: WorkSnapshotEntry[];
-  media: AbortController;
-  /** 视频代理、素材身份缓存与媒体流读取，生命周期随 media.signal。 */
-  mediaSession: WorkMediaSession;
-  analysis: AssetAnalysisService;
-  pickingRequests: Set<string>;
-  importNotice?: string;
-  pendingSeek?: { id: string; tick: number };
-}
+export type { OpenWork } from './work-runtime-pool.js';
 
 /** 进行中的语音指令识别句柄。 */
 export interface VoiceInputState {
@@ -149,42 +142,13 @@ export type WorkSwitchRequest = Extract<
   }
 >;
 
-/** 不需要打开作品、在生命周期队列空闲后直接处理的应用级请求。 */
-export const APP_REQUEST_TYPES = [
-  'set_desktop_prefs',
-  'check_for_updates',
-  'refresh_analysis_cache',
-  'clear_analysis_cache',
-  'open_update_download',
-  'open_external_url',
-  'reload_director_skills',
-  'open_skills_directory',
-  'save_speech_profile',
-  'delete_speech_profile',
-  'set_active_speech_profile',
-  'save_speech_recognition',
-  'test_speech_recognition',
-  'revoke_voice_cloud_consent',
-  'create_course_episode',
-  'save_course_style_template',
-  'scan_course_provenance',
-  'remove_recent_course',
-  'choose_projects_directory',
-  'set_ffmpeg_path',
-  'set_export_loudness',
-  'set_ui_theme',
-  'set_agent_permission_mode',
-  'refresh_agent_catalog',
-  'remove_recent_work',
-  'set_project_cover',
-  'clear_project_cover',
-] as const satisfies readonly DesktopRequest['type'][];
-
-export type AppRequest = Extract<HostRequest, { type: (typeof APP_REQUEST_TYPES)[number] }>;
-
 /** 工作台各子模块与处理器共享的宿主内部上下文（单向依赖，严禁反向依赖控制器类）。 */
 export interface WorkbenchHostContext {
   readonly options: HostOptions;
+  readonly pool: WorkRuntimePool;
+  readonly powerSave: NonNullable<HostOptions['powerSave']> | undefined;
+  readonly scheduler: GlobalResourceScheduler;
+  readonly webResearch: WebResearchService;
   readonly config: AppConfigStore;
   readonly course: CourseService;
   readonly analysisCache: GlobalAnalysisCache;
@@ -209,6 +173,7 @@ export interface WorkbenchHostContext {
   voiceInput: VoiceInputState | undefined;
   coverRevision: number;
   closed: boolean;
+  readonly redact: (value: string) => string;
   readonly broadcast: () => void;
   readonly writeConfig: (next: AppConfig) => void;
   readonly sequence: (action: () => Promise<void>) => Promise<void>;

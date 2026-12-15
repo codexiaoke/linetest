@@ -1,3 +1,4 @@
+export { BUILTIN_PLUGIN_MANIFESTS, builtinPluginManifest } from './builtin/manifests.js';
 export {
   COSMIC_SCIFI_PACK_PLUGIN_ID,
   LOCAL_MEDIA_LIBRARY_PLUGIN_ID,

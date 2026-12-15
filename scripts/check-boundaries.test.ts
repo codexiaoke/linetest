@@ -189,3 +189,19 @@ it('检测运行时与类型循环依赖、目录过载和超大 CSS Module', ()
   expect(errors.some((e) => e.includes('目录直属业务源码过多'))).toBe(true);
   expect(errors.some((e) => e.includes('CSS Module 有效行数超限'))).toBe(true);
 });
+
+it('拦截 @linetest/plugin-sdk 公开 API 破坏性移除或未登记新增', () => {
+  write('packages/plugin-sdk/src/index.ts', 'export const ok = 1;\nexport type Extra = string;\n');
+  write(
+    'packages/plugin-sdk/api-surface.json',
+    JSON.stringify({
+      schemaVersion: 1,
+      package: '@linetest/plugin-sdk',
+      values: ['ok', 'removedValue'],
+      types: [],
+    }),
+  );
+  const errors = checkBoundaries(root);
+  expect(errors.some((e) => e.includes('移除了公开值导出 removedValue'))).toBe(true);
+  expect(errors.some((e) => e.includes('未登记的新增公开类型导出 Extra'))).toBe(true);
+});

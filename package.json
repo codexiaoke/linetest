@@ -17,6 +17,7 @@
     "typecheck": "tsc -b",
     "check:boundaries": "node scripts/check-boundaries.ts",
     "architecture:tighten": "node scripts/architecture/sync-baseline.mjs",
+    "architecture:api-surface:update": "node scripts/architecture/check-api-surface.ts --update",
     "check:commit-msg": "node scripts/check-commit-msg.mjs",
     "bench:scene-runtime": "tsc -b && node packages/scene-runtime/bench/bench-scene-runtime.ts",
     "test": "vitest run",

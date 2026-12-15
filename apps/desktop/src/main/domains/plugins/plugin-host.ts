@@ -4,11 +4,13 @@ import {
   type AgentToolDefinition,
   type GenerativeMediaPlugin,
   type MediaSourcePlugin,
+  type PluginManifest,
   type PluginMedia,
   type SpeechPlugin,
 } from '@linetest/plugin-sdk';
 import { summarizeCosmicScifiPack } from './builtin/cosmic-scifi.js';
 import { createLocalMediaLibraryPlugin, summarizeLocalMedia } from './builtin/local-media.js';
+import { BUILTIN_PLUGIN_MANIFESTS, builtinPluginManifest } from './builtin/manifests.js';
 import { createImagePlugin, imageSettings, summarizeOpenAiImage } from './builtin/openai-image.js';
 import {
   createOpenAiSpeechPlugin,
@@ -114,28 +116,36 @@ export class PluginHost {
 
   private registerSpeechPlugin(next: PluginRegistry, cfg: StoredPlugins[string] | undefined) {
     const plugin = createOpenAiSpeechPlugin(cfg?.settings, this.fetchImpl);
-    next.register(plugin, Boolean(cfg?.enabled));
+    next.register(plugin, Boolean(cfg?.enabled), builtinPluginManifest(OPENAI_SPEECH_PLUGIN_ID));
     return cfg?.enabled ? plugin : undefined;
   }
 
   private registerLocalMediaPlugin(next: PluginRegistry, cfg: StoredPlugins[string] | undefined) {
     const plugin = createLocalMediaLibraryPlugin(cfg?.settings);
     const active = Boolean(cfg?.enabled && stringSetting(cfg.settings, 'libraryDir'));
-    next.register(plugin, active);
+    next.register(plugin, active, builtinPluginManifest(LOCAL_MEDIA_LIBRARY_PLUGIN_ID));
     return active ? plugin : undefined;
   }
 
   private registerImagePlugin(next: PluginRegistry, cfg: StoredPlugins[string] | undefined) {
     const config = imageSettings(cfg?.settings);
     const plugin = createImagePlugin(config, this.fetchImpl);
-    next.register(plugin, Boolean(cfg?.enabled && config.configured));
+    next.register(
+      plugin,
+      Boolean(cfg?.enabled && config.configured),
+      builtinPluginManifest(OPENAI_IMAGE_GEN_PLUGIN_ID),
+    );
     return cfg?.enabled ? plugin : undefined;
   }
 
   private registerPexelsPlugin(next: PluginRegistry, cfg: StoredPlugins[string] | undefined) {
     const config = onlineMediaSettings(cfg?.settings, PEXELS_BASE_URL);
     const plugin = createPexelsPlugin(config, this.fetchImpl, this.redact);
-    next.register(plugin, Boolean(cfg?.enabled && config.configured));
+    next.register(
+      plugin,
+      Boolean(cfg?.enabled && config.configured),
+      builtinPluginManifest(PEXELS_MEDIA_PLUGIN_ID),
+    );
     return cfg?.enabled ? plugin : undefined;
   }
 
@@ -274,6 +284,11 @@ export class PluginHost {
   /** 第三方回显进入会话或快照前遮盖当前插件配置中的凭据。 */
   redactSecrets(text: string): string {
     return this.redact(text);
+  }
+
+  /** 返回经 SDK 清单契约校验的内置插件清单集合。 */
+  manifests(): readonly PluginManifest[] {
+    return BUILTIN_PLUGIN_MANIFESTS;
   }
 
   /** 生成可安全下发给渲染进程的插件状态摘要，严禁包含任何 apiKey 明文。 */

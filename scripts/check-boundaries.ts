@@ -3,6 +3,7 @@ import { isBuiltin } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadArchitectureBaseline } from './architecture/baseline.ts';
+import { checkPluginSdkApiSurface } from './architecture/check-api-surface.ts';
 import {
   checkBaselinePathsExist,
   checkCssModuleSizes,
@@ -315,6 +316,7 @@ export function checkBoundaries(root: string): string[] {
     ...checkDirectoryDensity(root, files, baseline),
     ...checkCssModuleSizes(root, files, baseline),
     ...checkBaselinePathsExist(root, baseline),
+    ...checkPluginSdkApiSurface(root),
   );
   return violations;
 }

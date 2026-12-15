@@ -95,6 +95,7 @@ export function WorkbenchPage({
 
   const canvas = useWorkbenchCanvasState();
   const width = useAgentPanelWidth();
+  const { agentWidth } = width;
   const { position, update } = session;
   const revealDirector = useCallback(() => {
     if (position.agentCollapsed) update({ agentCollapsed: false });
@@ -115,13 +116,7 @@ export function WorkbenchPage({
 
   useWorkbenchSync({ snapshot, view, session, monitor, onSelectClip: select });
 
-  const layout = computeWorkbenchLayout({
-    snapshot,
-    view,
-    position,
-    frameCount,
-    agentWidth: width.agentWidth,
-  });
+  const layout = computeWorkbenchLayout({ snapshot, view, position, frameCount, agentWidth });
   const utilityActions = layout.fuseUtilityIntoAgent ? (
     <ToolbarUtilityActions
       snapshot={snapshot}
@@ -168,6 +163,8 @@ export function WorkbenchPage({
           ownsRightEdge={!layout.fusedHeader}
         />
         <ResourcePanel
+          templates={snapshot.templates}
+          onUseTemplateWithDirector={composer.api.suggest}
           importNotice={snapshot.importNotice}
           assetAnalysis={snapshot.assetAnalysis}
           openRecognitionSettings={openRecognitionSettings}
@@ -199,7 +196,7 @@ export function WorkbenchPage({
           session={session}
           monitor={monitor}
           editorRef={editorRef}
-          agentWidth={width.agentWidth}
+          agentWidth={agentWidth}
           resizingAgent={width.resizingAgent}
           send={send}
           report={report}

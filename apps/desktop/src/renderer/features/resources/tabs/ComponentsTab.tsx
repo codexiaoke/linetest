@@ -1,9 +1,4 @@
-import {
-  SCENE_TEMPLATE_CATALOG,
-  TICKS_PER_SECOND,
-  type SceneTemplateCategory,
-  type TrackKind,
-} from '@linetest/contracts';
+import { TICKS_PER_SECOND, type TrackKind } from '@linetest/contracts';
 import {
   DashboardSpeed02Icon,
   FunctionIcon,
@@ -15,7 +10,8 @@ import { Disclosure, Icon } from '../../../shared/ui';
 import { GalleryCard } from '../components/GalleryCard';
 import s from '../components/GalleryCard.module.css';
 import { PrimitivePreviewIcon } from '../components/PrimitivePreviewIcon';
-import { SceneTemplatePreviewIcon } from '../components/SceneTemplatePreviewIcon';
+import { StyleKitsSection } from './StyleKitsSection';
+import { TemplateGallerySection } from './TemplateGallerySection';
 import type { ResourcePanelProps } from '../model/types';
 
 const DEFAULT_ELEMENT_DURATION = 4 * TICKS_PER_SECOND;
@@ -77,49 +73,13 @@ const COSMIC_WIDGETS = [
   { id: 'formula_card', description: '科技风公式面板', label: '科幻公式卡', icon: FunctionIcon },
 ] as const;
 
-const ADVANCED_TEMPLATE_SECTIONS: readonly {
-  readonly category: SceneTemplateCategory;
-  readonly title: string;
-}[] = [
-  { category: 'stage', title: '3D 与动效舞台' },
-  { category: 'principle', title: '原理模板' },
-];
-
-/** 优先展示 C 端高频的实拍透明包装与常用图文卡片，支持点击交给导演或直接拖入时间轴。 */
-export function ComponentsTab(props?: Partial<ResourcePanelProps>) {
-  const editable = (props?.view?.status ?? 'base') === 'base';
-  const overlayTemplates = SCENE_TEMPLATE_CATALOG.filter(
-    (template) => template.category === 'overlay',
-  );
+/** 目录未刷新时仍提供原有的舞台和包装拖拽入口。 */
+export function ComponentsTab(props: Partial<ResourcePanelProps>) {
+  const editable = (props.view?.status ?? 'base') === 'base';
   return (
     <>
-      {overlayTemplates.length > 0 && (
-        <div className={s.section}>
-          <h3>实拍透明包装</h3>
-          <div className={s.library}>
-            {overlayTemplates.map((template) => (
-              <GalleryCard
-                key={template.id}
-                kind={template.id}
-                label={template.label}
-                description={template.description}
-                dragPayload={
-                  editable
-                    ? {
-                        kind: 'scene_template',
-                        templateId: template.id,
-                        preferredTrackKind: 'overlay',
-                        durationTicks: template.durationTicks,
-                      }
-                    : undefined
-                }
-              >
-                <SceneTemplatePreviewIcon kind={template.id} />
-              </GalleryCard>
-            ))}
-          </div>
-        </div>
-      )}
+      <StyleKitsSection {...props} />
+      <TemplateGallerySection {...props} />
       {CREATOR_ELEMENT_GROUPS.map((group) => (
         <div key={group.title} className={s.section}>
           <h3>{group.title}</h3>
@@ -173,39 +133,7 @@ export function ComponentsTab(props?: Partial<ResourcePanelProps>) {
             ))}
           </div>
         </div>
-        {ADVANCED_TEMPLATE_SECTIONS.map((section) => {
-          const templates = SCENE_TEMPLATE_CATALOG.filter(
-            (template) => template.category === section.category,
-          );
-          if (templates.length === 0) return null;
-          return (
-            <div key={section.category} className={s.section}>
-              <h3>{section.title}</h3>
-              <div className={s.library}>
-                {templates.map((template) => (
-                  <GalleryCard
-                    key={template.id}
-                    kind={template.id}
-                    label={template.label}
-                    description={template.description}
-                    dragPayload={
-                      editable
-                        ? {
-                            kind: 'scene_template',
-                            templateId: template.id,
-                            preferredTrackKind: 'main',
-                            durationTicks: template.durationTicks,
-                          }
-                        : undefined
-                    }
-                  >
-                    <SceneTemplatePreviewIcon kind={template.id} />
-                  </GalleryCard>
-                ))}
-              </div>
-            </div>
-          );
-        })}
+        <TemplateGallerySection {...props} advanced />
         <div className={s.section}>
           <h3>科幻原语</h3>
           <div className={s.library}>

@@ -6,8 +6,8 @@ import {
   SparklesIcon,
 } from '@hugeicons/core-free-icons';
 import type { AssetRecord, PromptReference, WorkbenchSnapshot } from '@linetest/contracts';
-import { Button, Icon } from '../../../shared/ui';
-import { getAssetSuggestions } from './director-presets';
+import { Button, Icon, Select } from '../../../shared/ui';
+import { getAssetSuggestions, styleKitPrompt } from './director-presets';
 import s from './DirectorActions.module.css';
 
 const DIRECTOR_STARTERS = [
@@ -109,5 +109,34 @@ export function DirectorStart({
         </>
       )}
     </section>
+  );
+}
+
+/** 风格选择只填入本轮草稿，不另存一份作品风格或直接提交修改。 */
+export function DirectorStylePicker({
+  styleKits,
+  suggest,
+}: {
+  styleKits: WorkbenchSnapshot['templates']['styleKits'];
+  suggest: (prompt: string) => void;
+}) {
+  if (!styleKits.length) return null;
+  return (
+    <div>
+      <Select
+        aria-label="成片风格"
+        triggerLabel="成片风格"
+        value=""
+        options={styleKits.map((kit) => ({
+          value: kit.id,
+          label: kit.name,
+          description: kit.tagline,
+        }))}
+        onChange={(id) => {
+          const kit = styleKits.find((item) => item.id === id);
+          if (kit) suggest(styleKitPrompt(kit));
+        }}
+      />
+    </div>
   );
 }

@@ -76,7 +76,10 @@ export function ResourcePanel({
   const [dismissedNotice, setDismissedNotice] = useState<string>();
   const sectionRef = useRef<HTMLElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
-  const { send } = props;
+  const { send, templates } = props;
+  const showGallery =
+    tab.Panel === ComponentsTab &&
+    (templates.components.length > 0 || templates.styleKits.length > 0);
   useEffect(
     () =>
       installWindowFileDrop({
@@ -137,7 +140,7 @@ export function ResourcePanel({
           </div>
         )}
         <header>
-          <h2>{tab.name}</h2>
+          <h2>{showGallery ? '画件与风格' : tab.name}</h2>
           <Button
             iconOnly
             aria-label="收起资源面板"
@@ -164,7 +167,7 @@ export function ResourcePanel({
           </div>
         )}
         <div key={tab.name} className={s.resourceBody}>
-          {'example' in tab && <p className={s.example}>{tab.example}</p>}
+          {!showGallery && 'example' in tab && <p className={s.example}>{tab.example}</p>}
           <tab.Panel {...props} />
         </div>
       </div>

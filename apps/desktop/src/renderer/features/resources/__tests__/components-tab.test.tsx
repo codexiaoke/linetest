@@ -1,5 +1,13 @@
-import { COLOR_GRADE_PRESETS, SCENE_TEMPLATE_CATALOG } from '@linetest/contracts';
-import { expect, it } from 'vitest';
+import {
+  BUILTIN_HTML_TEMPLATE_METAS,
+  BUILTIN_STYLE_KITS,
+  CONTAINER_TEMPLATE_IDS,
+  NEWS_PRODUCT_OVERLAY_IDS,
+  TemplateCatalogSnapshotSchema,
+  COLOR_GRADE_PRESETS,
+  SCENE_TEMPLATE_CATALOG,
+} from '@linetest/contracts';
+import { expect, it, vi } from 'vitest';
 import { ComponentsTab } from '../tabs/ComponentsTab';
 import { EffectsTab } from '../tabs/EffectsTab';
 import { TransitionsTab } from '../tabs/TransitionsTab';
@@ -136,4 +144,101 @@ it('音频抽屉默认分离音乐音效与 TTS 配音，导入仅登记素材',
   expect(props.send).toHaveBeenCalledExactlyOnceWith({ type: 'import_asset' });
   expect(html).toContain('内置微音效');
   expect(html).toContain('弹出气泡');
+});
+
+const thumbnailDataUrl = 'data:image/webp;base64,AQID';
+const templates = TemplateCatalogSnapshotSchema.parse({
+  styleKits: BUILTIN_STYLE_KITS,
+  blueprints: [],
+  components: [
+    ...BUILTIN_HTML_TEMPLATE_METAS,
+    {
+      ...BUILTIN_HTML_TEMPLATE_METAS[0],
+      id: 'personal',
+      name: '手写版',
+      source: 'user',
+      thumbnailDataUrl,
+    },
+    ...[...NEWS_PRODUCT_OVERLAY_IDS, ...CONTAINER_TEMPLATE_IDS].map((id) => ({
+      ...BUILTIN_HTML_TEMPLATE_METAS[0],
+      id,
+      name: id,
+      legacySceneTemplateId: id,
+      runtime: 'canvas2d',
+      category: CONTAINER_TEMPLATE_IDS.some((entry) => entry === id) ? 'container' : 'overlay',
+      opaqueBackdrop: false,
+      trackPreference: 'overlay',
+    })),
+  ],
+});
+
+it('风格包按作品标记当前，展示四色，换肤和请导演换肤各自独立', () => {
+  const props = resourceProps();
+  const suggest = vi.fn();
+  const templateContext = { styleKitId: 'style_warm_film' };
+  const view = { ...props.view, work: { ...props.view.work, templateContext } };
+  const { html, click } = renderActions(
+    <ComponentsTab
+      {...props}
+      view={view}
+      templates={templates}
+      onUseTemplateWithDirector={suggest}
+    />,
+  );
+  expect(html.match(/data-current="true"/g)).toHaveLength(1);
+  expect(html).toMatch(/温暖胶片 <span[^>]*>当前/);
+  expect(templates.styleKits).toHaveLength(6);
+  for (const kit of templates.styleKits) {
+    for (const color of Object.values(kit.palettePreview))
+      expect(html).toContain('background-color:' + color);
+    expect(html).toContain(kit.tagline);
+    click('换风格 ' + kit.name);
+    expect(props.send).toHaveBeenLastCalledWith({ type: 'apply_style_kit', styleKitId: kit.id });
+  }
+  click('让导演换肤 深空流光');
+  expect(suggest).toHaveBeenCalledExactlyOnceWith(
+    '请将成片风格换为「深空流光」（style_deep_space）。',
+  );
+  expect(props.send).toHaveBeenCalledTimes(6);
+});
+
+it('个人模板置顶，首帧、HTML、包装与容器均可见，插入与导演草稿分别派发', () => {
+  const props = resourceProps();
+  const suggest = vi.fn();
+  const { html, click } = renderActions(
+    <ComponentsTab {...props} templates={templates} onUseTemplateWithDirector={suggest} />,
+  );
+  expect(html).toMatch(/我的模板.*手写版.*潮流 HTML 画件.*实拍透明包装.*数据、产品与容器/);
+  expect(html).toContain('src="' + thumbnailDataUrl + '"');
+  expect(BUILTIN_HTML_TEMPLATE_METAS).toHaveLength(12);
+  for (const item of templates.components) expect(html).toContain('data-kind="' + item.id + '"');
+  click('让导演用 节奏大字报');
+  expect(suggest).toHaveBeenCalledExactlyOnceWith(
+    '请使用画件模板「节奏大字报」（html_kinetic_headline）制作下一段画面：',
+  );
+  expect(props.send).not.toHaveBeenCalled();
+  click('插入 节奏大字报');
+  expect(props.send).toHaveBeenCalledExactlyOnceWith({
+    type: 'insert_component_template',
+    templateId: 'html_kinetic_headline',
+  });
+  click('插入 手写版');
+  expect(props.send).toHaveBeenLastCalledWith({
+    type: 'insert_component_template',
+    templateId: 'personal',
+  });
+});
+
+it('试看时不能换风格、插入或拖拽，仍可先写导演草稿', () => {
+  const props = resourceProps('preview');
+  const suggest = vi.fn();
+  const { html, click } = renderActions(
+    <ComponentsTab {...props} templates={templates} onUseTemplateWithDirector={suggest} />,
+  );
+  expect(html).not.toContain('draggable="true"');
+  expect(() => click('换风格 工程蓝图')).toThrow('无法点击');
+  expect(() => click('插入 手写版')).toThrow('无法点击');
+  click('让导演用 手写版');
+  expect(suggest).toHaveBeenCalledOnce();
+  expect(props.send).not.toHaveBeenCalled();
 });

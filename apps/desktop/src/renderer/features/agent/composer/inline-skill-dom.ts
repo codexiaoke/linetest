@@ -99,11 +99,8 @@ function visitAnchorNode(node: Node, ctx: CaretWalkContext): void {
     ctx.reached = true;
     return;
   }
-  const children = Array.from(node.childNodes);
-  for (let i = 0; i < ctx.anchorOffset && i < children.length; i++) {
-    const child = children[i];
-    if (child) walkBeforeCaret(child, ctx);
-  }
+  for (const child of Array.from(node.childNodes).slice(0, ctx.anchorOffset))
+    walkBeforeCaret(child, ctx);
   ctx.reached = true;
 }
 
@@ -149,13 +146,10 @@ export function extractTextBeforeCaret(root: HTMLElement): string | null {
 
 /** 将光标移到编辑区末尾。 */
 export function placeCaretAtEnd(root: HTMLElement): void {
-  const sel = window.getSelection();
-  if (!sel) return;
   const range = document.createRange();
   range.selectNodeContents(root);
   range.collapse(false);
-  sel.removeAllRanges();
-  sel.addRange(range);
+  setSelectionRange(range);
 }
 
 export function setSelectionRange(range: Range): void {
@@ -245,21 +239,10 @@ export function insertSkillTokenAtCaret(
   setSelectionRange(after);
 }
 
+/** 保留内联技能。替换节点会重置光标，只有焦点仍在输入框时才恢复到提示末尾。 */
 export function syncExternalDraftToDom(root: HTMLElement, value: string): boolean {
-  if (!value) {
-    const { skillIds } = extractEditorState(root);
-    if (skillIds.length === 0) {
-      root.replaceChildren();
-      return false;
-    }
-    // 保留现有内联技能，只移除文本节点
-    for (const node of Array.from(root.childNodes)) {
-      if (!isSkillToken(node)) root.removeChild(node);
-    }
-    return true;
-  }
-  // 保留已有内联技能并在其后替换文本
-  const existingTokens = Array.from(root.childNodes).filter(isSkillToken);
-  root.replaceChildren(...existingTokens, document.createTextNode(value));
-  return true;
+  const tokens = Array.from(root.childNodes).filter(isSkillToken);
+  root.replaceChildren(...tokens, ...(value ? [document.createTextNode(value)] : []));
+  if (value && document.activeElement === root) placeCaretAtEnd(root);
+  return Boolean(value || tokens.length);
 }

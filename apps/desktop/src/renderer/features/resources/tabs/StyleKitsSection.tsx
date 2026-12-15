@@ -1,0 +1,61 @@
+import { Badge, Button, Disclosure } from '../../../shared/ui';
+import type { ResourcePanelProps } from '../model/types';
+import s from '../components/TemplateThumbCard.module.css';
+
+/** 当前标记只认作品快照，派发请求或创建修改卡不会提前切换。 */
+export function StyleKitsSection({
+  templates,
+  view,
+  send,
+  onUseTemplateWithDirector,
+}: Partial<ResourcePanelProps>) {
+  if (!templates?.styleKits.length) return null;
+  return (
+    <Disclosure title="成片风格包" defaultOpen>
+      <div className={s.grid}>
+        {templates.styleKits.map((kit) => {
+          const current = view?.work.templateContext?.styleKitId === kit.id;
+          const palette = kit.palettePreview;
+          return (
+            <article key={kit.id} className={s.card} data-current={current} title={kit.description}>
+              <div className={s.palette} aria-hidden="true">
+                {[palette.background, palette.surface, palette.foreground, palette.accent].map(
+                  (color, index) => (
+                    <span key={index} style={{ backgroundColor: color }} />
+                  ),
+                )}
+              </div>
+              <strong>
+                {kit.name} {current && <Badge tone="accent">当前</Badge>}
+              </strong>
+              <small>{kit.tagline}</small>
+              <div className={s.actions}>
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  aria-label={'换风格 ' + kit.name}
+                  disabled={view?.status !== 'base' || !send}
+                  onClick={() => void send?.({ type: 'apply_style_kit', styleKitId: kit.id })}
+                >
+                  换风格
+                </Button>
+                <Button
+                  size="xs"
+                  aria-label={'让导演换肤 ' + kit.name}
+                  disabled={!onUseTemplateWithDirector}
+                  onClick={() =>
+                    onUseTemplateWithDirector?.(
+                      '请将成片风格换为「' + kit.name + '」（' + kit.id + '）。',
+                    )
+                  }
+                >
+                  让导演换肤
+                </Button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </Disclosure>
+  );
+}

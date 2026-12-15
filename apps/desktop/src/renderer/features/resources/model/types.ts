@@ -4,6 +4,9 @@ import type { ClipView, Send, WorkView } from '../../../shared/model';
 /** 各资源分组共享当前作品投影、播放头、宿主命令与拍演示入口。 */
 export interface ResourcePanelProps {
   view: WorkView;
+  templates: WorkbenchSnapshot['templates'];
+  /** 仅写入可编辑草稿，发送时机由创作者决定。 */
+  onUseTemplateWithDirector?: (prompt: string) => void;
   clip: ClipView | undefined;
   send: Send;
   tick: number;

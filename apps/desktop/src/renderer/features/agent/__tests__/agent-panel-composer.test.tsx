@@ -1,3 +1,4 @@
+import { BUILTIN_STYLE_KITS, TemplateCatalogSnapshotSchema } from '@linetest/contracts';
 import * as React from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -14,6 +15,7 @@ import {
   getDirectorSuggestions,
   PACKAGE_CAPTURE_PROMPT,
 } from '../composer/director-presets';
+import { syncExternalDraftToDom } from '../composer/inline-skill-dom';
 import { InlineSkillInput } from '../composer/InlineSkillInput';
 import { useDirectorComposer } from '../composer/useDirectorComposer';
 import { emptyDirector, renderDirector } from './agent-panel-harness';
@@ -464,4 +466,67 @@ it('工作时可写下一句，Enter 不提交或清空，停止按钮仍可用'
   expect(sender).not.toHaveBeenCalled();
   Reflect.apply(stop.onClick, undefined, []);
   expect(sender).toHaveBeenCalledExactlyOnceWith({ type: 'cancel_prompt' });
+});
+
+it('风格选择器只提供快照中的内置和个人风格，引用进入一次性草稿', () => {
+  const templates = TemplateCatalogSnapshotSchema.parse({
+    components: [],
+    blueprints: [],
+    styleKits: [
+      ...BUILTIN_STYLE_KITS,
+      { ...BUILTIN_STYLE_KITS[0], source: 'user', id: 'personal', name: '我的蓝调' },
+    ],
+  });
+  const select = vi.spyOn(ui, 'Select');
+  const reveal = vi.fn();
+  const send = vi.fn<Send>();
+  const capture = vi.fn<(value: ReturnType<typeof useDirectorComposer>) => void>();
+  function Probe() {
+    const composer = useDirectorComposer(reveal);
+    capture(composer);
+    return (
+      <AgentPanel
+        snapshot={{ ...emptyDirector(), templates }}
+        send={send}
+        composer={composer}
+        selection={undefined}
+        clearSelection={vi.fn()}
+        frame={0}
+      />
+    );
+  }
+  const html = renderToStaticMarkup(<Probe />);
+  expect(html).toContain('aria-label="成片风格"');
+  const picker = select.mock.calls.find(([props]) => props['aria-label'] === '成片风格')?.[0];
+  expect(picker?.options.map((item) => item.label)).toEqual(
+    templates.styleKits.map((item) => item.name),
+  );
+  picker?.onChange?.('personal');
+  expect(reveal).toHaveBeenCalledOnce();
+  const composer = capture.mock.calls[0]?.[0];
+  expect(composer?.takeSuggestions()).toBe('请使用成片风格包「我的蓝调」（personal）。');
+  expect(composer?.takeSuggestions()).toBe('');
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('外部草稿替换 DOM 后将光标置于提示末尾，不抢走其他控件的焦点', () => {
+  const root = { childNodes: [], replaceChildren: vi.fn() };
+  const range = { selectNodeContents: vi.fn(), collapse: vi.fn() };
+  const selection = { removeAllRanges: vi.fn(), addRange: vi.fn() };
+  vi.stubGlobal('window', { getSelection: () => selection });
+  vi.stubGlobal('document', {
+    createElement: () => root,
+    activeElement: root,
+    createTextNode: (text: string) => ({ textContent: text }),
+    createRange: () => range,
+  });
+  const editor = document.createElement('div');
+  syncExternalDraftToDom(editor, '请使用画件：');
+  expect(range.selectNodeContents).toHaveBeenCalledWith(root);
+  expect(root.replaceChildren).toHaveBeenCalledBefore(range.collapse);
+  expect(range.collapse).toHaveBeenCalledWith(false);
+  expect(selection.addRange).toHaveBeenCalledWith(range);
+  Object.assign(document, { activeElement: null });
+  syncExternalDraftToDom(editor, '新草稿');
+  expect(selection.addRange).toHaveBeenCalledOnce();
 });

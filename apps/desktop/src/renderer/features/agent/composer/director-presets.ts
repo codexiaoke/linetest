@@ -17,7 +17,7 @@ interface DirectorStyle {
   direction?: string;
 }
 
-/** 作为单轮发送上下文的成片偏好，实际更改仍由宿主审查。 */
+/** 旧版本写入会话的风格字段。保留原始键序，历史消息按完整前缀匹配。 */
 export const DIRECTOR_STYLE_PRESETS = [
   {
     label: '清新旅行 Vlog',
@@ -86,6 +86,11 @@ export function displayDirectorPrompt(text: string): string {
     if (text.startsWith(header)) return `风格：${style.label}\n\n${text.slice(header.length)}`;
   }
   return text;
+}
+
+/** 风格来自本次快照，名称供创作者核对，标识供导演精确检索。 */
+export function styleKitPrompt(kit: WorkbenchSnapshot['templates']['styleKits'][number]) {
+  return '请使用成片风格包「' + kit.name + '」（' + kit.id + '）。';
 }
 
 export const PACKAGE_CAPTURE_PROMPT =

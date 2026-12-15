@@ -1,0 +1,75 @@
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 86px), 1fr));
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.card {
+  min-width: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-background);
+  color: var(--ui-text);
+  transition: border-color var(--ui-transition);
+}
+.card:hover,
+.card:focus-within,
+.card[data-current='true'] {
+  border-color: var(--ui-accent-border);
+}
+.card[data-current='true'] {
+  background: var(--ui-tint);
+}
+.card[draggable='true'] {
+  cursor: grab;
+}
+.preview {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 16/9;
+  color: var(--ui-accent);
+  background: var(--ui-panel);
+  overflow: hidden;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+.preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.preview svg {
+  width: 85%;
+  max-height: 100%;
+}
+.palette {
+  display: grid;
+  grid-template-columns: 3fr 2fr 1fr 1fr;
+  height: 22px;
+}
+.card strong,
+.card small {
+  padding-inline: 6px;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 1.4;
+}
+.card strong {
+  font-weight: 600;
+}
+.card small {
+  color: var(--ui-muted);
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding: 0 4px 4px;
+  gap: 2px;
+}
+.actions button {
+  flex: 1 0 auto;
+}

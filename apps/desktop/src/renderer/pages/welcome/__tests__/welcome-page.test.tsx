@@ -2,6 +2,8 @@ import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  BUILTIN_STYLE_KITS,
+  TemplateCatalogSnapshotSchema,
   CourseSnapshotSchema,
   DEFAULT_WORK_VISUAL_THEME,
   DesktopRequestSchema,
@@ -11,7 +13,6 @@ import type { Send } from '../../../shared/model';
 import { CoverBridge, CoverBridgeContext } from '../../../shared/state';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
-import { WelcomeLaunch } from '../WelcomeLaunch';
 import { RECENT_PROJECTS_PAGE_SIZE, WelcomePage } from '../WelcomePage';
 import css from '../WelcomePage.module.css#source?raw';
 
@@ -39,13 +40,20 @@ function sender() {
   });
 }
 
-function renderWelcome(snapshot = populated, send = sender(), openSettings = vi.fn()) {
+function renderWelcome(
+  snapshot = populated,
+  send = sender(),
+  openSettings = vi.fn(),
+  bridge?: CoverBridge,
+) {
   const buttons = vi.spyOn(ui, 'Button');
   const segments = vi.spyOn(ui, 'SegmentedControl');
+  const areas = vi.spyOn(ui, 'TextArea');
   const fields = vi.spyOn(ui, 'TextField');
   try {
+    const page = <WelcomePage snapshot={snapshot} send={send} openSettings={openSettings} />;
     const html = renderToStaticMarkup(
-      <WelcomePage snapshot={snapshot} send={send} openSettings={openSettings} />,
+      <CoverBridgeContext value={bridge}>{page}</CoverBridgeContext>,
     );
     const renderedButtons = buttons.mock.calls.map(([props]) => props);
     const renderedSegments = segments.mock.calls.map(([props]) => props);
@@ -53,6 +61,7 @@ function renderWelcome(snapshot = populated, send = sender(), openSettings = vi.
     return {
       html,
       search,
+      input: areas.mock.calls[0]?.[0],
       segment: (label: string) => renderedSegments.find((props) => props.label === label),
       click: async (label: string) => {
         const button = renderedButtons.find(
@@ -70,6 +79,7 @@ function renderWelcome(snapshot = populated, send = sender(), openSettings = vi.
   } finally {
     buttons.mockRestore();
     segments.mockRestore();
+    areas.mockRestore();
     fields.mockRestore();
   }
 }
@@ -81,14 +91,29 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 跳过 WelcomeHome(dialog) 与 WelcomeLaunch(idea, aspect, creating) 的前置状态槽。 */
-function skipLaunchStates(_hasCourses: boolean, dialog: unknown = null) {
-  const mocked = vi.mocked(React.useState).mockImplementationOnce(() => [dialog, vi.fn()]);
-  mocked
-    .mockImplementationOnce(() => ['', vi.fn()])
-    .mockImplementationOnce(() => ['16:9', vi.fn()])
-    .mockImplementationOnce(() => [false, vi.fn()]);
-  return mocked;
+/** 静态渲染只回放关注的状态槽，下一次绘制读取控件实际写回的值。 */
+function replay(states: unknown[]) {
+  states.forEach((value, index) => {
+    vi.mocked(React.useState).mockImplementationOnce(() => [
+      value,
+      (next: unknown) => {
+        states[index] = typeof next === 'function' ? next(states[index]) : next;
+      },
+    ]);
+  });
+}
+
+function projects(page = 1) {
+  const states = [null, '16:9', false, undefined, '', 'all', '', page];
+  return {
+    draw(snapshot = populated, bridge?: CoverBridge) {
+      replay(states);
+      return renderWelcome(snapshot, sender(), vi.fn(), bridge);
+    },
+    page: () => states[7],
+    category: () => states[5],
+    query: () => states[6],
+  };
 }
 
 describe('首页创作入口', () => {
@@ -170,9 +195,8 @@ describe('首页创作入口', () => {
 
     const send = sender();
     const onDialogChange = vi.fn();
-    renderToStaticMarkup(
-      <WelcomeLaunch send={send} dialog={null} onDialogChange={onDialogChange} />,
-    );
+    vi.mocked(React.useState).mockImplementationOnce(() => [null, onDialogChange]);
+    renderWelcome(populated, send);
     const shortcut = (key: string, shiftKey = false) => {
       const event = Object.assign(new Event('keydown', { cancelable: true }), {
         key,
@@ -191,6 +215,20 @@ describe('首页创作入口', () => {
     expect(shortcut('o')).toBe(false);
   });
 });
+
+function manyProjects(works: number, courses: number, prefix: string): WorkbenchSnapshot {
+  const entry = (index: number) => ({
+    path: '/tmp/synthetic-page/item-' + index,
+    title: prefix + ' ' + String(index).padStart(2, '0'),
+    aspectRatio: '16:9' as const,
+    updatedAt: new Date(Date.parse(timestamp) - index * 60_000).toISOString(),
+  });
+  return {
+    ...fixture('empty'),
+    recentWorks: Array.from({ length: works }, (_, i) => entry(i + 1)),
+    recentCourses: Array.from({ length: courses }, (_, i) => entry(works + i + 1)),
+  };
+}
 
 describe('最近项目画廊', () => {
   it('混排两类项目，按时间排序，路径仅用于打开按钮的提示', async () => {
@@ -223,16 +261,7 @@ describe('最近项目画廊', () => {
   });
 
   it('显示三种分类和对应数量，并在切换时只展示所选类型', () => {
-    let category = 'all';
-    const draw = () => {
-      skipLaunchStates(true).mockImplementationOnce(() => [
-        category,
-        (next: unknown) => {
-          category = String(next);
-        },
-      ]);
-      return renderWelcome();
-    };
+    const { draw } = projects();
     const all = draw();
     expect(all.html).toMatch(/全部 <span>3<\/span>/);
     expect(all.html).toMatch(/单集作品 <span>2<\/span>/);
@@ -250,18 +279,7 @@ describe('最近项目画廊', () => {
   });
 
   it('按标题或路径同时搜索作品和课程，并可清空无结果搜索', async () => {
-    let query = '';
-    const draw = () => {
-      skipLaunchStates(true)
-        .mockImplementationOnce(() => ['all', vi.fn()])
-        .mockImplementationOnce(() => [
-          query,
-          (next: unknown) => {
-            query = String(next);
-          },
-        ]);
-      return renderWelcome();
-    };
+    const { draw } = projects();
     const searchFor = (value: string) => {
       const onChange = draw().search?.onChange;
       if (!onChange) throw Error('未找到搜索框');
@@ -322,62 +340,14 @@ describe('最近项目画廊', () => {
 
   it('25 个条目按 12 条分页展示，翻页显示剩余条目，仅当前页触发封面读取且分类计数保持总数', async () => {
     expect(RECENT_PROJECTS_PAGE_SIZE).toBe(12);
-    // 构造 20 个作品与 5 个课程，按访问时间倒序排列（项目 01 最新，项目 25 最旧）。
-    const baseMs = Date.parse('2026-12-08T12:00:00.000Z');
-    const makeEntry = (index: number) => ({
-      path: `/tmp/synthetic-page/item-${String(index).padStart(2, '0')}`,
-      title: `合成项目 ${String(index).padStart(2, '0')}`,
-      aspectRatio: '16:9' as const,
-      updatedAt: new Date(baseMs - index * 60_000).toISOString(),
-    });
-    const many: WorkbenchSnapshot = {
-      ...fixture('empty'),
-      recentWorks: Array.from({ length: 20 }, (_, i) => makeEntry(i + 1)),
-      recentCourses: Array.from({ length: 5 }, (_, i) => makeEntry(21 + i)),
-    };
+    const many = manyProjects(20, 5, '合成项目');
     const bridge = new CoverBridge({ readProjectCover: async () => null });
     const peekSpy = vi.spyOn(bridge, 'peek');
-    let page = 1;
+    const gallery = projects();
     const draw = () => {
       peekSpy.mockClear();
-      skipLaunchStates(true)
-        .mockImplementationOnce(() => ['all', vi.fn()])
-        .mockImplementationOnce(() => ['', vi.fn()])
-        .mockImplementationOnce(() => [
-          page,
-          (next: unknown) => {
-            page = typeof next === 'function' ? Number(next(page)) : Number(next);
-          },
-        ]);
-      const buttons = vi.spyOn(ui, 'Button');
-      try {
-        const html = renderToStaticMarkup(
-          <CoverBridgeContext.Provider value={bridge}>
-            <WelcomePage snapshot={many} send={sender()} openSettings={vi.fn()} />
-          </CoverBridgeContext.Provider>,
-        );
-        const renderedButtons = buttons.mock.calls.map(([props]) => props);
-        return {
-          html,
-          renderedButtons,
-          click: async (label: string) => {
-            const button = renderedButtons.find(
-              (props) =>
-                props['aria-label'] === label ||
-                props.title === label ||
-                renderToStaticMarkup(<>{props.children}</>)
-                  .replace(/<kbd\b[^>]*>.*?<\/kbd>|<[^>]+>/g, '')
-                  .trim() === label,
-            );
-            if (!button?.onClick || button.disabled) throw Error('无法点击：' + label);
-            await Reflect.apply(button.onClick, undefined, []);
-          },
-        };
-      } finally {
-        buttons.mockRestore();
-      }
+      return gallery.draw(many, bridge);
     };
-
     const cardTitles = (html: string) =>
       Array.from(html.matchAll(/<strong>(合成项目 \d{2})<\/strong>/g), (match) => match[1]);
 
@@ -395,7 +365,7 @@ describe('最近项目画廊', () => {
       await expect(page1.click('上一页')).rejects.toThrow('无法点击：上一页');
 
       await page1.click('下一页');
-      expect(page).toBe(2);
+      expect(gallery.page()).toBe(2);
       const page2 = draw();
       expect(page2.html).toContain('第 <strong>2</strong> / 3 页');
       expect(cardTitles(page2.html)).toEqual(
@@ -404,7 +374,7 @@ describe('最近项目画廊', () => {
       expect(peekSpy).toHaveBeenCalledTimes(12);
 
       await page2.click('下一页');
-      expect(page).toBe(3);
+      expect(gallery.page()).toBe(3);
       const page3 = draw();
       expect(page3.html).toContain('第 <strong>3</strong> / 3 页');
       expect(cardTitles(page3.html)).toEqual(['合成项目 25']);
@@ -412,7 +382,7 @@ describe('最近项目画廊', () => {
       await expect(page3.click('下一页')).rejects.toThrow('无法点击：下一页');
 
       await page3.click('上一页');
-      expect(page).toBe(2);
+      expect(gallery.page()).toBe(2);
     } finally {
       bridge.dispose();
     }
@@ -420,89 +390,36 @@ describe('最近项目画廊', () => {
 
   it('条目不足两页时不渲染分页控件', () => {
     expect(renderWelcome(populated).html).not.toContain('aria-label="最近项目分页"');
-    const exactOnePage: WorkbenchSnapshot = {
-      ...fixture('empty'),
-      recentWorks: Array.from({ length: RECENT_PROJECTS_PAGE_SIZE }, (_, i) => ({
-        path: `/tmp/synthetic-one-page/work-${i}`,
-        title: `单页作品 ${i}`,
-      })),
-    };
-    const { html } = renderWelcome(exactOnePage);
+    const { html } = renderWelcome(manyProjects(RECENT_PROJECTS_PAGE_SIZE, 0, '单页作品'));
     expect(html).not.toContain('aria-label="最近项目分页"');
-    expect(html).toContain('单页作品 11');
+    expect(html).toContain('单页作品 12');
   });
 
   it('切换分类或修改搜索词时自动回到第 1 页', async () => {
-    const baseMs = Date.parse('2026-12-08T12:00:00.000Z');
-    const many: WorkbenchSnapshot = {
-      ...fixture('empty'),
-      recentWorks: Array.from({ length: 15 }, (_, i) => ({
-        path: `/tmp/synthetic-reset/work-${i}`,
-        title: `作品 ${String(i + 1).padStart(2, '0')}`,
-        updatedAt: new Date(baseMs - i * 60_000).toISOString(),
-      })),
-      recentCourses: Array.from({ length: 2 }, (_, i) => ({
-        path: `/tmp/synthetic-reset/course-${i}`,
-        title: `课程 ${String(i + 1).padStart(2, '0')}`,
-        updatedAt: new Date(baseMs - (20 + i) * 60_000).toISOString(),
-      })),
-    };
-    let category = 'all';
-    let query = '';
-    let page = 2;
-    const draw = () => {
-      skipLaunchStates(true)
-        .mockImplementationOnce(() => [
-          category,
-          (next: unknown) => {
-            category = String(next);
-          },
-        ])
-        .mockImplementationOnce(() => [
-          query,
-          (next: unknown) => {
-            query = String(next);
-          },
-        ])
-        .mockImplementationOnce(() => [
-          page,
-          (next: unknown) => {
-            page = typeof next === 'function' ? Number(next(page)) : Number(next);
-          },
-        ]);
-      return renderWelcome(many);
-    };
-
+    const many = manyProjects(15, 2, '作品');
+    const gallery = projects(2);
+    const draw = () => gallery.draw(many);
     const initial = draw();
     expect(initial.html).toContain('第 <strong>2</strong> / 2 页');
     initial.segment('项目分类')?.onChange('work');
-    expect(category).toBe('work');
-    expect(page).toBe(1);
+    expect(gallery.category()).toBe('work');
+    expect(gallery.page()).toBe(1);
     expect(draw().html).toContain('第 <strong>1</strong> / 2 页');
 
     // 先翻到第 2 页，再输入搜索词应回到第 1 页。
     await draw().click('下一页');
-    expect(page).toBe(2);
+    expect(gallery.page()).toBe(2);
     const onChange = draw().search?.onChange;
     if (!onChange) throw Error('未找到搜索框');
     Reflect.apply(onChange, undefined, [{ target: { value: '作品' } }]);
-    expect(query).toBe('作品');
-    expect(page).toBe(1);
+    expect(gallery.query()).toBe('作品');
+    expect(gallery.page()).toBe(1);
     expect(draw().html).toContain('第 <strong>1</strong> / 2 页');
   });
 
   it('删除条目导致当前页超出总页数时，自动夹回最后一页并同步页码', () => {
-    const baseMs = Date.parse('2026-12-08T12:00:00.000Z');
-    const makeSnapshot = (count: number): WorkbenchSnapshot => ({
-      ...fixture('empty'),
-      recentWorks: Array.from({ length: count }, (_, i) => ({
-        path: `/tmp/synthetic-clamp/work-${String(i + 1).padStart(2, '0')}`,
-        title: `夹紧作品 ${String(i + 1).padStart(2, '0')}`,
-        updatedAt: new Date(baseMs - i * 60_000).toISOString(),
-      })),
-    });
-
-    let page = 3;
+    const makeSnapshot = (count: number) => manyProjects(count, 0, '夹紧作品');
+    const gallery = projects(3);
     vi.stubGlobal('window', new EventTarget());
     const effects: Array<() => void> = [];
     vi.mocked(React.useEffect).mockImplementation((setup) => {
@@ -514,18 +431,8 @@ describe('最近项目画廊', () => {
 
     const draw = (snapshot: WorkbenchSnapshot) => {
       effects.length = 0;
-      skipLaunchStates(snapshot.recentCourses.length > 0)
-        .mockImplementationOnce(() => ['all', vi.fn()])
-        .mockImplementationOnce(() => ['', vi.fn()])
-        .mockImplementationOnce(() => [
-          page,
-          (next: unknown) => {
-            page = typeof next === 'function' ? Number(next(page)) : Number(next);
-          },
-        ]);
-      return renderWelcome(snapshot);
+      return gallery.draw(snapshot);
     };
-
     const cardTitles = (html: string) =>
       Array.from(html.matchAll(/<strong>(夹紧作品 \d{2})<\/strong>/g), (match) => match[1]);
 
@@ -536,7 +443,7 @@ describe('最近项目画廊', () => {
       Array.from({ length: 12 }, (_, i) => `夹紧作品 ${String(i + 13).padStart(2, '0')}`),
     );
     effects.forEach((run) => run());
-    expect(page).toBe(2);
+    expect(gallery.page()).toBe(2);
 
     // 继续删到只剩 12 条（共 1 页），夹回第 1 页并隐藏分页控件。
     const shrunkToOnePage = draw(makeSnapshot(12));
@@ -545,7 +452,7 @@ describe('最近项目画廊', () => {
       Array.from({ length: 12 }, (_, i) => `夹紧作品 ${String(i + 1).padStart(2, '0')}`),
     );
     effects.forEach((run) => run());
-    expect(page).toBe(1);
+    expect(gallery.page()).toBe(1);
   });
 });
 
@@ -592,15 +499,7 @@ it('展示作品封面与竖屏模糊底板，支持自定义封面和恢复默�
   try {
     await bridge.read('work', workPath, 0);
     await bridge.read('work', '/tmp/cache-debug', 0);
-    const buttons = vi.spyOn(ui, 'Button');
-    const html = renderToStaticMarkup(
-      <CoverBridgeContext.Provider value={bridge}>
-        <WelcomePage snapshot={populated} send={send} openSettings={vi.fn()} />
-      </CoverBridgeContext.Provider>,
-    );
-    const renderedButtons = buttons.mock.calls.map(([props]) => props);
-    buttons.mockRestore();
-
+    const { html, click } = renderWelcome(populated, send, vi.fn(), bridge);
     expect(html).toContain('data-cover-source="custom"');
     expect(html).toContain('data-cover-source="first_frame"');
     expect(html).toContain('data-portrait="true"');
@@ -609,16 +508,8 @@ it('展示作品封面与竖屏模糊底板，支持自定义封面和恢复默�
     expect(html).toContain('aria-label="恢复默认首帧 二分查找"');
     expect(html).not.toContain('aria-label="恢复默认首帧 请求排查"');
 
-    const customBtn = renderedButtons.find(
-      (props) => props['aria-label'] === '自定义封面 二分查找',
-    );
-    const resetBtn = renderedButtons.find(
-      (props) => props['aria-label'] === '恢复默认首帧 二分查找',
-    );
-    expect(customBtn?.onClick).toBeDefined();
-    expect(resetBtn?.onClick).toBeDefined();
-    if (customBtn?.onClick) await Reflect.apply(customBtn.onClick, undefined, []);
-    if (resetBtn?.onClick) await Reflect.apply(resetBtn.onClick, undefined, []);
+    await click('自定义封面 二分查找');
+    await click('恢复默认首帧 二分查找');
     expect(send.mock.calls.map(([request]) => request)).toEqual([
       { type: 'set_project_cover', kind: 'work', directory: workPath },
       { type: 'clear_project_cover', kind: 'work', directory: workPath },
@@ -633,4 +524,70 @@ it('展示作品封面与竖屏模糊底板，支持自定义封面和恢复默�
 it('欢迎页样式通过语义变量着色', () => {
   expect(css).toContain('var(--ui-accent)');
   expect(css).not.toMatch(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i);
+});
+
+it('配方按题材筛选，直接开始和填入主题分别携带配方及风格，清除不丢主题', async () => {
+  const recipe = {
+    id: 'demo',
+    source: 'builtin',
+    version: '1.0.0',
+    license: 'MIT',
+    name: '新品登场',
+    tagline: '展示卖点',
+    description: '产品短片',
+    tags: [],
+    genre: 'product_demo',
+    defaultAspectRatio: '9:16',
+    supportedAspectRatios: ['9:16', '16:9'],
+    defaultStyleKitId: 'style_deep_space',
+    recommendedComponentIds: ['html_bento_showcase'],
+    beats: [{ role: 'hook', label: '开场', targetSeconds: 3, note: '展示产品' }],
+    directorNotes: '近景',
+    examplePrompt: '介绍我的新相机',
+  };
+  const thumbnailDataUrl = 'data:image/png;base64,AQID';
+  const templates = TemplateCatalogSnapshotSchema.parse({
+    components: [],
+    styleKits: BUILTIN_STYLE_KITS,
+    blueprints: [
+      recipe,
+      { ...recipe, source: 'user', genre: 'vlog', id: 'tour', name: '漫游', thumbnailDataUrl },
+    ],
+  });
+  const send = sender();
+  const states = [null, '16:9', false, undefined, '', 'all'];
+  const draw = () => {
+    replay(states);
+    return renderWelcome({ ...populated, templates }, send);
+  };
+  expect(renderWelcome().html).not.toContain('成片配方');
+  const all = draw();
+  expect(all.html).toContain('src="' + thumbnailDataUrl + '"');
+  expect(all.html).toContain('我的');
+  expect(all.html).toContain('深空流光');
+  all.segment('配方题材')?.onChange('product_demo');
+  expect(draw().html).not.toContain('漫游');
+  const ids = { blueprintId: recipe.id, styleKitId: recipe.defaultStyleKitId };
+  const create = { type: 'create_work', aspectRatio: '9:16', useDefaultLibrary: true, ...ids };
+  await draw().click('用这个配方开始 新品登场');
+  expect(send).toHaveBeenCalledExactlyOnceWith({ ...create, title: recipe.name });
+  send.mockClear();
+  await draw().click('填入配方 新品登场');
+  const selected = draw();
+  expect(selected.input?.placeholder).toBe(recipe.examplePrompt);
+  expect(selected.segment('新建画幅比例')?.value).toBe('9:16');
+  const text = '我的相机';
+  const change = selected.input?.onChange;
+  if (!change) throw Error('缺少输入框');
+  Reflect.apply(change, undefined, [{ target: { value: text } }]);
+  await draw().click('清除配方 新品登场');
+  expect(draw().input?.value).toBe(text);
+  expect(draw().input?.placeholder).not.toBe(recipe.examplePrompt);
+  await draw().click('填入配方 新品登场');
+  expect(send).not.toHaveBeenCalled();
+  const enter = draw().input?.onKeyDown;
+  if (!enter) throw Error('缺少回车事件');
+  Reflect.apply(enter, undefined, [{ key: 'Enter', nativeEvent: {}, preventDefault: vi.fn() }]);
+  await Promise.resolve();
+  expect(send.mock.calls).toEqual([[{ ...create, title: text }], [{ type: 'send_prompt', text }]]);
 });

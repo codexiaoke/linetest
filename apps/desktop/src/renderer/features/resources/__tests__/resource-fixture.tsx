@@ -7,10 +7,11 @@ import * as ui from '../../../shared/ui';
 import type { Send } from '../../../shared/model';
 
 export function resourceProps(status: 'base' | 'preview' = 'base') {
-  const { view } = fixture(status);
+  const { view, templates } = fixture(status);
   if (view.status === 'empty') throw Error('缺少作品');
   return {
     view,
+    templates,
     tick: 90000,
     clip: undefined,
     send: vi.fn<Send>(),

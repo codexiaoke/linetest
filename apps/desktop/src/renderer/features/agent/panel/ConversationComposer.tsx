@@ -2,6 +2,7 @@ import { useRef } from 'react';
 import type { CanvasSelectionContext, WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import { ComposerAttachmentStrip } from '../composer/ComposerAttachmentStrip';
+import { DirectorStylePicker } from '../composer/DirectorActions';
 import { InlineSkillInput } from '../composer/InlineSkillInput';
 import type { useDirectorComposer } from '../composer/useDirectorComposer';
 import { VoiceStatus } from '../composer/VoiceInput';
@@ -212,6 +213,12 @@ export function ConversationComposer({
             onOpenFolderMenu={() => st.setPlusOpen(true)}
             onClearVoiceNote={() => st.setVoiceNote(undefined)}
           />
+          {composer && (
+            <DirectorStylePicker
+              styleKits={snapshot.templates.styleKits}
+              suggest={composer.api.suggest}
+            />
+          )}
           <ComposerInputBox
             viewStatus={view.status}
             capturing={capturing}

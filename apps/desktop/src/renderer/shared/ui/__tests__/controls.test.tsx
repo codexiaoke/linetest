@@ -5,6 +5,7 @@ import { Film01Icon } from '@hugeicons/core-free-icons';
 import { Dialog, DropdownMenu, Select, Slider, Switch, ErrorContext } from '..';
 import { nextOptionIndex } from '../keyboard';
 import * as popup from '../usePopup';
+import dialogCss from '../Dialog.module.css#source?raw';
 
 afterEach(() => vi.restoreAllMocks());
 // SSR 不建立浏览器顶层窗口；固定展开态，检查与真实交互共用的选项、分组及焦点语义。
@@ -109,4 +110,9 @@ it('菜单方向键循环，选择器在首尾停住，分段只响应自身方�
   expect(nextOptionIndex('End', 0, 3, 'horizontal', true)).toBe(2);
   expect(nextOptionIndex('Home', 2, 3, 'horizontal', true)).toBe(0);
   expect(nextOptionIndex('ArrowUp', 1, 3, 'horizontal', true)).toBeUndefined();
+});
+
+it('模态框与遮罩覆盖顶栏时仍能接收点击', () => {
+  expect(dialogCss).toMatch(/\.overlay\s*\{[^}]*-webkit-app-region:\s*no-drag;/);
+  expect(dialogCss).toMatch(/\.dialog\s*\{[^}]*-webkit-app-region:\s*no-drag;/);
 });

@@ -25,11 +25,15 @@ type DesktopOptions = NonNullable<ConstructorParameters<typeof WorkbenchHostCont
 
 type SubscribeDesktopAction = (listener: (action: string) => void) => () => void;
 
-async function start(primary: boolean, { withTray = false, initial = idle } = {}) {
+async function start(
+  primary: boolean,
+  { withTray = false, initial = idle, isPackaged = false } = {},
+) {
   vi.stubEnv('LINETEST_OPEN_WORK', '');
   const didQuit = vi.fn();
   const windowCloseEvent = { preventDefault: vi.fn() };
   const app = Object.assign(new EventEmitter(), {
+    isPackaged,
     requestSingleInstanceLock: () => primary,
     quit: vi.fn(() => {
       const request = { preventDefault: vi.fn() };
@@ -48,6 +52,8 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     Object.assign(new EventEmitter(), {
       setWindowOpenHandler: vi.fn<(handler: () => { action: string }) => void>(),
       mainFrame: { url: '' },
+      getZoomLevel: vi.fn(() => 1.5),
+      setZoomLevel: vi.fn(),
       isDestroyed: vi.fn(() => false),
       send: vi.fn(),
     });
@@ -80,6 +86,8 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     setBackgroundColor = vi.fn();
     setTitleBarOverlay = vi.fn();
     setMenuBarVisibility = vi.fn();
+    isFullScreen = vi.fn(() => false);
+    setFullScreen = vi.fn();
     destroy = vi.fn(() => {
       this.destroyed = true;
       this.emit('closed');
@@ -282,6 +290,7 @@ afterEach(() => {
   vi.doUnmock('../voice-input.js');
   vi.doUnmock('../workbench-controller.js');
   vi.resetModules();
+  vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -991,12 +1000,58 @@ it('语音指令只接收工作台主帧的有效请求，在启动和退出时�
   expect(cleanVoiceRecordings).toHaveBeenCalledTimes(2);
 });
 
+it.each(['win32', 'linux'])('%s 正式版主窗接管菜单快捷键，关闭沿用托盘偏好', async (platform) => {
+  vi.stubGlobal(
+    'process',
+    Object.create(process, {
+      platform: { value: platform },
+      resourcesPath: { value: tmpdir() },
+    }),
+  );
+  const { app, contents, windows, broadcast, didQuit, closeHost } = await start(true, {
+    isPackaged: true,
+    initial: { ...idle, desktopPrefs: { ...idle.desktopPrefs, closeToTray: true } },
+  });
+  const main = windows.get(contents);
+  if (!main) throw Error('缺少主窗口');
+  expect(contents.listenerCount('before-input-event')).toBe(1);
+  function press(key: string, control = true) {
+    const preventDefault = vi.fn();
+    contents.emit('before-input-event', { preventDefault }, { type: 'keyDown', key, control });
+    return preventDefault;
+  }
+  expect(press('c')).not.toHaveBeenCalled();
+  expect(press('F12', false)).not.toHaveBeenCalled();
+  expect(press('=')).toHaveBeenCalledOnce();
+  press('-');
+  press('0');
+  expect(contents.setZoomLevel.mock.calls).toEqual([[2], [1], [0]]);
+  press('F11', false);
+  main.isFullScreen.mockReturnValue(true);
+  press('F11', false);
+  expect(main.setFullScreen.mock.calls).toEqual([[true], [false]]);
+
+  const close = vi.spyOn(main, 'close');
+  expect(press('w')).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+  expect(main.hide).toHaveBeenCalledOnce();
+  expect(main.isDestroyed()).toBe(false);
+  expect(app.quit).not.toHaveBeenCalled();
+  main.show();
+  broadcast({ ...idle, desktopPrefs: { ...idle.desktopPrefs, closeToTray: false } });
+  press('w');
+  await vi.waitFor(() => expect(didQuit).toHaveBeenCalledOnce());
+  expect(main.isDestroyed()).toBe(true);
+  expect(closeHost).toHaveBeenCalledOnce();
+});
+
 it('主题切换时同步更新主窗口底色，并在 Windows 上同步更新标题栏叠加层图标配色', async () => {
   const { app, windows, broadcast, setApplicationMenu } = await start(true);
   const main = [...windows.values()][0];
   if (!main) throw Error('缺少主窗口');
   if (process.platform === 'darwin') {
     expect(setApplicationMenu).toHaveBeenCalledWith(expect.any(Array));
+    expect(main.webContents.listenerCount('before-input-event')).toBe(0);
   } else {
     expect(setApplicationMenu).toHaveBeenCalledWith(null);
     expect(main.setMenuBarVisibility).toHaveBeenCalledWith(false);

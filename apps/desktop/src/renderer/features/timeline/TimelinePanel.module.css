@@ -601,6 +601,7 @@
 }
 .contextMenu {
   position: fixed;
+  -webkit-app-region: no-drag;
   z-index: 40;
   min-width: 196px;
   padding: 5px;

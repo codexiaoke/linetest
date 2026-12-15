@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
 import {
   WORKBENCH_TITLEBAR_HEIGHT,
@@ -44,4 +45,23 @@ it('macOS 保持内嵌红绿灯且不附加 Windows 叠加层；Linux 仅隐藏�
     backgroundColor: '#09090c',
     autoHideMenuBar: true,
   });
+});
+
+it.each(['dark', 'light'] as const)('%s 主窗口底色与工作台主题令牌一致', (theme) => {
+  const css = readFileSync(
+    new URL('../../renderer/shared/styles/theme-tokens.css', import.meta.url),
+    'utf8',
+  );
+  const block = css.match(new RegExp(`\\[data-theme=['"]${theme}['"]\\]\\s*\\{([^}]*)\\}`))?.[1];
+  const background = block?.match(/--ui-background:\s*([^;]+);/)?.[1]?.trim();
+  expect(background).toBe(workbenchBackgroundColor(theme));
+});
+
+it('启动页拖动条高度与主窗口顶栏一致', () => {
+  const css = readFileSync(
+    new URL('../../renderer/app/DesktopApp.module.css', import.meta.url),
+    'utf8',
+  );
+  const height = css.match(/\.splashDragStrip\s*\{[^}]*?\bheight:\s*(\d+)px;/)?.[1];
+  expect(height).toBe(String(WORKBENCH_TITLEBAR_HEIGHT));
 });

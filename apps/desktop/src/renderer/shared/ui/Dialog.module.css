@@ -1,5 +1,7 @@
 .overlay {
   position: fixed;
+  /* Electron 的窗口拖动区不跟随层叠顺序，遮罩必须显式接管顶栏点击。 */
+  -webkit-app-region: no-drag;
   inset: 0;
   z-index: 100;
   display: grid;
@@ -16,6 +18,7 @@
   box-shadow: var(--ui-shadow);
 }
 .dialog {
+  -webkit-app-region: no-drag;
   width: min(28rem, 90vw);
   max-height: 85vh;
   display: flex;

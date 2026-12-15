@@ -6,6 +6,7 @@ import { DirectorComposerContext, type Send } from '../../../shared/model';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { TimelinePanel } from '../TimelinePanel';
+import css from '../TimelinePanel.module.css#source?raw';
 import { TimeRuler } from '../TimeRuler';
 
 vi.mock('react', { spy: true });
@@ -100,6 +101,10 @@ function panel(locked = false, initiallySelected = true) {
   }
   return { html, button, send, select, seek, composer, draw, key, buttons };
 }
+
+it('窗口放大后右键菜单顶到窗口拖动区时仍可点击', () => {
+  expect(css).toMatch(/\.contextMenu\s*\{[^}]*-webkit-app-region:\s*no-drag;/);
+});
 
 it('开放时间轴微调入口、快捷键与右键引用，定稿锁定与试看态严禁修改', () => {
   const { html, button, send, select, composer, draw, key } = panel();

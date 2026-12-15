@@ -17,7 +17,7 @@
 .splashDragStrip {
   position: absolute;
   inset: 0 0 auto 0;
-  height: 44px;
+  height: 38px;
   -webkit-app-region: drag;
 }
 

@@ -25,6 +25,7 @@ import {
   workbenchBackgroundColor,
   workbenchWindowChromeOptions,
 } from './window-chrome.js';
+import { registerWindowShortcuts } from './window-shortcuts.js';
 import { CaptureHud } from './capture-hud.js';
 import { COVER_IMAGE_EXTENSIONS } from './project-cover.js';
 import { preparePickerDefaultPath } from './projects-directory.js';
@@ -154,21 +155,7 @@ async function openWorkbench() {
   });
   if (process.platform !== 'darwin') {
     window.setMenuBarVisibility?.(false);
-    // 非 macOS 移除原生顶部菜单栏以消除白条；开发态保留常用调试快捷键。
-    if (!app.isPackaged) {
-      window.webContents.on('before-input-event', (event, input) => {
-        if (input.type !== 'keyDown') return;
-        const key = input.key.toLowerCase();
-        if (input.key === 'F12' || (input.control && input.shift && key === 'i')) {
-          event.preventDefault();
-          window.webContents.toggleDevTools();
-        } else if (input.control && !input.alt && key === 'r') {
-          event.preventDefault();
-          if (input.shift) window.webContents.reloadIgnoringCache();
-          else window.webContents.reload();
-        }
-      });
-    }
+    registerWindowShortcuts(window, process.platform, app.isPackaged);
   }
   lastAppliedWindowTheme = initialTheme;
   window.webContents.on('will-navigate', (event) => event.preventDefault());

@@ -23,7 +23,7 @@ const compute: PreflightComputeInfo = {
   arch: 'arm64',
   cpuModel: '测试芯片',
   cpuCores: 8,
-  memoryGb: 8,
+  memoryGb: 16,
   diskFreeBytes: 4 * GIB,
   diskTargetPath: '/models',
   recommendedTier: 'full',
@@ -50,10 +50,12 @@ afterEach(() => {
 });
 
 it.each([
-  [true, 8, 4 * GIB, 'full'],
-  [true, 8, undefined, 'full'],
+  [true, 16, 4 * GIB, 'full'],
+  [true, 16, undefined, 'full'],
   [false, 16, 4 * GIB, 'full'],
   [false, 16, undefined, 'full'],
+  [true, 8, 4 * GIB, 'light'],
+  [true, 8, undefined, 'light'],
   [false, 8, 6 * GIB, 'light'],
   [false, 16, 4 * GIB - 1, 'light'],
   [true, 16, 2 * GIB, 'light'],

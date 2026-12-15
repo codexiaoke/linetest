@@ -5,9 +5,8 @@ import type { PreflightComputeInfo, PreflightHardwareTier } from '@linetest/cont
 
 const GIB = 1024 ** 3;
 
-/** 内存或空间不足时优先云端。查不到磁盘容量不等于磁盘已满。 */
+/** 内存或空间不足时优先云端；满血档要求至少 16 GiB 内存，避免 8 GiB 统一内存机型误推重型模型。查不到磁盘容量不等于磁盘已满。 */
 export function deriveHardwareTier({
-  isAppleSilicon,
   memoryGb,
   diskFreeBytes,
 }: Pick<
@@ -17,10 +16,7 @@ export function deriveHardwareTier({
   if (memoryGb < 8 || (diskFreeBytes !== undefined && diskFreeBytes < 2 * GIB)) {
     return 'cloud_preferred';
   }
-  if (
-    (isAppleSilicon || memoryGb >= 16) &&
-    (diskFreeBytes === undefined || diskFreeBytes >= 4 * GIB)
-  ) {
+  if (memoryGb >= 16 && (diskFreeBytes === undefined || diskFreeBytes >= 4 * GIB)) {
     return 'full';
   }
   return 'light';

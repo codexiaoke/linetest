@@ -62,7 +62,10 @@ const EFFORT_LABELS = new Map([
   ['none', '关闭'],
 ]);
 function effortLabel(label: string) {
-  return EFFORT_LABELS.get(label.toLowerCase()) ?? label;
+  const normalized = label
+    .trim()
+    .replace(/^(?:thinking|reasoning|effort|思考|推理)\s*[:：]\s*/i, '');
+  return EFFORT_LABELS.get(normalized.toLowerCase()) ?? normalized;
 }
 
 function sameAgent(a: AgentLike, b: AgentLike | null | undefined): boolean {
@@ -158,8 +161,6 @@ export function AgentModelPicker({
     [triggerConfigs],
   );
   const activeModelLabel = activeModel?.options.find((o) => o.id === activeModel.value)?.label;
-  // 长型号把最后四个字单独保留，避免不同版本被截成相同的前缀。
-  const modelChars = Array.from(activeModelLabel ?? '');
   const activeThinkingLabel = activeThinking?.options.find(
     (o) => o.id === activeThinking.value,
   )?.label;
@@ -280,6 +281,7 @@ export function AgentModelPicker({
     <>
       <Button
         ref={trigger}
+        variant="ghost"
         className={s.trigger}
         role="combobox"
         aria-label="智能体通道"
@@ -304,20 +306,11 @@ export function AgentModelPicker({
         }}
       >
         <span className={s.triggerGlyph}>
-          <ProviderGlyph id={effectiveProviderId} size={14} />
+          <ProviderGlyph id={effectiveProviderId} size={15} />
         </span>
         {activeModelLabel ? (
           <>
-            <span className={s.triggerModel}>
-              {modelChars.length > 10 ? (
-                <>
-                  <span>{modelChars.slice(0, -4).join('')}</span>
-                  {modelChars.slice(-4).join('')}
-                </>
-              ) : (
-                activeModelLabel
-              )}
-            </span>
+            <span className={s.triggerModel}>{activeModelLabel}</span>
             {activeThinkingLabel && (
               <span className={s.triggerEffort}>{effortLabel(activeThinkingLabel)}</span>
             )}
@@ -325,7 +318,6 @@ export function AgentModelPicker({
         ) : (
           <span className={s.triggerModel}>{channelFallbackLabel}</span>
         )}
-        <Icon icon={ArrowDown01Icon} size={12} />
       </Button>
 
       {open && (

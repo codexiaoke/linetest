@@ -501,20 +501,23 @@
   gap: 6px;
 }
 .composerCard {
-  border-radius: 14px;
+  border-radius: 16px;
   border: 1px solid var(--ui-border);
-  background: color-mix(in srgb, var(--ui-raised) 60%, var(--ui-panel));
-  padding: 8px 10px;
+  background: color-mix(in srgb, var(--ui-raised) 65%, var(--ui-panel));
+  box-shadow: var(--ui-panel-shadow);
+  padding: 12px 12px 10px 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   transition:
     border-color var(--ui-transition),
     box-shadow var(--ui-transition);
 }
+:global([data-theme='light']) .composerCard {
+  background: var(--ui-panel);
+}
 .composerCard:focus-within {
-  border-color: var(--ui-accent-border);
-  box-shadow: 0 0 0 2px var(--ui-tint);
+  border-color: color-mix(in srgb, var(--ui-text) 22%, var(--ui-border));
 }
 .attachmentStrip {
   display: flex;
@@ -577,61 +580,32 @@
 .composerFooter {
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 8px;
   padding-top: 2px;
   container: composer / inline-size;
-}
-.prefsTray {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 6px 2px 4px;
-  border-top: 1px solid var(--ui-line);
-}
-.prefsBtn {
-  height: 26px;
-  gap: 4px;
-  padding-inline: 8px;
-  border-radius: 999px;
-  color: var(--ui-muted);
-  font-size: 11.5px;
-}
-.prefsBtn:hover:enabled,
-.prefsBtn[aria-expanded='true'] {
-  background: var(--ui-hover);
-  color: var(--ui-text);
-}
-.prefsBtn[data-elevated='true'] {
-  color: var(--ui-warning);
 }
 .footerLeft {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 2px;
   flex: none;
 }
-.plusBtn {
-  width: 26px;
-  height: 26px;
+.attachBtn[data-icon-only] {
+  width: 30px;
+  height: 30px;
   border-radius: 8px;
   color: var(--ui-muted);
   flex: none;
   transition:
     background-color 0.12s ease,
-    color 0.12s ease,
-    transform 0.14s ease;
+    color 0.12s ease;
 }
-.plusBtn:hover:enabled {
+.attachBtn:hover:enabled,
+.attachBtn[aria-expanded='true'] {
   background: var(--ui-hover);
   color: var(--ui-text);
-}
-.plusBtn[aria-expanded='true'] {
-  background: var(--ui-tint);
-  color: var(--ui-accent);
-  transform: rotate(45deg);
 }
 .footerActions {
   display: flex;
@@ -647,8 +621,8 @@
   flex: none;
 }
 .sendCircle {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border-radius: 999px;
   border: 0;
@@ -662,17 +636,17 @@
 .sendCircle:hover:enabled {
   background: var(--ui-accent-hover);
   color: var(--ui-on-accent);
-  transform: scale(1.05);
+  transform: scale(1.04);
 }
 .sendCircle:disabled {
-  background: var(--ui-raised);
+  background: color-mix(in srgb, var(--ui-text) 10%, transparent);
   color: var(--ui-muted);
   opacity: 0.72;
   cursor: default;
 }
 .stopCircle {
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   padding: 0;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--ui-danger) 42%, var(--ui-border));

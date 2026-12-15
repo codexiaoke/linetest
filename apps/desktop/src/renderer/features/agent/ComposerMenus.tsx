@@ -542,11 +542,22 @@ export function ComposerAttachmentStrip({
       {attachments.map((att) =>
         att.kind === 'image' ? (
           <div key={att.id} className={c.imageChip} title={`${att.name} · 仅作视觉参考`}>
-            {att.previewUrl && <img src={att.previewUrl} alt={att.name} className={c.imageThumb} />}
-            <span className={c.imageMeta}>
-              <span className={c.chipText}>{att.name}</span>
-              <span className={c.chipSub}>参考图</span>
-            </span>
+            {att.previewUrl ? (
+              <img src={att.previewUrl} alt={att.name} className={c.imageThumb} />
+            ) : (
+              <span className={c.imageFallback}>
+                <Icon icon={Image01Icon} size={16} />
+                <span className={c.chipText}>{att.name}</span>
+              </span>
+            )}
+            <button
+              type="button"
+              className={c.imageClose}
+              aria-label={`移除参考图 ${att.name}`}
+              onClick={() => onRemoveAttachment(att.id)}
+            >
+              <Icon icon={Cancel01Icon} size={11} />
+            </button>
             <button
               type="button"
               className={c.convertBtn}
@@ -555,14 +566,6 @@ export function ComposerAttachmentStrip({
               onClick={() => onConvertImageToAsset(att)}
             >
               {convertingId === att.id ? '转存中…' : '转为素材'}
-            </button>
-            <button
-              type="button"
-              className={c.chipClose}
-              aria-label={`移除参考图 ${att.name}`}
-              onClick={() => onRemoveAttachment(att.id)}
-            >
-              <Icon icon={Cancel01Icon} size={11} />
             </button>
           </div>
         ) : (

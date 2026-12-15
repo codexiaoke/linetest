@@ -29,13 +29,13 @@ import {
   AiChat02Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
+  Attachment01Icon,
   Cancel01Icon,
   Clock01Icon,
   Copy01Icon,
   Delete02Icon,
   Edit02Icon,
   PlusSignIcon,
-  Settings02Icon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { userError, frameTick, type ClipView, type Send } from '../../shared/model';
@@ -199,8 +199,6 @@ interface Props {
   frame: number;
   /** 空作品专注创作态：导演居中占据主舞台，隐藏空白预览与空时间轴。 */
   focusedStudio?: boolean;
-  /** 初始是否展开模型与权限偏好区，默认收起保持 C 端简洁。 */
-  defaultPrefsOpen?: boolean;
   /** 融合单层顶栏模式：与工作台顶栏齐平为 38px 窗口栏并承载右侧全局操作。 */
   fusedHeader?: boolean;
   headerActions?: ReactNode;
@@ -241,7 +239,6 @@ function ConversationPanel({
   capturing = false,
   pauseForVoice,
   focusedStudio = false,
-  defaultPrefsOpen = false,
   fusedHeader = false,
   headerActions,
 }: Props) {
@@ -261,7 +258,6 @@ function ConversationPanel({
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyMenuRef = useRef<HTMLDivElement>(null);
   const [plusOpen, setPlusOpen] = useState(false);
-  const [prefsOpen, setPrefsOpen] = useState(defaultPrefsOpen);
   const [skillGalleryOpen, setSkillGalleryOpen] = useState(false);
   const plusWrapRef = useRef<HTMLDivElement>(null);
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
@@ -1465,27 +1461,13 @@ function ConversationPanel({
             />
 
             <VoiceStatus voice={voice} />
-            {prefsOpen && (
-              <div className={s.prefsTray} role="region" aria-label="导演模型与权限">
-                <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
-                <AgentModelPicker
-                  preferred={snapshot.preferredAgent}
-                  detected={snapshot.detectedAgents}
-                  agentConfigs={snapshot.agentConfigs}
-                  activeAgentId={connection.status === 'ready' ? connection.agentId : undefined}
-                  connectionStatus={connection.status}
-                  configOptions={configOptions}
-                  send={send}
-                />
-              </div>
-            )}
             <div className={s.composerFooter}>
               <div className={s.footerLeft}>
                 <Button
                   type="button"
                   iconOnly
                   variant="ghost"
-                  className={s.plusBtn}
+                  className={s.attachBtn}
                   disabled={view.status === 'empty'}
                   aria-label="添加素材、文件夹或选择技能"
                   aria-expanded={plusOpen}
@@ -1495,25 +1477,21 @@ function ConversationPanel({
                     setPlusOpen((open) => !open);
                   }}
                 >
-                  <Icon icon={PlusSignIcon} size={14} />
+                  <Icon icon={Attachment01Icon} size={16} />
                 </Button>
-                <VoiceButton voice={voice} disabled={!workId || capturing} />
+                <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
               </div>
               <div className={s.footerActions}>
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  className={s.prefsBtn}
-                  aria-label="导演模型与权限设置"
-                  aria-expanded={prefsOpen}
-                  data-elevated={snapshot.agentPermissionMode === 'full_access' || undefined}
-                  title={`切换模型、思考深度与协作权限（当前：${headerAgentName}）`}
-                  onClick={() => setPrefsOpen((open) => !open)}
-                >
-                  <Icon icon={Settings02Icon} size={13} />
-                  <span>模型与权限</span>
-                </Button>
+                <AgentModelPicker
+                  preferred={snapshot.preferredAgent}
+                  detected={snapshot.detectedAgents}
+                  agentConfigs={snapshot.agentConfigs}
+                  activeAgentId={connection.status === 'ready' ? connection.agentId : undefined}
+                  connectionStatus={connection.status}
+                  configOptions={configOptions}
+                  send={send}
+                />
+                <VoiceButton voice={voice} disabled={!workId || capturing} />
                 {busy ? (
                   <Button
                     type="button"
@@ -1532,11 +1510,11 @@ function ConversationPanel({
                     title={previewOnly ? '直接发给导演，不添加批注' : '发送 (Enter)'}
                     disabled={!canSend}
                   >
-                    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+                    <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true">
                       <path
                         d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
                         stroke="currentColor"
-                        strokeWidth="1.8"
+                        strokeWidth="1.9"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />

@@ -1,19 +1,20 @@
 .trigger {
-  height: 28px;
-  max-width: 240px;
-  padding: 0 9px 0 8px;
+  height: 30px;
+  min-width: 0;
+  flex: 0 1 auto;
+  padding: 0 8px;
   gap: 6px;
-  border-radius: 9px;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-background);
+  border-radius: 8px;
+  border: 0;
+  background: transparent;
   color: var(--ui-text);
-  font-size: 12px;
-  font-weight: 540;
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
 }
 .trigger:hover:enabled,
 .trigger[aria-expanded='true'] {
   background: var(--ui-hover);
-  border-color: var(--ui-border);
 }
 .triggerGlyph {
   display: inline-flex;
@@ -23,31 +24,27 @@
   flex: none;
 }
 .triggerModel {
-  display: flex;
   min-width: 0;
   overflow: hidden;
-  white-space: pre;
-}
-.triggerModel > span {
-  overflow: hidden;
   text-overflow: ellipsis;
-  white-space: pre;
+  white-space: nowrap;
 }
 .triggerEffort {
   color: var(--ui-muted);
-  font-weight: 480;
+  font-weight: 420;
   flex: none;
+  white-space: nowrap;
 }
-@container modelActions (max-width: 258px) {
+@container modelActions (max-width: 215px) {
   .triggerEffort {
     display: none;
   }
   .trigger {
-    padding-inline: 5px;
-    gap: 3px;
+    padding-inline: 6px;
+    gap: 5px;
   }
 }
-@container modelActions (max-width: 205px) {
+@container modelActions (max-width: 165px) {
   .triggerGlyph {
     display: none;
   }

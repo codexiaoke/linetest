@@ -1,11 +1,6 @@
 import { useId, useState } from 'react';
 import type { AgentPermissionMode } from '@linetest/contracts';
-import {
-  ArrowDown01Icon,
-  ArrowUp01Icon,
-  ShieldCheckIcon,
-  ShieldOffIcon,
-} from '@hugeicons/core-free-icons';
+import { ShieldCheckIcon, ShieldOffIcon } from '@hugeicons/core-free-icons';
 import { Button, Icon } from '../../shared/ui';
 import { usePopup } from '../../shared/ui/usePopup';
 import popupStyles from '../../shared/ui/Popup.module.css';
@@ -69,7 +64,7 @@ export function AgentPermissionPicker({
     <>
       <Button
         ref={trigger}
-        size="xs"
+        iconOnly
         variant="ghost"
         className={s.trigger}
         disabled={disabled}
@@ -85,11 +80,7 @@ export function AgentPermissionPicker({
           setOpen((v) => !v);
         }}
       >
-        <Icon icon={current.icon} size={13} />
-        <span className={s.triggerLabel}>{current.shortLabel}</span>
-        <span className={s.chevron} aria-hidden="true">
-          <Icon icon={open ? ArrowUp01Icon : ArrowDown01Icon} size={11} />
-        </span>
+        <Icon icon={current.icon} size={15} />
       </Button>
 
       {open && (

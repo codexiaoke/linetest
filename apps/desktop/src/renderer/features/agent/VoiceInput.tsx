@@ -13,10 +13,10 @@ export function VoiceButton({ voice, disabled }: { voice: Voice; disabled: boole
   const recording = voice.state.status === 'recording';
   return (
     <Button
-      size="xs"
-      variant="subtle"
-      aria-label="按住说话"
-      title="按住说话，松开转为文字。输入框为空时也可按住空格。"
+      iconOnly
+      variant="ghost"
+      aria-label={recording ? '松开识别' : '按住说话'}
+      title="按住说话，松开转为文字（输入框为空时也可按住空格）"
       className={s.mic}
       aria-pressed={recording}
       disabled={
@@ -38,8 +38,7 @@ export function VoiceButton({ voice, disabled }: { voice: Voice; disabled: boole
       }}
       onBlur={() => voice.release('keyboard', true)}
     >
-      <Icon icon={Mic01Icon} size={14} />
-      <span className={s.micLabel}>{recording ? '松开识别' : '按住说话'}</span>
+      <Icon icon={Mic01Icon} size={16} />
     </Button>
   );
 }

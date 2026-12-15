@@ -7,6 +7,10 @@ description: 画面包装：在素材上叠加透明元素（关键词、要点�
 
 素材负责真实，包装负责表达。包装元素是压在素材上的透明层，或者是代码画出来的整幕画面。好的包装让观众更快看懂，而不是让画面更满。
 
+## 先看用户选了什么
+
+按大纲里的 `templateContext` 和画廊芯片逐项 `inspect_template`。没有指定时用 `search_templates` 按题材、画幅筛选，优先合适的个人模板，再查详情。配方定节拍，风格包用 `apply_style_kit` 统一全片，画件按查到的参数用 `propose_scene`（`kind: template`）投放。六套风格和十二套 HTML 画件的适用场景见 `templates.md`。
+
 ## 先选手段
 
 | 想表达什么                                             | 用什么                                            | 参考                |

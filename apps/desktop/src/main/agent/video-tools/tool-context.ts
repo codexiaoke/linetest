@@ -5,14 +5,18 @@ import {
   EditProposalSchema,
   type AssetRecord,
   type ClipPayload,
+  type CustomSceneRuntime,
   type EditProposal,
   type ExportPreset,
   type MediaPluginPublicSummary,
   type ProposedCommand,
   type SpeechProfileSummary,
+  type StyleKit,
+  type TemplateId,
   type VideoToolInput,
   type VideoToolOutput,
   type WorkDocument,
+  type WorkVariable,
 } from '@linetest/contracts';
 import type { PluginMedia, SpeechPlugin } from '@linetest/plugin-sdk';
 import { workPath } from '../../infra/acp-policy.js';
@@ -41,8 +45,32 @@ export type DirectorFrameInspector = FrameInspectorPort & {
   ): ReturnType<FrameInspectorPort['inspect']>;
 };
 
+/** 导演只依赖目录契约，来源路径和源码读取权限留在宿主。 */
+export interface DirectorTemplateServices {
+  /** 目录在截断前完成过滤、个人模板优先排序，并返回匹配总数。 */
+  search: (input: VideoToolInput<'search_templates'>) => VideoToolOutput<'search_templates'>;
+  inspect: (
+    input: VideoToolInput<'inspect_template'>,
+  ) => VideoToolOutput<'inspect_template'> | undefined;
+  resolveStyleKit: (id: TemplateId) => StyleKit | undefined;
+  /** 物化结果仍须经过与手写画面相同的编译、净化和暂存检查。 */
+  materializeComponent?: (input: {
+    templateId: TemplateId;
+    props?: Record<string, unknown>;
+    variables?: readonly WorkVariable[];
+    clipTitle?: string;
+  }) => {
+    runtime: CustomSceneRuntime;
+    source: string;
+    props: Record<string, unknown>;
+    durationTicks: number;
+    opaqueBackdrop?: boolean;
+  };
+}
+
 /** 视频工具按调用读取宿主当前的指南、配音、素材插件和导出服务。 */
 export interface VideoToolServices {
+  templates?: DirectorTemplateServices;
   /** 导演只能提交请求，具体动作由创作者经工作台确认。 */
   requestFromUser?: (
     input: VideoToolInput<'request_from_user'>,

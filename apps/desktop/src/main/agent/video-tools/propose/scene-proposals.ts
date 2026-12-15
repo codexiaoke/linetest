@@ -43,7 +43,14 @@ interface BuildSceneCommandsInput {
 
 function buildSceneCommands(input: BuildSceneCommandsInput): ProposedCommand[] {
   const { prepared, stagingPath, clipId, track, range, htmlCommands } = input;
-  const { parsed: p, resolvedTemplateId, storedProps, container, anchor } = prepared;
+  const {
+    parsed: p,
+    resolvedTemplateId,
+    storedProps,
+    addTrack,
+    containerCommands,
+    anchor,
+  } = prepared;
   const payload: ClipPayload = {
     kind: 'custom_scene',
     path: stagingPath,
@@ -52,7 +59,7 @@ function buildSceneCommands(input: BuildSceneCommandsInput): ProposedCommand[] {
     props: storedProps ?? p.props,
   };
   const commands: ProposedCommand[] = [];
-  if (container?.addTrack) commands.push({ type: 'add_track', track: container.addTrack });
+  if (addTrack) commands.push({ type: 'add_track', track: addTrack });
   if (p.clipId) {
     commands.push(...takeCommands(clipId, p.takeId, p.label, payload));
   } else {
@@ -70,7 +77,7 @@ function buildSceneCommands(input: BuildSceneCommandsInput): ProposedCommand[] {
       }),
     });
   }
-  if (container) commands.push(...container.commands);
+  if (containerCommands) commands.push(...containerCommands);
   if (htmlCommands) commands.push(...htmlCommands);
   return commands;
 }
@@ -81,9 +88,9 @@ function assertSceneSlotIfNeeded(
   track: Track | undefined,
   startTick: number,
 ) {
-  const { parsed: p, isTemplate, anchor, anchorStartTick, container } = prepared;
+  const { parsed: p, isTemplate, anchor, anchorStartTick, addTrack } = prepared;
   const isHtml = p.runtime === 'html';
-  if (!(isTemplate || isHtml) || p.clipId || !track || container?.addTrack) return;
+  if (!(isTemplate || isHtml) || p.clipId || !track || addTrack) return;
   const start = anchorStartTick ?? startTick;
   ctx.editor.assertSceneSlot(
     track.id,
@@ -194,7 +201,15 @@ export async function proposeCustomSceneTool(
       htmlCommands: html?.commands,
     }),
   });
-  await smokeCheckCustomScene(ctx, { parsed: p, isTemplate, stagingPath: previewPath, transpiled });
+  // HTML 已在 planHtmlScene 中按真实片段区间试跑并净化，无需再请求画布离屏检查。
+  if (!html) {
+    await smokeCheckCustomScene(ctx, {
+      parsed: p,
+      isTemplate,
+      stagingPath: previewPath,
+      transpiled,
+    });
+  }
   request.throwIfAborted();
   if (editor.repo.work !== ctx.base.accepted) throw new Error('画面校验期间作品已修改，请重试');
   return commitStagedSceneCard(ctx, { prepared, clipId, track, range, html, placements });

@@ -1,4 +1,37 @@
-# 模板：实拍包装、原理动画与舞台
+# 配方、风格包与画件
+
+## 选用和投放
+
+- 用户指定的模板直接用 `inspect_template` 查 `kind` 和 `id`。自主选时先用 `search_templates`，如 `{"kind":"blueprint","genre":"product_demo","aspectRatio":"9:16"}`。可加 `query`、`source`，默认返回前 5 项，最多 12 项。优先考虑 `userPriority: true` 的个人模板。
+- 读配方（`blueprint`）的 `beats`、`directorNotes` 和推荐画件，用户已选风格优先于 `defaultStyleKitId`。逐项查风格包（`style_kit`）和画件（`component`）。速查只帮助筛选，可用性、画幅和参数以目录详情为准，找不到用户指定项要如实说明。
+- `apply_style_kit` 传 `styleKitId`，默认更新主题和人声闪避。保留原混音传 `applyAudioMix: false`，要替换已有转场才传 `applyTransitions: true`。不会自动铺音乐或重排镜头。同一方案的修改卡用相同 `plan` 标题，遇到 `blocked_by_lock` 停下说明冲突。
+- 按画件的 `propsFields` 和 `defaultProps` 传 `props`，用 `propose_scene` 指定 `kind: template` 和 `templateId`。插入传 `startTick` 或 `anchor`，可指定 `trackId`。原位换画件只传 `clipId` 定位。
+
+## 风格包速查
+
+- `style_deep_space` 深空流光，用冷光突出原理链路和关键数据。
+- `style_warm_editorial` 暖白编辑，适合口播、新闻解读和长引文。
+- `style_warm_film` 温暖胶片，旅行实拍保留环境声和慢节奏。
+- `style_engineering_blueprint` 工程蓝图，网格辅助架构拆解和推演。
+- `style_swiss_minimal` 极简瑞士白，留白突出发布会参数和评测对比。
+- `style_neon_pulse` 高燃暗黑霓虹，适合快剪和重音大字。
+
+## HTML 画件速查
+
+| 默认轨道 | 画件                          | 适用场景                   |
+| -------- | ----------------------------- | -------------------------- |
+| 主画     | `html_kinetic_headline`       | 开场标题逐拍推进           |
+| 主画     | `html_bento_showcase`         | 多格并排展示产品亮点       |
+| 主画     | `html_keynote_stat_hero`      | 放大关键数字与前后反差     |
+| 主画     | `html_app_walkthrough_frame`  | 软件操作指引和易错项       |
+| 主画     | `html_principle_architecture` | 沿请求路径拆解架构         |
+| 主画     | `html_quote_spotlight`        | 单独展示引文与署名         |
+| 主画     | `html_outro_cta_card`         | 收束结论和下一步行动       |
+| 叠加     | `html_talking_editorial_card` | 人物旁列出口播提要         |
+| 叠加     | `html_talking_punch_banner`   | 在重音处短暂打出横幅       |
+| 叠加     | `html_talking_tech_hud`       | 讲解者身侧逐行标注指标     |
+| 叠加     | `html_vlog_film_diary`        | 旅行镜头边缘写下日期和随笔 |
+| 叠加     | `html_vlog_dv_finder`         | 手持实拍加复古取景框       |
 
 ## 实拍透明包装模板
 
@@ -408,7 +441,9 @@
 | `canvas_metric_hero`     | Canvas 2D / 240,000 ticks | 前后同尺度核心指标反差卡，支持 `title`、`beforeLabel`/`beforeValue`、`afterLabel`/`afterValue`、`deltaBadge`、`icon` |
 | `canvas_flow_pipeline`   | Canvas 2D / 240,000 ticks | 四节点矢量图标与流动光脉冲架构图，支持 `title` 与 `nodes: [{ label, icon }]`                                         |
 
-## 模板运行时版本与一键刷新
+## 旧版内置模板的运行时版本与一键刷新
+
+以下刷新规则只适用于原有 31 套内置模板。
 
 每次通过 `propose_scene`（`kind: template`）、`propose_auto_edit`（`kind: storyboard_draft`） 或元素库物化到作品 `scenes/*.ts` 的模板源码，都会在首行写入机器可读标记 `// @linetest-template <templateId>@<runtimeVersion>` 并在候选 `payload` 中记录 `templateId`。当模板底座升级（如字幕净空、`measureElements` 或多阶段 0.3s dip 过渡改进）后，导出预检与 `preview`（`mode: frames`） 会对版本落后的旧片段（含旧作品中无标记但可可靠识别的模板）给出温和提醒（非阻塞错误）。
 

@@ -26,6 +26,7 @@ import {
 import { getWorkOutlineTool, requestFromUserTool } from './outline.js';
 import { IMAGE_INPUT_NOTICE, PreviewBranches } from './preview.js';
 import { SceneBranches } from './scene.js';
+import { TemplateToolSchemas } from './templates.js';
 import {
   clickZoomReceipt,
   ExportPreflightIssueSchema,
@@ -46,7 +47,7 @@ import {
 } from './shared.js';
 
 export { BuiltinDirectorToolSchemas, type BuiltinDirectorToolName } from './builtin.js';
-export { TemplateToolSchemas } from './templates.js';
+export { TemplateToolSchemas };
 
 export {
   AssetInventory,
@@ -85,9 +86,10 @@ const skillRequest = z
 export const VideoToolSchemas = {
   request_from_user: requestFromUserTool,
   get_work_outline: getWorkOutlineTool,
+  ...TemplateToolSchemas,
   inspect_clip: {
     description:
-      '查片段细节（三选一）：传 clipId/clipIds(≤32) 看候选、锁与点击（可选 includeWords/AllTakes/Source/Provenance）；传 path 读 scenes/ 源码；否则按 source 查出处。',
+      '三选一：clipId/clipIds(≤32) 查候选、锁与点击，可加 include*；path 读 scenes/ 源码；否则按 source 查出处。',
     input: z.union(
       [SceneSource.input, clipInspectionInput, z.strictObject({ source: IdSchema.optional() })],
       {
@@ -104,7 +106,7 @@ export const VideoToolSchemas = {
   },
   preview: {
     description:
-      '看画面：frames 抽帧查排版；storyboard 抽胶片（sampleCount 2-16，strategy=review 抓每幕落点+切点+静止/PPT体检）；video 渲染≤30秒小样。传 cardId 看待审效果。',
+      'frames 抽帧查排版，storyboard 抽胶片（2–16 张，strategy=review 查落点、切点、静止），video 小样≤30秒。传 cardId 看待审效果。',
     input: z
       .discriminatedUnion('mode', [
         PreviewBranches.frames.input.safeExtend({ mode: z.literal('frames') }),
@@ -121,14 +123,13 @@ export const VideoToolSchemas = {
   inspect_asset: inspectAssetTool,
   search_assets: searchAssetsTool,
   read_skill: {
-    description:
-      '读取导演技能。不传参数列出技能目录；传 name 读技能正文；同时传 file 读该技能的参考文件。',
+    description: '列技能，传 name 读正文，加 file 读参考文件。',
     input: skillRequest,
     output: z.strictObject({ markdown: z.string() }),
   },
   propose_timeline_edit: {
     description:
-      '用结构化命令修改时间轴：片段增删移裁拆、轨道、候选、挂靠、位置、特效、转场、成片主题、混音和读音词典，生成待审修改卡。',
+      '时间轴修改卡：片段增删移裁拆、轨道、候选、挂靠、位置、特效、转场、主题、混音、读音词典。',
     input: TimelineEditInputSchema.safeExtend(proposalOptions),
     output: proposedCard.extend({
       originalAudioWarnings,
@@ -140,7 +141,7 @@ export const VideoToolSchemas = {
   },
   propose_scene: {
     description:
-      '画面修改卡：primitive 原语加候选；template 套用舞台/原理/实拍包装（clipId 原位替换或 startTick/anchor 插入）；refresh_templates 刷新旧版模板。',
+      'primitive 加原语候选，template 套画件（clipId 替换或 startTick/anchor 插入），refresh_templates 刷新旧模板。',
     input: z.discriminatedUnion('kind', [
       SceneBranches.primitive.input.safeExtend({ kind: z.literal('primitive') }),
       SceneBranches.template.input.safeExtend({ kind: z.literal('template') }),
@@ -154,7 +155,7 @@ export const VideoToolSchemas = {
   },
   propose_custom_scene: {
     description:
-      '提交确定性画面代码并生成修改卡。runtime：html（纸卡/文档/界面首选）、canvas2d、three、svg；fileName 填纯文件名如 scene-01.ts（勿含目录）；传 clipId 加候选或 trackId+startTick 新建。',
+      '确定性画面卡：纸卡/文档/界面首选 html，另有 canvas2d、three、svg。fileName 不带目录，如 scene.ts。clipId 加候选或 trackId+startTick 新建。',
     input: z.strictObject({
       summary: IdSchema,
       clipId: IdSchema.optional(),
@@ -182,7 +183,7 @@ export const VideoToolSchemas = {
   },
   propose_narration: {
     description:
-      '旁白修改卡：text 改文案/双语/词时间；align 用识别给已有音频对词时间与停顿；synthesize 合成配音（单 clipId 可带新 text；多句或 syncVisualTrack 批量合成并同步伸缩画面）。',
+      'text 改旁白/双语/词时间，align 对齐音频词与停顿，synthesize 配音（单 clipId 可改 text，多句或 syncVisualTrack 同步伸缩画面）。',
     input: z.discriminatedUnion('mode', [
       NarrationText.input.extend({ mode: z.literal('text') }),
       z.strictObject({
@@ -197,7 +198,7 @@ export const VideoToolSchemas = {
   },
   propose_auto_edit: {
     description:
-      '一键剪辑：talking_head_cut 口播精剪，vlog_montage 实拍踩点 Vlog，portrait_reflow 竖屏重排，silent_pacing 静音排时，trim_capture_idles 录屏去停顿，audio_package 底乐音效闪避，storyboard_draft 风格套件粗剪。',
+      '一键剪辑：talking_head_cut 口播精剪，vlog_montage 实拍踩点，portrait_reflow 竖屏重排，silent_pacing 静音排时，trim_capture_idles 录屏去停顿，audio_package 底乐音效闪避，storyboard_draft 风格粗剪。',
     input: z.discriminatedUnion('kind', [
       AutoEditBranches.talking_head_cut.input.safeExtend({ kind: z.literal('talking_head_cut') }),
       AutoEditBranches.vlog_montage.input.safeExtend({ kind: z.literal('vlog_montage') }),
@@ -221,7 +222,7 @@ export const VideoToolSchemas = {
   },
   add_media: {
     description:
-      '加素材进作品：source=local 从授权目录或本地库直取，plugin 从插件导入，generate 按 prompt 生图；传 clipId 或 trackId+startTick 同步入轨。',
+      'local 取授权目录或本地库素材，plugin 导入，generate 按 prompt 生图。传 clipId 或 trackId+startTick 同步入轨。',
     input: z.discriminatedUnion('source', [
       MediaBranches.local.input.safeExtend({ source: z.literal('local') }),
       MediaBranches.plugin.input.safeExtend({ source: z.literal('plugin') }),
@@ -234,8 +235,7 @@ export const VideoToolSchemas = {
     ]),
   },
   withdraw_change_card: {
-    description:
-      '撤回修改卡并写明原因。对待审卡直接撤回（status=withdrawn），不会生效；对已接受的卡生成一张待审的撤销卡（status=pending），用户接受后才真正撤销。',
+    description: '说明原因撤回修改卡。待审卡直接撤回，已接受卡生成待审撤销卡，用户接受才撤销。',
     input: z.strictObject({
       cardId: IdSchema,
       reason: z.string().trim().min(1, '撤回原因不能为空').max(400),
@@ -250,7 +250,7 @@ export const VideoToolSchemas = {
   },
   export: {
     description:
-      'kind=preflight 做导出前预检；subtitles 导出 SRT 或 VTT 字幕；video 导出 MP4，加 layer=overlay 只导出透明包装层（ProRes 4444 MOV，无声，字幕默认不含）；video、subtitles 传 cutId 按精华版导出；cover 出封面图，不传 atTick 只返回候选时刻；publish_text 写发布文案文件。用户没有要求导出文件时不要导出。',
+      'preflight 预检。仅按用户要求导出：subtitles 字幕 SRT/VTT，video 成片 MP4（layer=overlay 透明包装 MOV ProRes 4444，无声，默认无字幕），两者可传 cutId 出精华版。cover 封面省略 atTick 只列候选，publish_text 写发布文案。',
     input: z.discriminatedUnion('kind', [
       ExportBranches.preflight.input.safeExtend({ kind: z.literal('preflight') }),
       ExportBranches.subtitles.input.safeExtend({ kind: z.literal('subtitles') }),

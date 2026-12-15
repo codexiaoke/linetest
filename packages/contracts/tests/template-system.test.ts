@@ -286,14 +286,14 @@ it('作品与课程可选记录模板标识，换肤命令可制卡但不能经�
   }
 });
 
-it('检索结果显式标记来源及用户优先级，查看返回完整元数据，工具暂不注册', () => {
+it('导演注册模板工具，检索标记来源及用户优先级，查看返回完整元数据', () => {
   const {
     search_templates: search,
     inspect_template: inspect,
     apply_style_kit: apply,
   } = TemplateToolSchemas;
-  for (const name of Object.keys(TemplateToolSchemas))
-    expect(VideoToolSchemas).not.toHaveProperty(name);
+  for (const [name, schema] of Object.entries(TemplateToolSchemas))
+    expect(VideoToolSchemas).toHaveProperty(name, schema);
   expect(search.input.parse({})).toEqual({ limit: 5 });
   expect(
     search.input.parse({ genre: 'kinetic', aspectRatio: '16:9', source: 'user', limit: 12 }).limit,

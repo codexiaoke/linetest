@@ -58,14 +58,14 @@ afterEach(() => {
   repository.close();
   rmSync(repository.directory, { recursive: true, force: true });
 });
-it('15 个核心浅层工具与三个原生工具保持稳定，校验失败返回中文和字段位置', async () => {
+it('18 个核心浅层工具与三个原生工具保持稳定，校验失败返回中文和字段位置', async () => {
   expect(dispatcher.tools.map((t) => t.name)).toEqual([
     ...Object.keys(VideoToolSchemas),
     'update_plan',
     'web_search',
     'web_fetch',
   ]);
-  expect(dispatcher.tools).toHaveLength(18);
+  expect(dispatcher.tools).toHaveLength(21);
   expect(JSON.stringify(dispatcher.tools).length).toBeLessThan(30000);
   const results = await dispatcher.dispatchBatch(
     [

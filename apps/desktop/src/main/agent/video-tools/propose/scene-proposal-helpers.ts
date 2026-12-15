@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import {
+  CustomSceneSchema,
   VideoToolSchemas,
   isOverlayTemplateId,
+  isSceneTemplateId,
+  resolveTemplateProps,
   type AnchorSpec,
   type Clip,
   type ProposedCommand,
-  type SceneTemplateId,
+  type TemplateId,
   type Track,
   type VideoToolInput,
 } from '@linetest/contracts';
@@ -24,9 +27,10 @@ export interface PreparedSceneRequest {
   readonly isTemplate: boolean;
   readonly anchor?: AnchorSpec | undefined;
   readonly anchorStartTick?: number | undefined;
-  readonly container?: ReturnType<typeof planContainer> | undefined;
+  readonly addTrack?: ReturnType<typeof planContainer>['addTrack'];
+  readonly containerCommands?: ProposedCommand[] | undefined;
   readonly storedProps?: CustomSceneInput['props'] | undefined;
-  readonly resolvedTemplateId?: SceneTemplateId | undefined;
+  readonly resolvedTemplateId?: TemplateId | undefined;
   readonly explicitPlacement: boolean;
 }
 
@@ -52,7 +56,7 @@ function resolveAnchorStartTick(ctx: ToolContext, anchor: AnchorSpec): number {
 function uniqueTemplateTakeId(
   ctx: ToolContext,
   clipId: string | undefined,
-  templateId: SceneTemplateId,
+  templateId: TemplateId,
   requested?: string,
 ): string {
   if (requested) return requested;
@@ -79,6 +83,50 @@ function resolveTemplatePlacementFields(
   };
 }
 
+/** 旧画件沿用原有源码与布局生成器，其他画件只接受宿主物化的源码和参数。 */
+function materializeTemplate(ctx: ToolContext, input: TemplateSceneInput) {
+  const { clipId, templateId, props } = input;
+  const targetTitle = clipId
+    ? ctx.work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId)?.title
+    : input.clipTitle;
+  const clipTitle = targetTitle || clipId || input.summary;
+  const { variables } = ctx.work;
+  if (isSceneTemplateId(templateId))
+    return buildWorkTemplate(templateId, props, variables, clipTitle);
+  const { templates } = ctx.services;
+  if (!templates?.materializeComponent) throw new Error('尚未接入该画件模板：' + templateId);
+  const component = templates.materializeComponent({
+    templateId,
+    clipTitle,
+    ...(props && { props }),
+    ...(variables && { variables }),
+  });
+  // 试跑使用本次投影中的变量值，写入候选则保留变量引用。
+  const storedProps = CustomSceneSchema.shape.props.parse(component.props);
+  return {
+    meta: {
+      id: templateId,
+      label: clipTitle,
+      runtime: component.runtime,
+      durationTicks: component.durationTicks,
+    },
+    code: component.source,
+    defaultProps: resolveTemplateProps(templateId, storedProps, variables),
+    storedProps,
+    opaqueBackdrop: component.opaqueBackdrop,
+  };
+}
+
+/** 只有未指定目标的透明画件才默认放在顶层叠加轨。缺轨时和片段同卡创建。 */
+function overlayTarget(ctx: ToolContext, input: TemplateSceneInput, opaqueBackdrop?: boolean) {
+  if (opaqueBackdrop !== false || input.trackId || input.clipId) return;
+  const track = ctx.work.tracks.findLast((t) => t.kind === 'overlay');
+  if (track) return { trackId: track.id };
+  const addTrack = { id: randomUUID(), title: '叠加层', kind: 'overlay' } as const;
+  return { trackId: addTrack.id, addTrack };
+}
+
+/** 统一准备模板与手写画面，校验通过后才允许进入暂存区。 */
 export function prepareSceneRequest(
   ctx: ToolContext,
   input: CustomSceneInput | TemplateSceneInput,
@@ -90,17 +138,11 @@ export function prepareSceneRequest(
       explicitPlacement: false,
     };
   }
-  const { clipId, templateId, props: customProps, takeId, takeLabel, anchor } = input;
+  const { clipId, takeId, takeLabel, anchor } = input;
   const anchorStartTick = anchor ? resolveAnchorStartTick(ctx, anchor) : undefined;
-  const targetTitle = clipId
-    ? ctx.work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId)?.title
-    : input.clipTitle;
-  const template = buildWorkTemplate(
-    templateId,
-    customProps,
-    ctx.work.variables,
-    targetTitle || clipId || input.summary,
-  );
+  const template = materializeTemplate(ctx, input);
+  const overlay =
+    'opaqueBackdrop' in template ? overlayTarget(ctx, input, template.opaqueBackdrop) : undefined;
   const { meta, code, defaultProps, storedProps } = template;
   const container =
     'layout' in template ? planContainer(ctx, input, template.layout, anchorStartTick) : undefined;
@@ -116,13 +158,15 @@ export function prepareSceneRequest(
     fileName: `${meta.id}-${randomUUID()}.ts`,
     props: defaultProps,
     ...resolveTemplatePlacementFields(input, anchorStartTick, container, meta.durationTicks),
+    ...(overlay && { trackId: overlay.trackId }),
   });
   return {
     parsed,
     isTemplate: true,
     anchor,
     anchorStartTick,
-    container,
+    addTrack: container?.addTrack ?? overlay?.addTrack,
+    containerCommands: container?.commands,
     storedProps,
     resolvedTemplateId: meta.id,
     explicitPlacement: input.props?.placement !== undefined,
@@ -163,10 +207,10 @@ export function resolveTargetTrackAndClip(
   ctx: ToolContext,
   prepared: PreparedSceneRequest,
 ): { track: Track | undefined; targetClip: Clip | undefined } {
-  const { parsed: p, isTemplate, container } = prepared;
+  const { parsed: p, isTemplate, addTrack } = prepared;
   const isHtml = p.runtime === 'html';
-  const track: Track | undefined = container?.addTrack
-    ? { ...container.addTrack, clips: [] }
+  const track: Track | undefined = addTrack
+    ? { ...addTrack, clips: [] }
     : ctx.work.tracks.find(
         (t) => !p.clipId && (p.trackId ? t.id === p.trackId : t.kind === 'main'),
       );

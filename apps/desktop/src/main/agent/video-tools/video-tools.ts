@@ -2,6 +2,7 @@ import type { VideoToolInput, VideoToolName } from '@linetest/contracts';
 import { parseVideoToolInput } from '../../../acp-bridge/compact-tools.js';
 import type { JobQueue } from '../../infra/job-queue.js';
 import type { WorkEditor } from '../../domains/work/index.js';
+import { applyStyleKitTool, inspectTemplateTool, searchTemplatesTool } from './templates/index.js';
 import { proposeTalkingHeadCutTool } from './propose/talking-head-tools.js';
 import { proposeVlogMontageTool } from './propose/vlog-montage-tools.js';
 import { proposeAudioPackage } from './propose/audio-package.js';
@@ -68,6 +69,9 @@ const TOOL_HANDLERS: ToolHandlers = {
   },
   read_skill: readSkillTool,
   get_work_outline: getWorkOutlineTool,
+  search_templates: searchTemplatesTool,
+  inspect_template: inspectTemplateTool,
+  apply_style_kit: applyStyleKitTool,
   inspect_asset: inspectAssetTool,
   search_assets: searchAssetsTool,
   inspect_clip: inspectClipTool,

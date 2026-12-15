@@ -14,6 +14,7 @@ import {
   TrackKindSchema,
   WorkAnnotationSchema,
   WorkAudioMixConfigSchema,
+  WorkDocumentSchema,
   WorkVisualThemeSchema,
 } from '../../work/work.js';
 import { AssetInventory } from './inspection.js';
@@ -73,6 +74,7 @@ export const getWorkOutlineTool = {
         )
         .default([]),
       visualTheme: WorkVisualThemeSchema,
+      templateContext: WorkDocumentSchema.shape.templateContext,
       audioMix: WorkAudioMixConfigSchema.optional(),
       pronunciationDict: z.array(PronunciationRuleSchema).default([]),
       variables: z.array(WorkVariableSchema.extend({ clipIds: z.array(IdSchema) })).default([]),

@@ -137,6 +137,7 @@ export function getWorkOutlineTool(ctx: ToolContext, input: VideoToolInput<'get_
       ...(cut.aspectRatio && { aspectRatio: cut.aspectRatio }),
     })),
     visualTheme: work.visualTheme,
+    ...(work.templateContext && { templateContext: work.templateContext }),
     ...(work.audioMix && { audioMix: work.audioMix }),
     pronunciationDict: work.pronunciationDict,
     variables: work.variables?.map((v) => ({ ...v, clipIds: [...(references.get(v.id) ?? [])] })),

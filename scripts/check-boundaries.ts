@@ -1,8 +1,23 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { isBuiltin } from 'node:module';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import ts from 'typescript';
+import { loadArchitectureBaseline } from './architecture/baseline.ts';
+import {
+  checkBaselinePathsExist,
+  checkCssModuleSizes,
+  checkCycleViolations,
+  checkDirectoryDensity,
+  mainImportViolation,
+  mainPlacementViolation,
+  type ImportEdge,
+} from './architecture/checks.ts';
+import {
+  collectTsImports,
+  cssImportSpecifiers,
+  resolveLocalModule,
+  type ImportOccurrence,
+} from './architecture/import-scanner.ts';
 
 interface WorkspacePackage {
   name: string;
@@ -11,12 +26,36 @@ interface WorkspacePackage {
   dependencies: Set<string>;
 }
 
+interface WorkspaceContext {
+  root: string;
+  packages: WorkspacePackage[];
+  desktop: WorkspacePackage | undefined;
+}
+
+const DESKTOP_AREAS = new Set(['main', 'preload', 'acp-bridge', 'renderer', 'offscreen']);
+const RENDERER_LAYERS = new Set(['app', 'pages', 'features', 'shared']);
+const IGNORED_DIRS = new Set([
+  '.git',
+  '.build',
+  'node_modules',
+  'out',
+  'dist',
+  'coverage',
+  '.vite',
+  'test-results',
+  'vendor',
+  'website',
+  'native',
+]);
+
 function loadPackages(root: string): WorkspacePackage[] {
-  return ['packages', 'apps'].flatMap((group) =>
-    readdirSync(join(root, group), { withFileTypes: true })
-      .filter((dir) => dir.isDirectory())
+  return ['packages', 'apps'].flatMap((group) => {
+    const groupDir = join(root, group);
+    if (!existsSync(groupDir)) return [];
+    return readdirSync(groupDir, { withFileTypes: true })
+      .filter((dir) => dir.isDirectory() && existsSync(join(groupDir, dir.name, 'package.json')))
       .map((dir) => {
-        const directory = join(root, group, dir.name);
+        const directory = join(groupDir, dir.name);
         const manifest = JSON.parse(readFileSync(join(directory, 'package.json'), 'utf8')) as {
           name: string;
           exports?: Record<string, unknown>;
@@ -28,191 +67,261 @@ function loadPackages(root: string): WorkspacePackage[] {
           entryPoints: new Set(Object.keys(manifest.exports ?? {})),
           dependencies: new Set(Object.keys(manifest.dependencies ?? {})),
         };
-      }),
-  );
+      });
+  });
 }
-const DESKTOP_AREAS = new Set(['main', 'preload', 'acp-bridge', 'renderer', 'offscreen']);
-const RENDERER_LAYERS = new Set(['app', 'pages', 'features', 'shared']);
-const ignored = new Set([
-  '.git',
-  'node_modules',
-  'out',
-  'dist',
-  'coverage',
-  '.vite',
-  'test-results',
-]);
+
 function* sourceFiles(directory: string): Generator<string> {
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    if (IGNORED_DIRS.has(entry.name)) continue;
     const path = join(directory, entry.name);
-    if (entry.isDirectory() && !ignored.has(entry.name)) yield* sourceFiles(path);
-    if (entry.isFile() && (/\.[cm]?tsx?$/.test(entry.name) || entry.name.endsWith('.css')))
+    if (entry.isDirectory()) yield* sourceFiles(path);
+    else if (entry.isFile() && (/\.[cm]?[jt]sx?$/.test(entry.name) || entry.name.endsWith('.css')))
       yield path;
   }
 }
 
 function isWithin(directory: string, file: string): boolean {
-  const path = relative(directory, file);
-  return path !== '..' && !path.startsWith('..' + sep) && !isAbsolute(path);
+  const rel = relative(directory, file);
+  return rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel);
 }
-// 先检查文件归属，即使一个源码没有任何导入，也不能游离在进程或页面之外。
-function placementViolation(desktopSrc: string, file: string) {
+
+function isTestPath(rel: string): boolean {
+  const posix = rel.split(sep).join('/');
+  return (
+    /(?:^|\/)__tests__\//.test(posix) ||
+    /(?:^|\/)tests\//.test(posix) ||
+    /\.test\.[cm]?tsx?$/.test(posix)
+  );
+}
+
+function isBrowserFile(desktop: WorkspacePackage | undefined, file: string): boolean {
+  if (!desktop) return false;
+  return (
+    isWithin(join(desktop.directory, 'src/renderer'), file) ||
+    isWithin(join(desktop.directory, 'src/offscreen'), file)
+  );
+}
+
+function placementViolation(
+  desktopSrc: string,
+  file: string,
+  legacyMainSet: ReadonlySet<string>,
+): string | undefined {
   if (!isWithin(desktopSrc, file)) return;
-  const [area, layer, ...inside] = relative(desktopSrc, file).split(sep);
+  const relParts = relative(desktopSrc, file).split(sep);
+  const [area, layer, ...inside] = relParts;
   if (!area || !DESKTOP_AREAS.has(area) || !layer) return '桌面源码必须归属对应进程目录';
+  if (area === 'main') return mainPlacementViolation(relParts.slice(1).join('/'), legacyMainSet);
   if (area !== 'renderer') return;
   if (layer === 'index.ts' && !inside.length) return;
   if (!RENDERER_LAYERS.has(layer) || !inside.length) return '渲染层根目录仅允许 index.ts 入口';
-  if ((layer === 'pages' || layer === 'features') && inside.length < 2)
+  if ((layer === 'pages' || layer === 'features') && inside.length < 2) {
     return '页面和功能源码必须归属具体领域';
+  }
 }
 
-// 同层按第一级领域目录判断归属，跨层的相对路径只认目标桶入口。
-function rendererImportViolation(root: string, file: string, target: string) {
+function isPublicEntryPath(inside: readonly string[]): boolean {
+  return (
+    inside.length === 0 ||
+    (inside.length === 1 && /^index(?:\.(?:tsx?|js))?$/.test(inside[0] ?? ''))
+  );
+}
+
+function isAllowedRendererEdge(
+  from: { layer: string | undefined; domain: string | undefined },
+  to: { layer: string | undefined; domain: string | undefined; publicEntry: boolean },
+): boolean {
+  if (to.layer === 'shared') return true;
+  if (from.layer === 'index.ts') return to.layer === 'app';
+  if (from.layer === 'app') return to.layer === 'app' || (to.layer === 'pages' && to.publicEntry);
+  if (from.layer === 'pages' && to.layer === 'features') return to.publicEntry;
+  return (
+    (from.layer === 'pages' || from.layer === 'features') &&
+    from.layer === to.layer &&
+    from.domain === to.domain
+  );
+}
+
+function rendererImportViolation(root: string, file: string, target: string): string | undefined {
   if (!isWithin(root, target)) return '渲染层不能引用目录外的本地文件';
   const [layer, domain] = relative(root, file).split(sep);
   const [toLayer, toDomain, ...inside] = relative(root, target).split(sep);
-  const publicEntry =
-    toDomain &&
-    (inside.length === 0 ||
-      (inside.length === 1 && /^index(?:\.(?:tsx?|js))?$/.test(inside[0] ?? '')));
-  if (toLayer === 'shared') return;
-  if (layer === 'index.ts' && toLayer === 'app') return;
-  if (layer === 'app' && (toLayer === 'app' || (toLayer === 'pages' && publicEntry))) return;
-  if (layer === 'pages' && toLayer === 'features' && publicEntry) return;
-  if ((layer === 'pages' || layer === 'features') && layer === toLayer && domain === toDomain)
-    return;
-  return '渲染层依赖方向或领域公开入口违规';
+  const publicEntry = Boolean(toDomain) && isPublicEntryPath(inside);
+  if (!isAllowedRendererEdge({ layer, domain }, { layer: toLayer, domain: toDomain, publicEntry }))
+    return '渲染层依赖方向或领域公开入口违规';
 }
-// 测试同样检查包间方向，仅额外放行测试运行器；渲染进程和离屏页共用浏览器边界。
-function importViolation(
+
+function relativeImportViolation(
+  file: string,
+  destination: string,
+  owner: WorkspacePackage | undefined,
+  ctx: WorkspaceContext,
+): string | undefined {
+  if (destination.split(sep).includes('node_modules')) return '访问依赖必须通过包名和公开入口';
+  const target = ctx.packages.find((pkg) => isWithin(pkg.directory, destination));
+  if (owner !== target) return '跨包必须通过公开 exports';
+  const { desktop } = ctx;
+  if (!desktop) return;
+  const inHost = ['main', 'preload', 'acp-bridge'].some((area) =>
+    isWithin(join(desktop.directory, 'src', area), destination),
+  );
+  if (isBrowserFile(desktop, file) && inHost) return '渲染进程不能访问宿主文件';
+  const rendererRoot = join(desktop.directory, 'src/renderer');
+  if (isWithin(rendererRoot, file)) return rendererImportViolation(rendererRoot, file, destination);
+  const mainRoot = join(desktop.directory, 'src/main');
+  if (
+    isWithin(mainRoot, file) &&
+    isWithin(mainRoot, destination) &&
+    !isTestPath(relative(mainRoot, file))
+  ) {
+    return mainImportViolation(relative(mainRoot, file), relative(mainRoot, destination));
+  }
+}
+
+function internalPackageViolation(
+  specifier: string,
+  packageName: string,
+  owner: WorkspacePackage | undefined,
+  ctx: WorkspaceContext,
+): string | undefined {
+  const target = ctx.packages.find((pkg) => pkg.name === packageName);
+  const subpath = '.' + specifier.slice(packageName.length);
+  if (!target?.entryPoints.has(subpath)) return '内部包未公开此入口';
+  if (
+    owner &&
+    owner.name !== '@linetest/desktop' &&
+    (owner.name === '@linetest/contracts' || packageName !== '@linetest/contracts')
+  )
+    return '内部包依赖方向违规';
+}
+
+function externalPackageViolation(
   file: string,
   specifier: string,
-  packages: WorkspacePackage[],
+  owner: WorkspacePackage,
+  ctx: WorkspaceContext,
 ): string | undefined {
-  const owner = packages.find((pkg) => isWithin(pkg.directory, file));
-  const desktop = packages.find((pkg) => pkg.name === '@linetest/desktop');
-  const inBrowser =
-    desktop &&
-    ['renderer', 'offscreen'].some((area) => isWithin(join(desktop.directory, 'src', area), file));
-  if (specifier.startsWith('.') || isAbsolute(specifier) || specifier.startsWith('file:')) {
-    const destination = specifier.startsWith('file:')
-      ? fileURLToPath(specifier)
-      : resolve(dirname(file), specifier);
-    if (destination.split(sep).includes('node_modules')) return '访问依赖必须通过包名和公开入口';
-    const target = packages.find((pkg) => isWithin(pkg.directory, destination));
-    if (owner !== target) return '跨包必须通过公开 exports';
-    if (
-      desktop &&
-      inBrowser &&
-      ['main', 'preload', 'acp-bridge'].some((area) =>
-        isWithin(join(desktop.directory, 'src', area), destination),
-      )
-    )
-      return '渲染进程不能访问宿主文件';
-    if (desktop && isWithin(join(desktop.directory, 'src/renderer'), file))
-      return rendererImportViolation(join(desktop.directory, 'src/renderer'), file, destination);
-    return;
-  }
   const packageName = specifier
     .split('/')
     .slice(0, specifier.startsWith('@') ? 2 : 1)
     .join('/');
-  const target = packages.find((pkg) => pkg.name === packageName);
-  if (target || specifier.startsWith('@linetest/')) {
-    const subpath = '.' + specifier.slice(packageName.length);
-    if (!target?.entryPoints.has(subpath)) return '内部包未公开此入口';
-    if (inBrowser && !['@linetest/contracts', '@linetest/scene-runtime'].includes(packageName))
-      return '渲染进程只能使用契约与画面运行时';
-    if (
-      owner &&
-      owner.name !== '@linetest/desktop' &&
-      (owner.name === '@linetest/contracts' || packageName !== '@linetest/contracts')
-    )
-      return '内部包依赖方向违规';
-    return;
-  }
-  if (!owner) return;
   const system =
     isBuiltin(specifier) || specifier.startsWith('node:') || packageName === 'electron';
-  if (system && (inBrowser || owner.name !== '@linetest/desktop')) return '该层不能访问系统模块';
+  if (system && (isBrowserFile(ctx.desktop, file) || owner.name !== '@linetest/desktop'))
+    return '该层不能访问系统模块';
   if (owner.name === '@linetest/desktop') return;
   if (packageName === 'vitest' && /\.test\.[cm]?tsx?$/.test(file)) return;
   if (owner.name === '@linetest/core' || !owner.dependencies.has(packageName))
     return '未列入本层依赖白名单';
 }
 
-function importSpecifier(node: ts.Node): ts.Node | undefined {
-  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return node.moduleSpecifier;
-  if (ts.isExternalModuleReference(node)) return node.expression;
-  if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument))
-    return node.argument.literal;
-  if (
-    ts.isCallExpression(node) &&
-    (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-      (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
-  )
-    return node.arguments[0];
+function packageImportViolation(
+  file: string,
+  specifier: string,
+  owner: WorkspacePackage | undefined,
+  ctx: WorkspaceContext,
+): string | undefined {
+  const packageName = specifier
+    .split('/')
+    .slice(0, specifier.startsWith('@') ? 2 : 1)
+    .join('/');
+  const target = ctx.packages.find((pkg) => pkg.name === packageName);
+  if (target || specifier.startsWith('@linetest/')) {
+    const baseViolation = internalPackageViolation(specifier, packageName, owner, ctx);
+    if (baseViolation) return baseViolation;
+    if (
+      isBrowserFile(ctx.desktop, file) &&
+      !['@linetest/contracts', '@linetest/scene-runtime'].includes(packageName)
+    )
+      return '渲染进程只能使用契约与画面运行时';
+    return;
+  }
+  if (!owner) return;
+  return externalPackageViolation(file, specifier, owner, ctx);
 }
 
-function cssImportSpecifiers(source: string) {
-  const tokens =
-    /\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|@import\s+(?:url\(\s*)?(?:"([^"]+)"|'([^']+)'|([^\s;)]+))|(?:composes\s*:|@value\s+)[^;{}]*?\sfrom\s+(?:"([^"]+)"|'([^']+)')/gi;
-  return Array.from(source.matchAll(tokens)).flatMap((match) => {
-    const path = match.slice(1).find((value) => value !== undefined);
-    return path ? [{ path, line: source.slice(0, match.index).split('\n').length }] : [];
+function recordCycleEdge(
+  root: string,
+  edge: { file: string; destination: string; isTypeOnly: boolean },
+  edges: ImportEdge[],
+): void {
+  const resolved = resolveLocalModule(edge.destination);
+  if (!resolved || !isWithin(root, resolved)) return;
+  if (isTestPath(relative(root, resolved))) return;
+  edges.push({
+    from: relative(root, edge.file).split(sep).join('/'),
+    to: relative(root, resolved).split(sep).join('/'),
+    isTypeOnly: edge.isTypeOnly,
   });
 }
 
-/** 从工作区根目录扫描实际语法树，报告文件、行与违规模块；不会执行被检查的代码。 */
-export function checkBoundaries(root: string): string[] {
-  const packages = loadPackages(root);
+function checkFileImports(
+  ctx: WorkspaceContext,
+  file: string,
+  occurrences: readonly ImportOccurrence[],
+  edges: ImportEdge[],
+): string[] {
+  const owner = ctx.packages.find((pkg) => isWithin(pkg.directory, file));
   const violations: string[] = [];
-  const desktop = packages.find((pkg) => pkg.name === '@linetest/desktop');
-  for (const file of sourceFiles(root)) {
-    if (desktop) {
-      const reason = placementViolation(join(desktop.directory, 'src'), file);
-      if (reason) violations.push(relative(root, file) + ':1 — ' + reason);
+  const trackCycles = !file.endsWith('.css') && !isTestPath(relative(ctx.root, file));
+  for (const { specifier, line, isTypeOnly } of occurrences) {
+    const isLocal =
+      specifier.startsWith('.') || isAbsolute(specifier) || specifier.startsWith('file:');
+    let reason: string | undefined;
+    if (isLocal) {
+      const destination = specifier.startsWith('file:')
+        ? fileURLToPath(specifier)
+        : resolve(dirname(file), specifier);
+      reason = relativeImportViolation(file, destination, owner, ctx);
+      if (trackCycles) recordCycleEdge(ctx.root, { file, destination, isTypeOnly }, edges);
+    } else {
+      reason = packageImportViolation(file, specifier, owner, ctx);
     }
-    if (file.endsWith('.css')) {
-      if (desktop && isWithin(join(desktop.directory, 'src/renderer'), file)) {
-        for (const { path, line } of cssImportSpecifiers(readFileSync(file, 'utf8'))) {
-          const reason = importViolation(file, path, packages);
-          if (reason)
-            violations.push(relative(root, file) + ':' + line + ' ' + path + ' — ' + reason);
-        }
-      }
-      continue;
-    }
-    const source = ts.createSourceFile(
-      file,
-      readFileSync(file, 'utf8'),
-      ts.ScriptTarget.Latest,
-      true,
-    );
-    function visit(node: ts.Node) {
-      const argument = importSpecifier(node);
-      if (argument && ts.isStringLiteralLike(argument)) {
-        const reason = importViolation(file, argument.text, packages);
-        if (reason) {
-          const { line } = source.getLineAndCharacterOfPosition(argument.getStart(source));
-          violations.push(
-            relative(root, file) + ':' + (line + 1) + ' ' + argument.text + ' — ' + reason,
-          );
-        }
-      }
-      ts.forEachChild(node, visit);
-    }
-    visit(source);
+    if (reason) violations.push(`${relative(ctx.root, file)}:${line} ${specifier} — ${reason}`);
   }
   return violations;
 }
 
-// 从命令行直接运行时以仓库为根，单测导入本模块时只处理它自己创建的临时目录。
+/** 扫描工作区全部源码的包边界、主进程五层依赖、循环依赖、目录密度与样式体量。 */
+export function checkBoundaries(root: string): string[] {
+  const packages = loadPackages(root);
+  const desktop = packages.find((pkg) => pkg.name === '@linetest/desktop');
+  const ctx: WorkspaceContext = { root, packages, desktop };
+  const baseline = loadArchitectureBaseline(root);
+  const legacyMainSet = new Set(baseline.legacyMainPaths);
+  const files = [...sourceFiles(root)];
+  const violations: string[] = [];
+  const edges: ImportEdge[] = [];
+  for (const file of files) {
+    if (desktop) {
+      const reason = placementViolation(join(desktop.directory, 'src'), file, legacyMainSet);
+      if (reason) violations.push(relative(root, file) + ':1 — ' + reason);
+    }
+    if (file.endsWith('.css')) {
+      if (desktop && isWithin(join(desktop.directory, 'src/renderer'), file)) {
+        const imports = cssImportSpecifiers(readFileSync(file, 'utf8'));
+        violations.push(...checkFileImports(ctx, file, imports, edges));
+      }
+      continue;
+    }
+    if (/\.[cm]?tsx?$/.test(file)) {
+      violations.push(...checkFileImports(ctx, file, collectTsImports(file), edges));
+    }
+  }
+  violations.push(
+    ...checkCycleViolations(edges, baseline),
+    ...checkDirectoryDensity(root, files, baseline),
+    ...checkCssModuleSizes(root, files, baseline),
+    ...checkBaselinePathsExist(root, baseline),
+  );
+  return violations;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const violations = checkBoundaries(fileURLToPath(new URL('../', import.meta.url)));
   if (violations.length) {
     console.error(violations.join('\n'));
     process.exitCode = 1;
-  } else console.log('包边界检查通过');
+  } else console.log('包边界与架构门禁检查通过');
 }

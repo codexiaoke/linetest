@@ -1,0 +1,1314 @@
+{
+  "legacyMainPaths": [
+    "acp-host.ts",
+    "acp-interactions.ts",
+    "acp-policy.ts",
+    "agent-adapters.ts",
+    "agent-cache-store.ts",
+    "agent-catalog-probe.ts",
+    "agent-channel-catalog.ts",
+    "agent-preview.ts",
+    "agent-process.ts",
+    "app-menu.ts",
+    "asr-align.ts",
+    "asr-protocol.ts",
+    "asset-analysis-cache.ts",
+    "asset-analysis-global-cache.ts",
+    "asset-analysis-images.ts",
+    "asset-analysis-pipeline.ts",
+    "asset-analysis-service.ts",
+    "asset-analysis-source.ts",
+    "asset-ingest.ts",
+    "atomic-fs.ts",
+    "audio-track-planning.ts",
+    "authorized-folders.ts",
+    "bgm-synth.ts",
+    "builtin-connection.ts",
+    "builtin-director-redaction.ts",
+    "builtin-director.ts",
+    "builtin-provider-catalog.ts",
+    "capture-edit.ts",
+    "capture-events.ts",
+    "capture-hud.ts",
+    "capture-recording.ts",
+    "card-history.ts",
+    "card-plans.ts",
+    "composition-audit.ts",
+    "config-store.ts",
+    "container-templates.ts",
+    "course-index-db.ts",
+    "course-repository.ts",
+    "course-service.ts",
+    "cover-candidates.ts",
+    "custom-scene-compiler.ts",
+    "cut-export.ts",
+    "export-path.ts",
+    "export-preflight.ts",
+    "export-timing.ts",
+    "export-verify.ts",
+    "ffmpeg-bin.ts",
+    "ffmpeg-license.ts",
+    "html-layout-cache.ts",
+    "job-queue.ts",
+    "mac-capture-host.ts",
+    "mac-capture-runner.ts",
+    "mcp-speech-client.ts",
+    "media-analysis/",
+    "media-exporter.ts",
+    "media-protocol.ts",
+    "news-product-templates.ts",
+    "notification-manager.ts",
+    "offscreen-renderer.ts",
+    "overlay-export.ts",
+    "overlay-placement.ts",
+    "overlay-templates.ts",
+    "permission-details.ts",
+    "pi-session.ts",
+    "plugin-host.ts",
+    "portrait-layout-audit.ts",
+    "ports.ts",
+    "principle-template-base.ts",
+    "principle-template-distribution-compare.ts",
+    "principle-template-matrix-grid.ts",
+    "principle-template-param-sweep.ts",
+    "principle-template-timeline-bars.ts",
+    "principle-templates.ts",
+    "project-cover.ts",
+    "projects-directory.ts",
+    "prompt-references.ts",
+    "proxy-manager.ts",
+    "scene-files.ts",
+    "scene-templates.ts",
+    "session-log.ts",
+    "sfx-synth.ts",
+    "skills-loader.ts",
+    "speech-config-migration.ts",
+    "speech-failure.ts",
+    "speech-gateway.ts",
+    "speech-recognition-config.ts",
+    "speech-recognition-wav.ts",
+    "speech-recognition.ts",
+    "speech-service.ts",
+    "subtitle-exporter.ts",
+    "template-versioning.ts",
+    "tool-bridge-server.ts",
+    "tray-manager.ts",
+    "tts-service.ts",
+    "update-manifest.ts",
+    "update-service.ts",
+    "user-requests.ts",
+    "video-frame-extractor.ts",
+    "video-tools.ts",
+    "video-tools/",
+    "vlog-montage-host.ts",
+    "voice-extract.ts",
+    "voice-input.ts",
+    "wav.ts",
+    "window-chrome.ts",
+    "window-shortcuts.ts",
+    "work-editor.ts",
+    "work-index-db.ts",
+    "work-inserts.ts",
+    "work-interruption.ts",
+    "work-lock.ts",
+    "work-media-session.ts",
+    "work-repository.ts",
+    "workbench-controller.ts"
+  ],
+  "directoryMaxFiles": {
+    "apps/desktop/src/main": 113,
+    "apps/desktop/src/main/video-tools": 20,
+    "apps/desktop/src/renderer/features/agent": 35,
+    "apps/desktop/src/renderer/features/preview": 18,
+    "apps/desktop/src/renderer/features/resources": 18,
+    "apps/desktop/src/renderer/pages/settings": 16,
+    "apps/desktop/src/renderer/shared/ui": 21,
+    "packages/contracts/src": 32,
+    "packages/core/src": 24,
+    "packages/scene-runtime/src": 37
+  },
+  "cssModuleMaxLines": {
+    "apps/desktop/src/renderer/features/agent/AgentPanel.module.css": 980,
+    "apps/desktop/src/renderer/features/agent/AgentSettings.module.css": 594,
+    "apps/desktop/src/renderer/features/agent/ComposerMenus.module.css": 685,
+    "apps/desktop/src/renderer/features/agent/ModificationCardView.module.css": 375,
+    "apps/desktop/src/renderer/features/agent/WorkLogGroup.module.css": 374,
+    "apps/desktop/src/renderer/features/course/CourseWorkspace.module.css": 591,
+    "apps/desktop/src/renderer/features/timeline/TimelinePanel.module.css": 632,
+    "apps/desktop/src/renderer/pages/welcome/WelcomePage.module.css": 627
+  },
+  "runtimeCycles": [
+    "apps/desktop/src/main/asset-analysis-cache.ts <-> apps/desktop/src/main/composition-audit.ts <-> apps/desktop/src/main/media-analysis/shot-composition.ts <-> apps/desktop/src/main/offscreen-renderer.ts"
+  ],
+  "typeCycles": [
+    "apps/desktop/src/main/asset-analysis-cache.ts <-> apps/desktop/src/main/asset-analysis-global-cache.ts <-> apps/desktop/src/main/asset-analysis-images.ts <-> apps/desktop/src/main/asset-analysis-pipeline.ts <-> apps/desktop/src/main/asset-analysis-service.ts <-> apps/desktop/src/main/asset-analysis-source.ts <-> apps/desktop/src/main/composition-audit.ts <-> apps/desktop/src/main/html-layout-cache.ts <-> apps/desktop/src/main/media-analysis/shot-composition.ts <-> apps/desktop/src/main/media-exporter.ts <-> apps/desktop/src/main/offscreen-renderer.ts <-> apps/desktop/src/main/tts-service.ts <-> apps/desktop/src/main/video-tools/publish-tools.ts <-> apps/desktop/src/main/video-tools/tool-context.ts <-> apps/desktop/src/main/voice-extract.ts <-> apps/desktop/src/main/work-editor.ts <-> apps/desktop/src/main/work-media-session.ts",
+    "apps/desktop/src/main/speech-recognition.ts <-> apps/desktop/src/main/voice-input.ts",
+    "apps/desktop/src/renderer/features/resources/AssetAnalysis.tsx <-> apps/desktop/src/renderer/features/resources/AssetsTab.tsx <-> apps/desktop/src/renderer/features/resources/AudioTab.tsx <-> apps/desktop/src/renderer/features/resources/ComponentsTab.tsx <-> apps/desktop/src/renderer/features/resources/EffectsTab.tsx <-> apps/desktop/src/renderer/features/resources/NotesTab.tsx <-> apps/desktop/src/renderer/features/resources/ResourcePanel.tsx <-> apps/desktop/src/renderer/features/resources/ScriptTab.tsx <-> apps/desktop/src/renderer/features/resources/TranscriptSearch.tsx <-> apps/desktop/src/renderer/features/resources/TransitionsTab.tsx",
+    "packages/contracts/src/audio-mix.ts <-> packages/contracts/src/work.ts",
+    "packages/contracts/src/payload.ts <-> packages/contracts/src/scene.ts <-> packages/contracts/src/variables.ts",
+    "packages/scene-runtime/src/cosmic-scifi.ts <-> packages/scene-runtime/src/scene-packs.ts",
+    "packages/scene-runtime/src/custom-scene.ts <-> packages/scene-runtime/src/frame-types.ts <-> packages/scene-runtime/src/geometry.ts <-> packages/scene-runtime/src/html-layout.ts <-> packages/scene-runtime/src/subtitle-pagination.ts <-> packages/scene-runtime/src/ui-replica.ts"
+  ],
+  "eslint": {
+    "apps/desktop/resources/composition/rten.d.ts": {
+      "maxParams": 7
+    },
+    "apps/desktop/src/acp-bridge/compact-tools.ts": {
+      "complexity": 50,
+      "maxDepth": 5,
+      "maxLinesPerFunction": 130
+    },
+    "apps/desktop/src/acp-bridge/index.ts": {
+      "maxLinesPerFunction": 137
+    },
+    "apps/desktop/src/main/__tests__/acp-integration.test.ts": {
+      "maxLines": 1313
+    },
+    "apps/desktop/src/main/__tests__/asset-analysis-service.test.ts": {
+      "maxLines": 1279
+    },
+    "apps/desktop/src/main/__tests__/audio-mix-export.test.ts": {
+      "maxLines": 682
+    },
+    "apps/desktop/src/main/__tests__/audio-workbench-wiring.test.ts": {
+      "maxLines": 1095
+    },
+    "apps/desktop/src/main/__tests__/builtin-director-session.test.ts": {
+      "complexity": 40
+    },
+    "apps/desktop/src/main/__tests__/card-undo.test.ts": {
+      "maxLines": 712
+    },
+    "apps/desktop/src/main/__tests__/change-card-lifecycle.test.ts": {
+      "complexity": 36,
+      "maxLines": 809
+    },
+    "apps/desktop/src/main/__tests__/container-runner.ts": {
+      "complexity": 21
+    },
+    "apps/desktop/src/main/__tests__/controller.test.ts": {
+      "maxLines": 966
+    },
+    "apps/desktop/src/main/__tests__/director-tools-wiring.test.ts": {
+      "maxLines": 3148,
+      "maxParams": 7
+    },
+    "apps/desktop/src/main/__tests__/director-voice-runner.ts": {
+      "complexity": 21
+    },
+    "apps/desktop/src/main/__tests__/export-offscreen.test.ts": {
+      "maxParams": 7,
+      "maxLines": 1311
+    },
+    "apps/desktop/src/main/__tests__/export-raw-pipeline.test.ts": {
+      "maxLines": 604
+    },
+    "apps/desktop/src/main/__tests__/long-task-timeout.test.ts": {
+      "maxParams": 7
+    },
+    "apps/desktop/src/main/__tests__/media-protocol.test.ts": {
+      "maxLines": 1764,
+      "maxParams": 6
+    },
+    "apps/desktop/src/main/__tests__/overlay-templates.test.ts": {
+      "complexity": 21,
+      "maxDepth": 5,
+      "maxLines": 673
+    },
+    "apps/desktop/src/main/__tests__/principle-matrix-distribution.test.ts": {
+      "complexity": 27,
+      "maxLines": 883,
+      "maxDepth": 6
+    },
+    "apps/desktop/src/main/__tests__/principle-sweep-timeline.test.ts": {
+      "maxLines": 812
+    },
+    "apps/desktop/src/main/__tests__/principle-templates.test.ts": {
+      "complexity": 24,
+      "maxLines": 1390,
+      "maxDepth": 5
+    },
+    "apps/desktop/src/main/__tests__/publish-runner.ts": {
+      "maxParams": 7
+    },
+    "apps/desktop/src/main/__tests__/publish-tools.test.ts": {
+      "maxParams": 7
+    },
+    "apps/desktop/src/main/__tests__/speech-gateway.test.ts": {
+      "maxLines": 783
+    },
+    "apps/desktop/src/main/__tests__/speech-recognition.test.ts": {
+      "maxLines": 1393
+    },
+    "apps/desktop/src/main/__tests__/stage2-workflow.test.ts": {
+      "maxParams": 7
+    },
+    "apps/desktop/src/main/__tests__/template-runtime-refresh.test.ts": {
+      "maxLines": 731
+    },
+    "apps/desktop/src/main/__tests__/tts-service.test.ts": {
+      "maxLines": 708
+    },
+    "apps/desktop/src/main/__tests__/whole-plan-runner.ts": {
+      "maxParams": 7
+    },
+    "apps/desktop/src/main/__tests__/whole-plan.test.ts": {
+      "maxLines": 1061
+    },
+    "apps/desktop/src/main/__tests__/workbench-window.test.ts": {
+      "maxLines": 1041
+    },
+    "apps/desktop/src/main/acp-host.ts": {
+      "maxDepth": 5,
+      "maxLines": 1073,
+      "complexity": 83,
+      "maxLinesPerFunction": 209,
+      "maxParams": 6
+    },
+    "apps/desktop/src/main/acp-interactions.ts": {
+      "complexity": 16
+    },
+    "apps/desktop/src/main/acp-policy.ts": {
+      "complexity": 18
+    },
+    "apps/desktop/src/main/agent-adapters.ts": {
+      "maxParams": 5,
+      "maxLinesPerFunction": 98,
+      "complexity": 20
+    },
+    "apps/desktop/src/main/agent-catalog-probe.ts": {
+      "complexity": 16
+    },
+    "apps/desktop/src/main/agent-preview.ts": {
+      "maxLinesPerFunction": 189,
+      "complexity": 41,
+      "maxDepth": 4,
+      "maxLines": 458
+    },
+    "apps/desktop/src/main/agent-process.ts": {
+      "complexity": 16,
+      "maxDepth": 5,
+      "maxLinesPerFunction": 83,
+      "maxLines": 404
+    },
+    "apps/desktop/src/main/asr-align.ts": {
+      "maxParams": 7,
+      "maxLinesPerFunction": 117,
+      "complexity": 64
+    },
+    "apps/desktop/src/main/asr-protocol.ts": {
+      "complexity": 16
+    },
+    "apps/desktop/src/main/asset-analysis-cache.ts": {
+      "complexity": 19
+    },
+    "apps/desktop/src/main/asset-analysis-global-cache.ts": {
+      "complexity": 18,
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/asset-analysis-images.ts": {
+      "maxLinesPerFunction": 95,
+      "maxParams": 5,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/asset-analysis-service.ts": {
+      "complexity": 38,
+      "maxLines": 660,
+      "maxDepth": 4,
+      "maxParams": 5,
+      "maxLinesPerFunction": 81
+    },
+    "apps/desktop/src/main/asset-ingest.ts": {
+      "complexity": 34,
+      "maxParams": 5,
+      "maxLines": 401
+    },
+    "apps/desktop/src/main/audio-track-planning.ts": {
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/authorized-folders.ts": {
+      "complexity": 17
+    },
+    "apps/desktop/src/main/builtin-director.ts": {
+      "complexity": 18
+    },
+    "apps/desktop/src/main/capture-edit.ts": {
+      "maxParams": 7,
+      "complexity": 23
+    },
+    "apps/desktop/src/main/capture-recording.ts": {
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/card-history.ts": {
+      "complexity": 43,
+      "maxDepth": 4,
+      "maxLinesPerFunction": 110,
+      "maxParams": 6
+    },
+    "apps/desktop/src/main/card-plans.ts": {
+      "maxParams": 6,
+      "complexity": 33
+    },
+    "apps/desktop/src/main/composition-audit.ts": {
+      "complexity": 17,
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/course-index-db.ts": {
+      "complexity": 24,
+      "maxLines": 423
+    },
+    "apps/desktop/src/main/cover-candidates.ts": {
+      "complexity": 24,
+      "maxDepth": 5
+    },
+    "apps/desktop/src/main/export-preflight.ts": {
+      "maxLinesPerFunction": 192,
+      "maxParams": 7,
+      "complexity": 60,
+      "maxDepth": 5
+    },
+    "apps/desktop/src/main/export-verify.ts": {
+      "maxLinesPerFunction": 98,
+      "complexity": 56
+    },
+    "apps/desktop/src/main/ffmpeg-bin.ts": {
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/html-layout-cache.ts": {
+      "maxParams": 5,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/index.ts": {
+      "maxLinesPerFunction": 291,
+      "maxLines": 677,
+      "complexity": 18
+    },
+    "apps/desktop/src/main/job-queue.ts": {
+      "maxLinesPerFunction": 119
+    },
+    "apps/desktop/src/main/mcp-speech-client.ts": {
+      "complexity": 19,
+      "maxDepth": 5,
+      "maxLines": 392
+    },
+    "apps/desktop/src/main/media-analysis/audio-analysis.ts": {
+      "maxLinesPerFunction": 116,
+      "complexity": 28
+    },
+    "apps/desktop/src/main/media-analysis/beat-detection.ts": {
+      "complexity": 17
+    },
+    "apps/desktop/src/main/media-analysis/ffmpeg-runner.ts": {
+      "complexity": 20
+    },
+    "apps/desktop/src/main/media-analysis/keyframe-extractor.ts": {
+      "complexity": 19,
+      "maxParams": 6
+    },
+    "apps/desktop/src/main/media-analysis/shot-composition.ts": {
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/media-analysis/shot-detection.ts": {
+      "maxLinesPerFunction": 133,
+      "complexity": 22
+    },
+    "apps/desktop/src/main/media-analysis/shot-quality.ts": {
+      "maxDepth": 4,
+      "complexity": 35
+    },
+    "apps/desktop/src/main/media-exporter.ts": {
+      "maxParams": 9,
+      "maxLines": 1044,
+      "complexity": 25,
+      "maxDepth": 5,
+      "maxLinesPerFunction": 149
+    },
+    "apps/desktop/src/main/media-protocol.ts": {
+      "complexity": 26,
+      "maxLinesPerFunction": 179,
+      "maxParams": 7,
+      "maxLines": 422
+    },
+    "apps/desktop/src/main/notification-manager.ts": {
+      "complexity": 35,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/offscreen-renderer.ts": {
+      "maxLinesPerFunction": 256,
+      "complexity": 47,
+      "maxParams": 10,
+      "maxLines": 1061,
+      "maxDepth": 7
+    },
+    "apps/desktop/src/main/overlay-export.ts": {
+      "complexity": 19,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/overlay-placement.ts": {
+      "maxParams": 6,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/overlay-templates.ts": {
+      "maxLinesPerFunction": 88,
+      "maxLines": 449
+    },
+    "apps/desktop/src/main/permission-details.ts": {
+      "complexity": 25
+    },
+    "apps/desktop/src/main/pi-session.ts": {
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/plugin-host.ts": {
+      "maxLines": 847,
+      "maxParams": 6,
+      "maxLinesPerFunction": 101,
+      "complexity": 23
+    },
+    "apps/desktop/src/main/portrait-layout-audit.ts": {
+      "maxLinesPerFunction": 102,
+      "maxParams": 5,
+      "complexity": 31,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/ports.ts": {
+      "maxParams": 5,
+      "complexity": 24,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/principle-template-base.ts": {
+      "maxParams": 6,
+      "complexity": 48,
+      "maxLinesPerFunction": 130,
+      "maxDepth": 6,
+      "maxLines": 680
+    },
+    "apps/desktop/src/main/principle-template-distribution-compare.ts": {
+      "maxLinesPerFunction": 346,
+      "complexity": 49,
+      "maxDepth": 4,
+      "maxLines": 1351
+    },
+    "apps/desktop/src/main/principle-template-matrix-grid.ts": {
+      "maxDepth": 4,
+      "maxLinesPerFunction": 150,
+      "maxLines": 1076
+    },
+    "apps/desktop/src/main/principle-template-param-sweep.ts": {
+      "maxLinesPerFunction": 350,
+      "complexity": 66,
+      "maxLines": 1406
+    },
+    "apps/desktop/src/main/principle-template-timeline-bars.ts": {
+      "maxLinesPerFunction": 282,
+      "complexity": 75,
+      "maxLines": 1309,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/principle-templates.ts": {
+      "maxLinesPerFunction": 211,
+      "complexity": 36,
+      "maxLines": 2657
+    },
+    "apps/desktop/src/main/project-cover.ts": {
+      "complexity": 23,
+      "maxDepth": 5,
+      "maxLines": 428
+    },
+    "apps/desktop/src/main/prompt-references.ts": {
+      "complexity": 25,
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/proxy-manager.ts": {
+      "complexity": 49,
+      "maxLinesPerFunction": 200,
+      "maxParams": 6,
+      "maxLines": 592
+    },
+    "apps/desktop/src/main/scene-templates.ts": {
+      "maxLines": 911,
+      "maxLinesPerFunction": 87,
+      "complexity": 17,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/session-log.ts": {
+      "complexity": 48,
+      "maxLines": 447
+    },
+    "apps/desktop/src/main/sfx-synth.ts": {
+      "maxLinesPerFunction": 186,
+      "complexity": 32,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/skills-loader.ts": {
+      "complexity": 27,
+      "maxLinesPerFunction": 101,
+      "maxLines": 362
+    },
+    "apps/desktop/src/main/speech-config-migration.ts": {
+      "complexity": 33,
+      "maxLinesPerFunction": 107
+    },
+    "apps/desktop/src/main/speech-failure.ts": {
+      "complexity": 39
+    },
+    "apps/desktop/src/main/speech-gateway.ts": {
+      "complexity": 50,
+      "maxLines": 1083,
+      "maxParams": 5,
+      "maxLinesPerFunction": 96
+    },
+    "apps/desktop/src/main/speech-recognition.ts": {
+      "maxLinesPerFunction": 84
+    },
+    "apps/desktop/src/main/speech-service.ts": {
+      "complexity": 41
+    },
+    "apps/desktop/src/main/subtitle-exporter.ts": {
+      "complexity": 20,
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/template-versioning.ts": {
+      "maxLinesPerFunction": 106,
+      "complexity": 21,
+      "maxLines": 393
+    },
+    "apps/desktop/src/main/tool-bridge-server.ts": {
+      "maxLinesPerFunction": 88
+    },
+    "apps/desktop/src/main/tts-service.ts": {
+      "maxDepth": 4,
+      "maxParams": 6,
+      "complexity": 53,
+      "maxLinesPerFunction": 250,
+      "maxLines": 1214
+    },
+    "apps/desktop/src/main/update-manifest.ts": {
+      "complexity": 31,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/user-requests.ts": {
+      "maxLinesPerFunction": 119,
+      "maxParams": 5,
+      "complexity": 37,
+      "maxDepth": 5
+    },
+    "apps/desktop/src/main/video-frame-extractor.ts": {
+      "complexity": 28,
+      "maxLinesPerFunction": 118,
+      "maxParams": 7,
+      "maxDepth": 5
+    },
+    "apps/desktop/src/main/video-tools.ts": {
+      "maxParams": 7
+    },
+    "apps/desktop/src/main/video-tools/analysis-tools.ts": {
+      "complexity": 26
+    },
+    "apps/desktop/src/main/video-tools/audio-package.ts": {
+      "maxLinesPerFunction": 121,
+      "complexity": 24,
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/video-tools/container-proposal.ts": {
+      "maxLinesPerFunction": 93,
+      "complexity": 33
+    },
+    "apps/desktop/src/main/video-tools/export-tools.ts": {
+      "maxLinesPerFunction": 114,
+      "complexity": 38
+    },
+    "apps/desktop/src/main/video-tools/html-scene-proposal.ts": {
+      "maxLinesPerFunction": 95,
+      "maxParams": 6,
+      "complexity": 50,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/video-tools/inspection-tools.ts": {
+      "complexity": 16
+    },
+    "apps/desktop/src/main/video-tools/media-assets.ts": {
+      "maxLinesPerFunction": 236,
+      "complexity": 81,
+      "maxDepth": 5
+    },
+    "apps/desktop/src/main/video-tools/media-placement.ts": {
+      "complexity": 29
+    },
+    "apps/desktop/src/main/video-tools/narration-tools.ts": {
+      "complexity": 16
+    },
+    "apps/desktop/src/main/video-tools/outline-tools.ts": {
+      "maxLinesPerFunction": 83,
+      "maxDepth": 4,
+      "complexity": 20
+    },
+    "apps/desktop/src/main/video-tools/publish-tools.ts": {
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/video-tools/scene-proposals.ts": {
+      "maxLinesPerFunction": 255,
+      "complexity": 90,
+      "maxLines": 495
+    },
+    "apps/desktop/src/main/video-tools/storyboard-draft.ts": {
+      "maxLinesPerFunction": 252,
+      "complexity": 35,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/video-tools/talking-head-tools.ts": {
+      "complexity": 17
+    },
+    "apps/desktop/src/main/video-tools/timeline-proposals.ts": {
+      "complexity": 24,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/video-tools/tool-context.ts": {
+      "maxParams": 7
+    },
+    "apps/desktop/src/main/video-tools/video-original-audio.ts": {
+      "complexity": 32,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/vlog-montage-host.ts": {
+      "complexity": 17,
+      "maxLinesPerFunction": 86,
+      "maxParams": 7,
+      "maxLines": 383
+    },
+    "apps/desktop/src/main/voice-extract.ts": {
+      "maxParams": 5
+    },
+    "apps/desktop/src/main/wav.ts": {
+      "complexity": 28,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/window-shortcuts.ts": {
+      "complexity": 22
+    },
+    "apps/desktop/src/main/work-editor.ts": {
+      "maxParams": 6,
+      "complexity": 58,
+      "maxLines": 1724,
+      "maxDepth": 4,
+      "maxLinesPerFunction": 234
+    },
+    "apps/desktop/src/main/work-index-db.ts": {
+      "complexity": 20,
+      "maxDepth": 5,
+      "maxLines": 545
+    },
+    "apps/desktop/src/main/work-inserts.ts": {
+      "maxParams": 6,
+      "complexity": 17,
+      "maxLines": 387
+    },
+    "apps/desktop/src/main/work-media-session.ts": {
+      "maxParams": 6,
+      "maxDepth": 5,
+      "complexity": 52,
+      "maxLinesPerFunction": 269,
+      "maxLines": 1220
+    },
+    "apps/desktop/src/main/work-repository.ts": {
+      "maxParams": 5,
+      "complexity": 24,
+      "maxLines": 468,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/main/workbench-controller.ts": {
+      "maxParams": 7,
+      "complexity": 79,
+      "maxLines": 2292,
+      "maxLinesPerFunction": 203,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/offscreen/composition-boxes.ts": {
+      "maxParams": 5,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/offscreen/composition.ts": {
+      "complexity": 16,
+      "maxParams": 5
+    },
+    "apps/desktop/src/offscreen/index.ts": {
+      "maxLinesPerFunction": 159,
+      "complexity": 22,
+      "maxDepth": 4,
+      "maxLines": 730,
+      "maxParams": 5
+    },
+    "apps/desktop/src/renderer/features/agent/__tests__/agent-panel.test.tsx": {
+      "maxLines": 1963
+    },
+    "apps/desktop/src/renderer/features/agent/__tests__/turn-timeline.test.tsx": {
+      "maxLines": 676
+    },
+    "apps/desktop/src/renderer/features/agent/AgentModelPicker.tsx": {
+      "maxLinesPerFunction": 550,
+      "complexity": 73,
+      "maxLines": 650
+    },
+    "apps/desktop/src/renderer/features/agent/AgentPanel.tsx": {
+      "maxLinesPerFunction": 1365,
+      "complexity": 125,
+      "maxLines": 1584,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/renderer/features/agent/AgentSettingsView.tsx": {
+      "maxLinesPerFunction": 572,
+      "complexity": 65,
+      "maxLines": 651
+    },
+    "apps/desktop/src/renderer/features/agent/BuiltinDirectorSettings.tsx": {
+      "maxLinesPerFunction": 272,
+      "complexity": 53,
+      "maxLines": 289
+    },
+    "apps/desktop/src/renderer/features/agent/ChatItemView.tsx": {
+      "complexity": 16
+    },
+    "apps/desktop/src/renderer/features/agent/ChatMarkdown.tsx": {
+      "complexity": 16
+    },
+    "apps/desktop/src/renderer/features/agent/ComposerMenus.tsx": {
+      "complexity": 28,
+      "maxLines": 761,
+      "maxLinesPerFunction": 167
+    },
+    "apps/desktop/src/renderer/features/agent/describe-command.ts": {
+      "complexity": 119,
+      "maxLinesPerFunction": 243,
+      "maxLines": 534,
+      "maxParams": 5
+    },
+    "apps/desktop/src/renderer/features/agent/DirectorStageStrip.tsx": {
+      "complexity": 17
+    },
+    "apps/desktop/src/renderer/features/agent/InlineSkillInput.tsx": {
+      "complexity": 20,
+      "maxLinesPerFunction": 262,
+      "maxLines": 480,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/renderer/features/agent/markdown-parser.ts": {
+      "maxLinesPerFunction": 155,
+      "complexity": 74,
+      "maxDepth": 6,
+      "maxLines": 395
+    },
+    "apps/desktop/src/renderer/features/agent/ModificationCardView.tsx": {
+      "complexity": 33,
+      "maxLines": 440,
+      "maxLinesPerFunction": 190
+    },
+    "apps/desktop/src/renderer/features/agent/permission-display.ts": {
+      "complexity": 29
+    },
+    "apps/desktop/src/renderer/features/agent/PlanCardView.tsx": {
+      "complexity": 18
+    },
+    "apps/desktop/src/renderer/features/agent/review-labels.ts": {
+      "complexity": 22,
+      "maxParams": 5
+    },
+    "apps/desktop/src/renderer/features/agent/turn-timeline.ts": {
+      "maxLines": 1342,
+      "complexity": 95,
+      "maxLinesPerFunction": 391
+    },
+    "apps/desktop/src/renderer/features/agent/UserRequestCardView.tsx": {
+      "maxLines": 329
+    },
+    "apps/desktop/src/renderer/features/agent/useVoiceInput.ts": {
+      "maxLinesPerFunction": 169,
+      "maxParams": 5
+    },
+    "apps/desktop/src/renderer/features/agent/VoiceInput.tsx": {
+      "complexity": 16
+    },
+    "apps/desktop/src/renderer/features/agent/WorkLogGroup.tsx": {
+      "maxLines": 367,
+      "complexity": 16
+    },
+    "apps/desktop/src/renderer/features/course/CourseEpisodeBar.tsx": {
+      "complexity": 23,
+      "maxLines": 260
+    },
+    "apps/desktop/src/renderer/features/course/CourseSwitcherTrigger.tsx": {
+      "maxLinesPerFunction": 153,
+      "complexity": 16
+    },
+    "apps/desktop/src/renderer/features/preview/__tests__/useMediaFrames.test.tsx": {
+      "maxLines": 996
+    },
+    "apps/desktop/src/renderer/features/preview/__tests__/useSceneFrame.test.tsx": {
+      "maxLines": 726
+    },
+    "apps/desktop/src/renderer/features/preview/__tests__/video-frames.test.ts": {
+      "maxLines": 1099
+    },
+    "apps/desktop/src/renderer/features/preview/audio-schedule.ts": {
+      "maxLinesPerFunction": 114,
+      "complexity": 36,
+      "maxLines": 294
+    },
+    "apps/desktop/src/renderer/features/preview/PreviewMonitor.tsx": {
+      "maxLinesPerFunction": 167,
+      "complexity": 26
+    },
+    "apps/desktop/src/renderer/features/preview/SceneViewport.tsx": {
+      "maxLinesPerFunction": 182,
+      "complexity": 25,
+      "maxLines": 285
+    },
+    "apps/desktop/src/renderer/features/preview/useAudioPlayback.ts": {
+      "maxLinesPerFunction": 118,
+      "maxParams": 7,
+      "complexity": 17
+    },
+    "apps/desktop/src/renderer/features/preview/useMediaFrames.ts": {
+      "complexity": 25,
+      "maxDepth": 4,
+      "maxLines": 465,
+      "maxParams": 6
+    },
+    "apps/desktop/src/renderer/features/preview/usePlaybackTransport.ts": {
+      "maxLinesPerFunction": 125
+    },
+    "apps/desktop/src/renderer/features/preview/useSceneFrame.ts": {
+      "maxLinesPerFunction": 205,
+      "maxParams": 6,
+      "complexity": 33
+    },
+    "apps/desktop/src/renderer/features/preview/useSurfaceFrames.ts": {
+      "maxLinesPerFunction": 94,
+      "maxParams": 5
+    },
+    "apps/desktop/src/renderer/features/preview/video-frames.ts": {
+      "maxParams": 6,
+      "complexity": 20,
+      "maxLines": 307
+    },
+    "apps/desktop/src/renderer/features/resources/AssetAnalysis.tsx": {
+      "maxLines": 272
+    },
+    "apps/desktop/src/renderer/features/resources/AssetsTab.tsx": {
+      "maxLinesPerFunction": 152,
+      "complexity": 17,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/renderer/features/resources/AudioTab.tsx": {
+      "maxLinesPerFunction": 168,
+      "maxDepth": 4,
+      "maxLines": 298
+    },
+    "apps/desktop/src/renderer/features/resources/NotesTab.tsx": {
+      "maxLinesPerFunction": 182
+    },
+    "apps/desktop/src/renderer/features/resources/PrimitivePreviewIcon.tsx": {
+      "maxLinesPerFunction": 220,
+      "complexity": 21,
+      "maxLines": 653
+    },
+    "apps/desktop/src/renderer/features/resources/ResourcePanel.tsx": {
+      "complexity": 16
+    },
+    "apps/desktop/src/renderer/features/resources/useAudioPreview.ts": {
+      "maxLinesPerFunction": 83
+    },
+    "apps/desktop/src/renderer/features/resources/VoiceRecorderButton.tsx": {
+      "complexity": 16
+    },
+    "apps/desktop/src/renderer/features/timeline/ClipStrip.tsx": {
+      "maxLinesPerFunction": 267,
+      "complexity": 50,
+      "maxLines": 328
+    },
+    "apps/desktop/src/renderer/features/timeline/timeline-batch.ts": {
+      "maxLinesPerFunction": 86,
+      "complexity": 28,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/renderer/features/timeline/timeline-snap.ts": {
+      "maxParams": 7
+    },
+    "apps/desktop/src/renderer/features/timeline/TimelinePanel.tsx": {
+      "maxLines": 1923,
+      "maxLinesPerFunction": 1605,
+      "complexity": 60,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/renderer/features/timeline/useClipWaveform.ts": {
+      "maxParams": 5
+    },
+    "apps/desktop/src/renderer/pages/settings/GeneralSettings.tsx": {
+      "maxLines": 264
+    },
+    "apps/desktop/src/renderer/pages/settings/PluginConfigCard.tsx": {
+      "maxLinesPerFunction": 183,
+      "complexity": 22
+    },
+    "apps/desktop/src/renderer/pages/settings/SettingsPage.tsx": {
+      "maxLinesPerFunction": 169,
+      "complexity": 20
+    },
+    "apps/desktop/src/renderer/pages/settings/speech-profile-fields.ts": {
+      "maxLines": 337,
+      "maxDepth": 4,
+      "maxParams": 5,
+      "complexity": 19
+    },
+    "apps/desktop/src/renderer/pages/settings/SpeechProfileCard.tsx": {
+      "complexity": 30
+    },
+    "apps/desktop/src/renderer/pages/settings/SpeechProfileForm.tsx": {
+      "maxLinesPerFunction": 375,
+      "complexity": 51,
+      "maxLines": 412
+    },
+    "apps/desktop/src/renderer/pages/settings/SpeechProfileSettings.tsx": {
+      "maxLinesPerFunction": 166,
+      "complexity": 22
+    },
+    "apps/desktop/src/renderer/pages/settings/SpeechRecognitionSettings.tsx": {
+      "maxLinesPerFunction": 182,
+      "complexity": 43
+    },
+    "apps/desktop/src/renderer/pages/welcome/WelcomeLaunch.tsx": {
+      "maxLinesPerFunction": 162
+    },
+    "apps/desktop/src/renderer/pages/welcome/WelcomePage.tsx": {
+      "complexity": 23,
+      "maxLinesPerFunction": 218,
+      "maxLines": 476
+    },
+    "apps/desktop/src/renderer/pages/workbench/ExportDialog.tsx": {
+      "maxLinesPerFunction": 337,
+      "complexity": 18,
+      "maxLines": 451
+    },
+    "apps/desktop/src/renderer/pages/workbench/TopToolbar.tsx": {
+      "maxLinesPerFunction": 223,
+      "complexity": 37,
+      "maxLines": 428
+    },
+    "apps/desktop/src/renderer/pages/workbench/WorkbenchPage.tsx": {
+      "complexity": 31,
+      "maxLinesPerFunction": 323,
+      "maxLines": 412
+    },
+    "apps/desktop/src/renderer/shared/model/timeline-drag.ts": {
+      "maxLinesPerFunction": 142,
+      "maxLines": 367
+    },
+    "apps/desktop/src/renderer/shared/model/track-placement.ts": {
+      "maxParams": 7
+    },
+    "apps/desktop/src/renderer/shared/state/waveform-peaks.ts": {
+      "complexity": 19,
+      "maxDepth": 4
+    },
+    "apps/desktop/src/renderer/shared/testing/fixture.ts": {
+      "maxLinesPerFunction": 174
+    },
+    "apps/desktop/src/renderer/shared/ui/keyboard.ts": {
+      "maxParams": 5
+    },
+    "apps/desktop/src/renderer/shared/ui/Select.tsx": {
+      "maxLinesPerFunction": 151
+    },
+    "packages/contracts/src/commands.ts": {
+      "maxLines": 430
+    },
+    "packages/contracts/src/ipc.ts": {
+      "maxLines": 1061
+    },
+    "packages/contracts/src/media-clip.ts": {
+      "maxParams": 5
+    },
+    "packages/contracts/src/principle-template-matrix-grid.ts": {
+      "maxLinesPerFunction": 84,
+      "complexity": 20,
+      "maxDepth": 4
+    },
+    "packages/contracts/src/principle-template-param-sweep.ts": {
+      "maxLines": 401
+    },
+    "packages/contracts/src/scene.ts": {
+      "maxLinesPerFunction": 168
+    },
+    "packages/contracts/src/tools.ts": {
+      "maxLines": 1428,
+      "complexity": 27,
+      "maxDepth": 4
+    },
+    "packages/contracts/src/variables.ts": {
+      "maxDepth": 4
+    },
+    "packages/contracts/src/work.ts": {
+      "complexity": 29,
+      "maxDepth": 4
+    },
+    "packages/contracts/tests/director-tools.test.ts": {
+      "maxLines": 715
+    },
+    "packages/core/src/clip-placement.ts": {
+      "maxParams": 5
+    },
+    "packages/core/src/clip-window.ts": {
+      "maxParams": 5,
+      "complexity": 34
+    },
+    "packages/core/src/command-draft.ts": {
+      "maxLinesPerFunction": 102,
+      "complexity": 45,
+      "maxDepth": 4
+    },
+    "packages/core/src/command-executor.ts": {
+      "complexity": 23
+    },
+    "packages/core/src/command-locks.ts": {
+      "complexity": 40,
+      "maxDepth": 6,
+      "maxLinesPerFunction": 85
+    },
+    "packages/core/src/modification-cards.ts": {
+      "complexity": 52,
+      "maxDepth": 5,
+      "maxLinesPerFunction": 120,
+      "maxLines": 469
+    },
+    "packages/core/src/narration-follow-sync.ts": {
+      "complexity": 26,
+      "maxLinesPerFunction": 90,
+      "maxDepth": 7
+    },
+    "packages/core/src/narration-retime.ts": {
+      "maxLinesPerFunction": 86,
+      "complexity": 32
+    },
+    "packages/core/src/narration-visual-sync.ts": {
+      "maxDepth": 7,
+      "complexity": 91,
+      "maxParams": 12,
+      "maxLinesPerFunction": 306,
+      "maxLines": 955
+    },
+    "packages/core/src/portrait-reflow.ts": {
+      "maxLinesPerFunction": 88,
+      "complexity": 69,
+      "maxDepth": 4
+    },
+    "packages/core/src/shot-composition.ts": {
+      "maxParams": 5,
+      "complexity": 27
+    },
+    "packages/core/src/silent-pacing.ts": {
+      "complexity": 26,
+      "maxDepth": 4
+    },
+    "packages/core/src/source-reconcile.ts": {
+      "maxParams": 5,
+      "complexity": 25,
+      "maxDepth": 5,
+      "maxLinesPerFunction": 88
+    },
+    "packages/core/src/talking-head-cut.ts": {
+      "complexity": 59,
+      "maxDepth": 5,
+      "maxLinesPerFunction": 181,
+      "maxLines": 525
+    },
+    "packages/core/src/talking-head-replacement.ts": {
+      "complexity": 39,
+      "maxDepth": 4,
+      "maxLinesPerFunction": 99
+    },
+    "packages/core/src/timeline-resolver.ts": {
+      "maxDepth": 5
+    },
+    "packages/core/src/vlog-montage.ts": {
+      "complexity": 32,
+      "maxParams": 6,
+      "maxLinesPerFunction": 145,
+      "maxLines": 708,
+      "maxDepth": 4
+    },
+    "packages/core/tests/narration-visual-sync.test.ts": {
+      "complexity": 32,
+      "maxLines": 1408
+    },
+    "packages/core/tests/vlog-montage.test.ts": {
+      "maxLines": 655
+    },
+    "packages/scene-runtime/bench/bench-scene-runtime.ts": {
+      "maxLinesPerFunction": 143
+    },
+    "packages/scene-runtime/src/container-layout.ts": {
+      "complexity": 19
+    },
+    "packages/scene-runtime/src/cosmic-scifi.ts": {
+      "maxParams": 6
+    },
+    "packages/scene-runtime/src/cover-title.ts": {
+      "maxParams": 5
+    },
+    "packages/scene-runtime/src/custom-scene.ts": {
+      "complexity": 27,
+      "maxDepth": 6,
+      "maxLines": 420
+    },
+    "packages/scene-runtime/src/effects.ts": {
+      "maxLinesPerFunction": 90,
+      "complexity": 27
+    },
+    "packages/scene-runtime/src/eval-frame.ts": {
+      "maxLinesPerFunction": 214,
+      "maxParams": 10,
+      "complexity": 32,
+      "maxDepth": 4
+    },
+    "packages/scene-runtime/src/html-css.ts": {
+      "complexity": 29
+    },
+    "packages/scene-runtime/src/html-layout.ts": {
+      "maxLinesPerFunction": 131,
+      "complexity": 35,
+      "maxParams": 5
+    },
+    "packages/scene-runtime/src/html-measure.ts": {
+      "complexity": 22,
+      "maxDepth": 4
+    },
+    "packages/scene-runtime/src/html-sanitizer.ts": {
+      "complexity": 31,
+      "maxDepth": 4
+    },
+    "packages/scene-runtime/src/layout-inspector.ts": {
+      "maxParams": 5,
+      "complexity": 44,
+      "maxDepth": 5,
+      "maxLinesPerFunction": 114,
+      "maxLines": 398
+    },
+    "packages/scene-runtime/src/media.ts": {
+      "maxParams": 5,
+      "complexity": 41
+    },
+    "packages/scene-runtime/src/motion-toolkit.ts": {
+      "maxLines": 582,
+      "maxParams": 6,
+      "complexity": 17
+    },
+    "packages/scene-runtime/src/news-product-layout.ts": {
+      "maxLinesPerFunction": 89,
+      "complexity": 25
+    },
+    "packages/scene-runtime/src/prepare.ts": {
+      "maxLinesPerFunction": 87
+    },
+    "packages/scene-runtime/src/primitives/actions.ts": {
+      "maxParams": 5
+    },
+    "packages/scene-runtime/src/primitives/charts.ts": {
+      "maxParams": 5,
+      "maxLinesPerFunction": 94
+    },
+    "packages/scene-runtime/src/primitives/editorial.ts": {
+      "maxLinesPerFunction": 81,
+      "maxParams": 5
+    },
+    "packages/scene-runtime/src/primitives/graph.ts": {
+      "maxLinesPerFunction": 113,
+      "maxParams": 6,
+      "complexity": 18
+    },
+    "packages/scene-runtime/src/primitives/index.ts": {
+      "maxParams": 10,
+      "maxLinesPerFunction": 130,
+      "complexity": 24
+    },
+    "packages/scene-runtime/src/primitives/kanban.ts": {
+      "maxLinesPerFunction": 225,
+      "maxParams": 5,
+      "complexity": 27
+    },
+    "packages/scene-runtime/src/primitives/mascot.ts": {
+      "maxLinesPerFunction": 161,
+      "maxParams": 5,
+      "complexity": 47
+    },
+    "packages/scene-runtime/src/primitives/metrics.ts": {
+      "maxLinesPerFunction": 104,
+      "maxParams": 5
+    },
+    "packages/scene-runtime/src/primitives/parts.ts": {
+      "maxParams": 7
+    },
+    "packages/scene-runtime/src/primitives/pip.ts": {
+      "maxLinesPerFunction": 136,
+      "complexity": 23
+    },
+    "packages/scene-runtime/src/primitives/windows.ts": {
+      "maxParams": 7
+    },
+    "packages/scene-runtime/src/render-html.ts": {
+      "complexity": 22,
+      "maxDepth": 4,
+      "maxParams": 6,
+      "maxLines": 488
+    },
+    "packages/scene-runtime/src/subtitle-pagination.ts": {
+      "maxDepth": 4,
+      "complexity": 40,
+      "maxLinesPerFunction": 118,
+      "maxLines": 819,
+      "maxParams": 5
+    },
+    "packages/scene-runtime/src/subtitles.ts": {
+      "maxParams": 6,
+      "maxLinesPerFunction": 168,
+      "complexity": 31,
+      "maxDepth": 4,
+      "maxLines": 373
+    },
+    "packages/scene-runtime/src/surface-host.ts": {
+      "maxParams": 5,
+      "maxLines": 607,
+      "maxLinesPerFunction": 117
+    },
+    "packages/scene-runtime/src/transitions.ts": {
+      "complexity": 46,
+      "maxLinesPerFunction": 123
+    },
+    "packages/scene-runtime/src/ui-replica.ts": {
+      "complexity": 21
+    },
+    "packages/scene-runtime/src/vector-icons.ts": {
+      "maxParams": 6,
+      "maxDepth": 4
+    },
+    "packages/scene-runtime/tests/frames.test.ts": {
+      "complexity": 25
+    },
+    "packages/scene-runtime/tests/media-layout.test.ts": {
+      "maxLines": 651
+    },
+    "scripts/bundle-builtin-agent.mjs": {
+      "complexity": 20
+    },
+    "scripts/check-commit-msg.mjs": {
+      "maxLinesPerFunction": 84,
+      "complexity": 26
+    },
+    "scripts/publish-windows-release.mjs": {
+      "complexity": 26
+    },
+    "scripts/verify-ffmpeg-bundle.mjs": {
+      "maxLinesPerFunction": 147,
+      "complexity": 35,
+      "maxDepth": 5,
+      "maxLines": 415
+    }
+  }
+}

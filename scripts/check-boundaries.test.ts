@@ -141,3 +141,51 @@ it.each([
   write(renderer + file, source);
   expect(checkBoundaries(root)).toHaveLength(1);
 });
+
+it('主进程五层放行自上而下依赖与跨子域公开入口，拒绝逆向、平铺与穿透', () => {
+  write('apps/desktop/src/main/infra/fs.ts', 'export const ok = true;');
+  write(
+    'apps/desktop/src/main/domains/work/internal.ts',
+    "import { ok } from '../../infra/fs.js'; export const v = ok;",
+  );
+  write('apps/desktop/src/main/domains/work/index.ts', "export { v } from './internal.js';");
+  write(
+    'apps/desktop/src/main/agent/host.ts',
+    "import { v } from '../domains/work/index.js'; export const a = v;",
+  );
+  write(
+    'apps/desktop/src/main/workbench/controller.ts',
+    "import { a } from '../agent/host.js'; export const c = a;",
+  );
+  write(
+    'apps/desktop/src/main/app/bootstrap.ts',
+    "import { c } from '../workbench/controller.js'; export const b = c;",
+  );
+  expect(checkBoundaries(root)).toEqual([]);
+
+  write('apps/desktop/src/main/loose.ts', 'export const bad = 1;');
+  write('apps/desktop/src/main/infra/bad.ts', "import { v } from '../domains/work/index.js';");
+  write('apps/desktop/src/main/agent/deep.ts', "import { v } from '../domains/work/internal.js';");
+  const errors = checkBoundaries(root);
+  expect(errors.some((e) => e.includes('loose.ts'))).toBe(true);
+  expect(errors.some((e) => e.includes('禁止逆向跨层依赖'))).toBe(true);
+  expect(errors.some((e) => e.includes('必须通过其公开入口 index.ts'))).toBe(true);
+});
+
+it('检测运行时与类型循环依赖、目录过载和超大 CSS Module', () => {
+  write('packages/core/src/a.ts', "import { b } from './b.js'; export const a = b;");
+  write('packages/core/src/b.ts', "import { a } from './a.js'; export const b = a;");
+  write('packages/contracts/src/x.ts', "import type { Y } from './y.js'; export type X = Y;");
+  write('packages/contracts/src/y.ts', "import type { X } from './x.js'; export type Y = X;");
+  for (let i = 0; i < 16; i += 1) {
+    write(`packages/plugin-sdk/src/f${i}.ts`, `export const v${i} = ${i};`);
+  }
+  const bigCss = Array.from({ length: 351 }, (_, i) => `.c${i} { display: block; }`).join('\n');
+  write('apps/desktop/src/renderer/shared/ui/Big.module.css', bigCss);
+
+  const errors = checkBoundaries(root);
+  expect(errors.some((e) => e.startsWith('cycle(runtime):'))).toBe(true);
+  expect(errors.some((e) => e.startsWith('cycle(type):'))).toBe(true);
+  expect(errors.some((e) => e.includes('目录直属业务源码过多'))).toBe(true);
+  expect(errors.some((e) => e.includes('CSS Module 有效行数超限'))).toBe(true);
+});

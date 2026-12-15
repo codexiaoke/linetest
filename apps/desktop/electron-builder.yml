@@ -6,6 +6,7 @@ directories:
 files:
   - out/**/*
   - '!out/builtin-agent/**/*'
+  - '!out/builtin-worker/**/*'
 extraResources:
   - from: ../../LICENSE
     to: LICENSE.linetest.txt
@@ -19,7 +20,7 @@ extraResources:
   # 从父目录匹配，避免 electron-builder 丢弃复制源根部的 node_modules。
   - from: out
     to: .
-    filter: ['builtin-agent/**/*']
+    filter: ['builtin-agent/**/*', 'builtin-worker/**/*']
 mac:
   icon: build/icon.icns
   target: [dmg, zip, dir]

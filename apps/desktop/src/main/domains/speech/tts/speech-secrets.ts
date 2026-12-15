@@ -131,6 +131,7 @@ export function summarizeSpeechProfile(profile: SpeechProfile): SpeechProfileSum
     enabled: profile.enabled,
     voice: clean(profile.voice),
     model: clean(profile.model),
+    localModelId: clean(profile.localModelId),
     speed: profile.speed,
     baseUrl: summarizeBaseUrl(profile.baseUrl),
     site: profile.site,

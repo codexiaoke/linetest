@@ -18,10 +18,21 @@ export type SpeechSynthesisRequest = {
   signal?: AbortSignal;
 };
 
+/** 离线引擎只接收模型标识和本次朗读参数，不能将带云端凭据的配置档交给推理进程。 */
+export interface LocalModelSynthesisRequest {
+  readonly modelId: string;
+  readonly text: string;
+  readonly voice?: string | undefined;
+  readonly speed?: number | undefined;
+  readonly language?: string | undefined;
+  readonly signal?: AbortSignal | undefined;
+}
+
 /** 单测可用内存响应替代网络和本机子进程。 */
 export interface SpeechGatewayDependencies {
   fetch?: typeof fetch;
   httpTimeoutMs?: number;
+  localModelSynthesizer?: (req: LocalModelSynthesisRequest) => Promise<SpeechSynthesisResult>;
   mcpSynthesizer?: (
     text: string,
     config: McpSpeechConfig,

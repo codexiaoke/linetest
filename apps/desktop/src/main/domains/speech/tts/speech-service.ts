@@ -6,7 +6,7 @@ import {
   type SpeechProfile,
   type SpeechProfileSummary,
 } from '@linetest/contracts';
-import { McpSpeechClient, type McpSpeechConfig } from './mcp-speech-client.js';
+import { McpSpeechPool } from './mcp-speech-pool.js';
 import {
   canExposeSpeechProfileToAcp,
   hasSpeechExtraSecrets,
@@ -175,6 +175,8 @@ export interface SpeechServiceOptions {
   /** 试听与旁白共用网关，测试可注入网络或本机合成替身。 */
   speechGateway?: SpeechGatewayDependencies;
   ttsSynthesizer?: TtsSynthesizer;
+  /** 离线配音由宿主提供运行时，试听与旁白共用同一个入口。 */
+  localModelSynthesizer?: SpeechGatewayDependencies['localModelSynthesizer'];
 }
 
 /**
@@ -183,7 +185,7 @@ export interface SpeechServiceOptions {
  */
 export class SpeechService {
   private preview: { profileId: string; abort: AbortController } | undefined;
-  private mcpClient: { key: string; client: McpSpeechClient } | undefined;
+  private readonly mcpPool = new McpSpeechPool();
   constructor(private readonly options: SpeechServiceOptions) {}
 
   requireProfile(id: string) {
@@ -197,25 +199,13 @@ export class SpeechService {
   }
   /** 回收长驻本地 MCP 语音子进程，配置变更或宿主退出时释放底层模型进程。 */
   disposeMcpClient() {
-    this.mcpClient?.client.dispose();
-    this.mcpClient = undefined;
+    this.mcpPool.disposeAll();
   }
-  /** 复用同一套本地 MCP 配置的长驻子进程，避免逐句配音反复冷加载本地大模型。 */
-  private synthesizeWithPooledMcp = (
-    text: string,
-    config: McpSpeechConfig,
-    signal?: AbortSignal,
-  ) => {
-    const key = JSON.stringify(config);
-    if (this.mcpClient?.key !== key) {
-      this.disposeMcpClient();
-      this.mcpClient = { key, client: new McpSpeechClient(config) };
-    }
-    return this.mcpClient.client.synthesize(text, signal);
-  };
   gateway(): SpeechGatewayDependencies {
+    const { localModelSynthesizer } = this.options;
     return {
-      mcpSynthesizer: this.synthesizeWithPooledMcp,
+      mcpSynthesizer: this.mcpPool.synthesize,
+      ...(localModelSynthesizer && { localModelSynthesizer }),
       ...(this.options.pluginFetch ? { fetch: this.options.pluginFetch } : {}),
       ...this.options.speechGateway,
     };

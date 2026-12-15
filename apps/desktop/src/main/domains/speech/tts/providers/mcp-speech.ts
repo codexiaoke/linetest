@@ -1,5 +1,6 @@
 import type { SpeechProfile } from '@linetest/contracts';
-import { McpSpeechClient, parseArgsString, type McpSpeechConfig } from '../mcp-speech-client.js';
+import { parseArgsString, type McpSpeechConfig } from '../mcp-speech-client.js';
+import { McpSpeechPool } from '../mcp-speech-pool.js';
 import { SpeechGatewayError, textValue, type SpeechProvider } from './types.js';
 
 function parseMcpArgs(rawArgs: unknown): string[] {
@@ -20,29 +21,31 @@ function resolveMcpVoice(profile: SpeechProfile, requestedVoice?: string): strin
 }
 
 function mcpConfig(profile: SpeechProfile, requestedVoice?: string): McpSpeechConfig {
-  const extra = profile.extra;
-  const command = textValue(extra?.command);
+  const extra = profile.extra ?? {};
+  const command = textValue(extra.command);
   if (!command) throw new SpeechGatewayError('请配置本地 MCP 语音启动命令');
   const voice = resolveMcpVoice(profile, requestedVoice);
   return {
     command,
-    args: parseMcpArgs(extra?.args),
-    toolName: textValue(extra?.toolName) || 'generate_voiceover',
+    args: parseMcpArgs(extra.args),
+    toolName: textValue(extra.toolName) || 'generate_voiceover',
     ...(voice ? { voice } : {}),
-    processing: textValue(extra?.processing) || 'clarity',
-    language: profile.language || textValue(extra?.language) || 'Chinese',
-    seed: parseOptionalSeed(extra?.seed),
+    processing: textValue(extra.processing) || 'clarity',
+    language: profile.language || textValue(extra.language) || 'Chinese',
+    seed: parseOptionalSeed(extra.seed),
+    instruct: textValue(extra.instruct),
+    speaker: textValue(extra.speaker),
+    mode: textValue(extra.mode),
+    referenceAudio: textValue(extra.referenceAudio),
+    referenceText: textValue(extra.referenceText),
   };
 }
 
-async function speakWithMcp(text: string, config: McpSpeechConfig, signal?: AbortSignal) {
-  const client = new McpSpeechClient(config);
-  try {
-    return await client.synthesize(text, signal);
-  } finally {
-    // 本次合成拥有子进程，失败或取消时也必须回收。
-    client.dispose();
-  }
+const defaultPool = new McpSpeechPool();
+
+/** 独立调用网关时由模块持有连接，宿主关闭或测试结束可显式回收。 */
+export function disposeDefaultMcpSpeechPool() {
+  defaultPool.disposeAll();
 }
 
 export const mcpSpeechProvider: SpeechProvider = {
@@ -51,7 +54,7 @@ export const mcpSpeechProvider: SpeechProvider = {
   endpointOrigin: () => undefined,
   isConfigured: (profile) => Boolean(textValue(profile.extra?.command)),
   synthesize(req, { deps }) {
-    const synthesizer = deps.mcpSynthesizer ?? speakWithMcp;
+    const synthesizer = deps.mcpSynthesizer ?? defaultPool.synthesize;
     return synthesizer(req.text, mcpConfig(req.profile, req.voice), req.signal);
   },
 };

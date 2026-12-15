@@ -38,7 +38,7 @@ export function GalleryCard({
   return (
     <article className={s.primitive} data-kind={kind}>
       <span className={s.sample}>{children}</span>
-      <div className={s.label}>
+      <div className={s.label} title={description}>
         {label}
         <small>{description}</small>
         {runtime && <small>{runtime}</small>}

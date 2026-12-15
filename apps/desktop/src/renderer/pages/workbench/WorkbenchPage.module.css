@@ -12,7 +12,7 @@
     'resources . timeline resizer agent';
   column-gap: 0;
   row-gap: 6px;
-  padding: 6px;
+  padding: 0 6px 6px;
   height: 100%;
   min-height: 34rem;
   background: var(--ui-background);
@@ -23,11 +23,26 @@
   --agent-width: clamp(25rem, 42vw, 38rem);
 }
 
+/* 融合单层顶栏：右侧 AI 导演头与左侧顶栏齐平为同一条 38px 窗口栏，省去重复双层顶栏 */
+.editor[data-fused-header='true'] {
+  grid-template-areas:
+    'toolbar toolbar toolbar resizer agent'
+    'resources . preview resizer agent'
+    'resources . timeline resizer agent';
+}
+
 /* 展开多轨时间轴时，时间轴横跨左、中两列并预留清晰可浏览的轨道高度 */
 .editor[data-timeline-expanded='true'] {
   grid-template-rows: auto minmax(10rem, 1fr) clamp(12.5rem, 30vh, 19.5rem);
   grid-template-areas:
     'toolbar toolbar toolbar toolbar toolbar'
+    'resources . preview resizer agent'
+    'timeline timeline timeline resizer agent';
+}
+
+.editor[data-timeline-expanded='true'][data-fused-header='true'] {
+  grid-template-areas:
+    'toolbar toolbar toolbar resizer agent'
     'resources . preview resizer agent'
     'timeline timeline timeline resizer agent';
 }
@@ -77,6 +92,12 @@
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-card);
   box-shadow: var(--ui-panel-shadow);
+}
+
+.editor[data-fused-header='true'] > aside {
+  border-top: 0;
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
 }
 
 @media (max-width: 1279px) {

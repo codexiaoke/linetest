@@ -26,7 +26,7 @@ import {
   Film01Icon,
 } from '@hugeicons/core-free-icons';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
-import type { Send, WorkView } from '../../shared/model';
+import { frameTick, timecode, type Send, type WorkView } from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
 import { CourseSwitcherTrigger } from '../../features/course';
 import s from './TopToolbar.module.css';
@@ -36,8 +36,10 @@ import { JobsDrawer } from './JobsDrawer';
 import { ExportDialog } from './ExportDialog';
 import { SnapshotHistoryDialog } from './SnapshotHistoryDialog';
 
-/** 全局操作只提交宿主请求；历史与任务列表始终取自当前快照。 */
-export function TopToolbar({
+export type ToolbarPanel = 'create' | 'history' | 'jobs' | 'export' | null;
+
+/** 顶栏右侧全局工具组（更多 / 设置 / 智能体侧栏开关 / 导出）；可在独立顶栏或融合后的 AI 导演顶栏复用。 */
+export function ToolbarUtilityActions({
   snapshot,
   view,
   send,
@@ -45,9 +47,182 @@ export function TopToolbar({
   openSettings,
   frame = 0,
   frameCount = 0,
+  onOpenPanel,
+}: {
+  snapshot: WorkbenchSnapshot;
+  view: WorkView;
+  send: Send;
+  session: EditorSession;
+  openSettings: () => void;
+  frame?: number;
+  frameCount?: number;
+  onOpenPanel: (panel: Exclude<ToolbarPanel, null>) => void;
+}) {
+  const base = view.status === 'base';
+  const recording = snapshot.capture.status !== 'idle' ? snapshot.capture : undefined;
+  const recordingLabel = snapshot.capture.status === 'countdown' ? '开录倒计时' : '录制中';
+  const runningExport = snapshot.jobs.find(
+    (job) => job.kind === 'export' && job.state.status === 'running',
+  );
+  const queuedExportCount = snapshot.jobs.filter(
+    (job) => job.kind === 'export' && job.state.status === 'queued',
+  ).length;
+  const hasActiveExport = Boolean(runningExport) || queuedExportCount > 0;
+  const exportDisabled = (!base || frameCount === 0) && !hasActiveExport;
+  const exportButtonLabel =
+    runningExport?.state.status === 'running'
+      ? `导出中 ${Math.round(runningExport.state.progress * 100)}%`
+      : queuedExportCount > 0
+        ? '排队导出中'
+        : '导出 MP4';
+
+  return (
+    <div className={s.utilityActions}>
+      <DropdownMenu
+        label="更多"
+        items={[
+          {
+            label: '打开作品',
+            icon: FolderOpenIcon,
+            run: () => void send({ type: 'open_work' }),
+          },
+          ...(base
+            ? [
+                {
+                  label: '导入素材…',
+                  icon: PlusSignIcon,
+                  run: () => void send({ type: 'import_asset' }),
+                },
+                ...(['srt', 'vtt'] as const).map((format) => ({
+                  label: '导出字幕 (.' + format + ')',
+                  icon: TextAlignLeftIcon,
+                  run: () => void send({ type: 'export_subtitles', format }),
+                })),
+                {
+                  label: '将当前帧设为封面',
+                  icon: Film01Icon,
+                  groupStart: true,
+                  run: () => void send({ type: 'set_work_cover_frame', frameIndex: frame }),
+                },
+                ...(view.workDirectory
+                  ? (() => {
+                      const workDir = view.workDirectory;
+                      return [
+                        {
+                          label: snapshot.currentWorkHasCustomCover
+                            ? '更换自定义封面…'
+                            : '自定义封面…',
+                          icon: Image01Icon,
+                          run: () =>
+                            void send({
+                              type: 'set_project_cover',
+                              kind: 'work',
+                              directory: workDir,
+                            }),
+                        },
+                        ...(snapshot.currentWorkHasCustomCover
+                          ? [
+                              {
+                                label: '恢复默认首帧封面',
+                                icon: RefreshIcon,
+                                run: () =>
+                                  void send({
+                                    type: 'clear_project_cover',
+                                    kind: 'work',
+                                    directory: workDir,
+                                  }),
+                              },
+                            ]
+                          : []),
+                      ];
+                    })()
+                  : []),
+              ]
+            : []),
+          { label: '新建作品', icon: PlusSignIcon, run: () => onOpenPanel('create') },
+          {
+            label: '历史快照',
+            icon: Time03Icon,
+            groupStart: true,
+            run: () => onOpenPanel('history'),
+          },
+          {
+            label: '提词器',
+            icon: TextAlignLeftIcon,
+            checked: position.prompterOpen,
+            detail: position.prompterOpen ? '开' : '关',
+            run: () => update({ prompterOpen: !position.prompterOpen }),
+          },
+          {
+            label: '后台任务',
+            icon: Task01Icon,
+            detail: String(snapshot.jobs.length),
+            run: () => onOpenPanel('jobs'),
+          },
+        ]}
+      />
+      <Button iconOnly aria-label="设置" title="设置" onClick={openSettings}>
+        <Icon icon={Settings02Icon} />
+      </Button>
+      <Button
+        iconOnly
+        className={s.panelToggle}
+        aria-label="切换智能体侧栏"
+        title="切换右侧智能体侧栏"
+        aria-expanded={!position.agentCollapsed}
+        aria-controls="agent-sidebar"
+        onClick={() => update({ agentCollapsed: !position.agentCollapsed })}
+      >
+        <Icon icon={PanelRightIcon} />
+      </Button>
+      <span className={s.divider} aria-hidden="true" />
+      {recording && (
+        <Button
+          size="xs"
+          variant="danger"
+          aria-controls="recording-bar"
+          onClick={() => document.getElementById('recording-bar')?.focus()}
+        >
+          <Icon icon={RecordIcon} size={13} />
+          {recordingLabel}
+        </Button>
+      )}
+      <Button
+        size="sm"
+        className={s.exportBtn}
+        variant={exportDisabled ? 'subtle' : 'primary'}
+        disabled={exportDisabled}
+        title={
+          hasActiveExport
+            ? '查看当前作品导出进度'
+            : frameCount === 0
+              ? '先让 AI 导演生成画面后再导出'
+              : '导出当前作品为 MP4'
+        }
+        onClick={() => onOpenPanel('export')}
+      >
+        {exportButtonLabel}
+        <Icon icon={ArrowUpRight01Icon} size={12} />
+      </Button>
+    </div>
+  );
+}
+
+/** 全局操作只提交宿主请求；历史与任务列表始终取自当前快照。 */
+export function TopToolbar({
+  snapshot,
+  view,
+  send,
+  session,
+  openSettings,
+  frame = 0,
+  frameCount = 0,
   tick,
   captureOpen,
   onCaptureOpenChange,
+  panel: controlledPanel,
+  onPanelChange,
+  hideRightActions = false,
 }: {
   frame?: number;
   frameCount?: number;
@@ -59,8 +234,14 @@ export function TopToolbar({
   openSettings: () => void;
   captureOpen?: boolean;
   onCaptureOpenChange?: (open: boolean) => void;
+  panel?: ToolbarPanel;
+  onPanelChange?: (next: ToolbarPanel) => void;
+  hideRightActions?: boolean;
 }) {
-  const [panel, setPanel] = useState<'create' | 'history' | 'jobs' | 'export' | null>(null);
+  const { position, update } = session;
+  const [internalPanel, setInternalPanel] = useState<ToolbarPanel>(null);
+  const panel = onPanelChange ? (controlledPanel ?? null) : internalPanel;
+  const setPanel = onPanelChange ?? setInternalPanel;
   const showCapture = Boolean(captureOpen);
   const base = view.status === 'base';
   // 方案成员由右侧卡片显示依赖和跳转按钮。顶栏只负责退出方案或成员试看。
@@ -74,22 +255,9 @@ export function TopToolbar({
   const options = { autoCursor: position.autoCursor ?? true, autoZoom: position.autoZoom ?? false };
   const recording = snapshot.capture.status !== 'idle' ? snapshot.capture : undefined;
   const captureTick = snapshot.captureInsertAtTick ?? tick;
-  const recordingLabel = snapshot.capture.status === 'countdown' ? '开录倒计时' : '录制中';
-  const runningExport = snapshot.jobs.find(
-    (job) => job.kind === 'export' && job.state.status === 'running',
-  );
-  const queuedExportCount = snapshot.jobs.filter(
-    (job) => job.kind === 'export' && job.state.status === 'queued',
-  ).length;
-  const hasActiveExport = Boolean(runningExport) || queuedExportCount > 0;
   const resourcesCollapsed = position.resourcesCollapsed ?? true;
-  const exportDisabled = (!base || frameCount === 0) && !hasActiveExport;
-  const exportButtonLabel =
-    runningExport?.state.status === 'running'
-      ? `导出中 ${Math.round(runningExport.state.progress * 100)}%`
-      : queuedExportCount > 0
-        ? '排队导出中'
-        : '导出 MP4';
+  const durationLabel =
+    frameCount > 0 ? timecode(frameTick(frameCount, view.work.fps)).slice(0, 5) : undefined;
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (
@@ -135,6 +303,30 @@ export function TopToolbar({
             <Icon icon={PanelLeftIcon} />
           </Button>
           <span className={s.divider} aria-hidden="true" />
+          <div className={s.titleCluster}>
+            {snapshot.course ? (
+              <CourseSwitcherTrigger
+                key={snapshot.course.courseDirectory}
+                course={snapshot.course}
+                currentTitle={view.work.metadata.title}
+                send={send}
+                previewing={!base}
+              />
+            ) : (
+              <>
+                <strong className={s.project} title={view.work.metadata.title}>
+                  {view.work.metadata.title}
+                </strong>
+                <span className={s.aspectBadge}>
+                  {durationLabel
+                    ? `${view.work.aspectRatio} · ${durationLabel}`
+                    : view.work.aspectRatio}
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+        <div className={s.right}>
           <div className={s.history} role="group" aria-label="编辑历史">
             <Button
               iconOnly
@@ -155,150 +347,21 @@ export function TopToolbar({
               <Icon icon={Redo02Icon} />
             </Button>
           </div>
-        </div>
-        <div className={s.center}>
-          {snapshot.course ? (
-            <CourseSwitcherTrigger
-              key={snapshot.course.courseDirectory}
-              course={snapshot.course}
-              currentTitle={view.work.metadata.title}
-              send={send}
-              previewing={!base}
-            />
-          ) : (
+          {!hideRightActions && (
             <>
-              <strong className={s.project} title={view.workDirectory}>
-                {view.work.metadata.title}
-              </strong>
-              <span className={s.aspectBadge}>{view.work.aspectRatio}</span>
+              <span className={s.divider} aria-hidden="true" />
+              <ToolbarUtilityActions
+                snapshot={snapshot}
+                view={view}
+                send={send}
+                session={session}
+                openSettings={openSettings}
+                frame={frame}
+                frameCount={frameCount}
+                onOpenPanel={setPanel}
+              />
             </>
           )}
-        </div>
-        <div className={s.right}>
-          <DropdownMenu
-            label="更多"
-            items={[
-              {
-                label: '打开作品',
-                icon: FolderOpenIcon,
-                run: () => void send({ type: 'open_work' }),
-              },
-              ...(base
-                ? [
-                    {
-                      label: '导入素材…',
-                      icon: PlusSignIcon,
-                      run: () => void send({ type: 'import_asset' }),
-                    },
-                    ...(['srt', 'vtt'] as const).map((format) => ({
-                      label: '导出字幕 (.' + format + ')',
-                      icon: TextAlignLeftIcon,
-                      run: () => void send({ type: 'export_subtitles', format }),
-                    })),
-                    {
-                      label: '将当前帧设为封面',
-                      icon: Film01Icon,
-                      groupStart: true,
-                      run: () => void send({ type: 'set_work_cover_frame', frameIndex: frame }),
-                    },
-                    ...(view.workDirectory
-                      ? (() => {
-                          const workDir = view.workDirectory;
-                          return [
-                            {
-                              label: snapshot.currentWorkHasCustomCover
-                                ? '更换自定义封面…'
-                                : '自定义封面…',
-                              icon: Image01Icon,
-                              run: () =>
-                                void send({
-                                  type: 'set_project_cover',
-                                  kind: 'work',
-                                  directory: workDir,
-                                }),
-                            },
-                            ...(snapshot.currentWorkHasCustomCover
-                              ? [
-                                  {
-                                    label: '恢复默认首帧封面',
-                                    icon: RefreshIcon,
-                                    run: () =>
-                                      void send({
-                                        type: 'clear_project_cover',
-                                        kind: 'work',
-                                        directory: workDir,
-                                      }),
-                                  },
-                                ]
-                              : []),
-                          ];
-                        })()
-                      : []),
-                  ]
-                : []),
-              { label: '新建作品', icon: PlusSignIcon, run: () => setPanel('create') },
-              {
-                label: '历史快照',
-                icon: Time03Icon,
-                groupStart: true,
-                run: () => setPanel('history'),
-              },
-              {
-                label: '提词器',
-                icon: TextAlignLeftIcon,
-                checked: position.prompterOpen,
-                detail: position.prompterOpen ? '开' : '关',
-                run: () => update({ prompterOpen: !position.prompterOpen }),
-              },
-              {
-                label: '后台任务',
-                icon: Task01Icon,
-                detail: String(snapshot.jobs.length),
-                run: () => setPanel('jobs'),
-              },
-            ]}
-          />
-          <Button iconOnly aria-label="设置" title="设置" onClick={openSettings}>
-            <Icon icon={Settings02Icon} />
-          </Button>
-          <Button
-            iconOnly
-            className={s.panelToggle}
-            aria-label="切换智能体侧栏"
-            title="切换右侧智能体侧栏"
-            aria-expanded={!position.agentCollapsed}
-            aria-controls="agent-sidebar"
-            onClick={() => update({ agentCollapsed: !position.agentCollapsed })}
-          >
-            <Icon icon={PanelRightIcon} />
-          </Button>
-          <span className={s.divider} aria-hidden="true" />
-          {recording && (
-            <Button
-              size="xs"
-              variant="danger"
-              aria-controls="recording-bar"
-              onClick={() => document.getElementById('recording-bar')?.focus()}
-            >
-              <Icon icon={RecordIcon} size={13} />
-              {recordingLabel}
-            </Button>
-          )}
-          <Button
-            variant={exportDisabled ? 'subtle' : 'primary'}
-            disabled={exportDisabled}
-            title={
-              hasActiveExport
-                ? '查看当前作品导出进度'
-                : frameCount === 0
-                  ? '先让 AI 导演生成画面后再导出'
-                  : '导出当前作品为 MP4'
-            }
-            onClick={() => setPanel('export')}
-          >
-            {exportButtonLabel}
-            <Icon icon={ArrowUpRight01Icon} size={13} />
-          </Button>
         </div>
       </div>
       {recording && <RecordingBar capture={recording} send={send} tick={captureTick} view={view} />}

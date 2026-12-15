@@ -4,7 +4,7 @@ import { AgentPanel, useDirectorComposer } from '../../features/agent';
 import { ResourcePanel } from '../../features/resources';
 import { TimelinePanel } from '../../features/timeline';
 import { PreviewMonitor, frameImage, type PreviewMonitorHandle } from '../../features/preview';
-import { TopToolbar } from './TopToolbar';
+import { TopToolbar, ToolbarUtilityActions, type ToolbarPanel } from './TopToolbar';
 import { ClipSourceDialog } from './ClipSourceDialog';
 import {
   activeTake,
@@ -159,6 +159,7 @@ export function WorkbenchPage({
   }
   const [capturing, setCapturing] = useState(false);
   const [sourceClipId, setSourceClipId] = useState<string | null>(null);
+  const [toolbarPanel, setToolbarPanel] = useState<ToolbarPanel>(null);
   const capture = useRef(0);
   const monitor = useRef<PreviewMonitorHandle>(null);
   const frameCount = view.timeline.clips.reduce((end, c) => Math.max(end, c.endFrame), 0);
@@ -240,6 +241,19 @@ export function WorkbenchPage({
     view.status === 'base' &&
     resourcesCollapsed &&
     !position.agentCollapsed;
+  const fusedHeader = !position.agentCollapsed && !isEmptyStudio;
+  const utilityActions = fusedHeader ? (
+    <ToolbarUtilityActions
+      snapshot={snapshot}
+      view={view}
+      send={send}
+      session={session}
+      openSettings={openSettings}
+      frame={frame}
+      frameCount={frameCount}
+      onOpenPanel={setToolbarPanel}
+    />
+  ) : undefined;
   const editor = (
     <div
       ref={editorRef}
@@ -251,6 +265,7 @@ export function WorkbenchPage({
       }
       data-aspect={view.work.aspectRatio}
       data-empty-studio={isEmptyStudio || undefined}
+      data-fused-header={fusedHeader || undefined}
       data-timeline-expanded={timelineExpanded || undefined}
       data-resources-collapsed={resourcesCollapsed}
       data-agent-collapsed={position.agentCollapsed}
@@ -269,6 +284,9 @@ export function WorkbenchPage({
         session={session}
         captureOpen={captureOpen}
         onCaptureOpenChange={onCaptureOpenChange}
+        panel={toolbarPanel}
+        onPanelChange={setToolbarPanel}
+        hideRightActions={fusedHeader}
       />
       <ResourcePanel
         importNotice={snapshot.importNotice}
@@ -393,6 +411,8 @@ export function WorkbenchPage({
         <AgentPanel
           composer={composer}
           focusedStudio={isEmptyStudio}
+          fusedHeader={fusedHeader}
+          headerActions={utilityActions}
           pauseForVoice={() => monitor.current?.pause() ?? false}
           snapshot={snapshot}
           send={send}

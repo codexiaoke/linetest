@@ -131,7 +131,7 @@ async function openWorkbench() {
     ...(isMac
       ? {
           titleBarStyle: 'hiddenInset',
-          trafficLightPosition: { x: 14, y: 15 },
+          trafficLightPosition: { x: 14, y: 13 },
         }
       : {}),
     webPreferences: {

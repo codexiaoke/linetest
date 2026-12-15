@@ -1,7 +1,15 @@
 import { Link } from 'react-router';
 import { BUILTIN_DISCLOSURE } from './BuiltinDirectorSettings';
 import { Button, Icon } from '../../shared/ui';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { useDirectorComposer } from './useDirectorComposer';
 import { VoiceButton, VoiceStatus, VoiceNoteChip } from './VoiceInput';
 import { useVoiceInput } from './useVoiceInput';
@@ -193,6 +201,9 @@ interface Props {
   focusedStudio?: boolean;
   /** 初始是否展开模型与权限偏好区，默认收起保持 C 端简洁。 */
   defaultPrefsOpen?: boolean;
+  /** 融合单层顶栏模式：与工作台顶栏齐平为 38px 窗口栏并承载右侧全局操作。 */
+  fusedHeader?: boolean;
+  headerActions?: ReactNode;
 }
 
 function CopyMessageButton({ text }: { text: string }) {
@@ -231,6 +242,8 @@ function ConversationPanel({
   pauseForVoice,
   focusedStudio = false,
   defaultPrefsOpen = false,
+  fusedHeader = false,
+  headerActions,
 }: Props) {
   const [draft, setDraft] = useState(''),
     [sending, setSending] = useState(false);
@@ -859,7 +872,7 @@ function ConversationPanel({
       }}
     >
       {dragOver && <ComposerDropOverlay />}
-      <header className={s.header}>
+      <header className={s.header} data-fused={fusedHeader || undefined}>
         <div className={s.headerTitle}>
           {headerAgentId ? (
             <ProviderGlyph id={headerAgentId} size={14} />
@@ -921,6 +934,7 @@ function ConversationPanel({
               <span className={s.statusLabel}>{state}</span>
             )
           )}
+          {headerActions}
           {historyOpen && (
             <div className={s.historyPopover} role="dialog" aria-label="会话列表">
               <div className={s.historyHead}>

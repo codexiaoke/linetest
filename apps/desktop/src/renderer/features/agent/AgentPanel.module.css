@@ -36,6 +36,14 @@
   background: var(--ui-panel);
   border-bottom: 1px solid var(--ui-line);
 }
+.header[data-fused='true'] {
+  padding: 0 8px 0 12px;
+  -webkit-app-region: drag;
+}
+.header[data-fused='true']
+  :is(button, a, input, [role='combobox'], [role='menu'], [role='dialog'], [popover]) {
+  -webkit-app-region: no-drag;
+}
 .headerTitle {
   display: flex;
   align-items: center;

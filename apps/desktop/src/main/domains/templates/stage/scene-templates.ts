@@ -5,11 +5,13 @@ import {
   isNewsProductOverlayId,
   isOverlayTemplateId,
   isPrincipleTemplateId,
+  isSceneTemplateId,
   resolveTemplateProps,
   SCENE_TEMPLATE_CATALOG,
   type CustomScene,
   type EditProposal,
   type SceneTemplateId,
+  type TemplateId,
   type VideoToolInput,
   type WorkDocument,
   type WorkVariable,
@@ -53,11 +55,13 @@ export function buildSceneTemplate(
 
 /** 提案、分镜和模板刷新都用当前值构造并试跑画面，持久化时仅把带引用的字段还原。 */
 export function buildWorkTemplate(
-  templateId: SceneTemplateId,
+  templateId: TemplateId,
   props: SceneProps | undefined,
   variables: readonly WorkVariable[] | undefined,
   clipTitle: string,
 ) {
+  // 旧物化器只能重建登记过的源码，不允许把未知画件当作舞台模板。
+  if (!isSceneTemplateId(templateId)) throw new Error('尚未接入该画件模板：' + templateId);
   if (!props || !hasVariableReference(props)) {
     const template = buildSceneTemplate(templateId, props);
     // 自动选位发生在源码生成之后。与变量绑定共用准备态布局，避免静态源码固守默认位置。

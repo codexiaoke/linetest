@@ -1,6 +1,7 @@
 import {
   clipVariableReferences,
   ProjectedWorkSchema,
+  type ApplyStyleKitCommand,
   type Clip,
   type Track,
   type WorkCommand,
@@ -172,6 +173,25 @@ function applyRemoveVariable(work: ProjectedWork, variableId: string): void {
   variables.splice(variables.indexOf(variable), 1);
 }
 
+/** 风格包只覆盖指定维度，保留配方、转场端点、方向、曲线与音效。 */
+function applyStyleKit(work: ProjectedWork, cmd: ApplyStyleKitCommand): void {
+  work.visualTheme = cmd.visualTheme;
+  work.templateContext = { ...work.templateContext, styleKitId: cmd.styleKitId };
+  if (cmd.audioMix) work.audioMix = cmd.audioMix;
+  if (!cmd.preferredTransition) return;
+  const locked = new Set<string>();
+  if (cmd.skipLockedTransitions) {
+    for (const clip of work.tracks.flatMap((track) => track.clips)) {
+      if (clip.locks.locked) locked.add(clip.id);
+    }
+  }
+  for (const transition of work.transitions) {
+    if (locked.has(transition.fromClipId) || locked.has(transition.toClipId)) continue;
+    transition.kind = cmd.preferredTransition.type;
+    transition.durationTicks = cmd.preferredTransition.durationTicks;
+  }
+}
+
 type WorkCommandHandlers = {
   [K in WorkLevelCommand['type']]: (
     work: ProjectedWork,
@@ -180,6 +200,7 @@ type WorkCommandHandlers = {
 };
 
 const WORK_COMMAND_HANDLERS: WorkCommandHandlers = {
+  apply_style_kit: applyStyleKit,
   add_clip: (work, cmd) => {
     requireItem(work.tracks, cmd.trackId).clips.push(cmd.clip);
   },

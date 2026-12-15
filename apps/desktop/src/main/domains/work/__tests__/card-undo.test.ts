@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { formatShortCardId } from '@linetest/contracts';
+import { formatShortCardId, WORK_VISUAL_THEME_PRESETS } from '@linetest/contracts';
 import { buildCompactMcpToolResult } from '../../../../acp-bridge/compact-tools.js';
 import {
   applyFixture,
@@ -18,6 +18,28 @@ import {
   remove,
   words,
 } from './card-undo-helpers.js';
+
+it('换肤卡按卡撤销同时还原主题与风格来源，保留后续独立修改', async () => {
+  await withMediaWork(async (host) => {
+    const { accept, review, edit } = harness(host);
+    const before = currentWork(host);
+    const command = {
+      type: 'apply_style_kit',
+      styleKitId: 'style_deep_space',
+      visualTheme: WORK_VISUAL_THEME_PRESETS[0].theme,
+    };
+    const id = await accept(command);
+    expect(currentWork(host).templateContext).toEqual({ styleKitId: command.styleKitId });
+    await accept(add);
+    await review(id, 'undo');
+    const restored = currentWork(host);
+    expect(restored.visualTheme).toEqual(before.visualTheme);
+    expect(restored).not.toHaveProperty('templateContext');
+    expect(restored.tracks.flatMap((t) => t.clips).map((c) => c.id)).toEqual(['line']);
+    await host.dispatch({ type: 'command', command: lock });
+    expect((await edit(command)).card.status).toBe('blocked_by_lock');
+  });
+});
 
 it('导演只能删空轨，删轨可按原位置撤销，不能删唯一主画或通过先删除片段绕过锁', async () => {
   await withMediaWork(async (host) => {

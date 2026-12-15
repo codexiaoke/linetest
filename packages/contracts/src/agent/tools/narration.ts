@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { NarrationRetimeStrategySchema, SpeechProfileSchema } from '../../media/speech.js';
 import { IdSchema } from '../../shared/fields.js';
 import { TickRangeSchema, TickSchema } from '../../shared/time.js';
-import { SceneTemplateIdSchema } from '../../templates/director-packs.js';
+import { TemplateIdSchema } from '../../templates/scene-template-meta.js';
 import { NarrationPayloadSchema } from '../../work/payload.js';
 import { proposalOptions, proposedCard, takeProposal } from './shared.js';
 
@@ -46,7 +46,7 @@ export const BatchNarration = {
           clipId: IdSchema,
           title: z.string(),
           trackId: IdSchema,
-          templateId: SceneTemplateIdSchema.optional(),
+          templateId: TemplateIdSchema.optional(),
           startSeconds: z.number().nonnegative(),
           endSeconds: z.number().nonnegative(),
         }),

@@ -1,6 +1,7 @@
 import {
   WORK_VISUAL_THEME_PRESETS,
   clipVariableReferences,
+  findBuiltinStyleKit,
   variableChangeSummary,
 } from '@linetest/contracts';
 import {
@@ -100,6 +101,7 @@ export function describeWorkMetaCommand(
       type:
         | 'set_aspect_ratio'
         | 'set_visual_theme'
+        | 'apply_style_kit'
         | 'set_track_audio'
         | 'set_audio_mix'
         | 'set_pronunciation_dict';
@@ -116,6 +118,19 @@ export function describeWorkMetaCommand(
   if (cmd.type === 'set_visual_theme') {
     const theme = WORK_VISUAL_THEME_PRESETS.find((p) => p.id === cmd.visualTheme.presetId);
     return { group: '成片风格', text: '把成片风格改为' + (theme?.label ?? '自定义配色') };
+  }
+  if (cmd.type === 'apply_style_kit') {
+    const name =
+      displayName(cmd.styleKitName, cmd.styleKitId) || findBuiltinStyleKit(cmd.styleKitId)?.name;
+    const changes = [];
+    if (cmd.preferredTransition)
+      changes.push(cmd.skipLockedTransitions ? '更新未定稿转场' : '更新已有转场');
+    if (cmd.audioMix) changes.push('调整人声闪避');
+    return {
+      group: '成片风格',
+      text: name ? `把整片风格切换为「${name}」` : '切换整片风格',
+      ...(changes.length ? { detail: changes.join('，') } : {}),
+    };
   }
   return {
     group: '声音',

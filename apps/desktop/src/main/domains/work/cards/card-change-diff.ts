@@ -2,7 +2,14 @@ import { isDeepStrictEqual as equal } from 'node:util';
 import { clipVariableReferences, type Clip, type WorkDocument } from '@linetest/contracts';
 import { resolveTimeline, timelineDuration } from '@linetest/core';
 
-const settings = ['aspectRatio', 'visualTheme', 'audioMix', 'pronunciationDict'] as const;
+// 单独撤销换肤卡时，风格来源也须恢复，不能让目录标识与作品主题脱节。
+const settings = [
+  'aspectRatio',
+  'visualTheme',
+  'templateContext',
+  'audioMix',
+  'pronunciationDict',
+] as const;
 
 function changedIds<T extends { id: string }>(before: T[], after: T[]) {
   const old = new Map(before.map((item) => [item.id, item]));

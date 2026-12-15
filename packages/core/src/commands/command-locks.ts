@@ -2,6 +2,8 @@ import {
   effectiveDuckGainDb,
   originalAudioId,
   participatesInMix,
+  WorkVisualThemeSchema,
+  type ApplyStyleKitCommand,
   type Clip,
   type Track,
   type TransitionSpec,
@@ -106,6 +108,23 @@ function collectAnnotationTargets(
   if (command.annotation.clipId) targets.add(command.annotation.clipId);
 }
 
+/** 跳过定稿端点时草稿不改这些转场；其余情况只对实际变化的两端查锁。 */
+function collectStyleTransitionTargets(
+  work: ProjectedWork,
+  command: ApplyStyleKitCommand,
+  targets: Set<string>,
+): void {
+  const preference = command.preferredTransition;
+  if (!preference || command.skipLockedTransitions) return;
+  for (const transition of work.transitions) {
+    if (
+      transition.kind !== preference.type ||
+      transition.durationTicks !== preference.durationTicks
+    )
+      addTransitionTargets(targets, transition);
+  }
+}
+
 function collectCommandTargets(
   work: ProjectedWork,
   command: WorkCommand,
@@ -113,6 +132,9 @@ function collectCommandTargets(
   report: (conflict: LockConflict) => void,
 ): void {
   switch (command.type) {
+    case 'apply_style_kit':
+      collectStyleTransitionTargets(work, command, targets);
+      return;
     case 'set_variable':
       for (const lock of variableLockConflicts(work, command.variable.id)) report(lock);
       return;
@@ -180,6 +202,7 @@ export function commandLockConflicts(
     const checkMix =
       command.type === 'set_track_audio' ||
       command.type === 'set_audio_mix' ||
+      command.type === 'apply_style_kit' ||
       command.type === 'remove_track';
     for (const conflict of indirectLockConflicts(work, next, checkMix)) report(conflict);
   }
@@ -196,12 +219,28 @@ function lockedAudibleClips(track: Track): Clip[] {
   );
 }
 
-/** 命令及按卡还原均须核对跨片段挂靠和独奏、闪避引发的间接变更。 */
+const themeKeys = WorkVisualThemeSchema.keyof().options;
+
+/** 主题是全片共享值，换肤与按卡还原都不能绕过定稿。按字段比较避免键顺序导致误报。 */
+function* changedThemeLocks(work: ProjectedWork, next: ProjectedWork): Generator<LockConflict> {
+  if (themeKeys.every((key) => work.visualTheme[key] === next.visualTheme[key])) return;
+  for (const track of work.tracks) {
+    for (const clip of track.clips) {
+      if (!clip.locks.locked) continue;
+      // 整段锁包含备选，音轨若带画面或旁白候选，也会受配色或字幕样式影响。
+      if (track.kind !== 'audio' || clip.takes.some(({ payload }) => payload.kind !== 'media'))
+        yield { clipId: clip.id };
+    }
+  }
+}
+
+/** 命令及按卡还原均须核对主题、跨片段挂靠和独奏、闪避引发的间接变更。 */
 export function* indirectLockConflicts(
   work: ProjectedWork,
   next: ProjectedWork,
   checkMix: boolean,
 ): Generator<LockConflict> {
+  yield* changedThemeLocks(work, next);
   for (const conflict of changedLockTimings(work, next)) yield conflict;
   // 切换候选、移动或删除最后一个带声片段，也能改变画面轨的独奏范围。
   const shouldCheckMix =

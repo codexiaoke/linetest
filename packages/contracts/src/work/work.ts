@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { PronunciationRuleSchema } from '../media/speech.js';
 import { NARRATION_DUCKING } from '../shared/audio-mix-defaults.js';
+import { TemplateIdSchema } from '../templates/scene-template-meta.js';
 import { haveUniqueIds, IdSchema, NormalizedRectSchema } from '../shared/fields.js';
 import {
   AspectRatioSchema,
@@ -229,6 +230,13 @@ export const ProjectedWorkSchema = z
     aspectRatio: AspectRatioSchema,
     fps: RationalFpsSchema,
     visualTheme: WorkVisualThemeSchema,
+    /** 仅记录来源，目录移除后仍按作品中已保存的主题与画面渲染。 */
+    templateContext: z
+      .strictObject({
+        blueprintId: TemplateIdSchema.optional(),
+        styleKitId: TemplateIdSchema.optional(),
+      })
+      .optional(),
     silentReadingCpm: SilentReadingCpmSchema.optional(),
     audioMix: WorkAudioMixConfigSchema.optional(),
     /** 旧作品缺省无变量，不补写空表。 */

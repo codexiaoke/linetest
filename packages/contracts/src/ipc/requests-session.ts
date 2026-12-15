@@ -26,6 +26,7 @@ import { IdSchema } from '../shared/fields.js';
 import { FrameIndexSchema, TickRangeSchema, TickSchema } from '../shared/time.js';
 import { WorkCommandSchema, type WorkCommand } from '../work/commands.js';
 import { WORK_AND_MEDIA_REQUESTS } from './requests-work.js';
+import { TEMPLATE_REQUESTS } from './requests-templates.js';
 
 // 工作台允许审校与时间轴高频微调命令；变量/精华版/画幅/主题/原语改写与新自定义画面仍须经导演修改卡审阅。
 const workbenchDirectCommands = new Set<WorkCommand['type']>([
@@ -265,6 +266,7 @@ const SESSION_AND_SETTINGS_REQUESTS = [
 /** 渲染进程通过固定结构化请求发起用户操作；审校命令与修改卡拥有不同的入口。 */
 export const DesktopRequestSchema = z.discriminatedUnion('type', [
   ...WORK_AND_MEDIA_REQUESTS,
+  ...TEMPLATE_REQUESTS,
   ...SESSION_AND_SETTINGS_REQUESTS,
 ]);
 

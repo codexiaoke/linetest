@@ -30,6 +30,10 @@ import {
 import { IdSchema } from '../shared/fields.js';
 import { freezeTree } from '../shared/readonly-tree.js';
 import { TickSchema } from '../shared/time.js';
+import {
+  createEmptyTemplateCatalogSnapshot,
+  TemplateCatalogSnapshotSchema,
+} from '../templates/template-system.js';
 import { PortraitReflowWarningSchema } from '../work/composition.js';
 import { CourseSnapshotSchema } from '../work/course.js';
 import { ProjectedWorkSchema, WorkDocumentSchema } from '../work/work.js';
@@ -97,6 +101,7 @@ export const WorkbenchSnapshotSchema = z
     snapshots: z.array(WorkSnapshotEntrySchema).default([]),
     recentWorks: z.array(RecentWorkEntrySchema).default([]),
     course: CourseSnapshotSchema.nullable().default(null),
+    templates: TemplateCatalogSnapshotSchema.default(createEmptyTemplateCatalogSnapshot),
     recentCourses: z.array(RecentWorkEntrySchema).default([]),
     projectsDirectory: z.string().default(''),
     ffmpegPath: z.string().nullable().default(null),

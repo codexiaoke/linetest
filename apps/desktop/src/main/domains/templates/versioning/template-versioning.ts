@@ -126,19 +126,14 @@ function inspectHeaderMatch(
       reason: `候选元数据模板标识（${payloadTemplateId}）与源码头部标记（${header.templateId}）不一致`,
     };
   }
-  if (header.runtimeVersion < SCENE_TEMPLATE_RUNTIME_VERSION) {
-    return {
-      status: 'outdated',
-      templateId: header.templateId,
-      runtimeVersion: header.runtimeVersion,
-      detectedBy: 'header',
-    };
-  }
-  return {
-    status: 'current',
-    templateId: header.templateId,
-    runtimeVersion: header.runtimeVersion,
-  };
+  const { templateId, runtimeVersion } = header;
+  return runtimeVersion < SCENE_TEMPLATE_RUNTIME_VERSION
+    ? { status: 'outdated', templateId, runtimeVersion, detectedBy: 'header' }
+    : { status: 'current', templateId, runtimeVersion };
+}
+
+function legacyMatch(templateId: SceneTemplateId): SceneTemplateInspection {
+  return { status: 'outdated', templateId, runtimeVersion: null, detectedBy: 'legacy_signature' };
 }
 
 function inspectMatchedBodySignatures(
@@ -153,21 +148,11 @@ function inspectMatchedBodySignatures(
         reason: `文件名前缀（${idFromPath}）与源码结构特征（${matched}）冲突，请人工核对`,
       };
     }
-    return {
-      status: 'outdated',
-      templateId: matched,
-      runtimeVersion: null,
-      detectedBy: 'legacy_signature',
-    };
+    return legacyMatch(matched);
   }
   if (matchedBodyIds.length > 1) {
     if (idFromPath !== undefined && matchedBodyIds.includes(idFromPath)) {
-      return {
-        status: 'outdated',
-        templateId: idFromPath,
-        runtimeVersion: null,
-        detectedBy: 'legacy_signature',
-      };
+      return legacyMatch(idFromPath);
     }
     return {
       status: 'unidentified',
@@ -189,11 +174,15 @@ export function inspectSceneTemplateSource(
   payload: Pick<CustomScene, 'path' | 'templateId'>,
   rawSource: string,
 ): SceneTemplateInspection {
+  // 新画件有独立版本体系，不能凭相似的文件名或源码特征用旧物化器覆盖。
+  const idFromPayload = payload.templateId;
+  if (idFromPayload !== undefined && !isSceneTemplateId(idFromPayload)) {
+    return { status: 'unidentified', reason: `该画件不支持旧版模板刷新：${idFromPayload}` };
+  }
   const header = parseSceneTemplateHeader(rawSource);
-  if (header !== null) return inspectHeaderMatch(payload.templateId, header);
+  if (header !== null) return inspectHeaderMatch(idFromPayload, header);
 
   // 无头部版本标记：区分为旧版物化模板、疑似但不可靠模板、或纯手写自定义画面。
-  const idFromPayload = payload.templateId;
   const idFromPath = templateIdFromScenePath(payload.path);
   const matchedBodyIds = SCENE_TEMPLATE_IDS.filter((id) => TEMPLATE_BODY_MATCHERS[id](rawSource));
   const pathLooksTemplate = idFromPath !== undefined || looksLikeTemplatePath(payload.path);
@@ -274,19 +263,16 @@ function recordInspection(
   result: SceneTemplateInspection,
 ): void {
   const { clip, payload, includeNonTemplate } = context;
+  const identity = { clipId: clip.id, clipTitle: clip.title };
   switch (result.status) {
-    case 'current':
-      buckets.current.push({
-        clipId: clip.id,
-        clipTitle: clip.title,
-        templateId: result.templateId,
-        runtimeVersion: result.runtimeVersion,
-      });
+    case 'current': {
+      const { templateId, runtimeVersion } = result;
+      buckets.current.push({ ...identity, templateId, runtimeVersion });
       return;
+    }
     case 'outdated':
       buckets.outdated.push({
-        clipId: clip.id,
-        clipTitle: clip.title,
+        ...identity,
         clip,
         payload,
         templateId: result.templateId,
@@ -295,15 +281,10 @@ function recordInspection(
       });
       return;
     case 'unidentified':
-      buckets.unidentified.push({
-        clipId: clip.id,
-        clipTitle: clip.title,
-        path: payload.path,
-        reason: result.reason,
-      });
+      buckets.unidentified.push({ ...identity, path: payload.path, reason: result.reason });
       return;
     case 'not_template':
-      if (includeNonTemplate) buckets.notTemplate.push({ clipId: clip.id, clipTitle: clip.title });
+      if (includeNonTemplate) buckets.notTemplate.push(identity);
   }
 }
 

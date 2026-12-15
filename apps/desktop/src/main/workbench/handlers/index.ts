@@ -13,6 +13,7 @@ import {
   speechWorkHandlers,
 } from './speech-handlers.js';
 import { workLifecycleHandlers, workRequestHandlers } from './work-handlers.js';
+import { templateAppHandlers, templateWorkHandlers } from './template-handlers.js';
 
 /** 自行决定是否入队或无需等待当前作品生命周期的顶层请求。 */
 const LIFECYCLE_HANDLERS = {
@@ -27,6 +28,7 @@ const LIFECYCLE_HANDLERS = {
 
 /** 不依赖打开作品、在生命周期队列空闲后直接执行的应用级请求。 */
 const APP_HANDLERS = {
+  ...templateAppHandlers,
   ...builtinProviderHandlers,
   ...settingsAppHandlers,
   ...speechAppHandlers,
@@ -36,6 +38,7 @@ const APP_HANDLERS = {
 
 /** 作用于当前打开作品的请求；作品需重新打开时一律拒绝（取消拍摄除外）。 */
 const WORK_HANDLERS = {
+  ...templateWorkHandlers,
   ...workRequestHandlers,
   ...mediaWorkHandlers,
   ...speechWorkHandlers,

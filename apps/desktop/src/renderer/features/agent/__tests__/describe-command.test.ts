@@ -119,6 +119,14 @@ const examples: [ProposedCommand, string][] = [
     '把成片风格改为暗黑流光',
   ],
   [
+    {
+      type: 'apply_style_kit',
+      styleKitId: 'style_deep_space',
+      visualTheme: WORK_VISUAL_THEME_PRESETS[0].theme,
+    },
+    '把整片风格切换为「深空流光」',
+  ],
+  [
     { type: 'add_take', clipId, take: { ...take, payload: { ...take.payload, words: [] } } },
     '给「海边日落」做一个新版本',
   ],
@@ -201,6 +209,23 @@ it('覆盖导演可提交的每一种命令', () => {
   expect(examples.map(([cmd]) => cmd.type).sort()).toEqual(
     ProposedCommandSchema.options.map((schema) => schema.shape.type.value).sort(),
   );
+});
+
+it('换肤说明列出可选修改，未命名的个人风格不泄露内部标识', () => {
+  const cmd = {
+    type: 'apply_style_kit',
+    styleKitId: 'user_private-kit',
+    visualTheme: WORK_VISUAL_THEME_PRESETS[0].theme,
+    preferredTransition: { type: 'fade', durationTicks: 12000 },
+    skipLockedTransitions: true,
+    audioMix: { duckingEnabled: true, duckingGainDb: -10 },
+  } as const;
+  expect(describeCommand(cmd)).toEqual({
+    group: '成片风格',
+    text: '切换整片风格',
+    detail: '更新未定稿转场，调整人声闪避',
+  });
+  expect(describeCommand({ ...cmd, styleKitName: '夜航' }).text).toBe('把整片风格切换为「夜航」');
 });
 
 it.each(examples)('转译为 %s 对应的人话', (command, text) => {

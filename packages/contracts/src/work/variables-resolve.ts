@@ -15,7 +15,8 @@ import {
 import {
   isContainerTemplateId,
   isOverlayTemplateId,
-  type SceneTemplateId,
+  isStageTemplateId,
+  type TemplateId,
 } from '../templates/scene-template-meta.js';
 import type { ClipPayload, CustomScene } from './payload.js';
 
@@ -32,7 +33,7 @@ function* variableFields(
 }
 
 type ReferencePayload =
-  | { kind: 'custom_scene'; templateId?: SceneTemplateId | undefined; props: unknown }
+  | { kind: 'custom_scene'; templateId?: TemplateId | undefined; props: unknown }
   | { kind: 'primitive_scene'; objects: readonly { id: string }[] }
   | { kind: Exclude<ClipPayload['kind'], 'custom_scene' | 'primitive_scene'> };
 
@@ -101,23 +102,17 @@ type Props = CustomScene['props'];
 
 /** 只对有绑定的模板重跑原完整契约，保留旧作品已有的默认值和兼容行为。 */
 export function resolveTemplateProps(
-  templateId: SceneTemplateId | undefined,
+  templateId: TemplateId | undefined,
   props: Props,
   variables: readonly WorkVariable[] | undefined,
 ): Props {
   // 旧手写画面可自由使用 $var 键。只有新提案限制该键，读取和准备旧作品时原样传递。
   if (!templateId || !hasVariableReference(props)) return props;
   const result = resolveVariableFields(props, variables, 'props', (path, value) => {
-    if (DISALLOWED_BINDING_PATH.test(path)) {
+    if (path === 'props' || DISALLOWED_BINDING_PATH.test(path)) {
       throw new Error(path + ' 不是可绑定的文字或数值字段');
     }
-    if (
-      !isOverlayTemplateId(templateId) &&
-      !isContainerTemplateId(templateId) &&
-      !isPrincipleTemplateId(templateId)
-    ) {
-      checkStageFieldBinding(templateId, path, value);
-    }
+    if (isStageTemplateId(templateId)) checkStageFieldBinding(templateId, path, value);
   });
   if (isOverlayTemplateId(templateId) || isPrincipleTemplateId(templateId)) {
     const parsed = isOverlayTemplateId(templateId)

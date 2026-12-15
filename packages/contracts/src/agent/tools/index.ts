@@ -46,6 +46,7 @@ import {
 } from './shared.js';
 
 export { BuiltinDirectorToolSchemas, type BuiltinDirectorToolName } from './builtin.js';
+export { TemplateToolSchemas } from './templates.js';
 
 export {
   AssetInventory,
@@ -169,7 +170,7 @@ export const VideoToolSchemas = {
       code: z.string().min(1),
       props: z
         .record(z.string(), z.json())
-        .refine((p) => !hasVariableReference(p), '只有内置模板的 props 可以引用作品变量')
+        .refine((p) => !hasVariableReference(p), '只有模板画面的 props 可以引用作品变量')
         .default({}),
       ...proposalOptions,
     }),

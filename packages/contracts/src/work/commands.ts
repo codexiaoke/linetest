@@ -3,6 +3,7 @@ import { PronunciationRuleSchema } from '../media/speech.js';
 import { haveUniqueIds, IdSchema, StagingScenePathSchema } from '../shared/fields.js';
 import { AspectRatioSchema, TickRangeSchema, TickSchema } from '../shared/time.js';
 import { hasVariableReference, WorkVariableSchema } from '../shared/variables-schema.js';
+import { ApplyStyleKitCommandSchema } from '../templates/style-kit-command.js';
 import { EffectSpecSchema, TransformSchema, TransitionSpecSchema } from './composition.js';
 import { CustomSceneSchema, MediaPayloadSchema, NarrationPayloadSchema } from './payload.js';
 import { AssetRecordSchema, ProvenanceSpecSchema } from './provenance.js';
@@ -57,6 +58,7 @@ const otherEdits = [
   z.strictObject({ type: z.literal('remove_cut'), cutId: IdSchema }),
   /** 切换作品成片视觉主题（色板、字体与底板纹理），与工作台软件界面主题严格隔离。 */
   z.strictObject({ type: z.literal('set_visual_theme'), visualTheme: WorkVisualThemeSchema }),
+  ApplyStyleKitCommandSchema,
   z.strictObject({ type: z.literal('switch_take'), ...takeTarget }),
   z.strictObject({ type: z.literal('remove_take'), ...takeTarget }),
   z.strictObject({
@@ -127,7 +129,7 @@ export const ProposedCommandSchema = z
         !payload.templateId &&
         hasVariableReference(payload.props),
     );
-  }, '只有内置模板的 props 可以引用作品变量')
+  }, '只有模板画面的 props 可以引用作品变量')
   .refine(
     (cmd) =>
       cmd.type !== 'add_clip' ||

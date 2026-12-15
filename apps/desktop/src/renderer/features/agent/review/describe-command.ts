@@ -87,6 +87,7 @@ const COMMAND_HANDLERS: CommandHandlerMap = {
   remove_track: describeTrackCommand,
   set_aspect_ratio: describeWorkMetaCommand,
   set_visual_theme: describeWorkMetaCommand,
+  apply_style_kit: describeWorkMetaCommand,
   set_track_audio: describeWorkMetaCommand,
   set_audio_mix: describeWorkMetaCommand,
   set_pronunciation_dict: describeWorkMetaCommand,

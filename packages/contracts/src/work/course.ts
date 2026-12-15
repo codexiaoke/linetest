@@ -15,9 +15,12 @@ import {
   TickSchema,
 } from '../shared/time.js';
 import { WorkVisualThemeSchema } from './work.js';
+import { TemplateIdSchema } from '../templates/scene-template-meta.js';
 
 /** 新建或同步课节时可继承的成片风格；音乐与片头片尾以课程内相对路径引用。 */
 export const CourseStyleTemplateSchema = z.strictObject({
+  /** 旧课程只有实际主题，不反推风格包标识。 */
+  styleKitId: TemplateIdSchema.optional(),
   visualTheme: WorkVisualThemeSchema,
   aspectRatio: AspectRatioSchema,
   fps: RationalFpsSchema,

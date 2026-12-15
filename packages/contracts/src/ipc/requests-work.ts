@@ -4,6 +4,7 @@ import { BgmPresetIdSchema } from '../media/speech.js';
 import { IdSchema, SafeRelativeDirSchema } from '../shared/fields.js';
 import { AspectRatioSchema, FrameIndexSchema, TickSchema } from '../shared/time.js';
 import { SceneTemplateIdSchema, SfxPresetIdSchema } from '../templates/director-packs.js';
+import { TemplateIdSchema } from '../templates/scene-template-meta.js';
 import { CourseStyleTemplateSchema } from '../work/course.js';
 import { ProjectCoverKindSchema } from './snapshot.js';
 
@@ -33,6 +34,8 @@ export const WORK_AND_MEDIA_REQUESTS = [
   }),
   z.strictObject({
     type: z.literal('create_work'),
+    blueprintId: TemplateIdSchema.optional(),
+    styleKitId: TemplateIdSchema.optional(),
     directory: IdSchema.optional(),
     useDefaultLibrary: z.boolean().optional(),
     title: IdSchema,

@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { PRINCIPLE_TEMPLATE_IDS } from './principle-templates.js';
 
+/** 作品与目录共用安全标识，不依赖目录加载，也不允许把路径插入源码头。 */
+export const TemplateIdSchema = z.string().regex(/^[a-z0-9][a-z0-9_-]{1,63}$/);
+export type TemplateId = z.infer<typeof TemplateIdSchema>;
+
 /** 内置舞台类（Three.js / Canvas 2D）模板标识列表。 */
 export const STAGE_TEMPLATE_IDS = [
   'three_hero_stage',
@@ -11,6 +15,11 @@ export const STAGE_TEMPLATE_IDS = [
   'canvas_metric_hero',
   'canvas_flow_pipeline',
 ] as const;
+
+/** 只有已登记的舞台模板才使用旧版舞台字段白名单。 */
+export function isStageTemplateId(id: string): id is (typeof STAGE_TEMPLATE_IDS)[number] {
+  return (STAGE_TEMPLATE_IDS as readonly string[]).includes(id);
+}
 
 /** 新闻与产品包装均通过导演模板入口物化，不依赖元素库目录。 */
 export const NEWS_PRODUCT_OVERLAY_IDS = [
@@ -101,22 +110,22 @@ export const SCENE_TEMPLATE_RUNTIME_VERSION = 4;
 
 /** 物化模板源码首行机器可读版本标记的解析结果。 */
 export interface ParsedSceneTemplateHeader {
-  readonly templateId: string;
+  readonly templateId: TemplateId;
   readonly runtimeVersion: number;
 }
 
 const SCENE_TEMPLATE_HEADER_LINE_RE =
-  /^\uFEFF?\s*\/\/\s*@linetest-template\s+([a-z0-9_]+)@([1-9]\d*)\s*$/;
+  /^\uFEFF?\s*\/\/\s*@linetest-template\s+([a-z0-9_-]+)@([1-9]\d*)\s*$/;
 
 /** 生成写入物化模板源码首行的机器可读版本标记注释。 */
 export function formatSceneTemplateHeader(
-  templateId: SceneTemplateId,
+  templateId: TemplateId,
   runtimeVersion: number = SCENE_TEMPLATE_RUNTIME_VERSION,
 ): string {
   if (!Number.isSafeInteger(runtimeVersion) || runtimeVersion < 1) {
     throw new Error(`模板运行时版本号必须为正整数，实际收到：${String(runtimeVersion)}`);
   }
-  return `// @linetest-template ${templateId}@${runtimeVersion}`;
+  return `// @linetest-template ${TemplateIdSchema.parse(templateId)}@${runtimeVersion}`;
 }
 
 /**
@@ -130,7 +139,7 @@ export function parseSceneTemplateHeader(source: string): ParsedSceneTemplateHea
   if (!match) return null;
   const templateId = match[1];
   const versionRaw = match[2];
-  if (!templateId || !versionRaw) return null;
+  if (!templateId || !TemplateIdSchema.safeParse(templateId).success || !versionRaw) return null;
   const runtimeVersion = Number.parseInt(versionRaw, 10);
   if (!Number.isSafeInteger(runtimeVersion) || runtimeVersion < 1) return null;
   return { templateId, runtimeVersion };

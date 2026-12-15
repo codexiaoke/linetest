@@ -8,6 +8,7 @@ import { unavailableFrames } from '../../infra/ports.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { assertWorkStillOpen } from '../voice-align.js';
 import { switchWork } from '../work-lifecycle.js';
+import { unavailableTemplates } from './template-handlers.js';
 
 type CreateWorkReq = Extract<HostRequest, { type: 'create_work' }>;
 type OpenWorkReq = Extract<HostRequest, { type: 'open_work' }>;
@@ -73,7 +74,10 @@ function handleCardOrPlanReview(current: OpenWork, req: ReviewPlanReq | ReviewCa
 }
 
 export const workLifecycleHandlers = {
-  create_work: (ctx: WorkbenchHostContext, req: CreateWorkReq) => switchWork(ctx, req),
+  create_work: (ctx: WorkbenchHostContext, req: CreateWorkReq) => {
+    if (req.blueprintId || req.styleKitId) unavailableTemplates();
+    return switchWork(ctx, req);
+  },
   open_work: (ctx: WorkbenchHostContext, req: OpenWorkReq) => switchWork(ctx, req),
   close_work: (ctx: WorkbenchHostContext, req: CloseWorkReq) => switchWork(ctx, req),
   open_course_episode: (ctx: WorkbenchHostContext, req: OpenEpisodeReq) => switchWork(ctx, req),

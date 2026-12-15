@@ -2,13 +2,17 @@ import { z } from 'zod';
 import { IdSchema, StagingScenePathSchema } from '../../shared/fields.js';
 import { TickSchema } from '../../shared/time.js';
 import { hasVariableReference } from '../../shared/variables-schema.js';
-import { SceneTemplateIdSchema, type SceneTemplateId } from '../../templates/director-packs.js';
 import { ContainerTemplateSchemas } from '../../templates/overlay-templates.js';
 import {
   isPrincipleTemplateId,
   validatePrincipleTemplateProps,
 } from '../../templates/principle-templates.js';
-import { isContainerTemplateId } from '../../templates/scene-template-meta.js';
+import {
+  isContainerTemplateId,
+  SceneTemplateIdSchema,
+  TemplateIdSchema,
+  type TemplateId,
+} from '../../templates/scene-template-meta.js';
 import { AnchorSpecSchema, PrimitiveSceneSchema } from '../../work/scene.js';
 import {
   customSceneSourcePath,
@@ -26,7 +30,7 @@ interface TemplateTargetFields {
   trackId?: string | undefined;
   clipTitle?: string | undefined;
   durationTicks?: number | undefined;
-  templateId: SceneTemplateId;
+  templateId: TemplateId;
   props?: Record<string, unknown> | undefined;
 }
 
@@ -117,7 +121,7 @@ export const SceneBranches = {
     input: z
       .strictObject({
         summary: IdSchema,
-        templateId: SceneTemplateIdSchema,
+        templateId: TemplateIdSchema,
         media: z
           .array(z.strictObject({ clipId: IdSchema }))
           .min(1)

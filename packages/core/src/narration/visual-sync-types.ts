@@ -1,7 +1,7 @@
 import {
   TICKS_PER_SECOND,
   type ProposedCommand,
-  type SceneTemplateId,
+  type TemplateId,
   type TickRange,
 } from '@linetest/contracts';
 import type { AudioFollowEdit } from './narration-follow-audio.js';
@@ -38,8 +38,8 @@ export interface BeatsNeedRealignDetail {
   title: string;
   /** 所属轨道 ID。 */
   trackId: string;
-  /** 内置模板标识（手写自定义画面或旧作品无标记时省略）。 */
-  templateId?: SceneTemplateId;
+  /** 保留原画件标识，手写画面和无标记旧作品省略。 */
+  templateId?: TemplateId;
   /** 同步后在时间轴上的起始秒数（保留 2 位小数）。 */
   startSeconds: number;
   /** 同步后在时间轴上的结束秒数（保留 2 位小数）。 */

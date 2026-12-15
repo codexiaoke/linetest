@@ -356,7 +356,7 @@ it('舞台模板提案校验模板标识、片段起点及暂存路径', () => {
     clipTitle: '  开场舞台  ',
   };
   expect(input.parse(request)).toEqual({ ...request, clipTitle: '开场舞台' });
-  for (const invalid of [{ templateId: 'unknown' }, { startTick: -1 }, { clipTitle: ' ' }])
+  for (const invalid of [{ templateId: '../unknown' }, { startTick: -1 }, { clipTitle: ' ' }])
     expect(input.safeParse({ ...request, ...invalid }).success).toBe(false);
   const result = { card, stagingPath: 'scenes/.staging/intro.ts' };
   expect(output.parse(result)).toMatchObject(result);

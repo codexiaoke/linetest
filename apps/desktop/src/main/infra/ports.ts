@@ -103,7 +103,7 @@ function createEmptyWork(title: string, aspectRatio: AspectRatio): WorkDocument 
   });
 }
 
-/** 正式作品内核适配器，接入完整的语义锚点解析、25 条命令、修改卡调参与定稿锁核验。 */
+/** 正式作品内核适配器，接入语义锚点解析、领域命令、修改卡调参与定稿锁核验。 */
 export const coreDomain: WorkDomainPort = {
   create: createEmptyWork,
   resolve: resolveTimeline,
@@ -156,22 +156,28 @@ function moveBasicClip(
 function applyBasicCommand(next: ProjectedWork, cmd: WorkCommand) {
   const clips = next.tracks.flatMap((t) => t.clips);
   const clip = 'clipId' in cmd ? clips.find((c) => c.id === cmd.clipId) : undefined;
-  const track = 'trackId' in cmd ? next.tracks.find((t) => t.id === cmd.trackId) : undefined;
+  const targetTrack = (id: string) => next.tracks.find((track) => track.id === id);
   const requireClip = () => {
     if (!clip) throw new Error('片段不存在');
     return clip;
   };
   switch (cmd.type) {
+    case 'apply_style_kit':
+      // 换肤会间接影响字幕和混音，测试适配器也必须走内核的定稿检查。
+      Object.assign(next, executeProjectedCommand(next, cmd));
+      return;
     case 'set_visual_theme':
       next.visualTheme = cmd.visualTheme;
       return;
     case 'set_aspect_ratio':
       next.aspectRatio = cmd.aspectRatio;
       return;
-    case 'add_clip':
+    case 'add_clip': {
+      const track = targetTrack(cmd.trackId);
       if (!track) throw new Error('轨道不存在');
       track.clips.push(cmd.clip);
       return;
+    }
     case 'add_take':
       requireClip().takes.push(cmd.take);
       return;
@@ -185,7 +191,7 @@ function applyBasicCommand(next: ProjectedWork, cmd: WorkCommand) {
       next.transitions.push(cmd.transition);
       return;
     case 'move_clip':
-      moveBasicClip(next, requireClip(), track, cmd.startTick);
+      moveBasicClip(next, requireClip(), targetTrack(cmd.trackId), cmd.startTick);
       return;
     case 'trim_clip':
       requireClip().range = cmd.range;
@@ -251,6 +257,9 @@ export const basicDomain: WorkDomainPort = {
   apply: applyBasic,
   propose(work, input) {
     const proposal = EditProposalSchema.parse(input);
+    if (proposal.commands.some((cmd) => cmd.type === 'apply_style_kit')) {
+      return coreDomain.propose(work, proposal);
+    }
     const blocked = proposal.commands.some((cmd) => touchesLock(work, cmd));
     if (!blocked) applyBasic(work, proposal.commands);
     return ModificationCardSchema.parse({

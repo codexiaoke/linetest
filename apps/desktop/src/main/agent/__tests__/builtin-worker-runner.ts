@@ -4,6 +4,10 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { join } from 'node:path';
 import { app, session } from 'electron';
 import { BuiltinWorkerHost, type WorkerState } from '../builtin/worker-host.js';
+import { SessionLog, WorkRepository } from '../../domains/work/index.js';
+import { coreDomain } from '../../infra/ports.js';
+import { BuiltinDirectorHost } from '../builtin/engine/index.js';
+import { DirectorSkillsLoader } from '../session/skills-loader.js';
 import { readBuiltinCatalog } from '../builtin/builtin-provider-catalog.js';
 
 const key = 'sk-synthetic-worker-key';
@@ -12,16 +16,69 @@ const entryPath = join(directory, 'worker-entry.mjs');
 const options = { entryPath, testMode: true };
 const probe = { provider: 'deepseek', model: 'deepseek-v4-pro', apiKey: key };
 const requests: IncomingMessage[] = [];
+const payloads: string[] = [];
+const reference = 'aW1hZ2UtcmVmZXJlbmNl';
+const frame = 'ZnJhbWUtcmVzdWx0';
 const partition = 'linetest-builtin-director';
 
 function event(data: object, name?: string) {
   return (name ? 'event: ' + name + '\n' : '') + 'data: ' + JSON.stringify(data) + '\n\n';
 }
 
+async function modelReply(req: IncomingMessage, res: ServerResponse) {
+  let body = '';
+  req.setEncoding('utf8');
+  for await (const chunk of req) body += chunk;
+  payloads.push(body);
+  const path = req.url ?? '';
+  if (path.endsWith('/models')) {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    return res.end(
+      JSON.stringify(
+        path.includes('/google/')
+          ? { models: [{ name: 'models/test' }] }
+          : { data: [{ id: 'test' }] },
+      ),
+    );
+  }
+  if (path.includes('/retry/') && body.includes('"model":"primary"')) {
+    res.writeHead(429, { 'retry-after': '0', 'content-type': 'application/json' });
+    return res.end(JSON.stringify({ error: { message: '限流 ' + key } }));
+  }
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  const send = (delta: object, finish_reason: string | null) =>
+    res.write(event({ choices: [{ index: 0, delta, finish_reason }] }));
+  if (
+    (path.includes('/engine/') && payloads.length === 1) ||
+    (path.includes('/tools/') && !body.includes('回执')) ||
+    path.includes('/breaker/')
+  ) {
+    send({ reasoning_content: '检查画面' }, null);
+    send(
+      {
+        tool_calls: [
+          {
+            index: 0,
+            id: 'call-' + payloads.length,
+            type: 'function',
+            function: { name: 'preview', arguments: '{"mode":"frames","frameIndices":[0]}' },
+          },
+        ],
+      },
+      'tool_calls',
+    );
+  } else {
+    send({ content: '完成 ' + key.slice(0, 8) }, null);
+    send({ content: key.slice(8) }, path.includes('/length/') ? 'length' : 'stop');
+  }
+  res.end('data: [DONE]\n\n');
+}
+
 // 只提供各 API 的最小结束事件，认证、请求格式和流解析交由真实厂商实现。
 function mock(req: IncomingMessage, res: ServerResponse) {
   requests.push(req);
   const path = req.url ?? '';
+  if (path.startsWith('/turn/')) return void modelReply(req, res);
   if (path.includes('/hang/')) return;
   if (path.includes('/redirect/')) {
     res.writeHead(307, { location: '/unexpected' });
@@ -172,6 +229,223 @@ async function checkIsolation(baseUrl: string) {
   }
 }
 
+function turn(baseUrl: string, turnId: string) {
+  const config = {
+    provider: 'openai_compatible',
+    apiKey: key,
+    model: 'primary',
+    baseUrl: baseUrl + '/turn/' + turnId,
+    customModel: { supportsImages: true, reasoning: true, contextWindow: 16000 },
+    compat: { reasoningContentField: true },
+  };
+  const images = [{ type: 'image' as const, data: reference, mimeType: 'image/png' }];
+  return {
+    turnId,
+    conversationId: 'conversation',
+    systemPrompt: '导演',
+    config,
+    transcript: [],
+    tools: [
+      {
+        name: 'preview',
+        description: '抽帧',
+        parameters: { type: 'object', properties: { mode: { type: 'string' } } },
+      },
+    ],
+    userMessage: { text: '检查', images },
+  };
+}
+
+async function checkLoop(host: BuiltinWorkerHost, baseUrl: string) {
+  const request = turn(baseUrl, 'tools');
+  const { config } = request;
+  const events: string[] = [];
+  const unsubscribe = host.subscribeTurnEvents((e) => {
+    events.push(JSON.stringify(e));
+  });
+  for (const apiFormat of [
+    'openai-completions',
+    'google-generative-ai',
+    'anthropic-messages',
+  ] as const) {
+    const models = await host.fetchModels({
+      ...config,
+      apiFormat,
+      baseUrl:
+        baseUrl +
+        (apiFormat === 'google-generative-ai' ? '/turn/google/' : '/turn/list/') +
+        apiFormat,
+    });
+    assert.deepEqual(models.models, ['test']);
+  }
+  const vision = await host.visionAnalyze({
+    visionConfig: { ...config, baseUrl: baseUrl + '/turn/vision' },
+    images: request.userMessage.images,
+    prompt: '检查构图',
+  });
+  assert(vision.report.includes('完成') && !vision.report.includes(key));
+  payloads.length = 0;
+  let listen: () => void = () => {};
+  const received = new Promise<string>((resolve) => {
+    listen = host.subscribeTurnEvents((e) => {
+      if (e.type === 'tool_call') resolve(e.callId);
+    });
+  });
+  const pending = host.startTurn(request);
+  const callId = await Promise.race([
+    received,
+    pending.then((result) => {
+      throw new Error('工具没有执行 ' + JSON.stringify(result));
+    }),
+  ]);
+  await host.steerTurn(request.turnId, '补充要求');
+  await host.sendToolResult({
+    turnId: request.turnId,
+    callId,
+    isError: false,
+    content: [
+      { type: 'text', text: '回执' },
+      { type: 'image', mimeType: 'image/png', data: frame },
+    ],
+  });
+  const result = await pending;
+  listen();
+  assert.equal(result.stopReason, 'stop');
+  assert.equal(payloads.length, 2);
+  assert(payloads[0]?.includes(reference) && payloads[0]?.includes('抽帧'));
+  assert(!payloads[1]?.includes(reference) && payloads[1]?.includes('历史图片引用'));
+  assert(payloads[1]?.includes('补充要求') && payloads[1]?.includes('reasoning_content'));
+  assert(
+    events.some((s) => s.includes('steer_drained')) &&
+      events.some((s) => s.includes('usage_update')),
+  );
+  assert(!events.join('').includes(reference) && !events.join('').includes(frame));
+  assert(!events.join('').includes(key));
+  const compact = await host.compactTurn({
+    turnId: 'compact',
+    transcript: result.finalTranscript,
+    contextWindow: 16000,
+  });
+  assert(compact.summary.includes('<video-production-summary>'));
+  const replay = await host.startTurn({
+    ...turn(baseUrl, 'resume'),
+    transcript: compact.transcript,
+  });
+  assert.equal(replay.stopReason, 'stop');
+  assert(!payloads.at(-1)?.includes(frame));
+  unsubscribe();
+}
+
+async function checkScheduling(host: BuiltinWorkerHost, baseUrl: string) {
+  const events: string[] = [];
+  const unsubscribe = host.subscribeTurnEvents((e) => {
+    events.push(JSON.stringify(e));
+    if (e.type !== 'tool_call') return;
+    if (e.turnId === 'tools') void host.cancelTurn(e.turnId);
+    else
+      void host.sendToolResult({
+        turnId: e.turnId,
+        callId: e.callId,
+        content: [{ type: 'text', text: '调用失败' }],
+        isError: true,
+      });
+  });
+  const cancelled = await host.startTurn(turn(baseUrl, 'tools'));
+  assert.equal(cancelled.stopReason, 'aborted');
+  payloads.length = 0;
+  const truncated = await host.startTurn(turn(baseUrl, 'length'));
+  assert.equal(truncated.stopReason, 'length');
+  assert.equal(payloads.length, 3);
+  payloads.length = 0;
+  await host.startTurn(turn(baseUrl, 'breaker'));
+  assert.equal(payloads.length, 4);
+  assert(payloads[3]?.includes('熔断'));
+  assert.equal(
+    events.filter((s) => s.includes('"type":"tool_call"') && s.includes('breaker')).length,
+    3,
+  );
+  payloads.length = 0;
+  const retry = turn(baseUrl, 'retry');
+  const final = await host.startTurn({
+    ...retry,
+    config: { ...retry.config, fallbackModelId: 'backup' },
+  });
+  assert.equal(final.stopReason, 'stop');
+  assert.equal(final.usage.modelId, 'backup');
+  assert.equal(payloads.length, 5);
+  assert.equal(events.filter((s) => s.includes('后重试')).length, 3);
+  assert(events.some((s) => s.includes('备用模型')));
+  assert(!events.join('').includes(key));
+  unsubscribe();
+}
+
+// 使用真实宿主、隔离 SQLite、端口和 Pi 往返，只有模型与画布抽帧由合成夹具提供。
+async function checkEngine(baseUrl: string) {
+  const root = join(process.cwd(), 'engine');
+  const repo = WorkRepository.create(root, coreDomain.create('引擎测试', '16:9'));
+  const log = new SessionLog(repo.index, () => {});
+  const id = log.createConversation();
+  let calls = 0;
+  const director = new BuiltinDirectorHost(
+    {
+      workDirectory: root,
+      log,
+      skills: new DirectorSkillsLoader({ builtinDir: root }),
+      getActiveConversationId: () => log.state.activeConversationId,
+      getPermissionMode: () => 'full_access',
+      isDisclosureAccepted: () => true,
+      getWebResearchConfig: () => ({ enabled: false }),
+      getWorkStateDigest: () => '主画面',
+      readTranscript: (conversation) => repo.index.getAgentTranscript(conversation),
+      saveTranscript: (record) => repo.index.saveAgentTranscript(record),
+      deleteTranscript: (conversation) => repo.index.deleteAgentTranscript(conversation),
+      resolveTurnReferences: () => ({ references: [], text: '' }),
+      listPluginTools: () => [],
+      executeVideoTool: async (name, _input, _signal, conversation) => {
+        assert.equal(name, 'preview');
+        assert.equal(conversation, id);
+        calls++;
+        return {
+          frames: [
+            {
+              frameIndex: 0,
+              image: { mimeType: 'image/png', data: frame },
+              issues: [{ kind: 'overlap', message: '重叠', elementIds: ['a', 'b'] }],
+            },
+          ],
+        };
+      },
+    },
+    {
+      builtinDirector: {
+        provider: 'openai_compatible',
+        apiKey: key,
+        model: 'primary',
+        baseUrl: baseUrl + '/turn/engine',
+        supportsImages: true,
+      },
+      createWorker: (onStateChange) => new BuiltinWorkerHost({ entryPath, onStateChange }),
+    },
+  );
+  try {
+    payloads.length = 0;
+    await director.prompt('抽帧检查画面');
+    assert.equal(calls, 1);
+    assert.equal(payloads.length, 2);
+    assert(payloads[1]?.includes('修复明确') && payloads[1]?.includes(frame));
+    await director.prompt('继续');
+    assert(payloads[2]?.includes('历史图片引用') && !payloads[2]?.includes(frame));
+    const history = JSON.stringify(repo.index.getAgentTranscript(id));
+    assert(history.includes('抽帧检查画面') && history.includes('继续'));
+    assert(!history.includes(frame) && !history.includes(key));
+    assert(!JSON.stringify(log.state).includes(key));
+    assert.equal(log.state.prompting, false);
+  } finally {
+    await director.close();
+    repo.close();
+  }
+}
+
 const server = createServer(mock);
 async function run() {
   assert.equal(process.env.OPENAI_API_KEY, 'synthetic-host-secret');
@@ -185,8 +459,11 @@ async function run() {
     await host.start();
     await checkCatalog(host, baseUrl);
     await checkNetwork(host, baseUrl);
+    await checkLoop(host, baseUrl);
+    await checkScheduling(host, baseUrl);
     await host.dispose();
     await checkIsolation(baseUrl);
+    await checkEngine(baseUrl);
   } finally {
     await host.dispose();
     server.closeAllConnections();

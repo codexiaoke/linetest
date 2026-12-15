@@ -1,0 +1,219 @@
+import {
+  ToolDispatcher,
+  type DirectorWorkPort,
+  type DirectorPromptOptions,
+} from '../../runtime/index.js';
+import type { BuiltinWorkerHost } from '../worker-host.js';
+import type { WorkerTurnEvent } from '../worker-protocol.js';
+import type { ContextManager } from './context-manager.js';
+import type { ProviderRegistry } from './provider-registry.js';
+import type { Redactor } from './redaction.js';
+import { VisionHelper } from './vision-helper.js';
+
+export type DirectorWorker = Pick<
+  BuiltinWorkerHost,
+  | 'start'
+  | 'dispose'
+  | 'startTurn'
+  | 'cancelTurn'
+  | 'steerTurn'
+  | 'compactTurn'
+  | 'visionAnalyze'
+  | 'sendToolResult'
+  | 'subscribeTurnEvents'
+>;
+export interface Connection {
+  worker: DirectorWorker;
+  version: string;
+}
+interface Session {
+  work: DirectorWorkPort;
+  conversationId: string;
+  registry: ProviderRegistry;
+  context: ContextManager;
+  redact: Redactor;
+}
+type ToolEvent = Extract<WorkerTurnEvent, { type: 'tool_call' }>;
+
+/** 每轮捕获启动时的对话与路由。事件和异步工具回执绝不能查询当前选中的对话。 */
+export class DirectorTurn {
+  private readonly controller = new AbortController();
+  private queued = 0;
+  private running = false;
+  private failure?: Error;
+  private readonly turnId: string;
+  private readonly dispatcher: ToolDispatcher;
+  private readonly vision: VisionHelper;
+  private readonly id;
+  private readonly log;
+  private readonly route;
+  constructor(
+    private readonly session: Session,
+    private readonly connection: Connection,
+    turnId: string,
+  ) {
+    const { work, conversationId, registry, redact, context } = session;
+    this.id = conversationId;
+    this.log = work.log;
+    this.turnId = turnId;
+    this.route = { main: registry.main, vision: registry.vision };
+    this.vision = new VisionHelper(connection.worker, this.route, turnId, redact.text);
+    const withoutImages = this.vision.withoutImages;
+    this.dispatcher = new ToolDispatcher(work, conversationId, redact.text, {
+      tools: context.tools,
+      ...(withoutImages && { withoutImages }),
+    });
+  }
+
+  async run(
+    input: ReturnType<ContextManager['prepare']>,
+    transcript: Parameters<ContextManager['save']>[2],
+  ) {
+    const { context } = this.session;
+    const { worker, version } = this.connection;
+    const turnId = this.turnId;
+    const unsubscribe = worker.subscribeTurnEvents((event) => {
+      if (event.turnId !== turnId) return;
+      try {
+        this.receive(event);
+      } catch {
+        this.fail();
+      }
+    });
+    try {
+      const userMessage = await this.vision.userMessage(input.text, input.images);
+      this.controller.signal.throwIfAborted();
+      const result = await worker.startTurn({
+        turnId,
+        conversationId: this.id,
+        config: this.route.main.config,
+        systemPrompt: context.systemPrompt,
+        tools: this.dispatcher.tools,
+        transcript,
+        userMessage,
+        maxAutoFixRounds: 2,
+      });
+      if (this.failure) throw this.failure;
+      if (result.turnId !== turnId) throw new Error('导演回合响应不匹配');
+      context.save(this.id, version, result.finalTranscript);
+      this.usage(result.usage);
+      if (result.stopReason === 'error')
+        throw new Error('模型响应失败，请检查网络、模型或账号配置。');
+      if (result.stopReason === 'length') this.status('模型输出仍被截断，已达自动续写上限。');
+      if (result.stopReason === 'aborted' || this.controller.signal.aborted) return 'interrupted';
+      input.commit();
+      return 'completed';
+    } catch (error) {
+      if (this.failure) throw this.failure;
+      if (this.controller.signal.aborted) return 'interrupted';
+      throw error;
+    } finally {
+      this.running = false;
+      unsubscribe();
+      this.controller.abort();
+      if (this.queued) this.count(0);
+    }
+  }
+
+  private status(text: string) {
+    this.log.addToConversation(this.id, 'system', {
+      kind: 'text',
+      text: this.session.redact.text(text),
+    });
+  }
+  private usage(usage: Extract<WorkerTurnEvent, { type: 'usage_update' }>['usage']) {
+    this.log.setUsage({ ...usage, providerId: this.route.main.providerId }, this.id);
+  }
+  private receive(event: WorkerTurnEvent) {
+    switch (event.type) {
+      case 'turn_started':
+        this.running = true;
+        break;
+      case 'stream_event':
+        if (event.event === 'status') this.status(event.delta);
+        else if (event.event !== 'done')
+          this.log.appendChunk(
+            this.id,
+            event.event === 'thinking' ? 'thought' : 'text',
+            event.delta,
+            this.session.redact.text,
+          );
+        break;
+      case 'transcript_snapshot':
+        this.session.context.save(this.id, this.connection.version, event.transcript);
+        break;
+      case 'usage_update':
+        this.usage(event.usage);
+        break;
+      case 'steer_drained':
+        this.count(Math.max(0, this.queued - event.count));
+        break;
+      case 'tool_call':
+        void this.tool(event).catch(() => this.fail());
+        break;
+    }
+  }
+  private async tool(call: ToolEvent) {
+    const signal = this.controller.signal;
+    if (signal.aborted) return;
+    const { redact } = this.session;
+    const toolCallId = redact.text(call.callId);
+    this.log.upsertConversationToolCall(this.id, {
+      toolCallId,
+      title: redact.text(call.name),
+      name: redact.text(call.name),
+      status: 'in_progress',
+      inputText: JSON.stringify(redact.tree(call.args)),
+    });
+    const receipt = await this.dispatcher.dispatch(
+      { ...call, args: redact.tree(call.args) },
+      signal,
+    );
+    if (signal.aborted) return;
+    const content = await this.vision.result(call.name, receipt.content);
+    if (signal.aborted) return;
+    const outputText = content.flatMap((c) => (c.type === 'text' ? [c.text] : [])).join('\n');
+    this.log.upsertConversationToolCall(this.id, {
+      toolCallId,
+      status: receipt.isError ? 'failed' : 'completed',
+      outputText: redact.text(outputText),
+    });
+    await this.connection.worker.sendToolResult({ ...receipt, turnId: call.turnId, content });
+  }
+  private count(value: number) {
+    this.queued = value;
+    this.log.setQueuedSteerCount(value, this.id);
+  }
+  async steer(text: string) {
+    if (!this.running || this.controller.signal.aborted) throw new Error('导演尚未开始生成');
+    this.count(this.queued + 1);
+    try {
+      await this.connection.worker.steerTurn(this.turnId, this.session.redact.text(text));
+    } catch (error) {
+      this.count(Math.max(0, this.queued - 1));
+      throw this.session.redact.error(error);
+    }
+  }
+  private fail() {
+    if (this.controller.signal.aborted) return;
+    this.failure = new Error('导演回执处理失败，请检查作品和连接。');
+    void this.cancel().catch(() => this.connection.worker.dispose());
+  }
+  async cancel() {
+    this.controller.abort();
+    await this.connection.worker.cancelTurn(this.turnId);
+  }
+}
+
+export function beginInput(session: Session, text: string, options: DirectorPromptOptions) {
+  const { work, conversationId, context, redact } = session;
+  const safe = redact.text(text);
+  const input = context.prepare({ text: safe, options, conversationId });
+  const turnId = work.log.beginConversationTurn(
+    conversationId,
+    safe,
+    input.references,
+    input.extra,
+  );
+  return { input, turnId };
+}

@@ -1,0 +1,248 @@
+import { randomUUID } from 'node:crypto';
+import type { PromptReference } from '@linetest/contracts';
+import type {
+  DirectorRuntime,
+  DirectorWorkPort,
+  DirectorPromptOptions,
+} from '../../runtime/index.js';
+import type { BuiltinCatalog } from '../builtin-provider-catalog.js';
+import { BuiltinWorkerHost, type WorkerState } from '../worker-host.js';
+import { ProviderRegistry, type DirectorSettings } from './provider-registry.js';
+import { createRedactor } from './redaction.js';
+import { ContextManager } from './context-manager.js';
+import { beginInput, DirectorTurn, type Connection, type DirectorWorker } from './director-turn.js';
+
+export interface BuiltinDirectorOptions extends DirectorSettings {
+  catalog?: BuiltinCatalog;
+  createWorker?: (onStateChange: (state: WorkerState) => void) => DirectorWorker;
+}
+interface Active {
+  cancelled: boolean;
+  turn?: DirectorTurn;
+}
+type Reply = { text: string; references: PromptReference[] };
+
+/** 每个作品拥有一个按需启动的隔离进程；单条对话同时只允许一个活动回合。 */
+export class BuiltinDirectorHost implements DirectorRuntime {
+  private readonly sessions = new Map<
+    string,
+    { registry: ProviderRegistry; context: ContextManager }
+  >();
+  private readonly active = new Map<string, Active>();
+  private readonly replies = new Map<string, Reply[]>();
+  private readonly redact;
+  private worker: DirectorWorker | undefined;
+  private starting: Promise<Connection> | undefined;
+  private closing?: Promise<void>;
+  private readonly defaults;
+  constructor(
+    private readonly work: DirectorWorkPort,
+    private readonly options: BuiltinDirectorOptions,
+  ) {
+    this.redact = createRedactor(options, (text) => work.redactExtraSecrets?.(text) ?? text);
+    this.defaults = new ProviderRegistry(options, options.catalog);
+  }
+
+  private session(id: string) {
+    const current = this.sessions.get(id);
+    if (current) return current;
+    const registry = new ProviderRegistry(this.options, this.options.catalog);
+    for (const item of this.defaults.configs()) registry.configure(item.id, item.value);
+    const created = { context: new ContextManager(this.work, this.redact), registry };
+    this.sessions.set(id, created);
+    return created;
+  }
+  private selected() {
+    const id = this.work.getActiveConversationId();
+    return id ? this.session(id).registry : this.defaults;
+  }
+  private configs() {
+    const configs = this.selected().configs();
+    const raw = JSON.stringify(configs);
+    if (this.redact.text(raw) !== raw) throw new Error('请从公开模型配置中移除密钥');
+    this.work.log.configure(configs);
+    this.work.onConfigs?.(configs);
+  }
+  private connect() {
+    if (this.closing) throw new Error('导演已关闭');
+    return (this.starting ??= this.start());
+  }
+  private async start(): Promise<Connection> {
+    this.work.log.connect({ status: 'connecting' });
+    const onStateChange = (state: WorkerState) => {
+      if (state !== 'failed' || this.worker !== worker || this.closing) return;
+      this.worker = undefined;
+      this.starting = undefined;
+      this.work.log.connect({
+        status: 'failed',
+        message: '导演进程意外退出，下次发送时将重新连接。',
+      });
+    };
+    const worker =
+      this.options.createWorker?.(onStateChange) ?? new BuiltinWorkerHost({ onStateChange });
+    this.worker = worker;
+    try {
+      const { piAiVersion } = await worker.start();
+      if (this.closing || worker !== this.worker) throw new Error('导演已断开');
+      this.configs();
+      this.work.log.connect({ status: 'ready', agentId: 'builtin', sessionId: randomUUID() });
+      return { worker, version: piAiVersion };
+    } catch {
+      onStateChange('failed');
+      await worker.dispose();
+      throw new Error('内置导演启动失败');
+    }
+  }
+  async warmup() {
+    if (!this.closing) {
+      await this.connect();
+      this.configs();
+    }
+  }
+
+  async prompt(text: string, options: DirectorPromptOptions = {}) {
+    if (this.closing) throw new Error('导演已关闭');
+    if (!this.work.isDisclosureAccepted()) throw new Error('请先确认内置导演的数据发送说明');
+    if (text.trim() === '/compact') return this.compactSession();
+    const id = this.work.getActiveConversationId() ?? this.work.log.createConversation();
+    return this.run(id, text, options);
+  }
+  private async run(id: string, text: string, options: DirectorPromptOptions) {
+    if (this.active.has(id)) throw new Error('请等待本对话的当前回合结束');
+    if (!this.work.isDisclosureAccepted()) throw new Error('请先确认内置导演的数据发送说明');
+    const active: Active = { cancelled: false };
+    this.active.set(id, active);
+    const { log } = this.work;
+    let started = false;
+    let outcome: 'completed' | 'interrupted' | 'failed' = 'failed';
+    try {
+      log.setConversationPrompting(id, true);
+      const connection = await this.connect();
+      if (active.cancelled || this.closing) return;
+      if (this.work.getActiveConversationId() === id) this.configs();
+      const session = {
+        ...this.session(id),
+        work: this.work,
+        conversationId: id,
+        redact: this.redact,
+      };
+      const transcript = session.context.restore(id, connection.version);
+      const { turnId, input } = beginInput(session, text, options);
+      started = true;
+      active.turn = new DirectorTurn(session, connection, turnId);
+      outcome = await active.turn.run(input, transcript);
+    } catch (error) {
+      if (active.cancelled || this.closing) {
+        outcome = 'interrupted';
+        return;
+      }
+      const failure = this.redact.error(error);
+      log.addToConversation(id, 'system', { kind: 'text', text: failure.message });
+      throw failure;
+    } finally {
+      this.active.delete(id);
+      if (log.state.conversations.some((c) => c.id === id)) {
+        if (started) log.finishConversationTurn(id, outcome);
+        log.setConversationPrompting(id, false);
+        this.next(id);
+      }
+    }
+  }
+
+  async steer(text: string) {
+    const id = this.work.getActiveConversationId();
+    const turn = id && this.active.get(id)?.turn;
+    if (!turn || !text.trim()) throw new Error('当前对话没有可插话的回合');
+    if (this.work.hasPendingBlockingClarification?.(id)) throw new Error('请直接回答当前澄清卡');
+    await turn.steer(text);
+  }
+  async cancelPrompt() {
+    const id = this.work.getActiveConversationId();
+    const active = id && this.active.get(id);
+    if (!active) return;
+    active.cancelled = true;
+    await active.turn?.cancel();
+  }
+  async compactSession() {
+    const id = this.work.getActiveConversationId();
+    if (!id) throw new Error('尚无可压缩的对话');
+    if (this.active.has(id)) throw new Error('请等待当前回合结束再压缩');
+    this.active.set(id, { cancelled: false });
+    try {
+      const { worker, version } = await this.connect();
+      const { context, registry } = this.session(id);
+      const transcript = context.restore(id, version);
+      if (!transcript.length) throw new Error('尚无可压缩的对话');
+      const result = await worker.compactTurn({
+        turnId: randomUUID(),
+        transcript,
+        contextWindow: registry.main.contextWindow,
+      });
+      context.save(id, version, result.transcript);
+      this.work.log.setUsage(undefined, id);
+      this.work.log.addToConversation(id, 'system', {
+        kind: 'text',
+        text: '已压缩导演上下文，原聊天记录保留。',
+      });
+    } finally {
+      this.active.delete(id);
+      this.next(id);
+    }
+  }
+  async configure(id: string, value: string) {
+    if (this.closing) throw new Error('导演已关闭');
+    this.selected().configure(id, value);
+    this.configs();
+  }
+  respondPermission(id: string, option: string | null) {
+    if (!this.work.respondPermission) throw new Error('权限请求不存在或已失效');
+    this.work.respondPermission(id, option);
+  }
+  respondClarification(id: string, answers: Record<string, string | string[]> | null) {
+    if (!this.work.respondClarification) throw new Error('澄清请求不存在或已失效');
+    this.work.respondClarification(id, answers);
+  }
+  /** 卡片回复只属于接收时的对话，切换视图不会重定向排队内容。 */
+  replyToUserRequest(text: string, references: PromptReference[]) {
+    const id = this.work.getActiveConversationId();
+    if (!id || this.closing) throw new Error('请求对话已失效');
+    const queue = this.replies.get(id) ?? [];
+    queue.push({ text, references });
+    this.replies.set(id, queue);
+    this.next(id);
+  }
+  private next(id: string) {
+    if (this.closing || this.active.has(id)) return;
+    const queue = this.replies.get(id);
+    const reply = queue?.shift();
+    if (!queue?.length) this.replies.delete(id);
+    if (!reply) return;
+    void this.run(id, reply.text, { references: reply.references }).catch(() => {
+      if (!this.closing)
+        this.work.log.addToConversation(id, 'system', {
+          kind: 'text',
+          text: '请求卡已处理，回复导演失败。',
+        });
+    });
+  }
+
+  close(failure?: Error): Promise<void> {
+    return (this.closing ??= this.shutdown(failure));
+  }
+  private async shutdown(failure?: Error) {
+    this.replies.clear();
+    const pending = [...this.active.values()].map((active) => {
+      active.cancelled = true;
+      return active.turn?.cancel();
+    });
+    await Promise.allSettled(pending);
+    await this.worker?.dispose();
+    this.sessions.clear();
+    this.work.log.configure([]);
+    this.work.log.connect(
+      failure
+        ? { status: 'failed', message: this.redact.text(failure.message) }
+        : { status: 'disconnected' },
+    );
+  }
+}

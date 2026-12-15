@@ -1,12 +1,16 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { net } from 'electron';
 import { Agent } from '@earendil-works/pi-agent-core';
-import { normalizeContext, PI_AI_VERSION, type Api, type Model } from '@earendil-works/pi-ai';
-import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy';
-import { builtinProviders } from '@earendil-works/pi-ai/providers/all';
+import { normalizeContext, PI_AI_VERSION } from '@earendil-works/pi-ai';
+import { z } from 'zod';
+import { target, providers, networkFetch, fetchModels, inspectImages } from './worker-models.js';
+import { WorkerLoop } from './worker-turn.js';
+import { compactMessages, snapshot, restoreTranscript } from './worker-context.js';
+import { secretVariants, redactTree } from './engine/redaction.js';
 import {
   PROBE_TIMEOUT_MS,
   WorkerRequestSchema,
+  WorkerReplySchema,
   type WorkerErrorCode,
   type WorkerProbe,
   type WorkerReply,
@@ -14,7 +18,8 @@ import {
   type WorkerSimulation,
 } from './worker-protocol.js';
 
-const providers = new Map(builtinProviders().map((provider) => [provider.id, provider]));
+const turns = new Map<string, WorkerLoop>();
+const visionCalls = new Map<number, string>();
 const context = new AsyncLocalStorage<number>();
 const active = new Map<number, AbortController>();
 let port: Electron.MessagePortMain | undefined;
@@ -23,46 +28,27 @@ function send(reply: WorkerReply) {
   port?.postMessage(reply);
 }
 
-// 分区由 fork 绑定，net.fetch 走 Chromium 的系统代理、PAC 和证书验证。禁止重定向携带用户的 Key。
-function networkFetch(signal: AbortSignal): typeof fetch {
-  return (input, init) => {
-    const sdkSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    return net.fetch(input instanceof URL ? input.href : input, {
-      ...init,
-      credentials: 'omit',
-      redirect: 'error',
-      signal: sdkSignal ? AbortSignal.any([signal, sdkSignal]) : signal,
-    });
+// 固定协议字段保持原样，动态值进入端口前再消除模型回显的认证信息。
+function protectedSend(key: string) {
+  const tokens = secretVariants([key]);
+  const clean = (value: string) => {
+    for (const token of tokens) value = value.replaceAll(token, '[已隐藏]');
+    return value;
   };
-}
-
-// 自定义端点只走通用 chat/completions，不能借用任一目录厂商的专属请求头或认证配置。
-function compatibleModel(model: string, baseUrl: string): Model<Api> {
-  return {
-    id: model,
-    name: model,
-    baseUrl,
-    provider: 'openai_compatible',
-    api: 'openai-completions',
-    reasoning: false,
-    input: ['text'],
-    contextWindow: 0,
-    maxTokens: 1,
-    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  return (reply: WorkerReply) => {
+    // 禁止改写关联 ID：若服务端把密钥伪装成工具 ID，拒绝该调用，避免回执永远无法匹配。
+    if (reply.type === 'tool_call' && clean(reply.callId) !== reply.callId)
+      throw new Error('无效工具 ID');
+    if (reply.type === 'stream_event') return send({ ...reply, delta: clean(reply.delta) });
+    if (reply.type === 'models_result') return send({ ...reply, models: reply.models.map(clean) });
+    if (reply.type === 'vision_result') return send({ ...reply, report: clean(reply.report) });
+    if (reply.type === 'turn_started' || reply.type === 'steer_drained') return send(reply);
+    const data = z.json().parse(reply);
+    const safe = redactTree(data, clean);
+    const result = WorkerReplySchema.safeParse(safe);
+    if (!result.success) throw new Error('无效回执');
+    send(result.data);
   };
-}
-
-function target(config: WorkerProbe) {
-  const { provider, model, baseUrl, apiKey } = config;
-  if (provider === 'openai_compatible' && baseUrl)
-    return { api: openAICompletionsApi(), model: compatibleModel(model, baseUrl) };
-  // 与宿主保存配置的规则一致，拒绝可能触发 SDK 订阅认证的令牌。
-  if (provider === 'openai' && !apiKey.startsWith('sk-')) return;
-  if (apiKey.includes('sk-ant-oat')) return;
-  const api = providers.get(provider);
-  const selected = api?.getModels().find((entry) => entry.id === model);
-  if (!api || !selected) return;
-  return { api, model: baseUrl ? { ...selected, baseUrl } : selected };
 }
 
 function fail(id: number, code: WorkerErrorCode) {
@@ -103,6 +89,94 @@ async function probe(id: number, config: WorkerProbe) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function network(
+  request: Extract<WorkerRequest, { type: 'vision_analyze' | 'fetch_models' }>,
+) {
+  const { id } = request;
+  const controller = new AbortController();
+  active.set(id, controller);
+  const timer = setTimeout(
+    () => fail(id, 'timeout'),
+    request.type === 'fetch_models' ? 15000 : 60000,
+  );
+  try {
+    if (request.type === 'fetch_models') {
+      const models = await fetchModels(request.config, controller.signal);
+      if (active.has(id))
+        protectedSend(request.config.apiKey)({ type: 'models_result', id, models });
+    } else {
+      if (request.turnId) visionCalls.set(id, request.turnId);
+      const selected = target(request.visionConfig);
+      if (!selected) return fail(id, 'invalid_request');
+      const report = await inspectImages(request, selected, controller.signal);
+      if (active.has(id))
+        protectedSend(request.visionConfig.apiKey)({ type: 'vision_result', id, report });
+    }
+  } catch {
+    fail(id, 'connection_failed');
+  } finally {
+    clearTimeout(timer);
+    active.delete(id);
+    visionCalls.delete(id);
+  }
+}
+
+async function start(request: Extract<WorkerRequest, { type: 'start_turn' }>) {
+  const { id, turnId } = request;
+  if (!('config' in request)) return send({ type: 'error', id, code: 'unsupported' });
+  const selected = target(request.config);
+  if (!selected || turns.has(turnId)) return send({ type: 'error', id, code: 'invalid_request' });
+  const controller = new AbortController();
+  active.set(id, controller);
+  try {
+    const emit = protectedSend(request.config.apiKey);
+    const loop = new WorkerLoop(request, selected, (event) => {
+      if (active.has(id)) emit(event);
+    });
+    turns.set(turnId, loop);
+    controller.signal.addEventListener('abort', () => loop.cancel(), { once: true });
+    await loop.run();
+  } catch {
+    fail(id, 'stream_error');
+  } finally {
+    active.delete(id);
+    turns.delete(turnId);
+  }
+}
+
+function control(
+  request: Extract<
+    WorkerRequest,
+    { type: 'cancel_turn' | 'steer_turn' | 'tool_result' | 'compact_turn' }
+  >,
+) {
+  const { turnId, id } = request;
+  const loop = turns.get(turnId);
+  if (request.type === 'compact_turn') {
+    try {
+      const result = compactMessages(
+        restoreTranscript(request.transcript),
+        request.contextWindow,
+        true,
+      );
+      if (!result || loop) throw new Error('无法压缩');
+      const transcript = snapshot(result.messages);
+      send({ type: 'transcript_snapshot', turnId, transcript });
+      return send({ type: 'compact_result', id, transcript, summary: result.summary });
+    } catch {
+      return send({ type: 'error', id, code: 'invalid_request' });
+    }
+  }
+  if (request.type === 'cancel_turn') {
+    loop?.cancel();
+    for (const [call, owner] of visionCalls) if (owner === turnId) fail(call, 'stream_error');
+  } else if (!loop) return send({ type: 'error', id, code: 'invalid_request' });
+  else if (request.type === 'steer_turn') loop.steer(request.text);
+  else if (!('content' in request) || !loop.receive(request))
+    return send({ type: 'error', id, code: 'invalid_request' });
+  send({ type: 'ack', id });
 }
 
 function simulate(id: number, action: WorkerSimulation) {
@@ -147,8 +221,13 @@ function dispatch(request: WorkerRequest) {
       return void probe(id, request.config);
     case 'test_error_isolation':
       return simulate(id, request.action);
+    case 'vision_analyze':
+    case 'fetch_models':
+      return void network(request);
+    case 'start_turn':
+      return void start(request);
     default:
-      return send({ type: 'error', id, code: 'unsupported' });
+      return control(request);
   }
 }
 

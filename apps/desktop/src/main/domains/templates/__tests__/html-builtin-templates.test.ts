@@ -1,0 +1,430 @@
+import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { expect, it } from 'vitest';
+import {
+  DEFAULT_WORK_VISUAL_THEME,
+  BUILTIN_HTML_TEMPLATE_IDS,
+  BUILTIN_STYLE_KITS,
+  SCENE_TEMPLATE_IDS,
+  TICKS_PER_SECOND,
+  ComponentTemplateMetaSchema,
+  DirectorBlueprintSchema,
+  formatSceneTemplateHeader,
+  resolveTemplateProps,
+  WorkDocumentSchema,
+  type ComponentTemplateMeta,
+  type WorkVisualTheme,
+} from '@linetest/contracts';
+import { resolveTimeline } from '@linetest/core';
+import {
+  compileCustomSceneModule,
+  computeSubtitleOccupiedBounds,
+  evalFrame,
+  evaluateCustomSceneElements,
+  evaluateHtmlCustomScene,
+  evaluateHtmlScenePointerClicks,
+  inspectFrameLayout,
+  MOTION_TOOLKIT,
+  prepareWorkScenes,
+  sanitizeCustomSceneHtml,
+  type HtmlSceneContext,
+  type HtmlSceneFrame,
+} from '@linetest/scene-runtime';
+import { coreDomain } from '../../../infra/ports.js';
+import { transpileCustomSceneSource } from '../../../infra/media/custom-scene-compiler.js';
+import {
+  BUILTIN_HTML_COMPONENTS,
+  BUILTIN_DIRECTOR_BLUEPRINTS,
+  buildBuiltinHtmlTemplate,
+  validateBuiltinHtmlTemplateProps,
+} from '../html-builtin/index.js';
+
+const views = [
+  { aspectRatio: '16:9', widthPx: 1920, heightPx: 1080 },
+  { aspectRatio: '9:16', widthPx: 1080, heightPx: 1920 },
+] as const;
+type View = (typeof views)[number];
+const path = 'scenes/original.ts';
+
+function fixture(meta: ComponentTemplateMeta, view: View, visualTheme: WorkVisualTheme) {
+  const range = { startTick: 0, endTick: meta.defaultDurationTicks };
+  function track(kind: string, payload: object) {
+    return {
+      id: 'track-' + kind,
+      kind,
+      title: kind,
+      clips: [
+        {
+          id: kind,
+          title: kind,
+          range,
+          cues: [],
+          effects: [],
+          locks: { locked: false, elementIds: [] },
+          aspectOverrides: {},
+          provenance: [],
+          activeTakeId: 'a',
+          takes: [{ id: 'a', label: '原稿', payload }],
+        },
+      ],
+    };
+  }
+  return WorkDocumentSchema.parse({
+    ...coreDomain.create('双行字幕排版', view.aspectRatio),
+    visualTheme,
+    tracks: [
+      track(meta.trackPreference, {
+        kind: 'custom_scene',
+        path,
+        runtime: 'html',
+        templateId: meta.id,
+        props: meta.defaultProps,
+      }),
+      track('voice', {
+        kind: 'narration',
+        text: '第一行留给画面里的问题\n第二行验证字幕的净空',
+        words: [],
+      }),
+    ],
+  });
+}
+
+function context(
+  meta: ComponentTemplateMeta,
+  view: View,
+  theme: WorkVisualTheme,
+  frameIndex: number,
+): HtmlSceneContext {
+  const totalFrames = (meta.defaultDurationTicks / TICKS_PER_SECOND) * 30;
+  return {
+    frameIndex,
+    localFrame: frameIndex,
+    totalFrames,
+    progress: frameIndex / (totalFrames - 1),
+    width: view.widthPx,
+    height: view.heightPx,
+    fps: { numerator: 30, denominator: 1 },
+    clipId: meta.trackPreference,
+    props: meta.defaultProps,
+    theme,
+    motion: MOTION_TOOLKIT,
+    timeSec: frameIndex / 30,
+  };
+}
+
+function auditSource(meta: ComponentTemplateMeta, source: string, ctx: HtmlSceneContext) {
+  const mod = compileCustomSceneModule(source, 'html');
+  const raw = mod.renderFrame(ctx) as HtmlSceneFrame;
+  expect(raw.opaqueBackdrop).toBe(meta.opaqueBackdrop);
+  expect(sanitizeCustomSceneHtml(raw.html, raw.css).diagnostics).toEqual([]);
+  const frame = evaluateHtmlCustomScene(source, ctx);
+  expect(frame.diagnostics).toEqual([]);
+  expect(frame.issues).toEqual([]);
+  expect(frame.svg).toMatch(/^<foreignObject .*<\/foreignObject>$/s);
+  expect(frame.svg).not.toMatch(/NaN|undefined|Infinity/);
+  expect(frame.svg).toContain(ctx.theme.accent);
+  expect(frame.svg).toContain(ctx.theme.background);
+  expect(frame.elements).toEqual(evaluateCustomSceneElements(source, ctx, 'html'));
+  if (!meta.opaqueBackdrop) expect(frame.opaqueBackdrop).toBe(false);
+  if (ctx.frameIndex > 0) expect(frame.elements?.length).toBeGreaterThan(0);
+  expect(evaluateHtmlCustomScene(source, ctx)).toEqual(frame);
+  return frame;
+}
+
+async function auditTimeline(
+  meta: ComponentTemplateMeta,
+  view: View,
+  theme: WorkVisualTheme,
+  source: string,
+) {
+  const work = fixture(meta, view, theme);
+  const prepared = await prepareWorkScenes(work, resolveTimeline(work));
+  const total = (meta.defaultDurationTicks / TICKS_PER_SECOND) * 30;
+  const bottom = computeSubtitleOccupiedBounds(view).topPx;
+  const compiled = transpileCustomSceneSource(source, path, 'html');
+  for (const index of [0, Math.floor(total * 0.08), Math.floor(total / 2), total - 1]) {
+    const ctx = context(meta, view, theme, index);
+    const result = auditSource(meta, source, ctx);
+    const frame = evalFrame(prepared, index, view, {}, { [path]: compiled });
+    const scene = frame.layers.find((l) => l.trackKind === meta.trackPreference);
+    expect(scene?.htmlProbe?.svg).toContain('foreignObject');
+    expect(scene?.elements.slice(1).map((e) => e.box)).toEqual(result.elements?.map((e) => e.box));
+    expect(frame.layers.find((l) => l.trackKind === 'voice')?.elements[0]).toBeDefined();
+    expect(inspectFrameLayout(frame), view.aspectRatio + ' ' + meta.id + ' F' + index).toEqual([]);
+    for (const { box } of result.elements ?? []) {
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(ctx.width);
+      expect(box.y + box.height).toBeLessThanOrEqual(bottom);
+    }
+  }
+}
+
+it('目录与物化器一一对应，字段默认值与无参物化相同', () => {
+  expect(BUILTIN_HTML_COMPONENTS.map((m) => m.id)).toEqual(BUILTIN_HTML_TEMPLATE_IDS);
+  expect(BUILTIN_HTML_COMPONENTS.filter((m) => !m.opaqueBackdrop)).toHaveLength(5);
+  for (const meta of BUILTIN_HTML_COMPONENTS) {
+    expect(ComponentTemplateMetaSchema.parse(meta)).toEqual(meta);
+    expect(meta.trackPreference).toBe(meta.opaqueBackdrop ? 'main' : 'overlay');
+    const built = buildBuiltinHtmlTemplate(meta.id);
+    expect(built.source.split('\n')[0]).toBe(formatSceneTemplateHeader(meta.id, 1));
+    expect(built.source).not.toMatch(
+      /https?:\/\/|<script|\bon\w+=|\b(?:window|document|crypto|animation|transition)\b/i,
+    );
+    expect(built).toMatchObject({
+      props: meta.defaultProps,
+      durationTicks: meta.defaultDurationTicks,
+      opaqueBackdrop: meta.opaqueBackdrop,
+      runtime: 'html',
+    });
+    expect(Object.fromEntries(meta.propsFields.map((f) => [f.key, f.defaultValue]))).toEqual(
+      built.props,
+    );
+    expect(() => buildBuiltinHtmlTemplate(meta.id, { extra: true })).toThrow('extra');
+  }
+});
+
+it.each(BUILTIN_HTML_COMPONENTS)(
+  '$id 在两种画幅和六种风格下，纯帧、净化、合成与字幕排版一致',
+  async (meta) => {
+    const { source } = buildBuiltinHtmlTemplate(meta.id);
+    for (const view of views) {
+      for (const kit of BUILTIN_STYLE_KITS)
+        await auditTimeline(meta, view, kit.visualTheme, source);
+    }
+  },
+);
+
+it('非法数组、枚举、目标行和绑定均在物化前拒绝', () => {
+  const cases: [string, object][] = [
+    ['html_missing', {}],
+    ['html_kinetic_headline', { lines: ['单行'] }],
+    ['html_bento_showcase', { cards: ['缺分隔符', '标签||说明'] }],
+    ['html_talking_editorial_card', { points: ['一', '二', '三', '四'] }],
+    ['html_talking_punch_banner', { placement: 'bottom' }],
+    ['html_talking_tech_hud', { metrics: ['空读数|'] }],
+    ['html_app_walkthrough_frame', { items: ['甲', '乙', '丙'], activeIndex: 3 }],
+    ['html_principle_architecture', { steps: ['一', '二'] }],
+    ['html_vlog_dv_finder', { batteryPct: 101 }],
+    ['html_quote_spotlight', { quote: { $var: 'x', other: 1 } }],
+    ['html_outro_cta_card', { takeaways: [] }],
+  ];
+  for (const [id, props] of cases) {
+    expect(validateBuiltinHtmlTemplateProps(id, props).ok).toBe(false);
+    expect(() => buildBuiltinHtmlTemplate(id, props)).toThrow();
+  }
+});
+
+it('保留字段与数组项的作品变量，文案只能进入文本节点', () => {
+  const ref = { $var: 'msg' };
+  const id = 'html_kinetic_headline';
+  const bound = { eyebrow: ref, lines: [ref, '原文'] };
+  const { source, props } = buildBuiltinHtmlTemplate(id, bound);
+  expect(props).toMatchObject(bound);
+  const value = '<img onerror="x">&';
+  const data = resolveTemplateProps(id, props, [{ id: 'msg', label: '示例', value }]);
+  expect(data).toMatchObject({ eyebrow: value, lines: [value, '原文'] });
+  const ctx = context(
+    ComponentTemplateMetaSchema.parse(BUILTIN_HTML_COMPONENTS[0]),
+    views[0],
+    BUILTIN_STYLE_KITS[0]?.visualTheme ?? DEFAULT_WORK_VISUAL_THEME,
+    60,
+  );
+  const frame = evaluateHtmlCustomScene(source, { ...ctx, props: data });
+  expect(frame.svg).toContain('&lt;img');
+  expect(frame.svg).not.toContain('<img');
+  expect(frame.diagnostics).toEqual([]);
+});
+
+it('光标与按压表只点选指定行，松开后再给推荐标记', () => {
+  const { source, props } = buildBuiltinHtmlTemplate('html_app_walkthrough_frame', {
+    activeIndex: 2,
+  });
+  const clicks = evaluateHtmlScenePointerClicks(source, {
+    width: 1920,
+    height: 1080,
+    durationSec: 6,
+    props,
+  });
+  expect(clicks).toMatchObject([{ target: 'setting-2' }]);
+  const at = clicks[0]?.at ?? 0;
+  expect(at).toBeCloseTo(2.28);
+  const scene = (timeSec: number) =>
+    evaluateHtmlCustomScene(source, {
+      width: 1920,
+      height: 1080,
+      durationSec: 6,
+      clipId: 'app',
+      props,
+      timeSec,
+      frameIndex: 60,
+      totalFrames: 180,
+      localFrame: 60,
+      progress: timeSec / 6,
+      fps: { numerator: 30, denominator: 1 },
+      theme: BUILTIN_STYLE_KITS[0]?.visualTheme ?? DEFAULT_WORK_VISUAL_THEME,
+    }).svg;
+  expect(scene(at)).toContain('data-lt-pointer');
+  expect(scene(at)).toContain('避坑');
+  expect(scene(at)).not.toContain('推荐');
+  expect(scene(at + 0.2)).toContain('推荐');
+});
+
+it('配方覆盖全部画件，风格、节拍和推荐画件均有对应登记', () => {
+  const registered = new Set<string>([...SCENE_TEMPLATE_IDS, ...BUILTIN_HTML_TEMPLATE_IDS]);
+  expect(new Set(BUILTIN_DIRECTOR_BLUEPRINTS.map((b) => b.id)).size).toBe(12);
+  expect(BUILTIN_DIRECTOR_BLUEPRINTS).toHaveLength(12);
+  for (const bp of BUILTIN_DIRECTOR_BLUEPRINTS) {
+    expect(DirectorBlueprintSchema.parse(bp)).toEqual(bp);
+    expect(bp.source).toBe('builtin');
+    expect(BUILTIN_STYLE_KITS.some((k) => k.id === bp.defaultStyleKitId)).toBe(true);
+    expect(bp.supportedAspectRatios).toContain(bp.defaultAspectRatio);
+    for (const id of bp.recommendedComponentIds) expect(registered.has(id)).toBe(true);
+    for (const beat of bp.beats) expect(bp.recommendedComponentIds).toContain(beat.componentId);
+  }
+  const all = BUILTIN_DIRECTOR_BLUEPRINTS.flatMap((b) => b.recommendedComponentIds);
+  expect(all).toEqual(expect.arrayContaining([...BUILTIN_HTML_TEMPLATE_IDS]));
+});
+
+function metaWithProps(id: string, props: object) {
+  const meta = BUILTIN_HTML_COMPONENTS.find((m) => m.id === id);
+  if (!meta) throw new Error(id);
+  return { ...meta, defaultProps: buildBuiltinHtmlTemplate(id, props).props };
+}
+
+it('逐帧回归竖屏弹簧过冲，含不同的行数与拼贴布局', async () => {
+  const view = views[1];
+  const cases = [
+    metaWithProps('html_kinetic_headline', { lines: ['光', '影'] }),
+    metaWithProps('html_kinetic_headline', {}),
+    metaWithProps('html_kinetic_headline', { lines: ['看', '光', '落', '下'] }),
+    metaWithProps('html_bento_showcase', {}),
+    metaWithProps('html_bento_showcase', { cards: ['重量|2 kg|含电池', '尺寸|5 cm|直径'] }),
+    metaWithProps('html_talking_punch_banner', {}),
+    metaWithProps('html_outro_cta_card', {}),
+  ];
+  for (const meta of cases) {
+    const work = fixture(meta, view, DEFAULT_WORK_VISUAL_THEME);
+    const prepared = await prepareWorkScenes(work, resolveTimeline(work));
+    const { source, durationTicks } = buildBuiltinHtmlTemplate(meta.id);
+    for (let i = 0; i < (durationTicks / TICKS_PER_SECOND) * 30; i++) {
+      const frame = evalFrame(prepared, i, view, {}, { [path]: source });
+      expect(inspectFrameLayout(frame), meta.id + ' F' + i).toEqual([]);
+    }
+  }
+});
+
+it('旅行角标与口播卡避开画面中心，取景框按四角分别测量', () => {
+  for (const meta of BUILTIN_HTML_COMPONENTS.filter((m) => !m.opaqueBackdrop)) {
+    const positions = meta.propsFields.find((f) => f.key === 'placement')?.options ?? [''];
+    for (const placement of positions) {
+      const { source, props } = buildBuiltinHtmlTemplate(meta.id, placement ? { placement } : {});
+      for (const view of views) {
+        const ctx = context(meta, view, DEFAULT_WORK_VISUAL_THEME, 30);
+        const frame = evaluateHtmlCustomScene(source, { ...ctx, props });
+        const count =
+          meta.id === 'html_vlog_dv_finder' ? 4 : meta.id === 'html_vlog_film_diary' ? 3 : 1;
+        expect(frame.elements).toHaveLength(count);
+        const hits = frame.elements?.filter(
+          ({ box: b }) =>
+            b.x < ctx.width / 2 &&
+            b.x + b.width > ctx.width / 2 &&
+            b.y < ctx.height / 2 &&
+            b.y + b.height > ctx.height / 2,
+        );
+        expect(hits).toEqual([]);
+      }
+    }
+  }
+});
+
+// 只有 Chromium 知道中文字体的实际行高。用公开浏览器入口复测真实排版，
+// 避免 JS 上报框在安全区内、框内文字却已被截断。
+async function bundleMeasurement(root: string) {
+  const { build } = await import('vite');
+  const entry = fileURLToPath(new URL('./measure-builtin.js', import.meta.url));
+  await build({
+    configFile: false,
+    define: { 'process.env.NODE_ENV': JSON.stringify('production') },
+    logLevel: 'error',
+    plugins: [
+      {
+        name: 'builtin-html-measurement',
+        resolveId(id) {
+          if (id === entry) return id;
+        },
+        load(id) {
+          if (id === entry)
+            return "export {measureHtmlLayout} from '@linetest/scene-runtime/browser'";
+        },
+      },
+    ],
+    build: {
+      outDir: root,
+      emptyOutDir: false,
+      lib: { entry, formats: ['iife'], name: 'runtime', fileName: () => 'measure.js' },
+    },
+  });
+}
+
+function probes(meta: ComponentTemplateMeta, view: View) {
+  const { source } = buildBuiltinHtmlTemplate(meta.id);
+  const total = (meta.defaultDurationTicks / TICKS_PER_SECOND) * 30;
+  return BUILTIN_STYLE_KITS.flatMap((kit) =>
+    [0, Math.floor(total * 0.08), Math.floor(total / 2), total - 1].map((i) => {
+      const ctx = context(meta, view, kit.visualTheme, i);
+      const { probe, elements } = evaluateHtmlCustomScene(source, ctx);
+      return { key: [meta.id, view.aspectRatio, kit.id, i], probe, elements };
+    }),
+  );
+}
+
+const electron = process.env.LINETEST_TEST_DESKTOP_ELECTRON;
+it.skipIf(!electron)(
+  '离屏实测所有画件没有截字，前景与宿主测量框相差不超过半像素',
+  async () => {
+    if (!electron) return;
+    const root = mkdtempSync(join(tmpdir(), 'lt-html-frames-'));
+    try {
+      await bundleMeasurement(root);
+      const cases = BUILTIN_HTML_COMPONENTS.flatMap((m) => views.flatMap((v) => probes(m, v)));
+      writeFileSync(join(root, 'cases.json'), JSON.stringify(cases));
+      writeFileSync(
+        join(root, 'index.html'),
+        '<!doctype html><meta charset="utf-8"><script src="measure.js"></script><body></body>',
+      );
+      const runner = join(root, 'check.cjs');
+      writeFileSync(
+        runner,
+        `
+     const {app,BrowserWindow}=require('electron');
+     app.setPath('userData',__dirname);
+     app.whenReady().then(async()=>{
+       const win=new BrowserWindow({show:false,width:1920,height:1920});
+       win.webContents.on("console-message",e=>{if(e.level==="error")console.error(e.message)});
+       await win.loadFile(require('node:path').join(__dirname,'index.html'));
+       for(const {key,probe,elements} of require('./cases.json')){
+         const layout=await win.webContents.executeJavaScript('runtime.measureHtmlLayout('+JSON.stringify(probe)+')');
+         if(layout.overflow.length)throw Error(key+' 截字 '+layout.overflow);
+         for(const {id,box} of elements){
+           const node=layout.nodes.find(n=>n.id===id);
+           if(!node||Object.keys(box).some(k=>Math.abs(box[k]-node[k])>.5))throw Error(key+' 测量不符 '+id);
+         }
+       }
+       app.exit(0);
+     }).catch(error=>{console.error(error);app.exit(1)});
+   `,
+      );
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, LINETEST_CONFIG_DIR: root };
+      delete env.ELECTRON_RUN_AS_NODE;
+      await promisify(execFile)(electron, [runner], { env, timeout: 30000, killSignal: 'SIGKILL' });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  40000,
+);

@@ -66,6 +66,15 @@ function elementStagePolygon(element: FrameElement, layer: FrameLayer): Point[] 
   return layer.wipeRect ? clipRect(poly, layer.wipeRect) : poly;
 }
 
+/** 主轨底板、透明 HTML 外壳和已上报子框的容器均不代表可见前景，不能据此判定越界或压字幕。 */
+function skipCustomSceneShell(layer: FrameLayer): boolean {
+  return (
+    layer.trackKind === 'main' ||
+    layer.opaqueBackdrop === false ||
+    layer.elements.some((item) => item.kind === 'custom_scene' && item.id !== layer.clipId)
+  );
+}
+
 function collectLayerCandidates(
   layer: FrameLayer,
   layerIndex: number,
@@ -75,19 +84,11 @@ function collectLayerCandidates(
   const transitionIds = layer.transitionId
     ? [...(layer.precedingTransitionIds ?? []), layer.transitionId]
     : [];
-  const hasReportedCustomElements = layer.elements.some(
-    (item) => item.kind === 'custom_scene' && item.id !== layer.clipId,
-  );
+  const skipShell = skipCustomSceneShell(layer);
   const layerIsOpaque = layer.opacity >= 1 - EPSILON && layer.blendMode === 'normal';
   for (const element of layer.elements) {
     if (element.opacity <= 0) continue;
-    // 主画轨整幅自定义舞台（Three.js / Canvas 2D / SVG 容器）充当画面底板，与背景素材一致，不按前景卡片报安全区或叠层遮挡；
-    // 若自定义画面已显式上报真实内容子元素包围盒（id !== layer.clipId），无论位于主轨还是叠加轨，均跳过全幅容器外壳，基于真实内容框质检。
-    const skipFullStageShell =
-      element.kind === 'custom_scene' &&
-      element.id === layer.clipId &&
-      (layer.trackKind === 'main' || hasReportedCustomElements);
-    if (skipFullStageShell) continue;
+    if (skipShell && element.kind === 'custom_scene' && element.id === layer.clipId) continue;
     const poly = elementStagePolygon(element, layer);
     if (poly.length < 3) continue;
     if (element.opaqueBackdrop) {

@@ -98,6 +98,8 @@ function opaqueLayerCoverBox(
   clip: PreparedClip | undefined,
   stage: boolean,
 ): Box | undefined {
+  // 透明 HTML 即使沿用舞台模板标识，也不能用整层外壳抹掉下层的构图目标。
+  if (layer.trackKind === 'overlay' && layer.opaqueBackdrop === false) return undefined;
   // 主轨自带底色，叠加视频只在实像（或模糊填边）范围内遮住下面的镜头。
   if (layer.opacity < 1 - EPSILON || layer.blendMode !== 'normal') return undefined;
   const video = clip?.payload.kind === 'media' && clip.payload.assetKind === 'video';
@@ -229,7 +231,8 @@ function isOverlayCandidate(
   const { layerIndex, layer, element, poly } = candidate;
   if (!clip || layer.trackKind !== 'overlay') return false;
   const template = clip.payload.kind === 'custom_scene' ? clip.payload.templateId : undefined;
-  if (template && !isOverlayTemplateId(template)) return false;
+  // 透明声明直接描述本帧的前景，个人 HTML 模板无需登记为内置包装。
+  if (layer.opaqueBackdrop !== false && template && !isOverlayTemplateId(template)) return false;
   // 未上报内容框的全幅外壳和不透明舞台不属于实拍包装。
   if (element.kind === 'custom_scene' && element.id === layer.clipId) return false;
   return !covers.some((c) => c.layerIndex >= layerIndex && polygonContainedInConvex(poly, c.poly));

@@ -45,11 +45,16 @@ export interface HtmlSceneFrame {
   readonly css?: string;
   readonly camera?: HtmlCamera;
   readonly highlights?: readonly HtmlSceneHighlight[];
+  /** 仅显式 false 声明透明叠层，宿主外壳不着色，构图检查只采样前景。 */
+  readonly opaqueBackdrop?: boolean;
+  /** 片段内的前景像素框，优先于同帧 measureElements(ctx)。透明叠层用 [] 声明空帧。 */
   readonly elements?: readonly CustomSceneElementBox[];
 }
 
 /** 可直接合成的宿主 SVG 片段，附带本帧的净化与清晰度提示。 */
 export interface HtmlSceneResult extends CustomSceneResult {
+  /** 仅透传显式的透明声明，旧界面沿用原有布局探测和合成结果。 */
+  readonly opaqueBackdrop?: boolean;
   readonly diagnostics: readonly HtmlSceneDiagnostic[];
   readonly probe?: HtmlLayoutProbe;
   readonly issues: LayoutIssue[];
@@ -88,6 +93,17 @@ function scopedStyles(clipId: string, css: string, interactions: string): string
   return `<style>@scope ([data-lt-scene="${id}"]){${author}${interactions}${force}}</style>`;
 }
 
+/** 渲染和测量复用本帧的沙箱模块和只读上下文，显式空帧也不再调用测量入口。 */
+function renderHtmlFrame(mod: CompiledCustomSceneModule, input: HtmlSceneRenderContext) {
+  const raw = mod.renderFrame(input);
+  const result = typeof raw === 'string' ? { html: raw } : (raw as Partial<HtmlSceneFrame> | null);
+  const { html, css, highlights, elements: boxes, camera, opaqueBackdrop } = result ?? {};
+  if (typeof html !== 'string') throw new Error('HTML 画面必须返回字符串或 { html } 对象');
+  const clean = sanitizeCustomSceneHtml(html, typeof css === 'string' ? css : '');
+  const elements = parseCustomSceneElementBoxes(boxes ?? mod.measureElements?.(input));
+  return { clean, highlights, camera, elements, transparent: opaqueBackdrop === false };
+}
+
 /**
  * 在词法沙箱求值纯帧模块，先净化作者内容，再由宿主构造 foreignObject。
  * 生成的外壳已可信，不能再交给只接受静态 SVG 的净化器。缺少有效 HTML 时抛错。
@@ -111,21 +127,18 @@ export function evaluateHtmlCustomScene(
     durationSec,
     ui,
   });
-  const raw = mod.renderFrame(input);
-  const result = typeof raw === 'string' ? { html: raw } : (raw as Partial<HtmlSceneFrame> | null);
-  const { html, css, highlights, elements: boxes, camera: lens } = result ?? {};
-  if (typeof html !== 'string') throw new Error('HTML 画面必须返回字符串或 { html } 对象');
-  const clean = sanitizeCustomSceneHtml(html, typeof css === 'string' ? css : '');
-  const elements = parseCustomSceneElementBoxes(boxes);
+  const { clean, highlights, camera, elements, transparent } = renderHtmlFrame(mod, input);
+  // 透明导出时即便作者用 :scope 指定背景，也不能给宿主容器铺色。
+  const background = transparent ? ';background:transparent!important' : '';
   const previous = steps.findLast((step) => step.at <= frame.timeSec);
-  const resolved = geometry.resolve(lens, previous?.target, ctx.clipId);
+  const resolved = geometry.resolve(camera, previous?.target, ctx.clipId);
   // 阻断首个子元素与镜头层的外边距折叠，保持测量和推近的变换原点一致。
-  const content = `<div data-lt-content="" style="display:flow-root;width:100%;height:100%">${clean.html}</div>`;
+  const content = `<div data-lt-content="" style="display:flow-root;width:100%;height:100%${background}">${clean.html}</div>`;
   const { anchors, effects } = interactionStyles(clean.html, highlights, ui, frame.timeSec);
   const envelope = (styles: string, transform: string, pointer: string) =>
     `<foreignObject width="${frame.width}" height="${frame.height}">` +
     `<div xmlns="http://www.w3.org/1999/xhtml" inert="" data-lt-scene="${escapeMarkup(ctx.clipId)}" ` +
-    'style="position:relative;width:100%;height:100%;contain:strict;overflow:hidden;anchor-scope:all">' +
+    `style="position:relative;width:100%;height:100%;contain:strict;overflow:hidden;anchor-scope:all${background}">` +
     `${scopedStyles(ctx.clipId, clean.css, anchors + styles + geometry.scrollStyles())}${cameraLayer(transform, content + pointer)}</div></foreignObject>`;
   const svg = envelope(effects, resolved.transform, renderPointer(steps, frame.timeSec, size));
   // 测量只用未推近的净化界面，光标、波纹和镜头变化不改变布局缓存键。
@@ -142,6 +155,7 @@ export function evaluateHtmlCustomScene(
     diagnostics: [...clean.diagnostics, ...resolved.diagnostics],
     issues: resolved.issues,
     ...(probe && { probe }),
-    ...(elements?.length ? { elements } : {}),
+    ...(transparent && { opaqueBackdrop: false }),
+    ...(elements && (transparent || elements.length) ? { elements } : {}),
   };
 }

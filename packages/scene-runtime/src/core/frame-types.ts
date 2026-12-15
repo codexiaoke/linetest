@@ -259,6 +259,8 @@ export interface FrameSurface {
   readonly props: Readonly<Record<string, unknown>>;
 }
 export interface FrameLayer {
+  /** HTML 显式声明 false 时，叠加轨的全幅外壳不遮蔽下层目标，前景盒仍逐个质检。 */
+  opaqueBackdrop?: boolean;
   /** 首轮求值仅提供未推近的净化界面；有离屏结果后再按纯函数合成镜头和排版问题。 */
   htmlProbe?: HtmlLayoutProbe;
   htmlIssues?: LayoutIssue[];

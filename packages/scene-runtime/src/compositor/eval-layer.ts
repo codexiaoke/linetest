@@ -69,6 +69,29 @@ function mapCustomChildElements(
   }));
 }
 
+/** 画布和透明 HTML 用片段 ID 标识外壳，子框同名时必须改名。仅显式空数组表示当前帧无前景。 */
+function customSceneElements(
+  layer: FrameLayer,
+  reported: readonly CustomSceneElementBox[] | undefined,
+  markup?: string,
+): FrameElement[] {
+  const { box, clipId } = layer;
+  const separateShell = layer.surface !== undefined || layer.opaqueBackdrop === false;
+  return [
+    {
+      id: clipId,
+      kind: 'custom_scene',
+      box,
+      width: box.width,
+      height: box.height,
+      opacity: separateShell && reported?.length === 0 ? 0 : 1,
+      actions: [],
+      parts: markup === undefined ? [] : [{ kind: 'svg', markup, opacity: 1 }],
+    },
+    ...mapCustomChildElements(reported ?? [], box, separateShell ? clipId : undefined),
+  ];
+}
+
 function populateSurfaceCustomScene(
   layer: FrameLayer,
   payload: Extract<PreparedClip['payload'], { kind: 'custom_scene' }>,
@@ -115,22 +138,7 @@ function populateSurfaceCustomScene(
           runtime,
         )
       : undefined;
-  const hideContainer = reportedElements !== undefined && reportedElements.length === 0;
-  layer.elements = [
-    {
-      id: clip.id,
-      kind: 'custom_scene',
-      box,
-      width: box.width,
-      height: box.height,
-      // 自定义画面显式通过 measureElements 上报空列表时（如多阶段 dip 谷底仅剩稳定底板），
-      // 将容器外壳置为 opacity=0，避免叠加轨误报全幅安全区越界或与字幕重叠。
-      opacity: hideContainer ? 0 : 1,
-      actions: [],
-      parts: [],
-    },
-    ...mapCustomChildElements(reportedElements ?? [], box, clip.id),
-  ];
+  layer.elements = customSceneElements(layer, reportedElements);
 }
 
 function populateMarkupCustomScene(
@@ -192,20 +200,9 @@ function populateMarkupCustomScene(
       : undefined;
   if (html?.probe) layer.htmlProbe = html.probe;
   if (html?.issues.length) layer.htmlIssues = html.issues;
+  if (html?.opaqueBackdrop === false) layer.opaqueBackdrop = false;
   const evaluated = html ?? evaluateCustomScene(compiled, context);
-  layer.elements = [
-    {
-      id: clip.id,
-      kind: 'custom_scene',
-      box,
-      width: box.width,
-      height: box.height,
-      opacity: 1,
-      actions: [],
-      parts: [{ kind: 'svg', markup: evaluated.svg, opacity: 1 }],
-    },
-    ...mapCustomChildElements(evaluated.elements ?? [], box),
-  ];
+  layer.elements = customSceneElements(layer, evaluated.elements, evaluated.svg);
 }
 
 function createEmptyLayer(

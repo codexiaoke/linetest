@@ -231,9 +231,5 @@ export function evaluateCustomSceneElements(
 ): CustomSceneElementBox[] | undefined {
   const mod = compileCustomSceneModule(jsSource, runtime);
   if (!mod.measureElements) return undefined;
-  const raw = mod.measureElements(freezeCustomSceneContext(ctx));
-  // 若 measureElements 显式返回空数组（例如多阶段 dip 过渡谷底无可见前景），保留 [] 而非退回 undefined，
-  // 以便 evalFrame 区分「当前帧无前景元素」与「模板未导出 measureElements」。
-  if (Array.isArray(raw) && raw.length === 0) return [];
-  return parseCustomSceneElementBoxes(raw);
+  return parseCustomSceneElementBoxes(mod.measureElements(freezeCustomSceneContext(ctx)));
 }

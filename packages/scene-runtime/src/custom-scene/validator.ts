@@ -97,6 +97,7 @@ function stripCommentsAndLiterals(source: string): string {
 
 /** 预览、测量和导出的宿主环境可能不同，静态扫描与编译时的词法屏蔽共用这份名单。 */
 export const ENVIRONMENT_GLOBALS = [
+  'crypto',
   'matchMedia',
   'getComputedStyle',
   'screen',
@@ -209,9 +210,10 @@ function parseSingleElementBox(item: unknown): CustomSceneElementBox | undefined
   };
 }
 
-/** SVG 与 HTML 只上报局部坐标有限、面积为正的内容框。 */
+/** 只接受有限、正面积的局部框。显式空数组表示本帧无前景，缺省或全部无效不能据此隐藏画面。 */
 export function parseCustomSceneElementBoxes(raw: unknown): CustomSceneElementBox[] | undefined {
   if (!Array.isArray(raw)) return undefined;
+  if (raw.length === 0) return [];
   const valid: CustomSceneElementBox[] = [];
   for (const item of raw) {
     const parsed = parseSingleElementBox(item);

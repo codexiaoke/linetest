@@ -11,11 +11,14 @@ import {
 import {
   ArrowDown01Icon,
   Cancel01Icon,
+  HeadphonesIcon,
   LockIcon,
   MagnetIcon,
   PlusSignIcon,
   SquareUnlock02Icon,
   TimelineIcon,
+  VolumeHighIcon,
+  VolumeMute02Icon,
 } from '@hugeicons/core-free-icons';
 import { useDrag } from '@use-gesture/react';
 import {
@@ -216,32 +219,37 @@ function TrackAudioControls({
     void send(command({ type: 'set_track_audio', trackId: track.id, gainDb: nextGainDb }));
   }
 
+  const muted = Boolean(local?.muted);
+  const solo = Boolean(local?.solo);
+
   return (
     <div className={s.trackMixer}>
       <Button
         size="xs"
+        iconOnly
         aria-label={'静音轨道：' + track.title}
-        aria-pressed={Boolean(local?.muted)}
-        title="静音（仅试听，不影响成片）"
+        aria-pressed={muted}
+        title={muted ? '取消静音（仅试听，不影响成片）' : '静音此轨（仅试听，不影响成片）'}
         onClick={() => toggleAudition(track.id, 'muted')}
       >
-        M
+        <Icon icon={muted ? VolumeMute02Icon : VolumeHighIcon} size={12} />
       </Button>
       <Button
         size="xs"
+        iconOnly
         aria-label={'独奏轨道：' + track.title}
-        aria-pressed={Boolean(local?.solo)}
-        title="独奏（仅试听，不影响成片）"
+        aria-pressed={solo}
+        title={solo ? '取消只听此轨（仅试听，不影响成片）' : '只听这一轨（仅试听，不影响成片）'}
         onClick={() => toggleAudition(track.id, 'solo')}
       >
-        S
+        <Icon icon={HeadphonesIcon} size={12} />
       </Button>
       <Button
         size="xs"
         className={s.trackGain}
         data-adjusted={gainDb !== 0}
         aria-label={gainTitle + '（' + gainLabel + '）'}
-        title="调节轨道增益，双击归零"
+        title="调节轨道音量，双击归零"
         disabled={!editable}
         popoverTarget={editable ? gainId : undefined}
         onDoubleClick={() => {
@@ -1313,27 +1321,31 @@ export function TimelinePanel({
                       {TRACK_KIND_TITLES[track.kind]}
                       {showIndex ? ' ' + idx : ''}
                     </strong>
-                    {canRemove && (
-                      <Button
-                        iconOnly
-                        className={s.removeTrackBtn}
-                        aria-label={'删除空轨道：' + track.title}
-                        title="删除空轨道"
-                        onClick={() =>
-                          void send(command({ type: 'remove_track', trackId: track.id }))
-                        }
-                      >
-                        <Icon icon={Cancel01Icon} size={11} />
-                      </Button>
-                    )}
-                    {participatesInMix(track) && (
-                      <TrackAudioControls
-                        track={track}
-                        audition={audition}
-                        toggleAudition={toggleAudition}
-                        editable={baseEditable}
-                        send={send}
-                      />
+                    {(participatesInMix(track) || canRemove) && (
+                      <div className={s.trackActions}>
+                        {participatesInMix(track) && (
+                          <TrackAudioControls
+                            track={track}
+                            audition={audition}
+                            toggleAudition={toggleAudition}
+                            editable={baseEditable}
+                            send={send}
+                          />
+                        )}
+                        {canRemove && (
+                          <Button
+                            iconOnly
+                            className={s.removeTrackBtn}
+                            aria-label={'删除空轨道：' + track.title}
+                            title="删除空轨道"
+                            onClick={() =>
+                              void send(command({ type: 'remove_track', trackId: track.id }))
+                            }
+                          >
+                            <Icon icon={Cancel01Icon} size={11} />
+                          </Button>
+                        )}
+                      </div>
                     )}
                   </div>
                 );

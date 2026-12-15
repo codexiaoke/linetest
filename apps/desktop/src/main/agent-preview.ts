@@ -89,11 +89,23 @@ export function allocateAgentPreviewMp4(
   return { relativePath, fullPath: workPath(workDirectory, relativePath) };
 }
 
+export type StoryboardSampleRole =
+  'uniform' | 'settled' | 'seam_before' | 'seam_mid' | 'seam_after';
+
 export interface StoryboardSample {
   frameIndex: number;
   timeSec: number;
   clipId?: string | undefined;
   clipTitle?: string | undefined;
+  sampleRole?: StoryboardSampleRole | undefined;
+}
+
+export interface ReviewDiagnostics {
+  readonly longestStaticSec: number;
+  readonly transitionOverlapSec: number;
+  readonly staticWarnings: string[];
+  readonly seamWarnings: string[];
+  readonly mobileLegibilityWarnings: string[];
 }
 
 function uniformFrames(startFrame: number, endFrame: number, count: number): number[] {
@@ -193,16 +205,87 @@ export function planStoryboardSamples(
   const budget = input.sampleCount;
   const samples: StoryboardSample[] = [];
   const seen = new Set<number>();
-  const push = (frameIndex: number, clipId: string) => {
-    if (seen.has(frameIndex)) return;
-    seen.add(frameIndex);
+  const push = (
+    frameIndex: number,
+    clipId: string,
+    sampleRole: StoryboardSampleRole = 'uniform',
+  ) => {
+    const safeFrame = Math.max(0, Math.min(Math.max(0, totalEndFrame - 1), Math.round(frameIndex)));
+    if (seen.has(safeFrame)) return;
+    seen.add(safeFrame);
     samples.push({
-      frameIndex,
-      timeSec: frameToSeconds(frameIndex, work.fps),
+      frameIndex: safeFrame,
+      timeSec: frameToSeconds(safeFrame, work.fps),
       clipId,
       clipTitle: clipTitles.get(clipId),
+      sampleRole,
     });
   };
+
+  if (input.strategy === 'review') {
+    // 叙事审片模式：优先保证每幕动作落稳点（约 78%，避免错过尾拍印章/弹窗），再为每处切点补采样前/中/后帧。
+    const transitionByPair = new Map(
+      work.transitions.map((t) => [`${t.fromClipId}::${t.toClipId}`, t]),
+    );
+    const rate = fpsValue(work.fps);
+    const seamOffset = Math.max(2, Math.round(rate * 0.2));
+
+    // 第 1 优先级：每幕动作落稳帧
+    const settledTargets =
+      visualClips.length <= budget
+        ? visualClips
+        : Array.from({ length: budget }, (_, i) => {
+            const idx = Math.min(
+              visualClips.length - 1,
+              Math.round((i * (visualClips.length - 1)) / Math.max(1, budget - 1)),
+            );
+            return visualClips[idx];
+          }).filter((item): item is (typeof visualClips)[number] => Boolean(item));
+    for (const clip of settledTargets) {
+      const span = Math.max(0, clip.endFrame - 1 - clip.startFrame);
+      push(clip.startFrame + Math.floor(span * 0.78), clip.clipId, 'settled');
+    }
+
+    // 第 2 优先级：每处相邻切点中点（检验转场重叠/无空白闪帧）
+    for (let i = 0; i < visualClips.length - 1 && samples.length < budget; i++) {
+      const prev = visualClips[i];
+      const next = visualClips[i + 1];
+      if (!prev || !next) continue;
+      const trans = transitionByPair.get(`${prev.clipId}::${next.clipId}`);
+      if (trans && trans.kind !== 'cut' && trans.durationTicks > 0) {
+        const durFrames = Math.max(2, Math.round((trans.durationTicks / TICKS_PER_SECOND) * rate));
+        const mid =
+          next.startFrame < prev.endFrame
+            ? Math.round(
+                (next.startFrame + Math.min(prev.endFrame, next.startFrame + durFrames)) / 2,
+              )
+            : Math.max(prev.startFrame, next.startFrame - Math.floor(durFrames / 2));
+        push(mid, next.clipId, 'seam_mid');
+      } else {
+        push(Math.max(prev.startFrame, prev.endFrame - 1), prev.clipId, 'seam_before');
+      }
+    }
+
+    // 第 3 优先级：若仍有配额，为切点补齐切后落稳帧与长镜头前半段帧（用于检测死静止）
+    for (let i = 0; i < visualClips.length - 1 && samples.length < budget; i++) {
+      const next = visualClips[i + 1];
+      if (!next) continue;
+      push(Math.min(next.endFrame - 1, next.startFrame + seamOffset), next.clipId, 'seam_after');
+    }
+    const longClips = [...visualClips].sort(
+      (a, b) => b.endFrame - b.startFrame - (a.endFrame - a.startFrame),
+    );
+    for (const clip of longClips) {
+      if (samples.length >= budget) break;
+      const span = Math.max(0, clip.endFrame - 1 - clip.startFrame);
+      if (span >= rate * 3) {
+        push(clip.startFrame + Math.floor(span * 0.25), clip.clipId, 'uniform');
+      }
+    }
+
+    samples.sort((a, b) => a.frameIndex - b.frameIndex);
+    return { mode: 'storyboard', samples };
+  }
 
   if (visualClips.length <= budget) {
     // 每幕至少 1 帧，多余配额平均补入较长镜头的开头/结尾，让动效演变更清晰。
@@ -318,5 +401,124 @@ export function planPreviewClipWindow(
     startSec: actualStartSec,
     endSec: actualEndSec,
     durationSec: Math.round((actualEndSec - actualStartSec) * 1000) / 1000,
+  };
+}
+
+/** 根据审片模式抽帧结果与时间轴结构，输出静止/PPT风险、切点空白与小屏可读性诊断。 */
+export function analyzeReviewDiagnostics(
+  work: WorkDocument,
+  timeline: ResolvedTimeline,
+  samples: readonly StoryboardSample[],
+  inspectedFrames: ReadonlyArray<{
+    readonly frameIndex: number;
+    readonly image?: { readonly mimeType: string; readonly data: string } | undefined;
+    readonly issues: ReadonlyArray<{
+      readonly kind: string;
+      readonly clipId?: string | undefined;
+      readonly message: string;
+    }>;
+  }>,
+): ReviewDiagnostics {
+  const trackKinds = new Map(work.tracks.map((t) => [t.id, t.kind]));
+  const mainClips = timeline.clips
+    .filter((c) => trackKinds.get(c.trackId) === 'main')
+    .sort((a, b) => a.startFrame - b.startFrame);
+  const rate = fpsValue(work.fps);
+
+  const nonCutTransitions = work.transitions.filter((t) => t.kind !== 'cut' && t.durationTicks > 0);
+  const transitionOverlapSec =
+    Math.round(
+      (nonCutTransitions.reduce((sum, t) => sum + t.durationTicks, 0) / TICKS_PER_SECOND) * 100,
+    ) / 100;
+
+  const staticWarnings: string[] = [];
+  const seamWarnings: string[] = [];
+  const mobileLegibilityWarnings: string[] = [];
+
+  if (mainClips.length >= 2 && nonCutTransitions.length === 0) {
+    seamWarnings.push(
+      `全片共 ${mainClips.length} 幕主画面但挂了 0 处动态转场，容易出现硬切跳屏；建议按动势补充 whip_pan / zoom_through / blur_dissolve 等转场。`,
+    );
+  }
+
+  // 检查连续多幕版式雷同或单幕过长无节拍变化
+  const byFrame = new Map(inspectedFrames.map((f) => [f.frameIndex, f]));
+  let longestStaticSec = 0;
+  const lastDataByClip = new Map<string, { timeSec: number; data: string }>();
+  let consecutiveIdenticalScenes = 0;
+  let prevSettledData: string | undefined;
+
+  for (const sample of samples) {
+    const frame = byFrame.get(sample.frameIndex);
+    if (!frame) continue;
+
+    // 1. 收集小屏/排版可读性告警
+    for (const issue of frame.issues) {
+      if (
+        issue.kind === 'small_text' ||
+        issue.kind === 'overflow' ||
+        issue.kind === 'overlap' ||
+        issue.kind === 'face_occluded'
+      ) {
+        const tag = sample.clipTitle ? `「${sample.clipTitle}」` : '';
+        mobileLegibilityWarnings.push(`${sample.timeSec.toFixed(1)}s ${tag}：${issue.message}`);
+      }
+      if (
+        sample.sampleRole === 'seam_mid' ||
+        sample.sampleRole === 'seam_before' ||
+        sample.sampleRole === 'seam_after'
+      ) {
+        if (issue.kind === 'overlap' || issue.kind === 'overflow') {
+          seamWarnings.push(`切点 ${sample.timeSec.toFixed(1)}s 出现${issue.message}`);
+        }
+      }
+    }
+
+    // 2. 检测同幕前后帧完全一致（零变化死静止）以及跨幕画面雷同
+    const imgData = frame.image?.data;
+    if (imgData && sample.clipId) {
+      const prevInClip = lastDataByClip.get(sample.clipId);
+      if (prevInClip && prevInClip.data === imgData) {
+        const span = Math.round((sample.timeSec - prevInClip.timeSec) * 100) / 100;
+        if (span > longestStaticSec) longestStaticSec = span;
+        if (span >= 3.5) {
+          staticWarnings.push(
+            `「${sample.clipTitle ?? sample.clipId}」在 ${prevInClip.timeSec.toFixed(1)}s–${sample.timeSec.toFixed(1)}s 之间画面零变化（${span.toFixed(1)}s），建议补充微动效或推进镜头。`,
+          );
+        }
+      }
+      lastDataByClip.set(sample.clipId, { timeSec: sample.timeSec, data: imgData });
+
+      if (sample.sampleRole === 'settled') {
+        if (prevSettledData && prevSettledData === imgData) {
+          consecutiveIdenticalScenes++;
+        } else {
+          consecutiveIdenticalScenes = 0;
+        }
+        prevSettledData = imgData;
+        if (consecutiveIdenticalScenes >= 1) {
+          staticWarnings.push(
+            `连续分幕在 ${sample.timeSec.toFixed(1)}s 出现完全相同画面，存在幻灯片重复风险。`,
+          );
+        }
+      }
+    }
+  }
+
+  // 若单幕时长 > 8s 且没有任何内部镜头/动画提示，给出温和阅读停留参考
+  for (const clip of mainClips) {
+    const durSec = (clip.endFrame - clip.startFrame) / Math.max(1, rate);
+    if (durSec > longestStaticSec && samples.filter((s) => s.clipId === clip.clipId).length < 2) {
+      // 仅记录单幕未多点采样的保守估算，不直接判错
+      longestStaticSec = Math.max(longestStaticSec, Math.round(Math.min(durSec, 4) * 10) / 10);
+    }
+  }
+
+  return {
+    longestStaticSec,
+    transitionOverlapSec,
+    staticWarnings: [...new Set(staticWarnings)].slice(0, 8),
+    seamWarnings: [...new Set(seamWarnings)].slice(0, 8),
+    mobileLegibilityWarnings: [...new Set(mobileLegibilityWarnings)].slice(0, 8),
   };
 }

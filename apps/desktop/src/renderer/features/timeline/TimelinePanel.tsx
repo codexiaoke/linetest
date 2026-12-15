@@ -143,6 +143,7 @@ interface Props {
   clip: ClipView | undefined;
   tick: number;
   seek: (frame: number) => void;
+  playLoop?: (startFrame: number, endFrame: number) => void;
   select: (id: string, frame?: number) => void;
   onOpenClipSource?: (clip: ClipView) => void;
   send: Send;
@@ -193,6 +194,7 @@ export function TimelinePanel({
   clip,
   tick,
   seek,
+  playLoop,
   select,
   onOpenClipSource,
   send,
@@ -644,17 +646,40 @@ export function TimelinePanel({
                     const seamTick = from
                       ? Math.round((from.range.endTick + to.range.startTick) / 2)
                       : to.range.startTick;
+                    const halfWindow = Math.round(TICKS_PER_SECOND * 0.6);
+                    const loopStartFrame = tickFrame(
+                      Math.max(0, seamTick - halfWindow),
+                      view.work.fps,
+                    );
+                    const loopEndFrame = tickFrame(
+                      Math.min(span, seamTick + halfWindow),
+                      view.work.fps,
+                    );
+                    const label =
+                      '转场：' +
+                      TRANSITIONS[t.kind] +
+                      (t.easing ? ` · ${t.easing}` : '') +
+                      (playLoop ? '（点击循环试看切点 1.2 秒）' : '');
                     return (
                       <span
                         role="img"
                         key={t.id}
                         className={s.transition}
                         data-compact={compact || undefined}
+                        data-clickable={playLoop ? 'true' : undefined}
                         data-transition-id={t.id}
                         data-transition-kind={t.kind}
                         aria-label={'转场：' + TRANSITIONS[t.kind]}
-                        title={'转场：' + TRANSITIONS[t.kind]}
+                        title={label}
                         style={{ left: (100 * seamTick) / span + '%' }}
+                        onClick={
+                          playLoop
+                            ? (e) => {
+                                e.stopPropagation();
+                                playLoop(loopStartFrame, loopEndFrame);
+                              }
+                            : undefined
+                        }
                       >
                         <TransitionGlyph kind={t.kind} />
                         {!compact && <span>{TRANSITIONS[t.kind]}</span>}

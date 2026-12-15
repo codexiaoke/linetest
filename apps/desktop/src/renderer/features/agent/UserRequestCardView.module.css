@@ -32,3 +32,53 @@
   color: var(--ui-muted);
   font-size: 12px;
 }
+.formBody {
+  display: grid;
+  gap: 10px;
+}
+.formField {
+  display: grid;
+  gap: 5px;
+}
+.formLabel {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 560;
+  color: var(--ui-text);
+}
+.formHint {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--ui-muted);
+}
+.formOptions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.formOption {
+  appearance: none;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background-color 0.12s ease,
+    border-color 0.12s ease,
+    color 0.12s ease;
+}
+.formOption:hover {
+  background: var(--ui-hover);
+}
+.formOption[data-active='true'] {
+  background: var(--ui-tint);
+  border-color: var(--ui-accent-border);
+  color: var(--ui-accent);
+  font-weight: 540;
+}

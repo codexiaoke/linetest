@@ -246,6 +246,7 @@ const DIRECTOR_TOOL_LABELS = new Map<
   ['request_from_user.pick_files', { action: '请你选素材', icon: 'tool' }],
   ['request_from_user.transcribe_consent', { action: '请你确认云端识别', icon: 'tool' }],
   ['request_from_user.record_voice', { action: '请你录口播', icon: 'tool' }],
+  ['request_from_user.form', { action: '请你确认几项偏好', icon: 'tool' }],
   ['read_skill', { action: '查阅制作指南', icon: 'read' }],
   ['search_media_library', { action: '搜索本地素材', icon: 'search' }],
   ['search_assets', { action: '搜索素材台词', icon: 'search' }],

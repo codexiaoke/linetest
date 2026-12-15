@@ -8,6 +8,7 @@ import {
   detectCommandTrigger,
   filterSkills,
   mergeComposerSkills,
+  SkillGalleryPopover,
   UserMessageTags,
 } from '../ComposerMenus';
 import { fixture } from '../../../shared/testing';
@@ -165,5 +166,19 @@ describe('ComposerMenus', () => {
     );
     expect(tagsHtml).toContain('旅行 Vlog');
     expect(tagsHtml).toContain('脚本.md');
+
+    const galleryHtml = renderToStaticMarkup(
+      <SkillGalleryPopover
+        skills={skills}
+        selectedSkillIds={['vlog']}
+        acpAgentName="Codex"
+        onSelectSkill={() => {}}
+        onClose={() => {}}
+      />,
+    );
+    expect(galleryHtml).toContain('创作技能库');
+    expect(galleryHtml).toContain('导演技能');
+    expect(galleryHtml).toContain('Codex');
+    expect(galleryHtml).toContain('frontend-ui-copy');
   });
 });

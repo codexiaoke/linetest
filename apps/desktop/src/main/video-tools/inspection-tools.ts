@@ -2,6 +2,7 @@ import { statSync } from 'node:fs';
 import { PreviewBranches, type ExportPreset } from '@linetest/contracts';
 import {
   allocateAgentPreviewMp4,
+  analyzeReviewDiagnostics,
   planPreviewClipWindow,
   planStoryboardSamples,
   writeAgentPreviewImage,
@@ -80,6 +81,10 @@ export async function inspectStoryboardTool(
       const issuesByFrame = new Map(
         inspected.frames.map((frame) => [frame.frameIndex, frame.issues]),
       );
+      const review =
+        args.strategy === 'review'
+          ? analyzeReviewDiagnostics(targetWork, resolved, samples, inspected.frames)
+          : undefined;
       return PreviewBranches.storyboard.output.parse({
         mode,
         aspectRatio,
@@ -89,9 +94,11 @@ export async function inspectStoryboardTool(
           timeSec: sample.timeSec,
           ...(sample.clipId ? { clipId: sample.clipId } : {}),
           ...(sample.clipTitle ? { clipTitle: sample.clipTitle } : {}),
+          ...(sample.sampleRole ? { sampleRole: sample.sampleRole } : {}),
           issues: issuesByFrame.get(sample.frameIndex) ?? [],
         })),
         ...(!args.saveOnly && sheetImage ? { contactSheet: sheetImage } : {}),
+        ...(review ? { review } : {}),
       });
     },
   );

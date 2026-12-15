@@ -10,7 +10,11 @@ export function usePlaybackTransport(
   setPosition: (frame: number) => void,
 ) {
   const last = Math.max(0, end - 1);
-  const [origin, setOrigin] = useState<{ frame: number; at: number } | null>(null);
+  const [origin, setOrigin] = useState<{
+    frame: number;
+    at: number;
+    loop?: { start: number; end: number };
+  } | null>(null);
   const seek = useCallback(
     (value: number) => {
       setOrigin(null);
@@ -25,6 +29,17 @@ export function usePlaybackTransport(
       const start = Math.min(last, Math.max(0, Math.round(value)));
       setPosition(start);
       setOrigin({ frame: start, at: performance.now() });
+    },
+    [end, last, setPosition],
+  );
+  /** 循环播放指定闭区间（如点击转场徽章时 1.2 秒切点循环试看）。 */
+  const playLoop = useCallback(
+    (startFrame: number, endFrame: number) => {
+      if (!end) return;
+      const start = Math.min(last, Math.max(0, Math.round(startFrame)));
+      const stop = Math.min(last, Math.max(start + 1, Math.round(endFrame)));
+      setPosition(start);
+      setOrigin({ frame: start, at: performance.now(), loop: { start, end: stop } });
     },
     [end, last, setPosition],
   );
@@ -73,8 +88,21 @@ export function usePlaybackTransport(
     const start = origin.at;
     let displayed = origin.frame;
     const animate = (now: number) => {
-      const next =
-        origin.frame + Math.floor((Math.max(0, now - start) * numerator) / (1000 * denominator));
+      const elapsedFrames = Math.floor(
+        (Math.max(0, now - start) * numerator) / (1000 * denominator),
+      );
+      const loop = origin.loop;
+      if (loop) {
+        const span = Math.max(1, loop.end - loop.start + 1);
+        const looped = loop.start + (elapsedFrames % span);
+        if (looped !== displayed) {
+          displayed = looped;
+          setPosition(looped);
+        }
+        handle.current = requestAnimationFrame(animate);
+        return;
+      }
+      const next = origin.frame + elapsedFrames;
       const bounded = Math.min(next, last);
       // 显示器刷新可能快于作品帧率，只在真正换帧时更新跨页会话。
       if (bounded !== displayed) {
@@ -91,5 +119,16 @@ export function usePlaybackTransport(
     handle.current = requestAnimationFrame(animate);
     return () => cancelAnimationFrame(handle.current);
   }, [origin, end, last, numerator, denominator, setPosition]);
-  return { frame, last, end, origin, playing: origin !== null, seek, playFrom, pause, toggle };
+  return {
+    frame,
+    last,
+    end,
+    origin,
+    playing: origin !== null,
+    seek,
+    playFrom,
+    playLoop,
+    pause,
+    toggle,
+  };
 }

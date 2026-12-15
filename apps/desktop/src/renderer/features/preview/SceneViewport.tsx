@@ -127,20 +127,35 @@ export function SceneViewport({
                       ...(clipPath ? { clipPath } : {}),
                     }}
                     onClick={(e) => {
-                      const id =
-                        e.target instanceof HTMLElement ? e.target.dataset.element : undefined;
+                      const targetEl = e.target instanceof HTMLElement ? e.target : undefined;
+                      const id = targetEl?.dataset.element;
+                      const label = targetEl?.dataset.elementLabel;
                       pick(l.clipId);
-                      attach({ ...ctx, clipId: l.clipId, ...(id ? { elementId: id } : {}) }, svg);
+                      attach(
+                        {
+                          ...ctx,
+                          clipId: l.clipId,
+                          ...(id ? { elementId: id } : {}),
+                          ...(label ? { elementLabel: label } : {}),
+                        },
+                        svg,
+                      );
                     }}
                   >
-                    {visibleElements.map((e) => (
-                      <div
-                        key={e.id}
-                        className={s.hit}
-                        data-element={e.id}
-                        style={elementStyle(e, l)}
-                      />
-                    ))}
+                    {visibleElements.map((e) => {
+                      const textPart = e.parts.find((part) => part.kind === 'text');
+                      const label = (textPart?.text.trim() || e.id).slice(0, 48);
+                      return (
+                        <div
+                          key={e.id}
+                          className={s.hit}
+                          data-element={e.id}
+                          data-element-label={label}
+                          title={`点击引用「${label}」给导演`}
+                          style={elementStyle(e, l)}
+                        />
+                      );
+                    })}
                   </div>
                 );
               })}

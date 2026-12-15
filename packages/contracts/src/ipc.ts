@@ -952,6 +952,13 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
       action: z.literal('recorded'),
       wavBase64: z.string().min(1),
     }),
+    z.strictObject({
+      type: z.literal('user_request_response'),
+      requestId: IdSchema,
+      action: z.literal('submit_form'),
+      answers: z.record(z.string(), z.array(z.string())),
+      pickFiles: z.boolean().optional(),
+    }),
   ]),
   z.strictObject({
     type: z.literal('permission_response'),

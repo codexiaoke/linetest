@@ -37,6 +37,7 @@ const STAGES = [
       'propose_custom_scene',
       'propose_scene.template',
       'propose_scene.refresh_templates',
+      'add_media.local',
       'add_media.plugin',
       'add_media.generate',
       'propose_timeline_edit.effect',
@@ -47,9 +48,51 @@ const STAGES = [
   { label: '调音', tools: ['propose_auto_edit.audio_package'] },
   {
     label: '检查',
-    tools: ['preview.frames', 'preview.storyboard', 'preview.video', 'export.preflight'],
+    tools: [
+      'preview.frames',
+      'preview.storyboard',
+      'preview.video',
+      'export.preflight',
+      'export.video',
+      'export.subtitles',
+      'export.cover',
+    ],
   },
 ];
+
+/** 从本轮真实工具调用汇总轻量制作统计（仅统计实际发生的配音、画面、审片与导出次数）。 */
+export function deriveTurnResourceStats(turn: AgentTurn): string[] {
+  let scenes = 0;
+  let narrations = 0;
+  let previews = 0;
+  let exports = 0;
+  const seen = new Set<string>();
+  for (const entry of turn.workEntries) {
+    if (entry.kind !== 'tool_call') continue;
+    if (seen.has(entry.tool.toolCallId)) continue;
+    seen.add(entry.tool.toolCallId);
+    const k = entry.toolKey;
+    if (
+      k === 'propose_custom_scene' ||
+      k === 'propose_scene.primitive' ||
+      k === 'propose_scene.template'
+    ) {
+      scenes++;
+    } else if (k === 'propose_narration.synthesize' || k === 'propose_narration.align') {
+      narrations++;
+    } else if (k.startsWith('preview.')) {
+      previews++;
+    } else if (k === 'export.video' || k === 'export.cover' || k === 'export.subtitles') {
+      exports++;
+    }
+  }
+  const parts: string[] = [];
+  if (scenes > 0) parts.push(`画面 ${scenes}`);
+  if (narrations > 0) parts.push(`配音 ${narrations}`);
+  if (previews > 0) parts.push(`审片 ${previews}`);
+  if (exports > 0) parts.push(`导出 ${exports}`);
+  return parts;
+}
 
 type StageStatus = 'unseen' | 'active' | 'completed' | 'failed' | 'interrupted';
 
@@ -91,19 +134,27 @@ export function deriveDirectorStages(turn: AgentTurn) {
 export function DirectorStageStrip({ turn }: { turn: AgentTurn }) {
   const stages = deriveDirectorStages(turn);
   if (!stages.length) return null;
+  const stats = deriveTurnResourceStats(turn);
 
   return (
-    <ol className={s.directorStages} aria-label="导演制作进度">
-      {stages.map(({ label, status }, index) => (
-        <li
-          key={label}
-          data-status={status}
-          aria-label={`${index + 1} ${label} · ${STATUS_LABELS[status]}`}
-          title={STATUS_LABELS[status]}
-        >
-          {index + 1} {label}
-        </li>
-      ))}
-    </ol>
+    <div className={s.directorStagesWrap}>
+      <ol className={s.directorStages} aria-label="导演制作进度">
+        {stages.map(({ label, status }, index) => (
+          <li
+            key={label}
+            data-status={status}
+            aria-label={`${index + 1} ${label} · ${STATUS_LABELS[status]}`}
+            title={STATUS_LABELS[status]}
+          >
+            {index + 1} {label}
+          </li>
+        ))}
+      </ol>
+      {stats.length > 0 && (
+        <span className={s.directorStats} aria-label="本轮制作统计">
+          {stats.join(' · ')}
+        </span>
+      )}
+    </div>
   );
 }

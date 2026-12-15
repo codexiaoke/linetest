@@ -47,6 +47,8 @@ const effect = {
 const hexColor = z.string().regex(/^#(?:[a-f\d]{6}|[a-f\d]{8})$/i);
 /** 特效进出场缓动曲线名称。 */
 export const EffectEasingSchema = z.enum(['smooth', 'snappy', 'linear']);
+/** 转场运动曲线（效果与节奏解耦：平滑、利落、弹性）。 */
+export const TransitionEasingSchema = z.enum(['smooth', 'snappy', 'spring']);
 /** 方向性转场（推进、滑入、甩镜、擦除）的运动方向。 */
 export const TransitionDirectionSchema = z.enum(['left', 'right', 'up', 'down']);
 
@@ -203,6 +205,8 @@ export const TransitionSpecSchema = z
     durationTicks: TickSchema.nonnegative(),
     /** 定向转场方向（推进、滑入和甩镜缺省向左，擦除缺省自左向右）。 */
     direction: TransitionDirectionSchema.optional(),
+    /** 可选转场节奏曲线（smooth/snappy/spring）；省略按转场默认手感。 */
+    easing: TransitionEasingSchema.optional(),
     audioOffsetTicks: TickSchema.optional(),
     soundAssetId: IdSchema.optional(),
   })
@@ -218,6 +222,8 @@ export type TransitionSpec = z.infer<typeof TransitionSpecSchema>;
 
 /** 特效缓动名称。 */
 export type EffectEasing = z.infer<typeof EffectEasingSchema>;
+/** 转场节奏曲线名称。 */
+export type TransitionEasing = z.infer<typeof TransitionEasingSchema>;
 /** 方向性转场方向。 */
 export type TransitionDirection = z.infer<typeof TransitionDirectionSchema>;
 /** 仅保存在竖屏布局中的变换覆盖。 */

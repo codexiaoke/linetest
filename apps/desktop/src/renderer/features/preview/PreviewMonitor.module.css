@@ -90,7 +90,15 @@
   cursor: pointer;
 }
 .hit {
-  cursor: crosshair;
+  cursor: pointer;
+  border-radius: 4px;
+  transition:
+    outline-color 0.12s ease,
+    background-color 0.12s ease;
+}
+.hit:hover {
+  outline: 1.5px dashed color-mix(in srgb, var(--ui-accent) 85%, transparent);
+  background: color-mix(in srgb, var(--ui-accent) 10%, transparent);
 }
 .selector {
   inset: 0;

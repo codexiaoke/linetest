@@ -63,6 +63,7 @@ import {
   ComposerPlusMenu,
   filterSkills,
   mergeComposerSkills,
+  SkillGalleryPopover,
   UserMessageTags,
   type ComposerCommandTrigger,
   type ComposerSkillItem,
@@ -238,6 +239,7 @@ function ConversationPanel({
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyMenuRef = useRef<HTMLDivElement>(null);
   const [plusOpen, setPlusOpen] = useState(false);
+  const [skillGalleryOpen, setSkillGalleryOpen] = useState(false);
   const plusWrapRef = useRef<HTMLDivElement>(null);
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
   const [attachments, setAttachments] = useState<DraftAttachment[]>([]);
@@ -286,14 +288,18 @@ function ConversationPanel({
   const currentReviewScope = reviewScope(snapshot);
 
   useEffect(() => {
-    if (!plusOpen) return;
+    if (!plusOpen && !skillGalleryOpen) return;
     const onPointerDown = (event: PointerEvent) => {
       if (plusWrapRef.current && !plusWrapRef.current.contains(event.target as Node)) {
         setPlusOpen(false);
+        setSkillGalleryOpen(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setPlusOpen(false);
+      if (event.key === 'Escape') {
+        setPlusOpen(false);
+        setSkillGalleryOpen(false);
+      }
     };
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('keydown', onKeyDown);
@@ -301,7 +307,7 @@ function ConversationPanel({
       window.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [plusOpen]);
+  }, [plusOpen, skillGalleryOpen]);
 
   useEffect(() => {
     if (!composerNotice) return;
@@ -1183,10 +1189,24 @@ function ConversationPanel({
               onPickFiles={() => void intakeFiles({ mode: 'files' })}
               onPickFolder={() => void intakeFiles({ mode: 'folder' })}
               onOpenSkills={() => openTriggerFromPlus('skill')}
+              onOpenSkillGallery={() => {
+                setPlusOpen(false);
+                setCommandTrigger(null);
+                setSkillGalleryOpen(true);
+              }}
               onOpenMentions={() => openTriggerFromPlus('mention')}
               onRemoveFolder={(folderId) => {
                 void send({ type: 'remove_authorized_folder', folderId });
               }}
+            />
+          )}
+          {skillGalleryOpen && (
+            <SkillGalleryPopover
+              skills={availableSkills}
+              selectedSkillIds={selectedSkillIds}
+              acpAgentName={headerAgentName}
+              onSelectSkill={handleSelectSkill}
+              onClose={() => setSkillGalleryOpen(false)}
             />
           )}
           {commandTrigger && (
@@ -1222,7 +1242,9 @@ function ConversationPanel({
                     />
                   )}
                   <span className={s.contextLabel}>
-                    画布选区 · F{selection.frameIndex ?? frame} · {selection.aspectRatio}
+                    {selection.elementLabel
+                      ? `元素「${selection.elementLabel}」 · F${selection.frameIndex ?? frame}`
+                      : `画布选区 · F${selection.frameIndex ?? frame} · ${selection.aspectRatio}`}
                   </span>
                   <Button
                     iconOnly

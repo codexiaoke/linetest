@@ -429,6 +429,7 @@ export const PreviewBranches = {
         startSec: z.number().nonnegative().optional(),
         endSec: z.number().positive().optional(),
         sampleCount: z.int().min(2).max(16).default(9),
+        strategy: z.enum(['uniform', 'review']).optional(),
         cardId: IdSchema.optional(),
         planId: IdSchema.optional(),
         saveOnly: z.boolean().default(false),
@@ -452,11 +453,23 @@ export const PreviewBranches = {
             timeSec: z.number().nonnegative(),
             clipId: IdSchema.optional(),
             clipTitle: z.string().optional(),
+            sampleRole: z
+              .enum(['uniform', 'settled', 'seam_before', 'seam_mid', 'seam_after'])
+              .optional(),
             issues: z.array(previewIssueSchema),
           }),
         )
         .min(1),
       contactSheet: FrameImageSchema.optional(),
+      review: z
+        .strictObject({
+          longestStaticSec: z.number().nonnegative(),
+          transitionOverlapSec: z.number().nonnegative(),
+          staticWarnings: z.array(z.string()),
+          seamWarnings: z.array(z.string()),
+          mobileLegibilityWarnings: z.array(z.string()),
+        })
+        .optional(),
     }),
   },
   video: {
@@ -996,6 +1009,22 @@ export const ExportBranches = {
     output: z.strictObject({
       outputPath: exportPath,
       preflight: ExportPreflightSchema,
+      verification: z
+        .strictObject({
+          ok: z.boolean(),
+          widthPx: z.int().positive().optional(),
+          heightPx: z.int().positive().optional(),
+          fps: z.number().positive().optional(),
+          durationSec: z.number().nonnegative().optional(),
+          audioDurationSec: z.number().nonnegative().optional(),
+          durationDriftMs: z.number().nonnegative().optional(),
+          lufs: z.number().optional(),
+          truePeakDb: z.number().optional(),
+          blackSegments: z.int().nonnegative(),
+          sizeBytes: z.int().positive(),
+          warnings: z.array(z.string()),
+        })
+        .optional(),
       overlay: z
         .strictObject({
           format: z.literal('ProRes 4444 MOV'),
@@ -1095,7 +1124,7 @@ const skillRequest = z
 export const VideoToolSchemas = {
   request_from_user: {
     description:
-      '请用户完成只有本人能做的事，右侧会出现一张请求卡。kind=pick_files 请用户从电脑选素材（只进素材库，不入轨）；transcribe_consent 请用户同意把这些素材的音轨发到云端识别；record_voice 请用户录一段口播，script 作提词。发出后结束本轮回复，用户完成后会用新消息告诉你结果和素材 ID。',
+      '右侧出请求卡：pick_files 选素材入库；transcribe_consent 同意云识别；record_voice 录口播；form 一次收齐多选偏好（可附选素材）。发出后结束本轮，用户完成后自动回执。',
     input: z.discriminatedUnion('kind', [
       z.strictObject({
         kind: z.literal('pick_files'),
@@ -1112,6 +1141,13 @@ export const VideoToolSchemas = {
         kind: z.literal('record_voice'),
         reason: UserRequestFields.reason,
         script: UserRequestFields.script,
+      }),
+      z.strictObject({
+        kind: z.literal('form'),
+        reason: UserRequestFields.reason,
+        fields: UserRequestFields.fields,
+        accept: UserRequestFields.accept.optional(),
+        multiple: z.boolean().optional(),
       }),
     ]),
     output: z.strictObject({ requestId: IdSchema, status: z.literal('pending') }),
@@ -1195,7 +1231,7 @@ export const VideoToolSchemas = {
   },
   inspect_clip: {
     description:
-      '查看片段细节，三种用法互斥：传 clipId 或 clipIds（最多 32 个）看采用候选、锁和录屏点击（可加 includeWords、includeAllTakes、includeSource、includeProvenance）；只传 path 读 scenes/ 源码；不传 clipId/clipIds 查出处（可用 source 过滤）。',
+      '查片段细节（三选一）：传 clipId/clipIds(≤32) 看候选、锁与点击（可选 includeWords/AllTakes/Source/Provenance）；传 path 读 scenes/ 源码；否则按 source 查出处。',
     input: z.union(
       [SceneSource.input, clipInspection, z.strictObject({ source: IdSchema.optional() })],
       {
@@ -1212,7 +1248,7 @@ export const VideoToolSchemas = {
   },
   preview: {
     description:
-      '看实际画面。mode=frames 按帧号抽帧并返回排版问题；storyboard 把全片、片段或时间段抽成胶片图（sampleCount 2–16）；video 渲染 30 秒以内的临时小样。传 cardId 看待审卡生效后的样子。',
+      '看画面：frames 抽帧查排版；storyboard 抽胶片（sampleCount 2-16，strategy=review 抓每幕落点+切点+静止/PPT体检）；video 渲染≤30秒小样。传 cardId 看待审效果。',
     input: z
       .discriminatedUnion('mode', [
         PreviewBranches.frames.input.safeExtend({ mode: z.literal('frames') }),
@@ -1341,7 +1377,7 @@ export const VideoToolSchemas = {
   },
   propose_scene: {
     description:
-      '生成画面修改卡。kind=primitive 用原语画面给片段新增候选；template 套用舞台、原理或实拍包装模板（传 clipId 原位替换，或传 startTick / anchor 插入新片段）；refresh_templates 把旧版模板刷新到当前版本。',
+      '画面修改卡：primitive 原语加候选；template 套用舞台/原理/实拍包装（clipId 原位替换或 startTick/anchor 插入）；refresh_templates 刷新旧版模板。',
     input: z.discriminatedUnion('kind', [
       SceneBranches.primitive.input.safeExtend({ kind: z.literal('primitive') }),
       SceneBranches.template.input.safeExtend({ kind: z.literal('template') }),
@@ -1355,7 +1391,7 @@ export const VideoToolSchemas = {
   },
   propose_custom_scene: {
     description:
-      '提交确定性画面代码，宿主校验后生成修改卡。runtime：html（白板纸卡、浅景深文档、拟真屏幕与界面演示首选）、canvas2d、three、svg。fileName 仅填纯文件名如 scene-01.ts（勿含目录）。传 clipId 新增候选，或传 trackId、startTick 建新片段。',
+      '提交确定性画面代码并生成修改卡。runtime：html（纸卡/文档/界面首选）、canvas2d、three、svg；fileName 填纯文件名如 scene-01.ts（勿含目录）；传 clipId 加候选或 trackId+startTick 新建。',
     input: z.strictObject({
       summary: IdSchema,
       clipId: IdSchema.optional(),
@@ -1383,7 +1419,7 @@ export const VideoToolSchemas = {
   },
   propose_narration: {
     description:
-      '旁白修改卡。mode=text 只改文案、双语副行和词时间。mode=align 用语音识别给这段已有音频（例如用户录的口播）对出词时间，可顺带标出长停顿。mode=synthesize 合成配音：只传一个 clipId 时重配这一句，可带新 text；传多个、不传 clipIds 或显式传 syncVisualTrack 时批量合成，并让画面跟着配音伸缩。',
+      '旁白修改卡：text 改文案/双语/词时间；align 用识别给已有音频对词时间与停顿；synthesize 合成配音（单 clipId 可带新 text；多句或 syncVisualTrack 批量合成并同步伸缩画面）。',
     input: z.discriminatedUnion('mode', [
       NarrationText.input.extend({ mode: z.literal('text') }),
       z.strictObject({

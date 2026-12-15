@@ -321,6 +321,18 @@
 .lane .transition[data-compact] {
   padding-inline: 3px;
 }
+.lane .transition[data-clickable='true'] {
+  cursor: pointer;
+  transition:
+    transform 0.12s ease,
+    border-color 0.12s ease,
+    background-color 0.12s ease;
+}
+.lane .transition[data-clickable='true']:hover {
+  transform: translate(-50%, -50%) scale(1.06);
+  border-color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 24%, var(--ui-panel));
+}
 .lane .transition svg {
   color: var(--ink);
   flex-shrink: 0;

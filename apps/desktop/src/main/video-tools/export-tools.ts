@@ -3,6 +3,7 @@ import { ExportBranches, type ExportPreset } from '@linetest/contracts';
 import { resolveCut } from '@linetest/core';
 import { exportAspectRatio } from '../cut-export.js';
 import { runExportPreflight } from '../export-preflight.js';
+import { verifyExportArtifact } from '../export-verify.js';
 import { overlayPreset, planOverlayExport } from '../overlay-export.js';
 import { safeExportTitle, videoExportName } from '../export-path.js';
 import { EXPORT_STALL_TIMEOUT_MS } from '../job-queue.js';
@@ -139,9 +140,20 @@ export async function exportVideoTool(
     { timeout: { kind: 'stall', ms: EXPORT_STALL_TIMEOUT_MS } },
   );
   const written = await awaitToolJob(ctx, job);
+  const expectedFps =
+    preset.fps.denominator > 0 ? preset.fps.numerator / preset.fps.denominator : 30;
+  const verification = await verifyExportArtifact(written, {
+    expectedWidthPx: preset.widthPx,
+    expectedHeightPx: preset.heightPx,
+    expectedFps,
+    expectAudio: !overlay,
+    ...(preset.normalizeLoudness ? { targetLufs: preset.targetLufs ?? -16 } : {}),
+    signal: request,
+  }).catch(() => undefined);
   return ExportBranches.video.output.parse({
     outputPath: 'exports/' + basename(written),
     preflight,
+    ...(verification ? { verification } : {}),
     ...(overlay && {
       overlay: {
         format: 'ProRes 4444 MOV',

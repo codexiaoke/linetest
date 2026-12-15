@@ -485,6 +485,149 @@
   color: var(--ui-muted);
 }
 
+/* 可视化技能浏览浮层 */
+.galleryPopover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 32;
+  max-height: 360px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 13px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow);
+  overflow: hidden;
+  animation: popReveal 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.galleryHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.galleryTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-text);
+  white-space: nowrap;
+}
+.galleryTitle svg {
+  color: var(--ui-skill);
+}
+.galleryTabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 7px;
+  background: var(--ui-raised);
+}
+.galleryTab {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.galleryTab[data-active='true'] {
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font-weight: 540;
+}
+.galleryClose {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.gallerySearchWrap {
+  padding: 6px 10px 4px;
+}
+.gallerySearch {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  border-radius: 8px;
+  padding: 5px 9px;
+  font-size: 12px;
+  outline: none;
+}
+.gallerySearch:focus {
+  border-color: var(--ui-accent-border);
+}
+.galleryGrid {
+  overflow-y: auto;
+  padding: 6px 10px 10px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.galleryCard {
+  appearance: none;
+  border: 1px solid var(--ui-line);
+  background: var(--ui-raised);
+  border-radius: 9px;
+  padding: 7px 8px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  transition:
+    border-color 0.12s ease,
+    background-color 0.12s ease;
+}
+.galleryCard:hover {
+  background: var(--ui-hover);
+  border-color: color-mix(in srgb, var(--ui-skill) 45%, var(--ui-border));
+}
+.galleryCard[data-selected='true'] {
+  border-color: color-mix(in srgb, var(--ui-skill) 60%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-skill) 10%, var(--ui-raised));
+}
+.galleryCardTop {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--ui-skill);
+}
+.galleryCardIcon {
+  display: inline-flex;
+  flex: none;
+}
+.galleryCardTitle {
+  font-size: 12px;
+  font-weight: 540;
+  color: var(--ui-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.galleryCardDesc {
+  font-size: 10.5px;
+  line-height: 1.38;
+  color: var(--ui-muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 /* 拖拽文件/文件夹蒙层（参考 T3 Code WorkspaceFileDropOverlay） */
 .dropOverlay {
   position: absolute;

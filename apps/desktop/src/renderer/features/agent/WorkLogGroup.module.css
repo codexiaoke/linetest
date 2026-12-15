@@ -351,6 +351,20 @@
   color: var(--ui-muted);
 }
 
+.directorStagesWrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.directorStats {
+  font-size: 11px;
+  color: var(--ui-muted);
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .directorStages {
   display: flex;
   flex-wrap: wrap;

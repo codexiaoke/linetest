@@ -84,6 +84,19 @@ export function requestFromUser(
         ...(input.script !== undefined && { script: redactBuiltinText(input.script, key) }),
       };
       break;
+    case 'form':
+      request = {
+        type: input.kind,
+        fields: input.fields.map((field) => ({
+          id: field.id,
+          label: redactBuiltinText(field.label, key),
+          options: field.options.map((opt) => redactBuiltinText(opt, key)),
+          ...(field.multi ? { multi: true } : {}),
+        })),
+        ...(input.accept ? { accept: input.accept } : {}),
+        ...(input.multiple !== undefined ? { multiple: input.multiple } : {}),
+      };
+      break;
   }
   const receipt = { requestId: randomUUID(), status: 'pending' as const };
   host.editor.log.appendUserRequest({
@@ -99,6 +112,7 @@ const declineText = {
   pick_files: '这次先不选素材。',
   transcribe_consent: '先不上传云端识别。',
   record_voice: '这次先不录。',
+  form: '这次先跳过表单确认，按默认方案继续吧。',
 };
 
 /** 以会话记录为准，重复响应不执行副作用。只有选文件会等待系统对话框，期间锁住同一张卡。 */
@@ -116,6 +130,7 @@ export async function respondToUserRequest(
   const { request } = card;
   let text: string;
   let resultAssetIds: string[] = [];
+  let resultAnswers: Record<string, string[]> | undefined;
   if (action === 'decline') {
     text = declineText[request.type];
   } else if (action === 'pick' && request.type === 'pick_files') {
@@ -148,6 +163,56 @@ export async function respondToUserRequest(
     const { assetId, durationTicks } = saveRecordedVoiceAsset(editor, response.wavBase64);
     resultAssetIds = [assetId];
     text = `录好了，时长 ${(durationTicks / TICKS_PER_SECOND).toFixed(1)} 秒。`;
+  } else if (action === 'submit_form' && request.type === 'form') {
+    const validated: Record<string, string[]> = {};
+    const summaryParts: string[] = [];
+    for (const field of request.fields) {
+      const raw = response.answers[field.id] ?? [];
+      const unique = [...new Set(raw)].filter((v) => field.options.includes(v));
+      if (!field.multi && unique.length > 1) {
+        throw new Error(`字段「${field.label}」为单选，不能同时提交多项`);
+      }
+      if (unique.length > 0) {
+        validated[field.id] = unique;
+        summaryParts.push(`${field.label}：${unique.join('、')}`);
+      }
+    }
+    if (response.pickFiles && request.accept?.length) {
+      const fileSpec: FileRequest = {
+        type: 'pick_files',
+        accept: request.accept,
+        multiple: request.multiple ?? true,
+      };
+      pickingRequests.add(requestId);
+      try {
+        const paths = await choose({
+          properties: fileSpec.multiple ? ['openFile', 'multiSelections'] : ['openFile'],
+          filters: [
+            {
+              name: '素材',
+              extensions: MEDIA_EXTENSIONS.filter((ext) => accepts(fileSpec, 'a.' + ext)),
+            },
+          ],
+        });
+        if (paths.length) {
+          if (
+            (!fileSpec.multiple && paths.length > 1) ||
+            !paths.every((path) => accepts(fileSpec, path))
+          )
+            throw new Error('请选择符合请求的素材');
+          resultAssetIds = await importFiles(paths);
+        }
+      } finally {
+        pickingRequests.delete(requestId);
+      }
+    }
+    resultAnswers = validated;
+    const baseText =
+      summaryParts.length > 0 ? `已确认：${summaryParts.join('；')}。` : '已确认默认设置。';
+    text =
+      resultAssetIds.length > 0
+        ? `${baseText}并选好了 ${resultAssetIds.length} 个素材。`
+        : baseText;
   } else {
     throw new Error('操作与请求卡不匹配');
   }
@@ -157,7 +222,12 @@ export async function respondToUserRequest(
   const settled: UserRequestCard =
     action === 'decline'
       ? { ...latest, status: 'declined' }
-      : { ...latest, status: 'done', resultAssetIds };
+      : {
+          ...latest,
+          status: 'done',
+          resultAssetIds,
+          ...(resultAnswers ? { resultAnswers } : {}),
+        };
   editor.log.replace({
     ...message,
     items: message.items.map((item) => (item === latest ? settled : item)),

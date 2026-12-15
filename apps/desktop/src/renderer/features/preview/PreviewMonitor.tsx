@@ -26,6 +26,7 @@ import s from './PreviewMonitor.module.css';
 export interface PreviewMonitorHandle {
   seek: (frame: number) => void;
   playFrom: (frame: number) => void;
+  playLoop: (startFrame: number, endFrame: number) => void;
   /** 同步返回暂停前是否正在播放，供按住说话时冻结审片位置。 */
   pause: () => boolean;
 }
@@ -84,12 +85,13 @@ export function PreviewMonitor({
     () => ({
       seek: transport.seek,
       playFrom: transport.playFrom,
+      playLoop: transport.playLoop,
       pause: () => {
         pause();
         return playing;
       },
     }),
-    [transport.seek, transport.playFrom, pause, playing],
+    [transport.seek, transport.playFrom, transport.playLoop, pause, playing],
   );
   const [mode, setMode] = useState<'normal' | 'box' | 'compare'>('normal'),
     [inspect, setInspect] = useState(false);

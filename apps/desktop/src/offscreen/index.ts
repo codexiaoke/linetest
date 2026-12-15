@@ -156,6 +156,37 @@ function getStagingCanvas(
   return entry;
 }
 
+const prewarmedFonts = new Set<string>();
+
+/** 在修改可见 DOM 前，提前触发 HTML 中声明的 font-family 加载并等待 document.fonts.ready，消除首帧字体闪烁。 */
+async function prewarmFontsForHtml(html: string): Promise<void> {
+  if (typeof document === 'undefined' || !document.fonts) return;
+  const families = new Set<string>();
+  for (const match of html.matchAll(/font-family\s*:\s*([^;}"']+)/gi)) {
+    const raw = match[1]
+      ?.split(',')[0]
+      ?.trim()
+      .replace(/^['"]|['"]$/g, '');
+    if (
+      raw &&
+      raw.length <= 48 &&
+      !/^(?:sans-serif|serif|monospace|system-ui|inherit|initial|unset|var\()/i.test(raw) &&
+      !prewarmedFonts.has(raw)
+    ) {
+      families.add(raw);
+    }
+  }
+  if (families.size > 0 && typeof document.fonts.load === 'function') {
+    await Promise.allSettled(
+      [...families].slice(0, 6).map(async (family) => {
+        prewarmedFonts.add(family);
+        await document.fonts.load(`16px "${family}"`);
+      }),
+    );
+  }
+  await document.fonts.ready;
+}
+
 async function mountSceneHtml(
   html: string,
   widthPx: number,
@@ -166,11 +197,12 @@ async function mountSceneHtml(
     throw new Error('离屏画布尺寸与成片视口不一致');
   const predecoded = await predecodeHtmlImages(html);
   try {
-    await document.fonts.ready;
+    await prewarmFontsForHtml(html);
     // 主动卸载上一帧 DOM 与 SVG image 引用，避免长视频抽帧时 Blink 图像缓存不断堆积。
     scene.replaceChildren();
     scene.innerHTML = html;
     scene.getBoundingClientRect();
+    await document.fonts.ready;
     lastSceneHtml = html;
   } finally {
     releaseImageElements(predecoded);
@@ -211,7 +243,7 @@ async function prepareSceneFrame(
     }
     const predecoded = await predecodeHtmlImages(html);
     try {
-      await document.fonts.ready;
+      await prewarmFontsForHtml(html);
     } catch (error) {
       releaseImageElements(predecoded);
       throw error;
@@ -247,7 +279,7 @@ async function prepareSceneFrame(
   if (needsRemount) {
     predecoded = await predecodeHtmlImages(html);
     try {
-      await document.fonts.ready;
+      await prewarmFontsForHtml(html);
     } catch (error) {
       releaseImageElements(predecoded);
       throw error;

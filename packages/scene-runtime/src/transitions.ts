@@ -8,7 +8,7 @@ import type {
 } from './frame-types.js';
 import { stageBox, fromStageBox, cameraBox } from './placement.js';
 import { mixBox, relativeBox } from './geometry.js';
-import { mix, sampleEase } from './math-sampling.js';
+import { mix, sampleEase, sampleSpring } from './math-sampling.js';
 
 export interface TransitionFrame {
   spec: Readonly<TransitionSpec>;
@@ -36,16 +36,25 @@ export function transitionAt(
     b.startTick < a.endTick ? b.startTick : Math.max(a.startTick, end - spec.durationTicks);
   if (tick < start || tick >= end) return;
   const elapsed = (tick - start) / (end - start);
-  // 胶片光效、模糊与穿屏推进自带速度曲线或包络，使用实际时长比例定位峰值；原有转场沿用平滑进度。
-  const progress = [
-    'whip_pan',
-    'blur_dissolve',
-    'light_leak',
-    'film_flash',
-    'zoom_through',
-  ].includes(spec.kind)
-    ? elapsed
-    : sampleEase('smooth', elapsed);
+  // 支持显式曲线（smooth/snappy/spring）；省略时胶片光效/模糊/穿屏用原包络，原有转场沿用平滑进度。
+  let progress: number;
+  if (spec.easing === 'snappy') {
+    progress = sampleEase('snappy', elapsed);
+  } else if (spec.easing === 'smooth') {
+    progress = sampleEase('smooth', elapsed);
+  } else if (spec.easing === 'spring') {
+    // 确定性弹簧采样（总程 650ms 等效映射），末帧严格落稳到 1。
+    progress =
+      elapsed >= 0.999
+        ? 1
+        : Math.max(0, Math.min(1.06, sampleSpring(elapsed * 650, { stiffness: 170, damping: 20 })));
+  } else {
+    progress = ['whip_pan', 'blur_dissolve', 'light_leak', 'film_flash', 'zoom_through'].includes(
+      spec.kind,
+    )
+      ? elapsed
+      : sampleEase('smooth', elapsed);
+  }
   return { spec, from, to, progress };
 }
 
@@ -96,6 +105,7 @@ export function applyTransition(
   { widthPx: width, heightPx: height }: FrameViewport,
 ): TransitionOverlay | undefined {
   const p = t.progress;
+  const clampedP = Math.max(0, Math.min(1, p));
   for (const layer of [from, to]) {
     if (layer.transitionId) (layer.precedingTransitionIds ??= []).push(layer.transitionId);
     layer.transitionId = t.spec.id;
@@ -104,21 +114,21 @@ export function applyTransition(
     case 'light_leak':
     case 'blur_dissolve':
     case 'fade':
-      from.opacity *= 1 - p;
-      to.opacity *= p;
+      from.opacity *= 1 - clampedP;
+      to.opacity *= clampedP;
       if (t.spec.kind === 'light_leak') {
         return {
           kind: 'light_leak',
           color: '#ff9642',
-          opacity: 0.88 * Math.sin(Math.PI * p),
-          progress: p,
+          opacity: 0.88 * Math.sin(Math.PI * clampedP),
+          progress: clampedP,
         };
       }
       if (t.spec.kind === 'blur_dissolve') {
         const radius = Math.min(width, height) * 0.018;
-        from.transitionBlur = { x: radius * p, y: radius * p };
-        to.transitionBlur = { x: radius * (1 - p), y: radius * (1 - p) };
-        to.transitionScale *= mix(1.03, 1, p);
+        from.transitionBlur = { x: radius * clampedP, y: radius * clampedP };
+        to.transitionBlur = { x: radius * (1 - clampedP), y: radius * (1 - clampedP) };
+        to.transitionScale *= mix(1.03, 1, clampedP);
       }
       break;
     case 'whip_pan':
@@ -147,12 +157,12 @@ export function applyTransition(
     case 'wipe': {
       const direction = t.spec.direction ?? 'right';
       const horizontal = direction === 'left' || direction === 'right';
-      to.wipe = p;
+      to.wipe = clampedP;
       to.wipeRect = {
-        x: direction === 'left' ? width * (1 - p) : 0,
-        y: direction === 'up' ? height * (1 - p) : 0,
-        width: horizontal ? width * p : width,
-        height: horizontal ? height : height * p,
+        x: direction === 'left' ? width * (1 - clampedP) : 0,
+        y: direction === 'up' ? height * (1 - clampedP) : 0,
+        width: horizontal ? width * clampedP : width,
+        height: horizontal ? height : height * clampedP,
       };
       break;
     }

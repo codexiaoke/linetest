@@ -15,6 +15,7 @@ export const CanvasSelectionContextSchema = z
     aspectRatio: AspectRatioSchema,
     clipId: IdSchema.optional(),
     elementId: IdSchema.optional(),
+    elementLabel: z.string().trim().min(1).max(60).optional(),
     region: NormalizedRectSchema.optional(),
     range: TickRangeSchema.optional(),
     image: FrameImageSchema.optional(),
@@ -189,6 +190,15 @@ export const ClarificationCardSchema = z.strictObject({
   // 旧卡只有状态。新卡仅保留选中的标签，补充文本不进入历史。
   selectedLabels: z.array(IdSchema).optional(),
 });
+/** 对话内一卡多选表单的单条问题字段（用于一轮收齐风格、画幅、精剪强度等偏好）。 */
+export const UserRequestFormFieldSchema = z.strictObject({
+  id: IdSchema,
+  label: z.string().trim().min(1).max(32),
+  options: z.array(z.string().trim().min(1).max(40)).min(2).max(6),
+  multi: z.boolean().optional(),
+});
+export type UserRequestFormField = z.infer<typeof UserRequestFormFieldSchema>;
+
 /** 导演工具和持久化请求卡共用的字段。云端同意逐项回传引用，不能超过单轮引用上限。 */
 export const UserRequestFields = {
   reason: z.string().trim().min(1).max(200),
@@ -199,6 +209,11 @@ export const UserRequestFields = {
     .max(MAX_PROMPT_REFERENCES)
     .refine((ids) => new Set(ids).size === ids.length, '请勿重复指定同一素材'),
   script: z.string().max(2000).optional(),
+  fields: z
+    .array(UserRequestFormFieldSchema)
+    .min(1)
+    .max(4)
+    .refine((list) => new Set(list.map((f) => f.id)).size === list.length, '表单字段 ID 不能重复'),
 };
 
 /** 只有用户能完成的操作。请求随聊天记录保存，回合结束后仍可回答。 */
@@ -214,9 +229,16 @@ export const UserRequestCardSchema = z.strictObject({
     }),
     z.strictObject({ type: z.literal('transcribe_consent'), assetIds: UserRequestFields.assetIds }),
     z.strictObject({ type: z.literal('record_voice'), script: UserRequestFields.script }),
+    z.strictObject({
+      type: z.literal('form'),
+      fields: UserRequestFields.fields,
+      accept: UserRequestFields.accept.optional(),
+      multiple: z.boolean().optional(),
+    }),
   ]),
   status: z.enum(['pending', 'done', 'declined']),
   resultAssetIds: z.array(IdSchema).optional(),
+  resultAnswers: z.record(z.string(), z.array(z.string())).optional(),
 });
 /** 作品会话中的用户请求与处理结果。 */
 export type UserRequestCard = z.infer<typeof UserRequestCardSchema>;

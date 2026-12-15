@@ -299,6 +299,7 @@ export function WorkbenchPage({
         tick={tick}
         clip={clip}
         seek={(value) => monitor.current?.seek(value)}
+        playLoop={(start, end) => monitor.current?.playLoop(start, end)}
         select={select}
         onOpenClipSource={(target) => setSourceClipId(target.id)}
         send={send}

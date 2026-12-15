@@ -1,0 +1,110 @@
+.library,
+.cards,
+.card,
+.transfer,
+.confirm {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.library {
+  padding: 14px;
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-border);
+}
+.head,
+.row,
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.head {
+  justify-content: space-between;
+}
+.library h3,
+.card h4,
+.confirm p,
+.card p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.library h3 {
+  font-size: 14px;
+}
+.card h4 {
+  font-size: 13px;
+}
+.cards {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 10px;
+}
+.card {
+  grid-template-rows: auto 1fr auto;
+  padding: 12px;
+  gap: 8px;
+  border-radius: var(--ui-radius-control);
+  border: 1px solid var(--ui-border);
+  background: var(--ui-raised);
+}
+.card[data-current='true'] {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-tint);
+}
+.note,
+.transfer,
+.card p,
+.path {
+  margin: 0;
+  color: var(--ui-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.path {
+  font-family: var(--ui-mono);
+}
+.transfer {
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.actions {
+  justify-content: flex-end;
+}
+.actions > :first-child {
+  margin-right: auto;
+}
+.warning {
+  color: var(--ui-warning);
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 0;
+}
+.confirm {
+  line-height: 1.6;
+  font-size: 13px;
+}
+.confirm .url {
+  white-space: normal;
+  height: auto;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  justify-content: start;
+  text-align: left;
+  color: var(--ui-accent);
+  padding: 0;
+}
+
+/* 服务卡的两行文本需要覆盖普通按钮固定高度。 */
+button.tile[data-size] {
+  display: grid;
+  height: auto;
+  min-height: 54px;
+  justify-content: start;
+  text-align: left;
+  white-space: normal;
+  line-height: 1.35;
+}

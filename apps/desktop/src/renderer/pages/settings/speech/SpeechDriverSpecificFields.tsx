@@ -4,7 +4,14 @@ import {
   type SpeechDriverKind,
   type SpeechProfileSummary,
 } from '@linetest/contracts';
-import { FieldLabel, SegmentedControl, Select, Slider, TextField } from '../../../shared/ui';
+import {
+  Button,
+  FieldLabel,
+  SegmentedControl,
+  Select,
+  Slider,
+  TextField,
+} from '../../../shared/ui';
 import f from '../SettingsForms.module.css';
 import {
   FIELD_LABELS,
@@ -142,7 +149,7 @@ export function VoiceAndSpeedControls({
         <div className={f.presetRow} role="group" aria-label="推荐音色">
           <span>推荐音色</span>
           {voicePresets.map((preset) => (
-            <button
+            <Button
               key={preset.id}
               type="button"
               className={f.chipBtn}
@@ -151,7 +158,7 @@ export function VoiceAndSpeedControls({
               onClick={() => onVoiceChange(preset.id)}
             >
               {preset.label}
-            </button>
+            </Button>
           ))}
         </div>
       )}

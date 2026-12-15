@@ -61,6 +61,9 @@ function SettingsSectionContent({
     case 'speech':
       return (
         <SpeechProfileSettings
+          localModels={snapshot.localModels}
+          preflightCompute={snapshot.preflight.compute}
+          builtinProviders={snapshot.builtinProviders}
           profiles={snapshot.speechProfiles}
           activeProfileId={snapshot.activeSpeechProfileId}
           migrationWarning={snapshot.speechMigrationWarning}
@@ -70,6 +73,9 @@ function SettingsSectionContent({
     case 'recognition':
       return (
         <SpeechRecognitionSettings
+          localModels={snapshot.localModels}
+          preflightCompute={snapshot.preflight.compute}
+          builtinProviders={snapshot.builtinProviders}
           recognition={snapshot.speechRecognition}
           cloud={snapshot.plugins.find((plugin) => plugin.id === 'openai_speech')}
           send={send}

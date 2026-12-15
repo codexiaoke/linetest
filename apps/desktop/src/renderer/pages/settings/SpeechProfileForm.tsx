@@ -1,15 +1,20 @@
 import { useState, type FormEvent } from 'react';
-import type { SpeechDriverKind, SpeechProfileSummary } from '@linetest/contracts';
+import type {
+  WorkbenchSnapshot,
+  SpeechDriverKind,
+  SpeechProfileSummary,
+} from '@linetest/contracts';
 import { userError, type Send } from '../../shared/model';
 import { Dialog, FieldLabel, Switch, TextField } from '../../shared/ui';
 import f from './SettingsForms.module.css';
 import {
-  SPEECH_DRIVERS,
   miniMaxSite,
   optionalProfileFields,
   primaryProfileFields,
   readSpeechProfile,
 } from './speech-profile-fields';
+import { useProfileVoice } from './speech/useProfileVoice';
+import { LocalModelSelect } from './speech/LocalModelSelect';
 import { DriverAdvancedBody } from './speech/SpeechDriverAdvancedFields';
 import { SpeechDriverPicker, SpeechProfileFormFooter } from './speech/SpeechDriverPicker';
 import {
@@ -20,14 +25,11 @@ import {
 
 interface SpeechProfileFormProps {
   profile?: SpeechProfileSummary | undefined;
+  initialModelId?: string | undefined;
+  models?: WorkbenchSnapshot['localModels']['installed'];
   initialDriver?: SpeechDriverKind | undefined;
   send: Send;
   close: () => void;
-}
-
-function defaultVoiceFor(driver: SpeechDriverKind): string {
-  const meta = SPEECH_DRIVERS[driver];
-  return 'defaultVoice' in meta && meta.defaultVoice ? meta.defaultVoice : '';
 }
 
 function buildSaveRequest({
@@ -59,11 +61,8 @@ function buildSaveRequest({
   });
 }
 
-function initialFormDefaults(profile: SpeechProfileSummary | undefined, driver: SpeechDriverKind) {
+function initialFormDefaults(profile: SpeechProfileSummary | undefined) {
   return {
-    driver,
-    name: profile?.name ?? SPEECH_DRIVERS[driver].defaultName,
-    voice: profile?.voice ?? defaultVoiceFor(driver),
     speed: profile?.speed ?? 1,
     enabled: profile?.enabled ?? true,
     responseMode: profile?.responseMode ?? ('binary_wav' as const),
@@ -73,12 +72,17 @@ function initialFormDefaults(profile: SpeechProfileSummary | undefined, driver: 
 }
 
 /** 编辑器只从公开摘要回填，凭据仅随本次提交发送；新建时支持卡片选服务与音色快捷点选。 */
-export function SpeechProfileForm({ profile, initialDriver, send, close }: SpeechProfileFormProps) {
-  const initial = initialFormDefaults(profile, profile?.driver ?? initialDriver ?? 'doubao_tts');
-  const [driver, setDriver] = useState<SpeechDriverKind>(initial.driver);
-  const [name, setName] = useState(initial.name);
-  const [nameTouched, setNameTouched] = useState(Boolean(profile));
-  const [voice, setVoice] = useState(initial.voice);
+export function SpeechProfileForm({
+  profile,
+  initialModelId,
+  models = [],
+  initialDriver = initialModelId ? 'local_model' : 'doubao_tts',
+  send,
+  close,
+}: SpeechProfileFormProps) {
+  const initial = initialFormDefaults(profile);
+  const fields = useProfileVoice({ profile, initialModelId, models, initialDriver });
+  const { driver, offline, model } = fields;
   const [speed, setSpeed] = useState(initial.speed);
   const [enabled, setEnabled] = useState(initial.enabled);
   const [responseMode, setResponseMode] = useState(initial.responseMode);
@@ -88,23 +92,16 @@ export function SpeechProfileForm({ profile, initialDriver, send, close }: Speec
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
-  const meta = SPEECH_DRIVERS[driver];
-  const primaryFields = primaryProfileFields(driver, responseMode);
-  const optionalFields = optionalProfileFields(driver);
-  const voicePresets = 'voicePresets' in meta ? meta.voicePresets : undefined;
-
   function chooseDriver(next: SpeechDriverKind) {
     if (profile || next === driver) return;
-    setDriver(next);
+    fields.changeDriver(next);
     setCustomAddress(false);
-    if (!nameTouched) setName(SPEECH_DRIVERS[next].defaultName);
-    setVoice(defaultVoiceFor(next));
     setError('');
   }
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (saving) return;
+    if (saving || (offline && !model)) return;
     const form = event.currentTarget;
     setError('');
     let request;
@@ -117,6 +114,8 @@ export function SpeechProfileForm({ profile, initialDriver, send, close }: Speec
     setSaving(true);
     try {
       if (!(await send({ type: 'save_speech_profile', ...request }))) return;
+      if (initialModelId && offline)
+        await send({ type: 'set_active_speech_profile', profileId: request.profile.id });
       form.reset();
       close();
     } finally {
@@ -140,23 +139,29 @@ export function SpeechProfileForm({ profile, initialDriver, send, close }: Speec
                 配置名称
                 <TextField
                   name="name"
-                  value={name}
-                  onChange={(e) => {
-                    setName(e.target.value);
-                    setNameTouched(true);
-                  }}
+                  value={fields.name}
+                  onChange={(e) => fields.setName(e.target.value)}
                   maxLength={80}
                   required
                   disabled={saving}
                 />
               </FieldLabel>
+              {offline && (
+                <LocalModelSelect
+                  capability="tts"
+                  models={models}
+                  value={model?.id ?? ''}
+                  onChange={fields.chooseModel}
+                  disabled={saving}
+                />
+              )}
               <FieldLabel>
                 音色
                 <TextField
                   name="voice"
-                  value={voice}
-                  onChange={(e) => setVoice(e.target.value)}
-                  placeholder={meta.voicePlaceholder}
+                  value={fields.voice}
+                  onChange={(e) => fields.setVoice(e.target.value)}
+                  placeholder={fields.placeholder}
                   disabled={saving}
                 />
               </FieldLabel>
@@ -169,7 +174,7 @@ export function SpeechProfileForm({ profile, initialDriver, send, close }: Speec
                 onResponseModeChange={setResponseMode}
                 onSiteChange={setSite}
               />
-              {primaryFields.map((field) => (
+              {primaryProfileFields(driver, responseMode).map((field) => (
                 <SpeechProfileTextField
                   key={field}
                   field={field}
@@ -182,17 +187,17 @@ export function SpeechProfileForm({ profile, initialDriver, send, close }: Speec
             </div>
             <VoiceAndSpeedControls
               driver={driver}
-              voice={voice}
-              voicePresets={voicePresets}
+              voice={fields.voice}
+              voicePresets={fields.voicePresets}
               speed={speed}
               saving={saving}
-              onVoiceChange={setVoice}
+              onVoiceChange={fields.setVoice}
               onSpeedChange={setSpeed}
             />
             <DriverAdvancedBody
               driver={driver}
               profile={profile}
-              optionalFields={optionalFields}
+              optionalFields={optionalProfileFields(driver)}
               saving={saving}
               onCustomAddressChange={setCustomAddress}
             />
@@ -209,7 +214,12 @@ export function SpeechProfileForm({ profile, initialDriver, send, close }: Speec
             )}
           </section>
         </div>
-        <SpeechProfileFormFooter error={error} saving={saving} close={close} />
+        <SpeechProfileFormFooter
+          canSave={!offline || Boolean(model)}
+          error={error}
+          saving={saving}
+          close={close}
+        />
       </form>
     </Dialog>
   );

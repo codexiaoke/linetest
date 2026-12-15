@@ -9,7 +9,7 @@ type PreviewController = ReturnType<typeof useSpeechProfilePreview>;
 type PreviewState = PreviewController['state'];
 
 function profileSetupHint(driver: SpeechProfileSummary['driver']): string {
-  if (driver === 'local_model') return '引擎尚未接入';
+  if (driver === 'local_model') return '请检查本地模型和运行库';
   if (driver === 'mcp_speech') return '待配置命令';
   if (driver === 'custom_http') return '待配置地址';
   return '待填写密钥';

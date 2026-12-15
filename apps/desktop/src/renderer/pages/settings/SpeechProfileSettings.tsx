@@ -1,5 +1,9 @@
-import { useState } from 'react';
-import type { SpeechDriverKind, SpeechProfileSummary } from '@linetest/contracts';
+import { useState, useRef } from 'react';
+import type {
+  WorkbenchSnapshot,
+  PreflightComputeInfo,
+  SpeechProfileSummary,
+} from '@linetest/contracts';
 import { Add01Icon } from '@hugeicons/core-free-icons';
 import type { Send } from '../../shared/model';
 import { Button, Icon } from '../../shared/ui';
@@ -10,11 +14,12 @@ import {
   SpeechProfileEmptyState,
 } from './speech/SpeechProfileEmptyState';
 import { useSpeechProfilePreview } from './speech/useSpeechProfilePreview';
+import { LocalModelLibrarySection } from './speech/local-models/LocalModelLibrarySection';
+import { ProviderKeyReuseBar } from './speech/ProviderKeyReuseBar';
 import { SpeechProfileCard } from './SpeechProfileCard';
 import { SpeechProfileForm } from './SpeechProfileForm';
 
-type ProfileAction =
-  { type: 'new'; initialDriver?: SpeechDriverKind } | { type: 'edit' | 'delete'; id: string };
+type ProfileAction = { type: 'new'; modelId?: string } | { type: 'edit' | 'delete'; id: string };
 
 function SpeechProfileList({
   profiles,
@@ -40,6 +45,7 @@ function SpeechProfileList({
     <>
       <div className={s.summaryRow}>
         <div className={f.sectionMeta}>
+          <strong>配音配置</strong> ·{' '}
           {defaultProfile ? `当前默认：${defaultProfile.name}` : `共 ${profiles.length} 个配音`}
         </div>
         <Button size="md" variant="primary" disabled={busy} onClick={onNew}>
@@ -65,12 +71,14 @@ function SpeechProfileList({
 
 function SpeechProfileModals({
   action,
+  models,
   selected,
   busy,
   send,
   close,
   onConfirmDelete,
 }: {
+  models: WorkbenchSnapshot['localModels']['installed'];
   action: ProfileAction | undefined;
   selected: SpeechProfileSummary | undefined;
   busy: boolean;
@@ -83,7 +91,8 @@ function SpeechProfileModals({
       <SpeechProfileForm
         key={selected?.id ?? action.type}
         profile={selected}
-        initialDriver={action.type === 'new' ? action.initialDriver : undefined}
+        models={models}
+        initialModelId={action.type === 'new' ? action.modelId : undefined}
         send={send}
         close={close}
       />
@@ -107,13 +116,23 @@ export function SpeechProfileSettings({
   profiles,
   activeProfileId,
   migrationWarning,
+  localModels,
+  preflightCompute,
+  builtinProviders,
   send,
 }: {
   profiles: readonly SpeechProfileSummary[];
   activeProfileId: string | null;
+  localModels: WorkbenchSnapshot['localModels'];
+  preflightCompute: PreflightComputeInfo | undefined;
+  builtinProviders: WorkbenchSnapshot['builtinProviders'];
   migrationWarning?: string | undefined;
   send: Send;
 }) {
+  const library = useRef<HTMLDivElement>(null);
+  const models = localModels.installed.filter(
+    (model) => model.capability === 'tts' && model.verified,
+  );
   const [action, setAction] = useState<ProfileAction>();
   const [busy, setBusy] = useState(false);
   const preview = useSpeechProfilePreview();
@@ -141,15 +160,43 @@ export function SpeechProfileSettings({
     }
   }
 
+  function selectModel(modelId: string) {
+    const existing = profiles.find(
+      (p) => p.driver === 'local_model' && p.enabled && p.configured && p.localModelId === modelId,
+    );
+    if (existing) void updateProfile('set_active_speech_profile', existing.id);
+    else setAction({ type: 'new', modelId });
+  }
+
   return (
     <div className={s.stack}>
+      <ProviderKeyReuseBar providers={builtinProviders} target="tts" send={send} disabled={busy} />
       {migrationWarning && (
         <div role="alert" className={f.migrationWarning}>
           <strong>旧版配音配置迁移提示</strong>
           {migrationWarning}
         </div>
       )}
-      {profiles.length > 0 ? (
+      {profiles.length === 0 && (
+        <SpeechProfileEmptyState
+          busy={busy}
+          onConfigureCloud={() => setAction({ type: 'new' })}
+          onConfigureLocal={() => library.current?.scrollIntoView({ block: 'start' })}
+        />
+      )}
+
+      <div ref={library}>
+        <LocalModelLibrarySection
+          capability="tts"
+          localModels={localModels}
+          preflightCompute={preflightCompute}
+          currentId={profiles.find((p) => p.id === activeProfileId)?.localModelId}
+          disabled={busy}
+          onUse={selectModel}
+          send={send}
+        />
+      </div>
+      {profiles.length > 0 && (
         <SpeechProfileList
           profiles={profiles}
           activeProfileId={activeProfileId}
@@ -160,15 +207,9 @@ export function SpeechProfileSettings({
           onDelete={(id) => setAction({ type: 'delete', id })}
           onMakeDefault={(id) => void updateProfile('set_active_speech_profile', id)}
         />
-      ) : (
-        <SpeechProfileEmptyState
-          busy={busy}
-          onConfigureCloud={() => setAction({ type: 'new' })}
-          onConfigureLocal={() => setAction({ type: 'new', initialDriver: 'mcp_speech' })}
-        />
       )}
-
       <SpeechProfileModals
+        models={models}
         action={action}
         selected={selected}
         busy={busy}

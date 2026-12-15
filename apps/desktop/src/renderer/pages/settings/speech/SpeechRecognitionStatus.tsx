@@ -34,7 +34,7 @@ function RecognitionTestFeedback({
 }) {
   if (dirty) return null;
   if (testing) {
-    if (driver !== 'mcp') return null;
+    if (driver === 'openai_plugin') return null;
     return (
       <p role="status" className={s.cardDesc}>
         首次启动可能需要加载模型，请稍候。
@@ -81,7 +81,7 @@ export function RecognitionFormFooter({
   return (
     <>
       <div className={f.formActions}>
-        {dirty && <span className={s.cardDesc}>保存后可测试连接</span>}
+        {dirty && !disabled && <span className={s.cardDesc}>保存后可测试连接</span>}
         {!dirty && saved && (
           <span role="status" className={keyCleared ? f.recognitionError : f.savedHint}>
             {keyCleared ? '已保存。服务地址变了，请重新填写 Key' : '已保存'}
@@ -129,22 +129,5 @@ export function VoiceCloudConsentCard({
         </div>
       )}
     </section>
-  );
-}
-
-/** 云端模式下的本机免费识别方案推荐卡片。 */
-export function LocalAsrRecommendation({ onOpenInstall }: { onOpenInstall: () => void }) {
-  return (
-    <aside className={s.card} aria-labelledby="asr-recommend-heading">
-      <strong id="asr-recommend-heading">想完全不上传？</strong>
-      <p className={s.cardDesc}>
-        可以在自己电脑上运行免费的中文识别服务，按说明装好后选「本机识别」。
-      </p>
-      <div className={f.inlineItems}>
-        <Button variant="subtle" onClick={onOpenInstall}>
-          查看安装方法
-        </Button>
-      </div>
-    </aside>
   );
 }

@@ -53,20 +53,30 @@ function renderSettings(snapshot: WorkbenchSnapshot) {
   );
 }
 
-it('空态配音页提供本地克隆语音与云端配音入口，不暴露底层文件名', () => {
+it('空态配音页提供离线模型库与云端配音入口，不暴露底层文件名', () => {
   const html = renderSettings(fixture('empty'));
-  for (const expected of ['配音', '还没有配置配音', '配置本地克隆语音', '配置云端配音'])
+  for (const expected of [
+    '配音',
+    '还没有配置配音',
+    '获取本地离线配音',
+    '配置云端配音',
+    '本地离线配音模型',
+  ])
     expect(html).toContain(expected);
   expect(html).not.toContain('config.json');
 });
 
 it('配音弹窗以卡片覆盖全部服务并提供推荐音色点选', () => {
+  expect(RECOMMENDED_DRIVERS).toContain('local_model');
+  expect(DEVELOPER_DRIVERS).toEqual(['custom_http', 'mcp_speech']);
   const allDrivers = [...RECOMMENDED_DRIVERS, ...DEVELOPER_DRIVERS];
   expect(new Set(allDrivers)).toEqual(new Set(SpeechDriverKindSchema.options));
   const html = renderToStaticMarkup(<SpeechProfileForm send={send} close={close} />);
   for (const id of SpeechDriverKindSchema.options) {
     expect(html).toContain(SPEECH_DRIVERS[id].label);
   }
+  expect(html).toContain('离线免费 · 隐私本机');
+  expect(html).toMatch(/aria-expanded="false"[^>]*>.*?高级 \/ 开发者接口<\/button>/);
   const presets = renderToStaticMarkup(
     <SpeechProfileForm initialDriver="openai_compat" send={send} close={close} />,
   );

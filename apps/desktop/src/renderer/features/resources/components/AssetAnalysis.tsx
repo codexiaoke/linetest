@@ -121,9 +121,14 @@ function AssetDetailContent({
       {status === 'transcribing' && <p>正在转写…</p>}
       {status === 'not_configured' && (
         <>
-          <p>尚未配置语音识别</p>
-          <Button size="xs" disabled={!openRecognitionSettings} onClick={openRecognitionSettings}>
-            设置 → 语音识别
+          <p>开启语音识别后可自动生成逐句字幕与口播精剪</p>
+          <Button
+            size="xs"
+            variant="primary"
+            disabled={!openRecognitionSettings}
+            onClick={openRecognitionSettings}
+          >
+            配置语音识别
           </Button>
         </>
       )}

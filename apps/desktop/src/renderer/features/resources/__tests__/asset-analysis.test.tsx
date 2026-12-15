@@ -118,7 +118,7 @@ function expanded(
   return { ...result, openRecognitionSettings, send: props.send };
 }
 
-it('展开云端待确认素材只显示去向，点击同意才发送音轨，未配置可跳到语音识别', () => {
+it('展开云端待确认素材只显示去向，点击同意才发送音轨', () => {
   const consent = expanded({ status: 'awaiting_consent' });
   expect(consent.html).toContain('该素材的音轨将发送到你在「语音识别」里配置的云端识别服务');
   expect(consent.send).not.toHaveBeenCalled();
@@ -127,9 +127,13 @@ it('展开云端待确认素材只显示去向，点击同意才发送音轨，�
     type: 'transcribe_asset',
     assetId: video.id,
   });
+});
+
+it('尚未配置时只打开识别设置，不发送素材或执行转写', () => {
   const config = expanded({ status: 'not_configured' });
-  expect(config.html).toContain('尚未配置语音识别');
-  config.click('设置 → 语音识别');
+  expect(config.html).toContain('开启语音识别后可自动生成逐句字幕与口播精剪');
+  config.click('配置语音识别');
+  expect(config.send).not.toHaveBeenCalled();
   expect(config.openRecognitionSettings).toHaveBeenCalledOnce();
 });
 

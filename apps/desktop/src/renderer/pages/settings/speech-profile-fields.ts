@@ -148,6 +148,13 @@ function readDriverValues(
   );
 }
 
+function localModelField(driver: SpeechDriverKind, read: (key: string) => string | undefined) {
+  if (driver !== 'local_model') return {};
+  const localModelId = read('localModelId');
+  if (!localModelId) throw Error('请先选择本地配音模型。');
+  return { localModelId };
+}
+
 export interface ReadSpeechProfileInput {
   form: FormData;
   driver: SpeechDriverKind;
@@ -159,7 +166,6 @@ export interface ReadSpeechProfileInput {
 /** 只读取当前驱动可用的字段。快照省略的参数留给宿主处理，空白密钥字段不提交。 */
 export function readSpeechProfile(input: ReadSpeechProfileInput) {
   const { form, driver, responseMode, enabled, previous } = input;
-  if (driver === 'local_model') throw Error('本地离线配音引擎尚未接入');
   const read = (key: string) => String(form.get(key) ?? '').trim() || undefined;
   const custom = driver === 'custom_http';
   const values = readDriverValues(profileFields(driver, responseMode), read);
@@ -169,6 +175,7 @@ export function readSpeechProfile(input: ReadSpeechProfileInput) {
   const bodyTemplate = custom ? read('bodyTemplate') : undefined;
   const profile = SpeechProfileSchema.safeParse({
     ...values,
+    ...localModelField(driver, read),
     ...(driver === 'minimax_tts' && { site: read('site') ?? miniMaxSite(previous) }),
     id: previous?.id ?? crypto.randomUUID(),
     driver,

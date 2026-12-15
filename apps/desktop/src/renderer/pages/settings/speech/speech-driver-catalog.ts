@@ -178,16 +178,18 @@ export const SPEECH_DRIVERS = {
     optionalFields: ['language'],
   },
   local_model: {
-    label: SPEECH_DRIVER_LABELS.local_model + '（尚未接入）',
-    group: 'developer',
+    label: SPEECH_DRIVER_LABELS.local_model,
+    tag: '离线免费 · 隐私本机',
+    group: 'recommended',
     defaultName: SPEECH_DRIVER_LABELS.local_model,
-    voicePlaceholder: '引擎尚未接入',
+    voicePlaceholder: '选择预设或填写自定义音色',
     primaryFields: [],
     optionalFields: [],
   },
 } satisfies Record<SpeechDriverKind, DriverMeta>;
 
 export const RECOMMENDED_DRIVERS: readonly SpeechDriverKind[] = [
+  'local_model',
   'doubao_tts',
   'dashscope_cosyvoice',
   'minimax_tts',
@@ -198,11 +200,7 @@ export const RECOMMENDED_DRIVERS: readonly SpeechDriverKind[] = [
   'google_tts',
 ];
 
-export const DEVELOPER_DRIVERS: readonly SpeechDriverKind[] = [
-  'custom_http',
-  'mcp_speech',
-  'local_model',
-];
+export const DEVELOPER_DRIVERS: readonly SpeechDriverKind[] = ['custom_http', 'mcp_speech'];
 
 export const SPEECH_DRIVER_OPTIONS = SpeechDriverKindSchema.options.map((value) => ({
   value,

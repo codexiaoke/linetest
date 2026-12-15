@@ -70,40 +70,19 @@ function renderRecognitionTab(recognition?: Partial<SpeechRecognitionSummary>) {
 }
 
 describe('SpeechRecognitionSettings 语音识别设置页', () => {
-  it('未配置态如实显示未配置，推荐方案说明卡通过系统浏览器打开官方地址', async () => {
-    expect(ASR_REFERENCE_REPO_URL).toBe('https://github.com/codexiaoke/linetest-asr-mcp');
-    const { html, click, send } = renderRecognitionTab();
-    for (const expected of [
-      '语音识别',
+  it('未配置时直达离线模型库，开发者服务收起且不提交空模型', async () => {
+    const { html, submit, send } = renderRecognitionTab();
+    for (const text of [
       '未配置',
-      '把说话变成文字，用于字幕、口播精剪和对导演说话。',
-      '本机识别（不上传）',
-      '云端识别',
-      '想完全不上传？',
-      '可以在自己电脑上运行免费的中文识别服务，按说明装好后选「本机识别」。',
-      '默认使用 OpenAI。用到识别时，声音会发到这个服务，画面不会上传。',
-      '换了服务地址需要重新填写 Key。',
-      '粘贴 API Key',
-      '高级设置',
-      '服务地址',
-      'https://api.openai.com/v1',
-      '识别模型',
-      'whisper-1',
-      '测试连接',
-      '保存',
-    ]) {
-      expect(html).toContain(expected);
-    }
-    expect(html).not.toMatch(/MCP|插件|协议|主机|端口|sherpa-onnx|Paraformer|前往扩展能力/i);
-    await click('查看安装方法');
-    expect(send).toHaveBeenCalledWith({ type: 'open_external_url', url: ASR_REFERENCE_REPO_URL });
-    expect(html).not.toContain('config.json');
-  });
-
-  it('离线模型尚未接入时隔离云端和 MCP 表单，也不提交保存或连接请求', async () => {
-    const { html, submit, send } = renderRecognitionTab({ driver: 'local_model' });
-    expect(html).toContain('本地离线识别引擎尚未接入');
-    expect(html).not.toMatch(/API Key|启动命令|OpenAI/);
+      '本地离线识别（推荐）',
+      '云端语音识别',
+      'SenseVoiceSmall',
+      'Paraformer-zh',
+      '请先在上方获取或导入本地识别模型',
+    ])
+      expect(html).toContain(text);
+    expect(html).toMatch(/aria-expanded="false"[^>]*>.*?高级 \/ 开发者本地 MCP 接入<\/button>/);
+    expect(html).not.toMatch(/API Key|启动命令|OpenAI|config.json/);
     expect(html).toMatch(/<button[^>]*disabled[^>]*>保存<\/button>/);
     expect(html).toMatch(/<button[^>]*disabled[^>]*>测试连接<\/button>/);
     await submit();
@@ -111,7 +90,24 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
   });
 
   it('在同一条保存请求中提交云端选择与字段，旧凭据不回传', async () => {
-    const { submit, send } = renderRecognitionTab();
+    const { html, submit, send } = renderRecognitionTab({
+      configured: true,
+      openaiPluginConfigured: true,
+    });
+    for (const text of [
+      '阿里百炼',
+      '硅基流动',
+      'Groq',
+      'OpenAI',
+      '自定义接口',
+      '高级设置',
+      '换了服务地址需要重新填写 Key。',
+    ])
+      expect(html).toContain(text);
+    expect(html).toMatch(
+      /高级设置<\/button><div[^>]+hidden=""[^>]*>.*?name="baseUrl".*?name="asrModel"/,
+    );
+    expect(html).not.toContain('SenseVoiceSmall');
     await submit();
     expect(send).toHaveBeenCalledExactlyOnceWith({
       type: 'save_speech_recognition',
@@ -131,10 +127,12 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
       hasSecret: true,
     });
     expect(html).toContain('已配置');
-    expect(html).toContain('需要先在电脑上运行一个识别服务，装好后在这里填写启动方式。');
+    expect(html).toMatch(/aria-expanded="true"[^>]*>.*?高级 \/ 开发者本地 MCP 接入<\/button>/);
+    expect(ASR_REFERENCE_REPO_URL).toBe('https://github.com/codexiaoke/linetest-asr-mcp');
+    await click('查看安装方法');
+    expect(send).toHaveBeenCalledWith({ type: 'open_external_url', url: ASR_REFERENCE_REPO_URL });
     expect(html).toContain('查看安装方法');
-    expect(html).toContain('高级设置');
-    expect(html).not.toMatch(/MCP|插件|协议|主机|端口|sherpa-onnx|Paraformer/i);
+    expect(html).not.toMatch(/API Key|SenseVoiceSmall|Paraformer/i);
     expect(html).toContain('/opt/venv/bin/python');
     expect(html).toContain('server.py --token [已隐藏]');
     expect(html).toContain('凭据已隐藏');
@@ -158,6 +156,7 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
   it('连接测试的测试中、成功与失败状态准确展示，失败原因原样呈现', () => {
     const testingHtml = renderToStaticMarkup(
       <SpeechRecognitionSettings
+        localModels={fixture('empty').localModels}
         recognition={SpeechRecognitionSummarySchema.parse({
           driver: 'mcp',
           configured: true,
@@ -173,6 +172,7 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
 
     const okHtml = renderToStaticMarkup(
       <SpeechRecognitionSettings
+        localModels={fixture('empty').localModels}
         recognition={SpeechRecognitionSummarySchema.parse({
           driver: 'mcp',
           configured: true,
@@ -191,6 +191,7 @@ describe('SpeechRecognitionSettings 语音识别设置页', () => {
 
     const failHtml = renderToStaticMarkup(
       <SpeechRecognitionSettings
+        localModels={fixture('empty').localModels}
         recognition={SpeechRecognitionSummarySchema.parse({
           driver: 'mcp',
           configured: true,

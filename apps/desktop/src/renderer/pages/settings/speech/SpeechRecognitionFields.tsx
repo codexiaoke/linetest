@@ -3,6 +3,7 @@ import {
   SpeechRecognitionLanguageSchema,
   type DesktopRequest,
   type SpeechRecognitionConfig,
+  type SpeechRecognitionLanguage,
 } from '@linetest/contracts';
 import { Disclosure, FieldLabel, Select, TextField } from '../../../shared/ui';
 import s from '../SettingsPage.module.css';
@@ -19,13 +20,37 @@ export type LocalSettings = Extract<SpeechRecognitionConfig, { driver: 'mcp' }>;
 /** 只有本次填写的 Key 可以进入保存请求，已保存的 Key 不回填。 */
 export type CloudSettings = NonNullable<
   Extract<DesktopRequest, { type: 'save_speech_recognition' }>['cloud']
->;
+> & { custom?: boolean };
 
 interface FieldProps<T> {
   value: T;
   onChange: (value: T) => void;
   hasSecret: boolean;
   disabled: boolean;
+}
+
+/** 本地服务和离线模型采用同一套语言提示。 */
+export function LanguageSelect({
+  language,
+  disabled,
+  onChange,
+}: {
+  language: SpeechRecognitionLanguage;
+  disabled: boolean;
+  onChange: (language: SpeechRecognitionLanguage) => void;
+}) {
+  return (
+    <div className={f.selectField}>
+      <span>识别语言</span>
+      <Select
+        aria-label="识别语言"
+        value={language}
+        options={languages}
+        disabled={disabled}
+        onChange={(value) => onChange(SpeechRecognitionLanguageSchema.parse(value))}
+      />
+    </div>
+  );
 }
 
 /** 高级设置折叠时保留所有字段，切换语言不改动启动参数。 */
@@ -36,7 +61,7 @@ export function LocalRecognitionFields({
   disabled,
 }: FieldProps<LocalSettings>) {
   return (
-    <Disclosure title="高级设置">
+    <>
       <div className={`${f.fieldGrid} ${f.optionalGrid}`}>
         <FieldLabel>
           启动命令
@@ -73,23 +98,16 @@ export function LocalRecognitionFields({
             placeholder={DEFAULT_ASR_MCP_TOOL_NAME}
           />
         </FieldLabel>
-        <div className={f.selectField}>
-          <span>识别语言</span>
-          <Select
-            aria-label="识别语言"
-            value={mcp.language}
-            options={languages}
-            disabled={disabled}
-            onChange={(value) =>
-              setMcp({ ...mcp, language: SpeechRecognitionLanguageSchema.parse(value) })
-            }
-          />
-        </div>
+        <LanguageSelect
+          language={mcp.language}
+          disabled={disabled}
+          onChange={(language) => setMcp({ ...mcp, language })}
+        />
       </div>
       {hasSecret && (
         <p className={s.cardDesc}>启动参数中的凭据已隐藏。修改命令或参数时，请重新填写凭据。</p>
       )}
-    </Disclosure>
+    </>
   );
 }
 
@@ -99,7 +117,8 @@ export function CloudRecognitionFields({
   onChange,
   hasSecret,
   disabled,
-}: FieldProps<CloudSettings>) {
+  custom,
+}: FieldProps<CloudSettings> & { custom: boolean }) {
   return (
     <>
       <FieldLabel>
@@ -115,18 +134,19 @@ export function CloudRecognitionFields({
         />
       </FieldLabel>
       <p className={s.cardDesc}>换了服务地址需要重新填写 Key。</p>
-      <Disclosure title="高级设置">
+      <Disclosure title="高级设置" defaultOpen={custom}>
         <div className={`${f.fieldGrid} ${f.optionalGrid}`}>
           <FieldLabel>
             服务地址
             <TextField
               name="baseUrl"
               type="url"
+              required={custom}
               autoComplete="off"
               spellCheck={false}
               value={value.baseUrl}
               disabled={disabled}
-              onChange={(e) => onChange({ ...value, baseUrl: e.target.value })}
+              onChange={(e) => onChange({ ...value, apiKey: '', baseUrl: e.target.value })}
               placeholder="https://api.openai.com/v1"
             />
           </FieldLabel>

@@ -3,7 +3,7 @@ import { Button, Dialog, Icon } from '../../../shared/ui';
 import f from '../SettingsForms.module.css';
 import s from '../SettingsPage.module.css';
 
-/** 云端和本地服务各自打开对应表单，只有用户保存后才创建配置。 */
+/** 本地入口定位模型库，云端入口打开服务表单，只有用户保存后才创建配置。 */
 export function SpeechProfileEmptyState({
   busy,
   onConfigureCloud,
@@ -19,14 +19,13 @@ export function SpeechProfileEmptyState({
         <Icon icon={Mic01Icon} size={18} />
       </span>
       <strong>还没有配置配音</strong>
-      <p className={s.cardDesc}>接入豆包、阿里百炼等云端服务，或使用本地克隆语音。</p>
       <div className={f.emptyActions}>
         <Button size="md" variant="primary" disabled={busy} onClick={onConfigureCloud}>
           <Icon icon={Add01Icon} size={15} />
           配置云端配音
         </Button>
         <Button size="md" variant="subtle" disabled={busy} onClick={onConfigureLocal}>
-          配置本地克隆语音
+          获取本地离线配音
         </Button>
       </div>
     </div>

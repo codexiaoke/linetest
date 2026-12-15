@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { EditProposalSchema } from '@linetest/contracts';
+import { transpileCustomSceneSource } from '../media/custom-scene-compiler.js';
 import { terminateAgent } from '../../agent/acp/agent-process.js';
 import { coreDomain } from '../ports.js';
 import { SessionLog } from '../../domains/work/storage/session-log.js';
@@ -276,3 +277,24 @@ it.skipIf(process.platform === 'win32')(
     await expect(terminateAgent(child)).resolves.toBeUndefined();
   },
 );
+
+it('主进程自定义画面编译在隔离 VM 领域执行，阻断动态拼接 Function 构造器逃逸与死循环', () => {
+  const probe = `
+    const k = 'constr' + 'uctor';
+    const F = (() => 0)[k];
+    if (typeof F !== 'undefined') {
+      throw new Error('LEAKED_FUNCTION_CONSTRUCTOR');
+    }
+    export function renderFrame() {
+      return '<svg></svg>';
+    }
+  `;
+  expect(() => transpileCustomSceneSource(probe, 'scenes/probe.ts', 'svg')).not.toThrow();
+  expect(() =>
+    transpileCustomSceneSource(
+      'while (true) {} export function renderFrame() { return "<svg></svg>"; }',
+      'scenes/loop.ts',
+      'svg',
+    ),
+  ).toThrow(/timed out/i);
+});

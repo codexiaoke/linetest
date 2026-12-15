@@ -32,7 +32,13 @@ function consume(files: Files, path: string) {
 }
 
 function readObject(files: Files, path: string) {
-  const raw: unknown = JSON.parse(decoder.decode(consume(files, path)));
+  let raw: unknown;
+  try {
+    raw = JSON.parse(decoder.decode(consume(files, path)));
+  } catch {
+    // 不回显 SyntaxError 中的原始文本片段，避免把畸形包内容泄漏到界面提示。
+    throw new Error('模板包清单 JSON 格式无效');
+  }
   if (!raw || Array.isArray(raw) || typeof raw !== 'object') throw new Error('模板包清单无效');
   assertPortableMetadata(raw);
   return raw;
@@ -96,8 +102,8 @@ export async function validatePack(files: Files) {
     })),
   );
   for (const [index, { meta }] of components.entries()) {
-    if (meta.runtime === 'html' && meta.opaqueBackdrop !== opacity[index])
-      throw new Error('画件透明度声明与画面不符');
+    // 所有运行时均与隔离预审结果核对透明度，禁止包内清单伪造透明叠层属性。
+    if (meta.opaqueBackdrop !== opacity[index]) throw new Error('画件透明度声明与画面不符');
   }
   const idOf = ({ meta }: PersonalTemplate) => meta.id;
   return {

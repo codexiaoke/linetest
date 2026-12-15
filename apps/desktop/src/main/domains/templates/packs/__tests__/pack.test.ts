@@ -83,9 +83,9 @@ function example(id = 'my_card', extra: object = {}, code = html) {
   ]);
   return { files, pack, path, meta };
 }
-function load(data: Buffer) {
+function load(data: Buffer, replace?: boolean) {
   writeFileSync(packFilePath, data);
-  return importTemplatePack({ configDir, packFilePath });
+  return importTemplatePack({ configDir, packFilePath, ...(replace ? { replace } : {}) });
 }
 async function refuse(data: Buffer) {
   await expect(load(data)).rejects.toThrow();
@@ -273,7 +273,7 @@ it('伪造的内置来源、缩略图、旧模板身份均不落盘，同名个�
     legacySceneTemplateId: 'overlay_keyword_pop',
     thumbnailDataUrl: 'data:image/png;base64,AAAA',
   };
-  const { files } = example('mine', forged);
+  const { files } = example('mine', { ...forged, name: '旧名字' });
   files.set('thumbnails/mine.png', Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
   await load(writeLtpackZip(files));
   const folder = join(configDir, 'templates/components/mine');
@@ -282,7 +282,13 @@ it('伪造的内置来源、缩略图、旧模板身份均不落盘，同名个�
   expect(stored).not.toMatch(/legacySceneTemplateId|thumbnailDataUrl|builtin/);
   expect(JSON.parse(stored)).toMatchObject({ source: 'user' });
   const next = example('mine', { name: '新版' });
-  await load(writeLtpackZip(next.files));
+  // 默认导入严禁静默覆盖同名已有个人模板，防止第三方包劫持既有画件。
+  await expect(load(writeLtpackZip(next.files))).rejects.toThrow('个人模板已存在');
+  expect(library(configDir).userProvider.resolveUserComponentSource('mine')?.meta.name).toBe(
+    '旧名字',
+  );
+  // 仅显式传入 replace: true 才允许原子替换。
+  await load(writeLtpackZip(next.files), true);
   expect(library(configDir).userProvider.resolveUserComponentSource('mine')?.meta.name).toBe(
     '新版',
   );
@@ -297,7 +303,7 @@ it('第二项发布失败时还原已换入的第一项，不留下暂存目录'
   next.files.set('pack.json', json({ ...pack, styleKits: [style] }));
   const root = join(configDir, 'templates');
   fault.path = join(root, style);
-  await expect(load(writeLtpackZip(next.files))).rejects.toThrow('模拟发布失败');
+  await expect(load(writeLtpackZip(next.files), true)).rejects.toThrow('模拟发布失败');
   expect(library(configDir).userProvider.resolveUserComponentSource('mine')?.meta.name).toBe(
     '旧版',
   );
@@ -312,4 +318,31 @@ it('目标子目录软链不能用作暂存或替换位置', async () => {
   await expect(load(writeLtpackZip(example().files))).rejects.toThrow();
   expect(readdirSync(test.workDirectory)).toEqual(['scenes']);
   expect(readdirSync(templates)).toEqual(['components']);
+});
+
+it('拒绝堆外大缓冲区分配和伪造非 HTML 画件的透明声明，允许从含父目录软链的路径导入', async () => {
+  const oom = example(
+    'oom_card',
+    {},
+    'export function renderFrame(){ const b = new Uint8Array(1 << 24); return { html: String(b.length), css: "", opaqueBackdrop: false }; }',
+  );
+  await refuse(writeLtpackZip(oom.files));
+  const badSvg = example(
+    'bad_svg',
+    { runtime: 'svg', opaqueBackdrop: false },
+    'export function renderFrame(){ return "<rect width=\\"10\\" height=\\"10\\" />"; }',
+  );
+  await refuse(writeLtpackZip(badSvg.files));
+  // 合法用户从经软链映射的父目录（如云盘）选中非软链 .ltpack 文件应可正常导入。
+  const realDir = join(test.root, 'real-packs');
+  mkdirSync(realDir, { recursive: true });
+  const realPack = join(realDir, 'ok.ltpack');
+  writeFileSync(realPack, writeLtpackZip(example('from_link_dir').files));
+  const linkDir = join(test.root, 'icloud-link');
+  symlinkSync(realDir, linkDir, 'dir');
+  const summary = await importTemplatePack({
+    configDir,
+    packFilePath: join(linkDir, 'ok.ltpack'),
+  });
+  expect(summary.components).toEqual(['from_link_dir']);
 });

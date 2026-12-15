@@ -130,10 +130,21 @@ const FORBIDDEN_PATTERNS: readonly [RegExp, string][] = [
     '自定义画面禁止访问网络或浏览器存储',
   ],
   [
-    /\b(?:window|document|globalThis|self|process|global|Buffer|Function|eval)\b/,
+    /\b(?:window|document|globalThis|self|linetest|electron|process|global|Buffer|Function|eval|importScripts)\b/,
     '自定义画面禁止访问宿主全局对象或动态求值',
   ],
-  [/\b(?:__proto__|constructor|prototype)\b/, '自定义画面禁止访问原型链反射属性'],
+  [
+    /\b(?:Reflect|Proxy|WebAssembly|Worker|SharedWorker|ServiceWorker|BroadcastChannel|MessageChannel|Atomics|FinalizationRegistry|WeakRef|with|arguments)\b/,
+    '自定义画面禁止使用元编程代理、跨线程通道或非受控特性',
+  ],
+  [
+    /\b(?:ArrayBuffer|SharedArrayBuffer|DataView|Int8Array|Uint8Array|Uint8ClampedArray|Int16Array|Uint16Array|Int32Array|Uint32Array|Float16Array|Float64Array|BigInt64Array|BigUint64Array)\b/,
+    '自定义画面禁止直接分配底层二进制缓冲区',
+  ],
+  [
+    /\b(?:__proto__|constructor|prototype|getPrototypeOf|setPrototypeOf|defineProperty|defineProperties|getOwnPropertyDescriptor|getOwnPropertyDescriptors|getOwnPropertyNames|getOwnPropertySymbols|__defineGetter__|__defineSetter__|__lookupGetter__|__lookupSetter__|prepareStackTrace|captureStackTrace)\b/,
+    '自定义画面禁止访问原型链反射属性',
+  ],
 ];
 
 /** 静态校验自定义画面代码是否遵守纯帧确定性与零外部访问边界。 */

@@ -8,6 +8,7 @@ import {
   evaluateCustomScene,
   evaluateCustomSceneElements,
   evaluateHtmlCustomScene,
+  lockCustomSceneFunctionConstructors,
   MOTION_TOOLKIT,
   renderVectorIconSvg,
   sanitizeCustomSceneHtml,
@@ -20,21 +21,16 @@ import {
 } from '@linetest/scene-runtime';
 import type { SceneInput } from './props.js';
 
+const HostProxy = Proxy;
+
 function invalid(): never {
   throw new Error('画件预审失败');
 }
 
-// 隔离线程不继承凭据，也不允许场景自行装载模块。关闭从原型反查动态构造器的通道。
+// 隔离线程不继承凭据，也不允许场景自行装载模块或分配大块堆外缓冲区。
 function restrictWorker() {
   registerHooks({ resolve: invalid });
-  for (const fn of [Function, async () => {}, function* () {}, async function* () {}]) {
-    const proto = fn === Function ? Function.prototype : Object.getPrototypeOf(fn);
-    Object.defineProperty(proto, 'constructor', {
-      value: undefined,
-      configurable: false,
-      writable: false,
-    });
-  }
+  lockCustomSceneFunctionConstructors();
   for (const key of [
     'fetch',
     'WebSocket',
@@ -54,7 +50,24 @@ function restrictWorker() {
     'BroadcastChannel',
     'Worker',
     'MessageChannel',
+    'Proxy',
+    'Atomics',
+    'ArrayBuffer',
+    'SharedArrayBuffer',
+    'DataView',
+    'Int8Array',
+    'Uint8Array',
+    'Uint8ClampedArray',
+    'Int16Array',
+    'Uint16Array',
+    'Int32Array',
+    'Uint32Array',
+    'Float16Array',
+    'Float64Array',
+    'BigInt64Array',
+    'BigUint64Array',
   ]) {
+    if (!(key in globalThis)) continue;
     Object.defineProperty(globalThis, key, {
       value: undefined,
       configurable: false,
@@ -108,7 +121,7 @@ function drawingEnvironment() {
     'arc arcTo bezierCurveTo quadraticCurveTo ellipse rect roundRect clip fill stroke setLineDash ' +
     'scale rotate translate transform setTransform resetTransform drawImage'
   ).split(' ');
-  const ctx2d = new Proxy<Record<string, unknown>>(
+  const ctx2d = new HostProxy<Record<string, unknown>>(
     {
       ...Object.fromEntries(drawingMethods.map((name) => [name, op(name)])),
       measureText: (text: string) => ({ width: String(text).length * 10 }),
@@ -203,13 +216,21 @@ async function inspectSurface(
 ) {
   const { commands, ...env } =
     runtime === 'three' ? threeEnvironment(ctx.width, ctx.height) : drawingEnvironment();
-  const context = () => Object.freeze({ ...ctx, ...env, rand: createDeterministicRng('scene') });
-  const state = await mod.setup?.(context());
-  async function draw() {
+  const frameAt = (index: number, last: number) => ({
+    ...ctx,
+    frameIndex: index,
+    localFrame: index,
+    timeSec: index / 30,
+    progress: last ? index / last : 0,
+  });
+  const contextOf = (sample: HtmlSceneContext) =>
+    Object.freeze({ ...sample, ...env, rand: createDeterministicRng('scene') });
+  const state = await mod.setup?.(contextOf(ctx));
+  async function draw(sample: HtmlSceneContext) {
     commands.length = 0;
-    const result = await mod.renderFrame(context(), state);
-    const elements = evaluateCustomSceneElements(js, ctx, runtime);
-    checkBounds(ctx, elements);
+    const result = await mod.renderFrame(contextOf(sample), state);
+    const elements = evaluateCustomSceneElements(js, sample, runtime);
+    checkBounds(sample, elements);
     return JSON.stringify({
       commands,
       result,
@@ -217,8 +238,13 @@ async function inspectSurface(
       ...('scene' in env && { scene: env.scene, camera: env.camera }),
     });
   }
+  const last = ctx.totalFrames - 1;
   try {
-    if ((await draw()) !== (await draw())) invalid();
+    // Canvas2D / Three 与 HTML / SVG 统一抽查首、中、末三帧，拦截非首帧才暴露的不确定行为。
+    for (const index of new Set([0, Math.floor(last / 2), last])) {
+      const sample = frameAt(index, last);
+      if ((await draw(sample)) !== (await draw(sample))) invalid();
+    }
   } finally {
     mod.dispose?.(state);
   }

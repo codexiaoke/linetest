@@ -1,5 +1,9 @@
+import { lockCustomSceneFunctionConstructors } from '@linetest/scene-runtime';
 import { measureHtmlLayout } from '@linetest/scene-runtime/browser';
 import { detectComposition, loadCompositionModels } from './composition.js';
+
+// 离屏窗同样永久封闭函数原型 .constructor，防止恶意自定义画面逃逸访问离屏控制桥。
+lockCustomSceneFunctionConstructors();
 import {
   commitPreparedScene,
   disposeFrameCaptureResources,

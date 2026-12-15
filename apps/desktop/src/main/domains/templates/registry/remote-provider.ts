@@ -1,4 +1,3 @@
-import { isIP } from 'node:net';
 import {
   ComponentTemplateMetaSchema,
   DirectorBlueprintSchema,
@@ -7,11 +6,18 @@ import {
 } from '@linetest/contracts';
 import { z } from 'zod';
 import { assertPortableMetadata } from './metadata.js';
+import {
+  fetchPinnedManifestText,
+  parsePublicManifestUrl,
+  resolvePinnedHost,
+  type RemoteDnsResolve,
+} from './remote-ssrf.js';
 
 interface RemoteCatalogOptions {
   id?: string;
   manifestUrl: string;
   fetch?: typeof globalThis.fetch;
+  resolve?: RemoteDnsResolve;
   timeoutMs?: number;
   maxBytes?: number;
   warn?: (msg: string) => void;
@@ -23,28 +29,6 @@ const catalog = z.strictObject({
   blueprints: z.array(z.unknown()),
   updatedAt: z.iso.datetime().optional(),
 });
-
-function publicIpv4(host: string) {
-  const [first = 0, second = 0] = host.split('.').map(Number);
-  return (
-    ![0, 10, 127].includes(first) &&
-    first < 224 &&
-    !(first === 169 && second === 254) &&
-    !(first === 172 && second >= 16 && second <= 31) &&
-    !(first === 192 && second === 168) &&
-    !(first === 100 && second >= 64 && second <= 127)
-  );
-}
-
-function publicHost(host: string) {
-  // URL 已将整数、八进制和短写 IPv4 规范为点分十进制。IPv6 只接收全局单播，排除隧道和映射地址。
-  if (host.startsWith('['))
-    return /^\[[23][0-9a-f]{3}:/.test(host) && !/^\[(?:2002:|2001:(?:0:|:|db8:))/.test(host);
-  if (isIP(host) === 4) {
-    return publicIpv4(host);
-  }
-  return host.includes('.') && !/(^|\.)(?:localhost|local|internal|lan)$/.test(host);
-}
 
 async function readJson(response: Response, limit: number, signal: AbortSignal) {
   if (
@@ -86,26 +70,19 @@ async function readJson(response: Response, limit: number, signal: AbortSignal) 
 export class RemoteJsonTemplateCatalogProvider implements TemplateCatalogProvider {
   readonly id: string;
   readonly source = 'remote';
-  private readonly url: string;
+  private readonly url: URL;
   private readonly warn: (msg: string) => void;
-  private readonly fetcher: typeof globalThis.fetch;
+  private readonly fetcher: typeof globalThis.fetch | undefined;
+  private readonly resolve: RemoteDnsResolve | undefined;
   private readonly timeoutMs: number;
   private readonly maxBytes: number;
 
   constructor(options: RemoteCatalogOptions) {
-    const url = new URL(options.manifestUrl);
-    if (
-      !/^https:\/\//i.test(options.manifestUrl) ||
-      url.protocol !== 'https:' ||
-      url.username ||
-      url.password ||
-      !publicHost(url.hostname.replace(/\.+$/, ''))
-    )
-      throw new Error('远端模板清单需要公开的 HTTPS 地址');
+    this.url = parsePublicManifestUrl(options.manifestUrl);
     this.id = options.id ?? 'remote';
-    this.url = url.href;
     this.warn = options.warn ?? console.warn;
-    this.fetcher = options.fetch ?? globalThis.fetch;
+    this.fetcher = options.fetch;
+    this.resolve = options.resolve;
     this.timeoutMs = z
       .int()
       .positive()
@@ -133,23 +110,37 @@ export class RemoteJsonTemplateCatalogProvider implements TemplateCatalogProvide
     return entries;
   }
 
+  private async fetchCatalog(signal: AbortSignal) {
+    if (!this.fetcher) {
+      const text = await fetchPinnedManifestText({
+        url: this.url,
+        maxBytes: this.maxBytes,
+        signal,
+        ...(this.resolve && { resolve: this.resolve }),
+      });
+      return catalog.parse(JSON.parse(text));
+    }
+    if (this.resolve) await resolvePinnedHost(this.url, signal, this.resolve);
+    // 注入的网络实现也受宿主截止时间约束，不能让一个未响应的来源挂住目录刷新。
+    const expired = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    const result = await Promise.race([
+      expired,
+      this.fetcher(this.url.href, {
+        redirect: 'error',
+        credentials: 'omit',
+        signal,
+      }),
+    ]);
+    return readJson(result, this.maxBytes, signal);
+  }
+
   /** 失败不影响本地目录，告警不回显含查询参数的 URL 或未验证的响应内容。 */
   async listTemplates() {
     try {
       const signal = AbortSignal.timeout(this.timeoutMs);
-      // 注入的网络实现也受宿主截止时间约束，不能让一个未响应的来源挂住目录刷新。
-      const expired = new Promise<never>((_, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
-      });
-      const result = await Promise.race([
-        expired,
-        this.fetcher(this.url, {
-          redirect: 'error',
-          credentials: 'omit',
-          signal,
-        }),
-      ]);
-      const raw = await readJson(result, this.maxBytes, signal);
+      const raw = await this.fetchCatalog(signal);
       return {
         components: this.entries(raw.components, ComponentTemplateMetaSchema),
         styleKits: this.entries(raw.styleKits, StyleKitSchema),

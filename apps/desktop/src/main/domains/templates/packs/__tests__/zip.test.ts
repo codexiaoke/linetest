@@ -137,3 +137,11 @@ it('写出 UTF-8 标志、标准 IEEE CRC32、Store 和 Deflate，文件字节�
   expect(bytes.readUInt16LE(30 + Buffer.byteLength('数字.txt') + 9 + 8)).toBe(8);
   expect(readLtpackZip(bytes)).toEqual(files);
 });
+
+it('拒绝携带非空 EOCD 注释的 ZIP 以防止注释区藏匿伪造 EOCD 造成双重解释', async () => {
+  const { bytes, end } = zip();
+  const comment = Buffer.from('trailing comment');
+  const withComment = Buffer.concat([bytes, comment]);
+  withComment.writeUInt16LE(comment.length, end + 20);
+  await refuse(withComment);
+});

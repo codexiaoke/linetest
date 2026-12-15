@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { lstatSync } from 'node:fs';
+import { lstatSync, realpathSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, sep } from 'node:path';
 import {
   DesktopRequestSchema,
@@ -39,7 +39,13 @@ function packPath(path: string) {
     path.split(/[\\/]/).includes('..')
   )
     throw new Error('请选择 .ltpack 文件');
-  const parent = templateRoot(dirname(path));
+  // 允许用户从含系统/云盘目录软链的路径中选择模板包，但目标文件自身必须是非软链的单链接普通文件。
+  let parent: string;
+  try {
+    parent = realpathSync.native(dirname(path));
+  } catch {
+    throw new Error('模板包目录无效');
+  }
   if (!lstatSync(parent).isDirectory()) throw new Error('模板包目录无效');
   const target = join(parent, basename(path));
   const stat = lstatSync(target, { throwIfNoEntry: false });
@@ -113,10 +119,14 @@ export async function exportTemplatePack(input: ExportTemplatePackInput) {
   return summary;
 }
 
-/** 所有文件在内存中完成核验之后才创建模板目录。写入路径始终从已验证标识重新构造。 */
-export async function importTemplatePack(input: { configDir: string; packFilePath: string }) {
+/** 所有文件在内存中完成核验之后才创建模板目录；默认禁止静默覆盖同名已有个人模板。 */
+export async function importTemplatePack(input: {
+  configDir: string;
+  packFilePath: string;
+  replace?: boolean;
+}) {
   const bytes = readTemplateFile(packPath(input.packFilePath), PACK_LIMIT);
   const { items, summary } = await validatePack(readLtpackZip(bytes));
-  publishTemplates(input.configDir, items, true);
+  publishTemplates(input.configDir, items, input.replace === true);
   return summary;
 }

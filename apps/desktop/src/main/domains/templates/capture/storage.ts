@@ -110,13 +110,25 @@ interface Change {
 }
 
 function rollback(changes: Change[]) {
+  const failures: unknown[] = [];
   for (const { path, backup, published } of changes.reverse()) {
-    if (published) rmSync(path, { recursive: true, force: true });
-    if (backup) renameSync(backup, path);
+    try {
+      if (published) rmSync(path, { recursive: true, force: true });
+      if (backup) renameSync(backup, path);
+    } catch (err) {
+      failures.push(err);
+    }
   }
+  return failures;
 }
 
-/** 全部目标预检并备齐新文件后才发布。旧项在整批成功前不删除，回滚异常时保留备份。 */
+/** 统一包装文件系统错误，避免把本机绝对路径或临时目录名带出到工作台提示。 */
+function safeFsError(error: unknown, fallback: string): Error {
+  if (error instanceof Error && !('code' in error)) return error;
+  return new Error(fallback);
+}
+
+/** 全部目标预检并备齐新文件后才发布。旧项在整批成功前不删除，回滚异常时保留备份且不吞掉原错误。 */
 export function publishTemplates(configDir: string, items: PersonalTemplate[], replace = false) {
   const root = checkedRoot(configDir);
   const ids = new Set(items.map((item) => item.meta.id));
@@ -127,12 +139,18 @@ export function publishTemplates(configDir: string, items: PersonalTemplate[], r
     files: templateFiles(item),
   }));
   const staging = join(root, '.stage-' + randomUUID());
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  checkDirectory(root);
-  mkdirSync(staging, { mode: 0o700 });
   const changes: Change[] = [];
-  const cleanup = () => rmSync(staging, { recursive: true, force: true });
+  const cleanup = () => {
+    try {
+      rmSync(staging, { recursive: true, force: true });
+    } catch {
+      // 临时目录清理失败不掩盖已完成的发布或原始异常。
+    }
+  };
   try {
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    checkDirectory(root);
+    mkdirSync(staging, { mode: 0o700 });
     for (const { files } of targets) {
       for (const [relative, data] of files) {
         const file = join(staging, relative);
@@ -154,14 +172,14 @@ export function publishTemplates(configDir: string, items: PersonalTemplate[], r
       change.published = true;
     }
   } catch (error) {
-    rollback(changes);
-    cleanup();
-    throw error;
+    const rollbackErrors = rollback(changes);
+    if (!rollbackErrors.length) cleanup();
+    throw safeFsError(error, '写入个人模板失败，请检查模板目录读写权限');
   }
   cleanup();
 }
 
-/** 仅删除经过身份核验的个人项。同目录改名后扫描器立即看不到整项。 */
+/** 仅删除经过身份核验的个人项。同目录改名后扫描器立即看不到整项，清理失败不回迁残缺目录。 */
 export function deleteUserTemplate(input: {
   configDir: string;
   kind: TemplateKind;
@@ -173,11 +191,15 @@ export function deleteUserTemplate(input: {
   checkDirectory(dirname(path));
   if (!checkExisting(path, kind === 'component')) throw new Error('个人模板不存在：' + id);
   const trash = join(dirname(path), '.trash-' + randomUUID());
-  renameSync(path, trash);
+  try {
+    renameSync(path, trash);
+  } catch (error) {
+    throw safeFsError(error, '移除个人模板失败，请检查模板目录权限');
+  }
   try {
     rmSync(trash, { recursive: true, force: true });
-  } catch (error) {
-    if (!lstatSync(path, { throwIfNoEntry: false })) renameSync(trash, path);
-    throw error;
+  } catch {
+    // 已改名到隐藏 .trash-* 后禁止迁回原路径，避免把删到一半的残缺模板重新放回目录。
+    console.warn('已移出个人模板，但清理临时回收目录失败');
   }
 }

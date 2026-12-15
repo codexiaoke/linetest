@@ -1,13 +1,59 @@
 import { lstatSync, readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import { extname } from 'node:path';
+import vm from 'node:vm';
 import {
   PublishedScenePathSchema,
   StagingScenePathSchema,
   type CustomSceneRuntime,
 } from '@linetest/contracts';
-import { compileCustomSceneModule, validateCustomSceneCode } from '@linetest/scene-runtime';
+import {
+  compileCustomSceneModule,
+  setCustomSceneFactory,
+  validateCustomSceneCode,
+} from '@linetest/scene-runtime';
 import { workPath } from '../acp-policy.js';
+
+const VM_HARDEN_SCRIPT = `"use strict";
+for (const fn of [Function, async () => {}, function* () {}, async function* () {}]) {
+  const proto = fn === Function ? Function.prototype : Object.getPrototypeOf(fn);
+  Object.defineProperty(proto, 'constructor', { value: undefined, configurable: false, writable: false });
+}
+for (const key of [
+  'ArrayBuffer','SharedArrayBuffer','DataView','Int8Array','Uint8Array','Uint8ClampedArray',
+  'Int16Array','Uint16Array','Int32Array','Uint32Array','Float16Array','Float64Array',
+  'BigInt64Array','BigUint64Array','Atomics','WebAssembly','Reflect','Proxy'
+]) {
+  if (key in globalThis) {
+    Object.defineProperty(globalThis, key, { value: undefined, configurable: false, writable: false });
+  }
+}`;
+
+/** 主进程始终在禁字符串代码生成的新 V8 上下文内求值自定义画面，阻断 Function 构造器逃逸与死循环。 */
+function installNodeVmCustomSceneFactory(): void {
+  setCustomSceneFactory((params, values, body) => {
+    const sandbox = Object.create(null) as Record<string, unknown>;
+    const context = vm.createContext(sandbox, {
+      codeGeneration: { strings: false, wasm: false },
+    });
+    vm.runInContext(VM_HARDEN_SCRIPT, context, { timeout: 500 });
+    const compiled = vm.runInContext(`(function(${params.join(',')}){\n${body}\n})`, context, {
+      timeout: 500,
+    });
+    return () => {
+      sandbox['__ltInvoke'] = compiled;
+      sandbox['__ltArgs'] = values;
+      try {
+        return vm.runInContext('__ltInvoke(...__ltArgs)', context, { timeout: 1000 });
+      } finally {
+        delete sandbox['__ltInvoke'];
+        delete sandbox['__ltArgs'];
+      }
+    };
+  });
+}
+
+installNodeVmCustomSceneFactory();
 
 /** 校验自定义画面路径只位于作品 `scenes/` 或 `scenes/.staging/`，拒绝越界与软链接。 */
 export function validateCustomScenePath(path: string): string {

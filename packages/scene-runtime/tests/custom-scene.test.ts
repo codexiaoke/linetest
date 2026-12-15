@@ -1,3 +1,4 @@
+import { DEFAULT_WORK_VISUAL_THEME } from '@linetest/contracts';
 import { describe, expect, it } from 'vitest';
 import {
   compileCustomScene,
@@ -231,5 +232,43 @@ describe('custom_scene 确定性沙箱与 SVG 净化', () => {
     const renderedHtml = renderFrameToHtml(frame, {}, { 'three-1': fakePng });
     expect(renderedHtml).toContain('data-surface-runtime="three"');
     expect(renderedHtml).toContain(`href="${fakePng}"`);
+  });
+
+  it('运行时与静态扫描双重阻断字符串拼接 Function 构造器逃逸与超大堆外缓冲区分配', () => {
+    // 攻击者把 constructor 拆成字符串拼接，试图绕过静态词法检查并反射 Function 构造器。
+    const attack = `
+      const k = 'constr' + 'uctor';
+      const F = (() => 0)[k];
+      const AF = (async () => 0)[k];
+      const OF = ({})[k]?.[k];
+      export function renderFrame() {
+        return '<svg data-f="' + typeof F + '" data-af="' + typeof AF + '" data-of="' + typeof OF + '"></svg>';
+      }
+    `;
+    const ctx = {
+      clipId: 'sec-1',
+      frameIndex: 0,
+      localFrame: 0,
+      progress: 0,
+      totalFrames: 30,
+      width: 1920,
+      height: 1080,
+      fps: { numerator: 30, denominator: 1 },
+      theme: DEFAULT_WORK_VISUAL_THEME,
+      props: {},
+    };
+    const result = evaluateCustomScene(attack, ctx);
+    expect(result.svg).toContain('data-f="undefined"');
+    expect(result.svg).toContain('data-af="undefined"');
+    expect(result.svg).toContain('data-of="undefined"');
+    // 禁止直接分配底层 ArrayBuffer / Uint8Array 及超大 Float32Array。
+    expect(() =>
+      validateCustomSceneCode('export function renderFrame(){ return new Uint8Array(1 << 28); }'),
+    ).toThrow(/二进制缓冲区/);
+    expect(() =>
+      compileCustomSceneModule(
+        'export function renderFrame(){ return new Float32Array(1_000_000).length; }',
+      ).renderFrame(ctx),
+    ).toThrow(/安全上限/);
   });
 });

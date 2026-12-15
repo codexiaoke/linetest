@@ -8,6 +8,16 @@ import type {
   CustomSceneResult,
 } from './types.js';
 import {
+  createCustomSceneFactory,
+  lockCustomSceneFunctionConstructors,
+  SAFE_MATH,
+  SAFE_OBJECT,
+  SafeFloat32Array,
+  setCustomSceneFactory,
+  withLockedFunctionConstructors,
+  type CustomSceneFactory,
+} from './sandbox.js';
+import {
   ENVIRONMENT_GLOBALS,
   parseCustomSceneElementBoxes,
   sanitizeCustomSceneSvg,
@@ -22,55 +32,14 @@ export type {
   CustomSceneSources,
   HtmlScenePointerContext,
 } from './types.js';
-export { parseCustomSceneElementBoxes, sanitizeCustomSceneSvg, validateCustomSceneCode };
-
-const SAFE_MATH = Object.freeze({
-  E: Math.E,
-  LN2: Math.LN2,
-  LN10: Math.LN10,
-  LOG2E: Math.LOG2E,
-  LOG10E: Math.LOG10E,
-  PI: Math.PI,
-  SQRT1_2: Math.SQRT1_2,
-  SQRT2: Math.SQRT2,
-  abs: Math.abs,
-  acos: Math.acos,
-  acosh: Math.acosh,
-  asin: Math.asin,
-  asinh: Math.asinh,
-  atan: Math.atan,
-  atan2: Math.atan2,
-  atanh: Math.atanh,
-  cbrt: Math.cbrt,
-  ceil: Math.ceil,
-  clz32: Math.clz32,
-  cos: Math.cos,
-  cosh: Math.cosh,
-  exp: Math.exp,
-  expm1: Math.expm1,
-  floor: Math.floor,
-  fround: Math.fround,
-  hypot: Math.hypot,
-  imul: Math.imul,
-  log: Math.log,
-  log1p: Math.log1p,
-  log10: Math.log10,
-  log2: Math.log2,
-  max: Math.max,
-  min: Math.min,
-  pow: Math.pow,
-  round: Math.round,
-  sign: Math.sign,
-  sin: Math.sin,
-  sinh: Math.sinh,
-  sqrt: Math.sqrt,
-  tan: Math.tan,
-  tanh: Math.tanh,
-  trunc: Math.trunc,
-  random(): never {
-    throw new Error('自定义画面禁止使用 Math.random，请改用基于帧号的确定性计算');
-  },
-});
+export type { CustomSceneFactory };
+export {
+  lockCustomSceneFunctionConstructors,
+  parseCustomSceneElementBoxes,
+  sanitizeCustomSceneSvg,
+  setCustomSceneFactory,
+  validateCustomSceneCode,
+};
 
 type CompiledEvaluator = (ctx: CustomSceneContext) => CustomSceneResult;
 const compiledModuleCache = new Map<string, () => CompiledCustomSceneModule>();
@@ -110,18 +79,76 @@ function readCustomSceneModule(
         : `自定义 ${runtime} 画面必须导出 renderFrame(ctx, state) 或 evalFrame(ctx, state) 纯函数`,
     );
   }
+  const wrapSync = <Args extends readonly unknown[], R>(fn: (...args: Args) => R) => {
+    return (...args: Args): R => withLockedFunctionConstructors(() => fn(...args));
+  };
   return Object.freeze({
-    ...(exported.setup ? { setup: exported.setup } : {}),
-    renderFrame: exported.renderFrame,
-    ...(exported.pointerPath ? { pointerPath: exported.pointerPath } : {}),
-    ...(exported.measureElements ? { measureElements: exported.measureElements } : {}),
-    ...(exported.dispose ? { dispose: exported.dispose } : {}),
+    ...(exported.setup ? { setup: wrapSync(exported.setup) } : {}),
+    renderFrame: wrapSync(exported.renderFrame),
+    ...(exported.pointerPath ? { pointerPath: wrapSync(exported.pointerPath) } : {}),
+    ...(exported.measureElements ? { measureElements: wrapSync(exported.measureElements) } : {}),
+    ...(exported.dispose ? { dispose: wrapSync(exported.dispose) } : {}),
   });
 }
 
+const SHADOWED_UNDEFINED_GLOBALS = [
+  ...ENVIRONMENT_GLOBALS,
+  'Date',
+  'performance',
+  'setTimeout',
+  'setInterval',
+  'setImmediate',
+  'requestAnimationFrame',
+  'fetch',
+  'XMLHttpRequest',
+  'WebSocket',
+  'EventSource',
+  'window',
+  'document',
+  'globalThis',
+  'self',
+  'opener',
+  'location',
+  'linetest',
+  'electron',
+  'process',
+  'global',
+  'Buffer',
+  'require',
+  'module',
+  'exports',
+  'Function',
+  'Reflect',
+  'Proxy',
+  'WebAssembly',
+  'Worker',
+  'SharedWorker',
+  'ServiceWorker',
+  'BroadcastChannel',
+  'MessageChannel',
+  'Atomics',
+  'ArrayBuffer',
+  'SharedArrayBuffer',
+  'DataView',
+  'Int8Array',
+  'Uint8Array',
+  'Uint8ClampedArray',
+  'Int16Array',
+  'Uint16Array',
+  'Int32Array',
+  'Uint32Array',
+  'Float16Array',
+  'Float64Array',
+  'BigInt64Array',
+  'BigUint64Array',
+  'FinalizationRegistry',
+  'WeakRef',
+  'importScripts',
+] as const;
+
 /**
  * 在受限词法沙箱中编译并缓存已去除 TS 类型的自定义画面模块（支持 svg / html / canvas2d / three）：
- * 屏蔽所有挂钟、网络、DOM 与全局对象，并用冻结版 SAFE_MATH 阻断随机数。
+ * 屏蔽所有挂钟、网络、DOM、反射、堆外缓冲区与全局对象，并用冻结版 SAFE_MATH / SAFE_OBJECT 阻断逃逸。
  */
 export function compileCustomSceneModule(
   jsSource: string,
@@ -132,34 +159,15 @@ export function compileCustomSceneModule(
   if (cached) return cached();
   validateCustomSceneCode(jsSource);
   const body = rewriteModuleExports(jsSource);
-  const shadowed = [
-    'Math',
-    ...ENVIRONMENT_GLOBALS,
-    'Date',
-    'performance',
-    'setTimeout',
-    'setInterval',
-    'requestAnimationFrame',
-    'fetch',
-    'XMLHttpRequest',
-    'WebSocket',
-    'window',
-    'document',
-    'globalThis',
-    'self',
-    'process',
-    'global',
-    'require',
-    'module',
-    'exports',
-    'Function',
-  ] as const;
-  const factory = new Function(...shadowed, body) as (
-    math: typeof SAFE_MATH,
-    ...rest: undefined[]
-  ) => unknown;
-  const create = () =>
-    readCustomSceneModule(factory(SAFE_MATH, ...shadowed.slice(1).map(() => undefined)), runtime);
+  const params = ['Math', 'Object', 'Float32Array', ...SHADOWED_UNDEFINED_GLOBALS];
+  const values: readonly unknown[] = [
+    SAFE_MATH,
+    SAFE_OBJECT,
+    SafeFloat32Array,
+    ...SHADOWED_UNDEFINED_GLOBALS.map(() => undefined),
+  ];
+  const factory = createCustomSceneFactory(params, values, body);
+  const create = () => readCustomSceneModule(factory(), runtime);
   const mod = create();
   // HTML 的点击表也在渲染之外单独求值。只缓存编译产物，避免跨次复用模块变量让声音与画面分叉。
   compiledModuleCache.set(cacheKey, runtime === 'html' ? create : () => mod);

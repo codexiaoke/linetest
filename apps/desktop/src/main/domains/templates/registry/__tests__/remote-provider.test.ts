@@ -25,6 +25,13 @@ it.each([
   'https://172.31.1.2',
   'https://192.168.0.4',
   'https://169.254.169.254',
+  'https://192.0.0.1',
+  'https://192.0.2.10',
+  'https://198.18.0.1',
+  'https://198.51.100.5',
+  'https://203.0.113.9',
+  'https://intranet.corp/catalog.json',
+  'https://router.home.arpa/catalog.json',
   'https://user@example.org/',
 ])('远端不能指向本机或私有地址 %s', (url) => {
   expect(() => new RemoteJsonTemplateCatalogProvider({ manifestUrl: url })).toThrow();
@@ -121,4 +128,18 @@ it('请求或响应流无进展时按限时降级并释放读取器', async () =
   }
   expect(cancel).toHaveBeenCalledOnce();
   expect(stream.locked).toBe(false);
+});
+
+it('DNS 预解析若返回内网或保留 IP 则在建连前拒绝并降级为空目录', async () => {
+  const warn = vi.fn();
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(empty));
+  const provider = new RemoteJsonTemplateCatalogProvider({
+    manifestUrl: 'https://127.0.0.1.nip.io/catalog.json',
+    warn,
+    fetch,
+    resolve: async () => [{ address: '127.0.0.1', family: 4 }],
+  });
+  expect(await provider.listTemplates()).toEqual(empty);
+  expect(fetch).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledOnce();
 });

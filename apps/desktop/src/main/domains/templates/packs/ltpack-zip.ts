@@ -22,7 +22,9 @@ function directory(bytes: Buffer) {
     bytes.readUInt32LE(end + 4) ||
     count !== bytes.readUInt16LE(end + 8) ||
     offset + bytes.readUInt32LE(end + 12) !== end ||
-    end + 22 + bytes.readUInt16LE(end + 20) !== bytes.length
+    // 禁止 EOCD 注释，防止利用注释区隐藏第二个伪造 EOCD 造成系统解压工具与宿主解析分叉。
+    bytes.readUInt16LE(end + 20) !== 0 ||
+    end + 22 !== bytes.length
   )
     invalid();
   return { count, offset, end };

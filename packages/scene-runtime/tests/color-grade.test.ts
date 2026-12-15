@@ -1,6 +1,6 @@
 import { COLOR_GRADE_PRESETS, type EffectSpec } from '@linetest/contracts';
 import { expect, it } from 'vitest';
-import { resolveColorGrade } from '../src/color-grade.js';
+import { resolveColorGrade } from '../src/core/color-grade.js';
 import { composeFrame, evalFrame, prepareWorkScenes, renderFrameToHtml } from '../src/index.js';
 import { clip, track, wide, timelineFor, workFor } from './fixtures.js';
 

@@ -1,28 +1,28 @@
-export { newsProductOverlayLayout } from './news-product-layout.js';
-export { containerLayout, type ContainerLayout } from './container-layout.js';
+export { newsProductOverlayLayout } from './compositor/news-product-layout.js';
+export { containerLayout, type ContainerLayout } from './compositor/container-layout.js';
 /** 准备阶段接收已校验的原语描述，运行时不持有作品可变状态。 */
 export { PrimitiveSceneSchema, type PrimitiveScene } from '@linetest/contracts';
-export { prepareWorkScenes, bindHtmlLayouts } from './prepare.js';
-export { evalFrame } from './eval-frame.js';
+export { prepareWorkScenes, bindHtmlLayouts } from './compositor/prepare.js';
+export { evalFrame } from './compositor/eval-frame.js';
 export {
   composeFrame,
   mergeMediaSources,
   type ComposeFrameInput,
   type ComposedFrame,
-} from './compose-frame.js';
+} from './compositor/compose-frame.js';
 export {
   renderFrameToHtml,
   type MediaFrameImages,
   type SurfaceFrameImages,
-} from './render-html.js';
-export { inspectFrameLayout } from './layout-inspector.js';
-export { prepareCoverTitle } from './cover-title.js';
+} from './compositor/render-html.js';
+export { inspectFrameLayout } from './audit/layout-inspector.js';
+export { prepareCoverTitle } from './compositor/cover-title.js';
 export {
   hashStableSeed,
   sampleEase,
   sampleSpring,
   interpolateClosedPath,
-} from './math-sampling.js';
+} from './motion/math-sampling.js';
 export {
   MOTION_TOOLKIT,
   createDeterministicRng,
@@ -54,7 +54,7 @@ export {
   type Project3DOptions,
   type ScalarKeyframe,
   type SquashStretchState,
-} from './motion-toolkit.js';
+} from './motion/motion-toolkit.js';
 export {
   compileCustomScene,
   compileCustomSceneModule,
@@ -68,9 +68,9 @@ export {
   type CustomSceneResult,
   type CustomSceneSources,
   type HtmlScenePointerContext,
-} from './custom-scene.js';
-export { sanitizeCustomSceneHtml, type SanitizedSceneHtml } from './html-sanitizer.js';
-export type { HtmlSceneDiagnostic } from './html-css.js';
+} from './custom-scene/custom-scene.js';
+export { sanitizeCustomSceneHtml, type SanitizedSceneHtml } from './html-replica/html-sanitizer.js';
+export type { HtmlSceneDiagnostic } from './html-replica/html-css.js';
 export {
   evaluateHtmlCustomScene,
   evaluateHtmlScenePointerClicks,
@@ -78,20 +78,20 @@ export {
   type HtmlSceneFrame,
   type HtmlSceneRenderContext,
   type HtmlSceneResult,
-} from './html-scene.js';
+} from './html-replica/html-scene.js';
 export type {
   HtmlSceneClick,
   HtmlSceneHighlight,
   HtmlScenePointerStep,
   HtmlSceneUi,
-} from './ui-replica.js';
-export { freehandOutline } from './prepare-primitives.js';
+} from './html-replica/ui-replica.js';
+export { freehandOutline } from './primitives/prepare-primitives.js';
 export {
   SUBTITLE_OCCUPIED_BOTTOM_RESERVE_RATIOS,
   computeSubtitleOccupiedBounds,
   type SubtitleOccupiedBounds,
   type SubtitleOccupiedBoundsOptions,
-} from './subtitles.js';
+} from './subtitles/subtitles.js';
 export {
   MIN_SUBTITLE_PAGE_DURATION_TICKS,
   SUBTITLE_MIN_FONT_RATIO,
@@ -99,7 +99,7 @@ export {
   paginateSubtitle,
   type PaginateSubtitleInput,
   type SubtitlePage,
-} from './subtitle-pagination.js';
+} from './subtitles/subtitle-pagination.js';
 export type {
   ProjectedWork,
   PreparedWorkScenes,
@@ -110,7 +110,7 @@ export type {
   LayoutIssue,
   MediaSource,
   MediaClicks,
-} from './frame-types.js';
+} from './core/frame-types.js';
 
 export {
   VECTOR_ICONS,
@@ -120,13 +120,13 @@ export {
   type VectorIconName,
   type VectorIconSvgOptions,
   type VectorIconCanvasOptions,
-} from './vector-icons.js';
+} from './core/vector-icons.js';
 export {
   DEFAULT_SCENE_PACK_REGISTRY,
   ScenePackRegistry,
   type ScenePackDefinition,
   type ScenePackWidgetContext,
   type ScenePackWidgetRenderer,
-} from './scene-packs.js';
+} from './packs/scene-packs.js';
 
-export type { HtmlCamera, HtmlLayoutProbe } from './html-layout.js';
+export type { HtmlCamera, HtmlLayoutProbe } from './html-replica/html-layout.js';

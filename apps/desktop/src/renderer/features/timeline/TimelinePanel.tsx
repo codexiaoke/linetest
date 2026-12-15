@@ -856,13 +856,13 @@ export function TimelinePanel({
       if (dropped.kind === 'asset') {
         const record = assets.get(dropped.assetId);
         if (!record) return undefined;
-        return createMediaClip(
-          record,
-          dropped.title,
+        return createMediaClip({
+          asset: record,
+          title: dropped.title,
           startTick,
-          crypto.randomUUID(),
-          crypto.randomUUID(),
-        );
+          id: crypto.randomUUID(),
+          takeId: crypto.randomUUID(),
+        });
       }
       return undefined;
     },

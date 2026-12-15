@@ -19,7 +19,7 @@ import {
   stripSubtitleHighlightMarkers,
   WorkHistoryEngine,
 } from '../src/index.js';
-import { commandLockConflicts } from '../src/command-locks.js';
+import { commandLockConflicts } from '../src/commands/command-locks.js';
 import { asset, clip, getClip, narration, track, work } from './fixtures.js';
 
 const rule = { id: 'cache', term: 'Cache', reading: '缓存' };

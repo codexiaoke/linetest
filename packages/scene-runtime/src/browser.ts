@@ -10,6 +10,6 @@ export {
   type ThreeAddons,
   type ThreeFrameContext,
   type ThreeSetupEnv,
-} from './surface-host.js';
+} from './custom-scene/surface-host.js';
 
-export { measureHtmlLayout } from './html-measure.js';
+export { measureHtmlLayout } from './html-replica/html-measure.js';

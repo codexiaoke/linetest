@@ -32,148 +32,164 @@ function makeClip(id: string, payload: ClipPayload, startTick: number, endTick: 
   });
 }
 
+function codePayload(index: number): ClipPayload {
+  return {
+    kind: 'primitive_scene',
+    objects: [
+      {
+        kind: 'code_stepper',
+        id: `code-${index}`,
+        language: 'typescript',
+        steps: [
+          `function stage${index}(frame: number) {\n  return frame * 2;\n}`,
+          `function stage${index}(frame: number) {\n  const tick = frame * 2000;\n  return tick;\n}`,
+        ],
+      },
+      {
+        kind: 'callout_card',
+        id: `card-${index}`,
+        title: `阶段 ${index + 1}`,
+        body: '整数刻度与确定性抽帧管线说明。',
+      },
+    ],
+    actions: [
+      {
+        id: `act-step-${index}`,
+        targetId: `code-${index}`,
+        kind: 'step',
+        params: {},
+        timing: { atTick: 240_000 },
+        durationTicks: 60_000,
+      },
+    ],
+  };
+}
+
+function graphPayload(index: number): ClipPayload {
+  return {
+    kind: 'primitive_scene',
+    objects: [
+      {
+        kind: 'diagram_graph',
+        id: `graph-${index}`,
+        nodes: [
+          { id: 'in', label: '输入帧' },
+          { id: 'prep', label: '准备固化' },
+          { id: 'out', label: '统一合成' },
+        ],
+        edges: [
+          { id: 'e1', from: 'in', to: 'prep', label: '快照' },
+          { id: 'e2', from: 'prep', to: 'out', label: '纯函数' },
+        ],
+      },
+    ],
+    actions: [
+      {
+        id: `act-conn-${index}`,
+        targetId: `graph-${index}`,
+        kind: 'connect',
+        params: { edgeId: 'e2' },
+        timing: { atTick: 180_000 },
+        durationTicks: 60_000,
+      },
+    ],
+  };
+}
+
+function terminalMatrixPayload(index: number): ClipPayload {
+  return {
+    kind: 'primitive_scene',
+    objects: [
+      {
+        kind: 'terminal_box',
+        id: `term-${index}`,
+        lines: [`$ pnpm bench:scene-runtime --shot ${index}`, 'prepare: ok', 'compose: 60fps'],
+      },
+      {
+        kind: 'matrix_grid',
+        id: `mat-${index}`,
+        cells: [
+          [index, index + 1, index + 2],
+          [index + 3, index + 4, index + 5],
+        ],
+      },
+    ],
+    actions: [
+      {
+        id: `act-fill-${index}`,
+        targetId: `mat-${index}`,
+        kind: 'fill',
+        params: { row: 0, column: 1 },
+        timing: { atTick: 120_000 },
+        durationTicks: 48_000,
+      },
+    ],
+  };
+}
+
+function queuePayload(index: number): ClipPayload {
+  return {
+    kind: 'primitive_scene',
+    objects: [
+      {
+        kind: 'queue_track',
+        id: `queue-${index}`,
+        items: [
+          { id: 'q1', label: `批次 ${index}-A` },
+          { id: 'q2', label: `批次 ${index}-B` },
+          { id: 'q3', label: `批次 ${index}-C` },
+        ],
+      },
+      {
+        kind: 'callout_card',
+        id: `note-${index}`,
+        title: `队列调度 ${index + 1}`,
+        body: '预览与离屏导出共享同一帧求值逻辑。',
+      },
+    ],
+    actions: [
+      {
+        id: `act-enq-${index}`,
+        targetId: `queue-${index}`,
+        kind: 'enqueue',
+        params: { itemId: 'q3' },
+        timing: { atTick: 180_000 },
+        durationTicks: 48_000,
+      },
+    ],
+  };
+}
+
+function formulaPayload(index: number): ClipPayload {
+  return {
+    kind: 'primitive_scene',
+    objects: [
+      {
+        kind: 'math_formula',
+        id: `math-${index}`,
+        latex: `t_{${index}} = \\frac{f \\cdot 60000}{30}`,
+      },
+      {
+        kind: 'callout_card',
+        id: `sum-${index}`,
+        title: `公式校验 ${index + 1}`,
+        body: '有理数帧换算消除浮点累积误差。',
+      },
+    ],
+    actions: [],
+  };
+}
+
+const PAYLOAD_BUILDERS = [
+  codePayload,
+  graphPayload,
+  terminalMatrixPayload,
+  queuePayload,
+  formulaPayload,
+] as const;
+
 function makeMainPayload(index: number): ClipPayload {
-  const variant = index % 5;
-  switch (variant) {
-    case 0:
-      return {
-        kind: 'primitive_scene',
-        objects: [
-          {
-            kind: 'code_stepper',
-            id: `code-${index}`,
-            language: 'typescript',
-            steps: [
-              `function stage${index}(frame: number) {\n  return frame * 2;\n}`,
-              `function stage${index}(frame: number) {\n  const tick = frame * 2000;\n  return tick;\n}`,
-            ],
-          },
-          {
-            kind: 'callout_card',
-            id: `card-${index}`,
-            title: `阶段 ${index + 1}`,
-            body: '整数刻度与确定性抽帧管线说明。',
-          },
-        ],
-        actions: [
-          {
-            id: `act-step-${index}`,
-            targetId: `code-${index}`,
-            kind: 'step',
-            params: {},
-            timing: { atTick: 240_000 },
-            durationTicks: 60_000,
-          },
-        ],
-      };
-    case 1:
-      return {
-        kind: 'primitive_scene',
-        objects: [
-          {
-            kind: 'diagram_graph',
-            id: `graph-${index}`,
-            nodes: [
-              { id: 'in', label: '输入帧' },
-              { id: 'prep', label: '准备固化' },
-              { id: 'out', label: '统一合成' },
-            ],
-            edges: [
-              { id: 'e1', from: 'in', to: 'prep', label: '快照' },
-              { id: 'e2', from: 'prep', to: 'out', label: '纯函数' },
-            ],
-          },
-        ],
-        actions: [
-          {
-            id: `act-conn-${index}`,
-            targetId: `graph-${index}`,
-            kind: 'connect',
-            params: { edgeId: 'e2' },
-            timing: { atTick: 180_000 },
-            durationTicks: 60_000,
-          },
-        ],
-      };
-    case 2:
-      return {
-        kind: 'primitive_scene',
-        objects: [
-          {
-            kind: 'terminal_box',
-            id: `term-${index}`,
-            lines: [`$ pnpm bench:scene-runtime --shot ${index}`, 'prepare: ok', 'compose: 60fps'],
-          },
-          {
-            kind: 'matrix_grid',
-            id: `mat-${index}`,
-            cells: [
-              [index, index + 1, index + 2],
-              [index + 3, index + 4, index + 5],
-            ],
-          },
-        ],
-        actions: [
-          {
-            id: `act-fill-${index}`,
-            targetId: `mat-${index}`,
-            kind: 'fill',
-            params: { row: 0, column: 1 },
-            timing: { atTick: 120_000 },
-            durationTicks: 48_000,
-          },
-        ],
-      };
-    case 3:
-      return {
-        kind: 'primitive_scene',
-        objects: [
-          {
-            kind: 'queue_track',
-            id: `queue-${index}`,
-            items: [
-              { id: 'q1', label: `批次 ${index}-A` },
-              { id: 'q2', label: `批次 ${index}-B` },
-              { id: 'q3', label: `批次 ${index}-C` },
-            ],
-          },
-          {
-            kind: 'callout_card',
-            id: `note-${index}`,
-            title: `队列调度 ${index + 1}`,
-            body: '预览与离屏导出共享同一帧求值逻辑。',
-          },
-        ],
-        actions: [
-          {
-            id: `act-enq-${index}`,
-            targetId: `queue-${index}`,
-            kind: 'enqueue',
-            params: { itemId: 'q3' },
-            timing: { atTick: 180_000 },
-            durationTicks: 48_000,
-          },
-        ],
-      };
-    default:
-      return {
-        kind: 'primitive_scene',
-        objects: [
-          {
-            kind: 'math_formula',
-            id: `math-${index}`,
-            latex: `t_{${index}} = \\frac{f \\cdot 60000}{30}`,
-          },
-          {
-            kind: 'callout_card',
-            id: `sum-${index}`,
-            title: `公式校验 ${index + 1}`,
-            body: '有理数帧换算消除浮点累积误差。',
-          },
-        ],
-        actions: [],
-      };
-  }
+  return (PAYLOAD_BUILDERS[index % PAYLOAD_BUILDERS.length] ?? formulaPayload)(index);
 }
 
 /** 构造 15 分钟、30fps、共 120 片段（60 主画原语 + 60 旁白字幕）及转场的纯合成基准作品。 */

@@ -6,7 +6,7 @@ import {
   prepareWorkScenes,
   renderFrameToHtml,
 } from '../src/index.js';
-import type { FrameViewport } from '../src/frame-types.js';
+import type { FrameViewport } from '../src/core/frame-types.js';
 import { action, clip, wide, tall, timelineFor, workFor, track } from './fixtures.js';
 
 const moods = [

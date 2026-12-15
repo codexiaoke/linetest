@@ -13,7 +13,7 @@ import {
   renderFrameToHtml,
   type FrameViewport,
 } from '../src/index.js';
-import { textEm } from '../src/geometry.js';
+import { textEm } from '../src/core/geometry.js';
 import { clip, tall, timelineFor, track, wide, workFor } from './fixtures.js';
 
 function stripHighlightMarkup(text: string): string {

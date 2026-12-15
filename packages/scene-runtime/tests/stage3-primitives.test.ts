@@ -6,7 +6,7 @@ import {
   prepareWorkScenes,
   renderFrameToHtml,
 } from '../src/index.js';
-import type { FrameViewport, Part } from '../src/frame-types.js';
+import type { FrameViewport, Part } from '../src/core/frame-types.js';
 import { action, clip, wide, tall, timelineFor, workFor, track } from './fixtures.js';
 
 // 与元素库拖入单个原语时的内容一致，附加变体沿用同一份数据。

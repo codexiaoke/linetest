@@ -21,7 +21,13 @@ export function captureFixture() {
     ],
     idleSpans: [{ startTick: 74000, endTick: 234000 }],
   };
-  const clip = createMediaClip(asset, '录制窗口', 0, 'intro', 'take');
+  const clip = createMediaClip({
+    asset,
+    title: '录制窗口',
+    startTick: 0,
+    id: 'intro',
+    takeId: 'take',
+  });
   clip.effects.push({
     id: 'cursor',
     kind: 'cursor',

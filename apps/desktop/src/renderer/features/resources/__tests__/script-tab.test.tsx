@@ -129,7 +129,13 @@ it('字幕区保留导入音频跳转，移除识别对齐', () => {
     licenseStatus: 'owned',
     location: { kind: 'archived', path: 'assets/imported.wav' },
   };
-  const clip = createMediaClip(asset, '导入的口播', 60000, 'imported', 'take');
+  const clip = createMediaClip({
+    asset,
+    title: '导入的口播',
+    startTick: 60000,
+    id: 'imported',
+    takeId: 'take',
+  });
   const view = {
     ...props.view,
     work: {

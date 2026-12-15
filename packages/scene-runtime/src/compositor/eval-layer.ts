@@ -1,0 +1,301 @@
+import { TICKS_PER_SECOND, type FrameIndex } from '@linetest/contracts';
+import type {
+  Box,
+  FrameElement,
+  FrameLayer,
+  FrameViewport,
+  MediaClicks,
+  PreparedClip,
+  PreparedWorkScenes,
+} from '../core/frame-types.js';
+import {
+  evaluateCustomScene,
+  evaluateCustomSceneElements,
+  type CustomSceneElementBox,
+  type CustomSceneSources,
+} from '../custom-scene/custom-scene.js';
+import { evaluateHtmlCustomScene } from '../html-replica/html-scene.js';
+import { clamp } from '../motion/math-sampling.js';
+import type { ScenePackRegistry } from '../packs/scene-packs.js';
+import { evaluatePrimitives } from '../primitives/index.js';
+import { textPart } from '../primitives/parts.js';
+import { evaluateSubtitle } from '../subtitles/subtitles.js';
+import { evaluateEffects } from './effects.js';
+import { clipLayout, evaluateMedia } from './media.js';
+
+export interface EvaluateLayerInput {
+  readonly work: PreparedWorkScenes;
+  readonly clip: PreparedClip;
+  readonly frameIndex: FrameIndex;
+  readonly tick: number;
+  readonly view: FrameViewport;
+  readonly clicks: MediaClicks;
+  readonly customScenes: CustomSceneSources;
+  readonly subtitleOffset: number;
+  readonly subtitleReserveRatio: number;
+  readonly scenePacks: ScenePackRegistry;
+}
+
+interface CustomTiming {
+  readonly localFrame: number;
+  readonly totalFrames: number;
+  readonly progress: number;
+  readonly timeSec: number;
+}
+
+function mapCustomChildElements(
+  items: readonly CustomSceneElementBox[],
+  box: Box,
+  renameConflictClipId?: string,
+): FrameElement[] {
+  return items.map((item) => ({
+    id:
+      renameConflictClipId && item.id === renameConflictClipId
+        ? `${renameConflictClipId}:content`
+        : item.id,
+    kind: 'custom_scene' as const,
+    box: {
+      x: box.x + item.box.x,
+      y: box.y + item.box.y,
+      width: item.box.width,
+      height: item.box.height,
+    },
+    width: item.box.width,
+    height: item.box.height,
+    opacity: 1,
+    ...(item.opaqueBackdrop ? { opaqueBackdrop: true } : {}),
+    actions: [],
+    parts: [],
+  }));
+}
+
+function populateSurfaceCustomScene(
+  layer: FrameLayer,
+  payload: Extract<PreparedClip['payload'], { kind: 'custom_scene' }>,
+  runtime: 'canvas2d' | 'three',
+  ctx: {
+    readonly input: EvaluateLayerInput;
+    readonly box: Box;
+    readonly timing: CustomTiming;
+  },
+): void {
+  const { input, box, timing } = ctx;
+  const { work, clip, frameIndex, customScenes } = input;
+  layer.surface = {
+    clipId: clip.id,
+    path: payload.path,
+    runtime,
+    frameIndex,
+    localFrame: timing.localFrame,
+    totalFrames: timing.totalFrames,
+    progress: timing.progress,
+    timeSec: timing.timeSec,
+    width: Math.max(1, Math.round(box.width)),
+    height: Math.max(1, Math.round(box.height)),
+    fps: work.fps,
+    theme: work.theme,
+    props: payload.props,
+  };
+  const compiled = Object.hasOwn(customScenes, payload.path)
+    ? customScenes[payload.path]
+    : undefined;
+  const reportedElements =
+    compiled !== undefined
+      ? evaluateCustomSceneElements(
+          compiled,
+          {
+            frameIndex,
+            ...timing,
+            width: box.width,
+            height: box.height,
+            fps: work.fps,
+            theme: work.theme,
+            props: payload.props,
+          },
+          runtime,
+        )
+      : undefined;
+  const hideContainer = reportedElements !== undefined && reportedElements.length === 0;
+  layer.elements = [
+    {
+      id: clip.id,
+      kind: 'custom_scene',
+      box,
+      width: box.width,
+      height: box.height,
+      // 自定义画面显式通过 measureElements 上报空列表时（如多阶段 dip 谷底仅剩稳定底板），
+      // 将容器外壳置为 opacity=0，避免叠加轨误报全幅安全区越界或与字幕重叠。
+      opacity: hideContainer ? 0 : 1,
+      actions: [],
+      parts: [],
+    },
+    ...mapCustomChildElements(reportedElements ?? [], box, clip.id),
+  ];
+}
+
+function populateMarkupCustomScene(
+  layer: FrameLayer,
+  payload: Extract<PreparedClip['payload'], { kind: 'custom_scene' }>,
+  runtime: 'svg' | 'html',
+  ctx: {
+    readonly input: EvaluateLayerInput;
+    readonly box: Box;
+    readonly timing: CustomTiming;
+  },
+): void {
+  const { input, box, timing } = ctx;
+  const { work, clip, frameIndex, customScenes } = input;
+  const compiled = Object.hasOwn(customScenes, payload.path)
+    ? customScenes[payload.path]
+    : undefined;
+  if (compiled === undefined) {
+    const font = Math.min(box.width, box.height) * 0.04;
+    layer.elements = [
+      {
+        id: clip.id,
+        kind: 'custom_scene',
+        box,
+        width: box.width,
+        height: box.height,
+        opacity: 1,
+        actions: [],
+        parts: [textPart('自定义画面待加载', { x: font, y: font }, font)],
+      },
+    ];
+    return;
+  }
+  const context = {
+    frameIndex,
+    ...timing,
+    width: box.width,
+    height: box.height,
+    fps: work.fps,
+    theme: work.theme,
+    props: payload.props,
+  };
+  // HTML 的外壳由宿主在净化后生成，和 SVG 一样交给合成器，不生成画布直出的 surface。
+  const layouts = work.htmlLayouts?.frameIndex === frameIndex ? work.htmlLayouts.byClip : undefined;
+  const clipLayoutSnapshot =
+    layouts && Object.hasOwn(layouts, clip.id) ? layouts[clip.id] : undefined;
+  const html =
+    runtime === 'html'
+      ? evaluateHtmlCustomScene(
+          compiled,
+          {
+            ...context,
+            clipId: clip.id,
+            durationSec:
+              (clip.timing.range.endTick - clip.timing.range.startTick) / TICKS_PER_SECOND,
+          },
+          clipLayoutSnapshot,
+        )
+      : undefined;
+  if (html?.probe) layer.htmlProbe = html.probe;
+  if (html?.issues.length) layer.htmlIssues = html.issues;
+  const evaluated = html ?? evaluateCustomScene(compiled, context);
+  layer.elements = [
+    {
+      id: clip.id,
+      kind: 'custom_scene',
+      box,
+      width: box.width,
+      height: box.height,
+      opacity: 1,
+      actions: [],
+      parts: [{ kind: 'svg', markup: evaluated.svg, opacity: 1 }],
+    },
+    ...mapCustomChildElements(evaluated.elements ?? [], box),
+  ];
+}
+
+function createEmptyLayer(
+  clip: PreparedClip,
+  box: Box,
+  transform: ReturnType<typeof clipLayout>['transform'],
+): FrameLayer {
+  return {
+    clipId: clip.id,
+    trackId: clip.trackId,
+    trackKind: clip.trackKind,
+    kind: clip.payload.kind,
+    box,
+    rotationDegrees: transform.rotationDegrees,
+    opacity: transform.opacity,
+    blendMode: transform.blendMode,
+    offsetX: 0,
+    offsetY: 0,
+    transitionScale: 1,
+    wipe: 1,
+    elements: [],
+    effects: [],
+  };
+}
+
+/** 按轨道类型与载荷对单个可见片段求值，同步填充元素、媒体、表面与特效。 */
+export function evaluateLayer(input: EvaluateLayerInput): FrameLayer | undefined {
+  const {
+    work,
+    clip,
+    frameIndex,
+    tick,
+    view,
+    clicks,
+    subtitleOffset,
+    subtitleReserveRatio,
+    scenePacks,
+  } = input;
+  const { payload, trackKind } = clip;
+  if (trackKind === 'audio') return;
+  const { box, transform } = clipLayout(clip, view);
+  const layer = createEmptyLayer(clip, box, transform);
+  const totalFrames = Math.max(1, clip.timing.endFrame - clip.timing.startFrame);
+  const localFrame = clamp(frameIndex - clip.timing.startFrame, 0, totalFrames - 1);
+  // 首末可见帧对应进度两端，单帧场景直接展示完整信息。
+  const progress = totalFrames <= 1 ? 1 : localFrame / (totalFrames - 1);
+  if (trackKind === 'voice' || trackKind === 'cue') {
+    layer.elements = evaluateSubtitle({
+      clip,
+      tick,
+      layer: box,
+      view,
+      bottomOffset: subtitleOffset,
+      theme: work.theme,
+    });
+    if (!layer.elements.length) return;
+  } else if (payload.kind === 'primitive_scene') {
+    const phase = clamp(
+      (tick - clip.timing.range.startTick) /
+        (clip.timing.range.endTick - clip.timing.range.startTick),
+    );
+    layer.elements = evaluatePrimitives({
+      objects: payload.objects,
+      actions: payload.actions,
+      tick,
+      phase,
+      progress,
+      layer: box,
+      viewport: view,
+      theme: work.theme,
+      subtitleReserveRatio,
+      pack: { registry: scenePacks, frame: localFrame },
+    });
+  } else if (payload.kind === 'media') {
+    const media = evaluateMedia({ work, clip, tick, box, transform });
+    if (!media) return;
+    layer.media = media;
+  } else if (payload.kind === 'custom_scene') {
+    const runtime = payload.runtime ?? 'svg';
+    const timeSec =
+      work.fps.numerator > 0 ? (localFrame * work.fps.denominator) / work.fps.numerator : 0;
+    const timing: CustomTiming = { localFrame, totalFrames, progress, timeSec };
+    if (runtime === 'canvas2d' || runtime === 'three') {
+      populateSurfaceCustomScene(layer, payload, runtime, { input, box, timing });
+    } else {
+      populateMarkupCustomScene(layer, payload, runtime, { input, box, timing });
+    }
+  } else {
+    return;
+  }
+  layer.effects = evaluateEffects(clip, layer, tick, clicks);
+  return layer;
+}

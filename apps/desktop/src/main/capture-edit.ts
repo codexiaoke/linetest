@@ -66,7 +66,13 @@ export function insertCapture(
   const track = work.tracks.find((t) => t.kind === 'main');
   if (!track || !asset.durationTicks) throw new Error('缺少主画面轨或录制时长');
   const duration = asset.durationTicks;
-  const clip = createMediaClip(asset, title, insertAtTick, randomUUID(), randomUUID());
+  const clip = createMediaClip({
+    asset,
+    title,
+    startTick: insertAtTick,
+    id: randomUUID(),
+    takeId: randomUUID(),
+  });
   const media = clip.takes[0]?.payload;
   if (media?.kind === 'media') media.sourceRange = { startTick: 0, endTick: duration };
   if (autoCursor)

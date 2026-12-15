@@ -309,13 +309,13 @@ export async function ingestAsset(
     request.trackId ? t.id === request.trackId : t.kind === trackKind,
   );
   if (!track) throw new Error('找不到目标轨道');
-  const clip = createMediaClip(
-    { ...asset, durationTicks },
-    basename(file),
-    request.insertAtTick,
-    randomUUID(),
-    randomUUID(),
-  );
+  const clip = createMediaClip({
+    asset: { ...asset, durationTicks },
+    title: basename(file),
+    startTick: request.insertAtTick,
+    id: randomUUID(),
+    takeId: randomUUID(),
+  });
   commands.push({ type: 'add_clip', trackId: track.id, clip });
   return baseResult;
 }

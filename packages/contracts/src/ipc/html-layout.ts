@@ -1,0 +1,48 @@
+import { z } from 'zod';
+import { IdSchema } from '../shared/fields.js';
+import { FrameIndexSchema } from '../shared/time.js';
+
+/** 工作台按当前投影片段请求界面坐标，使用当前画幅的 1080p 视口。 */
+export const HtmlLayoutQuerySchema = z.strictObject({
+  clipId: IdSchema,
+  takeId: IdSchema,
+  frameIndex: FrameIndexSchema,
+});
+
+/** 预加载桥在写入渲染缓存前核对本帧摘要。主进程只接收候选和帧号，自行计算摘要。 */
+export const HtmlLayoutRequestSchema = HtmlLayoutQuerySchema.extend({ digest: z.hash('sha256') });
+export type HtmlLayoutRequest = z.infer<typeof HtmlLayoutRequestSchema>;
+
+const layoutRect = z.strictObject({
+  x: z.number(),
+  y: z.number(),
+  width: z.number().nonnegative(),
+  height: z.number().nonnegative(),
+});
+
+/** 离屏测得的镜头变换前 CSS 像素。只返回坐标、容器关系和排版信号，不传 DOM 或界面文本。 */
+export const HtmlLayoutSchema = z.strictObject({
+  nodes: z.array(
+    layoutRect.extend({
+      id: IdSchema,
+      ancestors: z.array(IdSchema),
+      clips: z.array(layoutRect.extend({ scrollId: IdSchema.optional() })),
+      scaleY: z.number().positive(),
+      clientHeight: z.number().nonnegative(),
+      scrollHeight: z.number().nonnegative(),
+      clientTop: z.number(),
+      singleChild: z.boolean(),
+      coveredBy: IdSchema.optional(),
+      coveredAfterScroll: IdSchema.optional(),
+    }),
+  ),
+  overflow: z.array(IdSchema),
+});
+export type HtmlLayout = z.infer<typeof HtmlLayoutSchema>;
+
+/** 净化界面与滚动目标的 SHA-256，用于识别已过期的预览响应。 */
+export const HtmlLayoutResponseSchema = z.strictObject({
+  digest: z.hash('sha256'),
+  layout: HtmlLayoutSchema,
+});
+export type HtmlLayoutResponse = z.infer<typeof HtmlLayoutResponseSchema>;

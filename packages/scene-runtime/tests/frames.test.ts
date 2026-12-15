@@ -28,6 +28,40 @@ const clicks = {
     { tick: 110000, x: 0.9, y: 0.8 },
   ],
 };
+function assertPreparedScene(prepared: Awaited<ReturnType<typeof prepareWorkScenes>>) {
+  const scene = prepared.clips.find((c) => c.id === 'first');
+  if (scene?.payload.kind !== 'primitive_scene') throw Error('缺少主镜头');
+  const code = scene.payload.objects.find((o) => o.kind === 'code_stepper');
+  const graph = scene.payload.objects.find((o) => o.kind === 'diagram_graph');
+  expect(code?.keyedSteps[1]?.pairs.length).toBeGreaterThan(0);
+  expect(graph?.graph.edges[0]?.points.length).toBeGreaterThan(1);
+  expect(scene.effects[1]?.paths[0]).toMatch(/^M/);
+}
+
+function assertEvaluatedFrame48(frame: ReturnType<typeof evalFrame>) {
+  expect(frame.layers.map((l) => l.clipId)).toEqual(['first', 'next', 'voice']);
+  const [from, to, voice] = frame.layers;
+  if (!from || !to || !voice) throw Error('缺少预期图层');
+  const byId = new Map(from.elements.map((e) => [e.id, e]));
+  const codeEl = byId.get('code');
+  expect(codeEl?.morph?.stageBox).toEqual(to.elements[0]?.morph?.stageBox);
+  expect(codeEl?.morph?.stageBox.width).toBeGreaterThan(0);
+  expect(
+    codeEl?.parts.some((part) => part.kind === 'text' && part.opacity > 0 && part.opacity < 1),
+  ).toBe(true);
+  expect(byId.get('terminal')?.parts).toContainEqual(
+    expect.objectContaining({ text: 'ready', opacity: 1 }),
+  );
+  expect(byId.get('card')?.parts).toContainEqual(expect.objectContaining({ text: '10' }));
+  expect(byId.get('queue')?.parts).toContainEqual(expect.objectContaining({ text: '乙' }));
+  expect(new Set(from.elements.flatMap((e) => e.actions.map((a) => a.kind))).size).toBe(8);
+  expect(from.effects.map((e) => e.kind)).toEqual(['zoom', 'annotation', 'cursor']);
+  expect(voice.elements[0]?.parts).toContainEqual(
+    expect.objectContaining({ text: '继续', ink: 'accent' }),
+  );
+  expect(renderFrameToHtml(frame)).toContain('，');
+}
+
 describe('公共成片入口', () => {
   it('两次抽取第 48 帧以及 JSON 缓存回放得到完全相同的结构与 HTML', async () => {
     const w = compositeWork(),
@@ -57,39 +91,16 @@ describe('公共成片入口', () => {
   });
 
   it('固化配对、节点与标注；动作、旁白及两个转场对象均进入实际画面', async () => {
-    const w = compositeWork(),
-      p = await prepareWorkScenes(w, timelineFor(w));
-    const scene = p.clips.find((c) => c.id === 'first');
-    if (scene?.payload.kind !== 'primitive_scene') throw Error('缺少主镜头');
-    const code = scene.payload.objects.find((o) => o.kind === 'code_stepper');
-    expect(code?.keyedSteps[1]?.pairs.length).toBeGreaterThan(0);
-    const graph = scene.payload.objects.find((o) => o.kind === 'diagram_graph');
-    expect(graph?.graph.edges[0]?.points.length).toBeGreaterThan(1);
-    expect(scene.effects[1]?.paths[0]).toMatch(/^M/);
+    const w = compositeWork();
+    const p = await prepareWorkScenes(w, timelineFor(w));
+    assertPreparedScene(p);
     const frame = evalFrame(p, 48, wide, clicks);
-    expect(frame.layers.map((l) => l.clipId)).toEqual(['first', 'next', 'voice']);
-    const [from, to, voice] = frame.layers;
-    const element = (id: string) => from?.elements.find((e) => e.id === id);
-    expect(element('code')?.morph?.stageBox).toEqual(to?.elements[0]?.morph?.stageBox);
-    expect(element('code')?.morph?.stageBox.width).toBeGreaterThan(0);
-    expect(
-      element('code')?.parts.some((p) => p.kind === 'text' && p.opacity > 0 && p.opacity < 1),
-    ).toBe(true);
-    expect(element('terminal')?.parts).toContainEqual(
-      expect.objectContaining({ text: 'ready', opacity: 1 }),
-    );
-    expect(element('card')?.parts).toContainEqual(expect.objectContaining({ text: '10' }));
-    expect(element('queue')?.parts).toContainEqual(expect.objectContaining({ text: '乙' }));
-    expect(new Set(from?.elements.flatMap((e) => e.actions.map((a) => a.kind))).size).toBe(8);
-    expect(from?.effects.map((e) => e.kind)).toEqual(['zoom', 'annotation', 'cursor']);
-    expect(voice?.elements[0]?.parts).toContainEqual(
-      expect.objectContaining({ text: '继续', ink: 'accent' }),
-    );
-    expect(renderFrameToHtml(frame)).toContain('，');
+    assertEvaluatedFrame48(frame);
     const before = evalFrame(p, 9, wide);
-    expect(
-      before.layers[0]?.elements.find((e) => e.id === 'matrix')?.actions.map((a) => a.kind),
-    ).not.toContain('highlight');
+    const matrixActions = before.layers[0]?.elements
+      .find((e) => e.id === 'matrix')
+      ?.actions.map((a) => a.kind);
+    expect(matrixActions).not.toContain('highlight');
     const overlaps = inspectFrameLayout(frame)
       .filter((i) => i.kind === 'overlap')
       .map((i) => i.elementIds);

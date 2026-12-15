@@ -17,6 +17,34 @@ import { createToolContext, directorAssetPath, type ToolContext } from './tool-c
 import { proposeMediaPlacement } from './media-placement.js';
 
 /** 经插件拉取或生成媒体，统一归档登记后按需生成入轨修改卡。 */
+function buildPlacedClip(options: {
+  asset: Parameters<typeof createMediaClip>[0]['asset'];
+  title: string;
+  startTick: number;
+  takeId: string;
+  durationTicks?: number | undefined;
+  takeLabel?: string | undefined;
+}) {
+  const rawClip = createMediaClip({
+    asset: options.asset,
+    title: options.title,
+    startTick: options.startTick,
+    id: randomUUID(),
+    takeId: options.takeId,
+  });
+  if (options.durationTicks === undefined && !options.takeLabel) return rawClip;
+  return ClipSchema.parse({
+    ...rawClip,
+    range:
+      options.durationTicks !== undefined
+        ? { startTick: options.startTick, endTick: options.startTick + options.durationTicks }
+        : rawClip.range,
+    takes: rawClip.takes.map((item, idx) =>
+      idx === 0 && options.takeLabel ? { ...item, label: options.takeLabel } : item,
+    ),
+  });
+}
+
 export async function importOrGenerateMediaTool(
   ctx: ToolContext,
   parsed: VideoToolInput<'add_media'>,
@@ -136,7 +164,13 @@ export async function importOrGenerateMediaTool(
           throw new Error('画面素材需要目标画面片段');
         const takeId = parsed.takeId ?? randomUUID();
         const label = parsed.takeLabel ?? parsed.clipTitle ?? defaultTitle;
-        const takeDraft = createMediaClip(ingested.asset, label, 0, randomUUID(), takeId).takes[0];
+        const takeDraft = createMediaClip({
+          asset: ingested.asset,
+          title: label,
+          startTick: 0,
+          id: randomUUID(),
+          takeId,
+        }).takes[0];
         if (!takeDraft) throw new Error('无法构建素材候选');
         commands.push(
           { type: 'add_take', clipId: parsed.clipId, take: takeDraft },
@@ -171,20 +205,14 @@ export async function importOrGenerateMediaTool(
             : 0);
         const title = parsed.clipTitle ?? defaultTitle;
         const takeId = parsed.takeId ?? randomUUID();
-        const rawClip = createMediaClip(ingested.asset, title, startTick, randomUUID(), takeId);
-        const clip =
-          parsed.durationTicks !== undefined || parsed.takeLabel
-            ? ClipSchema.parse({
-                ...rawClip,
-                range:
-                  parsed.durationTicks !== undefined
-                    ? { startTick, endTick: startTick + parsed.durationTicks }
-                    : rawClip.range,
-                takes: rawClip.takes.map((item, idx) =>
-                  idx === 0 && parsed.takeLabel ? { ...item, label: parsed.takeLabel } : item,
-                ),
-              })
-            : rawClip;
+        const clip = buildPlacedClip({
+          asset: ingested.asset,
+          title,
+          startTick,
+          takeId,
+          durationTicks: parsed.durationTicks,
+          takeLabel: parsed.takeLabel,
+        });
         if (!isGenerate && parsed.autoZoom === false) disabledZooms.add(clip.id);
         if (targetTrack) {
           commands.push({ type: 'add_clip', trackId: targetTrack.id, clip });

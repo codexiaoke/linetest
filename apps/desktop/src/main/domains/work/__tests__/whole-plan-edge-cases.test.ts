@@ -321,7 +321,8 @@ it('待审期间音色配置变更，旧配音不能采用，本地配置恢复�
       const profile = {
         id: 'voice',
         name: '测试',
-        driver: 'system_say',
+        driver: 'mcp_speech',
+        extra: { command: 'fixture' },
         enabled: true,
         voice: 'test',
       };
@@ -345,7 +346,7 @@ it('待审期间音色配置变更，旧配音不能采用，本地配置恢复�
       await host.dispatch({ type: 'save_speech_profile', profile: { ...profile, voice: 'other' } });
       await review(result.card);
     },
-    { speechGateway: { saySynthesizer: async () => tone() } },
+    { speechGateway: { mcpSynthesizer: async () => ({ wav: tone() }) } },
   );
 });
 

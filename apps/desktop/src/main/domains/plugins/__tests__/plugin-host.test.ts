@@ -56,7 +56,7 @@ it('PluginHost 实例化语音与素材库插件，密钥严禁进入快照摘�
   writeFileSync(join(library, 'notes.txt'), 'ignored');
 
   const wavBytes = tone();
-  const fakeFetch = vi.fn(async (input: string | URL | Request) => {
+  const fakeFetch = vi.fn<typeof fetch>(async (input) => {
     const url = String(input);
     if (url.endsWith('/audio/speech')) {
       return new Response(Buffer.from(wavBytes), { status: 200 });
@@ -73,7 +73,7 @@ it('PluginHost 实例化语音与素材库插件，密钥严禁进入快照摘�
       );
     }
     return new Response('not found', { status: 404 });
-  }) as unknown as typeof fetch;
+  });
 
   const host = new PluginHost(
     {
@@ -415,18 +415,18 @@ it('经桌面请求 configure_plugin 持久化 ASR 语音插件配置，密钥�
   const workDir = join(root, 'work');
   const config = new AppConfigStore(join(root, 'cfg'));
   const wavBytes = tone();
-  const pluginFetch = vi.fn(async (input: string | URL | Request) => {
+  const pluginFetch = vi.fn<typeof fetch>(async (input) => {
     if (String(input).endsWith('/audio/transcriptions')) {
       return Response.json({ words: [{ word: '你好', start: 0, end: 0.4 }] });
     }
     return new Response(Buffer.from(wavBytes), { status: 200 });
-  }) as unknown as typeof fetch;
-  const saySynthesizer = vi.fn(async () => wavBytes);
+  });
+  const mcpSynthesizer = vi.fn(async () => ({ wav: wavBytes }));
 
   const host = new WorkbenchHostController({
     config,
     pluginFetch,
-    speechGateway: { saySynthesizer },
+    speechGateway: { mcpSynthesizer },
   });
   try {
     await host.dispatch({
@@ -460,9 +460,23 @@ it('经桌面请求 configure_plugin 持久化 ASR 语音插件配置，密钥�
       trackId: 'voice',
       clip: voiceClip('v1', '你好。'),
     });
-    // 未配置语音配置档时配音回退系统朗读，不再误走 plugins.openai_speech。
+    // 转写插件不能代替配音配置，也不能接收到待合成的文本。
+    await expect(
+      acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] }),
+    ).rejects.toThrow('尚未配置配音服务');
+    expect(mcpSynthesizer).not.toHaveBeenCalled();
+    expect(pluginFetch).not.toHaveBeenCalled();
+    await host.dispatch({
+      type: 'save_speech_profile',
+      profile: {
+        id: 'local',
+        name: '本地配音',
+        driver: 'mcp_speech',
+        extra: { command: 'fixture' },
+      },
+    });
     await acceptEdit(host, 'propose_narration', { mode: 'synthesize', clipIds: ['v1'] });
-    expect(saySynthesizer).toHaveBeenCalledTimes(1);
+    expect(mcpSynthesizer).toHaveBeenCalledTimes(1);
     expect(pluginFetch).not.toHaveBeenCalled();
 
     // 而口播词级对齐仍由 openai_speech 插件正常驱动。

@@ -27,12 +27,6 @@ export interface SpeechGatewayDependencies {
     config: McpSpeechConfig,
     signal?: AbortSignal,
   ) => Promise<SpeechSynthesisResult>;
-  saySynthesizer?: (
-    text: string,
-    voice?: string,
-    speed?: number,
-    signal?: AbortSignal,
-  ) => Promise<Uint8Array>;
 }
 
 /** 只携带宿主生成的说明与分类，禁止附带原始异常、响应内容或请求地址。 */

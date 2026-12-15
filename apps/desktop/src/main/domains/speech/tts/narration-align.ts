@@ -21,16 +21,10 @@ import {
   applyPronunciation,
   prepareReadingText,
   redactSecretText,
-  resolveSystemVoice,
+  SpeechGatewayError,
   synthesizeWithSpeechGateway,
 } from './speech-gateway.js';
 
-const DEFAULT_PROFILE: SpeechProfile = {
-  id: 'system-say',
-  name: '系统配音',
-  driver: 'system_say',
-  enabled: true,
-};
 const SENTENCES = new Intl.Segmenter('zh', { granularity: 'sentence' });
 const WORD_SEGMENTS = new Intl.Segmenter('zh', { granularity: 'word' });
 
@@ -42,7 +36,7 @@ function cacheKey(
   profile?: SpeechProfile,
   speed?: number,
 ) {
-  // 旧系统及插件缓存继续命中。配置指纹只用于文件名，缓存文件不存凭据。
+  // 注入合成器沿用历史缓存键。配置指纹只用于文件名，缓存文件不存凭据。
   if (profile?.driver === 'mcp_speech')
     return sha256(JSON.stringify([text, voice, undefined, { ...profile, speed: undefined }]));
   return profile || speed !== undefined
@@ -210,21 +204,26 @@ async function runInjectedSynthesizer(
   }
 }
 
-async function createSentenceSynthesizer(
+function createSentenceSynthesizer(
   options: GenerateNarrationOptions,
   injected: NarrationSynthesizer | undefined,
 ) {
   const { profile, speed } = options;
-  const requested = options.voice ?? profile?.voice;
-  const useSystemSay =
-    !injected && !options.gateway?.saySynthesizer && (!profile || profile.driver === 'system_say');
-  const voice = useSystemSay ? await resolveSystemVoice(requested) : requested;
+  const voice = options.voice ?? profile?.voice;
+  if (injected) {
+    const synthesize = (text: string, callSignal?: AbortSignal) =>
+      runInjectedSynthesizer(injected, { text, voice, profile, callSignal });
+    return { voice, synthesize };
+  }
+  // 即使存在历史句缓存，也不能让缺少服务的合成请求悄悄成功。
+  if (!profile) {
+    throw new SpeechGatewayError('尚未配置配音服务，请先在「设置 → 配音」配置真实配音服务。');
+  }
   const synthesize = (text: string, callSignal?: AbortSignal) => {
-    if (injected) return runInjectedSynthesizer(injected, { text, voice, profile, callSignal });
     return synthesizeWithSpeechGateway(
       {
         text,
-        profile: profile ?? DEFAULT_PROFILE,
+        profile,
         ...(voice === undefined ? {} : { voice }),
         ...(speed === undefined ? {} : { speed }),
         ...(callSignal ? { signal: callSignal } : {}),
@@ -290,8 +289,8 @@ export async function assembleNarration(input: AssembleNarrationInput) {
   if (!display) throw new Error('旁白文本为空');
   if (profile && !profile.enabled) throw new Error('语音配置已停用');
 
-  const { voice, synthesize } = await createSentenceSynthesizer(options, injected);
   if (signal?.aborted) throw signalAbortError(signal);
+  const { voice, synthesize } = createSentenceSynthesizer(options, injected);
   mkdirSync(workPath(directory, '.linetest/tts-cache'), { recursive: true });
   const parts: AssembledPart[] = [];
   for (const sentence of SENTENCES.segment(display)) {

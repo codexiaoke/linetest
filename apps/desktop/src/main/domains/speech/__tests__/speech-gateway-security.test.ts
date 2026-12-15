@@ -134,7 +134,9 @@ it('语音摘要通过严格验证，剥离凭据、请求参数以及 URL 查�
   expect(summarizeSpeechProfile(profile('azure_speech', { apiKey: 'secret-key' })).configured).toBe(
     false,
   );
-  expect(summarizeSpeechProfile(profile('system_say'))).toMatchObject({
+  expect(
+    summarizeSpeechProfile(profile('custom_http', { baseUrl: 'https://speech.test' })),
+  ).toMatchObject({
     configured: true,
     hasSecret: false,
     supportsTimestamps: false,
@@ -231,7 +233,6 @@ it.each([
   'fish_audio',
   'google_tts',
   'mcp_speech',
-  'system_say',
   'custom_http',
 ] as const)('%s 清除合法的 RIFF 元数据块及容器外的附加字节', async (driver) => {
   const riff = Buffer.concat([wav, Buffer.from('JUNK\x03\0\0\0raw\0')]);
@@ -261,7 +262,6 @@ it.each([
     {
       fetch: mockFetch(response()),
       mcpSynthesizer: async () => ({ wav: dirty }),
-      saySynthesizer: async () => dirty,
     },
   );
   expect(Buffer.from(output.wav)).toEqual(wav);
@@ -274,8 +274,8 @@ it.each(['tail', 'JUNK\x03\0\0\0raw', 'JUNK\x08\0\0\0raw\0'])(
     corrupt.writeUInt32LE(corrupt.length - 8, 4);
     await expect(
       synthesizeWithSpeechGateway(
-        { text: '朗读', profile: profile('system_say') },
-        { saySynthesizer: async () => corrupt },
+        { text: '朗读', profile: profile('mcp_speech', { extra: { command: 'fixture' } }) },
+        { mcpSynthesizer: async () => ({ wav: corrupt }) },
       ),
     ).rejects.toThrow('有效的 16 位 PCM WAV');
   },

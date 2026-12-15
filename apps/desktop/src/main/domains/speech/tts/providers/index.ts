@@ -9,10 +9,9 @@ import { googleTtsProvider } from './google-tts.js';
 import { mcpSpeechProvider } from './mcp-speech.js';
 import { minimaxProvider } from './minimax.js';
 import { openAiCompatProvider } from './openai-compat.js';
-import { systemSayProvider } from './system-say.js';
 import type { SpeechProvider } from './types.js';
 
-/** 11 种内置配音驱动声明式注册表，供网关合成、端点归属及摘要校验共用。 */
+/** 内置配音驱动注册表，供网关合成、端点归属及摘要校验共用。 */
 export const SPEECH_PROVIDERS: Readonly<Record<SpeechDriverKind, SpeechProvider>> = {
   openai_compat: openAiCompatProvider,
   doubao_tts: doubaoProvider,
@@ -23,7 +22,6 @@ export const SPEECH_PROVIDERS: Readonly<Record<SpeechDriverKind, SpeechProvider>
   fish_audio: fishAudioProvider,
   google_tts: googleTtsProvider,
   mcp_speech: mcpSpeechProvider,
-  system_say: systemSayProvider,
   custom_http: customHttpProvider,
 };
 

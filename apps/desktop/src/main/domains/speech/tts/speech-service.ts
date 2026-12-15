@@ -1,6 +1,7 @@
 import {
   IdSchema,
   SpeechProfileSchema,
+  UNCONFIGURED_SPEECH_ENGINE,
   type AppConfig,
   type SpeechProfile,
   type SpeechProfileSummary,
@@ -219,7 +220,7 @@ export class SpeechService {
       ...this.options.speechGateway,
     };
   }
-  /** 配音调用链统一只走语音配置档，未设默认档时回退系统朗读；不再读取插件层旧配音入口。 */
+  /** 未指定配置档时只使用默认档或显式注入的合成器，缺失配置由合成入口统一报错。 */
   narrationOptions(
     {
       profileId,
@@ -285,11 +286,7 @@ export class SpeechService {
         : { ...summarizeSpeechProfile(profile), name: '本机语音配置' };
       return { provider: driver, label: name, configured };
     }
-    return {
-      provider: 'system',
-      label: process.platform === 'darwin' ? 'macOS 系统语音' : '未配置外部配音服务',
-      configured: process.platform === 'darwin',
-    };
+    return UNCONFIGURED_SPEECH_ENGINE;
   }
   /** 向智能体公开的配置档列表：严格跨档脱敏，只列出可安全公开的配置档。 */
   acpProfiles(): { profiles: SpeechProfileSummary[]; activeProfileId: string | null } {

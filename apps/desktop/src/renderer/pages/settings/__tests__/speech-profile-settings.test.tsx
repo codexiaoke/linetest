@@ -53,24 +53,29 @@ function renderSettings(snapshot: WorkbenchSnapshot) {
   );
 }
 
-it('空态配音页提供一键启用系统免费朗读与配置云端配音入口，不暴露底层文件名', () => {
+it('空态配音页提供本地克隆语音与云端配音入口，不暴露底层文件名', () => {
   const html = renderSettings(fixture('empty'));
-  for (const expected of ['配音', '还没有配置配音', '一键启用系统免费朗读', '配置云端配音'])
+  for (const expected of ['配音', '还没有配置配音', '配置本地克隆语音', '配置云端配音'])
     expect(html).toContain(expected);
   expect(html).not.toContain('config.json');
 });
 
-it('配音弹窗以卡片覆盖全部 11 项服务并提供推荐音色点选', () => {
+it('配音弹窗以卡片覆盖全部服务并提供推荐音色点选', () => {
   const allDrivers = [...RECOMMENDED_DRIVERS, ...DEVELOPER_DRIVERS];
   expect(new Set(allDrivers)).toEqual(new Set(SpeechDriverKindSchema.options));
   const html = renderToStaticMarkup(<SpeechProfileForm send={send} close={close} />);
   for (const id of SpeechDriverKindSchema.options) {
     expect(html).toContain(SPEECH_DRIVERS[id].label);
   }
-  expect(html).toContain('推荐音色');
-  expect(html).toContain('Tingting');
+  const presets = renderToStaticMarkup(
+    <SpeechProfileForm initialDriver="openai_compat" send={send} close={close} />,
+  );
+  expect(presets).toContain('推荐音色');
+  expect(presets).toContain('Alloy');
   expect(html).toContain('role="slider"');
-  expect(html).not.toContain('type="password"');
+  expect(html).toMatch(
+    /<input(?=[^>]*name="accessToken")(?=[^>]*type="password")(?![^>]*value=)[^>]*>/,
+  );
 });
 
 it('已有配置只展示公开摘要，密码框留空且可选参数收入折叠区', () => {
@@ -314,46 +319,38 @@ it.each([
   expect(profile.responseAudioPath).toBeUndefined();
 });
 
-it('Windows 上系统免费朗读（macOS say）入口与表单项均按仅 macOS 可用降级禁用', () => {
-  vi.stubGlobal('navigator', {
-    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
-    platform: 'Win32',
-  });
-  try {
-    const emptyHtml = renderSettings(fixture('empty'));
-    expect(emptyHtml).toContain('系统免费朗读（仅 macOS 可用）');
-    expect(emptyHtml).toContain('配置云端配音');
-    expect(emptyHtml).not.toContain('一键启用系统免费朗读');
-
-    const formHtml = renderToStaticMarkup(<SpeechProfileForm send={send} close={close} />);
-    expect(formHtml).toMatch(
-      /<button(?=[^>]*role="radio")(?=[^>]*disabled="")[^>]*><strong>系统免费朗读<\/strong><small>仅 macOS 可用<\/small><\/button>/,
-    );
-    // 默认不再选中 system_say，改为默认云端驱动（豆包语音）。
-    expect(formHtml).toContain('value="豆包语音"');
-
-    const sayProfile = SpeechProfileSummarySchema.parse({
-      id: 'say-1',
-      driver: 'system_say',
-      name: '系统免费朗读',
-      voice: 'Tingting',
-      enabled: true,
-      configured: false,
-      hasSecret: false,
-      supportsTimestamps: false,
-    });
-    const listHtml = renderSettings({
-      ...fixture('empty'),
-      speechProfiles: [sayProfile],
-      activeSpeechProfileId: null,
-    });
-    expect(listHtml).toContain('仅 macOS 可用');
-    expect(listHtml).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>试听<\/button>/);
-    expect(listHtml).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>设为默认<\/button>/);
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
+it.each(['MacIntel', 'Win32'])(
+  '%s 默认选中豆包，未配置本地命令时不能试听或设为默认',
+  (platform) => {
+    vi.stubGlobal('navigator', { platform });
+    try {
+      const form = renderToStaticMarkup(<SpeechProfileForm send={send} close={close} />);
+      expect(form).toMatch(
+        /<button(?=[^>]*role="radio")(?=[^>]*aria-checked="true")[^>]*><strong>豆包语音<\/strong>/,
+      );
+      expect(form).toContain('value="豆包语音"');
+      const local = SpeechProfileSummarySchema.parse({
+        id: 'local',
+        driver: 'mcp_speech',
+        name: '本地克隆语音',
+        enabled: true,
+        configured: false,
+        hasSecret: false,
+        supportsTimestamps: true,
+      });
+      const listHtml = renderSettings({
+        ...fixture('empty'),
+        speechProfiles: [local],
+        activeSpeechProfileId: null,
+      });
+      expect(listHtml).toContain('待配置命令');
+      expect(listHtml).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>试听<\/button>/);
+      expect(listHtml).toMatch(/<button(?=[^>]*\bdisabled="")[^>]*>设为默认<\/button>/);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
 
 it('MiniMax 新档国内、旧档海外，自定义地址优先，其他服务不出现站点选项', () => {
   const previous = SpeechProfileSummarySchema.parse({ ...profiles[0], driver: 'minimax_tts' });

@@ -248,6 +248,15 @@ it('三张卡只有相邻依赖，拒绝第一张时逐级点名。跨轨引用�
 it('方案作用于配音目标与词锚，接受前仅投影可读，拒绝后不再授权暂存配音', async () => {
   await withMediaWork(
     async (host) => {
+      await host.dispatch({
+        type: 'save_speech_profile',
+        profile: {
+          id: 'local',
+          name: '本地配音',
+          driver: 'mcp_speech',
+          extra: { command: 'fixture' },
+        },
+      });
       const { edit, review } = harness(host);
       const first = await edit(add);
       const result = await callDirector(host, 'propose_narration', {
@@ -272,7 +281,7 @@ it('方案作用于配音目标与词锚，接受前仅投影可读，拒绝后�
       expect(() => preview.resolvePreviewAudio(asset.id)).toThrow();
       expect(currentWork(host).assets).toEqual([]);
     },
-    { speechGateway: { saySynthesizer: async () => tone() } },
+    { speechGateway: { mcpSynthesizer: async () => ({ wav: tone() }) } },
   );
 });
 

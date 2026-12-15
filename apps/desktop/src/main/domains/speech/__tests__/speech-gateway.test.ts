@@ -345,15 +345,15 @@ it.each([
   expectPcm(result.wav);
 });
 
-it('本地 MCP 读取独立配置并传出原生词时间，系统 say 支持声线、倍速和取消信号', async () => {
+it('本地 MCP 读取独立配置、声线和取消信号，传出原生词时间与 PCM 音频', async () => {
   const signal = new AbortController().signal;
   const words = [{ id: 'mcp-0', text: '本机', startTick: 0, endTick: 1 }];
   const mcpSynthesizer = vi.fn().mockResolvedValue({ wav, words });
-  const saySynthesizer = vi.fn().mockResolvedValue(wav);
   const fetch = mockFetch();
   const local = await synthesizeWithSpeechGateway(
     {
       profile: profile('mcp_speech', {
+        voice: 'local-voice',
         extra: {
           command: './mock-mcp',
           args: '--some "two words"',
@@ -372,6 +372,7 @@ it('本地 MCP 读取独立配置并传出原生词时间，系统 say 支持声
     '本机',
     {
       command: './mock-mcp',
+      voice: 'local-voice',
       args: ['--some', 'two words'],
       toolName: 'mockTool',
       processing: 'clarity',
@@ -381,12 +382,7 @@ it('本地 MCP 读取独立配置并传出原生词时间，系统 say 支持声
     signal,
   );
   expect(local.words).toEqual(words);
-  const offline = await synthesizeWithSpeechGateway(
-    { profile: profile('system_say', { voice: 'Tingting' }), text: '本机', speed: 1.2, signal },
-    { saySynthesizer, fetch },
-  );
-  expect(saySynthesizer).toHaveBeenCalledWith('本机', 'Tingting', 1.2, signal);
-  expectPcm(offline.wav);
+  expectPcm(local.wav);
   expect(fetch).not.toHaveBeenCalled();
 });
 

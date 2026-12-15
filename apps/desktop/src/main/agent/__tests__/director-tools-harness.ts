@@ -167,7 +167,7 @@ export async function openWork(
       SpeechProfileSchema.parse({
         id: 'private-key-123-profile',
         name: '隐藏配置',
-        driver: 'system_say',
+        driver: 'doubao_tts',
         accessToken: 'private-other-token',
       }),
     ],

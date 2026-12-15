@@ -1,5 +1,4 @@
 import { speechFailureMessage, type SpeechProfileSummary } from '@linetest/contracts';
-import { isMacPlatform } from '../../shared/model';
 import { Badge, Button } from '../../shared/ui';
 import { SPEECH_DRIVERS } from './speech-profile-fields';
 import type { useSpeechProfilePreview } from './speech/useSpeechProfilePreview';
@@ -28,19 +27,16 @@ function profileSubtitle(profile: SpeechProfileSummary): string {
 function ProfileStatusBadges({
   profile,
   isDefault,
-  macOnlyUnavailable,
 }: {
   profile: SpeechProfileSummary;
   isDefault: boolean;
-  macOnlyUnavailable: boolean;
 }) {
-  const needsSetup = !macOnlyUnavailable && profile.enabled && !profile.configured;
+  const needsSetup = profile.enabled && !profile.configured;
   return (
     <div className={s.cardHead}>
       <strong>{profile.name}</strong>
       {isDefault && <Badge tone="accent">默认</Badge>}
       {!profile.enabled && <Badge>已停用</Badge>}
-      {macOnlyUnavailable && <Badge tone="warning">仅 macOS 可用</Badge>}
       {needsSetup && <Badge tone="warning">{profileSetupHint(profile.driver)}</Badge>}
     </div>
   );
@@ -92,18 +88,13 @@ export function SpeechProfileCard({
 }) {
   const state = preview.state?.profileId === profile.id ? preview.state : undefined;
   const playing = state?.status === 'loading' || state?.status === 'playing';
-  const macOnlyUnavailable = profile.driver === 'system_say' && !isMacPlatform();
-  const unusable = busy || macOnlyUnavailable || !profile.enabled || !profile.configured;
+  const unusable = busy || !profile.enabled || !profile.configured;
 
   return (
     <article className={s.card}>
       <div className={f.profileRow}>
         <div className={f.profileInfo}>
-          <ProfileStatusBadges
-            profile={profile}
-            isDefault={isDefault}
-            macOnlyUnavailable={macOnlyUnavailable}
-          />
+          <ProfileStatusBadges profile={profile} isDefault={isDefault} />
           <p className={s.cardDesc}>{profileSubtitle(profile)}</p>
         </div>
         <div className={f.profileActions}>

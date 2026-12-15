@@ -19,6 +19,10 @@ import {
   SpeechRecognitionSummarySchema,
 } from '../media/recognition.js';
 import { SpeechProfileSummarySchema } from '../media/speech.js';
+import {
+  createIdlePreflightState,
+  EnvironmentPreflightStateSchema,
+} from '../preflight/environment-preflight.js';
 import { IdSchema } from '../shared/fields.js';
 import { freezeTree } from '../shared/readonly-tree.js';
 import { TickSchema } from '../shared/time.js';
@@ -54,6 +58,8 @@ export type BackgroundWorkSummary = z.infer<typeof BackgroundWorkSummarySchema>;
 export const WorkbenchSnapshotSchema = z
   .strictObject({
     appVersion: z.string().min(1).default('0.1.0'),
+    preflight: EnvironmentPreflightStateSchema.default(createIdlePreflightState),
+    onboardingCompleted: z.boolean().default(false),
     desktopPrefs: DesktopPrefsSchema.default(DEFAULT_DESKTOP_PREFS),
     updateState: AppUpdateStateSchema.default({ status: 'idle' }),
     skillsState: DirectorSkillsStateSchema.default(() =>

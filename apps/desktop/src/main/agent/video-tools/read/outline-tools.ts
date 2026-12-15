@@ -9,6 +9,7 @@ import type {
 } from '@linetest/contracts';
 import {
   AssetInventory,
+  UNCONFIGURED_SPEECH_ENGINE,
   VideoToolSchemas,
   clipVariableReferences,
   formatShortCardId,
@@ -173,14 +174,6 @@ function summarizeInventoryAsset(ctx: ToolContext, asset: AssetRecord) {
   };
 }
 
-function defaultSpeechEngine() {
-  return {
-    provider: 'system',
-    label: process.platform === 'darwin' ? 'macOS 系统语音' : '未配置外部配音服务',
-    configured: process.platform === 'darwin',
-  };
-}
-
 function summarizeAuthorizedFolders(ctx: ToolContext) {
   const folders = ctx.services.authorizedFolders?.() ?? [];
   if (!folders.length) return {};
@@ -202,7 +195,7 @@ function assetInventory(ctx: ToolContext) {
   return AssetInventory.output.parse({
     assets: work.assets.map((asset) => summarizeInventoryAsset(ctx, asset)),
     ...summarizeAuthorizedFolders(ctx),
-    speechEngine: services.speechEngine?.() ?? defaultSpeechEngine(),
+    speechEngine: services.speechEngine?.() ?? UNCONFIGURED_SPEECH_ENGINE,
     speechProfiles: speech?.profiles ?? [],
     activeSpeechProfileId: speech?.activeProfileId ?? null,
     mediaSources: plugins?.mediaSources ?? [],

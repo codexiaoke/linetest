@@ -245,6 +245,10 @@ export const AppConfigSchema = z.strictObject({
   agentPermissionMode: AgentPermissionModeSchema.default('approval_required'),
   recentWorks: z.array(RecentWorkEntrySchema).default([]),
   recentCourses: z.array(RecentWorkEntrySchema).default([]),
+  /** 仅用户完成首次引导后记录，缺省时保留引导入口。 */
+  onboardingCompletedAt: z.iso.datetime().optional(),
+  /** 本机模型库根目录，缺省时由宿主选择默认位置。 */
+  modelsDirectory: AbsolutePathSchema.optional(),
   /** 用户指定的默认作品库根目录（绝对路径）；未设置时由宿主回退至 ~/Movies/Linetest。 */
   projectsDirectory: AbsolutePathSchema.optional(),
   /** 用户显式指定的 FFmpeg 路径，是否为纯 LGPL 构建由宿主检查。 */

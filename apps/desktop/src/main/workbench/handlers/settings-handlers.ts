@@ -96,6 +96,15 @@ export const settingsLifecycleHandlers = {
 };
 
 export const settingsAppHandlers = {
+  // 调度接入前明确报告不可用，避免把未运行的检查误报为成功。
+  run_environment_preflight: () => {
+    throw new Error('环境体检尚未接入工作台。');
+  },
+  complete_onboarding: (ctx: WorkbenchHostContext) => {
+    if (ctx.preferences.onboardingCompletedAt) return;
+    ctx.writeConfig({ ...ctx.preferences, onboardingCompletedAt: new Date().toISOString() });
+    ctx.broadcast();
+  },
   set_desktop_prefs: (ctx: WorkbenchHostContext, req: SetDesktopPrefsReq) => {
     const previous = ctx.preferences.desktopPrefs.updates;
     const next = req.desktopPrefs.updates;

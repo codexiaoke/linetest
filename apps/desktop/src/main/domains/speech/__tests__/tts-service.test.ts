@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import type { PronunciationRule, SpeechProfile } from '@linetest/contracts';
+import { SpeechGatewayError } from '../tts/speech-gateway.js';
 import { coreDomain } from '../../../infra/ports.js';
 import { SessionLog } from '../../work/storage/session-log.js';
 import { generateNarration, proposeNarration, withNarrationDrafts } from '../tts/tts-service.js';
@@ -426,10 +427,26 @@ it('MCP 合成缓存忽略配置和请求里的无效语速', async () => {
   });
 });
 
-it.runIf(process.platform === 'darwin')(
-  'macOS 系统真实配音生成含有声音的 44.1 kHz PCM',
-  async () => {
-    await withMediaWork(async (host) => {
+it('未配置配音服务时合成明确报错，不创建缓存或归档', async () => {
+  await withNarrationEditor(async (editor) => {
+    editor.command({ type: 'add_clip', trackId: 'voice', clip: voiceClip('v', '测试配音。') });
+    const result = generateNarration(editor, 'v');
+    await expect(result).rejects.toBeInstanceOf(SpeechGatewayError);
+    await expect(result).rejects.toThrow(
+      '尚未配置配音服务，请先在「设置 → 配音」配置真实配音服务。',
+    );
+    expect(existsSync(join(editor.repo.directory, '.linetest/tts-cache'))).toBe(false);
+    expect(editor.repo.work.assets).toEqual([]);
+  });
+});
+
+it('设置配音服务后经导演修改卡归档有声的 44.1 kHz PCM', async () => {
+  await withMediaWork(
+    async (host) => {
+      await host.dispatch({
+        type: 'save_speech_profile',
+        profile: { id: 'cloud', name: '云端配音', driver: 'openai_compat', apiKey: 'synthetic' },
+      });
       applyFixture(host, {
         type: 'add_clip',
         trackId: 'voice',
@@ -438,19 +455,20 @@ it.runIf(process.platform === 'darwin')(
       await acceptEdit(host, 'propose_narration', {
         mode: 'synthesize',
         clipIds: ['v'],
-        voice: 'missing-synthetic-voice',
+        voice: 'nova',
       });
       const asset = currentWork(host).assets[0];
-      if (!asset) throw Error('缺少系统配音');
+      if (!asset) throw Error('缺少归档配音');
       const { bytes } = await host.readAsset(asset.id);
       const pcm = narrationPcm(Buffer.from(bytes));
       expect(pcm.sampleRate).toBe(44100);
       expect(pcm.bits).toBe(16);
       expect(pcm.durationTicks).toBeGreaterThan(0);
       expect(pcm.samples.some((v) => v !== 0)).toBe(true);
-    });
-  },
-);
+    },
+    { speechGateway: { fetch: async () => new Response(tone(44100, 44100)) } },
+  );
+});
 
 it('级联锁拒绝后只保留句缓存，解锁可重试；缩短时保留其他候选的词及顺序', async () => {
   const synth = vi.fn(async () => tone(4000));

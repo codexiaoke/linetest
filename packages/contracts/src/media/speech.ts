@@ -13,13 +13,11 @@ export const SpeechDriverKindSchema = z.enum([
   'fish_audio',
   'google_tts',
   'mcp_speech',
-  'system_say',
   'custom_http',
 ]);
 
 /** 使用内置厂商名，避免把配置档名称、地址或服务商原文带入错误提示。 */
 export const SPEECH_DRIVER_LABELS = {
-  system_say: '系统免费朗读',
   doubao_tts: '豆包语音',
   dashscope_cosyvoice: '阿里百炼',
   minimax_tts: 'MiniMax',
@@ -31,6 +29,13 @@ export const SPEECH_DRIVER_LABELS = {
   custom_http: '自定义 HTTP 接口',
   mcp_speech: '本地克隆语音 (MCP)',
 } as const satisfies Record<SpeechDriverKind, string>;
+
+/** 缺少可用配置或宿主未接入配音时，导演不能将本机平台视为可用的配音服务。 */
+export const UNCONFIGURED_SPEECH_ENGINE = {
+  provider: 'unconfigured',
+  label: '未配置配音服务',
+  configured: false,
+} as const;
 
 /** 网关只向试听桥公开以下合成失败原因。播放失败由渲染进程单独判断。 */
 export const SpeechFailureSchema = z.strictObject({

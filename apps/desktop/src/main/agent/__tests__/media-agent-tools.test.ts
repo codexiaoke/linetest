@@ -102,6 +102,11 @@ describe('阶段 P2：拼图顶栏零遮挡与素材引入/生图闭环', () => 
       },
     })) as { inventory: ReturnType<typeof AssetInventory.output.parse> };
 
+    expect(result.inventory.speechEngine).toEqual({
+      provider: 'unconfigured',
+      label: '未配置配音服务',
+      configured: false,
+    });
     expect(result.inventory.mediaSources).toHaveLength(1);
     expect(result.inventory.mediaSources[0]?.id).toBe('pexels_stock_media');
     expect(result.inventory.generativePlugins).toHaveLength(1);

@@ -50,22 +50,6 @@ type DriverMeta = {
 };
 
 export const SPEECH_DRIVERS = {
-  system_say: {
-    label: SPEECH_DRIVER_LABELS.system_say,
-    tag: '免费 · 免配置',
-    group: 'recommended',
-    defaultName: '系统免费朗读',
-    defaultVoice: 'Tingting',
-    voicePlaceholder: '例如 Tingting',
-    voicePresets: [
-      { id: 'Tingting', label: 'Tingting（普通话女声）' },
-      { id: 'Meijia', label: 'Meijia（台湾女声）' },
-      { id: 'Sinji', label: 'Sinji（粤语）' },
-      { id: 'Samantha', label: 'Samantha（英文）' },
-    ],
-    primaryFields: [],
-    optionalFields: [],
-  },
   doubao_tts: {
     label: SPEECH_DRIVER_LABELS.doubao_tts,
     tag: '中文自然',
@@ -196,7 +180,6 @@ export const SPEECH_DRIVERS = {
 } satisfies Record<SpeechDriverKind, DriverMeta>;
 
 export const RECOMMENDED_DRIVERS: readonly SpeechDriverKind[] = [
-  'system_say',
   'doubao_tts',
   'dashscope_cosyvoice',
   'minimax_tts',

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import type { SpeechDriverKind, SpeechProfileSummary } from '@linetest/contracts';
-import { isMacPlatform, userError, type Send } from '../../shared/model';
+import { userError, type Send } from '../../shared/model';
 import { Dialog, FieldLabel, Switch, TextField } from '../../shared/ui';
 import f from './SettingsForms.module.css';
 import {
@@ -23,16 +23,6 @@ interface SpeechProfileFormProps {
   initialDriver?: SpeechDriverKind | undefined;
   send: Send;
   close: () => void;
-}
-
-function resolveInitialDriver(
-  profile: SpeechProfileSummary | undefined,
-  initialDriver: SpeechDriverKind | undefined,
-  supportsSystemSay: boolean,
-): SpeechDriverKind {
-  if (profile) return profile.driver;
-  if (initialDriver && (supportsSystemSay || initialDriver !== 'system_say')) return initialDriver;
-  return supportsSystemSay ? 'system_say' : 'doubao_tts';
 }
 
 function defaultVoiceFor(driver: SpeechDriverKind): string {
@@ -69,12 +59,7 @@ function buildSaveRequest({
   });
 }
 
-function initialFormDefaults(
-  profile: SpeechProfileSummary | undefined,
-  initialDriver: SpeechDriverKind | undefined,
-  supportsSystemSay: boolean,
-) {
-  const driver = resolveInitialDriver(profile, initialDriver, supportsSystemSay);
+function initialFormDefaults(profile: SpeechProfileSummary | undefined, driver: SpeechDriverKind) {
   return {
     driver,
     name: profile?.name ?? SPEECH_DRIVERS[driver].defaultName,
@@ -89,8 +74,7 @@ function initialFormDefaults(
 
 /** 编辑器只从公开摘要回填，凭据仅随本次提交发送；新建时支持卡片选服务与音色快捷点选。 */
 export function SpeechProfileForm({ profile, initialDriver, send, close }: SpeechProfileFormProps) {
-  const supportsSystemSay = isMacPlatform();
-  const initial = initialFormDefaults(profile, initialDriver, supportsSystemSay);
+  const initial = initialFormDefaults(profile, profile?.driver ?? initialDriver ?? 'doubao_tts');
   const [driver, setDriver] = useState<SpeechDriverKind>(initial.driver);
   const [name, setName] = useState(initial.name);
   const [nameTouched, setNameTouched] = useState(Boolean(profile));
@@ -147,7 +131,6 @@ export function SpeechProfileForm({ profile, initialDriver, send, close }: Speec
           <SpeechDriverPicker
             editing={Boolean(profile)}
             driver={driver}
-            supportsSystemSay={supportsSystemSay}
             saving={saving}
             onSelectDriver={chooseDriver}
           />

@@ -36,13 +36,11 @@ export function SpeechProfileFormFooter({
 export function SpeechDriverPicker({
   editing,
   driver,
-  supportsSystemSay,
   saving,
   onSelectDriver,
 }: {
   editing: boolean;
   driver: SpeechDriverKind;
-  supportsSystemSay: boolean;
   saving: boolean;
   onSelectDriver: (next: SpeechDriverKind) => void;
 }) {
@@ -60,16 +58,14 @@ export function SpeechDriverPicker({
       <div className={f.driverGrid} role="radiogroup" aria-label="语音服务">
         {RECOMMENDED_DRIVERS.map((id) => {
           const item = SPEECH_DRIVERS[id];
-          const unavailable = id === 'system_say' && !supportsSystemSay;
-          const tag = unavailable ? '仅 macOS 可用' : 'tag' in item ? item.tag : undefined;
+          const tag = 'tag' in item ? item.tag : undefined;
           return (
             <button
               key={id}
               type="button"
               role="radio"
               aria-checked={driver === id}
-              disabled={saving || unavailable}
-              title={unavailable ? '系统免费朗读（macOS say）仅 macOS 可用' : undefined}
+              disabled={saving}
               className={f.driverTile}
               onClick={() => onSelectDriver(id)}
             >

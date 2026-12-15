@@ -2,7 +2,6 @@ import { speechFailureMessage, type SpeechProfile } from '@linetest/contracts';
 import { cleanNarrationWav } from '../../../infra/media/wav.js';
 import { boundedHttp } from './providers/http-client.js';
 import { getSpeechProvider } from './providers/index.js';
-import { resolveSystemVoice } from './providers/system-say.js';
 import {
   pcm16ToWav,
   readJsonPath,
@@ -33,7 +32,6 @@ export {
   prepareReadingText,
   readJsonPath,
   redactSecretText,
-  resolveSystemVoice,
   SpeechGatewayError,
   speechProfileEndpointOrigin,
   summarizeBaseUrl,

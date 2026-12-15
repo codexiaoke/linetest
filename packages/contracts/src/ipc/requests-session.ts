@@ -68,6 +68,9 @@ const providerRequest = {
 };
 
 const SESSION_AND_SETTINGS_REQUESTS = [
+  // 体检参数、路径及引导时间由主进程确定，渲染端只表达操作意图。
+  z.strictObject({ type: z.literal('run_environment_preflight') }),
+  z.strictObject({ type: z.literal('complete_onboarding') }),
   z.strictObject({
     type: z.literal('save_speech_profile'),
     profile: SpeechProfileSchema,

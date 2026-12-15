@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { SpeechDriverKind, SpeechProfileSummary } from '@linetest/contracts';
 import { Add01Icon } from '@hugeicons/core-free-icons';
-import { isMacPlatform, type Send } from '../../shared/model';
+import type { Send } from '../../shared/model';
 import { Button, Icon } from '../../shared/ui';
 import f from './SettingsForms.module.css';
 import s from './SettingsPage.module.css';
@@ -102,7 +102,7 @@ function SpeechProfileModals({
   return null;
 }
 
-/** 面向创作者的配音列表页，支持一键启用系统免费朗读与向导式新增云端配音。 */
+/** 配音列表页，统一管理云端服务和本地克隆语音。 */
 export function SpeechProfileSettings({
   profiles,
   activeProfileId,
@@ -117,7 +117,6 @@ export function SpeechProfileSettings({
   const [action, setAction] = useState<ProfileAction>();
   const [busy, setBusy] = useState(false);
   const preview = useSpeechProfilePreview();
-  const supportsSystemSay = isMacPlatform();
   const selected =
     action && action.type !== 'new'
       ? profiles.find((profile) => profile.id === action.id)
@@ -137,27 +136,6 @@ export function SpeechProfileSettings({
         }
         close();
       }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function enableSystemVoice() {
-    if (busy) return;
-    setBusy(true);
-    try {
-      await send({
-        type: 'save_speech_profile',
-        profile: {
-          id: crypto.randomUUID(),
-          driver: 'system_say',
-          name: '系统免费朗读',
-          voice: 'Tingting',
-          speed: 1,
-          enabled: true,
-        },
-        preserveSecret: false,
-      });
     } finally {
       setBusy(false);
     }
@@ -184,10 +162,9 @@ export function SpeechProfileSettings({
         />
       ) : (
         <SpeechProfileEmptyState
-          supportsSystemSay={supportsSystemSay}
           busy={busy}
-          onEnableSystemVoice={() => void enableSystemVoice()}
-          onConfigureCloud={() => setAction({ type: 'new', initialDriver: 'doubao_tts' })}
+          onConfigureCloud={() => setAction({ type: 'new' })}
+          onConfigureLocal={() => setAction({ type: 'new', initialDriver: 'mcp_speech' })}
         />
       )}
 

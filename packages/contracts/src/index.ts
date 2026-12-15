@@ -40,6 +40,7 @@ export * from './media/recognition.js';
 export * from './media/analysis.js';
 export * from './media/capture.js';
 export * from './media/vlog-montage.js';
+export * from './preflight/environment-preflight.js';
 export * from './ipc/proxy-and-jobs.js';
 export * from './ipc/snapshot.js';
 export * from './ipc/requests-session.js';

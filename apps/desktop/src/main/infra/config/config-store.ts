@@ -5,6 +5,7 @@ import { AppConfigSchema, type AppConfig, type UiTheme } from '@linetest/contrac
 import { writeFileAtomic } from '../atomic-fs.js';
 import { migrateLegacyBuiltinDirectorConfig } from './builtin-provider-migration.js';
 import { migrateLegacyMcpSpeechConfig } from './speech-config-migration.js';
+import { migrateRawLegacySystemSayConfig } from './system-say-migration.js';
 
 /** 读取全局配置并执行旧字段自动迁移后的结果，写盘或数据异常时保留原配置并返回可见提示。 */
 export interface ConfigReadResult {
@@ -26,7 +27,7 @@ export class AppConfigStore {
   }
 
   /**
-   * 语音和内置导演分别迁移，校验失败的部分原样保留，两者共用一次原子写入。
+   * 退役驱动先于契约校验清理，再迁移旧插件与内置导演，三者共用一次原子写入。
    * 仅当实际完成迁移或清理时才经临时文件 + 原子 `rename` 写回；写回失败或旧数据异常时保留原字段，不丢失用户数据。
    */
   readWithMigration(): ConfigReadResult {
@@ -39,13 +40,14 @@ export class AppConfigStore {
       }
       throw error;
     }
-    const parsed = AppConfigSchema.parse(JSON.parse(json));
+    const systemSay = migrateRawLegacySystemSayConfig(JSON.parse(json));
+    const parsed = AppConfigSchema.parse(systemSay.config);
     const speech = migrateLegacyMcpSpeechConfig(parsed);
     const builtin = migrateLegacyBuiltinDirectorConfig(speech.config);
-    const warnings = [speech, builtin].flatMap((result) =>
-      result.status === 'failed' ? [result.warning] : [],
+    const warnings = [systemSay, speech, builtin].flatMap((result) =>
+      'warning' in result ? [result.warning] : [],
     );
-    const migrated = speech.status === 'migrated' || builtin.status === 'migrated';
+    const migrated = [systemSay, speech, builtin].some((result) => result.status === 'migrated');
     try {
       if (migrated || speech.status === 'cleaned') this.write(builtin.config);
       return {
@@ -54,6 +56,7 @@ export class AppConfigStore {
         ...(warnings.length && { warning: warnings.join('\n') }),
       };
     } catch {
+      // 磁盘保留原文。内存只能使用去掉退役驱动后通过校验的配置，后续迁移均回滚。
       return { config: parsed, migrated: false, warning: WRITE_MIGRATION_WARNING };
     }
   }

@@ -36,7 +36,6 @@ const driverKinds = [
   'fish_audio',
   'google_tts',
   'mcp_speech',
-  'system_say',
   'custom_http',
 ] as const;
 const publicProfile = {

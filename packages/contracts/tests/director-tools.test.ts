@@ -85,7 +85,7 @@ it('素材列表默认返回空配置档清单，已配置时仅接受严格脱�
   const { output } = AssetInventory;
   const legacy = {
     assets: [asset],
-    speechEngine: { provider: 'system', label: '系统语音', configured: true },
+    speechEngine: { provider: 'mcp_speech', label: '本地试听', configured: true },
   };
   expect(output.parse(legacy)).toEqual({
     ...legacy,
@@ -98,11 +98,11 @@ it('素材列表默认返回空配置档清单，已配置时仅接受严格脱�
   const profile = {
     id: 'local-demo',
     name: '本地试听',
-    driver: 'system_say',
+    driver: 'mcp_speech',
     enabled: true,
     configured: true,
     hasSecret: false,
-    supportsTimestamps: false,
+    supportsTimestamps: true,
   };
   const list = {
     ...legacy,

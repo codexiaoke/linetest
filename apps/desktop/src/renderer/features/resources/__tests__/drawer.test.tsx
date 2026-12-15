@@ -17,7 +17,7 @@ const examples = new Map([
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof React>();
-  return { ...react, useState: vi.fn(react.useState) };
+  return { ...react, useState: vi.fn(react.useState), useEffect: vi.fn(react.useEffect) };
 });
 
 describe('资源导航轨', () => {
@@ -185,4 +185,46 @@ it('批注角标只统计未处理批注，未标注来源的素材不计入', (
     expect(html).not.toContain('素材授权未确认');
   }
   expect(draw(false, 0)).not.toMatch(/项待处理|railBadge/);
+});
+
+it('窗口级拖入防导航监听不会覆写右侧 AI 导演区已接管的 dropEffect', () => {
+  const props = resourceProps();
+  const listeners = new Map<string, (e: Event) => void>();
+  vi.stubGlobal('window', {
+    addEventListener: (type: string, fn: (e: Event) => void) => listeners.set(type, fn),
+    removeEventListener: vi.fn(),
+  });
+  let effectSetup: (() => void) | undefined;
+  vi.mocked(React.useEffect).mockImplementationOnce((setup) => {
+    effectSetup = setup as () => void;
+  });
+  renderActions(<ResourcePanel {...props} collapsed={true} onToggleCollapse={vi.fn()} />);
+  effectSetup?.();
+  const dragover = listeners.get('dragover');
+  if (!dragover) throw Error('缺少 window dragover 监听');
+
+  // 模拟已被右侧 #agent-sidebar 接管的 dragover 事件（defaultPrevented=true，dropEffect='copy'）
+  const handledTransfer = { types: ['Files'], dropEffect: 'copy', files: [] };
+  dragover({
+    type: 'dragover',
+    defaultPrevented: true,
+    dataTransfer: handledTransfer,
+    target: null,
+    preventDefault: vi.fn(),
+  } as unknown as Event);
+  expect(handledTransfer.dropEffect).toBe('copy');
+
+  // 模拟未认领区域（顶部栏/空画布），仍阻止默认导航并置 dropEffect='none'
+  const unhandledTransfer = { types: ['Files'], dropEffect: 'copy', files: [] };
+  const preventDefault = vi.fn();
+  dragover({
+    type: 'dragover',
+    defaultPrevented: false,
+    dataTransfer: unhandledTransfer,
+    target: null,
+    preventDefault,
+  } as unknown as Event);
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(unhandledTransfer.dropEffect).toBe('none');
+  vi.unstubAllGlobals();
 });

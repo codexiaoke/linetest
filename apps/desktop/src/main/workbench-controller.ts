@@ -419,16 +419,18 @@ export class WorkbenchHostController {
 
     for (const rawPath of rawPaths.slice(0, 24)) {
       if (typeof rawPath !== 'string' || !rawPath.trim()) continue;
+      let targetPath: string;
       let st;
       try {
-        st = lstatSync(rawPath);
+        targetPath = realpathSync.native(rawPath);
+        st = lstatSync(targetPath);
       } catch {
         skipped.push(basename(rawPath) || rawPath);
         continue;
       }
       if (st.isDirectory()) {
         try {
-          const added = addAuthorizedFolder(repo.directory, rawPath);
+          const added = addAuthorizedFolder(repo.directory, targetPath);
           const scanned = scanAuthorizedFolder(added);
           folders.push({
             id: scanned.id,
@@ -447,10 +449,10 @@ export class WorkbenchHostController {
         skipped.push(basename(rawPath) || rawPath);
         continue;
       }
-      const kind = classifyLocalFile(rawPath);
+      const kind = classifyLocalFile(targetPath);
       if (kind === 'document') {
         try {
-          const doc = readLocalDocumentFile(rawPath);
+          const doc = readLocalDocumentFile(targetPath);
           documents.push({ name: doc.name, text: doc.text, bytes: doc.bytes });
         } catch {
           skipped.push(basename(rawPath) || rawPath);
@@ -459,9 +461,9 @@ export class WorkbenchHostController {
       }
       if (kind === 'video' || kind === 'image' || kind === 'audio') {
         try {
-          const ingested = await ingestAsset(repo.directory, repo.work, rawPath, {
+          const ingested = await ingestAsset(repo.directory, repo.work, targetPath, {
             type: 'import_asset',
-            filePath: rawPath,
+            filePath: targetPath,
           });
           if (ingested.commands.length) editor.command(ingested.commands);
           opened.analysis.reconcile(repo.work.assets);

@@ -92,30 +92,46 @@ export function ResourcePanel({
   const [dragging, setDragging] = useState(false);
   // 仅隐藏用户已看过的这一条导入提示，不改主进程快照。
   const [dismissedNotice, setDismissedNotice] = useState<string>();
+  const sectionRef = useRef<HTMLElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
   const { send } = props;
   useEffect(() => {
-    // 系统拖入文件时阻止 Chromium 打开文件。只有资源抽屉接收释放，文本等其他拖动照常处理。
+    // 系统拖入文件时阻止 Chromium 打开文件；已被右侧 AI 导演等内层投放区接管时不覆写 dropEffect。
     function drag(event: DragEvent) {
       const transfer = event.dataTransfer;
-      if (!transfer?.types.includes('Files')) return;
+      if (!transfer || !Array.from(transfer.types).includes('Files')) return;
+      if (
+        event.defaultPrevented ||
+        (typeof Element !== 'undefined' &&
+          event.target instanceof Element &&
+          Boolean(event.target.closest('#agent-sidebar')))
+      ) {
+        setDragging(false);
+        return;
+      }
       event.preventDefault();
       const inside =
         props.view.status === 'base' &&
-        !collapsed &&
+        typeof Node !== 'undefined' &&
         event.target instanceof Node &&
-        drawer.current?.contains(event.target);
+        Boolean(sectionRef.current?.contains(event.target));
       transfer.dropEffect = inside ? 'copy' : 'none';
       setDragging(!!inside && event.type !== 'drop');
       if (!inside || event.type !== 'drop') return;
-      const filePaths = Array.from(
-        transfer.files,
-        (file) => window.linetest.getPathForFile?.(file) ?? '',
-      ).filter(Boolean);
+      const filePaths = Array.from(transfer.files, (file) => {
+        try {
+          return window.linetest.getPathForFile?.(file) ?? '';
+        } catch {
+          return '';
+        }
+      }).filter(Boolean);
       if (filePaths.length) void send({ type: 'import_asset', filePaths });
     }
     function leave(event: DragEvent) {
-      if (!(event.relatedTarget instanceof Node) || !drawer.current?.contains(event.relatedTarget))
+      if (
+        !(event.relatedTarget instanceof Node) ||
+        !sectionRef.current?.contains(event.relatedTarget)
+      )
         setDragging(false);
     }
     window.addEventListener('dragenter', drag);
@@ -128,7 +144,7 @@ export function ResourcePanel({
       window.removeEventListener('drop', drag);
       window.removeEventListener('dragleave', leave);
     };
-  }, [collapsed, props.view.status, send]);
+  }, [props.view.status, send]);
   const activeButton = useRef<HTMLButtonElement>(null);
   const openNotes = props.view.work.annotations.filter((n) => n.status === 'open').length;
   const reviewHint = openNotes ? openNotes + ' 条批注待处理' : undefined;
@@ -155,7 +171,12 @@ export function ResourcePanel({
     </Button>
   );
   return (
-    <section className={s.resources} aria-label="资源与大纲">
+    <section
+      ref={sectionRef}
+      className={s.resources}
+      data-drop-active={(dragging && collapsed) || undefined}
+      aria-label="资源与大纲"
+    >
       <div className={s.rail} role="group" aria-label="资源类别">
         <div className={s.railMain}>{CREATIVE_GROUPS.map((group) => renderRailButton(group))}</div>
         <div className={s.railFooter}>

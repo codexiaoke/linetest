@@ -6,6 +6,7 @@ import {
   writeFileSync,
   readFileSync,
   linkSync,
+  symlinkSync,
   existsSync,
   readdirSync,
   statSync,
@@ -1023,5 +1024,26 @@ it('拖入内置包装模板、底乐与音效可原子归档入轨并支持撤�
       .tracks.filter((t) => t.kind === 'audio')
       .flatMap((t) => t.clips);
     expect(afterUndoAudio).toHaveLength(1);
+  });
+});
+
+it('输入框拖入本地图片、文稿与软链文件无需文件夹授权即可直接入库与附带', async () => {
+  await withMediaWork(async (host, _dir, root) => {
+    const imgPath = join(root, 'cover.png');
+    const docPath = join(root, 'script.md');
+    const linkPath = join(root, 'cover-link.png');
+    writeFileSync(imgPath, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    writeFileSync(docPath, '# 分镜脚本\n第一幕开场');
+    symlinkSync(imgPath, linkPath);
+
+    const res = await host.intakeComposerFiles({ paths: [linkPath, docPath] });
+    expect(res.skipped).toEqual([]);
+    expect(res.folders).toEqual([]);
+    expect(res.assets).toHaveLength(1);
+    expect(res.assets[0]?.kind).toBe('image');
+    expect(res.documents).toEqual([
+      { name: 'script.md', text: '# 分镜脚本\n第一幕开场', bytes: expect.any(Number) },
+    ]);
+    expect(currentWork(host).assets).toHaveLength(1);
   });
 });

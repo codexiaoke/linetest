@@ -6,6 +6,11 @@
   display: flex;
   background: var(--ui-panel);
 }
+.resources[data-drop-active='true'] .rail {
+  background: var(--ui-tint);
+  outline: 1.5px dashed var(--ui-accent);
+  outline-offset: -3px;
+}
 .rail {
   flex: 0 0 var(--rail-width);
   display: flex;

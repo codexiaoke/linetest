@@ -723,6 +723,81 @@ function ConversationPanel({
     [composer],
   );
 
+  useEffect(() => {
+    if (!dragOver) return;
+    function resetDrag() {
+      dragDepthRef.current = 0;
+      setDragOver(false);
+    }
+    window.addEventListener('dragend', resetDrag);
+    return () => window.removeEventListener('dragend', resetDrag);
+  }, [dragOver]);
+
+  const handleDroppedFiles = useCallback(
+    (files: readonly File[]) => {
+      const paths: string[] = [];
+      const inlineImages: File[] = [];
+      const inlineDocs: File[] = [];
+      const unsupported: string[] = [];
+      for (const file of files) {
+        let localPath = '';
+        try {
+          localPath = window.linetest.getPathForFile?.(file) ?? '';
+        } catch {
+          // 跨应用或浏览器直接拖入的内存文件无本地路径，回退到下方内存读取分支。
+        }
+        if (localPath) {
+          paths.push(localPath);
+          continue;
+        }
+        if (file.type.startsWith('image/')) {
+          inlineImages.push(file);
+        } else if (
+          file.type.startsWith('text/') ||
+          /\.(md|markdown|txt|srt|vtt|json|csv|ya?ml)$/i.test(file.name)
+        ) {
+          inlineDocs.push(file);
+        } else {
+          unsupported.push(file.name || '未命名文件');
+        }
+      }
+      if (paths.length > 0) void intakeFiles({ paths });
+      if (inlineImages.length > 0) handlePasteImages(inlineImages);
+      if (inlineDocs.length > 0) {
+        void (async () => {
+          for (const file of inlineDocs) {
+            try {
+              const text = (await file.text()).slice(0, 32 * 1024).trim();
+              if (!text) continue;
+              setAttachments((prev) => {
+                if (prev.length >= MAX_PROMPT_ATTACHMENTS) {
+                  setComposerNotice(`单轮最多附带 ${MAX_PROMPT_ATTACHMENTS} 个文件或参考图`);
+                  return prev;
+                }
+                return [
+                  ...prev,
+                  {
+                    id: `doc:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
+                    kind: 'document',
+                    name: file.name || '文稿.txt',
+                    text,
+                    bytes: file.size,
+                  },
+                ];
+              });
+            } catch {
+              setComposerNotice(`无法读取文稿「${file.name || '未命名'}」`);
+            }
+          }
+        })();
+      }
+      if (unsupported.length > 0) {
+        setComposerNotice(`暂不支持直接拖入：${unsupported.slice(0, 3).join('、')}`);
+      }
+    },
+    [intakeFiles, handlePasteImages],
+  );
+
   const openTriggerFromPlus = useCallback(
     (mode: 'skill' | 'mention') => {
       setPlusOpen(false);
@@ -835,20 +910,24 @@ function ConversationPanel({
       aria-label="AI 导演"
       onDragEnter={(e) => {
         if (view.status === 'empty') return;
-        if (!e.dataTransfer?.types?.includes('Files')) return;
+        if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
         e.preventDefault();
+        e.stopPropagation();
+        e.dataTransfer.dropEffect = 'copy';
         dragDepthRef.current += 1;
         setDragOver(true);
       }}
       onDragOver={(e) => {
         if (view.status === 'empty') return;
-        if (!e.dataTransfer?.types?.includes('Files')) return;
+        if (!Array.from(e.dataTransfer?.types ?? []).includes('Files')) return;
         e.preventDefault();
+        e.stopPropagation();
         e.dataTransfer.dropEffect = 'copy';
       }}
       onDragLeave={(e) => {
         if (!dragOver) return;
         e.preventDefault();
+        e.stopPropagation();
         dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
         if (dragDepthRef.current === 0) setDragOver(false);
       }}
@@ -859,12 +938,8 @@ function ConversationPanel({
         const files = Array.from(e.dataTransfer?.files ?? []);
         if (files.length === 0) return;
         e.preventDefault();
-        const paths = files
-          .map((file) => window.linetest.getPathForFile?.(file) ?? '')
-          .filter(Boolean);
-        if (paths.length > 0) {
-          void intakeFiles({ paths });
-        }
+        e.stopPropagation();
+        handleDroppedFiles(files);
       }}
     >
       {dragOver && <ComposerDropOverlay />}

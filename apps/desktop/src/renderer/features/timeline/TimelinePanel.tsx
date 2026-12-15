@@ -314,7 +314,8 @@ export function TimelinePanel({
     [contextMenu, setContextMenu] = useState<TimelineMenuState | null>(null),
     [selection, setSelection] = useState<TickRange>(),
     [clipboard, setClipboard] = useState<readonly CopiedClip[]>([]),
-    [groupDeltaTicks, setGroupDeltaTicks] = useState<number | null>(null);
+    [groupDeltaTicks, setGroupDeltaTicks] = useState<number | null>(null),
+    [revealedTrackIds, setRevealedTrackIds] = useState<readonly string[]>([]);
 
   const timings = useMemo(
     () => new Map(view.timeline.clips.map((c) => [c.clipId, c])),
@@ -380,25 +381,30 @@ export function TimelinePanel({
   const unlockedSelectedCount = selectedClips.filter((c) => !c.locks.locked).length;
   const allSelectedLocked = selectedClips.length > 0 && unlockedSelectedCount === 0;
 
-  /** 专业剪辑台视觉堆叠顺序：上方为叠加层（后建的图层越靠上），中间为主画，下方为提示/旁白/音频。 */
+  /** 专业剪辑台视觉堆叠顺序：上方为叠加层（后建的图层越靠上），中间为主画，下方为提示/旁白/音频；无内容的叠加/提示轨默认隐藏。 */
   const displayTracks = useMemo(() => {
-    const overlays = view.work.tracks.filter((t) => t.kind === 'overlay').reverse();
+    const showOptional = (t: TrackView) => t.clips.length > 0 || revealedTrackIds.includes(t.id);
+    const overlays = view.work.tracks
+      .filter((t) => t.kind === 'overlay' && showOptional(t))
+      .reverse();
     const mains = view.work.tracks.filter((t) => t.kind === 'main');
-    const cues = view.work.tracks.filter((t) => t.kind === 'cue');
+    const cues = view.work.tracks.filter((t) => t.kind === 'cue' && showOptional(t));
     const voices = view.work.tracks.filter((t) => t.kind === 'voice');
     const audios = view.work.tracks.filter((t) => t.kind === 'audio');
     return [...overlays, ...mains, ...cues, ...voices, ...audios];
-  }, [view.work.tracks]);
+  }, [revealedTrackIds, view.work.tracks]);
+  const visibleTrackIds = useMemo(() => new Set(displayTracks.map((t) => t.id)), [displayTracks]);
   const trackOrdinal = useMemo(() => {
     const counts = new Map<TrackKind, number>();
     const map = new Map<string, number>();
     for (const t of view.work.tracks) {
+      if (!visibleTrackIds.has(t.id)) continue;
       const next = (counts.get(t.kind) ?? 0) + 1;
       counts.set(t.kind, next);
       map.set(t.id, next);
     }
     return map;
-  }, [view.work.tracks]);
+  }, [view.work.tracks, visibleTrackIds]);
   const points = useMemo<TimelinePoint[]>(
     () =>
       displayTracks.flatMap((t, trackIndex) =>
@@ -424,9 +430,9 @@ export function TimelinePanel({
   const baseEditable = view.status === 'base';
   const kindTotals = useMemo(() => {
     const map = new Map<TrackKind, number>();
-    for (const t of view.work.tracks) map.set(t.kind, (map.get(t.kind) ?? 0) + 1);
+    for (const t of displayTracks) map.set(t.kind, (map.get(t.kind) ?? 0) + 1);
     return map;
-  }, [view.work.tracks]);
+  }, [displayTracks]);
   const mainTrackCount = kindTotals.get('main') ?? 0;
   const overlaps = useMemo(() => findTrackOverlaps(view), [view]);
 
@@ -582,6 +588,22 @@ export function TimelinePanel({
           : originTrack.kind === 'voice' || originTrack.kind === 'audio'
             ? originTrack.kind
             : 'audio';
+      if (kind === 'overlay') {
+        const hiddenEmpty = view.work.tracks.find(
+          (t) => t.kind === 'overlay' && t.clips.length === 0 && !revealedTrackIds.includes(t.id),
+        );
+        if (hiddenEmpty) {
+          void send(
+            command({
+              type: 'move_clip',
+              clipId: movedClip.id,
+              trackId: hiddenEmpty.id,
+              startTick,
+            }),
+          );
+          return;
+        }
+      }
       const meta = nextTrackMeta(
         view.work.tracks,
         kind,
@@ -601,17 +623,29 @@ export function TimelinePanel({
         },
       ]);
     },
-    [baseEditable, runBatch, view.work.tracks],
+    [baseEditable, revealedTrackIds, runBatch, send, view.work.tracks],
   );
 
   const handleAddTrack = useCallback(
     (kind: TrackKind) => {
       if (!baseEditable) return;
+      if (kind === 'overlay' || kind === 'cue') {
+        const hiddenEmpty = view.work.tracks.find(
+          (t) => t.kind === kind && t.clips.length === 0 && !revealedTrackIds.includes(t.id),
+        );
+        if (hiddenEmpty) {
+          setRevealedTrackIds((prev) => [...prev, hiddenEmpty.id]);
+          return;
+        }
+      }
       const meta = nextTrackMeta(
         view.work.tracks,
         kind,
         'track-' + crypto.randomUUID().slice(0, 8),
       );
+      if (kind === 'overlay' || kind === 'cue') {
+        setRevealedTrackIds((prev) => [...prev, meta.id]);
+      }
       void send(
         command({
           type: 'add_track',
@@ -620,7 +654,7 @@ export function TimelinePanel({
         }),
       );
     },
-    [baseEditable, send, view.work.tracks],
+    [baseEditable, revealedTrackIds, send, view.work.tracks],
   );
 
   /** 一键原子整理同轨重叠片段（单步撤销）。 */
@@ -1338,9 +1372,10 @@ export function TimelinePanel({
                             className={s.removeTrackBtn}
                             aria-label={'删除空轨道：' + track.title}
                             title="删除空轨道"
-                            onClick={() =>
-                              void send(command({ type: 'remove_track', trackId: track.id }))
-                            }
+                            onClick={() => {
+                              setRevealedTrackIds((prev) => prev.filter((id) => id !== track.id));
+                              void send(command({ type: 'remove_track', trackId: track.id }));
+                            }}
                           >
                             <Icon icon={Cancel01Icon} size={11} />
                           </Button>

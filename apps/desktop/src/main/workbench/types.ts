@@ -46,6 +46,7 @@ import type {
   TemplateRegistry,
   TemplateThumbnailCache,
   TemplateThumbnailSpec,
+  UserTemplateCatalogProvider,
 } from '../domains/templates/index.js';
 import type { UpdateService } from '../domains/update/index.js';
 import type { CourseService, ProjectCoverService, WorkEditor } from '../domains/work/index.js';
@@ -92,6 +93,9 @@ export interface HostOptions {
   /** 默认读取配置根下的 templates，外部目录结构可通过独立提供器接入。 */
   templatesDirectory?: string;
   templateProviders?: readonly TemplateCatalogProvider[];
+  /** 模板包路径只由主进程的原生对话框提供，取消时不派发文件操作。 */
+  chooseTemplatePackImportPath?: () => Promise<string | undefined>;
+  chooseTemplatePackExportPath?: (defaultName: string) => Promise<string | undefined>;
   /** 仅返回 PNG 字节，不把作品路径或离屏窗口交给目录。 */
   renderTemplateThumbnail?: (spec: TemplateThumbnailSpec) => Promise<Uint8Array | undefined>;
   chooseDirectory?: (action?: 'create_work' | 'open_work') => Promise<string | undefined>;
@@ -202,7 +206,11 @@ export interface WorkbenchHostContext {
   /** 前后台作品共用同一目录，刷新成功后整体替换并广播。 */
   readonly templates: TemplateRegistry;
   readonly templateThumbnails: TemplateThumbnailCache;
-  readonly refreshTemplates: () => Promise<void>;
+  /** 个人模板读写共用配置根，目录提供器和存储层各自追加 templates。 */
+  readonly userTemplatesRoot: string;
+  readonly userTemplateProvider: UserTemplateCatalogProvider;
+  readonly refreshTemplates: (mode?: 'after-write') => Promise<void>;
+  templateNotice: string | undefined;
   readonly covers: ProjectCoverService;
   readonly shutdown: AbortController;
   readonly presetAudio: Map<string, { mimeType: 'audio/wav'; bytes: Uint8Array }>;

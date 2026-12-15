@@ -3,6 +3,11 @@ import type { HostRequest, OpenWork, WorkbenchHostContext } from '../types.js';
 import { assertWorkStillOpen } from '../voice-align.js';
 import { insertComponent } from './template-components.js';
 import { warmTemplateThumbnails } from './template-thumbnails.js';
+import {
+  exportPersonalTemplates,
+  savePersonalTemplate,
+  userTemplateAppHandlers,
+} from './template-user-handlers.js';
 
 /** 启动扫描可能尚未返回，首次建项、创作者操作和导演工具共用相同的等待条件。 */
 export async function ensureTemplatesLoaded(ctx: WorkbenchHostContext) {
@@ -27,16 +32,26 @@ function assertEditable(ctx: WorkbenchHostContext, current: OpenWork) {
   if (current.editor.view().status !== 'base') throw new Error('退出试看后才能应用模板');
 }
 
-// 在文件对话框和目录刷新接线前，不能把请求已分派误报为已保存。
-function personalTemplatesUnavailable(): never {
-  throw new Error('个人模板沉淀与模板包功能尚未接入工作台');
+async function saveFromWork(
+  ctx: WorkbenchHostContext,
+  current: OpenWork,
+  req: Extract<HostRequest, { type: 'save_clip_as_component_template' | 'save_work_as_blueprint' }>,
+) {
+  await ensureTemplatesLoaded(ctx);
+  assertEditable(ctx, current);
+  return savePersonalTemplate(ctx, current, req);
 }
 
 /** 先发布目录，缩略图补齐后由后台任务再次广播，关闭时停止预热。 */
 export const templateAppHandlers = {
-  delete_user_template: personalTemplatesUnavailable,
-  export_template_pack: personalTemplatesUnavailable,
-  import_template_pack: personalTemplatesUnavailable,
+  ...userTemplateAppHandlers,
+  async export_template_pack(
+    ctx: WorkbenchHostContext,
+    req: Extract<HostRequest, { type: 'export_template_pack' }>,
+  ) {
+    await ensureTemplatesLoaded(ctx);
+    return exportPersonalTemplates(ctx, req);
+  },
   async refresh_template_catalog(ctx: WorkbenchHostContext) {
     await ctx.refreshTemplates();
     void warmTemplateThumbnails(ctx).catch(() => console.warn('模板缩略图刷新失败'));
@@ -45,8 +60,8 @@ export const templateAppHandlers = {
 
 /** 创作者直接提交一批命令，由内核统一核验片段、音轨和转场定稿锁，不跳过锁定端点。 */
 export const templateWorkHandlers = {
-  save_clip_as_component_template: personalTemplatesUnavailable,
-  save_work_as_blueprint: personalTemplatesUnavailable,
+  save_clip_as_component_template: saveFromWork,
+  save_work_as_blueprint: saveFromWork,
   async apply_style_kit(
     ctx: WorkbenchHostContext,
     current: OpenWork,

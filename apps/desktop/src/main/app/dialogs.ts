@@ -33,6 +33,19 @@ const COMPOSER_FILE_EXTENSIONS = [
   'csv',
 ];
 
+const templatePackFilters = [{ name: 'Linetest 模板包', extensions: ['ltpack'] }];
+
+// 包名来自自由文本，只能建议单个文件名，不能改变原生对话框的起始目录。
+function templatePackFileName(name: string) {
+  const stem = name
+    .replace(/[\\/:*?"<>|\p{Cc}]+/gu, '')
+    .trim()
+    .replace(/(?:\.ltpack)+$/i, '')
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  if (!stem || /^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(stem)) return '模板包.ltpack';
+  return stem + '.ltpack';
+}
+
 /** 桌面原生文件选择、外部链接与确认弹窗工厂的运行依赖。 */
 export interface DesktopHostDialogsDeps {
   readonly getProjectsDirectory: () => string;
@@ -59,6 +72,22 @@ export function createDesktopHostDialogs(deps: DesktopHostDialogsDeps) {
         throw new Error('导出的视频文件不存在');
       }
       shell.showItemInFolder(filePath);
+    },
+    chooseTemplatePackImportPath: async () => {
+      const result = await dialog.showOpenDialog({
+        title: '导入模板包 (.ltpack)',
+        properties: ['openFile'],
+        filters: templatePackFilters,
+      });
+      return result.canceled ? undefined : result.filePaths[0];
+    },
+    chooseTemplatePackExportPath: async (defaultName: string) => {
+      const result = await dialog.showSaveDialog({
+        title: '导出模板包 (.ltpack)',
+        defaultPath: templatePackFileName(defaultName),
+        filters: templatePackFilters,
+      });
+      return result.canceled ? undefined : result.filePath;
     },
     chooseCoverImageFile: async () => {
       const result = await dialog.showOpenDialog({

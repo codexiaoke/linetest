@@ -224,8 +224,12 @@ export function initTemplateServices(
   const directory = options.templatesDirectory ?? join(configDir, 'templates');
   // 用户提供器从配置根自行拼接 templates，不能把默认目录重复嵌套一层。
   const root = basename(directory) === 'templates' ? dirname(directory) : directory;
+  const userTemplateProvider =
+    options.templateProviders?.find(
+      (provider) => provider instanceof UserTemplateCatalogProvider,
+    ) ?? new UserTemplateCatalogProvider(root);
   const providers = options.templateProviders ?? [
-    new UserTemplateCatalogProvider(root),
+    userTemplateProvider,
     createBuiltinTemplateProvider(),
   ];
   async function renderFrame(spec: TemplateThumbnailSpec): Promise<Uint8Array | undefined> {
@@ -250,7 +254,9 @@ export function initTemplateServices(
     htmlMaterializer: builtinHtmlMaterializer,
   });
   let pending: Promise<void> | undefined;
-  async function refreshTemplates() {
+  async function refreshTemplates(mode?: 'after-write') {
+    // 旧扫描可能已读完个人目录。写后至少等到一次新扫描，旧扫描的失败由原调用方处理。
+    if (mode === 'after-write' && pending) await pending.catch(() => {});
     if (shutdown.aborted) return;
     pending ??= templates
       .refresh()
@@ -262,5 +268,11 @@ export function initTemplateServices(
       });
     await pending;
   }
-  return { templates, templateThumbnails, refreshTemplates };
+  return {
+    templates,
+    templateThumbnails,
+    refreshTemplates,
+    userTemplateProvider,
+    userTemplatesRoot: root,
+  };
 }

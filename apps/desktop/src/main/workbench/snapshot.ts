@@ -156,6 +156,7 @@ export function buildWorkbenchSnapshot(ctx: WorkbenchHostContext): WorkbenchSnap
   return WorkbenchSnapshotSchema.parse({
     appVersion: ctx.appVersion,
     templates: ctx.templates.snapshot(),
+    ...(ctx.templateNotice ? { templateNotice: ctx.templateNotice } : {}),
     localModels: { ...ctx.localModelsSnapshot, ...ctx.localModels.librarySnapshot() },
     desktopPrefs: ctx.preferences.desktopPrefs,
     preflight: ctx.preflight,

@@ -93,6 +93,7 @@ export class WorkbenchHostController {
       webResearch: createWebResearch(options, () => preferences),
       ...speech,
       ...initTemplateServices(options, core, shutdown.signal),
+      templateNotice: undefined,
       shutdown,
       presetAudio: new Map(),
       layoutRequests: new Map(),

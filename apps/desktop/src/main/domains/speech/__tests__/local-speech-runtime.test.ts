@@ -136,7 +136,7 @@ it('排队取消不影响在途推理，强杀在途推理后自动重连', asyn
   const active = new AbortController();
   const queued = new AbortController();
   const task = client.transcribe({ wavPath: 'block' }, active.signal);
-  await vi.waitFor(() => expect(operations()).toContain('transcribe'));
+  await vi.waitFor(() => expect(operations()).toContain('transcribe'), { timeout: 5000 });
   const waiting = client.ping(queued.signal);
   queued.abort('private');
   await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });

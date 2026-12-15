@@ -23,6 +23,8 @@
     "test": "vitest run",
     "build": "tsc -b && pnpm --filter @linetest/desktop build",
     "build:ffmpeg": "bash scripts/build-ffmpeg-lgpl.sh",
+    "build:speech-runtime:mac": "bash scripts/build-speech-runtime-mac.sh",
+    "verify:speech-runtime": "node scripts/verify-speech-runtime.mjs",
     "check:local": "node scripts/check-local.mjs"
   },
   "devDependencies": {

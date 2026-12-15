@@ -1,5 +1,7 @@
 appId: com.linetest.desktop
 productName: Linetest
+# 本地语音运行库可选。只要存在，就必须在复制资源前通过许可和依赖检查。
+beforePack: ../../scripts/verify-speech-runtime.mjs
 directories:
   buildResources: build
   output: dist
@@ -35,6 +37,9 @@ mac:
     # 随包 LGPL FFmpeg 可选，缺失时仍可打包，运行时回退到 PATH。
     - from: vendor/ffmpeg/darwin-arm64
       to: ffmpeg
+    # 随包语音工作器可选，缺失时仍可打包工作台。
+    - from: vendor/speech-runtime/darwin-arm64
+      to: speech-runtime
 win:
   icon: build/icon.ico
   artifactName: Linetest-${version}-win-${arch}.${ext}
@@ -49,6 +54,9 @@ win:
     # 随包 LGPL FFmpeg 可选，缺失时仍可打包，运行时回退到 PATH。
     - from: vendor/ffmpeg/win32-x64
       to: ffmpeg
+    # 随包语音工作器可选，缺失时仍可打包工作台。
+    - from: vendor/speech-runtime/win32-x64
+      to: speech-runtime
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true

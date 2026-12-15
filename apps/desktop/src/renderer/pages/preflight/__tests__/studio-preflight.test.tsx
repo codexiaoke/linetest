@@ -154,6 +154,7 @@ it('快速完成也先展示检查，1200ms 后转到就绪态，再停留 450ms
   clock(false);
   const start = render({ directorReady: true });
   expect(start.html).not.toContain('片场已就绪');
+  expect(start.html).toContain('data-running="true"');
   const effects = vi.mocked(React.useEffect);
   effects.mock.calls[1]?.[0]();
   vi.advanceTimersByTime(1199);

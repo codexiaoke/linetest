@@ -91,6 +91,10 @@ export function StudioPreflightOverlay({ snapshot, mode, send, onDismiss }: Prop
     return () => document.removeEventListener('keydown', escape);
   }, [manual, onDismiss]);
 
+  const reticleState = manual ? 'manual' : setup ? 'setup' : ready ? 'ready' : 'checking';
+  // 首开节拍尚未结束时保持光学扫描与时间码推进，避免高速机型探测秒完后画框提前静止。
+  const scanning = running || reticleState === 'checking';
+
   return (
     <div
       ref={dialog}
@@ -103,8 +107,8 @@ export function StudioPreflightOverlay({ snapshot, mode, send, onDismiss }: Prop
     >
       <PreflightReticle
         key={preflight.runId}
-        state={manual ? 'manual' : setup ? 'setup' : ready ? 'ready' : 'checking'}
-        running={running}
+        state={reticleState}
+        running={scanning}
         reduced={reduced}
       >
         {!setup && (

@@ -102,13 +102,13 @@ For media analysis and FFmpeg export, see the [development setup](CONTRIBUTING.m
 
 The [desktop app](apps/desktop/src) connects to agents over ACP (Agent Client Protocol). Agents use MCP (Model Context Protocol) tools to inspect footage and propose edits. The [timeline engine](packages/core/src) handles timing, and the [scene renderer](packages/scene-runtime/src) draws the frames. You can also change how the director approaches a cut by editing its [skills](skills/linetest-director).
 
-We welcome issues and pull requests in English or Chinese. See the [contributing guide](CONTRIBUTING.md) for translations, tests and the code map. Please [report security concerns privately](.github/SECURITY.md).
+We welcome issues and pull requests in English or Chinese. See the [contributing guide](CONTRIBUTING.md) and [developer docs](docs/README.md) for translations, tests, architecture and extension APIs. Please [report security concerns privately](.github/SECURITY.md).
 
 ## License
 
 Linetest’s original code, director skills, templates and documentation are [MIT licensed](LICENSE). You can modify, sell and redistribute them, including in closed-source products. Keep the copyright and permission notices with copies or substantial portions of the software.
 
-[Third-party components](docs/ARCHITECTURE.md#七技术选型自研核心与开源协议边界), [bundled models](apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt) and media retain their own terms. Check the rights to footage, music and voices before publishing. The license grants no trademark rights to the Linetest name or logo.
+[Third-party components](docs/architecture/OVERVIEW.md#第三方依赖与开源协议边界), [bundled models](apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt) and media retain their own terms. Check the rights to footage, music and voices before publishing. The license grants no trademark rights to the Linetest name or logo.
 
 [latest]: https://github.com/codexiaoke/linetest/releases/latest
 [mac]: https://github.com/codexiaoke/linetest/releases/download/v0.5.0/Linetest-0.5.0-arm64.dmg

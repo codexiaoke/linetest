@@ -28,14 +28,14 @@ Follow [Run from source](README.md#run-from-source). Use temporary project folde
 - Media analysis and FFmpeg export require an LGPL build of `ffmpeg` and `ffprobe` that passes the app’s license checks. On Apple silicon, run `pnpm build:ffmpeg`. For an existing compatible build, set the FFmpeg path in Settings → General (`设置 → 通用`).
 - Platform-specific guides in Chinese cover [single-window recording on macOS](native/mac-capture/README.md) and [Windows packaging](docs/RELEASING.md).
 
-| Area                      | Where to start                                                                                                                                                         |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Shot selection and pacing | [Director skills](skills/linetest-director/README.md) · [Vlog example](skills/linetest-director/vlog/SKILL.md)                                                         |
-| Desktop and AI agents     | [Workbench](apps/desktop/src/renderer/pages/workbench) · [Agent connection](apps/desktop/src/main/acp-host.ts) · [Edit history](apps/desktop/src/main/card-history.ts) |
-| Editing and animation     | [Timeline](packages/core/src) · [Scene renderer](packages/scene-runtime/src)                                                                                           |
-| Tools and integrations    | [Shared contracts](packages/contracts/src) · [Plugin SDK](packages/plugin-sdk/src)                                                                                     |
+| Area                      | Where to start                                                                                                                                                                                      |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Shot selection and pacing | [Director skills](skills/linetest-director/README.md) · [Vlog example](skills/linetest-director/vlog/SKILL.md)                                                                                      |
+| Desktop and AI agents     | [Workbench](apps/desktop/src/renderer/pages/workbench) · [Agent connection](apps/desktop/src/main/agent/acp/acp-host.ts) · [Edit history](apps/desktop/src/main/domains/work/cards/card-history.ts) |
+| Editing and animation     | [Timeline](packages/core/src) · [Scene renderer](packages/scene-runtime/src)                                                                                                                        |
+| Tools and integrations    | [Shared contracts](packages/contracts/src) · [Plugin SDK](packages/plugin-sdk/src) · [Extension guide](docs/extending/GETTING-STARTED.md)                                                           |
 
-The desktop main process owns the project state. Agents propose edits through tools. Preserve the review step and clip locks. Keep the timeline engine independent of the UI and make sure rendering the same frame twice gives the same result. See the [architecture](docs/ARCHITECTURE.md) and [coding standards](docs/CODING-STANDARDS.md) in Chinese.
+The desktop main process owns the project state. Agents propose edits through tools. Preserve the review step and clip locks. Keep the timeline engine independent of the UI and make sure rendering the same frame twice gives the same result. See the [developer docs](docs/README.md), [architecture overview](docs/architecture/OVERVIEW.md), [coding standards](docs/standards/CODING-STANDARDS.md) and [testing standards](docs/standards/TESTING-STANDARDS.md) in Chinese.
 
 ## Before opening a pull request
 

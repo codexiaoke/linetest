@@ -102,13 +102,13 @@ pnpm dev
 
 [桌面端](apps/desktop/src)通过 ACP 协议连接智能体。智能体调用 MCP 工具查看素材、提出修改，[时间轴引擎](packages/core/src)负责编排时间，[场景渲染器](packages/scene-runtime/src)逐帧绘制画面。想改进导演的选镜和节奏，也可以从[导演技能](skills/linetest-director/README.md)入手。
 
-欢迎用中文或英文提交 Issue 和 PR。翻译、测试和代码目录请看[贡献指南](CONTRIBUTING.zh-CN.md)。涉及安全或隐私的问题请[私下报告](.github/SECURITY.md#报告安全问题)。
+欢迎用中文或英文提交 Issue 和 PR。翻译、测试、架构与扩展文档请看[贡献指南](CONTRIBUTING.zh-CN.md)和[开发者文档中心](docs/README.md)。涉及安全或隐私的问题请[私下报告](.github/SECURITY.md#报告安全问题)。
 
 ## 许可
 
 Linetest 的自研代码、导演技能、模板及配套文档采用 [MIT 许可证](LICENSE)。允许修改、商用和闭源分发。分发软件副本或其中的实质性部分时，请保留版权声明和许可声明。
 
-[第三方依赖](docs/ARCHITECTURE.md#七技术选型自研核心与开源协议边界)、[随包模型](apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt)和素材遵循各自的许可。发布成片前，请核对素材、音乐和配音的授权范围。MIT 许可不授予 Linetest 名称或标志的商标权。
+[第三方依赖](docs/architecture/OVERVIEW.md#第三方依赖与开源协议边界)、[随包模型](apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt)和素材遵循各自的许可。发布成片前，请核对素材、音乐和配音的授权范围。MIT 许可不授予 Linetest 名称或标志的商标权。
 
 [latest]: https://github.com/codexiaoke/linetest/releases/latest
 [mac]: https://github.com/codexiaoke/linetest/releases/download/v0.5.0/Linetest-0.5.0-arm64.dmg

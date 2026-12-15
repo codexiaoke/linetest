@@ -28,14 +28,14 @@
 - 素材分析和 FFmpeg 导出需要通过应用许可检查的 LGPL 版 `ffmpeg` 和 `ffprobe`。Apple 芯片的 Mac 可运行 `pnpm build:ffmpeg`。已有兼容版本时，在「设置 → 通用」指定 FFmpeg 路径。
 - 平台相关说明见 [macOS 单窗口录屏构建](native/mac-capture/README.md)和 [Windows 打包流程](docs/RELEASING.md)。
 
-| 想做什么               | 从哪里看起                                                                                                                                                |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 改进选镜与节奏         | [导演技能](skills/linetest-director/README.md) · [旅行剪辑示例](skills/linetest-director/vlog/SKILL.md)                                                   |
-| 修改工作台或接入智能体 | [工作台](apps/desktop/src/renderer/pages/workbench) · [智能体连接](apps/desktop/src/main/acp-host.ts) · [修改历史](apps/desktop/src/main/card-history.ts) |
-| 研究剪辑与动画         | [时间轴引擎](packages/core/src) · [场景渲染](packages/scene-runtime/src)                                                                                  |
-| 扩展工具、素材源和服务 | [公共协议](packages/contracts/src) · [插件接口](packages/plugin-sdk/src)                                                                                  |
+| 想做什么               | 从哪里看起                                                                                                                                                                             |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 改进选镜与节奏         | [导演技能](skills/linetest-director/README.md) · [旅行剪辑示例](skills/linetest-director/vlog/SKILL.md)                                                                                |
+| 修改工作台或接入智能体 | [工作台](apps/desktop/src/renderer/pages/workbench) · [智能体连接](apps/desktop/src/main/agent/acp/acp-host.ts) · [修改历史](apps/desktop/src/main/domains/work/cards/card-history.ts) |
+| 研究剪辑与动画         | [时间轴引擎](packages/core/src) · [场景渲染](packages/scene-runtime/src)                                                                                                               |
+| 扩展工具、素材源和服务 | [公共协议](packages/contracts/src) · [插件接口](packages/plugin-sdk/src) · [扩展入门](docs/extending/GETTING-STARTED.md)                                                               |
 
-作品状态由桌面端主进程统一管理。智能体通过工具提出修改，请保留审阅流程和定稿锁。时间轴引擎与界面保持独立，同一帧反复渲染应得到相同结果。详见[技术架构](docs/ARCHITECTURE.md)和[代码规范](docs/CODING-STANDARDS.md)。
+作品状态由桌面端主进程统一管理。智能体通过工具提出修改，请保留审阅流程和定稿锁。时间轴引擎与界面保持独立，同一帧反复渲染应得到相同结果。详见[开发者文档中心](docs/README.md)、[系统架构总览](docs/architecture/OVERVIEW.md)、[代码规范](docs/standards/CODING-STANDARDS.md)和[测试规范](docs/standards/TESTING-STANDARDS.md)。
 
 ## 提交改动
 

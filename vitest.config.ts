@@ -1,9 +1,24 @@
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vitest/config';
 
+const rootDir = fileURLToPath(new URL('.', import.meta.url));
+
 export default defineConfig({
-  resolve: { conditions: ['development', 'node', 'import'] },
+  resolve: {
+    conditions: ['development', 'node', 'import'],
+    alias: [
+      {
+        find: /^@linetest\/plugin-sdk$/,
+        replacement: join(rootDir, 'packages/plugin-sdk/src/index.ts'),
+      },
+      {
+        find: /^zod$/,
+        replacement: join(rootDir, 'packages/plugin-sdk/node_modules/zod/index.js'),
+      },
+    ],
+  },
   test: {
     environment: 'node',
     // 兜底隔离：未显式 stubEnv 的测试默认把应用偏好重定位到临时目录，
@@ -16,6 +31,7 @@ export default defineConfig({
       'scripts/**/*.test.ts',
       'packages/*/tests/**/*.test.ts',
       'apps/desktop/**/*.test.{ts,tsx}',
+      'docs/extending/examples/**/*.test.ts',
     ],
   },
 });

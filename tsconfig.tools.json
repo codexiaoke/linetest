@@ -4,13 +4,18 @@
     "noEmit": true,
     "types": ["node"],
     "lib": ["ES2023", "DOM"],
-    "allowImportingTsExtensions": true
+    "allowImportingTsExtensions": true,
+    "paths": {
+      "@linetest/plugin-sdk": ["./packages/plugin-sdk/dist/index.d.ts"],
+      "zod": ["./packages/plugin-sdk/node_modules/zod/index.d.cts"]
+    }
   },
   "include": [
     "scripts/**/*.ts",
     "vitest.config.ts",
     "packages/*/tests/**/*.ts",
-    "packages/scene-runtime/bench/**/*.ts"
+    "packages/scene-runtime/bench/**/*.ts",
+    "docs/extending/examples/**/*.ts"
   ],
   "references": [
     {

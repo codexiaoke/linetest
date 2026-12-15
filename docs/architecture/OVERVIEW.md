@@ -1,0 +1,193 @@
+# Linetest 系统架构总览
+
+本文档说明 Linetest 的整体进程边界、包间单向依赖、主进程五层架构、渲染层四层 FSD、渲染导出双管线、作品目录模型、内置导演接入机制以及第三方开源协议边界。
+
+- 详细目录与文件归属见 [模块地图（MODULE-MAP.md）](MODULE-MAP.md)
+- 不可破坏的核心约束见 [架构不变量（INVARIANTS.md）](INVARIANTS.md)
+- 关键取舍背景见 [架构决策记录（adr/）](adr/0001-integer-tick-timebase.md)
+
+---
+
+## 一、进程拓扑与通信边界
+
+Linetest 桌面端由 6 类边界清晰的运行单元组成。**Electron 主进程是整个系统唯一的状态写入源与系统资源装配根**：
+
+```text
+┌─────────────────────────────────────────────────────────────────────────┐
+│ 主窗口渲染进程（renderer）                                               │
+│  app/ -> pages/ -> features/ -> shared/   (React 19 + MemoryRouter)    │
+│  · 只读消费 WorkbenchSnapshot，绝不直连 SQLite / Node fs / Electron      │
+└──────────────▲─────────────────────────────────────────│────────────────┘
+               │ 只读快照推送 / 媒体协议 linetest-media://  │ 结构化命令 dispatch
+┌──────────────│─────────────────────────────────────────▼────────────────┐
+│ 预加载桥（preload · contextIsolation: true）                             │
+│  · 暴露受 Zod 校验的窄桥 window.linetest                                 │
+└──────────────▲─────────────────────────────────────────│────────────────┘
+               │                                         ▼
+┌──────────────┴──────────────────────────────────────────────────────────┐
+│ Electron 主进程（main · 唯一状态源）                                      │
+│  app -> workbench -> agent -> domains/* -> infra                        │
+│  · 持有唯一 linetest.json 写权、node:sqlite 连接、JobQueue、PluginHost    │
+├──────────────────────┬───────────────────────────┬──────────────────────┤
+│ stdio NDJSON (ACP)   │ 隐藏离屏窗口 (offscreen)   │ 系统原生/媒体子进程    │
+│ ▼                    │ ▼                         │ ▼                    │
+│ 本机外部智能体 /      │ · 4K 逐帧确定性渲染        │ · 纯 LGPL ffmpeg     │
+│ 随包内置导演 (Pi)     │ · 排版/构图 WASM 推理      │ · mac-capture (Swift)│
+│ ▲                    │ · WebCodecs 离屏导出兜底   │ · 本地 ASR/TTS MCP   │
+│ │ 本地 UDS / Pipe    └───────────────────────────┴──────────────────────┘
+│ └── acp-bridge（随包极薄 stdio MCP 工具桥，注入 15 个核心工具 + 插件工具）
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 二、工作区共享包与单向依赖
+
+仓库以 `pnpm workspace` 划分为 4 个纯 TypeScript 共享包和 1 个桌面应用装配根。跨包依赖严格受 `scripts/check-boundaries.ts` 门禁强制检验：
+
+```text
+               ┌────────────────────────┐
+               │  @linetest/contracts   │  零内部依赖；Zod Schema 与跨进程权威类型
+               └───────▲────────▲───────┘
+          ┌────────────┘        │        └────────────┐
+          │                     │                     │
+┌─────────┴─────────┐ ┌─────────┴─────────┐ ┌─────────┴──────────┐
+│  @linetest/core   │ │@linetest/plugin-sdk│ │@linetest/scene-runtime│
+│ 纯领域内核：时间轴 │ │ 四大扩展槽位契约、 │ │ 纯帧确定性运行时：   │
+│ Tick/锚点/修改卡   │ │ 清单、生命周期、   │ │ prepare + evalFrame │
+│ 零 DOM/Node/FS    │ │ API 表面快照锁定   │ │ 零主进程/Node 依赖   │
+└─────────▲─────────┘ └─────────▲─────────┘ └─────────▲──────────┘
+          │                     │                     │
+          └──────────────┬──────┴──────────────┬──────┘
+                         │                     │
+            apps/desktop/main              apps/desktop/renderer & offscreen
+          （可依赖全部 4 个共享包）         （仅允许依赖 contracts 与 scene-runtime）
+```
+
+- **禁止相对路径跨包穿透**：跨包引用一律经目标包 `package.json` 声明的公开 `exports`。
+- **全仓零循环依赖**：`check-boundaries.ts` 使用 Tarjan 强连通分量算法检测全部源码边，强制 **0 运行时循环依赖、0 类型循环依赖**。
+
+---
+
+## 三、主进程五层架构与子域公开桶
+
+主进程 `apps/desktop/src/main/` 严格划分为 5 个单向层次（`infra < domains < agent < workbench < app`），只允许高层依赖低层，严禁逆向依赖：
+
+| 层级 | 目录 | 职责 | 允许依赖 |
+|---|---|---|---|
+| **Layer 4** | `app/` | 应用装配、窗口生命周期、菜单/托盘、自定义媒体协议、更新轮询与退出清理 | `workbench`, `agent`, `domains/*`, `infra` |
+| **Layer 3** | `workbench/` | 渲染层 IPC 注册、`WorkbenchController`、分域命令处理器 `handlers/` 与只读快照装配 | `agent`, `domains/*`, `infra` |
+| **Layer 2** | `agent/` | ACP 宿主连接、权限与路径沙箱、会话管理、随包内置导演与 15 个 MCP 视频工具实现 | `domains/*`, `infra` |
+| **Layer 1** | `domains/*` | 8 个高内聚业务子域（`work` / `media` / `export` / `speech` / `templates` / `plugins` / `capture` / `update`） | 本子域内部、其他子域的**公开桶 `index.ts`**、`infra` |
+| **Layer 0** | `infra/` | 纯基础设施（配置读写与脱敏、原子文件操作、取消/超时工具、日志、端口接口、FFmpeg 音频辅助） | 外部包与共享契约（绝不引用上层） |
+
+**子域封装铁律**：主进程中任何跨子域引用 `domains/<domain>` 的代码，**必须且只能经 `domains/<domain>/index.ts` 公开桶导入**，禁止直接导入子域内部实现文件；同子域内部按职责细分目录，不得产生循环依赖。详见 [ADR-0004](adr/0004-main-five-layer-and-domain-barrels.md)。
+
+---
+
+## 四、渲染层四层 FSD 与双主题隔离
+
+渲染进程 `apps/desktop/src/renderer/` 采用严格四层 Feature-Sliced Design：
+
+```text
+index.ts -> app/ -> pages/<page>/index.ts -> features/<domain>/index.ts -> shared/
+```
+
+- **零横向耦合**：`features/` 下 6 个领域（`agent` / `timeline` / `preview` / `resources` / `course` / `capture`）之间互相 **0 依赖**，跨功能联动一律经 `pages/workbench` 编排或发往主进程 `dispatch`。
+- **路由纪律**：页面切换统一使用 `react-router` 的 `MemoryRouter`，严禁使用改动主帧 `file://` URL 的 `BrowserRouter` / `HashRouter`，保持 Electron IPC 来源鉴权稳定。
+- **双主题与成片绝对隔离**：
+  - 工作台界面通过根容器 `data-theme="dark" | "light"` 消费 `shared/styles/theme-tokens.css` 中的语义 CSS 变量，默认暗黑科技风，同时完整支持白天明亮风及跟随系统；组件源码与 `*.module.css` 严禁硬编码颜色值。
+  - 预览窗与离屏窗口内的 `scene-runtime` 视频成片画布与工作台主题完全隔离，成片配色仅由作品 `linetest.json` 的主题配置决定，切换软件黑白界面绝不改变视频成片任何一帧像素。
+
+---
+
+## 五、统一渲染、代理与双导出管线
+
+Linetest 以**双模同核、单合成器**同时兼顾实时预览流畅度与 4K 逐帧导出精确性：
+
+1. **两阶段确定性求值（`scene-runtime`）**：
+   - `prepareScene`：在素材或文本变更时一次性固化词对齐、代码跨步分词配对（Shiki）、图节点布局（Dagre）、固定种子手绘路径与横竖双画幅字幕分屏表（`paginateSubtitle`），缓存至 `.linetest/prepared/`。
+   - `evalFrame(frame)`：仅依据整数帧号、视口尺寸与准备态纯函数求值；ESLint 静态禁止 `Math.random`、`Date.now`、`new Date`、`performance.now`、`crypto.randomUUID` 等一切非确定性源。
+2. **实时预览与 720p 短 GOP 代理**：
+   - Web Audio API 以人声旁白为主时钟换算帧号驱动画布。
+   - 导入视频由后台纯 LGPL FFmpeg 生成 `.linetest/proxies/` 720p 短 GOP 代理与源帧映射索引（v2 含 `proxySha256` 校验与损坏自愈）；渲染层经 `linetest-media://proxy/<assetId>?g=<n>` 流式取帧，代理不可用或解码失败时上报并回退原件，陈旧帧沿用上限 1 秒。
+3. **离屏精确导出双管道**：
+   - **主路径（纯 LGPL FFmpeg）**：主进程驱动离屏窗口两阶段同步提交（`prepareSceneFrame` → `webContents.on('paint')` 屏障 → `commitPreparedScene`），按帧将原始 BGRA 像素经有界异步队列送入 `ffmpeg`（macOS VideoToolbox / Windows Media Foundation `h264_mf` / 兜底 `mpeg4`），异常时自动无缝回退 PNG 管道；支持纯包装层 ProRes 4444 透明 `.mov` 导出与 EBU R128 `-16 LUFS` 响度归一化。
+   - **兜底路径（WebCodecs + Mediabunny）**：无可用 FFmpeg 时经离屏 WebCodecs 编码封装 MP4；全画幅纯 `canvas2d` / `three` 场景支持 `VideoFrame` 直通。
+   - **全链路混音一致**：Web Audio 预览、FFmpeg 导出与 WebCodecs 导出共用同一份 `audioIntervals`、轨道静音/独奏/增益、淡入淡出、循环相位与人声闪避语义。
+4. **参数化模板与界面复刻（`html` 运行时）**：
+   - 内置 7 套舞台模板、6 套原理教学模板与 15 套实拍透明包装/容器/新闻/产品模板，源码统一以 `*.tpl.js?raw` 外置并受 SHA-256 快照与 `SCENE_TEMPLATE_RUNTIME_VERSION` 守护。
+   - `html` 运行时经无 DOM 白名单净化器剥离脚本、外部资源与非确定性 CSS，支持 `@scope` 隔离、CSS 锚点光标、`cameraSequence` 镜头序列与排版/遮挡诊断。
+
+---
+
+## 六、作品与课程目录模型
+
+每个作品是磁盘上的开放文件夹，**真资产与可重建派生缓存彻底分离**：
+
+```text
+<work-folder>/
+├── linetest.json           # 作品唯一事实源（时间轴、片段、锚点、定稿锁、变量、精华版、素材指纹）
+├── scenes/                 # 已接受的自定义纯帧画面源码（*.ts）
+│   └── .staging/           # 待审自定义画面暂存区（接受转正，拒绝/撤回自动清理）
+├── assets/                 # 随作品归档的媒体（captures / generated / imported）
+├── snapshots/              # 整片命名历史快照
+├── exports/                # 导出成片、透明包装层、字幕、封面与发布文案
+└── .linetest/              # 派生缓存（整体删除后重开作品可 100% 自动重建）
+    ├── index.sqlite        # SQLite 索引（出处反查、对话与修改卡、任务队列）
+    ├── analysis/           # 素材理解结果（镜头、质量、构图、转写，可经全局缓存跨作品复用）
+    ├── prepared/           # 画面准备态固化快照
+    ├── proxies/            # 720p 短 GOP 预览代理、帧索引与波形峰值
+    └── tts-cache/          # 单句配音内容寻址缓存
+```
+
+**多集课程工作区**采用零侵入向上包裹：`<course-folder>/linetest-course.json` 记录课节列表与共享风格模板，各课节子目录仍是标准独立作品；全局偏好与服务凭据只存于 `~/.linetest/config.json`（权限 `0600`，原子 `rename` 写入，不使用系统钥匙串），绝不写入作品目录。
+
+---
+
+## 七、ACP 智能体宿主与内置导演
+
+Linetest 作为标准 **ACP（Agent Client Protocol）客户端宿主** 运行在主进程 `agent/` 层，同时支持两类导演通路：
+
+1. **外部本机智能体**：经官方 `@agentclientprotocol/sdk` 对接 Codex、Claude、Pi、OpenCode、Gemini 或自定义命令，在 `session/new` 通过内置极薄 `stdio` MCP 桥（`acp-bridge`）注入当前作品专用的 15 个核心视频工具与启用的插件工具。
+2. **随包内置导演（`builtin`）**：随包分发精确版本的开源 Pi（`@earendil-works/pi-coding-agent@1.9.0` + `pi-acp`，经 `ELECTRON_RUN_AS_NODE=1` 运行，构建期强制 122 项生产依赖许可闸门与离线厂商目录快照），运行于私有 `PI_CODING_AGENT_DIR` 与最小环境变量中，启用 `--no-session` 禁落盘与 `PI_OFFLINE=1`，仅向用户所选厂商发起模型请求，严禁订阅令牌与遥测。
+3. **安全围栏与对话主导审阅**：
+   - 所有路径经 `fs.realpath` 规范化，硬性拒绝直接修改 `linetest.json`、解锁定稿或访问作品及授权目录外路径（含 `~/.linetest/config.json`）。
+   - 所有时间轴与画面修改均以修改卡或整片方案卡呈现，支持零污染内存投影试看、定稿锁拦截与按卡撤销。详见 [ADR-0007](adr/0007-conversation-first-review-cards.md)。
+
+---
+
+## 第三方依赖与开源协议边界
+
+> 本节为 Linetest 第三方依赖选型、开源协议边界与禁用红线的权威说明。随包模型许可另见 [THIRD_PARTY_NOTICES.txt](../../apps/desktop/resources/composition/THIRD_PARTY_NOTICES.txt)。
+
+### 全栈基础与工程工具链
+
+| 层级 | 选定方案 | 说明 |
+|---|---|---|
+| **运行时与包管理** | Node 24 LTS + `pnpm@10` Workspace + TypeScript 5.9 (`strict`) | 与 Electron 内置 Node 对齐，免原生编译直接使用 `node:sqlite` |
+| **桌面外壳与构建** | Electron 45+ + `electron-vite` + `electron-builder` | 主进程、工具桥、Preload、主界面与离屏窗口统一构建 |
+| **界面、主题与图标** | React 19 + `react-router`（`MemoryRouter`）+ CSS Modules + 双主题语义 CSS Token + Hugeicons | 内存路由不改动主帧文件 URL；界面主题与视频成片主题严格隔离 |
+| **质量与架构门禁** | `vitest` + `eslint` (`typescript-eslint`) + `prettier` + `scripts/check-boundaries.ts` | 通过 `pnpm check:local` 纯本地一键执行；`vitest.config.ts` 默认隔离 `LINETEST_CONFIG_DIR` |
+
+### 复用的成熟开源组件（商业友好协议）
+
+| 子领域 | 采用方案 | 协议 | 职责与集成防坑规范 |
+|---|---|---|---|
+| **ACP 与工具桥** | `@agentclientprotocol/sdk` + `@modelcontextprotocol/server` + `zod` + `shell-path` | Apache-2.0 / MIT | 标准 ACP 宿主、内置 `stdio` 工具桥参数校验与 JSON Schema 转换、补齐登录 Shell `PATH` |
+| **内置导演** | `@earendil-works/pi-coding-agent`（精确版本）+ `pi-acp` + `codex-acp`（随包适配器） | MIT / Apache-2.0 | 随包运行时及开源适配器；构建期逐包校验 122 项生产依赖（MIT / Apache-2.0 / BSD / ISC / 0BSD / BlueOak-1.0.0；`quickjs-wasi` 内嵌 Mbed TLS 4.0.0 选用 Apache-2.0 并绑定哈希白名单） |
+| **桌面端内存路由** | `react-router` | MIT | 仅使用 `MemoryRouter` 管理页面切换，不触碰主帧 `file://` URL |
+| **代码块平滑演进** | `shiki` + `@shikijs/magic-move/core` | MIT | 仅在 `prepare` 阶段生成跨步 Token 配对表并固化，按帧位移由 `scene-runtime` 求值 |
+| **架构图与流程布局** | `@dagrejs/dagre` | MIT | 准备阶段计算节点坐标与连线路由快照，交由 SVG 原语按帧绘制 |
+| **弹簧、缓动与形变** | `popmotion` (`spring`) + `d3-ease` + `flubber` | MIT / BSD-3 | 使用 `spring(opts).next(tMs)` 跳帧采样，严禁自动播放 `animate()` |
+| **公式与手绘圈注** | `katex` + `roughjs` + `perfect-freehand` | MIT | 离线公式排版；`roughjs` 固定非零 `seed` 并禁用非确定性填充 |
+| **构图检测推理** | RTen WASM + YuNet + NanoDet-Plus + PP-OCRv5 mobile det | MIT / Apache-2.0 | 离线单线程 WASM 推理（模型固定 SHA-256，见随包声明）；构建期仅对该产物放行 Rust 标准库 `Unicode-3.0` |
+| **解码、代理与导出** | 随包纯 LGPL 构建 `ffmpeg / ffprobe`（含静态 `dav1d` BSD-2-Clause）+ `mediabunny` | LGPL-2.1 / BSD-2-Clause / MPL-2.0 | 纯 LGPL 构建禁止 GPL/nonfree；打包前经 `scripts/verify-ffmpeg-bundle.mjs` 强制校验许可证与动态库导入表 |
+
+### 明确排除项（许可证红线）
+
+- **排除 Remotion**：商业许可限制包装为派生视频软件分发，且存在按次渲染计费条款。
+- **排除 GSAP**：自定义许可对可视化动画编辑工具有额外商业授权限制。
+- **排除启用 `--enable-gpl` / `--enable-nonfree` 的 FFmpeg 构建**：严防 GPL 传染与不可再分发条款；详见 [ADR-0006](adr/0006-lgpl-ffmpeg-and-license-boundary.md)。
+- **排除 `elkjs`（含 GPL-3.0 选项）与 `waveform-data`（LGPL-3.0）**：统一由上述 MIT 方案替代。
+- **不随包分发受限商业 SDK 适配器**（如 `claude-agent-acp`）：仅允许用户在检测到本机 CLI 后按需安装至私有目录。

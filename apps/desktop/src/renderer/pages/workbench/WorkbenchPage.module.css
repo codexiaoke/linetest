@@ -100,6 +100,15 @@
   border-top-right-radius: 0;
 }
 
+/* Windows 融合顶栏下让右侧 AI 导演贴齐窗口右边，避免 6px 外边距在原生关闭按钮下切出竖缝 */
+:global(#workbench[data-windows='true']) .editor[data-fused-header='true'] {
+  padding-right: 0;
+}
+:global(#workbench[data-windows='true']) .editor[data-fused-header='true'] > aside {
+  border-right: 0;
+  border-bottom-right-radius: 0;
+}
+
 @media (max-width: 1279px) {
   .editor > section[aria-label='资源与大纲'] {
     overflow: visible;

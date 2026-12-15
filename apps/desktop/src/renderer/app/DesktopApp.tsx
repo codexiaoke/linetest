@@ -1,7 +1,14 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type CSSProperties,
+} from 'react';
 import { RefreshIcon } from '@hugeicons/core-free-icons';
 import { BrandMark, Button, ErrorBanner, ErrorContext, Icon } from '../shared/ui';
-import { isMacPlatform, type Send } from '../shared/model';
+import { isMacPlatform, isWindowsPlatform, type Send } from '../shared/model';
 import type { WorkbenchSnapshot, DesktopBridgeApi } from '@linetest/contracts';
 
 import {
@@ -24,6 +31,11 @@ import { CaptureHudPage } from '../pages/capture-hud';
 import { AppRouter } from './AppRouter';
 import { primitives as ui } from '../shared/styles';
 import s from './DesktopApp.module.css';
+interface WindowControlsOverlayLike extends EventTarget {
+  readonly visible: boolean;
+  getTitlebarAreaRect(): DOMRect;
+}
+
 /** React 管理工作台根节点的实际主题；场景 iframe 仅接收 scene-runtime 的独立文档。 */
 export function WorkbenchRoot({
   snapshot,
@@ -35,12 +47,45 @@ export function WorkbenchRoot({
   hud?: boolean;
 }) {
   const isMac = isMacPlatform();
+  const isWin = isWindowsPlatform();
+  const [winRightInset, setWinRightInset] = useState<number>();
+  useEffect(() => {
+    if (!isWin || hud || typeof navigator === 'undefined' || typeof window === 'undefined') return;
+    const overlay = (navigator as Navigator & { windowControlsOverlay?: WindowControlsOverlayLike })
+      .windowControlsOverlay;
+    if (!overlay) return;
+    const sync = () => {
+      if (!overlay.visible) {
+        setWinRightInset(0);
+        return;
+      }
+      const rect = overlay.getTitlebarAreaRect();
+      if (!Number.isFinite(rect.width) || rect.width <= 0) {
+        setWinRightInset(undefined);
+        return;
+      }
+      setWinRightInset(Math.max(0, Math.round(window.innerWidth - (rect.x + rect.width))));
+    };
+    sync();
+    overlay.addEventListener('geometrychange', sync);
+    window.addEventListener('resize', sync);
+    return () => {
+      overlay.removeEventListener('geometrychange', sync);
+      window.removeEventListener('resize', sync);
+    };
+  }, [isWin, hud]);
+  const rootStyle =
+    isWin && !hud && winRightInset !== undefined
+      ? ({ '--ui-titlebar-right-inset': `${winRightInset}px` } as CSSProperties)
+      : undefined;
   return (
     <main
       id="workbench"
       className={hud ? ui.workbench + ' ' + s.hud : ui.workbench}
       data-theme={snapshot?.uiTheme ?? 'dark'}
       data-macos={isMac ? 'true' : undefined}
+      data-windows={isWin && !hud ? 'true' : undefined}
+      style={rootStyle}
     >
       {children}
     </main>

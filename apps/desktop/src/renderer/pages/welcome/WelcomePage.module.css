@@ -11,7 +11,8 @@
 }
 .header {
   justify-content: space-between;
-  padding: 0 clamp(14px, 3vw, 24px) 0 calc(var(--ui-titlebar-inset) + 10px);
+  padding: 0 max(clamp(14px, 3vw, 24px), calc(var(--ui-titlebar-right-inset) + 10px)) 0
+    calc(var(--ui-titlebar-inset) + 10px);
   border-bottom: 1px solid var(--ui-line);
   background: var(--ui-background);
   -webkit-app-region: drag;

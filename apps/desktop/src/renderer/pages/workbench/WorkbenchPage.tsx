@@ -9,6 +9,7 @@ import { ClipSourceDialog } from './ClipSourceDialog';
 import {
   activeTake,
   DirectorComposerContext,
+  isWindowsPlatform,
   type Audition,
   type Send,
   type WorkView,
@@ -241,8 +242,11 @@ export function WorkbenchPage({
     view.status === 'base' &&
     resourcesCollapsed &&
     !position.agentCollapsed;
+  const isWin = isWindowsPlatform();
   const fusedHeader = !position.agentCollapsed && !isEmptyStudio;
-  const utilityActions = fusedHeader ? (
+  // Windows 右上角被原生最小化/最大化/关闭按钮占用，融合顶栏时将全局操作保留在左中顶栏，避免右侧 AI 导演顶栏拥挤或被遮挡。
+  const fuseUtilityIntoAgent = fusedHeader && !isWin;
+  const utilityActions = fuseUtilityIntoAgent ? (
     <ToolbarUtilityActions
       snapshot={snapshot}
       view={view}
@@ -286,7 +290,8 @@ export function WorkbenchPage({
         onCaptureOpenChange={onCaptureOpenChange}
         panel={toolbarPanel}
         onPanelChange={setToolbarPanel}
-        hideRightActions={fusedHeader}
+        hideRightActions={fuseUtilityIntoAgent}
+        ownsRightEdge={!fusedHeader}
       />
       <ResourcePanel
         importNotice={snapshot.importNotice}

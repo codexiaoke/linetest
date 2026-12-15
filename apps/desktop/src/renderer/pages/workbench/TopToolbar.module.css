@@ -13,6 +13,9 @@
   border-bottom: 1px solid var(--ui-line);
   -webkit-app-region: drag;
 }
+.topline[data-owns-right-edge='true'] {
+  padding-right: calc(var(--ui-titlebar-right-inset) + 4px);
+}
 .topline
   :is(
     button,

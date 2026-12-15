@@ -77,6 +77,9 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     setAlwaysOnTop = vi.fn();
     setVisibleOnAllWorkspaces = vi.fn();
     setContentProtection = vi.fn();
+    setBackgroundColor = vi.fn();
+    setTitleBarOverlay = vi.fn();
+    setMenuBarVisibility = vi.fn();
     destroy = vi.fn(() => {
       this.destroyed = true;
       this.emit('closed');
@@ -168,6 +171,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
   const openPath = vi.fn<(directory: string) => Promise<string>>().mockResolvedValue('');
   const hostOptions = vi.fn<(options: DesktopOptions) => void>();
   const showMessageBox = vi.fn().mockResolvedValue({ response: 0 });
+  const setApplicationMenu = vi.fn();
   vi.doMock('electron', () => ({
     app,
     BrowserWindow,
@@ -180,10 +184,10 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     ipcMain: { handle, removeHandler },
     ipcRenderer,
     contextBridge: { exposeInMainWorld },
-    // 启动时总会设置 macOS 应用菜单；托盘用例再覆盖同名导出。
+    // 启动时总会设置应用菜单（macOS 中文菜单 / 非 macOS 清空菜单）；托盘用例再覆盖同名导出。
     Menu: {
       buildFromTemplate: (template: MenuItemConstructorOptions[]) => template,
-      setApplicationMenu: () => {},
+      setApplicationMenu,
     },
     ...(withTray && {
       Tray,
@@ -191,7 +195,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
       nativeImage: { createFromPath },
       Menu: {
         buildFromTemplate: (template: MenuItemConstructorOptions[]) => template,
-        setApplicationMenu: () => {},
+        setApplicationMenu,
       },
       shell: { openPath, showItemInFolder },
     }),
@@ -262,6 +266,7 @@ async function start(primary: boolean, { withTray = false, initial = idle } = {}
     createFromPath,
     setTemplateImage,
     setContextMenu,
+    setApplicationMenu,
     setTitle,
     destroyTray,
     notices,
@@ -984,4 +989,35 @@ it('语音指令只接收工作台主帧的有效请求，在启动和退出时�
   expect(removeHandler).toHaveBeenCalledWith(channel);
   await vi.waitFor(() => expect(didQuit).toHaveBeenCalledOnce());
   expect(cleanVoiceRecordings).toHaveBeenCalledTimes(2);
+});
+
+it('主题切换时同步更新主窗口底色，并在 Windows 上同步更新标题栏叠加层图标配色', async () => {
+  const { app, windows, broadcast, setApplicationMenu } = await start(true);
+  const main = [...windows.values()][0];
+  if (!main) throw Error('缺少主窗口');
+  if (process.platform === 'darwin') {
+    expect(setApplicationMenu).toHaveBeenCalledWith(expect.any(Array));
+  } else {
+    expect(setApplicationMenu).toHaveBeenCalledWith(null);
+    expect(main.setMenuBarVisibility).toHaveBeenCalledWith(false);
+  }
+  broadcast({ ...idle, uiTheme: 'light' });
+  expect(main.setBackgroundColor).toHaveBeenLastCalledWith('#eceef2');
+  if (process.platform === 'win32') {
+    expect(main.setTitleBarOverlay).toHaveBeenLastCalledWith({
+      color: '#00000000',
+      symbolColor: '#20232b',
+      height: 38,
+    });
+  }
+  broadcast({ ...idle, uiTheme: 'dark' });
+  expect(main.setBackgroundColor).toHaveBeenLastCalledWith('#09090c');
+  if (process.platform === 'win32') {
+    expect(main.setTitleBarOverlay).toHaveBeenLastCalledWith({
+      color: '#00000000',
+      symbolColor: '#f2f2f4',
+      height: 38,
+    });
+  }
+  app.quit();
 });

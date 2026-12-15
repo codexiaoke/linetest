@@ -20,6 +20,11 @@ import {
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { appMenuTemplate } from './app-menu.js';
+import {
+  windowsTitleBarOverlay,
+  workbenchBackgroundColor,
+  workbenchWindowChromeOptions,
+} from './window-chrome.js';
 import { CaptureHud } from './capture-hud.js';
 import { COVER_IMAGE_EXTENSIONS } from './project-cover.js';
 import { preparePickerDefaultPath } from './projects-directory.js';
@@ -119,26 +124,53 @@ function activateWorkbench(window: BrowserWindow, restoreMinimized = false) {
   window.focus();
   if (process.platform === 'darwin') app.focus?.({ steal: true });
 }
+let lastAppliedWindowTheme: 'dark' | 'light' | undefined;
+
+function applyWindowChromeTheme(window: BrowserWindow, theme: 'dark' | 'light') {
+  if (window.isDestroyed()) return;
+  window.setBackgroundColor?.(workbenchBackgroundColor(theme));
+  if (process.platform === 'win32') {
+    window.setTitleBarOverlay?.(windowsTitleBarOverlay(theme));
+  }
+}
+
 async function openWorkbench() {
-  const isMac = process.platform === 'darwin';
+  const initialTheme =
+    lastAppliedWindowTheme ??
+    config.resolveTheme(config.read().uiTheme, () =>
+      nativeTheme.shouldUseDarkColors ? 'dark' : 'light',
+    );
   const window = new BrowserWindow({
     title: 'Linetest',
     width: 1440,
     height: 900,
     minWidth: 1080,
     minHeight: 680,
-    backgroundColor: '#0b0e14',
-    ...(isMac
-      ? {
-          titleBarStyle: 'hiddenInset',
-          trafficLightPosition: { x: 14, y: 13 },
-        }
-      : {}),
+    ...workbenchWindowChromeOptions(process.platform, initialTheme),
     webPreferences: {
       ...preferences,
       partition: WORKBENCH_SESSION_PARTITION,
     },
   });
+  if (process.platform !== 'darwin') {
+    window.setMenuBarVisibility?.(false);
+    // 非 macOS 移除原生顶部菜单栏以消除白条；开发态保留常用调试快捷键。
+    if (!app.isPackaged) {
+      window.webContents.on('before-input-event', (event, input) => {
+        if (input.type !== 'keyDown') return;
+        const key = input.key.toLowerCase();
+        if (input.key === 'F12' || (input.control && input.shift && key === 'i')) {
+          event.preventDefault();
+          window.webContents.toggleDevTools();
+        } else if (input.control && !input.alt && key === 'r') {
+          event.preventDefault();
+          if (input.shift) window.webContents.reloadIgnoringCache();
+          else window.webContents.reload();
+        }
+      });
+    }
+  }
+  lastAppliedWindowTheme = initialTheme;
   window.webContents.on('will-navigate', (event) => event.preventDefault());
   window.webContents.setWindowOpenHandler((details) => {
     const parsed = details?.url ? SafeExternalUrlSchema.safeParse(details.url) : undefined;
@@ -305,6 +337,10 @@ function connectDesktopEvents(host: WorkbenchHostController) {
   });
   const unsubscribe = host.subscribe((snapshot) => {
     if (quitting) return;
+    if (snapshot.uiTheme !== lastAppliedWindowTheme) {
+      lastAppliedWindowTheme = snapshot.uiTheme;
+      for (const window of windows) applyWindowChromeTheme(window, snapshot.uiTheme);
+    }
     tray?.update(snapshot);
     notifications.update(snapshot);
     hud.update(snapshot.capture, windows.values().next().value, (req) => host.dispatch(req));
@@ -385,11 +421,12 @@ if (!app.requestSingleInstanceLock()) {
     .whenReady()
     .then(async () => {
       if (quitting) return;
-      // 不设置时 macOS 显示 Electron 自带的英文菜单。
+      // macOS 使用中文系统菜单；Windows/Linux 隐藏原生菜单栏，避免顶部叠加白色英文 File/Edit 条。
       if (process.platform === 'darwin')
         electron.Menu.setApplicationMenu(
           electron.Menu.buildFromTemplate(appMenuTemplate('Linetest', app.isPackaged)),
         );
+      else electron.Menu.setApplicationMenu(null);
       if (process.platform === 'darwin' && !app.isPackaged) {
         const devIconPath = fileURLToPath(new URL('../../build/icon.png', import.meta.url));
         if (existsSync(devIconPath)) app.dock?.setIcon?.(devIconPath);
@@ -398,6 +435,9 @@ if (!app.requestSingleInstanceLock()) {
       if (quitting) return;
       // 桌面端仅向创作者暴露「自动模式」与「完全访问」，启动时把缺省/旧档位统一收口到自动模式。
       const initialConfig = config.read();
+      if (nativeTheme.themeSource !== initialConfig.uiTheme) {
+        nativeTheme.themeSource = initialConfig.uiTheme;
+      }
       if (
         initialConfig.agentPermissionMode !== 'auto' &&
         initialConfig.agentPermissionMode !== 'full_access'
@@ -432,7 +472,10 @@ if (!app.requestSingleInstanceLock()) {
           exportsInProgress.add(job);
           return job.finally(() => exportsInProgress.delete(job));
         },
-        systemTheme: () => (nativeTheme.shouldUseDarkColors ? 'dark' : 'light'),
+        systemTheme: () => {
+          if (nativeTheme.themeSource !== 'system') nativeTheme.themeSource = 'system';
+          return nativeTheme.shouldUseDarkColors ? 'dark' : 'light';
+        },
         chooseCoverImageFile: async () => {
           const result = await dialog.showOpenDialog({
             title: '选择作品封面图片',
@@ -654,9 +697,13 @@ if (!app.requestSingleInstanceLock()) {
         authorize(event);
         return host.readCaptureEvents(raw);
       });
-      ipcMain.handle('workbench:dispatch', (event, raw: unknown) => {
+      ipcMain.handle('workbench:dispatch', async (event, raw: unknown) => {
         authorize(event);
-        return host.dispatch(raw);
+        await host.dispatch(raw);
+        if (raw && typeof raw === 'object' && (raw as { type?: unknown }).type === 'set_ui_theme') {
+          const next = config.read().uiTheme;
+          if (nativeTheme.themeSource !== next) nativeTheme.themeSource = next;
+        }
       });
       host.broadcast();
       await showOrCreateWorkbench();

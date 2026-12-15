@@ -37,9 +37,13 @@
   --ui-highlight: rgba(255, 255, 255, 0.12);
   --ui-mono: ui-monospace, 'SFMono-Regular', monospace;
   --ui-titlebar-inset: 0px;
+  --ui-titlebar-right-inset: 0px;
 }
 #workbench[data-macos='true'] {
   --ui-titlebar-inset: 84px;
+}
+#workbench[data-windows='true'] {
+  --ui-titlebar-right-inset: 138px;
 }
 #workbench[data-theme='light'],
 [data-theme='light'] {

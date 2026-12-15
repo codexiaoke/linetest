@@ -6,3 +6,11 @@ export function isMacPlatform(): boolean {
   if (typeof navigator === 'undefined') return false;
   return /Macintosh|MacIntel/i.test(`${navigator.userAgent ?? ''} ${navigator.platform ?? ''}`);
 }
+
+/**
+ * 判断当前渲染进程是否运行在 Windows 上（用于为原生右上角窗口控制按钮预留安全留白）。
+ */
+export function isWindowsPlatform(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Windows|Win32|Win64/i.test(`${navigator.userAgent ?? ''} ${navigator.platform ?? ''}`);
+}

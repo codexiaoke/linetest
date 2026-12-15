@@ -1,10 +1,14 @@
-import { expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { CourseSnapshotSchema, type CourseSnapshot } from '@linetest/contracts';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fixture } from '../../../shared/testing';
 import type { EditorPosition } from '../../../shared/state';
 import { WorkbenchPage, previewStartFrame } from '../WorkbenchPage';
 import { Dialog, ErrorContext } from '../../../shared/ui';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 function markup(
   status: 'base' | 'preview',
@@ -241,4 +245,38 @@ it('打开课节时在顶栏展示紧凑课程切换入口而不占用主区域�
   expect(html).not.toContain('aria-label="课程导航"');
   expect(html).toContain('多轨语义时间轴');
   expect(markup('base')).not.toContain('aria-label="切换课节与课程管理"');
+});
+
+it('Windows 融合顶栏将导出等全局操作保留在左中顶栏以避开系统窗口按钮', () => {
+  vi.stubGlobal('navigator', {
+    userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',
+    platform: 'Win32',
+  });
+
+  // 融合顶栏：左中 TopToolbar 保留“导出 MP4”且不占窗口右边缘；AI 导演 header 保持 data-fused="true" 承担右上角窗口按钮留白。
+  const fused = markup('base');
+  expect(fused).toContain('data-fused-header="true"');
+  const toolbarMatch = fused.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0] ?? '';
+  expect(toolbarMatch).toContain('导出 MP4');
+  expect(toolbarMatch).not.toContain('data-owns-right-edge="true"');
+  const agentMatch = fused.match(/<aside id="agent-sidebar"[\s\S]*?<\/aside>/)?.[0] ?? '';
+  expect(agentMatch).toContain('data-fused="true"');
+  expect(agentMatch).not.toContain('导出 MP4');
+
+  // 收起 AI 导演后，TopToolbar 铺满整行并接管右上角窗口按钮留白。
+  const collapsed = markup('base', { agentCollapsed: true });
+  expect(collapsed).toContain('data-owns-right-edge="true"');
+});
+
+it('macOS 下融合顶栏继续将全局操作收纳在右侧 AI 导演顶栏中', () => {
+  vi.stubGlobal('navigator', {
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+    platform: 'MacIntel',
+  });
+  const fused = markup('base');
+  const toolbarMatch = fused.match(/<header[^>]*>[\s\S]*?<\/header>/)?.[0] ?? '';
+  expect(toolbarMatch).not.toContain('导出 MP4');
+  const agentMatch = fused.match(/<aside id="agent-sidebar"[\s\S]*?<\/aside>/)?.[0] ?? '';
+  expect(agentMatch).toContain('data-fused="true"');
+  expect(agentMatch).toContain('导出 MP4');
 });

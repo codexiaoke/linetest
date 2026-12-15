@@ -223,6 +223,7 @@ export function TopToolbar({
   panel: controlledPanel,
   onPanelChange,
   hideRightActions = false,
+  ownsRightEdge = true,
 }: {
   frame?: number;
   frameCount?: number;
@@ -237,6 +238,8 @@ export function TopToolbar({
   panel?: ToolbarPanel;
   onPanelChange?: (next: ToolbarPanel) => void;
   hideRightActions?: boolean;
+  /** 顶栏是否延伸至窗口最右端（融合顶栏模式下由右侧 AI 导演承担右上角窗口按钮留白）。 */
+  ownsRightEdge?: boolean;
 }) {
   const { position, update } = session;
   const [internalPanel, setInternalPanel] = useState<ToolbarPanel>(null);
@@ -281,7 +284,7 @@ export function TopToolbar({
   };
   return (
     <header className={s.toolbar}>
-      <div className={s.topline}>
+      <div className={s.topline} data-owns-right-edge={ownsRightEdge || undefined}>
         <div className={s.left}>
           <Button
             iconOnly

@@ -37,7 +37,7 @@
   border-bottom: 1px solid var(--ui-line);
 }
 .header[data-fused='true'] {
-  padding: 0 8px 0 12px;
+  padding: 0 calc(var(--ui-titlebar-right-inset) + 8px) 0 12px;
   -webkit-app-region: drag;
 }
 .header[data-fused='true']
@@ -102,6 +102,9 @@
   z-index: 20;
   overflow: hidden;
   -webkit-app-region: no-drag;
+}
+.header[data-fused='true'] .historyPopover {
+  right: calc(var(--ui-titlebar-right-inset) + 10px);
 }
 .historyHead {
   display: flex;

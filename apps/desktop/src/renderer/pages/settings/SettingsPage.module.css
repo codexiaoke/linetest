@@ -7,6 +7,10 @@
   min-height: 0;
   background: var(--ui-background);
 }
+:global(#workbench[data-windows='true']) .settings {
+  gap: 0;
+  padding: 0;
+}
 .sidebar,
 .main {
   min-width: 0;
@@ -17,6 +21,15 @@
   background: var(--ui-panel);
   box-shadow: var(--ui-panel-shadow);
 }
+:global(#workbench[data-windows='true']) .sidebar,
+:global(#workbench[data-windows='true']) .main {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+:global(#workbench[data-windows='true']) .sidebar {
+  border-right: 1px solid var(--ui-line);
+}
 .sidebar {
   display: flex;
   flex-direction: column;
@@ -24,6 +37,9 @@
 .sidebarTop {
   padding: calc(min(var(--ui-titlebar-inset), 34px) + 10px) 14px 12px;
   -webkit-app-region: drag;
+}
+:global(#workbench[data-windows='true']) .sidebarTop {
+  padding-top: 8px;
 }
 .sidebarTop .backBtn {
   height: 28px;
@@ -99,6 +115,9 @@
   grid-template-rows: calc(min(var(--ui-titlebar-inset), 18px) + 12px) minmax(0, 1fr);
   background:
     radial-gradient(ellipse 680px 300px at 52% 0, var(--ui-tint), transparent), var(--ui-panel);
+}
+:global(#workbench[data-windows='true']) .main {
+  grid-template-rows: 38px minmax(0, 1fr);
 }
 .dragStrip {
   -webkit-app-region: drag;

@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { AppConfigSchema, type AppConfig, type UiTheme } from '@linetest/contracts';
 import { writeFileAtomic } from '../atomic-fs.js';
+import { migrateLegacyBuiltinDirectorConfig } from './builtin-provider-migration.js';
 import { migrateLegacyMcpSpeechConfig } from './speech-config-migration.js';
 
 /** 读取全局配置并执行旧字段自动迁移后的结果，写盘或数据异常时保留原配置并返回可见提示。 */
@@ -13,7 +14,7 @@ export interface ConfigReadResult {
 }
 
 const WRITE_MIGRATION_WARNING =
-  '检测到旧版「本地 MCP 语音」配置，但写回新配置文件失败，原配置已保留。请检查配置目录权限，或前往「设置 → 配音」手动添加「本地克隆语音 (MCP)」。';
+  '检测到旧版配置，但写回新配置文件失败，原配置已保留。请检查配置目录权限。';
 
 /** 全局凭据只保存在本机，只有文件缺失可以回退默认值，损坏配置必须显式报错。 */
 export class AppConfigStore {
@@ -25,7 +26,7 @@ export class AppConfigStore {
   }
 
   /**
-   * 读取本机 `config.json` 并按需幂等迁移旧 `plugins.mcp_speech` 到 `speechProfiles`。
+   * 语音和内置导演分别迁移，校验失败的部分原样保留，两者共用一次原子写入。
    * 仅当实际完成迁移或清理时才经临时文件 + 原子 `rename` 写回；写回失败或旧数据异常时保留原字段，不丢失用户数据。
    */
   readWithMigration(): ConfigReadResult {
@@ -39,18 +40,18 @@ export class AppConfigStore {
       throw error;
     }
     const parsed = AppConfigSchema.parse(JSON.parse(json));
-    const migration = migrateLegacyMcpSpeechConfig(parsed);
-    if (migration.status === 'noop') {
-      return { config: parsed, migrated: false };
-    }
-    if (migration.status === 'failed') {
-      return { config: parsed, migrated: false, warning: migration.warning };
-    }
+    const speech = migrateLegacyMcpSpeechConfig(parsed);
+    const builtin = migrateLegacyBuiltinDirectorConfig(speech.config);
+    const warnings = [speech, builtin].flatMap((result) =>
+      result.status === 'failed' ? [result.warning] : [],
+    );
+    const migrated = speech.status === 'migrated' || builtin.status === 'migrated';
     try {
-      this.write(migration.config);
+      if (migrated || speech.status === 'cleaned') this.write(builtin.config);
       return {
-        config: migration.config,
-        migrated: migration.status === 'migrated',
+        config: builtin.config,
+        migrated,
+        ...(warnings.length && { warning: warnings.join('\n') }),
       };
     } catch {
       return { config: parsed, migrated: false, warning: WRITE_MIGRATION_WARNING };

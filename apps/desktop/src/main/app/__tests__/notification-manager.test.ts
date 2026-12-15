@@ -61,17 +61,19 @@ function withItems(items: readonly ChatItem[], prompting = false): WorkbenchSnap
   };
 }
 
-function setup({ canOpenFile = true } = {}) {
+function setup({ canOpenFile = true, canOpenWork = false } = {}) {
   const showNotification = vi.fn<(notice: DesktopNotification) => void>();
   const isWindowFocused = vi.fn(() => false);
   const showWindow = vi.fn();
   const onOpenExportedFile = vi.fn();
   const onOpenUpdate = vi.fn();
+  const onOpenWork = vi.fn();
   const bounceDock = vi.fn();
   const manager = new NotificationManager({
     showNotification,
     isWindowFocused,
     showWindow,
+    ...(canOpenWork ? { onOpenWork } : {}),
     ...(canOpenFile ? { onOpenExportedFile } : {}),
     onOpenUpdate,
     bounceDock,
@@ -83,6 +85,7 @@ function setup({ canOpenFile = true } = {}) {
     isWindowFocused,
     showWindow,
     onOpenExportedFile,
+    onOpenWork,
     onOpenUpdate,
     bounceDock,
   };
@@ -345,4 +348,105 @@ it('切换作品或对话时吸收历史卡，切换对话期间的真实导出�
   manager.dispose();
   manager.update({ ...nextWork, updateState: available('0.2.0') });
   expect(titles()).toEqual(['成片导出完成']);
+});
+
+function foreground(workDirectory: string, snapshot = base): WorkbenchSnapshot {
+  if (snapshot.view.status === 'empty') throw new Error('缺少作品测试数据');
+  return { ...snapshot, view: { ...snapshot.view, workDirectory } };
+}
+
+function background(title: string, status: WorkbenchSnapshot['backgroundWorks'][number]['status']) {
+  if (base.view.status === 'empty') throw new Error('缺少作品测试数据');
+  return {
+    title,
+    workId: base.view.work.metadata.id,
+    workDirectory: '/synthetic/' + title,
+    status,
+    pendingCardCount: 0,
+    updatedAt: '2026-12-15',
+  };
+}
+
+it('切回相同作品保留回合和导出记录，不重复提醒同一回合的待办', () => {
+  const { manager, titles } = setup();
+  manager.update(foreground('/A', { ...withItems([], true), jobs: [running] }));
+  manager.update(foreground('/B', { ...withItems([pending]), jobs: [done] }));
+  const returned = foreground('/A', { ...withItems([pending], true), jobs: [done] });
+  manager.update(returned);
+  manager.update(foreground('/B'));
+  manager.update(returned);
+  expect(titles()).toEqual(['AI 导演需要确认操作', '成片导出完成']);
+});
+
+it('聚焦时按目录通知多个后台作品，仅响应从运行中离开的边沿，点击打开对应作品', () => {
+  const { manager, isWindowFocused, notices, titles, onOpenWork, showWindow } = setup({
+    canOpenWork: true,
+  });
+  isWindowFocused.mockReturnValue(true);
+  const view = foreground('/synthetic/当前');
+  manager.update({ ...view, backgroundWorks: [background('甲', 'completed')] });
+  manager.update({
+    ...view,
+    backgroundWorks: [
+      background('甲', 'running'),
+      background('乙', 'running'),
+      background('丙', 'running'),
+    ],
+  });
+  const stopped = {
+    ...view,
+    backgroundWorks: [
+      background('乙', 'waiting_user'),
+      background('甲', 'completed'),
+      background('丙', 'failed'),
+      background('丁', 'completed'),
+    ],
+  };
+  manager.update(stopped);
+  manager.update(stopped);
+  manager.update({ ...view, backgroundWorks: [background('乙', 'completed')] });
+  expect(titles()).toEqual(['「乙」需要确认操作', '「甲」后台制作已完成', '「丙」后台运行失败']);
+  for (const notice of notices()) notice.onClick();
+  expect(onOpenWork.mock.calls).toEqual([['/synthetic/乙'], ['/synthetic/甲'], ['/synthetic/丙']]);
+  expect(showWindow).not.toHaveBeenCalled();
+});
+
+it('同一作品进入前景时只发前景通知，后台完成后切回也不补发同一回合', () => {
+  const { manager, titles, notices, showWindow } = setup();
+  const a = foreground('/synthetic/甲');
+  const b = foreground('/synthetic/乙');
+  const busy = foreground('/synthetic/甲', withItems([], true));
+  manager.update(busy);
+  manager.update({ ...b, backgroundWorks: [background('甲', 'running')] });
+  manager.update({ ...a, backgroundWorks: [background('甲', 'completed')] });
+  expect(titles()).toEqual(['AI 导演已完成本轮制作']);
+  manager.update(busy);
+  manager.update({ ...b, backgroundWorks: [background('甲', 'running')] });
+  manager.update({ ...b, backgroundWorks: [background('甲', 'completed')] });
+  manager.update(a);
+  expect(titles()).toEqual(['AI 导演已完成本轮制作', '「甲」后台制作已完成']);
+  notices()[1]?.onClick();
+  expect(showWindow).toHaveBeenCalledOnce();
+});
+
+it.each(['enabled', 'onDirectorEvent'] as const)('%s 关闭及重置期间的后台事件不会补发', (flag) => {
+  const { manager, titles } = setup();
+  const busy = { ...base, backgroundWorks: [background('甲', 'running')] };
+  const ended = { ...base, backgroundWorks: [background('甲', 'failed')] };
+  manager.update(busy);
+  manager.update({
+    ...ended,
+    desktopPrefs: {
+      ...base.desktopPrefs,
+      notifications: { ...base.desktopPrefs.notifications, [flag]: false },
+    },
+  });
+  manager.update(ended);
+  manager.update(busy);
+  manager.reset();
+  manager.update(ended);
+  expect(titles()).toEqual([]);
+  manager.update(busy);
+  manager.update(ended);
+  expect(titles()).toEqual(['「甲」后台运行失败']);
 });

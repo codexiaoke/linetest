@@ -2,7 +2,11 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
 import { VideoToolSchemas } from '@linetest/contracts';
-import { cachedHtmlLayout, clearHtmlLayouts } from '../html-layout-cache.js';
+import {
+  cachedHtmlLayout,
+  clearHtmlLayouts,
+  clearHtmlLayoutsForScope,
+} from '../html-layout-cache.js';
 import { OffscreenFrameInspector } from '../offscreen-renderer.js';
 import { unavailableFrames } from '../../../infra/ports.js';
 import { callDirector, withMediaWork } from '../../../__tests__/fixtures/media-fixtures.js';
@@ -182,4 +186,47 @@ it('工作台快速拖动时取消同一候选的旧测量，只有最新帧写�
     },
     { frames: { ...unavailableFrames, measureHtml } },
   );
+});
+
+it('满 256 项后保留刚命中的最早条目，淘汰最久未访问的条目', async () => {
+  const measure = vi.fn(async () => geometry);
+  const read = (id: number) =>
+    cachedHtmlLayout({ source: String(id), viewport, probe, signal }, measure);
+  const first = await read(0);
+  for (let i = 1; i < 256; i++) await read(i);
+  expect(await read(0)).toBe(first);
+  await read(256);
+  expect(await read(0)).toBe(first);
+  expect(measure).toHaveBeenCalledTimes(257);
+  await read(1);
+  expect(measure).toHaveBeenCalledTimes(258);
+});
+
+it('相同布局按作品隔离，清理一个作品不影响其他作品或未指定作用域的调用', async () => {
+  const measure = vi.fn(async () => geometry);
+  const request = { source: 'same', viewport, probe, signal };
+  const read = (scope: string) => cachedHtmlLayout({ ...request, scope }, measure);
+  const original = await cachedHtmlLayout(request, measure);
+  const a = await read('/work');
+  const b = await read('/work/copy');
+  expect(measure).toHaveBeenCalledTimes(3);
+  clearHtmlLayoutsForScope('/work');
+  expect(await read('/work')).not.toBe(a);
+  expect(await read('/work/copy')).toBe(b);
+  expect(await cachedHtmlLayout(request, measure)).toBe(original);
+  expect(measure).toHaveBeenCalledTimes(4);
+});
+
+it('按作品清理后在途旧测量迟到的失败不会删除新条目', async () => {
+  const request = { source: 'same', viewport, probe, signal, scope: '/work' };
+  // 同一轮同步清理并重建，旧任务的失败回调在微任务内处理。
+  const pending = cachedHtmlLayout(request, async () => {
+    throw new Error('旧窗口已关闭');
+  });
+  clearHtmlLayoutsForScope(request.scope);
+  const measure = vi.fn(async () => geometry);
+  const fresh = await cachedHtmlLayout(request, measure);
+  expect(await pending).toBeNull();
+  expect(await cachedHtmlLayout(request, measure)).toBe(fresh);
+  expect(measure).toHaveBeenCalledOnce();
 });

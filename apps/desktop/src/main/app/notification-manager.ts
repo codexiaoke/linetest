@@ -14,12 +14,21 @@ export interface NotificationManagerOptions {
   showNotification(notification: DesktopNotification): void;
   bounceDock?(): void;
   showWindow(): void;
+  /** 后台通知须定位原作品，未接入作品切换时仍能唤起主窗。 */
+  onOpenWork?(workDirectory: string): void;
   onOpenExportedFile?(outputPath: string): void;
   onOpenUpdate(): void;
 }
 
 type Session = WorkbenchSnapshot['session'];
 const MAX_NOTIFIED_VERSIONS = 50;
+const MAX_WORK_BASELINES = 32;
+type BackgroundStatus = WorkbenchSnapshot['backgroundWorks'][number]['status'];
+const BACKGROUND_TITLES = {
+  waiting_user: '需要确认操作',
+  completed: '后台制作已完成',
+  failed: '后台运行失败',
+};
 
 interface DirectorBaseline {
   messageCount: number;
@@ -28,12 +37,10 @@ interface DirectorBaseline {
   modificationTurns: Set<string>;
 }
 
-interface NotificationBaseline {
-  workKey: string;
+interface WorkBaseline {
   conversationId: Session['activeConversationId'];
-  director: DirectorBaseline;
+  director: DirectorBaseline | undefined;
   activeExportIds: Set<string>;
-  availableVersion: string | undefined;
 }
 
 type SessionMessage = Session['messages'][number];
@@ -189,79 +196,98 @@ function exportNotices(
 
 /** 记录源事件边沿并发出后台桌面通知，工作台前台和关闭通知期间也会推进基线。 */
 export class NotificationManager {
-  private baseline: NotificationBaseline | undefined;
+  private readonly works = new Map<string, WorkBaseline>();
+  private background = new Map<string, BackgroundStatus>();
+  private availableVersion: string | undefined;
   private readonly notifiedVersions = new Set<string>();
   private disposed = false;
 
   constructor(private readonly options: NotificationManagerOptions) {}
 
-  /** 首帧及切换作品或对话时吸收历史事件；全局版本提醒不受作品切换影响。 */
+  /** 每个作品及对话首次出现时吸收历史，更新版本仍按全局快照去重。 */
   update(snapshot: WorkbenchSnapshot): void {
     if (this.disposed) return;
-    const { view, session, jobs, updateState } = snapshot;
-    const workKey =
-      view.status === 'empty' ? '' : JSON.stringify([view.workDirectory, view.work.metadata.id]);
-    const previous = this.baseline;
-    const previousWork = previous?.workKey === workKey ? previous : undefined;
-    const previousDirector =
-      previousWork?.conversationId === session.activeConversationId
-        ? previousWork?.director
-        : undefined;
-    const director = readDirectorEvents(session, previousDirector);
-    const availableVersion =
+    const {
+      updateState,
+      desktopPrefs: { notifications: prefs },
+    } = snapshot;
+    const first = this.works.size === 0;
+    const previousVersion = this.availableVersion;
+    this.availableVersion =
       updateState.status === 'available' ? updateState.latestVersion.replace(/^v/i, '') : undefined;
-    this.baseline = {
-      workKey,
-      conversationId: session.activeConversationId,
-      director: director.baseline,
-      activeExportIds: activeExportJobIds(jobs),
-      availableVersion,
-    };
+    const { director, previous } = this.recordForeground(snapshot);
+    const notices = this.recordBackground(snapshot);
+    if (first || !prefs.enabled) return;
 
-    const prefs = snapshot.desktopPrefs.notifications;
-    if (!previous || !prefs.enabled || this.options.isWindowFocused()) return;
-    const notices = this.collectNotices({
-      prefs,
-      director,
-      jobs,
-      previous,
-      previousWork,
-      availableVersion,
-    });
+    if (!this.options.isWindowFocused()) {
+      if (prefs.onDirectorEvent) {
+        notices.push(...directorNotices(director, () => this.options.showWindow()));
+      }
+      if (prefs.onExportDone && previous) {
+        notices.push(...exportNotices(snapshot.jobs, previous.activeExportIds, this.options));
+      }
+      const update = this.nextUpdateNotice(prefs.onUpdateAvailable, previousVersion);
+      if (update) notices.push(update);
+    }
     for (const notice of notices) this.options.showNotification(notice);
     if (notices.length) this.options.bounceDock?.();
   }
 
-  private collectNotices(input: {
-    prefs: WorkbenchSnapshot['desktopPrefs']['notifications'];
-    director: ReturnType<typeof readDirectorEvents>;
-    jobs: WorkbenchSnapshot['jobs'];
-    previous: NotificationBaseline;
-    previousWork: NotificationBaseline | undefined;
-    availableVersion: string | undefined;
-  }): DesktopNotification[] {
-    const { prefs, director, jobs, previous, previousWork, availableVersion } = input;
+  private recordForeground({ view, session, jobs }: WorkbenchSnapshot) {
+    const key =
+      view.status === 'empty' ? '' : JSON.stringify([view.workDirectory, view.work.metadata.id]);
+    const previous = this.works.get(key);
+    const director = readDirectorEvents(
+      session,
+      previous?.conversationId === session.activeConversationId ? previous?.director : undefined,
+    );
+    this.works.delete(key);
+    this.works.set(key, {
+      conversationId: session.activeConversationId,
+      director: director.baseline,
+      activeExportIds: activeExportJobIds(jobs),
+    });
+    if (this.works.size > MAX_WORK_BASELINES) {
+      const oldest = this.works.keys().next().value;
+      if (oldest !== undefined) this.works.delete(oldest);
+    }
+    return { director, previous };
+  }
+
+  private recordBackground({ view, backgroundWorks, desktopPrefs }: WorkbenchSnapshot) {
+    const foreground = view.status === 'empty' ? undefined : view.workDirectory;
     const notices: DesktopNotification[] = [];
-    if (prefs.onDirectorEvent) {
-      notices.push(...directorNotices(director, () => this.options.showWindow()));
+    const next = new Map<string, BackgroundStatus>();
+    for (const { workDirectory, workId, title, status } of backgroundWorks) {
+      if (workDirectory === foreground) continue;
+      next.set(workDirectory, status);
+      if (this.background.get(workDirectory) !== 'running' || status === 'running') continue;
+
+      // 摘要没有回合明细，切回时吸收已处理的导演事件，仍按原任务 ID 追踪导出。
+      const work = this.works.get(JSON.stringify([workDirectory, workId]));
+      if (work) work.director = undefined;
+      if (!desktopPrefs.notifications.onDirectorEvent) continue;
+      notices.push({
+        title: `「${title}」${BACKGROUND_TITLES[status]}`,
+        onClick: () => {
+          if (this.options.onOpenWork) this.options.onOpenWork(workDirectory);
+          else this.options.showWindow();
+        },
+      });
     }
-    if (prefs.onExportDone && previousWork) {
-      notices.push(...exportNotices(jobs, previousWork.activeExportIds, this.options));
-    }
-    const updateNotice = this.nextUpdateNotice(prefs.onUpdateAvailable, availableVersion, previous);
-    if (updateNotice) notices.push(updateNotice);
+    this.background = next;
     return notices;
   }
 
   private nextUpdateNotice(
     enabled: boolean,
-    availableVersion: string | undefined,
-    previous: NotificationBaseline,
+    previousVersion: string | undefined,
   ): DesktopNotification | undefined {
+    const { availableVersion } = this;
     if (
       !enabled ||
       !availableVersion ||
-      previous.availableVersion === availableVersion ||
+      previousVersion === availableVersion ||
       this.notifiedVersions.has(availableVersion)
     ) {
       return undefined;
@@ -279,7 +305,9 @@ export class NotificationManager {
 
   /** 丢弃快照基线，已提醒的版本在本次应用运行期间继续去重。 */
   reset(): void {
-    this.baseline = undefined;
+    this.works.clear();
+    this.background.clear();
+    this.availableVersion = undefined;
   }
 
   /** 停止接收快照并释放已记录的状态。 */

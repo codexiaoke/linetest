@@ -8,6 +8,7 @@ export {
 } from './export-path.js';
 export { runExportPreflight, type RunExportPreflightOptions } from './export-preflight.js';
 export { verifyExportArtifact } from './export-verify.js';
+export { clearHtmlLayouts, clearHtmlLayoutsForScope } from './html-layout-cache.js';
 export { exportWorkToMp4, type ExportWorkToMp4Options } from './media-exporter.js';
 export {
   OffscreenFrameInspector,

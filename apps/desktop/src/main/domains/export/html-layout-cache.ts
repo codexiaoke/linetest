@@ -5,6 +5,8 @@ import { sha256 } from '../../infra/media/scene-files.js';
 
 /** 离屏 HTML 几何测量的缓存查询键与取消信号。 */
 export interface HtmlLayoutCacheRequest {
+  /** 同一作品内共享测量，未传时沿用原来的公共缓存。 */
+  readonly scope?: string;
   readonly source: string;
   readonly viewport: FrameViewport;
   readonly probe: HtmlLayoutProbe;
@@ -21,9 +23,19 @@ export function clearHtmlLayouts() {
   layouts.clear();
 }
 
-function layoutCacheKey({ source, viewport, probe }: HtmlLayoutCacheRequest): string {
+/** 作用域编码后带结束分隔符，避免作品目录与其子目录互相匹配。 */
+export function clearHtmlLayoutsForScope(scope: string): void {
+  const prefix = JSON.stringify(scope) + '/';
+  for (const key of layouts.keys()) {
+    if (key.startsWith(prefix)) layouts.delete(key);
+  }
+}
+
+function layoutCacheKey({ scope, source, viewport, probe }: HtmlLayoutCacheRequest): string {
   const { aspectRatio, widthPx, heightPx } = viewport;
   return (
+    JSON.stringify(scope ?? null) +
+    '/' +
     sha256(source) +
     '/' +
     aspectRatio +
@@ -48,7 +60,12 @@ function getOrStartLayoutTask(
   measure: () => Promise<unknown>,
 ): Promise<HtmlLayout> {
   const existing = layouts.get(key);
-  if (existing) return existing;
+  if (existing) {
+    // Map 覆盖已有键不改变顺序，命中时显式移到末尾，在途任务也只保留一份。
+    layouts.delete(key);
+    layouts.set(key, existing);
+    return existing;
+  }
   const task = awaitWithAbort(measure(), signal)
     .then((value) => HtmlLayoutSchema.parse(value))
     .catch((error) => {

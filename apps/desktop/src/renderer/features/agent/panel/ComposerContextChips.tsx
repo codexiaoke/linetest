@@ -16,6 +16,7 @@ import type { useDirectorComposer } from '../composer/useDirectorComposer';
 import { VoiceButton, VoiceNoteChip } from '../composer/VoiceInput';
 import { AgentModelPicker } from '../settings/AgentModelPicker';
 import { AgentPermissionPicker } from '../settings/AgentPermissionPicker';
+import { ContextUsage } from './extras/ContextUsage';
 import { ComposerSubmitButton } from './ConversationComposerBanners';
 import type { ConversationPanelState } from './useConversationPanelState';
 import s from './ConversationComposer.module.css';
@@ -79,11 +80,7 @@ function ComposerNotices({
   previewOnly,
   composerNotice,
   tooMany,
-}: {
-  previewOnly: boolean;
-  composerNotice: string | null;
-  tooMany: boolean;
-}) {
+}: Pick<ComposerContextChipsProps, 'previewOnly' | 'composerNotice' | 'tooMany'>) {
   return (
     <>
       {previewOnly && (
@@ -199,14 +196,12 @@ export function ComposerFooter({
   capturing: boolean;
   st: ConversationPanelState;
 }) {
-  const { connection, configOptions } = snapshot.session;
+  const { connection, configOptions, activeConversationId } = snapshot.session;
   return (
     <div className={s.composerFooter}>
       <div className={s.footerLeft}>
         <Button
-          type="button"
           iconOnly
-          variant="ghost"
           className={s.attachBtn}
           disabled={snapshot.view.status === 'empty'}
           aria-label="添加素材、文件夹或选择技能"
@@ -220,6 +215,7 @@ export function ComposerFooter({
           <Icon icon={Attachment01Icon} size={16} />
         </Button>
         <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
+        <ContextUsage key={activeConversationId} snapshot={snapshot} busy={st.busy} send={send} />
       </div>
       <div className={s.footerActions}>
         <AgentModelPicker
@@ -232,6 +228,11 @@ export function ComposerFooter({
           send={send}
         />
         <VoiceButton voice={st.voice} disabled={!st.workId || capturing} />
+        {st.steering && (
+          <Button type="submit" size="xs" className={s.steer} disabled={!st.canSteer}>
+            插话
+          </Button>
+        )}
         <ComposerSubmitButton
           busy={st.busy}
           previewOnly={st.previewOnly}

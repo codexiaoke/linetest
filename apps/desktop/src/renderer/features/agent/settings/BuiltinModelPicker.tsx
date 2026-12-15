@@ -1,12 +1,13 @@
-import { useId, useLayoutEffect, useState } from 'react';
-import type { BuiltinProviderCatalog } from '@linetest/contracts';
-import { Tick02Icon } from '@hugeicons/core-free-icons';
-import { Button, Icon, TextField } from '../../../shared/ui';
-import { usePopup } from '../../../shared/ui/usePopup';
-import popup from '../../../shared/ui/Popup.module.css';
-import p from './BuiltinPicker.module.css';
-
-type ModelEntry = BuiltinProviderCatalog['providers'][number]['models'][number];
+import { useState } from 'react';
+import type {
+  BuiltinCustomModel,
+  BuiltinProviderAccount,
+  BuiltinProviderCatalog,
+} from '@linetest/contracts';
+import { Button, Checkbox, TextField } from '../../../shared/ui';
+import { ManualModel } from './builtin/ManualModel';
+import { customModel, providerModels } from './builtin/accounts';
+import s from './builtin/Providers.module.css';
 
 export function formatContextWindow(tokens: number): string {
   if (tokens >= 1_000_000) {
@@ -20,153 +21,121 @@ export function formatContextWindow(tokens: number): string {
   return tokens.toLocaleString('zh-CN');
 }
 
-/** 可搜索的内置模型选择器：支持按名称/ID 模糊过滤与“仅看图”筛选，展示能力徽标而非超长拼接文案。 */
+/** 拉回的 ID 只有勾选才加入账号。目录模型的原生能力不能被同名网关条目覆盖。 */
 export function BuiltinModelPicker({
-  models,
-  value,
-  disabled,
-  onChange,
+  draft,
+  catalog,
+  fetched,
+  update,
+  onFetch,
+  canFetch,
 }: {
-  models: ModelEntry[];
-  value: string;
-  disabled: boolean;
-  onChange: (id: string) => void;
+  draft: BuiltinProviderAccount;
+  catalog: BuiltinProviderCatalog;
+  fetched: string[];
+  update: (patch: Partial<BuiltinProviderAccount>) => void;
+  onFetch: () => void;
+  canFetch: boolean;
 }) {
-  const { open, setOpen, trigger, panel } = usePopup();
   const [query, setQuery] = useState('');
   const [visionOnly, setVisionOnly] = useState(false);
-  const listId = useId();
-  const current = models.find((m) => m.id === value);
-  const hasVisionChoices = models.some((m) => m.supportsImages);
-  const hasNonVisionChoices = models.some((m) => !m.supportsImages);
-  const showVisionFilter = hasVisionChoices && hasNonVisionChoices && models.length > 4;
-
+  const official = catalog.providers.find((p) => p.id === draft.provider)?.models ?? [];
+  const models = providerModels(draft, catalog);
+  const known = new Set(models.map((m) => m.id));
+  const extra = fetched.filter((id) => !known.has(id)).map((id) => customModel(id));
+  const ids = draft.enabledModelIds;
   const needle = query.trim().toLowerCase();
-  const filtered = models.filter((m) => {
-    if (visionOnly && !m.supportsImages) return false;
-    if (!needle) return true;
-    return `${m.name} ${m.id}`.toLowerCase().includes(needle);
-  });
-
-  useLayoutEffect(() => {
-    if (open) panel.current?.querySelector('input')?.focus();
-  }, [open, panel]);
-
-  function choose(id: string) {
-    onChange(id);
-    setOpen(false);
-    trigger.current?.focus();
+  const visible = [...models, ...extra].filter(
+    (m) =>
+      (!visionOnly || m.supportsImages) && `${m.name ?? ''} ${m.id}`.toLowerCase().includes(needle),
+  );
+  function add(model: BuiltinCustomModel) {
+    update({
+      customModels: [...draft.customModels.filter((m) => m.id !== model.id), model],
+      enabledModelIds: ids.includes(model.id) ? ids : [...ids, model.id],
+    });
   }
 
   return (
     <>
-      <Button
-        variant="subtle"
-        ref={trigger}
-        disabled={disabled}
-        data-picker-trigger="true"
-        className={p.pickerTrigger}
-        aria-label="模型名称"
-        aria-expanded={open}
-        aria-haspopup="dialog"
-        onClick={() => {
-          setQuery('');
-          setVisionOnly(false);
-          setOpen(!open);
-        }}
-      >
-        <span className={p.pickerTriggerLabel}>{current ? current.name : value || '选择模型'}</span>
-        <span className={p.pickerChevron} aria-hidden="true">
-          ▾
-        </span>
-      </Button>
-      {open && (
-        <div
-          ref={panel}
-          className={`${popup.popup} ${p.pickerPanel}`}
-          popover="manual"
-          role="dialog"
-          aria-label="选择模型"
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && event.target instanceof HTMLInputElement) {
-              event.preventDefault();
-              if (!event.nativeEvent.isComposing)
-                event.currentTarget.querySelector<HTMLButtonElement>('[role="option"]')?.click();
-            }
-            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
-            event.preventDefault();
-            const items = Array.from(
-              event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="option"]'),
-            );
-            const index = items.findIndex((item) => item === document.activeElement);
-            items[
-              Math.max(0, Math.min(items.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))
-            ]?.focus();
+      <div className={s.line}>
+        <strong>启用模型 · {ids.length}</strong>
+        <Button
+          size="xs"
+          variant="subtle"
+          disabled={!canFetch}
+          onClick={() => {
+            setQuery('');
+            setVisionOnly(false);
+            onFetch();
           }}
         >
-          <div className={p.pickerSearchRow}>
-            <TextField
-              type="search"
-              aria-label="搜索模型"
-              placeholder="搜索模型名称或 ID"
-              aria-controls={listId}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {showVisionFilter && (
-              <Button
-                type="button"
-                variant="subtle"
-                aria-pressed={visionOnly}
-                className={p.pickerFilterChip}
-                onClick={() => setVisionOnly((prev) => !prev)}
-              >
-                仅看图
-              </Button>
-            )}
-          </div>
-          <div id={listId} role="listbox" aria-label="模型名称" className={p.pickerScroll}>
-            {filtered.map((m) => {
-              const selected = m.id === value;
-              return (
-                <Button
-                  key={m.id}
-                  className={`${popup.item} ${p.pickerOption}`}
-                  role="option"
-                  aria-selected={selected}
-                  onClick={() => choose(m.id)}
-                >
-                  <span className={p.pickerOptionBody}>
-                    <span className={p.pickerOptionTitle}>{m.name}</span>
-                    <span className={p.pickerOptionMeta}>
-                      {m.name !== m.id && <span className={p.pickerOptionId}>{m.id}</span>}
-                      {m.supportsImages && (
-                        <span className={p.capabilityChip} data-tone="accent">
-                          支持看图
-                        </span>
-                      )}
-                      {m.reasoning && <span className={p.capabilityChip}>推理</span>}
-                      <span className={p.capabilityChip}>
-                        上下文 {formatContextWindow(m.contextWindow)}
-                      </span>
-                    </span>
-                  </span>
-                  {selected && (
-                    <span className={p.pickerCheck} aria-hidden="true">
-                      <Icon icon={Tick02Icon} size={14} />
-                    </span>
-                  )}
-                </Button>
-              );
-            })}
-            {!filtered.length && (
-              <span role="status" className={p.pickerEmpty}>
-                没有匹配的模型
-              </span>
-            )}
-          </div>
+          拉取模型列表
+        </Button>
+      </div>
+      {(models.length + extra.length > 4 || query || visionOnly) && (
+        <div className={s.search}>
+          <TextField
+            type="search"
+            aria-label="搜索模型"
+            placeholder="搜索模型名称或 ID"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <Button aria-pressed={visionOnly} onClick={() => setVisionOnly(!visionOnly)}>
+            仅看图
+          </Button>
         </div>
       )}
+      {visible.length > 0 ? (
+        <div className={s.models}>
+          {visible.map((m) => {
+            const checked = ids.includes(m.id);
+            const remote = !known.has(m.id);
+            return (
+              <div key={m.id} className={s.model}>
+                <Checkbox
+                  name="enabledModelIds"
+                  value={m.id}
+                  label={m.name ?? m.id}
+                  defaultChecked={checked}
+                  key={String(checked)}
+                  onChange={(next) => {
+                    if (remote && next) add(m);
+                    else
+                      update({
+                        enabledModelIds: next ? [...ids, m.id] : ids.filter((id) => id !== m.id),
+                      });
+                  }}
+                />
+                <small>
+                  {remote
+                    ? '勾选添加 · 默认纯文字 · 上下文 128K'
+                    : [
+                        m.name && m.name !== m.id && m.id,
+                        m.supportsImages && '支持看图',
+                        m.reasoning && '推理',
+                        '上下文 ' + formatContextWindow(m.contextWindow),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                </small>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <small>
+          {models.length || extra.length ? '没有匹配的模型' : '请拉取模型列表或手动添加模型。'}
+        </small>
+      )}
+      {models.length > 0 && !ids.length && (
+        <small>请至少勾选一个模型。要停用账号，请关闭启用开关。</small>
+      )}
+      {ids.length > 0 && !models.some((m) => m.supportsImages && ids.includes(m.id)) && (
+        <small>所选模型不能查看画面截图，可在下方选择视觉辅助模型。</small>
+      )}
+      <ManualModel official={official} models={draft.customModels} onAdd={add} />
     </>
   );
 }

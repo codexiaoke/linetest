@@ -53,7 +53,7 @@ export function ConversationPanel({
     frame,
   });
 
-  const { connection, messages, conversations = [], activeConversationId } = snapshot.session;
+  const { connection } = snapshot.session;
   const view = snapshot.view;
   const openExternalLink = useCallback(
     (url: string) => void send({ type: 'open_external_url', url }),
@@ -82,9 +82,7 @@ export function ConversationPanel({
         busy={st.busy}
         canReconnect={st.canReconnect}
         hasWork={view.status !== 'empty'}
-        messageCount={messages.length}
-        conversations={conversations}
-        activeConversationId={activeConversationId}
+        session={snapshot.session}
         headerActions={headerActions}
         onReconnect={reconnectAgent}
         send={send}

@@ -5,6 +5,7 @@ import { CourseSwitcherTrigger } from '../../features/course';
 import { frameTick, timecode, type Send, type WorkView } from '../../shared/model';
 import type { EditorSession } from '../../shared/state';
 import { Button, Icon, isShortcutReserved } from '../../shared/ui';
+import { BackgroundWorksPill } from './toolbar/BackgroundWorksPill';
 import { PreviewBanner } from './toolbar/PreviewBanner';
 import { ToolbarDialogs } from './toolbar/ToolbarDialogs';
 import { ToolbarUtilityActions, type ToolbarPanel } from './toolbar/ToolbarUtilityActions';
@@ -54,6 +55,7 @@ function ToolbarTitleCluster({
         <CourseSwitcherTrigger
           key={snapshot.course.courseDirectory}
           course={snapshot.course}
+          backgroundWorks={snapshot.backgroundWorks ?? []}
           currentTitle={view.work.metadata.title}
           send={send}
           previewing={!base}
@@ -152,6 +154,9 @@ export function TopToolbar({
           />
         </div>
         <div className={s.right}>
+          {!!snapshot.backgroundWorks?.length && (
+            <BackgroundWorksPill works={snapshot.backgroundWorks} send={send} />
+          )}
           <div className={s.history} role="group" aria-label="编辑历史">
             <Button
               iconOnly

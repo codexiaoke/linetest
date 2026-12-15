@@ -40,9 +40,13 @@ function ComposerInputBox({
   const placeholder =
     viewStatus === 'empty'
       ? '打开或新建作品后即可提问…'
-      : st.busy
-        ? '导演在工作，可以先写下一句…'
-        : '说说你想怎么改，按住空格说话，或拖入素材…';
+      : st.blocked
+        ? '请直接回答上方的澄清卡…'
+        : st.steering
+          ? '导演正在制作，输入补充要求将在当前步骤结束后送达…'
+          : st.busy
+            ? '导演在工作，可以先写下一句…'
+            : '说说你想怎么改，按住空格说话，或拖入素材…';
   return (
     <InlineSkillInput
       ref={st.composerInputRef}
@@ -78,7 +82,7 @@ function ComposerInputBox({
           filteredMentions: st.derived.filteredMentions,
           isEmptyInput: Boolean(st.composerInputRef.current?.isEmpty()),
           capturing,
-          busy: st.busy,
+          busy: st.busy && !st.canSteer,
           setPaletteIndex: st.setPaletteIndex,
           closePalette: () => st.setCommandTrigger(null),
           onSelectSkill: st.handleSelectSkill,
@@ -134,6 +138,21 @@ export function ConversationComposer({
         onReconnect={onReconnect}
         send={send}
       />
+      {st.blocked && (
+        <span role="status" className={s.queue}>
+          请直接回答上方的澄清卡，导演会接着做。
+        </span>
+      )}
+      {st.steering && !st.textOnly && (
+        <span role="status" className={s.queue}>
+          插话仅支持文字。附件、技能或语音批注可在本轮结束后发送。
+        </span>
+      )}
+      {st.derived.headerAgentId === 'builtin' && !!snapshot.session.queuedSteerCount && (
+        <span role="status" className={s.queue}>
+          已有 {snapshot.session.queuedSteerCount} 条补充指令排队，将在当前步骤结束后送达
+        </span>
+      )}
       <div className={s.composerShell} ref={st.plusWrapRef}>
         <ComposerPopovers
           plusOpen={st.plusOpen}
@@ -162,7 +181,8 @@ export function ConversationComposer({
           className={s.composerCard}
           onSubmit={(e) => {
             e.preventDefault();
-            void st.submitPrompt(st.draft, 'draft');
+            if (st.busy) void st.steer();
+            else void st.submitPrompt(st.draft, 'draft');
           }}
         >
           <ComposerAttachmentStrip

@@ -118,7 +118,9 @@ function computeChannelMeta(
   const visiblePresets = [BUILTIN_DIRECTOR, ...otherPresets];
   const matchedPreset = visiblePresets.find((agent) => sameAgent(agent, preferred));
   const current = matchedPreset?.id ?? (preferred ? 'current' : 'auto');
-  const effectiveAgent = preferred ?? detected[0] ?? null;
+  // 自动探测的首选项可能与实际握手不同，内置模型切换只能更新当前会话。
+  const effectiveAgent =
+    activeAgentId === BUILTIN_DIRECTOR.id ? BUILTIN_DIRECTOR : (preferred ?? detected[0] ?? null);
   const effectiveProviderId = activeAgentId ?? effectiveAgent?.id ?? 'auto';
   const firstDetected = detected[0];
   const autoLabel = firstDetected

@@ -95,28 +95,8 @@
   min-width: 0;
 }
 
-.rowControl > input,
-.rowControl > button[data-picker-trigger='true'] {
+.rowControl > input {
   width: 100%;
-}
-
-.warningBanner {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin: 12px 0 0;
-  padding: 9px 12px;
-  border-radius: 8px;
-  border: 1px solid color-mix(in srgb, var(--ui-warning) 36%, var(--ui-border));
-  background: color-mix(in srgb, var(--ui-warning) 10%, var(--ui-panel));
-  color: var(--ui-warning);
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-.warningBanner svg {
-  flex: none;
-  margin-top: 1px;
 }
 
 .actionFooter {

@@ -1,16 +1,15 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback } from 'react';
 import {
   MAX_PROMPT_REFERENCES,
   type CanvasSelectionContext,
-  type VoiceNoteTarget,
   type WorkbenchSnapshot,
 } from '@linetest/contracts';
 import type { ClipView, Send } from '../../../shared/model';
-import type { ComposerCommandTrigger } from '../composer/composer-skills';
-import type { InlineSkillInputHandle } from '../composer/InlineSkillInput';
 import type { useDirectorComposer } from '../composer/useDirectorComposer';
 import { useVoiceInput } from '../composer/useVoiceInput';
 import { useCommandPickers } from './composer-keydown';
+import { useDraftControls, type DraftControls } from './extras/useDraftControls';
+import { useSteering } from './extras/useSteering';
 import {
   computePanelCapabilities,
   freezeVoiceTarget,
@@ -37,54 +36,10 @@ export interface ConversationPanelStateInput {
   readonly frame: number;
 }
 
-function useDraftControls() {
-  const [draft, setDraft] = useState('');
-  const [sending, setSending] = useState(false);
-  const [batchAccepting, setBatchAccepting] = useState(false);
-  const [plusOpen, setPlusOpen] = useState(false);
-  const [skillGalleryOpen, setSkillGalleryOpen] = useState(false);
-  const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
-  const [commandTrigger, setCommandTrigger] = useState<ComposerCommandTrigger | null>(null);
-  const [paletteIndex, setPaletteIndex] = useState(0);
-  const [voiceNote, setVoiceNote] = useState<VoiceNoteTarget>();
-  const composerInputRef = useRef<InlineSkillInputHandle>(null);
-  const permissionButtonRef = useRef<HTMLButtonElement>(null);
-  const plusWrapRef = useRef<HTMLDivElement>(null);
-  const hasVoiceDraftRef = useRef(false);
-  return {
-    draft,
-    setDraft,
-    sending,
-    setSending,
-    batchAccepting,
-    setBatchAccepting,
-    plusOpen,
-    setPlusOpen,
-    skillGalleryOpen,
-    setSkillGalleryOpen,
-    selectedSkillIds,
-    setSelectedSkillIds,
-    commandTrigger,
-    setCommandTrigger,
-    paletteIndex,
-    setPaletteIndex,
-    voiceNote,
-    setVoiceNote,
-    composerInputRef,
-    permissionButtonRef,
-    plusWrapRef,
-    hasVoiceDraftRef,
-  };
-}
-
-type DraftControls = ReturnType<typeof useDraftControls>;
-
 function useComposerBindings(
   input: ConversationPanelStateInput,
   ui: DraftControls,
   ctx: {
-    workId: string | undefined;
-    busy: boolean;
     previewOnly: boolean;
     tooMany: boolean;
     files: ReturnType<typeof useComposerFiles>;
@@ -219,9 +174,14 @@ export function useConversationPanelState(input: ConversationPanelStateInput) {
     (composer?.references.length ?? 0) + (ui.voiceNote ? 1 : 0) > MAX_PROMPT_REFERENCES;
   const voice = usePanelVoice(input, ui, workId, files.setAttachments);
   const scroll = useConversationScroll(messages, busy);
+  const steering = useSteering(ui, input.send, derived.currentReviewScope, {
+    builtinBusy: busy && derived.headerAgentId === 'builtin',
+    pendingClarification: derived.pendingClarification,
+    attachments: files.attachments.length,
+    capturing: input.capturing,
+    voiceBusy: voice.busy,
+  });
   const bindings = useComposerBindings(input, ui, {
-    workId,
-    busy,
     previewOnly,
     tooMany,
     files,
@@ -246,6 +206,7 @@ export function useConversationPanelState(input: ConversationPanelStateInput) {
   return {
     ...ui,
     busy,
+    ...steering,
     workId,
     files,
     derived,

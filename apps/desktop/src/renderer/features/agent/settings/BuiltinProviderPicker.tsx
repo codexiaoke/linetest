@@ -4,26 +4,34 @@ import { Tick02Icon } from '@hugeicons/core-free-icons';
 import { Button, Icon, TextField } from '../../../shared/ui';
 import { usePopup } from '../../../shared/ui/usePopup';
 import popup from '../../../shared/ui/Popup.module.css';
+import { customProvider } from './builtin/accounts';
 import p from './BuiltinPicker.module.css';
 
-const CUSTOM = { id: 'openai_compatible', name: '自定义 OpenAI 兼容接口', group: 'custom' };
+const CUSTOM = { id: customProvider, name: '自定义兼容接口', group: 'custom' };
+const priority = ['deepseek', 'openai', 'anthropic', 'google', 'gemini'];
+function rank(id: string) {
+  const index = priority.indexOf(id);
+  return index < 0 ? priority.length : index;
+}
 
 /** 搜索只改变可选清单；按回车或点选后才切换凭据绑定的厂商。 */
 export function BuiltinProviderPicker({
   providers,
   value,
   disabled,
+  adding = false,
   onChange,
 }: {
   providers: BuiltinProviderCatalog['providers'];
   value: string;
   disabled: boolean;
+  adding?: boolean;
   onChange: (id: string) => void;
 }) {
   const { open, setOpen, trigger, panel } = usePopup();
   const [query, setQuery] = useState('');
   const listId = useId();
-  const all = [...providers, CUSTOM];
+  const all = [...providers.toSorted((a, b) => rank(a.id) - rank(b.id)), CUSTOM];
   const filtered = all.filter((item) =>
     (item.id + ' ' + item.name).toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -41,9 +49,8 @@ export function BuiltinProviderPicker({
         variant="subtle"
         ref={trigger}
         disabled={disabled}
-        data-picker-trigger="true"
         className={p.pickerTrigger}
-        aria-label="模型厂商"
+        aria-label={adding ? '添加厂商' : '模型厂商'}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => {
@@ -52,7 +59,7 @@ export function BuiltinProviderPicker({
         }}
       >
         <span className={p.pickerTriggerLabel}>
-          {all.find((item) => item.id === value)?.name ?? '选择厂商'}
+          {adding ? '添加厂商' : (all.find((item) => item.id === value)?.name ?? value)}
         </span>
         <span className={p.pickerChevron} aria-hidden="true">
           ▾
@@ -114,7 +121,9 @@ export function BuiltinProviderPicker({
                         aria-selected={selected}
                         onClick={() => choose(item.id)}
                       >
-                        <span className={p.pickerOptionTitle}>{item.name}</span>
+                        <span className={p.pickerOptionTitle}>
+                          {adding && item.id === customProvider ? '添加自定义兼容接口' : item.name}
+                        </span>
                         {selected && (
                           <span className={p.pickerCheck} aria-hidden="true">
                             <Icon icon={Tick02Icon} size={14} />

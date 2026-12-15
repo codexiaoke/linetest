@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useDismissPopovers } from './useDerivedSessionState';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import {
   AiChat02Icon,
   Clock01Icon,
@@ -14,21 +15,16 @@ import { formatClockTime } from '../stream/timeline-types';
 import { agentDisplayName } from './panel-helpers';
 import s from './ConversationHeader.module.css';
 
-type ConversationSummary = NonNullable<WorkbenchSnapshot['session']['conversations']>[number];
-
-interface HistoryPopoverProps {
-  readonly conversations: readonly ConversationSummary[];
-  readonly activeConversationId: string | undefined;
-  readonly send: Send;
-  readonly onClose: () => void;
-}
-
 function HistoryPopover({
-  conversations,
-  activeConversationId,
+  session,
   send,
   onClose,
-}: HistoryPopoverProps) {
+}: {
+  session: WorkbenchSnapshot['session'];
+  send: Send;
+  onClose: () => void;
+}) {
+  const { conversations, activeConversationId, runningConversationId } = session;
   return (
     <div className={s.historyPopover} role="dialog" aria-label="会话列表">
       <div className={s.historyHead}>
@@ -48,6 +44,7 @@ function HistoryPopover({
       </div>
       <div className={s.historyList}>
         {conversations.map((conv) => {
+          const running = conv.id === runningConversationId;
           const active = conv.id === activeConversationId;
           const meta = [
             conv.messageCount > 0 ? `${conv.messageCount} 条` : '空对话',
@@ -70,6 +67,7 @@ function HistoryPopover({
                 <span className={s.historyItemTitle}>{conv.title}</span>
                 <span className={s.historyItemMeta}>{meta}</span>
               </Button>
+              {running && <span className={s.running}>制作中</span>}
               {active && (
                 <span className={s.historyCheck} aria-hidden="true">
                   <Icon icon={Tick02Icon} size={12} />
@@ -80,6 +78,7 @@ function HistoryPopover({
                 variant="ghost"
                 className={s.historyDeleteBtn}
                 aria-label={`删除会话 ${conv.title}`}
+                disabled={running}
                 title="删除会话"
                 onClick={() => void send({ type: 'delete_conversation', conversationId: conv.id })}
               >
@@ -102,9 +101,7 @@ export interface ConversationHeaderProps {
   readonly busy: boolean;
   readonly canReconnect: boolean;
   readonly hasWork: boolean;
-  readonly messageCount: number;
-  readonly conversations: readonly ConversationSummary[];
-  readonly activeConversationId: string | undefined;
+  readonly session: WorkbenchSnapshot['session'];
   readonly headerActions?: ReactNode;
   readonly onReconnect: () => void;
   readonly send: Send;
@@ -116,13 +113,10 @@ function HeaderStatusControl({
   connectionStatus,
   state,
   onReconnect,
-}: {
-  canReconnect: boolean;
-  busy: boolean;
-  connectionStatus: WorkbenchSnapshot['session']['connection']['status'];
-  state: string;
-  onReconnect: () => void;
-}) {
+}: Pick<
+  ConversationHeaderProps,
+  'busy' | 'state' | 'canReconnect' | 'connectionStatus' | 'onReconnect'
+>) {
   if (canReconnect) {
     return (
       <Button
@@ -141,6 +135,22 @@ function HeaderStatusControl({
   return <span className={s.statusLabel}>{state}</span>;
 }
 
+function historyControls(
+  busy: boolean,
+  agent: string | undefined,
+  hasWork: boolean,
+  session: WorkbenchSnapshot['session'],
+) {
+  const canSwitch = !busy || agent === 'builtin';
+  return {
+    canSwitch,
+    showNewConversation:
+      hasWork &&
+      canSwitch &&
+      (busy || session.messages.length > 0 || session.conversations?.length > 0),
+  };
+}
+
 /** 导演面板顶栏：智能体身份、连接状态、会话历史切换与新建入口。 */
 export function ConversationHeader({
   fusedHeader,
@@ -151,35 +161,21 @@ export function ConversationHeader({
   busy,
   canReconnect,
   hasWork,
-  messageCount,
-  conversations,
-  activeConversationId,
+  session,
   headerActions,
   onReconnect,
   send,
 }: ConversationHeaderProps) {
+  const { conversations = [] } = session;
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyMenuRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!historyOpen) return;
-    const onPointerDown = (event: PointerEvent) => {
-      if (historyMenuRef.current && !historyMenuRef.current.contains(event.target as Node)) {
-        setHistoryOpen(false);
-      }
-    };
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setHistoryOpen(false);
-    };
-    window.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [historyOpen]);
-
-  const showNewConversation = hasWork && !busy && (messageCount > 0 || conversations.length > 0);
+  useDismissPopovers(
+    historyOpen,
+    historyMenuRef,
+    useCallback(() => setHistoryOpen(false), []),
+  );
+  const { canSwitch, showNewConversation } = historyControls(busy, headerAgentId, hasWork, session);
   const titleText = headerAgentId ? `AI 导演 · ${headerAgentName}` : 'AI 导演';
   const dotStatus = busy && connectionStatus === 'ready' ? 'connecting' : connectionStatus;
 
@@ -208,7 +204,7 @@ export function ConversationHeader({
             aria-label="历史会话"
             aria-expanded={historyOpen}
             title={`历史会话（${conversations.length}）`}
-            disabled={busy}
+            disabled={!canSwitch}
             onClick={() => setHistoryOpen((v) => !v)}
           >
             <Icon icon={Clock01Icon} size={13} />
@@ -237,12 +233,7 @@ export function ConversationHeader({
         />
         {headerActions}
         {historyOpen && (
-          <HistoryPopover
-            conversations={conversations}
-            activeConversationId={activeConversationId}
-            send={send}
-            onClose={() => setHistoryOpen(false)}
-          />
+          <HistoryPopover session={session} send={send} onClose={() => setHistoryOpen(false)} />
         )}
       </div>
     </header>

@@ -1,31 +1,4 @@
-/* 可搜索下拉触发按钮、弹框与能力徽标（内置厂商 / 模型选择器共用） */
-
-.capabilityRow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 2px;
-}
-
-.capabilityChip {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: 5px;
-  border: 1px solid var(--ui-line);
-  background: var(--ui-raised);
-  color: var(--ui-muted);
-  font-size: 10.5px;
-  line-height: 1.45;
-  white-space: nowrap;
-}
-
-.capabilityChip[data-tone='accent'] {
-  border-color: color-mix(in srgb, var(--ui-accent) 28%, var(--ui-line));
-  background: var(--ui-tint);
-  color: var(--ui-accent);
-}
+/* 可搜索下拉触发按钮与厂商弹框 */
 
 .pickerTrigger {
   width: 100%;
@@ -82,24 +55,6 @@
   height: 30px;
 }
 
-.pickerFilterChip {
-  flex: none;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: var(--ui-radius-control);
-  border: 1px solid var(--ui-border);
-  background: var(--ui-raised);
-  color: var(--ui-muted);
-  font-size: 11.5px;
-  white-space: nowrap;
-}
-
-.pickerFilterChip[aria-pressed='true'] {
-  border-color: var(--ui-accent);
-  background: var(--ui-tint);
-  color: var(--ui-accent);
-}
-
 .pickerScroll {
   overflow-y: auto;
   min-height: 0;
@@ -131,14 +86,6 @@
   color: var(--ui-text);
 }
 
-.pickerOptionBody {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
 .pickerOptionTitle {
   font-size: 12.5px;
   font-weight: 550;
@@ -146,25 +93,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.pickerOptionMeta {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  font-size: 11px;
-  color: var(--ui-muted);
-}
-
-.pickerOptionId {
-  font-family: var(--ui-mono);
-  font-size: 10.5px;
-  color: var(--ui-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 170px;
 }
 
 .pickerCheck {

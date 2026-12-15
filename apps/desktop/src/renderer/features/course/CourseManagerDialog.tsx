@@ -1,4 +1,5 @@
-import type { CourseSnapshot } from '@linetest/contracts';
+import { BackgroundWorkBadge, episodeDirectory, episodeStatus } from './BackgroundWorkBadge';
+import type { CourseSnapshot, WorkbenchSnapshot } from '@linetest/contracts';
 import { timecode, type Send } from '../../shared/model';
 import { Button, Dialog } from '../../shared/ui';
 import sw from './CourseSwitcher.module.css';
@@ -8,10 +9,12 @@ type CourseEpisode = CourseSnapshot['episodes'][number];
 function SwitcherEpisodeItem({
   episode,
   isCurrent,
+  status,
   onSelect,
 }: {
   episode: CourseEpisode;
   isCurrent: boolean;
+  status: ReturnType<typeof episodeStatus>;
   onSelect: () => void;
 }) {
   return (
@@ -26,6 +29,7 @@ function SwitcherEpisodeItem({
         <strong>{episode.title}</strong>
         {episode.exists ? (
           <span className={sw.episodeStats}>
+            {status && <BackgroundWorkBadge status={status} />}
             <span className={sw.timecode}>{timecode(episode.durationTicks)}</span>
             {episode.needsReviewCount > 0 && (
               <span className={sw.review}>
@@ -49,6 +53,7 @@ function SwitcherEpisodeItem({
 export function CourseManagerDialog({
   course,
   episodes,
+  backgroundWorks,
   send,
   previewing,
   onOpenEpisode,
@@ -57,6 +62,7 @@ export function CourseManagerDialog({
 }: {
   course: CourseSnapshot;
   episodes: readonly CourseEpisode[];
+  backgroundWorks: WorkbenchSnapshot['backgroundWorks'];
   send: Send;
   previewing: boolean;
   onOpenEpisode: () => void;
@@ -117,6 +123,10 @@ export function CourseManagerDialog({
               <SwitcherEpisodeItem
                 key={episode.episodeId}
                 episode={episode}
+                status={episodeStatus(
+                  backgroundWorks,
+                  episodeDirectory(course.courseDirectory, episode),
+                )}
                 isCurrent={episode.episodeId === activeEpisodeId}
                 onSelect={() => {
                   onClose();

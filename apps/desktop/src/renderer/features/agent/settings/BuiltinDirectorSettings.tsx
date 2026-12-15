@@ -1,241 +1,126 @@
 import { useState } from 'react';
-import {
-  type BuiltinDirectorConfig,
-  type BuiltinProviderCatalog,
-  type WorkbenchSnapshot,
+import type {
+  BuiltinProviderAccount,
+  BuiltinProviderCatalog,
+  WorkbenchSnapshot,
 } from '@linetest/contracts';
-import { Alert02Icon } from '@hugeicons/core-free-icons';
-import { userError, type Send } from '../../../shared/model';
-import { Button, Icon } from '../../../shared/ui';
+import type { Send } from '../../../shared/model';
+import { Button, Switch } from '../../../shared/ui';
+import { BuiltinProviderPicker } from './BuiltinProviderPicker';
+import { AccountEditor } from './builtin/AccountEditor';
+import { ModelRouting } from './builtin/ModelRouting';
+import { createAccount, customProvider, providerSummaries } from './builtin/accounts';
+import s from './builtin/Providers.module.css';
 import d from './AgentSettingsDetail.module.css';
-import { BuiltinDirectorFields, computeBuiltinDirectorState } from './BuiltinDirectorFields';
-import { resolveSavedProviderLabel } from './agent-settings-helpers';
 
 export const BUILTIN_DISCLOSURE =
-  '对话文字和导演查看的抽帧截图会直接发送给所选模型厂商。原始素材、作品文件与配置保留在本机。用量由厂商直接计费。';
+  '对话文字和导演查看的抽帧截图会直接发送给所选模型厂商，用量由厂商计费。联网查资料默认开启，导演可发送搜索词并读取公开网页，可随时在设置中关闭。原始素材、作品文件与配置保留在本机。';
 
-function preferredModel(provider?: BuiltinProviderCatalog['providers'][number]): string {
-  return provider?.models.find((m) => m.supportsImages)?.id ?? provider?.models[0]?.id ?? '';
-}
-
-function initialProvider(
-  saved: WorkbenchSnapshot['builtinDirector'],
-  catalog: BuiltinProviderCatalog,
-): BuiltinDirectorConfig['provider'] {
-  return (
-    saved?.provider ??
-    catalog.providers.find((p) => p.group === 'domestic')?.id ??
-    catalog.providers[0]?.id ??
-    'openai_compatible'
-  );
-}
-
-function resolveFeedbackTone(message: string): 'success' | 'error' | undefined {
-  if (!message) return undefined;
-  return message === '已保存' || message === '已连通' ? 'success' : 'error';
-}
-
-function deriveDirectorStatus(
-  saved: WorkbenchSnapshot['builtinDirector'],
-  catalog: BuiltinProviderCatalog,
-): string {
-  if (!saved?.apiKeyConfigured) return '尚未配置模型 Key，填写后即可作为 Linetest 导演使用';
-  return `已配置 · ${resolveSavedProviderLabel(saved, catalog)} · ${saved.model}`;
-}
-
-function nextProviderFields(
-  id: string,
-  saved: WorkbenchSnapshot['builtinDirector'],
-  catalog: BuiltinProviderCatalog,
-) {
-  const restoreCustom = id === 'openai_compatible' && saved?.provider === id;
-  return {
-    model: restoreCustom ? saved.model : preferredModel(catalog.providers.find((p) => p.id === id)),
-    address: restoreCustom ? (saved.baseUrl ?? '') : '',
-    customImages: restoreCustom && saved.supportsImages,
-  };
-}
-
-function BuiltinDirectorActions({
-  saveDisabled,
-  testDisabled,
-  message,
-  onTest,
-  onNotices,
+/** 联网偏好不依赖模型目录，即使读取目录失败也能关闭联网。 */
+export function WebResearchSettings({
+  snapshot,
+  send,
 }: {
-  saveDisabled: boolean;
-  testDisabled: boolean;
-  message: string;
-  onTest: () => void;
-  onNotices: () => void;
+  snapshot: WorkbenchSnapshot;
+  send: Send;
 }) {
   return (
-    <div className={d.actionFooter}>
-      <div className={d.actionPrimaryGroup}>
-        <Button type="submit" variant="primary" disabled={saveDisabled}>
-          保存
-        </Button>
-        <Button type="button" variant="subtle" disabled={testDisabled} onClick={onTest}>
-          连接测试
-        </Button>
-        {message && (
-          <span role="status" className={d.feedbackStatus} data-tone={resolveFeedbackTone(message)}>
-            {message}
-          </span>
-        )}
+    <section className={s.card} aria-label="联网查资料">
+      <div className={s.line}>
+        <strong>联网查资料</strong>
+        <Switch
+          aria-label="联网查资料"
+          checked={snapshot.webResearch?.enabled ?? true}
+          onChange={(enabled) =>
+            void send({ type: 'save_web_research_config', config: { enabled } })
+          }
+        />
       </div>
-      <Button type="button" className={d.ghostLinkBtn} onClick={onNotices}>
-        第三方许可
-      </Button>
-    </div>
+      <small>
+        导演可检索最新资料、读取公开网页。配置 DeepSeek Key 后可全网搜索，公开 HTTPS
+        网页也可由本机安全读取。可随时关闭。
+      </small>
+    </section>
   );
 }
 
-/** 密码框只保存本次输入；切换目的地址时清空草稿，成功保存后用公开摘要显示配置状态。 */
+/** 仅保留选中账号的 ID 或新账号初始值。保存后的账号列表和路由均以主进程快照为准。 */
 export function BuiltinDirectorSettings({
-  saved,
+  snapshot,
   catalog,
   send,
-  embedded = false,
 }: {
-  saved: WorkbenchSnapshot['builtinDirector'];
+  snapshot: WorkbenchSnapshot;
   catalog: BuiltinProviderCatalog;
   send: Send;
-  embedded?: boolean;
 }) {
-  const [provider, setProvider] = useState<BuiltinDirectorConfig['provider']>(() =>
-    initialProvider(saved, catalog),
+  const accounts = providerSummaries(snapshot, catalog);
+  const [selection, setSelection] = useState<string | BuiltinProviderAccount>(
+    () =>
+      accounts[0]?.id ??
+      createAccount(
+        catalog,
+        catalog.providers.find((p) => p.id === 'deepseek')?.id ??
+          catalog.providers.find((p) => p.group === 'domestic')?.id ??
+          catalog.providers[0]?.id ??
+          customProvider,
+        crypto.randomUUID(),
+      ),
   );
-  const [model, setModel] = useState<string>(() => {
-    const entry = catalog.providers.find((p) => p.id === initialProvider(saved, catalog));
-    return saved?.model ?? preferredModel(entry);
-  });
-  const [address, setAddress] = useState(saved?.baseUrl ?? '');
-  const [key, setKey] = useState('');
-  const [pending, setPending] = useState(false);
-  const [message, setMessage] = useState('');
-  const [customImages, setCustomImages] = useState(
-    saved?.provider === 'openai_compatible' && saved.supportsImages,
-  );
-  const derived = computeBuiltinDirectorState({
-    saved,
-    catalog,
-    provider,
-    model,
-    address,
-    apiKey: key,
-    customImages,
-    pending,
-  });
-
-  async function submit(test: boolean) {
-    if (pending) return;
-    setPending(true);
-    setMessage('');
-    const config = {
-      provider,
-      model,
-      ...(derived.custom ? { baseUrl: address, supportsImages: customImages } : {}),
-      ...(key ? { apiKey: key } : {}),
-    };
-    try {
-      if (test) {
-        await window.linetest.dispatch({ type: 'test_builtin_director', config });
-        setMessage('已连通');
-      } else if (await send({ type: 'save_builtin_director', config })) {
-        setKey('');
-        setMessage('已保存');
-      }
-    } catch (error) {
-      setMessage(userError(error, '连接失败，请检查设置。'));
-    } finally {
-      setPending(false);
-    }
+  const id = typeof selection === 'string' ? selection : selection.id;
+  const selected =
+    accounts.find((a) => a.id === id) ?? (typeof selection === 'string' ? accounts[0] : selection);
+  function add(provider: string) {
+    const account = createAccount(catalog, provider, crypto.randomUUID());
+    const count = accounts.filter((a) => a.provider === provider).length;
+    setSelection({ ...account, name: count ? account.name + ' ' + (count + 1) : account.name });
   }
-
-  function handleChangeProvider(id: string) {
-    if (id === provider) return;
-    setProvider(id);
-    const next = nextProviderFields(id, saved, catalog);
-    setModel(next.model);
-    setAddress(next.address);
-    setCustomImages(next.customImages);
-    setKey('');
-    setMessage('');
-  }
-
-  const body = (
-    <form
-      className={d.detailRows}
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit(false);
-      }}
-    >
-      <div className={d.detailRowStacked}>
-        <div className={d.rowLabel}>
-          <strong>状态</strong>
-          <small>{deriveDirectorStatus(saved, catalog)}</small>
-        </div>
-        <p className={d.disclosureNote}>{BUILTIN_DISCLOSURE}</p>
-      </div>
-      <h4 className={d.detailSectionTitle}>模型配置</h4>
-      <BuiltinDirectorFields
-        catalog={catalog}
-        provider={provider}
-        entry={derived.entry}
-        model={model}
-        address={address}
-        apiKey={key}
-        custom={derived.custom}
-        customImages={customImages}
-        configured={derived.configured}
-        pending={pending}
-        activeModelEntry={derived.activeModelEntry}
-        onChangeProvider={handleChangeProvider}
-        onChangeModel={(v) => {
-          setModel(v);
-          setMessage('');
-        }}
-        onChangeAddress={(v) => {
-          setAddress(v);
-          setKey('');
-          setMessage('');
-        }}
-        onChangeCustomImages={(v) => {
-          setCustomImages(v);
-          setMessage('');
-        }}
-        onChangeApiKey={(v) => {
-          setKey(v);
-          setMessage('');
-        }}
-      />
-      {!derived.supportsImages && (
-        <div className={d.warningBanner} role="note">
-          <Icon icon={Alert02Icon} size={15} />
-          <span>该模型不能查看画面截图，导演的视觉自检会受限</span>
-        </div>
-      )}
-      <BuiltinDirectorActions
-        saveDisabled={derived.saveDisabled}
-        testDisabled={derived.testDisabled}
-        message={message}
-        onTest={() => void submit(true)}
-        onNotices={() => void send({ type: 'reveal_builtin_notices' })}
-      />
-    </form>
-  );
-
-  if (embedded) return body;
   return (
-    <section className={d.detail} aria-label="Linetest 配置">
-      <div className={d.detailHead}>
-        <div className={d.detailTitle}>
-          <h3>Linetest</h3>
-        </div>
+    <div className={s.root}>
+      <p className={d.disclosureNote}>{BUILTIN_DISCLOSURE}</p>
+      <div className={s.columns}>
+        <nav aria-label="厂商账号" className={s.rail}>
+          <strong>厂商账号</strong>
+          {accounts.map((a) => (
+            <Button
+              key={a.id}
+              className={s.account}
+              aria-pressed={a.id === selected?.id}
+              onClick={() => setSelection(a.id)}
+            >
+              <strong>{a.name}</strong>
+              <small>
+                {a.provider} · {a.enabled ? '已启用' : '已停用'}
+              </small>
+              <small data-configured={a.apiKeyConfigured}>
+                {a.apiKeyConfigured ? '已配置 Key' : '未配置 Key'}
+              </small>
+            </Button>
+          ))}
+          <BuiltinProviderPicker
+            adding
+            providers={catalog.providers}
+            value=""
+            disabled={false}
+            onChange={add}
+          />
+        </nav>
+        {selected && (
+          <AccountEditor
+            key={selected.id}
+            account={selected}
+            catalog={catalog}
+            send={send}
+            onDelete={() => setSelection(accounts.find((a) => a.id !== selected.id)?.id ?? '')}
+          />
+        )}
       </div>
-      {body}
-    </section>
+      <ModelRouting
+        accounts={accounts}
+        catalog={catalog}
+        routing={snapshot.builtinRouting}
+        send={send}
+      />
+    </div>
   );
 }

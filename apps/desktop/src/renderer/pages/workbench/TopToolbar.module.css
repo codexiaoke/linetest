@@ -116,3 +116,34 @@
   border-radius: var(--ui-radius-control);
   font-size: 11px;
 }
+.worksPill[data-size] {
+  border-radius: 999px;
+  padding-inline: 9px;
+  color: var(--ui-accent);
+  background: var(--ui-tint);
+}
+.worksPill[data-attention] {
+  color: var(--ui-warning);
+  background: color-mix(in srgb, var(--ui-warning) 10%, var(--ui-panel));
+}
+.workRow {
+  width: min(360px, calc(100vw - 24px));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px;
+  font-size: 12px;
+}
+.workRow + .workRow {
+  border-top: 1px solid var(--ui-line);
+}
+.workRow > div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workRow small {
+  display: block;
+  color: var(--ui-muted);
+  font-size: 11px;
+}

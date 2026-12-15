@@ -49,8 +49,8 @@ function ExternalAgentRailRow({
   const name = AGENT_NAMES[agent.id] ?? agent.id;
   const isBuiltin = agent.id === BUILTIN_DIRECTOR.id;
   const subtitle =
-    isBuiltin && builtinDirector?.apiKeyConfigured
-      ? `已就绪 · ${savedProviderLabel ?? builtinDirector.provider}`
+    isBuiltin && savedProviderLabel && info?.status !== 'missing_bundle'
+      ? `已就绪 · ${savedProviderLabel}`
       : availabilityHint(info, installed);
 
   return (
@@ -177,7 +177,9 @@ export function ExternalAgentsSection(props: ExternalAgentsSectionProps) {
                     installed={detected.some((item) => item.id === agent.id)}
                     isDefault={sameAgent(agent, preferred)}
                     isSelected={inspectedId !== CUSTOM_AGENT_ID && inspectedAgent?.id === agent.id}
-                    builtinDirector={snapshot.builtinDirector}
+                    builtinDirector={
+                      snapshot.builtinProviders?.length ? undefined : snapshot.builtinDirector
+                    }
                     savedProviderLabel={props.savedProviderLabel}
                     saving={saving}
                     onInspect={() => setInspectedId(agent.id)}

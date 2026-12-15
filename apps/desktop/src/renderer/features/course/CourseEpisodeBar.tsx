@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowLeft01Icon, Layers01Icon, PlusSignIcon } from '@hugeicons/core-free-icons';
-import type { CourseSnapshot } from '@linetest/contracts';
+import type { CourseSnapshot, WorkbenchSnapshot } from '@linetest/contracts';
 import { timecode, type Send } from '../../shared/model';
 import { Button, Icon } from '../../shared/ui';
 import { CourseEpisodeList } from './CourseEpisodeList';
@@ -135,12 +135,14 @@ function CourseHeaderCopy({ course, overview }: { course: CourseSnapshot; overvi
 export function CourseEpisodeBar({
   course,
   coverRevision = 0,
+  backgroundWorks,
   send,
   overview = false,
   previewing = false,
 }: {
   course: CourseSnapshot;
   coverRevision?: number;
+  backgroundWorks?: WorkbenchSnapshot['backgroundWorks'];
   send: Send;
   overview?: boolean;
   previewing?: boolean;
@@ -180,6 +182,7 @@ export function CourseEpisodeBar({
         <CourseEpisodeList
           course={course}
           coverRevision={coverRevision}
+          backgroundWorks={backgroundWorks}
           send={send}
           overview={overview}
         />

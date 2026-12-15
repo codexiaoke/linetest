@@ -1,3 +1,4 @@
+import { AccountModelOptions } from './builtin/AccountModelOptions';
 import { ArrowDown01Icon, ArrowUp01Icon, Tick02Icon } from '@hugeicons/core-free-icons';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
 import { Button, Icon, Select, Switch } from '../../../shared/ui';
@@ -10,8 +11,6 @@ import {
 } from './agent-settings-helpers';
 import { ProviderGlyph } from './ProviderGlyph';
 import s from './AgentModelPicker.module.css';
-
-type ConnectionStatus = WorkbenchSnapshot['session']['connection']['status'] | undefined;
 
 function ChannelRowButton({
   glyphId,
@@ -56,20 +55,24 @@ export function ModelOptionList({
   onSelectModel: (modelId: string, optionId: string) => void;
 }) {
   if (filteredModels.length === 0) return <p className={s.emptyNote}>没有匹配的模型</p>;
-  return (
-    <>
-      {filteredModels.map((opt, idx) => (
-        <ChannelRowButton
-          key={opt.id}
-          glyphId={browsedProviderId}
-          label={opt.label}
-          selected={browsedIsCurrent && opt.id === model.value}
-          shortcut={idx < 9 ? `⌘${idx + 1}` : undefined}
-          onClick={() => onSelectModel(model.id, opt.id)}
-        />
-      ))}
-    </>
-  );
+  if (browsedProviderId === 'builtin')
+    return (
+      <AccountModelOptions
+        options={filteredModels}
+        selected={browsedIsCurrent ? model.value : ''}
+        onSelect={(value) => onSelectModel(model.id, value)}
+      />
+    );
+  return filteredModels.map((opt, idx) => (
+    <ChannelRowButton
+      key={opt.id}
+      glyphId={browsedProviderId}
+      label={opt.label}
+      selected={browsedIsCurrent && opt.id === model.value}
+      shortcut={idx < 9 ? `⌘${idx + 1}` : undefined}
+      onClick={() => onSelectModel(model.id, opt.id)}
+    />
+  ));
 }
 
 export function ChannelFallbackList({
@@ -84,7 +87,7 @@ export function ChannelFallbackList({
   autoLabel: string;
   visiblePresets: readonly AgentLike[];
   query: string;
-  connectionStatus: ConnectionStatus;
+  connectionStatus: WorkbenchSnapshot['session']['connection']['status'] | undefined;
   onSelectChannel: (agent: AgentLike | null) => void;
 }) {
   const needle = query.trim().toLowerCase();
@@ -223,7 +226,7 @@ export function EmptyChannelNotice({
   browsedAgent: AgentLike;
   browsedIsCurrent: boolean;
   refreshing: boolean;
-  connectionStatus: ConnectionStatus;
+  connectionStatus: WorkbenchSnapshot['session']['connection']['status'] | undefined;
   onSelectChannel: (agent: AgentLike) => void;
 }) {
   const label = AGENT_LONG_LABELS[browsedAgent.id] ?? browsedAgent.id;

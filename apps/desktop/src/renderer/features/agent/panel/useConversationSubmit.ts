@@ -1,4 +1,4 @@
-import { useRef, type MutableRefObject, type RefObject } from 'react';
+import { useLayoutEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import type {
   CanvasSelectionContext,
   PromptAttachment,
@@ -156,6 +156,17 @@ function buildSendPayload(input: {
 /** 管理指令提交防抖闸门、附件编码、草稿清空及拒收时的草稿回滚。 */
 export function useConversationSubmit(opts: UseConversationSubmitOptions) {
   const submittingRef = useRef(false);
+  const scope = useRef(0);
+  const { setSending } = opts;
+  useLayoutEffect(
+    () => () => {
+      // 旧回合的 IPC 可能直到制作结束才返回，不得阻塞新对话或把旧草稿写回新窗口。
+      scope.current++;
+      submittingRef.current = false;
+      setSending(false);
+    },
+    [opts.snapshot.session.activeConversationId, setSending],
+  );
 
   return async function submitPrompt(
     rawText: string,
@@ -163,6 +174,7 @@ export function useConversationSubmit(opts: UseConversationSubmitOptions) {
     assets?: PromptReference[],
   ) {
     const fromDraft = source === 'draft';
+    const current = scope.current;
     const draftSkills = fromDraft ? [...opts.selectedSkillIds] : [];
     const draftAttachments = fromDraft ? [...opts.attachments] : [];
     const text = resolvePromptText(rawText, fromDraft, draftAttachments, draftSkills);
@@ -191,7 +203,12 @@ export function useConversationSubmit(opts: UseConversationSubmitOptions) {
           wireAttachments,
         }),
       );
-      if (!sent && fromDraft && (await promptWasRejected(opts.snapshot, voiceDraft))) {
+      if (
+        !sent &&
+        fromDraft &&
+        (await promptWasRejected(opts.snapshot, voiceDraft)) &&
+        current === scope.current
+      ) {
         restoreRejectedDraft(opts, {
           rawText,
           voiceDraft,
@@ -201,8 +218,10 @@ export function useConversationSubmit(opts: UseConversationSubmitOptions) {
         });
       }
     } finally {
-      submittingRef.current = false;
-      opts.setSending(false);
+      if (current === scope.current) {
+        submittingRef.current = false;
+        opts.setSending(false);
+      }
     }
   };
 }

@@ -202,3 +202,36 @@
   border-radius: 2px;
   background: currentColor;
 }
+.queue {
+  align-self: flex-start;
+  padding: 5px 10px;
+  border-radius: 12px;
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+  font-size: 11.5px;
+}
+.steer[data-size] {
+  flex: none;
+  padding: 0 8px;
+  height: 27px;
+  border-radius: 999px;
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+}
+.usage[data-size] {
+  color: var(--ui-muted);
+  border-radius: 999px;
+  background: var(--ui-raised);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.usage[data-warning] {
+  color: var(--ui-warning);
+  opacity: 1;
+}
+
+@container composer (max-width: 355px) {
+  .usage span {
+    display: none;
+  }
+}

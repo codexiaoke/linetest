@@ -193,12 +193,7 @@
   .statusLabel {
     color: transparent;
     background-image:
-      linear-gradient(
-        to right,
-        transparent 0%,
-        color-mix(in srgb, var(--ui-text) 96%, #ffffff) 50%,
-        transparent 100%
-      ),
+      linear-gradient(to right, transparent 0%, var(--ui-text) 50%, transparent 100%),
       linear-gradient(var(--ui-muted), var(--ui-muted));
     background-size:
       4.5rem 100%,
@@ -228,5 +223,25 @@
   }
   50% {
     opacity: 0.35;
+  }
+}
+.running {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--ui-accent);
+}
+.running::before {
+  content: '';
+  background: currentColor;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .running::before {
+    animation: pulse 1.5s ease-in-out infinite;
   }
 }

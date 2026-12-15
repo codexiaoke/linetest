@@ -1,3 +1,4 @@
+import { hasBuiltinKey, savedLabel } from './builtin/accounts';
 import {
   AGENT_PRESETS,
   BUILTIN_DIRECTOR,
@@ -43,6 +44,7 @@ const EFFORT_LABELS = new Map([
   ['medium', '中'],
   ['high', '高'],
   ['xhigh', '极高'],
+  ['max', '最高'],
   ['off', '关闭'],
   ['none', '关闭'],
 ]);
@@ -164,15 +166,6 @@ export function orderedOtherAgents(
     : [...AGENT_PRESETS];
 }
 
-export function resolveSavedProviderLabel(
-  director: WorkbenchSnapshot['builtinDirector'],
-  catalog: BuiltinProviderCatalog | null | undefined,
-): string | undefined {
-  if (!director) return undefined;
-  const found = catalog?.providers.find((p) => p.id === director.provider)?.name;
-  return found ?? (director.provider === 'openai_compatible' ? '自定义接口' : director.provider);
-}
-
 function resolveInitialInspected(
   isCustom: boolean,
   matchedPreset: AgentLike | undefined,
@@ -206,10 +199,19 @@ export function deriveSettingsMeta(
   const availabilityById = new Map(availability.map((item) => [item.id, item]));
   const otherAgents = orderedOtherAgents(availability, detected);
   const builtinAgent = availabilityById.get(BUILTIN_DIRECTOR.id)?.agent ?? BUILTIN_DIRECTOR;
-  const builtinBadge = statusBadge(
-    availabilityById.get(BUILTIN_DIRECTOR.id),
-    detected.some((item) => item.id === BUILTIN_DIRECTOR.id),
-  );
+  const builtinInfo = availabilityById.get(BUILTIN_DIRECTOR.id);
+  const ready = hasBuiltinKey(snapshot);
+  if (builtinInfo && builtinInfo.status !== 'missing_bundle') {
+    availabilityById.set(BUILTIN_DIRECTOR.id, {
+      ...builtinInfo,
+      status: ready ? 'ready' : 'missing_key',
+    });
+  }
+  const builtinBadge = builtinInfo
+    ? statusBadge(availabilityById.get(BUILTIN_DIRECTOR.id), ready)
+    : ready
+      ? { label: '已就绪', tone: 'success' as const }
+      : { label: '未配置 Key', tone: 'warning' as const };
   const visibleAgents = [builtinAgent, ...otherAgents];
   const matchedPreset = visibleAgents.find((agent) => sameAgent(agent, preferred));
   const isCustom = Boolean(preferred && !matchedPreset);
@@ -227,7 +229,7 @@ export function deriveSettingsMeta(
     isCustom,
     usesExternalPreferred: Boolean(preferred && preferred.id !== BUILTIN_DIRECTOR.id),
     activeName,
-    savedProviderLabel: resolveSavedProviderLabel(snapshot.builtinDirector, catalog),
+    savedProviderLabel: savedLabel(snapshot, catalog),
     initialInspected: resolveInitialInspected(isCustom, matchedPreset, otherAgents),
   };
 }

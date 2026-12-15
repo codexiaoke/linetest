@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { ArrowDown01Icon } from '@hugeicons/core-free-icons';
-import type { CourseSnapshot } from '@linetest/contracts';
+import type { CourseSnapshot, WorkbenchSnapshot } from '@linetest/contracts';
 import type { Send } from '../../shared/model';
 import { Button, Icon } from '../../shared/ui';
 import { CourseManagerDialog } from './CourseManagerDialog';
@@ -14,11 +14,13 @@ import sw from './CourseSwitcher.module.css';
 export function CourseSwitcherTrigger({
   course,
   currentTitle,
+  backgroundWorks = [],
   send,
   previewing = false,
 }: {
   course: CourseSnapshot;
   currentTitle: string;
+  backgroundWorks?: WorkbenchSnapshot['backgroundWorks'];
   send: Send;
   previewing?: boolean;
 }) {
@@ -67,6 +69,7 @@ export function CourseSwitcherTrigger({
         <CourseManagerDialog
           course={course}
           episodes={episodes}
+          backgroundWorks={backgroundWorks}
           send={send}
           previewing={previewing}
           onOpenEpisode={() => setModal('episode')}

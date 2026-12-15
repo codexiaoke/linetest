@@ -365,3 +365,41 @@ describe('课程工作区', () => {
     }
   });
 });
+
+it.each([
+  ['running', '制作中'],
+  ['waiting_user', '待确认'],
+  ['completed', '已完成'],
+  ['failed', '运行失败'],
+] as const)('课程管理与总览按完整目录显示 %s 状态', async (status, label) => {
+  const send = sender();
+  const work = {
+    workId: 'w',
+    workDirectory: '/synthetic/course/02-query/',
+    title: '课节',
+    status,
+    pendingCardCount: 0,
+    updatedAt: timestamp,
+  };
+  const backgroundWorks = [
+    work,
+    { ...work, workDirectory: '/other/course/01-intro', workId: 'other' },
+  ];
+  const overview = renderToStaticMarkup(
+    <CourseEpisodeBar course={course} send={send} overview backgroundWorks={backgroundWorks} />,
+  );
+  expect(overview.split(label)).toHaveLength(2);
+  vi.mocked(React.useState).mockImplementationOnce(() => ['manager', vi.fn()]);
+  const { html, click } = renderActions(
+    <CourseSwitcherTrigger
+      course={course}
+      currentTitle="第一课"
+      send={send}
+      backgroundWorks={backgroundWorks}
+    />,
+  );
+  expect(html.split(label)).toHaveLength(2);
+  expect(html.indexOf(label)).toBeGreaterThan(html.indexOf('第二课 请求队列'));
+  await click('02-query');
+  expect(send).toHaveBeenCalledWith({ type: 'open_course_episode', episodeId: 'query' });
+});

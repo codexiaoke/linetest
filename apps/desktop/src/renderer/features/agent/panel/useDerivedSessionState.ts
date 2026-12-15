@@ -20,6 +20,7 @@ import {
 import { isDirectorWorkEmpty } from '../composer/director-presets';
 import type { InlineSkillInputHandle } from '../composer/InlineSkillInput';
 import type { useDirectorComposer } from '../composer/useDirectorComposer';
+import { hasBuiltinKey } from '../settings/builtin/accounts';
 import { groupPlans, supersededChains } from '../stream/turn-card-sections';
 import { groupTimelineBlocks } from '../stream/turn-timeline';
 import {
@@ -62,7 +63,7 @@ function deriveAgentStatus(snapshot: WorkbenchSnapshot, busy: boolean) {
   return {
     headerAgentId,
     headerAgentName: agentDisplayName(headerAgentId),
-    missingKey: builtin && !snapshot.builtinDirector?.apiKeyConfigured,
+    missingKey: builtin && !hasBuiltinKey(snapshot),
     needsDisclosure: builtin && !snapshot.builtinDisclosureAccepted,
     state: busy && connection.status === 'ready' ? '生成中' : CONNECTION_LABELS[connection.status],
     currentReviewScope: reviewScope(snapshot),
@@ -97,7 +98,22 @@ function useSessionCardsAndTimeline(
       ),
     [messages],
   );
-  return { blocks, tailHasLiveWork, plans, chains, pendingCards, pendingPermissions };
+  const pendingClarification = useMemo(
+    () =>
+      messages.some((m) =>
+        m.items.some((item) => item.kind === 'clarification' && item.status === 'pending'),
+      ),
+    [messages],
+  );
+  return {
+    blocks,
+    tailHasLiveWork,
+    plans,
+    chains,
+    pendingCards,
+    pendingPermissions,
+    pendingClarification,
+  };
 }
 
 /** 派生会话时间线、待审卡片、技能/引用过滤列表与智能体状态摘要。 */

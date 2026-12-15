@@ -120,9 +120,12 @@ function ChannelRail({
 export function AgentModelPickerPopover(props: AgentModelPickerPopoverProps) {
   const { browsedAgent, browsedIsCurrent, browsedProviderId, model, thinking, query, onClose } =
     props;
-  const searchPlaceholder = model
-    ? '搜索 ' + (AGENT_NAMES[browsedProviderId] ?? browsedProviderId) + ' 模型…'
-    : '切换本地通道…';
+  const searchPlaceholder =
+    model && browsedProviderId === BUILTIN_DIRECTOR.id
+      ? '搜索账号或模型…'
+      : model
+        ? '搜索 ' + (AGENT_NAMES[browsedProviderId] ?? browsedProviderId) + ' 模型…'
+        : '切换本地通道…';
   const selectAndClose = (agent: AgentLike | null) => {
     props.onSelectChannel(agent);
     onClose();

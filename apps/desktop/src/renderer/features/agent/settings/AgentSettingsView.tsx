@@ -15,7 +15,7 @@ import {
   type AgentLike,
 } from './agent-settings-helpers';
 import { PERMISSION_OPTIONS, visiblePermissionMode } from './AgentPermissionPicker';
-import { BuiltinDirectorSettings } from './BuiltinDirectorSettings';
+import { BuiltinDirectorSettings, WebResearchSettings } from './BuiltinDirectorSettings';
 import { ExternalAgentsSection } from './ExternalAgentsSection';
 import { ProviderGlyph } from './ProviderGlyph';
 import a from './AgentSettings.module.css';
@@ -162,12 +162,7 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
           </div>
         </div>
         {catalog ? (
-          <BuiltinDirectorSettings
-            embedded
-            saved={snapshot.builtinDirector}
-            send={send}
-            catalog={catalog}
-          />
+          <BuiltinDirectorSettings snapshot={snapshot} send={send} catalog={catalog} />
         ) : (
           <div className={d.detailRowStacked}>
             <div className={d.rowLabel}>
@@ -180,6 +175,7 @@ export function AgentSettingsView({ snapshot, send }: { snapshot: WorkbenchSnaps
             </div>
           </div>
         )}
+        <WebResearchSettings snapshot={snapshot} send={send} />
       </section>
 
       {connection.status === 'failed' && (

@@ -1,0 +1,148 @@
+.root,
+.stack,
+.rail,
+.card,
+.field {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ui-text);
+}
+.root {
+  container: providers / inline-size;
+  padding-top: 12px;
+  gap: 16px;
+}
+.stack {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.stack .stack {
+  padding: 8px;
+}
+.columns,
+.pair {
+  display: grid;
+  grid-template-columns: minmax(148px, 28%) minmax(0, 1fr);
+  gap: 18px;
+}
+.rail {
+  border-right: 1px solid var(--ui-line);
+  padding-right: 14px;
+}
+.rail > strong {
+  padding-block: 4px;
+}
+.account[data-size] {
+  flex-direction: column;
+  align-items: flex-start;
+  height: auto;
+  padding: 9px;
+  gap: 4px;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.account[aria-pressed='true'] {
+  border-color: var(--ui-accent-border);
+}
+.account small[data-configured]::before {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 5px;
+  border-radius: 50%;
+  background: var(--ui-warning);
+}
+.account small[data-configured='true']::before {
+  background: var(--ui-success);
+}
+.pair {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.field {
+  gap: 5px;
+  color: var(--ui-muted);
+}
+.field > button {
+  height: 30px;
+}
+.card {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-background);
+  border: 1px solid var(--ui-line);
+  container: routing / inline-size;
+}
+.root .card {
+  margin-top: 0;
+}
+.card small,
+.root small {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--ui-muted);
+}
+.line,
+.inline,
+.search {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.line {
+  justify-content: space-between;
+}
+.search {
+  flex-wrap: nowrap;
+}
+.search button,
+.inline button {
+  flex: none;
+}
+.models {
+  overflow-y: auto;
+  max-height: 188px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+}
+.model {
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+}
+.model + .model {
+  border-top: 1px solid var(--ui-line);
+}
+.model button {
+  text-align: left;
+  width: 100%;
+}
+.model button span {
+  flex: none;
+}
+.model small {
+  display: block;
+  margin-left: 21px;
+}
+@container providers (max-width: 525px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rail {
+    border: 0;
+    padding: 0;
+  }
+}
+@container routing (max-width: 390px) {
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

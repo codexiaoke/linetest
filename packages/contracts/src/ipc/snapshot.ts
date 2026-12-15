@@ -111,6 +111,7 @@ export const WorkbenchSnapshotSchema = z
     pendingSeekId: IdSchema.optional(),
     portraitWarnings: z.array(PortraitReflowWarningSchema).default([]),
     importNotice: z.string().optional(),
+    templateNotice: z.string().optional(),
     assetAnalysis: z.record(IdSchema, AssetAnalysisStatusSchema).default({}),
     videoProxies: z.record(IdSchema, VideoProxyStateSchema).default({}),
     undoCount: z.int().nonnegative(),

@@ -10,3 +10,5 @@ export {
   auditWorkSceneTemplates,
   formatOutdatedTemplatesNotice,
 } from './versioning/template-versioning.js';
+export * from './capture/index.js';
+export * from './packs/index.js';

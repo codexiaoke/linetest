@@ -1,7 +1,21 @@
 import { z } from 'zod';
 import { IdSchema } from '../shared/fields.js';
 import { TickSchema } from '../shared/time.js';
-import { TemplateIdSchema } from '../templates/scene-template-meta.js';
+import {
+  ComponentTemplateMetaSchema,
+  TemplateGenreSchema,
+  TemplateIdSchema,
+  TemplateKindSchema,
+  TemplatePropFieldSchema,
+} from '../templates/template-system.js';
+
+const personalTemplate = {
+  id: TemplateIdSchema.optional(),
+  name: z.string().trim().min(1).max(40),
+  tagline: z.string().trim().min(1).max(80),
+  description: z.string().trim().min(1).max(240),
+  tags: z.array(z.string().trim().min(1).max(24)).max(12).optional(),
+};
 
 /** 渲染层只提交模板标识和编辑意图，不接收路径、源码或任意领域命令。 */
 export const TEMPLATE_REQUESTS = [
@@ -19,4 +33,43 @@ export const TEMPLATE_REQUESTS = [
     props: z.record(z.string(), z.json()).optional(),
   }),
   z.strictObject({ type: z.literal('refresh_template_catalog') }),
+  z.strictObject({
+    type: z.literal('save_clip_as_component_template'),
+    ...personalTemplate,
+    clipId: IdSchema,
+    takeId: IdSchema.optional(),
+    category: ComponentTemplateMetaSchema.shape.category.optional(),
+    genres: z.array(TemplateGenreSchema).min(1).max(6).optional(),
+    propsFields: z.array(TemplatePropFieldSchema).max(24).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('save_work_as_blueprint'),
+    ...personalTemplate,
+    genre: TemplateGenreSchema.optional(),
+    directorNotes: z.string().trim().max(400).optional(),
+    examplePrompt: z.string().trim().max(240).optional(),
+  }),
+  z.strictObject({
+    type: z.literal('delete_user_template'),
+    kind: TemplateKindSchema,
+    id: TemplateIdSchema,
+  }),
+  // 文件选择仅由宿主的原生对话框完成，窄桥只传选中的目录项。
+  z
+    .strictObject({
+      type: z.literal('export_template_pack'),
+      name: z.string().trim().min(1).max(60),
+      version: ComponentTemplateMetaSchema.shape.version.optional(),
+      author: z.string().trim().min(1).max(60).optional(),
+      description: z.string().trim().max(240).optional(),
+      componentIds: z.array(TemplateIdSchema).max(64).default([]),
+      styleKitIds: z.array(TemplateIdSchema).max(32).default([]),
+      blueprintIds: z.array(TemplateIdSchema).max(32).default([]),
+    })
+    .refine(
+      ({ componentIds, styleKitIds, blueprintIds }) =>
+        componentIds.length + styleKitIds.length + blueprintIds.length > 0,
+      '请至少选择一项个人模板',
+    ),
+  z.strictObject({ type: z.literal('import_template_pack') }),
 ] as const;

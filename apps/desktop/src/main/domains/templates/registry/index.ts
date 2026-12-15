@@ -10,3 +10,4 @@ export type {
   MaterializeComponentInput,
   MaterializedComponentResult,
 } from './materialize.js';
+export { RemoteJsonTemplateCatalogProvider } from './remote-provider.js';

@@ -1,5 +1,15 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, sep } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -75,9 +85,14 @@ function readOutputWav(outputPath: string, audioPath: unknown) {
   const resolved = realpathSync.native(target);
   if (!resolved.startsWith(dirname(outputPath) + sep))
     throw new Error('本地 MCP 语音文件超出输出目录');
-  const stat = statSync(resolved);
-  if (!stat.isFile() || stat.nlink !== 1) throw new Error('本地 MCP 语音文件无效');
-  return new Uint8Array(readFileSync(resolved));
+  const fd = openSync(resolved, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1) throw new Error('本地 MCP 语音文件无效');
+    return new Uint8Array(readFileSync(fd));
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** 握手和工具调用共用串行队列，同一进程至多有一条在途 RPC。 */

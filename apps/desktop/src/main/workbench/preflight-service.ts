@@ -2,6 +2,7 @@ import { addAbortListener } from 'node:events';
 import { join } from 'node:path';
 import type { EnvironmentPreflightState } from '@linetest/contracts';
 import { hasCompositionAssets } from '../domains/media/index.js';
+import { resolveSpeechRuntimeBinary } from '../domains/speech/index.js';
 import { desktopPackageRoot } from '../infra/app-paths.js';
 import { findVerifiedFfmpeg } from '../infra/media/ffmpeg-bin.js';
 import {
@@ -57,12 +58,22 @@ function localProbes(ctx: WorkbenchHostContext): PreflightDependencies {
     probeCompute: (signal) => probeHardware(modelsDir, signal),
     probeMediaEngine: (signal) => probeMediaEngine(ctx, signal),
     probeDirector: (signal) => probeDirector(ctx, signal),
-    probeVoice: () => ({
-      localModelCount: ctx.localModels.listInstalled().length,
-      hasSpeechConfig: ctx.preferences.speechProfiles.some(
-        (profile) => profile.enabled && ctx.speech.summary(profile).configured,
-      ),
-    }),
+    probeVoice: async (signal) => {
+      // 语音运行库版本探测异步启动；若运行库二进制已就位，先完成首次刷新再判断本地配音可用性。
+      if (
+        !ctx.localModelsSnapshot.runtimeAvailable &&
+        resolveSpeechRuntimeBinary(ctx.options.speechRuntimeDir)
+      ) {
+        await ctx.refreshLocalModels().catch(() => {});
+      }
+      signal.throwIfAborted();
+      return {
+        localModelCount: ctx.localModels.listInstalled().length,
+        hasSpeechConfig: ctx.preferences.speechProfiles.some(
+          (profile) => profile.enabled && ctx.speech.summary(profile).configured,
+        ),
+      };
+    },
     ...ctx.options.preflightProbes,
   };
 }

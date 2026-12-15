@@ -75,6 +75,15 @@ it('探测协议与许可，失败时不泄露输出', async () => {
   });
   writeFileSync(binary, readFileSync(binary, 'utf8').replace('gplFree:true', 'gplFree:false'));
   expect(await probeSpeechRuntime(directory)).toEqual({ available: false });
+  // 指定宿主目录缺失时不得回退到环境变量或外部目录。
+  const prev = process.env.LINETEST_SPEECH_RUNTIME_DIR;
+  process.env.LINETEST_SPEECH_RUNTIME_DIR = directory;
+  try {
+    expect(resolveSpeechRuntimeBinary(join(directory, 'missing'))).toBeUndefined();
+  } finally {
+    if (prev === undefined) delete process.env.LINETEST_SPEECH_RUNTIME_DIR;
+    else process.env.LINETEST_SPEECH_RUNTIME_DIR = prev;
+  }
 });
 
 it('懒启动后串行复用，按协议区分预加载与单请求加载', async () => {

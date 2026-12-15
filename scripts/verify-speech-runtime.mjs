@@ -28,7 +28,7 @@ export function resolveDefaultSpeechRuntimeDir(platform = process.platform, arch
 /** 符号表与字节流使用相同的禁用清单，不能仅凭工作器自报 GPL-free 放行。 */
 export function findForbiddenLicenseSymbols(text) {
   const pattern =
-    /espeak_[a-z0-9_]+|libespeak|piper[-_]phonemize|espeak-ng|GNU\s+(?:(?:LIBRARY|LESSER|AFFERO)\s+)?GENERAL\s+PUBLIC\s+LICENSE|\b[AL]?GPL-[123]\.0|SPDX-License-Identifier:\s*(?:A|L)?GPL/gi;
+    /espeak_[a-z0-9_]+|libespeak|piper[-_]phonemize|espeak-ng|(?:GNU\s+(?:(?:LIBRARY|LESSER|AFFERO)\s+)?)?GENERAL\s+PUBLIC\s+LICENSE|\b[AL]?GPL(?:-[123]\.0|v[23])\b|SPDX-License-Identifier:\s*(?:A|L)?GPL/gi;
   return [...new Set(text.match(pattern) ?? [])];
 }
 

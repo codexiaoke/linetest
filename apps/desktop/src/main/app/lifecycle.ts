@@ -109,7 +109,8 @@ export function createWorkbenchController(input: {
     enableStartupPreflight: true,
     speechRuntimeDir: app.isPackaged
       ? join(process.resourcesPath, 'speech-runtime')
-      : join(
+      : process.env.LINETEST_SPEECH_RUNTIME_DIR ||
+        join(
           app.getAppPath?.() ?? desktopPackageRoot(),
           'vendor',
           'speech-runtime',

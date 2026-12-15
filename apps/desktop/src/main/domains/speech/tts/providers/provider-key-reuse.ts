@@ -10,7 +10,7 @@ import {
 export const CLOUD_ASR_PRESETS = {
   dashscope: {
     baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-    asrModel: 'paraformer-v2',
+    asrModel: 'qwen3-asr-flash',
   },
   siliconflow: {
     baseUrl: 'https://api.siliconflow.cn/v1',

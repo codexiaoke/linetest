@@ -330,3 +330,12 @@ it.skipIf(!existsSync(nativeWorker))(
     expect(spawnSync(nativeWorker, [], { input: '', timeout: 10000 }).status).toBe(0);
   },
 );
+
+it('禁用词校验覆盖 GPLv2、GPLv3 与无前缀 General Public License', () => {
+  expect(findForbiddenLicenseSymbols('licensed under GPLv3')).toEqual(['GPLv3']);
+  expect(findForbiddenLicenseSymbols('licensed under LGPLv2')).toEqual(['LGPLv2']);
+  expect(findForbiddenLicenseSymbols('General Public License v3')).toEqual([
+    'General Public License',
+  ]);
+  expect(findForbiddenLicenseSymbols('Apache License 2.0 / MIT')).toEqual([]);
+});

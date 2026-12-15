@@ -38,7 +38,9 @@ async function releaseModels(ctx: WorkbenchHostContext, id?: string) {
   if (config.driver === 'local_model' && (!id || config.modelId === id)) {
     ctx.speechRecognition.onConfigChanged();
   }
-  if (ctx.speechWorker.runningSession) await ctx.speechWorker.unload('all');
+  if (ctx.speechWorker.runningSession) {
+    await ctx.speechWorker.unload('all').catch(() => ctx.speechWorker.dispose());
+  }
 }
 
 async function chooseDirectory(
@@ -101,7 +103,7 @@ export const localModelsHandlers = {
     ctx: WorkbenchHostContext,
     req: Request<'import_local_model_directory'>,
   ) => {
-    const directory = req.directory ?? (await ctx.options.chooseLocalModelDirectory?.());
+    const directory = await ctx.options.chooseLocalModelDirectory?.();
     if (ctx.closed || !directory) return;
     await ctx.localModels.importLocalDirectory(AbsolutePathSchema.parse(directory), req.capability);
     await ctx.refreshLocalModels();

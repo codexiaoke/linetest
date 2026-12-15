@@ -14,17 +14,23 @@ const versionSchema = z.object({
     .regex(/^\d+(?:\.\d+)*(?:[-+][\w.-]+)?$/),
 });
 
-/** 只在宿主指定目录和随包目录中查找，不能从用户模型目录或 PATH 启动程序。 */
+/** 显式传入宿主目录时仅查该目录，避免打包态回退到环境变量或外部路径。 */
 export function resolveSpeechRuntimeBinary(overrideDir?: string): string | undefined {
   const binary =
     process.platform === 'win32' ? 'linetest-speech-worker.exe' : 'linetest-speech-worker';
   const resources = process.resourcesPath;
-  const directories = [
-    overrideDir,
-    process.env.LINETEST_SPEECH_RUNTIME_DIR,
-    resources && join(resources, 'speech-runtime'),
-    join(desktopPackageRoot(), 'vendor', 'speech-runtime', process.platform + '-' + process.arch),
-  ];
+  const directories = overrideDir
+    ? [overrideDir]
+    : [
+        process.env.LINETEST_SPEECH_RUNTIME_DIR,
+        resources && join(resources, 'speech-runtime'),
+        join(
+          desktopPackageRoot(),
+          'vendor',
+          'speech-runtime',
+          process.platform + '-' + process.arch,
+        ),
+      ];
   for (const directory of directories) {
     if (!directory) continue;
     try {

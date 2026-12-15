@@ -99,9 +99,9 @@ it.each([
 });
 
 it.each([
-  ['dashscope', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'paraformer-v2'],
-  ['aliyun', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'paraformer-v2'],
-  ['bailian', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'paraformer-v2'],
+  ['dashscope', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen3-asr-flash'],
+  ['aliyun', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen3-asr-flash'],
+  ['bailian', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen3-asr-flash'],
   ['siliconflow', 'https://api.siliconflow.cn/v1', 'FunAudioLLM/SenseVoiceSmall'],
   ['groq', 'https://api.groq.com/openai/v1', 'whisper-large-v3-turbo'],
   ['openai', 'https://api.openai.com/v1', 'gpt-4o-mini-transcribe'],

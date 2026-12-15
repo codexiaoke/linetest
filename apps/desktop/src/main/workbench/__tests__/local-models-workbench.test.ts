@@ -161,18 +161,19 @@ it('导入 ONNX 和选择器选中的 Qwen3-TTS 目录，体检只读登记，�
   const qwen = fixture('custom-voice', ['model.safetensors']);
   mkdirSync(join(qwen, 'speech_tokenizer'));
   writeFileSync(join(qwen, 'config.json'), '{"tts_model_type":"custom_voice"}');
+  const directory = fixture('paraformer', ['tokens.txt', 'model.int8.onnx']);
   const chooseLocalModelDirectory = vi
     .fn()
     .mockResolvedValueOnce(undefined)
+    .mockResolvedValueOnce(directory)
     .mockResolvedValueOnce(qwen);
   start({ chooseLocalModelDirectory });
   const type = 'import_local_model_directory';
   await host.dispatch({ type });
   expect(existsSync(join(config.configDir, 'models'))).toBe(false);
-  const directory = fixture('paraformer', ['tokens.txt', 'model.int8.onnx']);
-  await host.dispatch({ type, capability: 'asr', directory });
+  await host.dispatch({ type, capability: 'asr' });
   await host.dispatch({ type, capability: 'tts' });
-  expect(chooseLocalModelDirectory).toHaveBeenCalledTimes(2);
+  expect(chooseLocalModelDirectory).toHaveBeenCalledTimes(3);
   const snapshot = host.getSnapshot();
   const { installed } = snapshot.localModels;
   expect(installed).toMatchObject([
@@ -332,16 +333,16 @@ it.skipIf(process.platform === 'win32')(
       return { durationTicks: 60_000 };
     });
     vi.stubGlobal('fetch', network);
-    start({ speechRuntimeDir: root, speechRecognition: { prepareWav } });
+    const kokoroDir = fixture('kokoro', ['model.onnx', 'tokens.txt', 'voices.bin']);
+    const paraformerDir = fixture('paraformer', ['model.int8.onnx', 'tokens.txt']);
+    const chooseLocalModelDirectory = vi
+      .fn()
+      .mockResolvedValueOnce(kokoroDir)
+      .mockResolvedValueOnce(paraformerDir);
+    start({ speechRuntimeDir: root, chooseLocalModelDirectory, speechRecognition: { prepareWav } });
     const type = 'import_local_model_directory';
-    await host.dispatch({
-      type,
-      directory: fixture('kokoro', ['model.onnx', 'tokens.txt', 'voices.bin']),
-    });
-    await host.dispatch({
-      type,
-      directory: fixture('paraformer', ['model.int8.onnx', 'tokens.txt']),
-    });
+    await host.dispatch({ type });
+    await host.dispatch({ type });
     const { runtimeAvailable, runtimeVersion, installed } = host.getSnapshot().localModels;
     expect(runtimeAvailable).toBe(true);
     expect(runtimeVersion).toBe('2.0.4');

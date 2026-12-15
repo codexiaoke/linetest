@@ -43,19 +43,23 @@ const vad = asset(
 
 type Entry = Pick<
   RecommendedLocalModel,
-  'id' | 'name' | 'capability' | 'architecture' | 'summary' | 'upstreamRepoUrl' | 'files'
+  | 'id'
+  | 'name'
+  | 'capability'
+  | 'architecture'
+  | 'summary'
+  | 'upstreamRepoUrl'
+  | 'licenseSpdx'
+  | 'licenseUrl'
+  | 'files'
 > &
-  Partial<
-    Pick<RecommendedLocalModel, 'licenseSpdx' | 'licenseUrl' | 'speakers' | 'supportsCloning'>
-  >;
+  Partial<Pick<RecommendedLocalModel, 'speakers' | 'supportsCloning'>>;
 
 function entry(input: Entry) {
   const mlx = input.architecture === 'qwen3_tts_mlx';
   const full = mlx || input.architecture === 'zipvoice';
   const estimatedBytes = input.files.reduce((total, file) => total + (file.sizeBytes ?? 0), 0);
   return RecommendedLocalModelSchema.parse({
-    licenseSpdx: 'Apache-2.0',
-    licenseUrl: apache,
     ...input,
     estimatedBytes,
     recommendedTiers: full ? ['full'] : ['light', 'full'],
@@ -106,6 +110,8 @@ function qwen(custom: boolean) {
     summary: custom ? '适用于 Apple 芯片的预设音色配音' : '适用于 Apple 芯片的参考音频克隆',
     supportsCloning: !custom,
     upstreamRepoUrl: url,
+    licenseSpdx: 'Apache-2.0',
+    licenseUrl: apache,
     speakers: custom
       ? ['dylan', 'aiden', 'uncle_fu', 'vivian', 'serena'].map((id) => ({ id, label: id }))
       : [],
@@ -147,6 +153,8 @@ export const LOCAL_MODEL_CATALOG: readonly RecommendedLocalModel[] = [
     architecture: 'paraformer',
     summary: '中文语音识别，包含静音检测',
     upstreamRepoUrl: hf + 'csukuangfj/sherpa-onnx-paraformer-zh-2023-09-14',
+    licenseSpdx: 'Apache-2.0',
+    licenseUrl: apache,
     files: [
       asset(
         'asr-models',
@@ -164,6 +172,8 @@ export const LOCAL_MODEL_CATALOG: readonly RecommendedLocalModel[] = [
     architecture: 'kokoro',
     summary: '中英文多音色配音',
     upstreamRepoUrl: hf + 'hexgrad/Kokoro-82M-v1.1-zh',
+    licenseSpdx: 'Apache-2.0',
+    licenseUrl: apache,
     speakers: [...kokoroSpeakerIds.keys()].map((id) => ({
       id,
       label: id,
@@ -186,6 +196,8 @@ export const LOCAL_MODEL_CATALOG: readonly RecommendedLocalModel[] = [
     architecture: 'matcha',
     summary: '中英文单音色配音',
     upstreamRepoUrl: 'https://modelscope.cn/models/dengcunqin/matcha_tts_zh_en_20251010',
+    licenseSpdx: 'Apache-2.0',
+    licenseUrl: apache,
     speakers: [{ id: '0', label: '默认音色' }],
     files: [
       asset(

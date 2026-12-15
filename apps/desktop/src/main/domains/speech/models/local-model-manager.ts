@@ -1,4 +1,5 @@
-import { rm } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { rename, rm } from 'node:fs/promises';
 import {
   LocalModelsSnapshotSchema,
   RecommendedLocalModelSchema,
@@ -19,6 +20,7 @@ import {
   readImports,
   registerModels,
   resolveModel,
+  validateExistingLibrary,
   writeImports,
 } from './model-store.js';
 import { RECOMMENDED_LOCAL_MODELS } from './recommended-catalog.js';
@@ -77,12 +79,13 @@ export class LocalModelManager {
     return { modelsDirectory: this.root, installed, downloads: [...this.tasks.values()] };
   }
 
-  /** 多次进度更新复用同一进程版本探测结果。 */
+  /** 多次进度更新复用同一进程版本探测结果；首次超时或失败时不永久缓存，允许后续刷新恢复。 */
   async snapshot() {
     const runtime = await (this.runtime ??= probeSpeechRuntime(
       this.options.runtimeDir,
       this.options.shutdown,
     ));
+    if (!runtime.available) this.runtime = undefined;
     return LocalModelsSnapshotSchema.parse({
       ...this.librarySnapshot(),
       runtimeAvailable: runtime.available,
@@ -224,8 +227,12 @@ export class LocalModelManager {
     if (remaining.length !== imports.length) return writeImports(this.root, remaining);
     if (!downloaded(this.root, modelId)) throw new Error('未找到已安装模型');
     this.deleting.add(modelId);
+    const target = libraryPath(this.root, modelId);
+    const trash = libraryPath(this.root, `.trash-${modelId}-${randomUUID().slice(0, 8)}`);
     try {
-      await rm(libraryPath(this.root, modelId), { recursive: true });
+      // 先同目录原子改名再清理，防止 Windows 文件占用导致删到一半破坏清单。
+      await rename(target, trash);
+      await rm(trash, { recursive: true, force: true });
       this.tasks.delete(modelId);
     } finally {
       this.deleting.delete(modelId);
@@ -245,9 +252,8 @@ export class LocalModelManager {
       const target = canonicalPath(nextDirectory);
       if (target === this.root) return this.root;
       if (options.migrateExisting === false) {
-        // 切到已有模型库前先验证清单，不允许覆盖损坏的导入登记。
-        listDownloads(target);
-        readImports(target);
+        // 切到已有模型库前先验证目录不重叠且清单完好，不允许覆盖损坏的导入登记。
+        validateExistingLibrary(this.root, target);
       } else {
         await migrateLibrary(this.root, target);
       }

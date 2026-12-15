@@ -235,7 +235,7 @@ it('下载须明确同意许可，复用凭据只传授权标识，目录选择�
     { type: 'cancel_local_model_download', modelId: model.id },
     { type: 'delete_local_model', modelId: model.id },
     { type: 'import_local_model_directory' },
-    { type: 'import_local_model_directory', capability: 'asr', directory: '/models/test' },
+    { type: 'import_local_model_directory', capability: 'asr' },
     { ...choose, migrateExisting: false },
     { ...reuse, target: 'asr' },
     { ...reuse, target: 'tts', profileId: 'profile' },
@@ -249,6 +249,7 @@ it('下载须明确同意许可，复用凭据只传授权标识，目录选择�
     { ...download, acceptedLicense: false },
     { ...download, acceptedLicense: 'true' },
     { ...reuse, target: 'other' },
+    { type: 'import_local_model_directory', directory: '/models/test' },
     { type: 'import_local_model_directory', directory: '../test' },
   ])
     expect(DesktopRequestSchema.safeParse(request).success).toBe(false);

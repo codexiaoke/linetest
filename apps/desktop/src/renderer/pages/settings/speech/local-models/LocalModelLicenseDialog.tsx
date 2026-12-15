@@ -38,7 +38,10 @@ export function LocalModelLicenseDialog({
             onClick={() =>
               send({
                 type: 'open_external_url',
-                url: 'https://www.apache.org/licenses/LICENSE-2.0',
+                url:
+                  model.licenseSpdx === 'MIT'
+                    ? 'https://opensource.org/license/mit'
+                    : 'https://www.apache.org/licenses/LICENSE-2.0',
               })
             }
           >

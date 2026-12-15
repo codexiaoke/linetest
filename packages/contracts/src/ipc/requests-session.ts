@@ -8,7 +8,6 @@ import {
   PromptReferenceSchema,
 } from '../agent/acp.js';
 import {
-  AbsolutePathSchema,
   AgentPermissionModeSchema,
   BuiltinDirectorConfigSchema,
   BuiltinDirectorRoutingSchema,
@@ -81,10 +80,10 @@ const SESSION_AND_SETTINGS_REQUESTS = [
   }),
   z.strictObject({ type: z.literal('pause_local_model_download'), modelId: IdSchema }),
   z.strictObject({ type: z.literal('cancel_local_model_download'), modelId: IdSchema }),
+  // 导入路径只能由主进程原生目录选择框提供，渲染层不得指定任意本机路径。
   z.strictObject({
     type: z.literal('import_local_model_directory'),
     capability: LocalModelCapabilitySchema.optional(),
-    directory: AbsolutePathSchema.optional(),
   }),
   z.strictObject({ type: z.literal('delete_local_model'), modelId: IdSchema }),
   z.strictObject({

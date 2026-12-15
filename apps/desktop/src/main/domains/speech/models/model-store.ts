@@ -134,10 +134,11 @@ export async function registerModels(root: string, source: string, hint?: LocalM
   return first.model;
 }
 
-/** 每次推理重新核对登记目录和实际文件，绝不复用旧清单中的文件路径。 */
+/** 每次推理重新核对登记目录和实际文件，绝不复用旧清单中的文件路径；导入表损坏不影响已下载模型。 */
 export function resolveModel(root: string, id: string) {
-  const record = readImports(root).find((item) => item.model.id === id);
-  const model = record?.model ?? downloaded(root, id);
+  const local = downloaded(root, id);
+  const record = local ? undefined : readImports(root).find((item) => item.model.id === id);
+  const model = local ?? record?.model;
   if (!model) throw new Error('请先安装或选择本地模型');
   const directory = record?.directory ?? libraryPath(root, model.directoryName);
   if (realpathSync.native(directory) !== directory) throw new Error('本地模型目录已改变');
@@ -160,6 +161,17 @@ async function copyModel(root: string, destination: string, model: InstalledLoca
   await cp(source, target, { recursive: true, force: false, errorOnExist: true });
   if ((await treeSize(target)) !== size) throw new Error('迁移文件大小不符');
   resolveModel(destination, model.id);
+}
+
+/** 切到已有模型库前核验其非临时目录、不与当前库及导入源重叠且清单完好。 */
+export function validateExistingLibrary(root: string, next: string) {
+  const target = canonicalPath(next);
+  if (isTemporaryLocation(target)) throw new Error('模型库不能使用临时目录');
+  separate(root, target);
+  for (const item of readImports(root)) separate(item.directory, target);
+  listDownloads(target);
+  for (const item of readImports(target)) separate(item.directory, target);
+  return target;
 }
 
 /** 只复制已登记的模型，目标须为空。切换前保留旧库，配置写入失败时仍能沿用旧目录。 */

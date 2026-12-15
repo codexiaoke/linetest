@@ -404,3 +404,23 @@ it('拒绝临时路径、嵌套与非空目标，迁移后导入路径不变，�
   expect(existsSync(next)).toBe(false);
   expect(existsSync(join(target, 'imported-models.json'))).toBe(true);
 });
+
+it('切到已有库仍拦截临时目录与重叠源，导入表损坏不影响已下载模型解析', async () => {
+  downloader();
+  fetchMock.mockResolvedValueOnce(new Response(archive)).mockResolvedValueOnce(new Response(vad));
+  await manager.downloadModel(id);
+  const source = fixture(join(root, 'sensevoice'), ['tokens.txt', 'model.onnx']);
+  await manager.importLocalDirectory(source);
+  await expect(
+    manager.migrateModelsDirectory(join(root, 'tmp-existing'), { migrateExisting: false }),
+  ).rejects.toThrow('临时');
+  vi.spyOn(projects, 'isTemporaryLocation').mockReturnValue(false);
+  await expect(manager.migrateModelsDirectory(source, { migrateExisting: false })).rejects.toThrow(
+    '重叠',
+  );
+  // 损坏导入登记表后，已下载模型仍可正常解析供离线推理使用。
+  writeFileSync(join(library, 'imported-models.json'), '{broken');
+  expect(manager.resolveInstalledModel(id).settings).toMatchObject({
+    architecture: 'paraformer',
+  });
+});

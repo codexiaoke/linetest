@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,10 +13,12 @@ import {
   TICKS_PER_SECOND,
   ComponentTemplateMetaSchema,
   DirectorBlueprintSchema,
+  EditProposalSchema,
   formatSceneTemplateHeader,
   resolveTemplateProps,
   WorkDocumentSchema,
   type ComponentTemplateMeta,
+  type CustomScene,
   type WorkVisualTheme,
 } from '@linetest/contracts';
 import { resolveTimeline } from '@linetest/core';
@@ -36,6 +38,12 @@ import {
 } from '@linetest/scene-runtime';
 import { coreDomain } from '../../../infra/ports.js';
 import { transpileCustomSceneSource } from '../../../infra/media/custom-scene-compiler.js';
+import {
+  assertTemplateSources,
+  builtinHtmlMaterializer,
+  createBuiltinTemplateProvider,
+  TemplateRegistry,
+} from '../index.js';
 import {
   BUILTIN_HTML_COMPONENTS,
   BUILTIN_DIRECTOR_BLUEPRINTS,
@@ -428,3 +436,85 @@ it.skipIf(!electron)(
   },
   40000,
 );
+
+it('默认内置注册表聚合 43 套画件、6 套风格与 12 套配方，assertTemplateSources 核验内置 HTML 与个人画件', async () => {
+  const registry = new TemplateRegistry({
+    providers: [createBuiltinTemplateProvider()],
+    htmlMaterializer: builtinHtmlMaterializer,
+  });
+  const catalog = await registry.refresh();
+  expect(catalog.components).toHaveLength(43);
+  expect(catalog.styleKits).toHaveLength(6);
+  expect(catalog.blueprints).toHaveLength(12);
+  const built = registry.materializeComponent({
+    templateId: 'html_kinetic_headline',
+    props: { eyebrow: '开场', lines: ['第一行', '第二行'] },
+  });
+  expect(built.runtime).toBe('html');
+  expect(built.opaqueBackdrop).toBe(true);
+  const root = mkdtempSync(join(tmpdir(), 'lt-html-assert-'));
+  try {
+    mkdirSync(join(root, 'scenes', '.staging'), { recursive: true });
+    const makeProposal = (stagingPath: string, templateId: string, props: CustomScene['props']) =>
+      EditProposalSchema.parse({
+        summary: '插入画件',
+        stagingScenePaths: [stagingPath],
+        commands: [
+          {
+            type: 'add_clip',
+            trackId: 'main',
+            clip: {
+              id: 'c1',
+              title: '标题',
+              range: { startTick: 0, endTick: built.durationTicks },
+              activeTakeId: 't1',
+              takes: [
+                {
+                  id: 't1',
+                  label: '默认',
+                  payload: {
+                    kind: 'custom_scene',
+                    path: stagingPath,
+                    runtime: 'html',
+                    templateId,
+                    props,
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    const work = WorkDocumentSchema.parse({
+      schemaVersion: 1,
+      metadata: { id: 'w1', title: '测试' },
+      aspectRatio: '16:9',
+      fps: { numerator: 30, denominator: 1 },
+      visualTheme: DEFAULT_WORK_VISUAL_THEME,
+      tracks: [{ id: 'main', kind: 'main', title: '主轨', clips: [] }],
+      transitions: [],
+      annotations: [],
+      assets: [],
+    });
+    const stagingPath = 'scenes/.staging/kinetic-1.ts';
+    writeFileSync(join(root, stagingPath), built.source);
+    const htmlProposal = makeProposal(stagingPath, 'html_kinetic_headline', built.props);
+    expect(() => assertTemplateSources(root, work, htmlProposal)).not.toThrow();
+    writeFileSync(join(root, stagingPath), built.source + '\n// tampered');
+    expect(() => assertTemplateSources(root, work, htmlProposal)).toThrow('源码');
+    const userPath = 'scenes/.staging/user-1.ts';
+    const userProposal = makeProposal(userPath, 'user_brand_intro', {});
+    writeFileSync(
+      join(root, userPath),
+      'export function renderFrame() { return { html: "<div>ok</div>" }; }',
+    );
+    expect(() => assertTemplateSources(root, work, userProposal)).not.toThrow();
+    writeFileSync(
+      join(root, userPath),
+      'export function renderFrame() { return { html: String(Math.random()) }; }',
+    );
+    expect(() => assertTemplateSources(root, work, userProposal)).toThrow();
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

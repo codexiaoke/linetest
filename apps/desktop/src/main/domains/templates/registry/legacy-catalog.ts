@@ -1,8 +1,10 @@
 import {
   BUILTIN_STYLE_KITS,
   ComponentTemplateMetaSchema,
+  isBuiltinHtmlTemplateId,
   isContainerTemplateId,
   isOverlayTemplateId,
+  resolveTemplateProps,
   SCENE_TEMPLATE_IDS,
   SCENE_TEMPLATE_RUNTIME_VERSION,
   type ComponentTemplateMeta,
@@ -13,7 +15,14 @@ import {
   type TemplateCatalogProvider,
   type TemplateGenre,
 } from '@linetest/contracts';
+import {
+  BUILTIN_DIRECTOR_BLUEPRINTS,
+  BUILTIN_HTML_COMPONENTS,
+  buildBuiltinHtmlTemplate,
+  validateBuiltinHtmlTemplateProps,
+} from '../html-builtin/index.js';
 import { buildSceneTemplate } from '../stage/scene-templates.js';
+import type { HtmlMaterializer } from './materialize.js';
 
 // 编译时要求每个旧 ID 都有检索文案；题材与渲染技术、所在轨道无关。
 const searchInfo = {
@@ -95,6 +104,7 @@ function legacyComponent(id: SceneTemplateId) {
 }
 
 /** 仅登记已接通的内置画件与配方，未注入 HTML 物化器的宿主可独立使用旧目录。 */
+/** 仅登记已接通的内置画件与配方，未注入 HTML 物化器的宿主可独立使用旧目录。 */
 export function createBuiltinLegacyProvider(
   extra: {
     htmlComponents?: readonly ComponentTemplateMeta[];
@@ -110,3 +120,21 @@ export function createBuiltinLegacyProvider(
     },
   };
 }
+
+/** 聚合全部 31 套旧模板、12 套原创 HTML 画件、6 套风格包与 12 套成片配方。 */
+export function createBuiltinTemplateProvider(): TemplateCatalogProvider {
+  return createBuiltinLegacyProvider({
+    htmlComponents: BUILTIN_HTML_COMPONENTS,
+    blueprints: BUILTIN_DIRECTOR_BLUEPRINTS,
+  });
+}
+
+/** 物化 12 套内置 HTML 画件，保留变量引用但立即校验解析后的当前值。 */
+export const builtinHtmlMaterializer: HtmlMaterializer = (id, props, variables) => {
+  if (!isBuiltinHtmlTemplateId(id)) return undefined;
+  const built = buildBuiltinHtmlTemplate(id, props);
+  const resolved = resolveTemplateProps(id, built.props, variables);
+  const checked = validateBuiltinHtmlTemplateProps(id, resolved);
+  if (!checked.ok) throw new Error(checked.message);
+  return built;
+};

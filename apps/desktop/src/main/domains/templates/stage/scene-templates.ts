@@ -1,6 +1,7 @@
 import {
   formatSceneTemplateHeader,
   hasVariableReference,
+  isBuiltinHtmlTemplateId,
   isContainerTemplateId,
   isNewsProductOverlayId,
   isOverlayTemplateId,
@@ -16,7 +17,12 @@ import {
   type WorkDocument,
   type WorkVariable,
 } from '@linetest/contracts';
+import { compileCustomSceneModule } from '@linetest/scene-runtime';
 import { loadRawCustomScene } from '../../../infra/media/custom-scene-compiler.js';
+import {
+  buildBuiltinHtmlTemplate,
+  validateBuiltinHtmlTemplateProps,
+} from '../html-builtin/index.js';
 import { buildContainerTemplate } from '../overlay/container-templates.js';
 import {
   boundNewsProductSourceIdentity,
@@ -113,6 +119,24 @@ function matchesNewsProductTemplateSource(
   return source === rebuilt.code;
 }
 
+function verifyBuiltinHtmlSource(
+  source: string,
+  payload: CustomScene & { readonly templateId: TemplateId },
+  values: readonly WorkVariable[],
+): void {
+  const built = buildBuiltinHtmlTemplate(payload.templateId, payload.props);
+  const resolved = resolveTemplateProps(payload.templateId, built.props, values);
+  const checked = validateBuiltinHtmlTemplateProps(payload.templateId, resolved);
+  if (!checked.ok) throw new Error(checked.message);
+  if (payload.runtime !== 'html' || source !== built.source) {
+    throw new Error(
+      '模板「' +
+        payload.templateId +
+        '」的源码、运行时版本或布局与候选不符，请用 propose_scene 重新生成模板',
+    );
+  }
+}
+
 function verifyTakeTemplateSource(
   directory: string,
   payload: CustomScene,
@@ -122,6 +146,16 @@ function verifyTakeTemplateSource(
   const { templateId, path, runtime, props } = payload;
   if (!templateId) return;
   const source = loadRawCustomScene(directory, path);
+  if (isBuiltinHtmlTemplateId(templateId)) {
+    verifyBuiltinHtmlSource(source, { ...payload, templateId }, values);
+    return;
+  }
+  // 个人或外部模板包画件不依赖旧 31 套生成器，但仍须通过词法沙箱与变量解析校验。
+  if (!isSceneTemplateId(templateId)) {
+    resolveTemplateProps(templateId, props, values);
+    compileCustomSceneModule(source, runtime ?? 'svg');
+    return;
+  }
   const expected = buildWorkTemplate(templateId, props, values, label);
   const matches =
     source === expected.code ||

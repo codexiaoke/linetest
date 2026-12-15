@@ -1,3 +1,4 @@
+export * from './html-builtin/index.js';
 export * from './registry/index.js';
 export * from './thumbnails/index.js';
 export {

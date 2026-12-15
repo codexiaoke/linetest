@@ -303,7 +303,7 @@ describe('作品混音', () => {
   });
 });
 
-it('四条音频编辑命令仍可提案和在宿主执行，工作台不可直发', () => {
+it('四条音频编辑命令均可提案与执行，仅轨级静音独奏增益允许工作台直发', () => {
   const mixing = { type: 'set_audio_mix', audioMix: { duckingEnabled: false, duckingGainDb: -14 } };
   const trackAudio = { type: 'set_track_audio', trackId: 'voiceover', solo: true, gainDb: 1 };
   const dictionary = { type: 'set_pronunciation_dict', rules: [rule] };
@@ -313,7 +313,12 @@ it('四条音频编辑命令仍可提案和在宿主执行，工作台不可直�
     takeId: 'media',
     playback: { mode: 'play', speed: 0.75, reverse: false, loop: true },
   };
-  for (const command of [trackAudio, mixing, dictionary, playback]) {
+  expect(WorkCommandSchema.parse(trackAudio)).toEqual(trackAudio);
+  expect(DesktopRequestSchema.safeParse({ type: 'command', command: trackAudio }).success).toBe(
+    true,
+  );
+  expect(ProposedCommandSchema.parse(trackAudio)).toEqual(trackAudio);
+  for (const command of [mixing, dictionary, playback]) {
     expect(WorkCommandSchema.parse(command)).toEqual(command);
     expect(DesktopRequestSchema.safeParse({ type: 'command', command }).success).toBe(false);
     expect(ProposedCommandSchema.parse(command)).toEqual(command);

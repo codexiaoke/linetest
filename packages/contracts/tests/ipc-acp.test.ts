@@ -346,7 +346,13 @@ it('后台进度与 IPC 请求拒绝非法状态', () => {
     JobRecordSchema.parse({ ...job, state: { status: 'failed', message: '编码器退出' } }).state
       .status,
   ).toBe('failed');
-  expect(DesktopRequestSchema.safeParse({ type: 'command', command: move }).success).toBe(false);
+  expect(DesktopRequestSchema.safeParse({ type: 'command', command: move }).success).toBe(true);
+  expect(
+    DesktopRequestSchema.safeParse({
+      type: 'command',
+      command: { type: 'set_aspect_ratio', aspectRatio: '9:16' },
+    }).success,
+  ).toBe(false);
   expect(
     DesktopRequestSchema.safeParse({
       type: 'create_work',

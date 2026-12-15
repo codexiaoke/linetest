@@ -359,7 +359,9 @@ it('start_export 以预设的分数帧率写全四帧，静止图层只捕获两
     expect(filter).toContain('val(ch)*(1-' + (1 - 10 ** (-10 / 20)));
     expect(filter).toContain('clip((t-(' + 5005 / 60000 + '))/0.04,0,1)');
     expect(filter).toContain('clip((t-(' + 10010 / 60000 + '))/0.16,0,1)');
-    expect(filter).not.toContain('loudnorm');
+    expect(filter).toContain(
+      'amix=inputs=2:normalize=0,loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000[mix]',
+    );
     expect(result.args.at(-1)).toContain('/.' + basename(state.outputPath) + '.');
     expect(result.args.at(-1)).toMatch(/\.tmp\.mp4$/);
     expect(readdirSync(join(directory, 'exports'))).toEqual([basename(state.outputPath)]);
@@ -369,33 +371,42 @@ it('start_export 以预设的分数帧率写全四帧，静止图层只捕获两
   }
 });
 
-it.each([undefined, -22])('FFmpeg 在整条混音末尾使用响度目标 %s', async (targetLufs) => {
-  const root = temporary();
-  makeWork(root);
-  const work = WorkDocumentSchema.parse(
-    JSON.parse(readFileSync(join(root, 'linetest.json'), 'utf8')),
-  );
-  const config = new AppConfigStore(join(root, 'config'));
-  const ffmpegPath = fakeFfmpeg(root, false);
-  config.write(AppConfigSchema.parse({ ffmpegPath }));
-  vi.stubEnv('LINETEST_CONFIG_DIR', config.configDir);
-  vi.stubEnv('LINETEST_FFMPEG_PATH', join(root, 'unused'));
-  const result = await exportWorkToMp4(
-    work,
-    { ...preset, normalizeLoudness: true, ...(targetLufs === undefined ? {} : { targetLufs }) },
-    join(root, 'out.mp4'),
-    new AbortController().signal,
-    () => {},
-    root,
-    { rasterizer: () => ({ capture: async () => png, dispose() {} }) },
-  );
-  const { args } = JSON.parse(readFileSync(result, 'utf8')) as { args: string[] };
-  const filter = args[args.indexOf('-filter_complex') + 1];
-  expect(filter).toContain(
-    `amix=inputs=2:normalize=0,loudnorm=I=${targetLufs ?? -16}:TP=-1.5:LRA=11,aresample=48000[mix]`,
-  );
-  expect(existsSync(join(root, 'version'))).toBe(true);
-});
+it.each([
+  [true, undefined, -16],
+  [true, -22, -22],
+  [false, -22, undefined],
+] as const)(
+  'FFmpeg 在整条混音末尾按响度开关 %s 和目标 %s 配置 loudnorm',
+  async (normalizeLoudness, targetLufs, expected) => {
+    const root = temporary();
+    makeWork(root);
+    const work = WorkDocumentSchema.parse(
+      JSON.parse(readFileSync(join(root, 'linetest.json'), 'utf8')),
+    );
+    const config = new AppConfigStore(join(root, 'config'));
+    const ffmpegPath = fakeFfmpeg(root, false);
+    config.write(AppConfigSchema.parse({ ffmpegPath }));
+    vi.stubEnv('LINETEST_CONFIG_DIR', config.configDir);
+    vi.stubEnv('LINETEST_FFMPEG_PATH', join(root, 'unused'));
+    const result = await exportWorkToMp4(
+      work,
+      { ...preset, normalizeLoudness, ...(targetLufs === undefined ? {} : { targetLufs }) },
+      join(root, 'out.mp4'),
+      new AbortController().signal,
+      () => {},
+      root,
+      { rasterizer: () => ({ capture: async () => png, dispose() {} }) },
+    );
+    const { args } = JSON.parse(readFileSync(result, 'utf8')) as { args: string[] };
+    const filter = args[args.indexOf('-filter_complex') + 1];
+    if (expected === undefined) expect(filter).not.toContain('loudnorm');
+    else
+      expect(filter).toContain(
+        `amix=inputs=2:normalize=0,loudnorm=I=${expected}:TP=-1.5:LRA=11,aresample=48000[mix]`,
+      );
+    expect(existsSync(join(root, 'version'))).toBe(true);
+  },
+);
 
 function webCodecsRasterizer(transparentFrame?: number) {
   const capture = vi.fn<(html: string) => Promise<Buffer>>(async () => png);

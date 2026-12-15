@@ -156,6 +156,8 @@ export function buildWorkbenchSnapshot(ctx: WorkbenchHostContext): WorkbenchSnap
   return WorkbenchSnapshotSchema.parse({
     appVersion: ctx.appVersion,
     desktopPrefs: ctx.preferences.desktopPrefs,
+    preflight: ctx.preflight,
+    onboardingCompleted: Boolean(ctx.preferences.onboardingCompletedAt),
     updateState: ctx.updateState,
     skillsState: ctx.skillsState,
     recentWorks: ctx.preferences.recentWorks,

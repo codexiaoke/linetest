@@ -4,12 +4,15 @@ import type {
   AppUpdateState,
   DesktopRequestSchema,
   DirectorSkillsState,
+  EnvironmentPreflightState,
   PreferredAgent,
+  PreflightPermissions,
   SessionConfigItem,
 } from '@linetest/contracts';
 import type { BuiltinDirectorOptions } from '../agent/builtin/engine/index.js';
 import type { WorkerProbe, WorkerListConfig } from '../agent/builtin/worker-protocol.js';
 import type { WebResearchService, WebTransport } from '../agent/web/index.js';
+import type { PreflightDependencies } from '../infra/preflight/index.js';
 import type { PowerSaveCoordinator } from '../infra/power-save.js';
 import type { GlobalResourceScheduler } from '../infra/resource-scheduler.js';
 import type { OpenWork, WorkRuntimePool } from './work-runtime-pool.js';
@@ -54,6 +57,18 @@ export interface HostOptions {
   appVersion?: string;
   /** 仅实际桌面入口启用启动检查，宿主测试不发起隐式网络请求。 */
   enableAutoUpdateCheck?: boolean;
+  /** 仅实际桌面入口启用启动体检，避免宿主单测隐式探测本机。 */
+  enableStartupPreflight?: boolean;
+  /** 随包构图目录由桌面入口定位，工作台不依赖 Electron。 */
+  compositionAssetsDir?: string;
+  /** 只读当前授权状态，体检不得触发系统授权弹窗。 */
+  probeMediaPermissions?: (
+    signal: AbortSignal,
+  ) => PreflightPermissions | undefined | Promise<PreflightPermissions | undefined>;
+  /** 允许按项替换本地探测器，其余项目仍使用真实实现。 */
+  preflightProbes?: Partial<PreflightDependencies>;
+  /** 单项限时，避免慢设备阻塞后续检查。 */
+  preflightTimeoutMs?: number;
   updateService?: UpdateService;
   updateFetch?: typeof fetch;
   builtinSkillsDir?: string;
@@ -166,6 +181,12 @@ export interface WorkbenchHostContext {
   readonly speechMigrationWarning: string | undefined;
   current: OpenWork | undefined;
   preferences: AppConfig;
+  /** 只允许当前轮次推进快照，重跑或关闭时中止在途检查。 */
+  preflight: EnvironmentPreflightState;
+  preflightRunId: number;
+  preflightAbort: AbortController | undefined;
+  /** 首次通道发现由宿主管理，体检只能等待，不能中止它。 */
+  initialAgentDetection: Promise<void> | undefined;
   updateState: AppUpdateState;
   updateEpoch: number;
   updateCheck: AbortController | undefined;

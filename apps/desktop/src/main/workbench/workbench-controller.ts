@@ -1,3 +1,4 @@
+import { createIdlePreflightState } from '@linetest/contracts';
 import type {
   ComposerIntakeResult,
   HtmlLayoutResponse,
@@ -29,6 +30,7 @@ import {
   reportProxyDecodeFailure,
   resolveMediaStream,
 } from './queries.js';
+import { cancelEnvironmentPreflight, startEnvironmentPreflight } from './preflight-service.js';
 import { readCustomScene, readCustomSceneSource } from './scene-queries.js';
 import { buildWorkbenchSnapshot } from './snapshot.js';
 import type {
@@ -107,6 +109,10 @@ export class WorkbenchHostController {
         return preferences;
       },
 
+      preflight: createIdlePreflightState(),
+      preflightRunId: 0,
+      preflightAbort: undefined,
+      initialAgentDetection: undefined,
       updateState: { status: 'idle' },
       updateEpoch: 0,
       updateCheck: undefined,
@@ -124,10 +130,21 @@ export class WorkbenchHostController {
       waitLifecycle: () => this.lifecycle,
       dispatch: (raw) => this.dispatch(raw),
     };
-    if (agents.canDetect) void refreshAgentDetection(this.ctx).catch(() => {});
+    this.startBackgroundChecks();
+  }
+
+  private startBackgroundChecks() {
+    const { options, preferences, agents } = this.ctx;
+    if (agents.canDetect) {
+      this.ctx.initialAgentDetection = refreshAgentDetection(this.ctx).catch(() => {});
+    }
     if (options.enableAutoUpdateCheck && preferences.desktopPrefs.updates.autoCheck) {
       // 启动检查沿用手动检查的状态，应用退出时可随宿主取消。
       void this.dispatch({ type: 'check_for_updates' }).catch(() => {});
+    }
+    // 引导完成只影响展示，老用户也需要最新的硬件与权限摘要。
+    if (options.enableStartupPreflight) {
+      void startEnvironmentPreflight(this.ctx, 'first_run').catch(() => {});
     }
   }
 
@@ -251,6 +268,7 @@ export class WorkbenchHostController {
 
   close() {
     this.ctx.closed = true;
+    cancelEnvironmentPreflight(this.ctx);
     invalidateUpdateCheck(this.ctx);
     this.ctx.shutdown.abort();
     this.ctx.speech.disposeMcpClient();

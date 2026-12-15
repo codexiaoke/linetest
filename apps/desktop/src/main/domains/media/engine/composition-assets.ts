@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** 哈希随宿主代码固化，不能信任资源目录里可被一并替换的清单。 */
@@ -15,6 +15,20 @@ export const compositionAssets = {
   ],
   text: ['inference.onnx', 'a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d'],
 } as const;
+
+/** 启动体检只检查本地文件元数据，实际推理前仍须通过 readCompositionAssets 的完整校验。 */
+export async function hasCompositionAssets(
+  directory: string,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  signal?.throwIfAborted();
+  for (const [file] of Object.values(compositionAssets)) {
+    const info = await stat(join(directory, file)).catch(() => undefined);
+    signal?.throwIfAborted();
+    if (!info?.isFile() || info.size <= 0) return false;
+  }
+  return true;
+}
 
 /** 缺失和篡改使用同一公开诊断，不向导演透出本机路径。校验过的字节直接用于本次推理。 */
 export class CompositionAssetError extends Error {

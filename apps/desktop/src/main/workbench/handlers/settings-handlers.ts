@@ -7,6 +7,7 @@ import {
 import { OPENAI_SPEECH_PLUGIN_ID } from '../../domains/plugins/index.js';
 import { isTemporaryLocation } from '../../infra/config/projects-directory.js';
 import { rebuildAgentHost } from '../acp-bridge.js';
+import { startEnvironmentPreflight } from '../preflight-service.js';
 import { authorizeCoverDirectory } from '../queries.js';
 import type { HostRequest, WorkbenchHostContext } from '../types.js';
 import { saveSpeechRecognitionConfig } from '../voice-align.js';
@@ -96,9 +97,9 @@ export const settingsLifecycleHandlers = {
 };
 
 export const settingsAppHandlers = {
-  // 调度接入前明确报告不可用，避免把未运行的检查误报为成功。
-  run_environment_preflight: () => {
-    throw new Error('环境体检尚未接入工作台。');
+  run_environment_preflight: async (ctx: WorkbenchHostContext) => {
+    if (ctx.closed) return;
+    await startEnvironmentPreflight(ctx, 'manual');
   },
   complete_onboarding: (ctx: WorkbenchHostContext) => {
     if (ctx.preferences.onboardingCompletedAt) return;

@@ -2,7 +2,11 @@ import { existsSync, lstatSync } from 'node:fs';
 import { join } from 'node:path';
 import { app, nativeTheme, shell } from 'electron';
 import * as electron from 'electron';
-import type { DesktopRequest } from '@linetest/contracts';
+import type {
+  DesktopRequest,
+  PreflightPermissions,
+  PreflightPermissionStatus,
+} from '@linetest/contracts';
 import { agentSearchDirs, inspectAgentAvailability } from '../agent/acp/agent-process.js';
 import type { CaptureHud } from '../domains/capture/index.js';
 import {
@@ -44,6 +48,33 @@ export function setupApplicationMenuAndDock(): void {
   }
 }
 
+type MediaPreferences = {
+  getMediaAccessStatus: (media: 'microphone' | 'screen') => string;
+};
+
+/** 体检只查询已有权限，不申请授权。单项读取失败不应抹掉另一项的状态。 */
+export function probeDesktopMediaPermissions(preferences?: MediaPreferences): PreflightPermissions {
+  function status(media: 'microphone' | 'screen'): PreflightPermissionStatus {
+    if (process.platform !== 'darwin') return 'unknown';
+    try {
+      switch ((preferences ?? electron.systemPreferences).getMediaAccessStatus(media)) {
+        case 'granted':
+          return 'granted';
+        case 'denied':
+        case 'restricted':
+          return 'denied';
+        case 'not-determined':
+          return 'not_determined';
+        default:
+          return 'unknown';
+      }
+    } catch {
+      return 'unknown';
+    }
+  }
+  return { microphone: status('microphone'), screenRecording: status('screen') };
+}
+
 /** 规范化启动配置中的系统主题源与代理权限档位，并构造主工作台宿主控制器。 */
 export function createWorkbenchController(input: {
   readonly config: AppConfigStore;
@@ -75,6 +106,11 @@ export function createWorkbenchController(input: {
     }),
     appVersion: app.getVersion?.() || '0.1.0',
     enableAutoUpdateCheck: true,
+    enableStartupPreflight: true,
+    compositionAssetsDir: app.isPackaged
+      ? join(process.resourcesPath, 'composition')
+      : join(app.getAppPath?.() ?? desktopPackageRoot(), 'resources', 'composition'),
+    probeMediaPermissions: () => probeDesktopMediaPermissions(),
     ...dialogs,
     frames: new OffscreenFrameInspector(),
     exportWork: (...args) => {

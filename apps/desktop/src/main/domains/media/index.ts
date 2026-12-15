@@ -21,6 +21,7 @@ export {
   detectUnsupportedCodecError,
   runFfmpegProcess,
 } from './engine/ffmpeg-runner.js';
+export { hasCompositionAssets } from './engine/composition-assets.js';
 export { MediaAnalysisError } from './engine/types.js';
 export {
   placeOverlays,

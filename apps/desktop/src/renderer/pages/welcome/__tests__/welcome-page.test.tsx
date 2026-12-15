@@ -13,7 +13,6 @@ import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { WelcomeLaunch } from '../WelcomeLaunch';
 import { RECENT_PROJECTS_PAGE_SIZE, WelcomePage } from '../WelcomePage';
-import styles from '../WelcomePage.module.css';
 import css from '../WelcomePage.module.css#source?raw';
 
 vi.mock('react', async (importOriginal) => {
@@ -82,14 +81,13 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** 跳过 WelcomeHome(dialog) 与 WelcomeLaunch(idea, aspect, creating[, dropdownOpen]) 的前置状态槽。 */
-function skipLaunchStates(hasCourses: boolean, dialog: unknown = null) {
+/** 跳过 WelcomeHome(dialog) 与 WelcomeLaunch(idea, aspect, creating) 的前置状态槽。 */
+function skipLaunchStates(_hasCourses: boolean, dialog: unknown = null) {
   const mocked = vi.mocked(React.useState).mockImplementationOnce(() => [dialog, vi.fn()]);
   mocked
     .mockImplementationOnce(() => ['', vi.fn()])
     .mockImplementationOnce(() => ['16:9', vi.fn()])
     .mockImplementationOnce(() => [false, vi.fn()]);
-  if (!hasCourses) mocked.mockImplementationOnce(() => [false, vi.fn()]);
   return mocked;
 }
 
@@ -101,8 +99,9 @@ describe('首页创作入口', () => {
     vi.mocked(React.useState).mockImplementationOnce(() => [null, openDialog]);
     const { html, click } = renderWelcome(populated, send, openSettings);
     expect(html).toContain('<h1 id="welcome-heading">会说话，就会做视频</h1>');
-    expect(html).toContain('说出你想做的片子或把素材交给 AI 导演');
-    expect(html).toContain(`class="${styles.heroArt}" aria-hidden="true"`);
+    expect(html).toContain('说出你想做的片子，剪辑、配音、字幕与包装交给 AI 导演。');
+    expect(html).toContain('aria-label="灵感示例"');
+    expect(html).toContain('仿真应用演示');
     expect(html).toContain('aria-label="描述你想做的视频"');
     expect(html).toContain('aria-label="新建画幅比例"');
     expect(html).toContain('⌘O');

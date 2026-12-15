@@ -9,6 +9,7 @@ import {
   ArrowRight01Icon,
   Cancel01Icon,
   Film01Icon,
+  FolderOpenIcon,
   Image01Icon,
   Layers01Icon,
   PlusSignIcon,
@@ -22,6 +23,7 @@ import { useProjectCover } from '../../shared/state';
 import {
   BrandLogo,
   Button,
+  DropdownMenu,
   Icon,
   SegmentedControl,
   TextField,
@@ -282,18 +284,81 @@ function ProjectGallery({
             />
           </div>
         ) : (
-          <h2 className={s.libraryTitle}>最近作品</h2>
+          <div className={s.libraryHeading}>
+            <h2 className={s.libraryTitle}>最近作品</h2>
+            {projects.length > 0 && <span className={s.libraryCount}>{projects.length}</span>}
+          </div>
         )}
-        <div className={s.searchBox}>
-          <Icon icon={Search01Icon} size={15} />
-          <TextField
-            type="search"
-            aria-label="搜索最近项目"
-            value={query}
-            onChange={(event) => updateQuery(event.target.value)}
-            spellCheck={false}
-            placeholder="搜索标题或路径"
-          />
+        <div className={s.libraryControls}>
+          <div className={s.searchBox}>
+            <Icon icon={Search01Icon} size={14} />
+            <TextField
+              type="search"
+              aria-label="搜索最近项目"
+              value={query}
+              onChange={(event) => updateQuery(event.target.value)}
+              spellCheck={false}
+              placeholder="搜索标题或路径"
+            />
+          </div>
+          <Button
+            className={s.libraryAction}
+            size="sm"
+            variant="subtle"
+            title="打开已有作品目录"
+            aria-keyshortcuts="Meta+O Control+O"
+            onClick={() => void send({ type: 'open_work' })}
+          >
+            <Icon icon={FolderOpenIcon} size={14} />
+            打开本地作品
+            <kbd className={s.shortcut} aria-hidden="true">
+              ⌘O
+            </kbd>
+          </Button>
+          {hasCourses ? (
+            <>
+              <Button
+                className={s.libraryAction}
+                size="sm"
+                variant="subtle"
+                onClick={() => openDialog('course')}
+              >
+                <Icon icon={PlusSignIcon} size={14} />
+                新建系列课程
+              </Button>
+              <Button
+                className={s.libraryAction}
+                size="sm"
+                variant="subtle"
+                onClick={() => void send({ type: 'open_course' })}
+              >
+                <Icon icon={Layers01Icon} size={14} />
+                打开系列课程
+              </Button>
+            </>
+          ) : (
+            <DropdownMenu
+              label="更多"
+              items={[
+                {
+                  label: '自定义标题与保存位置…',
+                  icon: PlusSignIcon,
+                  run: () => openDialog('16:9'),
+                },
+                {
+                  label: '新建系列课程',
+                  icon: PlusSignIcon,
+                  groupStart: true,
+                  run: () => openDialog('course'),
+                },
+                {
+                  label: '打开系列课程',
+                  icon: Layers01Icon,
+                  run: () => void send({ type: 'open_course' }),
+                },
+              ]}
+            />
+          )}
         </div>
       </div>
 
@@ -378,7 +443,6 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
         dialog={dialog}
         onDialogChange={setDialog}
         projectsDirectory={snapshot.projectsDirectory}
-        hasCourses={snapshot.recentCourses.length > 0}
       />
       <ProjectGallery
         recentWorks={snapshot.recentWorks}

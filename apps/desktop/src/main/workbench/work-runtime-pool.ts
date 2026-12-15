@@ -80,27 +80,35 @@ function hiddenPending({ editor }: OpenWork) {
   );
 }
 
+function failedMessageIds({ editor }: OpenWork): Map<string, string> {
+  const { activeConversationId, conversations, messages } = editor.log.state;
+  const result = new Map<string, string>();
+  for (const { id } of conversations) {
+    const last = id === activeConversationId ? messages.at(-1) : editor.repo.index.lastMessage(id);
+    if (last?.status === 'failed') result.set(id, last.id);
+  }
+  return result;
+}
+
 interface Resident {
   work: OpenWork;
   failedExport: boolean;
+  failedTurn: boolean;
+  priorFailed: Map<string, string>;
   hiddenCards: number;
   summary: BackgroundWorkSummary;
 }
 
-function summarize(
-  work: OpenWork,
-  failedExport: boolean,
-  hiddenCards: number,
-): BackgroundWorkSummary {
+function summarize(work: OpenWork, failed: boolean, hiddenCards: number): BackgroundWorkSummary {
   const { editor, workDirectory, workId, title } = work;
   const { prompting, runningConversationId, connection } = editor.log.state;
   const job = runningExport(editor.repo.index.jobs());
   const pendingCardCount = hiddenCards + countPending(editor.log.state.messages);
   const running = job || prompting || runningConversationId;
-  const failed = failedExport || connection.status === 'failed';
+  const hasFailure = failed || connection.status === 'failed';
   const status = running
     ? 'running'
-    : failed
+    : hasFailure
       ? 'failed'
       : pendingCardCount
         ? 'waiting_user'
@@ -139,19 +147,31 @@ export class WorkRuntimePool {
   summaries() {
     return Array.from(this.residents.values(), ({ summary }) => summary);
   }
-  get(directory: string) {
-    return this.residents.get(directory)?.work;
+  private resolveKey(directory: string) {
+    if (this.residents.has(directory)) return directory;
+    try {
+      return realpathSync.native(directory);
+    } catch {
+      return undefined;
+    }
   }
-  take(directory: string) {
-    let key = directory;
-    if (!this.residents.has(key)) {
-      try {
-        key = realpathSync.native(directory);
-      } catch {
-        return;
+  get(directory: string) {
+    const key = this.resolveKey(directory);
+    return key ? this.residents.get(key)?.work : undefined;
+  }
+  /** 返回首个已结束且无待审卡的常驻作品，便于满池转入新后台作品前自动腾出槽位。 */
+  evictable() {
+    for (const entry of this.residents.values()) {
+      if (entry.summary.status === 'completed' || entry.summary.status === 'failed') {
+        return entry.work;
       }
     }
-    const work = this.get(key);
+    return undefined;
+  }
+  take(directory: string) {
+    const key = this.resolveKey(directory);
+    if (!key) return;
+    const work = this.residents.get(key)?.work;
     this.residents.delete(key);
     return work;
   }
@@ -163,6 +183,8 @@ export class WorkRuntimePool {
     this.residents.set(key, {
       work,
       failedExport: false,
+      failedTurn: false,
+      priorFailed: failedMessageIds(work),
       hiddenCards,
       summary: summarize(work, false, hiddenCards),
     });
@@ -172,8 +194,13 @@ export class WorkRuntimePool {
     const entry = this.residents.get(work.workDirectory);
     if (entry?.work !== work) return;
     if (job?.kind === 'export' && job.state.status === 'failed') entry.failedExport = true;
-    if (hiddenTool || (entry.summary.status === 'running' && !workRunning(work)))
-      entry.hiddenCards = hiddenPending(work);
-    entry.summary = summarize(work, entry.failedExport, entry.hiddenCards);
+    const stoppedRunning = entry.summary.status === 'running' && !workRunning(work);
+    if (stoppedRunning) {
+      for (const [id, msgId] of failedMessageIds(work)) {
+        if (entry.priorFailed.get(id) !== msgId) entry.failedTurn = true;
+      }
+    }
+    if (hiddenTool || stoppedRunning) entry.hiddenCards = hiddenPending(work);
+    entry.summary = summarize(work, entry.failedExport || entry.failedTurn, entry.hiddenCards);
   }
 }

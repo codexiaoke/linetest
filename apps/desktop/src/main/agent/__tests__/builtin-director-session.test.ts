@@ -103,6 +103,7 @@ it('切对话不关 Worker，插话、流式回复、修改卡、请求卡和压
     expect(JSON.stringify(port.readTranscript(id))).toContain('第一句');
     await host.dispatch({ type: 'select_conversation', conversationId: id });
     const messages = JSON.stringify(host.getSnapshot().session.messages);
+    expect(messages).toContain('[插话] 补充');
     expect(messages).toContain('原会话修改卡');
     expect(messages).toContain('原会话素材');
     expect(messages).toContain('原会话流式回复');
@@ -178,7 +179,7 @@ it('从另一对话切走整个作品后工具继续写入原库，别名提拔�
   }, options);
 });
 
-it('更新账号后前后台旧进程都被回收，下一轮立即改用新 Key 和脱敏表', async () => {
+it('更新账号后不打断正在生成的回合，空闲后前后台旧进程自动回收并改用新 Key 和脱敏表', async () => {
   const { workers, options } = fixture();
   await withMediaWork(async (host, _directory, root) => {
     const work = await setup(host);
@@ -188,8 +189,11 @@ it('更新账号后前后台旧进程都被回收，下一轮立即改用新 Key
     const second = await start(host, workers, '另一个作品');
     const apiKey = 'sk-synthetic-2';
     await host.dispatch({ type: 'save_builtin_provider', provider: { ...provider, apiKey } });
+    expect(first.worker.pending.size + second.worker.pending.size).toBe(2);
+    first.worker.finish(first.turn);
+    second.worker.finish(second.turn);
     await Promise.all([first.done, second.done]);
-    expect(work.acp).not.toBe(old);
+    await vi.waitFor(() => expect(work.acp).not.toBe(old));
     expect(first.worker.pending.size + second.worker.pending.size).toBe(0);
     const next = await start(host, workers, '更换后');
     expect(next.worker).not.toBe(second.worker);
@@ -254,4 +258,79 @@ it('握手前资源缺失也报告失败，下一轮重新尝试连接', async (
     },
     { ...options, createBuiltinWorker },
   );
+});
+
+it('运行中保存路由或账号不打断后台制作，完成后自动按新配置重建宿主', async () => {
+  const { workers, options } = fixture();
+  await withMediaWork(async (host, directory, root) => {
+    const work = await setup(host);
+    const originalHost = work.acp;
+    const { worker, turn, done } = await start(host, workers, '长任务');
+    await host.dispatch({
+      type: 'create_work',
+      directory: join(root, 'foreground'),
+      title: '前景作品',
+    });
+    expect(host.getSnapshot().backgroundWorks[0]?.status).toBe('running');
+    await host.dispatch({
+      type: 'save_builtin_routing',
+      routing: {
+        defaultModel: { providerId: 'one', modelId: 'text' },
+        visionModel: 'auto',
+      },
+    });
+    expect(worker.pending.has(turn.turnId)).toBe(true);
+    expect(work.acp).toBe(originalHost);
+    expect(host.getSnapshot().backgroundWorks[0]?.status).toBe('running');
+    worker.finish(turn);
+    await done;
+    await vi.waitFor(() => expect(work.acp).not.toBe(originalHost));
+    expect(host.getSnapshot().backgroundWorks[0]?.status).toBe('completed');
+    await host.dispatch({ type: 'open_work', directory });
+  }, options);
+});
+
+it('后台对话自动接受修改后同步刷新前台对话的待审卡状态', async () => {
+  const { workers, options } = fixture();
+  await withMediaWork(async (host) => {
+    await setup(host);
+    const first = await start(host, workers, '后台自动改稿');
+    await host.dispatch({ type: 'create_conversation' });
+    const fgWork = host['current'];
+    if (!fgWork) throw new Error('缺少作品');
+    const card = fgWork.editor.propose(
+      {
+        summary: '前台方案待审卡',
+        commands: [
+          { type: 'add_track', track: { id: 'shared-track', kind: 'voice', title: '前台轨' } },
+        ],
+        tunableParams: [],
+        stagingScenePaths: [],
+      },
+      { plan: '前台方案' },
+    );
+    expect(card.status).toBe('pending');
+    expect(card.planError).toBeUndefined();
+    await host.dispatch({ type: 'set_agent_permission_mode', mode: 'auto' });
+    first.worker.emit({
+      type: 'tool_call',
+      turnId: first.turn.turnId,
+      callId: 'bg-auto',
+      name: 'propose_timeline_edit',
+      args: {
+        summary: '后台自动新增同 ID 轨道',
+        commands: [
+          { type: 'add_track', track: { id: 'shared-track', kind: 'voice', title: '后台轨' } },
+        ],
+      },
+    });
+    await vi.waitFor(() => expect(first.worker.receipts).toHaveLength(1));
+    const refreshed = host
+      .getSnapshot()
+      .session.messages.flatMap((m) => m.items)
+      .find((i) => i.kind === 'modification' && i.card.cardId === card.cardId);
+    expect(refreshed?.kind === 'modification' ? refreshed.card.planError : undefined).toBeTruthy();
+    first.worker.finish(first.turn);
+    await first.done;
+  }, options);
 });

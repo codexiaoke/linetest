@@ -51,13 +51,16 @@ export class SessionLog {
     this.messages = new SessionMessages(db, this.state, this.activeTurns, changed);
   }
 
-  /** 同时生成时优先显示当前对话，否则保留仍在运行的后台对话标识。 */
+  /** 同时生成时优先显示当前对话，否则保留仍在运行的后台对话标识，并同步完整运行集合。 */
   private syncPrompting() {
     const id = this.state.activeConversationId;
     this.state.prompting = !!id && this.promptingConversations.has(id);
-    const running = this.state.prompting ? id : this.promptingConversations.values().next().value;
+    const runningIds = [...this.promptingConversations];
+    const running = this.state.prompting ? id : runningIds[0];
     if (running) this.state.runningConversationId = running;
     else delete this.state.runningConversationId;
+    if (runningIds.length) this.state.runningConversationIds = runningIds;
+    else delete this.state.runningConversationIds;
   }
 
   private activate(id: string | undefined, conversations = this.db.listConversations()) {

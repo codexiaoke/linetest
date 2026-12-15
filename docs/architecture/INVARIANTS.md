@@ -50,4 +50,4 @@
 
 - **不变量**：全仓禁止 GPL 传染依赖与受限商业渲染库；随包 FFmpeg 必须采用纯 LGPL 配置（`--disable-gpl --disable-nonfree --disable-version3`），随包内置导演依赖经构建期许可闸门逐项核验。
 - **为什么**：保护 Linetest 的 MIT 开源分发权与用户商用自由。
-- **守卫机制**：`scripts/verify-ffmpeg-bundle.mjs`（校验 FFmpeg 许可证及 Mach-O/PE 动态库依赖）与 `scripts/bundle-builtin-agent.mjs`（122 项生产依赖许可闸门）。
+- **守卫机制**：`scripts/verify-ffmpeg-bundle.mjs`（校验 FFmpeg 许可证及 Mach-O/PE 动态库依赖）与 `scripts/lib/bundle-builtin-worker.mjs`（随包内置导演单文件 Worker 全部依赖许可闸门，严禁 GPL / Mbed TLS / `quickjs-wasi` 豁免）。

@@ -36,13 +36,25 @@ function redactor(ctx: WorkbenchHostContext, account: BuiltinProviderAccount) {
 /** 所有公开字段同时检查其他账号的凭据，防止模型接口通过返回 ID 回显密钥。 */
 function bind(ctx: WorkbenchHostContext, req: ProviderRequest) {
   const saved = ctx.preferences.builtinProviders.find((a) => a.id === req.provider.id);
-  const account = bindProviderAccount(req.provider, req.preserveSecret ? saved : undefined);
+  const legacyDirector = ctx.preferences.builtinDirector;
+  // 若旧版配置尚未迁移、前端由旧字段合成账号保存，仅在厂商与地址完全一致时回退旧 Key，避免误删。
+  const legacy =
+    !saved &&
+    req.preserveSecret &&
+    legacyDirector?.provider === req.provider.provider &&
+    (legacyDirector.baseUrl ?? '') === (req.provider.baseUrl ?? '')
+      ? { ...req.provider, apiKey: legacyDirector.apiKey }
+      : undefined;
+  const account = bindProviderAccount(
+    req.provider,
+    req.preserveSecret ? (saved ?? legacy) : undefined,
+  );
   const raw = JSON.stringify({ ...account, apiKey: undefined });
   if (redactor(ctx, account).text(raw) !== raw) throw new Error('请从公开配置中移除 Key');
   return account;
 }
 
-/** 账号或路由生效后，所有持有旧凭据的宿主都要销毁，下一轮重新解析模型与脱敏表。 */
+/** 账号或路由生效后，空闲宿主立即重建，正在生成的宿主延后到空闲再替换，避免打断后台制作。 */
 async function commit(
   ctx: WorkbenchHostContext,
   builtinProviders: BuiltinProviderAccount[],
@@ -69,8 +81,18 @@ async function commit(
   ctx.agents.clearConfigs(BUILTIN_DIRECTOR);
   await Promise.all(
     affected.map(async (work) => {
-      await work.acp.close();
-      if (!work.disposed && !ctx.closed) rebuildAgentHost(ctx, work, true);
+      const host = work.acp;
+      if (!(host instanceof BuiltinDirectorHost)) return;
+      const reload = async () => {
+        if (work.disposed || ctx.closed || work.acp !== host) return;
+        await host.close();
+        if (!work.disposed && !ctx.closed && work.acp === host) {
+          rebuildAgentHost(ctx, work, true, work === ctx.current);
+        }
+        ctx.broadcast();
+      };
+      if (host.deferReload(() => void ctx.sequence(reload))) return;
+      await reload();
     }),
   );
   ctx.broadcast();

@@ -237,6 +237,8 @@ export const AcpSessionSchema = z.strictObject({
   queuedSteerCount: z.int().nonnegative().optional(),
   /** 当前浏览的对话正在生成时优先指向它，否则可指向后台对话。 */
   runningConversationId: IdSchema.optional(),
+  /** 当前作品中所有正在生成的对话 ID，供多对话并行时逐条标注状态并保护删除入口。 */
+  runningConversationIds: z.array(IdSchema).optional(),
   /** 仅描述当前浏览的对话，切到空闲对话时不沿用后台回合的停止按钮。 */
   prompting: z.boolean().default(false),
   /** 当前激活的本地对话 ID。 */

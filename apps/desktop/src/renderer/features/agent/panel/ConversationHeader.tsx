@@ -24,7 +24,11 @@ function HistoryPopover({
   send: Send;
   onClose: () => void;
 }) {
-  const { conversations, activeConversationId, runningConversationId } = session;
+  const { conversations, activeConversationId, runningConversationId, runningConversationIds } =
+    session;
+  const runningIds = new Set(
+    runningConversationIds ?? (runningConversationId ? [runningConversationId] : []),
+  );
   return (
     <div className={s.historyPopover} role="dialog" aria-label="会话列表">
       <div className={s.historyHead}>
@@ -44,7 +48,7 @@ function HistoryPopover({
       </div>
       <div className={s.historyList}>
         {conversations.map((conv) => {
-          const running = conv.id === runningConversationId;
+          const running = runningIds.has(conv.id);
           const active = conv.id === activeConversationId;
           const meta = [
             conv.messageCount > 0 ? `${conv.messageCount} 条` : '空对话',

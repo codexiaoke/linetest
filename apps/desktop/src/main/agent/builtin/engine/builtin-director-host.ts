@@ -36,6 +36,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
   private worker: DirectorWorker | undefined;
   private starting: Promise<Connection> | undefined;
   private closing?: Promise<void>;
+  private onIdleReload: (() => void) | undefined;
   private readonly defaults;
   constructor(
     private readonly work: DirectorWorkPort,
@@ -175,6 +176,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
         log.setConversationPrompting(id, false);
         this.next(id);
       }
+      this.flushIdleReload();
     }
   }
 
@@ -217,6 +219,7 @@ export class BuiltinDirectorHost implements DirectorRuntime {
       this.active.delete(id);
       active.finish();
       this.next(id);
+      this.flushIdleReload();
     }
   }
   async configure(id: string, value: string) {
@@ -273,10 +276,23 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     }
     this.sessions.delete(id);
   }
+  /** 有活动回合时延后到全部空闲再重建宿主，避免保存路由或账号时误打断运行中的制作。 */
+  deferReload(onIdle: () => void): boolean {
+    if (this.closing || (this.active.size === 0 && this.replies.size === 0)) return false;
+    this.onIdleReload = onIdle;
+    return true;
+  }
+  private flushIdleReload() {
+    if (this.closing || this.active.size > 0 || this.replies.size > 0 || !this.onIdleReload) return;
+    const reload = this.onIdleReload;
+    this.onIdleReload = undefined;
+    reload();
+  }
   close(failure?: Error): Promise<void> {
     return (this.closing ??= this.shutdown(failure));
   }
   private async shutdown(failure?: Error) {
+    this.onIdleReload = undefined;
     this.replies.clear();
     const pending = [...this.active.values()].map((active) => {
       active.cancelled = true;

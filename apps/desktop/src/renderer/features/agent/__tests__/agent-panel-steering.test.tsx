@@ -176,6 +176,27 @@ it('内置导演制作中可以新建和切换对话，历史标记运行中会�
     [{ type: 'select_conversation', conversationId: 'two' }],
     [{ type: 'create_conversation' }],
   ]);
+  buttons.mockClear();
+  vi.mocked(React.useState).mockReturnValueOnce([true, vi.fn()]);
+  const parallelHtml = renderToStaticMarkup(
+    <ConversationHeader
+      fusedHeader={false}
+      headerAgentId="builtin"
+      headerAgentName="Linetest"
+      connectionStatus="ready"
+      state="生成中"
+      busy
+      canReconnect={false}
+      hasWork
+      session={{ ...snapshot.session, runningConversationIds: ['one', 'two'] }}
+      onReconnect={vi.fn()}
+      send={send}
+    />,
+  );
+  expect(parallelHtml.match(/制作中/gu)).toHaveLength(2);
+  expect(buttons.mock.calls.find(([p]) => p['aria-label'] === '删除会话 片尾')?.[0].disabled).toBe(
+    true,
+  );
 });
 
 it('按账号名搜索，切换内置模型只设置当前会话并保留带斜杠的模型 ID', () => {

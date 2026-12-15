@@ -78,12 +78,14 @@ export function rebuildAgentHost(
   ctx: WorkbenchHostContext,
   opened: OpenWork,
   resetFailedConnection = false,
+  warmup = true,
 ): void {
   opened.acp = makeAcpHost(ctx, opened);
   if (resetFailedConnection && opened.editor.log.state.connection.status === 'failed') {
     opened.editor.log.connect({ status: 'disconnected' });
   }
-  hydrateAndWarmup(ctx, opened);
+  if (warmup) hydrateAndWarmup(ctx, opened);
+  else if (opened.acp instanceof BuiltinDirectorHost) opened.acp.refreshConfigs();
 }
 
 /** 后台拿到当前通道的新目录且会话尚未连接时，先用它填充配置栏。 */

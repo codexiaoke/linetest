@@ -37,6 +37,7 @@
 | `intakeComposerFiles(input)` / `savePastedImageAsset(input)` | `workbench:intake-composer-files` / `workbench:save-pasted-image-asset` | 接入对话拖入文件或剪贴板参考图 |
 | `preflightExport(aspectRatios?)` | `workbench:preflight-export` | 执行导出前检查（排版、遮挡、模板版本、素材授权与构图告警） |
 | `readBuiltinProviderCatalog()` | `workbench:builtin-provider-catalog` | 读取随包离线内置导演厂商与模型目录快照 |
+| `fetchBuiltinProviderModels(input)` | `workbench:fetch-builtin-provider-models` | 通过隔离 Worker 拉取指定内置导演账号的可用模型列表（入参/出参经 Zod 校验且密钥脱敏） |
 | `getPathForFile(file)` | （同步 `webUtils.getPathForFile`） | 仅从系统拖放的真实 `File` 提取本地路径 |
 
 ---
@@ -91,3 +92,12 @@
 |---|---|
 | `export` | `kind: preflight`（导出前预检）、`subtitles`（SRT/VTT）、`video`（MP4 或 `layer: "overlay"` 透明 ProRes 4444 MOV，支持 `cutId` 精华版）、`cover`（候选时刻或横竖 PNG 封面）、`publish_text`（发布文案与章节） |
 | `request_from_user` | 非阻塞向创作者发起需要人工完成的动作卡片（选素材入库、云端识别逐素材同意、录口播入库），完成后自动回执给导演 |
+
+### 5. 内置导演专属联网查证工具（2 个，默认开启且可在设置关闭）
+
+仅在内置导演通道启用联网查证时注入，不暴露给外部本机智能体（外部智能体使用其自带联网能力）：
+
+| 工具名 | 核心能力 |
+|---|---|
+| `web_search` | 经已启用的 DeepSeek 账号调用官方搜索接口检索公开资料，受全局限流保护并以不可信来源围栏返回 |
+| `web_fetch` | 抓取指定公开网页并转为纯文本/Markdown（DeepSeek 官方抓取优先，未配 DeepSeek 时降级至经 DNS 预解析、IP 固定与逐跳重定向校验的 SSRF 硬化本机直抓） |

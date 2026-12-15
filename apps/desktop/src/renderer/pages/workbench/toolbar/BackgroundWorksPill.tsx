@@ -70,17 +70,17 @@ export function BackgroundWorksPill({ works, send }: { works: Works; send: Send 
               >
                 切过去
               </Button>
-              {(work.status === 'running' || work.status === 'waiting_user') && (
-                <Button
-                  size="xs"
-                  variant="danger"
-                  onClick={() =>
-                    void send({ type: 'cancel_background_work', workDirectory: work.workDirectory })
-                  }
-                >
-                  停止
-                </Button>
-              )}
+              <Button
+                size="xs"
+                variant={
+                  work.status === 'running' || work.status === 'waiting_user' ? 'danger' : 'ghost'
+                }
+                onClick={() =>
+                  void send({ type: 'cancel_background_work', workDirectory: work.workDirectory })
+                }
+              >
+                {work.status === 'running' || work.status === 'waiting_user' ? '停止' : '关闭'}
+              </Button>
             </div>
           ))}
         </div>

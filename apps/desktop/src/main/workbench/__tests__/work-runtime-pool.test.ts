@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, it, vi } from 'vitest';
 import { withMediaWork } from '../../__tests__/fixtures/media-fixtures.js';
@@ -195,4 +195,28 @@ it('正在录屏即使有空位也先确认，选择留下不会中断导出或�
     },
     { ...options, captureRunner },
   );
+});
+
+it('满池时自动腾出已完成且无待审卡的后台作品，软链接路径也能命中池中实例', async () => {
+  const { options, pending } = exporting();
+  await withMediaWork(async (host, directory, root) => {
+    const first = host['current'];
+    await host.dispatch({ type: 'start_export' });
+    const secondDir = join(root, 'second');
+    await host.dispatch({ type: 'create_work', directory: secondDir, title: '第二部' });
+    const alias = join(root, 'first-link');
+    symlinkSync(directory, alias);
+    expect(host['ctx'].pool.get(alias)).toBe(first);
+    pending.get(directory)?.resolve(join(directory, 'done.mp4'));
+    await vi.waitFor(() => expect(host.getSnapshot().backgroundWorks[0]?.status).toBe('completed'));
+    await host.dispatch({ type: 'start_export' });
+    const thirdDir = join(root, 'third');
+    await host.dispatch({ type: 'create_work', directory: thirdDir, title: '第三部' });
+    expect(options.confirmInterruptWork).not.toHaveBeenCalled();
+    expect(first?.disposed).toBe(true);
+    expect(host.getSnapshot().backgroundWorks).toHaveLength(1);
+    expect(host.getSnapshot().backgroundWorks[0]?.workDirectory).toBe(
+      realpathSync.native(secondDir),
+    );
+  }, options);
 });

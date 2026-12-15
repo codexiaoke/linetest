@@ -86,7 +86,7 @@ linetest/
 ### 1. 主进程五层结构（`apps/desktop/src/main/`）
 
 - `index.ts`：极薄 Electron 启动入口（仅做进程级错误保护与调用 `app/` 引导）。
-- **`infra/`（Layer 0）**：原子文件读写、取消信号、日志、参数解析、端口抽象、`config/`（`config.json` 与凭据脱敏）、`media/`（FFmpeg 音频与 WAV 辅助）。
+- **`infra/`（Layer 0）**：原子文件读写、取消信号、日志、参数解析、端口抽象、跨作品全局资源调度（`resource-scheduler.ts`）、引用计数防休眠协调（`power-save.ts`）、`config/`（`config.json`、旧内置配置幂等迁移与凭据脱敏）、`media/`（FFmpeg 音频与 WAV 辅助）。
 - **`domains/`（Layer 1，跨子域一律经各自 `index.ts` 访问）**：
   - `work/`：作品/课程读写、SQLite 索引（`storage/`）、作品编辑器（`editor/`）、修改卡/方案卡历史与按卡撤销（`cards/`）。
   - `media/`：媒体入库与内容寻址归档（`ingest/`）、FFmpeg 引擎与 720p 代理（`engine/`）、素材理解队列/构图/画质/全局分析缓存（`analysis/`）。
@@ -96,8 +96,8 @@ linetest/
   - `plugins/`：`PluginHost`、外部资源授权与内置插件清单/实现（`builtin/`）。
   - `capture/`：macOS 单窗口录屏会话调度与点击事件旁车管理。
   - `update/`：GitHub Releases / Generic HTTPS 更新检查器。
-- **`agent/`（Layer 2）**：`acp/`（ACP 连接、权限围栏与通道发现）、`builtin/`（随包 Pi 运行时与连接探测）、`session/`（导演会话、技能加载与提示词组装）、`video-tools/`（按 `read/` / `propose/` / `deliver/` 组织的 15 个核心 MCP 工具处理器）。
-- **`workbench/`（Layer 3）**：`WorkbenchController`、IPC 通道注册、快照组装与分域命令处理器 `handlers/`。
+- **`agent/`（Layer 2）**：`acp/`（外部 ACP 连接、权限围栏与通道发现）、`runtime/`（统一 `DirectorRuntime` 契约、`ToolDispatcher` 读写分流调度与质检信号）、`builtin/`（独立 `utilityProcess` Worker 入口/协议/宿主及 `engine/` 第一方内置导演引擎）、`web/`（DeepSeek 官方联网搜索/抓取与 SSRF 硬化宿主直抓降级）、`session/`（导演会话、技能加载与提示词组装）、`video-tools/`（按 `read/` / `propose/` / `deliver/` 组织的 15 个核心视频工具处理器）。
+- **`workbench/`（Layer 3）**：`WorkbenchController`、多作品后台运行池（`work-runtime-pool.ts`）、按对话隔离的导演工具端口（`director-work-port.ts`）、IPC 通道注册、快照组装与分域命令处理器 `handlers/`。
 - **`app/`（Layer 4）**：主窗/悬浮拍摄条/托盘生命周期、`linetest-media://` 只读媒体协议与应用装配。
 
 ### 2. 其他 4 个桌面进程目录
@@ -117,4 +117,4 @@ linetest/
 |---|---|
 | `skills/linetest-director/` | 导演系统提示词 `prompts/` 与 14 个按需读取技能（6 题材 + 8 能力 + `references/`） |
 | `native/mac-capture/` | Swift + ScreenCaptureKit 单窗口纯净录制工具与点击坐标采集 |
-| `scripts/` | `check-boundaries.ts`（架构与 API 表面门禁）、`architecture/`（检查实现与零债基线）、`check-local.mjs`（本地全量门禁）、`build-ffmpeg-lgpl*.sh`、`verify-ffmpeg-bundle.mjs`、`bundle-builtin-agent.mjs` |
+| `scripts/` | `check-boundaries.ts`（架构与 API 表面门禁）、`architecture/`（检查实现与零债基线）、`check-local.mjs`（本地全量门禁）、`build-ffmpeg-lgpl*.sh`、`verify-ffmpeg-bundle.mjs`、`bundle-acp-adapters.mjs`、`lib/bundle-builtin-worker.mjs` |

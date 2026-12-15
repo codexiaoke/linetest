@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import type { HostRequest, WorkbenchHostContext } from '../types.js';
 import { switchWork } from '../work-lifecycle.js';
 
@@ -9,12 +10,22 @@ type CreateEpisodeReq = Extract<HostRequest, { type: 'create_course_episode' }>;
 type SaveStyleTemplateReq = Extract<HostRequest, { type: 'save_course_style_template' }>;
 type RemoveRecentCourseReq = Extract<HostRequest, { type: 'remove_recent_course' }>;
 
+function canonicalDirectory(directory: string) {
+  try {
+    return realpathSync.native(directory);
+  } catch {
+    return directory;
+  }
+}
+
 async function applyCourseStyle(
   ctx: WorkbenchHostContext,
   req: ApplyCourseStyleReq,
 ): Promise<void> {
   const episodeId = req.episodeId ?? ctx.course.activeEpisodeId ?? undefined;
-  const directory = episodeId ? ctx.course.resolveEpisodeDirectory(episodeId) : undefined;
+  const directory = episodeId
+    ? canonicalDirectory(ctx.course.resolveEpisodeDirectory(episodeId))
+    : undefined;
   const editor = (directory && ctx.pool.get(directory)?.editor) || ctx.current?.editor;
   if (episodeId && editor && directory === editor.repo.directory) {
     if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');

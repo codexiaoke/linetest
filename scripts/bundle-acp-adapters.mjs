@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { builtinModules, createRequire } from 'node:module';
@@ -83,6 +84,8 @@ async function bundlePiAcp(piPkgDir, outFile) {
 }
 
 async function main() {
+  // 清理旧版本残留在本地 out/builtin-agent 的大体积目录，防止本地升级构建残留。
+  rmSync(join(outputRoot, 'builtin-agent'), { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
 
   // 1. Codex ACP：上游 dist/index.js 已为纯 Node 内置依赖的单文件 ESM 产物，仅复制 JS 与 Apache-2.0 许可。

@@ -66,13 +66,15 @@ it('顶栏在融合模式也能展开后台作品，切换与停止使用准确�
   ])
     expect(html).toContain(text);
   expect(buttons.mock.calls.filter(([p]) => p.children === '停止')).toHaveLength(2);
-  for (const name of ['停止', '切过去']) {
+  expect(buttons.mock.calls.filter(([p]) => p.children === '关闭')).toHaveLength(2);
+  for (const name of ['停止', '关闭', '切过去']) {
     const action = buttons.mock.calls.find(([p]) => p.children === name)?.[0];
     if (!action?.onClick) throw Error(name);
     Reflect.apply(action.onClick, undefined, []);
   }
   expect(send.mock.calls).toEqual([
     [{ type: 'cancel_background_work', workDirectory: work.workDirectory }],
+    [{ type: 'cancel_background_work', workDirectory: '/completed' }],
     [{ type: 'open_work', directory: work.workDirectory }],
   ]);
   expect(css).not.toMatch(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\(/iu);

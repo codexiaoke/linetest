@@ -259,7 +259,9 @@ function canPark(ctx: WorkbenchHostContext, current: OpenWork, plan: SwitchPlan)
     !(current.episodeId && plan.changeCourse) &&
     !current.editor.repo.requiresReopen &&
     current.capture.state.status === 'idle' &&
-    (plan.target || ctx.pool.activeCount < ctx.pool.maxBackgroundWorks) &&
+    (plan.target ||
+      ctx.pool.activeCount < ctx.pool.maxBackgroundWorks ||
+      Boolean(ctx.pool.evictable())) &&
     workRunning(current),
   );
 }
@@ -277,7 +279,14 @@ function switching(ctx: WorkbenchHostContext, plan: SwitchPlan, closeCourse: boo
     if (plan.target && ctx.pool.get(plan.target.workDirectory) !== plan.target) return;
     if (episodes.some((w) => ctx.pool.get(w.workDirectory) !== w)) return;
     if (episodes.length) await disposeBackground(ctx, episodes);
-    await plan.run(park);
+    // 满池转入新后台作品前，自动释放已完成或已失败且无待审卡的常驻作品。
+    if (park && !plan.target && ctx.pool.activeCount >= ctx.pool.maxBackgroundWorks) {
+      const idle = ctx.pool.evictable();
+      if (idle) await disposeBackground(ctx, [idle]);
+    }
+    const shouldPark =
+      park && Boolean(plan.target || ctx.pool.activeCount < ctx.pool.maxBackgroundWorks);
+    await plan.run(shouldPark);
   };
   return { current, reasons, proceed, title: current?.title ?? episodes[0]?.title ?? '课程' };
 }

@@ -250,9 +250,14 @@ export function directorWorkPort(ctx: WorkbenchHostContext, work: OpenWork): Dir
     resolveTurnReferences: (refs, text, target, id) =>
       resolveTurnReferences(referenceSource(ctx, work, id), refs, text, target),
     executeVideoTool: async (name, input, signal, conversationId) => {
+      const beforeWork = editor.repo.work;
       const result = await executeVideoTool(ctx, work, { name, input, signal, conversationId });
-      if (conversationId !== log.state.activeConversationId)
+      if (conversationId !== log.state.activeConversationId) {
+        // 后台对话（如自动接受模式）修改了正式作品时，同步刷新前台对话的待审卡与后台摘要。
+        if (editor.repo.work !== beforeWork) editor.refreshPlans();
         ctx.pool.refresh(work, undefined, true);
+        ctx.broadcast();
+      }
       return result;
     },
     executeWebTool: (name, input, signal) => {

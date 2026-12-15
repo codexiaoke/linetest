@@ -138,13 +138,22 @@ it('两条对话可并发使用相同工具 ID，切换视图和结算都按各�
   const turnB = log.startTurn('前台 B');
   log.upsertToolCall({ toolCallId: 'one', title: '工具 B' });
   expect(log.state.runningConversationId).toBe(b);
+  expect(log.state.runningConversationIds).toEqual([a, b]);
   log.selectConversation(a);
-  expect(log.state).toMatchObject({ prompting: true, runningConversationId: a });
+  expect(log.state).toMatchObject({
+    prompting: true,
+    runningConversationId: a,
+    runningConversationIds: [a, b],
+  });
   log.chunk('text', '恢复 A');
   log.upsertConversationToolCall(b, { toolCallId: 'one', outputText: '仅 B' });
   log.finishConversationTurn(b, 'interrupted');
   log.setConversationPrompting(b, false);
-  expect(log.state).toMatchObject({ prompting: true, runningConversationId: a });
+  expect(log.state).toMatchObject({
+    prompting: true,
+    runningConversationId: a,
+    runningConversationIds: [a],
+  });
   expect(log.state.messages.at(-1)).toMatchObject({
     turnId: turnA,
     status: 'running',

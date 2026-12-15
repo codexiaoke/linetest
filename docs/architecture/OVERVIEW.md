@@ -29,13 +29,14 @@ Linetest 桌面端由 6 类边界清晰的运行单元组成。**Electron 主进
 │  app -> workbench -> agent -> domains/* -> infra                        │
 │  · 持有唯一 linetest.json 写权、node:sqlite 连接、JobQueue、PluginHost    │
 ├──────────────────────┬───────────────────────────┬──────────────────────┤
-│ stdio NDJSON (ACP)   │ 隐藏离屏窗口 (offscreen)   │ 系统原生/媒体子进程    │
-│ ▼                    │ ▼                         │ ▼                    │
-│ 本机外部智能体 /      │ · 4K 逐帧确定性渲染        │ · 纯 LGPL ffmpeg     │
-│ 随包内置导演 (Pi)     │ · 排版/构图 WASM 推理      │ · mac-capture (Swift)│
-│ ▲                    │ · WebCodecs 离屏导出兜底   │ · 本地 ASR/TTS MCP   │
-│ │ 本地 UDS / Pipe    └───────────────────────────┴──────────────────────┘
-│ └── acp-bridge（随包极薄 stdio MCP 工具桥，注入 15 个核心工具 + 插件工具）
+│ stdio NDJSON (ACP) / │ 隐藏离屏窗口 (offscreen)   │ 系统原生/媒体子进程    │
+│ utilityProcess + Port│ ▼                         │ ▼                    │
+│ ▼                    │ · 4K 逐帧确定性渲染        │ · 纯 LGPL ffmpeg     │
+│ 本机外部智能体 /      │ · 排版/构图 WASM 推理      │ · mac-capture (Swift)│
+│ 第一方内置导演 Worker │ · WebCodecs 离屏导出兜底   │ · 本地 ASR/TTS MCP   │
+│ ▲                    └───────────────────────────┴──────────────────────┘
+│ │ 本地 UDS / Pipe（外部 ACP）或 MessagePort（内置导演 Worker）
+│ └── acp-bridge（外部 ACP 极薄 stdio 桥） / ToolDispatcher（内置导演直连）
 └─────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -76,10 +77,10 @@ Linetest 桌面端由 6 类边界清晰的运行单元组成。**Electron 主进
 | 层级 | 目录 | 职责 | 允许依赖 |
 |---|---|---|---|
 | **Layer 4** | `app/` | 应用装配、窗口生命周期、菜单/托盘、自定义媒体协议、更新轮询与退出清理 | `workbench`, `agent`, `domains/*`, `infra` |
-| **Layer 3** | `workbench/` | 渲染层 IPC 注册、`WorkbenchController`、分域命令处理器 `handlers/` 与只读快照装配 | `agent`, `domains/*`, `infra` |
-| **Layer 2** | `agent/` | ACP 宿主连接、权限与路径沙箱、会话管理、随包内置导演与 15 个 MCP 视频工具实现 | `domains/*`, `infra` |
+| **Layer 3** | `workbench/` | 渲染层 IPC 注册、`WorkbenchController`、多作品后台运行池 `WorkRuntimePool`、分域命令处理器 `handlers/` 与只读快照装配 | `agent`, `domains/*`, `infra` |
+| **Layer 2** | `agent/` | ACP 宿主连接、第一方内置导演 `utilityProcess` 引擎、SSRF 防护联网查证、权限与路径沙箱、会话管理与 15 个核心视频工具实现 | `domains/*`, `infra` |
 | **Layer 1** | `domains/*` | 8 个高内聚业务子域（`work` / `media` / `export` / `speech` / `templates` / `plugins` / `capture` / `update`） | 本子域内部、其他子域的**公开桶 `index.ts`**、`infra` |
-| **Layer 0** | `infra/` | 纯基础设施（配置读写与脱敏、原子文件操作、取消/超时工具、日志、端口接口、FFmpeg 音频辅助） | 外部包与共享契约（绝不引用上层） |
+| **Layer 0** | `infra/` | 纯基础设施（配置读写与脱敏、跨作品并发调度 `GlobalResourceScheduler`、引用计数防休眠 `PowerSaveCoordinator`、原子文件操作、日志、端口接口、FFmpeg 音频辅助） | 外部包与共享契约（绝不引用上层） |
 
 **子域封装铁律**：主进程中任何跨子域引用 `domains/<domain>` 的代码，**必须且只能经 `domains/<domain>/index.ts` 公开桶导入**，禁止直接导入子域内部实现文件；同子域内部按职责细分目录，不得产生循环依赖。详见 [ADR-0004](adr/0004-main-five-layer-and-domain-barrels.md)。
 
@@ -150,7 +151,7 @@ Linetest 以**双模同核、单合成器**同时兼顾实时预览流畅度与 
 Linetest 作为标准 **ACP（Agent Client Protocol）客户端宿主** 运行在主进程 `agent/` 层，同时支持两类导演通路：
 
 1. **外部本机智能体**：经官方 `@agentclientprotocol/sdk` 对接 Codex、Claude、Pi、OpenCode、Gemini 或自定义命令，在 `session/new` 通过内置极薄 `stdio` MCP 桥（`acp-bridge`）注入当前作品专用的 15 个核心视频工具与启用的插件工具。
-2. **随包内置导演（`builtin`）**：随包分发精确版本的开源 Pi（`@earendil-works/pi-coding-agent@1.9.0` + `pi-acp`，经 `ELECTRON_RUN_AS_NODE=1` 运行，构建期强制 122 项生产依赖许可闸门与离线厂商目录快照），运行于私有 `PI_CODING_AGENT_DIR` 与最小环境变量中，启用 `--no-session` 禁落盘与 `PI_OFFLINE=1`，仅向用户所选厂商发起模型请求，严禁订阅令牌与遥测。
+2. **第一方随包内置导演（`builtin`）**：基于精确版本的 `@earendil-works/pi-ai@1.9.0` 与 `@earendil-works/pi-agent-core@1.9.0` 打包为约 2.5 MiB 单文件 ESM，在独立 Electron `utilityProcess` + `MessagePort` 中运行（零磁盘文件读写权限、清空敏感环境变量、仅允许向用户配置模型端点发请求）。支持多厂商账号池、分角色模型路由（主模型 / 视觉模型 / 同账号备用模型）、无损跨厂商切换、运行中插话、Prompt Cache 稳态压缩、默认开启且受 SSRF 保护的联网查证（`web_search` / `web_fetch`），以及托盘防休眠、同作品多对话并行与多作品后台运行池（Level 1–3）。构建期经 `scripts/lib/bundle-builtin-worker.mjs` 强制全量依赖许可闸门（11 个第三方包与 3 项内嵌许可，零 GPL / Mbed TLS 豁免）。
 3. **安全围栏与对话主导审阅**：
    - 所有路径经 `fs.realpath` 规范化，硬性拒绝直接修改 `linetest.json`、解锁定稿或访问作品及授权目录外路径（含 `~/.linetest/config.json`）。
    - 所有时间轴与画面修改均以修改卡或整片方案卡呈现，支持零污染内存投影试看、定稿锁拦截与按卡撤销。详见 [ADR-0007](adr/0007-conversation-first-review-cards.md)。
@@ -175,7 +176,7 @@ Linetest 作为标准 **ACP（Agent Client Protocol）客户端宿主** 运行�
 | 子领域 | 采用方案 | 协议 | 职责与集成防坑规范 |
 |---|---|---|---|
 | **ACP 与工具桥** | `@agentclientprotocol/sdk` + `@modelcontextprotocol/server` + `zod` + `shell-path` | Apache-2.0 / MIT | 标准 ACP 宿主、内置 `stdio` 工具桥参数校验与 JSON Schema 转换、补齐登录 Shell `PATH` |
-| **内置导演** | `@earendil-works/pi-coding-agent`（精确版本）+ `pi-acp` + `codex-acp`（随包适配器） | MIT / Apache-2.0 | 随包运行时及开源适配器；构建期逐包校验 122 项生产依赖（MIT / Apache-2.0 / BSD / ISC / 0BSD / BlueOak-1.0.0；`quickjs-wasi` 内嵌 Mbed TLS 4.0.0 选用 Apache-2.0 并绑定哈希白名单） |
+| **内置导演与适配器** | `@earendil-works/pi-ai@1.9.0` + `@earendil-works/pi-agent-core@1.9.0`（单文件 Worker）；`pi-acp` + `codex-acp`（外部 ACP 适配器） | MIT / Apache-2.0 | 第一方内置导演打包为单文件 `utilityProcess` Worker（剥离 AWS / GCP 云 SDK，构建期逐包校验 11 个第三方包与 3 项内嵌许可，零 GPL / Mbed TLS / `quickjs-wasi` 豁免）；`pi-acp` 与 `codex-acp` 仅服务外部本机智能体通道 |
 | **桌面端内存路由** | `react-router` | MIT | 仅使用 `MemoryRouter` 管理页面切换，不触碰主帧 `file://` URL |
 | **代码块平滑演进** | `shiki` + `@shikijs/magic-move/core` | MIT | 仅在 `prepare` 阶段生成跨步 Token 配对表并固化，按帧位移由 `scene-runtime` 求值 |
 | **架构图与流程布局** | `@dagrejs/dagre` | MIT | 准备阶段计算节点坐标与连线路由快照，交由 SVG 原语按帧绘制 |

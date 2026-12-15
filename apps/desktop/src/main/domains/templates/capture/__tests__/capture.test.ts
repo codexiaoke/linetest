@@ -279,3 +279,17 @@ it('非首帧异常和运行时生成的危险 SVG 也不能入库', async () =>
   await expect(saveClipAsComponentTemplate({ ...test.input, clipId: 'end' })).rejects.toThrow();
   expect(existsSync(test.configDir)).toBe(false);
 });
+
+it('允许首帧淡入 opacity:0 的合法 HTML 画面保存，但仍严格拦截不受控 CSS 动画与外链资源', async () => {
+  writeFileSync(
+    test.source,
+    'export function renderFrame({progress}) { const o = Math.min(1, progress * 4); return { html: `<div style="opacity:${o}">淡入标题</div>`, css: "", opaqueBackdrop: true }; }',
+  );
+  const saved = await saveClipAsComponentTemplate({ ...test.input, id: 'fade_intro' });
+  expect(saved.meta.id).toBe('fade_intro');
+  writeFileSync(
+    test.source,
+    'export function renderFrame() { return { html: `<div class="m">动画</div>`, css: ".m { transition: opacity 1s; }", opaqueBackdrop: true }; }',
+  );
+  await expect(saveClipAsComponentTemplate({ ...test.input, id: 'bad_motion' })).rejects.toThrow();
+});

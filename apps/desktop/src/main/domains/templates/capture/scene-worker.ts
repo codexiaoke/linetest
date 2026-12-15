@@ -274,10 +274,17 @@ function inspectSvg(mod: CompiledCustomSceneModule, js: string, ctx: HtmlSceneCo
   return { ...result, opaqueBackdrop };
 }
 
+// 仅阻断安全与纯帧确定性违规；首帧淡入 opacity:0 或无浏览器布局的镜头提示不视为不安全。
+const BLOCKED_HTML_DIAGNOSTICS = new Set(
+  'unsafe_tag unsafe_svg unsafe_attribute external_resource unsafe_css css_random color_scheme css_motion css_unbalanced'.split(
+    ' ',
+  ),
+);
+
 function inspectHtml(js: string, ctx: HtmlSceneContext) {
   // evaluateHtmlCustomScene 在构造宿主外壳前调用 sanitizeCustomSceneHtml，不能对可信外壳二次净化。
   const result = evaluateHtmlCustomScene(js, ctx);
-  if (result.diagnostics.length || result.issues.length) invalid();
+  if (result.diagnostics.some((d) => BLOCKED_HTML_DIAGNOSTICS.has(d.code))) invalid();
   checkBounds(ctx, result.elements);
   return result;
 }

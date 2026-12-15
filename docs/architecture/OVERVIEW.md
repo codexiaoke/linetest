@@ -78,9 +78,9 @@ Linetest 桌面端由 6 类边界清晰的运行单元组成。**Electron 主进
 |---|---|---|---|
 | **Layer 4** | `app/` | 应用装配、窗口生命周期、菜单/托盘、自定义媒体协议、更新轮询与退出清理 | `workbench`, `agent`, `domains/*`, `infra` |
 | **Layer 3** | `workbench/` | 渲染层 IPC 注册、`WorkbenchController`、多作品后台运行池 `WorkRuntimePool`、分域命令处理器 `handlers/` 与只读快照装配 | `agent`, `domains/*`, `infra` |
-| **Layer 2** | `agent/` | ACP 宿主连接、第一方内置导演 `utilityProcess` 引擎、SSRF 防护联网查证、权限与路径沙箱、会话管理与 15 个核心视频工具实现 | `domains/*`, `infra` |
+| **Layer 2** | `agent/` | ACP 宿主连接、第一方内置导演 `utilityProcess` 引擎、SSRF 防护联网查证、权限与路径沙箱、会话管理与 18 个核心视频工具实现 | `domains/*`, `infra` |
 | **Layer 1** | `domains/*` | 8 个高内聚业务子域（`work` / `media` / `export` / `speech` / `templates` / `plugins` / `capture` / `update`） | 本子域内部、其他子域的**公开桶 `index.ts`**、`infra` |
-| **Layer 0** | `infra/` | 纯基础设施（配置读写与脱敏、跨作品并发调度 `GlobalResourceScheduler`、引用计数防休眠 `PowerSaveCoordinator`、原子文件操作、日志、端口接口、FFmpeg 音频辅助） | 外部包与共享契约（绝不引用上层） |
+| **Layer 0** | `infra/` | 纯基础设施（配置读写与脱敏、开机环境体检 `preflight/`、多源断点下载器 `download/`、跨作品并发调度 `GlobalResourceScheduler`、引用计数防休眠 `PowerSaveCoordinator`、隔离 VM 自定义画面编译器、原子文件操作、日志、端口接口、FFmpeg 音频辅助） | 外部包与共享契约（绝不引用上层） |
 
 **子域封装铁律**：主进程中任何跨子域引用 `domains/<domain>` 的代码，**必须且只能经 `domains/<domain>/index.ts` 公开桶导入**，禁止直接导入子域内部实现文件；同子域内部按职责细分目录，不得产生循环依赖。详见 [ADR-0004](adr/0004-main-five-layer-and-domain-barrels.md)。
 
@@ -116,9 +116,9 @@ Linetest 以**双模同核、单合成器**同时兼顾实时预览流畅度与 
    - **主路径（纯 LGPL FFmpeg）**：主进程驱动离屏窗口两阶段同步提交（`prepareSceneFrame` → `webContents.on('paint')` 屏障 → `commitPreparedScene`），按帧将原始 BGRA 像素经有界异步队列送入 `ffmpeg`（macOS VideoToolbox / Windows Media Foundation `h264_mf` / 兜底 `mpeg4`），异常时自动无缝回退 PNG 管道；支持纯包装层 ProRes 4444 透明 `.mov` 导出与 EBU R128 `-16 LUFS` 响度归一化。
    - **兜底路径（WebCodecs + Mediabunny）**：无可用 FFmpeg 时经离屏 WebCodecs 编码封装 MP4；全画幅纯 `canvas2d` / `three` 场景支持 `VideoFrame` 直通。
    - **全链路混音一致**：Web Audio 预览、FFmpeg 导出与 WebCodecs 导出共用同一份 `audioIntervals`、轨道静音/独奏/增益、淡入淡出、循环相位与人声闪避语义。
-4. **参数化模板与界面复刻（`html` 运行时）**：
-   - 内置 7 套舞台模板、6 套原理教学模板与 15 套实拍透明包装/容器/新闻/产品模板，源码统一以 `*.tpl.js?raw` 外置并受 SHA-256 快照与 `SCENE_TEMPLATE_RUNTIME_VERSION` 守护。
-   - `html` 运行时经无 DOM 白名单净化器剥离脚本、外部资源与非确定性 CSS，支持 `@scope` 隔离、CSS 锚点光标、`cameraSequence` 镜头序列与排版/遮挡诊断。
+4. **三层模板体系与界面复刻（`html` 运行时）**：
+   - 通过 `TemplateRegistry` 统一纳管三层模板：L1 画件（43 套内置画件：12 套 100% 原创潮流 HTML 画件 + 31 套舞台/原理/实拍透明包装与容器，以及个人画件）、L2 正交风格包（6 套内置 `StyleKit` + 个人风格）、L3 成片配方（12 套原创 `DirectorBlueprint` + 个人配方）；支持离屏首帧缩略图缓存、用户沉淀与声明式 `.ltpack` 安全导入导出。
+   - `html` 运行时经无 DOM 白名单净化器剥离脚本、外部资源与非确定性 CSS，支持 `opaqueBackdrop: false` 透明叠层（配合 ProRes 4444 透明通道与前景盒构图避让）、`@scope` 隔离、CSS 锚点光标、`cameraSequence` 镜头序列与排版/遮挡诊断。
 
 ---
 
@@ -150,7 +150,7 @@ Linetest 以**双模同核、单合成器**同时兼顾实时预览流畅度与 
 
 Linetest 作为标准 **ACP（Agent Client Protocol）客户端宿主** 运行在主进程 `agent/` 层，同时支持两类导演通路：
 
-1. **外部本机智能体**：经官方 `@agentclientprotocol/sdk` 对接 Codex、Claude、Pi、OpenCode、Gemini 或自定义命令，在 `session/new` 通过内置极薄 `stdio` MCP 桥（`acp-bridge`）注入当前作品专用的 15 个核心视频工具与启用的插件工具。
+1. **外部本机智能体**：经官方 `@agentclientprotocol/sdk` 对接 Codex、Claude、Pi、OpenCode、Gemini 或自定义命令，在 `session/new` 通过内置极薄 `stdio` MCP 桥（`acp-bridge`）注入当前作品专用的 18 个核心视频工具与启用的插件工具。
 2. **第一方随包内置导演（`builtin`）**：基于精确版本的 `@earendil-works/pi-ai@1.9.0` 与 `@earendil-works/pi-agent-core@1.9.0` 打包为约 2.5 MiB 单文件 ESM，在独立 Electron `utilityProcess` + `MessagePort` 中运行（零磁盘文件读写权限、清空敏感环境变量、仅允许向用户配置模型端点发请求）。支持多厂商账号池、分角色模型路由（主模型 / 视觉模型 / 同账号备用模型）、无损跨厂商切换、运行中插话、Prompt Cache 稳态压缩、默认开启且受 SSRF 保护的联网查证（`web_search` / `web_fetch`），以及托盘防休眠、同作品多对话并行与多作品后台运行池（Level 1–3）。构建期经 `scripts/lib/bundle-builtin-worker.mjs` 强制全量依赖许可闸门（11 个第三方包与 3 项内嵌许可，零 GPL / Mbed TLS 豁免）。
 3. **安全围栏与对话主导审阅**：
    - 所有路径经 `fs.realpath` 规范化，硬性拒绝直接修改 `linetest.json`、解锁定稿或访问作品及授权目录外路径（含 `~/.linetest/config.json`）。
@@ -183,6 +183,7 @@ Linetest 作为标准 **ACP（Agent Client Protocol）客户端宿主** 运行�
 | **弹簧、缓动与形变** | `popmotion` (`spring`) + `d3-ease` + `flubber` | MIT / BSD-3 | 使用 `spring(opts).next(tMs)` 跳帧采样，严禁自动播放 `animate()` |
 | **公式与手绘圈注** | `katex` + `roughjs` + `perfect-freehand` | MIT | 离线公式排版；`roughjs` 固定非零 `seed` 并禁用非确定性填充 |
 | **构图检测推理** | RTen WASM + YuNet + NanoDet-Plus + PP-OCRv5 mobile det | MIT / Apache-2.0 | 离线单线程 WASM 推理（模型固定 SHA-256，见随包声明）；构建期仅对该产物放行 Rust 标准库 `Unicode-3.0` |
+| **本机离线语音推理** | 自编纯净 `sherpa-onnx`（禁用 `espeak-ng` / `piper-phonemize`） | Apache-2.0 | 懒启动常驻子进程（5 分钟空闲回收、`AbortSignal` 强杀），支持本机推荐模型断点下载与外部目录只读登记；打包前经 `scripts/verify-speech-runtime.mjs` 强制核验零 GPL / `espeak` 依赖 |
 | **解码、代理与导出** | 随包纯 LGPL 构建 `ffmpeg / ffprobe`（含静态 `dav1d` BSD-2-Clause）+ `mediabunny` | LGPL-2.1 / BSD-2-Clause / MPL-2.0 | 纯 LGPL 构建禁止 GPL/nonfree；打包前经 `scripts/verify-ffmpeg-bundle.mjs` 强制校验许可证与动态库导入表 |
 
 ### 明确排除项（许可证红线）

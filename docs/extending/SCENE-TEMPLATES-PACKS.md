@@ -55,6 +55,21 @@ export interface ScenePackPlugin {
 
 ---
 
-## 三、自定义 `html` 创意舞台与界面复刻
+## 三、三层模板体系、个人沉淀与声明式 `.ltpack`
+
+自 Phase 3–4 起，所有内置画件、风格与配方统一收口至 `apps/desktop/src/main/domains/templates/` 的 `TemplateRegistry`：
+
+1. **三层正交模型**：
+   - **L1 画件模板（`ComponentTemplate`）**：内置 43 套（12 套 100% 原创潮流 HTML 画件 + 31 套舞台/原理/实拍透明包装与容器）以及用户个人画件（存于 `<configDir>/templates/components/<id>/`）。
+   - **L2 风格包（`StyleKit`）**：6 套独立于画件与配方的内置风格包（色彩、字体、字幕、转场、人声闪避）以及个人风格（`<configDir>/templates/styles/<id>.json`）；通过受定稿锁保护的 `apply_style_kit` 命令一键整片换肤。
+   - **L3 成片配方（`DirectorBlueprint`）**：12 套原创导演配方与个人配方（`<configDir>/templates/blueprints/<id>.json`），仅声明结构节拍、推荐画件与默认风格，不绕过修改卡审阅。
+2. **个人模板沉淀与声明式 `.ltpack` 交换**：
+   - 创作者可将任意通过校验的 `custom_scene` 片段存为个人画件，或将满意作品存为个人成片配方（缺失匹配风格时同步沉淀个人风格）。
+   - `.ltpack` 为纯声明式标准 ZIP（只允许 `pack.json`、`components/<id>/{manifest.json,scene.ts}`、`styles/<id>.json`、`blueprints/<id>.json` 与可选 PNG 缩略图，**零主进程可执行代码**，不改动 `@linetest/plugin-sdk` 表面）。导入时在隔离工作线程完成双画幅三帧确定性、透明度一致性与安全预审，拒绝 Zip Slip / 软链 / 压缩炸弹 / EOCD 注释 / 碰撞内置 ID，且**默认禁止静默覆盖已有个人模板**。
+   - 远端只读目录通过实现 `TemplateCatalogProvider` 的 `RemoteJsonTemplateCatalogProvider` 预留（强制 HTTPS + DNS 预解析 + IANA 保留网段阻断 + IP 固定直连，仅返回静态元数据，不执行远端代码）。
+
+---
+
+## 四、自定义 `html` 创意舞台与界面复刻
 
 对于单次作品中的非标准化创意画面或软件界面演示，AI 导演可经 `propose_custom_scene` 产出 `runtime: 'html'` 组件，协议细则见 [界面复刻与 `html` 运行时协议](../protocols/UI-REPLICA.md)。

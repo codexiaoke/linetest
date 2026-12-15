@@ -141,6 +141,8 @@ HTML 会注入工作台窗口，窗口带 `preload` 桥，净化是硬性安全�
 - **硬性剥离**：`script`、`iframe`、`object`、`embed`、`link`、`meta`、`base`、`form`、事件属性 `on*`、`javascript:` 等可执行协议、一切外部资源引用（`src` / `href` / CSS `url()` 只允许页内 `#id` 与 `data:image/(png|jpeg|webp|svg+xml)` 内嵌位图）、`@import`、`@font-face`、`@keyframes`、`transition`、`animation`；内联 `<svg>` 子树复用 `sanitizeCustomSceneSvg`。
 - **随机样式**：内联样式、样式表、自定义属性、`var()` 回退值和内联 SVG 几何与呈现属性中的 `random()`、`random-item()` 会连同所在声明移除，返回 `css_random`。为防止属性值被重新当作 CSS 求值，`attr(... type(*))` 按 `unsafe_css` 移除，普通文本 `attr(title)` 仍可用。既有画面重新渲染也执行这些规则，源文件保持原样。
 - **采用白名单**：标签与属性按白名单保留（通用排版、列表、表格、表单控件只读外观、`img`、`svg`），由字符串分词器实现，不依赖 DOM，主进程也能调用。
+- **透明叠层（`opaqueBackdrop: false`）**：`renderFrame` 显式返回 `opaqueBackdrop: false` 时，宿主外壳不铺设底色，配合 `elements` 或 `measureElements(ctx)` 上报前景内容盒参与构图避让与字幕净空检测，显式空数组 `elements: []` 声明本帧无前景以隐藏透明叠层，完整支持 ProRes 4444 透明通道导出。
+- **每帧必经净化与四端沙箱不变量**：模板预审线程仅抽检关键帧以尽早拦截显式恶意包，而真正阻断动态拼接隐藏分支的纵深防线是运行期逐帧调用 `evaluateHtmlCustomScene` / `sanitizeCustomSceneHtml`（及 `sanitizeCustomSceneSvg`）；任何预览、测量、缓存或导出路径均**严禁跳过每帧净化**。同时主进程经独立 `node:vm` 上下文（禁字符串代码生成）执行编译，主进程、渲染窗、离屏窗与预审线程四端均永久封锁函数原型 `.constructor` 与高危反射/大缓冲区 API。
 - **清晰度提醒（不剥离，返回诊断）**：`rotateX` / `rotateY` / `rotate3d` / `perspective` / `matrix3d` 等 3D 变换、用 `opacity: 0` 隐藏元素、`<canvas>` 叠在文字下方。诊断随修改卡回给导演。
 
 ## 5. 点击音效

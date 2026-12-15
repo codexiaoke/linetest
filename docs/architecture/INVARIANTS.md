@@ -26,7 +26,7 @@
 
 - **不变量**：同一作品与准备态在任意乱序重复调用 `evalFrame(frame)` 时，预览、试看、抽帧与两条导出路径产出的画面必须逐像素一致。
 - **为什么**：抽帧质检、离线逐帧渲染与静止帧复用都依赖帧求值无副作用、无时钟依赖。
-- **守卫机制**：`eslint.config.mjs` 在 `packages/scene-runtime/src/**` 静态禁止 `Math.random`、`Date.now`、`new Date`、`performance.now`、`crypto.getRandomValues` 与 `crypto.randomUUID`；自定义画面编译器与 `html` 净化器在运行期拦截时钟、随机源与 CSS 动画。
+- **守卫机制**：`eslint.config.mjs` 在 `packages/scene-runtime/src/**` 静态禁止 `Math.random`、`Date.now`、`new Date`、`performance.now`、`crypto.getRandomValues` 与 `crypto.randomUUID`；自定义画面编译器在主进程走禁字符串代码生成的独立 `node:vm` 上下文，并在主进程、渲染窗、离屏窗与模板预审线程四端永久封锁函数原型 `.constructor` 与高危反射/大缓冲区 API；**`evaluateHtmlCustomScene` 与 `sanitizeCustomSceneSvg` 的每帧净化器属于必经纵深防线，任何路径（含内置与已预审的个人/导入模板）均严禁跳过逐帧净化**。
 
 ## 5. 工作台双主题与成片画面严格隔离（Theme Isolation）
 
@@ -46,8 +46,8 @@
 - **为什么**：控制模块耦合半径，保证局部修改可预测、单测可独立运行、新人可快速定位边界。
 - **守卫机制**：`pnpm check:local` 每次执行 `scripts/check-boundaries.ts` 与 `eslint --max-warnings 0`，`scripts/architecture-baseline.json` 保持全零状态。
 
-## 8. 商业友好许可与纯 LGPL 媒体工具链（License Boundary）
+## 8. 商业友好许可与零 GPL 工具链（License Boundary）
 
-- **不变量**：全仓禁止 GPL 传染依赖与受限商业渲染库；随包 FFmpeg 必须采用纯 LGPL 配置（`--disable-gpl --disable-nonfree --disable-version3`），随包内置导演依赖经构建期许可闸门逐项核验。
+- **不变量**：全仓禁止 GPL 传染依赖与受限商业渲染库；随包 FFmpeg 必须采用纯 LGPL 配置（`--disable-gpl --disable-nonfree --disable-version3`），随包离线语音推理引擎必须采用禁用 `espeak-ng` / `piper-phonemize` 的纯净 Apache-2.0 `sherpa-onnx` 构建，随包内置导演依赖经构建期许可闸门逐项核验。
 - **为什么**：保护 Linetest 的 MIT 开源分发权与用户商用自由。
-- **守卫机制**：`scripts/verify-ffmpeg-bundle.mjs`（校验 FFmpeg 许可证及 Mach-O/PE 动态库依赖）与 `scripts/lib/bundle-builtin-worker.mjs`（随包内置导演单文件 Worker 全部依赖许可闸门，严禁 GPL / Mbed TLS / `quickjs-wasi` 豁免）。
+- **守卫机制**：`scripts/verify-ffmpeg-bundle.mjs`（校验 FFmpeg 许可证及 Mach-O/PE 动态库依赖）、`scripts/verify-speech-runtime.mjs`（校验离线语音二进制与动态库零 GPL / `espeak` 符号污染）与 `scripts/lib/bundle-builtin-worker.mjs`（随包内置导演单文件 Worker 全部依赖许可闸门，严禁 GPL / Mbed TLS / `quickjs-wasi` 豁免）。

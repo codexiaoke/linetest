@@ -5,7 +5,7 @@ import { Film01Icon } from '@hugeicons/core-free-icons';
 import { Dialog, DropdownMenu, Select, Slider, Switch, ErrorContext } from '..';
 import { nextOptionIndex } from '../keyboard';
 import * as popup from '../usePopup';
-import dialogCss from '../Dialog.module.css#source?raw';
+import dialogCss from '../overlays/Dialog.module.css#source?raw';
 
 afterEach(() => vi.restoreAllMocks());
 // SSR 不建立浏览器顶层窗口；固定展开态，检查与真实交互共用的选项、分组及焦点语义。
@@ -103,13 +103,27 @@ it('模态框由标题命名，保留关闭按钮和操作错误', () => {
 });
 
 it('菜单方向键循环，选择器在首尾停住，分段只响应自身方向', () => {
-  expect(nextOptionIndex('ArrowUp', 0, 3, 'vertical', true)).toBe(2);
-  expect(nextOptionIndex('ArrowUp', 0, 3, 'vertical', false)).toBe(0);
-  expect(nextOptionIndex('ArrowDown', 2, 3, 'vertical', true)).toBe(0);
-  expect(nextOptionIndex('ArrowDown', 2, 3, 'vertical', false)).toBe(2);
-  expect(nextOptionIndex('End', 0, 3, 'horizontal', true)).toBe(2);
-  expect(nextOptionIndex('Home', 2, 3, 'horizontal', true)).toBe(0);
-  expect(nextOptionIndex('ArrowUp', 1, 3, 'horizontal', true)).toBeUndefined();
+  expect(
+    nextOptionIndex({ key: 'ArrowUp', index: 0, count: 3, axis: 'vertical', wrap: true }),
+  ).toBe(2);
+  expect(
+    nextOptionIndex({ key: 'ArrowUp', index: 0, count: 3, axis: 'vertical', wrap: false }),
+  ).toBe(0);
+  expect(
+    nextOptionIndex({ key: 'ArrowDown', index: 2, count: 3, axis: 'vertical', wrap: true }),
+  ).toBe(0);
+  expect(
+    nextOptionIndex({ key: 'ArrowDown', index: 2, count: 3, axis: 'vertical', wrap: false }),
+  ).toBe(2);
+  expect(nextOptionIndex({ key: 'End', index: 0, count: 3, axis: 'horizontal', wrap: true })).toBe(
+    2,
+  );
+  expect(nextOptionIndex({ key: 'Home', index: 2, count: 3, axis: 'horizontal', wrap: true })).toBe(
+    0,
+  );
+  expect(
+    nextOptionIndex({ key: 'ArrowUp', index: 1, count: 3, axis: 'horizontal', wrap: true }),
+  ).toBeUndefined();
 });
 
 it('模态框与遮罩覆盖顶栏时仍能接收点击', () => {

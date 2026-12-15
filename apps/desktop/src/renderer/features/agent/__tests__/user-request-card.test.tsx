@@ -5,7 +5,7 @@ import type { AssetRecord, UserRequestCard } from '@linetest/contracts';
 import type { Send } from '../../../shared/model';
 import * as ui from '../../../shared/ui';
 import * as wav from '../../../shared/media/wav-recorder';
-import { ChatItemView } from '../ChatItemView';
+import { ChatItemView } from '../stream/ChatItemView';
 
 vi.mock('react', { spy: true });
 afterEach(() => {

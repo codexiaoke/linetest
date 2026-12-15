@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ClarificationCardView } from '../ClarificationCardView';
-import { clarificationResponse, type Question } from '../card-responses';
+import { ClarificationCardView } from '../cards/ClarificationCardView';
+import { clarificationResponse, type Question } from '../review/card-responses';
 
 it('只替换固定提示，保留真实问题与原始提交值，历史显示所选项', () => {
   const item: Question = {

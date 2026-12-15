@@ -1,0 +1,172 @@
+/* 已处理修改卡：单行聚合折叠条与展开后的紧凑单行列表 */
+
+.settledGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.settledToggle {
+  align-self: flex-start;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+  gap: 5px;
+}
+
+.settledToggle:hover:enabled {
+  color: var(--ui-text);
+  background: var(--ui-hover);
+}
+
+.settledLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settledList {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-left: 10px;
+  border-left: 1px solid var(--ui-line);
+}
+
+.compactRow {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 2px 0;
+}
+
+.compactMetaBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 6px 2px 24px;
+  min-width: 0;
+}
+
+.compactMetaLeft {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.undo {
+  flex: none;
+}
+
+.compactRow .compactToggle[data-size='xs'],
+.compactToggle {
+  width: 100%;
+  justify-content: flex-start;
+  align-items: flex-start;
+  height: auto;
+  min-height: 24px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  color: var(--ui-text);
+  gap: 6px;
+}
+
+.compactToggle:hover:enabled {
+  background: var(--ui-hover);
+}
+
+.chevron {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  transition: transform 0.14s ease;
+}
+
+.settledToggle[aria-expanded='true'] .chevron,
+.compactToggle[aria-expanded='true'] .chevron {
+  transform: rotate(90deg);
+}
+
+.compactIcon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-top: 2px;
+  color: var(--ui-muted);
+}
+
+.compactIcon[data-status='accepted'] {
+  color: var(--ui-success);
+}
+
+.compactIcon[data-status='rejected'],
+.compactIcon[data-status='superseded'],
+.compactIcon[data-status='withdrawn'] {
+  color: var(--ui-muted);
+}
+
+.compactShortId {
+  flex: none;
+  font: 10.5px/1.2 var(--ui-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-muted);
+}
+
+.compactSummary {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.compactRow[data-status='rejected'] .compactSummary,
+.compactRow[data-status='superseded'] .compactSummary,
+.compactRow[data-status='withdrawn'] .compactSummary {
+  color: var(--ui-muted);
+}
+
+.compactRow[data-status='superseded'],
+.compactRow[data-status='withdrawn'] {
+  border-radius: 7px;
+  background: var(--ui-raised);
+  border: 1px solid var(--ui-line);
+}
+
+.invalidatedDetail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 0 6px 6px;
+}
+
+.invalidatedSummary {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ui-muted);
+  padding: 2px 4px 0;
+}
+
+.compactCount,
+.compactStatus {
+  flex: none;
+  font-size: 11px;
+  color: var(--ui-muted);
+  font-variant-numeric: tabular-nums;
+}

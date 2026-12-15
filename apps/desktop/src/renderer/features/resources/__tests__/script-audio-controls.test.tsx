@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import * as React from 'react';
-import { VoiceRecorderButton } from '../VoiceRecorderButton';
+import { VoiceRecorderButton } from '../components/VoiceRecorderButton';
 import * as wavRecorder from '../../../shared/media/wav-recorder';
 import { renderActions, resourceProps } from './resource-fixture';
 

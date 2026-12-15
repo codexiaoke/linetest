@@ -1,0 +1,53 @@
+.referenceStrip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.referenceStrip[data-inline='true'] {
+  display: contents;
+}
+.contextChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 5px 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-accent-border);
+  background: var(--ui-tint);
+  color: var(--ui-text);
+  font-size: 12px;
+  line-height: 1;
+  box-sizing: border-box;
+}
+.contextChip:not([data-selected]) {
+  border-color: var(--ui-border);
+  background: var(--ui-raised);
+}
+.contextChip > svg {
+  color: var(--ui-muted);
+  flex: none;
+}
+.contextLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contextClose[data-icon-only] {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  color: var(--ui-muted);
+  flex: none;
+}
+.contextClose[data-icon-only]:hover:enabled {
+  color: var(--ui-text);
+  background: var(--ui-hover);
+}
+.selected {
+  flex: none;
+  color: var(--ui-accent);
+}

@@ -1,20 +1,14 @@
 import type { TickRange, TrackKind, WorkCommand } from '@linetest/contracts';
 import {
-  hasOverlap,
   resolveNonOverlappingStart,
-  TRACK_KIND_TITLES,
   type ClipView,
   type TrackView,
   type WorkView,
 } from '../../shared/model';
+import type { CopiedClip } from './model/timeline-types';
 
-/** 剪贴板中的单条片段副本，记录相对整组起点的偏移与原轨道语义。 */
-export interface CopiedClip {
-  readonly trackId: string;
-  readonly trackKind: TrackKind;
-  readonly offsetTicks: number;
-  readonly clip: ClipView;
-}
+export type { CopiedClip };
+export { buildPasteCommands } from './model/timeline-paste';
 
 /** 收集所选片段并按绝对入点排序，供复制与克隆使用。 */
 export function copySelection(view: WorkView, selectedIds: ReadonlySet<string>): CopiedClip[] {
@@ -37,101 +31,6 @@ export function copySelection(view: WorkView, selectedIds: ReadonlySet<string>):
     offsetTicks: item.startTick - origin,
     clip: item.clip,
   }));
-}
-
-/** 构建整组粘贴或克隆的原子命令列表，自动生成新 ID、保持相对时序并避免同轨重叠。 */
-export function buildPasteCommands(
-  view: WorkView,
-  copied: readonly CopiedClip[],
-  pasteStartTick: number,
-  makeId: () => string = () => crypto.randomUUID(),
-): { commands: WorkCommand[]; createdIds: string[] } {
-  if (!copied.length) return { commands: [], createdIds: [] };
-  const baseStart = Math.max(0, Math.round(pasteStartTick));
-  const idMap = new Map<string, string>();
-  for (const item of copied) idMap.set(item.clip.id, makeId());
-
-  const trackList = view.work.tracks.map((t) => ({ id: t.id, kind: t.kind, title: t.title }));
-  const occupied = new Map<string, TickRange[]>();
-  for (const track of view.work.tracks) {
-    occupied.set(
-      track.id,
-      view.timeline.clips.filter((c) => c.trackId === track.id).map((c) => ({ ...c.range })),
-    );
-  }
-
-  const list: WorkCommand[] = [];
-  const createdIds: string[] = [];
-
-  for (const item of copied) {
-    const newClipId = idMap.get(item.clip.id) ?? makeId();
-    const duration = item.clip.range.endTick - item.clip.range.startTick;
-    const proposedStart = baseStart + item.offsetTicks;
-    const preferred =
-      trackList.find((t) => t.id === item.trackId) ??
-      trackList.find((t) => t.kind === item.trackKind);
-
-    let targetTrackId: string | undefined;
-    let resolvedStart = proposedStart;
-
-    if (preferred && !hasOverlap(occupied.get(preferred.id) ?? [], proposedStart, duration)) {
-      targetTrackId = preferred.id;
-    } else if (item.trackKind === 'main' && preferred) {
-      targetTrackId = preferred.id;
-      resolvedStart = resolveNonOverlappingStart(
-        occupied.get(preferred.id) ?? [],
-        proposedStart,
-        duration,
-      );
-    } else {
-      for (const track of trackList) {
-        if (track.kind !== item.trackKind || track.id === preferred?.id) continue;
-        if (!hasOverlap(occupied.get(track.id) ?? [], proposedStart, duration)) {
-          targetTrackId = track.id;
-          break;
-        }
-      }
-      if (!targetTrackId) {
-        const newTrackId = 'track-' + makeId().slice(0, 8);
-        const count = trackList.filter((t) => t.kind === item.trackKind).length + 1;
-        const title = TRACK_KIND_TITLES[item.trackKind] + ' ' + count;
-        const lastSame = trackList.map((t) => t.kind).lastIndexOf(item.trackKind);
-        const insertIdx = lastSame >= 0 ? lastSame + 1 : trackList.length;
-        list.push({
-          type: 'add_track',
-          track: { id: newTrackId, kind: item.trackKind, title },
-          index: insertIdx,
-        });
-        trackList.splice(insertIdx, 0, { id: newTrackId, kind: item.trackKind, title });
-        occupied.set(newTrackId, []);
-        targetTrackId = newTrackId;
-      }
-    }
-
-    const cloned = structuredClone(item.clip) as Extract<WorkCommand, { type: 'add_clip' }>['clip'];
-    cloned.id = newClipId;
-    cloned.range = { startTick: resolvedStart, endTick: resolvedStart + duration };
-    cloned.locks = { locked: false, elementIds: [] };
-    if (cloned.anchor) {
-      const remappedTarget = idMap.get(cloned.anchor.targetClipId);
-      if (remappedTarget) cloned.anchor = { ...cloned.anchor, targetClipId: remappedTarget };
-      else delete cloned.anchor;
-    }
-    const takeIdMap = new Map<string, string>();
-    cloned.takes = cloned.takes.map((take) => {
-      const nextTakeId = makeId();
-      takeIdMap.set(take.id, nextTakeId);
-      return { ...take, id: nextTakeId };
-    });
-    cloned.activeTakeId = takeIdMap.get(cloned.activeTakeId) ?? cloned.takes[0]?.id ?? makeId();
-    cloned.effects = cloned.effects.map((effect) => ({ ...effect, id: makeId() }));
-    cloned.provenance = cloned.provenance.map((entry) => ({ ...entry, id: makeId() }));
-
-    list.push({ type: 'add_clip', trackId: targetTrackId, clip: cloned });
-    occupied.get(targetTrackId)?.push(cloned.range);
-    createdIds.push(newClipId);
-  }
-  return { commands: list, createdIds };
 }
 
 /** 批量移动多选片段：整体保持相对时距，自动限制不早于 0 且避让同轨未选中片段。 */
@@ -158,15 +57,14 @@ export function buildBatchMoveCommands(
   if (clampedDelta === 0) return [];
 
   const movableIds = new Set(movable.map((m) => m.clipId));
-  const occupied = new Map<string, TickRange[]>();
-  for (const track of view.work.tracks) {
-    occupied.set(
+  const occupied = new Map<string, TickRange[]>(
+    view.work.tracks.map((track) => [
       track.id,
       view.timeline.clips
         .filter((c) => c.trackId === track.id && !movableIds.has(c.clipId))
         .map((c) => ({ ...c.range })),
-    );
-  }
+    ]),
+  );
 
   // 按移动方向排序（向右移动先放右侧，向左移动先放左侧），保持组内相对顺序。
   const ordered = [...movable].sort((a, b) =>
@@ -177,9 +75,12 @@ export function buildBatchMoveCommands(
   const commands: WorkCommand[] = [];
   for (const item of ordered) {
     const duration = item.range.endTick - item.range.startTick;
-    const targetStart = item.range.startTick + clampedDelta;
     const trackOccupied = occupied.get(item.trackId) ?? [];
-    const resolved = resolveNonOverlappingStart(trackOccupied, targetStart, duration);
+    const resolved = resolveNonOverlappingStart(
+      trackOccupied,
+      item.range.startTick + clampedDelta,
+      duration,
+    );
     trackOccupied.push({ startTick: resolved, endTick: resolved + duration });
     if (resolved !== item.range.startTick) {
       commands.push({

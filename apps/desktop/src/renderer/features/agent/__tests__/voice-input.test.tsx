@@ -3,8 +3,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { afterEach, expect, it, vi } from 'vitest';
 import { SpeechRecognitionSummarySchema, type VoiceInput } from '@linetest/contracts';
-import { VoiceButton, VoiceStatus } from '../VoiceInput';
-import { useVoiceInput } from '../useVoiceInput';
+import { VoiceButton, VoiceStatus } from '../composer/VoiceInput';
+import { useVoiceInput } from '../composer/useVoiceInput';
 
 vi.mock('react', { spy: true });
 afterEach(() => {
@@ -64,13 +64,13 @@ function mount(configured = true) {
     },
   ]);
   function Probe() {
-    const voice = useVoiceInput(
-      'work',
-      'conversation',
-      SpeechRecognitionSummarySchema.parse({ driver: 'mcp', configured }),
+    const voice = useVoiceInput({
+      workId: 'work',
+      conversationId: 'conversation',
+      recognition: SpeechRecognitionSummarySchema.parse({ driver: 'mcp', configured }),
       freeze,
       append,
-    );
+    });
     captured(voice);
     return <VoiceButton voice={voice} disabled={false} />;
   }

@@ -1,0 +1,187 @@
+/* AI 导演设置页主骨架：顶栏状态、内置导演卡片与协作方式卡片 */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.topBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-inline: 2px;
+}
+
+.topTitleGroup {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.topTitle {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--ui-text);
+  letter-spacing: -0.01em;
+}
+
+.topMeta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.statusPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-background);
+  font-size: 12px;
+  color: var(--ui-text);
+  white-space: nowrap;
+}
+
+.statusPill i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ui-muted);
+}
+
+.statusPill[data-status='ready'] i {
+  background: var(--ui-success);
+}
+
+.statusPill[data-status='connecting'] i {
+  background: var(--ui-warning);
+}
+
+.statusPill[data-status='failed'] i {
+  background: var(--ui-danger);
+}
+
+.primaryCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 18px 22px 20px;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--ui-panel);
+}
+
+.settingsAlert {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--ui-danger) 45%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-danger) 10%, var(--ui-panel));
+  color: var(--ui-danger);
+  font-size: 12px;
+}
+
+.collabCard {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--ui-panel);
+}
+
+.collabHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.collabHead strong {
+  font-size: 13px;
+  font-weight: 620;
+  color: var(--ui-text);
+}
+
+.collabHead small {
+  font-size: 11.5px;
+  color: var(--ui-muted);
+}
+
+.permissionGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.permissionTile {
+  appearance: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-raised);
+  color: var(--ui-text);
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  padding: 10px 12px;
+  transition:
+    border-color 0.14s ease,
+    background 0.14s ease;
+}
+
+.permissionTile:hover:enabled {
+  border-color: var(--ui-accent-border);
+  background: var(--ui-hover);
+}
+
+.permissionTile[aria-checked='true'] {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-tint), var(--ui-raised));
+}
+
+.permissionHead {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+}
+
+.permissionHead svg {
+  color: var(--ui-muted);
+}
+
+.permissionTile[aria-checked='true'] .permissionHead svg {
+  color: var(--ui-accent);
+}
+
+.permissionTile small {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ui-muted);
+}
+
+.agentTileCheck {
+  margin-left: auto;
+  flex: none;
+  color: var(--ui-accent);
+  display: inline-flex;
+}
+
+@media (max-width: 620px) {
+  .permissionGrid {
+    grid-template-columns: 1fr;
+  }
+}

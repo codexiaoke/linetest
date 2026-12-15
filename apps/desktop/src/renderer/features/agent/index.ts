@@ -1,2 +1,2 @@
 export { AgentPanel } from './AgentPanel';
-export { useDirectorComposer } from './useDirectorComposer';
+export { useDirectorComposer } from './composer/useDirectorComposer';

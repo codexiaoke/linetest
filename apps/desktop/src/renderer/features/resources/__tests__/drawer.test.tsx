@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { describe, expect, it, vi } from 'vitest';
-import { NotesTab } from '../NotesTab';
+import { NotesTab } from '../tabs/NotesTab';
 import { ResourcePanel } from '../ResourcePanel';
 import { renderActions, resourceProps } from './resource-fixture';
 

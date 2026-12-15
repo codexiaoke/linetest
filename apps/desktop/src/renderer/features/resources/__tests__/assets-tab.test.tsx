@@ -1,5 +1,5 @@
 import { expect, it, vi } from 'vitest';
-import { AssetsTab } from '../AssetsTab';
+import { AssetsTab } from '../tabs/AssetsTab';
 import { renderActions, resourceProps } from './resource-fixture';
 
 it('空素材库导入只登记素材，也可触发拍演示', () => {

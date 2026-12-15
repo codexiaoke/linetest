@@ -1,0 +1,95 @@
+.directorStart {
+  flex: none;
+  margin: auto 0;
+  padding: 12px 0 52px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+.directorStart[data-focused-studio='true'] {
+  padding: 24px 0 32px;
+}
+.directorMark {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 14px;
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+}
+.directorStart h3 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.4;
+  text-wrap: balance;
+  color: var(--ui-text);
+}
+.directorStart p,
+.directorStart small {
+  margin: 0;
+  max-width: 250px;
+  text-wrap: balance;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--ui-muted);
+}
+.directorStart[data-focused-studio='true'] p {
+  max-width: 38ch;
+}
+.directorStart p span {
+  display: block;
+}
+.topics {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 6px;
+  margin-top: 10px;
+}
+.topics button {
+  height: 29px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  font-size: 12px;
+}
+.topics button[data-variant='ghost'] {
+  color: var(--ui-muted);
+  gap: 3px;
+}
+.studioImportBtn {
+  margin-top: 8px;
+  border-radius: 999px;
+}
+.directorEntries {
+  width: 100%;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--ui-line);
+  border-bottom: 1px solid var(--ui-line);
+}
+.directorEntries li + li {
+  border-top: 1px solid var(--ui-line);
+}
+.directorEntries button {
+  width: 100%;
+  justify-content: space-between;
+  gap: 10px;
+  height: auto;
+  padding: 11px 8px;
+  border-radius: 6px;
+  text-align: left;
+  line-height: 1.5;
+  white-space: normal;
+}
+.directorEntries button:focus-visible {
+  outline-offset: -2px;
+}
+.directorEntries svg {
+  color: var(--ui-muted);
+}

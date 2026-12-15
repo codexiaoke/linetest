@@ -1,0 +1,204 @@
+.composerDock {
+  flex: none;
+  padding: 6px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.composerDock[data-focused-studio='true'] {
+  width: min(100%, 44rem);
+  margin-inline: auto;
+  padding-bottom: 24px;
+}
+.errorBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--ui-danger) 42%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-danger) 10%, var(--ui-panel));
+  color: var(--ui-danger);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+.disclosureCard {
+  padding: 16px 18px;
+  border-radius: var(--ui-radius-card);
+  border: 1px solid var(--ui-line);
+  background: var(--ui-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.composerShell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.composerCard {
+  border-radius: 16px;
+  border: 1px solid var(--ui-border);
+  background: color-mix(in srgb, var(--ui-raised) 65%, var(--ui-panel));
+  box-shadow: var(--ui-panel-shadow);
+  padding: 12px 12px 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition:
+    border-color var(--ui-transition),
+    box-shadow var(--ui-transition);
+}
+:global([data-theme='light']) .composerCard {
+  background: var(--ui-panel);
+}
+.composerCard:focus-within {
+  border-color: color-mix(in srgb, var(--ui-text) 22%, var(--ui-border));
+}
+.composerChips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-height: 96px;
+  overflow-y: auto;
+}
+.contextChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 5px 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--ui-accent-border);
+  background: var(--ui-tint);
+  color: var(--ui-text);
+  font-size: 12px;
+  line-height: 1;
+  box-sizing: border-box;
+}
+.contextChip > svg {
+  color: var(--ui-muted);
+  flex: none;
+}
+.contextThumb {
+  width: 24px;
+  height: 16px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--ui-border);
+}
+.contextLabel {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.contextClose[data-icon-only] {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  color: var(--ui-muted);
+}
+.contextClose[data-icon-only]:hover:enabled {
+  color: var(--ui-text);
+  background: var(--ui-hover);
+}
+.composerNotice {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ui-muted);
+  padding: 0 4px;
+}
+.composerFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+  container: composer / inline-size;
+}
+.footerLeft {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-inline-start: -6px;
+}
+.attachBtn[data-icon-only] {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  color: var(--ui-muted);
+  flex: none;
+  transition:
+    background-color 0.12s ease,
+    color 0.12s ease;
+}
+.attachBtn:hover:enabled,
+.attachBtn[aria-expanded='true'] {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+.footerActions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  justify-content: flex-end;
+  container: modelActions / inline-size;
+}
+.sendCircle,
+.stopCircle {
+  flex: none;
+}
+.sendCircle {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  border: 0;
+  background: var(--ui-accent);
+  color: var(--ui-on-accent);
+  transition:
+    transform var(--ui-transition),
+    background-color var(--ui-transition),
+    opacity var(--ui-transition);
+}
+.sendCircle:hover:enabled {
+  background: var(--ui-accent-hover);
+  color: var(--ui-on-accent);
+  transform: scale(1.04);
+}
+.sendCircle:disabled {
+  background: color-mix(in srgb, var(--ui-text) 10%, transparent);
+  color: var(--ui-muted);
+  opacity: 0.72;
+  cursor: default;
+}
+.stopCircle {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ui-danger) 42%, var(--ui-border));
+  background: color-mix(in srgb, var(--ui-danger) 14%, var(--ui-panel));
+  color: var(--ui-danger);
+  transition:
+    transform var(--ui-transition),
+    background-color var(--ui-transition);
+}
+.stopCircle:hover:enabled {
+  background: color-mix(in srgb, var(--ui-danger) 24%, var(--ui-panel));
+  transform: scale(1.05);
+}
+.stopSquare {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  background: currentColor;
+}

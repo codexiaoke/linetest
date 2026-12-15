@@ -1,9 +1,9 @@
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import type { Permission } from '../card-responses';
-import { PermissionCardView } from '../PermissionCardView';
-import { PermissionDock } from '../PermissionDock';
+import type { Permission } from '../review/card-responses';
+import { PermissionCardView } from '../cards/PermissionCardView';
+import { PermissionDock } from '../cards/PermissionDock';
 import * as ui from '../../../shared/ui';
 import type { Send } from '../../../shared/model';
 

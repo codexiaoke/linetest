@@ -4,8 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { AudioPreviewBridge, AudioPreviewBridgeContext } from '../../../shared/state';
 import * as ui from '../../../shared/ui';
-import { AudioTab } from '../AudioTab';
-import * as audioPreview from '../useAudioPreview';
+import { AudioTab } from '../tabs/AudioTab';
+import * as audioPreview from '../model/useAudioPreview';
 import { renderActions, resourceProps } from './resource-fixture';
 
 vi.mock('react', { spy: true });

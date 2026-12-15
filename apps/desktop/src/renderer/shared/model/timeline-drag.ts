@@ -5,12 +5,12 @@ import {
   type BgmPresetId,
   type ColorGradePresetId,
   type EffectSpec,
-  type PrimitiveObject,
   type SceneTemplateId,
   type SfxPresetId,
   type TrackKind,
   type WorkCommand,
 } from '@linetest/contracts';
+import { defaultPrimitive } from './timeline-drag-defaults';
 import type { ClipView, TRANSITIONS } from './workbench-view';
 
 export const TIMELINE_DRAG_MIME = 'application/x-linetest-drag';
@@ -123,149 +123,6 @@ export function readTimelineDrag(
     // 忽略损坏载荷，尝试回退内存态。
   }
   return activeDrag;
-}
-
-function defaultPrimitive(
-  kind: Exclude<PrimitiveObject['kind'], 'pack_widget'>,
-  id: string,
-): PrimitiveObject {
-  switch (kind) {
-    case 'code_stepper':
-      return {
-        id,
-        kind,
-        language: 'javascript',
-        steps: ['const queue = [];', 'queue.push(task);'],
-      };
-    case 'terminal_box':
-      return { id, kind, lines: ['$ pnpm start', 'Ready.'] };
-    case 'diagram_graph':
-      return {
-        id,
-        kind,
-        nodes: [
-          { id: 'input', label: '输入' },
-          { id: 'output', label: '输出' },
-        ],
-        edges: [{ id: 'flow', from: 'input', to: 'output' }],
-      };
-    case 'matrix_grid':
-      return {
-        id,
-        kind,
-        cells: [
-          [1, 0],
-          [0, 1],
-        ],
-      };
-    case 'queue_track':
-      return {
-        id,
-        kind,
-        items: [
-          { id: 'first', label: '任务 A' },
-          { id: 'second', label: '任务 B' },
-        ],
-      };
-    case 'callout_card':
-      return { id, kind, title: '关键步骤', body: '在这里写下要点' };
-    case 'math_formula':
-      return { id, kind, latex: 'a^2 + b^2 = c^2' };
-    case 'data_chart':
-      return {
-        id,
-        kind,
-        chartType: 'bar',
-        title: '吞吐性能对比',
-        unit: 'tok/s',
-        items: [
-          { id: 'baseline', label: '基线方案', value: 120 },
-          { id: 'optimized', label: '优化方案', value: 210, badge: '×1.75', highlight: true },
-        ],
-      };
-    case 'quote_card':
-      return {
-        id,
-        kind,
-        source: '技术报告',
-        author: '2026 · 精选摘录',
-        quote: '确定性渲染与可编程舞台让同一套脚本在预览与导出间像素一致。',
-        highlights: ['确定性渲染', '像素一致'],
-        badge: 'PAPER',
-      };
-    case 'compare_table':
-      return {
-        id,
-        kind,
-        title: '方案核心指标对比',
-        columns: ['指标', '方案 A', '方案 B'],
-        rows: [
-          { id: 'r1', cells: ['延迟', '42 ms', '18 ms'], highlight: true },
-          { id: 'r2', cells: ['吞吐', '1.2x', '2.1x'] },
-        ],
-        highlightColumn: 2,
-      };
-    case 'metric_hud':
-      return {
-        id,
-        kind,
-        layout: 'counter',
-        title: '推理加速倍率',
-        metrics: [
-          { id: 'm1', label: '端到端吞吐', fromValue: 0, value: 1200, unit: 'tok/s', accent: true },
-        ],
-      };
-    case 'pip_frame':
-      return {
-        id,
-        kind,
-        style: 'rounded',
-        title: '实战演示窗口',
-        subtitle: '主讲人实时解说',
-        speaker: '主讲人',
-        badge: 'LIVE',
-      };
-    case 'mascot_badge':
-      return {
-        id,
-        kind,
-        mood: 'happy',
-        style: 'monocle',
-        name: '讲师贴纸',
-        speech: '先拆清需求，再动手实现',
-      };
-    case 'kanban_board':
-      return {
-        id,
-        kind,
-        layout: 'story_card',
-        title: '结构化故事卡',
-        badge: 'STORY',
-        columns: [
-          {
-            id: 'role',
-            title: '作为',
-            tag: '角色',
-            tone: 'warm',
-            cards: [{ id: 'c1', label: '高频使用工具的核心用户' }],
-          },
-          {
-            id: 'goal',
-            title: '我想要',
-            tag: '功能',
-            tone: 'cool',
-            cards: [{ id: 'c2', label: '按优先级快速筛选关键事项', highlight: true }],
-          },
-          {
-            id: 'value',
-            title: '以便',
-            tag: '价值',
-            tone: 'accent',
-            cards: [{ id: 'c3', label: '把有限精力投入到最高产出上' }],
-          },
-        ],
-      };
-  }
 }
 
 /** 为元素库原语或纯文字字幕构建四秒片段对象。 */

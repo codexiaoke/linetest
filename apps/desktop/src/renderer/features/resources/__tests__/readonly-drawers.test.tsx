@@ -4,17 +4,17 @@ import { jsxDEV } from 'react/jsx-dev-runtime';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { buildElementClip, DirectorComposerContext } from '../../../shared/model';
-import { AssetsTab } from '../AssetsTab';
-import { AudioTab } from '../AudioTab';
-import { ComponentsTab } from '../ComponentsTab';
-import { EffectsTab } from '../EffectsTab';
-import { NotesTab } from '../NotesTab';
-import { ScriptTab } from '../ScriptTab';
-import { TransitionsTab } from '../TransitionsTab';
+import { AssetsTab } from '../tabs/AssetsTab';
+import { AudioTab } from '../tabs/AudioTab';
+import { ComponentsTab } from '../tabs/ComponentsTab';
+import { EffectsTab } from '../tabs/EffectsTab';
+import { NotesTab } from '../tabs/NotesTab';
+import { ScriptTab } from '../tabs/ScriptTab';
+import { TransitionsTab } from '../tabs/TransitionsTab';
 import { resourceProps } from './resource-fixture';
 
 vi.mock('react/jsx-dev-runtime', { spy: true });
-vi.mock('../useAudioPreview', () => ({
+vi.mock('../model/useAudioPreview', () => ({
   useAudioPreview: () => ({
     canPreviewAsset: true,
     canPreviewPreset: true,

@@ -6,12 +6,12 @@ import {
   type AssetUnderstandingDetail,
 } from '@linetest/contracts';
 import { DirectorComposerContext } from '../../../shared/model';
-import { AssetsTab } from '../AssetsTab';
-import { NotesTab } from '../NotesTab';
-import { AssetAnalysisBadge, AssetAnalysisDetail } from '../AssetAnalysis';
-import { isTranscribable, TranscriptSearch } from '../TranscriptSearch';
-import { AudioTab } from '../AudioTab';
-import * as understanding from '../useAssetUnderstanding';
+import { AssetsTab } from '../tabs/AssetsTab';
+import { NotesTab } from '../tabs/NotesTab';
+import { AssetAnalysisBadge, AssetAnalysisDetail } from '../components/AssetAnalysis';
+import { isTranscribable, TranscriptSearch } from '../components/TranscriptSearch';
+import { AudioTab } from '../tabs/AudioTab';
+import * as understanding from '../model/useAssetUnderstanding';
 import { renderActions, resourceProps } from './resource-fixture';
 
 vi.mock('react', { spy: true });

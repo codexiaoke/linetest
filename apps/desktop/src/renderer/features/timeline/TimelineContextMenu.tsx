@@ -1,15 +1,9 @@
 import { useEffect, useRef } from 'react';
 import { Button } from '../../shared/ui';
-import s from './TimelinePanel.module.css';
+import type { ContextMenuAction } from './model/timeline-types';
+import s from './TimelineContextMenu.module.css';
 
-export interface ContextMenuAction {
-  label: string;
-  shortcut?: string;
-  danger?: boolean;
-  disabled?: boolean;
-  separatorBefore?: boolean;
-  run: () => void;
-}
+export type { ContextMenuAction };
 
 /** 时间轴片段与转场右键自研菜单，遵循双主题语义变量并自动限制在视口内。 */
 export function TimelineContextMenu({

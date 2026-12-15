@@ -112,16 +112,32 @@ describe('多选批量编辑引擎', () => {
       startFrame: 48,
       endFrame: 96,
     };
-    expect(gestureCommand('move', timing, 58000, [180000], 5000, 'main', [])).toEqual({
+    expect(
+      gestureCommand({
+        mode: 'move',
+        timing,
+        deltaTicks: 58000,
+        targets: [180000],
+        tolerance: 5000,
+        trackId: 'main',
+        occupiedRanges: [],
+      }),
+    ).toEqual({
       type: 'move_clip',
       clipId: 'c1',
       trackId: 'main',
       startTick: 180000,
     });
     expect(
-      gestureCommand('right', timing, -60000, [180000], 5000, 'main', [
-        { startTick: 300000, endTick: 420000 },
-      ]),
+      gestureCommand({
+        mode: 'right',
+        timing,
+        deltaTicks: -60000,
+        targets: [180000],
+        tolerance: 5000,
+        trackId: 'main',
+        occupiedRanges: [{ startTick: 300000, endTick: 420000 }],
+      }),
     ).toEqual({
       type: 'trim_clip',
       clipId: 'c1',

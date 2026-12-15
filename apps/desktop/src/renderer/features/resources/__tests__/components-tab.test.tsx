@@ -1,9 +1,9 @@
 import { COLOR_GRADE_PRESETS, SCENE_TEMPLATE_CATALOG } from '@linetest/contracts';
 import { expect, it } from 'vitest';
-import { ComponentsTab } from '../ComponentsTab';
-import { EffectsTab } from '../EffectsTab';
-import { TransitionsTab } from '../TransitionsTab';
-import { AudioTab } from '../AudioTab';
+import { ComponentsTab } from '../tabs/ComponentsTab';
+import { EffectsTab } from '../tabs/EffectsTab';
+import { TransitionsTab } from '../tabs/TransitionsTab';
+import { AudioTab } from '../tabs/AudioTab';
 import { ELEMENT_CLIP_NAMES, TRANSITIONS } from '../../../shared/model';
 import { renderActions, resourceProps } from './resource-fixture';
 

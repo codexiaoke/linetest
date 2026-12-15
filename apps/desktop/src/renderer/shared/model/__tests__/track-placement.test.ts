@@ -25,7 +25,12 @@ describe('同轨防重叠与自动扩轨算法', () => {
     if (!existing) throw Error('缺少测试片段');
 
     // 主画轨在已有片段区间插入 -> 自动顺延到已有片段末尾
-    const mainPlan = planClipInsertion(view, 'main', existing.range.startTick, 60000);
+    const mainPlan = planClipInsertion({
+      view,
+      preferredKind: 'main',
+      startTick: existing.range.startTick,
+      durationTicks: 60000,
+    });
     expect(mainPlan.trackId).toBe(existing.trackId);
     expect(mainPlan.startTick).toBe(existing.range.endTick);
     expect(mainPlan.createTrack).toBeUndefined();
@@ -49,14 +54,14 @@ describe('同轨防重叠与自动扩轨算法', () => {
         ],
       },
     };
-    const overlayPlan = planClipInsertion(
-      busyView,
-      'overlay',
-      90000,
-      60000,
-      overlayTrack.id,
-      () => 'overlay-auto',
-    );
+    const overlayPlan = planClipInsertion({
+      view: busyView,
+      preferredKind: 'overlay',
+      startTick: 90000,
+      durationTicks: 60000,
+      preferredTrackId: overlayTrack.id,
+      createTrackId: () => 'overlay-auto',
+    });
     expect(overlayPlan.trackId).toBe('overlay-auto');
     expect(overlayPlan.startTick).toBe(90000);
     expect(overlayPlan.createTrack).toMatchObject({ id: 'overlay-auto', kind: 'overlay' });

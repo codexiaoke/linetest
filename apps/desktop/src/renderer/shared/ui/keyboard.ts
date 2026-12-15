@@ -10,14 +10,17 @@ export function isShortcutReserved(event: KeyboardEvent) {
   );
 }
 
+export interface NextOptionInput {
+  key: string;
+  index: number;
+  count: number;
+  axis: 'horizontal' | 'vertical';
+  wrap: boolean;
+}
+
 /** 按可用选项计算键盘焦点；菜单和分段可循环，选择器停在两端。无关按键交还调用方。 */
-export function nextOptionIndex(
-  key: string,
-  index: number,
-  count: number,
-  axis: 'horizontal' | 'vertical',
-  wrap: boolean,
-) {
+export function nextOptionIndex(input: NextOptionInput) {
+  const { key, index, count, axis, wrap } = input;
   if (!count) return;
   if (key === 'Home') return 0;
   if (key === 'End') return count - 1;

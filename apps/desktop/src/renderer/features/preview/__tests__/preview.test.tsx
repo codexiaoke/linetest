@@ -2,9 +2,9 @@ import { isValidElement, type ComponentProps } from 'react';
 import { jsxDEV } from 'react/jsx-dev-runtime';
 import * as media from '../useMediaFrames';
 import { expect, it, vi, afterEach } from 'vitest';
-import * as preparation from '../usePreparedScenes';
+import * as preparation from '../hooks/usePreparedScenes';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { CandidateCompareView } from '../CandidateCompareView';
+import { CandidateCompareView } from '../ui/CandidateCompareView';
 import {
   CaptureBridge,
   CaptureBridgeContext,

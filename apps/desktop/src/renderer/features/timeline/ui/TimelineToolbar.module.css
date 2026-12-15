@@ -1,0 +1,94 @@
+.header,
+.actions,
+.zoom,
+.title {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.header {
+  height: 36px;
+  flex: none;
+  padding: 0 10px;
+  border-bottom: 1px solid var(--ui-line);
+}
+.title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ui-text);
+  flex: none;
+}
+.title svg {
+  color: var(--ui-muted);
+}
+.actions {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+  padding-left: 8px;
+  border-left: 1px solid var(--ui-line);
+}
+.actions::-webkit-scrollbar {
+  display: none;
+}
+.versionControl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.versionControl select {
+  height: 24px;
+  padding-inline: 6px 20px;
+  font-size: 11px;
+}
+.versionLabel {
+  font-size: 11px;
+  color: var(--ui-muted);
+  white-space: nowrap;
+  user-select: none;
+}
+.clipMetaPopup {
+  width: min(21rem, 86vw);
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.clipMetaSection {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.clipMetaSection strong {
+  font-size: 11px;
+  color: var(--ui-muted);
+}
+.clipMetaSection p,
+.clipMetaSection small {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--ui-text);
+  word-break: break-all;
+}
+.clipMetaSection small {
+  color: var(--ui-muted);
+}
+.elementLockList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.zoom {
+  margin-left: auto;
+  flex: none;
+  color: var(--ui-muted);
+  font-size: 11px;
+}
+.zoom > span {
+  border-left: 1px solid var(--ui-border);
+  padding-left: 8px;
+}
+.zoom [role='slider'] {
+  width: 80px;
+}

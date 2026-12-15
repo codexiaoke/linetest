@@ -1,4 +1,3 @@
-import { Button, Icon } from '../../shared/ui';
 import { useEffect, useRef, useState } from 'react';
 import {
   AudioWave01Icon,
@@ -10,34 +9,17 @@ import {
   StickyNote01Icon,
   SubtitleIcon,
 } from '@hugeicons/core-free-icons';
-
-import type { WorkbenchSnapshot } from '@linetest/contracts';
-import type { WorkView, ClipView, Send } from '../../shared/model';
+import { Button, Icon } from '../../shared/ui';
+import type { ResourcePanelProps } from './model/types';
+import { installWindowFileDrop } from './model/window-file-drop';
+import { AssetsTab } from './tabs/AssetsTab';
+import { AudioTab } from './tabs/AudioTab';
+import { ComponentsTab } from './tabs/ComponentsTab';
+import { EffectsTab } from './tabs/EffectsTab';
+import { NotesTab } from './tabs/NotesTab';
+import { SubtitlesTab } from './tabs/ScriptTab';
+import { TransitionsTab } from './tabs/TransitionsTab';
 import s from './ResourcePanel.module.css';
-import { AssetsTab } from './AssetsTab';
-import { AudioTab } from './AudioTab';
-import { ComponentsTab } from './ComponentsTab';
-import { EffectsTab } from './EffectsTab';
-import { NotesTab } from './NotesTab';
-import { SubtitlesTab } from './ScriptTab';
-import { TransitionsTab } from './TransitionsTab';
-
-/** 各资源分组共享当前作品投影、播放头、宿主命令与拍演示入口。 */
-export interface ResourcePanelProps {
-  view: WorkView;
-  clip: ClipView | undefined;
-  send: Send;
-  tick: number;
-  seek: (frame: number) => void;
-  select: (id: string, frame: number) => void;
-  importNotice?: string | undefined;
-  assetAnalysis?: WorkbenchSnapshot['assetAnalysis'] | undefined;
-  openRecognitionSettings?: (() => void) | undefined;
-  onOpenCapture?: () => void;
-  plugins?: WorkbenchSnapshot['plugins'];
-  speechProfiles?: WorkbenchSnapshot['speechProfiles'];
-  activeSpeechProfileId?: WorkbenchSnapshot['activeSpeechProfileId'];
-}
 
 const CREATIVE_GROUPS = [
   {
@@ -95,56 +77,16 @@ export function ResourcePanel({
   const sectionRef = useRef<HTMLElement>(null);
   const drawer = useRef<HTMLDivElement>(null);
   const { send } = props;
-  useEffect(() => {
-    // 系统拖入文件时阻止 Chromium 打开文件；已被右侧 AI 导演等内层投放区接管时不覆写 dropEffect。
-    function drag(event: DragEvent) {
-      const transfer = event.dataTransfer;
-      if (!transfer || !Array.from(transfer.types).includes('Files')) return;
-      if (
-        event.defaultPrevented ||
-        (typeof Element !== 'undefined' &&
-          event.target instanceof Element &&
-          Boolean(event.target.closest('#agent-sidebar')))
-      ) {
-        setDragging(false);
-        return;
-      }
-      event.preventDefault();
-      const inside =
-        props.view.status === 'base' &&
-        typeof Node !== 'undefined' &&
-        event.target instanceof Node &&
-        Boolean(sectionRef.current?.contains(event.target));
-      transfer.dropEffect = inside ? 'copy' : 'none';
-      setDragging(!!inside && event.type !== 'drop');
-      if (!inside || event.type !== 'drop') return;
-      const filePaths = Array.from(transfer.files, (file) => {
-        try {
-          return window.linetest.getPathForFile?.(file) ?? '';
-        } catch {
-          return '';
-        }
-      }).filter(Boolean);
-      if (filePaths.length) void send({ type: 'import_asset', filePaths });
-    }
-    function leave(event: DragEvent) {
-      if (
-        !(event.relatedTarget instanceof Node) ||
-        !sectionRef.current?.contains(event.relatedTarget)
-      )
-        setDragging(false);
-    }
-    window.addEventListener('dragenter', drag);
-    window.addEventListener('dragover', drag);
-    window.addEventListener('drop', drag);
-    window.addEventListener('dragleave', leave);
-    return () => {
-      window.removeEventListener('dragenter', drag);
-      window.removeEventListener('dragover', drag);
-      window.removeEventListener('drop', drag);
-      window.removeEventListener('dragleave', leave);
-    };
-  }, [props.view.status, send]);
+  useEffect(
+    () =>
+      installWindowFileDrop({
+        sectionRef,
+        editable: props.view.status === 'base',
+        send,
+        setDragging,
+      }),
+    [props.view.status, send],
+  );
   const activeButton = useRef<HTMLButtonElement>(null);
   const openNotes = props.view.work.annotations.filter((n) => n.status === 'open').length;
   const reviewHint = openNotes ? openNotes + ' 条批注待处理' : undefined;

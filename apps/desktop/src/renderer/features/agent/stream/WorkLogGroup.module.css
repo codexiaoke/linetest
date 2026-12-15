@@ -1,0 +1,352 @@
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  margin-bottom: 2px;
+}
+
+/* 参考 T3 Code WorkDisclosure：无背景块，仅文字色温和过渡 + 细腻箭头旋转 */
+.toggleRow {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 5px;
+  align-self: flex-start;
+  height: auto;
+  min-height: 24px;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 13px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  user-select: none;
+  transition: color 0.14s ease;
+}
+.toggleRow:hover:enabled {
+  background: transparent;
+  color: var(--ui-text);
+}
+.toggleChevron {
+  display: inline-flex;
+  align-items: center;
+  transition:
+    transform 0.16s ease,
+    opacity 0.14s ease;
+  opacity: 0.65;
+}
+.toggleRow:hover .toggleChevron {
+  opacity: 1;
+}
+.toggleRow[aria-expanded='true'] .toggleChevron {
+  transform: rotate(90deg);
+}
+
+.liveDot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--ui-accent);
+  flex: none;
+  animation: workPulse 1.3s ease-in-out infinite;
+}
+
+.liveText {
+  display: inline-block;
+  color: var(--ui-text);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .liveText,
+  .entryRow[data-active='true'] .entryLabel,
+  .entryBtn[data-active='true'] .entryLabel {
+    color: transparent;
+    background-image:
+      linear-gradient(
+        to right,
+        transparent 0%,
+        color-mix(in srgb, var(--ui-text) 96%, #ffffff) 50%,
+        transparent 100%
+      ),
+      linear-gradient(var(--ui-muted), var(--ui-muted));
+    background-size:
+      4.5rem 100%,
+      100% 100%;
+    background-repeat: no-repeat;
+    -webkit-background-clip: text;
+    background-clip: text;
+    animation: liveToolShine 1.85s linear infinite;
+  }
+}
+
+@keyframes workPulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes liveToolShine {
+  from {
+    background-position:
+      -4.5rem 0,
+      0 0;
+  }
+  to {
+    background-position:
+      calc(100% + 4.5rem) 0,
+      0 0;
+  }
+}
+
+.collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition:
+    grid-template-rows 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.16s ease,
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateY(0);
+}
+.collapseInner {
+  min-height: 0;
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  .collapse {
+    transition: none;
+    transform: none;
+  }
+}
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 2px 0 6px;
+}
+
+.toolGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+/* 子项与父行左边缘齐平，限高滚动 */
+.toolChildren {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  padding-inline-start: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.entryWrap {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.commentary {
+  padding: 4px 0;
+  color: var(--ui-text);
+  user-select: text;
+}
+
+/* 参考 T3 Code WorkLogRow / WorkLogButton：无底色块、纯色彩微亮与 hover 显现时间戳 */
+.entryRow,
+.entryBtn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 7px;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 24px;
+  padding: 1px 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ui-muted);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+  user-select: none;
+  transition: color 0.14s ease;
+}
+.entryRow:hover,
+.entryBtn:hover:enabled {
+  background: transparent;
+  color: var(--ui-text);
+}
+.entryBtn[data-group-head='true'] {
+  color: color-mix(in srgb, var(--ui-text) 78%, var(--ui-muted));
+  font-weight: 450;
+}
+.entryBtn[data-group-head='true']:hover:enabled {
+  color: var(--ui-text);
+}
+.entryRow[data-failed='true'],
+.entryBtn[data-failed='true'] {
+  color: var(--ui-danger);
+}
+.entryRow[data-active='true'] .entryLabel,
+.entryBtn[data-active='true'] .entryLabel {
+  color: var(--ui-text);
+}
+.entryRow[data-waiting='true'] .entryLabel,
+.entryBtn[data-waiting='true'] .entryLabel {
+  color: var(--ui-warning);
+}
+
+.entryIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--ui-muted);
+  opacity: 0.72;
+  transition:
+    opacity 0.14s ease,
+    color 0.14s ease;
+}
+.entryRow:hover .entryIcon,
+.entryBtn:hover .entryIcon {
+  opacity: 0.92;
+}
+.entryRow[data-failed='true'] .entryIcon,
+.entryBtn[data-failed='true'] .entryIcon {
+  color: var(--ui-danger);
+  opacity: 1;
+}
+.entryRow[data-active='true'] .entryIcon,
+.entryBtn[data-active='true'] .entryIcon {
+  color: var(--ui-accent);
+  opacity: 1;
+  animation: workPulse 1.4s ease-in-out infinite;
+}
+
+.entryLabel {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.entryTrailing {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+/* 参考 T3 Code TimelineRowTimestamp：静默隐藏，悬停时平滑显现 */
+.entryTime {
+  flex: none;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-muted);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+.entryRow:hover .entryTime,
+.entryBtn:hover .entryTime,
+.entryBtn:focus-visible .entryTime {
+  opacity: 0.65;
+}
+
+/* 参考 T3 Code SimpleWorkEntryRow chevron：仅可折叠行拥有，悬停或展开时显现 */
+.entryChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--ui-muted);
+  opacity: 0;
+  transition:
+    transform 0.16s ease,
+    opacity 0.14s ease;
+}
+.entryBtn:hover .entryChevron,
+.entryBtn:focus-visible .entryChevron {
+  opacity: 0.75;
+}
+.entryBtn[aria-expanded='true'] .entryChevron {
+  transform: rotate(90deg);
+  opacity: 0.85;
+}
+
+.failureNote {
+  margin: 1px 0 4px 23px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: color-mix(in srgb, var(--ui-danger) 85%, var(--ui-muted));
+  user-select: text;
+}
+
+.details {
+  margin: 2px 0 6px 23px;
+  padding: 2px 0;
+  color: var(--ui-muted);
+  font-size: 12.5px;
+  max-height: 240px;
+  overflow: auto;
+  user-select: text;
+}
+
+.planList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.planItem {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ui-text);
+}
+.planItem[data-status='completed'] {
+  color: var(--ui-muted);
+}
+.planMark {
+  flex: none;
+  width: 12px;
+  text-align: center;
+  color: var(--ui-accent);
+  font-size: 11px;
+}
+.planItem[data-status='pending'] .planMark {
+  color: var(--ui-muted);
+}

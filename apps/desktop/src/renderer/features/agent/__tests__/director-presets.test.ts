@@ -5,7 +5,7 @@ import {
   getAssetSuggestions,
   getDirectorSuggestions,
   PACKAGE_CAPTURE_PROMPT,
-} from '../director-presets';
+} from '../composer/director-presets';
 
 it('只提供六套成片风格，缺少对应预设的字段不发送', () => {
   expect(DIRECTOR_STYLE_PRESETS).toStrictEqual([

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { ChatMarkdown } from '../ChatMarkdown';
+import { ChatMarkdown } from '../stream/ChatMarkdown';
 
 describe('ChatMarkdown 渲染与安全边界', () => {
   it('正确渲染加粗、行内代码、无序与有序列表及文件路径芯片', () => {

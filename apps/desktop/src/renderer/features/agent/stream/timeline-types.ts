@@ -1,0 +1,154 @@
+import type { WorkbenchSnapshot } from '@linetest/contracts';
+
+export type ChatMessageView = WorkbenchSnapshot['session']['messages'][number];
+export type ChatItemViewData = ChatMessageView['items'][number];
+export type ToolCallView = Extract<ChatItemViewData, { kind: 'tool_call' }>;
+export type PlanView = Extract<ChatItemViewData, { kind: 'plan' }>;
+export type InteractiveCardView = Exclude<
+  ChatItemViewData,
+  { kind: 'text' | 'thought' | 'tool_call' | 'plan' }
+>;
+export type ModificationCardData = Extract<InteractiveCardView, { kind: 'modification' }>['card'];
+
+export type ToolIconCategory =
+  'read' | 'command' | 'edit' | 'search' | 'frame' | 'propose' | 'tool';
+
+export type WorkLogEntry =
+  | {
+      readonly id: string;
+      readonly kind: 'thought';
+      readonly text: string;
+      readonly preview: string;
+      readonly createdAt?: string | undefined;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'commentary';
+      readonly text: string;
+      readonly preview: string;
+      readonly createdAt?: string | undefined;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'tool_call';
+      readonly tool: ToolCallView;
+      readonly awaitingPermission?: boolean;
+      readonly toolKey: string;
+      readonly label: string;
+      readonly targetName?: string | undefined;
+      readonly icon: ToolIconCategory;
+      readonly displayInput?: string | undefined;
+      readonly displayOutput?: string | undefined;
+      readonly failed: boolean;
+      readonly active: boolean;
+      readonly createdAt?: string | undefined;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'plan';
+      readonly plan: PlanView;
+      readonly createdAt?: string | undefined;
+    };
+
+export type ToolWorkEntry = Extract<WorkLogEntry, { kind: 'tool_call' }>;
+
+/** 工作日志内按时间顺序切分的展示分组：思考/计划单列，连续工具调用聚为可折叠分组。 */
+export type WorkLogSection =
+  | {
+      readonly id: string;
+      readonly kind: 'entry';
+      readonly entry: Exclude<WorkLogEntry, ToolWorkEntry>;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'tool_group';
+      readonly summary: string;
+      readonly icon: ToolIconCategory;
+      readonly entries: readonly ToolWorkEntry[];
+      readonly createdAt?: string | undefined;
+      readonly hasFailure: boolean;
+      readonly active: boolean;
+    };
+
+export type TimelineBlock =
+  | {
+      readonly id: string;
+      readonly kind: 'user';
+      readonly references?: ChatMessageView['references'];
+      readonly skills?: ChatMessageView['skills'];
+      readonly attachments?: ChatMessageView['attachments'];
+      readonly text: string;
+      readonly createdAt?: string | undefined;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'system';
+      readonly text: string;
+      readonly createdAt?: string | undefined;
+    }
+  | {
+      readonly id: string;
+      readonly kind: 'agent_turn';
+      readonly workEntries: readonly WorkLogEntry[];
+      readonly workSections: readonly WorkLogSection[];
+      readonly finalText: string;
+      readonly cards: readonly InteractiveCardView[];
+      readonly startedAt?: string | undefined;
+      readonly completedAt?: string | undefined;
+      readonly elapsedMs: number | undefined;
+      readonly status: 'running' | 'completed' | 'interrupted' | 'failed';
+      readonly summaryText: string | undefined;
+      readonly hasFailure: boolean;
+    };
+
+/** 将毫秒耗时格式化为 T3 Code 风格的中文时长（如“28 秒”“1 分 29 秒”）。 */
+export function formatWorkDuration(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  if (totalSeconds < 60) return `${totalSeconds} 秒`;
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分`;
+}
+
+/** 将 ISO 时间戳格式化为紧凑的本地 24 小时制 HH:MM。 */
+export function formatClockTime(iso: string | undefined): string | undefined {
+  if (!iso) return undefined;
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return undefined;
+  const date = new Date(ms);
+  const h = String(date.getHours()).padStart(2, '0');
+  const m = String(date.getMinutes()).padStart(2, '0');
+  return `${h}:${m}`;
+}
+
+/** 提取思考或过程发言的首行纯文本预览，剥离常见 Markdown 标记。 */
+export function singleLinePreview(text: string, fallback = '思考过程'): string {
+  const firstLine = text
+    .split(/\r?\n/)
+    .map((line) =>
+      line
+        .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+\.\s+|>\s*)/, '')
+        .replace(/[*_`~]/g, '')
+        .trim(),
+    )
+    .find((line) => line.length > 0);
+  return firstLine || fallback;
+}
+
+/** 排除 Codex 自审：按完整标题或 Codex 为自审条目固定使用的 `guardian_assessment:` ID 前缀识别。 */
+export function isInternalNoiseTool(item: ToolCallView): boolean {
+  return item.title === 'Guardian Review' || item.toolCallId.startsWith('guardian_assessment:');
+}
+
+/** 计算两个 ISO 时间戳之间的非负毫秒差。 */
+export function computeElapsedMs(startIso?: string, endIso?: string): number | undefined {
+  if (!startIso || !endIso) return undefined;
+  const s = Date.parse(startIso);
+  const e = Date.parse(endIso);
+  return Number.isFinite(s) && Number.isFinite(e) ? Math.max(0, e - s) : undefined;
+}
+
+/** 只移除导演文本里独占一行的指令，保留正文、行内冒号及用户原话。 */
+export function stripDirectorDirectives(text: string): string {
+  return text.replace(/^[ \t]*::[\p{L}_][\p{L}\d_-]*\{.*\}[ \t]*(?:\r?\n|$)/gmu, '');
+}

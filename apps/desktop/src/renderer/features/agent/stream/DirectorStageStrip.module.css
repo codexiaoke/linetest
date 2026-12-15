@@ -1,0 +1,53 @@
+.directorStagesWrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.directorStats {
+  font-size: 11px;
+  color: var(--ui-muted);
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.directorStages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0;
+  margin: 0 0 6px;
+  list-style: none;
+}
+
+.directorStages li {
+  padding: 3px 7px;
+  border: 1px solid var(--ui-line);
+  border-radius: 999px;
+  color: var(--ui-muted);
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.directorStages [data-status='active'] {
+  color: var(--ui-accent);
+  border-color: var(--ui-accent-border);
+  background: var(--ui-tint);
+}
+
+.directorStages [data-status='completed'] {
+  color: var(--ui-success);
+  border-color: color-mix(in srgb, var(--ui-success) 24%, var(--ui-line));
+  background: color-mix(in srgb, var(--ui-success) 8%, transparent);
+}
+
+.directorStages [data-status='failed'] {
+  color: var(--ui-danger);
+  border-color: color-mix(in srgb, var(--ui-danger) 35%, var(--ui-line));
+}
+
+.directorStages [data-status='interrupted'] {
+  border-style: dashed;
+}

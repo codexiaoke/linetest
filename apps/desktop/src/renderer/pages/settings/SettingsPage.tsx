@@ -1,38 +1,94 @@
 import { useState } from 'react';
-import { Navigate, useParams, useNavigate } from 'react-router';
+import { Navigate, useNavigate, useParams } from 'react-router';
 import type { UiTheme, WorkbenchSnapshot } from '@linetest/contracts';
-import {
-  AiChat02Icon,
-  ArrowLeft01Icon,
-  AudioWave01Icon,
-  KeyboardIcon,
-  Mic01Icon,
-  PuzzleIcon,
-  Settings02Icon,
-} from '@hugeicons/core-free-icons';
-import type { Send } from '../../shared/model';
-import { Button, Icon } from '../../shared/ui';
 import { AgentPanel } from '../../features/agent';
-import { ExportSettings } from './ExportSettings';
+import type { Send } from '../../shared/model';
 import { GeneralSettings } from './GeneralSettings';
-import { PluginSettings, settingsPlugins } from './PluginSettings';
+import { ExportSettings } from './sections/ExportSettings';
+import { PluginSettings, settingsPlugins } from './sections/PluginSettings';
+import {
+  AgentReadinessBar,
+  LEGACY_TAB_REDIRECTS,
+  SETTINGS_SECTIONS,
+  SettingsSidebar,
+  type SettingsSectionId,
+} from './sections/SettingsSidebar';
+import s from './SettingsPage.module.css';
 import { SpeechProfileSettings } from './SpeechProfileSettings';
 import { SpeechRecognitionSettings } from './SpeechRecognitionSettings';
-import s from './SettingsPage.module.css';
 
-const SECTIONS = [
-  { id: 'general', label: '通用', icon: Settings02Icon },
-  { id: 'agent', label: 'AI 导演', icon: AiChat02Icon },
-  { id: 'speech', label: '配音', icon: Mic01Icon },
-  { id: 'recognition', label: '语音识别', icon: AudioWave01Icon },
-  { id: 'plugins', label: '扩展能力', icon: PuzzleIcon },
-  { id: 'shortcuts', label: '快捷键', icon: KeyboardIcon },
-] as const;
-
-const LEGACY_TAB_REDIRECTS: Record<string, string> = {
-  appearance: '../general',
-  export: '../shortcuts',
-};
+function SettingsSectionContent({
+  sectionId,
+  snapshot,
+  plugins,
+  themeChoice,
+  savingTheme,
+  onChangeTheme,
+  onSelectSection,
+  send,
+}: {
+  sectionId: SettingsSectionId;
+  snapshot: WorkbenchSnapshot;
+  plugins: WorkbenchSnapshot['plugins'];
+  themeChoice: UiTheme | undefined;
+  savingTheme: boolean;
+  onChangeTheme: (theme: UiTheme) => void;
+  onSelectSection: (id: SettingsSectionId) => void;
+  send: Send;
+}) {
+  switch (sectionId) {
+    case 'general':
+      return (
+        <GeneralSettings
+          snapshot={snapshot}
+          themeChoice={themeChoice}
+          savingTheme={savingTheme}
+          onChangeTheme={onChangeTheme}
+          send={send}
+        />
+      );
+    case 'agent':
+      return (
+        <div className={s.agentHost}>
+          <AgentReadinessBar
+            snapshot={snapshot}
+            currentId={sectionId}
+            onSelectSection={onSelectSection}
+          />
+          <AgentPanel mode="settings" snapshot={snapshot} send={send} />
+        </div>
+      );
+    case 'speech':
+      return (
+        <SpeechProfileSettings
+          profiles={snapshot.speechProfiles}
+          activeProfileId={snapshot.activeSpeechProfileId}
+          migrationWarning={snapshot.speechMigrationWarning}
+          send={send}
+        />
+      );
+    case 'recognition':
+      return (
+        <SpeechRecognitionSettings
+          recognition={snapshot.speechRecognition}
+          cloud={snapshot.plugins.find((plugin) => plugin.id === 'openai_speech')}
+          send={send}
+        />
+      );
+    case 'plugins':
+      return (
+        <PluginSettings
+          plugins={plugins}
+          migrationWarning={snapshot.speechMigrationWarning}
+          onOpenRecognitionSettings={() => onSelectSection('recognition')}
+          onOpenSpeechSettings={() => onSelectSection('speech')}
+          send={send}
+        />
+      );
+    case 'shortcuts':
+      return <ExportSettings />;
+  }
+}
 
 /** 分区直接映射内存路径，偏好写入均经固定宿主命令。 */
 export function SettingsPage({
@@ -52,46 +108,12 @@ export function SettingsPage({
 
   const legacyTarget = tab ? LEGACY_TAB_REDIRECTS[tab] : undefined;
   if (legacyTarget) return <Navigate to={legacyTarget} relative="path" replace />;
-  const current = SECTIONS.find((item) => item.id === tab);
+  const current = SETTINGS_SECTIONS.find((item) => item.id === tab);
   if (!current) return <Navigate to="../general" relative="path" replace />;
 
   const plugins = settingsPlugins(snapshot.plugins);
   const enabledPlugins = plugins.filter((plugin) => plugin.enabled).length;
-  const navCounts = { speech: snapshot.speechProfiles.length, plugins: enabledPlugins };
-
-  const cloudAsr = snapshot.plugins.find((plugin) => plugin.id === 'openai_speech');
-  const directorReady =
-    Boolean(snapshot.builtinDirector?.apiKeyConfigured) ||
-    snapshot.session.connection.status === 'ready' ||
-    (snapshot.agentAvailability ?? []).some((item) => item.status === 'ready');
-  const speechReady = snapshot.speechProfiles.length > 0;
-  const recognitionReady =
-    snapshot.speechRecognition.driver === 'mcp'
-      ? Boolean(snapshot.speechRecognition.command.trim())
-      : Boolean(cloudAsr?.hasSecret);
-  const readinessSteps = [
-    {
-      id: 'agent',
-      step: '1',
-      label: 'AI 导演',
-      ready: directorReady,
-      status: directorReady ? '已就绪' : '需配置',
-    },
-    {
-      id: 'speech',
-      step: '2',
-      label: '配音音色',
-      ready: speechReady,
-      status: speechReady ? `已配 ${snapshot.speechProfiles.length} 个` : '可选',
-    },
-    {
-      id: 'recognition',
-      step: '3',
-      label: '语音识别',
-      ready: recognitionReady,
-      status: recognitionReady ? '已就绪' : '可选',
-    },
-  ] as const;
+  const selectSection = (id: SettingsSectionId) => void navigate('../' + id, { relative: 'path' });
 
   async function changeTheme(theme: UiTheme) {
     if (savingTheme) return;
@@ -105,39 +127,13 @@ export function SettingsPage({
 
   return (
     <section className={s.settings} aria-label="设置">
-      <aside className={s.sidebar}>
-        <div className={s.sidebarTop}>
-          <Button className={s.backBtn} onClick={onBack}>
-            <Icon icon={ArrowLeft01Icon} size={14} />
-            {snapshot.view.status === 'empty' ? '返回首页' : '返回工作台'}
-          </Button>
-        </div>
-        <nav className={s.nav} aria-label="设置分区">
-          <span className={s.navGroup}>设置</span>
-          {SECTIONS.map((item) => {
-            const count = item.id === 'speech' || item.id === 'plugins' ? navCounts[item.id] : 0;
-            const hasUpdate = item.id === 'general' && snapshot.updateState.status === 'available';
-            return (
-              <Button
-                key={item.id}
-                className={s.navItem}
-                aria-current={item.id === current.id ? 'page' : undefined}
-                aria-description={hasUpdate ? '有新版本可下载' : undefined}
-                onClick={() => void navigate('../' + item.id, { relative: 'path' })}
-              >
-                <Icon icon={item.icon} size={17} />
-                <span>{item.label}</span>
-                {count > 0 && (
-                  <span className={s.navCount} aria-hidden="true">
-                    {count}
-                  </span>
-                )}
-                {hasUpdate && <span className={s.navUpdate} aria-hidden="true" />}
-              </Button>
-            );
-          })}
-        </nav>
-      </aside>
+      <SettingsSidebar
+        currentId={current.id}
+        snapshot={snapshot}
+        enabledPlugins={enabledPlugins}
+        onBack={onBack}
+        onSelectSection={selectSection}
+      />
       <div className={s.main}>
         <div className={s.dragStrip} aria-hidden="true" />
         <div key={current.id} className={s.scroll}>
@@ -145,65 +141,16 @@ export function SettingsPage({
             <header className={s.sectionHead}>
               <h2 id="settings-section">{current.label}</h2>
             </header>
-            {tab === 'general' && (
-              <GeneralSettings
-                snapshot={snapshot}
-                themeChoice={themeChoice}
-                savingTheme={savingTheme}
-                onChangeTheme={(theme) => void changeTheme(theme)}
-                send={send}
-              />
-            )}
-            {tab === 'agent' && (
-              <div className={s.agentHost}>
-                <nav className={s.readinessBar} aria-label="创作就绪状态">
-                  {readinessSteps.map((item) => (
-                    <Button
-                      key={item.id}
-                      variant="subtle"
-                      className={s.readinessStep}
-                      data-ready={item.ready || undefined}
-                      aria-current={item.id === current.id ? 'step' : undefined}
-                      onClick={() => void navigate('../' + item.id, { relative: 'path' })}
-                    >
-                      <span className={s.readinessNum}>{item.step}</span>
-                      <span className={s.readinessCopy}>
-                        <strong>{item.label}</strong>
-                        <small>{item.status}</small>
-                      </span>
-                    </Button>
-                  ))}
-                </nav>
-                <AgentPanel mode="settings" snapshot={snapshot} send={send} />
-              </div>
-            )}
-            {tab === 'speech' && (
-              <SpeechProfileSettings
-                profiles={snapshot.speechProfiles}
-                activeProfileId={snapshot.activeSpeechProfileId}
-                migrationWarning={snapshot.speechMigrationWarning}
-                send={send}
-              />
-            )}
-            {tab === 'recognition' && (
-              <SpeechRecognitionSettings
-                recognition={snapshot.speechRecognition}
-                cloud={snapshot.plugins.find((plugin) => plugin.id === 'openai_speech')}
-                send={send}
-              />
-            )}
-            {tab === 'plugins' && (
-              <PluginSettings
-                plugins={plugins}
-                migrationWarning={snapshot.speechMigrationWarning}
-                onOpenRecognitionSettings={() =>
-                  void navigate('../recognition', { relative: 'path' })
-                }
-                onOpenSpeechSettings={() => void navigate('../speech', { relative: 'path' })}
-                send={send}
-              />
-            )}
-            {tab === 'shortcuts' && <ExportSettings />}
+            <SettingsSectionContent
+              sectionId={current.id}
+              snapshot={snapshot}
+              plugins={plugins}
+              themeChoice={themeChoice}
+              savingTheme={savingTheme}
+              onChangeTheme={(theme) => void changeTheme(theme)}
+              onSelectSection={selectSection}
+              send={send}
+            />
           </div>
         </div>
       </div>

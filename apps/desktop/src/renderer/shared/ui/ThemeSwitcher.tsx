@@ -1,8 +1,8 @@
 import type { UiTheme, WorkbenchSnapshot } from '@linetest/contracts';
 import { Sun03Icon, Moon02Icon, ComputerIcon } from '@hugeicons/core-free-icons';
 import type { Send } from '../model/workbench-view';
-import { SegmentedControl } from './SegmentedControl';
-import { Icon } from './Icon';
+import { SegmentedControl } from './controls/SegmentedControl';
+import { Icon } from './primitives/Icon';
 /** 快照仅提供生效外观；高亮实际明暗，始终允许重新选择系统偏好。 */
 export function ThemeSwitcher({
   theme,

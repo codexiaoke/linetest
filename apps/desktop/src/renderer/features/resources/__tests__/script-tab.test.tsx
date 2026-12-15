@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import { createMediaClip, type AssetRecord } from '@linetest/contracts';
 import { buildElementClip, DirectorComposerContext } from '../../../shared/model';
-import { ScriptTab } from '../ScriptTab';
+import { ScriptTab } from '../tabs/ScriptTab';
 import { renderActions, resourceProps } from './resource-fixture';
 
 function scriptProps() {

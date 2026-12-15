@@ -1,7 +1,7 @@
 import { useEffect, useRef, type PointerEvent } from 'react';
 import { TICKS_PER_SECOND, type TickRange } from '@linetest/contracts';
 import { timecode } from '../../shared/model';
-import s from './TimelinePanel.module.css';
+import s from './ui/TimelineSurface.module.css';
 
 /** 标尺刻度按整数秒分档，拖动和播放头使用同一张轨道表面的坐标。 */
 export function TimeRuler({
@@ -63,6 +63,7 @@ export function TimeRuler({
   return (
     <div
       className={s.ruler}
+      data-timeline-ruler=""
       aria-label="时间标尺"
       onPointerDown={(e) => {
         if (!e.isPrimary || e.button !== 0) return;

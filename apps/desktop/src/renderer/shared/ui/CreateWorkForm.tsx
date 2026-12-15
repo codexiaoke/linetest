@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import type { AspectRatio } from '@linetest/contracts';
 import type { Send } from '../model/workbench-view';
-import { FieldLabel, TextArea, TextField } from './Field';
-import { Button } from './Button';
-import { Disclosure } from './Disclosure';
-import { SegmentedControl } from './SegmentedControl';
+import { FieldLabel, TextArea, TextField } from './controls/Field';
+import { Button } from './controls/Button';
+import { Disclosure } from './overlays/Disclosure';
+import { SegmentedControl } from './controls/SegmentedControl';
 import s from '../styles/primitives.module.css';
 
 /** 根据首句创意自动推导一个可读的默认标题，免去小白起名负担。 */

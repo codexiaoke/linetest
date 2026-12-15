@@ -1,0 +1,31 @@
+.contextMenu {
+  position: fixed;
+  -webkit-app-region: no-drag;
+  z-index: 40;
+  min-width: 196px;
+  padding: 5px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-card);
+  background: var(--ui-panel);
+  box-shadow: var(--ui-shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.contextDivider {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--ui-line);
+}
+.contextItem {
+  width: 100%;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 8px;
+  height: 28px;
+  font-size: 12px;
+}
+.contextItem kbd {
+  color: var(--ui-muted);
+  font: 10.5px/1 var(--ui-mono);
+}

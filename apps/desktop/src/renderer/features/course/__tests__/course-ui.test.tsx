@@ -13,6 +13,8 @@ import { CourseEpisodeBar, CourseSwitcherTrigger, CreateCourseDialog, RecentCour
 import { CourseProvenancePanel } from '../CourseProvenancePanel';
 // 片段保留 Vite 的原始文本加载，同时避开 Vitest 对普通 CSS 模块的替身处理。
 import css from '../CourseWorkspace.module.css#source?raw';
+import overviewCss from '../CourseOverview.module.css#source?raw';
+import switcherCss from '../CourseSwitcher.module.css#source?raw';
 
 vi.mock('react', async (importOriginal) => {
   const react = await importOriginal<typeof React>();
@@ -357,7 +359,9 @@ describe('课程工作区', () => {
   });
 
   it('课程样式只引用工作台色彩变量', () => {
-    expect(css).toContain('var(--ui-danger)');
-    expect(css).not.toMatch(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i);
+    for (const sheet of [css, overviewCss, switcherCss]) {
+      expect(sheet).toContain('var(--ui-danger)');
+      expect(sheet).not.toMatch(/#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(/i);
+    }
   });
 });

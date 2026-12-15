@@ -98,10 +98,31 @@ export function nextTrackMeta(
   return { id, kind, title, index };
 }
 
-export interface InsertionPlan {
+export interface ClipInsertionPlan {
   trackId: string;
   startTick: number;
   createTrack?: { id: string; kind: TrackKind; title: string; index: number };
+}
+
+export type InsertionPlan = ClipInsertionPlan;
+
+export interface PlanClipInsertionInput {
+  view: WorkView;
+  preferredKind: TrackKind;
+  startTick: number;
+  durationTicks: number;
+  preferredTrackId?: string | undefined;
+  createTrackId?: (() => string) | undefined;
+}
+
+export interface InsertClipNonOverlappingInput {
+  view: WorkView;
+  send: Send;
+  preferredKind: TrackKind;
+  startTick: number;
+  durationTicks: number;
+  buildClip: (resolvedStartTick: number) => Extract<WorkCommand, { type: 'add_clip' }>['clip'];
+  preferredTrackId?: string | undefined;
 }
 
 /**
@@ -110,14 +131,8 @@ export interface InsertionPlan {
  * - 若主画轨冲突，自动顺延到紧邻无重叠空位；
  * - 若非主画轨冲突，先找同类型其他空闲轨道，全部占满则自动新建一条同类型轨道。
  */
-export function planClipInsertion(
-  view: WorkView,
-  preferredKind: TrackKind,
-  startTick: number,
-  durationTicks: number,
-  preferredTrackId?: string,
-  createTrackId?: () => string,
-): InsertionPlan {
+export function planClipInsertion(input: PlanClipInsertionInput): ClipInsertionPlan {
+  const { view, preferredKind, startTick, durationTicks, preferredTrackId, createTrackId } = input;
   const targetTick = Math.max(0, Math.round(startTick));
   const tracks = view.work.tracks;
   const explicit = preferredTrackId ? tracks.find((t) => t.id === preferredTrackId) : undefined;
@@ -153,15 +168,17 @@ export function planClipInsertion(
 
 /** 原子化执行无重叠插片：如需自动建轨则与插片合并为单步撤销提交。 */
 export async function insertClipNonOverlapping(
-  view: WorkView,
-  send: Send,
-  preferredKind: TrackKind,
-  startTick: number,
-  durationTicks: number,
-  buildClip: (resolvedStartTick: number) => Extract<WorkCommand, { type: 'add_clip' }>['clip'],
-  preferredTrackId?: string,
+  input: InsertClipNonOverlappingInput,
 ): Promise<boolean> {
-  const plan = planClipInsertion(view, preferredKind, startTick, durationTicks, preferredTrackId);
+  const { view, send, preferredKind, startTick, durationTicks, buildClip, preferredTrackId } =
+    input;
+  const plan = planClipInsertion({
+    view,
+    preferredKind,
+    startTick,
+    durationTicks,
+    preferredTrackId,
+  });
   const addClipCmd: WorkCommand = {
     type: 'add_clip',
     trackId: plan.trackId,

@@ -9,8 +9,8 @@ import {
   type ProposedCommand,
 } from '@linetest/contracts';
 import { fixture } from '../../../shared/testing';
-import { cardSummary, describeCommand, describeCommands } from '../describe-command';
-import { reviewTime, trackName } from '../review-labels';
+import { cardSummary, describeCommand, describeCommands } from '../review/describe-command';
+import { reviewTime, trackName } from '../review/review-labels';
 
 it.each([
   [0, '0:00'],

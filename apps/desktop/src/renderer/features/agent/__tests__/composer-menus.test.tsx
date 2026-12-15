@@ -2,15 +2,14 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import {
   buildMentionOptions,
-  ComposerAttachmentStrip,
-  ComposerCommandPalette,
-  ComposerPlusMenu,
   detectCommandTrigger,
   filterSkills,
   mergeComposerSkills,
-  SkillGalleryPopover,
-  UserMessageTags,
-} from '../ComposerMenus';
+} from '../composer/composer-skills';
+import { ComposerAttachmentStrip, UserMessageTags } from '../composer/ComposerAttachmentStrip';
+import { ComposerCommandPalette } from '../composer/ComposerCommandPalette';
+import { ComposerPlusMenu } from '../composer/ComposerPlusMenu';
+import { SkillGalleryPopover } from '../composer/SkillGalleryPopover';
 import { fixture } from '../../../shared/testing';
 
 describe('ComposerMenus', () => {

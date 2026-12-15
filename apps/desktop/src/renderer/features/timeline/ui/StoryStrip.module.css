@@ -1,0 +1,78 @@
+.storyStrip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  min-height: 48px;
+  background: var(--ui-background);
+}
+.storyEmpty {
+  margin: 0 auto;
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+.storyItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 0 128px;
+  max-width: 240px;
+  min-width: 0;
+}
+.storyTransition {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-panel);
+  color: var(--ui-overlay);
+}
+.storyCard {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  font-size: 12px;
+}
+.storyCard:hover:enabled {
+  background: var(--ui-hover);
+  border-color: var(--ui-accent-border);
+}
+.storyCard[aria-pressed='true'] {
+  border-color: var(--ui-accent);
+  background: var(--ui-tint);
+}
+.storyCardTitle {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.storyCardMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  color: var(--ui-muted);
+  font: 11px/1 var(--ui-mono);
+}
+.storyLock {
+  display: inline-flex;
+  color: var(--ui-success);
+}
+.storyTakes {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--ui-raised);
+  color: var(--ui-accent);
+  font-size: 10.5px;
+}

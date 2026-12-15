@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { ArrowRight01Icon, Folder01Icon, SparklesIcon } from '@hugeicons/core-free-icons';
 import type { AspectRatio } from '@linetest/contracts';
 import { CreateCourseDialog } from '../../features/course';
@@ -10,10 +10,10 @@ import {
   Icon,
   SegmentedControl,
   TextArea,
+  deriveWorkTitle,
   isShortcutReserved,
 } from '../../shared/ui';
-import { deriveWorkTitle } from '../../shared/ui/CreateWorkForm';
-import s from './WelcomePage.module.css';
+import s from './WelcomeLaunch.module.css';
 
 /** 当前创建弹窗；画幅值同时指定新建作品表单的初始选项。 */
 export type WelcomeDialog = AspectRatio | 'course' | null;
@@ -37,6 +37,101 @@ const STARTER_IDEAS: readonly { readonly label: string; readonly prompt: string 
     prompt: '做一条 60 秒知识讲解视频，用生活反差问题开场，再用清晰图示把原理讲透。',
   },
 ];
+
+function QuickStartForm({
+  inputRef,
+  idea,
+  aspect,
+  creating,
+  projectsDirectory,
+  onIdeaChange,
+  onAspectChange,
+  onCustomLocation,
+  onQuickStart,
+}: {
+  inputRef: RefObject<HTMLTextAreaElement | null>;
+  idea: string;
+  aspect: AspectRatio;
+  creating: boolean;
+  projectsDirectory?: string | undefined;
+  onIdeaChange: (next: string) => void;
+  onAspectChange: (next: AspectRatio) => void;
+  onCustomLocation: () => void;
+  onQuickStart: (customPrompt?: string) => void;
+}) {
+  return (
+    <form
+      className={s.heroQuickBox}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onQuickStart();
+      }}
+    >
+      <TextArea
+        ref={inputRef}
+        rows={2}
+        className={s.heroQuickInput}
+        aria-label="描述你想做的视频"
+        value={idea}
+        onChange={(e) => onIdeaChange(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            onQuickStart();
+          }
+        }}
+        placeholder="想做什么视频？例如：做一个 45 秒的手机界面仿真演示，或者把海边素材剪成 Vlog…"
+      />
+      <div className={s.heroQuickFooter}>
+        <div className={s.heroQuickLeft}>
+          <SegmentedControl<AspectRatio>
+            label="新建画幅比例"
+            value={aspect}
+            onChange={onAspectChange}
+            options={[
+              { value: '16:9', label: '16:9 横屏' },
+              { value: '9:16', label: '9:16 竖屏' },
+            ]}
+          />
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            className={s.locationBtn}
+            title={`默认自动保存至 ${projectsDirectory || '默认作品库'}，点击自定义标题或路径`}
+            onClick={onCustomLocation}
+          >
+            <Icon icon={Folder01Icon} size={13} />
+            <span>自定义位置</span>
+          </Button>
+        </div>
+        <div className={s.heroQuickActions}>
+          <Button
+            type="button"
+            variant="ghost"
+            className={s.ghostAction}
+            disabled={creating}
+            onClick={() => onQuickStart('')}
+          >
+            空白进入
+          </Button>
+          <Button
+            type="submit"
+            className={s.start}
+            variant="primary"
+            title={`自动保存至 ${projectsDirectory || '默认作品库'}并开始创作 (Enter)`}
+            aria-keyshortcuts="Meta+N Control+N"
+            disabled={creating}
+          >
+            {creating ? '正在准备…' : '开始创作'}
+            <Icon icon={ArrowRight01Icon} size={14} />
+          </Button>
+        </div>
+      </div>
+    </form>
+  );
+}
 
 /** 欢迎页 1 步直达创作区：居中悬浮输入卡与灵感起手词，回车即自动落盘作品库并发送首句。 */
 export function WelcomeLaunch({
@@ -101,78 +196,17 @@ export function WelcomeLaunch({
             <h1 id="welcome-heading">会说话，就会做视频</h1>
             <p>说出你想做的片子，剪辑、配音、字幕与包装交给 AI 导演。</p>
           </div>
-
-          <form
-            className={s.heroQuickBox}
-            onSubmit={(e) => {
-              e.preventDefault();
-              void quickStart();
-            }}
-          >
-            <TextArea
-              ref={inputRef}
-              rows={2}
-              className={s.heroQuickInput}
-              aria-label="描述你想做的视频"
-              value={idea}
-              onChange={(e) => setIdea(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing) return;
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void quickStart();
-                }
-              }}
-              placeholder="想做什么视频？例如：做一个 45 秒的手机界面仿真演示，或者把海边素材剪成 Vlog…"
-            />
-            <div className={s.heroQuickFooter}>
-              <div className={s.heroQuickLeft}>
-                <SegmentedControl<AspectRatio>
-                  label="新建画幅比例"
-                  value={aspect}
-                  onChange={setAspect}
-                  options={[
-                    { value: '16:9', label: '16:9 横屏' },
-                    { value: '9:16', label: '9:16 竖屏' },
-                  ]}
-                />
-                <Button
-                  type="button"
-                  size="xs"
-                  variant="ghost"
-                  className={s.locationBtn}
-                  title={`默认自动保存至 ${projectsDirectory || '默认作品库'}，点击自定义标题或路径`}
-                  onClick={() => onDialogChange(aspect)}
-                >
-                  <Icon icon={Folder01Icon} size={13} />
-                  <span>自定义位置</span>
-                </Button>
-              </div>
-              <div className={s.heroQuickActions}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className={s.ghostAction}
-                  disabled={creating}
-                  onClick={() => void quickStart('')}
-                >
-                  空白进入
-                </Button>
-                <Button
-                  type="submit"
-                  className={s.start}
-                  variant="primary"
-                  title={`自动保存至 ${projectsDirectory || '默认作品库'}并开始创作 (Enter)`}
-                  aria-keyshortcuts="Meta+N Control+N"
-                  disabled={creating}
-                >
-                  {creating ? '正在准备…' : '开始创作'}
-                  <Icon icon={ArrowRight01Icon} size={14} />
-                </Button>
-              </div>
-            </div>
-          </form>
-
+          <QuickStartForm
+            inputRef={inputRef}
+            idea={idea}
+            aspect={aspect}
+            creating={creating}
+            projectsDirectory={projectsDirectory}
+            onIdeaChange={setIdea}
+            onAspectChange={setAspect}
+            onCustomLocation={() => onDialogChange(aspect)}
+            onQuickStart={(prompt) => void quickStart(prompt)}
+          />
           <div className={s.starterRow} aria-label="灵感示例">
             {STARTER_IDEAS.map((item) => (
               <button

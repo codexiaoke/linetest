@@ -19,7 +19,7 @@ import {
   SPEECH_DRIVERS,
   readSpeechProfile,
 } from '../speech-profile-fields';
-import { useSpeechProfilePreview } from '../useSpeechProfilePreview';
+import { useSpeechProfilePreview } from '../speech/useSpeechProfilePreview';
 
 vi.mock('react', { spy: true });
 
@@ -108,12 +108,24 @@ it('已有配置留空沿用密钥，填写新凭据时才提交，并过滤其�
   form.set('name', '中文说明');
   form.set('apiKey', ' ');
   form.set('accessToken', '无关字段');
-  const retained = readSpeechProfile(form, profile.driver, 'binary_wav', true, profile);
+  const retained = readSpeechProfile({
+    form,
+    driver: profile.driver,
+    responseMode: 'binary_wav',
+    enabled: true,
+    previous: profile,
+  });
   expect(retained.preserveSecret).toBe(true);
   expect(retained.profile.apiKey).toBeUndefined();
   expect(retained.profile.accessToken).toBeUndefined();
   form.set('apiKey', 'synthetic-replacement');
-  const replaced = readSpeechProfile(form, profile.driver, 'binary_wav', true, profile);
+  const replaced = readSpeechProfile({
+    form,
+    driver: profile.driver,
+    responseMode: 'binary_wav',
+    enabled: true,
+    previous: profile,
+  });
   expect(replaced.preserveSecret).toBe(true);
   expect(replaced.profile.apiKey).toBe('synthetic-replacement');
 });
@@ -123,7 +135,13 @@ it('编辑自定义请求时逐项提交请求头，保留空值删除指令和�
   const form = new FormData();
   form.set('name', '自定义服务');
   form.set('headers', 'x-add: new\nAUTHORIZATION:');
-  const request = readSpeechProfile(form, 'custom_http', 'binary_wav', true, profile);
+  const request = readSpeechProfile({
+    form,
+    driver: 'custom_http',
+    responseMode: 'binary_wav',
+    enabled: true,
+    previous: profile,
+  });
   expect(request).toMatchObject({
     preserveSecret: true,
     profile: { headers: { 'x-add': 'new', authorization: '' } },
@@ -168,7 +186,13 @@ it('本地 MCP 表单支持结构化启动参数与可选语言，说明语速�
   form.set('mcpToolName', 'generate_voiceover');
   form.set('mcpProcessing', 'clarity');
   form.set('mcpSeed', '42');
-  const request = readSpeechProfile(form, 'mcp_speech', 'binary_wav', true, profile);
+  const request = readSpeechProfile({
+    form,
+    driver: 'mcp_speech',
+    responseMode: 'binary_wav',
+    enabled: true,
+    previous: profile,
+  });
   expect(request.profile.speed).toBeUndefined();
   expect(request.profile).toMatchObject({
     driver: 'mcp_speech',
@@ -187,9 +211,15 @@ it('本地 MCP 表单支持结构化启动参数与可选语言，说明语速�
   const badForm = new FormData();
   badForm.set('name', '本机');
   badForm.set('mcpSeed', '1.5');
-  expect(() => readSpeechProfile(badForm, 'mcp_speech', 'binary_wav', true, profile)).toThrow(
-    '随机种子须为整数',
-  );
+  expect(() =>
+    readSpeechProfile({
+      form: badForm,
+      driver: 'mcp_speech',
+      responseMode: 'binary_wav',
+      enabled: true,
+      previous: profile,
+    }),
+  ).toThrow('随机种子须为整数');
 });
 
 it('配音设置页展示旧配置迁移告警，并对未配命令的 MCP 档展示准确待配置提示', () => {
@@ -272,7 +302,13 @@ it.each([
   form.set('headers', headers);
   form.set('sampleRate', '44100');
   form.set('responseAudioPath', 'output.audio');
-  const { profile } = readSpeechProfile(form, 'custom_http', 'pcm_16le', true, undefined);
+  const { profile } = readSpeechProfile({
+    form,
+    driver: 'custom_http',
+    responseMode: 'pcm_16le',
+    enabled: true,
+    previous: undefined,
+  });
   expect(profile.headers).toEqual({ authorization: 'Bearer test:token', 'x-custom': 'value' });
   expect(profile.sampleRate).toBe(44_100);
   expect(profile.responseAudioPath).toBeUndefined();
@@ -336,7 +372,13 @@ it('MiniMax 新档国内、旧档海外，自定义地址优先，其他服务�
   const fields = new FormData();
   fields.set('name', '测试');
   const submit = (profile?: typeof previous) =>
-    readSpeechProfile(fields, 'minimax_tts', 'binary_wav', true, profile);
+    readSpeechProfile({
+      form: fields,
+      driver: 'minimax_tts',
+      responseMode: 'binary_wav',
+      enabled: true,
+      previous: profile,
+    });
   expect(submit().profile.site).toBe('cn');
   expect(submit(previous).profile.site).toBe('global');
   fields.set('site', 'cn');

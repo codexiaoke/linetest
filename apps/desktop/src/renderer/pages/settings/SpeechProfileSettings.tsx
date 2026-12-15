@@ -1,16 +1,106 @@
 import { useState } from 'react';
 import type { SpeechDriverKind, SpeechProfileSummary } from '@linetest/contracts';
+import { Add01Icon } from '@hugeicons/core-free-icons';
 import { isMacPlatform, type Send } from '../../shared/model';
-import { Add01Icon, Mic01Icon } from '@hugeicons/core-free-icons';
-import { Button, Dialog, Icon } from '../../shared/ui';
+import { Button, Icon } from '../../shared/ui';
+import f from './SettingsForms.module.css';
+import s from './SettingsPage.module.css';
+import {
+  DeleteSpeechProfileDialog,
+  SpeechProfileEmptyState,
+} from './speech/SpeechProfileEmptyState';
+import { useSpeechProfilePreview } from './speech/useSpeechProfilePreview';
 import { SpeechProfileCard } from './SpeechProfileCard';
 import { SpeechProfileForm } from './SpeechProfileForm';
-import { useSpeechProfilePreview } from './useSpeechProfilePreview';
-import s from './SettingsPage.module.css';
-import f from './SettingsForms.module.css';
 
 type ProfileAction =
   { type: 'new'; initialDriver?: SpeechDriverKind } | { type: 'edit' | 'delete'; id: string };
+
+function SpeechProfileList({
+  profiles,
+  activeProfileId,
+  preview,
+  busy,
+  onNew,
+  onEdit,
+  onDelete,
+  onMakeDefault,
+}: {
+  profiles: readonly SpeechProfileSummary[];
+  activeProfileId: string | null;
+  preview: ReturnType<typeof useSpeechProfilePreview>;
+  busy: boolean;
+  onNew: () => void;
+  onEdit: (id: string) => void;
+  onDelete: (id: string) => void;
+  onMakeDefault: (id: string) => void;
+}) {
+  const defaultProfile = profiles.find((profile) => profile.id === activeProfileId);
+  return (
+    <>
+      <div className={s.summaryRow}>
+        <div className={f.sectionMeta}>
+          {defaultProfile ? `当前默认：${defaultProfile.name}` : `共 ${profiles.length} 个配音`}
+        </div>
+        <Button size="md" variant="primary" disabled={busy} onClick={onNew}>
+          <Icon icon={Add01Icon} size={15} />
+          添加配音
+        </Button>
+      </div>
+      {profiles.map((profile) => (
+        <SpeechProfileCard
+          key={profile.id}
+          profile={profile}
+          isDefault={profile.id === activeProfileId}
+          preview={preview}
+          busy={busy}
+          onEdit={() => onEdit(profile.id)}
+          onDelete={() => onDelete(profile.id)}
+          onMakeDefault={() => onMakeDefault(profile.id)}
+        />
+      ))}
+    </>
+  );
+}
+
+function SpeechProfileModals({
+  action,
+  selected,
+  busy,
+  send,
+  close,
+  onConfirmDelete,
+}: {
+  action: ProfileAction | undefined;
+  selected: SpeechProfileSummary | undefined;
+  busy: boolean;
+  send: Send;
+  close: () => void;
+  onConfirmDelete: (id: string) => void;
+}) {
+  if (action?.type === 'new' || (action?.type === 'edit' && selected)) {
+    return (
+      <SpeechProfileForm
+        key={selected?.id ?? action.type}
+        profile={selected}
+        initialDriver={action.type === 'new' ? action.initialDriver : undefined}
+        send={send}
+        close={close}
+      />
+    );
+  }
+  if (action?.type === 'delete' && selected) {
+    return (
+      <DeleteSpeechProfileDialog
+        profileName={selected.name}
+        busy={busy}
+        onCancel={close}
+        onConfirm={() => onConfirmDelete(selected.id)}
+      />
+    );
+  }
+  return null;
+}
 
 /** 面向创作者的配音列表页，支持一键启用系统免费朗读与向导式新增云端配音。 */
 export function SpeechProfileSettings({
@@ -29,10 +119,9 @@ export function SpeechProfileSettings({
   const preview = useSpeechProfilePreview();
   const supportsSystemSay = isMacPlatform();
   const selected =
-    action?.type === 'edit' || action?.type === 'delete'
+    action && action.type !== 'new'
       ? profiles.find((profile) => profile.id === action.id)
       : undefined;
-  const defaultProfile = profiles.find((profile) => profile.id === activeProfileId);
   const close = () => setAction(undefined);
 
   async function updateProfile(
@@ -43,8 +132,9 @@ export function SpeechProfileSettings({
     setBusy(true);
     try {
       if (await send({ type, profileId })) {
-        if (type === 'delete_speech_profile' && preview.state?.profileId === profileId)
+        if (type === 'delete_speech_profile' && preview.state?.profileId === profileId) {
           preview.stop();
+        }
         close();
       }
     } finally {
@@ -82,104 +172,33 @@ export function SpeechProfileSettings({
         </div>
       )}
       {profiles.length > 0 ? (
-        <>
-          <div className={s.summaryRow}>
-            <div className={f.sectionMeta}>
-              {defaultProfile ? `当前默认：${defaultProfile.name}` : `共 ${profiles.length} 个配音`}
-            </div>
-            <Button
-              size="md"
-              variant="primary"
-              disabled={busy}
-              onClick={() => setAction({ type: 'new' })}
-            >
-              <Icon icon={Add01Icon} size={15} />
-              添加配音
-            </Button>
-          </div>
-          {profiles.map((profile) => (
-            <SpeechProfileCard
-              key={profile.id}
-              profile={profile}
-              isDefault={profile.id === activeProfileId}
-              preview={preview}
-              busy={busy}
-              onEdit={() => setAction({ type: 'edit', id: profile.id })}
-              onDelete={() => setAction({ type: 'delete', id: profile.id })}
-              onMakeDefault={() => void updateProfile('set_active_speech_profile', profile.id)}
-            />
-          ))}
-        </>
+        <SpeechProfileList
+          profiles={profiles}
+          activeProfileId={activeProfileId}
+          preview={preview}
+          busy={busy}
+          onNew={() => setAction({ type: 'new' })}
+          onEdit={(id) => setAction({ type: 'edit', id })}
+          onDelete={(id) => setAction({ type: 'delete', id })}
+          onMakeDefault={(id) => void updateProfile('set_active_speech_profile', id)}
+        />
       ) : (
-        <div className={`${s.card} ${f.emptyState}`}>
-          <span className={s.iconTile}>
-            <Icon icon={Mic01Icon} size={18} />
-          </span>
-          <strong>还没有配置配音</strong>
-          <p className={s.cardDesc}>
-            {supportsSystemSay
-              ? '可以先一键启用系统免费朗读，或接入豆包、阿里百炼等云端音色。'
-              : 'Windows 暂不支持 macOS 系统免费朗读，请接入豆包、阿里百炼等云端音色或本地 MCP 语音。'}
-          </p>
-          <div className={f.emptyActions}>
-            {supportsSystemSay ? (
-              <Button
-                size="md"
-                variant="primary"
-                disabled={busy}
-                onClick={() => void enableSystemVoice()}
-              >
-                一键启用系统免费朗读
-              </Button>
-            ) : (
-              <Button
-                size="md"
-                variant="subtle"
-                disabled
-                title="系统免费朗读（macOS say）仅 macOS 可用"
-              >
-                系统免费朗读（仅 macOS 可用）
-              </Button>
-            )}
-            <Button
-              size="md"
-              variant={supportsSystemSay ? 'subtle' : 'primary'}
-              disabled={busy}
-              onClick={() => setAction({ type: 'new', initialDriver: 'doubao_tts' })}
-            >
-              <Icon icon={Add01Icon} size={15} />
-              配置云端配音
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {(action?.type === 'new' || (action?.type === 'edit' && selected)) && (
-        <SpeechProfileForm
-          key={selected?.id ?? action.type}
-          profile={selected}
-          initialDriver={action.type === 'new' ? action.initialDriver : undefined}
-          send={send}
-          close={close}
+        <SpeechProfileEmptyState
+          supportsSystemSay={supportsSystemSay}
+          busy={busy}
+          onEnableSystemVoice={() => void enableSystemVoice()}
+          onConfigureCloud={() => setAction({ type: 'new', initialDriver: 'doubao_tts' })}
         />
       )}
-      {action?.type === 'delete' && selected && (
-        <Dialog title="删除配音" close={() => !busy && close()}>
-          <p>确定删除「{selected.name}」？</p>
-          <div className={f.formActions}>
-            <Button disabled={busy} onClick={close}>
-              取消
-            </Button>
-            <Button
-              variant="danger"
-              disabled={busy}
-              onClick={() => void updateProfile('delete_speech_profile', selected.id)}
-            >
-              删除
-            </Button>
-          </div>
-        </Dialog>
-      )}
+
+      <SpeechProfileModals
+        action={action}
+        selected={selected}
+        busy={busy}
+        send={send}
+        close={close}
+        onConfirmDelete={(id) => void updateProfile('delete_speech_profile', id)}
+      />
     </div>
   );
 }

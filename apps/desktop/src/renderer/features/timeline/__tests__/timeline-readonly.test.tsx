@@ -6,7 +6,7 @@ import { DirectorComposerContext, type Send } from '../../../shared/model';
 import { fixture } from '../../../shared/testing';
 import * as ui from '../../../shared/ui';
 import { TimelinePanel } from '../TimelinePanel';
-import css from '../TimelinePanel.module.css#source?raw';
+import css from '../TimelineContextMenu.module.css#source?raw';
 import { TimeRuler } from '../TimeRuler';
 
 vi.mock('react', { spy: true });

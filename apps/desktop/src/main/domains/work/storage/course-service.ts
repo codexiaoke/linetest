@@ -76,7 +76,7 @@ export class CourseService {
     this.current = undefined;
   }
 
-  /** 创建后返回课节登记，调用方成功打开标准单集后可再设置为当前课节。 */
+  /** 默认继承课程主题和风格包；调用方成功打开单集后可再设置为当前课节。 */
   createEpisode(input: CreateCourseEpisodeInput): CourseEpisodeRef {
     return this.requireCourse().repository.createEpisode(input);
   }
@@ -93,7 +93,7 @@ export class CourseService {
     current.activeEpisodeId = episodeId;
   }
 
-  /** 同步风格时可复用工作台当前持有的单集写锁；缺省目标为当前课节。 */
+  /** 同步主题与风格包共用单集写锁和定稿检查；缺省目标为当前课节。 */
   applyStyleToEpisode(
     episodeId?: string,
     openWork?: WorkRepository,

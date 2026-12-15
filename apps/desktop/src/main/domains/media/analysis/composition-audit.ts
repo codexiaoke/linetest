@@ -133,7 +133,8 @@ export function compositionAudit(prepared: PreparedWorkScenes, sources: Snapshot
     ({ trackKind, payload: p }) =>
       trackKind === 'overlay' &&
       (p.kind === 'primitive_scene' ||
-        (p.kind === 'custom_scene' && (!p.templateId || isOverlayTemplateId(p.templateId)))),
+        (p.kind === 'custom_scene' &&
+          (!p.templateId || p.runtime === 'html' || isOverlayTemplateId(p.templateId)))),
   );
   const enabled =
     overlays.length > 0 &&

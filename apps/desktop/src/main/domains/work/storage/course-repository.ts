@@ -119,6 +119,14 @@ function workStyle({ visualTheme, aspectRatio, fps }: WorkDocument | CourseStyle
   return { visualTheme, aspectRatio, fps };
 }
 
+/** 课程只绑定风格包，不改变单集配方；旧课程没有绑定时保留原上下文，包括字段缺省。 */
+function applyCourseStyle(work: WorkDocument, style: CourseStyleTemplate): WorkDocument {
+  const next = { ...work, ...workStyle(style) };
+  if (style.styleKitId)
+    next.templateContext = { ...work.templateContext, styleKitId: style.styleKitId };
+  return next;
+}
+
 /** 管理课程清单，课节仍由标准单集仓库负责写入与独占锁。 */
 export class CourseRepository {
   private constructor(
@@ -212,8 +220,11 @@ export class CourseRepository {
   /** 先独占创建完整单集，再登记到课程。提交失败时只清理本次新建的目录。 */
   createEpisode(input: CreateCourseEpisodeInput): CourseEpisodeRef {
     this.checkManifest();
-    const work = coreDomain.create(input.title, '16:9');
-    if (input.inheritStyle !== false) Object.assign(work, workStyle(this.document.styleTemplate));
+    const initial = coreDomain.create(input.title, '16:9');
+    const work =
+      input.inheritStyle === false
+        ? initial
+        : applyCourseStyle(initial, this.document.styleTemplate);
     const order = this.document.episodes.reduce(
       (next, episode) => Math.max(next, episode.order + 1),
       0,
@@ -287,7 +298,7 @@ export class CourseRepository {
         )
       )
         throw new Error('该课节包含已定稿片段，同步课程风格会改变成片画面，请先手动解锁或另存课节');
-      const next = { ...work, ...workStyle(this.document.styleTemplate) };
+      const next = applyCourseStyle(work, this.document.styleTemplate);
       if (openWork && editOpenWork) editOpenWork(next);
       else repository.save(next);
     } finally {

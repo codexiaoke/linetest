@@ -205,6 +205,45 @@ describe('课程工作区', () => {
     expect(service.snapshot()).toBeNull();
   });
 
+  it('新课节继承风格包，显式同步保留课节配方，已打开与关闭的课节结果一致', () => {
+    const styleKitId = 'style_warm_film';
+    service.createCourse(directory, {
+      title: '课程',
+      styleTemplate: { ...initialStyle, styleKitId },
+    });
+    const first = service.createEpisode({ title: '继承' });
+    const second = service.createEpisode({ title: '跳过', inheritStyle: false });
+    withWork(first.id, ({ work }) => expect(work.templateContext).toEqual({ styleKitId }));
+    const blueprintId = 'demo_recipe';
+    withWork(second.id, (repository) => {
+      expect(repository.work.templateContext).toBeUndefined();
+      repository.save({
+        ...repository.work,
+        templateContext: { blueprintId, styleKitId: 'style_neon_pulse' },
+      });
+    });
+    service.applyStyleToEpisode(second.id);
+    withWork(second.id, (repository) => {
+      expect(repository.work.templateContext).toEqual({ blueprintId, styleKitId });
+      repository.save({ ...repository.work, templateContext: { blueprintId } });
+      service.setActiveEpisode(second.id);
+      service.applyStyleToEpisode(undefined, repository, (next) => repository.save(next));
+      expect(repository.work.templateContext).toEqual({ blueprintId, styleKitId });
+    });
+  });
+
+  it('未绑定风格包的旧课程不创建空上下文，也不覆盖单集的独立绑定', () => {
+    service.createCourse(directory, { title: '旧课程', styleTemplate: initialStyle });
+    const { id } = service.createEpisode({ title: '第一节' });
+    const templateContext = { styleKitId: 'style_neon_pulse' };
+    withWork(id, (repository) => {
+      expect(repository.work).not.toHaveProperty('templateContext');
+      repository.save({ ...repository.work, templateContext });
+    });
+    service.applyStyleToEpisode(id);
+    withWork(id, ({ work }) => expect(work.templateContext).toEqual(templateContext));
+  });
+
   it('继承、自愿跳过、提取并同步风格，定稿课节只能在解锁后同步', () => {
     service.createCourse(directory, { title: '课程', styleTemplate: initialStyle });
     const first = service.createEpisode({ title: '继承课程风格' });

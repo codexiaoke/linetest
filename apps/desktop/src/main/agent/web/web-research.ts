@@ -7,11 +7,21 @@ import type { FetchInput, SearchInput, WebResearchOptions } from './types.js';
 
 const sharedLimiter = new WebRateLimiter();
 
+const MAX_TITLE_CHARS = 200;
+const MAX_SNIPPET_CHARS = 500;
+
+function truncateUtf16(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  const end = /[\ud800-\udbff]/u.test(value.charAt(maxChars - 1)) ? maxChars - 1 : maxChars;
+  return value.slice(0, end);
+}
+
 function cleanText(value: string, multiline = false) {
-  // 先移除控制符，再转义围栏，避免拼接出新的结束标签。正文保留换行和缩进。
+  // 先做 NFKC 归一化并移除控制/格式字符，防止全角尖括号或软连字符拼接出闭合围栏标签。
   return value
+    .normalize('NFKC')
     .replace(/\r\n?/gu, '\n')
-    .replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069\u200b\ufeff]/gu, (char) =>
+    .replace(/[\p{Cc}\p{Cf}]/gu, (char) =>
       multiline && (char === '\n' || char === '\t') ? char : '',
     )
     .replace(/<(?=\s*(?:\/\s*)?web_source)/giu, '&lt;');
@@ -23,21 +33,16 @@ function fencedPage(
   maxChars = 16_000,
 ) {
   const text = cleanText(page.content, true);
-  // UTF-16 预算不能截断代理对，围栏不计入正文预算。
-  const end =
-    text.length > maxChars && /[\ud800-\udbff]/u.test(text.charAt(maxChars - 1))
-      ? maxChars - 1
-      : maxChars;
   const source = page.sourceUrl.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
   return BuiltinDirectorToolSchemas.web_fetch.output.parse({
     url,
     sourceUrl: page.sourceUrl,
-    title: cleanText(page.title),
+    title: truncateUtf16(cleanText(page.title), MAX_TITLE_CHARS),
     markdown:
       '<web_source url="' +
       source +
       '" trust="untrusted">\n' +
-      text.slice(0, end) +
+      truncateUtf16(text, maxChars) +
       '\n</web_source>',
     truncated: text.length > maxChars,
   });
@@ -79,9 +84,9 @@ export class WebResearchService {
       provider: 'deepseek',
       results: results.map((row) => ({
         ...row,
-        title: cleanText(row.title),
-        snippet: cleanText(row.snippet),
-        ...(row.publishedAt ? { publishedAt: cleanText(row.publishedAt) } : {}),
+        title: truncateUtf16(cleanText(row.title), MAX_TITLE_CHARS),
+        snippet: truncateUtf16(cleanText(row.snippet), MAX_SNIPPET_CHARS),
+        ...(row.publishedAt ? { publishedAt: truncateUtf16(cleanText(row.publishedAt), 64) } : {}),
       })),
     });
   }

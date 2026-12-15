@@ -1,8 +1,14 @@
 import { SafeExternalUrlSchema, SafeHttpsUrlSchema } from '@linetest/contracts';
 import { z } from 'zod';
 import { awaitWithAbort } from '../../infra/abort.js';
-import { redactBuiltinText } from '../builtin/builtin-director-redaction.js';
+import { secretVariants } from '../builtin/engine/redaction.js';
 import type { DeepSeekAccount, SearchInput } from './types.js';
+
+function redactKey(text: string, key: string): string {
+  let value = text;
+  for (const token of secretVariants([key])) value = value.replaceAll(token, '[已隐藏]');
+  return value;
+}
 
 /** 仅瞬时故障允许换用宿主。禁止用宿主绕过站点策略、账号拒绝或限流。 */
 export class TemporaryWebError extends Error {}
@@ -57,10 +63,15 @@ async function post(client: ApiRequest, tool: 'search' | 'fetch', body: object):
     signal,
   ).catch(onFailure);
   if (response.ok) return awaitWithAbort(response.json(), signal).catch(onFailure);
+  const contentType = response.headers.get('content-type')?.toLowerCase() ?? '';
   void response.body?.cancel().catch(() => undefined);
   const status = response.status;
-  const temporary = status === 408 || status >= 500;
-  const reason = diagnostics[status] ?? (temporary ? '服务暂时不可用' : '请求被拒绝');
+  // 非 JSON 的 404 通常意味着网关未开通 /v1/tools 端点，允许 web_fetch 安全退回宿主自取。
+  const endpointMissing = status === 404 && !contentType.includes('application/json');
+  const temporary = status === 408 || status >= 500 || endpointMissing;
+  const reason = endpointMissing
+    ? '当前接口未开通联网工具端点'
+    : (diagnostics[status] ?? (temporary ? '服务暂时不可用' : '请求被拒绝'));
   const message = 'DeepSeek HTTP ' + status + '，' + reason;
   if (temporary) throw new TemporaryWebError(message);
   throw new Error(message);
@@ -88,7 +99,7 @@ export async function searchDeepSeek(client: ApiRequest, input: SearchInput) {
     const row = searchItem.safeParse(item);
     if (!row.success) continue;
     const { title, url, snippet, summary, date, published_at } = row.data;
-    const clean = (text: string) => redactBuiltinText(text, client.account.apiKey);
+    const clean = (text: string) => redactKey(text, client.account.apiKey);
     if (clean(url) !== url) continue;
     const publishedAt = date || published_at;
     results.push({
@@ -109,7 +120,7 @@ export async function fetchDeepSeek(client: ApiRequest, url: URL) {
   const key = client.account.apiKey;
   return {
     sourceUrl: url.href,
-    title: redactBuiltinText(parsed.data.title ?? '', key),
-    content: redactBuiltinText(parsed.data.content, key),
+    title: redactKey(parsed.data.title ?? '', key),
+    content: redactKey(parsed.data.content, key),
   };
 }

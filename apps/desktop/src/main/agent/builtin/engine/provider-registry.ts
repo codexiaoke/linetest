@@ -125,39 +125,82 @@ function models(account: BuiltinProviderAccount, catalog?: BuiltinCatalog) {
 function value(ref: BuiltinModelRef) {
   return ref.providerId + '/' + ref.modelId;
 }
+function pairKey(ref: BuiltinModelRef) {
+  return JSON.stringify([ref.providerId, ref.modelId]);
+}
 function matches(m: ResolvedModel, ref: BuiltinModelRef) {
   return m.providerId === ref.providerId && m.modelId === ref.modelId;
 }
 
-/** 每条对话单独持有当前选择。模型切换不更换对话 ID，也不修改全局默认路由。 */
+function buildResilientPool(settings: DirectorSettings, catalog?: BuiltinCatalog): ResolvedModel[] {
+  const seen = new Set<string>();
+  const pool: ResolvedModel[] = [];
+  for (const account of accounts(settings)) {
+    if (!account.enabled || !account.apiKey) continue;
+    let bound: BuiltinProviderAccount;
+    try {
+      bound = bindProviderAccount(account);
+    } catch {
+      // 单条配置损坏或凭据不合规时跳过该账号，不阻断工作台打开与其他正常账号。
+      continue;
+    }
+    for (const entry of models(bound, catalog)) {
+      const key = pairKey(entry);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      pool.push(entry);
+    }
+  }
+  return pool;
+}
+
+/** 保存路由配置时严格校验默认模型与同账号备用模型，运行期则以容错模式自动回落。 */
+export function validateBuiltinRouting(settings: DirectorSettings, catalog?: BuiltinCatalog): void {
+  const pool = buildResilientPool(settings, catalog);
+  const routing = settings.builtinRouting;
+  if (!routing) return;
+  const ref = routing.defaultModel;
+  const target = ref ? pool.find((m) => matches(m, ref)) : pool[0];
+  if (ref && !target) {
+    throw new Error('未找到可用的默认导演模型，请检查账号、模型和 Key');
+  }
+  const fallback = routing.sameProviderFallbackModelId;
+  if (
+    fallback &&
+    (!target || !pool.some((m) => m.providerId === target.providerId && m.modelId === fallback))
+  ) {
+    throw new Error('备用模型必须属于主模型的同一账号且已启用');
+  }
+}
+
+/** 每条对话单独持有当前选择。构造期对未配 Key 或配置漂移保持容错，发送前再做就绪提示。 */
 export class ProviderRegistry {
   private readonly pool: ResolvedModel[];
-  private selected: ResolvedModel;
+  private selected: ResolvedModel | undefined;
   private level: Level;
   private readonly routing;
   constructor(settings: DirectorSettings, catalog?: BuiltinCatalog) {
     this.routing = settings.builtinRouting;
-    const enabled = accounts(settings).filter((a) => a.enabled && a.apiKey);
-    this.pool = enabled.flatMap((a) => models(bindProviderAccount(a), catalog));
-    if (new Set(this.pool.map(value)).size !== this.pool.length)
-      throw new Error('模型或账号 ID 重复');
+    this.pool = buildResilientPool(settings, catalog);
     const legacy = !settings.builtinProviders?.length ? settings.builtinDirector : undefined;
     const ref =
       this.routing?.defaultModel ??
       (legacy ? { providerId: legacy.provider, modelId: legacy.model } : undefined);
-    const selected = ref ? this.pool.find((m) => matches(m, ref)) : this.pool[0];
-    if (!selected) throw new Error('未找到可用的导演模型，请检查账号、模型和 Key');
-    this.selected = selected;
+    this.selected = (ref ? this.pool.find((m) => matches(m, ref)) : undefined) ?? this.pool[0];
     this.level = this.routing?.defaultModel?.thinkingLevel ?? 'off';
-    const fallback = this.routing?.sameProviderFallbackModelId;
-    if (fallback && !this.sameAccount(fallback))
-      throw new Error('备用模型必须属于主模型的同一账号且已启用');
+  }
+  get hasModels(): boolean {
+    return this.selected !== undefined;
   }
   private sameAccount(id: string) {
-    return this.pool.find((m) => m.providerId === this.selected.providerId && m.modelId === id);
+    const selected = this.selected;
+    if (!selected) return undefined;
+    return this.pool.find((m) => m.providerId === selected.providerId && m.modelId === id);
   }
   get main(): ResolvedModel {
     const selected = this.selected;
+    if (!selected)
+      throw new Error('尚未配置可用的导演模型，请前往「设置 → AI 导演」配置厂商与 Key');
     const id = this.routing?.sameProviderFallbackModelId;
     const fallback = id && id !== selected.modelId ? this.sameAccount(id) : undefined;
     return {
@@ -177,7 +220,11 @@ export class ProviderRegistry {
     if (ref === null) return;
     const images = this.pool.filter((m) => m.supportsImages);
     if (ref && ref !== 'auto') return images.find((m) => matches(m, ref));
-    return images.find((m) => m.providerId === this.selected.providerId) ?? images[0];
+    const currentProvider = this.selected?.providerId;
+    return (
+      (currentProvider ? images.find((m) => m.providerId === currentProvider) : undefined) ??
+      images[0]
+    );
   }
   configure(id: string, choice: string) {
     if (id === 'model') {
@@ -186,7 +233,11 @@ export class ProviderRegistry {
         this.selected = found;
         return;
       }
-    } else if (id === 'thought_level' && this.selected.reasoning && Object.hasOwn(levels, choice)) {
+    } else if (
+      id === 'thought_level' &&
+      this.selected?.reasoning &&
+      Object.hasOwn(levels, choice)
+    ) {
       this.level = choice as Level;
       return;
     }
@@ -194,6 +245,7 @@ export class ProviderRegistry {
   }
   /** 会话契约为扁平选项，按账号连续排列并在标签中标明归属。 */
   configs(): SessionConfigItem[] {
+    if (!this.selected) return [];
     const options = this.pool.map((m) => ({ id: value(m), label: m.accountName + ' / ' + m.name }));
     const result: SessionConfigItem[] = [
       { kind: 'session_config', id: 'model', label: '模型', value: value(this.selected), options },

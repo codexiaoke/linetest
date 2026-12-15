@@ -136,11 +136,14 @@ export class ContextManager {
     return [];
   }
   save(conversationId: string, piAiVersion: string, entries: z.JSONType[]) {
+    const safeEntries = z
+      .array(z.json())
+      .parse(TranscriptSchema.parse(entries.map((entry) => this.redact.tree(entry))));
     const record = AgentTranscriptRecordSchema.parse({
       conversationId,
       piAiVersion,
       updatedAt: new Date().toISOString(),
-      entries: entries.map((entry) => this.redact.tree(entry)),
+      entries: safeEntries,
     });
     this.work.saveTranscript(record);
   }

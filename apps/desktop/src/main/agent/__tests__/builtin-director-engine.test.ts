@@ -89,7 +89,7 @@ class TestWorker implements DirectorWorker {
     this.emit({ type: 'turn_started', turnId: request.turnId });
     return new Promise<End>((resolve) => this.pending.set(request.turnId, resolve));
   }
-  finish(request: Input, stopReason: End['stopReason'] = 'stop') {
+  finish(request: Input, stopReason: End['stopReason'] = 'stop', undeliveredSteers?: string[]) {
     const { turnId } = request;
     const finalTranscript = [
       ...request.transcript,
@@ -107,6 +107,7 @@ class TestWorker implements DirectorWorker {
       finalTranscript,
       stopReason,
       usage,
+      ...(undeliveredSteers?.length ? { undeliveredSteers } : {}),
     });
     this.pending.delete(turnId);
   }
@@ -415,4 +416,21 @@ it('单轮长工具链压缩时保留最后一次调用及回执，去掉旧批�
   expect(compressed?.messages.at(-1)).toMatchObject({ toolCallId: 'last' });
   expect(JSON.stringify(compressed)).not.toContain('old');
   expect(JSON.stringify(compressed).length).toBeLessThan(9000);
+});
+
+it('未配模型 Key 时构造与预热不崩溃，发送时给清晰中文提示；尾部未送达插话自动顺延下一轮', async () => {
+  const unconfigured = new BuiltinDirectorHost(work, { builtinProviders: [] });
+  await expect(unconfigured.warmup()).resolves.toBeUndefined();
+  expect(log.state.configOptions).toEqual([]);
+  await expect(unconfigured.prompt('做个视频')).rejects.toThrow('尚未配置可用的导演模型');
+  await unconfigured.close();
+
+  const firstTurn = host.prompt('第一轮');
+  const req1 = await request(0);
+  current().finish(req1, 'stop', ['顺便把片尾改短两秒']);
+  await firstTurn;
+  const req2 = await request(1);
+  expect(req2.userMessage.text).toContain('顺便把片尾改短两秒');
+  current().finish(req2, 'stop');
+  await vi.waitFor(() => expect(log.state.prompting).toBe(false));
 });

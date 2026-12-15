@@ -94,14 +94,20 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     }
   }
   async warmup() {
-    if (!this.closing) {
-      await this.connect();
-      this.configs();
+    if (this.closing) return;
+    if (!this.selected().hasModels) {
+      this.work.log.configure([]);
+      return;
     }
+    await this.connect();
+    this.configs();
   }
 
   async prompt(text: string, options: DirectorPromptOptions = {}) {
     if (this.closing) throw new Error('导演已关闭');
+    if (!this.selected().hasModels) {
+      throw new Error('尚未配置可用的导演模型，请前往「设置 → AI 导演」配置厂商与 Key');
+    }
     if (!this.work.isDisclosureAccepted()) throw new Error('请先确认内置导演的数据发送说明');
     if (text.trim() === '/compact') return this.compactSession();
     const id = this.work.getActiveConversationId() ?? this.work.log.createConversation();
@@ -130,7 +136,10 @@ export class BuiltinDirectorHost implements DirectorRuntime {
       const { turnId, input } = beginInput(session, text, options);
       started = true;
       active.turn = new DirectorTurn(session, connection, turnId);
-      outcome = await active.turn.run(input, transcript);
+      const finished = await active.turn.run(input, transcript);
+      outcome = finished.outcome;
+      if (!active.cancelled && !this.closing)
+        this.enqueueUndelivered(id, finished.undeliveredSteers);
     } catch (error) {
       if (active.cancelled || this.closing) {
         outcome = 'interrupted';
@@ -211,6 +220,12 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     this.replies.set(id, queue);
     this.next(id);
   }
+  private enqueueUndelivered(id: string, steers: readonly string[]) {
+    if (!steers.length) return;
+    const queue = this.replies.get(id) ?? [];
+    for (const steerText of steers) queue.push({ text: steerText, references: [] });
+    this.replies.set(id, queue);
+  }
   private next(id: string) {
     if (this.closing || this.active.has(id)) return;
     const queue = this.replies.get(id);
@@ -226,6 +241,11 @@ export class BuiltinDirectorHost implements DirectorRuntime {
     });
   }
 
+  /** 删除对话时释放对应内存上下文，避免会话表随历史对话单调增长。 */
+  forgetConversation(id: string) {
+    this.sessions.delete(id);
+    this.replies.delete(id);
+  }
   close(failure?: Error): Promise<void> {
     return (this.closing ??= this.shutdown(failure));
   }

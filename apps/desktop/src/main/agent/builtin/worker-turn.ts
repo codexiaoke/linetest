@@ -51,17 +51,20 @@ function stats(
   };
 }
 
+const MAX_TURN_STEPS = 60;
+
 /** 单个回合独占 Agent、等待队列和自动续写预算。端口断开/取消时同步解除全部工具等待。 */
 export class WorkerLoop {
   private readonly agent: Agent;
   private readonly waiting = new Map<string, (result: WorkerToolResult) => void>();
-  private readonly calls = new Map<string, Promise<WorkerToolResult>>();
-  private readonly steering = new Set<Message>();
+  private readonly steering = new Map<Message, string>();
   private readonly tracker: QualityTracker;
   private usage: DirectorUsageStats;
   private lastError = '';
   private repeated = 0;
   private continuations = 0;
+  private steps = 0;
+  private callSeq = 0;
   private stopped = false;
   private readonly turnId: string;
   private readonly report;
@@ -128,13 +131,14 @@ export class WorkerLoop {
 
   private tool(name: string): AgentTool {
     // 模型看浅层声明；本地 Pi 不做宽松类型强转，原始参数交宿主用完整 Zod 契约校验。
+    // 为每次工具执行分配 Worker 内单调递增的关联 ID，屏蔽第三方兼容网关返回空或重复 toolCall.id 的缺陷。
     return {
       name,
       label: name,
       description: name,
       parameters: { type: 'object' },
       replay: 'never',
-      execute: async (callId, args, signal) => {
+      execute: async (_providerCallId, args, signal) => {
         if (this.repeated >= 3 && toolSignature(name, args) === this.lastError) {
           return {
             content: [{ type: 'text', text: '同一参数已连续失败三次，已阻止重复执行。' }],
@@ -142,21 +146,17 @@ export class WorkerLoop {
             details: undefined,
           };
         }
-        let pending = this.calls.get(callId);
-        if (!pending) {
-          pending = this.invoke(
-            {
-              type: 'tool_call',
-              turnId: this.turnId,
-              callId,
-              name,
-              args: z.record(z.string(), z.json()).parse(args),
-            },
-            signal,
-          );
-          this.calls.set(callId, pending);
-        }
-        const result = await pending;
+        const dispatchId = `${this.turnId}:call-${++this.callSeq}`;
+        const result = await this.invoke(
+          {
+            type: 'tool_call',
+            turnId: this.turnId,
+            callId: dispatchId,
+            name,
+            args: z.record(z.string(), z.json()).parse(args),
+          },
+          signal,
+        );
         if (result.quality) this.tracker.observe(result.quality);
         return { content: result.content, isError: result.isError, details: undefined };
       },
@@ -191,7 +191,7 @@ export class WorkerLoop {
   }
   steer(text: string) {
     const message = userText(text);
-    this.steering.add(message);
+    this.steering.set(message, text);
     this.agent.steer(message);
   }
   cancel() {
@@ -216,6 +216,13 @@ export class WorkerLoop {
   }
   private finish(turn: AgentTurnContext) {
     if (this.stopped) return { action: 'end' as const };
+    if (++this.steps >= MAX_TURN_STEPS) {
+      this.report(
+        'status',
+        `本轮步骤已达上限（${MAX_TURN_STEPS} 步），已自动暂停以控制用量，可继续发送指令推进。`,
+      );
+      return { action: 'end' as const };
+    }
     if (turn.message.stopReason === 'length') {
       if (++this.continuations > 2) return { action: 'end' as const };
       this.agent.steer(userText('上次输出已截断，请从断点继续，不要重复已完成的操作。'));
@@ -243,6 +250,8 @@ export class WorkerLoop {
     const last = history.findLast((m) => m.role === 'assistant');
     const reason = this.stopped ? 'aborted' : (last?.stopReason ?? 'error');
     const stopReason = reason === 'pending' || reason === 'deferred' ? 'error' : reason;
+    const undeliveredSteers = [...this.steering.values()];
+    this.steering.clear();
     this.report('done', '');
     this.send({
       type: 'turn_ended',
@@ -252,6 +261,7 @@ export class WorkerLoop {
       finalTranscript: snapshot(history),
       usage: this.usage,
       ...(stopReason === 'error' ? { errorCode: 'stream_error' as const } : {}),
+      ...(undeliveredSteers.length ? { undeliveredSteers } : {}),
     });
   }
 }

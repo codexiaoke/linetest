@@ -75,7 +75,7 @@ export function restoreTranscript(entries: unknown): Message[] {
 export function modelMessages(messages: Message[], tools: DirectorTool[]) {
   const last = messages.findLastIndex((m) => m.role === 'assistant');
   return messages.map((message, i): Message => {
-    if (message.role === 'system') return { ...message, toolsAdded: tools };
+    if (i === 0 && message.role === 'system') return { ...message, toolsAdded: tools };
     if (i > last || message.role === 'assistant' || typeof message.content === 'string')
       return message;
     return {

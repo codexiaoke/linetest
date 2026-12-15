@@ -103,6 +103,12 @@ export async function pinnedOptions(
     signal,
     servername: literal ? '' : hostname,
     rejectUnauthorized: true,
+    // 明确声明身份与 identity 编码，避免公网站点因缺 UA 返回 403 或默认下发 gzip 导致宿主拒收。
+    headers: {
+      'User-Agent': 'Linetest-WebResearch/1.0',
+      Accept: 'text/html,text/markdown,text/plain;q=0.9,*/*;q=0.1',
+      'Accept-Encoding': 'identity',
+    },
     lookup: (_name, options, done) => {
       if (options.all) done(null, [{ address, family }]);
       else done(null, address, family);

@@ -82,12 +82,45 @@ it('15 个核心浅层工具与三个原生工具保持稳定，校验失败返�
   expect(JSON.stringify(results)).toContain('联网查资料已关闭');
   expect(work.executeVideoTool).not.toHaveBeenCalled();
   work.getWebResearchConfig = () => ({ enabled: true });
-  work.executeWebTool = async () => ({
-    results: [{ url: 'https://example.org/page', snippet: '来自 /Users/secret source' }],
-  });
-  const result = await dispatcher.dispatch(call('web_search', { query: 'x' }, 'again'), signal);
-  expect(JSON.stringify(result)).toContain('https://example.org/page');
-  expect(JSON.stringify(result)).not.toContain('secret');
+  work.executeWebTool = async (name) =>
+    name === 'web_search'
+      ? {
+          provider: 'deepseek',
+          results: [
+            {
+              title: '技术文档',
+              url: 'https://example.org/home/api',
+              snippet: '示例 GET /api/users 与 /usr/bin/node 以及 secret-key',
+            },
+          ],
+        }
+      : {
+          url: 'https://example.org/home/api',
+          sourceUrl: 'https://example.org/home/api',
+          title: '技术文档',
+          markdown:
+            '<web_source url="https://example.org/home/api" trust="untrusted">\nGET /api/users\nC:\\Program Files\\node\nsecret-key\n</web_source>',
+          truncated: false,
+        };
+  const webDispatcher = new ToolDispatcher(work, id, (text) =>
+    text.replaceAll('secret-key', '[已隐藏]'),
+  );
+  const searchResult = await webDispatcher.dispatch(
+    call('web_search', { query: 'x' }, 'again'),
+    signal,
+  );
+  const fetchResult = await webDispatcher.dispatch(
+    call('web_fetch', { url: 'https://example.org/home/api' }, 'fetch-tech'),
+    signal,
+  );
+  const fetchText = fetchResult.content[0]?.type === 'text' ? fetchResult.content[0].text : '';
+  expect(JSON.stringify(searchResult)).toContain('https://example.org/home/api');
+  expect(JSON.stringify(searchResult)).toContain('GET /api/users');
+  expect(JSON.stringify(searchResult)).toContain('/usr/bin/node');
+  expect(JSON.stringify(searchResult)).not.toContain('secret-key');
+  expect(fetchText).toContain('C:\\\\Program Files\\\\node');
+  expect(fetchText).not.toContain('已隐藏本地路径');
+  expect(fetchText).not.toContain('secret-key');
 });
 it('完全访问跳过偏好表单但保留三种物理操作，重复调用只执行一次', async () => {
   const form = {

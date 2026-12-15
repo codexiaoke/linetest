@@ -1,6 +1,10 @@
 import { expect, it } from 'vitest';
 import { BuiltinProviderAccountSchema, SessionConfigItemSchema } from '@linetest/contracts';
-import { ProviderRegistry, bindProviderAccount } from '../builtin/engine/provider-registry.js';
+import {
+  ProviderRegistry,
+  bindProviderAccount,
+  validateBuiltinRouting,
+} from '../builtin/engine/provider-registry.js';
 import { createRedactor } from '../builtin/engine/redaction.js';
 import type { BuiltinCatalog } from '../builtin/builtin-provider-catalog.js';
 
@@ -105,16 +109,33 @@ it('视觉可关闭、显式指定或跨启用账号选择，备用模型不能�
       catalog,
     ).vision,
   ).toBeUndefined();
-  expect(
-    () =>
-      new ProviderRegistry(
-        { ...settings, builtinRouting: { visionModel, sameProviderFallbackModelId: 'org/vision' } },
-        catalog,
-      ),
+  expect(() =>
+    validateBuiltinRouting(
+      { ...settings, builtinRouting: { visionModel, sameProviderFallbackModelId: 'org/vision' } },
+      catalog,
+    ),
   ).toThrow('同一账号');
-  expect(() => new ProviderRegistry({ ...settings, builtinProviders: [custom] }, catalog)).toThrow(
-    '未找到',
+  expect(() =>
+    validateBuiltinRouting({ ...settings, builtinProviders: [custom] }, catalog),
+  ).toThrow('未找到');
+  // 运行期构造对空账号池、默认模型漂移和单条坏账号保持容错，避免阻断打开作品。
+  const empty = new ProviderRegistry({}, catalog);
+  expect(empty.hasModels).toBe(false);
+  expect(empty.configs()).toEqual([]);
+  expect(() => empty.main).toThrow('尚未配置');
+  const drifted = new ProviderRegistry(
+    {
+      builtinProviders: [
+        { ...official, provider: 'openai', apiKey: 'bad-subscription-token' },
+        custom,
+      ],
+      builtinRouting: { defaultModel, visionModel: 'auto', sameProviderFallbackModelId: 'missing' },
+    },
+    catalog,
   );
+  expect(drifted.hasModels).toBe(true);
+  expect(drifted.main.providerId).toBe('router');
+  expect(drifted.main.config.fallbackModelId).toBeUndefined();
 });
 it('旧单厂商配置沿用目录能力', () => {
   const registry = new ProviderRegistry(

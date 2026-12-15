@@ -74,6 +74,23 @@ export function directorTools(
   return tools;
 }
 
+function cleanTree(value: unknown, clean: (text: string) => string): unknown {
+  if (typeof value === 'string') return clean(value);
+  if (!value || typeof value !== 'object') return value;
+  if (Array.isArray(value)) return value.map((item) => cleanTree(item, clean));
+  return Object.fromEntries(Object.entries(value).map(([k, v]) => [clean(k), cleanTree(v, clean)]));
+}
+
+/** 远程公开网页正文不含本机路径，只执行密钥脱敏并避免误伤技术文档中的 POSIX/Windows 路径示例。 */
+export function compactRemoteContent(value: unknown, clean: (text: string) => string): ToolBlock[] {
+  return [
+    {
+      type: 'text',
+      text: JSON.stringify(cleanTree(sanitizeExtraToolOutput(value), clean)) ?? 'null',
+    },
+  ];
+}
+
 /** 仅核心工具经契约识别的独立图片块可以原样转交。其他数据一律先脱敏再序列化。 */
 export function compactContent(
   value: unknown,

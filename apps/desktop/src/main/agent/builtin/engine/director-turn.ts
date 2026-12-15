@@ -97,15 +97,24 @@ export class DirectorTurn {
       if (result.turnId !== turnId) throw new Error('导演回合响应不匹配');
       context.save(this.id, version, result.finalTranscript);
       this.usage(result.usage);
-      if (result.stopReason === 'error')
+      if (result.stopReason === 'error') {
+        this.reportUndelivered(result.undeliveredSteers);
         throw new Error('模型响应失败，请检查网络、模型或账号配置。');
+      }
       if (result.stopReason === 'length') this.status('模型输出仍被截断，已达自动续写上限。');
-      if (result.stopReason === 'aborted' || this.controller.signal.aborted) return 'interrupted';
+      if (result.stopReason === 'aborted' || this.controller.signal.aborted) {
+        this.reportUndelivered(result.undeliveredSteers);
+        return { outcome: 'interrupted' as const, undeliveredSteers: [] };
+      }
       input.commit();
-      return 'completed';
+      return {
+        outcome: 'completed' as const,
+        undeliveredSteers: result.undeliveredSteers ?? [],
+      };
     } catch (error) {
       if (this.failure) throw this.failure;
-      if (this.controller.signal.aborted) return 'interrupted';
+      if (this.controller.signal.aborted)
+        return { outcome: 'interrupted' as const, undeliveredSteers: [] };
       throw error;
     } finally {
       this.running = false;
@@ -113,6 +122,12 @@ export class DirectorTurn {
       this.controller.abort();
       if (this.queued) this.count(0);
     }
+  }
+
+  private reportUndelivered(steers?: readonly string[]) {
+    if (!steers?.length) return;
+    const summary = steers.map((item) => `「${item.slice(0, 80)}」`).join('、');
+    this.status(`本轮已提前结束，以下插话未送达：${summary}`);
   }
 
   private status(text: string) {

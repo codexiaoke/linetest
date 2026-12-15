@@ -9,6 +9,7 @@ import { parseVideoToolInput } from '../../../acp-bridge/compact-tools.js';
 import type { DirectorWorkPort } from './director-runtime.js';
 import {
   compactContent,
+  compactRemoteContent,
   directorTools,
   publicFailure,
   type ToolBlock,
@@ -25,6 +26,8 @@ const reads = new Set([
   'preview',
   'web_search',
   'web_fetch',
+  // export 本身走作品 JobQueue 排队，不占作品级编辑写锁，避免长导出阻塞其他对话编辑。
+  'export',
 ]);
 const writers = new Map<string, Promise<void>>();
 
@@ -118,7 +121,10 @@ export class ToolDispatcher {
         video && this.options.withoutImages
           ? this.options.withoutImages(name as VideoToolName, value)
           : value;
-      const content = compactContent(compact, this.clean, video);
+      const remoteWeb = name === 'web_search' || name === 'web_fetch';
+      const content = remoteWeb
+        ? compactRemoteContent(compact, this.clean)
+        : compactContent(compact, this.clean, video);
       if (quality.advice.length)
         content.push({
           type: 'text',
@@ -177,6 +183,7 @@ export class ToolDispatcher {
     if (!this.work.getWebResearchConfig().enabled)
       throw new Error('联网查资料已关闭，请使用已有资料并说明限制。');
     if (!this.work.executeWebTool) throw new Error('当前工作台未接入联网查资料。');
-    return this.work.executeWebTool(name, input, signal);
+    const output = await this.work.executeWebTool(name, input, signal);
+    return BuiltinDirectorToolSchemas[name].output.parse(output);
   }
 }

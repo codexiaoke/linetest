@@ -140,6 +140,7 @@ const ended = z.strictObject({
   finalTranscript: transcript,
   usage: DirectorUsageStatsSchema,
   errorCode: errorCode.optional(),
+  undeliveredSteers: z.array(z.string()).optional(),
 });
 /** 主动事件不带 RPC 编号，只有最终回执能结算 start_turn。 */
 export const WorkerReplySchema = z.discriminatedUnion('type', [

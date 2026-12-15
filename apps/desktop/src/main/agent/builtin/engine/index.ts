@@ -2,6 +2,7 @@ export { BuiltinDirectorHost, type BuiltinDirectorOptions } from './builtin-dire
 export {
   ProviderRegistry,
   bindProviderAccount,
+  validateBuiltinRouting,
   type DirectorSettings,
   type ResolvedModel,
 } from './provider-registry.js';

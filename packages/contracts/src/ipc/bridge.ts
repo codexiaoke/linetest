@@ -1,5 +1,5 @@
 import type { z } from 'zod';
-import type { BuiltinProviderCatalog } from '../agent/config.js';
+import type { BuiltinProviderAccount, BuiltinProviderCatalog } from '../agent/config.js';
 import type { ExportPreflight } from '../agent/tools/shared.js';
 import type { AssetUnderstandingDetail } from '../media/analysis.js';
 import type { CaptureEvents, CaptureWindow } from '../media/capture.js';
@@ -17,6 +17,11 @@ import type { ProjectCover, ProjectCoverKind, WorkbenchSnapshot } from './snapsh
 /** 预加载层只暴露结构化请求与只读订阅；调用方卸载时须调用订阅返回的清理函数。 */
 export interface DesktopBridgeApi {
   readBuiltinProviderCatalog?(): Promise<BuiltinProviderCatalog | null>;
+  /** 仅从主进程拉取指定厂商账号的模型列表，允许复用已保存密钥，绝不回传凭据。 */
+  fetchBuiltinProviderModels?(input: {
+    provider: BuiltinProviderAccount;
+    preserveSecret?: boolean;
+  }): Promise<string[]>;
   getPathForFile?(file: File): string;
   listCaptureWindows?(): Promise<CaptureWindow[]>;
   readCaptureEvents?(assetId: string): Promise<CaptureEvents>;

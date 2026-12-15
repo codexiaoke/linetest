@@ -60,8 +60,12 @@ export class PowerSaveCoordinator {
   /** 退出时使所有回调失效，并归还唯一的系统句柄（含有效的零号句柄）。 */
   dispose(): void {
     this.leases.clear();
-    if (this.blockerId === undefined) return;
-    this.adapter.stop(this.blockerId);
-    this.blockerId = undefined;
+    const id = this.blockerId;
+    if (id === undefined) return;
+    try {
+      this.adapter.stop(id);
+    } finally {
+      this.blockerId = undefined;
+    }
   }
 }

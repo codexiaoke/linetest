@@ -8,8 +8,11 @@ vi.mock('react/jsx-dev-runtime', { spy: true });
 
 const examples = new Map([
   ['素材', '素材导入后会自动分析。想用哪段，点「引用」或直接告诉导演。'],
-  ['灵感', '想加片名、地点邮戳、要点卡？点「让导演用」，或直接说“开头加一个地点邮戳”。'],
+  ['包装', '想加片名、地点邮戳、要点卡？点「让导演用」，或直接说“开头加一个地点邮戳”。'],
+  ['音频', '可先试听内置氛围底乐与音效，喜欢的点「让导演用」，人声出来会自动压低背景音乐。'],
   ['字幕', '要改字、重新配音或换字幕样式，引用那一句告诉导演，例如“这句改成……”。'],
+  ['调色', '想调色或突出画面重点？点「让导演用」，或告诉导演“全片用通透的胶片调色”。'],
+  ['转场', '想让两段画面衔接更流畅？点「让导演用」，或说“第二段和第三段之间用甩镜转场”。'],
 ]);
 
 vi.mock('react', async (importOriginal) => {
@@ -18,7 +21,7 @@ vi.mock('react', async (importOriginal) => {
 });
 
 describe('资源导航轨', () => {
-  it('四大入口（素材、灵感、字幕加底部审校）均可切换，重复点击和顶部按钮可收起，灵感内含四类子分区', () => {
+  it('七大直达入口（素材、包装、音频、字幕、调色、转场加底部审校）均可切换，重复点击和顶部按钮可收起', () => {
     const props = resourceProps();
     let collapsed = false;
     let tab: unknown;
@@ -40,19 +43,16 @@ describe('资源导航轨', () => {
         />,
       );
     }
-    const allGroups = ['素材', '灵感', '字幕', '审校'];
+    const allGroups = ['素材', '包装', '音频', '字幕', '调色', '转场', '审校'];
     const initialHtml = draw().html;
     expect(initialHtml).toContain('<h2>素材</h2>');
     for (const group of allGroups) expect(initialHtml).toContain('>' + group + '</span>');
-    for (const group of ['灵感', '字幕', '审校', '素材']) {
+    for (const group of ['包装', '音频', '字幕', '调色', '转场', '审校', '素材']) {
       draw().click(group);
       const { html } = draw();
       expect(html).toContain('<h2>' + group + '</h2>');
       expect(html).toContain('aria-label="' + group + '" aria-pressed="true"');
       if (group !== '审校') expect(html).toContain(examples.get(group));
-      if (group === '灵感') {
-        for (const sub of ['包装', '配乐', '调色', '转场']) expect(html).toContain(sub);
-      }
       expect(collapsed).toBe(false);
     }
     draw().click('素材');

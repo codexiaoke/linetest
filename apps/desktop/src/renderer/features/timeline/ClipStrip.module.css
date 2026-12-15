@@ -1,32 +1,17 @@
 .slot {
-  container: clip / inline-size;
-  position: absolute;
-  top: 0;
-  bottom: 0;
-}
-.slot .lockButton {
-  position: absolute;
-  top: 50%;
-  right: 2px;
-  transform: translateY(-50%);
-  width: 22px;
-  height: 22px;
-  opacity: 0;
-  pointer-events: none;
-  z-index: 5;
-  background: var(--ui-panel);
-}
-.slot:hover .lockButton,
-.slot .lockButton:focus-visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-.strip[data-size] {
-  width: 100%;
   position: absolute;
   z-index: 2;
   top: 3px;
   height: calc(100% - 6px);
+}
+.slot:has(.strip[aria-pressed='true']),
+.slot:focus-within {
+  z-index: 3;
+}
+.strip[data-size] {
+  position: relative;
+  width: 100%;
+  height: 100%;
   justify-content: flex-start;
   gap: 6px;
   border: 1px solid color-mix(in srgb, var(--track) 30%, var(--ui-line));
@@ -38,31 +23,42 @@
   overflow: hidden;
   padding-inline: 6px;
   user-select: none;
+  touch-action: none;
   cursor: pointer;
 }
-.slot:is(:hover, :focus-within) .takes {
-  margin-right: 24px;
+.strip[data-draggable='true'] {
+  cursor: grab;
+}
+.strip[data-draggable='true']:active {
+  cursor: grabbing;
+}
+.lockButton[data-size] {
+  position: absolute;
+  z-index: 4;
+  top: 50%;
+  right: 9px;
+  transform: translateY(-50%);
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--ui-panel) 92%, transparent);
+  color: var(--ui-muted);
+  opacity: 0;
+  pointer-events: none;
+}
+.slot:is(:hover, :focus-within) .lockButton[data-size],
+.slot:has(.strip[aria-pressed='true']) .lockButton[data-size] {
+  opacity: 1;
+  pointer-events: auto;
+}
+.slot:is(:hover, :focus-within) .strip[data-size] {
+  padding-right: 32px;
 }
 .strip[data-in-transition='true'] {
-  padding-left: 40px;
+  padding-left: 34px;
 }
 .strip[data-out-transition='true'] {
-  padding-right: 40px;
-}
-/* 窄片段两侧只需为转场图标留位。再窄时隐藏放不下的时长，缩放后自动恢复。 */
-@container clip (width < 140px) {
-  .strip[data-in-transition='true'] {
-    padding-left: min(16px, 40%);
-  }
-  .strip[data-out-transition='true'] {
-    padding-right: min(16px, 40%);
-  }
-}
-@container clip (width < 82px) {
-  .strip:is([data-in-transition], [data-out-transition]) small,
-  .strip .takes {
-    display: none;
-  }
+  padding-right: 34px;
 }
 .strip[data-size]:hover:enabled,
 .strip[data-size][aria-pressed='true'] {
@@ -89,7 +85,7 @@
 .takes {
   flex: none;
   font: 10px/1.4 var(--ui-mono);
-  color: var(--ui-muted);
+  color: color-mix(in srgb, var(--ui-text) 78%, var(--ui-muted));
 }
 .takes {
   margin-left: auto;
@@ -126,10 +122,22 @@
   height: 4px;
   border-left: 2px solid var(--track);
 }
+.edge {
+  position: absolute;
+  width: 7px;
+  inset-block: 0;
+  cursor: ew-resize;
+  z-index: 2;
+}
+.edge[data-edge='left'] {
+  left: 0;
+}
+.edge[data-edge='right'] {
+  right: 0;
+}
 .waveform {
   position: absolute;
   inset: 0;
-  width: 100%;
   height: 100%;
   z-index: -1;
   pointer-events: none;

@@ -99,7 +99,7 @@ it('从设置返回工作台时重新挂载选中片段、绝对帧与提词器'
   expect(html).toContain('title="第 17 帧 · 1920×1080"');
   expect(html).not.toContain('aria-label="选中片段快捷条"');
   expect(html).toContain('aria-label="片段操作"');
-  expect(html).not.toContain('aria-label="采用候选"');
+  expect(html).toContain('aria-label="采用候选"');
   expect(html).toContain('v1 · 候选 A');
   expect(html).toContain('这段满意，定稿');
   expect(html).toContain('aria-label="片段详情与元素锁"');

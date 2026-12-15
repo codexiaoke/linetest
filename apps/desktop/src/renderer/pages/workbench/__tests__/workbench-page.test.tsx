@@ -40,45 +40,51 @@ it('模态操作失败后，错误条与关闭按钮都位于可交互的对话�
     /<section role="dialog" aria-modal="true"[^>]*>[\s\S]*role="alert"[\s\S]*导出编码器尚未接通[\s\S]*关闭错误提示[\s\S]*<\/section>/,
   );
 });
-it.each(['base', 'preview'] as const)('%s 状态默认展示三栏、紧凑分镜条与所有内联交互', (status) => {
-  const html = markup(status);
-  for (const label of [
-    '资源与大纲',
-    '成片预览',
-    '多轨语义时间轴',
-    'AI 导演',
-    '分镜条',
-    '展开多轨',
-    '请确认开场修改',
-    '思考过程',
-    '移动开场',
-    '入点',
-    '要使用一个本机工具',
-    '等你确认：使用本机工具',
-    '允许一次',
-    '读取文件',
-    '导演想问你',
-    '回答后导演会接着做',
-    '先不回答',
-    '选择讲解方式',
-  ])
-    expect(html).toContain(label);
-  expect(html).toContain('aria-label="更多"');
-  expect(html).not.toContain('吸附到片段边缘和词节点');
-  expect(html).toContain('data-compact="true"');
-  expect(html).not.toContain('aria-label="片段操作"');
-  expect(html).not.toContain('ticks/s');
-  expect(html).toMatch(/<iframe[^>]+data-scene-canvas=""[^>]+sandbox=""/);
-  const blocked = html.match(/<article[^>]+data-status="blocked_by_lock"[\s\S]*?<\/article>/)?.[0];
-  expect(blocked).toMatch(/<button[^>]*disabled=""[^>]*>接受<\/button>/);
-  expect(html.includes('正在试看修改卡')).toBe(status === 'preview');
+it.each(['base', 'preview'] as const)(
+  '%s 状态默认展示三栏、展开多轨时间轴并可收起为分镜条',
+  (status) => {
+    const html = markup(status);
+    for (const label of [
+      '资源与大纲',
+      '成片预览',
+      '多轨语义时间轴',
+      'AI 导演',
+      'aria-label="时间轴缩放"',
+      '吸附到片段边缘和词节点',
+      '收起为分镜条',
+      'data-track="main"',
+      '请确认开场修改',
+      '思考过程',
+      '移动开场',
+      '入点',
+      '要使用一个本机工具',
+      '等你确认：使用本机工具',
+      '允许一次',
+      '读取文件',
+      '导演想问你',
+      '回答后导演会接着做',
+      '先不回答',
+      '选择讲解方式',
+    ])
+      expect(html).toContain(label);
+    expect(html).toContain('aria-label="更多"');
+    expect(html).not.toContain('data-compact="true"');
+    expect(html).not.toContain('aria-label="片段操作"');
+    expect(html).not.toContain('ticks/s');
+    expect(html).toMatch(/<iframe[^>]+data-scene-canvas=""[^>]+sandbox=""/);
+    const blocked = html.match(
+      /<article[^>]+data-status="blocked_by_lock"[\s\S]*?<\/article>/,
+    )?.[0];
+    expect(blocked).toMatch(/<button[^>]*disabled=""[^>]*>接受<\/button>/);
+    expect(html.includes('正在试看修改卡')).toBe(status === 'preview');
 
-  const expanded = markup(status, { timelineExpanded: true });
-  expect(expanded).toContain('aria-label="时间轴缩放"');
-  expect(expanded).toContain('收起为分镜条');
-  expect(expanded).toContain('data-track="main"');
-  expect(expanded.match(/data-track="/g)?.length).toBeGreaterThanOrEqual(1);
-});
+    const compact = markup(status, { timelineExpanded: false });
+    expect(compact).toContain('data-compact="true"');
+    expect(compact).toContain('分镜条');
+    expect(compact).toContain('展开多轨');
+    expect(compact).not.toContain('吸附到片段边缘和词节点');
+  },
+);
 
 it('空作品进入专注创作态：隐藏空预览与空时间轴，AI 导演居中占位', () => {
   const base = fixture('base');
@@ -132,7 +138,7 @@ it.each([
         new RegExp('aria-label="' + label + '"[^>]*aria-expanded="' + open + '"'),
       );
     expect(/id="resource-drawer"[^>]*hidden/.test(html)).toBe(resourcesCollapsed);
-    for (const name of ['素材', '灵感', '字幕', '审校'])
+    for (const name of ['素材', '包装', '音频', '字幕', '调色', '转场', '审校'])
       expect(html).toContain('aria-label="' + name + '"');
     expect(html.includes('aria-label="AI 导演"')).toBe(!agentCollapsed);
   },

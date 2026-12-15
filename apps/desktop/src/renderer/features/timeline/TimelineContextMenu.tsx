@@ -4,11 +4,14 @@ import s from './TimelinePanel.module.css';
 
 export interface ContextMenuAction {
   label: string;
+  shortcut?: string;
+  danger?: boolean;
   disabled?: boolean;
+  separatorBefore?: boolean;
   run: () => void;
 }
 
-/** 时间轴片段右键自研菜单，遵循双主题语义变量并自动限制在视口内。 */
+/** 时间轴片段与转场右键自研菜单，遵循双主题语义变量并自动限制在视口内。 */
 export function TimelineContextMenu({
   x,
   y,
@@ -39,8 +42,8 @@ export function TimelineContextMenu({
     };
   }, [close]);
 
-  const maxLeft = typeof window !== 'undefined' ? Math.max(8, window.innerWidth - 196) : x;
-  const maxTop = typeof window !== 'undefined' ? Math.max(8, window.innerHeight - 80) : y;
+  const maxLeft = typeof window !== 'undefined' ? Math.max(8, window.innerWidth - 208) : x;
+  const maxTop = typeof window !== 'undefined' ? Math.max(8, window.innerHeight - 280) : y;
   const left = Math.min(x, maxLeft);
   const top = Math.min(y, maxTop);
 
@@ -53,19 +56,22 @@ export function TimelineContextMenu({
       style={{ left, top }}
     >
       {actions.map((action) => (
-        <Button
-          key={action.label}
-          role="menuitem"
-          variant="ghost"
-          className={s.contextItem}
-          disabled={action.disabled}
-          onClick={() => {
-            close();
-            action.run();
-          }}
-        >
-          <span>{action.label}</span>
-        </Button>
+        <div key={action.label}>
+          {action.separatorBefore && <div className={s.contextDivider} role="separator" />}
+          <Button
+            role="menuitem"
+            variant={action.danger ? 'danger' : 'ghost'}
+            className={s.contextItem}
+            disabled={action.disabled}
+            onClick={() => {
+              close();
+              action.run();
+            }}
+          >
+            <span>{action.label}</span>
+            {action.shortcut && <kbd>{action.shortcut}</kbd>}
+          </Button>
+        </div>
       ))}
     </div>
   );

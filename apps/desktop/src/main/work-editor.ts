@@ -1524,19 +1524,34 @@ export class WorkEditor {
     this.redoStack = [];
     this.changed();
   }
-  /** IPC 已限制命令种类。素材授权只允许改状态，不允许顺带替换文件、指纹或来源。 */
+  /** IPC 已限制命令种类。素材授权只允许改状态，且直接插片不能绕过修改卡引入未经审阅的自定义画面路径。 */
   reviewCommands(commands: WorkCommand[]) {
+    const existingScenePaths = new Set<string>();
+    for (const track of this.repo.work.tracks) {
+      for (const clip of track.clips) {
+        for (const take of clip.takes) {
+          if (take.payload.kind === 'custom_scene') existingScenePaths.add(take.payload.path);
+        }
+      }
+    }
     for (const command of commands) {
-      if (command.type !== 'update_asset') continue;
-      const original = this.repo.work.assets.find((a) => a.id === command.asset.id);
-      if (
-        !original ||
-        !isDeepStrictEqual(
-          { ...original, licenseStatus: command.asset.licenseStatus },
-          command.asset,
+      if (command.type === 'update_asset') {
+        const original = this.repo.work.assets.find((a) => a.id === command.asset.id);
+        if (
+          !original ||
+          !isDeepStrictEqual(
+            { ...original, licenseStatus: command.asset.licenseStatus },
+            command.asset,
+          )
         )
-      )
-        throw new Error('工作台只能修改已登记素材的授权状态');
+          throw new Error('工作台只能修改已登记素材的授权状态');
+      } else if (command.type === 'add_clip') {
+        for (const take of command.clip.takes) {
+          if (take.payload.kind === 'custom_scene' && !existingScenePaths.has(take.payload.path)) {
+            throw new Error('新增自定义画面须通过导演修改卡审阅');
+          }
+        }
+      }
     }
     this.command(commands);
   }

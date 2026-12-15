@@ -25,7 +25,7 @@
 
 /* 展开多轨时间轴时，时间轴横跨左、中两列并预留清晰可浏览的轨道高度 */
 .editor[data-timeline-expanded='true'] {
-  grid-template-rows: auto minmax(10rem, 1fr) clamp(11.5rem, 27vh, 18.5rem);
+  grid-template-rows: auto minmax(10rem, 1fr) clamp(12.5rem, 30vh, 19.5rem);
   grid-template-areas:
     'toolbar toolbar toolbar toolbar toolbar'
     'resources . preview resizer agent'

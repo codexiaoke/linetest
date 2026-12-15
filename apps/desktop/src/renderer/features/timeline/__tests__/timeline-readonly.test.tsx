@@ -47,12 +47,12 @@ function panel(locked = false, initiallySelected = true) {
     seek = vi.fn();
   const composer = { suggest: vi.fn(), addReference: vi.fn(), setSelectionReferences: vi.fn() };
   const buttons = vi.spyOn(ui, 'Button');
-  const events = new EventTarget();
+  const events = Object.assign(new EventTarget(), { innerWidth: 1200, innerHeight: 800 });
   vi.stubGlobal('window', events);
   vi.stubGlobal('document', { querySelector: () => null });
   vi.stubGlobal('HTMLElement', class {});
-  // 静态渲染中保留面板的选区和菜单状态，交互后重新渲染以观察实际引用与按钮。
-  const state: unknown[] = [1, [], null, null, undefined];
+  // 静态渲染中保留面板状态（zoom, snap, multiIds, marquee, contextMenu, selection, clipboard, groupDelta, surfaceWidth）。
+  const state: unknown[] = [1, true, [], null, null, undefined, [], null, 0];
   function draw(status: 'base' | 'preview' = 'base', shortened = false) {
     const timeline = shortened
       ? { ...workView.timeline, clips: clips.slice(0, 1) }
@@ -101,36 +101,30 @@ function panel(locked = false, initiallySelected = true) {
   return { html, button, send, select, seek, composer, draw, key, buttons };
 }
 
-it('无片段拖动、裁切、双击或粘贴入口，快捷键与右键引用不派发编辑命令', () => {
+it('开放时间轴微调入口、快捷键与右键引用，定稿锁定与试看态严禁修改', () => {
   const { html, button, send, select, composer, draw, key } = panel();
-  expect(html).not.toMatch(
-    /data-edge|新建轨道|新增轨道|整理重叠|切分|吸附|副本|删除片段|删除空轨道|查看源码/,
-  );
+  for (const token of ['data-edge="left"', 'data-edge="right"', '新增轨道', '吸附', '切分', '副本'])
+    expect(html).toContain(token);
   const strip = button('片尾');
   const event = { clientX: 150, clientY: 80, preventDefault: vi.fn(), stopPropagation: vi.fn() };
-  for (const action of [
-    strip.onPointerDown,
-    strip.onPointerMove,
-    strip.onPointerUp,
-    strip.onDragStart,
-    strip.onDrop,
-    strip.onDoubleClick,
-  ]) {
-    if (action) Reflect.apply(action, undefined, [event]);
-    expect(action).toBeUndefined();
-  }
   Reflect.apply(strip.onClick ?? vi.fn(), undefined, [event]);
   expect(select).toHaveBeenCalledWith('second', 96);
+
+  // ⌘B 在播放头切分选中片段，右键菜单同时提供引用给导演和编辑操作。
   vi.mocked(React.useEffect).mock.calls[1]?.[0]();
-  for (const name of ['b', 'd', 'c', 'v']) key(name, true);
-  key('Delete');
-  key('Backspace');
+  key('b', true);
+  expect(send).toHaveBeenCalledWith({
+    type: 'command',
+    command: expect.objectContaining({ type: 'split_clip', clipId: 'intro', atTick: 120000 }),
+  });
+  send.mockClear();
+
   Reflect.apply(strip.onContextMenu ?? vi.fn(), undefined, [event]);
-  expect(send).not.toHaveBeenCalled();
   const menu = draw();
-  expect(menu.match(/role="menuitem"/g)).toHaveLength(2);
   expect(menu).toContain('引用给导演');
+  expect(menu).toContain('在播放头切分');
   expect(menu).toContain('这段满意，定稿');
+  expect(menu).toContain('删除片段');
   Reflect.apply(button('menuitem').onClick ?? vi.fn(), undefined, []);
   expect(composer.addReference).toHaveBeenCalledWith({
     kind: 'clip',
@@ -138,6 +132,18 @@ it('无片段拖动、裁切、双击或粘贴入口，快捷键与右键引用�
     label: '片尾',
   });
   expect(send).not.toHaveBeenCalled();
+
+  // 试看态与定稿锁禁止拖动裁切和破坏性快捷键。
+  const previewHtml = draw('preview');
+  expect(previewHtml).not.toContain('data-edge=');
+  expect(previewHtml).not.toContain('新增轨道');
+  const lockedPanel = panel(true);
+  expect(lockedPanel.html).not.toContain('data-edge=');
+  vi.mocked(React.useEffect).mock.calls[1]?.[0]();
+  lockedPanel.key('b', true);
+  lockedPanel.key('Delete');
+  lockedPanel.key('Backspace');
+  expect(lockedPanel.send).not.toHaveBeenCalled();
 });
 
 function rulerActions() {

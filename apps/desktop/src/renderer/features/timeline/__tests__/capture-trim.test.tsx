@@ -20,7 +20,7 @@ it('录制片段不再提供手动裁剪等待', () => {
   expect(html).not.toContain('裁剪等待');
 });
 
-it('时间轴按剪辑堆叠顺序将叠加轨排在主画轨上方，无新建轨道放置区', () => {
+it('时间轴按剪辑堆叠顺序将叠加轨排在主画轨上方，并提供顶/底拖入新建轨道区', () => {
   const { view } = captureFixture();
   const html = renderToStaticMarkup(
     <TimelinePanel
@@ -40,15 +40,15 @@ it('时间轴按剪辑堆叠顺序将叠加轨排在主画轨上方，无新建�
   const voiceLane = html.indexOf('data-track="voice"');
   const audioLane = html.indexOf('data-track="audio"');
   const bottomDrop = html.indexOf('data-new-track-drop="audio"');
-  expect(topDrop).toBe(-1);
-  expect(overlayLane).toBeGreaterThan(-1);
+  expect(topDrop).toBeGreaterThan(-1);
+  expect(topDrop).toBeLessThan(overlayLane);
   expect(overlayLane).toBeLessThan(mainLane);
   expect(mainLane).toBeLessThan(voiceLane);
   expect(voiceLane).toBeLessThan(audioLane);
-  expect(bottomDrop).toBe(-1);
+  expect(audioLane).toBeLessThan(bottomDrop);
 });
 
-it('转场徽标跨骑在前后两段交界正中并仅供查看', () => {
+it('转场徽标跨骑在前后两段交界正中并支持点击试看与右键替换删除', () => {
   const { view } = captureFixture();
   const first = view.work.tracks[0]?.clips[0];
   if (!first) throw Error('缺少首片段');
@@ -95,9 +95,8 @@ it('转场徽标跨骑在前后两段交界正中并仅供查看', () => {
       send={vi.fn()}
     />,
   );
-  expect(html).not.toContain('点击替换或删除');
-  expect(html).not.toMatch(/<button[^>]*data-transition-id/);
-  expect(html).toContain('data-transition-id="tr-1"');
+  expect(html).toContain('右键可替换或删除');
+  expect(html).toMatch(/<button[^>]*data-transition-id="tr-1"/);
   expect(html).toContain('data-transition-kind="push"');
   expect(html).toContain('aria-label="转场：推进"');
   expect(html).toContain('<span>推进</span>');

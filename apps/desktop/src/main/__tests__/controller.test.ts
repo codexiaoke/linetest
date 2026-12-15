@@ -939,13 +939,40 @@ it('工作台单条与批量命令均拒绝直接编辑，拒绝夹带改路径�
         cut: { id: 'x', title: '短版', segments: [{ startTick: 0, endTick: 1 }] },
       },
       { type: 'set_aspect_ratio', aspectRatio: '9:16' },
-      { type: 'set_track_audio', trackId: 'voice', muted: true },
+      { type: 'edit_take', clipId: 'clip', takeId: 'take', text: '改字' },
     ]) {
       await expect(host.dispatch({ type: 'command', command })).rejects.toThrow(/修改卡/);
       await expect(host.dispatch({ type: 'commands', commands: [note, command] })).rejects.toThrow(
         /修改卡/,
       );
     }
+    // 禁止通过工作台直接插片绕过修改卡引入新的自定义画面路径。
+    await expect(
+      host.dispatch({
+        type: 'command',
+        command: {
+          type: 'add_clip',
+          trackId: 'main',
+          clip: {
+            id: 'unverified-scene',
+            title: '未审阅画面',
+            range: { startTick: 0, endTick: 60_000 },
+            activeTakeId: 't1',
+            takes: [
+              {
+                id: 't1',
+                label: '方案 A',
+                payload: { kind: 'custom_scene', path: 'scenes/unverified.ts', props: {} },
+              },
+            ],
+            cues: [],
+            effects: [],
+            provenance: [],
+            locks: { locked: false, elementIds: [] },
+          },
+        },
+      }),
+    ).rejects.toThrow(/修改卡/);
     expect(currentWork(host)).toStrictEqual(initial);
     const asset = {
       id: 'a',

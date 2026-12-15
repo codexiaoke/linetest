@@ -17,7 +17,15 @@ interface Action {
   groupStart?: boolean;
 }
 /** 工具菜单以焦点指示当前操作，关闭或执行后把焦点交回触发按钮。 */
-export function DropdownMenu({ label, items }: { label: string; items: readonly Action[] }) {
+export function DropdownMenu({
+  label,
+  items,
+  icon = MoreHorizontalIcon,
+}: {
+  label: string;
+  items: readonly Action[];
+  icon?: typeof MoreHorizontalIcon;
+}) {
   const { open, setOpen, trigger, panel } = usePopup(),
     id = useId();
   const enterFromEnd = useRef(false);
@@ -51,7 +59,7 @@ export function DropdownMenu({ label, items }: { label: string; items: readonly 
           }
         }}
       >
-        <Icon icon={MoreHorizontalIcon} />
+        <Icon icon={icon} />
       </Button>
       {open && (
         <>

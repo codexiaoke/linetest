@@ -1,13 +1,27 @@
-import { useMemo } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   Link04Icon,
   LockIcon,
   SquareUnlock02Icon,
   VolumeHighIcon,
 } from '@hugeicons/core-free-icons';
+import { useDrag } from '@use-gesture/react';
 import { Button, Icon } from '../../shared/ui';
-import { originalAudioId, TICKS_PER_SECOND, type AssetRecord } from '@linetest/contracts';
-import { type ClipView, type Timing, activeTake, markers } from '../../shared/model';
+import {
+  originalAudioId,
+  TICKS_PER_SECOND,
+  type AssetRecord,
+  type TickRange,
+} from '@linetest/contracts';
+import {
+  type ClipView,
+  type Send,
+  type Timing,
+  activeTake,
+  command,
+  markers,
+} from '../../shared/model';
+import { gestureCommand, type GestureMode } from './timeline-snap';
 import { useClipWaveform, waveformWindow } from './useClipWaveform';
 import s from './ClipStrip.module.css';
 
@@ -16,9 +30,10 @@ export interface TimelinePoint {
   owner: string;
   trackIndex: number;
   tick: number;
-  cue: string;
-  label: string;
+  cue?: string;
+  label?: string;
 }
+
 interface StripProps {
   audioAsset?: AssetRecord | undefined;
   clip: ClipView;
@@ -26,17 +41,24 @@ interface StripProps {
   duration: number;
   points: readonly TimelinePoint[];
   trackIndex: number;
+  snapEnabled?: boolean;
   anchorLost: boolean;
   selected: boolean;
+  multiSelected?: boolean;
+  groupDeltaTicks?: number | null;
   hasIncomingTransition?: boolean;
   hasOutgoingTransition?: boolean;
   editable: boolean;
   select: (id: string, frame: number, event: React.MouseEvent) => void;
   onContextMenuClip: (clip: ClipView, event: React.MouseEvent) => void;
   toggleLock: (clip: ClipView) => void;
+  onGroupDrag?: (deltaTicks: number, done: boolean) => void;
+  send?: Send;
+  rangesForTrack?: (trackId: string, excludeClipId: string) => readonly TickRange[];
+  onMoveToNewTrack?: (clip: ClipView, startTick: number, zone: 'overlay' | 'audio') => void;
 }
 
-/** 片段只负责定位和选择。定稿按钮独立于选中按钮，避免误触跳帧。 */
+/** 支持拖动移动、跨轨/新建轨与左右裁切手柄；释放时提交一次原子命令，同时保留快捷定稿锁和原声标识。 */
 export function ClipStrip({
   clip,
   audioAsset,
@@ -44,17 +66,133 @@ export function ClipStrip({
   duration,
   points,
   trackIndex,
+  snapEnabled = true,
   anchorLost,
   selected,
+  multiSelected = false,
+  groupDeltaTicks = null,
   hasIncomingTransition,
   hasOutgoingTransition,
   editable,
   select,
   onContextMenuClip,
   toggleLock,
+  onGroupDrag,
+  send,
+  rangesForTrack,
+  onMoveToNewTrack,
 }: StripProps) {
-  const range = timing.range;
   const waveform = useClipWaveform(audioAsset);
+  const [draft, setDraft] = useState<TickRange | null>(null);
+  const start = useRef<{ mode: GestureMode; width: number; targets: number[] } | null>(null);
+
+  const bind = useDrag(
+    ({ event, first, last, canceled, movement: [dx], xy: [x, y], tap }) => {
+      if (first) {
+        const el = event.currentTarget;
+        if (!(el instanceof HTMLElement)) return;
+        const laneEl = el.closest<HTMLElement>('[data-track]');
+        const edge = event.target instanceof HTMLElement ? event.target.dataset.edge : undefined;
+        const mode: GestureMode = edge === 'left' || edge === 'right' ? edge : 'move';
+        start.current = {
+          mode,
+          width: laneEl?.getBoundingClientRect().width ?? 0,
+          targets: snapEnabled ? points.filter((p) => p.owner !== clip.id).map((p) => p.tick) : [],
+        };
+      }
+      const gesture = start.current;
+      if (!gesture?.width) return;
+      if (last && tap) {
+        setDraft(null);
+        start.current = null;
+        return;
+      }
+      if (!editable || clip.locks.locked || canceled || !send) {
+        setDraft(null);
+        if (multiSelected && onGroupDrag) onGroupDrag(0, true);
+        if (last) start.current = null;
+        return;
+      }
+      // 多选状态下整段拖动交由时间轴统一整体平移，保持各片段相对时距。
+      if (gesture.mode === 'move' && multiSelected && onGroupDrag) {
+        const deltaTicks = (dx * duration) / gesture.width;
+        if (last) {
+          start.current = null;
+          onGroupDrag(deltaTicks, true);
+        } else {
+          onGroupDrag(deltaTicks, false);
+        }
+        return;
+      }
+      const hitEl =
+        typeof document !== 'undefined' && 'elementFromPoint' in document
+          ? document.elementFromPoint(x, y)
+          : null;
+      const newTrackZone = hitEl?.closest<HTMLElement>('[data-new-track-drop]');
+      const hoveredTrackId = hitEl?.closest<HTMLElement>('[data-track]')?.dataset.track;
+      const surfaceRoot = hitEl?.closest<HTMLElement>('[data-timeline-surface]');
+      const firstLane = surfaceRoot?.querySelector<HTMLElement>('[data-track]');
+      const draggedAboveTop =
+        !hoveredTrackId && firstLane != null && y < firstLane.getBoundingClientRect().top;
+      const zoneKind =
+        newTrackZone?.dataset.newTrackDrop === 'overlay' || draggedAboveTop
+          ? 'overlay'
+          : newTrackZone
+            ? 'audio'
+            : undefined;
+      const targetTrackId =
+        gesture.mode === 'move' ? (hoveredTrackId ?? timing.trackId) : timing.trackId;
+      const occupied = rangesForTrack ? rangesForTrack(targetTrackId, clip.id) : [];
+      const cmd = gestureCommand(
+        gesture.mode,
+        timing,
+        (dx * duration) / gesture.width,
+        gesture.targets,
+        (7 * duration) / gesture.width,
+        targetTrackId,
+        occupied,
+      );
+      const nextRange =
+        cmd.type === 'trim_clip'
+          ? cmd.range
+          : cmd.type === 'move_clip'
+            ? {
+                startTick: cmd.startTick,
+                endTick: cmd.startTick + timing.range.endTick - timing.range.startTick,
+              }
+            : timing.range;
+      // 拖动中只预览临时位置；释放时提交一次原子命令，拖入顶/底隐形区自动开辟新轨。
+      if (last) {
+        start.current = null;
+        setDraft(null);
+        if (gesture.mode === 'move' && zoneKind && onMoveToNewTrack) {
+          onMoveToNewTrack(clip, nextRange.startTick, zoneKind);
+          return;
+        }
+        if (
+          (hoveredTrackId && hoveredTrackId !== timing.trackId) ||
+          nextRange.startTick !== timing.range.startTick ||
+          nextRange.endTick !== timing.range.endTick
+        ) {
+          void send(command(cmd));
+        }
+      } else {
+        setDraft(nextRange);
+      }
+    },
+    { filterTaps: true, threshold: 0, pointer: { keys: false } },
+  );
+
+  const groupRange =
+    selected && groupDeltaTicks !== null && !clip.locks.locked
+      ? {
+          startTick: Math.max(0, Math.round(timing.range.startTick + groupDeltaTicks)),
+          endTick:
+            Math.max(0, Math.round(timing.range.startTick + groupDeltaTicks)) +
+            (timing.range.endTick - timing.range.startTick),
+        }
+      : null;
+  const range = draft ?? groupRange ?? timing.range;
   const durationTicks = range.endTick - range.startTick;
   const payload = activeTake(clip)?.payload;
   const drawing = useMemo(() => {
@@ -75,6 +213,8 @@ export function ClipStrip({
   const locked = clip.locks.locked || clip.locks.elementIds.length > 0;
   const lockLabel = clip.locks.locked ? '取消定稿' : '这段满意，定稿';
   const left = (100 * range.startTick) / duration + '%';
+  const draggable = editable && !clip.locks.locked && Boolean(send);
+
   return (
     <>
       {target && !anchorLost && (
@@ -94,8 +234,10 @@ export function ClipStrip({
       )}
       <div className={s.slot} style={{ left, width: (100 * durationTicks) / duration + '%' }}>
         <Button
+          {...(draggable ? bind() : {})}
           className={s.strip}
           data-clip-id={clip.id}
+          data-draggable={draggable || undefined}
           aria-pressed={selected}
           aria-description={anchorLabel}
           data-in-transition={hasIncomingTransition || undefined}
@@ -120,6 +262,7 @@ export function ClipStrip({
               <path d={drawing.path} vectorEffect="non-scaling-stroke" />
             </svg>
           )}
+          {draggable && <span className={s.edge} data-edge="left" />}
           {anchorLabel && (
             <span className={s.anchor} data-lost={anchorLost} title={anchorLabel}>
               <Icon icon={Link04Icon} size={12} />
@@ -147,6 +290,7 @@ export function ClipStrip({
               }}
             />
           ))}
+          {draggable && <span className={s.edge} data-edge="right" />}
         </Button>
         <Button
           iconOnly

@@ -15,26 +15,31 @@ import {
   type EffectPresetKind,
 } from '../../../shared/model';
 
-function expectProposal(cmd: WorkCommand) {
+function expectProposalOnly(cmd: WorkCommand) {
   expect(ProposedCommandSchema.parse(cmd)).toEqual(cmd);
   expect(DesktopRequestSchema.safeParse(command(cmd)).success).toBe(false);
 }
 
+function expectDirectOrProposal(cmd: WorkCommand) {
+  expect(ProposedCommandSchema.parse(cmd)).toEqual(cmd);
+  expect(DesktopRequestSchema.safeParse(command(cmd)).success).toBe(true);
+}
+
 it.each(Object.keys(ELEMENT_CLIP_NAMES) as ElementClipKind[])(
-  '%s 默认片段可以提卡，不能直发',
+  '%s 默认片段满足提案与时间轴复制粘贴契约',
   (kind) => {
     const cmd = {
       type: 'add_clip' as const,
       trackId: kind === 'narration' ? 'voice' : 'main',
       clip: buildElementClip(kind, 0, 'sample'),
     };
-    expectProposal(cmd);
+    expectDirectOrProposal(cmd);
     const payload = cmd.clip.takes[0]?.payload;
     if (kind === 'narration') expect(payload?.kind).toBe('narration');
     else expect(payload).toMatchObject({ kind: 'primitive_scene', objects: [{ kind }] });
   },
 );
-it('特效和相邻转场可以提卡，不能直发', () => {
+it('特效仅允许提卡不能直发，相邻转场支持时间轴微调与提卡', () => {
   const clip = buildElementClip('code_stepper', 0, 'sample');
   const kinds: EffectPresetKind[] = [
     ...COLOR_GRADE_PRESETS.map(({ id }) => `grade_${id}` as const),
@@ -48,9 +53,9 @@ it('特效和相邻转场可以提卡，不能直发', () => {
     'privacy',
     'gain',
   ];
-  for (const kind of kinds) expectProposal(buildAddEffectCommand(kind, clip, 'effect'));
+  for (const kind of kinds) expectProposalOnly(buildAddEffectCommand(kind, clip, 'effect'));
   for (const kind of Object.keys(TRANSITIONS) as (keyof typeof TRANSITIONS)[])
-    expectProposal({
+    expectDirectOrProposal({
       type: 'add_transition',
       transition: {
         kind,

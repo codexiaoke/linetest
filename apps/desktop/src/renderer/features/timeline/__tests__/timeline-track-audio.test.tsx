@@ -8,7 +8,7 @@ import { TimelinePanel } from '../TimelinePanel';
 afterEach(() => vi.restoreAllMocks());
 
 it.each(['base', 'preview'] as const)(
-  '%s 只在人声和音频轨显示试听开关，成片状态单独标明',
+  '%s 只在人声和音频轨显示试听开关与增益控件，成片状态单独标明',
   (status) => {
     const { view } = fixture(status);
     if (view.status === 'empty') throw Error('缺少作品');
@@ -41,7 +41,14 @@ it.each(['base', 'preview'] as const)(
     expect(html.match(/仅试听，不影响成片/g)).toHaveLength(4);
     expect(html).toContain('成片静音');
     expect(html).toContain('成片独奏');
-    expect(html).not.toMatch(/轨道增益|dB|popovertarget=/);
+    expect(html).toContain('aria-label="轨道增益：旁白（-6dB）"');
+    expect(html).toContain('aria-label="轨道增益：底乐（+3dB）"');
+    if (status === 'base') {
+      expect(html).toContain('popoverTarget=');
+      expect(html).toContain('轨道增益');
+    } else {
+      expect(html).not.toContain('popoverTarget=');
+    }
     for (const title of ['main', 'overlay', 'cue']) {
       expect(html).not.toContain('静音轨道：' + title);
       expect(html).not.toContain('独奏轨道：' + title);
@@ -64,6 +71,19 @@ it.each(['base', 'preview'] as const)(
       ['voice', 'solo'],
     ]);
     expect(send).not.toHaveBeenCalled();
+
+    const voiceGain = buttons.mock.calls.find(
+      ([p]) => p['aria-label'] === '轨道增益：旁白（-6dB）',
+    )?.[0];
+    expect(Boolean(voiceGain?.disabled)).toBe(status === 'preview');
+    if (status === 'base' && voiceGain?.onDoubleClick) {
+      Reflect.apply(voiceGain.onDoubleClick, undefined, []);
+      expect(send).toHaveBeenCalledExactlyOnceWith({
+        type: 'command',
+        command: { type: 'set_track_audio', trackId: 'voice', gainDb: 0 },
+      });
+    }
+
     const mixed = auditionTracks(tracks, audition);
     expect(mixed.find((t) => t.id === 'audio')).toMatchObject({
       solo: true,

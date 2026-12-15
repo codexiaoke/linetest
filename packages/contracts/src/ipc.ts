@@ -702,17 +702,29 @@ export const AssetBinarySchema = z.strictObject({
   bytes: z.instanceof(Uint8Array),
 });
 
-// 只允许工作台现有的审校操作。试听 M/S 不写作品；素材授权另由宿主核对原始登记。
-const reviewCommands = new Set<WorkCommand['type']>([
+// 工作台允许审校与时间轴高频微调命令；变量/精华版/画幅/主题/原语改写与新自定义画面仍须经导演修改卡审阅。
+const workbenchDirectCommands = new Set<WorkCommand['type']>([
   'lock_clip',
   'unlock_clip',
   'switch_take',
   'add_annotation',
   'update_annotation',
   'update_asset',
+  'move_clip',
+  'trim_clip',
+  'split_clip',
+  'remove_clip',
+  'add_clip',
+  'set_anchor',
+  'add_track',
+  'remove_track',
+  'set_track_audio',
+  'add_transition',
+  'update_transition',
+  'remove_transition',
 ]);
 const reviewCommandSchema = WorkCommandSchema.refine(
-  (c) => reviewCommands.has(c.type),
+  (c) => workbenchDirectCommands.has(c.type),
   '此编辑须通过导演修改卡审阅',
 );
 

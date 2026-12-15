@@ -17,7 +17,7 @@ const INITIAL: EditorPosition = {
   frame: 0,
   prompterOpen: false,
   resourcesCollapsed: true,
-  timelineExpanded: false,
+  timelineExpanded: true,
 };
 export function workKey(view: WorkbenchSnapshot['view'] | undefined) {
   return view && view.status !== 'empty'

@@ -233,7 +233,7 @@ export function WorkbenchPage({
   }
   const tick = frameTick(frame, view.work.fps);
   const resourcesCollapsed = position.resourcesCollapsed ?? true;
-  const timelineExpanded = position.timelineExpanded ?? false;
+  const timelineExpanded = position.timelineExpanded ?? true;
   const isEmptyStudio =
     frameCount === 0 &&
     snapshot.session.messages.length === 0 &&

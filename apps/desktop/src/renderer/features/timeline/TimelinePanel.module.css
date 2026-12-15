@@ -117,6 +117,17 @@
 .actions::-webkit-scrollbar {
   display: none;
 }
+.versionControl {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.versionControl select {
+  height: 24px;
+  padding-inline: 6px 20px;
+  font-size: 11px;
+}
 .versionLabel {
   font-size: 11px;
   color: var(--ui-muted);
@@ -184,7 +195,7 @@
   z-index: 4;
   background: var(--ui-panel);
   border-right: 1px solid var(--ui-line);
-  flex: 0 0 5.4rem;
+  flex: 0 0 7.25rem;
 }
 .labelHead {
   display: flex;
@@ -197,6 +208,31 @@
 .labelHead small {
   color: var(--ui-muted);
   font-size: 11px;
+}
+.topDropSpacer,
+.topDropZone {
+  height: 5px;
+}
+.topDropZone,
+.bottomDropZone {
+  position: relative;
+}
+.bottomDropZone {
+  flex: 1;
+  min-height: 20px;
+}
+.removeTrackBtn[data-size] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--ui-muted);
+  opacity: 0;
+}
+.trackHeader:is(:hover, :focus-within) .removeTrackBtn[data-size] {
+  opacity: 1;
+}
+.removeTrackBtn:hover:enabled {
+  color: var(--ui-danger);
 }
 .ruler {
   height: 1.65rem;
@@ -261,16 +297,44 @@
   border-color: var(--ui-accent-border);
   background: var(--ui-tint);
 }
+.trackMixer > .trackGain[data-size] {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: flex-end;
+  padding-inline: 3px;
+}
+.trackMixer > .trackGain[data-adjusted='true'] {
+  color: var(--ui-accent);
+}
+.trackGainPopover {
+  inset: auto;
+  position-area: top span-right;
+  position-try-fallbacks: flip-block;
+  margin: 0 0 4px;
+  width: 8.5rem;
+  padding: 6px 8px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-panel);
+  color: var(--ui-text);
+  box-shadow: var(--ui-hud-shadow);
+}
+.trackGainReadout {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font: 11px/1.5 var(--ui-mono);
+}
 .trackMixer small {
   color: var(--ui-muted);
   font-size: 10px;
   white-space: nowrap;
 }
 .labels:has(.trackMixer small) {
-  flex-basis: 6.25rem;
+  flex-basis: 8.5rem;
 }
 .labels:has(.trackMixer small + small) {
-  flex-basis: 9rem;
+  flex-basis: 10.5rem;
 }
 .trackHeader[data-kind='main'],
 .lane[data-kind='main'] {
@@ -362,8 +426,10 @@
   align-items: center;
   gap: 4px;
   height: 20px;
+  min-height: 0;
   padding: 0 7px 0 5px;
   border-radius: 999px;
+  font-family: inherit;
   font-size: 10px;
   font-weight: 600;
   line-height: 1;
@@ -455,7 +521,7 @@
 .contextMenu {
   position: fixed;
   z-index: 40;
-  min-width: 184px;
+  min-width: 196px;
   padding: 5px;
   border: 1px solid var(--ui-border);
   border-radius: var(--ui-radius-card);
@@ -463,12 +529,22 @@
   box-shadow: var(--ui-shadow);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
+}
+.contextDivider {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--ui-line);
 }
 .contextItem {
   width: 100%;
   justify-content: space-between;
+  gap: 12px;
   padding: 0 8px;
   height: 28px;
   font-size: 12px;
+}
+.contextItem kbd {
+  color: var(--ui-muted);
+  font: 10.5px/1 var(--ui-mono);
 }

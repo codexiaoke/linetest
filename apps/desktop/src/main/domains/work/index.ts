@@ -29,6 +29,10 @@ export {
 export { courseEpisodeDirectory } from './storage/course-repository.js';
 export { CourseService } from './storage/course-service.js';
 export { COVER_IMAGE_EXTENSIONS, ProjectCoverService } from './storage/project-cover.js';
+export {
+  AgentTranscriptRecordSchema,
+  type AgentTranscriptRecord,
+} from './storage/transcript-storage.js';
 export { SessionLog, type ToolCallPatch } from './storage/session-log.js';
 export {
   isDraftNarrationAsset,

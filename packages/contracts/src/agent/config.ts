@@ -1,4 +1,10 @@
 import { z } from 'zod';
+import {
+  BuiltinDirectorConfigSchema,
+  BuiltinDirectorRoutingSchema,
+  BuiltinProviderAccountSchema,
+  WebResearchConfigSchema,
+} from './builtin-config.js';
 import { SessionConfigItemSchema } from './acp.js';
 import { IdSchema } from '../shared/fields.js';
 import {
@@ -7,6 +13,8 @@ import {
 } from '../media/recognition.js';
 import { SpeechProfileSchema } from '../media/speech.js';
 import { AspectRatioSchema, RationalFpsSchema } from '../shared/time.js';
+
+export * from './builtin-config.js';
 
 /** 全局外观偏好，系统选项由主进程解析为当前实际主题。 */
 export const UiThemeSchema = z.enum(['dark', 'light', 'system']);
@@ -81,54 +89,6 @@ export const BuiltinProviderCatalogSchema = z.strictObject({
 });
 /** 设置页可读取的目录版本与模型能力。 */
 export type BuiltinProviderCatalog = z.infer<typeof BuiltinProviderCatalogSchema>;
-
-/** 仅接受无凭据、查询串和片段的接口根地址；本地服务可使用明文 HTTP。 */
-const modelEndpoint = z
-  .string()
-  .trim()
-  .refine((value) => {
-    const url = URL.parse(value);
-    return (
-      url &&
-      !url.username &&
-      !url.password &&
-      !url.search &&
-      !url.hash &&
-      !/[\s\\$]/u.test(value) &&
-      (url.protocol === 'https:' ||
-        (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))
-    );
-  }, '请输入有效的 HTTPS 接口地址，本机服务可使用 HTTP');
-
-/** 保存与连接测试使用同一配置约束；自定义地址必填，目录成员由宿主核验。 */
-const builtinDirectorFields = z.strictObject({
-  provider: z.string().trim().min(1).max(128),
-  supportsImages: z.boolean().optional(),
-  model: z.string().trim().min(1).max(256),
-  baseUrl: modelEndpoint.optional(),
-  apiKey: z
-    .string()
-    .trim()
-    .min(1)
-    .max(8192)
-    .regex(/^[^\s\p{Cc}]+$/u)
-    .optional(),
-});
-/** 自定义厂商须提供根地址；原生厂商的接口与图片能力来自目录。 */
-export const BuiltinDirectorConfigSchema = builtinDirectorFields.refine(
-  (value) =>
-    value.provider === 'openai_compatible'
-      ? Boolean(value.baseUrl)
-      : value.baseUrl === undefined && value.supportsImages === undefined,
-  { message: '请检查所选厂商的接口地址', path: ['baseUrl'] },
-);
-/** 主进程持有的内置导演模型配置，严禁向渲染进程回传此对象。 */
-export type BuiltinDirectorConfig = z.infer<typeof BuiltinDirectorConfigSchema>;
-/** 快照只展示公开的连接参数和 Key 配置状态。 */
-export const BuiltinDirectorSummarySchema = builtinDirectorFields.omit({ apiKey: true }).extend({
-  apiKeyConfigured: z.boolean(),
-  supportsImages: z.boolean(),
-});
 
 /** 就绪的 ACP 通道实际采用的适配器来源：系统 PATH、应用私有目录托管、应用内置或 CLI 原生内置 ACP。 */
 export const AgentAdapterSourceSchema = z.enum(['system', 'managed', 'bundled', 'native']);
@@ -294,6 +254,10 @@ export const AppConfigSchema = z.strictObject({
   agentSelectionExplicit: z.boolean().optional(),
   // 旧预设持久化了接口地址。单项失效时保留其余应用偏好。
   builtinDirector: BuiltinDirectorConfigSchema.optional().catch(undefined),
+  // 各组独立容错，损坏的账号或路由不能阻断旧配置启动。
+  builtinProviders: z.array(BuiltinProviderAccountSchema).default([]).catch([]),
+  builtinRouting: BuiltinDirectorRoutingSchema.optional().catch(undefined),
+  webResearch: WebResearchConfigSchema.default({ enabled: true }).catch({ enabled: true }),
   builtinDisclosureAccepted: z.literal(true).optional(),
   /** 按通道缓存最近一次协商到的模型与思考深度配置，启动时立即可见并自动恢复上次选择。 */
   agentConfigCache: z.record(z.string(), z.array(SessionConfigItemSchema)).default({}),

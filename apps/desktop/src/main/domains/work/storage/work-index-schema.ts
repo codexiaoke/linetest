@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { lstatSync, rmSync } from 'node:fs';
 import { basename } from 'node:path';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
@@ -5,6 +6,7 @@ import { z } from 'zod';
 import {
   AssetRecordSchema,
   ChatMessageSchema,
+  SessionSummarySchema,
   TickRangeSchema,
   type ChatMessage,
   type Clip,
@@ -31,6 +33,12 @@ export const WORK_INDEX_DDL = `
   CREATE INDEX IF NOT EXISTS by_asset ON asset_refs(asset_id);
   CREATE TABLE IF NOT EXISTS messages(id TEXT PRIMARY KEY, entry TEXT NOT NULL, conversation_id TEXT);
   CREATE TABLE IF NOT EXISTS conversations(id TEXT PRIMARY KEY, title TEXT NOT NULL, updated_at TEXT NOT NULL, agent_id TEXT, acp_session_id TEXT, acp_agent_key TEXT);
+  CREATE TABLE IF NOT EXISTS agent_transcript(
+    conversation_id TEXT PRIMARY KEY,
+    pi_ai_version TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    entries TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS staged_snapshots(card_id TEXT PRIMARY KEY, entry TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS card_conditions(card_id TEXT PRIMARY KEY, entry TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS review_intent(id INTEGER PRIMARY KEY CHECK(id=1), entry TEXT NOT NULL);
@@ -288,4 +296,51 @@ export function parseSessionMeta(
     return { sessionId: parsed.sessionId, agentKey: parsed.agentKey };
   }
   return undefined;
+}
+
+/** 按旧版原始字节读取会话键，损坏时由宿主新建会话。 */
+export function readConversationSessionMeta(db: DatabaseSync, conversationId: string) {
+  // agentCacheKey 以 NUL 分隔通道、命令和参数。Node 24 读取 TEXT 会在首个 NUL 截断，
+  // 需要按 BLOB 读回完整键供宿主精确匹配。
+  const row = db
+    .prepare(
+      'SELECT acp_session_id, CAST(acp_agent_key AS BLOB) AS acp_agent_key FROM conversations WHERE id = ?',
+    )
+    .get(conversationId);
+  if (
+    row &&
+    typeof row.acp_session_id === 'string' &&
+    row.acp_session_id &&
+    row.acp_agent_key instanceof Uint8Array &&
+    row.acp_agent_key.includes(0) &&
+    isUtf8(row.acp_agent_key)
+  ) {
+    return {
+      sessionId: row.acp_session_id,
+      agentKey: Buffer.from(row.acp_agent_key).toString('utf8'),
+    };
+  }
+  return undefined;
+}
+
+/** 对话条数只统计可展示的消息，模型上下文独立存储。 */
+export function readConversationSummaries(db: DatabaseSync) {
+  const rows = db
+    .prepare(
+      `SELECT c.id, c.title, c.updated_at, c.agent_id, COUNT(m.id) AS msg_count
+         FROM conversations c
+         LEFT JOIN messages m ON m.conversation_id = c.id
+         GROUP BY c.id
+         ORDER BY c.updated_at DESC, c.rowid DESC`,
+    )
+    .all();
+  return rows.map((r) =>
+    SessionSummarySchema.parse({
+      id: String(r.id),
+      title: String(r.title),
+      updatedAt: String(r.updated_at),
+      messageCount: Number(r.msg_count ?? 0),
+      ...(typeof r.agent_id === 'string' && r.agent_id ? { agentId: r.agent_id } : {}),
+    }),
+  );
 }

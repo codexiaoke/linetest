@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import {
+  AcpSessionSchema,
   ChatMessageSchema,
   type AcpSession,
   type ChatItem,
   type ChatMessage,
+  type DirectorUsageStats,
   type ModificationCard,
   type PlanItem,
   type UserRequestCard,
@@ -11,21 +13,26 @@ import {
 import type { WorkIndexDb } from './work-index-db.js';
 import {
   DEFAULT_CONVERSATION_TITLE,
-  createToolCallItem,
-  findToolCallMatch,
-  mergeToolCallItem,
   resolveSessionCard,
-  settleTurnItems,
-  titleFromPrompt,
   type ToolCallPatch,
 } from './session-log-helpers.js';
+import {
+  SessionMessages,
+  type TurnExtra,
+  type TurnOutcome,
+  type PersistMessage,
+} from './session-messages.js';
 
 export type { ToolCallPatch };
+type ConversationStats = Pick<AcpSession, 'usage' | 'queuedSteerCount'>;
 
 /** 会话管理当前作品的多条对话线程；逐消息持久化后再广播，重开作品自动恢复最近会话。 */
 export class SessionLog {
   readonly state: AcpSession;
-  private activeTurnId: string | undefined;
+  private readonly activeTurns = new Map<string, string>();
+  private readonly promptingConversations = new Set<string>();
+  private readonly stats = new Map<string, ConversationStats>();
+  private readonly messages: SessionMessages;
 
   constructor(
     private readonly db: WorkIndexDb,
@@ -41,178 +48,127 @@ export class SessionLog {
       ...(activeId ? { activeConversationId: activeId } : {}),
       conversations,
     };
+    this.messages = new SessionMessages(db, this.state, this.activeTurns, changed);
   }
 
-  private refreshConversations() {
-    this.state.conversations = this.db.listConversations();
+  /** 同时生成时优先显示当前对话，否则保留仍在运行的后台对话标识。 */
+  private syncPrompting() {
+    const id = this.state.activeConversationId;
+    this.state.prompting = !!id && this.promptingConversations.has(id);
+    const running = this.state.prompting ? id : this.promptingConversations.values().next().value;
+    if (running) this.state.runningConversationId = running;
+    else delete this.state.runningConversationId;
   }
 
-  private ensureConversation(titleHint?: string): string {
-    if (this.state.activeConversationId) return this.state.activeConversationId;
+  private activate(id: string | undefined, conversations = this.db.listConversations()) {
+    const messages = id ? this.db.messages(id) : [];
+    const stats = id ? this.stats.get(id) : undefined;
+    this.state.usage = stats?.usage;
+    this.state.queuedSteerCount = stats?.queuedSteerCount;
+    if (id) this.state.activeConversationId = id;
+    else delete this.state.activeConversationId;
+    this.state.messages = messages;
+    this.state.conversations = conversations;
+    this.syncPrompting();
+  }
+
+  private newConversation(prompting = false) {
     const id = randomUUID();
-    const now = new Date().toISOString();
-    const title = titleHint ? titleFromPrompt(titleHint) : DEFAULT_CONVERSATION_TITLE;
-    this.db.createConversation(id, title, now);
-    this.state.activeConversationId = id;
-    this.refreshConversations();
+    this.db.createConversation(id, DEFAULT_CONVERSATION_TITLE, new Date().toISOString());
+    if (prompting) this.promptingConversations.add(id);
+    this.activate(id);
     return id;
   }
 
-  /** 保留历史对话，新建一条空白对话并切换为当前活跃会话。 */
+  private ensureConversation() {
+    // 旧 ACP 入口先握手再创建首条消息，握手失败时不提前插入空对话。
+    return this.state.activeConversationId ?? this.newConversation(this.state.prompting);
+  }
+
+  /** 新建空白对话只切换视图，原对话的回合继续有效。 */
   createConversation(): string {
-    this.activeTurnId = undefined;
-    const id = randomUUID();
-    const now = new Date().toISOString();
-    this.db.createConversation(id, DEFAULT_CONVERSATION_TITLE, now);
-    this.state.activeConversationId = id;
-    this.state.messages = [];
-    this.refreshConversations();
+    const id = this.newConversation();
     this.changed();
     return id;
   }
 
-  /** 切换到指定历史对话，加载其消息流并更新当前活跃指针。 */
+  /** 切回时从 SQLite 加载后台写入的消息，保留其他对话的回合。 */
   selectConversation(conversationId: string) {
-    const exists = this.db.listConversations().some((c) => c.id === conversationId);
-    if (!exists) throw new Error('会话不存在');
+    const conversations = this.db.listConversations();
+    if (!conversations.some((c) => c.id === conversationId)) throw new Error('会话不存在');
     if (this.state.activeConversationId === conversationId) return;
-    this.activeTurnId = undefined;
-    this.state.activeConversationId = conversationId;
-    this.state.messages = this.db.messages(conversationId);
-    this.refreshConversations();
+    this.activate(conversationId, conversations);
     this.changed();
   }
 
-  /** 删除指定历史对话；若删的是当前会话则自动切到最近一条，无剩余则回到空态。 */
+  private clearConversationState(id: string) {
+    this.stats.delete(id);
+    this.activeTurns.delete(id);
+    this.promptingConversations.delete(id);
+  }
+
+  /** 删除当前会话后切到最近一条，删除后台会话不重载前台消息。 */
   deleteConversation(conversationId: string) {
     this.db.deleteConversation(conversationId);
-    const remaining = this.db.listConversations();
-    this.state.conversations = remaining;
-    if (this.state.activeConversationId === conversationId) {
-      this.activeTurnId = undefined;
-      const next = remaining[0];
-      if (next) {
-        this.state.activeConversationId = next.id;
-        this.state.messages = this.db.messages(next.id);
-      } else {
-        delete this.state.activeConversationId;
-        this.state.messages = [];
-      }
-    }
+    this.clearConversationState(conversationId);
+    this.state.conversations = this.db.listConversations();
+    if (this.state.activeConversationId === conversationId)
+      this.activate(this.state.conversations[0]?.id, this.state.conversations);
+    else this.syncPrompting();
     this.changed();
   }
 
-  /** 开启新一轮对话：持久化用户消息、自动命名新对话并记录本轮 `turnId` 与起始时间戳。 */
-  startTurn(
+  startTurn(text: string, references?: ChatMessage['references'], extra?: TurnExtra): string {
+    return this.beginConversationTurn(this.ensureConversation(), text, references, extra);
+  }
+
+  /** 回合 ID 归属于发起对话，此后写入无需依赖当前视图。 */
+  beginConversationTurn(
+    conversationId: string,
     text: string,
     references?: ChatMessage['references'],
-    extra?: {
-      skills?: ChatMessage['skills'];
-      attachments?: ChatMessage['attachments'];
-    },
+    extra?: TurnExtra,
   ): string {
-    const turnId = randomUUID();
-    const now = new Date().toISOString();
-    const convId = this.ensureConversation(text);
-    const current = this.state.conversations.find((c) => c.id === convId);
-    this.db.updateConversation(convId, {
-      ...(current && current.title === DEFAULT_CONVERSATION_TITLE
-        ? { title: titleFromPrompt(text) }
-        : {}),
-      updatedAt: now,
-    });
-    this.activeTurnId = turnId;
-    const message = ChatMessageSchema.parse({
-      id: randomUUID(),
-      role: 'user',
-      ...(references?.length ? { references } : {}),
-      ...(extra?.skills?.length ? { skills: extra.skills } : {}),
-      ...(extra?.attachments?.length ? { attachments: extra.attachments } : {}),
-      items: [{ kind: 'text', text, createdAt: now }],
-      createdAt: now,
-      turnId,
-    });
-    this.db.saveMessage(message, convId);
-    this.state.messages.push(message);
-    this.refreshConversations();
-    this.changed();
-    return turnId;
+    return this.messages.begin(conversationId, text, references, extra);
   }
 
-  /** 结束当前对话回合：固化完成时刻与回合终态，供时间线展示“工作了 X 秒”。 */
-  finishTurn(status: 'completed' | 'interrupted' | 'failed') {
-    const turnId = this.activeTurnId;
-    this.activeTurnId = undefined;
-    if (!turnId) return;
-    const now = new Date().toISOString();
-    const msg =
-      this.state.messages.findLast(
-        (message) => message.role === 'agent' && message.turnId === turnId,
-      ) ??
-      // 首个回复前失败或停止时，将终态保留在本轮用户消息。
-      (status !== 'completed'
-        ? this.state.messages.findLast(
-            (message) => message.role === 'user' && message.turnId === turnId,
-          )
-        : undefined);
-    if (!msg) return;
-    const { items, changed } = settleTurnItems(msg.items, status, now);
-    if (msg.completedAt === undefined || msg.status !== status || changed)
-      this.replace({ ...msg, items, completedAt: now, status });
+  finishTurn(status: TurnOutcome) {
+    const id = this.state.activeConversationId;
+    if (id) this.finishConversationTurn(id, status);
   }
 
-  add(
+  /** 仅结算指定对话的活动回合，无回合时忽略迟到的结束通知。 */
+  finishConversationTurn(conversationId: string, status: TurnOutcome) {
+    this.messages.finish(conversationId, status);
+  }
+
+  add(role: ChatMessage['role'], item: ChatItem, persist?: PersistMessage) {
+    return this.addToConversation(this.ensureConversation(), role, item, persist);
+  }
+
+  /** 持久化回调也收到目标对话 ID，方便外层事务同时提交关联记录。 */
+  addToConversation(
+    conversationId: string,
     role: ChatMessage['role'],
     item: ChatItem,
-    persist?: (message: ChatMessage, conversationId: string) => void,
+    persist?: PersistMessage,
   ) {
-    const now = new Date().toISOString();
-    const convId = this.ensureConversation();
-    const stampedItem =
-      item.kind === 'text' || item.kind === 'thought'
-        ? { ...item, createdAt: item.createdAt ?? now }
-        : item;
-    const turnId = role === 'agent' ? this.activeTurnId : undefined;
-    const message = ChatMessageSchema.parse({
-      id: randomUUID(),
-      role,
-      items: [stampedItem],
-      createdAt: now,
-      ...(turnId ? { turnId, status: 'running' as const } : {}),
-    });
-    if (persist) persist(message, convId);
-    else this.db.saveMessage(message, convId);
-    this.db.updateConversation(convId, { updatedAt: now });
-    this.state.messages.push(message);
-    this.refreshConversations();
-    this.changed();
-    return message.id;
+    return this.messages.add(conversationId, role, item, persist);
   }
 
   replace(message: ChatMessage) {
-    const i = this.state.messages.findIndex((m) => m.id === message.id);
-    if (i < 0) throw new Error('消息不存在');
-    const parsed = ChatMessageSchema.parse(message);
-    this.db.saveMessage(parsed, this.state.activeConversationId);
-    this.state.messages[i] = parsed;
-    this.changed();
+    const id = this.state.activeConversationId;
+    if (!id) throw new Error('消息不存在');
+    this.messages.replace(id, message);
   }
 
-  private currentAgentMessage(): ChatMessage | undefined {
-    const last = this.state.messages.at(-1);
-    if (!last || last.role !== 'agent') return undefined;
-    // 绝不向已终结的历史回合尾追加流式碎片，彻底隔绝跨回合/空闲横幅污染。
-    if (last.status === 'completed' || last.status === 'interrupted' || last.status === 'failed')
-      return undefined;
-    if (this.activeTurnId && last.turnId !== this.activeTurnId) return undefined;
-    return last;
-  }
-
-  /** 请求卡不挂起调用，直接追加到本轮消息，保留先前已收到的文本和工具活动。 */
   appendUserRequest(card: UserRequestCard) {
-    const last = this.currentAgentMessage();
-    if (last) this.replace({ ...last, items: [...last.items, card] });
-    else this.add('agent', card);
+    this.appendConversationUserRequest(this.ensureConversation(), card);
+  }
+
+  /** 请求卡只追加到发起对话，其他对话不展示或答复这张卡。 */
+  appendConversationUserRequest(conversationId: string, card: UserRequestCard) {
+    this.messages.appendUserRequest(conversationId, card);
   }
 
   /** 仅允许处理当前作品、当前对话中的请求，异步选择完成后也须重新定位最新消息。 */
@@ -227,62 +183,35 @@ export class SessionLog {
   }
 
   chunk(kind: 'text' | 'thought', text: string, redact?: (value: string) => string) {
-    if (!text) return;
-    const now = new Date().toISOString();
-    const last = this.currentAgentMessage();
-    const tail = last?.items.at(-1);
-    // 合并后再脱敏，覆盖厂商将凭据拆成多个流式片段回显的情况。
-    const joined = (tail?.kind === kind ? tail.text : '') + text;
-    const safeText = redact ? redact(joined) : joined;
-    if (last && tail?.kind === kind) {
-      this.replace({
-        ...last,
-        items: [
-          ...last.items.slice(0, -1),
-          { kind, text: safeText, createdAt: tail.createdAt ?? now },
-        ],
-      });
-      return;
-    }
-    if (last && this.activeTurnId && last.turnId === this.activeTurnId) {
-      this.replace({ ...last, items: [...last.items, { kind, text: safeText, createdAt: now }] });
-      return;
-    }
-    this.add('agent', { kind, text: safeText, createdAt: now });
+    if (text) this.appendChunk(this.ensureConversation(), kind, text, redact);
   }
 
-  /** 原地创建或合并同 `toolCallId` 的工具调用状态，保留调用先后顺序。 */
+  /** 只合并同一对话的相邻片段，合并后再执行脱敏。 */
+  appendChunk(
+    conversationId: string,
+    kind: 'text' | 'thought',
+    text: string,
+    redact?: (value: string) => string,
+  ) {
+    this.messages.chunk(conversationId, kind, text, redact);
+  }
+
   upsertToolCall(patch: ToolCallPatch) {
-    const now = new Date().toISOString();
-    const match = findToolCallMatch(this.state.messages, this.activeTurnId, patch.toolCallId);
-    if (match) {
-      const items = [...match.message.items];
-      items[match.itemIndex] = mergeToolCallItem(match.item, patch, now);
-      this.replace({ ...match.message, items });
-      return;
-    }
-    const created = createToolCallItem(patch, now);
-    const last = this.currentAgentMessage();
-    if (last && this.activeTurnId && last.turnId === this.activeTurnId)
-      this.replace({ ...last, items: [...last.items, created] });
-    else this.add('agent', created);
+    this.upsertConversationToolCall(this.ensureConversation(), patch);
   }
 
-  /** 原地更新当前回合的 ACP 任务计划条目。 */
+  /** 异步工具回包必须携带发起对话的 ID。 */
+  upsertConversationToolCall(conversationId: string, patch: ToolCallPatch) {
+    this.messages.upsertToolCall(conversationId, patch);
+  }
+
   setPlan(entries: PlanItem['entries']) {
-    const now = new Date().toISOString();
-    const nextPlan: PlanItem = { kind: 'plan', entries: [...entries], updatedAt: now };
-    const last = this.currentAgentMessage();
-    if (last && this.activeTurnId && last.turnId === this.activeTurnId) {
-      const idx = last.items.findIndex((it) => it.kind === 'plan');
-      const items =
-        idx >= 0
-          ? last.items.map((it, i) => (i === idx ? nextPlan : it))
-          : [...last.items, nextPlan];
-      this.replace({ ...last, items });
-      return;
-    }
-    this.add('agent', nextPlan);
+    this.setConversationPlan(this.ensureConversation(), entries);
+  }
+
+  /** 计划随原对话的回合更新，切换视图不会新建计划。 */
+  setConversationPlan(conversationId: string, entries: PlanItem['entries']) {
+    this.messages.setPlan(conversationId, entries);
   }
 
   /** 仅更新内存中已由外层事务落盘的消息，供原子多消息持久化在广播前同步视图。 */
@@ -334,26 +263,58 @@ export class SessionLog {
   }
 
   setPrompting(prompting: boolean) {
+    const id = this.state.activeConversationId;
+    if (id) return this.setConversationPrompting(id, prompting);
     if (this.state.prompting === prompting) return;
     this.state.prompting = prompting;
     this.changed();
   }
 
-  /** 清空当前活跃会话消息（保留其他历史会话）。 */
+  /** 握手与生成可能先后发生，独立于消息回合维护运行状态。 */
+  setConversationPrompting(conversationId: string, prompting: boolean) {
+    if (this.promptingConversations.has(conversationId) === prompting) return;
+    if (!this.state.conversations.some((c) => c.id === conversationId))
+      throw new Error('会话不存在');
+    if (prompting) this.promptingConversations.add(conversationId);
+    else this.promptingConversations.delete(conversationId);
+    this.syncPrompting();
+    this.changed();
+  }
+
+  private updateStats(id: string | undefined, patch: ConversationStats) {
+    if (id !== undefined) {
+      if (!this.state.conversations.some((c) => c.id === id)) throw new Error('会话不存在');
+      this.stats.set(id, { ...this.stats.get(id), ...patch });
+    }
+    if (id !== this.state.activeConversationId) return;
+    Object.assign(this.state, patch);
+    this.changed();
+  }
+
+  /** 用量只保存在会话内存中，后台上报时传入发起对话的 ID。 */
+  setUsage(usage: DirectorUsageStats | undefined, id = this.state.activeConversationId) {
+    this.updateStats(id, { usage: AcpSessionSchema.shape.usage.parse(usage) });
+  }
+
+  /** 仅展示目标对话等待发送的补充指令数量，正文不进入快照。 */
+  setQueuedSteerCount(count: number, id = this.state.activeConversationId) {
+    this.updateStats(id, {
+      queuedSteerCount: AcpSessionSchema.shape.queuedSteerCount.parse(count),
+    });
+  }
+
+  /** 清空当前对话不影响其他对话的生成状态。 */
   clearMessages() {
-    this.activeTurnId = undefined;
-    const convId = this.state.activeConversationId;
-    if (convId) {
-      this.db.clearMessages(convId);
-      this.db.updateConversation(convId, {
+    const id = this.state.activeConversationId;
+    this.db.clearMessages(id);
+    if (id) {
+      this.clearConversationState(id);
+      this.db.updateConversation(id, {
         title: DEFAULT_CONVERSATION_TITLE,
         updatedAt: new Date().toISOString(),
       });
-    } else {
-      this.db.clearMessages();
     }
-    this.state.messages = [];
-    this.refreshConversations();
+    this.activate(id);
     this.changed();
   }
 
@@ -370,7 +331,7 @@ export class SessionLog {
         agentKey,
         ...(agentId ? { agentId } : {}),
       });
-      this.refreshConversations();
+      this.state.conversations = this.db.listConversations();
     }
     this.db.saveSessionMeta({ sessionId, agentKey });
   }

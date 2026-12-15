@@ -3,7 +3,10 @@ import { AcpSessionSchema, SessionConfigItemSchema } from '../agent/acp.js';
 import {
   AgentChannelAvailabilitySchema,
   AgentPermissionModeSchema,
+  BuiltinDirectorRoutingSchema,
   BuiltinDirectorSummarySchema,
+  BuiltinProviderSummarySchema,
+  WebResearchConfigSchema,
   DEFAULT_DESKTOP_PREFS,
   DesktopPrefsSchema,
   PreferredAgentSchema,
@@ -32,6 +35,20 @@ import {
   VideoProxyStateSchema,
   WorkSnapshotEntrySchema,
 } from './proxy-and-jobs.js';
+
+/** 跨作品仅公开进度和待处理数量，后台对话内容与账号凭据不进入摘要。 */
+export const BackgroundWorkSummarySchema = z.strictObject({
+  workDirectory: IdSchema,
+  workId: IdSchema,
+  title: IdSchema,
+  status: z.enum(['running', 'waiting_user', 'completed', 'failed']),
+  stageLabel: z.string().optional(),
+  pendingCardCount: z.int().nonnegative(),
+  exportProgress: z.number().min(0).max(1).optional(),
+  updatedAt: z.string(),
+});
+/** 供作品切换界面展示的后台运行摘要。 */
+export type BackgroundWorkSummary = z.infer<typeof BackgroundWorkSummarySchema>;
 
 /** 空工作台、正式作品与待审投影互斥；解析后的时间轴始终对应当前展示的作品。 */
 export const WorkbenchSnapshotSchema = z
@@ -86,6 +103,10 @@ export const WorkbenchSnapshotSchema = z
     session: AcpSessionSchema,
     preferredAgent: PreferredAgentSchema.nullable().default(null),
     builtinDirector: BuiltinDirectorSummarySchema.optional(),
+    builtinProviders: z.array(BuiltinProviderSummarySchema).default([]),
+    builtinRouting: BuiltinDirectorRoutingSchema.optional(),
+    webResearch: WebResearchConfigSchema.default({ enabled: true }),
+    backgroundWorks: z.array(BackgroundWorkSummarySchema).default([]),
     builtinDisclosureAccepted: z.literal(true).optional(),
     agentPermissionMode: AgentPermissionModeSchema.default('approval_required'),
     detectedAgents: z.array(PreferredAgentSchema).default([]),

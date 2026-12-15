@@ -45,6 +45,8 @@ import {
   type SfxPresetId,
 } from './shared.js';
 
+export { BuiltinDirectorToolSchemas, type BuiltinDirectorToolName } from './builtin.js';
+
 export {
   AssetInventory,
   AutoEditBranches,

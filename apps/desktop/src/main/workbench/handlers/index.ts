@@ -12,8 +12,14 @@ import {
 } from './speech-handlers.js';
 import { workLifecycleHandlers, workRequestHandlers } from './work-handlers.js';
 
+/** 内置导演运行时接入前明确拒绝请求，避免设置未写入却向调用方报告成功。 */
+function unavailableBuiltinAction(): never {
+  throw new Error('该内置导演能力尚未接通');
+}
+
 /** 自行决定是否入队或无需等待当前作品生命周期的顶层请求。 */
 const LIFECYCLE_HANDLERS = {
+  cancel_background_work: unavailableBuiltinAction,
   ...workLifecycleHandlers,
   ...courseLifecycleHandlers,
   ...mediaLifecycleHandlers,
@@ -24,6 +30,12 @@ const LIFECYCLE_HANDLERS = {
 
 /** 不依赖打开作品、在生命周期队列空闲后直接执行的应用级请求。 */
 const APP_HANDLERS = {
+  save_builtin_provider: unavailableBuiltinAction,
+  delete_builtin_provider: unavailableBuiltinAction,
+  test_builtin_provider: unavailableBuiltinAction,
+  fetch_builtin_provider_models: unavailableBuiltinAction,
+  save_builtin_routing: unavailableBuiltinAction,
+  save_web_research_config: unavailableBuiltinAction,
   ...settingsAppHandlers,
   ...speechAppHandlers,
   ...courseAppHandlers,
@@ -32,6 +44,8 @@ const APP_HANDLERS = {
 
 /** 作用于当前打开作品的请求；作品需重新打开时一律拒绝（取消拍摄除外）。 */
 const WORK_HANDLERS = {
+  steer_prompt: unavailableBuiltinAction,
+  compact_session: unavailableBuiltinAction,
   ...workRequestHandlers,
   ...mediaWorkHandlers,
   ...speechWorkHandlers,

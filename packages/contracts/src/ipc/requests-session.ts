@@ -10,6 +10,9 @@ import {
 import {
   AgentPermissionModeSchema,
   BuiltinDirectorConfigSchema,
+  BuiltinDirectorRoutingSchema,
+  BuiltinProviderAccountSchema,
+  WebResearchConfigSchema,
   DesktopPrefsSchema,
   PreferredAgentSchema,
   SafeExternalUrlSchema,
@@ -56,6 +59,12 @@ const voiceNoteScope = {
   ...voiceScope,
   previewId: IdSchema.optional(),
   direct: z.literal(true).optional(),
+};
+
+// 保存、探测和拉取模型列表均允许复用主进程已有密钥，渲染层无需取回明文。
+const providerRequest = {
+  provider: BuiltinProviderAccountSchema,
+  preserveSecret: z.boolean().optional(),
 };
 
 const SESSION_AND_SETTINGS_REQUESTS = [
@@ -136,6 +145,9 @@ const SESSION_AND_SETTINGS_REQUESTS = [
   }),
   z.strictObject({ type: z.literal('remove_authorized_folder'), folderId: IdSchema }),
   z.strictObject({ type: z.literal('cancel_prompt') }),
+  z.strictObject({ type: z.literal('steer_prompt'), text: z.string().min(1) }),
+  z.strictObject({ type: z.literal('compact_session') }),
+  z.strictObject({ type: z.literal('cancel_background_work'), workDirectory: IdSchema }),
   z.strictObject({ type: z.literal('reset_session'), clearHistory: z.boolean().default(true) }),
   z.strictObject({ type: z.literal('create_conversation') }),
   z.strictObject({ type: z.literal('select_conversation'), conversationId: IdSchema }),
@@ -197,6 +209,19 @@ const SESSION_AND_SETTINGS_REQUESTS = [
   z.strictObject({ type: z.literal('reload_director_skills') }),
   z.strictObject({ type: z.literal('save_builtin_director'), config: BuiltinDirectorConfigSchema }),
   z.strictObject({ type: z.literal('test_builtin_director'), config: BuiltinDirectorConfigSchema }),
+  z.strictObject({ type: z.literal('save_builtin_provider'), ...providerRequest }),
+  z.strictObject({ type: z.literal('delete_builtin_provider'), providerId: IdSchema }),
+  z.strictObject({
+    type: z.literal('test_builtin_provider'),
+    ...providerRequest,
+    modelId: IdSchema.optional(),
+  }),
+  z.strictObject({ type: z.literal('fetch_builtin_provider_models'), ...providerRequest }),
+  z.strictObject({
+    type: z.literal('save_builtin_routing'),
+    routing: BuiltinDirectorRoutingSchema,
+  }),
+  z.strictObject({ type: z.literal('save_web_research_config'), config: WebResearchConfigSchema }),
   z.strictObject({ type: z.literal('accept_builtin_disclosure') }),
   z.strictObject({ type: z.literal('reveal_builtin_notices') }),
   z.strictObject({ type: z.literal('open_skills_directory') }),
@@ -227,6 +252,11 @@ export type DesktopRequest =
           | 'configure_plugin'
           | 'save_speech_profile'
           | 'save_speech_recognition'
+          | 'save_builtin_provider'
+          | 'test_builtin_provider'
+          | 'fetch_builtin_provider_models'
+          | 'save_builtin_routing'
+          | 'save_web_research_config'
           | 'set_desktop_prefs';
       }
     >;

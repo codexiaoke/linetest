@@ -1,4 +1,3 @@
-import { isUtf8 } from 'node:buffer';
 import { lstatSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -6,7 +5,6 @@ import {
   JobRecordSchema,
   ProvenanceQuery,
   ProvenanceSpecSchema,
-  SessionSummarySchema,
   type ChatMessage,
   type JobRecord,
   type ModificationCard,
@@ -29,10 +27,17 @@ import {
   indexClipRecords,
   migrateOrphanMessages,
   parseSessionMeta,
+  readConversationSessionMeta,
+  readConversationSummaries,
   releasePendingCardFiles,
   type CardConditions,
   type VideoVoice,
 } from './work-index-schema.js';
+import {
+  AgentTranscriptRecordSchema,
+  readAgentTranscript,
+  type AgentTranscriptRecord,
+} from './transcript-storage.js';
 
 export {
   audioPackageDraftId,
@@ -146,12 +151,20 @@ export class WorkIndexDb {
       .map((r) => String(r.clip_id));
   }
   messages(conversationId?: string): ChatMessage[] {
-    const rows = conversationId
-      ? this.db
-          .prepare('SELECT entry FROM messages WHERE conversation_id = ? ORDER BY rowid')
-          .all(conversationId)
-      : this.db.prepare('SELECT entry FROM messages ORDER BY rowid').all();
+    const rows =
+      conversationId !== undefined
+        ? this.db
+            .prepare('SELECT entry FROM messages WHERE conversation_id = ? ORDER BY rowid')
+            .all(conversationId)
+        : this.db.prepare('SELECT entry FROM messages ORDER BY rowid').all();
     return rows.map((r) => ChatMessageSchema.parse(decodeIndexJson(r.entry)));
+  }
+  /** 后台流式追加只读取目标对话的末条消息，避免每个片段重放全部历史。 */
+  lastMessage(conversationId: string): ChatMessage | undefined {
+    const row = this.db
+      .prepare('SELECT entry FROM messages WHERE conversation_id = ? ORDER BY rowid DESC LIMIT 1')
+      .get(conversationId);
+    return row && ChatMessageSchema.parse(decodeIndexJson(row.entry));
   }
   /** 文件归属按整个作品查找，包含未打开会话及受定稿锁阻挡的卡。 */
   pendingCards(conversationId?: string) {
@@ -199,30 +212,40 @@ export class WorkIndexDb {
   }
   clearMessages(conversationId?: string) {
     const cards = this.pendingCards(conversationId);
-    if (conversationId)
-      this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(conversationId);
-    else this.db.exec('DELETE FROM messages');
+    // 消息和模型上下文同生共灭，避免清空后仍能恢复旧内容。
+    this.transaction(() => {
+      if (conversationId !== undefined) {
+        this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(conversationId);
+        this.deleteAgentTranscript(conversationId);
+      } else this.db.exec('DELETE FROM messages; DELETE FROM agent_transcript');
+    });
     this.releaseCardFiles(cards);
   }
+  /** 仅读取目标对话的可恢复上下文。 */
+  getAgentTranscript(conversationId: string) {
+    return readAgentTranscript(this.db, conversationId);
+  }
+  /** 校验和序列化在事务外完成，版本与整批条目原子替换。 */
+  saveAgentTranscript(record: AgentTranscriptRecord) {
+    const { conversationId, piAiVersion, updatedAt, entries } =
+      AgentTranscriptRecordSchema.parse(record);
+    const json = JSON.stringify(entries);
+    this.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO agent_transcript(conversation_id, pi_ai_version, updated_at, entries)
+         VALUES (?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET
+         pi_ai_version=excluded.pi_ai_version, updated_at=excluded.updated_at, entries=excluded.entries`,
+        )
+        .run(conversationId, piAiVersion, updatedAt, json);
+    });
+  }
+  /** 可与删除对话、清空消息共用外层事务。 */
+  deleteAgentTranscript(conversationId: string) {
+    this.db.prepare('DELETE FROM agent_transcript WHERE conversation_id = ?').run(conversationId);
+  }
   listConversations(): SessionSummary[] {
-    const rows = this.db
-      .prepare(
-        `SELECT c.id, c.title, c.updated_at, c.agent_id, COUNT(m.id) AS msg_count
-         FROM conversations c
-         LEFT JOIN messages m ON m.conversation_id = c.id
-         GROUP BY c.id
-         ORDER BY c.updated_at DESC, c.rowid DESC`,
-      )
-      .all();
-    return rows.map((r) =>
-      SessionSummarySchema.parse({
-        id: String(r.id),
-        title: String(r.title),
-        updatedAt: String(r.updated_at),
-        messageCount: Number(r.msg_count ?? 0),
-        ...(typeof r.agent_id === 'string' && r.agent_id ? { agentId: r.agent_id } : {}),
-      }),
-    );
+    return readConversationSummaries(this.db);
   }
   createConversation(id: string, title: string, updatedAt: string) {
     this.db
@@ -235,29 +258,17 @@ export class WorkIndexDb {
     id: string,
     patch: { title?: string; updatedAt?: string; agentId?: string | undefined },
   ) {
-    const row = this.db
-      .prepare('SELECT title, updated_at, agent_id FROM conversations WHERE id = ?')
-      .get(id);
-    if (!row) return;
-    const nextAgentId =
-      patch.agentId !== undefined
-        ? patch.agentId
-        : typeof row.agent_id === 'string'
-          ? row.agent_id
-          : null;
     this.db
-      .prepare('UPDATE conversations SET title = ?, updated_at = ?, agent_id = ? WHERE id = ?')
-      .run(
-        patch.title ?? String(row.title),
-        patch.updatedAt ?? String(row.updated_at),
-        nextAgentId,
-        id,
-      );
+      .prepare(
+        'UPDATE conversations SET title = COALESCE(?, title), updated_at = COALESCE(?, updated_at), agent_id = COALESCE(?, agent_id) WHERE id = ?',
+      )
+      .run(patch.title ?? null, patch.updatedAt ?? null, patch.agentId ?? null, id);
   }
   deleteConversation(id: string) {
     const cards = this.pendingCards(id);
     this.transaction(() => {
       this.db.prepare('DELETE FROM messages WHERE conversation_id = ?').run(id);
+      this.deleteAgentTranscript(id);
       this.db.prepare('DELETE FROM conversations WHERE id = ?').run(id);
     });
     this.releaseCardFiles(cards);
@@ -265,27 +276,7 @@ export class WorkIndexDb {
   conversationSessionMeta(
     conversationId: string,
   ): { sessionId: string; agentKey: string } | undefined {
-    // agentCacheKey 以 NUL 分隔通道、命令和参数。Node 24 读取 TEXT 会在首个 NUL 截断，
-    // 按原始字节读取旧库，保留完整键供宿主精确匹配，损坏或只剩通道名时回退新建会话。
-    const row = this.db
-      .prepare(
-        'SELECT acp_session_id, CAST(acp_agent_key AS BLOB) AS acp_agent_key FROM conversations WHERE id = ?',
-      )
-      .get(conversationId);
-    if (
-      row &&
-      typeof row.acp_session_id === 'string' &&
-      row.acp_session_id &&
-      row.acp_agent_key instanceof Uint8Array &&
-      row.acp_agent_key.includes(0) &&
-      isUtf8(row.acp_agent_key)
-    ) {
-      return {
-        sessionId: row.acp_session_id,
-        agentKey: Buffer.from(row.acp_agent_key).toString('utf8'),
-      };
-    }
-    return undefined;
+    return readConversationSessionMeta(this.db, conversationId);
   }
   saveConversationSessionMeta(
     conversationId: string,

@@ -1,0 +1,554 @@
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { build } from 'vite';
+import { onTestFinished, vi } from 'vitest';
+import type { RequestPermissionRequest, SessionUpdate } from '@agentclientprotocol/sdk';
+import { agentCacheKey, VideoToolSchemas, type WorkbenchSnapshot } from '@linetest/contracts';
+import { AppConfigStore } from '../../infra/config/config-store.js';
+import { AgentCacheStore } from '../acp/agent-cache-store.js';
+import { WorkbenchHostController } from '../../workbench/workbench-controller.js';
+
+// 常规适配器接受 session/new 的清单；合成 Pi 只从私有 cwd 加载 MCP，并实际执行包装器。
+export const syntheticAgentScript = String.raw`
+import { spawn, execFileSync } from 'node:child_process';
+import { writeFileSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { Readable, Writable } from 'node:stream';
+import { createInterface } from 'node:readline';
+import { agent, ndJsonStream, PROTOCOL_VERSION } from 'ACP_SDK';
+let bridge,
+  request,
+  cwd,
+  count = 0;
+const sessionId = 'synthetic-session';
+const option = {
+  id: 'model',
+  name: '模型',
+  type: 'select',
+  options: [
+    { value: 'a', name: 'A' },
+    { value: 'b', name: 'B' },
+  ],
+  currentValue: 'a',
+};
+// 权限用例只握手和记录宿主回包，不启动工具桥子进程，也不实际执行命令。
+const testMode = process.argv.includes('--test-mode');
+const mode = {
+  id: 'mode', name: '模式', type: 'select',
+  options: ['read-only', 'agent', 'agent-full-access'].map(value => ({ value, name: value })),
+  currentValue: process.argv.includes('--readonly') ? 'read-only' : 'agent',
+};
+const record = line => writeFileSync(join(cwd, 'calls.txt'), line + '\n', { flag: 'a' });
+const notifyOptions = client => client.notify('session/update', {
+  sessionId, update: { sessionUpdate: 'config_option_update', configOptions: [mode, option] },
+});
+const app = agent()
+  .onRequest('initialize', ({ params }) => {
+    if (!params.clientCapabilities?.fs?.writeTextFile) throw Error('宿主未声明文件代理');
+    return {
+      protocolVersion: PROTOCOL_VERSION,
+      agentCapabilities: { promptCapabilities: { image: !process.argv.includes('--text-only') }, loadSession: testMode },
+    };
+  })
+  .onRequest('session/new', async ({ params }) => {
+    cwd = params.cwd;
+    if (testMode) {
+      record('new');
+      return { sessionId, configOptions: process.argv.includes('--no-mode') ? [option] : [mode, option] };
+    }
+    const wrapper = process.env.PI_ACP_PI_COMMAND;
+    let spec = params.mcpServers[0];
+    let env, pi;
+    if (wrapper) {
+      const config = JSON.parse(readFileSync(join(cwd, '.pi/mcp.json'), 'utf8'));
+      spec = config.mcpServers.linetest;
+      env = spec.env;
+      const args = JSON.parse(execFileSync(wrapper, ['--mode', 'rpc'], {
+        encoding: 'utf8', shell: process.platform === 'win32',
+      }));
+      pi = { args, wrapper, mode: statSync(wrapper).mode & 0o777,
+        exposure: spec.exposure, other: config.mcpServers.other, cwd, processCwd: process.cwd(),
+        directoryMode: statSync(cwd).mode & 0o777 };
+    } else {
+      env = Object.fromEntries(spec.env.map((e) => [e.name, e.value]));
+    }
+    bridge = spawn(spec.command, spec.args, {
+      cwd,
+      env: { ...process.env, ...env },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    const pending = new Map();
+    const lines = createInterface({ input: bridge.stdout });
+    lines.on('line', (line) => {
+      const message = JSON.parse(line),
+        task = pending.get(message.id);
+      if (!task) return;
+      pending.delete(message.id);
+      if (message.error) task.reject(Error(message.error.message));
+      else task.resolve(message.result);
+    });
+    bridge.on('close', () => {
+      for (const t of pending.values()) t.reject(Error('桥接进程提前关闭'));
+      pending.clear();
+    });
+    request = (method, params) =>
+      new Promise((resolve, reject) => {
+        const id = ++count;
+        pending.set(id, { resolve, reject });
+        bridge.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+      });
+    await request('initialize', {
+      protocolVersion: '2025-11-25',
+      capabilities: {},
+      clientInfo: { name: 'synthetic', version: '1' },
+    });
+    bridge.stdin.write(
+      JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n',
+    );
+    const list = await request('tools/list', {});
+    const coreNames = ${JSON.stringify(Object.keys(VideoToolSchemas))};
+    const coreTools = list.tools.filter((t) => coreNames.includes(t.name));
+    const chars = coreTools.reduce(
+      (sum, t) => sum + t.name.length + t.description.length + JSON.stringify(t.inputSchema).length, 0,
+    );
+    if (coreTools.length !== 15 || chars > 15000) throw Error('核心工具清单超出预算：' + chars);
+    const old = await request('tools/call', { name: 'inspect_frames', arguments: {} }).catch(String);
+    if (!String(old).includes('未知工具')) throw Error('旧工具名未返回未知工具');
+    const invalid = await request('tools/call', {
+      name: 'inspect_clip', arguments: { clipId: 'a', path: 'scenes/b.ts' },
+    });
+    if (!invalid.isError || !JSON.stringify(invalid.content).includes('单独传 path'))
+      throw Error('缺少中文参数纠错');
+    if (list.tools.some((t) => !t.description)) throw Error('缺少视频工具说明');
+    if (list.tools.some((t) => t.outputSchema !== undefined))
+      throw Error('tools/list 不应展开冗长 outputSchema');
+    writeFileSync(
+      process.env.LINETEST_TEST_CONNECTION || join(cwd, 'connection.json'),
+      JSON.stringify({
+        pid: process.pid,
+        bridge: bridge.pid,
+        socket: env.LINETEST_SOCKET,
+        tools: list.tools.map((t) => t.name),
+        pi,
+      }),
+    );
+    if (process.argv.includes('--fail-session')) throw Error('合成握手失败');
+    return { sessionId, configOptions: [option] };
+  })
+  .onRequest('session/load', async ({ params, client }) => {
+    cwd = params.cwd;
+    record('load');
+    await notifyOptions(client);
+    return { configOptions: [mode, option] };
+  })
+  .onRequest('session/set_config_option', async ({ params, client }) => {
+    if (!testMode) return { configOptions: [{ ...option, currentValue: params.value }] };
+    record(params.configId + '=' + params.value);
+    if (params.configId === 'mode' && process.argv.includes('--refuse'))
+      throw Error('synthetic-secret');
+    if (params.configId === 'mode' && process.argv.includes('--slow'))
+      await new Promise(resolve => setTimeout(resolve, 100));
+    const target = params.configId === 'mode' ? mode : option;
+    target.currentValue = params.value;
+    // 真实 codex-acp 在请求回包前先发配置通知。
+    await notifyOptions(client);
+    return { configOptions: [mode, option] };
+  })
+  .onRequest('session/prompt', async ({ params, client }) => {
+    const text = params.prompt[0].text;
+    if (testMode) {
+      record('prompt:' + mode.currentValue);
+      if (text === '切模式') {
+        mode.currentValue = 'agent';
+        await notifyOptions(client);
+      }
+      if (text.startsWith('MCP ')) {
+        const { updates, toolCall, options } = JSON.parse(text.slice(4));
+        for (const update of updates) await client.notify('session/update', { sessionId, update });
+        const reply = await client.request('session/request_permission', {
+          sessionId, toolCall, options, _meta: { is_mcp_tool_approval: true },
+        });
+        record('reply:' + reply.outcome.optionId);
+      }
+      if (text.startsWith('执行 ')) {
+        const reply = await client.request('session/request_permission', {
+          sessionId,
+          toolCall: {
+            toolCallId: 'exec-' + ++count, kind: 'execute',
+            rawInput: { command: text.slice(3), cwd },
+          },
+          options: [
+            { kind: 'allow_once', name: '允许', optionId: 'allow' },
+            { kind: 'reject_once', name: '拒绝', optionId: 'deny' },
+          ],
+        });
+        record('reply:' + reply.outcome.optionId);
+      }
+      return { stopReason: 'end_turn' };
+    }
+    if (text === '纯文本抽帧') {
+      const result = await request('tools/call', {
+        name:'preview', arguments:{mode:'frames',frameIndices:[0],aspectRatio:'16:9'}
+      });
+      for (const blocks of [params.prompt, result.content]) {
+        if (blocks.some(b => b.type === 'image') || !blocks.some(b => b.text.includes('设置 → AI 导演') && b.text.includes('用文字描述界面')))
+          throw Error('纯文本通道未正确降级');
+      }
+      if (result.isError || result.structuredContent.frames[0].frameIndex !== 0) throw Error('抽帧信息丢失');
+      return {stopReason:'end_turn'};
+    }
+    if (text === '读取私有会话作品') {
+      const outline = await request('tools/call', { name: 'get_work_outline', arguments: {} });
+      if (JSON.parse(outline.content[0].text).title !== '合成工程') throw Error('未连接到当前作品');
+      return { stopReason: 'end_turn' };
+    }
+    if (text === '取消单次抽帧' || text === '停止抽帧回合') {
+      const task = request('tools/call', {
+        name: 'preview', arguments: { mode: 'frames', frameIndices: [1], aspectRatio: '16:9' },
+      });
+      const requestId = count;
+      if (text === '取消单次抽帧') {
+        // 同一连接后发的查询返回时，前一请求已分派给抽帧器。
+        await request('tools/call', { name: 'get_work_outline', arguments: {} });
+        bridge.stdin.write(JSON.stringify({
+          jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId },
+        }) + '\n');
+        const next = await request('tools/call', { name: 'get_work_outline', arguments: {} });
+        if (!next.structuredContent.title) throw Error('取消导致长连接不可用');
+        void task.catch(() => {});
+      } else {
+        await task;
+      }
+      return { stopReason: 'end_turn' };
+    }
+    if (text === '检查工具') {
+      async function call(name, args) {
+        const result = await request('tools/call', { name, arguments: args });
+        if (result.isError) throw Error(name + ' ' + JSON.stringify(result.content));
+        return result;
+      }
+      const outline = (await call('get_work_outline', {})).structuredContent;
+      const clipId = outline.tracks.find((t) => t.kind === 'main').clips[0].id;
+      const clip = (await call('inspect_clip', { clipId })).structuredContent.clip;
+      if (!clip.locks.locked) throw Error('片段定稿状态不一致');
+      const provenance = (await call('inspect_clip', { clipId, includeProvenance: true })).structuredContent;
+      if (provenance.provenance.length) throw Error('意外的出处记录');
+      const frames = await call('preview', { mode: 'frames', frameIndices: [0], aspectRatio: '16:9' });
+      if (
+        frames.content[0]?.type !== 'image' ||
+        JSON.stringify(JSON.parse(frames.content.find((b) => b.type === 'text').text)) !==
+          JSON.stringify({frames: [{frameIndex: 0, issues: []}]}) ||
+        frames.structuredContent.frames[0].frameIndex !== 0 ||
+        'image' in frames.structuredContent.frames[0]
+      )
+        throw Error('抽帧响应无效');
+      const take = { clipId, takeId: 'new', label: '备选' };
+      const proposals = [
+        [
+          'propose_scene',
+          {
+            kind: 'primitive',
+            ...take,
+            summary: '原语',
+            scene: { kind: 'primitive_scene', objects: [], actions: [] },
+          },
+        ],
+        [
+          'propose_timeline_edit',
+          {
+            summary: '音量',
+            commands: [{
+              type: 'add_effect',
+              clipId,
+              effect: {
+                kind: 'gain',
+                id: 'gain',
+                gainDb: -2,
+                range: { startTick: 0, endTick: 100 },
+              },
+            }],
+          },
+        ],
+        [
+          'propose_narration',
+          { mode: 'text', ...take, summary: '旁白', narration: { kind: 'narration', text: '测试', words: [] } },
+        ],
+      ];
+      for (const [name, args] of proposals) {
+        const result = await call(name, args);
+        if (result.structuredContent.card.status !== 'blocked_by_lock')
+          throw Error('应保留受锁阻挡的修改卡');
+      }
+      return { stopReason: 'end_turn' };
+    }
+    if (text === '挂起') {
+      await client.request('session/request_permission', {
+        sessionId,
+        toolCall: { toolCallId: 'last', kind: 'execute', title: '等待关闭' },
+        options: [{ kind: 'allow_once', name: '同意', optionId: 'yes' }],
+      });
+      return { stopReason: 'end_turn' };
+    }
+    if (
+      !params.prompt.some((b) => b.type === 'image' && b.mimeType === 'image/png') ||
+      !params.prompt.some((b) => b.type === 'text' && b.text.includes('frameIndex'))
+    )
+      throw Error('缺少多模态选区');
+    const update = async (sessionUpdate, text) =>
+      client.notify('session/update', {
+        sessionId,
+        update: { sessionUpdate, content: { type: 'text', text } },
+      });
+    await update('agent_thought_chunk', '考虑');
+    await update('agent_message_chunk', '正在');
+    await update('agent_message_chunk', '提案');
+    const result = await request('tools/call', {
+      name: 'propose_timeline_edit',
+      arguments: {
+        summary: '改竖屏',
+        commands: [{ type: 'set_aspect_ratio', aspectRatio: '9:16' }],
+      },
+    });
+    if (result.isError || result.structuredContent?.card.status !== 'pending')
+      throw Error('未生成待审卡 ' + JSON.stringify(result.content));
+    const denied = await client.request('session/request_permission', {
+      sessionId,
+      toolCall: {
+        toolCallId: 'manifest',
+        kind: 'edit',
+        locations: [{ path: join(cwd, 'linetest.json') }],
+      },
+      options: [
+        { kind: 'allow_once', name: '允许', optionId: 'allow' },
+        { kind: 'reject_once', name: '拒绝', optionId: 'deny' },
+      ],
+    });
+    if (denied.outcome.optionId !== 'deny') throw Error('清单写入未拦截');
+    await client.request('fs/write_text_file', {
+      sessionId,
+      path: join(cwd, 'scenes/.staging/one.tsx'),
+      content: 'export const frame = 1;',
+    });
+    const path = join(cwd, 'scenes/.staging/two.tsx');
+    const granted = await client.request('session/request_permission', {
+      sessionId,
+      toolCall: { toolCallId: 'native-scene', kind: 'edit', locations: [{ path }] },
+      options: [{ kind: 'allow_once', name: '允许', optionId: 'allow' }],
+    });
+    if (granted.outcome.optionId !== 'allow') throw Error('新候选未放行');
+    writeFileSync(path, 'export const frame=2;');
+    await client.notify('session/update', {
+      sessionId,
+      update: {
+        sessionUpdate: 'tool_call_update',
+        toolCallId: 'native-scene',
+        status: 'completed',
+      },
+    });
+    const choice = await client.request('session/request_permission', {
+      sessionId,
+      toolCall: { toolCallId: 'exec', kind: 'execute', title: '运行合成任务' },
+      options: [{ kind: 'allow_once', name: '允许一次', optionId: 'allow' }],
+    });
+    if (choice.outcome.optionId !== 'allow') throw Error('用户选择没有回传');
+    const answers = await client.request('elicitation/create', {
+      sessionId,
+      mode: 'form',
+      message: '选择画幅',
+      requestedSchema: {
+        type: 'object',
+        properties: { size: { type: 'string', enum: ['横', '竖'] } },
+        required: ['size'],
+      },
+    });
+    if (answers.content?.size !== '竖') throw Error('澄清回答没有回传');
+    await update('agent_message_chunk', '已收到回答');
+    return { stopReason: 'end_turn' };
+  });
+app.connect(ndJsonStream(Writable.toWeb(process.stdout), Readable.toWeb(process.stdin)));
+`;
+
+/** 独立打包当前桥入口到临时目录，直跑 Vitest 同样覆盖真实入口，无需预先生成桌面产物。 */
+export async function buildTestBridgeEntry(root: string): Promise<string> {
+  const outDir = join(root, 'bridge');
+  await build({
+    configFile: false,
+    logLevel: 'error',
+    resolve: { conditions: ['development', 'node', 'import'] },
+    build: {
+      ssr: fileURLToPath(new URL('../../../acp-bridge/index.ts', import.meta.url)),
+      outDir,
+      rolldownOptions: {
+        output: { entryFileNames: 'bridge.mjs' },
+        plugins: [
+          {
+            name: 'test-package-resolution',
+            resolveId(id) {
+              if (
+                [
+                  '@modelcontextprotocol/server',
+                  '@modelcontextprotocol/server/stdio',
+                  'zod',
+                ].includes(id)
+              ) {
+                return { id: fileURLToPath(import.meta.resolve(id)), external: true };
+              }
+            },
+          },
+        ],
+      },
+    },
+    ssr: { noExternal: true, resolve: { conditions: ['development', 'node', 'import'] } },
+  });
+  return join(outDir, 'bridge.mjs');
+}
+
+export function writeSyntheticAgent(root: string, fileName = 'agent.mjs'): string {
+  const script = join(root, fileName);
+  writeFileSync(
+    script,
+    syntheticAgentScript.replace('ACP_SDK', import.meta.resolve('@agentclientprotocol/sdk')),
+  );
+  return script;
+}
+
+export const cachedMode = {
+  kind: 'session_config' as const,
+  id: 'mode',
+  label: '模式',
+  value: 'agent-full-access',
+  options: [{ id: 'agent-full-access', label: '完全访问' }],
+};
+
+export const cachedModel = {
+  kind: 'session_config' as const,
+  id: 'model',
+  label: '模型',
+  value: 'b',
+  options: [
+    { id: 'a', label: 'A' },
+    { id: 'b', label: 'B' },
+  ],
+};
+
+export function modeFixture(id = 'codex', script = 'agent.mjs', ...flags: string[]) {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-acp-mode-')));
+  const directory = join(root, 'work');
+  const command = writeSyntheticAgent(root, script);
+  const agent = { id, command, args: ['--test-mode', ...flags] };
+  const key = agentCacheKey(agent);
+  const config = new AppConfigStore(join(root, 'config'));
+  const store = new AgentCacheStore(config.configDir);
+  config.write({ ...config.read(), preferredAgent: agent });
+  vi.stubEnv('CODEX_PATH', process.execPath);
+  const hosts: WorkbenchHostController[] = [];
+  onTestFinished(async () => {
+    for (const host of hosts) await host.close();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+    rmSync(root, { recursive: true, force: true });
+  });
+  const start = (autoConnectAgent = false) => {
+    const host = new WorkbenchHostController({
+      config,
+      autoConnectAgent,
+      probeAgent: async () => [cachedMode, cachedModel],
+    });
+    hosts.push(host);
+    return host;
+  };
+  const create = { type: 'create_work', directory, title: '权限测试' };
+  const calls = () => readFileSync(join(directory, 'calls.txt'), 'utf8').trim().split('\n');
+  return { start, create, calls, key, config, store, agent };
+}
+
+export const outlineInput = { server: 'linetest', tool: 'get_work_outline', arguments: {} };
+
+export const outlineCall = {
+  sessionUpdate: 'tool_call',
+  toolCallId: 'exec-outline',
+  title: 'linetest: get_work_outline',
+  kind: 'execute',
+  rawInput: outlineInput,
+} as const;
+
+export const mcpOptions: RequestPermissionRequest['options'] = [
+  { kind: 'allow_once', optionId: 'allow_once', name: 'Allow' },
+  { kind: 'allow_always', optionId: 'allow_session', name: 'Allow for this session' },
+  { kind: 'allow_always', optionId: 'allow_always', name: 'Always allow' },
+  { kind: 'reject_once', optionId: 'cancel', name: 'Cancel' },
+];
+
+/** codex-acp 本机命令审批的完整选项：会话级与前缀规则都标为 allow_always。 */
+export const commandOptions: RequestPermissionRequest['options'] = [
+  { kind: 'allow_once', optionId: 'allow_once', name: 'Yes, proceed' },
+  {
+    kind: 'allow_always',
+    optionId: 'allow_for_session',
+    name: "Yes, and don't ask again for this command in this session",
+  },
+  {
+    kind: 'allow_always',
+    optionId: 'accept_execpolicy_amendment',
+    name: "Yes, and don't ask again for commands that start with `touch a.txt`",
+  },
+  { kind: 'reject_always', optionId: 'apply_network_policy_amendment:0', name: 'Block host' },
+  { kind: 'reject_once', optionId: 'decline', name: 'No, continue without running it' },
+  { kind: 'reject_once', optionId: 'cancel', name: 'No, and tell Codex what to do differently' },
+];
+
+export type PermissionItem = Extract<
+  WorkbenchSnapshot['session']['messages'][number]['items'][number],
+  { kind: 'permission' }
+>;
+
+export interface McpApprovalOptions {
+  updates?: SessionUpdate[];
+  toolCallId?: string;
+  kind?: RequestPermissionRequest['toolCall']['kind'];
+  rawInput?: unknown;
+  options?: RequestPermissionRequest['options'];
+  title?: string;
+}
+
+/** 模拟 Codex 先报告工具、再用同一 ID 无标题申请权限。只要弹卡就取消，区分人工取消和宿主拒绝。 */
+export async function mcpApproval(
+  host: WorkbenchHostController,
+  calls: () => string[],
+  {
+    updates = [outlineCall],
+    toolCallId = outlineCall.toolCallId,
+    kind = 'execute',
+    rawInput,
+    options = mcpOptions,
+    title,
+  }: McpApprovalOptions = {},
+): Promise<{ card: boolean; reply: string | undefined; shown: PermissionItem | undefined }> {
+  const toolCall = { toolCallId, kind: kind ?? undefined, status: 'pending', rawInput, title };
+  const text = 'MCP ' + JSON.stringify({ updates, toolCall, options });
+  let unsubscribe: (() => void) | undefined;
+  let shown: PermissionItem | undefined;
+  const card = new Promise<string>((resolve) => {
+    unsubscribe = host.subscribe(({ session }) => {
+      for (const item of session.messages.flatMap((m) => m.items)) {
+        if (item.kind === 'permission' && item.response.status === 'pending') {
+          shown = item;
+          resolve(item.requestId);
+        }
+      }
+    });
+  });
+  try {
+    const prompt = host.dispatch({ type: 'send_prompt', text });
+    const requestId = await Promise.race([card, prompt]);
+    if (requestId) {
+      await host.dispatch({ type: 'permission_response', requestId, optionId: 'cancel' });
+    }
+    await prompt;
+    return { card: Boolean(requestId), reply: calls().at(-1), shown };
+  } finally {
+    unsubscribe?.();
+  }
+}

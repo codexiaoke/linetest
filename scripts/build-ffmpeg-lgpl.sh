@@ -149,7 +149,7 @@ for (const bin of ["ffmpeg", "ffprobe"]) {
   const out = execFileSync(`${process.argv[2]}/${bin}`, ["-version"], { encoding: "utf8" });
   verifyFfmpegLicenseBanner(out, bin);
 }
-' "${REPO_ROOT}/apps/desktop/src/main/ffmpeg-license.ts" "${VENDOR_DIR}"
+' "${REPO_ROOT}/apps/desktop/src/main/infra/media/ffmpeg-license.ts" "${VENDOR_DIR}"
 
 # 6.3 校验必需编码器、滤镜与解码器
 ENCODERS_OUT="$("${VENDOR_DIR}/ffmpeg" -hide_banner -encoders)"

@@ -1,0 +1,287 @@
+import { acceptCardRequest } from '../../__tests__/fixtures/media-fixtures.js';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { expect, it, vi } from 'vitest';
+import { VideoToolSchemas, type WorkbenchSnapshot } from '@linetest/contracts';
+import { AppConfigStore } from '../../infra/config/config-store.js';
+import { WorkbenchHostController } from '../../workbench/workbench-controller.js';
+import { buildTestBridgeEntry, writeSyntheticAgent } from './acp-test-harness.js';
+
+it('经桌面请求启动真实 ACP 和 MCP，权限与澄清可恢复，逐卡审阅后回收进程树及套接字', async () => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), 'lt-acp-')));
+  const directory = join(root, 'work');
+  const config = new AppConfigStore(join(root, 'config'));
+  let host: WorkbenchHostController | undefined;
+  try {
+    const bridgeEntry = await buildTestBridgeEntry(root);
+    const script = writeSyntheticAgent(root);
+    config.write({
+      ...config.read(),
+      preferredAgent: { id: 'synthetic', command: process.execPath, args: [script] },
+    });
+    const image = {
+      mimeType: 'image/png' as const,
+      data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aSyoAAAAASUVORK5CYII=',
+    };
+    const inspections: AbortSignal[] = [];
+    let active = new WorkbenchHostController({
+      config,
+      bridgeEntry,
+      frames: {
+        async inspect(_work, input, signal) {
+          if (input.frameIndices[0] === 1) {
+            inspections.push(signal);
+            await new Promise<void>((_, reject) =>
+              signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+            );
+          }
+          return {
+            frames: input.frameIndices.map((frameIndex) => ({ frameIndex, image, issues: [] })),
+          };
+        },
+      },
+    });
+    host = active;
+    const send = (req: unknown) => active.dispatch(req);
+    const items = () => active.getSnapshot().session.messages.flatMap((m) => m.items);
+    await send({ type: 'create_work', directory, title: '合成工程' });
+    let latest: WorkbenchSnapshot | undefined;
+    host.subscribe((s) => {
+      latest = s;
+    });
+    let finished = false;
+    const prompt = send({
+      type: 'send_prompt',
+      text: '合成提案',
+      selection: {
+        frameIndex: 0,
+        aspectRatio: '16:9',
+        image,
+      },
+    }).then(() => {
+      finished = true;
+    });
+    // RPC 出错时立刻报告实际原因，避免被等卡超时掩盖。
+    await Promise.race([
+      prompt,
+      vi.waitFor(() => expect(items().some((i) => i.kind === 'permission')).toBe(true), {
+        timeout: 20000,
+      }),
+    ]);
+    const permission = items().find((i) => i.kind === 'permission');
+    if (permission?.kind !== 'permission') throw Error('缺少权限卡');
+    expect(finished).toBe(false);
+    expect(items()).toContainEqual(expect.objectContaining({ kind: 'text', text: '正在提案' }));
+    expect(items()).toContainEqual(expect.objectContaining({ kind: 'thought', text: '考虑' }));
+    expect(Object.isFrozen(latest?.session.messages)).toBe(true);
+    const connection = JSON.parse(readFileSync(join(directory, 'connection.json'), 'utf8')) as {
+      pid: number;
+      bridge: number;
+      socket: string;
+      tools: string[];
+    };
+    expect(connection.tools).toHaveLength(Object.keys(VideoToolSchemas).length);
+    await expect(
+      send({ type: 'permission_response', requestId: permission.requestId, optionId: 'invalid' }),
+    ).rejects.toThrow();
+    await send({ type: 'permission_response', requestId: permission.requestId, optionId: 'allow' });
+    await Promise.race([
+      prompt,
+      vi.waitFor(() => expect(items().some((i) => i.kind === 'clarification')).toBe(true)),
+    ]);
+    const form = items().find((i) => i.kind === 'clarification');
+    if (!form || form.kind !== 'clarification') throw Error('缺少澄清卡');
+    await expect(
+      send({
+        type: 'clarification_response',
+        requestId: form.requestId,
+        answers: { size: '无效' },
+      }),
+    ).rejects.toThrow();
+    await send({
+      type: 'clarification_response',
+      requestId: form.requestId,
+      answers: { size: '竖' },
+    });
+    expect(items().find((i) => i.kind === 'clarification')).toMatchObject({
+      status: 'answered',
+      selectedLabels: ['竖'],
+    });
+    await prompt;
+    await send({ type: 'set_session_config', id: 'model', value: 'b' });
+    expect(host.getSnapshot().session.configOptions[0]?.value).toBe('b');
+    const cards = items().flatMap((i) => (i.kind === 'modification' ? [i.card] : []));
+    const [timeline, one, two] = cards;
+    if (!timeline || !one || !two) throw Error('缺少修改卡');
+    expect(cards.map((c) => c.status)).toEqual(['pending', 'pending', 'pending']);
+    const before = readFileSync(join(directory, 'linetest.json'), 'utf8');
+    await send({ type: 'review_card', action: 'preview', cardId: one.cardId });
+    expect(host.getSnapshot().view.status).toBe('preview');
+    expect(readFileSync(join(directory, 'linetest.json'), 'utf8')).toBe(before);
+    await send({ type: 'review_card', action: 'reject', cardId: two.cardId });
+    expect(existsSync(join(directory, 'scenes/.staging/two.tsx'))).toBe(false);
+    await send(acceptCardRequest(host, one.cardId));
+    expect(existsSync(join(directory, 'scenes/one.tsx'))).toBe(true);
+    expect(readFileSync(join(directory, 'linetest.json'), 'utf8')).toContain('scenes/one.tsx');
+    const current = host.getSnapshot().view;
+    const clipId = current.status === 'base' && current.work.tracks[0]?.clips[0]?.id;
+    if (!clipId) throw Error('缺少已转正片段');
+    await send({ type: 'command', command: { type: 'lock_clip', clipId } });
+    await send({ type: 'send_prompt', text: '取消单次抽帧' });
+    await vi.waitFor(() => expect(inspections[0]?.aborted).toBe(true));
+    const turn = send({ type: 'send_prompt', text: '停止抽帧回合' });
+    await vi.waitFor(() => expect(inspections[1]?.aborted).toBe(false));
+    await send({ type: 'cancel_prompt' });
+    await turn;
+    expect(inspections[1]?.aborted).toBe(true);
+    expect(active.getSnapshot().session.prompting).toBe(false);
+    expect(
+      active.getSnapshot().jobs.filter((job) => job.state.status === 'cancelled'),
+    ).toHaveLength(2);
+    await send({ type: 'send_prompt', text: '检查工具' });
+    expect(
+      items().filter((i) => i.kind === 'modification' && i.card.status === 'blocked_by_lock'),
+    ).toHaveLength(3);
+    expect(
+      items().find((i) => i.kind === 'modification' && i.card.cardId === timeline.cardId),
+    ).toMatchObject({ card: { status: 'pending' } });
+    await send({ type: 'command', command: { type: 'unlock_clip', clipId } });
+    const last = send({ type: 'send_prompt', text: '挂起' }).catch(() => {});
+    await vi.waitFor(() =>
+      expect(items().some((i) => i.kind === 'permission' && i.response.status === 'pending')).toBe(
+        true,
+      ),
+    );
+    // 从已挂起的旧适配器切换；新适配器采用没有可执行位的 JS 文件，命令文件名可用于识别 Pi。
+    const bin = join(root, "pi tools 'local'");
+    mkdirSync(bin);
+    const fakePi = 'console.log(JSON.stringify(process.argv.slice(2)))';
+    if (process.platform === 'win32') {
+      writeFileSync(join(bin, 'pi.cjs'), fakePi);
+      writeFileSync(join(bin, 'pi.cmd'), '@node "%~dp0pi.cjs" %*');
+    } else {
+      writeFileSync(join(bin, 'pi'), '#!/usr/bin/env node\n' + fakePi, { mode: 0o700 });
+    }
+    vi.stubEnv('PATH', bin + delimiter + process.env.PATH);
+    vi.stubEnv('PI_CODING_AGENT_DIR', join(root, 'pi-profile'));
+    mkdirSync(join(root, 'pi-profile'));
+    writeFileSync(
+      join(root, 'pi-profile/mcp.json'),
+      JSON.stringify({ mcpServers: { other: { command: 'unused' } } }),
+    );
+    const capture = join(root, 'pi-connection.json');
+    vi.stubEnv('LINETEST_TEST_CONNECTION', capture);
+    const piScript = join(bin, 'pi-acp.mjs');
+    writeFileSync(piScript, readFileSync(script), { mode: 0o600 });
+    const preferredAgent = { id: 'local', command: piScript, args: ['--text-only'] };
+    await send({ type: 'set_preferred_agent', preferredAgent });
+    await last;
+    await vi.waitFor(() => {
+      expect(() => process.kill(connection.pid, 0)).toThrow();
+      expect(() => process.kill(connection.bridge, 0)).toThrow();
+    });
+    expect(existsSync(connection.socket)).toBe(false);
+    expect(host.getSnapshot().preferredAgent).toEqual(preferredAgent);
+    expect(config.read().preferredAgent).toEqual(preferredAgent);
+    expect(host.getSnapshot().session).toMatchObject({
+      connection: { status: 'disconnected' },
+      configOptions: [],
+    });
+    await send({ type: 'send_prompt', text: '读取私有会话作品' });
+    expect(host.getSnapshot().session.connection).toMatchObject({
+      status: 'ready',
+      agentId: preferredAgent.id,
+    });
+    await send({
+      type: 'send_prompt',
+      text: '纯文本抽帧',
+      selection: { frameIndex: 0, aspectRatio: '16:9', image },
+    });
+    const readPi = () =>
+      JSON.parse(readFileSync(capture, 'utf8')) as {
+        pid: number;
+        bridge: number;
+        pi: {
+          cwd: string;
+          processCwd: string;
+          wrapper: string;
+          mode: number;
+          directoryMode: number;
+          exposure: string;
+          args: string[];
+          other: object;
+        };
+      };
+    const connected = readPi();
+    expect(realpathSync(connected.pi.cwd)).toBe(realpathSync(connected.pi.processCwd));
+    expect(realpathSync(connected.pi.cwd)).not.toBe(directory);
+    expect(connected.pi).toMatchObject({ exposure: 'direct', other: { enabled: false } });
+    expect(connected.pi.args).toEqual([
+      '--approve',
+      '--no-builtin-tools',
+      '--no-extensions',
+      '-e',
+      'builtin:mcp',
+      '--tools',
+      Object.keys(VideoToolSchemas)
+        .map((name) => 'mcp__linetest__' + name)
+        .join(','),
+      '--mode',
+      'rpc',
+    ]);
+    if (process.platform !== 'win32') {
+      expect(connected.pi.mode).toBe(0o700);
+      expect(connected.pi.directoryMode).toBe(0o700);
+    }
+    expect(existsSync(join(directory, '.pi'))).toBe(false);
+    // 原作品已有配置时，切换、握手失败与关闭都不能触碰其原始字节。
+    mkdirSync(join(directory, '.pi'));
+    const original = '{  "mcpServers": { "original": { "command": "unused" } } }\n';
+    writeFileSync(join(directory, '.pi/mcp.json'), original);
+    await send({
+      type: 'set_preferred_agent',
+      preferredAgent: { id: 'pi', command: script, args: ['--fail-session'] },
+    });
+    expect(existsSync(connected.pi.cwd)).toBe(false);
+    expect(existsSync(connected.pi.wrapper)).toBe(false);
+    await expect(send({ type: 'send_prompt', text: '握手失败' })).rejects.toThrow();
+    const failed = readPi();
+    expect(failed.pi.cwd).not.toBe(connected.pi.cwd);
+    expect(existsSync(failed.pi.cwd)).toBe(false);
+    for (const { pid, bridge } of [connected, failed]) {
+      await vi.waitFor(() => {
+        expect(() => process.kill(pid, 0)).toThrow();
+        expect(() => process.kill(bridge, 0)).toThrow();
+      });
+    }
+    await host.close();
+    expect(readFileSync(join(directory, '.pi/mcp.json'), 'utf8')).toBe(original);
+    active = new WorkbenchHostController({ config, bridgeEntry });
+    host = active;
+    await send({ type: 'open_work', directory });
+    expect(
+      items()
+        .filter((i) => i.kind === 'modification')
+        .map((i) => i.card.status),
+    ).toEqual(['pending', 'accepted', 'rejected', 'pending', 'pending', 'pending']);
+    expect(items().some((i) => i.kind === 'permission' && i.response.status === 'cancelled')).toBe(
+      true,
+    );
+    await send(acceptCardRequest(host, timeline.cardId));
+    const view = host.getSnapshot().view;
+    expect(view.status === 'base' && view.work.aspectRatio).toBe('9:16');
+  } finally {
+    await host?.close();
+    vi.unstubAllEnvs();
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 40000);

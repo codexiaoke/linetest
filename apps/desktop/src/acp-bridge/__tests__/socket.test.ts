@@ -1,7 +1,7 @@
 import { createConnection, type Socket } from 'node:net';
 import { once } from 'node:events';
 import { it, expect } from 'vitest';
-import { ToolBridgeServer } from '../../main/tool-bridge-server.js';
+import { ToolBridgeServer } from '../../main/agent/acp/tool-bridge-server.js';
 import { receiveLines } from '../socket-lines.js';
 
 it('错误令牌和重放连接均拒绝，已认证连接仅接受契约参数', async () => {

@@ -2,7 +2,7 @@ import { VideoToolSchemas, type VideoToolName } from '@linetest/contracts';
 import { expect, it } from 'vitest';
 
 import { mcpInputSchemaFor } from '../compact-tools.js';
-import { builtInDirectorSkills } from '../../main/skills-loader.js';
+import { builtInDirectorSkills } from '../../main/agent/session/skills-loader.js';
 
 it('15 个核心工具实际注册的名称、说明和 JSON Schema 总计不超过 15000 字符', () => {
   const tools = Object.entries(VideoToolSchemas).map(([name, { description }]) => ({

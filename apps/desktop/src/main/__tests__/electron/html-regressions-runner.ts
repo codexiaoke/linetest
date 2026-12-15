@@ -1,0 +1,343 @@
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { app, BrowserWindow, ipcMain, nativeImage } from 'electron';
+import { DesktopRequestSchema, VideoToolSchemas, type WorkDocument } from '@linetest/contracts';
+import { evalFrame } from '@linetest/scene-runtime';
+import { exportWorkToMp4 } from '../../domains/export/media-exporter.js';
+import {
+  OffscreenFrameInspector,
+  prepareOffscreenFrames,
+  withRasterizer,
+  type FrameRasterizer,
+} from '../../domains/export/offscreen-renderer.js';
+import type { WorkbenchHostController } from '../../workbench/workbench-controller.js';
+import {
+  acceptCardRequest,
+  callDirector,
+  currentWork,
+  withMediaWork,
+} from '../fixtures/media-fixtures.js';
+
+const view = { aspectRatio: '16:9', widthPx: 1920, heightPx: 1080 } as const;
+const signal = new AbortController().signal;
+const scenario = process.env.LINETEST_LAYOUT_CASE;
+const inspector = new OffscreenFrameInspector();
+
+async function add(host: WorkbenchHostController, code: string, clipId?: string) {
+  const takeId = clipId ? 'take' + currentWork(host).tracks[0]?.clips[0]?.takes.length : 'first';
+  const { card, diagnostics } = VideoToolSchemas.propose_custom_scene.output.parse(
+    await callDirector(host, 'propose_custom_scene', {
+      runtime: 'html',
+      code,
+      summary: '演示保存',
+      fileName: takeId + '.ts',
+      label: takeId,
+      takeId,
+      ...(clipId ? { clipId } : { durationTicks: 180000 }),
+      clickSound: false,
+    }),
+  );
+  await host.dispatch(acceptCardRequest(host, card.cardId));
+  return diagnostics ?? [];
+}
+
+function button(left: string, extra = '') {
+  return `export function renderFrame(){return {
+    html:'<button data-lt-id="save">保存</button>${extra}',
+    css:'button{position:absolute;top:300px;left:${left};width:100px;height:60px;background:orange}',
+    camera:{target:"save",zoom:2}
+  }}`;
+}
+const list = `export function renderFrame({ui}){
+  ui.scrollTo('list','save',{at:0.5,duration:1});
+  return {
+    html:'<main data-lt-id="list"><div><div style="height:420px">项目设置</div><button data-lt-id="save">保存</button><div style="height:160px"></div></div></main>',
+    css:'main{width:640px;height:240px;margin:300px auto;background:white}button{width:160px;height:60px}',
+    camera:{target:'list',padding:0.1}
+  }
+}`;
+
+async function geometry(host: WorkbenchHostController, dir: string) {
+  let code = list;
+  if (scenario === 'anchor')
+    code = button('anchor(--lt-menu right,100px)').replace(
+      '<button',
+      '<div data-lt-id="menu" style="position:absolute;left:700px;width:100px;height:50px"></div><button',
+    );
+  if (scenario === 'scale' || scenario === 'clip') {
+    code = list
+      .replace("target:'list',padding:0.1", "target:'save',zoom:2")
+      .replace('margin:300px auto;', 'position:absolute;top:320px;left:400px;')
+      .replace('420px', '720px')
+      .replace('160px"></div>', '500px"></div>');
+    if (scenario === 'clip')
+      code = code
+        .replace('<button', '<div style="overflow:hidden"><button')
+        .replace('</button>', '</button></div>');
+    else
+      code = code.replace(
+        'height:240px;',
+        'height:400px;transform:scale(.5);transform-origin:0 0;',
+      );
+  }
+  await add(host, code);
+  const views =
+    scenario === 'margin'
+      ? [view, { aspectRatio: '9:16', widthPx: 1080, heightPx: 1920 } as const]
+      : [view];
+  for (const viewport of views) {
+    const frames = await prepareOffscreenFrames(currentWork(host), viewport, signal, {
+      directory: dir,
+    });
+    await withRasterizer(viewport, signal, async (raster) => {
+      const frame = await frames.at(60, 'export', raster.callPage);
+      assert(
+        !frame.issues.some((i) => i.message.includes('镜头目标')),
+        JSON.stringify(frame.issues),
+      );
+      await raster.capture(frame.html);
+      const target = scenario === 'margin' ? 'list' : 'save';
+      const boxes = await Promise.all(
+        BrowserWindow.getAllWindows().map((w) =>
+          w.webContents.executeJavaScript(`(()=>{
+        const el=document.querySelector('#scene [data-lt-id="${target}"]');
+        if(!el)return null;
+        const box=el.getBoundingClientRect();
+        const list=document.querySelector('#scene [data-lt-id=list]')?.getBoundingClientRect();
+        return [box.x+box.width/2,box.y+box.height/2,!list || (box.top>=list.top && box.bottom<=list.bottom)];
+      })()`),
+        ),
+      );
+      assert.deepEqual(boxes.find(Boolean), [viewport.widthPx / 2, viewport.heightPx / 2, true]);
+    });
+  }
+}
+
+async function diagnostics(host: WorkbenchHostController) {
+  if (scenario === 'cover') {
+    const amounts = [];
+    for (const style of [
+      'background:transparent',
+      'background:rgba(255,0,0,0)',
+      'background:black;pointer-events:none',
+      'background:red;opacity:0',
+      'background:black;visibility:hidden',
+    ]) {
+      const code =
+        button(
+          '100px',
+          '<div data-lt-id="mask" style="position:absolute;left:100px;top:300px;width:100px;height:60px;' +
+            style +
+            '"></div>',
+        ) + 'export function pointerPath(){return [{at:0,target:"save"}]}';
+      const items = await add(host, code, currentWork(host).tracks[0]?.clips[0]?.id);
+      amounts.push(items.some((d) => d.code === 'overlap' && d.message.includes('mask')));
+    }
+    assert.deepEqual(amounts, [false, false, true, false, false]);
+    return;
+  }
+  const code = `export function renderFrame(){return {
+    html:'<div data-lt-id="normal">正常省略</div><div data-lt-id="bad">意外截字</div><div data-lt-id="short">高度不够</div>',
+    css:'div{width:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:24px}[data-lt-id="bad"]{text-overflow:clip}[data-lt-id="short"]{height:5px}'
+  }}`;
+  const issues = (await add(host, code)).filter((d) => d.code === 'text_truncated');
+  assert(
+    issues.some((d) => d.message.includes('bad')) &&
+      issues.some((d) => d.message.includes('short')),
+  );
+  assert(!issues.some((d) => d.message.includes('normal')), JSON.stringify(issues));
+}
+
+async function random(host: WorkbenchHostController, dir: string) {
+  const diagnostics = await add(
+    host,
+    button('random(100px,550px)', '<b style="position:absolute;top:320px;left:180px">固定位置</b>'),
+  );
+  const frames = await prepareOffscreenFrames(currentWork(host), view, signal, { directory: dir });
+  const pixels: Buffer[] = [];
+  for (const i of [0, 35, 0, 0]) {
+    inspector.clearHtmlLayouts();
+    // 重新创建离屏页，同时绕开上一张静帧的位图缓存。
+    await withRasterizer(view, signal, async (raster) => {
+      const frame = await frames.at(i, 'export', raster.callPage);
+      const png = await raster.capture(frame.html);
+      pixels.push(nativeImage.createFromBuffer(png).toBitmap());
+    });
+  }
+  assert(
+    pixels.every((bytes) => pixels[0]?.equals(bytes)),
+    '冷缓存位图不一致',
+  );
+  assert(diagnostics.some((d) => d.code === 'css_random'));
+}
+
+async function reuse(work: WorkDocument, dir: string) {
+  const ffmpeg = process.env.LINETEST_FFMPEG_PATH;
+  assert(ffmpeg);
+  const frames = await prepareOffscreenFrames(work, view, signal, { directory: dir });
+  await withRasterizer(view, signal, async (raster) => {
+    for (const i of [0, 3]) {
+      const frame = await frames.at(i, 'inspect', raster.callPage);
+      assert(
+        frame.issues.some(
+          (d) => d.message.includes('edge') && d.message.includes(i === 0 ? '0 秒' : '0.1 秒'),
+        ),
+      );
+    }
+  });
+  const counts: number[][] = [];
+  for (const web of [false, true]) {
+    await exportWorkToMp4(
+      work,
+      dir,
+      { ...view, format: 'mp4', fps: work.fps },
+      {
+        outputPath: join(dir, 'exports', String(web) + '.mp4'),
+        signal,
+        clipWindow: { startFrame: 0, endFrame: 4 },
+        ffmpegPath: web ? join(dir, 'missing') : ffmpeg,
+        onTiming(r) {
+          assert.match(r.pipeline, web ? /^webcodecs$/ : /^ffmpeg-raw/);
+          counts.push([r.renderedFrames, r.reusedFrames]);
+        },
+      },
+    );
+  }
+  assert.deepEqual(counts, [
+    [1, 3],
+    [1, 3],
+  ]);
+}
+
+async function cancel(host: WorkbenchHostController, dir: string) {
+  const work = currentWork(host);
+  inspector.clearHtmlLayouts();
+  const owner = new AbortController();
+  const inspect = await prepareOffscreenFrames(work, view, owner.signal, { directory: dir });
+  const exporting = await prepareOffscreenFrames(work, view, signal, { directory: dir });
+  await withRasterizer(view, signal, async (raster) => {
+    const page = raster.callPage;
+    assert(page);
+    let started = false;
+    const delayed: FrameRasterizer['callPage'] = async () => {
+      started = true;
+      return new Promise<never>((_, reject) =>
+        owner.signal.addEventListener('abort', () => reject(owner.signal.reason), { once: true }),
+      );
+    };
+    const first = inspect.at(0, 'inspect', delayed);
+    assert(started);
+    const second = exporting.at(0, 'export', page);
+    const payload = exporting.prepared.clips[0]?.payload;
+    assert(payload?.kind === 'custom_scene');
+    const source = await host.readCustomScene(payload.path);
+    const probe = evalFrame(exporting.prepared, 0, view, {}, { [payload.path]: source }).layers[0]
+      ?.htmlProbe;
+    assert(probe);
+    const preview = inspector.measureHtml(source, view, probe, signal);
+    owner.abort(new Error('取消抽帧'));
+    await assert.rejects(first, /取消抽帧/);
+    const [result, layout] = await Promise.all([second, preview]);
+    assert.equal(layout?.nodes.find((n) => n.id === 'save')?.x, 100);
+    assert(result.html.includes('translate(660px,-120px)'));
+    assert((await raster.capture(result.html)).length > 0);
+  });
+}
+
+async function compare(host: WorkbenchHostController, dir: string) {
+  const clip = currentWork(host).tracks[0]?.clips[0];
+  assert(clip);
+  await add(host, button('1100px'), clip.id);
+  const win = new BrowserWindow({
+    show: false,
+    width: 1440,
+    height: 900,
+    webPreferences: {
+      preload: join(process.cwd(), 'preload/index.cjs'),
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  ipcMain.handle('workbench:snapshot', () => host.getSnapshot());
+  ipcMain.handle('workbench:dispatch', (_, raw: unknown) =>
+    host.dispatch(DesktopRequestSchema.parse(raw)),
+  );
+  ipcMain.handle('workbench:custom-scene', (_, raw: unknown) => host.readCustomScene(raw));
+  const stop = host.subscribe((snapshot) => win.webContents.send('workbench:changed', snapshot));
+  const run = (js: string) => win.webContents.executeJavaScript(js);
+  const toggle = 'document.querySelector(\'[aria-label="A/B 对比"]\')';
+  const frames =
+    '[...document.querySelectorAll("iframe[data-scene-canvas]")].map(f=>f.srcdoc.match(/data-lt-camera="".*?transform:([^"]+)/)?.[1]).filter(Boolean)';
+  async function waitFor(js: string) {
+    for (let i = 0; i < 120; i++) {
+      if (await run('Boolean(' + js + ')')) return;
+      await delay(25);
+    }
+    throw new Error(js + ' 未就绪 ' + JSON.stringify(await run(frames)));
+  }
+  const left = 'translate(660px,-120px) scale(2)';
+  const right = 'translate(-1340px,-120px) scale(2)';
+  try {
+    await win.loadFile(join(process.cwd(), 'renderer/renderer/index.html'));
+    await waitFor(frames + '.includes(' + JSON.stringify(right) + ')');
+    await run('document.querySelector("[data-clip-id]").click()');
+    await waitFor(toggle);
+    await run(toggle + '.click()');
+    await waitFor(frames + '.length===2');
+    const sides = await run(frames);
+    await run(
+      '[...document.querySelectorAll("button")].find(b=>b.textContent==="采用候选").click()',
+    );
+
+    for (let i = 0; i < 100 && currentWork(host).tracks[0]?.clips[0]?.activeTakeId !== 'first'; i++)
+      await delay(20);
+    assert.equal(currentWork(host).tracks[0]?.clips[0]?.activeTakeId, 'first');
+    await run(toggle + '.click()');
+    await waitFor(frames + '.length===1');
+    const exported = await prepareOffscreenFrames(currentWork(host), view, signal, {
+      directory: dir,
+    });
+    await withRasterizer(view, signal, async (raster) => {
+      const frame = await exported.at(0, 'export', raster.callPage);
+      assert(frame.html.includes(left));
+    });
+    assert.deepEqual([sides, await run(frames)], [[right, left], [left]]);
+  } finally {
+    stop();
+    for (const name of ['snapshot', 'dispatch', 'custom-scene'])
+      ipcMain.removeHandler('workbench:' + name);
+    win.destroy();
+  }
+}
+
+app.setPath('userData', process.cwd());
+app.on('window-all-closed', () => {});
+app
+  .whenReady()
+  .then(() =>
+    withMediaWork(
+      async (host, dir) => {
+        if (scenario === 'cover' || scenario === 'ellipsis') return diagnostics(host);
+        if (scenario === 'random') return random(host, dir);
+        if (scenario === 'compare' || scenario === 'cancel' || scenario === 'reuse') {
+          await add(
+            host,
+            button('100px', '<b data-lt-id="edge" style="position:absolute;left:1800px">出画</b>'),
+          );
+          if (scenario === 'compare') return compare(host, dir);
+          if (scenario === 'cancel') return cancel(host, dir);
+          return reuse(currentWork(host), dir);
+        }
+        return geometry(host, dir);
+      },
+      { frames: inspector },
+    ),
+  )
+  .then(
+    () => app.exit(0),
+    (error) => {
+      console.error(error);
+      app.exit(1);
+    },
+  );

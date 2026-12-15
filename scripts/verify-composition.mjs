@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, URL } from 'node:url';
-import { readCompositionAssets } from '../apps/desktop/src/main/media-analysis/composition-assets.ts';
+import { readCompositionAssets } from '../apps/desktop/src/main/domains/media/engine/composition-assets.ts';
 
 const dir = fileURLToPath(new URL('../apps/desktop/resources/composition/', import.meta.url));
 const read = (path) => readFileSync(path, 'utf8');

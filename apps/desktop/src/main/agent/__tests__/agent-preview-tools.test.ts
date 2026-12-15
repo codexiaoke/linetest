@@ -1,0 +1,371 @@
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  PreviewBranches,
+  ClipDetails,
+  ClipSchema,
+  TICKS_PER_SECOND,
+  type VideoToolOutput,
+} from '@linetest/contracts';
+import { AcpPolicy } from '../../infra/acp-policy.js';
+import {
+  AGENT_PREVIEW_DIR,
+  MAX_AGENT_PREVIEW_FILES,
+  writeAgentPreviewImage,
+} from '../session/agent-preview.js';
+import { JobQueue } from '../../infra/job-queue.js';
+import { sliceAudioInputsForWindow } from '../../domains/export/media-exporter.js';
+import type { FrameInspectorPort } from '../../infra/ports.js';
+import { coreDomain } from '../../infra/ports.js';
+import { SessionLog } from '../../domains/work/storage/session-log.js';
+import { videoTool, type VideoToolServices } from '../video-tools/video-tools.js';
+import { WorkEditor } from '../../domains/work/editor/work-editor.js';
+import { WorkRepository } from '../../domains/work/storage/work-repository.js';
+
+const dirs: string[] = [];
+const repos: WorkRepository[] = [];
+
+function createTestWork() {
+  const dir = mkdtempSync(join(tmpdir(), 'lt-agent-preview-'));
+  dirs.push(dir);
+  const work = coreDomain.create('动态审片测试', '16:9');
+  const mainTrack = work.tracks.find((t) => t.kind === 'main');
+  const voiceTrack = work.tracks.find((t) => t.kind === 'voice');
+  if (!mainTrack || !voiceTrack) throw new Error('缺少轨道');
+
+  mainTrack.clips.push(
+    ClipSchema.parse({
+      id: 'scene-1',
+      title: '片头芯片',
+      range: { startTick: 0, endTick: 3 * TICKS_PER_SECOND },
+      activeTakeId: 't-v2',
+      takes: [
+        {
+          id: 't-v1',
+          label: '初稿',
+          payload: {
+            kind: 'primitive_scene',
+            objects: [{ id: 'card-1', kind: 'callout_card', title: '旧标题', body: '旧正文' }],
+            actions: [],
+          },
+        },
+        {
+          id: 't-v2',
+          label: '放大标题',
+          payload: {
+            kind: 'primitive_scene',
+            objects: [{ id: 'card-1', kind: 'callout_card', title: '新标题', body: '新正文' }],
+            actions: [],
+          },
+        },
+      ],
+    }),
+    ClipSchema.parse({
+      id: 'scene-2',
+      title: '数据对照',
+      range: { startTick: 3 * TICKS_PER_SECOND, endTick: 7 * TICKS_PER_SECOND },
+      activeTakeId: 't-chart',
+      takes: [
+        {
+          id: 't-chart',
+          label: '图表版',
+          payload: {
+            kind: 'primitive_scene',
+            objects: [
+              {
+                id: 'chart-1',
+                kind: 'data_chart',
+                chartType: 'bar',
+                title: '延迟对比',
+                items: [{ id: 'a', label: 'A100', value: 6.87 }],
+              },
+            ],
+            actions: [],
+          },
+        },
+      ],
+    }),
+  );
+
+  voiceTrack.clips.push(
+    ClipSchema.parse({
+      id: 'voice-1',
+      title: '第一句旁白',
+      range: { startTick: 0, endTick: 3 * TICKS_PER_SECOND },
+      activeTakeId: 'vt1',
+      takes: [
+        {
+          id: 'vt1',
+          label: '普通话',
+          payload: {
+            kind: 'narration',
+            text: '模型吐字慢，芯片却在等数据。',
+            words: [
+              { id: 'w1', text: '模型', startTick: 0, endTick: 30000 },
+              { id: 'w2', text: '芯片', startTick: 30000, endTick: 60000 },
+              { id: 'w3', text: '数据', startTick: 60000, endTick: 90000 },
+            ],
+          },
+        },
+      ],
+    }),
+  );
+
+  const repo = WorkRepository.create(dir, work);
+  repos.push(repo);
+  const log = new SessionLog(repo.index, () => {});
+  const editor = new WorkEditor(repo, log, coreDomain, () => {});
+  const queue = new JobQueue();
+  return { dir, editor, queue };
+}
+
+afterEach(() => {
+  for (const repo of repos.splice(0)) repo.close();
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+describe('P1 精简大纲、按需片段检查与动态看片工具', () => {
+  it('get_work_outline 附带轻摘要，inspect_clip 默认省去历史版本与逐词数组', async () => {
+    const { editor, queue } = createTestWork();
+    const inspector: FrameInspectorPort = { inspect: vi.fn() };
+    const signal = new AbortController().signal;
+
+    const outline = (await videoTool({
+      editor,
+      queue,
+      frames: inspector,
+      name: 'get_work_outline',
+      input: {},
+      request: signal,
+    })) as VideoToolOutput<'get_work_outline'>;
+    const mainClips = outline.tracks.find((t) => t.kind === 'main')?.clips ?? [];
+    expect(mainClips[0]).toMatchObject({
+      id: 'scene-1',
+      kind: 'primitive_scene',
+      activeTakeLabel: '放大标题',
+      takeCount: 2,
+      preview: 'callout_card',
+    });
+    const voiceClips = outline.tracks.find((t) => t.kind === 'voice')?.clips ?? [];
+    expect(voiceClips[0]).toMatchObject({
+      id: 'voice-1',
+      kind: 'narration',
+      preview: '模型吐字慢，芯片却在等数据。',
+    });
+
+    const compactMain = (await videoTool({
+      editor,
+      queue,
+      frames: inspector,
+      name: 'inspect_clip',
+      input: { clipId: 'scene-1' },
+      request: signal,
+    })) as ReturnType<typeof ClipDetails.output.parse>;
+    expect(compactMain.clip.takes).toHaveLength(1);
+    expect(compactMain.clip.takes[0]?.id).toBe('t-v2');
+    expect(compactMain.otherTakes).toEqual([
+      { id: 't-v1', label: '初稿', kind: 'primitive_scene' },
+    ]);
+
+    const fullMain = (await videoTool({
+      editor,
+      queue,
+      frames: inspector,
+      name: 'inspect_clip',
+      input: { clipId: 'scene-1', includeAllTakes: true },
+      request: signal,
+    })) as ReturnType<typeof ClipDetails.output.parse>;
+    expect(fullMain.clip.takes).toHaveLength(2);
+    expect(fullMain.otherTakes).toBeUndefined();
+
+    const compactVoice = (await videoTool({
+      editor,
+      queue,
+      frames: inspector,
+      name: 'inspect_clip',
+      input: { clipId: 'voice-1' },
+      request: signal,
+    })) as ReturnType<typeof ClipDetails.output.parse>;
+    expect(compactVoice.wordCount).toBe(3);
+    const vPayload = compactVoice.clip.takes[0]?.payload;
+    expect(vPayload?.kind === 'narration' ? vPayload.words : undefined).toEqual([]);
+
+    const fullVoice = (await videoTool({
+      editor,
+      queue,
+      frames: inspector,
+      name: 'inspect_clip',
+      input: { clipId: 'voice-1', includeWords: true },
+      request: signal,
+    })) as ReturnType<typeof ClipDetails.output.parse>;
+    const vFullPayload = fullVoice.clip.takes[0]?.payload;
+    expect(vFullPayload?.kind === 'narration' ? vFullPayload.words.length : 0).toBe(3);
+
+    const batched = (await videoTool({
+      editor,
+      queue,
+      frames: inspector,
+      name: 'inspect_clip',
+      input: { clipIds: ['scene-1', 'voice-1'], includeWords: true },
+      request: signal,
+    })) as { clips: Array<ReturnType<typeof ClipDetails.output.parse>> };
+    expect(batched.clips.map((item) => item.clip.id)).toEqual(['scene-1', 'voice-1']);
+    const batchedVoice = batched.clips[1]?.clip.takes[0]?.payload;
+    expect(batchedVoice?.kind === 'narration' ? batchedVoice.words.length : 0).toBe(3);
+  });
+
+  it('preview(storyboard) 支持全片、单片段与时间段动态采样，落盘到只读沙箱目录并支持 saveOnly 与 LRU 清理', async () => {
+    const { dir, editor, queue } = createTestWork();
+    const inspectMock = vi.fn<FrameInspectorPort['inspect']>(async (_work, input) => ({
+      frames: input.frameIndices.map((frameIndex) => ({ frameIndex, issues: [] })),
+      contactSheet: { mimeType: 'image/jpeg', data: Buffer.from('fake-jpg').toString('base64') },
+    }));
+    const signal = new AbortController().signal;
+
+    // 1. 全片分镜总检
+    const board = (await videoTool({
+      editor,
+      queue,
+      frames: { inspect: inspectMock },
+      name: 'preview',
+      input: { mode: 'storyboard', sampleCount: 4 },
+      request: signal,
+    })) as ReturnType<typeof PreviewBranches.storyboard.output.parse>;
+    expect(board.mode).toBe('storyboard');
+    expect(board.frames.length).toBe(4);
+    expect(board.contactSheet?.mimeType).toBe('image/jpeg');
+    expect(board.previewPath?.startsWith(`${AGENT_PREVIEW_DIR}/`)).toBe(true);
+    const fullPreviewPath = join(dir, board.previewPath ?? '');
+    expect(existsSync(fullPreviewPath)).toBe(true);
+
+    // 验证 AcpPolicy 对 .linetest/agent-preview/ 仅允许只读、拒绝写入。
+    const policy = new AcpPolicy(dir);
+    expect(policy.decide('read', fullPreviewPath)).toBe('allow');
+    expect(policy.decide('write', fullPreviewPath)).toBe('deny');
+
+    // 2. 单片段连续采样 + saveOnly 不返回内联图像
+    const clipMotion = (await videoTool({
+      editor,
+      queue,
+      frames: { inspect: inspectMock },
+      name: 'preview',
+      input: { mode: 'storyboard', clipId: 'scene-2', sampleCount: 6, saveOnly: true },
+      request: signal,
+    })) as ReturnType<typeof PreviewBranches.storyboard.output.parse>;
+    expect(clipMotion.mode).toBe('clip');
+    expect(clipMotion.frames.length).toBe(6);
+    expect(clipMotion.frames.every((f) => f.clipId === 'scene-2')).toBe(true);
+    expect(clipMotion.contactSheet).toBeUndefined();
+    expect(clipMotion.previewPath).toBeTruthy();
+
+    // 3. 连续时间段采样
+    const rangeMotion = (await videoTool({
+      editor,
+      queue,
+      frames: { inspect: inspectMock },
+      name: 'preview',
+      input: { mode: 'storyboard', startSec: 1, endSec: 4, sampleCount: 5 },
+      request: signal,
+    })) as ReturnType<typeof PreviewBranches.storyboard.output.parse>;
+    expect(rangeMotion.mode).toBe('range');
+    expect(rangeMotion.frames[0]?.timeSec).toBe(1);
+    expect(rangeMotion.frames.at(-1)?.timeSec).toBeLessThanOrEqual(4);
+
+    // 4. LRU 自动清理：写入超过上限的文件后磁盘仍控制在 MAX_AGENT_PREVIEW_FILES 内
+    for (let i = 0; i < MAX_AGENT_PREVIEW_FILES + 4; i++) {
+      writeAgentPreviewImage(dir, 'lru', {
+        mimeType: 'image/jpeg',
+        data: Buffer.from(`img-${i}`).toString('base64'),
+      });
+    }
+    const kept = readdirSync(join(dir, AGENT_PREVIEW_DIR));
+    expect(kept.length).toBeLessThanOrEqual(MAX_AGENT_PREVIEW_FILES);
+  });
+
+  it('preview(video) 快速输出局部轻量 MP4 至 .linetest/agent-preview/ 并裁剪混音区间', async () => {
+    const { dir, editor, queue } = createTestWork();
+    const signal = new AbortController().signal;
+    const exportWork = vi.fn<NonNullable<VideoToolServices['exportWork']>>(
+      async (_work, _dir, _preset, options) => {
+        const targetPath = options.outputPath;
+        if (!targetPath) throw new Error('缺少目标路径');
+        options.progress?.(1);
+        writeFileSync(targetPath, Buffer.from('00000020ftypisom-mock-mp4'));
+        return targetPath;
+      },
+    );
+
+    const out = (await videoTool({
+      editor,
+      queue,
+      frames: { inspect: vi.fn() },
+      name: 'preview',
+      input: { mode: 'video', clipId: 'scene-2', maxEdge: 641, fps: 15, includeAudio: true },
+      request: signal,
+      services: { exportWork },
+    })) as ReturnType<typeof PreviewBranches.video.output.parse>;
+
+    expect(out.previewPath.startsWith(`${AGENT_PREVIEW_DIR}/`)).toBe(true);
+    expect(out.previewPath.endsWith('.mp4')).toBe(true);
+    expect(out.mimeType).toBe('video/mp4');
+    expect(out.widthPx % 2).toBe(0);
+    expect(out.heightPx % 2).toBe(0);
+    expect(out.fps).toBe(15);
+    expect(out.startSec).toBe(3);
+    expect(out.endSec).toBe(7);
+    expect(out.durationSec).toBe(4);
+    expect(out.hasAudio).toBe(true);
+    expect(out.sizeBytes).toBeGreaterThan(0);
+    expect(existsSync(join(dir, out.previewPath))).toBe(true);
+    expect(exportWork).toHaveBeenCalledOnce();
+    const callOptions = exportWork.mock.calls[0]?.[3];
+    expect(callOptions?.clipWindow).toEqual({
+      startFrame: 45,
+      endFrame: 105,
+      includeAudio: true,
+    });
+
+    // 验证音频区间裁剪：窗口 [2s, 5s] 裁切 0-10s 循环底乐与 0-3s 人声，且过滤 6-8s 区间外音频
+    const sliced = sliceAudioInputsForWindow(
+      [
+        {
+          path: '/a.wav',
+          clip: {
+            startSeconds: 0,
+            durationSeconds: 10,
+            sourceStartSeconds: 0,
+            sourceDurationSeconds: 16,
+            loop: true,
+            loopOffsetSeconds: 1,
+            voice: false,
+            duckWindows: [{ startSeconds: 1, endSeconds: 3 }],
+            gains: [{ startSeconds: 0, endSeconds: 10, gainDb: -6 }],
+          },
+        },
+        {
+          path: '/b.wav',
+          clip: {
+            startSeconds: 6,
+            durationSeconds: 2,
+            sourceStartSeconds: 0,
+            sourceDurationSeconds: 2,
+            voice: true,
+            gains: [],
+          },
+        },
+      ],
+      2,
+      5,
+    );
+    expect(sliced).toHaveLength(1);
+    expect(sliced[0]?.clip).toMatchObject({
+      startSeconds: 0,
+      durationSeconds: 3,
+      loopOffsetSeconds: 3,
+      duckWindows: [{ startSeconds: -1, endSeconds: 1 }],
+      gains: [{ startSeconds: 0, endSeconds: 3, gainDb: -6 }],
+    });
+  });
+});

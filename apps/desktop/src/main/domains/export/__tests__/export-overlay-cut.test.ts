@@ -1,0 +1,238 @@
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { afterEach, expect, it, vi } from 'vitest';
+import { WorkDocumentSchema } from '@linetest/contracts';
+import { AppConfigStore } from '../../../infra/config/config-store.js';
+import { coreDomain } from '../../../infra/ports.js';
+import { WorkbenchHostController } from '../../../workbench/workbench-controller.js';
+import { runExportPreflight } from '../export-preflight.js';
+import { prepareOffscreenFrames } from '../offscreen-renderer.js';
+import { overlayPreset, planOverlayExport } from '../overlay-export.js';
+import {
+  adaptHostExportWork,
+  clip,
+  createTempTracker,
+  fakeFfmpeg,
+  makeWork,
+  png,
+  preset,
+  staticScene,
+} from './export-test-helpers.js';
+
+const tracker = createTempTracker('lt-overlay-cut-');
+const temporary = () => tracker.temporary();
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  tracker.cleanup();
+});
+
+/** 从 ACP 入口经真实队列和离屏管道，只替换窗口和 FFmpeg 进程。合成旁白故意留有错误指纹。 */
+async function overlayHost(cancel = false, missing = false) {
+  const root = temporary();
+  const directory = join(root, 'work');
+  makeWork(directory);
+  const ffmpegPath = missing ? join(root, 'missing') : fakeFfmpeg(root, cancel);
+  const capture = vi.fn(async (html: string) => {
+    expect(html).toContain('background-color:transparent');
+    return png;
+  });
+  const host = new WorkbenchHostController({
+    config: new AppConfigStore(join(root, 'config')),
+    exportWork: adaptHostExportWork({
+      ffmpegPath,
+      rasterizer: () => ({ capture, dispose() {} }),
+    }),
+  });
+  await host.dispatch({ type: 'open_work', directory });
+  const current = host['current'];
+  if (!current) throw new Error('缺少临时作品');
+  const request = new AbortController();
+  const run = (includeSubtitles?: boolean) =>
+    current.acp['host'].tool(
+      'export',
+      { kind: 'video', layer: 'overlay', preset, includeSubtitles },
+      request.signal,
+    );
+  return { root, dir: join(directory, 'exports'), host, request, run, capture };
+}
+
+it('无包装不建文件；字幕可独立导出，沿用主画节点、完整时间轴和作品帧率，忽略音频指纹', async () => {
+  const { dir, host, run, capture } = await overlayHost();
+  try {
+    await expect(run()).rejects.toThrow('没有可导出的包装元素');
+    expect(readdirSync(dir)).toEqual([]);
+    const result = await run(true);
+    expect(result).toMatchObject({
+      outputPath: 'exports/___讲解-包装层.mov',
+      overlay: { includeSubtitles: true, alpha: 'straight', encoder: 'FFmpeg prores_ks' },
+    });
+    const encoded = JSON.parse(readFileSync(join(dir, '___讲解-包装层.mov'), 'utf8'));
+    expect(encoded.frames).toBe(6);
+    expect(encoded.args).toEqual(
+      expect.arrayContaining(['30/1', '-an', 'prores_ks', '4444', 'yuva444p10le']),
+    );
+    expect(capture.mock.calls[0]?.[0]).not.toContain('入场');
+    expect(capture.mock.calls.some(([html]) => html.includes('入场'))).toBe(true);
+    for (const [html] of capture.mock.calls) {
+      expect(html).not.toContain('data-clip-id="still"');
+    }
+  } finally {
+    await host.close();
+  }
+});
+
+it('透明导出不降级到 WebCodecs', async () => {
+  const { dir, host, run, capture } = await overlayHost(false, true);
+  try {
+    await expect(run(true)).rejects.toThrow('WebCodecs');
+    expect(capture).not.toHaveBeenCalled();
+    expect(readdirSync(dir)).toEqual([]);
+  } finally {
+    await host.close();
+  }
+});
+
+it('ACP 取消包装导出后终止编码进程并清理临时 MOV', async () => {
+  const { root, dir, host, request, run } = await overlayHost(true);
+  try {
+    const pending = run(true);
+    const pidFile = join(root, 'pid');
+    await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), { timeout: 10000 });
+    expect(readdirSync(dir)).toEqual([expect.stringMatching(/\.tmp\.mov$/)]);
+    request.abort();
+    await expect(pending).rejects.toThrow();
+    await vi.waitFor(() => expect(readdirSync(dir)).toEqual([]), { timeout: 10000 });
+    expect(() => process.kill(Number(readFileSync(pidFile, 'utf8')), 0)).toThrow();
+  } finally {
+    await host.close();
+  }
+});
+
+it('竖屏包装按原片节点显示原语与标注并保留主轨时长，独立叠加图片仍参与预检', async () => {
+  const work = coreDomain.create('竖版', '9:16');
+  const root = temporary();
+  work.tracks[0]?.clips.push(
+    clip('base', staticScene, 0, 60000, { cues: [{ id: 'enter', atTick: 20000, label: '开始' }] }),
+  );
+  const overlay = work.tracks[1];
+  if (!overlay) throw new Error('缺少叠加轨');
+  overlay.clips.push(
+    clip('note', staticScene, 0, 20000, {
+      anchor: { targetClipId: 'base', cueId: 'enter', offsetTicks: 0 },
+      effects: [
+        {
+          id: 'stamp',
+          kind: 'annotation',
+          shape: 'stamp',
+          label: '确认',
+          range: { startTick: 0, endTick: 20000 },
+          region: { x: 0.2, y: 0.1, width: 0.5, height: 0.3 },
+        },
+      ],
+    }),
+  );
+  const output = overlayPreset(work, preset, false);
+  expect(output).toMatchObject({ widthPx: 180, heightPx: 320, aspectRatio: '9:16', fps: work.fps });
+  const plan = planOverlayExport(work, output);
+  const scenes = await prepareOffscreenFrames(
+    work,
+    { ...output, overlayClipIds: plan.clipIds },
+    new AbortController().signal,
+    { directory: root, allowExternal: true, overlay: plan },
+  );
+  expect(scenes.totalFrames).toBe(30);
+  expect((await scenes.at(9, 'export')).frame.layers).toEqual([]);
+  const { html } = await scenes.at(15, 'export');
+  expect(html).toContain('确认');
+  expect(html).toContain('本帧保持');
+  expect(html).not.toContain('data-clip-id="base"');
+  work.assets.push({
+    id: 'logo',
+    kind: 'image',
+    licenseStatus: 'owned',
+    sha256: '1'.repeat(64),
+    location: { kind: 'archived', path: 'assets/logo.png' },
+  });
+  overlay.clips.push(clip('logo', { kind: 'media', assetId: 'logo' }, 40000, 60000));
+  const preflight = await runExportPreflight(work, root, {
+    aspectRatios: ['9:16'],
+    overlay: planOverlayExport(work, output),
+  });
+  expect(preflight.ok).toBe(false);
+  expect(preflight.issues).toContainEqual(
+    expect.objectContaining({ category: 'missing_asset', targetId: 'logo' }),
+  );
+});
+
+it('精华版只预检和读取入选素材，切点前的转场需要下一个画面', async () => {
+  const root = temporary();
+  const directory = join(root, 'work');
+  mkdirSync(directory);
+  const work = coreDomain.create('仅导出首秒', '16:9');
+  work.tracks[0]?.clips.push(
+    clip('first', staticScene, 0, 120000),
+    clip(
+      'second',
+      { kind: 'custom_scene', runtime: 'canvas2d', path: 'scenes/lost.ts', props: {} },
+      120000,
+      180000,
+    ),
+    clip('third', { kind: 'media', assetId: 'image' }, 180000, 240000),
+  );
+  for (const kind of ['image', 'audio'] as const) {
+    work.assets.push({
+      id: kind,
+      kind,
+      sha256: createHash('sha256').update(kind).digest('hex'),
+      licenseStatus: 'owned',
+      location: {
+        kind: 'archived',
+        path: kind === 'image' ? 'assets/missing.png' : 'assets/missing.wav',
+      },
+    });
+  }
+  work.tracks
+    .find((t) => t.kind === 'audio')
+    ?.clips.push(
+      clip('other', { kind: 'media', stream: 'audio', assetId: 'audio' }, 120000, 180000),
+    );
+  work.transitions.push({
+    id: 'fade',
+    kind: 'fade',
+    fromClipId: 'first',
+    toClipId: 'second',
+    durationTicks: 30000,
+  });
+  work.cuts = [
+    { id: 'clean', title: '首秒', segments: [{ startTick: 0, endTick: 60000 }] },
+    { id: 'transition', title: '转场', segments: [{ startTick: 90000, endTick: 120000 }] },
+  ];
+  writeFileSync(join(directory, 'linetest.json'), JSON.stringify(WorkDocumentSchema.parse(work)));
+  const ffmpegPath = fakeFfmpeg(root, false);
+  const host = new WorkbenchHostController({
+    config: new AppConfigStore(join(root, 'config')),
+    exportWork: adaptHostExportWork({
+      ffmpegPath,
+      rasterizer: () => ({ capture: async () => png, dispose() {} }),
+    }),
+  });
+  try {
+    await host.dispatch({ type: 'open_work', directory });
+    const session = host['current'];
+    if (!session) throw Error('未打开作品');
+    const run = (kind: string, cutId?: string) =>
+      session.acp['host'].tool('export', { kind, cutId }, new AbortController().signal);
+    await expect(run('video', 'clean')).resolves.toMatchObject({ preflight: { ok: true } });
+    await expect(run('preflight', 'clean')).resolves.toMatchObject({ ok: true });
+    await expect(run('preflight', 'transition')).resolves.toMatchObject({
+      ok: false,
+      issues: expect.arrayContaining([expect.objectContaining({ targetId: 'scenes/lost.ts' })]),
+    });
+    await expect(run('video', 'transition')).rejects.toThrow('scenes/lost.ts');
+    await expect(run('preflight')).resolves.toMatchObject({ ok: false });
+  } finally {
+    await host.close();
+  }
+});

@@ -94,7 +94,19 @@ const sceneRuntimeDeterminism = [
 ];
 
 export default tseslint.config(
-  { ignores: ['**/node_modules/**', '**/dist/**', '**/out/**', '**/coverage/**', 'website/**'] },
+  {
+    ignores: [
+      '**/node_modules/**',
+      '**/dist/**',
+      '**/out/**',
+      '**/coverage/**',
+      'website/**',
+      // 第三方 wasm-bindgen 自动生成的类型声明，不纳入项目代码复杂度门禁。
+      'apps/desktop/resources/composition/rten.d.ts',
+      // 场景模板运行时片段通过 ?raw 拼接共享前置函数后由 custom-scene-compiler 编译，并受 SHA-256 快照锁定。
+      '**/*.tpl.js',
+    ],
+  },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {
@@ -184,6 +196,7 @@ export default tseslint.config(
       complexity: ['error', { max: 20 }],
       'max-depth': ['error', 4],
       'max-params': ['error', 5],
+      'no-restricted-imports': 'off',
     },
   },
   ...buildBaselineOverrides(),

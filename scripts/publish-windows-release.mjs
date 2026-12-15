@@ -24,91 +24,81 @@ export function parseTagVersion(tag) {
   return tag.slice(1);
 }
 
+const VALUE_FLAGS = {
+  '--run-id': { key: 'runId', error: '--run-id 缺少运行编号' },
+  '--source-repo': { key: 'sourceRepo', error: '--source-repo 缺少仓库名' },
+  '--release-repo': { key: 'releaseRepo', error: '--release-repo 缺少仓库名' },
+  '--workflow': { key: 'workflow', error: '--workflow 缺少工作流文件名' },
+  '--artifact-name': { key: 'artifactName', error: '--artifact-name 缺少 artifact 名称' },
+};
+
+function applyPositionalArg(state, arg) {
+  if (!state.tag) state.tag = arg;
+  else if (!state.runId) state.runId = arg;
+  else throw new Error(`多余的位置参数：${arg}`);
+}
+
+function validateParsedPublishArgs(state) {
+  if (state.execute && state.explicitDryRun) {
+    throw new Error('--yes 与 --dry-run 不能同时使用');
+  }
+  if (!state.tag) {
+    throw new Error('请指定发布标签（例如：node scripts/publish-windows-release.mjs v0.1.3）');
+  }
+  const version = parseTagVersion(state.tag);
+  if (state.runId !== undefined && !RUN_ID_PATTERN.test(state.runId)) {
+    throw new Error(`run id 必须为纯数字：${state.runId}`);
+  }
+  if (!REPO_PATTERN.test(state.sourceRepo)) {
+    throw new Error(`源码仓库格式无效：${state.sourceRepo}`);
+  }
+  if (!REPO_PATTERN.test(state.releaseRepo)) {
+    throw new Error(`发布仓库格式无效：${state.releaseRepo}`);
+  }
+  return version;
+}
+
 /**
  * 解析本地发布脚本命令行参数。
  * - 默认 dry-run，仅在显式传入 `--yes` 时执行真实 gh 调用；
  * - 支持 `<tag> [runId]` 或 `<tag> --run-id <id>`。
  */
 export function parsePublishArgs(argv) {
-  let tag;
-  let runId;
-  let execute = false;
-  let explicitDryRun = false;
-  let sourceRepo = DEFAULT_SOURCE_REPO;
-  let releaseRepo = DEFAULT_RELEASE_REPO;
-  let workflow = DEFAULT_WORKFLOW_FILE;
-  let artifactName = DEFAULT_ARTIFACT_NAME;
+  const state = {
+    tag: undefined,
+    runId: undefined,
+    execute: false,
+    explicitDryRun: false,
+    sourceRepo: DEFAULT_SOURCE_REPO,
+    releaseRepo: DEFAULT_RELEASE_REPO,
+    workflow: DEFAULT_WORKFLOW_FILE,
+    artifactName: DEFAULT_ARTIFACT_NAME,
+  };
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--yes') {
-      execute = true;
-    } else if (arg === '--dry-run') {
-      explicitDryRun = true;
-    } else if (arg === '--run-id') {
+    if (arg === '--yes') state.execute = true;
+    else if (arg === '--dry-run') state.explicitDryRun = true;
+    else if (arg === '-h' || arg === '--help') throw new Error('HELP');
+    else if (Object.hasOwn(VALUE_FLAGS, arg)) {
       const value = argv[i + 1];
-      if (!value) throw new Error('--run-id 缺少运行编号');
-      runId = value;
+      if (!value) throw new Error(VALUE_FLAGS[arg].error);
+      state[VALUE_FLAGS[arg].key] = value;
       i += 1;
-    } else if (arg === '--source-repo') {
-      const value = argv[i + 1];
-      if (!value) throw new Error('--source-repo 缺少仓库名');
-      sourceRepo = value;
-      i += 1;
-    } else if (arg === '--release-repo') {
-      const value = argv[i + 1];
-      if (!value) throw new Error('--release-repo 缺少仓库名');
-      releaseRepo = value;
-      i += 1;
-    } else if (arg === '--workflow') {
-      const value = argv[i + 1];
-      if (!value) throw new Error('--workflow 缺少工作流文件名');
-      workflow = value;
-      i += 1;
-    } else if (arg === '--artifact-name') {
-      const value = argv[i + 1];
-      if (!value) throw new Error('--artifact-name 缺少 artifact 名称');
-      artifactName = value;
-      i += 1;
-    } else if (arg === '-h' || arg === '--help') {
-      throw new Error('HELP');
-    } else if (arg.startsWith('-')) {
-      throw new Error(`不支持的参数：${arg}`);
-    } else if (!tag) {
-      tag = arg;
-    } else if (!runId) {
-      runId = arg;
-    } else {
-      throw new Error(`多余的位置参数：${arg}`);
-    }
+    } else if (arg.startsWith('-')) throw new Error(`不支持的参数：${arg}`);
+    else applyPositionalArg(state, arg);
   }
 
-  if (execute && explicitDryRun) {
-    throw new Error('--yes 与 --dry-run 不能同时使用');
-  }
-  if (!tag) {
-    throw new Error('请指定发布标签（例如：node scripts/publish-windows-release.mjs v0.1.3）');
-  }
-  const version = parseTagVersion(tag);
-  if (runId !== undefined && !RUN_ID_PATTERN.test(runId)) {
-    throw new Error(`run id 必须为纯数字：${runId}`);
-  }
-  if (!REPO_PATTERN.test(sourceRepo)) {
-    throw new Error(`源码仓库格式无效：${sourceRepo}`);
-  }
-  if (!REPO_PATTERN.test(releaseRepo)) {
-    throw new Error(`发布仓库格式无效：${releaseRepo}`);
-  }
-
+  const version = validateParsedPublishArgs(state);
   return {
-    tag,
+    tag: state.tag,
     version,
-    runId,
-    dryRun: !execute,
-    sourceRepo,
-    releaseRepo,
-    workflow,
-    artifactName,
+    runId: state.runId,
+    dryRun: !state.execute,
+    sourceRepo: state.sourceRepo,
+    releaseRepo: state.releaseRepo,
+    workflow: state.workflow,
+    artifactName: state.artifactName,
   };
 }
 

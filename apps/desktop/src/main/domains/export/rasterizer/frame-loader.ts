@@ -1,0 +1,313 @@
+import type { WorkDocument } from '@linetest/contracts';
+import { resolveTimeline } from '@linetest/core';
+import {
+  bindHtmlLayouts,
+  composeFrame,
+  evalFrame,
+  mergeMediaSources,
+  prepareWorkScenes,
+  type EvaluatedFrame,
+  type FrameViewport,
+  type MediaClicks,
+  type MediaFrameImages,
+  type MediaSource,
+  type PreparedWorkScenes,
+} from '@linetest/scene-runtime';
+import type { VerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
+import type { OffscreenVideoDecoder } from '../../media/index.js';
+import { cutFrameSources } from '../cut-export.js';
+import type { ExportTimingRecorder } from '../export-timing.js';
+import { cachedHtmlLayout } from '../html-layout-cache.js';
+import type { OverlayExport } from '../overlay-export.js';
+import { loadFrameAssets } from './frame-assets.js';
+import {
+  buildInlineSurfacePlan,
+  createSurfaceUploader,
+  directCanvasSurface,
+  renderFallbackSurfaceImages,
+  type SurfaceUploader,
+} from './surface-plans.js';
+import type { CallPage, InspectionIssues, PrepareOffscreenFramesOptions } from './types.js';
+
+interface FrameEvaluatorState {
+  readonly work: WorkDocument;
+  readonly viewport: FrameViewport;
+  readonly signal: AbortSignal;
+  readonly prepared: PreparedWorkScenes;
+  readonly images: Record<string, MediaFrameImages[string]>;
+  readonly clicks: Record<string, MediaClicks[string]>;
+  readonly videoDecoder: OffscreenVideoDecoder;
+  readonly customScenes: Record<string, string>;
+  readonly customSceneErrors: Record<string, string>;
+  readonly uploader: SurfaceUploader;
+  readonly ffmpeg: VerifiedFfmpeg | undefined;
+  readonly timing: ExportTimingRecorder | undefined;
+  readonly overlay: OverlayExport | undefined;
+}
+
+async function measureRequiredHtmlLayouts(
+  state: FrameEvaluatorState,
+  initial: EvaluatedFrame,
+  purpose: 'inspect' | 'export',
+  callPage: CallPage | undefined,
+) {
+  const entries = [];
+  for (const layer of initial.layers) {
+    const probe = layer.htmlProbe;
+    if (!probe || (!probe.required && purpose !== 'inspect')) continue;
+    const payload = state.prepared.clips.find((c) => c.id === layer.clipId)?.payload;
+    if (payload?.kind !== 'custom_scene') continue;
+    const source = state.customScenes[payload.path];
+    if (source === undefined) continue;
+    const layout = await cachedHtmlLayout(
+      { source, viewport: state.viewport, probe, signal: state.signal },
+      async () => callPage?.('measureHtmlLayout', probe),
+    );
+    if (!layout && purpose === 'export') throw new Error('无法测量复刻界面，请重试导出');
+    entries.push([layer.clipId, layout] as const);
+  }
+  return entries;
+}
+
+function assertExportCustomScene(state: FrameEvaluatorState, clipId: string): void {
+  const clip = state.prepared.clips.find((c) => c.id === clipId);
+  const scenePath = clip?.payload.kind === 'custom_scene' ? clip.payload.path : undefined;
+  if (scenePath && scenePath in state.customScenes) return;
+  const detail = scenePath ? state.customSceneErrors[scenePath] : undefined;
+  throw new Error(`自定义画面无法导出（${clipId}）：${detail ?? '未找到已编译源码'}`);
+}
+
+async function decodeVideoLayerFrame(
+  state: FrameEvaluatorState,
+  media: { assetId: string; sourceFrame: number },
+  target: {
+    purpose: 'inspect' | 'export';
+    callPage: CallPage | undefined;
+    frameImages: Record<string, Record<number, string>>;
+    knownSizes: Record<string, MediaSource>;
+  },
+): Promise<void> {
+  const { assetId, sourceFrame } = media;
+  if (target.frameImages[assetId]?.[sourceFrame] || !state.videoDecoder.has(assetId)) return;
+  const prevSize = state.videoDecoder.knownSize(assetId);
+  const dataUrl = await state.videoDecoder.decodeFrame({
+    assetId,
+    sourceFrame,
+    fps: state.prepared.fps,
+    purpose: target.purpose,
+    signal: state.signal,
+    ffmpeg: state.ffmpeg,
+    callPage: target.callPage,
+  });
+  if (!dataUrl) return;
+  target.frameImages[assetId] = { ...(target.frameImages[assetId] ?? {}), [sourceFrame]: dataUrl };
+  const nextSize = state.videoDecoder.knownSize(assetId);
+  if (
+    nextSize &&
+    (!prevSize || prevSize.widthPx !== nextSize.widthPx || prevSize.heightPx !== nextSize.heightPx)
+  ) {
+    target.knownSizes[assetId] = nextSize;
+  }
+}
+
+async function decodeFrameLayerMedia(
+  state: FrameEvaluatorState,
+  initial: EvaluatedFrame,
+  target: {
+    purpose: 'inspect' | 'export';
+    callPage: CallPage | undefined;
+    frameImages: Record<string, Record<number, string>>;
+    knownSizes: Record<string, MediaSource>;
+  },
+): Promise<void> {
+  for (const layer of initial.layers) {
+    if (state.overlay && layer.elements.some((element) => element.opaqueBackdrop)) {
+      state.overlay.opaqueClipIds.add(layer.clipId);
+    }
+    if (layer.kind === 'custom_scene' && target.purpose === 'export') {
+      assertExportCustomScene(state, layer.clipId);
+    }
+    if (layer.media) await decodeVideoLayerFrame(state, layer.media, target);
+  }
+}
+
+function collectMissingMediaIssues(
+  state: FrameEvaluatorState,
+  frame: EvaluatedFrame,
+  frameImages: Record<string, Record<number, string>>,
+  purpose: 'inspect' | 'export',
+): InspectionIssues {
+  const extra: InspectionIssues = [];
+  // 质检可展示运行时的素材空态；成片不能把待解码提示当成已采用的镜头交付。
+  for (const layer of frame.layers) {
+    if (!layer.media || frameImages[layer.media.assetId]?.[layer.media.sourceFrame]) continue;
+    if (purpose === 'export') throw new Error('缺少可渲染的素材帧：' + layer.media.assetId);
+    const clip = state.prepared.clips.find((item) => item.id === layer.clipId);
+    extra.push({
+      kind: 'media_decode_failed',
+      elementIds: [layer.clipId],
+      message: `素材「${clip?.title || layer.clipId}」这一帧没能解码，画面是占位`,
+    });
+  }
+  return extra;
+}
+
+function collectKnownVideoSizes(state: FrameEvaluatorState): Record<string, MediaSource> {
+  const knownSizes: Record<string, MediaSource> = Object.create(null);
+  for (const asset of state.work.assets) {
+    const known = state.videoDecoder.knownSize(asset.id);
+    if (known) knownSizes[asset.id] = known;
+  }
+  return knownSizes;
+}
+
+async function encodeDirectCanvasSurface(
+  state: FrameEvaluatorState,
+  frame: EvaluatedFrame,
+  frameIndex: number,
+  options: { callPage?: CallPage | undefined; surfaceImages: Record<string, string> },
+): Promise<boolean> {
+  const surface = directCanvasSurface(frame);
+  if (!surface || !options.callPage) return false;
+  const compiled = state.customScenes[surface.path];
+  if (!compiled) throw new Error('未找到已编译源码：' + surface.path);
+  await state.uploader.uploadAssets(options.callPage);
+  const compositingPng = await options.callPage(
+    'addSurfaceVideoFrame',
+    frameIndex,
+    surface,
+    compiled,
+  );
+  if (compositingPng === undefined) return true;
+  // 复用已求值的表面帧，保留合成器对画布透明像素和作品底板的原有处理。
+  options.surfaceImages[surface.clipId] = compositingPng;
+  return false;
+}
+
+async function evaluatePreparedFrame(
+  state: FrameEvaluatorState,
+  frameIndex: number,
+  purpose: 'inspect' | 'export',
+  callPage?: CallPage,
+) {
+  state.signal.throwIfAborted();
+  const knownSizes = collectKnownVideoSizes(state);
+  const initial = evalFrame(
+    mergeMediaSources(state.prepared, knownSizes),
+    frameIndex,
+    state.viewport,
+    state.clicks,
+    state.customScenes,
+  );
+  // 首次纯求值只发现需要准备的界面。正式合成只读快照，不接触 DOM。
+  const entries = await measureRequiredHtmlLayouts(state, initial, purpose, callPage);
+  const ready = bindHtmlLayouts(state.prepared, frameIndex, entries);
+  const frameImages: Record<string, Record<number, string>> = Object.assign(
+    Object.create(null),
+    state.images,
+  );
+  await decodeFrameLayerMedia(state, initial, { purpose, callPage, frameImages, knownSizes });
+
+  // 像素已按真实帧号求值。独占页面只显示一帧，固定 SVG 内部命名空间的时间元数据。
+  const composed = composeFrame({
+    prepared: ready,
+    frameIndex,
+    viewport: state.viewport,
+    mediaClicks: state.clicks,
+    customScenes: state.customScenes,
+    mediaSizes: knownSizes,
+    mediaFrames: frameImages,
+    normalizeTimeMetadata: true,
+  });
+  const { frame } = composed;
+  const issues: InspectionIssues = [
+    ...composed.issues,
+    ...collectMissingMediaIssues(state, frame, frameImages, purpose),
+  ];
+  const surfaceImages: Record<string, string> = Object.create(null);
+  const surfaceCtx = {
+    customScenes: state.customScenes,
+    uploader: state.uploader,
+    timing: state.timing,
+    purpose,
+    callPage,
+  };
+  return {
+    frame,
+    issues,
+    encodeSurface: () =>
+      encodeDirectCanvasSurface(state, frame, frameIndex, { callPage, surfaceImages }),
+    renderInlinePlan: () => buildInlineSurfacePlan(frame, composed.html, surfaceCtx),
+    async renderHtml() {
+      const hasSurfaceImage = await renderFallbackSurfaceImages(frame, surfaceImages, surfaceCtx);
+      if (!hasSurfaceImage) return composed.html;
+      const buildFinalHtml = () =>
+        composeFrame({
+          prepared: ready,
+          frameIndex,
+          viewport: state.viewport,
+          mediaClicks: state.clicks,
+          customScenes: state.customScenes,
+          mediaSizes: knownSizes,
+          mediaFrames: frameImages,
+          surfaceFrames: surfaceImages,
+          normalizeTimeMetadata: true,
+        }).html;
+      return state.timing
+        ? state.timing.measure('composeHtmlMs', buildFinalHtml)
+        : buildFinalHtml();
+    },
+  };
+}
+
+/** 质检与导出共享一次准备结果。导出者传入预设帧率的作品投影，所有片段和锚点一同换算。 */
+export async function prepareOffscreenFrames(
+  work: WorkDocument,
+  viewport: FrameViewport,
+  signal: AbortSignal,
+  options: PrepareOffscreenFramesOptions = {},
+) {
+  signal.throwIfAborted();
+  const { directory, allowExternal = false, ffmpeg, stagedSources, timing, overlay, cut } = options;
+  const timeline = overlay?.timeline ?? resolveTimeline(work);
+  const sources = overlay?.sources ?? work;
+  const loaded = await loadFrameAssets({
+    work: cut ? cutFrameSources(sources, timeline, cut) : sources,
+    directory,
+    signal,
+    allowExternal,
+    stagedSources,
+  });
+  const prepared = await prepareWorkScenes(work, timeline);
+  const state: FrameEvaluatorState = {
+    work,
+    viewport,
+    signal,
+    prepared,
+    images: loaded.images,
+    clicks: loaded.clicks,
+    videoDecoder: loaded.videoDecoder,
+    customScenes: loaded.customScenes,
+    customSceneErrors: loaded.customSceneErrors,
+    uploader: createSurfaceUploader(loaded.surfaceAssets),
+    ffmpeg,
+    timing,
+    overlay,
+  };
+  return {
+    prepared,
+    customSceneErrors: loaded.customSceneErrors,
+    totalFrames: timeline.clips.reduce((end, clip) => Math.max(end, clip.endFrame), 1),
+    async at(frameIndex: number, purpose: 'inspect' | 'export', callPage?: CallPage) {
+      const evaluated = await this.evaluateAt(frameIndex, purpose, callPage);
+      return {
+        frame: evaluated.frame,
+        html: await evaluated.renderHtml(),
+        issues: evaluated.issues,
+      };
+    },
+    evaluateAt(frameIndex: number, purpose: 'inspect' | 'export', callPage?: CallPage) {
+      return evaluatePreparedFrame(state, frameIndex, purpose, callPage);
+    },
+  };
+}

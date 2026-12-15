@@ -1,0 +1,359 @@
+import { execFile, spawn, type ChildProcessByStdio } from 'node:child_process';
+import { closeSync, openSync, rmSync } from 'node:fs';
+import type { Readable, Writable } from 'node:stream';
+import { promisify } from 'node:util';
+import type { ExportPreset } from '@linetest/contracts';
+import type { VerifiedFfmpeg } from '../../../infra/media/ffmpeg-bin.js';
+import { OVERLAY_ENCODER_ARGS } from '../overlay-export.js';
+import { withRasterizer } from '../rasterizer/electron-rasterizer.js';
+import type { FrameRasterizer } from '../rasterizer/types.js';
+import { audioArgs } from './audio-mix-args.js';
+import { createBoundedPipeWriter, raceAbort, writeFrames, writeFramesRaw } from './frame-writer.js';
+import {
+  normalizationTarget,
+  withHeartbeat,
+  type BuildFfmpegEncodeArgsInput,
+  type ExportContext,
+  type FfmpegVideoPipeFormat,
+} from './types.js';
+
+const run = promisify(execFile);
+
+/**
+ * 根据目标画幅推导 Windows Media Foundation H.264 编码参数。
+ * 使用 `-b:v` 控制目标码率：4K 及以上 24 Mbps，1080p 及以上 10 Mbps，720p 及以下 6 Mbps。
+ */
+function windowsMediaFoundationArgs(preset: ExportPreset): string[] {
+  const pixels = preset.widthPx * preset.heightPx;
+  const bitrateMbps = pixels >= 3840 * 2160 ? 24 : pixels >= 1920 * 1080 ? 10 : 6;
+  return ['-c:v', 'h264_mf', '-b:v', `${bitrateMbps}M`];
+}
+
+/**
+ * 探测并选择当前平台的视频编码器参数：
+ * - darwin：先试编码 1 帧 `h264_videotoolbox -q:v 65`，失败回退 `mpeg4 -q:v 3`；
+ * - win32：先试编码 1 帧 `h264_mf`（按画幅设合理码率），失败回退 `mpeg4 -q:v 3`；
+ * - 其他平台：直接回退 `mpeg4 -q:v 3`。
+ */
+export async function resolveVideoEncoderArgs(
+  ffmpeg: VerifiedFfmpeg,
+  preset: ExportPreset,
+  signal: AbortSignal,
+  platform: NodeJS.Platform = process.platform,
+): Promise<string[]> {
+  const hardware =
+    platform === 'darwin'
+      ? ['-c:v', 'h264_videotoolbox', '-q:v', '65']
+      : platform === 'win32'
+        ? windowsMediaFoundationArgs(preset)
+        : undefined;
+  if (hardware) {
+    // 实际试编码一帧可同时发现未编入系统硬件编码器和当前硬件无法创建编码会话的情况。
+    try {
+      await run(
+        ffmpeg.command,
+        [
+          '-v',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          `color=s=${preset.widthPx}x${preset.heightPx}:r=${preset.fps.numerator}/${preset.fps.denominator}`,
+          '-frames:v',
+          '1',
+          ...hardware,
+          '-f',
+          'null',
+          '-',
+        ],
+        { env: ffmpeg.env, signal, timeout: 10_000, killSignal: 'SIGKILL' },
+      );
+      return hardware;
+    } catch {
+      signal.throwIfAborted();
+    }
+  }
+  return ['-c:v', 'mpeg4', '-q:v', '3'];
+}
+
+/** 构造 FFmpeg 视频标准输入参数，确保 `raw-bgra` 与 `png` 两种管道均使用精确有理数帧率。 */
+export function buildFfmpegVideoInputArgs(
+  preset: ExportPreset,
+  format: FfmpegVideoPipeFormat,
+): string[] {
+  const fps = `${preset.fps.numerator}/${preset.fps.denominator}`;
+  if (format === 'raw-bgra') {
+    return [
+      '-f',
+      'rawvideo',
+      '-pix_fmt',
+      'bgra',
+      '-s',
+      `${preset.widthPx}x${preset.heightPx}`,
+      '-r',
+      fps,
+      '-i',
+      '-',
+    ];
+  }
+  return ['-f', 'image2pipe', '-vcodec', 'png', '-r', fps, '-i', '-'];
+}
+
+/** 构造 FFmpeg 完整命令行参数（供生产编码与单元测试共用）。 */
+export function buildFfmpegEncodeArgs(input: BuildFfmpegEncodeArgsInput): string[] {
+  const { preset, pipeFormat, audio, videoEncoderArgs, tempPath, pixelFormat = 'yuv420p' } = input;
+  return [
+    '-hide_banner',
+    '-loglevel',
+    'error',
+    '-progress',
+    'pipe:1',
+    '-y',
+    ...buildFfmpegVideoInputArgs(preset, pipeFormat),
+    ...audioArgs(audio, normalizationTarget(preset)),
+    ...videoEncoderArgs,
+    '-pix_fmt',
+    pixelFormat,
+    '-movflags',
+    '+faststart',
+    tempPath,
+  ];
+}
+
+interface ManagedFfmpegChild {
+  readonly child: ChildProcessByStdio<Writable, Readable, Readable>;
+  readonly active: AbortSignal;
+  readonly closed: Promise<void>;
+  readonly diagnostics: () => string;
+  readonly stop: () => void;
+  readonly dispose: () => void;
+}
+
+function launchFfmpegChild(
+  ffmpeg: VerifiedFfmpeg,
+  args: string[],
+  signal: AbortSignal,
+  heartbeat: (() => void) | undefined,
+): ManagedFfmpegChild {
+  const child = spawn(ffmpeg.command, args, { env: ffmpeg.env, stdio: ['pipe', 'pipe', 'pipe'] });
+  // 消费 FFmpeg 进度输出并顺带触发心跳，避免 stdout 缓冲区写满阻塞子进程。
+  child.stdout.on('data', () => heartbeat?.());
+  let stderrTail = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk: string) => {
+    stderrTail = (stderrTail + chunk).slice(-8192);
+    heartbeat?.();
+  });
+  const failure = new AbortController();
+  const active = AbortSignal.any([signal, failure.signal]);
+  child.on('error', (error) => failure.abort(error));
+  child.stdin.on('error', (error) => failure.abort(error));
+  const closed = new Promise<void>((resolve) =>
+    child.once('close', (code) => {
+      if (code !== 0) failure.abort(new Error('FFmpeg 编码失败：' + (stderrTail.trim() || code)));
+      resolve();
+    }),
+  );
+  // 取消、超时或光栅化失败先关闭输入并发送 SIGTERM；不响应的编码器在半秒后强制退出。
+  let forceKill: NodeJS.Timeout | undefined;
+  const stop = () => {
+    if (child.exitCode !== null || child.signalCode !== null || forceKill) return;
+    child.stdin.destroy();
+    child.kill('SIGTERM');
+    forceKill = setTimeout(() => child.kill('SIGKILL'), 500);
+  };
+  active.addEventListener('abort', stop, { once: true });
+  return {
+    child,
+    active,
+    closed,
+    diagnostics: () => stderrTail.trim(),
+    stop,
+    dispose() {
+      clearTimeout(forceKill);
+      active.removeEventListener('abort', stop);
+    },
+  };
+}
+
+async function pipeFramesToChild(
+  ctx: ExportContext,
+  rasterizer: FrameRasterizer,
+  pipeFormat: FfmpegVideoPipeFormat,
+  proc: ManagedFfmpegChild,
+): Promise<void> {
+  const { stdin } = proc.child;
+  if (pipeFormat === 'raw-bgra' && rasterizer.captureRaw) {
+    const writer = createBoundedPipeWriter(stdin, proc.active);
+    await raceAbort(
+      proc.active,
+      writeFramesRaw({
+        scenes: ctx.scenes,
+        rasterizer,
+        captureRaw: rasterizer.captureRaw,
+        signal: proc.active,
+        write: (_index, bytes) => writer.write(bytes),
+        progress: ctx.progress,
+        startFrame: ctx.startFrame,
+        endFrame: ctx.endFrame,
+        timing: ctx.timing,
+      }),
+    );
+    if (ctx.timing) await ctx.timing.measure('pipeWriteMs', () => writer.flush());
+    else await writer.flush();
+    return;
+  }
+  await raceAbort(
+    proc.active,
+    writeFrames({
+      scenes: ctx.scenes,
+      rasterizer,
+      signal: proc.active,
+      write: (_index, png) =>
+        new Promise<void>((resolve, reject) => {
+          stdin.write(png, (error) => (error ? reject(error) : resolve()));
+        }),
+      progress: ctx.progress,
+      preferFastCanvasEncode: false,
+      startFrame: ctx.startFrame,
+      endFrame: ctx.endFrame,
+      timing: ctx.timing,
+    }),
+  );
+}
+
+interface SpawnEncodeInput {
+  readonly ffmpeg: VerifiedFfmpeg;
+  readonly ctx: ExportContext;
+  readonly video: readonly string[];
+  readonly rasterizer: FrameRasterizer;
+  readonly pipeFormat: FfmpegVideoPipeFormat;
+  readonly registerCleanup: (cleanup: () => Promise<void>) => void;
+}
+
+async function spawnFfmpegAndEncode(input: SpawnEncodeInput): Promise<void> {
+  const { ffmpeg, ctx, video, rasterizer, pipeFormat, registerCleanup } = input;
+  ctx.timing?.setPipeline(pipeFormat === 'raw-bgra' ? 'ffmpeg-raw-bgra' : 'ffmpeg-png');
+  const args = buildFfmpegEncodeArgs({
+    preset: ctx.preset,
+    pipeFormat,
+    audio: ctx.audio,
+    videoEncoderArgs: video,
+    tempPath: ctx.temp,
+    pixelFormat: ctx.overlay ? 'yuva444p10le' : undefined,
+  });
+  const proc = launchFfmpegChild(ffmpeg, args, ctx.signal, ctx.heartbeat);
+  registerCleanup(async () => {
+    proc.stop();
+    await proc.closed;
+    proc.dispose();
+  });
+  try {
+    await pipeFramesToChild(ctx, rasterizer, pipeFormat, proc);
+    proc.child.stdin.end();
+    // 收尾阶段包含编码器排空、混音、loudnorm 与 +faststart 重排，持续心跳保活。
+    await withHeartbeat(ctx.heartbeat, proc.active, () =>
+      ctx.timing ? ctx.timing.measure('finalizeMs', () => proc.closed) : proc.closed,
+    );
+    proc.active.throwIfAborted();
+  } catch (error) {
+    proc.stop();
+    await proc.closed;
+    ctx.signal.throwIfAborted();
+    const detail = proc.diagnostics();
+    if (detail) throw new Error('FFmpeg 编码失败：' + detail, { cause: error });
+    throw error;
+  } finally {
+    proc.dispose();
+  }
+}
+
+/** 经随包/配置 LGPL FFmpeg 编码成片；原始 BGRA 管道失败时自动回退 PNG 管道。 */
+export async function encodeWithFfmpeg(ffmpeg: VerifiedFfmpeg, ctx: ExportContext): Promise<void> {
+  const { preset, signal, timing } = ctx;
+  const video = ctx.overlay
+    ? OVERLAY_ENCODER_ARGS
+    : await withHeartbeat(ctx.heartbeat, signal, () =>
+        timing
+          ? timing.measure('prepareMs', () => resolveVideoEncoderArgs(ffmpeg, preset, signal))
+          : resolveVideoEncoderArgs(ffmpeg, preset, signal),
+      );
+  signal.throwIfAborted();
+
+  let usedRawFastPath = false;
+  let pendingChildCleanup: (() => Promise<void>) | undefined;
+  const registerCleanup = (cleanup: () => Promise<void>) => {
+    pendingChildCleanup = cleanup;
+  };
+  const drainChild = async () => {
+    const cleanup = pendingChildCleanup;
+    pendingChildCleanup = undefined;
+    if (cleanup) await cleanup();
+  };
+
+  try {
+    await withRasterizer(
+      preset,
+      signal,
+      async (rasterizer) => {
+        // Chromium 位图是预乘 BGRA。透明导出走 NativeImage 的 PNG 编码解除预乘，直通颜色只换算一次。
+        const useRaw = !ctx.overlay && typeof rasterizer.captureRaw === 'function';
+        usedRawFastPath = useRaw;
+        await spawnFfmpegAndEncode({
+          ffmpeg,
+          ctx,
+          video,
+          rasterizer,
+          pipeFormat: useRaw ? 'raw-bgra' : 'png',
+          registerCleanup,
+        });
+      },
+      { factory: ctx.rasterizer, timing },
+    );
+    pendingChildCleanup = undefined;
+  } catch (error) {
+    // 无论取消、超时还是异常，必须先等 FFmpeg 子进程彻底退出再清理临时文件或回退。
+    await drainChild();
+    signal.throwIfAborted();
+    if (!usedRawFastPath) throw error;
+    await fallbackToPngPipe({ ffmpeg, ctx, video, error, registerCleanup, drainChild });
+    pendingChildCleanup = undefined;
+  }
+}
+
+async function fallbackToPngPipe(input: {
+  ffmpeg: VerifiedFfmpeg;
+  ctx: ExportContext;
+  video: readonly string[];
+  error: unknown;
+  registerCleanup: (cleanup: () => Promise<void>) => void;
+  drainChild: () => Promise<void>;
+}): Promise<void> {
+  const { ffmpeg, ctx, video, error, registerCleanup, drainChild } = input;
+  const reason = error instanceof Error ? error.message : String(error);
+  ctx.timing?.setFallbackReason(reason);
+  process.stderr.write(
+    `[linetest-export] 原始 BGRA 极速导出路径失败，自动回退 PNG 管道：${reason}\n`,
+  );
+  ctx.heartbeat?.();
+  rmSync(ctx.temp, { force: true });
+  closeSync(openSync(ctx.temp, 'wx', 0o600));
+  try {
+    await withRasterizer(
+      ctx.preset,
+      ctx.signal,
+      (rasterizer) =>
+        spawnFfmpegAndEncode({
+          ffmpeg,
+          ctx,
+          video,
+          rasterizer,
+          pipeFormat: 'png',
+          registerCleanup,
+        }),
+      { factory: ctx.rasterizer, timing: ctx.timing },
+    );
+  } catch (fallbackError) {
+    await drainChild();
+    throw fallbackError;
+  }
+}

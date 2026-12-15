@@ -88,6 +88,51 @@ function collectPackages(entry) {
   return packages;
 }
 
+function fallbackRootLicense(dir, pkg, packages) {
+  if (pkg.name.startsWith('@earendil-works/pi-') && pkg.version === '1.9.0') return piLicense;
+  if (pkg.name === 'data-uri-to-buffer') {
+    const license = readFileSync(join(dir, 'README.md'), 'utf8')
+      .split('(The MIT License)')[1]
+      ?.split('[rfc]:')[0];
+    if (!license?.includes('Permission is hereby granted')) {
+      throw new Error('缺少 data-uri-to-buffer 的 MIT 正文');
+    }
+    return license.replaceAll('&lt;', '<').replaceAll('&gt;', '>').trim();
+  }
+  if (
+    (pkg.name === 'proxy-agent-negotiate' && pkg.license === 'MIT') ||
+    (pkg.name.startsWith('@aws-sdk/') && pkg.license === 'Apache-2.0')
+  ) {
+    // 部分 npm 发布物省略了同一上游仓库的许可，复用随树发布的原文及署名。
+    const sibling = pkg.name === 'proxy-agent-negotiate' ? 'agent-base' : '@aws-sdk/core';
+    const source = [...packages].find(([, { pkg: other }]) => other.name === sibling)?.[0];
+    if (!source) throw new Error('缺少同源许可：' + sibling);
+    return readFileSync(join(source, 'LICENSE'), 'utf8');
+  }
+  throw new Error('缺少随包许可证正文：' + pkg.name);
+}
+
+function appendQuickjsNotices(dir, pkg, texts) {
+  if (pkg.name !== 'quickjs-wasi') return;
+  const binary = readFileSync(join(dir, mbedTls.binary));
+  if (
+    pkg.name + '@' + pkg.version !== mbedTls.owner ||
+    createHash('sha256').update(binary).digest('hex') !== mbedTls.sha256
+  ) {
+    throw new Error('quickjs-wasi 或 crypto.so 已变更，请重新核对内嵌组件许可');
+  }
+  texts.push(
+    readFileSync(
+      new URL('./builtin-agent-licenses/quickjs-wasi-3.6.2.txt', import.meta.url),
+      'utf8',
+    ),
+    readFileSync(
+      new URL('./builtin-agent-licenses/mbedtls-4.0.0.Apache-2.0.txt', import.meta.url),
+      'utf8',
+    ),
+  );
+}
+
 function notices(dir, pkg, packages) {
   const files = readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter(
@@ -101,51 +146,11 @@ function notices(dir, pkg, packages) {
     .map((entry) => join(entry.parentPath, entry.name))
     .sort();
   const texts = files.map((path) => readFileSync(path, 'utf8'));
-  if (
-    !files.some(
-      (path) => dirname(path) === dir && /^(?:licen[cs]e|copying)(?:[._-]|$)/i.test(basename(path)),
-    )
-  ) {
-    if (pkg.name.startsWith('@earendil-works/pi-') && pkg.version === '1.9.0')
-      texts.unshift(piLicense);
-    else if (pkg.name === 'data-uri-to-buffer') {
-      const license = readFileSync(join(dir, 'README.md'), 'utf8')
-        .split('(The MIT License)')[1]
-        ?.split('[rfc]:')[0];
-      if (!license?.includes('Permission is hereby granted'))
-        throw new Error('缺少 data-uri-to-buffer 的 MIT 正文');
-      texts.unshift(license.replaceAll('&lt;', '<').replaceAll('&gt;', '>').trim());
-    } else if (
-      (pkg.name === 'proxy-agent-negotiate' && pkg.license === 'MIT') ||
-      (pkg.name.startsWith('@aws-sdk/') && pkg.license === 'Apache-2.0')
-    ) {
-      // 部分 npm 发布物省略了同一上游仓库的许可，复用随树发布的原文及署名。
-      const sibling = pkg.name === 'proxy-agent-negotiate' ? 'agent-base' : '@aws-sdk/core';
-      const source = [...packages].find(([, { pkg: other }]) => other.name === sibling)?.[0];
-      if (!source) throw new Error('缺少同源许可：' + sibling);
-      texts.unshift(readFileSync(join(source, 'LICENSE'), 'utf8'));
-    } else throw new Error('缺少随包许可证正文：' + pkg.name);
-  }
-  if (pkg.name === 'quickjs-wasi') {
-    const binary = readFileSync(join(dir, mbedTls.binary));
-    if (
-      pkg.name + '@' + pkg.version !== mbedTls.owner ||
-      createHash('sha256').update(binary).digest('hex') !== mbedTls.sha256
-    )
-      throw new Error('quickjs-wasi 或 crypto.so 已变更，请重新核对内嵌组件许可');
-    texts.push(
-      readFileSync(
-        new URL('./builtin-agent-licenses/quickjs-wasi-3.6.2.txt', import.meta.url),
-        'utf8',
-      ),
-    );
-    texts.push(
-      readFileSync(
-        new URL('./builtin-agent-licenses/mbedtls-4.0.0.Apache-2.0.txt', import.meta.url),
-        'utf8',
-      ),
-    );
-  }
+  const hasRootLicense = files.some(
+    (path) => dirname(path) === dir && /^(?:licen[cs]e|copying)(?:[._-]|$)/i.test(basename(path)),
+  );
+  if (!hasRootLicense) texts.unshift(fallbackRootLicense(dir, pkg, packages));
+  appendQuickjsNotices(dir, pkg, texts);
   if (
     texts.some((text) =>
       /GNU (?:AFFERO |LESSER |LIBRARY )?GENERAL PUBLIC LICENSE|\b(?:LGPL|AGPL|GPL)(?:v?\d|\b)/i.test(
@@ -209,7 +214,7 @@ export async function bundleBuiltinAgent(desktopDir, outDir) {
     }
   }
   cpSync(
-    join(desktopDir, 'src/main/builtin-director-redaction.ts'),
+    join(desktopDir, 'src/main/agent/builtin/builtin-director-redaction.ts'),
     join(outDir, 'protect-history.ts'),
   );
   writeFileSync(

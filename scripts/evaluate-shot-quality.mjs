@@ -13,7 +13,7 @@ const ffmpeg =
     process.platform + '-' + process.arch,
     process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg',
   );
-const analysis = resolve('apps/desktop/src/main/media-analysis');
+const analysis = resolve('apps/desktop/src/main/domains/media/engine');
 const {
   module: { detectShots },
 } = await runnerImport(join(analysis, 'shot-detection.ts'));

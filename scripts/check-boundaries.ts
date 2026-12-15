@@ -270,9 +270,10 @@ function checkFileImports(
       specifier.startsWith('.') || isAbsolute(specifier) || specifier.startsWith('file:');
     let reason: string | undefined;
     if (isLocal) {
-      const destination = specifier.startsWith('file:')
-        ? fileURLToPath(specifier)
-        : resolve(dirname(file), specifier);
+      const cleanSpecifier = specifier.split(/[?#]/, 1)[0] ?? specifier;
+      const destination = cleanSpecifier.startsWith('file:')
+        ? fileURLToPath(cleanSpecifier)
+        : resolve(dirname(file), cleanSpecifier);
       reason = relativeImportViolation(file, destination, owner, ctx);
       if (trackCycles) recordCycleEdge(ctx.root, { file, destination, isTypeOnly }, edges);
     } else {

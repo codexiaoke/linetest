@@ -1,0 +1,276 @@
+.stage {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
+  display: grid;
+  place-items: center;
+  padding: 40px 20px;
+  outline: none;
+  -webkit-app-region: no-drag;
+  background:
+    radial-gradient(ellipse 60% 65% at 50% 42%, var(--ui-tint), transparent), var(--ui-background);
+}
+
+.stage[role='status'] {
+  z-index: 0;
+}
+
+.frame {
+  --light: var(--ui-accent);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: min(540px, 100%);
+  height: min(486px, 100dvh - 80px);
+  min-width: 0;
+  padding: 30px 34px;
+  border: 1px solid var(--ui-border);
+  border-radius: var(--ui-radius-card);
+  background:
+    radial-gradient(
+      ellipse 65% 46% at 50% 25%,
+      color-mix(in srgb, var(--light) 9%, transparent),
+      transparent
+    ),
+    var(--ui-panel);
+  box-shadow: var(--ui-shadow);
+}
+
+.frame[data-state='ready'] {
+  --light: var(--ui-success);
+}
+
+.frame[data-state='error'] {
+  --light: var(--ui-danger);
+}
+
+.frame[data-state='manual'] {
+  height: min(580px, 100dvh - 80px);
+}
+
+.frame[data-state='setup'] {
+  width: min(900px, 100%);
+  height: min(800px, 100dvh - 80px);
+  animation: expand 280ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.brackets {
+  --edge: linear-gradient(var(--light), var(--light));
+  position: absolute;
+  inset: 10px;
+  pointer-events: none;
+  opacity: 0.78;
+  background:
+    var(--edge) left top,
+    var(--edge) right top,
+    var(--edge) left bottom,
+    var(--edge) right bottom,
+    var(--edge) left top,
+    var(--edge) right top,
+    var(--edge) left bottom,
+    var(--edge) right bottom;
+  background-repeat: no-repeat;
+  background-size:
+    18px 1px,
+    18px 1px,
+    18px 1px,
+    18px 1px,
+    1px 18px,
+    1px 18px,
+    1px 18px,
+    1px 18px;
+}
+
+.brackets::before,
+.brackets::after {
+  content: '';
+  position: absolute;
+  inset: 0 30px auto;
+  height: 7px;
+  background:
+    linear-gradient(var(--light), var(--light)) center / 2px 100% no-repeat,
+    repeating-linear-gradient(90deg, var(--ui-muted) 0 1px, transparent 1px 40px) center top / 40px
+      6px repeat-x,
+    repeating-linear-gradient(90deg, var(--ui-border) 0 1px, transparent 1px 8px) center top / 8px
+      3px repeat-x;
+}
+
+.brackets::after {
+  inset-block: auto 0;
+  transform: rotate(180deg);
+}
+
+.meter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+
+.timecode {
+  font: 11px/1.4 var(--ui-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.06em;
+  color: var(--light);
+}
+
+.optics {
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  height: clamp(72px, 16vh, 100px);
+  overflow: hidden;
+  color: var(--light);
+  background:
+    linear-gradient(90deg, transparent, var(--ui-border) 20% 80%, transparent) center / 100% 1px
+      no-repeat,
+    linear-gradient(var(--ui-border), var(--ui-border)) center / 1px 100% no-repeat;
+}
+
+.target {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid color-mix(in srgb, currentColor 52%, transparent);
+  background: color-mix(in srgb, currentColor 8%, var(--ui-panel));
+  box-shadow: 0 0 32px color-mix(in srgb, currentColor 24%, transparent);
+}
+
+.target::before,
+.target::after {
+  content: '';
+  position: absolute;
+  width: 84px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 1px solid var(--ui-border);
+}
+
+.target::after {
+  background: repeating-conic-gradient(from -0.5deg, currentColor 0 1deg, transparent 1deg 15deg);
+  mask: radial-gradient(closest-side, transparent 88%, currentColor 89%);
+}
+
+/* 扫描与呼吸只改变合成层的位移和透明度，不逐帧重绘光影或标尺。 */
+.frame[data-running='true'] .target::before {
+  animation: pulse 1.8s ease-out infinite;
+  border-color: currentColor;
+}
+
+.beam {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, currentColor, transparent) center / 80% 1px
+    no-repeat;
+  animation: sweep 1.9s ease-in-out infinite;
+}
+
+.title {
+  flex: none;
+  text-align: center;
+  font-size: 17px;
+  letter-spacing: 0.04em;
+}
+
+.frame[data-state='ready'] .title,
+.actions strong {
+  color: var(--ui-success);
+}
+
+.editor {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 4px 8px;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.actions strong {
+  margin-right: auto;
+}
+
+.stage[data-leaving='true'] {
+  animation: fade 150ms 300ms ease-in forwards;
+}
+
+@keyframes pulse {
+  from {
+    transform: scale(0.8);
+    opacity: 0.5;
+  }
+  to {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+}
+
+@keyframes sweep {
+  0% {
+    transform: translateY(-50%);
+    opacity: 0;
+  }
+  50% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translateY(50%);
+    opacity: 0;
+  }
+}
+
+@keyframes expand {
+  from {
+    transform: scale(0.86);
+    opacity: 0.4;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes fade {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (max-height: 660px), (max-width: 560px) {
+  .stage {
+    padding: 36px 8px 8px;
+  }
+  .frame {
+    padding: 22px;
+    gap: 6px;
+  }
+  .optics {
+    height: 90px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage[data-leaving='true'],
+  .frame[data-state='setup'],
+  .frame[data-running='true'] .target::before {
+    animation: none;
+  }
+  .beam {
+    display: none;
+  }
+}

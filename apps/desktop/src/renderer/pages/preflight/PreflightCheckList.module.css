@@ -1,0 +1,140 @@
+.results {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.track {
+  --tone: var(--ui-muted);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 6px;
+  border-top: 1px solid var(--ui-line);
+}
+
+.track[data-status='ready'] {
+  --tone: var(--ui-success);
+}
+
+.track[data-status='running'],
+.track[data-connect='true'] {
+  --tone: var(--ui-accent);
+}
+
+.track[data-status='attention'][data-connect='false'] {
+  --tone: var(--ui-warning);
+}
+
+.track[data-status='unavailable'] {
+  --tone: var(--ui-danger);
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--tone);
+  background: var(--tone);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--tone) 10%, transparent);
+}
+
+.track:is([data-status='pending'], [data-status='optional']) .dot {
+  background: transparent;
+}
+
+.track[data-status='running'] .dot {
+  animation: signal 1.1s ease-in-out infinite alternate;
+}
+
+.copy {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.name strong {
+  font-weight: 600;
+}
+
+.copy p {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--ui-muted);
+}
+
+.elapsed {
+  flex: none;
+  font: 11px/1.5 var(--ui-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ui-muted);
+}
+
+.permissions {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-top: 12px;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--ui-muted);
+  border-top: 1px solid var(--ui-line);
+}
+
+.list[data-compact='true'] {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+}
+
+.list[data-compact='true'] .track {
+  gap: 10px;
+  padding-inline: 14px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-control);
+  background: var(--ui-raised);
+  color: var(--ui-muted);
+  font-size: 12px;
+}
+
+.list[data-compact='true'] .track[data-connect='true'] {
+  border-color: var(--ui-accent-border);
+  color: var(--ui-accent);
+  background: var(--ui-tint);
+}
+
+@keyframes signal {
+  from {
+    opacity: 0.4;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 660px) {
+  .list[data-compact='true'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .track[data-status='running'] .dot {
+    animation: none;
+  }
+}

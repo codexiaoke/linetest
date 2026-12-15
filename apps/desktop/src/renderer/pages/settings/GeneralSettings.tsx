@@ -10,6 +10,7 @@ import { Button, Disclosure, Switch } from '../../shared/ui';
 import { AnalysisCacheRow } from './sections/AnalysisCacheRow';
 import { AppearanceSettings } from './sections/AppearanceSettings';
 import { DirectorSkillsAdvanced, FfmpegAdvanced } from './sections/GeneralAdvancedPanels';
+import { PreflightSummaryCard } from './sections/PreflightSummaryCard';
 import { AdvancedUpdateSettings, UpdateSettings } from './sections/UpdateSettings';
 import g from './GeneralSettings.module.css';
 import s from './SettingsPage.module.css';
@@ -20,7 +21,7 @@ const NOTIFICATIONS = [
   { key: 'onUpdateAvailable', label: '发现新版本' },
 ] as const;
 
-/** 通用设置页：聚焦外观、托盘、通知与更新，低频技术项统一收纳至底部折叠区。 */
+/** 通用设置页保留环境体检入口，低频技术项统一收纳至底部折叠区。 */
 export function GeneralSettings({
   snapshot,
   themeChoice,
@@ -75,6 +76,7 @@ export function GeneralSettings({
         saving={savingTheme}
         onChange={onChangeTheme}
       />
+      <PreflightSummaryCard preflight={snapshot.preflight} send={send} />
 
       <section className={`${s.card} ${g.switchList}`} aria-label="窗口与提醒">
         <div className={g.preferenceRow}>

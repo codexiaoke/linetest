@@ -7,7 +7,7 @@ import {
   type CSSProperties,
 } from 'react';
 import { RefreshIcon } from '@hugeicons/core-free-icons';
-import { BrandMark, Button, ErrorBanner, ErrorContext, Icon } from '../shared/ui';
+import { Button, ErrorBanner, ErrorContext, Icon } from '../shared/ui';
 import { isMacPlatform, isWindowsPlatform, type Send } from '../shared/model';
 import type { WorkbenchSnapshot, DesktopBridgeApi } from '@linetest/contracts';
 
@@ -28,6 +28,7 @@ import {
   SceneBridgeContext,
 } from '../shared/state';
 import { CaptureHudPage } from '../pages/capture-hud';
+import { StartupFrame, StudioPreflightOverlay } from '../pages/preflight';
 import { AppRouter } from './AppRouter';
 import { primitives as ui } from '../shared/styles';
 import s from './DesktopApp.module.css';
@@ -91,7 +92,9 @@ export function WorkbenchRoot({
     </main>
   );
 }
-/** 启动与刷新工作台期间的居中启动画面；正常加载仅显示柔光进度条，超时或报错时再提供重试入口。 */
+const splashDragStrip = <div className={s.splashDragStrip} aria-hidden="true" />;
+
+/** 连接前复用体检画框；正常加载不闪现重试操作，也不等待首开节拍。 */
 export function StartupSplash({ error, onReload }: { error: string; onReload: () => void }) {
   const [slow, setSlow] = useState(false);
   useEffect(() => {
@@ -101,42 +104,42 @@ export function StartupSplash({ error, onReload }: { error: string; onReload: ()
   }, [error]);
   const failed = Boolean(error);
   return (
-    <div
-      className={s.splash}
-      role="status"
-      aria-live="polite"
-      data-state={failed ? 'error' : 'loading'}
-    >
-      <div className={s.splashDragStrip} aria-hidden="true" />
-      <div className={s.splashCard}>
-        <div className={s.splashMark} aria-hidden="true">
-          <span className={s.splashGlow} />
-          <span className={s.splashTile}>
-            <BrandMark size={30} />
-          </span>
-        </div>
+    <>
+      {splashDragStrip}
+      <StartupFrame failed={failed}>
         <div className={s.splashCopy}>
-          <strong className={s.splashTitle}>Linetest</strong>
-          <p className={s.splashSubtitle}>
-            {failed ? '无法连接本地工作台，请重试载入' : '正在准备创作空间…'}
-          </p>
-        </div>
-        {!failed && (
-          <div className={s.splashBar} aria-hidden="true">
-            <span className={s.splashBarFill} />
-          </div>
-        )}
-        {(failed || slow) && (
-          <div className={s.splashActions}>
+          <strong>{failed ? '无法连接本地工作台，请重试载入' : '正在准备创作空间…'}</strong>
+          {!failed && !slow && (
+            <div className={s.waiting} aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+            </div>
+          )}
+          {(failed || slow) && (
             <Button size="sm" variant={failed ? 'primary' : 'subtle'} onClick={onReload}>
               <Icon icon={RefreshIcon} size={14} />
               重新载入
             </Button>
-          </div>
-        )}
-      </div>
-    </div>
+          )}
+        </div>
+      </StartupFrame>
+    </>
   );
+}
+
+/** 手动轮次独立于首开标记，关闭后同轮迟到的快照不能再次打开浮层。 */
+function activePreflight(
+  snapshot: WorkbenchSnapshot | undefined,
+  hud: boolean,
+  dismissedManualRunId: number,
+) {
+  if (hud || !snapshot) return;
+  const { trigger, runId, status } = snapshot.preflight;
+  if (trigger === 'manual')
+    return runId > 0 && runId !== dismissedManualRunId ? snapshot : undefined;
+  return !snapshot.onboardingCompleted && status !== 'idle' ? snapshot : undefined;
 }
 
 /** 固定预加载桥的 React 入口，所有请求的异常收敛到可关闭的错误条。 */
@@ -145,6 +148,8 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
   const hud =
     typeof window !== 'undefined' &&
     new URLSearchParams(window.location.search).get('mode') === 'capture-hud';
+  const [dismissedManualRunId, setDismissedManualRunId] = useState(0);
+  const active = activePreflight(snapshot, hud, dismissedManualRunId);
   const key = workKey(snapshot?.view);
   const send = useCallback<Send>(
     async (request) => {
@@ -196,16 +201,35 @@ export function DesktopApp({ bridge }: { bridge: DesktopBridgeApi }) {
                     {hud && snapshot && <CaptureHudPage snapshot={snapshot} send={send} />}
                     {!hud &&
                       (snapshot ? (
-                        <AppRouter
-                          session={session}
-                          snapshot={snapshot}
-                          send={send}
-                          report={report}
-                        />
+                        <div className={s.route} inert={Boolean(active)}>
+                          <AppRouter
+                            session={session}
+                            snapshot={snapshot}
+                            send={send}
+                            report={report}
+                          />
+                        </div>
                       ) : (
                         <StartupSplash error={error} onReload={() => window.location.reload()} />
                       ))}
-                    <ErrorBanner />
+                    {active ? (
+                      <>
+                        {splashDragStrip}
+                        <StudioPreflightOverlay
+                          key={
+                            active.preflight.trigger === 'manual'
+                              ? 'manual'
+                              : active.preflight.runId
+                          }
+                          snapshot={active}
+                          mode={active.preflight.trigger}
+                          send={send}
+                          onDismiss={() => setDismissedManualRunId(active.preflight.runId)}
+                        />
+                      </>
+                    ) : (
+                      <ErrorBanner />
+                    )}
                   </WorkbenchRoot>
                 </AssetUnderstandingContext.Provider>
               </AssetReaderContext.Provider>

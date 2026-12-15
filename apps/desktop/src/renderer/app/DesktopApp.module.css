@@ -1,176 +1,58 @@
-.splash {
-  position: relative;
-  height: 100%;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  overflow: hidden;
-  background:
-    radial-gradient(
-      ellipse 56% 44% at 50% 40%,
-      color-mix(in srgb, var(--ui-accent) 11%, transparent),
-      transparent 72%
-    ),
-    var(--ui-background);
+.route {
+  display: contents;
 }
 
+/* 连接与自检共用主窗口的 38px 拖动区，覆盖浮层的 no-drag。 */
 .splashDragStrip {
-  position: absolute;
-  inset: 0 0 auto 0;
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 111;
   height: 38px;
   -webkit-app-region: drag;
-}
-
-.splashCard {
-  position: relative;
-  width: min(100%, 320px);
-  padding: 32px 28px 28px;
-  border-radius: 18px;
-  border: 1px solid var(--ui-line);
-  background: color-mix(in srgb, var(--ui-panel) 88%, transparent);
-  box-shadow: var(--ui-shadow);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  text-align: center;
-  gap: 16px;
-}
-
-.splashMark {
-  position: relative;
-  width: 60px;
-  height: 60px;
-  display: grid;
-  place-items: center;
-}
-
-.splashGlow {
-  position: absolute;
-  inset: -8px;
-  border-radius: 22px;
-  background: radial-gradient(
-    circle,
-    color-mix(in srgb, var(--ui-accent) 28%, transparent),
-    transparent 68%
-  );
-  animation: splashPulse 2.2s ease-in-out infinite;
-}
-
-.splash[data-state='error'] .splashGlow {
-  background: radial-gradient(
-    circle,
-    color-mix(in srgb, var(--ui-danger) 28%, transparent),
-    transparent 68%
-  );
-  animation: none;
-}
-
-.splashTile {
-  position: relative;
-  width: 56px;
-  height: 56px;
-  border-radius: 16px;
-  display: grid;
-  place-items: center;
-  border: 1px solid var(--ui-accent-border);
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--ui-accent) 20%, var(--ui-raised)),
-    var(--ui-panel)
-  );
-  color: var(--ui-text);
-  box-shadow: var(--ui-hud-shadow);
-}
-
-.splash[data-state='error'] .splashTile {
-  border-color: color-mix(in srgb, var(--ui-danger) 48%, transparent);
-  background: linear-gradient(
-    145deg,
-    color-mix(in srgb, var(--ui-danger) 16%, var(--ui-raised)),
-    var(--ui-panel)
-  );
-  color: var(--ui-danger);
 }
 
 .splashCopy {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-}
-
-.splashTitle {
-  font-size: 16px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
-  color: var(--ui-text);
-}
-
-.splashSubtitle {
-  font-size: 12.5px;
+  align-items: center;
+  gap: 18px;
+  min-height: 0;
+  flex: 1;
+  text-align: center;
   color: var(--ui-muted);
 }
 
-.splashBar {
-  position: relative;
-  width: 148px;
-  height: 3px;
-  border-radius: 999px;
-  background: var(--ui-raised);
-  overflow: hidden;
-}
-
-.splashBarFill {
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: 44%;
-  border-radius: 999px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    var(--ui-accent),
-    var(--ui-accent-hover),
-    transparent
-  );
-  animation: splashSweep 1.35s cubic-bezier(0.4, 0, 0.2, 1) infinite;
-}
-
-.splashActions {
-  margin-top: 2px;
-}
-
-@keyframes splashPulse {
-  0%,
-  100% {
-    opacity: 0.55;
-    transform: scale(0.95);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.06);
-  }
-}
-
-@keyframes splashSweep {
-  0% {
-    transform: translateX(-110%);
-  }
-  100% {
-    transform: translateX(330%);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .splashGlow,
-  .splashBarFill {
-    animation: none;
-  }
-  .splashBarFill {
-    width: 100%;
-    opacity: 0.55;
-  }
+.splashCopy strong {
+  font-size: 17px;
+  color: var(--ui-text);
 }
 
 :global(#workbench).hud {
   background: transparent;
   overflow: hidden;
+}
+
+.waiting {
+  display: grid;
+  width: 100%;
+  flex: 1;
+  overflow: hidden;
+}
+
+.waiting i {
+  border-top: 1px solid var(--ui-line);
+  background:
+    radial-gradient(circle, var(--ui-border) 3px, transparent 4px) left 2px center / 16px 16px,
+    linear-gradient(var(--ui-border), var(--ui-border)) left 28px top 33% / 22% 6px,
+    linear-gradient(var(--ui-line), var(--ui-line)) left 28px bottom 33% / 54% 5px,
+    linear-gradient(var(--ui-line), var(--ui-line)) right 6px center / 7% 5px;
+  background-repeat: no-repeat;
+}
+
+.waiting i:nth-child(even) {
+  background-size:
+    16px 16px,
+    15% 6px,
+    37% 5px,
+    7% 5px;
 }

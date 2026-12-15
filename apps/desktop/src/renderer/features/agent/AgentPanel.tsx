@@ -1386,38 +1386,8 @@ function ConversationPanel({
               void submitPrompt(draft, 'draft');
             }}
           >
-            {selection && (
-              <div className={s.attachmentStrip}>
-                <div className={s.contextChip}>
-                  {selection.image && (
-                    <img
-                      src={'data:' + selection.image.mimeType + ';base64,' + selection.image.data}
-                      alt="画布选区截图"
-                      className={s.contextThumb}
-                    />
-                  )}
-                  <span className={s.contextLabel}>
-                    {selection.elementLabel
-                      ? `元素「${selection.elementLabel}」 · F${selection.frameIndex ?? frame}`
-                      : `画布选区 · F${selection.frameIndex ?? frame} · ${selection.aspectRatio}`}
-                  </span>
-                  <Button
-                    iconOnly
-                    className={s.contextClose}
-                    aria-label="移除画布上下文"
-                    title="移除画布上下文"
-                    onClick={() => {
-                      if (voiceNote && 'region' in voiceNote) setVoiceNote(undefined);
-                      clearSelection();
-                    }}
-                  >
-                    <Icon icon={Cancel01Icon} size={11} />
-                  </Button>
-                </div>
-              </div>
-            )}
-
             <ComposerAttachmentStrip
+              section="images"
               attachments={attachments}
               authorizedFolders={authorizedFolders}
               convertingId={convertingAttId}
@@ -1428,32 +1398,83 @@ function ConversationPanel({
               onOpenFolderMenu={() => setPlusOpen(true)}
             />
 
-            {composer && (
-              <ReferenceChips
-                references={composer.references}
-                selectedKeys={composer.selectedKeys}
-                remove={(key) => {
-                  if (
-                    voiceNote &&
-                    'range' in voiceNote &&
-                    key === promptReferenceKey({ kind: 'range', range: voiceNote.range })
-                  )
-                    setVoiceNote(undefined);
-                  composer.remove(key);
-                }}
-              />
-            )}
-            {previewOnly ? (
-              <span role="status">这段还在待审修改里，先接受修改再留言，或直接发给导演。</span>
-            ) : (
-              voiceNote &&
-              view.status !== 'empty' && (
-                <VoiceNoteChip
-                  target={voiceNote}
-                  fps={view.work.fps}
-                  remove={() => setVoiceNote(undefined)}
+            {(selection ||
+              attachments.some((att) => att.kind === 'document') ||
+              authorizedFolders.length > 0 ||
+              Boolean(composer?.references.length) ||
+              (!previewOnly && Boolean(voiceNote) && view.status !== 'empty')) && (
+              <div className={s.composerChips}>
+                {selection && (
+                  <div className={s.contextChip} data-selected="true">
+                    {selection.image && (
+                      <img
+                        src={'data:' + selection.image.mimeType + ';base64,' + selection.image.data}
+                        alt="画布选区截图"
+                        className={s.contextThumb}
+                      />
+                    )}
+                    <span className={s.contextLabel}>
+                      {selection.elementLabel
+                        ? `元素「${selection.elementLabel}」 · F${selection.frameIndex ?? frame}`
+                        : `画布选区 · F${selection.frameIndex ?? frame} · ${selection.aspectRatio}`}
+                    </span>
+                    <Button
+                      iconOnly
+                      className={s.contextClose}
+                      aria-label="移除画布上下文"
+                      title="移除画布上下文"
+                      onClick={() => {
+                        if (voiceNote && 'region' in voiceNote) setVoiceNote(undefined);
+                        clearSelection();
+                      }}
+                    >
+                      <Icon icon={Cancel01Icon} size={11} />
+                    </Button>
+                  </div>
+                )}
+
+                <ComposerAttachmentStrip
+                  section="chips"
+                  attachments={attachments}
+                  authorizedFolders={authorizedFolders}
+                  convertingId={convertingAttId}
+                  onRemoveAttachment={(id) =>
+                    setAttachments((prev) => prev.filter((item) => item.id !== id))
+                  }
+                  onConvertImageToAsset={(att) => void handleConvertImageToAsset(att)}
+                  onOpenFolderMenu={() => setPlusOpen(true)}
                 />
-              )
+
+                {composer && (
+                  <ReferenceChips
+                    references={composer.references}
+                    selectedKeys={composer.selectedKeys}
+                    remove={(key) => {
+                      if (
+                        voiceNote &&
+                        'range' in voiceNote &&
+                        key === promptReferenceKey({ kind: 'range', range: voiceNote.range })
+                      )
+                        setVoiceNote(undefined);
+                      composer.remove(key);
+                    }}
+                  />
+                )}
+
+                {!previewOnly && voiceNote && view.status !== 'empty' && (
+                  <VoiceNoteChip
+                    target={voiceNote}
+                    fps={view.work.fps}
+                    remove={() => setVoiceNote(undefined)}
+                  />
+                )}
+              </div>
+            )}
+
+            {previewOnly && (
+              <span className={s.composerNotice} role="status">
+                这段还在待审修改里，先接受修改再留言，或直接发给导演。
+              </span>
             )}
             {composerNotice && (
               <span className={s.composerNotice} role="status">

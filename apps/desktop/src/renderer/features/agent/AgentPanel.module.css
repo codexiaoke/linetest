@@ -519,22 +519,32 @@
 .composerCard:focus-within {
   border-color: color-mix(in srgb, var(--ui-text) 22%, var(--ui-border));
 }
-.attachmentStrip {
+.composerChips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
+  max-height: 96px;
+  overflow-y: auto;
 }
 .contextChip {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  padding: 3px 4px 3px 6px;
+  height: 28px;
+  padding: 0 5px 0 8px;
   border-radius: 8px;
   border: 1px solid var(--ui-accent-border);
   background: var(--ui-tint);
   color: var(--ui-text);
-  font-size: 11px;
+  font-size: 12px;
+  line-height: 1;
+  box-sizing: border-box;
+}
+.contextChip > svg {
+  color: var(--ui-muted);
+  flex: none;
 }
 .contextThumb {
   width: 24px;
@@ -548,10 +558,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.contextClose {
+.contextClose[data-icon-only] {
   width: 18px;
   height: 18px;
-  border-radius: 999px;
+  border-radius: 6px;
+  color: var(--ui-muted);
+}
+.contextClose[data-icon-only]:hover:enabled {
+  color: var(--ui-text);
+  background: var(--ui-hover);
 }
 .composerInput {
   display: block;
@@ -591,6 +606,7 @@
   align-items: center;
   gap: 2px;
   flex: none;
+  margin-inline-start: -6px;
 }
 .attachBtn[data-icon-only] {
   width: 30px;
@@ -942,9 +958,7 @@
   margin-bottom: 4px;
 }
 .composerCard .referenceStrip {
-  margin-bottom: 0;
-  overflow-y: auto;
-  max-height: 112px;
+  display: contents;
 }
 .referenceStrip .contextChip {
   min-width: 0;
@@ -952,7 +966,7 @@
 }
 .referenceStrip .contextChip:not([data-selected]) {
   border-color: var(--ui-border);
-  background: var(--ui-panel);
+  background: var(--ui-raised);
 }
 .referenceStrip :is(svg, button),
 .selected {

@@ -1,24 +1,39 @@
 import {
+  AudioWave01Icon,
   Cancel01Icon,
   Clock01Icon,
+  File01Icon,
   Film02Icon,
+  Image01Icon,
   Message01Icon,
   Note01Icon,
   TimelineIcon,
-  Folder01Icon,
 } from '@hugeicons/core-free-icons';
 import { promptReferenceKey, type PromptReference } from '@linetest/contracts';
 import { Button, Icon } from '../../shared/ui';
 import s from './AgentPanel.module.css';
 
-const icons = {
-  asset: Folder01Icon,
-  shot: Film02Icon,
-  transcript: Message01Icon,
-  clip: TimelineIcon,
-  range: Clock01Icon,
-  annotation: Note01Icon,
-};
+function referenceIcon(ref: PromptReference) {
+  if (ref.kind === 'asset') {
+    const label = ref.label ?? '';
+    if (/\.(png|jpe?g|webp|gif|svg|avif)$/i.test(label)) return Image01Icon;
+    if (/\.(mp4|mov|webm|mkv|avi)$/i.test(label)) return Film02Icon;
+    if (/\.(wav|mp3|m4a|aac|ogg|flac)$/i.test(label)) return AudioWave01Icon;
+    return File01Icon;
+  }
+  switch (ref.kind) {
+    case 'shot':
+      return Film02Icon;
+    case 'transcript':
+      return Message01Icon;
+    case 'clip':
+      return TimelineIcon;
+    case 'range':
+      return Clock01Icon;
+    case 'annotation':
+      return Note01Icon;
+  }
+}
 
 /** 气泡和输入框只展示人话标签，历史消息不提供移除操作。 */
 export function ReferenceChips({
@@ -43,7 +58,7 @@ export function ReferenceChips({
             title={ref.label}
             data-selected={selected || undefined}
           >
-            <Icon icon={icons[ref.kind]} size={13} />
+            <Icon icon={referenceIcon(ref)} size={13} />
             {selected && <span className={s.selected}>已选中</span>}
             <span className={s.contextLabel}>{ref.label}</span>
             {remove && (

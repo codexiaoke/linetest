@@ -10,6 +10,7 @@ import type {
   PreferredAgent,
   PreflightPermissions,
   SessionConfigItem,
+  TemplateCatalogProvider,
 } from '@linetest/contracts';
 import type { BuiltinDirectorOptions } from '../agent/builtin/engine/index.js';
 import type { WorkerProbe, WorkerListConfig } from '../agent/builtin/worker-protocol.js';
@@ -41,6 +42,11 @@ import type {
   SpeechService,
   TtsSynthesizer,
 } from '../domains/speech/index.js';
+import type {
+  TemplateRegistry,
+  TemplateThumbnailCache,
+  TemplateThumbnailSpec,
+} from '../domains/templates/index.js';
 import type { UpdateService } from '../domains/update/index.js';
 import type { CourseService, ProjectCoverService, WorkEditor } from '../domains/work/index.js';
 import type { AppConfigStore } from '../infra/config/config-store.js';
@@ -83,6 +89,11 @@ export interface HostOptions {
   systemTheme?: () => 'dark' | 'light';
   domain?: WorkDomainPort;
   frames?: FrameInspectorPort;
+  /** 默认读取配置根下的 templates，外部目录结构可通过独立提供器接入。 */
+  templatesDirectory?: string;
+  templateProviders?: readonly TemplateCatalogProvider[];
+  /** 仅返回 PNG 字节，不把作品路径或离屏窗口交给目录。 */
+  renderTemplateThumbnail?: (spec: TemplateThumbnailSpec) => Promise<Uint8Array | undefined>;
   chooseDirectory?: (action?: 'create_work' | 'open_work') => Promise<string | undefined>;
   chooseCourseDirectory?: (action: 'create_course' | 'open_course') => Promise<string | undefined>;
   /** 设置页「更改…」选择默认作品库目录时调用。 */
@@ -188,6 +199,10 @@ export interface WorkbenchHostContext {
   readonly localModels: LocalModelManager;
   localModelsSnapshot: LocalModelsSnapshot;
   readonly refreshLocalModels: () => Promise<void>;
+  /** 前后台作品共用同一目录，刷新成功后整体替换并广播。 */
+  readonly templates: TemplateRegistry;
+  readonly templateThumbnails: TemplateThumbnailCache;
+  readonly refreshTemplates: () => Promise<void>;
   readonly covers: ProjectCoverService;
   readonly shutdown: AbortController;
   readonly presetAudio: Map<string, { mimeType: 'audio/wav'; bytes: Uint8Array }>;

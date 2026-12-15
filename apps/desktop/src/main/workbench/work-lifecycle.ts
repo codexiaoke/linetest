@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import type { DesktopRequest } from '@linetest/contracts';
+import type { DesktopRequest, WorkDocument } from '@linetest/contracts';
 import { WorkRepository, workInterruptionReasons } from '../domains/work/index.js';
 import { assembleOpenWork, recordRecentWork } from './open-work.js';
 import { workRunning } from './work-runtime-pool.js';
@@ -8,6 +8,11 @@ import { disposeWork, disposeBackground } from './work-resources.js';
 import { allocateWorkDirectory, isTemporaryLocation } from '../infra/config/projects-directory.js';
 import { coreDomain } from '../infra/ports.js';
 import { hydrateAndWarmup } from './acp-bridge.js';
+import {
+  ensureTemplatesLoaded,
+  requireStyleKit,
+  styleAudioMix,
+} from './handlers/template-handlers.js';
 import { resolveProjectsDirectory } from './snapshot.js';
 import type { HostRequest, OpenWork, WorkbenchHostContext, WorkSwitchRequest } from './types.js';
 
@@ -75,22 +80,43 @@ function selectEpisode(
   else delete opened.pendingSeek;
 }
 
+/** 默认作品库的目录分配也会写盘，必须先校验配方及最终风格，再一次性创建完整清单。 */
+async function initialWork(
+  ctx: WorkbenchHostContext,
+  req: Extract<DesktopRequest, { type: 'create_work' }>,
+): Promise<WorkDocument> {
+  const domain = ctx.options.domain ?? coreDomain;
+  if (!req.blueprintId && !req.styleKitId)
+    return domain.create(req.title, req.aspectRatio ?? '16:9');
+  await ensureTemplatesLoaded(ctx);
+  const blueprint = req.blueprintId ? ctx.templates.resolveBlueprint(req.blueprintId) : undefined;
+  if (req.blueprintId && !blueprint) throw new Error('找不到指定配方：' + req.blueprintId);
+  const styleKitId = req.styleKitId ?? blueprint?.defaultStyleKitId;
+  if (!styleKitId) throw new Error('配方缺少默认风格包');
+  const kit = requireStyleKit(ctx, styleKitId);
+  return {
+    ...domain.create(req.title, req.aspectRatio ?? blueprint?.defaultAspectRatio ?? '16:9'),
+    visualTheme: kit.visualTheme,
+    audioMix: styleAudioMix(kit),
+    templateContext: {
+      ...(blueprint && { blueprintId: blueprint.id }),
+      styleKitId: kit.id,
+    },
+  };
+}
+
 async function openWorkAtDirectory(
   ctx: WorkbenchHostContext,
-  req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>,
+  initial: WorkDocument | undefined,
   directory: string,
   episode: { id?: string | undefined; pendingSeek: OpenWork['pendingSeek']; park: boolean },
 ): Promise<void> {
-  const resident = req.type === 'open_work' ? ctx.pool.take(directory) : undefined;
+  const resident = initial ? undefined : ctx.pool.take(directory);
   let repo: WorkRepository | undefined;
   let opened = resident;
   try {
     if (!opened) {
-      const domain = ctx.options.domain ?? coreDomain;
-      repo =
-        req.type === 'create_work'
-          ? WorkRepository.create(directory, domain.create(req.title, req.aspectRatio ?? '16:9'))
-          : WorkRepository.open(directory);
+      repo = initial ? WorkRepository.create(directory, initial) : WorkRepository.open(directory);
       opened = assembleOpenWork(ctx, repo);
     }
     recordRecentWork(ctx, opened.editor.repo);
@@ -179,6 +205,8 @@ async function prepareOpen(
   req: Extract<DesktopRequest, { type: 'open_work' | 'create_work' }>,
   episode?: { id: string; seekToTick?: number | undefined },
 ): Promise<SwitchPlan | undefined> {
+  const initial = req.type === 'create_work' ? await initialWork(ctx, req) : undefined;
+  if (ctx.closed) return;
   const path = await resolveOpenWorkDirectory(ctx, req);
   if (!path) return undefined;
   const directory = req.type === 'open_work' ? realpathSync.native(path) : path;
@@ -203,7 +231,7 @@ async function prepareOpen(
     run: async (park) => {
       if (ctx.current?.workDirectory === directory && ctx.current.editor.repo.requiresReopen)
         await detachCurrentWork(ctx);
-      return openWorkAtDirectory(ctx, req, directory, { id: episode?.id, pendingSeek, park });
+      return openWorkAtDirectory(ctx, initial, directory, { id: episode?.id, pendingSeek, park });
     },
   };
 }

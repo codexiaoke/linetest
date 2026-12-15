@@ -23,6 +23,7 @@ import {
   initAgentCatalog,
   initCoreServices,
   initSpeechServices,
+  initTemplateServices,
 } from './host-services.js';
 import { dispatchHostRequest } from './handlers/index.js';
 import { intakeComposerFiles, savePastedImageAsset } from './handlers/media-handlers.js';
@@ -91,6 +92,7 @@ export class WorkbenchHostController {
       agents,
       webResearch: createWebResearch(options, () => preferences),
       ...speech,
+      ...initTemplateServices(options, core, shutdown.signal),
       shutdown,
       presetAudio: new Map(),
       layoutRequests: new Map(),
@@ -131,6 +133,11 @@ export class WorkbenchHostController {
 
   private startBackgroundChecks() {
     const { options, preferences, agents } = this.ctx;
+    // 个人目录扫描包含同步读盘，先让启动请求完成。首轮工具已按需加载时不重复扫描。
+    setImmediate(() => {
+      if (this.ctx.closed || this.ctx.templates.snapshot().updatedAt) return;
+      void this.ctx.refreshTemplates().catch(() => console.warn('模板目录读取失败'));
+    });
     if (resolveSpeechRuntimeBinary(options.speechRuntimeDir))
       void this.ctx.refreshLocalModels().catch(() => console.warn('本地模型库读取失败'));
     if (agents.canDetect) {

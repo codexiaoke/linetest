@@ -1,4 +1,4 @@
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { AppConfig } from '@linetest/contracts';
 import { AgentChannelCatalog } from '../agent/acp/agent-channel-catalog.js';
 import { DirectorSkillsLoader } from '../agent/session/skills-loader.js';
@@ -14,6 +14,15 @@ import {
   createLocalModelSpeechProvider,
   transcribeWithLocalModel,
 } from '../domains/speech/index.js';
+import {
+  builtinHtmlMaterializer,
+  createBuiltinTemplateProvider,
+  TemplateRegistry,
+  TemplateThumbnailCache,
+  UserTemplateCatalogProvider,
+  type TemplateThumbnailSpec,
+} from '../domains/templates/index.js';
+import { renderTemplateFrame } from './handlers/template-thumbnails.js';
 import { UpdateService } from '../domains/update/index.js';
 import { CourseService, ProjectCoverService } from '../domains/work/index.js';
 import { AppConfigStore } from '../infra/config/config-store.js';
@@ -203,4 +212,55 @@ export function initSpeechServices(
       ctx.broadcast();
     },
   };
+}
+
+/** 目录和缩略图共享宿主生命周期。首次调用与启动探测并发时，只等待一次完整扫描。 */
+export function initTemplateServices(
+  options: HostOptions,
+  core: ReturnType<typeof initCoreServices>,
+  shutdown: AbortSignal,
+) {
+  const { configDir } = core.config;
+  const directory = options.templatesDirectory ?? join(configDir, 'templates');
+  // 用户提供器从配置根自行拼接 templates，不能把默认目录重复嵌套一层。
+  const root = basename(directory) === 'templates' ? dirname(directory) : directory;
+  const providers = options.templateProviders ?? [
+    new UserTemplateCatalogProvider(root),
+    createBuiltinTemplateProvider(),
+  ];
+  async function renderFrame(spec: TemplateThumbnailSpec): Promise<Uint8Array | undefined> {
+    if (shutdown.aborted) return;
+    const { frames, renderTemplateThumbnail } = options;
+    if (renderTemplateThumbnail) {
+      const bytes = await renderTemplateThumbnail(spec);
+      return shutdown.aborted ? undefined : bytes;
+    }
+    if (!frames || frames === unavailableFrames) return;
+    return core.scheduler.run('offscreen', 'background', shutdown, () =>
+      renderTemplateFrame(templates, frames, spec, shutdown),
+    );
+  }
+  const templateThumbnails = new TemplateThumbnailCache({
+    cacheDir: join(configDir, 'cache', 'template-thumbnails'),
+    renderFrame,
+  });
+  const templates = new TemplateRegistry({
+    providers,
+    thumbnailCache: templateThumbnails,
+    htmlMaterializer: builtinHtmlMaterializer,
+  });
+  let pending: Promise<void> | undefined;
+  async function refreshTemplates() {
+    if (shutdown.aborted) return;
+    pending ??= templates
+      .refresh()
+      .then(() => {
+        if (!shutdown.aborted) core.broadcast();
+      })
+      .finally(() => {
+        pending = undefined;
+      });
+    await pending;
+  }
+  return { templates, templateThumbnails, refreshTemplates };
 }

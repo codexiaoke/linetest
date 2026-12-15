@@ -14,7 +14,9 @@ import {
   scanAuthorizedFolder,
   type WorkEditor,
 } from '../domains/work/index.js';
+import { awaitWithAbort } from '../infra/abort.js';
 import { unavailableFrames } from '../infra/ports.js';
+import { ensureTemplatesLoaded } from './handlers/template-handlers.js';
 import { resolveGlobalLibraryDir } from './snapshot.js';
 import type { OpenWork, WorkbenchHostContext } from './types.js';
 import { createVoiceAligner } from './voice-align.js';
@@ -62,6 +64,12 @@ function buildVideoToolServices(
   const exportWork = scheduledExport(ctx, current);
   const ffmpegPath = ctx.preferences.ffmpegPath ?? null;
   return {
+    templates: {
+      search: (input) => ctx.templates.search(input),
+      inspect: ({ kind, id }) => ctx.templates.inspect(kind, id),
+      resolveStyleKit: (id) => ctx.templates.resolveStyleKit(id),
+      materializeComponent: (input) => ctx.templates.materializeComponent(input),
+    },
     analysis: current.analysis,
     requestFromUser: (reqInput) =>
       requestFromUser(current, ctx.speechRecognition.summary(), reqInput, {
@@ -179,15 +187,20 @@ function conversationEditor(editor: WorkEditor, id: string) {
   });
 }
 
-export function executeVideoTool(
+/** 首轮提案和检索等待同一次目录加载，等待期间不能丢失作品或请求的取消信号。 */
+export async function executeVideoTool(
   ctx: WorkbenchHostContext,
   work: OpenWork,
   call: { name: VideoToolName; input: unknown; signal: AbortSignal; conversationId?: string },
 ) {
   assertLive(ctx, work);
   const { name, input, signal, conversationId } = call;
-  const editor = conversationId ? conversationEditor(work.editor, conversationId) : work.editor;
   const request = AbortSignal.any([signal, work.media.signal]);
+  if (['search_templates', 'inspect_template', 'apply_style_kit', 'propose_scene'].includes(name)) {
+    await awaitWithAbort(ensureTemplatesLoaded(ctx), request);
+    assertLive(ctx, work);
+  }
+  const editor = conversationId ? conversationEditor(work.editor, conversationId) : work.editor;
   const run = () =>
     videoTool({
       editor,

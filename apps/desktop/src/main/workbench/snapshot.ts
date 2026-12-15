@@ -155,6 +155,7 @@ export function buildWorkbenchSnapshot(ctx: WorkbenchHostContext): WorkbenchSnap
   // 探测异步完成，安装和进度从管理器同步读取，避免并发下载间相互覆盖。
   return WorkbenchSnapshotSchema.parse({
     appVersion: ctx.appVersion,
+    templates: ctx.templates.snapshot(),
     localModels: { ...ctx.localModelsSnapshot, ...ctx.localModels.librarySnapshot() },
     desktopPrefs: ctx.preferences.desktopPrefs,
     preflight: ctx.preflight,

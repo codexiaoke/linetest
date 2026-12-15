@@ -63,16 +63,26 @@ function expectSafeError(run: () => unknown, expected: string) {
 it.each([
   ['dashscope', 'dashscope_cosyvoice'],
   ['aliyun', 'dashscope_cosyvoice'],
+  ['alibaba', 'dashscope_cosyvoice'],
+  ['alibaba-cn', 'dashscope_cosyvoice'],
   ['bailian', 'dashscope_cosyvoice'],
+  ['qwen', 'dashscope_cosyvoice'],
   ['openai', 'openai_compat'],
   ['doubao', 'doubao_tts'],
   ['volcengine', 'doubao_tts'],
   ['ark', 'doubao_tts'],
   ['minimax', 'minimax_tts'],
+  ['minimax-cn', 'minimax_tts'],
 ] as const)('%s 只复用明确选中的账号到 %s，工作台与导演摘要均不含密钥', (provider, driver) => {
   const req = input(provider);
   const profile = resolveReusableSpeechKey({ ...req, target: 'tts', profileId: 'chosen' });
-  expect(profile).toMatchObject({ driver, enabled: true, id: 'chosen', apiKey: key });
+  expect(profile).toMatchObject({
+    driver,
+    enabled: true,
+    id: 'chosen',
+    apiKey: key,
+    ...(provider === 'minimax-cn' && { site: 'cn' }),
+  });
   expect(profile.appId).toBeUndefined();
   expect(profile.accessToken).toBeUndefined();
   expect(profile.name).not.toContain(key);

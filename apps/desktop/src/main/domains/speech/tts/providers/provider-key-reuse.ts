@@ -42,11 +42,16 @@ type CloudAsrPatch = {
 function canonicalProvider(provider: string) {
   switch (provider) {
     case 'aliyun':
+    case 'alibaba':
+    case 'alibaba-cn':
     case 'bailian':
+    case 'qwen':
       return 'dashscope';
     case 'volcengine':
     case 'ark':
       return 'doubao';
+    case 'minimax-cn':
+      return 'minimax';
     case 'dashscope':
     case 'openai':
     case 'doubao':
@@ -86,7 +91,9 @@ function authorizedAccount({ accounts, providerAccountId }: ReuseInput) {
   const parsed = BuiltinProviderAccountSchema.safeParse(account);
   if (!parsed.success || !parsed.data.apiKey) throw new Error('内置导演账号的接口地址或密钥无效');
   const provider = canonicalProvider(parsed.data.provider);
-  const origin = verifySource(provider, parsed.data.baseUrl);
+  const origin =
+    verifySource(provider, parsed.data.baseUrl) ??
+    (parsed.data.provider === 'minimax-cn' ? 'https://api.minimaxi.com' : undefined);
   return { provider, origin, apiKey: parsed.data.apiKey };
 }
 

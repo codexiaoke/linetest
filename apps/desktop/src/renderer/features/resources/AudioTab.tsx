@@ -105,7 +105,9 @@ export function AudioTab({
   assetAnalysis,
   openRecognitionSettings,
 }: ResourcePanelProps) {
-  const [section, setSection] = useState<AudioSection>('assets');
+  const [section, setSection] = useState<AudioSection>(() =>
+    view.work.assets.some((asset) => asset.kind === 'audio') ? 'assets' : 'bgm',
+  );
   const [category, setCategory] = useState<AudioCategory>('music');
   const [expanded, setExpanded] = useState<string>();
   const preview = useAudioPreview();
@@ -157,7 +159,7 @@ export function AudioTab({
         <div className={s.assetToolbar}>
           <Button
             size="xs"
-            variant="primary"
+            variant="subtle"
             disabled={!editable}
             title="导入音频"
             onClick={() => void send({ type: 'import_asset' })}

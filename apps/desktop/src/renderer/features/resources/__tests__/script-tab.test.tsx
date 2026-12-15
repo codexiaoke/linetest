@@ -56,7 +56,7 @@ it('跨人声轨串起字幕，保留原文，高亮当前句和局部词时间�
   expect(lines).toHaveLength(2);
   expect(lines?.[0]).toContain('aria-current="time"');
   expect(lines?.[0]).toContain('先取<mark>中点</mark>，再决定方向。');
-  expect(lines?.[0]).toContain('纯字幕');
+  expect(lines?.[0]).toContain('未配音');
   expect(lines?.[1]).toContain('下一句台词。');
   expect(lines?.[1]).not.toContain('aria-current');
   expect(lines?.[1]).not.toContain('说明卡');
@@ -98,7 +98,8 @@ it('双语字幕展示配音状态，点击跳转和引用分别定位原片段'
   expect(html).not.toMatch(
     /改词|重配|识别对齐|仅留字幕|录制口播|新建字幕|全部配音|读音词典|静音自动排时|导出字幕/,
   );
-  click('00:05.000下一句台词。Next sentence.');
+  expect(html).toContain('title="00:05.000"');
+  click('00:05下一句台词。Next sentence.');
   expect(props.select).toHaveBeenCalledExactlyOnceWith('second', 150);
   click('引用字幕 下一句台词。');
   expect(api.addReference).toHaveBeenCalledExactlyOnceWith({
@@ -146,7 +147,8 @@ it('字幕区保留导入音频跳转，移除识别对齐', () => {
   const { html, click } = renderActions(<ScriptTab {...props} view={view} />);
   expect(html).toContain('导入的口播');
   expect(html).not.toContain('识别对齐');
-  click('00:01.000导入的口播');
+  expect(html).toContain('title="00:01.000"');
+  click('00:01导入的口播');
   expect(props.select).toHaveBeenCalledExactlyOnceWith('imported', 30);
   expect(props.send).not.toHaveBeenCalled();
 });

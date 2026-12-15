@@ -54,6 +54,16 @@ export function timecode(tick: number) {
     String(ms % 1000).padStart(3, '0')
   );
 }
+/** 面向读者的分秒时间戳（如 00:05），精确毫秒保留给提示或导出。 */
+export function clockTime(tick: number) {
+  const totalSeconds = Math.max(0, Math.floor(tick / TICKS_PER_SECOND));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const mm = String(minutes).padStart(2, '0');
+  const ss = String(seconds).padStart(2, '0');
+  return hours > 0 ? `${hours}:${mm}:${ss}` : `${mm}:${ss}`;
+}
 export function viewport(aspectRatio: WorkView['work']['aspectRatio']) {
   const portrait = aspectRatio === '9:16';
   return { aspectRatio, widthPx: portrait ? 1080 : 1920, heightPx: portrait ? 1920 : 1080 };

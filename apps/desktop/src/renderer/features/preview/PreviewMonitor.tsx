@@ -106,7 +106,10 @@ export function PreviewMonitor({
     clip?.takes.find((t) => t.id === pair[1] && t.id !== first)?.id ??
     clip?.takes.find((t) => t.id !== first)?.id;
   const tick = frameTick(transport.frame, view.work.fps),
+    totalTick = frameTick(frameCount, view.work.fps),
     v = viewport(view.work.aspectRatio);
+  const currentClock = timecode(tick).split('.')[0] ?? '00:00';
+  const totalClock = timecode(totalTick).split('.')[0] ?? '00:00';
   return (
     <section className={s.preview} aria-label="成片监看">
       {compare && first && second ? (
@@ -163,12 +166,9 @@ export function PreviewMonitor({
         }}
       />
       <footer className={s.transport} role="group" aria-label="预览走带条">
-        <div className={s.clock}>
-          <strong>{timecode(tick).slice(0, -1)}</strong>
-          <small>F{transport.frame}</small>
-          <small className={s.resolution}>
-            {v.widthPx}×{v.heightPx}
-          </small>
+        <div className={s.clock} title={`第 ${transport.frame} 帧 · ${v.widthPx}×${v.heightPx}`}>
+          <strong>{currentClock}</strong>
+          <small>/ {totalClock}</small>
         </div>
         <TransportButtons transport={transport} muted={muted} toggleMute={() => setMuted(!muted)} />
         <div className={s.tools}>

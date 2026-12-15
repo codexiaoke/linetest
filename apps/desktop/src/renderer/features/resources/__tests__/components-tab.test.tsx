@@ -7,70 +7,56 @@ import { AudioTab } from '../AudioTab';
 import { ELEMENT_CLIP_NAMES, TRANSITIONS } from '../../../shared/model';
 import { renderActions, resourceProps } from './resource-fixture';
 
-function checkGallery(html: string, count: number) {
+function checkGallery(html: string, count: number, extraButtons = 0) {
   const cards = html.match(/<article[^>]+data-kind="[^"]+"[^>]*>[\s\S]*?<\/article>/g);
   expect(cards).toHaveLength(count);
   for (const card of cards ?? []) {
     expect(card).toContain('<svg');
     expect(card).toMatch(/<small>[^<]+<\/small>/);
   }
-  expect(html.match(/<button\b/g)).toHaveLength(count);
+  expect(html.match(/<button\b/g)).toHaveLength(count + extraButtons);
   expect(html.match(/>让导演用<\/button>/g)).toHaveLength(count);
   expect(html).not.toMatch(/draggable="true"|拖入|拖到|点击应用|同步到全部主画/);
 }
 
-it('元素库分组展示带 SVG 的只读卡片', () => {
+it('元素库优先展示实拍透明包装与常用卡片，进阶代码/原理/3D 收进折叠区且隐藏渲染引擎术语', () => {
   const { html } = renderActions(<ComponentsTab />);
   const sections = html.split(/<h3>(.*?)<\/h3>/).slice(1);
   expect(sections.filter((_, i) => i % 2 === 0)).toEqual([
+    '实拍透明包装',
+    '常用标注与引用',
     '数据与对比',
     '贴纸与叙事',
-    '媒体与引用',
     '代码与原理',
-    '原理模板',
     '3D 与动效舞台',
-    '实拍透明包装',
+    '原理模板',
     '科幻原语',
   ]);
+  const overlayIds = SCENE_TEMPLATE_CATALOG.filter((t) => t.category === 'overlay').map(
+    (t) => t.id,
+  );
+  const stageIds = SCENE_TEMPLATE_CATALOG.filter((t) => t.category === 'stage').map((t) => t.id);
+  const principleIds = SCENE_TEMPLATE_CATALOG.filter((t) => t.category === 'principle').map(
+    (t) => t.id,
+  );
   expect(
     sections
       .filter((_, i) => i % 2 === 1)
       .map((section) => Array.from(section.matchAll(/data-kind="([^"]+)"/g), (match) => match[1])),
   ).toEqual([
+    overlayIds,
+    ['callout_card', 'quote_card', 'pip_frame', 'narration'],
     ['data_chart', 'compare_table', 'metric_hud'],
     ['mascot_badge', 'kanban_board'],
-    ['quote_card', 'pip_frame', 'callout_card', 'narration'],
     ['code_stepper', 'terminal_box', 'diagram_graph', 'queue_track', 'matrix_grid', 'math_formula'],
-    [
-      'principle_token_stream',
-      'principle_formula_stage',
-      'principle_matrix_grid',
-      'principle_distribution_compare',
-      'principle_param_sweep',
-      'principle_timeline_bars',
-    ],
-    [
-      'three_hero_stage',
-      'canvas_blueprint_orbit',
-      'canvas_corkboard_stage',
-      'canvas_wish_pond_stage',
-      'canvas_chapter_title',
-      'canvas_metric_hero',
-      'canvas_flow_pipeline',
-    ],
-    [
-      'overlay_keyword_pop',
-      'overlay_talking_callout',
-      'overlay_vlog_title',
-      'overlay_location_stamp',
-      'overlay_letterbox_caption',
-      'overlay_camera_rec',
-      'overlay_polaroid_note',
-      'overlay_chapter_card',
-    ],
+    stageIds,
+    principleIds,
     ['wire_sphere', 'dial_gauge', 'terrain_peak', 'formula_card'],
   ]);
-  checkGallery(html, 40);
+  expect(html).toContain('进阶：代码、原理与 3D 舞台');
+  expect(html).not.toContain('>Three.js</small>');
+  expect(html).not.toContain('>Canvas 2D</small>');
+  checkGallery(html, Object.keys(ELEMENT_CLIP_NAMES).length + SCENE_TEMPLATE_CATALOG.length + 4, 1);
   expect(html).not.toContain('镜头放大');
   expect(html).not.toContain('叠化');
   expect(html).not.toContain('在线素材与生成');
@@ -83,8 +69,6 @@ it('元素库分组展示带 SVG 的只读卡片', () => {
   ])
     expect(html).toContain(name);
   for (const template of SCENE_TEMPLATE_CATALOG) {
-    const runtime = template.runtime === 'three' ? 'Three.js' : 'Canvas 2D';
-    expect(html).toContain('>' + runtime + '</small>');
     expect(html).toContain(template.label);
     expect(html).toContain(template.description);
   }

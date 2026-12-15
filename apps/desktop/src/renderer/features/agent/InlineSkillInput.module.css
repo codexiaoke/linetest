@@ -34,7 +34,6 @@
   font-size: 13px;
   line-height: 1.55;
   color: var(--ui-muted);
-  opacity: 0.72;
   pointer-events: none;
   user-select: none;
   white-space: nowrap;

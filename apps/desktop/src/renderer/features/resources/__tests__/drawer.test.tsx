@@ -8,11 +8,8 @@ vi.mock('react/jsx-dev-runtime', { spy: true });
 
 const examples = new Map([
   ['素材', '素材导入后会自动分析。想用哪段，点「引用」或直接告诉导演。'],
-  ['元素', '想加片名、地点邮戳、要点卡？告诉导演，例如“开头加一个地点邮戳，写‘青岛 · 第一天’”。'],
-  ['音频', '想换底乐或加音效？告诉导演，例如“底乐换成轻快一点的，人声出来时压低一点”。'],
+  ['灵感', '想加片名、地点邮戳、要点卡？点「让导演用」，或直接说“开头加一个地点邮戳”。'],
   ['字幕', '要改字、重新配音或换字幕样式，引用那一句告诉导演，例如“这句改成……”。'],
-  ['特效', '想调色或加特效？告诉导演，例如“全片用通透的胶片调色”。'],
-  ['转场', '想换转场？告诉导演，例如“第二段和第三段之间用甩镜转场”。'],
 ]);
 
 vi.mock('react', async (importOriginal) => {
@@ -21,7 +18,7 @@ vi.mock('react', async (importOriginal) => {
 });
 
 describe('资源导航轨', () => {
-  it('六大创作分组加底部批注均可切换，重复点击和顶部按钮可收起，从收起态可切到另一组', () => {
+  it('四大入口（素材、灵感、字幕加底部审校）均可切换，重复点击和顶部按钮可收起，灵感内含四类子分区', () => {
     const props = resourceProps();
     let collapsed = false;
     let tab: unknown;
@@ -43,23 +40,26 @@ describe('资源导航轨', () => {
         />,
       );
     }
-    const allGroups = ['素材', '元素', '音频', '字幕', '特效', '转场', '批注'];
+    const allGroups = ['素材', '灵感', '字幕', '审校'];
     const initialHtml = draw().html;
     expect(initialHtml).toContain('<h2>素材</h2>');
     for (const group of allGroups) expect(initialHtml).toContain('>' + group + '</span>');
-    for (const group of ['元素', '音频', '字幕', '特效', '转场', '批注', '素材']) {
+    for (const group of ['灵感', '字幕', '审校', '素材']) {
       draw().click(group);
       const { html } = draw();
       expect(html).toContain('<h2>' + group + '</h2>');
       expect(html).toContain('aria-label="' + group + '" aria-pressed="true"');
-      if (group !== '批注') expect(html).toContain(examples.get(group));
+      if (group !== '审校') expect(html).toContain(examples.get(group));
+      if (group === '灵感') {
+        for (const sub of ['包装', '配乐', '调色', '转场']) expect(html).toContain(sub);
+      }
       expect(collapsed).toBe(false);
     }
     draw().click('素材');
     expect(draw().html).toMatch(/id="resource-drawer"[^>]*hidden/);
-    draw().click('批注');
+    draw().click('审校');
     expect(collapsed).toBe(false);
-    expect(draw().html).toContain('<h2>批注</h2>');
+    expect(draw().html).toContain('<h2>审校</h2>');
     draw().click('收起资源面板');
     expect(collapsed).toBe(true);
   });
@@ -78,9 +78,11 @@ it('批注按时间排列，跳帧保留片段归属，可切换两种状态', (
   const { html, click } = renderActions(<NotesTab {...props} view={view} />);
   expect(html).toContain('name="note"');
   expect(html.indexOf('核对开头')).toBeLessThan(html.indexOf('校对术语'));
-  click('00:00.033');
+  expect(html).toContain('title="跳转到批注（00:00.033）"');
+  expect(html).toContain('title="跳转到批注（00:01.500）"');
+  click('00:00');
   expect(props.seek).toHaveBeenCalledWith(1);
-  click('00:01.500');
+  click('00:01');
   expect(props.select).toHaveBeenCalledWith('intro', 45);
   click('标为已解决');
   expect(props.send.mock.calls.at(-1)?.[0]).toMatchObject({
@@ -178,7 +180,7 @@ it('批注角标只统计未处理批注，未标注来源的素材不计入', (
   for (const count of [0, 12]) {
     expect(draw(false, count)).not.toMatch(/条批注待处理|railBadge/);
     const html = draw(true, count);
-    expect(html).toContain('aria-label="批注，1 条批注待处理"');
+    expect(html).toContain('aria-label="审校，1 条批注待处理"');
     expect(html).toContain('>1 条批注待处理</span>');
     expect(html).not.toContain('素材授权未确认');
   }

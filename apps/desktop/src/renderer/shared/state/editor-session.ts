@@ -10,9 +10,15 @@ export interface EditorPosition {
   autoCursor?: boolean;
   autoZoom?: boolean;
   resourcesCollapsed?: boolean;
+  timelineExpanded?: boolean;
   agentCollapsed?: boolean;
 }
-const INITIAL: EditorPosition = { frame: 0, prompterOpen: false };
+const INITIAL: EditorPosition = {
+  frame: 0,
+  prompterOpen: false,
+  resourcesCollapsed: true,
+  timelineExpanded: false,
+};
 export function workKey(view: WorkbenchSnapshot['view'] | undefined) {
   return view && view.status !== 'empty'
     ? JSON.stringify([view.workDirectory, view.work.metadata.id])

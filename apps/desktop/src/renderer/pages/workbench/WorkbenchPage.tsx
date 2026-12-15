@@ -76,14 +76,14 @@ export function previewStartFrame(
 }
 
 const AGENT_WIDTH_STORAGE_KEY = 'linetest.agentPanelWidth';
-const AGENT_WIDTH_DEFAULT = 380;
-const AGENT_WIDTH_MIN = 300;
-const AGENT_WIDTH_MAX = 680;
+const AGENT_WIDTH_DEFAULT = 460;
+const AGENT_WIDTH_MIN = 320;
+const AGENT_WIDTH_MAX = 760;
 
 function clampAgentWidth(width: number, viewportWidth?: number): number {
   const dynamicMax =
     viewportWidth && viewportWidth > 0
-      ? Math.max(AGENT_WIDTH_MIN, Math.min(AGENT_WIDTH_MAX, Math.floor(viewportWidth * 0.5)))
+      ? Math.max(AGENT_WIDTH_MIN, Math.min(AGENT_WIDTH_MAX, Math.floor(viewportWidth * 0.56)))
       : AGENT_WIDTH_MAX;
   return Math.round(Math.min(dynamicMax, Math.max(AGENT_WIDTH_MIN, width)));
 }
@@ -232,16 +232,27 @@ export function WorkbenchPage({
     }
   }
   const tick = frameTick(frame, view.work.fps);
+  const resourcesCollapsed = position.resourcesCollapsed ?? true;
+  const timelineExpanded = position.timelineExpanded ?? false;
+  const isEmptyStudio =
+    frameCount === 0 &&
+    snapshot.session.messages.length === 0 &&
+    view.status === 'base' &&
+    resourcesCollapsed &&
+    !position.agentCollapsed;
   const editor = (
     <div
       ref={editorRef}
       className={s.editor}
       style={
-        agentWidth !== undefined && !position.agentCollapsed
+        agentWidth !== undefined && !position.agentCollapsed && !isEmptyStudio
           ? ({ '--agent-width': `${agentWidth}px` } as React.CSSProperties)
           : undefined
       }
-      data-resources-collapsed={position.resourcesCollapsed}
+      data-aspect={view.work.aspectRatio}
+      data-empty-studio={isEmptyStudio || undefined}
+      data-timeline-expanded={timelineExpanded || undefined}
+      data-resources-collapsed={resourcesCollapsed}
       data-agent-collapsed={position.agentCollapsed}
       data-agent-resizing={resizingAgent || undefined}
     >
@@ -249,6 +260,7 @@ export function WorkbenchPage({
       <TopToolbar
         key={captureOpen ? 'capture' : 'toolbar'}
         frame={frame}
+        frameCount={frameCount}
         tick={tick}
         openSettings={openSettings}
         snapshot={snapshot}
@@ -272,42 +284,48 @@ export function WorkbenchPage({
         speechProfiles={snapshot.speechProfiles}
         activeSpeechProfileId={snapshot.activeSpeechProfileId}
         onOpenCapture={() => onCaptureOpenChange(true)}
-        collapsed={position.resourcesCollapsed ?? false}
-        onToggleCollapse={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}
+        collapsed={resourcesCollapsed}
+        onToggleCollapse={() => update({ resourcesCollapsed: !resourcesCollapsed })}
       />
-      <PreviewMonitor
-        audition={audition}
-        view={view}
-        clip={clip}
-        ref={monitor}
-        frame={frame}
-        frameCount={frameCount}
-        setFrame={setFrame}
-        send={send}
-        portraitWarnings={snapshot.portraitWarnings}
-        report={report}
-        pick={select}
-        attach={(ctx, svg) => void attach(ctx, svg).catch(report)}
-        prompter={position.prompterOpen}
-        closePrompter={() => update({ prompterOpen: false })}
-      />
-      <TimelinePanel
-        hasMessages={snapshot.session.messages.length > 0}
-        audition={audition}
-        toggleAudition={toggleAudition}
-        view={view}
-        tick={tick}
-        clip={clip}
-        seek={(value) => monitor.current?.seek(value)}
-        playLoop={(start, end) => monitor.current?.playLoop(start, end)}
-        select={select}
-        onOpenClipSource={(target) => setSourceClipId(target.id)}
-        send={send}
-      />
+      {!isEmptyStudio && (
+        <PreviewMonitor
+          audition={audition}
+          view={view}
+          clip={clip}
+          ref={monitor}
+          frame={frame}
+          frameCount={frameCount}
+          setFrame={setFrame}
+          send={send}
+          portraitWarnings={snapshot.portraitWarnings}
+          report={report}
+          pick={select}
+          attach={(ctx, svg) => void attach(ctx, svg).catch(report)}
+          prompter={position.prompterOpen}
+          closePrompter={() => update({ prompterOpen: false })}
+        />
+      )}
+      {!isEmptyStudio && (
+        <TimelinePanel
+          hasMessages={snapshot.session.messages.length > 0}
+          expanded={timelineExpanded}
+          onToggleExpand={() => update({ timelineExpanded: !timelineExpanded })}
+          audition={audition}
+          toggleAudition={toggleAudition}
+          view={view}
+          tick={tick}
+          clip={clip}
+          seek={(value) => monitor.current?.seek(value)}
+          playLoop={(start, end) => monitor.current?.playLoop(start, end)}
+          select={select}
+          onOpenClipSource={(target) => setSourceClipId(target.id)}
+          send={send}
+        />
+      )}
       {sourceClip && activeTake(sourceClip)?.payload.kind === 'custom_scene' && (
         <ClipSourceDialog clip={sourceClip} close={() => setSourceClipId(null)} />
       )}
-      {!position.agentCollapsed && (
+      {!position.agentCollapsed && !isEmptyStudio && (
         <div
           role="separator"
           tabIndex={0}
@@ -374,6 +392,7 @@ export function WorkbenchPage({
       <Activity mode={position.agentCollapsed ? 'hidden' : 'visible'}>
         <AgentPanel
           composer={composer}
+          focusedStudio={isEmptyStudio}
           pauseForVoice={() => monitor.current?.pause() ?? false}
           snapshot={snapshot}
           send={send}

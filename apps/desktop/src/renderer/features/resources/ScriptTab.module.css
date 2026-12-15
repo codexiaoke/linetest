@@ -50,26 +50,21 @@
 .links {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 5px;
   margin-top: 6px;
 }
-.links button {
-  padding: 0;
-  height: auto;
+.linkJump {
   max-width: 100%;
+  gap: 3px;
+  font-size: 11px;
 }
-.links button > span {
-  display: block;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.linkJump[data-anchored='true'] {
+  border-color: var(--ui-accent-border);
+  color: var(--ui-accent);
+  background: var(--ui-tint);
 }
 .links svg {
-  vertical-align: -1px;
-  margin-right: 3px;
-}
-.links button:hover > span {
-  border-color: var(--ui-accent-border);
+  flex: none;
 }
 .empty {
   padding: 8px 2px;

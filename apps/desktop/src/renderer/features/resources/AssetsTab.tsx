@@ -104,10 +104,10 @@ export function AssetsTab({
 
   return (
     <>
-      <TranscriptSearch {...{ view, assetAnalysis }} />
+      {view.work.assets.length > 0 && <TranscriptSearch {...{ view, assetAnalysis }} />}
       <div className={s.toolbar}>
         <Button
-          variant="primary"
+          variant="subtle"
           disabled={!editable}
           onClick={() => void send({ type: 'import_asset' })}
         >
@@ -125,18 +125,20 @@ export function AssetsTab({
           </Button>
         )}
       </div>
-      <div className={s.filter}>
-        <SegmentedControl
-          label="筛选素材类型"
-          value={filter}
-          onChange={setFilter}
-          options={[
-            { value: 'all', label: '全部' },
-            { value: 'video', label: '录屏与视频' },
-            { value: 'image', label: '图片' },
-          ]}
-        />
-      </div>
+      {visualAssets.length > 0 && (
+        <div className={s.filter}>
+          <SegmentedControl
+            label="筛选素材类型"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { value: 'all', label: '全部' },
+              { value: 'video', label: '录屏与视频' },
+              { value: 'image', label: '图片' },
+            ]}
+          />
+        </div>
+      )}
       {!visible.length ? (
         <div className={s.emptyBox}>
           <span className={s.emptyIcon}>

@@ -109,6 +109,7 @@ import { CourseService } from './course-service.js';
 import { courseEpisodeDirectory } from './course-repository.js';
 import { ProjectCoverService } from './project-cover.js';
 import {
+  allocateWorkDirectory,
   defaultProjectsDirectory,
   isTemporaryLocation,
   type TemporaryLocationDecision,
@@ -953,7 +954,9 @@ export class WorkbenchHostController {
     const directory =
       req.directory ??
       (req.type === 'create_work'
-        ? await this.pickDirectoryForCreate(() => this.options.chooseDirectory?.('create_work'))
+        ? req.useDefaultLibrary
+          ? allocateWorkDirectory(this.resolvedProjectsDirectory(), req.title)
+          : await this.pickDirectoryForCreate(() => this.options.chooseDirectory?.('create_work'))
         : await this.options.chooseDirectory?.('open_work'));
     if (!directory) return;
     const pendingSeek =

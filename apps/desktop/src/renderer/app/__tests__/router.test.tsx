@@ -40,13 +40,20 @@ function markup(
     </WorkbenchRoot>,
   );
 }
-it('空态首页提供新建作品弹窗入口、打开已有作品与最近作品空态', () => {
+it('空态首页提供一步新建入口、打开已有作品与最近作品空态', () => {
   const html = markup('empty');
-  for (const text of ['打开已有作品目录', '新建作品', '已有作品', '暂无最近打开的作品', '⌘N', '⌘O'])
+  for (const text of [
+    '会说话，就会做视频',
+    '开始创作',
+    '打开本地作品',
+    '暂无最近打开的作品或课程',
+    'aria-keyshortcuts="Meta+N Control+N"',
+    '⌘O',
+  ])
     expect(html).toContain(text);
   expect(html).not.toContain('name="directory"');
   expect(html).not.toContain('data-scene-canvas');
-  expect(html).not.toContain('aria-label="ACP 智能体"');
+  expect(html).not.toContain('aria-label="AI 导演"');
 });
 
 it.each([
@@ -89,13 +96,13 @@ it('从设置返回工作台时重新挂载选中片段、绝对帧与提词器'
     selectedClipId: 'intro',
     prompterOpen: true,
   });
-  expect(html).toContain('>F17</small>');
+  expect(html).toContain('title="第 17 帧 · 1920×1080"');
   expect(html).not.toContain('aria-label="选中片段快捷条"');
   expect(html).toContain('aria-label="片段操作"');
   expect(html).not.toContain('aria-label="采用候选"');
   expect(html).toContain('v1 · 候选 A');
   expect(html).toContain('这段满意，定稿');
-  expect(html).toContain('aria-label="片段出处与元素锁"');
+  expect(html).toContain('aria-label="片段详情与元素锁"');
   expect(html).toContain('A/B 对比');
   expect(html).toContain('aria-label="关闭提词器"');
 });

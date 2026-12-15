@@ -82,34 +82,57 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+/** 跳过 WelcomeHome(dialog) 与 WelcomeLaunch(idea, aspect, creating[, dropdownOpen]) 的前置状态槽。 */
+function skipLaunchStates(hasCourses: boolean, dialog: unknown = null) {
+  const mocked = vi.mocked(React.useState).mockImplementationOnce(() => [dialog, vi.fn()]);
+  mocked
+    .mockImplementationOnce(() => ['', vi.fn()])
+    .mockImplementationOnce(() => ['16:9', vi.fn()])
+    .mockImplementationOnce(() => [false, vi.fn()]);
+  if (!hasCourses) mocked.mockImplementationOnce(() => [false, vi.fn()]);
+  return mocked;
+}
+
 describe('首页创作入口', () => {
-  it('从横幅进入创建和打开流程，顶栏保留外观切换及设置入口', async () => {
+  it('从横幅一步直达创建和打开流程，顶栏保留外观切换及设置入口', async () => {
     const openDialog = vi.fn();
     const openSettings = vi.fn();
     const send = sender();
     vi.mocked(React.useState).mockImplementationOnce(() => [null, openDialog]);
     const { html, click } = renderWelcome(populated, send, openSettings);
     expect(html).toContain('<h1 id="welcome-heading">会说话，就会做视频</h1>');
-    expect(html).toContain(
-      '<p>把素材交给 AI 导演，说出你想要的片子。剪辑、配音、字幕和包装都由导演来做，你只管审片。</p>',
-    );
+    expect(html).toContain('说出你想做的片子或把素材交给 AI 导演');
     expect(html).toContain(`class="${styles.heroArt}" aria-hidden="true"`);
-    expect(html).toContain('⌘N');
+    expect(html).toContain('aria-label="描述你想做的视频"');
+    expect(html).toContain('aria-label="新建画幅比例"');
     expect(html).toContain('⌘O');
     expect(html).not.toContain('role="dialog"');
 
-    await click('开始创作');
-    await click('16:9 横屏');
-    await click('9:16 竖屏');
+    await click('空白进入');
     await click('新建系列课程');
-    expect(openDialog.mock.calls).toEqual([['16:9'], ['16:9'], ['9:16'], ['course']]);
+    expect(openDialog.mock.calls).toEqual([['course']]);
 
     await click('打开本地作品');
     await click('打开系列课程');
     await click('设置');
     expect(openSettings).toHaveBeenCalledOnce();
-    expect(send.mock.calls).toEqual([[{ type: 'open_work' }], [{ type: 'open_course' }]]);
+    expect(send.mock.calls).toEqual([
+      [{ type: 'create_work', title: '未命名作品', aspectRatio: '16:9', useDefaultLibrary: true }],
+      [{ type: 'open_work' }],
+      [{ type: 'open_course' }],
+    ]);
     expect(html).toContain('aria-label="工作台外观"');
+  });
+
+  it('无历史系列课程时，首屏隐藏课程按钮和项目分类筛选条，将其收纳到「更多」菜单', () => {
+    const worksOnly: WorkbenchSnapshot = {
+      ...populated,
+      recentCourses: [],
+    };
+    const { html } = renderWelcome(worksOnly);
+    expect(html).not.toContain('aria-label="项目分类"');
+    expect(html).not.toContain('>单集作品</span>');
+    expect(html).toContain('aria-label="更多"');
   });
 
   it.each(['16:9', '9:16'] as const)('从 %s 入口打开时，表单预选该画幅', (ratio) => {
@@ -118,7 +141,7 @@ describe('首页创作入口', () => {
     expect(html).toContain('role="dialog"');
     expect(html).toContain('name="title"');
     expect(html).toContain('name="directory"');
-    expect(html).toContain('选择目录并创建');
+    expect(html).toContain('开始创作');
     expect(html).toContain('aria-pressed="true">' + ratio + (ratio === '16:9' ? ' 横屏' : ' 竖屏'));
   });
 
@@ -203,14 +226,12 @@ describe('最近项目画廊', () => {
   it('显示三种分类和对应数量，并在切换时只展示所选类型', () => {
     let category = 'all';
     const draw = () => {
-      vi.mocked(React.useState)
-        .mockImplementationOnce(() => [null, vi.fn()])
-        .mockImplementationOnce(() => [
-          category,
-          (next: unknown) => {
-            category = String(next);
-          },
-        ]);
+      skipLaunchStates(true).mockImplementationOnce(() => [
+        category,
+        (next: unknown) => {
+          category = String(next);
+        },
+      ]);
       return renderWelcome();
     };
     const all = draw();
@@ -232,8 +253,7 @@ describe('最近项目画廊', () => {
   it('按标题或路径同时搜索作品和课程，并可清空无结果搜索', async () => {
     let query = '';
     const draw = () => {
-      vi.mocked(React.useState)
-        .mockImplementationOnce(() => [null, vi.fn()])
+      skipLaunchStates(true)
         .mockImplementationOnce(() => ['all', vi.fn()])
         .mockImplementationOnce(() => [
           query,
@@ -297,7 +317,8 @@ describe('最近项目画廊', () => {
   it('最近列表为空时提供创作入口', () => {
     const { html } = renderWelcome(fixture('empty'));
     expect(html).toContain('暂无最近打开的作品或课程');
-    expect(html.match(/>开始创作(?:<kbd|<\/button>)/g)).toHaveLength(2);
+    expect(html).toContain('开始创作');
+    expect(html).toContain('空白进入');
   });
 
   it('25 个条目按 12 条分页展示，翻页显示剩余条目，仅当前页触发封面读取且分类计数保持总数', async () => {
@@ -320,8 +341,7 @@ describe('最近项目画廊', () => {
     let page = 1;
     const draw = () => {
       peekSpy.mockClear();
-      vi.mocked(React.useState)
-        .mockImplementationOnce(() => [null, vi.fn()])
+      skipLaunchStates(true)
         .mockImplementationOnce(() => ['all', vi.fn()])
         .mockImplementationOnce(() => ['', vi.fn()])
         .mockImplementationOnce(() => [
@@ -432,8 +452,7 @@ describe('最近项目画廊', () => {
     let query = '';
     let page = 2;
     const draw = () => {
-      vi.mocked(React.useState)
-        .mockImplementationOnce(() => [null, vi.fn()])
+      skipLaunchStates(true)
         .mockImplementationOnce(() => [
           category,
           (next: unknown) => {
@@ -496,8 +515,7 @@ describe('最近项目画廊', () => {
 
     const draw = (snapshot: WorkbenchSnapshot) => {
       effects.length = 0;
-      vi.mocked(React.useState)
-        .mockImplementationOnce(() => [null, vi.fn()])
+      skipLaunchStates(snapshot.recentCourses.length > 0)
         .mockImplementationOnce(() => ['all', vi.fn()])
         .mockImplementationOnce(() => ['', vi.fn()])
         .mockImplementationOnce(() => [

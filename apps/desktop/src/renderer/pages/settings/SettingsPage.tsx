@@ -59,6 +59,40 @@ export function SettingsPage({
   const enabledPlugins = plugins.filter((plugin) => plugin.enabled).length;
   const navCounts = { speech: snapshot.speechProfiles.length, plugins: enabledPlugins };
 
+  const cloudAsr = snapshot.plugins.find((plugin) => plugin.id === 'openai_speech');
+  const directorReady =
+    Boolean(snapshot.builtinDirector?.apiKeyConfigured) ||
+    snapshot.session.connection.status === 'ready' ||
+    (snapshot.agentAvailability ?? []).some((item) => item.status === 'ready');
+  const speechReady = snapshot.speechProfiles.length > 0;
+  const recognitionReady =
+    snapshot.speechRecognition.driver === 'mcp'
+      ? Boolean(snapshot.speechRecognition.command.trim())
+      : Boolean(cloudAsr?.hasSecret);
+  const readinessSteps = [
+    {
+      id: 'agent',
+      step: '1',
+      label: 'AI 导演',
+      ready: directorReady,
+      status: directorReady ? '已就绪' : '需配置',
+    },
+    {
+      id: 'speech',
+      step: '2',
+      label: '配音音色',
+      ready: speechReady,
+      status: speechReady ? `已配 ${snapshot.speechProfiles.length} 个` : '可选',
+    },
+    {
+      id: 'recognition',
+      step: '3',
+      label: '语音识别',
+      ready: recognitionReady,
+      status: recognitionReady ? '已就绪' : '可选',
+    },
+  ] as const;
+
   async function changeTheme(theme: UiTheme) {
     if (savingTheme) return;
     setSavingTheme(true);
@@ -122,6 +156,24 @@ export function SettingsPage({
             )}
             {tab === 'agent' && (
               <div className={s.agentHost}>
+                <nav className={s.readinessBar} aria-label="创作就绪状态">
+                  {readinessSteps.map((item) => (
+                    <Button
+                      key={item.id}
+                      variant="subtle"
+                      className={s.readinessStep}
+                      data-ready={item.ready || undefined}
+                      aria-current={item.id === current.id ? 'step' : undefined}
+                      onClick={() => void navigate('../' + item.id, { relative: 'path' })}
+                    >
+                      <span className={s.readinessNum}>{item.step}</span>
+                      <span className={s.readinessCopy}>
+                        <strong>{item.label}</strong>
+                        <small>{item.status}</small>
+                      </span>
+                    </Button>
+                  ))}
+                </nav>
                 <AgentPanel mode="settings" snapshot={snapshot} send={send} />
               </div>
             )}

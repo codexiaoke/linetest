@@ -229,7 +229,7 @@ export function GeneralSettings({
         {NOTIFICATIONS.map(({ key, label }) => (
           <div
             key={key}
-            className={g.preferenceRow}
+            className={`${g.preferenceRow} ${g.preferenceChild}`}
             data-muted={!desktopPrefs.notifications.enabled || undefined}
           >
             <span>{label}</span>

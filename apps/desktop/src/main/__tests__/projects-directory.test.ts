@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppConfigStore } from '../config-store.js';
 import {
+  allocateWorkDirectory,
   defaultProjectsDirectory,
   isTemporaryLocation,
   preparePickerDefaultPath,
@@ -76,6 +77,19 @@ describe('作品库路径与临时目录保护辅助函数', () => {
     expect(isTemporaryLocation(join(customTmp, 'new-work'), customTmp)).toBe(true);
     expect(isTemporaryLocation(join(linkToTmp, 'future-work'), customTmp)).toBe(true);
     expect(isTemporaryLocation('/Users/synthetic/Movies/Linetest', customTmp)).toBe(false);
+  });
+
+  it('allocateWorkDirectory 清理非法字符并按序号去重', () => {
+    const library = join(root, 'library');
+    const fixedNow = new Date(2026, 11, 15, 9, 30);
+    const first = allocateWorkDirectory(library, '青岛/海边:Vlog', fixedNow);
+    expect(first).toBe(join(library, '青岛-海边-Vlog'));
+    mkdirSync(first, { recursive: true });
+    const second = allocateWorkDirectory(library, '青岛/海边:Vlog', fixedNow);
+    expect(second).toBe(join(library, '青岛-海边-Vlog-2'));
+
+    const fallback = allocateWorkDirectory(library, '   ', fixedNow);
+    expect(fallback).toBe(join(library, 'work-20261215-093000'));
   });
 });
 
@@ -229,6 +243,30 @@ describe('WorkbenchHostController 默认作品库与临时目录保护', () => {
       expect(seen).toHaveBeenCalledExactlyOnceWith(syntheticLibrary);
     } finally {
       unsubscribe();
+    }
+  });
+
+  it('create_work 传 useDefaultLibrary 时在默认作品库自动建目录，不弹出目录选择器', async () => {
+    const library = join(root, 'auto-library');
+    config.write({ ...config.read(), projectsDirectory: library });
+    const chooseDirectory = vi.fn(async () => undefined);
+    host = new WorkbenchHostController({ config, chooseDirectory });
+
+    await host.dispatch({
+      type: 'create_work',
+      title: '海边三日游',
+      aspectRatio: '9:16',
+      useDefaultLibrary: true,
+    });
+
+    expect(chooseDirectory).not.toHaveBeenCalled();
+    const view = host.getSnapshot().view;
+    expect(view.status).toBe('base');
+    if (view.status === 'base') {
+      const expectedDir = join(library, '海边三日游');
+      expect(view.workDirectory).toBe(expectedDir);
+      expect(view.work.aspectRatio).toBe('9:16');
+      expect(existsSync(join(expectedDir, 'linetest.json'))).toBe(true);
     }
   });
 });

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { isHostAsset, type LicenseStatus } from '@linetest/contracts';
-import { command, sourceText, tickFrame, timecode } from '../../shared/model';
+import { clockTime, command, sourceText, tickFrame, timecode } from '../../shared/model';
 import { Badge, Button, FieldLabel, SegmentedControl, Select, TextField } from '../../shared/ui';
 import { primitives as ui } from '../../shared/styles';
 import type { ResourcePanelProps } from './ResourcePanel';
@@ -89,11 +89,11 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
               name="note"
               required
               aria-label="批注内容"
-              placeholder="在当前帧添加批注"
+              placeholder="记录当前位置的修改想法…"
               disabled={!editable || saving}
             />
             <div className={s.formActions}>
-              <span>{timecode(tick)}</span>
+              <span title={timecode(tick)}>{clockTime(tick)}</span>
               <Button variant="subtle" size="xs" type="submit" disabled={!editable || saving}>
                 添加批注
               </Button>
@@ -109,14 +109,14 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
                   <Button
                     size="xs"
                     className={s.time}
-                    title="跳转到批注"
+                    title={'跳转到批注（' + timecode(note.atTick) + '）'}
                     onClick={() => {
                       const frame = tickFrame(note.atTick, view.work.fps);
                       if (note.clipId) select(note.clipId, frame);
                       else seek(frame);
                     }}
                   >
-                    {timecode(note.atTick)}
+                    {clockTime(note.atTick)}
                   </Button>
                   <ReferenceButton
                     target={{ kind: 'annotation', annotationId: note.id }}
@@ -189,9 +189,10 @@ export function NotesTab({ view, clip, tick, select, seek, send }: ResourcePanel
                     <Button
                       size="xs"
                       className={s.time}
+                      title={timecode(timing.range.startTick)}
                       onClick={() => select(item.id, timing.startFrame)}
                     >
-                      {timecode(timing.range.startTick)}
+                      {clockTime(timing.range.startTick)}
                     </Button>
                   )}
                 </div>

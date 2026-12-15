@@ -77,11 +77,13 @@ function ClipMetaPopover({
         size="xs"
         variant="subtle"
         aria-expanded={open}
-        aria-label="片段出处与元素锁"
-        title="查看出处绑定并管理元素级定稿锁"
+        aria-label="片段详情与元素锁"
+        title="查看来源信息并管理元素级定稿锁"
         onClick={() => setOpen(!open)}
       >
-        出处 {clip.provenance.length} · 锁 {clip.locks.elementIds.length}
+        {clip.locks.elementIds.length > 0
+          ? `已定稿 ${clip.locks.elementIds.length} 项`
+          : '片段详情'}
         <Icon icon={ArrowDown01Icon} size={11} />
       </Button>
       {open && (
@@ -137,6 +139,9 @@ function ClipMetaPopover({
 
 interface Props {
   hasMessages?: boolean;
+  /** 默认为完整多轨视图；工作台以精简分镜故事条起手，按需一键展开多轨。 */
+  expanded?: boolean;
+  onToggleExpand?: () => void;
   audition: Audition;
   toggleAudition: (id: string, field: 'muted' | 'solo') => void;
   view: WorkView;
@@ -190,6 +195,8 @@ function clipReference(clip: ClipView) {
 /** 时间轴仅用于审片、引用和定稿。试听与选区不进入作品历史。 */
 export function TimelinePanel({
   hasMessages = false,
+  expanded = true,
+  onToggleExpand,
   view,
   clip,
   tick,
@@ -495,11 +502,28 @@ export function TimelinePanel({
   );
 
   const menuClip = contextMenu && allClipMap.get(contextMenu.id);
+  const mainTrack = view.work.tracks.find((track) => track.kind === 'main');
+  const storyClips =
+    mainTrack && mainTrack.clips.length > 0
+      ? mainTrack.clips
+      : view.work.tracks.flatMap((track) => track.clips);
+  const transitionByToClip = new Map(view.work.transitions.map((t) => [t.toClipId, t]));
+  const visibleMultiTracks =
+    allClipMap.size > 0 && onToggleExpand
+      ? displayTracks.filter((track) => track.clips.length > 0)
+      : displayTracks;
+  const activeMultiTracks = visibleMultiTracks.length > 0 ? visibleMultiTracks : displayTracks;
+
   return (
-    <section className={s.timeline} aria-label="多轨语义时间轴">
+    <section
+      className={s.timeline}
+      data-compact={!expanded || undefined}
+      aria-label="多轨语义时间轴"
+    >
       <header>
-        <h2 title="时间轴" aria-label="时间轴">
+        <h2 title={expanded ? '多轨时间轴' : '分镜条'} aria-label="时间轴">
           <Icon icon={TimelineIcon} />
+          <span>{expanded ? '时间轴' : '分镜条'}</span>
         </h2>
         {isMulti ? (
           <div className={s.actions} role="group" aria-label="多选片段操作">
@@ -515,6 +539,17 @@ export function TimelinePanel({
         ) : (
           clip && (
             <div className={s.actions} role="group" aria-label="片段操作">
+              <Button
+                size="xs"
+                variant={clip.locks.locked ? 'subtle' : 'ghost'}
+                aria-label={clip.locks.locked ? '取消定稿' : '这段满意，定稿'}
+                aria-pressed={clip.locks.locked}
+                disabled={!baseEditable}
+                onClick={() => toggleLock(clip)}
+              >
+                <Icon icon={clip.locks.locked ? LockIcon : SquareUnlock02Icon} size={12} />
+                {clip.locks.locked ? '已定稿' : '这段满意，定稿'}
+              </Button>
               {clip.takes.length > 1 && (
                 <span className={s.versionLabel}>
                   版本 · v{clip.takes.findIndex((t) => t.id === clip.activeTakeId) + 1} ·{' '}
@@ -531,188 +566,288 @@ export function TimelinePanel({
           )
         )}
         <div className={s.zoom}>
-          <span>缩放</span>
-          <Slider
-            aria-label="时间轴缩放"
-            min={MIN_ZOOM}
-            max={MAX_ZOOM}
-            step={0.25}
-            value={zoom}
-            onChange={setZoom}
-          />
+          {expanded && (
+            <>
+              <span>缩放</span>
+              <Slider
+                aria-label="时间轴缩放"
+                min={MIN_ZOOM}
+                max={MAX_ZOOM}
+                step={0.25}
+                value={zoom}
+                onChange={setZoom}
+              />
+            </>
+          )}
+          {onToggleExpand && (
+            <Button
+              size="xs"
+              variant={expanded ? 'subtle' : 'ghost'}
+              aria-expanded={expanded}
+              onClick={onToggleExpand}
+            >
+              {expanded ? '收起为分镜条' : '展开多轨'}
+            </Button>
+          )}
         </div>
       </header>
-      <div ref={scroller} className={s.scroller}>
-        <div className={s.sheet} style={{ width: zoom * 100 + '%' }}>
-          <div className={s.labels}>
-            <div className={s.labelHead}>
-              <small>轨道</small>
-            </div>
-            {displayTracks.map((track) => {
-              const idx = trackOrdinal.get(track.id) ?? 1;
-              const showIndex = (kindTotals.get(track.kind) ?? 1) > 1;
+      {!expanded ? (
+        <div className={s.storyStrip} role="list" aria-label="分镜故事条">
+          {!storyClips.length ? (
+            <p className={s.storyEmpty}>
+              {hasMessages
+                ? '导演做好的修改，接受后会出现在这里。'
+                : '还没有分镜。在右侧告诉导演你想做什么，比如“把这几段素材剪成 30 秒 Vlog”。'}
+            </p>
+          ) : (
+            storyClips.map((item, idx) => {
+              const timing = timings.get(item.id);
+              const isSelected = selectedIds.has(item.id);
+              const seconds = timing
+                ? ((timing.range.endTick - timing.range.startTick) / TICKS_PER_SECOND).toFixed(1)
+                : '';
+              const incoming = transitionByToClip.get(item.id);
+              const prevClip = idx > 0 ? storyClips[idx - 1] : undefined;
+              const prevTiming = prevClip ? timings.get(prevClip.id) : undefined;
+              const seamTick =
+                incoming && prevTiming && timing
+                  ? Math.round((prevTiming.range.endTick + timing.range.startTick) / 2)
+                  : timing?.range.startTick;
+              const halfWindow = Math.round(TICKS_PER_SECOND * 0.6);
               return (
-                <div className={s.trackHeader} key={track.id} data-kind={track.kind}>
-                  <strong title={track.title}>
-                    {TRACK_KIND_TITLES[track.kind]}
-                    {showIndex ? ' ' + idx : ''}
-                  </strong>
-                  {participatesInMix(track) && (
-                    <TrackAudioControls
-                      track={track}
-                      audition={audition}
-                      toggleAudition={toggleAudition}
-                    />
-                  )}
-                </div>
-              );
-            })}
-          </div>
-          <div
-            ref={surface}
-            className={s.surface}
-            data-timeline-surface=""
-            onPointerDown={handleSurfacePointerDown}
-          >
-            <TimeRuler
-              span={span}
-              zoom={zoom}
-              end={end}
-              select={setSelection}
-              seek={(value) => seek(tickFrame(value, view.work.fps))}
-            />
-            {range && (
-              <div
-                className={s.selection}
-                aria-label={promptReferenceLabel({ kind: 'range', range }, '')}
-                style={{
-                  left: (100 * range.startTick) / span + '%',
-                  width: (100 * (range.endTick - range.startTick)) / span + '%',
-                }}
-              />
-            )}
-            {displayTracks.map((track, trackIndex) => {
-              return (
-                <div className={s.lane} key={track.id} data-track={track.id} data-kind={track.kind}>
-                  {track.clips.map((c) => {
-                    const t = timings.get(c.id);
-                    const clipPayload = activeTake(c)?.payload;
-                    const rawAsset =
-                      (track.kind === 'audio' || track.kind === 'voice') &&
-                      (clipPayload?.kind === 'media' || clipPayload?.kind === 'narration') &&
-                      clipPayload.assetId
-                        ? assets.get(clipPayload.assetId)
-                        : undefined;
-                    const clipAsset = rawAsset?.kind === 'audio' ? rawAsset : undefined;
-                    const isSelected = selectedIds.has(c.id);
-                    return (
-                      t && (
-                        <ClipStrip
-                          key={c.id}
-                          clip={c}
-                          audioAsset={clipAsset}
-                          timing={t}
-                          duration={span}
-                          points={points}
-                          trackIndex={trackIndex}
-                          anchorLost={view.timeline.unresolved.some((u) => u.clipId === c.id)}
-                          editable={baseEditable}
-                          selected={isSelected}
-                          hasIncomingTransition={transitionEdges.incoming.has(c.id)}
-                          hasOutgoingTransition={transitionEdges.outgoing.has(c.id)}
-                          select={handleSelectClip}
-                          onContextMenuClip={(target, e) =>
-                            setContextMenu({ id: target.id, x: e.clientX, y: e.clientY })
-                          }
-                          toggleLock={toggleLock}
-                        />
-                      )
-                    );
-                  })}
-                  {view.work.transitions.map((t) => {
-                    const from = timings.get(t.fromClipId);
-                    const to = timings.get(t.toClipId);
-                    if (to?.trackId !== track.id) return null;
-                    const compact =
-                      !from ||
-                      (surfaceWidth > 0 &&
-                        (Math.min(
-                          from.range.endTick - from.range.startTick,
-                          to.range.endTick - to.range.startTick,
-                        ) *
-                          surfaceWidth) /
-                          span <
-                          140);
-                    const seamTick = from
-                      ? Math.round((from.range.endTick + to.range.startTick) / 2)
-                      : to.range.startTick;
-                    const halfWindow = Math.round(TICKS_PER_SECOND * 0.6);
-                    const loopStartFrame = tickFrame(
-                      Math.max(0, seamTick - halfWindow),
-                      view.work.fps,
-                    );
-                    const loopEndFrame = tickFrame(
-                      Math.min(span, seamTick + halfWindow),
-                      view.work.fps,
-                    );
-                    const label =
-                      '转场：' +
-                      TRANSITIONS[t.kind] +
-                      (t.easing ? ` · ${t.easing}` : '') +
-                      (playLoop ? '（点击循环试看切点 1.2 秒）' : '');
-                    return (
-                      <span
-                        role="img"
-                        key={t.id}
-                        className={s.transition}
-                        data-compact={compact || undefined}
-                        data-clickable={playLoop ? 'true' : undefined}
-                        data-transition-id={t.id}
-                        data-transition-kind={t.kind}
-                        aria-label={'转场：' + TRANSITIONS[t.kind]}
-                        title={label}
-                        style={{ left: (100 * seamTick) / span + '%' }}
-                        onClick={
-                          playLoop
-                            ? (e) => {
-                                e.stopPropagation();
-                                playLoop(loopStartFrame, loopEndFrame);
-                              }
-                            : undefined
+                <div key={item.id} className={s.storyItem} role="listitem">
+                  {incoming && timing && seamTick !== undefined && (
+                    <Button
+                      size="xs"
+                      iconOnly
+                      className={s.storyTransition}
+                      aria-label={'转场：' + TRANSITIONS[incoming.kind]}
+                      title={
+                        '转场：' + TRANSITIONS[incoming.kind] + (playLoop ? '（点击试看切点）' : '')
+                      }
+                      onClick={() => {
+                        if (playLoop) {
+                          playLoop(
+                            tickFrame(Math.max(0, seamTick - halfWindow), view.work.fps),
+                            tickFrame(Math.min(span, seamTick + halfWindow), view.work.fps),
+                          );
+                        } else {
+                          seek(timing.startFrame);
                         }
-                      >
-                        <TransitionGlyph kind={t.kind} />
-                        {!compact && <span>{TRANSITIONS[t.kind]}</span>}
-                      </span>
-                    );
-                  })}
+                      }}
+                    >
+                      <TransitionGlyph kind={incoming.kind} />
+                    </Button>
+                  )}
+                  <Button
+                    className={s.storyCard}
+                    aria-pressed={isSelected}
+                    title={item.title || '未命名片段'}
+                    onClick={(e) => {
+                      if (!timing) return;
+                      handleSelectClip(item.id, timing.startFrame, e);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setContextMenu({ id: item.id, x: e.clientX, y: e.clientY });
+                    }}
+                  >
+                    <span className={s.storyCardTitle}>{item.title || '未命名片段'}</span>
+                    <span className={s.storyCardMeta}>
+                      {item.locks.locked && (
+                        <span className={s.storyLock} title="已定稿" aria-label="已定稿">
+                          <Icon icon={LockIcon} size={11} />
+                        </span>
+                      )}
+                      {item.takes.length > 1 && (
+                        <span className={s.storyTakes}>{item.takes.length}版</span>
+                      )}
+                      {seconds && <small>{seconds}s</small>}
+                    </span>
+                  </Button>
                 </div>
               );
-            })}
-            {!allClipMap.size && (
-              <p className={s.empty}>
-                {hasMessages
-                  ? '导演做好的修改，接受后会出现在这里。'
-                  : '时间轴还是空的。在右侧告诉导演你想做什么，比如“把这几段海边素材剪成 30 秒 Vlog”。'}
-              </p>
-            )}
-            {marquee && (
-              <div
-                className={s.marquee}
-                style={{
-                  left: marquee.left,
-                  top: marquee.top,
-                  width: marquee.width,
-                  height: marquee.height,
-                }}
+            })
+          )}
+        </div>
+      ) : (
+        <div ref={scroller} className={s.scroller}>
+          <div className={s.sheet} style={{ width: zoom * 100 + '%' }}>
+            <div className={s.labels}>
+              <div className={s.labelHead}>
+                <small>轨道</small>
+              </div>
+              {activeMultiTracks.map((track) => {
+                const idx = trackOrdinal.get(track.id) ?? 1;
+                const showIndex = (kindTotals.get(track.kind) ?? 1) > 1;
+                return (
+                  <div className={s.trackHeader} key={track.id} data-kind={track.kind}>
+                    <strong title={track.title}>
+                      {TRACK_KIND_TITLES[track.kind]}
+                      {showIndex ? ' ' + idx : ''}
+                    </strong>
+                    {participatesInMix(track) && (
+                      <TrackAudioControls
+                        track={track}
+                        audition={audition}
+                        toggleAudition={toggleAudition}
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <div
+              ref={surface}
+              className={s.surface}
+              data-timeline-surface=""
+              onPointerDown={handleSurfacePointerDown}
+            >
+              <TimeRuler
+                span={span}
+                zoom={zoom}
+                end={end}
+                select={setSelection}
+                seek={(value) => seek(tickFrame(value, view.work.fps))}
               />
-            )}
-            <div className={s.head} style={{ left: (100 * tick) / span + '%' }}>
-              <Button {...scrub()} aria-label="拖动播放头" />
+              {range && (
+                <div
+                  className={s.selection}
+                  aria-label={promptReferenceLabel({ kind: 'range', range }, '')}
+                  style={{
+                    left: (100 * range.startTick) / span + '%',
+                    width: (100 * (range.endTick - range.startTick)) / span + '%',
+                  }}
+                />
+              )}
+              {activeMultiTracks.map((track, trackIndex) => {
+                return (
+                  <div
+                    className={s.lane}
+                    key={track.id}
+                    data-track={track.id}
+                    data-kind={track.kind}
+                  >
+                    {track.clips.map((c) => {
+                      const t = timings.get(c.id);
+                      const clipPayload = activeTake(c)?.payload;
+                      const rawAsset =
+                        (track.kind === 'audio' || track.kind === 'voice') &&
+                        (clipPayload?.kind === 'media' || clipPayload?.kind === 'narration') &&
+                        clipPayload.assetId
+                          ? assets.get(clipPayload.assetId)
+                          : undefined;
+                      const clipAsset = rawAsset?.kind === 'audio' ? rawAsset : undefined;
+                      const isSelected = selectedIds.has(c.id);
+                      return (
+                        t && (
+                          <ClipStrip
+                            key={c.id}
+                            clip={c}
+                            audioAsset={clipAsset}
+                            timing={t}
+                            duration={span}
+                            points={points}
+                            trackIndex={trackIndex}
+                            anchorLost={view.timeline.unresolved.some((u) => u.clipId === c.id)}
+                            editable={baseEditable}
+                            selected={isSelected}
+                            hasIncomingTransition={transitionEdges.incoming.has(c.id)}
+                            hasOutgoingTransition={transitionEdges.outgoing.has(c.id)}
+                            select={handleSelectClip}
+                            onContextMenuClip={(target, e) =>
+                              setContextMenu({ id: target.id, x: e.clientX, y: e.clientY })
+                            }
+                            toggleLock={toggleLock}
+                          />
+                        )
+                      );
+                    })}
+                    {view.work.transitions.map((t) => {
+                      const from = timings.get(t.fromClipId);
+                      const to = timings.get(t.toClipId);
+                      if (to?.trackId !== track.id) return null;
+                      const compact =
+                        !from ||
+                        (surfaceWidth > 0 &&
+                          (Math.min(
+                            from.range.endTick - from.range.startTick,
+                            to.range.endTick - to.range.startTick,
+                          ) *
+                            surfaceWidth) /
+                            span <
+                            210);
+                      const seamTick = from
+                        ? Math.round((from.range.endTick + to.range.startTick) / 2)
+                        : to.range.startTick;
+                      const halfWindow = Math.round(TICKS_PER_SECOND * 0.6);
+                      const loopStartFrame = tickFrame(
+                        Math.max(0, seamTick - halfWindow),
+                        view.work.fps,
+                      );
+                      const loopEndFrame = tickFrame(
+                        Math.min(span, seamTick + halfWindow),
+                        view.work.fps,
+                      );
+                      const label =
+                        '转场：' +
+                        TRANSITIONS[t.kind] +
+                        (t.easing ? ` · ${t.easing}` : '') +
+                        (playLoop ? '（点击循环试看切点 1.2 秒）' : '');
+                      return (
+                        <span
+                          role="img"
+                          key={t.id}
+                          className={s.transition}
+                          data-compact={compact || undefined}
+                          data-clickable={playLoop ? 'true' : undefined}
+                          data-transition-id={t.id}
+                          data-transition-kind={t.kind}
+                          aria-label={'转场：' + TRANSITIONS[t.kind]}
+                          title={label}
+                          style={{ left: (100 * seamTick) / span + '%' }}
+                          onClick={
+                            playLoop
+                              ? (e) => {
+                                  e.stopPropagation();
+                                  playLoop(loopStartFrame, loopEndFrame);
+                                }
+                              : undefined
+                          }
+                        >
+                          <TransitionGlyph kind={t.kind} />
+                          {!compact && <span>{TRANSITIONS[t.kind]}</span>}
+                        </span>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+              {!allClipMap.size && (
+                <p className={s.empty}>
+                  {hasMessages
+                    ? '导演做好的修改，接受后会出现在这里。'
+                    : '时间轴还是空的。在右侧告诉导演你想做什么，比如“把这几段海边素材剪成 30 秒 Vlog”。'}
+                </p>
+              )}
+              {marquee && (
+                <div
+                  className={s.marquee}
+                  style={{
+                    left: marquee.left,
+                    top: marquee.top,
+                    width: marquee.width,
+                    height: marquee.height,
+                  }}
+                />
+              )}
+              <div className={s.head} style={{ left: (100 * tick) / span + '%' }}>
+                <Button {...scrub()} aria-label="拖动播放头" />
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      )}
       {contextMenu && menuClip && (
         <TimelineContextMenu
           x={contextMenu.x}

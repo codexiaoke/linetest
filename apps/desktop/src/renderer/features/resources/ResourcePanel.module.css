@@ -1,4 +1,5 @@
 .resources {
+  position: relative;
   grid-area: resources;
   min-width: 0;
   min-height: 0;
@@ -96,6 +97,26 @@
   min-width: 0;
   flex: 1;
   border-inline-start: 1px solid var(--ui-line);
+}
+@media (max-width: 1279px) {
+  .resources {
+    z-index: 24;
+  }
+  .drawer:not([hidden]) {
+    position: absolute;
+    left: calc(var(--rail-width) + 6px);
+    top: -1px;
+    bottom: -1px;
+    width: min(19rem, calc(100vw - var(--rail-width) - 24px));
+    z-index: 25;
+    border: 1px solid var(--ui-border);
+    border-radius: var(--ui-radius-card);
+    background: var(--ui-panel);
+    box-shadow: var(--ui-shadow);
+  }
+}
+.subNav {
+  margin-bottom: 8px;
 }
 .drawer > header {
   display: flex;

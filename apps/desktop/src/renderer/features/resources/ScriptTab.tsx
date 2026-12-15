@@ -3,6 +3,7 @@ import { AnchorIcon } from '@hugeicons/core-free-icons';
 import type { NarrationWord } from '@linetest/contracts';
 import {
   activeTake,
+  clockTime,
   ELEMENT_CLIP_NAMES,
   narrationLines,
   timecode,
@@ -115,7 +116,9 @@ export function ScriptTab({ view, tick, select }: ResourcePanelProps) {
               title={clip.title || '字幕'}
               onClick={() => select(clip.id, timing.startFrame)}
             >
-              <span className={s.stamp}>{timecode(timing.range.startTick)}</span>
+              <span className={s.stamp} title={timecode(timing.range.startTick)}>
+                {clockTime(timing.range.startTick)}
+              </span>
               <span>
                 <SpokenText
                   text={payload.text}
@@ -128,7 +131,7 @@ export function ScriptTab({ view, tick, select }: ResourcePanelProps) {
               )}
             </Button>
             <div className={s.actions}>
-              {payload.assetId ? <Badge tone="success">已配音</Badge> : <Badge>纯字幕</Badge>}
+              {payload.assetId ? <Badge tone="success">已配音</Badge> : <Badge>未配音</Badge>}
               <ReferenceButton
                 target={{ kind: 'clip', clipId: clip.id }}
                 text={payload.text || clip.title}
@@ -140,18 +143,20 @@ export function ScriptTab({ view, tick, select }: ResourcePanelProps) {
                 {links.map(({ clip: visual, label, timing: visualTime, word }) => (
                   <Button
                     key={visual.id}
-                    title={visual.title || label}
+                    size="xs"
+                    variant="subtle"
+                    className={s.linkJump}
+                    data-anchored={word ? 'true' : undefined}
+                    title={'跳到画面：' + (visual.title || label)}
                     onClick={() => select(visual.id, visualTime.startFrame)}
                   >
-                    <Badge tone={word ? 'accent' : 'default'}>
-                      {word && (
-                        <>
-                          <Icon icon={AnchorIcon} size={11} />
-                          {word} ·{' '}
-                        </>
-                      )}
-                      {label}
-                    </Badge>
+                    {word && (
+                      <>
+                        <Icon icon={AnchorIcon} size={11} />
+                        {word} ·{' '}
+                      </>
+                    )}
+                    {label}
                   </Button>
                 ))}
               </div>
@@ -163,7 +168,9 @@ export function ScriptTab({ view, tick, select }: ResourcePanelProps) {
       {mediaAudio.map(({ clip, time }) => (
         <article key={clip.id} className={s.line}>
           <Button className={s.sentence} onClick={() => select(clip.id, time.startFrame)}>
-            <span className={s.stamp}>{timecode(time.range.startTick)}</span>
+            <span className={s.stamp} title={timecode(time.range.startTick)}>
+              {clockTime(time.range.startTick)}
+            </span>
             <span>{clip.title || '导入音频'}</span>
           </Button>
           <ReferenceButton

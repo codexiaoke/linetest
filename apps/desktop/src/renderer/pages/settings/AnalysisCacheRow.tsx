@@ -44,6 +44,9 @@ export function AnalysisCacheRow({ bytes, send }: { bytes: number | undefined; s
               ? '正在统计…'
               : '已用 ' + sizeLabel(bytes) + ' / 5 GB'}
         </span>
+        <small className={g.preferenceHint}>
+          仅缓存画面与语音分析结果，清空不影响你的原片和作品
+        </small>
       </div>
       <Button
         size="sm"

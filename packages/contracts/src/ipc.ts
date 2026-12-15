@@ -732,6 +732,8 @@ export const DesktopRequestSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('create_work'),
     directory: IdSchema.optional(),
+    /** 设为 true 且未显式指定目录时，自动在默认作品库下创建唯一子目录，免去系统目录弹框。 */
+    useDefaultLibrary: z.boolean().optional(),
     title: IdSchema,
     aspectRatio: AspectRatioSchema.optional(),
   }),

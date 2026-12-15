@@ -41,6 +41,14 @@
 .preferenceRow[data-muted='true'] > span {
   color: var(--ui-muted);
 }
+.preferenceChild {
+  padding-inline-start: 22px;
+}
+.preferenceHint {
+  color: var(--ui-muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
 .preferenceMeta {
   display: grid;
   flex: 1 1 14rem;

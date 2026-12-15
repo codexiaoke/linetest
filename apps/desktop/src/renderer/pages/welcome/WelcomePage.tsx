@@ -69,11 +69,13 @@ function ProjectCard({
   now,
   send,
   coverRevision,
+  showKindLabel,
 }: {
   item: RecentProject;
   now: Date;
   send: Send;
   coverRevision: number;
+  showKindLabel: boolean;
 }) {
   const isCourse = item.kind === 'course';
   const when = formatRelativeTime(item.accessedAtMs, now);
@@ -88,6 +90,16 @@ function ProjectCard({
       : item.aspectRatio === '9:16' && !isCourse;
   const isCustomCover = cover?.source === 'custom';
   const isTemporary = isTemporaryProjectPath(item.path);
+  const ratioLabel =
+    item.aspectRatio === '9:16'
+      ? '9:16 竖屏'
+      : item.aspectRatio === '16:9'
+        ? '16:9 横屏'
+        : undefined;
+  const metaParts = [
+    isCourse ? '系列课' : showKindLabel ? FILTER_LABELS[item.kind] : undefined,
+    !isCourse ? ratioLabel : undefined,
+  ].filter(Boolean);
   return (
     <li className={s.card}>
       <Button
@@ -133,9 +145,6 @@ function ProjectCard({
               <span className={s.coverTrack} />
             </span>
           )}
-          {isCourse || item.aspectRatio ? (
-            <span className={s.coverTag}>{isCourse ? '系列课' : item.aspectRatio}</span>
-          ) : null}
         </span>
         <span className={s.cardMeta}>
           <span className={s.cardTitleRow}>
@@ -150,7 +159,7 @@ function ProjectCard({
             ) : null}
           </span>
           <span className={s.cardDetails}>
-            <span>{FILTER_LABELS[item.kind]}</span>
+            <span>{metaParts.join(' · ') || '作品'}</span>
             {when ? <time dateTime={item.updatedAt}>{when}</time> : null}
           </span>
         </span>
@@ -249,26 +258,32 @@ function ProjectGallery({
   };
 
   const now = new Date();
-  const isCourseFilter = category === 'course';
+  const hasCourses = recentCourses.length > 0;
+  const effectiveCategory: ProjectFilter = hasCourses ? category : 'all';
+  const isCourseFilter = effectiveCategory === 'course';
   const counts = { all: projects.length, work: recentWorks.length, course: recentCourses.length };
   return (
     <section className={s.library} aria-label="最近项目">
       <div className={s.libraryHead}>
-        <div className={s.filters}>
-          <SegmentedControl<ProjectFilter>
-            label="项目分类"
-            value={category}
-            onChange={selectCategory}
-            options={(['all', 'work', 'course'] as const).map((value) => ({
-              value,
-              label: (
-                <>
-                  {FILTER_LABELS[value]} <span>{counts[value]}</span>
-                </>
-              ),
-            }))}
-          />
-        </div>
+        {hasCourses ? (
+          <div className={s.filters}>
+            <SegmentedControl<ProjectFilter>
+              label="项目分类"
+              value={effectiveCategory}
+              onChange={selectCategory}
+              options={(['all', 'work', 'course'] as const).map((value) => ({
+                value,
+                label: (
+                  <>
+                    {FILTER_LABELS[value]} <span>{counts[value]}</span>
+                  </>
+                ),
+              }))}
+            />
+          </div>
+        ) : (
+          <h2 className={s.libraryTitle}>最近作品</h2>
+        )}
         <div className={s.searchBox}>
           <Icon icon={Search01Icon} size={15} />
           <TextField
@@ -292,6 +307,7 @@ function ProjectGallery({
                 now={now}
                 send={send}
                 coverRevision={coverRevision}
+                showKindLabel={hasCourses}
               />
             ))}
           </ul>
@@ -357,7 +373,13 @@ function WelcomeHome({ snapshot, send }: { snapshot: WorkbenchSnapshot; send: Se
   const [dialog, setDialog] = useState<WelcomeDialog>(null);
   return (
     <>
-      <WelcomeLaunch send={send} dialog={dialog} onDialogChange={setDialog} />
+      <WelcomeLaunch
+        send={send}
+        dialog={dialog}
+        onDialogChange={setDialog}
+        projectsDirectory={snapshot.projectsDirectory}
+        hasCourses={snapshot.recentCourses.length > 0}
+      />
       <ProjectGallery
         recentWorks={snapshot.recentWorks}
         recentCourses={snapshot.recentCourses}

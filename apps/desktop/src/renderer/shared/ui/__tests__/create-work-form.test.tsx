@@ -9,10 +9,10 @@ vi.mock('react/jsx-dev-runtime', { spy: true });
 afterEach(() => vi.restoreAllMocks());
 
 const title = '青岛三日游 Vlog';
-const create = { type: 'create_work', title, aspectRatio: '16:9' };
+const create = { type: 'create_work', title, aspectRatio: '16:9', useDefaultLibrary: true };
 const text = '  海边的镜头放开头。\n配轻快的音乐。  ';
 
-function submit(prompt: string, send: Send, done: () => void) {
+function submit(prompt: string, send: Send, done: () => void, customTitle = title) {
   const factory = vi.mocked(jsxDEV).mockClear();
   renderToStaticMarkup(<CreateWorkForm send={send} done={done} />);
   const form = factory.mock.results
@@ -23,7 +23,7 @@ function submit(prompt: string, send: Send, done: () => void) {
     );
   if (!form?.props.onSubmit) throw Error('缺少新建作品表单');
   const fields = new FormData();
-  fields.set('title', title);
+  fields.set('title', customTitle);
   fields.set('prompt', prompt);
   vi.spyOn(globalThis, 'FormData').mockImplementation(function () {
     return fields;
@@ -31,12 +31,32 @@ function submit(prompt: string, send: Send, done: () => void) {
   return Reflect.apply(form.props.onSubmit, undefined, [{ preventDefault: vi.fn() }]);
 }
 
-it('标题下方可选填多行创作要求', () => {
+it('创作要求前置，标题与自定义保存目录均为可选', () => {
   const html = renderToStaticMarkup(<CreateWorkForm send={vi.fn<Send>()} />);
-  expect(html).toContain('placeholder="例如：青岛三日游 Vlog"');
   expect(html).toContain('想做什么样的视频？（可选）<textarea');
   expect(html).toContain('placeholder="例如：把海边拍的素材剪成 30 秒 Vlog，配轻快的音乐"');
+  expect(html).toContain('作品标题（可选）');
+  expect(html).toContain('保存到：默认作品库（可更改位置）');
+  expect(html).toContain('开始创作');
   expect(html).not.toMatch(/<textarea[^>]*required/);
+  expect(html).not.toMatch(/name="title"[^>]*required/);
+});
+
+it('不填标题时从创作要求自动推导作品名，并写入默认作品库', async () => {
+  const send = vi.fn<Send>().mockResolvedValue(true);
+  const done = vi.fn();
+  await submit('云南三日游海边 Vlog', send, done, '');
+  expect(send.mock.calls[0]?.[0]).toEqual({
+    type: 'create_work',
+    title: '云南三日游海边 Vlog',
+    aspectRatio: '16:9',
+    useDefaultLibrary: true,
+  });
+  expect(send.mock.calls[1]?.[0]).toEqual({
+    type: 'send_prompt',
+    text: '云南三日游海边 Vlog',
+  });
+  expect(done).toHaveBeenCalledOnce();
 });
 
 it.each(['', '  \n '])('未填写创作要求时只创建作品（%j）', async (prompt) => {

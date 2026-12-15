@@ -1,9 +1,6 @@
-import { Button, Icon } from '../../shared/ui';
+import { Button, Icon, SegmentedControl } from '../../shared/ui';
 import { useEffect, useRef, useState } from 'react';
 import {
-  AudioWave01Icon,
-  BlendIcon,
-  GeometricShapes01Icon,
   Image02Icon,
   PanelLeftCloseIcon,
   SparklesIcon,
@@ -39,6 +36,54 @@ export interface ResourcePanelProps {
   activeSpeechProfileId?: WorkbenchSnapshot['activeSpeechProfileId'];
 }
 
+type InspirationKind = 'overlay' | 'audio' | 'effects' | 'transitions';
+
+const INSPIRATION_OPTIONS: readonly { value: InspirationKind; label: string; example: string }[] = [
+  {
+    value: 'overlay',
+    label: '包装',
+    example: '想加片名、地点邮戳、要点卡？点「让导演用」，或直接说“开头加一个地点邮戳”。',
+  },
+  {
+    value: 'audio',
+    label: '配乐',
+    example: '可先试听内置氛围底乐与音效，喜欢的点「让导演用」，人声出来会自动压低背景音乐。',
+  },
+  {
+    value: 'effects',
+    label: '调色',
+    example: '想调色或突出画面重点？点「让导演用」，或告诉导演“全片用通透的胶片调色”。',
+  },
+  {
+    value: 'transitions',
+    label: '转场',
+    example: '想让两段画面衔接更流畅？点「让导演用」，或说“第二段和第三段之间用甩镜转场”。',
+  },
+];
+
+/** 将包装元素、配乐音效、调色特效与转场收口到同一「灵感」抽屉，减少左栏图标干扰。 */
+function InspirationTab(props: ResourcePanelProps) {
+  const [kind, setKind] = useState<InspirationKind>('overlay');
+  const current = INSPIRATION_OPTIONS.find((item) => item.value === kind) ?? INSPIRATION_OPTIONS[0];
+  return (
+    <>
+      <div className={s.subNav}>
+        <SegmentedControl
+          label="灵感分类"
+          value={kind}
+          onChange={setKind}
+          options={INSPIRATION_OPTIONS.map(({ value, label }) => ({ value, label }))}
+        />
+      </div>
+      {current && <p className={s.example}>{current.example}</p>}
+      {kind === 'overlay' && <ComponentsTab />}
+      {kind === 'audio' && <AudioTab {...props} />}
+      {kind === 'effects' && <EffectsTab />}
+      {kind === 'transitions' && <TransitionsTab />}
+    </>
+  );
+}
+
 const CREATIVE_GROUPS = [
   {
     name: '素材',
@@ -47,16 +92,9 @@ const CREATIVE_GROUPS = [
     Panel: AssetsTab,
   },
   {
-    name: '元素',
-    example: '想加片名、地点邮戳、要点卡？告诉导演，例如“开头加一个地点邮戳，写‘青岛 · 第一天’”。',
-    icon: GeometricShapes01Icon,
-    Panel: ComponentsTab,
-  },
-  {
-    name: '音频',
-    example: '想换底乐或加音效？告诉导演，例如“底乐换成轻快一点的，人声出来时压低一点”。',
-    icon: AudioWave01Icon,
-    Panel: AudioTab,
+    name: '灵感',
+    icon: SparklesIcon,
+    Panel: InspirationTab,
   },
   {
     name: '字幕',
@@ -64,21 +102,9 @@ const CREATIVE_GROUPS = [
     icon: SubtitleIcon,
     Panel: SubtitlesTab,
   },
-  {
-    name: '特效',
-    example: '想调色或加特效？告诉导演，例如“全片用通透的胶片调色”。',
-    icon: SparklesIcon,
-    Panel: EffectsTab,
-  },
-  {
-    name: '转场',
-    example: '想换转场？告诉导演，例如“第二段和第三段之间用甩镜转场”。',
-    icon: BlendIcon,
-    Panel: TransitionsTab,
-  },
 ] as const;
 
-const REVIEW_GROUP = { name: '批注', icon: StickyNote01Icon, Panel: NotesTab } as const;
+const REVIEW_GROUP = { name: '审校', icon: StickyNote01Icon, Panel: NotesTab } as const;
 
 type ResourceGroup = (typeof CREATIVE_GROUPS)[number] | typeof REVIEW_GROUP;
 

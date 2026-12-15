@@ -1,4 +1,4 @@
-import { mkdirSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { isTemporaryProjectPath } from '@linetest/contracts';
@@ -76,4 +76,39 @@ export function preparePickerDefaultPath(
   } catch {
     return undefined;
   }
+}
+
+/**
+ * 在作品库根目录下为新建作品分配不重名的子目录路径（只做目录名净化与重名顺延，不覆盖已有目录）。
+ * 标题经跨平台非法路径字符清洗后用作可读前缀；若清洗后为空则回退为 `work-YYYYMMDD-HHmmss`。
+ */
+export function allocateWorkDirectory(
+  projectsRoot: string,
+  title: string,
+  now = new Date(),
+): string {
+  mkdirSync(projectsRoot, { recursive: true });
+  const stripped = Array.from(title.trim(), (ch) => (ch.charCodeAt(0) < 32 ? ' ' : ch)).join('');
+  const sanitized = stripped
+    .replace(/[<>:"/\\|?*]+/g, ' ')
+    .replace(/\s+/g, '-')
+    .replace(/^[.-]+|[.-]+$/g, '')
+    .slice(0, 40);
+  const stamp = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+    '-',
+    String(now.getHours()).padStart(2, '0'),
+    String(now.getMinutes()).padStart(2, '0'),
+    String(now.getSeconds()).padStart(2, '0'),
+  ].join('');
+  const baseName = sanitized || `work-${stamp}`;
+  let candidate = join(projectsRoot, baseName);
+  let suffix = 2;
+  while (existsSync(candidate)) {
+    candidate = join(projectsRoot, `${baseName}-${suffix}`);
+    suffix += 1;
+  }
+  return candidate;
 }

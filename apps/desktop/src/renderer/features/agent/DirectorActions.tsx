@@ -1,5 +1,10 @@
 import { useState } from 'react';
-import { ArrowDown01Icon, ArrowRight01Icon, SparklesIcon } from '@hugeicons/core-free-icons';
+import {
+  ArrowDown01Icon,
+  ArrowRight01Icon,
+  FolderOpenIcon,
+  SparklesIcon,
+} from '@hugeicons/core-free-icons';
 import type { AssetRecord, PromptReference, WorkbenchSnapshot } from '@linetest/contracts';
 import { Button, Icon } from '../../shared/ui';
 import { getAssetSuggestions } from './director-presets';
@@ -21,6 +26,7 @@ export function DirectorStart({
   analysis,
   capturing,
   disabled,
+  onImportMedia,
 }: {
   startDraft: (text: string) => void;
   submit: (prompt: string, references: PromptReference[]) => void;
@@ -28,6 +34,7 @@ export function DirectorStart({
   analysis: WorkbenchSnapshot['assetAnalysis'];
   capturing: boolean;
   disabled: boolean;
+  onImportMedia?: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const suggestions = assets.length ? getAssetSuggestions(assets, analysis) : undefined;
@@ -60,7 +67,8 @@ export function DirectorStart({
       ) : (
         <>
           <p>
-            说说你想做什么，<span>素材在电脑里导演会请你选。</span>
+            说说你想做什么，或直接把视频、照片拖进下方输入框。
+            <span>素材在电脑里也可以随时让导演帮你挑。</span>
           </p>
           <div className={s.topics}>
             {topics.map(([label, text]) => (
@@ -80,6 +88,18 @@ export function DirectorStart({
               </Button>
             )}
           </div>
+          {onImportMedia && (
+            <Button
+              size="sm"
+              variant="subtle"
+              className={s.studioImportBtn}
+              disabled={capturing}
+              onClick={onImportMedia}
+            >
+              <Icon icon={FolderOpenIcon} size={14} />
+              导入本地视频或图片素材
+            </Button>
+          )}
         </>
       )}
     </section>

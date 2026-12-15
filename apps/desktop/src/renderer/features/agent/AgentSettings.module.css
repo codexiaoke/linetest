@@ -52,7 +52,18 @@
   color: var(--ui-text);
 }
 
-/* 统一左右分栏主卡片 */
+/* 主卡片：内置 AI 导演配置 */
+.primaryCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 18px 22px 20px;
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  background: var(--ui-panel);
+}
+
+/* 统一左右分栏卡片（收进开发者选项） */
 .splitCard {
   display: grid;
   grid-template-columns: 244px minmax(0, 1fr);
@@ -60,8 +71,21 @@
   border: 1px solid var(--ui-border);
   border-radius: 12px;
   background: var(--ui-panel);
-  box-shadow: var(--ui-panel-shadow);
   overflow: hidden;
+}
+
+.devWrap {
+  padding: 12px 16px;
+  border: 1px solid var(--ui-line);
+  border-radius: var(--ui-radius-card);
+  background: color-mix(in srgb, var(--ui-raised) 36%, var(--ui-panel));
+}
+
+.devBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 12px;
 }
 
 /* 左栏：提供方列表 */
@@ -625,7 +649,6 @@
   border: 1px solid var(--ui-border);
   border-radius: 12px;
   background: var(--ui-panel);
-  box-shadow: var(--ui-panel-shadow);
 }
 
 .collabHead {

@@ -7,6 +7,23 @@
   flex-direction: column;
   background: var(--ui-panel);
 }
+.agent[data-focused-studio='true'] .messages {
+  align-items: center;
+}
+.agent[data-focused-studio='true'] .messages > *,
+.agent[data-focused-studio='true'] .composerDock {
+  width: min(100%, 44rem);
+  margin-inline: auto;
+}
+.agent[data-focused-studio='true'] .composerDock {
+  padding-bottom: 24px;
+}
+.agent[data-focused-studio='true'] .directorStart {
+  padding: 24px 0 32px;
+}
+.agent[data-focused-studio='true'] .directorStart p {
+  max-width: 38ch;
+}
 .header {
   position: relative;
   height: 38px;
@@ -322,15 +339,17 @@
   color: var(--ui-muted);
   gap: 3px;
 }
+.studioImportBtn {
+  margin-top: 8px;
+  border-radius: 999px;
+}
 .directorEntries {
   width: 100%;
-  margin: 10px 0 0;
+  margin: 12px 0 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--ui-border);
-  border-radius: 12px;
-  background: var(--ui-raised);
-  overflow: hidden;
+  border-top: 1px solid var(--ui-line);
+  border-bottom: 1px solid var(--ui-line);
 }
 .directorEntries li + li {
   border-top: 1px solid var(--ui-line);
@@ -340,10 +359,10 @@
   justify-content: space-between;
   gap: 10px;
   height: auto;
-  padding: 12px;
-  border-radius: 0;
+  padding: 11px 8px;
+  border-radius: 6px;
   text-align: left;
-  line-height: 1.55;
+  line-height: 1.5;
   white-space: normal;
 }
 .directorEntries button:focus-visible {
@@ -477,7 +496,6 @@
   border-radius: 14px;
   border: 1px solid var(--ui-border);
   background: color-mix(in srgb, var(--ui-raised) 60%, var(--ui-panel));
-  box-shadow: var(--ui-panel-shadow);
   padding: 8px 10px;
   display: flex;
   flex-direction: column;
@@ -555,11 +573,36 @@
   padding-top: 2px;
   container: composer / inline-size;
 }
+.prefsTray {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 2px 4px;
+  border-top: 1px solid var(--ui-line);
+}
+.prefsBtn {
+  height: 26px;
+  gap: 4px;
+  padding-inline: 8px;
+  border-radius: 999px;
+  color: var(--ui-muted);
+  font-size: 11.5px;
+}
+.prefsBtn:hover:enabled,
+.prefsBtn[aria-expanded='true'] {
+  background: var(--ui-hover);
+  color: var(--ui-text);
+}
+.prefsBtn[data-elevated='true'] {
+  color: var(--ui-warning);
+}
 .footerLeft {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
   flex: none;
 }
 .plusBtn {

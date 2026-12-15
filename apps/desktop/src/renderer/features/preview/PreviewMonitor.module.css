@@ -59,6 +59,42 @@
     var(--ui-shadow);
   --moveable-color: var(--ui-accent);
 }
+.stage[data-blank='true'] {
+  border-radius: var(--ui-radius-card);
+  background: color-mix(in srgb, var(--ui-panel) 92%, var(--ui-monitor));
+}
+.emptyStage {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  text-align: center;
+  color: var(--ui-text);
+}
+.emptyStageIcon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--ui-tint);
+  color: var(--ui-accent);
+}
+.emptyStage strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.emptyStage p {
+  margin: 0;
+  max-width: 28ch;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ui-muted);
+}
 .stage iframe {
   position: absolute;
   left: 0;
@@ -195,7 +231,7 @@
   padding-left: 6px;
   border-left: 1px solid var(--ui-border);
 }
-@container (max-width: 620px) {
+@container (max-width: 390px) {
   .tools button > span:not([data-tone]) {
     display: none;
   }

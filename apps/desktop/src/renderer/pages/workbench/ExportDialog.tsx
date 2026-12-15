@@ -45,6 +45,23 @@ const FINISHED_STATUS = {
   cancelled: { label: '已取消', tone: 'default' as const },
 };
 
+/** 将预检问题转为 C 端可读说明，避免以 `[16:9 · F0]` 开头的排版提醒被通用异常清洗器吞掉。 */
+function formatPreflightIssue(issue: ExportPreflight['issues'][number]): string {
+  if (issue.category === 'outdated_template') {
+    return issue.message.split('（')[0] ?? issue.message;
+  }
+  if (issue.category === 'custom_scene') {
+    return '有画面暂时无法显示，请让导演检查后重新导出';
+  }
+  if (issue.category === 'layout') {
+    const cleaned = issue.message
+      .replace(/^\[(16:9|9:16)(?:\s*·\s*F\d+)?\]\s*/, (_, ratio: string) => `${ratio} 画面：`)
+      .trim();
+    return userError(cleaned, '部分画面存在排版重叠或溢出，可先回预览检查。');
+  }
+  return userError(issue.message, '请检查相关素材或设置后重试。');
+}
+
 /** 导出前检查状态与提醒列表（含落后模板非阻塞提醒与阻塞错误汇总）。 */
 export function ExportPreflightSummary({
   preflight,
@@ -92,12 +109,8 @@ export function ExportPreflightSummary({
                     <div key={index}>{name}</div>
                   ))}
                 </Disclosure>
-              ) : issue.category === 'outdated_template' ? (
-                issue.message.split('（')[0]
-              ) : issue.category === 'custom_scene' ? (
-                '有画面暂时无法显示，请让导演检查后重新导出'
               ) : (
-                userError(issue.message, '导出前检查未通过。')
+                formatPreflightIssue(issue)
               )}
             </li>
           ))}
@@ -380,6 +393,14 @@ export function ExportDialog({
           )}
 
           <div className={styles.actions}>
+            <Button
+              type="button"
+              size="sm"
+              variant="subtle"
+              onClick={() => void send({ type: 'export_subtitles', format: 'srt' })}
+            >
+              导出字幕 (.srt)
+            </Button>
             <Button type="button" onClick={close}>
               取消
             </Button>

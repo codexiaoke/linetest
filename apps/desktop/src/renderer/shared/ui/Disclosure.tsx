@@ -3,9 +3,17 @@ import { ArrowRight01Icon } from '@hugeicons/core-free-icons';
 import { Icon } from './Icon';
 import s from './Disclosure.module.css';
 /** 折叠时保留内容状态并移出焦点顺序。 */
-export function Disclosure({ title, children }: { title: ReactNode; children: ReactNode }) {
+export function Disclosure({
+  title,
+  children,
+  defaultOpen = false,
+}: {
+  title: ReactNode;
+  children: ReactNode;
+  defaultOpen?: boolean;
+}) {
   const id = useId(),
-    [open, setOpen] = useState(false);
+    [open, setOpen] = useState(defaultOpen);
   return (
     <div className={s.disclosure}>
       <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>

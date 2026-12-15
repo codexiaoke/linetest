@@ -44,11 +44,13 @@ export function TopToolbar({
   session: { position, update },
   openSettings,
   frame = 0,
+  frameCount = 0,
   tick,
   captureOpen,
   onCaptureOpenChange,
 }: {
   frame?: number;
+  frameCount?: number;
   tick: number;
   snapshot: WorkbenchSnapshot;
   view: WorkView;
@@ -80,6 +82,8 @@ export function TopToolbar({
     (job) => job.kind === 'export' && job.state.status === 'queued',
   ).length;
   const hasActiveExport = Boolean(runningExport) || queuedExportCount > 0;
+  const resourcesCollapsed = position.resourcesCollapsed ?? true;
+  const exportDisabled = (!base || frameCount === 0) && !hasActiveExport;
   const exportButtonLabel =
     runningExport?.state.status === 'running'
       ? `导出中 ${Math.round(runningExport.state.progress * 100)}%`
@@ -124,9 +128,9 @@ export function TopToolbar({
             className={s.panelToggle}
             aria-label="切换资源面板"
             title="切换左侧资源面板"
-            aria-expanded={!position.resourcesCollapsed}
+            aria-expanded={!resourcesCollapsed}
             aria-controls="resource-drawer"
-            onClick={() => update({ resourcesCollapsed: !position.resourcesCollapsed })}
+            onClick={() => update({ resourcesCollapsed: !resourcesCollapsed })}
           >
             <Icon icon={PanelLeftIcon} />
           </Button>
@@ -162,9 +166,12 @@ export function TopToolbar({
               previewing={!base}
             />
           ) : (
-            <strong className={s.project} title={view.workDirectory}>
-              {view.work.metadata.title}
-            </strong>
+            <>
+              <strong className={s.project} title={view.workDirectory}>
+                {view.work.metadata.title}
+              </strong>
+              <span className={s.aspectBadge}>{view.work.aspectRatio}</span>
+            </>
           )}
         </div>
         <div className={s.right}>
@@ -278,9 +285,15 @@ export function TopToolbar({
             </Button>
           )}
           <Button
-            variant="primary"
-            disabled={!base && !hasActiveExport}
-            title={hasActiveExport ? '查看当前作品导出进度' : '导出当前作品为 MP4'}
+            variant={exportDisabled ? 'subtle' : 'primary'}
+            disabled={exportDisabled}
+            title={
+              hasActiveExport
+                ? '查看当前作品导出进度'
+                : frameCount === 0
+                  ? '先让 AI 导演生成画面后再导出'
+                  : '导出当前作品为 MP4'
+            }
             onClick={() => setPanel('export')}
           >
             {exportButtonLabel}
@@ -336,7 +349,7 @@ export function TopToolbar({
       )}
       {panel === 'create' && (
         <Dialog close={close} title="新建作品">
-          <CreateWorkForm send={send} done={close} />
+          <CreateWorkForm send={send} done={close} projectsDirectory={snapshot.projectsDirectory} />
         </Dialog>
       )}
       {panel === 'export' && (

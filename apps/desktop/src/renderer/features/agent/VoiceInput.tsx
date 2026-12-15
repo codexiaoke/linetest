@@ -1,7 +1,7 @@
 import { Link } from 'react-router';
 import { Cancel01Icon, Mic01Icon, Note01Icon } from '@hugeicons/core-free-icons';
 import { VOICE_INPUT_SECONDS, type RationalFps, type VoiceNoteTarget } from '@linetest/contracts';
-import { frameTick, timecode } from '../../shared/model';
+import { clockTime, frameTick } from '../../shared/model';
 import { Button, Checkbox, Dialog, Icon, ProgressBar } from '../../shared/ui';
 import type { useVoiceInput } from './useVoiceInput';
 import s from './VoiceInput.module.css';
@@ -13,7 +13,8 @@ export function VoiceButton({ voice, disabled }: { voice: Voice; disabled: boole
   const recording = voice.state.status === 'recording';
   return (
     <Button
-      iconOnly
+      size="xs"
+      variant="subtle"
       aria-label="按住说话"
       title="按住说话，松开转为文字。输入框为空时也可按住空格。"
       className={s.mic}
@@ -37,7 +38,8 @@ export function VoiceButton({ voice, disabled }: { voice: Voice; disabled: boole
       }}
       onBlur={() => voice.release('keyboard', true)}
     >
-      <Icon icon={Mic01Icon} size={17} />
+      <Icon icon={Mic01Icon} size={14} />
+      <span className={s.micLabel}>{recording ? '松开识别' : '按住说话'}</span>
     </Button>
   );
 }
@@ -131,8 +133,8 @@ export function VoiceNoteChip({
 }) {
   const position =
     'range' in target
-      ? timecode(target.range.startTick) + '–' + timecode(target.range.endTick)
-      : timecode(frameTick(target.frameIndex, fps));
+      ? clockTime(target.range.startTick) + '–' + clockTime(target.range.endTick)
+      : clockTime(frameTick(target.frameIndex, fps));
   return (
     <div className={s.note}>
       <Icon icon={Note01Icon} size={13} />

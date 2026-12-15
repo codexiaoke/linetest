@@ -143,6 +143,7 @@ it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令
         selection={undefined}
         clearSelection={() => {}}
         frame={0}
+        defaultPrefsOpen
       />,
     );
     expect(html).toContain('aria-label="智能体通道"');
@@ -163,6 +164,7 @@ it('智能体通道展示宿主的完整启动配置，同 ID 的自定义命令
       selection={undefined}
       clearSelection={() => {}}
       frame={0}
+      defaultPrefsOpen
     />,
   );
   expect(detectedHtml).toContain('自动探测 · Gemini');
@@ -293,15 +295,37 @@ it('会话配置自动归类为模型、思考深度与折叠高级项，输入�
       selection={undefined}
       clearSelection={() => {}}
       frame={0}
+      defaultPrefsOpen
     />,
   );
   expect(html).toContain('6.2 Astra');
   expect(html).toContain('极高');
-  expect(html).toContain('<h2 title="Codex">Codex</h2>');
+  expect(html).toContain('<h2 title="AI 导演 · Codex">AI 导演</h2>');
   // 额外配置被收敛进浮层底部抽屉，不再平铺占满输入栏底部。
   expect(html).not.toContain('Auto review');
   expect(html).not.toContain('Review Policy');
   expect(html).toContain('aria-label="新对话"');
+
+  const compactHtml = renderToStaticMarkup(
+    <AgentPanel
+      snapshot={{
+        ...base,
+        session: {
+          ...base.session,
+          connection: { status: 'ready', agentId: 'codex', sessionId: 'sess-1' },
+          configOptions: configs,
+        },
+      }}
+      send={send}
+      clip={undefined}
+      selection={undefined}
+      clearSelection={() => {}}
+      frame={0}
+    />,
+  );
+  expect(compactHtml).toContain('aria-label="导演模型与权限设置"');
+  expect(compactHtml).toContain('aria-expanded="false"');
+  expect(compactHtml).not.toContain('6.2 Astra');
 
   const fallbackHtml = renderToStaticMarkup(
     <AgentPanel
@@ -449,6 +473,7 @@ it('输入栏权限选择器仅暴露自动模式与完全访问两档，历史�
       selection={undefined}
       clearSelection={() => {}}
       frame={0}
+      defaultPrefsOpen
     />,
   );
   expect(defaultHtml).toContain('aria-label="智能体权限：自动模式"');
@@ -462,6 +487,7 @@ it('输入栏权限选择器仅暴露自动模式与完全访问两档，历史�
       selection={undefined}
       clearSelection={() => {}}
       frame={0}
+      defaultPrefsOpen
     />,
   );
   expect(autoHtml).toContain('aria-label="智能体权限：自动模式"');
@@ -475,6 +501,7 @@ it('输入栏权限选择器仅暴露自动模式与完全访问两档，历史�
       selection={undefined}
       clearSelection={() => {}}
       frame={0}
+      defaultPrefsOpen
     />,
   );
   expect(fullHtml).toContain('aria-label="智能体权限：完全访问"');
@@ -567,11 +594,14 @@ it('空作品首次聚焦，六种题材只填词并聚焦，不发送', () => {
   const buttons = vi.spyOn(ui, 'Button');
   const html = renderDirector(snapshot, sender);
   expect(html).toContain('会说话，就会做视频');
-  expect(html.replace(/<[^>]+>/g, '')).toContain('说说你想做什么，素材在电脑里导演会请你选。');
+  expect(html.replace(/<[^>]+>/g, '')).toContain(
+    '说说你想做什么，或直接把视频、照片拖进下方输入框。',
+  );
   expect(html).toMatch(/旅行 Vlog.*口播精剪.*软件演示.*知识讲解.*更多/);
   expect(html).not.toMatch(/产品介绍|竖屏短视频|逐卡审阅|成片风格/);
   expect(html).not.toContain('风格：');
-  expect(html).toContain('智能体权限：自动模式');
+  expect(html).toContain('aria-label="导演模型与权限设置"');
+  expect(html).toContain('按住说话');
   for (const { label } of DIRECTOR_STYLE_PRESETS) expect(html).not.toContain(label);
   expect(html).not.toContain('下一步建议');
   const inputEl = vi
@@ -660,7 +690,7 @@ it('对话前导入素材，等待分析完成后显示对应入口', () => {
   expect(html).toContain('素材正在分析，好了之后导演能更准确地理解内容。');
   expect(html).not.toContain(PACKAGE_CAPTURE_PROMPT);
   const ready = renderDirector(imported);
-  expect(ready).toContain('智能体权限：自动模式');
+  expect(ready).toContain('aria-label="导演模型与权限设置"');
   expect(ready).not.toMatch(/自动成片|说说你想做什么/);
   expect(ready).toMatch(/<ul[^>]*><li><button[^>]*>帮我把刚导入的录屏/);
   expect(ready).toContain(PACKAGE_CAPTURE_PROMPT);

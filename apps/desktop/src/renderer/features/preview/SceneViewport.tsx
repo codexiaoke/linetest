@@ -1,4 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Film01Icon } from '@hugeicons/core-free-icons';
+import { Icon } from '../../shared/ui';
 import { RegionBoxSelector } from './RegionBoxSelector';
 import { boxStyle, elementStyle } from './canvas-layout';
 import type { ProjectedWork } from '@linetest/scene-runtime';
@@ -70,11 +72,26 @@ export function SceneViewport({
   const layer = evaluated?.layers.find((l) => l.clipId === clipId);
   const iframeKey = scene?.cacheKey ?? 'empty';
   const nextDoc = useMemo(() => sceneDocument(svg), [svg]);
+  const isBlankWork = work.tracks.every((track) => track.clips.length === 0);
   return (
     <div className={s.pane}>
       <div ref={fit} className={s.fit}>
-        <div className={s.stage} style={{ width: v.widthPx * scale, height: v.heightPx * scale }}>
-          <SceneBuffers key={iframeKey} doc={nextDoc} playing={playing} scale={scale} view={v} />
+        <div
+          className={s.stage}
+          data-blank={isBlankWork || undefined}
+          style={{ width: v.widthPx * scale, height: v.heightPx * scale }}
+        >
+          {isBlankWork ? (
+            <div className={s.emptyStage} role="status">
+              <span className={s.emptyStageIcon} aria-hidden="true">
+                <Icon icon={Film01Icon} size={22} />
+              </span>
+              <strong>还没有画面内容</strong>
+              <p>在右侧告诉 AI 导演你想做的视频，或从左侧导入视频与图片素材。</p>
+            </div>
+          ) : (
+            <SceneBuffers key={iframeKey} doc={nextDoc} playing={playing} scale={scale} view={v} />
+          )}
           {interactive &&
             !boxing &&
             evaluated?.layers

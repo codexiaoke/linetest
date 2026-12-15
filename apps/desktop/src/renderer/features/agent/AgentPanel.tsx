@@ -20,12 +20,14 @@ import {
 import {
   AiChat02Icon,
   ArrowDown01Icon,
+  ArrowRight01Icon,
   Cancel01Icon,
   Clock01Icon,
   Copy01Icon,
   Delete02Icon,
   Edit02Icon,
   PlusSignIcon,
+  Settings02Icon,
   Tick02Icon,
 } from '@hugeicons/core-free-icons';
 import { userError, frameTick, type ClipView, type Send } from '../../shared/model';
@@ -187,6 +189,10 @@ interface Props {
   capturing?: boolean;
   pauseForVoice?: () => boolean;
   frame: number;
+  /** 空作品专注创作态：导演居中占据主舞台，隐藏空白预览与空时间轴。 */
+  focusedStudio?: boolean;
+  /** 初始是否展开模型与权限偏好区，默认收起保持 C 端简洁。 */
+  defaultPrefsOpen?: boolean;
 }
 
 function CopyMessageButton({ text }: { text: string }) {
@@ -217,11 +223,14 @@ function ConversationPanel({
   composer,
   snapshot,
   send,
+  clip,
   selection,
   clearSelection,
   frame,
   capturing = false,
   pauseForVoice,
+  focusedStudio = false,
+  defaultPrefsOpen = false,
 }: Props) {
   const [draft, setDraft] = useState(''),
     [sending, setSending] = useState(false);
@@ -239,6 +248,7 @@ function ConversationPanel({
   const [historyOpen, setHistoryOpen] = useState(false);
   const historyMenuRef = useRef<HTMLDivElement>(null);
   const [plusOpen, setPlusOpen] = useState(false);
+  const [prefsOpen, setPrefsOpen] = useState(defaultPrefsOpen);
   const [skillGalleryOpen, setSkillGalleryOpen] = useState(false);
   const plusWrapRef = useRef<HTMLDivElement>(null);
   const [selectedSkillIds, setSelectedSkillIds] = useState<string[]>([]);
@@ -499,7 +509,51 @@ function ConversationPanel({
   const tooMany = (composer?.references.length ?? 0) + (voiceNote ? 1 : 0) > MAX_PROMPT_REFERENCES;
   const workPlaceholder = busy
     ? '导演在工作，可以先写下一句…'
-    : '描述想做的视频，/ 选技能，@ 引用，或拖入素材…';
+    : '说说你想怎么改，按住空格说话，或拖入素材…';
+  // 已有作品且尚未开启本轮对话时，按作品实际状态生成 3–4 条可直接点击的常用指令。
+  const quickActions = useMemo(() => {
+    if (view.status === 'empty' || isEmptyWork) return [];
+    const actions: { label: string; prompt: string }[] = [];
+    const openNotes = view.work.annotations.filter((n) => n.status === 'open').length;
+    if (openNotes > 0) {
+      actions.push({
+        label: `处理全部 ${openNotes} 条待办批注`,
+        prompt: '请查看当前作品里所有待处理的批注，按优先级帮我逐一优化并给出修改方案。',
+      });
+    }
+    if (clip) {
+      const title = clip.title.trim() || '当前片段';
+      actions.push({
+        label: `优化「${title}」的节奏与画面`,
+        prompt: `帮我优化「${title}」的节奏、画面构图和视觉衔接，让它更有质感。`,
+      });
+    }
+    const hasAudio = view.work.tracks.some((t) => t.kind === 'audio' && t.clips.length > 0);
+    if (!hasAudio) {
+      actions.push({
+        label: '加一首合适的底乐并自动闪避人声',
+        prompt: '帮我选一首贴合这条片子氛围的底乐，人声出来时自动压低背景音量。',
+      });
+    }
+    if (view.work.aspectRatio === '16:9') {
+      actions.push({
+        label: '检查字幕高亮与 9:16 竖屏适配',
+        prompt: '帮我检查全片字幕关键词高亮，并看看 9:16 竖屏下有没有遮挡或需要微调的地方。',
+      });
+    } else {
+      actions.push({
+        label: '精修竖屏字幕重点与画面转场',
+        prompt: '帮我精修这条竖屏视频的字幕关键词高亮、避让构图和镜头之间的转场衔接。',
+      });
+    }
+    if (actions.length < 3) {
+      actions.push({
+        label: '给全片节奏和开头做一轮精剪',
+        prompt: '帮我通看一遍当前作品的开头吸引力和整体节奏，给出一版精剪优化方案。',
+      });
+    }
+    return actions.slice(0, 4);
+  }, [view, isEmptyWork, clip]);
   const hasDraftPayload = Boolean(
     draft.trim() || attachments.length > 0 || selectedSkillIds.length > 0,
   );
@@ -768,6 +822,7 @@ function ConversationPanel({
     <aside
       id="agent-sidebar"
       className={s.agent}
+      data-focused-studio={focusedStudio || undefined}
       aria-label="AI 导演"
       onDragEnter={(e) => {
         if (view.status === 'empty') return;
@@ -811,12 +866,12 @@ function ConversationPanel({
           ) : (
             <Icon icon={AiChat02Icon} size={15} />
           )}
-          <h2 title={headerAgentName}>{headerAgentName}</h2>
+          <h2 title={headerAgentId ? `AI 导演 · ${headerAgentName}` : 'AI 导演'}>AI 导演</h2>
           <span
             className={s.connection}
             role="status"
             aria-label={state}
-            title={state}
+            title={headerAgentId ? `${headerAgentName} · ${state}` : state}
             data-status={busy && connection.status === 'ready' ? 'connecting' : connection.status}
           />
         </div>
@@ -967,15 +1022,27 @@ function ConversationPanel({
         >
           {!messages.length && !busy && !isEmptyWork && (
             <div className={s.emptyHero}>
-              <span className={s.emptyMark} aria-hidden="true">
-                <Icon icon={AiChat02Icon} size={22} />
-              </span>
-              <h3>开始对话</h3>
+              <h3>告诉我你想怎么改这条视频</h3>
               <p>
                 {view.status === 'empty'
                   ? '打开或新建作品后即可对话。'
-                  : '告诉我你想调整的画面、配音、字幕或节奏。'}
+                  : '点下面常用指令直接开始，或在下方打字、按住空格说话。'}
               </p>
+              {quickActions.length > 0 && (
+                <ul className={s.directorEntries} aria-label="快捷指令">
+                  {quickActions.map((action) => (
+                    <li key={action.label}>
+                      <Button
+                        disabled={capturing || missingKey || needsDisclosure}
+                        onClick={() => void submitPrompt(action.prompt, 'shortcut')}
+                      >
+                        {action.label}
+                        <Icon icon={ArrowRight01Icon} size={14} />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
           {(messages.length > 0 || busy) && (
@@ -1114,6 +1181,9 @@ function ConversationPanel({
               analysis={snapshot.assetAnalysis}
               capturing={capturing}
               disabled={capturing || missingKey || needsDisclosure}
+              onImportMedia={
+                view.status === 'base' ? () => void send({ type: 'import_asset' }) : undefined
+              }
             />
           )}
         </div>
@@ -1381,6 +1451,20 @@ function ConversationPanel({
             />
 
             <VoiceStatus voice={voice} />
+            {prefsOpen && (
+              <div className={s.prefsTray} role="region" aria-label="导演模型与权限">
+                <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
+                <AgentModelPicker
+                  preferred={snapshot.preferredAgent}
+                  detected={snapshot.detectedAgents}
+                  agentConfigs={snapshot.agentConfigs}
+                  activeAgentId={connection.status === 'ready' ? connection.agentId : undefined}
+                  connectionStatus={connection.status}
+                  configOptions={configOptions}
+                  send={send}
+                />
+              </div>
+            )}
             <div className={s.composerFooter}>
               <div className={s.footerLeft}>
                 <Button
@@ -1399,19 +1483,23 @@ function ConversationPanel({
                 >
                   <Icon icon={PlusSignIcon} size={14} />
                 </Button>
-                <AgentPermissionPicker mode={snapshot.agentPermissionMode} send={send} />
+                <VoiceButton voice={voice} disabled={!workId || capturing} />
               </div>
               <div className={s.footerActions}>
-                <AgentModelPicker
-                  preferred={snapshot.preferredAgent}
-                  detected={snapshot.detectedAgents}
-                  agentConfigs={snapshot.agentConfigs}
-                  activeAgentId={connection.status === 'ready' ? connection.agentId : undefined}
-                  connectionStatus={connection.status}
-                  configOptions={configOptions}
-                  send={send}
-                />
-                <VoiceButton voice={voice} disabled={!workId || capturing} />
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className={s.prefsBtn}
+                  aria-label="导演模型与权限设置"
+                  aria-expanded={prefsOpen}
+                  data-elevated={snapshot.agentPermissionMode === 'full_access' || undefined}
+                  title={`切换模型、思考深度与协作权限（当前：${headerAgentName}）`}
+                  onClick={() => setPrefsOpen((open) => !open)}
+                >
+                  <Icon icon={Settings02Icon} size={13} />
+                  <span>模型与权限</span>
+                </Button>
                 {busy ? (
                   <Button
                     type="button"

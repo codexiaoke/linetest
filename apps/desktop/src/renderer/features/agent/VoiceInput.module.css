@@ -2,11 +2,25 @@
   flex: none;
   touch-action: none;
   user-select: none;
-  border-radius: 50%;
+  height: 26px;
+  gap: 5px;
+  padding-inline: 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 500;
 }
 .mic[aria-pressed='true'] {
   background: color-mix(in srgb, var(--ui-danger) 14%, var(--ui-panel));
+  border-color: color-mix(in srgb, var(--ui-danger) 42%, var(--ui-border));
   color: var(--ui-danger);
+}
+@container composer (max-width: 280px) {
+  .mic {
+    padding-inline: 7px;
+  }
+  .micLabel {
+    display: none;
+  }
 }
 .status,
 .actions,

@@ -150,3 +150,24 @@ it('导出预检列表展示「N 个模板可刷新」非阻塞提醒，不标�
   expect(html).toContain('data-category="outdated_template"');
   expect(html).not.toContain('阻塞错误');
 });
+
+it('导出预检保留 [16:9 · F0] 排版告警正文，不再被误判为 JSON 替换为兜底文案', () => {
+  const html = renderToStaticMarkup(
+    <ExportPreflightSummary
+      checking={false}
+      checkError=""
+      preflight={{
+        ok: true,
+        issues: [
+          {
+            severity: 'warning',
+            category: 'layout',
+            message: '[16:9 · F0] 元素「片头标题」靠近边缘安全区',
+          },
+        ],
+      }}
+    />,
+  );
+  expect(html).toContain('元素「片头标题」靠近边缘安全区');
+  expect(html).not.toContain('导出前检查未通过。');
+});

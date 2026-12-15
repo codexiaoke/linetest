@@ -1,14 +1,15 @@
 .editor {
+  position: relative;
   display: grid;
-  --resource-width: clamp(13.5rem, 19vw, 18rem);
-  --agent-width: clamp(19rem, 26vw, 25rem);
-  --rail-width: 60px;
+  --resource-width: clamp(16rem, 20vw, 19.5rem);
+  --agent-width: clamp(23rem, 35vw, 33rem);
+  --rail-width: 54px;
   grid-template-columns: var(--resource-width) 6px minmax(0, 1fr) 8px var(--agent-width);
-  grid-template-rows: auto minmax(10rem, 1fr) clamp(13.5rem, 30vh, 20rem);
+  grid-template-rows: auto minmax(12rem, 1fr) auto;
   grid-template-areas:
     'toolbar toolbar toolbar toolbar toolbar'
     'resources . preview resizer agent'
-    'timeline timeline timeline resizer agent';
+    'resources . timeline resizer agent';
   column-gap: 0;
   row-gap: 6px;
   padding: 6px;
@@ -16,25 +17,72 @@
   min-height: 34rem;
   background: var(--ui-background);
 }
+
+/* 9:16 竖屏：画面天然窄而高，给右侧 AI 导演更宽敞的对话与方案审阅空间 */
+.editor[data-aspect='9:16'] {
+  --agent-width: clamp(25rem, 42vw, 38rem);
+}
+
+/* 展开多轨时间轴时，时间轴横跨左、中两列并预留清晰可浏览的轨道高度 */
+.editor[data-timeline-expanded='true'] {
+  grid-template-rows: auto minmax(10rem, 1fr) clamp(11.5rem, 27vh, 18.5rem);
+  grid-template-areas:
+    'toolbar toolbar toolbar toolbar toolbar'
+    'resources . preview resizer agent'
+    'timeline timeline timeline resizer agent';
+}
+
 .editor[data-resources-collapsed='true'] {
   --resource-width: var(--rail-width);
 }
+
 .editor[data-agent-collapsed='true'] {
   grid-template-columns: var(--resource-width) 6px minmax(0, 1fr);
   grid-template-areas:
     'toolbar toolbar toolbar'
     'resources . preview'
+    'resources . timeline';
+}
+
+.editor[data-agent-collapsed='true'][data-timeline-expanded='true'] {
+  grid-template-areas:
+    'toolbar toolbar toolbar'
+    'resources . preview'
     'timeline timeline timeline';
 }
+
+/* 空作品专注创作态：隐藏空预览与空时间轴，AI 导演居中占据创作主舞台 */
+.editor[data-empty-studio='true'] {
+  grid-template-columns: var(--rail-width) 6px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    'toolbar toolbar toolbar'
+    'resources . agent';
+}
+
+/* 1280px 以下窄屏：左侧资源区始终只占轻轨宽度，抽屉展开时以浮层覆盖，绝不挤扁画布 */
+@media (max-width: 1279px) {
+  .editor:not([data-resources-collapsed='true']) {
+    --resource-width: var(--rail-width);
+  }
+}
+
 .editor[data-agent-resizing='true'] {
   user-select: none;
   cursor: col-resize;
 }
+
 .editor > :where(section, aside) {
   overflow: hidden;
   border: 1px solid var(--ui-line);
   border-radius: var(--ui-radius-card);
   box-shadow: var(--ui-panel-shadow);
+}
+
+@media (max-width: 1279px) {
+  .editor > section[aria-label='资源与大纲'] {
+    overflow: visible;
+  }
 }
 
 .agentResizer {

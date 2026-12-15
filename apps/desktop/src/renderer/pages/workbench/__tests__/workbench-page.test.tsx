@@ -40,13 +40,15 @@ it('模态操作失败后，错误条与关闭按钮都位于可交互的对话�
     /<section role="dialog" aria-modal="true"[^>]*>[\s\S]*role="alert"[\s\S]*导出编码器尚未接通[\s\S]*关闭错误提示[\s\S]*<\/section>/,
   );
 });
-it.each(['base', 'preview'] as const)('%s 状态展示三栏、五轨与所有内联交互', (status) => {
+it.each(['base', 'preview'] as const)('%s 状态默认展示三栏、紧凑分镜条与所有内联交互', (status) => {
   const html = markup(status);
   for (const label of [
     '资源与大纲',
     '成片预览',
     '多轨语义时间轴',
-    'ACP 智能体',
+    'AI 导演',
+    '分镜条',
+    '展开多轨',
     '请确认开场修改',
     '思考过程',
     '移动开场',
@@ -63,14 +65,54 @@ it.each(['base', 'preview'] as const)('%s 状态展示三栏、五轨与所有�
     expect(html).toContain(label);
   expect(html).toContain('aria-label="更多"');
   expect(html).not.toContain('吸附到片段边缘和词节点');
-  expect(html).toContain('aria-label="时间轴缩放"');
+  expect(html).toContain('data-compact="true"');
   expect(html).not.toContain('aria-label="片段操作"');
   expect(html).not.toContain('ticks/s');
-  expect(html.match(/data-track="/g)).toHaveLength(5);
   expect(html).toMatch(/<iframe[^>]+data-scene-canvas=""[^>]+sandbox=""/);
   const blocked = html.match(/<article[^>]+data-status="blocked_by_lock"[\s\S]*?<\/article>/)?.[0];
   expect(blocked).toMatch(/<button[^>]*disabled=""[^>]*>接受<\/button>/);
   expect(html.includes('正在试看修改卡')).toBe(status === 'preview');
+
+  const expanded = markup(status, { timelineExpanded: true });
+  expect(expanded).toContain('aria-label="时间轴缩放"');
+  expect(expanded).toContain('收起为分镜条');
+  expect(expanded).toContain('data-track="main"');
+  expect(expanded.match(/data-track="/g)?.length).toBeGreaterThanOrEqual(1);
+});
+
+it('空作品进入专注创作态：隐藏空预览与空时间轴，AI 导演居中占位', () => {
+  const base = fixture('base');
+  if (base.view.status !== 'base') throw Error('缺少作品');
+  const emptyWork = {
+    ...base.view.work,
+    tracks: base.view.work.tracks.map((t) => ({ ...t, clips: [] })),
+  };
+  const snapshot = {
+    ...base,
+    view: { ...base.view, work: emptyWork, timeline: { clips: [], unresolved: [] } },
+    session: { ...base.session, messages: [] },
+  };
+  const html = renderToStaticMarkup(
+    <WorkbenchPage
+      view={snapshot.view}
+      snapshot={snapshot}
+      session={{
+        position: { frame: 0, prompterOpen: false, resourcesCollapsed: true },
+        update: () => {},
+      }}
+      send={async () => true}
+      report={(e) => {
+        throw e;
+      }}
+      openSettings={() => {}}
+      captureOpen={false}
+      onCaptureOpenChange={() => {}}
+    />,
+  );
+  expect(html).toContain('data-empty-studio="true"');
+  expect(html).toContain('data-focused-studio="true"');
+  expect(html).not.toContain('data-scene-canvas');
+  expect(html).not.toContain('多轨语义时间轴');
 });
 
 it.each([
@@ -90,9 +132,9 @@ it.each([
         new RegExp('aria-label="' + label + '"[^>]*aria-expanded="' + open + '"'),
       );
     expect(/id="resource-drawer"[^>]*hidden/.test(html)).toBe(resourcesCollapsed);
-    for (const name of ['素材', '元素', '音频', '字幕', '特效', '转场', '批注'])
+    for (const name of ['素材', '灵感', '字幕', '审校'])
       expect(html).toContain('aria-label="' + name + '"');
-    expect(html.includes('aria-label="ACP 智能体"')).toBe(!agentCollapsed);
+    expect(html.includes('aria-label="AI 导演"')).toBe(!agentCollapsed);
   },
 );
 

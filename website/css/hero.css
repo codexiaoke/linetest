@@ -164,6 +164,14 @@
   gap: 14px;
 }
 
+.hero-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+}
+
 .dl-os-icon {
   display: inline-flex;
   align-items: center;
@@ -179,11 +187,13 @@
 
 .hero-meta-link {
   color: var(--text-secondary);
+  text-underline-offset: 3px;
   transition: color 160ms ease;
 }
 
 .hero-meta-link:hover {
   color: var(--text);
+  text-decoration: underline;
 }
 
 /* ==========================================================================

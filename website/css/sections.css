@@ -108,7 +108,7 @@
   border-top: 1px solid rgba(255, 255, 255, 0.06);
   display: flex;
   flex-wrap: wrap;
-  gap: 28px;
+  gap: 14px 28px;
   font-size: 14px;
   color: var(--text-secondary);
 }
@@ -246,9 +246,31 @@
 }
 
 .cta-note {
-  margin-top: 16px;
+  margin: 16px 0 0;
   font-size: 12.5px;
   color: var(--text-muted);
+}
+
+.cta-meta-links {
+  margin-top: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.cta-meta-links a {
+  color: var(--text-secondary);
+  text-underline-offset: 3px;
+  transition: color 150ms ease;
+}
+
+.cta-meta-links a:hover {
+  color: var(--text);
+  text-decoration: underline;
 }
 
 .footer {

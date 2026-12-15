@@ -1,11 +1,22 @@
-/* global window, document, navigator, URLSearchParams, setTimeout, clearTimeout, IntersectionObserver */
+/* global window, document, navigator, fetch, AbortController, URLSearchParams, setTimeout, clearTimeout, IntersectionObserver */
 (function () {
   'use strict';
 
-  /** 最新桌面端发行版下载配置（与 codexiaoke/linetest Releases 保持同步）。 */
-  const RELEASES = {
+  const REPO_SLUG = 'codexiaoke/linetest';
+  const DOWNLOAD_PREFIX = `https://github.com/${REPO_SLUG}/releases/download/`;
+  const RELEASE_TAG_PREFIX = `https://github.com/${REPO_SLUG}/releases/tag/`;
+  const DEFAULT_VERSION = '0.4.0';
+
+  /** 最新桌面端发行版下载配置（静态回退与 codexiaoke/linetest Releases 保持同步，在线时自动拉取最新版本）。 */
+  const releaseState = {
+    version: DEFAULT_VERSION,
+    tag: `v${DEFAULT_VERSION}`,
+    releaseUrl: `${RELEASE_TAG_PREFIX}v${DEFAULT_VERSION}`,
+    zipUrl: `${DOWNLOAD_PREFIX}v${DEFAULT_VERSION}/Linetest-${DEFAULT_VERSION}-win-x64.zip`,
+    shaUrl: `${DOWNLOAD_PREFIX}v${DEFAULT_VERSION}/SHA256SUMS.txt`,
     mac: {
-      url: 'https://github.com/codexiaoke/linetest/releases/download/v0.4.0/Linetest-0.4.0-arm64.dmg',
+      url: `${DOWNLOAD_PREFIX}v${DEFAULT_VERSION}/Linetest-${DEFAULT_VERSION}-arm64.dmg`,
+      filename: `Linetest-${DEFAULT_VERSION}-arm64.dmg`,
       heroKey: 'hero.btn.mac',
       altKey: 'hero.alt.mac',
       ctaKey: 'cta.mac',
@@ -14,7 +25,8 @@
       icon: '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z" /></svg>',
     },
     win: {
-      url: 'https://github.com/codexiaoke/linetest/releases/download/v0.4.0/Linetest-0.4.0-win-x64.exe',
+      url: `${DOWNLOAD_PREFIX}v${DEFAULT_VERSION}/Linetest-${DEFAULT_VERSION}-win-x64.exe`,
+      filename: `Linetest-${DEFAULT_VERSION}-win-x64.exe`,
       heroKey: 'hero.btn.win',
       altKey: 'hero.alt.win',
       ctaKey: 'cta.win',
@@ -23,6 +35,28 @@
       icon: '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M3 3h8.4v8.4H3V3zm9.6 0H21v8.4h-8.4V3zM3 12.6h8.4V21H3v-8.4zm9.6 0H21V21h-8.4v-8.4z" /></svg>',
     },
   };
+
+  function formatStars(count) {
+    if (typeof count !== 'number' || !Number.isFinite(count) || count <= 0) return '';
+    if (count >= 1000) return `${(count / 1000).toFixed(count >= 10000 ? 0 : 1)}k`;
+    return String(count);
+  }
+
+  async function fetchJsonWithTimeout(url, ms) {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), ms);
+    try {
+      const res = await fetch(url, {
+        signal: ctrl.signal,
+        headers: { Accept: 'application/vnd.github+json' },
+      });
+      return res.ok ? await res.json() : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   /**
    * 识别访客操作系统，决定主下载按钮指向 Windows 或 macOS。
@@ -58,12 +92,19 @@
     i18n.init();
 
     const detectedOs = detectPlatform();
-    const primaryRel = RELEASES[detectedOs];
-    const altRel = RELEASES[detectedOs === 'win' ? 'mac' : 'win'];
+
+    function applyVersionText(text) {
+      return text
+        .replaceAll(`v${DEFAULT_VERSION}`, releaseState.tag)
+        .replaceAll(DEFAULT_VERSION, releaseState.version);
+    }
 
     function syncDownloadTargets() {
+      const primaryRel = releaseState[detectedOs];
+      const altRel = releaseState[detectedOs === 'win' ? 'mac' : 'win'];
       const heroBtn = document.getElementById('hero-dl-btn');
       const heroLabel = document.getElementById('hero-dl-label');
+      const heroVerLink = document.getElementById('hero-ver-link');
       const heroAlt = document.getElementById('hero-alt-dl');
       const openBtn = document.getElementById('open-dl-btn');
       const dlBtn = document.getElementById('dl-btn');
@@ -71,11 +112,17 @@
       const dlAltBtn = document.getElementById('dl-alt-btn');
       const dlAltLabel = document.getElementById('dl-alt-label');
       const dlNote = document.getElementById('dl-note');
+      const dlZip = document.getElementById('dl-zip-link');
+      const dlSha = document.getElementById('dl-sha-link');
 
       if (heroBtn) heroBtn.href = primaryRel.url;
       if (heroLabel) {
         heroLabel.setAttribute('data-i18n', primaryRel.heroKey);
         heroLabel.textContent = i18n.t(primaryRel.heroKey);
+      }
+      if (heroVerLink) {
+        heroVerLink.href = releaseState.releaseUrl;
+        heroVerLink.textContent = releaseState.tag;
       }
       if (heroAlt) {
         heroAlt.href = altRel.url;
@@ -86,7 +133,7 @@
       if (dlBtn) dlBtn.href = primaryRel.url;
       if (dlLabel) {
         dlLabel.setAttribute('data-i18n', primaryRel.ctaKey);
-        dlLabel.textContent = i18n.t(primaryRel.ctaKey);
+        dlLabel.textContent = applyVersionText(i18n.t(primaryRel.ctaKey));
       }
       if (dlAltBtn) dlAltBtn.href = altRel.url;
       if (dlAltLabel) {
@@ -95,8 +142,10 @@
       }
       if (dlNote) {
         dlNote.setAttribute('data-i18n', primaryRel.noteKey);
-        dlNote.textContent = i18n.t(primaryRel.noteKey);
+        dlNote.textContent = applyVersionText(i18n.t(primaryRel.noteKey));
       }
+      if (dlZip) dlZip.href = releaseState.zipUrl;
+      if (dlSha) dlSha.href = releaseState.shaUrl;
       document.querySelectorAll('[data-dl-icon="primary"]').forEach((el) => {
         el.innerHTML = primaryRel.icon;
       });
@@ -105,6 +154,58 @@
       });
     }
     syncDownloadTargets();
+
+    // 在公网 http(s) 访问时静默刷新 GitHub 最新发行版链接与 Star 数，失败保留静态回退。
+    if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+      fetchJsonWithTimeout(`https://api.github.com/repos/${REPO_SLUG}/releases/latest`, 3000).then(
+        (rel) => {
+          if (!rel || typeof rel.tag_name !== 'string' || !/^v\d+\.\d+\.\d+/.test(rel.tag_name)) {
+            return;
+          }
+          const assets = Array.isArray(rel.assets) ? rel.assets : [];
+          const findAsset = (suffix) =>
+            assets.find(
+              (a) =>
+                a &&
+                typeof a.name === 'string' &&
+                a.name.endsWith(suffix) &&
+                typeof a.browser_download_url === 'string' &&
+                a.browser_download_url.startsWith(DOWNLOAD_PREFIX),
+            );
+          const macAsset = findAsset('-arm64.dmg');
+          const winAsset = findAsset('-win-x64.exe');
+          const zipAsset = findAsset('-win-x64.zip');
+          const shaAsset = findAsset('SHA256SUMS.txt');
+          if (!macAsset && !winAsset) return;
+
+          releaseState.tag = rel.tag_name;
+          releaseState.version = rel.tag_name.slice(1);
+          if (typeof rel.html_url === 'string' && rel.html_url.startsWith(RELEASE_TAG_PREFIX)) {
+            releaseState.releaseUrl = rel.html_url;
+          }
+          if (macAsset) {
+            releaseState.mac.url = macAsset.browser_download_url;
+            releaseState.mac.filename = macAsset.name;
+          }
+          if (winAsset) {
+            releaseState.win.url = winAsset.browser_download_url;
+            releaseState.win.filename = winAsset.name;
+          }
+          if (zipAsset) releaseState.zipUrl = zipAsset.browser_download_url;
+          if (shaAsset) releaseState.shaUrl = shaAsset.browser_download_url;
+          syncDownloadTargets();
+        },
+      );
+
+      fetchJsonWithTimeout(`https://api.github.com/repos/${REPO_SLUG}`, 3000).then((repo) => {
+        const formatted = repo ? formatStars(repo.stargazers_count) : '';
+        const starEl = document.getElementById('nav-gh-stars');
+        if (starEl && formatted) {
+          starEl.textContent = formatted;
+          starEl.hidden = false;
+        }
+      });
+    }
 
     const tlPlayhead = document.getElementById('tl-playhead');
     const wbTc = document.getElementById('wb-tc');
@@ -223,6 +324,7 @@
     showCompletedDirectorState();
 
     i18n.onChange(() => {
+      syncDownloadTargets();
       if (workedDot.style.display === 'none') {
         workedLabel.textContent = i18n.t('wb.workedDone');
       } else {

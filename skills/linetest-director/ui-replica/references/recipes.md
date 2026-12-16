@@ -401,3 +401,135 @@ export function renderFrame(ctx) {
   };
 }
 ```
+
+---
+
+## 4. 16:9 横屏仿真手机双栏演播室（左机右演 / 右机左演 + 实时后果联动 + `touch` 触控）
+
+在 `1920×1080` 宽银幕下演示手机 App 时，**绝不能把一台竖手机孤零零放在画布正中央、两边留出黑洞**！采用 **Apple Keynote / 数码评测演播室非对称双栏结构**：
+
+- **手机区（`418×832px`，`top: 46px`，底边严格止于 `878px` 以避让底部 18% 字幕）**：真实钛金属边框、侧边实体键、灵动岛、SVG 状态栏、原生微信 `#EDEDED`/`#FFFFFF`/`#07C160` 界面与底部 Home Indicator，`overflow: hidden` 防穿帮。
+- **实时联动叙事区（宽 `1180px`）**：放巨字标题、步骤面包屑、与手机开关**同一帧联动翻转**的痛点后果板（例如右侧 10 张朋友圈照片在左侧手指关开关瞬间集体虚化上锁，或左侧陌生人搜索结果在右侧关手机号瞬间打上翡翠绿安全盾），相邻两幕左右互换机位避免审美疲劳。
+- **关键开关时刻用 `camera` 向手机一侧轻推（`zoom: 1.32–1.48`）**，并始终显式返回 **`pointerStyle: 'touch'`**；严禁写 `@media (prefers-color-scheme)` 或 `devicePixelRatio` 等环境查询。
+
+```js
+// 16:9 横屏「左机右演 · 微信朋友圈开关与 10 图安全锁实时联动」（html 运行时 + touch 触控）
+const esc = (s) =>
+  String(s).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+
+const STATUS_SVG = `<svg viewBox="0 0 118 24" width="100%" height="100%" fill="#191919">
+  <rect x="0" y="14" width="4.5" height="8" rx="1.5"/><rect x="7" y="10" width="4.5" height="12" rx="1.5"/>
+  <rect x="14" y="6" width="4.5" height="16" rx="1.5"/><rect x="21" y="2" width="4.5" height="20" rx="1.5"/>
+  <path d="M40 18.5a2.6 2.6 0 1 1 5.2 0a2.6 2.6 0 0 1-5.2 0zm-5-4.5c4.2-4 11-4 15.2 0l-2 2.1c-3-2.8-8.2-2.8-11.2 0zm-4.5-4.5c6.7-6.2 17.5-6.2 24.2 0l-2 2.1c-5.5-5-14.7-5-20.2 0z"/>
+  <rect x="68" y="4" width="42" height="18" rx="5" fill="none" stroke="#191919" stroke-width="2.2" opacity=".45"/>
+  <rect x="71" y="7" width="33" height="12" rx="2.5"/><rect x="112" y="9" width="3.5" height="8" rx="1.5" opacity=".45"/>
+</svg>`;
+
+const LOCK_SVG = `<svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="#34d399" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2.5"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>`;
+
+export function pointerPath() {
+  return [
+    { at: 0.3, x: 0.28, y: 0.68 },
+    { at: 1.65, target: 'wx-moments-sw' },
+    { at: 1.82, target: 'wx-moments-sw', click: true },
+  ];
+}
+
+export function renderFrame(ctx) {
+  const L = ctx.props.labels;
+  const s = ctx.width / 1920;
+  const px = (v) => Math.round(v * s * 10) / 10 + 'px';
+  const t = ctx.timeSec;
+  const since = ctx.ui.since('wx-moments-sw');
+  const offP =
+    since >= 0.08 ? ctx.motion.ease('easeOutCubic', ctx.motion.clamp((since - 0.08) / 0.22)) : 0;
+  const safe = offP > 0.5;
+  const flip = ctx.props.phoneSide === 'right'; // 设为 true 即可一键切换「左后果 + 右真机」打破连幕雷同
+
+  const tiles = Array.from({ length: 10 }, (_, i) => {
+    const hue = [24, 198, 340, 162, 42, 224, 12, 180, 285, 145][i];
+    return `<div class="tile" style="background:linear-gradient(145deg,hsl(${hue} 48% 34%),hsl(${(hue + 28) % 360} 38% 18%))">
+      <div class="tile-blur" style="opacity:${offP}"></div>
+      ${safe ? `<div class="lock-dot">${LOCK_SVG}</div>` : `<div class="tag-num">#${i + 1}</div>`}
+    </div>`;
+  }).join('');
+
+  return {
+    pointerStyle: 'touch',
+    camera: ctx.motion.cameraSequence(t, [
+      { at: 0, x: 0.5, y: 0.48, zoom: 1 },
+      { at: 1.15, x: 0.5, y: 0.48, zoom: 1 },
+      { at: 1.75, x: flip ? 0.72 : 0.28, y: 0.46, zoom: 1.38, ease: 'easeInOutCubic' },
+      { at: 2.75, x: flip ? 0.72 : 0.28, y: 0.46, zoom: 1.38 },
+      { at: 3.35, x: 0.5, y: 0.48, zoom: 1, ease: 'easeOutCubic' },
+    ]),
+    css: `
+      .stage{position:relative;width:100%;height:100%;padding:${px(46)} ${px(96)} ${px(196)};box-sizing:border-box;
+        display:flex;flex-direction:${flip ? 'row-reverse' : 'row'};align-items:center;justify-content:space-between;gap:${px(76)};
+        background:${safe ? 'radial-gradient(ellipse 68% 72% at 28% 45%,#0f402e,#080c0b 72%)' : 'radial-gradient(ellipse 68% 72% at 28% 45%,#43171b,#0b090b 72%)'};
+        font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#f8fafc;overflow:hidden}
+      .phone-wrap{position:relative;flex:none}
+      .btn-l,.btn-r{position:absolute;background:linear-gradient(180deg,#595e66,#22252a);border-radius:${px(3)}}
+      .btn-l{left:${px(-5)};top:${px(155)};width:${px(5)};height:${px(68)}}
+      .btn-r{right:${px(-5)};top:${px(185)};width:${px(5)};height:${px(96)}}
+      .phone{width:${px(418)};height:${px(832)};padding:${px(12)};border-radius:${px(54)};box-sizing:border-box;
+        background:linear-gradient(145deg,#575c64,#1b1d22 34%,#32363e 72%,#131518);
+        box-shadow:0 ${px(28)} ${px(72)} rgba(0,0,0,.68),0 0 ${px(64)} ${safe ? 'rgba(7,193,96,.34)' : 'rgba(250,81,81,.32)'},inset 0 0 0 1px rgba(255,255,255,.18)}
+      .screen{position:relative;width:100%;height:100%;border-radius:${px(42)};background:#EDEDED;overflow:hidden;color:#191919}
+      .st{height:${px(50)};padding:${px(12)} ${px(26)} 0;display:flex;align-items:center;justify-content:space-between;font-size:${px(16)};font-weight:700;position:relative}
+      .isl{position:absolute;left:50%;top:${px(11)};transform:translateX(-50%);width:${px(116)};height:${px(30)};border-radius:999px;background:#0a0a0c}
+      .ico{width:${px(78)};height:${px(15)}}
+      .nav{height:${px(54)};display:flex;align-items:center;justify-content:center;position:relative;font-size:${px(20)};font-weight:600;border-bottom:1px solid #e1e1e1}
+      .back{position:absolute;left:${px(18)};font-size:${px(18)}}
+      .grp{margin-top:${px(14)};background:#FFFFFF}
+      .row{height:${px(64)};padding:0 ${px(20)};display:flex;align-items:center;justify-content:space-between;font-size:${px(19)};position:relative}
+      .row+.row::before{content:"";position:absolute;left:${px(20)};right:0;top:0;height:1px;background:#E5E5E5}
+      .row.hi{background:${safe ? '#ECFDF5' : '#FFF4F4'}}
+      .sub{color:#7F7F7F;font-size:${px(17)}}
+      .sw{position:relative;width:${px(62)};height:${px(36)};border-radius:999px;background:#E5E5E5;flex:none}
+      .sw.on{background:#07C160}
+      .knob{position:absolute;top:${px(3)};width:${px(30)};height:${px(30)};border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.22)}
+      .home{position:absolute;left:50%;bottom:${px(10)};transform:translateX(-50%);width:${px(148)};height:${px(6)};border-radius:999px;background:#191919;opacity:.82}
+      .board{flex:1;display:flex;flex-direction:column;gap:${px(26)}}
+      .crumb{display:inline-flex;align-self:flex-start;padding:${px(10)} ${px(22)};border-radius:999px;font-size:${px(22)};font-weight:700;
+        background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.16);color:#e2e8f0}
+      .h1{font-size:${px(68)};font-weight:900;line-height:1.18;letter-spacing:-0.02em}
+      .h1 em{font-style:normal;color:${safe ? '#34d399' : '#fb7185'}}
+      .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:${px(16)};padding:${px(24)};border-radius:${px(28)};
+        background:rgba(15,23,42,.58);border:2px solid ${safe ? 'rgba(7,193,96,.55)' : 'rgba(250,81,81,.45)'}}
+      .tile{position:relative;height:${px(140)};border-radius:${px(16)};overflow:hidden;display:flex;align-items:center;justify-content:center}
+      .tile-blur{position:absolute;inset:0;background:rgba(6,16,12,.72)}
+      .tag-num{position:relative;z-index:2;font-size:${px(20)};font-weight:800;color:rgba(255,255,255,.82)}
+      .lock-dot{position:relative;z-index:2;font-size:${px(34)}}
+      .foot{display:flex;align-items:center;justify-content:space-between;padding:${px(18)} ${px(26)};border-radius:${px(18)};
+        background:${safe ? 'rgba(7,193,96,.18)' : 'rgba(250,81,81,.16)'};border:1px solid ${safe ? 'rgba(7,193,96,.48)' : 'rgba(250,81,81,.45)'};font-size:${px(26)};font-weight:700}
+    `,
+    html: `<div class="stage">
+      <div class="phone-wrap"><div class="btn-l"></div><div class="btn-r"></div>
+        <div class="phone"><div class="screen">
+          <div class="st"><span>9:41</span><div class="isl"></div><div class="ico">${STATUS_SVG}</div></div>
+          <div class="nav"><span class="back">‹ 朋友权限</span><span>朋友圈</span></div>
+          <div class="grp">
+            <div class="row"><span>不让他（她）看</span><span class="sub">›</span></div>
+            <div class="row"><span>不看他（她）</span><span class="sub">›</span></div>
+          </div>
+          <div class="grp">
+            <div class="row"><span>允许朋友查看朋友圈的范围</span><span class="sub">最近半年 ›</span></div>
+            <div class="row hi"><span>允许陌生人查看十条朋友圈</span><div class="sw${safe ? '' : ' on'}" data-lt-id="wx-moments-sw"><i class="knob" style="left:${px(29 - 26 * offP)}"></i></div></div>
+          </div>
+          <div class="home"></div>
+        </div></div>
+      </div>
+      <div class="board">
+        <div class="crumb">${esc(L.crumb)}</div>
+        <div class="h1">${esc(safe ? L.doneTitle : L.warnTitle)} <em>${esc(safe ? L.doneEm : L.warnEm)}</em></div>
+        <div class="grid">${tiles}</div>
+        <div class="foot"><span>${esc(safe ? L.doneFoot : L.warnFoot)}</span><span>${safe ? '✓ 已收紧' : '⚠ 默认暴露'}</span></div>
+      </div>
+    </div>`,
+  };
+}
+```

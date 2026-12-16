@@ -142,3 +142,32 @@ it('旧待审音频缺失时不阻断重配，自动回退重新合成新卡', a
   expect(second.card.cardId).not.toBe(first.card.cardId);
   expect(f.synthesizer).toHaveBeenCalledTimes(2);
 });
+
+it('同一片段已有录音后微调字数差 ≤ 3 字时报告实际字数差并回传整片最新时长', async () => {
+  const f = await openWork('auto_accept_edits');
+  await f.command(narration('vo-1', '向量检索只比意思像不像，三句话分躺三个文档。', 0, 60_000));
+  const first = SingleNarration.output.parse(
+    await f.call('propose_narration', { mode: 'synthesize', clipIds: ['vo-1'] }),
+  );
+  expect(first.workDurationTicks).toBe(120_000);
+  expect(first.message).toBeUndefined();
+  const micro = SingleNarration.output.parse(
+    await f.call('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['vo-1'],
+      text: '向量检索只比意思像不像，三句话却在三个文档。',
+      takeLabel: '微调版',
+    }),
+  );
+  expect(micro.workDurationTicks).toBe(120_000);
+  expect(micro.message).toContain('本次正文 20 字，与上一版（20 字）仅差 0 字');
+  const trimmed = SingleNarration.output.parse(
+    await f.call('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['vo-1'],
+      text: '向量检索只比意思像不像。',
+      takeLabel: '精简版',
+    }),
+  );
+  expect(trimmed.message).toBeUndefined();
+});

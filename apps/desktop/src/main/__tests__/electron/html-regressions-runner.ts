@@ -210,9 +210,11 @@ async function subtitleDiagnostics(host: WorkbenchHostController, dir: string) {
     <div class="above">安全脚注</div><div class="left">左</div>`;
   const code = `export function renderFrame({width,height}) {
     const top = width > height ? 974 : 1484;
+    const baseLeft = width > height ? '35%' : '26%';
+    const svgLeft = width > height ? '54%' : '58%';
     return {html:${JSON.stringify(markup)},css:
-      'div,svg{position:absolute;left:35%;font:22px/30px sans-serif;top:'+top+'px}'+
-      'svg{left:54%}.cut{top:100px;height:5px;overflow:hidden}.hidden{opacity:0}'+
+      'div,svg{position:absolute;left:'+baseLeft+';font:22px/30px sans-serif;top:'+top+'px}'+
+      'svg{left:'+svgLeft+'}.cut{top:100px;height:5px;overflow:hidden}.hidden{opacity:0}'+
       '.clear{color:transparent}.above{top:220px}.left{left:0;width:100%}'};
   }`;
   const issues = await add(host, code, clip.id);
@@ -251,6 +253,41 @@ async function subtitleDiagnostics(host: WorkbenchHostController, dir: string) {
       assert(overlaps.some((i) => i.message.includes('文档里的「实体」&关系')));
     });
   }
+}
+
+async function cardOverlapDiagnostics(host: WorkbenchHostController) {
+  const clip = currentWork(host).tracks[0]?.clips[0];
+  assert(clip);
+  const build = (finalLeft: number) => `export function renderFrame() {
+    return {
+      html: '<svg class="edges" width="1920" height="1080"><line x1="200" y1="400" x2="900" y2="400" stroke="#c33" stroke-width="4"/></svg>' +
+        '<div class="node budget"><span class="name">预算超支</span></div>' +
+        '<div class="node final"><span>陈总监</span></div>' +
+        '<div class="strike-box"><span class="strike-text">只找最像</span><span class="strike-bar"></span><span class="hl"></span></div>',
+      css: '.edges{position:absolute;inset:0;pointer-events:none}' +
+        '.node{position:absolute;top:400px;width:240px;height:110px;background:#fff;color:#111;font:28px/36px sans-serif;padding:24px}' +
+        '.budget{left:600px}.final{left:${finalLeft}px}' +
+        '.strike-box{position:absolute;left:200px;top:200px;font:32px/40px sans-serif;color:#111}' +
+        '.strike-bar{position:absolute;left:0;top:18px;width:140px;height:4px;background:#f4c542}' +
+        '.hl{position:absolute;left:0;top:4px;width:140px;height:32px;background:rgba(244,197,66,0.3)}'
+    };
+  }`;
+  const overlapped = await add(host, build(640), clip.id);
+  const hits = overlapped.filter((d) => d.code === 'text_occluded');
+  assert(
+    hits.some((d) => /span\.name.*“预算超支”.*被「div\.node\.final」遮挡/u.test(d.message)),
+    JSON.stringify(overlapped),
+  );
+  assert(
+    !hits.some((d) => d.message.includes('只找最像')),
+    '细删除线、低透明度荧光层和 SVG 连线层不应误报遮挡：' + JSON.stringify(hits),
+  );
+  const separated = await add(host, build(920), clip.id);
+  assert.equal(
+    separated.filter((d) => d.code === 'text_occluded').length,
+    0,
+    JSON.stringify(separated),
+  );
 }
 
 async function random(host: WorkbenchHostController, dir: string) {
@@ -425,7 +462,8 @@ app
         if (scenario === 'cover') return diagnostics(host);
         if (scenario === 'ellipsis') {
           await diagnostics(host);
-          return subtitleDiagnostics(host, dir);
+          await subtitleDiagnostics(host, dir);
+          return cardOverlapDiagnostics(host);
         }
         if (scenario === 'random') return random(host, dir);
         if (scenario === 'compare' || scenario === 'cancel' || scenario === 'reuse') {

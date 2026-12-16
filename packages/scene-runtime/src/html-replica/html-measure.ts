@@ -1,5 +1,6 @@
 import type { HtmlLayout } from '@linetest/contracts';
 import { scrollDestination, type HtmlLayoutProbe } from './html-layout.js';
+import { clipVisibleRect, textOccluder } from './html-occlusion.js';
 import { sceneTextNodes } from './html-sanitizer.js';
 import { intersection } from '../core/geometry.js';
 import type { Box } from '../core/frame-types.js';
@@ -162,10 +163,55 @@ function textIndexLookup(svg: string) {
   return (text: string) => indices.get(text)?.pop() ?? unmatched++;
 }
 
-function measureText(content: Element, root: Element, scrollIds: ReadonlySet<string>, svg: string) {
+interface MeasureTextInput {
+  readonly content: Element;
+  readonly root: Element;
+  readonly shadow: ShadowRoot;
+  readonly scrollIds: ReadonlySet<string>;
+  readonly svg: string;
+}
+
+interface LineCollectContext {
+  readonly parent: Element;
+  readonly root: Element;
+  readonly shadow: ShadowRoot;
+  readonly scrollIds: ReadonlySet<string>;
+  readonly stage: Box;
+  readonly textIndex: number;
+  readonly range: Range;
+}
+
+function collectLineBoxes(
+  ctx: LineCollectContext,
+  target: NonNullable<HtmlLayout['textBoxes']>,
+): void {
+  const { parent, root, shadow, scrollIds, stage, textIndex, range } = ctx;
+  const clips = collectAncestorClips(parent, root, scrollIds);
+  const scrollable = clips.ancestors.some((id) => scrollIds.has(id));
+  const selector = textSelector(parent);
+  for (const { x, y, width, height } of range.getClientRects()) {
+    const visibleRect = scrollable
+      ? undefined
+      : clipVisibleRect({ x, y, width, height }, clips.clips, stage);
+    const coveredBy = visibleRect ? textOccluder({ parent, root, shadow, visibleRect }) : undefined;
+    target.push({
+      selector,
+      textIndex,
+      x,
+      y,
+      width,
+      height,
+      ...clips,
+      ...(coveredBy ? { coveredBy } : {}),
+    });
+  }
+}
+
+function measureText({ content, root, shadow, scrollIds, svg }: MeasureTextInput) {
   const overflow: HtmlLayout['overflow'] = [];
   const textBoxes: NonNullable<HtmlLayout['textBoxes']> = [];
   const seen = new Set<Element>();
+  const stage = box(root);
   const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
   const indexOf = textIndexLookup(svg);
@@ -176,14 +222,10 @@ function measureText(content: Element, root: Element, scrollIds: ReadonlySet<str
     const textIndex = indexOf(text);
     const parent = node.parentElement;
     if (!parent || !visible(parent, root)) continue;
-    // 只量实际排字的行，不能让全宽容器的空白部分触发字幕遮挡。
+    // 只量实际排字的行，不能让全宽容器的空白部分触发字幕或卡片遮挡。
     if (paintsText(parent)) {
       range.selectNodeContents(node);
-      const clips = collectAncestorClips(parent, root, scrollIds);
-      const selector = textSelector(parent);
-      for (const { x, y, width, height } of range.getClientRects()) {
-        textBoxes.push({ selector, textIndex, x, y, width, height, ...clips });
-      }
+      collectLineBoxes({ parent, root, shadow, scrollIds, stage, textIndex, range }, textBoxes);
     }
     let el: Element | null = parent;
     while (el && el !== content && getComputedStyle(el).display === 'inline') el = el.parentElement;
@@ -269,7 +311,7 @@ export async function measureHtmlLayout({ svg, scrolls }: HtmlLayoutProbe): Prom
       elements.set(node.id, element);
       nodes.set(node.id, node);
     }
-    const text = measureText(content, root, scrollIds, svg);
+    const text = measureText({ content, root, shadow, scrollIds, svg });
     measurePostScrollOcclusion({ scrolls, nodes, elements, root, shadow });
     return { nodes: [...nodes.values()], ...text };
   } finally {

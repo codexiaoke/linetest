@@ -51,6 +51,7 @@ export const HtmlLayoutSchema = z.strictObject({
       clippedRect.extend({
         selector: IdSchema,
         textIndex: z.int().nonnegative(),
+        coveredBy: IdSchema.optional(),
       }),
     )
     .optional(),

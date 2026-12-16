@@ -13,6 +13,7 @@ export const SingleNarration = {
     clipId: IdSchema.optional(),
     message: z.string().min(1).optional(),
     durationTicks: TickSchema.nonnegative(),
+    workDurationTicks: TickSchema.nonnegative().optional(),
     wordCount: z.int().nonnegative(),
     audioAssetId: IdSchema.optional(),
     range: TickRangeSchema.optional(),

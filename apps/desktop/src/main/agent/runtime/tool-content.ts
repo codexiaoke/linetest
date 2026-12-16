@@ -96,16 +96,10 @@ function measuredRate(id: string, ticks: number, words: readonly { text: string 
   const count = words.reduce((n, word) => n + (word.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0), 0);
   if (!ticks || !count) return '';
   const seconds = ticks / TICKS_PER_SECOND;
-  return id + ' ' + seconds.toFixed(2) + 's（' + (count / seconds).toFixed(1) + '字/秒）';
+  return `${id} ${seconds.toFixed(2)}s（${count}字，${(count / seconds).toFixed(1)}字/秒）`;
 }
 
-function rateNote(lines: string[]) {
-  const summary = lines.filter(Boolean).join(' · ');
-  if (!summary) return '';
-  return summary + '。超时先选 1–2 句压稿，按各句字/秒 × 要缩短的秒数估算删字量，只重配改动句。\n';
-}
-
-/** 秒数只供导演对照目标，剪辑仍用整数刻度。部分重配的最晚终点不等于整片时长。 */
+/** 秒数只供导演对照目标，剪辑仍用整数刻度。单句只报客观实测读数，避免把固定提示误读为超时报错。 */
 function timingNote(data: Record<string, unknown>, clean: (text: string) => string) {
   const seconds = (ticks: number) => (ticks / TICKS_PER_SECOND).toFixed(3);
   if (typeof data.totalDurationTicks === 'number')
@@ -113,7 +107,13 @@ function timingNote(data: Record<string, unknown>, clean: (text: string) => stri
   const label = (id: string) => publicText(clean(id));
   if (typeof data.durationTicks === 'number' && data.words && typeof data.clipId === 'string') {
     const words = SingleNarration.output.shape.words.parse(data.words);
-    return rateNote([measuredRate(label(data.clipId), data.durationTicks, words ?? [])]);
+    const summary = measuredRate(label(data.clipId), data.durationTicks, words ?? []);
+    if (!summary) return '';
+    const total =
+      typeof data.workDurationTicks === 'number'
+        ? `；全片当前 ${seconds(data.workDurationTicks)} 秒`
+        : '';
+    return `${summary}${total}。\n`;
   }
   if (!data.rangesByClip) return '';
   const ranges = BatchNarration.output.shape.rangesByClip.parse(data.rangesByClip) ?? {};
@@ -125,12 +125,14 @@ function timingNote(data: Record<string, unknown>, clean: (text: string) => stri
   const ticks = (id: string, range: { startTick: number; endTick: number }) =>
     durations[id] ?? range.endTick - range.startTick;
   const duration = entries.reduce((total, [id, range]) => total + ticks(id, range), 0);
-  const rates = entries.map(([id, range]) =>
-    measuredRate(label(id), ticks(id, range), words?.[id] ?? []),
-  );
+  const rates = entries
+    .map(([id, range]) => measuredRate(label(id), ticks(id, range), words?.[id] ?? []))
+    .filter(Boolean)
+    .join(' · ');
   return (
-    `本批配音合计 ${seconds(duration)} 秒，最晚结束于 ${seconds(end)} 秒。铺画前核对目标时长，超时请压稿重配，别用 trim_clip 裁掉语音。\n` +
-    rateNote(rates)
+    `本批配音合计 ${seconds(duration)} 秒，最晚结束于 ${seconds(end)} 秒` +
+    (rates ? `（${rates}）` : '') +
+    '。铺画前请对照目标时长；如需缩时，请按实测字数与字/秒删减整句并只重配改动句，别用 trim_clip 裁掉语音。\n'
   );
 }
 

@@ -147,17 +147,62 @@ interface LayoutAudit {
   readonly subtitleBands: readonly Box[];
 }
 
-function auditText(params: LayoutAudit) {
-  const { layout, html, offsets, report, subtitleBands } = params;
-  const lines = subtitleBands.length ? layout?.textBoxes : undefined;
-  if (!layout || (!layout.overflow.length && !lines?.length)) return;
-  const snippets = sceneTextSnippets(html);
-  for (const item of layout.overflow) {
+function auditOverflow(
+  items: HtmlLayout['overflow'],
+  offsets: ReadonlyMap<string, number>,
+  snippets: readonly string[],
+  report: ReportFn,
+) {
+  for (const item of items) {
     if (offsets.has(item.id)) continue;
     const kind = item.x?.clipped || item.y?.clipped ? 'text_truncated' : 'text_overflow';
     report(kind, item.id, describeOverflow(item, snippets[item.textIndex]));
   }
-  if (lines?.length) auditSubtitleOverlap(params, lines, snippets);
+}
+
+function auditText(params: LayoutAudit) {
+  const { layout, html, offsets, report, subtitleBands } = params;
+  if (!layout) return;
+  const lines = layout.textBoxes ?? [];
+  const checkBoxes =
+    lines.length > 0 && (subtitleBands.length > 0 || lines.some((l) => l.coveredBy));
+  if (!layout.overflow.length && !checkBoxes) return;
+  const snippets = sceneTextSnippets(html);
+  auditOverflow(layout.overflow, offsets, snippets, report);
+  if (!checkBoxes) return;
+  auditTextOcclusion(params, lines, snippets);
+  if (subtitleBands.length) auditSubtitleOverlap(params, lines, snippets);
+}
+
+function auditTextOcclusion(
+  { view, nodes, offsets, report }: LayoutAudit,
+  lines: NonNullable<HtmlLayout['textBoxes']>,
+  snippets: readonly string[],
+) {
+  const stage = { x: 0, y: 0, ...view.size };
+  const hits = new Map<number, { selector: string; coveredBy: string }>();
+  for (const line of lines) {
+    if (!line.coveredBy || hits.has(line.textIndex)) continue;
+    const rect = computeMovedNode(line, nodes, offsets)?.visible;
+    if (!rect) continue;
+    const projected = {
+      x: view.dx + rect.x * view.scale,
+      y: view.dy + rect.y * view.scale,
+      width: rect.width * view.scale,
+      height: rect.height * view.scale,
+    };
+    if (!intersection(projected, stage)) continue;
+    hits.set(line.textIndex, { selector: line.selector, coveredBy: line.coveredBy });
+  }
+  for (const [index, { selector, coveredBy }] of hits) {
+    const snippet = snippets[index];
+    report(
+      'text_occluded',
+      selector,
+      (snippet ? ` “${snippet}” ` : ' ') +
+        `被「${coveredBy}」遮挡，请错开元素位置避免卡片或文字重叠`,
+    );
+  }
 }
 
 function auditSubtitleOverlap(

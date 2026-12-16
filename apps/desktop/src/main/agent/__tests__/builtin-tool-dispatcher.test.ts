@@ -482,14 +482,21 @@ it('未知卡不抢先截断正式工具的校验错误', async () => {
   expect(result.content).toEqual([{ type: 'text', text: '正式投影校验失败' }]);
 });
 
-it('单句和批量按录音实长及正文字符数报告语速，省略标点并保留压稿建议', async () => {
+it('单句和批量按录音实长及正文字符数报告字数与语速，单句不误报超时催促', async () => {
   const words = [{ id: 'word', text: '**听见**，世界！', startTick: 0, endTick: 60_000 }];
-  work.executeVideoTool = async () => ({ clipId: 'vo-1', durationTicks: 120_000, words });
+  work.executeVideoTool = async () => ({
+    clipId: 'vo-1',
+    durationTicks: 120_000,
+    workDurationTicks: 600_000,
+    words,
+  });
   const single = await dispatcher.dispatch(
     call('propose_narration', { mode: 'synthesize', clipIds: ['vo-1'] }, 'one'),
     signal,
   );
-  expect(JSON.stringify(single.content)).toContain('vo-1 2.00s（2.0字/秒）');
+  const singleText = JSON.stringify(single.content);
+  expect(singleText).toContain('vo-1 2.00s（4字，2.0字/秒）；全片当前 10.000 秒。');
+  expect(singleText).not.toContain('超时');
   work.executeVideoTool = async () => ({
     durationByClip: { 'vo-1': 120_000, 'vo-2': 60_000 },
     rangesByClip: {
@@ -502,8 +509,8 @@ it('单句和批量按录音实长及正文字符数报告语速，省略标点�
     call('propose_narration', { mode: 'synthesize' }),
     signal,
   );
-  expect(JSON.stringify(batch.content)).toContain(
-    'vo-1 2.00s（2.0字/秒） · vo-2 1.00s（4.0字/秒）',
-  );
-  expect(JSON.stringify(batch.content)).toContain('只重配改动句');
+  const batchText = JSON.stringify(batch.content);
+  expect(batchText).toContain('vo-1 2.00s（4字，2.0字/秒） · vo-2 1.00s（4字，4.0字/秒）');
+  expect(batchText).toContain('如需缩时');
+  expect(batchText).toContain('只重配改动句');
 });

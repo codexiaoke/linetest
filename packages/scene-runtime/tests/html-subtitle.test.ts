@@ -232,3 +232,31 @@ it('透明空帧不提示残留文字，滚动行只在进入裁切口之后参�
   const result = evaluateHtmlCustomScene(code, { ...ctx, timeSec: 1 }, measured);
   expect(result.diagnostics[0]?.message).toContain('重叠 26px');
 });
+
+it('无字幕时也能检出被非祖先卡片遮挡的文字，并跳过画外节点', () => {
+  const noSub = { ...ctx, subtitleBands: [] };
+  const cards = '<div class="a">预算超支</div><div class="b">画外说明</div>';
+  const measured = {
+    nodes: [],
+    overflow: [],
+    textBoxes: [
+      { ...line, selector: 'div.a', textIndex: 0, y: 400, coveredBy: 'div.node.final' },
+      { ...line, selector: 'div.a', textIndex: 0, y: 432, coveredBy: 'div.node.final' },
+      { ...line, selector: 'div.b', textIndex: 1, x: 2400, y: 400, coveredBy: 'div.node.final' },
+    ],
+  };
+  const result = evaluateHtmlCustomScene(
+    `export default () => ${JSON.stringify(cards)}`,
+    noSub,
+    measured,
+  );
+  expect(result.diagnostics).toEqual([
+    {
+      code: 'text_occluded',
+      message: expect.stringMatching(/div\.a.*“预算超支”.*被「div\.node\.final」遮挡/u),
+    },
+  ]);
+  expect(result.issues).toEqual([
+    expect.objectContaining({ kind: 'text_occluded', elementIds: ['div.a'] }),
+  ]);
+});

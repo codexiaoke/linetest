@@ -295,6 +295,26 @@ it.each(blockedAddresses)('拒绝字面地址 %s 和含该记录的混合 DNS �
   expect(request).not.toHaveBeenCalled();
 });
 
+it('桌面 TUN Fake-IP 代理下纯 198.18/15 公网域名解析允许直连并保留原域名 TLS 验签，字面与混杂记录仍拒绝', async () => {
+  const { service, resolve, request } = fixture();
+  resolve.mockResolvedValue([{ address: '198.18.1.90', family: 4 }]);
+  request.mockImplementation(async (options) => {
+    expect(options.servername).toBe('example.org');
+    expect(options.rejectUnauthorized).toBe(true);
+    return page('<title>TUN OK</title><p>通过 Fake-IP 读取成功</p>', 'text/html');
+  });
+  const result = await service.fetch({ url }, signal);
+  expect(result.title).toBe('TUN OK');
+  expect(result.markdown).toContain('通过 Fake-IP 读取成功');
+  resolve.mockResolvedValue([
+    { address: '198.18.1.90', family: 4 },
+    { address: '127.0.0.1', family: 4 },
+  ]);
+  await expect(service.fetch({ url }, signal)).rejects.toThrow(/内网|保留/u);
+  resolve.mockResolvedValue([{ address: '::ffff:198.18.1.90', family: 6 }]);
+  await expect(service.fetch({ url }, signal)).rejects.toThrow(/内网|保留/u);
+});
+
 it.each([
   'http://example.org',
   'file:///etc/hosts',

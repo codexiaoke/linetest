@@ -7,6 +7,9 @@ import type { WebTransport } from './types.js';
 
 const blocked = new BlockList();
 const routableV6 = new BlockList();
+/** Clash / Mihomo / Surge 等桌面 TUN Fake-IP 代理使用的 RFC 2544 虚拟段。 */
+const tunFakeIpV4 = new BlockList();
+tunFakeIpV4.addSubnet('198.18.0.0', 15, 'ipv4');
 routableV6.addSubnet('2000::', 3, 'ipv6');
 routableV6.addSubnet('64:ff9b::', 96, 'ipv6');
 routableV6.addSubnet('::ffff:0:0', 96, 'ipv6');
@@ -78,6 +81,15 @@ function resolveAll(hostname: string) {
   return lookup(hostname, { all: true, verbatim: true });
 }
 
+function isTunFakeIpRecord(record: { address: string; family: number }): boolean {
+  return (
+    record.family === 4 &&
+    !record.address.includes('%') &&
+    isIP(record.address) === 4 &&
+    tunFakeIpV4.check(record.address, 'ipv4')
+  );
+}
+
 /** 每跳独立解析并检查全部记录。禁用连接池复用，TLS 仍对原域名验签。 */
 export async function pinnedOptions(
   url: URL,
@@ -91,7 +103,11 @@ export async function pinnedOptions(
     ? [{ address: hostname, family: literal }]
     : await awaitWithAbort(resolve(hostname), signal);
   if (!records[0]) throw new Error('未解析到网页地址');
-  for (const record of records) checkAddress(record.address, record.family);
+  // 仅当合法公网域名经系统 DNS 解析的全部记录均落在 IPv4 198.18.0.0/15（桌面 TUN Fake-IP）时放行，
+  // 字面 IP、混合 DNS、IPv6 映射写法及其他所有私网/保留段依然强制拒绝，且 TLS 保持原域名严格验签。
+  if (literal || !records.every(isTunFakeIpRecord)) {
+    for (const record of records) checkAddress(record.address, record.family);
+  }
   const { address, family } = records[0];
   return {
     hostname,

@@ -252,3 +252,152 @@ export function renderFrame(ctx) {
 - 光标在点击前重复一次同一个 `target`，就会先停稳再点。两步之间光标一直在走，想让它早点到就加一个停留步。
 - 状态切换一律用 `ctx.ui.since(...)` 推出来，不要在别处另记时间。
 - `sweep` 是刷过之后保持高亮直到 `to`；同一时刻只强调一处。
+
+---
+
+## 3. 9:16 仿真手机 + 微信 iOS 设置页（真机壳 + iOS 横向推页 + `camera` 推镜 + `touch` 触控）
+
+适用于抖音/视频号/小红书的微信、支付宝、系统设置类竖屏演示。重点在于**既有高质感仿真 iPhone（钛金属边框、实体侧键、灵动岛、SVG 状态栏、底部 Home Indicator）与真实微信 iOS 8.0 / WeUI 界面（`#EDEDED` 灰底、`#FFFFFF` 分组白卡、`#E5E5E5` 内缩细线、`#07C160` 微信绿开关与「服务」卡、`#FA5151` 警报红按钮）**，又在点击核心开关前通过 `camera` 平滑推进到 1.5x 大特写，彻底避免“小手机远景看不清”或“删掉手机像假 PPT”。
+
+### 微信 iOS 原生色板与结构速查（WeUI / 微信 8.0）
+
+- **页面底色**：`#EDEDED`（设置/朋友权限/钱包/服务列表底色）
+- **分组列表单元格**：`#FFFFFF`，行高约 `104–112px`（在 `820px` 宽真机内），行间 `1px solid #E5E5E5` 左侧缩进 `32px`，分组间距 `16px` `#EDEDED`
+- **文字与图标**：主标题 `#191919`，分组提示/说明 `#7F7F7F`，右箭头 `>` `#B2B2B2`，微信品牌绿 `#07C160`，危险/解约红 `#FA5151`
+- **关键页面真实结构**：
+  - **「我」**：顶部白区（圆角头像 + 昵称 + 微信号 + 二维码）→ 独立分组「服务」（绿色双圆角盾/勾选图标）→「收藏 / 朋友圈 / 卡包 / 表情」→「设置」（蓝色齿轮图标）+ 底部 4 项标签栏（微信/通讯录/发现/我，「我」高亮 `#07C160`）
+  - **「服务」**：顶部绿色 `#07C160` 圆角双格大卡（左「收付款」、右「钱包」带零钱余额）+ 下方「金融理财 / 生活服务」白卡片
+  - **「钱包」→「支付设置」→「自动续费」**：白底分组列表，底部项「支付设置」→「自动续费」→ 列表列出已签约连续包月项目（彩色 App 图标 + 项目名 + `>`）→ 详情页底部红色/白底「关闭扣费服务」按钮 → 底部弹出 WeChat ActionSheet（半透明遮罩 + 顶部白圆角提示「停止扣费服务」+ 红色「仍要关闭」+ 8px 灰条 + 「取消」）
+  - **「朋友权限」→「添加我的方式」**：组标题「可通过以下方式搜索到我」→ 白色分组行「微信号」「手机号」「QQ号」（右侧标准 iOS 胶囊开关：开 `#07C160` / 关 `#E5E5E5`）
+  - **「朋友权限」→「朋友圈」**：白色分组行「允许陌生人查看十条朋友圈」（开关）+「允许朋友查看朋友圈的范围」（右侧「最近半年 >」）+ 底部灰字说明
+
+### 可改用完整代码（仿真 iPhone 内 iOS 横向推页 + 真机微信开关特写）
+
+```js
+const esc = (s) =>
+  String(s).replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+
+// 真实 SVG 状态栏信号/Wi-Fi/电池图标，严禁用生硬文字或灰块代替
+const STATUS_ICONS = `<svg viewBox="0 0 118 24" width="100%" height="100%" fill="#191919">
+  <rect x="0" y="14" width="4.5" height="8" rx="1.5"/><rect x="7" y="10" width="4.5" height="12" rx="1.5"/>
+  <rect x="14" y="6" width="4.5" height="16" rx="1.5"/><rect x="21" y="2" width="4.5" height="20" rx="1.5"/>
+  <path d="M40 18.5a2.6 2.6 0 1 1 5.2 0a2.6 2.6 0 0 1-5.2 0zm-5-4.5c4.2-4 11-4 15.2 0l-2 2.1c-3-2.8-8.2-2.8-11.2 0zm-4.5-4.5c6.7-6.2 17.5-6.2 24.2 0l-2 2.1c-5.5-5-14.7-5-20.2 0z"/>
+  <rect x="68" y="4" width="42" height="18" rx="5" fill="none" stroke="#191919" stroke-width="2.2" opacity=".45"/>
+  <rect x="71" y="7" width="33" height="12" rx="2.5"/><rect x="112" y="9" width="3.5" height="8" rx="1.5" opacity=".45"/>
+</svg>`;
+
+export function pointerPath() {
+  return [
+    { at: 0.25, x: 0.62, y: 0.72 },
+    { at: 0.78, target: 'entry-row' },
+    { at: 0.92, target: 'entry-row', click: true }, // 点进二级页触发 iOS 横向推页
+    { at: 2.1, target: 'target-switch' },
+    { at: 2.28, target: 'target-switch', click: true }, // 推镜特写中关闭开关
+  ];
+}
+
+export function renderFrame(ctx) {
+  const L = ctx.props.labels;
+  const s = ctx.width / 1080;
+  const px = (v) => Math.round(v * s * 10) / 10 + 'px';
+  const t = ctx.timeSec;
+  const entered = ctx.ui.since('entry-row');
+  const pushP =
+    entered >= 0.08
+      ? ctx.motion.ease('easeOutCubic', ctx.motion.clamp((entered - 0.08) / 0.34))
+      : 0;
+  const toggled = ctx.ui.since('target-switch');
+  const offP =
+    toggled >= 0.08 ? ctx.motion.ease('easeOutCubic', ctx.motion.clamp((toggled - 0.08) / 0.2)) : 0;
+  const safe = offP > 0.5;
+  const clickAt = ctx.ui.clickedAt('target-switch') ?? 2.28;
+
+  return {
+    pointerStyle: 'touch',
+    camera: ctx.motion.cameraSequence(t, [
+      { at: 0, x: 0.5, y: 0.45, zoom: 1 },
+      { at: 1.45, x: 0.5, y: 0.45, zoom: 1 },
+      { at: clickAt - 0.25, x: 0.54, y: 0.44, zoom: 1.52, ease: 'easeInOutCubic' },
+      { at: clickAt + 1.15, x: 0.54, y: 0.44, zoom: 1.52 },
+      { at: clickAt + 1.75, x: 0.5, y: 0.45, zoom: 1.04, ease: 'easeOutCubic' },
+    ]),
+    css: `
+      .stage{position:relative;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;padding-top:${px(96)};
+        background:${safe ? 'radial-gradient(ellipse 90% 60% at 50% 34%,#0d3e2b,#080c0b 74%)' : 'radial-gradient(ellipse 90% 60% at 50% 34%,#421619,#0b090a 74%)'};
+        font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;overflow:hidden}
+      .head{width:${px(860)};display:flex;align-items:center;justify-content:space-between;margin-bottom:${px(24)}}
+      .title{font-size:${px(54)};font-weight:900;color:#fff;letter-spacing:-0.02em}
+      .pill{padding:${px(10)} ${px(22)};border-radius:999px;font-size:${px(26)};font-weight:800;color:#fff;
+        background:${safe ? '#07C160' : '#FA5151'}}
+      .phone-wrap{position:relative}
+      .btn-l1,.btn-l2,.btn-r{position:absolute;background:linear-gradient(180deg,#52565e,#23262b);border-radius:${px(4)}}
+      .btn-l1{left:${px(-7)};top:${px(220)};width:${px(7)};height:${px(96)}}
+      .btn-l2{left:${px(-7)};top:${px(344)};width:${px(7)};height:${px(96)}}
+      .btn-r{right:${px(-7)};top:${px(270)};width:${px(7)};height:${px(142)}}
+      .phone{position:relative;width:${px(820)};height:${px(1260)};padding:${px(18)};border-radius:${px(74)};
+        background:linear-gradient(145deg,#4f535b,#1b1d21 32%,#30343c 70%,#131518);
+        box-shadow:0 ${px(36)} ${px(96)} rgba(0,0,0,.72),0 0 ${px(76)} ${safe ? 'rgba(7,193,96,.34)' : 'rgba(250,81,81,.30)'},inset 0 0 0 ${px(2)} rgba(255,255,255,.16)}
+      .screen{position:relative;width:100%;height:100%;border-radius:${px(56)};background:#EDEDED;overflow:hidden;color:#191919}
+      .status{position:relative;z-index:20;height:${px(80)};padding:${px(18)} ${px(44)} 0;display:flex;align-items:center;justify-content:space-between;background:#EDEDED}
+      .time{font-size:${px(28)};font-weight:700;letter-spacing:-0.01em}
+      .island{position:absolute;left:50%;top:${px(18)};transform:translateX(-50%);width:${px(212)};height:${px(54)};border-radius:999px;background:#0a0a0c;
+        box-shadow:inset 0 0 0 1px rgba(255,255,255,.08)}
+      .icons{width:${px(142)};height:${px(28)}}
+      .views{position:relative;height:${px(1144)};overflow:hidden}
+      .view{position:absolute;inset:0;background:#EDEDED}
+      .wx-nav{height:${px(92)};display:flex;align-items:center;justify-content:center;position:relative;font-size:${px(34)};font-weight:600;border-bottom:1px solid #e1e1e1}
+      .back{position:absolute;left:${px(28)};font-size:${px(32)};font-weight:400;color:#191919}
+      .sec{padding:${px(28)} ${px(34)} ${px(14)};font-size:${px(26)};color:#7F7F7F}
+      .grp{background:#FFFFFF}
+      .row{height:${px(108)};padding:0 ${px(34)};display:flex;align-items:center;justify-content:space-between;font-size:${px(34)};position:relative}
+      .row+.row::before{content:"";position:absolute;left:${px(34)};right:0;top:0;height:1px;background:#E5E5E5}
+      .row.hi{background:${safe ? '#ECFDF5' : '#FFF4F4'}}
+      .chev{color:#B2B2B2;font-size:${px(38)};font-weight:300}
+      .sw{position:relative;width:${px(106)};height:${px(62)};border-radius:999px;background:#E5E5E5}
+      .sw.on{background:#07C160}
+      .knob{position:absolute;top:${px(4)};width:${px(54)};height:${px(54)};border-radius:50%;background:#fff;box-shadow:0 ${px(3)} ${px(8)} rgba(0,0,0,.22)}
+      .note{padding:${px(22)} ${px(34)};font-size:${px(25)};line-height:1.5;color:#7F7F7F}
+      .home{position:absolute;z-index:30;left:50%;bottom:${px(16)};transform:translateX(-50%);width:${px(268)};height:${px(10)};border-radius:999px;background:#191919;opacity:.85}
+    `,
+    html: `<div class="stage">
+      <div class="head"><div class="title">${esc(safe ? L.doneTitle : L.warnTitle)}</div><div class="pill">${esc(safe ? L.doneBadge : L.warnBadge)}</div></div>
+      <div class="phone-wrap">
+        <div class="btn-l1"></div><div class="btn-l2"></div><div class="btn-r"></div>
+        <div class="phone"><div class="screen">
+          <div class="status"><span class="time">9:41</span><div class="island"></div><div class="icons">${STATUS_ICONS}</div></div>
+          <div class="views">
+            <div class="view" style="transform:translateX(${px(-pushP * 220)});opacity:${1 - pushP * 0.35}">
+              <div class="wx-nav"><span class="back">‹ 设置</span><span>朋友权限</span></div>
+              <div class="sec">加我为朋友</div>
+              <div class="grp">
+                <div class="row"><span>加我为朋友时需要验证</span><div class="sw on"><i class="knob" style="left:${px(48)}"></i></div></div>
+                <div class="row" data-lt-id="entry-row"><span>添加我的方式</span><span class="chev">›</span></div>
+              </div>
+              <div class="sec">动态权限</div>
+              <div class="grp"><div class="row"><span>朋友圈</span><span class="chev">›</span></div></div>
+            </div>
+            ${
+              pushP > 0.001
+                ? `<div class="view" style="transform:translateX(${px((1 - pushP) * 784)});box-shadow:${px(-16)} 0 ${px(40)} rgba(0,0,0,.12)">
+                    <div class="wx-nav"><span class="back">‹ 朋友权限</span><span>添加我的方式</span></div>
+                    <div class="sec">可通过以下方式搜索到我</div>
+                    <div class="grp">
+                      <div class="row"><span>微信号</span><div class="sw on"><i class="knob" style="left:${px(48)}"></i></div></div>
+                      <div class="row hi"><span>手机号</span><div class="sw${safe ? '' : ' on'}" data-lt-id="target-switch"><i class="knob" style="left:${px(48 - 44 * offP)}"></i></div></div>
+                      <div class="row"><span>QQ号</span><div class="sw"><i class="knob" style="left:${px(4)}"></i></div></div>
+                    </div>
+                    <div class="note">${esc(safe ? L.doneNote : L.warnNote)}</div>
+                  </div>`
+                : ''
+            }
+          </div>
+          <div class="home"></div>
+        </div></div>
+      </div>
+    </div>`,
+  };
+}
+```

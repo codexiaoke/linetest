@@ -464,63 +464,77 @@ export function renderFrame(ctx, state) {
 
 ---
 
-## 风格 7：竖屏爆款痛点与移动端特写舞台（`portrait_mobile_drama` · 9:16 `html` + `touch` 触控）
+## 风格 7：竖屏高拟真手机与爆款痛点舞台（`portrait_mobile_drama` · 9:16 `html` + 仿真手机 + `touch` 触控）
 
-专攻抖音/视频号/小红书的手机避坑、防扣费、隐私设置与实用技巧类竖屏短视频。**严禁 5 幕连续画缩小居中手机壳 + 灰条骨架屏 + PC 黑鼠标！**
+专攻抖音/视频号/小红书的手机避坑、防扣费、微信/iOS 隐私设置与实用教程类竖屏短视频。**必须呈现高质感仿真手机（📱）+ 原生级真实 App 界面（绝不能删掉手机画抽象卡片，也绝不能 5 幕静态缩着小手机壳+灰条骨架屏+PC 黑鼠标）！**
 
-核心导演文法：**① 深炭警报红痛点开场（满屏扣款弹窗/偷窥红框 + 巨字红戳） → ② 去手机壳的 90% 屏宽超大局部开关卡（顶部动态面包屑 `我 › 服务 › 钱包 › 支付设置` 一秒带过前置路径） → ③ 移动端指尖触控光圈（`pointerStyle: 'touch'`）拨动开关瞬间，整张卡与状态徽章从「警报红」翻转为「翡翠绿安全盾」 → ④ 高对比双栏速查卡收尾**。
+核心导演文法：**① 深色演播室里的仿真手机锁屏痛点钩子（微信支付扣款通知横幅连弹 + 红戳「卸载≠停扣」） → ② 大比例仿真 iPhone（76–82% 屏宽，金属中框 + 灵动岛 + 真实 SVG 状态栏 + 微信原生 `#EDEDED`/`#FFFFFF`/`#07C160` 界面 + 真实 iOS 横向推页） → ③ 移动端指尖触控光圈（`pointerStyle: 'touch'`）+ `camera` 推近到 1.45–1.75x 拨关关键开关，瞬间机身外围氛围光从「警报红」翻转为「微信翡翠绿」 → ④ 截屏速查卡收尾**。
+
+完整带金属中框、灵动岛、真实状态栏、微信原生 `#EDEDED`/`#FFFFFF`/`#07C160` 列表和 `camera` 推镜的仿真手机代码配方见 `read_skill(name: 'ui-replica', file: 'recipes.md')` 第 3 节；核心要点如下：
 
 ```ts
-// 示例：9:16 竖屏「痛点警告 → 指尖关闭开关 → 安全绿盾翻转」（html 运行时 + touch 触控）
+// 9:16 仿真 iPhone + 原生微信 iOS 开关页 + camera 推镜特写骨架（html 运行时 + touch 触控）
 export function pointerPath() {
   return [
-    { at: 0.4, x: 0.78, y: 0.66 },
-    { at: 2.0, target: 'switch-btn' },
-    { at: 2.2, target: 'switch-btn', click: true },
+    { at: 0.35, x: 0.72, y: 0.62 },
+    { at: 1.55, target: 'wx-phone-sw' },
+    { at: 1.72, target: 'wx-phone-sw', click: true },
   ];
 }
 
 export function renderFrame(ctx) {
   const { timeSec: t, width, motion } = ctx;
   const s = width / 1080;
-  const clicked = ctx.ui.since('switch-btn');
-  const offP =
-    clicked >= 0.08 ? motion.ease('easeOutCubic', motion.clamp((clicked - 0.08) / 0.22)) : 0;
-  const shieldPop =
-    clicked >= 0.22 ? motion.springPop(t, ctx.ui.clickedAt('switch-btn') + 0.22) : 0;
+  const since = ctx.ui.since('wx-phone-sw');
+  const offP = since >= 0.08 ? motion.ease('easeOutCubic', motion.clamp((since - 0.08) / 0.2)) : 0;
   const safe = offP > 0.5;
   return {
     pointerStyle: 'touch',
+    // 中景交代完整仿真手机 → 点击前平滑推进至微信「手机号」开关行大特写 → 关完微微拉回展现安全绿光
     camera: motion.cameraSequence(t, [
-      { at: 0, x: 0.5, y: 0.48, zoom: 1 },
-      { at: 1.5, x: 0.5, y: 0.48, zoom: 1 },
-      { at: 2.0, x: 0.52, y: 0.48, zoom: 1.12, ease: 'easeOutCubic' },
-      { at: 3.2, x: 0.5, y: 0.48, zoom: 1, ease: 'easeOutCubic' },
+      { at: 0, x: 0.5, y: 0.46, zoom: 1 },
+      { at: 1.0, x: 0.5, y: 0.46, zoom: 1 },
+      { at: 1.55, x: 0.54, y: 0.47, zoom: 1.48, ease: 'easeInOutCubic' },
+      { at: 2.8, x: 0.54, y: 0.47, zoom: 1.48 },
+      { at: 3.4, x: 0.5, y: 0.46, zoom: 1.05, ease: 'easeOutCubic' },
     ]),
     css: `
-      .stage{position:relative;width:100%;height:100%;padding:${120 * s}px ${54 * s}px ${380 * s}px;
-        background:${safe ? 'radial-gradient(circle at 50% 24%,#0e3b2e,#0a1210 70%)' : 'radial-gradient(circle at 50% 24%,#3c1418,#100b0d 70%)'};
-        color:#f8fafc;font-family:-apple-system,"PingFang SC",sans-serif;display:flex;flex-direction:column;gap:${34 * s}px}
-      .crumb{display:inline-flex;align-self:flex-start;gap:${12 * s}px;padding:${14 * s}px ${26 * s}px;border-radius:999px;
-        background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);font-size:${28 * s}px;font-weight:700;color:#e2e8f0}
-      .title{font-size:${72 * s}px;font-weight:900;line-height:1.22;letter-spacing:-0.02em}
-      .card{width:100%;background:#181b20;border-radius:${34 * s}px;padding:${46 * s}px ${40 * s}px;
-        border:${3 * s}px solid ${safe ? '#10b981' : '#ef4444'};
-        box-shadow:0 ${28 * s}px ${70 * s}px rgba(0,0,0,.45);display:flex;align-items:center;justify-content:space-between;gap:${24 * s}px}
-      .row-title{font-size:${44 * s}px;font-weight:800}.row-sub{margin-top:${10 * s}px;font-size:${30 * s}px;color:${safe ? '#6ee7b7' : '#fca5a5'}}
-      .sw{position:relative;width:${148 * s}px;height:${84 * s}px;border-radius:999px;flex:none;background:${safe ? '#3f4752' : '#ef4444'}}
-      .knob{position:absolute;top:${8 * s}px;left:${(72 - 64 * offP) * s}px;width:${68 * s}px;height:${68 * s}px;border-radius:50%;background:#fff}
-      .shield{align-self:center;padding:${22 * s}px ${42 * s}px;border-radius:999px;background:#059669;color:#fff;
-        font-size:${38 * s}px;font-weight:800;opacity:${Math.min(1, shieldPop * 1.5)};transform:scale(${0.86 + 0.14 * shieldPop})}
+      .stage{position:relative;width:100%;height:100%;display:flex;flex-direction:column;align-items:center;padding-top:${108 * s}px;
+        background:${safe ? 'radial-gradient(circle at 50% 38%,#0f3d2b,#090d0c 72%)' : 'radial-gradient(circle at 50% 38%,#3d1518,#0c0a0b 72%)'};
+        font-family:-apple-system,"PingFang SC",sans-serif;overflow:hidden}
+      .top-title{font-size:${60 * s}px;font-weight:900;color:#fff;margin-bottom:${24 * s}px;letter-spacing:-0.02em}
+      .phone{position:relative;width:${820 * s}px;height:${1260 * s}px;padding:${18 * s}px;border-radius:${72 * s}px;
+        background:linear-gradient(145deg,#474b52,#181a1e 35%,#2d3138 72%,#131518);
+        box-shadow:0 ${34 * s}px ${90 * s}px rgba(0,0,0,.68),0 0 ${70 * s}px ${safe ? 'rgba(7,193,96,.32)' : 'rgba(250,81,81,.32)'}}
+      .screen{position:relative;width:100%;height:100%;border-radius:${54 * s}px;background:#EDEDED;overflow:hidden;color:#191919;display:flex;flex-direction:column}
+      .status{height:${76 * s}px;padding:${18 * s}px ${44 * s}px 0;display:flex;align-items:center;justify-content:space-between;font-size:${26 * s}px;font-weight:700;position:relative}
+      .island{position:absolute;left:50%;top:${18 * s}px;transform:translateX(-50%);width:${210 * s}px;height:${52 * s}px;border-radius:999px;background:#0a0a0c}
+      .wx-nav{height:${88 * s}px;display:flex;align-items:center;justify-content:center;position:relative;font-size:${34 * s}px;font-weight:600;border-bottom:1px solid #e2e2e2}
+      .wx-back{position:absolute;left:${28 * s}px;font-size:${30 * s}px;font-weight:500;color:#191919}
+      .sec{padding:${26 * s}px ${32 * s}px ${14 * s}px;font-size:${26 * s}px;color:#7F7F7F}
+      .group{background:#FFFFFF}
+      .row{height:${108 * s}px;padding:0 ${32 * s}px;display:flex;align-items:center;justify-content:space-between;font-size:${34 * s}px;position:relative}
+      .row+.row::before{content:"";position:absolute;left:${32 * s}px;right:0;top:0;height:1px;background:#E5E5E5}
+      .row.focus{background:${safe ? '#ECFDF5' : '#FFF5F5'}}
+      .sw{position:relative;width:${106 * s}px;height:${62 * s}px;border-radius:999px;background:${safe ? '#E5E5E5' : '#07C160'}}
+      .sw.on{background:#07C160}
+      .knob{position:absolute;top:${4 * s}px;left:${(48 - 44 * offP) * s}px;width:${54 * s}px;height:${54 * s}px;border-radius:50%;background:#fff;box-shadow:0 ${3 * s}px ${8 * s}px rgba(0,0,0,.22)}
+      .sw.on .knob{left:${48 * s}px}
+      .home{position:absolute;left:50%;bottom:${18 * s}px;transform:translateX(-50%);width:${260 * s}px;height:${10 * s}px;border-radius:999px;background:#191919;opacity:.82}
     `,
     html: `<div class="stage">
-      <div class="crumb">微信 › 我 › 设置 › 朋友权限 › 添加我的方式</div>
-      <div class="title">${safe ? '手机号搜不到你了' : '陌生人靠手机号就能加你'}</div>
-      <div class="card">
-        <div><div class="row-title">手机号</div><div class="row-sub">${safe ? '已关闭 · 隐私已锁紧' : '默认开启 · 正在暴露微信号'}</div></div>
-        <div class="sw" data-lt-id="switch-btn"><i class="knob"></i></div>
-      </div>
-      ${shieldPop > 0.01 ? '<div class="shield">隐私开关已关闭</div>' : ''}
+      <div class="top-title">${safe ? '手机号搜索已关' : '别人拿号码就能搜你'}</div>
+      <div class="phone"><div class="screen">
+        <div class="status"><span>9:41</span><div class="island"></div><span>5G · 100%</span></div>
+        <div class="wx-nav"><span class="wx-back">‹ 朋友权限</span><span>添加我的方式</span></div>
+        <div class="sec">可通过以下方式搜索到我</div>
+        <div class="group">
+          <div class="row"><span>微信号</span><div class="sw on"><i class="knob"></i></div></div>
+          <div class="row focus"><span>手机号</span><div class="sw" data-lt-id="wx-phone-sw"><i class="knob"></i></div></div>
+          <div class="row"><span>QQ号</span><div class="sw"><i class="knob" style="left:${4 * s}px"></i></div></div>
+        </div>
+        <div class="home"></div>
+      </div></div>
     </div>`,
   };
 }

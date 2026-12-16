@@ -159,7 +159,7 @@ export function finalizeSampleLayoutDiagnostics(
   ) {
     diagnostics.set('sparse_frame', {
       code: 'sparse_frame',
-      message: `竖屏交互界面主体仅占画幅约 ${Math.round(stats.maxContentWidthRatio * 100)}%×${Math.round(stats.maxContentHeightRatio * 100)}%，留白偏空；建议放大手机或改用局部大特写卡片占满 82–90% 屏宽，并配合 camera 推近关键开关`,
+      message: `竖屏交互界面主体仅占画幅约 ${Math.round(stats.maxContentWidthRatio * 100)}%×${Math.round(stats.maxContentHeightRatio * 100)}%，留白偏空；建议放大仿真手机至 74–84% 屏宽，并在操作关键开关时配合 camera 推近特写`,
     });
   }
 }

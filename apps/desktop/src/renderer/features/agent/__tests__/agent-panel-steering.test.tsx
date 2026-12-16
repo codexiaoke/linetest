@@ -130,6 +130,20 @@ it('空闲且有消息时可以压缩，上下文达到七成时提示，真实�
   Reflect.apply(button.onClick, undefined, []);
   expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'compact_session' });
   buttons.mockClear();
+  const highCapHtml = renderDirector({
+    ...snapshot,
+    session: { ...session, usage: { ...usage, contextUsedRatio: 0.7, compactAtRatio: 0.95 } },
+  });
+  expect(highCapHtml).not.toContain('data-warning="true"');
+  expect(action()?.title).toContain('自动压缩阈值约 95%');
+  buttons.mockClear();
+  expect(
+    renderDirector({
+      ...snapshot,
+      session: { ...session, usage: { ...usage, contextUsedRatio: 0.86, compactAtRatio: 0.95 } },
+    }),
+  ).toContain('data-warning="true"');
+  buttons.mockClear();
   expect(
     renderDirector({
       ...snapshot,

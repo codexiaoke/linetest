@@ -41,6 +41,7 @@ export function ManualModel({
             <TextField
               aria-label="上下文窗口"
               inputMode="numeric"
+              placeholder="如 128000 / 200000 / 1000000"
               value={size}
               onChange={(e) => setSize(e.target.value)}
             />

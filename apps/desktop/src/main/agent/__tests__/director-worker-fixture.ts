@@ -96,6 +96,16 @@ export class TestWorker implements DirectorWorker {
       id: 1,
       summary: '摘要',
       transcript: snapshot([userText('摘要')]),
+      usage: {
+        ...usage,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        contextTokens: 12,
+        contextUsedRatio: 12 / 32000,
+        compactAtRatio: 0.85,
+      },
     };
   }
   async dispose() {

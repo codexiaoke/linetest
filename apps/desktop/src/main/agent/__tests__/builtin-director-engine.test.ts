@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createAssistantMessageEventStream, normalizeContext } from '@earendil-works/pi-ai';
 import { BuiltinProviderAccountSchema, IMAGE_INPUT_NOTICE } from '@linetest/contracts';
 import {
   AgentTranscriptRecordSchema,
@@ -14,11 +15,16 @@ import type { DirectorWorkPort, DirectorRuntime } from '../runtime/index.js';
 import { BuiltinDirectorHost } from '../builtin/engine/index.js';
 import {
   compactMessages,
+  compactionLimit,
+  modelMessages,
   needsCompaction,
   snapshot,
   userText,
   restoreTranscript,
 } from '../builtin/worker-context.js';
+import { turnStream } from '../builtin/engine/worker-stream.js';
+import type { Target } from '../builtin/worker-models.js';
+import { compactWithSummary } from '../builtin/worker-summary.js';
 import { TestWorker, secret, usage } from './director-worker-fixture.js';
 vi.mock('electron', () => ({}));
 
@@ -179,7 +185,11 @@ it('同一对话冻结系统提示和工具，按变化追加状态，换厂商�
   await thirdTurn;
   await host.prompt('/compact');
   expect(JSON.stringify(work.readTranscript(id))).toContain('摘要');
-  expect(log.state.usage).toBeUndefined();
+  expect(log.state.usage).toMatchObject({
+    contextTokens: 12,
+    compactAtRatio: 0.85,
+    providerId: 'b',
+  });
 });
 
 it('插话计数按消费清零，阻塞澄清优先，已处理请求卡在原回合结束后继续', async () => {
@@ -239,31 +249,61 @@ it('视觉关闭时只传降级说明，损坏或版本不一致的记录均不�
   expect(JSON.stringify(log.state.messages)).toContain('记录损坏');
 });
 
-it('压缩保存目标、素材、锁和修改卡，保留最近整轮，历史嵌套图片不能落库', () => {
+it('压缩严格按模型窗口上限触发，保护 Prompt Cache 图片与正常近期回执，且不将图片字节落库', async () => {
   const messages = [
     userText('科普短片'),
     userText('{"assetId":"asset-1","cardId":"card-1","locked":true}'),
     userText('旧内容'.repeat(4000)),
     userText('最后一轮'),
   ];
-  expect(needsCompaction(messages, 10000, 7500)).toBe(true);
-  expect(needsCompaction([], 1000000, 140000)).toBe(false);
-  expect(needsCompaction([], 1000000, 320000)).toBe(true);
+  expect(compactionLimit(10_000)).toBe(8_500);
+  expect(compactionLimit(128_000)).toBe(111_616);
+  expect(compactionLimit(1_000_000)).toBe(950_000);
+  expect(needsCompaction(messages, 10_000, 8_400)).toBe(false);
+  expect(needsCompaction(messages, 10_000, 8_500)).toBe(true);
+  expect(needsCompaction([], 1_000_000, 320_000)).toBe(false);
+  expect(needsCompaction([], 1_000_000, 940_000)).toBe(false);
+  expect(needsCompaction([], 1_000_000, 950_000)).toBe(true);
   // 已有厂商上报用量时，以真实用量为准，不被粗糙历史字符估算误触发压缩。
   expect(
-    needsCompaction([userText('<div>' + 'a'.repeat(400_000) + '</div>')], 1000000, 80_000),
+    needsCompaction([userText('<div>' + 'a'.repeat(400_000) + '</div>')], 1_000_000, 80_000),
   ).toBe(false);
-  const result = compactMessages(messages, 10000);
+  const result = compactMessages(messages, 10_000);
   expect(result?.summary).toContain('<video-production-summary>');
   for (const word of ['科普短片', 'asset-1', 'card-1', 'locked'])
     expect(result?.summary).toContain(word);
   expect(result?.messages.at(-1)).toEqual(messages.at(-1));
-  const entries = snapshot([
+  // 内存历史保持 append-only（不原地把旧图片改写成文本），维持 Prompt Cache 前缀稳定。
+  const imageMessage = {
+    role: 'user' as const,
+    timestamp: 0,
+    content: [{ type: 'image' as const, data: 'QUJD', mimeType: 'image/png' }],
+  };
+  const withImage = [
+    imageMessage,
     {
-      role: 'user',
+      role: 'assistant' as const,
+      api: 'openai-completions',
+      provider: 'custom',
+      model: 'text',
       timestamp: 0,
-      content: [{ type: 'image', data: 'QUJD', mimeType: 'image/png' }],
+      stopReason: 'stop' as const,
+      content: [{ type: 'text' as const, text: '已检视' }],
+      usage: {
+        input: 0,
+        output: 0,
+        totalTokens: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
     },
+    userText('下一句'),
+  ];
+  expect(JSON.stringify(modelMessages(withImage, []))).toContain('QUJD');
+  // 落盘快照仍严格剥离全部图片字节。
+  const entries = snapshot([
+    imageMessage,
     {
       role: 'toolResult',
       timestamp: 0,
@@ -284,6 +324,183 @@ it('压缩保存目标、素材、锁和修改卡，保留最近整轮，历史�
       entries,
     }).success,
   ).toBe(true);
+});
+
+it('LLM 压缩优先输出结构化交接摘要，截断时安全降级，且不截断正常近期工具回执', async () => {
+  const messages = [
+    userText('科普短片'),
+    userText('{"assetId":"asset-1","cardId":"card-1","locked":true}'),
+    userText('旧内容'.repeat(4000)),
+    userText('最后一轮'),
+  ];
+  const mockTarget = (stopReason: 'stop' | 'length', text: string): Target => ({
+    model: {
+      id: 'text',
+      name: 'text',
+      api: 'openai-completions',
+      provider: 'custom',
+      baseUrl: 'https://example.invalid/v1',
+      reasoning: false,
+      input: ['text'],
+      contextWindow: 128_000,
+      maxTokens: 32_768,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    },
+    api: {
+      stream: () => {
+        throw new Error('unused');
+      },
+      streamSimple: () => {
+        const stream = createAssistantMessageEventStream();
+        stream.push({
+          type: 'done',
+          reason: stopReason,
+          message: {
+            role: 'assistant',
+            api: 'openai-completions',
+            provider: 'custom',
+            model: 'text',
+            timestamp: 0,
+            stopReason,
+            content: [{ type: 'text', text }],
+            usage: {
+              input: 0,
+              output: 0,
+              cacheRead: 0,
+              cacheWrite: 0,
+              totalTokens: 0,
+              cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+            },
+          },
+        });
+        return stream;
+      },
+    },
+  });
+  const llmCompacted = await compactWithSummary({
+    messages,
+    contextWindow: 10_000,
+    selected: mockTarget('stop', '## 创作目标\n科普短片\n## 下一步\n渲染第 3 幕'),
+    apiKey: 'sk-synthetic',
+  });
+  expect(llmCompacted?.summary).toContain('渲染第 3 幕');
+  expect(llmCompacted?.summary).toContain('<video-production-summary>');
+  const truncatedFallback = await compactWithSummary({
+    messages,
+    contextWindow: 10_000,
+    selected: mockTarget('length', '半截摘要'),
+    apiKey: 'sk-synthetic',
+  });
+  expect(truncatedFallback?.summary).not.toContain('半截摘要');
+  expect(truncatedFallback?.summary).toContain('card-1');
+  // 1M 窗口压缩时不得截断正常的近期工具回执（例如刚读完的技能规范），避免诱发重复查工具。
+  const recentSkillText = '【技能规范】' + '细则说明'.repeat(800);
+  const bigWindowCompacted = compactMessages(
+    [
+      userText('做视频'),
+      userText('旧记录'.repeat(60_000)),
+      {
+        role: 'assistant',
+        api: 'openai-completions',
+        provider: 'custom',
+        model: 'text',
+        timestamp: 0,
+        stopReason: 'toolUse',
+        content: [{ type: 'toolCall', id: 's1', name: 'read_skill', arguments: {} }],
+        usage: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          totalTokens: 0,
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+        },
+      },
+      {
+        role: 'toolResult',
+        toolName: 'read_skill',
+        toolCallId: 's1',
+        isError: false,
+        timestamp: 0,
+        content: [{ type: 'text', text: recentSkillText }],
+      },
+    ],
+    1_000_000,
+  );
+  expect(JSON.stringify(bigWindowCompacted?.messages.at(-1))).toContain(recentSkillText);
+});
+
+it('已向界面输出可见正文后发生断流时不再静默重跑，避免重复文本刷屏', async () => {
+  let attempts = 0;
+  const events: Array<{ kind: string; delta: string }> = [];
+  const selected: Target = {
+    model: {
+      id: 'text',
+      name: 'text',
+      api: 'openai-completions',
+      provider: 'custom',
+      baseUrl: 'https://example.invalid/v1',
+      reasoning: false,
+      input: ['text'],
+      contextWindow: 128_000,
+      maxTokens: 32_768,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    },
+    api: {
+      stream: () => {
+        throw new Error('unused');
+      },
+      streamSimple: () => {
+        attempts++;
+        const partial = {
+          role: 'assistant' as const,
+          api: 'openai-completions',
+          provider: 'custom',
+          model: 'text',
+          timestamp: 0,
+          stopReason: 'error' as const,
+          errorMessage: 'ECONNRESET',
+          content: [{ type: 'text' as const, text: '先输出半句' }],
+          usage: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            totalTokens: 0,
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+          },
+        };
+        const stream = createAssistantMessageEventStream();
+        stream.push({ type: 'text_delta', contentIndex: 0, delta: '先输出半句', partial });
+        stream.push({ type: 'error', reason: 'error', error: partial });
+        return stream;
+      },
+    },
+  };
+  const fn = turnStream(
+    {
+      provider: 'custom',
+      model: 'text',
+      baseUrl: 'https://example.invalid/v1',
+      apiKey: secret,
+      fallbackModelId: 'backup',
+    },
+    selected,
+    (kind, delta) => events.push({ kind, delta }),
+  );
+  const stream = await fn(selected.model, normalizeContext({ messages: [userText('测试')] }), {});
+  const final = await stream.result();
+  expect(final.stopReason).toBe('error');
+  expect(attempts).toBe(1);
+  expect(
+    events
+      .filter((e) => e.kind === 'text')
+      .map((e) => e.delta)
+      .join(''),
+  ).toBe('先输出半句');
+  expect(events.some((e) => e.kind === 'status' && e.delta.includes('已丢弃未完成输出'))).toBe(
+    true,
+  );
 });
 
 it('单轮长工具链压缩时保留最后一次调用及回执，去掉旧批次', () => {

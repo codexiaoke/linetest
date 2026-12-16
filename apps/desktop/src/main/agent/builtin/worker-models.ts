@@ -61,7 +61,8 @@ function custom(
       reasoning: customModel?.reasoning ?? false,
       input: customModel?.supportsImages ? ['text', 'image'] : ['text'],
       contextWindow,
-      maxTokens: Math.min(8192, contextWindow),
+      // 自定义模型默认放宽至 32k 输出上限，避免长 HTML 画面频繁 length 截断；实际请求由 pi-ai 按剩余窗口自动 clamp。
+      maxTokens: Math.min(32_768, contextWindow),
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     },
   };

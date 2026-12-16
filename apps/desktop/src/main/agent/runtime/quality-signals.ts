@@ -128,11 +128,15 @@ export class QualityTracker {
   private fixes = 0;
   constructor(private readonly limit = 2) {}
   observe(signals: Signals) {
-    if (signals.previewed) this.checked = true;
+    if (signals.previewed) {
+      this.checked = true;
+      // 抽帧复核已无硬伤时清空此前挂起的错误，避免已修复的问题再次触发返修。
+      if (!signals.hard.length) this.errors.clear();
+    }
     for (const id of signals.scenes) this.scenes.add(id);
     for (const error of signals.hard) this.errors.add(error);
   }
-  finishTurn(hasTools = false) {
+  finishTurn(hasToolResults = false) {
     if (this.errors.size && this.fixes < Math.min(2, this.limit)) {
       this.fixes++;
       const issues = [...this.errors].join('、');
@@ -143,7 +147,7 @@ export class QualityTracker {
         '），通过新修改卡处理，尊重定稿锁，不要撤销已接受卡。无法修复时如实告知。'
       );
     }
-    if (!hasTools && !this.checked && this.scenes.size >= 2) {
+    if (!hasToolResults && !this.checked && this.scenes.size >= 2) {
       this.checked = true;
       return '本轮涉及多幕画面，建议用 preview 抽帧自检一次。只修明确硬伤，不要撤销已接受卡。';
     }

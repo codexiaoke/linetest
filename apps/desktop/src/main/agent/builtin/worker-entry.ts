@@ -5,7 +5,13 @@ import { normalizeContext, PI_AI_VERSION } from '@earendil-works/pi-ai';
 import { z } from 'zod';
 import { target, providers, networkFetch, fetchModels, inspectImages } from './worker-models.js';
 import { WorkerLoop } from './worker-turn.js';
-import { compactMessages, snapshot, restoreTranscript } from './worker-context.js';
+import {
+  compactionRatio,
+  estimateMessagesTokens,
+  snapshot,
+  restoreTranscript,
+} from './worker-context.js';
+import { compactWithSummary } from './worker-summary.js';
 import { secretVariants, redactTree } from './engine/redaction.js';
 import {
   PROBE_TIMEOUT_MS,
@@ -146,29 +152,50 @@ async function start(request: Extract<WorkerRequest, { type: 'start_turn' }>) {
   }
 }
 
+async function compact(request: Extract<WorkerRequest, { type: 'compact_turn' }>) {
+  const { turnId, id, contextWindow, config } = request;
+  if (turns.has(turnId)) return send({ type: 'error', id, code: 'invalid_request' });
+  const controller = new AbortController();
+  active.set(id, controller);
+  try {
+    const selected = config ? target(config) : undefined;
+    const result = await compactWithSummary({
+      messages: restoreTranscript(request.transcript),
+      contextWindow,
+      manual: true,
+      selected,
+      apiKey: config?.apiKey,
+      signal: controller.signal,
+    });
+    if (!result || !active.has(id)) return fail(id, 'invalid_request');
+    const transcript = snapshot(result.messages);
+    const contextTokens = estimateMessagesTokens(result.messages);
+    const usage = {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      contextTokens,
+      contextWindow,
+      contextUsedRatio: contextTokens / contextWindow,
+      compactAtRatio: compactionRatio(contextWindow),
+      ...(config ? { providerId: config.provider, modelId: config.model } : {}),
+    };
+    const emit = config ? protectedSend(config.apiKey) : send;
+    emit({ type: 'transcript_snapshot', turnId, transcript });
+    emit({ type: 'compact_result', id, transcript, summary: result.summary, usage });
+  } catch {
+    fail(id, 'invalid_request');
+  } finally {
+    active.delete(id);
+  }
+}
+
 function control(
-  request: Extract<
-    WorkerRequest,
-    { type: 'cancel_turn' | 'steer_turn' | 'tool_result' | 'compact_turn' }
-  >,
+  request: Extract<WorkerRequest, { type: 'cancel_turn' | 'steer_turn' | 'tool_result' }>,
 ) {
   const { turnId, id } = request;
   const loop = turns.get(turnId);
-  if (request.type === 'compact_turn') {
-    try {
-      const result = compactMessages(
-        restoreTranscript(request.transcript),
-        request.contextWindow,
-        true,
-      );
-      if (!result || loop) throw new Error('无法压缩');
-      const transcript = snapshot(result.messages);
-      send({ type: 'transcript_snapshot', turnId, transcript });
-      return send({ type: 'compact_result', id, transcript, summary: result.summary });
-    } catch {
-      return send({ type: 'error', id, code: 'invalid_request' });
-    }
-  }
   if (request.type === 'cancel_turn') {
     loop?.cancel();
     for (const [call, owner] of visionCalls) if (owner === turnId) fail(call, 'stream_error');
@@ -201,7 +228,7 @@ function dispose(id: number) {
 
 function dispatch(request: WorkerRequest) {
   const { id } = request;
-  if (active.has(id)) return fatal();
+  if (active.has(id)) return send({ type: 'error', id, code: 'invalid_request' });
   switch (request.type) {
     case 'ping':
       return send({
@@ -226,6 +253,8 @@ function dispatch(request: WorkerRequest) {
       return void network(request);
     case 'start_turn':
       return void start(request);
+    case 'compact_turn':
+      return void compact(request);
     default:
       return control(request);
   }

@@ -1,16 +1,12 @@
 import { z } from 'zod';
-import {
-  BuiltinDirectorToolSchemas,
-  VideoToolSchemas,
-  type VideoToolName,
-} from '@linetest/contracts';
+import { BuiltinDirectorToolSchemas, VideoToolSchemas } from '@linetest/contracts';
 import type { AgentToolDefinition } from '@linetest/plugin-sdk';
 import {
   buildCompactMcpToolResult,
-  mcpInputSchemaFor,
   sanitizeExtraToolOutput,
 } from '../../../acp-bridge/compact-tools.js';
 import { publicToolError, publicToolField } from '../../../acp-bridge/tool-output.js';
+import { richDirectorParameters } from './tool-schema-rich.js';
 
 export type ToolBlock =
   { type: 'text'; text: string } | { type: 'image'; mimeType: string; data: string };
@@ -39,19 +35,16 @@ export function publicFailure(error: unknown, clean: (value: string) => string) 
 }
 
 const parameters = z.record(z.string(), z.json());
-function jsonParameters(schema: z.ZodType) {
-  return parameters.parse(z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }));
-}
 const coreTools: DirectorTool[] = [
   ...Object.entries(VideoToolSchemas).map(([name, tool]) => ({
     name,
     description: tool.description,
-    parameters: parameters.parse(mcpInputSchemaFor(name as VideoToolName)),
+    parameters: richDirectorParameters(tool.input),
   })),
   ...Object.entries(BuiltinDirectorToolSchemas).map(([name, tool]) => ({
     name,
     description: tool.description,
-    parameters: jsonParameters(tool.input),
+    parameters: richDirectorParameters(tool.input),
   })),
 ];
 
@@ -60,6 +53,7 @@ export function directorTools(
   plugins: readonly AgentToolDefinition[],
   clean: (text: string) => string,
 ) {
+  if (!plugins.length) return coreTools;
   const names = new Set(coreTools.map((tool) => tool.name));
   const tools = [...coreTools];
   for (const plugin of plugins) {
@@ -68,7 +62,7 @@ export function directorTools(
     tools.push({
       name: plugin.name,
       description: publicText(clean(plugin.description)),
-      parameters: parameters.parse(publicValue(jsonParameters(plugin.inputSchema), clean)),
+      parameters: parameters.parse(publicValue(richDirectorParameters(plugin.inputSchema), clean)),
     });
   }
   return tools;

@@ -58,7 +58,7 @@ afterEach(() => {
   repository.close();
   rmSync(repository.directory, { recursive: true, force: true });
 });
-it('18 个核心浅层工具与三个原生工具保持稳定，校验失败返回中文和字段位置', async () => {
+it('18 个核心完整对象工具与三个原生工具保持稳定，校验失败返回中文和字段位置', async () => {
   expect(dispatcher.tools.map((t) => t.name)).toEqual([
     ...Object.keys(VideoToolSchemas),
     'update_plan',
@@ -66,7 +66,20 @@ it('18 个核心浅层工具与三个原生工具保持稳定，校验失败返�
     'web_fetch',
   ]);
   expect(dispatcher.tools).toHaveLength(21);
-  expect(JSON.stringify(dispatcher.tools).length).toBeLessThan(30000);
+  // 全部内置导演工具须顶层 type=object 且零 $ref，兼顾完整嵌套字段与主流厂商兼容性。
+  for (const tool of dispatcher.tools) {
+    expect(tool.parameters.type).toBe('object');
+    expect(JSON.stringify(tool.parameters)).not.toContain('$ref');
+  }
+  expect(JSON.stringify(dispatcher.tools).length).toBeLessThan(60_000);
+  const autoEditSchema = JSON.stringify(
+    dispatcher.tools.find((t) => t.name === 'propose_auto_edit')?.parameters,
+  );
+  expect(autoEditSchema).toContain('visual');
+  const previewSchema = JSON.stringify(
+    dispatcher.tools.find((t) => t.name === 'preview')?.parameters,
+  );
+  expect(previewSchema).toContain('仅 frames 模式');
   const results = await dispatcher.dispatchBatch(
     [
       call('preview', { mode: 'frames', frameIndices: [-1] }),
@@ -273,4 +286,11 @@ it('结构化质检区分建议和硬伤，修复两轮封顶；多幕只提示�
     multi.observe(extractQualitySignals('propose_custom_scene', {}, { card: { cardId } }));
   expect(multi.finishTurn()).toContain('preview');
   expect(multi.finishTurn()).toBeUndefined();
+  // 抽帧复核无硬伤后自动清空既有挂起错误，避免已修问题反复返修。
+  const cleared = new QualityTracker();
+  cleared.observe(
+    extractQualitySignals('preview', {}, { frames: [{ issues: [{ kind: 'overflow' }] }] }),
+  );
+  cleared.observe(extractQualitySignals('preview', {}, { frames: [{ issues: [] }] }));
+  expect(cleared.finishTurn()).toBeUndefined();
 });

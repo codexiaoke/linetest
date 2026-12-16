@@ -11,6 +11,11 @@ import { networkFetch, target, type Target } from '../worker-models.js';
 import type { WorkerProviderConfig } from '../worker-protocol.js';
 import { secretVariants } from './redaction.js';
 
+const IDLE_TIMEOUT_MS = 120_000;
+const TRANSPORT_CEILING_MS = 600_000;
+const MAX_RETRIES = 2;
+const MAX_BACKOFF_MS = 20_000;
+
 type Report = (event: 'status' | 'text' | 'thinking', delta: string) => void;
 interface Attempt {
   selected: Target;
@@ -66,60 +71,94 @@ function failure(selected: Target, aborted: boolean): AssistantMessage {
     },
   };
 }
+
 function retryAfter(response: Response) {
   const value = response.headers.get('retry-after');
   if (!value) return 0;
   const milliseconds = Number.isFinite(Number(value))
     ? Number(value) * 1000
     : Date.parse(value) - Date.now();
-  return Math.max(0, Math.min(30000, milliseconds || 0));
+  return Math.max(0, Math.min(30_000, milliseconds || 0));
 }
 
+function isRetryableMessage(status: number, message: AssistantMessage) {
+  return (
+    message.stopReason === 'error' &&
+    ([429, 502, 503].includes(status) ||
+      isRetryableAssistantError(message) ||
+      /ECONNRESET|terminated|UND_ERR_|socket|stream.*closed/iu.test(message.errorMessage ?? ''))
+  );
+}
+
+/** 用流空闲看门狗替代固定整段超时：每次收到分片重置 120s 计时，长推理不再被误杀。 */
 async function attempt(input: Attempt) {
   const { selected, context, signal, options, report, apiKey } = input;
   let status = 0;
   let wait = 0;
-  const write = guardedStream(apiKey, report);
+  let emitted = false;
+  const idle = new AbortController();
+  let timer = setTimeout(() => idle.abort(), IDLE_TIMEOUT_MS);
+  const bump = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => idle.abort(), IDLE_TIMEOUT_MS);
+  };
+  const attemptSignal = AbortSignal.any([signal, idle.signal]);
+  const write = guardedStream(apiKey, (kind, delta) => {
+    if (kind === 'text' || kind === 'thinking') emitted = true;
+    report(kind, delta);
+  });
   try {
     const stream = selected.api.streamSimple(selected.model, context, {
       ...options,
       apiKey,
       env: {},
-      signal,
-      timeoutMs: 120000,
+      signal: attemptSignal,
+      timeoutMs: TRANSPORT_CEILING_MS,
       maxRetries: 0,
-      fetch: networkFetch(signal, (response) => {
+      fetch: networkFetch(attemptSignal, (response) => {
         status = response.status;
         wait = retryAfter(response);
+        bump();
       }),
     });
     for await (const event of stream) {
+      bump();
       if (event.type === 'text_delta') write('text', event.delta);
       if (event.type === 'thinking_delta') write('thinking', event.delta);
     }
     const message = await stream.result();
+    const timedOut = idle.signal.aborted && !signal.aborted;
+    const retry = timedOut || isRetryableMessage(status, message);
+    return { message, retry, wait, emitted };
+  } catch {
+    const timedOut = idle.signal.aborted && !signal.aborted;
+    return {
+      message: failure(selected, signal.aborted),
+      retry: !signal.aborted && (timedOut || !emitted),
+      wait,
+      emitted,
+    };
+  } finally {
+    clearTimeout(timer);
     write('text', '', true);
     write('thinking', '', true);
-    const retry =
-      message.stopReason === 'error' &&
-      ([429, 502, 503].includes(status) ||
-        isRetryableAssistantError(message) ||
-        /ECONNRESET|terminated|UND_ERR_|socket|stream.*closed/iu.test(message.errorMessage ?? ''));
-    return { message, retry, wait };
-  } catch {
-    return { message: failure(selected, signal.aborted), retry: !signal.aborted, wait };
   }
 }
 
 async function produce(input: Attempt, config: WorkerProviderConfig) {
   const { signal, report } = input;
-  for (let n = 0; n <= 3; n++) {
+  for (let n = 0; n <= MAX_RETRIES; n++) {
     signal.throwIfAborted();
-    const { message, retry, wait } = await attempt(input);
+    const { message, retry, wait, emitted } = await attempt(input);
     if (!retry || signal.aborted) return message;
-    if (n === 3) break;
-    const ms = Math.max(500 * 2 ** n, wait);
-    report('status', '模型响应暂时中断，' + ms / 1000 + ' 秒后重试（' + (n + 1) + '/3）。');
+    // 已向界面输出可见正文后绝不静默重跑，避免气泡重复刷屏；直接告知中断并结束本步。
+    if (emitted) {
+      report('status', '模型响应中途中断，已丢弃未完成输出。');
+      return failure(input.selected, false);
+    }
+    if (n === MAX_RETRIES) break;
+    const ms = Math.min(MAX_BACKOFF_MS, Math.max(1000 * 2 ** n, wait));
+    report('status', `模型响应暂时中断，${ms / 1000} 秒后重试（${n + 1}/${MAX_RETRIES}）。`);
     await delay(ms, undefined, { signal });
   }
   if (config.fallbackModelId && config.fallbackModelId !== config.model) {

@@ -125,6 +125,14 @@ export class ToolDispatcher {
       const content = remoteWeb
         ? compactRemoteContent(compact, this.clean)
         : compactContent(compact, this.clean, video);
+      if (quality.hard.length)
+        content.push({
+          type: 'text',
+          text:
+            '需修复问题：' +
+            quality.hard.join('、') +
+            '（请通过新修改卡修复，尊重定稿锁，不要撤销已接受卡；无法修复时如实说明）',
+        });
       if (quality.advice.length)
         content.push({
           type: 'text',

@@ -41,6 +41,7 @@ export class DirectorTurn {
   private queued = 0;
   private running = false;
   private pendingSteers: string[] = [];
+  private onTurnStarted: (() => void) | undefined;
   private failure?: Error;
   private readonly turnId: string;
   private readonly dispatcher: ToolDispatcher;
@@ -73,6 +74,7 @@ export class DirectorTurn {
     const { context } = this.session;
     const { worker, version } = this.connection;
     const turnId = this.turnId;
+    this.onTurnStarted = input.commit;
     const unsubscribe = worker.subscribeTurnEvents((event) => {
       if (event.turnId !== turnId) return;
       try {
@@ -121,6 +123,7 @@ export class DirectorTurn {
       throw error;
     } finally {
       this.running = false;
+      this.onTurnStarted = undefined;
       unsubscribe();
       this.controller.abort();
       if (this.queued) this.count(0);
@@ -168,6 +171,9 @@ export class DirectorTurn {
     switch (event.type) {
       case 'turn_started':
         this.running = true;
+        // Worker 已接收包含状态增量的用户输入，立即提交基准状态避免中断回合后重复注入。
+        this.onTurnStarted?.();
+        this.onTurnStarted = undefined;
         this.flushPendingSteers();
         break;
       case 'stream_event':

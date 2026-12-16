@@ -67,6 +67,7 @@ const compact = z.strictObject({
   turnId,
   transcript,
   contextWindow: id,
+  config: WorkerProviderConfigSchema.optional(),
 });
 const vision = z.strictObject({
   type: z.literal('vision_analyze'),
@@ -150,7 +151,13 @@ export const WorkerReplySchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('turn_started'), turnId }),
   z.strictObject({ type: z.literal('models_result'), id, models: z.array(model) }),
   z.strictObject({ type: z.literal('vision_result'), id, report: z.string() }),
-  z.strictObject({ type: z.literal('compact_result'), id, transcript, summary: z.string() }),
+  z.strictObject({
+    type: z.literal('compact_result'),
+    id,
+    transcript,
+    summary: z.string(),
+    usage: DirectorUsageStatsSchema.optional(),
+  }),
   z.strictObject({ type: z.literal('transcript_snapshot'), turnId, transcript }),
   z.strictObject({ type: z.literal('usage_update'), turnId, usage: DirectorUsageStatsSchema }),
   z.strictObject({ type: z.literal('steer_drained'), turnId, count: id }),

@@ -316,7 +316,8 @@ async function checkLoop(host: BuiltinWorkerHost, baseUrl: string) {
   assert.equal(result.stopReason, 'stop');
   assert.equal(payloads.length, 2);
   assert(payloads[0]?.includes(reference) && payloads[0]?.includes('抽帧'));
-  assert(!payloads[1]?.includes(reference) && payloads[1]?.includes('历史图片引用'));
+  // 单轮内内存消息保持 append-only 不原地改写旧图，保护 Prompt Cache 前缀稳定。
+  assert(payloads[1]?.includes(reference) && payloads[1]?.includes(frame));
   assert(payloads[1]?.includes('补充要求') && payloads[1]?.includes('reasoning_content'));
   assert(
     events.some((s) => s.includes('steer_drained')) &&
@@ -330,6 +331,7 @@ async function checkLoop(host: BuiltinWorkerHost, baseUrl: string) {
     contextWindow: 16000,
   });
   assert(compact.summary.includes('<video-production-summary>'));
+  assert(compact.usage && compact.usage.contextTokens > 0 && compact.usage.compactAtRatio === 0.85);
   const replay = await host.startTurn({
     ...turn(baseUrl, 'resume'),
     transcript: compact.transcript,
@@ -358,7 +360,7 @@ async function checkScheduling(host: BuiltinWorkerHost, baseUrl: string) {
   payloads.length = 0;
   const truncated = await host.startTurn(turn(baseUrl, 'length'));
   assert.equal(truncated.stopReason, 'length');
-  assert.equal(payloads.length, 3);
+  assert.equal(payloads.length, 6);
   payloads.length = 0;
   await host.startTurn(turn(baseUrl, 'breaker'));
   assert.equal(payloads.length, 4);
@@ -375,8 +377,8 @@ async function checkScheduling(host: BuiltinWorkerHost, baseUrl: string) {
   });
   assert.equal(final.stopReason, 'stop');
   assert.equal(final.usage.modelId, 'backup');
-  assert.equal(payloads.length, 5);
-  assert.equal(events.filter((s) => s.includes('后重试')).length, 3);
+  assert.equal(payloads.length, 4);
+  assert.equal(events.filter((s) => s.includes('后重试')).length, 2);
   assert(events.some((s) => s.includes('备用模型')));
   assert(!events.join('').includes(key));
   unsubscribe();
@@ -435,7 +437,7 @@ async function checkEngine(baseUrl: string) {
     await director.prompt('抽帧检查画面');
     assert.equal(calls, 1);
     assert.equal(payloads.length, 2);
-    assert(payloads[1]?.includes('修复明确') && payloads[1]?.includes(frame));
+    assert(payloads[1]?.includes('需修复问题') && payloads[1]?.includes(frame));
     await director.prompt('继续');
     assert(payloads[2]?.includes('历史图片引用') && !payloads[2]?.includes(frame));
     const history = JSON.stringify(repo.index.getAgentTranscript(id));

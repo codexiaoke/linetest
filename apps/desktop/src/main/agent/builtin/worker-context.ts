@@ -67,24 +67,16 @@ export const TranscriptSchema = z.array(
     }),
   ]),
 );
+
 export function restoreTranscript(entries: unknown): Message[] {
   return TranscriptSchema.parse(entries) as Message[];
 }
 
-/** 图片在首次请求可见。只保留最后一条助手消息之后的本批用户图或工具图。 */
-export function modelMessages(messages: Message[], tools: DirectorTool[]) {
-  const last = messages.findLastIndex((m) => m.role === 'assistant');
-  return messages.map((message, i): Message => {
-    if (i === 0 && message.role === 'system') return { ...message, toolsAdded: tools };
-    if (i > last || message.role === 'assistant' || typeof message.content === 'string')
-      return message;
-    return {
-      ...message,
-      content: message.content.map((block) =>
-        block.type === 'image' ? { type: 'text' as const, text: placeholder } : block,
-      ),
-    };
-  });
+/** 保持内存消息历史严格追加以维持 Prompt Cache 前缀稳定；图片仅在快照落盘与上下文压缩时清理。 */
+export function modelMessages(messages: Message[], tools: DirectorTool[]): Message[] {
+  return messages.map((message, index): Message =>
+    index === 0 && message.role === 'system' ? { ...message, toolsAdded: tools } : message,
+  );
 }
 
 function stripPayload(key: string, item: unknown) {
@@ -120,101 +112,93 @@ export function userText(content: string): UserMessage {
   return { role: 'user', content, timestamp: Date.now() };
 }
 
-function plain(m: Message) {
-  if (typeof m.content === 'string') return m.content;
-  return m.content
-    .map((c) => {
-      if (c.type === 'text') return c.text;
-      if (c.type === 'toolCall') return c.name + ' ' + JSON.stringify(c.arguments);
+export function plainMessageText(message: Message): string {
+  if (typeof message.content === 'string') return message.content;
+  return message.content
+    .map((block) => {
+      if (block.type === 'text') return block.text;
+      if (block.type === 'toolCall') return `${block.name} ${JSON.stringify(block.arguments)}`;
+      if (block.type === 'image') return placeholder;
       return '';
     })
+    .filter(Boolean)
     .join(' ');
 }
 
-const summaryTag = '<video-production-summary>';
-function summarize(history: Message[], budget: number) {
-  const goals: string[] = [];
-  const cards = new Set<string>();
-  const locks = new Set<string>();
-  const assets = new Set<string>();
-  for (const m of history) {
-    const line = plain(m);
-    if (m.role === 'user') {
-      const goal = line.startsWith(summaryTag) ? line.split('创作目标 ')[1]?.split('\n')[0] : line;
-      if (goal) goals.push(goal.slice(0, 600));
-    }
-    for (const match of line.matchAll(
-      /"(cardId|shortId|assetId|assetIds|locked|locks|lockedClipIds|clipId|takeId|fileName|status)"\s*:\s*("[^"]*"|\[[^\]]*\]|true|false|\{[^}]*\})/gu,
-    )) {
-      const group = match[1]?.startsWith('asset')
-        ? assets
-        : /lock/i.test(match[1] ?? '')
-          ? locks
-          : cards;
-      group.add(match[0].slice(0, 200));
-    }
-    if (line.includes('<work-state-delta>'))
-      locks.add(line.split('<work-state-delta>').at(-1)?.slice(0, 400) ?? '');
+export const SUMMARY_OPEN_TAG = '<video-production-summary>';
+export const SUMMARY_CLOSE_TAG = '</video-production-summary>';
+
+function collectRuleEntities(
+  line: string,
+  buckets: { cards: Set<string>; locks: Set<string>; assets: Set<string> },
+) {
+  for (const match of line.matchAll(
+    /"(cardId|shortId|assetId|assetIds|locked|locks|lockedClipIds|clipId|takeId|fileName|status)"\s*:\s*("[^"]*"|\[[^\]]*\]|true|false|\{[^}]*\})/gu,
+  )) {
+    const key = match[1] ?? '';
+    const group = key.startsWith('asset')
+      ? buckets.assets
+      : /lock/i.test(key)
+        ? buckets.locks
+        : buckets.cards;
+    group.add(match[0].slice(0, 200));
   }
-  const limit = Math.max(48, Math.floor(budget / 5));
+  if (line.includes('<work-state-delta>')) {
+    buckets.locks.add(line.split('<work-state-delta>').at(-1)?.slice(0, 400) ?? '');
+  }
+}
+
+/** 规则降级摘要：仅在 LLM 结构化摘要不可用或超时/截断时兜底，保留关键目标与实体 ID。 */
+function ruleSummarize(history: Message[], maxChars: number): string {
+  const goals: string[] = [];
+  const buckets = { cards: new Set<string>(), locks: new Set<string>(), assets: new Set<string>() };
+  for (const message of history) {
+    const line = plainMessageText(message);
+    if (message.role === 'user') {
+      const goal = line.startsWith(SUMMARY_OPEN_TAG)
+        ? line.split('创作目标')[1]?.split('\n')[0]?.trim()
+        : line;
+      if (goal) goals.push(goal.slice(0, 800));
+    }
+    collectRuleEntities(line, buckets);
+  }
+  const limit = Math.max(96, Math.floor(maxChars / 5));
   const recent = (values: Set<string>) => [...values].join(' ').slice(-limit);
   return [
-    summaryTag,
+    SUMMARY_OPEN_TAG,
     '创作目标 ' + (goals[0] ?? '').slice(0, limit),
     '近期要求 ' + goals.slice(1).join('\n').slice(-limit),
-    '修改卡和片段 ' + recent(cards),
-    '定稿锁和作品状态 ' + recent(locks),
-    '素材 ID ' + recent(assets),
-    '</video-production-summary>',
+    '修改卡和片段 ' + recent(buckets.cards),
+    '定稿锁和作品状态 ' + recent(buckets.locks),
+    '素材 ID ' + recent(buckets.assets),
+    SUMMARY_CLOSE_TAG,
   ].join('\n');
 }
 
-// 短会话优先保留最近完整用户轮次。单轮连续执行大量工具时，也允许从助手消息开始保留完整调用批次。
-function recentStart(history: Message[], budget: number, manual: boolean) {
-  let cut = history.length;
-  let turns = 0;
-  for (let i = history.length - 1; i >= 0; i--) {
-    const message = history[i];
-    if (!message) continue;
-    budget -= JSON.stringify(message, stripPayload).length;
-    if (budget < 0 && cut < history.length) break;
-    if (message.role === 'toolResult') continue;
-    if (message.role === 'user') turns++;
-    if (i === 0 || (manual && turns > 2)) break;
-    cut = i;
-  }
-  return cut;
+/** 按模型真实上下文窗口计算自动压缩阈值：预留 5% 输出与摘要余量（下限 16k、上限 64k），小窗口按 85%。 */
+export function compactionLimit(contextWindow: number): number {
+  if (contextWindow <= 32_768) return Math.floor(contextWindow * 0.85);
+  const reserve = Math.max(16_384, Math.min(65_536, Math.floor(contextWindow * 0.05)));
+  return Math.max(1, contextWindow - reserve);
 }
 
-/** 压缩只移除较早的完整轮次或工具批次，防止产生孤立的 toolResult。
- * 最新一批大回执按文本预算裁剪，保留调用关联与尚未检视的图片。 */
-function boundRecent(messages: Message[], budget: number): Message[] {
-  const tools = messages.filter((m) => m.role === 'toolResult');
-  const limit = Math.max(256, Math.floor(budget / Math.max(1, tools.length)));
-  return messages.map((m) => {
-    if (m.role !== 'toolResult') return m;
-    let left = limit;
-    const content = m.content.map((c) => {
-      if (c.type === 'image') return c;
-      const text = c.text.slice(0, left);
-      left -= text.length;
-      return text.length === c.text.length
-        ? c
-        : { type: 'text' as const, text: text + '…（历史回执已压缩，可按 ID 重新查询）' };
-    });
-    return { ...m, content };
-  });
+/** 返回当前模型上下文窗口对应的自动压缩触发占比（0–1）。 */
+export function compactionRatio(contextWindow: number): number {
+  return compactionLimit(contextWindow) / contextWindow;
 }
-const MAX_AUTO_COMPACT_TOKENS = 320_000;
-const MAX_COMPACT_TARGET_TOKENS = 160_000;
+
+/** 压缩后保留近期对话的 token 预算（默认 32k，小窗口不超过 35%）。 */
+export function keepRecentTokens(contextWindow: number): number {
+  return Math.max(512, Math.min(32_000, Math.floor(contextWindow * 0.35)));
+}
 
 /** 按中英文混合密度估算文本 token（非 ASCII ~1.5 字/token，ASCII/代码 ~3.6 字/token）。 */
-function estimateTextTokens(text: string): number {
+export function estimateTextTokens(value: string): number {
   let nonAscii = 0;
-  for (let i = 0; i < text.length; i++) {
-    if (text.charCodeAt(i) > 0x7f) nonAscii++;
+  for (let i = 0; i < value.length; i++) {
+    if (value.charCodeAt(i) > 0x7f) nonAscii++;
   }
-  return Math.ceil((text.length - nonAscii) / 3.6 + nonAscii * 0.65);
+  return Math.ceil((value.length - nonAscii) / 3.6 + nonAscii * 0.65);
 }
 
 function estimateBlockTokens(block: unknown): number {
@@ -252,25 +236,99 @@ export function estimateMessagesTokens(messages: readonly Message[]): number {
   return total;
 }
 
-export function compactMessages(messages: Message[], contextWindow: number, manual = false) {
+// 全链路统一按 token 预算切分保留区，优先保留最近完整用户轮次或完整工具批次，避免孤立 toolResult。
+function recentStart(history: Message[], keepTokens: number, manual: boolean): number {
+  let cut = history.length;
+  let turns = 0;
+  let remaining = keepTokens;
+  for (let i = history.length - 1; i >= 0; i--) {
+    const message = history[i];
+    if (!message) continue;
+    remaining -= estimateMessagesTokens([message]);
+    if (remaining < 0 && cut < history.length) break;
+    if (message.role === 'toolResult') continue;
+    if (message.role === 'user') turns++;
+    if (i === 0 || (manual && turns > 2)) break;
+    cut = i;
+  }
+  return cut;
+}
+
+/** 压缩时清理已被助手检视过的旧图片；不截断正常近期回执，仅对单条超过整个保留预算的巨型回执兜底裁剪。 */
+function finalizeRecent(messages: Message[], keepTokens: number): Message[] {
+  const lastAssistant = messages.findLastIndex((m) => m.role === 'assistant');
+  const maxSingleChars = Math.max(512, Math.floor(keepTokens * 1.4));
+  return messages.map((message, index): Message => {
+    if (
+      message.role === 'assistant' ||
+      message.role === 'system' ||
+      typeof message.content === 'string'
+    )
+      return message;
+    const stripImages = index < lastAssistant;
+    const oversized =
+      message.role === 'toolResult' && estimateMessagesTokens([message]) > keepTokens;
+    if (!stripImages && !oversized) return message;
+    let left = maxSingleChars;
+    const content = message.content.map((block) => {
+      if (block.type === 'image') {
+        return stripImages ? { type: 'text' as const, text: placeholder } : block;
+      }
+      if (!oversized) return block;
+      const sliced = block.text.slice(0, Math.max(0, left));
+      left -= sliced.length;
+      return sliced.length === block.text.length
+        ? block
+        : { type: 'text' as const, text: sliced + '…（单条超大回执已裁剪，可按 ID 重新查询）' };
+    });
+    return { ...message, content };
+  });
+}
+
+export interface CompactionPlan {
+  prefix: Message[];
+  discarded: Message[];
+  recent: Message[];
+  previousSummary?: string | undefined;
+  fallbackSummary: string;
+}
+
+/** 切分历史为待摘要区与保留区，供 LLM 增量摘要与同步降级压缩共用同一边界。 */
+export function planCompaction(
+  messages: Message[],
+  contextWindow: number,
+  manual = false,
+): CompactionPlan | undefined {
   const history = messages.filter((m) => m.role !== 'system');
   const prefix = messages.filter((m) => m.role === 'system');
-  const target = Math.min(Math.floor(contextWindow * 0.45), MAX_COMPACT_TARGET_TOKENS);
-  const summaryBudget = Math.min(6000, Math.floor(target / 2));
-  const budget = Math.max(
-    0,
-    Math.floor(target * 2.2) - summaryBudget - JSON.stringify(prefix).length,
-  );
-  const cut = recentStart(history, budget, manual);
+  const keepTokens = keepRecentTokens(contextWindow);
+  const cut = recentStart(history, keepTokens, manual);
   if (cut === history.length && !manual) return;
-  const summary = summarize(history.slice(0, cut), summaryBudget);
-  const recent = boundRecent(history.slice(cut), budget);
-  return { summary, messages: [...prefix, userText(summary), ...recent] };
+  const rawDiscarded = history.slice(0, cut);
+  const firstText = rawDiscarded[0]?.role === 'user' ? plainMessageText(rawDiscarded[0]) : '';
+  const hasPrevious = firstText.startsWith(SUMMARY_OPEN_TAG);
+  const previousSummary = hasPrevious ? firstText : undefined;
+  const discarded = hasPrevious ? rawDiscarded.slice(1) : rawDiscarded;
+  const recent = finalizeRecent(history.slice(cut), keepTokens);
+  const fallbackBudget = Math.min(8000, Math.max(1200, Math.floor(keepTokens * 1.5)));
+  const fallbackSummary = ruleSummarize(rawDiscarded, fallbackBudget);
+  return { prefix, discarded, recent, previousSummary, fallbackSummary };
+}
+
+export function applyCompactionPlan(plan: CompactionPlan, summary: string) {
+  return { summary, messages: [...plan.prefix, userText(summary), ...plan.recent] };
+}
+
+/** 同步降级压缩入口（用于无模型配置或测试夹具）；线上回合优先经 worker-summary 生成 LLM 结构化摘要。 */
+export function compactMessages(messages: Message[], contextWindow: number, manual = false) {
+  const plan = planCompaction(messages, contextWindow, manual);
+  if (!plan) return;
+  return applyCompactionPlan(plan, plan.fallbackSummary);
 }
 
 /** 已有厂商上报的精确用量时，只叠加其后新增消息的增量，避免粗糙估算虚高导致提前反复压缩。 */
 export function needsCompaction(messages: Message[], contextWindow: number, used: number) {
-  const limit = Math.min(Math.floor(contextWindow * 0.75), MAX_AUTO_COMPACT_TOKENS);
+  const limit = compactionLimit(contextWindow);
   if (used > 0) {
     const lastAssistant = messages.findLastIndex((m) => m.role === 'assistant');
     const delta =

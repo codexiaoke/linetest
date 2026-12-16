@@ -208,9 +208,14 @@ export class BuiltinDirectorHost implements DirectorRuntime {
         turnId: randomUUID(),
         transcript,
         contextWindow: registry.main.contextWindow,
+        config: registry.main.config,
       });
       context.save(id, version, result.transcript);
-      this.work.log.setUsage(undefined, id);
+      // 手动压缩后直接上报压缩后的真实估算用量，避免上下文条跳回 0% 后下轮又突增。
+      this.work.log.setUsage(
+        result.usage ? { ...result.usage, providerId: registry.main.providerId } : undefined,
+        id,
+      );
       this.work.log.addToConversation(id, 'system', {
         kind: 'text',
         text: '已压缩导演上下文，原聊天记录保留。',

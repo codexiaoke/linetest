@@ -210,6 +210,8 @@ export const DirectorUsageStatsSchema = z.strictObject({
   contextTokens: z.int().nonnegative(),
   contextWindow: z.int().positive(),
   contextUsedRatio: z.number().nonnegative(),
+  /** 内置导演当前模型对应的自动压缩触发占比（0–1），供界面对齐预警与提示。 */
+  compactAtRatio: z.number().positive().max(1).optional(),
   providerId: IdSchema.optional(),
   modelId: IdSchema.optional(),
 });

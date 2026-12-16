@@ -168,7 +168,7 @@ export class BuiltinWorkerHost {
     return this.rpc(
       { ...input, type: 'compact_turn', id: ++this.sequence },
       'compact_result',
-      15000,
+      75_000,
     );
   }
   sendToolResult(input: WorkerPayload<WorkerToolResult>) {

@@ -216,9 +216,20 @@ export class BuiltinDirectorHost implements DirectorRuntime {
         result.usage ? { ...result.usage, providerId: registry.main.providerId } : undefined,
         id,
       );
+      const fallbackLabels: Record<string, string> = {
+        truncated: '摘要超长截断',
+        empty: '摘要返回为空',
+        stream_error: '摘要请求异常',
+        no_history: '无更早历史可归纳',
+        no_config: '未提供摘要模型',
+      };
+      const detail =
+        result.mode === 'fallback' && result.fallbackReason
+          ? `（已降级为规则摘要：${fallbackLabels[result.fallbackReason] ?? result.fallbackReason}）`
+          : '';
       this.work.log.addToConversation(id, 'system', {
         kind: 'text',
-        text: '已压缩导演上下文，原聊天记录保留。',
+        text: `已压缩导演上下文${detail}，原聊天记录保留。`,
       });
     } finally {
       this.active.delete(id);

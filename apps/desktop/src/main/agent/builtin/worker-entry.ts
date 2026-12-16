@@ -183,7 +183,15 @@ async function compact(request: Extract<WorkerRequest, { type: 'compact_turn' }>
     };
     const emit = config ? protectedSend(config.apiKey) : send;
     emit({ type: 'transcript_snapshot', turnId, transcript });
-    emit({ type: 'compact_result', id, transcript, summary: result.summary, usage });
+    emit({
+      type: 'compact_result',
+      id,
+      transcript,
+      summary: result.summary,
+      usage,
+      mode: result.mode,
+      ...(result.mode === 'fallback' ? { fallbackReason: result.fallbackReason } : {}),
+    });
   } catch {
     fail(id, 'invalid_request');
   } finally {

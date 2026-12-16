@@ -157,6 +157,10 @@ export const WorkerReplySchema = z.discriminatedUnion('type', [
     transcript,
     summary: z.string(),
     usage: DirectorUsageStatsSchema.optional(),
+    mode: z.enum(['llm', 'fallback']).optional(),
+    fallbackReason: z
+      .enum(['no_config', 'no_history', 'truncated', 'empty', 'stream_error'])
+      .optional(),
   }),
   z.strictObject({ type: z.literal('transcript_snapshot'), turnId, transcript }),
   z.strictObject({ type: z.literal('usage_update'), turnId, usage: DirectorUsageStatsSchema }),

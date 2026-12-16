@@ -383,6 +383,7 @@ it('LLM 压缩优先输出结构化交接摘要，截断时安全降级，且不
     selected: mockTarget('stop', '## 创作目标\n科普短片\n## 下一步\n渲染第 3 幕'),
     apiKey: 'sk-synthetic',
   });
+  expect(llmCompacted?.mode).toBe('llm');
   expect(llmCompacted?.summary).toContain('渲染第 3 幕');
   expect(llmCompacted?.summary).toContain('<video-production-summary>');
   const truncatedFallback = await compactWithSummary({
@@ -391,8 +392,34 @@ it('LLM 压缩优先输出结构化交接摘要，截断时安全降级，且不
     selected: mockTarget('length', '半截摘要'),
     apiKey: 'sk-synthetic',
   });
+  expect(truncatedFallback).toMatchObject({ mode: 'fallback', fallbackReason: 'truncated' });
   expect(truncatedFallback?.summary).not.toContain('半截摘要');
   expect(truncatedFallback?.summary).toContain('card-1');
+  // 规则降级摘要必须跳过 read_skill 手册示例 ID，且按完整实体保留不截破字段名。
+  const withSkillExample = compactMessages(
+    [
+      userText('做视频\n<work-state-delta>{"locks":[]}</work-state-delta>'),
+      {
+        role: 'toolResult',
+        toolName: 'read_skill',
+        toolCallId: 'sk1',
+        isError: false,
+        timestamp: 0,
+        content: [{ type: 'text', text: '示例 {"assetId":"asset-beach","cardId":"fake-card"}' }],
+      },
+      ...Array.from({ length: 40 }, (_, idx) =>
+        userText(`{"cardId":"real-card-${idx}","takeId":"m1-v${idx}"}`),
+      ),
+      userText('旧记录'.repeat(3000)),
+      userText('最后一轮'),
+    ],
+    10_000,
+  );
+  expect(withSkillExample?.summary).not.toContain('asset-beach');
+  expect(withSkillExample?.summary).not.toContain('fake-card');
+  // 完整实体截尾后，「修改卡和片段」行首必须是完整带引号的键值，不得出现被腰斩的 ardId":。
+  expect(withSkillExample?.summary).toMatch(/修改卡和片段 "cardId":/u);
+  expect(withSkillExample?.summary).toContain('"cardId":"real-card-39"');
   // 1M 窗口压缩时不得截断正常的近期工具回执（例如刚读完的技能规范），避免诱发重复查工具。
   const recentSkillText = '【技能规范】' + '细则说明'.repeat(800);
   const bigWindowCompacted = compactMessages(

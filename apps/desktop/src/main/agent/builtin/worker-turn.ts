@@ -127,7 +127,12 @@ export class WorkerLoop {
       compactAtRatio: compactionRatio(size),
     };
     this.send({ type: 'usage_update', turnId: this.turnId, usage: this.usage });
-    this.report('status', '已压缩较早对话，保留创作目标、进度与近期操作。');
+    this.report(
+      'status',
+      result.mode === 'llm'
+        ? '已由模型整理较早对话为结构化交接摘要，保留创作目标、进度与近期操作。'
+        : `已压缩较早对话（摘要降级：${result.fallbackReason}），保留创作目标与近期操作。`,
+    );
     this.save();
     return { context: { ...context, messages: result.messages } };
   }

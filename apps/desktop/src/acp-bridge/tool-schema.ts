@@ -67,7 +67,7 @@ function applyBranchUsageDescriptions(
   branchCount: number,
 ) {
   for (const [key, tags] of usage) {
-    const description = tags.join(' / ');
+    const description = tags.join('/');
     if (properties[key] && tags.length < branchCount && description.length <= 30) {
       properties[key].description ??= description;
     }
@@ -102,15 +102,41 @@ export function formatToolInputError(name: VideoToolName, error: z.ZodError): st
       const path = issue.path.join('.');
       if (issue.code === 'invalid_union' && 'options' in issue && Array.isArray(issue.options))
         return path + ' 请从以下值中选择：' + issue.options.join('、');
+      if (
+        name === 'preview' &&
+        issue.code === 'unrecognized_keys' &&
+        'keys' in issue &&
+        Array.isArray(issue.keys) &&
+        issue.keys.includes('clipId')
+      ) {
+        return (
+          issue.message +
+          '（frames 模式只按全局 frameIndices 抽帧，不接受 clipId；按片段查看请改用 mode: "storyboard"）'
+        );
+      }
       return path ? path + '：' + issue.message : issue.message;
     })
     .join('；');
   return '工具 ' + name + ' 参数校验失败：' + details;
 }
 
+/** 清理模型在扁平参数中顺手填入的空字符串占位，避免无害空值打断批量配音。 */
+function normalizeVideoToolInput(name: VideoToolName, input: unknown): unknown {
+  if (name !== 'propose_narration' || !input || typeof input !== 'object' || Array.isArray(input)) {
+    return input;
+  }
+  const record = input as Record<string, unknown>;
+  if (record.mode !== 'synthesize') return input;
+  const cleaned = { ...record };
+  for (const key of ['text', 'takeLabel', 'voice'] as const) {
+    if (typeof cleaned[key] === 'string' && cleaned[key].trim() === '') delete cleaned[key];
+  }
+  return cleaned;
+}
+
 /** 桥接端和宿主分别校验完整输入契约，并给出相同的中文纠错说明。 */
 export function parseVideoToolInput<Name extends VideoToolName>(name: Name, input: unknown) {
-  const checked = VideoToolSchemas[name].input.safeParse(input, {
+  const checked = VideoToolSchemas[name].input.safeParse(normalizeVideoToolInput(name, input), {
     error: z.locales.zhCN().localeError,
   });
   if (!checked.success) throw new Error(formatToolInputError(name, checked.error));

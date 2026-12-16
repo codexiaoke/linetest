@@ -11,6 +11,7 @@ import { workPath } from '../../../infra/acp-policy.js';
 import { sha256 } from '../../../infra/media/scene-files.js';
 import { joinNarrationPcm } from '../../../infra/media/wav.js';
 import {
+  retryOnRateLimit,
   sentenceAudio,
   signalAbortError,
   withSentenceTimeout,
@@ -219,18 +220,22 @@ function createSentenceSynthesizer(
   if (!profile) {
     throw new SpeechGatewayError('尚未配置配音服务，请先在「设置 → 配音」配置真实配音服务。');
   }
-  const synthesize = (text: string, callSignal?: AbortSignal) => {
-    return synthesizeWithSpeechGateway(
-      {
-        text,
-        profile,
-        ...(voice === undefined ? {} : { voice }),
-        ...(speed === undefined ? {} : { speed }),
-        ...(callSignal ? { signal: callSignal } : {}),
-      },
-      options.gateway,
+  const synthesize = (text: string, callSignal?: AbortSignal) =>
+    retryOnRateLimit(
+      () =>
+        synthesizeWithSpeechGateway(
+          {
+            text,
+            profile,
+            ...(voice === undefined ? {} : { voice }),
+            ...(speed === undefined ? {} : { speed }),
+            ...(callSignal ? { signal: callSignal } : {}),
+          },
+          options.gateway,
+        ),
+      callSignal,
+      options.gateway?.rateLimitDelaysMs,
     );
-  };
   return { voice, synthesize };
 }
 

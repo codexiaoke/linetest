@@ -10,6 +10,7 @@ import {
   buildCompactMcpToolResult,
   formatToolInputError,
   mcpInputSchemaFor,
+  parseVideoToolInput,
   restoreExtraToolInputSchema,
   sanitizeExtraToolOutput,
 } from '../compact-tools.js';
@@ -357,4 +358,19 @@ it('可看图时拼图和逐帧图的 MCP 回包保持原字节和字段顺序',
       }),
     );
   }
+});
+
+it('批量配音忽略模型误填的空 text/takeLabel，preview(frames) 误传 clipId 时给可操作提示', () => {
+  expect(
+    parseVideoToolInput('propose_narration', {
+      mode: 'synthesize',
+      clipIds: ['vo-1', 'vo-2'],
+      syncVisualTrack: true,
+      text: '',
+      takeLabel: '   ',
+    }),
+  ).toMatchObject({ mode: 'synthesize', clipIds: ['vo-1', 'vo-2'], syncVisualTrack: true });
+  expect(() =>
+    parseVideoToolInput('preview', { mode: 'frames', frameIndices: [0, 30], clipId: 'clip-1' }),
+  ).toThrow(/storyboard/u);
 });

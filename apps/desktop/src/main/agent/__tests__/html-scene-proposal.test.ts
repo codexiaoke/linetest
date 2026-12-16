@@ -327,3 +327,18 @@ it('点击路径抛错时拒绝制卡，试跑 24 帧上限不截短音效事件
     evaluate.mockRestore();
   }
 });
+
+it('返修未锁定片段时同名 takeId 自动顺延 -v2/-v3，不再丢弃已生成代码', async () => {
+  const { editor, propose } = fixture();
+  const first = await propose({ takeId: 't02-vector' });
+  editor.review(first.card.cardId, 'accept');
+  const clip = editor.repo.work.tracks.find((t) => t.kind === 'main')?.clips[0];
+  assert(clip);
+  const second = await propose({ clipId: clip.id, takeId: 't02-vector' });
+  editor.review(second.card.cardId, 'accept');
+  const third = await propose({ clipId: clip.id, takeId: 't02-vector' });
+  editor.review(third.card.cardId, 'accept');
+  const updated = editor.repo.work.tracks.find((t) => t.kind === 'main')?.clips[0];
+  expect(updated?.takes.map((t) => t.id)).toEqual(['t02-vector', 't02-vector-v2', 't02-vector-v3']);
+  expect(updated?.activeTakeId).toBe('t02-vector-v3');
+});

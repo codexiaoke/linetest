@@ -144,7 +144,7 @@ function summarize(history: Message[], budget: number) {
       if (goal) goals.push(goal.slice(0, 600));
     }
     for (const match of line.matchAll(
-      /"(cardId|shortId|assetId|assetIds|locked|locks|lockedClipIds|clipId|status)"\s*:\s*("[^"]*"|\[[^\]]*\]|true|false|\{[^}]*\})/gu,
+      /"(cardId|shortId|assetId|assetIds|locked|locks|lockedClipIds|clipId|takeId|fileName|status)"\s*:\s*("[^"]*"|\[[^\]]*\]|true|false|\{[^}]*\})/gu,
     )) {
       const group = match[1]?.startsWith('asset')
         ? assets
@@ -205,12 +205,62 @@ function boundRecent(messages: Message[], budget: number): Message[] {
     return { ...m, content };
   });
 }
+const MAX_AUTO_COMPACT_TOKENS = 320_000;
+const MAX_COMPACT_TARGET_TOKENS = 160_000;
+
+/** 按中英文混合密度估算文本 token（非 ASCII ~1.5 字/token，ASCII/代码 ~3.6 字/token）。 */
+function estimateTextTokens(text: string): number {
+  let nonAscii = 0;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) > 0x7f) nonAscii++;
+  }
+  return Math.ceil((text.length - nonAscii) / 3.6 + nonAscii * 0.65);
+}
+
+function estimateBlockTokens(block: unknown): number {
+  if (!block || typeof block !== 'object') return 0;
+  const typed = block as {
+    type?: string;
+    text?: string;
+    thinking?: string;
+    name?: string;
+    arguments?: unknown;
+  };
+  if (typed.type === 'image') return 1000;
+  if (typed.type === 'text' && typeof typed.text === 'string')
+    return estimateTextTokens(typed.text);
+  if (typed.type === 'thinking' && typeof typed.thinking === 'string')
+    return estimateTextTokens(typed.thinking);
+  if (typed.type === 'toolCall')
+    return estimateTextTokens((typed.name ?? '') + JSON.stringify(typed.arguments ?? {}));
+  return 0;
+}
+
+/** 忽略签名字段与 JSON 格式化膨胀，按内容块估算消息集合的 token 体量。 */
+export function estimateMessagesTokens(messages: readonly Message[]): number {
+  let total = 0;
+  for (const message of messages) {
+    total += 8;
+    if (typeof message.content === 'string') {
+      total += estimateTextTokens(message.content);
+      continue;
+    }
+    if (Array.isArray(message.content)) {
+      for (const block of message.content) total += estimateBlockTokens(block);
+    }
+  }
+  return total;
+}
+
 export function compactMessages(messages: Message[], contextWindow: number, manual = false) {
   const history = messages.filter((m) => m.role !== 'system');
   const prefix = messages.filter((m) => m.role === 'system');
-  const target = Math.min(Math.floor(contextWindow * 0.5), 93000);
-  const summaryBudget = Math.min(6000, target / 2);
-  const budget = Math.max(0, target * 2 - summaryBudget - JSON.stringify(prefix).length);
+  const target = Math.min(Math.floor(contextWindow * 0.45), MAX_COMPACT_TARGET_TOKENS);
+  const summaryBudget = Math.min(6000, Math.floor(target / 2));
+  const budget = Math.max(
+    0,
+    Math.floor(target * 2.2) - summaryBudget - JSON.stringify(prefix).length,
+  );
   const cut = recentStart(history, budget, manual);
   if (cut === history.length && !manual) return;
   const summary = summarize(history.slice(0, cut), summaryBudget);
@@ -218,7 +268,14 @@ export function compactMessages(messages: Message[], contextWindow: number, manu
   return { summary, messages: [...prefix, userText(summary), ...recent] };
 }
 
+/** 已有厂商上报的精确用量时，只叠加其后新增消息的增量，避免粗糙估算虚高导致提前反复压缩。 */
 export function needsCompaction(messages: Message[], contextWindow: number, used: number) {
-  const estimate = Math.ceil(JSON.stringify(messages, stripPayload).length / 2);
-  return Math.max(used, estimate) >= Math.min(Math.floor(contextWindow * 0.75), 140000);
+  const limit = Math.min(Math.floor(contextWindow * 0.75), MAX_AUTO_COMPACT_TOKENS);
+  if (used > 0) {
+    const lastAssistant = messages.findLastIndex((m) => m.role === 'assistant');
+    const delta =
+      lastAssistant >= 0 ? estimateMessagesTokens(messages.slice(lastAssistant + 1)) : 0;
+    return used + delta >= limit;
+  }
+  return estimateMessagesTokens(messages) >= limit;
 }

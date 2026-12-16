@@ -142,3 +142,12 @@ it.each(['symlink', 'directory'])('创建 README 期间祖先被换成 %s 时拒
   });
   expect(() => loader.ensureOverridesDir()).toThrow(/目录不能是软链接|技能目录已变化/u);
 });
+
+it('读取参考文件兼容 references/ 前缀，并在缺失时列出可用文件名', () => {
+  const dir = writeSkill(builtinDir, 'guide', '指南', '正文');
+  mkdirSync(join(dir, 'references'), { recursive: true });
+  writeFileSync(join(dir, 'references', 'recipes.md'), '配方内容');
+  loader.reload();
+  expect(loader.readSkill('guide', 'references/recipes.md')).toBe('配方内容');
+  expect(() => loader.readSkill('guide', 'missing.md')).toThrow(/recipes\.md/u);
+});

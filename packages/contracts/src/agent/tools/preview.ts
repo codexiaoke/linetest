@@ -57,7 +57,7 @@ export const PreviewBranches = {
     input: z
       .strictObject({
         aspectRatio: AspectRatioSchema.optional(),
-        clipId: IdSchema.optional(),
+        clipId: IdSchema.optional().describe('仅storyboard/video'),
         startSec: z.number().nonnegative().optional(),
         endSec: z.number().positive().optional(),
         sampleCount: z.int().min(2).max(16).default(9),

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import {
   NarrationWordSchema,
@@ -285,4 +286,29 @@ export async function sentenceAudio(input: SentenceAudioInput) {
   if (signal?.aborted) throw signalAbortError(signal);
   persistSentenceCache({ path, timingPath, cached, bytes, native, words });
   return { bytes, pcm, words };
+}
+
+const DEFAULT_RATE_LIMIT_DELAYS_MS = [1500, 3000, 6000] as const;
+
+/** 遇到上游短暂频控（429 / 并发限流）时按退避间隔自动重试，取消或超时立即中止。 */
+export async function retryOnRateLimit<T>(
+  run: () => Promise<T>,
+  signal?: AbortSignal,
+  delaysMs: readonly number[] = DEFAULT_RATE_LIMIT_DELAYS_MS,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    try {
+      return await run();
+    } catch (error) {
+      const waitMs = delaysMs[attempt];
+      const retryable =
+        error instanceof SpeechGatewayError &&
+        error.reason === 'rate_limit' &&
+        waitMs !== undefined &&
+        !signal?.aborted;
+      if (!retryable) throw error;
+      await sleep(waitMs, undefined, signal ? { signal } : undefined);
+    }
+  }
 }

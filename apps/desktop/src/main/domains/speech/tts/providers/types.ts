@@ -34,6 +34,8 @@ export interface LocalModelSynthesisRequest {
 export interface SpeechGatewayDependencies {
   fetch?: typeof fetch;
   httpTimeoutMs?: number;
+  /** 遇到上游 429 / 频控时的指数退避间隔（毫秒），默认 [1500, 3000, 6000]，单测可覆写。 */
+  rateLimitDelaysMs?: readonly number[];
   localModelSynthesizer?: (req: LocalModelSynthesisRequest) => Promise<SpeechSynthesisResult>;
   mcpSynthesizer?: (
     text: string,

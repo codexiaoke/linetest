@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { QualityTracker } from '../runtime/quality-signals.js';
 import {
   compactMessages,
+  estimateMessagesTokens,
   modelMessages,
   needsCompaction,
   restoreTranscript,
@@ -100,6 +101,13 @@ export class WorkerLoop {
         const result = compactMessages(context.messages.filter(isMessage), size);
         if (!result) return;
         this.agent.state.messages = result.messages;
+        const compactedTokens = estimateMessagesTokens(result.messages);
+        this.usage = {
+          ...this.usage,
+          contextTokens: compactedTokens,
+          contextUsedRatio: compactedTokens / size,
+        };
+        this.send({ type: 'usage_update', turnId: this.turnId, usage: this.usage });
         this.report('status', '已压缩较早对话，保留创作目标和近期操作。');
         this.save();
         return { context: { ...context, messages: result.messages } };

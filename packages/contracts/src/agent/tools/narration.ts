@@ -83,8 +83,8 @@ export const NarrationSynthesisInput = z
     speed: SpeechProfileSchema.shape.speed,
     retimeStrategy: NarrationRetimeStrategySchema.optional(),
     syncVisualTrack: z.boolean().optional(),
-    text: z.string().trim().min(1).optional(),
-    takeLabel: z.string().trim().min(1).optional(),
+    text: z.string().trim().min(1).optional().describe('仅单句配音传'),
+    takeLabel: z.string().trim().min(1).optional().describe('仅单句配音传'),
     ...proposalOptions,
   })
   .refine(

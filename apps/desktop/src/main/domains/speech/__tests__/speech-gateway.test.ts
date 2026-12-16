@@ -1,6 +1,11 @@
 import { expect, it, vi } from 'vitest';
 import type { SpeechProfile } from '@linetest/contracts';
-import { pcm16ToWav, synthesizeWithSpeechGateway } from '../tts/speech-gateway.js';
+import {
+  pcm16ToWav,
+  SpeechGatewayError,
+  synthesizeWithSpeechGateway,
+} from '../tts/speech-gateway.js';
+import { retryOnRateLimit } from '../tts/narration-archive.js';
 import { narrationPcm } from '../../../infra/media/wav.js';
 
 const pcm = Buffer.from([0x42, 0, 0x20, 0, 0xf0, 0xff, 0x61, 0]);
@@ -430,3 +435,32 @@ it.each([
     expectPcm(result.wav);
   },
 );
+
+it('遇到 rate_limit 频控自动退避重试，非频控错误与外部取消立即终止', async () => {
+  let attempts = 0;
+  const ok = await retryOnRateLimit(
+    async () => {
+      attempts++;
+      if (attempts < 3) throw new SpeechGatewayError('频控', 'rate_limit');
+      return 'done';
+    },
+    undefined,
+    [1, 1],
+  );
+  expect(ok).toBe('done');
+  expect(attempts).toBe(3);
+  await expect(
+    retryOnRateLimit(
+      async () => {
+        throw new SpeechGatewayError('认证失败', 'auth');
+      },
+      undefined,
+      [1, 1],
+    ),
+  ).rejects.toThrow('认证失败');
+  const ac = new AbortController();
+  ac.abort(new Error('用户取消'));
+  await expect(retryOnRateLimit(async () => 'never', ac.signal, [1, 1])).rejects.toThrow(
+    '用户取消',
+  );
+});

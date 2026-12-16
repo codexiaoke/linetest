@@ -211,9 +211,16 @@ export class DirectorSkillsLoader {
           )
         : [];
     if (file !== undefined) {
-      if (!directory || !entries.some((entry) => entry.name === file))
-        throw new Error('请传 references 目录内已有的独立 Markdown 文件名');
-      const content = readMarkdown(join(directory, file));
+      // 模型常连带 `references/` 目录前缀传入参考文件名，规范化后再严格对照白名单目录校验。
+      const normalized = file.startsWith('references/') ? file.slice('references/'.length) : file;
+      if (!directory || !entries.some((entry) => entry.name === normalized)) {
+        const available = entries.map((entry) => entry.name).sort();
+        const hint = available.length
+          ? `（可选：${available.join('、')}）`
+          : '（该技能无参考文件）';
+        throw new Error('请传 references 目录内已有的独立 Markdown 文件名' + hint);
+      }
+      const content = readMarkdown(join(directory, normalized));
       if (content === undefined) throw new Error('参考文件已移除');
       return content;
     }

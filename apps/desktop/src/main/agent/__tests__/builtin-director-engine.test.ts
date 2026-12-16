@@ -247,7 +247,12 @@ it('压缩保存目标、素材、锁和修改卡，保留最近整轮，历史�
     userText('最后一轮'),
   ];
   expect(needsCompaction(messages, 10000, 7500)).toBe(true);
-  expect(needsCompaction([], 1000000, 140000)).toBe(true);
+  expect(needsCompaction([], 1000000, 140000)).toBe(false);
+  expect(needsCompaction([], 1000000, 320000)).toBe(true);
+  // 已有厂商上报用量时，以真实用量为准，不被粗糙历史字符估算误触发压缩。
+  expect(
+    needsCompaction([userText('<div>' + 'a'.repeat(400_000) + '</div>')], 1000000, 80_000),
+  ).toBe(false);
   const result = compactMessages(messages, 10000);
   expect(result?.summary).toContain('<video-production-summary>');
   for (const word of ['科普短片', 'asset-1', 'card-1', 'locked'])

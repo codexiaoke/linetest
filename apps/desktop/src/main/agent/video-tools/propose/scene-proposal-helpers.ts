@@ -53,13 +53,32 @@ function resolveAnchorStartTick(ctx: ToolContext, anchor: AnchorSpec): number {
   return resolved;
 }
 
+/** 返修已有片段时若候选 ID 已存在，自动顺延 `-v2` / `-v3` 后缀，避免整段已生成画面白白作废。 */
+function uniqueTakeIdForClip(
+  ctx: ToolContext,
+  clipId: string | undefined,
+  requested: string,
+): string {
+  if (!clipId) return requested;
+  const existingClip = ctx.work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
+  if (!existingClip || !existingClip.takes.some((t) => t.id === requested)) return requested;
+  const base = requested.replace(/-v\d+$/u, '');
+  let version = 2;
+  let candidate = `${base}-v${version}`;
+  while (existingClip.takes.some((t) => t.id === candidate)) {
+    version++;
+    candidate = `${base}-v${version}`;
+  }
+  return candidate;
+}
+
 function uniqueTemplateTakeId(
   ctx: ToolContext,
   clipId: string | undefined,
   templateId: TemplateId,
   requested?: string,
 ): string {
-  if (requested) return requested;
+  if (requested) return uniqueTakeIdForClip(ctx, clipId, requested);
   if (!clipId) return 'original';
   const existingClip = ctx.work.tracks.flatMap((t) => t.clips).find((c) => c.id === clipId);
   let takeId = `template-${templateId}-${randomUUID().slice(0, 8)}`;
@@ -132,8 +151,10 @@ export function prepareSceneRequest(
   input: CustomSceneInput | TemplateSceneInput,
 ): PreparedSceneRequest {
   if (!('kind' in input)) {
+    const parsed = VideoToolSchemas.propose_custom_scene.input.parse(input);
+    const takeId = uniqueTakeIdForClip(ctx, parsed.clipId, parsed.takeId);
     return {
-      parsed: VideoToolSchemas.propose_custom_scene.input.parse(input),
+      parsed: takeId === parsed.takeId ? parsed : { ...parsed, takeId },
       isTemplate: false,
       explicitPlacement: false,
     };

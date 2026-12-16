@@ -46,7 +46,7 @@ async function run() {
     };
     try {
       await win.loadFile(join(process.cwd(), 'renderer/renderer/index.html'));
-      await wait('document.querySelector("textarea")');
+      await wait(`document.querySelector('[role="textbox"][aria-label="智能体指令"]')`);
       if (process.env.LINETEST_CARD_CASE === 'scene') {
         const result = await callDirector(host, 'propose_scene', {
           kind: 'template',

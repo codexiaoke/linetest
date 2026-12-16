@@ -144,7 +144,10 @@ async function run() {
       const measured = await win.webContents.executeJavaScript(`(async()=>{
         const q=s=>document.querySelector(s);
         for(let i=0;i<100;i++){
-          if(innerWidth===${width} && innerHeight===${height} && q('#workbench')?.dataset.theme==='${theme}' && q('[data-waveform]') && q('[data-transition-id][data-compact]'))break;
+          // 素材抽屉默认收起，隐藏子树没有可测量的宽度。
+          q('[aria-controls="resource-drawer"][aria-label="素材"][aria-pressed="false"]')?.click();
+          if(innerWidth===${width} && innerHeight===${height} && q('#workbench')?.dataset.theme==='${theme}'
+            && q('[aria-label="筛选素材类型"]')?.clientWidth && q('[data-waveform]') && q('[data-transition-id][data-compact]'))break;
           await new Promise(r=>setTimeout(r,25));
         }
         const rect=el=>el.getBoundingClientRect();
@@ -165,7 +168,8 @@ async function run() {
           summary:rect(badge).height<20 && getComputedStyle(badge).textOverflow==='ellipsis',
           filters: fits(group) && (fits(group.parentElement)||getComputedStyle(group.parentElement).overflowX==='auto'),
           model:model.innerText.includes('6.3 Astra') && fits(model) && [...model.querySelectorAll('span')].filter(s=>s.innerText.includes('6.3')).every(fits),
-          transition:seam.title==='转场：胶片漏光' && !seam.innerText && (!clock.clientWidth || rect(clock).right<=rect(seam).left),
+          transition:seam.getAttribute('aria-label')==='转场：胶片漏光' && seam.title.startsWith('转场：胶片漏光')
+            && !seam.innerText && (!clock.clientWidth || rect(clock).right<=rect(seam).left),
           waveform:rect(waveform).width>rect(waveform.parentElement).width*0.95 && waveform.querySelector('path').getBBox().width > 230,
         };
       })()`);

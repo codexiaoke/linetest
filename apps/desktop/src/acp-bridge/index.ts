@@ -13,6 +13,7 @@ import {
   sanitizeExtraToolOutput,
 } from './compact-tools.js';
 import { receiveLines } from './socket-lines.js';
+import { buildQualityNote, buildTimingNote } from './tool-notes.js';
 
 interface ExtraToolDescriptor {
   name: string;
@@ -153,7 +154,16 @@ function registerToolCallHandler(
       const output = VideoToolSchemas[toolName].output.parse(
         await invoke(name, checked, mcpReq.signal),
       );
-      return server.projectCallToolResult(buildCompactMcpToolResult(output), undefined);
+      const compact = buildCompactMcpToolResult(output as Record<string, unknown>);
+      const record = output as Record<string, unknown>;
+      if (typeof record.markdown !== 'string') {
+        const note = [buildTimingNote(record).trim(), buildQualityNote(record).trim()]
+          .filter(Boolean)
+          .join('\n');
+        // 保持既有 JSON 文本块合法，避免破坏按 JSON 解析首块的 MCP 客户端；时间与质感提示以独立文本块附给模型。
+        if (note) compact.content = [...compact.content, { type: 'text', text: note }];
+      }
+      return server.projectCallToolResult(compact, undefined);
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: publicToolError(error) }] };
     }

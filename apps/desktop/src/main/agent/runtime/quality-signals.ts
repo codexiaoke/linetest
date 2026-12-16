@@ -24,6 +24,8 @@ const advice = new Set([
   'small_text',
   'font_too_small',
   'text_overflow',
+  'empty_opening',
+  'edge_crowded',
   'static',
   'no_transition',
 ]);

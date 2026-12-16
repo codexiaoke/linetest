@@ -4,7 +4,7 @@ import {
   type WorkAnnotation,
   type VideoToolName,
 } from '@linetest/contracts';
-import type { DirectorWorkPort } from '../agent/runtime/index.js';
+import { normalizeDirectorToolInput, type DirectorWorkPort } from '../agent/runtime/index.js';
 import { resolveTurnReferences } from '../agent/session/prompt-references.js';
 import { requestFromUser } from '../agent/session/user-requests.js';
 import { videoTool, type VideoToolServices } from '../agent/video-tools/video-tools.js';
@@ -201,13 +201,21 @@ export async function executeVideoTool(
     assertLive(ctx, work);
   }
   const editor = conversationId ? conversationEditor(work.editor, conversationId) : work.editor;
+  const activeConversationId = conversationId ?? work.editor.log.state.activeConversationId;
+  const normalizedInput = activeConversationId
+    ? normalizeDirectorToolInput(name, input, {
+        permissionMode: ctx.preferences.agentPermissionMode,
+        log: work.editor.log,
+        conversationId: activeConversationId,
+      }).input
+    : input;
   const run = () =>
     videoTool({
       editor,
       queue: work.queue,
       frames: ctx.options.frames ?? unavailableFrames,
       name,
-      input,
+      input: normalizedInput,
       request,
       services: buildVideoToolServices(ctx, work, editor, conversationId),
     });

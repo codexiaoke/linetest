@@ -26,6 +26,8 @@ description: 时间轴基础：片段与轨道、时间单位、锚点挂靠、�
 
 `propose_timeline_edit` 的每种命令（新建片段、移动、裁切、挂靠、位置、特效、转场、轨道、主题、读音词典等）需要哪些字段，见参考文件 `commands.md`（`read_skill`，`name: timeline-basics`，`file: commands.md`）。第一次写 `add_clip` 之前一定要读。
 
+- **自定义画面直接建片**：主画面或叠加层的 `custom_scene` 片段请直接调用 `propose_custom_scene({ trackId: "main", startTick, durationTicks, ... })` 一步创建，**不要先用 `propose_timeline_edit` 建空占位 `custom_scene` 片段**（缺少真实源码路径会被契约拒绝）。
+
 ## 修改卡
 
 你的每一次改动都不会直接生效，而是生成一张修改卡，等用户确认：

@@ -1,6 +1,8 @@
-import type { ModificationCard, NarrationPayload, WorkDocument } from '@linetest/contracts';
+import type { Clip, ModificationCard, NarrationPayload, WorkDocument } from '@linetest/contracts';
 import type { BeatsNeedRealignDetail, ClampedMainClip } from '@linetest/core';
 import type { WorkDomainPort } from '../../../infra/ports.js';
+import { narrationTarget, narrationTargets } from './narration-retime.js';
+import { prepareReadingText } from './speech-gateway.js';
 
 /** 批量配音主画同步结果摘要。 */
 export interface VisualSyncOutcome {
@@ -130,6 +132,47 @@ export function collectClipResults(
     if (active?.kind === 'narration') wordsByClip[id] = active.words;
   }
   return { rangesByClip, wordsByClip };
+}
+
+/** 按时间轴顺序选出待合成的未定稿旁白片段，支持 textsByClip 批量改稿覆盖正文。 */
+export function selectBatchTargets(
+  domain: WorkDomainPort,
+  work: WorkDocument,
+  clipIds: readonly string[] | undefined,
+  textsByClip?: Readonly<Record<string, string>>,
+) {
+  const locked = (clip: Clip) => clip.locks.locked || clip.locks.elementIds.length > 0;
+  const hasText = (text: string) => Boolean(prepareReadingText(text).trim());
+  const requestedIds =
+    clipIds || textsByClip
+      ? [...new Set([...(clipIds ?? []), ...Object.keys(textsByClip ?? {})])]
+      : undefined;
+  let targets;
+  if (requestedIds) {
+    targets = requestedIds.map((id) => {
+      const target = narrationTarget(work, id);
+      if (locked(target.clip)) throw new Error('旁白已定稿，无法重新配音：' + id);
+      const text = textsByClip?.[id] ?? target.payload.text;
+      if (!hasText(text)) throw new Error('旁白正文为空：' + id);
+      return { ...target, payload: { ...target.payload, text } };
+    });
+  } else {
+    targets = narrationTargets(work).filter(
+      ({ clip, payload }) => !locked(clip) && hasText(payload.text),
+    );
+    // 默认先补齐尚无音频的旁白；全都有录音时才对未定稿的有正文旁白统一重配。
+    const unvoiced = targets.filter(({ payload }) => !payload.assetId);
+    if (unvoiced.length) targets = unvoiced;
+  }
+  if (!targets.length) throw new Error('找不到可配音的未定稿旁白');
+  const starts = new Map(
+    domain.resolve(work).clips.map(({ clipId, range }) => [clipId, range.startTick]),
+  );
+  return targets.sort(
+    (a, b) =>
+      (starts.get(a.clip.id) ?? a.clip.range.startTick) -
+      (starts.get(b.clip.id) ?? b.clip.range.startTick),
+  );
 }
 
 /** 汇总批量配音修改卡、各片段时长/词表及同步提示信息。 */

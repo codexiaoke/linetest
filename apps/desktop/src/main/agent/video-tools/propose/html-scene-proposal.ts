@@ -1,6 +1,7 @@
 import {
   TICKS_PER_SECOND,
   type Clip,
+  type HtmlLayout,
   type ProposedCommand,
   type RationalFps,
   type ResolvedTimeline,
@@ -63,18 +64,27 @@ function resolveHtmlSampleSize(
   clip?: Clip,
 ) {
   const portrait = work.aspectRatio === '9:16';
-  const override = portrait ? clip?.aspectOverrides['9:16'] : undefined;
-  const { x = 0, y = 0, width = 1, height = 1, opacity = 1 } = { ...clip?.transform, ...override };
-  const widthPx = portrait ? 1080 : 1920;
-  const heightPx = portrait ? 1920 : 1080;
-  const size = {
-    origin: { x: widthPx * x, y: heightPx * y },
-    width: widthPx * width,
-    height: heightPx * height,
-    durationSec: (range.endTick - range.startTick) / TICKS_PER_SECOND,
-    props,
+  const {
+    x = 0,
+    y = 0,
+    width = 1,
+    height = 1,
+    opacity = 1,
+  } = {
+    ...clip?.transform,
+    ...(portrait ? clip?.aspectOverrides['9:16'] : undefined),
   };
-  return { size, opacity };
+  const [widthPx, heightPx] = portrait ? [1080, 1920] : [1920, 1080];
+  return {
+    opacity,
+    size: {
+      origin: { x: widthPx * x, y: heightPx * y },
+      width: widthPx * width,
+      height: heightPx * height,
+      durationSec: (range.endTick - range.startTick) / TICKS_PER_SECOND,
+      props,
+    },
+  };
 }
 
 // 沿用完整时间轴的锚点解析结果，只准备字幕轨，避免试跑执行其他画面或重复实现分屏。
@@ -86,63 +96,195 @@ async function prepareCaptions(ctx: ToolContext, timeline: ResolvedTimeline, opa
   if (tracks.length) return prepareWorkScenes({ ...ctx.work, tracks }, timeline);
 }
 
+const TOP_EDGE_MARGIN_PX = 20;
+const SIDE_EDGE_MARGIN_PX = 24;
+
+function visibleTextLines(
+  layout: HtmlLayout | null,
+  viewport: { readonly widthPx: number; readonly heightPx: number },
+) {
+  return (layout?.textBoxes ?? []).filter(
+    (line) =>
+      line.width >= 8 &&
+      line.height >= 8 &&
+      line.x + line.width > 0 &&
+      line.y + line.height > 0 &&
+      line.x < viewport.widthPx &&
+      line.y < viewport.heightPx,
+  );
+}
+
+/** 提案期检查顶部与左右边沿过近的在画文字，帮助导演首版即留足呼吸边距，减少返修抽帧。 */
+function edgeCrowdingDiagnostic(
+  lines: ReturnType<typeof visibleTextLines>,
+  timeSec: number,
+  viewport: { readonly widthPx: number; readonly heightPx: number },
+): HtmlSceneDiagnostic | undefined {
+  let worst: { selector: string; side: string; gap: number } | undefined;
+  for (const line of lines) {
+    const checks: Array<[string, number, number]> = [
+      ['顶边', line.y, TOP_EDGE_MARGIN_PX],
+      ['左边', line.x, SIDE_EDGE_MARGIN_PX],
+      ['右边', viewport.widthPx - (line.x + line.width), SIDE_EDGE_MARGIN_PX],
+    ];
+    for (const [side, gap, limit] of checks) {
+      if (gap < 0 || gap >= limit) continue;
+      if (!worst || gap < worst.gap) worst = { selector: line.selector, side, gap };
+    }
+  }
+  if (!worst) return undefined;
+  return {
+    code: 'edge_crowded',
+    message: `片段 ${Number(timeSec.toFixed(3))} 秒，「${worst.selector}」距画布${worst.side}仅 ${Math.round(worst.gap)}px，建议四周留出至少 40px 呼吸边距`,
+  };
+}
+
+interface SampleLayoutStats {
+  openingMeasured: boolean;
+  openingVisibleCount: number;
+  laterMaxVisibleCount: number;
+  edgeReported: boolean;
+}
+
+function observeSampleLayout(
+  stats: SampleLayoutStats,
+  measured: HtmlLayout,
+  input: {
+    readonly localFrame: number;
+    readonly fps: RationalFps;
+    readonly viewport: { readonly widthPx: number; readonly heightPx: number };
+    readonly hasOutOfBounds: boolean;
+    readonly hasScrolls: boolean;
+    readonly diagnostics: Map<string, HtmlSceneDiagnostic>;
+  },
+): void {
+  const lines = visibleTextLines(measured, input.viewport);
+  if (input.localFrame === 0) {
+    stats.openingMeasured = true;
+    stats.openingVisibleCount = lines.length;
+  } else if (lines.length > stats.laterMaxVisibleCount) {
+    stats.laterMaxVisibleCount = lines.length;
+  }
+  if (stats.edgeReported || input.hasOutOfBounds || input.hasScrolls) return;
+  const edge = edgeCrowdingDiagnostic(
+    lines,
+    (input.localFrame * input.fps.denominator) / input.fps.numerator,
+    input.viewport,
+  );
+  if (edge) {
+    stats.edgeReported = true;
+    input.diagnostics.set(edge.code, edge);
+  }
+}
+
+interface HtmlSampleRunOptions {
+  source: string;
+  clipId: string;
+  size: HtmlSampleSize;
+  startFrame: number;
+  totalFrames: number;
+  clicks: readonly HtmlSceneClick[];
+  captions: PreparedWorkScenes | undefined;
+}
+
+async function evaluateSingleHtmlSample(
+  ctx: ToolContext,
+  options: HtmlSampleRunOptions,
+  localFrame: number,
+  shared: {
+    viewport: { aspectRatio: WorkDocument['aspectRatio']; widthPx: number; heightPx: number };
+    stats: SampleLayoutStats;
+    diagnostics: Map<string, HtmlSceneDiagnostic>;
+  },
+): Promise<boolean> {
+  const { work, inspector, request } = ctx;
+  const frameIndex = options.startFrame + localFrame;
+  try {
+    const subtitleBands = options.captions
+      ? evalFrame(options.captions, frameIndex, shared.viewport).layers.flatMap((layer) =>
+          layer.opacity > 0 ? layer.elements.map((element) => element.box) : [],
+        )
+      : [];
+    const context = {
+      subtitleBands,
+      ...options.size,
+      clipId: options.clipId,
+      fps: work.fps,
+      theme: work.visualTheme,
+      frameIndex,
+      localFrame,
+      totalFrames: options.totalFrames,
+      progress: options.totalFrames === 1 ? 1 : localFrame / (options.totalFrames - 1),
+    };
+    let result = evaluateHtmlCustomScene(options.source, context);
+    const needMeasure = Boolean(result.probe && (inspector.measureHtml || result.probe.required));
+    const measured =
+      needMeasure && result.probe
+        ? ((await inspector.measureHtml?.(
+            options.source,
+            shared.viewport,
+            result.probe,
+            request,
+          )) ?? null)
+        : null;
+    if (needMeasure) result = evaluateHtmlCustomScene(options.source, context, measured);
+    if (measured) {
+      observeSampleLayout(shared.stats, measured, {
+        localFrame,
+        fps: work.fps,
+        viewport: shared.viewport,
+        hasOutOfBounds: result.diagnostics.some((d) => d.code === 'outside_safe_area'),
+        hasScrolls: Boolean(result.probe?.scrolls.length),
+        diagnostics: shared.diagnostics,
+      });
+    }
+    for (const item of result.diagnostics) shared.diagnostics.set(item.code + item.message, item);
+    return result.diagnostics.some((item) => item.code === 'hidden_opacity');
+  } catch (error) {
+    throw new Error(
+      `界面复刻第 ${frameIndex} 帧试跑失败：${error instanceof Error ? error.message : String(error)}`,
+      { cause: error },
+    );
+  }
+}
+
 async function evaluateHtmlSampleFrames(
   ctx: ToolContext,
-  options: {
-    source: string;
-    clipId: string;
-    size: HtmlSampleSize;
-    startFrame: number;
-    totalFrames: number;
-    clicks: readonly HtmlSceneClick[];
-    captions: PreparedWorkScenes | undefined;
-  },
+  options: HtmlSampleRunOptions,
 ): Promise<HtmlSceneDiagnostic[]> {
-  const { work, inspector, request } = ctx;
-  const { source, clipId, size, startFrame, totalFrames, clicks } = options;
-  const portrait = work.aspectRatio === '9:16';
-  const viewport = {
-    aspectRatio: work.aspectRatio,
-    widthPx: portrait ? 1080 : 1920,
-    heightPx: portrait ? 1920 : 1080,
+  const portrait = ctx.work.aspectRatio === '9:16';
+  const shared = {
+    viewport: {
+      aspectRatio: ctx.work.aspectRatio,
+      widthPx: portrait ? 1080 : 1920,
+      heightPx: portrait ? 1920 : 1080,
+    },
+    diagnostics: new Map<string, HtmlSceneDiagnostic>(),
+    stats: {
+      openingMeasured: false,
+      openingVisibleCount: 0,
+      laterMaxVisibleCount: 0,
+      edgeReported: false,
+    },
   };
-  const diagnostics = new Map<string, HtmlSceneDiagnostic>();
-  const samples = sampleFrames(totalFrames, work.fps, clicks);
   let alwaysTransparent = true;
-  for (const localFrame of samples) {
-    const frameIndex = startFrame + localFrame;
-    try {
-      const subtitleBands = options.captions
-        ? evalFrame(options.captions, frameIndex, viewport).layers.flatMap((layer) =>
-            layer.opacity > 0 ? layer.elements.map((element) => element.box) : [],
-          )
-        : [];
-      const context = {
-        subtitleBands,
-        ...size,
-        clipId,
-        fps: work.fps,
-        theme: work.visualTheme,
-        frameIndex,
-        localFrame,
-        totalFrames,
-        progress: totalFrames === 1 ? 1 : localFrame / (totalFrames - 1),
-      };
-      let result = evaluateHtmlCustomScene(source, context);
-      if (result.probe && (inspector.measureHtml || result.probe.required)) {
-        const layout =
-          (await inspector.measureHtml?.(source, viewport, result.probe, request)) ?? null;
-        result = evaluateHtmlCustomScene(source, context, layout);
-      }
-      // 净化器逐帧运行，只有所有采样均含零透明度声明才在提案里提示，避免把入场淡入当成错误。
-      alwaysTransparent &&= result.diagnostics.some((item) => item.code === 'hidden_opacity');
-      for (const item of result.diagnostics) diagnostics.set(item.code + item.message, item);
-    } catch (error) {
-      throw new Error(
-        `界面复刻第 ${frameIndex} 帧试跑失败：${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
+  for (const localFrame of sampleFrames(options.totalFrames, ctx.work.fps, options.clicks)) {
+    // 必须逐帧试跑完整采样集，绝不能因 &&= 短路跳过后续帧（否则漏检后续帧抛错或诊断）。
+    const hasHiddenOpacity = await evaluateSingleHtmlSample(ctx, options, localFrame, shared);
+    // 净化器逐帧运行，只有所有采样均含零透明度声明才在提案里提示，避免把入场淡入当成错误。
+    alwaysTransparent &&= hasHiddenOpacity;
+  }
+  const { stats, diagnostics } = shared;
+  if (
+    options.totalFrames > 1 &&
+    stats.openingMeasured &&
+    stats.openingVisibleCount === 0 &&
+    stats.laterMaxVisibleCount >= 2
+  ) {
+    diagnostics.set('empty_opening', {
+      code: 'empty_opening',
+      message: '片段 0 秒尚未出现可见文字主体，建议开场即呈现标题或卡片骨架，避免首帧空屏等待',
+    });
   }
   return [...diagnostics.values()].filter(
     (item) => item.code !== 'hidden_opacity' || alwaysTransparent,

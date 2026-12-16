@@ -6,6 +6,7 @@ import {
   type VideoToolName,
 } from '@linetest/contracts';
 import { z } from 'zod';
+import { buildQualityNote, buildTimingNote } from '../tool-notes.js';
 import {
   buildCompactMcpToolResult,
   formatToolInputError,
@@ -16,7 +17,7 @@ import {
 } from '../compact-tools.js';
 
 describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
-  it('压缩后的 MCP tools/list 输入 Schema 总字符数较原始契约下降至少 75%', () => {
+  it('统一后的完整嵌套 MCP tools/list 输入 Schema 仍较原始 Zod 契约下降至少 65%', () => {
     let rawChars = 0;
     let compactChars = 0;
     for (const rawName of Object.keys(VideoToolSchemas)) {
@@ -25,7 +26,7 @@ describe('MCP 工具 Schema 瘦身与紧凑回执', () => {
       compactChars += JSON.stringify(mcpInputSchemaFor(name)).length;
     }
     expect(rawChars).toBeGreaterThan(90_000);
-    expect(compactChars).toBeLessThan(rawChars * 0.25);
+    expect(compactChars).toBeLessThan(rawChars * 0.35);
   });
 
   it('修改卡提案返回仅向模型回传极简回执，不回显全量 commands 与逐词数组', () => {
@@ -373,4 +374,52 @@ it('批量配音忽略模型误填的空 text/takeLabel，preview(frames) 误传
   expect(() =>
     parseVideoToolInput('preview', { mode: 'frames', frameIndices: [0, 30], clipId: 'clip-1' }),
   ).toThrow(/storyboard/u);
+});
+
+it('外部 ACP 共享层自动吸附 BGM ≤ 0.2s 微重叠，误建空 custom_scene 时指引 propose_custom_scene', () => {
+  const aligned = parseVideoToolInput('propose_auto_edit', {
+    kind: 'audio_package',
+    summary: '分段配乐',
+    bgmSegments: [
+      { presetId: 'editorial_groove', startTick: 0, endTick: 606_000 },
+      { presetId: 'minimal_focus', startTick: 600_000, endTick: 1_200_000 },
+    ],
+  });
+  expect(aligned).toMatchObject({
+    bgmSegments: [
+      { presetId: 'editorial_groove', startTick: 0, endTick: 600_000 },
+      { presetId: 'minimal_focus', startTick: 600_000, endTick: 1_200_000 },
+    ],
+  });
+  expect(() =>
+    parseVideoToolInput('propose_timeline_edit', {
+      summary: '占位',
+      commands: [
+        {
+          type: 'add_clip',
+          trackId: 'main',
+          clip: {
+            id: 'm1',
+            title: '第一幕',
+            range: { startTick: 0, endTick: 60_000 },
+            activeTakeId: 'a',
+            takes: [{ id: 'a', label: '初稿', payload: { kind: 'custom_scene', path: '' } }],
+          },
+        },
+      ],
+    }),
+  ).toThrow(/propose_custom_scene/u);
+  expect(
+    buildTimingNote({
+      clipId: 'vo-1',
+      durationTicks: 120_000,
+      workDurationTicks: 600_000,
+      words: [{ id: 'w1', text: '测试四字', startTick: 0, endTick: 120_000 }],
+    }),
+  ).toContain('vo-1 2.00s（4字，2.0字/秒）；全片当前 10.000 秒。');
+  const note = buildQualityNote({
+    diagnostics: [{ code: 'text_occluded' }, { code: 'empty_opening' }],
+  });
+  expect(note).toContain('需修复问题：text_occluded');
+  expect(note).toContain('可选建议（无需强制修改）：empty_opening');
 });

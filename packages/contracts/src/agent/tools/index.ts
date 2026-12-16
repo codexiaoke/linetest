@@ -137,7 +137,7 @@ export const VideoToolSchemas = {
   },
   propose_timeline_edit: {
     description:
-      '时间轴修改卡：片段增删移裁拆、轨道、候选、挂靠、位置、特效、转场、主题、混音、读音词典。',
+      '时间轴修改卡：片段增删移裁拆、轨道、候选、挂靠、位置、特效、转场、主题、混音、读音词典（新建自定义画面直接用 propose_custom_scene，勿先建空占位）。',
     input: TimelineEditInputSchema.safeExtend(proposalOptions),
     output: proposedCard.extend({
       originalAudioWarnings,

@@ -8,6 +8,8 @@ export interface HtmlSceneDiagnostic {
     | 'text_truncated'
     | 'text_overflow'
     | 'text_occluded'
+    | 'empty_opening'
+    | 'edge_crowded'
     | 'outside_safe_area'
     | 'overlap';
   readonly message: string;

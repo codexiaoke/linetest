@@ -1,50 +1,24 @@
-import { AutoEditBranches, TICKS_PER_SECOND, type VideoToolName } from '@linetest/contracts';
-import { z } from 'zod';
+import type { AgentPermissionMode, VideoToolName } from '@linetest/contracts';
 import { parseVideoToolInput } from '../../../acp-bridge/compact-tools.js';
+import { alignMusicOverlap } from '../../../acp-bridge/tool-schema.js';
+import type { SessionLog } from '../../domains/work/index.js';
 import type { DirectorWorkPort } from './director-runtime.js';
 
-const segment = AutoEditBranches.audio_package.input.shape.bgmSegments.unwrap().element;
-const music = z.looseObject({
-  kind: z.literal('audio_package'),
-  bgmSegments: z.array(segment).min(2).max(16),
-});
-
-/** 仅缩短前段的尾部。包含、同起点、大幅交叠和无效区间仍交给正式契约拒绝。 */
-function alignMusic(args: unknown) {
-  const parsed = music.safeParse(args);
-  if (!parsed.success) return;
-  const sorted = parsed.data.bgmSegments.toSorted((a, b) => a.startTick - b.startTick);
-  const adjustments: string[] = [];
-  for (const [i, part] of sorted.entries()) {
-    const previous = sorted[i - 1];
-    if (!previous || previous.endTick <= part.startTick) continue;
-    if (
-      previous.startTick === part.startTick ||
-      previous.endTick >= part.endTick ||
-      previous.endTick - part.startTick > TICKS_PER_SECOND / 5
-    )
-      return;
-    adjustments.push(`${previous.endTick} → ${part.startTick}`);
-    previous.endTick = part.startTick;
-  }
-  if (adjustments.length)
-    return { args: parsed.data, note: '已对齐底乐接缝，前段 endTick ' + adjustments.join('、') };
+interface AutoCardLookup {
+  readonly permissionMode: AgentPermissionMode;
+  readonly log: Pick<SessionLog, 'findConversationCard'>;
+  readonly conversationId: string;
 }
 
 /** 只认发起会话自动接受的卡。后台会话不借用前台日志解析短 ID。 */
-function autoAcceptedCard(work: DirectorWorkPort, conversationId: string, ref: string) {
-  if (work.getPermissionMode() === 'approval_required') return;
-  const card = work.log.findConversationCard(conversationId, ref);
+function autoAcceptedCard(lookup: AutoCardLookup, ref: string) {
+  if (lookup.permissionMode === 'approval_required') return;
+  const card = lookup.log.findConversationCard(lookup.conversationId, ref);
   return card?.status === 'accepted' && card.autoAccepted ? card : undefined;
 }
 
-function autoAcceptedScene(
-  work: DirectorWorkPort,
-  conversationId: string,
-  ref: string,
-  clipId: string,
-) {
-  return autoAcceptedCard(work, conversationId, ref)?.commands.some((cmd) => {
+function autoAcceptedScene(lookup: AutoCardLookup, ref: string, clipId: string) {
+  return autoAcceptedCard(lookup, ref)?.commands.some((cmd) => {
     if (cmd.type === 'add_take')
       return cmd.clipId === clipId && cmd.take.payload.kind === 'custom_scene';
     return (
@@ -55,20 +29,23 @@ function autoAcceptedScene(
   });
 }
 
-/** 仅为内置导演纠正可判定的冗余参数。修正后的请求仍经宿主校验、制卡、定稿锁及审阅。 */
-export function directorInput(
+/**
+ * 供内置导演与外部 ACP 通道共用的冗余参数纠偏：
+ * 自动接受模式下，模型误把已自动接受的卡 ID 传给 preview 或 propose_custom_scene.supersedesCardId 时静默忽略。
+ * 修正后的请求仍经宿主校验、制卡、定稿锁及审阅。
+ */
+export function normalizeDirectorToolInput(
   name: VideoToolName,
   args: unknown,
-  work: DirectorWorkPort,
-  conversationId: string,
+  lookup: AutoCardLookup,
 ) {
-  const musicEdit = name === 'propose_auto_edit' ? alignMusic(args) : undefined;
+  const musicEdit = name === 'propose_auto_edit' ? alignMusicOverlap(args) : undefined;
   const input = parseVideoToolInput(name, musicEdit?.args ?? args);
   if (
     name === 'preview' &&
     'cardId' in input &&
     input.cardId &&
-    autoAcceptedCard(work, conversationId, input.cardId)
+    autoAcceptedCard(lookup, input.cardId)
   ) {
     delete input.cardId;
     return { input, note: '该卡已自动接受，预览取自当前正式时间轴。' };
@@ -78,10 +55,24 @@ export function directorInput(
     'code' in input &&
     input.clipId &&
     input.supersedesCardId &&
-    autoAcceptedScene(work, conversationId, input.supersedesCardId, input.clipId)
+    autoAcceptedScene(lookup, input.supersedesCardId, input.clipId)
   ) {
     delete input.supersedesCardId;
     return { input, note: '旧卡已自动接受，已省略 supersedesCardId，按原片段的新候选提卡。' };
   }
   return { input, note: musicEdit?.note };
+}
+
+/** 内置导演薄封装，复用与外部 ACP 完全一致的纠偏逻辑。 */
+export function directorInput(
+  name: VideoToolName,
+  args: unknown,
+  work: DirectorWorkPort,
+  conversationId: string,
+) {
+  return normalizeDirectorToolInput(name, args, {
+    permissionMode: work.getPermissionMode(),
+    log: work.log,
+    conversationId,
+  });
 }

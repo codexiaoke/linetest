@@ -123,12 +123,17 @@ async function runNarrationSynthesis(
     );
     return SingleNarration.output.parse({ ...result, clipId: singleId });
   }
+  const firstClipId = p.clipIds?.length === 1 ? p.clipIds[0] : undefined;
+  const batchTexts =
+    p.textsByClip ?? (firstClipId && p.text !== undefined ? { [firstClipId]: p.text } : undefined);
   return BatchNarration.output.parse(
     await batchSynthesizeNarrationDraft(
       editor,
       {
         ...synthOptions,
         clipIds: p.clipIds,
+        ...(batchTexts && { textsByClip: batchTexts }),
+        ...(p.takeLabel !== undefined && { takeLabel: p.takeLabel }),
         ...(p.syncVisualTrack !== undefined && { syncVisualTrack: p.syncVisualTrack }),
         onProgress: progress,
         onHeartbeat: heartbeat,
@@ -141,10 +146,12 @@ async function runNarrationSynthesis(
 /** 单句或批量配音：在任务队列中合成并生成非破坏性候选修改卡。 */
 export async function synthesizeNarrationTool(ctx: ToolContext, p: SynthesizeNarrationInput) {
   const { queue, services } = ctx;
-  // 省略 clipIds 时批量补配，多个 ID 时批量指定配音。显式传 syncVisualTrack（含 false）也走批量。
-  // 只有恰好一个 ID 且省略同步选项时走单句，支持 text、takeLabel 和锁定卡。批量契约拒绝这两个单句字段。
+  // 省略 clipIds 时批量补配，多个 ID 或 textsByClip 或显式 syncVisualTrack（含 false）走批量；
+  // 仅一个 ID 且省略 syncVisualTrack 与 textsByClip 时走单句。
   const singleId =
-    p.clipIds?.length === 1 && p.syncVisualTrack === undefined ? p.clipIds[0] : undefined;
+    p.clipIds?.length === 1 && p.syncVisualTrack === undefined && p.textsByClip === undefined
+      ? p.clipIds[0]
+      : undefined;
   const sentenceTimeoutMs =
     services.narrationSentenceTimeoutMs ?? BATCH_NARRATION_SENTENCE_TIMEOUT_MS;
   // 队列无进展看门狗略宽于单句超时，确保单句卡死时由单句超时先触发并保留已完成句子的修改卡。

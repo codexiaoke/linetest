@@ -394,3 +394,49 @@ it.each(['16:9', '9:16'] as const)(
     expect((await propose({ code })).diagnostics).toBeUndefined();
   },
 );
+
+it('提案试跑检出首帧空屏与顶边贴边建议，不影响正常留白画面', async () => {
+  const work = coreDomain.create('首帧与边距', '16:9');
+  let callIndex = 0;
+  const { propose } = fixture(work, {
+    ...unavailableFrames,
+    async measureHtml() {
+      callIndex++;
+      if (callIndex === 1) return { nodes: [], overflow: [], textBoxes: [] };
+      return {
+        nodes: [],
+        overflow: [],
+        textBoxes: [
+          {
+            x: 120,
+            y: 6,
+            width: 200,
+            height: 28,
+            selector: 'div.kicker',
+            textIndex: 0,
+            ancestors: [],
+            clips: [],
+          },
+          {
+            x: 120,
+            y: 220,
+            width: 300,
+            height: 40,
+            selector: 'h1',
+            textIndex: 1,
+            ancestors: [],
+            clips: [],
+          },
+        ],
+      };
+    },
+  });
+  const code = `export default ({timeSec}) => timeSec === 0 ? '<div></div>' : '<div class="kicker">眉标</div><h1>正文标题</h1>'`;
+  const result = await propose({ code });
+  expect(result.diagnostics).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ code: 'empty_opening' }),
+      expect.objectContaining({ code: 'edge_crowded' }),
+    ]),
+  );
+});

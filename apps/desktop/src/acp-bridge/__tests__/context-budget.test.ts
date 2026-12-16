@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import { mcpInputSchemaFor } from '../compact-tools.js';
 import { builtInDirectorSkills } from '../../main/agent/session/skills-loader.js';
 
-it('18 个核心工具实际注册的名称、说明和 JSON Schema 总计不超过 15000 字符', () => {
+it('18 个核心工具与内置导演共用完整嵌套 JSON Schema，保留关键枚举并控制在合理上限内', () => {
   const tools = Object.entries(VideoToolSchemas).map(([name, { description }]) => ({
     name,
     description,
@@ -14,12 +14,17 @@ it('18 个核心工具实际注册的名称、说明和 JSON Schema 总计不超
   expect(mcpInputSchemaFor('inspect_asset').properties?.frameAtSec).toMatchObject({
     description: VideoToolSchemas.inspect_asset.input.shape.frameAtSec.description,
   });
+  const autoEditText = JSON.stringify(mcpInputSchemaFor('propose_auto_edit'));
+  expect(autoEditText).toContain('"sfxId"');
+  expect(autoEditText).toContain('"paper_flip"');
+  expect(autoEditText).toContain('"startTick"');
+  expect(JSON.stringify(mcpInputSchemaFor('read_skill'))).toContain('"file"');
   const sizes = tools.map(({ name, description, inputSchema }) => ({
     name,
     chars: name.length + description.length + JSON.stringify(inputSchema).length,
   }));
   const total = sizes.reduce((sum, t) => sum + t.chars, 0);
-  expect(total).toBeLessThanOrEqual(15000);
+  expect(total).toBeLessThanOrEqual(55_000);
   const skills = builtInDirectorSkills();
   console.info(
     JSON.stringify({

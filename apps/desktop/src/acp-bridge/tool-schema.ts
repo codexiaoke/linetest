@@ -1,137 +1,119 @@
 import type { Tool } from '@modelcontextprotocol/server';
-import { VideoToolSchemas, type VideoToolInput, type VideoToolName } from '@linetest/contracts';
+import {
+  AutoEditBranches,
+  TICKS_PER_SECOND,
+  VideoToolSchemas,
+  type VideoToolInput,
+  type VideoToolName,
+} from '@linetest/contracts';
 import { z } from 'zod';
+import { richDirectorParameters } from './rich-schema.js';
 
-type JsonSchema = z.core.JSONSchema.BaseSchema;
+const musicSegment = AutoEditBranches.audio_package.input.shape.bgmSegments.unwrap().element;
+const musicSegmentsInput = z.looseObject({
+  kind: z.literal('audio_package'),
+  bgmSegments: z.array(musicSegment).min(2).max(16),
+});
 
-function resolveSchemaProperty(root: JsonSchema, value: JsonSchema): JsonSchema | undefined {
-  if (!value.$ref) return value;
-  const resolved = root.$defs?.[value.$ref.split('/').at(-1) ?? ''] ?? value;
-  return typeof resolved === 'object' ? resolved : undefined;
-}
-
-function buildShallowProperty(property: JsonSchema): JsonSchema {
-  if (property.type === 'array') {
-    const item = Array.isArray(property.items) ? undefined : property.items;
-    return {
-      type: 'array',
-      items: item && typeof item === 'object' && item.type ? { type: item.type } : {},
-    };
-  }
-  const next: JsonSchema = property.type ? { type: property.type } : {};
-  if (property.enum) next.enum = property.enum;
-  return next;
-}
-
-function mergeBranchProperty(
-  root: JsonSchema,
-  properties: Record<string, JsonSchema>,
-  key: string,
-  value: JsonSchema,
-) {
-  const property = resolveSchemaProperty(root, value);
-  if (!property) return;
-  if (property.const !== undefined) {
-    const previous = properties[key]?.enum ?? [];
-    properties[key] = { type: 'string', enum: [...previous, property.const] };
-  } else if (!properties[key]) {
-    properties[key] = buildShallowProperty(property);
-  }
-  const description = value.description ?? property.description;
-  if (description) properties[key].description ??= description;
-}
-
-function branchConstTag(branch: JsonSchema): string | undefined {
-  const tag = Object.values(branch.properties ?? {}).find(
-    (v) => typeof v === 'object' && typeof v.const === 'string',
-  );
-  return tag && typeof tag === 'object' && typeof tag.const === 'string' ? tag.const : undefined;
-}
-
-function mergeBranchSchema(
-  root: JsonSchema,
-  branch: JsonSchema,
-  properties: Record<string, JsonSchema>,
-  usage: Map<string, string[]>,
-) {
-  const tag = branchConstTag(branch);
-  for (const [key, value] of Object.entries(branch.properties ?? {})) {
-    if (tag) usage.set(key, [...(usage.get(key) ?? []), tag]);
-    if (typeof value === 'object') mergeBranchProperty(root, properties, key, value);
-  }
-}
-
-function applyBranchUsageDescriptions(
-  properties: Record<string, JsonSchema>,
-  usage: Map<string, string[]>,
-  branchCount: number,
-) {
-  for (const [key, tags] of usage) {
-    const description = tags.join('/');
-    if (properties[key] && tags.length < branchCount && description.length <= 30) {
-      properties[key].description ??= description;
+/** 仅缩短前段的尾部（≤ 0.2s 接缝微重叠）。包含、同起点、大幅交叠和无效区间仍交给正式契约拒绝。 */
+export function alignMusicOverlap(args: unknown): { args: unknown; note: string } | undefined {
+  const parsed = musicSegmentsInput.safeParse(args);
+  if (!parsed.success) return undefined;
+  const sorted = parsed.data.bgmSegments.toSorted((a, b) => a.startTick - b.startTick);
+  const adjustments: string[] = [];
+  for (const [i, part] of sorted.entries()) {
+    const previous = sorted[i - 1];
+    if (!previous || previous.endTick <= part.startTick) continue;
+    if (
+      previous.startTick === part.startTick ||
+      previous.endTick >= part.endTick ||
+      previous.endTick - part.startTick > TICKS_PER_SECOND / 5
+    ) {
+      return undefined;
     }
+    adjustments.push(`${previous.endTick} → ${part.startTick}`);
+    previous.endTick = part.startTick;
   }
+  if (!adjustments.length) return undefined;
+  return { args: parsed.data, note: '已对齐底乐接缝，前段 endTick ' + adjustments.join('、') };
 }
 
-/** tools/list 仅展示参数名和浅层类型。完整对象和分支约束由同一权威契约验证。 */
+/**
+ * 与内置导演共用完整嵌套 JSON Schema：保留子对象字段名、必填项、枚举值（含 sfxId 17 项等）及分支说明，
+ * 避免外部 ACP 客户端因浅层裁剪盲猜字段而反复触发参数校验失败。
+ */
 export function mcpInputSchemaFor(name: VideoToolName): Tool['inputSchema'] {
-  const schema = z.toJSONSchema(VideoToolSchemas[name].input, { io: 'input' });
-  const branches = schema.oneOf ?? schema.anyOf ?? [schema];
-  const properties: Record<string, JsonSchema> = {};
-  const required = new Set(branches[0]?.required ?? []);
-  const usage = new Map<string, string[]>();
-  for (const branch of branches) {
-    for (const field of required) if (!branch.required?.includes(field)) required.delete(field);
-    mergeBranchSchema(schema, branch, properties, usage);
+  return richDirectorParameters(VideoToolSchemas[name].input) as Tool['inputSchema'];
+}
+
+function hasUnrecognizedKey(issue: z.ZodIssue, key: string): boolean {
+  return (
+    issue.code === 'unrecognized_keys' &&
+    'keys' in issue &&
+    Array.isArray(issue.keys) &&
+    issue.keys.includes(key)
+  );
+}
+
+function formatSchemaIssue(name: VideoToolName, issue: z.ZodIssue): string {
+  const path = issue.path.join('.');
+  if (issue.code === 'invalid_union' && 'options' in issue && Array.isArray(issue.options)) {
+    return path + ' 请从以下值中选择：' + issue.options.join('、');
   }
-  applyBranchUsageDescriptions(properties, usage, branches.length);
-  return {
-    type: 'object',
-    properties: z.record(z.string(), z.json()).parse(properties),
-    ...(required.size ? { required: [...required] } : {}),
-    additionalProperties: false,
-  };
+  if (name === 'preview' && hasUnrecognizedKey(issue, 'clipId')) {
+    return (
+      issue.message +
+      '（frames 模式只按全局 frameIndices 抽帧，不接受 clipId；按片段查看请改用 mode: "storyboard"）'
+    );
+  }
+  if (
+    name === 'propose_timeline_edit' &&
+    (path.endsWith('payload.path') || hasUnrecognizedKey(issue, 'scenePath'))
+  ) {
+    return (
+      (path ? path + '：' : '') +
+      issue.message +
+      '（新建自定义画面请直接调用 propose_custom_scene 传 trackId/startTick/durationTicks，不要先用 propose_timeline_edit 建空 custom_scene 占位片段）'
+    );
+  }
+  return path ? path + '：' + issue.message : issue.message;
 }
 
 /** 提供字段位置及中文纠错说明；错分支和未识别字段同样经此入口返回。 */
 export function formatToolInputError(name: VideoToolName, error: z.ZodError): string {
   const details = error.issues
     .slice(0, 6)
-    .map((issue) => {
-      const path = issue.path.join('.');
-      if (issue.code === 'invalid_union' && 'options' in issue && Array.isArray(issue.options))
-        return path + ' 请从以下值中选择：' + issue.options.join('、');
-      if (
-        name === 'preview' &&
-        issue.code === 'unrecognized_keys' &&
-        'keys' in issue &&
-        Array.isArray(issue.keys) &&
-        issue.keys.includes('clipId')
-      ) {
-        return (
-          issue.message +
-          '（frames 模式只按全局 frameIndices 抽帧，不接受 clipId；按片段查看请改用 mode: "storyboard"）'
-        );
-      }
-      return path ? path + '：' + issue.message : issue.message;
-    })
+    .map((issue) => formatSchemaIssue(name, issue))
     .join('；');
   return '工具 ' + name + ' 参数校验失败：' + details;
 }
 
-/** 清理模型在扁平参数中顺手填入的空字符串占位，避免无害空值打断批量配音。 */
-function normalizeVideoToolInput(name: VideoToolName, input: unknown): unknown {
-  if (name !== 'propose_narration' || !input || typeof input !== 'object' || Array.isArray(input)) {
-    return input;
-  }
+function isEmptyRecord(value: unknown): boolean {
+  return (
+    Boolean(value) &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    Object.keys(value as Record<string, unknown>).length === 0
+  );
+}
+
+function cleanNarrationSynthesisInput(input: unknown): unknown {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
   const record = input as Record<string, unknown>;
   if (record.mode !== 'synthesize') return input;
   const cleaned = { ...record };
   for (const key of ['text', 'takeLabel', 'voice'] as const) {
     if (typeof cleaned[key] === 'string' && cleaned[key].trim() === '') delete cleaned[key];
   }
+  if (isEmptyRecord(cleaned.textsByClip)) delete cleaned.textsByClip;
   return cleaned;
+}
+
+/** 清理无害空占位并对齐底乐 ≤ 0.2s 微接缝，内置导演与外部 ACP 桥共享同一容错边界。 */
+function normalizeVideoToolInput(name: VideoToolName, input: unknown): unknown {
+  if (name === 'propose_auto_edit') return alignMusicOverlap(input)?.args ?? input;
+  if (name === 'propose_narration') return cleanNarrationSynthesisInput(input);
+  return input;
 }
 
 /** 桥接端和宿主分别校验完整输入契约，并给出相同的中文纠错说明。 */

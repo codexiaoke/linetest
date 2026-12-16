@@ -113,7 +113,8 @@ const app = agent()
     const chars = coreTools.reduce(
       (sum, t) => sum + t.name.length + t.description.length + JSON.stringify(t.inputSchema).length, 0,
     );
-    if (coreTools.length !== coreNames.length || chars > 15000) throw Error('核心工具清单超出预算：' + chars);
+    // 外部 ACP 与内置导演共用完整嵌套 JSON Schema，保留子对象字段与枚举值，预算上限同步至 55k 字符。
+    if (coreTools.length !== coreNames.length || chars > 55000) throw Error('核心工具清单超出预算：' + chars);
     const old = await request('tools/call', { name: 'inspect_frames', arguments: {} }).catch(String);
     if (!String(old).includes('未知工具')) throw Error('旧工具名未返回未知工具');
     const invalid = await request('tools/call', {

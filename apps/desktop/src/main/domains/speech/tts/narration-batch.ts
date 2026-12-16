@@ -22,6 +22,7 @@ import {
 import {
   buildBatchResponse,
   formatZeroCompletedBatchError,
+  selectBatchTargets,
   type BatchNarrationFailure,
   type VisualSyncOutcome,
 } from './narration-batch-report.js';
@@ -32,19 +33,16 @@ import {
   sameNarrationPlan,
 } from './reuse/narration.js';
 import { applyNarration, assertNarrationAnchorsPreserved } from './narration-drafts-domain.js';
-import {
-  narrationCommands,
-  narrationTarget,
-  narrationTargets,
-  retimeNarration,
-} from './narration-retime.js';
-import { prepareReadingText, redactSecretText } from './speech-gateway.js';
+import { narrationCommands, narrationTarget, retimeNarration } from './narration-retime.js';
+import { redactSecretText } from './speech-gateway.js';
 
 export type { BatchNarrationFailure };
 
 export type BatchNarrationOptions<TBase extends ProposalBasePort = ProposalBasePort> =
   GenerateNarrationOptions & {
     clipIds?: string[] | undefined;
+    textsByClip?: Readonly<Record<string, string>> | undefined;
+    takeLabel?: string | undefined;
     summary?: string | undefined;
     syncVisualTrack?: boolean;
     /** 每完成一个片段时回传 0..1 进度，用于更新队列进度并重置看门狗。 */
@@ -55,40 +53,6 @@ export type BatchNarrationOptions<TBase extends ProposalBasePort = ProposalBaseP
     supersedesCardId?: string | undefined;
     base?: TBase | undefined;
   };
-
-function selectBatchTargets(
-  domain: WorkDomainPort,
-  work: WorkDocument,
-  clipIds: readonly string[] | undefined,
-) {
-  const locked = (clip: Clip) => clip.locks.locked || clip.locks.elementIds.length > 0;
-  const hasText = (payload: NarrationPayload) => Boolean(prepareReadingText(payload.text).trim());
-  let targets;
-  if (clipIds) {
-    targets = [...new Set(clipIds)].map((id) => {
-      const target = narrationTarget(work, id);
-      if (locked(target.clip)) throw new Error('旁白已定稿，无法重新配音：' + id);
-      if (!hasText(target.payload)) throw new Error('旁白正文为空：' + id);
-      return target;
-    });
-  } else {
-    targets = narrationTargets(work).filter(
-      ({ clip, payload }) => !locked(clip) && hasText(payload),
-    );
-    // 默认先补齐尚无音频的旁白；全都有录音时才对未定稿的有正文旁白统一重配。
-    const unvoiced = targets.filter(({ payload }) => !payload.assetId);
-    if (unvoiced.length) targets = unvoiced;
-  }
-  if (!targets.length) throw new Error('找不到可配音的未定稿旁白');
-  const starts = new Map(
-    domain.resolve(work).clips.map(({ clipId, range }) => [clipId, range.startTick]),
-  );
-  return targets.sort(
-    (a, b) =>
-      (starts.get(a.clip.id) ?? a.clip.range.startTick) -
-      (starts.get(b.clip.id) ?? b.clip.range.startTick),
-  );
-}
 
 function applyBatchVisualSync(input: {
   domain: WorkDomainPort;
@@ -143,11 +107,12 @@ function applySynthesizedClipToBatch<TBase extends ProposalBasePort>(
     clip: Clip;
     take: Take;
     payload: NarrationPayload;
+    takeLabel?: string | undefined;
     options: GenerateNarrationOptions;
     assembled: Awaited<ReturnType<typeof assembleNarration>>;
   },
 ): void {
-  const { editor, clip, take, payload, options, assembled } = input;
+  const { editor, clip, take, payload, takeLabel, options, assembled } = input;
   const { bytes, durationTicks, words } = assembled;
   const digest = sha256(bytes);
   const replacementPayload: NarrationPayload = {
@@ -159,7 +124,7 @@ function applySynthesizedClipToBatch<TBase extends ProposalBasePort>(
   const replacement: Take = {
     ...take,
     id: randomUUID(),
-    label: '配音候选',
+    label: takeLabel?.trim() || '配音候选',
     // 规划只使用新词表和时长，整批校验成功后才写入待审文件。
     payload: replacementPayload,
   };
@@ -190,7 +155,7 @@ function applySynthesizedClipToBatch<TBase extends ProposalBasePort>(
   state.durations.set(clip.id, durationTicks);
 }
 
-async function synthesizeBatchTargets<TBase extends ProposalBasePort>(input: {
+interface SynthesizeBatchInput<TBase extends ProposalBasePort> {
   editor: WorkEditorProposalPort<TBase>;
   base: TBase;
   targets: ReturnType<typeof selectBatchTargets>;
@@ -198,8 +163,57 @@ async function synthesizeBatchTargets<TBase extends ProposalBasePort>(input: {
   batchInput: BatchNarrationOptions<TBase>;
   recordings: ReadonlyMap<string, Awaited<ReturnType<typeof assembleNarration>>>;
   injected?: NarrationSynthesizer | undefined;
-}) {
-  const { editor, base, targets, options, batchInput, injected } = input;
+}
+
+async function synthesizeSingleBatchClip<TBase extends ProposalBasePort>(
+  input: SynthesizeBatchInput<TBase>,
+  state: BatchSynthesisState,
+  clipId: string,
+): Promise<BatchNarrationFailure | undefined> {
+  const { editor, base, options, batchInput, recordings, injected } = input;
+  const { clip, take, payload } = narrationTarget(state.draft, clipId);
+  const nextText = batchInput.textsByClip?.[clip.id] ?? payload.text;
+  const nextPayload = nextText === payload.text ? payload : { ...payload, text: nextText };
+  let assembled: Awaited<ReturnType<typeof assembleNarration>>;
+  try {
+    assembled =
+      recordings.get(clip.id) ??
+      (await assembleNarration({
+        directory: editor.repo.directory,
+        displayText: nextText,
+        original: nextPayload,
+        options: {
+          ...options,
+          freshTake: Boolean(batchInput.takeLabel),
+          onSentenceComplete: () => batchInput.onHeartbeat?.(),
+        },
+        injected,
+      }));
+  } catch (error) {
+    // 主动取消或宿主关闭时中止整批操作，不产出半成品修改卡。
+    if (batchInput.signal?.aborted) throw batchInput.signal.reason ?? error;
+    const rawReason = error instanceof Error && error.message ? error.message : '语音合成失败';
+    return { clipId: clip.id, reason: redactSecretText(rawReason, batchInput.profile) };
+  }
+  batchInput.signal?.throwIfAborted();
+  if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
+  if (editor.repo.work !== base.accepted) throw new Error('配音期间作品已修改，请重试');
+  applySynthesizedClipToBatch(state, {
+    editor,
+    clip,
+    take,
+    payload: nextPayload,
+    takeLabel: batchInput.takeLabel,
+    options,
+    assembled,
+  });
+  return undefined;
+}
+
+async function synthesizeBatchTargets<TBase extends ProposalBasePort>(
+  input: SynthesizeBatchInput<TBase>,
+) {
+  const { base, targets, batchInput } = input;
   const state: BatchSynthesisState = {
     draft: base.work,
     audioDrafts: new Map(),
@@ -209,37 +223,15 @@ async function synthesizeBatchTargets<TBase extends ProposalBasePort>(input: {
   };
   const failedClips: BatchNarrationFailure[] = [];
   let stoppedAtIndex = -1;
-
   for (const [index, entry] of targets.entries()) {
     batchInput.signal?.throwIfAborted();
     base.assertCanGenerate();
-    const { clip, take, payload } = narrationTarget(state.draft, entry.clip.id);
-    let assembled: Awaited<ReturnType<typeof assembleNarration>>;
-    try {
-      assembled =
-        input.recordings.get(clip.id) ??
-        (await assembleNarration({
-          directory: editor.repo.directory,
-          displayText: payload.text,
-          original: payload,
-          options: { ...options, onSentenceComplete: () => batchInput.onHeartbeat?.() },
-          injected,
-        }));
-    } catch (error) {
-      // 主动取消或宿主关闭时中止整批操作，不产出半成品修改卡。
-      if (batchInput.signal?.aborted) throw batchInput.signal.reason ?? error;
-      const rawReason = error instanceof Error && error.message ? error.message : '语音合成失败';
-      failedClips.push({
-        clipId: clip.id,
-        reason: redactSecretText(rawReason, batchInput.profile),
-      });
+    const failure = await synthesizeSingleBatchClip(input, state, entry.clip.id);
+    if (failure) {
+      failedClips.push(failure);
       stoppedAtIndex = index;
       break;
     }
-    batchInput.signal?.throwIfAborted();
-    if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
-    if (editor.repo.work !== base.accepted) throw new Error('配音期间作品已修改，请重试');
-    applySynthesizedClipToBatch(state, { editor, clip, take, payload, options, assembled });
     batchInput.onProgress?.(state.durations.size / targets.length);
   }
   const synthesizedClipIds = [...state.durations.keys()];
@@ -272,14 +264,14 @@ export async function batchSynthesizeNarrationDraft<
     retimeStrategy: input.retimeStrategy ?? 'ripple',
     pronunciationDict: input.pronunciationDict ?? work.pronunciationDict ?? [],
   };
-  const targets = selectBatchTargets(editor.domain, work, input.clipIds);
+  const targets = selectBatchTargets(editor.domain, work, input.clipIds, input.textsByClip);
   const generation = generationBaseline(input, work);
   base.assertCanGenerate();
   input.signal?.throwIfAborted();
   const found = findNarration({
     directory: editor.repo.directory,
     work,
-    review: input.supersedesCardId ? undefined : options.review,
+    review: input.takeLabel || input.supersedesCardId ? undefined : options.review,
     generation,
     targets,
     planId: base.plan?.id,

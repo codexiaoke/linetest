@@ -39,7 +39,7 @@ description: 自定义画面：用 HTML、Canvas 2D、Three.js 或 SVG 写高质
 - **真无限画布边界**：只有单个章节确实要表达“局部特写 ↔ 全局关联结构”（各节点空间共存、有真实连线、拉远见全貌）时才用大画布 `cameraSequence` 空间漫游；不要为了凑“一镜到底”把互不相关的多个章节强塞进一个片段里互相淡入淡出。
 - **纯帧确定性**：所有状态只由 `frameIndex`、`localFrame`、`progress`、`totalFrames`、`timeSec`、`fps` 和固定种子 `env.rand` / `ctx.motion.createRng` 推导，任意乱序抽帧结果严格一致。禁用外部 `import` / `require`、`Math.random`、`Date`、`performance`、定时器、`requestAnimationFrame`、CSS `transition` / `animation`、外链资源与 DOM 操作。
 - **图标与媒体**：需要矢量图标直接用内置 48 枚图标（SVG 用 `ctx.icon`，Canvas 2D 用 `ctx.drawIcon`，完整清单见 `ctx.icons`）；Canvas 2D / Three.js 加载作品素材用 `env.assets.loadImage` / `loadTexture` / `loadGltf`。
-- **安全区与抽帧核验**：四周留 8–10% 边距，底部留 18%（竖屏 ≥ 20%）字幕净空。提交前必须抽起点、动作峰值和终点帧看图确认无遮挡、无截断。
+- **安全区与高效抽帧**：四周留足 ≥ 48px（8–10%）呼吸边距，底部留 18%（竖屏 ≥ 20%）字幕净空，确保 `t = 0` 即有主体骨架。`propose_custom_scene` 已自动检查溢出、字幕重叠、卡片互遮与首帧空屏；多幕制作时先全部铺完，再用 **1 次批量 `preview`（`mode: storyboard, strategy: "review"` 或一次传齐多幕关键 `frameIndices`）** 集中审片，有修再补查 1 次，避免每写完 1 幕甚至每改 1 版都零散单抽。
 
 ## 参考文件
 

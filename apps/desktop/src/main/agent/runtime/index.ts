@@ -15,5 +15,6 @@ export {
   type ToolBlock,
   type DirectorTool,
 } from './tool-content.js';
+export { normalizeDirectorToolInput } from './director-input.js';
 export { extractQualitySignals } from './quality-signals.js';
 export { stripToolOutputImages } from '../acp/acp-stream-utils.js';

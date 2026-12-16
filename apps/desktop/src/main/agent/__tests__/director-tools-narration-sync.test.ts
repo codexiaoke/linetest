@@ -137,14 +137,13 @@ it('导演对齐拒绝无音频、非旁白、定稿、未配置与云端请求�
   }
 });
 
-it('批量配音拒绝单句专用参数，单句路径支持文案与候选名称', async () => {
+it('批量配音支持 textsByClip 多句改稿及单句同步主画，多句混传单句字段仍拒绝', async () => {
   const f = await openWork();
-  await f.command(narration('voice', '初稿', 0, 60_000));
-  for (const args of [
-    { text: '重读' },
-    { clipIds: ['voice'], syncVisualTrack: false, takeLabel: '重读' },
-    { clipIds: ['a', 'b'], text: '重读' },
-  ]) {
+  await f.command([
+    narration('voice', '初稿', 0, 60_000),
+    narration('second', '第二句', 60_000, 120_000),
+  ]);
+  for (const args of [{ text: '重读' }, { clipIds: ['voice', 'second'], text: '重读' }]) {
     await expect(f.call('propose_narration', { mode: 'synthesize', ...args })).rejects.toThrow(
       '仅适用于单句配音',
     );
@@ -163,6 +162,40 @@ it('批量配音拒绝单句专用参数，单句路径支持文案与候选名�
       take: expect.objectContaining({
         label: '新录音',
         payload: expect.objectContaining({ text: '重读' }),
+      }),
+    }),
+  );
+  const singleWithSync = await f.call('propose_narration', {
+    mode: 'synthesize',
+    clipIds: ['voice'],
+    syncVisualTrack: false,
+    text: '同步重读',
+    takeLabel: '同步版',
+  });
+  expect(singleWithSync.card.commands).toContainEqual(
+    expect.objectContaining({
+      type: 'add_take',
+      clipId: 'voice',
+      take: expect.objectContaining({
+        label: '同步版',
+        payload: expect.objectContaining({ text: '同步重读' }),
+      }),
+    }),
+  );
+  const batchEdited = BatchNarration.output.parse(
+    await f.call('propose_narration', {
+      mode: 'synthesize',
+      textsByClip: { voice: '改写第一句', second: '改写第二句' },
+      syncVisualTrack: false,
+    }),
+  );
+  expect(batchEdited.synthesizedClipIds).toEqual(['voice', 'second']);
+  expect(batchEdited.card.commands).toContainEqual(
+    expect.objectContaining({
+      type: 'add_take',
+      clipId: 'second',
+      take: expect.objectContaining({
+        payload: expect.objectContaining({ text: '改写第二句' }),
       }),
     }),
   );

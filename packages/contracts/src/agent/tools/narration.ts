@@ -75,7 +75,7 @@ export const NarrationText = {
   output: proposedCard,
 };
 
-/** 缺省片段列表时自动补配。仅一个 ID 且省略 syncVisualTrack 时走单句；显式 true/false、多句或省略 ID 均走批量。 */
+/** 缺省片段列表时自动补配。单个 clipIds 且省略 syncVisualTrack 走单句回执；传 syncVisualTrack、多句或 textsByClip 走批量回执。 */
 export const NarrationSynthesisInput = z
   .strictObject({
     mode: z.literal('synthesize'),
@@ -86,13 +86,17 @@ export const NarrationSynthesisInput = z
     speed: SpeechProfileSchema.shape.speed,
     retimeStrategy: NarrationRetimeStrategySchema.optional(),
     syncVisualTrack: z.boolean().optional(),
-    text: z.string().trim().min(1).optional().describe('仅一个 clipIds 且省略 syncVisualTrack'),
-    takeLabel: z.string().trim().min(1).optional().describe('与 text 同限，批量勿传'),
+    text: z.string().trim().min(1).optional().describe('单句改稿，仅一个 clipIds 时可用'),
+    takeLabel: z.string().trim().min(1).optional().describe('单句候选名，仅一个 clipIds 时可用'),
+    textsByClip: z
+      .record(IdSchema, z.string().trim().min(1))
+      .optional()
+      .describe('批量按片段 ID 改稿并合成，如 {"vo-2":"新台词"}'),
     ...proposalOptions,
   })
   .refine(
     (p) =>
-      (p.clipIds?.length === 1 && p.syncVisualTrack === undefined) ||
-      (p.text === undefined && p.takeLabel === undefined),
-    'text 和 takeLabel 仅适用于单句配音，批量请删除这两个字段。单句请传 clipIds: [片段ID] 并省略 syncVisualTrack（包括 false）',
+      (p.text === undefined && p.takeLabel === undefined) ||
+      (p.clipIds?.length === 1 && p.textsByClip === undefined),
+    'text 和 takeLabel 仅适用于单句配音（请传一个 clipIds；批量改稿请改用 textsByClip）',
   );

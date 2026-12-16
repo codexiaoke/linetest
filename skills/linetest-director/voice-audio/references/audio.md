@@ -2,7 +2,7 @@
 
 ## 1. 段落式配乐 + 事件微音效（推荐写法）
 
-确认旁白与画面切点后，调用 `propose_auto_edit`（`kind: audio_package`）。支持用 `bgmSegments` 按情绪段落分段铺乐（与单段 `bgm` 互斥），段间留白即可做出反转前的静音停拍；也支持直接传用户作品里的音频素材 `assetId`（与 `presetId` 互斥）。
+确认旁白与画面切点后，调用 `propose_auto_edit`（`kind: audio_package`，无需传 `audioTrackId` / `voiceTrackId`，宿主自动写入音频轨并按人声轨闪避）。支持用 `bgmSegments` 按情绪段落分段铺乐（与单段 `bgm` 互斥），段间留白即可做出反转前的静音停拍；也支持直接传用户作品里的音频素材 `assetId`（与 `presetId` 互斥）。
 
 ```json
 {

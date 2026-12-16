@@ -9,7 +9,7 @@ description: 自定义画面：用 HTML、Canvas 2D、Three.js 或 SVG 写高质
 
 ## 提交与返修
 
-- 新画面：`propose_custom_scene` 提交 `summary`、`label`、纯文件名 `fileName`（仅安全字符加 `.ts`/`.tsx`，如 `scene-01-hook.ts`，**勿含 `scenes/` 目录前缀**）、`runtime`、`code` 和 JSON `props`。新镜头填目标轨 `trackId`、`startTick`、`durationTicks`；替换已有镜头传 `clipId`，会新建一个候选，旧的保留。
+- 新画面：`propose_custom_scene` 提交 `summary`、`label`、纯文件名 `fileName`（仅安全字符加 `.ts`/`.tsx`，如 `scene-01-hook.ts`，**勿含 `scenes/` 目录前缀**）、`runtime`、`code` 和纯 JSON `props`（自定义画面的 `props` **不支持作品变量 `{{var}}` 引用**，请直接传字面值或在源码中定义常量）。新镜头填目标轨 `trackId`、`startTick`、`durationTicks`；替换已有镜头传 `clipId`，会新建一个候选，旧的保留。
 - **按幕拆片段（禁止全片塞进单个巨型文件）**：一条 45–90 秒视频应拆成 **4–7 个独立主画轨片段**（每幕 6–15 秒），这样时间轴里每幕独立可控、易返修、且能按幕混用 `html` / `canvas2d` / `three`。不要把整条片子硬揉进一个超长 `canvas2d` 文件。
 - 返修时复用刚提交的源码，缺少源码才用 `inspect_clip`（`includeSource: true`）读取。已接受的画面用原 `clipId` 加新候选，省略 `supersedesCardId`。`refresh_templates` 仅用于旧版内置模板。
 - 文字溢出时按诊断的选择器、文案、方向和像素差定位。先给文本留足行高与换行空间，连续出错就简化嵌套布局。溢出可见时先抽帧确认是否遮挡，不提交空白探针。标题和关键数字避免末尾孤字。

@@ -109,9 +109,29 @@ function cleanNarrationSynthesisInput(input: unknown): unknown {
   return cleaned;
 }
 
-/** 清理无害空占位并对齐底乐 ≤ 0.2s 微接缝，内置导演与外部 ACP 桥共享同一容错边界。 */
+function cleanAutoEditInput(input: unknown): unknown {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return input;
+  const record = input as Record<string, unknown>;
+  if (record.kind !== 'audio_package') return input;
+  let next: unknown = record;
+  const dropAudio =
+    typeof record.audioTrackId === 'string' &&
+    (record.audioTrackId.trim() === '' || record.audioTrackId === 'audio');
+  const dropVoice =
+    typeof record.voiceTrackId === 'string' &&
+    (record.voiceTrackId.trim() === '' || record.voiceTrackId === 'voice');
+  if (dropAudio || dropVoice) {
+    const cleaned = { ...record };
+    if (dropAudio) delete cleaned.audioTrackId;
+    if (dropVoice) delete cleaned.voiceTrackId;
+    next = cleaned;
+  }
+  return alignMusicOverlap(next)?.args ?? next;
+}
+
+/** 清理无害空占位与默认轨道提示并对齐底乐 ≤ 0.2s 微接缝，内置导演与外部 ACP 桥共享同一容错边界。 */
 function normalizeVideoToolInput(name: VideoToolName, input: unknown): unknown {
-  if (name === 'propose_auto_edit') return alignMusicOverlap(input)?.args ?? input;
+  if (name === 'propose_auto_edit') return cleanAutoEditInput(input);
   if (name === 'propose_narration') return cleanNarrationSynthesisInput(input);
   return input;
 }

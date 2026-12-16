@@ -179,7 +179,8 @@ export const VideoToolSchemas = {
       props: z
         .record(z.string(), z.json())
         .refine((p) => !hasVariableReference(p), '只有模板画面的 props 可以引用作品变量')
-        .default({}),
+        .default({})
+        .describe('纯 JSON 参数；不支持作品变量 {{var}} 引用，请直接传字面值'),
       ...proposalOptions,
     }),
     output: z.strictObject({

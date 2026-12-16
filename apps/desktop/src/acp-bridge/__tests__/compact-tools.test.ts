@@ -423,3 +423,33 @@ it('外部 ACP 共享层自动吸附 BGM ≤ 0.2s 微重叠，误建空 custom_s
   expect(note).toContain('需修复问题：text_occluded');
   expect(note).toContain('可选建议（无需强制修改）：empty_opening');
 });
+
+it('audio_package 自动清理默认 audioTrackId/voiceTrackId 提示，且自定义画面 props Schema 明确禁止作品变量', () => {
+  const cleaned = parseVideoToolInput('propose_auto_edit', {
+    kind: 'audio_package',
+    summary: '双段配乐加默认轨道提示',
+    audioTrackId: 'audio',
+    voiceTrackId: 'voice',
+    bgmSegments: [
+      { presetId: 'minimal_focus', startTick: 0, endTick: 606_000 },
+      { presetId: 'editorial_groove', startTick: 600_000, endTick: 1_200_000 },
+    ],
+  });
+  expect(cleaned).toMatchObject({
+    kind: 'audio_package',
+    bgmSegments: [
+      { presetId: 'minimal_focus', startTick: 0, endTick: 600_000 },
+      { presetId: 'editorial_groove', startTick: 600_000, endTick: 1_200_000 },
+    ],
+  });
+  expect(() =>
+    parseVideoToolInput('propose_auto_edit', {
+      kind: 'audio_package',
+      summary: '指定自定义轨道仍报错',
+      audioTrackId: 'bgm-custom',
+      bgm: { presetId: 'minimal_focus' },
+    }),
+  ).toThrow(/audioTrackId/u);
+  const customSceneSchema = JSON.stringify(mcpInputSchemaFor('propose_custom_scene'));
+  expect(customSceneSchema).toContain('不支持作品变量');
+});

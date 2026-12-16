@@ -14,6 +14,7 @@ const hard = new Set([
   'outside_safe_area',
   'overlap',
   'face_occluded',
+  'text_occluded',
   'media_decode_failed',
   'compile_failed',
   'smoke_failed',

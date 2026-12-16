@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   BatchNarration,
   BuiltinDirectorToolSchemas,
+  SingleNarration,
   TICKS_PER_SECOND,
   VideoToolSchemas,
 } from '@linetest/contracts';
@@ -90,19 +91,47 @@ export function compactRemoteContent(value: unknown, clean: (text: string) => st
   ];
 }
 
+/** 以音频采样时长为分母。词表可能把多个汉字合成一个词，标点、空白和强调符不计入字数。 */
+function measuredRate(id: string, ticks: number, words: readonly { text: string }[]) {
+  const count = words.reduce((n, word) => n + (word.text.match(/[\p{L}\p{N}]/gu)?.length ?? 0), 0);
+  if (!ticks || !count) return '';
+  const seconds = ticks / TICKS_PER_SECOND;
+  return id + ' ' + seconds.toFixed(2) + 's（' + (count / seconds).toFixed(1) + '字/秒）';
+}
+
+function rateNote(lines: string[]) {
+  const summary = lines.filter(Boolean).join(' · ');
+  if (!summary) return '';
+  return summary + '。超时先选 1–2 句压稿，按各句字/秒 × 要缩短的秒数估算删字量，只重配改动句。\n';
+}
+
 /** 秒数只供导演对照目标，剪辑仍用整数刻度。部分重配的最晚终点不等于整片时长。 */
-function timingNote(data: Record<string, unknown>) {
+function timingNote(data: Record<string, unknown>, clean: (text: string) => string) {
   const seconds = (ticks: number) => (ticks / TICKS_PER_SECOND).toFixed(3);
   if (typeof data.totalDurationTicks === 'number')
     return `全片时长 ${seconds(data.totalDurationTicks)} 秒。\n`;
+  const label = (id: string) => publicText(clean(id));
+  if (typeof data.durationTicks === 'number' && data.words && typeof data.clipId === 'string') {
+    const words = SingleNarration.output.shape.words.parse(data.words);
+    return rateNote([measuredRate(label(data.clipId), data.durationTicks, words ?? [])]);
+  }
   if (!data.rangesByClip) return '';
-  const ranges = Object.values(
-    BatchNarration.output.shape.rangesByClip.parse(data.rangesByClip) ?? {},
+  const ranges = BatchNarration.output.shape.rangesByClip.parse(data.rangesByClip) ?? {};
+  const entries = Object.entries(ranges);
+  if (!entries.length) return '';
+  const words = BatchNarration.output.shape.wordsByClip.parse(data.wordsByClip);
+  const durations = BatchNarration.output.shape.durationByClip.parse(data.durationByClip ?? {});
+  const end = entries.reduce((last, [, range]) => Math.max(last, range.endTick), 0);
+  const ticks = (id: string, range: { startTick: number; endTick: number }) =>
+    durations[id] ?? range.endTick - range.startTick;
+  const duration = entries.reduce((total, [id, range]) => total + ticks(id, range), 0);
+  const rates = entries.map(([id, range]) =>
+    measuredRate(label(id), ticks(id, range), words?.[id] ?? []),
   );
-  if (!ranges.length) return '';
-  const end = ranges.reduce((last, range) => Math.max(last, range.endTick), 0);
-  const duration = ranges.reduce((total, range) => total + range.endTick - range.startTick, 0);
-  return `本批配音合计 ${seconds(duration)} 秒，最晚结束于 ${seconds(end)} 秒。铺画前核对目标时长，超时请压稿重配，别用 trim_clip 裁掉语音。\n`;
+  return (
+    `本批配音合计 ${seconds(duration)} 秒，最晚结束于 ${seconds(end)} 秒。铺画前核对目标时长，超时请压稿重配，别用 trim_clip 裁掉语音。\n` +
+    rateNote(rates)
+  );
 }
 
 /** 仅核心工具经契约识别的独立图片块可以原样转交。其他数据一律先脱敏再序列化。 */
@@ -125,6 +154,6 @@ export function compactContent(
   const text =
     typeof data.markdown === 'string'
       ? publicText(clean(data.markdown))
-      : timingNote(data) + JSON.stringify(safe);
+      : timingNote(data, clean) + JSON.stringify(safe);
   return [...images, { type: 'text', text }];
 }

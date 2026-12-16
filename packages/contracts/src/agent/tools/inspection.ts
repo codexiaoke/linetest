@@ -38,6 +38,13 @@ export const SceneSource = {
   output: z.strictObject({ path: customSceneSourcePath, source: z.string() }),
 };
 
+/** 旧回执只有 range；新工具一律附上秒数。极短片段舍入后可为零，编辑始终使用整数 range。 */
+export const clipSeconds = {
+  startSeconds: z.number().nonnegative().optional(),
+  endSeconds: z.number().nonnegative().optional(),
+  durationSeconds: z.number().nonnegative().optional(),
+};
+
 /** 片段及当前采用候选的详情。 */
 export const ClipDetails = {
   input: z.strictObject({
@@ -47,6 +54,7 @@ export const ClipDetails = {
   }),
   output: z.strictObject({
     clip: ClipSchema.safeExtend({
+      ...clipSeconds,
       originalAudio,
       takes: z
         .array(

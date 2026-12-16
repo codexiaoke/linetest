@@ -308,6 +308,7 @@ export async function assembleNarration(input: AssembleNarrationInput) {
       const audio = await sentenceAudio({
         directory,
         key,
+        freshTake: options.freshTake,
         text,
         reading: reading.readingText,
         synthesize: () => synthesize(reading.readingText, callSignal),

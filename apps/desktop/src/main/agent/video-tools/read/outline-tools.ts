@@ -9,6 +9,7 @@ import type {
 } from '@linetest/contracts';
 import {
   AssetInventory,
+  TICKS_PER_SECOND,
   UNCONFIGURED_SPEECH_ENGINE,
   VideoToolSchemas,
   clipVariableReferences,
@@ -76,6 +77,17 @@ function collectVariableClipMap(work: WorkDocument): Map<string, Set<string>> {
   return references;
 }
 
+/** 时长从刻度差独立换算，避免用两次舍入后的端点相减。 */
+function clipTiming(range: TickRange) {
+  const seconds = (ticks: number) => Number((ticks / TICKS_PER_SECOND).toFixed(3));
+  return {
+    range,
+    startSeconds: seconds(range.startTick),
+    endSeconds: seconds(range.endTick),
+    durationSeconds: seconds(range.endTick - range.startTick),
+  };
+}
+
 function summarizeOutlineTracks(
   work: WorkDocument,
   resolved: ReadonlyMap<string, TickRange>,
@@ -91,7 +103,7 @@ function summarizeOutlineTracks(
       return {
         id: c.id,
         title: c.title,
-        range: resolved.get(c.id) ?? c.range,
+        ...clipTiming(resolved.get(c.id) ?? c.range),
         locked: c.locks.locked,
         ...(active ? { kind: active.payload.kind, activeTakeLabel: active.label } : {}),
         ...(active?.payload.kind === 'media' &&
@@ -298,7 +310,12 @@ async function inspectSingleClip(
   const takes = selected.map((take) => formatInspectedTake(take, work, options.includeWords));
   const otherTakes = formatOtherTakes(rawClip, options.includeAllTakes);
   return {
-    clip: { ...rawClip, takes, ...videoSound(active, asset?.kind === 'video') },
+    clip: {
+      ...rawClip,
+      ...clipTiming(rawClip.range),
+      takes,
+      ...videoSound(active, asset?.kind === 'video'),
+    },
     ...clipOptionalDetails(ctx, clipId, active, options),
     clicks,
     ...(otherTakes ? { otherTakes } : {}),

@@ -330,3 +330,21 @@ it('源码读取拒绝目录别名、过大文件和校验后被换入的普通�
     vi.mocked(openSync).mockImplementation(fs.openSync);
   }
 });
+
+it('大纲和单段、批量详情都给出从原始刻度独立换算的秒数', async () => {
+  const f = await openWork();
+  await f.command(narration('vo', '开场', 560_000, 680_000));
+  const expected = {
+    id: 'vo',
+    range: { startTick: 560_000, endTick: 680_000 },
+    startSeconds: 9.333,
+    endSeconds: 11.333,
+    durationSeconds: 2,
+  };
+  const outline = await f.call('get_work_outline', {});
+  expect(outline.tracks.flatMap((t) => t.clips)).toMatchObject([expected]);
+  expect(await f.call('inspect_clip', { clipId: 'vo' })).toMatchObject({ clip: expected });
+  expect(await f.call('inspect_clip', { clipIds: ['vo'] })).toMatchObject({
+    clips: [{ clip: expected }],
+  });
+});

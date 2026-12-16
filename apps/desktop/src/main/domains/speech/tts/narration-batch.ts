@@ -25,6 +25,12 @@ import {
   type BatchNarrationFailure,
   type VisualSyncOutcome,
 } from './narration-batch-report.js';
+import {
+  findNarration,
+  rememberBatch,
+  reuseMessage,
+  sameNarrationPlan,
+} from './reuse/narration.js';
 import { applyNarration, assertNarrationAnchorsPreserved } from './narration-drafts-domain.js';
 import {
   narrationCommands,
@@ -190,6 +196,7 @@ async function synthesizeBatchTargets<TBase extends ProposalBasePort>(input: {
   targets: ReturnType<typeof selectBatchTargets>;
   options: GenerateNarrationOptions;
   batchInput: BatchNarrationOptions<TBase>;
+  recordings: ReadonlyMap<string, Awaited<ReturnType<typeof assembleNarration>>>;
   injected?: NarrationSynthesizer | undefined;
 }) {
   const { editor, base, targets, options, batchInput, injected } = input;
@@ -203,21 +210,21 @@ async function synthesizeBatchTargets<TBase extends ProposalBasePort>(input: {
   const failedClips: BatchNarrationFailure[] = [];
   let stoppedAtIndex = -1;
 
-  for (let index = 0; index < targets.length; index++) {
-    const entry = targets[index];
-    if (!entry) continue;
+  for (const [index, entry] of targets.entries()) {
     batchInput.signal?.throwIfAborted();
     base.assertCanGenerate();
     const { clip, take, payload } = narrationTarget(state.draft, entry.clip.id);
     let assembled: Awaited<ReturnType<typeof assembleNarration>>;
     try {
-      assembled = await assembleNarration({
-        directory: editor.repo.directory,
-        displayText: payload.text,
-        original: payload,
-        options: { ...options, onSentenceComplete: () => batchInput.onHeartbeat?.() },
-        injected,
-      });
+      assembled =
+        input.recordings.get(clip.id) ??
+        (await assembleNarration({
+          directory: editor.repo.directory,
+          displayText: payload.text,
+          original: payload,
+          options: { ...options, onSentenceComplete: () => batchInput.onHeartbeat?.() },
+          injected,
+        }));
     } catch (error) {
       // 主动取消或宿主关闭时中止整批操作，不产出半成品修改卡。
       if (batchInput.signal?.aborted) throw batchInput.signal.reason ?? error;
@@ -259,16 +266,26 @@ export async function batchSynthesizeNarrationDraft<
   }
   const base = input.base ?? editor.proposalBase({ supersedesCardId: input.supersedesCardId });
   const work = base.work;
-  const { domain } = editor;
   const options: GenerateNarrationOptions = {
     ...input,
     sentenceTimeoutMs: input.sentenceTimeoutMs ?? BATCH_NARRATION_SENTENCE_TIMEOUT_MS,
     retimeStrategy: input.retimeStrategy ?? 'ripple',
     pronunciationDict: input.pronunciationDict ?? work.pronunciationDict ?? [],
   };
-  const targets = selectBatchTargets(domain, work, input.clipIds);
+  const targets = selectBatchTargets(editor.domain, work, input.clipIds);
   const generation = generationBaseline(input, work);
+  base.assertCanGenerate();
+  input.signal?.throwIfAborted();
+  const found = findNarration({
+    directory: editor.repo.directory,
+    work,
+    review: input.supersedesCardId ? undefined : options.review,
+    generation,
+    targets,
+    planId: base.plan?.id,
+  });
   const batch = await synthesizeBatchTargets({
+    recordings: found?.audio ?? new Map(),
     editor,
     base,
     targets,
@@ -276,8 +293,22 @@ export async function batchSynthesizeNarrationDraft<
     batchInput: input,
     injected,
   });
-  const { synthesizedClipIds, failedClips, remainingClipIds, commands, audioDrafts, durations } =
-    batch;
+  return finishBatch({ editor, base, input, batch, found, generation, total: targets.length });
+}
+
+function finishBatch<TBase extends ProposalBasePort>(context: {
+  editor: WorkEditorProposalPort<TBase>;
+  base: TBase;
+  input: BatchNarrationOptions<TBase>;
+  batch: Awaited<ReturnType<typeof synthesizeBatchTargets>>;
+  found: ReturnType<typeof findNarration>;
+  generation: ReturnType<typeof generationBaseline>;
+  total: number;
+}) {
+  const { editor, base, input, batch, found, generation, total } = context;
+  const { work } = base;
+  const { domain } = editor;
+  const { synthesizedClipIds, failedClips, remainingClipIds, commands, audioDrafts } = batch;
   if (failedClips.length > 0 && synthesizedClipIds.length === 0) {
     throw new Error(formatZeroCompletedBatchError(failedClips, remainingClipIds));
   }
@@ -287,31 +318,33 @@ export async function batchSynthesizeNarrationDraft<
     work,
     draft: batch.draft,
     synthesizedClipIds,
-    allowShrink: options.retimeStrategy === 'ripple',
+    allowShrink: (input.retimeStrategy ?? 'ripple') === 'ripple',
     commands,
     enabled: input.syncVisualTrack !== false,
   });
   const defaultSummary =
     failedClips.length > 0
-      ? `批量合成旁白配音（已完成 ${synthesizedClipIds.length}/${targets.length} 句）`
+      ? `批量合成旁白配音（已完成 ${synthesizedClipIds.length}/${total} 句）`
       : '批量合成旁白配音';
   const summary = redactSecretText(input.summary?.trim() || defaultSummary, input.profile);
   assertNarrationAnchorsPreserved(domain, work, sync.draft, new Set(synthesizedClipIds));
-  const card = editor.propose(EditProposalSchema.parse({ summary, commands }), {
-    narrationClipIds: synthesizedClipIds,
-    generation,
-    audioDrafts,
-    base,
-    supersedesCardId: input.supersedesCardId,
-  });
+  const reused = sameNarrationPlan(found, commands);
+  if (!reused) rememberBatch(editor.repo.directory, generation, commands);
+  const card =
+    reused?.card ??
+    editor.propose(EditProposalSchema.parse({ summary, commands }), {
+      narrationClipIds: synthesizedClipIds,
+      generation,
+      audioDrafts,
+      base,
+      supersedesCardId: input.supersedesCardId,
+    });
   return buildBatchResponse({
     card,
     domain,
     work,
-    sync,
-    durations,
-    synthesizedClipIds,
-    failedClips,
-    remainingClipIds,
+    sync: reused ? { ...sync, draft: reused.work } : sync,
+    ...batch,
+    reuseMessage: reused ? reuseMessage : undefined,
   });
 }

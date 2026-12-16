@@ -13,6 +13,8 @@ import {
 import type { WorkIndexDb } from './work-index-db.js';
 import {
   DEFAULT_CONVERSATION_TITLE,
+  exactSessionCard,
+  withSessionCard,
   resolveSessionCard,
   type ToolCallPatch,
 } from './session-log-helpers.js';
@@ -225,11 +227,18 @@ export class SessionLog {
   }
 
   card(id: string) {
-    for (const message of this.state.messages)
-      for (const item of message.items)
-        if (item.kind === 'modification' && item.card.cardId === id)
-          return { message, card: item.card };
-    throw new Error('修改卡不存在');
+    return exactSessionCard(this.state.messages, id);
+  }
+
+  /** 仅供输入纠错。无匹配、短号歧义或日志不可读时保留原参数，由正式操作报错。 */
+  findConversationCard(id: string, ref: string) {
+    try {
+      const messages =
+        id === this.state.activeConversationId ? this.state.messages : this.db.messages(id);
+      return resolveSessionCard(messages, ref).card;
+    } catch {
+      return undefined;
+    }
   }
 
   resolveCard(
@@ -240,14 +249,7 @@ export class SessionLog {
   }
 
   withCard(message: ChatMessage, card: ModificationCard): ChatMessage {
-    return {
-      ...message,
-      items: message.items.map((item) =>
-        item.kind === 'modification' && item.card.cardId === card.cardId
-          ? { kind: 'modification', card }
-          : item,
-      ),
-    };
+    return withSessionCard(message, card);
   }
 
   connect(connection: AcpSession['connection']) {

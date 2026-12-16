@@ -10,6 +10,7 @@ import {
   batchSynthesizeNarrationDraft,
   synthesizeNarrationDraft,
 } from '../../../domains/speech/index.js';
+import { sessionCards } from '../../../domains/work/index.js';
 import { BATCH_NARRATION_SENTENCE_TIMEOUT_MS } from '../../../infra/job-queue.js';
 import { awaitToolJob, type ToolContext } from '../tool-context.js';
 
@@ -81,6 +82,12 @@ function resolveSynthesisConfig(
     synthOptions: {
       base: ctx.base,
       ...options,
+      review: {
+        cards: () => sessionCards(ctx.editor.log.state.messages),
+        preview: (cardId: string) => ctx.editor.previewCard(cardId).work,
+        generation: (cardId: string) =>
+          ctx.editor.repo.index.cardConditions(cardId)?.narration?.generation,
+      },
       profileId: p.profileId,
       signal: options.signal ? AbortSignal.any([options.signal, signal]) : signal,
       sentenceTimeoutMs: options.sentenceTimeoutMs ?? sentenceTimeoutMs,
@@ -103,19 +110,18 @@ async function runNarrationSynthesis(
   if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
   const { synthOptions, synthesizer } = resolveSynthesisConfig(ctx, p, signal);
   if (singleId) {
-    return SingleNarration.output.parse(
-      await synthesizeNarrationDraft(
-        editor,
-        singleId,
-        {
-          ...synthOptions,
-          text: p.text,
-          takeLabel: p.takeLabel,
-          onSentenceComplete: heartbeat,
-        },
-        synthesizer,
-      ),
+    const result = await synthesizeNarrationDraft(
+      editor,
+      singleId,
+      {
+        ...synthOptions,
+        text: p.text,
+        takeLabel: p.takeLabel,
+        onSentenceComplete: heartbeat,
+      },
+      synthesizer,
     );
+    return SingleNarration.output.parse({ ...result, clipId: singleId });
   }
   return BatchNarration.output.parse(
     await batchSynthesizeNarrationDraft(

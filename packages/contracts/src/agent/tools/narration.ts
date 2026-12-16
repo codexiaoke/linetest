@@ -10,6 +10,8 @@ import { proposalOptions, proposedCard, takeProposal } from './shared.js';
 export const SingleNarration = {
   output: z.strictObject({
     card: proposedCard.shape.card,
+    clipId: IdSchema.optional(),
+    message: z.string().min(1).optional(),
     durationTicks: TickSchema.nonnegative(),
     wordCount: z.int().nonnegative(),
     audioAssetId: IdSchema.optional(),

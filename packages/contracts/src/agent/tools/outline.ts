@@ -17,7 +17,7 @@ import {
   WorkDocumentSchema,
   WorkVisualThemeSchema,
 } from '../../work/work.js';
-import { AssetInventory } from './inspection.js';
+import { AssetInventory, clipSeconds } from './inspection.js';
 import { originalAudio } from './shared.js';
 
 export const requestFromUserTool = {
@@ -112,6 +112,7 @@ export const getWorkOutlineTool = {
               id: IdSchema,
               title: z.string(),
               range: TickRangeSchema,
+              ...clipSeconds,
               locked: z.boolean(),
               kind: z.enum(['media', 'primitive_scene', 'custom_scene', 'narration']).optional(),
               activeTakeLabel: z.string().optional(),

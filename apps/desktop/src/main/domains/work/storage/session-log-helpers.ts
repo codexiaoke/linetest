@@ -131,7 +131,7 @@ export function findToolCallMatch(
 }
 
 /**
- * 按完整 cardId 或 8 位短 ID（可带 `#` 前缀）定位当前活跃会话中的修改卡。
+ * 按完整 cardId 或 8 位短 ID（可带 `#` 前缀）定位指定会话中的修改卡。
  * 当 8 位短 ID 在当前会话中匹配到多张卡时直接拒绝，防止误操作到其他卡。
  */
 export function resolveSessionCard(
@@ -163,4 +163,25 @@ export function resolveSessionCard(
 
   onMissing?.(normalized);
   throw new Error(`修改卡不存在：${ref}`);
+}
+
+/** 内部精确寻址不能将八位完整 ID 当成另一张卡的前缀。 */
+export function exactSessionCard(messages: readonly ChatMessage[], id: string) {
+  for (const message of messages)
+    for (const item of message.items)
+      if (item.kind === 'modification' && item.card.cardId === id)
+        return { message, card: item.card };
+  throw new Error('修改卡不存在');
+}
+
+/** 同一条消息中的其他活动保持原样。 */
+export function withSessionCard(message: ChatMessage, card: ModificationCard): ChatMessage {
+  return {
+    ...message,
+    items: message.items.map((item) =>
+      item.kind === 'modification' && item.card.cardId === card.cardId
+        ? { kind: 'modification', card }
+        : item,
+    ),
+  };
 }

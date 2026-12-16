@@ -412,11 +412,18 @@ it('结构化质检区分建议和硬伤，按类别去重', () => {
       {},
       {
         frames: [
-          { issues: [{ kind: 'overflow' }, { kind: 'overflow' }, { kind: 'face_occluded' }] },
+          {
+            issues: [
+              { kind: 'overflow' },
+              { kind: 'overflow' },
+              { kind: 'face_occluded' },
+              { kind: 'text_occluded' },
+            ],
+          },
         ],
       },
     ).hard,
-  ).toEqual(['overflow', 'face_occluded']);
+  ).toEqual(['overflow', 'face_occluded', 'text_occluded']);
   expect(
     extractQualitySignals(
       'export',
@@ -427,4 +434,76 @@ it('结构化质检区分建议和硬伤，按类别去重', () => {
   expect(
     extractQualitySignals('propose_custom_scene', {}, { message: '冒烟测试失败' }).hard,
   ).toHaveLength(1);
+});
+
+it('后台对话只纠正本对话自动接受的卡，未知、歧义和其他对话的引用留给正式处理器', async () => {
+  const card = sceneCard();
+  work.log.add('agent', { kind: 'modification', card });
+  const foreground = work.log.createConversation();
+  work.log.add('agent', { kind: 'modification', card: { ...card, cardId: 'foreground' } });
+  const execute = vi.fn(async (_name: string, input: unknown) => input);
+  work.executeVideoTool = execute;
+  const preview = (cardId: string, callId = cardId) =>
+    dispatcher.dispatch(
+      call('preview', { mode: 'frames', cardId, frameIndices: [1] }, callId),
+      signal,
+    );
+  await preview('#d57fe37f');
+  await dispatcher.dispatch(
+    call('propose_custom_scene', { ...scene, supersedesCardId: card.cardId }),
+    signal,
+  );
+  expect(execute.mock.calls[0]?.[1]).not.toHaveProperty('cardId');
+  expect(execute.mock.calls[1]?.[1]).not.toHaveProperty('supersedesCardId');
+  work.log.addToConversation(id, 'agent', {
+    kind: 'modification',
+    card: { ...card, cardId: 'd57fe37f-new' },
+  });
+  for (const ref of ['unknown', 'foreground', '#d57fe37f']) {
+    await preview(ref, 'check-' + ref);
+    expect(execute).toHaveBeenLastCalledWith(
+      'preview',
+      expect.objectContaining({ cardId: ref }),
+      signal,
+      id,
+    );
+  }
+  expect(work.log.state.activeConversationId).toBe(foreground);
+});
+
+it('未知卡不抢先截断正式工具的校验错误', async () => {
+  work.executeVideoTool = async () => {
+    throw Error('正式投影校验失败');
+  };
+  const result = await dispatcher.dispatch(
+    call('preview', { mode: 'frames', cardId: 'unknown', frameIndices: [0] }),
+    signal,
+  );
+  expect(result.content).toEqual([{ type: 'text', text: '正式投影校验失败' }]);
+});
+
+it('单句和批量按录音实长及正文字符数报告语速，省略标点并保留压稿建议', async () => {
+  const words = [{ id: 'word', text: '**听见**，世界！', startTick: 0, endTick: 60_000 }];
+  work.executeVideoTool = async () => ({ clipId: 'vo-1', durationTicks: 120_000, words });
+  const single = await dispatcher.dispatch(
+    call('propose_narration', { mode: 'synthesize', clipIds: ['vo-1'] }, 'one'),
+    signal,
+  );
+  expect(JSON.stringify(single.content)).toContain('vo-1 2.00s（2.0字/秒）');
+  work.executeVideoTool = async () => ({
+    durationByClip: { 'vo-1': 120_000, 'vo-2': 60_000 },
+    rangesByClip: {
+      'vo-1': { startTick: 0, endTick: 120_000 },
+      'vo-2': { startTick: 180_000, endTick: 240_000 },
+    },
+    wordsByClip: { 'vo-1': words, 'vo-2': words },
+  });
+  const batch = await dispatcher.dispatch(
+    call('propose_narration', { mode: 'synthesize' }),
+    signal,
+  );
+  expect(JSON.stringify(batch.content)).toContain(
+    'vo-1 2.00s（2.0字/秒） · vo-2 1.00s（4.0字/秒）',
+  );
+  expect(JSON.stringify(batch.content)).toContain('只重配改动句');
 });

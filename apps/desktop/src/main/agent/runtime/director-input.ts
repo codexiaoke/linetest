@@ -33,13 +33,9 @@ function alignMusic(args: unknown) {
 
 /** 只认发起会话自动接受的卡。后台会话不借用前台日志解析短 ID。 */
 function autoAcceptedCard(work: DirectorWorkPort, conversationId: string, ref: string) {
-  if (
-    work.getPermissionMode() === 'approval_required' ||
-    work.getActiveConversationId() !== conversationId
-  )
-    return;
-  const { card } = work.log.resolveCard(ref);
-  return card.status === 'accepted' && card.autoAccepted ? card : undefined;
+  if (work.getPermissionMode() === 'approval_required') return;
+  const card = work.log.findConversationCard(conversationId, ref);
+  return card?.status === 'accepted' && card.autoAccepted ? card : undefined;
 }
 
 function autoAcceptedScene(

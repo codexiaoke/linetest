@@ -135,6 +135,7 @@ export function collectClipResults(
 /** 汇总批量配音修改卡、各片段时长/词表及同步提示信息。 */
 export function buildBatchResponse(input: {
   card: ModificationCard;
+  reuseMessage?: string | undefined;
   domain: WorkDomainPort;
   work: WorkDocument;
   sync: VisualSyncOutcome;
@@ -145,7 +146,7 @@ export function buildBatchResponse(input: {
 }) {
   const { card, domain, work, sync, durations, synthesizedClipIds, failedClips, remainingClipIds } =
     input;
-  const message = formatBatchNarrationMessage({
+  const notice = formatBatchNarrationMessage({
     work,
     draft: sync.draft,
     synthesizedClipIds,
@@ -155,6 +156,7 @@ export function buildBatchResponse(input: {
     beatsNeedRealignDetails: sync.beatsNeedRealignDetails,
     occlusionRelaxedMainClipIds: sync.occlusionRelaxedMainClipIds,
   });
+  const message = [input.reuseMessage, notice].filter(Boolean).join('\n');
   const { rangesByClip, wordsByClip } = collectClipResults(domain, sync.draft, synthesizedClipIds);
   return {
     card,
@@ -173,6 +175,6 @@ export function buildBatchResponse(input: {
       : {}),
     ...(failedClips.length > 0 ? { failedClips } : {}),
     ...(remainingClipIds.length > 0 ? { remainingClipIds } : {}),
-    ...(message !== undefined ? { message } : {}),
+    ...(message ? { message } : {}),
   };
 }

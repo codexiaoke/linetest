@@ -19,9 +19,11 @@ import {
   draftNarrationId,
   generationBaseline,
   narrationArchive,
+  rememberTake,
   type GenerateNarrationOptions,
   type NarrationSynthesizer,
 } from './narration-archive.js';
+import { findNarration, reuseMessage, sameNarrationPlan } from './reuse/narration.js';
 import { applyNarration } from './narration-drafts-domain.js';
 import { narrationCommands, narrationTarget, retimeNarration } from './narration-retime.js';
 import { prepareReadingText, redactSecretText } from './speech-gateway.js';
@@ -126,6 +128,7 @@ function commitSynthesizedNarrationCard<TBase extends ProposalBasePort>(input: {
   summary: string;
   options: NarrationDraftOptions<TBase>;
   generation: ReturnType<typeof generationBaseline>;
+  found: ReturnType<typeof findNarration>;
   assembled: { bytes: Buffer; durationTicks: number; words: NarrationWord[] };
 }) {
   const { editor, base, work, clip, nextTake, payload, text, summary, options, generation } = input;
@@ -152,6 +155,20 @@ function commitSynthesizedNarrationCard<TBase extends ProposalBasePort>(input: {
   });
   const resolvedRange = editor.domain.resolve(draft).clips.find((item) => item.clipId === clip.id)
     ?.range ?? { startTick: clip.range.startTick, endTick: clip.range.startTick + durationTicks };
+  const reused = sameNarrationPlan(input.found, commands);
+  if (reused) {
+    const active = narrationTarget(reused.work, clip.id).payload;
+    return {
+      card: reused.card,
+      durationTicks,
+      wordCount: active.words.length,
+      audioAssetId: active.assetId,
+      range: resolvedRange,
+      words: active.words,
+      message: reuseMessage,
+    };
+  }
+  rememberTake(editor.repo.directory, { takeId: nextTake.id, text, generation }, digest);
   const card = editor.propose(EditProposalSchema.parse({ summary, commands }), {
     narrationClipIds: [clip.id],
     generation,
@@ -188,7 +205,8 @@ function prepareDraftSpec<TBase extends ProposalBasePort>(
     label: options.takeLabel?.trim() || '配音候选',
     payload: { ...payload, text },
   };
-  return { clip, payload, text, summary, nextTake };
+  const review = options.takeLabel || options.supersedesCardId ? undefined : options.review;
+  return { clip, take, payload, text, summary, nextTake, review };
 }
 
 /** ACP 配音入口只将候选和排时打包成待审卡；定稿片段不会触发外部合成。 */
@@ -199,6 +217,7 @@ export async function synthesizeNarrationDraft<TBase extends ProposalBasePort = 
   injected?: NarrationSynthesizer,
 ): Promise<{
   card: ModificationCard;
+  message?: string;
   durationTicks: number;
   wordCount: number;
   audioAssetId?: string | undefined;
@@ -210,7 +229,11 @@ export async function synthesizeNarrationDraft<TBase extends ProposalBasePort = 
   }
   const base = options.base ?? editor.proposalBase({ supersedesCardId: options.supersedesCardId });
   const work = base.work;
-  const { clip, payload, text, summary, nextTake } = prepareDraftSpec(work, clipId, options);
+  const { clip, take, payload, text, summary, nextTake, review } = prepareDraftSpec(
+    work,
+    clipId,
+    options,
+  );
   if (clip.locks.locked) {
     const card = editor.propose(
       EditProposalSchema.parse({ summary, commands: narrationCommands(clip, nextTake, []) }),
@@ -225,16 +248,28 @@ export async function synthesizeNarrationDraft<TBase extends ProposalBasePort = 
 
   base.assertCanGenerate();
   const generation = generationBaseline(options, work);
-  const assembled = await assembleNarration({
+  options.signal?.throwIfAborted();
+  const found = findNarration({
     directory: editor.repo.directory,
-    displayText: text,
-    original: payload,
-    options: {
-      ...options,
-      pronunciationDict: options.pronunciationDict ?? work.pronunciationDict ?? [],
-    },
-    injected,
+    work,
+    review,
+    generation,
+    planId: base.plan?.id,
+    targets: [{ clip, take, payload: { ...payload, text } }],
   });
+  const assembled =
+    found?.audio.get(clipId) ??
+    (await assembleNarration({
+      directory: editor.repo.directory,
+      displayText: text,
+      original: payload,
+      options: {
+        ...options,
+        freshTake: Boolean(options.takeLabel),
+        pronunciationDict: options.pronunciationDict ?? work.pronunciationDict ?? [],
+      },
+      injected,
+    }));
   options.signal?.throwIfAborted();
   if (editor.repo.requiresReopen) throw new Error('请重新打开作品以恢复磁盘状态');
   if (editor.repo.work !== base.accepted) throw new Error('配音期间作品已修改，请重试');
@@ -249,6 +284,7 @@ export async function synthesizeNarrationDraft<TBase extends ProposalBasePort = 
     summary,
     options,
     generation,
+    found,
     assembled,
   });
 }

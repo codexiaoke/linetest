@@ -4,6 +4,7 @@ import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import {
   NarrationWordSchema,
   type AssetRecord,
+  type ModificationCard,
   type NarrationRetimeStrategy,
   type NarrationWord,
   type PronunciationRule,
@@ -13,7 +14,10 @@ import {
 } from '@linetest/contracts';
 import { workPath } from '../../../infra/acp-policy.js';
 import { createFileAtomic, writeFileAtomic } from '../../../infra/atomic-fs.js';
-import type { WorkEditorReadPort } from '../../../infra/editor-ports.js';
+import type {
+  NarrationGenerationBaseline,
+  WorkEditorReadPort,
+} from '../../../infra/editor-ports.js';
 import { isDraftNarrationAsset, pendingAudioPath } from '../../../infra/media/draft-audio.js';
 import { sha256 } from '../../../infra/media/scene-files.js';
 import { cleanNarrationWav, narrationPcm } from '../../../infra/media/wav.js';
@@ -44,6 +48,14 @@ export interface GenerateNarrationOptions {
   profile?: SpeechProfile;
   speed?: number;
   keepPreviousTake?: boolean;
+  /** 只读入口绑定发起会话。待审卡必须通过宿主投影的基线、锁和音频校验。 */
+  review?: {
+    cards(): ModificationCard[];
+    preview(cardId: string): WorkDocument;
+    generation(cardId: string): NarrationGenerationBaseline | undefined;
+  };
+  /** 显式重抽不读写原句缓存，拒绝新候选也不影响旧音频。 */
+  freshTake?: boolean;
   pronunciationDict?: readonly PronunciationRule[];
   retimeCommands?: (clipId: string, newDurationTicks: number) => WorkCommand[];
   retimeStrategy?: NarrationRetimeStrategy;
@@ -117,8 +129,10 @@ export function ensureNarrationArchive(
 export function readNarrationDraft(directory: string, id: string) {
   const relative = isDraftNarrationAsset(id) && pendingAudioPath(id);
   if (!relative) throw new Error('旧版配音卡缺少源稿基线，请重新生成配音修改卡');
-  const digest = id.slice(-64);
-  const path = workPath(directory, relative);
+  return readRecording(workPath(directory, relative), id.slice(-64));
+}
+
+function readRecording(path: string, digest: string) {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (!stat?.isFile() || stat.nlink !== 1) throw new Error('待审配音归档缺失或无效');
   const wav = readFileSync(path);
@@ -164,9 +178,8 @@ export function narrationArchive(editor: WorkEditorReadPort, bytes: Buffer, dura
 }
 
 export function signalAbortError(signal: AbortSignal): Error {
-  if (signal.reason instanceof Error && signal.reason.name === 'TimeoutError') {
-    return signal.reason;
-  }
+  const { reason } = signal;
+  if (reason instanceof Error && reason.name === 'TimeoutError') return reason;
   return new Error('语音合成已取消');
 }
 
@@ -238,6 +251,7 @@ function cachedWords(path: string, bytes: Buffer): unknown[] {
 export interface SentenceAudioInput {
   directory: string;
   key: string;
+  freshTake?: boolean | undefined;
   text: string;
   reading: string;
   synthesize: () => Promise<Uint8Array | SpeechSynthesisResult>;
@@ -269,7 +283,7 @@ export async function sentenceAudio(input: SentenceAudioInput) {
   if (signal?.aborted) throw signalAbortError(signal);
   const path = workPath(directory, '.linetest/tts-cache/' + key + '.wav');
   const timingPath = workPath(directory, '.linetest/tts-cache/' + key + '.words.json');
-  const cached = existsSync(path) ? readFileSync(path) : undefined;
+  const cached = !input.freshTake && existsSync(path) ? readFileSync(path) : undefined;
   const result = cached ?? (await synthesize());
   if (signal?.aborted) throw signalAbortError(signal);
   const { wav: bytes, durationTicks } = cleanNarrationWav(
@@ -284,7 +298,7 @@ export async function sentenceAudio(input: SentenceAudioInput) {
   const words = alignedWords(native, text, reading, durationTicks);
   // 写入缓存前再次核对取消/超时状态，确保失败或取消后绝不产生新的 WAV/词表缓存文件。
   if (signal?.aborted) throw signalAbortError(signal);
-  persistSentenceCache({ path, timingPath, cached, bytes, native, words });
+  if (!input.freshTake) persistSentenceCache({ path, timingPath, cached, bytes, native, words });
   return { bytes, pcm, words };
 }
 
@@ -311,4 +325,26 @@ export async function retryOnRateLimit<T>(
       await sleep(waitMs, undefined, signal ? { signal } : undefined);
     }
   }
+}
+
+type TakeIdentity = { takeId: string; text: string; generation: NarrationGenerationBaseline };
+
+/** 接受后原审阅条件会被清除。仅在缓存目录留参数、原文、候选和音频的联合摘要，绝不存配置明文。 */
+function takeMarker(directory: string, identity: TakeIdentity, digest: string) {
+  const key = sha256(JSON.stringify([identity.takeId, identity.text, digest, identity.generation]));
+  return workPath(directory, '.linetest/tts-cache/' + key + '.take');
+}
+
+export function rememberTake(directory: string, identity: TakeIdentity, digest: string) {
+  writeFileAtomic(takeMarker(directory, identity, digest), '');
+}
+
+/** 缓存标记不能替代文件校验，采用录音也须与已登记的完整指纹一致。 */
+export function loadTakeAudio(directory: string, identity: TakeIdentity & { asset: AssetRecord }) {
+  const { asset } = identity;
+  if (!existsSync(takeMarker(directory, identity, asset.sha256))) return;
+  const { location, sha256: digest } = asset;
+  if (location.kind !== 'archived' || location.path !== narrationAudioPath(digest)) return;
+  const file = workPath(directory, location.path);
+  if (existsSync(file)) return readRecording(file, digest);
 }

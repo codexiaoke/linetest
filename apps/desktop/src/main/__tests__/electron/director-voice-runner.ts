@@ -103,7 +103,7 @@ for await (const line of createInterface({input:process.stdin})){
       );
       const dom = (code: string) => win.webContents.executeJavaScript(code);
       const byLabel = (label: string) => `document.querySelector('[aria-label="${label}"]')`;
-      const input = byLabel('智能体指令');
+      const input = `document.querySelector('[role="textbox"][aria-label="智能体指令"]')`;
       const wait = async (condition: string) => {
         for (let i = 0; i < 200; i++) {
           if (await dom('Boolean(' + condition + ')')) return;
@@ -128,7 +128,7 @@ for await (const line of createInterface({input:process.stdin})){
       const edit = (text: string) =>
         dom(`(()=>{
       const field=${input};
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,${JSON.stringify(text)});
+      field.textContent=${JSON.stringify(text)};
       field.dispatchEvent(new Event('input',{bubbles:true}));
     })()`);
       const hold = async () => {
@@ -148,12 +148,14 @@ for await (const line of createInterface({input:process.stdin})){
             ...pos,
           });
       };
-      const frame = async () =>
-        Number(
-          await dom(
-            `document.querySelector('[aria-label="预览走带条"] small').textContent.slice(1)`,
-          ),
+      const frame = async () => {
+        const title = await dom(
+          `document.querySelector('[aria-label="预览走带条"] [title^="第 "]')?.title`,
         );
+        const match = /^第 (\d+) 帧/.exec(title);
+        assert(match, '预览走带条缺少当前帧号');
+        return Number(match[1]);
+      };
       try {
         await win.loadFile(join(process.cwd(), 'renderer/renderer/index.html'));
         await click('播放');
@@ -167,7 +169,7 @@ for await (const line of createInterface({input:process.stdin})){
         await delay(340);
         assert.equal(await frame(), paused);
         release();
-        await wait(input + '?.value==="这里慢一点"');
+        await wait(input + '?.textContent==="这里慢一点"');
         await wait(byLabel('取消添加批注'));
         assert.equal(currentWork(host).annotations.length, 0);
         assert(!host.getSnapshot().session.messages.some((m) => m.role === 'user'));
@@ -214,7 +216,7 @@ for await (const line of createInterface({input:process.stdin})){
         await wait(byLabel('麦克风电平') + '?.getAttribute("aria-valuenow") > 0');
         await capture('light-recording');
         await space('keyup');
-        await wait(input + '?.value==="这里慢一点"');
+        await wait(input + '?.textContent==="这里慢一点"');
         await wait('document.body.innerText.includes("发送时添加选区批注")');
         assert.equal(await frame(), paused);
         assert.equal(await space('keydown'), true);
@@ -272,7 +274,7 @@ for await (const line of createInterface({input:process.stdin})){
         await dom('window.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}))');
         abort();
         await delay(150);
-        assert.equal(await dom(input + '.value'), '');
+        assert.equal(await dom(input + '.textContent'), '');
         assert.equal(currentWork(host).annotations.length, 3);
         // 先让识别服务返回带路径与凭据的正文，连 Electron 打印的 IPC 错误也只能含安全分类。
         writeFileSync(mode, 'error');
@@ -295,7 +297,7 @@ for await (const line of createInterface({input:process.stdin})){
         replies.emit('release');
         delayReply = false;
         await delay(200);
-        assert.equal(await dom(input + '.value'), '');
+        assert.equal(await dom(input + '.textContent'), '');
         assert.equal(await dom('Boolean(' + byLabel('取消添加批注') + ')'), false);
         await host.dispatch({ type: 'select_conversation', conversationId: previous });
         await wait('document.body.innerText.includes("这里再慢一点")');
@@ -333,11 +335,11 @@ for await (const line of createInterface({input:process.stdin})){
             await delay(50);
           }
           (await hold())();
-          await wait(input + '?.value==="这里慢一点"');
+          await wait(input + '?.textContent==="这里慢一点"');
           await wait('document.body.innerText.includes("这段还在待审修改里")');
           assert.equal(host['current']?.editor.repo.work.annotations.length, 3);
           await click('直接发给导演');
-          await wait('!' + byLabel('停止生成') + ' && ' + input + '.value===""');
+          await wait('!' + byLabel('停止生成') + ' && ' + input + '.textContent===""');
           const prompt = readFileSync(received, 'utf8');
           assert.match(prompt, /试看.*5\.0–7\.0 秒/);
           assert.doesNotMatch(prompt, /annotationId/);
@@ -372,7 +374,7 @@ for await (const line of createInterface({input:process.stdin})){
         (await hold())();
         await wait(consent);
         await dom(consent + '.querySelector(\'[type="submit"]\').click()');
-        await wait(input + '?.value==="加上转场"');
+        await wait(input + '?.textContent==="加上转场"');
         assert.equal(uploads, 1);
         await edit('');
         (await hold())();
@@ -380,11 +382,11 @@ for await (const line of createInterface({input:process.stdin})){
         await dom(consent + '.querySelector(\'[role="checkbox"]\').click()');
         await wait(consent + '.querySelector(\'[aria-checked="true"]\')');
         await dom(consent + '.querySelector(\'[type="submit"]\').click()');
-        await wait(input + '?.value==="加上转场"');
+        await wait(input + '?.textContent==="加上转场"');
         assert.equal(uploads, 2);
         await edit('');
         (await hold())();
-        await wait(input + '?.value==="加上转场"');
+        await wait(input + '?.textContent==="加上转场"');
         assert.equal(uploads, 3);
         assert.equal(authorization[2], 'Bearer synthetic-A');
         await edit('');
@@ -398,7 +400,7 @@ for await (const line of createInterface({input:process.stdin})){
         (await hold())();
         await wait(consent + '?.innerText.includes("https://other.example.test")');
         await dom(consent + '.querySelector(\'[type="submit"]\').click()');
-        await wait(input + '?.value==="加上转场"');
+        await wait(input + '?.textContent==="加上转场"');
         assert.equal(authorization[3], null);
         assert.equal(currentWork(host).annotations.length, 3);
       } finally {

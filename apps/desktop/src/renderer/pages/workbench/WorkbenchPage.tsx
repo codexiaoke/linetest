@@ -16,7 +16,7 @@ import { useAgentPanelWidth } from './layout/useAgentPanelWidth';
 import { useWorkbenchCanvasState } from './layout/useWorkbenchCanvasState';
 import { useWorkbenchSync } from './layout/useWorkbenchSync';
 import { WorkbenchStage } from './layout/WorkbenchStage';
-import { TopToolbar, ToolbarUtilityActions, type ToolbarPanel } from './TopToolbar';
+import { TopToolbar, ToolbarUtilityActions, useToolbarPanel } from './TopToolbar';
 import s from './WorkbenchPage.module.css';
 
 export { previewStartFrame };
@@ -89,9 +89,9 @@ export function WorkbenchPage({
   onCaptureOpenChange,
 }: WorkbenchPageProps) {
   const [sourceClipId, setSourceClipId] = useState<string | null>(null);
-  const [toolbarPanel, setToolbarPanel] = useState<ToolbarPanel>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const monitor = useRef<PreviewMonitorHandle>(null);
+  const { toolbarPanel, changePanel } = useToolbarPanel(captureOpen, editorRef);
 
   const canvas = useWorkbenchCanvasState();
   const width = useAgentPanelWidth();
@@ -126,7 +126,7 @@ export function WorkbenchPage({
       openSettings={openSettings}
       frame={frame}
       frameCount={frameCount}
-      onOpenPanel={setToolbarPanel}
+      onOpenPanel={changePanel}
     />
   ) : undefined;
 
@@ -144,9 +144,7 @@ export function WorkbenchPage({
         data-agent-collapsed={position.agentCollapsed}
         data-agent-resizing={width.resizingAgent || undefined}
       >
-        {/* 录屏选择器接管模态层时，卸载顶栏旧弹窗及其 inert 与焦点控制。 */}
         <TopToolbar
-          key={captureOpen ? 'capture' : 'toolbar'}
           frame={frame}
           frameCount={frameCount}
           tick={tick}
@@ -158,7 +156,7 @@ export function WorkbenchPage({
           captureOpen={captureOpen}
           onCaptureOpenChange={onCaptureOpenChange}
           panel={toolbarPanel}
-          onPanelChange={setToolbarPanel}
+          onPanelChange={changePanel}
           hideRightActions={layout.fuseUtilityIntoAgent}
           ownsRightEdge={!layout.fusedHeader}
         />

@@ -39,12 +39,13 @@ export function ToolbarDialogs({
     autoZoom: position.autoZoom ?? false,
   };
 
+  // 同一时刻只能有一个模态层接管背景 inert 和键盘焦点。
+  if (showCapture && !recording && base)
+    return <CaptureDialog options={options} update={update} send={send} close={close} />;
+
   return (
     <>
       {recording && <RecordingBar capture={recording} send={send} tick={captureTick} view={view} />}
-      {showCapture && !recording && base && (
-        <CaptureDialog options={options} update={update} send={send} close={close} />
-      )}
       {panel === 'create' && (
         <Dialog close={close} title="新建作品">
           <CreateWorkForm send={send} done={close} projectsDirectory={snapshot.projectsDirectory} />

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { Home01Icon, PanelLeftIcon, Redo02Icon, Undo02Icon } from '@hugeicons/core-free-icons';
 import type { WorkbenchSnapshot } from '@linetest/contracts';
 import { CourseSwitcherTrigger } from '../../features/course';
@@ -12,6 +12,33 @@ import { ToolbarUtilityActions, type ToolbarPanel } from './toolbar/ToolbarUtili
 import s from './TopToolbar.module.css';
 
 export { ToolbarUtilityActions, type ToolbarPanel };
+
+/** 独立顶栏与融合顶栏共用面板状态和焦点归还目标。 */
+export function useToolbarPanel(captureOpen: boolean, editorRef: RefObject<HTMLDivElement | null>) {
+  const [toolbarPanel, setToolbarPanel] = useState<ToolbarPanel>(null);
+  // 托盘和素材栏共用录屏路由。提交本次渲染前清掉旧面板，退出录屏时不能再弹回。
+  if (captureOpen && toolbarPanel !== null) setToolbarPanel(null);
+
+  const panelTrigger = useRef<Element | null>(null);
+  const wasCapturing = useRef(captureOpen);
+  function changePanel(next: ToolbarPanel) {
+    if (next) panelTrigger.current = document.activeElement;
+    setToolbarPanel(next);
+  }
+  useLayoutEffect(() => {
+    // 新建表单自动聚焦、课程入口重挂都会让 Dialog 记住的节点失效，仅在焦点丢失时补回。
+    if (wasCapturing.current && !captureOpen && document.activeElement === document.body) {
+      const trigger =
+        panelTrigger.current ??
+        editorRef.current?.querySelector('button[aria-label="切换课节与课程管理"]');
+      if (trigger instanceof HTMLElement) trigger.focus();
+    }
+    wasCapturing.current = captureOpen;
+    if (!captureOpen && !toolbarPanel) panelTrigger.current = null;
+  }, [captureOpen, toolbarPanel, editorRef]);
+
+  return { toolbarPanel, changePanel };
+}
 
 function useUndoRedoShortcut(base: boolean, undoCount: number, redoCount: number, send: Send) {
   useEffect(() => {
@@ -145,7 +172,9 @@ export function TopToolbar({
             <Icon icon={PanelLeftIcon} />
           </Button>
           <span className={s.divider} aria-hidden="true" />
+          {/* 课程弹窗由课程入口自管，只重置这部分，保留其余顶栏按钮供 Dialog 恢复焦点。 */}
           <ToolbarTitleCluster
+            key={String(captureOpen)}
             snapshot={snapshot}
             view={view}
             send={send}

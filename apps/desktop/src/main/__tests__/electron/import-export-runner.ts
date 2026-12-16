@@ -86,10 +86,16 @@ async function checkImport() {
       paths.push(first, invalid, second, first);
       const { page, click, wait, close } = await openWindow(host);
       try {
+        await click('素材');
+        await wait(
+          `document.querySelector('[aria-controls="resource-drawer"][aria-label="素材"]')?.getAttribute('aria-pressed')==='true'`,
+        );
         await click('导入素材');
         await wait("document.body.innerText.includes('1 个文件格式不支持')");
         assert.equal(currentWork(host).assets.length, 2);
-        await wait("!!document.querySelector('[aria-label=批注]')");
+        await wait(
+          `!!document.querySelector('[aria-controls="resource-drawer"][aria-label="审校"]')`,
+        );
         // Chromium 交付的磁盘 File 才能通过 webUtils 获取路径。使用真实拖放事件覆盖嵌套落点。
         page.debugger.attach();
         const data = { items: [], files: [third, sound, folder, invalid], dragOperationsMask: 1 };

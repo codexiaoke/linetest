@@ -79,6 +79,29 @@ it('权限失败时在对话框内保留后端错误和重试入口', () => {
   });
   expect(dialog()).toMatch(/role="dialog"[\s\S]*重试[\s\S]*role="alert">请授予屏幕录制权限/);
 });
+it.each(['export', 'create', 'history', 'jobs', 'save_blueprint'] as const)(
+  '录屏选择器与受控面板 %s 同时请求打开时仅渲染拍演示',
+  (panel) => {
+    const snapshot = fixture('base');
+    if (snapshot.view.status === 'empty') throw Error('缺少合成作品');
+    const html = renderToStaticMarkup(
+      <TopToolbar
+        snapshot={snapshot}
+        view={snapshot.view}
+        send={vi.fn()}
+        session={{ position: { frame: 0, prompterOpen: false }, update: vi.fn() }}
+        openSettings={vi.fn()}
+        tick={0}
+        captureOpen
+        panel={panel}
+        onPanelChange={vi.fn()}
+      />,
+    );
+    expect(html.match(/aria-modal="true"/g)).toHaveLength(1);
+    expect(html).toMatch(/<h2[^>]*>拍演示<\/h2>/);
+  },
+);
+
 it('录制状态显示计时与播放头对应的旁白，离开句尾即清空，空闲时隐藏整条', () => {
   vi.useFakeTimers();
   vi.setSystemTime(75000);

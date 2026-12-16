@@ -96,7 +96,7 @@ it.skipIf(!electron)(
       await click('[data-clip-id="intro"]',true);
       await click('[data-clip-id="intro"]');
       await count(1);
-      await click('[aria-controls="resource-drawer"][aria-label^="批注，"]');
+      await click('[aria-controls="resource-drawer"][aria-label="审校，1 条批注待处理"]');
       await click('[aria-label="交给导演 批注 留白"]');
       await click('[aria-label="交给导演 批注 留白"]');
       await count(2);
@@ -105,10 +105,12 @@ it.skipIf(!electron)(
       await count(1);
       await click('[aria-label="交给导演 批注 留白"]');
       await run(()=>{
-        const input=document.querySelector('textarea[aria-label="智能体指令"]');
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'按批注修改');
+        const input=document.querySelector('[role="textbox"][aria-label="智能体指令"]');
+        input.textContent='按批注修改';
         input.dispatchEvent(new Event('input',{bubbles:true}));
       });
+      await count(2);
+      ok(await run(()=>!!document.querySelector('[aria-label="移除画布上下文"]')));
       await click('[aria-label="发送"]');
       await count(1);
       equal(sent.length,1);

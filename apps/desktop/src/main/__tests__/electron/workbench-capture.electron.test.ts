@@ -13,7 +13,7 @@ const appFiles = (name: string) =>
   fileURLToPath(new URL('../../../../out/' + name, import.meta.url));
 
 it.skipIf(!electron)(
-  '托盘录屏 IPC 先关闭导出或课程弹窗，并把焦点及 inert 交给唯一的录屏选择器',
+  '托盘录屏 IPC 从七种工作台状态切入唯一的录屏选择器，退出后恢复焦点与交互',
   async () => {
     if (!electron) return;
     const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'lt-capture-dialog-'));
@@ -67,7 +67,7 @@ it.skipIf(!electron)(
       ipcMain.handle('workbench:capture-windows', () => []);
       app.whenReady().then(async () => {
         const window = new BrowserWindow({
-          show: false,
+          width: 1360, height: 900, show: false,
           webPreferences: {
             preload: ${JSON.stringify(appFiles('preload/index.cjs'))},
             backgroundThrottling: false,
@@ -98,43 +98,69 @@ it.skipIf(!electron)(
             modalFocused: dialogs.some((dialog) => dialog.contains(document.activeElement)),
           };
         });
-        for (const [trigger, title] of [
-          ['导出 MP4', '导出 MP4'],
-          ['切换课节与课程管理', ${JSON.stringify(title)}],
-        ]) {
-          await waitFor(() => run((label) => {
-            const button = [...document.querySelectorAll('button')].find(
-              (button) => button.getAttribute('aria-label') === label || button.textContent.trim() === label,
+        async function activate(label, click = true) {
+          await waitFor(() => run((label, click) => {
+            const button = [...document.querySelectorAll('button:enabled')].find(
+              (b) => b.getClientRects().length && !b.closest('[inert]') &&
+                (b.getAttribute('aria-label') === label || b.textContent.trim() === label ||
+                 (b.role === 'menuitem' && b.textContent.startsWith(label))),
             );
             if (!button) return false;
-            button.click();
+            button.focus();
+            if (click) button.click();
             return true;
-          }, trigger), trigger);
+          }, label, click), label);
+        }
+        async function assertDialog(title) {
           const status = await waitFor(async () => {
             const value = await readDialogs();
             return value.titles.includes(title) && value;
           }, title);
-          deepStrictEqual(status.titles, [title]);
-          window.webContents.send('workbench:desktop-action', 'start_capture');
-          const capture = await waitFor(async () => {
-            const value = await readDialogs();
-            return value.titles.includes('拍演示') && value;
-          }, '拍演示');
-          deepStrictEqual(capture, {
-            titles: ['拍演示'], backgroundInert: true, modalInert: false, modalFocused: true,
+          deepStrictEqual(status, {
+            titles: [title], backgroundInert: true, modalInert: false, modalFocused: true,
           });
-          await run(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })));
+        }
+        async function assertClosed(trigger) {
           const closed = await waitFor(async () => {
             const value = await readDialogs();
             return value.titles.length === 0 && value;
           }, '关闭录屏选择器');
           equal(closed.backgroundInert, false);
+          equal(await run(() => document.querySelectorAll('#workbench > [inert]').length), 0);
+          equal(await run(() => document.activeElement.getAttribute('aria-label') ||
+            document.activeElement.textContent.trim()), trigger);
+        }
+        for (const [trigger, title, menuItem] of [
+          ['首页', null],
+          ['切换课节与课程管理', ${JSON.stringify(title)}],
+          ['导出 MP4', '导出 MP4'],
+          ['更多', '新建作品', '新建作品'],
+          ['更多', '历史快照', '历史快照'],
+          ['更多', '后台任务', '后台任务'],
+          ['更多', '存为我的成片模板', '存为我的成片模板…'],
+        ]) {
+          await activate(trigger, Boolean(title));
+          if (menuItem) await activate(menuItem);
+          if (title) await assertDialog(title);
+          else deepStrictEqual((await readDialogs()).titles, []);
+          window.webContents.send('workbench:desktop-action', 'start_capture');
+          await assertDialog('拍演示');
+          for (const type of ['keyDown', 'keyUp'])
+            window.webContents.sendInputEvent({ type, keyCode: 'Escape' });
+          await assertClosed(trigger);
+        }
+        if (process.platform === 'darwin') {
+          await activate('素材');
+          await activate('拍演示');
+          await assertDialog('拍演示');
+          await activate('关闭窗口');
+          await assertClosed('拍演示');
         }
         app.exit(0);
       }).catch((error) => { console.error(error); app.exit(1); });
       `,
       );
-      const env = { ...process.env };
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: root, LINETEST_CONFIG_DIR: root };
       delete env.ELECTRON_RUN_AS_NODE;
       await promisify(execFile)(electron, [script], {
         env,

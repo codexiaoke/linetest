@@ -241,3 +241,34 @@ it('精华版只预检和读取入选素材，切点前的转场需要下一个�
     await host.close();
   }
 });
+
+it('导出预检识别旁白播放期间的主画面轨空档并放行连续铺满的作品', async () => {
+  const root = temporary();
+  const directory = join(root, 'gap-work');
+  mkdirSync(directory);
+  const work = coreDomain.create('主轨空档检查', '16:9');
+  work.tracks[0]?.clips.push(
+    clip('act-1', staticScene, 0, 120_000),
+    clip('act-2', staticScene, 360_000, 480_000),
+  );
+  work.tracks
+    .find((t) => t.kind === 'voice')
+    ?.clips.push(
+      clip('vo-1', { kind: 'narration', text: '中间四秒没有画面', words: [] }, 0, 480_000),
+    );
+  const withGap = await runExportPreflight(WorkDocumentSchema.parse(work), directory);
+  expect(withGap.ok).toBe(true);
+  expect(withGap.issues).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        severity: 'warning',
+        category: 'layout',
+        message: expect.stringMatching(/主画面轨在 2\.0s–6\.0s 存在 4\.0 秒空档.*旁白/),
+      }),
+    ]),
+  );
+
+  work.tracks[0]?.clips.push(clip('act-fill', staticScene, 120_000, 360_000));
+  const filled = await runExportPreflight(WorkDocumentSchema.parse(work), directory);
+  expect(filled.issues.some((i) => i.message.includes('空档'))).toBe(false);
+});

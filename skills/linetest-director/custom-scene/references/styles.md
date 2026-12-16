@@ -464,36 +464,41 @@ export function renderFrame(ctx, state) {
 
 ---
 
-## 风格 7：高拟真仿真手机与爆款痛点演播室（`portrait_mobile_drama` · 9:16 与 16:9 `html` + 仿真手机 + `touch` 触控）
+## 风格 7：高拟真仿真手机与移动端教程演播室（`portrait_mobile_drama` · 9:16 与 16:9 `html` + 仿真手机 + `touch` 触控）
 
-专攻抖音/视频号/小红书/B 站/YouTube 的手机避坑、防扣费、微信/iOS 隐私设置与实用教程类视频。**必须呈现高质感仿真手机（📱）+ 原生级真实 App 界面（绝不能删掉手机画抽象卡片，也绝不能缩壳居中空荡荡复读 + 灰条骨架屏 + PC 黑鼠标）！**
+专攻手机技巧、系统设置、App 功能演示与实用避坑类短视频/横屏评测。**必须呈现高质感仿真手机（📱）+ 贴合目标 App 原生规范的真实界面（绝不能删掉手机画抽象卡片，也绝不能缩壳居中空荡荡复读 + 灰条骨架屏 + PC 黑鼠标）！**
 
-- **9:16 竖屏文法**：① 深色演播室仿真手机锁屏痛点钩子（微信支付扣款通知连弹 + 红戳「卸载≠退订」） → ② 大比例仿真 iPhone（76–82% 屏宽，钛金属中框 + 灵动岛 + SVG 状态栏 + 微信原生 `#EDEDED`/`#FFFFFF`/`#07C160` + iOS 横向推页） → ③ `pointerStyle: 'touch'` + `camera` 推镜 1.45–1.75x 拨关开关，瞬间氛围光由警报红翻转为微信翡翠绿 → ④ 截屏速查卡收尾。
+- **9:16 竖屏文法**：① 深色演播室仿真手机强钩子开场（锁屏通知弹窗或核心后果极特写 + 醒目主标题） → ② 大比例仿真手机（76–82% 屏宽，钛金属中框 + 灵动岛 + SVG 状态栏 + 按目标 App 真实色板与控件还原的界面 + 原生横向推页） → ③ `pointerStyle: 'touch'` + `camera` 推镜 1.45–1.75x 操作关键控件，完成瞬间机身外围氛围光由警示色翻转为安全达成色 → ④ 截屏速查卡收尾。
 - **16:9 横屏（`1920×1080`）双栏演播室文法（严禁单只竖手机孤立居中留大片黑边！）**：
-  - 采用**非对称双栏舞台**：一侧放精致 `19.5:9` 钛金属仿真 iPhone（宽约 `416–436px` × 高 `828–838px`，`top: 46px`，底边严格停在 `884px` 以上给底部 18% 字幕留足空间，**必须显式返回 `pointerStyle: 'touch'`**）；另一侧（约 `1140px` 宽）做**实时联动叙事舞台**（大字标题 + 随点击高亮的路径面包屑 + 痛点后果可视化，如「陌生人搜手机号暴露头像」或「10 张朋友圈照片一格格虚化上锁」）；
-  - **相邻两幕左右互换机位**（例如第 2 幕「左机右步骤」、第 3 幕「左后果右手机」、第 4 幕「左手机右十张照片墙」），操作关键开关时 `camera` 向手机一侧平滑推镜到 `1.38–1.55x`，结尾用 **16:9 横向三栏 Bento 速查清单**吃满宽银幕！
+  - 采用**非对称双栏舞台**：一侧放精致 `19.5:9` 钛金属仿真手机（宽约 `416–436px` × 高 `828–838px`，`top: 46px`，底边严格停在 `884px` 以上给底部 18% 字幕留足空间，**必须显式返回 `pointerStyle: 'touch'`**）；另一侧（约 `1140px` 宽）做**实时联动叙事舞台**（大字标题 + 随点击高亮的路径面包屑 + 与手机状态同一帧联动的后果对比或进度看板）；
+  - **相邻两幕左右互换机位**（如左机右演 ↔ 右机左演交替），操作关键控件时 `camera` 向手机一侧平滑推镜到 `1.38–1.55x`，结尾用 **16:9 横向多栏 Bento 速查板**吃满宽银幕！
 
-完整可改用的 9:16 与 16:9 仿真 iPhone + 微信原生界面代码配方见 `read_skill(name: 'ui-replica', file: 'recipes.md')` 第 3–4 节；9:16 精简骨架如下：
+完整可改用的 9:16 与 16:9 通用仿真手机代码配方见 `read_skill(name: 'ui-replica', file: 'recipes.md')` 第 3–4 节（按具体 App 主题替换色板、图标、层级和 `props` 文案即可）；9:16 精简骨架如下：
 
 ```ts
-// 9:16 仿真 iPhone + 原生微信 iOS 开关页 + camera 推镜特写骨架（html 运行时 + touch 触控）
+// 9:16 通用仿真手机 + 原生移动端开关页 + camera 推镜特写骨架（html 运行时 + touch 触控）
 export function pointerPath() {
   return [
     { at: 0.35, x: 0.72, y: 0.62 },
-    { at: 1.55, target: 'wx-phone-sw' },
-    { at: 1.72, target: 'wx-phone-sw', click: true },
+    { at: 1.55, target: 'demo-toggle' },
+    { at: 1.72, target: 'demo-toggle', click: true },
   ];
 }
 
 export function renderFrame(ctx) {
-  const { timeSec: t, width, motion } = ctx;
+  const { timeSec: t, width, motion, props } = ctx;
   const s = width / 1080;
-  const since = ctx.ui.since('wx-phone-sw');
+  const since = ctx.ui.since('demo-toggle');
   const offP = since >= 0.08 ? motion.ease('easeOutCubic', motion.clamp((since - 0.08) / 0.2)) : 0;
   const safe = offP > 0.5;
+  const accent = String(props.accentColor ?? '#34C759');
+  const navBack = String(props.navBack ?? '设置');
+  const navTitle = String(props.navTitle ?? '通知与权限');
+  const sectionLabel = String(props.sectionLabel ?? '后台推送');
+  const targetRow = String(props.targetRow ?? '后台实时同步');
   return {
     pointerStyle: 'touch',
-    // 中景交代完整仿真手机 → 点击前平滑推进至微信「手机号」开关行大特写 → 关完微微拉回展现安全绿光
+    // 中景交代完整仿真手机 → 点击前平滑推进至目标开关行大特写 → 操作完微微拉回展现安全绿光
     camera: motion.cameraSequence(t, [
       { at: 0, x: 0.5, y: 0.46, zoom: 1 },
       { at: 1.0, x: 0.5, y: 0.46, zoom: 1 },
@@ -508,33 +513,33 @@ export function renderFrame(ctx) {
       .top-title{font-size:${60 * s}px;font-weight:900;color:#fff;margin-bottom:${24 * s}px;letter-spacing:-0.02em}
       .phone{position:relative;width:${820 * s}px;height:${1260 * s}px;padding:${18 * s}px;border-radius:${72 * s}px;
         background:linear-gradient(145deg,#474b52,#181a1e 35%,#2d3138 72%,#131518);
-        box-shadow:0 ${34 * s}px ${90 * s}px rgba(0,0,0,.68),0 0 ${70 * s}px ${safe ? 'rgba(7,193,96,.32)' : 'rgba(250,81,81,.32)'}}
-      .screen{position:relative;width:100%;height:100%;border-radius:${54 * s}px;background:#EDEDED;overflow:hidden;color:#191919;display:flex;flex-direction:column}
+        box-shadow:0 ${34 * s}px ${90 * s}px rgba(0,0,0,.68),0 0 ${70 * s}px ${safe ? 'rgba(52,199,89,.32)' : 'rgba(239,68,68,.32)'}}
+      .screen{position:relative;width:100%;height:100%;border-radius:${54 * s}px;background:#F2F2F7;overflow:hidden;color:#111827;display:flex;flex-direction:column}
       .status{height:${76 * s}px;padding:${18 * s}px ${44 * s}px 0;display:flex;align-items:center;justify-content:space-between;font-size:${26 * s}px;font-weight:700;position:relative}
       .island{position:absolute;left:50%;top:${18 * s}px;transform:translateX(-50%);width:${210 * s}px;height:${52 * s}px;border-radius:999px;background:#0a0a0c}
-      .wx-nav{height:${88 * s}px;display:flex;align-items:center;justify-content:center;position:relative;font-size:${34 * s}px;font-weight:600;border-bottom:1px solid #e2e2e2}
-      .wx-back{position:absolute;left:${28 * s}px;font-size:${30 * s}px;font-weight:500;color:#191919}
-      .sec{padding:${26 * s}px ${32 * s}px ${14 * s}px;font-size:${26 * s}px;color:#7F7F7F}
+      .app-nav{height:${88 * s}px;display:flex;align-items:center;justify-content:center;position:relative;font-size:${34 * s}px;font-weight:600;border-bottom:1px solid #e2e2e7}
+      .app-back{position:absolute;left:${28 * s}px;font-size:${30 * s}px;font-weight:500;color:#111827}
+      .sec{padding:${26 * s}px ${32 * s}px ${14 * s}px;font-size:${26 * s}px;color:#6B7280}
       .group{background:#FFFFFF}
       .row{height:${108 * s}px;padding:0 ${32 * s}px;display:flex;align-items:center;justify-content:space-between;font-size:${34 * s}px;position:relative}
-      .row+.row::before{content:"";position:absolute;left:${32 * s}px;right:0;top:0;height:1px;background:#E5E5E5}
+      .row+.row::before{content:"";position:absolute;left:${32 * s}px;right:0;top:0;height:1px;background:#E5E5EA}
       .row.focus{background:${safe ? '#ECFDF5' : '#FFF5F5'}}
-      .sw{position:relative;width:${106 * s}px;height:${62 * s}px;border-radius:999px;background:${safe ? '#E5E5E5' : '#07C160'}}
-      .sw.on{background:#07C160}
+      .sw{position:relative;width:${106 * s}px;height:${62 * s}px;border-radius:999px;background:${safe ? '#E5E5EA' : accent}}
+      .sw.on{background:${accent}}
       .knob{position:absolute;top:${4 * s}px;left:${(48 - 44 * offP) * s}px;width:${54 * s}px;height:${54 * s}px;border-radius:50%;background:#fff;box-shadow:0 ${3 * s}px ${8 * s}px rgba(0,0,0,.22)}
       .sw.on .knob{left:${48 * s}px}
-      .home{position:absolute;left:50%;bottom:${18 * s}px;transform:translateX(-50%);width:${260 * s}px;height:${10 * s}px;border-radius:999px;background:#191919;opacity:.82}
+      .home{position:absolute;left:50%;bottom:${18 * s}px;transform:translateX(-50%);width:${260 * s}px;height:${10 * s}px;border-radius:999px;background:#111827;opacity:.82}
     `,
     html: `<div class="stage">
-      <div class="top-title">${safe ? '手机号搜索已关' : '别人拿号码就能搜你'}</div>
+      <div class="top-title">${safe ? String(props.doneTitle ?? '已关闭该项开关') : String(props.warnTitle ?? '建议按需检查此开关')}</div>
       <div class="phone"><div class="screen">
         <div class="status"><span>9:41</span><div class="island"></div><span>5G · 100%</span></div>
-        <div class="wx-nav"><span class="wx-back">‹ 朋友权限</span><span>添加我的方式</span></div>
-        <div class="sec">可通过以下方式搜索到我</div>
+        <div class="app-nav"><span class="app-back">‹ ${navBack}</span><span>${navTitle}</span></div>
+        <div class="sec">${sectionLabel}</div>
         <div class="group">
-          <div class="row"><span>微信号</span><div class="sw on"><i class="knob"></i></div></div>
-          <div class="row focus"><span>手机号</span><div class="sw" data-lt-id="wx-phone-sw"><i class="knob"></i></div></div>
-          <div class="row"><span>QQ号</span><div class="sw"><i class="knob" style="left:${4 * s}px"></i></div></div>
+          <div class="row"><span>基础提醒</span><div class="sw on"><i class="knob"></i></div></div>
+          <div class="row focus"><span>${targetRow}</span><div class="sw" data-lt-id="demo-toggle"><i class="knob"></i></div></div>
+          <div class="row"><span>静默时段</span><div class="sw"><i class="knob" style="left:${4 * s}px"></i></div></div>
         </div>
         <div class="home"></div>
       </div></div>

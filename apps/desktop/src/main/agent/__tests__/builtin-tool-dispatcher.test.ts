@@ -434,6 +434,34 @@ it('结构化质检区分建议和硬伤，按类别去重', () => {
   expect(
     extractQualitySignals('propose_custom_scene', {}, { message: '冒烟测试失败' }).hard,
   ).toHaveLength(1);
+  expect(
+    extractQualitySignals(
+      'preview',
+      {},
+      {
+        frames: [{ issues: [] }],
+        review: {
+          seamWarnings: ['主画面轨在 17.0s–21.7s 存在 4.7 秒空档（期间旁白仍在播放）'],
+        },
+      },
+    ).hard,
+  ).toContain('main_track_gap');
+  expect(
+    extractQualitySignals(
+      'export',
+      { kind: 'preflight' },
+      {
+        ok: true,
+        issues: [
+          {
+            severity: 'warning',
+            category: 'layout',
+            message: '主画面轨在 17.0s–21.7s 存在 4.7 秒空档（期间旁白仍在播放）',
+          },
+        ],
+      },
+    ).hard,
+  ).toContain('main_track_gap');
 });
 
 it('后台对话只纠正本对话自动接受的卡，未知、歧义和其他对话的引用留给正式处理器', async () => {

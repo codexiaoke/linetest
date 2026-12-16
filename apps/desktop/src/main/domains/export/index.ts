@@ -6,6 +6,12 @@ export {
   writePublishFile,
   type WritePublishFileOptions,
 } from './export-path.js';
+export {
+  auditMainTrackGaps,
+  findMainTrackGaps,
+  formatMainTrackGapMessage,
+  type MainTrackGap,
+} from './export-gap-audit.js';
 export { runExportPreflight, type RunExportPreflightOptions } from './export-preflight.js';
 export { verifyExportArtifact } from './export-verify.js';
 export { clearHtmlLayouts, clearHtmlLayoutsForScope } from './html-layout-cache.js';

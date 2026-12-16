@@ -4,6 +4,7 @@ import {
   type ResolvedTimeline,
   type WorkDocument,
 } from '@linetest/contracts';
+import { findMainTrackGaps, formatMainTrackGapMessage } from '../../domains/export/index.js';
 
 export type StoryboardSampleRole =
   'uniform' | 'settled' | 'seam_before' | 'seam_mid' | 'seam_after';
@@ -138,6 +139,9 @@ export function analyzeReviewDiagnostics(
     seamWarnings.push(
       `全片共 ${mainClips.length} 幕主画面但挂了 0 处动态转场，容易出现硬切跳屏；建议按动势补充 whip_pan / zoom_through / blur_dissolve 等转场。`,
     );
+  }
+  for (const gap of findMainTrackGaps(work, timeline)) {
+    seamWarnings.push(formatMainTrackGapMessage(gap));
   }
 
   const byFrame = new Map(inspectedFrames.map((f) => [f.frameIndex, f]));

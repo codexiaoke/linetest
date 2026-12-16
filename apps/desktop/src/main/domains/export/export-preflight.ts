@@ -26,6 +26,7 @@ import {
   type CompositionSource,
 } from '../media/index.js';
 import { audioIntervals, audioSamples, audioTimelineSamples } from './export-bridge.js';
+import { auditMainTrackGaps } from './export-gap-audit.js';
 import { cutFrameSources, planCutExport, type CutExport } from './cut-export.js';
 import type { OverlayExport } from './overlay-export.js';
 import { workPath } from '../../infra/acp-policy.js';
@@ -290,6 +291,9 @@ function auditLayoutForRatio(
 }
 
 function auditLayoutAcrossRatios(params: LayoutAuditParams, issues: ExportPreflightIssue[]): void {
+  if (!params.overlay && !params.cut) {
+    issues.push(...auditMainTrackGaps(params.work, params.timeline));
+  }
   const ratios =
     params.aspectRatios.length > 0 ? [...new Set(params.aspectRatios)] : [params.work.aspectRatio];
   const regular = new Set(

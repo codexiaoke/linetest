@@ -42,6 +42,11 @@ function records(value: unknown) {
 function issueSignals(issues: unknown, result: Signals) {
   for (const item of records(issues)) {
     const code = String(item.kind ?? item.code ?? item.category ?? '阻断项');
+    const message = String(item.message ?? '');
+    if (/主画面轨.*空档/u.test(message)) {
+      result.hard.push('main_track_gap');
+      continue;
+    }
     if (
       hard.has(code) ||
       /^(?:custom_scene_)?(?:compile|smoke(?:_test)?)_(?:error|failed)$/iu.test(code)
@@ -104,6 +109,11 @@ function previewSignals(data: Record<string, unknown>, result: Signals) {
   if (Array.isArray(review.staticWarnings) && review.staticWarnings.length)
     result.advice.push('静止画面风险');
   if (review.transitionOverlapSec === 0 && frames.length > 1) result.advice.push('无转场');
+  if (
+    Array.isArray(review.seamWarnings) &&
+    review.seamWarnings.some((warning) => /主画面轨.*空档/u.test(String(warning)))
+  )
+    result.hard.push('main_track_gap');
   if (Array.isArray(review.mobileLegibilityWarnings) && review.mobileLegibilityWarnings.length)
     result.advice.push('小屏文字可读性');
 }
